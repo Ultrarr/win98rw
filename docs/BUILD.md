@@ -49,7 +49,8 @@ the rebuild plan without changing a timestamp.
 `gdi32` (banks and chip models), `drivers` (configuration and installer),
 `registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders), `ci` (job summaries),
 `settings` ([Control Panel options and translations](SETTINGS.md#adding-a-switch))
-and `survey` (the VxD services [drvsurvey.py](../tools/drvsurvey.py) finds registered).
+`survey` (the VxD services [drvsurvey.py](../tools/drvsurvey.py) finds registered)
+and `nls` (the code page tables).
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
 output directory, e.g. `make B=build/plain HOSTSAN= check-input`.

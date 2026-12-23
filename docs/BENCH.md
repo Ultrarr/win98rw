@@ -4066,6 +4066,53 @@ own time with the CPU to itself. ms.
   `test-kernel32` with a new check that fails on main (W32TEST 150) and `test-w16`.
   Not run: a physical 486.
 
+### Speed of text calls
+
+What [H08b left](plan/win32.md#left-from-h08b): `WideCharToMultiByte` searched the
+code page for each character from 80h up, and `GetStringTypeA`, `CompareStringA` and
+`LCMapStringA` still held every other program up. Main `cb0c7f9`, the change and Windows 98 SE with
+the same [CALLGAP](testing/win32.md#pauses-in-long-dll-calls), 486 with 20 MiB on the clock of
+the [bench](#how-we-measure), one run each, [all numbers](bench/text-speed.json).
+1 MiB characters a call, half of them from A0h up. "Alone" is the call's own time, the
+gap the longest time a busy peer process did not run. ms.
+
+| Call | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| UTF-16 to 1252 | 2554 | 677 | 836 | 13 | 11 | 13 |
+| UTF-16 to 1251 | 2573 | 678 | 749 | | | |
+| UTF-16 to 866 | 2582 | 678 | 750 | | | |
+| 1252 to UTF-16 | 450 | 329 | 327 | 11 | 11 | 11 |
+| UTF-16 to UTF-8 | 1388 | 868 | 878 | 11 | 11 | 11 |
+| UTF-8 to UTF-16 | 1373 | 1373 | 1693 | 13 | 12 | 12 |
+| `GetStringTypeA`, 512 KiB | 3165 | 122 | 120 | 3165 | 11 | 11 |
+| `CompareStringA`, the same text | 830 | 70 | 1056 | 828 | 11 | 15 |
+| `CompareStringA`, every letter in the other case | 950 | 511 | 2770 | 949 | 12 | 15 |
+| `LCMapStringA` to upper case | 415 | 277 | 1261 | 415 | 11 | 18 |
+| 100000 `lstrcmpiA` of a file name | 1272 | 736 | 1275 | | | |
+| 100000 conversions of 11 characters to UTF-16 | 1008 | 864 | 636 | | | |
+| 100000 back | 1044 | 1005 | 1235 | | | |
+
+- **How.** [mkcp.py](../tools/mkcp.py) makes a table from character to byte, best fits
+  included, in place of the sorted one: 1.3 KiB more. The types of the 256 bytes were already
+  worked out at the start. Comparing skips what is the same four bytes at a time.
+- **The pause.** Even so 1 MiB takes 70–700 ms, more than a quantum, so these three calls moved into the
+  [code the timer may interrupt](#h08b-text-conversions). The tables of the ANSI code page
+  and the sort weights are filled before it is entered.
+- **Results.** The old and the new source, built for the host, gave the same return values,
+  output, error codes and default-character flags in 12 million calls for each of three system code page
+  pairs (1251/866, 1252/437, 1250/850): each UTF-16 unit in all six code pages and UTF-8 with
+  best fits and without, each pair of bytes compared, random strings ending at a missing page.
+  [cptest](structure/tests.md#host-tests) keeps the check of the table.
+- **Forced switches.** A diagnostic kernel let another thread take over at 594 of the 595
+  instructions of the open code. The other is a jump in the comparison of a counted string with an
+  uncounted one. The results stayed the same, also with threads and programs
+  ended inside the calls.
+- **Cost.** One page more is in use and KERNEL32 is 1.5 KiB larger. The bench rows for files, starts, messages
+  and windows changed by less than 0.5%, FM.EXE's start by −2%.
+- **Compatibility.** A main boot on the plain 486 passed with the new NLSTEST checks, and so did
+  `test-kernel32`. Not run: a physical 486, the UTF-16 forms of the
+  three calls (`GetStringTypeW` and so on), which still work out each character.
+
 ### H08c SendMessage
 
 The timer switches no threads in USER32, so a program that makes one short
