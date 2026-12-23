@@ -126,11 +126,15 @@ static HRESULT WINAPI dpn_handler(PVOID ctx, DWORD type, PVOID msg) { return S_O
 static int dll_version(const char *name, WORD v[4])
 {
     char path[MAX_PATH];
-    HMODULE h = LoadLibraryA(name);
-    if (!h)
-        return 0;
-    GetModuleFileNameA(h, path, sizeof path);
-    FreeLibrary(h);
+    if (name[1] == ':') {       /* a file: read, not loaded */
+        lstrcpynA(path, name, sizeof path);
+    } else {
+        HMODULE h = LoadLibraryA(name);
+        if (!h)
+            return 0;
+        GetModuleFileNameA(h, path, sizeof path);
+        FreeLibrary(h);
+    }
     DWORD hnd, n = GetFileVersionInfoSizeA(path, &hnd);
     static char buf[4096];
     VS_FIXEDFILEINFO *fi;
@@ -178,7 +182,9 @@ static void directx(void)
     for (unsigned i = 0; i < sizeof kept / sizeof kept[0]; i++) {
         WORD v[4] = { 0 };
         int show = i >= 2;
-        CHECK(20, dll_version(kept[i], v) && v[0] == (show ? 6 : 4) && v[1] == (show ? 5 : 9) &&
+        char video[40];         /* where the test disk keeps DirectShow */
+        wsprintfA(video, "C:\\VIDEO\\%s", kept[i]);
+        CHECK(20, (dll_version(kept[i], v) || dll_version(video, v)) && v[0] == (show ? 6 : 4) && v[1] == (show ? 5 : 9) &&
               v[2] == (show ? 1 : 0) && v[3] == 904, kept[i], v[1]);
     }
     /* the classes its setup finds registered, with their DLLs */
