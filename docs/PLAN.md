@@ -237,7 +237,7 @@ Left:
   [the first sound](BENCH.md#the-pauses-left-after-internal-reads) since the start 103 to 8 ms, FM.EXE's first window 69 to 20 (SE 24),
   and big writes with 8 MiB of memory 268 to 3. That last one was the memory for the program's buffer: it waited for the
   disk cache and the swap file. A swap file that grows still stops everybody.
-- [x] First starts from a slow disk or CD. Done ([#682](https://github.com/Ultrarr/win98rw/pull/682)): [a program found along PATH, a font's first text
+- [x] First starts from a slow disk or CD. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): [a program found along PATH, a font's first text
   and loads from a CD](BENCH.md#first-starts-path-fonts-and-cds) stop others for 3 to 17 ms instead of 36 to 1010, SE 10 to 24.
 - [ ] VxD waits can service interrupts and events but
   cannot suspend a ring-0 thread. A long call in shared DLL code can

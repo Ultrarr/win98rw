@@ -5256,7 +5256,7 @@ The same probe on main `a4627b7` and on the change ([#676](https://github.com/Ul
 ### First starts: PATH, fonts and CDs
 
 What was left of [H03](plan/win32.md#disk-and-loader-waits). `STARTS=1` [loadgap.sh](testing/win32.md#pauses-while-dlls-load) on main `5b0bfa6` and the
-change ([#682](https://github.com/Ultrarr/win98rw/pull/682)), three runs each, and three of Windows 98 SE on the same virtual drives: QEMU 8.2.2, plain 486, 20 MiB,
+change ([#683](https://github.com/Ultrarr/win98rw/pull/683)), three runs each, and three of Windows 98 SE on the same virtual drives: QEMU 8.2.2, plain 486, 20 MiB,
 disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samples](bench/first-starts.json). Median, ms; the longest gap of a busy peer and the time the call took.
 
 | | Gap, main | Gap, now | Gap, SE | Time, main | Time, now | Time, SE |
