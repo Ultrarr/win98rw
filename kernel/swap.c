@@ -299,6 +299,13 @@ static int swap_prepare(void)
     return ok;
 }
 
+/* the most pages the file may have, with room bytes free and have pages of it */
+static u64 grow_limit(u64 room, u32 have)
+{
+    u64 limit = (room + (u64)have * 4096) / 2 / 4096;
+    return limit > (u64)MAX_MB * 256 ? (u64)MAX_MB * 256 : limit;
+}
+
 /* The same a part at a time (32Ah): making the file takes 0.2 s on a 486
  * with an old disk, more on a big one, and nobody else runs meanwhile. 1:
  * call again for the next part. A part that fails is left to swap_prepare,
@@ -328,6 +335,42 @@ int swap_prepare_part(void)
     return more;
 }
 
+/* The pages the file may have in the end (GlobalMemoryStatus, 32Ch): its
+ * size, or with SWAPGROW as far as swap_grow would take it now. Its size
+ * alone while the file system may not be used. count: the drive's free
+ * clusters may be counted, a part at a time; *more is 1 if there is more to
+ * count, and the answer is then the size, too. */
+u32 swap_limit_pages(int count, int *more)
+{
+    static u32 found;               /* 1 + the pages of a file from an earlier start */
+    u32 drive = (u32)((path[0] | 0x20) - 'a'), now = swap_total_pages(), have = nslots;
+    *more = 0;
+    if (!now || failed || busy || ata_sync_busy() || (opened ? !grow || !kfs_vol_ours(vol) : !kfs_ata_drive(drive)))
+        return now;
+    busy = 1;
+    int left = kfs_count_free(drive, count ? PART_MS : 0);
+    busy = 0;
+    if (left) {
+        *more = count;
+        return now;
+    }
+    u64 room = kfs_free_bytes(drive);
+    if (!opened) {
+        if (!found) {
+            busy = 1;
+            file_pages(drive, &room, &found);
+            busy = 0;
+            found++;
+        }
+        have = found - 1;
+        room = kfs_free_bytes(drive);
+    }
+    u64 limit = grow_limit(room, have);
+    if (!opened && (!grow || limit < now))
+        return limit < now ? limit < 256 ? 0 : (u32)limit & ~255u : now;    /* as file_pages has it */
+    return limit < now ? now : (u32)limit;
+}
+
 /* The file grows so that `need` more pages can be promised: what is
  * missing (at least GROW_MIN), if half of the drive's room allows it. Only
  * from a place where the file system may be used. 1 if it grew. */
@@ -343,10 +386,7 @@ static int swap_grow(u32 need)
         add = GROW_MIN;
     add = (add + 255) & ~255u;
     u32 drive = (u32)((path[0] | 0x20) - 'a');
-    u64 room = kfs_free_bytes(drive) + (u64)nslots * 4096;
-    u64 limit = room / 2 / 4096;
-    if (limit > (u64)MAX_MB * 256)
-        limit = (u64)MAX_MB * 256;
+    u64 limit = grow_limit(kfs_free_bytes(drive), nslots);
     if (nslots + add > limit) {
         if (nslots + (need - have) > limit)
             return 0;               /* not even all of the room would do */
@@ -459,6 +499,9 @@ void swap_probe(u32 slot)
 u32 swap_dropped(void) { return st_dropped; }
 
 u32 swap_total_pages(void) { return opened ? nslots : failed ? 0 : want_pages; }
+
+/* the file is there (its pages count in mm_commit_frames) */
+u32 swap_made_pages(void) { return opened ? nslots : 0; }
 
 int swap_used(void) { return opened && nfree < nslots; }
 

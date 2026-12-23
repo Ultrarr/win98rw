@@ -68,6 +68,9 @@ static void mem_info(struct info *i)
     __asm__ volatile("int $0x31" :: "a"(0x0500), "D"(i) : "memory", "cc");
 }
 
+/* the desktop may take or free a little meanwhile */
+static int near_to(u32 a, u32 b) { return a - b + BLOCK / 2 <= BLOCK; }
+
 static u32 *blocks[MAX_BLOCKS];
 static u32 nblocks;
 
@@ -284,6 +287,32 @@ void __stdcall start(void)
     GlobalMemoryStatus(&ms);
     CHECK(ms.dwTotalPageFile > ms.dwTotalPhys && ms.dwAvailPageFile > ms.dwAvailPhys,
           "page file %lu/%lu KiB", ms.dwAvailPageFile >> 10, ms.dwTotalPageFile >> 10);
+
+    {
+        /* as Windows 98 SE: what is committed goes off the page file and the
+         * address space at once, a reservation off the address space only,
+         * and the page file has the size it may grow to */
+        MEMORYSTATUS m1, m2;
+        char *r = VirtualAlloc(NULL, 8 * BLOCK, MEM_RESERVE, PAGE_READWRITE);
+        GlobalMemoryStatus(&m1);
+        CHECK(r && VirtualAlloc(r, 8 * BLOCK, MEM_COMMIT, PAGE_READWRITE), "8 MiB");
+        GlobalMemoryStatus(&m2);
+        CHECK(near_to(ms.dwAvailVirtual - m1.dwAvailVirtual, 8 * BLOCK) && near_to(m1.dwAvailVirtual, m2.dwAvailVirtual),
+              "address space %lu, %lu, %lu KiB", ms.dwAvailVirtual >> 10, m1.dwAvailVirtual >> 10, m2.dwAvailVirtual >> 10);
+        CHECK(near_to(ms.dwAvailPageFile, m1.dwAvailPageFile) && near_to(m1.dwAvailPageFile - m2.dwAvailPageFile, 8 * BLOCK),
+              "page file %lu, %lu, %lu KiB", ms.dwAvailPageFile >> 10, m1.dwAvailPageFile >> 10, m2.dwAvailPageFile >> 10);
+        CHECK(near_to(m1.dwAvailPhys, m2.dwAvailPhys), "untouched pages: %lu, %lu KiB free",
+              m1.dwAvailPhys >> 10, m2.dwAvailPhys >> 10);
+        VirtualFree(r, 0, MEM_RELEASE);
+        DWORD sc, bs, fc, tc;
+        CHECK(GetDiskFreeSpaceA("C:\\", &sc, &bs, &fc, &tc), "GetDiskFreeSpace");
+        u32 half = sc * bs / 512 * fc / 4;      /* KiB: at least half of what is free */
+        if (half > 1024 * 1024)
+            half = 1024 * 1024;
+        CHECK((ms.dwTotalPageFile - ms.dwTotalPhys) / 1024 + 1024 >= half, "page file %lu KiB, half of the drive's room %lu KiB",
+              ms.dwTotalPageFile >> 10, half);
+        note("page file %lu of %lu KiB, file now %lu KiB", ms.dwAvailPageFile >> 10, ms.dwTotalPageFile >> 10, i0.swap * 4);
+    }
 
     file_pages_before();
 
