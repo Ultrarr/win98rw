@@ -302,7 +302,10 @@ EXPORT_TURN BOOL WINAPI DrawFrameControl(HDC dc, RECT *r, UINT type, UINT state)
         return TRUE;
     }
     if (type == DFC_CAPTION || type == DFC_SCROLL) {
-        draw_button_face(dc, r, (state & DFCS_PUSHED) != 0, 0);
+        int pressed = (state & DFCS_PUSHED) != 0, kind = state & 0x1F;
+        draw_button_face(dc, r, pressed, 0);
+        if (type == DFC_SCROLL && (kind <= DFCS_SCROLLRIGHT || kind == DFCS_SCROLLCOMBOBOX))
+            sb_arrow(dc, r, kind <= DFCS_SCROLLRIGHT ? kind : 1, !(state & DFCS_INACTIVE), pressed);
         return TRUE;
     }
     return FALSE;

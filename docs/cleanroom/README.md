@@ -46,5 +46,6 @@ specification together with its code.
 | [cleanroom/inverting.md](inverting.md) | The dots and colours of `DrawFocusRect`, frames one unit wide, empty or mirrored, the colours in which controls draw it (`w32/gdi32/draw.c`, `draw/shapes.inc`, `w32/user32/draw.c`) |
 | [cleanroom/colours.md](colours.md) | Which pixel a colour becomes at 16 bits: rounding of pens, text, colour tables and pixels, one-bit bitmaps, what differs between display drivers (`w32/gdi32/draw.c`, `dib.c`, `draw/blit.inc`) |
 | [cleanroom/palette-colours.md](palette-colours.md) | Colours on the 8-bit screen: which static colour an RGB colour takes, `PALETTEINDEX`/`PALETTERGB`, the 8×8 dither of solid brushes, where DirectDraw's palette goes (`w32/gdi32/draw.c`, `obj.c`, `w32/ddraw/hel.c`) |
-| [cleanroom/propsheet.md](propsheet.md) | property sheets and wizards: the notifications and their order, focus and default button, keys, places, wizard 97 (`w32/comctl32/propsheet.c`, `tab.c`) |
+| [cleanroom/propsheet.md](propsheet.md) | property sheets and wizards: the notifications and their order, focus and default button, keys, places, wizard 97 (`w32/comctl32/propsheet.c`) |
+| [cleanroom/tabs.md](tabs.md) | the tab control: sizes, rows, scrolling, focus, drawing (`w32/comctl32/tab.c`) |
 | [cleanroom/imagelist-stream.md](imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |

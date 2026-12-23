@@ -2319,6 +2319,27 @@ Not copied: after a key dropped a button down and the parent answered `TBDDRET_N
 the button text `&&one` hangs SE's search for a letter. Seen on the way and left as it was: SE leaves no room for an image in a
 `TBSTYLE_LIST` button without one (-2), and `TB_GETROWS` counts the rows of a narrow bar differently.
 
+#### The tab control
+
+GUITEST check 282 ([tabsizes.c](../../tests/guitest/tabsizes.c)) asks a tab control for the rectangles of its tabs, its rows, the display area,
+the arrows and `TCM_HITTEST`, in 31 styles and after every message that changes them: 3012 records in 15 groups, all
+the same on Windows 98 SE. [The rules](../cleanroom/tabs.md) and [what differs](../cleanroom/tabs.md#what-differs-on-win98rw) are described with
+the control. `make build/TABSIZES.EXE` builds it alone; it is used like CCTEST. Its two fonts are 16 pixels high on both systems.
+
+Wine's `comctl32:tab` had 1927 failures, for three reasons:
+
+| Failures | Reason | Now |
+|---|---|---|
+| 890 | the test itself: `GetTextMetricsW` fails on Windows 98 and here, and the test compared with what was on the stack. SE had 1460 failures from it | [the test asks `GetTextMetricsA`](../directx/winetest.md#parts-left-out); SE has none |
+| 1035 | ours: the width of a tab with a picture, and a new padding that counted at once | none |
+| 2 | ours: the focus of buttons | none |
+
+60 are left and expected. For tabs without text the test takes the least width of 54 for smaller than the picture and its padding when the font's
+average letter is 8 pixels wide. "System" and "Courier New" are that wide here and narrower on SE. With a font of
+that width SE answers 54 too (the group "sizes" of the check).
+
+`DrawFrameControl` draws the arrows of `DFC_SCROLL`; before, up-down controls were blank.
+
 #### Month calendar
 
 Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL` and `MCM_SETTODAY` paint at once. Of the 7
