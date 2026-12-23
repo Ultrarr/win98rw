@@ -328,6 +328,7 @@ struct gpal {
 struct dc;
 int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in force */
 u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
+const u8 *pal_cells(const struct dc *d);
 u32 pal_table_index(const struct dc *d, COLORREF c);    /* the same for a colour of a colour table */
 void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gone */
 struct gobj {
@@ -491,6 +492,7 @@ u32 px_color(struct surf *s, COLORREF c);
 u32 dc_color(struct dc *d, COLORREF c);       /* c as a pixel of d: the palette screen's matching */
 int static_index(COLORREF c);
 u32 bmp_color(struct surf *dst, COLORREF c, int table);   /* a bitmap's colour c (table: from a colour table) on dst */   /* the static colour Windows 98 takes for an RGB colour */
+void own_forget(void);          /* a surface with a colour table came, went or got other colours */
 COLORREF px_rgb(struct surf *s, u32 v);
 u32 px_get(struct surf *s, int x, int y);
 void px_put(struct surf *s, int x, int y, u32 v);
@@ -509,7 +511,12 @@ static inline u32 rop2_apply(int code, u32 p, u32 d)
 #define ROW_CHUNK 128               /* pixels per call of the row helpers */
 void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out);  /* map: for <= 8 bpp, or NULL */
 void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);     /* from more than 8 bpp */
+void pal_map(struct surf *dst, struct surf *src, u32 *map);     /* dib.c: src's colour table as pixels of dst */
 int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n);   /* scale.inc */
+void map_row(u8 *q, const u8 *p, int n, const u32 *map);
+int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int n);
+void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n);       /* the same for pixel values */
+void vga_pixels(struct surf *src, u32 *v, int n);       /* to the 16 VGA colours in their usual order */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2);

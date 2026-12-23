@@ -550,6 +550,9 @@ does for pictures. Not started:
   Done ([#660](https://github.com/Ultrarr/win98rw/pull/660)): they [move there when it pays](../testing/s3.md#bitmaps-that-programs-draw-on), 1.2 to 12 times faster on the S3 for
   parts of the screen that are saved, moving pictures and lines; text and DIBs stay in memory, where they are as fast as before. On the GD5429 SE has them in memory too.
   Left: conversions to 8 bits a pixel with other colours take 1.8 to 11 s for 600×400 (`BitBlt` to a DIB section, `GetDIBits` from 16 bits; SE 0.06 to 0.12).
+  Done ([#665](https://github.com/Ultrarr/win98rw/pull/665)): [0.05 to 0.14 s, with SE's choice of colours](../testing/s3.md#pictures-brought-to-8-bits); a bitmap copied onto itself
+  through a complicated region (SCRPAINT's "region", 5.4 s on the GD5429 at 8 bits) had another cause and is done too.
+  Left: `GetDIBits` with `DIB_PAL_COLORS` and to one bit [differs from SE](../cleanroom/colours.md#8-bits-with-a-colour-table).
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets

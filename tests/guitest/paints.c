@@ -198,13 +198,19 @@ static void test_scaled(HDC screen)
             fail(247, "bitmaps to scale");
         HGDIOBJ od = SelectObject(dc, a), os = SelectObject(src, b);
         SetDIBitsToDevice(src, 0, 0, W, H, 0, 0, 0, PH, photo24, (BITMAPINFO *)&bi24, DIB_RGB_COLORS);
-        if (bpp == 8)                   /* the same palette on both sides */
-            BitBlt(dc, 0, 0, W, H, src, 0, 0, SRCCOPY), BitBlt(src, 0, 0, W, H, dc, 0, 0, SRCCOPY);
+        static COLORREF plain[H][W];
+        if (bpp == 8) {                 /* an entry's colour may get another entry: ask a plain copy */
+            BitBlt(dc, 0, 0, W, H, src, 0, 0, SRCCOPY);
+            for (int y = 0; y < sh; y++)
+                for (int x = 0; x < sw; x++)
+                    plain[y][x] = GetPixel(dc, x, y);
+        }
         SetStretchBltMode(dc, COLORONCOLOR);
         StretchBlt(dc, 0, 0, w, h, src, 0, 0, sw, sh, SRCCOPY);
         for (int y = 0; y < h; y += 7)
             for (int x = 0; x < w; x += i & 1 ? 1 : 3) {
-                COLORREF want = GetPixel(src, x * sw / w, y * sh / h), got = GetPixel(dc, x, y);
+                COLORREF want = bpp == 8 ? plain[y * sh / h][x * sw / w] : GetPixel(src, x * sw / w, y * sh / h);
+                COLORREF got = GetPixel(dc, x, y);
                 if (got != want) {
                     wsprintfA(m, "%dx%d scaled to %dx%d at %d bits a pixel at %d,%d: %lx, not %lx", sw, sh, w, h, bpp, x, y, got, want);
                     fail(247, m);

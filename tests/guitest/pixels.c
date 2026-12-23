@@ -738,3 +738,175 @@ void test_inverting(HDC screen)
     DeleteObject(hole);
     DeleteDC(dc);
 }
+
+static void zero(void *p, int n)
+{
+    for (volatile BYTE *b = p; n--; )
+        *b++ = 0;
+}
+
+/* The entry of t nearest to a colour, the first one on a tie */
+static int nearest_entry(const RGBQUAD *t, int r, int g, int b)
+{
+    int best = 0;
+    DWORD least = ~0u;
+    for (int i = 0; i < 256; i++) {
+        int dr = r - t[i].rgbRed, dg = g - t[i].rgbGreen, db = b - t[i].rgbBlue;
+        DWORD d = (DWORD)(dr * dr + dg * dg + db * db);
+        if (d < least)
+            least = d, best = i;
+    }
+    return best;
+}
+
+/* Pictures brought to 8 bits with other colours, as Windows 98 SE does
+ * (docs/cleanroom/colours.md, "8 bits with a colour table") */
+void test_other_colours(HDC screen)
+{
+    enum { SIDE = 48 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } to, from;
+    static const int depths[] = { 16, 24, 32, 8 };
+    HDC dst = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen);
+    DWORD seed = 7;
+#define NEXT (seed = seed * 1103515245 + 12345, (BYTE)(seed >> 16))
+    zero(&to, sizeof to);
+    to.h.biSize = sizeof to.h;
+    to.h.biWidth = SIDE;
+    to.h.biHeight = -SIDE;
+    to.h.biPlanes = 1;
+    to.h.biBitCount = 8;
+    from.h = to.h;
+    for (int i = 0; i < 256; i++)
+        from.c[i].rgbRed = NEXT, from.c[i].rgbGreen = NEXT, from.c[i].rgbBlue = NEXT;
+    BYTE *d, *s;
+    HBITMAP db = CreateDIBSection(dst, (BITMAPINFO *)&to, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+    HGDIOBJ od = SelectObject(dst, db);
+    for (int k = 0; k < 4; k++) {
+        int bpp = depths[k], pitch = (SIDE * bpp + 31) / 32 * 4;
+        from.h.biBitCount = (WORD)bpp;
+        HBITMAP sb = CreateDIBSection(src, (BITMAPINFO *)&from, DIB_RGB_COLORS, (void **)&s, NULL, 0);
+        HGDIOBJ os = SelectObject(src, sb);
+        for (int i = 0; i < pitch * SIDE; i++)
+            s[i] = bpp == 32 && i % 4 == 3 ? 0 : NEXT;
+        for (int way = 0; way < 6; way++) {     /* each with a table of its own */
+            for (int i = 0; i < 256; i++) {
+                to.c[i].rgbRed = way == 1 ? (BYTE)i : (BYTE)(NEXT & (way == 2 ? 0xC0 : 0xFF));
+                to.c[i].rgbGreen = way == 1 ? (BYTE)i : (BYTE)(NEXT & (way == 2 ? 0xC0 : 0xFF));
+                to.c[i].rgbBlue = way == 1 ? (BYTE)i : (BYTE)(NEXT & (way == 2 ? 0xC0 : 0xFF));
+            }
+            SetDIBColorTable(dst, 0, 256, to.c);
+            zero(d, SIDE * SIDE);
+            if (way == 0 || way == 1)
+                BitBlt(dst, 0, 0, SIDE, SIDE, src, 0, 0, SRCCOPY);
+            else if (way == 2)
+                BitBlt(dst, 0, 0, SIDE, SIDE, src, 0, 0, SRCPAINT);
+            else if (way == 3)
+                SetDIBitsToDevice(dst, 0, 0, SIDE, SIDE, 0, 0, 0, SIDE, s, (BITMAPINFO *)&from, DIB_RGB_COLORS);
+            else if (way == 4)
+                StretchDIBits(dst, 0, 0, SIDE, SIDE, 0, 0, SIDE, SIDE, s, (BITMAPINFO *)&from, DIB_RGB_COLORS, SRCCOPY);
+            else
+                SetDIBits(dst, db, 0, SIDE, s, (BITMAPINFO *)&from, DIB_RGB_COLORS);
+            GdiFlush();
+            int bad = 0;
+            for (int y = 0; y < SIDE; y++)
+                for (int x = 0; x < SIDE; x++) {
+                    DWORD v = raw_pixel(s, pitch, bpp, x, y);
+                    int r = (int)(v >> 16) & 255, g = (int)(v >> 8) & 255, b = (int)v & 255;
+                    if (bpp == 16)
+                        r = (int)(v >> 10 & 31) << 3, g = (int)(v >> 5 & 31) << 3, b = (int)(v & 31) << 3;
+                    if (bpp == 8)
+                        r = from.c[v].rgbRed, g = from.c[v].rgbGreen, b = from.c[v].rgbBlue;
+                    else
+                        r = (r & 0xF8) | 4, g = (g & 0xF8) | 4, b = (b & 0xF8) | 4;
+                    bad += d[y * SIDE + x] != nearest_entry(to.c, r, g, b);
+                }
+            if (bad) {
+                char m[80];
+                wsprintfA(m, "%d bits to 8 with other colours, way %d: %d pixels", bpp, way, bad);
+                fail(280, m);
+            }
+        }
+        SelectObject(src, os);
+        if (bpp > 8) {                          /* 3, 3 and 2 bits, in a table for it */
+            int bad = 0;
+            to.h.biBitCount = 8;
+            zero(d, SIDE * SIDE);
+            static BYTE got[SIDE * SIDE];
+            if (GetDIBits(screen, sb, 0, SIDE, got, (BITMAPINFO *)&to, DIB_RGB_COLORS) != SIDE)
+                bad = 1;
+            for (int y = 0; y < SIDE; y++)
+                for (int x = 0; x < SIDE; x++) {
+                    DWORD v = raw_pixel(s, pitch, bpp, x, y);
+                    if (bpp == 16)
+                        v = (v >> 10 & 31) << 19 | (v >> 5 & 31) << 11 | (v & 31) << 3;
+                    bad += got[y * SIDE + x] != ((v >> 16 & 0xE0) | (v >> 11 & 0x1C) | (v >> 6 & 3));
+                }
+            if (bad || to.c[0x7E].rgbRed != 96 || to.c[0x7E].rgbGreen != 255 || to.c[0x7E].rgbBlue != 128)
+                fail(280, "GetDIBits to 8 bits");
+        }
+        DeleteObject(sb);
+    }
+#undef NEXT
+    SelectObject(dst, od);
+    DeleteObject(db);
+    DeleteDC(dst);
+    DeleteDC(src);
+}
+
+/* A window with holes copied onto itself: every visible pixel is one of
+ * before, whichever way it all moves */
+void test_copy_around(void)
+{
+    enum { WIDE = 160, HIGH = 120 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    static const POINT by[] = { { 0, -7 }, { 0, 7 }, { 9, 0 }, { -9, 0 }, { 6, 5 }, { -6, 5 }, { 6, -5 }, { -6, -5 } };
+    static const RECT holes[] = { { 40, 30, 90, 70 }, { 70, 50, 120, 100 }, { 10, 80, 30, 110 } };
+    HWND w = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, 20, 20, WIDE, HIGH, NULL, NULL,
+                             GetModuleHandleA(NULL), NULL);
+    for (int i = 0; i < 3; i++)
+        CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE, holes[i].left, holes[i].top, holes[i].right - holes[i].left,
+                        holes[i].bottom - holes[i].top, w, NULL, GetModuleHandleA(NULL), NULL);
+    pump();
+    HDC dc = GetDC(w), m = CreateCompatibleDC(dc);
+    zero(&bi, sizeof bi);
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biWidth = WIDE;
+    bi.h.biHeight = -HIGH;
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = 24;
+    static BYTE was[WIDE * HIGH * 3];
+    BYTE *now;
+    HBITMAP b = CreateDIBSection(m, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&now, NULL, 0);
+    HGDIOBJ old = SelectObject(m, b);
+    DWORD seed = 3;
+    for (int i = 0; i < WIDE * HIGH * 3; i++)       /* the eight bright colours */
+        seed = seed * 1103515245 + 12345, was[i] = seed & 0x100000 ? 255 : 0;
+    for (int k = 0; k < 8; k++) {
+        int dx = by[k].x, dy = by[k].y, bad = 0;
+        SetDIBitsToDevice(dc, 0, 0, WIDE, HIGH, 0, 0, 0, HIGH, was, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+        BitBlt(dc, dx, dy, WIDE, HIGH, dc, 0, 0, SRCCOPY);
+        BitBlt(m, 0, 0, WIDE, HIGH, dc, 0, 0, SRCCOPY);
+        GdiFlush();
+        for (int y = 0; y < HIGH; y++)
+            for (int x = 0; x < WIDE; x++) {
+                int fx = x - dx, fy = y - dy, hidden = fx < 0 || fy < 0 || fx >= WIDE || fy >= HIGH;
+                POINT p = { x, y }, q = { fx, fy };
+                for (int i = 0; i < 3; i++)
+                    hidden |= PtInRect(&holes[i], p) || PtInRect(&holes[i], q);
+                if (!hidden)
+                    for (int c = 0; c < 3; c++)
+                        bad += now[(y * WIDE + x) * 3 + c] != was[(fy * WIDE + fx) * 3 + c];
+            }
+        if (bad) {
+            char t[80];
+            wsprintfA(t, "a window with holes moved by %d, %d: %d wrong", dx, dy, bad);
+            fail(281, t);
+        }
+    }
+    SelectObject(m, old);
+    DeleteObject(b);
+    DeleteDC(m);
+    ReleaseDC(w, dc);
+    DestroyWindow(w);
+    pump();
+}

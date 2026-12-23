@@ -10,16 +10,22 @@ enum { CELL_ASK = 0x40 };
 static u8 near_cell[32 * 32 * 32];
 static u32 cell_red[256], cell_green[256], cell_blue[256];
 
-static void near_cells_init(void)
+static void cells_init(void)
 {
     if (cell_red[255])
         return;
-    memset(near_cell, CELL_ASK, sizeof near_cell);
     for (u32 i = 0; i < 256; i++) {
         cell_blue[i] = i >> 3;
         cell_green[i] = i >> 3 << 5;
         cell_red[i] = i >> 3 << 10;
     }
+}
+
+static void near_cells_init(void)
+{
+    cells_init();
+    if (!near_cell[0])
+        memset(near_cell, CELL_ASK, sizeof near_cell);
 }
 
 static u8 near_ask(const u8 *p)
@@ -95,10 +101,63 @@ static __attribute__((noinline)) void high_row(u8 *q, const u8 *p, int step, int
             *o++ = (u16)((p[2] & 0xF8) << 7 | (p[1] & 0xF8) << 2 | p[0] >> 3);
 }
 
-/* n pixels at p, src's and of 24 or 32 bits, as dst's to q: what
+/* n pixels at p, of src's more than 8 bits, as those of 8 bits that map has
+ * for their cells to q; ask(what, cell) for a cell where it has 0 */
+static __attribute__((noinline)) void cell_row(u8 *q, const u8 *map, u32 (*ask)(void *, u32), void *what,
+                                               const struct surf *src, const u8 *p, int n)
+{
+#define ROW(STEP, CELL)                                                                 \
+    _Pragma("GCC unroll 4")                                                             \
+    for (int i = 0; i < n; i++, p += STEP) {                                            \
+        u32 cell = CELL, v = map[cell];                                                 \
+        if (__builtin_expect(!v, 0))                                                    \
+            v = ask(what, cell);                                                         \
+        q[i] = (u8)v;                                                                   \
+    }
+    if (src->bpp == 16 && src->gmask == 0x7E0)
+        ROW(2, ((u32)*(const u16 *)p >> 1 & 0x7FE0) | (p[0] & 31))
+    else if (src->bpp == 16)
+        ROW(2, *(const u16 *)p & 0x7FFF)
+    else if (src->bpp == 24)
+        ROW(3, cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]])
+    else
+        ROW(4, cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]])
+#undef ROW
+}
+
+static int cell_source(const struct surf *s)
+{
+    return s->bpp >= 24 || (s->bpp == 16 && (s->gmask == 0x7E0 || s->gmask == 0x3E0));
+}
+
+/* n pixels at p, src's and of more than 8 bits, to q, a bitmap like the
+ * 8-bit screen, in the colours of d's logical palette. 0: not these. */
+static u32 pal_ask(void *d, u32 cell)
+{
+    return pal_screen_index(d, RGB(cell >> 7 & 0xF8, cell >> 2 & 0xF8, cell << 3 & 0xF8));
+}
+int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int n)
+{
+    const u8 *map = cell_source(src) ? pal_cells(d) : NULL;
+    if (!map)
+        return 0;
+    cells_init();
+    cell_row(q, map, pal_ask, (void *)d, src, p, n);
+    return 1;
+}
+
+/* n pixels at p, src's and of more than 8 bits, as dst's to q: what
  * conv_pixels makes of them. 0: not for these two. */
 int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n)
 {
+    if (dst->bpp == 8 && own_table(dst) && cell_source(src)) {
+        struct own_cells *o = own_of(dst);
+        if (!o)
+            return 0;
+        cells_init();
+        cell_row(q, o->map, own_ask, o, src, p, n);
+        return 1;
+    }
     if (src->bpp < 24)
         return 0;
     if (dst->bpp == 16 && (dst->gmask == 0x7E0 || dst->gmask == 0x3E0)) {
