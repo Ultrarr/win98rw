@@ -124,7 +124,7 @@ static char *load(const char *file, u32 *len, int prepare, int *own)
     if (ic.raw && GetTickCount() - ic.tick >= INI_CACHE_MS)
         ini_changed();
     if (!ic.raw || stricmp_(ic.path, path)) {
-        HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         if (h == INVALID_HANDLE_VALUE)
             return 0;
         /* An unreadable existing file must not be rewritten as an empty

@@ -53,14 +53,18 @@ Installers copy Microsoft's versions of `MSVCRT.DLL`, `OLEAUT32.DLL`,
 `COMCTL32.DLL` and others into `C:\WINDOWS\SYSTEM`. Ours are in
 `C:\WINDOWS`, and KERNEL32 keeps using them:
 
-- A DLL named without a path is looked for in the program's folder,
-  `C:\WINDOWS`, then `C:\WINDOWS\SYSTEM`. A program that is itself in
-  `C:\WINDOWS\SYSTEM` (`REGSVR32`, installers' helpers) does not look
-  there first: its folder comes last, in its turn as the system folder.
+- A DLL named without a path is looked for in the program's folder, the
+  current one, `C:\WINDOWS`, `C:\WINDOWS\SYSTEM` and `PATH`. The names
+  that Windows 98 always takes from the system (KERNEL32, OLE32, VERSION
+  and others) skip the first two. A program that is itself in
+  `C:\WINDOWS\SYSTEM` (`REGSVR32`, installers' helpers), or has it as its
+  current folder, does not look there first.
 - A DLL named with a path into `C:\WINDOWS\SYSTEM` (as in
   `regsvr32 C:\WINDOWS\SYSTEM\oleaut32.dll`) is ours when `C:\WINDOWS`
   has one by that name. Programs (`.EXE`) are not redirected.
-- A DLL already loaded is found by its name, whatever path is given.
+- A DLL already loaded is found by its name when no path is given. With a
+  path only that very file will do
+  ([DLLs of the same name](testing/win32.md#dlls-of-the-same-name)).
 
 Our `OLEAUT32.DLL` has `DllRegisterServer` and `DllUnregisterServer`
 that succeed and write nothing.

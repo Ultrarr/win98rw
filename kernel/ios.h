@@ -415,6 +415,7 @@ struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 /* ios.c, for the rest of the kernel */
 void ios_services(void);            /* the built-in IOS device and the kernel's disks as DCBs */
 void ios_boot(void);                /* after the static VxDs: port and value-added drivers */
+int ios_next_timeout(u32 *due);
 void ios_timer(void);               /* every timer tick: the AEP timer events */
 int ios_drive(u32 drive);             /* IOS has a device for the drive: 1, 2 one with removable media */
 struct vrp *ios_get_vrp(u32 drive);   /* a new volume's parameters (IRS_GET_VRP), NULL if no device */

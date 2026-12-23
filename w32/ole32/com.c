@@ -179,7 +179,8 @@ static HRESULT get_dll(const char *name, getco_t *get)
             *get = dlls[i].get;
             return S_OK;
         }
-    HMODULE h = LoadLibraryA(name);
+    /* the flag: the program's DLL of that name, not the system's (KERNEL32) */
+    HMODULE h = LoadLibraryExA(name, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!h)
         return CO_E_DLLNOTFOUND;
     getco_t g = (getco_t)(void *)GetProcAddress(h, "DllGetClassObject");
@@ -442,7 +443,7 @@ EXPORT HINSTANCE WINAPI CoLoadLibrary(LPOLESTR name, BOOL autofree)
     char a[MAX_PATH];
     if (!name || !WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL))
         return NULL;
-    return LoadLibraryA(a);
+    return LoadLibraryExA(a, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
 }
 
 EXPORT void WINAPI CoFreeLibrary(HINSTANCE h)

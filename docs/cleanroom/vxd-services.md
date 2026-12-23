@@ -1587,7 +1587,7 @@ See the [440BX and test miniport checks](../testing/gart.md).
 | 0Fh `Schedule_VM_Event`, 11h `Call_VM_Event` | EBX VM, ESI, EDX | ESI handle |
 | 14h `Call_Priority_VM_Event`, 15Ah `Call_Restricted_Event` | EAX boost, EBX VM (or thread), ECX flags, EDX, ESI, EDI time-out | ESI handle |
 | 12h, 13h, 15h, 15Bh `Cancel_Global/VM/Priority_VM/Restricted_Event` | ESI handle (0 allowed) | |
-| 3Ch `Set_Global_Time_Out`, 0FEh `Set_Async_Time_Out` | EAX ms, EDX, ESI | ESI handle, 0 on failure |
+| 3Ch `Set_Global_Time_Out`, 0FEh `Set_Async_Time_Out` | EAX ms, EDX, ESI | ESI handle, 0 on failure and for 0 ms (SE, all four kinds) |
 | 3Dh `Set_VM_Time_Out` | EAX ms, EBX VM, EDX, ESI | ESI handle |
 | 3Eh `Cancel_Time_Out` | ESI handle (0 allowed) | |
 | 161h `Time_Slice_Sleep` | EAX ms | |
@@ -1605,6 +1605,45 @@ the PIT at 55 ms, the stamps were up to 55 ms late, where SE's are on
 time); nothing runs inside the scheduling call, so the Call_ services always return a handle; priority conditions and
 time-outs of priority events are not needed (the callback sees CF
 clear); `Time_Slice_Sleep` runs what is due and returns.
+
+#### How exact time-outs are
+
+Measured on Windows 98 SE on QEMU's Pentium and 486 with an idle desktop
+(QuickInstall 1.1.0). A probe VxD set 20 time-outs of each length, one
+after another, and read `VTD_Get_Real_Time` before and in the callback.
+
+- SE's PIT keeps one period, whether a time-out waits or not: 5 ms (a
+  count of 5965, 200 interrupts a second) in three of seven boots of the
+  same disk, 1 ms, which it also has during the start, in the other four.
+  What makes the difference is not known.
+- A time-out runs at the first timer interrupt after it is due: 0 to 5 ms
+  late, 0 to 1 ms with the PIT at 1 ms. ECX is that delay. Global, VM,
+  thread and asynchronous time-outs do not differ.
+- 0 ms gives no time-out: the handle is 0 and nothing is called.
+
+| Time-out | SE at 5 ms, delay from the call | win98rw before | win98rw now |
+|---|---:|---:|---:|
+| 1 ms | 4.2–5.2 ms | 54.6–55.0 ms | 1.6–8.2 ms |
+| 5 ms | 4.8–10.2 ms | 54.5–55.0 ms | 4.8–9.1 ms |
+| 10 ms | 9.5–15.4 ms | 54.4–55.2 ms | 9.3–10.3 ms |
+| 20 ms | 19.7–25.3 ms | 54.7–55.0 ms | 19.5–20.5 ms |
+| 50 ms | 49.8–55.1 ms | 54.7–55.1 ms | 49.6–50.0 ms |
+| 100 ms | 99.6–105.0 ms | 109.6–109.9 ms | 99.6–100.2 ms |
+
+(Shortest and longest of 20, SE on the Pentium, win98rw on the 486; 1 ms
+includes a late callback of the host.)
+
+Ours takes the coarser of SE's two steps, 5 ms, without its 200
+interrupts a second (our choice). The PIT stays
+at the period the VMs and programs want, 55 ms on an idle desktop. Where
+an event waits or a time-out is due, `vtd_arm` (`kernel/vtd.c`) programs
+one interrupt more, at the next multiple of 5 ms, and then the rest of
+the 55 ms, so the VMs' own ticks stay where they were. Several time-outs
+in the same step share the interrupt. One due less than 1 ms before the
+regular tick waits for that. IOS's asynchronous time-outs use the same
+steps. With the PIT at 5 ms or faster nothing is added. While the PC speaker plays samples the PIT is
+not touched; the kernel's timer comes after fewer samples instead.
+[What it costs](../BENCH.md#time-outs-of-vxds).
 
 ### 14.4 The rest
 
@@ -1677,9 +1716,9 @@ Application time, posted messages and calls into 16-bit DLLs (SHELL 6,
 | VWIN32 0Eh, 10h `_Set/_ResetWin32Event` (EAX) | sets or clears it; EAX = 1, 0 for a handle that is not an event |
 | VWIN32 14h `_CloseVxDHandle` (EAX) | nothing to free; EAX as above |
 | VWIN32 11h, 12h, 1Ah: waits and the error box | [section 25.6](#256-vwin32-waits-and-the-error-box) |
-| VTD 0 `Get_Version` | EAX = 0400h, EBX = 1 and ECX = 55 (fastest and slowest period, ms) |
-| VTD 2 `Get_Interrupt_Period` | EAX = the PIT's period in ms (at least 1) |
-| VTD 3 `Begin_Min_Int_Period` (EAX ms), 4 `End_Min_Int_Period` | the PIT runs at least this fast until the matching End; the shortest of all requests counts. CF for 0 or more than 55 ms. An End too many is no error (SE). DEVTEST: 20 time-outs of 10 ms in a row take 272 ms on SE and 1071 ms here without a request (our PIT stays at 55 ms, SE's was at 5 ms), 239 and 199 ms after Begin 5 |
+| VTD 0 `Get_Version` | EAX = 0400h, EBX = 1 and ECX = 54 (fastest and slowest period, ms; as SE) |
+| VTD 2 `Get_Interrupt_Period` | EAX = how exact time-outs are, in ms: the PIT's period, at least 1 and at most 5, SE's |
+| VTD 3 `Begin_Min_Int_Period` (EAX ms), 4 `End_Min_Int_Period` | time-outs are at least this exact until the matching End; the shortest of all requests counts. They are exact to 5 ms without a request ([below](#how-exact-time-outs-are)), so only 1 to 4 ms make the PIT faster. CF for 0 or more than 54 ms (SE). An End too many is no error (SE). DEVTEST checks it: 20 time-outs of 10 ms in a row take 201 ms here and 218 to 272 ms on SE |
 | VTD 5, 6, 8: trapping, the date | [section 25.2](#252-vtd-v86mmgr-and-pageswap) |
 | VTD 7 `Get_Real_Time` | EDX:EAX = PIT counts (0.838 us) since boot |
 | VKD 1 `Define_Hot_Key`, 2 `Remove_Hot_Key` | a handle, CF clear; the key never fires (the desktop's keyboard is ring 3's) |

@@ -274,10 +274,17 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         d3d_trace = n && n < sizeof v && v[0] != '0';
         /* under the DirectX call logger (docs/directx/dxlog.md) the
          * module named DDRAW.DLL is the logger and ours is its copy
-         * DDRAW_.DLL next to the program */
+         * DDRAW_.DLL next to the program. Another DDRAW.DLL of the
+         * program's own may have loaded the system's by its path. */
         HMODULE dd = GetModuleHandleA("DDRAW.DLL");
-        if (dd && !GetProcAddress(dd, "W98RW_DDSurfaceLcl"))
-            dd = GetModuleHandleA("DDRAW_.DLL");
+        if (dd && !GetProcAddress(dd, "W98RW_DDSurfaceLcl")) {
+            char sys[MAX_PATH];
+            UINT n = GetSystemDirectoryA(sys, sizeof sys - sizeof "\\DDRAW.DLL");
+            lstrcpyA(sys + n, "\\DDRAW.DLL");
+            dd = GetModuleHandleA(sys);
+            if (!dd)
+                dd = GetModuleHandleA("DDRAW_.DLL");
+        }
         if (!dd)
             return FALSE;
         dd_driver3d = (W98RW_DDDRIVER3D)(void *)GetProcAddress(dd, "W98RW_DDDriver3D");

@@ -236,12 +236,18 @@ static void dispatch(struct regs *r)
         }
         if (!irq)
             vpicd_sync_sys();       /* the system VM's direct PIC mask writes */
-        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {
-            if ((ata_lines >> irq & 1) && (from_v86 || from_client))
+        if (irq > 2) {
+            u8 held = vtd_hold;
+            vtd_hold = 1;           /* the timer is set once, for what is left after vmmev_run */
+            int taken = vpicd_hw_int(irq, from_v86 || from_client);
+            if (taken && (ata_lines >> irq & 1) && (from_v86 || from_client))
                 kio_irq_wake(r);    /* a thread or VM whose read just ended */
-            if (from_v86 || from_client)
+            if (taken && (from_v86 || from_client))
                 vmmev_run();        /* the events its VxD scheduled run now, not at the next tick */
-            return;                 /* a VxD owns it, or a VM that does not run */
+            vtd_hold = held;
+            vtd_arm();
+            if (taken)
+                return;             /* a VxD owns it, or a VM that does not run */
         }
         if ((from_v86 || from_client) && irq <= 1) {
             v86_stats_irq++;

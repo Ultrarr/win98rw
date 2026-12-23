@@ -130,7 +130,7 @@ static int split_lines(char *t, char **out, int max)
 
 static int inf_load(struct inf *in, const char *path)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE)
         return ERR_IP_INF_NOT_FOUND;
     DWORD size = GetFileSize(h, 0), got = 0;

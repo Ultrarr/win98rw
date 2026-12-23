@@ -582,6 +582,13 @@ does for pictures. Not started:
   system, and `VirtualAlloc`, `VirtualProtect`, `VirtualFree` and
   `VirtualQuery` follow SE's rules for protections and types
   ([Less common exports](../testing/win32.md#less-common-exports))
+- [x] Done (#634): a DLL named by its path is that file even if another
+  DLL of the same name is loaded, and the search order, `FreeLibrary` and
+  `GetModuleHandle` follow SE
+  ([DLLs of the same name](../testing/win32.md#dlls-of-the-same-name)).
+  Share modes between opens of one file, the attributes of a file created
+  again ([disk.md](../cleanroom/disk.md)) and the protection of mapped views
+  do too
 - [x] Done (#620): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
   programs ([subst.md](../cleanroom/subst.md)), `FatalExit`, `UTRegister`
   and `UTUnRegister`, and KERNEL32's ordinals 93 to 98, the

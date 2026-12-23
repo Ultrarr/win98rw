@@ -62,6 +62,9 @@ case $suite in
     apis)
         run=('W32RUN APIPROBE /T /C')
         expect=('APIPROBE: PASS') ;;
+    dlls)
+        run=('W32RUN DLLPROB /T')
+        expect=('DLLPROB: PASS') ;;
     start)
         run=('W32RUN STRTPROB /T')
         expect=('STRTPROB: PASS') ;;

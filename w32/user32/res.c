@@ -180,7 +180,7 @@ EXPORT HBITMAP WINAPI LoadBitmapW(HINSTANCE h, LPCWSTR name)
 /* a whole file in memory (freed with mem_free) */
 static BYTE *read_file(LPCSTR name, DWORD *size)
 {
-    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return NULL;
     DWORD n = GetFileSize(f, NULL), got = 0;

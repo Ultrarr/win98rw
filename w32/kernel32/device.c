@@ -261,7 +261,7 @@ static HANDLE vxd_handle(u32 b)
 /* the file's image, read into the heap: its size, 0 if not found */
 static u32 vxd_read(const char *path, u8 **out)
 {
-    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return 0;
     DWORD n = GetFileSize(f, NULL), got = 0;

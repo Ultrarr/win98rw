@@ -1991,9 +1991,22 @@ static void s_async_timeout(struct sregs *f)
             if (tos[i].cb && i >= to_top)
                 to_top = i + 1;
             f->esi = (u32)&tos[i];
+            vtd_arm();
             return;
         }
     f->esi = 0;
+}
+
+/* when the first of them is due (vtd_ms), for the timer; 0: none waits */
+int ios_next_timeout(u32 *due)
+{
+    int any = 0;
+    for (u32 i = 0; i < to_top; i++)
+        if (tos[i].cb && (!any || (int)(tos[i].due - *due) < 0)) {
+            any = 1;
+            *due = tos[i].due;
+        }
+    return any;
 }
 
 void ios_poll(void)

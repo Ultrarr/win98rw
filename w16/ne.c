@@ -424,7 +424,7 @@ int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len)
 
 static u8 *read_file(const char *path, u32 *len)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u32 n = GetFileSize(h, 0);

@@ -35,7 +35,8 @@ static const char *ext_of(const char *p)
 }
 
 /* What find_program found: 1 a Win32 program, which pe_probe has left open
- * for the loader, 2 another file */
+ * for the loader, 2 another file, 3 one that another open keeps from
+ * being read */
 static int prog_kind;
 
 static int is_file(const char *p)
@@ -110,7 +111,7 @@ static int find_program(char *out, const char *name)
 /* Hands the screen to a DOS program and takes it back, if USER32 has it */
 static void dos_screen(int to_dos)
 {
-    struct module *u = mod_by_name("USER32.DLL");
+    struct module *u = mod_shared("USER32.DLL");
     if (!u)
         return;
     if (to_dos) {
@@ -295,7 +296,7 @@ static int dos_exec(const char *path, const char *tail, const char *env, DWORD *
  * Windows program or DLL */
 static int is_ne(const char *p)
 {
-    HANDLE h = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u8 b[64];
@@ -349,7 +350,7 @@ static int pif_target(const char *pif, const char *tail, char *line, u32 linesz,
 {
     u8 b[0x171];
     char full[MAX_PATH], prog[MAX_PATH], sdir[MAX_PATH], parm[80];
-    HANDLE f = CreateFileA(pif, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(pif, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return 0;
     DWORD got = 0;
@@ -489,6 +490,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     int pif = 0;
     if (!found) {
         SETERR(ERROR_FILE_NOT_FOUND);
+    } else if (prog_kind == 3) {
+        SETERR(ERROR_SHARING_VIOLATION);
     } else if (!stricmp_(ext_of(path), ".PIF")) {
         pe_probe_end();
         pif = pif_depth < 2 && pif_target(path, tail, pif_line, sizeof pif_line, pif_dir);
