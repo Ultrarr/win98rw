@@ -106,6 +106,13 @@ void owner(const char *me)
     kinds("a mapping's", "apiprobe kind");
     CloseHandle(h);
 
+    HANDLE copy = 0;
+    CLR;
+    BOOL ok = DuplicateHandle((HANDLE)0x7777, GetCurrentThread(), GetCurrentProcess(), &copy, 0, FALSE,
+                              DUPLICATE_SAME_ACCESS);
+    e = err();
+    say("API DuplicateHandle, no source process: %d %s", ok != 0, e);
+
     int n = 0;
     while (n < 1000 && (many[n] = plain()))
         n++;
