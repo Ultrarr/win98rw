@@ -14,7 +14,7 @@ static struct {
 static void vflat_invalidate(void)
 {
     if (flat.base) {
-        mm_unmap_n(flat.base, flat.size >> 12, 0);
+        mm_window(flat.base, 0, 0, flat.size >> 12);
         flat.mapped[0] = flat.mapped[1] = 0;
         flat.last[0] = flat.last[1] = flat.last[2] = flat.last[3] = 0;
     }
@@ -47,31 +47,35 @@ static u32 vflat_place(u32 off)
     return off & ~(VFLAT_WINDOW - 1);
 }
 
+static u32 vflat_pages(u32 at)
+{
+    u32 left = flat.base + flat.size - at;
+    return (left < VFLAT_WINDOW ? left : VFLAT_WINDOW) >> 12;
+}
+
+/* A line down the screen comes here every 51 rows, so this counts: few
+ * port accesses, and mm_window. */
 static int vflat_map(uptr lin)
 {
     if (lin - flat.base >= flat.size)
         return 0;
     u32 at = flat.base + vflat_place(lin - flat.base), slot = flat.next;
-    if (flat.mapped[slot]) {
-        u32 left = flat.base + flat.size - flat.mapped[slot];
-        mm_unmap_n(flat.mapped[slot], (left < VFLAT_WINDOW ? left : VFLAT_WINDOW) >> 12, 0);
-    }
+    if (flat.mapped[slot])
+        mm_window(flat.mapped[slot], 0, 0, vflat_pages(flat.mapped[slot]));
     flat.mapped[slot] = 0;
     if (!flat.away) {
         u8 idx = inb(0x3ce);
         outb(0x3ce, 0x0b);
         u8 mode = inb(0x3cf);
-        outb(0x3cf, mode | 1);
-        outb(0x3ce, 9 + slot);
-        outb(0x3cf, (at - flat.base) >> ((mode & 0x20) ? 14 : 12));
+        if (!(mode & 1))
+            outb(0x3cf, mode | 1);
+        outw(0x3ce, (u16)((9 + slot) | ((at - flat.base) >> ((mode & 0x20) ? 14 : 12)) << 8));
         outb(0x3ce, idx);
     }
-    u32 n = flat.base + flat.size - at;
-    for (u32 i = 0; i < VFLAT_WINDOW && i < n; i += 4096)
-        if (!mm_map_user(at + i, flat.away ? flat.away : 0xa0000 + slot * VFLAT_WINDOW + i, 1)) {
-            mm_unmap_n(at, i >> 12, 0);
-            return 0;
-        }
+    if (!mm_window(at, flat.away ? flat.away : 0xa0000 + slot * VFLAT_WINDOW, flat.away ? 0 : 4096, vflat_pages(at))) {
+        mm_window(at, 0, 0, vflat_pages(at));
+        return 0;
+    }
     flat.mapped[slot] = at;
     flat.next ^= 1;
     return 1;

@@ -442,8 +442,7 @@ static int convert_rows(struct surf *dst, int dy0, struct surf *src, int y, int 
             int k = w - x < ROW_CHUNK ? w - x : ROW_CHUNK;
             src_pixels(src, y, x, k, pal ? map : NULL, v);
             if (!pal && !same)
-                for (int i = 0; i < k; i++)
-                    v[i] = bmp_color(dst, px_rgb(src, v[i]), 0);
+                conv_pixels(dst, src, 0, v, k);
             px_row_put(dst, dy0 + y, x, k, v);
         }
     }
@@ -556,7 +555,10 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         t.bits = (u8 *)bits + (t.h - 1) * (-s.pitch);
         from = full - (int)start - (int)lines;
     }
-    int wait = turn_ && !b->is_screen;
+    int wait = turn_ && !b->is_screen, same = b->bpp == t.bpp && b->bpp <= 8;
+    u32 map[256], v[ROW_CHUNK];
+    for (int i = 0; b->bpp <= 8 && i < 1 << b->bpp; i++)
+        map[i] = same ? (u32)i : px_color(&t, px_rgb(b, (u32)i));
     struct part part = { 0 };
     for (int y = 0; y < (int)lines; y++) {
         if (wait && y && turn_due()) {      /* the bitmap may be gone afterwards */
@@ -565,9 +567,13 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             b = bmp(hb);
         }
         if (from + y >= 0 && from + y < b->h && ++copied)
-            for (int x = 0; x < t.w; x++)
-                px_put(&t, x, y, b->bpp == t.bpp && b->bpp <= 8 ? px_get(b, x, from + y)
-                                                            : px_color(&t, px_rgb(b, px_get(b, x, from + y))));
+            for (int x = 0, k; x < t.w; x += k) {
+                k = imin(t.w - x, ROW_CHUNK);
+                src_pixels(b, from + y, x, k, map, v);
+                if (b->bpp > 8)
+                    conv_pixels(&t, b, 0, v, k);
+                px_row_put(&t, y, x, k, v);
+            }
     }
     return copied;          /* the scan lines there were in the bitmap */
 }

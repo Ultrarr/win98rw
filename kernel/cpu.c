@@ -308,6 +308,11 @@ struct { u32 esp; u16 ss; } PACKED espfix_ptr;
 int isr_dispatch(struct regs *r)
 {
     int to_vm = (r->eflags & EFL_VM) || (r->cs & 3) == 3;
+    /* a bank of the display driver's frame buffer: nothing else changes,
+     * and drawing meets hundreds of them a second */
+    if (r->vec == 14 && !(r->err & 1) && !(r->eflags & EFL_VM) && (r->cs & 3) == 3 && dpmi_ss_big((u16)r->ss) &&
+        vflat_fault(read_cr2()))
+        return 0;
     /* The 486 can leave the high halves of segment slots intact on
      * interrupt entry. Clear them before anyone uses a V86 segment as
      * a paragraph address, including the #GP instruction fetch. */

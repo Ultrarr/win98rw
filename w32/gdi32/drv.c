@@ -5,12 +5,12 @@
  * minidriver, loaded with W16HOST.DLL. GDI32 enables it instead of
  * setting a VESA mode: the driver sets the mode, and GDI32 hands it
  * screen to screen copies and fills: solid, dithered and patterned, with
- * the raster operations that have no source. What the driver only passes
- * on to the DIB engine GDI32 stops asking for (drv_can). W98RW_DISPLAY=OFF:
- * no driver. In 8-bit modes the driver also gets plain strings (ExtTextOut
- * with a FONTINFO made from our .FON fonts). Everything else GDI32
- * draws into the frame buffer itself, after the driver's BeginAccess has
- * waited for the accelerator. W98RW_W16TRACE=1 logs the driver's calls.
+ * the raster operations that have no source, and solid lines one pixel
+ * wide. What the driver only passes on to the DIB engine GDI32 stops
+ * asking for (drv_can, drv_can_line). W98RW_DISPLAY=OFF: no driver.
+ * Everything else, text too, GDI32 draws into the frame buffer itself,
+ * after the driver's BeginAccess has waited for the accelerator.
+ * W98RW_W16TRACE=1 logs the driver's calls.
  * The driver's memory is in the shared arena (W16HOST allocates there),
  * so every process draws through the same enabled driver.
  * Specification: docs/cleanroom/win16-display.md, sections 5 and 6.
@@ -33,7 +33,7 @@ static u32 (WINAPI *map_ls)(const void *, u32);
 static void (WINAPI *unmap_ls)(u32);
 static void *(WINAPI *map_sl)(u32);
 static void (WINAPI *screen_switch)(int);
-static u32 fn_bitblt, fn_realize, fn_disable, fn_text, fn_control;
+static u32 fn_bitblt, fn_realize, fn_disable, fn_control, fn_output;
 static u32 pdev, dmode, begin_acc;
 static u8 *pdev_mem;
 
@@ -257,118 +257,71 @@ int drv_tile(const RECT *r, const u32 px[64], u32 code)
     return brush_blt(r, code, 1, tile16, h);
 }
 
+/* Solid lines one pixel wide go to the driver's Output as a polyline of
+ * up to LINE_POINTS points (the last is left out, as in GDI). Drivers of chips
+ * without a line engine hand it to the DIB engine, which refuses: GDI32's
+ * own loop is quicker. */
+#define PEN_BYTES 12
+static struct lineargs {
+    short pt[LINE_POINTS][2], clip[4];
+    u8 lp[10];                      /* LOGPEN: PS_SOLID, one pixel, black */
+    u8 pen[PEN_BYTES + 32];         /* the engine's physical pen: its colour is the last dword */
+    short dm[24];                   /* DRAWMODE */
+} *la;
+static u32 la16;
+static int line_refused, pen_bpp;
+#define LA(f) (la16 + (u32)__builtin_offsetof(struct lineargs, f))
+
+int drv_can_line(void)
+{
+    return drv_on && !screen_away && fn_output && screen.bpp != 32 && line_refused < ENGINE_MAX;
+}
+
+int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
+{
+    if (!la) {
+        la = mem_alloc(sizeof *la);
+        la16 = map_ls(la, sizeof *la);
+        la->dm[1] = TRANSPARENT;
+    }
+    if (pen_bpp != screen.bpp) {
+        u16 a[9] = { hi(pdev), lo(pdev), 1, hi(LA(lp)), lo(LA(lp)), hi(LA(pen)), lo(LA(pen)), 0, 0 };
+        in_call++;
+        u32 size = call16(fn_realize, a, 9, NULL);
+        in_call--;
+        if ((u16)size != PEN_BYTES) {      /* a pen of the driver's own */
+            line_refused = ENGINE_MAX;
+            return 0;
+        }
+        pen_bpp = screen.bpp;
+    }
+    memcpy(la->pen + 8, &v, 4);
+    for (int i = 0; i < n; i++) {
+        la->pt[i][0] = (short)p[i].x;
+        la->pt[i][1] = (short)p[i].y;
+    }
+    la->clip[0] = (short)clip->left; la->clip[1] = (short)clip->top;
+    la->clip[2] = (short)clip->right; la->clip[3] = (short)clip->bottom;
+    la->dm[0] = (short)rop2;
+    u32 before = engine_draws ? *engine_draws : 0;
+    u16 a[14] = { hi(pdev), lo(pdev), 18 /* OS_POLYLINE */, (u16)n, hi(LA(pt)), lo(LA(pt)), hi(LA(pen)), lo(LA(pen)),
+                  0, 0, hi(LA(dm)), lo(LA(dm)), hi(LA(clip)), lo(LA(clip)) };
+    in_call++;
+    u16 r = (u16)call16(fn_output, a, 14, NULL);
+    in_call--;
+    busy = 1;
+    if (r && r != 0xFFFF && (!engine_draws || *engine_draws == before)) {
+        line_refused = 0;
+        return 1;
+    }
+    if (++line_refused == ENGINE_MAX)
+        dbgout("gdi: lines at %d bpp: not by the chip\n", screen.bpp);
+    return 0;
+}
+
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
 {
     bitblt(dx, dy, pdev, sx, sy, w, h, 0x00CC0020, 0);
-}
-
-/* GDI's realized raster font (FONTINFO) for a face: the .FNT header from
- * dfType on in the 3.0 layout, the character table of 6-byte entries with
- * offsets from the start of the FONTINFO, then the glyphs (made bold the
- * way draw_text makes them, when bold) */
-#define FI_HEAD 82
-static u32 font_for(struct face *f, int bold)
-{
-    if (f->drv_font[bold])
-        return f->drv_font[bold] == 1 ? 0 : f->drv_font[bold];
-    f->drv_font[bold] = 1;
-    if (!f->fnt)
-        return 0;
-    int nc = f->last - f->first + 1, h = f->h;
-    u32 size = FI_HEAD + (u32)(nc + 1) * 6;
-    for (int c = f->first; c <= f->last; c++) {
-        const u8 *g;
-        size += (u32)((glyph(f, (u8)c, &g) + 7) / 8 * h);
-    }
-    if (size > 0xFFF0)
-        return 0;
-    u8 *fi = mem_alloc(size);
-    memcpy(fi, f->fnt + 66, f->ver == 0x300 ? FI_HEAD : 52);
-    if (f->ver != 0x300)
-        *(u32 *)(fi + 52) = (f->pixw ? 0x0001 : 0x0002) | 0x0010;   /* DFF_FIXED/PROPORTIONAL, DFF_1COLOR */
-    *(u32 *)(fi + 35) = 0;                                          /* dfDevice */
-    *(u32 *)(fi + 39) = 0;                                          /* dfFace */
-    u32 pf = map_ls(fi, size), off = FI_HEAD + (u32)(nc + 1) * 6;
-    *(u32 *)(fi + 47) = off;                                        /* dfBitsOffset */
-    *(u32 *)(fi + 43) = pf + off;                                   /* dfBitsPointer */
-    for (int c = f->first; c <= f->last; c++) {
-        const u8 *g;
-        int w = glyph(f, (u8)c, &g), cols = (w + 7) / 8;
-        u8 *e = fi + FI_HEAD + (c - f->first) * 6;
-        *(u16 *)e = (u16)w;
-        *(u32 *)(e + 2) = off;
-        if (g)
-            memcpy(fi + off, g, (u32)(cols * h));
-        if (g && bold)
-            for (int k = cols - 1; k >= 0; k--)
-                for (int r = 0; r < h; r++) {
-                    u8 *b = fi + off + k * h + r;
-                    *b |= (u8)(*b >> 1);
-                    if (k && (g[(k - 1) * h + r] & 1))
-                        *b |= 0x80;
-                    if (k == cols - 1)
-                        *b &= (u8)(0xFF00u >> (w - k * 8));
-                }
-        off += (u32)(cols * h);
-    }
-    *(u32 *)(fi + FI_HEAD + nc * 6 + 2) = off;
-    f->drv_font[bold] = pf;
-    return pf;
-}
-
-/* the arguments of a text call, where the driver can reach them */
-static struct textargs {
-    u8 s[DRV_TEXT_MAX];
-    short adv[DRV_TEXT_MAX];
-    short clip[4];
-    struct {
-        short rop2, bkmode;
-        u32 bkcolor, textcolor;
-        short tbreakextra, breakextra, breakerr, breakrem, breakcount, charextra;
-        u32 lbkcolor, ltextcolor, icm;
-        short stretchmode;
-        u32 miter;
-    } __attribute__((packed)) dm;
-    short xform[16];
-} *ta;
-static u32 ta16;
-
-int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *adv, u32 index,
-             const struct face *cf, int bold)
-{
-    struct face *f = (struct face *)cf;
-    if (!fn_text || n <= 0 || n > DRV_TEXT_MAX)
-        return 0;
-    u32 font = font_for(f, bold);
-    if (!font)
-        return 0;
-    if (!ta) {
-        ta = mem_alloc(sizeof *ta);
-        ta16 = map_ls(ta, sizeof *ta);
-    }
-    memcpy(ta->s, s, (u32)n);
-    memcpy(ta->adv, adv, (u32)n * 2);
-    ta->clip[0] = (short)clip->left;
-    ta->clip[1] = (short)clip->top;
-    ta->clip[2] = (short)clip->right;
-    ta->clip[3] = (short)clip->bottom;
-    memset(&ta->dm, 0, sizeof ta->dm);
-    ta->dm.rop2 = R2_COPYPEN;
-    ta->dm.bkmode = TRANSPARENT;
-    ta->dm.textcolor = ta->dm.ltextcolor = index & 0xFF;
-    ta->xform[0] = (short)f->h;
-    ta->xform[1] = (short)f->avgw;
-    ta->xform[4] = (short)(bold ? FW_BOLD : f->weight);
-    u32 ps = ta16 + (u32)__builtin_offsetof(struct textargs, s), pa = ta16 + (u32)__builtin_offsetof(struct textargs, adv);
-    u32 pc = ta16 + (u32)__builtin_offsetof(struct textargs, clip), pd = ta16 + (u32)__builtin_offsetof(struct textargs, dm);
-    u32 px = ta16 + (u32)__builtin_offsetof(struct textargs, xform);
-    u16 a[20] = { hi(pdev), lo(pdev), (u16)x, (u16)y, hi(pc), lo(pc), hi(ps), lo(ps), (u16)n,
-                  hi(font), lo(font), hi(pd), lo(pd), hi(px), lo(px), hi(pa), lo(pa), 0, 0, 0 };
-    in_call++;
-    call16(fn_text, a, 20, NULL);
-    in_call--;
-    busy = 1;
-    return 1;
 }
 
 /* Enable and ReEnable both describe the new primary in the PDEVICE.
@@ -413,6 +366,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
+    line_refused = pen_bpp = 0;
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
@@ -696,7 +650,7 @@ static int enable(const char *name)
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
-    fn_text = proc(m, (const char *)14);
+    fn_output = proc(m, (const char *)8);
     fn_control = proc(m, (const char *)3);
     if (!fn_enable || !fn_bitblt || !fn_realize)
         return 0;

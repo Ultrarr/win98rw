@@ -737,21 +737,20 @@ copy, kept outside the repository:
 - At 16 bpp GDI32 uses the DIBENGINE screen's deDelta or width in
   bytes for pitch. Bit 0040h in deFlags selects RGB565 (S3MM.DRV).
   With it clear the format is RGB555 (CIRRUSMM.DRV on the GD5429).
-  GDI32 passes screen copies and fills to the driver. It draws text
-  itself because the text colours it passes to a driver are palette indices. W98RW_DispInfo reports W98RW_DISP_DRIVER
+  GDI32 passes screen copies, [fills](#fills-through-the-driver) and
+  [lines](#lines-through-the-driver) to the driver. W98RW_DispInfo reports W98RW_DISP_DRIVER
   only while the Win16 driver supplies the active frame buffer.
-- Text through the driver: GDI32 calls `CIRRUSMM.DRV`'s `ExtTextOut` for
-  plain strings on the screen (8 bpp, R2_COPYPEN, no underline or strike
-  out, at most four visible rectangles, one call each); the driver calls
+- Text stays in GDI32 at all depths. Until H08d plain strings in `.FON` fonts went to the
+  driver's `ExtTextOut` at 8 bpp. On the 486 with the GD5429 and the S3 that took 1.9 to 3.5 times as long as
+  GDI32's own loop, which only stores and never reads video memory, and on the S3
+  the result was not always the same. `CIRRUSMM.DRV` calls
   `DIB_ExtTextOutExt`, and its bitmap callback copies the bitmap into
   video memory after the screen (at the address `VDD_DRIVER_REGISTER`
   answered, plus D00h) and colour-expands it from there with the blitter.
   It never sets the blitter's source pitch for that; real chips ignore it
   in colour expansion, but QEMU's Cirrus refuses any blit from video
-  memory whose source pitch is 0. GDI32 therefore makes one screen to
-  screen copy at start (a pixel of the black screen onto its neighbour),
-  which leaves the pitch set. The result is pixel for pixel what our
-  software path draws.
+  memory whose source pitch is 0. GDI32 still makes one screen to
+  screen copy at start, which leaves the pitch set.
 - W16HOST keeps the bases of the selectors it makes, so a 16:16 pointer
   becomes flat without an INT 31h call; asking the DPMI host for every
   pointer made a text call cost more than drawing the string itself.
@@ -1004,8 +1003,28 @@ operations would set the byte that GDI32 keeps 0. The rules:
 - **Stretches.** CIRRUSMM.DRV has RC_STRETCHBLT in its raster caps (EF99h), but the engine
   did all three trial `StretchBlt` calls. GDI32 does not ask.
 
+### Lines through the driver
+
+A solid line one pixel wide goes to the driver's `Output` (ordinal 8) at 8, 16 and 24 bpp,
+in all 16 raster operations of a pen:
+
+- The call is `OS_POLYLINE` (18) with up to 64 points in the program's order, once for each
+  visible rectangle, which is the clip rectangle. Longer polylines go in several calls, a polygon's
+  outline ends at its first point. The last point is left out, as in GDI.
+- The pen comes from `RealizeObject` with a black PS_SOLID LOGPEN. GDI32 writes the pixel
+  value into its colour (offset 8 of the DIB engine's 12 bytes). A driver with a pen of
+  another size gets no lines.
+- W16HOST's `DIB_Output` refuses (-1) what a driver passes on for its own screen, and
+  counts it like the fills. After four in a row GDI32 draws lines itself until the mode
+  changes, and the log says `lines at 8 bpp: not by the chip`.
+- S3MM.DRV draws every line with the chip. Where a line runs between two pixels
+  the chip decides some ties differently from [GDI's rule](pens.md#lines-one-pixel-wide), and a level
+  line to the left also gets its end point. SE's pictures have these pixels, and so do ours. CIRRUSMM.DRV
+  gives all lines to the engine: the GD5429 has no line engine.
+- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens, ellipses and arcs stay in GDI32.
+
 HALTEST compares 240 fills on W16DISP.DRV's screen, which leaves them all to
-the engine, with the same in a memory bitmap, at 8 and 16 bpp. The chips are
+the engine, and 40 pictures of lines with the same in a memory bitmap, at 8 and 16 bpp. The chips are
 checked with [SCRPAINT](../testing/gd5429.md#fills-inversions-patterns-and-stretches).
 
 ### Changing the desktop depth

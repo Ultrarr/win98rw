@@ -63,8 +63,18 @@ static BOOL polyline(struct turns *t, const POINT *p, int n)
     struct stroke s;
     if (stroke_begin(d, &s)) {
         s.t = t;
-        for (int i = 1; i < n && stroke_turn(&s); i++) {
+        POINT q[LINE_POINTS];
+        for (int i = 1, m; i < n && stroke_turn(&s); i++) {
             d = s.d;                    /* s adds ox and oy again */
+            int solid = stroke_solid(&s);
+            for (m = 0; solid && m < LINE_POINTS && i - 1 + m < n; m++) {
+                q[m].x = lx(d, p[i - 1 + m].x) - t->ox;
+                q[m].y = ly(d, p[i - 1 + m].y) - t->oy;
+            }
+            if (solid && stroke_driver(&s, q, m)) {
+                i += m - 2;
+                continue;
+            }
             stroke_seg(&s, lx(d, p[i - 1].x) - t->ox, ly(d, p[i - 1].y) - t->oy, lx(d, p[i].x) - t->ox, ly(d, p[i].y) - t->oy);
         }
         stroke_end(&s);
