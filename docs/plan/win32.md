@@ -526,8 +526,8 @@ does for pictures. Not started:
   Done ([#594](https://github.com/Ultrarr/win98rw/pull/594)): fills at all depths, inversions and patterns go to the driver,
   stretching is faster in GDI32 ([GD5429](../testing/gd5429.md#fills-inversions-patterns-and-stretches),
   [S3](../testing/s3.md#drawing-through-the-driver)). Left: lines, which SE also gives to the driver.
-  Found on the way and open: with S3MM.DRV a [DirectDraw depth change](../testing/s3.md#drawing-through-the-driver) ends in a
-  protection fault, which E02 did not see on 18 December.
+  Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
+  Done ([#PRN](https://github.com/Ultrarr/win98rw/pull/PRN)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
   other palette entries for the same colours.
 - **Speed.** What gives the CPU away is still slow: against SE on the same

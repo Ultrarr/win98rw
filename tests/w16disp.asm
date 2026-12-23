@@ -220,6 +220,9 @@ setpalette:
 reenable:
         prologue
         push    di
+        call    check_mux
+        test    ax, ax
+        jz      .out
         mov     ax, 1684h               ; PM API of the VDD
         mov     bx, 0Ah
         int     2Fh
@@ -353,6 +356,47 @@ validatemode:
         pop     di
         epilogue 4
 %endif
+
+; S3MM.DRV calls INT 2Fh AX=4027h around its mode change, and its own
+; hook returns with a 16-bit IRET. The program that changes the mode need
+; not be the one that enabled the driver (HALTEST /2). AX = 0: failed.
+check_mux:
+        push    si
+        mov     si, sp
+        mov     ax, 352Fh
+        int     21h
+        mov     [old_mux], bx
+        mov     [old_mux + 2], es
+        push    ds
+        push    cs
+        pop     ds
+        mov     dx, .mux
+        mov     ax, 252Fh
+        int     21h
+        pop     ds
+        mov     ax, 4027h
+        int     2Fh
+        push    ax
+        push    ds
+        lds     dx, [old_mux]
+        mov     ax, 252Fh
+        int     21h
+        pop     ds
+        pop     dx
+        xor     ax, ax
+        cmp     dx, 5AA5h
+        jne     .out
+        cmp     sp, si
+        jne     .out
+        inc     ax
+.out:   mov     sp, si
+        pop     si
+        ret
+.mux:   cmp     ax, 4027h
+        je      .ours
+        jmp     far [old_mux]           ; only this driver calls meanwhile: DS is ours
+.ours:  mov     ax, 5AA5h
+        iret
 
 ; Windows 98 VDD_GET_DISPLAY_CONFIG, including the layout used by
 ; ATIR3 and ATI2DRAE. A failed check makes ReEnable fail in DISPCHK.
@@ -813,6 +857,7 @@ request: dw     1234h
 reply:  dw      0
 vdd_api: dd     0
 displayinfo: times 74 db 0
+old_mux: dd     0
 mode_w: dw      640
 mode_h: dw      480
         align   4

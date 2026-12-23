@@ -73,11 +73,11 @@ case $suite in
         # main_boot loads TESTVXD, which reserves a VGA bank after the screen.
         run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'
              'SET W98RW_DISPLAY=W16BANK.DRV' 'W32RUN HALTEST /T /B /A'
-             'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T'
+             'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /T /2'
              'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
         expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS'
                 'HALTEST: banked display driver, [0-9]+ checks: PASS' 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS'
-                'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
+                'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: from a second program: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
                 'HALTEST: driver planar YUV: PASS') ;;
     d3d)
         run=('W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
@@ -141,8 +141,8 @@ if [[ $suite == w16 && $(grep -c '^w16: W16FAIL: LibMain failed' "$log") != 2 ]]
     echo "Missing: two failed LibMain calls for W16FAIL.DLL" >&2
     ok=0
 fi
-if [[ $suite == ddraw-hal && $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") != 2 ]]; then
-    echo "Missing HALTEST /T on W16DISP or W16RECT" >&2
+if [[ $suite == ddraw-hal && $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") != 3 ]]; then
+    echo "Missing HALTEST /T on W16DISP or W16RECT, or /T /2" >&2
     ok=0
 fi
 if grep -Eq '^[A-Z0-9]+: FAIL' "$log"; then

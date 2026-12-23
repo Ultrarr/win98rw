@@ -169,6 +169,10 @@ INT 21h pointers, so W16HOST does:
   code segments of the calling address space (our choice: per address
   space, so other processes and 32-bit code keep DOS as it is). The
   kernel pushes its usual 32-bit interrupt frame and enters it.
+  W16HOST makes the call when another process takes the Win16 lock than
+  the last time, so a program that only draws through the desktop's
+  display driver is registered too. The kernel also uses the
+  registration to give INT 2Fh hooks [16-bit frames](win16-display.md).
 - The handler (a stub in W16HOST's thunk segment, returning with IRETD)
   serves the call with the process's Win32 KERNEL32 functions and sets
   the carry flag in the frame:

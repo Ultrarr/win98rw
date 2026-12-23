@@ -705,6 +705,12 @@ copy, kept outside the repository:
   consumes the same six bytes. The W16HOST INT 21h thunk still uses
   IRETD. W16TEST.DRV installs a temporary INT 2Fh hook, checks both
   returns and restores the original vector.
+  The driver calls it in a DirectDraw mode change too, and there the
+  calling process is the game, not the one that enabled the driver. The
+  kernel knows Win16 code by the [registration of its address
+  space](win16-thunks.md#4-int-21h-from-16-bit-code), which W16HOST makes
+  for each process that enters 16-bit code. W16RECT.DRV's ReEnable makes
+  the same call, and `HALTEST /T /2` runs it from a second process.
 - Colours at 8 bpp go to the driver's `SetPalette(start, count,
   lpColors)` (ordinal 22) when it exports one, four bytes each, red,
   green, blue, 0, as GDI on Windows 98 gives them; only a driver without

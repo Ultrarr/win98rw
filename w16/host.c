@@ -29,6 +29,7 @@ static u8 *thunk;
 static u32 thunk_next = STUB0;
 static int inited;
 static u16 int21_stub, mux_stub;
+static DWORD int21_pid;         /* the process that registered int21_stub last */
 static void int21_hook(void);
 static void int21_register(void);
 
@@ -140,8 +141,13 @@ void w16_lock(void)
         lock_depth = 0;                 /* its holder ended while it held it (ExitProcess from a
                                          * task's INT 21h 4Ch, a crash): KERNEL32 handed us the
                                          * critical section, the globals are ours to load */
-    if (!lock_depth++ && w16_stack_sel)
+    if (!lock_depth++ && w16_stack_sel) {
         ctx_load();
+        /* a process that did not start the module it calls: the display
+         * driver, whose code runs in every process that draws */
+        if (int21_pid != GetCurrentProcessId())
+            int21_register();
+    }
     lock_owner = me;
 }
 void w16_unlock(void)
@@ -423,12 +429,16 @@ static void int21_hook(void)
     int21_register();
 }
 
-/* the stub for INT 21h of 16-bit code in the current address space (each
- * process has its own: W16_Init and W16_RunTask call this) */
+/* The stub for INT 21h of 16-bit code in the current address space. Each
+ * process has its own, and without it the kernel takes the process for one
+ * without 16-bit Windows code: INT 21h goes to DOS, and an INT 2Fh hook
+ * gets a 32-bit frame that its 16-bit IRET cannot return from. So w16_lock
+ * calls this when another process comes. */
 static void int21_register(void)
 {
     if (!int21_stub)
         return;
+    int21_pid = GetCurrentProcessId();
     if (!vendor_have()) {
         w16_log("no vendor API: INT 21h of 16-bit code goes to DOS as it is");
         return;
@@ -710,7 +720,6 @@ EXPORT void WINAPI W16_ScreenSwitch(int on)
     struct w16regs r = {0};
     if (!inited || !mux_stub)
         return;
-    int21_register();                   /* the caller may be another process than Enable's */
     r.eax = on ? 0x4002 : 0x4001;
     W16_CallProc(SEGPTR(thunk_sel, mux_stub), NULL, 0, &r);
 }

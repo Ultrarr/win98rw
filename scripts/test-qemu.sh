@@ -91,10 +91,12 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         # TESTVXD's GET_VDD_BANK: the VDD keeps the 64 KiB after the screen
         grep -q 'vdd: VGA 4-plane area 50000-5ffff (eax=5), driver memory from 60000' "$log" || ok=0
         grep -q 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS' "$log" || ok=0
-        # HALTEST runs on W16DISP and on W16RECT: both must pass, and only
-        # the W16RECT run checks the return to the desktop
-        (( $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") >= 2 )) || ok=0
+        # HALTEST runs on W16DISP and twice on W16RECT, the second time in a
+        # program that did not start the driver. All must pass, and only the
+        # W16RECT runs check the return to the desktop
+        (( $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") >= 3 )) || ok=0
         grep -q 'HALTEST: DirectDraw desktop return: PASS' "$log" || ok=0
+        grep -q 'HALTEST: from a second program: PASS' "$log" || ok=0
         grep -q 'HALTEST: FAIL' "$log" && ok=0
         # The forced Pentium mixer must not hide a failure on the default path.
         (( $(grep -c '^DSTEST: PASS' "$log") == 2 )) || ok=0
