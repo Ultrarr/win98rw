@@ -6310,7 +6310,8 @@ GDI32 touches the swapped pages. The emulated 20CT with 8 MiB, 23 December, `ccc
 - **The pause.** The timer cannot switch threads inside a system DLL, so a DLL gives the CPU away at the end of a call if the timer noted that the
   quantum is over. When each call waits for the disk, nearly all ticks come while the kernel waits, and there nobody noted it.
 - **What it costs.** The thread that uses the swapped memory takes longer, since the others get their share: next to the busy thread, and also alone,
-  where the shell used to be held up for 2.3 s. The write alone took 3107 to 3219 with the same change on `ccc68e6`; why it is slower on the newer main was not looked into.
+  where the shell used to be held up for 2.3 s. The write alone is slower mostly for another reason: main `24a6d3e` without the change takes 3444
+  (next to the busy thread 8807, longest pauses 662 and 1201), and the change on `ccc68e6` 3107 to 3219.
 - **Memory 8 MiB** (`memory10+`, 916 KB free): 5 MB written next to a busy thread 5535 → 2690 (SE 2816), the memory after it 4175 → 3914.
 - **Slow disk** (QEMU, 12 ms a seek, 1536 KiB/s, 8 MiB): `tight` next to a busy thread writes in 9.7 s (was 13.6), the longest pauses are 447 and 348 ms (5334 and 3714).
   FLUSHGAP's pauses during writes fell from 34–38 ms to 2. Its 1 MiB with the flush takes 1121 in place of 847 there, and the busy thread gets over ten times the CPU meanwhile.

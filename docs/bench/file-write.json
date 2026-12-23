@@ -2170,6 +2170,26 @@
      "one call": 3652,
      "one call gap": 100
     }
+   },
+   "main 24a6d3e without the change": {
+    "alone": {
+     "writes": 3444,
+     "write gap": 0,
+     "640 lines": 2396,
+     "longest line": 185,
+     "lines gap": 0,
+     "one call": 3001,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 8807,
+     "write gap": 177,
+     "640 lines": 2897,
+     "longest line": 155,
+     "lines gap": 662,
+     "one call": 2303,
+     "one call gap": 1201
+    }
    }
   },
   "slow disk": {
