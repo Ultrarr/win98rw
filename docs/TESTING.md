@@ -129,7 +129,13 @@ programs:
   through INT 31h AX=0001h. ES must be zero on return and both LSL
   and LAR must reject the old selector. Check 25 passes two stack words
   to a real-mode procedure through 0301h. Check 26 sets, triggers, resets
-  and clears a write watchpoint. Check 27 in a DOS window exercises
+  and clears a write watchpoint. 86Box leaves the debug registers without
+  effect on a 486 and later unless [a setting](../86box/README.md#debug-registers)
+  turns them on, and clears the DE bit of CPUID meanwhile. On a CPU without
+  that bit DPMITEST says `no watchpoint hit (CPU without DE; ...)` and goes
+  on; with the bit it is `FAIL 26`. The automatic runs in QEMU accept only
+  the line `a watchpoint (0B00h) triggered on a write`. A real 486 without
+  the bit must print that line too. Check 27 in a DOS window exercises
   INT 2Fh AX=1681h, 1682h and 168Eh (critical sections and the window title).
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt

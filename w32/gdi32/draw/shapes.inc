@@ -864,6 +864,40 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
     return TRUE;
 }
 
+/* USER32's DrawFocusRect: four lines one unit wide in the grey brush, all of
+ * them whatever the size, so a rectangle one unit wide or high is inverted
+ * twice and only its ends stay. Windows 98 draws none that is empty or the
+ * wrong way round on the surface, except the sides of one 0 units wide, and
+ * none under a mirrored y axis (docs/cleanroom/inverting.md). FALSE: a
+ * metafile or no DC, where USER32 makes the calls one by one */
+EXPORT BOOL WINAPI W98RW_GdiFocus(HDC h, const RECT *rc)
+{
+    struct dc *d = dc_get(h);
+    if (!d || d->mf)
+        return FALSE;
+    int l = rc->left, t = rc->top, r = rc->right, b = rc->bottom;
+    int mirrored = lx(d, 1) < lx(d, 0);
+    if (t >= b || ly(d, t) >= ly(d, b) || (mirrored ? l <= r : l > r))
+        return TRUE;
+    if (mirrored) {
+        int k = l;
+        l = r;
+        r = k;
+    }
+    u32 px[2] = { dc_color(d, d->text), dc_color(d, d->bk) };
+    RECT e[4];
+    lrect(d, &e[0], l, t, r, t + 1);
+    lrect(d, &e[1], l, b - 1, r, b);
+    lrect(d, &e[2], l, t + 1, l + 1, b - 1);
+    lrect(d, &e[3], r - 1, t + 1, r, b - 1);
+    for (int i = 0; i < 4; i++)
+        gdi_over(d, &e[i]);
+    begin(d);
+    for (int i = 0; i < 4; i++)
+        grey_xor(d, &e[i], px);
+    return TRUE;
+}
+
 /* FillRect and FrameRect are in USER32; these are GDI's region fills */
 static void fill_area(struct dc *d, const struct area *a, HBRUSH b)
 {

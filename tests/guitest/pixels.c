@@ -632,3 +632,109 @@ void test_pixel_colours(HDC screen)
     DeleteDC(dst);
     note("desktop palette and 16-bit pixels: PASS");
 }
+
+/* InvertRect, DrawFocusRect and PatBlt that combines a colour with the
+ * pixels, in DIB sections of every depth: each pixel of the bitmap against
+ * the rule, through a region too. The dots of the frame and its odd sizes
+ * are Windows 98 SE's (INVPROBE prints the same sums there). */
+static DWORD raw_pixel(const BYTE *bits, int pitch, int bpp, int x, int y)
+{
+    const BYTE *p = bits + y * pitch;
+    switch (bpp) {
+    case 1: return p[x >> 3] >> (7 - (x & 7)) & 1;
+    case 4: return x & 1 ? p[x >> 1] & 15u : p[x >> 1] >> 4;
+    case 8: return p[x];
+    case 16: return ((const WORD *)p)[x] & 0x7FFFu;
+    case 24: return p[x * 3] | (DWORD)p[x * 3 + 1] << 8 | (DWORD)p[x * 3 + 2] << 16;
+    default: return ((const DWORD *)p)[x] & 0xFFFFFF;
+    }
+}
+
+/* how many of a frame's four lines go through a pixel, by its dots */
+static int frame_hits(const RECT *r, int x, int y)
+{
+    int row = x >= r->left && x < r->right, n = 0;
+    if (r->left > r->right || r->top >= r->bottom || !((x + y) & 1))
+        return 0;
+    int from = min(r->top + 1, r->bottom - 1), to = max(r->top + 1, r->bottom - 1);
+    n += row && y == r->top;
+    n += row && y == r->bottom - 1;
+    n += x == r->left && y >= from && y < to;
+    n += x == r->right - 1 && y >= from && y < to;
+    return n;
+}
+
+void test_inverting(HDC screen)
+{
+    enum { W = 71, H = 40 };
+    static const RECT rects[] = {
+        { 0, 0, 71, 40 }, { 1, 2, 70, 39 }, { 3, 1, 42, 9 }, { 5, 5, 6, 30 }, { 7, 5, 9, 30 }, { 8, 5, 12, 30 }, { 9, 3, 24, 4 },
+        { 17, 3, 58, 5 }, { 30, 10, 31, 11 }, { 33, 10, 34, 10 }, { 40, 12, 40, 20 }, { 50, 12, 44, 20 }, { -5, 20, 20, 60 }, { 60, 20, 90, 33 },
+    };
+    static const BYTE depths[] = { 1, 4, 8, 16, 24, 32 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    static BYTE before[W * 4 * H + 4 * H];
+    HRGN g = CreateRectRgn(2, 1, 66, 33), hole = CreateRectRgn(13, 6, 29, 21);
+    CombineRgn(g, g, hole, RGN_DIFF);
+    HDC dc = CreateCompatibleDC(screen);
+    HBRUSH b = CreateSolidBrush(RGB(8, 24, 200));
+    for (unsigned k = 0; k < sizeof depths; k++) {
+        int bpp = depths[k], pitch = (W * bpp + 31) / 32 * 4, bad = 0;
+        DWORD all = bpp == 16 ? 0x7FFF : bpp >= 24 ? 0xFFFFFF : (1u << bpp) - 1;
+        bi.h.biSize = sizeof bi.h;
+        bi.h.biWidth = W;
+        bi.h.biHeight = -H;
+        bi.h.biPlanes = 1;
+        bi.h.biBitCount = (WORD)bpp;
+        for (int i = 0; i < 256; i++) {     /* black first, white last */
+            int v = bpp > 8 ? 0 : i * 255 / (int)all;
+            bi.c[i].rgbRed = bi.c[i].rgbGreen = bi.c[i].rgbBlue = (BYTE)v;
+        }
+        BYTE *bits;
+        HBITMAP bm = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        HGDIOBJ old = SelectObject(dc, bm), ob = SelectObject(dc, b);
+        DWORD solid = bpp == 24 || bpp == 32 ? 0x0818C8 : 0;
+        for (unsigned i = 0; bm && i < sizeof rects / sizeof rects[0] * 6; i++) {
+            const RECT *r = &rects[i / 6];
+            int kind = (int)(i % 3), clip = i % 6 >= 3;
+            if (kind == 2 && !solid)
+                continue;
+            for (int n = 0; n < pitch * H; n++)
+                bits[n] = (BYTE)(n * 37 + (n >> 5));
+            for (int y = 0; y < H; y++)
+                for (int x = 0; bpp == 32 && x < W; x++)
+                    bits[y * pitch + x * 4 + 3] = 0;
+            memcpy(before, bits, (unsigned)(pitch * H));
+            SelectClipRgn(dc, clip ? g : NULL);
+            if (kind == 0)
+                InvertRect(dc, r);
+            else if (kind == 1)
+                DrawFocusRect(dc, r);
+            else
+                PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, PATINVERT);
+            GdiFlush();
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    int in = x >= min(r->left, r->right) && x < max(r->left, r->right) && y >= r->top && y < r->bottom;
+                    DWORD change = kind == 1 ? (frame_hits(r, x, y) & 1 ? all : 0) : !in ? 0 : kind ? solid : all;
+                    if (clip && !PtInRegion(g, x, y))
+                        change = 0;
+                    bad += raw_pixel(bits, pitch, bpp, x, y) != (raw_pixel(before, pitch, bpp, x, y) ^ change);
+                }
+            if (bad) {
+                fail(279, kind == 0 ? "InvertRect" : kind == 1 ? "DrawFocusRect" : "PATINVERT");
+                break;
+            }
+        }
+        if (!bm)
+            fail(279, "DIB section");
+        SelectClipRgn(dc, NULL);
+        SelectObject(dc, ob);
+        SelectObject(dc, old);
+        DeleteObject(bm);
+    }
+    DeleteObject(b);
+    DeleteObject(g);
+    DeleteObject(hole);
+    DeleteDC(dc);
+}
