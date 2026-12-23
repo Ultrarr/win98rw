@@ -130,7 +130,14 @@
         call    far [api]
         cmp     word [child], 0
         jne     .end
-        mov     ax, 0D902h
+        push    ds                      ; the VM made for the test ends, by
+        pop     es                      ; INT 2Fh AX=D902h in real mode
+        mov     di, rmregs
+        mov     ax, 0300h
+        mov     bx, 2Fh
+        xor     cx, cx
+        int     31h
+        mov     ax, 0D902h              ; no DPMI: we are in V86 mode
         int     2Fh
 .end:   mov     ax, 4C00h
         int     21h
@@ -162,4 +169,7 @@ child   dw      0FFFFh                  ; 0 in the VM made for the test
 calls   dw      0
 flags   dw      0FFFFh
 host    dd      0
+rmregs  times 7 dd 0
+        dd      0D902h                  ; EAX
+        times 9 dw 0
 stack_top equ    $ + 800h
