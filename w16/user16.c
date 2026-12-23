@@ -1454,7 +1454,9 @@ static int drv_load(const char *file, u16 cs, int *first)
         ;
     if (i == NDRV)
         return -1;
+    u32 loads = w16_loads;
     struct w16mod *m = w16_load_lib(file, cs);
+    int fresh = w16_loads != loads;             /* not one loaded before */
     segptr proc = m ? w16_proc_name(m, "DriverProc") : 0;
     if (w16_trace)
         w16_log("driver %s %s", file, proc ? "" : "(no DriverProc)");
@@ -1467,6 +1469,8 @@ static int drv_load(const char *file, u16 cs, int *first)
     if (*first) {
         if (!drv_call(i, 1, 0, 0)) {            /* DRV_LOAD */
             drvs[i].m = 0;
+            if (fresh)          /* GetModuleHandle must not find it */
+                w16_unload_dll(m);
             return -1;
         }
         drv_call(i, 2, 0, 0);                   /* DRV_ENABLE */

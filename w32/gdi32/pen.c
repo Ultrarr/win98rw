@@ -248,7 +248,7 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
             ox = t->ox;
             oy = t->oy;
             if (!s) {
-                prepare_brush(d, d->brush, &own);
+                prepare_shape(d, d->brush, &own);
                 f = &own;
             }
         }

@@ -381,6 +381,10 @@ arbitrate. Our own format instead:
   Blaster (`PNP_NEW_DEVNODE`, then `CONFIG_START`); the log says
   `configmg: ROOT\<id>\0000: I/O ..., IRQ ..., DMA ... (registry)`,
   without the IRQ or the DMA if the device has none.
+- The first such key whose driver key has `DevLoader` `*vdd` is the display
+  node if there is no PCI one (`configmg_root_display`). It gets its node before
+  the display driver is chosen: a VL-bus GD5429 (`*PNP0914`) starts its
+  installed driver like a PCI card.
 - Every such node (and the `BLASTER`/`W98RW_WSS` ones) gets its dynamic key
   `HKEY_DYN_DATA\Config Manager\Enum\<node handle>` with `HardWareKey`,
   `Problem` and `Status`, as on Windows 98 SE, where a Win16 driver or a

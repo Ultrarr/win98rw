@@ -71,6 +71,7 @@ void v86mmgr_services(void);
 void vxdldr_services(void);
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n);
 void configmg_pci(void);
+void configmg_root_display(void);          /* a VL or ISA display adapter from Enum\ROOT, without a PCI one */
 void configmg_pm_api(struct regs *r);
 u32 configmg_node_of(const char *id);
 u32 configmg_node_driver(u32 dn);          /* vendor API 44Ah */

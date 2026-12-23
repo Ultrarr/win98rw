@@ -3,7 +3,7 @@
  *
  * Linear layout (as in Windows 9x):
  *   0x00000000-0x0010FFFF  VM 1 (DOS): 1 MiB identity + 64 KiB HMA alias
- *                          wrapping to 0 (A20 off, as DOS expects)
+ *                          wrapping to 0 until xms.c gives it an HMA
  *   0xC0000000-...         all physical memory; kernel image at 0xC0100000
  */
 #include "kernel.h"

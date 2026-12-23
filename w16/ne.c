@@ -525,7 +525,41 @@ void w16_unload_task(struct w16mod *m)
     release(m);
 }
 
+/* DllEntryPoint(reason, instance, DS, heap size, 0, 0) of a DLL for
+ * Windows 4.0 */
+static void dll_entry(struct w16mod *m, u16 reason)
+{
+    segptr dep = (m->flags & NEF_DLL) && h16(m, 0x3E) >= 0x400 ? w16_proc_name(m, "DllEntryPoint") : 0;
+    if (!dep)
+        return;
+    struct w16regs r;
+    memset(&r, 0, sizeof r);
+    r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+    u16 inst = r.ds ? r.ds : m->hmod;
+    u16 a[8] = { 0, reason, inst, r.ds, h16(m, NE_HEAP), 0, 0, 0 };
+    w16_call(dep, &r, a, 8);
+    if (w16_trace)
+        w16_log("%s: DllEntryPoint returned %x", m->name, r.eax & 0xFFFF);
+}
+
+/* a DLL nobody else has loaded or imports goes: DllEntryPoint gets
+ * DLL_PROCESS_DETACH, WEP gets WEP_FREE_DLL */
+void w16_unload_dll(struct w16mod *m)
+{
+    dll_entry(m, 0);
+    segptr wep = w16_proc_name(m, "WEP");
+    if (wep) {
+        struct w16regs r;
+        memset(&r, 0, sizeof r);
+        r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+        u16 a[1] = { 0 };
+        w16_call(wep, &r, a, 1);
+    }
+    w16_unload_task(m);
+}
+
 static struct w16mod *load(const char *path, int task);
+u32 w16_loads;
 
 struct w16mod *w16_load(const char *path) { return load(path, 0); }
 
@@ -572,6 +606,7 @@ static struct w16mod *load(const char *path, int task)
         return 0;
     }
     *m = tmp;
+    w16_loads++;
     /* the full path, as Windows keeps it for GetModuleFileName: programs
      * take their source directory from it (an InstallShield 3 SETUP.EXE
      * started as KEEPER\WINSETUP\ENGLISH\SETUP.EXE from D:\ passes it on
@@ -686,17 +721,7 @@ static struct w16mod *load(const char *path, int task)
     /* a DLL for Windows 4.0 also gets DllEntryPoint(DLL_PROCESS_ATTACH,
      * instance, DS, heap size, 0, 0) after LibMain: the 16-bit half of a
      * flat thunk calls ThunkConnect16 there */
-    segptr dep = (m->flags & NEF_DLL) && h16(m, 0x3E) >= 0x400 ? w16_proc_name(m, "DllEntryPoint") : 0;
-    if (dep) {
-        struct w16regs r;
-        memset(&r, 0, sizeof r);
-        r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
-        u16 inst = r.ds ? r.ds : m->hmod;
-        u16 a[8] = { 0, 1, inst, r.ds, h16(m, NE_HEAP), 0, 0, 0 };
-        w16_call(dep, &r, a, 8);
-        if (w16_trace)
-            w16_log("%s: DllEntryPoint returned %x", m->name, r.eax & 0xFFFF);
-    }
+    dll_entry(m, 1);
     return m;
 
 fail:

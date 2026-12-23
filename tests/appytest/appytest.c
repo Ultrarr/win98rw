@@ -5,7 +5,8 @@
  * It runs under the shell of win98rw and of Windows 98 SE.
  *   /T  results to the debug console; the exit code is the failed check
  *   /O  what loads with Windows: APPYDRV.DRV must be loaded and enabled
- *       already (it is in drivers=), and the VxD (a static one)
+ *       already (it is in drivers=), APPYREF.DRV before it, which refuses
+ *       DRV_LOAD, must be gone, and the VxD (a static one)
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "appytest.h"
@@ -95,6 +96,8 @@ void __stdcall start(void)
     }
     note("time slice %d ms, set %d, back %d", r.slice, r.slice_set, r.slice_back);
     note("%d devices, the first %x, this one %d", r.ddbs > 10, r.ddb_first, r.ddb_self);
+    note("nested V86: from V86 %d, in it %d, after %d; INT 12h %d KB, far call %x, registers back %d",
+         !!(r.nest_before & 0x20000), !!(r.nest_in & 0x20000), !!(r.nest_after & 0x20000), r.nest_kb, r.nest_far, r.nest_same);
     note("application time available %d, in the callback %d", r.available != 0, r.available_in != 0);
     show("cancelled", &r.never);
     show("main", &r.main);
@@ -114,10 +117,12 @@ void __stdcall start(void)
     note("LocalAllocEx string %d %d %x -> %x, zeroed %d %d %x", r.s_ptr >> 16 != 0, r.s_lin != 0, r.s_text, r.s_result,
          r.z_ptr >> 16 != 0, r.z_lin != 0, r.z_or);
     note("the 16-bit wait took %d ms or more: %d; others ran: %d", 300, r.sleep >= 300, during != 0);
-    note("DRV_ENABLEs %d; messages %d, %x, %x", r.enabled, msgs, (unsigned)got_wp, (unsigned)got_lp);
+    note("DRV_ENABLEs %d; the refused driver %s; messages %d, %x, %x", r.enabled, r.refused ? "is loaded" : "is gone", msgs, (unsigned)got_wp, (unsigned)got_lp);
 
     check(r.slice && r.slice_set == 7 && r.slice_back == r.slice, "time slice granularity");
     check(r.ddbs > 10 && r.ddb_first == 1 && r.ddb_self, "device list");
+    check(!(r.nest_before & 0x20000) && (r.nest_in & 0x20000) && !(r.nest_after & 0x20000) && r.nest_kb >= 512 &&
+          r.nest_kb <= 640 && r.nest_far == 0x5678 && r.nest_same, "nested V86 execution from protected mode");
     check(r.timer_ok && r.timer.seq && r.timer.a == 0xAA && r.timer.b == r.thread, "thread time-out");
     check(r.available && r.available_in, "application time available");
     check(!r.never.seq, "cancelled event");
@@ -137,6 +142,7 @@ void __stdcall start(void)
     check(r.z_ptr && r.z_lin && !r.z_or, "zeroed block");
     check(r.sleep >= 300 && during, "others run during a 16-bit call");
     check(!want_drv || r.enabled, "driver of drivers= is loaded");
+    check(!r.refused, "driver that refused DRV_LOAD is gone");
     CloseHandle(h);
     note(failed ? "FAIL" : "PASS");
     ExitProcess((UINT)failed);

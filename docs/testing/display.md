@@ -255,6 +255,22 @@ with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
 log and a win98rw `/A` log. The rules and the remaining differences are
 in [cleanroom/pens.md](../cleanroom/pens.md).
 
+### Comparing hatched brushes with Windows 98
+
+`build/HATCHPRB.EXE` (`make images`) draws hatched brushes on 24×24
+squares: the patterns, colours, origins, shapes and raster operations.
+It logs a CRC and the colours of each case to port E9h and, without
+switches, everything with the pictures to `C:\HATCHPRB.LOG` (appended) too,
+for `run=` in WIN.INI on Windows 98. There set `SafeMode=2` in
+`[windows]` first: QEMU's Cirrus blitter draws patterns on the screen
+[at the wrong height](../cleanroom/hatches.md#how-it-was-measured). `/T` logs
+to port E9h only, `/A` adds the pictures, `/S` the cases on the screen.
+The main run (test.img) and `make test-gdi32` run `HATCHPRB /T /C`, which
+checks the bitmaps' cases against `tools/hatchprb/hatchref.h` and ends
+`HATCHPRB: PASS`. After a deliberate change remake the file with
+`tools/hatchprb/mkref.py WIN98.LOG WIN98RW.LOG`. The rules and the
+remaining differences are in [cleanroom/hatches.md](../cleanroom/hatches.md).
+
 ### Comparing Flip with Windows 98
 
 Build `build/FLIPPROBE.EXE` with `make images`. On the default device

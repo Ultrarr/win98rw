@@ -458,11 +458,62 @@ EXPORT BOOL WINAPI ScrollWindow(HWND h, int dx, int dy, const RECT *r, const REC
     return ScrollWindowEx(h, dx, dy, r, c, NULL, NULL, SW_INVALIDATE | SW_ERASE | (r ? 0 : SW_SCROLLCHILDREN));
 }
 
+/* Only what is inside the clip rectangle and can be seen moves. Of that
+ * area and the one it moves to, what gets no such pixels is to be painted,
+ * and keeps what it had: also where another window covers the source. The
+ * regions are in device coordinates. As Windows 98 SE does it
+ * (docs/testing/gd5429.md, "ScrollDC"). */
 EXPORT BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *r, const RECT *c, HRGN upd, RECT *ur)
 {
+    RECT box, from, to, lim;
+    int kind = GetClipBox(dc, &box);
+    if (kind == ERROR)
+        return FALSE;
+    lim = box;
+    if (c)
+        rc_and(&lim, &lim, c);
+    from = lim;
     if (r)
-        BitBlt(dc, r->left + dx, r->top + dy, r->right - r->left, r->bottom - r->top, dc, r->left, r->top, SRCCOPY);
-    if (ur) SetRectEmpty(ur);
-    if (upd) SetRectRgn(upd, 0, 0, 0, 0);
+        rc_and(&from, &from, r);
+    rc_set(&to, from.left + dx, from.top + dy, from.right + dx, from.bottom + dy);
+    int some = rc_and(&to, &to, &lim);
+    HRGN want = NULL, got = NULL;
+    if (upd || ur || kind != SIMPLEREGION) {
+        POINT p[2] = { { 0, 0 }, { dx, dy } };
+        RECT d[2] = { from, to };
+        LPtoDP(dc, p, 2);
+        LPtoDP(dc, (POINT *)d, 4);
+        HRGN seen = CreateRectRgn(0, 0, 0, 0), app = CreateRectRgn(0, 0, 0, 0);
+        want = CreateRectRgnIndirect(&d[0]);
+        got = CreateRectRgnIndirect(&d[1]);
+        GetRandomRgn(dc, seen, 4);
+        if (GetClipRgn(dc, app) == 1)
+            CombineRgn(seen, seen, app, RGN_AND);
+        CombineRgn(want, want, got, RGN_OR);
+        CombineRgn(want, want, seen, RGN_AND);
+        OffsetRgn(seen, p[1].x - p[0].x, p[1].y - p[0].y);
+        CombineRgn(got, got, seen, RGN_AND);
+        CombineRgn(want, want, got, RGN_DIFF);
+        DeleteObject(seen);
+        DeleteObject(app);
+    }
+    if (some) {
+        int saved = kind == SIMPLEREGION ? 0 : SaveDC(dc);
+        if (saved)
+            ExtSelectClipRgn(dc, got, RGN_AND);
+        BitBlt(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, dc, to.left - dx, to.top - dy, SRCCOPY);
+        if (saved)
+            RestoreDC(dc, saved);
+    }
+    if (ur) {
+        GetRgnBox(want, ur);
+        DPtoLP(dc, (POINT *)ur, 2);
+    }
+    if (upd)
+        CombineRgn(upd, want, NULL, RGN_COPY);
+    if (want) {
+        DeleteObject(want);
+        DeleteObject(got);
+    }
     return TRUE;
 }
