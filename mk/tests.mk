@@ -345,6 +345,11 @@ $(B)/DLGTEST.EXE: tests/guitest/dialogs.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DDIALOGS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of list boxes and combo boxes alone, for Windows 98 too
+$(B)/LISTTEST.EXE: tests/guitest/lists.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DLISTS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of image lists and the tree view alone, for Windows 98 too
 $(B)/CCTEST.EXE: tests/guitest/commctl.c tests/guitest/guitest.h
 	@mkdir -p $(B)

@@ -40,6 +40,9 @@ void test_scrolls(void);
 /* dialogs.c */
 void test_dialogs(void);
 
+/* lists.c */
+void test_lists(void);
+
 /* texts.c */
 void test_texts(void);
 
