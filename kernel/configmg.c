@@ -725,6 +725,13 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
 }
 
 static u32 cm_success(void) { return CR_SUCCESS; }
+
+/* Broadcast_Device_Change_Message(wParam, lParam, flags) */
+static u32 cm_broadcast(u32 event, const u32 *data, u32 fl)
+{
+    (void)fl;
+    return appy_devchange(event, data) ? CR_SUCCESS : CR_OUT_OF_MEMORY;
+}
 static u32 cm_failure(void) { return CR_FAILURE; }
 
 /* Call_At_Appy_Time(handler, ref, flags 0): handler(ref) at application
@@ -843,7 +850,7 @@ void configmg_services(void)
         { 0x2D, cm_next_range }, { 0x2E, cm_dump_range_list }, { 0x56, cm_find_range },
         { 0x62, cm_merge_range_list }, { 0x63, cm_subtract_range_list },
         { 0x4E, cm_appy },
-        { 0x54, cm_call_enum },
+        { 0x54, cm_call_enum }, { 0x58, cm_broadcast },
         { 0x2F, cm_failure },       /* Load_DLVxDs */
     };
     for (u32 i = 0; i < sizeof c / sizeof c[0]; i++)

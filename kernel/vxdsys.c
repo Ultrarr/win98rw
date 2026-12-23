@@ -2,9 +2,10 @@
  * The services of Windows 98 system devices that display drivers' VxDs
  * (mini-VDDs, AGP and memory helpers) link to: SHELL (17h), VWIN32 (2Ah),
  * VTD (05h), VKD (0Dh), VMD (0Ch) and DirectDraw (4Ah). Only what those
- * drivers call is here; the rest of each table logs "not implemented" and
+ * drivers and sound VxDs call is here; the rest of each table logs "not implemented" and
  * returns carry set.
- * Specification: docs/cleanroom/vxd-services.md, sections 15, 17 and 18.
+ * Specification: docs/cleanroom/vxd-services.md, sections 15, 17, 18
+ * and 25.
  *
  * What SHELL does at application time and the messages it posts are in
  * appy.c. System broadcasts do not reach ring 0. */

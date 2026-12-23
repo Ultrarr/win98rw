@@ -48,8 +48,22 @@ static int msgs;
 static WPARAM got_wp;
 static LPARAM got_lp;
 
+/* WM_DEVICECHANGE: a device arrived (with its structure), the list changed */
+static int arrived, changed;
+static DWORD arrived_id[2];
+
 static LRESULT WINAPI proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (m == WM_DEVICECHANGE) {
+        note("WM_DEVICECHANGE %x, %s", wp, lp ? "data" : "no data");
+        if (wp == 0x8000 && lp && ((DWORD *)lp)[0] == 20) {
+            arrived++;
+            arrived_id[0] = ((DWORD *)lp)[3];
+            arrived_id[1] = ((DWORD *)lp)[4];
+        }
+        changed += wp == 7 && !lp;
+        return TRUE;
+    }
     if (m == APPY_MSG) {
         msgs++;
         got_wp = wp;
@@ -168,6 +182,7 @@ void __stdcall start(void)
     int came = WaitForSingleObject(started, 3000) == WAIT_OBJECT_0;
     note("waits: not set %x, set %x, again %x, second of two %x, both %x, both set %x, after %x; for ring 3 %x", r.w_unset,
          r.w_set, r.w_taken, r.w_second, r.w_all_out, r.w_all, r.w_all_after, r.w_ring3);
+    note("Broadcast_Device_Change_Message %x: arrived %d, id %x %x, changed %d", r.told, arrived, arrived_id[0], arrived_id[1], changed);
     note("ShellExecute: no file %d, this program %d, it ran %d", r.x_missing, r.x_self > 32, came);
     note("error box: %d, resp %d", r.box, r.box_resp);
 
@@ -198,6 +213,7 @@ void __stdcall start(void)
     check(r.w_unset == WAIT_TIMEOUT && !r.w_set && r.w_taken == WAIT_TIMEOUT, "wait for one event");
     check(r.w_second == 1 && r.w_all_out == WAIT_TIMEOUT && !r.w_all && r.w_all_after == 1, "wait for two events");
     check(!r.w_ring3, "a callback waits for a program's event");
+    check(!r.told && arrived == 1 && arrived_id[0] == 0x41505059 && arrived_id[1] == 0x1234 && changed, "WM_DEVICECHANGE");
     check(r.x_missing == 2 && r.x_self > 32 && came, "ShellExecute");
     check(r.box == 2 && r.box_resp == 2, "error box");
     CloseHandle(h);

@@ -109,9 +109,7 @@ The other tables come from earlier runs without that step.
 | kernel function 0EBh by `INT 2Eh` | `VRTWD.386` (after its init) |
 | `_Register_Win32_Services` (VMM 129h) | `VCOMM` (it runs anyway) |
 | `Hook_Device_PM_API` (VMM 92h) | `MSMOUSE` (runs) |
-| `Call_When_Idle` (VMM 3Ah) | `VPOWERD` (runs) |
 | VXDLDR 0Bh, 0Ch (PE loader) | `NDIS`, `VMCPD` (both run), `WDMMDMLD` |
-| CONFIGMG 32h | `NDIS` (runs) |
 | VCD (0Eh), service 0 | `VCOMM` (runs) |
 | devices not present: VCOMM 2Bh (when not loaded first), NDIS 28h, VFBACKUP 36h, 33FCh, network 480h, 488h, 493h, 496h, 497h | see the tables |
 
@@ -124,3 +122,38 @@ the count from the repository root with
 The [registration scan](DRIVERPACK-SURVEY.md#what-is-read) excludes
 `*unimpl*` handlers. A registered service may implement only part of
 the behaviour a driver needs. The load results above are separate tests.
+
+### The other 171 numbers
+
+No sound or display driver of the [driver packs](DRIVERPACK-SURVEY.md)
+asks for any of them. Who uses them is judged from the DDK's description
+of each service, the tables above and the driver pack survey, not from
+runs. The kernel logs the name at the first call.
+
+They may be needed (106):
+
+| Group | Numbers | Who |
+|---|---|---|
+| Older ways in for programs | 91h `Hook_Device_V86_API`, 92h `Hook_Device_PM_API` | `MSMOUSE.VXD` hooks its PM API and runs without. DOS mouse and vendor VxDs that offer an API to a program; the DDB's API entries work. Small; the first to do when a driver asks |
+| Event and priority helpers | 19h `Call_When_VM_Ints_Enabled`, 24h `Call_When_Not_Critical`, 2Ah `Call_When_Task_Switched`, 112h `Cancel_Call_When_Thread_Switched`, 12Ah `Cancel_Call_When_Not_Critical`, 12Ch `Cancel_Call_When_Task_Switched`, 160h `Time_Slice_Sys_VM_Idle`, 162h `Boost_With_Decay`, 178h `Boost_Thread_With_VM`, 184h `Time_Slice_Wake_Sys_VM`, 1BCh `_Set_Global_Time_Out_Ex` | Windows 3.1 VxDs and disk or network ones. The event services that drivers of the packs use are there |
+| Nested execution and locked stacks | 89h `Set_V86_Exec_Mode`, 8Ah `Set_PM_Exec_Mode`, 8Bh `Begin_Use_Locked_PM_Stack`, 8Ch `End_Use_Locked_PM_Stack`, 154h `Exec_PM_Int`, 186h `Begin_Non_Serial_Nest_V86_Exec`, 187h `Get_Nest_Exec_Status`, 18Ch `_Call_On_My_Stack`, 193h `_Call_On_My_Not_Flat_Stack` | VxDs that call 16-bit protected-mode code by themselves. `_Call_On_My_Stack`: one network driver of the packs, the only number any file of them still asks for |
+| Text and numbers | ACh `Convert_Decimal_String`, AEh `Convert_Fixed_Point_String`, B0h `Convert_Hex_String`, B2h `Convert_Boolean_String`, D1h `Test_DBCS_Lead_Byte`, 198h `_Vsprintfw` | Windows 3.1 VxDs reading SYSTEM.INI by hand; the `Get_Profile_*` services do the conversions here |
+| Threads in ring 0 | F2h `_GetLastUpdatedThreadExecTime`, FBh `Schedule_Thread_Event`, FCh `Cancel_Thread_Event`, 105h `VMMCreateThread`, 106h `_GetThreadExecTime`, 107h `VMMTerminateThread`, 10Ch `Validate_Thread_Handle`, 10Eh `Test_Initial_Thread_Handle`, 114h `Adjust_Thread_Exec_Priority`, 143h `Call_Priority_Thread_Event`, 145h `Get_Crit_Status_Thread`, 163h `Set_Inversion_Pri`, 164h `Reset_Inversion_Pri`, 165h `Release_Inversion_Pri`, 168h `Set_Thread_Static_Boost`, 169h `Set_VM_Static_Boost`, 16Ah `Release_Inversion_Pri_ID`, 16Bh `Attach_Thread_To_Group`, 16Ch `Detach_Thread_From_Group`, 16Dh `Set_Group_Static_Boost`, 170h `Cleanup_Thread_State`, 1A3h `Set_Preemptable_Count`, 1B4h `VMMCreateThreadEx`, 1B6h `Set_Thread_Win32_Pri_NoYield`, 1BDh `Query_Thread_Priority` | NDIS protocols, VREDIR, VSERVER, disk tools with a worker thread. A driver of a sound or display card has not asked for one. Needs a scheduler for ring-0 threads: a piece of work of its own |
+| Pages of V86 memory | 5Fh `_TestGlobalV86Mem`, 62h `_LinMapIntoV86`, 65h `_SetResetV86Pageable`, 66h `_GetV86PageableArray`, 6Bh `_GetFirstV86Page`, 6Dh `_GetAppFlatDSAlias`, 7Dh `_MMGR_Toggle_HMA`, A6h `_AddInstanceItem`, BCh `GetSet_HMA_Info`, D4h `_SetLastV86Page`, D5h `_GetLastV86Page`, DDh `Set_Physical_HMA_Alias`, DEh `_GetGlblRng0V86IntBase`, DFh `_Add_Global_V86_Data_Area`, E8h `Locate_Byte_In_ROM`, EDh `Enable_Touch_1st_Meg`, EEh `Disable_Touch_1st_Meg`, 139h `_GetInstanceInfo`, 141h `Get_Instanced_V86_Int_Vector`, 18Dh `Get_Inst_V86_Int_Vec_Base` | EMS and HMA managers (`V86MMGR`, `EMM386`), instance data of DOS TSRs. The kernel does both itself |
+| Pagers and caches | 5Bh `_GetSysPageCount`, 68h `_PageOutDirtyPages`, 70h `_GetSetPageOutCount`, 120h `_PagerRegister`, 121h `_PagerQuery`, 122h `_PagerDeregister`, 123h `_ContextCreate`, 124h `_ContextDestroy`, 125h `_PageAttach`, 126h `_PageFlush`, 134h `_PageQuery`, 15Fh `MemArb_Reserve_Pages`, 175h `_PageChangePager`, 181h `_AddReclaimableItem`, 182h `_SetReclaimableItem`, 183h `_EnumReclaimableItem`, 192h `_PageOutPages`, 194h `_LinRegionLock`, 195h `_LinRegionUnLock`, 1B5h `_FlushCaches`, 1B7h `_FlushMappedCacheBlock`, 1B8h `_ReleaseMappedCacheBlock`, 1BAh `_MMPreSystemExit`, 1BBh `_MMPageFileShutDown` | `DYNAPAGE`, `PAGESWAP`, `VCACHE`, KERNEL32's memory-mapped files. Swapping, the cache and mapped files are the kernel's and our KERNEL32's own |
+| Registry | 171h `_RegRemapPreDefKey`, 177h `_RegQueryMultipleValues` | `_RegQueryMultipleValues`: System Monitor's servers and network setup; `_RegRemapPreDefKey`: user profiles, not here |
+| Whole VMs | 21h `End_Crit_And_Suspend`, 2Eh `Nuke_VM`, 2Fh `Crash_Cur_VM`, 31h `Set_Execution_Focus`, F9h `Test_VM_Ints_Enabled`, 13Ch `Begin_V86_Serialization`, 172h `End_V86_Serialization` | SHELL, VDD and VMPOLL when a DOS box is closed or gets the screen. Our shell does it |
+
+Nothing here needs them (65):
+
+| Group | Numbers | Who |
+|---|---|---|
+| KERNEL32 and VWIN32 of Windows | 87h `Allocate_PM_App_CB_Area`, 88h `Get_Cur_PM_App_CB`, CDh `Get_PM_Int_Type`, CEh `Set_PM_Int_Type`, 129h `_Register_Win32_Services`, 142h `Get_Set_Real_DOS_PSP`, 153h `_CallRing3`, 15Ch `Register_PEF_Provider`, 17Fh `Force_Mutexes_Free`, 180h `Restore_Forced_Mutexes`, 196h `_AttemptingSomethingDangerous`, 1ABh `_Get_CPUID_Flags` | Parts of Microsoft's own KERNEL32, VWIN32 and DOSMGR talk to the VMM with them. Ours do not. `VCOMM` runs without `_Register_Win32_Services` |
+| Free physical pages | 75h `MMGR_SetNULPageAddr`, D2h `_AddFreePhysPage`, D3h `_PageResetHandlePAddr`, D6h `_MapFreePhysReg`, D7h `_UnmapFreePhysReg`, D8h `_XchgFreePhysReg`, D9h `_SetFreePhysRegCalBk` | EMM386's and `V86MMGR`'s backfill |
+| Debugger and debug build | C5h `Debug_Convert_Hex_Binary`, C6h `Debug_Convert_Hex_Decimal`, C8h `Validate_Client_Ptr`, C9h `Test_Reenter`, CAh `Queue_Debug_String`, CBh `Log_Proc_Call`, CCh `Debug_Test_Cur_VM`, DAh `Get_Next_Arena`, DBh `Get_Name_Of_Ugly_TSR`, DCh `Get_Debug_Options`, E0h `GetSetDetailedVMError`, E1h `Is_Debug_Chr`, E3h `Out_Mono_Chr`, E5h `Set_Mono_Cur_Pos`, E6h `Get_Mono_Cur_Pos`, E7h `Get_Mono_Chr`, 10Fh `Debug_Test_Valid_Thread_Handle`, 110h `Debug_Test_Cur_Thread`, 190h `Log_Fault_Call_Out` | WDEB386 and the debug VMM; left out by decision |
+| Loading the VMM itself | BAh `GetDOSVectors`, BDh `Set_System_Exit_Code`, C0h `Update_System_Clock`, EBh `Set_Delete_On_Exit_File`, F6h `VMMAddImportModuleName`, F7h `VMM_Add_DDB`, F8h `VMM_Remove_DDB`, 17Ah `Set_Boot_Flags`, 185h `VMM_Replace_Global_Environment`, 18Bh `EnableDisable_Boot_Log`, 191h `_AtEventTime`, 199h `Load_FS_Service`, 19Ah `Assert_FS_Service` | WIN.COM, `VXDLDR`, `VTD`, the boot menu, file system hooks at the exit. The kernel's loader and clock are its own |
+| NT names | 19Bh `ObsoleteRtlUnwind`, 19Ch `ObsoleteRtlRaiseException`, 19Dh `ObsoleteRtlRaiseStatus`, 19Eh `ObsoleteKeGetCurrentIrql`, 19Fh `ObsoleteKfRaiseIrql`, 1A0h `ObsoleteKfLowerIrql`, 1A4h `ObsoleteKeInitializeDpc`, 1A5h `ObsoleteKeInsertQueueDpc`, 1A6h `ObsoleteKeRemoveQueueDpc`, 1ACh `KeCheckDivideByZeroTrap`, 1B3h `KfRaiseIrqlToDpcLevel` | `NTKERN.VXD`'s; most are named Obsolete. WDM drivers get the real ones from our `NTOSKRNL.EXE` and `HAL.DLL` |
+| Reentrancy of Windows 3.0 | 7h `Begin_Reentrant_Execution`, 8h `End_Reentrant_Execution`, F0h `Remove_Exception_Handler` | VxDs of the 3.x time. `Install_Exception_Handler` does nothing here, so there is nothing to remove |
+
+Nothing in the first table is planned on its own. A group is worth doing
+when a driver that stops for want of it is at hand to try it with.

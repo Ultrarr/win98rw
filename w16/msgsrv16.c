@@ -106,6 +106,12 @@ static u32 serve(u32 op, struct msgsrv_req *q, u32 *lin)
     case MSGSRV_SLEEP:
         Sleep(q->a);
         return 0;
+    case MSGSRV_TELL: {
+        DWORD r;
+        U(LRESULT, SendMessageTimeoutA, (HWND, UINT, WPARAM, LPARAM, UINT, UINT, LPDWORD), HWND_BROADCAST, q->b,
+          q->c, (LPARAM)q->d, SMTO_ABORTIFHUNG, 5000, &r);
+        return 0;
+    }
     }
     return 0;                                   /* MSGSRV_FREE: modules stay loaded (section 8) */
 }

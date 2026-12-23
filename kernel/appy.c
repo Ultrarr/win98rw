@@ -323,6 +323,50 @@ int appy_sleep(u32 ms)
     return 1;
 }
 
+/* WM_DEVICECHANGE to every top-level window at application time. data: a
+ * DEV_BROADCAST_ structure, which begins with its size, or NULL. The
+ * windows get a copy a program can read. 0: no memory or no desktop. */
+#define WM_DEVICECHANGE 0x219
+struct devchange { u32 event, n; u8 data[]; };
+
+static void tell_devchange(u32 p, u32 fl)
+{
+    struct devchange *c = (struct devchange *)p;
+    u32 sel = 0, lin = 0;
+    (void)fl;
+    if (c->n) {
+        u64 a = appy_local_alloc(0, c->n, (u32)c->data);
+        sel = (u32)a;
+        lin = (u32)(a >> 32);
+    }
+    if ((sel || !c->n) && in_callback()) {
+        req.b = WM_DEVICECHANGE;
+        req.c = c->event;
+        req.d = lin;
+        ask(MSGSRV_TELL);
+    }
+    if (sel)
+        appy_local_free(sel);
+    heap_free(c);
+}
+
+int appy_devchange(u32 event, const u32 *data)
+{
+    u32 n = data ? *data : 0;
+    if (n > 0xFFF0)
+        return 0;
+    struct devchange *c = heap_alloc(sizeof *c + n, 0);
+    if (!c)
+        return 0;
+    c->event = event;
+    c->n = n;
+    memcpy(c->data, data, n);
+    if (!srv.dead && appy_call((u32)tell_devchange, (u32)c, 0, 0))
+        return 1;
+    heap_free(c);
+    return 0;
+}
+
 /* A call of a 16-bit function with strings: arguments are put as Pascal
  * code finds them, the last one first. */
 struct args16 { u32 n, nstr, str[4]; u8 b[24]; };

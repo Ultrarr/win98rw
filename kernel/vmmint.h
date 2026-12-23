@@ -47,6 +47,7 @@ u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f);
 int appy_sleep(u32 ms);             /* a callback at application time waits, others run; 0: not in one */
 struct shexpacket;
 u32 appy_execute(const struct shexpacket *p);
+int appy_devchange(u32 event, const u32 *data);
 int appy_error_box(const u16 *b, const char *caption, const char *text);
 void appy_init(void);
 u32 appy_available(void);

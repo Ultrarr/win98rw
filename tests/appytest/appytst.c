@@ -20,6 +20,7 @@ u32 shell_call_at_appy_time(void (*cb)(u32 ref, u32 flags), u32 ref, u32 flags, 
 void shell_cancel_appy_time(u32 h);
 u32 shell_query_appy_time(void);
 u32 shell_execute(const void *packet);
+u32 cm_broadcast(u32 event, const void *data, u32 fl);
 void vwin32_set_event(struct rr *r);
 void vwin32_wait(struct rr *r);
 void vwin32_wait_multiple(struct rr *r);
@@ -222,6 +223,10 @@ static void start(const struct appy_start *p)
     struct rr r = {0};
     in = *p;
     waits();
+    /* a device of no type any program knows arrives; then: the list of devices changed */
+    u32 dev[5] = { sizeof dev, 0, 0, 0x41505059, 0x1234 };
+    res.told = cm_broadcast(0x8000, dev, 0) << 8;
+    res.told |= cm_broadcast(7, 0, 0);
     get_slice(&r);
     res.slice = r.eax;
     r.eax = 7;

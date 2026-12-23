@@ -25,6 +25,7 @@
 #define MSGSRV_ALLOC 6          /* a = bytes: 16:16 address, linear address in ECX */
 #define MSGSRV_UNALLOC 7        /* a = 16:16 address */
 #define MSGSRV_SLEEP 8          /* a = ms: the callback waits, others run */
+#define MSGSRV_TELL 9           /* to every top-level window: b = message, c = wParam, d = lParam */
 
 #define MSGSRV_ARGS 1024        /* what a call can pass (our choice) */
 

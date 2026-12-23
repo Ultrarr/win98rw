@@ -37,6 +37,7 @@ struct appy_results {
     /* VWIN32's waits: 0 the handle, 102h timed out */
     unsigned w_unset, w_set, w_taken, w_second, w_all_out, w_all, w_all_after;
     unsigned in_wait, w_ring3;          /* waits for the event APPYTEST sets */
+    unsigned told;                      /* CONFIGMG_Broadcast_Device_Change_Message, twice */
     unsigned x_missing, x_self;         /* _SHELL_ShellExecute */
     unsigned in_box, box, box_resp;     /* VWIN32_SysErrorBox: 2 back, what it returned */
 };
