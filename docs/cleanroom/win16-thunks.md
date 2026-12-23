@@ -830,8 +830,10 @@ describes, and loads the installable drivers of SYSTEM.INI.
   MMSYSTEM is built in, and the kernel does the power management
   ([apm.md](apm.md)).
 - The shell starts the server when the line names anything else, and waits
-  until the drivers are loaded (10 s at most) before it starts the
-  programs of the registry's `Run` keys and `[Startup]`. BatteryScope's
+  until the drivers are loaded before it starts the programs of the
+  registry's `Run` keys and `[Startup]`. There is no time limit: a driver
+  may show a message box first. The desktop and the Start menu work
+  meanwhile. BatteryScope's
   `BSFT16.DLL`, for example, looks for `SBS.DRV` with `GetModuleHandle`
   and does not load it; with a refused `SBS.DRV` left in
   memory it called the driver and hung, instead of saying that the driver
