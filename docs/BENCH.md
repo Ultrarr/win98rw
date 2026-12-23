@@ -6257,8 +6257,12 @@ with the PIT at SE's rate. The last three columns add a VxD that sets a
 
 Before, the chain got a callback every 55 ms, now every 10 ms. Without
 time-outs no row of the 486 or the Pentium MMX (idle 0.28 % both times)
-moves by more than 0.2 %, except boot, which moves by 1 % either way
-between runs. QEMU's instruction clock does not count how long port
+moves by more than 0.2 %, except boot, which varies with the host's disk
+by more than any difference between the two. In the full CI run with the pinned
+toolchain the idle system takes 0.54 %, 0.27 % and 0.20 % (486, Pentium
+MMX, Pentium III), against 0.49 %, 0.26 % and 0.19 % in the
+[saved reference](#saved-reference-of-23-december-2026), which is 19
+merged changes older. QEMU's instruction clock does not count how long port
 accesses take on a real bus; setting the PIT takes ten of them.
 
 ## Optional device modules
