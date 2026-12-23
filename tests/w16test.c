@@ -1633,6 +1633,9 @@ void __stdcall start(void)
     DeleteFileA("W16LZ.TX_");
     if (r)
         fail(59, "W16DLG MiscTest", r);
+    r = W16_CallProc(W16_GetProcAddress(wd, "SHOWTEST"), 0, 0, 0) & 0xFFFF;
+    if (r)
+        fail(127, "W16DLG ShowTest (AccessResource, fonts, mciSendCommand)", r);
     r = W16_CallProc(W16_GetProcAddress(wd, "APITEST"), 0, 0, 0) & 0xFFFF;
     if (r)
         fail(67, "W16DLG ApiTest (rectangles, files, IsTask, OpenDriver)", r);

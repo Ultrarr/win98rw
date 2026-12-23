@@ -631,6 +631,16 @@ const struct face *tt_match(const LOGFONTA *lf, int *score)
     *score = 0;
     if (!ntt || dll_found != 1)
         return NULL;
+    LOGFONTA sys;
+    if (!stricmp_(lf->lfFaceName, "System") && !family_known("System")) {
+        /* Windows has one size of it, bold, 16 rows with 13 to the em, and
+         * repeats its pixels: Delphi forms are laid out by its height */
+        int h = lf->lfHeight, rows = h < 0 ? 13 : 16, k = h ? (4 * imin(iabs(h), 0xFFFF) + rows) / (4 * rows) : 1;
+        sys = *lf;
+        sys.lfHeight = 16 * imax(1, imin(k, 8));
+        sys.lfWeight = FW_BOLD;
+        lf = &sys;
+    }
     const char *want = lf->lfFaceName, *fam = family_of(want);
     int named = fam != NULL;
     if (!fam) {
