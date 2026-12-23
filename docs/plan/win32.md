@@ -566,7 +566,7 @@ does for pictures. Not started:
   ([SWAP.md](../SWAP.md#pages-from-a-cd-rom)). Those on drives DOS or a VxD
   serves are still read whole when they start, since a page fault cannot
   enter DOS ([why](../SWAP.md#drives-that-stay-read-whole))
-- [x] Done (#PRNUM): the exports of Windows 98's KERNEL32 and GDI32 that
+- [x] Done (#615): the exports of Windows 98's KERNEL32 and GDI32 that
   programs, drivers and installers may ask for, as SE answers them:
   fibers, write watching, the client side of named pipes, protection and
   queries of another process's memory, device power, wide-character
