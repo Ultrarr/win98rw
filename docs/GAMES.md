@@ -46,6 +46,7 @@ setup program where it has one.
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
 | Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | software renderer only: OpenGL and Glide are not there and the game's Direct3D was not tried. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
 | Age of Empires 1.0 and 1.0c | [setup, films, menus, a random map, save, load, exit, restart and the patch](#age-of-empires), the same on Windows 98 SE; CD music in 86Box | #617 | multiplayer was not tried; a match was not played to its end |
+| Tomb Raider II (Russian edition) | [setup, films, menu, the first level, save, load, exit and restart](#tomb-raider-ii), the same on Windows 98 SE; Direct3D on the software HAL; CD music in 86Box | #630 | later levels and the Rage Pro's Direct3D were not tried |
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
@@ -161,6 +162,43 @@ Still different: the licence page's scroll bar is grey instead of dithered,
 and setup shows its "Copying" text, which SE did not. Multiplayer was not
 tried: win98rw has no network. The game's intro and a match were watched for
 minutes, not to a victory.
+
+### Tomb Raider II
+
+B18, on QEMU (Pentium MMX, 64 MiB, Cirrus, Sound Blaster 16) on win98rw and on
+Windows 98 SE with the same disc image, a Russian edition with 59 audio
+tracks. Nothing on the disc stops a copy from running.
+
+On both systems, in the software renderer: setup, `INTRO.EXE` (a 16-bit
+Delphi program), the settings window, the films, the menu, the first level,
+save (F5), load (F6), the inventory, exit through the passport and a second
+start. The loudness of the recorded shots is within 2 %. On win98rw also
+Direct3D on the software HAL (`W98RW_D3DHAL=1`): the window's "Test", the films, the
+menu, the level with bilinear filtering, the inventory and the exit.
+
+The music was checked on win98rw in 86Box (56A5 board, Cirrus GD5446, Sound
+Blaster 16): the first level plays track 29, and the recording matches the
+disc. The menu is silent, as on Windows 98 SE: this disc has 60 tracks, the
+game asks for "60 to 61", and [SE refuses that](testing/sound.md) with the
+same error. SE's answer was measured with a probe, not by running the game
+there in 86Box.
+
+What the game needed:
+
+- The arrow lay over the game: the pointer's shape is asked for again
+  [after any visible window changes](testing/win32.md#title-buttons-and-help).
+- The settings window's "?" button, and with it presses on title buttons and
+  F1 (the same section).
+- `INTRO.EXE` stopped at missing [Win16 functions](cleanroom/win16-thunks.md),
+  and its form was too small: [the size of System](NLS.md#truetype).
+- Black films in Direct3D mode: they play on a primary surface made after
+  [a flipping chain was released](directx/ddraw.md) on its second page. No
+  automatic test holds this one, since it shows only on the screen itself.
+
+In Direct3D mode some of the menu's words have Latin letters among the
+Russian ones. That is in the edition's files: only the 8-bit font was
+redrawn. A `DDRAW.DLL` put next to the game to log its calls made it
+stop with "Render init failed"; without it the same disk starts.
 
 ### Installed games on QEMU
 

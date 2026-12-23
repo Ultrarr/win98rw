@@ -94,6 +94,11 @@ empty drive. On SE, and so on win98rw:
   decimal;
 - `door open` opens the tray.
 
+A play or a seek outside the disc fails with `MCIERR_OUTOFRANGE` (282) and plays nothing. Measured on SE
+in 86Box with a disc of 60 tracks: "from 60 to 61" in TMSF fails, as do any track after the last one, the end
+before the start and the frame after the last one; "from 60" without an end plays. In MSF a frame number of 75
+or more fails too. Tomb Raider II asks for "60 to 61" ([its music](../GAMES.md#tomb-raider-ii)).
+
 MCIPROBE (`build/MCIPROBE.EXE`) checks the device IDs MCI gives out. On
 SE every open device, of any type and in any process, gets the lowest ID
 from 1 that no open device has: cdaudio, waveaudio, the sequencer and a

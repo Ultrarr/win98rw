@@ -214,6 +214,9 @@ void shell_notify(int code, HWND h);
 void process_paints(void);
 int mouse_hold(int *x, int *y);
 void mouse_release(void);
+#define WM_KEYF1 0x4D                   /* no name in the SDK: F1 went down */
+void mouse_again(const MSG *m, POINT p);
+void help_send(HWND h, int type, int id, HANDLE item);   /* wnd/titlebar.inc: WM_HELP */
 
 /* drawing helpers (draw.c) */
 COLORREF syscolor(int i);
@@ -231,12 +234,13 @@ int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
 void track_mouse(struct wnd *w, int hit);
 
-void title_button(HDC dc, const RECT *r, int kind, int works, int pressed);
+enum { TITLE_CLOSE, TITLE_MAX, TITLE_MIN, TITLE_RESTORE, TITLE_HELP };
+void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink);
+void title_button(HDC dc, const RECT *r, int kind, int works, int down);
 HICON mdi_icon(struct wnd *w);
 void menu_mdi_add(HMENU bar, struct wnd *kid);     /* menu.c: for mdi.c */
 void menu_mdi_remove(HMENU bar);
 void menu_swap_popup(HMENU bar, HMENU old, HMENU now);
-void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink);    /* close, maximize, minimize, restore */
 
 /* menus (menu.c) */
 void frame_metrics(struct wnd *w, int *border, int *caption);

@@ -378,6 +378,12 @@ static u32 EnumTaskWindows16(struct w16frame *f)
                   (LPARAM)&e);
 }
 
+static u32 EnumWindows16(struct w16frame *f)      /* (proc, lParam) */
+{
+    struct enum16 e = { D(f, 4), D(f, 0) };
+    return (u32)U(BOOL, EnumWindows, (WNDENUMPROC, LPARAM), enum_thunk, (LPARAM)&e);
+}
+
 /* ---------------------------------------------------------- the rest */
 
 /* SysErrorBox(text, caption, button 1, 2, 3): the button pressed, 1 to 3 */
@@ -1354,6 +1360,15 @@ static u32 DestroyIcon16(struct w16frame *f)
     return (u16)r;
 }
 
+static u32 DestroyCursor16(struct w16frame *f)
+{
+    HCURSOR h = (HCURSOR)h32(A(f, 0));
+    BOOL r = U(BOOL, DestroyCursor, (HCURSOR), h);
+    if (r)
+        h16_drop((u32)h);
+    return (u16)r;
+}
+
 static u32 SetCapture16(struct w16frame *f) { return (u16)(u32)U(HWND, SetCapture, (HWND), HW(f, 0)); }
 static u32 ReleaseCapture16(struct w16frame *f) { (void)f; U(BOOL, ReleaseCapture, (void)); return 0; }
 static u32 GetWindowDC16(struct w16frame *f) { return h16((u32)U(HDC, GetWindowDC, (HWND), HW(f, 0))); }
@@ -1586,6 +1601,7 @@ static const struct w16entry user_e[] = {
     { 38, 2, "GetWindowTextLength", GetWindowTextLength16, 0 },
     { 134, 6, "SetWindowWord", SetWindowWord16, 0 },
     { 457, 2, "DestroyIcon", DestroyIcon16, 0 },
+    { 458, 2, "DestroyCursor", DestroyCursor16, 0 },
     { 18, 2, "SetCapture", SetCapture16, 0 },
     { 19, 0, "ReleaseCapture", ReleaseCapture16, 0 },
     { 67, 2, "GetWindowDC", GetWindowDC16, 0 },
@@ -1739,6 +1755,7 @@ static const struct w16entry user_e[] = {
     { 173, 6, "LoadCursor", LoadCursor16, 0 },
     { 174, 6, "LoadIcon", LoadIcon16, 0 },
     { 176, 10, "LoadString", LoadString16, 0 },
+    { 54, 8, "EnumWindows", EnumWindows16, 0 },
     { 225, 10, "EnumTaskWindows", EnumTaskWindows16, 0 },
     { 232, 14, "SetWindowPos", SetWindowPos16, 0 },
     { 286, 0, "GetDesktopWindow", GetDesktopWindow16, 0 },

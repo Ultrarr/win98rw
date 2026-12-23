@@ -746,19 +746,7 @@ static HRESULT WINAPI dd_FlipToGDISurface(void *This)
         return DD_OK;
     if (p->hal_flip)
         return surf_gdi_page(p);
-    for (struct surface *c = p->chain; c && c != p; c = c->chain)
-        if (c->bits == disp.fb) {           /* swap the memory back */
-            BYTE *b = p->bits;
-            DWORD o = p->vram_off;
-            int v = p->in_vram;
-            p->bits = c->bits; p->vram_off = c->vram_off; p->in_vram = c->in_vram;
-            c->bits = b; c->vram_off = o; c->in_vram = v;
-            p->gbl.fpVidMem = (FLATPTR)p->bits;
-            c->gbl.fpVidMem = (FLATPTR)c->bits;
-            DDHAL_FLIPDATA f = { &dd_gbl, &c->lcl, &p->lcl, DDFLIP_WAIT, DD_OK, NULL, NULL, NULL };
-            ddrv->surf.Flip(&f);
-            break;
-        }
+    surf_gdi_page(p);
     return DD_OK;
 }
 
