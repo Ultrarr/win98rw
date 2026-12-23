@@ -56,8 +56,10 @@ module with FONT resources in the Windows 3.0 format, versions 2.0 and
   directory. `AddFontResourceA` adds files.
 - Font matching in `CreateFont`: character set (OEM or not), face name
   (and the usual Windows names: System, Fixedsys, Courier, Terminal, Small
-  Fonts), height (positive or negative, as in Windows), weight, pitch.
-  Bold is synthesised from the regular face if there is no bold one. Each
+  Fonts), height (positive or negative, as in Windows), width, weight, pitch.
+  A font too small is enlarged by whole steps, and bold and italic are
+  made from the regular face if there is no such one, as on Windows 98 SE
+  ([rules](cleanroom/raster-fonts.md)). Each
   character has its own width (proportional fonts work too).
 - If there are no font files at all, the BIOS 8x16 and 8x8 fonts remain,
   as before.
