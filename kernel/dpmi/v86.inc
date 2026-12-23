@@ -249,12 +249,16 @@ static int pm_push_int(struct regs *r, u32 sel, u32 off)
     return pm_push_frame(r, sel, off, H->cl.bits32);
 }
 
-/* An INT 2Fh hook in a Win16 driver executes IRET even though its
- * enclosing DPMI client (W16HOST) is 32-bit. The host's INT 21h
- * thunk has its own IRETD convention. */
+/* The software interrupts Win16 display drivers hook: 2Fh (screen
+ * switches) and 10h (TGIUL95.DRV: a mode set by others) */
+static int win16_vec(u32 vec) { return vec == 0x2F || vec == 0x10; }
+
+/* A hook in a Win16 driver executes IRET even though its enclosing DPMI
+ * client (W16HOST) is 32-bit. The host's INT 21h thunk has its own IRETD
+ * convention. */
 static int win16_mux(const struct regs *r, u32 vec)
 {
-    return vec == 0x2F && !DOSHOST && H->as_tab[H->cur_as].i21_sel &&
+    return win16_vec(vec) && !DOSHOST && H->as_tab[H->cur_as].i21_sel &&
            !sel_big((u16)r->ss) && !sel_big((u16)H->pmvec_sel[vec]);
 }
 

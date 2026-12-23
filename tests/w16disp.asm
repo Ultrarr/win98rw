@@ -8,7 +8,12 @@
 ; The 32-bit half of the HAL is W16THAL.DLL.
 ; W16RECT.DRV advertises source keys and 800 complete rows. With the HAL
 ; released, the same allocation also fits a 16 or 32 bpp desktop.
-; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen.
+; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen,
+; described as the drivers of real cards do: the PDEVICE comes from
+; CreateDIBPDevice, whose masks alone say 5:6:5, and has more rows than
+; the mode (GDIINFO). Its ReEnable also fails when GDI has not taken the
+; hardware cursor off, when INT 31h reads more than DI from 16-bit code,
+; and without the VTDAPI device.
 ; W16MODE.DRV is W16RECT.DRV that also takes the resolution VDD reports
 ; on ReEnable and exports ValidateMode (by name, as Windows 98 looks it
 ; up): 8, 16 and 32 bpp when the screen fits the 1200 KiB "video
@@ -25,8 +30,8 @@
 
 CODE_AT equ     200h
 %ifdef RECT_HEAP
-DATA_AT equ     0A00h
-NONRES_AT equ   1600h
+DATA_AT equ     0C00h
+NONRES_AT equ   1800h
 %else
 DATA_AT equ     800h
 NONRES_AT equ   1000h
@@ -133,6 +138,12 @@ enttab: db      5, 0FFh
         dw      reenable
         db      3, 0CDh, 3Fh, 1
         dw      gamma_ramp
+%ifdef HIGH_COLOR
+        db      69, 0                   ; skip ordinals 33 through 101
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1         ; 102: SetCursor
+        dw      setcursor
+%endif
 %ifdef MODES
         db      3, 0CDh, 3Fh, 1         ; 33: ValidateMode, found by name
         dw      validatemode
@@ -224,9 +235,70 @@ setpalette:
         mov     [palrgb], eax
         epilogue 8
 
+%ifdef HIGH_COLOR
+; SetCursor(lpCursorShape): NULL takes the cursor off
+setcursor:
+        prologue
+        mov     eax, [bp + 6]
+        inc     word [cursors]
+        mov     [cursor], eax
+        epilogue 4
+
+; AX = 0: something a 16-bit driver relies on is missing
+check_host:
+        push    si
+        push    edi
+        push    es
+        xor     si, si
+        cmp     word [cursors], 0       ; the chip's cursor was never taken off
+        je      .out
+        cmp     dword [cursor], 0
+        jne     .out
+        ; Real-mode INT 12h (memory size) with the call structure at
+        ; ES:DI. TGIUL95.DRV has garbage in the high half of EDI here.
+        push    ds
+        pop     es
+        mov     di, rmcall
+        and     edi, 0FFFFh
+        or      edi, 12340000h
+        mov     word [rmcall + 1Ch], 0
+        mov     bx, 12h
+        xor     cx, cx
+        mov     ax, 0300h
+        int     31h
+        jc      .out
+        cmp     word [rmcall + 1Ch], 256        ; KiB, in AX
+        jb      .out
+        mov     ax, 1684h               ; the timer device's API (V2000.DRV)
+        mov     bx, 442h
+        xor     di, di
+        mov     es, di
+        int     2Fh
+        mov     ax, es
+        test    ax, ax
+        jz      .out
+        mov     [vtd_api], di
+        mov     [vtd_api + 2], ax
+        mov     ax, 4                   ; the time in ms, DX:AX
+        call    far [vtd_api]
+        or      ax, dx
+        jz      .out
+        inc     si
+.out:   mov     ax, si
+        pop     es
+        pop     edi
+        pop     si
+        ret
+%endif
+
 reenable:
         prologue
         push    di
+%ifdef HIGH_COLOR
+        call    check_host
+        test    ax, ax
+        jz      .out
+%endif
         call    check_mux
         test    ax, ax
         jz      .out
@@ -608,6 +680,25 @@ fix_gsb equ $ - 4
         push    di
         rep     stosw
         pop     di
+%ifdef HIGH_COLOR
+        push    es                      ; CreateDIBPDevice(lpInfo, lpDevice, lpBits, flags)
+        push    di
+        push    ds
+        push    word tallbmi
+        push    es
+        push    di
+        push    word [fbsel]
+        push    word 0
+        push    word 1                  ; MINIDRIVER: the masks give FIVE6FIVE
+        call    0:0FFFFh
+fix_cdp equ $ - 4
+        pop     di
+        pop     es
+        cmp     word [es:di + 28], FLAGS
+        mov     ax, 0
+        jne     .out
+        mov     word [es:di + 4], 500   ; more rows than the mode shows
+%else
         mov     word [es:di + 0], 5250h ; 'RP'
         mov     word [es:di + 2], 640
         mov     word [es:di + 4], 480
@@ -621,6 +712,7 @@ fix_gsb equ $ - 4
         mov     [es:di + 26], ax        ; deBitsSelector (offset 0)
         mov     word [es:di + 28], FLAGS
         mov     word [es:di + 30], 400h
+%endif
         mov     word [es:di + 32], bmi  ; deBitmapInfo
         mov     [es:di + 34], ds
         mov     [pdev], di
@@ -899,6 +991,10 @@ code_end:
         dw      fix_galloc, 1, 15       ; KERNEL.15 GlobalAlloc
         db      3, 1
         dw      fix_gsb, 1, 186         ; KERNEL.186 GetSelectorBase
+%ifdef HIGH_COLOR
+        db      3, 1
+        dw      fix_cdp, 2, 300         ; DIBENG.300 CreateDIBPDevice
+%endif
 %ifdef RECT_HEAP
         db      3, 1
         dw      fix_dc, 3, 53
@@ -1032,6 +1128,17 @@ bmi:    dd      40, 640, -480
 %assign i i + 1
 %endrep
 %ifdef RECT_HEAP
+%ifdef HIGH_COLOR
+        align   4
+tallbmi: dd     40, 640, -480
+        dw      1, DEPTH
+        dd      3, 0, 0, 0, 0, 0        ; BI_BITFIELDS
+        dd      0F800h, 7E0h, 1Fh
+cursor: dd      -1
+vtd_api: dd     0
+rmcall: times 32h db 0                  ; INT 31h AX=0300h: AX at 1Ch, SS:SP 0
+cursors: dw     0
+%endif
 palcalls: dw    0
 palfirst: dw    0
 palcount: dw    0

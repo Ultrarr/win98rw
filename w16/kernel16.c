@@ -403,6 +403,9 @@ static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
     struct w16mod *m = w16_find(name);
     if (!m && w16_builtin(name))    /* ours are always loaded */
         m = w16_open(name);
+    /* MGAXDD.DRV asks for "mgapdx64.drv", whose module is called DISPLAY */
+    if (!m && s[start])
+        m = w16_find_file(s + start);
     if (w16_trace)
         w16_log("GetModuleHandle(%x \"%s\") -> %x", p, s, m ? m->hmod : 0);
     return m ? m->hmod : 0;
@@ -1349,7 +1352,7 @@ static u32 WinExec16(struct w16frame *f)
  * DOS error then) */
 static u32 DOS3Call16(struct w16frame *f)
 {
-    w16_int21(f);
+    w16_carry = w16_int21(f) != 0;
     return (f->eax & 0xFFFF) | (f->edx << 16);
 }
 
@@ -1805,10 +1808,53 @@ const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / siz
 #define SL_APIDB 0x28
 
 struct sl_conn {
-    u32 *targets;               /* flat addresses of the 32-bit targets; KERNEL32's */
+    /* KERNEL32's (thunk.c, connect_sl) */
+    u32 *targets;               /* flat addresses of the 32-bit targets */
+    u32 base;                   /* where the 32-bit DLL was when they were set */
+    u32 users;                  /* processes connected */
+    u32 pid;                    /* the last of them */
+    /* ours */
     u32 api;                    /* 16:16 API database */
+    u32 checksum;               /* of the thunk data */
     char dll32[128];
 };
+
+/* A 16-bit DLL and its connection belong to every process, so they are not
+ * in the heap of the one that made them (the memory would be another
+ * object's in the next process). A DLL that is loaded again gets its old one. */
+static struct sl_conn sl_pool[16];
+
+static struct sl_conn *sl_new(const char *dll32, u32 checksum)
+{
+    if (!dll32)
+        dll32 = "";
+    for (u32 i = 0; i < sizeof sl_pool / sizeof sl_pool[0]; i++) {
+        struct sl_conn *c = &sl_pool[i];
+        if (c->api && (c->checksum != checksum || lstrcmpiA(c->dll32, dll32)))
+            continue;
+        c->checksum = checksum;
+        lstrcpynA(c->dll32, dll32, sizeof c->dll32);
+        return c;
+    }
+    w16_log("ThunkConnect16: no room to connect %s", dll32);
+    return 0;
+}
+
+/* the target table for this process, whose copy of the 32-bit DLL may be
+ * at another address than that of the process connected last */
+static const u32 *sl_targets(struct sl_conn *c)
+{
+    if (!c->dll32[0])
+        return c->targets;
+    HMODULE m = GetModuleHandleA(c->dll32);
+    if (!m || !c->targets)
+        m = LoadLibraryA(c->dll32);     /* its DllMain calls ThunkConnect32 */
+    if (c->targets && c->pid == GetCurrentProcessId())
+        return c->targets;              /* whatever the name of the module */
+    if (!m || !c->targets)
+        return 0;
+    return (const u32 *)((u32)c->targets + ((u32)m - c->base));
+}
 
 struct sl_api { u32 argbytes, error; };
 
@@ -1834,12 +1880,10 @@ static u32 ThunkConnect16(struct w16frame *f)
         return 1;
     struct sl_conn *c = *(struct sl_conn **)(td + SL_FPDATA);
     if (!c) {
-        c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *c);
+        c = sl_new(dll32, *(u32 *)(td + 4));
         if (!c)
             return 0;
         c->api = *(u32 *)(td + SL_APIDB);
-        for (u32 i = 0; dll32 && dll32[i] && i < sizeof c->dll32 - 1; i++)
-            c->dll32[i] = dll32[i];
         *(struct sl_conn **)(td + SL_FPDATA) = c;
     }
     if ((*(u32 *)(td + SL_FLAGS2) & 0x80000000u) && !c->targets && c->dll32[0])
@@ -1847,13 +1891,14 @@ static u32 ThunkConnect16(struct w16frame *f)
     return 1;
 }
 
-/* the 16:16 address of our own C16ThkSL01 entry */
+/* the 16:16 address the rewritten stubs jump to */
 static segptr sl01_entry(void)
 {
+    u16 o = 0;
     for (int i = 0; i < w16_kernel.n; i++)
         if (w16_kernel.e[i].ord == 631)
-            return SEGPTR(w16_thunk_sel(), w16_stub(&w16_kernel, i));
-    return 0;
+            o = w16_sl01_code(w16_stub(&w16_kernel, i));
+    return o ? SEGPTR(w16_thunk_sel(), o) : 0;
 }
 
 u32 w16_call_sl(u32 target, u32 ebx, u32 *out);
@@ -1863,13 +1908,19 @@ u32 w16_call_sl(u32 target, u32 ebx, u32 *out);
  * its return address, then its arguments. CX = target number * 4.
  * First call: EAX = 16:16 of the 32-byte stub the DLL jumps through, EDX
  * = 16:16 of its thunk data; the stub is rewritten to come here with
- * EAX = 0 and EDX = the connection (our choice of stub). Every call: the
- * 32-bit target runs with EBX + 16h at the arguments and returns DX:AX
+ * EAX = 0 and EDX = the connection. CSVERITE.DLL rewrites the stub once
+ * more, from the bytes it knows Windows leaves there (the jump's target
+ * at 0Dh); its calls come with EAX = -1 and EDX = the target table. Every
+ * call: the 32-bit target runs with EBX + 16h at the arguments and returns DX:AX
  * and in CL the bytes to pop. */
 static u32 C16ThkSL01(struct w16frame *f)
 {
-    struct sl_conn *c;
-    if (f->eax) {
+    struct sl_conn *c = 0;
+    u32 n = (f->ecx & 0xFFFF) / 4;
+    const u32 *table = 0;
+    if (f->eax == 0xFFFFFFFF) {
+        table = (const u32 *)f->edx;
+    } else if (f->eax) {
         u8 *td = w16_lin(f->edx), *stub = w16_lin(f->eax);
         segptr to = sl01_entry();
         c = td ? *(struct sl_conn **)(td + SL_FPDATA) : 0;
@@ -1878,27 +1929,29 @@ static u32 C16ThkSL01(struct w16frame *f)
             w16_pop = 0;
             return 0;
         }
+        u32 o = OFFOF(to);
+        u16 sel = SELOF(to);
         stub[0] = 0x66; stub[1] = 0x33; stub[2] = 0xC0;         /* xor eax, eax */
-        stub[3] = 0x66; stub[4] = 0xBA;                          /* mov edx, c */
-        memcpy(stub + 5, &c, 4);
-        stub[9] = 0xEA;                                          /* jmp far C16ThkSL01 */
-        u16 o = OFFOF(to), sel = SELOF(to);
-        memcpy(stub + 10, &o, 2);
-        memcpy(stub + 12, &sel, 2);
+        stub[3] = 0x90; stub[4] = 0x90;
+        stub[5] = 0x66; stub[6] = 0xBA;                         /* mov edx, c */
+        memcpy(stub + 7, &c, 4);
+        stub[11] = 0x66; stub[12] = 0xEA;                       /* jmp far sel:o (16:32) */
+        memcpy(stub + 13, &o, 4);
+        memcpy(stub + 17, &sel, 2);
     } else {
         c = (struct sl_conn *)f->edx;
     }
-    u32 n = (f->ecx & 0xFFFF) / 4;
-    if (!c->targets && c->dll32[0])
-        LoadLibraryA(c->dll32);     /* its DllMain calls ThunkConnect32 */
-    if (!c->targets || !c->targets[n]) {
-        const struct sl_api *a = w16_lin(c->api);
-        w16_log("C16ThkSL01: target %u of %s is not connected", n, c->dll32);
-        w16_pop = a ? (int)(a[n].argbytes & 0xFF) : 0;
-        return a ? a[n].error : 0;
+    if (c) {
+        table = sl_targets(c);
+        if (!table || !table[n]) {
+            const struct sl_api *a = w16_lin(c->api);
+            w16_log("C16ThkSL01: target %u of %s is not connected", n, c->dll32);
+            w16_pop = a ? (int)(a[n].argbytes & 0xFF) : 0;
+            return a ? a[n].error : 0;
+        }
     }
     u32 out[2];
-    u32 eax = w16_call_sl(c->targets[n], (u32)f->args - 0x16, out);
+    u32 eax = w16_call_sl(table[n], (u32)f->args - 0x16, out);
     f->eax = eax;
     f->edx = out[0];
     w16_pop = (int)(out[1] & 0xFF);

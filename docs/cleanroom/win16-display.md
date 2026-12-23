@@ -147,6 +147,13 @@ modules (KERNEL, DIBENG, USER; later GDI as needed), then `name.DLL` and
 module's name finds it even when no module imports it: USER and KERNEL
 are always loaded in Windows, and drivers look them up by name.
 
+A module's own name can differ from its file's. SE's Matrox driver
+`MGAPDX64.DRV` is the module DISPLAY, imports MGALLX64, and
+`MGALLX64.DLL` calls itself MGAX64. So an entry of the module reference
+table stands for the module that was loaded for it, whatever that calls
+itself, and `GetModuleHandle` with a name that no module has looks for a
+loaded file of that name (`MGAXDD.DRV` asks for `mgapdx64.drv`).
+
 Resources: the resource table starts with the alignment shift, then type
 entries (type id, count, a reserved dword) each followed by 12-byte name
 entries (offset and length in alignment units, flags, id, two reserved
@@ -225,7 +232,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 88* | lstrcpy | 8 | returns the destination |
 | 91 | InitTask | 0 | returns 1 (DLLs that link a C startup import it) |
 | 95 | LoadLibrary | 4 | an NE module. A name without a directory is tried as given, then in the directory of the module whose code calls, then in the system directory (`ATI2DRAE.DRV` loads its `ATI2I9AE.DLL` so) |
-| 102 | DOS3Call | 0 | register based, as INT 21h. Our choice: AH=30h answers 7.10 (AX=0A07h, BX=FF00h); other functions are logged and not served |
+| 102 | DOS3Call | 0 | register based, as INT 21h. Our choice: AH=30h answers 7.10 (AX=0A07h, BX=FF00h). The carry flag comes back as from INT 21h |
 | 115* | OutputDebugString | 4 | to our debug log |
 | 127* | GetPrivateProfileInt | 14 | (section, key, default, file) |
 | 128, 129 | Get/WritePrivateProfileString | 22, 16 | |
@@ -424,7 +431,10 @@ our choice). What it does so far:
   DIBENGINE header for a DIB; a bottom-up DIB (positive height) gets
   the address of its top line and a negative delta. With `VRAM` (8000h)
   in `wFlags` the surface is the screen and stays top-down whatever the
-  sign of the height: BOXV9X (BASE `GFX010`, public source) describes
+  sign of the height. At 16 bpp with BI_BITFIELDS and the red mask F800h
+  the header gets FIVE6FIVE (0040h) even when `wFlags` lacks it: the
+  Rendition drivers rely on it. Without masks, or with those of 5:5:5,
+  the caller's bit stays (a probe on SE; W16HIGH.DRV). BOXV9X (BASE `GFX010`, public source) describes
   its frame buffer with a positive height and `VRAM`, and draws the
   right way up on Windows 98 SE (QuickInstall installs it for QEMU's
   `-vga std`); W16TEST check 120. Returns the header size (30h) in DX:AX and EAX.
@@ -618,12 +628,23 @@ lpData)`:
 2. Then with style `EnableDevice` (0) and `lpDevice` pointing to a block
    of `dpDEVICEsize` bytes: the driver sets the mode, fills the
    `DIBENGINE` header and its own data after it, and returns nonzero.
+   The surface can be higher than the mode: `MGAPDX64.DRV`'s has 8737 rows, all of
+   the video memory. The mode is dpHorzRes × dpVertRes of the GDIINFO.
+   The chip's pointer can be on after it with whatever shape is in its memory
+   (a black square in the corner on the V1000). As win98rw draws the pointer
+   itself, GDI32 calls `SetCursor` (102) with a null shape, which takes the
+   pointer off, after every Enable and ReEnable (our choice).
 3. `Disable(lpDevice)` before the mode goes away (to a full screen DOS
    box or at exit); `ReEnable` for a mode change without unloading.
 
 The mode comes from the registry and `SYSTEM.INI`, read by the driver
 itself (observed: `GetPrivateProfileInt` calls in LibMain) and from the
-VDD (`VDD_GET_DISPLAY_CONFIG`, section 7).
+VDD (`VDD_GET_DISPLAY_CONFIG`, section 7). VERITE.DRV reads only the
+registry's `Resolution` and `BitsPerPixel` under
+`HKEY_CURRENT_CONFIG\Display\Settings`. A program that watched
+these values on SE saw the new mode there while the driver set it, also for a change
+without `CDS_UPDATEREGISTRY`, and the old one again after. GDI32 does the
+same around Enable and ReEnable.
 
 `Control` carries the escapes: `QUERYESCSUPPORT` (8), the DCI and
 DirectDraw escapes (`DCICOMMAND` = 3075, with `DDVERSIONINFO`,
@@ -710,6 +731,7 @@ copy, kept outside the repository:
   IRETD. W16TEST.DRV installs a temporary INT 2Fh hook, checks both
   returns and restores the original vector. A Win32 program's own INT 2Fh
   [passes a 16-bit hook by](3dfx.md#3-the-int-2fh-hook).
+  The same holds for INT 10h: TGIUL95.DRV hooks it to see mode sets.
   The driver calls it in a DirectDraw mode change too, and there the
   calling process is the game, not the one that enabled the driver. The
   kernel knows Win16 code by the [registration of its address
@@ -989,6 +1011,12 @@ operations would set the byte that GDI32 keeps 0. The rules:
   LOGBRUSH. GDI32 then writes the pixel value into its foreground
   (offset 4) and its 64 pixels (offset 78, the screen's depth), so no colour
   is converted twice.
+- **A driver's own brush.** MGAPDX64.DRV returns 8001h instead of the size of the DIB
+  engine's brush, and ATI2DRAA.DRV keeps the chip's settings behind it. GDI32 finds out
+  once per depth with a black and a white brush: they may differ in the foreground and the
+  pixels only. Otherwise the brush comes from a LOGBRUSH of the colour itself (FFh in the high
+  byte: a palette index) and, when the pixel value in it is not the wanted one,
+  from a pattern of that value.
 - **A pattern** is a BS_PATTERN LOGBRUSH whose BITMAP has 8×8 pixels of the
   screen's depth, already turned to the place on the screen that they
   cover. The brush origin given to the driver is 0, 0.
@@ -1064,6 +1092,10 @@ chip copies from them, with any raster operation, in the time of one call. The D
   screen's, and writes the pixels at its bits offset itself. Style −5 deletes it.
 - `BitBlt` takes it as the source like a bitmap in memory. From one in memory S3MM.DRV leaves every `BitBlt` to the
   engine, so GDI32 does not hand it those.
+
+Other drivers have RC_DEVBITS, but their bitmaps are no use to GDI32: GX95.DRV and V2000.DRV refuse them all, MGAPDX64.DRV
+leaves them in system memory (its own 16-bit block, DIBENGINE without VRAM), and ATI2DRAA.DRV puts them in video memory with another selector and a pitch of
+their own. After 8 failures in a row without a single good bitmap GDI32 stops asking until the depth or the pitch changes.
 
 On SE all bitmaps like the screen are there at 8 bits a pixel, as long as there is room. A bitmap of GDI32 starts in system memory and
 moves to video memory when that pays (`drv_weigh` in `drvbmp.c`). Its surface then is the driver's object: the driver gets that as the

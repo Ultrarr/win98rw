@@ -365,7 +365,15 @@ static int desc_ok(u64 d)
     return !(access & 0x80) || ((access & 0x60) == 0x60 && (access & 0x10));
 }
 
-static u32 rd(struct regs *r, u32 v) { (void)r; return H->cl.bits32 ? v : LO16(v); }
+/* An offset register of an INT 31h. The system client is 32-bit, but a
+ * 16-bit display driver in it (W16HOST) sets the 16-bit register alone and
+ * leaves anything above (TGIUL95.DRV: LES DI before AX=0300h). */
+static u32 rd(struct regs *r, u32 v)
+{
+    if (!H->cl.bits32 || (!DOSHOST && !(r->eflags & EFL_VM) && !sel_big((u16)r->cs)))
+        return LO16(v);
+    return v;
+}
 
 /* The one selector for a real-mode segment (0002h): 64 KiB from seg:0 */
 u16 seg_sel(u16 seg)
@@ -640,10 +648,10 @@ int dpmi_trap(struct regs *r)
             pm_push_int(r, H->as_tab[H->cur_as].i21_sel, H->as_tab[H->cur_as].i21_off);
             return 1;
         }
-        /* A display driver's 16-bit INT 2Fh hook addresses its stack with
+        /* A display driver's 16-bit hook of INT 2Fh or 10h addresses its stack with
          * SP and BP. It is for Win16 code: a Win32 program's own calls, on
          * its flat stack, go past it (win16-display.md). */
-        int past = vec == 0x2F && !DOSHOST && sel_big((u16)r->cs) && !sel_big(H->pmvec_sel[vec]);
+        int past = win16_vec(vec) && !DOSHOST && sel_big((u16)r->cs) && !sel_big(H->pmvec_sel[vec]);
         if (!is_default(vec) && !past) {
             int narrow = win16_mux(r, vec) && !sel_big((u16)r->cs);
             pm_push_frame(r, H->pmvec_sel[vec], H->pmvec_off[vec], H->cl.bits32 && !narrow);

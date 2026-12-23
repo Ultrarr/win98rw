@@ -345,7 +345,11 @@ static void t_moved_bitmaps(void)
         DeleteObject(b);
     }
     CHECK(!bad, "%d of 42 scenes differ in a bitmap in video memory", bad);
-    if (moved != 42 && none != 42 && !(fills_only && !moved))     /* CIRRUSMM.DRV makes none */
+    /* CIRRUSMM.DRV makes none; those of other drivers are no use to GDI32,
+     * which has given up by now */
+    if (!moved && none)
+        note("the display driver has no bitmaps in video memory for GDI32");
+    else if (moved != 42 && !(fills_only && !moved))
         CHECK(0, "%d of 42 bitmaps moved to video memory", moved);
 
     /* More than there is room for, and one drawn from so often that the
