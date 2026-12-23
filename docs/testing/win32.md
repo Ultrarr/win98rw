@@ -1106,10 +1106,13 @@ Windows 98 SE from the StartUp group. Its lines go to port E9h and `C:\WRITESPD.
 Compare on one machine: the [emulated 20CT](gd5429.md) has the PIO disk this is about.
 `WRITESPD verify` reads the files again after a restart. [Results](../BENCH.md#writing-files).
 
-`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (a minute; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
-at once allocates and fills all free memory but 512 KiB, three times, and prints the longest gap of a busy thread meanwhile.
+`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (2 to 5 minutes; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
+at once allocates and fills a quarter, a half and five eighths of the machine's memory, and later the same with nothing to write (`quiet`), first alone,
+then next to a busy thread, whose longest `gap` it prints. The second `longest` and `gap` belong to `quiet`.
 Then the script checks the disk, and the file after a restart, as above. Require `WRITESPD verify done` and no `FAIL`.
 `ARGS=quick` runs the shorter half of the timings.
+`memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
+for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
 
 ### Pauses while DLLs load
 

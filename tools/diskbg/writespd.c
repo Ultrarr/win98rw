@@ -4,8 +4,9 @@
  * (docs/testing/win32.md, "Writing files"). Files go to C:\WS*.DAT, results to
  * port E9h and C:\WRITESPD.LOG. "WRITESPD verify" reads the files after a
  * restart, "WRITESPD quick" leaves out the slower half. "WRITESPD memory" only
- * writes 5 MB and at once uses all the memory that is free, three times
- * ("verify memory" reads its file). */
+ * writes 5 MB and at once uses a quarter, a half and five eighths of the
+ * machine's memory ("verify memory" reads its file); "WRITESPD memory10" only
+ * ten sixteenths, "memory10+" next to a busy thread. */
 #include <windows.h>
 
 #define PICTURE 288000              /* 400x240 pixels of 24 bits */
@@ -171,59 +172,131 @@ static void verify(void)
     }
 }
 
-/* the longest time this thread did not run */
+static void save(void)
+{
+    DWORD n;
+    HANDLE h = CreateFileA("C:\\WRITESPD.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(h, text, used, &n, NULL);
+    FlushFileBuffers(h);
+    CloseHandle(h);
+}
+
+/* the longest time this thread did not run, while on is set */
 static volatile DWORD gap;
+static HANDLE on;
 static DWORD WINAPI watch(void *arg)
 {
     (void)arg;
-    for (DWORD last = GetTickCount(), t;; last = t) {
-        spin(loops_ms);             /* in its own code, where others can take over */
-        t = GetTickCount();
-        if (t - last > gap)
-            gap = t - last;
+    for (;;) {
+        WaitForSingleObject(on, INFINITE);
+        for (DWORD last = GetTickCount(), t; !WaitForSingleObject(on, 0); last = t) {
+            spin(loops_ms);         /* in its own code, where others can take over */
+            t = GetTickCount();
+            if (t - last > gap)
+                gap = t - last;
+        }
     }
     return 0;
 }
 
-static void memory(void)
+/* The time to allocate and fill size bytes, *longest: to get the next 64 KiB */
+static DWORD use(DWORD size, DWORD seed, DWORD *longest)
 {
-    DWORD id;
-    CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, &id));
+    DWORD t0 = GetTickCount(), last = t0, wrong = 0, t;
+    DWORD *p = VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE);
+    check(p != NULL, "VirtualAlloc");
+    *longest = 0;
+    for (DWORD k = 0; k < size / 4; k++) {
+        p[k] = k * 2654435761u + seed;
+        if (!((k + 1) & 16383)) {
+            t = GetTickCount();
+            if (t - last > *longest)
+                *longest = t - last;
+            last = t;
+        }
+    }
+    t = GetTickCount() - t0;
+    for (DWORD k = 0; k < size / 4; k++)
+        wrong += p[k] != k * 2654435761u + seed;
+    check(!wrong, "memory");
+    check(VirtualFree(p, 0, MEM_RELEASE), "VirtualFree");
+    return t;
+}
+
+static void write_big(int flush)
+{
+    DWORD n;
+    HANDLE h = file("C:\\WS2.DAT", CREATE_ALWAYS);
+    for (DWORD k = 0; k < BIG; k += n)
+        check(WriteFile(h, data, 1024 * 1024, &n, NULL) && n == 1024 * 1024, "write");
+    if (flush)
+        check(FlushFileBuffers(h), "flush");
+    CloseHandle(h);
+}
+
+/* A share of the machine's memory (in sixteenths) is used at once after 5 MB were
+ * written, and for comparison (quiet) with nothing to write, alone or next to a
+ * busy thread. Windows 98's cache does not grow again after a program has used
+ * most of the memory: only the first turn after a start tells how it does with 5 MB in it. */
+static void memory(DWORD share, int busy)
+{
     char line[200];
     MEMORYSTATUS m;
+    DWORD had, left, size, quiet, l0, l1, t0, t1, after, longest, longest2;
     m.dwLength = sizeof m;
+    GlobalMemoryStatus(&m);
+    had = m.dwAvailPhys;
+    size = (((m.dwTotalPhys + 0xFFFFF) & ~0xFFFFFu) >> 4) * share;
+    write_big(1);
+    Sleep(1500);
+    if (busy)
+        SetEvent(on);
+    t0 = GetTickCount();
+    write_big(0);
+    t1 = GetTickCount();
+    GlobalMemoryStatus(&m);
+    left = m.dwAvailPhys;
+    gap = 0;
+    after = use(size, share, &l1);
+    longest = gap;
+    ResetEvent(on);
+    same("C:\\WS2.DAT", 5, BIG, 1024 * 1024);
+    if (busy)
+        SetEvent(on);
+    gap = 0;
+    quiet = use(size, share + 1, &l0);
+    longest2 = gap;
+    ResetEvent(on);
+    wsprintfA(line, "WRITESPD memory busy=%d free=%lu after=%lu writes=%lu use_%lu=%lu longest=%lu gap=%lu quiet=%lu longest=%lu gap=%lu\r\n",
+              busy, had >> 10, left >> 10, t1 - t0, size >> 10, after, l1, longest, quiet, l0, longest2);
+    emit(line);
+}
+
+static void memories(const char *a)
+{
+    static const BYTE share[] = { 4, 8, 10 };
+    DWORD id, one = 0;
+    int busy = 0;
+    on = CreateEventA(NULL, TRUE, FALSE, NULL);
+    CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, &id));
     fill(5);
-    for (DWORD i = 0; i < 3; i++) {
-        GlobalMemoryStatus(&m);
-        DWORD had = m.dwAvailPhys, n, wrong = 0, t0 = GetTickCount();
-        HANDLE h = file("C:\\WS2.DAT", CREATE_ALWAYS);
-        for (DWORD k = 0; k < BIG; k += n)
-            check(WriteFile(h, data, 1024 * 1024, &n, NULL) && n == 1024 * 1024, "write");
-        CloseHandle(h);
-        DWORD t1 = GetTickCount();
-        GlobalMemoryStatus(&m);
-        DWORD left = m.dwAvailPhys, size = (left > 1024 * 1024 ? left - 524288 : 524288) & ~4095u;
-        gap = 0;
-        DWORD *p = VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE);
-        check(p != NULL, "VirtualAlloc");
-        for (DWORD k = 0; k < size / 4; k++)
-            p[k] = k * 2654435761u + i;
-        DWORD t2 = GetTickCount(), longest = gap;
-        for (DWORD k = 0; k < size / 4; k++)
-            wrong += p[k] != k * 2654435761u + i;
-        check(!wrong, "memory");
-        same("C:\\WS2.DAT", 5, BIG, 1024 * 1024);
-        check(VirtualFree(p, 0, MEM_RELEASE), "VirtualFree");
-        wsprintfA(line, "WRITESPD memory free=%lu after=%lu writes=%lu use_%lu=%lu gap=%lu\r\n", had >> 10, left >> 10, t1 - t0,
-                  size >> 10, t2 - t1, longest);
-        emit(line);
-        Sleep(i ? 0 : 3000);        /* the second time the last changes may still wait */
+    for (; *a; a++) {
+        if (*a >= '0' && *a <= '9')
+            one = one * 10 + *a - '0';
+        busy |= *a == '+';
     }
+    if (one) {
+        memory(one, busy);
+        return;
+    }
+    for (busy = 0; busy < 2; busy++)
+        for (DWORD i = 0; i < sizeof share; i++)
+            memory(share[i], busy);
 }
 
 void __stdcall entry(void)
 {
-    char line[100], *a = GetCommandLineA();
+    char line[100], *a = GetCommandLineA(), *how = a;
     int check_only = 0, quick = 0, all = 0;
     for (; *a; a++) {
         if (*a == ' ' && a[1] == 'v')
@@ -231,7 +304,7 @@ void __stdcall entry(void)
         if (*a == ' ' && a[1] == 'q')
             quick = 1;
         if (*a == ' ' && a[1] == 'm')
-            all = 1;
+            all = 1, how = a + 1;
     }
     if (check_only) {
         if (all)
@@ -244,7 +317,8 @@ void __stdcall entry(void)
     Sleep(4000);
     calibrate();
     if (all) {
-        memory();
+        memories(how);
+        save();
         emit("WRITESPD done\r\n");
         ExitProcess(0);
     }
@@ -272,10 +346,7 @@ void __stdcall entry(void)
     fill(6);
     small(100, 8192);
     verify();
-    HANDLE h = CreateFileA("C:\\WRITESPD.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    WriteFile(h, text, used, &t, NULL);
-    FlushFileBuffers(h);
-    CloseHandle(h);
+    save();
     emit("WRITESPD done\r\n");
     ExitProcess(0);
 }
