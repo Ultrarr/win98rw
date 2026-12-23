@@ -895,17 +895,29 @@ static DWORD props_flags;
 static int update_selected;
 enum { TEST_UPDATE = 3, TEST_CANCEL };
 
+static HWND auto_sheet;
+
+/* the test's own buttons, once the sheet is shown: PSCB_INITIALIZED comes
+ * before the sheet has a page */
+static VOID CALLBACK auto_press(HWND w, UINT m, UINT_PTR id, DWORD t)
+{
+    (void)w, (void)m, (void)t;
+    KillTimer(NULL, id);
+    if (props_autoclose == TEST_UPDATE || props_autoclose == TEST_CANCEL) {
+        HWND p = (HWND)SendMessageA(auto_sheet, PSM_GETCURRENTPAGEHWND, 0, 0);
+        SetDlgItemTextA(p, 102, props_autoclose == TEST_UPDATE ? "C:\\UPDATE\\SBUPDATE.INF" : "C:\\TESTDRV.INF");
+        SendMessageA(p, WM_COMMAND, MAKEWPARAM(103, BN_CLICKED), (LPARAM)GetDlgItem(p, 103));
+        update_selected = pending != NULL;
+    }
+    PostMessageA(auto_sheet, WM_COMMAND, props_autoclose == TEST_CANCEL ? IDCANCEL : IDOK, 0);
+}
+
 static int CALLBACK sheet_cb(HWND h, UINT m, LPARAM lp)
 {
     (void)lp;
     if (m == PSCB_INITIALIZED && props_autoclose) {
-        if (props_autoclose == TEST_UPDATE || props_autoclose == TEST_CANCEL) {
-            HWND p = (HWND)SendMessageA(h, PSM_GETCURRENTPAGEHWND, 0, 0);
-            SetDlgItemTextA(p, 102, props_autoclose == TEST_UPDATE ? "C:\\UPDATE\\SBUPDATE.INF" : "C:\\TESTDRV.INF");
-            SendMessageA(p, WM_COMMAND, MAKEWPARAM(103, BN_CLICKED), (LPARAM)GetDlgItem(p, 103));
-            update_selected = pending != NULL;
-        }
-        PostMessageA(h, WM_COMMAND, props_autoclose == TEST_CANCEL ? IDCANCEL : IDOK, 0);
+        auto_sheet = h;
+        SetTimer(NULL, 0, 1, auto_press);
     }
     return 0;
 }

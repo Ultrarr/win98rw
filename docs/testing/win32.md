@@ -1256,6 +1256,24 @@ The rules of SE that the results show, beyond the documented ones:
 Two results of SE are not copied. Its coordinates have 16 bits, so heights beyond
 32767 wrap, and its `DrawTextW` returns 0. [Speed](../BENCH.md#drawtext).
 
+### Property sheets and wizards
+
+APPTEST checks 39 and 61–65 (`sheets` in [apptest.c](../../tests/apptest.c)) write down what the
+pages of a wizard and of a sheet are told, and compare it with the order of Windows 98 SE. They also check the
+default button, the focus, `PSP_PREMATURE`, Apply and the results. `make test-shell` runs them, and with
+them the driver pages of CONTROL. `make test-w16` runs pages of 16-bit providers.
+
+`SHEETPRB.EXE` (`tools/sheetprb/sheetprb.c`, built by `make images`) goes through 50 cases and prints
+each step to port E9h and `C:\SHEETPRB.LOG`. It ends with `SHEETPRB: done`. `SHEETPRB 20-33` runs only
+these cases. On Windows 98 SE run it from StartUp (4 minutes in QEMU without KVM) and compare the logs.
+Expected differences: lines that begin with `at`, the texts of buttons in another language, tab widths, and those
+[listed with the rules](../cleanroom/propsheet.md#what-differs-on-win98rw). Case 48 waits after each `SHOT`
+line for a picture of the screen.
+
+Wine's `comctl32:propsheet` gives 5 failures, Windows 98 SE 9. Three want activation contexts, which
+Windows 98 lacks. One presses a button SE does not press either. The last is the order of the
+sheet's first messages.
+
 ### Dialogs and menus
 
 GUITEST checks 220 (dialogs) and 237 (menus), both in [dialogs.c](../../tests/guitest/dialogs.c),

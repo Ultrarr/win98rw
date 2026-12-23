@@ -733,6 +733,134 @@ static void comctl(void)
     CHECK(39, pages_enabled == 2, "a WS_DISABLED page template is shown enabled", pages_enabled);
 }
 
+/* What the pages of a sheet or wizard are told, as "0a": the page and
+ * i WM_INITDIALOG, a PSN_SETACTIVE, k PSN_KILLACTIVE, s shown, h hidden,
+ * q PSN_QUERYINITIALFOCUS, n PSN_WIZNEXT, b PSN_WIZBACK, f PSN_WIZFINISH,
+ * y PSN_APPLY, r PSN_RESET, d destroyed. The orders below are those of
+ * Windows 98 SE (docs/testing/win32.md#property-sheets-and-wizards). */
+static char told[256];
+static int skipped = -1;            /* the page that answers PSN_SETACTIVE with -1 */
+
+static void tell(int page, char what)
+{
+    int n = (int)strlen(told);
+    if (n + 3 < (int)sizeof told)
+        sprintf(told + n, "%d%c", page, what);
+}
+
+static INT_PTR CALLBACK told_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    int i = (int)GetWindowLongA(d, DWL_USER);
+    switch (m) {
+    case WM_INITDIALOG:
+        i = (int)((PROPSHEETPAGEA *)lp)->lParam;
+        SetWindowLongA(d, DWL_USER, i);
+        /* the second page has a control to type in */
+        if (i == 1)
+            CreateWindowExA(0, "Edit", "text", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 5, 5, 60, 20, d, (HMENU)100, NULL, NULL);
+        tell(i, 'i');
+        return FALSE;
+    case WM_SHOWWINDOW:
+        tell(i, wp ? 's' : 'h');
+        break;
+    case WM_DESTROY:
+        tell(i, 'd');
+        break;
+    case WM_NOTIFY: {
+        static const struct { UINT code; char c; } n[] = { { PSN_SETACTIVE, 'a' }, { PSN_KILLACTIVE, 'k' },
+            { PSN_QUERYINITIALFOCUS, 'q' }, { PSN_WIZNEXT, 'n' }, { PSN_WIZBACK, 'b' }, { PSN_WIZFINISH, 'f' },
+            { PSN_APPLY, 'y' }, { PSN_RESET, 'r' } };
+        UINT code = ((NMHDR *)lp)->code;
+        for (unsigned k = 0; k < sizeof n / sizeof n[0]; k++)
+            if (n[k].code == code)
+                tell(i, n[k].c);
+        SetWindowLongA(d, DWL_MSGRESULT, code == PSN_SETACTIVE && i == skipped ? -1 : 0);
+        return TRUE;
+    }
+    }
+    return FALSE;
+}
+
+static HWND told_sheet(DWORD flags, PROPSHEETPAGEA *pg)
+{
+    PROPSHEETHEADERA ph;
+    memset(&ph, 0, sizeof ph);
+    ph.dwSize = sizeof ph;
+    ph.dwFlags = PSH_PROPSHEETPAGE | PSH_MODELESS | flags;
+    ph.pszCaption = "APPTEST";
+    ph.nPages = 3;
+    ph.ppsp = pg;
+    told[0] = 0;
+    return (HWND)PropertySheetA(&ph);
+}
+
+static void expect(int n, const char *want, const char *what)
+{
+    if (strcmp(told, want))
+        printf("told %s, expected %s\r\n", told, want);
+    CHECK(n, !strcmp(told, want), what, strlen(told));
+    told[0] = 0;
+}
+
+static int defid(HWND d) { return LOWORD(SendMessageA(d, DM_GETDEFID, 0, 0)); }
+
+static void sheets(void)
+{
+    PROPSHEETPAGEA pg[3];
+    memset(pg, 0, sizeof pg);
+    for (int i = 0; i < 3; i++) {
+        pg[i].dwSize = sizeof pg[i];
+        pg[i].dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
+        pg[i].pResource = make_tmpl(WS_CHILD, 1);
+        pg[i].pfnDlgProc = told_proc;
+        pg[i].pszTitle = i ? "Later" : "First";
+        pg[i].lParam = i;
+    }
+    char t[32];
+    HWND w = told_sheet(PSH_WIZARD, pg);
+    CHECK(61, w && IsWindowVisible(w), "a modeless wizard", w);
+    expect(61, "0i0a0s", "the first page of a wizard");
+    GetWindowTextA(w, t, sizeof t);
+    CHECK(61, !strcmp(t, "First") && defid(w) == 0x3024, "its title and Next button", defid(w));
+    SendMessageA(w, PSM_PRESSBUTTON, PSBTN_NEXT, 0);
+    expect(62, "0n0k1i1a1s0h1q", "Next");
+    HWND p = (HWND)SendMessageA(w, PSM_GETCURRENTPAGEHWND, 0, 0), f = GetFocus();
+    CHECK(62, GetDlgItem(p, 100) == f, "the focus on the page's first control", f);
+    skipped = 0;
+    SendMessageA(w, PSM_PRESSBUTTON, PSBTN_NEXT, 0);
+    SendMessageA(w, PSM_PRESSBUTTON, PSBTN_NEXT, 0);
+    expect(63, "1n1k2i2a2s1h2n2k2a", "Next on the last page stays there");
+    SendMessageA(w, PSM_SETCURSEL, 0, 0);
+    expect(63, "2k0a1a1s2h1q", "a page that gives -1 is passed");
+    SendMessageA(w, PSM_SETWIZBUTTONS, 0, PSWIZB_BACK | PSWIZB_FINISH);
+    HWND fin = GetDlgItem(w, 0x3025);
+    CHECK(64, IsWindowVisible(fin) && IsWindowEnabled(fin) && !IsWindowVisible(GetDlgItem(w, 0x3024)) &&
+          defid(w) == 0x3025, "PSWIZB_FINISH", defid(w));
+    SendMessageA(w, PSM_PRESSBUTTON, PSBTN_FINISH, 0);
+    expect(64, "1f", "Finish");
+    CHECK(64, !SendMessageA(w, PSM_GETCURRENTPAGEHWND, 0, 0) && SendMessageA(w, PSM_GETRESULT, 0, 0) == 1,
+          "a finished wizard", SendMessageA(w, PSM_GETRESULT, 0, 0));
+    DestroyWindow(w);
+
+    /* an ordinary sheet: a premature page, Apply by the changed pages, Cancel */
+    skipped = -1;
+    pg[2].dwFlags |= PSP_PREMATURE;
+    w = told_sheet(0, pg);
+    expect(65, "0i0a0s2i", "a sheet with a PSP_PREMATURE page");
+    HWND a = GetDlgItem(w, 0x3021);
+    HWND p0 = (HWND)SendMessageA(w, PSM_INDEXTOHWND, 0, 0), p2 = (HWND)SendMessageA(w, PSM_INDEXTOHWND, 2, 0);
+    SendMessageA(w, PSM_CHANGED, (WPARAM)p0, 0);
+    SendMessageA(w, PSM_CHANGED, (WPARAM)p2, 0);
+    SendMessageA(w, PSM_UNCHANGED, (WPARAM)p0, 0);
+    CHECK(65, IsWindowEnabled(a), "Apply while a page is changed", 0);
+    CHECK(65, SendMessageA(w, PSM_APPLY, 0, 0) == 1 && !IsWindowEnabled(a), "PSM_APPLY", 0);
+    expect(65, "0k0y2y0a", "the pages at Apply");
+    SendMessageA(w, PSM_PRESSBUTTON, PSBTN_CANCEL, 0);
+    expect(65, "0r2r", "the pages at Cancel");
+    CHECK(65, SendMessageA(w, PSM_GETRESULT, 0, 0) == 1, "Cancel after Apply", 0);
+    DestroyWindow(w);
+}
+
 /* ------------------------------------------------- the other libraries */
 
 static void others(void)
@@ -1132,6 +1260,7 @@ int main(int argc, char **argv)
     user();
     apps();
     comctl();
+    sheets();
     pump();
     others();
     DestroyWindow(mainw);

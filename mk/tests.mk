@@ -350,6 +350,14 @@ $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# H13: what a property sheet or wizard tells its pages and where it puts
+# its controls, for Windows 98 too
+$(B)/SHEETPRB.EXE: tools/sheetprb/sheetprb.c tools/sheetprb/sheetprb.rc
+	@mkdir -p $(B)
+	$(WINDRES) -o $(B)/sheetprb.res.o tools/sheetprb/sheetprb.rc
+	$(MINGW) $(TESTFLAGS) -Wextra -Werror $(WAITFLAGS) -e _start@0 -o $@ $< $(B)/sheetprb.res.o \
+		-lcomctl32 -lkernel32 -luser32 -lgdi32 -lgcc
+
 # H08d: GUITEST's checks of drawing in parts alone, for Windows 98 too
 $(B)/PAINTTEST.EXE: tests/guitest/paints.c tests/guitest/guitest.h
 	@mkdir -p $(B)

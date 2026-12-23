@@ -38,4 +38,5 @@ specification together with its code.
 | [cleanroom/pens.md](pens.md) | GDI pens as Windows 98 draws them: one-pixel lines and dash styles, wide pens and their nib, wide rectangles, ellipses and rounded rectangles, the polygon fill rule, wide pens in paths, `CreatePen`/`ExtCreatePen`/`GetObject` (`w32/gdi32/pen.c`, `draw.c`, `curve.c`, `obj.c`) |
 | [cleanroom/hatches.md](hatches.md) | Hatched brushes: the six patterns, their colours, the background mode, and the brush origin of every patterned brush (`w32/gdi32/draw.c`, `obj.c`) |
 | [cleanroom/palette-colours.md](palette-colours.md) | Colours on the 8-bit screen: which static colour an RGB colour takes, `PALETTEINDEX`/`PALETTERGB`, the 8×8 dither of solid brushes, where DirectDraw's palette goes (`w32/gdi32/draw.c`, `obj.c`, `w32/ddraw/hel.c`) |
+| [cleanroom/propsheet.md](propsheet.md) | property sheets and wizards: the notifications and their order, focus and default button, keys, places, wizard 97 (`w32/comctl32/propsheet.c`, `tab.c`) |
 | [cleanroom/imagelist-stream.md](imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |
