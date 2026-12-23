@@ -414,16 +414,22 @@ EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
     return TRUE;
 }
 
-EXPORT HMODULE WINAPI GetModuleHandleA(LPCSTR name)
+HMODULE k32_module_handle(LPCSTR name, u32 caller)
 {
     if (!name)
         return (HMODULE)exe_mod->base;
-    struct module *m = mod_by_name(name);
+    struct module *m = pe_find(name, pe_sys_code(caller));
     if (!m) {
         SETERR(ERROR_MOD_NOT_FOUND);
         return NULL;
     }
     return (HMODULE)m->base;
+}
+
+#define CALLER() ((u32)__builtin_return_address(0))
+__attribute__((noinline)) EXPORT HMODULE WINAPI GetModuleHandleA(LPCSTR name)
+{
+    return k32_module_handle(name, CALLER());
 }
 
 EXPORT DWORD WINAPI GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
@@ -439,25 +445,35 @@ EXPORT DWORD WINAPI GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
     return l;
 }
 
-EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
+__attribute__((noinline)) EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
 {
     char n[128];
     if (!name)
-        return GetModuleHandleA(NULL);
+        return k32_module_handle(NULL, 0);
     u32 i = 0;
     for (; name[i] && i < sizeof n - 1; i++)
         n[i] = name[i] < 128 ? (char)name[i] : '?';
     n[i] = 0;
-    return GetModuleHandleA(n);
+    return k32_module_handle(n, CALLER());
 }
 
-static HMODULE load_library(LPCSTR name, u32 wait)
+/* caller: where it was called from. One of our own system DLLs gets system
+ * DLLs, but for a DLL that it loads on a program's behalf (OLE32's servers):
+ * those come with LOAD_WITH_ALTERED_SEARCH_PATH. */
+HMODULE k32_load_library(LPCSTR name, u32 caller, DWORD flags)
 {
-    DWORD err = 0;
+    DWORD err = 0, last = GetLastError();
+    int altered = (flags & LOAD_WITH_ALTERED_SEARCH_PATH) != 0;
+    const char *b = name, *dir = NULL;
+    for (const char *p = name; altered && p && *p; p++)
+        if (*p == '\\' || *p == '/')
+            b = p + 1;
+    if (b != name)                      /* its folder is searched for its imports */
+        dir = name;
     /* what the load reads comes into the disk cache first, while others
      * may still run (pe.c) */
-    if (wait && name && !cur->static_load)
-        pe_ahead(name, exe_mod ? exe_mod->path : NULL);
+    if (caller < SHARED_ARENA && name && !cur->static_load)
+        pe_ahead(name, dir ? dir : exe_mod ? exe_mod->path : NULL);
     /* one thread of a process at a time: a DllMain can be preempted, and
      * a load that fails takes back what it loaded */
 #ifdef K32_LOADER_TRACE
@@ -470,7 +486,7 @@ static HMODULE load_library(LPCSTR name, u32 wait)
 #endif
     u8 was = cur->static_load;
     cur->static_load = 0;              /* a DllMain's own LoadLibrary */
-    struct module *m = name ? pe_load(name, &err) : NULL;
+    struct module *m = name ? pe_load_as(name, &err, !altered && pe_sys_code(caller) == 2, dir) : NULL;
     cur->static_load = was;
 #ifdef K32_LOADER_TRACE
     int refs = trace && m ? m->refs : 0;
@@ -483,30 +499,32 @@ static HMODULE load_library(LPCSTR name, u32 wait)
     if (!m) {
         if (err == ERROR_FILE_NOT_FOUND)
             err = ERROR_DLL_NOT_FOUND;
+        else if (err == ERROR_SHARING_VIOLATION)
+            err = ERROR_FILE_NOT_FOUND;     /* a program has the file open for writing, or for itself */
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
         if (k32_trace_on())
             note("k32: LoadLibrary %s: error %u\r\n", name ? name : "", (unsigned)(err ? err : ERROR_MOD_NOT_FOUND));
         return NULL;
     }
+    SETERR(last);
     return (HMODULE)m->base;
 }
 
-__attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name) { return load_library(name, K32_WAITS()); }
+__attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name) { return k32_load_library(name, CALLER(), 0); }
 
 __attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryExA(LPCSTR name, HANDLE f, DWORD flags)
 {
-    (void)f; (void)flags;
-    return load_library(name, K32_WAITS());
+    (void)f;
+    return k32_load_library(name, CALLER(), flags);
 }
 
 EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
 {
     struct module *m = mod_by_base((u32)h);
-    if (!m)
+    if (!m) {
+        SETERR(ERROR_INVALID_HANDLE);
         return FALSE;
-    /* a DLL that only LoadLibrary holds goes when its last reference
-     * does; the DLLs other modules import, and the shared system DLLs,
-     * stay until the process ends */
+    }
 #ifdef K32_LOADER_TRACE
     int trace = !stricmp_(m->path, "C:\\WAITDLL.DLL");
     u32 start = trace ? (u32)k32_counts() : 0;
@@ -515,21 +533,22 @@ EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
 #ifdef K32_LOADER_TRACE
     u32 wait = trace ? (u32)k32_counts() - start : 0;
 #endif
-    if (!pe_unload(m) && m->refs > 1 && (m->shared || m->pinned))
-        m->refs--;
+    BOOL ok = pe_free(m);
     LeaveCriticalSection(&cur->loader);
 #ifdef K32_LOADER_TRACE
     if (trace)
         klog("LOADTRACE free tid=%u wait_pit=%u\r\n", k32_self()->tid, wait);
 #endif
-    return TRUE;
+    if (!ok)
+        SETERR(ERROR_INVALID_HANDLE);
+    return ok;
 }
 
 EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
 {
     struct module *m = mod_by_base((u32)h);
     u32 a = 0;
-    if (m && (u32)name < 0x10000 && m == mod_by_name("KERNEL32.DLL")) {
+    if (m && (u32)name < 0x10000 && m == k32_mod) {
         SETERR(ERROR_NOT_SUPPORTED);    /* Windows 98 gives none of KERNEL32's own by ordinal */
         return NULL;
     }

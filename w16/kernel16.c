@@ -545,7 +545,7 @@ static u32 AccessResource16(struct w16frame *f)
     u16 i = A(f, 0);
     if (!i || i > MAXRES || !res[i - 1].m)
         return 0xFFFF;
-    HANDLE h = CreateFileA(res[i - 1].m->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE h = CreateFileA(res[i - 1].m->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h != INVALID_HANDLE_VALUE)
         SetFilePointer(h, (LONG)res[i - 1].off, NULL, FILE_BEGIN);
     return w16_file_new(h);

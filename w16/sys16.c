@@ -507,7 +507,7 @@ static u32 LZOpenFile16(struct w16frame *f)
                                style & 0x1000 ? CREATE_ALWAYS : OPEN_EXISTING, 0, 0);
         return h == INVALID_HANDLE_VALUE ? (u16)-1 : w16_file_new(h);
     }
-    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE)
         return (u16)-2;                 /* LZERROR_BADINHANDLE */
     int i = lz_take(h);
@@ -600,7 +600,7 @@ static u32 GetExpandedName16(struct w16frame *f)
     if (!src || !out)
         return (u16)-1;
     strncpy_(out, src, 128);
-    HANDLE h = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE)
         return 1;
     unsigned char hd[14];

@@ -152,14 +152,15 @@ static int kio_path_as(const char *name, char *out, int ansi)
 LOCALCALL int kio_path(const char *name, char *out) { return kio_path_as(name, out, 1); }
 
 /* The module loader's reads (pe.c), by a DOS name: a kernel handle, 0 if
- * DOS is to open it */
+ * DOS is to open it, KIO_SHARED if another open of the file forbids it */
 u32 kio_open_ro(const char *dos_name)
 {
     char full[KIO_PATH];
     if (!kio_path_as(dos_name, full, 0))
         return 0;
     u32 b = 0x20, c = 1, d = 0;     /* read, deny write; open only */
-    return kio_call(W98RW_FS_OPEN, &b, &c, &d, full, NULL) ? 0 : b;
+    u32 e = kio_call(W98RW_FS_OPEN, &b, &c, &d, full, NULL);
+    return e == ERROR_SHARING_VIOLATION ? KIO_SHARED : e ? 0 : b;
 }
 
 u32 kio_read(u32 kh, void *dst, u32 n)
@@ -365,7 +366,8 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
         return INVALID_HANDLE_VALUE;
     }
     u32 mode = (access & GENERIC_WRITE) ? ((access & GENERIC_READ) ? 2 : 1) : 0;
-    mode |= (share & FILE_SHARE_WRITE) ? 0x40 : (share & FILE_SHARE_READ) ? 0x20 : 0x10;
+    mode |= share & FILE_SHARE_WRITE ? (share & FILE_SHARE_READ ? 0x40 : 0x30) : share & FILE_SHARE_READ ? 0x20 : 0x10;
+    DWORD last = GetLastError();        /* only the two dispositions that may create or open say something */
     if (!stricmp_(name, "CON") || !stricmp_(name, "CONOUT$") || !stricmp_(name, "CONIN$"))
         return con_open(name, access);
     HANDLE slot;
@@ -415,7 +417,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
                 return h;
             }
             handles[(u32)h / 4].code = KIO;
-            SETERR((disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) && c != 2 ? ERROR_ALREADY_EXISTS : 0);
+            SETERR(disp != OPEN_ALWAYS && disp != CREATE_ALWAYS ? last : c != 2 ? ERROR_ALREADY_EXISTS : 0);
             return h;
         }
         if (e != 0x0F && e != KFS_DOS) {
@@ -446,7 +448,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
         SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return h;
     }
-    SETERR((disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) && existed ? ERROR_ALREADY_EXISTS : 0);
+    SETERR(disp != OPEN_ALWAYS && disp != CREATE_ALWAYS ? last : existed ? ERROR_ALREADY_EXISTS : 0);
     return h;
 }
 
@@ -763,6 +765,14 @@ static int kio_info(u32 kh, struct kinfo *ki)
     return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
 }
 
+/* file was opened with write access, as far as the kernel knows */
+int kio_writable(HANDLE file)
+{
+    struct kinfo ki = { 0 };
+    u32 kh = kio_of(file), mode = 2;
+    return !kh || kio_call(W98RW_FS_INFO, &kh, NULL, &mode, &ki, NULL) || (mode & 3);
+}
+
 EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
 {
     u32 kh = kio_of(h);
@@ -932,7 +942,7 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
 __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
 {
     u32 wait = K32_WAITS();
-    HANDLE s = create_file(from, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, 0, wait);
+    HANDLE s = create_file(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, 0, wait);
     if (s == INVALID_HANDLE_VALUE) {
         if (no_floppy_b(from))
             SETERR(ERROR_ACCESS_DENIED);
@@ -984,6 +994,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     }
     if (attr != INVALID_FILE_ATTRIBUTES)
         SetFileAttributesA(to, attr & ~FILE_ATTRIBUTE_DIRECTORY);
+    SETERR(0);
     return TRUE;
 }
 

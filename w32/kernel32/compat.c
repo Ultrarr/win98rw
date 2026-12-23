@@ -95,7 +95,7 @@ EXPORT void WINAPI FatalExit(int code)
 EXPORT void WINAPI FatalAppExitA(UINT action, LPCSTR msg)
 {
     (void)action;
-    struct module *u = mod_by_name("USER32.DLL");
+    struct module *u = mod_shared("USER32.DLL");
     u32 fn = u ? pe_export(u, "MessageBoxA", 0) : 0;
     note("k32: FatalAppExit: %s\n", msg ? msg : "");
     if (fn)
@@ -104,14 +104,14 @@ EXPORT void WINAPI FatalAppExitA(UINT action, LPCSTR msg)
     ExitProcess(0xFFFFFFFFu);
 }
 
-EXPORT HMODULE WINAPI LoadLibraryW(LPCWSTR name)
+__attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryW(LPCWSTR name)
 {
     char a[MAX_PATH];
     if (!name || !WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    return LoadLibraryA(a);
+    return k32_load_library(a, (u32)__builtin_return_address(0), 0);
 }
 
 /* x86 keeps its instruction cache coherent: nothing to flush (ATL.DLL

@@ -21,7 +21,8 @@ static struct map {
     int paged;              /* the pages come from the file (fmap.c) */
     u8 *mem;
     int writable, shared;
-    u32 mem_h;
+    int reserved;           /* SEC_RESERVE: the program commits the pages (VirtualAlloc) */
+    u8 prot, seen;          /* PAGE_READONLY, _READWRITE or _WRITECOPY; what VirtualQuery shows of its views */
     char name[OBJ_NAME + 1];
 } maps[MAX_MAPS];
 #define MAX_VIEWS 64
@@ -67,9 +68,7 @@ void map_release(u16 ref)
     map_flush(m);
     if (m->file != INVALID_HANDLE_VALUE)
         CloseHandle(m->file);
-    if (m->shared)
-        dpmi_free(m->mem_h);
-    else if (m->mem) {
+    if (m->mem) {
         u8 *mem = m->mem;
         m->mem = NULL;                  /* no view any more: VirtualFree takes it */
         VirtualFree(mem, 0, MEM_RELEASE);
@@ -77,7 +76,7 @@ void map_release(u16 ref)
     memset(m, 0, sizeof *m);
 }
 
-/* Whether addr is in the bytes of a mapping: private is the base of the
+/* Whether addr is in the bytes of a mapping (2: of one with SEC_RESERVE): private is the base of the
  * current process's region that holds addr, or 0. Such pages are not
  * VirtualAlloc's: Windows 98 SE's VirtualFree and VirtualAlloc refuse
  * them and leave the view as it was. */
@@ -86,7 +85,7 @@ int map_holds(u32 addr, u32 private)
     for (int i = 0; i < MAX_MAPS; i++)
         if (maps[i].refs && maps[i].mem &&
             (maps[i].shared ? addr - (u32)maps[i].mem < maps[i].size : private == (u32)maps[i].mem))
-            return 1;
+            return 1 + maps[i].reserved;
     return 0;
 }
 
@@ -147,12 +146,20 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
     struct map *m = &maps[i];
     memset(m, 0, sizeof *m);
     m->file = INVALID_HANDLE_VALUE;
-    m->writable = (protect & 0xFF) == PAGE_READWRITE || (protect & 0xFF) == PAGE_WRITECOPY ||
-                  (protect & 0xFF) == PAGE_EXECUTE_READWRITE;
+    switch (protect & 0xFF) {
+    case PAGE_READWRITE: case PAGE_EXECUTE_READWRITE: m->prot = PAGE_READWRITE; break;
+    case PAGE_WRITECOPY: m->prot = PAGE_WRITECOPY; break;   /* changes stay in memory */
+    default: m->prot = PAGE_READONLY;
+    }
+    m->writable = m->prot == PAGE_READWRITE;
     if (file && file != INVALID_HANDLE_VALUE) {
         u32 fs = GetFileSize(file, NULL);
         if (fs == INVALID_FILE_SIZE)
             return NULL;
+        if (m->writable && !kio_writable(file)) {
+            SETERR(ERROR_INVALID_PARAMETER);    /* not opened for writing */
+            return NULL;
+        }
         if (!lo)
             lo = fs;
         if (!lo) {
@@ -162,19 +169,19 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
         if (!DuplicateHandle(GetCurrentProcess(), file, GetCurrentProcess(), &m->file, 0, FALSE,
                              DUPLICATE_SAME_ACCESS))
             return NULL;
-        if ((protect & 0xFF) == PAGE_WRITECOPY)
-            m->writable = 0;            /* changes stay in memory */
     } else {
         if (!lo) {
             SETERR(ERROR_INVALID_PARAMETER);
             return NULL;
         }
-        m->mem = shared_alloc(lo, &m->mem_h);
+        m->reserved = (protect & SEC_RESERVE) != 0;
+        m->mem = VirtualAlloc(NULL, lo, (m->reserved ? 0 : MEM_COMMIT) | MEM_RESERVE | MEM_SHARED_, PAGE_READWRITE);
         if (!m->mem) {
             SETERR(ERROR_NOT_ENOUGH_MEMORY);
             return NULL;
         }
-        memset(m->mem, 0, lo);
+        if (!m->reserved)
+            memset(m->mem, 0, lo);
         m->shared = 1;
         m->loaded = 1;
     }
@@ -217,6 +224,11 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
         return NULL;
     }
     struct map *m = &maps[r - 1];
+    /* writing needs a mapping for it, and so does a copy of one's own */
+    if (access & FILE_MAP_WRITE ? m->prot != PAGE_READWRITE : (access & FILE_MAP_COPY) && m->prot != PAGE_WRITECOPY) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     if (lo > m->size || (n && lo + n > m->size)) {
         SETERR(ERROR_ACCESS_DENIED);
         return NULL;
@@ -247,6 +259,10 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    /* all pages of the mapping can be written once one view could be */
+    u8 seen = access & (FILE_MAP_WRITE | FILE_MAP_COPY) ? PAGE_READWRITE : PAGE_READONLY;
+    if (seen > m->seen)
+        mem_view((u32)m->mem, m->seen = seen);
     views[v].addr = m->mem + lo;
     views[v].map = r;
     views[v].owner = cur;

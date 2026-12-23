@@ -8,7 +8,6 @@
 
 #define proc_heap (cur->heap)
 #define MAX_REGIONS 16384          /* VirtualAlloc reservations, of all processes */
-#define MEM_SHARED_ 0x08000000u    /* Windows 9x shared arena */
 
 /* A live region with no owner is shared. It survives the creator and
  * another process can query, commit and release it at the same address. */
@@ -107,6 +106,17 @@ static void set_prot(struct region *g, u32 a, u32 n, u8 prot)
     memset(g->pages + ((a - g->base) >> 12), prot, n);
 }
 
+/* The region at base holds the bytes of a mapping, with a view of protection
+ * prot now: Windows 98 SE shows PAGE_NOACCESS for the allocation. */
+LOCALCALL void mem_view(u32 base, u8 prot)
+{
+    struct region *g = region_of(base);
+    if (!g)
+        return;
+    g->prot = PAGE_NOACCESS;
+    set_prot(g, g->base, g->size >> 12, prot);
+}
+
 /* pages [a, a + n) are about to be committed: those that are not yet get
  * prot, the others keep theirs */
 static void commit_prot(struct region *g, u32 a, u32 n, u8 prot)
@@ -191,7 +201,7 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     int shared = (type & MEM_SHARED_) && (!addr || a >= SHARED_ARENA);
     if (a) {
         struct region *g = region_of(a);
-        if (map_holds(a, g ? g->base : 0)) {
+        if (map_holds(a, g ? g->base : 0) == 1) {
             SETERR(ERROR_NOT_ENOUGH_MEMORY);
             return NULL;
         }

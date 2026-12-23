@@ -73,7 +73,7 @@ FT_BASE_DEF(FT_Error) FT_Stream_Open(FT_Stream s, const char *path) { return FT_
 static int file_open(struct ttface *t)
 {
     if (t->h == INVALID_HANDLE_VALUE)
-        t->h = CreateFileA(t->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        t->h = CreateFileA(t->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     return t->h != INVALID_HANDLE_VALUE;
 }
 

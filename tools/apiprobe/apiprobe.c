@@ -1224,6 +1224,14 @@ void WINAPI start(void)
         drives();
     if (group(cmd, "owner"))
         owner(me);
+    if (group(cmd, "share"))
+        shares(me);
+    if (group(cmd, "attr"))
+        attrs();
+    if (group(cmd, "view"))
+        views();
+    if (group(cmd, "mfile"))
+        metafiles();
     if (group(cmd, "subst"))
         subst();
     if (group(cmd, "levels"))

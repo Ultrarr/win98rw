@@ -180,7 +180,7 @@ static int an_open(HWND h, struct an *a, HINSTANCE inst, LPCSTR name, int wide)
         if (a->file)
             memcpy(a->file, p, a->len);
     } else if (!IS_INTRESOURCE(name)) {
-        HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         if (f != INVALID_HANDLE_VALUE) {
             DWORD got = 0;
             a->len = GetFileSize(f, NULL);
