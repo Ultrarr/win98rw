@@ -557,7 +557,7 @@ does for pictures. Not started:
   Done ([#665](https://github.com/Ultrarr/win98rw/pull/665)): [0.05 to 0.14 s, with SE's choice of colours](../testing/s3.md#pictures-brought-to-8-bits); a bitmap copied onto itself
   through a complicated region (SCRPAINT's "region", 5.4 s on the GD5429 at 8 bits) had another cause and is done too.
   Left: `GetDIBits` with `DIB_PAL_COLORS` and to one bit differs from SE.
-  Done (#PRNUM): [SE's tables and its black and white](../cleanroom/colours.md#getdibits), 600×400 to one bit in [0.06 to 0.13 s](../testing/s3.md#pictures-brought-to-8-bits) (before 0.4 to 1.6, SE 0.04 to 0.11).
+  Done ([#670](https://github.com/Ultrarr/win98rw/pull/670)): [SE's tables and its black and white](../cleanroom/colours.md#getdibits), 600×400 to one bit in [0.06 to 0.13 s](../testing/s3.md#pictures-brought-to-8-bits) (before 0.4 to 1.6, SE 0.04 to 0.11).
   Left: `GetDIBits` to 4 bits from 16 and more takes 1.0 to 1.2 s for 600×400, on SE 0.06 to 0.12.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
