@@ -460,7 +460,7 @@ the collision when its installer removed a file before copying a new one.
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
 | 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index; EDX = the open mode (unchanged on an FSD's drive) |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
-| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. 6 makes no handle and is refused on an FSD's drive |
+| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. EDX bit 1 is set for a file on a CD. 6 makes no handle and is refused on an FSD's drive, except a CD of our ISO 9660 driver on the kernel's ATAPI driver |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record. The record holds the long name in the OEM code page; a flag says that a character of it has no place there, and KERNEL32 then reads the name from the directory |
@@ -560,6 +560,11 @@ afterwards and finds the data in the cache. Nothing of this is done
   for a name looked at within the last second: repeated loads and starts
   must not pay for it.
 
+An image on a CD is not paged like one on a disk: the loader reads its
+[sections up to 256 KiB](../SWAP.md#pages-from-a-cd-rom) at once, or all of it when none is larger or it is relocated. So
+these come into the cache too, up to three quarters of the cache's own size (our choice). What does not fit the loader
+reads as before. How the blocks get there: [isofs.md](isofs.md#reading-ahead-for-the-loader).
+
 **Before a system DLL reads a file for the program** (our choice, `w32/lib/ahead.h`).
 Some calls read a file inside a DLL: the profile functions, LoadImage with LR_LOADFROMFILE,
 ExtractIcon, SHGetFileInfo, the version functions, PlaySound. When the
@@ -592,8 +597,9 @@ own code, and ShowWindow and CreateWindowEx for a title bar that is about to be 
 first bring in the blocks of the font file with the glyphs that are not made
 yet (KERNEL32's `W98RW_FileAhead`, 428h EBX = 6). The list of blocks is on the
 thread's stack and nothing else is held. The call looks up its DC or
-window only afterwards. A font that is not open yet and the parts of composite glyphs
-are read as they come.
+window only afterwards. For a font that is not open yet W98TTF.DLL comes first, if it is not loaded, and then the tables that FreeType reads to
+open a TrueType font (all but the outlines and the layout tables), in runs of 4 KiB blocks and within the
+first 4 MiB of the file (`open_ahead`). The font is opened after that, from the cache.
 
 **Free space** (42Ch) may wait too. The count of free clusters reads the
 FAT 32 KiB at a time and goes on where the last miss stopped it.
@@ -734,7 +740,7 @@ than is free waits until its changes are on the disk. `VirtualAlloc`,
 has called, before it holds or changes anything, names the parts of files it will need, and others run while they
 come. The function then does its work as always and finds them in the cache. So a wrong guess costs time only.
 
-- `CreateProcess`, `WinExec` and `LoadModule`: the directory entry and the headers of the program, along the search order (`program_ahead`).
+- `CreateProcess`, `WinExec` and `LoadModule`: the directory entry and the headers of the program, along the search order, PATH included (`program_ahead`).
 - WINMM and DSOUND, at the first call: the driver DLL of each sound card, one after the other until one finds its card
   (`card_ahead`). The search for the card also goes card by card, and others run between two of them.
 - `CreateWindowEx` with a caption and `SetWindowText`: the glyphs of the title font. A composite glyph's parts

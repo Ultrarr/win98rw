@@ -258,11 +258,16 @@ Left from H03:
 - **CreateProcess** and the **parts of composite glyphs**. Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)): FM.EXE's [first window](../BENCH.md#the-pauses-left-after-internal-reads)
   stops others for 20 ms instead of 69, SE 24. CreateProcess looked for the program and read its headers without letting others run,
   and a font's Cyrillic letters need the outlines of Latin ones.
-- **A font file opened for the first time** still holds the others up. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
+- **A font file opened for the first time** and **a program found along PATH**. Done ([#682](https://github.com/Ultrarr/win98rw/pull/682)): the [first text](../BENCH.md#first-starts-path-fonts-and-cds)
+  in a font stops others for 3 to 5 ms instead of 180, SE 12, and CreateProcess for 4 instead of 36, SE 17. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
 - **Files that system DLLs read for a program** and the first call of a DLL's function. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
   [1 to 22 ms](../BENCH.md#reads-and-writes-inside-the-system) instead of 31 to 68. The first sound since the start,
   which loaded the card's driver DLLs inside WINMM: Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)), 8 ms instead of 103.
-- **CDs and other FSD drives** are not read ahead for the loader.
+- **CDs** were not read ahead for the loader. Done ([#682](https://github.com/Ultrarr/win98rw/pull/682)) on the kernel's own ATAPI and ISO 9660 drivers: a first load from a [slow CD](../BENCH.md#first-starts-path-fonts-and-cds)
+  stops others for 4 to 17 ms instead of a second, SE 18 to 24, and takes a quarter of the time.
+- **Other FSD drives** stay as they are, on purpose: a USB disk, a disk or CD on a Windows 98 port driver, Windows 98's CDFS.VXD, and a CD on
+  a channel shared with a disk, which DOS serves. Those drivers finish a request before they return to the kernel, so
+  reading ahead would hold the others up just as long and add a second look at the file.
 
 #### H02b write checks
 

@@ -1451,8 +1451,11 @@ static struct module *find_and_load(const struct want *w, DWORD *err, int *fresh
 #define AHEAD_DEPTH 4                   /* imports of imports of ... */
 #define AHEAD_MOVED 0x40000             /* a relocated image: at most this much of it, and of its table */
 
+#define COLD 1u                         /* the disk was needed */
+#define ON_CD 2u                        /* the file is on a CD */
+
 /* n bytes from pos on into the cache, or n into buf (and 4 KiB into the
- * cache). *cold set if the disk was needed */
+ * cache). COLD and ON_CD are added to *cold */
 static u32 peek(const char *full, u32 pos, void *buf, u32 n, int *cold)
 {
     u32 b = 6, c = n, d = pos, si = (u32)full, di = (u32)buf;
@@ -1464,7 +1467,7 @@ static u32 peek(const char *full, u32 pos, void *buf, u32 n, int *cold)
 
 struct ahead {
     char full[KIO_PATH];                /* as the kernel wants it */
-    int cold;                           /* some of it was not in the cache */
+    int cold;                           /* COLD: some of it was not in the cache; ON_CD */
     u32 nsec, hsize;
     struct { u32 va, len, pos; } sec[16];
 };
@@ -1515,7 +1518,7 @@ int pe_look_ahead(const char *path)
     if (!k32_have_vendor() || cur->loader.OwningThread || !kio_path(path, full) ||
         !peek(full, 0, NULL, sizeof hdr0, &cold))
         return 0;
-    return cold ? 2 : 1;
+    return cold & COLD ? 2 : 1;
 }
 
 static void peek_rva(struct ahead *a, u32 rva, u32 n)
@@ -1552,6 +1555,26 @@ static void peek_tables(struct ahead *a, const IMAGE_DATA_DIRECTORY *dir)
     }
 }
 
+/* Of an image on a CD the loader reads the sections up to CD_READ at once,
+ * and all of them if none is larger or it has to be moved (paged()) */
+static void peek_cd(struct ahead *a, int whole)
+{
+    MEMORYSTATUS ms;
+    GlobalMemoryStatus(&ms);
+    u32 big = 0, left = ms.dwTotalPhys / 32;    /* the cache (kernel/bcache.c) */
+    left = left < 0x20000 ? 0x20000 : left > 0x200000 ? 0x200000 : left;
+    left -= left / 4;                   /* our choice: the rest stays for others */
+    for (u32 i = 0; i < a->nsec; i++)
+        big |= a->sec[i].len > CD_READ;
+    for (u32 i = 0; i < a->nsec && left; i++) {
+        u32 n = a->sec[i].len < left ? a->sec[i].len : left;
+        if (big && !whole && a->sec[i].len > CD_READ)
+            continue;
+        peek_all(a, a->sec[i].pos, n);
+        left -= n;
+    }
+}
+
 /* one file: its headers and what the loader touches. 1 if it is a PE file,
  * *imports the RVA of its import table or 0 */
 static __attribute__((noinline)) int ahead_file(struct ahead *a, const char *path, u32 *imports)
@@ -1580,7 +1603,10 @@ static __attribute__((noinline)) int ahead_file(struct ahead *a, const char *pat
     }
     const IMAGE_DATA_DIRECTORY *dir = o->DataDirectory, *rel = &dir[IMAGE_DIRECTORY_ENTRY_BASERELOC];
     *imports = dir[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
-    if (rel->VirtualAddress && !range_free(o->ImageBase, o->SizeOfImage)) {
+    int moved = rel->VirtualAddress && !range_free(o->ImageBase, o->SizeOfImage);
+    if (a->cold & ON_CD) {
+        peek_cd(a, moved);
+    } else if (moved) {
         peek_rva(a, rel->VirtualAddress, rel->Size < AHEAD_MOVED ? rel->Size : AHEAD_MOVED);
         u32 left = AHEAD_MOVED;
         for (u32 i = 0; i < a->nsec && left; i++) {
@@ -1607,7 +1633,7 @@ static void ahead_name(const char *name, const char *exe, int ours, int depth, i
     /* All in the cache: so is what it imports, most likely (what is
      * started or loaded again and again must not pay for looking). cold: a
      * program whose headers CreateProcess has just had to read. */
-    if (!found || !imports || !(a.cold | cold) || depth >= AHEAD_DEPTH)
+    if (!found || !imports || !((a.cold & COLD) | cold) || depth >= AHEAD_DEPTH)
         return;
     IMAGE_IMPORT_DESCRIPTOR d[8];
     ours = in_windows(p) == 2;

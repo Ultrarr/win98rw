@@ -786,6 +786,32 @@ void ifs_probe_rw(u32 h, u32 pos, u32 n)
         isofs_probe(ih->fh, pos, n);
 }
 
+/* n bytes from pos on of a file on a CD come into the disk cache, the first
+ * ncopy into buf (KERNEL32's loader, ahead). Other FSDs are asked only by
+ * the load itself: their drivers read while everybody waits. */
+int ifs_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done)
+{
+    struct rq *q;
+    u32 fl;
+    int d;
+    u8 probing = kio_probing;
+    *done = 0;
+    kio_probing = 0;                /* a volume may be mounted now: that is no probe */
+    int e = start(full, 1, &q, &fl, &d);
+    kio_probing = probing;
+    if (e)
+        return e;
+    struct fsvol *v = ivol[d].v;
+    if (fl & FILE_FLAG_WILDCARDS)
+        e = 2;
+    else if (!v || !isofs_is(v->vf))
+        e = 1;
+    else
+        e = isofs_peek(v->rh, q->pp, pos, n, buf, ncopy, done);
+    heap_free(q);
+    return e;
+}
+
 /* fmap.c: the file behind h, if it is one on a CD-ROM that the kernel's own
  * drivers read. Its volume stays, whatever disc is in the drive, until
  * ifs_vol_put (called where a page goes: the volume itself goes later). */

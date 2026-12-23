@@ -72,7 +72,7 @@ static int try_dir(char *out, const char *dir, u32 dl, const char *name, look_fn
 /* Program search as in Windows 9x: as given (current directory), the
  * directory of the calling program, then each PATH entry. look: is_file, or
  * pe_look_ahead for program_ahead, during which others may run: nothing
- * static is used then, so not PATH */
+ * static is used then */
 static int search_program(char *out, const char *name, look_fn look)
 {
     int k = try_dir(out, "", 0, name, look);
@@ -99,9 +99,7 @@ static int search_program(char *out, const char *name, look_fn look)
     sl = GetWindowsDirectoryA(sd, sizeof sd);
     if (sl && sl < sizeof sd && (k = try_dir(out, sd, sl, name, look)) != 0)
         return k;
-    if (look != is_file)
-        return 0;
-    static char path[512];
+    char path[512];
     DWORD n = GetEnvironmentVariableA("PATH", path, sizeof path);
     if (!n || n >= sizeof path)
         return 0;
