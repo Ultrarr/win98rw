@@ -49,20 +49,21 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 199 |
+| VxD | 300 | 207 |
 | 16-bit `.DRV`/`.DLL` | 233 | 208 |
-| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 434 |
+| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 437 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 7 |
 
 Of the 161 [driver folders](survey/driverpack-tables.md#by-class), 153 have
-at least one judged file. All judged files link in 32 folders. These include
-22 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
+at least one judged file. All judged files link in 34 folders. These include
+23 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
 driver), `[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1,
-Voodoo 2, Voodoo Rush and Banshee, Intel 740, Rendition Verite 1000, S3
+Voodoo 2, Voodoo Rush and Banshee, Intel 740, Rendition Verite 1000 and
+2200, S3
 Savage 3D, Savage 4, Savage 2000 and Trio3D/2X, `[GFX]_s3_unichrome_k8`,
 SiS 559x, 6326 and the unified 3.57 driver, Trident 9320–9753 and
 9385/9382, XGI Volari and Volari Reactor), the AHCI driver
-(`[HDC]_rloew_generic_ahci`) and nine [sound drivers](#sound-41-folders).
+(`[HDC]_rloew_generic_ahci`) and ten [sound drivers](#sound-41-folders).
 
 Win32 files that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
 count as linking: `make system VCREDIST=1` brings it
@@ -82,8 +83,8 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-Of the judged display files, 514 of 582 link: 44 of 44 display `.DRV`
-files, 48 of 51 other 16-bit files, 86 of 100 VxDs, 334 of 364 Win32
+Of the judged display files, 517 of 582 link: 44 of 44 display `.DRV`
+files, 48 of 51 other 16-bit files, 86 of 100 VxDs, 337 of 364 Win32
 files, 2 of 23 kernel-mode files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
@@ -111,7 +112,7 @@ What still blocks:
 
 1. Video capture (ATI All-in-Wonder, Rage 128): `STREAM.SYS` and
    `DXAPI.SYS` (18 files), left for later.
-2. Single VxDs: V86 page hooks and mapping (Trident Blade), the vendors' own devices
+2. Single VxDs: the vendors' own devices
    (PowerVR Kyro, Trident, Cirrus 546x), `PCI` (0043h, 3dfx Voodoo 3/5),
    `_VWIN32_WaitSingleObject` (GeForce).
 3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs,
@@ -137,6 +138,9 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   15), and so is the DirectSound device (357Eh) their HAL registers with
   (section 20), which completed 7 folders (Analog Devices AD1817, Avance
   ALS1xx and ALS300, C-Media CM8330, ESS ISA, MediaGX, Mozart).
+  The VMM services that sound and display VxDs still lacked
+  ([section 24](cleanroom/vxd-services.md#24-handlers-v86-pages-time-slices-must-complete-sections))
+  completed SiS 7018.
   This checks imports only. The ESS driver registers its HAL, but
   DirectSound does not use a registered HAL yet ([plan G09](plan/vxd.md#g09-directsound-vxd)).
 
@@ -157,13 +161,13 @@ not through WDM.
 ## Most needed, all classes
 
 VxD devices that are not there at all, by number of driver files:
-`APM` 17, `VMCPD` 14, `PERF` 14. `IFSMGR` (31 before), the DirectDraw
+`APM` 17, `VMCPD` 14. `IFSMGR` (31 before), the DirectDraw
 VxD (17) and the DirectSound VxD (41) are built into the kernel.
 
-VMM and device services: `_SHELL_LocalAllocEx` and `_SHELL_LocalFree`,
-`VMM_GetDDBList` and `Set_Thread_Time_Out` 8 each, then
-`_CONFIGMG_Enable_DevNode`, the time slice priority services and
-`VTD_Get_Date_And_Time` 7 each. `SHELL_Message` (55), the boot log (31)
+VMM and device services: `PERF` 2 and 3 14 each,
+`_CONFIGMG_Enable_DevNode` and `VTD_Get_Date_And_Time` 7 each, then four
+files or fewer for each. Of the VMM only `_Call_On_My_Stack` is missing,
+which one network driver uses. `SHELL_Message` (55), the boot log (31)
 and the VKD's local hot keys (14) were added after this survey's first
 run.
 
@@ -175,7 +179,7 @@ its registry functions (`SUReg*`) and the property sheet pages (COMMCTRL
 
 ## Priority gaps
 
-Report of 16.12.2026: pack BASE `40ba878` + EXTRA `71694ea`, our DLLs
+First report of 16.12.2026, tables of 23.12.2026: pack BASE `40ba878` + EXTRA `71694ea`, our DLLs
 from the `build-de1189522d` system image (the export tables do not
 change with #456), W16HOST at #457 and the kernel at #458. The
 [DirectSound update](plan/vxd.md#g09-directsound-vxd) at #469 is included

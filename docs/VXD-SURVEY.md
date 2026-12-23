@@ -117,8 +117,8 @@ The other tables come from earlier runs without that step.
 
 ## VMM service coverage
 
-At `ce08798`, [drvsurvey.py](../tools/drvsurvey.py) counts handlers for
-232 of the 446 numbers in [vmmsvc.h](../kernel/vmmsvc.h). Reproduce
+On 2026-12-23 [drvsurvey.py](../tools/drvsurvey.py) counts handlers for
+275 of the 446 numbers in [vmmsvc.h](../kernel/vmmsvc.h). Reproduce
 the count from the repository root with
 `python3 -c "from tools.drvsurvey import our_vxd_services; print(len(our_vxd_services()[1]))"`.
 The [registration scan](DRIVERPACK-SURVEY.md#what-is-read) excludes

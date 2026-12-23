@@ -1505,7 +1505,7 @@ failed growth over the borrowed page, size and release.
 | 6Ch `_MapPhysToLinear` | physical byte address, byte count, flags | linear address with the original offset within the page. A count of 0 maps one byte: Windows 98 SE returned a nonzero address for (F0000000h, 0) on RV100, and ATI2VXAG skips its register setup when it gets 0 |
 | 6Fh `_GetDemandPageInfo` | pDemandInfoStruc, flags | fills `DemandInfoStruc` (16 dwords: total, physical, free, unlocked, linear base, total free, fault and paging counters, paging file, committed, reserved) |
 | 6Eh `_SelectorMapFlat` | VM, selector, flags | the selector's base, -1 if invalid |
-| 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | nonzero |
+| 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | see [24.4](#244-v86-pages) |
 
 Pages in the VMM arena stay resident. _LinPageLock brings a program's
 pages into memory and pins them against swap. They remain pinned after
@@ -1518,8 +1518,7 @@ whatever the PR_ value (between the map of physical memory and device
 memory); committed physical pages are cached as the MTRRs decide;
 `PAGEMAPGLOBAL` addresses of the current VM's first 4 MB are its
 High_Linear alias; `_CopyPageTable` reads the current context's
-tables; `_ModifyPageBits` and `_PhysIntoV86` change nothing: the VMs keep
-their identity map of adapter memory and video memory is never trapped.
+tables.
 
 #### Repeated device mappings
 
@@ -2205,6 +2204,179 @@ So A20 starts enabled here too, with an HMA of zeros (no mark: our
 choice, as the HMA is free for a program to take). XMS function 04h
 still turns it off, where Windows 98 answers 94h (still enabled).
 
+## 24. Handlers, V86 pages, time slices, must-complete sections
+
+VMM services of the driver packs' sound and display VxDs (Aureal, ESS
+Solo, SB Live!, Riptide, Crystal, VIA, Yamaha and Trident).
+Sources: the Windows 95 DDK reference (VMM services), `VMM.H`/`VMM.INC`
+of the Windows 98 DDK, and what Windows 98 SE answered to
+`SVCTEST.VXD` (24.7). "Our choice" marks what neither says.
+
+### 24.1 Fault handlers
+
+`Hook_V86_Fault` (7Fh), `Hook_PM_Fault` (80h), `Hook_VMM_Fault` (81h):
+EAX = fault (0-4Fh, not 2), ESI = handler; returns ESI = the previous
+handler, 0 if there is none; CF for a bad number. The handler gets EBX =
+the current VM, EBP = client registers. It handles the fault, or jumps to
+the previous one. A procedure declared with `BeginProc ..., HOOK_PROC,
+var` has in front of it a short jump over `jmp [var]`; the service puts
+the previous handler in `var`, never 0: the last one in a chain gets the
+address of a routine that leaves the fault to the VMM.
+
+- For ring 0 faults EBP points to a frame laid out as client registers:
+  EDI to EAX in dwords 0-7, the error code at 8, EIP at 9, CS, EFLAGS
+  (SE).
+- SE has handlers of its own, so ESI is not 0, for V86 faults 6, 7, 0Dh,
+  0Eh; every protected-mode fault but 2; VMM faults 7, 0Ah, 0Eh. During
+  `Sys_Critical_Init`, before any device hooked one: none, the same, 0Ah.
+- A V86 0Dh handler is not called for the `INT n` and `HLT` instructions
+  that the VMM emulates (SE). Here: a handler sees what the kernel's own
+  emulation (privileged instructions, port and page traps, FPU switch,
+  callbacks) leaves over, in all three modes.
+- The DDK: handlers installed during `Sys_Critical_Init` are called after
+  the VMM's own, later ones before. With the rule above the chain is one
+  list, the newest first.
+- A chain that nobody ends goes on as without VxDs: V86 faults 0-7 to the
+  VM's interrupt vector, others end the program or the VM; a ring 0 fault
+  is a panic.
+
+`Unhook_V86_Fault` (119h), `Unhook_PM_Fault` (11Ah), `Unhook_VMM_Fault`
+(11Bh): EAX, ESI as for the hook; CF if the procedure has no `HOOK_PROC`
+header or is not in the chain. SE takes away only the first of the chain
+(CF for one below it); the DDK does not say so, and here the chain is
+searched. SE accepts fault 50h in all these services, here CF (the DDK's
+range).
+
+`Get_Fault_Hook_Addrs` (7Eh): EAX = fault; EDX, ESI, EDI = the V86,
+protected-mode and VMM handler, 0 for none; CF for fault 2.
+
+### 24.2 NMI
+
+`Get_NMI_Handler_Addr` (16h), `Set_NMI_Handler_Addr` (17h): ESI = the
+handler, which jumps to the one that was there before and may call no
+service. `Hook_NMI_Event` (18h), `Unhook_NMI_Event` (140h): ESI = a
+procedure called after the handlers, when services may be used (EBX = VM,
+EBP = client registers). SE calls it later than the NMI in ring 0 code;
+here when the VM's code goes on, or at the next timer tick. With no
+handler or event the kernel treats an NMI as before.
+
+### 24.3 Invalid page faults
+
+`Hook_Invalid_Page_Fault` (0E9h), `Unhook_Invalid_Page_Fault` (0EAh): ESI
+= procedure; CF if there is no room, or it is not hooked. A page fault
+that the paging does not resolve calls them, the newest first (SE), with
+EBX = the current VM and EDI = `IPF_Data`: linear address, page number,
+page table entry, VM, flags (`IPF_PgDir` 1, `IPF_V86Pg` 2, `IPF_V86PgH`
+4, `IPF_VMM` 40h, `IPF_PM` 80h, `IPF_V86` 100h). CF clear: the page is
+there now, the instruction runs again; CF set: the next procedure, then
+the fault handlers. The page number is the VM's V86 page for an address
+in its first 1088 KiB, through `CB_High_Linear` too. SE calls them with
+interrupts as they were, here they are off (our choice).
+
+### 24.4 V86 pages
+
+Pages 0-10Fh of a VM. `_Assign_Device_V86_Pages` (72h) and
+`_DeAssign_Device_V86_Pages` (73h): page, nPages, VM (0: all VMs), flags
+0; nonzero if done. Assigning fails if one of the pages is assigned
+globally or, for the VM (all of them for a global one), locally; giving
+back fails if one is not assigned in that way.
+`_Get_Device_V86_Pages_Array` (74h): VM or 0, a buffer of nine dwords, one
+bit a page, flags.
+
+On SE only 100h-10Fh are taken during `Sys_Critical_Init`; by
+`Device_Init` everything from C0h up is, `EMMExclude` or not: a driver
+that wants a page asks during `Sys_Critical_Init`. Here video memory (A0h-BFh), ROMs, the
+kernel's [upper memory blocks and EMS page frame](../EMS.md) and
+100h-10Fh are taken from the start, and a DOS VM's 0-9Fh for that VM.
+The kernel uses all free pages for upper memory unless `W98RW_UMB` names
+the ranges it may use, so only with that setting a page is left for a
+driver.
+
+`Hook_V86_Page` (71h), `Unhook_V86_Page` (13Dh): EAX = page, ESI =
+procedure; CF for a page below A0h or above FFh, one with a hook, or (to
+unhook) another procedure. The procedure is called when the page is
+touched while not present: EAX = page, EBX = the VM; it maps something
+there with a service below. Unhooking puts the system nul page there.
+Not said: what happens if it maps nothing; here the nul page goes there
+and the log says so.
+
+| Service | Arguments | Does |
+|---|---|---|
+| 5Dh `_MapIntoV86` | hMem, VM, page, nPages, PageOff, flags | maps pages of a `_PageAllocate` block, or the nul page handle, at the VM's pages 10h-10Fh; nonzero if done |
+| 5Eh `_PhysIntoV86` | PhysPage, VM, page, nPages, flags | the same for physical pages |
+| 60h `_ModifyPageBits` | VM, page, nPages, AND, OR, type, flags | `P_PRES`, `P_WRITE`, `P_USER` of the pages; without `P_PRES` only for hooked pages with type `PG_HOOKED` (7), which are then empty |
+| 6Ah `_GetNulPageHandle` | | the handle of a page that VxDs map where nothing should be; its contents mean nothing. `_PageCommitPhys` takes it as a page number too |
+
+SE also maps at pages below 10h, here that fails, as the DDK has it. A
+VM's V86 pages are also at its `CB_High_Linear`; both see the changes, and
+both call the hooks. Video memory stays the kernel VDD's: hooking it
+fails, the other services answer as if done and change nothing there. A
+new VM does not inherit what was mapped for its parent.
+
+`_PageDiscardPages` (69h): page, VM, nPages, flags. Nonzero if all pages
+are committed. With `PAGEDISCARD` (10000h) and `PAGEZEROINIT` (1) the
+pages read as zero afterwards; fixed and locked ones are left alone, and
+without `PAGEDISCARD` nothing visible happens (SE the same). Here only
+pages committed with `PD_ZEROINIT` are discarded, and one that was ever
+locked no longer is (our choice).
+
+### 24.5 Port tables
+
+`Install_Mult_IO_Handlers` (95h), `Remove_Mult_IO_Handlers` (117h): EDI =
+a table: a word, the number of entries, then per entry a word, the port,
+and a dword, the handler. On CF, EDX = the port that failed. SE leaves
+none of the table's ports hooked then, and so do we.
+
+### 24.6 The scheduler
+
+- `Get_Time_Slice_Priority` (32h): EBX = VM; EAX = its `VMStat_Exclusive`
+  (1), `VMStat_Background` (2) and `VMStat_High_Pri_Back` (200h) flags,
+  ECX = 100, EDX = 50, ESI = 100 whatever was set (SE).
+  `Set_Time_Slice_Priority` (33h): EAX = flags, EBX = VM. SE takes the
+  last two and ignores `VMStat_Exclusive`; they show in `CB_VM_Status`.
+  A new DOS VM has Background, the system VM none. Here all VMs take turns
+  of 20 ms, so High_Pri_Back changes nothing; a VM without Background
+  runs only with the focus, or in a window (our choice), and never stops
+  inside DOS.
+- `Get_Time_Slice_Info` (36h): EAX = VMs scheduled, EBX = the current VM,
+  ECX = how many are idle.
+- `Adjust_Execution_Time` (37h): EAX = ms (signed, at most 1000 here), EBX
+  = VM: this slice, or its next one, is that much longer.
+  `Release_Time_Slice` (38h) ends the slice at the next tick; the VM does
+  not sleep until it is woken (our choice). `Wake_Up_VM` (39h): EBX = VM,
+  which is the next to run.
+- `Call_When_Idle` (3Ah), `Cancel_Call_When_Idle` (12Bh): ESI = procedure;
+  CF if it cannot be, or was not, installed. When every VM is idle the
+  newest one is called, then the others as long as they return CF set
+  (SE). EBX = the system VM. At most once a millisecond (our choice).
+- `_EnterMustComplete` (135h), `_LeaveMustComplete` (136h) nest. Inside,
+  `Suspend_VM` and `Close_VM` of that VM succeed and wait for the last
+  Leave. `_GetThreadTerminationStatus` (138h, thread): what waits: 2
+  close, 4 suspend, else 0; 0 also inside a section with nothing waiting.
+  SE suspends the VM in that Leave; here it stops at the next timer tick.
+  `_ResumeExecMustComplete` (137h), `_ExecIntMustComplete` (13Ah) and
+  `_ExecVxDIntMustComplete` (13Bh) are `Resume_Exec`, `Exec_Int` and
+  `Exec_VxD_Int` inside such a section.
+
+Others: `Build_Int_Stack_Frame` (4Ch): ECX = segment, EDX = offset; pushes
+the client's flags, CS and IP and goes on at that address with interrupts
+off. `OpenFile` (0B8h): EDX = file name, EDI = room for 260 bytes; looks in
+the Windows directory, the current one and those of `PATH`; EAX = DOS
+handle and the path at EDI, or CF; only while devices initialise.
+`Debug_Test_Valid_Handle` (0C7h) does nothing in the retail VMM.
+
+### 24.7 Check
+
+`SVCTEST.VXD` and `SVCTEST.COM` (`tests/svctest/`) call all of the above
+and write `SVC ...` lines to port E9h; `make test-vxd` runs them, and so
+does `test.img`. The same two files pass on Windows 98 SE in QEMU:
+`device=C:\SVC\SVCTEST.VXD` and `EMMExclude=D000-DFFF` in `[386Enh]`,
+`SVCTEST.COM` from `WIN.INI`'s `run=`, `-debugcon file:LOG` with `-global
+isa-debugcon.iobase=0xe9`. Lines that differ are the choices named here.
+SE refuses a static VxD ("built with an old beta version of the Windows
+DDK") unless the reserved DDB fields hold the DDK's `'Prev'`, `'Rsv1'` to
+`'Rsv3'` as MASM stores them: the bytes `verP`, `1vsR` and so on.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).
@@ -2263,3 +2435,6 @@ still turns it off, where Windows 98 answers 94h (still enabled).
 30. The DirectSound device (20): what Windows 98 returns for a null or
     twice-registered `IDsDriver`, whether it calls the object's methods
     while registering it, and what `dwFlags` may hold.
+31. V86 pages (24.4): what happens when a `Hook_V86_Page` procedure maps
+    nothing; the order of fault handlers against the VMM's own for
+    instructions other than `INT n` and `HLT`.
