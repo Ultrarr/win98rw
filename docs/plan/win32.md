@@ -473,10 +473,14 @@ a single long call. Not started, with the longest gap on the 486:
 - **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
   in all), `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
   conversions [got faster](../BENCH.md#speed-of-text-calls)), `DrawText` measuring 30000
-  characters (223 ms), the first painting of 100 controls (138 ms), breaking
-  30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
-  Less work helps the first and the last more than a switch inside them. The text calls
+  characters (223 ms; it measures each line again for every character and stops after 128
+  lines, so the height of a longer text is wrong), the first painting of 100 controls (138 ms).
+  Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
+- **Typing into a long text**: breaking 30000 characters into lines after a change
+  (about 70 ms for each character typed; SE 7 ms). Done (#PR):
+  [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
+  the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 

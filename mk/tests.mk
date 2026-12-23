@@ -266,6 +266,11 @@ $(B)/SENDTEST.EXE: tests/guitest/sends.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSENDS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# GUITEST's check of an EDIT control's lines alone, for Windows 98 too
+$(B)/EDITTEST.EXE: tests/guitest/edits.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DEDITS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
 	@mkdir -p $(B)
