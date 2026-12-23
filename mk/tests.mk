@@ -52,6 +52,13 @@ $(B)/DISPCHK.EXE: tools/dispchk/dispchk.c w32/lib/w98disp.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Drawing on the screen through the driver (docs/testing/gd5429.md).
+$(B)/SCRPAINT.EXE: tools/scrpaint/scrpaint.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Display modes on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
 	@mkdir -p $(B)

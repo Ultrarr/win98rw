@@ -1250,13 +1250,16 @@ static u32 owner_ev;
 #define EV_LOST 8                   /* a VM went full screen */
 static u32 lfb_lin, lfb_phys, lfb_pages, lfb_flags;
 static int lfb_fenced;
+static int lfb_banked;              /* it is VFlatD's window on a banked card (vdd.c) */
 
 /* The owner's frame buffer: real while it has the screen, else scratch. */
 static void lfb_fence(int on)
 {
-    if (!lfb_pages || on == lfb_fenced)
+    if ((!lfb_pages && !lfb_banked) || on == lfb_fenced)
         return;
     lfb_fenced = on;
+    if (lfb_banked)
+        vflat_fence(on ? scratch : 0);
     for (u32 i = 0; i < lfb_pages; i++)
         mm_remap(lfb_lin + i * 4096, on ? scratch : lfb_phys + i * 4096, lfb_flags);
 }
@@ -2007,6 +2010,7 @@ static void drop_owner(void)
         return;
     lfb_fence(0);
     lfb_pages = 0;
+    lfb_banked = 0;
     kprintf("vm: display owner VM %u leaves\n", owner->id);
     owner = NULL;
     for (u32 i = 0; i < MAX_VMS; i++)
@@ -2117,7 +2121,10 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (owner && owner != vm_cur)
             return 8;
         drop_owner();
-        if (pm && r->edx && r->esi) {
+        if (pm && r->edx && vflat_has(r->edx, r->esi)) {
+            lfb_banked = 1;         /* its pages come and go with the bank */
+            lfb_fenced = 0;
+        } else if (pm && r->edx && r->esi) {
             u32 lin = r->edx & ~0xFFFu, np = ((r->edx & 0xFFF) + r->esi + 4095) / 4096;
             u32 phys = mm_lin2phys(lin);
             /* a driver whose mini-VDD mapped the frame buffer
@@ -2138,7 +2145,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         owner_ev = 0;
         if (vm_focus != owner)
             lfb_fence(1);
-        kprintf("vm: VM %u is the display owner%s\n", owner->id, lfb_pages ? ", frame buffer fenced while away" : "");
+        kprintf("vm: VM %u is the display owner%s\n", owner->id, lfb_pages || lfb_banked ? ", frame buffer fenced while away" : "");
         return 0;
     case 0x0B:                      /* the mouse in a DOS window */
         if (!t || !t->dosbox || t == owner)

@@ -3508,6 +3508,7 @@ void vmm_init(struct regs *init)
     vmm_active = 1;
     config_load(config_dir);
     configmg_pci();
+    configmg_root_display();
     for (u32 i = 0; i < n && i < MAX_VXDS; i++) {
         src[i].phys = boot.vxd[i].phys;
         src[i].size = boot.vxd[i].size;

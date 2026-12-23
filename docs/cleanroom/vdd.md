@@ -47,7 +47,8 @@ in it do not change.
 Our rules (`kernel/dispdrv.c`, `w32/gdi32/drv.c`). VBE stands where
 Windows has `VGA.DRV`:
 
-1. After the registry and the PCI nodes, and after the VxDs of the
+1. After the registry and the PCI nodes, and the node of a display adapter
+   that is [only in the registry](configmg.md#5-legacy-devices-from-the-registry), and after the VxDs of the
    command line and SYSTEM.INI, the kernel reads `DEFAULT` of the display
    node's driver key. No driver starts if the device is disabled,
    `DevLoader` is not `*vdd`, there is no `drv`, or it is `vga.drv`.
@@ -707,6 +708,17 @@ into two 32 KiB windows. GR09 and GR0A position them in steps of 4 KiB
 or 16 KiB (GR0B bit 5). Keep two banks resident, evict in rotation,
 and invalidate both on VDD_PRE_MODE_CHANGE. A selector alone does not
 reserve physical RAM. Release the range when the system client ends.
+
+Two windows at whole banks are not always enough: a `MOVSD` within the
+screen whose source crosses from one bank to the next needs three, and
+faulted for ever (seen on 86Box in a copy by GDI32). Our choice: an
+address that faults again within four faults gets a window around the nearest
+multiple of 16 KiB, which holds both halves of the operand. The two windows may
+then overlap; the pages in both belong to the later one.
+
+The kernel's display owner may have VFlatD's range as its frame buffer.
+While a full-screen DOS program has the chip and A0000h, all pages of the range
+are the scratch page and the bank registers stay as they are.
 
 ## 7. Our choices for the first version
 

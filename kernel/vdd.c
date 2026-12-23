@@ -482,6 +482,17 @@ void vflat_api(struct regs *r)
     r->eflags |= EFL_CF;
 }
 
+/* the range is in VFlatD's */
+int vflat_has(u32 lin, u32 bytes)
+{
+    return flat.base && lin >= flat.base && bytes <= flat.size && lin - flat.base <= flat.size - bytes;
+}
+
+void vflat_fence(u32 page)
+{
+    vflat_stand_in(page);
+}
+
 int vflat_fault(uptr lin)
 {
     return flat.base && dpmi_video_client() && vflat_map(lin);

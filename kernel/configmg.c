@@ -1484,8 +1484,8 @@ static int sound_resources(const struct isa_sound *cfg, struct isares *rs, u16 p
  * HKLM\Enum\ROOT\<id>\0000 with a Driver and a Resources value gets a
  * node with those resources, unless the id has one already (BLASTER,
  * W98RW_WSS). docs/cleanroom/configmg.md, "Legacy devices from the
- * registry". */
-static void root_devices(struct ddb *const *devs, const char *const *files, u32 n)
+ * registry". display: only the first display adapter, as display_dn. */
+static void root_devices(struct ddb *const *devs, const char *const *files, u32 n, int display)
 {
     struct rkey *rk = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum\\ROOT", 0);
     for (u32 i = 0; rk; i++) {
@@ -1508,6 +1508,11 @@ static void root_devices(struct ddb *const *devs, const char *const *files, u32 
         struct isa_res ir;
         if (configmg_node_of(id))
             continue;
+        if (display) {
+            const char *loader = reg_str(config_dev_key(id, 1, NULL, 0), "DevLoader");
+            if (!loader || !same_file(loader, "*vdd"))
+                continue;
+        }
         if (!parse_isa_resources(res, &ir)) {
             kprintf("configmg: %s: cannot read Resources \"%s\"\n", id, res);
             continue;
@@ -1524,7 +1529,17 @@ static void root_devices(struct ddb *const *devs, const char *const *files, u32 
             kprintf(", DMA %u", rs.dma[0]);
         kprintf(" (registry)\n");
         isa_node(leaf, &rs, devs, files, n);
+        if (display && (display_dn = (struct devnode *)configmg_node_of(id)) != NULL)
+            break;
     }
+}
+
+/* After configmg_pci: a display adapter on the VL or ISA bus, which only
+ * the registry knows. A PCI one comes first. */
+void configmg_root_display(void)
+{
+    if (!display_dn)
+        root_devices(NULL, NULL, 0, 1);
 }
 
 /* The Sound Blaster from BLASTER=A I D H P T (*PNPB003: base, MPU-401,
@@ -1559,7 +1574,7 @@ static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 
                 rs.io[0], rs.irq, rs.dma[0]);
         isa_node("*PNPB007", &rs, devs, files, n);
     }
-    root_devices(devs, files, n);
+    root_devices(devs, files, n, 0);
 }
 
 /* ------------------------------------------------------------- PM API */
