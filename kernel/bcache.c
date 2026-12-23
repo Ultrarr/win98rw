@@ -543,8 +543,9 @@ void bc_forget(u32 dev, u32 lba, u32 n)
 
 /* a USB disk went (kfs_disk_gone): its sectors leave the cache, unwritten
  * changes too (there is nowhere to write them) */
-void bc_drop(u32 dev)
+u32 bc_drop(u32 dev)
 {
+    u32 lost = 0;
     if (dev < ATA_MAX)
         ata_quiesce();
     delayed &= ~(1u << dev);
@@ -556,6 +557,7 @@ void bc_drop(u32 dev)
         if (b->dirty) {
             b->dirty = 0;
             ndirty--;
+            lost++;
         }
         pins -= b->pin;
         b->pin = 0;
@@ -568,6 +570,7 @@ void bc_drop(u32 dev)
         if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
         lru_tail = I(b);
     }
+    return lost;
 }
 
 u32 bc_dirty_count(void) { return ndirty; }

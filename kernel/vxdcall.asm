@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp, k_stack_switch, nt_ret_tab
+        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp, k_stack_switch, nt_ret_tab, k_localize_stack
 
 ; u32 vxd_call(u32 proc, struct cregs *c)
 ; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
@@ -175,3 +175,53 @@ nt_ret_tab:
         align   4, db 0CCh
 %assign n n + 1
 %endrep
+
+; _LocalizeStackSprintf(table, number | bytes << 16, ...): the message is
+; left on the caller's stack. bytes = how much the caller pushed. On return
+; ESP is below the text: [ESP] = what to add to ESP to drop the text and the
+; arguments, [ESP + 4] = the text's length, EAX = ESP + 8 = the text. The
+; other registers are kept.
+        extern  localize_text, localize_buf
+k_localize_stack:
+        push    ebp
+        mov     ebp, esp                ; [ebp + 4] return, [ebp + 8] arguments
+        push    ecx
+        push    edx
+        push    ebx
+        push    esi
+        push    edi
+        lea     eax, [ebp + 16]
+        push    eax
+        movzx   eax, word [ebp + 12]
+        push    eax
+        push    dword [ebp + 8]
+        call    localize_text           ; the length, the text in localize_buf
+        add     esp, 12
+        lea     ecx, [eax + 4]
+        and     ecx, ~3                 ; the text with its zero
+        lea     edx, [ebp - 20]
+        sub     edx, ecx
+        sub     edx, 8                  ; the caller's ESP on return
+        movzx   ebx, word [ebp + 14]
+        lea     ebx, [ebx + ebp + 8]
+        sub     ebx, edx                ; up to the end of the arguments
+        lea     esp, [edx - 32]
+        mov     [edx], ebx
+        mov     [edx + 4], eax
+        lea     edi, [edx + 8]
+        mov     esi, localize_buf
+        shr     ecx, 2
+        cld
+        rep movsd
+        mov     eax, [ebp + 4]
+        mov     [edx - 4], eax
+        lea     eax, [edx + 8]
+        lea     esp, [edx - 4]
+        mov     ecx, [ebp - 4]
+        push    dword [ebp - 8]         ; edx
+        mov     ebx, [ebp - 12]
+        mov     esi, [ebp - 16]
+        mov     edi, [ebp - 20]
+        mov     ebp, [ebp]
+        pop     edx
+        ret

@@ -52,7 +52,7 @@ struct ttinst {
     int ppem, flags, cp;        /* flags: W98TT_BOLD/ITALIC; cp 0: symbol */
     const u16 *uni;             /* byte -> character */
     struct gtab *gt;            /* made on first use; dropped with the glyphs */
-    u8 ready[256];              /* the glyphs made */
+    u8 ready[256];              /* 1: the glyph is made, 2: tt_ahead has asked for its data */
     struct chunk *pool;         /* their bits */
     u32 bytes, stamp;
     struct ttinst *next;
@@ -709,10 +709,14 @@ int tt_ahead(const struct face *cf, const u8 *s, int n)
     struct ttinst *i = cf->tt;
     int k = 0, m = 0, fl = 0;
     i->stamp = ++tt_clock;
-    while (k < n && i->ready[s[k]])
+    while (k < n && i->ready[s[k]] == 1)
         k++;
     if (k >= n)
         return 0;
+    while (k < n && i->ready[s[k]])
+        k++;
+    if (k >= n)
+        return 1;               /* asked for before */
     if (!i->font->ft || !ft_ahead || !file_ahead)
         return 1;               /* a font not open yet is read as it comes */
     u32 had[8] = { 0 };
@@ -726,6 +730,11 @@ int tt_ahead(const struct face *cf, const u8 *s, int n)
     }
     if (m)
         ft_ahead(i->font->ft, fl, codes, m, file_ahead);
+    /* once is enough: a text may have characters that are never drawn, as
+     * DrawText's '&' and line ends */
+    for (int c = 0; c < 256; c++)
+        if (had[c >> 5] >> (c & 31) & 1 && !i->ready[c])
+            i->ready[c] = 2;
     return 1;
 }
 
@@ -735,7 +744,7 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
     i->stamp = ++tt_clock;
     const u8 *rd = i->ready;
     int k = 0;
-    while (k < n && rd[s[k]])
+    while (k < n && rd[s[k]] == 1)
         k++;
     if (k == n)
         return;
@@ -750,7 +759,7 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
     }
     ft_hold(i->font->ft, 1);
     for (; k < n; k++)
-        if (!i->ready[s[k]])
+        if (i->ready[s[k]] != 1)
             make(i, s[k]);
     ft_hold(i->font->ft, 0);
     budget(i);

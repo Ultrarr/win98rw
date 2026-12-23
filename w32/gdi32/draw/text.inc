@@ -414,6 +414,56 @@ EXPORT void WINAPI W98RW_GdiTextAhead(HDC h, LPCSTR s, int n)
         tt_ahead(fc, (const u8 *)s, n);
 }
 
+/* USER32's DrawText: all it wants to know of h (w98text.h). s: the program's
+ * own code called, this is its text (tt_ahead); NULL otherwise. The widths
+ * are copied, since a TrueType face's table goes when memory is short. */
+EXPORT BOOL WINAPI W98RW_GdiTextInfo(HDC h, LPCSTR s, int n, struct w98rw_text *t)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    const struct face *fc = cur_font(d)->face;
+    if (s && fc->tt && tt_ahead(fc, (const u8 *)s, n)) {
+        if (!(d = dc_get(h)))           /* others may have run */
+            return FALSE;
+        fc = cur_font(d)->face;
+    }
+    t->mapped = d->mapmode != MM_TEXT;
+    t->extra = d->extra;
+    t->line = !t->mapped && !d->mf && !d->path_open && d->rop2 == R2_COPYPEN && !(d->align & TA_UPDATECP);
+    if (t->mapped) {
+        TEXTMETRICA tm;
+        GetTextMetricsA(h, &tm);
+        t->height = tm.tmHeight;
+        t->ascent = tm.tmAscent;
+        t->lead = tm.tmExternalLeading;
+        t->ave = tm.tmAveCharWidth;
+        t->table = 0;
+        return TRUE;
+    }
+    t->height = fc->h;
+    t->ascent = fc->ascent;
+    t->lead = fc->elead;
+    t->ave = fc->avgw;
+    const struct gtab *gt = d->jbreaks || d->extra < 0 ? NULL : face_glyphs(fc);
+    t->table = gt != NULL;
+    if (gt)
+        memcpy(t->adv, gt->adv, sizeof t->adv);
+    return TRUE;
+}
+
+/* The line under a prefix character: w pixels from (x, y) in the text's
+ * colour. Only where W98RW_GdiTextInfo said so (line). */
+EXPORT void WINAPI W98RW_GdiTextLine(HDC h, int x, int y, int w)
+{
+    struct dc *d = dc_get(h);
+    RECT r;
+    if (!d)
+        return;
+    lrect(d, &r, x, y, x + w, y + 1);
+    fill_rect(d, &r, dc_color(d, d->text), R2_COPYPEN);
+}
+
 /* The glyphs of s for d's font. wait: the program's own code called, so
  * others may run while the font's file is read; d is looked up again
  * then. NULL if it has gone. */

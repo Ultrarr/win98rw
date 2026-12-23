@@ -5,6 +5,7 @@
 #define _GDI32_
 #include "../lib/mini.h"
 #include "../lib/w98disp.h"
+#include "../lib/w98text.h"
 
 /* a surface: the screen, a bitmap or a DIB. Pixels are bpp 1, 4, 8, 16
  * (5-5-5, or 5-6-5 with masks), 24 or 32. pal holds the colours of 1/4/8

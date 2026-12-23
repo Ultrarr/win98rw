@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Turns an i386 ELF file into an LE virtual device driver (VxD).
 
-Usage: mkvxd.py [--dynamic] in.elf out.vxd NAME
+Usage: mkvxd.py [--dynamic] [--real init.bin[@offset]] in.elf out.vxd NAME
 
 in.elf must be linked at address 0 with its relocations kept (ld -q, see
 tools/vxd.ld). Every allocated section goes into one 32-bit object; each
@@ -13,7 +13,11 @@ which is how Windows and our kernel find a VxD's DDB.
 The module flags mark the type of VxD, as the Open Watcom linker writes
 them: 28000h for a static Windows 4.x VxD (the default), 38000h with
 --dynamic for one that VXDLDR may load. The Windows part of the header
-(offsets C0h/C2h) repeats the DDB's device id and SDK version."""
+(offsets C0h/C2h) repeats the DDB's device id and SDK version.
+
+--real adds a real-mode initialisation part (VxD_REAL_INIT_SEG): a flat
+16-bit image assembled for offset 0, which becomes a second, 16-bit object;
+the LE header's entry point is the offset in it."""
 import struct
 import sys
 
@@ -61,9 +65,10 @@ def elf_image(data):
     return image, sorted(set(fix)), dict(syms or [])
 
 
-def build(image, fixups, name, ddb, dynamic=False):
+def build(image, fixups, name, ddb, dynamic=False, real=b"", entry=0):
     npages = max(1, (len(image) + PAGE - 1) // PAGE)
     last = len(image) - (npages - 1) * PAGE or PAGE
+    vsize = len(image)
     image = bytes(image) + bytes(npages * PAGE - len(image))
     sdk, devid = struct.unpack_from("<HH", image, ddb + 4)  # DDB_SDK_Version, DDB_Req_Device_Number
 
@@ -80,7 +85,14 @@ def build(image, fixups, name, ddb, dynamic=False):
             rec(page + 1, off - PAGE, target)  # the dword runs into the next page
 
     hdr_size = 0xC4
-    objtab = struct.pack("<IIIIII", (npages - 1) * PAGE + last, 0, 0x2047, 1, npages, 0)
+    objtab = struct.pack("<IIIIII", max(vsize, 1), 0, 0x2047, 1, npages, 0)
+    if real:                                  # as the Microsoft linker marks it; no fixups
+        rpages = (len(real) + PAGE - 1) // PAGE
+        objtab += struct.pack("<IIIIII", len(real), 0, 0x1005, npages + 1, rpages, 0)
+        last = len(real) - (rpages - 1) * PAGE
+        image += real
+        npages += rpages
+        recs += [b""] * rpages
     pagemap = b"".join(bytes([(i >> 16) & 0xFF, (i >> 8) & 0xFF, i & 0xFF, 0]) for i in range(1, npages + 1))
     resnames = b""
     for n, ordinal in ((name, 0), (name + "_DDB", 1)):
@@ -116,9 +128,9 @@ def build(image, fixups, name, ddb, dynamic=False):
     le = bytearray(hdr_size)
     struct.pack_into("<2sBBIHHII", le, 0, b"LE", 0, 0, 0, 2, 4, 0,
                      VXD_DYNAMIC if dynamic else VXD_STATIC)
-    struct.pack_into("<IIIIIII", le, 0x14, npages, 0, 0, 0, 0, PAGE, last)
+    struct.pack_into("<IIIIIII", le, 0x14, npages, 2 if real else 0, entry, 0, 0, PAGE, last)
     struct.pack_into("<IIII", le, 0x30, fixup_size, 0, loader_size, 0)
-    struct.pack_into("<IIIIIIIIIIIIIIII", le, 0x40, o_obj, 1, o_map, 0, 0, 0, o_res, o_ent,
+    struct.pack_into("<IIIIIIIIIIIIIIII", le, 0x40, o_obj, 2 if real else 1, o_map, 0, 0, 0, o_res, o_ent,
                      0, 0, o_fpt, o_frt, o_imp, 0, o_imp, 0)
     struct.pack_into("<II", le, 0x80, data_off, npages)
     struct.pack_into("<HH", le, 0xC0, devid, sdk)
@@ -130,6 +142,14 @@ def build(image, fixups, name, ddb, dynamic=False):
 def main():
     args = sys.argv[1:]
     dynamic = "--dynamic" in args
+    real, entry = b"", 0
+    if "--real" in args:
+        k = args.index("--real")
+        path, _, at = args[k + 1].partition("@")
+        entry = int(at or "0", 0)
+        with open(path, "rb") as f:
+            real = f.read()
+        del args[k:k + 2]
     args = [a for a in args if a != "--dynamic"]
     if len(args) != 3:
         raise SystemExit(__doc__)
@@ -139,7 +159,7 @@ def main():
     if name + "_DDB" not in syms:
         raise SystemExit("mkvxd: no symbol %s_DDB" % name)
     with open(dst, "wb") as f:
-        f.write(build(image, fixups, name, syms[name + "_DDB"], dynamic))
+        f.write(build(image, fixups, name, syms[name + "_DDB"], dynamic, real, entry))
 
 
 if __name__ == "__main__":

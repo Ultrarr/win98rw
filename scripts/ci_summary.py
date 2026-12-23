@@ -74,6 +74,8 @@ def describe_run(run, logs, suite, cpu, groups):
     # FAT12 and FAT32, each by the kernel's file system and by the FSD
     if re.fullmatch(r"fatvol-(486|pentium|pentium3)", run):
         names.update(f"{run}-{fat}-{driver}-{boot}" for fat in (12, 32) for driver in ("kfs", "fsd") for boot in ("write", "read"))
+    if re.fullmatch(r"volswap-(486|pentium|pentium3)", run):
+        names.update(f"{run}-{case}" for case in ("12-kfs", "16-fsd", "32-kfs"))
     for log in sorted(logs.glob("**/*.log")):
         if log.stem not in names and not re.fullmatch(re.escape(run) + r"-\d+", log.stem):
             continue

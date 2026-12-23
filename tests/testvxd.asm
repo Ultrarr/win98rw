@@ -520,6 +520,42 @@ destroy_vm:
 fail:   stc
         ret
 
+; _LocalizeStackSprintf leaves the message on this stack; CF set if not
+loc_test:
+        push    ebp
+        mov     ebp, esp
+        mov     ecx, 'ecx '
+        mov     edx, 'edx '
+        push    dword loc_arg
+        push    dword 0C0002h           ; 12 bytes of arguments, message 2
+        push    dword loc_table
+        VMMCall 159h
+        lea     ebx, [esp + 8]
+        cmp     eax, ebx
+        jne     .bad
+        cmp     dword [esp + 4], 10
+        jne     .bad
+        cmp     dword [eax], 'driv'
+        jne     .bad
+        cmp     dword [eax + 4], 'e D:'
+        jne     .bad
+        cmp     dword [eax + 7], ': x'  ; and the zero
+        jne     .bad
+        cmp     ecx, 'ecx '
+        jne     .bad
+        cmp     edx, 'edx '
+        jne     .bad
+        add     esp, [esp]              ; the text and the arguments
+        cmp     esp, ebp
+        jne     .bad
+        pop     ebp
+        clc
+        ret
+.bad:   mov     esp, ebp
+        pop     ebp
+        stc
+        ret
+
 ; ---- services added from docs/cleanroom/vxd-services.md; each bit of
 ; svc_bits is one group that worked (VXDTEST wants all eight)
 svc_tests:
@@ -529,6 +565,8 @@ svc_tests:
         jc      .ldr
         cmp     ah, 4
         jne     .ldr
+        call    loc_test
+        jc      .ldr
         or      byte [svc_bits], 1
 .ldr:   mov     eax, 1                  ; VXDLDR_INIT_DEVICE
         mov     edx, no_file
@@ -1928,6 +1966,12 @@ long_subkey times 140 db 'X'
 long_key_len equ 5 + (sb_id_len - 1) + 1 + ($ - long_subkey)
            db 0
             align 4
+loc_table  dd 2, loc_texts, 100h        ; as msgmacro.inc makes it
+           dw 0, loc_two - loc_texts
+loc_texts  db 'one', 0
+loc_two    db 'drive %s x', 0
+loc_arg    db 'D:', 0
+           align 4
 irq8_desc  dw 8, 0                      ; VPICD_IRQ_Descriptor
            dd irq8_hw, irq8_virt, irq8_eoi, 0, 0, 500, 0
 

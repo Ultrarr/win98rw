@@ -290,7 +290,15 @@ Our choices:
   CD-ROM a drive letter. A physical hard disk gets an INT 13h unit.
   A number below 80h counts from the first hard disk (80h).
 - `ISP_DRIVE_LETTER_PICK` gives the first letter from D: that is neither
-  a drive of the kernel's file system nor associated nor picked before.
+  a drive of the kernel's file system nor associated nor picked before. A
+  drive with removable disks gets one: DISKTSD asks again for such a drive
+  until the packet fails.
+- A removable USB disk of the kernel's mass storage driver whose letter is in
+  `W98RW_FATFSD` gets a physical DCB (`BDF_Removable`, SCSI bus) after
+  the ATA disks' and, when no type-specific driver makes one, a logical DCB.
+  `IOR_MEDIA_CHECK` tells a changed medium. A request that comes with the
+  VRP of an earlier disk ends in `IORS_WRONG_MEDIA` and does not reach the
+  drive.
 - After the drivers are up, a logical DCB on one of the kernel's disks
   whose partition start is a partition the kernel mounted is moved to
   the kernel's letter for it, also one left to an FSD (`W98RW_FATFSD`).

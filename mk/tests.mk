@@ -310,6 +310,11 @@ $(B)/GDIGAP.EXE: tools/diskbg/gdigap.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# how long DrawText takes (PROBE=TEXTTIME scripts/wndgap.sh)
+$(B)/TEXTTIME.EXE: tools/diskbg/texttime.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc
@@ -614,6 +619,21 @@ $(B)/DMKSTEST.EXE: tests/dmkstest.c
 	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
+# REALINIT.VXD and REALREF.VXD: real-mode initialisation of static VxDs
+# (docs/cleanroom/vxd-services.md, section 22); the second one refuses
+$(B)/REALINIT.VXD: $(wildcard tests/realinit/*.asm) tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/realinit
+	$(NASM) -f bin -w+all -o $(B)/realinit/init.bin tests/realinit/real.asm
+	$(NASM) -f elf32 -w+all -o $(B)/realinit/init.o tests/realinit/pm.asm
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/realinit/init.elf $(B)/realinit/init.o
+	python3 tools/mkvxd.py --dynamic --real $(B)/realinit/init.bin@13 $(B)/realinit/init.elf $@ REALINIT
+$(B)/REALREF.VXD: $(wildcard tests/realinit/*.asm) tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/realinit
+	$(NASM) -f bin -w+all -DREFUSE -o $(B)/realinit/ref.bin tests/realinit/real.asm
+	$(NASM) -f elf32 -w+all -DREFUSE -o $(B)/realinit/ref.o tests/realinit/pm.asm
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/realinit/ref.elf $(B)/realinit/ref.o
+	python3 tools/mkvxd.py --real $(B)/realinit/ref.bin@13 $(B)/realinit/ref.elf $@ REALREF
+
 # IFSTEST.VXD: a file system driver for IFSMgr (tests/ifstest.c); IFSW32.EXE
 # reads its files from Win32
 $(B)/IFSTEST.VXD: tests/ifstest.asm tests/ifstest.c tools/mkvxd.py tools/vxd.ld
@@ -631,6 +651,13 @@ $(B)/FATW32.EXE: tests/fatw32.c
 # FATVOL.EXE: names, aliases, times and a full disk on a FAT volume, on
 # win98rw and Windows 98 SE (scripts/fatvol.sh)
 $(B)/FATVOL.EXE: tests/fatvol.c
+	@mkdir -p $(B)
+	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# VOLSWAP.EXE: the disk of a removable drive changed under it
+# (scripts/volswap.sh)
+$(B)/VOLSWAP.EXE: tools/volswap/volswap.c
 	@mkdir -p $(B)
 	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \

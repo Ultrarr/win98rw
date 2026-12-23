@@ -10,9 +10,7 @@ struct dt {
     UINT f;
     int tab;                    /* pixels between tab stops, 0: a tab has no width; with DT_EXPANDTABS */
     int width;                  /* the box without the margins */
-    int table;                  /* wid[] may be used: a character has the same width everywhere */
-    int extra;
-    short wid[256];             /* the widths met so far, -1: not asked for yet */
+    struct w98rw_text gdi;      /* the font. With gdi.table a string is measured here, not by GDI32 */
 };
 
 /* a line as it is shown: n characters, and after a cut "..." and the end
@@ -27,25 +25,33 @@ static int line_end(char c) { return c == '\r' || c == '\n'; }
 /* "\r\n" and "\n\r" are one */
 static int line_end_len(const char *s, int n) { return n > 1 && line_end(s[1]) && s[1] != s[0] ? 2 : 1; }
 
+/* a character's width, with gdi.table */
+static __attribute__((noinline)) int ask_w(struct dt *t, u8 c)
+{
+    INT w = 0;
+    GetCharWidth32A(t->dc, c, c, &w);
+    t->gdi.adv[c] = (u8)w;
+    return w;
+}
+static inline __attribute__((always_inline)) int char_w(struct dt *t, char ch)
+{
+    u8 c = (u8)ch;
+    int w = t->gdi.adv[c];
+    return (w ? w : ask_w(t, c)) + t->gdi.extra;
+}
+
 /* the width of characters that are all shown */
 static int plain_w(struct dt *t, const char *s, int n)
 {
     if (n <= 0)
         return 0;
-    if (!t->table) {
+    if (!t->gdi.table) {
         SIZE z;
         return GetTextExtentPoint32A(t->dc, s, n, &z) ? z.cx : 0;
     }
     int x = 0;
-    for (int i = 0; i < n; i++) {
-        u8 c = (u8)s[i];
-        if (t->wid[c] < 0) {
-            INT w = 0;
-            GetCharWidth32A(t->dc, c, c, &w);
-            t->wid[c] = (short)(w + t->extra);
-        }
-        x += t->wid[c];
-    }
+    for (int i = 0; i < n; i++)
+        x += char_w(t, s[i]);
     return x;
 }
 
@@ -53,12 +59,41 @@ static int plain_w(struct dt *t, const char *s, int n)
  * first of "&&" (one is shown) */
 static int prefix(const char *s, int i, int n) { return i + 1 < n && s[i + 1] == '&' ? 2 : 1; }
 
+/* With gdi.table: s from i on, no further than n or the first character that
+ * ends beyond max, or (word) the first blank or line end. *x is where it
+ * starts and then where it ends, without the '&' prefixes; tabs are
+ * characters. Returns where it stopped. */
+static int scan(struct dt *t, const char *s, int i, int n, int max, int word, int *x)
+{
+    int at = *x, prefixes = !(t->f & DT_NOPREFIX), amp = 0;
+    for (; i < n; i++) {
+        char c = s[i];
+        if (word && (u8)c <= ' ' && (blank(c) || line_end(c)))
+            break;
+        if (c == '&' && prefixes && !amp) {
+            amp = 1;            /* the second of "&&" is shown */
+            continue;
+        }
+        amp = 0;
+        at += char_w(t, c);
+        if (at > max)
+            break;
+    }
+    *x = at;
+    return i;
+}
+#define NO_END 0x7FFFFFFF
+
 /* the width of s[0..n) without its '&' prefixes; tabs are characters */
 static int width(struct dt *t, const char *s, int n)
 {
+    int x = 0, a = 0;
     if (t->f & DT_NOPREFIX)
         return plain_w(t, s, n);
-    int x = 0, a = 0;
+    if (t->gdi.table) {
+        scan(t, s, 0, n, NO_END, 0, &x);
+        return x;
+    }
     for (int i = 0; i < n; i++)
         if (s[i] == '&') {
             x += plain_w(t, s + a, i - a);
@@ -67,6 +102,16 @@ static int width(struct dt *t, const char *s, int n)
                 i++;            /* the second one is shown */
         }
     return x + plain_w(t, s + a, n - a);
+}
+
+/* whether s[0..n) is wider than w */
+static int wider(struct dt *t, const char *s, int n, int w)
+{
+    int x = 0;
+    if (!t->gdi.table || w < 0)
+        return width(t, s, n) > w;
+    scan(t, s, 0, n, w, 0, &x);
+    return x > w;
 }
 
 /* the next tab stop after x, counted from the left edge of the text; left
@@ -97,9 +142,14 @@ struct out {
 
 static void underline(struct dt *t, const struct out *o, int x, char c)
 {
+    int w = plain_w(t, &c, 1);
+    if (t->gdi.line) {
+        gdi_text_line(t->dc, o->left + x, o->y + o->ascent + 1, w);
+        return;
+    }
     HPEN p = CreatePen(PS_SOLID, 1, GetTextColor(t->dc)), old = SelectObject(t->dc, p);
     MoveToEx(t->dc, o->left + x, o->y + o->ascent + 1, NULL);
-    LineTo(t->dc, o->left + x + plain_w(t, &c, 1), o->y + o->ascent + 1);
+    LineTo(t->dc, o->left + x + w, o->y + o->ascent + 1);
     SelectObject(t->dc, old);
     DeleteObject(p);
 }
@@ -110,15 +160,15 @@ static void put(struct dt *t, const struct out *o, int x, const char *s, int n)
         ExtTextOutA(t->dc, o->left + x, o->y, o->opt, o->clip, s, (UINT)n, NULL);
 }
 
-/* s[0..n) between two tabs, from x on; returns where it ends */
-static int draw_run(struct dt *t, const struct out *o, const char *s, int n, int x)
+/* s[0..n) between two tabs, from x on; returns where it ends if more follows */
+static int draw_run(struct dt *t, const struct out *o, const char *s, int n, int x, int more)
 {
     char b[256];
     int k = 0, mark = 0;                /* the last prefix of a run is the one underlined */
     char under = 0;
     if (t->f & DT_NOPREFIX) {
         put(t, o, x, s, n);
-        return x + plain_w(t, s, n);
+        return more ? x + plain_w(t, s, n) : 0;
     }
     for (int i = 0; i < n; i++) {
         if (s[i] == '&') {
@@ -142,7 +192,7 @@ static int draw_run(struct dt *t, const struct out *o, const char *s, int n, int
     put(t, o, x, b, k);
     if (under)
         underline(t, o, mark, under);
-    return x + plain_w(t, b, k);
+    return more ? x + plain_w(t, b, k) : 0;
 }
 
 static void draw_line(struct dt *t, const struct out *o, const char *s, int n, int x)
@@ -151,27 +201,45 @@ static void draw_line(struct dt *t, const struct out *o, const char *s, int n, i
     if (t->f & DT_EXPANDTABS)
         for (int i = 0; i < n; i++)
             if (s[i] == '\t') {
-                x = stop(t, draw_run(t, o, s + a, i - a, x));
+                x = stop(t, draw_run(t, o, s + a, i - a, x, 1));
                 a = i + 1;
             }
-    draw_run(t, o, s + a, n - a, x);
+    draw_run(t, o, s + a, n - a, x, 0);
 }
 
 /* ---------------------------------------------------------------- "..." */
 
+/* With gdi.table: the length of the shortest part of s[0..n) that is wider
+ * than w, n + 1 if none is. *x is its width (that of s then). */
+static int over_at(struct dt *t, const char *s, int n, int w, int *x)
+{
+    *x = 0;
+    return scan(t, s, 0, n, w, 0, x) + 1;
+}
+
 /* how many characters of s[0..n) fit into w, at least min. A search by
  * halves that stops at an exact fit: whether a prefix after the last
- * character that fits is taken along depends on it, as on SE. */
-static int fits(struct dt *t, const char *s, int n, int w, int min)
+ * character that fits is taken along depends on it, as on SE. With
+ * gdi.table over and x come from over_at, and the search needs no more
+ * looks at the text but for an exact fit. */
+static int fits(struct dt *t, const char *s, int n, int w, int min, int over, int x)
 {
-    int lo = 0, hi = n;
+    int lo = 0, hi = n, from = over;
     if (w <= 0)
         return imin(min, n);
+    if (t->gdi.table && (over <= n ? x - char_w(t, s[over - 1]) : x) == w) {
+        x = 0;                          /* the shortest that is as wide as w */
+        from = scan(t, s, 0, over - 1, w - 1, 0, &x) + 1;
+    }
     while (lo < hi) {
-        int mid = (lo + hi + 1) / 2, mw = width(t, s, mid);
-        if (mw == w)
+        int mid = (lo + hi + 1) / 2, d;
+        if (t->gdi.table)
+            d = mid < from ? -1 : mid >= over;
+        else
+            d = width(t, s, mid) - w;
+        if (!d)
             return mid;
-        if (mw < w)
+        if (d < 0)
             lo = mid;
         else
             hi = mid - 1;
@@ -179,44 +247,73 @@ static int fits(struct dt *t, const char *s, int n, int w, int min)
     return imax(lo, imin(min, n));
 }
 
-/* cuts *p to the box: "text..." or "path...\name". The new text is in
- * *mem (to be freed), 0 if *p fits or there is no memory. With
- * DT_MODIFYSTRING it is no longer than the old one: fewer dots then. */
-static int cut_text(struct dt *t, struct piece *p, UINT how, char **mem)
+/* 0 if s[0..n) is no wider than w; else *k is how many of its characters
+ * fit into w with room for the dots, at least one. One look at the text
+ * with gdi.table. */
+static int cut_end(struct dt *t, const char *s, int n, int w, int dots, int *k)
+{
+    int over = 0, x = 0;
+    if (t->gdi.table && w > dots) {
+        over = over_at(t, s, n, w - dots, &x);
+        int all = x;
+        if (over <= n && all <= w)      /* go on: a '&' never stands right before the place */
+            scan(t, s, over, n, w, 0, &all);
+        if (all <= w)
+            return 0;
+    } else if (!wider(t, s, n, w))
+        return 0;
+    *k = fits(t, s, n, w - dots, 1, over, x);
+    return 1;
+}
+
+/* cuts *p to the box: "text..." or "path...\name". The new text is in few,
+ * or in *mem (to be freed) if it is longer; 0 if *p fits or there is no
+ * memory. With DT_MODIFYSTRING it is no longer than the old one: fewer
+ * dots then. */
+#define FEW 260
+static int cut_text(struct dt *t, struct piece *p, UINT how, char *few, char **mem)
 {
     const char *s = p->s;
-    int n = p->n, dots, k, name = n;
-    if (width(t, s, n) <= t->width)       /* tabs count as characters here */
-        return 0;
+    int n = p->n, dots, k, name = n, path = how & DT_PATH_ELLIPSIS;
     dots = plain_w(t, "...", 3);
-    char *b = mem_alloc_raw((unsigned)n + 8);
-    if (!b)
-        return 0;
-    if (how & DT_PATH_ELLIPSIS) {
+    /* tabs count as characters here */
+    if (!path) {
+        if (!cut_end(t, s, n, t->width, dots, &k))
+            return 0;
+    } else {
+        int x = 0, w, over = 0;
+        if (!wider(t, s, n, t->width))
+            return 0;
         /* the last part of the path, with its '\\', stays */
         for (name = n - 2; name > 0 && s[name] != '\\'; name--)
             ;
         if (name < 0 || s[name] != '\\')
             name = 0;
-        k = fits(t, s, name, t->width - dots - width(t, s + name, n - name), 0);
+        w = t->width - dots - width(t, s + name, n - name);
+        if (t->gdi.table && w > 0)
+            over = over_at(t, s, name, w, &x);
+        k = fits(t, s, name, w, 0, over, x);
+    }
+    int size = k + 3 + n - name + 4;        /* room for "..." after all of it */
+    char *b = size <= FEW ? few : (*mem = mem_alloc_raw((unsigned)size));
+    if (!b)
+        return 0;
+    memcpy(b, s, (unsigned)k);
+    if (path) {
         int nd = t->f & DT_MODIFYSTRING ? imin(3, name - k) : 3;
-        memcpy(b, s, (unsigned)k);
         memcpy(b + k, "...", (unsigned)nd);
         memcpy(b + k + nd, s + name, (unsigned)(n - name));
         n = k + nd + n - name;
-        if (how & DT_END_ELLIPSIS && width(t, b, n) > t->width) {
-            k = fits(t, b, n, t->width - dots, 1);
+        if (how & DT_END_ELLIPSIS && cut_end(t, b, n, t->width, dots, &k)) {
             memcpy(b + k, "...", 3);
             n = k + 3;
         }
     } else {
-        k = fits(t, s, n, t->width - dots, 1);
-        memcpy(b, s, (unsigned)k);
         memcpy(b + k, "...", 3);
         n = t->f & DT_MODIFYSTRING ? imin(k + 3, n) : k + 3;
     }
     b[n] = 0;
-    p->s = *mem = b;
+    p->s = b;
     p->n = n;
     return 1;
 }
@@ -230,23 +327,28 @@ static int next_line(struct dt *t, const char *s, int n, int *shown, int *hard, 
 {
     int breaks = t->f & DT_WORDBREAK, i = 0, x = 0, next;
     *hard = *cut = 0;
+    if (!breaks) {
+        while (i < n && !((u8)s[i] <= '\r' && line_end(s[i])))
+            i++;
+        *cut = i && t->f & DT_WORD_ELLIPSIS;
+    }
     while (i < n) {
         if (line_end(s[i])) {
             *shown = i;
             *hard = 1;
             return i + line_end_len(s + i, n - i);
         }
-        if (!breaks) {
-            *cut = t->f & DT_WORD_ELLIPSIS;
-            i++;
-            continue;
-        }
         /* a blank, or a word up to the next one */
         int j = i + 1, end;
-        if (!blank(s[i]))
-            while (j < n && !blank(s[j]) && !line_end(s[j]))
-                j++;
-        end = ends_at(t, s + i, j - i, x);
+        if (blank(s[i]) || !t->gdi.table) {
+            if (!blank(s[i]))
+                while (j < n && !blank(s[j]) && !line_end(s[j]))
+                    j++;
+            end = ends_at(t, s + i, j - i, x);
+        } else {
+            end = x;
+            j = scan(t, s, i, n, NO_END, 1, &end);
+        }
         if (end <= t->width) {
             x = end;
             i = j;
@@ -289,7 +391,8 @@ static int next_line(struct dt *t, const char *s, int n, int *shown, int *hard, 
     return n;
 }
 
-static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRAWTEXTPARAMS *p)
+/* program: the program's own code called, so others may run while the font's file is read */
+static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRAWTEXTPARAMS *p, int program)
 {
     if (!text && len <= 0)
         text = (char[1]){ 0 };
@@ -309,34 +412,25 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
     }
     struct dt t;
     struct out o;
-    TEXTMETRICA tm;
-    GetTextMetricsA(dc, &tm);
+    /* what a font's file is asked for ahead: a longer text has few characters that this part lacks */
+    if (!gdi_text_info(dc, program ? text : NULL, imin(n, 1024), &t.gdi))
+        return 0;
     int lm = p ? p->iLeftMargin : 0, margins = lm + (p ? p->iRightMargin : 0);
-    int lh = tm.tmHeight + (f & DT_EXTERNALLEADING ? tm.tmExternalLeading : 0), calc = f & DT_CALCRECT;
+    int lh = t.gdi.height + (f & DT_EXTERNALLEADING ? t.gdi.lead : 0), calc = f & DT_CALCRECT;
     t.dc = dc;
     t.f = f;
     t.width = r->right - r->left - margins;
-    t.table = t.extra = 0;
-    t.tab = (tabs < 0 ? 8 : tabs) * imax(tm.tmAveCharWidth, 1);
+    t.tab = (tabs < 0 ? 8 : tabs) * imax(t.gdi.ave, 1);
     if ((f & DT_WORDBREAK) && !(f & DT_SINGLELINE) && t.width <= 0)
         return 1;
-    if (GetMapMode(dc) != MM_TEXT) {
+    if (t.gdi.mapped) {
         POINT a[2] = { { 0, 0 }, { 0, 1000 } };
         LPtoDP(dc, a, 2);
         if (a[1].y < a[0].y)
             lh = -lh;                   /* y grows upwards */
-    } else if (n >= 48) {
-        /* the widths of characters add up, unless blanks are stretched */
-        SIZE z;
-        INT w;
-        t.extra = GetTextCharacterExtra(dc);
-        if (GetCharWidth32A(dc, ' ', ' ', &w) && GetTextExtentPoint32A(dc, " ", 1, &z) && z.cx == w + t.extra) {
-            memset(t.wid, 0xFF, sizeof t.wid);
-            t.table = 1;
-        }
     }
     o.left = r->left + lm;
-    o.ascent = lh < 0 ? -tm.tmAscent - 2 : tm.tmAscent;
+    o.ascent = lh < 0 ? -t.gdi.ascent - 2 : t.gdi.ascent;
     o.opt = f & DT_NOCLIP ? 0 : ETO_CLIPPED;
     o.clip = r;
     o.end = text + n;
@@ -363,13 +457,13 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
                 next = next_line(&t, text + at, n - at, &line.n, &hard, &cut);
             last = at + next >= n && (!hard || (f & DT_EDITCONTROL));
             drawn = at + next;
-            char *mem = NULL;
+            char few[FEW], *mem = NULL;
             UINT how = f & (DT_END_ELLIPSIS | DT_PATH_ELLIPSIS);
             if (f & DT_WORD_ELLIPSIS)
                 how |= DT_END_ELLIPSIS;
             if (cut)
                 how = DT_END_ELLIPSIS;
-            if (how && (cut || at + next >= n) && cut_text(&t, &line, how, &mem)) {
+            if (how && (cut || at + next >= n) && cut_text(&t, &line, how, few, &mem)) {
                 if (!cut && (f & DT_MODIFYSTRING))
                     memcpy(text + at, line.s, (unsigned)line.n + 1);
                 if (full)
@@ -386,7 +480,8 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
                 o.y = y;
                 draw_line(&t, &o, line.s, line.n, x);
             }
-            mem_free(mem);
+            if (mem)
+                mem_free(mem);
             at += next;
             y += lh;
             if (last)
@@ -419,27 +514,23 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
 
 EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTPARAMS *p)
 {
-    if (USER_WAITS() && s)
-        gdi_text_ahead(dc, s, n < 0 ? (int)strlen(s) : n);
-    return draw_text(dc, s, n, r, f, p && (f & DT_TABSTOP) ? p->iTabLength : -1, p);
+    return draw_text(dc, s, n, r, f, p && (f & DT_TABSTOP) ? p->iTabLength : -1, p, USER_WAITS());
 }
 
 /* with DT_TABSTOP bits 8 to 15 are the distance of the tab stops, not flags */
-static int with_tabs(HDC dc, char *s, int n, RECT *r, UINT f)
+static int with_tabs(HDC dc, char *s, int n, RECT *r, UINT f, int program)
 {
     int tabs = -1;
     if (f & DT_TABSTOP) {
         tabs = (int)(f >> 8 & 0xFF);
         f &= ~0xFF00u;
     }
-    return draw_text(dc, s, n, r, f, tabs, NULL);
+    return draw_text(dc, s, n, r, f, tabs, NULL, program);
 }
 
 EXPORT int WINAPI DrawTextA(HDC dc, LPCSTR s, int n, RECT *r, UINT f)
 {
-    if (USER_WAITS() && s)
-        gdi_text_ahead(dc, s, n < 0 ? (int)strlen(s) : n);
-    return with_tabs(dc, (char *)s, n, r, f);
+    return with_tabs(dc, (char *)s, n, r, f, USER_WAITS());
 }
 
 /* Windows 98 has only the name of this one; through the ANSI code page */
@@ -455,9 +546,7 @@ EXPORT int WINAPI DrawTextW(HDC dc, LPCWSTR s, int n, LPRECT r, UINT f)
         return 0;
     int k = n ? WideCharToMultiByte(CP_ACP, 0, s, n, b, (int)size - 5, NULL, NULL) : 0;
     b[k] = 0;
-    if (USER_WAITS())
-        gdi_text_ahead(dc, b, k);
-    int h = with_tabs(dc, b, k ? k : -1, r, f);
+    int h = with_tabs(dc, b, k ? k : -1, r, f, USER_WAITS());
     if (k && (f & DT_MODIFYSTRING) && (int)strlen(b) != k)
         MultiByteToWideChar(CP_ACP, 0, b, -1, (LPWSTR)s, n + 1);
     if (b != few)

@@ -134,18 +134,26 @@ static int word(const char *v, const char *w)
     return !*w && (!*v || *v == ' ' || *v == '\t' || *v == ';');
 }
 
+int config_boolean(const char *v)
+{
+    static const char *const yes[] = { "1", "yes", "on", "true" }, *const no[] = { "0", "no", "off", "false" };
+    for (u32 i = 0; i < 4; i++)
+        if (word(v, yes[i]) || word(v, no[i]))
+            return word(v, yes[i]);
+    return -1;
+}
+
 static void s_boolean(struct sregs *f)
 {
     const char *v = lookup(f);
     if (!v)
         return;
-    static const char *const yes[] = { "1", "yes", "on", "true" }, *const no[] = { "0", "no", "off", "false" };
-    for (u32 i = 0; i < 4; i++)
-        if (word(v, yes[i]) || word(v, no[i])) {
-            f->eax = word(v, yes[i]) ? 0xFFFFFFFFu : 0;
-            f->eflags &= ~(EFL_CF | EFL_ZF);
-            return;
-        }
+    int on = config_boolean(v);
+    if (on >= 0) {
+        f->eax = on ? 0xFFFFFFFFu : 0;
+        f->eflags &= ~(EFL_CF | EFL_ZF);
+        return;
+    }
     f->eflags |= EFL_CF;
     f->eflags &= ~EFL_ZF;
 }

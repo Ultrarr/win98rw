@@ -4,6 +4,7 @@
 #define USER_H
 #define _USER32_
 #include "../lib/mini.h"
+#include "../lib/w98text.h"
 
 /* window classes */
 struct cls {
@@ -101,6 +102,8 @@ extern void (WINAPI *gdi_reset_dc)(HDC);
 extern HWND (WINAPI *gdi_dc_window)(HDC);
 extern void (WINAPI *gdi_cursor)(int, int, int);
 extern void (WINAPI *gdi_text_ahead)(HDC, LPCSTR, int);     /* the font's file ahead; others may run (GDI32's tt_ahead) */
+extern BOOL (WINAPI *gdi_text_info)(HDC, LPCSTR, int, struct w98rw_text *);
+extern void (WINAPI *gdi_text_line)(HDC, int, int, int);
 #define USER_WAITS() ((u32)__builtin_return_address(0) < 0xB8000000u)    /* the program's own code called, as K32_WAITS */
 extern void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);   /* SetCursor */
 DWORD cursor_tick(void);                /* res.c: the animated pointer's next step; ms to the one after */

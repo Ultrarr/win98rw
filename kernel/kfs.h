@@ -64,13 +64,19 @@ int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended
 /* then volumes that IOS serves to the kernel's FAT driver for IFSMgr
  * (fatfsd.c): sector 0 is the partition's first */
 #define DISK_IOS0 DISK_MAX
-#define IOSDISK_MAX 4
+#define IOSDISK_MAX 8
+#define DISK_NONE (DISK_IOS0 + IOSDISK_MAX)   /* the disk of a volume whose medium was taken out: no sectors */
 u64 iosdisk_sectors(u32 dev);
 int iosdisk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 u64 disk_sectors(u32 dev);
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write);
 u64 usbmsd_sectors(u32 i);
+int usbmsd_removable(u32 i);        /* its medium can be changed */
+const char *usbmsd_name(u32 i);
+int usbmsd_changed(u32 i);          /* no transfers until usbmsd_ready was asked */
+int usbmsd_ready(u32 i);            /* 0 the same medium, 1 a new one (said once), 2 none, -1 no answer */
+u32 usbmsd_seen(u32 i);             /* vtd_ms of the last command that went well */
 void kfs_disk_added(u32 dev);       /* a USB disk came: its FAT volumes get drive letters */
 void kfs_disk_gone(u32 dev);        /* it went: its letters go, its cached sectors are dropped */
 int kfs_disk_busy(u32 dev);         /* a file of a volume of a gone disk is still open */
@@ -100,7 +106,7 @@ int bc_flush(int dev);                             /* -1: all devices; 0 or -1 *
 u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
 u32 bc_capacity(void);                             /* sectors the cache can hold */
 void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a write past the cache) */
-void bc_drop(u32 dev);                             /* every sector of a disk that went, written or not */
+u32 bc_drop(u32 dev);                              /* every sector of a disk that went: how many were not written */
 u32 bc_dirty_count(void);
 u32 bc_dirty_age(void);                            /* ms since the oldest unwritten change */
 int bc_pump(void);                                 /* kfs_timer: background write-back; 0 if it cannot */
@@ -111,7 +117,7 @@ void bc_wrote(u32 dev);                            /* written past the cache: a 
 extern u32 bc_hits, bc_misses, bc_kb;
 
 /* fat.c */
-#define FAT_MAX_VOL 8
+#define FAT_MAX_VOL 12
 struct vol {
     u32 dev, start, sectors;        /* partition: first sector, size */
     u8 type;                        /* 12, 16, 32 */
@@ -129,11 +135,20 @@ struct vol {
     u8 locked;                      /* volume locks held by a DOS program: DOS has it */
     u8 remount;                     /* unlocked: back to the kernel when DOS lets go */
     u8 dead;                        /* its USB disk went: the slot is free once no file of it is open */
+    u8 rm;                          /* on a removable medium (kfs_vol looks at it) */
+    u8 none;                        /* VOL_...: a drive letter without a volume for now */
+    u8 gen;                         /* another number for every mount */
+    u32 died;                       /* vtd_ms when it went */
+    u32 bootsum;                    /* fat_bootsum of its boot sector: is it the same disk? */
 };
+#define VOL_NOMEDIA 1
+#define VOL_NOFAT 2
 extern struct vol vols[FAT_MAX_VOL];
 extern u32 nvols;
 int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v);
 u32 fat_free(struct vol *v);
+u32 fat_bootsum(const u8 *sector);
+void fat_walk_forget(void);
 
 /* a directory entry's place */
 struct dpos {
@@ -170,6 +185,7 @@ _Static_assert(sizeof(struct dirent) == 32, "directory entry");
 #define E_CURDIR 0x10
 #define E_NOMORE 0x12
 #define E_WRPROT 0x13
+#define E_NOTREADY 0x15
 #define E_GEN 0x1F
 #define E_SHARE 0x20
 #define E_FULL 0x27
@@ -246,6 +262,7 @@ u32 kfs_clock_now(void);                   /* the file system's time: seconds si
 u32 kfs_clock_reset(void);                 /* the clock from the RTC again (after sleeping): seconds since 1980 */
 void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
+int kfs_none_err(const struct vol *v);            /* why v->none: not ready, or general failure */
 /* Swap and the log use raw ATA sectors. Check before even making a name. */
 static inline int kfs_ata_drive(u32 drive)
 {
@@ -253,11 +270,14 @@ static inline int kfs_ata_drive(u32 drive)
     return v && v->dev < ATA_MAX;
 }
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
+u32 kfs_dos_dpb(void);                      /* DOS's first drive parameter block, linear (ifsmgr.c) */
 int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
 u32 kfs_fsd_sectors(u32 drive, u32 start);
 u32 kfs_fsd_type(u32 drive);
 void kfs_codepage(void);
 u32 kfs_fsd_serial(u32 drive);
+int kfs_fsd_usb(u32 dev);
+u32 kfs_fsd_medium(u32 letter);
 int kfs_fsd_part(u32 dev, u32 start);       /* DOS's letter of a FAT partition left to an FSD, else -1 */
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
@@ -272,7 +292,9 @@ int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev);
 void fmap_file_changed(void *n);            /* fmap.c: a file pages come from was written */
 int bc_busy(void);                          /* bcache.c: inside a call of the cache */
 /* kfs.c for fatfsd.c: the FAT code's nodes on a volume of IFSMgr's */
-int kfs_fsd_mount(u32 dev, u32 sectors);    /* the volume's slot in vols[], -1 if not FAT */
+void kfs_fsd_again(u32 vi);
+int kfs_fsd_done(u32 vi);                   /* an operation ended: written out if the disk is removable */
+int kfs_fsd_mount(u32 dev, u32 sectors, int removable);    /* the volume's slot in vols[], -1 if not FAT */
 void kfs_fsd_unmount(u32 vi);
 int kfs_node_available(void);                /* before creating a new file */
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e);   /* with a reference */

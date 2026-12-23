@@ -8,6 +8,7 @@
  * at load time; only internal references are allowed (a VxD reaches other
  * VxDs and the VMM through INT 20h dynalinks, not through imports). */
 #include "kernel.h"
+#include "bootinfo.h"
 
 
 struct le_ctx {
@@ -86,7 +87,9 @@ static int apply(struct le_ctx *c, u32 page_lin, const u8 *rec, const u8 *rend, 
     if (!tobj || tobj > img->nobj)
         return bad(img->name, "fixup to a bad object");
     u32 target = img->base[tobj - 1] + toff;
-    u16 sel = (img->flags[tobj - 1] & 4) ? SEL_KCODE : SEL_KDATA;
+    /* the real-mode part runs from the loader's buffer (rminit.c) */
+    u16 sel = !(img->flags[tobj - 1] & 0x2010) ? boot.temp_seg :
+              (img->flags[tobj - 1] & 4) ? SEL_KCODE : SEL_KDATA;
     for (u32 i = 0; i < cnt; i++) {
         if (src & 0x20) {
             srcoff = (short)rd16(p);
@@ -135,6 +138,8 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
     u32 data = rd32(le + 0x80);
     img->nobj = nobj;
     img->mflags = rd32(le + 0x10);
+    img->eip_obj = rd32(le + 0x18);
+    img->eip = rd32(le + 0x1C);
 
     for (u32 i = 0; i < nobj; i++) {
         const u8 *o = ot + i * 24;
