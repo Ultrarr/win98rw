@@ -155,6 +155,11 @@ void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
         }
         return;
     }
+    if (src->even_green && src->bpp == 16 && src->gmask == 0x3E0 && dst->bpp == 16 && dst->gmask == 0x7E0) {
+        for (int i = 0; i < n; i++)
+            v[i] = (v[i] & 0x7FE0) << 1 | (v[i] & 31);
+        return;
+    }
     if (src->bpp == 16) {
         const u32 *t = wide16_table(src, blt && dst->bpp >= 24);
         int red = src->gmask == 0x7E0 ? 11 : 10;
@@ -1084,7 +1089,8 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     int use_map = src->bpp <= 8;
     /* a DC with a palette of its own: the source's colours as that
      * palette realized shows them */
-    int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
+    int two = src->bpp == 1 && !src->plain;     /* the DC's two colours */
+    int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && !two &&
               pal_screen_index(dd, 0) != ~0u;
     if (use_map && !raw) {
         int n = 1 << src->bpp;
@@ -1095,10 +1101,10 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         for (int i = 0; i < n; i++) {
             if (ds->bpp == 1 && src->bpp > 1)   /* only the background is white */
                 map[i] = px_rgb(src, (u32)i) == bk;
-            else if (src->bpp == 1 && ds->bpp != 1 && !src->plain)
+            else if (two && ds->bpp != 1)
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
             else if (own)
-                map[i] = pal_screen_index(dd, px_rgb(src, (u32)i));
+                map[i] = pal_table_index(dd, px_rgb(src, (u32)i));
             else
                 map[i] = bmp_color(ds, px_rgb(src, (u32)i), 1);
         }
@@ -1408,8 +1414,9 @@ static void mono_axis(int sn, int dn, int mirror, int vertical, int dib, int mod
 }
 
 /* StretchBlt of a one-bit bitmap: scaled into a one-bit surface as large
- * as what the destination can show, then drawn unscaled. A DIB section
- * gets black and white pixels, everything else the DC's colours. 0: no
+ * as what the destination can show, then drawn unscaled. A DIB keeps its own
+ * colours; another bitmap gives a DIB section black and white pixels,
+ * everything else the DC's colours. 0: no
  * memory for it. */
 static int mono_stretch(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
                         int sx, int sy, int sw, int sh, DWORD rop, struct part *part)
@@ -1424,7 +1431,7 @@ static int mono_stretch(struct dc *d, int dx, int dy, int dw, int dh, struct sur
     if (!dw || !dh || !sw || !sh || x0 >= x1 || y0 >= y1)
         return 1;
     int w = x1 - x0, h = y1 - y0, white = d->stretch == WHITEONBLACK;
-    struct surf *t = surf_new(w, h, 1, src->is_dib ? src->pal : bw, 2);
+    struct surf *t = surf_new(w, h, 1, src->plain ? src->pal : bw, 2);
     int *ax = mem_alloc_raw((unsigned)(w + h) * 2 * sizeof *ax);
     if (!t || !ax) {
         if (t)
@@ -1432,7 +1439,7 @@ static int mono_stretch(struct dc *d, int dx, int dy, int dw, int dh, struct sur
         mem_free(ax);
         return 0;
     }
-    t->plain = dib && !src->is_dib;
+    t->plain = dib || src->plain;
     int *xl = ax, *xh = xl + w, *yl = xh + w, *yh = yl + h;
     mono_axis(sw, dw, mx, 0, dib, d->stretch, x0 - dx, x1 - dx, xl, xh);
     mono_axis(sh, dh, my, 1, dib, d->stretch, y0 - dy, y1 - dy, yl, yh);

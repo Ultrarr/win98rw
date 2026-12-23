@@ -12,7 +12,8 @@ from it.
 ## How it was measured
 
 `tools/palprobe/palprobe.c` (PALPROBE.EXE), see
-[testing/display.md](../testing/display.md#gdi-colours-under-a-directdraw-palette).
+[testing/display.md](../testing/display.md#gdi-colours-under-a-directdraw-palette),
+and CLRPROBE.EXE, see [colours.md](colours.md#how-it-was-measured).
 `/D` fills an 8×8 rectangle with a solid brush for 729 RGB colours
 (every channel 0, 20h, 40h ... E0h, FFh), ramps of grey, red and blue in
 steps of 8, three colours away from the brush origin and three odd
@@ -60,13 +61,13 @@ position (x, y) has a rank from 0 to 63:
          12  4 14  6
           0  8  2 10
 
-For a colour whose largest channel m is at most 80h, a channel v is 80h
-at the positions whose rank is below v/2 and 0 elsewhere. For a brighter
-colour, nb = ⌊64(m − 128)/127⌋ ranks (0 … nb−1) get 0/FFh colours and
-the others 0/80h colours. A channel v is *full* when
-127v ≥ 128(255 − m); then it is FFh at ranks below
-⌊64(127v − 128(255 − m))/(255 × 127)⌋ and 80h at ranks from nb on. A
-channel that is not full is 0 below nb and 80h from nb up to nb + ⌊v/2⌋.
+A channel v wants 2⌊(v + 1)/4⌋ of the 64 positions, those of the lowest
+ranks. For a colour whose largest channel m is at most 80h they are 80h
+and the others 0. For a brighter colour, nb = 2⌊(m − 127)/4⌋ ranks
+(0 … nb−1) get 0/FFh colours and the others 0/80h colours: a channel v is
+FFh at ranks below ⌊(v − 127 + 2nb)/4⌋ and 0 at the others below nb, and
+80h at ranks from nb up to nb + 2⌊(v + 1)/4⌋.
+CLRPROBE's 1536 colours all give SE's tile, on the Cirrus and S3 screens alike.
 Each position's three channels make one of the 16 VGA colours. The
 average over the tile is the colour asked for (to 1/64 per channel).
 Colours that are multiples of 8 below 80h, and of the 0/80h/FFh grid,
@@ -76,11 +77,13 @@ give tiles that repeat every 4 pixels.
 
 `StretchDIBits`, `SetDIBitsToDevice`, `BitBlt` from a DIB section or a
 device bitmap, and `CreateDIBitmap`/`SetDIBits` into a bitmap of the
-screen's format (PALPROBE `/B`). Bitmaps are never dithered.
+screen's format (PALPROBE `/B`, and CLRPROBE with 1536 colours and a cube
+of 33×33×33). Bitmaps are never dithered.
 
 - With the default palette, a pixel of a bitmap with more than 8 bits
   takes the nearest of the 16 VGA colours and C0C0C0 by plain Euclidean
-  distance. A tie goes to the first of: 808080, C0C0C0, the dark colours
+  distance between the upper five bits of the channels, the static
+  colours' too (0, 16, 24 and 31 of 31). A tie goes to the first of: 808080, C0C0C0, the dark colours
   from entry 6 down to 1, the bright colours from entry 255 down to 249,
   black. (0, 0, 40h) is 000080h's blue, (0, 80h, FFh) is 008080h.
 - With the default palette, an entry of a bitmap's colour table (1 to 8
@@ -88,9 +91,11 @@ screen's format (PALPROBE `/B`). Bitmaps are never dithered.
   entry on a tie: (0, 0, 40h) is black there.
 - With a logical palette selected and realized, either kind of colour
   takes the nearest entry of the logical palette alone (never a static
-  colour, not even for black or white), measured from the middle of the
-  colour's 15-bit cell ((v AND F8h) OR 4 per channel), the first entry
-  on a tie. `PALETTERGB` uses the same rule.
+  colour, not even for black or white), the first entry on a tie. A
+  pixel of more than 8 bits is measured from the middle of its 15-bit cell
+  ((v AND F8h) OR 4 per channel), and so is `PALETTERGB`; an entry of a
+  colour table as it is. `SetDIBits` and `CreateDIBitmap` use the
+  palette of the DC they get, too.
 
 ## Where a logical palette goes
 
@@ -157,5 +162,3 @@ black.
   in the system palette until something realizes a palette; win98rw
   puts the desktop's palette back (Fallout's installer leaves the
   desktop unreadable otherwise).
-- Rounding was checked on the measured grid only: a colour between grid
-  points can differ from SE by one tile position.

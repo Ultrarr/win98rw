@@ -101,20 +101,21 @@ int static_index(COLORREF c)
  * Windows 98 SE draws them (PALPROBE /B): never dithered. The colour
  * table of a bitmap of up to 8 bits per pixel takes the nearest of all 20
  * static colours, the lower entry on a tie; a pixel of a bitmap with more
- * bits takes the nearest of the 16 VGA colours and C0C0C0, a tie going to
- * the first of 808080, C0C0C0, the dark colours from entry 6 down, the
- * bright ones from 255 down, black. */
+ * bits takes the nearest of the 16 VGA colours and C0C0C0 with the upper
+ * five bits of every channel, theirs too, a tie going to the first of
+ * 808080, C0C0C0, the dark colours from entry 6 down, the bright ones from
+ * 255 down, black. */
 static const u8 bmp_order[16] = { 248, 7, 6, 5, 4, 3, 2, 1, 255, 254, 253, 252, 251, 250, 249, 0 };
 
 static int bmp_static(COLORREF c, int table)
 {
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
-    int best = 0;
+    int best = 0, cut = table ? 0 : 3;
     u32 bd = ~0u;
     for (int k = 0; k < (table ? 20 : 16); k++) {
         int i = table ? static_entry(k) : bmp_order[k];
         const RGBQUAD *q = &screen_pal[i];
-        int dr = r - q->rgbRed, dg = g - q->rgbGreen, db = b - q->rgbBlue;
+        int dr = (r >> cut) - (q->rgbRed >> cut), dg = (g >> cut) - (q->rgbGreen >> cut), db = (b >> cut) - (q->rgbBlue >> cut);
         u32 d = (u32)(dr * dr + dg * dg + db * db);
         if (d < bd) { bd = d; best = i; }
     }
@@ -122,11 +123,11 @@ static int bmp_static(COLORREF c, int table)
 }
 
 /* The nearest of those 16 without a search. They are the corners of two
- * cubes (0/80h and 0/FFh a channel) and C0C0C0, so each channel picks its
+ * cubes (0/16 and 0/31 a channel) and 24 24 24, so each channel picks its
  * side of a cube alone. What is left is which of the three is nearest:
  * how much further than the dark corner the bright one and C0C0C0 are is
  * a sum over the channels. usable: the entries have their usual colours. */
-static struct { u32 gen; int usable; int bright[256], grey[256]; } near16;
+static struct { u32 gen; int usable; int bright[32], grey[32]; } near16;
 
 static void near16_init(void)
 {
@@ -138,18 +139,18 @@ static void near16_init(void)
                          w->rgbRed == (i & 1 ? 255 : 0) && w->rgbGreen == (i & 2 ? 255 : 0) && w->rgbBlue == (i & 4 ? 255 : 0);
     }
     near16.usable &= screen_pal[7].rgbRed == 192 && screen_pal[7].rgbGreen == 192 && screen_pal[7].rgbBlue == 192;
-    for (int v = 0; v < 256; v++) {
-        int dark = v >= 64 ? v - 128 : v, bright = v >= 128 ? v - 255 : v;
+    for (int v = 0; v < 32; v++) {
+        int dark = v > 8 ? v - 16 : v, bright = v > 15 ? v - 31 : v;
         near16.bright[v] = bright * bright - dark * dark;
-        near16.grey[v] = (v - 192) * (v - 192) - dark * dark;
+        near16.grey[v] = (v - 24) * (v - 24) - dark * dark;
     }
 }
 
 /* r << 16 | g << 8 | b, as in a DIB; near16.usable */
 static inline u32 near16_of(u32 rgb)
 {
-    u32 r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
-    u32 k = (r + 192) >> 8 | (g + 192) >> 8 << 1 | (b + 192) >> 8 << 2;
+    u32 r = rgb >> 19 & 31, g = rgb >> 11 & 31, b = rgb >> 3 & 31;
+    u32 k = (r + 24) >> 5 | (g + 24) >> 5 << 1 | (b + 24) >> 5 << 2;
     int grey = near16.grey[r] + near16.grey[g] + near16.grey[b];
     int bright = near16.bright[r] + near16.bright[g] + near16.bright[b], best = 0;
     if (k == 7)
@@ -159,8 +160,24 @@ static inline u32 near16_of(u32 rgb)
         k = 7;
     }
     if (bright < best)
-        k = 248 + (r >> 7 | g >> 7 << 1 | b >> 7 << 2);
+        k = 248 + (r >> 4 | g >> 4 << 1 | b >> 4 << 2);
     return k;
+}
+
+/* At 16 bpp Windows 98 SE rounds a drawing colour down: half a step less,
+ * not below 0, then the upper bits (CLRPROBE; 128 is 15 of 31, 255 is 31).
+ * So do SetPixel, pens, text, hatches, the two colours of a monochrome
+ * bitmap and the colour tables of the others. The pixels of a bitmap with
+ * more colours keep their upper bits, and a solid brush is dithered. */
+static u32 point_pixel(struct surf *s, COLORREF c)
+{
+    if (s->bpp == 16) {
+        int r = GetRValue(c) - 4;
+        int g = GetGValue(c) - (s->gmask == 0x7E0 ? 2 : 4);
+        int b = GetBValue(c) - 4;
+        c = RGB(r > 0 ? r : 0, g > 0 ? g : 0, b > 0 ? b : 0);
+    }
+    return px_color(s, c);
 }
 
 /* the 8-bit screen with its static colours (not SYSPAL_NOSTATIC) */
@@ -182,7 +199,7 @@ u32 dc_color(struct dc *d, COLORREF c)
             if (v != ~0u)
                 return v;
         }
-        return px_color(d->s, c);
+        return point_pixel(d->s, c);
     }
     if (c & 0x03000000) {
         u32 v = pal_screen_index(d, c & 0x02000000 ? c & 0xFFFFFF : c);
@@ -199,34 +216,31 @@ u32 dc_color(struct dc *d, COLORREF c)
 u32 bmp_color(struct surf *dst, COLORREF c, int table)
 {
     if (!static_screen(dst))
-        return px_color(dst, c);
+        return table ? point_pixel(dst, c) : px_color(dst, c);
     c &= 0xFFFFFF;
     if (table)
         return (u32)bmp_static(c, 1);
     if (near16.gen != screen_pal_gen + 1)
         near16_init();
-    return near16.usable ? near16_of(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c)) : (u32)bmp_static(c, 0);
+    return near16.usable ? near16_of((u32)GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c)) : (u32)bmp_static(c, 0);
 }
 
 /* Windows 98 SE dithers a solid RGB brush on the 8-bit screen in an 8 by
- * 8 tile of static colours (PALPROBE /D). Each position has a rank from 0
- * to 63. A colour with no channel above 80h mixes the 0/80h colours: a
- * channel v is 80h where the rank is below v/2. A brighter colour, whose
- * largest channel is m, gives the ranks below 64(m-128)/127 to the 0/FFh
- * colours and the rest to the 0/80h ones: with a = (255-m)/127 a channel
- * v takes a*min(128, v/a) from the dark part and the rest from the
- * bright part, each a threshold on the rank. */
+ * 8 tile of static colours (CLRPROBE: all of its 1536 colours). Each
+ * position has a rank from 0 to 63. A colour with no channel above 80h
+ * mixes the 0/80h colours: a channel v is 80h on the 2 * ((v + 1) / 4)
+ * lowest ranks. A brighter colour, whose largest channel is m, gives the
+ * nb = 2 * ((m - 127) / 4) lowest ranks to the 0/FFh colours and the rest
+ * to the 0/80h ones: a channel is 80h on as many ranks more, and what it
+ * would have above 64 of both together, halved, makes it FFh. */
 static const u8 rank4[16] = { 15, 7, 13, 5, 3, 11, 1, 9, 12, 4, 14, 6, 0, 8, 2, 10 };
 static const u8 rank2[4] = { 3, 1, 0, 2 };
 
-static int dither_channel(int v, int m, int nb, int rank)
+static int dither_channel(int v, int nb, int rank)
 {
-    int full = 127 * v >= 128 * (255 - m);      /* v/a reaches 128 */
-    if (rank < nb) {
-        int cnt = full ? 64 * (127 * v - 128 * (255 - m)) / (255 * 127) : 0;
-        return rank < cnt ? 255 : 0;
-    }
-    return full || rank < nb + v / 2 ? 128 : 0;
+    if (rank < nb)
+        return rank < (v - 127 + 2 * nb) >> 2 ? 255 : 0;
+    return rank < nb + 2 * ((v + 1) >> 2) ? 128 : 0;
 }
 
 static int brush_tile8(COLORREF c, u32 *solid, u32 tile[64])
@@ -238,12 +252,11 @@ static int brush_tile8(COLORREF c, u32 *solid, u32 tile[64])
         return 0;                               /* a static colour itself */
     int m = r > g ? r : g;
     m = m > b ? m : b;
-    int nb = m > 128 ? 64 * (m - 128) / 127 : 0;
+    int nb = m > 128 ? 2 * ((m - 127) >> 2) : 0;
     for (int y = 0; y < 8; y++)
         for (int x = 0; x < 8; x++) {
             int rank = 4 * rank4[(y & 3) * 4 + (x & 3)] + rank2[(y >> 2) * 2 + (x >> 2)];
-            int pr = dither_channel(r, m, nb, rank), pg = dither_channel(g, m, nb, rank),
-                pb = dither_channel(b, m, nb, rank);
+            int pr = dither_channel(r, nb, rank), pg = dither_channel(g, nb, rank), pb = dither_channel(b, nb, rank);
             tile[y * 8 + x] = (u32)static_index(RGB(pr, pg, pb));
         }
     for (int i = 1; i < 64; i++)
@@ -253,20 +266,8 @@ static int brush_tile8(COLORREF c, u32 *solid, u32 tile[64])
     return 0;
 }
 
-/* At 16 bpp the Windows 98 pixel APIs use the next step for each
- * nonzero channel, clamped at white. SetPixel rounds to a step before
- * subtracting one. Bitmap transfers have a different conversion. */
-static u32 point_pixel(struct surf *s, COLORREF c)
-{
-    if (s->bpp == 16) {
-        int r = GetRValue(c) - 4;
-        int g = GetGValue(c) - (s->gmask == 0x7E0 ? 2 : 4);
-        int b = GetBValue(c) - 4;
-        c = RGB(r > 0 ? r : 0, g > 0 ? g : 0, b > 0 ? b : 0);
-    }
-    return px_color(s, c);
-}
-
+/* GetPixel gives the next step for each nonzero channel, clamped at white:
+ * SetPixel makes the same pixel of it. */
 static unsigned point_channel(unsigned v, unsigned shift)
 {
     unsigned c = v ? (v + 1) << shift : 0;
@@ -599,12 +600,6 @@ static const u8 hatches[HS_DIAGCROSS + 1][8] = {
     { 0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81 },         /* HS_DIAGCROSS */
 };
 
-/* the two colours of a hatch or a monochrome pattern: never dithered */
-static u32 hatch_color(struct dc *d, COLORREF c)
-{
-    return d->s->bpp == 16 ? point_pixel(d->s, c) : dc_color(d, c);
-}
-
 /* A pattern with DIB_PAL_COLORS: its colours come from the palette that
  * the DC has when it draws; black past the palette's end */
 static void pattern_palette(struct dc *d, struct surf *p, const struct brush_dib *b)
@@ -643,9 +638,9 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     if (!b)
         return;
     if (b->style == BS_HATCHED) {
-        u32 bk = hatch_color(d, d->bk);
+        u32 bk = dc_color(d, d->bk);
         const u8 *rows = hatches[b->hatch];
-        f->solid = hatch_color(d, b->color);
+        f->solid = dc_color(d, b->color);
         if (bk == f->solid)
             return;
         for (int i = 0; i < 64; i++)
@@ -703,7 +698,7 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
     struct surf *p = f->pattern;
     u32 v = pattern_px(d, f, x, y);
     if (p->bpp == 1)
-        return hatch_color(d, v ? d->bk : d->text);
+        return dc_color(d, v ? d->bk : d->text);
     return f->bits ? bmp_color(d->s, px_rgb(p, v), f->bits <= 8) : px_color(d->s, px_rgb(p, v));
 }
 
@@ -829,7 +824,10 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
 {
     u32 code = rop >> 16 & 0xFF;
     if (code == 0x00) { fill_rect(d, rc, px_color(d->s, RGB(0, 0, 0)), R2_COPYPEN); return; }
-    if (code == 0xFF) { fill_rect(d, rc, px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN); return; }
+    if (code == 0xFF) {                 /* every bit, the spare one of RGB555 too */
+        fill_rect(d, rc, d->s->bpp == 16 ? 0xFFFF : px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN);
+        return;
+    }
     struct brush_fill f;
     prepare_brush(d, hb, &f);
     fill_brush(d, rc, &f, code, part);
@@ -851,8 +849,8 @@ static int brush_tile(struct dc *d, const struct brush_fill *f, u32 px[64])
     u32 ink[2];
     int mono = f->pattern && f->pattern->bpp == 1;
     if (mono) {                         /* look its two colours up once */
-        ink[0] = hatch_color(d, d->text);
-        ink[1] = hatch_color(d, d->bk);
+        ink[0] = dc_color(d, d->text);
+        ink[1] = dc_color(d, d->bk);
     }
     for (int i = 0; i < 64; i++)
         px[i] = mono ? ink[pattern_px(d, f, i & 7, i >> 3)] : brush_px(d, f, i & 7, i >> 3);
@@ -1008,7 +1006,9 @@ static int px_find(struct surf *s, int y, int x, int end, u32 v, int is)
     }
     if (s->bpp == 16) {
         const u16 *p = (const u16 *)row(s, y);
-        while (x < end && (p[x] == v) != is)
+        u32 bits = s->gmask == 0x3E0 ? 0x7FFF : 0xFFFF;     /* WHITENESS sets the spare one */
+        v &= bits;
+        while (x < end && ((p[x] & bits) == v) != is)
             x++;
         return x;
     }

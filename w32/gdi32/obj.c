@@ -1666,11 +1666,37 @@ static void pal_place(struct gpal *p)
     p->map_gen = screen_pal_gen;
 }
 
+/* the place of the entry nearest to r g b, the first on a tie */
+static u32 pal_nearest(const struct gpal *p, const u8 *slot, int r, int g, int b)
+{
+    u32 bd = ~0u;
+    int best = 0;
+    for (int i = 0; i < p->n && bd; i++) {
+        int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
+        u32 d = (u32)(dr * dr + dg * dg + db * db);
+        if (d < bd) { bd = d; best = slot[i]; }
+    }
+    return (u32)best;
+}
+
+/* The last colours of colour tables and their places: colour | place << 24,
+ * each at the hash of its colour. */
+#define PAL_TABLE_LAST 1024
+static u32 table_hash(u32 c) { return (c ^ c >> 7 ^ c >> 14) & (PAL_TABLE_LAST - 1); }
+
+/* a palette's maps, NULL: no memory */
+static u8 *pal_maps(u8 **map)
+{
+    if (!*map && (*map = mem_alloc(32768 + 4096 + PAL_TABLE_LAST * 4)))
+        ((u32 *)(*map + 32768 + 4096))[0] = 1;      /* 0 there would be an answer */
+    return *map;
+}
+
 /* The screen index colour c has in DC d, as if its palette were realized: the nearest of hp's entries where RealizePalette puts
  * them. Windows matches the colours of a DIB to the DC's logical palette
  * this way, so a program that converts its bitmaps before it realizes its
  * palette (Winamp) gets them right. ~0 for the default palette. */
-u32 pal_screen_index(const struct dc *d, COLORREF c)
+static u32 pal_index(const struct dc *d, COLORREF c, int table)
 {
     struct gpal *p = d->pal && d->pal != stock(DEFAULT_PALETTE) ? pal(d->pal) : NULL;
     if (!p || !p->n)
@@ -1683,26 +1709,28 @@ u32 pal_screen_index(const struct dc *d, COLORREF c)
         return slot[(int)(c & 0xFFFF) < p->n ? (int)(c & 0xFFFF) : 0];   /* past the end: entry 0, as SE */
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
     u32 key = (u32)(r >> 3) << 10 | (u32)(g >> 3) << 5 | (u32)(b >> 3);
-    if (!*map && !(*map = mem_alloc(32768 + 4096)))
+    if (!pal_maps(map))
         return (u32)screen_index(c & 0xFFFFFF);
+    if (table) {        /* its colours are matched as they are */
+        u32 *last = (u32 *)(*map + 32768 + 4096) + table_hash(c &= 0xFFFFFF);
+        if ((*last & 0xFFFFFF) != c)
+            *last = c | pal_nearest(p, slot, r, g, b) << 24;
+        return *last >> 24;
+    }
     u8 *ok = *map + 32768;
     if (ok[key >> 3] & (1 << (key & 7)))
         return (*map)[key];
     /* Windows 98 SE (PALPROBE /B): the nearest entry of the logical
      * palette alone, never a static colour, by plain distance from the
      * middle of the colour's 15-bit cell; the first entry on a tie */
-    r = (r & 0xF8) | 4; g = (g & 0xF8) | 4; b = (b & 0xF8) | 4;
-    u32 bd = ~0u;
-    int best = 0;
-    for (int i = 0; i < p->n && bd; i++) {
-        int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
-        u32 d = (u32)(dr * dr + dg * dg + db * db);
-        if (d < bd) { bd = d; best = slot[i]; }
-    }
+    u32 best = pal_nearest(p, slot, (r & 0xF8) | 4, (g & 0xF8) | 4, (b & 0xF8) | 4);
     (*map)[key] = (u8)best;
     ok[key >> 3] |= (u8)(1 << (key & 7));
-    return (u32)best;
+    return best;
 }
+
+u32 pal_screen_index(const struct dc *d, COLORREF c) { return pal_index(d, c, 0); }
+u32 pal_table_index(const struct dc *d, COLORREF c) { return pal_index(d, c & 0xFFFFFF, 1); }
 
 /* the entries of q that differ from the hardware palette go there: the DAC
  * and the colour caches stay as they are when nothing changes (programs

@@ -111,5 +111,5 @@ engine's. SE was not compared here. Ellipses are left to the engine, and
 GDI32 draws them. Bitmaps in video memory are not used: `deBits` has no
 selector of its own here.
 
-Open: at 16 bpp SE rounds a pen's colour down (128 gives 15 of 31), ours
-takes the top bits (16). Brushes agree. This is GDI's, not the driver's.
+At 16 bpp SE rounds a pen's colour down (128 gives 15 of 31), and so does
+win98rw. This is GDI's, not the driver's: [the rules and what this driver does otherwise](colours.md).

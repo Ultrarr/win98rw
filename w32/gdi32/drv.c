@@ -379,6 +379,51 @@ static u32 hollow_brush(void)
     return hollow16;
 }
 
+/* The pen of a figure without an outline, for the same reason: a program
+ * that drew a rectangle ended in CIRRUSMM.DRV on a GD5429. */
+static u32 null_pen(void)
+{
+    static struct { u8 lp[10], pen[PEN_BYTES + 32]; } *np;
+    static u32 np16;
+    static int null_bpp;
+    if (!np) {
+        np = mem_alloc(sizeof *np);
+        np16 = map_ls(np, sizeof *np);
+        np->lp[0] = PS_NULL;
+    }
+    if (null_bpp != screen.bpp) {
+        u32 out = np16 + sizeof np->lp;
+        u16 a[9] = { hi(pdev), lo(pdev), 1, hi(np16), lo(np16), hi(out), lo(out), 0, 0 };
+        in_call++;
+        u32 size = call16(fn_realize, a, 9, NULL);
+        in_call--;
+        if ((u16)size != PEN_BYTES)
+            return 0;
+        null_bpp = screen.bpp;
+    }
+    return np16 + sizeof np->lp;
+}
+
+/* CIRRUSMM.DRV on a GD5429 draws a rectangle's outline at 16 bpp in the low
+ * byte of the pen's colour alone. So the first outline of a mode whose colour
+ * shows that is read back, and a chip that gets it wrong draws no others. */
+static int outline_bpp, outline_wrong;
+
+static int bytes_differ(u32 v)
+{
+    return screen.bpp == 16 ? (v & 255) != v >> 8 : screen.bpp > 16 && v != (v & 255) * 0x10101;
+}
+
+static int outline_right(int x, int y, u32 v)
+{
+    drv_sync();
+    outline_bpp = screen.bpp;
+    outline_wrong = px_get(&screen, x, y) != v;
+    if (outline_wrong)
+        dbgout("gdi: outlines at %d bpp: in wrong colours by the chip\n", screen.bpp);
+    return !outline_wrong;
+}
+
 int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2)
 {
     int *refused = &shape_refused[kind != DRV_RECTANGLE];
@@ -386,17 +431,24 @@ int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const
         *refused = ENGINE_MAX;
         return 0;
     }
+    int look = 0, x = box->left, y = box->top;
+    if (pen && kind == DRV_RECTANGLE && bytes_differ(*pen)) {
+        look = outline_bpp != screen.bpp;
+        if (look ? rop2 != R2_COPYPEN || x < clip->left || y < clip->top || x >= clip->right || y >= clip->bottom : outline_wrong)
+            return 0;
+    }
     u32 brush = px ? tile_for(px) : !solid ? hollow_brush() : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
-    if (!brush)
+    u32 pen16 = pen ? LA(pen) : null_pen();
+    if (!brush || !pen16)
         return 0;
     la->pt[0][0] = (short)box->left; la->pt[0][1] = (short)box->top;
     /* a rectangle ends before its second point, an ellipse on it */
     int on = kind == DRV_ELLIPSE;
     la->pt[1][0] = (short)(box->right - on); la->pt[1][1] = (short)(box->bottom - on);
     clip_to(clip);
-    if (output(kind, 2, pen ? LA(pen) : 0, brush, rop2)) {
+    if (output(kind, 2, pen16, brush, rop2)) {
         *refused = 0;
-        return 1;
+        return !look || outline_right(x, y, *pen);
     }
     if (++*refused == ENGINE_MAX)
         dbgout("gdi: %s at %d bpp: not by the chip\n", kind == DRV_RECTANGLE ? "rectangles" : "ellipses", screen.bpp);

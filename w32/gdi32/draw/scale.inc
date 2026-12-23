@@ -3,13 +3,10 @@
 
 /* ------------------------------------------- true colour rows, converted */
 
-/* near16_of by cells: what the 8 by 8 by 8 colours with the same upper five
- * bits a channel give, + 8, so 0 to 15. CELL_ASK: not asked yet, CELL_SPLIT:
- * not all the same. A colour's answer is the nearest of fixed points, ties by
- * a fixed order, so those with one answer are a convex body: a cell whose
- * eight corners agree is inside it. The static colours never change while
- * near16.usable, so the cells are never out of date. */
-enum { CELL_ASK = 0x40, CELL_SPLIT = 0x41 };
+/* near16_of, which looks at the upper five bits of each channel, by those:
+ * its answers + 8, so 0 to 15. CELL_ASK: not asked yet. The static colours
+ * never change while near16.usable, so the cells are never out of date. */
+enum { CELL_ASK = 0x40 };
 static u8 near_cell[32 * 32 * 32];
 static u32 cell_red[256], cell_green[256], cell_blue[256];
 
@@ -25,29 +22,20 @@ static void near_cells_init(void)
     }
 }
 
-/* any colour, and its cell the first time */
 static u8 near_ask(const u8 *p)
 {
-    u32 rgb = (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16, v = near16_of(rgb);
     u8 *cell = &near_cell[cell_blue[p[0]] | cell_green[p[1]] | cell_red[p[2]]];
-    if (*cell == CELL_ASK) {
-        int same = 1;
-        for (u32 c = 0; c < 8 && same; c++)
-            same = near16_of((rgb & 0xF8F8F8) | (c & 4 ? 0x070000 : 0) | (c & 2 ? 0x0700 : 0) | (c & 1 ? 7 : 0)) == v;
-        *cell = same ? (u8)(v + 8) : CELL_SPLIT;
-    }
-    return (u8)v;
+    if (*cell == CELL_ASK)
+        *cell = (u8)(near16_of((u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16) + 8);
+    return (u8)(*cell - 8);
 }
 
-/* four pixels, v their cells: those without an answer are asked for */
-static __attribute__((noinline)) u32 near_four(u32 v, const u8 *p, int step)
+/* four pixels, some of them not asked for yet */
+static __attribute__((noinline)) u32 near_four(const u8 *p, int step)
 {
-    for (int i = 0; i < 4; i++, p += step) {
-        u32 cell = v & 255;
-        cell = cell == CELL_SPLIT ? near16_of((u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16) :
-               cell == CELL_ASK ? near_ask(p) : cell - 8;
-        v = v >> 8 | cell << 24;
-    }
+    u32 v = 0;
+    for (int i = 0; i < 4; i++, p += step)
+        v = v >> 8 | (u32)near_ask(p) << 24;
     return v;
 }
 
@@ -80,7 +68,7 @@ static inline __attribute__((always_inline)) void near_run(u8 *q, const u8 *p, c
     for (; n >= 4; n -= 4, p += 4 * step, q += 4) {     /* q may be video memory */
         u32 v = near_px(near_px(near_px(near_px(0, p, 0), p, step), p, 2 * step), p, 3 * step);
         if (v & CELL_ASK * 0x01010101u)
-            v = near_four(v, p, step);
+            v = near_four(p, step);
         else                            /* - 8 in each byte */
             v = ((v | 0x80808080) - 0x08080808) ^ 0x80808080;
         *(dword_ *)q = v;

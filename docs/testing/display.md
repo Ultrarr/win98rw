@@ -255,6 +255,23 @@ with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
 log and a win98rw `/A` log. The rules and the remaining differences are
 in [cleanroom/pens.md](../cleanroom/pens.md).
 
+### Comparing colours with Windows 98
+
+`build/CLRPROBE.EXE` (`make images`) draws 1536 colours with every kind of
+call and logs a CRC of the pixels of each call to port E9h. With `/S` it
+draws on the screen and a bitmap like it too, writes the log to
+`C:\CLRPROBE.LOG` and the pixels to `C:\CLR8.BIN`, `CLR16.BIN` (by the
+screen's depth) and `CLRMEM.BIN`; `/8` and `/16` set the depth first, both
+may be given. `tools/clrprobe/clrcmp.py WIN98.BIN WIN98RW.BIN` says which
+calls differ and in which colours. The main run (test.img) and
+`make test-gdi32` run `CLRPROBE /T /C`, which sets 8 bits a pixel, checks
+the bitmap like the screen and those in memory against `tools/clrprobe/clrref.h`
+(608 calls) and ends `CLRPROBE: PASS`. Remake that file with
+`tools/clrprobe/mkref.py CLRPROBE.LOG` from an SE log with a Cirrus card.
+The rules, and what depends on the driver, are in
+[cleanroom/colours.md](../cleanroom/colours.md) and
+[cleanroom/palette-colours.md](../cleanroom/palette-colours.md).
+
 ### Comparing hatched brushes with Windows 98
 
 `build/HATCHPRB.EXE` (`make images`) draws hatched brushes on 24×24
