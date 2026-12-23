@@ -72,10 +72,21 @@ static void irq_back(int was)
 static u32 seed = 1;
 static int any(int n) { seed = seed * 1103515245 + 12345; return (int)((seed >> 8) % (u32)n); }
 
+static u32 value = 0x5A5A5A5A, keep;     /* a pixel q becomes q & keep ^ value; keep 0: a colour */
+
 static void put(u8 *bits, int bypp, int x, int y)
 {
+    u8 *p = bits + y * ROW_BYTES + x * bypp;
     for (int i = 0; i < bypp; i++)
-        bits[y * ROW_BYTES + x * bypp + i] = 0x5A;
+        p[i] = (u8)((p[i] & keep >> 8 * i) ^ value >> 8 * i);
+}
+
+/* mostly those that keep all or nothing of a byte, as the pen of one colour */
+static void ink(int mix)
+{
+    static const u32 some[] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF7FFF, 0x00FF00F0, 0x12345678 };
+    keep = mix ? some[any(5)] : 0;
+    value = mix ? (u32)any(1 << 24) * 0x101u : 0x5A5A5A5A;
 }
 
 /* The rule of thin, a pixel at a time: from the left end, the shorter side
@@ -124,11 +135,15 @@ void _start(void)
     __asm__ volatile("andl $-16,%esp");
     int x[2], y[2];
     for (int bypp = 1; bypp <= 4; bypp *= 2)
-        for (int i = 0; i < 4000; i++) {
+        for (int i = 0; i < 8000; i++) {
             ends(bypp, x, y, i % 6);
             if (x[0] == x[1] && y[0] == y[1])
                 continue;
-            line_walk(vram, ROW_BYTES, bypp, 0x5A5A5A5A, x[0], y[0], x[1], y[1]);
+            ink(i & 8 && y[0] != y[1]);
+            if (keep)
+                line_mix(vram, ROW_BYTES, bypp, value, keep, x[0], y[0], x[1], y[1]);
+            else
+                line_walk(vram, ROW_BYTES, bypp, value, x[0], y[0], x[1], y[1]);
             plain(want, bypp, x[0], y[0], x[1], y[1]);
             if (i % 50 == 49) {
                 same();
@@ -138,7 +153,7 @@ void _start(void)
         }
     int stolen = 0;
     for (int bypp = 1; bypp <= 2; bypp++)
-        for (int i = 0; i < 1500; i++) {
+        for (int i = 0; i < 3000; i++) {
             /* as VFlatD left them, one window perhaps not in use */
             gr[11] = any(2) ? 0x21 : 1;
             u32 a = (u32)any(18) * 0x8000, c = any(2) ? a + 0x8000 : (u32)any(18) * 0x8000;
@@ -160,7 +175,11 @@ void _start(void)
                 ends(bypp, x, y, any(7));
                 if (x[0] == x[1] && y[0] == y[1])
                     continue;
-                line_banked(&b, vram, ROW_BYTES, bypp, 0x5A5A5A5A, x[0], y[0], x[1], y[1]);
+                ink(any(2) && y[0] != y[1]);
+                if (keep)
+                    line_banked_mix(&b, vram, ROW_BYTES, bypp, value, keep, x[0], y[0], x[1], y[1]);
+                else
+                    line_banked(&b, vram, ROW_BYTES, bypp, value, x[0], y[0], x[1], y[1]);
                 if (b.at == BANK_NONE && kernel.base)
                     windows(0);         /* linear writes, which these copies have not seen */
                 plain(want, bypp, x[0], y[0], x[1], y[1]);

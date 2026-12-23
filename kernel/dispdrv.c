@@ -152,5 +152,6 @@ void dispdrv_end(const char *const *files, u32 n)
     reg_set_str(k, DISPDRV_DRIVER, drv);
     reg_set_str(k, DISPDRV_MARK, mark);
     reg_set_str(k, DISPDRV_DIR, vmm_windir());
+    vmm_open_to_ring3();            /* the driver's DLLs get addresses of the VxDs' memory (MGAXDD32.DLL) */
     kprintf("display: installed driver %s, mini-VDD %s\n", drv, mini[0] ? mini : "none");
 }

@@ -517,6 +517,23 @@ static HRESULT WINAPI dd_RestoreDisplayMode(void *This)
     return DD_OK;
 }
 
+/* The object as display drivers know it: a surface's lpSurfMore names it
+ * (ATI3DRAA.DLL reads HASEXCLUSIVEMODE from there in CreateSurface). */
+void dd_lcl(struct ddraw *dd)
+{
+    dd->lcl.lpGbl = &dd_gbl;
+    dd->lcl.dwLocalFlags = (excl_owner == dd ? DDRAWILCL_HASEXCLUSIVEMODE : 0) |
+                           (dd->coop & DDSCL_FULLSCREEN ? DDRAWILCL_ISFULLSCREEN : 0) |
+                           (dd->coop ? DDRAWILCL_SETCOOPCALLED : 0) |
+                           (dd->coop & DDSCL_ALLOWMODEX ? DDRAWILCL_ALLOWMODEX : 0);
+    dd->lcl.dwLocalRefCnt = 1;
+    dd->lcl.dwProcessId = GetCurrentProcessId();
+    dd->lcl.hWnd = (ULONG_PTR)dd->hwnd;
+    dd->iface.lpVtbl = (void *)dd->i1.lpVtbl;
+    dd->iface.lpLcl = &dd->lcl;
+    dd->iface.dwIntRefCnt = 1;
+}
+
 #define COOP_ALL (DDSCL_FULLSCREEN | DDSCL_ALLOWREBOOT | DDSCL_NOWINDOWCHANGES | DDSCL_NORMAL | \
                   DDSCL_EXCLUSIVE | DDSCL_ALLOWMODEX | DDSCL_SETFOCUSWINDOW | DDSCL_SETDEVICEWINDOW | \
                   DDSCL_CREATEDEVICEWINDOW | DDSCL_MULTITHREADED | DDSCL_FPUSETUP | DDSCL_FPUPRESERVE)
@@ -577,6 +594,7 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
     } else
         return DDERR_INVALIDPARAMS;
     dd->coop = flags;
+    dd_lcl(dd);
     return DD_OK;
 }
 
@@ -598,6 +616,7 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     if (dd_creation != DDCREATE_EMULATIONONLY && (k != &hel.caps || !native_active())) {
         c->dwVidMemTotal = vram_total();
         c->dwVidMemFree = vram_free_bytes();
+        native_vidmem(0, &c->dwVidMemTotal, &c->dwVidMemFree);
     }
     memcpy(c->dwRops, k->dwRops, sizeof c->dwRops);
     c->ddsOldCaps.dwCaps = k->ddsCaps.dwCaps;
@@ -849,8 +868,10 @@ static HRESULT WINAPI dd_GetAvailableVidMem(void *This, DDSCAPS2 *caps, DWORD *t
         if (freeb) *freeb = nl ? agp_free_bytes() : 0;
         return DD_OK;
     }
-    if (total) *total = vram_total();
-    if (freeb) *freeb = vram_free_bytes();
+    DWORD all = vram_total(), avail = vram_free_bytes();
+    native_vidmem(flags, &all, &avail);
+    if (total) *total = all;
+    if (freeb) *freeb = avail;
     return DD_OK;
 }
 

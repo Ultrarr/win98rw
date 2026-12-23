@@ -1420,6 +1420,10 @@ static u32 dib_create_pdev(struct w16frame *f)
         de->delta = -(s32)de->widthbytes;
     }
     de->flags = A(f, 0);
+    /* The masks say 5:6:5: the Rendition drivers leave FIVE6FIVE to us.
+     * Without masks, or with those of 5:5:5, the caller's bit stays. */
+    if (bpp == 16 && *(const u32 *)(bi + 16) == 3 && *(const u32 *)(bi + 40) == 0xF800)
+        de->flags |= DE_565;
     de->version = 0x400;
     de->bmi = D(f, 10);
     de->pdevice = D(f, 6);

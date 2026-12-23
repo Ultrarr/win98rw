@@ -80,6 +80,9 @@ are BASE `40ba878` and EXTRA `71694ea` ([DRIVERPACK.md](../DRIVERPACK.md#display
 | C&T 69000, 86Box (70CT stand-in) | `102C:00C0` | `vbemp.inf` / `MSDISP.INF` standard VGA | — (no INF names the chip, [E03](../plan/display.md#e-other-display-drivers)) | standard adapter as SE: the same code path as VMware SVGA above (cad70bc); the E04 boots predate it | SE `VGA.DRV` 640×480×4; win98rw VBE 640×480×8 with the C&T blitter (E04, e01780f, [chips.md](chips.md#boot-gdi-and-modes-against-windows-98-se-e04)) | `DISPCHK /I` PASS on both; `/D`, `/D /8` on win98rw only | DirectDraw refused on SE at 4 bpp; HEL on win98rw | — |
 | ATI Rage Pro, LT Pro, XL; Radeon 7000 | `1002:4750`, `4742`, `4C42`, `4752`; `5159` | BASE `ATIi9xae`; EXTRA `C8_11774` | see [ATI.md](../ATI.md#emulated-cards) and the [C and D tasks](../plan/display.md#c-rage-and-agp) | | | | | Worms, Jazz 2, NFS II SE and III on Rage Pro PCI ([GAMES.md](../GAMES.md#windows-programs)) |
 
+| Matrox Millennium, Mystique, 86Box | `102B:0519`, `051A` | EXTRA `vbemp.inf` / `MGAPDX64` | SE's INF by DRVINST ([drivers.md](drivers.md#matrox-rendition-rage-128-and-others)) | `MGAPDX64.VXD` from the driver key | `MGAPDX64.DRV` at 8 and 16 bpp | `DISPCHK /I` | `HALTEST /T`, `/M`, `/2` pass; `/T` on SE too (Millennium) | — |
+| Rage 128, Verite V1000, V2200, TGUI9440, MediaGX, 86Box | `1002:5245`; `1163:0001`, `2000`; `1023:9440`; `1078:0104` | exact / — | `DRVINST /F /A` ([drivers.md](drivers.md#matrox-rendition-rage-128-and-others)) | each one's own mini-VDD | the driver at 8 and 16 bpp | `DISPCHK /I` | `HALTEST /T`, `/M`, `/2` pass | — |
+
 The laptops' own chips (Cirrus GD7548, C&T 65550, NeoMagic NM2200) have
 no emulated model: [E06](../plan/display.md#e-other-display-drivers).
 

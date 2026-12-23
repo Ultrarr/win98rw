@@ -158,13 +158,7 @@ The title is bold at 22, 10, the subtitle at 44, 25.
 
 ## Tab control
 
-What the sheet needs of it, for the usual padding:
-
-- A row is as high as the font and 5, or the icons and 3. Buttons are 3 higher and
-  their rows 3 apart.
-- `TCM_ADJUSTRECT`: 4 pixels from the sides and the bottom, and 2 below the last row (4
-  with `TCS_BUTTONS`). Without tabs the top is 4 too.
-- A tab is at least as wide as 6 average letters and the padding.
+Its sizes, rows and display area are described in [tabs.md](tabs.md).
 
 ## What differs on win98rw
 

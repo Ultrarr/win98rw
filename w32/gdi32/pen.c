@@ -563,7 +563,13 @@ static void stroke_look(struct stroke *s, struct dc *d, const struct pen *p)
 {
     s->d = d;
     s->fg = dc_color(d, p->color);
-    s->ink.solid = s->fg;
+    s->ink.solid = s->flip = s->fg;
+    s->keep = 0;
+    if (d->rop2 != R2_COPYPEN) {
+        u32 all = d->s->bpp == 32 ? 0xFFFFFFFF : bpp_mask(d->s->bpp);
+        s->flip = rop2_apply(d->rop2, s->fg, 0) & all;
+        s->keep = (rop2_apply(d->rop2, s->fg, all) & all) ^ s->flip;
+    }
     s->bg = s->mask == 0xFFFFFFFF ? 0 : dc_color(d, d->bk);   /* between the dashes */
     s->opaque = d->bkmode == OPAQUE;
     gdi_vis_box(d, &s->vx0, &s->vy0, &s->vx1, &s->vy1);
@@ -670,10 +676,10 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
 static int plain_ink(const struct stroke *s)
 {
     int bypp = s->d->s->bpp >> 3;
-    return s->mask == 0xFFFFFFFF && s->d->rop2 == R2_COPYPEN && bypp && bypp != 3;
+    return s->mask == 0xFFFFFFFF && bypp && bypp != 3;
 }
 
-/* thin for what most lines are: one colour in R2_COPYPEN, short enough for
+/* thin for what most lines are: solid, short enough for
  * 32-bit sums, all in one visible rectangle. 0: not such a line */
 static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0, int x1, int y1)
 {
@@ -686,6 +692,8 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
     if (!plain_ink(s) || ((u32)(x0 + SMALL) | (u32)(y0 + SMALL) | (u32)(x1 + SMALL) | (u32)(y1 + SMALL)) >= 2 * SMALL)
         return 0;
     int dx = x1 - x0, dy = y1 - y0, n = imax(iabs(dx), iabs(dy));
+    if (s->keep && (!dx || !dy))
+        return 0;                       /* a rectangle: fill_rect has these raster operations */
     const RECT *r = s->r;
     if (!r || !rc_in(r, x0, y0))
         r = s->r = gdi_hit(d, NULL, x0, y0);
@@ -693,16 +701,23 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
     int back = n ? 1 : 0;
     if (!r || !(iabs(dx) >= iabs(dy) ? rc_in(r, x1 + (dx < 0 ? back : -back), y1) : rc_in(r, x1, y1 + (dy < 0 ? back : -back))))
         return 0;
+    if (d->rop2 != R2_COPYPEN && d->eff.n > 5 && !rc_in(r, x1, y1))
+        return 0;                       /* thin_many may draw it */
     s->k = (s->k + n) & 31;
     if (!n)
         return 1;
     wait_chip(s);
     struct bankwin b;
     if (sf->is_screen && drv_banked && bank_open(&b, gdi_windows, sf->bits, sf->pitch)) {
-        line_banked(&b, sf->bits, sf->pitch, sf->bpp >> 3, s->fg, x0, y0, x1, y1);
+        if (s->keep)
+            line_banked_mix(&b, sf->bits, sf->pitch, sf->bpp >> 3, s->flip, s->keep, x0, y0, x1, y1);
+        else
+            line_banked(&b, sf->bits, sf->pitch, sf->bpp >> 3, s->flip, x0, y0, x1, y1);
         bank_close(&b);
+    } else if (s->keep) {
+        line_mix(sf->bits, sf->pitch, sf->bpp >> 3, s->flip, s->keep, x0, y0, x1, y1);
     } else {
-        line_walk(sf->bits, sf->pitch, sf->bpp >> 3, s->fg, x0, y0, x1, y1);
+        line_walk(sf->bits, sf->pitch, sf->bpp >> 3, s->flip, x0, y0, x1, y1);
     }
     return 1;
 }
@@ -731,7 +746,7 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
     u8 *bits = sf->bits;
     int pitch = sf->pitch, bypp = sf->bpp >> 3, ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;
     int x0 = p[0].x + ox, y0 = p[0].y + oy, i = 1;
-    u32 v = s->fg;
+    u32 v = s->flip, keep = s->keep;
     const RECT *r = gdi_hit(s->d, NULL, x0, y0);
     if (!r || r->left < -SMALL || r->top < -SMALL || r->right > SMALL || r->bottom > SMALL)
         return 0;
@@ -742,12 +757,19 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
         if ((u32)x1 - (u32)left >= w || (u32)y1 - (u32)top >= h)
             break;
         if (x0 != x1 || y0 != y1) {
+            if (keep && (x0 == x1 || y0 == y1))
+                break;                  /* a rectangle */
             if (banked) {
                 if (straight(x0, y0, x1, y1))
                     break;              /* and no wait for it */
                 wait_chip(s);
-                line_banked(&b, bits, pitch, bypp, v, x0, y0, x1, y1);
-            } else if (bypp == 4)
+                if (keep)
+                    line_banked_mix(&b, bits, pitch, bypp, v, keep, x0, y0, x1, y1);
+                else
+                    line_banked(&b, bits, pitch, bypp, v, x0, y0, x1, y1);
+            } else if (keep)
+                line_mix(bits, pitch, bypp, v, keep, x0, y0, x1, y1);
+            else if (bypp == 4)
                 line_walk(bits, pitch, 4, v, x0, y0, x1, y1);
             else if (bypp == 1)
                 line_walk(bits, pitch, 1, v, x0, y0, x1, y1);
@@ -1105,9 +1127,8 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
                     WALK(u32, PUT)                                      \
             } while (0)
             if (!copy) {
-                u32 all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp), flip0 = rop2_apply(d->rop2, v, 0) & all;
-                u32 keep = (rop2_apply(d->rop2, v, all) & all) ^ flip0;
-                v = flip0;
+                u32 keep = s->keep;
+                v = s->flip;
                 ALL_DEPTHS(COMBINED);
             } else if (mask == 0xFFFFFFFF)
                 ALL_DEPTHS(SOLID);

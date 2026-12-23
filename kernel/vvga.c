@@ -1581,7 +1581,9 @@ int vvga_capture(struct vm *v)
         v->crtc[i] = crtc_r(i);
     (void)inb(0x3DA);
     for (u8 i = 0; i < 21; i++) {
-        outb(0x3C0, (u8)(i | 0x20));
+        /* the palette answers only while the screen does not use it (bit 5
+         * clear): the VGA of a MediaGX gives EFh otherwise */
+        outb(0x3C0, (u8)(i < 16 ? i : i | 0x20));
         g->att[i] = inb(0x3C1);
         (void)inb(0x3DA);
     }

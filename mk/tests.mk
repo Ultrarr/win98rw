@@ -447,6 +447,11 @@ $(B)/CCEVENT.EXE: tests/guitest/ccevents.c tests/guitest/guitest.h tests/guitest
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DCCEVENTS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the tab control's sizes alone, for Windows 98 too
+$(B)/TABSIZES.EXE: tests/guitest/tabsizes.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DTABSIZES_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of the system's settings alone, for Windows 98 too
 $(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/records.h
 	@mkdir -p $(B)

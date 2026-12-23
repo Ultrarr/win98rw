@@ -56,6 +56,20 @@ struct w16mod *w16_find(const char *name)
     return 0;
 }
 
+/* the module loaded from a file of this name, with its extension */
+struct w16mod *w16_find_file(const char *file)
+{
+    for (int i = 0; i < W16_MAXMOD; i++) {
+        const char *b = w16_mods[i].path;
+        for (const char *p = b; *p; p++)
+            if (*p == '\\' || *p == '/' || *p == ':')
+                b = p + 1;
+        if (w16_mods[i].name[0] && *b && !stricmp_(b, file))
+            return &w16_mods[i];
+    }
+    return 0;
+}
+
 struct w16mod *w16_by_handle(u16 h)
 {
     if (!h)
@@ -213,16 +227,12 @@ segptr w16_proc_name(struct w16mod *m, const char *name)
 
 /* ---------------------------------------------------------- relocations */
 
+/* the module that entry i of the reference table was loaded as. Its own
+ * name may be another one: MGAPDX64.DRV imports MGALLX64, and
+ * MGALLX64.DLL calls itself MGAX64 */
 static struct w16mod *modref(struct w16mod *m, u16 i)
 {
-    char name[9];
-    const u8 *p;
-    if (!i || i > h16(m, NE_NMOD))
-        return 0;
-    u16 off = rd16(hdr(m, h16(m, NE_MODREF) + 2 * (i - 1)));
-    p = hdr(m, h16(m, NE_IMPNAMES) + off);
-    upname(name, p + 1, p[0], sizeof name);
-    return w16_find(name);
+    return i && i <= h16(m, NE_NMOD) ? m->imp[i - 1] : 0;
 }
 
 static int reloc_segment(struct w16mod *m, int s)
@@ -510,6 +520,7 @@ static void release(struct w16mod *m)
         }
         mem_free(m->seg);
     }
+    mem_free(m->imp);
     mem_free(m->image);
     memset(m, 0, sizeof *m);
 }
@@ -678,17 +689,23 @@ static struct w16mod *load(const char *path, int task)
     /* imported modules */
     char dir[128];
     dirof(dir, path, sizeof dir);
+    if (h16(m, NE_NMOD) && !(m->imp = mem_alloc(h16(m, NE_NMOD) * sizeof *m->imp))) {
+        w16_sel_free(m->hmod);
+        goto fail;
+    }
     for (u16 i = 1; i <= h16(m, NE_NMOD); i++) {
         char name[9];
         u16 off = rd16(hdr(m, h16(m, NE_MODREF) + 2 * (i - 1)));
         const u8 *p = hdr(m, h16(m, NE_IMPNAMES) + off);
         upname(name, p + 1, p[0], sizeof name);
-        if (!load_import(name, dir))
+        if (!(m->imp[i - 1] = load_import(name, dir)))
             w16_log("%s: imported module %s not found", m->name, name);
     }
     for (int s = 0; s < m->nseg; s++)
         if (m->seg[s].flags & SEGF_RELOC)
             reloc_segment(m, s);
+    mem_free(m->imp);
+    m->imp = 0;
     patch_prologues(m);                 /* an EXE too: one instance per process (task16.c) */
 
     /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = the

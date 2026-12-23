@@ -2,7 +2,8 @@
 # docs/directx/winetest.md): module, test, the text in the test's file and
 # what stands there instead. Only for a test that gives up before its first
 # check on Windows 98 and on win98rw alike, because its set-up needs a call
-# Windows 98 does not have; the checks themselves stay as they are.
+# Windows 98 does not have, or that checks against what such a call left
+# unset; the checks themselves stay as they are.
 
 # RegisterClassW is a stub on Windows 98: the test ended at assert(0)
 user32 win     if(!RegisterClassW(&clsW)) return FALSE; => RegisterClassW(&clsW);
@@ -10,3 +11,6 @@ user32 dialog  if (!RegisterClassW (&cls_w)) return FALSE; => RegisterClassW (&c
 # Windows 98 has no UXTHEME.DLL: the test called a null pointer
 comctl32 propsheet  is_theme_active = pIsThemeActive(); => is_theme_active = pIsThemeActive && pIsThemeActive();
 user32 win     is_theme_active = pIsThemeActive(); => is_theme_active = pIsThemeActive && pIsThemeActive();
+# GetTextMetricsW fails on Windows 98 and the test compared with what was on
+# the stack; the A structure begins with the same members
+comctl32 tab  GetTextMetricsW(hdc, &text_metrics); => GetTextMetricsA(hdc, (TEXTMETRICA *)&text_metrics);

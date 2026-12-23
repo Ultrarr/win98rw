@@ -42,6 +42,7 @@ struct w16mod {
     u16 autods;         /* 1-based automatic data segment number, 0 none */
     u16 hmod;           /* module handle: a selector over the NE header */
     u16 refs;
+    struct w16mod **imp; /* while loading: the modules its reference table names */
 };
 
 /* registers for a call into 16-bit code and what it returned */
@@ -78,6 +79,7 @@ u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int nwords);
 EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r);
 u16 w16_stub(const struct w16builtin *b, int idx);
 u16 w16_thunk_sel(void);
+u16 w16_sl01_code(u16 to);   /* the code C16ThkSL01's stubs jump to */
 extern u16 w16_task_ss;
 u32 w16_start_task(segptr fn, struct w16regs *r, u16 ss, u16 sp);
 /* task16.c */
@@ -96,6 +98,7 @@ extern u32 w16_loads;              /* modules loaded from files so far */
 struct w16mod *w16_load_system(const char *name);
 struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);
+struct w16mod *w16_find_file(const char *file);
 struct w16mod *w16_by_handle(u16 h);
 struct w16mod *w16_by_sel(u16 sel);            /* the module owning a segment selector */
 /* kernel16.c: LoadLibrary's search (as given, next to the caller, the
@@ -160,6 +163,7 @@ extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal, w16_
     w16_commdlg, w16_ddeml;
 const struct w16builtin *w16_builtin(const char *name);
 extern int w16_pop;              /* bytes the current entry pops, if not argbytes */
+extern int w16_carry;               /* >= 0: what the caller finds in the carry flag (DOS3Call) */
 
 /* Pascal argument helpers: argument i of n, counted from the first */
 static inline u16 arg_w(struct w16frame *f, int off) { return *(u16 *)(f->args + off); }

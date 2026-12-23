@@ -227,8 +227,9 @@ static u16 load16(const char *name, HINSTANCE h32)
  * half's thunk data; its targets are a table of flat addresses at
  * offset_targets from the name of the 16-bit half's thunk data, which
  * the thunk compiler places right after the table. The 16-bit half's
- * data has at 10h the connection W16HOST made in ThunkConnect16, whose
- * first dword is the target table. */
+ * data has at 10h the connection W16HOST made in ThunkConnect16 for all
+ * processes: this table, the address of the 32-bit DLL it is of, and the
+ * number of processes connected. */
 struct td_sl32 {
     struct td_common c;
     u32 reserved1;
@@ -242,8 +243,9 @@ struct td_sl32 {
 static BOOL connect_sl(struct td_sl32 *t, LPSTR table16, LPSTR name16, LPSTR name32, HINSTANCE h32, DWORD reason)
 {
     if (reason == DLL_PROCESS_DETACH) {
-        if (t->conn)
-            *(u32 **)t->conn = 0;   /* the 16-bit calls fail from now on */
+        u32 *conn = (u32 *)t->conn;
+        if (conn && (!conn[2] || !--conn[2]))
+            conn[0] = 0;            /* the 16-bit calls fail from now on */
         t->conn = 0;
         return TRUE;
     }
@@ -267,7 +269,11 @@ static BOOL connect_sl(struct td_sl32 *t, LPSTR table16, LPSTR name16, LPSTR nam
         note("k32: ThunkConnect32: %s did not call ThunkConnect16\n", name16 ? name16 : "?");
         return FALSE;
     }
-    *(u32 **)conn = (u32 *)(table16 + t->off_targets);
+    if (!t->conn)
+        ((u32 *)conn)[2]++;
+    ((u32 *)conn)[0] = (u32)(table16 + t->off_targets);
+    ((u32 *)conn)[1] = (u32)h32;
+    ((u32 *)conn)[3] = GetCurrentProcessId();
     t->conn = conn;
     dbg("k32: ThunkConnect32 %s <- %s: targets %x\n", name32 ? name32 : "?", name16, (u32)(table16 + t->off_targets));
     return TRUE;
