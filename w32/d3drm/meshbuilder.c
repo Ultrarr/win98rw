@@ -1314,7 +1314,7 @@ HRESULT load_mesh_data(IDirect3DRMMeshBuilder3 *iface, IDirectXFileData *pData,
                             HANDLE file;
 
                             /* If the texture file is not found, no texture is associated with the material */
-                            file = CreateFileA(*filename, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+                            file = CreateFileA(*filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
                             if (file != INVALID_HANDLE_VALUE)
                             {
                                 IDirect3DRM3 *d3drm3;

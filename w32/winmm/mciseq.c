@@ -369,7 +369,7 @@ static MCIERROR parse_wave(struct seq *s)
 
 static MCIERROR load(struct seq *s, const char *path)
 {
-    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return MCIERR_FILE_NOT_FOUND;
     DWORD n = GetFileSize(f, NULL), got = 0;

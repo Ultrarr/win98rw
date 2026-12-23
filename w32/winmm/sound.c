@@ -426,7 +426,7 @@ static int parse_wave(const u8 *p, u32 n, const WAVEFORMATEX **f, const u8 **dat
 
 static void *read_file(const char *name, u32 *n)
 {
-    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) {    /* also in the Windows directory and its MEDIA folder */
         char p[MAX_PATH];
         UINT k = GetWindowsDirectoryA(p, MAX_PATH - 20);
@@ -434,7 +434,7 @@ static void *read_file(const char *name, u32 *n)
             static const char *const sub[] = { "\\MEDIA\\", "\\" };
             for (int i = 0; i < 2 && f == INVALID_HANDLE_VALUE; i++) {
                 snprintf_(p + k, MAX_PATH - k, "%s%s", sub[i], name);
-                f = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+                f = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
             }
         }
         if (f == INVALID_HANDLE_VALUE)

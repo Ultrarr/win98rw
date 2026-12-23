@@ -151,7 +151,7 @@ HRESULT stream_new(IDirectMusicLoader *l, const char *path, const u8 *mem, u64 s
     s->ref = 1;
     s->file = INVALID_HANDLE_VALUE;
     if (path) {
-        s->file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        s->file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (s->file == INVALID_HANDLE_VALUE) {
             dm_free(s);
             return DMUS_E_LOADER_FAILEDOPEN;

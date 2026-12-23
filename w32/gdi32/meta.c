@@ -1019,7 +1019,7 @@ static int write_file(const char *name, const void *p, u32 n)
 
 static u8 *read_file(const char *name, u32 *n)
 {
-    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return NULL;
     DWORD size = GetFileSize(f, NULL), r = 0;
