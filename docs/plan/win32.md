@@ -504,7 +504,7 @@ a single long call. Not started, with the longest gap on the 486:
 - **DrawText on labels and ellipses**: short labels, cut texts and a long text in a small box were slower than on SE.
   Done ([#584](https://github.com/Ultrarr/win98rw/pull/584)): [labels 1.7 to 2.9 times faster, ellipses 1.8 to 4.9 times](../BENCH.md#drawtext-labels-and-ellipses).
   Left: on the screen, ellipses with `DT_NOPREFIX` and paths take 7 to 14% longer than on SE.
-  Done (#PR): [2 to 12% less than on SE](../BENCH.md#drawtext-black-text).
+  Done ([#605](https://github.com/Ultrarr/win98rw/pull/605)): [2 to 12% less than on SE](../BENCH.md#drawtext-black-text).
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 
