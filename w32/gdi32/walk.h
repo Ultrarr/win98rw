@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The pixels of solid lines one pixel wide, where the CPU draws them: in
  * memory, in a linear frame buffer, and through the windows of a banked one
- * (bankwin.h). Which pixels they are: docs/cleanroom/pens.md. A header, so
+ * (bankwin.h). Which pixels they are: docs/cleanroom/pens.md. A raster
+ * operation makes q & keep ^ v of a pixel q, where v alone is the color of
+ * other lines (the functions named mix). A header, so
  * that tests/host/walktest.c can compare them with the plain rule. */
 #ifndef GDI32_WALK_H
 #define GDI32_WALK_H
@@ -71,6 +73,22 @@ static inline __attribute__((always_inline)) u8 *walk_on(struct walk *w, u8 *p, 
 #undef WALK
     w->err = err;
     return p;
+}
+
+static inline __attribute__((always_inline)) void mix_on(struct walk *w, int bypp, u32 v, u32 keep)
+{
+    u8 *p = w->p;
+    int inc = w->inc, den = w->den, err = w->err, every = w->every, both = w->both, k = w->n;
+#define WALK(T)                                                         \
+    do {                                                                \
+        *(T *)p = (T)((*(T *)p & keep) ^ v);                            \
+        if ((err += inc) >= 0) { err -= den; p += both; }               \
+        else p += every;                                                \
+    } while (--k)
+    if (bypp == 1) WALK(u8);
+    else if (bypp == 2) WALK(u16);
+    else WALK(u32);
+#undef WALK
 }
 
 /* A long line: the same pixels with less work for each. How far it is from
@@ -193,6 +211,84 @@ static __attribute__((noinline)) u8 *run_on(struct run *r, u8 *p, int bypp, u32 
     return p;
 }
 
+/* The same for a raster operation. Its price is the pixel that is read, so
+ * only the one that keeps all of it (XOR and its like) has a loop of its own. */
+static inline u8 *run_mix(u8 *p, int bypp, u32 v, u32 keep, int n)
+{
+    n *= bypp;
+#define MIX(T) do { *(T *)p = (T)((*(T *)p & keep) ^ v); p += sizeof(T); n -= (int)sizeof(T); } while (0)
+    if (n && (u32)p & 1) MIX(u8);
+    if (n >= 2 && (u32)p & 2) MIX(u16);
+    while (n >= 4) MIX(u32);
+    if (n >= 2) MIX(u16);
+    if (n) MIX(u8);
+#undef MIX
+    return p;
+}
+
+#define STEEP_MIX(MOV, OP, S, UNIT, AT) do {                                    \
+        u32 i = (u32)p / UNIT, every = (u32)(r->every / UNIT), q;               \
+        for (int c = k; c; c--)                                                 \
+            __asm__ volatile(MOV " " AT ",%2\n and" S " %5,%" OP "2\n xor" S " %6,%" OP "2\n mov" S " %" OP "2," AT "\n" \
+                             " addl %4,%1\n adcl %3,%0"                         \
+                             : "+r"(i), "+r"(at), "=&q"(q) : "r"(every), "r"(step), "m"(keep), "m"(v) : "cc", "memory"); \
+        p = (u8 *)(i * UNIT);                                                   \
+    } while (0)
+#define FLAT_MIX(MOV, OP, S, UNIT) do {                                         \
+        u32 q;                                                                  \
+        for (int c = k; c; c--, p += UNIT)                                      \
+            __asm__ volatile(MOV " (%0),%2\n and" S " %5,%" OP "2\n xor" S " %6,%" OP "2\n mov" S " %" OP "2,(%0)\n" \
+                             " addl %4,%1\n jnc 1f\n addl %3,%0\n 1:"          \
+                             : "+r"(p), "+r"(at), "=&q"(q) : "r"(cross), "r"(step), "m"(keep), "m"(v) : "cc", "memory"); \
+    } while (0)
+
+static __attribute__((noinline)) u8 *run_mix_on(struct run *r, u8 *p, int bypp, u32 v, u32 keep, int k)
+{
+    u32 at = r->at, step = r->step, all = bypp == 1 ? 0xFF : bypp == 2 ? 0xFFFF : 0xFFFFFFFF;
+    int cross = r->cross, whole = (keep & all) == all;
+    if (cross == bypp) {
+        if (whole) {
+            if (bypp == 1) STEEP("xorb %b2,(%0)", 1);
+            else if (bypp == 2) STEEP("xorw %w2,(%0,%0)", 2);
+            else STEEP("xorl %2,(,%0,4)", 4);
+        } else {
+            if (bypp == 1) STEEP_MIX("movzbl", "b", "b", 1, "(%0)");
+            else if (bypp == 2) STEEP_MIX("movzwl", "w", "w", 2, "(%0,%0)");
+            else STEEP_MIX("movl", "", "l", 4, "(,%0,4)");
+        }
+    } else if (step < RUN_FILL) {
+        if (bypp == 1) {
+            v = (v & 0xFF) * 0x01010101u;
+            keep = (keep & 0xFF) * 0x01010101u;
+        } else if (bypp == 2) {
+            v = (v & 0xFFFF) * 0x00010001u;
+            keep = (keep & 0xFFFF) * 0x00010001u;
+        }
+        for (;;) {
+            u32 n = (0xFFFFFFFFu - at) / step + 1;
+            if (n > (u32)k) {
+                p = run_mix(p, bypp, v, keep, k);
+                at += (u32)k * step;
+                break;
+            }
+            p = run_mix(p, bypp, v, keep, (int)n) + cross;
+            at += n * step;
+            if (!(k -= (int)n))
+                break;
+        }
+    } else if (whole) {
+        if (bypp == 1) FLAT("xorb %b2", 1);
+        else if (bypp == 2) FLAT("xorw %w2", 2);
+        else FLAT("xorl %2", 4);
+    } else {
+        if (bypp == 1) FLAT_MIX("movzbl", "b", "b", 1);
+        else if (bypp == 2) FLAT_MIX("movzwl", "w", "w", 2);
+        else FLAT_MIX("movl", "", "l", 4);
+    }
+    r->at = at;
+    return p;
+}
+
 /* all of a line, in memory or where memory seems to be */
 static inline __attribute__((always_inline)) void line_walk(u8 *bits, int pitch, int bypp, u32 v, int x0, int y0, int x1, int y1)
 {
@@ -223,25 +319,43 @@ static inline __attribute__((always_inline)) void line_walk(u8 *bits, int pitch,
     walk_on(&w, w.p, bypp, v, w.n);
 }
 
+/* the same for a raster operation, y0 != y1 */
+static void line_mix(u8 *bits, int pitch, int bypp, u32 v, u32 keep, int x0, int y0, int x1, int y1)
+{
+    struct walk w;
+    walk_start(&w, bits, pitch, bypp, x0, y0, x1, y1);
+    if (w.n >= RUN_MIN && !((u32)w.p & (u32)(bypp - 1))) {
+        struct run r;
+        run_start(&r, &w, bypp);
+        run_mix_on(&r, w.p, bypp, v, keep, w.n);
+        return;
+    }
+    mix_on(&w, bypp, v, keep);
+}
+
 /* The same on the screen of a banked card. A line that VFlatD's windows
  * show, or that is not tall, goes the way of all drawing (what comes next is
  * often near it, and then costs no fault); a taller one is drawn in parts,
  * each as far as the windows reach. Once they were moved the next lines
  * follow them, until bank_close. */
-static void line_banked(struct bankwin *b, u8 *bits, int pitch, int bypp, u32 v, int x0, int y0, int x1, int y1)
+static inline __attribute__((always_inline)) void banked(struct bankwin *b, u8 *bits, int pitch, int bypp, u32 v, int mix, u32 keep,
+                                                         int x0, int y0, int x1, int y1)
 {
     u32 wide = (u32)(iabs(x1 - x0) + 1) * (u32)bypp;
     if (b->at == BANK_NONE && (u32)(iabs(y1 - y0) * pitch) < BANK_BOTH) {
         u32 l = (u32)bits - b->base + (u32)(imin(x0, x1) * bypp);
         u32 lo = l + (u32)(imin(y0, y1) * pitch), hi = l + (u32)(imax(y0, y1) * pitch) + wide - 1;
         if (hi - lo < BANK_BOTH / 2 || bank_shown(b, lo, hi)) {
-            line_walk(bits, pitch, bypp, v, x0, y0, x1, y1);
+            if (mix)
+                line_mix(bits, pitch, bypp, v, keep, x0, y0, x1, y1);
+            else
+                line_walk(bits, pitch, bypp, v, x0, y0, x1, y1);
             return;
         }
     }
     struct walk w;
     struct run r;
-    int level = y0 == y1, up = 0;
+    int level = !mix && y0 == y1, up = 0;
     if (level) {
         w.p = bits + y0 * pitch + (x0 < x1 ? x0 : x1 + 1) * bypp;
         w.n = iabs(x1 - x0);
@@ -276,6 +390,8 @@ static void line_banked(struct bankwin *b, u8 *bits, int pitch, int bypp, u32 v,
         u8 *p = first + off;
         if (level)
             line_walk(p, 0, bypp, v, 0, 0, k, 0);
+        else if (mix)
+            p = run_mix_on(&r, p, bypp, v, keep, k);
         else
             p = run_on(&r, p, bypp, v, k);
         if (first != (u8 *)b->base)
@@ -283,5 +399,15 @@ static void line_banked(struct bankwin *b, u8 *bits, int pitch, int bypp, u32 v,
         w.p = (u8 *)b->base + (p - first);
         w.n -= k;
     }
+}
+
+static void line_banked(struct bankwin *b, u8 *bits, int pitch, int bypp, u32 v, int x0, int y0, int x1, int y1)
+{
+    banked(b, bits, pitch, bypp, v, 0, 0, x0, y0, x1, y1);
+}
+
+static void line_banked_mix(struct bankwin *b, u8 *bits, int pitch, int bypp, u32 v, u32 keep, int x0, int y0, int x1, int y1)
+{
+    banked(b, bits, pitch, bypp, v, 1, keep, x0, y0, x1, y1);
 }
 #endif

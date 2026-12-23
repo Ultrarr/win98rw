@@ -588,6 +588,7 @@ struct stroke {
     int w, k, opaque, failed;   /* device width; the style counter */
     int chip;                   /* the display driver may be drawing: wait before the CPU does */
     u32 fg, bg, mask;
+    u32 keep, flip;             /* a solid pen makes q & keep ^ flip of pixel q */
     struct brush_fill ink;
     int vx0, vy0, vx1, vy1;
     const RECT *r;              /* the visible rectangle the last line was in */

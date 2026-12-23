@@ -816,7 +816,7 @@ the fault is the cost of the line. Our choices:
 #### Windows that GDI32 moves
 
 A fault costs about 15 µs on a DX4-75, the two port writes that move both windows 0.7. So GDI32
-draws solid lines taller than a bank through A0000h itself
+draws solid lines taller than a bank, in all raster operations, through A0000h itself
 ([bankwin.h](../../w32/gdi32/bankwin.h), [walk.h](../../w32/gdi32/walk.h)). This is our choice:
 
 - The kernel says in its hint page (vendor API 31Ch, KERNEL32's `W98RW_BankWindows`,
