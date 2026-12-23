@@ -185,7 +185,11 @@ struct face {
     char name[LF_FACESIZE];
     struct gtab *gt;            /* font.c: where each of the 256 characters is, made on first use */
     struct ttinst *tt;          /* ttf.c: a TrueType font at one size (fnt and bios NULL) */
-    int over;                   /* TrueType: the most a glyph made so far reaches past its advance */
+    int over;                   /* the most a glyph (TrueType: made so far) reaches past its advance */
+    struct big *big;            /* enlarge.c: a raster font enlarged, or made bold or italic (fnt and bios NULL) */
+    int hang;                   /* tmOverhang: what a string and a character's width have on top of the advances */
+    int aspx, aspy;             /* tmDigitizedAspectX and Y */
+    u8 *file_data;              /* what to free when its file goes */
 };
 /* a face's characters, looked up once: the width of the bits, the advance
  * (the same for raster fonts; a TrueType glyph may reach past it), the
@@ -196,14 +200,21 @@ struct gtab {
     u8 w[256], adv[256], top[256], bot[256];
     const u8 *bits[256];
 };
-struct font { LOGFONTA lf; const struct face *face; int bold;   /* bold: made up from a normal face */
-              int sh; const struct face *sface; };          /* the face for device height sh (mapping modes) */
+struct font { LOGFONTA lf; const struct face *face;
+              int sh, sw; const struct face *sface; };      /* the face for device height sh and width sw (mapping modes) */
 void font_init(void);
 const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
 const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width over 255): ask glyph() */
 void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
 int glyph_adv(const struct face *f, u8 c);              /* the advance of byte c */
+
+/* raster fonts enlarged, bold and italic (enlarge.c) */
+const struct face *big_face(const struct face *base, int sx, int sy, int bold, int italic);
+const struct gtab *big_table(const struct face *f);     /* face_glyphs of such a face: no bits before big_prep */
+void big_prep(const struct face *f, const u8 *s, int n);
+const struct face *big_base(const struct face *f);      /* the font as it is in its file */
+void big_drop(const struct face *base);
 
 /* TrueType fonts (ttf.c) */
 void tt_init(void);                                     /* font_init: the Fonts key, W98TTF.DLL */

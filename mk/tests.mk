@@ -262,6 +262,17 @@ $(B)/PATHPRB.EXE: tools/pathprb/pathprb.c tools/pathprb/pathref.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Raster fonts chosen, enlarged and drawn as on Windows 98; FONTPRB /C is
+# the check in the main run (docs/cleanroom/raster-fonts.md).
+$(B)/fontprb.h: tools/fontprb/mkfont.py tools/mkfon.py tools/mkcp.py
+	@mkdir -p $(B)
+	python3 $< > $@
+$(B)/FONTPRB.EXE: tools/fontprb/fontprb.c tools/fontprb/fontref.h $(B)/fontprb.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -I$(B) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Optional responsiveness probes. Keep them off the regular system disks.
 WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
 $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c

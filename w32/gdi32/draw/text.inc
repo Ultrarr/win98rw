@@ -18,13 +18,14 @@ static struct font *cur_font(struct dc *d)
         h = 1;
     if (f->lf.lfHeight < 0)
         h = -h;
-    if (!f->sface || f->sh != h) {
+    int w = f->lf.lfWidth ? imax(1, iabs(lwx(d, f->lf.lfWidth))) : 0;
+    if (!f->sface || f->sh != h || f->sw != w) {
         LOGFONTA lf = f->lf;
         lf.lfHeight = h;
-        if (lf.lfWidth)
-            lf.lfWidth = iabs(lwx(d, lf.lfWidth));
+        lf.lfWidth = w;
         f->sface = font_match(&lf);
         f->sh = h;
+        f->sw = w;
     }
     d->sfont = *f;
     d->sfont.face = f->sface ? f->sface : f->face;
@@ -52,6 +53,9 @@ static inline int char_w(const struct face *fc, u8 c)
     return fc->tt && fc->gt ? fc->gt->adv[c] : glyph_adv(fc, c);
 }
 
+/* the width GetCharWidth gives */
+static inline int char_wide(const struct face *fc, u8 c) { return char_w(fc, c) + fc->hang; }
+
 /* how far the bits of c reach from its origin */
 static int char_ink(const struct face *fc, u8 c)
 {
@@ -67,18 +71,13 @@ static int text_width(struct dc *d, const struct face *fc, const char *s, int n,
     if (gt) {
         for (int i = 0; i < n; i++)
             w += gt->adv[(u8)s[i]];
-        return w + n * d->extra;
-    }
-    for (int i = 0; i < n; i++)
-        w += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
-    return w;
-}
-
-/* one pixel of text or of an underline, already inside the clip */
-static inline void text_px(struct dc *d, int x, int y, u32 v)
-{
-    struct surf *s = d->s;
-    px_put(s, x, y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(s, x, y)) & bpp_mask(s->bpp));
+        w += n * d->extra;
+        if (d->extra < 0 && !fc->tt && n)       /* as on Windows 98 */
+            w -= d->extra;
+    } else
+        for (int i = 0; i < n; i++)
+            w += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+    return n ? w + fc->hang : 0;
 }
 
 /* the dword p with the colour f4 where the mask m is 0 */
@@ -222,10 +221,9 @@ static inline int text_vram(const struct surf *sf) { return drv_on && sf->is_scr
 
 /* The rows r0..r1 of one glyph at (gx, y), cut to the columns e->left to
  * e->right: where the surface is 8 bits per pixel and the eight pixels of
- * a glyph byte lie on it, glyph8 or (bold: made up by smearing each row
- * one pixel to the right) the same here; elsewhere pixel by pixel. */
+ * a glyph byte lie on it, glyph8; elsewhere pixel by pixel. */
 static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, int r0, int r1,
-                       const RECT *e, u32 fg, int fast, int bold)
+                       const RECT *e, u32 fg, int fast)
 {
     struct surf *sf = d->s;
     u32 f4 = (u8)fg * 0x01010101u;
@@ -244,44 +242,52 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
         }
         const u8 *col = g + (c0 / 8) * h;
         if (fast && px >= 0 && px + 8 <= sf->w) {
-            u8 *o = row(sf, y + r0) + px;
-            if (!bold) {
-                glyph8(o, sf->pitch, col + r0, r1 - r0, cm, f4);
-                continue;
-            }
-            for (int r = r0; r < r1; r++, o += sf->pitch) {
-                u32 bits = col[r];
-                bits |= bits >> 1;
-                if (c0 && (col[r - h] & 1))
-                    bits |= 0x80;
-                bits &= cm;
-                if (!bits)
-                    continue;
-                u32 m0 = xm[bits][0], m1 = xm[bits][1];
-                if (~m0)
-                    *(u32 *)o = ink(*(u32 *)o, m0, f4);
-                if (~m1)
-                    *(u32 *)(o + 4) = ink(*(u32 *)(o + 4), m1, f4);
-            }
+            glyph8(row(sf, y + r0) + px, sf->pitch, col + r0, r1 - r0, cm, f4);
             continue;
         }
-        int wide = d->rop2 == R2_COPYPEN && !fast && sf->bpp != 24 && sf->bpp >= 8;
+        int wide = !fast && sf->bpp != 24 && sf->bpp >= 8;
         for (int r = r0; r < r1; r++) {
-            u32 bits = col[r];
-            if (bold) {
-                bits |= bits >> 1;
-                if (c0 && (col[r - h] & 1))
-                    bits |= 0x80;
-            }
-            bits &= cm;
+            u32 bits = col[r] & cm;
             if (wide && bits) {             /* stores, no read */
                 put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
                 continue;
             }
             for (int c = 0; bits; bits = (bits << 1) & 0xFF, c++)
                 if (bits & 0x80)
-                    text_px(d, px + c, y + r, fg);
+                    px_put(sf, px + c, y + r, fg);
         }
+    }
+}
+
+static inline int lined(const struct font *f) { return f->lf.lfUnderline | f->lf.lfStrikeOut; }
+
+/* Underline and strikeout: th rows from *uy and *sy on, from the top of the
+ * text (-1: none). A raster font's as Windows 98 has them. */
+static __attribute__((noinline)) int text_lines(const struct font *f, int *uy, int *sy)
+{
+    const struct face *fc = f->face;
+    int th = fc->tt ? 1 : imax(1, fc->h / 12);
+    *uy = f->lf.lfUnderline ? fc->ascent + 1 : -1;
+    *sy = !f->lf.lfStrikeOut ? -1 : fc->tt ? fc->ascent / 2 + 1
+        : fc->ilead + 2 * (fc->ascent - fc->ilead) / 3 - th / 2;
+    return th;
+}
+
+/* those of the characters from x0 to x that are inside e */
+static __attribute__((noinline)) void line_part(struct dc *d, const struct font *f, int x0, int x, int y, const RECT *e, u32 fg)
+{
+    const struct face *fc = f->face;
+    int uy, sy, th = text_lines(f, &uy, &sy);
+    x += 2 * (fc->hang - fc->over);     /* bold: two pixels further than the text */
+    for (int k = 0; k < 2; k++) {
+        int top = k ? sy : uy;
+        if (top < 0)
+            continue;
+        /* under a made up italic a line is moved, it does not lean */
+        int right = fc->big && fc->over ? (fc->h - top) / 2 : 0;
+        for (int r = imax(y + top, e->top); r < imin(y + top + th, e->bottom); r++)
+            for (int c = imax(x0 + right, e->left); c < imin(x + right, e->right); c++)
+                px_put(d->s, c, r, fg);
     }
 }
 
@@ -291,13 +297,11 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
     const struct face *fc = f->face;
     const struct gtab *gt = face_glyphs(fc);
     struct surf *sf = d->s;
-    int h = fc->h, fast = d->rop2 == R2_COPYPEN && sf->bpp == 8 && !text_vram(sf);
-    int wide = d->rop2 == R2_COPYPEN && !fast && sf->bpp != 24 && sf->bpp >= 8;
+    int h = fc->h, fast = sf->bpp == 8 && !text_vram(sf);
+    int wide = !fast && sf->bpp != 24 && sf->bpp >= 8;
     int r0 = imax(0, e->top - y), r1 = imin(h, e->bottom - y);
-    int uy = f->lf.lfUnderline ? y + fc->ascent + 1 : -1, sy = f->lf.lfStrikeOut ? y + fc->ascent / 2 + 1 : -1;
-    int lines = (uy >= e->top && uy < e->bottom) || (sy >= e->top && sy < e->bottom);
-    int extra = d->extra;
-    if (gt && (fast || wide) && !f->bold && !lines && !dx && r0 < r1) {
+    int extra = d->extra, x0 = x;
+    if (gt && (fast || wide) && !dx && r0 < r1) {
         /* text8 (textw) draws what it can; a character cut by e or wider
          * than eight columns goes through glyph_rows */
         struct t8 t = { sf->bits + y * sf->pitch, gt, sf->pitch, extra, e->left, e->right, sf->w - 8, r0, r1,
@@ -309,31 +313,26 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
             u8 c = (u8)s[i];
             int w = gt->w[c], a = imax(r0, gt->top[c]), b = imin(r1, gt->bot[c]);
             if (a < b && x + w > e->left && x < e->right)
-                glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, fast, 0);
+                glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, fast);
             x += gt->adv[c] + extra;
         }
-        return;
-    }
-    for (int i = 0; i < n && x < e->right; i++) {
-        u8 c = (u8)s[i];
-        const u8 *g;
-        int w = glyph(fc, c, &g);
-        int adv = dx ? dx[i] : char_w(fc, c) + extra;
-        if (g && r0 < r1 && x + w > e->left)
-            glyph_rows(d, g, w, h, x, y, r0, r1, e, fg, fast, f->bold);
-        for (int k = 0; k < 2; k++) {
-            int ly_ = k ? sy : uy;
-            if (ly_ >= e->top && ly_ < e->bottom)
-                for (int cc = imax(x, e->left); cc < imin(x + adv, e->right); cc++)
-                    text_px(d, cc, ly_, fg);
+    } else
+        for (int i = 0; i < n && x < e->right; i++) {
+            u8 c = (u8)s[i];
+            const u8 *g;
+            int w = glyph(fc, c, &g);
+            if (g && r0 < r1 && x + w > e->left)
+                glyph_rows(d, g, w, h, x, y, r0, r1, e, fg, fast);
+            x += dx ? dx[i] : char_w(fc, c) + extra;
         }
-        x += adv;
-    }
+    if (lined(f))
+        line_part(d, f, x0, x, y, e, fg);
 }
 
 /* The string (w: its width) is drawn once for each rectangle of the
  * visible region it touches, cut to that rectangle (and to clip): rows
- * and columns are clipped per glyph, never pixel by pixel. */
+ * and columns are clipped per glyph, never pixel by pixel. The raster
+ * operation of SetROP2 is not for text, as on Windows 98. */
 static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s, int n, const INT *dx, int w, const RECT *clip)
 {
     const struct face *fc = f->face;
@@ -344,8 +343,10 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
         xm_init();
     u32 fg = dc_color(d, d->text);
     int right = x + w;
-    const struct gtab *gt = fc->tt ? face_glyphs(fc) : NULL;
-    if (gt && !dx && d->extra >= 0) {   /* TrueType: the bits may reach past the advance */
+    if (fc->big)
+        big_prep(fc, (const u8 *)s, n);
+    const struct gtab *gt = fc->tt || fc->over ? face_glyphs(fc) : NULL;
+    if (gt && !dx && d->extra >= 0) {   /* TrueType, italic: the bits may reach past the advance */
         if (fc->over)
             for (int i = 0, x1 = x; i < n; i++) {
                 u8 c = (u8)s[i];
@@ -353,7 +354,7 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
                     right = x1 + gt->w[c];
                 x1 += gt->adv[c] + d->extra;
             }
-    } else if (dx || d->extra < 0 || fc->tt) {   /* a glyph may reach past the next one's start */
+    } else if (dx || d->extra < 0 || fc->tt || fc->over) {   /* a glyph may reach past the next one's start */
         int x1 = x;
         right = x;
         for (int i = 0; i < n; i++) {
@@ -364,14 +365,22 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
         }
     }
     RECT box, e;
-    rc_set(&box, x, y, right, y + imax(fc->h, fc->ascent + 2));
+    int h = fc->h;
+    if (lined(f)) {
+        int uy, sy, th = text_lines(f, &uy, &sy);
+        h = imax(h, imax(uy, sy) + th);
+        right += fc->hang - fc->over;
+    }
+    rc_set(&box, x, y, right, y + h);
     for (int k = 0; k < d->eff.n; k++)
         if (rc_and(&e, &d->eff.r[k], &box) && (!clip || rc_and(&e, &e, clip)))
             text_part(d, f, x, y, s, n, dx, &e, fg);
 }
 
 /* SetTextJustification: the advances of s with the extra space given to
- * its spaces (device units); 0 when s has none */
+ * its spaces (device units); 0 when s has none. As on Windows 98 what the
+ * first k spaces get is the exact share rounded (a half down), also after
+ * the last of the breaks. */
 static int justify(struct dc *d, const struct face *fc, const char *s, int n, INT *out)
 {
     int spaces = 0;
@@ -379,12 +388,14 @@ static int justify(struct dc *d, const struct face *fc, const char *s, int n, IN
         spaces += s[i] == ' ';
     if (!spaces)
         return 0;
-    int each = d->jextra / d->jbreaks, rest = d->jextra % d->jbreaks, k = 0;
+    int b = iabs(d->jbreaks), e = d->jbreaks < 0 ? -d->jextra : d->jextra, k = 0, given = 0;
     for (int i = 0; i < n; i++) {
         out[i] = char_w(fc, (u8)s[i]) + d->extra;
-        if (s[i] == ' ' && k < d->jbreaks) {
-            out[i] += each + (k < rest ? 1 : 0);
-            k++;
+        if (s[i] == ' ') {
+            int all = 2 * ++k * iabs(e) + b - 1;
+            all = (e < 0 ? -1 : 1) * (all / (2 * b));
+            out[i] += all - given;
+            given = all;
         }
     }
     return 1;
@@ -432,7 +443,7 @@ EXPORT BOOL WINAPI W98RW_GdiTextInfo(HDC h, LPCSTR s, int n, struct w98rw_text *
     t->ascent = fc->ascent;
     t->lead = fc->elead;
     t->ave = fc->avgw;
-    const struct gtab *gt = d->jbreaks || d->extra < 0 ? NULL : face_glyphs(fc);
+    const struct gtab *gt = d->jbreaks || d->extra < 0 || fc->hang ? NULL : face_glyphs(fc);
     t->table = gt != NULL;
     if (gt)
         memcpy(t->adv, gt->adv, sizeof t->adv);
@@ -531,6 +542,18 @@ static BOOL text_path(struct dc *d, const struct face *fc, int X, int Y, const c
     return ok;
 }
 
+/* The background of a made up italic leans too: text w wide at X, Y, what
+ * is inside e */
+static void lean_back(struct dc *d, const struct face *fc, int X, int Y, int w, const RECT *e)
+{
+    for (int r = 0; r < fc->h; r += 2) {
+        RECT q;
+        rc_set(&q, X + fc->over - r / 2, Y + r, X + w - r / 2, Y + imin(r + 2, fc->h));
+        if (rc_and(&q, &q, e))
+            fill_rect(d, &q, dc_color(d, d->bk), R2_COPYPEN);
+    }
+}
+
 static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
 {
     struct dc *d = dc_get(h);
@@ -574,7 +597,10 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
         if (rc && (opt & ETO_CLIPPED))
             rc_and(&box, &box, &cl);
-        fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
+        if (f->face->big && f->face->over)
+            lean_back(d, f->face, X, Y, w, &box);
+        else
+            fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
     }
     draw_text(d, f, X, Y, s, (int)n, dx, w, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
 moved:
@@ -623,9 +649,10 @@ EXPORT_TURN BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, i
     int x = 0, k = 0;
     for (int i = 0; i < n; i++) {
         x += char_w(fc, (u8)s[i]) + d->extra;
-        int lxw = iabs(dwx(d, x));
-        if (lxw <= max)
-            k = i + 1;
+        int lxw = iabs(dwx(d, x + fc->hang));
+        if (fit && lxw > max)
+            break;
+        k = i + 1;
         if (dx)
             dx[i] = lxw;
     }
@@ -691,7 +718,7 @@ EXPORT BOOL WINAPI GetCharWidthA(HDC h, UINT a, UINT b, INT *w)
         all[i - a] = (char)i;
     face_prep(cur_font(d)->face, all, (int)imin((int)(b - a + 1), 256));
     for (UINT i = a; i <= b; i++)
-        w[i - a] = iabs(dwx(d, char_w(cur_font(d)->face, (u8)i)));
+        w[i - a] = iabs(dwx(d, char_wide(cur_font(d)->face, (u8)i)));
     return TRUE;
 }
 EXPORT BOOL WINAPI GetCharWidth32A(HDC h, UINT a, UINT b, INT *w) { return GetCharWidthA(h, a, b, w); }
@@ -701,50 +728,24 @@ EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
     if (!d || !w || b < a)
         return FALSE;
     const struct face *fc = cur_font(d)->face;
+    if (!fc->tt)                /* a raster font has none, as on Windows 98 */
+        return FALSE;
     for (UINT i = a; i <= b; i++) {
-        if (fc->tt && tt_abc(fc, i, &w[i - a]))
+        if (tt_abc(fc, i, &w[i - a]))
             continue;
         w[i - a].abcA = 0; w[i - a].abcB = (UINT)char_w(fc, (u8)i); w[i - a].abcC = 0;
     }
     return TRUE;
 }
-/* GetGlyphOutlineA. TrueType fonts: ttf.c. Raster fonts have no outlines:
- * GGO_METRICS and GGO_BITMAP (the glyph as it is drawn, rows from the
- * top, each a whole number of DWORDs) are answered from the bitmap, the
- * transformation in lpmat2 is not applied, and the other formats fail
- * with GDI_ERROR (our choice; Windows 98 answers only for TrueType
- * fonts). A synthesized bold glyph is reported as the normal one. */
+/* GetGlyphOutlineA: ttf.c. A raster font has no outlines, and Windows 98
+ * gives no metrics or bitmaps of its characters here either. */
 EXPORT DWORD WINAPI GetGlyphOutlineA(HDC h, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf,
                                      const MAT2 *mat)
 {
     struct dc *d = dc_get(h);
-    if (d && gm && cur_font(d)->face->tt)
-        return tt_glyph_outline(cur_font(d)->face, ch, fmt, gm, n, buf);
-    fmt &= ~(UINT)(GGO_GLYPH_INDEX | GGO_UNHINTED);
-    if (!d || !gm || (fmt != GGO_METRICS && fmt != GGO_BITMAP))
+    if (!d || !gm || !cur_font(d)->face->tt)
         return GDI_ERROR;
-    const struct face *fc = cur_font(d)->face;
-    const u8 *bits;
-    int w = glyph(fc, (u8)ch, &bits), hgt = fc->h;
-    gm->gmBlackBoxX = (UINT)(w ? w : 1);
-    gm->gmBlackBoxY = (UINT)(hgt ? hgt : 1);
-    gm->gmptGlyphOrigin.x = 0;
-    gm->gmptGlyphOrigin.y = fc->ascent;
-    gm->gmCellIncX = (short)w;
-    gm->gmCellIncY = 0;
-    if (fmt == GGO_METRICS)
-        return 0;
-    DWORD pitch = ((gm->gmBlackBoxX + 31) / 32) * 4, size = pitch * gm->gmBlackBoxY;
-    if (!n || !buf)
-        return size;
-    if (n < size)
-        return GDI_ERROR;
-    u8 *o = buf;
-    memset(o, 0, size);
-    for (int y = 0; bits && y < hgt; y++)
-        for (int c = 0; c < (w + 7) / 8; c++)   /* glyph bits: columns of 8 pixels, h bytes each */
-            o[y * pitch + c] = bits[c * hgt + y];
-    return size;
+    return tt_glyph_outline(cur_font(d)->face, ch, fmt, gm, n, buf);
 }
 
 EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)

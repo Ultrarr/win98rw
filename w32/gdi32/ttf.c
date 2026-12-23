@@ -624,7 +624,7 @@ static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp
     return &i->f;
 }
 
-/* The TrueType font for lf. *score: as font.c's face_score, or TT_NAMED
+/* The TrueType font for lf. *score: as font.c's face_cost, or TT_NAMED
  * when the name is one of ours: then it wins. */
 const struct face *tt_match(const LOGFONTA *lf, int *score)
 {
@@ -669,16 +669,15 @@ const struct face *tt_match(const LOGFONTA *lf, int *score)
     if (lf->lfOutPrecision == OUT_TT_ONLY_PRECIS)
         named = 1;
     /* named: it wins. Otherwise font.c weighs it against the raster fonts
-     * (5 lets a raster font of the exact size win; a name the raster
-     * fonts know wins too) */
+     * (187 lets a raster font of the size, or one row smaller, win) */
     if (named)
         *score = TT_NAMED;
     else if (lf->lfCharSet == OEM_CHARSET)
-        *score = 1000;
+        *score = 65000;
     else if (lf->lfOutPrecision == OUT_TT_PRECIS)
-        *score = -200;
+        *score = -1;
     else
-        *score = tt_system() ? 5 : 50;
+        *score = tt_system() ? 187 : 1875;
     int like = like_of(want, best);
     return instance(best, ppem_for(best, lf->lfHeight, like, bold), flags, cp, charset, like);
 }
