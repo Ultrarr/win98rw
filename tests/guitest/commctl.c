@@ -9,86 +9,11 @@
 #include "guitest.h"
 #include <commctrl.h>
 
-static void zero(void *p, size_t n)
-{
-    for (volatile BYTE *b = p; n--;)
-        *b++ = 0;
-}
 #ifdef COMMCTL_MAIN
-void *memset(void *p, int c, size_t n)
-{
-    for (volatile BYTE *b = p; n--;)
-        *b++ = (BYTE)c;
-    return p;
-}
+#define RECORDS_ALONE
 #endif
-
-static char rec[8000];
-static int nrec;
-static DWORD sum;
-
-static void put(const char *s)
-{
-    while (*s && nrec < (int)sizeof rec - 1)
-        rec[nrec++] = *s++;
-    rec[nrec] = 0;
-}
-static void put_d(const char *fmt, int a, int b, int c, int d)
-{
-    char t[128];
-    wsprintfA(t, fmt, a, b, c, d);
-    put(t);
-}
-/* the arguments are evaluated in their order */
-#define P1(f, a) put_d(f, (int)(a), 0, 0, 0)
-#define P2(f, a, b) do { int a_ = (int)(a), b_ = (int)(b); put_d(f, a_, b_, 0, 0); } while (0)
-#define P4(f, a, b, c, d) do { int a_ = (int)(a), b_ = (int)(b), c_ = (int)(c), d_ = (int)(d); put_d(f, a_, b_, c_, d_); } while (0)
-static void end_rec(void)
-{
-    for (int i = 0; i < nrec; i++)
-        sum = (sum << 5 | sum >> 27) ^ (BYTE)rec[i];
-#ifdef COMMCTL_MAIN
-    note(rec);
-#endif
-    nrec = 0;
-    rec[0] = 0;
-}
-static int screen_bits(void)
-{
-    HDC dc = GetDC(NULL);
-    int n = GetDeviceCaps(dc, BITSPIXEL);
-    ReleaseDC(NULL, dc);
-    return n;
-}
-/* want: the sum on Windows 98 SE, 0 where there is none to compare with */
-static void group(const char *name, DWORD want)
-{
-    char t[100];
-    if (nrec)
-        end_rec();
-    wsprintfA(t, "%s: sum %08lX", name, sum);
-#ifdef COMMCTL_MAIN
-    note(t);
-#else
-    /* the trees have the window texts' font: the system disk's is higher */
-    static int height;
-    if (!height) {
-        TEXTMETRICA tm;
-        HDC dc = GetDC(NULL);
-        HGDIOBJ old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-        GetTextMetricsA(dc, &tm);
-        SelectObject(dc, old);
-        ReleaseDC(NULL, dc);
-        height = tm.tmHeight;
-    }
-    if (height != 13 && name[0] == 't')
-        want = 0;
-    if (want && sum != want)
-        fail(265, t);
-#endif
-    (void)want;
-    sum = 0;
-}
+#define RECORDS_CHECK 265
+#include "records.h"
 
 /* ---------------------------------------------------------------- image lists */
 
@@ -1364,7 +1289,7 @@ static void tree_places(void)
     end_rec();
     il_destroy(big);
     il_destroy(sm);
-    group("tree places", 0xFAD6E4EF);
+    group("tree places", in_font(0xFAD6E4EF));
 }
 
 static void step(const char *what, LRESULT r)
@@ -1474,7 +1399,7 @@ static void tree_expansion(void)
     kill_at = 0;
     end_rec();
     logging = 0;
-    group("tree expansion", 0x6556A1D0);
+    group("tree expansion", in_font(0x6556A1D0));
 }
 
 static void tree_items(void)
@@ -1614,7 +1539,7 @@ static void tree_items(void)
     P2(" %d %d", T(TVM_SORTCHILDREN, 0, by_name('C')), T(TVM_SORTCHILDREN, 0, by_name('F')));
     end_rec();
     logging = 0;
-    group("tree items", 0xAB0612B8);
+    group("tree items", in_font(0xAB0612B8));
 }
 
 static void typed(int vk)
@@ -1787,7 +1712,7 @@ static void tree_input(void)
         put_scroll();
         end_rec();
     }
-    group("tree input", 0x44E6573B);
+    group("tree input", in_font(0x44E6573B));
 }
 
 static void put_edit(HWND e)
@@ -1903,7 +1828,7 @@ static void tree_labels(void)
     put_edit((HWND)T(TVM_EDITLABELA, 0, 0));
     end_rec();
     logging = 0;
-    group("tree labels", 0x9DB2C63E);
+    group("tree labels", in_font(0x9DB2C63E));
 }
 
 static void tree_deeper(void)
@@ -2018,7 +1943,7 @@ static void tree_deeper(void)
         }
         end_rec();
     }
-    group("tree deeper", 0x3C52C7C8);
+    group("tree deeper", in_font(0x3C52C7C8));
 }
 
 /* the same colour on a screen of any depth */
@@ -2128,7 +2053,7 @@ static void tree_drawn(void)
         end_rec();
     }
     /* GDI32 reads 808080 back as another grey at 16 bits a pixel */
-    group("tree drawn", screen_bits() == 16 ? 0 : 0x9B99109F);
+    group("tree drawn", in_font(screen_bits() == 16 ? 0 : 0x9B99109F));
 }
 
 static void tree_settings(void)
@@ -2197,7 +2122,7 @@ static void tree_settings(void)
     }
     P1(" class style %x", GetClassLongA(tree, GCL_STYLE));
     end_rec();
-    group("tree settings", 0xC23C84F4);
+    group("tree settings", in_font(0xC23C84F4));
 }
 
 void test_commctl(void)
@@ -2252,50 +2177,6 @@ void test_commctl(void)
 }
 
 #ifdef COMMCTL_MAIN
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-void note(const char *what) { say("CCTEST: "); say(what); say("\r\n"); }
-void fail(int n, const char *what)
-{
-    note("FAIL");
-    note(what);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 1000 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
-void WINAPI start(void)
-{
-    /* CCTEST 16: with the desktop at that many bits a pixel */
-    const char *c = GetCommandLineA();
-    int bpp = 0;
-    while (*c)
-        c++;
-    for (int k = 1; c[-1] >= '0' && c[-1] <= '9'; k *= 10)
-        bpp += (*--c - '0') * k;
-    if (bpp && *--c == ' ') {
-        DEVMODEA m;
-        zero(&m, sizeof m);
-        m.dmSize = sizeof m;
-        m.dmBitsPerPel = (DWORD)bpp;
-        m.dmPelsWidth = 640;
-        m.dmPelsHeight = 480;
-        m.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
-        ChangeDisplaySettingsA(&m, 0);
-    }
-    P1("%d bits", screen_bits());
-    note(rec);
-    nrec = 0;
-    test_commctl();
-    note("done");
-    ExitProcess(0);
-}
+/* CCTEST 16: with the desktop at that many bits a pixel */
+RECORDS_MAIN("CCTEST", test_commctl)
 #endif

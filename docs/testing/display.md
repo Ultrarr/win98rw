@@ -271,6 +271,19 @@ checks the bitmaps' cases against `tools/hatchprb/hatchref.h` and ends
 `tools/hatchprb/mkref.py WIN98.LOG WIN98RW.LOG`. The rules and the
 remaining differences are in [cleanroom/hatches.md](../cleanroom/hatches.md).
 
+### Comparing paths, regions and brushes with Windows 98
+
+`build/PATHPRB.EXE` (`make images`) runs 1238 cases of paths, widened
+pens, regions, clipping, brush objects, brushes on 1-bit bitmaps, pies,
+chords and stretched monochrome bitmaps, and logs a CRC and the answers of
+each. Without switches it also writes `C:\PATHPRB.LOG` (appended), for a
+run from the Windows 98 StartUp folder; `/T` logs to port E9h only, `/A`
+logs every case in full. The main run (test.img) and `make test-gdi32` run
+`PATHPRB /T /C`, which checks each line against `tools/pathprb/pathref.h`
+and ends `PATHPRB: PASS`. After a deliberate change remake the file with
+`tools/pathprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/pathprb/pathref.h`. The rules
+and the remaining differences are in [cleanroom/paths.md](../cleanroom/paths.md).
+
 ### Comparing Flip with Windows 98
 
 Build `build/FLIPPROBE.EXE` with `make images`. On the default device

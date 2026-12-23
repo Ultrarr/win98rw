@@ -477,6 +477,12 @@ GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
 W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
+GDI32's `brush`, `path` and `clipping` were compared with SE line by line afterwards. They
+now fail in 33, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
+fail on SE too, two in `brush` come from the lock count of `GlobalFlags`. The rules are
+in [paths.md](../cleanroom/paths.md), the probe is
+[PATHPRB](display.md#comparing-paths-regions-and-brushes-with-windows-98).
+
 ## Responsiveness on the 486
 
 For [I09](../plan/hardware.md#i-performance) compare each change with
@@ -1527,6 +1533,43 @@ For image lists:
 Not copied: on a desktop with more than 8 bits a pixel SE drags a picture of 16 bits a pixel and leaves some of its
 pixels on the screen, and it lets the white of a picture without a mask through in an icon. The 37 failures of Wine's `comctl32:imagelist` that are left come
 from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from functions of version 6.
+
+#### List view
+
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in nine groups: styles and
+settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
+lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
+CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
+no-break spaces.
+
+What the records show, beyond the documentation:
+
+- An item of an icon view gets its position when one is first needed: the first free slot. A label covers more slots only
+  once it was measured, one with `LVS_NOLABELWRAP` always. Changing between the icon views keeps the slots.
+- A label of the icon view shows two lines, the second with "..."; the lines that are not shown still count for the
+  scroll range.
+- The first extended style leaves two empty rows of pixels under a report's header for good. `LVS_EX_GRIDLINES` draws in them.
+- A row is as high as the font or the tallest of the small and the state image, and 1. Images stand at its top.
+  A state image ends where the item's image does; in a report it is cut to the image's height.
+- `LVN_ITEMCHANGING` comes for every state change, also for one that changes nothing; `LVN_ITEMCHANGED` only after a change.
+  The focus leaves the old item before the new one has it.
+- A press on an item of a selection keeps the others until the button is up. A double click never selects.
+- `LVM_INSERTITEM` with a negative index gives -1, but in a sorted list index 0. A sorted list refuses `LPSTR_TEXTCALLBACK`.
+- A virtual report asks for `LVIF_INDENT` to say where an item is. `LVN_ODFINDITEM` names the item to begin with, not the one before it.
+- Check boxes are flat, 13 pixels, in `COLOR_GRAYTEXT`, and their image list goes with the list view, whatever the styles say.
+- Icons are painted from the last to the first, each label with the background colour.
+- `DrawEdge` with `BF_SOFT`, which the header uses, has the two light and the two dark colours the other way round. An
+  edge that is raised and sunken at once is not drawn.
+
+Not copied: `LVM_SCROLL` past the last column of a list. The 12 failures of Wine's `comctl32:listview`
+are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
+before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
+
+#### Month calendar
+
+Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL` and `MCM_SETTODAY` paint at once. Of the 7
+failures left in Wine's `comctl32:monthcal` three are manifests, as on SE, and four an additional
+`WM_NCPAINT` from USER32.
 
 ### Comparing write completion on the 486
 

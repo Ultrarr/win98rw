@@ -86,6 +86,7 @@
 | `SCRPAINT` | `tools/scrpaint/scrpaint.c` | [drawing on the screen through the driver](../testing/gd5429.md#drawing-through-the-driver-h08d): pixels read back alone, beside a second process, across mode changes and full-screen DOS, `ScrollDC` |
 | `SHEETPRB` | `tools/sheetprb/sheetprb.c` | what property sheets and wizards tell their pages and where everything stands, [compared with Windows 98 SE](../testing/win32.md#property-sheets-and-wizards) |
 | `HATCHPRB /T /C` | `tools/hatchprb/hatchprb.c` | compares hatched brushes and brush origins in seven bitmap formats with the [reference cases](../cleanroom/hatches.md) |
+| `PATHPRB /T /C` | `tools/pathprb/pathprb.c` | compares paths, widened pens, regions, clipping, brush objects and stretched monochrome bitmaps with the [reference cases](../cleanroom/paths.md) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
 | `KDRVTEST` | `tests/kdrvtest.c` | the kernel's services for chip drivers: the frame buffer mapped uncached, write combining and cached; with QEMU's edu device an interrupt acknowledged through its registers and DMA both ways through contiguous memory |
@@ -135,6 +136,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | DLGTEST | [dialogs.c](../../tests/guitest/dialogs.c) | GUITEST's checks of [dialogs and menus](../testing/win32.md#dialogs-and-menus) alone, for Windows 98 SE too; prints what a program sees |
 | LISTTEST | [lists.c](../../tests/guitest/lists.c) | GUITEST's checks of [list boxes and combo boxes](../testing/win32.md#list-boxes-and-combo-boxes) alone, for Windows 98 SE too; prints what a program sees. The wanted texts are in [lists-se.h](../../tests/guitest/lists-se.h) |
 | CCTEST | [commctl.c](../../tests/guitest/commctl.c) | GUITEST's checks of [image lists and the tree view](../testing/win32.md#common-controls) alone, for Windows 98 SE too; prints every record |
+| LVTEST | [listview.c](../../tests/guitest/listview.c) | GUITEST's checks of [the list view](../testing/win32.md#list-view) alone, for Windows 98 SE too; prints every record |
 | LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way |
 | VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |

@@ -227,6 +227,7 @@ static const struct { u16 emf, wmf; u8 n, colors; } ops[] = {
     [MFO_EXCLUDECLIP] = { 29, 0x0415, 4, 0 },
     [MFO_OFFSETCLIP] = { 26, 0x0220, 2, 0 },
     [MFO_SETARCDIRECTION] = { 57, 0, 1, 0 },
+    [MFO_SETMETARGN] = { 28, 0, 0, 0 },
     [MFO_BEGINPATH] = { 59, 0, 0, 0 },
     [MFO_ENDPATH] = { 60, 0, 0, 0 },
     [MFO_CLOSEFIGURE] = { 61, 0, 0, 0 },
@@ -404,9 +405,10 @@ static int obj_record(struct mfrec *m, HGDIOBJ h)
     } else if (type == O_BRUSH) {
         LOGBRUSH lb = { 0 };
         GetObjectA(h, sizeof lb, &lb);
-        if (lb.lbStyle == BS_PATTERN && lb.lbHatch) {
+        if (g->u.brush.style == BS_PATTERN && g->u.brush.pattern) {
+            HBITMAP pat = g->u.brush.pattern;
             BITMAP bm = { 0 };
-            GetObjectA((HGDIOBJ)lb.lbHatch, sizeof bm, &bm);
+            GetObjectA(pat, sizeof bm, &bm);
             u32 size, hdr;
             u32 use = DIB_RGB_COLORS;
             struct brush_dib *own = g->u.brush.dib;
@@ -416,7 +418,7 @@ static int obj_record(struct mfrec *m, HGDIOBJ h)
                 hdr = own->hdr;
                 use = own->use;
             } else
-                dib = dib_of(NULL, (HBITMAP)lb.lbHatch, 0, 0, bm.bmWidth, bm.bmHeight, &size, &hdr);
+                dib = dib_of(NULL, pat, 0, 0, bm.bmWidth, bm.bmHeight, &size, &hdr);
             if (own || dib) {
                 const u8 *from = own ? own->data : dib;
                 if (m->wmf) {
@@ -964,6 +966,11 @@ static HDC rec_new(int wmf, HDC ref, const char *file, const RECT *frame, const 
     }
     struct dc *d = dc_get(h);
     d->mf = m;
+    d->rec = wmf ? REC_WMF : REC_EMF;
+    RECT all;
+    rc_set(&all, 0, 0, screen.w, screen.h);
+    rl_set(&d->vis, &all);
+    dc_update(d);
     m->next = mf_recorders;
     mf_recorders = m;
     return h;
@@ -2000,7 +2007,7 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
             break;
         POINT *pt = tpoints(e, p + 20, n, small);
         if (pt)
-            PolyDraw(dc, pt, p + 20 + n * (small ? 4 : 8), (int)n);
+            gdi_polydraw(dc, pt, p + 20 + n * (small ? 4 : 8), (int)n);
         mem_free(pt);
         break;
     }
@@ -2028,6 +2035,7 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
     case 26: OffsetClipRgn(dc, tlen(e, I(0), 0), tlen(e, I(1), 1)); break;
     case 27: tpt(e, I(0), I(1), &x, &y); MoveToEx(dc, x, y, NULL); break;
     case 54: tpt(e, I(0), I(1), &x, &y); LineTo(dc, x, y); break;
+    case 28: SetMetaRgn(dc); break;
     case 29: case 30:
         trect(e, p, &rc);
         if (rc.left > rc.right) { int q = rc.left; rc.left = rc.right; rc.right = q; }
@@ -2174,7 +2182,7 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         if (type == 45) Arc(dc, rc.left, rc.top, rc.right, rc.bottom, x, y, x2, y2);
         else if (type == 46) Chord(dc, rc.left, rc.top, rc.right, rc.bottom, x, y, x2, y2);
         else if (type == 47) Pie(dc, rc.left, rc.top, rc.right, rc.bottom, x, y, x2, y2);
-        else ArcTo(dc, rc.left, rc.top, rc.right, rc.bottom, x, y, x2, y2);
+        else gdi_arcto(dc, rc.left, rc.top, rc.right, rc.bottom, x, y, x2, y2);
         break;
     }
     case 41: {                                  /* ANGLEARC: as an arc from the current point */
@@ -2183,8 +2191,7 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         float a0, sw;
         memcpy(&a0, p + 12, 4);
         memcpy(&sw, p + 16, 4);
-        extern BOOL WINAPI AngleArc(HDC, int, int, DWORD, FLOAT, FLOAT);
-        AngleArc(dc, x, y, (DWORD)rad, a0, sw);
+        gdi_anglearc(dc, x, y, (DWORD)rad, a0, sw);
         break;
     }
     case 53: tpt(e, I(0), I(1), &x, &y); ExtFloodFill(dc, x, y, U(2), U(3)); break;
@@ -2478,13 +2485,4 @@ EXPORT HENHMETAFILE WINAPI SetWinMetaFileBits(UINT n, const BYTE *b, HDC ref, co
     PlayMetaFile(rec, wm);
     DeleteMetaFile(wm);
     return CloseEnhMetaFile(rec);
-}
-
-/* the meta region: the clipping region becomes it (as on Windows 98,
- * which keeps one per DC; here it is the clip region itself) */
-EXPORT int WINAPI SetMetaRgn(HDC dc) { return GetClipBox(dc, &(RECT){ 0, 0, 0, 0 }); }
-EXPORT int WINAPI GetMetaRgn(HDC dc, HRGN r)
-{
-    (void)dc;
-    return r ? (SetRectRgn(r, 0, 0, 0, 0), 0) : 0;
 }

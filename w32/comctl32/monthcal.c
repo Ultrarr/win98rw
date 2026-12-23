@@ -43,12 +43,11 @@ static long dnum(int y, int m, int d)
 
 static void dfrom(long n, int *y, int *m, int *d)
 {
-    long yy = (10000L * n + 14780) / 3652425;
-    long doy = n - (365 * yy + yy / 4 - yy / 100 + yy / 400);
-    if (doy < 0) {
-        yy--;
-        doy = n - (365 * yy + yy / 4 - yy / 100 + yy / 400);
-    }
+    /* whole 400 year eras first, so that nothing leaves 32 bits */
+    long era = n / 146097, doe = n % 146097;
+    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long yy = era * 400 + yoe;
     long mi = (100 * doy + 52) / 3060;
     long mm = (mi + 2) % 12 + 1;
     yy += (mi + 2) / 12;
@@ -971,6 +970,7 @@ LRESULT WINAPI monthcal_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         c->cur = s;
         show_date(h, c, &s);
         InvalidateRect(h, NULL, FALSE);
+        UpdateWindow(h);        /* the new day shows before the message returns */
         return TRUE;
     }
     case MCM_GETMAXSELCOUNT:
@@ -1068,6 +1068,7 @@ LRESULT WINAPI monthcal_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             c->today_set = 1;
             metrics(h, c);
             InvalidateRect(h, NULL, FALSE);
+            UpdateWindow(h);
         }
         return 0;
     case MCM_GETTODAY:

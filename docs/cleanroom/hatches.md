@@ -32,8 +32,9 @@ tile's own coordinates (x, y from 0 to 7) these pixels are lines:
 | `HS_CROSS` | x = 4 or y = 4 |
 | `HS_DIAGCROSS` | x = y or x + y = 7 |
 
-The mapping mode does not scale the tile. A style past `HS_DIAGCROSS`
-fills as a solid brush of the colour, dithered as one.
+The mapping mode does not scale the tile. `CreateHatchBrush` gives a brush
+for any style, and `GetObject` gives back that style. One outside the
+table fills as a solid brush of the colour, dithered as one.
 
 ## Colours and background mode
 
@@ -74,14 +75,8 @@ This holds for hatches, pattern brushes and dithered colours alike.
   `UnrealizeObject` and `SetBrushOrgEx` before they select it, which gives
   the same picture here. Our choice: a brush takes the DC's origin at
   each selection (HATCHPRB's `reselect` and `unselected`).
-- `CreateHatchBrush` gives a brush for any style on Windows 98, and
-  `GetObject` gives back that style. win98rw refuses styles below 0 and
-  above 11, and calls 6 to 11 solid.
 - A metafile records region fills as `PatBlt`, so they play back with the
   background.
-- HATCHPRB also shows differences that are not the brush's: the
-  [outlines of pies and chords](pens.md#limits), the source colours of a
-  `StretchBlt` from a monochrome bitmap with a brush, solid colours on
-  1-bit surfaces (Windows dithers them), and the dither of some solid
-  colours on the 8-bit screen, where a channel has one pixel in 64 more
-  than on Windows.
+- The dither of some solid colours on the 8-bit screen: a channel has one
+  pixel in 64 more or less than on Windows (`RGB(100, 50, 30)` is 50, 25
+  and 15 of 64, on Windows 50, 24 and 14).
