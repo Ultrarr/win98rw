@@ -94,16 +94,31 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     if (title && !IS_INTRESOURCE(title))
         wnd_set_text(w, title);
     int show = SW_SHOW;
-    if (!(style & WS_CHILD)) {
+    DWORD su[2];
+    if (style & WS_POPUP) {
+        /* no default place or size, as on Windows 98 */
+        if (x == (int)CW_USEDEFAULT) x = y = 0;
+        if (cx == (int)CW_USEDEFAULT) cx = cy = 0;
+    } else if (!(style & WS_CHILD)) {
         if (x == (int)CW_USEDEFAULT) {
             /* with a default place y says how to show a WS_VISIBLE window
              * (CreateWindow in the SDK); 0 leaves it hidden */
-            if (y != (int)CW_USEDEFAULT && !(style & WS_POPUP)) show = y;
-            x = 16 + (cascade % 8) * 24;
-            y = 16 + (cascade % 8) * 24;
-            cascade++;
+            if (y != (int)CW_USEDEFAULT) show = y;
+            /* the place and the size the program was started with go to the
+             * first window that asks for a default one, each once */
+            if (k32_start_use(STARTF_USEPOSITION, su)) {
+                x = (int)su[0];
+                y = (int)su[1];
+            } else {
+                x = 16 + (cascade % 8) * 24;
+                y = 16 + (cascade % 8) * 24;
+                cascade++;
+            }
         }
-        if (cx == (int)CW_USEDEFAULT) {
+        if (cx == (int)CW_USEDEFAULT && k32_start_use(STARTF_USESIZE, su)) {
+            cx = (int)su[0];
+            cy = (int)su[1];
+        } else if (cx == (int)CW_USEDEFAULT) {
             cx = scr_w * 3 / 4;
             cy = scr_h * 3 / 4;
         }
@@ -310,8 +325,25 @@ static void maximize(struct wnd *w, int show)
 }
 
 static BOOL show_window(HWND h, int cmd);
+/* The first ShowWindow of a window with a caption and no owner uses up the
+ * way to show it that the program was started with (STARTUPINFO's
+ * wShowWindow). It replaces only the ordinary ways: SW_SHOWNORMAL, SW_SHOW
+ * and SW_SHOWDEFAULT (tools/startprob, compared with Windows 98 SE). */
+static int start_show(HWND h, int cmd)
+{
+    struct wnd *w = W(h);
+    DWORD v[2];
+    if (!w || (w->style & WS_CHILD) || w->owner || !has_caption(w) || w->pid != ME() ||
+        !k32_start_use(STARTF_USESHOWWINDOW, v))
+        return cmd;
+    if (cmd != SW_SHOWNORMAL && cmd != SW_SHOW && cmd != SW_SHOWDEFAULT)
+        return cmd;
+    return v[0] == SW_SHOWDEFAULT ? SW_SHOWNORMAL : (int)v[0];
+}
+
 EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
 {
+    cmd = start_show(h, cmd);
     if (USER_WAITS() && cmd != SW_HIDE) {
         /* its title is drawn below, where others may not run */
         struct wnd *t = W(h);

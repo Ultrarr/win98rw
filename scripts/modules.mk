@@ -1,6 +1,6 @@
 # Short local iterations. Keep all compiler flags and prerequisites in mk/.
 MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d w16 sound registry shell serial
-WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit
+WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start
 SUITES := kernel dpmi $(WINDOWS_SUITES)
 BUILDS := kernel dpmi $(MODULES_WITH_TESTS) input wdm usb
 .PHONY: help $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
@@ -48,6 +48,8 @@ FILES_gdi32 := $(GUI_FILES) PENPROBE.EXE HATCHPRB.EXE
 FILES_user32 := $(GUI_FILES)
 FILES_user32-edit := GUITEST.EXE
 FILES_exit := EXITPROB.EXE STKPROBE.EXE
+FILES_start := STRTPROB.EXE STRTPRBW.EXE STRTPRBD.COM DOSPRMPT.EXE W16RUN.EXE W16HOST.DLL VERSION.DLL WINMM.DLL COMCTL32.DLL OLE32.DLL MPR.DLL \
+               LZ32.DLL CTL3D32.DLL
 FILES_dosloop := DOSCYCLE.EXE COMCTL32.DLL OLE32.DLL MPR.DLL LZ32.DLL CTL3D32.DLL DOSPRMPT.EXE
 FILES_ddraw := $(HAL_FILES) DXTEST.EXE
 FILES_ddraw-hal := $(HAL_FILES) W16BANK.DRV W16RECT.DRV W16HIGH.DRV VXDTEST.COM

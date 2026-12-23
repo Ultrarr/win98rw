@@ -526,24 +526,33 @@ EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
 
 EXPORT BOOL WINAPI DisableThreadLibraryCalls(HMODULE h) { (void)h; return TRUE; }
 
+/* What CreateProcess was given, as it was given: Windows 98 changes neither
+ * cb nor fields whose flag is not set (tools/startprob) */
 EXPORT VOID WINAPI GetStartupInfoA(LPSTARTUPINFOA si)
 {
+    if (cur->si) {
+        *si = *cur->si;
+        return;
+    }
     memset(si, 0, sizeof *si);
     si->cb = sizeof *si;
-    si->dwFlags = STARTF_USESTDHANDLES;
-    si->wShowWindow = SW_SHOWNORMAL;
-    si->hStdInput = std_h[0];
-    si->hStdOutput = std_h[1];
-    si->hStdError = std_h[2];
 }
 
-/* Windows 98 exports it too; its strings are left out (NULL) */
+/* Windows 98 only fails it (error 120) and leaves the caller's structure as
+ * it was; here it is filled in, without the strings (NULL) */
 EXPORT VOID WINAPI GetStartupInfoW(LPSTARTUPINFOW si)
 {
     STARTUPINFOA a;
     GetStartupInfoA(&a);
     memset(si, 0, sizeof *si);
     si->cb = sizeof *si;
+    si->dwX = a.dwX;
+    si->dwY = a.dwY;
+    si->dwXSize = a.dwXSize;
+    si->dwYSize = a.dwYSize;
+    si->dwXCountChars = a.dwXCountChars;
+    si->dwYCountChars = a.dwYCountChars;
+    si->dwFillAttribute = a.dwFillAttribute;
     si->dwFlags = a.dwFlags;
     si->wShowWindow = a.wShowWindow;
     si->hStdInput = a.hStdInput;
@@ -948,6 +957,8 @@ u32 k32_run_exe(struct module *m)
     if (!st)
         return 252;
     t->teb.seh = (void *)-1;
+    if (cur->con_title && nt->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI)
+        SetConsoleTitleA(cur->si->lpTitle);
     dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
     u32 code = k32_call_on_stack(m->entry, st + ss - 16);
     end_ahead(KIO_MAYWAIT);
