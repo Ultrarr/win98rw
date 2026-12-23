@@ -50,6 +50,7 @@ struct ttinst {
     struct face f;              /* what draw.c and font.c see; f.tt points here */
     struct ttfont *font;
     int ppem, flags, cp;        /* flags: W98TT_BOLD/ITALIC; cp 0: symbol */
+    int xppem;                  /* pixels an em across, when lfWidth asked for others; else 0 */
     int like;                   /* the face of Windows it stands in for (SE_ARIAL ...) */
     const u16 *uni;             /* byte -> character */
     struct gtab *gt;            /* made on first use; dropped with the glyphs */
@@ -61,6 +62,7 @@ struct ttinst {
     struct ttinst *next;
 };
 #define NO_LEFT (-128)
+#define XPPEM_MAX 250           /* a glyph's width is kept in a byte */
 struct chunk { struct chunk *next; unsigned used, size; u8 d[]; };
 static struct ttinst *insts;
 static u32 tt_bytes, tt_clock;
@@ -444,6 +446,15 @@ static const char *family_of(const char *name)
     return NULL;
 }
 
+/* a name of ours for a raster font of Windows */
+static int raster_name(const char *name)
+{
+    for (unsigned i = 0; i < sizeof tt_alias / sizeof tt_alias[0]; i++)
+        if (tt_alias[i].sys && !stricmp_(name, tt_alias[i].name))
+            return !family_known(name);
+    return 0;
+}
+
 int tt_family(const char *name) { return family_of(name) != NULL; }
 
 /* byte -> character for each code page we know */
@@ -604,21 +615,42 @@ static int ppem_for(const struct ttfont *t, int h, int like, int bold)
     return p < 1 ? 1 : p > max ? max : p;
 }
 
-static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp, int charset, int like)
+/* The width asked for is the average one. Windows stretches by it over the
+ * font's own average in whole pixels, and hints with whole pixels an em. */
+static int xppem_for(const struct face *own, int ppem, int width)
 {
+    if (!width || width == own->avgw)
+        return 0;
+    return imax(1, imin(ppem * width / own->avgw, XPPEM_MAX));
+}
+
+static const struct face *instance(struct ttfont *t, int ppem, int width, int flags, int cp, int charset, int like)
+{
+    struct face own;
+    int xppem = 0;
+    if (width) {
+        inst_metrics(&own, t, ppem, flags, like);
+        xppem = xppem_for(&own, ppem, width);
+    }
     for (struct ttinst *i = insts; i; i = i->next)
-        if (i->font == t && i->ppem == ppem && i->flags == flags && i->cp == cp && i->like == like)
+        if (i->font == t && i->ppem == ppem && i->xppem == xppem && (!xppem || i->f.avgw == width) && i->flags == flags && i->cp == cp && i->like == like)
             return &i->f;
     struct ttinst *i = mem_alloc(sizeof *i);
     if (!i)
         return NULL;
     i->font = t;
     i->ppem = ppem;
+    i->xppem = xppem;
     i->flags = flags;
     i->cp = cp;
     i->like = like;
     i->uni = cp ? uni_for(cp) : NULL;
     inst_metrics(&i->f, t, ppem, flags, like);
+    if (xppem) {
+        i->f.maxw = imax(width, mul_div(i->f.maxw, width, i->f.avgw));
+        i->f.avgw = width;
+        i->f.pixw = t->fixed ? width : 0;
+    }
     i->f.charset = charset;
     i->f.tt = i;
     i->next = insts;
@@ -691,7 +723,10 @@ const struct face *tt_match(const LOGFONTA *lf, int *score)
     else
         *score = tt_system() ? 187 : 1875;
     int like = like_of(want, best);
-    return instance(best, ppem_for(best, lf->lfHeight, like, bold), flags, cp, charset, like);
+    /* a name that stands for a raster font keeps its width: Windows only
+     * repeats such a font's pixels */
+    int width = raster_name(want) ? 0 : imax(0, imin(iabs(lf->lfWidth), XPPEM_MAX));
+    return instance(best, ppem_for(best, lf->lfHeight, like, bold), width, flags, cp, charset, like);
 }
 
 /* ------------------------------------------------------------ glyphs */
@@ -768,6 +803,9 @@ static u8 *pool_get(struct ttinst *i, unsigned n)
     return p;
 }
 
+/* the size for W98TTF.DLL */
+static int size_of(const struct ttinst *i) { return W98TT_SIZE(i->ppem, i->xppem); }
+
 static int font_open(struct ttfont *t)
 {
     if (!t->ft && !t->ft_failed) {
@@ -796,7 +834,7 @@ static void make(struct ttinst *i, u8 c)
     gt->bits[c] = NULL;
     gt->top[c] = gt->bot[c] = 0;
     i->left[c] = NO_LEFT;
-    if (!ft_glyph(i->font->ft, i->ppem, fl, code, &g)) {
+    if (!ft_glyph(i->font->ft, size_of(i), fl, code, &g)) {
         gt->w[c] = gt->adv[c] = (u8)imin(255, i->f.avgw);
         return;
     }
@@ -1137,7 +1175,7 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
         fl |= W98TT_UNHINTED;
     fmt &= ~(UINT)(GGO_GLYPH_INDEX | GGO_UNHINTED);
     struct w98tt_glyph g;
-    if (!ft_glyph(i->font->ft, i->ppem, fl, code, &g))
+    if (!ft_glyph(i->font->ft, size_of(i), fl, code, &g))
         return GDI_ERROR;
     gm->gmBlackBoxX = (UINT)(g.w ? g.w : 1);
     gm->gmBlackBoxY = (UINT)(g.h ? g.h : 1);
@@ -1173,7 +1211,7 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
     }
     case GGO_NATIVE: case GGO_BEZIER: {
         struct w98tt_outline ol;
-        if (!ft_outline(i->font->ft, i->ppem, fl, code, &ol))
+        if (!ft_outline(i->font->ft, size_of(i), fl, code, &ol))
             return GDI_ERROR;
         DWORD size = outline_out(&ol, fmt == GGO_BEZIER, NULL, 0);
         if (!n || !buf)
@@ -1199,7 +1237,7 @@ int tt_abc(const struct face *f, UINT ch, ABC *abc)
         return 1;
     }
     unsigned code = code_of(i, (u8)ch, &fl);
-    if (!font_open(i->font) || !ft_glyph(i->font->ft, i->ppem, fl, code, &g))
+    if (!font_open(i->font) || !ft_glyph(i->font->ft, size_of(i), fl, code, &g))
         return 0;
     abc->abcA = g.w ? g.left : 0;
     abc->abcB = (UINT)(g.w ? g.w : 0);
@@ -1221,6 +1259,7 @@ static struct ttinst *cur_tt(HDC h)
 }
 
 static int scale(const struct ttinst *i, int v) { return mul_div(v, i->ppem, i->font->upem); }
+static int scale_x(const struct ttinst *i, int v) { return mul_div(v, i->xppem ? i->xppem : i->ppem, i->font->upem); }
 
 EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m)
 {
@@ -1257,21 +1296,21 @@ EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m)
     o.otmLineGap = (UINT)imax(0, scale(i, bes16(t->os2 + 72)));
     o.otmsCapEmHeight = (UINT)scale(i, bes16(t->os2 + 88));
     o.otmsXHeight = (UINT)scale(i, bes16(t->os2 + 86));
-    o.otmrcFontBox.left = scale(i, bes16(t->head + 36));
+    o.otmrcFontBox.left = scale_x(i, bes16(t->head + 36));
     o.otmrcFontBox.bottom = scale(i, bes16(t->head + 38));
-    o.otmrcFontBox.right = scale(i, bes16(t->head + 40));
+    o.otmrcFontBox.right = scale_x(i, bes16(t->head + 40));
     o.otmrcFontBox.top = scale(i, bes16(t->head + 42));
     o.otmMacAscent = scale(i, bes16(t->hhea + 4));
     o.otmMacDescent = scale(i, bes16(t->hhea + 6));
     o.otmMacLineGap = (UINT)imax(0, scale(i, bes16(t->hhea + 8)));
     o.otmusMinimumPPEM = be16(t->head + 46);
-    o.otmptSubscriptSize.x = scale(i, bes16(t->os2 + 10));
+    o.otmptSubscriptSize.x = scale_x(i, bes16(t->os2 + 10));
     o.otmptSubscriptSize.y = scale(i, bes16(t->os2 + 12));
-    o.otmptSubscriptOffset.x = scale(i, bes16(t->os2 + 14));
+    o.otmptSubscriptOffset.x = scale_x(i, bes16(t->os2 + 14));
     o.otmptSubscriptOffset.y = scale(i, bes16(t->os2 + 16));
-    o.otmptSuperscriptSize.x = scale(i, bes16(t->os2 + 18));
+    o.otmptSuperscriptSize.x = scale_x(i, bes16(t->os2 + 18));
     o.otmptSuperscriptSize.y = scale(i, bes16(t->os2 + 20));
-    o.otmptSuperscriptOffset.x = scale(i, bes16(t->os2 + 22));
+    o.otmptSuperscriptOffset.x = scale_x(i, bes16(t->os2 + 22));
     o.otmptSuperscriptOffset.y = scale(i, bes16(t->os2 + 24));
     o.otmsStrikeoutSize = (UINT)scale(i, bes16(t->os2 + 26));
     o.otmsStrikeoutPosition = scale(i, bes16(t->os2 + 28));
@@ -1393,7 +1432,7 @@ EXPORT DWORD WINAPI GetKerningPairsA(HDC h, DWORD n, LPKERNINGPAIR k)
                                 goto out;
                             k[found].wFirst = (WORD)a;
                             k[found].wSecond = (WORD)b;
-                            k[found].iKernAmount = dwx(d, scale(i, v));
+                            k[found].iKernAmount = dwx(d, scale_x(i, v));
                         }
                         found++;
                     }
