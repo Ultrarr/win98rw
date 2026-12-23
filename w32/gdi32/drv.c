@@ -31,6 +31,7 @@ static DWORD start_tick;
 #define START_MS 3000
 
 static u32 (WINAPI *call16)(u32, const u16 *, int, void *);
+static u32 (WINAPI *call_args)(u32, const u32 *, int, int);
 static u32 (WINAPI *map_ls)(const void *, u32);
 static void (WINAPI *unmap_ls)(u32);
 static void *(WINAPI *map_sl)(u32);
@@ -84,6 +85,10 @@ struct w16bitmap {
 static u16 hi(u32 v) { return (u16)(v >> 16); }
 static u16 lo(u32 v) { return (u16)v; }
 
+/* For the calls that every figure makes: two WORD arguments as they lie on
+ * the 16-bit stack, the later one first */
+static inline u32 words(int later, int earlier) { return (u32)earlier << 16 | (u16)later; }
+
 static u32 brush_for(u32 index)
 {
     index &= 0xFF;
@@ -113,9 +118,10 @@ void drv_sync(void)
     busy = 0;
     if (!begin_acc)
         return;
-    u16 a[7] = { hi(pdev), lo(pdev), 0, 0, (u16)screen.w, (u16)screen.h, 1 };
+    /* wFlags, bottom, right, top, left, lpDevice */
+    u32 a[4] = { 1u << 16, words((u16)screen.h, (u16)screen.w), 0, pdev };
     in_call++;
-    call16(begin_acc, a, 7, NULL);
+    call_args(begin_acc, a, 4, 1);
     in_call--;
 }
 
@@ -137,12 +143,13 @@ void drv_switch(int on)
     in_call--;
 }
 
-static int bitblt(int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
+#define HOT static inline __attribute__((always_inline))    /* in every small figure's way */
+
+HOT int bitblt(int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
 {
-    u16 a[16] = { hi(pdev), lo(pdev), (u16)dx, (u16)dy, hi(src), lo(src), (u16)sx, (u16)sy,
-                  (u16)w, (u16)h, hi(rop), lo(rop), hi(brush), lo(brush), hi(dmode), lo(dmode) };
+    u32 a[8] = { dmode, brush, rop, words(h, w), words(sy, sx), src, words(dy, dx), pdev };
     in_call++;
-    u16 r = (u16)call16(fn_bitblt, a, 16, NULL);
+    u16 r = (u16)call_args(fn_bitblt, a, 8, 0);
     in_call--;
     busy = 1;
     return r != 0;
@@ -164,13 +171,13 @@ int drv_can(u32 code, int tile)
     return drv_on && !screen_away && (screen.bpp != 32 || code == 0xF0) && handed[tile][rop_no(code)].engine < ENGINE_MAX;
 }
 
-static struct handed *handed_for(const RECT *r, u32 code, int tile)
+HOT struct handed *handed_for(const RECT *r, u32 code, int tile)
 {
     struct handed *h = &handed[tile][rop_no(code)];
     return r->right - r->left > (busy ? h->narrow : imax(h->narrow, NARROW_MIN)) ? h : NULL;
 }
 
-static int brush_blt(const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
+HOT int brush_blt(const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
 {
     u32 before = engine_draws ? *engine_draws : 0;
     int w = r->right - r->left;
@@ -225,7 +232,7 @@ static u32 wide_for(u32 v)
 int drv_fill(const RECT *r, u32 v, u32 code)
 {
     struct handed *h = handed_for(r, code, 0);
-    u32 b = !h ? 0 : screen.bpp == 8 ? brush_for(v) : wide_for(v);
+    u32 b = !h ? 0 : screen.bpp == 8 ? brush16[v & 0xFF] ? brush16[v & 0xFF] : brush_for(v) : wide_for(v);
     return b && brush_blt(r, code, 0, b, h);
 }
 
@@ -319,10 +326,9 @@ static int output(int style, int n, u32 pen, u32 brush, int rop2)
 {
     la->dm[0] = (short)rop2;
     u32 before = engine_draws ? *engine_draws : 0;
-    u16 a[14] = { hi(pdev), lo(pdev), (u16)style, (u16)n, hi(LA(pt)), lo(LA(pt)), hi(pen), lo(pen),
-                  hi(brush), lo(brush), hi(LA(dm)), lo(LA(dm)), hi(LA(clip)), lo(LA(clip)) };
+    u32 a[7] = { LA(clip), LA(dm), brush, pen, LA(pt), words(n, style), pdev };
     in_call++;
-    u16 r = (u16)call16(fn_output, a, 14, NULL);
+    u16 r = (u16)call_args(fn_output, a, 7, 0);
     in_call--;
     busy = 1;
     return r && r != 0xFFFF && (!engine_draws || *engine_draws == before);
@@ -877,6 +883,7 @@ static int enable(const char *name)
     u16 (WINAPI *load)(const char *) = (void *)GetProcAddress(h, "W16_LoadModule");
     u32 (WINAPI *proc)(u16, const char *) = (void *)GetProcAddress(h, "W16_GetProcAddress");
     call16 = (void *)GetProcAddress(h, "W16_CallProc");
+    call_args = (void *)GetProcAddress(h, "W16_CallArgs");
     try_call = (void *)GetProcAddress(h, "W16_TryCallProc");
     map_ls = (void *)GetProcAddress(h, "W16_MapLS");
     unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
@@ -885,7 +892,7 @@ static int enable(const char *name)
     destroy_driver = (void *)GetProcAddress(h, "W16_DDDestroyDriver");
     volatile u32 *(WINAPI *draws)(void) = (void *)GetProcAddress(h, "W16_EngineDraws");
     engine_draws = draws ? draws() : NULL;
-    if (!init || !load || !proc || !call16 || !map_ls || !map_sl ||
+    if (!init || !load || !proc || !call16 || !call_args || !map_ls || !map_sl ||
         init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1'))
         return 0;
     u16 m = load(name);

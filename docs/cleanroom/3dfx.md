@@ -113,3 +113,20 @@ selector of its own here.
 
 At 16 bpp SE rounds a pen's colour down (128 gives 15 of 31), and so does
 win98rw. This is GDI's, not the driver's: [the rules and what this driver does otherwise](colours.md).
+
+## 7. The mini-VDD uses the FPU
+
+`3dfxv3.vxd` has FPU instructions in the mode set of Enable and ReEnable
+(VDD function 83h, request 1). When the desktop starts they do not trap.
+After another VM has run, as on the way back from a full-screen DOS
+window, CR0.TS is set and the first of them raises #NM in ring 0.
+
+Up to #642 the kernel took that for a [failure of the mini-VDD](vdd.md#when-the-driver-fails)
+and did not call it any more. Request 2 then gave the display driver no
+table of entry points, the driver jumped to a wrong address, and the DOS
+window's program ended with an access violation on the way back from the
+full screen. Now the VxD [gets the running VM's FPU](vxd-services.md#247-what-sound-vxds-take-for-granted).
+
+Windows 98 SE on the same machine goes to the full screen and back three
+times without a fault, and so does win98rw. The screen is the same as before
+each time.

@@ -221,3 +221,16 @@ void drv_dev_blt(struct devbmp *b, const RECT *to, int sx, int sy, u32 code)
     else if (++refused[i] == ENGINE_MAX && code == 0xCC)
         dbgout("gdi: bitmaps from video memory at %d bpp: not by the chip\n", screen.bpp);
 }
+
+/* A blit from a bitmap whose copy still holds, into one rectangle: 0, the
+ * long way has to look at it */
+int drv_blt_again(struct surf *s, const RECT *to, int sx, int sy, u32 code)
+{
+    struct devbmp *b = s->dev ? &copies[s->dev - 1] : NULL;
+    if (!b || b->drawn != s->drawn || !drv_can_src(code))
+        return 0;
+    b->used = ++uses;
+    cursor_hide();
+    drv_dev_blt(b, to, sx, sy, code);
+    return 1;
+}
