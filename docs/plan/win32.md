@@ -602,7 +602,7 @@ does for pictures. Not started:
     104: no driver of the pack imports them
 - [ ] Colour matching itself (ICM can be turned on nowhere) and the miter
   limit in metafiles
-- [x] Done (#PRNUM): the exports of Windows 98's USER32 that no program
+- [x] Done (#641): the exports of Windows 98's USER32 that no program
   had asked for, as SE answers them: 140 that only fail (most of them
   wide-character calls), WinEvents (`SetWinEventHook`), `DrawCaption` and
   `DrawCaptionTemp`, `DrawMenuBarTemp`, `DragObject`, `SetSystemCursor`,
