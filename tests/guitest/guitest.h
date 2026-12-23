@@ -69,6 +69,7 @@ void test_commctl(void);
 void test_listview(void);
 void test_ccevents(void);
 void test_toolkeys(void);
+void test_tabsizes(void);
 
 /* params.c */
 void test_params(void);
