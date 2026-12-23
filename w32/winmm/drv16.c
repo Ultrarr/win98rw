@@ -141,7 +141,7 @@ struct side {
 static struct {
     char file[80];                      /* the driver file */
     char key[48];                       /* MEDIA\NNNN, "" if picked by hand */
-    char dev_id[96];                    /* the device node's id */
+    char dev_id[200];                   /* the device node's id */
     u32 devnode;
     u16 hmod;
     segptr dproc;
@@ -212,7 +212,7 @@ static int sub(HKEY root, const char *key, DWORD i, char *out, DWORD len)
  * none or its VxD did not start it: Windows 98 then shows no device */
 static u32 find_node(const char *drv, char *id, u32 len)
 {
-    char a[32], b[96], c[48], v[48];
+    char a[32], b[96], c[128], v[48];
     for (DWORD i = 0; sub(HKEY_LOCAL_MACHINE, "Enum", i, a, sizeof a); i++) {
         char key[160];
         snprintf_(key, sizeof key, "Enum\\%s", a);
@@ -220,7 +220,7 @@ static u32 find_node(const char *drv, char *id, u32 len)
             char kb[160];
             snprintf_(kb, sizeof kb, "Enum\\%s\\%s", a, b);
             for (DWORD k = 0; sub(HKEY_LOCAL_MACHINE, kb, k, c, sizeof c); k++) {
-                char kc[220];
+                char kc[300];
                 snprintf_(kc, sizeof kc, "%s\\%s", kb, c);
                 if (!reg_str(HKEY_LOCAL_MACHINE, kc, "Driver", v, sizeof v) || stricmp_(v, drv))
                     continue;
@@ -1002,7 +1002,7 @@ static void more_from_key(const char *card_key, u32 devnode, const char *type)
  * (MSOPL.DRV) or an MPU-401 (MSMPU401.DRV) is a card of its own */
 static void other_cards(void)
 {
-    char num[16], key[160], file[64], id[96];
+    char num[16], key[160], file[64], id[200];
     for (DWORD i = 0; sub(HKEY_LOCAL_MACHINE, cls, i, num, sizeof num); i++) {
         snprintf_(key, sizeof key, "%s\\%s\\Drivers\\midi", cls, num);
         if (!sub(HKEY_LOCAL_MACHINE, key, 0, file, sizeof file))

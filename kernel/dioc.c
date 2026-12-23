@@ -130,7 +130,7 @@ void dioc_vendor_call(struct regs *r)
     u32 tag = r->edx >> 1;          /* the process (our choice: KERNEL32 passes its index) */
     switch (r->eax) {
     case W98RW_CM_LOCATE_DEVNODE: {   /* the CONFIGMG device node of an id (WINMM, native drivers) */
-        char id[96];
+        char id[200];
         if (!user_str(base + r->esi, id, sizeof id))
             break;
         r->ebx = configmg_node_of(id);
@@ -155,6 +155,9 @@ void dioc_vendor_call(struct regs *r)
     case W98RW_CM_NODE_DRIVER:        /* the device id of the VxD that took a node (WINMM): EBX node -> EBX id */
         r->ebx = configmg_node_driver(r->ebx);
         e = r->ebx ? 0 : E_FILE_NOT_FOUND;
+        break;
+    case W98RW_CM_SETUP_NODE:         /* a driver was installed for a node (DRVINST): EBX node */
+        e = configmg_setup_node(r->ebx) ? E_FILE_NOT_FOUND : 0;
         break;
     case W98RW_VXD_OPEN: {
         char name[16];

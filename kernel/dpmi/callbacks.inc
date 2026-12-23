@@ -3,7 +3,8 @@
 
 int dpmi_vm_client(struct vm *v)
 {
-    return v->dh ? v->dh->active : v == dpmi_vm && host0.active;
+    const struct dpmi_host *h = v->dh ? v->dh : v == dpmi_vm ? &host0 : NULL;
+    return !h || !h->active ? 0 : h->cl.bits32 ? 3 : 1;
 }
 
 int dpmi_vif(const struct regs *r) { return cur_if(r); }

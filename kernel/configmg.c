@@ -75,7 +75,7 @@ int cm_disabled(const char *id)
            flag_set(config_dev_key(id, 0, NULL, 0), "ConfigFlags");
 }
 
-#define MAX_DEVNODES 24
+#define MAX_DEVNODES 48
 struct devnode cm_nodes[MAX_DEVNODES];
 u32 cm_nnodes;                      /* slots used so far; a removed node's has an empty id */
 static struct devnode *root;
@@ -110,6 +110,18 @@ u32 configmg_node_driver(u32 dn)
 {
     struct devnode *d = cm_dn(dn);
     return d && d->driver ? d->driver->req_device : 0;
+}
+
+/* DRVINST installed a driver for a node that a card's driver made: it is
+ * started now, on the caller's thread, as Windows 98 does when it finds
+ * new hardware (vendor API 44Bh). A device of the kernel's own nodes gets
+ * its driver at the next boot. */
+u32 configmg_setup_node(u32 dn)
+{
+    u32 cr = cm_setup(dn, 0);
+    if (!cr)
+        cm_process();
+    return cr;
 }
 
 /* the handle of the device node with this id (case does not matter), 0
@@ -154,6 +166,8 @@ static struct devnode *dn_new(const char *id, struct devnode *parent)
     }
     return d;
 }
+
+struct devnode *cm_node_new(const char *id) { return dn_new(id, root); }
 
 static struct logconf *lc_of(u32 h)
 {
@@ -307,6 +321,7 @@ static void cpy(void *buf, u32 len, const char *s)
 static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 
 static void hex_to(char *o, u32 v, int digits);
+static u32 cm_create(u32 *out, const char *id, u32 parent, u32 fl);
 
 static int seen(u32 n)
 {
@@ -429,12 +444,96 @@ static u32 cm_set_private(u32 dn, u32 v, u32 x, u32 fl)
     return CR_SUCCESS;
 }
 
-static u32 cm_create(u32 *out, const char *id, u32 parent, u32 fl)
+/* The id of a new node, in capitals as in Windows 98. One without an
+ * instance ("VIRTUAL\SSC-SBEmu") gets its parent's id for one, with "&"
+ * for the backslashes. */
+static void node_id(char *id, u32 cap, const char *name, const struct devnode *parent)
 {
-    (void)fl;
+    u32 k = 0, seps = 0;
+    for (; name[k] && k + 1 < cap; k++) {
+        id[k] = name[k] >= 'a' && name[k] <= 'z' ? (char)(name[k] - 32) : name[k];
+        seps += id[k] == '\\';
+    }
+    if (seps == 1 && k + 1 < cap) {
+        id[k++] = '\\';
+        for (const char *p = parent->id; *p && k + 1 < cap; p++)
+            id[k++] = *p == '\\' ? '&' : *p;
+    }
+    id[k] = 0;
+}
+
+/* A new node's hardware key, as Windows 98 SE makes it: unless the driver
+ * or the enumerator says more, the hardware id is the device id without
+ * the instance ("VIRTUAL\SSC-SBEMU"). DRVINST looks for a driver by it. */
+static void hardware_key(struct devnode *d)
+{
+    static const u8 caps[4] = { 0x14 };
+    struct rkey *k = config_dev_key(d->id, 0, NULL, 1);
+    char id[sizeof d->id];
+    u32 cut = 0, seps = 0;
+    for (u32 i = 0; (id[i] = d->id[i]) != 0; i++)
+        if (id[i] == '\\' && ++seps == 2)
+            cut = i;
+    if (!k || !cut)
+        return;
+    id[cut] = 0;
+    if (!reg_value(k, "Capabilities"))
+        reg_set(k, "Capabilities", REG_BINARY, caps, sizeof caps);
+    if (!reg_str(k, "HardwareID"))
+        reg_set_str(k, "HardwareID", id);
+}
+
+/* The children of a node with Enumerator=*CONFIGMG: a node
+ * MF\CHILDnnnn\<its id, "&" for "\"> for every key Childnnnn of its
+ * hardware key, with the parent's resources that ResourceMap has the
+ * numbers of (the IRQ comes first, as in Windows 98) and its HardwareID.
+ * MFFlags and VaryingResourceMap (parts of a range) are not read. */
+void cm_mf_children(struct devnode *d)
+{
+    for (u32 i = 0; i < 16; i++) {
+        char sub[] = "Child0000", id[] = "MF\\CHILD0000", hw[200];
+        sub[7] = id[10] = (char)('0' + i / 10);
+        sub[8] = id[11] = (char)('0' + i % 10);
+        struct rkey *ck = config_dev_key(d->id, 0, sub, 0);
+        if (!ck)
+            break;
+        u32 h, k = 0;
+        if (cm_create(&h, id, (u32)d, 0))
+            continue;                   /* there already, or no room */
+        struct devnode *c = cm_dn(h);
+        const char *name = reg_str(ck, "HardwareID");
+        if (name && slen(name) + 14 < sizeof hw) {
+            cpy(hw, sizeof hw, name);
+            k = slen(hw);
+            hw[k++] = ',';
+        }
+        cpy(hw + k, sizeof hw - k, id);
+        reg_set_str(config_dev_key(c->id, 0, NULL, 1), "HardwareID", hw);
+        struct logconf *from = cm_alloc_conf(d), *to = from ? cm_lc_add(c, ALLOC_LOG_CONF, 1) : NULL;
+        struct rval *map = reg_value(ck, "ResourceMap");
+        for (u32 j = 0; to && map && j < map->len; j++) {
+            u32 n = ((const u8 *)map->data)[j], at = 0;
+            for (u32 irqs = 2; irqs-- > 0;)
+                for (struct resdes *r = from->rd; r; r = r->next) {
+                    if ((r->type == ResType_IRQ) != irqs || at++ != n)
+                        continue;
+                    struct resdes *q = cm_rd_add(to, r->type, r->data, r->len);
+                    if (q && irqs && d->pci)
+                        q->data[0] |= IRQD_SHARE | IRQD_LEVEL;
+                }
+        }
+    }
+}
+
+static u32 cm_create(u32 *out, const char *name, u32 parent, u32 fl)
+{
     struct devnode *p = cm_dn(parent);
-    if (!out || !id) return CR_INVALID_POINTER;
+    char id[sizeof p->id];
+    if (!out || !name) return CR_INVALID_POINTER;
     if (!p) return CR_INVALID_DEVNODE;
+    node_id(id, sizeof id, name, p);
+    if (vmm_trace)
+        kprintf("configmg: Create_DevNode(\"%s\", flags %x)\n", name, fl);
     for (struct devnode *c = p->child; c; c = c->sibling)
         if (!cm_locate(out, id, 0) && *out == (u32)c) {
             c->st |= DN_HAS_MARK;
@@ -444,6 +543,7 @@ static u32 cm_create(u32 *out, const char *id, u32 parent, u32 fl)
     if (!d) return CR_OUT_OF_MEMORY;
     d->made = 1;
     d->st = DN_HAS_MARK | DN_NEED_TO_ENUM | DN_APM_ENUMERATOR;
+    hardware_key(d);
     kprintf("configmg: new device node %s under %s\n", d->id, p->id);
     *out = (u32)d;
     cm_later(d, CM_PEND_NEW);       /* its driver, when the caller is done with it */
@@ -716,7 +816,7 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
     (void)fl;
     struct devnode *d = cm_dn(dn);
     if (!d) return CR_INVALID_DEVNODE;
-    if (status && d->made)
+    if (status && (d->made || d->csn))
         *status = d->st | (d->problem ? DN_HAS_PROBLEM : 0) | (d->running ? DN_STARTED : 0) |
                   (d->driver ? DN_DRIVER_LOADED : 0) | (d->enumh ? DN_ENUM_LOADED : 0);
     else if (status) *status = d->problem ? DN_HAS_PROBLEM : d->handler ? 0x0E : 0x02; /* DN_ROOT_ENUMERATED | DN_DRIVER_LOADED | DN_STARTED */
@@ -1044,6 +1144,16 @@ static void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct nt
     }
 }
 
+/* PCI: what the function has is what it gets, in the same order. */
+static void pci_alloc_conf(struct devnode *d)
+{
+    struct logconf *a = cm_lc_add(d, ALLOC_LOG_CONF, 1), *b = d->lc;
+    while (b && b->flags != BOOT_LOG_CONF)
+        b = b->next;
+    for (struct resdes *r = a && b ? b->rd : NULL; r; r = r->next)
+        cm_rd_add(a, r->type, r->data, r->len);
+}
+
 void cm_dyn_key(struct devnode *d)
 {
     char key[48] = "Config Manager\\Enum\\";
@@ -1059,6 +1169,8 @@ void cm_dyn_key(struct devnode *d)
 }
 
 static int same_file(const char *a, const char *b);
+static const char *driver_list(struct rkey *sk);
+static int by_configmg(struct rkey *sk, const char *name);
 
 static void pci_display_node(u32 bus, u32 dev, u32 fn)
 {
@@ -1095,9 +1207,9 @@ static u32 npcivxd;
 
 static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *sk)
 {
-    const char *drv = reg_str(sk, "Driver");
+    const char *drv = driver_list(sk);
     u32 l = drv ? slen(drv) : 0;
-    if (l < 5 || !same_file(drv + l - 4, ".vxd") || npcivxd >= MAX_PCIVXD)
+    if ((drv ? l < 5 || !same_file(drv + l - 4, ".vxd") : !by_configmg(sk, "Enumerator")) || npcivxd >= MAX_PCIVXD)
         return;
     struct devnode *d = dn_new(n, root);
     if (!d)
@@ -1105,17 +1217,11 @@ static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *s
     struct ntk_dev r;
     memset(&r, 0, sizeof r);
     pci_boot_conf(d, bus, dev, fn, &r);
-    struct logconf *a = cm_lc_add(d, ALLOC_LOG_CONF, 1);     /* PCI: what it has is what it gets */
-    for (u32 i = 0; a && i < r.nio; i++)
-        add_io(a, (u16)r.io_base[i], (u16)r.io_len[i]);
-    for (u32 i = 0; a && i < r.nmem; i++)
-        add_mem(a, r.mem_base[i], r.mem_len[i]);
-    if (a && r.irq)
-        add_irq(a, (u8)r.irq);
+    pci_alloc_conf(d);
     pci_write(bus, dev, fn, 4, pci_read(bus, dev, fn, 4) | 7);  /* I/O, memory, bus master: the BIOS may leave them off */
     cm_dyn_key(d);
     pcivxd[npcivxd++] = d;
-    kprintf("configmg: %s (node %x), IRQ %u: driver %s\n", n, (u32)d, r.irq, drv);
+    kprintf("configmg: %s (node %x), IRQ %u: driver %s\n", n, (u32)d, r.irq, drv ? drv : "none");
 }
 
 /* Any other PCI function: a node only when the registry gives it a WDM
@@ -1146,13 +1252,7 @@ static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
         kprintf("configmg: %s: disabled in the device manager, WDM driver not started\n", n);
         return;
     }
-    struct logconf *a = cm_lc_add(d, ALLOC_LOG_CONF, 1);     /* PCI: what it has is what it gets */
-    for (u32 i = 0; a && i < r.nio; i++)
-        add_io(a, (u16)r.io_base[i], (u16)r.io_len[i]);
-    for (u32 i = 0; a && i < r.nmem; i++)
-        add_mem(a, r.mem_base[i], r.mem_len[i]);
-    if (a && r.irq)
-        add_irq(a, (u8)r.irq);
+    pci_alloc_conf(d);
     cm_dyn_key(d);
     cpy(r.id, sizeof r.id, n);
     cpy(r.hwkey, sizeof r.hwkey, n);
@@ -1345,7 +1445,7 @@ static void config_start(struct devnode *d, struct ddb *dd, const char *file)
     u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
     kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
     d->running = cr == CR_SUCCESS || cr == CR_DEFAULT;
-    if (d->running && d->enumh)
+    if (d->running && (d->enumh || cm_has_mf_children(d)))
         cm_later(d, CM_PEND_ENUM);  /* a card with more functions makes its nodes */
     if (cr == CR_DEVICE_NOT_THERE)      /* the problem codes SE's Config Manager key shows */
         d->problem = CM_PROB_DEVICE_NOT_THERE;
@@ -1447,15 +1547,35 @@ static int next_driver(const char **p, char name[DRV_NAME])
     return k != 0;
 }
 
+/* a software key's DevLoader or Enumerator is the Configuration Manager itself */
+static int by_configmg(struct rkey *sk, const char *name)
+{
+    const char *v = reg_str(sk, name);
+    return v && same_file(v, "*CONFIGMG");
+}
+
+/* The VxDs that a software key names: Driver, or with DevLoader=*CONFIGMG
+ * (the parent device of a card with several functions) DeviceDriver. */
+static const char *driver_list(struct rkey *sk)
+{
+    return reg_str(sk, by_configmg(sk, "DevLoader") ? "DeviceDriver" : "Driver");
+}
+
+int cm_has_mf_children(struct devnode *d)
+{
+    return by_configmg(config_dev_key(d->id, 1, NULL, 0), "Enumerator");
+}
+
 /* The VxDs that the node's software key names, in their order, or NULL
- * and *problem. */
+ * and *problem (0: the device needs none). */
 static const char *drivers_for(struct devnode *d, u32 *problem)
 {
-    const char *list = reg_str(config_dev_key(d->id, 1, NULL, 0), "Driver");
+    struct rkey *sk = config_dev_key(d->id, 1, NULL, 0);
+    const char *list = driver_list(sk);
     char name[DRV_NAME];
     const char *p = list;
     if (!list || !next_driver(&p, name)) {
-        *problem = CM_PROB_NOT_CONFIGURED;
+        *problem = by_configmg(sk, "DevLoader") ? 0 : CM_PROB_NOT_CONFIGURED;
         return NULL;
     }
     if (cm_disabled(d->id)) {
@@ -1495,6 +1615,9 @@ static void driver_of(struct devnode *d, struct ddb *const *devs, const char *co
     if (!p) {
         if (problem == CM_PROB_DISABLED)
             d->problem = problem;
+        d->running = !problem;
+        if (d->running && cm_has_mf_children(d))
+            cm_later(d, CM_PEND_ENUM);
         return;
     }
     struct ddb *owner = NULL;
@@ -1531,17 +1654,23 @@ u32 cm_offer_driver(struct devnode *d)
     if (!p)
         return problem;
     d->driver = NULL;
+    int joystick = 0;
     while (next_driver(&p, name)) {
         u32 cr = CR_SUCCESS;
         struct ddb *dd = load_driver(d, name, boot_devs, boot_files, boot_n);
-        if (!dd)
+        if (!dd) {
+            /* Windows' joystick VxD, which INFs copy from its disks. The
+             * game port is read by WINMM and DINPUT here: the device only
+             * needs its ports. */
+            joystick |= same_file(name, "vjoyd.vxd");
             continue;
+        }
         vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &cr);
         kprintf("configmg: %s offered to %s: CR %x\n", d->id, name, cr);
         if (!d->driver && (cr == CR_SUCCESS || cr == CR_DEFAULT))
             d->driver = dd;
     }
-    return d->driver ? 0 : CM_PROB_DEVLOADER_FAILED;
+    return d->driver || joystick ? 0 : CM_PROB_DEVLOADER_FAILED;
 }
 
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)

@@ -596,7 +596,9 @@ int dpmi_trap(struct regs *r)
         if (vec == 0x2F && LO16(r->eax) == 0x168A && vendor_entry(r))
             return 1;
         if (vec == 0x2F && LO16(r->eax) == 0x1684) {   /* a VxD's PM API entry */
-            int i = vmm_pm_api_slot(LO16(r->ebx));
+            const char *name = !LO16(r->ebx) && ((u16)r->es & 0xFFFC) ?
+                (const char *)(sel_base((u16)r->es) + (sel_big((u16)r->cs) ? r->edi : LO16(r->edi))) : NULL;
+            int i = vmm_pm_api_slot(LO16(r->ebx), name);
             if (dpmi_trace > 0)
                 kprintf("dpmi: PM API entry of VxD %x: %s\n", LO16(r->ebx), i >= 0 ? "yes" : "none");
             r->es = i >= 0 && sel_host16 ? sel_host16 : 0;

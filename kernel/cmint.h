@@ -24,7 +24,11 @@
 #define ResType_IO 2
 #define ResType_DMA 3
 #define ResType_IRQ 4
+#define IRQD_SHARE 1            /* the flags of an IRQ_DES */
+#define IRQD_LEVEL 2            /* level triggered, 0: edge */
 
+#define BASIC_LOG_CONF 0
+#define FILTERED_LOG_CONF 1
 #define ALLOC_LOG_CONF 2
 #define BOOT_LOG_CONF 3
 #define CR_OUT_OF_MEMORY 0x02
@@ -59,7 +63,7 @@ struct logconf {
 
 struct devnode {
     struct devnode *parent, *child, *sibling;
-    char id[96];
+    char id[200];                   /* MAX_DEVICE_ID_LEN */
     struct logconf *lc;
     u32 handler, refdata, drflags, enumh, private_dw;
     struct ddb *driver;
@@ -70,7 +74,9 @@ struct devnode {
     u8 pend;                        /* CM_PEND_*: work for cm_process */
     u8 running;                     /* had CONFIG_START and no CONFIG_STOP */
     u8 pwr, pwrcaps, pwrset;        /* CM_POWERSTATE_* bits; pwrset: capabilities were set */
-    u32 st;                         /* DN_* bits, of a made node */
+    u32 st;                         /* DN_* bits, of a made or an ISA Plug and Play node */
+    u8 csn, ldn;                    /* ISA Plug and Play: card number (0: another kind of node), logical device */
+    u8 active;                      /* that is on: it has its resources even without a driver */
     u32 bustype, buslen;
     void *businfo;
 };
@@ -125,14 +131,21 @@ struct logconf *cm_lc_add(struct devnode *d, u32 flags, u32 prio);
 struct resdes *cm_rd_add(struct logconf *l, u32 type, const void *data, u32 len);
 struct resdes *cm_rd_of(u32 h, struct logconf **owner);
 void cm_lc_free(struct logconf *l);
+struct devnode *cm_node_new(const char *id);    /* below the root; NULL: no room */
 void cm_node_free(struct devnode *d);           /* out of the tree; it has no children */
 void cm_dyn_key(struct devnode *d);
 int cm_disabled(const char *id);
 int cm_pci_bus(u32 i);                          /* the i-th PCI bus that was scanned, -1 past the last */
 /* offers d to the VxD its software key names, loading it if need be: 0, or CM_PROB_* */
 u32 cm_offer_driver(struct devnode *d);
+int cm_has_mf_children(struct devnode *d);      /* Enumerator=*CONFIGMG */
+void cm_mf_children(struct devnode *d);         /* makes the nodes of its Childnnnn keys */
+
+/* isapnp.c */
+void isapnp_program(struct devnode *d, int on); /* its resources into the card and on, or off */
 
 /* cmnode.c */
+int cm_io_in_use(u32 port);
 void cm_later(struct devnode *d, u8 what);      /* CM_PEND_*, done by cm_process */
 void cm_process(void);                          /* now: at the end of the boot, or from an event */
 void cm_start_again(struct devnode *d);         /* CONFIG_START for one that ran before */
@@ -174,6 +187,8 @@ u32 cm_free_size(u32 *size, u32 dn, u32 type, u32 fl);
 u32 cm_free_data(void *data, u32 len, u32 dn, u32 type, u32 fl);
 u32 cm_register_devloader(struct ddb *dd, u32 fl);
 u32 cm_read_log_confs(u32 dn, u32 fl);
+#define BusType_PCI 4
+#define BusType_ISAPNP 0x10
 u32 cm_set_bus_info(u32 dn, u32 type, u32 len, const void *info, u32 fl);
 u32 cm_get_bus_info(u32 dn, u32 *type, u32 *size, void *info, u32 fl);
 u32 cm_add_id(u32 dn, const char *id, u32 fl);

@@ -44,6 +44,7 @@ enum { AUTO, FORCE_MASK, FORCE_UNMASK };
 #define STAT_VIRT_REQ     0x20
 #define STAT_PHYS_REQ     0x40
 #define STAT_VIRT_DEV_REQ 0x80
+#define OPT_CAN_SHARE     0x02
 #define OPT_REF_DATA      0x04
 
 struct vid {                        /* VPICD_IRQ_Descriptor */
@@ -51,8 +52,17 @@ struct vid {                        /* VPICD_IRQ_Descriptor */
     u32 hw_int, virt_int, eoi, mask_change, iret, iret_timeout, hw_int_ref;
 };
 
-struct virq {
+/* What VPICD_Virtualize_IRQ returns the address of. VxDs whose
+ * descriptors have VPICD_OPT_CAN_SHARE can virtualize one IRQ together. */
+struct irqh {
     struct vid d;
+    u8 on, irq;
+    struct irqh *next;              /* the next that shares the IRQ */
+};
+
+struct virq {
+    struct irqh *h;                 /* who virtualized it, in that order */
+    struct irqh *cur;               /* who requested it last: the virtual callbacks' */
     u8 on, mode, in_phys;
     u16 stub_seg, stub_off;         /* IRET_Proc: where the VM's IRET lands */
     u32 count;                      /* Get_Virtualization_Count */
@@ -60,6 +70,7 @@ struct virq {
 };
 
 static struct virq virqs[16];
+static struct irqh irqhs[32];
 static u16 virtualized;             /* bit per IRQ that a VxD owns */
 static u16 global;                  /* unmasked at start: goes to the running VM */
 static u16 klines;                  /* taken by a ring-3 driver through the kernel (kdrv.c) */
@@ -67,14 +78,20 @@ static struct vm *owner[16];        /* the VM that owns a default-handled IRQ */
 static u32 hw_hook;                 /* Call_When_Hw_Int */
 static const u8 ret_insn = 0xC3;    /* the end of the Call_When_Hw_Int chain */
 
-static u32 h_of(u32 irq) { return (u32)&virqs[irq]; }
+static u32 h_of(u32 irq) { return (u32)virqs[irq].cur; }
+
+static struct irqh *irqh_of(u32 h)
+{
+    if (h < (u32)irqhs || h >= (u32)(irqhs + 32) || (h - (u32)irqhs) % sizeof irqhs[0])
+        return NULL;
+    struct irqh *p = (struct irqh *)h;
+    return p->on ? p : NULL;
+}
 
 static struct virq *virq_of(u32 h)
 {
-    if (h < (u32)virqs || h >= (u32)(virqs + 16) || (h - (u32)virqs) % sizeof virqs[0])
-        return NULL;
-    struct virq *q = (struct virq *)h;
-    return q->on ? q : NULL;
+    struct irqh *p = irqh_of(h);
+    return p ? &virqs[p->irq] : NULL;
 }
 
 static u32 irq_of(const struct virq *q) { return (u32)(q - virqs); }
@@ -168,8 +185,8 @@ void vpicd_sync_sys(void)
         if (s->vmask != old) {
             if (vmm_trace)
                 kprintf("vpicd: VM 1 %s IRQ %u at the PIC\n", s->vmask & bit ? "masks" : "unmasks", irq);
-            if (q->d.mask_change)
-                cb2(q->d.mask_change, h_of(irq), vmm_handle(s), (s->vmask & bit) != 0);
+            if (q->cur->d.mask_change)
+                cb2(q->cur->d.mask_change, h_of(irq), vmm_handle(s), (s->vmask & bit) != 0);
         }
         set_hw(q);
     }
@@ -214,7 +231,7 @@ int vpicd_hw_int(u32 irq, int in_vm)
     if (!q->on)
         return 0;
     if (vmm_trace && (q->hw_seen++ < 4 || !(q->hw_seen & 1023)))
-        kprintf("vpicd: IRQ %u from the hardware (%u), to %08x\n", irq, q->hw_seen, q->d.hw_int);
+        kprintf("vpicd: IRQ %u from the hardware (%u), to %08x\n", irq, q->hw_seen, q->h->d.hw_int);
     q->in_phys = 1;
     set_hw(q);
     phys_eoi(irq);
@@ -222,9 +239,18 @@ int vpicd_hw_int(u32 irq, int in_vm)
         struct cregs c = { irq, vmm_handle(vm_cur), 0, 0, 0, 0, 0 };
         vmm_call(hw_hook, &c);
     }
-    struct cregs c = { h_of(irq), vmm_handle(vm_cur), 0,
-                       (q->d.options & OPT_REF_DATA) ? q->d.hw_int_ref : 0, 0, 0, 0 };
-    vmm_call(q->d.hw_int, &c);
+    /* one that shares the line returns CF for an interrupt not its own */
+    for (struct irqh *p = q->h, *n; p; p = n) {
+        n = p->next;
+        struct cregs c = { (u32)p, vmm_handle(vm_cur), 0,
+                           (p->d.options & OPT_REF_DATA) ? p->d.hw_int_ref : 0, 0, 0, 0 };
+        if (!(vmm_call(p->d.hw_int, &c) & EFL_CF) || !(p->d.options & OPT_CAN_SHARE))
+            return 1;
+    }
+    if (q->h && q->h->next) {       /* nobody's: the line opens again */
+        q->in_phys = 0;
+        set_hw(q);
+    }
     return 1;
 }
 
@@ -240,8 +266,8 @@ static void iret_landed(struct regs *r)
         v->iret_ret[irq] = 0;
         r->cs = ret >> 16;
         r->eip = ret & 0xFFFF;
-        if (q->on && q->d.iret)
-            cb2(q->d.iret, h_of(irq), vmm_handle(v), 0);
+        if (q->on && q->cur->d.iret)
+            cb2(q->cur->d.iret, h_of(irq), vmm_handle(v), 0);
         return;
     }
     panic("vpicd: IRET stub %x:%x is not ours", r->cs, r->eip);
@@ -279,8 +305,8 @@ void vpicd_simulate(struct regs *r, u32 irq)
         vm_raise(r, irq);
         return;
     }
-    if (q->d.virt_int)
-        cb2(q->d.virt_int, h_of(irq), vmm_handle(v), 0);
+    if (q->cur->d.virt_int)
+        cb2(q->cur->d.virt_int, h_of(irq), vmm_handle(v), 0);
     vm_raise(r, irq);
     if (q->stub_seg && (r->eflags & EFL_VM)) {
         uptr sp = ((uptr)r->ss << 4) + (r->esp & 0xFFFF);
@@ -318,8 +344,8 @@ static void virtual_eoi(struct vm *v, u32 irq)
         }
         return;
     }
-    if (q->d.eoi) {
-        cb2(q->d.eoi, h_of(irq), vmm_handle(v), 0);
+    if (q->cur->d.eoi) {
+        cb2(q->cur->d.eoi, h_of(irq), vmm_handle(v), 0);
     } else {                        /* default: done with this request */
         v->virr &= (u16)~(1u << irq);
         q->in_phys = 0;
@@ -411,8 +437,8 @@ u8 vpicd_mask_write(u32 n, u8 v)
             release_if_done(irq);
         if (q->on && ((old ^ vm->vmask) & bit) && vmm_trace)
             kprintf("vpicd: VM %u %s IRQ %u\n", vm->id, vm->vmask & bit ? "masks" : "unmasks", irq);
-        if (q->on && ((old ^ vm->vmask) & bit) && q->d.mask_change)
-            cb2(q->d.mask_change, h_of(irq), vmm_handle(vm), (vm->vmask & bit) != 0);
+        if (q->on && ((old ^ vm->vmask) & bit) && q->cur->d.mask_change)
+            cb2(q->cur->d.mask_change, h_of(irq), vmm_handle(vm), (vm->vmask & bit) != 0);
         v = phys_masked(q) ? v | (u8)(1u << i) : v & (u8)~(1u << i);
     }
     /* the cascade stays open while a slave IRQ of ours is unmasked */
@@ -503,26 +529,44 @@ static void s_virtualize(struct sregs *f)
         return;
     }
     struct virq *q = &virqs[irq];
+    if (q->on && !(d->options & q->h->d.options & OPT_CAN_SHARE)) {
+        kprintf("vpicd: IRQ %u is already virtualized and not shared (options %x, %x)\n", irq, q->h->d.options, d->options);
+        return;
+    }
+    struct irqh *p = irqhs, **at = &q->h;
+    while (p < irqhs + 32 && p->on)
+        p++;
+    if (p == irqhs + 32) {
+        kprintf("vpicd: no handle left for IRQ %u\n", irq);
+        return;
+    }
+    p->d = *d;
+    p->on = 1;
+    p->irq = (u8)irq;
+    p->next = NULL;
+    while (*at)
+        at = &(*at)->next;
+    *at = p;
+    if (d->iret && !q->stub_seg && !v86_callback_try(iret_landed, &q->stub_seg, &q->stub_off))
+        kprintf("vpicd: no V86 stub left for the IRET_Proc of IRQ %u\n", irq);
+    f->eax = (u32)p;
+    f->eflags &= ~EFL_CF;
     if (q->on) {
-        kprintf("vpicd: IRQ %u is already virtualized (sharing is not supported)\n", irq);
+        kprintf("vpicd: IRQ %u is shared\n", irq);
         return;
     }
     if (owner[irq]) {
         kprintf("vpicd: IRQ %u taken from VM %u\n", irq, owner[irq]->id);
         owner[irq] = NULL;
     }
-    q->d = *d;
+    q->cur = p;
     q->on = 1;
     q->mode = AUTO;
     q->in_phys = 0;
     q->count++;
-    if (d->iret && !q->stub_seg && !v86_callback_try(iret_landed, &q->stub_seg, &q->stub_off))
-        kprintf("vpicd: no V86 stub left for the IRET_Proc of IRQ %u\n", irq);
     virtualized |= (u16)(1u << irq);
     set_hw(q);
     kprintf("vpicd: IRQ %u virtualized, PIC mask %02x %02x\n", irq, inb(0x21), inb(0xA1));
-    f->eax = h_of(irq);
-    f->eflags &= ~EFL_CF;
 }
 
 /* the interrupt vector of a VM's IRQ */
@@ -537,6 +581,7 @@ static void s_set_request(struct sregs *f)
     struct vm *v = vm_arg(f);
     if (q && v) {
         u16 bit = (u16)(1u << irq_of(q));
+        q->cur = irqh_of(f->eax);
         /* A line that the VxD forces open: a driver of the system VM that
          * hooked the vector and looks at the PIC (IOPL 3) finds it
          * unmasked and leaves it so. In Windows it reads the virtual mask
@@ -545,8 +590,8 @@ static void s_set_request(struct sregs *f)
             v->vmask &= (u16)~bit;
             if (irq_of(q) >= 8)
                 v->vmask &= (u16)~4u;
-            if (q->d.mask_change)
-                cb2(q->d.mask_change, h_of(irq_of(q)), vmm_handle(v), 0);
+            if (q->cur->d.mask_change)
+                cb2(q->cur->d.mask_change, h_of(irq_of(q)), vmm_handle(v), 0);
         }
         v->virr |= bit;
         f->eflags &= ~EFL_CF;
@@ -711,6 +756,19 @@ static void s_force_default(struct sregs *f)
     if (!q)
         return;
     u32 irq = irq_of(q), bit = 1u << irq;
+    struct irqh *p = irqh_of(f->eax), **at = &q->h;
+    while (*at != p)
+        at = &(*at)->next;
+    *at = p->next;
+    p->on = 0;
+    if (q->cur == p)
+        q->cur = q->h;
+    if (q->h) {                     /* the others keep it */
+        q->in_phys = 0;
+        set_hw(q);
+        f->eflags &= ~EFL_CF;
+        return;
+    }
     q->on = 0;
     q->count++;
     virtualized &= (u16)~bit;

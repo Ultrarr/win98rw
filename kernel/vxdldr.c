@@ -8,10 +8,12 @@
  * docs/CLEANROOM.md. A loaded device gets a DeviceInfo record, laid out as
  * in the DDK's vxdldr.inc (packed); its address is the device handle, and
  * the records form the list that VXDLDR_GetDeviceList returns. Files are
- * read through DOS, which only works while the kernel boots (the loader's
- * buffer carries the data); later loads fail with VXDLDR_ERR_IN_DOS. */
+ * read through DOS while the kernel boots (the loader's buffer carries the
+ * data) and through the kernel's own file system later; with that off, or
+ * on a drive it does not have, later loads fail with VXDLDR_ERR_IN_DOS. */
 #include "kernel.h"
 #include "vmmint.h"
+#include "kfs.h"
 #include <stddef.h>
 
 #define ERR_OUT_OF_MEMORY 1
@@ -188,6 +190,29 @@ static void join(char *out, u32 cap, const char *a, const char *b, const char *c
     out[n] = 0;
 }
 
+/* vmm_load_file once the system runs: contiguous frames with the file */
+static u32 load_later(const char *path, u32 *len, u32 *err)
+{
+    u32 taken, phys = 0, done = 0;
+    int e;
+    void *h = kfs_r0_open(path, 0, 1, 0, &taken, &e);
+    *err = 1;
+    if (!h)
+        return 0;
+    *len = kfs_r0_size(h);
+    if (!*len) {
+        *err = 2;
+    } else if (!(phys = frame_alloc_contig((*len + 4095) / 4096))) {
+        *err = 3;
+    } else if (kfs_r0_rw(h, 0, P2V(phys), *len, 0, &done) || done != *len) {
+        frame_free_contig(phys, (*len + 4095) / 4096);
+        phys = 0;
+        *err = 2;
+    }
+    kfs_r0_close(h);
+    return phys;
+}
+
 /* Reads the file. A name with a drive or directory is used as given; a
  * bare one is tried in the current directory, then the Windows SYSTEM
  * directory, SYSTEM\VMM32 and SYSTEM\IOSUBSYS (our choice of order: the
@@ -198,12 +223,13 @@ static u32 read_vxd(const char *name, u32 *phys, u32 *len)
     char path[160];
     int bare = base_name(name) == name;
     u32 err = 0, worst = ERR_FILE_OPEN_ERROR;
-    for (u32 k = 0; k <= (bare ? 3u : 0u); k++) {
+    int later = !vmm_boot_io();
+    for (u32 k = later && bare ? 1 : 0; k <= (bare ? 3u : 0u); k++) {
         if (k == 0)
             join(path, sizeof path, name, "", "");
         else
             join(path, sizeof path, vmm_windir(), dirs[k - 1], name);
-        *phys = vmm_load_file(path, len, &err);
+        *phys = later ? load_later(path, len, &err) : vmm_load_file(path, len, &err);
         if (*phys) {
             kprintf("vxdldr: %s\n", path);
             return 0;
@@ -299,8 +325,8 @@ static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct 
 static u32 load(const char *file, u32 flags, struct dyn **out)
 {
     reap();
-    if (!vmm_boot_io()) {
-        /* our choice: without the loader's buffer DOS cannot read for us */
+    const char *dir = base_name(file) == file ? vmm_windir() : file;
+    if (!vmm_boot_io() && (dir[1] != ':' || !kfs_vol((dir[0] | 0x20) - 'a'))) {
         kprintf("vxdldr: %s: files can only be loaded while the system starts\n", file);
         return ERR_IN_DOS;
     }

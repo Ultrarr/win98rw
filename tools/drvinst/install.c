@@ -1124,7 +1124,7 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
         say(c, "Warning: part of the registry could not be read", 0, 0);
 
     /* Enum key and driver key (an earlier install of the device is reused) */
-    char ep[200];
+    char ep[240];
     if (c->instance && *c->instance)            /* the device's own node */
         snprintf(ep, sizeof ep, "Enum\\%s", c->instance);
     else
@@ -1184,7 +1184,10 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     keep_inf(c, infname, sizeof infname);
     reg_set_str(ek, "Class", cls);
     reg_set_str(ek, "Driver", dk);
-    reg_set_str(ek, "HardwareID", hwid);
+    /* what an enumerator (ISA Plug and Play, a driver with nodes of its
+     * own) says the device is stays */
+    if (!c->instance || !reg_str(ek, "HardwareID"))
+        reg_set_str(ek, "HardwareID", hwid);
     reg_set_str(ek, "DeviceDesc", m->desc);
     reg_set_str(ek, "Mfg", m->mfg);
     legacy_resources(c, ek, m->section, hwid);
@@ -1314,7 +1317,7 @@ const char *drv_remove(struct drv_ctx *c, const char *dev)
     if (drv_reg_load(c->windir) < 0)
         say(c, "Warning: part of the registry could not be read", 0, 0);
     struct rkey *hklm = reg_predef(HKEY_LOCAL_MACHINE);
-    char ep[200];
+    char ep[240];
     snprintf(ep, sizeof ep, "Enum\\%s", dev);
     struct rkey *ek = reg_open(hklm, ep, 0);
     if (!ek || !reg_str(ek, "Driver")) {

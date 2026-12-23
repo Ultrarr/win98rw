@@ -1081,6 +1081,24 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
 
 ---
 
+### 8.3 Several VxDs on one IRQ
+
+- `VPICD_Virtualize_IRQ` succeeds a second time for a line when all its
+  descriptors have `VPICD_OPT_CAN_SHARE` (2; `READ_HW_IRR` is 1,
+  `REF_DATA` 4) [DDK95: VPICD_IRQ_Descriptor, vpicd.h]. Each VxD has a
+  handle of its own.
+- An interrupt goes to the `Hw_Int_Proc`s in the order they came until
+  one clears CF; CF says "not mine" [DDK95: Hw_Int_Proc]. When nobody
+  wants it the line is opened again.
+- `VPICD_Force_Default_Behavior` takes one VxD away; the others keep the
+  line.
+- Our choice: the callbacks for the virtual interrupt (`Virt_Int_Proc`,
+  `EOI_Proc`, `Mask_Change_Proc`, `IRET_Proc`) are those of the VxD that
+  requested it last.
+
+Aureal's Vortex 2 needs it: the sound VxD and the MPU-401's use the one
+PCI interrupt.
+
 ## 9. The extended BIOS data area in a multi-VM system
 
 ### 9.1 What the sources say
@@ -1498,7 +1516,7 @@ failed growth over the borrowed page, size and release.
 
 | VMM service | Arguments | Result |
 |---|---|---|
-| 53h `_PageAllocate` | nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr, flags | EAX = handle, EDX = linear address, both zero on failure. minPhys and maxPhys are page numbers; maxPhys 100000h (ATI2VXAG with `PAGEUSEALIGN`) is all of 4 GiB |
+| 53h `_PageAllocate` | nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr, flags | EAX = handle, EDX = linear address, both zero on failure. minPhys and maxPhys are page numbers; maxPhys 100000h (ATI2VXAG with `PAGEUSEALIGN`) is all of 4 GiB; maxPhys FFh (the first megabyte, VIWD) gives memory below 16 MB (our choice: the first megabyte is DOS's) |
 | 11Dh `_PageReserve` | page, nPages, flags | linear address of nPages of reserved space, -1 on failure. page = `PR_PRIVATE` 80000400h, `PR_SHARED` 80060000h, `PR_SYSTEM` 80080000h, or a page number; `PR_4MEG` (1) aligns to 4 MB |
 | 11Eh `_PageCommit` | page, nPages, hpd, PagerData, flags | memory for reserved pages; `PC_WRITEABLE` 20000h, `PC_USER` 40000h; nonzero on success |
 | 128h `_PageCommitPhys` | page, nPages, physpg, flags | the physical pages from physpg (`PC_INCR` 40000000h: consecutive, else all the same) at reserved pages; nonzero |
@@ -1642,7 +1660,7 @@ not touched; the kernel's timer comes after fewer samples instead.
 | 166h, 167h `Get/Set_Thread_Win32_Pri` | 8 (our choice), nothing |
 | 1Dh `Map_Lin_To_VM_Addr` | EAX linear, ECX limit: CX:EDX = segment and offset in the first megabyte, CF otherwise |
 | 22h, 23h `Claim/Release_Critical_Section`, 0F1h `Get_Crit_Status_No_Block` | as Begin/End_Critical_Section and Get_Crit_Section_Status |
-| 147h `Directed_Sys_Control` | EAX message, EBX VM, ESI the device's DDB, EDX/EDI parameters: the message to that device only |
+| 147h `Directed_Sys_Control` | EAX message, EBX VM, ECX the device's DDB, EDX/ESI/EDI parameters: the message to that device only; EAX and CF as it returns them (AU30AUD.VXD calls AU30CORE.VXD with W32_DEVICEIOCONTROL this way) |
 | 115h `_Deallocate_Device_CB_Area` | nonzero; the area stays unused |
 | CONFIGMG 0Dh, 33h, 35h, 37h, 40h, 58h (`Remove_SubTree`, `Reenumerate_DevNode`, `Reset_Children_Marks`, `Remove_Unmarked_Children`, `Disable_DevNode`, `Broadcast_Device_Change_Message`) | CR_SUCCESS: the tree is made once |
 | CONFIGMG 54h (`Call_Enumerator_Function`) | PCI configuration reads and writes as described in [Microsoft KB 140730](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140730). Pass the PCI devnode, function 0 (read) or 1 (write), byte offset, buffer, byte count and flags 0. Access stays within the 256-byte configuration space of that function; see [configmg.md](configmg.md#pci-enumerator-functions). DDC remains unsupported. |
@@ -2267,7 +2285,7 @@ VMM services of the driver packs' sound and display VxDs (Aureal, ESS
 Solo, SB Live!, Riptide, Crystal, VIA, Yamaha and Trident).
 Sources: the Windows 95 DDK reference (VMM services), `VMM.H`/`VMM.INC`
 of the Windows 98 DDK, and what Windows 98 SE answered to
-`SVCTEST.VXD` (24.7). "Our choice" marks what neither says.
+`SVCTEST.VXD` (24.8). "Our choice" marks what neither says.
 
 ### 24.1 Fault handlers
 
@@ -2422,7 +2440,27 @@ the Windows directory, the current one and those of `PATH`; EAX = DOS
 handle and the path at EDI, or CF; only while devices initialise.
 `Debug_Test_Valid_Handle` (0C7h) does nothing in the retail VMM.
 
-### 24.7 Check
+### 24.7 What sound VxDs take for granted
+
+- `CB_VM_Status` says what the VM's client runs in: `VMStat_PM_Exec` 20h
+  (protected mode now), `VMStat_PM_App` 40h, `VMStat_PM_Use32` 80h
+  [DDK95: vmm.h]. VIWD.VXD (UltraSound) decides by these bits whether a
+  pointer of its Win16 driver is a segment or a selector; without them it
+  wrote the device names into DOS's memory. The kernel sets them before
+  every call into a VxD and when a nested execution changes the mode.
+- `Exec_VxD_Int 21h` also works after boot when the client is in protected
+  mode: VIWD opens `VIWD.MLS` when WINMM asks for the names of the
+  devices. The data goes through the DPMI host's buffer in DOS memory, a
+  long read or write in parts. In a V86 client there is no buffer after
+  boot; the call fails and is logged (our limit).
+- A VxD may use the FPU. The first instruction traps (#NM) and the state
+  of the running VM is loaded, which the VxD saves and restores itself
+  (Aureal's Vortex).
+- INT 2Fh AX=1684h with BX=0: ES:DI is the device's name, eight characters
+  padded with blanks. AU30WAVE.DRV finds AU30WAVE.VXD that way; the VxD
+  has no id.
+
+### 24.8 Check
 
 `SVCTEST.VXD` and `SVCTEST.COM` (`tests/svctest/`) call all of the above
 and write `SVC ...` lines to port E9h; `make test-vxd` runs them, and so
@@ -2579,7 +2617,7 @@ Named by a driver of the packs and left out on purpose:
 
 DEVTEST ([configmg.md](configmg.md#9-check)) for 25.1 to 25.5 and 25.7, APPYTEST
 ([section 21.4](#214-check)) for 25.6. On SE DEVTEST runs like SVCTEST
-([section 24.7](#247-check)).
+([section 24.8](#248-check)).
 
 ## Summary of points marked "not documented"
 

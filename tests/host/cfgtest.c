@@ -658,6 +658,23 @@ static void test_stdvga(const char *dir)
     inf_free(inf);
 }
 
+/* The devices another driver's or the kernel's enumerator made */
+static void test_nodes(void)
+{
+    static struct hw_dev d;
+    hw_node_ids(&d, "ISAPNP\\YMH0021_DEV0000\\80860001", "*YMH0021,ISAPNP\\YMH0021_DEV0000", "*PNPB003,*PNPB02F",
+                "OPL3-SAX Sound Board");
+    CHECK(streq(d.instance, "ISAPNP\\YMH0021_DEV0000\\80860001") && streq(d.what, "OPL3-SAX Sound Board"));
+    CHECK(d.nhw == 2 && d.nids == 4 && streq(d.ids[0], "*YMH0021") && streq(d.ids[1], "ISAPNP\\YMH0021_DEV0000"));
+    CHECK(streq(d.ids[2], "*PNPB003") && streq(d.ids[3], "*PNPB02F"));
+    /* no HardwareID: the key without its instance */
+    hw_node_ids(&d, "VIRTUAL\\JOYSTICK\\PCI&VEN_12EB&DEV_0002", NULL, "", NULL);
+    CHECK(d.nhw == 1 && d.nids == 1 && streq(d.ids[0], "VIRTUAL\\JOYSTICK") && streq(d.what, "VIRTUAL\\JOYSTICK"));
+    /* a key of two parts is all id */
+    hw_node_ids(&d, "VIRTUAL\\JOYSTICK", "", NULL, "");
+    CHECK(d.nids == 1 && streq(d.ids[0], "VIRTUAL\\JOYSTICK"));
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -673,6 +690,7 @@ int main(int argc, char **argv)
     test_options(argv[1]);
     test_device_flags();
     test_stdvga(argv[1]);
+    test_nodes();
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;
 }

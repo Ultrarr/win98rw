@@ -11,12 +11,19 @@
  *             stack in DOS memory); the notebooks' built-in sound chips
  *             (ESS1879, Yamaha OPL3-SA) are found this way
  *
+ *   nodes     what else the kernel's device tree has (HKEY_DYN_DATA\Config
+ *             Manager\Enum): ISA Plug and Play devices (kernel/isapnp.c)
+ *             and the functions a card's driver made nodes for
+ *             (VIRTUAL\..., MF\...)
+ *
  * Only on win98rw itself; on the host there are none (hw_from_text gives
  * devices for tests). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "match.h"
+#include "../../common/vendor/devices.h"
+#include "../../w32/lib/vendor.h"
 
 #if defined(_WIN32) && defined(__i386__)
 #define WIN32_LEAN_AND_MEAN
@@ -241,9 +248,64 @@ static int scan_pnpbios(struct hw_dev *d, int max)
     return n;
 }
 
+/* ------------------------------------------------------ the device tree */
+
+static void value(HKEY k, const char *name, char *o, DWORD cap)
+{
+    DWORD type = 0, n = cap - 1;
+    if (RegQueryValueExA(k, name, 0, &type, (BYTE *)o, &n) || type != REG_SZ)
+        n = 0;
+    o[n] = 0;
+}
+
+static int scan_nodes(struct hw_dev *d, int max, int children)
+{
+    /* found above, or not a device a pack has drivers for */
+    static const char *const not[] = { "PCI\\", "ROOT\\", "HTREE\\", "BIOS\\", "ESDI\\", "ISAPNP\\READDATAPORT\\" };
+    HKEY tree;
+    int n = 0;
+    if (RegOpenKeyExA(HKEY_DYN_DATA, "Config Manager\\Enum", 0, KEY_READ, &tree))
+        return 0;
+    char name[40], key[200], path[210], hw[400], compat[200], desc[64];
+    for (DWORD i = 0; n < max; i++) {
+        DWORD len = sizeof name;
+        HKEY k;
+        if (RegEnumKeyExA(tree, i, name, &len, 0, 0, 0, 0))
+            break;
+        if (RegOpenKeyExA(tree, name, 0, KEY_READ, &k))
+            continue;
+        value(k, "HardWareKey", key, sizeof key);
+        RegCloseKey(k);
+        int skip = !key[0];
+        for (unsigned j = 0; j < sizeof not / sizeof not[0]; j++)
+            skip |= !_strnicmp(key, not[j], strlen(not[j]));
+        skip |= children && !_strnicmp(key, "ISAPNP\\", 7);
+        snprintf(path, sizeof path, "Enum\\%s", key);
+        if (skip || RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
+            continue;
+        value(k, "HardwareID", hw, sizeof hw);
+        value(k, "CompatibleIDs", compat, sizeof compat);
+        value(k, "DeviceDesc", desc, sizeof desc);
+        RegCloseKey(k);
+        hw_node_ids(&d[n++], key, hw, compat, desc);
+    }
+    RegCloseKey(tree);
+    return n;
+}
+
+void hw_start_node(const char *key)
+{
+    unsigned node = 0;
+    if (!vendor(W98RW_CM_LOCATE_DEVNODE, &node, 0, 0, (unsigned)key) && node)
+        vendor(W98RW_CM_SETUP_NODE, &node, 0, 0, 0);
+}
+
+int hw_scan_children(struct hw_dev *d, int max) { return scan_nodes(d, max, 1); }
+
 int hw_scan(struct hw_dev *d, int max)
 {
     int n = scan_pci(d, max);
+    n += scan_nodes(d + n, max - n, 0);
     char v[8];                  /* SET or the registry's settings (docs/SETTINGS.md) */
     if (GetEnvironmentVariableA("W98RW_NOPNPBIOS", v, sizeof v) != 1 || v[0] != '1')
         n += scan_pnpbios(d + n, max - n);
@@ -251,6 +313,10 @@ int hw_scan(struct hw_dev *d, int max)
 }
 
 #else
+
+void hw_start_node(const char *key) { (void)key; }
+
+int hw_scan_children(struct hw_dev *d, int max) { return hw_scan(d, max); }
 
 int hw_scan(struct hw_dev *d, int max)
 {

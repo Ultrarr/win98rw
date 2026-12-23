@@ -27,14 +27,14 @@ APPFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
 DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 
-$(eval $(call pe_objects,DRVINST,$(DRVSRC),$(APPFLAGS)))
+$(eval $(call pe_objects,DRVINST,$(DRVSRC) w32/lib/vendor.c,$(APPFLAGS)))
 $(B)/DRVINST.EXE: $(DRVINST_OBJS)
 	$(MINGW) $(APPFLAGS) -s \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(DRVINST_OBJS)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c common/joymap.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c common/joymap.c w32/lib/vendor.c
 $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
