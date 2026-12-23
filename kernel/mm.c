@@ -342,6 +342,8 @@ int mm_fault(uptr lin, int user)
     u32 v = *pte;
     if (!(v & (PTE_SWAP | PTE_DEMAND | PTE_LAZY | PTE_FILE)))
         return 0;
+    if (user && !(v & 4))
+        return 0;                   /* closed to programs (mm_set_access) */
     if ((v & PTE_LAZY) && !(v & PTE_SWAP) && mm_commit_frames() <= LAZY_SPARE)
         return 0;
     /* a program's thread may wait for the read while others run (kio.c):
@@ -1000,9 +1002,22 @@ void mm_user_unshare(uptr lin, u32 len)
 int mm_user_access(uptr lin, int write)
 {
     u32 *pte = pte_of(lin), need = write ? 7 : 5;
-    if (pte && !(*pte & 1))
+    if (pte && !(*pte & 1) && (*pte & 4))
         mm_demand_fault(lin);
     return pte && (pd[lin >> 22] & need) == need && (*pte & need) == need;
+}
+
+/* Closes n pages of a program's memory to it (on = 0) or opens them
+ * again. What a page holds and whether it is committed stay as they are. */
+void mm_set_access(uptr lin, u32 n, int on)
+{
+    for (u32 i = 0; i < n; i++) {
+        u32 *pte = pte_of(lin + i * 4096);
+        if (!pte || !*pte)
+            continue;
+        *pte = on ? *pte | 4 : *pte & ~4u;
+        invlpg(lin + i * 4096);
+    }
 }
 
 /* What a program hands the kernel as a buffer: not NULL, below the kernel

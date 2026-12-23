@@ -152,6 +152,49 @@ static void user_thread_end(DWORD tid)
         }
 }
 
+/* The end of a stack, as Windows 98 lays it out: 64 KiB of address space
+ * below what the thread may use (FS:[8]), and a guard on its last two
+ * pages. The first access to the guard is a stack overflow: it opens, the
+ * program's handlers are asked (exc.c), and the next time the stack runs
+ * out the process ends. The spare part of the 64 KiB under FS:[8] opens
+ * with it (our choice: our DLLs, which the handler may call, use more of
+ * the caller's stack than Windows'). */
+static int stack_access(u32 b, u32 c, int on)
+{
+    u32 d = (u32)on;
+    return !k32_vcall(W98RW_SET_ACCESS, &b, &c, &d, NULL, NULL);
+}
+
+void stack_close(struct thread *t)
+{
+    if (k32_have_vendor() && stack_access(t->stack_end, STACK_GUARD, 0))
+        t->stack_guard = t->stack_end;
+}
+
+/* 0: no guard, or no memory for the pages */
+int stack_open(struct thread *t)
+{
+    if (!t->stack_guard || !k32_commit(t->stack_end, STACK_GUARD, 1) || !stack_access(t->stack_end, STACK_GUARD, 1))
+        return 0;
+    t->stack_guard = 0;
+    return 1;
+}
+
+/* The program protects a page of the running thread's stack, as C
+ * runtimes do after an overflow (_resetstkoflw): the guard comes back.
+ * Windows 98 moves its guard down from that page as the stack grows; ours
+ * is always at the end, where that one stops. */
+void stack_guard_again(u32 a)
+{
+    struct thread *me = k32_self();
+    u32 sp = (u32)__builtin_frame_address(0);
+    if (me->stack_guard || !me->stack_end || a < me->teb.stack_low || a >= me->teb.stack_top ||
+        sp < me->stack_end + STACK_GUARD + 0x1000 || sp >= me->teb.stack_top)
+        return;
+    k32_commit(me->stack_end, STACK_GUARD, 0);
+    stack_close(me);
+}
+
 /* Keep the executable's per-thread data just above the stack, in the
  * same reservation. It goes away with the stack, including on failure
  * to start the thread. FS:2Ch is independent of TlsAlloc's slots. */
@@ -161,15 +204,22 @@ u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle)
     if (size < commit || size > 0x7FFF0000u || p->tls_size > 0x7FFF0000u - size)
         return 0;
     u32 extra = (p->tls_size + 0xFFF) & ~0xFFFu;
-    u32 st = dpmi_reserve(0, size + extra, handle);
+    if (size > 0x7FFF0000u - p->tls_size - STACK_BELOW)
+        return 0;
+    u32 st = dpmi_reserve(0, STACK_BELOW + size + extra, handle);
     if (!st)
         return 0;
+    st += STACK_BELOW;
     if (!k32_commit(st + size - commit, commit + extra, 1)) {
         dpmi_free(*handle);
         return 0;
     }
     t->teb.stack_low = st;
     t->teb.stack_top = st + size;
+    t->stack_end = st - STACK_SPARE;
+    if (k32_have_vendor())              /* the rest under it never opens */
+        stack_access(st - STACK_BELOW, STACK_BELOW - STACK_SPARE, 0);
+    stack_close(t);
     if (extra) {
         t->exe_tls = (void *)(st + size);
         if (p->tls_raw)
@@ -205,8 +255,14 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
         SETERR(ERROR_NOT_SUPPORTED);
         return NULL;
     }
-    if (!size)
-        size = 0x40000;
+    /* at least what the program's header reserves, as on Windows 98 */
+    u32 least = exe_stack(cur->exe);
+    if (size < least)
+        size = least;
+    if (size > 0x7FFF0000u) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
     size = (size + 0xFFFF) & ~0xFFFFu;
     /* address space; the top 64 KiB are sure to have memory */
     struct thread *t = thread_new(cur);

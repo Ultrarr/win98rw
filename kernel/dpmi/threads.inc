@@ -555,14 +555,15 @@ static int user_writable(uptr lin, u32 n)
 }
 
 #define EXC_NO_STACK 0x100u         /* in vec: delivered on the spare stack */
+#define EXC_ROOM 0x800u             /* what the dispatcher's first steps need under the block */
 
 /* A fault in a thread of a Win32 program goes to KERNEL32's dispatcher,
  * on the thread's own stack: [ESP] a zero return address, [ESP+4] the
  * block's address, then the block. A thread whose stack cannot take it
  * (ESP is garbage, or the stack ran out) gets it on KERNEL32's spare
- * stack with EXC_NO_STACK set, and KERNEL32 ends its process there; one
- * thread at a time, until it has left that stack or ended. 0: not ours
- * to deliver. */
+ * stack with EXC_NO_STACK set. KERNEL32 opens the guard at the end of the
+ * thread's stack and goes on there, or ends the process; one thread at a
+ * time, until it has left that stack or ended. 0: not ours to deliver. */
 static int exc_deliver(struct regs *r)
 {
     /* 1 (a single step or a debug register's breakpoint) and 3 (INT 3)
@@ -592,7 +593,8 @@ static int exc_push(struct regs *r, u32 vec)
         sel_base((u16)r->ss) || sel_base(H->exc_ds))
         return 0;
     u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
-    if (!user_range(sp, sizeof(struct exc_block) + 8) || !user_writable(sp, sizeof(struct exc_block) + 8)) {
+    if (!user_range(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM) ||
+        !user_writable(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM)) {
         sp = (H->exc_spare - sizeof(struct exc_block) - 8) & ~3u;
         if (!H->exc_spare || spare_busy(r) || !user_range(sp, sizeof(struct exc_block) + 8))
             return 0;               /* nowhere to deliver: the whole client ends */

@@ -921,6 +921,16 @@ void k32_init_api(void)
     }
 }
 
+/* the stack a program's header reserves, for each of its threads */
+u32 exe_stack(const struct module *m)
+{
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(m->base + ((IMAGE_DOS_HEADER *)m->base)->e_lfanew);
+    u32 ss = nt->OptionalHeader.SizeOfStackReserve;
+    if (ss < 0x10000) ss = 0x10000;
+    if (ss > 0x400000) ss = 0x400000;
+    return (ss + 0xFFF) & ~0xFFFu;
+}
+
 u32 k32_run_exe(struct module *m)
 {
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(m->base + ((IMAGE_DOS_HEADER *)m->base)->e_lfanew);
@@ -929,9 +939,7 @@ u32 k32_run_exe(struct module *m)
         return 254;
     /* the stack is address space of the size the program reserves; the
      * part it commits (at least 64 KiB) is sure to have memory */
-    u32 ss = (nt->OptionalHeader.SizeOfStackReserve + 0xFFF) & ~0xFFFu;
-    if (ss < 0x10000) ss = 0x10000;
-    if (ss > 0x400000) ss = 0x400000;
+    u32 ss = exe_stack(m);
     u32 sc = (nt->OptionalHeader.SizeOfStackCommit + 0xFFF) & ~0xFFFu;
     if (sc < 0x10000) sc = 0x10000;
     if (sc > ss) sc = ss;

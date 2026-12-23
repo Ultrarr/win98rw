@@ -37,6 +37,9 @@
  *         thread's quantum is (or a thread of a higher priority is due),
  *         others run now, as on a timer tick in the program's own code.
  *         Worth calling when the hint page's turn is not 0. EAX = 0
+ *   328h  the ECX bytes at EBX (whole pages, in one block of the caller's
+ *         own) are closed to programs (EDX = 0: an access is a page fault)
+ *         or open again (1). KERNEL32 guards the end of a stack with it
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -460,6 +463,13 @@ static void as_vendor_call(struct regs *r)
     }
     case W98RW_FMAP_STATS:
         fmap_vendor(r, 0, 0);
+        return;
+    case W98RW_SET_ACCESS:
+        if ((a & 0xFFF) || !r->ecx || (r->ecx & 0xFFF) || DOSHOST || a >= SHARED_LIN_BASE ||
+            !block_holds(a, r->ecx / 4096))
+            break;
+        mm_set_access(a, r->ecx / 4096, r->edx & 1);
+        r->eax = 0;
         return;
     case W98RW_SET_COMMIT: {
         u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
