@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # FAULTCHK.EXE and FAULTDOS.COM on a disk that fails when asked to (scripts/faultdisk.py),
 # then a restart on the same disk without faults, and fsck.fat
-# (docs/testing/win32.md, "Disk faults"). Two parts: the second disk
-# served by the kernel's FAT driver, and through IFSMgr and the FAT FSD.
+# (docs/testing/win32.md, "Disk faults"). Three parts: the second disk
+# served by the kernel's FAT driver, through IFSMgr and the FAT FSD, and
+# the kernel's again, as slow as an old drive, with other threads running
+# during the flushes.
 # B= picks the build, whose usb.img and probes are used; PARTS="kfs
-# fsd" the parts; RAM= the MiB (20); KEEP=directory keeps the logs.
+# fsd busy" the parts; RAM= the MiB (20); KEEP=directory keeps the logs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -16,7 +18,7 @@ server=
 trap '[[ -n $server ]] && kill "$server" 2>/dev/null; rm -rf "$tmp"' EXIT
 export MTOOLS_SKIP_CHECK=1
 bad=0
-for part in ${PARTS:-kfs fsd}; do
+for part in ${PARTS:-kfs fsd busy}; do
     c="$tmp/c.img" d="$tmp/d.img"
     cp "$b/usb.img" "$c" || exit 1
     rm -f "$d"
@@ -26,7 +28,7 @@ for part in ${PARTS:-kfs fsd}; do
         {
             printf '%s\r\n' '@ECHO OFF' 'SET W98RW_LOGFILE=OFF'
             [[ $part == fsd ]] && printf 'SET W98RW_FATFSD=D\r\n'
-            printf '%s\r\n' 'W98RW /T' "W32RUN FAULTCHK D:$([[ $mode == verify ]] && echo ' verify')"
+            printf '%s\r\n' 'W98RW /T' "W32RUN FAULTCHK D:$([[ $part == busy ]] && echo ' busy')$([[ $mode == verify ]] && echo ' verify')"
             # a volume of IFSMgr's has no lock: the DOS part is for the kernel's
             [[ $part == kfs && $mode == run ]] && printf 'FAULTDOS\r\n'
             printf 'DONE\r\n'
@@ -36,7 +38,7 @@ for part in ${PARTS:-kfs fsd}; do
         disk="file=$d,format=raw"
         if [[ $mode == run ]]; then
             rm -f "$tmp/nbd"
-            python3 "$root/scripts/faultdisk.py" "$d" "$tmp/nbd" > "$tmp/$part-faults.log" &
+            python3 "$root/scripts/faultdisk.py" "$d" "$tmp/nbd" $([[ $part == busy ]] && echo "5 4096") > "$tmp/$part-faults.log" &
             server=$!
             until [[ -S $tmp/nbd ]]; do sleep 0.1; kill -0 "$server" || exit 1; done
             disk="driver=raw,file.driver=nbd,file.server.type=unix,file.server.path=$tmp/nbd"

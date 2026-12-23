@@ -237,9 +237,10 @@ static void dispatch(struct regs *r)
         }
         if ((from_v86 || from_client) && irq <= 1) {
             v86_stats_irq++;
-            if (irq == 0)
+            if (irq == 0) {
                 vm_irq0(r);         /* virtual timer and scheduler */
-            else
+                kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
+            } else
                 vm_irq1(r);         /* keyboard goes to the focused VM */
             return;
         }

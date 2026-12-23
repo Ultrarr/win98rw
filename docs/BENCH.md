@@ -3924,6 +3924,58 @@ The kernel takes one page more. A boot issued the same ATA commands
 apart from one more read of the larger kernel file. boot_ms varied from 3.3 to
 6.7 s on both and shows no difference.
 
+### H02b flush in the background
+
+`FlushFileBuffers` wrote everything inside the kernel, so nobody else ran until the
+drive was done. Now the [background write-back does it](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)
+while the caller waits. [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) measures
+it next to a busy peer process: QEMU 8.2.2, plain 486, 20 MiB, an IDE disk that takes 12 ms a
+seek and 1536 KiB/s, main `00339a0` and the change, medians of three pairs, and
+Windows 98 SE (two runs) on the same virtual drive. [All numbers](bench/h02b-flushgap.json). Milliseconds.
+
+| Longest gap of the peer | main | Now | SE |
+|---|---:|---:|---:|
+| Flush of 256 KiB | 247 | 2 | 5, 5 |
+| Write of 1 MiB in 32 KiB calls | 91 | 3 | 13, 16 |
+| Its flush | 277 | 2 | 5, 8 |
+| Write of 1 MiB in 128 KiB calls, past the cache | 70 | 48 | 13, 13 |
+| Its flush | 40 | 2 | 6, 6 |
+| Write of 1 MiB in one call, past the cache | 47 | 48 | 11, 17 |
+| 20 times 512 bytes and a flush | 648 | 2 | 13, 14 |
+
+| Write plus flush | Alone, main | Alone, now | Next to the peer, main | Next to the peer, now | Next to the peer, SE |
+|---|---:|---:|---:|---:|---:|
+| 256 KiB | 267 | 252 | 247 | 234 | 398, 421 |
+| 1 MiB in 32 KiB calls | 981 | 974 | 959 | 869 | 1693, 1702 |
+| 1 MiB in 128 KiB calls | 811 | 819 | 851 | 853 | 1449, 1633 |
+| 1 MiB in one call | 803 | 799 | 838 | 853 | 1404, 1675 |
+| 20 times 512 bytes and a flush | 649 | 648 | 648 | 657 | 1094, 1598 |
+
+- **The sum does not grow** with 20 MiB: −9% to +2% next to the peer, which on main got nothing
+  during a flush, and within 3% alone, which is the spread of the runs.
+- **With 8 MiB** the cache is 256 KiB. Alone nothing changed. Next to the peer 1 MiB
+  in 32 KiB calls took 863 and 883 in place of 797 and 799 (+9%), 256 KiB 262 and 273 in place of 251 and 254 (+6%). The gap of the
+  long write fell from 759 to 36–61, all flushes to 1–2.
+- **A disk without delays.** 1 MiB in 32 KiB calls took 33 and 48 next to the peer in place of 239,
+  256 KiB 13 and 17 in place of 9 and 10. The rest stayed.
+- **Left.** Writes past the cache still wait 32 KiB at a time. Those are the 48 ms above.
+  Making them asynchronous needs a copy of the data, which costs a PIO drive or a
+  CF card more than it gives. USB disks, volumes of IFSMgr's and DOS programs flush as before.
+- **Errors.** [diskfault.sh](testing/win32.md#disk-faults) passed on all three parts. The new part makes a write and
+  a FLUSH CACHE fail while two threads flush and a third runs: each flush
+  reports the error once and the next one writes the data. On main the third thread got no time, and of two
+  flushes at once only the first reported the failure. No data was lost on either.
+- **Closing during a flush.** The peer closed the file, wrote more to it or ended the flushing thread,
+  and two threads flushed at once. After a restart every file was whole and fsck.fat found nothing. When the closed handle's
+  number went to a new file at once (6 of 6 runs), the flush returned error 6, all data of the old file was on the disk
+  and the new one was untouched. SE gave out other numbers and success.
+- **Model.** `cachetest` commits at random points among writes, background runs and
+  failures: a commit that says success has every earlier change on the simulated disk.
+- **Cost.** On the [bench](#results), 486 profile: opening +0.0%, reading 256 KiB +0.3%, a small file +0.6%, writing 256 KiB
+  10.82 → 11.14 ms (+3.0%, still in the cache), the rest within 0.5%. The kernel is 2 KiB larger, no more RAM is in use.
+- **Compatibility.** `check-kernel`, `test-kernel`, `test-kernel32` and `test-dpmi` passed on the 486 build,
+  as did INIRACE and WRITEC with a check after a restart. Not run: a physical disk.
+
 ### H03a forced loader overlap
 
 Three [diagnostic boots](bench/h03a-gate.json) used QEMU 486 and

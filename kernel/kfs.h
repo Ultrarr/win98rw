@@ -16,6 +16,7 @@ struct ata_dev {
     u16 bm;                         /* bus master registers of the channel, 0 if none */
     u8 mult, dma;                   /* sectors per DRQ block (READ/WRITE MULTIPLE), DMA on */
     u8 fc;                          /* IDENTIFY says it has FLUSH CACHE: an error of it is a real one */
+    u16 flushes;                    /* FLUSH CACHE commands begun */
     char model[41];
     u16 id[256];                    /* IDENTIFY DEVICE, as the drive answered at the start */
 };
@@ -31,6 +32,8 @@ int ata_flush_async(u32 dev);       /* 0 started (bc_flush_failed tells an error
 int ata_read_async(u32 dev, u64 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf);   /* panic(): by polling, whatever the disk was doing */
 int ata_idle(void);                 /* no request goes */
+int ata_flushing(u32 dev);          /* its FLUSH CACHE goes */
+void ata_watch(void);               /* kfs_timer: a background request whose interrupt was lost, or a dead drive */
 int ata_spin(u32 ms);               /* kio.c: the background request ended within ms */
 int ata_sync_busy(void);            /* a request the kernel waits for goes (not a background one) */
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
@@ -102,11 +105,19 @@ void bc_dirty(struct bcb *b);
 int bc_hold(u32 dev, u32 lba);                     /* stays in the cache until bc_unhold; 0 or -1 */
 void bc_unhold(u32 dev, u32 lba);
 void bc_hint(u32 sectors);                         /* the program's whole transfer, while a part of it runs */
+int bc_big(u32 sectors);                           /* such a part goes past the cache */
+extern u32 bc_direct;                              /* sectors that did, writing */
 void bc_idle(void);                                /* kfs_timer: FLUSH CACHE after direct writes */
 int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
 int bc_write(u32 dev, u32 lba, u32 n, const void *src);
 u32 bc_flush_errors(int dev);                      /* -1: all devices, one bit per failed disk */
 int bc_flush(int dev);                             /* -1: all devices; 0 or -1 */
+/* a commit in the background: its state is a number the caller keeps */
+#define BC_COMMIT 0x80000000u
+#define BC_COMMIT_DEV(state) ((state) >> 28 & 3)
+enum { BC_OLD_WAY = -2, BC_FAILED = -1, BC_DONE = 0, BC_WAIT = 1 };
+u32 bc_commit_begin(u32 dev);                      /* 0: only bc_flush can do it */
+int bc_commit_step(u32 *state);                    /* BC_WAIT: again when a request ended */
 u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
 u32 bc_capacity(void);                             /* sectors the cache can hold */
 void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a write past the cache) */

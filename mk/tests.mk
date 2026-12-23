@@ -280,6 +280,11 @@ LOADGAP_FILES := $(addprefix $(B)/,LOADGAP.EXE LGONE.DLL LGTWO.DLL LGTHREE.DLL L
 loadgap-files: $(LOADGAP_FILES)
 .PHONY: loadgap-files
 
+# H02b: pauses of writes and flushes (scripts/flushgap.sh)
+$(B)/FLUSHGAP.EXE: tools/diskbg/flushgap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # H08b: pauses of one long call that computes in a system DLL (scripts/callgap.sh)
 $(B)/CALLGAP.EXE: tools/diskbg/callgap.c
 	@mkdir -p $(B)

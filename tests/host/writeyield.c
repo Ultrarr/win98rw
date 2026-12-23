@@ -87,7 +87,9 @@ static struct hobj *h_get(HANDLE h, int type)
 static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst)
 {
     CHECK(!final && calls == passes && calls < 3);
-    CHECK(fn == W98RW_FS_WRITE && *b == KERNEL_HANDLE);
+    /* only a program's own call may be given up for the disk */
+    CHECK((fn & ~KIO_MAYWAIT) == W98RW_FS_WRITE && *b == KERNEL_HANDLE);
+    CHECK(!(fn & KIO_MAYWAIT) == (!EXPECT_FINAL || test->mode == SHARED || test->mode == PROFILE));
     CHECK(src == data + accepted && !dst && *d == test->length);
     CHECK(test->mode == NO_COUNT || published == accepted);
     u32 left = test->length - accepted;
