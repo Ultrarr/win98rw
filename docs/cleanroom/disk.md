@@ -316,7 +316,7 @@ AH=11h and the CDS):
   VM; the kernel answers them in its INT 2Fh hook.
 - Functions served: 01h rmdir, 03h mkdir, 05h chdir (does it exist),
   06h close, 07h commit, 08h read, 09h write, 0Ah/0Bh lock and unlock
-  (accepted: our choice, nothing is shared, as without SHARE), 0Ch free
+  (accepted: our choice, there are no range locks), 0Ch free
   space, 0Eh set attributes, 0Fh get attributes, 11h rename, 13h delete,
   16h open, 17h create, 1Bh find first, 1Ch find next, 20h flush all
   (INT 21h AH=0Dh), 21h seek from the end, 2Eh extended open (FreeDOS
@@ -328,7 +328,8 @@ AH=11h and the CDS):
 - An open fills the SFT entry DOS hands over in ES:DI: mode, attributes,
   flags 8040h with the drive, time, date, size, position 0, the 8.3 name;
   the kernel keeps its own file node and marks the entry as its own (our
-  choice: a signature at offset 09h and the node's number at 07h). A
+  choice: a signature at offset 09h, the node's number at 07h and the
+  open mode at 19h). A
   close decrements the entry's count, as redirectors do.
 - A search keeps its place in the search block DOS keeps (21 bytes at
   19Eh): our choice of a signature, the directory's cluster and the entry
@@ -336,7 +337,31 @@ AH=11h and the CDS):
 - Names of DOS devices (CON, NUL, the device chain from the list of
   lists) are left to DOS.
 - Our choice: a file open by anybody cannot be deleted or renamed
-  (access denied), as with SHARE; otherwise there are no sharing modes.
+  (access denied), as with SHARE.
+- Sharing, measured on Windows 98 SE (APIPROBE, group `share`), for the
+  opens of DOS and Win32 programs together:
+  - An open is refused with error 20h when it wants an access that an
+    earlier open does not leave to others, or does not leave to others an
+    access that an earlier open has. A write to a read-only file is
+    refused before that, with error 5.
+  - DOS's mode bits 4–6 say what the others may not do: 1 read or write,
+    2 write, 3 read, 4 nothing is refused. Mode 0 (compatibility, `_lopen`
+    without a share flag) counts as 4. `CreateFile` with neither
+    `GENERIC_READ` nor `GENERIC_WRITE` counts as reading.
+  - Truncating and creating again follow the same rules. A file that is
+    open cannot be moved or deleted (error 5), but its attributes can
+    change and its folder can be moved.
+  - Duplicated handles, mappings and views keep the open until the last of
+    them is gone.
+  - The file of a running program or a loaded DLL counts as open for
+    reading with writing refused. One that a program holds open against
+    reading, or for writing, does not start (error 20h) or load (error 2).
+  - The kernel's own opens and those of VxDs are not counted (our choice).
+- `CREATE_ALWAYS` on a file that exists shows the new attributes and the
+  archive bit while it is open. Afterwards the file has its old attributes
+  again, with the archive bit if something was written. SE does so too
+  (group `attr`). `TRUNCATE_EXISTING` leaves the attributes and sets the
+  archive bit.
 - The same file opened by DOS and Win32 programs is one node in the
   kernel: one size, one position per handle, one cluster chain.
 - A write that does not fit on the disk writes nothing and gives a count
@@ -422,7 +447,7 @@ the collision when its installer removed a file before copying a new one.
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
 | 424h | write the same way; ECX = 0 sets the end of the file at the position. With KIO_MAYWAIT the call may wait for room in the cache first (section 10), EDI = 0 at the first call |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
-| 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index |
+| 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index; EDX = the open mode (unchanged on an FSD's drive) |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
 | 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. 6 makes no handle and is refused on an FSD's drive |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |

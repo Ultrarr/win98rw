@@ -798,7 +798,7 @@ static const struct { const char *se, *ours; } refs[] = {
     { "API subst mkdir: 1 - 1", NULL },
     { "API subst rmdir: 1 -", NULL },
     { "API subst rmdir root: 0 5", NULL },
-    { "API subst shared: 1 0 32", "API subst shared: 1 1 0" },
+    { "API subst shared: 1 0 32", NULL },
     { "API subst by handle: 1 same serial 1 size 3", NULL },
     { "API subst cd: 1 - 6 [Q:\\SUB] 1", NULL },
     { "API subst cd full: 4 [Q:\\Z]", NULL },

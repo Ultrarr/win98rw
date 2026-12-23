@@ -185,8 +185,8 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `subst`, `levels`,
-`settings`, `fibers`)
+`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `share`, `attr`,
+`view`, `subst`, `levels`, `settings`, `fibers`)
 run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -217,6 +217,19 @@ What SE does, beyond the documentation:
   nothing else. We keep the protection of each page of a `VirtualAlloc`
   region and show it in `VirtualQuery`, but
   [do not enforce it](../PLAN.md#decisions).
+- **Views of a mapping** (group `view`). `VirtualQuery` shows
+  `PAGE_NOACCESS` as the allocation's protection, `PAGE_READONLY` for the
+  pages while there were only views for reading, and `PAGE_READWRITE` for
+  all of them after the first view that can write. `VirtualProtect` changes
+  what is shown of single pages. A mapping for writing needs a file opened
+  for writing. A view for writing needs a `PAGE_READWRITE` mapping and one
+  for copying a `PAGE_WRITECOPY` one. Otherwise the call gives error 87.
+  Pages of a `SEC_RESERVE` mapping are there after `VirtualAlloc` commits
+  them. SE shows a first view of a part only as long as that part is, we
+  show the whole mapping. `VirtualFree` takes a `SEC_RESERVE` view apart on
+  SE and is refused here.
+- **Opens of one file, attributes** (groups `share`, `attr`): the rules are
+  in [disk.md](../cleanroom/disk.md).
 - **A drive that is not there** (group `drives`). Nearly every call gives
   error 3. B: is different: with one floppy drive SE has no B:, and each
   call has its own error, 15 or 5. DOS takes B: for A: there, asks on the
@@ -245,15 +258,60 @@ What SE does, beyond the documentation:
 - **`UTRegister`** returns 0, sets no error and clears the caller's thunk.
 - **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
 
-Known differences: the protection of images, heaps and views of files is
+Known differences: the protection of images and heaps is
 not kept (`VirtualProtect` checks what it is asked for, and an image
 shows 40h), nor is that of another process's pages; the profile's path is `C:\WINDOWS` in capitals;
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
-`SetSystemTime` in March was one hour earlier than what was set; a file
-opened for one program alone opens a second time, by either name of a
-SUBST drive's file or by the same one, where SE gives error 32 (the
-kernel has no [sharing modes](../cleanroom/disk.md)); DOS's table shows a
+`SetSystemTime` in March was one hour earlier than what was set; DOS's table shows a
 SUBST drive as [a redirected one](../cleanroom/subst.md#our-choices).
+
+## DLLs of the same name
+
+`tools/dllprobe/dllprobe.c` (DLLPROB.EXE, with DLLPRBS.EXE, DLLPRBA.DLL and
+DLLPRBB.DLL next to it) puts copies of small DLLs in several folders, some
+under the names of system DLLs, loads and frees them, and logs which file
+each call gave. Every case runs in a process of its own. `DLLPROB /T`
+compares with `dllref.h`, in the main run and in `make test-dlls`; without
+it the log is also in `C:\DLLPROB.LOG`. Remake the file after a deliberate
+change with `tools/dllprobe/mkref.py WIN98.LOG WIN98RW.LOG`.
+
+What Windows 98 SE does, and win98rw too:
+
+- **A name with a path**, relative or not, means that one file. If it is
+  loaded it gets one more reference; if not it is loaded, also when a DLL
+  of the same name from another folder is there. A file that is missing
+  gives error 1157 and is not looked for elsewhere.
+- **A name without a path** gives the DLL of that name which the process
+  loaded last. If it has none, it gets a system DLL in the shared area that
+  another process has loaded, even with a copy beside the program. After
+  that the names in the registry's `KnownDLLs` come from the system. Other
+  names are looked for in the program's folder, the current one, the
+  system's and `PATH`. DDRAW, DSOUND, DINPUT, MSVCRT and WSOCK32 are not in
+  `KnownDLLs`: a program's own copy is used.
+- **`GetModuleHandle`** takes a name or a full path with backslashes, long
+  or 8.3, and only sees what its own process has loaded.
+- **Imports** are found like names without a path. The program's folder
+  counts, not the importing DLL's, unless the DLL was loaded with
+  `LOAD_WITH_ALTERED_SEARCH_PATH`.
+- **`FreeLibrary`** counts for each process. The last one detaches the DLL
+  and then frees the DLLs that only it imported. One more gives `FALSE` and
+  error 6.
+- `NAME.` stands for the file `NAME`, or for `NAME.DLL` without one.
+
+System DLLs in the shared area exist once for all processes, so they and
+their own imports only use each other, never a program's copy. The lines in
+`dllref.h` that start with `+` are where win98rw differs:
+
+- The Windows folder is searched before the system folder, since our DLLs
+  are there ([REGSVR32.md](../REGSVR32.md#our-dlls-and-the-system-folders-copies)).
+- A DLL that others import stays when the program frees it too often. On SE
+  it goes, and the next call into it crashes.
+- `GetModuleFileName` gives 8.3 names in place of long ones.
+- DDRAW, DSOUND and the other DirectX DLLs are private to each process
+  here, so another process's DDRAW does not replace a program's own copy.
+- `D3DIM.DLL` does not load without our `DDRAW.DLL`.
+- `LOAD_LIBRARY_AS_DATAFILE` still loads the DLL in full and runs its
+  `DllMain`.
 
 ## Shared VirtualAlloc on Windows 98
 
@@ -1799,8 +1857,7 @@ GUITEST checks 266-271 ([layers.c](../../tests/guitest/layers.c)). The same sour
 
 W32TEST check 154, measured on Windows 98 SE: `VirtualFree` with `MEM_DECOMMIT` or `MEM_RELEASE` on a page of a
 mapped view returns FALSE and the page keeps its data. `VirtualAlloc` there fails with
-`ERROR_NOT_ENOUGH_MEMORY` (8). Not copied: the protection `VirtualQuery` reports for a view, and a view mapped for
-reading can be written to.
+`ERROR_NOT_ENOUGH_MEMORY` (8). Not copied: a view mapped for reading can be written to.
 
 ### List boxes and combo boxes
 
