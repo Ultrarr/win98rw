@@ -210,6 +210,55 @@ CI runner the 486 boot came out between 2.9 and 9.8 s on commits that
 did not touch it (most runs: 2.9 to 3.2 s). The other rows are
 instruction counts and do not move.
 
+### Saved reference of 23 December 2026
+
+The state before the next round of optimisation: `main` at 035bd68 (#615),
+measured by a full CI run with QEMU 11.1.0, each build on its own CPU's
+profile. The unrounded numbers are in
+[`base-20261223-486.json`](bench/base-20261223-486.json),
+[`base-20261223-pmmx.json`](bench/base-20261223-pmmx.json) and
+[`base-20261223-p2.json`](bench/base-20261223-p2.json). Keep these files
+as they are: the "previous" column of a full CI run moves with every run,
+these do not.
+
+| Metric | 486-20m | pentium-32m | pentium3-64m |
+|---|---:|---:|---:|
+| Boot to desktop (power-on to StartUp) | 2,807 ms | 2,196 ms | 2,025 ms |
+| Memory used at the desktop | 5,196 KB | 5,568 KB | 6,068 KB |
+| Memory free at the desktop | 15,284 KB | 27,200 KB | 59,468 KB |
+| CPU taken by the idle system | 0.5 % | 0.3 % | 0.2 % |
+| Start and exit of a Win32 program | 5.7 ms | 1.4 ms | 0.3 ms |
+| Start of a program that opens a window | 10.8 ms | 2.7 ms | 0.7 ms |
+| Start of FM.EXE until it is ready for input | 49.0 ms | 12.4 ms | 2.9 ms |
+| Create, paint and close a window | 3.42 ms | 0.88 ms | 0.22 ms |
+| PostMessage + GetMessage round trip | 44.2 µs | 11.1 µs | 2.6 µs |
+| SendMessage to the shell (another process) | 95.0 µs | 24.1 µs | 5.9 µs |
+| Open and close a file by name | 326 µs | 80 µs | 20 µs |
+| List a folder of 32 files (FindFirstFile/FindNextFile) | 2,818 µs | 705 µs | 172 µs |
+| Create, write 1 KB, close and delete a file | 897 µs | 224 µs | 55 µs |
+| Write 256 KB to a new file | 11.4 ms | 3.0 ms | 0.7 ms |
+| Read 256 KB from a file | 7.5 ms | 2.0 ms | 0.5 ms |
+| System Win32 DLLs in memory | 1,224 KB | 1,208 KB | 1,208 KB |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 675 KB | 648 KB | 664 KB |
+
+Every row but one is ahead of Windows 98: writing 256 KB to a new file is
+7 % behind on the 486 and 13 % on the Pentium MMX (there are no Windows 98
+file numbers for the Pentium III). A second full run of the same code
+gave the same 486 and Pentium III numbers to the displayed digit, except
+boot (2,761 against 2,807 ms on the 486, 2,021 against 2,025 ms on the
+Pentium III), opening a file (325 against 326 µs) and the start of FM.EXE
+(48.9 against 49.0 ms), both on the 486. Its Pentium MMX job stopped in
+the boot tests before the measurement, so those numbers are from one run.
+
+To compare a later build with it:
+
+    make CPU=pmmx bench BENCH_PREV=docs/bench/base-20261223-pmmx.json
+
+The compiler changes the numbers, so a local build with other compiler
+versions is not comparable: build with the
+[pinned toolchain container](../README.md#building-and-testing), or take the numbers of a full CI run. Its
+"Benchmark report" step prints `results.json` unrounded in the job log.
+
 ### File calls
 
 The kernel's own disk driver and FAT ([cleanroom/disk.md](cleanroom/disk.md))
@@ -4528,6 +4577,24 @@ count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
   rectangle for each row, and costs less than `Ellipse` does.
 - A curve has the points Windows 98 gives it, more than before.
 - What became slower here is measured against SE and sped up [below](#scrolled-lists-and-curves).
+
+### Painting as Windows 98 SE does
+
+Since [H16's painting](testing/win32.md#what-is-painted-when) every window keeps an update region, and `SetWindowPos` draws the
+frames and backgrounds it uncovered before it returns, once for each call. [WNDGAP](testing/win32.md#pauses-in-window-operations)
+(`-icount shift=5`, 486 with 20 MiB, QEMU 8.2.2, GCC 13), in ms, against main `efd6ffa`:
+
+| Operation | main | Now | SE |
+|---|---:|---:|---:|
+| 100 controls moved together (`kids-move`) | 33 | 2 | 8 |
+| 100 controls placed in one batch (`kids-defer`) | 118 | 259 | 276 |
+| 100 controls placed one by one (`kids-each`) | 738 | 1611 | 1839 |
+| a window covered and uncovered (`win-cover`) | 0 | 4 | 6 |
+| 20 windows made and shown (`win-create-20`) | 90 | 124 | 154 |
+| 40 scrolls (`win-scroll-40`) | 4 | 11 | 17 |
+
+The other 24 operations are level with main. What takes longer is painting that main left out and SE does. `bench` is
+level with main: nothing is more than 4% slower.
 
 ### Scrolled lists and curves
 

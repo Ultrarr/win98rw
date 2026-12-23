@@ -41,8 +41,6 @@ static void link_w(struct wnd *w, struct wnd *after, int bottom)
     *pp = w;
 }
 
-static void repaint_whole(struct wnd *w);
-
 /* ---- the group of an owner: a window and all that it owns, and those own.
  * Windows 98 SE keeps them together, each above its owner, and moves them
  * together in the Z order (WNDSTATE). */
@@ -147,20 +145,17 @@ static struct wnd *group_move(struct wnd *w, struct wnd *after, int bottom)
     return group;
 }
 
-/* m and its siblings show what they covered of each other before m moved
- * in the Z order; r: where m was */
-static void expose_order(struct wnd *m, const RECT *r)
+/* m, one of a group that moved in the Z order, and its siblings show what
+ * they covered of each other before */
+static void expose_order(struct wnd *m)
 {
-    int woken = 0;
+    struct rl l;
     for (struct wnd *s = m->parent->child; s; s = s->next) {
-        if (s == m || (s->oz < m->oz) == (s->nz < m->nz) || !ISVIS(s))
+        if (s == m || (s->oz < m->oz) == (s->nz < m->nz) || !ISVIS(s) || !rc_meet(&s->wr, &m->wr))
             continue;
-        if (!woken++)
-            wake(0);
-        if (s->oz < m->oz)
-            expose_w(m, &s->wr);
-        else
-            expose_w(s, r);
+        struct wnd *up = s->oz < m->oz ? m : s;         /* this one came up */
+        vis_region(up, WHOLE_WINDOW, up == m ? &s->wr : &m->wr, &l);
+        expose_at(up, &l);
     }
 }
 
@@ -225,59 +220,60 @@ static void move_children(struct wnd *w, int dx, int dy)
     for (struct wnd *c = w->child; c; c = c->next) {
         rc_off(&c->wr, dx, dy);
         rc_off(&c->cr, dx, dy);
+        upd_shift(c, dx, dy);
         move_children(c, dx, dy);
     }
 }
 
 static void repaint_whole(struct wnd *w)
 {
-    w->need_nc = 1;
-    invalidate(w, NULL, 1, 1);
-    for (struct wnd *c = w->child; c; c = c->next)
-        if (ISVIS(c))
-            repaint_whole(c);
+    struct rl l;
+    rl_set(&l, &w->wr);
+    if (l.n && visible_chain(w))
+        inv_in(w, &l, INV_ERASE | INV_NC | INV_ALL);
 }
 
 /* SetWindowPos that shows, moves or sizes a window of this thread draws
- * its frame and erases its background before it returns, the children's
- * too if it has WS_CLIPCHILDREN (WM_NCPAINT, WM_ERASEBKGND); WM_PAINT comes later, from the queue.
- * So does Windows (other threads' windows get it as WM_SYNCPAINT; not
- * with SWP_DEFERERASE), and programs draw into a window with GetDC right
- * after ShowWindow: InstallShield 5's full-screen wizard panel paints its
- * picture that way, and a later erase made it black. */
-static void erase_now(struct wnd *w) { erase_now_x(w, 1); }
-static void erase_one(struct wnd *w) { if (w != desktop) erase_now_x(w, 0); }
-static void erase_now_x(struct wnd *w, int kids)
+ * the frames and erases the background of what it uncovered or changed
+ * before it returns (WM_NCPAINT, WM_ERASEBKGND); WM_PAINT comes later,
+ * from the queue. So does Windows (other threads' windows get it as
+ * WM_SYNCPAINT; not with SWP_DEFERERASE), and programs draw into a window
+ * with GetDC right after ShowWindow: InstallShield 5's full-screen wizard
+ * panel paints its picture that way, and a later erase made it black.
+ *
+ * The children only under a parent that clips them (or with all): under
+ * one that does not, they wait for the parent's WM_PAINT, which draws over
+ * them. Half-Life's menu buttons erase with BeginPaint in WM_ERASEBKGND;
+ * erased this early, the button was left valid and never got the WM_PAINT
+ * that draws its label. */
+static void erase_now(struct wnd *w, int all)
 {
-    if (!ISVIS(w) || PARKED(w) || w->tid != GetCurrentThreadId())
+    if (!ISVIS(w) || PARKED(w))
         return;
-    HWND h = w->h;
-    if (w->need_nc)
-        nc_paint(w);
-    if (!W(h))
-        return;
-    if (w->upd_erase && !rc_empty(&w->upd)) {
-        RECT scr = w->upd;
-        rc_off(&scr, w->cr.left, w->cr.top);
-        HDC dc = dc_for(w, 1, &scr);
-        if (w->owndc == dc)
-            gdi_reset_dc(dc), dc_for(w, 1, &scr);
-        w->upd_erase = 0;
-        int bare = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
-        if (dc != w->owndc)
-            DeleteDC(dc);
-        if (!W(h))
+    HWND h = w->h, ch;
+    if (w->tid == GetCurrentThreadId()) {
+        if (w->need_nc)
+            nc_paint_update(w);
+        if ((w = W(h)) != NULL && w->upd_erase && w->upd.n) {
+            HDC dc = erase_update(h, w);
+            w = W(h);
+            update_dc_done(w, dc);
+        }
+        if (!w)
             return;
-        w->bare = bare;
+        if (w->upd.n && !upd_meets(w, &w->cr))
+            upd_clear(w);               /* it was only the frame */
     }
-    /* the children only under a parent that clips them: under one that
-     * does not, they wait for the parent's WM_PAINT, which draws over
-     * them and then has them paint again. Half-Life's menu buttons erase
-     * with BeginPaint in WM_ERASEBKGND; erased this early, the button
-     * was left valid and never got the WM_PAINT that draws its label. */
-    if (kids && (w->style & WS_CLIPCHILDREN))
-        for (struct wnd *c = w->child; c; c = c->next)
-            erase_now(c);
+    if (all || (w->style & WS_CLIPCHILDREN))
+        for (struct wnd *c = w->child; c; c = W(ch) ? c->next : NULL) {
+            /* most have nothing to do, and there may be hundreds */
+            while (c && !c->need_nc && !c->upd.n && !(c->child && (all || (c->style & WS_CLIPCHILDREN))))
+                c = c->next;
+            if (!c)
+                break;
+            ch = c->h;
+            erase_now(c, all);
+        }
 }
 
 /* WM_GETMINMAXINFO: a window with a sizing border, or an overlapped
@@ -357,7 +353,9 @@ struct place {
     UINT f;                             /* the caller's; from place_ask on, what is left to do */
     WINDOWPOS wp;
     RECT wr, cr;                        /* where it goes, on the screen, */
+    RECT from, to;                      /* the pixels of its old client area that stay valid, and where they go */
     int px, py;                         /* with its parent's client area here */
+    unsigned lost;                      /* rl_lost when the pixels were looked at */
     int moved, sized, zchanged, now_vis, hidden_pos;
     UINT client;                        /* SWP_NOCLIENTSIZE, SWP_NOCLIENTMOVE */
 };
@@ -408,10 +406,13 @@ static void place_ask(struct place *p)
     RECT wr;
     rc_set(&wr, px + wp->x, py + wp->y, px + wp->x + wp->cx, py + wp->y + wp->cy);
     if (p->sized || (f & SWP_FRAMECHANGED)) {
-        if (!client_for(w, &wr, &old, &oc, wp, &cr))
+        if (!client_for(w, &wr, &old, &oc, wp, &cr, &p->from, &p->to))
             return;
-    } else                              /* only moved: the client area goes along */
+    } else {                            /* only moved: the client area goes along */
         rc_off(&cr, wr.left - old.left, wr.top - old.top);
+        p->from = old;                  /* and the frame */
+        p->to = wr;
+    }
     p->client = (cr.right - cr.left == oc.right - oc.left && cr.bottom - cr.top == oc.bottom - oc.top ? 0x800 : 0) |
                 (cr.left == oc.left && cr.top == oc.top && !asked ? 0x1000 : 0);
     p->wr = wr;
@@ -421,9 +422,44 @@ static void place_ask(struct place *p)
     p->h = h;
 }
 
+/* What of the window's old pixels (seen: what was visible of it) can be
+ * used in its new place: kept, moved there. The rest of the old and of the
+ * new place is to be painted: in the parent, and through it in the window
+ * itself and those beside it. */
+static void place_pixels(struct place *p, struct wnd *w, struct rl *seen, int copy)
+{
+    struct rl now, kept;
+    int dx = p->to.left - p->from.left, dy = p->to.top - p->from.top;
+    vis_region(w, WHOLE_WINDOW, NULL, &now);
+    kept.n = 0;
+    if (copy && seen->n && now.n) {
+        rl_copy(&kept, seen);
+        rl_and(&kept, &p->from);
+        rl_off(&kept, dx, dy);
+        rl_and(&kept, &p->to);
+        rl_and_rl(&kept, &now);
+        if (w->upd.n) {                 /* these were never drawn */
+            const RECT *r = upd_rects(w);
+            for (int i = 0; i < w->upd.n; i++)
+                rl_sub(&kept, &r[i]);
+        }
+        if (p->lost != rl_lost)         /* not to be relied on: all is drawn */
+            kept.n = 0;
+        if (kept.n && (dx | dy))
+            move_pixels(&kept, dx, dy, w);
+    }
+    if (kept.n == 1 && now.n == 1 && seen->n == 1 && EqualRect(&kept.r[0], &now.r[0]) && EqualRect(&now.r[0], &seen->r[0]))
+        return;
+    rl_add(seen, &now);
+    for (int i = 0; i < kept.n; i++)
+        rl_sub(seen, &kept.r[i]);
+    expose_at(w, seen);
+}
+
 /* its place in the Z order, shown or hidden, its rectangles; what that
- * uncovers has to be painted. Sends no messages. */
-static void place_move(struct place *p)
+ * uncovers has to be painted. Sends no messages. seen: what was visible of
+ * it, NULL if it is not to be drawn. */
+static void place_move(struct place *p, struct rl *seen)
 {
     struct wnd *w = W(p->h);
     if (!w) {
@@ -433,7 +469,7 @@ static void place_move(struct place *p)
     UINT f = p->f;
     HWND after = p->after;
     RECT old = w->wr, oc = w->cr;
-    int was_vis = visible_chain(w), zchanged = 0;
+    int zchanged = 0;
     struct wnd *group = NULL;           /* what moved in the Z order */
     if (!(f & SWP_NOZORDER)) {
         int topmost = TOPMOST(w);
@@ -453,7 +489,12 @@ static void place_move(struct place *p)
     if (dx | dy) {                      /* the parent moved since place_ask */
         rc_off(&w->wr, dx, dy);
         rc_off(&w->cr, dx, dy);
+        rc_off(&p->from, dx, dy);
+        rc_off(&p->to, dx, dy);
     }
+    upd_shift(w, w->cr.left - oc.left, w->cr.top - oc.top);
+    if (w->upd.whole)
+        upd_set_whole(w);
     move_children(w, w->cr.left - oc.left, w->cr.top - oc.top);
     /* what GetWindowPlacement tells of it */
     if (w->iconic) {
@@ -467,22 +508,21 @@ static void place_move(struct place *p)
         w->maxpos.x = w->wr.left - w->parent->cr.left;
         w->maxpos.y = w->wr.top - w->parent->cr.top;
     }
-    int placed = w->wr.left != old.left || w->wr.top != old.top || w->wr.right != old.right || w->wr.bottom != old.bottom;
-    int now_vis = p->now_vis = visible_chain(w);
-    if (!(f & SWP_NOREDRAW)) {
-        if (was_vis && (placed || !now_vis || (f & SWP_FRAMECHANGED)))
-            expose_under(w, &old, zchanged);
-        if (now_vis && !was_vis && (w->exstyle & WS_EX_TRANSPARENT))
-            expose_under(w, &w->wr, 0);         /* what it lets through paints first */
-        if (now_vis && (placed || !was_vis || (f & SWP_FRAMECHANGED)))
-            repaint_whole(w);
-        for (struct wnd *m = group; m; m = m->gnext)
-            if (m == w ? was_vis && now_vis : ISVIS(m) != 0)
-                expose_order(m, m == w ? &old : &m->wr);
-    }
-    if (f & SWP_FRAMECHANGED)
-        w->need_nc = 1;
     vis_gen++;
+    p->now_vis = visible_chain(w);
+    int placed = !EqualRect(&w->wr, &old);
+    if (!ISVIS(w)) {                    /* hidden: nothing of it waits to be painted */
+        upd_clear(w);
+        w->upd_erase = w->need_nc = 0;
+    }
+    if (seen) {
+        if (placed || zchanged || (f & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
+            place_pixels(p, w, seen, !(f & SWP_NOCOPYBITS));
+        for (struct wnd *m = group; m; m = m->gnext)
+            if (m != w && ISVIS(m))
+                expose_order(m);
+    } else if (f & SWP_FRAMECHANGED)
+        w->need_nc = 1;
 }
 
 /* the shell hears of it and it is activated: of a batch only the first
@@ -518,7 +558,10 @@ static void place_activate(struct place *p, int *done)
         return;
     if (!ISCHILD(w)) {
         *done = 1;
+        w->activating++;
         activate(w, 0);
+        if ((w = W(h)) != NULL)
+            w->activating--;
     } else {
         /* a child the call may activate hears of it (an MDI child becomes the active one) */
         *done = 1;
@@ -526,19 +569,25 @@ static void place_activate(struct place *p, int *done)
     }
 }
 
-/* the frame and the background are drawn before WM_WINDOWPOSCHANGED */
+/* the frame and the background are drawn before WM_WINDOWPOSCHANGED: of
+ * all the top-level windows that need it, or of the parent and, if it has
+ * WS_CLIPCHILDREN, of its children. The first of a batch does it for all. */
 static void place_erase(struct place *p)
 {
     struct wnd *w;
-    if ((p->f & (SWP_NOREDRAW | SWP_DEFERERASE)) || !(w = W(p->h)))
+    if ((p->f & (SWP_NOREDRAW | SWP_DEFERERASE)) || !(w = W(p->h)) || w->activating)
         return;
-    if (ISCHILD(w))
-        /* a child: what it uncovered in its parent is erased now, the
-         * child itself paints from its WM_PAINT (as in Windows). The first
-         * child of a batch erases for all of them. */
-        erase_one(w->parent);
-    else if (p->now_vis && (p->moved || p->sized || (p->f & (SWP_SHOWWINDOW | SWP_FRAMECHANGED))))
-        erase_now(w);
+    if (w->parent != desktop) {
+        if (visible_chain(w->parent))
+            erase_now(w->parent, 0);
+        return;
+    }
+    HWND h;
+    for (w = desktop->child; w; w = W(h) ? w->next : NULL) {
+        h = w->h;
+        if (w->tid == GetCurrentThreadId())
+            erase_now(w, 0);
+    }
 }
 
 static void place_tell(struct place *p)
@@ -563,14 +612,45 @@ static void place_tell(struct place *p)
 static void place_all(struct place *p, int n)
 {
     int done = 0;
+    struct rl one, *seen = &one;
+    if (n > 1 && !(seen = mem_alloc_raw((unsigned)n * sizeof *seen)))
+        return;
     for (int i = 0; i < n; i++)
         place_ask(&p[i]);
-    for (int i = 0; i < n; i++)
-        place_move(&p[i]);
+    for (int i = 0; i < n; i++) {
+        struct wnd *w = W(p[i].h);
+        p[i].lost = rl_lost;
+        if (w)
+            vis_region(w, WHOLE_WINDOW, NULL, &seen[i]);
+    }
+    for (int i = 0; i < n; i++) {
+        struct wnd *w = W(p[i].h);
+        int draw = w && !(p[i].f & SWP_NOREDRAW);
+        for (int k = 0; k < i && draw; k++)
+            if (p[k].h == p[i].h) {     /* once more: all of it is drawn */
+                vis_region(w, WHOLE_WINDOW, NULL, &seen[i]);
+                rc_set(&p[i].from, 0, 0, 0, 0);
+                p[i].to = p[i].from;
+                break;
+            }
+        place_move(&p[i], draw ? &seen[i] : NULL);
+        /* what it covers now has no more of the pixels of those to come */
+        if (draw && ISVIS(w))
+            for (int k = i + 1; k < n; k++)
+                rl_sub(&seen[k], &w->wr);
+    }
+    if (n > 1)
+        mem_free(seen);
     for (int i = 0; i < n; i++)
         place_activate(&p[i], &done);
-    for (int i = 0; i < n; i++)
+    HWND last = NULL;                   /* the parent just done, for the rest of the batch */
+    for (int i = 0; i < n; i++) {
+        struct wnd *w = W(p[i].h);
+        if (!w || (p[i].f & (SWP_NOREDRAW | SWP_DEFERERASE)) || w->parent->h == last)
+            continue;
+        last = w->parent->h;
         place_erase(&p[i]);
+    }
     for (int i = 0; i < n; i++)
         place_tell(&p[i]);
 }

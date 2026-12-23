@@ -96,21 +96,29 @@ static void title_button(HDC dc, const RECT *r, int kind, int works)
     title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), works ? GetStockObject(BLACK_BRUSH) : sysbrush(COLOR_BTNSHADOW));
 }
 
-void nc_paint(struct wnd *w)
+/* WM_NCPAINT, with the part of the frame to draw (screen coordinates) or
+ * NULL for all of it. USER32's own procedures have nothing to do for a
+ * window without a frame. */
+static int nc_hears(struct wnd *w)
 {
-    w->need_nc = 0;
-    if (w == desktop || PARKED(w) || !visible_chain(w))
-        return;
-    if (w->wr.left == w->cr.left && w->wr.top == w->cr.top && w->wr.right == w->cr.right && w->wr.bottom == w->cr.bottom)
-        return;
-    if (SendMessageA(w->h, WM_NCPAINT, 1, 0) == 0)
-        return;
+    return w != desktop && !PARKED(w) && visible_chain(w) && (IS_PRIVATE(w->proc) || !EqualRect(&w->wr, &w->cr));
 }
 
-static struct wnd *nc_as_active, *nc_as_inactive;   /* WM_NCACTIVATE draws it so */
-static void nc_draw(struct wnd *w)
+static void nc_send(struct wnd *w, HRGN part)
 {
-    HDC dc = dc_for(w, 0, NULL);
+    w->need_nc = 0;
+    if (nc_hears(w))
+        SendMessageA(w->h, WM_NCPAINT, part ? (WPARAM)part : 1, 0);
+}
+
+void nc_paint(struct wnd *w) { nc_send(w, NULL); }
+
+/* the caption: as the window is, or as WM_NCACTIVATE says (that draws only
+ * the caption) */
+enum caption { CAP_AS_IS, CAP_ACTIVE, CAP_INACTIVE };
+static void nc_draw_all(struct wnd *w, enum caption as)
+{
+    HDC dc = dc_cache_for(w, WHOLE_WINDOW);
     gdi_cursor(mouse_x, mouse_y, 0);
     RECT c = w->cr;
     rc_off(&c, -w->wr.left, -w->wr.top);
@@ -119,7 +127,7 @@ static void nc_draw(struct wnd *w)
     rc_set(&r, 0, 0, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top);
     int b = border_w(w);
     int raised = w->iconic || (w->exstyle & WS_EX_WINDOWEDGE);
-    int whole = !nc_as_active && !nc_as_inactive;   /* else only the caption changes */
+    int whole = as == CAP_AS_IS;
     if (!whole) {
         InflateRect(&r, -b, -b);
         b = 0;
@@ -138,7 +146,7 @@ static void nc_draw(struct wnd *w)
     if (w->iconic || has_caption(w)) {
         RECT cap = r;
         cap.bottom = cap.top + cap_h(w) - 1;
-        int act = nc_as_active == w ? 1 : nc_as_inactive == w ? 0 : (w == active_w || (ISCHILD(w) && !w->iconic)) != w->flashed;
+        int act = !whole ? as == CAP_ACTIVE : (w == active_w || (ISCHILD(w) && !w->iconic)) != w->flashed;
         HBRUSH ground = sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
         RECT cl, mx, mn;
         caption_buttons(w, &cl, &mx, &mn);
@@ -213,6 +221,21 @@ static void nc_draw(struct wnd *w)
         sb_paint(w, SB_VERT);
     if (w->style & WS_HSCROLL)
         sb_paint(w, SB_HORZ);
+}
+
+/* the frame with its menu and scroll bars; part (screen coordinates): only
+ * that of it, NULL: all */
+static void nc_draw(struct wnd *w, HRGN part, enum caption as)
+{
+    HWND h = w->h;
+    struct rl in, *was = w->nc_only;
+    if (part && (in.n = gdi_rgn_rects(part, in.r, RL_MAX)) >= 0 && in.n <= RL_MAX)
+        w->nc_only = &in;
+    else
+        w->nc_only = NULL;
+    nc_draw_all(w, as);
+    if ((w = W(h)) != NULL)
+        w->nc_only = was;
 }
 
 int hit_test(struct wnd *w, int x, int y)

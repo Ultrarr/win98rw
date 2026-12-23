@@ -356,7 +356,7 @@ static void shift(struct wnd *w, int dx, int dy)
 {
     if (!can_draw(w))
         return;
-    if (IsRectEmpty(&w->upd) && iabs(dx) < width(w) && iabs(dy) < height(w))
+    if (!w->upd.n && iabs(dx) < width(w) && iabs(dy) < height(w))
         ScrollWindowEx(w->h, dx, dy, NULL, NULL, NULL, NULL, SW_INVALIDATE);
     else
         InvalidateRect(w->h, NULL, FALSE);

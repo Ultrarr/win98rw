@@ -90,6 +90,7 @@ static inline int rc_in(const RECT *r, int x, int y) { return x >= r->left && x 
 
 /* a set of non-overlapping rectangles */
 #define RL_MAX 96
+extern unsigned rl_lost;                 /* counts the times that was not enough: a list then has more than it should */
 struct rl {
     int n;
     RECT r[RL_MAX];
@@ -103,6 +104,7 @@ static inline void rl_copy(struct rl *d, const struct rl *s)
 void rl_set(struct rl *l, const RECT *r);               /* one rectangle (or none) */
 void rl_and(struct rl *l, const RECT *r);               /* clip to r */
 void rl_sub(struct rl *l, const RECT *r);               /* cut r out */
+void rl_merge(struct rl *l, int first);
 void rl_and_rl(struct rl *l, const struct rl *m);
 void rl_add(struct rl *l, const struct rl *m);          /* union */
 void rl_off(struct rl *l, int dx, int dy);

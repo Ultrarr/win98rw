@@ -196,6 +196,11 @@ static int f_stat(int h, u32 *size, u32 *time)
 
 /* ------------------------------------------------------------ exports */
 
+/* what kernel32.def gives for KERNEL32's ordinals of Windows 98 that we do
+ * not have */
+void K32_NoOrdinal(void);
+void K32_NoOrdinal(void) { }
+
 u32 pe_export(struct module *m, const char *name, u32 ord)
 {
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
@@ -239,6 +244,8 @@ u32 pe_export(struct module *m, const char *name, u32 ord)
             t->pinned = 1;
         return t ? pe_export(t, fw + i + 1, 0) : 0;
     }
+    if (!name && m->base + rva == (u32)K32_NoOrdinal)
+        return 0;
     return m->base + rva;
 }
 

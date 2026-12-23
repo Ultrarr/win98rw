@@ -278,6 +278,8 @@ void rl_and(struct rl *l, const RECT *r)
     l->n = k;
 }
 
+unsigned rl_lost;
+
 static void rl_push(struct rl *l, int l_, int t, int r, int b)
 {
     if (l_ >= r || t >= b)
@@ -289,6 +291,7 @@ static void rl_push(struct rl *l, int l_, int t, int r, int b)
     /* full: grow the last rectangle (draws too much rather than too little
      * is wrong for clipping, so merge into a bounding box only as a last
      * resort) */
+    rl_lost++;
     RECT x;
     rc_set(&x, l_, t, r, b);
     rc_union(&l->r[RL_MAX - 1], &l->r[RL_MAX - 1], &x);
@@ -322,6 +325,44 @@ void rl_sub(struct rl *l, const RECT *c)
     }
     l->n = out.n;
     memcpy(l->r + k, out.r + k, (unsigned)(out.n - k) * sizeof(RECT));
+}
+
+/* fewer rectangles for the same area: one from first on that has a whole
+ * side in common with another becomes one with it */
+void rl_merge(struct rl *l, int first)
+{
+    for (int i = first; i < l->n; i++)
+        for (int j = 0; j < l->n; j++) {
+            RECT *a = &l->r[i];
+            const RECT *b = &l->r[j];
+            if (a->left == b->left && a->right == b->right) {
+                if (a->bottom == b->top)
+                    a->bottom = b->bottom;
+                else if (a->top == b->bottom)
+                    a->top = b->top;
+                else
+                    continue;
+            } else if (a->top == b->top && a->bottom == b->bottom) {
+                if (a->right == b->left)
+                    a->right = b->right;
+                else if (a->left == b->right)
+                    a->left = b->left;
+                else
+                    continue;
+            } else
+                continue;
+            int last = --l->n;          /* j goes; those before first stay before it */
+            if (j < first) {
+                l->r[j] = l->r[--first];
+                if (first != last)
+                    l->r[first] = l->r[last];
+                j = first;
+            } else
+                l->r[j] = l->r[last];
+            if (i == last)
+                i = j;
+            j = -1;
+        }
 }
 
 void rl_and_rl(struct rl *l, const struct rl *m)

@@ -342,7 +342,7 @@ EXPORT BOOL WINAPI GetGUIThreadInfo(DWORD tid, LPGUITHREADINFO gi)
     gi->hwndActive = tid == GetCurrentThreadId() ? GetActiveWindow() : fg;
     gi->hwndFocus = GetFocus();
     gi->hwndCapture = GetCapture();
-    gi->hwndMenuOwner = NULL;
+    gi->hwndMenuOwner = menu_owner(tid ? tid : GetCurrentThreadId(), &gi->flags);
     gi->hwndMoveSize = NULL;
     POINT cp;
     gi->hwndCaret = NULL;

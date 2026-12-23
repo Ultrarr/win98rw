@@ -1542,15 +1542,12 @@ static int mk_flags(int b)
 /* one mouse event: a move, or a button going down (0, 2, 4) or up (1, 3, 5) */
 static void mouse_event_at(int x, int y, int ev, int buttons)
 {
-    struct wnd *t = capture_w && W(capture_w->h) ? capture_w : window_at(x, y);
+    int hit = HTCLIENT;
+    struct wnd *t = capture_w && W(capture_w->h) ? capture_w : window_hit(x, y, 1, &hit);
     if (!t)
         return;
-    int hit = HTCLIENT;
-    if (!capture_w) {
-        hit = (int)SendMessageA(t->h, WM_NCHITTEST, 0, MAKELPARAM(x, y));
-        if (hit == HTTRANSPARENT)
-            hit = HTNOWHERE;
-    }
+    if (hit == HTTRANSPARENT)
+        hit = HTNOWHERE;
     if (ev < 0) {
         track_mouse(t, hit);
         if (capture_w) {
@@ -2140,7 +2137,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             struct wnd *w = paint_pending(NULL);
             if (!w)
                 break;
-            if (w->need_nc) {
+            if (w->need_nc && !w->upd.n && !w->upd.internal) {
                 nc_paint(w);
                 continue;
             }
@@ -2455,7 +2452,7 @@ EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
     if (!w)
         return 0;
     LRESULT r = wsend(w, m->message, m->wParam, m->lParam);
-    if (m->message == WM_PAINT && W(m->hwnd) && !w->painting && !rc_empty(&w->upd)) {
+    if (m->message == WM_PAINT && W(m->hwnd) && !w->painting && w->upd.n) {
         /* the program painted without BeginPaint: Windows keeps sending
          * WM_PAINT; we validate to keep the loop from spinning */
         ValidateRect(m->hwnd, NULL);
@@ -2598,12 +2595,12 @@ void process_paints(void)
         struct wnd *w = paint_pending(NULL);
         if (!w)
             return;
-        if (w->need_nc) {
+        if (w->need_nc && !w->upd.n && !w->upd.internal) {
             nc_paint(w);
             continue;
         }
         SendMessageA(w->h, WM_PAINT, 0, 0);
-        if (!rc_empty(&w->upd))
+        if (W(w->h) == w && w->upd.n)
             ValidateRect(w->h, NULL);
     }
 }

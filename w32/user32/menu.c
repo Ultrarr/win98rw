@@ -807,6 +807,21 @@ static struct track {
 } *tk;
 static HWND in_loop;                    /* its bar has the keys: until WM_EXITMENULOOP is through */
 static DWORD loop_pid, loop_tid;        /* who runs the loop: *tk is on that thread's stack */
+static HWND held;                       /* the owner, for GetGUIThreadInfo */
+static int loop_popup, holds;           /* no bar; the capture is the menu's */
+
+/* A menu's loop has the mouse: SetCapture and ReleaseCapture of its thread
+ * do nothing (Windows 98 SE) */
+int menu_has_capture(void) { return holds && held && held == GetCapture() && loop_tid == GetCurrentThreadId(); }
+
+/* for GetGUIThreadInfo: the window whose menu thread tid has open */
+HWND menu_owner(DWORD tid, DWORD *flags)
+{
+    if (!held || loop_tid != tid)
+        return NULL;
+    *flags |= loop_popup ? GUI_INMENUMODE | GUI_POPUPMENUMODE : GUI_INMENUMODE;
+    return held;
+}
 
 /* a process (tid 0) or a thread ended, perhaps in the middle of a menu:
  * its popups go with its windows, and the others can open menus again */
@@ -816,6 +831,7 @@ PROCESS_END void menu_end(DWORD pid, DWORD tid)
         return;
     tk = NULL;
     in_loop = NULL;
+    held = NULL;
     loop_pid = loop_tid = 0;
 }
 
@@ -898,7 +914,7 @@ static void bar_repaint(struct wnd *w)
         return;
     RECT br;
     bar_rect(w, &br);
-    HDC dc = dc_for(w, 0, NULL);
+    HDC dc = dc_cache_for(w, 0);
     gdi_cursor(mouse_x, mouse_y, 0);
     rc_off(&br, -w->wr.left, -w->wr.top);
     br.bottom--;
@@ -1535,6 +1551,22 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         loop_pid = loop_tid = 0;
         return 0;
     }
+    struct wnd *old_cap = capture_w;    /* before the WM_INITMENUPOPUP */
+    held = oh;
+    capture_w = owner;
+    loop_popup = !bar;
+    holds = 1;
+    if (old_cap && W(old_cap->h))       /* the window that had it hears of it */
+        SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
+    if (!W(oh)) {                       /* a popup opened now could get its handle */
+        capture_w = NULL;
+        holds = 0;
+        held = NULL;
+        tk = NULL;
+        in_loop = NULL;
+        loop_pid = loop_tid = 0;
+        return 0;
+    }
     if (bar) {
         t.l[0].m = hm;
         t.l[0].w = oh;
@@ -1561,10 +1593,6 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         bar_repaint(owner);
     } else
         open_popup(hm, x, y, x, y, flags);
-    struct wnd *old_cap = capture_w;
-    capture_w = owner;
-    if (old_cap && W(old_cap->h))       /* the window that had it hears of it */
-        SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
     MSG m;
     while (!t.done && W(oh) && t.n > 0) {
         /* nothing to do: the owner hears that the menu waits (a program
@@ -1626,9 +1654,12 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         }
     }
     /* the window that had it heard that it is gone, so it does not come back */
-    int held = capture_w == owner;
-    if (held)
+    holds = 0;
+    if (capture_w == owner) {
         capture_w = NULL;
+        if (W(oh))
+            SendMessageA(oh, WM_CAPTURECHANGED, 0, 0);
+    }
     int shown = bar || t.n > 0;
     close_from(0);
     t.l[0].sel = -1;
@@ -1636,14 +1667,13 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     if (W(oh)) {
         if (bar)
             bar_repaint(owner);
-        if (held)
-            SendMessageA(oh, WM_CAPTURECHANGED, 0, 0);
         if (shown && W(oh))
             SendMessageA(oh, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
         if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
             SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
     }
     in_loop = NULL;
+    held = NULL;
     loop_pid = loop_tid = 0;
     process_paints();
     if (bar && t.result && W(oh)) {

@@ -1,4 +1,4 @@
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o dpmi21.o dpmivideo.o dosrun.o p6emu.o heap.o le.o vmm.o vmmpage.o vmmev.o vmmfault.o vmmv86.o vmmsched.o vxdsys.o appy.o rminit.o dsound.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o dispdrv.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o com.o ios.o iosent.o ifsmgr.o vcache.o vcdfsd.o fatfsd.o isofs.o lfn.o kio.o winexec.o vmclip.o lz4.o swap.o klog.o apm.o apmcall.o vcpi.o vcpisw.o fmap.o pci.o gart.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o dpmi21.o dpmivideo.o dosrun.o p6emu.o heap.o le.o vmm.o vmmpage.o vmmev.o vmmfault.o vmmv86.o vmmsched.o vxdsys.o appy.o rminit.o dsound.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o dispdrv.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o com.o ios.o iosent.o ifsmgr.o vcache.o vcdfsd.o fatfsd.o isofs.o lfn.o subst.o kio.o winexec.o vmclip.o lz4.o swap.o klog.o apm.o apmcall.o vcpi.o vcpisw.o fmap.o pci.o gart.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/stdvga.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o $(B)/kernel/isasound.o
 
 $(B)/W98RW.COM: loader/w98rw.asm
@@ -16,6 +16,12 @@ $(B)/DOSMOUSE.COM: tools/dosmouse/dosmouse.asm
 $(B)/START.COM: tools/start/start.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
+
+$(B)/SUBST.COM: tools/subst/subst.c tools/cdswap/com.ld
+	@mkdir -p $(B)
+	$(CC) -m16 -march=i386 -Os $(filter-out -O2,$(KERNEL_FLAGS)) -fomit-frame-pointer -c -o $(B)/subst.o $<
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T tools/cdswap/com.ld -o $(B)/subst.elf $(B)/subst.o
+	$(OBJCOPY) -O binary $(B)/subst.elf $@
 
 DEPFILES += $(KOBJS:.o=.d)
 $(B)/kernel/%.o: kernel/%.c mk/kernel.mk mk/toolchain.mk

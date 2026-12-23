@@ -184,7 +184,9 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `settings`, `fibers`) run only those.
+`gdi`, `colours`, `fot`, `files`, `subst`, `levels`, `settings`, `fibers`)
+run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
+to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
 
@@ -208,13 +210,27 @@ What SE does, beyond the documentation:
 - **Colour spaces.** The default one names SE's sRGB profile by its full
   path. Without a colour module `SetICMMode(ICM_ON)` fails with error
   2300. A colour space that is selected cannot be deleted.
+- **SUBST drives** (`DefineDosDeviceA`) are described in
+  [subst.md](../cleanroom/subst.md).
+- **Ordinals of KERNEL32.** 1 to 122 are calls without names, and
+  `GetProcAddress` gives none of KERNEL32's exports by number (error 50);
+  only a program's import table reaches them. Display drivers of S3,
+  Matrox and Trident import 93, 97 and 98 to hold
+  [the Win16 lock](../cleanroom/win16-thunks.md#72-the-win16-lock).
+- **`FatalExit`** is a breakpoint: without a debugger the program ends
+  with the message of a crash. Going on from it ends the program with
+  code -1. A breakpoint's exception record has one parameter.
+- **`UTRegister`** returns 0, sets no error and clears the caller's thunk.
 - **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
 
 Known differences: `VirtualProtectEx` gives 40h as the old protection,
 because we do not keep it; the profile's path is `C:\WINDOWS` in capitals;
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
-`SetSystemTime` in March was one hour earlier than what was set;
-`DefineDosDeviceA` is missing.
+`SetSystemTime` in March was one hour earlier than what was set; a file
+opened for one program alone opens a second time, by either name of a
+SUBST drive's file or by the same one, where SE gives error 32 (the
+kernel has no [sharing modes](../cleanroom/disk.md)); DOS's table shows a
+SUBST drive as [a redirected one](../cleanroom/subst.md#our-choices).
 
 ## Shared VirtualAlloc on Windows 98
 
@@ -1437,8 +1453,69 @@ Other calls:
 - The track of a scroll bar is a pattern of single pixels of `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT`.
 
 Wine's `user32:win` crashes on Windows 98 SE. To compare, build it so that one function runs at a time, and run each on
-both systems. Still different: what is drawn when part of a window is uncovered, MDI windows, and the input state, which
-SE has for each thread and win98rw once.
+both systems. Still different: MDI windows, and the input state, which SE has for each thread and win98rw once.
+
+### What is painted when
+
+GUITEST check 272 ([updates.c](../../tests/guitest/updates.c), alone `make build/UPDTEST.EXE`) records the update regions, the
+messages with their regions and `rcPaint` while windows with and without `WS_CLIPCHILDREN` and `WS_CLIPSIBLINGS` are
+invalidated, scrolled, moved, sized, raised and shown, what each kind of DC is clipped to, and who hears of the mouse
+capture. Its five checksums are of Windows 98 SE. `wnd/update.inc` keeps the regions, `wnd/paint.inc` paints them.
+
+The update region:
+
+- A window has one of its own. It can include the frame, and is a real region: two corners are two rectangles.
+- `GetUpdateRect` and `GetUpdateRgn` give the part of the client area that the client areas of its parents and the screen
+  leave of it. When the region covers all of that part, the whole window counts as invalid, frame included: none of its
+  pixels go along when it moves.
+- Invalidating a window also invalidates the children there, frame and background too, unless it has
+  `WS_CLIPCHILDREN`. `RDW_ALLCHILDREN` and `RDW_NOCHILDREN` override this.
+- `InvalidateRect(NULL)` is the whole screen, and frames and backgrounds are drawn before it returns.
+  `ValidateRect` of a window without a rectangle takes all of it.
+- `RDW_FRAME` without `RDW_INVALIDATE` does nothing. `GetUpdateRect` returns TRUE with an empty rectangle when
+  only the frame is left to draw.
+
+Painting it:
+
+- `WM_PAINT` comes first. `BeginPaint` sends `WM_NCPAINT` and then `WM_ERASEBKGND`, this one only when something of
+  the client area is in the region.
+- `wParam` of `WM_NCPAINT` is the region in screen coordinates, not cut to the window, or 1 when the whole window is
+  invalid.
+- `rcPaint` is the part of the client area that can be drawn on. `fErase` says that `WM_ERASEBKGND` returned 0.
+- `UpdateWindow` paints the children too. A child painted before its parent takes its area out of the update region of a
+  parent without `WS_CLIPCHILDREN`.
+- `RDW_ERASENOW` draws the frames and backgrounds of the window alone, with those of its children only if it has
+  `WS_CLIPCHILDREN` or with `RDW_ALLCHILDREN`.
+
+`SetWindowPos`:
+
+- A window that moves keeps its pixels where they could be seen before and after. One that changes its size, or its frame,
+  keeps the client area from the top left corner, with `CS_HREDRAW` or `CS_VREDRAW` nothing. What it had
+  covered is invalidated in the windows below.
+- Frames and backgrounds are drawn before `WM_WINDOWPOSCHANGED`, with `SWP_DEFERERASE` later. A window that is shown gets
+  the messages of its activation first.
+- A window that becomes active and is already the first visible one hears of no change of place, unless it has an owner or
+  owns a window.
+
+DCs:
+
+- `GetDCEx` without `DCX_CACHE`, `DCX_USESTYLE` or `DCX_PARENTCLIP` gives the DC of a window or class with `CS_OWNDC`
+  or `CS_CLASSDC`, else NULL. With `DCX_PARENTCLIP` it is one from the cache that reaches over the whole parent.
+- A DC follows the window: one held while windows move is clipped to what can be seen now.
+
+The capture:
+
+- `SetCapture` sends `WM_CAPTURECHANGED` to the window that had it, also when that is the same one. After
+  `ReleaseCapture` the window under the pointer gets a `WM_MOUSEMOVE`.
+- While a menu is open, `SetCapture` and `ReleaseCapture` of its thread return 0 and do nothing. The menu takes the capture
+  between `WM_INITMENU` and `WM_INITMENUPOPUP` and gives it back before its windows close. `GetGUIThreadInfo` names the
+  menu's owner.
+- A window that answers `HTTRANSPARENT` lets the mouse and `WindowFromPoint` through to the next window below of the same
+  thread.
+
+Not copied: `SWP_NOCOPYBITS` invalidates the whole window here, on SE only the part that was moved from under another. The region
+in `wParam` after a part of a parent was validated is 1 here where SE gives the rectangle of the window. SE chooses the window
+of a mouse message when the program reads it, win98rw when the mouse moves.
 
 ### DrawText
 
@@ -1575,7 +1652,7 @@ and size on Windows 98 SE.
 Not copied: a title bar is one pixel lower than SE's, a sizing border without `WS_BORDER` or `WS_DLGFRAME` one
 pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window. `CS_SAVEBITS` does
 nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
-([H18](../plan/win32.md)).
+([H19](../plan/win32.md)).
 
 ### Transparent windows and refused backgrounds
 
