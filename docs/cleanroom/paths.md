@@ -70,9 +70,18 @@ measured with small programs of their own.
   round caps.
 - The round nib is a polygon in half pixels: listed vertices up to width 6
   (`small_nib` in widen.c), above that points on a circle drawn as four
-  Bezier curves, 1, 3, 5 or 7 of them between the axes up to widths 11,
-  47, 58 and above. The points drawn along a cap or join lie up to a pixel
-  nearer the centre than the vertices that the sides run through.
+  Bezier curves (at eighths of each: 1, 3, 5 or 7 of them between the axes up to
+  widths 11, 47, 58 and above). With r = 8w sixteenths of a pixel the control
+  points are at ⌊0.547·r⌋ + 1. The points drawn along a cap or join are cut to whole
+  sixteenths and lie up to a pixel nearer the centre than the vertices that the sides
+  run through.
+- With a round cap and join a side runs through the vertex farthest from the
+  line.
+- With any other cap or join the side's distance from the line is a point on the nib's
+  polygon. The middle of each of its sides stands for that side's direction. From
+  there to the middle of the next side the direction turns from the one to the other,
+  each weighted with its length. The point where it is the line's own direction,
+  rounded to half pixels, is the end of the half pen.
 - A miter goes up to the point where the outer sides meet, no farther
   than ten half widths; a sharper corner is bevelled.
 - A cosmetic pen or `NULL_PEN` cannot widen: 0, and the path stays.
@@ -169,9 +178,11 @@ and more = max(S, D), the pixel i of the longer side belongs to pixel
 
 win98rw still answers these otherwise (PATHPRB's known differences):
 
-- The outline of a wide pen's path is a few pixels off in some cases,
-  and so are the curves of a few flattened paths.
-- `Pie` and `Chord`: 6 of 72 measured rays end one pixel off.
+- The outline of a wide pen's path: about 7 of 100 straight lines with flat or square
+  ends have a side half a pixel off, where the rounding to half pixels is nearly a tie.
+  Pens wider than about 130 to 200 pixels have more points on SE. Where the outline is the
+  same, so are the pixels that `StrokePath` draws.
+- The curves of a few flattened paths are a few pixels off.
 - `BitBlt` and its kin return 1 on Windows 98; win98rw returns the number
   of rows for DIB transfers, which programs rely on elsewhere.
 - A new memory DC: PATHPRB's was empty on Windows 98 after the cases before
