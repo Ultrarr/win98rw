@@ -221,11 +221,15 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     }
     if (!IsWindow(d))
         return NULL;
-    if (SendMessageA(d, WM_INITDIALOG, (WPARAM)dlg_first_control(d), lp) && IsWindow(d) &&
-        !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED) && (!(style & DS_CONTROL) || (style & WS_VISIBLE))) {
+    /* a page of another dialog (DS_CONTROL) names no control and leaves the focus where it is */
+    int page = (style & DS_CONTROL) != 0;
+    if (SendMessageA(d, WM_INITDIALOG, page ? 0 : (WPARAM)dlg_first_control(d), lp) && !page && IsWindow(d) &&
+        !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED)) {
         HWND c = dlg_first_control(d);
         if (c)
             dlg_go_to(d, c);
+        else
+            SetFocus(d);
     }
     if (IsWindow(d) && (style & WS_VISIBLE) && !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED))
         ShowWindow(d, SW_SHOW);

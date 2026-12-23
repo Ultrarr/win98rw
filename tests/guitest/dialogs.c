@@ -27,6 +27,8 @@ static void num(const char *name, long v)
 }
 
 static int bad;
+static int other_font;      /* the menu font is not the one SE's sizes were taken with */
+
 static void is(int n, const char *name, const char *want)
 {
     int l = len(out);
@@ -38,7 +40,7 @@ static void is(int n, const char *name, const char *want)
     (void)want;
     (void)n;
 #else
-    if (!same(out, want)) {
+    if (!other_font && !same(out, want)) {
         bad = n;
         note(name);
         note(out);
@@ -652,6 +654,24 @@ static void menu_rects(HWND w, HMENU m, int n)
     }
 }
 
+/* the width of a text in the menu font: the system disk has another one */
+static int menu_text(HWND w, const char *s)
+{
+    NONCLIENTMETRICSA nc;
+    nc.cbSize = sizeof nc;
+    if (!SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, sizeof nc, &nc, 0))
+        return 0;
+    HFONT f = CreateFontIndirectA(&nc.lfMenuFont);
+    HDC dc = GetDC(w);
+    HGDIOBJ old = SelectObject(dc, f);
+    SIZE z = { 0, 0 };
+    GetTextExtentPoint32A(dc, s, (int)len(s), &z);
+    SelectObject(dc, old);
+    ReleaseDC(w, dc);
+    DeleteObject(f);
+    return z.cx;
+}
+
 static void menu_loop(HWND w, const char *k, WPARAM cmd, LPARAM lp, const char *name, const char *want)
 {
     out[0] = 0;
@@ -735,7 +755,10 @@ static void menu_loops(HWND w)
     SetMenu(w, bar);
     bar_info(w);
     menu_rects(w, bar, 2);
+    int other = menu_text(w, "Menu") != 21;
+    other_font = other;
     is(237, "the bar at rest", "bar,0,00 bar,0,00 bar,0,00 no no ?,0,00 0,0,37,18 37,0,73,18");
+    other_font = 0;
     menu_loop(w, "", SC_KEYMENU, 0, "bar: cancelled",
               "enter(0) initmenu(bar,0) select(#0,90,bar) | idle bar,0,11 bar,0,11 bar,0,10 no no ?,0,00 "
               "select(#0,FFFF,0) exit(0) | after");
@@ -788,12 +811,14 @@ static void menu_loops(HWND w)
     out[0] = 0;
     menu_rects(w, pop, 5);
     is(237, "rectangles before it is shown", "0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0 0,0,0,0");
+    other_font = other;
     menu_loop(w, "", 0, 0, "popup: owner drawn",
               "enter(1) initmenu(pop,0) initpopup(pop,0) measure(1,0,13,11) measure(3,0,13,33) | idle no no "
               "no pop,0,11 pop,0,10 ?,0,00 uninitpopup(pop,0) select(#0,FFFF,bar) exit(1) result=1 error=0 | "
               "after");
     menu_rects(w, pop, 5);
     is(237, "rectangles after", "0,0,57,25 0,25,57,42 61,0,103,25 107,0,164,17 107,17,164,26");
+    other_font = 0;
     DestroyMenu(pop);
 }
 
