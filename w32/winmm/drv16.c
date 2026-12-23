@@ -698,16 +698,98 @@ static void side_close(struct side *s)
 /* A DirectSound VxD supplies its own ring. Keep out.open clear so the
  * wave pump never queues headers on top of its DMA stream. */
 u8 *drv16_primary;
+static u32 ds_start_off, ds_start_ms, ds_rate;  /* the last Play of the primary */
+static u8 ds_wave;                      /* the wave device is open for it */
+static u8 ds_locks;                     /* the VxD may want Lock and Unlock round each write */
 
-int drv16_open_primary(const struct pcm *f)
+/* A driver that says DSDDESC_DOMMSYSTEMOPEN takes the card, and one with
+ * DSDDESC_DOMMSYSTEMSETFORMAT also the format, from a wave open with
+ * WAVE_DIRECTSOUND: CWDAUDIX.VXD refuses IDsDriver::Open without it. */
+#define WAVE_DIRECTSOUND_ 0x80
+#define DSDDESC_DOMMSYSTEMOPEN 1
+#define DSDDESC_DOMMSYSTEMSETFORMAT 2
+#define DSDDESC_DONTNEEDPRIMARYLOCK 8
+
+static void close_ds_wave(void)
+{
+    if (ds_wave)
+        msg(&out, W_CLOSE, 0, 0);
+    ds_wave = 0;
+}
+
+static void ds_moves_from(u32 off, const struct pcm *f)
+{
+    ds_start_off = off;
+    ds_start_ms = now_ms();
+    ds_rate = f->rate * pcm_frame(f);
+}
+
+/* The VxD's play position, off as it says. CTPCI9X.VXD (Creative PCI128)
+ * goes on with the position of the last sound for the first 10 ms, and
+ * steps back by up to 1 ms at its first interrupt. Either would count as
+ * once round the ring, so the position waits at the last good one. */
+#define DS_START_MS 30
+#define DS_AHEAD_MS 12                  /* a new sound's position may start this far on */
+static u32 ds_settled(u32 off)
+{
+    u32 r = card.ring_size, t = now_ms() - ds_start_ms;
+    if (t < DS_START_MS && (off + r - ds_start_off) % r > ds_rate / 1000 * (t + DS_AHEAD_MS))
+        return card.last_off;
+    if ((off + r - card.last_off) % r > r - r / 32)
+        return card.last_off;
+    return off;
+}
+
+static int ds_open(const struct pcm *f)
 {
     u32 b = W98RW_DS_OPEN, c = n.devnode, d = f->rate;
-    if (!c || out.dev || vendor(W98RW_DS_PRIMARY, &b, &c, &d, (u32)f->bits << 16 | f->ch))
+    if (vendor(W98RW_DS_PRIMARY, &b, &c, &d, (u32)f->bits << 16 | f->ch))
         return 0;
     drv16_primary = (u8 *)b;
     card.ring_size = c;
     paused = 0;
+    ds_moves_from(0, f);
     return 1;
+}
+
+int drv16_open_primary(const struct pcm *f)
+{
+    u32 b = W98RW_DS_FLAGS, c = n.devnode;
+    if (!c || out.dev || vendor(W98RW_DS_PRIMARY, &b, &c, NULL, 0))
+        return 0;
+    ds_locks = !(b & DSDDESC_DONTNEEDPRIMARYLOCK);
+    /* ES1688.VXD says DSDDESC_DOMMSYSTEMOPEN but plays without the wave
+     * device, which does not work on its card in 86Box */
+    if (!(b & DSDDESC_DOMMSYSTEMSETFORMAT) && ds_open(f))
+        return 1;
+    if (!(b & (DSDDESC_DOMMSYSTEMOPEN | DSDDESC_DOMMSYSTEMSETFORMAT)))
+        return 0;
+    int r = side_query(&out, f, WAVE_DIRECTSOUND_);
+    if (r)
+        dbgout("winmm: native driver refused a wave open for DirectSound: %u\n", r);
+    ds_wave = !r;
+    if (ds_open(f))
+        return 1;
+    close_ds_wave();
+    return 0;
+}
+
+/* DirectSound is about to write nb bytes from off into the primary;
+ * nothing to do for most drivers */
+int drv16_lock_primary(u32 off, u32 nb)
+{
+    u32 b = W98RW_DS_LOCK, c = off, d = nb;
+    if (!drv16_primary || !ds_locks || vendor(W98RW_DS_PRIMARY, &b, &c, &d, 0))
+        return 0;
+    ds_locks = c != 0;
+    return b != 0;
+}
+
+void drv16_unlock_primary(void)
+{
+    u32 b = W98RW_DS_UNLOCK;
+    if (drv16_primary && ds_locks)
+        vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0);
 }
 
 static int drv16_start(const struct pcm *f)
@@ -725,6 +807,7 @@ static void drv16_stop(void)
     if (drv16_primary) {
         u32 b = W98RW_DS_CLOSE;
         vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0);
+        close_ds_wave();
         drv16_primary = NULL;
         return;
     }
@@ -742,8 +825,11 @@ static void drv16_pause(int on)
 {
     if (drv16_primary) {
         u32 b = on ? W98RW_DS_PAUSE : W98RW_DS_RESUME;
-        if (!vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0))
+        if (!vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0)) {
             paused = (u8)on;
+            if (!on)
+                ds_moves_from(card.last_off, &card.hw);
+        }
         return;
     }
     if (!out.open)
@@ -762,7 +848,7 @@ static u32 drv16_pos(void)
         u32 b = W98RW_DS_POSITION;
         if (paused || vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0))
             return card.last_off;
-        return b;
+        return ds_settled(b);
     }
     service(&out, card.owner);
     return out.next;

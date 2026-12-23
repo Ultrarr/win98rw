@@ -41,5 +41,8 @@
 #define W98RW_DS_PAUSE                 2
 #define W98RW_DS_RESUME                3
 #define W98RW_DS_CLOSE                 4
+#define W98RW_DS_FLAGS                 5
+#define W98RW_DS_LOCK                  6
+#define W98RW_DS_UNLOCK                7
 
 #endif

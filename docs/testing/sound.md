@@ -246,7 +246,7 @@ recipe and scripts are in the private helpers repository
 | Check | Windows 98 SE | win98rw |
 |---|---|---|
 | SNDTEST /W | plays; FAIL 23: the driver lets a second `waveOutOpen` in | PASS (0.5 s in 510 ms, position 22050); a second open gets `MMSYSERR_ALLOCATED` from WINMM |
-| DSTEST | DirectSound through the driver's HAL (`YAMAHA DS-XG Direct Sound Driver`); FAIL 6 (a console window) | PASS over the wave driver in this run. [G09c](../plan/vxd.md#g09-directsound-vxd) covers the ES1688 HAL. |
+| DSTEST | DirectSound through the driver's HAL (`YAMAHA DS-XG Direct Sound Driver`); FAIL 6 (a console window) | PASS on the driver's primary too (one-shot 371 ms); the first runs went over the wave driver |
 | RECTEST /T | FAIL 93: no capture buffer from the emulated capture device | PASS (`DS-XG Wave Recording`) |
 | RECTEST /R | the tone recorded: peak 16420, 99 % at 1000 Hz; FAIL 84 (the position runs ahead of the time) | PASS: peak 16420, 99 % at 1000 Hz, position 783 ms in 808 ms; DirectSoundCapture records it too |
 | Release | - | each test ends its process; the next one loads the driver again and passes (two SNDTEST runs) |
@@ -707,6 +707,34 @@ extensible PCM to ordinary 16-bit PCM) passed the five tone checks
 in `scripts/wavcheck.py` with `440:400 440+1500:300 880:300 2000:450
 1200:200`. This tests the DirectSound primary. The separate
 [ES1688 waveOut issue](../plan/vxd.md#other-open-issues) remains open.
+
+### Three more cards against Windows 98 SE
+
+CM8338, SBPCI128 (ES1371) and CS4236B with their pack drivers, in 86Box
+(master 116690a, Pentium MMX), the same virtual machine for Windows 98 SE
+and win98rw (P-MMX build). `DSCURS`, a probe in the private helpers
+repository (`templates/cloud86box/dscurs`), times 300 ms sounds
+(DirectSound: 11025 Hz, 8-bit mono) from the call to the end. Times in
+ms; "before" is DirectSound over the wave driver's queue.
+
+| | CM8338: SE | before | now | SBPCI128: SE | before | now | CS4236B: SE | before | now |
+|---|---|---|---|---|---|---|---|---|---|
+| DirectSound one-shot | 378 | 650–689 | 364–387 | 299–309 | 608–678 | 343–371 | 377–378 | 506–555 | 362–386 |
+| Primary, bytes | 24576 | 65536 | 24576 | 32768 | 65536 | 32768 | 24576 | 65536 | 24576 |
+| Primary formats | 22050/16/2 only | all | 22050/16/2 only | all | all | all | all | all | all |
+| waveOut 300 ms, 22050/16/1 | 314 | 331 | the same | 325 | 333 | the same | 302 | 353 | the same |
+| waveOut 300 ms, 11025/8/1 | 313 | 377 | the same | 314 | 440 | the same | 346 | 396 | the same |
+| waveOut 500 ms, 44100/16/2 | 565 | 568 | the same | 567 | 564 | the same | 551 | 553 | the same |
+
+All of SE's numbers come from the driver's own DirectSound, too. What
+still differs:
+
+- SBPCI128 plays secondary buffers in hardware on SE (32 of them), so a
+  sound starts at once. Ours are mixed into the primary, 45 to 65 ms
+  ahead of the play cursor.
+- `GetCaps` reports our mixer's flags (F1Fh), not the driver's.
+- `WOM_DONE` of short 8-bit sounds at 11025 Hz comes 50 to 126 ms later
+  than on SE. The sound itself is whole.
 
 ## Recording
 

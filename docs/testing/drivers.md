@@ -122,8 +122,8 @@ display drivers. `/W` runs the wave checks of SNDTEST only.
 | Card in 86Box | Pack folder | Result |
 |---|---|---|
 | `ess_solo1` | `[SND]_ess_es1938_solo` | SNDTEST and DSTEST pass |
-| `cmi8338` | `[SND]_cmedia_cm8338` | SNDTEST passes. DSTEST stops at check 16: the play position moves in the driver's own steps of 62.5 ms |
-| `es1371`, `ct5880` | `[SND]_creative_sbpci128` | SNDTEST passes. DSTEST stops at check 42: the driver holds blocks ahead, a one-shot ends about 300 ms late |
+| `cmi8338` | `[SND]_cmedia_cm8338` | SNDTEST and DSTEST pass, [compared with SE](sound.md#three-more-cards-against-windows-98-se) |
+| `es1371`, `ct5880` | `[SND]_creative_sbpci128` | SNDTEST and DSTEST pass; `es1371` [compared with SE](sound.md#three-more-cards-against-windows-98-se) |
 | `trio3d2x` | `[GFX]_s3_trio3d_2x` | DISPCHK passes through `S3LC2X.DRV` |
 | `tgui9660_pci` | `[GFX]_trident_9320_9440_9660_…` | DISPCHK passes through `TGIUL95.DRV` |
 | `savage4_pci` | `[GFX]_s3_savage4` | DISPCHK passes through `S3_8.DRV` |
@@ -137,7 +137,13 @@ earlier, at check 65 (MOUSTEST does not come back from the full screen),
 with the kernel before that change too.
 
 DISPCHK draws a few pixels and a `BitBlt`; it does not judge the picture
-or the speed. Only the 3dfx cards were compared with Windows 98 SE.
+or the speed. Of the display cards only the 3dfx ones were compared with
+Windows 98 SE.
+
+The sound rows are of the build whose DirectSound plays on
+[every pack driver's own primary](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds).
+Before it DSTEST stopped on `cmi8338` (check 16), `es1371`, `ct5880`
+and `cs4236b` (check 42), because it went through the wave driver's queue.
 
 What these drivers needed from win98rw:
 
@@ -165,9 +171,9 @@ resources of the nodes, and the wave position after a pause.
 | `ymf719` | `[SND]_yamaha_opl3sax` | sound, joystick | SNDTEST and DSTEST pass |
 | `ess_es1868` | `[SND]_ess_isa_all` | control, sound; joystick and IDE have no driver in the pack | DSTEST passes. SNDTEST stops at check 44: the driver holds the position for up to 55 ms after `waveOutRestart`, to the millisecond as on SE |
 | `ad1816` | `[SND]_analog_devices_ad1815_ad1816` | sound, MPU-401, joystick | SNDTEST passes. DSTEST stops at check 42: a 300 ms one-shot ends after 590 ms (SE: 700 ms) |
-| `cs4236b` | `[SND]_crystal_cs423x` | sound, joystick, control, MPU-401 | SNDTEST passes, DSTEST stops at check 42 |
+| `cs4236b` | `[SND]_crystal_cs423x` | sound, joystick, control, MPU-401 | SNDTEST and DSTEST pass, [compared with SE](sound.md#three-more-cards-against-windows-98-se) |
 | `guspnp` | `[SND]_gus_pnp` | sound, Sound Blaster, MPU-401 | SNDTEST and DSTEST pass. SE's own first start left the card without resources (problem 15), so there is nothing to compare |
-| `cmi8338` | `[SND]_cmedia_cm8338` | Sound Blaster, joystick, DOS box | SNDTEST passes, DSTEST as above |
+| `cmi8338` | `[SND]_cmedia_cm8338` | Sound Blaster, joystick, DOS box | SNDTEST and DSTEST pass |
 | `vortex2` | `[SND]_aureal_vortex_2` | `MF\CHILD0000`; joystick, MPU-401, Sound Blaster | SNDTEST and DSTEST pass; the driver writes the same registers as on SE |
 
 What they needed from win98rw besides the nodes:

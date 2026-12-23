@@ -78,6 +78,8 @@ extern struct drv drv16_drv;
 extern DWORD ext_pid;                   /* sndapi.c: DirectSound mixes into the ring for this process, or 0 */
 extern u8 *drv16_primary;               /* VxD's ring while DirectSound owns it */
 int drv16_open_primary(const struct pcm *f);
+int drv16_lock_primary(u32 off, u32 nb);
+void drv16_unlock_primary(void);
 void drv16_unload(void);
 VOID WINAPI W98RW_ProcessEnd(DWORD pid);            /* drv16.c: a native 16-bit Windows 98 driver */
 extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a capture pin */
