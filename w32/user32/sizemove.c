@@ -14,7 +14,8 @@
 #define KEY_STEP 8                  /* pixels per arrow key (Ctrl: 1) */
 
 /* SPI_GETDRAGFULLWINDOWS: -1 not read yet. W98RW_DRAGFULL (the registry
- * through it) is 1 or 0; otherwise (AUTO) full windows on a Pentium or
+ * through it) is 1 or 0; otherwise (AUTO) what SPI_SETDRAGFULLWINDOWS left
+ * in the registry (DragFullWindows), else full windows on a Pentium or
  * later and the outline on a 486, where repainting the windows below at
  * every step is slow */
 static int drag_full = -1;
@@ -39,7 +40,7 @@ int drag_full_windows(void)
         if (v[0] == '1' || v[0] == '0')
             drag_full = v[0] == '1';
         else
-            drag_full = cpu_family() >= 5;
+            drag_full = drag_full_kept() >= 0 ? drag_full_kept() != 0 : cpu_family() >= 5;
     }
     return drag_full;
 }

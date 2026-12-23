@@ -5,8 +5,8 @@
 
 static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
 {
-    int b = border_w(w), ch = cap_h(w);
-    int bw = w->exstyle & WS_EX_TOOLWINDOW ? ch - 5 : ch - 3, bh = ch - 5;
+    int b = border_w(w), small = (w->exstyle & WS_EX_TOOLWINDOW) != 0;
+    int bw = GetSystemMetrics(small ? SM_CXSMSIZE : SM_CXSIZE) - 2, bh = GetSystemMetrics(small ? SM_CYSMSIZE : SM_CYSIZE) - 4;
     int right = w->wr.right - w->wr.left - b - 2, top = b + 2;
     rc_set(close, right - bw, top, right, top + bh);
     rc_set(max, 0, 0, 0, 0);
@@ -35,8 +35,8 @@ static HICON caption_icon(struct wnd *w)
 
 static void caption_icon_rect(struct wnd *w, RECT *r)
 {
-    int b = border_w(w);
-    rc_set(r, b + 1, b + (cap_h(w) - 1 - 16) / 2, b + 17, b + (cap_h(w) - 1 - 16) / 2 + 16);
+    int b = border_w(w), n = GetSystemMetrics(SM_CXSMICON), y = b + (cap_h(w) - 1 - n) / 2;
+    rc_set(r, b + 1, y, b + 1 + n, y + n);
 }
 
 static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
@@ -50,7 +50,8 @@ static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
  * cold start would read GDI32's line drawing from the disk for them */
 void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 {
-    int n = r->right - r->left < 14 ? 5 : kind == 0 ? 7 : 9;    /* rows; 5: a tool window's */
+    int size = imin(r->right - r->left, r->bottom - r->top + 2);
+    int n = size < 14 ? 5 : size < 20 ? (kind == 0 ? 7 : 9) : (size * 9 / 16) | 1;  /* rows; 5: a tool window's */
     int x = r->left + (r->right - r->left - (kind == 0 ? n + 1 : n)) / 2, y = r->top + (r->bottom - r->top - n) / 2;
     if (kind == 0) {                    /* close: an x two pixels thick */
         for (int i = 0; i < n; i++) {
@@ -158,7 +159,7 @@ static void nc_draw(struct wnd *w)
             line.top = cap.bottom; line.bottom = line.top + 1;
             FillRect(dc, &line, sysbrush(COLOR_BTNFACE));
         }
-        HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+        HFONT of = SelectObject(dc, caption_font((w->exstyle & WS_EX_TOOLWINDOW) != 0));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, syscolor(act ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
         RECT tr = cap;
@@ -167,7 +168,7 @@ static void nc_draw(struct wnd *w)
         if (ic) {
             RECT ir;
             caption_icon_rect(w, &ir);
-            DrawIconEx(dc, ir.left, ir.top, ic, 16, 16, 0, NULL, DI_NORMAL);
+            DrawIconEx(dc, ir.left, ir.top, ic, ir.right - ir.left, ir.bottom - ir.top, 0, NULL, DI_NORMAL);
             tr.left = ir.right + 2;
         }
         tr.right = (w->style & WS_SYSMENU) ? (rc_empty(&mn) ? cl.left : mn.left) - 2 : cap.right;

@@ -98,7 +98,7 @@ void activate_next(struct wnd *closing);
 void minmax_default(struct wnd *w, MINMAXINFO *mm);      /* WM_GETMINMAXINFO starts from it */
 DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from the others */
 void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */
-void icon_metrics(int *width, int *hgap, int *vgap, int *arrange);      /* draw.c: SPI_GETMINIMIZEDMETRICS */
+void icon_metrics(int *width, int *hgap, int *vgap, int *arrange);      /* params.c: SPI_GETMINIMIZEDMETRICS */
 void calc_client(struct wnd *w);     /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
@@ -162,7 +162,20 @@ void input_poll(void);
 void queue_window_gone(HWND h);          /* msg.c: forget what is posted to a window */
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
+/* the system's settings (params.c) */
 extern int mouse_params[3];                 /* SPI_GETMOUSE / SPI_SETMOUSE */
+int mouse_speed(void);                      /* SPI_SETMOUSESPEED: 1 to 20 */
+int mouse_swapped(void);                    /* SwapMouseButton */
+int menu_delay(void);                       /* ms before a submenu opens under the pointer */
+int beep_wanted(void);
+int drag_full_kept(void);
+DWORD fg_lock_ms(void);
+DWORD key_delay_ms(void);
+DWORD key_repeat_ms(void);
+HFONT caption_font(int small);
+HFONT menu_font(void);
+HFONT message_font(void);
+void menu_font_changed(void);               /* menu.c */
 int mouse_buttons_down(void);                   /* msg.c */
 extern HCURSOR track_cursor;                    /* sizemove.c: the pointer while moving or sizing */
 void size_move(struct wnd *w, WPARAM wp, LPARAM lp);    /* sizemove.c: SC_MOVE, SC_SIZE */

@@ -23,7 +23,7 @@ static int border_w(struct wnd *w)
     if (w->iconic)                      /* a title and nothing else */
         return 3;
     if (w->style & WS_THICKFRAME)
-        b++;
+        b += GetSystemMetrics(SM_CXFRAME) - 3;
     if ((w->style & (WS_BORDER | WS_DLGFRAME)) || (w->exstyle & WS_EX_DLGMODALFRAME))
         b++;
     return b;

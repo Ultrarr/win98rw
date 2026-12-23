@@ -6,8 +6,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
-#define SBW 16
-
 #define SIF_RETPREV 0x1000          /* SetScrollInfo returns the position before */
 
 /* a bar's info; the window bars' are made together, from 0 to 100, by
@@ -42,11 +40,11 @@ static int bar_rect(struct wnd *w, int bar, RECT *r)
     switch (bar) {
     case SB_VERT:
         if (!(w->style & WS_VSCROLL)) return 0;
-        rc_set(r, w->cr.right, w->cr.top, w->cr.right + SBW, w->cr.bottom);
+        rc_set(r, w->cr.right, w->cr.top, w->cr.right + GetSystemMetrics(SM_CXVSCROLL), w->cr.bottom);
         return 1;
     case SB_HORZ:
         if (!(w->style & WS_HSCROLL)) return 0;
-        rc_set(r, w->cr.left, w->cr.bottom, w->cr.right, w->cr.bottom + SBW);
+        rc_set(r, w->cr.left, w->cr.bottom, w->cr.right, w->cr.bottom + GetSystemMetrics(SM_CYHSCROLL));
         return 1;
     case SB_CTL:
         *r = w->cr;

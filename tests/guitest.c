@@ -1681,6 +1681,7 @@ void __stdcall start(void)
     test_commctl();
     test_frames(w);
     test_listview();
+    test_params();
     test_strange(w);
     test_limits(inst);
     test_depths(w, testmode);

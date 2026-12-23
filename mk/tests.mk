@@ -393,6 +393,11 @@ $(B)/LVTEST.EXE: tests/guitest/listview.c tests/guitest/guitest.h tests/guitest/
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DLISTVIEW_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the system's settings alone, for Windows 98 too
+$(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DPARAMS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
 	@mkdir -p $(B)

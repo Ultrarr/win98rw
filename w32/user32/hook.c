@@ -597,7 +597,7 @@ EXPORT BOOL WINAPI GetMonitorInfoA(HMONITOR m, LPMONITORINFO mi)
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &mi->rcWork, 0);
     mi->dwFlags = MONITORINFOF_PRIMARY;
     if (mi->cbSize >= sizeof(MONITORINFOEXA))
-        strncpy_(((MONITORINFOEXA *)mi)->szDevice, "\\\\.\\DISPLAY1", CCHDEVICENAME);
+        strncpy_(((MONITORINFOEXA *)mi)->szDevice, "\\\\.\\Display1", CCHDEVICENAME);
     return TRUE;
 }
 EXPORT BOOL WINAPI GetMonitorInfoW(HMONITOR m, LPMONITORINFO mi)
