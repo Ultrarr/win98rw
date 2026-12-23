@@ -107,7 +107,7 @@ static int pressed_part = -1;       /* while tracking: which part looks pressed 
 static struct wnd *pressed_w;
 static int pressed_bar;
 
-static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int oy)
+static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int oy, int arrows)
 {
     RECT a1 = g->r, a2 = g->r, tr = g->r, th = g->r;
     if (g->vert) {
@@ -123,11 +123,11 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     int en = g->t1 > g->t0, f = flags_of(w, bar);
     int pp = (pressed_w == w && pressed_bar == bar) ? pressed_part : -1;
     FillRect(dc, &tr, sysbrush(COLOR_SCROLLBAR));
-    if (!rc_empty(&a1)) {
+    if (arrows && !rc_empty(&a1)) {
         draw_button_face(dc, &a1, pp == SB_LINEUP, 0);
         sb_arrow(dc, &a1, g->vert ? 0 : 2, en && !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
     }
-    if (!rc_empty(&a2)) {
+    if (arrows && !rc_empty(&a2)) {
         draw_button_face(dc, &a2, pp == SB_LINEDOWN, 0);
         sb_arrow(dc, &a2, g->vert ? 1 : 3, en && !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
     }
@@ -135,20 +135,35 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
         draw_button_face(dc, &th, 0, 0);
 }
 
-void sb_paint(struct wnd *w, int bar)
+/* only: SetScrollInfo's, which draws no more of a window's bar than has
+ * changed. A list box sets its bar for every item it gets. */
+static void paint_bar(struct wnd *w, int bar, int only)
 {
     struct geo g;
     if (!visible_chain(w) || !bar_rect(w, bar, &g.r) || rc_empty(&g.r))
         return;
     SCROLLINFO *s = info(w, bar);
     geometry(w, bar, &g, pressed_w == w && pressed_bar == bar && pressed_part == SB_THUMBTRACK ? s->nTrackPos : s->nPos);
-    int client = bar == SB_CTL;
+    int client = bar == SB_CTL, arrows = 1;
+    if (!client) {
+        int v = bar == SB_VERT, seen = 1 + (flags_of(w, bar) & 3) + (g.t1 > g.t0 ? 0x80 : 0);
+        short t0 = (short)(g.t0 - g.a0), t1 = (short)(g.t1 - g.a0);
+        if (only && pressed_w != w && seen == w->sbseen[v]) {
+            if (t0 == w->sbthumb[v][0] && t1 == w->sbthumb[v][1])
+                return;
+            arrows = 0;
+        }
+        w->sbseen[v] = (unsigned char)seen;
+        w->sbthumb[v][0] = t0;
+        w->sbthumb[v][1] = t1;
+    }
     HDC dc = dc_for(w, client, NULL);
     gdi_cursor(mouse_x, mouse_y, 0);
     int ox = client ? w->cr.left : w->wr.left, oy = client ? w->cr.top : w->wr.top;
-    paint_geo(w, bar, dc, &g, ox, oy);
+    paint_geo(w, bar, dc, &g, ox, oy, arrows);
     DeleteDC(dc);
 }
+void sb_paint(struct wnd *w, int bar) { paint_bar(w, bar, 0); }
 
 static void notify(struct wnd *w, int bar, int code, int pos)
 {
@@ -273,7 +288,7 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
     if (show >= 0 && !!(w->style & (i ? WS_VSCROLL : WS_HSCROLL)) != show)
         ShowScrollBar(h, bar, show);
     else if (redraw)
-        sb_paint(w, bar);
+        paint_bar(w, bar, 1);
     return ret;
 }
 

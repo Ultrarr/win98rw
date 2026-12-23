@@ -1303,8 +1303,9 @@ void ctl_register(void)
     register_builtin("Button", button_proc, CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW, 0, NULL);
     register_builtin("Static", static_proc, CS_DBLCLKS, 0, NULL);
     register_builtin("Edit", edit_proc, CS_DBLCLKS, 0, NULL);
-    register_builtin("ListBox", listbox_proc, CS_DBLCLKS, 0, NULL);
-    register_builtin("ComboBox", combo_proc, CS_DBLCLKS | CS_PARENTDC, 0, NULL);
+    register_builtin("ListBox", listbox_proc, CS_DBLCLKS | CS_PARENTDC, 2, NULL);
+    register_builtin("ComboLBox", listbox_proc, CS_DBLCLKS | CS_SAVEBITS, 2, NULL);     /* a combo box's */
+    register_builtin("ComboBox", combo_proc, CS_DBLCLKS | CS_PARENTDC | CS_HREDRAW | CS_VREDRAW, 2, NULL);
     register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS, 0, NULL);
     menu_register();
     mdi_register();

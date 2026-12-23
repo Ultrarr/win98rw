@@ -349,7 +349,7 @@ EXPORT int WINAPI ReleaseDC(HWND h, HDC dc)
     return DeleteDC(dc);
 }
 
-EXPORT BOOL WINAPI UpdateWindow(HWND h)
+static BOOL update_one(HWND h)
 {
     struct wnd *w = W(h);
     if (!w)
@@ -363,9 +363,21 @@ EXPORT BOOL WINAPI UpdateWindow(HWND h)
 
 static void update_tree(struct wnd *w)
 {
-    UpdateWindow(w->h);
-    for (struct wnd *c = w->child; c; c = c->next)
+    HWND h = w->h, ch;
+    update_one(h);
+    for (struct wnd *c = W(h) ? w->child : NULL; c; c = W(ch) ? c->next : NULL) {
+        ch = c->h;
         update_tree(c);
+    }
+}
+
+/* the child windows too, as on Windows 98 SE */
+EXPORT BOOL WINAPI UpdateWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    if (w)
+        update_tree(w);
+    return w != NULL;
 }
 
 EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
@@ -383,7 +395,7 @@ EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
         ValidateRect(w->h, pr);
     if (f & RDW_UPDATENOW) {
         if (f & RDW_ALLCHILDREN) update_tree(w);
-        else UpdateWindow(w->h);
+        else update_one(w->h);
     } else if (f & RDW_ERASENOW) {
         if (w->need_nc)
             nc_paint(w);

@@ -1023,7 +1023,7 @@ EXPORT int WINAPI GetTimeFormatA(LCID lcid, DWORD f, const SYSTEMTIME *st, LPCST
 
 /* ------------------------------------------ comparing and mapping */
 
-/* sorting weight of a character: alphabetical for the Cyrillic and
+/* sort key weight of a character: alphabetical for the Cyrillic and
  * Latin letters, a lower case letter before its upper case one, Ё after Е
  * and accented Latin letters after their base letter */
 static u32 weight(WCHAR c, int nocase)
@@ -1046,25 +1046,157 @@ static u32 weight(WCHAR c, int nocase)
     return (u32)c << 2;
 }
 
-static int compare_w(DWORD f, const WCHAR *a, int na, const WCHAR *b, int nb)
+/* What a character counts for when strings are compared, as the sort keys
+ * of Windows 98 SE show it (LCMapString, LCMAP_SORTKEY): its place among
+ * all characters << 16 | its accent << 8 | its case. The whole strings are
+ * compared by place first, then by accent, then by case. Below 10000h: a
+ * hyphen, an apostrophe or a control character, which only counts when all
+ * else is equal. FFFFh in the high word: two letters, in the low one. */
+#define TWO_LETTERS 0xFFFF0000u
+#define ACCENT_CASE 0xFFFFu
+#define UPPER 0x10u                     /* of the case; 0Eh: raised, which is not one */
+static const u32 latin1_key[256] = {
+    0x1, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8, 0x9,
+    0xA, 0x7050000, 0x7060000, 0x7070000, 0x7080000, 0x7090000, 0xB, 0xC,
+    0xD, 0xE, 0xF, 0x10, 0x11, 0x12, 0x13, 0x14,
+    0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C,
+    0x7020000, 0x71C0000, 0x71D0000, 0x71F0000, 0x7210000, 0x7230000, 0x7250000, 0x80,
+    0x7270000, 0x72A0000, 0x72D0000, 0x8030000, 0x72F0000, 0x82, 0x7330000, 0x7350000,
+    0xC030000, 0xC210000, 0xC330000, 0xC460000, 0xC580000, 0xC6A0000, 0xC7D0000, 0xC900000,
+    0xCA20000, 0xCB40000, 0x7370000, 0x73A0000, 0x80E0000, 0x8120000, 0x8140000, 0x73C0000,
+    0x73E0000, 0xE020010, 0xE090010, 0xE0A0010, 0xE1A0010, 0xE210010, 0xE230010, 0xE250010,
+    0xE2C0010, 0xE320010, 0xE350010, 0xE360010, 0xE480010, 0xE510010, 0xE700010, 0xE7C0010,
+    0xE7E0010, 0xE890010, 0xE8A0010, 0xE910010, 0xE990010, 0xE9F0010, 0xEA20010, 0xEA40010,
+    0xEA60010, 0xEA70010, 0xEA90010, 0x73F0000, 0x7410000, 0x7420000, 0x7430000, 0x7440000,
+    0x7480000, 0xE020000, 0xE090000, 0xE0A0000, 0xE1A0000, 0xE210000, 0xE230000, 0xE250000,
+    0xE2C0000, 0xE320000, 0xE350000, 0xE360000, 0xE480000, 0xE510000, 0xE700000, 0xE7C0000,
+    0xE7E0000, 0xE890000, 0xE8A0000, 0xE910000, 0xE990000, 0xE9F0000, 0xEA20000, 0xEA40000,
+    0xEA60000, 0xEA70000, 0xEA90000, 0x74A0000, 0x74C0000, 0x74E0000, 0x7500000, 0x1D,
+    0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25,
+    0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D,
+    0x2E, 0x2F, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35,
+    0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D,
+    0x7040000, 0x7510000, 0xA020000, 0xA030000, 0xA040000, 0xA050000, 0x7520000, 0xA060000,
+    0x7530000, 0xA070000, 0xE02030E, 0x8180000, 0xA080000, 0x83, 0xA090000, 0x7540000,
+    0xA0A0000, 0x8170000, 0xC33000E, 0xC46000E, 0x7550000, 0xA0B0000, 0xA0C0000, 0xA0D0000,
+    0x7560000, 0xC21000E, 0xE7C030E, 0x81A0000, 0xC150000, 0xC190000, 0xC1D0000, 0x7570000,
+    0xE020F10, 0xE020E10, 0xE021210, 0xE021910, 0xE021310, 0xE021A10, 0xFFFF4145, 0xE0A1C10,
+    0xE210F10, 0xE210E10, 0xE211210, 0xE211310, 0xE320F10, 0xE320E10, 0xE321210, 0xE321310,
+    0xE1A6810, 0xE701910, 0xE7C0F10, 0xE7C0E10, 0xE7C1210, 0xE7C1910, 0xE7C1310, 0x81C0000,
+    0xE7C2110, 0xE9F0F10, 0xE9F0E10, 0xE9F1210, 0xE9F1310, 0xEA70E10, 0xFFFF5448, 0xFFFF7373,
+    0xE020F00, 0xE020E00, 0xE021200, 0xE021900, 0xE021300, 0xE021A00, 0xFFFF6165, 0xE0A1C00,
+    0xE210F00, 0xE210E00, 0xE211200, 0xE211300, 0xE320F00, 0xE320E00, 0xE321200, 0xE321300,
+    0xE1A6800, 0xE701900, 0xE7C0F00, 0xE7C0E00, 0xE7C1200, 0xE7C1900, 0xE7C1300, 0x81D0000,
+    0xE7C2100, 0xE9F0F00, 0xE9F0E00, 0xE9F1200, 0xE9F1300, 0xEA70E00, 0xFFFF7468, 0xEA71300,
+};
+static const struct { WCHAR c; u32 key; } more_keys[] = {
+    { 0x152, 0xFFFF4F45 }, { 0x153, 0xFFFF6F65 }, { 0x160, 0xE911410 }, { 0x161, 0xE911400 }, { 0x178, 0xEA71310 },
+    { 0x17D, 0xEA91410 }, { 0x17E, 0xEA91400 }, { 0x192, 0xE237B00 }, { 0x2C6, 0x7430300 }, { 0x2DC, 0x75D0000 },
+    { 0x2013, 0x89 }, { 0x2014, 0x8B }, { 0x2018, 0x7790000 }, { 0x2019, 0x77A0000 }, { 0x201A, 0x77B0000 },
+    { 0x201C, 0x77D0000 }, { 0x201D, 0x77E0000 }, { 0x201E, 0x77F0000 }, { 0x2020, 0xA0F0000 }, { 0x2021, 0xA100000 },
+    { 0x2022, 0xA110000 }, { 0x2026, 0xA150000 }, { 0x2030, 0xA160000 }, { 0x2039, 0x7880000 }, { 0x203A, 0x7890000 },
+    { 0x20AC, 0xAFB0000 }, { 0x2122, 0xE9C0010 },
+};
+
+static u32 key_w(WCHAR c)
 {
-    int nocase = (f & NORM_IGNORECASE) != 0;
-    int i = 0, j = 0;
-    for (;;) {
-        if (f & NORM_IGNORESYMBOLS) {
-            while (i < na && (w_ctype(a[i]) & (C1_PUNCT | C1_SPACE))) i++;
-            while (j < nb && (w_ctype(b[j]) & (C1_PUNCT | C1_SPACE))) j++;
-        }
-        if (i >= na || j >= nb)
-            break;
-        u32 x = weight(a[i], nocase), y = weight(b[j], nocase);
-        if (x != y)
-            return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
-        i++, j++;
+    if (c < 256)
+        return latin1_key[c];
+    for (unsigned i = 0; i < sizeof more_keys / sizeof *more_keys; i++)
+        if (more_keys[i].c == c)
+            return more_keys[i].key;
+    u32 accent = 0, cas = w_lower(c) != c ? UPPER : 0;
+    c = w_upper(c);
+    if (c == 0x401) {                   /* Yo is Ye with an accent */
+        c = 0x415;
+        accent = 0x13;
     }
-    if (i < na) return CSTR_GREATER_THAN;
-    if (j < nb) return CSTR_LESS_THAN;
-    return CSTR_EQUAL;
+    return (c < 0xF000 ? c + 0x1000u : c - 1u) << 16 | accent << 8 | cas;
+}
+
+/* the keys of the ANSI code page's 256 bytes, worked out once; the second
+ * half is without the case */
+static const u32 *byte_keys(int nocase)
+{
+    static u32 k[2][256];
+    static u8 ok;
+    nls_load();
+    if (!ok) {
+        for (u32 c = 0; c < 256; c++) {
+            u32 v = key_w(sb_to_w(acp_t, (u8)c, 0));
+            k[0][c] = v;
+            k[1][c] = v < 0x10000 ? v : v >= TWO_LETTERS ? v | 0x2020 : v & ~UPPER;
+        }
+        ok = 1;
+    }
+    return k[nocase];
+}
+
+/* a string on its way through a comparison */
+struct cmp {
+    const u8 *s;
+    int wide, n, i, at;             /* length, place, characters that counted so far */
+    u32 second;                     /* of two letters, 0: none waits */
+    int sp;                         /* where the walk over the hyphens and the like is */
+};
+static u32 cmp_char(const struct cmp *c, int i)
+{
+    return c->wide ? key_w(((const WCHAR *)c->s)[i]) : byte_keys(0)[c->s[i]];
+}
+/* the next key that counts at once, 0 at the end */
+static u32 cmp_next(struct cmp *c, DWORD f)
+{
+    u32 k = c->second;
+    c->second = 0;
+    while (!k) {
+        if (c->i >= c->n)
+            return 0;
+        k = cmp_char(c, c->i++);
+        if (k >= TWO_LETTERS) {
+            c->second = latin1_key[k & 0xFF];
+            k = latin1_key[k >> 8 & 0xFF];
+        } else if (k < 0x10000)
+            k = f & SORT_STRINGSORT && !(f & NORM_IGNORESYMBOLS) ? 0x6000000 | k << 16 : 0;
+        else if (f & NORM_IGNORESYMBOLS && k < 0xC000000)
+            k = 0;
+    }
+    if (f & NORM_IGNORENONSPACE) k &= ~0xFF00u;
+    if (f & NORM_IGNORECASE) k &= ~UPPER;
+    return k;
+}
+/* the next hyphen or the like, where it stands << 8, 0 at the end */
+static u32 cmp_special(struct cmp *c)
+{
+    while (c->sp < c->n) {
+        u32 k = cmp_char(c, c->sp++);
+        if (k < 0x10000)
+            return (u32)(c->at + 1) << 8 | k;
+        c->at += k >= TWO_LETTERS ? 2 : 1;
+    }
+    return 0;
+}
+
+static int compare_all(DWORD f, int wide, const void *a, int na, const void *b, int nb)
+{
+    struct cmp x = { a, wide, na, 0, 0, 0, 0 }, y = { b, wide, nb, 0, 0, 0, 0 };
+    int accent = 0, cas = 0;
+    u32 k, m;
+    do {
+        k = cmp_next(&x, f);
+        m = cmp_next(&y, f);
+        if (k >> 16 != m >> 16)
+            return k < m ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+        if (!accent) accent = (int)(k >> 8 & 0xFF) - (int)(m >> 8 & 0xFF);
+        if (!cas) cas = (int)(k & 0xFF) - (int)(m & 0xFF);
+    } while (k);
+    if (!accent) accent = cas;
+    if (!accent && !(f & (NORM_IGNORESYMBOLS | SORT_STRINGSORT)))
+        do {
+            k = cmp_special(&x);
+            m = cmp_special(&y);
+            accent = k < m ? -1 : k > m;
+        } while (k && !accent);
+    return accent < 0 ? CSTR_LESS_THAN : accent ? CSTR_GREATER_THAN : CSTR_EQUAL;
 }
 
 size_t strlen_w(const WCHAR *s)
@@ -1083,7 +1215,7 @@ EXPORT int WINAPI CompareStringW(LCID l, DWORD f, LPCWSTR a, int na, LPCWSTR b, 
     }
     if (na < 0) na = (int)strlen_w(a);
     if (nb < 0) nb = (int)strlen_w(b);
-    return compare_w(f, a, na, b, nb);
+    return compare_all(f, 1, a, na, b, nb);
 }
 
 /* the weights of the ANSI code page's 256 bytes, worked out once each way */
@@ -1102,68 +1234,72 @@ static const u32 *weights(int nocase)
 
 typedef u32 __attribute__((may_alias, aligned(1))) u32_any;
 
-/* a negative length: up to the NUL, found on the way */
-static ALWAYS_INLINE int compare_a(const u32 *wt, int symbols, const u8 *a, int na, const u8 *b, int nb)
+/* Plain letters, which is most text: 0 if it takes compare_all. A negative
+ * length: up to the NUL, found on the way. */
+static ALWAYS_INLINE int compare_a(const u32 *wt, const u8 *a, int na, const u8 *b, int nb)
 {
-    int za = na < 0, zb = nb < 0;
-    if (symbols && za && zb) {
+    int accent = 0, cas = 0, za = na < 0, zb = nb < 0;
+#define PART(x, y) do { \
+        u32 k = wt[x], m = wt[y]; \
+        if ((k ^ m) > ACCENT_CASE) { \
+            if (k - 0x10000 >= TWO_LETTERS - 0x10000 || m - 0x10000 >= TWO_LETTERS - 0x10000) \
+                return 0; \
+            return k < m ? CSTR_LESS_THAN : CSTR_GREATER_THAN; \
+        } \
+        if (k != m) { \
+            if (k < 0x10000 || k >= TWO_LETTERS) return 0; \
+            if (!accent) accent = (int)(k >> 8 & 0xFF) - (int)(m >> 8 & 0xFF); \
+            if (!cas) cas = (int)(k & 0xFF) - (int)(m & 0xFF); \
+        } } while (0)
+    if (za && zb) {
         for (;;) {
             u32 x = *a++, y = *b++;
             if (x == y) {
                 if (!x)
-                    return CSTR_EQUAL;
+                    break;
                 continue;
             }
-            if (!x) return CSTR_LESS_THAN;
-            if (!y) return CSTR_GREATER_THAN;
-            x = wt[x], y = wt[y];
-            if (x != y)
-                return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+            if (!x) return wt[y] < 0x10000 ? 0 : CSTR_LESS_THAN;
+            if (!y) return wt[x] < 0x10000 ? 0 : CSTR_GREATER_THAN;
+            PART(x, y);
         }
-    }
-    if (symbols && !za && !zb) {
-        for (int n = na < nb ? na : nb; n > 0; n--) {
+    } else if (!za && !zb) {
+        int n = na < nb ? na : nb;
+        for (; n > 0; n--) {
             u32 x = *a++, y = *b++;
-            if (x != y) {
-                x = wt[x], y = wt[y];
-                if (x != y)
-                    return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
-            } else {
+            if (x != y)
+                PART(x, y);
+            else
                 for (; n > 4 && *(const u32_any *)a == *(const u32_any *)b; n -= 4)
                     a += 4, b += 4;
-            }
         }
-        return na < nb ? CSTR_LESS_THAN : na > nb ? CSTR_GREATER_THAN : CSTR_EQUAL;
+        if (na < nb) return wt[*b] < 0x10000 ? 0 : CSTR_LESS_THAN;
+        if (na > nb) return wt[*a] < 0x10000 ? 0 : CSTR_GREATER_THAN;
+    } else {
+        for (int i = 0;; i++) {
+            int ea = za ? !a[i] : i >= na, eb = zb ? !b[i] : i >= nb;
+            if (ea && eb)
+                break;
+            if (ea) return wt[b[i]] < 0x10000 ? 0 : CSTR_LESS_THAN;
+            if (eb) return wt[a[i]] < 0x10000 ? 0 : CSTR_GREATER_THAN;
+            if (a[i] != b[i])
+                PART(a[i], b[i]);
+        }
     }
-    int i = 0, j = 0, ea = 0, eb = 0;
-    for (;;) {
-        if (!symbols) {
-            while ((za ? a[i] : i < na) && (ansi.ctype[a[i]] & (C1_PUNCT | C1_SPACE))) i++;
-            while ((zb ? b[j] : j < nb) && (ansi.ctype[b[j]] & (C1_PUNCT | C1_SPACE))) j++;
-        }
-        ea = za ? !a[i] : i >= na;
-        eb = zb ? !b[j] : j >= nb;
-        if (ea || eb)
-            break;
-        if (a[i] != b[j]) {
-            u32 x = wt[a[i]], y = wt[b[j]];
-            if (x != y)
-                return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
-        }
-        i++, j++;
-    }
-    if (!ea) return CSTR_GREATER_THAN;
-    if (!eb) return CSTR_LESS_THAN;
-    return CSTR_EQUAL;
+#undef PART
+    if (!accent) accent = cas;
+    return accent < 0 ? CSTR_LESS_THAN : accent ? CSTR_GREATER_THAN : CSTR_EQUAL;
 }
-#define COMPARE_ARGS const u32 *wt, int symbols, const u8 *a, int na, const u8 *b, int nb
-static int compare_shut(COMPARE_ARGS) { return compare_a(wt, symbols, a, na, b, nb); }
-OPEN_CODE static int compare_open(COMPARE_ARGS) { return compare_a(wt, symbols, a, na, b, nb); }
+#define COMPARE_ARGS const u32 *wt, const u8 *a, int na, const u8 *b, int nb
+static int compare_shut(COMPARE_ARGS) { return compare_a(wt, a, na, b, nb); }
+OPEN_CODE static int compare_open(COMPARE_ARGS) { return compare_a(wt, a, na, b, nb); }
 
 static int compare(int open, DWORD f, LPCSTR a, int na, LPCSTR b, int nb)
 {
-    return (open ? compare_open : compare_shut)(weights((f & NORM_IGNORECASE) != 0), !(f & NORM_IGNORESYMBOLS),
-                                                (const u8 *)a, na, (const u8 *)b, nb);
+    const u32 *wt = byte_keys((f & NORM_IGNORECASE) != 0);
+    int r = f & (NORM_IGNORESYMBOLS | NORM_IGNORENONSPACE | SORT_STRINGSORT) ? 0 :
+            (open ? compare_open : compare_shut)(wt, (const u8 *)a, na, (const u8 *)b, nb);
+    return r ? r : compare_all(f, 0, a, na < 0 ? lstrlenA(a) : na, b, nb < 0 ? lstrlenA(b) : nb);
 }
 
 EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, int nb)
