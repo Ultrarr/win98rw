@@ -1509,6 +1509,8 @@ void __stdcall start(void)
     SendMessageA(lb, WM_KEYDOWN, VK_DOWN, 0);
     if (SendMessageA(lb, LB_GETCURSEL, 0, 0) != 2 || got_command != 12 || cmd_code != LBN_SELCHANGE)
         fail(37, "LISTBOX keyboard");
+    if (DlgDirSelectExA(w, tx, sizeof tx, 12) || !same(tx, "charlie."))
+        fail(274, "DlgDirSelectEx: a name without an extension");
     pump();
     test_combo(w, inst);
     test_props(w);

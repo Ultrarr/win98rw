@@ -1794,6 +1794,7 @@ What the texts show, beyond the documentation:
 - A combo box always has `CBS_HASSTRINGS` unless it is owner-drawn. Its list has the class `ComboLBox`, and its
   owner is the combo box.
 - `UpdateWindow` paints the child windows too.
+- `DlgDirSelectEx` and `DlgDirSelectComboBoxEx` add a point to a name that has none (GUITEST 274).
 - Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
 
 Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of
