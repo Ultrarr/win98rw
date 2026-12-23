@@ -649,7 +649,7 @@ static u32 blit_value(const struct blit_conv *c, u32 v)
     if (c->map) return c->map[v];
     if (ds->bpp == 1) return px_rgb(src, v) == c->bk ? 1 : 0;
     if (src->bpp == 16 && ds->bpp >= 24) return blt_rgb16(src, v);
-    if (c->own) return pal_screen_index(c->dd->pal, px_rgb(src, v));
+    if (c->own) return pal_screen_index(c->dd, px_rgb(src, v));
     return bmp_color(ds, px_rgb(src, v), 0);
 }
 
@@ -748,7 +748,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     /* a DC with a palette of its own: the source's colours as that
      * palette realized shows them */
     int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
-              pal_screen_index(dd->pal, 0) != ~0u;
+              pal_screen_index(dd, 0) != ~0u;
     if (use_map && !raw) {
         int n = 1 << src->bpp;
         COLORREF bk = sdc ? sdc->bk : RGB(255, 255, 255);
@@ -761,7 +761,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
             else if (src->bpp == 1 && ds->bpp != 1 && !src->plain)
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
             else if (own)
-                map[i] = pal_screen_index(dd->pal, px_rgb(src, (u32)i));
+                map[i] = pal_screen_index(dd, px_rgb(src, (u32)i));
             else
                 map[i] = bmp_color(ds, px_rgb(src, (u32)i), 1);
         }

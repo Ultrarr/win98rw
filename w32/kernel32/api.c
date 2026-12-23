@@ -799,8 +799,32 @@ EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n)
     }
     return k32_probe_copy(&t, (const void *)end, 1) || k32_probe_copy((void *)end, &t, 1);
 }
-EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return !p; }
-EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
+EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return IsBadReadPtr((LPCVOID)p, 1); }
+
+/* readable up to its end, or for n characters */
+EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n)
+{
+    for (; n; p++, n--) {
+        char c;
+        if (!p || k32_probe_copy(&c, p, 1))
+            return TRUE;
+        if (!c)
+            break;
+    }
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI IsBadStringPtrW(LPCWSTR p, UINT_PTR n)
+{
+    for (; n; p++, n--) {
+        WCHAR c;
+        if (!p || k32_probe_copy(&c, p, sizeof c))
+            return TRUE;
+        if (!c)
+            break;
+    }
+    return FALSE;
+}
 
 EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f)
 {

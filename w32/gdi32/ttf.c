@@ -50,6 +50,7 @@ struct ttinst {
     struct face f;              /* what draw.c and font.c see; f.tt points here */
     struct ttfont *font;
     int ppem, flags, cp;        /* flags: W98TT_BOLD/ITALIC; cp 0: symbol */
+    int like;                   /* the face of Windows it stands in for (SE_ARIAL ...) */
     const u16 *uni;             /* byte -> character */
     struct gtab *gt;            /* made on first use; dropped with the glyphs */
     u8 ready[256];              /* 1: the glyph is made, 2: tt_ahead has asked for its data */
@@ -445,22 +446,79 @@ static int cp_of(int cs, int *charset)
 
 static int mul_div(int a, int b, int c) { return (int)(((s64)a * b + (a < 0 ? -c / 2 : c / 2)) / c); }
 
+#include "ttsizes.inc"
+
+/* A program that asks for one of these by its Windows name gets a
+ * Liberation font with the sizes Windows gives that name */
+enum { SE_NONE, SE_ARIAL, SE_TIMES, SE_COURIER, SE_DIALOG };
+
+/* MS Sans Serif 8, the font of dialogs: 11 pixels an em in a cell of 13 */
+#define DLG_PPEM 11
+#define DLG_ASCENT 11
+#define DLG_DESCENT 2
+
+static int like_of(const char *name, const struct ttfont *t)
+{
+    static const struct { const char *name, *family; int like; } se[] = {
+        { "Arial", "Liberation Sans", SE_ARIAL }, { "Helvetica", "Liberation Sans", SE_ARIAL },
+        { "Times New Roman", "Liberation Serif", SE_TIMES }, { "Times", "Liberation Serif", SE_TIMES },
+        { "Courier New", "Liberation Mono", SE_COURIER },
+        { "MS Sans Serif", "Liberation Sans", SE_DIALOG }, { "MS Shell Dlg", "Liberation Sans", SE_DIALOG },
+        { "MS Shell Dlg 2", "Liberation Sans", SE_DIALOG }, { "Microsoft Sans Serif", "Liberation Sans", SE_DIALOG },
+        { "Helv", "Liberation Sans", SE_DIALOG },
+    };
+    for (unsigned i = 0; i < sizeof se / sizeof se[0]; i++)
+        if (!stricmp_(name, se[i].name) && !stricmp_(t->family, se[i].family))
+            return se[i].like;
+    return SE_NONE;
+}
+
+/* the ascent and the descent at ppem; past the table they grow evenly */
+static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *asc, int *desc)
+{
+    int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
+    if (like == SE_DIALOG && ppem == DLG_PPEM) {
+        *asc = DLG_ASCENT;
+        *desc = DLG_DESCENT;
+        return;
+    }
+    if (like && like != SE_DIALOG && ppem >= SE_PPEM_MIN) {
+        const struct se_size *s = &se_sizes[like - 1][bold];
+        if (ppem <= SE_PPEM_MAX) {
+            *asc = s->m[ppem - SE_PPEM_MIN][0];
+            *desc = s->m[ppem - SE_PPEM_MIN][1];
+            return;
+        }
+        wa = s->m[SE_PPEM_MAX - SE_PPEM_MIN][0];
+        wd = s->m[SE_PPEM_MAX - SE_PPEM_MIN][1];
+        up = SE_PPEM_MAX;
+    } else if (!wa && !wd)
+        wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
+    *asc = mul_div(wa, ppem, up);
+    *desc = mul_div(wd, ppem, up);
+}
+
 /* the metrics of t at ppem into f */
-static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int flags)
+static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int flags, int like)
 {
     int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
     if (!wa && !wd)
         wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
-    f->ascent = mul_div(wa, ppem, up);
-    f->h = f->ascent + mul_div(wd, ppem, up);
+    int bold = flags & W98TT_BOLD ? 1 : 0, se_bold = bold || t->weight >= FW_SEMIBOLD, desc;
+    cell_of(t, ppem, like, se_bold, &f->ascent, &desc);
+    f->h = f->ascent + desc;
     if (f->h < 1)
         f->h = 1;
     f->ilead = imax(0, f->h - ppem);
     int gap = bes16(t->hhea + 8) - ((wa + wd) - (bes16(t->hhea + 4) - bes16(t->hhea + 6)));
     f->elead = imax(0, mul_div(gap, ppem, up));
-    int bold = flags & W98TT_BOLD ? 1 : 0;
     f->avgw = imax(1, mul_div(bes16(t->os2 + 2), ppem, up) + bold);
     f->maxw = imax(f->avgw, mul_div(be16(t->hhea + 10), ppem, up) + bold);
+    if (like && like != SE_DIALOG) {
+        const struct se_size *s = &se_sizes[like - 1][se_bold];
+        f->avgw = imax(1, mul_div(s->avgw, ppem, 2048));
+        f->maxw = imax(f->avgw, mul_div(s->maxw, ppem, 2048));
+    }
     f->pixw = t->fixed ? f->avgw : 0;
     f->weight = bold ? FW_BOLD : t->weight;
     f->italic = t->italic || (flags & W98TT_ITALIC);
@@ -474,20 +532,39 @@ static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int f
 }
 
 /* the pixels per em for lfHeight h (Windows: negative the em, positive the cell) */
-static int ppem_for(const struct ttfont *t, int h)
+static int ppem_for(const struct ttfont *t, int h, int like, int bold)
 {
     int cell = be16(t->os2 + 74) + be16(t->os2 + 76);
     if (cell <= 0)
         cell = t->upem;
     int p = h < 0 ? -h : mul_div(h ? h : 16, t->upem, cell);
     int max = 250 * t->upem / cell;
+    if (like == SE_DIALOG)
+        return h == DLG_ASCENT + DLG_DESCENT ? DLG_PPEM : p < 1 ? 1 : p > max ? max : p;
+    if (like && !h)
+        return 16;
+    if (like && h > 0) {
+        /* Windows takes the smallest size whose cell is that high; when
+         * there is none, the largest whose cell is lower */
+        int below = 1, a, d;
+        for (int q = 1; q <= max; q++) {
+            cell_of(t, q, like, bold, &a, &d);
+            if (a + d == h)
+                return q;
+            if (a + d < h)
+                below = q;
+            else if (q > SE_PPEM_MAX)
+                break;
+        }
+        return below;
+    }
     return p < 1 ? 1 : p > max ? max : p;
 }
 
-static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp, int charset)
+static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp, int charset, int like)
 {
     for (struct ttinst *i = insts; i; i = i->next)
-        if (i->font == t && i->ppem == ppem && i->flags == flags && i->cp == cp)
+        if (i->font == t && i->ppem == ppem && i->flags == flags && i->cp == cp && i->like == like)
             return &i->f;
     struct ttinst *i = mem_alloc(sizeof *i);
     if (!i)
@@ -496,8 +573,9 @@ static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp
     i->ppem = ppem;
     i->flags = flags;
     i->cp = cp;
+    i->like = like;
     i->uni = cp ? uni_for(cp) : NULL;
-    inst_metrics(&i->f, t, ppem, flags);
+    inst_metrics(&i->f, t, ppem, flags, like);
     i->f.charset = charset;
     i->f.tt = i;
     i->next = insts;
@@ -560,7 +638,8 @@ const struct face *tt_match(const LOGFONTA *lf, int *score)
         *score = -200;
     else
         *score = tt_system() ? 5 : 50;
-    return instance(best, ppem_for(best, lf->lfHeight), flags, cp, charset);
+    int like = like_of(want, best);
+    return instance(best, ppem_for(best, lf->lfHeight, like, bold), flags, cp, charset, like);
 }
 
 /* ------------------------------------------------------------ glyphs */
@@ -845,7 +924,8 @@ int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *
                 continue;
             struct face f;
             memset(&f, 0, sizeof f);
-            inst_metrics(&f, t, ppem_for(t, 16), 0);
+            int like = fam ? like_of(face, t) : SE_NONE;
+            inst_metrics(&f, t, ppem_for(t, 16, like, t->weight >= FW_SEMIBOLD), 0, like);
             f.charset = sets[s].cs;
             ENUMLOGFONTEXA elf;
             NEWTEXTMETRICEXA ntm;

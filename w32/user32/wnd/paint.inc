@@ -9,6 +9,11 @@ int visible_chain(struct wnd *w)
     return 1;
 }
 
+/* cut out of the windows under it and of a WS_CLIPCHILDREN parent: not
+ * with WS_EX_TRANSPARENT, whose window draws on what they painted (Age of
+ * Empires' setup has buttons without a picture of their own) */
+static int covers(struct wnd *w) { return ISVIS(w) && !w->iconic && !(w->exstyle & WS_EX_TRANSPARENT); }
+
 /* clipped first: what lies outside the clip then costs a comparison,
  * not a region to cut */
 void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
@@ -28,11 +33,11 @@ void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
     for (struct wnd *x = w; x->parent; x = x->parent)
         if (x->parent == desktop || (x->style & WS_CLIPSIBLINGS))
             for (struct wnd *s = x->parent->child; s && s != x; s = s->next)
-                if (ISVIS(s) && !s->iconic)
+                if (covers(s))
                     rl_sub(out, &s->wr);
     if (client && (w == desktop || (w->style & WS_CLIPCHILDREN)))
         for (struct wnd *c = w->child; c; c = c->next)
-            if (ISVIS(c) && !c->iconic)
+            if (covers(c))
                 rl_sub(out, &c->wr);
 }
 
@@ -178,10 +183,16 @@ static struct wnd *pending_in(struct wnd *w, DWORD me)
         return NULL;
     if ((w->need_nc || !rc_empty(&w->upd)) && (w->tid == me || !w->tid))
         return w;
-    for (struct wnd *c = w->child; c; c = c->next) {
-        struct wnd *p = pending_in(c, me);
-        if (p)
-            return p;
+    /* a transparent window paints after its siblings, over them */
+    for (int see = 0, any = 1; see < 2 && any; see++) {
+        any = 0;
+        for (struct wnd *c = w->child; c; c = c->next) {
+            int t = (c->exstyle & WS_EX_TRANSPARENT) != 0;
+            any |= t;
+            struct wnd *p = t == see ? pending_in(c, me) : NULL;
+            if (p)
+                return p;
+        }
     }
     return NULL;
 }
@@ -311,7 +322,7 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
     ps->rcPaint = u;
-    ps->fErase = !erase && !erased;
+    ps->fErase = erased == ERASE_REFUSED;       /* FALSE too when nothing was to be erased */
     if (erase)
         ps->fErase = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
     w->painting++;

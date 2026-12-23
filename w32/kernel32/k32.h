@@ -357,12 +357,24 @@ void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void obj_wake(void);                /* threads blocked on objects look again */
+int map_holds(u32 addr, u32 private);   /* mapping.c: a page of a view, not VirtualAlloc's */
 void k32_files_changed(void);       /* thread.c: change notifications fire (lfn_changed) */
 int k32_proc_alive(u32 pid);        /* proc.c */
 int k32_atom_int(LPCSTR s, ATOM *a);   /* atom.c: "#123" or MAKEINTATOM */
 extern u32 k32_reap_due;            /* set when a process or thread ends */
 void k32_sleep(u32 ms);
 void k32_pass(void);                /* the other threads that can run go first, nothing else */
+/* The last act of a call that lets waiting threads go on: when the timer
+ * found the thread's quantum over inside KERNEL32 or at the return of a
+ * vendor call, the others run now (327h). A program that makes such a call
+ * in a loop is never found in its own code, and the thread it woke would
+ * wait for ever (Age of Empires' setup sets an event until the thread that
+ * waits for it goes on). Only for a call from the program's own code: a
+ * system DLL that calls it may be in the middle of something. The function
+ * must be one of its own (EXPORT_TURN), as its caller is looked at. */
+void k32_turn(void);                /* proc.c */
+#define K32_TURN() do { if (K32_WAITS()) k32_turn(); } while (0)
+#define EXPORT_TURN __attribute__((noinline)) EXPORT
 void proc_reap(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 /* zeroed memory from the process heap; release takes NULL */

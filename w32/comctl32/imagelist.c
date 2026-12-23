@@ -366,7 +366,8 @@ static void put(struct _IMAGELIST *l, int at, int k, HBITMAP bm, int height, HBI
         /* an empty list takes the colours of a bitmap that has some */
         RGBQUAD q[256];
         DIBSECTION ds;
-        if (GetObjectA(bm, sizeof ds, &ds) == sizeof ds && (ds.dsBm.bmBitsPixel == 4 || ds.dsBm.bmBitsPixel == 8)) {
+        if (GetObjectA(bm, sizeof ds, &ds) == sizeof ds && ds.dsBmih.biSize &&
+            (ds.dsBm.bmBitsPixel == 4 || ds.dsBm.bmBitsPixel == 8)) {
             UINT got = GetDIBColorTable(s.dc, 0, 1u << ds.dsBm.bmBitsPixel, q);
             SetDIBColorTable(d.dc, 0, got < 1u << l->bpp ? got : 1u << l->bpp, q);
             l->table_set = 1;
@@ -716,7 +717,7 @@ EXPORT HIMAGELIST WINAPI ImageList_LoadImageA(HINSTANCE inst, LPCSTR name, int c
         return l;
     }
     DIBSECTION ds;
-    int dib = GetObjectA(img, sizeof ds, &ds) == sizeof ds;
+    int dib = GetObjectA(img, sizeof ds, &ds) == sizeof ds && ds.dsBmih.biSize;
     if (cx <= 0)
         cx = ds.dsBm.bmHeight;
     UINT depth = !dib ? ILC_COLORDDB : ds.dsBm.bmBitsPixel < 4 ? ILC_COLOR4 : ds.dsBm.bmBitsPixel;

@@ -239,6 +239,10 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
     s->rmask = t.rmask; s->gmask = t.gmask; s->bmask = t.bmask;
     s->bih = bmi->bmiHeader;
     s->bih.biSizeImage = (DWORD)(s->pitch * s->h);
+    /* GetObject names the colours the table has, not the 0 that stands for
+     * all of them: Age of Empires' setup fills as many palette indices of
+     * its next DIB section */
+    s->bih.biClrUsed = s->bpp <= 8 ? (DWORD)(t.npal ? t.npal : 1 << s->bpp) : 0;
     s->section = sec;
     if (bmi->bmiHeader.biHeight > 0) {      /* bottom-up: the first row in memory is the bottom */
         s->bits += (s->h - 1) * s->pitch;

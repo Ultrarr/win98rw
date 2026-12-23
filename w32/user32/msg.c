@@ -1556,9 +1556,13 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
     }
     if (ev < 0) {
         track_mouse(t, hit);
-        if (capture_w && track_cursor)
-            SetCursor(track_cursor);    /* moving or sizing: its pointer stays */
-        else
+        if (capture_w) {
+            /* no WM_SETCURSOR while a window has the mouse: Age of Empires
+             * gives it to a hidden static control as a match loads, whose
+             * class's arrow then stayed over the game's own pointer */
+            if (track_cursor)
+                SetCursor(track_cursor);    /* moving or sizing: its pointer stays */
+        } else
             SendMessageA(t->h, WM_SETCURSOR, (WPARAM)t->h, MAKELPARAM(hit, WM_MOUSEMOVE));
         if (hit == HTCLIENT)
             post(t->h, WM_MOUSEMOVE, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));

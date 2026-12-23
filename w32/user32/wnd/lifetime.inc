@@ -74,7 +74,9 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     w->pid = ME();
     w->tid = MET();
     if (!(style & (WS_CHILD | WS_POPUP)))
-        style |= WS_CAPTION | WS_CLIPSIBLINGS;  /* overlapped windows always have a caption */
+        style |= WS_CAPTION;        /* overlapped windows always have a caption */
+    if (!(style & WS_CHILD))
+        style |= WS_CLIPSIBLINGS;   /* and every top-level window has this */
     if ((ex & WS_EX_DLGMODALFRAME) && !(style & WS_THICKFRAME))
         style |= WS_DLGFRAME;
     if (style & WS_CHILD)

@@ -151,7 +151,7 @@ static void erase_now_x(struct wnd *w, int kids)
         if (w->owndc == dc)
             gdi_reset_dc(dc), dc_for(w, 1, &scr);
         w->upd_erase = 0;
-        w->upd_erased = SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0) != 0;
+        w->upd_erased = SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0) ? 1 : ERASE_REFUSED;
         if (dc != w->owndc)
             DeleteDC(dc);
         if (!W(h))
@@ -321,6 +321,8 @@ static void place_move(struct place *p)
     if (!(f & SWP_NOREDRAW)) {
         if (was_vis && (placed || !now_vis || (f & SWP_FRAMECHANGED)))
             expose_under(w, &old, zchanged);
+        if (now_vis && !was_vis && (w->exstyle & WS_EX_TRANSPARENT))
+            expose_under(w, &w->wr, 0);         /* what it lets through paints first */
         if (now_vis && (placed || !was_vis || zchanged || (f & SWP_FRAMECHANGED)))
             repaint_whole(w);
         /* lowered: the windows that were under it and are above it now
