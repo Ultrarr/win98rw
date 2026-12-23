@@ -221,7 +221,7 @@ main at e10c972b.
 | 3: access violation | no messages, exit code FFFFFFFFh | 22 messages, C0000005h | no messages, C0000005h |
 | 4, 5: stack overflow by nested `SendMessage`, by recursion | no messages, FFFFFFFFh | the program ends with C00000FDh; 22 messages in case 5 | no messages, C00000FDh |
 | 6: overflow, and the procedure answers every message with another | no messages, FFFFFFFFh | page fault below the spare stack, **all of Windows ends** | no messages, C00000FDh |
-| 7, 9: overflow with `SetUnhandledExceptionFilter` | the filter gets C00000FDh | not reached | the filter is not called |
+| 7, 9: overflow with `SetUnhandledExceptionFilter` | the filter gets C00000FDh | not reached | the filter gets C00000FDh, once |
 | 8: overflow in a second thread | no messages, FFFFFFFFh | not reached | no messages, C00000FDh |
 | 10: a thread with windows ends, the process goes on | no messages | not reached | no messages |
 
@@ -231,16 +231,63 @@ How it works now:
   `DefWindowProc` before it destroys them.
 - The kernel delivers an exception that does not fit on the thread's stack
   on KERNEL32's spare stack, of which there is one. KERNEL32 leaves it at
-  once for the top of the thread's own stack (`end_on_fresh_stack` in
-  `exc.c`), so the next program can have it. More than four exceptions
+  once, for the [opened end of the stack](#a-programs-own-stack-overflow)
+  the first time, else for the top of the thread's own stack
+  (`end_on_fresh_stack` in `exc.c`), so the next program can have it. More than four exceptions
   inside each other end the same way. DLLs are detached there as in any
   `ExitProcess`.
 - A fault of our own code while a process ends (`proc_abandon`) gives up
   the rest of the clean-up and ends the process.
 
-Still different from SE: the program's handlers and filter are not asked
-about a stack overflow, there is no error box for one, and the exit code
-is the exception's.
+Still different from SE: the exit code is the exception's.
+
+## A program's own stack overflow
+
+`STKPROBE.EXE` (`tools/stkprobe/stkprobe.c`) starts itself once for each
+case and prints what the program's handlers got: the exception, ESP, the
+handler's own stack and the map of the stack before and after. `/T` and
+`/OA` (case A alone) work as in EXITPROB. `make test-exit` runs both; on
+Windows 98 set `run=C:\STKPROBE.EXE` in `WIN.INI` and read
+`C:\STKPROBE.LOG`.
+
+Compared on 23 December with Windows 98 SE (QuickInstall, QEMU, Pentium
+MMX, 64 MiB); win98rw as the 486 build with 20 MiB. Before, no handler
+was ever asked. All cases now end as on SE:
+
+| Case | SE and win98rw |
+|---|---|
+| A, B: an `__except` block takes the overflow (first thread, second thread), then the program overflows again | the handler gets C00000FDh once; the second overflow ends the program without asking it |
+| C: the same, with the guard put back after each overflow | the handler gets all three, the program goes on |
+| D: the handler itself runs out of stack | the program ends |
+| E: ESP moves to 100h bytes above the end in one step | the program ends, no handler is asked |
+| F, K: ESP points to no memory, with a handler or a filter | the program ends, neither is asked |
+| G: `SetUnhandledExceptionFilter` | the filter gets C00000FDh, the program ends |
+| H, I: the filter or handler answers "go on" | the program goes on in what is left, then ends without a second question |
+| J: nobody takes it | the program ends |
+| L, M: `CreateThread` with 64 KiB and 3 MiB, header reserve 2 MiB | the thread may use 2 MiB and 3 MiB: the header's reserve is the least |
+
+What SE's answers show, and what we do:
+
+- The exception is C00000FDh, can be continued, and has two parameters as
+  an access violation has: 1 for a write, and the address.
+- 64 KiB of the stack's address space lie below what the thread may use,
+  and FS:[8] points to their end once the stack has run out. The
+  exception comes at the first access to the second page from there. SE
+  leaves the handler those two pages.
+- We close the last two pages and the 64 KiB when the stack is made
+  (`thread_stack` in `thread.c`, vendor API 328h). The first access opens
+  the two pages and 32 KiB below them (`stack_open`). The 32 KiB are our
+  choice: our DLLs use more of the caller's stack than SE's.
+- `VirtualProtect` with `PAGE_NOACCESS` or `PAGE_GUARD` on a page of the
+  running thread's stack closes them again. C runtimes do that in
+  `_resetstkoflw`. SE moves the guard down from that page as the stack
+  grows; ours is always at the end.
+- `IsBadReadPtr` and its like answer "bad" for the closed pages and do not
+  open them.
+
+Still different from SE: FS:[8] always shows the end (SE lowers it as the
+stack grows), `VirtualQuery` shows no guard page, and the exit code is the
+exception's (SE: FFFFFFFFh).
 
 ## Heap damage
 

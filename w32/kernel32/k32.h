@@ -243,6 +243,8 @@ struct thread {
     u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
+    u32 stack_end;              /* the lowest address its stack may get to, with the guard open (stack_open) */
+    u32 stack_guard;            /* the same while the guard is closed, else 0 */
     u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
     u8 napc;                    /* QueueUserAPC calls waiting for an alertable wait */
     u8 dbg_frozen;              /* stopped while its process's debugger looks at an event (debug.c) */
@@ -278,6 +280,13 @@ static inline struct thread *k32_self(void)
 #define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))
 u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle);
+#define STACK_BELOW 0x10000u        /* address space under FS:[8], as on Windows 98 */
+#define STACK_SPARE 0x8000u         /* what of it the thread gets when the guard opens */
+#define STACK_GUARD (STACK_SPARE + 0x2000u)     /* the closed part: that and the last two pages */
+void stack_close(struct thread *t);
+int stack_open(struct thread *t);
+void stack_guard_again(u32 a);
+u32 exe_stack(const struct module *m);      /* api.c */
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
 void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31Dh) */
 void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */

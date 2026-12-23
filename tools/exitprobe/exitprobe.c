@@ -177,8 +177,8 @@ static const char *const names[] = { "", "ExitProcess", "TerminateProcess of its
 static const DWORD codes[] = { 0, 41, 42, 0xC0000005, 0xC00000FD, 0xC00000FD, 0xC00000FD,
     0xC00000FD, 0xC00000FD, 0xC00000FD, 50 };
 
-/* 1 when only the child ended, its windows are gone and its procedures
- * were not asked, as on Windows 98 SE */
+/* 1 when only the child ended, its windows are gone, its procedures were
+ * not asked and its filter was, once, as on Windows 98 SE */
 static int run(int n, HWND mine)
 {
     char exe[MAX_PATH], line[MAX_PATH + 16], s[400];
@@ -219,7 +219,8 @@ static int run(int n, HWND mine)
         note(s);
     }
     return w == WAIT_OBJECT_0 && (code == codes[n] || (codes[n] >= 0xC0000000 && code == 0xFFFFFFFF)) &&
-           !sh->total && !left && alive == 6;
+           !sh->total && !left && alive == 6 &&
+           (n != 7 && n != 9 ? !sh->handler : sh->handler == 1 && sh->code == (LONG)EXCEPTION_STACK_OVERFLOW);
 }
 
 void __stdcall start(void)

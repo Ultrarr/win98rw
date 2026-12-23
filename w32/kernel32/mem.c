@@ -152,7 +152,9 @@ EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
 
 EXPORT BOOL WINAPI VirtualProtect(LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
 {
-    (void)a; (void)n; (void)prot;
+    (void)n;
+    if (prot & (PAGE_NOACCESS | PAGE_GUARD))
+        stack_guard_again((u32)a);
     if (old)
         *old = PAGE_EXECUTE_READWRITE;
     return TRUE;
