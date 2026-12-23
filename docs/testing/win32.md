@@ -474,7 +474,7 @@ What ended a program, or the use of the whole desktop, and is fixed:
   recorded in a metafile in the screen's depth, now as the DIB it came from.
 
 GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
-W32TEST check 151 repeat these. The differences that remain are H11–H14 and H16 in
+W32TEST check 151 repeat these. The differences that remain are H12–H14 and H16 in
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
 ## Responsiveness on the 486
