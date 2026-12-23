@@ -4,7 +4,8 @@
 # scripts/faultdisk.py, whose desktop starts LOADGAP instead of the probe.
 # Prints its lines. B= picks the build, SEEK= (ms, default 12) and
 # KIBPS= (default 1536) the drive, QCPU= and RAM= the machine (plain 486, 20 MiB),
-# SET="NAME=VALUE ..." W98RW_ switches without the prefix.
+# SET="NAME=VALUE ..." W98RW_ switches without the prefix. READS=1 times what
+# the system reads and writes for itself instead (LOADGAP reads).
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -20,7 +21,12 @@ mcopy -o -i "$m" "$files"/{LOADGAP.EXE,LGONE.DLL,LGTWO.DLL,LGTHREE.DLL,LGFOUR.DL
     "$b"/{WINMM,DSOUND,COMDLG32,COMCTL32,SHELL32}.DLL ::/ || exit 1
 # the files LOADGAP deletes after it ended their loads
 mcopy -o -i "$m" "$files/LGTWO.DLL" ::/LGKILL.DLL && mcopy -o -i "$m" "$b/CONTROL.EXE" ::/LGKILL.EXE || exit 1
-mtype -i "$m" ::/SHELL.INI | sed 's/^Probe=W32PROBE.EXE.*/Probe=LOADGAP.EXE\r/' > "$tmp/SHELL.INI"
+if [[ -n ${READS:-} ]]; then
+    source "$root/scripts/disk.sh"
+    mkdir "$tmp/c" && mcopy -s -n -i "$m" '::/*' "$tmp/c/" && python3 "$root/scripts/loadgap-files.py" "$tmp/c/LGREADS" "$b/CONTROL.EXE" &&
+        cp "$b"/{OLE32,DDRAW,VERSION}.DLL "$tmp/c/" && mkdisk_from "$img" "$tmp/c" BENCH 48 || exit 1
+fi
+mtype -i "$m" ::/SHELL.INI | sed "s/^Probe=W32PROBE.EXE.*/Probe=LOADGAP.EXE${READS:+ reads}\r/" > "$tmp/SHELL.INI"
 grep -qF 'Probe=LOADGAP.EXE' "$tmp/SHELL.INI" || exit 1
 {
     printf '@ECHO OFF\r\n'

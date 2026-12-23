@@ -5134,6 +5134,52 @@ each, two and two at a time on a host with four CPUs, the same probe, disk and m
   `test-user32`, `test-gdi32` and `test-w16` passed. The free clusters
   counted during the waits differed from main's by the two that fsck.fat gives for the disks. Not run: a physical drive, SE again.
 
+### Reads and writes inside the system
+
+Windows does more than load DLLs for a program: it reads an INI file, a picture, an icon, a sound or a
+COM server, and a write reads the FAT and the directory. Those reads still held everybody up.
+[loadgap.sh](testing/win32.md#pauses-while-dlls-load) with `READS=1` does each once from a cold
+cache next to a busy peer: QEMU 8.2.2, plain 486, 12 ms per seek, 1.5 MiB/s, main `e86e891` and the
+change, three runs each, Windows 98 SE one run on the same virtual drive.
+[All samples](bench/internal-reads.json). Longest gap of the peer, median (worst), ms.
+
+| | Main, 20 MiB | Now | SE | Main, 8 MiB | Now |
+|---|---:|---:|---:|---:|---:|
+| GetPrivateProfileString | 43 (43) | 1 (2) | 8 | 43 (44) | 2 (2) |
+| WritePrivateProfileString | 32 (33) | 3 (3) | 8 | 33 (34) | 2 (3) |
+| LoadImage of a .BMP | 51 (51) | 2 (2) | 11 | 50 (74) | 2 (2) |
+| ExtractIcon | 65 (65) | 16 (17) | 7 | 77 (85) | 37 (37) |
+| GetFileVersionInfo | 41 (42) | 14 (14) | 13 | 41 (42) | 14 (15) |
+| CoCreateInstance, a server not loaded yet | 68 (68) | 22 (22) | 16 | 67 (70) | 25 (26) |
+| PlaySound, the first since the start | 182 (195) | 108 (109) | | 233 (239) | 156 (159) |
+| PlaySound, another file | 31 (36) | 3 (3) | | 57 (57) | 4 (4) |
+| CopyFile, 2 MiB | 27 (27) | 16 (16) | 13 | 97 (97) | 93 (96) |
+| 6 MiB in 64 KiB calls | 71 (74) | 6 (7) | 16 | 75 (255) | 2 (182) |
+| 6 MiB in 1 MiB calls | 38 (39) | 7 (8) | 19 | 79 (80) | 88 (90) |
+| The same over a file that is there | 32 (32) | 10 (10) | 77 | 18 (19) | 3 (3) |
+| DeleteFile of 6 MiB | 90 (93) | 2 (2) | 41 | 0 | 0 |
+
+- **The causes**, from a trace of the disk reads: the system DLLs read those files for themselves, inside
+  calls that cannot wait. The first use of a function in a shared DLL read its page, 13 to 34 ms.
+  A write read both copies of the FAT, sector by sector, behind the drive's own background write.
+- **The change** ([disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)). The DLLs ask for the file
+  while they hold nothing. A page fault at the first instruction of a DLL's function that the program has just
+  called may wait. A write and a delete look at the FAT and the directory first, and
+  the second copy of a FAT sector is no longer read. No wait inside the loader was turned on.
+- **Loading DLLs and starting programs** did not change: first loads 1 to 3, a program's start 15, FM.EXE's
+  first window 62 (main 63, SE 24).
+- **The work takes as long** as before: 6 MiB in 64 KiB calls 1956 and 2007 ms, a copy 2034 and 1984. A picture or an icon
+  from a cold cache takes 10 to 30 ms more next to a busy peer, which now runs during it.
+- **Cached.** The [bench](#results) with -icount: writing 256 KiB in 4 KiB calls 9.78 and 10.36 ms (+6%, Windows 98 10.68),
+  a small file 921 and 936 µs (+1.7%), reading 7.69 and 7.77 ms, the rest within 0.3%. That is the look at the FAT before each write.
+  The kernel takes 4 KB more.
+- **What is left.** The first sound since the start loads the driver DLLs for the card. With 8 MiB a write of 1 MiB
+  in one call and the copy go past the cache, 32 KiB at a time, and one of three runs had a gap of 182 ms, as main had one of 255. The first
+  window of FM.EXE. Calls that the system DLLs make for each other do not wait.
+- **Files.** The [host test](testing/win32.md#pauses-while-dlls-load) of the FAT code runs 6000 random writes, truncations and deletions and requires that nothing
+  changes during the look, that the operation then reads no FAT or directory sector, and that both copies of
+  the FAT agree. [diskfault.sh](testing/win32.md#disk-faults) and [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) passed. Not run: a physical drive.
+
 ### Programs on a CD
 
 [CDPAGE](testing/win32.md#programs-on-a-cd), a program of 8 MiB, started from the

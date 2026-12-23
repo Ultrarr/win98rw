@@ -1343,12 +1343,40 @@ __attribute__((noinline)) struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
     return r;
 }
 
+int bc_cached(u32 dev, u32 lba) { return find(dev, lba) != NULL; }
+
 struct bcb *bc_new(u32 dev, u32 lba)
 {
     busy++;
     struct bcb * r = bc_new_(dev, lba);
     busy--;
     return r;
+}
+
+/* the sector if it is there (pinned), NULL: nothing is read */
+struct bcb *bc_find(u32 dev, u32 lba)
+{
+    busy++;
+    struct bcb *b = find(dev, lba);
+    if (b) {
+        touch(b);
+        pin(b);
+    }
+    busy--;
+    return b;
+}
+
+/* As bc_new, for a sector of a table that changes again and again
+ * (fat_copy_sector): never in borrowed memory, where each change would
+ * put off the return of all of it */
+struct bcb *bc_new_table(u32 dev, u32 lba)
+{
+    busy++;
+    struct bcb *b = install(dev, lba, 0);
+    if (b)
+        pin(b);
+    busy--;
+    return b;
 }
 
 int bc_read(u32 dev, u32 lba, u32 n, void *dst)

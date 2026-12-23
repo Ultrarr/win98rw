@@ -23,6 +23,7 @@
 #define _OLE32_
 #include "../lib/mini.h"
 #include <objbase.h>
+#include "../lib/ahead.h"
 
 typedef HRESULT (WINAPI *getco_t)(REFCLSID, REFIID, void **);
 typedef HRESULT (WINAPI *canunload_t)(void);
@@ -233,8 +234,20 @@ static struct reg *registered(REFCLSID c, DWORD ctx)
     return NULL;
 }
 
+/* the program asks for class c: what loading its server will read */
+static void server_ahead(int wait, REFCLSID c, DWORD ctx)
+{
+    char key[200], name[MAX_PATH];
+    if (!wait || !c || !(ctx & CLSCTX_INPROC_SERVER) || !process_in_com() || registered(c, ctx))
+        return;
+    guid_key(key, "CLSID\\", c, "\\InprocServer32");
+    if (read_default(key, name, sizeof name) == ERROR_SUCCESS)
+        load_ahead(wait, name);
+}
+
 EXPORT HRESULT WINAPI CoGetClassObject(REFCLSID c, DWORD ctx, LPVOID info, REFIID riid, LPVOID *out)
 {
+    server_ahead(DLL_WAITS(), c, ctx);
     if (!out)
         return E_INVALIDARG;
     *out = NULL;
@@ -316,6 +329,7 @@ EXPORT HRESULT WINAPI CoTreatAsClass(REFCLSID old, REFCLSID nw)
 EXPORT HRESULT WINAPI CoCreateInstanceEx(REFCLSID c, LPUNKNOWN outer, DWORD ctx, COSERVERINFO *info,
                                          DWORD n, MULTI_QI *res)
 {
+    server_ahead(DLL_WAITS(), c, ctx);
     if (!n || !res)
         return E_INVALIDARG;
     for (DWORD i = 0; i < n; i++) {
@@ -348,6 +362,7 @@ EXPORT HRESULT WINAPI CoCreateInstanceEx(REFCLSID c, LPUNKNOWN outer, DWORD ctx,
 
 EXPORT HRESULT WINAPI CoCreateInstance(REFCLSID c, LPUNKNOWN outer, DWORD ctx, REFIID riid, LPVOID *out)
 {
+    server_ahead(DLL_WAITS(), c, ctx);
     if (!out)
         return E_POINTER;
     *out = NULL;

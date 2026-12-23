@@ -54,9 +54,9 @@ static BOOL tail_ok(LPCSTR n, u32 most)
 }
 
 /* a path call to the kernel (428h op) or else to DOS (ax) */
-static BOOL path_op(u32 op, u32 ax, LPCSTR n)
+static BOOL path_op(u32 op, u32 ax, LPCSTR n, u32 wait)
 {
-    int e = kio_pathop(n, op, NULL, NULL, NULL, 0);
+    int e = kio_pathop(n, op, NULL, NULL, NULL, wait);
     if (e < 0)
         return path_call(ax, n);
     if (e)
@@ -64,13 +64,13 @@ static BOOL path_op(u32 op, u32 ax, LPCSTR n)
     return !e;
 }
 
-EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n); }
+__attribute__((noinline)) EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n, K32_WAITS()); }
 EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
 {
     (void)sa;
     if (!tail_ok(n, 1))
         return FALSE;
-    if (path_op(3, 0x3900, n))
+    if (path_op(3, 0x3900, n, 0))
         return TRUE;
     /* DOS says "access denied" for a name that exists; Win32 says so
      * (installers create every level of a path and skip that error) */
@@ -117,7 +117,7 @@ EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
             return FALSE;
         }
     }
-    if (path_op(4, 0x3A00, n))
+    if (path_op(4, 0x3A00, n, 0))
         return TRUE;
     if (n && name_tail(n) && GetLastError() == ERROR_FILE_NOT_FOUND)
         SETERR(ERROR_PATH_NOT_FOUND);

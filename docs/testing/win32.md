@@ -1364,6 +1364,13 @@ Require `LOADGAP ended ok` and `LOADGAP done`. `B=` picks the build and
 does a disk without delays. Compare in alternating order, one VM at a
 time. [Results](../BENCH.md#h03-reads-before-the-loader-lock).
 
+`READS=1` times what the system reads and writes for a program instead, about 30 s: an INI file, a
+picture, an icon, a version, a COM server, two sounds, a copy, and writes and deletes of
+6 MiB ([loadgap-files.py](../../scripts/loadgap-files.py) makes the files in `C:\LGREADS`). Require `LOADGAP done` and
+no `FAIL`. For Windows 98 SE start `LOADGAP.EXE reads` with the same directory. [Results](../BENCH.md#reads-and-writes-inside-the-system).
+`make check-kernel` checks with random files that a write or delete reads nothing
+from the FAT after the kernel has looked at it (`probe_op` in [shortwrite.c](../../tests/host/shortwrite.c)).
+
 ### Pauses in long DLL calls
 
 `make CPU=486 B=build images build/CALLGAP.EXE`, then `scripts/callgap.sh`,

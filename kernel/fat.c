@@ -176,13 +176,36 @@ u32 fat_get(struct vol *v, u32 c)
     return val;
 }
 
-/* one copy of the FAT, at the sector offset base; *old (FAT16/32) gets
- * what the entry held */
-static int fat_set1(struct vol *v, u32 base, u32 c, u32 val, u32 *old)
+/* Sector s of copy i of the FAT, about to be changed. A copy past the first
+ * is not read for that: it gets what the first one holds, as DOS writes the
+ * same sector to every copy. A read would cost a seek for each sector, and
+ * the others would wait for it. */
+static __attribute__((noinline)) struct bcb *copy_past_first(struct vol *v, u32 i, u32 s)
 {
-    u32 off = fat_off(v, c), sec = base + off / 512;
+    u32 lba = v->fat + i * v->fatsz + s;
+    struct bcb *b = bc_find(v->dev, lba), *a;
+    if (b || !(a = bc_get(v->dev, v->fat + s, 7)))
+        return b;
+    if (!(b = bc_find(v->dev, lba)) && (b = bc_new_table(v->dev, lba))) {   /* found: read ahead just now */
+        memcpy(b->data, a->data, 512);
+        bc_dirty(b);
+    }
+    bc_put(a);
+    return b;
+}
+
+static inline struct bcb *fat_copy_sector(struct vol *v, u32 i, u32 s)
+{
+    return i ? copy_past_first(v, i, s) : bc_get(v->dev, v->fat + s, 7);
+}
+
+/* copy i of the FAT; *old (FAT16/32) gets
+ * what the entry held */
+static int fat_set1(struct vol *v, u32 i, u32 c, u32 val, u32 *old)
+{
+    u32 off = fat_off(v, c), s = off / 512;
     off %= 512;
-    struct bcb *b = bc_get(v->dev, sec, 7);
+    struct bcb *b = fat_copy_sector(v, i, s);
     if (!b)
         return -1;
     if (v->type == 12) {
@@ -190,7 +213,7 @@ static int fat_set1(struct vol *v, u32 base, u32 c, u32 val, u32 *old)
         struct bcb *n = NULL;
         u8 *hi;
         if (off == 511) {
-            n = bc_get(v->dev, sec + 1, 7);
+            n = fat_copy_sector(v, i, s + 1);
             if (!n) {
                 bc_put(b);
                 return -1;
@@ -239,7 +262,7 @@ int fat_set(struct vol *v, u32 c, u32 val)
     /* the first copy last: if another one fails, the chain that counts is
      * as it was */
     for (u32 i = v->mirror ? v->nfats : 1; i-- > 0;)
-        if (fat_set1(v, v->fat + i * v->fatsz, c, val, i || v->type == 12 ? NULL : &old))
+        if (fat_set1(v, i, c, val, i || v->type == 12 ? NULL : &old))
             return -1;
     if (v->freec != ~0u) {
         if (!old && val) v->freec--;
@@ -362,7 +385,7 @@ static u32 fat_alloc(struct vol *v, u32 prev)
  * in it, so a run of clusters costs one cache lookup per sector. Who
  * changes an entry sets mod; the sector is marked changed once, when the
  * cursor leaves it (it is pinned until then). */
-struct fcur { struct bcb *b; u32 sec; int mod; };
+struct fcur { struct bcb *b; u32 sec, copy; int mod; };
 
 static void fcur_put(struct fcur *k)
 {
@@ -373,13 +396,14 @@ static void fcur_put(struct fcur *k)
     k->mod = 0;
 }
 
-static inline __attribute__((always_inline)) u8 *fcur_at(struct vol *v, struct fcur *k, u32 base, u32 c)
+static inline __attribute__((always_inline)) u8 *fcur_at(struct vol *v, struct fcur *k, u32 copy, u32 c)
 {
-    u32 off = v->type == 16 ? c * 2 : c * 4, sec = base + off / 512;
-    if (!k->b || k->sec != sec) {
+    u32 off = v->type == 16 ? c * 2 : c * 4, sec = off / 512;
+    if (!k->b || k->sec != sec || k->copy != copy) {
         fcur_put(k);
-        k->b = bc_get(v->dev, sec, 7);
+        k->b = fat_copy_sector(v, copy, sec);
         k->sec = sec;
+        k->copy = copy;
         if (!k->b)
             return NULL;
     }
@@ -388,7 +412,7 @@ static inline __attribute__((always_inline)) u8 *fcur_at(struct vol *v, struct f
 
 static u32 fcur_get(struct vol *v, struct fcur *k, u32 c)
 {
-    u8 *e = fcur_at(v, k, v->fat, c);
+    u8 *e = fcur_at(v, k, 0, c);
     if (!e)
         return 0x0FFFFFFF;
     return v->type == 16 ? rd16(e) : rd32(e) & 0x0FFFFFFF;
@@ -406,7 +430,7 @@ static u32 free_from(struct vol *v, struct fcur *k, u32 c, u32 max)
 {
     u32 n = 0;
     while (n < max) {
-        u8 *p = fcur_at(v, k, v->fat, c + n);
+        u8 *p = fcur_at(v, k, 0, c + n);
         if (!p)
             break;                  /* cannot be read: not free */
         u32 i = 0, m = fcur_span(v, c + n, max - n);
@@ -427,9 +451,9 @@ static u32 free_from(struct vol *v, struct fcur *k, u32 c, u32 max)
 static int chain_run(struct vol *v, u32 c, u32 n)
 {
     for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++) {
-        struct fcur k = { NULL, 0, 0 };
+        struct fcur k = { NULL, 0, 0, 0 };
         for (u32 j = 0; j < n;) {
-            u8 *p = fcur_at(v, &k, v->fat + i * v->fatsz, c + j);
+            u8 *p = fcur_at(v, &k, i, c + j);
             if (!p)
                 return -1;
             u32 m = fcur_span(v, c + j, n - j), last = j + m == n, next = c + j + 1;
@@ -472,7 +496,7 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
     u32 end = v->nclus + 2, c = v->hint, n = 1;
     if (prev && prev + 1 < end)
         c = prev + 1;
-    struct fcur k = { NULL, 0, 0 };
+    struct fcur k = { NULL, 0, 0, 0 };
     u32 i;
     for (i = 0; i < v->nclus; i++, c++) {
         if (c >= end)
@@ -508,12 +532,12 @@ static int free_chain_fast(struct vol *v, u32 first)
     u32 nf = v->mirror ? v->nfats : 1, freed = 0;
     walk_forget();
     for (u32 i = nf; i-- > 0;) {
-        struct fcur rk = { NULL, 0, 0 }, wk = { NULL, 0, 0 };
+        struct fcur rk = { NULL, 0, 0, 0 }, wk = { NULL, 0, 0, 0 };
         u32 c = first, guard = v->nclus + 1;
         freed = 0;
         while (!fat_is_eoc(v, c) && guard--) {
             u32 n = fcur_get(v, &rk, c);
-            u8 *e = i ? fcur_at(v, &wk, v->fat + i * v->fatsz, c) : rk.b ? rk.b->data + fat_off(v, c) % 512 : NULL;
+            u8 *e = i ? fcur_at(v, &wk, i, c) : rk.b ? rk.b->data + fat_off(v, c) % 512 : NULL;
             if (!e) {
                 fcur_put(&rk);
                 fcur_put(&wk);
@@ -537,6 +561,63 @@ static int free_chain_fast(struct vol *v, u32 first)
         v->fsinfo_dirty = 1;
     }
     return 0;
+}
+
+/* For kio.c's probes, which change nothing: the FAT that an operation will
+ * read is looked at, a missing sector is noted. A chain that is to be freed,
+ * from c on. */
+void fat_chain_ahead(struct vol *v, u32 c)
+{
+    u32 guard = v->nclus + 1;
+    if (v->type == 12) {
+        while (!fat_is_eoc(v, c) && guard-- && !kio_missing.n)
+            c = fat_get(v, c);
+        return;
+    }
+    u32 shift = v->type == 16 ? 8 : 7, in = (1u << shift) - 1, end = v->nclus + 2;
+    while (!fat_is_eoc(v, c) && guard && !kio_missing.n) {
+        u32 s = c >> shift;
+        struct bcb *b = bc_get(v->dev, v->fat + s, 7);
+        if (!b)
+            return;
+        do                          /* few instructions a cluster: every file deleted is walked */
+            c = shift == 8 ? ((const u16 *)b->data)[c & in] : ((const u32 *)b->data)[c & in] & 0x0FFFFFFF;
+        while (c >> shift == s && c < end && --guard);
+        bc_put(b);
+        guard -= guard != 0;
+    }
+}
+
+/* want clusters that are to be added after cluster prev (0: a new chain) */
+void fat_alloc_ahead(struct vol *v, u32 prev, u32 want)
+{
+    u32 end = v->nclus + 2, c = prev && prev + 1 < end ? prev + 1 : v->hint;
+    if (prev)
+        fat_get(v, prev);
+    if (!v->freec)
+        return;
+    if (v->type == 12) {
+        for (u32 i = 0; i < v->nclus && want && !kio_missing.n; i++, c++) {
+            if (c >= end)
+                c = 2;
+            want -= !fat_get(v, c);
+        }
+        return;
+    }
+    struct fcur k = { NULL, 0, 0, 0 };
+    for (u32 i = 0; i < v->nclus && want && !kio_missing.n; c++, i++) {
+        if (c >= end)
+            c = 2;
+        if (!fcur_get(v, &k, c)) {
+            u32 n = free_from(v, &k, c, want < end - c ? want : end - c);
+            if (!n)
+                break;
+            want -= n;
+            c += n - 1;
+            i += n - 1;
+        }
+    }
+    fcur_put(&k);
 }
 
 int fat_flush_info(struct vol *v)

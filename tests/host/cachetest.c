@@ -33,6 +33,7 @@ static u32 frame_limit = 160, no_list, now = 100, cost, transfers, failed, flush
 static const void *pending;
 static u32 drive, first, count, completed, immediate;
 static u32 flush_fails, async_flush, unreadable = ~0u; /* drives, flush under way, sector */
+static u32 all_there;               /* the sectors below this one may not be read now */
 static u32 frame_alloc(void)
 {
     if (frame >= frame_limit)
@@ -189,6 +190,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     }
     if (write)
         memcpy(p, buf, n * 512);
+    else if (!dev && lba < all_there)
+        assert(!"read after a probe");
     else if (!dev && unreadable - lba < n)
         return -1;
     else

@@ -8,6 +8,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
+#include "../lib/ahead.h"
 #include <commctrl.h>
 
 static HICON icons[2][SI_N];
@@ -28,7 +29,7 @@ HICON shell_icon(int which, int small)
     return h;
 }
 
-static HICON file_icon(const char *path, int n, int px, int *count);
+static HICON file_icon(const char *path, int n, int px, int *count, int wait);
 
 /* ------------------------------------------------- system image list */
 
@@ -147,7 +148,7 @@ int path_is_link(const char *path) { return ext_is(path, "lnk"); }
 
 /* A shell link's icon: the one the link names (a program's or DLL's, or an
  * .ICO file), else its target's; NULL if there is none */
-static HICON link_icon(const char *path, int small)
+static HICON link_icon(const char *path, int small, int wait)
 {
     struct lnk_info *l = mem_alloc(sizeof *l);
     HICON h = NULL;
@@ -157,7 +158,7 @@ static HICON link_icon(const char *path, int small)
         char file[MAX_PATH];
         if (l->icon[0] && ExpandEnvironmentStringsA(l->icon, file, sizeof file)) {
             h = ext_is(file, "ico") ? LoadImageA(NULL, file, IMAGE_ICON, px, px, LR_LOADFROMFILE)
-                                    : file_icon(file, l->icon_idx, px, NULL);
+                                    : file_icon(file, l->icon_idx, px, NULL, wait);
         }
         /* the target is gone: the icon of its type */
         UINT f = SHGFI_ICON | (small ? SHGFI_SMALLICON : 0) |
@@ -214,6 +215,7 @@ static HICON with_arrow(HICON h, int small)
 
 EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UINT cb, UINT f)
 {
+    int wait = DLL_WAITS();
     char path[MAX_PATH];
     if (f & SHGFI_PIDL) {
         if (p && pidl_path((LPCITEMIDLIST)p, "", path) && !path[0]) {   /* My Computer */
@@ -240,6 +242,8 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
         strncpy_(path, p, sizeof path);
     }
     if (!(f & SHGFI_USEFILEATTRIBUTES)) {
+        if (f & SHGFI_ICON)
+            file_ahead(wait, path, 0, path_is_link(path) ? 1024 : 0);
         DWORD a = GetFileAttributesA(path);
         if (a == INVALID_FILE_ATTRIBUTES) {
             /* "C:\" style roots answer FILE_ATTRIBUTE_DIRECTORY */
@@ -256,7 +260,7 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     int small = (f & SHGFI_SMALLICON) != 0, own = 0;
     if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
         !(f & SHGFI_USEFILEATTRIBUTES) && path_is_link(path)) {
-        HICON h = link_icon(path, small);
+        HICON h = link_icon(path, small, wait);
         if (h) {
             fi->hIcon = h;
             own = 1;
@@ -266,7 +270,7 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     }
     if (fi && cb >= sizeof *fi) {
         if ((f & SHGFI_ICON) && !own) { /* a program: its own icon */
-            fi->hIcon = idx == SI_PROGRAM && !(f & SHGFI_USEFILEATTRIBUTES) ? file_icon(path, 0, small ? 16 : 32, NULL) : NULL;
+            fi->hIcon = idx == SI_PROGRAM && !(f & SHGFI_USEFILEATTRIBUTES) ? file_icon(path, 0, small ? 16 : 32, NULL, wait) : NULL;
             if (!fi->hIcon)
                 fi->hIcon = CopyIcon(shell_icon(idx, small));
         }
@@ -351,10 +355,12 @@ static const BYTE *res_data(const struct rsrc *r, DWORD name, DWORD *size)
     return r->p + (rva - r->rva);
 }
 
-static HICON file_icon(const char *path, int n, int px, int *count)
+/* wait: the program called (DLL_WAITS), others may run while the disk reads */
+static HICON file_icon(const char *path, int n, int px, int *count, int wait)
 {
     if (count)
         *count = 0;
+    file_ahead(wait, path, 0, 1024);
     HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return NULL;
@@ -378,6 +384,7 @@ static HICON file_icon(const char *path, int n, int px, int *count)
         struct rsrc r = { NULL, raw - (rva - va), rva };
         if (r.len > RES_MAX)
             r.len = RES_MAX;
+        file_ahead(wait, path, ptr + (rva - va), r.len);
         if (!(buf = mem_alloc(r.len)) || SetFilePointer(f, (LONG)(ptr + (rva - va)), NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
             !ReadFile(f, buf, r.len, &got, NULL) || got != r.len)
             break;
@@ -408,6 +415,7 @@ out:
  * icons) gives the shell's icon of its type, as the only one. */
 EXPORT HICON WINAPI ExtractIconA(HINSTANCE h, LPCSTR file, UINT i)
 {
+    int wait = DLL_WAITS();
     char path[MAX_PATH];
     strncpy_(path, file ? file : "", sizeof path);
     DWORD a = GetFileAttributesA(path);
@@ -415,20 +423,21 @@ EXPORT HICON WINAPI ExtractIconA(HINSTANCE h, LPCSTR file, UINT i)
         return NULL;
     if (i == 0xFFFFFFFF) {
         int count;
-        file_icon(path, 0, 32, &count);
+        file_icon(path, 0, 32, &count, wait);
         return (HICON)(UINT_PTR)(count ? count : 1);    /* the number of icons */
     }
-    HICON r = file_icon(path, (int)i, 32, NULL);
+    HICON r = file_icon(path, (int)i, 32, NULL, wait);
     return r || i ? r : CopyIcon(shell_icon(icon_index(path, a), 0));
 }
 
 EXPORT UINT WINAPI ExtractIconExA(LPCSTR file, int i, HICON *large, HICON *small, UINT n)
 {
+    int wait = DLL_WAITS();
     DWORD a = GetFileAttributesA(file);
     if (a == INVALID_FILE_ATTRIBUTES)
         return 0;
     int count;
-    file_icon(file, 0, 32, &count);
+    file_icon(file, 0, 32, &count, wait);
     if (i == -1)
         return count ? (UINT)count : 1;
     if (!n)
@@ -439,8 +448,8 @@ EXPORT UINT WINAPI ExtractIconExA(LPCSTR file, int i, HICON *large, HICON *small
             int at = i < 0 ? i : i + (int)k;
             if (i >= 0 && at >= count)
                 break;
-            if (large) large[k] = file_icon(file, at, 32, NULL);
-            if (small) small[k] = file_icon(file, at, 16, NULL);
+            if (large) large[k] = file_icon(file, at, 32, NULL, wait);
+            if (small) small[k] = file_icon(file, at, 16, NULL, wait);
             got++;
             if (i < 0)
                 break;

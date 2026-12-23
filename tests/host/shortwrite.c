@@ -12,6 +12,7 @@ void fat_stamp(u16 *date, u16 *time) { *date = 2; *time = 3; }
 #define fmap_file_changed(f) abort()
 /* These tests write an existing node. Creating or renaming one is a bug. */
 #define fat_exact_alias(name, ln) (abort(), 0)
+static struct { u32 n; } kio_missing;  /* no background reads here: a probe reads at once */
 #include "../../kernel/fat.c"
 #include "shortwrite.inc"
 
@@ -138,16 +139,15 @@ static void table(void)
     unreadable = ~0u;
     close_and_check(f, 3 * CLUSTER_BYTES);
 
-    /* only the second copy: the chain in the first stays whole */
+    /* only the second copy: it is not read, both get the same sector */
     f = file(3 * CLUSTER_BYTES);
     unreadable = 2;
-    vols[0].fatsz = 1;
-    struct bcb *b = bc_get(0, 1, 0);
+    struct bcb *b = bc_get(0, 1, 0);    /* alone: a read ahead would meet the bad one */
     assert(b);
     bc_put(b);
-    assert(node_truncate(f, CLUSTER_BYTES) == E_GEN && f->size == 3 * CLUSTER_BYTES);
+    assert(!node_truncate(f, CLUSTER_BYTES));
+    close_and_check(f, CLUSTER_BYTES);
     unreadable = ~0u;
-    close_and_check(f, 3 * CLUSTER_BYTES);
 
     /* and once it can be read again */
     f = file(3 * CLUSTER_BYTES);
@@ -190,9 +190,28 @@ static u32 link_of(const struct vol *v, u32 c)
     return v->type == 16 && n >= 0xFFF8 ? 0x0FFFFFFF : n;
 }
 
+/* What kio.c's probe looks at before a write of n bytes at pos (n 0: before
+ * the file's chain is freed): it changes nothing, and the operation then
+ * reads no sector of the FAT or the directory. */
+static void probe_op(struct vol *v, struct fnode *f, u32 pos, u32 n)
+{
+    static u8 was[sizeof medium];
+    u32 freec = v->freec, hint = v->hint, first = f->first, size = f->size;
+    memcpy(was, medium, sizeof medium);
+    if (n)
+        write_ahead(f, pos, n);
+    else {
+        bc_put(bc_get(v->dev, f->pos.sec, 0));
+        fat_chain_ahead(v, f->first);
+    }
+    assert(!memcmp(was, medium, sizeof medium));
+    assert(v->freec == freec && v->hint == hint && f->first == first && f->size == size);
+    all_there = v->data;
+}
+
 static void random_files(int type)
 {
-    u32 fatsz = (SMALL + 2) * (type / 8) / 512 + 1, done, sum = 0;
+    u32 fatsz = (SMALL + 2) * (type / 8) / 512 + 1, done, sum = 0, quick = 0;
     memset(medium, 0, sizeof medium);
     vols[0] = (struct vol){ .type = (u8)type, .spc = 1, .shift = 0, .fat = 1, .fatsz = fatsz,
         .nfats = 2, .mirror = 1, .root = 1 + 2 * fatsz, .data = 2 + 2 * fatsz, .nclus = SMALL,
@@ -211,7 +230,10 @@ static void random_files(int type)
         struct fnode *f = &nodes[i];
         if (kind < 2) {
             u32 size = kind ? rnd(f->size + 1) : 0;
+            if (!size)
+                probe_op(v, f, 0, 0);
             assert(!node_truncate(f, size) && f->size == size);
+            all_there = 0;
             memset(model[i] + size, 0, MOST - size);
         } else {
             u32 pos = kind < 11 ? f->size : rnd(f->size + 1), n = 1 + rnd(kind & 1 ? 9000 : 1500);
@@ -221,7 +243,12 @@ static void random_files(int type)
                 continue;
             for (u32 k = 0; k < n; k++)
                 noise[k] = (u8)rnd(256);
+            if (round & 1)
+                probe_op(v, f, pos, n);
+            else
+                quick += write_cached(f, pos, n) != 0;
             assert(!node_write(f, pos, noise, n, &done) && done == n);
+            all_there = 0;
             memcpy(model[i] + pos, noise, n);
         }
         if (round % 8)
@@ -255,7 +282,7 @@ static void random_files(int type)
         }
         assert(used == linked && v->freec == SMALL - used);
     }
-    assert(sum);
+    assert(sum && quick);
     for (u32 i = 0; i < FILES; i++)
         node_put(&nodes[i]);
     assert(!bc_flush(0) && !pins);

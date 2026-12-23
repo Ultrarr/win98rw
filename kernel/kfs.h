@@ -107,7 +107,10 @@ struct bcb {
 } __attribute__((aligned(32)));        /* 32 bytes: an index is a shift, and none crosses a page */
 void bc_init(void);
 struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
+int bc_cached(u32 dev, u32 lba);
 struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
+struct bcb *bc_find(u32 dev, u32 lba);             /* pinned; NULL when it is not in the cache */
+struct bcb *bc_new_table(u32 dev, u32 lba);        /* as bc_new for one that bc_find does not find, never in borrowed memory */
 void bc_put(struct bcb *b);
 void bc_dirty(struct bcb *b);
 int bc_hold(u32 dev, u32 lba);                     /* stays in the cache until bc_unhold; 0 or -1 */
@@ -260,6 +263,8 @@ int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dna
 #define FAT_NOREAD 0x0FFFFFFE       /* fat_get: the FAT could not be read (fat_is_eoc is true for it) */
 u32 fat_get(struct vol *v, u32 c);
 int fat_set(struct vol *v, u32 c, u32 val);
+void fat_chain_ahead(struct vol *v, u32 c);              /* kio.c's probes: what freeing the chain will read */
+void fat_alloc_ahead(struct vol *v, u32 prev, u32 want); /* the same for want more clusters */
 int fat_free_chain(struct vol *v, u32 c);
 u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got);  /* up to want clusters in a row */
 int fat_is_eoc(const struct vol *v, u32 c);

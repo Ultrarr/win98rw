@@ -159,7 +159,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | LVTEST | [listview.c](../../tests/guitest/listview.c) | GUITEST's checks of [the list view](../testing/win32.md#list-view) alone, for Windows 98 SE too; prints every record |
 | CCEVENT | [ccevents.c](../../tests/guitest/ccevents.c) | GUITEST's checks of [the common controls' WinEvents](../testing/win32.md#winevents-of-the-controls) alone, for Windows 98 SE too; prints every record |
 | PARTEST | [params.c](../../tests/guitest/params.c) | GUITEST's checks of [the system parameters](../testing/win32.md#system-parameters) alone, for Windows 98 SE too; prints every record |
-| LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way |
+| LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way; `reads`: files the system reads and writes for a program |
 | VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |
 | IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |

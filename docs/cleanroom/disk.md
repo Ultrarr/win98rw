@@ -273,7 +273,9 @@ From the FAT specification:
 - FAT entries: 12 bits packed (odd clusters in the high 12 bits of the
   16 at cluster * 3 / 2), 16 bits, 28 of 32 bits (the top 4 kept as they
   are). End of chain: FF8h, FFF8h, 0FFFFFF8h and above; 0 free.
-  Changes go to every FAT copy unless mirroring is off.
+  Changes go to every FAT copy unless mirroring is off. A sector of a copy past
+  the first that is not cached is not read for that: it gets the contents of the first copy's sector (our choice),
+  as DOS writes the same sector to every copy. It never lies in borrowed memory.
 - FSInfo: signatures 41615252h at 0 and 61417272h at 484, free count at
   488, next free hint at 492 (FFFFFFFFh unknown); kept up to date when
   the free count is known.
@@ -553,6 +555,23 @@ afterwards and finds the data in the cache. Nothing of this is done
   for a name looked at within the last second: repeated loads and starts
   must not pay for it.
 
+**Before a system DLL reads a file for the program** (our choice, `w32/lib/ahead.h`).
+Some calls read a file inside a DLL: the profile functions, LoadImage with LR_LOADFROMFILE,
+ExtractIcon, SHGetFileInfo, the version functions, PlaySound. When the
+program's own code made the call, the DLL first asks KERNEL32 (`W98RW_FileAhead`)
+for the part it is about to read, at most 256 KiB, while it holds and has changed nothing. CoCreateInstance and
+CoGetClassObject do the same for a server's DLL that is not registered as running (`W98RW_LoadAhead`, the reads
+of `pe_ahead`). Afterwards the call goes on as ever and looks at everything itself. PlaySound
+stops a sound again that another thread started meanwhile.
+
+**The first instruction of a DLL's function** (our choice, `leads_to` in `threads.inc`). A page of
+a shared DLL that is not in memory is read at the fault, and the thread
+cannot be switched inside a DLL. But at the first instruction of a function that the program's own
+code has just called, nothing in the DLL has happened yet. The kernel knows it by the return address on
+the stack, which is in the program's own range, and by the CALL before it, which must lead to the
+address of the fault (directly, or through the program's import table or a register). Then the thread waits as for a page of its own. With the page
+come the 16 KiB before it, where the functions that this one calls mostly lie.
+
 **Before a process ends** (our choice, `end_ahead` in `proc.c`).
 ExitProcess and TerminateProcess called from the program's own code, the return from
 its entry point and the exit of its last thread first bring in
@@ -663,6 +682,14 @@ given out again returns error 6. After 32 rounds it goes the old way. EDX
 tells KERNEL32 how the caller waited: 1, the others ran meanwhile, so they need no
 turn after the call; 0, they stood still (a drive so quick that the kernel waited
 for it, or nobody could run), and another thread runs after the call.
+
+**Before a write, a truncation and a delete** (our choice, `write_ahead`, `entry_ahead`). These change the FAT and
+the directory as they go, so they cannot be made again half way. `WriteFile` from the program's own code first
+looks at the sectors that it will read: the directory entry's, the FAT's for the clusters there are and for those to be
+added, and the first and last sector of the data if they are written in part. `DeleteFile` and an open that empties
+the file look at the chain that will be freed. The look changes nothing, so it is a probe as below. A write that goes on at the end of a file
+whose FAT sector is cached, or into clusters already known, skips it (`write_cached`). The call made again
+belongs to the same open of the file: it carries the handle's generation in EDI as described above, from the first wait on.
 
 A write past the cache (section 3) stays synchronous, 32 KiB at a
 time: the program's buffer must not change under the drive, and a
