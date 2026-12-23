@@ -117,6 +117,7 @@ struct module {
     int imp;            /* of refs, those held by the imports of other modules */
     u32 seq;            /* a process's own: when it was loaded (pe.c) */
     u8 sys;             /* its file is in the Windows folder (2: one of ours) or the system folder (1) */
+    u8 driver;          /* loaded for the machine by W98RW_LoadDriver */
     u32 ndeps;          /* a process's own: the modules its imports were bound to */
     struct module **deps;
     u32 handle;         /* of the image's memory */

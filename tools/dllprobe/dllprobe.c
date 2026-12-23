@@ -379,7 +379,9 @@ static void altered(void)
     DeleteFileA(TOP "DLLPRBC.DLL");
 }
 
-/* a system DLL's name beside the program */
+#define ABSENT "-- not on this disk: "
+/* a system DLL's name beside the program. loaded: 1 the program has it
+ * already, 2 a test disk may be without it */
 static void beside(const char *n, char m, int loaded)
 {
     char p[MAX_PATH], one[MAX_PATH], sys[MAX_PATH];
@@ -388,10 +390,14 @@ static void beside(const char *n, char m, int loaded)
     GetSystemDirectoryA(sys, sizeof sys);
     lstrcatA(sys, "\\");
     lstrcatA(sys, n);
+    if (loaded == 2 && GetFileAttributesA(sys) == INVALID_FILE_ATTRIBUTES) {
+        say(ABSENT "%s", n);
+        return;
+    }
     say("-- %s", n);
     put(p, m, 'A');
     put(one, '1', 'A');
-    HMODULE h = loaded ? have(n) : load(n);
+    HMODULE h = loaded == 1 ? have(n) : load(n);
     load(p);
     load(one);
     have(n);
@@ -406,8 +412,8 @@ static const struct { const char *name; char mark; int loaded; } names_of[] = {
     { "VERSION.DLL", 'V', 0 }, { "DDRAW.DLL", 'D', 0 }, { "DSOUND.DLL", 'S', 0 }, { "DINPUT.DLL", 'I', 0 },
     { "WINMM.DLL", 'M', 0 }, { "MSVCRT.DLL", 'C', 0 }, { "COMCTL32.DLL", 'c', 0 }, { "COMDLG32.DLL", 'd', 0 },
     { "SHELL32.DLL", 's', 0 }, { "OLE32.DLL", 'o', 0 }, { "ADVAPI32.DLL", 'a', 0 }, { "WSOCK32.DLL", 'w', 0 },
-    { "LZ32.DLL", 'l', 0 }, { "OLEAUT32.DLL", 'u', 0 }, { "MSVFW32.DLL", 'f', 0 }, { "AVIFIL32.DLL", 'v', 0 },
-    { "MSACM32.DLL", 'm', 0 }, { "MPR.DLL", 'p', 0 }, { "D3DIM.DLL", '3', 0 }, { "SETUPAPI.DLL", 't', 0 },
+    { "LZ32.DLL", 'l', 0 }, { "OLEAUT32.DLL", 'u', 0 }, { "MSVFW32.DLL", 'f', 2 }, { "AVIFIL32.DLL", 'v', 2 },
+    { "MSACM32.DLL", 'm', 2 }, { "MPR.DLL", 'p', 0 }, { "D3DIM.DLL", '3', 0 }, { "SETUPAPI.DLL", 't', 0 },
     { "KERNEL32.DLL", 'K', 1 }, { "USER32.DLL", 'U', 1 }, { "GDI32.DLL", 'G', 1 },
 };
 #define NAMES (int)(sizeof names_of / sizeof names_of[0])
@@ -660,6 +666,14 @@ static void compare(int c)
         while (*r == '-') {
             while (*r++ != '\n')
                 ;
+        }
+        if (starts(t, ABSENT)) {        /* on to the next name in both */
+            for (int past = 0; *r && !(past && starts(r, " -- ")); past = 1)
+                while (*r && *r++ != '\n')
+                    ;
+            while (*t && *t++ != '\n')
+                ;
+            continue;
         }
         char *e = t;
         const char *want = *r ? r + 1 : r;

@@ -1856,7 +1856,13 @@ struct module *pe_find(const char *name, int sys)
     char n[PLACE_MAX];
     if (b == name) {
         struct module *m = sys == 2 ? loaded(b, 1) : NULL;
-        return m ? m : sys ? loaded(b, 0) : mod_by_name(b);
+        if (!m)
+            m = sys ? loaded(b, 0) : mod_by_name(b);
+        /* a driver of the machine (W98RW_LoadDriver) is no process's own */
+        for (struct module *d = m ? NULL : shared_mods; d && !m; d = d->next)
+            if (d->driver && is_named(d, b))
+                m = d;
+        return m;
     }
     /* else a full path, as it stands */
     if (name[1] != ':' || name[2] != '\\' || strlen(name) + 5 > sizeof n)
@@ -2022,6 +2028,7 @@ EXPORT const void *WINAPI W98RW_LoadDriver(const char *file, const char *entry,
         init_fn init = (init_fn)pe_export(m, entry, 0);
         if (init)
             result = init(host, request);
+        m->driver = 1;
     }
     if (fresh && m && !result)
         mod_drop(m);
