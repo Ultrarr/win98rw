@@ -76,7 +76,7 @@ EXPORT BOOL WINAPI DestroyMenu(HMENU h)
         return FALSE;
     menus[M2I(h)] = NULL;
     for (int i = 0; i < m->n; i++) {
-        if (m->it[i].sub)
+        if (m->it[i].sub && m->it[i].bmp != HBMMENU_SYSTEM)     /* that one is the MDI child's */
             DestroyMenu(m->it[i].sub);
         mem_free(m->it[i].text);
     }
@@ -750,12 +750,42 @@ static void popup_layout(struct menu *m, int *cx, int *cy)
 }
 
 /* menu bar items: rectangles relative to the bar's top left, wrapping */
+/* what a maximized MDI child has in the frame's bar: its icon, the buttons */
+static int mdi_item(const struct mitem *it)
+{
+    return (it->type & MFT_BITMAP) && it->bmp >= HBMMENU_SYSTEM && it->bmp <= HBMMENU_MBAR_MINIMIZE_D;
+}
+
+static int mdi_item_w(const struct mitem *it)
+{
+    return it->bmp == HBMMENU_SYSTEM ? GetSystemMetrics(SM_CXSMICON) + 4 : GetSystemMetrics(SM_CXMENUSIZE);
+}
+
+static void draw_mdi_item(HDC dc, const struct mitem *it, const RECT *r, int pressed)
+{
+    RECT b = *r;
+    if (it->bmp == HBMMENU_SYSTEM) {
+        struct wnd *w = W((HWND)it->data);
+        HICON ic = w ? mdi_icon(w) : NULL;
+        int cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
+        if (ic)
+            DrawIconEx(dc, b.left + 2, (b.top + b.bottom - cy) / 2, ic, cx, cy, 0, NULL, DI_NORMAL);
+        return;
+    }
+    int off = it->bmp == HBMMENU_MBAR_MINIMIZE_D || it->bmp == HBMMENU_MBAR_CLOSE_D;
+    int kind = it->bmp == HBMMENU_MBAR_RESTORE ? 3 : it->bmp == HBMMENU_MBAR_MINIMIZE || it->bmp == HBMMENU_MBAR_MINIMIZE_D ? 2 : 0;
+    b.top += 2;
+    b.bottom -= 2;
+    *(kind == 2 ? &b.left : &b.right) += kind == 2 ? 2 : -2;    /* minimize and restore touch */
+    title_button(dc, &b, kind, !off, pressed && !off);
+}
+
 static int bar_layout(struct menu *m, int width)
 {
     int x = 0, y = 0, h = BAR_H;
     for (int i = 0; i < m->n; i++) {
         struct mitem *it = &m->it[i];
-        int w = (it->type & MFT_OWNERDRAW) ? it->cx : it->text ? text_w(it->text, (int)strlen(it->text)) + 16 : 16;
+        int w = (it->type & MFT_OWNERDRAW) ? it->cx : mdi_item(it) ? mdi_item_w(it) : it->text ? text_w(it->text, (int)strlen(it->text)) + 16 : 16;
         if (x > 0 && (x + w > width || (it->type & (MFT_MENUBREAK | MFT_MENUBARBREAK)))) {
             x = 0;
             y += h;
@@ -896,6 +926,10 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *br)
         int sel = tk && tk->owner == w && tk->bar && tk->l[0].sel == i;
         if (m->it[i].type & MFT_OWNERDRAW) {
             draw_owner_item(w->h, w->menu, &m->it[i], dc, &ir, sel);
+            continue;
+        }
+        if (mdi_item(&m->it[i])) {
+            draw_mdi_item(dc, &m->it[i], &ir, sel && !tk->hot);
             continue;
         }
         if (sel)
@@ -1214,6 +1248,9 @@ static void open_sub(int lv, int select_first)
     close_from(lv + 1);
     RECT r;
     item_screen(lv, l->sel, &r);
+    struct wnd *kid = m->it[l->sel].bmp == HBMMENU_SYSTEM ? W((HWND)m->it[l->sel].data) : NULL;
+    if (kid)                            /* the system menu of a maximized MDI child */
+        sys_states(kid, m->it[l->sel].sub);
     if (tk->bar && lv == 0)
         open_popup(m->it[l->sel].sub, GetSystemMetrics(SM_MENUDROPALIGNMENT) ? r.right : r.left, r.bottom, scr_w, r.top,
                    GetSystemMetrics(SM_MENUDROPALIGNMENT) ? TPM_RIGHTALIGN : 0);
@@ -1395,6 +1432,8 @@ static int letter(int lv, int c)
     struct level *l = &tk->l[lv];
     struct menu *m = M(l->m);
     int i = mnemonic(m, c), go = 1;
+    if (tk->bar && lv == 0 && c == '-' && m && m->n && m->it[0].bmp == HBMMENU_SYSTEM)
+        i = 0;                          /* Alt+-: the maximized MDI child's */
     if (i < 0) {
         DWORD a = W(tk->owner->h) ? (DWORD)SendMessageA(tk->owner->h, WM_MENUCHAR,
             MAKEWPARAM(c, (tk->bar && lv == 0 ? 0 : MF_POPUP) | (tk->sys ? MF_SYSMENU : 0)), (LPARAM)(l->m ? l->m : tk->sysm)) : 0;
@@ -1743,6 +1782,54 @@ EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m)
     return TRUE;
 }
 
+/* A maximized MDI child in the menu bar (mdi.c): its icon with its system
+ * menu in front, its buttons at the right end. They are ordinary items,
+ * whose commands the frame gets as WM_COMMAND. */
+void menu_mdi_add(HMENU bar, struct wnd *kid)
+{
+    static const struct { UINT id; HBITMAP pic; } b[] = {       /* each goes in front of those that are there */
+        { SC_CLOSE, HBMMENU_MBAR_CLOSE }, { SC_RESTORE, HBMMENU_MBAR_RESTORE }, { SC_MINIMIZE, HBMMENU_MBAR_MINIMIZE },
+    };
+    struct mitem *it;
+    HMENU sys = GetSystemMenu(kid->h, FALSE);
+    struct menu *m = M(bar);
+    if (!m)
+        return;
+    for (int i = 0; i < 3; i++) {
+        if (!(it = insert_at(m, -1)))
+            return;
+        it->type = MFT_BITMAP | (i == 2 ? MFT_RIGHTJUSTIFY : 0);
+        it->id = b[i].id;
+        it->bmp = i == 2 && !(kid->style & WS_MINIMIZEBOX) ? HBMMENU_MBAR_MINIMIZE_D : b[i].pic;
+    }
+    if (!(it = insert_at(m, 0)))
+        return;
+    it->type = MFT_BITMAP;
+    it->bmp = HBMMENU_SYSTEM;
+    it->sub = sys;
+    it->id = (UINT)(UINT_PTR)sys;
+    it->data = (ULONG_PTR)kid->h;
+}
+
+void menu_mdi_remove(HMENU bar)
+{
+    struct menu *m = M(bar);
+    for (int i = m ? m->n - 1 : -1; i >= 0; i--)
+        if (i < m->n && mdi_item(&m->it[i]))
+            RemoveMenu(bar, (UINT)i, MF_BYPOSITION);
+}
+
+/* the popup of bar that is old shows now instead */
+void menu_swap_popup(HMENU bar, HMENU old, HMENU now)
+{
+    struct menu *m = M(bar);
+    for (int i = 0; m && old && i < m->n; i++)
+        if (m->it[i].sub == old) {
+            m->it[i].sub = now;
+            m->it[i].id = (UINT)(UINT_PTR)now;
+        }
+}
+
 EXPORT BOOL WINAPI DrawMenuBar(HWND h)
 {
     struct wnd *w = W(h);
@@ -1837,37 +1924,28 @@ EXPORT int WINAPI MenuItemFromPoint(HWND h, HMENU hm, POINT p)
 }
 
 /* the system menu: one per window, made on first use */
-static struct { HWND h; HMENU m; } sysm[32];
-
 /* the window's own system menu has no Close, or a greyed one: its close
  * box is greyed and does nothing */
 int sysmenu_no_close(HWND h)
 {
-    for (int i = 0; i < 32; i++)
-        if (sysm[i].m && sysm[i].h == h)
-            return (GetMenuState(sysm[i].m, SC_CLOSE, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) != 0;
-    return 0;
+    struct wnd *w = W(h);
+    return w && w->sysmenu && (GetMenuState(w->sysmenu, SC_CLOSE, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) != 0;
 }
 
 EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
 {
-    if (!W(h))
+    struct wnd *w = W(h);
+    if (!w)
         return NULL;
-    int free_slot = -1;
-    for (int i = 0; i < 32; i++) {
-        if (sysm[i].h == h) {
-            if (revert) {
-                DestroyMenu(sysm[i].m);
-                sysm[i].h = NULL;
-                return NULL;
-            }
-            return sysm[i].m;
-        }
-        if ((!sysm[i].h || !W(sysm[i].h)) && free_slot < 0)
-            free_slot = i;
+    if (revert) {
+        HMENU old = w->sysmenu;
+        w->sysmenu = NULL;
+        if (old)
+            DestroyMenu(old);
+        return NULL;
     }
-    if (revert || free_slot < 0)
-        return NULL;
+    if (w->sysmenu)
+        return w->sysmenu;
     static const struct { WORD id, text; HBITMAP pic; } sys[] = {
         { SC_RESTORE, UI_RESTORE, HBMMENU_POPUP_RESTORE }, { SC_MOVE, UI_MOVE, NULL }, { SC_SIZE, UI_SIZE, NULL },
         { SC_MINIMIZE, UI_MINIMIZE, HBMMENU_POPUP_MINIMIZE }, { SC_MAXIMIZE, UI_MAXIMIZE, HBMMENU_POPUP_MAXIMIZE },
@@ -1881,9 +1959,11 @@ EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
         M(m)->it[i].bmp = sys[i].pic;
     }
     M(m)->style = MNS_CHECKORBMP;
-    sysm[free_slot].h = h;
-    sysm[free_slot].m = m;
-    return m;
+    if (w->sysmenu)                     /* another thread's look at the same time */
+        DestroyMenu(m);
+    else
+        w->sysmenu = m;
+    return w->sysmenu;
 }
 
 /* what the window can do now */
@@ -1902,6 +1982,19 @@ static void sys_states(struct wnd *w, HMENU m)
  * and SC_MOUSEMENU (a click on the bar) */
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp)
 {
+    if (ISCHILD(w) && (w->style & WS_SYSMENU) && (wp & 0xFFF0) == SC_KEYMENU && ((int)lp == ' ' || (int)lp == '-')) {
+        /* a child's own: under its title bar; an MDI child's opens with Alt+-, too */
+        HWND h = w->h;
+        HMENU m = GetSystemMenu(h, FALSE);
+        int b, cap;
+        frame_metrics(w, &b, &cap);
+        sys_states(w, m);
+        TPMPARAMS not = { sizeof not, { w->wr.left, w->wr.top + b, w->wr.right, w->wr.top + b + cap } };
+        UINT id = TrackPopupMenuEx(m, TPM_RETURNCMD, w->wr.left + b, w->wr.top + b + cap, h, &not);
+        if (id && W(h))
+            PostMessageA(h, WM_SYSCOMMAND, id, 0);
+        return;
+    }
     while (ISCHILD(w))
         w = w->parent;
     if ((wp & 0xFFF0) == SC_MOUSEMENU) {
@@ -1927,12 +2020,9 @@ void menu_window_gone(struct wnd *w)
 {
     if (has_bar(w))
         DestroyMenu(w->menu);
-    for (int i = 0; i < 32; i++)
-        if (sysm[i].h == w->h) {
-            DestroyMenu(sysm[i].m);
-            sysm[i].h = NULL;
-            sysm[i].m = NULL;
-        }
+    if (w->sysmenu)
+        DestroyMenu(w->sysmenu);
+    w->sysmenu = NULL;
 }
 
 /* ------------------------------------------------------------ the session */

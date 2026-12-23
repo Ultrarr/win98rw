@@ -180,7 +180,6 @@ EXPORT int WINAPI TranslateAcceleratorA(HWND h, HACCEL ha, LPMSG msg)
 }
 EXPORT int WINAPI TranslateAcceleratorW(HWND h, HACCEL ha, LPMSG msg) { return TranslateAcceleratorA(h, ha, msg); }
 
-EXPORT BOOL WINAPI TranslateMDISysAccel(HWND h, LPMSG m) { return FALSE; }
 
 /* -------------------------------------------------------------- hooks */
 

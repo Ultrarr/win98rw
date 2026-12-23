@@ -518,6 +518,28 @@ EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
     return TRUE;
 }
 
+/* both bars of an MDI client at once, one change of its frame (mdi.c);
+ * NULL: that one is not needed */
+void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return;
+    DWORD ns = (w->style & ~(WS_HSCROLL | WS_VSCROLL)) | (horz ? WS_HSCROLL : 0) | (vert ? WS_VSCROLL : 0);
+    if (horz)
+        *info(w, SB_HORZ) = *horz, w->sbflags[0] = 0;
+    if (vert)
+        *info(w, SB_VERT) = *vert, w->sbflags[1] = 0;
+    w->sbmade = 1;
+    if (ns != w->style) {
+        w->style = ns;
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    } else {
+        if (horz) paint_bar(w, SB_HORZ, 1);
+        if (vert) paint_bar(w, SB_VERT, 1);
+    }
+}
+
 EXPORT BOOL WINAPI EnableScrollBar(HWND h, UINT bar, UINT arrows)
 {
     struct wnd *w = W(h);

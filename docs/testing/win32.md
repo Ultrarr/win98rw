@@ -1458,7 +1458,7 @@ Other calls:
 - The track of a scroll bar is a pattern of single pixels of `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT`.
 
 Wine's `user32:win` crashes on Windows 98 SE. To compare, build it so that one function runs at a time, and run each on
-both systems. Still different: MDI windows, and the input state, which SE has for each thread and win98rw once.
+both systems. Still different: the input state, which SE has for each thread and win98rw once.
 
 ### What is painted when
 
@@ -1521,6 +1521,67 @@ The capture:
 Not copied: `SWP_NOCOPYBITS` invalidates the whole window here, on SE only the part that was moved from under another. The region
 in `wParam` after a part of a parent was validated is 1 here where SE gives the rectangle of the window. SE chooses the window
 of a mouse message when the program reads it, win98rw when the mouse moves.
+
+### MDI windows
+
+GUITEST check 273 ([mdi.c](../../tests/guitest/mdi.c), alone `make build/MDITEST.EXE`) makes, activates, maximizes, arranges,
+scrolls and destroys the children of an MDI client. After each step it records the messages of frame, client and children and what
+is left: places, order, styles, IDs, titles, the menu bar, the window menu and the scroll bars. Its seven checksums are of
+Windows 98 SE. The code is `mdi.c`, with the menu bar's part in `menu.c` and the arranging in `misc98.c`.
+
+A new child:
+
+- Without `MDIS_ALLCHILDSTYLES` it always gets a caption, a sizing border, a system menu, both boxes and `WS_VISIBLE`. With it
+  the styles stay as given. `WS_POPUP` fails, and a hidden child is neither activated nor put into the window menu.
+- One step is `SM_CYSIZE` + `SM_CYFRAME`. The client's height divided by three steps is the number of steps. The default size
+  leaves that many free, and the default places repeat after them, counted by the children ever made. `y` has a default only
+  when `x` has.
+- A visible child restores the maximized active one. The new one is not maximized instead, unless it has `WS_MAXIMIZE`.
+- One that is created minimized does not become active when another one is.
+
+The active child:
+
+- Whatever brings a child to the top or gives it the focus activates it, through `WM_CHILDACTIVATE`. The old one gets
+  `WM_NCACTIVATE` and `WM_MDIACTIVATE`, then the new one is moved to the top and gets `WM_NCACTIVATE`, the focus and
+  `WM_MDIACTIVATE`, the second and third only while the frame is active. A disabled child cannot be active, a hidden one can.
+- The next child is the next visible, enabled one below. The one it replaces goes to the bottom. The previous child only comes to
+  the top.
+- `WM_MDIDESTROY` activates the next one first. The last child is hidden, and the focus goes to the client.
+- `SW_MINIMIZE` activates the topmost child then.
+
+A maximized child:
+
+- It is as large as the client area with its frame outside. When another child is activated, that one is maximized instead, or
+  the state ends if it has no `WS_MAXIMIZEBOX`.
+- It loses `WS_SYSMENU`. The frame's menu bar has its icon with its system menu in front, and three buttons at the right end. They
+  are items with `SC_MINIMIZE`, `SC_RESTORE` and `SC_CLOSE`. The frame passes such a `WM_COMMAND` on as `WM_SYSCOMMAND`. A child
+  created without `WS_SYSMENU` stays out of the bar.
+- The title is "Frame - [child]". A frame without a title stays without one.
+- `WM_MDIGETACTIVE` says maximized while some child is.
+
+The window menu:
+
+- A separator and nine lines "&1 title", with IDs from `idFirstChild`, and "More Windows..." for the rest, which opens a list.
+  An active child behind the ninth changes places with it.
+- Only `WM_MDIREFRESHMENU` makes the list again. Disabled children go to its end and are not shown, hidden ones only with
+  `MDIS_ALLCHILDSTYLES`. The IDs of the children follow the list. The ID of a destroyed child is the one after the last shown.
+
+Scroll bars and arranging:
+
+- A client created with `WS_HSCROLL` or `WS_VSCROLL` loses the styles until a child reaches out of the client area. The bars are
+  computed later, by a posted message. A step is 8 pixels, a line three steps. The children move when the thumb is let go, and the
+  end of scrolling computes the range again. There are none while a child is maximized.
+- Cascade and tile restore a maximized child, put the minimized ones in line and move all in one batch. The cascade starts with
+  the lowest. The row of the minimized ones stays free, unless the caller of `CascadeWindows` or `TileWindows` gives a rectangle.
+- Minimized windows are put in line in the order they lie in: from the bottom row up, each row from the left.
+  `WM_MDIICONARRANGE` does it later, by a posted message.
+
+The keys of `TranslateMDISysAccel` are Ctrl+F4, Ctrl+F6 and Ctrl+Tab, the last two with Shift for the previous child, not with Alt.
+`ScrollWindow` sends `WM_MOVE` to the children it moves, in every window.
+
+Not copied: `WM_MDISETMENU` returns the old menu bar as documented, on SE its low word and that of the window menu. After
+`DestroyWindow` of a child SE leaves a hole in the IDs, and the focus is nowhere if that child had it. In win98rw the IDs close up and
+the client gets the focus.
 
 ### DrawText
 
