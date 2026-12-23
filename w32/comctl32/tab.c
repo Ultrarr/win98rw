@@ -6,7 +6,10 @@
  * moved next to the display area, as documented. In one row a tab that
  * does not fit is reached with the arrow keys (the row scrolls so the
  * selection shows). TCS_BUTTONS draws push buttons instead of tabs.
- * Selecting sends TCN_SELCHANGING (non-zero refuses) then TCN_SELCHANGE.
+ * Selecting sends TCN_SELCHANGING (non-zero refuses) then TCN_SELCHANGE:
+ * a tab is selected as the mouse button goes down, a button as it comes up
+ * over it. The arrow keys, Home and End move a tab control's selection, and
+ * with TCS_BUTTONS the focus, which the space bar then selects.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
@@ -24,6 +27,7 @@ struct tab {
     struct item *it;
     int n, cap;
     int sel, focus, first;      /* first: leftmost tab of a single row */
+    int press, over;            /* TCS_BUTTONS: held down with the mouse, which is over it */
     int rows, rowh;
     int fixw, fixh, padx, pady;
     int minw;                   /* TCM_SETMINTABWIDTH, -1: 6 average letters */
@@ -167,7 +171,7 @@ static void draw_item(HWND h, HDC dc, struct tab *t, int i, DWORD st)
 {
     struct item *it = &t->it[i];
     RECT r = it->r;
-    int sel = i == t->sel;
+    int sel = i == t->sel || (i == t->press && t->over);
     if (st & TCS_OWNERDRAWFIXED) {
         DRAWITEMSTRUCT d;
         memset(&d, 0, sizeof d);
@@ -280,19 +284,67 @@ static void make_visible(HWND h, struct tab *t, int i)
     }
 }
 
-static int select_item(HWND h, struct tab *t, int i, int notify)
+/* WinEvents: another tab is selected; the focus is at one */
+static void sel_event(HWND h, struct tab *t)
+{
+    int i = t->sel + 1;
+    cc_event(EVENT_OBJECT_SELECTION, h, i);
+    if (GetFocus() == h)
+        cc_event(EVENT_OBJECT_FOCUS, h, i);
+}
+#define ALIVE() (DATA(h) == t)
+
+/* A button that has the focus keeps it when a message selects another one. */
+static int keeps_focus(HWND h)
+{
+    return (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS) && GetFocus() == h;
+}
+
+static int select_item(HWND h, struct tab *t, int i)
 {
     if (i < 0 || i >= t->n || i == t->sel)
         return 0;
-    if (notify && tnotify(h, TCN_SELCHANGING, NULL))
+    if (tnotify(h, TCN_SELCHANGING, NULL) || !ALIVE())
         return 0;
     t->sel = t->focus = i;
     make_visible(h, t, i);
     layout(h, t);
     InvalidateRect(h, NULL, TRUE);
-    if (notify)
+    tnotify(h, TCN_SELCHANGE, NULL);
+    if (ALIVE())
+        sel_event(h, t);
+    return ALIVE();
+}
+
+/* TCM_SETCURFOCUS and the keys: selects a tab, but only gives a button the
+ * focus. */
+static void set_focus(HWND h, struct tab *t, int i)
+{
+    if (i >= t->n || i == t->focus)
+        return;
+    if (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS) {
+        if (i < 0)
+            return;
+        t->focus = i;
+        InvalidateRect(h, NULL, FALSE);
+        tnotify(h, TCN_FOCUSCHANGE, NULL);
+        if (ALIVE())
+            cc_event(EVENT_OBJECT_FOCUS, h, t->focus + 1);
+        return;
+    }
+    if (i < 0) {
+        /* no focus, no selection: only TCN_SELCHANGE is sent */
+        t->sel = t->focus = -1;
+        InvalidateRect(h, NULL, TRUE);
         tnotify(h, TCN_SELCHANGE, NULL);
-    return 1;
+        if (ALIVE())
+            sel_event(h, t);
+    } else if (i == t->sel)
+        t->focus = i;
+    else if (!select_item(h, t, i))
+        return;
+    if (ALIVE() && GetFocus() == h)
+        cc_event(EVENT_OBJECT_FOCUS, h, t->focus + 1);
 }
 
 /* item data: TCM_SETITEMEXTRA bytes starting at the lParam member */
@@ -346,7 +398,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t = mem_alloc(sizeof *t);
         if (!t)
             return FALSE;
-        t->sel = t->focus = -1;
+        t->sel = t->focus = t->press = -1;
         t->padx = 6;
         t->pady = 3;
         t->fixw = 96;
@@ -402,6 +454,9 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return DLGC_WANTARROWS | DLGC_WANTCHARS;
     case WM_SETFOCUS: case WM_KILLFOCUS:
         InvalidateRect(h, NULL, FALSE);
+        t->focus = t->sel;
+        if (m == WM_SETFOCUS && t->focus >= 0)
+            cc_event(EVENT_OBJECT_FOCUS, h, t->focus + 1);
         return 0;
     case WM_ENABLE:
         InvalidateRect(h, NULL, TRUE);
@@ -412,32 +467,74 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         /* as on Windows 98 a tab that gets selected does not take the focus */
         if (!(st & TCS_FOCUSNEVER) && (i == t->sel || (st & TCS_FOCUSONBUTTONDOWN)))
             SetFocus(h);
-        if (i >= 0) {
-            tnotify(h, NM_CLICK, NULL);
-            select_item(h, t, i, 1);
-        }
+        if (!ALIVE() || i < 0 || i >= t->n)
+            return 0;
+        if (st & TCS_BUTTONS) {
+            t->press = t->focus = i;
+            t->over = 1;
+            SetCapture(h);
+            InvalidateRect(h, NULL, FALSE);
+        } else
+            select_item(h, t, i);
         return 0;
     }
+    case WM_MOUSEMOVE:
+        if (t->press >= 0) {
+            int over = hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp)) == t->press;
+            if (over != t->over) {
+                t->over = over;
+                InvalidateRect(h, NULL, FALSE);
+            }
+        }
+        return 0;
+    case WM_LBUTTONUP: {
+        int i = t->press;
+        if (i >= 0) {
+            t->press = -1;
+            ReleaseCapture();
+            InvalidateRect(h, NULL, FALSE);
+        }
+        tnotify(h, NM_CLICK, NULL);
+        if (!ALIVE() || i < 0)
+            return 0;
+        if (hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp)) == i)
+            select_item(h, t, i);
+        else
+            t->focus = t->sel;
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (t->press >= 0 && (HWND)lp != h) {
+            t->press = -1;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        return 0;
     case WM_RBUTTONUP:
         tnotify(h, NM_RCLICK, NULL);
         break;      /* DefWindowProc then offers WM_CONTEXTMENU */
-    case WM_KEYDOWN:
-        if (wp == VK_LEFT && t->sel > 0)
-            select_item(h, t, t->sel - 1, 1);
-        else if (wp == VK_RIGHT && t->sel + 1 < t->n)
-            select_item(h, t, t->sel + 1, 1);
-        else if (wp == VK_HOME)
-            select_item(h, t, 0, 1);
-        else if (wp == VK_END)
-            select_item(h, t, t->n - 1, 1);
-        else {
-            NMTCKEYDOWN k;
-            memset(&k, 0, sizeof k);
-            k.wVKey = (WORD)wp;
-            k.flags = (UINT)lp;
-            tnotify(h, TCN_KEYDOWN, &k.hdr);
+    case WM_KEYDOWN: {
+        NMTCKEYDOWN k;
+        memset(&k, 0, sizeof k);
+        k.wVKey = (WORD)wp;
+        k.flags = (UINT)lp;
+        tnotify(h, TCN_KEYDOWN, &k.hdr);
+        if (!ALIVE())
+            return 0;
+        switch (wp) {
+        case VK_LEFT:
+            if (t->focus > 0)
+                set_focus(h, t, t->focus - 1);
+            break;
+        case VK_RIGHT: set_focus(h, t, t->focus + 1); break;
+        case VK_HOME: set_focus(h, t, t->n ? 0 : -1); break;
+        case VK_END: set_focus(h, t, t->n - 1); break;
+        case VK_SPACE:
+            if (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS)
+                select_item(h, t, t->focus);
+            break;
         }
         return 0;
+    }
 
     case TCM_GETIMAGELIST:
         return (LRESULT)t->il;
@@ -485,6 +582,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         layout(h, t);
         InvalidateRect(h, NULL, TRUE);
+        cc_event(EVENT_OBJECT_CREATE, h, i + 1);
         return i;
     }
     case TCM_GETITEMA: {
@@ -523,6 +621,10 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int i = (int)wp;
         if (i < 0 || i >= t->n)
             return FALSE;
+        cc_event(EVENT_OBJECT_DESTROY, h, i + 1);
+        if (!ALIVE() || i >= t->n)
+            return FALSE;
+        t->press = -1;
         mem_free(t->it[i].text);
         mem_free(t->it[i].ext);
         memmove(&t->it[i], &t->it[i + 1], (t->n - i - 1) * sizeof *t->it);
@@ -545,7 +647,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         for (int i = 0; i < t->n; i++)
             mem_free(t->it[i].text), mem_free(t->it[i].ext);
         t->n = 0;
-        t->sel = t->focus = -1;
+        t->sel = t->focus = t->press = -1;
         t->first = 0;
         layout(h, t);
         InvalidateRect(h, NULL, TRUE);
@@ -562,42 +664,29 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (i >= t->n)
             return -1;
         if (i < 0) {
-            /* deselect: focus goes too */
-            t->sel = t->focus = -1;
+            t->sel = -1;
+            if (!keeps_focus(h))
+                t->focus = -1;
             InvalidateRect(h, NULL, TRUE);
+            if (o >= 0)
+                sel_event(h, t);
             return o;
         }
         t->sel = i;
-        if (!(GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS))
+        if (t->focus < 0 || !keeps_focus(h))
             t->focus = i;
         make_visible(h, t, t->sel);
         layout(h, t);
         InvalidateRect(h, NULL, TRUE);
+        if (i != o)
+            sel_event(h, t);
         return o;
     }
     case TCM_GETCURFOCUS:
         return t->focus;
-    case TCM_SETCURFOCUS: {
-        int i = (int)wp;
-        if (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS) {
-            if (i >= 0 && i < t->n && i != t->focus) {
-                t->focus = i;
-                InvalidateRect(h, NULL, FALSE);
-                tnotify(h, TCN_FOCUSCHANGE, NULL);
-            }
-        } else if (i < 0) {
-            /* no focus, no selection: only TCN_SELCHANGE is sent */
-            t->sel = t->focus = -1;
-            InvalidateRect(h, NULL, TRUE);
-            tnotify(h, TCN_SELCHANGE, NULL);
-        } else if (i < t->n && i != t->focus) {
-            if (i == t->sel)
-                t->focus = i;
-            else
-                select_item(h, t, i, 1);
-        }
+    case TCM_SETCURFOCUS:
+        set_focus(h, t, (int)wp);
         return 0;
-    }
     case TCM_HITTEST: {
         TCHITTESTINFO *hi = (TCHITTESTINFO *)lp;
         if (!hi)
@@ -672,7 +761,15 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case CCM_GETUNICODEFORMAT:
         return t->unicode;
-    case TCM_DESELECTALL:
+    case TCM_DESELECTALL:       /* wParam: all but the selected one */
+        if (!wp && t->sel >= 0 && (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS)) {
+            t->sel = t->focus = -1;
+            InvalidateRect(h, NULL, TRUE);
+            tnotify(h, TCN_SELCHANGE, NULL);
+            if (ALIVE())
+                sel_event(h, t);
+        }
+        return 0;
     case TCM_HIGHLIGHTITEM:
         return 0;
     case TCM_SETMINTABWIDTH: {

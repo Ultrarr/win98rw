@@ -327,6 +327,9 @@ static void user_pos(HWND h, struct tk *t, int v, int code)
         InvalidateRect(h, NULL, FALSE);
         if (t->drag)
             tip_show(h, t, 1);
+        cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
+        if (DATA(h) != t)
+            return;
     }
     if (code >= 0)
         notify(h, code, (code == TB_THUMBTRACK || code == TB_THUMBPOSITION) ? v : 0);
@@ -410,6 +413,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             t->drag_off = at - to_px(h, t, t->pos);
             SetCapture(h);
             tip_show(h, t, 1);
+            notify(h, TB_THUMBTRACK, t->pos);
         } else {
             int cur = to_px(h, t, t->pos), pg = page_of(t);
             user_pos(h, t, t->pos + (at < cur ? -pg : pg), at < cur ? TB_PAGEUP : TB_PAGEDOWN);
@@ -462,8 +466,8 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case TBM_GETRANGEMIN: return t->min;
     case TBM_GETRANGEMAX: return t->max;
     case TBM_SETPOS: {
-        int v = imax(t->min, imin(t->max, (int)lp));
-        if (v != t->pos) {
+        int v = imax(t->min, imin(t->max, (int)lp)), moved = v != t->pos;
+        if (moved) {
             t->pos = v;
             if (wp) {
                 place_thumb(h, t);
@@ -472,6 +476,8 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         if (wp)
             UpdateWindow(h);
+        if (wp && moved)            /* as on Windows 98 nobody hears of one that is not drawn */
+            cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
         return 0;
     }
     case TBM_SETRANGE:

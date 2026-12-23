@@ -1711,6 +1711,7 @@ void __stdcall start(void)
     test_frames(w);
     test_titles();
     test_listview();
+    test_ccevents();
     test_params();
     test_updates();
     test_moves();

@@ -810,8 +810,19 @@ static int insert(HWND h, struct tb *t, int at, const BYTE *src, int n, int wide
     return TRUE;
 }
 
-static void delete(HWND h, struct tb *t, int i)
+static int delete(HWND h, struct tb *t, int i)
 {
+    if (i < 0 || i >= t->n)
+        return FALSE;
+    cc_event(EVENT_OBJECT_DESTROY, h, i + 1);
+    if (DATA(h) != t || i >= t->n)
+        return FALSE;
+    NMTOOLBARA nm;
+    memset(&nm, 0, sizeof nm);
+    nm.iItem = t->b[i].cmd;
+    notify(h, t, TBN_DELETINGBUTTON, &nm.hdr);
+    if (DATA(h) != t || i >= t->n)
+        return FALSE;
     tip_tool(h, t, i, TTM_DELTOOLA);
     free_btn(&t->b[i]);
     memmove(&t->b[i], &t->b[i + 1], (unsigned)(t->n - i - 1) * sizeof *t->b);
@@ -819,6 +830,7 @@ static void delete(HWND h, struct tb *t, int i)
     t->hot_i = -1;
     t->pressed = -1;
     relayout(h, t);
+    return TRUE;
 }
 
 /* The neighbours of i that form its check group. */
@@ -834,6 +846,21 @@ static void uncheck_group(HWND h, struct tb *t, int i)
             t->b[k].state &= ~TBSTATE_CHECKED;
             redraw(h, t, k);
         }
+}
+
+/* WinEvent: button i looks different now */
+static void changed(HWND h, int i) { cc_event(EVENT_OBJECT_STATECHANGE, h, i + 1); }
+
+/* NM_LDOWN, NM_CLICK: the mouse button at button i, -1: at none */
+static void mouse_notify(HWND h, struct tb *t, int code, int i, LPARAM lp)
+{
+    NMMOUSE nm;
+    memset(&nm, 0, sizeof nm);
+    nm.dwItemSpec = i >= 0 && i < t->n ? (DWORD_PTR)t->b[i].cmd : (DWORD_PTR)-1;
+    nm.dwItemData = i >= 0 && i < t->n ? t->b[i].data : 0;
+    nm.pt.x = GET_X_LPARAM_(lp);
+    nm.pt.y = GET_Y_LPARAM_(lp);
+    notify(h, t, code, &nm.hdr);
 }
 
 static int is_checkgroup(const struct btn *b)
@@ -853,9 +880,10 @@ static void click(HWND h, struct tb *t, int i)
         }
     }
     redraw(h, t, i);
-    HWND p = parent_of(h, t);
-    if (p)
-        SendMessageA(p, WM_COMMAND, MAKEWPARAM(b->cmd, BN_CLICKED), (LPARAM)h);
+    changed(h, i);
+    HWND p = DATA(h) == t ? parent_of(h, t) : NULL;
+    if (p && i < t->n)
+        SendMessageA(p, WM_COMMAND, MAKEWPARAM(t->b[i].cmd, BN_CLICKED), (LPARAM)h);
 }
 
 /* TB_SETHOTITEM and the mouse: TBN_HOTITEMCHANGE first, which the parent
@@ -949,6 +977,7 @@ static LRESULT button_info(HWND h, struct tb *t, UINT m, WPARAM wp, TBBUTTONINFO
         tip_tool(h, t, i, TTM_ADDTOOLA);
     }
     if (bi->dwMask & TBIF_IMAGE) b->image = bi->iImage;
+    int other = (bi->dwMask & TBIF_STATE) && b->state != bi->fsState;
     if (bi->dwMask & TBIF_STATE) b->state = bi->fsState;
     if (bi->dwMask & TBIF_STYLE) b->style = bi->fsStyle;
     if (bi->dwMask & TBIF_LPARAM) b->data = bi->lParam;
@@ -958,6 +987,8 @@ static LRESULT button_info(HWND h, struct tb *t, UINT m, WPARAM wp, TBBUTTONINFO
         b->own = wide ? wide_copy((LPCWSTR)bi->pszText) : cc_strdup(bi->pszText);
     }
     relayout(h, t);
+    if (other)
+        changed(h, i);
     return TRUE;
 }
 
@@ -1144,9 +1175,11 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDBLCLK: {
         relay(t, h, m, wp, lp);
         int i = hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp));
-        if (i < 0 || !(t->b[i].state & TBSTATE_ENABLED))
+        if (i < 0) {
+            mouse_notify(h, t, NM_LDOWN, i, lp);
             return 0;
-        if (t->b[i].style & BTNS_DROPDOWN) {
+        }
+        if ((t->b[i].style & BTNS_DROPDOWN) && (t->b[i].state & TBSTATE_ENABLED)) {
             NMTOOLBARA nm;
             memset(&nm, 0, sizeof nm);
             nm.iItem = t->b[i].cmd;
@@ -1155,13 +1188,20 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 return 0;
         }
         t->pressed = i;
-        t->b[i].state |= TBSTATE_PRESSED;
         SetCapture(h);
-        redraw(h, t, i);
+        if (t->b[i].state & TBSTATE_ENABLED) {      /* a disabled one is only told of */
+            t->b[i].state |= TBSTATE_PRESSED;
+            redraw(h, t, i);
+            changed(h, i);
+        }
+        if (DATA(h) != t || i >= t->n)
+            return 0;
         NMTOOLBARA nm;
         memset(&nm, 0, sizeof nm);
         nm.iItem = t->b[i].cmd;
         notify(h, t, TBN_BEGINDRAG, &nm.hdr);
+        if (DATA(h) == t)
+            mouse_notify(h, t, NM_LDOWN, i, lp);
         return 0;
     }
     case WM_MOUSEMOVE: {
@@ -1170,12 +1210,21 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (t->pressed >= 0) {
             struct btn *b = &t->b[t->pressed];
             BYTE o = b->state;
-            if (i == t->pressed)
+            if (i == t->pressed && (b->state & TBSTATE_ENABLED))
                 b->state |= TBSTATE_PRESSED;
             else
                 b->state &= ~TBSTATE_PRESSED;
-            if (o != b->state)
+            if (o != b->state) {
                 redraw(h, t, t->pressed);
+                if (!(b->state & TBSTATE_PRESSED)) {
+                    NMTOOLBARA nm;
+                    memset(&nm, 0, sizeof nm);
+                    nm.iItem = b->cmd;
+                    notify(h, t, TBN_DRAGOUT, &nm.hdr);
+                }
+                if (DATA(h) == t && t->pressed >= 0)
+                    changed(h, t->pressed);
+            }
         } else if (i != t->hot_i) {
             set_hot(h, t, i, HICF_MOUSE);
             TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, h, 0 };
@@ -1189,20 +1238,24 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_LBUTTONUP: {
         relay(t, h, m, wp, lp);
-        int i = t->pressed;
+        int i = t->pressed, at = hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp)), clicked = i < 0;
         t->pressed = -1;
         if (GetCapture() == h)
             ReleaseCapture();
         if (i >= 0 && i < t->n) {
+            BYTE was = t->b[i].state;
             t->b[i].state &= ~TBSTATE_PRESSED;
             redraw(h, t, i);
             NMTOOLBARA nm;
             memset(&nm, 0, sizeof nm);
             nm.iItem = t->b[i].cmd;
             notify(h, t, TBN_ENDDRAG, &nm.hdr);
-            if (hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp)) == i)
+            clicked = DATA(h) == t && i < t->n && at == i && (was & TBSTATE_PRESSED);
+            if (clicked)
                 click(h, t, i);
         }
+        if (clicked && DATA(h) == t)
+            mouse_notify(h, t, NM_CLICK, at, lp);
         return 0;
     }
     case WM_CAPTURECHANGED:
@@ -1247,16 +1300,23 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return FALSE;
     }
     case TB_ADDBUTTONSA:
-    case TB_ADDBUTTONSW:
-        return insert(h, t, -1, (const BYTE *)lp, (int)wp, m == TB_ADDBUTTONSW);
+    case TB_ADDBUTTONSW: {
+        int ok = insert(h, t, -1, (const BYTE *)lp, (int)wp, m == TB_ADDBUTTONSW);
+        if (ok && wp == 1)
+            cc_event(EVENT_OBJECT_CREATE, h, 1);
+        else if (ok)
+            cc_event(EVENT_OBJECT_REORDER, h, 0);
+        return ok;
+    }
     case TB_INSERTBUTTONA:
-    case TB_INSERTBUTTONW:
-        return insert(h, t, (int)wp, (const BYTE *)lp, 1, m == TB_INSERTBUTTONW);
+    case TB_INSERTBUTTONW: {
+        int ok = insert(h, t, (int)wp, (const BYTE *)lp, 1, m == TB_INSERTBUTTONW);
+        if (ok)
+            cc_event(EVENT_OBJECT_CREATE, h, 1);    /* Windows 98 says 1 for any place */
+        return ok;
+    }
     case TB_DELETEBUTTON:
-        if ((int)wp < 0 || (int)wp >= t->n)
-            return FALSE;
-        delete(h, t, (int)wp);
-        return TRUE;
+        return delete(h, t, (int)wp);
     case TB_MOVEBUTTON: {
         int from = (int)wp, to = (int)lp;
         if (from < 0 || from >= t->n || to < 0)
@@ -1309,6 +1369,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 relayout(h, t);
             else
                 redraw(h, t, i);
+            changed(h, i);
         }
         return TRUE;
     }
@@ -1323,12 +1384,14 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int i = index_of(t, (int)wp);
         if (i < 0)
             return FALSE;
-        int hide = (t->b[i].state ^ LOWORD(lp)) & TBSTATE_HIDDEN;
+        int hide = (t->b[i].state ^ LOWORD(lp)) & TBSTATE_HIDDEN, other = t->b[i].state != (BYTE)LOWORD(lp);
         t->b[i].state = (BYTE)LOWORD(lp);
         if (hide)
             recalc(h, t);
         else
             redraw(h, t, i);
+        if (other)
+            changed(h, i);
         return TRUE;
     }
     case TB_GETSTATE: {

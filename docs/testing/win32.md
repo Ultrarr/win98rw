@@ -2219,9 +2219,57 @@ What the records show, beyond the documentation:
 - `DrawEdge` with `BF_SOFT`, which the header uses, has the two light and the two dark colours the other way round. An
   edge that is raised and sunken at once is not drawn.
 
-Not copied: `LVM_SCROLL` past the last column of a list. The 12 failures of Wine's `comctl32:listview`
+Not copied: `LVM_SCROLL` past the last column of a list. The 11 failures of Wine's `comctl32:listview`
 are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
 before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
+
+#### WinEvents of the controls
+
+GUITEST check 280 ([ccevents.c](../../tests/guitest/ccevents.c)) records which WinEvents a control sends for its
+items, and where they come among its notifications: 652 records in 14 groups, all the same on Windows 98 SE.
+`make build/CCEVENT.EXE` builds it alone; it is used like CCTEST. The events have the object `OBJID_CLIENT` and as the
+child the number of the item from 1, for the tree view the item's handle. Child 0 is the control or no item.
+The controls call `NotifyWinEvent`, which returns at once while no hook is set.
+
+What SE sends:
+
+| Control | Event | When |
+| --- | --- | --- |
+| all with items | `CREATE` | after an item is inserted. A tool bar says 1 wherever the button went, and `REORDER` for more than one from `TB_ADDBUTTONS` |
+| | `DESTROY` | before an item goes, and before the notification about it |
+| Header | `REORDER` | `HDM_SETORDERARRAY`, an item set with `HDI_ORDER`, both also when nothing moves, and a dragged item |
+| List view | `FOCUS` | the item with the focus changes, only while the control has the focus: the item, or 0 for the one that lost it; and `WM_SETFOCUS`, before `NM_SETFOCUS` |
+| | `SELECTION`, `SELECTIONADD`, `SELECTIONREMOVE` | after `LVN_ITEMCHANGED`; `SELECTION` if the item is the only one selected |
+| | `STATECHANGE`, `NAMECHANGE` | the state image changes; the text is set, also to the same, not for a subitem |
+| | `REORDER` | every sort; `LVM_ARRANGE` in an icon view |
+| | `REORDER`, `DESTROY`, `CREATE` with 0 | `LVM_DELETEALLITEMS`, also of an empty list; no `DESTROY` for each item |
+| Tree view | `FOCUS`, `SELECTION` | after `TVN_SELCHANGED`, with or without the focus; `FOCUS` also for `WM_SETFOCUS` with an item selected |
+| | `STATECHANGE` | an item was expanded or collapsed, or has another state image |
+| | `NAMECHANGE`, `REORDER` | the text is set with `TVM_SETITEM`, not after a label was edited; every sort |
+| Tab | `SELECTION`, then `FOCUS` if the control has the focus | another tab is selected, after `TCN_SELCHANGE` |
+| | `FOCUS` | a button gets the focus, after `TCN_FOCUSCHANGE`; `WM_SETFOCUS` |
+| Track bar | `VALUECHANGE` | `TBM_SETPOS` with redraw that moves the thumb; the user moves it, before the scroll message |
+| Up-down | `VALUECHANGE` | every `UDM_SETPOS`; a step, after the scroll message |
+| | `STATECHANGE` with 1 (up) or 2 (down) | an arrow goes down, before `UDN_DELTAPOS`, and comes up; keys of the buddy, too |
+| Progress bar, hot key | `VALUECHANGE` | the position or the key changes |
+| Tool bar | `STATECHANGE` | the state of a button changes, not for the button that a group turns off |
+| Status bar | `NAMECHANGE` | every text that is set, with 1 for the simple text |
+
+A list view with `LVS_OWNERDATA` sends nothing about selections and nothing for `LVM_SETITEMCOUNT`. The month calendar, the
+date picker and the tooltips send nothing. `TVM_DELETEITEM` tells of a parent before its children.
+
+The same records changed some notifications: a tab control selects a tab when the mouse button goes down but a button when it comes up
+over it, the arrow keys, Home and End select tabs but only move the focus among buttons, and a refused selection keeps the focus where it was;
+a track bar sends `TB_THUMBTRACK` as the thumb is taken; a tool bar sends `NM_LDOWN`, `NM_CLICK`,
+`TBN_DRAGOUT` and `TBN_DELETINGBUTTON`, a status bar `SBN_SIMPLEMODECHANGE`; an up-down control ignores keys that are sent to itself.
+
+Not copied, and left out of the records:
+
+- the keyboard in a tool bar, which on SE moves the hot button and tells of it;
+- a header without `HDS_FULLDRAG` on SE sets the width of a dragged divider only at the end;
+- `LVN_INCREMENTALSEARCH` before a letter's search, `TTN_SHOW` for a new text or place of a tooltip, and the moment at
+  which a typed digit changes the date;
+- `TVM_DELETEITEM` of all items with one selected: SE selects the next one each time.
 
 #### Month calendar
 
