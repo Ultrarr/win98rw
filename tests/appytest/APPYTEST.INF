@@ -1,0 +1,20 @@
+; APPYST.VXD (APPYTST as a static VxD) in the registry's list of static
+; VxDs, as setup programs put theirs there
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=System
+
+[Manufacturer]
+win98rw=Models
+
+[Models]
+"Application time test"=Appy,ROOT\W98RW0003
+
+[Appy]
+AddReg=Appy.AddReg
+
+[Appy.AddReg]
+HKLM,System\CurrentControlSet\Services\VxD\APPYTST,StaticVxD,,"C:\WINDOWS\SYSTEM\APPYST.VXD"
+HKLM,System\CurrentControlSet\Services\VxD\APPYTST,Start,1,00

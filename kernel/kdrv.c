@@ -464,6 +464,7 @@ void kdrv_client_gone(void)
 {
     dsound_close();
     pcspk_client_gone();
+    appy_client_gone();
     apm_armed = 0;                  /* its power thread went with it (apm.c) */
     for (u32 i = 3; i < 16; i++)
         if (kirqs[i].on)

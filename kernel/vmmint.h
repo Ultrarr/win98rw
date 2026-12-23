@@ -42,6 +42,19 @@ int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 
 int vmm_control_ecx(struct ddb *d, u32 msg, u32 ebx, u32 ecx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
 
+/* appy.c: application time and posted messages, for the SHELL device */
+void appy_init(void);
+u32 appy_available(void);
+u32 appy_call(u32 proc, u32 ref, u32 flags, u32 ms);
+void appy_cancel(u32 h);
+u32 appy_post(u32 hwnd, u32 msg, u32 wp, u32 lp, u32 proc, u32 ref);
+u32 appy_call_dll(u32 dll, u32 proc, u32 n, u32 args);
+u32 appy_load(u32 dll);
+void appy_free(u32 h);
+u32 appy_proc(u32 h, u32 proc);
+u64 appy_local_alloc(u32 fl, u32 n, u32 buf);
+void appy_local_free(u32 p);
+
 extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb, vmd_ddb, ddraw_ddb, dsound_ddb;
 u32 dsound_vxd_driver(int n, u32 *flags);
 int dsound_in_use(u32 drv);
@@ -125,6 +138,7 @@ u32 vmm_page_count(u32 h);                  /* _PageAllocate block, 0 for an unk
 u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms);
 u32 vmmev_global_event(u32 proc, u32 ref);
 void vmmev_cancel_timeout(u32 h);
+void vmmev_cancel_event(u32 h);
 void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)));
 u32 vmm_client(struct vm *v);               /* its Client_Reg_Struc */
 u32 configmg_registry_path(struct ddb *d, char *buf, u32 n);  /* bytes with the NUL, 0 if none */

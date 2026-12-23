@@ -6,10 +6,8 @@
  * returns carry set.
  * Specification: docs/cleanroom/vxd-services.md, sections 15, 17 and 18.
  *
- * There is no ring-0 path into USER32 (KERNEL32 and USER32 are ring-3
- * code of their own), so appy time, posted messages and system broadcasts
- * are reported as not available, the way Windows 98 reports them before
- * the shell has started. */
+ * What SHELL does at application time and the messages it posts are in
+ * appy.c. System broadcasts do not reach ring 0. */
 #include "vmmint.h"
 
 #define TAB_FN(tab, n, fn) ((tab)[n] = (u32)(fn))
@@ -425,17 +423,20 @@ void vxdsys_services(void)
     };
     sh_msg_done_proc = vmm_thunk(0x177FFE, sh_msg_done);
     vmm_builtin(&shell_ddb, shell_tab, sizeof shell_tab / 4, shell, sizeof shell / sizeof shell[0]);
-    TAB_FN(shell_tab, 0x06, sh_zero);   /* _SHELL_PostMessage: not posted */
-    TAB_FN(shell_tab, 0x0D, sh_zero);   /* _SHELL_QueryAppyTimeAvailable: no */
-    TAB_FN(shell_tab, 0x0E, sh_zero);   /* _SHELL_CallAtAppyTime: no handle */
-    TAB_FN(shell_tab, 0x0F, sh_void);   /* _SHELL_CancelAppyTimeEvent */
+    appy_init();
+    TAB_FN(shell_tab, 0x06, appy_post);         /* _SHELL_PostMessage */
+    TAB_FN(shell_tab, 0x0D, appy_available);    /* _SHELL_QueryAppyTimeAvailable */
+    TAB_FN(shell_tab, 0x0E, appy_call);         /* _SHELL_CallAtAppyTime */
+    TAB_FN(shell_tab, 0x0F, appy_cancel);       /* _SHELL_CancelAppyTimeEvent */
     TAB_FN(shell_tab, 0x10, sh_zero);   /* _SHELL_BroadcastSystemMessage */
     TAB_FN(shell_tab, 0x11, sh_hook);   /* _SHELL_HookSystemBroadcast */
     TAB_FN(shell_tab, 0x12, sh_void);   /* _SHELL_UnhookSystemBroadcast */
-    TAB_FN(shell_tab, 0x15, sh_zero);   /* _SHELL_LoadLibrary: appy time only */
-    TAB_FN(shell_tab, 0x16, sh_zero);   /* _SHELL_FreeLibrary */
-    TAB_FN(shell_tab, 0x17, sh_zero);   /* _SHELL_GetProcAddress */
-    TAB_FN(shell_tab, 0x18, sh_zero);   /* _SHELL_CallDll */
+    TAB_FN(shell_tab, 0x13, appy_local_alloc);  /* _SHELL_LocalAllocEx */
+    TAB_FN(shell_tab, 0x14, appy_local_free);   /* _SHELL_LocalFree */
+    TAB_FN(shell_tab, 0x15, appy_load);         /* _SHELL_LoadLibrary */
+    TAB_FN(shell_tab, 0x16, appy_free);         /* _SHELL_FreeLibrary */
+    TAB_FN(shell_tab, 0x17, appy_proc);         /* _SHELL_GetProcAddress */
+    TAB_FN(shell_tab, 0x18, appy_call_dll);     /* _SHELL_CallDll */
 
     static const struct builtin_svc vwin32[] = {
         { 0x00, w32_version },

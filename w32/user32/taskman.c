@@ -18,6 +18,8 @@
  * words are English or Russian, by the user's language.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
+#include "../lib/vendor.h"
+#include "../../common/vendor/msgsrv.h"
 
 enum { T_TITLE, T_END, T_DOWN, T_CANCEL, T_HUNG, T_N };
 static const char *const en[T_N] = {
@@ -220,6 +222,22 @@ static void follow_asked(void)
     asked = NULL;
 }
 
+/* The process of 16-bit Windows that does what VxDs ask of the SHELL
+ * device (kernel/appy.c, w16/msgsrv16.c) */
+static void msgsrv_start(void)
+{
+    unsigned b = 0;
+    if (vendor(W98RW_MSGSRV_CLAIM, &b, NULL, NULL, 0) || !b)
+        return;
+    STARTUPINFOA si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi;
+    char cmd[] = "W16RUN.EXE /MSGSRV";
+    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 EXPORT DWORD WINAPI W98RW_CloseProgramThread(LPVOID unused)
 {
     (void)unused;
@@ -230,7 +248,12 @@ EXPORT DWORD WINAPI W98RW_CloseProgramThread(LPVOID unused)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     DWORD seen = wait(0xFFFFFFFFu);     /* the count now: returns at once */
     for (;;) {
-        seen = wait(seen);
+        DWORD now = wait(seen);
+        if (now == seen) {              /* a VxD wants the message server */
+            msgsrv_start();
+            continue;
+        }
+        seen = now;
         wnd_init();
         if (!dlg)
             open_window();

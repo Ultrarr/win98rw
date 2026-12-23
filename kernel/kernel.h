@@ -447,6 +447,8 @@ extern struct regs *vm_frame;
 void vtd_init(void);
 int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
+u32 vm_slice_ms(void);                      /* vm.c: the VMs' time slice */
+void vm_set_slice_ms(u32 ms);
 void vtd_resync(void);                      /* program the PIT again */
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
@@ -467,13 +469,18 @@ struct sched_hint {
     volatile u32 irqs[16];                  /* interrupts counted per IRQ a ring-3 driver took (as 405h, kdrv.c) */
     volatile u32 power;                     /* APM events posted (apm.c, 462h) */
     volatile u32 turn;                      /* thread id + 1 whose quantum ended in a system DLL, or 0 (327h, dpmi.c) */
-    u8 rest[4096 - 28 - 64 - 8];            /* the page holds nothing else */
+    volatile u32 msgsrv;                    /* requests for the message server queued (appy.c) */
+    volatile u32 msgsrv_start;              /* 1: it does not run and is wanted (472h) */
+    u8 rest[4096 - 28 - 64 - 16];           /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
 
 /* apm.c: the APM BIOS (battery, standby, suspend) */
 void apm_init(void);
 void apm_timer(void);                       /* from IRQ 0: the BIOS's events, once a second */
+void appy_vendor_call(struct regs *r, u32 ct);  /* vendor API 470h-472h (appy.c) */
+void appy_thread_gone(u32 ct);
+void appy_client_gone(void);
 void apm_vendor_call(struct regs *r);       /* vendor API 460h-463h */
 extern int apm_armed;                       /* a Win32 thread waits for power events (318h ECX bit 3) */
 u64 vtd_counts(void);                       /* PIT counts since boot */
@@ -793,4 +800,5 @@ NORETURN void enter_v86_frame(u32 *frame);
 struct jbuf { u32 ebx, esi, edi, ebp, esp, eip; };
 int k_setjmp(struct jbuf *j) __attribute__((returns_twice));
 NORETURN void k_longjmp(struct jbuf *j, int v);
+void k_stack_switch(u32 *save, u32 esp);
 #endif

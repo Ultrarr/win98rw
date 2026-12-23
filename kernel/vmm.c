@@ -22,6 +22,7 @@
 #include "vmmint.h"
 #include "settings.h"
 #include "ifs.h"
+#include "../common/reg.h"
 #include <stddef.h>
 
 #define NSVC (sizeof vmm_svc_name / sizeof vmm_svc_name[0])
@@ -2453,6 +2454,10 @@ void vmm_signal_semaphore(u32 h)
 }
 
 /* A thread control block per VM (each VM has one thread here). */
+/* Get/Set_Time_Slice_Granularity: EAX = ms */
+static void s_get_slice(struct sregs *f) { f->eax = vm_slice_ms(); }
+static void s_set_slice(struct sregs *f) { vm_set_slice_ms(f->eax); }
+
 static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[vm_cur->id - 1]; }
 static void s_sys_thread(struct sregs *f) { f->edi = (u32)thcbs[0]; }
 static void s_test_sys_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[0]); }
@@ -2483,6 +2488,32 @@ static void s_boot_flags(struct sregs *f) { f->eax = 0; }
 /* Get_System_Time_Address: the dword the clock tick keeps at the system
  * time in ms (vtd.c keeps it in the scheduler's hint page) */
 static void s_system_time_addr(struct sregs *f) { f->eax = (u32)&sched_hint.ms; }
+
+/* VMM_GetDDBList: EAX = the first DDB; DDB_Next leads through the devices
+ * built into the kernel, then the loaded ones. The links are made when a
+ * VxD first asks, and kept from then on. */
+static int ddb_listed;
+static void link_ddbs(void)
+{
+    struct ddb *last = &vmm_ddb;
+    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+        if (builtins[i] != &vmm_ddb && builtins[i]->svc_table) {
+            last->next = (u32)builtins[i];
+            last = builtins[i];
+        }
+    for (u32 i = 0; i < ndevs; i++)
+        if (!vmm_is_builtin(devs[i])) {
+            last->next = (u32)devs[i];
+            last = devs[i];
+        }
+    last->next = 0;
+}
+static void s_ddb_list(struct sregs *f)
+{
+    ddb_listed = 1;
+    link_ddbs();
+    f->eax = (u32)&vmm_ddb;
+}
 
 static void s_get_ddb(struct sregs *f)
 {
@@ -3135,6 +3166,8 @@ int vmm_add_device(struct ddb *d, const char *file)
     for (struct slot *sl = slots; sl; sl = sl->next)
         if (sl->id >> 16 == d->req_device && d->svc_table && (sl->id & 0x7FFF) < d->svc_size)
             sl->addr = ((u32 *)d->svc_table)[sl->id & 0x7FFF];
+    if (ddb_listed)
+        link_ddbs();
     return 1;
 }
 
@@ -3151,6 +3184,8 @@ void vmm_remove_device(struct ddb *d)
             dev_dyn[k++] = dev_dyn[i];
         }
     ndevs = k;
+    if (ddb_listed)
+        link_ddbs();
 }
 
 int vmm_dyn_control(struct ddb *d, u32 msg)
@@ -3299,6 +3334,9 @@ static void register_more(void)
     creg(0x103, c_mutex_owner);
     creg(0x12E, c_enter_mutex);
     creg(0x12F, c_leave_mutex);
+    reg(0x34, s_get_slice);
+    reg(0x35, s_set_slice);
+    reg(0x13F, s_ddb_list);
     reg(0x108, s_cur_thread);
     reg(0x109, s_test_cur_thread);
     reg(0x10A, s_sys_thread);
@@ -3369,6 +3407,18 @@ static u32 ini_vxds(struct vxdsrc *src, u32 n)
     return n;
 }
 
+/* The registry's: StaticVxD of each key under Services\VxD. */
+static u32 reg_vxds(struct vxdsrc *src, u32 n)
+{
+    struct rkey *k = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "System\\CurrentControlSet\\Services\\VxD", 0);
+    for (k = k ? k->child : NULL; k && n < MAX_VXDS; k = k->next) {
+        const char *v = reg_str(k, "StaticVxD");
+        if (v && *v && *v != '*')
+            n = add_vxd(src, n, v, "StaticVxD ");
+    }
+    return n;
+}
+
 void vmm_init(struct regs *init)
 {
     static struct le_image img[MAX_VXDS];
@@ -3407,7 +3457,8 @@ void vmm_init(struct regs *init)
         memcpy(src[i].name, boot.vxd[i].name, 12);
         src[i].name[12] = 0;
     }
-    n = ini_vxds(src, n < MAX_VXDS ? n : MAX_VXDS);
+    n = reg_vxds(src, n < MAX_VXDS ? n : MAX_VXDS);
+    n = ini_vxds(src, n);
     const char *minivdd = dispdrv_begin();  /* the installed display driver's */
     if (minivdd)
         n = add_vxd(src, n, minivdd, "mini-VDD ");

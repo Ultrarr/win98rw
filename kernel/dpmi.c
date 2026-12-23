@@ -28,6 +28,7 @@
 #include "../common/vendor/drivers.h"
 #include "../common/vendor/files.h"
 #include "../common/vendor/platform.h"
+#include "../common/vendor/msgsrv.h"
 #include "../common/vendor/process.h"
 #include "../common/vendor/serial.h"
 
@@ -435,6 +436,8 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         apm_vendor_call(r);
     else if (r->eax >= W98RW_GART_RESERVE && r->eax < W98RW_GART_LIMIT)
         gart_vendor_call(r, (int)H->cur_as);
+    else if (r->eax >= W98RW_MSGSRV_REGISTER && r->eax < W98RW_MSGSRV_LIMIT)
+        appy_vendor_call(r, H->ct_cur);
     else
         registry_vendor_call(r);
 }

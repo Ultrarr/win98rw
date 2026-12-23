@@ -3041,6 +3041,35 @@ static ATOM reg(const char *name, WNDPROC proc, UINT style, int bg)
     return RegisterClassA(&wc);
 }
 
+/* SYSTEM.INI's [boot] drivers= with more than what every Windows 98 has
+ * there (mmsystem.dll, power.drv): the message server (W16RUN /MSGSRV,
+ * w16/msgsrv16.c) loads them; the programs that start after this may need
+ * them loaded, but one that hangs does not keep the desktop waiting */
+static void boot_drivers(void)
+{
+    static char line[1024];
+    int want = 0;
+    GetPrivateProfileStringA("boot", "drivers", "", line, sizeof line, "system.ini");
+    for (char *p = line; *p;) {
+        char *name = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != ',') p++;
+        if (*p) *p++ = 0;
+        want |= *name && lstrcmpiA(name, "mmsystem.dll") && lstrcmpiA(name, "power.drv");
+    }
+    if (!want) return;
+    HANDLE ready = CreateEventA(NULL, TRUE, FALSE, "W98RW_MsgSrvReady");
+    STARTUPINFOA si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi;
+    char cmd[] = "W16RUN.EXE /MSGSRV";
+    if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        HANDLE h[2] = { ready, pi.hProcess };
+        WaitForMultipleObjects(2, h, FALSE, 10000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    CloseHandle(ready);
+}
+
 static RECT oldwork;
 
 void __stdcall start(void)
@@ -3131,7 +3160,10 @@ void __stdcall start(void)
 
     /* The registry's Run entries and the programs listed in [Startup] run
      * once the desktop is up */
-    if (!testmode) run_registry(0);
+    if (!testmode) {
+        boot_drivers();
+        run_registry(0);
+    }
     int i = testmode ? -1 : ini_section("Startup");
     for (; i >= 0 && i < nlines && lines[i][0] != '['; i++) {
         char *v = ini_value(lines[i]);
