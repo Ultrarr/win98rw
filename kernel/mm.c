@@ -34,19 +34,54 @@ static void mark(u32 f, int used)
 
 static int is_used(u32 f) { return (bitmap[f / 32] >> (f % 32)) & 1; }
 
-/* any free frame, zeroed; the caller has checked that one may be taken */
+/* The last frames below 16 MiB, for DOS windows (conv_alloc in vm.c), DMA
+ * buffers and drivers: single frames come from there last. */
+#define DMA_KEEP 3584u
+#define DMA_TOP  4096u
+
+/* no free frame outside of these is below it */
+static u32 lowest;
+
+static u32 free_in(u32 f, u32 end)
+{
+    while (f < end) {
+        if (!(f % 32) && bitmap[f / 32] == ~0u)
+            f += 32;
+        else if (is_used(f))
+            f++;
+        else
+            return f;
+    }
+    return ~0u;
+}
+
+/* The lowest free frame, zeroed; the caller has checked that one may be
+ * taken. A page that stays for long then lies among others, not in the
+ * middle of the free memory that contiguous blocks come from. */
 static u32 frame_take(void)
 {
-    static u32 hint;
-    for (u32 n = 0; n < nframes; n++) {
-        u32 f = (hint + n) % nframes;
-        if (!is_used(f)) {
-            mark(f, 1);
-            nfree--;
-            hint = f + 1;
-            memset(P2V(f * 4096), 0, 4096);
-            return f * 4096;
+    u32 f = ~0u;
+    if (nframes <= DMA_TOP + 2048) {
+        f = free_in(lowest, nframes);
+        if (f != ~0u)
+            lowest = f + 1;
+    } else {
+        if (lowest < DMA_KEEP)
+            f = free_in(lowest, DMA_KEEP);
+        if (f == ~0u)
+            f = free_in(lowest > DMA_TOP ? lowest : DMA_TOP, nframes);
+        if (f != ~0u)
+            lowest = f + 1;
+        else {
+            lowest = nframes;
+            f = free_in(DMA_KEEP, DMA_TOP);
         }
+    }
+    if (f != ~0u) {
+        mark(f, 1);
+        nfree--;
+        memset(P2V(f * 4096), 0, 4096);
+        return f * 4096;
     }
     panic("mm: frame accounting is broken (%u free, %u promised)", nfree, nreserved);
 }
@@ -129,6 +164,8 @@ void frame_free(u32 phys)
     }
     mark(f, 0);
     nfree++;
+    if (f < lowest)
+        lowest = f;
 }
 
 /* Frames that can still be promised: free, and not reserved for a
@@ -548,6 +585,8 @@ void mm_pte_to_file_again(u32 *pte)
     frame_seg[f] = 0;               /* the reference goes back to the entry */
     mark(f, 0);
     nfree++;
+    if (f < lowest)
+        lowest = f;
     nreserved++;
 }
 int mm_pte_pinned(u32 pte) { return (pte & PTE_PIN) != 0; }
