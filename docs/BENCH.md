@@ -4521,6 +4521,81 @@ count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
 - An elliptic region was its bounding rectangle on main, so its fill was cheaper: now it has a
   rectangle for each row, and costs less than `Ellipse` does.
 - A curve has the points Windows 98 gives it, more than before.
+- What became slower here is measured against SE and sped up [below](#scrolled-lists-and-curves).
+
+### Scrolled lists and curves
+
+Matching Windows 98 SE ([H16](plan/win32.md)) had made an icon view of 1000 items slower to scroll
+([#608](https://github.com/Ultrarr/win98rw/pull/608)), and curves, scaled monochrome bitmaps and filled elliptic regions slower to draw
+([#607](https://github.com/Ultrarr/win98rw/pull/607)). [LVTIME and CURVTIME](testing/win32.md#speed-of-lists-and-curves) time both on main `4e75ed79`, on the
+change and on SE: 486 with 20 MiB (`-icount shift=5`, QEMU 8.2.2), 8 bits a pixel, CIRRUSMM.DRV on SE, GCC 13.
+
+A list view of 1000 items, in ms (the counts are the steps of one operation):
+
+| Operation | Icons, main | Now | SE | Small icons, main | Now | SE | List, main | Now | SE | Report, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30 lines down | 1644 | 133 | 237 | 1448 | 111 | 236 | 1040 | 445 | 445 | 393 | 67.5 | 60.0 |
+| 30 times a line down and up | 3304 | 311 | 593 | 2893 | 218 | 462 | 2082 | 729 | 708 | 797 | 137 | 104 |
+| 5 pages | 276 | 120 | 125 | 242 | 96.3 | 190 | 174 | 116 | 111 | 72.6 | 58.2 | 48.9 |
+| 10 full paintings | 425 | 221 | 260 | 356 | 174 | 388 | 343 | 260 | 227 | 130 | 101 | 103 |
+| 60 items selected | – | 108 | 142 | – | 76.5 | 132 | 75.6 | 65.1 | 91.4 | 60.9 | 49.5 | 76.5 |
+| filled (control) | 69.0 | 69.0 | 215 | 65.5 | 65.8 | 215 | 65.5 | 65.6 | 1317 | 59.8 | 59.9 | 596 |
+
+- **Scrolling** drew the whole window again. It now moves what is still seen with `ScrollDC` and draws the strip that came
+  into view, as SE does. It still draws everything while a label is edited, without a background colour, before a
+  painting that is due, and when it scrolls both ways at once.
+- **The scroll range** of an icon view needs the place of every item. It is kept until an item, a size or the view changes,
+  and items above and below the painted rows are skipped by their position.
+- **The masks of icons** go out four pixels at a time (below), which all the paintings gain from.
+- **Left:** a report takes up to 32% longer than on SE for single lines, 19% for pages, and a list up to 14%. The time is
+  spread over DCs, texts and pictures, and SE moves the pixels with the display chip, where the bench has a plain frame buffer.
+
+Drawing on a 32-bit DIB section, where the display driver does not help SE, in µs for one call:
+
+| Call | main | Now | SE |
+|---|---:|---:|---:|
+| `PolyBezier` across 300×200 | 1079 | 438 | 289 |
+| `PolyBezier`, 30 pixels | 453 | 155 | 113 |
+| `LineTo`, 190 rows | 92 | 76 | 77 |
+| `Polygon`, a star | 3402 | 1941 | 2316 |
+| `Rectangle` 50×30 | 155 | 125 | 114 |
+| `Arc` 150×150 | 2931 | 754 | 767 |
+| `Pie` 150×150 | 6089 | 2398 | 2099 |
+| `StrokePath`, a star and a curve | 1453 | 836 | 824 |
+| the same with a pen 5 wide | 12409 | 8581 | 12179 |
+| `FillPath`, a star | 3096 | 1689 | 2285 |
+| `FillPath`, a curve | 1971 | 1302 | 1736 |
+| `FlattenPath` | 453 | 229 | 217 |
+| `CreateEllipticRgn` 150×150 and `FillRgn` | 2457 | 1691 | 4423 |
+| `CreateRoundRectRgn` and `FillRgn` | 1974 | 1018 | 1673 |
+| `CreatePolygonRgn`, a star | 2596 | 1546 | 1331 |
+| `CombineRgn`, an ellipse and 60 rectangles | 4346 | 1657 | 1456 |
+| `BitBlt` 64×64 from a 1-bit bitmap | 1900 | 825 | 931 |
+| `StretchBlt` from it to 32×32 | 2630 | 2376 | 4047 |
+| to 128×128 | 13908 | 8432 | 11533 |
+| to 200×200 | 30031 | 17156 | 21833 |
+| `Ellipse` 150×150 (control) | 2968 | 2853 | 4010 |
+| `FillRgn` of an ellipse (control) | 1119 | 1119 | 2319 |
+| `PatBlt` through 60 rectangles (control) | 1494 | 1498 | 1996 |
+
+- **Lines** one pixel wide in one colour that lie in one visible rectangle need no 64-bit sums and no clipping by
+  division (`thin_plain` in [pen.c](../w32/gdi32/pen.c)).
+- **Curves** are halved in whole numbers (`curve_small` in [path.c](../w32/gdi32/path.c)): halving is exact in them, so the points are the same as
+  in floating point, which very large curves still use. A single curve needs no memory from the heap.
+- **Polygons** keep their edges in order between the rows where one begins or ends, and hand over 64 rows at a time.
+- **Arcs** look for their ends only near the ends, and an ellipse up to 256 pixels across is computed in 32 bits.
+- **Regions** are combined without copying: rows only one of the two has go over as they are.
+- **Bitmaps of 1 bit** are drawn half a byte at a time from a table of 16 entries. AND, OR and XOR of equal formats go by dwords.
+- **What was faster than SE already** (ellipses and their regions, clipping) is a control. Elliptic regions share the faster code.
+- **Left:** curves take 1.4 to 1.5 times as long as on SE (3.7 to 4 times before), pies, polygon regions and `CombineRgn` 14 to 16% longer.
+  On the screen SE leaves small rectangles, monochrome bitmaps and fills through a region to the Cirrus chip.
+- **The same pixels.** 30000 random calls (curves, polygons, arcs, regions, paths, 1-bit bitmaps, blits onto themselves, with clip regions,
+  raster operations and coordinates up to ±200000) gave the same pixels, regions and answers on main and now at 1, 4, 8, 16, 24 and 32 bits a pixel. The list view
+  looks after every scroll as when it is drawn again (GUITEST check 266).
+- **Others wait no longer.** [GDIGAP](testing/win32.md#pauses-in-drawing): 300 region operations 1.1 s (6.9), their longest pause 15 ms (45), 2000 masked
+  blits 488 ms (1051), 2000 lines and 2000 rectangles within 7% of main.
+- **Compatibility.** `test-gdi32`, `test-user32`, the main and display runs on the 486 and the system runs pass. The Wine tests of
+  GDI32 and of COMCTL32's list view, tree view, header, tab, tool bar and image lists have no new failure. Not run: a physical 486.
 
 ### DrawText black text
 

@@ -107,12 +107,13 @@ static int hull(POINT *p, int n, POINT *out)
 /* --------------------------------------------------------- polygon fill */
 
 /* An edge from its top row y0 to the row above y1. The boundary of row y
- * is x0 on the first row, then x0 + dir_x * q, where q + rem / d is a
- * fraction that grows by step + add / d with each row: one division when
- * the edge is first met instead of one per row. */
+ * is x0 on the first row, then x0 + q (a flat edge to the left: x0 - q),
+ * where q + rem / d is a fraction that grows by a fixed one with each row:
+ * the divisions are done when the edge is first met, not on every row. */
 struct edge {
     int x0, y0, x1, y1, dir;    /* dir: 1 drawn downwards, -1 upwards */
-    int x, q, step, neg;        /* x: the boundary on the current row */
+    int x, late;                /* the boundary on the current row; what the next step begins from is late further */
+    int step, carry;            /* what x grows by, and by how much more when rem is full */
     u32 rem, add, d;
     struct edge *next;          /* the next one that starts on this row */
 };
@@ -120,9 +121,19 @@ struct edge {
 /* the boundary on row y >= y0, and the way to the next ones */
 static void edge_start(struct edge *e, int y)
 {
+    int q, st;
+    u32 rem, add, d;
+    e->x = e->x0;
+    e->late = 0;
+    if (e->x1 == e->x0) {
+        e->step = e->carry = 0;
+        e->rem = e->add = 0;
+        e->d = 1;
+        return;
+    }
     long long k = (long long)y - e->y0, dx = (long long)e->x1 - e->x0, dy = (long long)e->y1 - e->y0;
-    long long n = dx < 0 ? -dx : dx, a, b, c = 0;
-    e->neg = 0;
+    long long n = dx < 0 ? -dx : dx, a, b;
+    int neg = 0, c = 0;
     if (n <= dy) {              /* steep: x0 + dx * k / dy rounded half up */
         a = 2 * dx;
         b = dy;
@@ -130,44 +141,111 @@ static void edge_start(struct edge *e, int y)
         a = 2 * n;
         b = n + 2 * dy - 1;
         c = 1;
-        e->neg = dx < 0;
+        neg = dx < 0;
     }
-    long long d = 2 * dy, v = a * k + b, q = fdiv(v, d), st = fdiv(a, d);
-    u32 rem = (u32)(v - q * d), add = (u32)(a - st * d);
-    if (d > 0x7FFFFFFF) {       /* an edge of 2^30 rows: the sum has to fit */
-        d >>= 2;
-        rem = (u32)((v - q * (2 * dy)) >> 2);
-        add = (u32)((a - st * (2 * dy)) >> 2);
+    if (n < 0x4000 && dy < 0x4000) {    /* the sums fit in 32 bits */
+        int d1 = 2 * (int)dy, a1 = (int)a, v = a1 * (int)k + (int)b;
+        q = c || k ? v / d1 : 0;
+        rem = (u32)(v - q * d1);
+        if ((int)rem < 0) {
+            q--;
+            rem += (u32)d1;
+        }
+        st = c ? a1 / d1 : a1 == d1 ? 1 : a1 < 0 ? -1 : 0;
+        add = (u32)(a1 - st * d1);
+        d = (u32)d1;
+    } else {
+        long long d2 = 2 * dy, v = a * k + b, ql = fdiv(v, d2), sl = fdiv(a, d2);
+        rem = (u32)(v - ql * d2);
+        add = (u32)(a - sl * d2);
+        d = (u32)d2;
+        if (d2 > 0x7FFFFFFF) {  /* an edge of 2^30 rows: the sum has to fit */
+            d = (u32)(d2 >> 2);
+            rem = (u32)((v - ql * d2) >> 2);
+            add = (u32)((a - sl * d2) >> 2);
+        }
+        q = (int)ql;
+        st = (int)sl;
     }
-    e->q = (int)(q - c);
-    e->step = (int)st;
+    q -= c;
+    e->step = neg ? -st : st;
+    e->carry = neg ? -1 : 1;
     e->rem = rem;
     e->add = add;
-    e->d = (u32)d;
-    e->x = k ? e->x0 + (e->neg ? -e->q : e->q) : e->x0;
+    e->d = d;
+    if (k)
+        e->x += neg ? -q : q;
+    else
+        e->late = neg ? -q : q;
 }
 
-static inline void edge_next(struct edge *e)
+/* the boundary one row further down */
+static inline int edge_next(struct edge *e)
 {
-    e->q += e->step;
-    e->rem += e->add;
-    if (e->rem >= e->d) {
-        e->rem -= e->d;
-        e->q++;
+    int x = e->x + e->step;
+    u32 rem = e->rem + e->add;
+    if (rem >= e->d) {
+        rem -= e->d;
+        x += e->carry;
     }
-    e->x = e->neg ? e->x0 - e->q : e->x0 + e->q;
+    e->rem = rem;
+    return e->x = x;
 }
 
-/* a span of a region's row; one that begins where the last one ends makes
- * that one longer */
-static int row_put(struct area *a, int band, int x0, int x1, int y)
+/* The edges in use by their boundaries, of equal ones those drawn upwards
+ * first; those equal in both stay as they are. */
+static void edges_sort(struct edge **act, int n)
 {
-    if (a->n > band && x0 < x1 && a->r[a->n - 1].right == x0) {
-        a->r[a->n - 1].right = x1;
-        return 1;
+    for (int i = 1; i < n; i++) {
+        struct edge *g = act[i];
+        int j = i, x = g->x;
+        for (; j > 0 && (act[j - 1]->x > x || (act[j - 1]->x == x && act[j - 1]->dir > g->dir)); j--)
+            act[j] = act[j - 1];
+        act[j] = g;
     }
-    return area_put(a, x0, y, x1, y + 1);
 }
+
+/* The edges between which a row is filled, in pairs; how many edges */
+static int edges_pair(struct edge **pair, struct edge **act, int n, int mode)
+{
+    int m = 0, w = 0;
+    if (mode != WINDING) {
+        for (; m < (n & ~1); m++)
+            pair[m] = act[m];
+        return m;
+    }
+    for (int i = 0; i < n; i++) {
+        int was = w;
+        w += act[i]->dir;
+        if (!was != !w)
+            pair[m++] = act[i];
+    }
+    return m & ~1;
+}
+
+/* The spans of a region's row; one that begins where the last one ends
+ * makes that one longer. */
+static int rows_area(struct area *a, struct edge *const *pair, int n, int y)
+{
+    if (!area_room(a, a->n + n / 2))
+        return 0;
+    RECT *r = &a->r[a->n], *first = r;
+    for (; n; n -= 2, pair += 2) {
+        int x0 = pair[0]->x, x1 = pair[1]->x;
+        if (x0 >= x1)
+            continue;
+        if (r > first && r[-1].right == x0) {
+            r[-1].right = x1;
+            continue;
+        }
+        rc_set(r, x0, y, x1, y + 1);
+        r++;
+    }
+    a->n = (int)(r - a->r);
+    return 1;
+}
+
+#define FILL_SPANS 64                   /* handed over at once */
 
 /* The spans go to the DC in brush f, or as rectangles into a (0: no memory).
  * With t the others may run between the rows. The edges are the call's own:
@@ -198,12 +276,12 @@ static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly,
     int y0 = imax(top, vy0), y1 = imin(bottom, vy1);
     if (y0 >= y1)
         return 1;
-    /* the edges, the ones in use from left to right, and where each row's
-     * new ones are */
-    struct edge *e = mem_alloc_raw((unsigned)total * (sizeof *e + sizeof e) + (unsigned)(y1 - y0) * sizeof e);
+    /* the edges, the ones in use from left to right, those that bound the
+     * spans, and where each row's new ones are */
+    struct edge *e = mem_alloc_raw((unsigned)total * (sizeof *e + 2 * sizeof e) + (unsigned)(y1 - y0) * sizeof e);
     if (!e)
         return 0;
-    struct edge **act = (struct edge **)(e + total), **first = act + total;
+    struct edge **act = (struct edge **)(e + total), **pair = act + total, **first = pair + total;
     memset(first, 0, (unsigned)(y1 - y0) * sizeof *first);
     int na = 0;
     struct edge *n = e;
@@ -224,49 +302,68 @@ static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly,
             *in = n++;
         }
     struct brush_fill own;
-    for (int y = y0; y < y1; y++) {
-        int m = 0, old = na;
-        for (struct edge *g = first[y - y0]; g; g = g->next)
-            act[na++] = g;
-        /* the order hardly changes from one row to the next */
-        for (int i = 0; i < na; i++) {
-            struct edge *g = act[i];
-            if (i >= old)
+    struct span row[FILL_SPANS];
+    if (a && !area_room(a, imin(y1 - y0, 256))) {
+        mem_free(e);
+        return 0;
+    }
+    int same = y0, np = 0, ns = 0;      /* below row same the edges in use may be others */
+    for (int y = y0; ok && y < y1; y++) {
+        struct edge *g = first[y - y0];
+        int mixed = 0;
+        if (g || y >= same) {
+            int m = 0;
+            same = y1;
+            for (int i = 0; i < na; i++) {
+                struct edge *o = act[i];
+                if (o->y1 <= y)
+                    continue;
+                same = imin(same, o->y1);
+                o->x += o->late;
+                o->late = 0;
+                edge_next(o);
+                act[m++] = o;
+            }
+            na = m;
+            mixed = 1;
+            for (; g; g = g->next) {
                 edge_start(g, y);
-            else if (g->y1 <= y)
-                continue;
-            else
-                edge_next(g);
-            int j = m++, x = g->x;
-            for (; j > 0 && (act[j - 1]->x > x || (act[j - 1]->x == x && act[j - 1]->dir > g->dir)); j--)
-                act[j] = act[j - 1];
-            act[j] = g;
-        }
-        na = m;
-        if (mode == WINDING) {
-            int w = 0, start = 0;
-            for (int i = 0; i < m; i++) {
-                int was = w;
-                w += act[i]->dir;
-                if (!was && w)
-                    start = act[i]->x;
-                else if (was && !w && a)
-                    ok = ok && row_put(a, band, start, act[i]->x, y);
-                else if (was && !w)
-                    gdi_span(d, f, start + ox, act[i]->x + ox, y + oy);
+                same = y + 1;
+                act[na++] = g;
             }
         } else {
-            for (int i = 0; i + 1 < m; i += 2)
-                if (a)
-                    ok = ok && row_put(a, band, act[i]->x, act[i + 1]->x, y);
-                else
-                    gdi_span(d, f, act[i]->x + ox, act[i + 1]->x + ox, y + oy);
+            /* the order hardly changes from one row to the next */
+            int last = -0x7FFFFFFF;
+            for (int i = 0; i < na; i++) {
+                int x = edge_next(act[i]);
+                mixed |= x <= last;
+                last = x;
+            }
+        }
+        if (mixed) {
+            edges_sort(act, na);
+            np = edges_pair(pair, act, na, mode);
         }
         if (a) {
+            ok = rows_area(a, pair, np, y);
             area_band(a, &above, &band);
             continue;
         }
+        for (int i = 0; i < np; i += 2) {
+            int l = pair[i]->x, r = pair[i + 1]->x;
+            if (l >= r)
+                continue;
+            if (ns == FILL_SPANS) {
+                gdi_spans(d, f, row, ns);
+                ns = 0;
+            }
+            row[ns].x0 = l + ox;
+            row[ns].x1 = r + ox;
+            row[ns++].y = y + oy;
+        }
         if (y + 1 < y1 && turns_due(t)) {
+            gdi_spans(d, f, row, ns);
+            ns = 0;
             if (s ? !stroke_turn(s) : !draw_turn(t))
                 break;
             d = t->d;
@@ -278,6 +375,8 @@ static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly,
             }
         }
     }
+    if (ns)
+        gdi_spans(d, f, row, ns);
     mem_free(e);
     return ok;
 }
@@ -308,6 +407,7 @@ static void stroke_look(struct stroke *s, struct dc *d, const struct pen *p)
     s->bg = dc_color(d, d->bk);
     s->opaque = d->bkmode == OPAQUE;
     gdi_vis_box(d, &s->vx0, &s->vy0, &s->vx1, &s->vy1);
+    s->r = NULL;
 }
 
 int stroke_begin(struct dc *d, struct stroke *s)
@@ -389,6 +489,93 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
             return 0;               /* a refusal: of the first rectangle */
     s->chip = 1;
     return 1;
+}
+
+#define SMALL 0x2000                    /* sums of products of such coordinates fit */
+
+/* thin for what most lines are: one colour in R2_COPYPEN, short enough for
+ * 32-bit sums, all in one visible rectangle. 0: not such a line */
+static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0, int x1, int y1)
+{
+    struct dc *d = s->d;
+    struct surf *sf = d->s;
+    int bypp = sf->bpp >> 3;
+    if (s->mask != 0xFFFFFFFF || d->rop2 != R2_COPYPEN || !bypp || bypp == 3 ||
+        ((u32)(x0 + SMALL) | (u32)(y0 + SMALL) | (u32)(x1 + SMALL) | (u32)(y1 + SMALL)) >= 2 * SMALL)
+        return 0;
+    int dx = x1 - x0, dy = y1 - y0, flip = dx < 0;
+    if (flip) {
+        dx = -dx;
+        dy = -dy;
+    }
+    int ady = dy < 0 ? -dy : dy, n = dx > ady ? dx : ady;
+    const RECT *r = s->r;
+    if (!r || !rc_in(r, x0, y0))
+        r = s->r = gdi_hit(d, NULL, x0, y0);
+    /* the end point is not drawn: the last pixel is one step before it */
+    int back = n ? 1 : 0;
+    if (!r || !(dx >= ady ? rc_in(r, x1 + (flip ? back : -back), y1) : rc_in(r, x1, y1 + (y1 < y0 ? back : -back))))
+        return 0;
+    s->k = (s->k + n) & 31;
+    if (!n)
+        return 1;
+    wait_chip(s);
+    if (!dy) {
+        u8 *to = sf->bits + y0 * sf->pitch + (flip ? x1 + 1 : x0) * bypp;
+        unsigned di, cx;
+        if (bypp == 1)
+            __asm__ volatile("rep stosb" : "=&D"(di), "=&c"(cx) : "0"(to), "1"(n), "a"(s->fg) : "memory");
+        else if (bypp == 2)
+            __asm__ volatile("rep stosw" : "=&D"(di), "=&c"(cx) : "0"(to), "1"(n), "a"(s->fg) : "memory");
+        else
+            __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"(to), "1"(n), "a"(s->fg) : "memory");
+        return 1;
+    }
+    /* The same as thin does without clipping, from the left end or, to the
+     * left, one pixel past it: err is how far the line is from the next
+     * step across. */
+    int pitch = sf->pitch, x = flip ? x1 : x0, y = flip ? y1 : y0, den = 2 * n, err = n - 1, every, more, inc;
+    if (dx >= ady) {
+        every = bypp;
+        more = dy < 0 ? -pitch : pitch;
+        inc = 2 * ady;
+        if (flip) {
+            err += 2 * dy;
+            x++;
+            if (err < 0) { err += den; y--; }
+            else if (err >= den) { err -= den; y++; }
+        }
+        if (dy < 0)
+            err = den - 1 - err;
+    } else {
+        every = dy > 0 ? pitch : -pitch;
+        more = bypp;
+        inc = 2 * dx;
+        if (flip) {
+            y += dy > 0 ? 1 : -1;
+            err += dy > 0 ? inc : -inc;
+            if (err < 0) { err += den; x++; }
+            else if (err >= den) { err -= den; x++; }
+        }
+        if (dy < 0)
+            err = den - 1 - err;
+    }
+    u8 *p = sf->bits + y * pitch + x * bypp;
+    u32 v = s->fg;
+    int both = every + more;
+    err -= den;                         /* the sign tells when it is full */
+#define WALK(T)                                                         \
+    for (;;) {                                                          \
+        *(T *)p = (T)v;                                                 \
+        if (!--n)                                                       \
+            return 1;                                                   \
+        if ((err += inc) >= 0) { err -= den; p += both; }               \
+        else p += every;                                                \
+    }
+    if (bypp == 1) WALK(u8)
+    if (bypp == 2) WALK(u16)
+    WALK(u32)
+#undef WALK
 }
 
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
@@ -561,6 +748,36 @@ void stroke_pixel(struct stroke *s, int x, int y)
     s->k = (s->k + 1) & 31;
 }
 
+/* n such pixels, near each other */
+void stroke_pixels(struct stroke *s, const POINT *p, int n)
+{
+    if (!s->d || s->failed || n < 1)
+        return;
+    struct dc *d = s->d;
+    struct surf *sf = d->s;
+    int bypp = sf->bpp >> 3, plain = s->mask == 0xFFFFFFFF && d->rop2 == R2_COPYPEN && bypp && bypp != 3;
+    if (!plain) {
+        for (int i = 0; i < n; i++)
+            stroke_pixel(s, p[i].x, p[i].y);
+        return;
+    }
+    wait_chip(s);
+    s->k = (s->k + n) & 31;
+    u8 *bits = sf->bits;
+    int pitch = sf->pitch;
+    u32 v = s->fg;
+    const RECT *r = NULL;
+    for (; n > 0; n--, p++) {
+        int x = p->x, y = p->y;
+        if ((!r || !rc_in(r, x, y)) && !(r = gdi_hit(d, NULL, x, y)))
+            continue;
+        u8 *q = bits + y * pitch;
+        if (bypp == 1) q[x] = (u8)v;
+        else if (bypp == 2) ((u16 *)q)[x] = (u16)v;
+        else ((u32 *)q)[x] = v;
+    }
+}
+
 /* the nib vertex (angle (k + 0.5) * 22.5 degrees, clockwise on screen
  * from the right) for a side facing nx, ny */
 static int sector(long long nx, long long ny)
@@ -648,10 +865,14 @@ void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (!s->d || s->failed)
         return;
+    /* a long straight line on the screen is a rectangle for the chip */
+    int screen = s->d->s->is_screen;
+    if (s->w == 1 && !screen && thin_plain(s, x0, y0, x1, y1))
+        return;
     POINT p[2] = { { x0, y0 }, { x1, y1 } };
     if (s->w > 1)
         wide(s, x0, y0, x1, y1);
-    else if (!stroke_driver(s, p, 2))
+    else if (!stroke_driver(s, p, 2) && ((x0 == x1 ? iabs(y1 - y0) > 8 : y0 == y1 && iabs(x1 - x0) > 8) || !thin_plain(s, x0, y0, x1, y1)))
         thin(s, x0, y0, x1, y1);
 }
 
@@ -681,7 +902,7 @@ void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *
         if (stroke_driver(&s, q, n + 1))
             return;
     }
-    for (int i = 1; i < n && stroke_turn(&s); i++)
+    for (int i = 1; i < n && (!turns_due(t) || stroke_turn(&s)); i++)
         stroke_seg(&s, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y);
     if (closed && n > 1)
         stroke_seg(&s, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y);

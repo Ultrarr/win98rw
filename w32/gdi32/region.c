@@ -28,7 +28,7 @@ void area_free(struct area *a)
     area_init(a);
 }
 
-static int area_room(struct area *a, int n)
+int area_room(struct area *a, int n)
 {
     if (n <= a->cap)
         return 1;
@@ -59,8 +59,9 @@ int area_put(struct area *a, int l, int t, int r, int b)
 void area_band(struct area *a, int *above, int *band)
 {
     int n = a->n - *band, same = n && n == *band - *above && a->r[*above].bottom == a->r[*band].top;
-    for (int i = 0; same && i < n; i++)
-        same = a->r[*above + i].left == a->r[*band + i].left && a->r[*above + i].right == a->r[*band + i].right;
+    const RECT *p = &a->r[*above], *q = &a->r[*band];
+    for (int i = 0; same && i < n; i++, p++, q++)
+        same = p->left == q->left && p->right == q->right;
     if (same) {
         int bottom = a->r[*band].bottom;
         a->n = *band;
@@ -74,15 +75,17 @@ void area_band(struct area *a, int *above, int *band)
 
 void area_fit(struct area *a)
 {
-    rc_set(&a->box, 0, 0, 0, 0);
-    if (!a->n)
+    if (!a->n) {
+        rc_set(&a->box, 0, 0, 0, 0);
         return;
-    a->box = a->r[0];
-    a->box.bottom = a->r[a->n - 1].bottom;
-    for (int i = 1; i < a->n; i++) {
-        a->box.left = imin(a->box.left, a->r[i].left);
-        a->box.right = imax(a->box.right, a->r[i].right);
     }
+    const RECT *r = a->r, *e = r + a->n;
+    int left = r->left, right = r->right;
+    for (r++; r < e; r++) {
+        if (r->left < left) left = r->left;
+        if (r->right > right) right = r->right;
+    }
+    rc_set(&a->box, left, a->r->top, right, e[-1].bottom);
 }
 
 void area_rect(struct area *a, int l, int t, int r, int b)
@@ -131,55 +134,122 @@ static int band_end(const struct area *a, int i)
     return i;
 }
 
+/* the rows from top to bottom of the rectangles r up to e, added to out,
+ * which has room for them */
+static void rows_put(struct area *out, const RECT *r, const RECT *e, int top, int bottom)
+{
+    RECT *o = &out->r[out->n];
+    out->n += (int)(e - r);
+    for (; r < e; r++, o++)
+        rc_set(o, r->left, top, r->right, bottom);
+}
+
+/* The same rows of what two bands make together; want: bit (in b) * 2 +
+ * (in a) is in the result. A band's edges are every second number of its
+ * rectangles. */
+static void rows_mix(struct area *out, const RECT *a, const RECT *ae, const RECT *b, const RECT *be, int top, int bottom, int want)
+{
+    RECT *o = &out->r[out->n];
+    /* first those that end before the other band begins */
+    const int left_a = a->left, left_b = b->left;
+    for (; a < ae && a->right < left_b; a++)
+        if (want >> 1 & 1) {
+            rc_set(o, a->left, top, a->right, bottom);
+            o++;
+        }
+    for (; b < be && b->right < left_a; b++)
+        if (want >> 2 & 1) {
+            rc_set(o, b->left, top, b->right, bottom);
+            o++;
+        }
+    const LONG *p = &a->left, *pe = &ae->left, *q = &b->left, *qe = &be->left;
+    int inside = 0, was = 0, start = 0;
+    while (p < pe && q < qe) {
+        int x = *p, z = *q, next = x < z ? x : z;
+        if (x <= z) {
+            inside ^= 1;
+            p += 2;
+        }
+        if (z <= x) {
+            inside ^= 2;
+            q += 2;
+        }
+        int now = want >> inside & 1;
+        if (now == was)
+            continue;
+        was = now;
+        if (now) {
+            start = next;
+        } else {
+            rc_set(o, start, top, next, bottom);
+            o++;
+        }
+    }
+    out->n = (int)(o - out->r);
+    /* and what one band has right of the other's end */
+    int one = p < pe;
+    if (p >= pe && q >= qe)
+        return;
+    if (!one) {
+        p = q;
+        pe = qe;
+    }
+    if (!(want >> (one ? 1 : 2) & 1))
+        return;
+    if (was) {                          /* in the middle of a rectangle */
+        area_put(out, start, top, *p, bottom);
+        p += 2;
+    }
+    rows_put(out, (const RECT *)p, (const RECT *)pe, top, bottom);
+}
+
 /* out = a mode b (RGN_AND, _OR, _XOR, _DIFF), all three different areas */
 static int area_mix(struct area *out, const struct area *a, const struct area *b, int mode)
 {
-    static const u8 truth[5] = { 0, 8, 14, 6, 2 };      /* bit (in b) * 2 + (in a) is in the result */
-    const struct area *s[2] = { a, b };
-    int at[2] = { 0, 0 }, end[2], above = 0, band = 0, y = -0x7FFFFFFF - 1;
+    static const u8 truth[5] = { 0, 8, 14, 6, 2 };      /* rows_mix's want */
+    int want = truth[mode], above = 0, band = 0, y = -0x7FFFFFFF - 1;
+    const RECT *p = a->r, *pe = p + a->n, *q = b->r, *qe = q + b->n;    /* what is left of them */
+    const RECT *pn = a->n ? p + band_end(a, 0) : p, *qn = b->n ? q + band_end(b, 0) : q;    /* their next bands */
+    int left = 0x7FFFFFFF, right = -0x7FFFFFFF;
     out->n = 0;
-    for (int k = 0; k < 2; k++)
-        end[k] = s[k]->n ? band_end(s[k], 0) : 0;
-    while (at[0] < a->n || at[1] < b->n) {
+    if (a->n + b->n > AREA_OWN && !area_room(out, a->n + b->n))
+        return 0;
+    while (p < pe || q < qe) {
         /* the rows from y on in which neither band begins or ends */
-        int top = 0x7FFFFFFF, bottom = 0x7FFFFFFF, in[2];
-        for (int k = 0; k < 2; k++)
-            if (at[k] < s[k]->n)
-                top = imin(top, imax(y, s[k]->r[at[k]].top));
-        for (int k = 0; k < 2; k++) {
-            in[k] = at[k] < s[k]->n && s[k]->r[at[k]].top <= top;
-            if (at[k] < s[k]->n)
-                bottom = imin(bottom, in[k] ? s[k]->r[at[k]].bottom : s[k]->r[at[k]].top);
-        }
-        /* along them from edge to edge */
-        int i[2] = { at[0] * 2, at[1] * 2 }, e[2] = { in[0] ? end[0] * 2 : 0, in[1] ? end[1] * 2 : 0 };
-        int inside = 0, was = 0, start = 0;
-        while (i[0] < e[0] || i[1] < e[1]) {
-            int x[2];
-            for (int k = 0; k < 2; k++)
-                x[k] = i[k] >= e[k] ? 0x7FFFFFFF : i[k] & 1 ? s[k]->r[i[k] / 2].right : s[k]->r[i[k] / 2].left;
-            int next = imin(x[0], x[1]);
-            for (int k = 0; k < 2; k++)
-                if (i[k] < e[k] && x[k] == next) {
-                    inside ^= 1 << k;
-                    i[k]++;
-                }
-            int now = truth[mode] >> inside & 1;
-            if (now && !was)
-                start = next;
-            else if (was && !now && !area_put(out, start, top, next, bottom))
-                return 0;
-            was = now;
+        int pt = p < pe ? imax(y, p->top) : 0x7FFFFFFF, qt = q < qe ? imax(y, q->top) : 0x7FFFFFFF;
+        int top = imin(pt, qt), bottom = 0x7FFFFFFF, pin = p < pe && pt == top, qin = q < qe && qt == top;
+        if (p < pe)
+            bottom = pin ? p->bottom : p->top;
+        if (q < qe)
+            bottom = imin(bottom, qin ? q->bottom : q->top);
+        int room = out->n + (int)(pn - p) + (int)(qn - q);
+        if (room > out->cap && !area_room(out, room))
+            return 0;
+        if (pin && qin)
+            rows_mix(out, p, pn, q, qn, top, bottom, want);
+        else if (want >> (pin ? 1 : 2) & 1)
+            rows_put(out, pin ? p : q, pin ? pn : qn, top, bottom);
+        if (out->n > band) {
+            left = imin(left, out->r[band].left);
+            right = imax(right, out->r[out->n - 1].right);
         }
         area_band(out, &above, &band);
         y = bottom;
-        for (int k = 0; k < 2; k++)
-            if (in[k] && s[k]->r[at[k]].bottom == bottom) {
-                at[k] = end[k];
-                end[k] = at[k] < s[k]->n ? band_end(s[k], at[k]) : at[k];
-            }
+        if (pin && p->bottom == bottom) {
+            p = pn;
+            if (p < pe)
+                pn = a->r + band_end(a, (int)(p - a->r));
+        }
+        if (qin && q->bottom == bottom) {
+            q = qn;
+            if (q < qe)
+                qn = b->r + band_end(b, (int)(q - b->r));
+        }
     }
-    area_fit(out);
+    if (out->n)
+        rc_set(&out->box, left, out->r->top, right, out->r[out->n - 1].bottom);
+    else
+        rc_set(&out->box, 0, 0, 0, 0);
     return 1;
 }
 
@@ -188,7 +258,13 @@ int area_combine(struct area *d, const struct area *a, const struct area *b, int
 {
     struct area out;
     area_init(&out);
-    int ok = area_mix(&out, a, b, mode) && area_copy(d, &out);
+    int ok = area_mix(&out, a, b, mode);
+    if (ok && out.n > d->cap && out.r != out.own) {     /* d takes the list over */
+        area_free(d);
+        *d = out;
+        return 1;
+    }
+    ok = ok && area_copy(d, &out);
     area_free(&out);
     return ok;
 }
