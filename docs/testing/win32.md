@@ -1346,6 +1346,8 @@ Then the script checks the disk, and the file after a restart, as above. Require
 `ARGS=quick` runs the shorter half of the timings.
 `memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
 for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
+`tight` (`RAM=8 FLUSHGAP_TIMEOUT=300`, about 2 minutes) keeps ten sixteenths of the memory filled, writes 5 MB and inverts a bitmap that is in the swap file, by lines and
+in one call, alone and next to the busy thread. [Results](../BENCH.md#with-all-memory-taken).
 
 ### Pauses while DLLs load
 

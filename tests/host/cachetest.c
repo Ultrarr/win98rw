@@ -168,6 +168,7 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *data)
 
 int cddisk_probe(u32 dev, u32 lba, u32 n) { (void)lba; (void)n; assert(dev < 2); return 0; }
 u64 disk_sectors(u32 dev) { assert(dev < 2); return SECTORS; }
+static u32 reads;
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
     ata_quiesce();
@@ -177,6 +178,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         transfers += n;
         if (failed & (1u << dev))
             return -1;
+    } else {
+        reads += n;
     }
     if (write && request) {
         assert(!refused && lba == 0 && n == request && prefix <= n);
@@ -646,10 +649,36 @@ static void borrow(void)
     bc_others(0);
     assert(!bc_flush(-1) && !memcmp(other_disk + 64 * 512, data + 64 * 512, (SECTORS - 64) * 512));
     assert(bc_reclaim(~0u) && !nlent && bc_past(64));
+    /* With nothing to borrow such a write goes through the cache proper. */
     bc_others(1);
-    spare = X_SMALL_LEAVE + X_SMALL - 1;
-    assert(bc_past(64));
+    spare = X_SMALL_LEAVE;
+    assert(!bc_past(64) && bc_mark() == bc_capacity() / 2);
+    memset(other_disk + 64 * 512, 0, 128 * 512);
+    transfers = 0;
+    assert(!bc_write(1, 64, 64, data + 64 * 512) && !bc_write(1, 128, 64, data + 128 * 512));
+    assert(!transfers && !nlent && bc_dirty_count() == 128);
+    assert(!bc_flush(-1) && !memcmp(other_disk + 64 * 512, data + 64 * 512, 128 * 512));
+    /* It takes its own entries again: a table that was read stays, also
+     * after more than the cache holds, written either way. */
+    for (int background = 0; background < 2; background++) {
+        bc_drop(0);
+        bc_drop(1);
+        assert(!bc_read(1, 0, 8, back_));
+        for (u32 dev = 0; dev < 2; dev++)
+            for (u32 i = 64; i < SECTORS; i += 64) {
+                assert(!bc_write(dev, i, 64, data + i * 512));
+                if (background)
+                    assert(bc_pump());
+                assert(!bc_flush(-1));
+            }
+        reads = 0;
+        assert(!bc_read(1, 0, 8, back_) && !reads);
+    }
+    bc_drop(0);
+    bc_drop(1);
+    memset(medium + 64 * 512, 0, (SECTORS - 64) * 512);
     bc_others(0);
+    assert(bc_past(64));
     bc_hint(0);
     /* Programs that read the disk are left alone for a second, then a
      * batch goes. */

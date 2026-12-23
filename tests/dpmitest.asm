@@ -684,8 +684,9 @@ pm32:
         ; 23: a DOS VM's DPMI memory has a limit (half the RAM: 16 MiB with
         ; 32 MiB, 32 MiB with 64 MiB): 1 MiB blocks until the host refuses, then the
         ; machine still has memory, as System Shock wants. The limit is also
-        ; at most the free memory less 4 MiB: on the 20 MB 486 that is about
-        ; 8 MiB and moves with what the earlier tests left, so 4 is the floor
+        ; at most the free memory less 4 MiB. On the 20 MB 486 that moves with
+        ; what runs beside it: GUITEST, which opens a DOS window at its end, has
+        ; 7 to 9 MiB left by then, more tests in it leave less. So 2 is the floor
         xor     ebp, ebp
 .a23:   mov     ax, 0501h
         mov     bx, 10h
@@ -715,7 +716,7 @@ pm32:
         jmp     .r23
 .c23:   cmp     dword [n23], 64
         jae     .f23
-        cmp     dword [n23], 4
+        cmp     dword [n23], 2
         jb      .f23
         cmp     dword [meminfo], 100000h
         jb      .f23
