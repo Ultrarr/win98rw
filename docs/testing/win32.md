@@ -1447,6 +1447,46 @@ an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `Get
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
 
+### Wide character calls
+
+GUITEST check 105 ([frames.c](../../tests/guitest/frames.c)) and W32TEST check 152. Windows 98 SE exports
+most W calls of KERNEL32 as stubs, but these work there, and programs call them after they saw Windows 98
+(Unreal's CORE.DLL stops at once without the first):
+
+- `GetCommandLineW` gives a copy of the command line in 16 bits, at the same address every time.
+- `EnumResourceTypesW`, `EnumResourceNamesW` and `EnumResourceLanguagesW` work like the A calls. A type or name
+  that is a number is passed as the number, the others as strings; the type and name the caller gave are passed
+  on as given. The result is the callback's last one, and `FALSE` with the last error untouched when the module
+  has no such type or name.
+- `GetProcessVersion` is the subsystem version in the EXE's header.
+
+### Frames and static controls
+
+GUITEST check 104 ([frames.c](../../tests/guitest/frames.c)): what the system itself makes of a window's style
+and size on Windows 98 SE.
+
+- `WS_EX_WINDOWEDGE` is the system's. It is there with `WS_EX_DLGMODALFRAME`, and with `WS_DLGFRAME` or
+  `WS_THICKFRAME` unless a child or popup window has `WS_EX_STATICEDGE`. Asking for it or taking it away with
+  `SetWindowLong` does nothing. `WM_NCCREATE` is told the edge the style asked for.
+- `WS_EX_DLGMODALFRAME` does not add `WS_DLGFRAME`: with `WS_BORDER` it makes no title bar.
+- A top-level window always has `WS_CLIPSIBLINGS`, also after `SetWindowLong`.
+- A static control takes the size of its bitmap or icon plus its own frame, when it is made with one and at each
+  `STM_SETIMAGE` or `STM_SETICON`; without a picture its size becomes 0. `SS_CENTERIMAGE` keeps the size,
+  `SS_REALSIZEIMAGE` does not.
+- `SS_ETCHEDHORZ`, `SS_ETCHEDVERT` and `SS_SUNKEN` are a `WS_EX_STATICEDGE`. An etched line is 2 pixels thick and as
+  long as the client area was.
+- Every dialog of a program made for Windows 4.0 has `DS_3DLOOK`: `WS_EX_CONTROLPARENT`, and
+  `WS_EX_CLIENTEDGE` in place of `WS_BORDER` on its controls.
+- `WM_GETDLGCODE` of an owner-draw button is `DLGC_BUTTON` alone, so the default border never changes its kind.
+- Dialog units are rounded to the nearest pixel, a half up.
+- With one of `WS_MINIMIZEBOX` and `WS_MAXIMIZEBOX` both buttons are in the title bar, the other one greyed.
+- The title bar has the class's or the generic icon, with a modal frame only one set by `WM_SETICON`.
+
+Not copied: a title bar is one pixel lower than SE's, a sizing border without `WS_BORDER` or `WS_DLGFRAME` one
+pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window. `CS_SAVEBITS` does
+nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
+([H18](../plan/win32.md)).
+
 ### List boxes and combo boxes
 
 GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down

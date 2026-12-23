@@ -237,7 +237,10 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         return TRUE;
     case SPI_SETMOUSE:
         if (!pv) return FALSE;
-        memcpy(mouse_params, pv, sizeof mouse_params);
+        /* kept in 16 bits, as Windows 98 does: Unreal asks for level 10000h
+         * while it has the mouse and gets none */
+        for (int i = 0; i < 3; i++)
+            mouse_params[i] = (short)((int *)pv)[i];
         return TRUE;
     case SPI_GETMOUSESPEED:
         if (!pv) return FALSE;

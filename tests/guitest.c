@@ -1678,6 +1678,7 @@ void __stdcall start(void)
     test_clicks();
     test_texts();
     test_commctl();
+    test_frames(w);
     test_listview();
     test_strange(w);
     test_limits(inst);

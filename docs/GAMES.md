@@ -44,6 +44,7 @@ setup program where it has one.
 | Carmageddon (`CARM95.EXE`) | setup, menus, a race | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
 | Carmageddon 2 | US CD: setup, the registration program, the launcher. GOG 2.1.0.28 (the 1998 executables without protection, GOG's wrapper DLLs removed): `CARMA2_SW.EXE` intro movies, menus, a race in 640x480x8 with DirectSound and the DirectInput keyboard, the race menu, Quit, a second start from Start > Run (on 4c79a5f) | #213, #569 | the CD's SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass; no CD music (the GOG copy plays OGG files through its own `WINMM.DLL`); `CARMA2_HW.EXE` needs 3dfx Glide (`glide2x`), which win98rw does not have |
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
+| Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | software renderer only: OpenGL and Glide are not there and the game's Direct3D was not tried. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
@@ -82,6 +83,37 @@ What Brood War needed:
 SE had no sound driver in this machine, so the sound was heard on win98rw
 only: speech, music and effects went to the Sound Blaster 16 without
 gaps. Multiplayer was not tried: win98rw has no network.
+
+### Unreal Gold
+
+B16, on QEMU (Pentium MMX, 64 MiB, Cirrus, Sound Blaster 16) on win98rw and
+on Windows 98 SE with the same files: the GOG installer 2.0.0.6 unpacked,
+without GOG's Glide and launcher files. `UNREAL.EXE` itself is the original
+version 226. Start it from its `SYSTEM` folder and choose "Software
+Rendering Support".
+
+| `-icount shift=3`, 640x480x16 | win98rw | Windows 98 SE |
+|---|---|---|
+| `timedemo 1`, first view of the level `Vortex2` | 7.07 fps | 6.48 fps |
+| Start-up time in `Unreal.log` | 9.4 s | 9.8 s |
+| Quick save in the same view | 2.63 s | 2.57 s |
+
+What the game needed:
+
+- [`GetCommandLineW`](testing/win32.md#wide-character-calls): it stopped in
+  `CORE.DLL` at the start.
+- [Pictures and lines of static controls](testing/win32.md#frames-and-static-controls)
+  in the settings window and the title picture.
+- [The mouse level 10000h](MOUSE.md), which turns the speed up off: the
+  view turned twice as fast as on Windows 98 SE.
+
+Still different: the game deletes its title picture's bitmap while the
+window shows it. SE puts back what the settings window covered without
+painting (`CS_SAVEBITS`), win98rw paints and finds no picture. Later
+starts have no settings window and show the picture.
+
+Under `-icount` QEMU leaves holes of 10 ms in the recorded sound; without
+it the recordings of both systems have none.
 
 ### Installed games on QEMU
 

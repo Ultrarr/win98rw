@@ -6,6 +6,15 @@
 static int has_caption(struct wnd *w) { return (w->style & WS_CAPTION) == WS_CAPTION; }
 static int cap_h(struct wnd *w) { return w->exstyle & WS_EX_TOOLWINDOW ? 14 : 18; }
 
+/* WS_EX_WINDOWEDGE is the system's to set, by the frame the window has: a
+ * program that asks for it or takes it away is not heard (Windows 98 SE) */
+static DWORD edge_ex(DWORD style, DWORD ex)
+{
+    int frame = (style & (WS_DLGFRAME | WS_THICKFRAME)) &&
+                (!(ex & WS_EX_STATICEDGE) || !(style & (WS_CHILD | WS_POPUP)));
+    return (ex & WS_EX_DLGMODALFRAME) || frame ? ex | WS_EX_WINDOWEDGE : ex & ~WS_EX_WINDOWEDGE;
+}
+
 static int border_w(struct wnd *w)
 {
     if (w->style & WS_THICKFRAME) return 4;
