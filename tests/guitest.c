@@ -1664,6 +1664,7 @@ void __stdcall start(void)
     test_scrolls();
     test_edits(w);
     test_texts();
+    test_commctl();
     test_strange(w);
     test_limits(inst);
     test_depths(w, testmode);

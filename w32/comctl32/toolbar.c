@@ -375,7 +375,7 @@ static void remake_list(struct tb *t)
         return;
     if (t->il)
         ImageList_Destroy(t->il);
-    t->il = ImageList_Create(t->iw, t->ih, ILC_COLOR | ILC_MASK, 16, 16);
+    t->il = ImageList_Create(t->iw, t->ih, ILC_COLORDDB | ILC_MASK, 16, 16);
     t->il_own = 1;
     for (int i = 0; i < t->nblk; i++)
         add_images(t, &t->blk[i]);
@@ -421,7 +421,7 @@ static int add_bitmap(HWND h, struct tb *t, int n, const TBADDBITMAP *ab)
         return start;
     }
     if (!t->il) {
-        t->il = ImageList_Create(t->iw, t->ih, ILC_COLOR | ILC_MASK, 16, 16);
+        t->il = ImageList_Create(t->iw, t->ih, ILC_COLORDDB | ILC_MASK, 16, 16);
         t->il_own = 1;
     }
     add_images(t, k);

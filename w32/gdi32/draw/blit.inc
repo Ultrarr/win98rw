@@ -614,8 +614,14 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
               pal_screen_index(dd->pal, 0) != ~0u;
     if (use_map && !raw) {
         int n = 1 << src->bpp;
+        COLORREF bk = sdc ? sdc->bk : RGB(255, 255, 255);
+        /* the background as the source's own palette has it */
+        if (ds->bpp == 1 && src->pal_is_screen)
+            bk = px_rgb(src, bmp_color(src, bk, 1));
         for (int i = 0; i < n; i++) {
-            if (src->bpp == 1 && ds->bpp != 1)
+            if (ds->bpp == 1 && src->bpp > 1)   /* only the background is white */
+                map[i] = px_rgb(src, (u32)i) == bk;
+            else if (src->bpp == 1 && ds->bpp != 1)
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
             else if (own)
                 map[i] = pal_screen_index(dd->pal, px_rgb(src, (u32)i));

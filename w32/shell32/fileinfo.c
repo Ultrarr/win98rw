@@ -46,7 +46,7 @@ static HIMAGELIST system_list(int small)
     if (!create || !replace)
         return NULL;
     int s = small ? 16 : 32;
-    HIMAGELIST l = create(s, s, ILC_COLOR | ILC_MASK, SI_N, 8);
+    HIMAGELIST l = create(s, s, ILC_COLORDDB | ILC_MASK, SI_N, 8);
     for (int i = 0; l && i < SI_N; i++)
         replace(l, -1, shell_icon(i, small));
     sys_list[small] = l;
