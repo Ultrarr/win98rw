@@ -192,7 +192,7 @@ As the DDK describes, by the DRP's registration type:
   through `IOSMapIORSToI21`) if data were to follow, and with success if
   not: the client looks at the registers. The kernel's port routine
   polls the command and does not look at what it does to the disk. The
-  kernel's CD-ROM drives serve it too (#PRN): IDENTIFY PACKET DEVICE
+  kernel's CD-ROM drives serve it too (#680): IDENTIFY PACKET DEVICE
   (A1h) from the words read at the start, other commands as for a disk.
 - SMARTVSD.VXD counts a CD-ROM drive only if its DCB has bit 1 of
   `DCB_device_flags2` set, as ESDI_506.PDR sets it for an ATAPI drive,

@@ -5643,7 +5643,7 @@ synchronous wait. Physical 486 timing was not measured.
 ### G10a after G10c and G10d
 
 On 23 December 2026 the G10a event probe ran again on the kernel of
-#672 with the change of #PRN (QEMU 8.2.2, `-cpu 486`, 20 MiB, three fresh boots each):
+#672 with the change of #680 (QEMU 8.2.2, `-cpu 486`, 20 MiB, three fresh boots each):
 
 | Kernel | Order, peer | Order, contexts |
 |---|---|---|

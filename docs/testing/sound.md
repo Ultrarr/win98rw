@@ -733,7 +733,7 @@ still differs:
   ahead of the play cursor.
 - `GetCaps` reports our mixer's flags (F1Fh), not the driver's.
 - `WOM_DONE` of short 8-bit sounds at 11025 Hz comes 50 to 126 ms later
-  than on SE. #PRN brought it back to SE's times in most cases; the sound
+  than on SE. #680 brought it back to SE's times in most cases; the sound
   itself had a gap then, [see below](#es1688-waveout-against-windows-98-se).
 
 ### ES1688 waveOut against Windows 98 SE

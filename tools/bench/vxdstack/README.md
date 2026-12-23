@@ -8,7 +8,7 @@ thread while a driver waits or resume a faulted call. The separate
 [WAITVXD experiment](#run-a-win32-peer-while-waitvxd-waits) below
 allows a single peer to run during a wait.
 
-The anchors of `queue.py` match the kernel of 23 December 2026 (#PRN).
+The anchors of `queue.py` match the kernel of 23 December 2026 (#680).
 Those of `queue_k32.py` are KERNEL32's of #544; it refuses today's
 `w32/kernel32` until they are updated.
 
