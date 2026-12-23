@@ -478,7 +478,7 @@ a single long call. Not started, with the longest gap on the 486:
   Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
 - **Typing into a long text**: breaking 30000 characters into lines after a change
-  (about 70 ms for each character typed; SE 7 ms). Done (#PR):
+  (about 70 ms for each character typed; SE 7 ms). Done ([#577](https://github.com/Ultrarr/win98rw/pull/577)):
   [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
   the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
