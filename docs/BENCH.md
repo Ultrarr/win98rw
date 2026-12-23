@@ -5198,7 +5198,9 @@ The same probe on main `a4627b7` and on the change (@PR@), three runs each, thre
 - **The first sound.** WINMM looked for the sound card with one driver DLL after the other, all inside one call. Their files are now
   read while others run, and others run between two cards.
 - **The first window.** CreateProcess read the program's headers, and USER32 the outlines of the title's letters. Liberation's Cyrillic
-  letters are composites of Latin ones, whose outlines were not asked for ahead.
+  letters are composites of Latin ones, whose outlines were not asked for ahead. After main was merged (#668 to #674) the pause was back at 51 to
+  57 ms in nine runs: USER32 had grown, and one function of the title's painting was now alone on a page that nobody had used. The first
+  window with a caption therefore brings in that code itself (`frame_ahead`). Six runs of the merged build: 15 to 19 ms.
 - **Big writes with 8 MiB.** It was not the write. The program's `VirtualAlloc` for its data made the swap file and waited until the disk cache had written
   out the memory it had borrowed. Which row shows it depends on which allocation comes at the wrong time: 1 MiB calls in the
   table above, 64 KiB here. Both now happen [in the background](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others).

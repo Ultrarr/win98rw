@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 #include "ddepriv.h"
+#include "../lib/ahead.h"
 
 static struct dyntab wn_tab = DYNTAB_INIT(struct wnd *, MAX_WND);
 #define wins ((struct wnd **)wn_tab.base)

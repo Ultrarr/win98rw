@@ -734,7 +734,8 @@ come. The function then does its work as always and finds them in the cache. So 
 - WINMM and DSOUND, at the first call: the driver DLL of each sound card, one after the other until one finds its card
   (`card_ahead`). The search for the card also goes card by card, and others run between two of them.
 - `CreateWindowEx` with a caption and `SetWindowText`: the glyphs of the title font. A composite glyph's parts
-  come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones.
+  come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones. The first
+  such window also brings in the pages of USER32 that paint the frame (`frame_ahead`).
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.
