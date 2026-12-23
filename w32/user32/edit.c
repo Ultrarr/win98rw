@@ -34,6 +34,7 @@ struct edit {
     int modified, focus;
     int given;                      /* the program knows the buffer (EM_GETHANDLE) */
     char pass;
+    int one;                        /* one line, where a line end is characters like others */
     int wrap, width;                /* breaks long lines; the text's width in pixels */
     int widest;                     /* the widest line in pixels, -1: to be found */
     struct lines ls;                /* where the lines start; n 0: to be found again */
@@ -41,6 +42,8 @@ struct edit {
     struct undo un;
     int late;                       /* the caret moves after the next WM_PAINT */
     int still;                      /* the text changes: 1, the caret waits; 2, and has to move */
+    EDITWORDBREAKPROCA word_proc;   /* the program's own words (EM_SETWORDBREAKPROC), or NULL */
+    int words, wa, wb;              /* the mouse selects by words after a double click on wa..wb */
     int in_dlg;                     /* a dialog asked with a message (WM_GETDLGCODE): its keys are for us */
 };
 
@@ -115,6 +118,19 @@ static int add_line(struct lines *t, int start)
     return 1;
 }
 
+/* where a line breaks whose character at i is over the edge, by the words of the program */
+static int own_break(struct edit *e, int start, int i)
+{
+    if (e->word_proc(e->buf, i, e->len, WB_ISDELIMITER))
+        return i + 1;
+    if (e->word_proc(e->buf, i - 1, e->len, WB_ISDELIMITER))
+        return i;
+    int p = e->word_proc(e->buf, i, e->len, WB_LEFT);
+    if (p <= start || p > i)
+        return i;                           /* the word breaks inside */
+    return p < e->len && e->buf[p] == ' ' ? p + 1 : p;
+}
+
 /* where the line after the one at start begins, -1 if that is the last.
  * Only the text from start on counts, so a line that starts at the same
  * character as before an edit further up is followed by the same lines. */
@@ -122,12 +138,22 @@ static int next_line(struct edit *e, int start)
 {
     const char *s = e->buf;
     int len = e->len, width = e->width, brk = start, x = 0, n;
+    if (e->one)
+        return -1;
     if (!e->wrap || width <= 0) {
         for (int i = start; i < len; i++)
             if (s[i] == '\n' && (i + 1 == len || (i > start && s[i - 1] == '\r')))
                 return i + 1;
         return -1;
     }
+    for (int i = start; e->word_proc && i < len; i++) {
+        if ((n = line_end(s, len, i)) != 0)
+            return i + n;
+        if ((x = next_x(e, x, s[i])) > width && i > start)
+            return own_break(e, start, i);
+    }
+    if (e->word_proc)
+        return -1;
     for (int i = start; i < len; i++) {
         u8 c = (u8)s[i];
         if (c > ' ') {                      /* most of a text: the other tests are not for it */
@@ -289,7 +315,7 @@ static int line_x(struct edit *e, int start, int end)
 static int col_of(struct edit *e, int pos)
 {
     int start = line_start_at(e, pos), end = e->side ? line_end_at(e, pos) : 0;
-    if (pos < e->len && e->buf[pos] == '\n' && end_before(e->buf, pos + 1))
+    if (!e->one && pos < e->len && e->buf[pos] == '\n' && end_before(e->buf, pos + 1))
         pos = pos + 1 - end_before(e->buf, pos + 1);
     return text_w(e, start, imax(pos, start), 0) + line_x(e, start, end);
 }
@@ -323,7 +349,7 @@ static int widest(struct edit *e)
         int m = 0, x = 0;
         for (int i = 0; i < e->len; i++) {
             char c = e->buf[i];
-            if (c == '\r' && line_end(e->buf, e->len, i)) {
+            if (!e->one && c == '\r' && line_end(e->buf, e->len, i)) {
                 i += line_end(e->buf, e->len, i) - 1;
                 x = 0;
             } else
@@ -1233,7 +1259,7 @@ static void show_sel_moved(struct wnd *w, int had_sel)
 static void move_caret(struct wnd *w, int pos, int extend, int tail)
 {
     struct edit *e = E(w);
-    int back = pos < sel_lo(e), had_sel = sel_lo(e) != sel_hi(e);
+    int back = pos < e->caret, had_sel = sel_lo(e) != sel_hi(e);
     pos = imax(imin(pos, e->len), 0);
     /* never leave the caret inside a line end */
     for (int k = 1; k < 3 && multi(w); k++)
@@ -1252,19 +1278,83 @@ static void move_caret(struct wnd *w, int pos, int extend, int tail)
 }
 static void move_to(struct wnd *w, int pos, int extend) { move_caret(w, pos, extend, 0); }
 
-static int is_word(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (u8)c >= 0xC0; }
+/* ------------------------------------------------------------------ words
+ *
+ * A word is what stands between blanks (spaces and tabs), punctuation
+ * included, with the blanks after it. A line end is a word of its own, a
+ * single \r (or several) starts one and a single \n ends it. EM_SETWORDBREAKPROC
+ * replaces these rules. */
 
-static int word_left(struct edit *e, int p)
+static int blank(char c) { return c == ' ' || c == '\t'; }
+/* the start of the line end that p is in or, with after, behind; -1: none */
+static int line_end_around(struct edit *e, int p, int after)
 {
-    while (p > 0 && !is_word(e->buf[p - 1])) p--;
-    while (p > 0 && is_word(e->buf[p - 1])) p--;
+    for (int q = imax(p - 3, 0); q < p + !after; q++)
+        if (line_end(e->buf, e->len, q) + after > p - q)
+            return q;
+    return -1;
+}
+/* the program's function, whose answer has to be in the text */
+static int ask_word(struct edit *e, int p, int what)
+{
+    return imax(imin(e->word_proc(e->buf, p, e->len, what), e->len), 0);
+}
+static int cr_starts(const char *s, int p) { return s[p] == '\r' && (!p || s[p - 1] != '\r'); }
+/* the start of the word that p is behind or in */
+static int word_before(struct edit *e, int p)
+{
+    const char *s = e->buf;
+    if (e->word_proc)
+        return ask_word(e, p, WB_LEFT);
+    while (p > 0 && blank(s[p - 1]))
+        p--;
+    int q = line_end_around(e, p, 1);
+    if (q >= 0)
+        return q;
+    for (q = p; p > 0 && !blank(s[p - 1]) && (p == q || s[p - 1] != '\n');)
+        if (cr_starts(s, --p))
+            break;
     return p;
 }
-static int word_right(struct edit *e, int p)
+/* the end of the word that p is in or behind, after its blanks */
+static int word_after(struct edit *e, int p)
 {
-    while (p < e->len && is_word(e->buf[p])) p++;
-    while (p < e->len && !is_word(e->buf[p]) && e->buf[p] != '\r' && e->buf[p] != '\n') p++;
+    const char *s = e->buf;
+    p = imin(p, e->len);
+    if (e->word_proc)
+        return ask_word(e, p, WB_RIGHT);
+    int q = line_end_around(e, p, 0);
+    if (q >= 0)
+        return q < p ? q + line_end(s, e->len, q) : p;
+    while (p < e->len && !blank(s[p]) && !cr_starts(s, p) && !(p && s[p - 1] == '\n'))
+        p++;
+    while (p < e->len && blank(s[p]))
+        p++;
     return p;
+}
+/* the start of the word of the character at p, of the next one if that is a blank */
+static int word_at(struct edit *e, int p)
+{
+    const char *s = e->buf;
+    if (p >= e->len)
+        return e->len;
+    if (e->word_proc ? e->word_proc(e->buf, p, e->len, WB_ISDELIMITER) : blank(s[p]))
+        return word_after(e, p);
+    if (e->word_proc)
+        return word_before(e, p);
+    int q = line_end_around(e, p, 0);
+    if (q >= 0)
+        return q;
+    if (!p || blank(s[p - 1]) || s[p - 1] == '\n' || cr_starts(s, p))
+        return p;
+    return word_before(e, p);
+}
+/* the word at a point of the text that the mouse takes: the one before a
+ * place between two, but at the start of a line the first one there */
+static int word_clicked(struct wnd *w, int p, int line)
+{
+    struct edit *e = E(w);
+    return p == line_index(e, line) ? word_at(e, p) : word_before(e, p);
 }
 
 /* The keys up and down, and a page of them. A caret that is out of sight comes
@@ -1277,7 +1367,7 @@ static void line_move(struct wnd *w, int lines, int extend, int page)
         e->tail = 0;
     int target = imax(imin(caret_line(e) + lines, e->top + visible_lines(e)), e->top - 1);
     int start = line_index(e, imax(imin(target, line_count(e) - 1), 0));
-    int end = line_end_at(e, start), pos = pos_of_col(e, start, end, caret_col(e), 0);
+    int end = line_end_at(e, start), pos = pos_of_col(e, start, end, caret_col(e), 1);
     move_caret(w, pos, extend, pos == end);
 }
 
@@ -1286,20 +1376,22 @@ static void key_down(struct wnd *w, int vk)
     struct edit *e = E(w);
     int shift = (GetKeyState(VK_SHIFT) & 0x80) != 0, ctrl = (GetKeyState(VK_CONTROL) & 0x80) != 0;
     int p = e->caret;
+    if (!multi(w))                          /* one line: up is left, down is right */
+        vk = vk == VK_UP ? VK_LEFT : vk == VK_DOWN ? VK_RIGHT : vk;
     switch (vk) {
     case VK_LEFT:
-        if (!shift && sel_lo(e) != sel_hi(e) && !ctrl) { move_to(w, sel_lo(e), 0); return; }
-        p = ctrl ? word_left(e, p) : p - 1;
+        p = !ctrl ? p - 1 : p ? word_before(e, p) : 0;
+        if (ctrl && e->word_proc && e->caret)
+            word_after(e, p + 1);           /* Windows 98 asks for the whole word */
         move_to(w, p, shift);
         return;
     case VK_RIGHT:
-        if (!shift && sel_lo(e) != sel_hi(e) && !ctrl) { move_to(w, sel_hi(e), 0); return; }
-        if (ctrl) p = word_right(e, p);
-        else p += imax(line_end(e->buf, e->len, p), 1);
+        if (ctrl) p = p < e->len ? word_after(e, word_at(e, p) + 1) : p;
+        else p += imax(e->one ? 0 : line_end(e->buf, e->len, p), 1);
         move_to(w, p, shift);
         return;
     case VK_UP: case VK_DOWN:
-        if (!multi(w))
+        if (ctrl)
             return;
         line_move(w, vk == VK_UP ? -1 : 1, shift, 0);
         return;
@@ -1440,7 +1532,13 @@ static int pos_at(struct wnd *w, int x, int y, int *at)
 static void point_at(struct wnd *w, LPARAM lp, int extend)
 {
     int line, p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), &line);
-    move_caret(w, p, extend, line_of(E(w), p) > line);
+    struct edit *e = E(w);
+    if (e->words) {                         /* whole words, and always the first one */
+        int back = p <= e->wa;
+        p = back ? imin(word_at(e, p), e->wa) : imax(word_after(e, word_before(e, p) + 1), e->wb);
+        e->anchor = back ? e->wb : e->wa;
+    }
+    move_caret(w, p, extend, line_of(e, p) == line + 1);
 }
 
 /* WM_VSCROLL, WM_HSCROLL and EM_SCROLL: how far the text moved, in lines or
@@ -1527,6 +1625,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         e->side = (int)(w->style & (ES_CENTER | ES_RIGHT));
         if (e->side == (ES_CENTER | ES_RIGHT))
             e->side = ES_CENTER;
+        e->one = !multi(w);
         e->wrap = multi(w) && (e->side || !(w->style & (ES_AUTOHSCROLL | WS_HSCROLL)));
         /* without the sunken edge the frame is part of the client area */
         if ((w->style & WS_BORDER) && !(w->exstyle & WS_EX_CLIENTEDGE)) {
@@ -1623,6 +1722,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             key_char(w, (int)(u8)wp);
         return 1;
     case WM_LBUTTONDOWN: {
+        e->words = 0;
         int line, p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), &line), had = e->focus;
         if (multi(w)) {                 /* the order of Windows 98 */
             SetCapture(h);
@@ -1647,12 +1747,14 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!multi(w))
             caret_hush(w, 1);
         SetCapture(h);
-        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL);
-        int a = p, b = p;
-        while (a > 0 && is_word(e->buf[a - 1])) a--;
-        while (b < e->len && is_word(e->buf[b])) b++;
-        e->anchor = a;
-        move_to(w, b, 1);
+        int line, p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), &line);
+        if (p == e->len && multi(w) && p == line_index(e, line))
+            return 0;                       /* an empty last line: the selection stays */
+        e->wa = word_clicked(w, p, line);
+        e->wb = word_after(e, e->wa + 1);
+        e->words = 1;
+        e->anchor = e->wa;
+        move_caret(w, e->wb, 1, line_of(e, e->wb) == line + 1);
         if (!multi(w))
             caret_hush(w, 0);
         return 0;
@@ -1662,6 +1764,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             point_at(w, lp, 1);
         return 0;
     case WM_LBUTTONUP:
+        e->words = 0;
         if (GetCapture() == h) {
             if (!multi(w))
                 caret_hush(w, 1);
@@ -1844,6 +1947,11 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case EM_GETMARGINS:
         return MAKELONG(e->ml, e->mr);
+    case EM_SETWORDBREAKPROC:               /* the lines are broken again after the next change */
+        e->word_proc = (EDITWORDBREAKPROCA)lp;
+        return 0;
+    case EM_GETWORDBREAKPROC:
+        return (LRESULT)e->word_proc;
     case EM_SETTABSTOPS:
         if (!multi(w) || !set_tabs(e, (int)wp, (const int *)lp))
             return 0;

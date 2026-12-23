@@ -437,6 +437,11 @@ $(B)/LVTEST.EXE: tests/guitest/listview.c tests/guitest/guitest.h tests/guitest/
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DLISTVIEW_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the keyboard in a tool bar alone, for Windows 98 too
+$(B)/TOOLKEYS.EXE: tests/guitest/toolkeys.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DTOOLKEYS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of the common controls' WinEvents alone, for Windows 98 too
 $(B)/CCEVENT.EXE: tests/guitest/ccevents.c tests/guitest/guitest.h tests/guitest/records.h
 	@mkdir -p $(B)

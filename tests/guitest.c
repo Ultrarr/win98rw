@@ -1714,6 +1714,7 @@ void __stdcall start(void)
     test_titles();
     test_listview();
     test_ccevents();
+    test_toolkeys();
     test_params();
     test_updates();
     test_moves();

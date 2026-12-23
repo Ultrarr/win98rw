@@ -27,7 +27,8 @@
  * then TTN_GETDISPINFO to the parent), TBN_GETDISPINFO for
  * I_IMAGECALLBACK images, custom draw, WM_NOTIFY passed on to the
  * parent, TBSTYLE_TRANSPARENT (the parent paints the background), and
- * TB_SETROWS. The bar places itself at the top (CCS_TOP) or bottom of the
+ * TB_SETROWS. The keyboard moves the hot item (the arrows, a letter after
+ * '&') and presses it (Enter, Space). The bar places itself at the top (CCS_TOP) or bottom of the
  * parent on TB_AUTOSIZE unless CCS_NORESIZE.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -64,6 +65,9 @@ struct tb {
     char **strings;
     int nstr;
     int pressed, hot_i;     /* indices or -1 */
+    int dropped;            /* the pressed button has dropped down: it is not drawn pressed */
+    int focus;              /* the bar has the keyboard */
+    int anchor;             /* the hot item stays when the mouse leaves (TB_SETANCHORHIGHLIGHT) */
     HWND tip, notify;
     int tip_own;
     HFONT font;
@@ -75,6 +79,8 @@ struct tb {
     char tipbuf[256];
     WCHAR tipbufw[256];
 };
+
+#define ARROW 11                /* the width of a drop-down arrow */
 
 static int is_sep(const struct btn *b) { return (b->style & BTNS_SEP) != 0; }
 
@@ -103,10 +109,35 @@ static const char *btn_text(struct tb *t, const struct btn *b)
     return NULL;
 }
 
+/* The text without the '&' before a letter, which takes no room. Such a
+ * text is copied to buf. */
+#define SEEN 260
+static const char *seen_text(struct tb *t, const struct btn *b, char *buf)
+{
+    const char *s = btn_text(t, b);
+    if (!s || (b->style & BTNS_NOPREFIX) || strlen(s) >= SEEN)
+        return s;
+    const char *a = s;
+    while (*a && *a != '&')
+        a++;
+    if (!*a)
+        return s;
+    char *d = buf;
+    for (a = s; *a; a++) {
+        if (*a == '&' && !*++a)
+            break;
+        *d++ = *a;
+    }
+    *d = 0;
+    return buf;
+}
+
 static HFONT font_of(struct tb *t) { return t->font ? t->font : cc_font(); }
 
-static int text_w(HWND h, struct tb *t, const char *s)
+static int text_w(HWND h, struct tb *t, const struct btn *b)
 {
+    char buf[SEEN];
+    const char *s = seen_text(t, b, buf);
     if (!s || !*s || !t->maxrows)
         return 0;
     HDC dc = GetDC(h);
@@ -145,14 +176,14 @@ static int btn_width(HWND h, struct tb *t, int i, int cw)
         return b->cx;
     int w = t->bw;
     if (b->style & BTNS_AUTOSIZE) {
-        int tw = has_text(t, b) ? text_w(h, t, btn_text(t, b)) : 0;
+        int tw = has_text(t, b) ? text_w(h, t, b) : 0;
         if (t->style & TBSTYLE_LIST)
             w = t->iw + t->padx + 4 + (tw ? tw + 4 : 0);
         else
             w = (tw ? imax(t->iw, tw + 4) : t->iw) + t->padx;
     }
     if ((b->style & BTNS_DROPDOWN) && (t->ex & TBSTYLE_EX_DRAWDDARROWS))
-        w += 11;
+        w += ARROW;
     return w;
 }
 
@@ -253,7 +284,7 @@ static void measure(HWND h, struct tb *t, int *w, int *ht)
     for (int i = 0; i < t->n; i++)
         if (has_text(t, &t->b[i])) {
             any = 1;
-            tw = imax(tw, text_w(h, t, btn_text(t, &t->b[i])));
+            tw = imax(tw, text_w(h, t, &t->b[i]));
         }
     if (!t->n && t->nstr && t->maxrows)
         any = 1;
@@ -641,7 +672,7 @@ static void draw_btn(HWND h, HDC dc, struct tb *t, int i)
     }
     if (txt) {
         RECT tr;
-        UINT fmt = DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+        UINT fmt = DT_SINGLELINE | DT_END_ELLIPSIS | ((b->style & BTNS_NOPREFIX) ? DT_NOPREFIX : 0);
         if (list) {
             SetRect(&tr, ix + t->iw + 2, r.top + 1 + off, r.right - 1 + off, r.bottom - 1 + off);
             fmt |= DT_LEFT | DT_VCENTER;
@@ -886,8 +917,9 @@ static void click(HWND h, struct tb *t, int i)
         SendMessageA(p, WM_COMMAND, MAKEWPARAM(t->b[i].cmd, BN_CLICKED), (LPARAM)h);
 }
 
-/* TB_SETHOTITEM and the mouse: TBN_HOTITEMCHANGE first, which the parent
- * may refuse; a disabled button is announced but does not become hot. */
+/* TB_SETHOTITEM, the mouse and the keyboard: TBN_HOTITEMCHANGE first, which
+ * the parent may refuse; a disabled button is announced but does not become
+ * hot. A letter chooses the hot button again. */
 static int set_hot(HWND h, struct tb *t, int i, DWORD how)
 {
     int old = t->hot_i;
@@ -895,21 +927,193 @@ static int set_hot(HWND h, struct tb *t, int i, DWORD how)
         return old;
     if (i < 0)
         i = -1;
-    if (i == old)
-        return old;
+    if (i == old) {
+        if (i < 0 || !(how & HICF_ACCELERATOR))
+            return old;
+        how |= HICF_RESELECT;
+    }
     NMTBHOTITEM nm;
     memset(&nm, 0, sizeof nm);
     nm.idOld = old >= 0 ? t->b[old].cmd : 0;
     nm.idNew = i >= 0 ? t->b[i].cmd : 0;
     nm.dwFlags = how | (old < 0 ? HICF_ENTERING : 0) | (i < 0 ? HICF_LEAVING : 0);
-    if (notify(h, t, TBN_HOTITEMCHANGE, &nm.hdr))
+    if (notify(h, t, TBN_HOTITEMCHANGE, &nm.hdr) || DATA(h) != t || i >= t->n)
         return old;
     if (i >= 0 && !(t->b[i].state & TBSTATE_ENABLED))
         i = -1;
     t->hot_i = i;
     redraw(h, t, old);
     redraw(h, t, i);
+    if (t->focus)
+        cc_event(EVENT_OBJECT_FOCUS, h, i + 1);
     return old;
+}
+
+/* ------------------------------------------------------ the keyboard */
+
+/* notifications that not every compiler's commctrl.h has */
+struct wrap_hot { NMHDR hdr; int start, dir; UINT why; };           /* TBN_WRAPHOTITEM */
+struct map_letter { NMHDR hdr; UINT ch; int from, found; };         /* TBN_MAPACCELERATOR */
+struct wrap_letter { NMHDR hdr; UINT ch; int found; };              /* TBN_WRAPACCELERATOR */
+struct twice_letter { NMHDR hdr; UINT ch; BOOL twice; };            /* TBN_DUPACCELERATOR */
+
+static int can_press(const struct btn *b) { return !is_sep(b) && (b->state & TBSTATE_ENABLED); }
+
+/* A drop-down button opens: the parent shows the menu inside
+ * TBN_DROPDOWN. Returns its answer, -1 if the bar is gone. */
+static int drop(HWND h, struct tb *t, int i)
+{
+    changed(h, i);
+    if (DATA(h) != t || i >= t->n)
+        return -1;
+    NMTOOLBARA nm;
+    memset(&nm, 0, sizeof nm);
+    nm.iItem = t->b[i].cmd;
+    nm.rcButton = t->b[i].r;
+    int answer = (int)notify(h, t, TBN_DROPDOWN, &nm.hdr);
+    if (DATA(h) != t || i >= t->n)
+        return -1;
+    if (answer != TBDDRET_NODEFAULT)
+        changed(h, i);
+    return DATA(h) == t && i < t->n ? answer : -1;
+}
+
+/* The next button that can be pressed becomes hot. Every step past an end
+ * is told to the parent, which may stop there. */
+static void step_hot(HWND h, struct tb *t, int dir)
+{
+    int i = t->hot_i, n = t->n;
+    for (int k = 0; k < n; k++) {
+        i += dir;
+        if (i < 0 || i >= n) {
+            i = dir > 0 ? 0 : n - 1;
+            struct wrap_hot nm = { .start = i, .dir = dir, .why = HICF_ARROWKEYS };
+            if (notify(h, t, TBN_WRAPHOTITEM, &nm.hdr) || DATA(h) != t || t->n != n)
+                return;
+        }
+        if (can_press(&t->b[i]) && !(t->b[i].state & TBSTATE_HIDDEN)) {
+            set_hot(h, t, i, HICF_ARROWKEYS);
+            return;
+        }
+    }
+}
+
+static void key_down(HWND h, struct tb *t, WPARAM vk, LPARAM lp)
+{
+    NMKEY nm;
+    memset(&nm, 0, sizeof nm);
+    nm.nVKey = (UINT)vk;
+    nm.uFlags = HIWORD(lp);
+    if (notify(h, t, (UINT)NM_KEYDOWN, &nm.hdr) || DATA(h) != t)
+        return;
+    int i = t->hot_i;
+    switch (vk) {
+    case VK_UP: case VK_DOWN:
+        if (i >= 0 && (t->b[i].style & BTNS_DROPDOWN)) {
+            if (can_press(&t->b[i]))
+                drop(h, t, i);
+            return;
+        }
+        step_hot(h, t, vk == VK_UP ? -1 : 1);
+        return;
+    case VK_LEFT: case VK_RIGHT:
+        step_hot(h, t, vk == VK_LEFT ? -1 : 1);
+        return;
+    case VK_RETURN: case VK_SPACE: {
+        /* only the command: a check button does not change, and a button
+         * that was disabled while hot is pressed too */
+        HWND p = i >= 0 ? parent_of(h, t) : NULL;
+        if (p)
+            SendMessageA(p, WM_COMMAND, MAKEWPARAM(t->b[i].cmd, BN_CLICKED), (LPARAM)h);
+        return;
+    }
+    }
+}
+
+static UINT upper(UINT c) { return (UINT)(UINT_PTR)CharUpperA((LPSTR)(UINT_PTR)(BYTE)c); }
+
+/* is c the button's letter: the one after '&', or else the first one? */
+static int has_letter(struct tb *t, const struct btn *b, UINT c)
+{
+    const char *s = is_sep(b) ? NULL : btn_text(t, b), *l = s;
+    for (; s && *s; s++)
+        if (*s == '&' && *++s != '&') {
+            l = s;
+            break;
+        }
+    return l && *l && upper((BYTE)*l) == upper(c);
+}
+
+static int map_letter(HWND h, struct tb *t, UINT c, int from)
+{
+    struct map_letter nm = { .ch = c, .from = from, .found = -1 };
+    if (notify(h, t, (UINT)TBN_MAPACCELERATOR, &nm.hdr) && DATA(h) == t && nm.found > from && nm.found < t->n)
+        return nm.found;
+    for (int i = from + 1; DATA(h) == t && i < t->n; i++)
+        if (can_press(&t->b[i]) && has_letter(t, &t->b[i], c))
+            return i;
+    return -1;
+}
+
+/* The button for a letter: the next one after the hot button, then from the
+ * start. The parent may choose others. Returns its index (what the parent
+ * gave may be none), -1 if there is none; *twice: more than one has it. */
+static int find_letter(HWND h, struct tb *t, UINT c, int *twice)
+{
+    int i = map_letter(h, t, c, t->hot_i);
+    *twice = 0;
+    if (DATA(h) == t && i < 0 && t->hot_i >= 0) {
+        struct wrap_letter nm = { .ch = c, .found = -1 };
+        if (notify(h, t, (UINT)TBN_WRAPACCELERATOR, &nm.hdr)) {
+            *twice = 1;
+            return nm.found;
+        }
+        for (int k = 0; DATA(h) == t && i < 0 && k < t->n; k++)
+            if (can_press(&t->b[k]) && has_letter(t, &t->b[k], c))
+                i = k;
+    }
+    if (DATA(h) != t)
+        return -1;
+    struct twice_letter nm = { .ch = c };
+    if (notify(h, t, (UINT)TBN_DUPACCELERATOR, &nm.hdr)) {
+        *twice = nm.twice != 0;
+    } else if (DATA(h) == t) {
+        int n = 0;
+        for (int k = 0; k < t->n; k++)
+            n += has_letter(t, &t->b[k], c);
+        *twice = n > 1;
+        if (!n)
+            map_letter(h, t, c, 0);         /* Windows 98 asks again and leaves the answer */
+    }
+    return i;
+}
+
+static void letter(HWND h, struct tb *t, UINT c)
+{
+    int twice, i = find_letter(h, t, c, &twice);
+    if (DATA(h) != t)
+        return;
+    NMCHAR nm;
+    memset(&nm, 0, sizeof nm);
+    nm.ch = c;
+    nm.dwItemPrev = t->hot_i >= 0 ? (DWORD)t->b[t->hot_i].cmd : (DWORD)-1;
+    nm.dwItemNext = i < 0 ? (DWORD)-1 : i < t->n ? (DWORD)t->b[i].cmd : 0;
+    if (notify(h, t, (UINT)NM_CHAR, &nm.hdr) || DATA(h) != t || i < 0 || i >= t->n)
+        return;
+    set_hot(h, t, i, HICF_ACCELERATOR | (twice ? HICF_DUPACCEL : 0));
+    if (DATA(h) == t && i < t->n && (t->b[i].style & BTNS_DROPDOWN) && can_press(&t->b[i]))
+        drop(h, t, i);
+}
+
+/* the first button is hot when the bar gets the keyboard */
+static void got_focus(HWND h, struct tb *t)
+{
+    t->focus = 1;
+    for (int i = 0; t->hot_i < 0 && i < t->n; i++)
+        if (can_press(&t->b[i]) && !(t->b[i].state & TBSTATE_HIDDEN)) {
+            set_hot(h, t, i, HICF_OTHER);
+            break;
+        }
 }
 
 static void set_rows(HWND h, struct tb *t, int rows, int larger, RECT *out)
@@ -1179,17 +1383,19 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             mouse_notify(h, t, NM_LDOWN, i, lp);
             return 0;
         }
-        if ((t->b[i].style & BTNS_DROPDOWN) && (t->b[i].state & TBSTATE_ENABLED)) {
-            NMTOOLBARA nm;
-            memset(&nm, 0, sizeof nm);
-            nm.iItem = t->b[i].cmd;
-            nm.rcButton = t->b[i].r;
-            if (notify(h, t, TBN_DROPDOWN, &nm.hdr) != TBDDRET_TREATPRESSED)
+        t->dropped = 0;
+        if ((t->b[i].style & BTNS_DROPDOWN) && (t->b[i].state & TBSTATE_ENABLED) &&
+            (!(t->ex & TBSTYLE_EX_DRAWDDARROWS) || GET_X_LPARAM_(lp) >= t->b[i].r.right - ARROW)) {
+            int answer = drop(h, t, i);
+            if (answer == TBDDRET_DEFAULT)
+                mouse_notify(h, t, NM_LDOWN, i, lp);
+            if (answer == TBDDRET_DEFAULT || answer < 0)
                 return 0;
+            t->dropped = 1;                 /* any other answer: it is pressed as well */
         }
         t->pressed = i;
         SetCapture(h);
-        if (t->b[i].state & TBSTATE_ENABLED) {      /* a disabled one is only told of */
+        if ((t->b[i].state & TBSTATE_ENABLED) && !t->dropped) {      /* a disabled one is only told of */
             t->b[i].state |= TBSTATE_PRESSED;
             redraw(h, t, i);
             changed(h, i);
@@ -1207,6 +1413,8 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE: {
         relay(t, h, m, wp, lp);
         int i = hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp));
+        if (t->pressed >= 0 && t->dropped)
+            return 0;
         if (t->pressed >= 0) {
             struct btn *b = &t->b[t->pressed];
             BYTE o = b->state;
@@ -1225,7 +1433,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 if (DATA(h) == t && t->pressed >= 0)
                     changed(h, t->pressed);
             }
-        } else if (i != t->hot_i) {
+        } else if (i != t->hot_i && (i >= 0 || !t->anchor)) {
             set_hot(h, t, i, HICF_MOUSE);
             TRACKMOUSEEVENT tme = { sizeof tme, TME_LEAVE, h, 0 };
             TrackMouseEvent(&tme);
@@ -1233,7 +1441,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (t->pressed < 0)
+        if (t->pressed < 0 && !t->anchor)
             set_hot(h, t, -1, HICF_MOUSE);
         return 0;
     case WM_LBUTTONUP: {
@@ -1250,7 +1458,7 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             memset(&nm, 0, sizeof nm);
             nm.iItem = t->b[i].cmd;
             notify(h, t, TBN_ENDDRAG, &nm.hdr);
-            clicked = DATA(h) == t && i < t->n && at == i && (was & TBSTATE_PRESSED);
+            clicked = DATA(h) == t && i < t->n && at == i && ((was & TBSTATE_PRESSED) || t->dropped);
             if (clicked)
                 click(h, t, i);
         }
@@ -1258,6 +1466,21 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             mouse_notify(h, t, NM_CLICK, at, lp);
         return 0;
     }
+    case WM_GETDLGCODE:
+        return DLGC_WANTARROWS | DLGC_WANTCHARS;
+    case WM_KEYDOWN:
+        key_down(h, t, wp, lp);
+        return 0;
+    case WM_CHAR: case WM_SYSCHAR:
+        letter(h, t, (UINT)wp);
+        return 0;
+    case WM_SETFOCUS:
+        got_focus(h, t);
+        return 0;
+    case WM_KILLFOCUS:
+        t->focus = 0;
+        set_hot(h, t, -1, HICF_OTHER);
+        return 0;
     case WM_CAPTURECHANGED:
         if (t->pressed >= 0 && t->pressed < t->n && (HWND)lp != h) {
             t->b[t->pressed].state &= ~TBSTATE_PRESSED;
@@ -1603,18 +1826,20 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return t->hot_i;
     case TB_SETHOTITEM:
         return set_hot(h, t, (int)wp, HICF_OTHER);
-    case TB_MAPACCELERATORA: {
-        for (int i = 0; i < t->n; i++) {
-            const char *s = btn_text(t, &t->b[i]);
-            for (; s && *s; s++)
-                if (s[0] == '&' && s[1] && s[1] != '&' &&
-                    CharUpperA((LPSTR)(UINT_PTR)(BYTE)s[1]) == CharUpperA((LPSTR)(UINT_PTR)(BYTE)wp)) {
-                    if (lp)
-                        *(UINT *)lp = (UINT)t->b[i].cmd;
-                    return TRUE;
-                }
-        }
-        return FALSE;
+    case TB_SETANCHORHIGHLIGHT: {
+        int o = t->anchor;
+        t->anchor = wp != 0;
+        return o;
+    }
+    case TB_GETANCHORHIGHLIGHT:
+        return t->anchor;
+    case TB_MAPACCELERATORA: case TB_MAPACCELERATORW: {
+        int twice, i = find_letter(h, t, (UINT)wp, &twice);
+        if (DATA(h) != t || i < 0 || i >= t->n)
+            return FALSE;
+        if (lp)
+            *(UINT *)lp = (UINT)t->b[i].cmd;
+        return TRUE;
     }
     case TB_GETBUTTONINFOA: case TB_SETBUTTONINFOA:
         return button_info(h, t, m, wp, (TBBUTTONINFOA *)lp, 0);
