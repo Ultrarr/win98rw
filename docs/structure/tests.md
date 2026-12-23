@@ -49,6 +49,7 @@
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT; the rest of Windows 98's exports by name: finding files, spawn and `system`, number conversions, wide strings and streams, the C++ classes (`bad_cast`, `type_info`), `__unDName` |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, the calls on bytes against the ones on UTF-16, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
 | `TTTEST` | `tests/tttest.c` | TrueType fonts: mapping, metrics, Latin and Cyrillic text, bold and italic, outlines, enumeration, system text on and off ([NLS.md](../NLS.md#truetype)) |
+| WININIT | `scripts/test-qemu.sh`, `wininitrun` (`make test-wininit`) | [WININIT.INI](../cleanroom/wininit.md#tests): files replaced, deleted and left before the kernel starts |
 | SETUP | `tools/setup/`, `scripts/setuptest.py` (`make test-setup`) | [the setup medium](../SETUP.md#tests): installing from CD and USB on FAT16 and FAT32, over DOS and over win98rw, refused partitions, no room, a write error |
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
 | `DRVINST /T /F /A C:\PACK` | `tools/drvinst/`, `tests/drivers/pack/` | finding drivers in a pack for QEMU's PCI devices: the index made on the machine, the ranking, installing, a compressed (SZDD) file ([DRIVERPACK.md](../DRIVERPACK.md)) |

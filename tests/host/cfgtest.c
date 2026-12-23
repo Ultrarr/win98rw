@@ -114,6 +114,34 @@ static void test_ini(void)
     free(t);
 }
 
+/* WritePrivateProfileString: what Windows 98 SE wrote (docs/cleanroom/wininit.md) */
+static void test_ini_set(void)
+{
+    static const struct { const char *text, *key, *val, *want; } c[] = {
+        { "", "NUL", "1", "[rename]\r\nNUL=1\r\n" },
+        { "[Rename]\r\nNUL=1\r\nNUL=2\r\nb=3", "NUL", "4", "[Rename]\r\nNUL=4\r\nNUL=2\r\nb=3" },
+        { "[Rename]\r\nNUL=1\r\nNUL=2\r\nb=3", "NUL", 0, "[Rename]\r\nNUL=2\r\nb=3" },
+        { "[Rename]\r\nNUL=1\r\nb=3", "B", 0, "[Rename]\r\nNUL=1" },
+        { "[rename]\r\nb=3", "c", "4", "[rename]\r\nb=3\r\nc=4" },
+        { "[rename]\r\n C:\\D  =  1  \r\n", "c:\\d", "2", "[rename]\r\nC:\\D=2\r\n" },
+        { "[rename]\r\na=1\r\n[x]\r\n[rename]\r\nNUL=2\r\n", "NUL", "3",
+          "[rename]\r\na=1\r\nNUL=3\r\n[x]\r\n[rename]\r\nNUL=2\r\n" },
+        { "[rename]\r\na=1\r\n[x]\r\n[rename]\r\nNUL=2\r\n", "NUL", 0,
+          "[rename]\r\na=1\r\n[x]\r\n[rename]\r\nNUL=2\r\n" },
+        { "[rename]\r\n\r\na=1\r\n\r\n; c\r\n\r\n[x]\r\n", "NUL", "3",
+          "[rename]\r\n\r\na=1\r\n\r\n; c\r\nNUL=3\r\n\r\n[x]\r\n" },
+        { "[rename]\r\n;NUL=1\r\nNUL\r\n", "NUL", "3", "[rename]\r\n;NUL=1\r\nNUL\r\nNUL=3\r\n" },
+        { "[x]\r\na=b", "NUL", "1", "[x]\r\na=b\r\n\r\n[rename]\r\nNUL=1" },
+        { "[x]\r\na=b\r\n\r\n", "NUL", "1", "[x]\r\na=b\r\n\r\n[rename]\r\nNUL=1\r\n\r\n" },
+    };
+    for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+        uint32_t n = 0;
+        char *t = ini_set(c[i].text, (uint32_t)strlen(c[i].text), "rename", c[i].key, c[i].val, &n);
+        CHECK(t && n == strlen(c[i].want) && !strcmp(t, c[i].want));
+        free(t);
+    }
+}
+
 /* The installer expands directory id 11 with the host's separator.
  * Separators in literal INF text stay as written. */
 static void system_dir(const struct drv_ctx *c, char *out, size_t cap)
@@ -683,6 +711,7 @@ int main(int argc, char **argv)
     }
     test_reg();
     test_ini();
+    test_ini_set();
     test_install(argv[1], argv[2], argv[3]);
     test_includes(argv[1], argv[2]);
     test_settings(argv[1]);

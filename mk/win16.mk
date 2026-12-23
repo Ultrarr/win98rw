@@ -42,6 +42,12 @@ $(B)/W98SYNC.EXE: tools/w98sync/w98sync.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w98sync
 	$(OWENV) wcc -q -bt=dos -ml -3 -os -s -we -wx -fo=$(B)/w98sync/w98sync.obj tools/w98sync/w98sync.c
 	$(OWENV) wlink op q system dos name $@ file $(B)/w98sync/w98sync.obj
+# WININIT.EXE: carries out WININIT.INI before W98RW starts (FDCONFIG.SYS,
+# docs/cleanroom/wininit.md), a DOS program like it
+$(B)/WININIT.EXE: tools/wininit/wininit.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/wininit
+	$(OWENV) wcc -q -bt=dos -ms -3 -os -s -we -wx -fo=$(B)/wininit/wininit.obj tools/wininit/wininit.c
+	$(OWENV) wlink op q op stack=8k system dos name $@ file $(B)/wininit/wininit.obj
 # SETUP.EXE: installs the system from the setup medium (docs/SETUP.md), a DOS
 # program like it. It checks the CPU for what this build needs.
 $(B)/SETUP.EXE: tools/setup/setup.c $(OW)/binl64/wcc

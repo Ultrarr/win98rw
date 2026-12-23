@@ -29,4 +29,14 @@ const char *ini_next(const char *buf, uint32_t len, const char *key, const char 
 char *ini_update(const char *text, uint32_t len, const char *sec, const char *old,
                  const char *newe, uint32_t *outlen);
 
+/* key=val in [sec], as WritePrivateProfileString does it on Windows 98: the
+ * first section of that name and the first line with that key in it count,
+ * other lines with the key stay (WININIT.INI has many NUL=). The key keeps
+ * its spelling. val 0 removes the line. A new line goes after the
+ * section's last one, a new section after the file's, with a blank line
+ * between, both before the blank lines at the end; a file that did not end
+ * with a line end still does not. */
+char *ini_set(const char *text, uint32_t len, const char *sec, const char *key, const char *val,
+              uint32_t *outlen);
+
 #endif

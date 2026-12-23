@@ -546,6 +546,64 @@ static void mkdirs(const char *path)
         }
 }
 
+/* A file in use is replaced or deleted at the next start: WININIT.EXE does
+ * what [rename] of WININIT.INI says before the system starts
+ * (docs/cleanroom/wininit.md), with the names DOS sees. from: the new file
+ * next to the old one, or 0 to delete it. */
+static int at_restart(const char *to, const char *from)
+{
+    static const char ini[] = "WININIT.INI", sec[] = "rename";
+    char d[260], s[260];
+    if (!GetShortPathNameA(to, d, sizeof d) || (from && !GetShortPathNameA(from, s, sizeof s)))
+        return ERR_VCP_IOFAIL;
+    if (from) {
+        if (!WritePrivateProfileStringA(sec, d, s, ini))
+            return ERR_VCP_IOFAIL;
+    } else {                            /* one more NUL=: the others have to stay */
+        u32 cap = 0x8000, n, l = strlen(d);
+        char *b = mem_alloc(cap);
+        if (!b)
+            return ERR_VCP_IOFAIL;
+        n = GetPrivateProfileSectionA(sec, b, cap - 300, ini);
+        int ok = n < cap - 302;
+        if (ok) {
+            memcpy(b + n, "NUL=", 4);
+            memcpy(b + n + 4, d, l);
+            b[n + 4 + l] = b[n + 5 + l] = 0;
+            ok = WritePrivateProfileSectionA(sec, b, ini);
+        }
+        mem_free(b);
+        if (!ok)
+            return ERR_VCP_IOFAIL;
+    }
+    trace("SETUPX: %s is in use, done at the next start%s", to, 0);
+    return OK;
+}
+
+static int in_use(void)
+{
+    u32 e = GetLastError();
+    return e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED;
+}
+
+/* the new version next to the old one, to take its place at the restart */
+static int copy_later(const struct qent *q)
+{
+    char dir[260], tmp[260];
+    char *b = dir;
+    strncpy_(dir, q->to, sizeof dir);
+    for (char *p = dir; *p; p++)
+        if (is_dir_sep(*p))
+            b = p + 1;
+    *b = 0;
+    if (b == dir || !GetTempFileNameA(dir, "SET", 0, tmp))
+        return ERR_VCP_IOFAIL;
+    if (CopyFileA(q->from, tmp, FALSE) && at_restart(q->to, tmp) == OK)
+        return OK;
+    DeleteFileA(tmp);
+    return ERR_VCP_IOFAIL;
+}
+
 /* the copy flags of an INF line (setupapi.h's COPYFLG_ values, which
  * Windows 95 INFs share): 10h never overwrite, 20h / 40h do not replace
  * a newer file, 400h only replace one that is there */
@@ -569,6 +627,8 @@ static int do_copy(const struct qent *q)
     if (there)
         SetFileAttributesA(q->to, FILE_ATTRIBUTE_NORMAL);
     if (!CopyFileA(q->from, q->to, FALSE)) {
+        if (there && in_use() && copy_later(q) == OK)
+            return OK;
         w16_log("SETUPX: cannot copy %s to %s (%u)", q->from, q->to, (u32)GetLastError());
         return ERR_VCP_IOFAIL;
     }
@@ -583,7 +643,8 @@ static int do_q(const struct qent *q)
         return do_copy(q);
     case Q_DEL:
         SetFileAttributesA(q->to, FILE_ATTRIBUTE_NORMAL);
-        DeleteFileA(q->to);
+        if (!DeleteFileA(q->to) && in_use())
+            return at_restart(q->to, 0);
         trace("SETUPX: deleted %s%s", q->to, 0);
         return OK;
     case Q_REN:

@@ -1534,6 +1534,34 @@ void __stdcall start(void)
     u32 r2c = W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0) & 0xFFFF;
     if (r || early || r2c || GetFileAttributesA("W16SX\\W16SX.OUT") == INVALID_FILE_ATTRIBUTES)
         fail(41, "GenInstall, VcpClose (CopyFiles)", r | early << 8 | r2c << 16);
+    /* the same file in use: the new one waits next to it and WININIT.INI
+     * tells the next start to put it in place (docs/cleanroom/wininit.md) */
+    {
+        static char out[MAX_PATH], tmp[MAX_PATH], ini[MAX_PATH + 16];
+        int had;
+        GetWindowsDirectoryA(ini, MAX_PATH);
+        if (GetFileAttributesA(ini) == INVALID_FILE_ATTRIBUTES)
+            CreateDirectoryA(ini, NULL);
+        lstrcatA(ini, "\\WININIT.INI");
+        had = GetFileAttributesA(ini) != INVALID_FILE_ATTRIBUTES;
+        HANDLE busy = CreateFileA("W16SX\\W16SX.OUT", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        W16_CallProc(W16_GetProcAddress(sx, (const char *)200), v1, 4, 0);
+        g1[3] = 1;                                     /* files */
+        r = W16_CallProc(W16_GetProcAddress(sx, (const char *)101), g1, 4, 0) & 0xFFFF;
+        r2c = W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0) & 0xFFFF;
+        CloseHandle(busy);
+        GetShortPathNameA("W16SX\\W16SX.OUT", out, sizeof out);
+        if (out[1] != ':')
+            GetFullPathNameA("W16SX\\W16SX.OUT", sizeof out, out, NULL);
+        GetPrivateProfileStringA("rename", out, "", tmp, sizeof tmp, ini);
+        if (busy == INVALID_HANDLE_VALUE || r || r2c || !tmp[0] ||
+            GetFileAttributesA(tmp) == INVALID_FILE_ATTRIBUTES)
+            fail(128, "GenInstall of a file in use (WININIT.INI)", r | r2c << 16);
+        DeleteFileA(tmp);
+        WritePrivateProfileStringA("rename", out, NULL, ini);
+        if (!had)
+            DeleteFileA(ini);
+    }
     HKEY k;
     DWORD type = 0, n = sizeof text;
     wsprintfA(expect, "hello, \"you\" %s", dir);
