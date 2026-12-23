@@ -598,9 +598,20 @@ does for pictures. Not started:
     104: no driver of the pack imports them
 - [ ] Colour matching itself (ICM can be turned on nowhere) and the miter
   limit in metafiles
-- [ ] The exports of Windows 98's USER32 that no program has asked for
-  yet: 180 names, most of them wide-character calls that fail on Windows
-  98 too (`tools/apigap.py` lists them)
+- [x] Done (#PRNUM): the exports of Windows 98's USER32 that no program
+  had asked for, as SE answers them: 140 that only fail (most of them
+  wide-character calls), WinEvents (`SetWinEventHook`), `DrawCaption` and
+  `DrawCaptionTemp`, `DrawMenuBarTemp`, `DragObject`, `SetSystemCursor`,
+  `SetSysColorsTemp`, `BlockInput`, `EndTask`, `SysErrorBox`,
+  `ShowWindowAsync`, `GetMouseMovePoints`, `AlignRects` and others
+  ([Less common exports of USER32](../testing/win32.md#less-common-exports-of-user32))
+- What is left of USER32 is not planned, because it joins the parts of
+  Windows 98 itself, which are built differently here:
+  `ClientThreadConnect`, `InitSharedTable`, `InitTask`,
+  `UserClientDllInitialize` and `UserSignalProc` (KERNEL32 calls them as
+  processes and threads start and end), `RegisterSystemThread` and
+  `RegisterTasklist` (its shell and task list), `WNDPROC_CALLBACK` (the
+  address of a thunk to 16-bit window procedures)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0

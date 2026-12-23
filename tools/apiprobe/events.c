@@ -458,7 +458,7 @@ void events(const char *only)
             int c2 = calls;
             SendMessageA(GetDesktopWindow(), WM_NULL, 0, 0);
             int c3 = calls;
-            DWORD qs = GetQueueStatus(QS_ALLINPUT);
+            DWORD qs = GetQueueStatus(QS_ALLINPUT) & ~0x00270027u;    /* not the pointer and the windows before */
             DWORD mw = MsgWaitForMultipleObjects(0, 0, FALSE, 50, QS_ALLINPUT);
             int c4 = calls;
             pump(30);

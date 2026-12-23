@@ -238,7 +238,9 @@ void dbgout(const char *fmt, ...)
     static int via_k32 = -1;
     if (via_k32 < 0) {
         char t[4];
+        DWORD was = GetLastError();     /* the program's */
         via_k32 = GetEnvironmentVariableA("W98RW_TRACE", t, sizeof t) == 1 && t[0] == '2';
+        SetLastError(was);
     }
     if (via_k32) {
         OutputDebugStringA(b);

@@ -76,7 +76,7 @@ static const char *const stubs_user32[] = {
     "SetDlgItemTextW", "SetInternalWindowPos", "SetLogonNotifyWindow", "SetMenuItemInfoW",
     "SetProcessDefaultLayout", "SetProcessWindowStation", "SetPropW", "SetUserObjectInformationA",
     "SetUserObjectInformationW", "SetUserObjectSecurity", "SetWindowFullScreenState",
-    "SetWindowLongW", "SetWindowTextW", "SetWindowsHookW", "SystemParametersInfoW",
+    "SetWindowLongW", "SetWindowTextW", "SetWindowsHookW", "SwitchDesktop", "SystemParametersInfoW",
     "TabbedTextOutW", "ToUnicode", "ToUnicodeEx", "UnlockWindowStation", "UnregisterClassW",
     "VkKeyScanExW", "VkKeyScanW", "WINNLSEnableIME", "WINNLSGetEnableStatus", "WINNLSGetIMEHotkey",
     "WinHelpW", "YieldTask", "_SetProcessDefaultLayout",

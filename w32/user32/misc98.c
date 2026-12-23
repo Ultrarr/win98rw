@@ -368,13 +368,15 @@ EXPORT DWORD WINAPI GetListBoxInfo(HWND h)
 }
 
 /* Windows 98 asks the taskbar for this; the caller's own Alt+Tab list is
- * not shown by ours, so there is none to describe */
-EXPORT BOOL WINAPI GetAltTabInfo(HWND h, int i, PALTTABINFO a, LPSTR t, UINT n)
+ * not shown by ours, so there is none to describe: FALSE and no error
+ * set, as there. Its name has no A on Windows 98; the header adds one. */
+EXPORT BOOL WINAPI GetAltTabInfoA(HWND h, int i, PALTTABINFO a, LPSTR t, UINT n)
 {
     (void)h; (void)i; (void)a; (void)t; (void)n;
-    SetLastError(ERROR_INVALID_WINDOW_HANDLE);
     return FALSE;
 }
+#undef GetAltTabInfo
+EXPORT BOOL WINAPI GetAltTabInfo(HWND h, int i, PALTTABINFO a, LPSTR t, UINT n) { return GetAltTabInfoA(h, i, a, t, n); }
 
 EXPORT BOOL WINAPI FlashWindowEx(PFLASHWINFO f)
 {
