@@ -12,8 +12,10 @@
  *
  * CreateFont picks the closest font: the OEM character set or not, the
  * face name (or what it stands for: "System", "Terminal", "Fixedsys",
- * "Courier" and so on), the height, the weight and the pitch. Bold is
- * made up from a normal font when there is no bold one.
+ * "Courier" and so on), the height, the weight and the pitch. A font too
+ * small is enlarged a whole number of times, and bold and italic are made
+ * up when the font has none (enlarge.c), as on Windows 98
+ * (docs/cleanroom/raster-fonts.md).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
@@ -21,6 +23,7 @@
 static struct face faces[MAX_FACES];
 static int nfaces;
 static int fonts_ready;
+static struct gtab none;        /* gt of a face with a width over 255 */
 
 /* ------------------------------------------------------- font files */
 
@@ -30,12 +33,15 @@ static u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 
 /* one font resource of len bytes; 1 if it is a raster font we can use */
 static int add_fnt(const u8 *f, u32 len, u32 file)
 {
-    if (nfaces >= MAX_FACES || len < 118)
+    int at = 0;
+    while (at < nfaces && (faces[at].fnt || faces[at].bios))    /* one that has gone (sweep) */
+        at++;
+    if (at >= MAX_FACES || len < 118)
         return 0;
     u16 ver = rd16(f);
     if ((ver != 0x200 && ver != 0x300) || (rd16(f + 66) & 1) || (ver == 0x300 && len < 148))
         return 0;
-    struct face *a = &faces[nfaces];
+    struct face *a = &faces[at];
     memset(a, 0, sizeof *a);
     a->fnt = f;
     a->len = len;
@@ -57,12 +63,13 @@ static int add_fnt(const u8 *f, u32 len, u32 file)
     a->defch = f[97] + a->first;
     a->brk = f[98] + a->first;
     a->points = rd16(f + 68);
-    if (a->last < a->first || !a->h || a->h > 64)
-        return 0;
+    a->aspx = a->aspy = 96;
+    if (a->last < a->first || !a->h || a->h > 255)
+        goto bad;
     a->table = ver == 0x300 ? 148 : 118;
     a->esize = ver == 0x300 ? 6 : 4;
     if (a->table + (u32)(a->last - a->first + 2) * a->esize > len)
-        return 0;
+        goto bad;
     u32 fo = rd32(f + 105);
     if (fo && fo < len) {
         unsigned i = 0;
@@ -76,8 +83,13 @@ static int add_fnt(const u8 *f, u32 len, u32 file)
         a->maxw = a->pixw ? a->pixw : 8;
     if (!a->avgw)
         a->avgw = a->maxw;
-    nfaces++;
+    if (at == nfaces)
+        nfaces++;
     return 1;
+bad:
+    a->fnt = NULL;
+    a->removed = 1;
+    return 0;
 }
 
 /* a .FON file (or a single .FNT) in memory: the number of fonts added */
@@ -114,6 +126,45 @@ static u32 file_ids;
 static struct { char path[MAX_PATH]; u32 id; } files[32];   /* id 0: TrueType (ttf.c) */
 static int nfiles;
 
+/* whether a font object uses a font of file id */
+static int in_use(u32 id)
+{
+    for (int i = 0; i < obj_top && i < (int)obj_tab.cap; i++) {
+        if (objs[i].type != O_FONT)
+            continue;
+        const struct font *f = &objs[i].u.font;
+        for (int k = 0; k < 2; k++) {
+            const struct face *a = k ? f->sface : f->face;
+            if (a && !a->tt && big_base(a)->file == id)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* The fonts of removed files that no font object uses any more go, their
+ * entries of faces are free then (fnt NULL) */
+static void sweep(void)
+{
+    for (int i = 0; i < nfaces; i++) {
+        if (!faces[i].removed || !faces[i].fnt || in_use(faces[i].file))
+            continue;
+        u8 *data = faces[i].file_data;
+        u32 id = faces[i].file;
+        for (int k = i; k < nfaces; k++) {
+            struct face *a = &faces[k];
+            if (!a->fnt || a->file != id)
+                continue;
+            big_drop(a);
+            if (a->gt != &none)
+                mem_free(a->gt);
+            memset(a, 0, sizeof *a);
+            a->removed = 1;
+        }
+        mem_free(data);
+    }
+}
+
 /* a free entry of files (RemoveFontResource empties them) */
 static int file_slot(void)
 {
@@ -142,6 +193,7 @@ static int load_path(const char *path)
         }
         return n;
     }
+    sweep();
     HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
@@ -150,6 +202,9 @@ static int load_path(const char *path)
     int n = 0;
     if (d && ReadFile(h, d, size, &got, NULL) && got == size)
         n = add_file(d, size, ++file_ids);
+    for (int i = 0; n && i < nfaces; i++)
+        if (faces[i].file == file_ids)
+            faces[i].file_data = d;
     CloseHandle(h);
     if (n) {
         int k = file_slot();
@@ -224,6 +279,7 @@ static void add_bios(const u8 *bits, int h, int charset)
     a->brk = ' ';
     a->pitchfam = FF_MODERN;
     a->points = h * 3 / 4;
+    a->aspx = a->aspy = 96;
     memcpy(a->name, charset == OEM_CHARSET ? "Terminal" : "System", charset == OEM_CHARSET ? 9 : 7);
 }
 
@@ -272,11 +328,14 @@ void font_init(void)
 /* the width of byte c and its bits: columns of 8 pixels, h bytes each */
 int glyph(const struct face *f, u8 c, const u8 **bits)
 {
-    if (f->tt) {
-        tt_prep(f, &c, 1);
-        const struct gtab *t = tt_table(f);
-        *bits = t->bits[c];
-        return t->w[c];
+    if (f->tt || f->big) {
+        if (f->tt)
+            tt_prep(f, &c, 1);
+        else
+            big_prep(f, &c, 1);
+        const struct gtab *t = face_glyphs(f);
+        *bits = t ? t->bits[c] : NULL;
+        return t ? t->w[c] : 0;
     }
     if (c < f->first || c > f->last)
         c = (u8)(f->defch >= f->first && f->defch <= f->last ? f->defch : f->first);
@@ -301,11 +360,12 @@ int glyph(const struct face *f, u8 c, const u8 **bits)
 const struct gtab *face_glyphs(const struct face *cf)
 {
     struct face *f = (struct face *)cf;
-    static struct gtab none;
     if (f->tt)          /* TrueType: filled by face_prep */
         return tt_table(f);
     if (f->gt)
         return f->gt == &none ? NULL : f->gt;
+    if (f->big)
+        return big_table(f);
     struct gtab *t = mem_alloc(sizeof *t);
     if (!t)
         return NULL;
@@ -361,36 +421,76 @@ static const char *const aliases[][2] = {
 };
 #define RASTER_NAMES 7
 
-static int face_score(const struct face *f, const LOGFONTA *lf)
+/* What a request asks of the raster fonts */
+struct wanted {
+    const char *name, *own;     /* the face name and the font of ours it stands for ("", NULL: none) */
+    int em, height, width, weight, italic, oem, pitch, enlarge;
+};
+
+/* How many times a font with rows of the wanted height goes into it: once
+ * more when at most a quarter of its height is missing then */
+static int times(int want, int rows)
 {
-    int s = 0;
-    const char *want = lf->lfFaceName;
-    int named = want[0] && !stricmp_(f->name, want);
-    for (unsigned i = 0; !named && want[0] && i < sizeof aliases / sizeof aliases[0]; i++)
-        if (!stricmp_(want, aliases[i][0]) && !stricmp_(f->name, aliases[i][1]))
-            named = 1;
-    if (named)
-        s -= 100;
-    int oem = f->charset == OEM_CHARSET;
-    if (lf->lfCharSet == OEM_CHARSET && !oem)
-        s += 1000;
-    else if (lf->lfCharSet != OEM_CHARSET && oem && !named)
-        s += 300;
-    int h = lf->lfHeight;
-    int have = h < 0 ? f->h - f->ilead : f->h, want_h = h < 0 ? -h : h ? h : 16;
-    s += have > want_h ? (have - want_h) * 8 : (want_h - have) * 4;
-    int w = lf->lfWeight ? (int)lf->lfWeight : FW_NORMAL;
-    s += iabs(f->weight - w) / 100 * 3;
-    int fixed = !(f->pitchfam & 1);
-    if ((lf->lfPitchAndFamily & 3) == FIXED_PITCH && !fixed)
-        s += 50;
-    if ((lf->lfPitchAndFamily & 3) == VARIABLE_PITCH && fixed)
-        s += 2;
-    return s;
+    int k = (4 * want + rows) / (4 * rows);
+    return k < 1 ? 1 : k;
+}
+
+/* whether f is made bold for a weight */
+static int made_bold(const struct face *f, int weight)
+{
+    return weight >= FW_SEMIBOLD && weight - f->weight >= 200;
+}
+
+/* How far f is from what is wanted, in the units of Windows' font mapper,
+ * and how many times its pixels are repeated then. *named: it has the
+ * name; the caller weighs that */
+static int face_cost(const struct face *f, const struct wanted *w, int *sx, int *sy, int *named)
+{
+    int rows = w->em ? imax(1, f->h - f->ilead) : f->h, em = f->h - f->ilead, av = f->avgw, x = 1, y = 1, c = 0;
+    if (w->enlarge) {
+        int most = em < 11 ? imax(1, em - 3) : 8;   /* a small font is not enlarged as much */
+        y = times(w->height, rows);
+        if (y > most) {
+            if (em < 11)
+                c += 65000;
+            y = most;
+        }
+        x = !w->width ? y : 2 * w->width == 3 * av ? 1 : (2 * w->width + av) / (2 * av);
+        x = imax(1, imin(x, 5));
+        while (y > 1 && f->h * y > 255)             /* our limits (struct gtab) */
+            y--;
+        while (x > 1 && f->maxw * x + (f->h * y + 1) / 2 > 255)
+            x--;
+    }
+    *sx = x;
+    *sy = y;
+    int d = rows * y - w->height;
+    c += d > 0 ? 600 + 150 * d : -150 * d;
+    c += 50 * (w->width ? iabs(w->width - x * av) : iabs(x - y) * av);
+    if (x * y > 1)
+        c += 50 + 20 * (x + y);
+    if (x != y)
+        c += 400 * imax(x, y) / imin(x, y) + (y > x ? 75 : 0);
+    int made = made_bold(f, w->weight) ? 120 : 0;   /* it counts as that much heavier */
+    c += 3 * iabs(f->weight + made - w->weight) / 10;
+    if (!f->italic != !w->italic)
+        c += 4;
+    *named = w->name[0] && (!stricmp_(f->name, w->name) || (w->own && !stricmp_(f->name, w->own)));
+    int oem = f->charset == OEM_CHARSET, fixed = !(f->pitchfam & 1);
+    if (w->oem && !oem)
+        c += 65000;
+    else if (!w->oem && oem && !*named)
+        c += 30000;
+    if (w->pitch == FIXED_PITCH && !fixed)
+        c += 5000;
+    if (w->pitch == VARIABLE_PITCH && fixed)
+        c += 350;
+    return c;
 }
 
 /* TrueType wins when the name is one of its fonts or stands for one
  * (ttf.c); otherwise the raster fonts are weighed against it */
+#define TT_UNNAMED 13000        /* against a raster font that has the name: enlarged to its limit and still too small */
 const struct face *font_match(const LOGFONTA *lf)
 {
     font_init();
@@ -398,18 +498,38 @@ const struct face *font_match(const LOGFONTA *lf)
     const struct face *tt = tt_match(lf, &ts);
     if (tt && ts == TT_NAMED)
         return tt;
+    struct wanted w = { lf->lfFaceName, NULL, lf->lfHeight <= 0, lf->lfHeight ? iabs(lf->lfHeight) : 16, iabs(lf->lfWidth),
+                        lf->lfWeight ? (int)lf->lfWeight : FW_NORMAL, lf->lfItalic, lf->lfCharSet == OEM_CHARSET,
+                        lf->lfPitchAndFamily & 3, lf->lfQuality != PROOF_QUALITY };
+    if ((unsigned)w.height > 0xFFFF)
+        w.height = 0xFFFF;
+    if ((unsigned)w.width > 0xFFFF)
+        w.width = 0xFFFF;
+    for (unsigned i = 0; w.name[0] && i < sizeof aliases / sizeof aliases[0]; i++)
+        if (!stricmp_(w.name, aliases[i][0]))
+            w.own = aliases[i][1];
     const struct face *best = NULL;
-    int bs = 0;
+    int bs = 0, bx = 1, by = 1, bnamed = 0;
     for (int i = 0; i < nfaces; i++) {
-        if (faces[i].removed)
+        const struct face *f = &faces[i];
+        if (f->removed)
             continue;
-        int s = face_score(&faces[i], lf);
-        if (!best || s < bs)
-            best = &faces[i], bs = s;
+        int sx, sy, named, c = face_cost(f, &w, &sx, &sy, &named);
+        if (!named) {
+            if (w.name[0])
+                c += 10000;
+            if (tt)             /* our choice: TrueType rather than an enlarged font or another weight */
+                c += 3 * iabs(f->weight - w.weight) + (sx * sy > 1 ? 200 : 0);
+        }
+        /* of two as near the larger */
+        if (!best || c < bs || (c == bs && f->h * sy > best->h * by))
+            best = f, bs = c, bx = sx, by = sy, bnamed = named;
     }
-    if (tt && (!best || ts < bs))
+    if (tt && (!best || (bnamed ? TT_UNNAMED : ts + (w.name[0] ? 10000 : 0)) < bs))
         return tt;
-    return best ? best : &faces[0];
+    if (!best)
+        best = &faces[0];
+    return big_face(best, bx, by, made_bold(best, w.weight), w.italic && !best->italic);
 }
 
 /* ------------------------------------------------------ the API */
@@ -457,8 +577,8 @@ void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm)
     tm->tmExternalLeading = f->elead;
     tm->tmAveCharWidth = f->avgw;
     tm->tmMaxCharWidth = f->maxw;
-    tm->tmWeight = ft && ft->bold ? FW_BOLD : f->weight;
-    tm->tmItalic = ft ? ft->lf.lfItalic : f->italic;
+    tm->tmWeight = f->weight;
+    tm->tmItalic = f->italic;
     tm->tmUnderlined = ft ? ft->lf.lfUnderline : 0;
     tm->tmStruckOut = ft ? ft->lf.lfStrikeOut : 0;
     tm->tmFirstChar = (char)f->first;
@@ -467,9 +587,13 @@ void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm)
     tm->tmBreakChar = (char)f->brk;
     tm->tmPitchAndFamily = f->pitchfam;      /* bit 0 set: variable pitch; raster: no other type bits */
     tm->tmCharSet = (BYTE)f->charset;
-    tm->tmDigitizedAspectX = tm->tmDigitizedAspectY = 96;
-    if (f->tt)
+    tm->tmOverhang = f->hang;
+    tm->tmDigitizedAspectX = f->aspx;
+    tm->tmDigitizedAspectY = f->aspy;
+    if (f->tt) {
+        tm->tmDigitizedAspectX = tm->tmDigitizedAspectY = 96;
         tt_metrics(f, tm);
+    }
 }
 
 /* EnumFonts and EnumFontFamilies: with a face name its sizes, without one
@@ -509,8 +633,9 @@ static int enum_fonts(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM
         lf->lfWeight = f->weight;
         lf->lfItalic = f->italic;
         lf->lfCharSet = (BYTE)f->charset;
-        lf->lfOutPrecision = OUT_RASTER_PRECIS;
-        lf->lfQuality = PROOF_QUALITY;
+        lf->lfOutPrecision = OUT_STRING_PRECIS;
+        lf->lfClipPrecision = CLIP_STROKE_PRECIS;
+        lf->lfQuality = DRAFT_QUALITY;
         lf->lfPitchAndFamily = (BYTE)((f->pitchfam & 0xF0) | ((f->pitchfam & 1) ? VARIABLE_PITCH : FIXED_PITCH));
         strncpy_(lf->lfFaceName, own != face ? face : f->name, LF_FACESIZE);
         strncpy_((char *)elf.elfFullName, own != face ? face : f->name, LF_FULLFACESIZE);
