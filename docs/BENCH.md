@@ -4521,6 +4521,7 @@ count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
 - An elliptic region was its bounding rectangle on main, so its fill was cheaper: now it has a
   rectangle for each row, and costs less than `Ellipse` does.
 - A curve has the points Windows 98 gives it, more than before.
+
 ### DrawText black text
 
 A profile (`qprof`) of the two operations that were still slower than on SE gave 52% to the loop that draws the
