@@ -112,6 +112,42 @@ void __stdcall start(void)
     WORD t[4];
     CHECK(29, GetStringTypeA(LOCALE_USER_DEFAULT, CT_CTYPE1, "\xC6\xFF" "1 ", 4, t) && (t[0] & C1_UPPER) &&
               (t[1] & C1_LOWER) && (t[2] & C1_DIGIT) && (t[3] & C1_SPACE), "string types");
+    /* the calls on bytes agree with the ones on UTF-16, byte by byte */
+    char all[256];
+    WORD ta[256], tw[256];
+    for (int i = 0; i < 256; i++)
+        all[i] = (char)i;
+    CHECK(70, MultiByteToWideChar(CP_ACP, 0, all, 256, w, 256) == 256, "every byte");
+    for (DWORD k = CT_CTYPE1; k <= CT_CTYPE2; k++) {
+        CHECK(71, GetStringTypeA(LOCALE_USER_DEFAULT, k, all, 256, ta) && GetStringTypeW(k, w, 256, tw), "types of bytes");
+        for (int i = 0; i < 256; i++)
+            CHECK(72, ta[i] == tw[i], "types of a byte");
+    }
+    /* strings that part at each place, in case or in the letter, counted and
+     * not, one longer than the other */
+    for (int i = 0; i < 12 * 4 * 4; i++) {
+        static const char base[] = "Aa bB-c\xC0\xE0, z";
+        char x[14], y[14];
+        WCHAR xw[14], yw[14];
+        int at = i / 16, nx = 12 - (i & 1), ny = 12 - (i >> 1 & 1);
+        for (int j = 0; j < 14; j++)
+            x[j] = y[j] = j < 12 ? base[j] : 0;
+        y[at] = (char)(i & 4 && y[at] != ' ' ? y[at] ^ 0x20 : i & 8 ? y[at] + 1 : y[at]);
+        x[nx] = y[ny] = 0;
+        MultiByteToWideChar(CP_ACP, 0, x, 14, xw, 14);
+        MultiByteToWideChar(CP_ACP, 0, y, 14, yw, 14);
+        static const DWORD how[] = { 0, NORM_IGNORECASE, NORM_IGNORESYMBOLS };
+        for (int k = 0; k < 3; k++) {
+            int r = CompareStringW(LOCALE_USER_DEFAULT, how[k], xw, nx, yw, ny);
+            CHECK(73, CompareStringA(LOCALE_USER_DEFAULT, how[k], x, nx, y, ny) == r &&
+                      CompareStringA(LOCALE_USER_DEFAULT, how[k], x, -1, y, -1) == r &&
+                      CompareStringA(LOCALE_USER_DEFAULT, how[k], x, nx, y, -1) == r, "CompareStringA as W");
+        }
+    }
+    CHECK(74, LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_SORTKEY, a_pusk, 4, a, 300) == 9 &&
+              LCMapStringW(LOCALE_USER_DEFAULT, LCMAP_SORTKEY, w_pusk, 4, w, 300) == 9, "sort key");
+    for (int i = 0; i < 9; i++)
+        CHECK(75, a[i] == ((const char *)w)[i], "sort key bytes");
 
     /* USER32: case and OEM conversion by the code pages */
     char s[] = "\xEF\xF3\xF1\xEA \xB8\xFF";     /* "пуск ёя" */

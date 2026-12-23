@@ -24,9 +24,9 @@
 u32 k32_kcall(u32 fn, const u32 *args);    /* proc.c: the kernel's registry */
 size_t strlen_w(const WCHAR *s);
 
-struct cp { u16 id; u8 oem; const u16 *hi; const u32 *rev; };
+struct cp { u16 id; u8 oem; const u16 *hi; const u8 *to; };
 static const struct cp cps[] = {
-#define X(n, o) { n, o, cp_hi_##n, cp_rev_##n },
+#define X(n, o) { n, o, cp_hi_##n, cp_to_##n },
     CP_TABLES(X)
 #undef X
 };
@@ -179,7 +179,8 @@ static WORD w_ctype(WCHAR c)
 /* Code the kernel's timer may interrupt for another thread, though it is
  * in the shared arena (vendor API 325h, ct_open in kernel/dpmi/threads.inc):
  * a long conversion does not stop the other programs. Only for functions
- * that read constant tables and touch nothing but the caller's memory, and
+ * that read constant tables (or ones that no longer change: nls_load and
+ * weights fill theirs before) and touch nothing but the caller's memory, and
  * only called for the program's own code (K32_WAITS): system DLLs that
  * call the same API hold objects of theirs half changed. So such a loop is
  * there twice, made from one ALWAYS_INLINE body. A function called from
@@ -201,48 +202,24 @@ static ALWAYS_INLINE WCHAR sb_to_w(const struct cp *t, u8 b, int glyphs)
     return b;
 }
 
-/* Latin-1 letters without their accents, for the best fit */
-static const char latin1_base[] =
-    "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+/* the byte for a character from 80h up, 0: none (tools/mkcp.py). A best fit
+ * is a byte 20h-7Eh, and those are nothing else */
+static ALWAYS_INLINE u8 high_to_sb(const u8 *to, WCHAR c, int best)
+{
+    if (c >= CP_TO_END)
+        return 0;
+    u8 b = cp_to[to[c >> 5]][c & 31];
+    return !best && b >= 0x20 && b < 0x7F ? 0 : b;
+}
 
-static ALWAYS_INLINE int w_to_sb_body(const struct cp *t, WCHAR c, int best)
+/* -1: the code page lacks it */
+static int w_to_sb(const struct cp *t, WCHAR c, int best)
 {
     if (c < 0x80)
         return c;
-    int lo = 0, hi = 127;
-    while (lo <= hi) {
-        int m = (lo + hi) / 2;
-        u32 u = t->rev[m] >> 8;
-        if (u == c)
-            return (u8)t->rev[m];
-        if (u < c) lo = m + 1; else hi = m - 1;
-    }
-    if (t->oem) {
-        for (int i = 1; i < 32; i++)
-            if (cp_glyphs[i] == c)
-                return i;
-        if (c == CP_GLYPH_7F)
-            return 0x7F;
-    }
-    if (!best)
-        return -1;
-    switch (c) {
-    case 0xA0: case 0x2002: case 0x2003: case 0x2009: return ' ';
-    case 0xAB: case 0xBB: case 0x201C: case 0x201D: case 0x201E: return '"';
-    case 0x2018: case 0x2019: case 0x201A: case 0xB4: return '\'';
-    case 0x2013: case 0x2014: case 0xAD: case 0x2212: return '-';
-    case 0x2026: return '.';
-    case 0x2022: case 0xB7: return '*';
-    case 0x2116: return 'N';
-    case 0xA9: return 'c';
-    case 0xAE: return 'R';
-    case 0xA6: return '|';
-    }
-    if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/')
-        return (u8)latin1_base[c - 0xC0];
-    return -1;
+    u8 b = high_to_sb(t->to, c, best);
+    return b ? b : -1;
 }
-static int w_to_sb(const struct cp *t, WCHAR c, int best) { return w_to_sb_body(t, c, best); }
 
 static void tables_build(void)
 {
@@ -495,8 +472,19 @@ static ALWAYS_INLINE int from_bytes(const struct cp *t, int glyphs, const u8 *p,
         return n;
     if (dn < n)
         return CONV_FULL;
-    for (int i = 0; i < n; i++)
-        d[i] = sb_to_w(t, p[i], glyphs);
+    if (glyphs && t->oem) {
+        for (int i = 0; i < n; i++)
+            d[i] = sb_to_w(t, p[i], 1);
+        return n;
+    }
+    const u16 *hi = t->hi;
+    int left = n;                       /* not 0 */
+    do {
+        u32 c = *p++;
+        if (c >= 0x80)
+            c = hi[c - 0x80];
+        *d++ = (WCHAR)c;
+    } while (--left);
     return n;
 }
 
@@ -513,15 +501,32 @@ static ALWAYS_INLINE int to_bytes(const struct cp *t, int best, LPCWCH s, int n,
         int out = 0;
         for (int i = 0; i < n; i++) {
             u32 v = s[i];
+            if (v < 0x80) {             /* most of most texts */
+                if (dn) {
+                    if (out >= dn)
+                        return CONV_FULL;
+                    d[out] = (char)v;
+                }
+                out++;
+                continue;
+            }
+            if (v < 0x800) {
+                if (dn) {
+                    if (out + 2 > dn)
+                        return CONV_FULL;
+                    d[out] = (char)(0xC0 | v >> 6);
+                    d[out + 1] = (char)(0x80 | (v & 0x3F));
+                }
+                out += 2;
+                continue;
+            }
             if (v >= 0xD800 && v < 0xDC00 && i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000) {
                 v = 0x10000 + ((v - 0xD800) << 10) + (s[i + 1] - 0xDC00u);
                 i++;
             }
             u8 b[4];
             int k = 0;
-            if (v < 0x80) b[k++] = (u8)v;
-            else if (v < 0x800) { b[k++] = (u8)(0xC0 | v >> 6); b[k++] = (u8)(0x80 | (v & 0x3F)); }
-            else if (v < 0x10000) { b[k++] = (u8)(0xE0 | v >> 12); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
+            if (v < 0x10000) { b[k++] = (u8)(0xE0 | v >> 12); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
             else { b[k++] = (u8)(0xF0 | v >> 18); b[k++] = (u8)(0x80 | ((v >> 12) & 0x3F)); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
             if (dn) {
                 if (out + k > dn)
@@ -535,9 +540,11 @@ static ALWAYS_INLINE int to_bytes(const struct cp *t, int best, LPCWCH s, int n,
     }
     if (dn && dn < n)
         return CONV_FULL;
+    const u8 *to = t->to;
     for (int i = 0; i < n; i++) {
-        int b = w_to_sb_body(t, s[i], best);
-        if (b < 0) {
+        WCHAR c = s[i];
+        u8 b = (u8)c;
+        if (c >= 0x80 && !(b = high_to_sb(to, c, best))) {
             b = (u8)dc;
             if (used)
                 *used = TRUE;
@@ -554,14 +561,6 @@ static int from_bytes_shut(FROM_ARGS) { return from_bytes(t, glyphs, p, n, d, dn
 static int to_bytes_shut(TO_ARGS) { return to_bytes(t, best, s, n, d, dn, dc, used); }
 OPEN_CODE static int from_bytes_open(FROM_ARGS) { return from_bytes(t, glyphs, p, n, d, dn); }
 OPEN_CODE static int to_bytes_open(TO_ARGS) { return to_bytes(t, best, s, n, d, dn, dc, used); }
-
-/* once, at the start: tells the kernel where the code above is */
-void nls_open_code(void)
-{
-    u32 lin = (u32)nls_open_start, n = (u32)nls_open_end - lin;
-    if ((u32)from_bytes_open - lin < n && (u32)to_bytes_open - lin < n)
-        k32_vcall(W98RW_SET_OPEN_CODE, &lin, &n, NULL, NULL, NULL);
-}
 
 static int conv_result(int n)
 {
@@ -1024,13 +1023,14 @@ EXPORT int WINAPI GetTimeFormatA(LCID lcid, DWORD f, const SYSTEMTIME *st, LPCST
 
 /* ------------------------------------------ comparing and mapping */
 
-static WCHAR to_w(u8 b) { nls_load(); return sb_to_w(acp_t, b, 0); }
-
 /* sorting weight of a character: alphabetical for the Cyrillic and
  * Latin letters, a lower case letter before its upper case one, Ё after Е
  * and accented Latin letters after their base letter */
 static u32 weight(WCHAR c, int nocase)
 {
+    /* Latin-1 letters without their accents */
+    static const char latin1_base[] =
+        "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
     u32 accent = 0;
     if (c == 0x401 || c == 0x451) {
         c = c == 0x401 ? 0x415 : 0x435;
@@ -1086,36 +1086,67 @@ EXPORT int WINAPI CompareStringW(LCID l, DWORD f, LPCWSTR a, int na, LPCWSTR b, 
     return compare_w(f, a, na, b, nb);
 }
 
-EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, int nb)
+/* the weights of the ANSI code page's 256 bytes, worked out once each way */
+static const u32 *weights(int nocase)
 {
-    if (!a || !b) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    nls_load();
-    /* a negative length: up to the NUL, found on the way */
-    int za = na < 0, zb = nb < 0;
-    int nocase = (f & NORM_IGNORECASE) != 0;
-    /* the weights of the ANSI code page's 256 bytes, worked out once */
     static u32 wt[2][256];
     static u8 wt_ok[2];
+    nls_load();
     if (!wt_ok[nocase]) {
         for (u32 c = 0; c < 256; c++)
-            wt[nocase][c] = weight(to_w((u8)c), nocase);
+            wt[nocase][c] = weight(sb_to_w(acp_t, (u8)c, 0), nocase);
         wt_ok[nocase] = 1;
+    }
+    return wt[nocase];
+}
+
+typedef u32 __attribute__((may_alias, aligned(1))) u32_any;
+
+/* a negative length: up to the NUL, found on the way */
+static ALWAYS_INLINE int compare_a(const u32 *wt, int symbols, const u8 *a, int na, const u8 *b, int nb)
+{
+    int za = na < 0, zb = nb < 0;
+    if (symbols && za && zb) {
+        for (;;) {
+            u32 x = *a++, y = *b++;
+            if (x == y) {
+                if (!x)
+                    return CSTR_EQUAL;
+                continue;
+            }
+            if (!x) return CSTR_LESS_THAN;
+            if (!y) return CSTR_GREATER_THAN;
+            x = wt[x], y = wt[y];
+            if (x != y)
+                return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+        }
+    }
+    if (symbols && !za && !zb) {
+        for (int n = na < nb ? na : nb; n > 0; n--) {
+            u32 x = *a++, y = *b++;
+            if (x != y) {
+                x = wt[x], y = wt[y];
+                if (x != y)
+                    return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+            } else {
+                for (; n > 4 && *(const u32_any *)a == *(const u32_any *)b; n -= 4)
+                    a += 4, b += 4;
+            }
+        }
+        return na < nb ? CSTR_LESS_THAN : na > nb ? CSTR_GREATER_THAN : CSTR_EQUAL;
     }
     int i = 0, j = 0, ea = 0, eb = 0;
     for (;;) {
-        if (f & NORM_IGNORESYMBOLS) {
-            while ((za ? a[i] : i < na) && (ansi.ctype[(u8)a[i]] & (C1_PUNCT | C1_SPACE))) i++;
-            while ((zb ? b[j] : j < nb) && (ansi.ctype[(u8)b[j]] & (C1_PUNCT | C1_SPACE))) j++;
+        if (!symbols) {
+            while ((za ? a[i] : i < na) && (ansi.ctype[a[i]] & (C1_PUNCT | C1_SPACE))) i++;
+            while ((zb ? b[j] : j < nb) && (ansi.ctype[b[j]] & (C1_PUNCT | C1_SPACE))) j++;
         }
         ea = za ? !a[i] : i >= na;
         eb = zb ? !b[j] : j >= nb;
         if (ea || eb)
             break;
         if (a[i] != b[j]) {
-            u32 x = wt[nocase][(u8)a[i]], y = wt[nocase][(u8)b[j]];
+            u32 x = wt[a[i]], y = wt[b[j]];
             if (x != y)
                 return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
         }
@@ -1125,12 +1156,32 @@ EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, in
     if (!eb) return CSTR_LESS_THAN;
     return CSTR_EQUAL;
 }
+#define COMPARE_ARGS const u32 *wt, int symbols, const u8 *a, int na, const u8 *b, int nb
+static int compare_shut(COMPARE_ARGS) { return compare_a(wt, symbols, a, na, b, nb); }
+OPEN_CODE static int compare_open(COMPARE_ARGS) { return compare_a(wt, symbols, a, na, b, nb); }
+
+static int compare(int open, DWORD f, LPCSTR a, int na, LPCSTR b, int nb)
+{
+    return (open ? compare_open : compare_shut)(weights((f & NORM_IGNORECASE) != 0), !(f & NORM_IGNORESYMBOLS),
+                                                (const u8 *)a, na, (const u8 *)b, nb);
+}
+
+EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, int nb)
+{
+    int open = K32_WAITS() != 0;
+    if (!a || !b) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return compare(open, f, a, na, b, nb);
+}
 
 EXPORT int WINAPI lstrcmpiA(LPCSTR a, LPCSTR b)
 {
+    int open = K32_WAITS() != 0;
     if (!a || !b)
         return !a ? (b ? -1 : 0) : 1;
-    return CompareStringA(LOCALE_USER_DEFAULT, NORM_IGNORECASE, a, -1, b, -1) - 2;
+    return compare(open, NORM_IGNORECASE, a, -1, b, -1) - 2;
 }
 
 EXPORT int WINAPI lstrcmpiW(LPCWSTR a, LPCWSTR b)
@@ -1190,42 +1241,58 @@ EXPORT int WINAPI LCMapStringW(LCID l, DWORD f, LPCWSTR s, int n, LPWSTR d, int 
     return n;
 }
 
+/* map: the new byte of each, NULL: as it is; wt: a sort key instead, two
+ * bytes of weight a character, then the 0 */
+static ALWAYS_INLINE int map_a(const u8 *map, const u32 *wt, const u8 *s, int n, u8 *d, int dn)
+{
+    if (n < 0) {
+        n = 0;
+        while (s[n++])
+            ;
+    }
+    int need = wt ? 2 * n + 1 : n;
+    if (!dn)
+        return need;
+    if (dn < need)
+        return CONV_FULL;
+    if (wt) {
+        for (int i = 0; i < n; i++) {
+            u32 w = wt[s[i]] >> 1;
+            d[2 * i] = (u8)(w >> 8);
+            d[2 * i + 1] = (u8)w;
+        }
+        d[2 * n] = 0;
+    } else if (map) {
+        for (int left = n; left; left--)
+            *d++ = map[*s++];
+    } else {
+        for (int i = 0; i < n; i++)
+            d[i] = s[i];
+    }
+    return need;
+}
+#define MAP_ARGS const u8 *map, const u32 *wt, const u8 *s, int n, u8 *d, int dn
+static int map_shut(MAP_ARGS) { return map_a(map, wt, s, n, d, dn); }
+OPEN_CODE static int map_open(MAP_ARGS) { return map_a(map, wt, s, n, d, dn); }
+
 EXPORT int WINAPI LCMapStringA(LCID l, DWORD f, LPCSTR s, int n, LPSTR d, int dn)
 {
+    int open = K32_WAITS() != 0;
     nls_load();
     if (!s || dn < 0 || (dn && !d)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    if (n < 0)
-        n = (int)strlen(s) + 1;
-    if (f & LCMAP_SORTKEY) {
-        int need = 2 * n + 1;
-        if (!dn)
-            return need;
-        if (dn < need) {
-            SETERR(ERROR_INSUFFICIENT_BUFFER);
-            return 0;
-        }
-        for (int i = 0; i < n; i++) {
-            u32 w = weight(to_w((u8)s[i]), (f & NORM_IGNORECASE) != 0) >> 1;
-            d[2 * i] = (char)(w >> 8);
-            d[2 * i + 1] = (char)w;
-        }
-        d[2 * n] = 0;
-        return need;
-    }
-    if (!dn)
-        return n;
-    if (dn < n) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
-    for (int i = 0; i < n; i++) {
-        u8 c = (u8)s[i];
-        d[i] = (char)((f & LCMAP_UPPERCASE) ? ansi.upper[c] : (f & LCMAP_LOWERCASE) ? ansi.lower[c] : c);
-    }
-    return n;
+    return conv_result((open ? map_open : map_shut)(
+        (f & LCMAP_UPPERCASE) ? ansi.upper : (f & LCMAP_LOWERCASE) ? ansi.lower : NULL,
+        (f & LCMAP_SORTKEY) ? weights((f & NORM_IGNORECASE) != 0) : NULL, (const u8 *)s, n, (u8 *)d, dn));
+}
+
+/* CT_CTYPE2 of a character from its CT_CTYPE1 */
+static ALWAYS_INLINE WORD ctype2(WORD t)
+{
+    return (t & C1_DIGIT) ? C2_EUROPENUMBER : (t & C1_SPACE) ? C2_WHITESPACE :
+           (t & C1_ALPHA) ? C2_LEFTTORIGHT : C2_OTHERNEUTRAL;
 }
 
 EXPORT BOOL WINAPI GetStringTypeW(DWORD t, LPCWSTR s, int n, LPWORD out)
@@ -1238,36 +1305,65 @@ EXPORT BOOL WINAPI GetStringTypeW(DWORD t, LPCWSTR s, int n, LPWORD out)
         n = (int)strlen_w(s) + 1;
     for (int i = 0; i < n; i++) {
         WORD v = 0;
-        if (t == CT_CTYPE1)
+        if (t == CT_CTYPE1 || t == CT_CTYPE2) {
             v = w_ctype(s[i]);
-        else if (t == CT_CTYPE2)
-            v = (s[i] >= '0' && s[i] <= '9') ? C2_EUROPENUMBER : (w_ctype(s[i]) & C1_SPACE) ? C2_WHITESPACE :
-                (w_ctype(s[i]) & C1_ALPHA) ? C2_LEFTTORIGHT : C2_OTHERNEUTRAL;
+            if (t == CT_CTYPE2)
+                v = ctype2(v);
+        }
         out[i] = v;
     }
     return TRUE;
 }
 
-EXPORT BOOL WINAPI GetStringTypeExA(LCID l, DWORD t, LPCSTR s, int n, LPWORD out)
+static ALWAYS_INLINE void types_a(DWORD t, const u8 *s, int n, LPWORD out)
+{
+    if (n < 0) {
+        n = 0;
+        while (s[n++])
+            ;
+    }
+    if (!n)
+        return;
+    if (t == CT_CTYPE1) {
+        do
+            *out++ = ansi.ctype[*s++];
+        while (--n);
+    } else {
+        for (int i = 0; i < n; i++)
+            out[i] = t == CT_CTYPE2 ? ctype2(ansi.ctype[s[i]]) : 0;
+    }
+}
+static void types_shut(DWORD t, const u8 *s, int n, LPWORD out) { types_a(t, s, n, out); }
+OPEN_CODE static void types_open(DWORD t, const u8 *s, int n, LPWORD out) { types_a(t, s, n, out); }
+
+static BOOL string_type(int open, DWORD t, LPCSTR s, int n, LPWORD out)
 {
     nls_load();
     if (!s || !out) {
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (n < 0)
-        n = (int)strlen(s) + 1;
-    for (int i = 0; i < n; i++) {
-        WCHAR w = to_w((u8)s[i]);
-        if (!GetStringTypeW(t, &w, 1, &out[i]))
-            return FALSE;
-    }
+    (open ? types_open : types_shut)(t, (const u8 *)s, n, out);
     return TRUE;
+}
+
+EXPORT BOOL WINAPI GetStringTypeExA(LCID l, DWORD t, LPCSTR s, int n, LPWORD out)
+{
+    return string_type(K32_WAITS() != 0, t, s, n, out);
 }
 
 EXPORT BOOL WINAPI GetStringTypeA(LCID l, DWORD t, LPCSTR s, int n, LPWORD out)
 {
-    return GetStringTypeExA(l, t, s, n, out);
+    return string_type(K32_WAITS() != 0, t, s, n, out);
+}
+
+/* once, at the start: tells the kernel where OPEN_CODE is */
+void nls_open_code(void)
+{
+    u32 lin = (u32)nls_open_start, n = (u32)nls_open_end - lin;
+    if ((u32)from_bytes_open - lin < n && (u32)to_bytes_open - lin < n && (u32)compare_open - lin < n &&
+        (u32)map_open - lin < n && (u32)types_open - lin < n)
+        k32_vcall(W98RW_SET_OPEN_CODE, &lin, &n, NULL, NULL, NULL);
 }
 
 EXPORT int WINAPI GetLocaleInfoW(LCID lcid, LCTYPE t, LPWSTR out, int n)

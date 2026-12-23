@@ -3,8 +3,11 @@
 
 Writes a C header with, for each single-byte code page we know, the
 Unicode character of every byte 80h-FFh (cp_hi_<n>) and the reverse map,
-sorted by Unicode, for WideCharToMultiByte (cp_rev_<n>). The mappings are
-the public ones of the Unicode Consortium, as Python's codecs carry them.
+sorted by Unicode (cp_rev_<n>, for the kernel). WideCharToMultiByte has
+one with a single look-up instead: for a character c from 80h to
+CP_TO_END - 1 the byte cp_to[cp_to_<n>[c >> 5]][c & 31], 0 where there is
+none. It holds the best fits too, which are all bytes 20h-7Eh: nothing
+else gives those. The mappings are the public ones of the Unicode Consortium, as Python's codecs carry them.
 Bytes a code page leaves undefined map to the C1 control of the same value
 (Windows does the same). The OEM code pages also get the glyph characters
 of bytes 01h-1Fh and 7Fh (MB_USEGLYPHCHARS; the IBM PC character set).
@@ -25,6 +28,19 @@ GLYPHS = [0x0000, 0x263A, 0x263B, 0x2665, 0x2666, 0x2663, 0x2660, 0x2022,
 GLYPH_7F = 0x2302
 
 
+# What stands in for a character the code page lacks (our choice; the same
+# for every code page)
+BEST = {0xA0: ' ', 0x2002: ' ', 0x2003: ' ', 0x2009: ' ',
+        0xAB: '"', 0xBB: '"', 0x201C: '"', 0x201D: '"', 0x201E: '"',
+        0x2018: "'", 0x2019: "'", 0x201A: "'", 0xB4: "'",
+        0x2013: '-', 0x2014: '-', 0xAD: '-', 0x2212: '-',
+        0x2026: '.', 0x2022: '*', 0xB7: '*', 0x2116: 'N',
+        0xA9: 'c', 0xAE: 'R', 0xA6: '|'}
+# Latin-1 letters C0h-FFh without their accents; the two signs have none
+LATIN1 = 'AAAAAAACEEEEIIIIDNOOOOO\0OUUUUYPsaaaaaaaceeeeiiiidnooooo\0ouuuuypy'
+BLOCK = 32
+
+
 def table(cp):
     hi = []
     for b in range(0x80, 0x100):
@@ -33,6 +49,17 @@ def table(cp):
         except UnicodeDecodeError:
             hi.append(b)
     return hi
+
+
+def to_byte(cp, hi):
+    """Unicode character -> byte, for the characters from 80h up"""
+    to = {0xC0 + i: ord(c) for i, c in enumerate(LATIN1) if c != '\0'}
+    to.update((u, ord(c)) for u, c in BEST.items())
+    if cp in OEM:
+        to[GLYPH_7F] = 0x7F
+        to.update((g, i) for i, g in enumerate(GLYPHS) if i)
+    to.update((u, 0x80 + i) for i, u in enumerate(hi))
+    return to
 
 
 def main():
@@ -50,6 +77,22 @@ def main():
         for i in range(0, 128, 8):
             out.append('    ' + ', '.join('0x%06X' % (u << 8 | b) for u, b in rev[i:i + 8]) + ',')
         out.append('};')
+    maps = {cp: to_byte(cp, table(cp)) for cp in ANSI + OEM}
+    end = (max(max(m) for m in maps.values()) // BLOCK + 1) * BLOCK
+    blocks = []
+    for cp, m in maps.items():
+        index = []
+        for first in range(0, end, BLOCK):
+            b = [m.get(u, 0) for u in range(first, first + BLOCK)]
+            if b not in blocks:
+                blocks.append(b)
+            index.append(blocks.index(b))
+        out.append('static const unsigned char cp_to_%d[%d] = {%s};' % (cp, len(index), ', '.join(map(str, index))))
+    assert len(blocks) <= 256
+    out.append('#define CP_TO_END 0x%04X' % end)
+    out.append('static const unsigned char cp_to[%d][%d] = {' % (len(blocks), BLOCK))
+    out += ['    {%s},' % ', '.join(map(str, b)) for b in blocks]
+    out.append('};')
     out.append('#define CP_TABLES(X) %s' % ' '.join('X(%d, %d)' % (cp, cp in OEM) for cp in ANSI + OEM))
     open(sys.argv[1], 'w').write('\n'.join(out) + '\n')
 
