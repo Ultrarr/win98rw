@@ -575,7 +575,7 @@ does for pictures. Not started:
   Left: tall lines on the GD5429 take twice as long as on SE (page faults of the bank windows).
   Done ([#663](https://github.com/Ultrarr/win98rw/pull/663)): [531 ms for 2000 (was 874, SE 426), upright 98 (784, SE 85), XOR 1091 (5145, SE 1047)](../testing/gd5429.md#tall-lines).
   Then without faults ([#668](https://github.com/Ultrarr/win98rw/pull/668)): 396 ms, upright 78, polylines 248 (SE 270); at 16 bits 493 (SE 496).
-  Left: XOR lines took 4% longer than on SE, 10% at 16 bits. Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [855 ms (SE 1047), at 16 bits 943 (SE 1117)](../testing/gd5429.md#raster-operations),
+  Left: XOR lines took 4% longer than on SE, 10% at 16 bits. Done ([#673](https://github.com/Ultrarr/win98rw/pull/673)): [855 ms (SE 1047), at 16 bits 943 (SE 1117)](../testing/gd5429.md#raster-operations),
   with SE's pixels on this card.
   Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
   [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.
