@@ -66,6 +66,7 @@ void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
 struct k32_lname { u16 n; u16 c[255]; };
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
+int lfn_last(const char *in, struct k32_lname *ln);
 
 /* DPMI */
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */
@@ -210,6 +211,7 @@ void kio_close(u32 kh);
 #define KIO_MAYWAIT 0x10000u
 #define K32_WAITS() ((u32)__builtin_return_address(0) < SHARED_ARENA ? KIO_MAYWAIT : 0u)
 LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi);
+#define KIO_PATH 260            /* bytes of out: a file system driver takes long names */
 LOCALCALL int kio_path(const char *name, char *out);
 LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 wait);   /* a path call (428h with op), or -1 when DOS is to answer */
 #define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */

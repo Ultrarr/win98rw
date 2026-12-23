@@ -137,16 +137,17 @@ int fat_exact_alias(const u8 *name, const struct lname *ln)
  * page as "_", 8 before the last period and 3 after it */
 static void make_basis(const u16 *s, u32 n, u8 *fcb)
 {
+    while (n > 1 && (*s == '.' || *s == ' '))
+        s++, n--;                   /* ".name" is a name, not an extension */
     u32 last = n;
     for (u32 i = 0; i < n; i++)
         if (s[i] == '.')
             last = i;
     memset(fcb, ' ', 11);
-    u32 k = 0, lead = 1;
+    u32 k = 0;
     for (u32 i = 0; i < last && k < 8; i++) {
-        if (s[i] == ' ' || (s[i] == '.' && lead) || s[i] == '.')
+        if (s[i] == ' ' || s[i] == '.')
             continue;
-        lead = 0;
         u8 b = oem_up(s[i]);
         fcb[k++] = !b || bad83(s[i]) ? '_' : b;
     }
@@ -539,7 +540,7 @@ static int v_open(struct ioreq *ir)
                              &h.e, &h.pos, tail);
         if (k) {
             heap_free(fl);
-            return fail(ir, k == E_FULL ? E_ACC : k);
+            return fail(ir, k == E_FULL ? 0x70 : k);
         }
         taken = 2;                  /* ACTION_CREATED */
     } else if (k)
@@ -670,7 +671,7 @@ static int v_dir(struct ioreq *ir)
         if ((k = new_name(v, h.parent, pp, (const u16 *)ir->aux2, keep_case(ir), fcb, &ln, &lp, &tail)) != 0)
             return fail(ir, k);
         k = fat_mkdir_alias(v, h.parent, fcb, lp, tail);
-        return k ? fail(ir, k == E_FULL ? E_ACC : k) : 0;
+        return k ? fail(ir, k == E_FULL ? 0x70 : k) : 0;
     }
     if (ir->flags == 1) {           /* DELETE_DIR */
         if (k)
@@ -767,7 +768,7 @@ static int v_rename(struct ioreq *ir)
         k = fat_recase(v, &s.pos, &s.e, lp);
     else
         k = fat_rename_alias(v, s.parent, s.e.name, d.parent, fcb, lp, tail);
-    return k ? fail(ir, k) : 0;
+    return k ? fail(ir, k == E_DIRFULL ? E_ACC : k) : 0;
 }
 
 static int v_diskinfo(struct ioreq *ir)

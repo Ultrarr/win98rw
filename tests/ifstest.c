@@ -897,6 +897,13 @@ static void vfat_checks(void)
     const u32 *t = conv_tables();
     check(t && t[0] == 6 && t[1] && t[2] && t[3] && t[4] && t[5] && t[6] && t == conv_tables(),
           "IFSTEST: FAIL conversion tables ", (u32)t);
+    /* the index holds byte offsets into the deltas; 0..8 are the kinds of
+     * characters, as on Windows 98 SE */
+    const u8 *up = (const u8 *)t[6], *delta = (const u8 *)t[5];
+    static const u8 kind[][2] = { { 1, 2 }, { ' ', 3 }, { '*', 4 }, { '?', 5 }, { '.', 6 }, { '+', 7 }, { '/', 1 }, { 'A', 8 } };
+    for (u32 i = 0; i < sizeof kind / sizeof kind[0]; i++)
+        check(up[kind[i][0]] == kind[i][1], "IFSTEST: FAIL character kind ", kind[i][0]);
+    check(up['a'] > 8 && *(const u16 *)(delta + up['a']) == 0x20, "IFSTEST: FAIL upper-case delta ", up['a']);
     struct rr r = { 0 };
     sys_vm(&r);
     u64 count = vm_pages(r.ebx, 0);

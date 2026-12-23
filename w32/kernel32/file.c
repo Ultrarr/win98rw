@@ -19,6 +19,7 @@ LOCALCALL DWORD dos_err(u32 ax)
     case 6: return ERROR_INVALID_HANDLE;
     case 8: return ERROR_NOT_ENOUGH_MEMORY;
     case 0x12: return ERROR_NO_MORE_FILES;
+    case 0x27: return ERROR_DISK_FULL;
     case 0x50: return ERROR_FILE_EXISTS;
     default: return ax & 0xFFFF;
     }
@@ -81,7 +82,7 @@ LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, vo
     return e;
 }
 
-/* name as a full path on a kernel drive, in the DOS code page (out: 128
+/* name as a full path on a kernel drive, in the DOS code page (out: KIO_PATH
  * bytes); 0 if DOS is to have it */
 static int kio_path_as(const char *name, char *out, int ansi)
 {
@@ -134,7 +135,7 @@ static int kio_path_as(const char *name, char *out, int ansi)
             out[o++] = '\\';
     }
     u32 l = strlen(p);
-    if (o + l >= 128)
+    if (o + l >= KIO_PATH)
         return 0;
     memcpy(out + o, p, l + 1);
     return 1;
@@ -146,7 +147,7 @@ LOCALCALL int kio_path(const char *name, char *out) { return kio_path_as(name, o
  * DOS is to open it */
 u32 kio_open_ro(const char *dos_name)
 {
-    char full[128];
+    char full[KIO_PATH];
     if (!kio_path_as(dos_name, full, 0))
         return 0;
     u32 b = 0x20, c = 1, d = 0;     /* read, deny write; open only */
@@ -198,7 +199,7 @@ u32 k32_kio_handle(HANDLE h) { return kio_of(h); }   /* mapping.c */
 /* a path call (428h with op), or -1 when DOS is to answer */
 LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 wait)
 {
-    char full[128];
+    char full[KIO_PATH];
     static struct k32_lname ln;
     static char nw[MAX_PATH];
     u32 di = 0;
@@ -372,7 +373,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     case TRUNCATE_EXISTING: action = 0x02; break;
     default: SETERR(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE;
     }
-    char full[128];
+    char full[KIO_PATH];
     static struct k32_lname ln;
     static char nw[MAX_PATH];
     struct k32_lname *lp = NULL;
@@ -521,6 +522,21 @@ __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWOR
     return at_end(ov, ok, c, got);
 }
 
+/* A write in several pieces that did not all fit: the file gets its old
+ * size back and nothing counts as written, as on Windows 98 */
+static void write_undo(u32 kh, u32 done, u32 size)
+{
+    u32 b = kh, c = 0, d = 1, start;
+    if (kio_call(W98RW_FS_SEEK, &b, &c, &d, NULL, NULL))
+        return;
+    start = c - done;
+    if (c > size && !kio_seek(kh, size)) {
+        b = kh, c = 0;
+        kio_call(W98RW_FS_WRITE, &b, &c, NULL, NULL, NULL);
+    }
+    kio_seek(kh, start);
+}
+
 static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile, u32 wait)
 {
     int c = con_obj(h);
@@ -541,8 +557,11 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
     }
     DWORD done = 0;
     if (o->code == KIO) {
+        u32 size = 0, stamp;
         if (n)
             ini_changed();
+        if (n > KIO_CHUNK && kio_stat(o->dos, &size, &stamp))
+            size = ~0u;
         while (done < n) {
             if (done) {
                 if (!profile) {
@@ -577,10 +596,15 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             if (put)
                 *put = done;
             if (e) {
-                SETERR(e == 0x1F ? ERROR_NOACCESS : e == 0x27 ? ERROR_DISK_FULL : dos_err(e));
+                SETERR(e == 0x1F ? ERROR_NOACCESS : dos_err(e));
                 return FALSE;
             }
             if (c < want) {
+                if (n > KIO_CHUNK) {
+                    write_undo(o->dos, done, size);
+                    if (put)
+                        *put = 0;
+                }
                 SETERR(ERROR_DISK_FULL);
                 return FALSE;
             }
@@ -711,7 +735,8 @@ EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
         }
         if (high)
             *high = 0;
-        SETERR(0);
+        if (ki.size == INVALID_FILE_SIZE)
+            SETERR(0);              /* a size, not a failure; else the last error stays */
         return ki.size;
     }
     DWORD pos = SetFilePointer(h, 0, NULL, FILE_CURRENT);

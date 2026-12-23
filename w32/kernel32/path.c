@@ -41,8 +41,8 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
         return TRUE;
     /* DOS says "access denied" for a name that exists; Win32 says so
      * (installers create every level of a path and skip that error) */
-    if (GetFileAttributesA(n) != INVALID_FILE_ATTRIBUTES)
-        SETERR(ERROR_ALREADY_EXISTS);
+    DWORD e = GetLastError();
+    SETERR(e == ERROR_ACCESS_DENIED && GetFileAttributesA(n) != INVALID_FILE_ATTRIBUTES ? ERROR_ALREADY_EXISTS : e);
     return FALSE;
 }
 /* DOS keeps a drive's current directory: it is not removed (error 10h,
@@ -125,13 +125,15 @@ static DWORD move_err(u32 e, LPCSTR to)
 
 EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
 {
-    char a[128], b[128];
+    char a[KIO_PATH], b[KIO_PATH];
     static struct k32_lname ln;
     static char nw[MAX_PATH];
     u32 lp = 0;
     if (to && lfn_new(to, nw, sizeof nw, &ln) && kio_path(nw, b))
         lp = (u32)&ln;              /* to a long name */
     if (kio_path(from, a) && (lp || kio_path(to, b))) {
+        if (!lp && !stricmp_(a, b) && lfn_last(to, &ln))
+            lp = (u32)&ln;          /* the same file, its name in another case */
         u32 si = (u32)a, di = (u32)b;
         u32 e = k32_vcall(W98RW_FS_RENAME, NULL, NULL, &lp, &si, &di);
         lfn_changed();
@@ -333,8 +335,8 @@ struct kfind {
     u8 pat[11], attr;
     u8 fattr, pad[3];
     u32 size, datetime, cdatetime, adate;
-    u8 name[11], pad2;
-    char lname[260];                /* a file system driver's long name (DOS code page), "" if none */
+    u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks */
+    char lname[260];                /* the long name (DOS code page), "" if none */
 };
 #define KFIND_IFS 0x444E4649        /* the kernel's search on a file system driver's drive */
 struct find { u8 kio; u8 dta[43]; struct kfind k; char dir[260]; };  /* dir: for the long names (lfn.c) */
@@ -453,10 +455,6 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
         u32 b = drv, c = 0, d = 0, si = 0;
         u32 e = k32_vcall(W98RW_FS_SPACE | wait, &b, &c, &d, &si, NULL);
         if (!e) {
-            /* as Windows 98 answers it: no more than 2 GB of either */
-            u32 per = b * c, most = per ? 0x7FFFFFFFu / per : 0;
-            if (d > most) d = most;
-            if (si > most) si = most;
             if (spc) *spc = b;
             if (bps) *bps = c;
             if (freec) *freec = d;
@@ -501,9 +499,23 @@ static BOOL disk_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
     return TRUE;
 }
 
+/* As Windows 98 answers it: a FAT32 volume's clusters are joined until
+ * their number fits 16 bits, and there are no more than 2 GB of either.
+ * GetDiskFreeSpaceEx has the real numbers. */
 EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
 {
-    return disk_space(root, spc, bps, freec, totc, K32_WAITS());
+    DWORD b, c, d, t;
+    if (!disk_space(root, &b, &c, &d, &t, K32_WAITS()))
+        return FALSE;
+    if (c == 512)
+        while (t > 0xFFF6 && b < 64)
+            b *= 2, t /= 2, d /= 2;
+    u32 per = b * c, most = per ? 0x7FFFFFFFu / per : 0;
+    if (spc) *spc = b;
+    if (bps) *bps = c;
+    if (freec) *freec = d > most ? most : d;
+    if (totc) *totc = t > most ? most : t;
+    return TRUE;
 }
 
 static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
@@ -521,12 +533,18 @@ static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
     memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
 }
 
-/* the long names of a search: the kernel's own FAT ones from the
- * directory (lfn.c), a file system driver's from the driver */
+/* the kernel's search gives the long name in the DOS code page: one that
+ * does not fit there is read from the directory (lfn.c), which knows only
+ * the first long names of a big one */
 static void find_long(struct find *f, WIN32_FIND_DATAA *fd)
 {
-    if (!f->kio || f->k.magic != KFIND_IFS)
-        lfn_find_fill(f->dir, fd);
+    if (!f->k.lossy)
+        return;
+    WIN32_FIND_DATAA t = *fd;
+    lstrcpynA(t.cFileName, fd->cAlternateFileName, sizeof t.cAlternateFileName);
+    lfn_find_fill(f->dir, &t);
+    if (t.cAlternateFileName[0])
+        *fd = t;
 }
 
 /* a search is its handle's code; the DTA is at xb + 400h during a call */
@@ -586,8 +604,8 @@ static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
         fd->cFileName[i++] = (char)k->name[j];
     fd->cFileName[i] = 0;
     nls_name_from_dos(fd->cFileName);
-    memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
     if (k->lname[0]) {
+        memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
         u32 n = strlen(k->lname);
         if (n >= sizeof fd->cFileName)
             n = sizeof fd->cFileName - 1;
@@ -626,7 +644,7 @@ static LPCSTR win32_star(LPCSTR pat, char *buf)
 __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
 {
     u32 wait = K32_WAITS();
-    char full[128];
+    char full[KIO_PATH];
     char star[MAX_PATH];
     pat = win32_star(pat, star);
     if (pat && kio_path(pat, full)) {
@@ -1043,6 +1061,7 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
                                          LPDWORD maxlen, LPDWORD flags, LPSTR fs, DWORD nfs)
 {
     UINT t = GetDriveTypeA(root);
+    u32 fat32 = 0;
     if (t == DRIVE_NO_ROOT_DIR || t == DRIVE_UNKNOWN) {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return FALSE;
@@ -1071,14 +1090,16 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
                 lstrcpynA(name, lab, (int)nname);
             if (serial && c)
                 *serial = c;
+            fat32 = d == 32;
         }
     }
     if (maxlen)
         *maxlen = 255;
     if (flags)
-        *flags = FS_CASE_IS_PRESERVED;
+        *flags = t == DRIVE_CDROM ? FS_CASE_IS_PRESERVED
+                                 : FS_CASE_IS_PRESERVED | FS_UNICODE_STORED_ON_DISK | 0x4000u;  /* the last: long name calls */
     if (fs && nfs)
-        lstrcpynA(fs, t == DRIVE_CDROM ? "CDFS" : "FAT", (int)nfs);
+        lstrcpynA(fs, t == DRIVE_CDROM ? "CDFS" : fat32 ? "FAT32" : "FAT", (int)nfs);
     return TRUE;
 }
 

@@ -1148,7 +1148,7 @@ static u32 peek(const char *full, u32 pos, void *buf, u32 n, int *cold)
 }
 
 struct ahead {
-    char full[128];                     /* as the kernel wants it */
+    char full[KIO_PATH];                /* as the kernel wants it */
     int cold;                           /* some of it was not in the cache */
     u32 nsec, hsize;
     struct { u32 va, len, pos; } sec[16];

@@ -65,6 +65,7 @@ int ifs_label(u32 d, u8 *label11, u32 *serial);
 void ifs_flush(void);
 /* the OEM code page and FILETIMEs, for the long name API of DOS (lfn.c) */
 u16 ifs_oem_to_uni(u8 b);
+u32 ifs_oemcp(void);
 u8 ifs_uni_to_oem(u16 c);           /* 0 if the code page lacks it */
 u16 ifs_upcase(u16 c);
 u64 ifs_dos_to_ft(u32 datetime);    /* date << 16 | time -> FILETIME */

@@ -391,6 +391,7 @@ NORETURN void v86_enter_dos(void)
     dpmi_v86_reserve();
     vmm_gv86_close();               /* then the loader keeps what was used */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
+    kfs_codepage();                 /* upper case of file names by the code page set there */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
     enter_v86_frame(&init.eip);
 }

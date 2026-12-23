@@ -2,6 +2,8 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
         bits    16
         org     100h
+        mov     ah, 0Dh                 ; disk reset: write the caches out, as a shutdown does
+        int     21h
         mov     si, msg
 .n:     lodsb
         test    al, al
