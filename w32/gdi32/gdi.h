@@ -26,6 +26,11 @@ struct surf {
     HANDLE section;
     u32 pal_gen;            /* the screen palette generation of xlat */
     u8 xlat[256];           /* own index -> screen index */
+    /* a copy in video memory (drvbmp.c) */
+    u32 drawn;              /* goes up whenever the pixels may change */
+    u32 want_at;            /* drawn, when */
+    int want;               /* so many pixels had been drawn from it since */
+    short dev;              /* 1 + the copy's place, 0: none */
 };
 
 /* the display (disp.c) */
@@ -66,9 +71,23 @@ int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain br
 int drv_can_line(void);           /* does the chip draw lines? */
 #define LINE_POINTS 64            /* in one call */
 int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
+#define DRV_RECTANGLE 6            /* Output's OS_RECTANGLE and OS_ELLIPSE */
+#define DRV_ELLIPSE 7
+int drv_can_shape(int kind);
+/* one in box: a pen's colour or NULL, a plain brush's or an 8 x 8 one's pixels or neither; 0: draw it yourself */
+int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2);
 int drv_fill(const RECT *r, u32 v, u32 code);               /* 0: draw it yourself */
 int drv_tile(const RECT *r, const u32 px[64], u32 code);    /* px[y & 7][x & 7] of the screen */
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
+/* bitmaps in video memory (drvbmp.c) */
+struct devbmp;
+int drv_can_src(u32 code);        /* ask it for a ROP3 of the source and the screen? */
+struct devbmp *drv_cached(struct surf *s, int pixels, u32 code);    /* a copy of s, NULL: none (yet) */
+struct devbmp *drv_scratch(struct surf **v, int *w, int *h);        /* room for w x h pixels, to be written after drv_sync */
+void drv_dev_blt(struct devbmp *b, const RECT *to, int sx, int sy, u32 code);
+void drv_dev_forget(struct surf *s);
+void drv_dev_reset(void);         /* none there any more */
+void drv_dev_ddraw(void);         /* this process uses DirectDraw, whose memory it is now */
 struct face;
 /* our own drivers for the chips' 2D accelerators (accel.c; DX-5) */
 extern int accel_on;

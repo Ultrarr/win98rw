@@ -224,6 +224,31 @@ static void inside(struct dc *d, const struct brush_fill *f, int l, int t, int r
         gdi_span(d, f, l, r, y);
 }
 
+/* A rectangle or an ellipse on the screen by the display driver, pen (1
+ * pixel, solid; NULL: none) and brush together, in each visible rectangle
+ * that it touches. 0: draw it yourself */
+static int shape_driver(struct dc *d, int kind, const RECT *q, const struct pen *p, const struct brush_fill *f)
+{
+    u32 px[64], v = p ? dc_color(d, p->color) : 0;
+    int plain = !f->pattern && !f->dither && !f->gaps;
+    if (!d->s->is_screen || !drv_can_shape(kind) || (p && (p->style != PS_SOLID || pen_width(d, p) > 1)) ||
+        q->left < -0x4000 || q->top < -0x4000 || q->right > 0x4000 || q->bottom > 0x4000)
+        return 0;
+    if (!f->empty && !plain && !brush_tile(d, f, px))
+        return 0;
+    if (d->rop2 == R2_NOP || (!p && f->empty))
+        return 1;
+    cursor_hide();
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT r;
+        if (rc_and(&r, &d->eff.r[i], q) &&
+            !drv_shape(kind, &d->eff.r[i], q, p ? &v : NULL, !f->empty && plain ? &f->solid : NULL,
+                       f->empty || plain ? NULL : px, d->rop2))
+            return 0;                   /* a refusal: of the first rectangle */
+    }
+    return 1;
+}
+
 /* a shape in q and its outline, which may be a wide one */
 static void shape_over(struct dc *d, const RECT *q)
 {
@@ -244,16 +269,18 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     MF4(d, MFO_RECTANGLE, l, t, r, b);
     if (d->path_open)
         return FALSE;                   /* no part of a path on Windows 98 */
-    begin(d);
     RECT q;
     lrect(d, &q, l, t, r, b);
     shape_over(d, &q);
     int L = q.left, T = q.top, R = q.right, B = q.bottom;
     struct brush_fill f;
     prepare_shape(d, d->brush, &f);
+    struct pen *p = cur_pen(d);
+    if (shape_driver(d, DRV_RECTANGLE, &q, p && p->style != PS_NULL ? p : NULL, &f))
+        return TRUE;
+    begin(d);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
-    struct pen *p = cur_pen(d);
     if (!p || p->style == PS_NULL) {
         inside(d, &f, L, T, R - 1, B - 1);
         return TRUE;
@@ -514,6 +541,12 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     u32 w = (u32)q.right - q.left, h = (u32)q.bottom - q.top;
     if (w < 2 || h < 2)
         return TRUE;
+    struct pen *p = cur_pen(d);
+    int pen = p && p->style != PS_NULL;
+    struct brush_fill fill, ink = { 0 };
+    prepare_shape(d, d->brush, &fill);
+    if (!cw && shape_driver(d, DRV_ELLIPSE, &q, pen ? p : NULL, &fill))
+        return TRUE;
     int rx = (w - 1) / 2, ry = (h - 1) / 2;
     if (cw) {
         rx = imin(rx, iabs(lwx(d, cw) / 2));
@@ -527,10 +560,6 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
         return FALSE;
     ellipse_edge(edge, rx, ry);
     begin(d);
-    struct pen *p = cur_pen(d);
-    int pen = p && p->style != PS_NULL;
-    struct brush_fill fill, ink = { 0 };
-    prepare_shape(d, d->brush, &fill);
     if (pen)
         ink.solid = dc_color(d, p->color);
     int last = h - 1;

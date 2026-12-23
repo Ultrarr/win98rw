@@ -469,8 +469,80 @@ check_config:
         ret
 %endif
 realize:
+%ifndef BANKED
+        prologue
+        cmp     word [bp + 18], 5       ; OBJ_PBITMAP: a bitmap behind the screen
+        je      .bitmap
+        cmp     word [bp + 18], -5
+        je      .free
+        pop     ds
+        pop     bp
+        dec     bp
+%endif
         jmp     0:0FFFFh
 fix_realize equ $ - 4
+%ifndef BANKED
+; Rows of video memory after the last bitmap. They are free again when
+; no bitmap is left. The object is a DIBENGINE like the screen's.
+.bitmap:
+        push    si
+        push    di
+        les     bx, [bp + 14]           ; lpInObj: its size
+        mov     cx, [es:bx + 2]
+        mov     dx, [es:bx + 4]
+        les     bx, [pdev]
+        xor     ax, ax
+        cmp     cx, [es:bx + 2]         ; wider than the screen
+        ja      .out
+        movzx   eax, word [es:bx + 14]
+        movzx   esi, word [es:bx + 4]
+        add     si, [bmrows]
+        add     si, dx                  ; the row after it
+        imul    eax, esi
+        cmp     eax, VRAM
+        mov     ax, 0
+        ja      .out
+        les     di, [bp + 10]           ; lpOutObj, NULL: only the size
+        mov     ax, es
+        or      ax, di
+        mov     ax, 30h
+        jz      .out
+        push    ds
+        lds     si, [pdev]
+        mov     bx, di
+        mov     ax, cx
+        mov     cx, 30h / 2
+        cld
+        rep     movsw
+        pop     ds
+        mov     [es:bx + 2], ax
+        mov     [es:bx + 4], dx
+        mov     word [es:bx + 18], 0    ; not the screen
+        mov     word [es:bx + 20], 0
+        push    es
+        push    bx
+        les     bx, [pdev]
+        movzx   ecx, word [es:bx + 14]
+        movzx   eax, word [es:bx + 4]
+        pop     bx
+        pop     es
+        add     ax, [bmrows]
+        imul    eax, ecx
+        add     [es:bx + 22], eax       ; deBitsOffset
+        add     [bmrows], dx
+        inc     word [bitmaps]
+        mov     ax, 30h
+.out:   xor     dx, dx
+        pop     di
+        pop     si
+        epilogue 18
+.free:  dec     word [bitmaps]
+        jnz     .freed
+        mov     word [bmrows], 0
+.freed: mov     ax, 1
+        xor     dx, dx
+        epilogue 18
+%endif
 exttextout:
         jmp     0:0FFFFh
 fix_text equ $ - 4
@@ -505,6 +577,9 @@ enable: prologue
         mov     word [es:di + 14], 1    ; planes
         mov     word [es:di + 24], COLORS
         mov     word [es:di + 26], 30h  ; dpDEVICEsize: a DIBENGINE
+%ifndef BANKED
+        mov     word [es:di + 38], 8000h ; dpRaster: RC_DEVBITS
+%endif
 %ifdef HIGH_COLOR
         mov     word [es:di + 94], 20h  ; C1_GAMMA_RAMP
 %endif
@@ -841,6 +916,8 @@ hinst:  dw      0
 fbsel:  dw      0
         align   4
 fbbase: dd      0
+bmrows  dw      0                       ; rows and bitmaps in use after the screen
+bitmaps dw      0
 pdev:   dd      0
 setinfo: dd     0
 shared: times 12 dd 0
