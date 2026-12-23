@@ -619,6 +619,7 @@ void io_trap(u16 port, int trap);
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
 int vm_fpu_present(void);
+void vm_fpu_copy(struct vm *v, void *buf, int set);    /* v's FPU state, FNSAVE's 108 bytes: out, or in */
 int vm_fpu_sse(void);                      /* SSE is on (CR4.OSFXSR) */
 u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text modes' DAC */            /* a math coprocessor (or the CPU's own FPU) */
 u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */

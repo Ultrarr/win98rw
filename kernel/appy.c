@@ -120,13 +120,20 @@ static u32 ask(u32 op)
     return srv.res;
 }
 
+/* 1 when the server can be asked: we are in a callback at application time */
+static int in_callback(void)
+{
+    if (!srv.on || srv.cur.post || vmm_nesting())
+        return 0;
+    memset(&req, 0, sizeof req);
+    return 1;
+}
+
 /* the services that work at application time only */
 static int appy_now(const char *what)
 {
-    if (srv.on && !srv.cur.post && !vmm_nesting()) {
-        memset(&req, 0, sizeof req);
+    if (in_callback())
         return 1;
-    }
     kprintf("shell: %s outside application time\n", what);
     return 0;
 }
@@ -304,6 +311,151 @@ void appy_local_free(u32 p)
         return;
     req.a = p;
     ask(MSGSRV_UNALLOC);
+}
+
+/* a callback at application time waits ms while others run; 0 anywhere else */
+int appy_sleep(u32 ms)
+{
+    if (!in_callback())
+        return 0;
+    req.a = ms;
+    ask(MSGSRV_SLEEP);
+    return 1;
+}
+
+/* WM_DEVICECHANGE to every top-level window at application time. data: a
+ * DEV_BROADCAST_ structure, which begins with its size, or NULL. The
+ * windows get a copy a program can read. 0: no memory or no desktop. */
+#define WM_DEVICECHANGE 0x219
+struct devchange { u32 event, n; u8 data[]; };
+
+static void tell_devchange(u32 p, u32 fl)
+{
+    struct devchange *c = (struct devchange *)p;
+    u32 sel = 0, lin = 0;
+    (void)fl;
+    if (c->n) {
+        u64 a = appy_local_alloc(0, c->n, (u32)c->data);
+        sel = (u32)a;
+        lin = (u32)(a >> 32);
+    }
+    if ((sel || !c->n) && in_callback()) {
+        req.b = WM_DEVICECHANGE;
+        req.c = c->event;
+        req.d = lin;
+        ask(MSGSRV_TELL);
+    }
+    if (sel)
+        appy_local_free(sel);
+    heap_free(c);
+}
+
+int appy_devchange(u32 event, const u32 *data)
+{
+    u32 n = data ? *data : 0;
+    if (n > 0xFFF0)
+        return 0;
+    struct devchange *c = heap_alloc(sizeof *c + n, 0);
+    if (!c)
+        return 0;
+    c->event = event;
+    c->n = n;
+    memcpy(c->data, data, n);
+    if (!srv.dead && appy_call((u32)tell_devchange, (u32)c, 0, 0))
+        return 1;
+    heap_free(c);
+    return 0;
+}
+
+/* A call of a 16-bit function with strings: arguments are put as Pascal
+ * code finds them, the last one first. */
+struct args16 { u32 n, nstr, str[4]; u8 b[24]; };
+
+static void put16(struct args16 *a, u32 v)
+{
+    *(u16 *)(a->b + a->n) = (u16)v;
+    a->n += 2;
+}
+
+static int put_str(struct args16 *a, const char *s)     /* 0: a NULL pointer */
+{
+    u32 p = 0;
+    if (s && !(p = (u32)appy_local_alloc(LMEM_STRING, 0, (u32)s)))
+        return 0;
+    if (p)
+        a->str[a->nstr++] = p;
+    *(u32 *)(a->b + a->n) = p;
+    a->n += 4;
+    return 1;
+}
+
+static u32 call_free(struct args16 *a, const char *dll, u32 ord, int ok)
+{
+    u32 r = ok ? appy_call_dll((u32)dll, ord, a->n, (u32)a->b) & 0xFFFF : 0;
+    while (a->nstr)
+        appy_local_free(a->str[--a->nstr]);
+    return r;
+}
+
+/* _SHELL_ShellExecute: a SHEXPACKET, whose strings are at offsets from its
+ * start. What ShellExecute returns: above 32 when it started. */
+struct shexpacket { u32 total, size, op, file, params, dir, env, show; };
+
+u32 appy_execute(const struct shexpacket *p)
+{
+    struct args16 a = { 0 };
+    if (!appy_now("_SHELL_ShellExecute") || !p || p->size < sizeof *p || !p->file)
+        return 0;
+    const char *base = (const char *)p;
+    put16(&a, p->show);
+    int ok = put_str(&a, p->dir ? base + p->dir : vmm_windir()) &&
+             put_str(&a, p->params ? base + p->params : NULL) && put_str(&a, base + p->file) &&
+             put_str(&a, p->op ? base + p->op : NULL);
+    put16(&a, 0);                       /* no owner */
+    return call_free(&a, "SHELL.DLL", 20, ok);
+}
+
+/* USER's SysErrorBox: the button pressed, 1 to 3, or 0. Outside
+ * application time the box is shown when that comes. */
+struct errbox { u16 b[3]; char caption[80], text[512]; };
+
+static u32 error_box(const struct errbox *e)
+{
+    struct args16 a = { 0 };
+    for (int i = 0; i < 3; i++)
+        put16(&a, e->b[i]);
+    int ok = put_str(&a, e->caption) && put_str(&a, e->text);
+    return call_free(&a, "USER.EXE", 320, ok);
+}
+
+static void box_later(u32 e, u32 fl)
+{
+    (void)fl;
+    error_box((const struct errbox *)e);
+    heap_free((void *)e);
+}
+
+/* b: the styles of buttons 3, 2 and 1. The answer; -1: the box is shown
+ * later, and nobody waits for one; 0: it cannot be shown. */
+int appy_error_box(const u16 *b, const char *caption, const char *text)
+{
+    struct errbox *e = heap_alloc(sizeof *e, 1);
+    if (!e)
+        return 0;
+    memcpy(e->b, b, sizeof e->b);
+    if (caption && !copy_str(e->caption, (u32)caption, sizeof e->caption))
+        e->caption[sizeof e->caption - 1] = 0;
+    if (text && !copy_str(e->text, (u32)text, sizeof e->text))
+        e->text[sizeof e->text - 1] = 0;
+    if (in_callback()) {
+        int r = (int)error_box(e);
+        heap_free(e);
+        return r;
+    }
+    if (!srv.dead && appy_call((u32)box_later, (u32)e, 0, 0))
+        return -1;
+    heap_free(e);
+    return 0;
 }
 
 void appy_init(void)

@@ -1618,8 +1618,8 @@ OpenVxDHandle]; the C-convention prototypes from `shell.h`.
 `_VWIN32_SetWin32Event` and `_VWIN32_ResetWin32Event` take the handle in
 EAX and return a BOOL in EAX (their use in the open-source WinPcap 9x
 driver, Packet9x/VXD/Read.c); not documented in our sources:
-`_VWIN32_CloseVxDHandle`'s register (we take EAX, as for the other two)
-and `_VWIN32_WaitSingleObject`'s (left unimplemented). The boot log's
+`_VWIN32_CloseVxDHandle`'s register (we take EAX, as for the other two).
+The boot log's
 registers come from [mssndsys] (`Write_Boot_Log`: EDX = the string, ECX
 = its length; observed: `MSSBLST.VXD` passes 0 for a text that ends with
 a NUL) and [vxdwraps.h] (`Open_Boot_Log` returns a DWORD, "0 means
@@ -1637,6 +1637,7 @@ Application time, posted messages and calls into 16-bit DLLs (SHELL 6,
 | SHELL 3 `SYSMODAL_Message` (EBX VM, EAX MB_ flags, ECX text, EDI caption) | the text goes to the log; EAX = IDOK, or IDIGNORE (MB_ABORTRETRYIGNORE), IDYES (MB_YESNO[CANCEL]), IDCANCEL (MB_RETRYCANCEL) |
 | SHELL 5 `GetVMInfo` | EAX = ECX = 0 |
 | SHELL 0Ch `Update_User_Activity` | nothing |
+| SHELL 7 `_SHELL_ShellExecute` | [section 21](#21-application-time-and-posted-messages) |
 | SHELL 10h `_BroadcastSystemMessage` | 0 (not sent) |
 | SHELL 12h `_UnhookSystemBroadcast` | nothing |
 | SHELL 11h `_HookSystemBroadcast(fn, ref, order)` | a handle (1, 2, ...); the hook is never called |
@@ -1645,9 +1646,11 @@ Application time, posted messages and calls into 16-bit DLLs (SHELL 6,
 | VWIN32 0Dh `GetCurrentProcessHandle` | the current VM's handle (processes are KERNEL32's, in ring 3; our choice) |
 | VWIN32 0Eh, 10h `_Set/_ResetWin32Event` (EAX) | sets or clears it; EAX = 1, 0 for a handle that is not an event |
 | VWIN32 14h `_CloseVxDHandle` (EAX) | nothing to free; EAX as above |
+| VWIN32 11h, 12h, 1Ah: waits and the error box | [section 25.6](#256-vwin32-waits-and-the-error-box) |
 | VTD 0 `Get_Version` | EAX = 0400h, EBX = 1 and ECX = 55 (fastest and slowest period, ms) |
 | VTD 2 `Get_Interrupt_Period` | EAX = the PIT's period in ms (at least 1) |
 | VTD 3 `Begin_Min_Int_Period` (EAX ms), 4 `End_Min_Int_Period` | CF clear for 1-55 ms, not applied (the PIT runs at what the VMs ask) |
+| VTD 5, 6, 8: trapping, the date | [section 25.2](#252-vtd-v86mmgr-and-pageswap) |
 | VTD 7 `Get_Real_Time` | EDX:EAX = PIT counts (0.838 us) since boot |
 | VKD 1 `Define_Hot_Key`, 2 `Remove_Hot_Key` | a handle, CF clear; the key never fires (the desktop's keyboard is ring 3's) |
 | VMM 116h `Remove_IO_Handler` (EDX port) | the handler and its trap go; CF when the port has none |
@@ -2024,6 +2027,7 @@ in QEMU. "SE" marks what only that run told us. The code is in
 | SHELL 0Eh `_SHELL_CallAtAppyTime(fn, ref, flags, ms)` | a handle, 0 without memory. `fn(ref, flags)` runs once, cdecl, when application time comes. `CAAFL_TIMEOUT` (2): after `ms` at the latest; its flags then have bit 1 set and the services below may not be used. `CAAFL_RING0` (1): it needs no application time and runs from a global event with flags 0 (SE) |
 | SHELL 0Fh `_SHELL_CancelAppyTimeEvent(h)` | the event does not come; 0 is ignored |
 | SHELL 6 `_SHELL_PostMessage(hwnd, msg, wParam, lParam, fn, ref)` | nonzero when it is queued. `fn(rc, ref)`, if given, follows once it is posted. `rc` is nonzero also when there is no such window (SE). Message 0 posts nothing and only calls `fn`. The high word of `msg` (`SPM_UM_*`) says how to schedule it: every message is scheduled here, none is posted inside the call (the DDK allows both, SE posts at once from the system VM) |
+| SHELL 7 `_SHELL_ShellExecute(packet)` | what `ShellExecute` returns: above 32 when the program started, 2 without the file. The packet (`SHEXPACKET` of `shell.h`): total size, size of the header (32), then offsets from its start, 0 for none, of the operation, file, parameters and directory, a reserved one, and the `SW_` value. Without a directory it is the Windows directory (SE) |
 | SHELL 15h `_SHELL_LoadLibrary(name)` | the 16-bit instance handle, below 32 an error (2: no such file) |
 | SHELL 16h `_SHELL_FreeLibrary(h)` | nothing: modules stay loaded here ([win16-thunks.md](win16-thunks.md)) |
 | SHELL 17h `_SHELL_GetProcAddress(h, name or ordinal)` | the 16:16 address, 0 if there is none |
@@ -2031,7 +2035,7 @@ in QEMU. "SE" marks what only that run told us. The code is in
 | SHELL 13h `_SHELL_LocalAllocEx(flags, n, init)` | EAX = 16:16 address, EDX = linear address, both 0 on failure. `LMEM_STRING` (10000h): `init` is a string and gives the size. The block is always zeroed first; it is a segment of its own, not a part of a local heap (our choice) |
 | SHELL 14h `_SHELL_LocalFree(p)` | frees it |
 
-13h to 18h work at application time only; outside it they do nothing,
+7 and 13h to 18h work at application time only; outside it they do nothing,
 return 0 and leave a line in the log (the DDK warns of a crash).
 
 | VMM service | Result |
@@ -2076,7 +2080,9 @@ built into the VMM and is skipped.
 
 `tests/appytest/`: APPYTST.VXD makes all these calls, APPYDRV.DRV is the
 16-bit side, APPYREF.DRV refuses `DRV_LOAD` and APPYTEST.EXE checks the
-results. The same files
+results. Also here: the waits and the error box of
+[section 25.6](#256-vwin32-waits-and-the-error-box) (the box needs Enter once
+the log says it is up) and CONFIGMG's device change message. The same files
 pass on Windows 98 SE and here. The run with SYSTEM.INI's `drivers=` and
 `StaticVxD` is `appy-boot` in `scripts/test-qemu.sh`, the one where the
 first request starts the server `appy-ondemand`.
@@ -2376,6 +2382,135 @@ isa-debugcon.iobase=0xe9`. Lines that differ are the choices named here.
 SE refuses a static VxD ("built with an old beta version of the Windows
 DDK") unless the reserved DDB fields hold the DDK's `'Prev'`, `'Rsv1'` to
 `'Rsv3'` as MASM stores them: the bytes `verP`, `1vsR` and so on.
+
+## 25. Devices next to the VMM that sound and display drivers use
+
+The driver packs' sound and display VxDs also link to services of these
+system devices. Numbers and prototypes are those of the DDK's
+headers (`vdmad.inc`, `vtd.inc`, `vmcpd.inc`, `vpowerd.h`, `perf.h`,
+`vwin32.h`). "SE" marks what `DEVTEST.VXD` and APPYTEST saw on Windows
+98 SE. CONFIGMG's are in [configmg.md](configmg.md#6-range-lists).
+
+### 25.1 VDMAD
+
+| Service | Registers | Result |
+|---|---|---|
+| 0Bh `Scatter_Lock` | EBX = VM, AL = flags, EDI = extended DDS | the physical regions of a buffer. DDS: size, linear offset (dwords), segment or selector (0: the offset is flat), reserved, entries there is room for at 0Ch, entries used at 0Eh (words), entries from 10h: address and size. AL bit 0: page table entries instead, one dword each, and ESI = the offset into the first page. AL bit 1: pages that are not present are not brought in, the list ends before the first. EDX = entries needed, also at 0Eh. ZF set: the whole buffer is described. Otherwise the size field is what the entries that fit cover (SE). CF: a page could not be locked |
+| 0Ch `Scatter_Unlock` | the same | CF clear: DMA memory does not move here |
+| 15h `Get_EISA_Adr_Mode` | EAX = channel or handle | CL = 0 for channels 0–3, 1 (words) for 5–7 |
+| 16h `Set_EISA_Adr_Mode` | and CL | CF set on an ISA machine, nothing changes (SE) |
+
+Regions that touch become one entry here. SE lists a page each when the
+pages were committed one by one, even if they touch.
+
+### 25.2 VTD, V86MMGR and PageSwap
+
+- VTD 8 `Get_Date_And_Time`: EDX = days since 1 January 1980, EAX = ms
+  since midnight.
+- VTD 5 `Disable_Trapping`, 6 `Enable_Trapping` (EBX = VM) are counted;
+  one Enable too many does no harm (SE). The timer's ports stay
+  trapped all the same: what the VM reads is right, a little slower
+  (our choice).
+- V86MMGR 4 `Set_Mapping_Info` says how much translation buffer a VxD
+  wants. Ours is not sized that way ([section 2.3](#23-the-translation-buffer));
+  the request is logged.
+- PageSwap 6 `Test_IO_Valid`: CF clear, paging I/O is possible.
+
+### 25.3 VMCPD
+
+| Service | Result |
+|---|---|
+| 0 `Get_Version` | EAX = 0405h, ECX = 3 with a coprocessor (SE) |
+| 1 `Get_Virt_State`, 2 `Set_Virt_State` (EBX = VM, EAX) | the VM's virtual MP and EM bits, 0 at first. Kept only: VMs always use the real coprocessor (our choice) |
+| 3 `Get_CR0_State`, 4 `Set_CR0_State` (EDI = thread) | the same for CR0's bits |
+| 5 `Get_Thread_State`, 6 `Set_Thread_State` (EDI = thread, ESI = 108 bytes) | the thread's coprocessor state as 32-bit `FNSAVE` writes it, out and in. The state stays as it is after a Get |
+
+A program's `ST(0)` set from ring 0 is there when the program runs on
+(DEVTEST, SE and ours).
+
+### 25.4 VPOWERD
+
+On top of the kernel's APM driver (`kernel/apm.c`). Results are `PR_`
+codes; those below 100h are the APM BIOS's own, 86h without one.
+
+- 0 version 040Ah; 1 the BIOS version, 0 without; 2 the level: advanced 0,
+  standard 1, off 2 (also without a BIOS); 3 sets it.
+- 4 device state, 5 system state (standby 1, suspend 2; returns after the
+  wake), 6 the BIOS's defaults, 7 power status (AC, battery, flag,
+  percent, word time: 7 bytes), 8 device state query.
+- 0Ah `Register_Power_Handler(fn, priority)`, 0Bh `Deregister`: a handler
+  registered twice is 8000000Ah, one not there 8000000Bh (SE). At most
+  16 (our choice).
+- 0Ch, 0Dh: the Win32 calls' forms, TRUE or FALSE. Without a battery the
+  status is AC 1, flag 80h, percent FFh, times FFFFFFFFh (SE).
+
+Before the machine sleeps, by whoever's wish, the handlers get
+`PF_SUSPEND_PHASE1`, `PHASE2` and `INTS_OFF`, highest priority first, and
+after the wake the `RESUME` functions in the reverse order. Both phases can
+refuse (any answer but PR_SUCCESS and PR_DEFAULT), unless the BIOS says
+the suspend is critical. Handlers asked before get the matching resume call.
+
+### 25.5 PERF
+
+`Server_Register`, `Server_Deregister`, `Server_Add_Stat` and
+`Server_Remove_Stat` (1–4). A server and its counters are written to
+`HKLM\System\CurrentControlSet\Control\PerfStats\Enum\<server>` (`Name`)
+and `...\<server>\<counter>` (`Name`, `Description` if given,
+`Differentiate` = `TRUE` for a rate), and go when they are removed.
+Structures of a level other than 0 and a counter without a server get a
+handle all the same (all SE).
+
+A program reads a counter as the binary value `server\counter` of
+`HKEY_DYN_DATA\PerfStats\StatData`; the kernel asks the VxD at that
+moment (a variable, a function, or the sum of other counters, times or
+divided by a factor). Reading the same value of `StartStat` or `StopStat`
+first tells the server's control function that somebody looks or has
+stopped.
+
+### 25.6 VWIN32: waits and the error box
+
+| Service | Registers | Result |
+|---|---|---|
+| 11h `_VWIN32_WaitSingleObject` | EBX = ring-0 event handle ([section 15](#15-shell-vwin32-vtd-and-vkd-built-in)), EDX = ms or -1 | EAX = 0, 102h at the time-out, -1 for a handle that is not an event |
+| 12h `_VWIN32_WaitMultipleObjects` | ECX = how many, ESI = handles, EDX = ms, AH nonzero: all of them | the same; for one of several its number |
+| 1Ah `VWIN32_SysErrorBox` | EBX = `VSEB` | EAX and the first dword = the button pressed, 1 to 3 |
+
+An automatic event is reset by the wait that takes it; a wait for all takes
+none until all are set. In a callback at application time the wait lets
+all other threads run, so a program can set the event (SE and ours). A
+program thread with windows does not run on in SE meanwhile, as USER is
+held; here it does. Elsewhere the VxD keeps the processor, as in
+`Wait_Semaphore`; an endless wait nothing ends gives up after 30 s with -1
+(our choice). There are no ring-3 APCs, so an alertable wait is like any
+other.
+
+`VSEB` is packed: result (dword), the buttons 3, 2 and 1 (words, 0 for
+none), caption and text (flat). Buttons: 1 OK, 2 Cancel, 3 Yes, 4 No,
+5 Retry, 6 Abort, 7 Ignore, 8 Close; 8000h marks the default. The box is
+USER's `SysErrorBox` (`USER.320`), system modal, with button 1 on the left.
+Ours looks like a message box; SE draws a white box without a title bar.
+Outside application time the box comes up later and the default button is
+the answer at once (our choice).
+
+### 25.7 Not there
+
+Named by a driver of the packs and left out on purpose:
+
+- VCOMM (2Bh) and NDIS: modems and network are not part of win98rw.
+- VCD (0Eh) 4, 5, 9: the serial ports of the Aureal cards' joystick and
+  modem VxDs; with VCOMM.
+- VXDLDR 08h–0Bh (`_PELDR_*`): loads PE miniport drivers for disk
+  controllers; disks are the kernel's own.
+- PCCARD (097Ch), DWCFGMG (0034h) and the PCI device (0043h) of two
+  3dfx VxDs.
+- Devices that come with another driver of the same maker, and 3AB7h,
+  which six sound VxDs look for and nothing in the packs provides.
+
+### 25.8 Check
+
+DEVTEST ([configmg.md](configmg.md#9-check)) for 25.1 to 25.5, APPYTEST
+([section 21.4](#214-check)) for 25.6. On SE DEVTEST runs like SVCTEST
+([section 24.7](#247-check)).
 
 ## Summary of points marked "not documented"
 

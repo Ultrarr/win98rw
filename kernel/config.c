@@ -325,6 +325,7 @@ static u32 c_query_value_ex(u32 h, const char *name, u32 *res, u32 *type, void *
     struct rkey *k = key_of(h);
     if (!k)
         return ERROR_BADKEY;
+    perf_query(k, name);                /* a performance counter is read now */
     struct rval *v = reg_value(k, name);
     if (!v)
         return ERROR_FILE_NOT_FOUND;

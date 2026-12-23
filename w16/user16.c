@@ -380,6 +380,18 @@ static u32 EnumTaskWindows16(struct w16frame *f)
 
 /* ---------------------------------------------------------- the rest */
 
+/* SysErrorBox(text, caption, button 1, 2, 3): the button pressed, 1 to 3 */
+static u32 SysErrorBox16(struct w16frame *f)
+{
+    w16_log("SysErrorBox \"%s\": %s", P(f, 6) ? P(f, 6) : "", P(f, 10) ? P(f, 10) : "");
+    if (w16_trace)              /* traced runs are headless test runs */
+        return 1;
+    int l = w16_lock_drop();
+    u32 r = (u32)U(int, W98RW_SysErrorBox, (LPCSTR, LPCSTR, UINT, UINT, UINT), P(f, 10), P(f, 6), A(f, 4), A(f, 2), A(f, 0));
+    w16_lock_take(l);
+    return r;
+}
+
 static u32 MessageBox16(struct w16frame *f)
 {
     w16_log("MessageBox \"%s\": %s", P(f, 2) ? P(f, 2) : "", P(f, 6) ? P(f, 6) : "");
@@ -1706,6 +1718,7 @@ static const struct w16entry user_e[] = {
     { 42, 4, "ShowWindow", ShowWindow16, 0 },
     { 53, 2, "DestroyWindow", DestroyWindow16, 0 },
     { 57, 4, "RegisterClass", RegisterClass16, 0 },
+    { 320, 14, "SysErrorBox", SysErrorBox16, 0 },
     { 404, 10, "GetClassInfo", GetClassInfo16, 0 },
     { 59, 2, "SetActiveWindow", SetActiveWindow16, 0 },
     { 66, 2, "GetDC", GetDC16, 0 },

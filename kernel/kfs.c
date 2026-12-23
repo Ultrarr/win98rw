@@ -123,6 +123,14 @@ u32 kfs_clock_reset(void)
     return clock_base;
 }
 
+/* the same with the milliseconds of the second */
+u32 kfs_clock_ms(u32 *ms)
+{
+    u32 d = vtd_ms() - clock_ms;
+    *ms = d % 1000;
+    return clock_base + d / 1000;
+}
+
 /* the time as the file system has it now: seconds since 1980-01-01 */
 u32 kfs_clock_now(void)
 {

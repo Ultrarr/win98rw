@@ -443,6 +443,73 @@ static void s_lock(struct sregs *f)
     ok(f);
 }
 
+/* Scatter_Lock (EBX = VM, AL = flags, EDI = an extended DDS): the physical
+ * regions of a buffer. AL bit 0: the page table entries instead, and ESI =
+ * the offset into the first page; bit 1: pages that are not present are not
+ * brought in, the table ends before the first of them. The DDS: size, linear offset, segment or
+ * selector (0: the offset is flat), reserved, entries there is room for,
+ * entries used, entries. ZF set: all is in the table. EDX = the entries it
+ * takes. With too small a table ZF is clear and size is what those there
+ * cover. CF: a page could not be locked. */
+static void s_scatter_lock(struct sregs *f)
+{
+    u32 *d = (u32 *)f->edi, *e = d + 4, n = d[0], lin = d[1], need = 0, done = 0, fits = 0;
+    u32 avail = *(u16 *)(d + 3), last = 0;
+    u16 seg = (u16)d[2];
+    int ptes = f->eax & 1, whole = 1;
+    if (seg)                        /* of the VM: a V86 segment, or a selector of its program */
+        lin += vmm_seg_base(vmm_vm_of(f->ebx), seg);
+    if (ptes)
+        f->esi = lin & 0xFFF;
+    f->eflags &= ~(EFL_CF | EFL_ZF);
+    while (done < n) {
+        u32 at = lin + done, step = 4096 - (at & 0xFFF), p;
+        if (step > n - done)
+            step = n - done;
+        if ((f->eax & 2) && !(mm_pte_get(at & ~0xFFFu) & 1)) {
+            break;                  /* the table ends before it */
+        } else if ((p = mm_lin2phys(at)) == 0xFFFFFFFFu) {
+            f->eflags |= EFL_CF;
+            break;
+        }
+        if (ptes) {
+            if (need < avail)
+                e[need] = mm_pte_get(at & ~0xFFFu);
+            need++;
+        } else if (need && last == p) {
+            if (need <= avail)
+                e[2 * need - 1] += step;
+        } else {
+            if (need < avail) {
+                e[2 * need] = p;
+                e[2 * need + 1] = step;
+            }
+            need++;
+        }
+        last = p + step;
+        if (need > avail)
+            whole = 0;
+        else
+            fits = done + step;
+        done += step;
+    }
+    *(u16 *)((u8 *)d + 0x0E) = (u16)need;
+    d[0] = fits;
+    f->edx = need;
+    if (whole && done == n)
+        f->eflags |= EFL_ZF;
+}
+
+/* Get/Set_EISA_Adr_Mode: EAX = channel (or a handle), CL = 0 bytes, 1
+ * words. An ISA machine's channels have the mode their controller has. */
+static void s_get_eisa(struct sregs *f)
+{
+    int ch = f->eax < 8 ? (int)f->eax : ch_of(f);
+    f->ecx = (f->ecx & ~0xFFu) | (ch >= 4);
+}
+
+static void s_set_eisa(struct sregs *f) { f->eflags |= EFL_CF; }
+
 static void s_request_buffer(struct sregs *f)
 {
     if (!buf_phys) {
@@ -575,6 +642,8 @@ void vdmad_services(void)
         { 0x08, s_unmask },
         { 0x09, s_lock },
         { 0x0A, s_ok },             /* Unlock_DMA_Region: memory stays locked */
+        { 0x0B, s_scatter_lock },
+        { 0x0C, s_ok },             /* Scatter_Unlock: likewise */
         { 0x0D, s_ok },             /* Reserve_Buffer_Space */
         { 0x0E, s_request_buffer },
         { 0x0F, s_release_buffer },
@@ -583,6 +652,8 @@ void vdmad_services(void)
         { 0x12, s_default },
         { 0x13, s_ok },             /* Disable_Translation */
         { 0x14, s_ok },             /* Enable_Translation */
+        { 0x15, s_get_eisa },
+        { 0x16, s_set_eisa },
         { 0x17, s_ok },             /* Unlock_DMA_Region_No_Dirty */
         { 0x18, s_phys_mask },
         { 0x19, s_phys_unmask },
@@ -679,8 +750,8 @@ int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
         break;
     case 0x05: {                    /* Scatter/Gather Lock Region */
         u32 lin = dds_region(d, sel_base), n = *(u32 *)d, done = 0;
-        u16 avail = *(u16 *)(d + 0x10), used = 0;
-        u32 *e = (u32 *)(d + 0x14);
+        u16 avail = *(u16 *)(d + 0x0C), used = 0;
+        u32 *e = (u32 *)(d + 0x10);
         int ptes = fl & 0x40;
         while (done < n) {
             u32 step = 4096 - ((lin + done) & 0xFFF), p = mm_lin2phys(lin + done);
@@ -707,7 +778,7 @@ int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
             }
             done += step;
         }
-        *(u16 *)(d + 0x12) = used;
+        *(u16 *)(d + 0x0E) = used;
         if (!err && used > avail)
             err = 9;                /* more regions than the table holds */
         break;

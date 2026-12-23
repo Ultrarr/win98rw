@@ -1240,9 +1240,12 @@ static const char *btn_name(int id, WORD lang)
     case IDIGNORE: return ui_text(UI_IGNORE, lang);
     case IDYES: return ui_text(UI_YES, lang);
     case IDNO: return ui_text(UI_NO, lang);
+    case IDCLOSE: return ui_text(UI_CLOSE_BUTTON, lang);
     }
     return "";
 }
+
+static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang);
 
 EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT type, WORD lang)
 {
@@ -1260,8 +1263,41 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     default: b.ids[0] = IDOK; b.n = 1; break;
     }
     int def = (int)((type & MB_DEFMASK) >> 8);
-    if (def >= b.n)
-        def = 0;
+    return box_run(owner, b, caption, def < b.n ? def : 0, lang);
+}
+
+/* USER's SysErrorBox (16-bit, w16/user16.c): up to three buttons of any
+ * kind, SEB_* with 8000h for the default one. Returns which, 1 to 3. */
+EXPORT int WINAPI W98RW_SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UINT b3)
+{
+    static const u8 ids[] = { 0, IDOK, IDCANCEL, IDYES, IDNO, IDRETRY, IDABORT, IDIGNORE, IDCLOSE };
+    UINT s[3] = { b1, b2, b3 };
+    int def = 0, place[3];
+    wnd_init();
+    struct mbox b = { text ? text : "", MB_SYSTEMMODAL, { 0 }, 0 };
+    dbgout("user32: SysErrorBox \"%s\": %s\n", caption ? caption : "", b.text);
+    for (int i = 0; i < 3; i++) {
+        UINT k = s[i] & 0xF;
+        if (!k || k >= sizeof ids)
+            continue;
+        if (s[i] & 0x8000)
+            def = b.n;
+        place[b.n] = i + 1;
+        b.ids[b.n++] = ids[k];
+    }
+    if (!b.n)
+        return 0;
+    int r = box_run(NULL, b, caption, def, 0);
+    for (int i = 0; i < b.n; i++)
+        if (b.ids[i] == r)
+            return place[i];
+    return 0;
+}
+
+/* The box itself: button def is the default one; returns the id pressed. */
+static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang)
+{
+    UINT type = b.type;
     /* measure the text */
     HDC dc = GetDC(NULL);
     HFONT font = message_font();
