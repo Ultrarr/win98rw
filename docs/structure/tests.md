@@ -75,6 +75,7 @@
 |---|---|---|
 | `NESTPROB` | `tests/nestprob.asm` | which interrupts and exceptions an outer DPMI client gets while a nested one runs, [compared with Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another) |
 | `CDSWAP`, `CDSWAPD.COM` | `tools/cdswap/` | what Win32 and DOS programs see when the CD-ROM drive's disc is changed, taken out or has audio tracks, [compared with Windows 98 SE](../cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) |
+| `EXITPROB` | `tools/exitprobe/exitprobe.c` (`make test-exit`) | a program with windows that exits, faults or runs out of stack ends alone, and its window procedures hear nothing of it, [compared with Windows 98 SE](../testing/win32.md#the-end-of-a-program) |
 | `TASKPROB` | `tools/taskprobe/taskprobe.c` | who may take the foreground and which windows have a taskbar button, [compared with Windows 98 SE](../testing/shell.md#foreground-and-taskbar-buttons) |
 | `PENPROBE /T /C` | `tools/penprobe/penprobe.c` | compares GDI output for styled and wide pens with the [reference cases](../cleanroom/pens.md) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |

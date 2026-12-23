@@ -77,6 +77,7 @@ Success requires the expected markers and emulator exit status.
 | `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C also run for GDI32 |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
 | `test-dosloop` | DOSCYCLE: a DOS window opened and closed ten times and once more, free memory after each close and a window that still answers; on the 486 build the machine has 8 MiB, the smallest supported |
+| `test-exit` | EXITPROB: programs with windows that end in ten ways, stack overflows among them; [only the program ends](testing/win32.md#the-end-of-a-program) |
 | `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
 | `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return and gamma |
 | `test-d3d` | D3DTEST, D3D8TEST and D3D9TEST |

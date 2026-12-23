@@ -188,7 +188,8 @@ registry, one program stopping the others. Done (#69–#74):
   `MEM_RESERVE` regions are address space only.
 - Bad pointers and stacks of a DPMI client fault the client, not the
   kernel. A Win32 program gets an access violation it can handle; a
-  thread whose stack cannot take the exception ends only its process.
+  thread whose stack cannot take the exception ends only its process,
+  [also when it has windows](testing/win32.md#the-end-of-a-program) (H10).
 - A failed DLL load leaves nothing behind; the last `FreeLibrary`
   unloads.
 - The registry reaches the disk two seconds after the last change (ten
