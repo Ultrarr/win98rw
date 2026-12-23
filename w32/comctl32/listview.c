@@ -1890,15 +1890,15 @@ static void fill(HDC dc, const RECT *r, COLORREF c)
     DeleteObject(b);
 }
 
-static void draw_image(HIMAGELIST l, int i, HDC dc, int x, int y, UINT state, int high, COLORREF bk)
+static void draw_image(struct il_hold *from, HIMAGELIST l, int i, HDC dc, int x, int y, UINT state, int high, COLORREF bk)
 {
     UINT st = ILD_TRANSPARENT | (state & LVIS_OVERLAYMASK);
     if (!l || i < 0)
         return;
     if (state & LVIS_CUT)           /* half gone */
-        ImageList_DrawEx(l, i, dc, x, y, 0, 0, CLR_NONE, bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : bk, st | ILD_BLEND50);
+        il_draw(from, l, i, dc, x, y, 0, 0, CLR_NONE, bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : bk, st | ILD_BLEND50);
     else
-        ImageList_DrawEx(l, i, dc, x, y, 0, 0, CLR_NONE, CLR_DEFAULT, st | (high ? ILD_BLEND50 : 0));
+        il_draw(from, l, i, dc, x, y, 0, 0, CLR_NONE, CLR_DEFAULT, st | (high ? ILD_BLEND50 : 0));
 }
 
 /* What drawing an item needs, asked for at once. */
@@ -1907,8 +1907,19 @@ struct look {
     int image, how, focus;
     COLORREF fg, bk;                /* of its text, when plain */
     const char *text;
-    char buf[TEXT_MAX];
+    int width;                      /* of the text in the list's font */
+    struct il_hold *from;           /* [3]: for the image lists */
 };
+/* The width of an item's text t, which is measured once if it is kept here. */
+static int shown_width(struct lv *v, int i, const char *t)
+{
+    return v->it && i < v->n && t == v->it[i].text ? label_width(v, i) : text_width(v, t);
+}
+static void release(struct il_hold *from)
+{
+    for (int k = 0; k < 3; k++)
+        il_release(&from[k]);
+}
 
 /* The first column, or all of an item in the other views. */
 static void draw_label(struct lv *v, HDC dc, const struct parts *p, struct look *k)
@@ -1917,14 +1928,15 @@ static void draw_label(struct lv *v, HDC dc, const struct parts *p, struct look 
     int icon = v->type == LVS_ICON, x = p->icon.left + (icon ? 8 : 0), y = p->icon.top + (icon ? 2 : 0);
     if (p->state) {     /* ends where the picture does; in a report it is cut there */
         int pic = icon ? v->ly : v->sy, report = v->type == LVS_REPORT;
-        ImageList_DrawEx(v->il[LVSIL_STATE], (int)((k->state & LVIS_STATEIMAGEMASK) >> 12) - 1, dc, x - v->stx, report || !pic ? y : y + pic - v->sty,
+        il_draw(&k->from[LVSIL_STATE], v->il[LVSIL_STATE], (int)((k->state & LVIS_STATEIMAGEMASK) >> 12) - 1, dc, x - v->stx, report || !pic ? y : y + pic - v->sty,
                          v->stx, report && pic ? imin(pic, v->sty) : v->sty, CLR_NONE, CLR_DEFAULT, ILD_TRANSPARENT);
     }
-    draw_image(v->il[icon ? LVSIL_NORMAL : LVSIL_SMALL], k->image, dc, x, y, k->state, k->how == HIGH, v->bk);
+    int pics = icon ? LVSIL_NORMAL : LVSIL_SMALL;
+    draw_image(&k->from[pics], v->il[pics], k->image, dc, x, y, k->state, k->how == HIGH, v->bk);
     if (v->type == LVS_REPORT)
-        r.right = v->exs & LVS_EX_FULLROWSELECT ? p->bounds.right : imin(r.right, r.left + text_width(v, k->text) + 8);
+        r.right = v->exs & LVS_EX_FULLROWSELECT ? p->bounds.right : imin(r.right, r.left + k->width + 8);
     else if (v->type == LVS_LIST)
-        r.right = imin(r.right, r.left + text_width(v, k->text) + 4);
+        r.right = imin(r.right, r.left + k->width + 4);
     if (k->how != PLAIN)
         fill(dc, &r, GetSysColor(k->how == HIGH ? COLOR_HIGHLIGHT : COLOR_3DFACE));
     else if (k->bk != CLR_NONE && (k->bk != CLR_DEFAULT || (icon && v->bk != CLR_NONE)))    /* labels may lie over others */
@@ -1965,7 +1977,7 @@ static void draw_sub(struct lv *v, HDC dc, int i, int c, const struct parts *p, 
             im = a.iImage;
         }
         if (im >= 0 && v->sx) {
-            draw_image(v->il[LVSIL_SMALL], im, dc, x + 2, r.top, 0, full && k->how == HIGH, v->bk);
+            draw_image(&k->from[LVSIL_SMALL], v->il[LVSIL_SMALL], im, dc, x + 2, r.top, 0, full && k->how == HIGH, v->bk);
             r.left += v->sx;
         }
     }
@@ -1999,10 +2011,11 @@ static LRESULT cd_send(struct lv *v, NMLVCUSTOMDRAW *cd, DWORD stage)
     return cc_notify(v->h, NM_CUSTOMDRAW, &cd->nmcd.hdr);
 }
 
-static void draw_item(struct lv *v, HDC dc, const RECT *clip, int i, int hasfocus, LRESULT told)
+static void draw_item(struct lv *v, HDC dc, struct il_hold *from, const RECT *clip, int i, int hasfocus, LRESULT told)
 {
     struct parts p;
     struct look k;
+    char buf[TEXT_MAX];
     item_parts(v, i, &p);
     RECT seen;
     if (i >= v->n || !(v->type == LVS_REPORT || (IntersectRect(&seen, clip, &p.bounds) && RectVisible(dc, &p.bounds))))
@@ -2054,19 +2067,19 @@ static void draw_item(struct lv *v, HDC dc, const RECT *clip, int i, int hasfocu
     if (k.image == I_IMAGECALLBACK && v->il[v->type == LVS_ICON ? LVSIL_NORMAL : LVSIL_SMALL])
         want |= LVIF_IMAGE;
     if (want) {
-        ask(v, i, 0, want, 0, k.buf, TEXT_MAX, &a);
+        ask(v, i, 0, want, 0, buf, TEXT_MAX, &a);
         t = want & LVIF_TEXT ? a.pszText : t;
         k.image = want & LVIF_IMAGE ? a.iImage : k.image;
         if (i >= v->n)
             return;
     }
     k.text = t;
+    k.width = v->type == LVS_LIST || (v->type == LVS_REPORT && !(v->exs & LVS_EX_FULLROWSELECT)) ? shown_width(v, i, t) : 0;
+    k.from = from;
     int cols = v->type == LVS_REPORT ? v->ncol : 0;
     for (int c = 0; c < imax(cols, 1); c++) {
         LRESULT sub = CDRF_DODEFAULT;
         struct look one = k;
-        if (t == k.buf)
-            one.text = one.buf;
         if (cols && (told & CDRF_NOTIFYITEMDRAW) && (ans & CDRF_NOTIFYSUBITEMDRAW)) {
             cd.iSubItem = c;
             SetRect(&cd.nmcd.rc, v->col[c].x - v->hpos, p.bounds.top, v->col[c].x + v->col[c].w - v->hpos, p.bounds.bottom);
@@ -2128,6 +2141,8 @@ static void paint(struct lv *v, HDC given)
     cd.clrTextBk = v->textbk;
     LRESULT told = cd_send(v, &cd, CDDS_PREPAINT);
     if (!(told & CDRF_SKIPDEFAULT) && v->n) {
+        struct il_hold pics[3];
+        memset(pics, 0, sizeof pics);
         int from = 0, to = v->n - 1;
         if (GetClipBox(dc, &clip) == NULLREGION)
             SetRect(&clip, 0, 0, 0, 0);
@@ -2155,11 +2170,12 @@ static void paint(struct lv *v, HDC given)
                 int high = v->type == LVS_ICON ? v->ly + 6 + 2 * v->texth : v->rowh, y0 = clip.top + v->oy - high, y1 = clip.bottom + v->oy + 2;
                 for (int i = imin(to, v->n - 1); i >= from; i--)
                     if (!v->it || i >= v->n || (v->it[i].y > y0 && v->it[i].y < y1))
-                        draw_item(v, dc, &clip, i, hasfocus, told);
+                        draw_item(v, dc, pics, &clip, i, hasfocus, told);
             } else
                 for (int i = from; i <= to && i < v->n; i++)
-                    draw_item(v, dc, &clip, i, hasfocus, told);
+                    draw_item(v, dc, pics, &clip, i, hasfocus, told);
         }
+        release(pics);
     }
     if (!(told & CDRF_SKIPDEFAULT)) {
         if (v->type == LVS_REPORT && (v->exs & LVS_EX_GRIDLINES))
@@ -2198,7 +2214,10 @@ static HIMAGELIST drag_image(struct lv *v, int i, POINT *at)
         /* as it is, without the selection */
         UINT was = raw_state(v, i);
         struct look k;
+        struct il_hold pics[3];
+        char buf[TEXT_MAX];
         LVITEMA a;
+        memset(pics, 0, sizeof pics);
         k.state = was & LVIS_OVERLAYMASK;
         k.how = PLAIN;
         k.focus = 0;
@@ -2206,9 +2225,12 @@ static HIMAGELIST drag_image(struct lv *v, int i, POINT *at)
         k.bk = CLR_NONE;
         ask(v, i, 0, LVIF_IMAGE, 0, NULL, 0, &a);
         k.image = v->it && v->it[i].image != I_IMAGECALLBACK ? v->it[i].image : a.iImage;
-        k.text = item_text(v, i, 0, k.buf);
+        k.text = item_text(v, i, 0, buf);
+        k.width = shown_width(v, i, k.text);
+        k.from = pics;
         p.state = 0;
         draw_label(v, dc, &p, &k);
+        release(pics);
         SelectObject(dc, of);
         SelectObject(dc, ob);
         ImageList_AddMasked(l, b, bk);

@@ -22,6 +22,7 @@ struct _IMAGELIST {
     int table_set;              /* the first bitmap gave the list its colours */
     COLORREF bk;
     int overlay[16];
+    LONG sheet;                 /* another number for each new img and mask */
 };
 #define IL_MAGIC 0x4C4D4949u
 #define ROP_DSna 0x00220326     /* black where the source is white */
@@ -47,6 +48,31 @@ static void done(struct mdc m)
 {
     SelectObject(m.dc, m.old);
     DeleteDC(m.dc);
+}
+
+/* DCs that keep the sheets of a list selected from one image to the next
+ * (struct il_hold, cc.h). The sheets may have changed since. */
+static void hold(struct il_hold *k, struct _IMAGELIST *l)
+{
+    if (k->img && k->sheet == l->sheet)
+        return;
+    if (!k->img)
+        k->img = CreateCompatibleDC(NULL);
+    SelectObject(k->img, l->img);
+    if (l->mask) {
+        if (!k->mask)
+            k->mask = CreateCompatibleDC(NULL);
+        SelectObject(k->mask, l->mask);
+    }
+    k->sheet = l->sheet;
+}
+void il_release(struct il_hold *k)
+{
+    if (k->img)
+        DeleteDC(k->img);
+    if (k->mask)
+        DeleteDC(k->mask);
+    k->img = k->mask = NULL;
 }
 
 static int col_of(struct _IMAGELIST *l, int i) { return i % IL_TILES * l->cx; }
@@ -93,6 +119,8 @@ static HBITMAP dib_sheet(int w, int h, int bpp, const RGBQUAD *table, u8 **bits)
     HBITMAP b = CreateDIBSection(NULL, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)bits, NULL, 0);
     return b;
 }
+
+static LONG sheets;             /* the last number given to a pair of sheets */
 
 /* new sheets with room for cap images, the images there are kept; the old
  * sheets go unless they are another list's */
@@ -149,6 +177,7 @@ static int resize(struct _IMAGELIST *l, int cap, int leave)
         DeleteObject(l->mask);
     l->img = img;
     l->mask = mask;
+    l->sheet = InterlockedIncrement(&sheets);
     l->bits = bits;
     l->cap = cap;
     return 1;
@@ -332,6 +361,7 @@ EXPORT BOOL WINAPI ImageList_SetFlags(HIMAGELIST h, UINT flags)
         DeleteObject(l->mask);
     l->img = c->img;
     l->mask = c->mask;
+    l->sheet = c->sheet;
     l->bits = c->bits;
     l->bpp = c->bpp;
     l->cap = c->cap;
@@ -535,9 +565,9 @@ static void blend(HDC dc, int w, int h, UINT style, COLORREF c, int or_only)
     SetBkColor(dc, RGB(255, 255, 255));
 }
 
-/* Draws w x h pixels of the sheet from (sx, sy): image and mask lie next to
+/* Draws w x h pixels of the sheet, selected in from, from (sx, sy): image and mask lie next to
  * each other's, so more than an image is what follows it, as on Windows 98. */
-static void draw(struct _IMAGELIST *l, int sx, int sy, HDC dc, int x, int y, int w, int h, COLORREF bk, COLORREF fg, UINT style, DWORD rop)
+static void draw(struct _IMAGELIST *l, const struct il_hold *from, int sx, int sy, HDC dc, int x, int y, int w, int h, COLORREF bk, COLORREF fg, UINT style, DWORD rop)
 {
     if (w <= 0 || h <= 0)
         return;
@@ -551,90 +581,98 @@ static void draw(struct _IMAGELIST *l, int sx, int sy, HDC dc, int x, int y, int
     if ((style & (ILD_ROP | ILD_IMAGE)) != (ILD_ROP | ILD_IMAGE) || !l->mask)
         rop = SRCCOPY;
     COLORREF ot = SetTextColor(dc, 0), ob = SetBkColor(dc, RGB(255, 255, 255));
-    struct mdc s = with(l->img);
     if (!l->mask || style & ILD_IMAGE) {
         /* the image as it is */
         if (mix && fg != CLR_NONE) {
             HBITMAP t = CreateCompatibleBitmap(dc, w, h);
             struct mdc m = with(t);
-            BitBlt(m.dc, 0, 0, w, h, s.dc, sx, sy, SRCCOPY);
+            BitBlt(m.dc, 0, 0, w, h, from->img, sx, sy, SRCCOPY);
             blend(m.dc, w, h, style, fg, 0);
             BitBlt(dc, x, y, w, h, m.dc, 0, 0, SRCCOPY);
             done(m);
             DeleteObject(t);
         } else {
-            BitBlt(dc, x, y, w, h, s.dc, sx, sy, rop);
+            BitBlt(dc, x, y, w, h, from->img, sx, sy, rop);
         }
     } else {
         /* with no colour to blend with it is what is there already */
         int holes = mix && fg == CLR_NONE;
         int clear = bk == CLR_NONE || style & ILD_TRANSPARENT || holes;
-        struct mdc k = with(l->mask);
+        HDC mask = from->mask;
         HBITMAP hm = NULL;
+        struct mdc n = { NULL, NULL };
         int mx = sx, my = sy;
         if (holes) {
             hm = CreateBitmap(w, h, 1, 1, NULL);
-            struct mdc n = with(hm);
-            BitBlt(n.dc, 0, 0, w, h, k.dc, sx, sy, SRCCOPY);
+            n = with(hm);
+            BitBlt(n.dc, 0, 0, w, h, mask, sx, sy, SRCCOPY);
             blend(n.dc, w, h, style, RGB(255, 255, 255), 1);
-            done(n);
-            SelectObject(k.dc, hm);
+            mask = n.dc;
             mx = my = 0;
         }
         if (style & ILD_MASK) {
-            BitBlt(dc, x, y, w, h, k.dc, mx, my, clear ? SRCAND : SRCCOPY);
+            BitBlt(dc, x, y, w, h, mask, mx, my, clear ? SRCAND : SRCCOPY);
         } else if (!clear && !mix && bk == l->bk) {
-            BitBlt(dc, x, y, w, h, s.dc, sx, sy, SRCCOPY);
+            BitBlt(dc, x, y, w, h, from->img, sx, sy, SRCCOPY);
         } else if (clear && !mix && !under(l)) {
-            BitBlt(dc, x, y, w, h, k.dc, mx, my, SRCAND);
-            BitBlt(dc, x, y, w, h, s.dc, sx, sy, SRCPAINT);
+            BitBlt(dc, x, y, w, h, mask, mx, my, SRCAND);
+            BitBlt(dc, x, y, w, h, from->img, sx, sy, SRCPAINT);
         } else {
             HBITMAP t = CreateCompatibleBitmap(dc, w, h);
             struct mdc m = with(t);
-            BitBlt(m.dc, 0, 0, w, h, s.dc, sx, sy, SRCCOPY);
+            BitBlt(m.dc, 0, 0, w, h, from->img, sx, sy, SRCCOPY);
             if (mix && !holes)
                 blend(m.dc, w, h, style, fg, 0);
             SetTextColor(m.dc, 0);
-            BitBlt(m.dc, 0, 0, w, h, k.dc, mx, my, ROP_DSna);
+            BitBlt(m.dc, 0, 0, w, h, mask, mx, my, ROP_DSna);
             if (clear) {
-                BitBlt(dc, x, y, w, h, k.dc, mx, my, SRCAND);
+                BitBlt(dc, x, y, w, h, mask, mx, my, SRCAND);
                 BitBlt(dc, x, y, w, h, m.dc, 0, 0, SRCPAINT);
             } else {
                 SetBkColor(m.dc, bk);
-                BitBlt(m.dc, 0, 0, w, h, k.dc, mx, my, SRCPAINT);
+                BitBlt(m.dc, 0, 0, w, h, mask, mx, my, SRCPAINT);
                 BitBlt(dc, x, y, w, h, m.dc, 0, 0, SRCCOPY);
             }
             done(m);
             DeleteObject(t);
         }
-        done(k);
-        if (hm)
+        if (hm) {
+            done(n);
             DeleteObject(hm);
+        }
     }
-    done(s);
     SetTextColor(dc, ot);
     SetBkColor(dc, ob);
+}
+
+static BOOL draw_held(struct il_hold *from, const IMAGELISTDRAWPARAMS *p)
+{
+    struct _IMAGELIST *l = IL(p->himl);
+    if (!l || p->i < 0 || p->i >= l->n)
+        return FALSE;
+    hold(from, l);
+    draw(l, from, col_of(l, p->i) + p->xBitmap, row_of(l, p->i) + p->yBitmap, p->hdcDst, p->x, p->y,
+         p->cx ? p->cx : l->cx - p->xBitmap, p->cy ? p->cy : l->cy - p->yBitmap, p->rgbBk, p->rgbFg, p->fStyle, p->dwRop);
+    int ov = (int)(p->fStyle & ILD_OVERLAYMASK) >> 8;
+    if (ov && l->overlay[ov] >= 0 && l->overlay[ov] < l->n) {
+        int i = l->overlay[ov];
+        draw(l, from, col_of(l, i), row_of(l, i), p->hdcDst, p->x, p->y, l->cx, l->cy, CLR_NONE, CLR_NONE,
+             ILD_TRANSPARENT | (p->fStyle & ILD_MASK), 0);
+    }
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI ImageList_DrawIndirect(IMAGELISTDRAWPARAMS *p)
 {
     if (!p || p->cbSize != IMAGELISTDRAWPARAMS_V3_SIZE)
         return FALSE;
-    struct _IMAGELIST *l = IL(p->himl);
-    if (!l || p->i < 0 || p->i >= l->n)
-        return FALSE;
-    draw(l, col_of(l, p->i) + p->xBitmap, row_of(l, p->i) + p->yBitmap, p->hdcDst, p->x, p->y,
-         p->cx ? p->cx : l->cx - p->xBitmap, p->cy ? p->cy : l->cy - p->yBitmap, p->rgbBk, p->rgbFg, p->fStyle, p->dwRop);
-    int ov = (int)(p->fStyle & ILD_OVERLAYMASK) >> 8;
-    if (ov && l->overlay[ov] >= 0 && l->overlay[ov] < l->n) {
-        int i = l->overlay[ov];
-        draw(l, col_of(l, i), row_of(l, i), p->hdcDst, p->x, p->y, l->cx, l->cy, CLR_NONE, CLR_NONE,
-             ILD_TRANSPARENT | (p->fStyle & ILD_MASK), 0);
-    }
-    return TRUE;
+    struct il_hold from = { 0, NULL, NULL };
+    BOOL ok = draw_held(&from, p);
+    il_release(&from);
+    return ok;
 }
 
-EXPORT BOOL WINAPI ImageList_DrawEx(HIMAGELIST h, int i, HDC dc, int x, int y, int w, int hh, COLORREF bk, COLORREF fg, UINT style)
+BOOL il_draw(struct il_hold *from, HIMAGELIST h, int i, HDC dc, int x, int y, int w, int hh, COLORREF bk, COLORREF fg, UINT style)
 {
     IMAGELISTDRAWPARAMS p;
     memset(&p, 0, sizeof p);
@@ -650,7 +688,15 @@ EXPORT BOOL WINAPI ImageList_DrawEx(HIMAGELIST h, int i, HDC dc, int x, int y, i
     p.rgbFg = fg;
     p.fStyle = style;
     p.dwRop = SRCCOPY;
-    return ImageList_DrawIndirect(&p);
+    return draw_held(from, &p);
+}
+
+EXPORT BOOL WINAPI ImageList_DrawEx(HIMAGELIST h, int i, HDC dc, int x, int y, int w, int hh, COLORREF bk, COLORREF fg, UINT style)
+{
+    struct il_hold from = { 0, NULL, NULL };
+    BOOL ok = il_draw(&from, h, i, dc, x, y, w, hh, bk, fg, style);
+    il_release(&from);
+    return ok;
 }
 
 EXPORT BOOL WINAPI ImageList_Draw(HIMAGELIST h, int i, HDC dc, int x, int y, UINT style)
