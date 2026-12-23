@@ -449,12 +449,12 @@ be entered only from the program's own code, and pass
 [CALLGAP](../testing/win32.md#pauses-in-long-dll-calls)'s interleavings.
 
 - **Other KERNEL32 calls on the caller's text**, 1 MiB each: `GetStringTypeA`
-  (6.3 s), `CompareStringA` (0.8 s), `LCMapStringA` (0.4 s). Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)):
+  (6.3 s), `CompareStringA` (0.8 s), `LCMapStringA` (0.4 s). Done ([#573](https://github.com/Ultrarr/win98rw/pull/573)):
   [0.24, 0.07 and 0.28 s](../BENCH.md#speed-of-text-calls), and the timer switches inside them.
   UTF-7 and the UTF-16 forms (`GetStringTypeW`, `CompareStringW`, `LCMapStringW`) are not started.
 - **Speed of the conversions.** UTF-16 to a code page takes 2.6 s for 1 MiB
   characters against 0.8 s on SE: a binary search for each character from 80h up.
-  Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [0.7 s](../BENCH.md#speed-of-text-calls) with a table, the same bytes for
+  Done ([#573](https://github.com/Ultrarr/win98rw/pull/573)): [0.7 s](../BENCH.md#speed-of-text-calls) with a table, the same bytes for
   every code page.
 - Not started: **HeapAlloc** with zeroing (22 ms for 1 MiB) and `RtlMoveMemory` (8 ms) stay
   near the 20 ms quantum. The heap holds shared state.
