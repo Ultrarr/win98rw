@@ -1611,6 +1611,13 @@ void __stdcall start(void)
     pump();
     if (got_command != 203)
         fail(46, "menu bar by keybd_event");
+    /* SPI_SETSCREENSAVERRUNNING keeps Alt+Tab from the user (SCRPROBE /K) and answers what was set before */
+    static const char *const locks[] = { "first lock", "second lock", "unlock" };
+    for (int i = 0; i < 3; i++) {
+        BOOL was = 7;
+        if (!SystemParametersInfoA(SPI_SETSCREENSAVERRUNNING, i < 2, &was, 0) || was != (i > 0))
+            fail(283, locks[i]);
+    }
     /* a popup: Enter on the grayed item ends the menu with nothing; then Exit */
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);

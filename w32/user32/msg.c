@@ -971,6 +971,14 @@ void kbd_shift_state(u8 fl, int key);   /* kbd.c */
 u8 kbd_char(u8 scan, u8 ch, u8 fl);
 int kbd_scan_of(u8 c);
 
+/* The process that set SPI_SETSCREENSAVERRUNNING: Alt+Tab, Alt+Esc and
+ * Ctrl+Esc do nothing meanwhile, in any program, and the program gets the
+ * key's release only (Windows 98 SE, SCRPROBE /K). SE leaves the parameter
+ * set when that process ends without clearing it; here the keys come back. */
+DWORD keys_locked;
+static int locked_vk, locked_back;      /* the last such key, for W98RW_UserSwitchKey */
+int alt_alone;
+
 /* Ctrl+Esc: SC_TASKLIST to the shell hook window. The key is the user's
  * input to the shell, so the shell's process may take the foreground
  * (open the Start menu over a full-screen game, which then gets
@@ -993,7 +1001,6 @@ static void tasklist_key(void)
  * back on the second Alt+Tab). There is no switcher box (yet). */
 static HWND tab_list[32];
 static int tab_n, tab_i, tab_seq;
-int alt_alone;
 static void alt_tab(int back)
 {
     alt_alone = 0;
@@ -1107,6 +1114,39 @@ static void key_down(int dik, int vk, int alt, int ctrl, LPARAM lp)
     held[dik].lp = lp;
 }
 
+static int locked_key(int dik, int vk, u8 shifts, LPARAM lp)
+{
+    int alt = (shifts & 8) != 0, ctrl = (shifts & 4) != 0;
+    if (!keys_locked || !((alt && !ctrl && (vk == VK_TAB || vk == VK_ESCAPE)) || (ctrl && vk == VK_ESCAPE)))
+        return 0;
+    alt_alone = 0;
+    locked_vk = vk;
+    locked_back = (shifts & 3) != 0;
+    if (!held[dik].vk) {
+        nheld++;
+        held[dik].vk = (u16)vk;
+        held[dik].lp = lp;
+    }
+    return 1;
+}
+
+/* DDRAW.DLL holds the keys in exclusive mode and does what the user asked
+ * for when the release reaches the program's window. A program that keeps
+ * the release from its window cannot be left (Windows 98 SE, SCRPROBE /D). */
+EXPORT void WINAPI W98RW_UserSwitchKey(int vk)
+{
+    if (!keys_locked || vk != locked_vk)
+        return;
+    keys_locked = 0;
+    locked_vk = 0;
+    if (vk == VK_TAB) {
+        alt_tab(locked_back);
+        if (!held[0x38].vk && !held[0xB8].vk)
+            tab_seq = 0;
+    } else if ((held[0x1D].vk || held[0x9D].vk) && shell_hook && W(shell_hook))
+        tasklist_key();
+}
+
 /* Shift, Ctrl and Alt alone never reach the BIOS's buffer: their messages
  * come from the BIOS's shift flags */
 static void mod_keys(u8 f)
@@ -1157,6 +1197,9 @@ static void kbd_poll_bios(void)
         kbd_shift_state(fl, 1);
         ch = kbd_char(rs, ch, fl);
         int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0;
+        LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
+        if (locked_key((rs & 0x7F) | (ext ? 0x80 : 0), vk, fl, lp))
+            continue;
         if (vk == VK_TAB && alt && !ctrl) {
             alt_tab((fl & 3) != 0);
             continue;
@@ -1166,7 +1209,6 @@ static void kbd_poll_bios(void)
             continue;
         }
         char_of[(rs & 0x7F) | (ext ? 0x80 : 0)] = ch;
-        LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
         key_down((rs & 0x7F) | (ext ? 0x80 : 0), vk, alt, ctrl, lp);
     }
     /* up: what the kernel no longer sees down (without it, at once) */
@@ -1322,6 +1364,8 @@ static void kin_key(u8 d, int down)
         return;
     }
     kbd_shift_state(fl, 1);
+    if (locked_key(d, vk, fl, lp))
+        return;
     if (vk == VK_TAB && alt && !ctrl) {
         alt_tab((fl & 3) != 0);
         return;

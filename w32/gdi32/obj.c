@@ -1935,6 +1935,7 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
  * 1 says that everything has to be repainted */
 EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
 {
+    cursor_process_end(pid);
     if (!W98RW_GdiPalettePid || pid != W98RW_GdiPalettePid)
         return 0;
     W98RW_GdiPalettePid = 0;

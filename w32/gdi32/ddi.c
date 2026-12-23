@@ -497,6 +497,9 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
             dd_owned = 0;
             unfollow_palette();
             cur_mode = NULL;
+            /* the desktop's own mode may stay without a mode set */
+            if (desk_mode && !drv_on)
+                accel_vlb_mode(desk_mode, screen.bits);
             cursor_update();
             return TRUE;            /* USER32's W98RW_UserScreenRestored sets GDI's mode */
         }

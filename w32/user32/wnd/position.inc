@@ -744,6 +744,11 @@ static void place_move(struct place *p, int draw)
         pointer_recheck();              /* also far from the pointer, as on Windows */
 }
 
+static int covers_screen(const RECT *r)
+{
+    return r->left <= 0 && r->top <= 0 && r->right >= scr_w && r->bottom >= scr_h;
+}
+
 /* the shell hears of it and it is activated: of a batch only the first
  * window that may be (*done) */
 static void place_activate(struct place *p, int *done)
@@ -760,8 +765,13 @@ static void place_activate(struct place *p, int *done)
         if (p->reordered)
             ev(EVENT_OBJECT_REORDER, up, OBJID_CLIENT, 0);
     }
-    if ((w = W(h)) != NULL)
+    if ((w = W(h)) != NULL) {
         w->parts = 0;
+        /* The taskbar goes behind a window as it grows to the whole screen
+         * and comes back as it shrinks (Windows 98 SE, SCRPROBE). */
+        if (!ISCHILD(w) && ISVIS(w) && covers_screen(&w->wr) != covers_screen(&p->was))
+            shell_notify(covers_screen(&w->wr) ? W98RW_HSHELL_FULLSCREEN : W98RW_HSHELL_WINDOWED, h);
+    }
     if ((f & (SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_HIDEWINDOW)) == SWP_NOACTIVATE || !(w = W(h)))
         return;
     /* the shell hears of a new window before it hears that it is the

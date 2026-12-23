@@ -109,6 +109,16 @@ struct surface *surf_primary(void)
 
 static struct surface *chain_root(struct surface *s) { return s->root ? s->root : s; }
 
+/* the page GDI draws on, its software pointer included */
+static int gdi_page(const struct surface *s) { return s && s->bits && s->bits == disp.fb; }
+
+static void pointer_release(struct surface *s)
+{
+    if (s->pointer_off)
+        hel_pointer_back();
+    s->pointer_off = 0;
+}
+
 /* ------------------------------------------------------------- memory */
 
 static void mem_release(struct surface *s)
@@ -812,6 +822,7 @@ static void surf_free_parts(struct surface *s)
     s->more.dwSurfaceHandle = 0;
     if (s->dc)
         dc_release(s);
+    pointer_release(s);
     if (s->pal) {
         struct palette *p = s->pal;
         s->pal = NULL;
@@ -1021,9 +1032,15 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
         l.rArea.left = rect->left; l.rArea.top = rect->top;
         l.rArea.right = rect->right; l.rArea.bottom = rect->bottom;
     }
+    if (gdi_page(s)) {
+        hel_pointer(rect);
+        s->pointer_off = 1;
+    }
     ddrv->surf.Lock(&l);
-    if (FAILED(l.ddRVal))
+    if (FAILED(l.ddRVal)) {
+        pointer_release(s);
         return l.ddRVal;
+    }
     s->copy_mask = 0;               /* even a read-only Lock invalidates the comparison */
     if ((flags & (DDLOCK_READONLY | DDLOCK_WRITEONLY)) == DDLOCK_READONLY)
         s->locked = SURF_READ;
@@ -1053,6 +1070,7 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
         if (s->ovl_on)
             ovl_changed(s, 0);
     }
+    pointer_release(s);
     return u.ddRVal;
 }
 
@@ -1134,6 +1152,7 @@ static void free_dc(HDC dc, HBITMAP bmp, HBITMAP old)
 static void dc_release(struct surface *s)
 {
     free_dc(s->dc, s->dc_bmp, s->dc_old);
+    pointer_release(s);
     s->dc = NULL;
     s->lcl.hDC = 0;
 }
@@ -1161,6 +1180,10 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
     s->dc = make_dc(s, &bi, &s->dc_bmp, &s->dc_old);
     if (!s->dc)
         return DDERR_CANTCREATEDC;
+    if (gdi_page(s)) {
+        hel_pointer(NULL);
+        s->pointer_off = 1;
+    }
     s->lcl.hDC = (ULONG_PTR)s->dc;
     s->lcl.dwFlags |= DDRAWISURF_HASDC;
     *out = s->dc;
@@ -1253,6 +1276,9 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
         keys = blt_keys(d, s, flags, fx);
     }
     HRESULT hr;
+    int to = gdi_page(d), from = gdi_page(s);
+    if (to || from)
+        hel_pointer(to && from ? NULL : to ? dr : sr);
     /* A single hardware comparison cannot represent a colour range. */
     if (ddrv == &hel || clips || key_range(keys.src) || key_range(keys.dst)) {
         if (ddrv != &hel)
@@ -1267,6 +1293,8 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
         if (d->ovl_on)
             ovl_changed(d, 0);
     }
+    if (to || from)
+        hel_pointer_back();
     return hr;
 }
 
@@ -1567,6 +1595,8 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         return DDERR_NOTFLIPPABLE;
     if (surf_is_lost(f))
         return DDERR_SURFACELOST;
+    if (f->is_primary && excl_owner != f->dd)
+        return DDERR_NOEXCLUSIVEMODE;       /* the chain outlived exclusive mode (SE, SCRPROBE) */
     struct surface *t = NULL;
     if (target_iface) {
         t = surf_from(target_iface, NULL);
@@ -1597,8 +1627,10 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         struct bsurf ds = { f->bits, f->desc.lPitch, bytes_pp((int)f->desc.ddpfPixelFormat.dwRGBBitCount), 1 };
         struct bsurf ss = { back->bits, back->desc.lPitch, ds.bpp, back->in_vram };
         dd_sync();
+        hel_pointer(NULL);
         blt_copy(&ds, 0, 0, &ss, 0, 0, (int)f->desc.dwWidth, (int)f->desc.dwHeight);
         SHOWN(f, NULL);
+        hel_pointer_back();
         if (!t)
             rotate(ring + 1, n - 1, 0);     /* the back buffers keep turning */
         TOUCH(f);
@@ -2054,9 +2086,7 @@ static HRESULT WINAPI s_Restore(void *This)
         if (c != r && c->root != r)
             continue;
         if (c->in_vram) {
-            c->in_vram = 0;
-            c->vram_off = 0;
-            c->bits = NULL;
+            mem_release(c);         /* without a mode change it still has some */
             set_format_flag(c);
             if (FAILED(mem_place(c, 1, 0)) &&
                 ((c->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) || FAILED(mem_place(c, 0, 0)))) {
@@ -2381,15 +2411,19 @@ void gamma_resume(struct ddraw *dd)
         }
 }
 
-/* A change in exclusive ownership can lose a primary without changing
- * the display mode or invalidating unrelated offscreen allocations. */
-void surf_lose_primary(struct ddraw *dd)
+/* Entering exclusive mode and Alt+Tab away from it lose the primary and
+ * every surface in video memory, also when the display mode stays (SE,
+ * SCRPROBE and LOSTPROBE). Offscreen ones keep their memory until Restore
+ * or Release. */
+void surf_lose_vram(struct ddraw *dd)
 {
     for (struct surface *s = dd->surfaces; s; s = s->next) {
-        if (!chain_root(s)->is_primary)
+        if (!chain_root(s)->is_primary) {
+            if (s->in_vram)
+                s->lost = 1;
             continue;
-        /* Returning to exclusive mode loses the pages even when the
-         * heap generation did not change. Give GDI its page first. */
+        }
+        /* Give GDI its page first. */
         if (s->hal_flip) {
             surf_gdi_page(s);
             for (struct surface *b = s->chain; b != s; b = b->chain)

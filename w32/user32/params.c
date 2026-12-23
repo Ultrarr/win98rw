@@ -925,7 +925,11 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         return !ui;
     /* accepted, with nothing to change */
     case SPI_SETGRIDGRANULARITY: case SPI_SETFASTTASKSWITCH: case SPI_SETFONTSMOOTHING:
-    case SPI_SETLOWPOWERTIMEOUT: case SPI_SETPOWEROFFTIMEOUT: case SPI_SETSCREENSAVERRUNNING:
+    case SPI_SETLOWPOWERTIMEOUT: case SPI_SETPOWEROFFTIMEOUT:
+        return TRUE;
+    case SPI_SETSCREENSAVERRUNNING:     /* games keep the user in with it */
+        if (pv) *(BOOL *)pv = keys_locked != 0;
+        keys_locked = ui ? GetCurrentProcessId() : 0;
         return TRUE;
     case SPI_SETCURSORS:
         cursors_back();

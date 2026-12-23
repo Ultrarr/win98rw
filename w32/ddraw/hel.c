@@ -25,6 +25,11 @@ static W98RW_DISPSETPALETTE disp_setpal;
 static W98RW_DISPSETDAC disp_setdac;
 static W98RW_DISPUPDATE disp_update;
 static W98RW_DISPGAMMA disp_gamma;
+static void (WINAPI *disp_pointer_off)(const RECT *);
+static void (WINAPI *disp_pointer_on)(void);
+
+void hel_pointer(const RECT *r) { if (disp_pointer_off) disp_pointer_off(r); }
+void hel_pointer_back(void) { if (disp_pointer_on) disp_pointer_on(); }
 
 BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp)
 {
@@ -553,6 +558,28 @@ void hel_desktop_palette(void)
     RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
+static DWORD desktop_mode;              /* the desktop's, when the display was taken */
+static DWORD owned_mode;                /* the mode set while disp_owned */
+static struct w98rw_disp desktop_disp;  /* the desktop's screen, as desktop_mode */
+
+/* The desktop's own mode, taken by an exclusive program or given back:
+ * the same frame buffer, picture and heap. Windows 98 sets no mode then
+ * and no surface is lost (SCRPROBE). */
+static int same_screen(const struct w98rw_disp *a, const struct w98rw_disp *b)
+{
+    return a->fb == b->fb && a->w == b->w && a->h == b->h && a->bpp == b->bpp && a->pitch == b->pitch &&
+           a->vram_size == b->vram_size && a->rmask == b->rmask && a->gmask == b->gmask && a->bmask == b->bmask &&
+           !((a->flags ^ b->flags) & (W98RW_DISP_DRIVER | W98RW_DISP_SHADOW | W98RW_DISP_BANKED));
+}
+
+/* An exclusive program has the display exactly as the desktop had it: the
+ * same mode can come with another pixel format (RGB565 for GDI's 555). */
+int hel_desktop_kept(void)
+{
+    return disp_owned && owned_mode == desktop_mode && (disp.flags & W98RW_DISP_GDI) &&
+           same_screen(&disp, &desktop_disp);
+}
+
 static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
 {
     ovl_hide_all();                     /* the overlay's place and the primary are gone */
@@ -560,10 +587,10 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
      * Remember which request selects the original desktop, even when
      * the BIOS offers RGB565 and GDI uses RGB555. Returning to that
      * desktop explicitly leaves USER32's saved settings alone. */
-    static DWORD desktop_mode;
-    if (!disp_owned)
+    if (!disp_owned) {
         desktop_mode = (DWORD)hel_find_mode(disp.w, disp.h, disp.bpp);
-    static DWORD owned_mode;            /* the mode set below while disp_owned */
+        desktop_disp = disp;
+    }
     int restore = d->dwModeIndex == HEL_MODE_DESKTOP;
     /* An exclusive program keeps the display in the desktop's mode too:
      * its flip chain stays in video memory (set_mode in ddraw.c). It
@@ -575,7 +602,21 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     if (restore || d->dwModeIndex == HEL_MODE_DESKTOP ||
         (disp_owned && d->dwModeIndex == desktop_mode && !d->inexcl)) {
         if (disp_owned) {
-            disp_setmode(NULL, NULL);
+            struct w98rw_disp now;
+            if (hel_desktop_kept() && !dd_detaching) {
+                if (flip.shown && flip.shown != disp.fb && (disp.flags & W98RW_DISP_PAN))
+                    disp_setstart(0);
+                disp_setmode(NULL, NULL);
+                disp_owned = 0;
+                if (disp_info(&now) && same_screen(&disp, &now)) {
+                    disp = now;
+                    memset(&flip, 0, sizeof flip);
+                    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                    d->ddRVal = DD_OK;
+                    return DDHAL_DRIVER_HANDLED;
+                }
+            } else
+                disp_setmode(NULL, NULL);
             native_leave_mode();
             disp_owned = 0;
             /* Applying a pending desktop mode through GDI calls back
@@ -608,6 +649,13 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     struct w98rw_disp next;
     if (d->dwModeIndex >= (DWORD)nmodes || !disp_setmode(&modes[d->dwModeIndex], &next)) {
         d->ddRVal = DDERR_UNSUPPORTEDMODE;
+        return DDHAL_DRIVER_HANDLED;
+    }
+    if (!disp_owned && d->dwModeIndex == desktop_mode && (next.flags & W98RW_DISP_GDI) && same_screen(&disp, &next)) {
+        disp = next;
+        disp_owned = 1;
+        owned_mode = desktop_mode;
+        d->ddRVal = DD_OK;
         return DDHAL_DRIVER_HANDLED;
     }
     native_leave_mode();                /* the old heap and dd_gbl are still valid */
@@ -919,6 +967,8 @@ static int init_display(void)
     disp_setdac = (W98RW_DISPSETDAC)(void *)GetProcAddress(g, "W98RW_DispSetDac");
     disp_update = (W98RW_DISPUPDATE)(void *)GetProcAddress(g, "W98RW_DispUpdate");
     disp_gamma = (W98RW_DISPGAMMA)(void *)GetProcAddress(g, "W98RW_DispGamma");
+    disp_pointer_off = (void *)GetProcAddress(g, "W98RW_DispPointerOff");
+    disp_pointer_on = (void *)GetProcAddress(g, "W98RW_DispPointerOn");
     W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");
     if (!disp_modes || !disp_setmode || !disp_setstart || !info) {
         dbgout("ddraw: GDI32 has no display driver interface\n");

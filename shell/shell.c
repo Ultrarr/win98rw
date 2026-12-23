@@ -1987,6 +1987,8 @@ static void desk_tick(void);
 
 static int bar_behind;
 static void bar_fullscreen_check(void);
+#define W98RW_HSHELL_FULLSCREEN 0x7F01     /* USER32's (w32/user32/user.h) */
+#define W98RW_HSHELL_WINDOWED 0x7F02
 
 static void test_tick(void)
 {
@@ -2269,8 +2271,8 @@ static void test_tick(void)
 /* The bar goes behind an active window that covers the whole screen (a
  * full-screen game) or belongs to one (the dialog of Blizzard's updater on
  * its black screen), as Windows 98's taskbar does, and comes back on top
- * when another window is active. Checked on activation and with the
- * clock, since a game often sizes its window after it got active. */
+ * when another window is active. Checked on activation, when USER32 says
+ * that a window grew to the screen or left it, and with the clock. */
 static void bar_fullscreen_check(void)
 {
     HWND f = GetForegroundWindow();
@@ -2334,6 +2336,8 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             SetTimer(w, TIMER_DESK, 1000, NULL);
             break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
+        case W98RW_HSHELL_FULLSCREEN:
+        case W98RW_HSHELL_WINDOWED: bar_fullscreen_check(); return 0;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
         case HSHELL_LANGUAGE: bar_metrics_ok = 0; InvalidateRect(w, NULL, FALSE); return 0;
         default: return 0;
@@ -2389,6 +2393,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         InvalidateRect(w, NULL, TRUE);
         InvalidateRect(desk, NULL, TRUE);
         if (press_i < 0 && !name_edit) icons_layout();
+        bar_fullscreen_check();     /* a window can cover the smaller screen without a change of its own */
         break;
     }
     case WM_MOUSEACTIVATE:      /* clicking the bar leaves the active task active */
