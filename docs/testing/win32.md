@@ -1046,7 +1046,10 @@ get any of its pixels, and no GDI object may be left. `PROBE=PAINTTEST scripts/w
 alone; the sums it prints compare the pixels of two builds (`-DMORE=n` added to the
 compiler's flags draws n times as many shapes). On SE a flood fill at 32 bits a pixel through
 many rectangles is a page fault, so PAINTTEST leaves that one out; GUITEST has it. Both
-probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. The
+probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. There
+PAINTTEST prints all its sums and then ends with a `FAIL` after about 6 minutes: shape 0
+at 1 bit a pixel, drawn again beside busy threads, differs from the one drawn alone.
+The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 
