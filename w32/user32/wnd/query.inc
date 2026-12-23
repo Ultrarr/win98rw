@@ -528,11 +528,14 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
         /* the client area follows only with SWP_FRAMECHANGED */
         if (vis && (w = W(h)) != NULL) {
+            saves_above(w, &w->wr);
             if (w->style & WS_VISIBLE)
                 repaint_whole(w);
             else {
                 struct rl l;
                 rl_set(&l, &w->wr);
+                if (w->parent == desktop)
+                    saves_below(w, &l);
                 expose_at(w, &l);
             }
         }

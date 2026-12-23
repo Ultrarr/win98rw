@@ -2725,6 +2725,7 @@ static void display_change(int w, int h, int bpp, int send)
     if (w == scr_w && h == scr_h && bpp == scr_bpp)
         return;
     scr_w = w; scr_h = h; scr_bpp = bpp;
+    saves_drop();
     rc_set(&desktop->wr, 0, 0, w, h);
     desktop->cr = desktop->wr;
     if (mouse_x >= w) mouse_x = w - 1;

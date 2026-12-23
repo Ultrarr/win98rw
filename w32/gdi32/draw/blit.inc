@@ -736,6 +736,15 @@ static int band_stop(struct part *p, int dy, int bottom, int end)
     return 1;
 }
 
+static void blit_over(struct dc *d, int x, int y, int w, int h)
+{
+    if (!*gdi_pictures)
+        return;
+    RECT r;
+    rc_set(&r, imin(x, x + w), imin(y, y + h), imax(x, x + w) + 1, imax(y, y + h) + 1);
+    gdi_over(d, &r);
+}
+
 /* A copy on one surface through a region of several rectangles: they go
  * one at a time, each only when no other one still has to be read from it
  * (the rectangles do not overlap, and all move the same way, so there is
@@ -848,6 +857,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     }
     if (!dw || !dh || !sw || !sh)
         return;
+    blit_over(dd, dx, dy, dw, dh);
     int fx = (dw < 0) != (sw < 0), fy = (dh < 0) != (sh < 0);
     if (dw < 0) { dx += dw; dw = -dw; }
     if (dh < 0) { dy += dh; dh = -dh; }
@@ -1324,6 +1334,7 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
 {
     int dib = src && !sdc;
     int stretch = dw != sw || dh != sh;
+    blit_over(d, dx, dy, dw, dh);
     u32 code = rop >> 16 & 0xFF;
     if (src && (dib || stretch || src->gmask != d->s->gmask || (src == d->s && d->eff.n > 1)) &&
         uses_src(code) && ((standard16(src) && (standard16(d->s) || d->s->bpp >= 24)) ||
@@ -1432,6 +1443,7 @@ EXPORT BOOL WINAPI W98RW_GdiDrawIcon(HDC h, int x, int y, HBITMAP color, HBITMAP
     int X = lx(d, x), Y = ly(d, y);
     if (lx(d, x + w) - X != w || ly(d, y + ht) - Y != ht)
         return FALSE;                   /* a mapping mode that scales or mirrors */
+    blit_over(d, X, Y, w, ht);
     begin(d);
     u32 all = bpp_mask(ds->bpp);
     for (int i = 0; i < d->eff.n; i++) {
