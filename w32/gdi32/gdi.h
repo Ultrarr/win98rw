@@ -432,10 +432,14 @@ struct dc {
     struct vis_part *part;      /* vis is only what is inside it, or NULL (W98RW_GdiVisPart) */
     struct area clip;           /* the application's clip region (device coordinates) */
     struct area eff;            /* vis & clip & meta: what drawing may touch */
+    struct area bands;          /* line_bands: eff as one region in bands, */
+    int bands_kind;             /* if this is not 0 (BANDS_...) */
 };
+enum { BANDS_EFF = 1, BANDS_FEW, BANDS_MANY };
 struct vis_part { int n; RECT r[1]; };    /* from the DC's (0,0) */
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
+const struct area *line_bands(struct dc *d);    /* what a line is clipped to (pen.c) */
 /* USER32 keeps the picture under a dialog or menu (CS_SAVEBITS): drawing in
  * the windows below makes a part of it untrue, also where the clipping lets
  * nothing through. Every call that draws tells the rectangle it may touch,

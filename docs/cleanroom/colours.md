@@ -44,6 +44,10 @@ Between RGB555 and RGB565 the new low bit of green repeats the old one in
 `WHITENESS` stores FFFFh at 555 too, the spare bit included; drawing in
 white stores 7FFFh. A flood fill takes both for the same colour.
 
+`WHITENESS` and `BLACKNESS` do not look for a colour. They set or clear all
+bits of a pixel: index 255 at 8 bits, 15 at 4 and 1 at 1, whatever colour the
+table has there, and all four bytes at 32 bits.
+
 ## One bit a pixel
 
 A DIB or DIB section of one bit always has the two colours of its own
@@ -65,6 +69,9 @@ them. It is the same at 8 and 16 bits on the screen, in `BitBlt`, `StretchBlt`,
   is in the table can so become another entry. The sixth bit of RGB565's
   green does not count.
 - **From 1, 4 and 8 bits.** Each colour of the source's table is looked up as it is.
+  Between bitmaps of 8 bits with equal tables (or within one) the indexes are
+  copied as they are in `BitBlt` and `StretchBlt`, so a colour that is in the table twice keeps
+  its index. At 4 bits it does not, it becomes the first.
 
 A bitmap like the 8-bit screen with a logical palette in its DC follows the
 same rules over the palette's entries.
