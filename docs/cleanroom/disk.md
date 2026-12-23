@@ -217,12 +217,16 @@ its channel stays with the BIOS.
     still have 256 KiB, as long as 256 KiB stay free, if another thread is
     computing: then the write-back works in the background while that one
     runs. Alone, a write past the cache is quicker, since nothing is copied
-    twice (8 MiB, 5 MB on the emulated 20CT: 1.5 s against 1.8). It takes a page at a time from the lowest free
+    twice (8 MiB, 5 MB on the emulated 20CT: 1.5 s against 1.8). With not even
+    that to borrow, such a write goes through the cache proper, half of
+    the cache at a time. It takes a page at a time from the lowest free
     frames, so that high memory stays whole for contiguous blocks. The
     entries lie in a reserved linear range and are mapped as they are used.
   - Changed sectors go there once a quarter of the cache is changes, or
     at once when they belong to a transfer that would otherwise go past
-    the cache. What the cache has read stays in it.
+    the cache. What the cache has read stays in it. For the same reason
+    the sectors of a big transfer that did not find room there are the first to be reused
+    once they are written.
   - The pages go back a second after the last use, 32 a tick, or when
     somebody needs memory (`bc_reclaim`): clean ones at once, others
     after their contents are written, 64 KiB at a time. Page faults,
@@ -662,8 +666,13 @@ for it, or nobody could run), and another thread runs after the call.
 
 A write past the cache (section 3) stays synchronous, 32 KiB at a
 time: the program's buffer must not change under the drive, and a
-copy would cost a PIO drive more than the wait gives. With 256 KiB to borrow
-(section 3) a write next to a computing thread does not take this way.
+copy would cost a PIO drive more than the wait gives. A write next to a
+computing thread does not take this way (section 3).
+
+**A buffer in the swap file** (`mm_user_wait`). `ReadFile` and `WriteFile` from the
+program's own code first bring in the pages of the buffer that are in the swap file or in a
+file, up to 16 pages in one read, while the others run. Nothing of the call is done by then,
+so it is made again afterwards.
 
 **Between the parts of a long `WriteFile`** (32 KiB each) KERNEL32 lets
 the others run when 10 ms have gone by since they last ran, be it after the

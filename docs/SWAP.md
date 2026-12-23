@@ -122,7 +122,10 @@ straight into its new frame.
   are free. The timer cannot switch threads while the kernel does that, so a
   program that touches one page after another kept the CPU for many
   quanta. When its fault is served and the quantum is over, the next thread
-  runs (`dpmi_fault_turn`).
+  runs (`dpmi_fault_turn`). Inside a system DLL nobody can be switched. A tick that
+  comes while the kernel waits for the disk there notes that the thread owes a turn
+  (`dpmi_kernel_tick`), and the DLL gives it [at the end of its call](STRUCTURE.md)
+  or between the parts of a drawing call.
 - **The kernel's own allocations** never wait for the disk: when promises
   rest on the file they stop 16 frames short of the end instead, leaving
   those for the faults that page out.

@@ -6274,7 +6274,7 @@ are those of the control. [All numbers](bench/file-write.json), under `next to a
 - **The write.** On 8 MiB the cache had nothing to borrow, so `WriteFile` went past it, 32 KiB at a time. Such a part takes 9 ms, all of it
   the CPU's. After each one KERNEL32 let the others run, and the busy thread kept the CPU until its quantum ended at a timer tick, some 50 ms later.
   Now such a write may borrow 256 KiB if another thread computes, the disk's interrupt writes in the background, and the writer
-  goes on as soon as there is room. Where not even that is free, the others get their turn every 10 ms instead of after every part: 5910.
+  goes on as soon as there is room. Where not even that is free, the others got their turn every 10 ms instead of after every part: 5910 ([now](#with-all-memory-taken) less).
 - **The pause.** Three things held the kernel. It made the swap file in one piece: 117 ms for counting the free clusters, 83 for
   the file's own, 30 for its place on the disk. It wrote borrowed memory back 128 KiB at a time. And while a program touches new pages with
   the memory full, most timer ticks come while the kernel writes to the swap file, where threads cannot be switched, so its quantum did not end.
@@ -6284,6 +6284,39 @@ are those of the control. [All numbers](bench/file-write.json), under `next to a
 - **Unchanged:** WRITESPD's [other timings](#writing-files) alone on 20 MiB (5 MB in 178 to 196, `CopyFile` 1484 and 1475), FLUSHGAP on 20 MiB
   (gaps of 1 to 4 ms), and on 8 MiB, where that probe leaves no memory to borrow (gaps of 35 to 73 before and after). diskfault.sh passed with 20 and 8 MiB.
 - **Left.** The pause is still up to twice SE's: a part of 20 to 50 ms, then the quantum of a third thread. A physical disk was not run.
+
+### With all memory taken
+
+What the change above left open. `WRITESPD tight` ([how to run](testing/win32.md#writing-files)) keeps ten sixteenths of the memory filled, so that
+on 8 MiB nothing is free. It writes 5 MB from there, then inverts a swapped-out 32-bit bitmap with `PatBlt`, in 640 calls of one line and in one call:
+GDI32 touches the swapped pages. The emulated 20CT with 8 MiB, 23 December, `ccc68e6` and the change on main `24a6d3e`, a fresh start for each, one run. Milliseconds.
+[All numbers](bench/file-write.json), under `with all memory taken`.
+
+| | SE | Before | Now |
+|---|---:|---:|---:|
+| 5 MB written, alone | 5245 | 3141 | 3713 |
+| 5 MB written next to a busy thread | 6221 | 8605 | 5690 |
+| Longest pause of the busy thread meanwhile | 3099 | 103 | 122 |
+| 640 lines, alone | 6675 | 2345 | 2371 |
+| 640 lines next to a busy thread | 41175 | 2774 | 4407 |
+| Longest pause meanwhile | 64 | 870 | 170 |
+| One call, alone | 5922 | 2344 | 3509 |
+| One call next to a busy thread | 30028 | 2396 | 3652 |
+| Longest pause meanwhile | 82 | 1665 | 100 |
+
+- **The write.** With nothing to borrow it went past the cache and stopped everybody for each part. Now it goes through the
+  cache if another thread computes, and the disk's interrupt writes in the background. At first this pushed the FAT out of the cache, which was then
+  read again in the foreground; the sectors of a big transfer are now reused first once they are written. A buffer in the swap file is read in the background before the write.
+- **The pause.** The timer cannot switch threads inside a system DLL, so a DLL gives the CPU away at the end of a call if the timer noted that the
+  quantum is over. When each call waits for the disk, nearly all ticks come while the kernel waits, and there nobody noted it.
+- **What it costs.** The thread that uses the swapped memory takes longer, since the others get their share: next to the busy thread, and also alone,
+  where the shell used to be held up for 2.3 s. The write alone took 3107 to 3219 with the same change on `ccc68e6`; why it is slower on the newer main was not looked into.
+- **Memory 8 MiB** (`memory10+`, 916 KB free): 5 MB written next to a busy thread 5535 → 2690 (SE 2816), the memory after it 4175 → 3914.
+- **Slow disk** (QEMU, 12 ms a seek, 1536 KiB/s, 8 MiB): `tight` next to a busy thread writes in 9.7 s (was 13.6), the longest pauses are 447 and 348 ms (5334 and 3714).
+  FLUSHGAP's pauses during writes fell from 34–38 ms to 2. Its 1 MiB with the flush takes 1121 in place of 847 there, and the busy thread gets over ten times the CPU meanwhile.
+- **Unchanged:** WRITESPD on 20 MiB, and on the [bench](#results) (486, local build) everything but boot, which varies with that QEMU. Writing 256 KiB: 9.7 → 9.8 ms. diskfault.sh passed.
+- **Left.** One call that touches many swapped pages cannot be interrupted: the shell in USER32 holds others up to 0.55 s once, a solid fill in one GDI32 call for its whole length.
+  A physical disk was not run.
 
 ## Time-outs of VxDs
 

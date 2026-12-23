@@ -563,8 +563,10 @@ does for pictures. Not started:
 - **Next to a busy thread** of the same program that thread stood still once for 0.33 to 0.55 s when nearly all memory was taken (SE 45 ms), and
   5 MB written on 8 MiB took 9.7 s (SE 2.8). Done ([#610](https://github.com/Ultrarr/win98rw/pull/610)): 0.08 s and 1.9 s.
   [The causes](../BENCH.md#next-to-a-busy-thread): the swap file was made in one piece, quanta that ended inside the kernel were lost, and
-  every 32 KiB of a write gave the other thread a whole quantum. Left: with less than 512 KiB free the write still
-  goes past the cache (5.9 s); a thread that touches swapped pages inside a system DLL keeps the CPU (0.5 s once, the shell on 8 MiB).
+  every 32 KiB of a write gave the other thread a whole quantum. With less than 512 KiB free the write still
+  went past the cache, and a thread that touched swapped pages inside a system DLL kept the CPU. Done ([#648](https://github.com/Ultrarr/win98rw/pull/648)):
+  [with all memory taken](../BENCH.md#with-all-memory-taken) the write takes 5.7 s (was 8.6, SE 6.2) and the longest pause is 0.17 s (was 1.7, SE 0.08).
+  Left: one call that touches many swapped pages cannot be interrupted: the shell in USER32 (up to 0.5 s once), a solid fill in GDI32.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there. Done ([#645](https://github.com/Ultrarr/win98rw/pull/645)): [gaps of 11–13 ms](../BENCH.md#windows-and-drawing-of-user32).
   Left, found by the same probe on the VBE screen of QEMU: `InvertRect` of 80×30 pixels takes 0.8 ms and `DrawFocusRect` 1.15 ms, on SE 0.01 and 0.08.
