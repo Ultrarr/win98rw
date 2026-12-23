@@ -2,6 +2,7 @@
  * I/O with RIFF chunk helpers (games read their .WAV files with it).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/ahead.h"
 
 /* --------------------------------------------------------------- mmio */
 
@@ -423,8 +424,9 @@ static int parse_wave(const u8 *p, u32 n, const WAVEFORMATEX **f, const u8 **dat
     return *f && *data;
 }
 
-static void *read_file(const char *name, u32 *n)
+static void *read_file(const char *name, u32 *n, int wait)
 {
+    file_ahead(wait, name, 0, AHEAD_WHOLE);
     HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) {    /* also in the Windows directory and its MEDIA folder */
         char p[MAX_PATH];
@@ -433,6 +435,7 @@ static void *read_file(const char *name, u32 *n)
             static const char *const sub[] = { "\\MEDIA\\", "\\" };
             for (int i = 0; i < 2 && f == INVALID_HANDLE_VALUE; i++) {
                 snprintf_(p + k, MAX_PATH - k, "%s%s", sub[i], name);
+                file_ahead(wait, p, 0, AHEAD_WHOLE);
                 f = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
             }
         }
@@ -526,7 +529,8 @@ static BOOL start(const u8 *img, u32 n, void *mem, DWORD flags)
     return TRUE;
 }
 
-static BOOL play(LPCSTR s, HMODULE mod, DWORD flags)
+/* wait: the program called (DLL_WAITS), others may run while the disk reads */
+static BOOL play(LPCSTR s, HMODULE mod, DWORD flags, int wait)
 {
     if (!s || (flags & SND_PURGE)) {
         stop_sound();
@@ -560,22 +564,24 @@ static BOOL play(LPCSTR s, HMODULE mod, DWORD flags)
         name = alias_file(s, file, sizeof file) ? file : s;
     }
     u32 n = 0;
-    void *m = name ? read_file(name, &n) : NULL;
+    void *m = name ? read_file(name, &n, wait) : NULL;
     if (!m && !(flags & SND_NODEFAULT) && alias_file(".Default", file, sizeof file))
-        m = read_file(file, &n);
+        m = read_file(file, &n, wait);
+    if (wait)
+        stop_sound();                   /* one started while the disk read */
     return m ? start(m, n, m, flags) : FALSE;
 }
 
-EXPORT BOOL WINAPI PlaySoundA(LPCSTR s, HMODULE mod, DWORD flags) { return play(s, mod, flags); }
+EXPORT BOOL WINAPI PlaySoundA(LPCSTR s, HMODULE mod, DWORD flags) { return play(s, mod, flags, DLL_WAITS()); }
 
 EXPORT BOOL WINAPI PlaySoundW(LPCWSTR s, HMODULE mod, DWORD flags)
 {
     if (!s || (flags & SND_MEMORY) || (flags & SND_ALIAS_ID) == SND_ALIAS_ID || !((UINT_PTR)s >> 16))
-        return play((LPCSTR)s, mod, flags);
+        return play((LPCSTR)s, mod, flags, DLL_WAITS());
     char a[MAX_PATH];
     ansi_from(a, s, sizeof a);
-    return play(a, mod, flags);
+    return play(a, mod, flags, DLL_WAITS());
 }
 
-EXPORT BOOL WINAPI sndPlaySoundA(LPCSTR s, UINT flags) { return play(s, NULL, flags & 0xFF); }
+EXPORT BOOL WINAPI sndPlaySoundA(LPCSTR s, UINT flags) { return play(s, NULL, flags & 0xFF, DLL_WAITS()); }
 EXPORT BOOL WINAPI sndPlaySoundW(LPCWSTR s, UINT flags) { return PlaySoundW(s, NULL, flags & 0xFF); }

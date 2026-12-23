@@ -326,13 +326,63 @@ int dpmi_peer_computes(void)
     return 0;
 }
 
-/* cpu.c: a page fault of the running thread where the timer could switch
- * threads anyway (ct_open): it may wait for the disk as another thread
- * runs (kio.c) */
-int dpmi_fault_may_wait(const struct regs *r)
+/* n bytes of the program's memory at lin that are there now */
+static int there(uptr lin, u32 n)
 {
-    return !DOSHOST && H->active && vm_cur == dpmi_vm && !H->depth && !(r->eflags & EFL_VM) &&
-           (r->cs & 3) == 3 && (r->eflags & EFL_IF) && ct_open(r->eip);
+    if (lin < CLIENT_LIN_BASE || lin > 0xC0000000u - n)
+        return 0;
+    const u32 *a = mm_pte_ptr(lin), *b = mm_pte_ptr(lin + n - 1);
+    return a && b && (*a & 5) == 5 && (*b & 5) == 5;
+}
+
+static int leads_to(uptr at, u32 eip) { return there(at, 4) && *(const u32 *)at == eip; }
+
+/* A thread at the first instruction of a function of a shared DLL that the
+ * program's own code has just called: nothing of the function has run, so
+ * it may wait there as it may at the call. That its return address is the
+ * program's is not enough: a DLL's function that ends in a jump to another
+ * one leaves the same stack. So the call in front of the return address
+ * must lead to this very place. */
+static int ct_just_called(const struct regs *r)
+{
+    u32 ret, eip = r->eip;
+    if (eip < SHARED_LIN_BASE || !dpmi_ss_big((u16)r->ss) || !there(r->esp, 4))
+        return 0;
+    ret = *(const u32 *)(uptr)r->esp;
+    if (!ct_open(ret) || ret >= SHARED_LIN_BASE || !there(ret - 6, 6))
+        return 0;
+    const u8 *p = (const u8 *)(uptr)ret;
+    const u32 reg[8] = { r->eax, r->ecx, r->edx, r->ebx, 0, r->ebp, r->esi, r->edi };
+    if (p[-5] == 0xE8) {                                /* CALL rel32, to it or to a JMP [mem32] */
+        u32 to = ret + *(const u32 *)(p - 4);
+        if (to == eip || (there(to, 6) && *(const u16 *)(uptr)to == 0x25FF && leads_to(*(const u32 *)(uptr)(to + 2), eip)))
+            return 1;
+    }
+    if (p[-6] == 0xFF && p[-5] == 0x15 && leads_to(*(const u32 *)(p - 4), eip))
+        return 1;                                       /* CALL [mem32] */
+    if (p[-2] == 0xFF && (p[-1] & 0xF8) == 0xD0 && p[-1] != 0xD4 && reg[p[-1] & 7] == eip)
+        return 1;                                       /* CALL reg */
+    if (p[-2] == 0xFF && (p[-1] & 0xF8) == 0x10 && p[-1] != 0x14 && p[-1] != 0x15 && leads_to(reg[p[-1] & 7], eip))
+        return 1;                                       /* CALL [reg] */
+    if (p[-3] == 0xFF && (p[-2] & 0xF8) == 0x50 && p[-2] != 0x54 && leads_to(reg[p[-2] & 7] + (u32)(s8)p[-1], eip))
+        return 1;                                       /* CALL [reg+d8] */
+    return p[-6] == 0xFF && (p[-5] & 0xF8) == 0x90 && p[-5] != 0x94 &&
+           leads_to(reg[p[-5] & 7] + *(const u32 *)(p - 4), eip);   /* CALL [reg+d32] */
+}
+
+/* cpu.c: a page fault of the running thread where the timer could switch
+ * threads anyway (ct_open), or on a function's first instruction
+ * (ct_just_called: *called is set): it may wait for the disk as another
+ * thread runs (kio.c) */
+int dpmi_fault_may_wait(const struct regs *r, uptr at, u8 *called)
+{
+    *called = 0;
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF))
+        return 0;
+    if (ct_open(r->eip))
+        return 1;
+    return *called = at == r->eip && ct_just_called(r);
 }
 
 /* The earliest time a waiting thread wakes, NO_DUE if none has one. */

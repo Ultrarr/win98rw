@@ -485,19 +485,9 @@ static struct crun *run_find(struct fnode *f, u32 k)
     return NULL;
 }
 
-/* the k-th cluster of f's chain, 0 if the chain is shorter */
-static u32 node_clus(struct fnode *f, u32 k)
+/* the nearest cluster known up to k, the *at-th of the chain */
+static u32 known_before(const struct fnode *f, u32 k, u32 *at)
 {
-    struct vol *v = &vols[f->vol];
-    if (!f->first)
-        return 0;
-    struct crun *r = run_find(f, k);
-    if (r) {
-        f->ck = k;
-        f->cc = r->c + (k - r->k);
-        return f->cc;
-    }
-    /* walk from the nearest cluster known before k */
     u32 c = f->first, i = 0;
     if (f->cc && f->ck <= k) {
         c = f->cc;
@@ -510,6 +500,23 @@ static u32 node_clus(struct fnode *f, u32 k)
             c = f->run[j].c + f->run[j].n - 1;
         }
     }
+    *at = i;
+    return c;
+}
+
+/* the k-th cluster of f's chain, 0 if the chain is shorter */
+static u32 node_clus(struct fnode *f, u32 k)
+{
+    struct vol *v = &vols[f->vol];
+    if (!f->first)
+        return 0;
+    struct crun *r = run_find(f, k);
+    if (r) {
+        f->ck = k;
+        f->cc = r->c + (k - r->k);
+        return f->cc;
+    }
+    u32 i, c = known_before(f, k, &i);
     u32 rk = i, rc = c;
     for (; i < k; i++) {
         u32 n = fat_get(v, c);
@@ -653,11 +660,9 @@ static int node_grow(struct fnode *f, u32 k)
         f->cc = c + got - 1;
         f->flags |= F_DIRTY; nodes_dirty = 1;
     }
-    u32 c = f->first, i = 0;
-    if (f->cc && f->ck <= k) {
-        c = f->cc;
-        i = f->ck;
-    }
+    u32 i = f->ck, c = f->cc;
+    if (!c || k - i > 8)            /* mostly just before k: then without a look at the runs */
+        c = known_before(f, k, &i);
     for (; i < k; i++) {
         u32 n = fat_get(v, c);
         if (n == FAT_NOREAD)
@@ -709,6 +714,63 @@ static void node_changed(struct fnode *f)
 }
 
 static u8 zeros[4096];
+
+/* kio.c's probe of node_write_ (n not 0): the sectors it reads before and
+ * between its changes, the FAT and those written only in part. Nothing is
+ * changed, so a caller may be given up for them. */
+static void write_ahead(struct fnode *f, u32 pos, u32 n)
+{
+    struct vol *v = &vols[f->vol];
+    u32 cs = cshift(v), end = pos + n - 1;
+    if (v->dead || end < pos)
+        return;
+    if (!(f->flags & F_HELD))
+        bc_put(bc_get(v->dev, f->pos.sec, 0));
+    u32 last = end >> cs, have = f->size ? (f->size - 1) >> cs : 0;
+    if (!f->first)
+        fat_alloc_ahead(v, 0, last + 1);
+    else if (!run_find(f, last)) {
+        u32 at = last < have ? last : have, c = node_clus(f, at);
+        if (c && last > at)
+            fat_alloc_ahead(v, c, last - at);
+    }
+    /* the links between the clusters that are there; inside a known run they are not read */
+    for (u32 k = pos >> cs; f->first && k <= last && k <= have && !kio_missing.n;) {
+        struct crun *r = run_find(f, k);
+        if (r) {
+            k = r->k + r->n;
+            if (k <= last)
+                fat_get(v, r->c + r->n - 1);
+        } else if (!node_clus(f, k++))
+            break;
+    }
+    for (int i = 0; i < 2 && !kio_missing.n; i++) {
+        u32 p = i ? end : pos, c;
+        /* not a whole sector of its own: read, unless it is past the file's end */
+        if ((i ? (p + 1) % 512 : p % 512) && (p & ~511u) < f->size && (c = node_clus(f, p >> cs)))
+            bc_put(bc_get(v->dev, fat_sector(v, c) + (p & ((1u << cs) - 1)) / 512, 0));
+    }
+    if (f->first)                   /* the write goes on from its first cluster, not from the chain's */
+        node_clus(f, pos >> cs < have ? pos >> cs : have);
+}
+
+/* The common cases, without the probe: a write of whole sectors on after the
+ * file's end, where the FAT's sector is in the cache, or into a run known */
+static int write_cached(struct fnode *f, u32 pos, u32 n)
+{
+    struct vol *v = &vols[f->vol];
+    if ((pos | n) % 512 || !(f->flags & F_HELD || bc_cached(v->dev, f->pos.sec)))
+        return 0;
+    u32 cs = cshift(v), last = (pos + n - 1) >> cs, c = v->hint;
+    if (pos != f->size || v->type == 12) {
+        struct crun *r = run_find(f, pos >> cs);
+        return r && last - r->k < r->n;
+    }
+    if (f->first && (f->cc + 1 != c || f->ck != (pos - 1) >> cs))
+        return 0;
+    u32 shift = v->type == 16 ? 8 : 7, end = f->first ? c + last - f->ck : c + last + 1;    /* past the new ones */
+    return end < v->nclus + 2 && c >> shift == end >> shift && bc_cached(v->dev, v->fat + (c >> shift));
+}
 
 static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done);
 static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
@@ -1123,6 +1185,13 @@ static void probe_read(struct fnode *f, u32 pos, u32 n)
 
 /* ------------------------------------------------------------- the operations */
 
+/* a probe: the chain of the file e at pos, which is about to be freed */
+static void entry_ahead(struct vol *v, u32 vi, const struct dpos *pos, const struct dirent *e)
+{
+    struct fnode *f = node_find(vi, pos);
+    fat_chain_ahead(v, f ? f->first : dent_clus(e, v));
+}
+
 /* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
  * 2 truncate when it exists; high nibble 0 fail, 1 create when it does
  * not. *taken: 1 opened, 2 created, 3 truncated. In mode also: OPEN_SHARED,
@@ -1147,6 +1216,8 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
      * name with a case-preserving slot still uses normal open rules. */
     int tail = ln && !fat_exact_alias(t.name, ln);
     k = tail ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    if (!k && kio_probing && (action & 0x0F) == 2 && !(e.attr & (A_DIR | A_VOL)))
+        entry_ahead(t.v, t.vi, &pos, &e);   /* what cutting it to nothing reads */
     if (kio_point())
         return E_GEN;               /* a miss (KIO_TRY): nothing changed */
     if (k && k != E_FNF)
@@ -1269,6 +1340,11 @@ static int op_delete(const char *full)
     struct dirent e;
     struct dpos pos;
     while (!(k = fat_dir_next(t.v, t.dir, &idx, t.name, A_HID | A_SYS, &e, &pos))) {
+        if (kio_probing) {          /* the first file's (mostly the only one's) reads, before anything goes */
+            entry_ahead(t.v, t.vi, &pos, &e);
+            if (kio_point())
+                return E_GEN;
+        }
         if (e.attr & A_RO || node_find(t.vi, &pos)) {
             denied = 1;
             continue;
@@ -3178,7 +3254,7 @@ static int commit(struct regs *r, u32 state, u32 devices, int *k)
  * wait waits until the cache has room for it below the mark of
  * write_paced, and some more so that a program that reads and writes in
  * turn does not move the heads for every part, while the write-back works in the background and others
- * run. The call is made again then with EDI = ROOM_WAIT, the number of this
+ * run. The call is made again then, as after its other waits, with EDI = ROOM_WAIT, the number of this
  * open (another file may have the handle by now) and the rounds so far.
  * 1: r is someone else now. After ROOM_TRIES (others keep the cache full)
  * or without a background write-back write_paced writes, as ever. */
@@ -3195,8 +3271,6 @@ static int room_wait(struct regs *r, const struct kh *h, u32 n)
         vols[nodes[h->node].vol].dev >= ATA_MAX)
         return 0;
     u32 mark = bc_mark(), t0 = vtd_ms();
-    if (!(r->edi & ROOM_WAIT))
-        r->edi = ROOM_WAIT | ROOM_GEN(h);
     u32 ran = r->edi & ROOM_RAN;
     mark -= mark / 8 < ROOM_MORE ? mark / 8 : ROOM_MORE;
     while (bc_dirty_count() && bc_dirty_count() + need > mark && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
@@ -3641,6 +3715,8 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         r->ecx = n;                 /* should the call be made again */
+        if (wr && kio_ctx.kind == KIO_THREAD && !(r->edi & ROOM_WAIT))
+            r->edi = ROOM_WAIT | ROOM_GEN(h);   /* then for this open only */
         if (mm_user_wait(r, p, n))
             return;
         if (wr)
@@ -3655,6 +3731,8 @@ void kfs_vendor_call(struct regs *r)
             KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
         else if (n) {
             r->ecx = n;
+            if (kio_ctx.kind == KIO_THREAD && vols[f->vol].dev < ATA_MAX && !write_cached(f, h->pos, n))
+                KIO_GATE(r, write_ahead(f, h->pos, n), { bc_hint(0); return; });
             bc_others(n >= 8192 && kio_ctx.kind == KIO_THREAD && dpmi_peer_computes());
             if (room_wait(r, h, n)) {
                 bc_others(0);
@@ -3761,7 +3839,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         case 1: k = op_setattr(a, (u8)r->ecx); break;
-        case 2: k = op_delete(a); break;
+        case 2: KIO_TRY(r, k = op_delete(a), return); break;
         case 3: {
             int bad;
             const struct lname *ln = ulname(base, r->edi, &bad);

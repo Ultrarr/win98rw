@@ -3,6 +3,7 @@
  * with SRCAND then SRCINVERT. The system icons (IDI_*) are drawn with GDI.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
+#include "../lib/ahead.h"
 
 /* ----------------------------------------------------------------- strings */
 
@@ -499,6 +500,8 @@ static HCURSOR cur_file(LPCSTR name);
 
 EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int cy, UINT f)
 {
+    if (f & LR_LOADFROMFILE)
+        file_ahead(DLL_WAITS(), name, 0, AHEAD_WHOLE);
     if (type == IMAGE_BITMAP) {
         if (!(f & LR_LOADFROMFILE)) {
             HRSRC r = h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL;

@@ -184,18 +184,21 @@ static void dispatch(struct regs *r)
         if (from_client && !(r->err & 1) && vflat_fault(read_cr2()))
             return;
         /* a page of the swap file or of a file, touched by a Win32
-         * program's own code: the thread may wait for it while others
+         * program's own code or by its call of a system DLL: the thread may wait for it while others
          * run (kio.c), and touches it again then */
         int k;
-        if (from_client && !kio_ctx.kind && dpmi_fault_may_wait(r)) {
+        u8 called;
+        if (from_client && !kio_ctx.kind && dpmi_fault_may_wait(r, read_cr2(), &called)) {
             kio_ctx.kind = KIO_THREAD;
             kio_ctx.rewind = 0;
             kio_ctx.eax = r->eax;
             kio_ctx.r = r;
+            kio_ctx.called = called;
             k = mm_fault(read_cr2(), 1);
             kio_ctx.kind = KIO_NONE;
+            kio_ctx.called = 0;
             kio_ctx.r = NULL;
-            if (k && dpmi_fault_may_wait(r))    /* r may be someone else by now */
+            if (k && dpmi_fault_may_wait(r, read_cr2(), &called))    /* r may be someone else by now */
                 dpmi_fault_turn(r);
         } else {
             k = mm_fault(read_cr2(), from_v86 || from_client);

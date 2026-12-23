@@ -228,9 +228,12 @@ Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI host (one per thread's
   TEB; nested DOS clients share them)
-- [ ] Internal reads, module loads and writes past the cache (32 KiB at
-  a time) can still stall the desktop. An [explicit flush](BENCH.md#h02b-flush-in-the-background)
-  no longer does. VxD waits can service interrupts and events but
+- [x] Internal reads, module loads and writes stalled the desktop. Done (#PRNUM):
+  [INI files, pictures, icons, sounds, COM servers and the FAT](BENCH.md#reads-and-writes-inside-the-system)
+  now pause others for 1 to 22 ms instead of 31 to 90, SE 7 to 77. Module loads (1 to 3 ms) and an
+  [explicit flush](BENCH.md#h02b-flush-in-the-background) were done before. What is left is
+  listed there: the first sound since the start (108 ms), the first window of FM.EXE, and 1 MiB writes with 8 MiB of memory.
+- [ ] VxD waits can service interrupts and events but
   cannot suspend a ring-0 thread. A long call in shared DLL code can
   hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
 

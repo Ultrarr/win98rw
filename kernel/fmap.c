@@ -45,6 +45,7 @@
 
 #define MAX_FILES 64
 #define AHEAD 63                    /* sectors read after a page's first one (32 KiB in all) */
+#define CALL_BACK 32                /* and before it, at a call of a system DLL (our choice) */
 #define CD_AHEAD 123                /* on a CD: one command (31 blocks), a seek there takes so long */
 
 struct ffile {
@@ -278,6 +279,21 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
     return 0;
 }
 
+/* a probe: 0 if file sector fsec is missing. It is read with as many as
+ * ahead after it, as far as they lie together on the disk. */
+static int kio_probe_sectors(struct ffile *f, u32 fsec, u32 ahead)
+{
+    for (u32 i = 0; i < f->next; i++) {
+        struct swext *e = &f->ext[i];
+        if (fsec - e->fsec >= e->n)
+            continue;
+        u32 off = fsec - e->fsec, left = e->n - off - 1;
+        bc_put(bc_get(f->dev, e->lba + off, left < ahead ? left : ahead));
+        break;
+    }
+    return !kio_missing.n;
+}
+
 /* kio.c's probe of fmap_read: the sectors file_sectors would read, over
  * the cache in probe mode (a miss is noted, nothing is read) */
 void fmap_probe(u32 id, uptr lin)
@@ -299,6 +315,11 @@ void fmap_probe(u32 id, uptr lin)
     if (!f->ext && find_runs(f))
         return;
     u32 first = pos / 512, last = (pos + n - 1) / 512;
+    /* A system DLL's function: it goes on in others, which lie before it as
+     * often as after it, and their pages could not be waited for this way */
+    u32 back = at / 512 < CALL_BACK ? at / 512 : CALL_BACK;
+    if (kio_ctx.called && back && !f->vol && !kio_probe_sectors(f, first - back, back + AHEAD))
+        return;
     file_sectors(f, first, last - first + 1, page);
 }
 

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../lib/mini.h"
 #include <winver.h>
+#include "../lib/ahead.h"
 
 #define malloc mem_alloc_raw
 #define free mem_free
@@ -22,27 +23,38 @@
 
 /* a bare file name is looked for the way LoadLibrary looks (programs ask
  * for "DDRAW.DLL" to learn the DirectX version) */
-static HANDLE f_open(LPCSTR path)
+/* wait: the program called (DLL_WAITS), others may run while the disk reads.
+ * full: the file that was opened, as f_read's name for it. */
+struct vfile { HANDLE h; int wait; char full[MAX_PATH]; };
+
+static HANDLE f_open(struct vfile *v, LPCSTR path, int wait)
 {
+    file_ahead(wait, path, 0, 1024);
     HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    char full[MAX_PATH];
     int bare = path != NULL;
     for (const char *p = path; bare && *p; p++)
         if (*p == '\\' || *p == '/' || *p == ':')
             bare = 0;
-    if (h == INVALID_HANDLE_VALUE && bare && SearchPathA(NULL, path, NULL, sizeof full, full, NULL))
-        h = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    return h;
+    if (h == INVALID_HANDLE_VALUE && bare && SearchPathA(NULL, path, NULL, sizeof v->full, v->full, NULL))
+        h = CreateFileA(v->full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    else
+        v->full[0] = 0;
+    if (!v->full[0] && path)
+        lstrcpynA(v->full, path, sizeof v->full);
+    v->wait = wait && v->full[0];
+    return v->h = h;
 }
 
-static int f_read(HANDLE h, u32 pos, void *d, u32 n)
+static int f_read(struct vfile *v, u32 pos, void *d, u32 n)
 {
     DWORD got;
+    HANDLE h = v->h;
+    file_ahead(v->wait, v->full, pos, n);
     return SetFilePointer(h, (LONG)pos, NULL, FILE_BEGIN) == pos && ReadFile(h, d, n, &got, NULL) && got == n;
 }
 
 /* the RT_VERSION resource: its file offset and size; 0 if none */
-static int find_version(HANDLE h, u32 *off, u32 *size)
+static int find_version(struct vfile *h, u32 *off, u32 *size)
 {
     IMAGE_DOS_HEADER mz;
     IMAGE_NT_HEADERS32 nt;
@@ -105,13 +117,15 @@ static int find_version(HANDLE h, u32 *off, u32 *size)
 
 EXPORT DWORD WINAPI GetFileVersionInfoSizeA(LPCSTR path, LPDWORD handle)
 {
+    int wait = DLL_WAITS();
     if (handle)
         *handle = 0;
-    HANDLE h = f_open(path);
+    struct vfile v;
+    HANDLE h = f_open(&v, path, wait);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u32 off, size;
-    int ok = find_version(h, &off, &size);
+    int ok = find_version(&v, &off, &size);
     CloseHandle(h);
     if (!ok) {
         SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
@@ -122,14 +136,16 @@ EXPORT DWORD WINAPI GetFileVersionInfoSizeA(LPCSTR path, LPDWORD handle)
 
 EXPORT BOOL WINAPI GetFileVersionInfoA(LPCSTR path, DWORD handle, DWORD len, LPVOID data)
 {
-    HANDLE h = f_open(path);
+    int wait = DLL_WAITS();
+    struct vfile v;
+    HANDLE h = f_open(&v, path, wait);
     if (h == INVALID_HANDLE_VALUE)
         return FALSE;
     u32 off, size;
-    int ok = find_version(h, &off, &size);
+    int ok = find_version(&v, &off, &size);
     if (ok) {
         u32 n = size < len ? size : len;
-        ok = f_read(h, off, data, n);
+        ok = f_read(&v, off, data, n);
         if (ok && len > n)
             memset((u8 *)data + n, 0, len - n);
     }

@@ -1491,7 +1491,7 @@ static void peek_all(struct ahead *a, u32 pos, u32 n)
     }
 }
 
-/* GDI32, in a call the program's own code made, before it holds or changes
+/* GDI32 and others (w32/lib/ahead.h), in a call the program's own code made, before it holds or changes
  * anything: n bytes of a file from pos on come into the disk cache, others
  * may run meanwhile. Nothing while this process's loader is at work. */
 EXPORT void WINAPI W98RW_FileAhead(const char *path, DWORD pos, DWORD n)
@@ -1644,6 +1644,14 @@ void pe_ahead(const char *name, const char *exe)
     u32 k = turn++ & 3;
     seen[k].hash = hash;
     seen[k].at = k32_ms();
+}
+
+/* OLE32: what a LoadLibraryEx of name with LOAD_WITH_ALTERED_SEARCH_PATH
+ * will read, as LoadLibrary does it for itself; the same conditions as W98RW_FileAhead's */
+EXPORT void WINAPI W98RW_LoadAhead(const char *name)
+{
+    if (!cur->static_load)
+        pe_ahead(name, base_of(name) != name ? name : exe_mod ? exe_mod->path : NULL);
 }
 
 typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);

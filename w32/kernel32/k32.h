@@ -140,6 +140,7 @@ int pe_sys_code(u32 at);                    /* 2 at is in one of our own system 
 int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file, 3 one that another open keeps from being read */
 void pe_probe_end(void);
 void end_ahead(u32 wait);                   /* proc.c: brings in the code a process's end runs; others may run */
+void WINAPI W98RW_FileAhead(const char *path, DWORD pos, DWORD n);   /* pe.c */
 void pe_ahead(const char *name, const char *exe);    /* brings what a load will read into the disk cache; others may run */
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);

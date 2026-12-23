@@ -115,8 +115,9 @@ static void ic_set(const char *path, const char *text, u32 n)
 
 /* The whole file, prepared for lookups (or not); 0 if it is not there.
  * *own is 1 for caller-owned data, 0 for the cached copy or a missing
- * file, -1 after an open succeeded but reading the profile failed. */
-static char *load(const char *file, u32 *len, int prepare, int *own)
+ * file, -1 after an open succeeded but reading the profile failed.
+ * wait (K32_WAITS): others may run while the disk brings the file. */
+static char *load(const char *file, u32 *len, int prepare, int *own, u32 wait)
 {
     char path[MAX_PATH];
     ini_path(file, path);
@@ -124,6 +125,8 @@ static char *load(const char *file, u32 *len, int prepare, int *own)
     if (ic.raw && GetTickCount() - ic.tick >= INI_CACHE_MS)
         ini_changed();
     if (!ic.raw || stricmp_(ic.path, path)) {
+        if (wait)
+            W98RW_FileAhead(path, 0, 0x10000);  /* Windows 98 reads no more of an INI file */
         HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         if (h == INVALID_HANDLE_VALUE)
             return 0;
@@ -222,13 +225,12 @@ static DWORD list_names(const char *b, u32 len, const char *sec, LPSTR out, DWOR
     return o;
 }
 
-EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
-                                             LPSTR out, DWORD size, LPCSTR file)
+static DWORD profile_string(LPCSTR sec, LPCSTR key, LPCSTR def, LPSTR out, DWORD size, LPCSTR file, u32 wait)
 {
     u32 len = 0;
     int own = 0;
     DWORD err = GetLastError();     /* reading a profile leaves it as it was */
-    char *b = file ? load(file, &len, 1, &own) : 0;
+    char *b = file ? load(file, &len, 1, &own, wait) : 0;
     SETERR(err);
     DWORD r;
     if (!def)
@@ -263,13 +265,19 @@ EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
     return r;
 }
 
-static UINT profile_int(LPCSTR sec, LPCSTR key, INT def, LPCSTR file);
+EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
+                                             LPSTR out, DWORD size, LPCSTR file)
+{
+    return profile_string(sec, key, def, out, size, file, K32_WAITS());
+}
+
+static UINT profile_int(LPCSTR sec, LPCSTR key, INT def, LPCSTR file, u32 wait);
 
 /* W98RW_ESCTRACE=1 also logs these reads: display drivers' DLLs take
  * options from INI files (docs/cleanroom/ati-base.md) */
 EXPORT UINT WINAPI GetPrivateProfileIntA(LPCSTR sec, LPCSTR key, INT def, LPCSTR file)
 {
-    UINT r = profile_int(sec, key, def, file);
+    UINT r = profile_int(sec, key, def, file, K32_WAITS());
     static int on = -1;
     if (on < 0) {
         char t[4];
@@ -281,10 +289,10 @@ EXPORT UINT WINAPI GetPrivateProfileIntA(LPCSTR sec, LPCSTR key, INT def, LPCSTR
     return r;
 }
 
-static UINT profile_int(LPCSTR sec, LPCSTR key, INT def, LPCSTR file)
+static UINT profile_int(LPCSTR sec, LPCSTR key, INT def, LPCSTR file, u32 wait)
 {
     char v[32];
-    if (!GetPrivateProfileStringA(sec, key, "", v, sizeof v, file))
+    if (!profile_string(sec, key, "", v, sizeof v, file, wait))
         return (UINT)def;
     const char *p = v;
     int neg = *p == '-';
@@ -314,6 +322,7 @@ static int sec_line(const char *l, u32 n, const char *sec)
 /* All lines of [sec] but comments, as "key=value\0...\0\0" */
 EXPORT DWORD WINAPI GetPrivateProfileSectionA(LPCSTR sec, LPSTR out, DWORD size, LPCSTR file)
 {
+    u32 wait = K32_WAITS();
     u32 len = 0;
     int own = 0, in = 0;
     DWORD o = 0;
@@ -321,7 +330,7 @@ EXPORT DWORD WINAPI GetPrivateProfileSectionA(LPCSTR sec, LPSTR out, DWORD size,
         SETERR(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    char *b = file ? load(file, &len, 1, &own) : 0;
+    char *b = file ? load(file, &len, 1, &own, wait) : 0;
     for (u32 i = 0; b && i < len;) {
         const char *l = b + i;
         u32 n = strlen(l), s = 0;
@@ -367,6 +376,7 @@ EXPORT DWORD WINAPI GetProfileSectionA(LPCSTR sec, LPSTR out, DWORD size)
  * NULL list removes the section. A missing section is appended. */
 EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR file)
 {
+    u32 wait = K32_WAITS();
     char path[MAX_PATH];
     u32 len = 0, add = 0;
     int own = 0, in = 0, put = 0;
@@ -377,7 +387,7 @@ EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR 
     if (lines)
         for (const char *p = lines; *p; p += strlen(p) + 1)
             add += strlen(p) + 2;
-    char *b = load(file, &len, 0, &own);
+    char *b = load(file, &len, 0, &own, wait);
     if (own < 0)
         return FALSE;
     char *t = cfg_alloc(len + add + strlen(sec) + 8);
@@ -453,6 +463,7 @@ EXPORT BOOL WINAPI WriteProfileSectionA(LPCSTR sec, LPCSTR lines)
 
 EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val, LPCSTR file)
 {
+    u32 wait = K32_WAITS();
     char path[MAX_PATH], old[300], nw[600];
     u32 len = 0, outlen = 0;
     if (!sec && !key && !val) {
@@ -474,7 +485,7 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
         return FALSE;
     }
     int own = 0;
-    char *b = load(file, &len, 0, &own);
+    char *b = load(file, &len, 0, &own, wait);
     if (own < 0)
         return FALSE;
     strcpy_(old, key);
@@ -502,7 +513,7 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
 
 EXPORT DWORD WINAPI GetProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def, LPSTR out, DWORD size)
 {
-    return GetPrivateProfileStringA(sec, key, def, out, size, "WIN.INI");
+    return profile_string(sec, key, def, out, size, "WIN.INI", K32_WAITS());
 }
 
 EXPORT UINT WINAPI GetProfileIntA(LPCSTR sec, LPCSTR key, INT def)
@@ -581,5 +592,5 @@ EXPORT BOOL WINAPI GetPrivateProfileStructA(LPCSTR sec, LPCSTR key, LPVOID data,
 
 EXPORT DWORD WINAPI GetPrivateProfileSectionNamesA(LPSTR out, DWORD n, LPCSTR file)
 {
-    return GetPrivateProfileStringA(NULL, NULL, "", out, n, file);
+    return profile_string(NULL, NULL, "", out, n, file, K32_WAITS());
 }

@@ -681,7 +681,7 @@ extern volatile u8 ata_waiting;             /* a disk request waits with interru
  * EAX as made), KIO_VMK a VM (the whole VM waits). KIO_GATE runs probe
  * first, then the call, or gives the caller up (ret). */
 enum { KIO_NONE, KIO_THREAD, KIO_VMK };
-struct kio_ctx { u8 kind, rewind; u32 eax; struct regs *r; };   /* r: mm_fault's frame */
+struct kio_ctx { u8 kind, rewind, called; u32 eax; struct regs *r; };   /* r: mm_fault's frame; called: at a function's first instruction */
 extern struct kio_ctx kio_ctx;
 extern volatile u32 kio_gen;
 extern u8 kio_probing;
@@ -763,7 +763,7 @@ int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);
 int dpmi_open_step(struct regs *r);         /* cpu.c, OPEN_STEP builds: a single step in open code */
 void dpmi_fault_turn(struct regs *r);       /* after it: the turn of others that a tick inside the kernel could not give */
-int dpmi_fault_may_wait(const struct regs *r);  /* cpu.c: a page fault may wait for the disk */
+int dpmi_fault_may_wait(const struct regs *r, uptr at, u8 *called);  /* cpu.c: a page fault may wait for the disk */
 
 /* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
