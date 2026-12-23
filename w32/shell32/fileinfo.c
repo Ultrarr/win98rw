@@ -145,6 +145,73 @@ static int ext_is(const char *path, const char *ext)
  * only when the link's attributes say SFGAO_LINK) */
 int path_is_link(const char *path) { return ext_is(path, "lnk"); }
 
+/* A shell link's icon: the one the link names (a program's or DLL's, or an
+ * .ICO file), else its target's; NULL if there is none */
+static HICON link_icon(const char *path, int small)
+{
+    struct lnk_info *l = mem_alloc(sizeof *l);
+    HICON h = NULL;
+    SHFILEINFOA ti;
+    if (l && lnk_get(path, l)) {
+        int px = small ? 16 : 32;
+        char file[MAX_PATH];
+        if (l->icon[0] && ExpandEnvironmentStringsA(l->icon, file, sizeof file)) {
+            h = ext_is(file, "ico") ? LoadImageA(NULL, file, IMAGE_ICON, px, px, LR_LOADFROMFILE)
+                                    : file_icon(file, l->icon_idx, px, NULL);
+        }
+        /* the target is gone: the icon of its type */
+        UINT f = SHGFI_ICON | (small ? SHGFI_SMALLICON : 0) |
+                 (GetFileAttributesA(l->path) == INVALID_FILE_ATTRIBUTES ? SHGFI_USEFILEATTRIBUTES : 0);
+        if (!h && l->path[0] && !path_is_link(l->path) && SHGetFileInfoA(l->path, 0, &ti, sizeof ti, f))
+            h = ti.hIcon;
+    }
+    mem_free(l);
+    return h;
+}
+
+/* h with the shortcut arrow in its lower left corner; h is used up */
+static HICON with_arrow(HICON h, int small)
+{
+    int px = small ? 16 : 32;
+    HICON arrow = LoadImageA(shell_inst, MAKEINTRESOURCEA(IDI_LINK), IMAGE_ICON, px, px, LR_SHARED), r = NULL;
+    ICONINFO ii;
+    if (!arrow || !GetIconInfo(h, &ii))
+        return h;
+    HDC dc = CreateCompatibleDC(NULL);
+    if (dc && ii.hbmColor && ii.hbmMask) {
+        HGDIOBJ old = SelectObject(dc, ii.hbmColor);
+        DrawIconEx(dc, 0, 0, arrow, px, px, 0, NULL, DI_NORMAL);
+        SelectObject(dc, ii.hbmMask);
+        SetBkColor(dc, RGB(255, 255, 255));
+        SetTextColor(dc, RGB(0, 0, 0));
+        ICONINFO ai;
+        if (GetIconInfo(arrow, &ai)) {      /* opaque where either one is */
+            HDC m = CreateCompatibleDC(NULL);
+            if (m) {
+                HGDIOBJ om = SelectObject(m, ai.hbmMask);
+                BitBlt(dc, 0, 0, px, px, m, 0, 0, SRCAND);
+                SelectObject(m, om);
+                DeleteDC(m);
+            }
+            DeleteObject(ai.hbmMask);
+            if (ai.hbmColor)
+                DeleteObject(ai.hbmColor);
+        }
+        SelectObject(dc, old);
+        r = CreateIconIndirect(&ii);
+    }
+    if (dc)
+        DeleteDC(dc);
+    if (ii.hbmMask)
+        DeleteObject(ii.hbmMask);
+    if (ii.hbmColor)
+        DeleteObject(ii.hbmColor);
+    if (!r)
+        return h;
+    DestroyIcon(h);
+    return r;
+}
+
 EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UINT cb, UINT f)
 {
     char path[MAX_PATH];
@@ -186,24 +253,25 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
         attr = a;
     }
     int idx = icon_index(path, attr);
-    int small = (f & SHGFI_SMALLICON) != 0;
+    int small = (f & SHGFI_SMALLICON) != 0, own = 0;
     if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
         !(f & SHGFI_USEFILEATTRIBUTES) && path_is_link(path)) {
-        /* a shell link shows its target's icon (link.c) */
-        char t[MAX_PATH], a[MAX_PATH], d[MAX_PATH];
-        int show;
-        SHFILEINFOA ti;
-        if (lnk_read(path, t, a, d, &show) && SHGetFileInfoA(t, 0, &ti, sizeof ti, f & (SHGFI_ICON | SHGFI_SMALLICON | SHGFI_LARGEICON))) {
-            fi->hIcon = ti.hIcon;
-            f &= ~SHGFI_ICON;
+        HICON h = link_icon(path, small);
+        if (h) {
+            fi->hIcon = h;
+            own = 1;
         }
+        if (!(f & SHGFI_W98RW_NOARROW))
+            f |= SHGFI_LINKOVERLAY;     /* always, as on Windows 98 */
     }
     if (fi && cb >= sizeof *fi) {
-        if (f & SHGFI_ICON) {           /* a program: its own icon */
+        if ((f & SHGFI_ICON) && !own) { /* a program: its own icon */
             fi->hIcon = idx == SI_PROGRAM && !(f & SHGFI_USEFILEATTRIBUTES) ? file_icon(path, 0, small ? 16 : 32, NULL) : NULL;
             if (!fi->hIcon)
                 fi->hIcon = CopyIcon(shell_icon(idx, small));
         }
+        if ((f & SHGFI_ICON) && (f & SHGFI_LINKOVERLAY) && fi->hIcon)
+            fi->hIcon = with_arrow(fi->hIcon, small);
         if (f & (SHGFI_ICON | SHGFI_SYSICONINDEX))
             fi->iIcon = idx;
         if (f & SHGFI_ATTRIBUTES)

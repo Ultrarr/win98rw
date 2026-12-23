@@ -8,7 +8,11 @@ Done:
   Start button, task buttons, a clock and the En/Ru indicator; menu,
   shortcuts and autostart from `SHELL.INI`; Programs also lists the
   `Start Menu\Programs` folder (installers' shortcuts and their folders,
-  read each time the menu opens, #232). No C runtime, no CPU use when
+  read each time the menu opens, #232), and the desktop shows the Desktop
+  folders of the user and of all users as they change, shortcuts with
+  their own icon and the arrow
+  ([Desktop folders](../testing/shell.md#desktop-folders), #633, #NNN).
+  No C runtime, no CPU use when
   idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98. The
   taskbar goes behind a full-screen window (#214). The desktop's
   wallpaper (centred, tiled or stretched, from

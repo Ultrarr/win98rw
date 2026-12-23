@@ -6,9 +6,9 @@
 
 The system disk boots into `SHELL`: a desktop with shortcuts and a
 taskbar with a Start button. The menu and shortcuts come from
-`SHELL.INI`. The files of `C:\WINDOWS\DESKTOP` (an installer's shortcuts)
-follow them, by name; the folder is read again on Refresh and a second
-after a program's window has closed (`SHELL /T`, check 19). What to check:
+`SHELL.INI`. After them come the folders and files of
+`C:\WINDOWS\DESKTOP` and `C:\WINDOWS\ALL USERS\DESKTOP`, where installers
+put their shortcuts: see [Desktop folders](#desktop-folders). What to check:
 
 - Start with the mouse and Ctrl+Esc (no DOS mouse driver is needed: the
   log says `input: PS/2 mouse on`); File Manager opens `FM.EXE`, Control
@@ -58,6 +58,43 @@ after a program's window has closed (`SHELL /T`, check 19). What to check:
 
 The programs can also be started on their own from DOS: `W32RUN SHELL`,
 `W32RUN FM`, `W32RUN CONTROL`, `W32RUN DOSPRMPT`.
+
+### Desktop folders
+
+`shell/shell.c` shows what is in the user's Desktop folder and in the one
+of all users: at start folders first, then files, each by name. Hidden and
+system files do not show. A double click opens a file as `ShellExecute`
+does, a folder in the File Manager.
+
+Compared on 23 December with the shell of the QuickInstall Windows 98 SE
+disk on QEMU (its SHELL32 is 4.00.1111, which knows no folder of all
+users, so that part is not compared). The same program put shortcuts, a
+folder, a text file and a program into the Desktop folder, then made and
+deleted files one by one, with `CreateFile` alone and through
+`IPersistFile::Save`. The same on both:
+
+- a new file shows and a deleted one is gone on a picture 3 s later,
+  while the program that did it still runs. win98rw checks once a second
+  whether any file changed and only then reads the folders; it does not
+  do so behind a full-screen program. What a DOS program did shows when the desktop comes
+  to the front or a window closes;
+- the other items keep their places, a new one takes the first free one;
+- a shortcut has the arrow in its corner. Its icon is the one the
+  shortcut names (a program's, a DLL's or an `.ICO` file), else its
+  target's; when the target is gone, the icon of the target's type;
+- `SHGetFileInfo` with `SHGFI_ICON` gives a shortcut's icon with the arrow
+  also without `SHGFI_LINKOVERLAY`, another file's only with it.
+
+Different: SE keeps the places over a restart, here the items are in order
+again; items cannot be dragged, renamed or deleted on the desktop (the File
+Manager can do it in the folder).
+
+IrfanView 4.44's setup program puts two shortcuts there. Both show with
+their own icons while its last page is still open, and a double click
+starts the thumbnails with the shortcut's arguments.
+
+`SHELL /T` check 19 covers the folders, the places and the watch, `APPTEST`
+check 68 the arrow (both in `make test-shell`).
 
 ### Foreground and taskbar buttons
 

@@ -35,6 +35,9 @@
 226 ICON "icons/file-help.ico"
 227 ICON "icons/file-cdaudio.ico"
 
+// The arrow in the corner of a shortcut's icon
+IDI_LINK ICON "icons/overlay-shortcut.ico"
+
 // The animations programs open with Animate_Open(shell32, n): search
 // (150-152, 166), file operations (160-165, 167-170). Pictures and how
 // they were made: icons/README.md "Animations".
