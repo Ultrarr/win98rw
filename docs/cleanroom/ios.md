@@ -176,6 +176,10 @@ As the DDK describes, by the DRP's registration type:
   Its only calldown entry, at the port layer, is the kernel's routine,
   which serves `IOR_READ`, `IOR_WRITE`, `IOR_WRITEV`, `IOR_VERIFY` and
   the flushes from the block cache and accepts the media functions.
+  A flush also has the drive write out its own cache (FLUSH CACHE, on a
+  USB disk SYNCHRONIZE CACHE) if anything was written since the last.
+  SE's `ESDI_506.PDR` answers `IOR_FLUSH_DRIVE` and
+  `IOR_FLUSH_DRIVE_AND_DISCARD` for a disk with 16h, "invalid command", and sends the drive nothing.
   With `IORF_LOGICAL_START_SECTOR` it adds the partition start of the
   logical DCB once (`IORF_PARTITION_BIAS_ADDED`).
   `DCB_pEid` points at the drive's 512 bytes of IDENTIFY DEVICE and

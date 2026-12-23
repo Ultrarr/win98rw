@@ -287,14 +287,24 @@ are the history of these fixes. Not in the ordinary build, with the reason:
   goes for USB disks, IFSMgr's volumes and DOS programs, which still
   wait for a whole flush.
 - **A volume mounted again through IFSMgr** while its changes cannot be
-  written. They are dropped with a line in the log. Refusing the mount
-  hands the volume to the next provider, and nothing yet tells the same
-  medium from a [replaced one](../BENCH.md#h02b-media-replacement-model).
+  written: Done ([#678](https://github.com/Ultrarr/win98rw/pull/678)) for fixed disks, whose medium cannot change. The FAT FSD
+  answers that it has the volume already, so no other provider gets it, and
+  [the changes stay until they can be written](../BENCH.md#h02b-drive-caches-behind-usb-and-ifsmgr).
+  Decided against for a removable disk that left the drive with nothing
+  open on it: its unwritten changes are dropped with a line in the log, as on SE. When it comes back,
+  its boot sector and serial number do not tell it from a [copy](../BENCH.md#h02b-media-replacement-model)
+  or show that another machine wrote to it meanwhile, and old FAT and
+  directory sectors would damage either. What a closed file or a
+  finished operation changed is in the drive before the call returns, so this takes a
+  disk pulled out during the call or a failed write.
 - **Retained file nodes and the spare node** for failed closes. No longer
   needed: a last close reads nothing, so it does not fail.
-- **USB disks** get no SYNCHRONIZE CACHE, so a commit there ends at the
-  drive's own cache. The stock port driver's drives get no FLUSH CACHE
-  from the kernel's FAT FSD either.
+- **Drive caches of USB disks and behind IFSMgr**: Done ([#678](https://github.com/Ultrarr/win98rw/pull/678)). USB disks get
+  [SYNCHRONIZE CACHE](../USB.md#mass-storage), and a flush of the FAT FSD goes to the
+  drive through IOS. SE sends no flush to an IDE drive, not even at
+  shutdown. A disk that `ESDI_506.PDR` serves (next to a CD-ROM on
+  its channel) stays with DOS, so the FAT FSD never has one. That
+  driver answers `IOR_FLUSH_DRIVE` with "invalid command".
 
 1. **Counts and ownership.** Keep the committed offset and byte count
    across a short write or a full disk. A [fault after 511 bytes](../BENCH.md#h02b-write-experiments)
