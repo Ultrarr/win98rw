@@ -25,7 +25,7 @@ HFONT cc_font(void);                    /* the dialog font */
  * tree view's are their handles). While no program listens, USER32 only
  * looks at a number. A hook in this process runs inside: look up again
  * after it what it may have changed. Which events Windows 98 SE sends is in
- * docs/testing/win32.md, "WinEvents of the common controls". */
+ * docs/testing/win32.md, "WinEvents of the controls". */
 static inline void cc_event(DWORD event, HWND h, LONG item) { NotifyWinEvent(event, h, OBJID_CLIENT, item); }
 
 /* control window procedures (one file each) */
