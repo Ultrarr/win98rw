@@ -85,6 +85,7 @@ struct devbmp;
 int drv_can_src(u32 code);        /* ask it for a ROP3 of the source and the screen? */
 struct devbmp *drv_cached(struct surf *s, int pixels, u32 code);    /* a copy of s, NULL: none (yet) */
 struct devbmp *drv_scratch(struct surf **v, int *w, int *h);        /* room for w x h pixels, to be written after drv_sync */
+int drv_blt_again(struct surf *s, const RECT *to, int sx, int sy, u32 code);
 void drv_dev_blt(struct devbmp *b, const RECT *to, int sx, int sy, u32 code);
 void drv_dev_forget(struct surf *s);
 void drv_dev_reset(void);         /* none there any more */

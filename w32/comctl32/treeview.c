@@ -1168,11 +1168,8 @@ static int draw_item(HWND h, struct tv *t, HDC dc, struct node *n, const RECT *r
         SetBkColor(dc, tbk);
         if (t->edited != n)
             ExtTextOutA(dc, x + sw + iw + 2, r->top + (t->rowh - t->texth) / 2, ETO_OPAQUE | ETO_CLIPPED, &l, s, strlen(s), NULL);
-        if (chosen && focus && !bar) {
-            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+        if (chosen && focus && !bar)    /* in the text's colours, as on Windows 98 */
             DrawFocusRect(dc, &l);
-        }
     }
     SetTextColor(dc, ofg);
     SetBkColor(dc, obk);

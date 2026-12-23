@@ -539,8 +539,9 @@ does for pictures. Not started:
   `Rectangle` differ from SE there, and some dashed lines with `R2_MERGEPEN` start at another place of the pattern.
   Done ([#637](https://github.com/Ultrarr/win98rw/pull/637)): [97, 82 and 125 ms](../testing/s3.md#shapes-and-pictures-from-memory), SE's corners, and the dashes,
   which [clipping](../cleanroom/pens.md#dash-styles) had moved.
-  Left: a call into the driver costs 26 to 45 µs, on SE 15 to 30; `RoundRect` (341 ms, SE 174); bitmaps that programs draw on stay in our
-  memory, on SE they are in video memory at 8 bits a pixel.
+  Left: a call into the driver costs 26 to 45 µs, on SE 15 to 30; `RoundRect` (341 ms, SE 174). Done ([#649](https://github.com/Ultrarr/win98rw/pull/649)):
+  [20 to 38 µs, SE 14 to 38, copies and lines as fast as there; `RoundRect` 139 ms](../testing/s3.md#the-price-of-a-call). Small fills still take 6 µs more than on SE.
+  Left: bitmaps that programs draw on stay in our memory, on SE they are in video memory at 8 bits a pixel.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
@@ -568,6 +569,10 @@ does for pictures. Not started:
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there. Done ([#645](https://github.com/Ultrarr/win98rw/pull/645)): [gaps of 11–13 ms](../BENCH.md#windows-and-drawing-of-user32).
   Left, found by the same probe on the VBE screen of QEMU: `InvertRect` of 80×30 pixels takes 0.8 ms and `DrawFocusRect` 1.15 ms, on SE 0.01 and 0.08.
+  Done ([#651](https://github.com/Ultrarr/win98rw/pull/651)): [0.14 and 0.06 ms](../BENCH.md#inverting-rectangles), SE without its accelerator 0.15 and 0.26, and 0.02 and 0.06
+  with a display driver. Frames have [SE's dots and colours](../cleanroom/inverting.md).
+  Left: `LB_SELITEMRANGEEX` with the same first and last item selects it here, on SE it does not; large focus frames through a
+  driver (260 µs, SE 80).
 
 ## Other gaps
 

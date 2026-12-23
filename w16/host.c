@@ -9,6 +9,7 @@
 #define STACK_SIZE 0x8000u
 #define THUNK_SIZE 0x10000u
 #define RETSTUB 0               /* offset of the 32 -> 16 return stub */
+#define QUICKSTUB 8             /* that of w16_quick_asm */
 #define STUB0 16                /* first import stub */
 #define STUBLEN 20
 #define INT21_ID 0xFFFF0000u    /* the stub id of INT 21h from 16-bit code */
@@ -418,6 +419,10 @@ static int init(void)
     thunk[RETSTUB + 1] = 0xEA;
     put32(thunk + RETSTUB + 2, (u32)w16_ret32);
     put16(thunk + RETSTUB + 6, w16_flat_cs);
+    thunk[QUICKSTUB] = 0x66;
+    thunk[QUICKSTUB + 1] = 0xEA;
+    put32(thunk + QUICKSTUB + 2, (u32)w16_quick_ret);
+    put16(thunk + QUICKSTUB + 6, w16_flat_cs);
     for (int i = 0; i < NBUILTIN; i++)
         stubs[i] = mem_alloc((u32)(builtins[i]->n ? builtins[i]->n : 1) * 2);
     w16_kernel_init();
@@ -730,6 +735,55 @@ EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w1
     if (init())
         return 0;
     return w16_call(fn, r, args, nwords);
+}
+
+/* The same for the display driver, which GDI32 calls for every figure: the
+ * arguments as they lie on the 16-bit stack, the last one lowest, n dwords
+ * (the lowest word may be one that is not the callee's: skip = 1). The
+ * registers do not matter. When nobody has the Win16 lock and the globals
+ * are this thread's from its last call, taking it is a few stores: no other
+ * thread runs while one is in the shared DLLs, only once 16-bit code does. */
+EXPORT u32 WINAPI W16_CallArgs(segptr fn, const u32 *args, int n, int skip)
+{
+    DWORD me;
+    __asm__ volatile("movl %%fs:%c1, %0" : "=r"(me) : "i"(W98RW_TEB_TID));
+    int quick = lock_ready && !lock_depth && !lock16.OwningThread && ctx_tid == me && int21_pid == ctx_pid;
+    if (quick) {
+        lock16.OwningThread = (HANDLE)me;
+        lock16.RecursionCount = 1;
+        lock16.LockCount = 0;
+        lock_owner = me;
+        lock_depth = 1;
+    } else {
+        if (init())
+            return 0;
+        w16_lock();
+    }
+    u32 r = 0, saved = sp_top, sp = (saved & ~3u) - 4 - 4 * (u32)n;
+    if (sp < 0x800 || sp > saved) {
+        w16_log("16-bit stack exhausted");
+    } else {
+        u32 *st = (u32 *)(cur_lin + sp + 4);
+        int left = n;
+        __asm__ volatile("rep movsl" : "+D"(st), "+S"(args), "+c"(left) :: "memory");
+        sp += (u32)skip * 2;
+        *(u32 *)(cur_lin + sp) = SEGPTR(thunk_sel, QUICKSTUB);
+        sp_top = sp;
+        r = w16_quick_asm(OFFOF(fn), SELOF(fn), cur_ss, sp);
+        sp_top = saved;
+    }
+    /* somebody may have waited in the meantime, but nothing is handed over:
+     * a waiting thread asks again */
+    if (quick && lock_depth == 1) {
+        lock_depth = 0;
+        lock_owner = 0;
+        lock16.RecursionCount = 0;
+        lock16.OwningThread = NULL;
+        lock16.LockCount = -1;
+    } else {
+        w16_unlock();
+    }
+    return r;
 }
 
 /* W16_TryCallProc: as W16_CallProc, but an exception in the call ends it

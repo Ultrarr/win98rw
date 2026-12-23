@@ -173,26 +173,22 @@ EXPORT_TURN BOOL WINAPI InvertRect(HDC dc, const RECT *r)
 EXPORT_TURN BOOL WINAPI DrawFocusRect(HDC dc, const RECT *r)
 {
     USER_TURN;
-    /* dotted, by inverting every other pixel: the ones a grey brush has at
-     * the DC's brush origin, so frames side by side agree, as on Windows 98 */
+    /* PATINVERT with a grey brush in the DC's two colours, which are black
+     * and white for every other pixel to be inverted, at the DC's brush
+     * origin, so frames side by side agree, as on Windows 98 */
     static const WORD grey[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
+    if (gdi_focus && gdi_focus(dc, r))
+        return TRUE;
     int w = r->right - r->left, h = r->bottom - r->top;
-    if (w <= 0 || h <= 0)
+    if (w < 0 || h <= 0)
         return TRUE;
     HBITMAP b = CreateBitmap(8, 8, 1, 1, grey);
     HBRUSH p = CreatePatternBrush(b);
     HGDIOBJ o = SelectObject(dc, p);
-    COLORREF fg = SetTextColor(dc, RGB(0, 0, 0)), bk = SetBkColor(dc, RGB(255, 255, 255));
     PatBlt(dc, r->left, r->top, w, 1, PATINVERT);
-    if (h > 1)
-        PatBlt(dc, r->left, r->bottom - 1, w, 1, PATINVERT);
-    if (h > 2) {
-        PatBlt(dc, r->left, r->top + 1, 1, h - 2, PATINVERT);
-        if (w > 1)
-            PatBlt(dc, r->right - 1, r->top + 1, 1, h - 2, PATINVERT);
-    }
-    SetTextColor(dc, fg);
-    SetBkColor(dc, bk);
+    PatBlt(dc, r->left, r->bottom - 1, w, 1, PATINVERT);
+    PatBlt(dc, r->left, r->top + 1, 1, h - 2, PATINVERT);
+    PatBlt(dc, r->right - 1, r->top + 1, 1, h - 2, PATINVERT);
     SelectObject(dc, o);
     DeleteObject(p);
     DeleteObject(b);

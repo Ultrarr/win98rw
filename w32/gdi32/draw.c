@@ -457,7 +457,135 @@ static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
     }
 }
 
+typedef u32 __attribute__((may_alias, aligned(1))) dword_;
+
+/* q = q & a ^ v for the bits of a rectangle, x its edges in bits: a and v
+ * hold the pixels of a dword, from the left edge on. The edges of a surface
+ * of less than 8 bits a pixel can lie inside a byte. Long rows go a dword at a
+ * time from a dword boundary. */
+static void combine_bits(struct surf *s, int left, int right, int top, int bottom, u32 a, u32 v)
+{
+    int first = left >> 3, end = right >> 3, h = bottom - top;
+    u8 lead = left & 7 ? (u8)(0xFF >> (left & 7)) : 0, tail = (u8)~(0xFF >> (right & 7));
+    u8 *line = row(s, top) + first;
+    if (h <= 0 || left >= right)
+        return;
+    if (lead && first == end)           /* all in one byte */
+        lead &= tail, tail = 0, end++;
+    if (!lead && !tail && end - first <= 4 && end - first != 3) {   /* carets and the sides of frames */
+        int n = end - first;
+        do {
+            if (n == 1) *line = (u8)((*line & a) ^ v);
+            else if (n == 2) *(u16 *)line = (u16)((*(u16 *)line & a) ^ v);
+            else *(dword_ *)line = (*(dword_ *)line & a) ^ v;
+            line += s->pitch;
+        } while (--h);
+        return;
+    }
+    for (; h > 0; h--, line += s->pitch) {
+        u8 *p = line;
+        int n = end - first;
+        u32 av = a, vv = v;
+        if (lead) {
+            *p = (u8)((*p & (av | ~(u32)lead)) ^ (vv & lead));
+            p++, n--;
+        }
+        if (n >= 32)
+            for (; (u32)p & 3; p++, n--) {
+                *p = (u8)((*p & av) ^ vv);
+                av = av >> 8 | av << 24;
+                vv = vv >> 8 | vv << 24;
+            }
+        int k = n >> 2;
+        n &= 3;
+        if (av == ~0u) {
+            for (; k >= 4; k -= 4, p += 16) {
+                ((dword_ *)p)[0] ^= vv;
+                ((dword_ *)p)[1] ^= vv;
+                ((dword_ *)p)[2] ^= vv;
+                ((dword_ *)p)[3] ^= vv;
+            }
+            for (; k > 0; k--, p += 4)
+                *(dword_ *)p ^= vv;
+        } else {
+            for (; k >= 4; k -= 4, p += 16) {
+                ((dword_ *)p)[0] = (((dword_ *)p)[0] & av) ^ vv;
+                ((dword_ *)p)[1] = (((dword_ *)p)[1] & av) ^ vv;
+                ((dword_ *)p)[2] = (((dword_ *)p)[2] & av) ^ vv;
+                ((dword_ *)p)[3] = (((dword_ *)p)[3] & av) ^ vv;
+            }
+            for (; k > 0; k--, p += 4)
+                *(dword_ *)p = (*(dword_ *)p & av) ^ vv;
+        }
+        for (; n > 0; n--, p++) {
+            *p = (u8)((*p & av) ^ vv);
+            av >>= 8;
+            vv >>= 8;
+        }
+        if (tail)
+            *p = (u8)((*p & (av | ~(u32)tail)) ^ (vv & tail));
+    }
+}
+
+/* the same with pixels of 24 bits: four of them are three dwords */
+static void combine24(struct surf *s, const RECT *r, u32 a, u32 v)
+{
+    u32 a3[3] = { (a & 0xFFFFFF) | a << 24, (a >> 8 & 0xFFFF) | a << 16, (a >> 16 & 0xFF) | (a & 0xFFFFFF) << 8 };
+    u32 v3[3] = { (v & 0xFFFFFF) | v << 24, (v >> 8 & 0xFFFF) | v << 16, (v >> 16 & 0xFF) | (v & 0xFFFFFF) << 8 };
+    for (int y = r->top; y < r->bottom; y++) {
+        u8 *p = row(s, y) + r->left * 3;
+        int n = r->right - r->left;
+        for (; n >= 4; n -= 4, p += 12) {
+            ((dword_ *)p)[0] = (((dword_ *)p)[0] & a3[0]) ^ v3[0];
+            ((dword_ *)p)[1] = (((dword_ *)p)[1] & a3[1]) ^ v3[1];
+            ((dword_ *)p)[2] = (((dword_ *)p)[2] & a3[2]) ^ v3[2];
+        }
+        for (int i = 0; i < n * 3; i++)
+            p[i] = (u8)((p[i] & ((u8 *)a3)[i]) ^ ((u8 *)v3)[i]);
+    }
+}
+
+/* A visible rectangle under one pixel value and an operation without a
+ * source, which is q & a ^ v then. */
+static void combine_rect(struct surf *s, const RECT *r, u32 solid, const struct rop *rop)
+{
+    u32 p = solid;
+    switch (s->bpp) {
+    case 1: p = p & 1 ? ~0u : 0; break;
+    case 4: p = (p & 15) * 0x11111111u; break;
+    case 8: p = (u8)p * 0x01010101u; break;
+    case 16: p = (p & 0xFFFF) * 0x10001u; break;
+    case 24:
+        if ((p & 0xFFFFFF) != (p & 0xFF) * 0x10101u && (rop->k[4] | rop->k[5])) {
+            combine24(s, r, rop->k[1] ^ (p & rop->k[5]), rop->k[0] ^ (p & rop->k[4]));
+            return;
+        }
+        p = (u8)p * 0x01010101u;
+        break;
+    }
+    u32 a = rop->k[1] ^ (p & rop->k[5]), v = rop->k[0] ^ (p & rop->k[4]);
+    if (s->bpp == 32)                   /* the fourth byte is kept 0 */
+        a &= 0xFFFFFF, v &= 0xFFFFFF;
+    combine_bits(s, r->left * s->bpp, r->right * s->bpp, r->top, r->bottom, a, v);
+}
+
 static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop *rop, int x, int y, int n);
+
+/* so many pixels, or 4 rows, are worth a call into the driver of the chip */
+#define CHIP_PIXELS 64
+
+/* A rectangle worth a call into the display driver, which it fills with v:
+ * the short way when one visible rectangle holds the DC. 0: not so */
+static int fill_quick(struct dc *d, const RECT *rc, u32 v, u32 code)
+{
+    RECT x;
+    if (!d->s->is_screen || d->eff.n != 1 || !drv_can(code, 0) || !rc_and(&x, rc, &d->eff.r[0]) ||
+        (x.bottom - x.top < 4 && (x.right - x.left) * (x.bottom - x.top) < CHIP_PIXELS))
+        return 0;
+    gdi_over(d, rc);
+    cursor_hide();
+    return drv_fill(&x, v, code);
+}
 
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
 {
@@ -474,21 +602,15 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
         cursor_hide();              /* the CPU waits for the blitter only when it draws */
     else
         begin(d);
-    struct brush_fill f;
     struct rop rop;
-    if (!copy8 && (rop2 != R2_COPYPEN || s->bpp < 16)) {    /* pixels that are combined or shared */
-        f.pattern = NULL;
-        f.dither = 0;
-        f.gaps = NULL;
-        f.solid = v;
+    if (!copy8 && (rop2 != R2_COPYPEN || s->bpp < 16))      /* pixels that are combined or shared */
         rop_set(&rop, rop2_code(rop2));
-    }
     for (; n > 0; n--, rc++)
         for (int i = 0; i < d->eff.n; i++) {
             RECT x;
             if (!rc_and(&x, &d->eff.r[i], rc))
                 continue;
-            if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= 64)) {
+            if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= CHIP_PIXELS)) {
                 if (drv ? drv_fill(&x, v, rop2_code(rop2)) : accel_fill(&x, v))
                     continue;
             }
@@ -502,8 +624,7 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
                 fill_wide(s, x.left, x.top, x.right - x.left, x.bottom - x.top, v);
                 continue;
             }
-            for (int y = x.top; y < x.bottom; y++)
-                brush_row(d, &f, &rop, x.left, y, x.right - x.left);
+            combine_rect(s, &x, v, &rop);
         }
 }
 void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2) { fill_rects(d, rc, 1, v, rop2); }
@@ -620,6 +741,52 @@ static void pattern_palette(struct dc *d, struct surf *p, const struct brush_dib
     }
 }
 
+/* The last few solid brushes as this screen or bitmap shows them: programs
+ * draw with the same ones again and again, and a dithered one takes 64
+ * colours to look up. Only for 8 bits a pixel with the static colours and
+ * for 16. */
+struct solid_brush {
+    COLORREF c;
+    u32 key;                        /* the format: 0: nothing here */
+    int dither;                     /* as in struct brush_fill */
+    u32 solid, tile[64];
+};
+
+static const struct solid_brush *solid_brush(struct surf *s, COLORREF c)
+{
+    static struct solid_brush last[8];
+    u32 key;
+    if (c & 0xFF000000)
+        return NULL;
+    if (s->bpp == 16)
+        key = s->gmask << 2 | 1;
+    else if (static_screen(s))
+        key = screen_pal_gen << 2 | 2;
+    else
+        return NULL;
+    struct solid_brush *b = &last[(c + (c >> 7) + (c >> 14)) & 7];
+    if (b->c != c || b->key != key) {
+        b->solid = s->bpp == 16 ? point_pixel(s, c) : 0;
+        b->dither = s->bpp == 16 ? brush_tile16(s, c, &b->solid, b->tile) ? 4 : 0 : brush_tile8(c, &b->solid, b->tile);
+        b->c = c;
+        b->key = key;
+    }
+    return b;
+}
+
+/* a brush that is one pixel value on d: 1 and *v */
+static int brush_plain(struct dc *d, HBRUSH hb, u32 *v)
+{
+    struct gobj *o = obj_get(hb, O_BRUSH);
+    if (!o || o->u.brush.style != BS_SOLID || o->u.brush.unfit)
+        return 0;
+    const struct solid_brush *b = solid_brush(d->s, o->u.brush.color);
+    if (!b || b->dither)
+        return 0;
+    *v = b->solid;
+    return 1;
+}
+
 /* Prepare the brush once per primitive. Its phase always comes from the
  * destination, even when the caller clips or reverses a scan line. */
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
@@ -634,13 +801,21 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     f->gaps = NULL;
     f->x = hb == d->brush ? d->sel_x : d->brush_x;
     f->y = hb == d->brush ? d->sel_y : d->brush_y;
-    f->solid = b ? dc_color(d, b->color) : 0;
+    f->solid = 0;
     if (!b)
         return;
+    const struct solid_brush *known = b->style == BS_SOLID ? solid_brush(d->s, b->color) : NULL;
+    if (known) {
+        f->solid = known->solid;
+        f->dither = known->dither;
+        if (f->dither)
+            memcpy(f->tile, known->tile, (unsigned)(f->dither * f->dither) * sizeof f->tile[0]);
+        return;
+    }
+    f->solid = dc_color(d, b->color);
     if (b->style == BS_HATCHED) {
         u32 bk = dc_color(d, d->bk);
         const u8 *rows = hatches[b->hatch];
-        f->solid = dc_color(d, b->color);
         if (bk == f->solid)
             return;
         for (int i = 0; i < 64; i++)
@@ -658,10 +833,9 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     } else if (b->style == BS_SOLID && d->s->bpp == 1) {
         if (!(b->color & 0x03000000))
             f->dither = brush_tile1(d->s, b->color, &f->solid, f->tile);
-    } else if (b->style == BS_SOLID && d->s->bpp == 16)
+    } else if (b->style == BS_SOLID && d->s->bpp == 16) {
         f->dither = brush_tile16(d->s, b->color, &f->solid, f->tile) ? 4 : 0;
-    else if (b->style == BS_SOLID && !(b->color & 0x03000000) && static_screen(d->s))
-        f->dither = brush_tile8(b->color & 0xFFFFFF, &f->solid, f->tile);
+    }
 }
 
 /* Shapes, paths and regions leave the pixels between a hatch's lines
@@ -723,8 +897,6 @@ static void band_take(int *lo, int *hi, int up, int w, int band, int *top, int *
 /* A row of pixels in the surface's own format, PACKED bytes at most at a
  * time, combined a dword at a time. For 8 bits a pixel and more. */
 #define PACKED 512
-typedef u32 __attribute__((may_alias, aligned(1))) dword_;
-
 static void pack_put(u8 *p, int i, int bypp, u32 v)
 {
     switch (bypp) {
@@ -829,8 +1001,68 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
         return;
     }
     struct brush_fill f;
-    prepare_brush(d, hb, &f);
+    if (code == 0xF0 && brush_plain(d, hb, &f.solid)) {
+        if (!fill_quick(d, rc, f.solid, code))
+            fill_rect(d, rc, f.solid, R2_COPYPEN);
+        return;
+    }
+    if (code == 0x55) {                 /* the brush does not matter */
+        if (fill_quick(d, rc, 0, code))
+            return;
+        f.pattern = NULL;
+        f.dither = f.empty = 0;
+        f.gaps = NULL;
+        f.solid = 0;
+    } else {
+        prepare_brush(d, hb, &f);
+    }
     fill_brush(d, rc, &f, code, part);
+}
+
+/* USER32's DrawFocusRect: PATINVERT with an 8 x 8 grey brush, whose pixels
+ * alternate between the DC's text and background colours */
+static void grey_xor(struct dc *d, const RECT *rc, const u32 px[2])
+{
+    struct surf *s = d->s;
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT x;
+        if (!rc_and(&x, &d->eff.r[i], rc))
+            continue;
+        int phase = x.left - d->org_x - d->brush_x + x.top - d->org_y - d->brush_y, bypp = s->bpp / 8;
+        int w = x.right - x.left;
+        if (w == 1 && bypp) {              /* the upright sides: a pixel a row, or every other row */
+            u8 *p = row(s, x.top) + x.left * bypp;
+            for (int y = x.top; y < x.bottom; y++, phase++, p += s->pitch) {
+                u32 v = px[phase & 1];
+                if (!v)
+                    continue;
+                if (bypp == 1) *p ^= (u8)v;
+                else if (bypp == 2) *(u16 *)p ^= (u16)v;
+                else if (bypp == 3) *(u16 *)p ^= (u16)v, p[2] ^= (u8)(v >> 16);
+                else *(u32 *)p = (*(u32 *)p & 0xFFFFFF) ^ v;
+            }
+            continue;
+        }
+        for (int y = x.top; y < x.bottom; y++, phase++) {
+            u32 a = px[phase & 1], b = px[~phase & 1];
+            if (bypp == 1 || bypp == 2) {       /* as whole dwords */
+                u32 v = bypp == 1 ? ((a & 0xFF) | (b & 0xFF) << 8) * 0x10001u : (a & 0xFFFF) | b << 16;
+                combine_bits(s, x.left * s->bpp, x.right * s->bpp, y, y + 1, ~0u, v);
+                continue;
+            }
+            for (int k = 0; k < 2; k++) {       /* every other pixel in the one colour, then in the other */
+                u32 v = k ? b : a;
+                if (!v)
+                    continue;
+                u8 *p = row(s, y) + (x.left + k) * bypp;
+                for (int at = x.left + k; at < x.right; at += 2, p += 2 * bypp) {
+                    if (bypp == 3) *(u16 *)p ^= (u16)v, p[2] ^= (u8)(v >> 16);
+                    else if (bypp == 4) *(u32 *)p = (*(u32 *)p & 0xFFFFFF) ^ v;
+                    else px_put(s, at, y, px_get(s, at, y) ^ v);
+                }
+            }
+        }
+    }
 }
 
 void shape_rect(struct dc *d, const RECT *rc, HBRUSH hb)
@@ -925,6 +1157,10 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
             RECT x;
             if (!rc_and(&x, &todo->r[i], &band))
                 continue;
+            if (plain && no_source) {
+                combine_rect(d->s, &x, f->solid, &r);
+                continue;
+            }
             for (int y = x.top; y < x.bottom; y++)
                 brush_row(d, f, &r, x.left, y, x.right - x.left);
         }

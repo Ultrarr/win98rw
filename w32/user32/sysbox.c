@@ -50,6 +50,7 @@ static void paint(struct box *b, HWND h, HDC dc)
         if (b->focus == i) {
             r = b->b[i].r;
             InflateRect(&r, -2, -2);
+            SetBkColor(dc, syscolor(COLOR_BTNFACE));
             DrawFocusRect(dc, &r);
         }
     }

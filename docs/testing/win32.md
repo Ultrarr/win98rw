@@ -1464,6 +1464,20 @@ GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `Sc
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
 what is not to be painted has to be the moved pixel or the old one.
 
+### Inverting rectangles
+
+`make CPU=486 B=build images build/INVPROBE.EXE`, then `PROBE=INVPROBE ARGS="t p 8 16" scripts/wndgap.sh`, about 20 s.
+[INVPROBE](../../tools/diskbg/invprobe.c) times 18 loops of `InvertRect`, `DrawFocusRect` and their relatives (`t`) on the
+screen and in a bitmap, and prints a sum for each of 120 pictures (`p`): rectangles of many sizes, also empty, reversed, clipped, scaled and
+mirrored, and then eleven controls with the focus. The numbers are the depths to set. `f` writes the pictures to `C:\INV8.BIN` and so on, 200×120
+pixels of three bytes each (17 MB for two depths, more than bench.img holds: use the system disk). On Windows 98 SE start it with arguments from another
+program, since `run=` in WIN.INI splits them.
+
+Require the sums of the first 104 pictures to be SE's. Those of controls differ, since fonts and some sizes do:
+compare the colours of the dots there. [Results](../BENCH.md#inverting-rectangles).
+GUITEST check 279 ([pixels.c](../../tests/guitest/pixels.c)) compares each pixel with the [rule](../cleanroom/inverting.md) in DIB
+sections of 1 to 32 bits, through a region too.
+
 ### Speed of lists and curves
 
 `make CPU=486 B=build images build/LVTIME.EXE build/CURVTIME.EXE`, then `PROBE=LVTIME scripts/wndgap.sh` and

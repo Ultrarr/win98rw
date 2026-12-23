@@ -230,7 +230,10 @@ static void draw_item(HWND h, HDC dc, struct tab *t, int i, DWORD st)
     if (sel && i == t->focus && GetFocus() == h) {
         RECT fr = it->r;
         InflateRect(&fr, -3, -3);
+        COLORREF fg = SetTextColor(dc, GetSysColor(COLOR_BTNTEXT)), bk = SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
         DrawFocusRect(dc, &fr);
+        SetTextColor(dc, fg);
+        SetBkColor(dc, bk);
     }
 }
 

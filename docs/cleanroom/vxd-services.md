@@ -2494,7 +2494,9 @@ handle and the path at EDI, or CF; only while devices initialise.
   boot; the call fails and is logged (our limit).
 - A VxD may use the FPU. The first instruction traps (#NM) and the state
   of the running VM is loaded, which the VxD saves and restores itself
-  (Aureal's Vortex).
+  (Aureal's Vortex, [3dfx's mini-VDD](3dfx.md#7-the-mini-vdd-uses-the-fpu)).
+  DEVTEST does the same with FNSAVE and FRSTOR while CR0.TS is set; the
+  VxD finds the program's registers there on Windows 98 SE too.
 - INT 2Fh AX=1684h with BX=0: ES:DI is the device's name, eight characters
   padded with blanks. AU30WAVE.DRV finds AU30WAVE.VXD that way; the VxD
   has no id.

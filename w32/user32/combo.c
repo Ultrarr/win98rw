@@ -126,11 +126,8 @@ static void draw_field(struct wnd *w, HDC dc, HBRUSH bg)
             ExtTextOutA(dc, r.left + 1, r.top + 1, ETO_CLIPPED, &r, s, (UINT)strlen(s), NULL);
             mem_free(s);
         }
-        if (lit) {
-            SetBkColor(dc, RGB(255, 255, 255));
-            SetTextColor(dc, 0);
+        if (lit)                        /* in the colours of the text, as on Windows 98 */
             DrawFocusRect(dc, &r);
-        }
     }
     SelectObject(dc, of);
 }

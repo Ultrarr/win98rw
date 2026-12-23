@@ -5,7 +5,7 @@
 # Prints its lines. B= picks the build, EXE= another build's probe,
 # ICOUNT= the 2^n ns an instruction takes (default 5, the 486 of bench.sh;
 # empty: the host's speed), QCPU= and RAM= the machine (486, 20 MiB),
-# KEEP=file saves the whole log.
+# KEEP=file saves the whole log, ARGS= the arguments of the probe.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 probe=${PROBE:-WNDGAP}
@@ -18,7 +18,7 @@ trap '[[ -n $pid ]] && kill "$pid" 2>/dev/null; rm -rf "$tmp"' EXIT
 img="$tmp/c.img" m="$tmp/c.img@@32256" log="$tmp/debug.log"
 cp --sparse=always "$b/bench.img" "$img" || exit 1
 mcopy -o -i "$m" "${EXE:-$b/$probe.EXE}" "$b/WINMM.DLL" "$b/COMCTL32.DLL" ::/ || exit 1
-mtype -i "$m" ::/SHELL.INI | sed "s/^Probe=W32PROBE.EXE.*/Probe=$probe.EXE\r/" > "$tmp/SHELL.INI"
+mtype -i "$m" ::/SHELL.INI | sed "s/^Probe=W32PROBE.EXE.*/Probe=$probe.EXE${ARGS:+ $ARGS}\r/" > "$tmp/SHELL.INI"
 grep -qF "Probe=$probe.EXE" "$tmp/SHELL.INI" || exit 1
 printf '@ECHO OFF\r\nW98RW /T\r\nW32RUN SHELL\r\n' > "$tmp/AUTOEXEC.BAT"
 mcopy -o -i "$m" "$tmp/SHELL.INI" "$tmp/AUTOEXEC.BAT" ::/ || exit 1

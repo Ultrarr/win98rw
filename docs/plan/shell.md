@@ -11,7 +11,9 @@ Done:
   read each time the menu opens, #232), and the desktop shows the Desktop
   folders of the user and of all users as they change, shortcuts with
   their own icon and the arrow
-  ([Desktop folders](../testing/shell.md#desktop-folders), #633, #646).
+  ([Desktop folders](../testing/shell.md#desktop-folders), #633, #646);
+  desktop items are dragged, renamed and deleted there, and their places
+  are kept over a restart (#647).
   No C runtime, no CPU use when
   idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98. The
   taskbar goes behind a full-screen window (#214). The desktop's
