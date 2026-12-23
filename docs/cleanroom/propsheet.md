@@ -167,7 +167,4 @@ What the sheet needs of it, for the usual padding:
 - `PSM_SETHEADERTITLE` erases the old text. SE writes over it.
 - SE sends no second `PSN_SETACTIVE` when `PSPCB_CREATE` refuses a page.
 - `PSM_HWNDTOINDEX` of `NULL` is -1, on SE the first page not yet made.
-- Left in USER32: on SE `WM_INITDIALOG` of a page has no control in `wParam`, a button
-  pressed with `BM_CLICK` takes the focus, and a radio button that gets the focus sends
-  `BN_CLICKED`.
 - Texts have other widths, so tabs do too.

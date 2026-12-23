@@ -340,6 +340,16 @@ $(B)/FIELDTST.EXE: tests/guitest/fields.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DFIELDS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the EDIT control's menu alone, for Windows 98 too
+$(B)/FLDMENU.EXE: tests/guitest/fieldmenu.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DFLDMENU_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's checks of buttons and the focus alone, for Windows 98 too
+$(B)/CLICKTST.EXE: tests/guitest/clicks.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DCLICKS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of DrawText alone, for Windows 98 too
 $(B)/DRAWTEST.EXE: tests/guitest/texts.c tests/guitest/guitest.h
 	@mkdir -p $(B)
