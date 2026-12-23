@@ -47,6 +47,7 @@ setup program where it has one.
 | Unreal Gold (GOG 2.0.0.6, version 226) | the first-start settings window, the intro flight, menus, New Game, the first level of Return to Na Pali with walking, jumping, sound and music, quick save and load, exit, a second start from Start > Run and the save loaded again; software renderer, 640x480x16 and in a window; the same on Windows 98 SE | #609 | software renderer only: OpenGL and Glide are not there and the game's Direct3D was not tried. In the first start the picture behind "Initial Configuration" is blank ([details](#unreal-gold)) |
 | Age of Empires 1.0 and 1.0c | [setup, films, menus, a random map, save, load, exit, restart and the patch](#age-of-empires), the same on Windows 98 SE; CD music in 86Box | #617 | multiplayer was not tried; a match was not played to its end |
 | Tomb Raider II (Russian edition) | [setup, films, menu, the first level, save, load, exit and restart](#tomb-raider-ii), the same on Windows 98 SE; Direct3D on the software HAL; CD music in 86Box | #630 | later levels and the Rage Pro's Direct3D were not tried |
+| LEGO Rock Raiders (Russian edition) | [setup with DirectX Media, films, menu, the first training mission, a mission's end, save, load, exit and restart](#lego-rock-raiders), the same picture and speed as on Windows 98 SE; Direct3D Retained Mode on the software rasteriser | #633 | later missions and a 3D card were not tried; on SE the save itself was not compared |
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
@@ -199,6 +200,48 @@ In Direct3D mode some of the menu's words have Latin letters among the
 Russian ones. That is in the edition's files: only the 8-bit font was
 redrawn. A `DDRAW.DLL` put next to the game to log its calls made it
 stop with "Render init failed"; without it the same disk starts.
+
+### LEGO Rock Raiders
+
+B19, on QEMU (Pentium MMX, 64 MiB, Cirrus, Sound Blaster 16) on win98rw and on
+Windows 98 SE with the same disc image, a Russian edition: InstallShield 5.5,
+DirectX Media and Direct3D Retained Mode ([D3DRM.DLL](directx/d3drm.md)). The
+disc carries SafeDisc files; the game starts from the plain image on both
+systems.
+
+On both systems: setup, the films, the menu, the mission map and the first
+training mission in 640x480x16 with the software rasteriser, at the same
+speed (33 to 35 frames in 8 s on SE, 33 on win98rw, in the same scene). On
+win98rw also the whole training mission, twice, with music, speech and
+effects; the end of the first real mission, "Ночь бурения"; saving from its
+results page; the map; exit; a second start and loading the save, which
+opens the next two missions.
+
+The game saves only after a real mission. To get there quickly the test disk
+had two values changed inside the game's data: the first mission's goal and
+the level a new game starts at. The disc and an ordinary installation are not
+changed.
+
+Both shortcuts that setup makes on the desktop ask for a 3D card and say "No
+DirectX 3D accelerator could be found." without one, on SE too. `LegoRR.exe`
+in the game's folder then lets one choose the software device.
+
+What the game needed:
+
+- A black menu that never came: the menu's music is read with `mmioAdvance`,
+  which [did not refill the buffer](testing/sound.md).
+- In Retained Mode [user visuals, a light's enable frame, the buffer count and
+  the texture format search](directx/d3drm.md), and the device's own interface
+  asked for [through an older one](directx/d3d.md).
+- DirectX Media's setup stopped at SHELL32's ordinal 59 and at versions and
+  classes it did not find ([files](directx/files.md)). QUARTZ has a
+  [filter mapper](directx/video.md) now.
+- The shortcuts setup puts on the desktop
+  [did not show](testing/shell.md#shell-and-programs).
+
+Still different in setup: it warns that the swap file needs 100 MB when
+win98rw reports a little less, and its temporary files stay, since nothing
+carries out the `[rename]` section of `WININIT.INI` at the restart.
 
 ### Installed games on QEMU
 
@@ -837,7 +880,7 @@ runs used standard VGA, so this is not a matched graphics test.
   `D:\SETUP.EXE`, accept `C:\Sshock2` and Typical (312.6 MB). The
   Install Options screen still showed Typical after an attempt to
   select Full. Keep the default program group. DXMEDIA returned
-  80004005h (SETUPAPI reported missing SHELL32 ordinal 59). Cancel
+  80004005h (SETUPAPI reported missing SHELL32 ordinal 59, present since B19). Cancel
   the blank Intel codec dialog (no RICHED32.DLL or RICHEDIT class)
   and keep the newer DirectX. Setup reported completion. Both the
   temporary engine and cleanup process exited with 0. The CD panel

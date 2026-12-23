@@ -267,6 +267,24 @@ EXPORT BOOL WINAPI ShellAboutA(HWND h, LPCSTR app, LPCSTR other, HICON icon)
     return TRUE;
 }
 
+/* RestartDialog (ordinal 59, ANSI in Windows 98): the program's text in
+ * front of the question, Yes ends Windows as `flags` (EWX_*) say; the
+ * answer comes back. SETUPAPI and ADVPACK of installers ask it. */
+int WINAPI RestartDialog(HWND h, LPCWSTR text, DWORD flags)
+{
+    LPCSTR prompt = (LPCSTR)text;       /* the headers know NT's */
+    char q[256], cap[64], t[512];
+    if (!LoadStringA(shell_inst, IDS_RESTART, q, sizeof q))
+        q[0] = 0;
+    if (!LoadStringA(shell_inst, IDS_RESTARTCAP, cap, sizeof cap))
+        cap[0] = 0;
+    snprintf_(t, sizeof t, "%s%s", prompt ? prompt : "", q);
+    int r = MessageBoxA(h, t, cap, MB_YESNO | MB_ICONQUESTION);
+    if (r == IDYES)
+        ExitWindowsEx(flags, 0);
+    return r;
+}
+
 /* --------------------------------------------------- drag and drop */
 
 EXPORT void WINAPI DragAcceptFiles(HWND h, BOOL on)

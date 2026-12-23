@@ -1,5 +1,6 @@
 # Version resources of the DirectX DLLs: w32/lib/dxver.rc with the file
-# name and description of each (they report DirectX 9.0c, 4.09.00.0904)
+# name and description of each (they report DirectX 9.0c, 4.09.00.0904;
+# DirectShow counts its own versions: 6.05.01.0904)
 DXDESC_DDRAW := win98rw DirectDraw
 DXDESC_DSOUND := win98rw DirectSound
 DXDESC_DSDMO := win98rw DirectSound effects
@@ -8,9 +9,14 @@ DXDESC_DSETUP := win98rw DirectX Setup
 DXDESC_DPLAYX := win98rw DirectPlay
 DXDESC_DPLAY := win98rw DirectPlay (DirectX 1 and 2)
 DXDESC_DPNET := win98rw DirectPlay 8
+DXDESC_D3DRM := win98rw Direct3D Retained Mode
+DXDESC_D3DXOF := win98rw DirectX File
+DXDESC_QUARTZ := win98rw DirectShow
+DXDESC_AMSTREAM := win98rw multimedia streaming
+DXSHOW := QUARTZ AMSTREAM
 $(B)/obj/ver-%.o: w32/lib/dxver.rc
 	@mkdir -p $(B)/obj
-	printf '#define DX_FILE "%s.DLL"\n#define DX_DESC "%s"\n#include "%s"\n' $* "$(DXDESC_$*)" $(CURDIR)/w32/lib/dxver.rc > $(B)/obj/ver-$*.rc
+	printf '#define DX_FILE "%s.DLL"\n#define DX_DESC "%s"\n$(if $(filter $*,$(DXSHOW)),#define DX_SHOW\n)#include "%s"\n' $* "$(DXDESC_$*)" $(CURDIR)/w32/lib/dxver.rc > $(B)/obj/ver-$*.rc
 	$(WINDRES) -o $@ $(B)/obj/ver-$*.rc
 
 # DSETUP.DLL (DirectSetup: nothing to install) and DirectPlay without a
@@ -155,13 +161,13 @@ RMLINK := -shared -nostdlib -s -Wl,--kill-at -Wl,--disable-dynamicbase -Wl,--no-
 XOFSRC := $(wildcard w32/d3dxof/*.c) w32/d3drm/rmlib.c w32/lib/mini.c
 
 $(eval $(call pe_objects,D3DXOF,$(XOFSRC),$(RMFLAGS)))
-$(B)/D3DXOF.DLL: $(D3DXOF_OBJS) w32/d3dxof/d3dxof.def
-	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72800000 -o $@ $(D3DXOF_OBJS) w32/d3dxof/d3dxof.def \
+$(B)/D3DXOF.DLL: $(D3DXOF_OBJS) w32/d3dxof/d3dxof.def $(B)/obj/ver-D3DXOF.o
+	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72800000 -o $@ $(D3DXOF_OBJS) $(B)/obj/ver-D3DXOF.o w32/d3dxof/d3dxof.def \
 		-lkernel32 -ldxguid -luuid -lgcc
 
 RMSRC := $(wildcard w32/d3drm/*.c) w32/lib/mini.c
 
 $(eval $(call pe_objects,D3DRM,$(RMSRC),$(RMFLAGS)))
-$(B)/D3DRM.DLL: $(D3DRM_OBJS) w32/d3drm/d3drm.def
-	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72000000 -o $@ $(D3DRM_OBJS) w32/d3drm/d3drm.def \
+$(B)/D3DRM.DLL: $(D3DRM_OBJS) w32/d3drm/d3drm.def $(B)/obj/ver-D3DRM.o
+	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72000000 -o $@ $(D3DRM_OBJS) $(B)/obj/ver-D3DRM.o w32/d3drm/d3drm.def \
 		-ld3dxof -lddraw -lgdi32 -luser32 -lkernel32 -ldxguid -luuid -lgcc

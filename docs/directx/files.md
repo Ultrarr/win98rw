@@ -54,7 +54,7 @@ COM classes with `InprocServer32` in the hive before the first boot
 | DirectPlay Object | `{D1EB6D20-8923-11D0-9D97-00A0C90A43CB}` | `dplayx.dll` |
 | DirectPlayLobby Object | `{2FE8F810-B2A5-11D0-A787-0000F803ABFC}` | `dplayx.dll` |
 | Direct3DRM | `{4516EC41-8F20-11D0-9B6D-0000C0781BC3}` | `d3drm.dll` |
-| DirectXFile | `{4516EC43-8F20-11D0-9B6D-0000C0781BC3}` | `d3dxof.dll` |
+| DirectXFile Object | `{4516EC43-8F20-11D0-9B6D-0000C0781BC3}` | `d3dxof.dll` |
 
 The DirectShow classes (`QUARTZ.DLL`, `DEVENUM.DLL`, `AMSTREAM.DLL`)
 are registered with full paths (`C:\WINDOWS\SYSTEM\QUARTZ.DLL`).
@@ -95,12 +95,16 @@ directory: installers bring their own.
   nine DirectSound effects (`dsdmo.dll`, also listed under
   `DirectShow\MediaObjects` and the audio effects category), DirectInput and DirectInputDevice (`dinput.dll`),
   DirectInput8 and DirectInputDevice8 (`dinput8.dll`), DirectPlay and DirectPlayLobby (`dplayx.dll`),
-  DirectPlay8 client, server and peer (`dpnet.dll`). Other threads add
-  their classes to this INF (DirectMusic, DirectShow,
-  Direct3DRM) when their DLLs serve them.
+  DirectPlay8 client, server and peer (`dpnet.dll`), the `.X` file
+  object (`d3dxof.dll`), DirectShow's filter graphs and filter mapper
+  (`quartz.dll`) and the multimedia stream (`amstream.dll`).
+  Direct3DRM's class is not there: its DLL gives the object only through
+  `Direct3DRMCreate`.
 
 Every DirectX DLL of ours carries a version resource built from
-`w32/lib/dxver.rc`: file and product version 4.09.00.0904.
+`w32/lib/dxver.rc`: file and product version 4.09.00.0904, `QUARTZ.DLL`
+and `AMSTREAM.DLL` 6.05.01.0904 as in DirectX 9. Setups that carry an
+older DirectX or DirectX Media compare these numbers and keep ours.
 
 `DSETUP.DLL` (6E000000h): `DirectXSetup` installs nothing and returns
 success; `DirectXSetupGetVersion` gives 0x00040009 and 0x00000904.

@@ -123,6 +123,9 @@ the `W98RW_D3DHooks` export); programs without Direct3D do not load it.
   `IDirectDraw7`, the old ones only from the old ones.
 - `IDirectDrawSurface*::QueryInterface` with a texture IID or a device
   GUID (this is how DX3 creates a device) → `surface_qi`.
+- A device answers `QueryInterface` for the interface it was created with
+  through its older interfaces too (LEGO Rock Raiders goes from
+  `IDirect3DDevice2` back to `IDirect3DDevice3`).
 - Destroying a surface or a DirectDraw object → `surface_gone`,
   `ddraw_gone`.
 

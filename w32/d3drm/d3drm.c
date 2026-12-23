@@ -202,6 +202,17 @@ static HRESULT d3drm_create_shadow_object(void **object, IDirect3DRM *d3drm)
     return hr;
 }
 
+static HRESULT d3drm_create_user_visual_object(void **object, IDirect3DRM *d3drm)
+{
+    struct d3drm_user_visual *visual;
+    HRESULT hr;
+
+    if (FAILED(hr = d3drm_user_visual_create(&visual, d3drm)))
+        return hr;
+    *object = &visual->IDirect3DRMUserVisual_iface;
+    return hr;
+}
+
 struct d3drm
 {
     IDirect3DRM IDirect3DRM_iface;
@@ -597,6 +608,23 @@ static HRESULT create_shadow(IDirect3DRM *d3drm, IUnknown *object, IDirect3DRMLi
     return D3DRM_OK;
 }
 
+/* win98rw: a visual the program draws (uservisual.c) */
+static HRESULT create_user_visual(IDirect3DRM *d3drm, D3DRMUSERVISUALCALLBACK cb, void *ctx,
+        IDirect3DRMUserVisual **visual)
+{
+    struct d3drm_user_visual *object;
+    HRESULT hr;
+
+    if (!visual || !cb)
+        return D3DRMERR_BADVALUE;
+    if (FAILED(hr = d3drm_user_visual_create(&object, d3drm)))
+        return hr;
+    object->cb = cb;
+    object->ctx = ctx;
+    *visual = &object->IDirect3DRMUserVisual_iface;
+    return D3DRM_OK;
+}
+
 static HRESULT WINAPI d3drm1_CreateShadow(IDirect3DRM *iface, IDirect3DRMVisual *visual,
         IDirect3DRMLight *light, D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz,
         IDirect3DRMVisual **shadow)
@@ -681,9 +709,11 @@ static HRESULT WINAPI d3drm1_CreateWrap(IDirect3DRM *iface, D3DRMWRAPTYPE type, 
 static HRESULT WINAPI d3drm1_CreateUserVisual(IDirect3DRM *iface,
         D3DRMUSERVISUALCALLBACK cb, void *ctx, IDirect3DRMUserVisual **visual)
 {
-    FIXME("iface %p, cb %p, ctx %p visual %p stub!\n", iface, cb, ctx, visual);
+    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, cb %p, ctx %p visual %p.\n", iface, cb, ctx, visual);
+
+    return create_user_visual(&d3drm->IDirect3DRM_iface, cb, ctx, visual);
 }
 
 static HRESULT WINAPI d3drm1_LoadTexture(IDirect3DRM *iface,
@@ -1215,9 +1245,11 @@ static HRESULT WINAPI d3drm2_CreateWrap(IDirect3DRM2 *iface, D3DRMWRAPTYPE type,
 static HRESULT WINAPI d3drm2_CreateUserVisual(IDirect3DRM2 *iface,
         D3DRMUSERVISUALCALLBACK cb, void *ctx, IDirect3DRMUserVisual **visual)
 {
-    FIXME("iface %p, cb %p, ctx %p, visual %p stub!\n", iface, cb, ctx, visual);
+    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, cb %p, ctx %p, visual %p.\n", iface, cb, ctx, visual);
+
+    return create_user_visual(&d3drm->IDirect3DRM_iface, cb, ctx, visual);
 }
 
 static HRESULT WINAPI d3drm2_LoadTexture(IDirect3DRM2 *iface,
@@ -1458,6 +1490,7 @@ static HRESULT WINAPI d3drm3_CreateObject(IDirect3DRM3 *iface,
         {&CLSID_CDirect3DRMWrap, d3drm_create_wrap_object},
         {&CLSID_CDirect3DRMAnimationSet, d3drm_create_animation_set_object},
         {&CLSID_CDirect3DRMShadow, d3drm_create_shadow_object},
+        {&CLSID_CDirect3DRMUserVisual, d3drm_create_user_visual_object},
     };
 
     TRACE("iface %p, clsid %s, outer %p, iid %s, out %p.\n",
@@ -1912,9 +1945,11 @@ static HRESULT WINAPI d3drm3_CreateWrap(IDirect3DRM3 *iface, D3DRMWRAPTYPE type,
 static HRESULT WINAPI d3drm3_CreateUserVisual(IDirect3DRM3 *iface,
         D3DRMUSERVISUALCALLBACK cb, void *ctx, IDirect3DRMUserVisual **visual)
 {
-    FIXME("iface %p, cb %p, ctx %p, visual %p stub!\n", iface, cb, ctx, visual);
+    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, cb %p, ctx %p, visual %p.\n", iface, cb, ctx, visual);
+
+    return create_user_visual(&d3drm->IDirect3DRM_iface, cb, ctx, visual);
 }
 
 static HRESULT WINAPI d3drm3_LoadTexture(IDirect3DRM3 *iface,

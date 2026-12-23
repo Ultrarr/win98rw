@@ -74,6 +74,12 @@ struct graph {
 extern HINSTANCE qz_module;
 extern LONG qz_objects;
 
+/* main.c */
+void qz_guid_text(char *b, const GUID *g);      /* "{...}", 39 characters */
+
+/* mapper.c */
+HRESULT mapper_create(REFIID iid, void **out);
+
 /* graph.c */
 HRESULT graph_create(REFIID iid, void **out);
 void graph_event(struct graph *g, long code, LONG_PTR p1, LONG_PTR p2);

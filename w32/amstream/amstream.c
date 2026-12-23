@@ -810,7 +810,7 @@ EXPORT HRESULT WINAPI DllRegisterServer(void)
     char key[96], dll[MAX_PATH];
     if (RegCreateKeyA(HKEY_CLASSES_ROOT, clsid_key, &k))
         return E_FAIL;
-    RegSetValueExA(k, NULL, 0, REG_SZ, (const BYTE *)"AMMultiMediaStream", 19);
+    RegSetValueExA(k, NULL, 0, REG_SZ, (const BYTE *)"MMStream Class", 15);
     RegCloseKey(k);
     snprintf_(key, sizeof key, "%s\\InprocServer32", clsid_key);
     if (RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k))
