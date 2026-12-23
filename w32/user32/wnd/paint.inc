@@ -510,8 +510,14 @@ static void update_parents(struct wnd *w)
         if (!p->upd.n || (p->style & WS_CLIPCHILDREN))
             continue;
         if (!l.n) {
+            /* only where the child can be seen: under one that is wider than
+             * its parent's client area the scroll bar is still to be drawn */
+            RECT in = reach_in(w->parent);
             upd_get(w, &l);
             rl_and(&l, &w->wr);
+            rl_and(&l, &in);
+            if (!l.n)
+                return;
         }
         upd_sub(p, &l);
     }

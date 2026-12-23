@@ -536,14 +536,19 @@ does for pictures. Not started:
   Left on the S3, which SE also gives to the driver: outlines of ellipses and rectangles (2000 `Rectangle` 482 ms, SE 65;
   200 ellipses 782, SE 72), and blits from memory (3000 small ones 329, SE 85). With a mixing raster operation the corners of a
   `Rectangle` differ from SE there, and some dashed lines with `R2_MERGEPEN` start at another place of the pattern.
+  Done ([#637](https://github.com/Ultrarr/win98rw/pull/637)): [97, 82 and 125 ms](../testing/s3.md#shapes-and-pictures-from-memory), SE's corners, and the dashes,
+  which [clipping](../cleanroom/pens.md#dash-styles) had moved.
+  Left: a call into the driver costs 26 to 45 µs, on SE 15 to 30; `RoundRect` (341 ms, SE 174); bitmaps that programs draw on stay in our
+  memory, on SE they are in video memory at 8 bits a pixel.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
   other palette entries for the same colours.
 - **Speed.** Conversions went pixel by pixel. Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): rows at a time, `SetDIBitsToDevice` from 24 bits
   437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
-  [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
-  3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
+  [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). `CreateDIBitmap` from 24 bits took
+  3.5 times as long as on SE, `StretchBlt` 4 to 5 times. Done ([#639](https://github.com/Ultrarr/win98rw/pull/639)): [441 ms (SE 625) and 41 ms (SE 46)](../testing/gd5429.md#scaled-pictures-and-24-bit-bitmaps).
+  Left: tall lines on the GD5429 take twice as long as on SE (page faults of the bank windows).
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
   what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
   32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
@@ -572,6 +577,10 @@ does for pictures. Not started:
   fibers, write watching, the client side of named pipes, protection and
   queries of another process's memory, device power, wide-character
   stubs, colour spaces, `.FOT` files, miter limits
+  ([Less common exports](../testing/win32.md#less-common-exports))
+- [x] Done (#627): names on a B: that is not there no longer stop the
+  system, and `VirtualAlloc`, `VirtualProtect`, `VirtualFree` and
+  `VirtualQuery` follow SE's rules for protections and types
   ([Less common exports](../testing/win32.md#less-common-exports))
 - [x] Done (#620): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
   programs ([subst.md](../cleanroom/subst.md)), `FatalExit`, `UTRegister`

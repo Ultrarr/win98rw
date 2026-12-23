@@ -318,9 +318,11 @@ static int abs_path(const char *in, char *full, u32 size, int *drive_out)
         r.eax = 0x4700;
         r.edx = (u32)drive + 1;
         r.esi = xb_off(xb + CWD_TMP);
-        if (dos(&r))
-            return 0;
         char *cwd = (char *)xb + CWD_TMP;
+        if (no_floppy_b(full))
+            *cwd = 0;
+        else if (dos(&r))
+            return 0;
         nls_name_from_dos(cwd);
         u32 n = strlen(cwd);
         if (k + n + strlen(rest) + 4 >= size)

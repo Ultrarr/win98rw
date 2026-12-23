@@ -185,7 +185,8 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `subst`, `levels`, `settings`, `fibers`)
+`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `subst`,
+`levels`, `settings`, `fibers`)
 run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -202,7 +203,36 @@ What SE does, beyond the documentation:
 - **Write watching** (`MEM_WRITE_WATCH`). `GetWriteWatch` counts the pages
   of the range that lie in the region, also when the range goes past its
   end. A commit cannot ask for watching, only the reserve can. The kernel
-  tells the pages by their dirty bit (vendor API 32Bh).
+  tells the pages by their dirty bit (vendor API 32Bh). `ReadFile` counts
+  every page of its buffer as written, even if it reads nothing or the
+  handle is bad.
+- **Protections** (group `protect`). SE keeps one of three for a page:
+  no access, read-only (also for the execute and execute-read ones) and
+  read-write. `PAGE_NOCACHE` is dropped. `PAGE_GUARD`, `PAGE_WRITECOPY`,
+  combinations and unknown bits fail with error 87, and so do unknown
+  types (`MEM_RESET`, `AT_ROUND_TO_PAGE`) and `VirtualProtect` on pages
+  that are not all committed. Committing a page again leaves its
+  protection. A reserve inside a reservation fails with error 8.
+  `VirtualFree` takes `MEM_RELEASE` without a size or `MEM_DECOMMIT`,
+  nothing else. We keep the protection of each page of a `VirtualAlloc`
+  region and show it in `VirtualQuery`, but
+  [do not enforce it](../PLAN.md#decisions).
+- **A drive that is not there** (group `drives`). Nearly every call gives
+  error 3. B: is different: with one floppy drive SE has no B:, and each
+  call has its own error, 15 or 5. DOS takes B: for A: there, asks on the
+  screen for the other diskette and waits for a key, which stops the
+  whole system. So KERNEL32 answers for B: itself (`no_floppy_b` in
+  `path.c`) and no such name reaches DOS. `LoadLibrary` of a file that is
+  missing gives 1157 on any drive.
+- **Names of objects** (group `owner`). Events, mutexes, semaphores,
+  waitable timers and file mappings share their names. Upper and lower
+  case differ, a name has up to 260 characters, and a longer one gives
+  error 123. Opening a name that is not there gives 123 as well (not 2),
+  and a name of another kind of object gives 6.
+- **Icons** (group `owner`). A program can make 1000 icons and more, and
+  the icons it made with `CreateIcon` and did not destroy stay valid
+  after it ends. Ours do the same: the table of icons grows on demand, up
+  to 8192. An icon loaded from the program's own resources goes with it.
 - **Named pipes.** With no network, a pipe of this computer cannot be
   opened (`ERROR_BAD_NETPATH`), nor waited for. The calls that take a
   pipe's handle check it and fail.
@@ -224,8 +254,9 @@ What SE does, beyond the documentation:
 - **`UTRegister`** returns 0, sets no error and clears the caller's thunk.
 - **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
 
-Known differences: `VirtualProtectEx` gives 40h as the old protection,
-because we do not keep it; the profile's path is `C:\WINDOWS` in capitals;
+Known differences: the protection of images, heaps and views of files is
+not kept (`VirtualProtect` checks what it is asked for, and an image
+shows 40h), nor is that of another process's pages; the profile's path is `C:\WINDOWS` in capitals;
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
 `SetSystemTime` in March was one hour earlier than what was set; a file
 opened for one program alone opens a second time, by either name of a
@@ -391,7 +422,7 @@ What SE's answers show, and what we do:
   (`thread_stack` in `thread.c`, vendor API 328h). The first access opens
   the two pages and 32 KiB below them (`stack_open`). The 32 KiB are our
   choice: our DLLs use more of the caller's stack than SE's.
-- `VirtualProtect` with `PAGE_NOACCESS` or `PAGE_GUARD` on a page of the
+- `VirtualProtect` with `PAGE_NOACCESS` on a page of the
   running thread's stack closes them again. C runtimes do that in
   `_resetstkoflw`. SE moves the guard down from that page as the stack
   grows; ours is always at the end.
@@ -1283,7 +1314,11 @@ The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 
-PAINTTEST also copies bitmaps onto themselves through a region, in nine directions.
+PAINTTEST also copies bitmaps onto themselves through a region, in nine directions. At its end it prints a sum for each pair
+of 6 target and 8 source formats, drawn with 40 random `StretchBlt` and 40 `StretchDIBits` calls (sizes, directions, modes, raster
+operations, clip region), and for `CreateDIBitmap` from each format. Compare these lines between two builds.
+Check 247 compares scaled bitmaps with the source pixel by pixel, and the entries that a DIB of any colours gets on
+the 8-bit screen with a search for the nearest static colour.
 
 GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `ScrollDC` 26 times, half of
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
@@ -1492,7 +1527,8 @@ Painting it:
   invalid.
 - `rcPaint` is the part of the client area that can be drawn on. `fErase` says that `WM_ERASEBKGND` returned 0.
 - `UpdateWindow` paints the children too. A child painted before its parent takes its area out of the update region of a
-  parent without `WS_CLIPCHILDREN`.
+  parent without `WS_CLIPCHILDREN`, but never the parent's frame: the scroll bar beside a child that is wider than the
+  client area is still drawn (GUITEST check 107). SE then keeps all of the parent's update region, win98rw only the rest of it.
 - `RDW_ERASENOW` draws the frames and backgrounds of the window alone, with those of its children only if it has
   `WS_CLIPCHILDREN` or with `RDW_ALLCHILDREN`.
 
@@ -1659,12 +1695,12 @@ Two results of SE are not copied. Its coordinates have 16 bits, so heights beyon
 
 ### Property sheets and wizards
 
-APPTEST checks 39 and 61–65 (`sheets` in [apptest.c](../../tests/apptest.c)) write down what the
+APPTEST checks 39 and 61–66 (`sheets` in [apptest.c](../../tests/apptest.c)) write down what the
 pages of a wizard and of a sheet are told, and compare it with the order of Windows 98 SE. They also check the
-default button, the focus, `PSP_PREMATURE`, Apply and the results. `make test-shell` runs them, and with
+default button, the focus, `PSP_PREMATURE`, Apply, the results, and a next page named by its template's address. `make test-shell` runs them, and with
 them the driver pages of CONTROL. `make test-w16` runs pages of 16-bit providers.
 
-`SHEETPRB.EXE` (`tools/sheetprb/sheetprb.c`, built by `make images`) goes through 50 cases and prints
+`SHEETPRB.EXE` (`tools/sheetprb/sheetprb.c`, built by `make images`) goes through 52 cases and prints
 each step to port E9h and `C:\SHEETPRB.LOG`. It ends with `SHEETPRB: done`. `SHEETPRB 20-33` runs only
 these cases. On Windows 98 SE run it from StartUp (4 minutes in QEMU without KVM) and compare the logs.
 Expected differences: lines that begin with `at`, the texts of buttons in another language, tab widths, and those
@@ -1834,6 +1870,11 @@ What the texts show, beyond the documentation:
 - A combo box always has `CBS_HASSTRINGS` unless it is owner-drawn. Its list has the class `ComboLBox`, and its
   owner is the combo box.
 - `UpdateWindow` paints the child windows too.
+- `DlgDirSelectEx` and `DlgDirSelectComboBoxEx` add a point to a name that has none (GUITEST 274).
+- A mouse move that `PeekMessage` finds and leaves (`PM_NOREMOVE`) stays
+  new for `GetQueueStatus` and `MsgWaitForMultipleObjects`; a key, a
+  button and a posted message do not. Input outside the filter of the
+  call stays new as well (GUITEST 275).
 - Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
 
 Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of
@@ -1860,6 +1901,10 @@ Time to fill a list, 486 build, QEMU `-icount shift=5`, ms:
 costs more than before because it is on the screen when the key returns, as on SE.
 
 ### Common controls
+
+APPTEST check 67: a toolbar with `TBSTYLE_TRANSPARENT` (`TBSTYLE_FLAT` sets it too) asks its parent with `WM_ERASEBKGND` to
+draw the ground. If the parent answers 0, the bar fills itself with `COLOR_3DFACE`, whatever the parent drew.
+On SE the line above the buttons is a strip of 2 pixels outside the client area, on win98rw it is inside.
 
 GUITEST check 265 ([commctl.c](../../tests/guitest/commctl.c)) writes down what COMCTL32's image lists and
 tree view do: return values, the notifications in their order with their structures, the places of an item's

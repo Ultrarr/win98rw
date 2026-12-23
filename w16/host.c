@@ -57,8 +57,8 @@ static DWORD lock_owner;
  * (GetMessage, DispatchMessage) may be inside 16-bit code: another thread,
  * of this process or another Win16 task's (InstallShield's SETUP.EXE and
  * the _ISDEL.EXE it starts), then runs 16-bit code of its own. So the
- * holder of the lock has these globals: letting go of the lock keeps them
- * for its thread and taking it again brings them back. */
+ * holder of the lock has these globals: they are ctx_tid's, and are kept
+ * for it and brought back when another thread has the lock in between. */
 #define NTCTX 32
 static struct tctx {
     DWORD tid, pid;
@@ -67,10 +67,11 @@ static struct tctx {
     u16 cur_ss, task_ss, flat_ss, flat_fs, flat_gs;
 } tctx[NTCTX];
 static u32 tctx_seq;
+static DWORD ctx_tid, ctx_pid;         /* 0: nobody's */
 
 static void ctx_save(void)
 {
-    DWORD tid = GetCurrentThreadId();
+    DWORD tid = ctx_tid;
     struct tctx *c = NULL, *old = &tctx[0];
     for (int i = 0; i < NTCTX && !c; i++)
         if (tctx[i].tid == tid)
@@ -83,7 +84,7 @@ static void ctx_save(void)
     if (!c)
         c = old;
     c->tid = tid;
-    c->pid = GetCurrentProcessId();
+    c->pid = ctx_pid;
     c->seq = ++tctx_seq;
     c->sp_top = sp_top;
     c->cur_ss = cur_ss;
@@ -95,9 +96,8 @@ static void ctx_save(void)
     c->flat_gs = w16_flat_gs;
 }
 
-static void ctx_load(void)
+static void ctx_load(DWORD tid, DWORD pid)
 {
-    DWORD tid = GetCurrentThreadId(), pid = GetCurrentProcessId();
     for (int i = 0; i < NTCTX; i++)
         if (tctx[i].tid == tid) {
             struct tctx *c = &tctx[i];
@@ -137,15 +137,23 @@ void w16_lock(void)
     }
     EnterCriticalSection(&lock16);
     DWORD me = GetCurrentThreadId();
-    if (lock_depth && lock_owner != me)
+    if (lock_depth && lock_owner != me) {
         lock_depth = 0;                 /* its holder ended while it held it (ExitProcess from a
                                          * task's INT 21h 4Ch, a crash): KERNEL32 handed us the
                                          * critical section, the globals are ours to load */
+        ctx_tid = 0;
+    }
     if (!lock_depth++ && w16_stack_sel) {
-        ctx_load();
+        if (ctx_tid != me) {
+            if (ctx_tid)
+                ctx_save();
+            ctx_pid = GetCurrentProcessId();
+            ctx_load(me, ctx_pid);
+            ctx_tid = me;
+        }
         /* a process that did not start the module it calls: the display
          * driver, whose code runs in every process that draws */
-        if (int21_pid != GetCurrentProcessId())
+        if (int21_pid != ctx_pid)
             int21_register();
     }
     lock_owner = me;
@@ -153,8 +161,10 @@ void w16_lock(void)
 void w16_unlock(void)
 {
     if (!--lock_depth) {
-        if (w16_stack_sel)
-            ctx_save();
+        if (w16_stack_sel && ctx_tid != lock_owner) {   /* the first one: init made them */
+            ctx_tid = lock_owner;
+            ctx_pid = GetCurrentProcessId();
+        }
         lock_owner = 0;
     }
     LeaveCriticalSection(&lock16);

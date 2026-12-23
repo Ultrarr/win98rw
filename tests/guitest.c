@@ -1509,6 +1509,19 @@ void __stdcall start(void)
     SendMessageA(lb, WM_KEYDOWN, VK_DOWN, 0);
     if (SendMessageA(lb, LB_GETCURSEL, 0, 0) != 2 || got_command != 12 || cmd_code != LBN_SELCHANGE)
         fail(37, "LISTBOX keyboard");
+    if (DlgDirSelectExA(w, tx, sizeof tx, 12) || !same(tx, "charlie."))
+        fail(274, "DlgDirSelectEx: a name without an extension");
+    /* a mouse move that PeekMessage leaves in the queue stays new */
+    POINT was, in = { 5, 200 };
+    MSG seen;
+    GetCursorPos(&was);
+    ClientToScreen(w, &in);
+    pump();
+    SetCursorPos(in.x, in.y);
+    if (PeekMessageA(&seen, w, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) &&
+        !(LOWORD(GetQueueStatus(QS_MOUSEMOVE)) & QS_MOUSEMOVE))
+        fail(275, "a mouse move left in the queue");
+    SetCursorPos(was.x, was.y);
     pump();
     test_combo(w, inst);
     test_props(w);

@@ -223,7 +223,7 @@ static void __attribute__((noinline)) inv_share(struct wnd *w, const struct rl *
         if (ISVIS(c) && rc_and(&x, &in, &c->wr) && rl_meets(&left, &x)) {
             inv_walk(c, &left, &in, f | INV_ERASE | INV_NC);
             if (covers(c) && (w == desktop || (c->style & WS_CLIPSIBLINGS)))
-                rl_sub(&left, &c->wr);
+                rl_sub(&left, w == desktop ? &c->wr : &x);     /* the frame of w stays w's */
         }
     if (left.n)
         inv_self(w, &left, reach, f);

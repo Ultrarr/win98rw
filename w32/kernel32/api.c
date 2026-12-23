@@ -481,6 +481,8 @@ static HMODULE load_library(LPCSTR name, u32 wait)
         klog("LOADTRACE load tid=%u wait_pit=%u refs=%d\r\n", k32_self()->tid, wait, refs);
 #endif
     if (!m) {
+        if (err == ERROR_FILE_NOT_FOUND)
+            err = ERROR_DLL_NOT_FOUND;
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
         if (k32_trace_on())
             note("k32: LoadLibrary %s: error %u\r\n", name ? name : "", (unsigned)(err ? err : ERROR_MOD_NOT_FOUND));

@@ -25,6 +25,40 @@ static HWND window(int x, int y, int w, int h)
     return o;
 }
 
+/* A child wider than its parent's client area paints first: the parent's
+ * scroll bar is still drawn (docs/testing/win32.md, "What is painted when"). */
+static void wide_child(void)
+{
+    for (int i = 0; i < 4; i++) {
+        HWND w = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE | WS_VSCROLL | (i & 1 ? WS_CLIPCHILDREN : 0),
+                                 20, 20, 200, 120, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        HWND c = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | (i & 2 ? WS_CLIPSIBLINGS : 0), 0, 0, 200, 20, w, NULL,
+                                 GetModuleHandleA(NULL), NULL);
+        SetScrollRange(w, SB_VERT, 0, 100, TRUE);
+        pump();
+        RECT bar = { 200 - GetSystemMetrics(SM_CXVSCROLL), 0, 200, 16 };
+        HDC dc = GetWindowDC(w);
+        HBRUSH b = CreateSolidBrush(RGB(0, 0, 255));
+        FillRect(dc, &bar, b);
+        DeleteObject(b);
+        RedrawWindow(w, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+        UpdateWindow(c);
+        pump();
+        int left = 0;
+        for (int y = bar.top; y < bar.bottom; y++)
+            for (int x = bar.left; x < bar.right; x++)
+                left += GetPixel(dc, x, y) == RGB(0, 0, 255);
+        ReleaseDC(w, dc);
+        DestroyWindow(w);
+        if (left) {
+            char m[80];
+            wsprintfA(m, "the scroll bar beside a wide child, styles %d: %d pixels not drawn", i, left);
+            fail(107, m);
+        }
+    }
+    pump();
+}
+
 void test_scrolls(void)
 {
     static const struct { int dx, dy; RECT s, c, u; int n; } t[] = {    /* an empty rectangle: NULL */
@@ -98,4 +132,5 @@ void test_scrolls(void)
     ReleaseDC(w, dc);
     DestroyWindow(w);
     pump();
+    wide_child();
 }
