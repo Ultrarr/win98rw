@@ -1679,6 +1679,16 @@ static void timer_test(void)
 static void win98_extras(void)
 {
     char b[64];
+    /* the command line in 16 bits: one copy, the same address every time */
+    WCHAR *cw = GetCommandLineW();
+    LPSTR ca = GetCommandLineA();
+    int ci = 0;
+    while (cw && ca[ci] && cw[ci] == (BYTE)ca[ci])
+        ci++;
+    if (!cw || cw[ci] || ca[ci] || GetCommandLineW() != cw)
+        fail(152, "GetCommandLineW");
+    if (GetProcessVersion(0) != 0x40000 || GetProcessVersion(GetCurrentProcessId()) != 0x40000 || GetProcessVersion(1))
+        fail(152, "GetProcessVersion");
     /* local atoms: the process's own table */
     ATOM a = AddAtomA("W32Test Atom"), a2 = AddAtomA("w32test atom");
     if (!a || a != a2 || FindAtomA("W32TEST ATOM") != a || GetAtomNameA(a, b, sizeof b) != 12 ||

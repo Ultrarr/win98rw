@@ -73,10 +73,13 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     w->cls = c;
     w->pid = ME();
     w->tid = MET();
+    /* what WM_NCCREATE and WM_CREATE are told: the style asked for */
+    DWORD cs_style = style, cs_ex = edge_ex(style | WS_POPUP, ex);
     if (!(style & (WS_CHILD | WS_POPUP)))
         style |= WS_CAPTION | WS_CLIPSIBLINGS;  /* overlapped windows always have a caption */
-    if ((ex & WS_EX_DLGMODALFRAME) && !(style & WS_THICKFRAME))
-        style |= WS_DLGFRAME;
+    if (!(style & WS_CHILD))
+        style |= WS_CLIPSIBLINGS;
+    ex = edge_ex(style, ex);
     if (style & WS_CHILD)
         ex &= ~WS_EX_TOPMOST;
     else if (owner && (owner->exstyle & WS_EX_TOPMOST))
@@ -130,7 +133,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     rc_set(&w->wr, pr.left + x, pr.top + y, pr.left + x + cx, pr.top + y + cy);
     nc_metrics(w, &w->cr);
     link_w(w, NULL, (style & WS_CHILD) != 0);    /* children: creation order = tab order */
-    CREATESTRUCTA cs = { param, inst, menu, hparent, cy, cx, y, x, (LONG)style, title, cname, ex };
+    CREATESTRUCTA cs = { param, inst, menu, hparent, cy, cx, y, x, (LONG)cs_style, title, cname, cs_ex };
     CBT_CREATEWNDA cbt = { &cs, HWND_TOP };
     if (hooks_cbt(HCBT_CREATEWND, (WPARAM)w->h, (LPARAM)&cbt)) {
         DestroyWindow(w->h);

@@ -65,6 +65,9 @@ void test_listview(void);
 /* edits.c */
 void test_edits(HWND parent);
 
+/* frames.c */
+void test_frames(HWND parent);
+
 /* strange.c */
 void test_strange(HWND parent);
 

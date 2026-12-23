@@ -1709,7 +1709,7 @@ int mouse_params[3];
 static void mouse_relative(int *x, int *y, int dx, int dy)
 {
     unsigned scale = 1;
-    if (mouse_params[2] > 0) {
+    if (mouse_params[2]) {              /* any level but 0 and 2 works as 1 */
         unsigned ax = dx < 0 ? 0u - dx : (unsigned)dx;
         unsigned ay = dy < 0 ? 0u - dy : (unsigned)dy;
         unsigned d = ax > ay ? ax : ay;

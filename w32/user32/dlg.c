@@ -37,8 +37,9 @@ static const char *ctl_class(u32 ord)
 }
 
 static int base_x = 8, base_y = 16;     /* of the dialog being made */
-static int dlu_x(int x) { return x * base_x / 4; }
-static int dlu_y(int y) { return y * base_y / 8; }
+/* to the nearest pixel, a half up: 3 units of 6/4 pixels are 5 pixels, -1 is -1 */
+static int dlu_x(int x) { return (x * base_x + 2) / 4; }
+static int dlu_y(int y) { return (y * base_y + 4) / 8; }
 
 /* the template's font (DS_SETFONT): point size, weight, italic and face;
  * the same request gives the same font, kept for later dialogs. Its
@@ -143,8 +144,11 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         ws &= ~WS_CHILD, ws |= WS_POPUP;
     /* DS_3DLOOK (Windows 98 SE, Worms Armageddon's menu): a top-level
      * dialog gets WS_CLIPSIBLINGS and WS_EX_CONTROLPARENT, and below
-     * each control's WS_BORDER becomes WS_EX_CLIENTEDGE. */
-    int look3d = (style & DS_3DLOOK) != 0;
+     * each control's WS_BORDER becomes WS_EX_CLIENTEDGE. Every dialog
+     * of a program made for Windows 4.0 has the style. */
+    if (GetProcessVersion(0) >= 0x40000)
+        ws |= DS_3DLOOK;
+    int look3d = (ws & DS_3DLOOK) != 0;
     if (look3d && !(ws & WS_CHILD))
         ws |= WS_CLIPSIBLINGS, wex |= WS_EX_CONTROLPARENT;
     RECT r = { 0, 0, dlu_x(cx), dlu_y(cy) };

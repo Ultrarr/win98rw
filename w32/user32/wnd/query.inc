@@ -421,7 +421,10 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
         SendMessageA(h, WM_STYLECHANGING, GWL_STYLE, (LPARAM)&ss);
         int vis = (w->style & WS_VISIBLE) != ((DWORD)v & WS_VISIBLE);
+        if (!(w->style & WS_CHILD))     /* a top-level window always has it, and the message says so */
+            ss.styleNew |= WS_CLIPSIBLINGS;
         w->style = ss.styleNew;
+        w->exstyle = edge_ex(w->style, w->exstyle);
         /* a class's own style bits do not ask for a new client area */
         if ((ss.styleNew ^ (DWORD)o) & (WS_CAPTION | WS_THICKFRAME | WS_VSCROLL | WS_HSCROLL | WS_MINIMIZE | WS_MAXIMIZE))
             calc_client(w);
@@ -435,7 +438,7 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
     case GWL_EXSTYLE: {
         STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
         SendMessageA(h, WM_STYLECHANGING, GWL_EXSTYLE, (LPARAM)&ss);
-        w->exstyle = ss.styleNew;
+        w->exstyle = edge_ex(w->style, ss.styleNew);
         calc_client(w);
         SendMessageA(h, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM)&ss);
         return o;

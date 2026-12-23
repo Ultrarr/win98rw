@@ -54,6 +54,24 @@ static void test_mouse_params(void)
         !SystemParametersInfoA(SPI_GETMOUSE, 0, got, 0) ||
         got[0] != 6 || got[1] != 10 || got[2] != 2)
         fail(213, "mouse thresholds");
+    /* kept as signed 16-bit numbers: Unreal's 10000h turns the speed up off,
+     * and any level but 0 and 2 is as good as 1 */
+    params[2] = 0x10000;
+    SystemParametersInfoA(SPI_SETMOUSE, 0, params, 0);
+    SystemParametersInfoA(SPI_GETMOUSE, 0, got, 0);
+    if (got[2])
+        fail(213, "a mouse level past 16 bits");
+    params[2] = 0xFFFF;
+    SystemParametersInfoA(SPI_SETMOUSE, 0, params, 0);
+    SystemParametersInfoA(SPI_GETMOUSE, 0, got, 0);
+    SetCursorPos(100, 100);
+    mouse_event(MOUSEEVENTF_MOVE, 7, 0, 0, 0);
+    GetCursorPos(&p);
+    if (got[2] != -1 || p.x != 114)
+        fail(213, "a negative mouse level");
+    params[2] = 2;
+    SystemParametersInfoA(SPI_SETMOUSE, 0, params, 0);
+    SetCursorPos(167, 151);
     mouse_event(MOUSEEVENTF_MOVE, 6, 0, 0, 0);
     mouse_event(MOUSEEVENTF_MOVE, 0, -10, 0, 0);
     mouse_event(MOUSEEVENTF_MOVE, -11, 0, 0, 0);
