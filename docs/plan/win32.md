@@ -569,6 +569,10 @@ does for pictures. Not started:
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there. Done ([#645](https://github.com/Ultrarr/win98rw/pull/645)): [gaps of 11–13 ms](../BENCH.md#windows-and-drawing-of-user32).
   Left, found by the same probe on the VBE screen of QEMU: `InvertRect` of 80×30 pixels takes 0.8 ms and `DrawFocusRect` 1.15 ms, on SE 0.01 and 0.08.
+  Done ([#651](https://github.com/Ultrarr/win98rw/pull/651)): [0.14 and 0.06 ms](../BENCH.md#inverting-rectangles), SE without its accelerator 0.15 and 0.26, and 0.02 and 0.06
+  with a display driver. Frames have [SE's dots and colours](../cleanroom/inverting.md).
+  Left: `LB_SELITEMRANGEEX` with the same first and last item selects it here, on SE it does not; large focus frames through a
+  driver (260 µs, SE 80).
 
 ## Other gaps
 

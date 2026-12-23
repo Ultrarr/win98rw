@@ -163,6 +163,7 @@ int start_feedback(void);               /* msg.c: a program the shell started ha
 extern void (WINAPI *gdi_screen_size)(int *, int *);
 extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
+extern BOOL (WINAPI *gdi_focus)(HDC, const RECT *);
 extern int scr_w, scr_h;
 extern int scr_bpp;                      /* msg.c: the depth WM_DISPLAYCHANGE last told (0: not yet) */
 void gdi_link(void);

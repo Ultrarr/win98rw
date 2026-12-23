@@ -275,6 +275,8 @@ static void btn_paint(struct wnd *w, HDC dc)
         if (b->focus) {
             RECT fr = r;
             InflateRect(&fr, def || b->pushed ? -4 : -3, def || b->pushed ? -4 : -3);
+            SetTextColor(dc, syscolor(COLOR_BTNTEXT));      /* the dots are in the DC's colours */
+            SetBkColor(dc, syscolor(COLOR_BTNFACE));
             DrawFocusRect(dc, &fr);
         }
     }
