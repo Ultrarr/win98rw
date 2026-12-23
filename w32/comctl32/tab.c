@@ -26,6 +26,8 @@ struct tab {
     int sel, focus, first;      /* first: leftmost tab of a single row */
     int rows, rowh;
     int fixw, fixh, padx, pady;
+    int minw;                   /* TCM_SETMINTABWIDTH, -1: 6 average letters */
+    int gap;                    /* between buttons */
     HIMAGELIST il;
     HFONT font;
     HWND tips;
@@ -54,7 +56,8 @@ static int text_w(HWND h, struct tab *t, const char *s)
     return sz.cx;
 }
 
-static int font_h(HWND h, struct tab *t)
+/* the height of the font; ave: its average width */
+static int font_h(HWND h, struct tab *t, int *ave)
 {
     HDC dc = GetDC(h);
     HGDIOBJ o = SelectObject(dc, t->font ? t->font : cc_font());
@@ -62,6 +65,7 @@ static int font_h(HWND h, struct tab *t)
     GetTextMetricsA(dc, &tm);
     SelectObject(dc, o);
     ReleaseDC(h, dc);
+    *ave = tm.tmAveCharWidth;
     return tm.tmHeight;
 }
 
@@ -70,11 +74,12 @@ static void layout(HWND h, struct tab *t)
     DWORD st = GetWindowLongA(h, GWL_STYLE);
     RECT c;
     GetClientRect(h, &c);
-    int icx = 0, icy = 0;
-    if (t->il)
-        ImageList_GetIconSize(t->il, &icx, &icy);
-    t->rowh = t->fixh ? t->fixh : imax(font_h(h, t), icy) + 2 * t->pady + 1;
-    int x0 = (st & TCS_BUTTONS) ? 0 : 2;
+    int icx = 0, icy = 0, ave, txt = font_h(h, t, &ave) + 2 * t->pady - 1;
+    if (t->il && ImageList_GetIconSize(t->il, &icx, &icy))
+        txt = imax(txt, icy + 3);
+    t->rowh = t->fixh ? t->fixh : txt + (st & TCS_BUTTONS ? 3 : 0);
+    t->gap = st & TCS_BUTTONS ? st & TCS_FLATBUTTONS ? 10 : 3 : 0;
+    int x0 = (st & TCS_BUTTONS) && (st & TCS_MULTILINE) ? 0 : 2, minw = t->minw >= 0 ? t->minw : 6 * ave + 2 * t->padx;
     int maxx = c.right - 2;
     int x = x0, row = 0;
     /* widths and rows */
@@ -86,7 +91,7 @@ static void layout(HWND h, struct tab *t)
             if (t->il && w < icx + 4)
                 w = icx + 4;    /* room for the icon at least */
         } else
-            w = text_w(h, t, it->text) + 2 * t->padx + (it->image >= 0 && t->il ? icx + 3 : 0);
+            w = imax(minw, text_w(h, t, it->text) + 2 * t->padx + (it->image >= 0 && t->il ? icx + 3 : 0));
         if ((st & TCS_MULTILINE) && x > x0 && x + w > maxx) {
             row++;
             x = x0;
@@ -94,7 +99,7 @@ static void layout(HWND h, struct tab *t)
         it->row = row;
         it->r.left = x;
         it->r.right = x + w;
-        x += w + ((st & TCS_BUTTONS) ? 3 : 0);
+        x += w + t->gap;
     }
     t->rows = t->n ? row + 1 : 1;
     /* single row: shift so the first visible tab starts at the left */
@@ -112,7 +117,7 @@ static void layout(HWND h, struct tab *t)
             /* rotate so selrow becomes rows-1 */
             vis = (it->row - selrow - 1 + 2 * t->rows) % t->rows;
         }
-        it->r.top = 2 + vis * t->rowh;
+        it->r.top = st & TCS_BUTTONS ? vis * (t->rowh + 3) : 2 + vis * t->rowh;
         it->r.bottom = it->r.top + t->rowh;
     }
     /* multi-row tabs stretch to fill each row, as Windows does */
@@ -138,13 +143,16 @@ static void layout(HWND h, struct tab *t)
     }
 }
 
-static int tabs_bottom(struct tab *t) { return 2 + t->rows * t->rowh; }
+static int tabs_bottom(HWND h, struct tab *t)
+{
+    return GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS ? t->rows * (t->rowh + 3) - 1 : 2 + t->rows * t->rowh;
+}
 
 static void page_rect(HWND h, struct tab *t, RECT *r)
 {
     /* the display area below the tabs, inside the raised frame */
     GetClientRect(h, r);
-    r->top = tabs_bottom(t) - 1;
+    r->top = tabs_bottom(h, t) - 1;
 }
 
 static int hit(struct tab *t, int x, int y)
@@ -236,7 +244,7 @@ static void paint(HWND h, struct tab *t, HDC given)
     HGDIOBJ of = SelectObject(dc, t->font ? t->font : cc_font());
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
     RECT top = c;
-    top.bottom = tabs_bottom(t);
+    top.bottom = tabs_bottom(h, t);
     FillRect(dc, &top, GetSysColorBrush(COLOR_3DFACE));
     if (!(st & TCS_BUTTONS)) {
         RECT p;
@@ -339,6 +347,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->padx = 6;
         t->pady = 3;
         t->fixw = 96;
+        t->minw = -1;
         t->cbx = sizeof(LPARAM);
         t->owner = ((CREATESTRUCTA *)lp)->hwndParent;
         SET_DATA(h, t);
@@ -397,7 +406,8 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int i = hit(t, GET_X_LPARAM_(lp), GET_Y_LPARAM_(lp));
         DWORD st = GetWindowLongA(h, GWL_STYLE);
-        if (!(st & TCS_FOCUSNEVER))
+        /* as on Windows 98 a tab that gets selected does not take the focus */
+        if (!(st & TCS_FOCUSNEVER) && (i == t->sel || (st & TCS_FOCUSONBUTTONDOWN)))
             SetFocus(h);
         if (i >= 0) {
             tnotify(h, NM_CLICK, NULL);
@@ -597,11 +607,11 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         RECT *r = (RECT *)lp;
         if (!r)
             return -1;
-        /* the display area: inside the page's 2-pixel frame, below the tabs */
-        int top = tabs_bottom(t) + 1, d = wp ? -1 : 1;
-        r->left += 2 * d;
-        r->right -= 2 * d;
-        r->bottom -= 2 * d;
+        /* the display area: 2 pixels inside the page's 2-pixel frame, below the tabs */
+        int top = t->n ? tabs_bottom(h, t) + 2 : 4, d = wp ? -1 : 1;
+        r->left += 4 * d;
+        r->right -= 4 * d;
+        r->bottom -= 4 * d;
         r->top += top * d;
         return 0;
     }
@@ -661,8 +671,14 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return t->unicode;
     case TCM_DESELECTALL:
     case TCM_HIGHLIGHTITEM:
-    case TCM_SETMINTABWIDTH:
         return 0;
+    case TCM_SETMINTABWIDTH: {
+        int o = t->minw;
+        t->minw = (int)lp;
+        layout(h, t);
+        InvalidateRect(h, NULL, TRUE);
+        return o;
+    }
     }
     return DefWindowProcA(h, m, wp, lp);
 }

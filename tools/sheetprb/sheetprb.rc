@@ -1,0 +1,64 @@
+// Pages of SHEETPRB.EXE. SPDX-License-Identifier: GPL-2.0-or-later
+#include <windows.h>
+#define PAGE DIALOG 0, 0, 212, 114
+#define STY STYLE WS_CHILD | WS_DISABLED | WS_CAPTION
+101 PAGE
+STY
+CAPTION "Intro"
+FONT 8, "MS Sans Serif"
+{
+    LTEXT "Nothing to type here", 1000, 10, 10, 150, 10
+}
+102 PAGE
+STY
+CAPTION "Edit"
+FONT 8, "MS Sans Serif"
+{
+    EDITTEXT 1001, 10, 10, 100, 12
+    EDITTEXT 1002, 10, 30, 100, 12
+}
+103 PAGE
+STY
+CAPTION "Radio"
+FONT 8, "MS Sans Serif"
+{
+    AUTORADIOBUTTON "One", 1003, 10, 10, 100, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Two", 1004, 10, 30, 100, 12
+}
+104 PAGE
+STY
+CAPTION "Button"
+FONT 8, "MS Sans Serif"
+{
+    EDITTEXT 1005, 10, 10, 100, 12
+    DEFPUSHBUTTON "Add", 1006, 10, 30, 50, 14
+    PUSHBUTTON "Drop", 1007, 70, 30, 50, 14
+}
+105 DIALOG 0, 0, 280, 210
+STY
+CAPTION "Large"
+FONT 8, "MS Sans Serif"
+{
+    EDITTEXT 1008, 10, 10, 100, 12
+}
+106 PAGE
+STY
+CAPTION "Bad"
+FONT 8, "MS Sans Serif"
+{
+    CONTROL "", 1009, "No Such Class", WS_VISIBLE, 10, 10, 100, 12
+}
+107 DIALOG 0, 0, 100, 40
+STY
+CAPTION "Small"
+FONT 8, "MS Sans Serif"
+{
+    EDITTEXT 1010, 10, 10, 60, 12
+}
+108 DIALOG 0, 0, 317, 143
+STY
+CAPTION "Inner"
+FONT 8, "MS Sans Serif"
+{
+    EDITTEXT 1011, 10, 10, 60, 12
+}
