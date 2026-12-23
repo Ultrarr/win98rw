@@ -84,7 +84,11 @@ u64 iosdisk_sectors(u32 dev);
 int iosdisk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 u64 disk_sectors(u32 dev);
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
+int iosdisk_flush(u32 dev);
+int disk_flush(u32 dev);            /* the drive's own cache onto the medium: 0 (also without such a command) or -1 */
 int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write);
+int usbmsd_flush(u32 i);            /* SYNCHRONIZE CACHE: 0 or -1 */
+u32 usbmsd_quiet(u32 i);            /* ms since the last write to it */
 u64 usbmsd_sectors(u32 i);
 int usbmsd_removable(u32 i);        /* its medium can be changed */
 const char *usbmsd_name(u32 i);
@@ -144,6 +148,9 @@ int bc_pump(void);                                 /* kfs_timer: background writ
 void bc_write_next(void);                          /* ata.c: a background request ended (a VM was interrupted) */
 void bc_write_done(int result, u32 dev);           /* ata.c: the end of a background write */
 void bc_flush_failed(u32 dev);                     /* ata.c: a background FLUSH CACHE ended with an error */
+int bc_write_out(u32 dev);                         /* a disk's changes to its drive, no FLUSH CACHE yet: 0 or -1 */
+void bc_usb_idle(void);                            /* kfs_timer: FLUSH CACHE of USB disks not written to any more */
+int bc_flush_drive(u32 dev);                       /* FLUSH CACHE if one is due: 0 or -1 */
 void bc_wrote(u32 dev);                            /* written past the cache: a FLUSH CACHE is due */
 extern u32 bc_hits, bc_misses, bc_kb;
 

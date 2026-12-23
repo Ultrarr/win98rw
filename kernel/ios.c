@@ -733,7 +733,7 @@ static void __attribute__((used)) kport(struct iop *iop)
             int e = usb || bc_busy() ? disk_rw(dev, lba, n, (void *)buf, write)
                     : write ? bc_write(dev, (u32)lba, n, (const void *)buf)
                             : bc_read(dev, (u32)lba, n, (void *)buf);
-            if (write && !usb && bc_busy())
+            if (write && (usb || bc_busy()))
                 bc_wrote(dev);
             if (e) {
                 r->status = usb && usbmsd_changed(dev - DISK_USB0) ? usb_medium(dev - DISK_USB0) : IORS_MEDIA_ERROR;
@@ -747,7 +747,13 @@ static void __attribute__((used)) kport(struct iop *iop)
         break;
     }
     case IOR_FLUSH_DRIVE: case IOR_FLUSH_DRIVE_AND_DISCARD:
-        if (!usb && bc_flush((int)dev))
+        if (usb && !usb_right(r)) {
+            r->status = IORS_WRONG_MEDIA;
+            break;
+        }
+        /* a USB disk's sectors are not in the cache; inside the cache
+         * (iosdisk_flush) they are written already */
+        if (usb || bc_busy() ? bc_flush_drive(dev) : bc_flush((int)dev))
             r->status = IORS_DEVICE_ERROR;
         break;
     case IOR_MEDIA_CHECK: case IOR_MEDIA_CHECK_RESET:
@@ -1735,16 +1741,15 @@ static void vrp_media(struct ior *r, struct dcb *pd)
             ((struct vrp *)v)->event_flags |= VRP_ef_media;
 }
 
-/* The kernel's file system drivers: n blocks of the volume
- * from block lba (relative to its partition), synchronously, as an FSD
- * does with IOS_SendCommand. 0 or the IORS status. */
-int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write)
+/* A request of the kernel's file system drivers for a volume, synchronously,
+ * as an FSD does with IOS_SendCommand. 0 or the IORS status. */
+static int vrp_request(struct vrp *v, u32 func, u32 lba, u32 n, void *buf)
 {
     u8 *m = heap_alloc(v->max_req_size + 64u, 1);
     if (!m)
         return IORS_MEMORY_ERROR;
     struct ior *r = (struct ior *)(m + v->delta_to_ior);
-    r->func = write ? IOR_WRITE : IOR_READ;
+    r->func = (u16)func;
     r->flags = IORF_VERSION_002 | IORF_SYNC_COMMAND | IORF_LOGICAL_START_SECTOR;
     struct dcb_common *c = (struct dcb_common *)v->logical_handle;
     r->vol_designtr = c->drive_lttr_equiv;
@@ -1761,6 +1766,15 @@ int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write)
     heap_free(m);
     return st;
 }
+
+/* n blocks of the volume from block lba (relative to its partition) */
+int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write)
+{
+    return vrp_request(v, write ? IOR_WRITE : IOR_READ, lba, n, buf);
+}
+
+/* the drive's own cache onto the medium */
+int ios_vrp_flush(struct vrp *v) { return vrp_request(v, IOR_FLUSH_DRIVE, 0, 0, NULL); }
 
 /* the drive's IRS_GET_DRVINFO flags */
 static u32 drive_flags(u32 drive)

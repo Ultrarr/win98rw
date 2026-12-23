@@ -145,6 +145,10 @@ int ata_flush(u32 dev)
     return 0;
 }
 
+int disk_flush(u32 dev) { return ata_flush(dev); }
+u32 usbmsd_quiet(u32 i) { (void)i; return ~0u; }
+int usbmsd_removable(u32 i) { (void)i; return 0; }
+
 int ata_flush_async(u32 dev)
 {
     assert(dev < 2 && !pending && !async_flush);
