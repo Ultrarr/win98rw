@@ -104,12 +104,18 @@ depend on sizes:
   structure, as the kernel's other drives are, so that DOS sends its
   calls through the redirector. A removable drive that no FSD mounted
   (an empty CD-ROM drive) gets its entry too and is mounted when a call
-  needs it, at most every two seconds; an FSD's "not ready" (15h) on a
-  removable drive unmounts it (our choice). Unmount clears the VRP's
-  FSD handle and entry so a later [CD-ROM probe](ios.md#7-requests)
-  runs without the previous file system.
-- `IFSMgr_CDROM_Attach(drive, &vrp, mount)` returns the VRP, mounting
-  first when allowed; `NotifyVolumeArrival` lets the next call try a
+  needs it.
+- A removable drive can have several volumes: the one of the disc in the
+  drive and those of earlier discs that still have open files. Each has
+  its VRP. A call with a path asks IOS whether the medium changed and
+  mounts again when it did; the order of the calls to IOS and the FSD, as
+  observed on Windows 98 SE, is in [Disc changes](isofs.md#disc-changes).
+  A volume goes when its disc is out of the drive and its last handle is
+  closed (`FS_MountVolume` with `IR_FSD_UNLOAD`).
+- `IFSMgr_CDROM_Attach(drive, &vrp, mount)` returns the volume's VRP,
+  mounting first when allowed, and on an empty drive the drive's default
+  VRP (as on SE). It counts as a handle of the volume until
+  `IFSMgr_CDROM_Detach`. `NotifyVolumeArrival` lets the next call try a
   mount again, `NotifyVolumeRemoval` unmounts.
 
 ## 5. Requests

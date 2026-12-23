@@ -2086,6 +2086,7 @@ static u32 c_block_on_id(u32 id, u32 flags)
 {
     (void)id; (void)flags;
     u32 fl;
+    vm_tick_waits();
     __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
     vmmev_run_blocked();            /* what would signal it may be an event */
     if (fl & EFL_IF)
@@ -2421,6 +2422,7 @@ static void s_wait_sem(struct sregs *f)
             !(f->ecx & (BLOCK_SVC_INTS | BLOCK_SVC_IF_INTS_LOCKED | BLOCK_ENABLE_INTS | BLOCK_FORCE_SVC_INTS)))
             sem_deadlock(f, "no token, and interrupts are off");
         u32 start = vtd_ms();
+        vm_tick_waits();
         while (s->tokens <= 0) {
             __asm__ volatile("sti\n hlt\n cli" ::: "memory");
             vmmev_run_blocked();    /* what would signal it may be an event */
@@ -3021,6 +3023,22 @@ static u32 c_sprintf(char *buf, const char *fmt, ...)
 
 static u32 c_vsprintf(char *buf, const char *fmt, va_list ap) { return (u32)vsnprintf(buf, 0x10000, fmt, ap); }
 
+/* _LocalizeSprintf(buf, table, number, ...): a message of the driver's own
+ * table (msgmacro.inc of the DDK: the count, the texts, a version, then
+ * the offset of each text; the first message is 1), formatted */
+struct msg_table { u32 count, texts, version; u16 ofs[]; };
+static u32 c_localize_sprintf(char *buf, const struct msg_table *t, u32 n, ...)
+{
+    buf[0] = 0;
+    if (!n || n > t->count)
+        return 0;
+    va_list ap;
+    va_start(ap, n);
+    int len = vsnprintf(buf, 0x10000, (const char *)t->texts + t->ofs[n - 1], ap);
+    va_end(ap);
+    return (u32)len;
+}
+
 /* ----------------------------------------- loading VxDs at run time */
 
 /* INT 21h in VM 1 through Exec_VxD_Int; CF -> nonzero */
@@ -3209,6 +3227,7 @@ static void register_more(void)
     creg(0x7C, c_set_desc);
     creg(0x17C, c_lstrlen);
     creg(0x17B, c_lstrcpyn);
+    creg(0x158, c_localize_sprintf);
     creg(0x174, c_sprintf);
     creg(0x197, c_vsprintf);
     svc_tab[0x8F] = thunk_to(0x1008F, s_exec_vxd_int, regsvc_common4);

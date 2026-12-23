@@ -119,6 +119,8 @@ struct PK aep_dcb {                 /* AEP_CONFIG_DCB, UNCONFIG, INQUIRY, timeou
     struct aep h;
     u32 dcb;
 };
+struct PK aep_vrp { struct aep h; u32 vrp, drive; };    /* AEP_CREATE_VRP, AEP_DESTROY_VRP */
+struct PK aep_mount { struct aep h; u32 vrp, drivemap, drive, effective, actual; };    /* AEP_MOUNT_NOTIFY */
 #define AEP_INITIALIZE 0
 #define AEP_SYSTEM_CRIT_SHUTDOWN 1
 #define AEP_BOOT_COMPLETE 2
@@ -134,6 +136,9 @@ struct PK aep_dcb {                 /* AEP_CONFIG_DCB, UNCONFIG, INQUIRY, timeou
 #define AEP_REAL_MODE_HANDOFF 13
 #define AEP_SYSTEM_SHUTDOWN 14
 #define AEP_UNINITIALIZE 15
+#define AEP_MOUNT_NOTIFY 17
+#define AEP_CREATE_VRP 18
+#define AEP_DESTROY_VRP 19
 #define AEP_SUCCESS 0
 #define AEP_DEREGISTER 1
 #define AEP_FAILURE 0xFFFF
@@ -267,7 +272,9 @@ _Static_assert(sizeof(struct ior) == 0x58, "IOR");
 #define IORS_NOT_READY 0x20
 #define IORS_MEMORY_ERROR 0x1D
 #define IORS_WRITE_PROTECT 0x1F
+#define IORS_NO_MEDIA 0x18
 #define IORS_UNCERTAIN_MEDIA 0x19
+#define IORS_WRONG_MEDIA 0x2A
 
 #define IORF_SCATTER_GATHER 0x00000002u
 #define IORF_BYPASS_VOLTRK 0x00000008u
@@ -366,6 +373,7 @@ struct PK irs_vrp_get { struct irs h; u8 dev_type; u32 designtr, handle, vrp; };
 struct PK irs_vrp_replace { struct irs h; u8 designtr, flags; u32 old_vrp, new_vrp; };
 struct PK irs_drv_get { struct irs h; u8 letter; u32 flags; };
 struct PK irs_media_check { struct irs h; u8 designtr; u32 vrp; };
+struct PK irs_mount { struct irs h; u16 drive; u32 vrp, drivemap, effective, actual; };
 struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 #define IRS_GET_VRP 0
 #define IRS_REPLACE_VRP 1
@@ -381,6 +389,7 @@ struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 #define IRS_V_G_NO_DEVICE 0xA0
 #define IRS_SUCCESS 0
 #define IRS_V_G_CHAR 0x01
+#define IRS_V_R_DEF 0x02
 #define IRS_M_C_R_UNCERTAIN_MEDIA 0xA2
 #define IRS_DRV_INT13_DRIVE 0x01
 #define IRS_DRV_REMOVABLE 0x04
@@ -394,13 +403,25 @@ struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 #define VRP_dmd_lock_unlock_media 0x00010000
 #define VRP_dmd_load_eject_media 0x00020000
 
+#define VRP_ef_media_changed 0x0001
+#define VRP_ef_media_uncertain 0x0002
+#define VRP_ef_user_canceled 0x0020
+#define VRP_ef_write_protected 0x0040
+
 #undef PK
 
 /* ios.c, for the rest of the kernel */
 void ios_services(void);            /* the built-in IOS device and the kernel's disks as DCBs */
 void ios_boot(void);                /* after the static VxDs: port and value-added drivers */
 void ios_timer(void);               /* every timer tick: the AEP timer events */
-struct vrp *ios_get_vrp(u32 drive);   /* the drive's volume parameters (IRS_GET_VRP), NULL if no device */
+int ios_drive(u32 drive);             /* IOS has a device for the drive: 1, 2 one with removable media */
+struct vrp *ios_get_vrp(u32 drive);   /* a new volume's parameters (IRS_GET_VRP), NULL if no device */
+/* IRS_REPLACE_VRP, IRS_MOUNT_NOTIFY and IRS_MEDIA_CHECK_RESET (its IORS
+ * status; v: the volume thought to be in the drive, or NULL) */
+void ios_replace_vrp(u32 drive, u32 flags, struct vrp *old, struct vrp *new);
+void ios_mount_notify(u32 drive, struct vrp *v);
+u32 ios_media_check(u32 drive, struct vrp *v);
+int ios_vrp_current(struct vrp *v);  /* the volume is the one in its drive */
 int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write);  /* blocks of a volume, synchronously */
 int ios_drive_atapi(u32 d);          /* drive d's atapi[] index, if the kernel's driver serves it, else -1 */
 int ios_drive_cd(u32 d);             /* drive d (0 = A:) is a CD-ROM drive */

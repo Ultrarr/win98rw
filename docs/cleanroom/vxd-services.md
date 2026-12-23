@@ -1583,6 +1583,7 @@ clear); `Time_Slice_Sleep` runs what is due and returns.
 |---|---|
 | 16Eh `_GetRegistryPath(ddb, lpszPath, cbPath)` | the bytes copied (with the NUL) or needed when cbPath is too small; 0 when the device drives no node with a driver key. The path is `System\CurrentControlSet\Services\Class\` + the node's `Driver` value |
 | 17Dh `_lmemcpy`, 18Eh `_lstrcmpi`, 18Fh `_strupr` | as the C library |
+| 158h `_LocalizeSprintf(buf, table, number, ...)` | message `number` (from 1) of the driver's own table, formatted into buf; the length, 0 for a number not in the table. The table is what the DDK's `msgmacro.inc` makes: count, address of the texts, version (dwords), then a word per message, its text's offset |
 | 173h `_Assert_Range` | nonzero |
 | 12Dh `_Debug_Printf_Service`, 0F3h `_Trace_Out_Service`, 0F4h `_Debug_Out_Service`, 0F5h `_Debug_Flags_Service`, 0E2h `Clear_Mono_Screen`, 0E4h `Out_Mono_String` | logged in test mode or nothing |
 | 0C1h `Test_Debug_Installed`, 0C4h `In_Debug_Chr` | ZF set: no debugger, no character |
@@ -1845,7 +1846,7 @@ was read. Built in: `kernel/vmm.c`, `kernel/vm.c`, `kernel/vxdsys.c`,
 | ECh `Close_VM` | EAX = time-out (callers: 5000h), EBX = VM, ECX = flags (`CVF_CONTINUE_EXEC` 1) | the VM ends as if it had ended itself, at its next timer tick in V86 mode outside DOS (our choice: DOS's shared state stays whole); CF for the system VM |
 | 94h `Simulate_IO` | EAX = output data, EBX = VM, ECX = I/O type, EDX = port (an I/O callback jumps to it) | word and dword accesses become byte accesses; a byte goes to the port's handler if the port has one and it is trapped in that VM, else to the hardware. EAX = input data (the bytes above the size kept). String I/O (`String_IO` 20h) is not done: logged once, input reads FFh (our choice) |
 | 130h `Simulate_VM_IO` | the same, EBX = the VM (callers: `Word_Output`, EBX = a VM handle) | the same |
-| 118h `Unhook_V86_Int_Chain` | EAX = interrupt, ESI = the hook given to `Hook_V86_Int_Chain`; CF if it is not there | |
+| 118h `Unhook_V86_Int_Chain` | EAX = interrupt, ESI = the hook given to `Hook_V86_Int_Chain`; CF if it is not there | the hooks also see the interrupts that DPMI programs simulate with INT 31h AX=0300h (CDFS answers INT 2Fh AX=1510h there) |
 | 13Eh `VMM_GetVxDLocationList` | none | EAX = a list, ECX = entries, EDX = its size. Layout (callers: Trident walks it): per VxD its DDB address (4 bytes), number of objects (1), then for each object its address (4), size (4) and a type byte (ours: 0 the first, 1 the rest). Built-in devices: their DDB, no objects. Made again on every call |
 
 #### Get_DDB for VMM

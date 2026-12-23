@@ -33,11 +33,13 @@ static void sh_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF;
 static void sh_contention(struct sregs *f) { f->ebx = f->eax; f->eflags &= ~EFL_CF; }
 
 /* no box on the screen from ring 0: the text goes to the log, and the
- * answer is the one that lets the caller go on */
+ * answer is the one that lets the caller go on. OK/Cancel is Cancel: the
+ * volume tracker asks for a disc that way until it is in the drive or the
+ * user gives up. */
 static u32 sh_answer(u32 flags)
 {
     u32 type = flags & 0xF;
-    return type == 2 ? IDIGNORE : (type == 3 || type == 4) ? IDYES : type == 5 ? IDCANCEL : IDOK;
+    return type == 2 ? IDIGNORE : (type == 3 || type == 4) ? IDYES : type == 5 || type == 1 ? IDCANCEL : IDOK;
 }
 
 static void sh_log(u32 text, u32 caption)

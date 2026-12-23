@@ -1184,9 +1184,13 @@ static int volinfo(struct regs *r, u32 d, int kind)
     u32 size = r->ecx & 0xFFFF;
     if (size > slen(fs))
         put_str(LIN(r->v86_es, r->edi), fs, size);
-    SET16(r->ebx, 0x4006);              /* the LFN functions, Unicode on the disk, case kept */
-    SET16(r->ecx, 255);
-    SET16(r->edx, 260);
+    u32 fl = 0x4006, len = 260u << 16 | 255;    /* the LFN functions, Unicode on the disk, case kept */
+    int e = kind == 1 ? 0 : ifs_volinfo(d, &fl, &len);
+    if (e)
+        return fail(r, e);
+    SET16(r->ebx, fl);
+    SET16(r->ecx, len);
+    SET16(r->edx, len >> 16);
     return ok(r);
 }
 

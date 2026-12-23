@@ -206,7 +206,7 @@ int main(int argc, char **argv)
     mciSendCommandA(op.wDeviceID, MCI_CLOSE, 0, 0);
 
     /* and by command string */
-    char r[64], want[64];
+    char r[64];
     e = mciSendStringA("open cdaudio alias cd", r, sizeof r, NULL);
     CHECK(25, !e, "open cdaudio alias cd", e);
     e = mciSendStringA("status cd media present", r, sizeof r, NULL);
@@ -217,10 +217,13 @@ int main(int argc, char **argv)
     if (!e)
         e = mciSendStringA("status cd position track 1", r, sizeof r, NULL);
     CHECK(28, !e && !strcmp(r, "00:02:00"), "status cd position track 1", e);
-    unsigned frames = tot * (spc * bps / 2048);
-    snprintf(want, sizeof want, "%02u:%02u:%02u", frames / 4500, frames / 75 % 60, frames % 75);
+    /* a frame less than the disc, whose size GetDiskFreeSpace gives in
+     * whole 32 KiB clusters */
+    unsigned min = 0, sec = 0, len = 0, frames = tot * (spc * bps / 2048);
     e = mciSendStringA("status cd length", r, sizeof r, NULL);
-    CHECK(29, !e && !strcmp(r, want), "status cd length = the volume", e);
+    sscanf(r, "%u:%u:%u", &min, &sec, &len);
+    len += (min * 60 + sec) * 75 + 1;
+    CHECK(29, !e && len >= frames && len < frames + 16, "status cd length = the volume", e);
     e = mciSendStringA("play cd from 00:02:00 to 00:02:30", NULL, 0, NULL);
     if (!e)
         e = mciSendStringA("status cd mode", r, sizeof r, NULL);

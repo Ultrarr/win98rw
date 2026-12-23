@@ -737,12 +737,26 @@ int vm_int16(struct regs *r)
 
 static void vm_exit(struct regs *r);
 
+/* Ring-0 code called from vm_irq0 (a driver's event) is about to wait
+ * for another interrupt: the timer's own ends at the PIC now, or neither
+ * the next tick nor any other line would get through. */
+static u8 tick_open;
+
+void vm_tick_waits(void)
+{
+    if (tick_open) {
+        tick_open = 0;
+        outb(0x20, 0x60);
+    }
+}
+
 void vm_irq0(struct regs *r)
 {
     u32 now = vtd_ms_irq0();        /* one PIT sample for this scheduling decision */
     if (vm_cur == dpmi_vm)
         dpmi_preempt(r, now);
     struct vm *v = vm_cur;
+    tick_open = 1;
     pcspk_timer();
     klog_timer();                   /* the log file (klog.c), every 2 s */
     kfs_timer();                    /* writes the disk cache out a second after a change */
@@ -750,6 +764,7 @@ void vm_irq0(struct regs *r)
     ifs_timer();                    /* the FSDs' events */
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
+    tick_open = 0;
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
     input_timer();                  /* a test press of Ctrl+Alt+Del */
     usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */

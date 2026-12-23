@@ -47,7 +47,9 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    once in a shared area with a shared heap. Each Win32 thread is a
    thread of the DPMI host with its own registers, FPU state and TEB.
    Threads are preempted on the timer (20 ms quantum), but only in
-   program code: the system DLLs need no locks. The one exception is the loop
+   program code: the system DLLs need no locks. A quantum that ends inside a DLL
+   is made up for when `SendMessage` returns to the program (vendor API 327h, `take_turn`
+   in `w32/user32/msg.c`). The one exception is the loop
    of `MultiByteToWideChar` and `WideCharToMultiByte` when a program calls
    them, which reads constant tables and touches the program's memory only
    (vendor API 325h, `ct_open` in `kernel/dpmi/threads.inc`).

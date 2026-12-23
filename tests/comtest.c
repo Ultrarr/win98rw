@@ -22,6 +22,7 @@
 #include <ocidl.h>
 #include <olectl.h>
 #include <exdisp.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <initguid.h>
 #include <mmsystem.h>
@@ -465,6 +466,39 @@ static void storage(void)
     CHECK(27, hr == S_OK && stg, "StgCreateDocfile", hr);
     hr = WriteClassStg(stg, &CLSID_ComTest);
     CHECK(27, hr == S_OK, "WriteClassStg", hr);
+    /* the "\1CompObj" stream is there only for this pair */
+    {
+        CLIPFORMAT cf = 0;
+        LPOLESTR ut = NULL;
+        IStorage *co = NULL;
+        CLIPFORMAT mine = (CLIPFORMAT)RegisterClipboardFormatA("COMTEST format");
+        hr = IStorage_CreateStorage(stg, L"Co", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &co);
+        CHECK(27, hr == S_OK && co, "CreateStorage for CompObj", hr);
+        hr = WriteFmtUserTypeStg(co, mine, L"Test Document");
+        CHECK(27, hr == S_OK, "WriteFmtUserTypeStg", hr);
+        hr = ReadFmtUserTypeStg(co, &cf, &ut);
+        CHECK(27, hr == S_OK && cf == mine && ut && !wcscmp(ut, L"Test Document"), "ReadFmtUserTypeStg", hr);
+        CoTaskMemFree(ut);
+        hr = WriteFmtUserTypeStg(co, CF_TEXT, L"T");
+        CHECK(27, hr == S_OK, "WriteFmtUserTypeStg (CF_TEXT)", hr);
+        hr = ReadFmtUserTypeStg(co, &cf, &ut);
+        CHECK(27, hr == S_OK && cf == CF_TEXT && ut && !wcscmp(ut, L"T"), "ReadFmtUserTypeStg (CF_TEXT)", hr);
+        CoTaskMemFree(ut);
+        hr = SetConvertStg(co, TRUE);
+        CHECK(27, hr == S_OK && GetConvertStg(co) == S_OK, "SetConvertStg", hr);
+        hr = SetConvertStg(co, FALSE);
+        CHECK(27, hr == S_OK && GetConvertStg(co) == S_FALSE, "SetConvertStg off", hr);
+        IStorage_Release(co);
+        IStorage_DestroyElement(stg, L"Co");
+        HGLOBAL g1 = GlobalAlloc(GMEM_MOVEABLE, 5);
+        memcpy(GlobalLock(g1), "copy", 5);
+        GlobalUnlock(g1);
+        HGLOBAL g2 = OleDuplicateData(g1, CF_TEXT, 0);
+        CHECK(27, g2 && g2 != g1 && !strcmp(GlobalLock(g2), "copy"), "OleDuplicateData", 0);
+        GlobalFree(g1);
+        GlobalUnlock(g2);
+        GlobalFree(g2);
+    }
     hr = IStorage_CreateStream(stg, L"Small", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
     CHECK(27, hr == S_OK && st, "CreateStream", hr);
     hr = IStream_Write(st, "hello, storage", 14, &n);
@@ -1021,6 +1055,10 @@ static void shell_bits(void)
     CHECK(30, hr == S_OK && GetFileAttributesA("C:\\COMLINK.LNK") != INVALID_FILE_ATTRIBUTES, "Save", hr);
     IPersistFile_Release(pf);
     IShellLinkA_Release(sl);
+    SHFILEINFOA fi;
+    memset(&fi, 0, sizeof fi);
+    CHECK(30, SHGetFileInfoA("C:\\COMLINK.LNK", 0, &fi, sizeof fi, SHGFI_ATTRIBUTES) && (fi.dwAttributes & SFGAO_LINK),
+          "SFGAO_LINK", fi.dwAttributes);
 
     sl = NULL;
     pf = NULL;
@@ -1216,6 +1254,11 @@ int main(int argc, char **argv)
     CoTaskMemFree(ps);
     hr = ProgIDFromCLSID(&CLSID_ComNoServer, &ps);
     CHECK(10, hr == REGDB_E_CLASSNOTREG && !ps, "ProgIDFromCLSID without a ProgID", hr);
+    hr = OleRegGetUserType(&CLSID_ComTest, USERCLASSTYPE_FULL, &ps);
+    CHECK(10, hr == S_OK && ps && !wcscmp(ps, L"win98rw COM test"), "OleRegGetUserType", hr);
+    CoTaskMemFree(ps);
+    hr = OleRegGetUserType(&CLSID_NULL, USERCLASSTYPE_FULL, &ps);
+    CHECK(10, hr == REGDB_E_CLASSNOTREG && !ps, "OleRegGetUserType of an unknown class", hr);
 
     /* 11: class objects of the program itself */
     hr = CoRegisterClassObject(&CLSID_ComLocal, (IUnknown *)&local_fac, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &cookie);

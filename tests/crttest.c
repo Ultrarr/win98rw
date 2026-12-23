@@ -176,6 +176,10 @@ static void wide_cxx_checks(void)
         F(33, size_t (*)(const wch *, const wch *), "wcscspn")(L"abc;d", L";") != 3)
         fail(33, "_wcsicmp/wcsstr/wcscspn", NULL);
     wch *(*itow)(int, wch *, int) = F(33, wch *(*)(int, wch *, int), "_itow");
+    /* CRTDLL forwards the wide functions as well (RICHED20 uses them) */
+    HMODULE old = LoadLibraryA("CRTDLL.DLL");
+    if (!old || GetProcAddress(old, "_wcsicmp") != GetProcAddress(GetModuleHandleA("MSVCRT.DLL"), "_wcsicmp"))
+        fail(33, "CRTDLL _wcsicmp", NULL);
     if (wcscmp(itow(-255, w, 10), L"-255") || wcscmp(itow(255, w, 16), L"ff"))
         fail(33, "_itow", NULL);
     wch *end;

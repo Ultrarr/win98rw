@@ -43,6 +43,7 @@ static const volatile struct {
     u32 input;                      /* the kernel's input queue: its next event number */
     u32 irqs[16];                   /* interrupts counted per IRQ a ring-3 driver took (405h) */
     u32 power;                      /* APM events the kernel posted (kernel/apm.c, 462h) */
+    u32 turn;                       /* not 0: this thread's quantum ended in a system DLL (327h) */
 } *hint;
 
 /* 64 KiB for a new process until its program runs: the DLLs' DllMain
@@ -560,6 +561,22 @@ EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
 EXPORT const volatile u32 *WINAPI W98RW_InputSeqAddr(void)
 {
     return hint ? &hint->input : NULL;
+}
+
+/* For USER32, at the end of a call the program made: while the word at
+ * W98RW_TurnAddr is not 0, the timer found the thread's quantum over (or
+ * a thread of a higher priority due) inside the call, where it switches
+ * no threads. W98RW_TakeTurn lets the others run then, as the timer does
+ * in the program's own code. Only where nothing is left to do but return
+ * to the program: no lock held, no window looked at again. */
+EXPORT const volatile u32 *WINAPI W98RW_TurnAddr(void)
+{
+    return hint ? &hint->turn : NULL;
+}
+EXPORT void WINAPI W98RW_TakeTurn(void)
+{
+    if (have_vendor)
+        k32_vcall(W98RW_TAKE_TURN, NULL, NULL, NULL, NULL, NULL);
 }
 
 /* For WINMM's sound drivers: the count of IRQ irq that the kernel takes

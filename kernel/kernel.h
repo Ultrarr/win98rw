@@ -366,6 +366,7 @@ void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
 int vm_busy_above(struct vm *v, u32 irq);  /* a more urgent virtual line in service */
 void vm_irq0(struct regs *r);
+void vm_tick_waits(void);           /* before a wait in ring 0: an IRQ 0 being handled ends at the PIC */
 void vm_irq1(struct regs *r);
 void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
@@ -465,7 +466,8 @@ struct sched_hint {
     volatile u32 input;                     /* the input queue's next event number (input.c, 410h) */
     volatile u32 irqs[16];                  /* interrupts counted per IRQ a ring-3 driver took (as 405h, kdrv.c) */
     volatile u32 power;                     /* APM events posted (apm.c, 462h) */
-    u8 rest[4096 - 28 - 64 - 4];            /* the page holds nothing else */
+    volatile u32 turn;                      /* thread id + 1 whose quantum ended in a system DLL, or 0 (327h, dpmi.c) */
+    u8 rest[4096 - 28 - 64 - 8];            /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
 
