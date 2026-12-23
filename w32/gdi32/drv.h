@@ -11,5 +11,6 @@ u32 drv_map(void *p, u32 len);      /* a far pointer to memory; 0: none */
 void drv_unmap(u32 p16);
 u32 drv_bitmap(int w, int h, u32 out);      /* RealizeObject: the size, 0 or 80000000h: refused; out 0: only asks */
 void drv_unbitmap(u32 p16);
+u32 drv_dev16(const struct surf *s);        /* the driver's object of a surface on_chip */
 u8 *drv_bits(const u8 *hdr);        /* its pixels if they are in video memory, with the screen's pitch */
-int drv_from(u32 src16, const RECT *to, int sx, int sy, u32 rop);  /* BitBlt; 0: the engine did it */
+int drv_from(const struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 rop);  /* BitBlt; 0: the engine did it */

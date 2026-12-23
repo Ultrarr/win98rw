@@ -962,8 +962,9 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *ro
     }
 }
 
-/* Unscaled blits onto the screen of a Windows 98 display driver whose chip
- * draws from video memory (drvbmp.c). For fewer bytes the CPU is as quick. */
+/* Unscaled blits onto surfaces in video memory, the screen first of all, by
+ * a Windows 98 display driver whose chip draws from there (drvbmp.c). For
+ * fewer bytes the CPU is as quick. */
 #define DEVICE_BYTES 64
 
 /* The visible part of the blit that comes from pixels src has; how many */
@@ -979,7 +980,7 @@ static void blit_device(struct dc *dd, const RECT *full, struct devbmp *b, int o
     for (int i = 0; i < dd->eff.n; i++) {
         RECT x;
         if (rc_and(&x, full, &dd->eff.r[i]))
-            drv_dev_blt(b, &x, x.left - ox, x.top - oy, code);
+            drv_dev_blt(dd->s, b, &x, x.left - ox, x.top - oy, code);
     }
 }
 
@@ -993,9 +994,47 @@ static int blit_cached(struct dc *dd, int dx, int dy, int dw, int dh, struct sur
     struct devbmp *b = drv_cached(src, n, code);
     if (!b)
         return 0;
-    cursor_hide();
+    gdi_chip(dd->s);
     blit_device(dd, &full, b, dx - sx, dy - sy, code);
     return 1;
+}
+
+/* Both are there: the screen, or bitmaps for which it paid */
+static int blit_chip(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, int sx, int sy, u32 code)
+{
+    RECT full, x;
+    if (blit_seen(dd, dx, dy, dw, dh, src, sx, sy, &full) * (src->bpp / 8) < DEVICE_BYTES)
+        return 0;
+    if (src->is_screen)
+        cursor_hide();
+    gdi_chip(dd->s);
+    for (int i = 0; i < dd->eff.n; i++)
+        if (rc_and(&x, &full, &dd->eff.r[i]))
+            drv_chip_blt(dd->s, src, &x, x.left - (dx - sx), x.top - (dy - sy), code);
+    return 1;
+}
+
+/* What an unscaled blit says about where its bitmaps' pixels had better be
+ * (drv_weigh). raw: they have the same format. */
+static void blit_weigh(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, int sx, int sy, u32 code, int raw)
+{
+    RECT full;
+    struct surf *ds = dd->s;
+    int n = blit_seen(dd, dx, dy, dw, dh, src, sx, sy, &full) * (ds->bpp / 8), copy = code == 0xCC;
+    if (n <= 0)
+        return;
+    if (!raw) {                         /* the CPU's work */
+        drv_weigh(src, -DRV_READ * n, 0);
+        drv_weigh(ds, copy ? -DRV_BYTES * n : -DRV_READ * n, 0);
+        return;
+    }
+    if (!ds->is_screen) {               /* memory is copied quicker than the chip copies its own */
+        int all = copy && dd->eff.n == 1 && full.right - full.left == ds->w && full.bottom - full.top == ds->h;
+        drv_weigh(ds, on_chip(src) && src != ds ? DRV_READ * n : copy ? -n / 2 : 5 * n, all && src != ds);
+        if (src->chip && !on_chip(ds))
+            drv_weigh(src, -DRV_READ * n, 0);
+    } else if (src != ds && !drv_copied(src))
+        drv_weigh(src, n / 2, 0);    /* the chip takes its time as well */
 }
 
 /* An operation that would read the screen: the source goes to video memory
@@ -1057,28 +1096,32 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         blit_rects(dd, dx, dy, dw, dh, sx, sy, rop);
         return;
     }
-    if ((drv_on || accel_on) && src == ds && ds->is_screen && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
+    int same_size = dw == sw && dh == sh && !fx && !fy;
+    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
+              (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
+    if (drv_on && !(src->is_screen && ds->is_screen) && !(part && part->rows))
+        blit_weigh(dd, dx, dy, dw, dh, src, sx, sy, code, raw && same_size);
+    if ((drv_on || accel_on) && src == ds && on_chip(ds) && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
         dd->eff.n == 1) {
         RECT x, full;
         rc_set(&full, dx, dy, dx + dw, dy + dh);
         if (rc_and(&x, &dd->eff.r[0], &full)) {
-            cursor_hide();
+            gdi_chip(ds);
             int ax = sx + (x.left - dx), ay = sy + (x.top - dy);
             if (ax >= 0 && ay >= 0 && ax + (x.right - x.left) <= ds->w && ay + (x.bottom - x.top) <= ds->h) {
                 if (!drv_on && accel_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top))
                     return;
                 if (drv_on) {
-                    drv_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top);
+                    drv_copy(ds, x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top);
                     return;
                 }
             }
         }
     }
-    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
-              (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
-    int device = ds->is_screen && !src->is_screen && dw == sw && dh == sh && !fx && !fy && !(part && part->rows) &&
+    int device = on_chip(ds) && src != ds && same_size && !(part && part->rows) &&
                  (long long)dw * dh * (ds->bpp / 8) >= DEVICE_BYTES && drv_can_src(code);
-    if (device && raw && blit_cached(dd, dx, dy, dw, dh, src, sx, sy, code))
+    if (device && raw && (on_chip(src) ? blit_chip(dd, dx, dy, dw, dh, src, sx, sy, code)
+                                       : blit_cached(dd, dx, dy, dw, dh, src, sx, sy, code)))
         return;
     begin(dd);
     if (src->is_screen && !ds->is_screen)
@@ -1268,6 +1311,7 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
                    int sx, int sy, int sw, int sh, DWORD rop, int flags, struct part *part)
 {
     int same = src == d->s && !(flags & SHARED_DIB);
+    drv_leave(src);                     /* its pixels are read one by one */
     struct surf *saved = NULL;
     RECT bounds = { 0, 0, src->w, src->h }, from = { sx, sy, sx + sw, sy + sh };
     RECT to = { dx, dy, dx + dw, dy + dh }, visible, overlap;
@@ -1298,8 +1342,9 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     }
     if (!saved)
         begin(d);
-    if (src->is_screen && !d->s->is_screen) {
-        cursor_hide();
+    if (on_chip(src)) {
+        if (src->is_screen)
+            cursor_hide();
         drv_sync();
     }
     u32 code = rop >> 16 & 0xFF;
@@ -1641,6 +1686,8 @@ EXPORT BOOL WINAPI W98RW_GdiDrawIcon(HDC h, int x, int y, HBITMAP color, HBITMAP
     if (lx(d, x + w) - X != w || ly(d, y + ht) - Y != ht)
         return FALSE;                   /* a mapping mode that scales or mirrors */
     blit_over(d, X, Y, w, ht);
+    drv_leave(c);
+    drv_leave(m);
     begin(d);
     u32 all = bpp_mask(ds->bpp);
     for (int i = 0; i < d->eff.n; i++) {

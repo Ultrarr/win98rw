@@ -593,8 +593,8 @@ int stroke_start(struct dc *d, struct stroke *s, const POINT *at, int n)
         gdi_over_points(d, at, n);
     else
         gdi_over(d, NULL);
-    if (s->w == 1 && d->s->is_screen) {
-        cursor_hide();
+    if (s->w == 1 && on_chip(d->s)) {
+        gdi_chip(d->s);
         s->chip = 1;
     } else
         gdi_begin(d);
@@ -624,17 +624,19 @@ int stroke_turn(struct stroke *s)
     if (!o)
         return 0;
     stroke_look(s, d, &o->u.pen);
-    s->chip = d->s->is_screen;
+    s->chip = on_chip(d->s);
     return 1;
 }
 
-/* May stroke_driver draw it? */
+/* May stroke_driver draw it? A chip and the CPU take different pixels for
+ * some lines. Windows 98 has bitmaps of 16 bits a pixel in memory. */
 int stroke_solid(const struct stroke *s)
 {
-    return s->w == 1 && s->mask == 0xFFFFFFFF && s->d && s->d->s->is_screen && drv_can_line();
+    return s->w == 1 && s->mask == 0xFFFFFFFF && s->d && drv_can_line() &&
+           (s->d->s->is_screen || (s->d->s->chip && s->d->s->bpp == 8));
 }
 
-/* A solid polyline on the screen by the display driver, in each visible
+/* A solid polyline by the display driver, in each visible
  * rectangle it may touch, the points without the offset of s->t */
 int stroke_driver(struct stroke *s, const POINT *p, int n)
 {
@@ -655,7 +657,7 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
         box.bottom = imax(box.bottom, y + 1);
     }
     for (int i = 0; i < d->eff.n; i++)
-        if (rc_and(&r, &d->eff.r[i], &box) && !drv_lines(&d->eff.r[i], q, n, s->fg, d->rop2))
+        if (rc_and(&r, &d->eff.r[i], &box) && !drv_lines(d->s, &d->eff.r[i], q, n, s->fg, d->rop2))
             return 0;               /* a refusal: of the first rectangle */
     s->chip = 1;
     return 1;
@@ -757,7 +759,7 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
  * the style counter, which is of no use to such a pen, stays. */
 static int poly_plain(struct stroke *s, const POINT *p, int n)
 {
-    if (!s->d || s->w != 1 || s->d->s->is_screen || !plain_ink(s))
+    if (!s->d || s->w != 1 || on_chip(s->d->s) || !plain_ink(s))
         return 0;
     static const u32 never;
     const volatile u32 *owed = s->t && s->t->on && gdi_owed ? gdi_owed : &never;
@@ -824,7 +826,7 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         else
             rc_set(&r, ax, (int)(ay - i1), ax + 1, (int)(ay - i0 + 1));
         fill_rect(s->d, &r, s->fg, s->d->rop2);
-        s->chip = s->d->s->is_screen;
+        s->chip = on_chip(s->d->s);
         return;
     }
     wait_chip(s);
@@ -1082,9 +1084,8 @@ void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (!s->d || s->failed)
         return;
-    /* a long straight line on the screen is a rectangle for the chip */
-    int screen = s->d->s->is_screen;
-    if (s->w == 1 && !screen && thin_plain(s, x0, y0, x1, y1))
+    /* a long straight line on the chip's surface is a rectangle for it */
+    if (s->w == 1 && !on_chip(s->d->s) && thin_plain(s, x0, y0, x1, y1))
         return;
     POINT p[2] = { { x0, y0 }, { x1, y1 } };
     if (s->w > 1)

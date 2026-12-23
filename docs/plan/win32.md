@@ -544,6 +544,9 @@ does for pictures. Not started:
   Left: a call into the driver costs 26 to 45 µs, on SE 15 to 30; `RoundRect` (341 ms, SE 174). Done ([#649](https://github.com/Ultrarr/win98rw/pull/649)):
   [20 to 38 µs, SE 14 to 38, copies and lines as fast as there; `RoundRect` 139 ms](../testing/s3.md#the-price-of-a-call). Small fills still take 6 µs more than on SE.
   Left: bitmaps that programs draw on stay in our memory, on SE they are in video memory at 8 bits a pixel.
+  Done ([#PR](https://github.com/Ultrarr/win98rw/pull/PR)): they [move there when it pays](../testing/s3.md#bitmaps-that-programs-draw-on), 1.2 to 12 times faster on the S3 for
+  parts of the screen that are saved, moving pictures and lines; text and DIBs stay in memory, where they are as fast as before. On the GD5429 SE has them in memory too.
+  Left: conversions to 8 bits a pixel with other colours take 1.8 to 11 s for 600×400 (`BitBlt` to a DIB section, `GetDIBits` from 16 bits; SE 0.06 to 0.12).
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
