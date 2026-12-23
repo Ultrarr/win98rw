@@ -17,6 +17,7 @@ struct mitem {
     int cx, cy;         /* the owner's answer to WM_MEASUREITEM */
     int measured;
     RECT r;             /* in the popup's client area, or in the bar */
+    int tab;            /* where the text after a tab starts, from r.left */
 };
 struct menu {
     struct mitem *it;
@@ -615,6 +616,20 @@ EXPORT HMENU WINAPI LoadMenuA(HINSTANCE inst, LPCSTR name)
 /* menus are in the dialog face (MS Sans Serif 8 in Windows 98) */
 static HGDIOBJ menu_font(void) { return GetStockObject(DEFAULT_GUI_FONT); }
 
+/* the default item of a popup is in bold */
+static HGDIOBJ item_font(const struct mitem *it)
+{
+    static HFONT bold;
+    LOGFONTA lf;
+    if (!(it->state & MFS_DEFAULT))
+        return menu_font();
+    if (!bold && GetObjectA(menu_font(), sizeof lf, &lf)) {
+        lf.lfWeight = FW_BOLD;
+        bold = CreateFontIndirectA(&lf);
+    }
+    return bold ? bold : menu_font();
+}
+
 static HDC measure_dc;
 static HDC mdc(void)
 {
@@ -707,15 +722,18 @@ static void popup_layout(struct menu *m, int *cx, int *cy)
                 continue;
             int t = tab_at(it->text);
             int n = t < 0 ? (int)strlen(it->text) : t;
+            HGDIOBJ of = SelectObject(mdc(), item_font(it));
             tw = imax(tw, text_w(it->text, n));
             if (t >= 0)
                 aw = imax(aw, text_w(it->text + t + 1, (int)strlen(it->text + t + 1)));
+            SelectObject(mdc(), of);
         }
         if (text)
             w = imax(w, 18 + tw + (aw ? 24 + aw : 0) + 18);
         for (int k = i; k < end; k++) {
             m->it[k].r.left = x;
             m->it[k].r.right = x + w;
+            m->it[k].tab = 18 + tw + 24;
         }
         x += w;
         bottom = imax(bottom, y);
@@ -741,6 +759,13 @@ static int bar_layout(struct menu *m, int width)
         rc_set(&it->r, x, y, x + w, y + h);
         x += w;
     }
+    /* from the first MF_HELP item on they are at the right end */
+    for (int i = 0, by = width - x; i < m->n && by > 0; i++)
+        if (m->it[i].type & MFT_RIGHTJUSTIFY) {
+            for (; i < m->n; i++)
+                if (m->it[i].r.top == y)
+                    rc_off(&m->it[i].r, by, 0);
+        }
     return y + h;
 }
 
@@ -792,7 +817,7 @@ static void draw_item_text(HDC dc, struct mitem *it, RECT *r, int sel, int bar)
     RECT tr = *r, ar = *r;
     if (!bar) {
         tr.left += 18;
-        ar.right -= 18;
+        ar.left += it->tab;
     }
     for (int pass = gray && !sel ? 0 : 1; pass < 2; pass++) {
         /* grayed text is embossed: white one pixel down-right, then gray */
@@ -804,7 +829,7 @@ static void draw_item_text(HDC dc, struct mitem *it, RECT *r, int sel, int bar)
         rc_off(&b, off, off);
         DrawTextA(dc, s, n, &a, f);
         if (t >= 0)
-            DrawTextA(dc, s + t + 1, -1, &b, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            DrawTextA(dc, s + t + 1, -1, &b, DT_SINGLELINE | DT_VCENTER);
     }
 }
 
@@ -966,6 +991,7 @@ static void popup_paint(struct level *l, HDC dc)
             item_bitmap(dc, it, it->bmp, &r, sel, l);
         if (it->sub)
             arrow_glyph(dc, &r, fg);
+        SelectObject(dc, item_font(it));
         draw_item_text(dc, it, &r, sel, 0);
     }
     SelectObject(dc, of);

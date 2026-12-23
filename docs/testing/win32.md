@@ -1231,6 +1231,8 @@ What the texts show, beyond the documentation:
 - Alt+letter opens a popup with its first item selected. Enter on a greyed item ends the menu with nothing.
 - Alt pressed and let go alone selects the bar, or the system menu of a window without one. Left and
   Right go through the system menu too. A letter without an item asks the program (`WM_MENUCHAR`) and ends.
+- A popup's default item is in bold, text after a tab starts at one place in its column, and
+  `MF_HELP` puts an item of the bar and those after it at the right end.
 - The bar is 19 pixels high and `SM_CYMENU` says so.
 
 Not copied: a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
