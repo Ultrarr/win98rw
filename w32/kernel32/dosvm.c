@@ -215,9 +215,10 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
     if (alen > 125)
         return 0;
 
-    /* the caller's environment goes with the program, as Windows gives a
-     * DOS program its parent's (windir, TEMP: DOS setup programs look the
-     * Windows folder up there); one that does not fit: W32RUN's */
+    /* DOSPRMPT's environment goes with the program: windir, TEMP (DOS setup
+     * programs look the Windows folder up there), the system's variables
+     * when a program started it (dos_window in start.c); one that does not
+     * fit: W32RUN's */
     enum { ENVMAX = 0x1000, HDR = 0x210 };
     u32 envn = 0;
     char *es = GetEnvironmentStringsA();

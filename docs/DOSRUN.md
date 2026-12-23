@@ -294,9 +294,11 @@ until the matching 1682h, or 2 s at most, our limit) and AX=168Eh (DX=0/1
 set the program's or the VM's title from ES:DI, 79 and 31 characters at
 most, DX=2/3 read them into ES:DI, CX bytes; AX=1 done). The DOS window
 shows "VM title - program title" (either alone), the program's title
-goes when the program that set it ends. A DOS program that a
-Windows program starts gets that program's environment (`windir`,
-`TEMP`). A Windows program that a DOS program in a window runs (INT 21h
+goes when the program that set it ends. A DOS program that a program
+with windows starts gets the system's environment (`windir`, `TEMP`),
+not that program's changes to its own; one started by a console program
+gets the console program's
+([compared with Windows 98 SE](testing/win32.md#what-a-started-program-gets)). A Windows program that a DOS program in a window runs (INT 21h
 AX=4B00h of a PE or NE file, also from a DPMI client, or `START`) starts
 on the desktop ([cleanroom/winexec.md](cleanroom/winexec.md)).
 
