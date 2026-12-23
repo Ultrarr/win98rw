@@ -40,6 +40,12 @@ void test_scrolls(void);
 /* fields.c */
 void test_fields(void);
 
+/* fieldmenu.c */
+void test_field_menu(void);
+
+/* clicks.c */
+void test_clicks(void);
+
 /* dialogs.c */
 void test_dialogs(void);
 

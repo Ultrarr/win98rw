@@ -125,7 +125,13 @@ EXPORT BOOL WINAPI SetCaretBlinkTime(UINT ms) { return TRUE; }
 
 /* ----------------------------------------------------------------- BUTTON */
 
-struct btn { int check, pushed, focus; HFONT font; };
+struct btn {
+    int check, pushed, focus, held;     /* held: what keeps it down */
+    int quiet;                          /* the focus is no click (BM_SETDONTCLICK) */
+    HFONT font;
+};
+enum { HELD_MOUSE = 1, HELD_KEY };
+#define BM_SETDONTCLICK_ 0x00F8         /* the name and number of later Windows */
 
 static struct btn *B(struct wnd *w) { return (struct btn *)w->ctl; }
 static int btype(struct wnd *w) { return (int)(w->style & BS_TYPEMASK); }
@@ -259,10 +265,12 @@ static void btn_click(struct wnd *w)
 {
     struct btn *b = B(w);
     HWND h = w->h;
+    int check = -1;
     switch (btype(w)) {
-    case BS_AUTOCHECKBOX: b->check = !b->check; btn_redraw(w); break;
-    case BS_AUTO3STATE: b->check = (b->check + 1) % 3; btn_redraw(w); break;
+    case BS_AUTOCHECKBOX: check = !b->check; break;
+    case BS_AUTO3STATE: check = (b->check + 1) % 3; break;
     case BS_AUTORADIOBUTTON:
+        check = 1;
         if (w->parent) {
             /* uncheck the other automatic radio buttons of the group */
             struct wnd *first = w;
@@ -279,13 +287,46 @@ static void btn_click(struct wnd *w)
                 }
             }
         }
-        b->check = 1;
-        w->style |= WS_TABSTOP;
-        btn_redraw(w);
         break;
     }
+    if (check >= 0) {
+        SendMessageA(h, BM_SETCHECK, (WPARAM)check, 0);
+        if (!W(h))
+            return;
+        UpdateWindow(h);
+    }
+    if (GetCapture() == h)
+        ReleaseCapture();
     if (W(h))
         notify_parent(w, BN_CLICKED);
+}
+
+/* The mouse button or the space bar goes down, and up again. The program
+ * hears of the look as BM_SETSTATE, and BM_CLICK is both of the mouse. */
+static void btn_press(struct wnd *w, int by)
+{
+    HWND h = w->h;
+    B(w)->held = by;                    /* the focus alone is no click now */
+    if (by == HELD_MOUSE && !(w->style & WS_DISABLED))
+        SetFocus(h);
+    if (!W(h) || !B(w))
+        return;
+    SetCapture(h);
+    SendMessageA(h, BM_SETSTATE, TRUE, 0);
+}
+static void btn_let_go(struct wnd *w)
+{
+    HWND h = w->h;
+    int was = B(w)->pushed;
+    B(w)->held = 0;
+    if (was)
+        SendMessageA(h, BM_SETSTATE, FALSE, 0);
+    if (!W(h) || !B(w))
+        return;
+    if (was)
+        btn_click(w);
+    else
+        ReleaseCapture();
 }
 
 static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -321,68 +362,64 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case BS_GROUPBOX: return DLGC_STATIC;
         default: return DLGC_BUTTON;
         }
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+    case WM_NCHITTEST:                  /* the inside of a group belongs to its buttons */
         if (btype(w) == BS_GROUPBOX)
-            return 0;
-        SetFocus(h);
-        SetCapture(h);
-        b->pushed = 1;
-        btn_redraw(w);
+            return HTTRANSPARENT;
+        break;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+        btn_press(w, HELD_MOUSE);
         return 0;
     case WM_MOUSEMOVE:
-        if (GetCapture() == h) {
+        if (GetCapture() == h && b->held == HELD_MOUSE) {
             RECT r;
             GetClientRect(h, &r);
             POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
             int in = PtInRect(&r, p);
-            if (in != b->pushed) {
-                b->pushed = in;
-                btn_redraw(w);
-            }
+            if (in || b->pushed)
+                SendMessageA(h, BM_SETSTATE, (WPARAM)in, 0);
         }
         return 0;
     case WM_LBUTTONUP:
-        if (GetCapture() == h) {
-            int was = b->pushed;
-            ReleaseCapture();
-            b->pushed = 0;
-            btn_redraw(w);
-            if (was && W(h))
-                btn_click(w);
-        }
+        if (GetCapture() == h && b->held == HELD_MOUSE)
+            btn_let_go(w);
         return 0;
     case WM_CAPTURECHANGED:
+        b->held = 0;
         if (b->pushed) {
             b->pushed = 0;
             btn_redraw(w);
         }
         return 0;
     case WM_KEYDOWN:
-        if (wp == VK_SPACE && !b->pushed) {
-            b->pushed = 1;
-            btn_redraw(w);
-        }
+        if (wp == VK_SPACE && !b->held)
+            btn_press(w, HELD_KEY);
         return 0;
     case WM_KEYUP:
-        if (wp == VK_SPACE && b->pushed) {
-            b->pushed = 0;
-            btn_redraw(w);
-            btn_click(w);
-        }
+        if (wp == VK_SPACE && b->held == HELD_KEY)
+            btn_let_go(w);
         return 0;
     case WM_SETFOCUS:
         b->focus = 1;
         btn_redraw(w);
-        if ((btype(w) == BS_AUTORADIOBUTTON) && !b->check && (GetKeyState(VK_LBUTTON) & 0x80) == 0)
-            btn_click(w);
-        if (W(h) && (w->style & BS_NOTIFY))
+        if (w->style & BS_NOTIFY)
             notify_parent(w, BN_SETFOCUS);
+        /* a radio button that is not checked tells of a click, but stays
+         * as it is */
+        if (W(h) && B(w) && (btype(w) == BS_RADIOBUTTON || btype(w) == BS_AUTORADIOBUTTON) && !b->check &&
+            b->held != HELD_MOUSE && !b->quiet)
+            notify_parent(w, BN_CLICKED);
+        return 0;
+    case BM_SETDONTCLICK_:
+        b->quiet = wp != 0;
         return 0;
     case WM_KILLFOCUS:
         b->focus = 0;
-        if (GetCapture() == h)
+        if (b->pushed)
+            SendMessageA(h, BM_SETSTATE, FALSE, 0);
+        if (W(h) && GetCapture() == h)
             ReleaseCapture();
-        b->pushed = 0;
+        if (!W(h) || !B(w))
+            return 0;
         btn_redraw(w);
         if (w->style & BS_NOTIFY)
             notify_parent(w, BN_KILLFOCUS);
@@ -405,6 +442,11 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case BM_GETCHECK:
         return b->check;
     case BM_SETCHECK:
+        switch (btype(w)) {
+        case BS_3STATE: case BS_AUTO3STATE: wp = wp > 2 ? 2 : wp; break;
+        case BS_CHECKBOX: case BS_AUTOCHECKBOX: case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: wp = wp != 0; break;
+        default: return 0;              /* nothing to check */
+        }
         if (btype(w) == BS_RADIOBUTTON || btype(w) == BS_AUTORADIOBUTTON) {
             /* Tab goes to the checked one of a group */
             w->style = (w->style & ~WS_TABSTOP) | (wp ? WS_TABSTOP : 0);
@@ -417,8 +459,10 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case BM_GETSTATE:
         return b->check | (b->pushed ? BST_PUSHED : 0) | (b->focus ? BST_FOCUS : 0);
     case BM_SETSTATE:
-        b->pushed = wp != 0;
-        btn_redraw(w);
+        if (b->pushed != (wp != 0)) {
+            b->pushed = wp != 0;
+            btn_redraw(w);
+        }
         return 0;
     case BM_SETSTYLE:
         w->style = (w->style & ~0xFu) | (wp & 0xF);   /* the kind alone */
@@ -426,10 +470,8 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             InvalidateRect(h, NULL, FALSE);
         return 0;
     case BM_CLICK:
-        SendMessageA(h, BM_SETSTATE, TRUE, 0);
-        SendMessageA(h, BM_SETSTATE, FALSE, 0);
-        if (W(h))
-            btn_click(w);
+        SendMessageA(h, WM_LBUTTONDOWN, 0, 0);
+        SendMessageA(h, WM_LBUTTONUP, 0, 0);
         return 0;
     case BM_GETIMAGE: case BM_SETIMAGE:
         return 0;
@@ -929,9 +971,14 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                     if (W(c))
                         SendMessageA(GetParent(c), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(c), BN_CLICKED), (LPARAM)c);
                 } else {
+                    /* the click comes once, from BM_CLICK */
+                    if (cc & DLGC_RADIOBUTTON)
+                        SendMessageA(c, BM_SETDONTCLICK_, TRUE, 0);
                     dlg_go_to(dlg, c);
+                    if (cc & DLGC_RADIOBUTTON)
+                        SendMessageA(c, BM_SETDONTCLICK_, FALSE, 0);
                     if (cc & DLGC_BUTTON)
-                        SendMessageA(c, BM_CLICK, 0, 0);
+                        SendMessageA(c, BM_CLICK, TRUE, 0);
                 }
                 return TRUE;
             }
@@ -982,8 +1029,9 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                 HWND n = GetNextDlgGroupItem(dlg, msg->hwnd, msg->wParam == VK_LEFT || msg->wParam == VK_UP);
                 if (n && n != msg->hwnd) {
                     dlg_go_to(dlg, n);
-                    if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON)
-                        SendMessageA(n, BM_CLICK, 0, 0);
+                    if ((SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON) &&
+                        (GetWindowLongA(n, GWL_STYLE) & 0xF) == BS_AUTORADIOBUTTON && !SendMessageA(n, BM_GETCHECK, 0, 0))
+                        SendMessageA(n, BM_CLICK, TRUE, 0);
                 }
             }
             return TRUE;
