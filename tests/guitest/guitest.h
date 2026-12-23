@@ -31,6 +31,9 @@ void test_sends(void);
 /* defer.c */
 void test_defer(void);
 
+/* paints.c */
+void test_paints(void);
+
 /* dde.c */
 void dde_child_main(HINSTANCE inst);
 void test_dde(void);

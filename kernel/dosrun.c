@@ -30,6 +30,7 @@
  * handover did (struct dosrun_info). */
 #include "dpmi.h"
 #include "kfs.h"
+#include "ifs.h"
 #include "../common/vendor/process.h"
 
 struct dosrun_info {
@@ -239,6 +240,7 @@ int dosrun_out(struct regs *r)
         kprintf("dosrun: no memory to hand the machine over\n");
         return 0;
     }
+    ifs_flush();
     kfs_flush();
     dr_armed = 0;
     memset(&dri, 0, sizeof dri);

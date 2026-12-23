@@ -234,8 +234,9 @@ From the FAT specification:
   writes the long entries and the short one into a run of free entries,
   growing the directory if it has to.
 - Names are made like DOS makes them: upper case (characters 80h and
-  above through the code page's upper case table, INT 21h AX=6502h, that
-  the loader passes), 8.3 truncation, `*` turned into `?`, `.` and `..`
+  above through the upper case table of the registry's OEM code page; it
+  also replaces DOS's own table, INT 21h AX=6502h, when that page is not
+  437), 8.3 truncation, `*` turned into `?`, `.` and `..`
   resolved, characters `"*+,/:;<=>?[\]|` and control characters refused.
 
 ## 5. DOS programs: the redirector (`kfs.c`)
@@ -276,9 +277,13 @@ AH=11h and the CDS):
   (access denied), as with SHARE; otherwise there are no sharing modes.
 - The same file opened by DOS and Win32 programs is one node in the
   kernel: one size, one position per handle, one cluster chain.
+- A write that does not fit on the disk writes nothing and gives a count
+  of 0 without an error, as on Windows 98 SE. The clusters are taken
+  first and given back when they do not suffice.
 - INT 21h calls answered before DOS for these drives: 4408h (fixed
   disk), 4409h (local, not redirected: bit 12 clear), 440Dh with
-  CX=0866h and 6900h (serial number, label, type), 6901h (refused), 32h
+  CX=0866h and 6900h (serial number, label, type), 6901h (refused),
+  7303h (free space with the real clusters of FAT32), 32h
   (the DPB DOS keeps), and the volume locks (section 7).
 
 ## 6. Sectors: INT 13h, 25h and 26h
@@ -357,7 +362,7 @@ the collision when its installer removed a file before copying a new one.
 | 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. 6 makes no handle and is refused on an FSD's drive |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
-| 42Bh | find next: EDI the search record |
+| 42Bh | find next: EDI the search record. The record holds the long name in the OEM code page; a flag says that a character of it has no place there, and KERNEL32 then reads the name from the directory |
 | 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |
 | 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). A failed FLUSH CACHE counts as a transfer failure. KERNEL32 propagates the error to FlushFileBuffers. |
 | 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |

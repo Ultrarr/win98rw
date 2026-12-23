@@ -173,6 +173,7 @@ _Static_assert(sizeof(struct dirent) == 32, "directory entry");
 #define E_GEN 0x1F
 #define E_SHARE 0x20
 #define E_FULL 0x27
+#define E_DIRFULL 0x52             /* no room for a directory entry: ERROR_CANNOT_MAKE */
 #define E_EXISTS 0x50
 #define E_NAME 0x7B                 /* Win32 ERROR_INVALID_NAME: never seen by DOS */
 
@@ -219,6 +220,7 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got);  /* up to want c
 int fat_is_eoc(const struct vol *v, u32 c);
 u32 fat_sector(const struct vol *v, u32 clus);
 void fat_stamp(u16 *date, u16 *time);
+u32 fat_stamp_at(u32 ahead, u16 *date, u16 *time);
 int fat_wild(const u8 *pat);
 int fat_flush_info(struct vol *v);
 
@@ -253,6 +255,9 @@ static inline int kfs_ata_drive(u32 drive)
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
 int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
 u32 kfs_fsd_sectors(u32 drive, u32 start);
+u32 kfs_fsd_type(u32 drive);
+void kfs_codepage(void);
+u32 kfs_fsd_serial(u32 drive);
 int kfs_fsd_part(u32 dev, u32 start);       /* DOS's letter of a FAT partition left to an FSD, else -1 */
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);

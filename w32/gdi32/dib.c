@@ -143,8 +143,9 @@ static void ddb_copy(struct surf *s, void *buf, LONG n, int to_surf)
     }
 }
 
-EXPORT HBITMAP WINAPI CreateBitmap(int w, int h, UINT planes, UINT bpp, const void *bits)
+EXPORT_TURN HBITMAP WINAPI CreateBitmap(int w, int h, UINT planes, UINT bpp, const void *bits)
 {
+    GDI_TURN;
     disp_init();
     if (planes != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32))
         bpp = bpp > 1 ? 8 : 1;
@@ -163,8 +164,9 @@ EXPORT HBITMAP WINAPI CreateBitmapIndirect(const BITMAP *b)
     return CreateBitmap(b->bmWidth, b->bmHeight, b->bmPlanes, b->bmBitsPixel, b->bmBits);
 }
 
-EXPORT HBITMAP WINAPI CreateCompatibleBitmap(HDC h, int w, int ht)
+EXPORT_TURN HBITMAP WINAPI CreateCompatibleBitmap(HDC h, int w, int ht)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return NULL;
@@ -179,8 +181,9 @@ EXPORT HBITMAP WINAPI CreateCompatibleBitmap(HDC h, int w, int ht)
 }
 EXPORT HBITMAP WINAPI CreateDiscardableBitmap(HDC h, int w, int ht) { return CreateCompatibleBitmap(h, w, ht); }
 
-EXPORT LONG WINAPI GetBitmapBits(HBITMAP h, LONG n, void *b)
+EXPORT_TURN LONG WINAPI GetBitmapBits(HBITMAP h, LONG n, void *b)
 {
+    GDI_TURN;
     struct surf *s = bmp(h);
     if (!s)
         return 0;
@@ -191,8 +194,9 @@ EXPORT LONG WINAPI GetBitmapBits(HBITMAP h, LONG n, void *b)
     return imin(n, wb * s->h);
 }
 
-EXPORT LONG WINAPI SetBitmapBits(HBITMAP h, DWORD n, const void *b)
+EXPORT_TURN LONG WINAPI SetBitmapBits(HBITMAP h, DWORD n, const void *b)
 {
+    GDI_TURN;
     struct surf *s = bmp(h);
     if (!s || !b)
         return 0;
@@ -203,8 +207,9 @@ EXPORT LONG WINAPI SetBitmapBits(HBITMAP h, DWORD n, const void *b)
 EXPORT BOOL WINAPI GetBitmapDimensionEx(HBITMAP h, SIZE *s) { s->cx = s->cy = 0; return bmp(h) != NULL; }
 EXPORT BOOL WINAPI SetBitmapDimensionEx(HBITMAP h, int x, int y, SIZE *s) { if (s) s->cx = s->cy = 0; return bmp(h) != NULL; }
 
-EXPORT HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT usage, void **bits, HANDLE sec, DWORD off)
+EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT usage, void **bits, HANDLE sec, DWORD off)
 {
+    GDI_TURN;
     disp_init();
     struct surf t;
     u8 dummy[4];
@@ -272,9 +277,10 @@ EXPORT UINT WINAPI SetDIBColorTable(HDC h, UINT first, UINT n, const RGBQUAD *c)
 }
 
 /* rows start..start+lines of the DIB onto (x, y, w, h) of the DC */
-EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int sy, int sw, int sh,
-                                const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop)
+EXPORT_TURN int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int sy, int sw, int sh,
+                                     const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop)
 {
+    GDI_TURN;
     struct dc *md = dc_get(h);
     if (md && md->mf) {
         mf_stretchdib(md, x, y, w, ht, sx, sy, sw, sh, bits, bmi, usage, rop);
@@ -286,18 +292,22 @@ EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int 
         rle_free(&r);
         return n;
     }
-    struct dc *d = dc_get(h);
-    struct surf s;
-    if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
-        return 0;
-    int X = lx(d, x), Y = ly(d, y);
-    stretch_blit(d, X, Y, lx(d, x + w) - X, ly(d, y + ht) - Y, &s, NULL, sx, sy, sw, sh, rop);
+    struct part part = { 0, 0 };
+    do {
+        struct dc *d = dc_get(h);
+        struct surf s;
+        if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
+            return 0;
+        int X = lx(d, x), Y = ly(d, y);
+        stretch_blit(d, X, Y, lx(d, x + w) - X, ly(d, y + ht) - Y, &s, NULL, sx, sy, sw, sh, rop, turn_ ? &part : NULL);
+    } while (part.more && part_turn(&part, h, NULL, NULL));
     return sh;
 }
 
-EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int sx, int sy, UINT start, UINT lines,
-                                    const void *bits, const BITMAPINFO *bmi, UINT usage)
+EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int sx, int sy, UINT start, UINT lines,
+                                         const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
+    GDI_TURN;
     struct dc *md = dc_get(h);
     if (md && md->mf && bmi && bits && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) &&
         bmi->bmiHeader.biSize <= sizeof(BITMAPV5HEADER) && !rle_is(bmi)) {
@@ -319,6 +329,8 @@ EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int 
         rle_free(&r);
         return n;
     }
+    struct part part = { 0, 0 };
+again:;
     struct dc *d = dc_get(h);
     struct surf s;
     if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
@@ -335,11 +347,15 @@ EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int 
         s.bits = (u8 *)bits + (s.h - 1) * pitch;
         int top = full - sy - (int)ht;                      /* in the full DIB, from the top */
         int first = full - (int)start - (int)lines;         /* top row present in bits */
-        blit(d, lx(d, x), ly(d, y), (int)w, (int)ht, &s, NULL, sx, top - first, (int)w, (int)ht, SRCCOPY);
+        blit(d, lx(d, x), ly(d, y), (int)w, (int)ht, &s, NULL, sx, top - first, (int)w, (int)ht, SRCCOPY,
+             turn_ ? &part : NULL);
     } else {
         s.h = (int)lines;
-        blit(d, lx(d, x), ly(d, y), (int)w, (int)ht, &s, NULL, sx, sy - (int)start, (int)w, (int)ht, SRCCOPY);
+        blit(d, lx(d, x), ly(d, y), (int)w, (int)ht, &s, NULL, sx, sy - (int)start, (int)w, (int)ht, SRCCOPY,
+             turn_ ? &part : NULL);
     }
+    if (part.more && part_turn(&part, h, NULL, NULL))
+        goto again;
     return (int)lines;
 }
 
@@ -389,9 +405,11 @@ static void pal_map(struct surf *dst, struct surf *src, u32 *map)
         map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
 }
 
-/* rows of src into dst, converted to dst's colours (a table for palette
- * sources; the same value when both have the same colours) */
-static void convert_rows(struct surf *dst, int dy0, struct surf *src, int sy0, int n)
+/* n rows of src from y on into dst (row 0 is dst's row dy0), converted to
+ * dst's colours (a table for palette sources; the same value when both
+ * have the same colours). stop: it ends between two rows when the others
+ * are due. The answer is the row it got to. */
+static int convert_rows(struct surf *dst, int dy0, struct surf *src, int y, int n, int stop)
 {
     u32 map[256], v[ROW_CHUNK];
     int pal = src->bpp <= 8;
@@ -404,11 +422,13 @@ static void convert_rows(struct surf *dst, int dy0, struct surf *src, int sy0, i
         for (int i = 0; i < 1 << src->bpp; i++)
             map[i] = (u32)i;
     int w = dst->w < src->w ? dst->w : src->w;
-    for (int y = 0; y < n; y++) {
-        if (sy0 + y < 0 || sy0 + y >= src->h || dy0 + y < 0 || dy0 + y >= dst->h)
+    for (int first = y; y < n; y++) {
+        if (stop && y > first && turn_due())
+            break;
+        if (y >= src->h || dy0 + y < 0 || dy0 + y >= dst->h)
             continue;
         if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
-            const u8 *sp = src->bits + (sy0 + y) * src->pitch;
+            const u8 *sp = src->bits + y * src->pitch;
             u8 *dp = dst->bits + (dy0 + y) * dst->pitch;
             if (src->bpp == 8)
                 for (int x = 0; x < w; x++)
@@ -420,20 +440,23 @@ static void convert_rows(struct surf *dst, int dy0, struct surf *src, int sy0, i
         }
         for (int x = 0; x < w; x += ROW_CHUNK) {
             int k = w - x < ROW_CHUNK ? w - x : ROW_CHUNK;
-            src_pixels(src, sy0 + y, x, k, pal ? map : NULL, v);
+            src_pixels(src, y, x, k, pal ? map : NULL, v);
             if (!pal && !same)
                 for (int i = 0; i < k; i++)
                     v[i] = bmp_color(dst, px_rgb(src, v[i]), 0);
             px_row_put(dst, dy0 + y, x, k, v);
         }
     }
+    return y;
 }
 
-EXPORT int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage)
+/* wait: the program's own code called, so others may run in between. The
+ * bitmap is looked up again then; it may have been deleted. */
+static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage, int wait)
 {
     if (rle_is(bmi)) {
         struct rle_dib r;
-        int n = rle_expand(&r, bmi, bits, usage) ? SetDIBits(h, hb, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage) : 0;
+        int n = rle_expand(&r, bmi, bits, usage) ? set_dibits(h, hb, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage, 0) : 0;
         rle_free(&r);
         return n;
     }
@@ -449,20 +472,33 @@ EXPORT int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const voi
     if (b->is_screen)
         cursor_hide();
     drv_sync();
+    int to = (int)start;
+    s.h = (int)lines;
     if (bmi->bmiHeader.biHeight > 0) {
         /* bottom-up: bits hold rows full-start-lines .. full-start-1 */
-        s.h = (int)lines;
         s.bits = (u8 *)bits + (s.h - 1) * (-s.pitch);
-        convert_rows(b, full - (int)start - (int)lines, &s, 0, (int)lines);
-    } else {
-        s.h = (int)lines;
-        convert_rows(b, (int)start, &s, 0, (int)lines);
+        to = full - (int)start - (int)lines;
+    }
+    if (b->is_screen)
+        wait = 0;
+    struct part part = { 0, 0 };
+    while ((part.rows = convert_rows(b, to, &s, part.rows, s.h, wait)) < s.h) {
+        if (!part_turn(&part, NULL, NULL, hb))
+            break;
+        b = bmp(hb);
     }
     return (int)lines;
 }
 
-EXPORT int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bits, BITMAPINFO *bmi, UINT usage)
+EXPORT_TURN int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
+    GDI_TURN;
+    return set_dibits(h, hb, start, lines, bits, bmi, usage, turn_);
+}
+
+EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bits, BITMAPINFO *bmi, UINT usage)
+{
+    GDI_TURN;
     struct surf *b = bmp(hb);
     if (!b || !bmi)
         return 0;
@@ -514,28 +550,31 @@ EXPORT int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bit
         lines = (UINT)full - start;
     struct surf t = s;
     t.w = imin(s.w, b->w);
+    int from = (int)start;
+    t.h = (int)lines;
     if (hd->biHeight > 0) {
-        t.h = (int)lines;
         t.bits = (u8 *)bits + (t.h - 1) * (-s.pitch);
-        int src_top = full - (int)start - (int)lines;
-        for (int y = 0; y < (int)lines; y++)
-            if (src_top + y >= 0 && src_top + y < b->h && ++copied)
-                for (int x = 0; x < t.w; x++)
-                    px_put(&t, x, y, b->bpp == t.bpp && b->bpp <= 8 ? px_get(b, x, src_top + y)
-                                                                : px_color(&t, px_rgb(b, px_get(b, x, src_top + y))));
-    } else {
-        t.h = (int)lines;
-        for (int y = 0; y < (int)lines; y++)
-            if ((int)start + y < b->h && ++copied)
-                for (int x = 0; x < t.w; x++)
-                    px_put(&t, x, y, b->bpp == t.bpp && b->bpp <= 8 ? px_get(b, x, (int)start + y)
-                                                                : px_color(&t, px_rgb(b, px_get(b, x, (int)start + y))));
+        from = full - (int)start - (int)lines;
+    }
+    int wait = turn_ && !b->is_screen;
+    struct part part = { 0, 0 };
+    for (int y = 0; y < (int)lines; y++) {
+        if (wait && y && turn_due()) {      /* the bitmap may be gone afterwards */
+            if (!part_turn(&part, NULL, NULL, hb))
+                break;
+            b = bmp(hb);
+        }
+        if (from + y >= 0 && from + y < b->h && ++copied)
+            for (int x = 0; x < t.w; x++)
+                px_put(&t, x, y, b->bpp == t.bpp && b->bpp <= 8 ? px_get(b, x, from + y)
+                                                            : px_color(&t, px_rgb(b, px_get(b, x, from + y))));
     }
     return copied;          /* the scan lines there were in the bitmap */
 }
 
-EXPORT HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWORD init, const void *bits, const BITMAPINFO *bmi, UINT usage)
+EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWORD init, const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
+    GDI_TURN;
     disp_init();
     int w = hd->biWidth, ht = hd->biHeight < 0 ? -hd->biHeight : hd->biHeight;
     HBITMAP b;
@@ -550,7 +589,7 @@ EXPORT HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWORD in
         b = bmp_handle(s);
     }
     if (b && (init & CBM_INIT) && bits && bmi)
-        SetDIBits(h, b, 0, (UINT)ht, bits, bmi, usage);
+        set_dibits(h, b, 0, (UINT)ht, bits, bmi, usage, turn_);
     return b;
 }
 

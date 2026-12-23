@@ -219,6 +219,24 @@ static inline void face_prep(const struct face *f, const char *s, int n)
  * 0 if all the glyphs are made already. */
 int tt_ahead(const struct face *f, const u8 *s, int n);
 #define GDI_WAITS() ((u32)__builtin_return_address(0) < 0xB8000000u)   /* below the shared arena, as K32_WAITS */
+/* The timer switches no threads in GDI32. If it found the thread's quantum
+ * over (or a thread of a higher priority due) during a call that the
+ * program's own code made, the others run as the call's last act: with
+ * GDI_TURN at the top of a function, once its result is there and nothing
+ * is left to do but return (obj.c). The function must be one of its own
+ * (EXPORT_TURN): inlined into another it would take that one's caller for
+ * its own. */
+extern const volatile u32 *gdi_owed;    /* KERNEL32's W98RW_TurnAddr */
+extern void (WINAPI *k32_turn)(void);   /* W98RW_TakeTurn; both from disp_init */
+void gdi_turn(void);
+static inline __attribute__((always_inline)) int turn_due(void) { return gdi_owed && *gdi_owed; }
+static inline __attribute__((always_inline)) void turn_end(const int *program)
+{
+    if (*program && turn_due())
+        gdi_turn();
+}
+#define GDI_TURN const int turn_ __attribute__((cleanup(turn_end))) = GDI_WAITS()
+#define EXPORT_TURN __attribute__((noinline)) EXPORT
 int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);
@@ -244,6 +262,7 @@ void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gon
 struct gobj {
     u8 type, stock;
     u16 sel_count;
+    u32 serial;                 /* no other object ever had it: a handle used again is another object */
     union {
         struct pen pen;
         struct brush brush;
@@ -361,10 +380,19 @@ void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
+/* A long picture call in parts. When the others are due (turn_due) the
+ * drawing stops between two rows and says so in more; rows counts the
+ * destination's rows that are done. The call then gives the turn away
+ * (part_turn) and starts again from its handles, past those rows: what it
+ * had looked up before does not count any more. part_turn answers 0 if a
+ * handle no longer names the same object, or a DC has another bitmap: the
+ * call ends there, as if that had happened right after it. */
+struct part { int rows, more; };
+int part_turn(struct part *p, HDC dst, HDC src, HBITMAP b);
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
-          int sx, int sy, int sw, int sh, DWORD rop);
+          int sx, int sy, int sw, int sh, DWORD rop, struct part *part);     /* part: NULL, all at once */
 BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
-                  int sx, int sy, int sw, int sh, DWORD rop);
+                  int sx, int sy, int sw, int sh, DWORD rop, struct part *part);
 /* obj.c: exact scaling for blits and mapping modes */
 u32 scale_div(u32 a, u32 b, u32 d, u32 *rem);
 int mdiv(int a, int n, int dn);

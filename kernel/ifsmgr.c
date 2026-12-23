@@ -726,6 +726,8 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
     ir.length = n;
     ir.pos = pos;
     int e = call(write ? ih->hf.write : ih->hf.read, write ? IFSFN_WRITE : IFSFN_READ, ih->drive, &ir);
+    if (write && n && (e == E_FULL || e == 0x70))
+        return 0;                   /* the disk is full: a count of 0, as kfs.c's node_write */
     if (e)
         return e;
     *done = ir.length <= n ? ir.length : n;
@@ -991,6 +993,8 @@ static void to_fcb(const char *s, u8 *f)
         f[0] = 0x05;
 }
 
+static int ulen(const u16 *s) { int n = 0; while (s[n]) n++; return n; }
+
 static void fill_found(const struct w32find *fd, struct ifs_found *f)
 {
     memset(f, 0, sizeof *f);
@@ -1013,8 +1017,14 @@ static void fill_found(const struct w32find *fd, struct ifs_found *f)
         memset(f->name83, ' ', 11);
         for (u32 k = 0; k < 11 && s[k]; k++)
             f->name83[k] = (u8)s[k];    /* its case stays ("Audio CD") */
-    } else
+    } else {
+        int low = 0;
+        for (u32 k = 0; fd->name[k]; k++)
+            low |= upc(fd->name[k]) != fd->name[k];
         to_fcb(s, f->name83);
+        if (low)
+            memcpy(f->lname, s, sizeof f->lname);
+    }
 }
 
 int ifs_find_first(const char *full, u32 attr, int lfn, u32 *h, struct ifs_found *f)
@@ -1124,7 +1134,13 @@ int ifs_delete(const char *full, int lfn)
 
 int ifs_dir(const char *full, int op, int lfn)
 {
-    return simple(full, lfn, VFN_DIR, IFSFN_DIR, (u8)op, 0);
+    int e = simple(full, lfn, VFN_DIR, IFSFN_DIR, (u8)op, 0);
+    /* VFAT says 52h both for a full disk and for a root directory with no
+     * entry left; programs get "disk full" and "access denied" */
+    u32 spc, bps, total, fr;
+    if (!op && e == E_DIRFULL)
+        e = !ifs_space((full[0] | 0x20u) - 'a', &spc, &bps, &total, &fr) && !fr ? 0x70 : E_ACC;
+    return e;
 }
 
 int ifs_rename(const char *from, const char *to, int lfn)
@@ -1159,8 +1175,27 @@ int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec)
     struct rq *q = rq_new(d);
     if (!q)
         return 8;
+    /* FAT32's call: options 1, the DOS call's structure (INT 21h
+     * AX=7303h) at ir_data. Without it VFAT joins the clusters until
+     * their number fits 16 bits. */
+    struct { u16 size, version; u32 spc, bps, freec, total, rest[6]; } x;
+    memset(&x, 0, sizeof x);
     q->ir.ppath = 0;
+    q->ir.options = 1;
+    q->ir.length = sizeof x;
+    q->ir.data = (u32)&x;
     int e = vcall(d, VFN_GETDISKINFO, IFSFN_GETDISKINFO, q);
+    if (!e && x.size >= 0x14) {
+        *spc = x.spc;
+        *bps = x.bps;
+        *total = x.total;
+        *freec = x.freec;
+        heap_free(q);
+        return 0;
+    }
+    q->ir.options = 0;
+    q->ir.length = q->ir.data = q->ir.pos = q->ir.aux2 = 0;
+    e = vcall(d, VFN_GETDISKINFO, IFSFN_GETDISKINFO, q);
     if (!e) {
         *bps = q->ir.length ? q->ir.length : 512;
         *total = q->ir.pos;
@@ -1228,7 +1263,8 @@ int ifs_label(u32 d, u8 *label11, u32 *serial)
         if (!v->serial)             /* our choice: stable per partition */
             v->serial = v->vrp->partition_offset ^ 0x57393852u;
     }
-    *serial = v->serial;
+    u32 fat = kfs_fsd_serial(d);    /* a FAT volume left to an FSD: its boot sector's */
+    *serial = fat ? fat : v->serial;
     return 0;
 }
 
@@ -1470,6 +1506,20 @@ static void s_dostime(struct sregs *f)
     f->edx = vtd_ms() % 2000;
 }
 
+/* IFSMgr_Get_DOSTimeRounded: EAX points to three dwords, filled with the
+ * time rounded up to the next two-second step (VFAT's time of the last
+ * write), the time and the hundredths of a second past it (the creation
+ * time). Found from what VFAT stored. */
+static void s_dostime_rounded(struct sregs *f)
+{
+    u16 dt, tm;
+    u32 *out = (u32 *)f->eax;
+    fat_stamp_at(2, &dt, &tm);
+    out[0] = (u32)dt << 16 | tm;
+    out[2] = fat_stamp_at(0, &dt, &tm);
+    out[1] = (u32)dt << 16 | tm;
+}
+
 static u64 c_dos_to_win32(u32 dt) { return dos_to_ft(dt >> 16, dt & 0xFFFF); }
 static u32 c_win32_to_dos(u32 lo, u32 hi) { u32 ft[2] = { lo, hi }; return ft_to_dos(ft); }
 
@@ -1545,7 +1595,6 @@ static u32 c_bcs_to_bcs1(u8 *d, const u8 *s, u32 dc, u32 sc, u32 m) { return c_b
 /* name matching (IFSMgr_MetaMatch): UFLG_DOS compares 11-character FCB
  * forms, the others a regular expression of "*" and "?" with the DOS
  * exceptions "*.*" (anything) and a trailing "." (no extension) */
-static int ulen(const u16 *s) { int n = 0; while (s[n]) n++; return n; }
 
 static int star_match(const u16 *p, int pn, const u16 *s, int sn)
 {
@@ -1914,23 +1963,48 @@ static u8 *cp_to_uni_table(int oem)
 
 static u32 conv_ptrs[7];
 
+/* A byte of the upper-case index is the offset of the character's delta in
+ * the table of words. The first five deltas are 0, and the offsets 0..8
+ * that reach only them tell what an unchanged character may do in a name
+ * (read from the tables of Windows 98 SE). VFAT needs the kinds: with all
+ * of them 0 it does not see that "Mixed.Txt" and MIXED.TXT are one entry. */
+static u32 char_kind(u32 c)
+{
+    switch (c) {
+    case 0: return 0;
+    case '/': case '\\': return 1;
+    case '"': case ':': case '<': case '>': case '|': return 2;
+    case ' ': return 3;
+    case '*': return 4;
+    case '?': return 5;
+    case '.': return 6;
+    case '+': case ',': case ';': case '=': case '[': case ']': return 7;
+    }
+    return c < 0x20 || (c >= 0x80 && c < 0xA0) ? 2 : 8;
+}
+
 static u32 c_conversion_tables(void)
 {
     if (conv_ptrs[0])
         return (u32)conv_ptrs;
     u8 *idx = heap_alloc(UPC_N, 1);
-    u16 *delta = heap_alloc(256 * 2, 1);
+    u16 *delta = heap_alloc(256, 1);
     if (!idx || !delta)
         goto fail;
-    u32 nd = 1;                     /* delta 0 first */
+    memset(delta, 0, 256);
+    u32 nd = 5;
     for (u32 c = 0; c < UPC_N; c++) {
         u16 d = (u16)(c - upc((u16)c));
-        u32 k = 0;
-        while (k < nd && delta[k] != d)
+        u32 k = 5;
+        while (d && k < nd && delta[k] != d)
             k++;
-        if (k == nd && nd < 256)
-            delta[nd++] = d;
-        idx[c] = (u8)(k < nd ? k : 0);
+        if (d && k == nd) {
+            if (nd == 128)
+                d = 0;
+            else
+                delta[nd++] = d;
+        }
+        idx[c] = (u8)(d ? 2 * k : char_kind(c));
     }
     conv_ptrs[1] = (u32)uni_to_cp_table(0);
     conv_ptrs[2] = (u32)uni_to_cp_table(1);
@@ -2121,6 +2195,8 @@ static void s_ring0_fileio(struct sregs *f)
             e = kfs_r0_rw(ih->kf, f->edx, (void *)f->esi, f->ecx, wr, &done);
         } else
             e = ifs_rw(f->ebx, f->edx, (void *)f->esi, f->ecx, wr, &done);
+        if (wr && !e && !done && f->ecx)
+            e = ih && ih->kind == 3 ? E_FULL : 0x70;    /* programs get a count of 0, ring 0 the error */
         f->ecx = done;
         if (!e)
             f->eax = done;
@@ -2242,7 +2318,7 @@ void ifs_services(void)
         { 0x34, s_cf },             /* IFSMgr_Get_Drive_Info: not one of ours */
         { 0x35, s_drive_info },     /* IFSMgr_Ring0GetDriveInfo */
         { 0x69, s_run_events },
-        { 0x77, s_dostime },        /* IFSMgr_Get_DOSTimeRounded */
+        { 0x77, s_dostime_rounded },        /* IFSMgr_Get_DOSTimeRounded */
         { 0x7B, s_nc },             /* IFSMgr_Ring0IsCPSingleByte: our code pages are */
     };
     ifs_log = vmm_flag("W98RW_IFSLOG");
@@ -2320,6 +2396,7 @@ u32 ifs_add_fsd(u32 mount_fn, u32 prio) { return add_prov(mount_fn, prio, 0); }
 u64 ifs_dos_to_ft(u32 datetime) { return c_dos_to_win32(datetime); }
 u32 ifs_ft_to_dos(u32 lo, u32 hi) { return c_win32_to_dos(lo, hi); }
 u16 ifs_oem_to_uni(u8 b) { return to_uni(b, 1); }
+u32 ifs_oemcp(void) { cp_init(); return oemcp; }
 u8 ifs_uni_to_oem(u16 c) { return from_uni(c, 1); }
 u16 ifs_upcase(u16 c) { return upc(c); }
 u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem) { return c_meta_match(pat, name, sem); }

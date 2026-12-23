@@ -69,7 +69,7 @@ on the system disk.
 | `MSANALOG`, `MSGAME` | refuse `Sys_Dynamic_Device_Init` | joystick minidrivers, loaded through VJOYD for a device; nothing missing in the log |
 | `PCI` | refuses `Sys_Dynamic_Device_Init` | nothing missing in the log; the kernel enumerates PCI itself |
 | `VFD` | fails init | VFBACKUP (36h), a device of the `VMM32.VXD` bundle |
-| `VFAT` | hung in the original survey | [G04 retest on a second FAT16 volume](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) passes, including DOS and Win32 writes. |
+| `VFAT` | hung in the original survey | [Second volumes with FAT12, FAT16 and FAT32](cleanroom/fatfsd.md#fat12-and-fat32) give programs the answers of Windows 98 SE, including full disks, on the kernel's port driver and through DISKTSD. |
 
 ### Real-mode initialisation
 

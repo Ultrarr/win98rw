@@ -87,7 +87,7 @@ static HWND make(HWND p, DWORD style, int x, int y, int cx, int cy)
 {
     HWND h = CreateWindowExA(0, "GuiDefer", "defer", style, x, y, cx, cy, p, NULL, GetModuleHandleA(NULL), NULL);
     if (!h)
-        fail(246, "a window for DeferWindowPos");
+        fail(214, "a window for DeferWindowPos");
     return h;
 }
 
@@ -147,14 +147,14 @@ static void look(const char *what)
             if (c != want) {
                 char b[160];
                 wsprintfA(b, "defer %s: pixel %d,%d is %06lX, not %06lX", what, x, y, c, want);
-                fail(247, b);
+                fail(215, b);
             }
             n++;
         }
     ReleaseDC(NULL, dc);
 #ifndef DEFER_MAIN
     if (n < 100)
-        fail(247, "defer: the window is covered");
+        fail(215, "defer: the window is covered");
 #endif
 }
 
@@ -163,7 +163,7 @@ static void done(const char *what, const char *want)
     char b[800];
     wsprintfA(b, "defer %s:%s", what, seq);
     if (!same(seq, want))
-        fail(246, b);
+        fail(214, b);
 #ifdef DEFER_MAIN
     note(b);
 #endif
@@ -192,7 +192,7 @@ void test_defer(void)
 {
     WNDCLASSA wc = { 0, proc, 0, 0, GetModuleHandleA(NULL), NULL, NULL, (HBRUSH)GetStockObject(WHITE_BRUSH), NULL, "GuiDefer" };
     if (!RegisterClassA(&wc))
-        fail(246, "register the class of DeferWindowPos");
+        fail(214, "register the class of DeferWindowPos");
     HDWP d;
     RECT r;
     char b[80];
@@ -394,7 +394,7 @@ void test_defer(void)
     }
     wsprintfA(b, "defer: 100 children: %d, %d placed, the parent erased %d times", ok, n, erases);
     if (!ok || n != 100 || erases != 1)
-        fail(248, b);
+        fail(216, b);
     note(b);
     nseq = 0;
     seq[0] = 0;
