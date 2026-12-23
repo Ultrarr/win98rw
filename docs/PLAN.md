@@ -244,6 +244,8 @@ Left:
 - With the [ATI video BIOS on QEMU](testing/radeon.md#with-an-ati-video-bios),
   both systems wait for the RV100 command processor during EnableDevice.
   QEMU does not emulate it.
+- Below 5 MiB of RAM programs start with heavy paging, and below 6 MiB no
+  DOS window opens ([minimum memory](LOW-MEMORY.md)).
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.

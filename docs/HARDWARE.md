@@ -22,7 +22,8 @@ of them), the Pentium MMX build for #2 and #4, the Pentium II/Crusoe
 build for #7, #5, #6, #13 and the secondary tier.
 
 **Main tier:** 486 to Pentium III and Transmeta Crusoe. The Libretto 20CT
-(486, 20 MB, no sound) sets the lower bound for speed and memory.
+(486, 20 MB, no sound) sets the lower bound for speed and memory. What
+starts with less: [LOW-MEMORY.md](LOW-MEMORY.md).
 
 **Secondary tier:** the processors run the same code, but there are no
 good Windows 98 VxDs for ACPI, SATA, USB 2.0 and HD Audio; they come

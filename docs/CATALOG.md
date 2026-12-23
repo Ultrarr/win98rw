@@ -19,6 +19,7 @@
 | [VCPI.md](VCPI.md) | VCPI for DOS extenders that need it (Privateer's JEMM): only when a DOS program has the machine, MS-DOS mode for a program started from the desktop, the functions, the mode switch, `DOSMOUSE.COM`, memory |
 | [SOUNDARB.md](SOUNDARB.md) | the sound card shared by DOS programs and Windows programs: one user at a time, who takes it and when it comes back, the vendor API |
 | [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
+| [LOW-MEMORY.md](LOW-MEMORY.md) | the least RAM for the desktop and DOS windows, against Windows 95 and 98 SE, and what takes the memory |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
 | [GRPCONV.md](GRPCONV.md) | `GRPCONV.EXE`: the program groups old setup programs write to `SETUP.INI` become Start menu shortcuts |
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, the keyboard there, the VBE window function and protected-mode table, full screen and back |
