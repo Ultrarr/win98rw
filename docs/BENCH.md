@@ -5713,6 +5713,24 @@ driver and free it when the call ends. Keep no spare stack.
 This leaves G10b closed in the lab. Production builds keep the
 synchronous wait. Physical 486 timing was not measured.
 
+### G10a after G10c and G10d
+
+On 23 December 2026 the G10a event probe ran again on the kernel of
+#672 with the change of #680 (QEMU 8.2.2, `-cpu 486`, 20 MiB, three fresh boots each):
+
+| Kernel | Order, peer | Order, contexts |
+|---|---|---|
+| Peer lab (`peer.py`) | WGPR 3/3 | WGPR 3/3 |
+| Ordinary build | WGTRP 3/3 | |
+
+W is the wait, G the gate callback, P the peer, R the return and T the
+fallback. The lab gives SE's order, the ordinary build the recorded one,
+and every run passed `peer_check.py`. The anchors of `queue.py` had
+drifted from `kernel/cpu.c` and were updated. QUEUEVXD (orders 123, 231
+and 312) and SCALEVXD (40 waiters on 8 and 20 MiB) then passed as in
+G10c. RACEVXD was not repeated: it needs the lab KERNEL32 of
+`queue_k32.py`, whose anchors are those of #544.
+
 ### G10c three waiters on one semaphore
 
 [Results and hashes](bench/g10c-queue.json) for

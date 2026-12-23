@@ -358,6 +358,7 @@ void ata_init(void)
                     c->slave = (u8)sl;
                     c->changed = 1;
                     model(c->model, id);
+                    memcpy(c->id, id, sizeof c->id);
                     kprintf("ata: CD-ROM %u: %x %s, \"%s\"\n", atapi_count - 1, c->io,
                             sl ? "slave" : "master", c->model);
                 }
@@ -1186,18 +1187,15 @@ void ata_irq_give(u32 ch)
     nien(ch, 1);
 }
 
-/* A command from outside (IOR_IDE_PASS_THROUGH, ios.c) to disk dev, by
+/* A command from outside (IOR_IDE_PASS_THROUGH, ios.c) to drive d, by
  * programmed I/O and polled: r is the task file as in the SMART IOCTL
  * API's IDEREGS (features, count, sector, cylinder low and high,
  * drive/head, command), n the 512-byte sectors that follow at buf. The
  * registers the drive leaves come back in r, with the error register in
  * r[0] and the status in r[6]. 0, 1 if the drive reported an error, -1
  * if it did not answer. */
-int ata_pass(u32 dev, u8 *r, u32 n, void *buf, int write)
+static int pass(const struct ata_dev *d, u8 *r, u32 n, void *buf, int write)
 {
-    if (dev >= ata_count)
-        return -1;
-    struct ata_dev *d = &ata[dev];
     u32 ch = ch_of(d->io);
     u16 io = d->io;
     u8 *p = buf, s;
@@ -1227,6 +1225,20 @@ int ata_pass(u32 dev, u8 *r, u32 n, void *buf, int write)
     for (u32 i = 0; i < 7; i++)
         r[i] = inb(io + 1 + i);     /* the status is read last: no interrupt stays pending */
     return s == 0xFF ? -1 : (s & (ST_ERR | ST_DF)) != 0;
+}
+
+int ata_pass(u32 dev, u8 *r, u32 n, void *buf, int write)
+{
+    return dev < ata_count ? pass(&ata[dev], r, n, buf, write) : -1;
+}
+
+/* the same to CD-ROM drive i: IDENTIFY PACKET DEVICE, say */
+int atapi_pass(u32 i, u8 *r, u32 n, void *buf, int write)
+{
+    if (i >= atapi_count)
+        return -1;
+    struct ata_dev d = { .io = atapi[i].io, .ctl = atapi[i].ctl, .slave = atapi[i].slave };
+    return pass(&d, r, n, buf, write);
 }
 
 /* ------------------------------------------------------------------ ATAPI

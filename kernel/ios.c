@@ -82,6 +82,7 @@ static struct dcb_common *assoc[32];    /* drive number -> DCB (ISP_ASSOCIATE_DC
 static u32 picked;                  /* letters ISP_DRIVE_LETTER_PICK gave out */
 
 static struct iddb *ios_iddb;       /* the DDB of our own port */
+static struct dcb *atapi_dcb[ATAPI_MAX];    /* the CD-ROM drives of the kernel's own driver */
 
 /* The IOS data area (ILB_ios_mem_virt), with room after it: drivers read
  * the DCB chain and the channel claims there. The logical and physical
@@ -172,6 +173,9 @@ static int is_dcb(u32 p)
             return 1;
     for (u32 i = 0; i < 32; i++)
         if ((u32)assoc[i] == p)
+            return 1;
+    for (u32 i = 0; i < ATAPI_MAX; i++)
+        if ((u32)atapi_dcb[i] == p)     /* offered before it has a letter */
             return 1;
     return 0;
 }
@@ -569,6 +573,24 @@ static int cd_changed(struct atapi_dev *c)
     return 1;
 }
 
+/* IOR_IDE_PASS_THROUGH, SMARTVSD.VXD's requests: the client's first usage
+ * dword points to the task file, the data are whole sectors at the
+ * buffer. As on Windows 98 a command the drive refuses is an invalid
+ * command if data were to follow; without data the client reads the
+ * error in the task file. */
+static void ide_pass(struct ior *r, int (*pass)(u32, u8 *, u32, void *, int), u32 dev)
+{
+    if (!r->ureq[0] || ((r->flags & (IORF_CHAR_COMMAND | IORF_SCATTER_GATHER)) && r->xfer_count)) {
+        r->status = IORS_INVALID_COMMAND;
+        return;
+    }
+    int e = pass(dev, (u8 *)r->ureq[0], r->xfer_count, (void *)r->buffer_ptr, !(r->flags & IORF_DATA_IN));
+    if (e < 0)
+        r->status = IORS_DEVICE_ERROR;
+    else if (e && r->xfer_count)
+        r->status = IORS_INVALID_COMMAND;
+}
+
 static void kport_cd(struct iop *iop, u32 i)
 {
     struct ior *r = &iop->ior;
@@ -636,6 +658,9 @@ static void kport_cd(struct iop *iop, u32 i)
     case IOR_FLUSH_DRIVE: case IOR_FLUSH_DRIVE_AND_DISCARD: case IOR_LOCK_MEDIA: case IOR_UNLOCK_MEDIA:
     case IOR_DOS_RESET: case IOR_SPIN_UP: case IOR_SPIN_DOWN: case IOR_CLEAR_QUEUE:
     case IOR_RESTART_QUEUE: case IOR_ABORT_QUEUE:
+        break;
+    case IOR_IDE_PASS_THROUGH:
+        ide_pass(r, atapi_pass, i);
         break;
     default:
         r->status = IORS_INVALID_COMMAND;
@@ -769,20 +794,7 @@ static void __attribute__((used)) kport(struct iop *iop)
             r->status = IORS_INVALID_COMMAND;
             break;
         }
-        /* SMARTVSD.VXD's requests: the client's first usage dword points to
-         * the task file, the data are whole sectors at the buffer. As on
-         * Windows 98 a command the drive refuses is an invalid command
-         * if data were to follow; without data the client reads the
-         * error in the task file. */
-        if (!r->ureq[0] || ((r->flags & (IORF_CHAR_COMMAND | IORF_SCATTER_GATHER)) && r->xfer_count))
-            r->status = IORS_INVALID_COMMAND;
-        else {
-            int e = ata_pass(dev, (u8 *)r->ureq[0], r->xfer_count, (void *)r->buffer_ptr, !(r->flags & IORF_DATA_IN));
-            if (e < 0)
-                r->status = IORS_DEVICE_ERROR;
-            else if (e && r->xfer_count)
-                r->status = IORS_INVALID_COMMAND;
-        }
+        ide_pass(r, ata_pass, dev);
         break;
     default:
         r->status = IORS_INVALID_COMMAND;
@@ -2300,6 +2312,8 @@ static void unload(struct drv *d)
     }
 }
 
+static void atapi_offer(void);
+
 static void boot_drivers(void)
 {
     if (setting_is_off(vmm_getenv("W98RW_IOS"))) {
@@ -2352,6 +2366,7 @@ static void boot_drivers(void)
                 }
             }
         }
+    atapi_offer();
     /* AEP_BOOT_COMPLETE once to every driver; AEP_FAILURE unloads it */
     for (u32 i = 0; i < ndrv; i++) {
         struct drv *d = &drvs[i];
@@ -2371,22 +2386,23 @@ static void boot_drivers(void)
 }
 
 /* The kernel's CD-ROM drives that no port driver took: a physical DCB
- * each, with a drive letter of its own (it has no partitions). */
-static void atapi_dcbs(void)
+ * each. atapi_make runs before AEP_BOOT_COMPLETE, atapi_dcbs after the
+ * disks' volumes have their letters. */
+static void atapi_make(void)
 {
     for (u32 i = 0; i < atapi_count; i++) {
         struct atapi_dev *a = &atapi[i];
-        if (a->taken)
+        if (a->taken || atapi_dcb[i])
             continue;
-        u32 l = pick_letter();
-        struct dcb *d = l < 26 ? dcb_alloc(DCB_ALLOC) : NULL;
+        struct dcb *d = dcb_alloc(DCB_ALLOC);
         if (!d)
             return;
         d->c.unit_number = (u8)i;
         d->c.device_type = DCB_type_cdrom;
         d->c.device_flags |= BDF_Removable;
+        d->c.device_flags2 = DCB_DEV2_ATAPI;
         d->c.apparent_blk_shift = 11;
-        d->c.drive_lttr_equiv = (u8)l;
+        d->c.drive_lttr_equiv = 0xFF;
         d->bus_type = DCB_BUS_ESDI;
         d->max_xfer_len = (SGD_MAX - 2) * 4096;
         d->max_sg_elements = SGD_MAX;
@@ -2395,6 +2411,9 @@ static void atapi_dcbs(void)
         d->bdd.flags = d->c.device_flags;
         d->bdd.apparent_blk_size = 2048;
         d->port_specific = ATAPI0 + i;
+        d->unit_on_ctl = a->slave;
+        d->c.eid = (u32)a->id;
+        d->c.eid_len = 1;
         memset(d->vendor_id, ' ', sizeof d->vendor_id);
         memcpy(d->vendor_id, "GENERIC ", 8);
         memset(d->product_id, ' ', sizeof d->product_id);
@@ -2403,11 +2422,40 @@ static void atapi_dcbs(void)
         memcpy(d->rev_level, "W98R", 4);
         memcpy(d->port_name, "KERNEL  ", 8);
         cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+        atapi_dcb[i] = d;
+    }
+}
+
+/* Our choice: of the layers above only DRP_VSD_9 is told of these drives,
+ * where SMARTVSD.VXD lists the drives it can ask (it takes none after
+ * AEP_BOOT_COMPLETE). Windows 98's CD-ROM drivers would stay for them, and
+ * need a port driver that takes SCSI requests. */
+static void atapi_offer(void)
+{
+    atapi_make();
+    for (u32 i = 0; i < atapi_count; i++)
+        for (u32 k = 0; k < nreg && atapi_dcb[i]; k++)
+            if (regs[k].layer == DRP_VSD_9_BIT && !regs[k].d->dead)
+                send_dcb_aep(regs[k].d, AEP_CONFIG_DCB, DRP_VSD_9_BIT, atapi_dcb[i], first_ddb(regs[k].d));
+}
+
+/* a drive letter of its own for each (it has no partitions) */
+static void atapi_dcbs(void)
+{
+    atapi_make();
+    for (u32 i = 0; i < atapi_count; i++) {
+        struct dcb *d = atapi_dcb[i];
+        if (!d)
+            continue;
+        u32 l = pick_letter();
+        if (l >= 26)
+            return;
+        d->c.drive_lttr_equiv = (u8)l;
         dcb_link(d);
         assoc[l] = &d->c;
         picked |= 1u << l;
         d->c.cassoc++;
-        a->changed = 0;             /* the disc in the drive now is the first one */
+        atapi[i].changed = 0;       /* the disc in the drive now is the first one */
         kprintf("ios: %c: is CD-ROM drive %u (DCB %p), through the kernel's driver\n", 'A' + l, i, d);
     }
 }

@@ -110,6 +110,8 @@ static void (WINAPI *w_unmap)(segptr);
 #define PIECE_MAX 4096
 #define PIECE_WAVE_MAX 7680             /* 40 ms at 48 kHz, 16-bit stereo */
 #define ASK_MS 2                        /* WODM_GETPOS no more often (EAPCI.VXD stops the card's DMA for it) */
+#define SHORT_MS 20                     /* the program wrote nothing for so long: its last short piece must not
+                                         * wait, ES1688.DRV fills blocks of 125 ms up to 250 ms ahead */
 #define STUCK_MS 100                    /* no header out and the count still: all is played */
 
 struct side {
@@ -129,6 +131,7 @@ struct side {
     u32 raw_from;                       /* the same, by the count before the card started (again) */
     u32 heard;                          /* bytes played, by the driver's count */
     u32 count, count_ms;                /* that count and when it last moved */
+    u32 written, written_ms;            /* card.written and when it last grew */
     u32 asked_ms;                       /* when the driver was asked for it, 0: not since the open */
     u8 holds;                           /* headers come back before they are played */
     struct hdr16 h[NQ];
@@ -531,8 +534,9 @@ static int send_piece(struct side *s)
         u32 left = (int)(card.written - s->sent) > 0 ? card.written - s->sent : 0;
         if (nb > left)
             nb = left;
-        if (!nb || (nb < s->piece && s->next + nb < s->size && s->head - s->tail >= s->nq / 2))
-            return 0;                   /* a short piece only when there is little out */
+        if (!nb || (nb < s->piece && s->next + nb < s->size && s->head - s->tail >= s->nq / 2 &&
+                    now_ms() - s->written_ms < SHORT_MS))
+            return 0;                   /* a short piece only when there is little out or no more comes */
     }
     struct hdr16 *h = &s->h[k];
     u32 keep = h->flags & WHDR_PREPARED;
@@ -654,6 +658,10 @@ static void service(struct side *s, DWORD owner)
         back -= s->h[i % s->nq].len;
     if ((int)(back - h) > (int)s->piece)
         s->holds = 1;                   /* less than all its blocks leaves gaps */
+    if (card.written != s->written) {
+        s->written = card.written;
+        s->written_ms = now_ms();
+    }
     int few = ext_pid && !s->holds;
     u32 nq = few ? NQ_FEW : s->nq;
     s->piece = piece_of(s, few ? PIECE_MS : PIECE_WAVE_MS);
@@ -687,8 +695,8 @@ static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
     s->frame = frame;
     s->piece = piece_of(s, PIECE_MS);
     s->next = s->done = s->head = s->tail = 0;
-    s->sent = s->from = s->raw_from = s->heard = s->count = 0;
-    s->count_ms = now_ms();
+    s->sent = s->from = s->raw_from = s->heard = s->count = s->written = 0;
+    s->count_ms = s->written_ms = now_ms();
     s->asked_ms = 0;
     for (int i = 0; i < NQ; i++)
         s->h[i].flags = 0;

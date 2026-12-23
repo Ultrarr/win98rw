@@ -195,8 +195,18 @@ As the DDK describes, by the DRP's registration type:
   A command that the drive refuses ends with status 16h (Win32 error 22
   through `IOSMapIORSToI21`) if data were to follow, and with success if
   not: the client looks at the registers. The kernel's port routine
-  polls the command and does not look at what it does to the disk. It
-  serves disks only; the kernel's CD-ROM drives refuse the function.
+  polls the command and does not look at what it does to the disk. The
+  kernel's CD-ROM drives serve it too (#680): IDENTIFY PACKET DEVICE
+  (A1h) from the words read at the start, other commands as for a disk.
+- SMARTVSD.VXD counts a CD-ROM drive only if its DCB has bit 1 of
+  `DCB_device_flags2` set, as ESDI_506.PDR sets it for an ATAPI drive,
+  and only if it gets `AEP_CONFIG_DCB` before `AEP_BOOT_COMPLETE`; later
+  drives are not in its table (seen by comparing the DCBs and the order
+  of the events). So the kernel makes the DCBs of its CD-ROM drives
+  before boot complete and offers them to the drivers of layer 17
+  (`DRP_VSD_9`) only. Our choice: SE's CD-ROM class drivers (CDTSD,
+  CDVSD) would take the drives as well and need a port driver that
+  serves SCSI requests; they still unload, and ISOFS serves the drive.
 - The data of a request is, in order of preference: the scatter/gather
   list IOS built or converted (byte counts), else the client's list in
   the buffer (`IORF_SCATTER_GATHER`, BlockDev pairs of count then buffer

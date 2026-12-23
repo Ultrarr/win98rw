@@ -56,6 +56,7 @@ struct atapi_dev {
     u8 changed;                     /* a new disc since IOS last asked (sense UNIT ATTENTION) */
     u32 blocks;                     /* the disc's capacity, 0 if not known (no disc) */
     char model[41];
+    u16 id[256];                    /* IDENTIFY PACKET DEVICE, as the drive answered at the start */
 };
 extern struct atapi_dev atapi[ATAPI_MAX];
 extern u32 atapi_count;
@@ -64,6 +65,7 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf);   /* n 2048-byte blocks */
 u32 atapi_audio(u32 i, const u8 *cdb, void *buf, u32 len);   /* CD audio commands (ata.c) */
 u32 atapi_toc(u32 i, void *buf, u32 len);   /* READ TOC, MSF (format 0) */
 u32 atapi_ready(u32 i);             /* TEST UNIT READY, and the capacity then */
+int atapi_pass(u32 i, u8 *regs, u32 n, void *buf, int write);    /* a program's command, as ata_pass */
 int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 
 /* the kernel's disks: ata[] numbers 0..ATA_MAX-1, then USB mass storage
