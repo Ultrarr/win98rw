@@ -373,6 +373,7 @@ const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y)
 
 static void begin(struct dc *d)
 {
+    d->s->drawn++;
     if (d->s->is_screen) {
         cursor_hide();
         drv_sync();
@@ -982,6 +983,7 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
 /* Share the inline pixel and raster operation helpers above. */
 #include "draw/shapes.inc"
 #include "draw/text.inc"
+#include "draw/scale.inc"
 #include "draw/blit.inc"
 
 /* the first pixel from x to end (excluded) that is v (is) or is not v */

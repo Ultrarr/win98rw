@@ -156,8 +156,11 @@ heap, dwHeight, ddsCaps (surfaces that must not go there), ddsCapsAlt.
 
 A table's `dwFlags` bit n says entry n is a 32-bit function to call. An
 entry whose bit is clear may hold the driver's 16-bit function
-(observed: `DestroyDriver`), which a 32-bit DirectDraw does not call
-(our choice).
+(observed: `DestroyDriver`), which DDRAW.DLL does not call. GDI32 calls a 16-bit
+`DestroyDriver` when the last program that used DirectDraw has ended and it wants
+[bitmaps in video memory](win16-display.md#bitmaps-in-video-memory) again (`W16_DDDestroyDriver`). The
+argument is a 16:16 pointer to `DDHAL_DESTROYDRIVERDATA`: lpDD (16:16, to a zeroed structure, as the
+program's own is gone), ddRVal, the function. Before that call S3MM.DRV refused every bitmap.
 
 ## 5. The 32-bit callbacks
 
