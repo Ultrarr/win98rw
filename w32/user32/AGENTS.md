@@ -9,6 +9,9 @@ A message can destroy or move the target before a call returns.
 Recheck handles and paint state across callbacks. For cross-process DDE
 use the [specification](../../docs/cleanroom/dde.md).
 
+A new way to change a window, the focus or a control's state also tells
+WinEvents: `ev()` in `user.h`, the order in `tools/apiprobe/events.c`.
+
 Use `make build-user32` and `make test-user32`. For the EDIT control,
 start with `make test-user32-edit`. GUITEST's child and thread
 checks live in `tests/guitest/process.c` and DDE checks in `tests/guitest/dde.c`.

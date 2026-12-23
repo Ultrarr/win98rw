@@ -76,7 +76,7 @@ Success requires the expected markers and emulator exit status.
 | `test-dpmi` | DPMITEST including /B and /K |
 | `test-kernel32` | W32TEST, CONTEST and DBGTEST |
 | `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C, HATCHPRB /C, PATHPRB /C and FONTPRB /C also run for GDI32 |
-| `test-apis` | APIPROBE /C: [less common exports](testing/win32.md#less-common-exports) of KERNEL32 and GDI32 |
+| `test-apis` | APIPROBE /C: [less common exports](testing/win32.md#less-common-exports) of KERNEL32, GDI32 and USER32 |
 | `test-dlls` | DLLPROB: [DLLs of the same name](testing/win32.md#dlls-of-the-same-name) in several folders |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
 | `test-dosloop` | DOSCYCLE: a DOS window opened and closed ten times and once more, free memory after each close and a window that still answers; on the 486 build the machine has 8 MiB, the smallest size tested automatically ([minimum memory](LOW-MEMORY.md)) |

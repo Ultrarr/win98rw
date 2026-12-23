@@ -22,3 +22,6 @@ void icons_child(void);
 void subst(void);                           /* subst.c */
 void levels(const char *me);                /* levels.c */
 void fatal(void);
+void user(const char *me, const char *only, int pics);     /* user.c */
+void victim(int how);
+void events(const char *only);               /* events.c */

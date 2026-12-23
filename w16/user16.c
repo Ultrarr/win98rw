@@ -393,7 +393,7 @@ static u32 SysErrorBox16(struct w16frame *f)
     if (w16_trace)              /* traced runs are headless test runs */
         return 1;
     int l = w16_lock_drop();
-    u32 r = (u32)U(int, W98RW_SysErrorBox, (LPCSTR, LPCSTR, UINT, UINT, UINT), P(f, 10), P(f, 6), A(f, 4), A(f, 2), A(f, 0));
+    u32 r = (u32)U(int, SysErrorBox, (LPCSTR, LPCSTR, UINT, UINT, UINT), P(f, 10), P(f, 6), A(f, 4), A(f, 2), A(f, 0));
     w16_lock_take(l);
     return r;
 }

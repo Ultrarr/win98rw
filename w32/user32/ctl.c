@@ -91,28 +91,39 @@ EXPORT BOOL WINAPI CreateCaret(HWND h, HBITMAP bmp, int cx, int cy)
     caret.cy = cy > 0 ? cy : 16;
     caret.x = caret.y = 0;
     caret.hide = 1;
+    ev(EVENT_OBJECT_CREATE, h, OBJID_CARET, 0);
     return TRUE;
 }
 EXPORT BOOL WINAPI DestroyCaret(void)
 {
+    HWND h = caret.h;
+    int seen = h && !caret.hide;
     caret_off();
     memset(&caret, 0, sizeof caret);
+    if (seen)
+        ev(EVENT_OBJECT_HIDE, h, OBJID_CARET, 0);
+    if (h)
+        ev(EVENT_OBJECT_DESTROY, h, OBJID_CARET, 0);
     return TRUE;
 }
 EXPORT BOOL WINAPI ShowCaret(HWND h)
 {
     if (!caret.h || (h && h != caret.h))
         return FALSE;
-    if (caret.hide > 0 && !--caret.hide)
+    if (caret.hide > 0 && !--caret.hide) {
         caret_on();
+        ev(EVENT_OBJECT_SHOW, caret.h, OBJID_CARET, 0);
+    }
     return TRUE;
 }
 EXPORT BOOL WINAPI HideCaret(HWND h)
 {
     if (!caret.h || (h && h != caret.h))
         return FALSE;
-    if (!caret.hide++)
+    if (!caret.hide++) {
         caret_off();
+        ev(EVENT_OBJECT_HIDE, caret.h, OBJID_CARET, 0);
+    }
     return TRUE;
 }
 EXPORT BOOL WINAPI SetCaretPos(int x, int y)
@@ -126,6 +137,7 @@ EXPORT BOOL WINAPI SetCaretPos(int x, int y)
     caret.x = x; caret.y = y;
     if (was)
         caret_on();
+    ev(EVENT_OBJECT_LOCATIONCHANGE, caret.h, OBJID_CARET, 0);
     return TRUE;
 }
 EXPORT BOOL WINAPI GetCaretPos(POINT *p)
@@ -321,12 +333,14 @@ static void btn_click(struct wnd *w)
 static void btn_press(struct wnd *w, int by)
 {
     HWND h = w->h;
+    SetCapture(h);
+    if (!W(h) || !B(w))
+        return;
     B(w)->held = by;                    /* the focus alone is no click now */
     if (by == HELD_MOUSE && !(w->style & WS_DISABLED))
         SetFocus(h);
     if (!W(h) || !B(w))
         return;
-    SetCapture(h);
     SendMessageA(h, BM_SETSTATE, TRUE, 0);
 }
 static void btn_let_go(struct wnd *w)
@@ -474,6 +488,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (b->check != (int)wp) {
             b->check = (int)wp;
             InvalidateRect(h, NULL, FALSE);
+            ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         }
         return 0;
     case BM_GETSTATE:
@@ -482,12 +497,14 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (b->pushed != (wp != 0)) {
             b->pushed = wp != 0;
             btn_redraw(w);
+            ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         }
         return 0;
     case BM_SETSTYLE:
         w->style = (w->style & ~0xFu) | (wp & 0xF);   /* the kind alone */
         if (lp)
             InvalidateRect(h, NULL, FALSE);
+        ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         return 0;
     case BM_CLICK:
         SendMessageA(h, WM_LBUTTONDOWN, 0, 0);
@@ -534,6 +551,7 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_NCCREATE:
         w->ctl = mem_alloc(sizeof(struct stat));
+        w->quiet = 1;
         /* the sunken border and the etched lines are a static edge */
         if ((w->style & SS_SUNKEN) || (w->style & SS_TYPEMASK) == SS_ETCHEDHORZ ||
             (w->style & SS_TYPEMASK) == SS_ETCHEDVERT)
@@ -1144,6 +1162,7 @@ INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
     INT_PTR r = quit ? LOWORD(GetWindowLongA(dlg, DWL_DEFID_)) : GetWindowLongA(dlg, DWL_RESULT_);
     if (quit && !r)
         r = IDOK;                       /* Windows 98 has the default button's ID there */
+    ev(EVENT_SYSTEM_DIALOGEND, dlg, OBJID_WINDOW, 0);
     DestroyWindow(dlg);
     return r;
 }
@@ -1274,6 +1293,8 @@ static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
+static const char *btn_name(int id, WORD lang);
+const char *box_word(int id) { return btn_name(id, 0); }     /* sysbox.c */
 static const char *btn_name(int id, WORD lang)
 {
     switch (id) {
@@ -1308,34 +1329,6 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     }
     int def = (int)((type & MB_DEFMASK) >> 8);
     return box_run(owner, b, caption, def < b.n ? def : 0, lang);
-}
-
-/* USER's SysErrorBox (16-bit, w16/user16.c): up to three buttons of any
- * kind, SEB_* with 8000h for the default one. Returns which, 1 to 3. */
-EXPORT int WINAPI W98RW_SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UINT b3)
-{
-    static const u8 ids[] = { 0, IDOK, IDCANCEL, IDYES, IDNO, IDRETRY, IDABORT, IDIGNORE, IDCLOSE };
-    UINT s[3] = { b1, b2, b3 };
-    int def = 0, place[3];
-    wnd_init();
-    struct mbox b = { text ? text : "", MB_SYSTEMMODAL, .n = 0 };
-    dbgout("user32: SysErrorBox \"%s\": %s\n", caption ? caption : "", b.text);
-    for (int i = 0; i < 3; i++) {
-        UINT k = s[i] & 0xF;
-        if (!k || k >= sizeof ids)
-            continue;
-        if (s[i] & 0x8000)
-            def = b.n;
-        place[b.n] = i + 1;
-        b.ids[b.n++] = ids[k];
-    }
-    if (!b.n)
-        return 0;
-    int r = box_run(NULL, b, caption, def, 0);
-    for (int i = 0; i < b.n; i++)
-        if (b.ids[i] == r)
-            return place[i];
-    return 0;
 }
 
 /* The box itself: button def is the default one; returns the id pressed. */

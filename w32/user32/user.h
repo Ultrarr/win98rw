@@ -85,6 +85,8 @@ struct wnd {
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
     unsigned char was_active;       /* it has been the active window */
     unsigned char above;            /* a move in the Z order: it was above the window that moves */
+    unsigned char quiet;            /* a text change is no WinEvent (STATIC) */
+    unsigned char parts;            /* EVENT_OBJECT_REORDER in the next SetWindowPos: 1, or 2 if the client area changes */
     unsigned char flashed;          /* FlashWindow: the caption shows the other state */
     unsigned char gdone;            /* the same, of an owner's group (position.inc): already put, */
     int oz, nz;                     /* the places before and after, */
@@ -224,6 +226,29 @@ HBRUSH sysbrush(int i);
 void draw_edge(HDC dc, RECT *r, UINT edge, UINT flags);
 void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
 
+/* rare98.c */
+#define WM_SHOWASYNC 0x10018u           /* ShowWindowAsync: never given to a program */
+extern DWORD input_blocker;             /* BlockInput: the thread that holds input back */
+extern ULONG_PTR pointer_extra;
+void pointer_place(int x, int y);       /* for GetMouseMovePoints */
+void rare_end(DWORD pid, DWORD tid);
+void colours_end(DWORD pid);            /* draw.c: SetSysColorsTemp */
+
+/* WinEvents (winevent.c): event of object obj (OBJID_*) of window h, or of
+ * its element child. An in-context hook runs inside: look the window up
+ * again after it. */
+extern int ev_hooks, ev_quiet;
+void ev_tell(DWORD event, HWND h, LONG obj, LONG child);
+static inline void ev(DWORD event, HWND h, LONG obj, LONG child)
+{
+    if (ev_hooks)
+        ev_tell(event, h, obj, child);
+}
+void ev_deliver(void);
+void ev_capture(HWND from, HWND to);    /* the mouse capture went on */
+void ev_end(DWORD pid, DWORD tid);
+int has_queue(int make);                /* msg.c: this thread has looked for messages (make: does now) */
+
 /* hooks, window regions, mouse tracking (hook.c) */
 int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
@@ -267,6 +292,10 @@ void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 u
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 
+const char *box_word(int id);           /* ctl.c: a message box's button, by its ID* */
+enum { END_TEXT, END_BUTTON, END_CANCEL };
+const char *end_word(int k);            /* taskman.c: the words of EndTask's question */
+
 /* caret (ctl.c) */
 int caret_away(struct wnd *w);          /* from the pixels of w; says if caret_back() has to follow */
 void caret_back(void);
@@ -298,6 +327,7 @@ void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */
 void WINAPI W98RW_UserScreenRestored(void);
 void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp);
+void cursors_back(void);              /* res.c: the system's own shapes again */
 void icons_end(DWORD pid);           /* res.c: a process ended */
 HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */

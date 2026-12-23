@@ -91,7 +91,9 @@ static int is_off(const char *v)
 int tt_system(void)
 {
     char v[16];
+    DWORD was = GetLastError();         /* the program's */
     DWORD n = GetEnvironmentVariableA("W98RW_TRUETYPE", v, sizeof v);
+    SetLastError(was);
     return !(n && n < sizeof v && is_off(v));
 }
 

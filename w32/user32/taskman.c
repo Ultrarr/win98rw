@@ -22,28 +22,43 @@
 #include "../../common/vendor/files.h"
 #include "../../common/vendor/msgsrv.h"
 
-enum { T_TITLE, T_END, T_DOWN, T_CANCEL, T_HUNG, T_N };
+enum { T_TITLE, T_END, T_DOWN, T_CANCEL, T_HUNG, T_ASK, T_N };
 static const char *const en[T_N] = {
     [T_TITLE] = "Close Program", [T_END] = "&End Task", [T_DOWN] = "&Shut Down",
     [T_CANCEL] = "Cancel", [T_HUNG] = " [Not responding]",
+    [T_ASK] = "The program may be busy or may have stopped working.\r\n\r\n"
+              "Cancel leaves it as it is.\r\n\r\n"
+              "End Task closes it at once; what it has not saved is lost.",
 };
 static const char *const ru_utf8[T_N] = {
     [T_TITLE] = "Завершение работы программы", [T_END] = "&Снять задачу", [T_DOWN] = "&Завершить работу",
     [T_CANCEL] = "Отмена", [T_HUNG] = " [не отвечает]",
+    [T_ASK] = "Программа занята или перестала работать.\r\n\r\n"
+              "Отмена: оставить её как есть.\r\n\r\n"
+              "Снять задачу: закрыть её сейчас, несохранённые данные пропадут.",
 };
-static char words[T_N][64];
+static char words[T_N][200];
 
 static void load_words(void)
 {
     WORD lang = GetUserDefaultLangID();
     int ru = PRIMARYLANGID(lang) == LANG_RUSSIAN && GetACP() == 1251;
     for (int i = 0; i < T_N; i++) {
-        WCHAR w[64];
+        WCHAR w[200];
         int n;
-        if (!ru || (n = MultiByteToWideChar(CP_UTF8, 0, ru_utf8[i], -1, w, 64)) <= 0 ||
+        if (!ru || (n = MultiByteToWideChar(CP_UTF8, 0, ru_utf8[i], -1, w, 200)) <= 0 ||
             !WideCharToMultiByte(CP_ACP, 0, w, n, words[i], sizeof words[i], NULL, NULL))
             lstrcpynA(words[i], en[i], sizeof words[i]);
     }
+}
+
+/* the words of EndTask's question (sysbox.c) */
+const char *end_word(int k)
+{
+    static const u8 at[] = { [END_TEXT] = T_ASK, [END_BUTTON] = T_END, [END_CANCEL] = T_CANCEL };
+    if (!words[0][0])
+        load_words();
+    return words[at[k]];
 }
 
 #define ID_LIST 100

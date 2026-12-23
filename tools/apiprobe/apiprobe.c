@@ -1183,6 +1183,12 @@ void WINAPI start(void)
     }
     if (has(cmd, " /FATAL"))
         fatal();
+    for (int i = 0; i < 3; i++) {
+        char opt[12];
+        wsprintfA(opt, " /VICTIM%d", i);
+        if (has(cmd, opt))
+            victim(i);
+    }
     if (has(cmd, " /ICONS"))
         icons_child();
     GetModuleFileNameA(0, me, sizeof me);
@@ -1201,6 +1207,7 @@ void WINAPI start(void)
     if (group(cmd, "stubs")) {
         stubs(k32, stubs_kernel32, sizeof stubs_kernel32 / sizeof stubs_kernel32[0]);
         stubs(gdi, stubs_gdi32, sizeof stubs_gdi32 / sizeof stubs_gdi32[0]);
+        stubs(GetModuleHandleA("USER32.DLL"), stubs_user32, sizeof stubs_user32 / sizeof stubs_user32[0]);
     }
     if (group(cmd, "process"))
         process();
@@ -1236,6 +1243,15 @@ void WINAPI start(void)
         subst();
     if (group(cmd, "levels"))
         levels(me);
+    if (group(cmd, "user")) {
+        const char *only = "";          /* /G:user:name runs one part */
+        for (const char *p = cmd; *p; p++)
+            if (p[0] == ':' && p[1] == 'u' && p[2] == 's' && p[3] == 'e' && p[4] == 'r' && p[5] == ':')
+                only = p + 6;
+        user(me, only, has(cmd, " /P"));
+    }
+    if (group(cmd, "events"))
+        events(has(cmd, ":ao") ? "ao" : has(cmd, ":ai") ? "ai" : has(cmd, ":rules") ? "r" : "");
     if (group(cmd, "settings"))
         settings();
     if (group(cmd, "fibers"))
