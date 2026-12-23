@@ -573,6 +573,7 @@ u16 dpmi_nest_ret(u32 *off);
 void vmm_nest_pm_return(struct regs *r);
 int dpmi_ss_big(u16 sel);
 int dpmi_sys_handler(u8 vec);
+u32 vmm_map_phys_user(u32 phys, u32 n);
 int dpmi_debug_trap(struct regs *r);     /* vector 1: watchpoints (INT 31h 0B00h) */
 void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vflat_available(void);
