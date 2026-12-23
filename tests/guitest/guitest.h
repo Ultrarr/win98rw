@@ -71,6 +71,7 @@ void test_params(void);
 /* updates.c */
 void test_updates(void);
 /* mdi.c */
+void test_saves(void);
 void test_mdi(void);
 
 /* edits.c */

@@ -1526,6 +1526,37 @@ Not copied: `SWP_NOCOPYBITS` invalidates the whole window here, on SE only the p
 in `wParam` after a part of a parent was validated is 1 here where SE gives the rectangle of the window. SE chooses the window
 of a mouse message when the program reads it, win98rw when the mouse moves.
 
+### The picture under a window
+
+GUITEST check 109 ([saves.c](../../tests/guitest/saves.c), alone `make build/SAVETEST.EXE`) shows a window with
+`CS_SAVEBITS` and one without over another window, lets something happen, takes it away and records the paint messages
+and pixels below. Dialogs, menus and combo lists have the style. Its checksums are of Windows 98 SE.
+`wnd/saves.inc` keeps the pictures.
+
+- When a top-level window of such a class is shown, the screen under it is kept. When it is hidden, destroyed, moved or
+  sized, this is put back, and the windows below get no message.
+- What changed below meanwhile is painted as usual, and only that. It counts as changed when a window below had an area
+  invalidated (even if it was validated again), drew there through any DC, was shown, hidden, moved or sized, or
+  scrolled (then all of it). Drawing on the screen's DC counts too.
+- To be covered by a third window does no harm, unless that one had no picture and goes first: then the area it leaves
+  counts as changed.
+- A window that was moved or sized has no picture any more, and is painted anew itself.
+- There is no picture for a child window, with `WS_EX_TRANSPARENT`, after `SWP_NOREDRAW`, for a window that was partly
+  covered when it was shown, nor for one as large as the screen. `SetClassLong` changes nothing for windows that are up.
+- Without the style only the uncovered area is painted.
+- `EnableWindow` alone invalidates nothing.
+
+win98rw's own rules: a change of the screen's mode drops all pictures. One of more than 16 KB is only kept when it takes
+at most an eighth of the free physical memory, in pages which are free again as soon as the window is gone. With 8 MB
+a window of 580×420 at 8 bits a pixel still has one, with 6 MB it is painted as usual.
+
+Not copied: SE takes drawing through a clip region outside the window for a change of all of it, and more than the text
+itself for text. It loses a single `SetPixel` below, win98rw paints it again. Without the class style SE paints more
+than was uncovered in two cases: below a window with a region, and where a title bar beside it changed.
+
+Speed: `make CPU=486 B=build images build/SAVETIME.EXE`, then `PROBE=SAVETIME scripts/wndgap.sh`
+([SAVETIME](../../tools/diskbg/savetime.c)), about 15 s; [the figures](../BENCH.md#windows-that-keep-the-picture-below).
+
 ### MDI windows
 
 GUITEST check 273 ([mdi.c](../../tests/guitest/mdi.c), alone `make build/MDITEST.EXE`) makes, activates, maximizes, arranges,
@@ -1730,9 +1761,7 @@ and size on Windows 98 SE.
 - The title bar has the class's or the generic icon, with a modal frame only one set by `WM_SETICON`.
 
 Not copied: a title bar is one pixel lower than SE's, a sizing border without `WS_BORDER` or `WS_DLGFRAME` one
-pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window. `CS_SAVEBITS` does
-nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
-([H19](../plan/win32.md)).
+pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window.
 
 ### Title buttons and help
 

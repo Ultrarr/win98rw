@@ -602,6 +602,7 @@ static void move_pixels(const struct rl *to, int dx, int dy, struct wnd *w)
         return;
     RECT b;
     rl_box(to, &b);
+    saves_quiet++;                      /* the callers note it */
     int caret = caret_away(w);
     HDC dc = gdi_screen_dc(desktop->h);
     gdi_set_vis(dc, 0, 0, to->r, to->n);
@@ -610,6 +611,7 @@ static void move_pixels(const struct rl *to, int dx, int dy, struct wnd *w)
     DeleteDC(dc);
     if (caret)
         caret_back();
+    saves_quiet--;
 }
 
 /* One window at a time may be locked. We do not hold back its drawing
@@ -710,6 +712,8 @@ EXPORT int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, con
         rl_add(&want, &late);
     }
     rl_merge(&want, 0);
+    saves_above(w, &from);
+    saves_above(w, &to);
     if (f & SW_SCROLLCHILDREN)
         for (struct wnd *c = w->child; c; c = c->next) {
             if (scroll && !rc_meet(&c->wr, &from))

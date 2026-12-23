@@ -16,7 +16,8 @@ static struct pen *cur_pen(struct dc *d)
 static void line(struct dc *d, int x0, int y0, int x1, int y1)
 {
     struct stroke s;
-    if (stroke_begin(d, &s)) {
+    const POINT ends[2] = { { x0, y0 }, { x1, y1 } };
+    if (stroke_start(d, &s, ends, 2)) {
         stroke_seg(&s, x0, y0, x1, y1);
         stroke_end(&s);
     }
@@ -223,6 +224,17 @@ static void inside(struct dc *d, const struct brush_fill *f, int l, int t, int r
         gdi_span(d, f, l, r, y);
 }
 
+/* a shape in q and its outline, which may be a wide one */
+static void shape_over(struct dc *d, const RECT *q)
+{
+    if (!*gdi_pictures)
+        return;
+    struct pen *p = cur_pen(d);
+    int w = p && p->style != PS_NULL ? pen_width(d, p) : 0;
+    RECT r = { q->left - w, q->top - w, q->right + w, q->bottom + w };
+    gdi_over(d, &r);
+}
+
 EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
 {
     GDI_TURN;
@@ -235,6 +247,7 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     begin(d);
     RECT q;
     lrect(d, &q, l, t, r, b);
+    shape_over(d, &q);
     int L = q.left, T = q.top, R = q.right, B = q.bottom;
     struct brush_fill f;
     prepare_shape(d, d->brush, &f);
@@ -468,6 +481,7 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
         ink.solid = dc_color(d, p->color);
         int vx0, vy0, vx1, vy1;
         gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+        shape_over(d, &q);
         begin(d);
         for (int y = imax(vy0, out.t); y < imin(vy1, out.b); y++) {
             int x0, x1, i0, i1;
@@ -491,6 +505,7 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
 {
     RECT q;
     lrect(d, &q, l, t, r, b);
+    shape_over(d, &q);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     int top = imax(q.top, vy0), bottom = imin(q.bottom, vy1);

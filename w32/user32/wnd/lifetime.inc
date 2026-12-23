@@ -258,6 +258,7 @@ static void free_window(struct wnd *w)
         for (int i = 1; i < wins_top; i++)
             if (wins[i] && wins[i]->owner == w)
                 wins[i]->owner = NULL;
+    save_drop(w);
     unlink_w(w);
     upd_window_gone(w);
     if (w->own.dc)
@@ -672,7 +673,9 @@ EXPORT BOOL WINAPI EnableWindow(HWND h, BOOL on)
         if (!on && focus_w == w && w->tid == MET())
             SetFocus(NULL);
         SendMessageA(h, WM_ENABLE, on, 0);
-        invalidate(w, NULL, 1, 0);
+        /* a program's window looks the same (Windows 98 SE); our controls do not */
+        if ((w = W(h)) != NULL && ISCHILD(w) && !IS_PRIVATE(w->cls->wc.lpfnWndProc))
+            invalidate(w, NULL, 1, 0);
     }
     return was_disabled;
 }

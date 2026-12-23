@@ -37,10 +37,12 @@ static void caret_flip(void)
     struct wnd *w = W(caret.h);
     if (!w || !visible_chain(w))
         return;
+    saves_hush(1);                      /* pictures are taken without it */
     HDC dc = dc_cache_for(w, 1);
     gdi_cursor(mouse_x, mouse_y, 0);
     PatBlt(dc, caret.x, caret.y, caret.cx, caret.cy, DSTINVERT);
     DeleteDC(dc);
+    saves_hush(0);
     caret.drawn ^= 1;
 }
 static void caret_off(void) { if (caret.drawn) caret_flip(); }

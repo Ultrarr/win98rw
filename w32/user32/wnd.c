@@ -60,10 +60,14 @@ struct wnd *W(HWND h)
 /* These operations share the private window table and visibility generation. */
 #include "wnd/class.inc"
 #include "wnd/geometry.inc"
+static void saves_above_list(struct wnd *w, const struct rl *l);
+static int saves_quiet;
+static void saves_above(struct wnd *w, const RECT *r);
 #include "wnd/update.inc"
 static int nc_hears(struct wnd *w);
 static void nc_send(struct wnd *w, HRGN part);
 #include "wnd/paint.inc"
+#include "wnd/saves.inc"
 #include "wnd/frame.inc"
 #include "wnd/position.inc"
 #include "wnd/activate.inc"
@@ -105,6 +109,9 @@ void gdi_link(void)
         (void *)GetProcAddress(g, "W98RW_GdiVisHook");
     if (hook)
         hook(&vis_gen, vis_refresh);
+    void (WINAPI *over)(const volatile u32 *, int (WINAPI *)(HWND, const RECT *)) = (void *)GetProcAddress(g, "W98RW_GdiOverHook");
+    if (over)
+        over(&nsaves, saves_drawn);
     void (WINAPI *fg)(BOOL (WINAPI *)(HWND)) = (void *)GetProcAddress(g, "W98RW_GdiForegroundHook");
     if (fg)
         fg(in_foreground);

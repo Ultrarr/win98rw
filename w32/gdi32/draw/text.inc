@@ -372,6 +372,10 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
         right += fc->hang - fc->over;
     }
     rc_set(&box, x, y, right, y + h);
+    if (!clip)
+        gdi_over(d, &box);
+    else if (rc_and(&e, &box, clip))
+        gdi_over(d, &e);
     for (int k = 0; k < d->eff.n; k++)
         if (rc_and(&e, &d->eff.r[k], &box) && (!clip || rc_and(&e, &e, clip)))
             text_part(d, f, x, y, s, n, dx, &e, fg);
