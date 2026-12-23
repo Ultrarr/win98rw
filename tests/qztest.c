@@ -242,6 +242,39 @@ static void graph_free(struct qz *q)
     CHECK(IGraphBuilder_Release(q->gb) == 0, "the last Release");
 }
 
+/* the filter mapper: a filter with one pin and one type, as a codec's
+ * DllRegisterServer registers it, and out again */
+static void test_mapper(void)
+{
+    static const char key[] = "CLSID\\{57393872-0001-11D0-9B6D-0000C0781BC3}";
+    CLSID filter = { 0x57393872, 1, 0x11D0, { 0x9B, 0x6D, 0, 0, 0xC0, 0x78, 0x1B, 0xC3 } };
+    char pins[80], name[64];
+    LONG n = sizeof name;
+    HKEY k;
+    IFilterMapper *fm = NULL;
+    HRESULT r = CoCreateInstance(&CLSID_FilterMapper, NULL, CLSCTX_INPROC_SERVER, &IID_IFilterMapper, (void **)&fm);
+    CHECK(r == S_OK && fm, "CoCreateInstance(CLSID_FilterMapper): %x", r);
+    CHECK(IFilterMapper_RegisterFilter(fm, filter, L"QZTEST filter", MERIT_NORMAL) == S_OK, "RegisterFilter");
+    CHECK(IFilterMapper_RegisterPin(fm, filter, L"Input", TRUE, FALSE, FALSE, FALSE, CLSID_NULL, NULL) == S_OK,
+          "RegisterPin");
+    CHECK(IFilterMapper_RegisterPinType(fm, filter, L"Input", MEDIATYPE_Video, MEDIASUBTYPE_RGB24) == S_OK,
+          "RegisterPinType");
+    CHECK(RegQueryValueA(HKEY_CLASSES_ROOT, key, name, &n) == ERROR_SUCCESS && !lstrcmpA(name, "QZTEST filter"),
+          "the filter's name in the registry");
+    wsprintfA(pins, "%s\\Pins\\Input\\Types", key);
+    CHECK(RegOpenKeyA(HKEY_CLASSES_ROOT, pins, &k) == ERROR_SUCCESS, "the pin's types in the registry");
+    CHECK(RegEnumKeyA(k, 0, name, sizeof name) == ERROR_SUCCESS &&
+          !lstrcmpiA(name, "{73646976-0000-0010-8000-00AA00389B71}"), "the major type in the registry");
+    RegCloseKey(k);
+    CHECK(IFilterMapper_UnregisterPin(fm, filter, L"Input") == S_OK, "UnregisterPin");
+    CHECK(RegOpenKeyA(HKEY_CLASSES_ROOT, pins, &k) != ERROR_SUCCESS, "the pin after UnregisterPin");
+    CHECK(IFilterMapper_UnregisterFilter(fm, filter) == S_OK, "UnregisterFilter");
+    wsprintfA(pins, "Filter\\%s", key + 6);
+    CHECK(RegOpenKeyA(HKEY_CLASSES_ROOT, pins, &k) != ERROR_SUCCESS, "the filter after UnregisterFilter");
+    CHECK(IFilterMapper_Release(fm) == 0, "the mapper's last Release");
+    note("filter mapper: ok");
+}
+
 /* CVID.AVI in a child window of ours */
 static void test_cvid(void)
 {
@@ -548,6 +581,7 @@ void WINAPI start(void)
         reg = (HRESULT (WINAPI *)(void))(void *)GetProcAddress(h, "DllRegisterServer");
         CHECK(reg && reg() == S_OK, "AMSTREAM DllRegisterServer");
     }
+    test_mapper();
     AVIFileInit();
     test_cvid();
     pump();

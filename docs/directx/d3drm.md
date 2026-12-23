@@ -56,6 +56,13 @@ as stubs. Ours, written from the DirectX documentation:
   `Tick` (moves every scene once, then clears, renders and updates every
   viewport of every device), update callbacks, triangle counts, texture
   quality, viewport sizes and uniform scaling.
+- `light.c` and `render.c`: a light's enable frame (`SetEnableFrame`):
+  the light shines on that frame and the frames below it only.
+- `uservisual.c` and `render.c`: user visuals (`CreateUserVisual`,
+  `CreateObject`). While its frame is drawn, the program's callback is
+  asked with `D3DRMUSERVISUAL_CANSEE` and, unless it answers 0, called
+  again with `D3DRMUSERVISUAL_RENDER` to draw with the Immediate Mode
+  device itself.
 - `anim.c`: animations played by `SetTime` (positions linear or along a
   Catmull-Rom spline, rotations by quaternion slerp, scales linear;
   closed animations loop, open ones hold their end keys), animation sets
@@ -93,6 +100,9 @@ as stubs. Ours, written from the DirectX documentation:
   transparency the transparent colour becomes a source colour key.
 - **Lights:** a parallel point light is drawn as a point light without
   attenuation. Light range 0 means no limit.
+- **User visuals:** the renderer's own state is set again after each
+  callback, so what the program leaves behind does not reach the next
+  visual. On Windows 98 SE it does.
 - **Memory:** Wine's `.X` reader sizes each top level object's table
   for 2000 sub-objects (about 3 MB); ours shrinks it to the sub-objects
   the object has once it is read, so files load on a 486 with 20 MB.
@@ -119,9 +129,25 @@ as stubs. Ours, written from the DirectX documentation:
   of the visual itself). Mesh builders and meshes cast shadows. A shadow
   is black, or half transparent with `D3DRMSHADOW_TRUEALPHA`.
 
+## As on Windows 98 SE
+
+Compared with probes on Windows 98 SE (RMTEST holds the results):
+
+- A light's enable frame is not referenced; `GetEnableFrame` of a new
+  light gives NULL. An ambient light lights the whole scene whatever its
+  enable frame is. The light must be in the scene to shine at all.
+- `GetBufferCount` starts at 1, `SetBufferCount(0)` is
+  `D3DRMERR_BADVALUE`; other counts are only kept.
+- `FindPreferredTextureFormat` picks the smallest depth asked for that the
+  device has (depths 0: any), and of one depth the format without alpha
+  unless alpha is asked for. Unknown depth bits and contradicting flags
+  are `E_INVALIDARG`, no match `D3DRMERR_TEXTUREFORMATNOTFOUND`. Our
+  devices list a 16-bit format with alpha and no 4-bit one, SE's RGB
+  device the other way round.
+
 ## Not done yet
 
-Matrix animation keys (`.X` key type 4), user and clipped visuals, progressive meshes, `Clone` and `Save` everywhere, frame
+Matrix animation keys (`.X` key type 4), clipped visuals, progressive meshes, `Clone` and `Save` everywhere, frame
 bounding boxes, material override, decal scale, search paths and
 loading from resources, and many mesh builder editing methods
 (`AddFace`, `DeleteFace`, `AddMesh`, submeshes, `Optimize`). Calling one
@@ -135,7 +161,8 @@ rotations, animation sets, both ways of loading them from `.X`), pixels
 rendered on a 16-bit surface (scene background, a lit face, ambient
 light only, a texture, the depth test, a cube with two materials from
 both sides and through a child frame), `Pick` and `RayPick` on that
-scene, a shadow on a wall (opaque and half transparent), `Tick`, and a
+scene, a shadow on a wall (opaque and half transparent), a light's enable
+frame, a user visual, the texture format choice, `Tick`, and a
 device on a window. It prints `RMTEST: PASS`. It runs on
 Windows 98 too, writing `RMTEST.LOG`. Without `/T` it shows a turning
 cube in a window for five seconds.

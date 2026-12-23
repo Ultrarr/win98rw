@@ -34,7 +34,10 @@ time (from the open Unicode tables that ship with Python).
   E, U+0415; strings differ first by letter, then by accent, then by
   case, and hyphens and apostrophes only decide between strings that
   are otherwise equal, as on Windows 98 SE), `LCMapStringA/W`,
-  `GetStringTypeA/W`, `lstrcmpiA/W`, `GetUserDefaultLangID` and friends.
+  `GetStringTypeA/W`, `lstrcmpA/W`, `lstrcmpiA/W`, `GetUserDefaultLangID` and friends.
+  `lstrcmp` is `CompareString`'s word sort, so "abc" comes before "ABC";
+  the `SETUPAPI.DLL` an installer brings along finds its sections by that
+  order (NLSTEST 76).
 - `FindResource` picks the resource in the user's language, then the same
   primary language, neutral, English.
 - USER32: `CharUpper`, `CharLower`, `IsCharAlpha` use the tables of the

@@ -915,6 +915,7 @@ static const struct { const char *se, *ours; } refs[] = {
     { "API names a mapping's, OpenSemaphore: 0 6", NULL },
     { "API names a mapping's, OpenWaitableTimer: 0 6", NULL },
     { "API names a mapping's, OpenFileMapping: 1 -", NULL },
+    { "API DuplicateHandle, no source process: 0 6", NULL },
     { "API icons at once: 1000", NULL },
     { "API icons of an ended program: 1 -", NULL },
     { "API icons, programs without one: 0", NULL },

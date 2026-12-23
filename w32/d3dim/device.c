@@ -538,9 +538,13 @@ static HRESULT WINAPI d_QueryInterface(void *This, REFIID riid, void **out)
     *out = NULL;
     static const GUID *const ids[] = { NULL, &IID_IDirect3DDevice, &IID_IDirect3DDevice2, &IID_IDirect3DDevice3,
                                        NULL, NULL, NULL, &IID_IDirect3DDevice7 };
+    /* the device's own interface, whichever of its interfaces was asked
+     * (LEGO Rock Raiders asks the IDirect3DDevice2 that Direct3D Retained
+     * Mode gives for IDirect3DDevice3) */
     if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, ids[d->ver])) {
+        void *const own[] = { NULL, &d->i1, &d->i2, &d->i3, NULL, NULL, NULL, &d->i7 };
         d->ref++;
-        *out = This;
+        *out = own[d->ver];
         return S_OK;
     }
     /* a device of a newer interface also answers for the older ones (but

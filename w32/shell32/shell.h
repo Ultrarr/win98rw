@@ -60,4 +60,6 @@ HICON shell_icon(int which, int small);
 #define IDC_BR_LIST     103
 #define IDC_BR_DRIVES   104
 #define IDS_MYCOMP      110
+#define IDS_RESTART     111
+#define IDS_RESTARTCAP  112
 #endif

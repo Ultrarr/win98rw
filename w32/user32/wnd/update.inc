@@ -247,10 +247,17 @@ static void inv_walk(struct wnd *w, const struct rl *r, const RECT *reach, int f
 }
 
 /* r (screen coordinates) becomes invalid in w and what is in it */
-static void inv_in(struct wnd *w, const struct rl *r, int f)
+static void inv_raw(struct wnd *w, const struct rl *r, int f)
 {
     RECT reach = reach_in(w->parent ? w->parent : w);
     inv_walk(w, r, &reach, f);
+}
+
+/* the same, and the pictures of it under other windows are out of date */
+static void inv_in(struct wnd *w, const struct rl *r, int f)
+{
+    saves_above_list(w, r);
+    inv_raw(w, r, f);
 }
 
 /* a region that is all of w's client area, or r of it, or rgn (client
@@ -317,12 +324,13 @@ void expose(const RECT *r)
 }
 
 /* w no longer covers r (it was hidden), or shows it now: its parent, and
- * what lies there with it, repaint */
+ * what lies there with it, repaint. The pictures under other windows are
+ * the caller's to see to. */
 static void expose_at(struct wnd *w, const struct rl *l)
 {
     struct wnd *p = w->parent ? w->parent : desktop;
     if (l->n && visible_chain(p) && !p->iconic)
-        inv_in(p, l, INV_EXPOSE);
+        inv_raw(p, l, INV_EXPOSE);
 }
 
 /* the region goes into HRGN h; what CombineRgn says of it */

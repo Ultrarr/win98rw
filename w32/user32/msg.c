@@ -2137,6 +2137,22 @@ void queue_window_gone(HWND h)
     }
 }
 
+/* What a look with this filter leaves new, as on Windows 98 SE: input it
+ * does not ask for, and a mouse move it does not take out of the queue.
+ * MsgWaitForMultipleObjects returns for these again. */
+static UINT qs_kept(UINT lo, UINT hi, int remove)
+{
+    UINT keep = remove ? 0 : QS_MOUSEMOVE;
+    if (!lo && !hi)
+        return keep;
+    if (lo > WM_KEYLAST || hi < WM_KEYFIRST)
+        keep |= QS_KEY;
+    int nc = lo <= WM_NCMBUTTONDBLCLK && hi >= WM_NCMOUSEMOVE;
+    if ((lo > WM_MOUSELAST || hi < WM_MOUSEFIRST) && !nc)
+        keep |= QS_MOUSEMOVE | QS_MOUSEBUTTON;
+    return keep;
+}
+
 static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 {
     if (h == (HWND)1 || h == (HWND)0xFFFF)
@@ -2148,7 +2164,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
     take_sent();
     int remove = flags & PM_REMOVE;
     DWORD me = MET();
-    qs_clear(me, 0xFFFF);
+    qs_clear(me, 0xFFFF & ~qs_kept(lo, hi, remove));
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < qlen; i++) {
             MSG *m = &q[(qhead + i) % QLEN];
@@ -2791,6 +2807,7 @@ static void display_change(int w, int h, int bpp, int send)
     if (w == scr_w && h == scr_h && bpp == scr_bpp)
         return;
     scr_w = w; scr_h = h; scr_bpp = bpp;
+    saves_drop();
     rc_set(&desktop->wr, 0, 0, w, h);
     desktop->cr = desktop->wr;
     if (mouse_x >= w) mouse_x = w - 1;

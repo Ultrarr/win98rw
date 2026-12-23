@@ -129,6 +129,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 30 window operations](../testing/win32.md#pauses-in-window-operations) |
 | GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 32 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | TEXTTIME | [texttime.c](../../tools/diskbg/texttime.c) | [time of 15 DrawText operations](../testing/win32.md#drawtext) |
+| SAVETIME | [savetime.c](../../tools/diskbg/savetime.c) | [time and memory of windows with a picture of what is below](../testing/win32.md#the-picture-under-a-window) |
 | LVTIME | [lvtime.c](../../tools/diskbg/lvtime.c) | [time a list view of 1000 items takes](../testing/win32.md#speed-of-lists-and-curves) to fill, scroll, paint and select in each view |
 | CURVTIME | [curvtime.c](../../tools/diskbg/curvtime.c) | [time of 24 GDI32 calls](../testing/win32.md#speed-of-lists-and-curves): curves, paths, arcs, regions, monochrome bitmaps |
 | DRAWSUM | [drawsum.c](../../tools/diskbg/drawsum.c) | [sums of random drawing](../testing/win32.md#speed-of-lists-and-curves), equal in two builds of GDI32 that draw the same |
@@ -141,6 +142,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | CLICKTST | [clicks.c](../../tests/guitest/clicks.c) | GUITEST's check of [buttons and the focus](../testing/win32.md#buttons-and-the-focus) alone, for Windows 98 SE too; prints every record |
 | WNDSTATE | [states.c](../../tests/guitest/states.c) | GUITEST's check of [the states of a window](../testing/win32.md#the-states-of-a-window) alone, for Windows 98 SE too; prints every record |
 | UPDTEST | [updates.c](../../tests/guitest/updates.c) | GUITEST's check of [what is painted when](../testing/win32.md#what-is-painted-when) alone, for Windows 98 SE too; prints every record |
+| SAVETEST | [saves.c](../../tests/guitest/saves.c) | GUITEST's check of [the picture under a window](../testing/win32.md#the-picture-under-a-window) alone, for Windows 98 SE too; prints every record |
 | MDITEST | [mdi.c](../../tests/guitest/mdi.c) | GUITEST's check of [MDI windows](../testing/win32.md#mdi-windows) alone, for Windows 98 SE too; prints every record |
 | (GUITEST only) | [frames.c](../../tests/guitest/frames.c) | [frames, static controls and the 3D look](../testing/win32.md#frames-and-static-controls), resource enumerations |
 | (GUITEST only) | [titles.c](../../tests/guitest/titles.c) | [title buttons, the help mode and F1](../testing/win32.md#title-buttons-and-help) |

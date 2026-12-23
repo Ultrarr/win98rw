@@ -1511,6 +1511,17 @@ void __stdcall start(void)
         fail(37, "LISTBOX keyboard");
     if (DlgDirSelectExA(w, tx, sizeof tx, 12) || !same(tx, "charlie."))
         fail(274, "DlgDirSelectEx: a name without an extension");
+    /* a mouse move that PeekMessage leaves in the queue stays new */
+    POINT was, in = { 5, 200 };
+    MSG seen;
+    GetCursorPos(&was);
+    ClientToScreen(w, &in);
+    pump();
+    SetCursorPos(in.x, in.y);
+    if (PeekMessageA(&seen, w, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) &&
+        !(LOWORD(GetQueueStatus(QS_MOUSEMOVE)) & QS_MOUSEMOVE))
+        fail(275, "a mouse move left in the queue");
+    SetCursorPos(was.x, was.y);
     pump();
     test_combo(w, inst);
     test_props(w);
@@ -1544,6 +1555,20 @@ void __stdcall start(void)
         fail(52, "MessageBox mnemonic");
     if (mb_buttons_seen != 2)
         fail(53, "MessageBox buttons drawn");
+    /* SHELL32 59, the installers' question about a restart (ANSI) */
+    HMODULE shell = LoadLibraryA("SHELL32.DLL");   /* not on every test disk */
+    if (shell) {
+        int (WINAPI *restart)(HWND, LPCSTR, DWORD) =
+            (int (WINAPI *)(HWND, LPCSTR, DWORD))(void *)GetProcAddress(shell, (LPCSTR)59);
+        if (!restart)
+            fail(53, "RestartDialog missing");
+        SetTimer(NULL, 0, 100, press_n);
+        r = restart(w, "GUITEST: ", EWX_REBOOT);
+        KillTimer(NULL, mb_fallback);
+        if (r != IDNO)
+            fail(53, "RestartDialog");
+        FreeLibrary(shell);
+    }
 
     /* menus: a bar, keyboard selection, a popup returning its command */
     HMENU bar = CreateMenu(), file = CreatePopupMenu();
@@ -1686,6 +1711,7 @@ void __stdcall start(void)
     test_listview();
     test_params();
     test_updates();
+    test_saves();
     test_mdi();
     test_strange(w);
     test_layers();

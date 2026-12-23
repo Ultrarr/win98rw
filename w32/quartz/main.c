@@ -2,7 +2,8 @@
  * and AMGetErrorText. Private to each process at 70800000h.
  *
  * Written from the DirectShow documentation; the class IDs are the
- * documented CLSID_FilterGraph and CLSID_FilterGraphNoThread.
+ * documented CLSID_FilterGraph, CLSID_FilterGraphNoThread and
+ * CLSID_FilterMapper.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "quartz.h"
@@ -13,6 +14,10 @@ LONG qz_objects;
 static int same(REFIID a, REFIID b) { return !memcmp(a, b, sizeof(GUID)); }
 
 /* ------------------------------------------------------- class factory */
+
+static const IClassFactoryVtbl f_vtbl;
+static IClassFactory factory = { (IClassFactoryVtbl *)&f_vtbl };          /* the graph */
+static IClassFactory mapper_factory = { (IClassFactoryVtbl *)&f_vtbl };
 
 static HRESULT WINAPI f_qi(IClassFactory *s, REFIID iid, void **out)
 {
@@ -35,7 +40,7 @@ static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID iid, vo
     *out = NULL;
     if (outer)
         return CLASS_E_NOAGGREGATION;
-    return graph_create(iid, out);
+    return s == &mapper_factory ? mapper_create(iid, out) : graph_create(iid, out);
 }
 static HRESULT WINAPI f_lock(IClassFactory *s, BOOL lock)
 {
@@ -46,13 +51,14 @@ static HRESULT WINAPI f_lock(IClassFactory *s, BOOL lock)
     return S_OK;
 }
 static const IClassFactoryVtbl f_vtbl = { f_qi, f_addref, f_release, f_create, f_lock };
-static IClassFactory factory = { (IClassFactoryVtbl *)&f_vtbl };
 
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID cls, REFIID iid, LPVOID *out)
 {
     if (!out)
         return E_POINTER;
     *out = NULL;
+    if (same(cls, &CLSID_FilterMapper))
+        return f_qi(&mapper_factory, iid, out);
     if (!same(cls, &CLSID_FilterGraph) && !same(cls, &CLSID_FilterGraphNoThread))
         return CLASS_E_CLASSNOTAVAILABLE;
     return f_qi(&factory, iid, out);
@@ -62,7 +68,7 @@ EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return qz_objects ? S_FALSE : S_OK
 
 /* ------------------------------------------------------- registration */
 
-static void guid_text(char *b, const GUID *g)
+void qz_guid_text(char *b, const GUID *g)
 {
     snprintf_(b, 40, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2,
               g->Data3, g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6],
@@ -72,7 +78,7 @@ static void guid_text(char *b, const GUID *g)
 static HRESULT reg_class(const GUID *g, const char *desc, int on)
 {
     char key[96], id[40], dll[MAX_PATH];
-    guid_text(id, g);
+    qz_guid_text(id, g);
     snprintf_(key, sizeof key, "CLSID\\%s\\InprocServer32", id);
     if (!on) {
         RegDeleteKeyA(HKEY_CLASSES_ROOT, key);
@@ -102,6 +108,8 @@ EXPORT HRESULT WINAPI DllRegisterServer(void)
     HRESULT r = reg_class(&CLSID_FilterGraph, "Filter Graph", 1);
     if (SUCCEEDED(r))
         r = reg_class(&CLSID_FilterGraphNoThread, "Filter Graph no thread", 1);
+    if (SUCCEEDED(r))
+        r = reg_class(&CLSID_FilterMapper, "Filter Mapper", 1);
     return r;
 }
 
@@ -109,6 +117,7 @@ EXPORT HRESULT WINAPI DllUnregisterServer(void)
 {
     reg_class(&CLSID_FilterGraph, NULL, 0);
     reg_class(&CLSID_FilterGraphNoThread, NULL, 0);
+    reg_class(&CLSID_FilterMapper, NULL, 0);
     return S_OK;
 }
 

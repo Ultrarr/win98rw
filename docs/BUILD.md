@@ -79,7 +79,7 @@ Success requires the expected markers and emulator exit status.
 | `test-apis` | APIPROBE /C: [less common exports](testing/win32.md#less-common-exports) of KERNEL32 and GDI32 |
 | `test-dlls` | DLLPROB: [DLLs of the same name](testing/win32.md#dlls-of-the-same-name) in several folders |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
-| `test-dosloop` | DOSCYCLE: a DOS window opened and closed ten times and once more, free memory after each close and a window that still answers; on the 486 build the machine has 8 MiB, the smallest supported |
+| `test-dosloop` | DOSCYCLE: a DOS window opened and closed ten times and once more, free memory after each close and a window that still answers; on the 486 build the machine has 8 MiB, the smallest size tested automatically ([minimum memory](LOW-MEMORY.md)) |
 | `test-exit` | EXITPROB: programs with windows that end in ten ways, stack overflows among them; [only the program ends](testing/win32.md#the-end-of-a-program). STKPROBE: [a program's own stack overflow](testing/win32.md#a-programs-own-stack-overflow) |
 | `test-start` | STRTPROB: [the environment and STARTUPINFO](testing/win32.md#what-a-started-program-gets) that Win32, Win16, DOS and console programs get from the program that starts them, and what their first window does with it |
 | `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |

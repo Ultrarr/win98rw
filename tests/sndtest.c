@@ -711,7 +711,8 @@ static void check_mmio(void)
     mmioCreateChunk(m, &ck, 0);
     for (int i = 0; i < 1001; i++)
         big[i] = (char)i;
-    mmioWrite(m, big, 1001);
+    for (int i = 0; i < 20; i++)
+        mmioWrite(m, big, 1001);        /* more than mmio's own buffer of 8 KiB */
     mmioAscend(m, &ck, 0);
     mmioAscend(m, &riff, 0);
     mmioClose(m, 0);
@@ -720,18 +721,18 @@ static void check_mmio(void)
     CHECK(62, m != NULL, "mmioOpen to read");
     MMCKINFO r2 = { 0 }, c2 = { 0 };
     r2.fccType = mmioFOURCC('W', 'A', 'V', 'E');
-    CHECK(63, mmioDescend(m, &r2, NULL, MMIO_FINDRIFF) == 0 && r2.cksize == 4 + 8 + 16 + 8 + 1002, "mmioDescend RIFF");
+    CHECK(63, mmioDescend(m, &r2, NULL, MMIO_FINDRIFF) == 0 && r2.cksize == 4 + 8 + 16 + 8 + 20020, "mmioDescend RIFF");
     c2.ckid = mmioFOURCC('d', 'a', 't', 'a');
-    CHECK(64, mmioDescend(m, &c2, &r2, MMIO_FINDCHUNK) == 0 && c2.cksize == 1001, "mmioDescend data");
+    CHECK(64, mmioDescend(m, &c2, &r2, MMIO_FINDCHUNK) == 0 && c2.cksize == 20020, "mmioDescend data");
     MMIOINFO in;
     mmioGetInfo(m, &in, 0);
     int ok = 1;
-    for (int i = 0; i < 1001; i++) {        /* the way the DirectX samples read */
+    for (int i = 0; i < 20020; i++) {       /* the way the DirectX samples read */
         if (in.pchNext == in.pchEndRead) {
             mmioAdvance(m, &in, MMIO_READ);
             if (in.pchNext == in.pchEndRead) { ok = 0; break; }
         }
-        if (*in.pchNext++ != (char)i) ok = 0;
+        if (*in.pchNext++ != (char)(i % 1001)) ok = 0;
     }
     mmioSetInfo(m, &in, 0);
     CHECK(65, ok, "mmioGetInfo/mmioAdvance data");
