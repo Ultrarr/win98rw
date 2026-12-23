@@ -36,8 +36,9 @@ rebuilds a resource when an icon changes.
 | `dos-prompt` | DOSPRMPT.EXE and .DLL | program and window icon |
 | `app-regedit`, `my-computer`, `folder`, `folder-open`, `reg-string`, `reg-binary` | REGEDIT.EXE | program icon, the key tree and the value list |
 | `file-generic`, `folder`, `drive-hdd`, `drive-floppy35`, `folder-open`, `drive-cdrom`, `drive-removable`, `drive-ram`, `drive-floppy525`, `my-computer`, `desktop`, `file-*` | SHELL32 200-227, in the order of `SI_*` (`w32/shell32/shell.h`) | `SHGetFileInfo`, `ExtractIcon` and the system image list: drives by `GetDriveType`, files by extension (`ext_icons` in `w32/shell32/fileinfo.c`) |
+| `overlay-shortcut` | SHELL32 30 | the arrow over a shortcut's icon: the desktop, `SHGetFileInfo` (`with_arrow` in `w32/shell32/fileinfo.c`) |
 
-Not used yet: `overlay-shortcut`, `tray-keyboard`, `tray-lang-en-gb`.
+Not used yet: `tray-keyboard`, `tray-lang-en-gb`.
 
 The icon list also named `app-control` (= `control-panel`),
 `app-dosprmpt` (= `dos-prompt`), `cpl-drivers` (= `app-drvinst`) and

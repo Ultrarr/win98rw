@@ -25,7 +25,20 @@
 #define IDS_DESK_OPEN       19  /* the desktop's shortcut menu */
 #define IDS_DESK_REFRESH    20
 #define IDS_DESK_PROPERTIES 21
-#define IDS_SHELL_LAST      21
+#define IDS_DESK_DELETE     22
+#define IDS_DESK_RENAME     23
+#define IDS_DESK_ARRANGE    24
+#define IDS_DESK_LINE_UP    25
+#define IDS_DELETE_TITLE    26  /* deleting a desktop item asks */
+#define IDS_DELETE_FILE     27  /* "...%s..." */
+#define IDS_DELETE_FOLDER   28  /* "...%s..." */
+#define IDS_CANNOT_DELETE   29  /* "...%s..." */
+#define IDS_CANNOT_RENAME   30  /* "...%s..." */
+#define IDS_CANNOT_MOVE     31  /* "...%s..." */
+#define IDS_NAME_EXISTS     32  /* "...%s..." */
+#define IDS_BAD_NAME        33  /* "...%s...": not for an item of SHELL.INI */
+#define IDS_BAD_CHARS       34
+#define IDS_SHELL_LAST      34
 
 /* icons (icons/, icons/README.md): SHELL.EXE's own, the Start button's,
  * the desktop items' and the language indicator's */

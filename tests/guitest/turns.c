@@ -74,6 +74,12 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcA(h, m, wp, lp);
 }
 
+/* The other thread may already have a new window with the old handle */
+static int gone(HWND h)
+{
+    return !IsWindow(h) || GetWindowThreadProcessId(h, NULL) != GetCurrentThreadId();
+}
+
 /* everything a call says is in the log */
 static void life(int x)
 {
@@ -92,7 +98,7 @@ static void life(int x)
     put(' ');
     ShowWindow(p, SW_HIDE);
     put(' ');
-    put(DestroyWindow(p) && !IsWindow(p) && !IsWindow(c) ? '.' : '!');
+    put(DestroyWindow(p) && gone(p) && gone(c) ? '.' : '!');
 }
 
 static volatile LONG lives, wrong;

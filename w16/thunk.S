@@ -13,6 +13,10 @@
  * the flat stack and calls w16_dispatch(sp16, ss16), which sets the
  * results in the frame and w16_jret to the stub's RETF n.
  *
+ * w16_quick_asm is the short way for a call that takes no registers and
+ * returns only DX:AX, for GDI32's thousands of calls into the display
+ * driver; its callee returns through a stub of its own to w16_quick_ret.
+ *
  * Calls nest: the flat stack pointer of the innermost 32 -> 16 call is
  * kept in w16_saved_esp, the previous value is saved on the flat stack.
  * 16-bit code on a stack not ours (a VxD calling a driver back nested,
@@ -128,6 +132,67 @@ _w16_ret32:
         movl    %ecx, 20(%ebx)
         movl    _w16_ret_es, %ecx
         movw    %cx, 26(%ebx)
+        movl    %edx, %eax
+        popl    _w16_saved_esp
+        popl    _w16_flat_fs            /* and _w16_flat_gs */
+        popl    %ecx
+        popl    %gs
+        popl    %fs
+        movl    %ecx, %fs:0x108
+        popl    %edi
+        popl    %esi
+        popl    %ebx
+        popl    %ebp
+        ret
+
+/* u32 w16_quick_asm(u32 off, u32 sel, u32 ss, u32 sp): the registers are 0
+ * and DS = SS for the callee. Returns DX:AX. */
+        .globl  _w16_quick_asm
+_w16_quick_asm:
+        pushl   %ebp
+        pushl   %ebx
+        pushl   %esi
+        pushl   %edi
+        pushl   %fs
+        pushl   %gs
+        movl    28(%esp), %eax
+        movl    32(%esp), %ebx
+        movl    36(%esp), %ecx
+        movl    40(%esp), %edx
+        movl    %eax, _w16_target
+        movw    %bx, _w16_target+4
+        pushl   %fs:0x108
+        pushl   _w16_flat_fs            /* and _w16_flat_gs */
+        pushl   _w16_saved_esp
+        movw    %fs, _w16_flat_fs
+        movw    %gs, _w16_flat_gs
+        movw    %ss, _w16_flat_ss
+        movl    %esp, _w16_saved_esp
+        movl    %esp, %fs:0x108
+        xorl    %eax, %eax
+        xorl    %ebx, %ebx
+        xorl    %esi, %esi
+        xorl    %edi, %edi
+        xorl    %ebp, %ebp
+        movw    %ax, %es
+        movw    %cx, %ds
+        movw    %cx, %ss
+        movl    %edx, %esp
+        xorl    %ecx, %ecx
+        xorl    %edx, %edx
+        ljmp    *%cs:_w16_target
+
+/* reached from its return stub, still on the 16-bit stack */
+        .globl  _w16_quick_ret
+_w16_quick_ret:
+        movw    %cs:_w16_flat_ds, %cx
+        movw    %cx, %ds
+        movw    %cx, %es
+        movw    _w16_flat_ss, %ss
+        movl    _w16_saved_esp, %esp
+        cld
+        shll    $16, %edx
+        movw    %ax, %dx
         movl    %edx, %eax
         popl    _w16_saved_esp
         popl    _w16_flat_fs            /* and _w16_flat_gs */

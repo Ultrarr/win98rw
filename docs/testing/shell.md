@@ -6,9 +6,9 @@
 
 The system disk boots into `SHELL`: a desktop with shortcuts and a
 taskbar with a Start button. The menu and shortcuts come from
-`SHELL.INI`. The files of `C:\WINDOWS\DESKTOP` (an installer's shortcuts)
-follow them, by name; the folder is read again on Refresh and a second
-after a program's window has closed (`SHELL /T`, check 19). What to check:
+`SHELL.INI`. After them come the folders and files of
+`C:\WINDOWS\DESKTOP` and `C:\WINDOWS\ALL USERS\DESKTOP`, where installers
+put their shortcuts: see [Desktop folders](#desktop-folders). What to check:
 
 - Start with the mouse and Ctrl+Esc (no DOS mouse driver is needed: the
   log says `input: PS/2 mouse on`); File Manager opens `FM.EXE`, Control
@@ -40,8 +40,9 @@ after a program's window has closed (`SHELL /T`, check 19). What to check:
   [../apps/fm/README.md](../../apps/fm/README.md));
 - Start → Shut Down returns to DOS;
 - the desktop's menu: a right click on an empty spot of the desktop (or
-  the Menu key, or Shift+F10) shows Refresh and Properties; on a desktop
-  item, Open. Properties opens Control Panel → Display: pick a picture
+  the Menu key, or Shift+F10) shows Arrange Icons, Line Up Icons, Refresh
+  and Properties; on a desktop item, Open, Delete and Rename. Properties
+  opens Control Panel → Display: pick a picture
   under Wallpaper (the `.BMP` files of `C:\WINDOWS`, or Browse...), then
   Center, Tile or Stretch, and Background color...; Apply shows it on the
   desktop at once and keeps it for the next start. Please note how long
@@ -58,6 +59,66 @@ after a program's window has closed (`SHELL /T`, check 19). What to check:
 
 The programs can also be started on their own from DOS: `W32RUN SHELL`,
 `W32RUN FM`, `W32RUN CONTROL`, `W32RUN DOSPRMPT`.
+
+### Desktop folders
+
+`shell/shell.c` shows what is in the user's Desktop folder and in the one
+of all users: at start folders first, then files, each by name. Hidden and
+system files do not show. A double click opens a file as `ShellExecute`
+does, a folder in the File Manager.
+
+Compared on 23 December with the shell of the QuickInstall Windows 98 SE
+disk on QEMU (its SHELL32 is 4.00.1111, which knows no folder of all
+users, so that part is not compared). The same program put shortcuts, a
+folder, a text file and a program into the Desktop folder, then made and
+deleted files one by one, with `CreateFile` alone and through
+`IPersistFile::Save`. The same on both:
+
+- a new file shows and a deleted one is gone on a picture 3 s later,
+  while the program that did it still runs. win98rw checks once a second
+  whether any file changed and only then reads the folders; it does not
+  do so behind a full-screen program. What a DOS program did shows when the desktop comes
+  to the front or a window closes;
+- the other items keep their places, a new one takes the first free one;
+- a shortcut has the arrow in its corner. Its icon is the one the
+  shortcut names (a program's, a DLL's or an `.ICO` file), else its
+  target's; when the target is gone, the icon of the target's type;
+- `SHGetFileInfo` with `SHGFI_ICON` gives a shortcut's icon with the arrow
+  also without `SHGFI_LINKOVERLAY`, another file's only with it.
+
+What the user can do with an item, seen on the same SE disk and done the
+same way:
+
+- drag it anywhere: every other dot of its picture and its name in black
+  follow the pointer, and it stays exactly where it is dropped, on no
+  grid. Esc or the right button gives the drag up. A file or a folder
+  dropped on a folder of the desktop moves into it. Over another window
+  nothing can be dropped;
+- rename it: F2, Rename in its menu, or a click on the name of the item
+  that is already selected. Enter or a click elsewhere takes the new name,
+  Esc keeps the old one. The hidden extension of a shortcut stays;
+- delete it: Del or Delete in its menu, after a question;
+- the arrow keys go to the nearest item in that direction.
+
+The places are kept in `HKCU\Software\win98rw\Desktop`, a value for each
+item, and are there after a restart. An item whose place is outside a
+smaller screen goes to a free place until the screen is large again.
+
+The items of `SHELL.INI` can be dragged and renamed too, and the ones with
+a full path (Winamp) deleted: this changes the section of `SHELL.INI` in
+use. My Computer, Control Panel and MS-DOS Prompt cannot be deleted.
+
+Different from SE: there is no Recycle Bin, a deleted file is gone; one
+item is selected at a time; nothing can be dragged from or to a window
+or dropped on a program; Arrange Icons has one order (the one at start).
+
+IrfanView 4.44's setup program puts two shortcuts there. Both show with
+their own icons while its last page is still open, and a double click
+starts the thumbnails with the shortcut's arguments.
+
+`SHELL /T` check 19 covers the folders, the places and the watch, check 39
+dragging, the kept places, renaming, moving into a folder and deleting,
+`APPTEST` check 68 the arrow (both in `make test-shell`).
 
 ### Foreground and taskbar buttons
 
