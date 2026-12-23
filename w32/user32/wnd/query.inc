@@ -422,7 +422,9 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         SendMessageA(h, WM_STYLECHANGING, GWL_STYLE, (LPARAM)&ss);
         int vis = (w->style & WS_VISIBLE) != ((DWORD)v & WS_VISIBLE);
         w->style = ss.styleNew;
-        calc_client(w);
+        /* a class's own style bits do not ask for a new client area */
+        if ((ss.styleNew ^ (DWORD)o) & (WS_CAPTION | WS_THICKFRAME | WS_VSCROLL | WS_HSCROLL | WS_MINIMIZE | WS_MAXIMIZE))
+            calc_client(w);
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
         if (vis) {
             if (w->style & WS_VISIBLE) repaint_whole(w);

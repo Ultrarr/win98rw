@@ -225,9 +225,21 @@ EXPORT BOOL WINAPI ValidateRect(HWND h, const RECT *r)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
-    if (!r || (r->left <= w->upd.left && r->top <= w->upd.top && r->right >= w->upd.right && r->bottom >= w->upd.bottom)) {
-        rc_set(&w->upd, 0, 0, 0, 0);
+    RECT *u = &w->upd;
+    int across = !r || (r->left <= u->left && r->right >= u->right), down = !r || (r->top <= u->top && r->bottom >= u->bottom);
+    if (across && down) {
+        rc_set(u, 0, 0, 0, 0);
         w->upd_erase = 0;
+    } else if (across) {            /* what is left has to be a rectangle: one side goes */
+        if (r->top <= u->top)
+            u->top = imax(u->top, r->bottom);
+        else if (r->bottom >= u->bottom)
+            u->bottom = imin(u->bottom, r->top);
+    } else if (down) {
+        if (r->left <= u->left)
+            u->left = imax(u->left, r->right);
+        else if (r->right >= u->right)
+            u->right = imin(u->right, r->left);
     }
     return TRUE;
 }
