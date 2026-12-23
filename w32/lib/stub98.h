@@ -16,8 +16,10 @@
 #define A6 A5, int a6
 #define A7 A6, int a7
 #define A8 A7, int a8
-#define A10 A8, int a9, int a10
-#define A14 A10, int a11, int a12, int a13, int a14
+#define A9 A8, int a9
+#define A10 A9, int a10
+#define A12 A10, int a11, int a12
+#define A14 A12, int a13, int a14
 /* the name, how many arguments it takes, what it returns */
 #define FAILS(name, n, ret) \
     __declspec(dllexport) int __stdcall name(A##n) { SetLastError(120); return ret; }

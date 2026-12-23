@@ -357,7 +357,7 @@ struct place {
     RECT from, to;                      /* the pixels of its old client area that stay valid, and where they go */
     int px, py;                         /* with its parent's client area here */
     unsigned lost;                      /* rl_lost when the pixels were looked at */
-    int moved, sized, zchanged, now_vis, hidden_pos;
+    int moved, sized, zchanged, reordered, now_vis, hidden_pos;
     UINT client;                        /* SWP_NOCLIENTSIZE, SWP_NOCLIENTMOVE */
 };
 
@@ -489,10 +489,13 @@ static void place_move(struct place *p, struct rl *seen)
     HWND after = p->after;
     RECT old = w->wr, oc = w->cr;
     int zchanged = 0;
+    p->reordered = 0;
     struct wnd *group = NULL;           /* what moved in the Z order */
     if (!(f & SWP_NOZORDER)) {
         int topmost = TOPMOST(w);
+        struct wnd *under = w->next;
         group = z_move(w, after, f);
+        p->reordered = w->next != under || TOPMOST(w) != topmost;
         zchanged = (group && ((group == w && !w->gnext) || w->oz != w->nz)) || TOPMOST(w) != topmost;
     }
     p->zchanged = zchanged;
@@ -565,8 +568,15 @@ static void place_move(struct place *p, struct rl *seen)
 static void place_activate(struct place *p, int *done)
 {
     HWND h = p->h;
-    struct wnd *w;
+    struct wnd *w = W(h);
     UINT f = p->f;
+    if (ev_hooks && w) {
+        HWND up = w->parent->h;
+        if (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
+            ev(f & SWP_SHOWWINDOW ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
+        if (p->reordered)
+            ev(EVENT_OBJECT_REORDER, up, OBJID_CLIENT, 0);
+    }
     if ((f & (SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_HIDEWINDOW)) == SWP_NOACTIVATE || !(w = W(h)))
         return;
     /* the shell hears of a new window before it hears that it is the
@@ -636,8 +646,11 @@ static void place_tell(struct place *p)
                   (p->hidden_pos ? SWP_NOREDRAW : 0) | p->client;
     /* nothing changed: no WM_WINDOWPOSCHANGED */
     if (p->moved || p->sized || p->zchanged || (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) ||
-        p->client != (0x800 | 0x1000))
+        p->client != (0x800 | 0x1000)) {
+        if (p->moved || p->sized || (f & SWP_FRAMECHANGED))
+            ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
         SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&p->wp);
+    }
     /* only ShowWindow gives the active window up: hidden by SetWindowPos it
      * stays the active one */
     if ((f & SWP_HIDEWINDOW) && in_show && (w = W(h)) != NULL && w == active_w)

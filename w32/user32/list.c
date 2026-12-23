@@ -606,6 +606,27 @@ void list_drag_timer(struct wnd *w)
         drag_to(w, l->drag_at.x, l->drag_at.y);
 }
 
+/* WinEvents: item i (0: the first) has the focus and the selection became
+ * what how says; a combo box's list speaks only when the list closes */
+static void tell_item(struct wnd *w, int i, int how)
+{
+    HWND h = w->h;
+    if (!ev_hooks || (w->style & LBS_COMBOBOX))
+        return;
+    if (how != EVENT_OBJECT_SELECTIONREMOVE)
+        ev(EVENT_OBJECT_FOCUS, h, OBJID_CLIENT, i + 1);
+    if (how)
+        ev((DWORD)how, h, OBJID_CLIENT, how == EVENT_OBJECT_SELECTIONWITHIN ? 0 : i + 1);
+}
+/* the same after a key or a click on i */
+static void tell_picked(struct wnd *w, int i, int range)
+{
+    struct lb *l = L(w);
+    if (i >= 0 && i < l->n)
+        tell_item(w, i, range ? EVENT_OBJECT_SELECTIONWITHIN : l->mode == ONE || l->it[i].sel ? EVENT_OBJECT_SELECTION :
+                  EVENT_OBJECT_SELECTIONREMOVE);
+}
+
 /* a key moves the caret to item i; told: LBN_SELCHANGE even if it stays */
 static void key_to(struct wnd *w, int i, int told)
 {
@@ -634,12 +655,16 @@ static void key_to(struct wnd *w, int i, int told)
         }
     }
     changed(w, &o, 1);
-    notify(w, LBN_SELCHANGE);
+    HWND h = w->h;
+    tell_picked(w, i, l->mode == EXTENDED && GetKeyState(VK_SHIFT) < 0);
+    if (W(h))
+        notify(w, LBN_SELCHANGE);
 }
 
 static void key(struct wnd *w, int vk)
 {
     struct lb *l = L(w);
+    HWND h = w->h;
     struct was o;
     int none = l->mode == ONE && l->cur < 0;    /* the first key selects the caret's item */
     int i = l->caret, line = l->columns ? rows(w) : 1, ctrl = GetKeyState(VK_CONTROL) < 0;
@@ -680,7 +705,9 @@ static void key(struct wnd *w, int vk)
         l->it[i].sel ^= 1;
         l->anchor = i;
         changed(w, &o, 1);
-        notify(w, LBN_SELCHANGE);
+        tell_picked(w, i, 0);
+        if (W(h))
+            notify(w, LBN_SELCHANGE);
         return;
     case VK_F8:
         if (GetKeyState(VK_SHIFT) < 0)
@@ -693,7 +720,9 @@ static void key(struct wnd *w, int vk)
         select_all(l, vk == VK_OEM_2);
         l->it[i].sel = 1;
         changed(w, &o, 1);
-        notify(w, LBN_SELCHANGE);
+        ev(EVENT_OBJECT_SELECTIONWITHIN, h, OBJID_CLIENT, 0);
+        if (W(h))
+            notify(w, LBN_SELCHANGE);
         return;
     default:
         return;
@@ -803,6 +832,7 @@ static int insert(struct wnd *w, int at, const char *s)
         }
         bars(w);
     }
+    ev(EVENT_OBJECT_CREATE, w->h, OBJID_CLIENT, at + 1);
     return at;
 }
 
@@ -856,6 +886,7 @@ static void remove_at(struct wnd *w, int i)
     if (l->n <= 1)
         redraw(w, NULL);
     bars(w);
+    ev(EVENT_OBJECT_DESTROY, w->h, OBJID_CLIENT, i + 1);
 }
 
 /* LB_SETCOUNT: items without data at the end come or go */
@@ -938,6 +969,8 @@ static void set_cur(struct wnd *w, int i)
     if (i >= 0)
         l->caret = i;
     changed(w, &o, i >= 0);
+    if (i >= 0)
+        tell_item(w, i, EVENT_OBJECT_SELECTION);
 }
 
 static void use_font(struct wnd *w, HFONT f)
@@ -1073,7 +1106,9 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETFOCUS:
         l->focus = 1;
         caret_on(w);
-        notify(w, LBN_SETFOCUS);
+        tell_item(w, l->caret, 0);
+        if (W(h))
+            notify(w, LBN_SETFOCUS);
         return 0;
     case WM_KILLFOCUS:
         if (l->drag) {
@@ -1115,6 +1150,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         l->drag = 1;
         SetCapture(h);
         SetTimer(h, DRAG_TIMER, DRAG_MS, NULL);
+        tell_picked(w, i, l->mode == EXTENDED && GetKeyState(VK_SHIFT) < 0);
         return 0;
     case WM_MOUSEMOVE:
         if (l->drag)
@@ -1173,7 +1209,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!ok)
             return LB_ERR;
         remove_at(w, i);
-        return l->n;
+        return W(h) ? l->n : LB_ERR;
     case LB_RESETCONTENT:
         caret_off(w);
         remove_all(w);
@@ -1261,6 +1297,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             change(w, &o);
             select_all(l, wp != 0);
             changed(w, &o, 0);
+            ev(EVENT_OBJECT_SELECTIONWITHIN, h, OBJID_CLIENT, 0);
             return 0;
         }
         caret_off(w);
@@ -1276,6 +1313,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         into_view(w, l->caret);
         if (l->focus)
             l->shown = 1;               /* drawn with the item */
+        tell_item(w, (int)lp, wp ? EVENT_OBJECT_SELECTION : EVENT_OBJECT_SELECTIONREMOVE);
         return 0;
     case LB_SELITEMRANGE: case LB_SELITEMRANGEEX: {
         if (l->mode == ONE)
@@ -1286,6 +1324,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         change(w, &o);
         select_range(l, a, b, on);
         changed(w, &o, 0);
+        ev(EVENT_OBJECT_SELECTIONWITHIN, h, OBJID_CLIENT, 0);
         return 0;
     }
     case LB_GETSELCOUNT: case LB_GETSELITEMS: {
@@ -1311,6 +1350,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         l->caret = i;
         into_view(w, i);
         caret_on(w);
+        tell_item(w, i, 0);
         return 0;
     case LB_GETANCHORINDEX:
         return l->anchor;

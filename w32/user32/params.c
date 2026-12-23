@@ -927,7 +927,10 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
     case SPI_SETGRIDGRANULARITY: case SPI_SETFASTTASKSWITCH: case SPI_SETFONTSMOOTHING:
     case SPI_SETLOWPOWERTIMEOUT: case SPI_SETPOWEROFFTIMEOUT: case SPI_SETSCREENSAVERRUNNING:
         return TRUE;
-    case SPI_SETHANDHELD: case SPI_SETCURSORS: case SPI_SETICONS:
+    case SPI_SETCURSORS:
+        cursors_back();
+        break;
+    case SPI_SETHANDHELD: case SPI_SETICONS:
         break;
     case SPI_GETGRIDGRANULARITY: case SPI_GETFASTTASKSWITCH:
         if (pv) *(int *)pv = 1;

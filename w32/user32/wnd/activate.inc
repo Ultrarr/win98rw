@@ -153,6 +153,7 @@ void activate(struct wnd *w, int how)
     if (w && w->pid != fg_input_pid)
         fg_input_pid = w->pid;          /* the new foreground process has the input's right now */
     struct wnd *old = active_w;
+    HWND old_h = old ? old->h : NULL;
     if (old && W(old->h)) {
         act_send(old->h, WM_NCACTIVATE, FALSE, (LPARAM)(w ? w->h : NULL));
         act_send(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
@@ -162,6 +163,14 @@ void activate(struct wnd *w, int how)
     active_w = w;
     if (old && W(old->h))
         old->flashed = 0;
+    if (w && ev_hooks) {
+        HWND h = w->h;
+        ev(EVENT_SYSTEM_FOREGROUND, h, OBJID_WINDOW, 0);
+        if (!(w = W(h)) || active_w != w)
+            return;
+        if (old && !W(old_h))
+            old = NULL;
+    }
     if (w)
         w->was_active = 1;
     for (struct wnd *o = w; o; o = o->owner)
@@ -270,12 +279,21 @@ EXPORT HWND WINAPI SetFocus(HWND h)
     focus_w = w;
     if (o && W(oh))
         SendMessageA(oh, WM_KILLFOCUS, (WPARAM)h, 0);
+    if (focus_w == w)
+        ev(EVENT_OBJECT_FOCUS, h, OBJID_CLIENT, 0);
     if (w && focus_w == w)
         SendMessageA(h, WM_SETFOCUS, (WPARAM)oh, 0);
     return oh;
 }
 
 EXPORT HWND WINAPI GetCapture(void) { return capture_w ? capture_w->h : NULL; }
+void ev_capture(HWND from, HWND to)
+{
+    if (from)
+        ev(EVENT_SYSTEM_CAPTUREEND, from, OBJID_WINDOW, 0);
+    if (to)
+        ev(EVENT_SYSTEM_CAPTURESTART, to, OBJID_WINDOW, 0);
+}
 EXPORT HWND WINAPI SetCapture(HWND h)
 {
     HWND o = GetCapture();
@@ -284,6 +302,8 @@ EXPORT HWND WINAPI SetCapture(HWND h)
     capture_w = W(h);
     if (o)                              /* also when it is the same window */
         SendMessageA(o, WM_CAPTURECHANGED, 0, (LPARAM)h);
+    if (o != h)
+        ev_capture(o, h);
     return o;
 }
 EXPORT BOOL WINAPI ReleaseCapture(void)
@@ -291,9 +311,12 @@ EXPORT BOOL WINAPI ReleaseCapture(void)
     struct wnd *o = capture_w;
     if (menu_has_capture())
         return FALSE;
+    HWND oh = GetCapture();
     capture_w = NULL;
     if (o && W(o->h))
         SendMessageA(o->h, WM_CAPTURECHANGED, 0, 0);
+    if (oh)
+        ev_capture(oh, NULL);
     if (o)
         pointer_recheck();              /* the window under the pointer hears where it is */
     return TRUE;

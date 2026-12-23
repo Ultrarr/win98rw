@@ -195,6 +195,13 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     if (!W(w->h))
         return NULL;
     w->created = 1;
+    if (ev_hooks) {
+        if (!child && has_caption(w))
+            ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
+        ev(EVENT_OBJECT_CREATE, h, OBJID_WINDOW, 0);
+        if (!W(h))
+            return NULL;
+    }
     /* children and popups hear their size and place now, an overlapped
      * window when it is first shown (as in Windows) */
     if (style & (WS_CHILD | WS_POPUP)) {
@@ -348,6 +355,9 @@ static BOOL destroy_window(HWND h)
     }
     if (w->shell)
         shell_notify(HSHELL_WINDOWDESTROYED, h);
+    ev(EVENT_OBJECT_DESTROY, h, OBJID_WINDOW, 0);
+    if (!(w = W(h)))
+        return TRUE;
     destroy_tree(w);
     if (was_vis && !hid)            /* not hidden above: expose it now */
         expose(&r);
@@ -457,6 +467,9 @@ static void minimize(struct wnd *w, int cmd, int show)
         w->style = (w->style & ~WS_MAXIMIZE) | WS_MINIMIZE;
         w->iconic = 1;
         vis_gen++;
+        ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
+        if (!(w = W(h)))
+            return;
     }
     POINT at;
     icon_place(w, &at);
@@ -472,6 +485,8 @@ static void minimize(struct wnd *w, int cmd, int show)
             }
     if (cmd == SW_MINIMIZE && was_active && (w = W(h)) != NULL && w == active_w)
         activate_next(w);
+    if (show)
+        ev(EVENT_SYSTEM_MINIMIZESTART, h, OBJID_WINDOW, 0);
 }
 
 /* it was minimized and is not any more: its owned windows come back, it
@@ -487,6 +502,7 @@ static void reopened(HWND h)
         SetFocus(h);                    /* this activates it if nothing did yet */
     if ((w = W(h)) != NULL && w == active_w)
         SendMessageA(h, WM_ACTIVATE, WA_ACTIVE, 0);
+    ev(EVENT_SYSTEM_MINIMIZEEND, h, OBJID_WINDOW, 0);
 }
 
 /* back to the place it had before it was minimized or maximized, shown and
@@ -501,6 +517,11 @@ static void restore(struct wnd *w, UINT flags)
     w->iconic = 0;
     w->need_size = 0;
     vis_gen++;
+    if (iconic) {
+        ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
+        if (!(w = W(h)))
+            return;
+    }
     SetWindowPos(h, HWND_TOP, w->normal.left, w->normal.top, w->normal.right - w->normal.left,
                  w->normal.bottom - w->normal.top, SWP_FRAMECHANGED | 0x8000 | (iconic ? SWP_NOCOPYBITS : 0) |
                  (ISVIS(w) ? 0 : SWP_SHOWWINDOW) | (ISCHILD(w) && (flags & SWP_NOACTIVATE) ? SWP_NOZORDER : 0) | flags);
@@ -673,6 +694,7 @@ EXPORT BOOL WINAPI EnableWindow(HWND h, BOOL on)
         if (!on && focus_w == w && w->tid == MET())
             SetFocus(NULL);
         SendMessageA(h, WM_ENABLE, on, 0);
+        ev(EVENT_OBJECT_STATECHANGE, h, OBJID_WINDOW, 0);
         /* a program's window looks the same (Windows 98 SE); our controls do not */
         if ((w = W(h)) != NULL && ISCHILD(w) && !IS_PRIVATE(w->cls->wc.lpfnWndProc))
             invalidate(w, NULL, 1, 0);

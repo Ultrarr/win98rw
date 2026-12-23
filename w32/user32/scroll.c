@@ -318,6 +318,7 @@ void sb_track(struct wnd *w, int bar, int x, int y)
 static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
 {
     SCROLLINFO *s = info(w, bar);
+    SCROLLINFO was = *s;
     int old = s->nPos, i = bar == SB_VERT;
     UINT m = si->fMask;
     if (bar != SB_CTL)
@@ -352,6 +353,11 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
             EnableWindow(w->h, f != ESB_DISABLE_BOTH);
     }
     HWND h = w->h;
+    if (s->nMin != was.nMin || s->nMax != was.nMax || s->nPos != old || s->nPage != was.nPage) {
+        ev(EVENT_OBJECT_VALUECHANGE, h, bar == SB_CTL ? OBJID_CLIENT : i ? OBJID_VSCROLL : OBJID_HSCROLL, 0);
+        if (!(w = W(h)))
+            return ret;
+    }
     if (show >= 0 && !!(w->style & (i ? WS_VSCROLL : WS_HSCROLL)) != show)
         ShowScrollBar(h, bar, show);
     else if (redraw)
@@ -385,10 +391,16 @@ static BOOL enable_bar(struct wnd *w, int bar, UINT f)
     int win = bar == SB_CTL && (f == ESB_ENABLE_BOTH || f == ESB_DISABLE_BOTH);
     if (w->sbflags[i] == f && (!win || !IsWindowEnabled(w->h) == (f == ESB_DISABLE_BOTH)))
         return FALSE;
+    UINT was = w->sbflags[i];
     w->sbflags[i] = (unsigned char)f;
     if (win)
         EnableWindow(w->h, f == ESB_ENABLE_BOTH);
     sb_paint(w, bar);
+    HWND h = w->h;
+    for (UINT k = ESB_DISABLE_LTUP; k <= ESB_DISABLE_RTDN; k <<= 1)     /* its first and fifth element */
+        if ((was ^ f) & k)
+            ev(EVENT_OBJECT_STATECHANGE, h, bar == SB_CTL ? OBJID_CLIENT : i ? OBJID_VSCROLL : OBJID_HSCROLL,
+               k == ESB_DISABLE_LTUP ? 1 : 5);
     return TRUE;
 }
 
@@ -513,6 +525,7 @@ EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
     DWORD ns = show ? w->style | bits : w->style & ~bits;
     if (ns != w->style) {
         w->style = ns;
+        ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     return TRUE;

@@ -468,10 +468,14 @@ static void place_caret(struct wnd *w)
     if (!e->focus)
         return;
     int line = multi(w) ? line_of(e, e->caret) - e->top : 0, x = e->fmt.left + col_of(e, e->caret) - e->left;
+    if (ev_hooks)                                       /* WinEvents: off, moved, on again */
+        HideCaret(w->h);
     if (x < e->fmt.left || x > e->fmt.right || line < 0 || line >= visible_lines(e))
         SetCaretPos(-20000, -20000);                    /* scrolled away */
     else
         SetCaretPos(imax(imin(x, e->fmt.right - 2), e->fmt.left), e->fmt.top + line * e->lh);
+    if (ev_hooks)
+        ShowCaret(w->h);
 }
 
 /* where the character starts that is at x, or the one after it with up */
@@ -671,8 +675,10 @@ static int tell(struct wnd *w, int code)
 static int tell_changed(struct wnd *w) { return tell(w, EN_UPDATE) && tell(w, EN_CHANGE); }
 static int changed(struct wnd *w)
 {
+    HWND h = w->h;
     E(w)->modified = 1;
-    return tell_changed(w);
+    ev(EVENT_OBJECT_VALUECHANGE, h, OBJID_CLIENT, 0);
+    return W(h) && E(w) && tell_changed(w);
 }
 
 static void no_undo(struct edit *e)
@@ -964,12 +970,18 @@ static void set_text(struct wnd *w, const char *s)
     e->caret = e->anchor = 0;
     e->top = e->left = 0;
     no_undo(e);
+    ev_quiet++;                         /* the caret moves once, below */
     if (n)
         put_in(w, 0, s, n, 0, 1);
+    ev_quiet--;
     e->caret = e->anchor = 0;
     e->top = e->left = 0;
     e->modified = 0;
-    refresh(w);
+    HWND h = w->h;
+    if (w->created)
+        ev(EVENT_OBJECT_VALUECHANGE, h, OBJID_CLIENT, 0);
+    if (W(h) && E(w))
+        refresh(w);
 }
 
 /* EM_FMTLINES: puts "\r\r\n" where a line is broken, or takes every one
@@ -1548,8 +1560,9 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         set_text(w, (const char *)lp);
         /* A single-line edit reports the new text like typing does; a
          * multiline one stays quiet. */
-        if (!multi(w)) {
-            if (changed(w))
+        if (W(h) && E(w) && !multi(w)) {
+            E(w)->modified = 1;
+            if (tell_changed(w))
                 E(w)->modified = 0;
         }
         return TRUE;

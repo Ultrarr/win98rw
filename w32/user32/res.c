@@ -371,7 +371,10 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
                 icons[i].pid == pid && icons[i].cursor == cursor && icons[i].w == (cx ? cx : 32))
                 return (HICON)(ICON_BASE + i * 4);
     HICON h = NULL;
+    DWORD was = GetLastError();
     HRSRC r = cursor ? FindResourceA(inst, name, (LPCSTR)RT_ANICURSOR) : NULL;   /* an animated one first */
+    if (cursor && !r)
+        SetLastError(was);              /* that there is none is no error */
     if (r) {
         BYTE *a = LoadResource(inst, r);
         h = a ? ani_load(a, SizeofResource(inst, r)) : NULL;
@@ -986,7 +989,74 @@ EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
             gdi_cursor_shape(hidden, hidden + 128, 0, 0);   /* SetCursor(NULL): no pointer */
     } else
         cursor_show(ic);
+    ev(EVENT_OBJECT_NAMECHANGE, NULL, OBJID_CURSOR, 0);
     return o;
+}
+
+/* The shape of a system cursor becomes c's, for every program; the handle
+ * stays, and c is still the caller's. Which ones Windows 98 SE lets go:
+ * the arrow, the bar, the hourglass, the cross, the up arrow, 32641 (it
+ * says TRUE and changes nothing), and 32649 to 32651. */
+static void cursor_put(struct icon *ic, struct icon *from)
+{
+    HBITMAP color = copy_part(from->color, 0, from->w, from->h), mask = copy_part(from->mask, 0, from->w, from->h);
+    u8 *bits = from->cbits ? mem_alloc(256) : NULL;
+    struct ani *a = NULL;
+    if (bits)
+        memcpy(bits, from->cbits, 256);
+    if (from->ani && (a = mem_alloc(sizeof *a)) != NULL) {
+        *a = *from->ani;
+        a->bits = mem_alloc((unsigned)a->frames * 256);
+        if (a->bits)
+            memcpy(a->bits, from->ani->bits, (unsigned)a->frames * 256);
+        else {
+            mem_free(a);
+            a = NULL;
+        }
+    }
+    DeleteObject(ic->color);
+    DeleteObject(ic->mask);
+    mem_free(ic->cbits);
+    ani_free(ic->ani);
+    ic->color = color;
+    ic->mask = mask;
+    ic->cbits = bits;
+    ic->ani = a;
+    ic->hx = from->hx;
+    ic->hy = from->hy;
+    if (I(cur_cursor) == ic) {          /* the pointer has it now */
+        cur_step = 0;
+        cur_due = a ? (GetTickCount() + a->ms[0]) | 1 : 0;
+        cursor_show(ic);
+    }
+}
+
+EXPORT BOOL WINAPI SetSystemCursor(HCURSOR c, DWORD id)
+{
+    struct icon *from = stock_id(c) ? stock_icon(stock_id(c), 32) : I(c);
+    if (!from || !((id >= 32512 && id <= 32516) || id == 32641 || (id >= 32649 && id <= 32651)))
+        return FALSE;
+    struct icon *ic = id == 32641 ? NULL : I(sys_cursor(id));
+    if (ic && ic != from && (from->cbits || from->ani))     /* an icon has no pointer's shape: TRUE and no change */
+        cursor_put(ic, from);
+    return TRUE;
+}
+
+/* SPI_SETCURSORS */
+void cursors_back(void)
+{
+    HINSTANCE user = GetModuleHandleA("USER32.DLL");
+    for (int i = 0; i < MAX_ICONS; i++) {
+        struct icon *ic = &icons[i];
+        if (!ic->used || !ic->cursor || !ic->shared || ic->inst != user)
+            continue;
+        HCURSOR own = load_image(user, MAKEINTRESOURCEA(ic->id), 32, 32, 0, 1);
+        if (I(own)) {
+            cursor_put(ic, I(own));
+            I(own)->shared = 0;
+            DestroyIcon(own);
+        }
+    }
 }
 
 /* the animated pointer's next step if it is time: how many ms until the

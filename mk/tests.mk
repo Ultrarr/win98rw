@@ -248,7 +248,7 @@ $(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
 
 # The less common exports of KERNEL32 and GDI32 as on Windows 98; APIPROBE
 # /C is the check in the main run (docs/testing/win32.md).
-$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/subst.c tools/apiprobe/levels.c tools/apiprobe/probe.h tools/apiprobe/apiref.h tools/apiprobe/stubs.h
+$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/subst.c tools/apiprobe/levels.c tools/apiprobe/user.c tools/apiprobe/events.c tools/apiprobe/probe.h tools/apiprobe/apiref.h tools/apiprobe/stubs.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
