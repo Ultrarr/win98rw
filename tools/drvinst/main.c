@@ -3,7 +3,7 @@
  *
  *   DRVINST [/L] [/Q] [/T] [/D windir] [/I device] [/M section] file.INF [hardware-id]
  *   DRVINST [/Q] [/D windir] /S section file.INF
- *   DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]
+ *   DRVINST /F [/A] [/C] [/Q] [/T] [/D windir] [/H device ...] [pack]
  *   DRVINST /X pack
  *   DRVINST [/Q] [/D windir] /R device
  *
@@ -23,6 +23,9 @@
  *   /F  finds drivers in a driver pack (default C:\DRIVERS) for this
  *       computer's devices and lists them (docs/DRIVERPACK.md)
  *   /A  with /F: installs the best driver of each device that has none
+ *   /C  with /F: only the functions of a card that its driver made
+ *       devices for. An install of a card's driver leaves this for the
+ *       next start (RunOnce)
  *   /H  with /F: a device of its own instead of this computer's
  *       (PCI:vvvv:dddd[:ssssssss[:rr[:cccccc]]] or a PnP id such as
  *       *PNPB003); may be given more than once
@@ -58,7 +61,7 @@ static int usage(void)
 {
     printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] [/I device] [/M section] file.INF [hardware-id]\n"
            "       DRVINST [/Q] [/D windir] /S section file.INF\n"
-           "       DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]\n"
+           "       DRVINST /F [/A] [/C] [/Q] [/T] [/D windir] [/H device ...] [pack]\n"
            "       DRVINST /X pack\n"
            "       DRVINST [/Q] [/D windir] /R device\n");
     return 1;
@@ -71,17 +74,19 @@ static int usage(void)
  * made to show on QEMU's i440FX machine; see find_test. */
 static int find_test(struct hw_dev *d, int n, const char *windir, int installed);
 
-static int find(struct drv_ctx *c, const char *pack, const char **given, int ngiven, int all)
+static int find(struct drv_ctx *c, const char *pack, const char **given, int ngiven, int all, int children)
 {
     static struct hw_dev d[MAXDEV];
-    int n = 0;
+    int n = 0, before = 0, passes = 0, found = 0, done = 0, failed = 0;
+again:
+    n = 0;
     for (int i = 0; i < ngiven && n < MAXDEV; i++)
         if (hw_from_text(&d[n], given[i]) == 0)
             n++;
         else
             printf("Not a device: %s\n", given[i]);
     if (!ngiven)
-        n = hw_scan(d, MAXDEV);
+        n = children ? hw_scan_children(d, MAXDEV) : hw_scan(d, MAXDEV);
     if (drv_reg_load(c->windir) < 0)
         printf("Warning: part of the registry could not be read\n");
     hw_read_drivers(d, n);
@@ -91,7 +96,8 @@ static int find(struct drv_ctx *c, const char *pack, const char **given, int ngi
         return 1;
     }
     printf("%d device(s), driver pack %s\n", n, pack);
-    int found = 0, done = 0, failed = 0;
+    found = failed = 0;
+    before = done;
     for (int i = 0; i < n; i++) {
         printf("%s\n  %s\n", d[i].what, d[i].instance);
         if (d[i].driver[0])
@@ -121,6 +127,9 @@ static int find(struct drv_ctx *c, const char *pack, const char **given, int ngi
             done++;
         }
     }
+    /* a function that was just started may have functions of its own */
+    if (children && all && done > before && passes++ < 4)
+        goto again;
     printf("Drivers found for %d of %d device(s)", found, n);
     if (all)
         printf(", %d installed%s", done, failed ? ", some failed" : "");
@@ -177,7 +186,7 @@ static int find_test(struct hw_dev *d, int n, const char *windir, int installed)
 
 int main(int argc, char **argv)
 {
-    int list = 0, quiet = 0, findm = 0, all = 0, reindex = 0, ngiven = 0, removem = 0;
+    int list = 0, quiet = 0, findm = 0, all = 0, children = 0, reindex = 0, ngiven = 0, removem = 0;
     const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0, *given[16], *inst = 0, *model = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -192,6 +201,7 @@ int main(int argc, char **argv)
             case 'm': if (++i >= argc) return usage(); model = argv[i]; break;
             case 'f': findm = 1; break;
             case 'a': all = 1; break;
+            case 'c': children = 1; break;
             case 'x': reindex = 1; break;
             case 'r': removem = 1; break;
             case 'h':
@@ -261,7 +271,7 @@ int main(int argc, char **argv)
             snprintf(pack, sizeof pack, "%.2s\\DRIVERS", windir);
         else
             snprintf(pack, sizeof pack, "DRIVERS");
-        return find(&c, pack, given, ngiven, all);
+        return find(&c, pack, given, ngiven, all, children);
     }
 
     struct inf *inf = drv_open(&c, inf_path);

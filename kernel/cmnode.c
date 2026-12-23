@@ -13,7 +13,6 @@
 #include "bootinfo.h"
 
 #define ResType_Mask 0x7FFF             /* bit 15: ignored by the arbitrators */
-#define BASIC_LOG_CONF 0
 
 #define DLVXD_LOAD_DEVLOADER 1
 
@@ -87,7 +86,8 @@ static void pci_taken(u32 type, struct rlist *l, u32 *irqs)
     outl(0xCF8, old);
 }
 
-struct taken { struct rlist *l; u32 mask, share; u8 users[16]; };
+/* share[]: the IRQs others share, edge (0) and level triggered (1) */
+struct taken { struct rlist *l; u32 mask, share[2]; u8 users[16]; };
 
 /* What everybody but `self` has of a resource type. 0: no memory. */
 static int taken(u32 type, const struct devnode *self, struct taken *t)
@@ -111,14 +111,14 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
         t->mask = SYS_IRQS;
         if (bda(0) == 0x3F8) t->mask |= 1u << 4;
         if (bda(2) == 0x2F8) t->mask |= 1u << 3;
-        pci_taken(type, NULL, &t->share);
-        t->mask |= t->share;
+        pci_taken(type, NULL, &t->share[1]);
+        t->mask |= t->share[1];
     } else {
         t->mask = SYS_DMAS;
     }
     for (u32 i = 0; i < cm_nnodes; i++) {
         struct devnode *d = &cm_nodes[i];
-        struct logconf *l = d == self || !d->id[0] || d->problem ? NULL : cm_alloc_conf(d);
+        struct logconf *l = d == self || !d->id[0] || (d->problem && !d->active) ? NULL : cm_alloc_conf(d);
         for (struct resdes *r = l ? l->rd : NULL; r; r = r->next) {
             const u8 *p = r->data;
             if (r->type != type)
@@ -128,8 +128,11 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
             else if (type == ResType_Mem)
                 cm_rl_add(t->l, *(const u32 *)(p + 4), *(const u32 *)(p + 8));
             else if (type == ResType_IRQ) {
-                u32 n = *(const u16 *)(p + 2) & 15;
-                t->share = (*(const u16 *)p & 1) || d->pci ? t->share | 1u << n : t->share & ~(1u << n);
+                u32 n = *(const u16 *)(p + 2) & 15, f = d->pci ? IRQD_SHARE | IRQD_LEVEL : *(const u16 *)p;
+                t->share[0] &= ~(1u << n);
+                t->share[1] &= ~(1u << n);
+                if (f & IRQD_SHARE)
+                    t->share[!!(f & IRQD_LEVEL)] |= 1u << n;
                 t->mask |= 1u << n;
                 t->users[n]++;
             } else {
@@ -138,6 +141,17 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
         }
     }
     return 1;
+}
+
+int cm_io_in_use(u32 port)
+{
+    struct taken t;
+    u32 a;
+    if (!taken(ResType_IO, NULL, &t))
+        return 1;
+    int free = cm_rl_find(t.l, port, port, 1, ~0u, &a);
+    cm_rl_free(t.l);
+    return !free;
 }
 
 /* Fills in the "allocated" part of a copy of a resource descriptor. 0: a
@@ -154,8 +168,9 @@ static int choose(struct devnode *d, struct resdes *r)
     int ok = 0;
     if (type == ResType_IRQ && r->len >= 6) {
         u32 want = *(const u16 *)(p + 4), can = want & ~t.mask;
-        if (!can && (*(const u16 *)p & 1))
-            can = want & t.share;
+        u32 f = *(const u16 *)p;
+        if (!can && (f & IRQD_SHARE))   /* with one triggered the same way only */
+            can = want & t.share[!!(f & IRQD_LEVEL)];
         ok = !want || can;
         if (can)
             *(u16 *)(p + 2) = (u16)__builtin_ctz(can);
@@ -195,39 +210,71 @@ static int choose(struct devnode *d, struct resdes *r)
     return ok;
 }
 
-/* Gives the node its resources: the first of its basic configurations, in
+/* The allocated configuration out of l; 0: not all of it is free. */
+static int allocate_from(struct devnode *d, const struct logconf *l)
+{
+    struct logconf *a = cm_lc_add(d, ALLOC_LOG_CONF, l->prio);
+    int ok = a != NULL;
+    for (struct resdes *r = l->rd; r && ok; r = r->next) {
+        struct resdes *n = cm_rd_add(a, r->type, r->data, r->len);
+        ok = n && ((r->type & ~ResType_Mask) || choose(d, n));
+    }
+    if (a && !ok)
+        cm_lc_free(a);
+    return ok;
+}
+
+static int has_conf(const struct devnode *d, u32 flags)
+{
+    const struct logconf *l = d->lc;
+    while (l && l->flags != flags)
+        l = l->next;
+    return l != NULL;
+}
+
+/* The filtered configurations: copies of the basic ones, which the driver
+ * and the enumerators may change in CONFIG_FILTER. */
+static void copy_basic(struct devnode *d)
+{
+    for (struct logconf *l = d->lc, *n; l; l = n) {
+        n = l->next;
+        if (l->flags == FILTERED_LOG_CONF)
+            cm_lc_free(l);
+    }
+    for (struct logconf *l = d->lc; l; l = l->next) {
+        if (l->flags != BASIC_LOG_CONF)
+            continue;
+        struct logconf *f = cm_lc_add(d, FILTERED_LOG_CONF, l->prio);
+        for (struct resdes *r = f ? l->rd : NULL; r; r = r->next)
+            cm_rd_add(f, r->type, r->data, r->len);
+    }
+}
+
+/* Gives the node its resources: the first of its filtered configurations, in
  * the order of their priorities, that has all it asks for. A node with a
- * boot or allocated configuration and no basic one keeps that. */
+ * boot or allocated configuration and no other keeps that. An ISA Plug
+ * and Play device keeps what the BIOS gave it if that is still free, as in
+ * Windows 98 SE. */
 static int allocate(struct devnode *d)
 {
-    int any = 0;
-    for (struct logconf *l = d->lc; l; l = l->next) {
-        if (l->flags == ALLOC_LOG_CONF)
-            return 1;
-        any |= l->flags == BASIC_LOG_CONF;
-    }
-    if (!any)
+    u32 from = has_conf(d, FILTERED_LOG_CONF) ? FILTERED_LOG_CONF : BASIC_LOG_CONF;
+    if (has_conf(d, ALLOC_LOG_CONF) || !has_conf(d, from))
         return 1;
+    for (struct logconf *l = d->lc; l && d->csn; l = l->next)
+        if (l->flags == BOOT_LOG_CONF && allocate_from(d, l))
+            return 1;
     for (u32 prio = 0, next; prio != ~0u; prio = next) {
         next = ~0u;
         for (struct logconf *l = d->lc; l; l = l->next) {
-            if (l->flags != BASIC_LOG_CONF || l->prio < prio)
+            if (l->flags != from || l->prio < prio)
                 continue;
             if (l->prio > prio) {
                 if (l->prio < next)
                     next = l->prio;
                 continue;
             }
-            struct logconf *a = cm_lc_add(d, ALLOC_LOG_CONF, l->prio);
-            int ok = a != NULL;
-            for (struct resdes *r = l->rd; r && ok; r = r->next) {
-                struct resdes *n = cm_rd_add(a, r->type, r->data, r->len);
-                ok = n && ((r->type & ~ResType_Mask) || choose(d, n));
-            }
-            if (ok)
+            if (allocate_from(d, l))
                 return 1;
-            if (a)
-                cm_lc_free(a);
         }
     }
     return 0;
@@ -235,9 +282,7 @@ static int allocate(struct devnode *d)
 
 static void give_back(struct devnode *d)        /* what allocate() gave */
 {
-    int basic = 0;
-    for (struct logconf *l = d->lc; l; l = l->next)
-        basic |= l->flags == BASIC_LOG_CONF;
+    int basic = has_conf(d, BASIC_LOG_CONF);
     for (struct logconf *l = d->lc, *n; l && basic; l = n) {
         n = l->next;
         if (l->flags == ALLOC_LOG_CONF)
@@ -254,9 +299,33 @@ static void set_problem(struct devnode *d, u32 problem)
         kprintf("configmg: %s has problem %u\n", d->id, problem);
 }
 
+/* the resources a node starts with, for the log */
+static void log_conf(struct devnode *d)
+{
+    struct logconf *l = cm_alloc_conf(d);
+    if (!l || !l->rd)
+        return;
+    kprintf("configmg: %s has", d->id);
+    for (struct resdes *r = l->rd; r; r = r->next) {
+        const u8 *p = r->data;
+        if (r->type == ResType_Mem)
+            kprintf(" memory %x-%x", *(const u32 *)(p + 4), *(const u32 *)(p + 8));
+        else if (r->type == ResType_IO)
+            kprintf(" I/O %x-%x", *(const u16 *)(p + 4), *(const u16 *)(p + 6));
+        else if (r->type == ResType_IRQ)
+            kprintf(" IRQ %u (flags %x)", *(const u16 *)(p + 2), *(const u16 *)p);
+        else if (r->type == ResType_DMA)
+            kprintf(" DMA %u", p[1]);
+    }
+    kprintf("\n");
+}
+
 /* CONFIG_START for the parent's enumerator and the driver */
 static u32 run(struct devnode *d, u32 first)
 {
+    log_conf(d);
+    if (d->csn)
+        isapnp_program(d, 1);
     u32 cr = tell_enum(d->parent, CONFIG_START, first, d);
     if (!cr)
         cr = tell(d, CONFIG_START, first);
@@ -267,13 +336,19 @@ static u32 run(struct devnode *d, u32 first)
         return 0;
     }
     give_back(d);
+    if (d->csn)                         /* as the BIOS left it, for what works without a driver */
+        isapnp_program(d, cm_alloc_conf(d) != NULL);
     return cr == CR_DEVICE_NOT_THERE ? CM_PROB_DEVICE_NOT_THERE : CM_PROB_FAILED_START;
 }
 
 static u32 start(struct devnode *d)
 {
-    if (tell(d, CONFIG_FILTER, 0))
+    copy_basic(d);
+    u32 cr = tell(d, CONFIG_FILTER, 0);
+    if (cr) {
+        kprintf("configmg: %s: CONFIG_FILTER answered %x\n", d->id, cr);
         return CM_PROB_FAILED_FILTER;
+    }
     for (struct devnode *p = d->parent; p; p = p->parent)
         if (tell_enum(p, CONFIG_FILTER, 0, d))
             return CM_PROB_FAILED_FILTER;
@@ -359,7 +434,7 @@ void cm_process(void)
             if (what & CM_PEND_NEW) {
                 d->problem = 0;
                 u32 p = offer(d);
-                if (!p && d->handler)
+                if (!p && (d->handler || !d->driver))
                     p = start(d);
                 set_problem(d, p);
                 cm_dyn_key(d);
@@ -368,8 +443,11 @@ void cm_process(void)
             }
             if (d->running || !d->made) {
                 /* a started bus or card says which nodes it has below it */
-                if (what & (CM_PEND_NEW | CM_PEND_ENUM))
-                    tell_enum(d, CONFIG_ENUMERATE, (what & CM_PEND_NEW) != 0, NULL);
+                if (what & (CM_PEND_NEW | CM_PEND_ENUM)) {
+                    tell_enum(d, CONFIG_ENUMERATE, (what & CM_PEND_NEW) != 0, d);
+                    if (d->running && cm_has_mf_children(d))
+                        cm_mf_children(d);
+                }
                 d->st &= ~DN_NEED_TO_ENUM;
             }
         }
@@ -412,6 +490,8 @@ static u32 stop_one(struct devnode *d, u32 sub)
     tell(d, CONFIG_STOP, sub);
     d->running = 0;
     give_back(d);
+    if (d->csn)
+        isapnp_program(d, 0);
     return 0;
 }
 
@@ -581,7 +661,7 @@ u32 cm_free_data(void *data, u32 len, u32 dn, u32 type, u32 fl)
         *(u8 *)data = (u8)~t.mask;
     } else {
         struct { u16 free, share; u8 users[16]; u16 level, unused; } q = {
-            (u16)~t.mask, (u16)t.share, { 0 }, (u16)(inb(0x4D0) | inb(0x4D1) << 8), 0
+            (u16)~t.mask, (u16)(t.share[0] | t.share[1]), { 0 }, (u16)(inb(0x4D0) | inb(0x4D1) << 8), 0
         };
         memcpy(q.users, t.users, sizeof q.users);
         memcpy(data, &q, sizeof q);
@@ -632,8 +712,6 @@ u32 cm_set_bus_info(u32 dn, u32 type, u32 len, const void *info, u32 fl)
     d->bustype = type;
     return CR_SUCCESS;
 }
-
-#define BusType_PCI 4
 
 /* *size: the room at info; back comes what there is. Too little room is
  * no error, and nothing is copied. */

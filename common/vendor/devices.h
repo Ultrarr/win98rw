@@ -22,7 +22,8 @@
 #define W98RW_CM_LOCATE_DEVNODE        0x448
 #define W98RW_CM_NODE_INFO             0x449
 #define W98RW_CM_NODE_DRIVER           0x44A
+#define W98RW_CM_SETUP_NODE            0x44B
 /* Exclusive end of this dispatch range. */
-#define W98RW_CM_LIMIT                 0x44B
+#define W98RW_CM_LIMIT                 0x44C
 
 #endif

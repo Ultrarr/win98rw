@@ -41,7 +41,7 @@ struct cpl_lang {
 };
 enum { CPL_ALTSHIFT = 1, CPL_CTRLSHIFT = 2, CPL_NOKEY = 3 };
 struct cpl_dev {
-    char id[96];                /* ROOT\*PNPB003\0000 */
+    char id[200];               /* ROOT\*PNPB003\0000 */
     char desc[96];              /* DeviceDesc */
     char cls[32];               /* Class */
     char key[48];               /* driver key, MEDIA\0000 */

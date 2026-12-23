@@ -34,7 +34,7 @@ struct hw_match {
 };
 
 struct hw_dev {
-    char instance[100];         /* its key below HKLM\Enum */
+    char instance[200];         /* its key below HKLM\Enum */
     char what[64];              /* what the computer says it is */
     char ids[HW_MAXIDS][80];
     int nids, nhw;              /* ids[0..nhw-1] hardware ids, the rest compatible */
@@ -49,6 +49,11 @@ int drvpack_index(const char *pack, int quiet);
 
 /* The devices of this computer (none on the host); returns how many. */
 int hw_scan(struct hw_dev *d, int max);
+/* Only those that a card's driver made nodes for. */
+int hw_scan_children(struct hw_dev *d, int max);
+/* A driver was installed for this key below HKLM\Enum: if another driver
+ * made its node, the kernel starts it now. */
+void hw_start_node(const char *key);
 /* A device from a description, for tests and for the host:
  *   PCI:vvvv:dddd[:ssssssss[:rr[:cccccc]]]   a PCI function
  *   *PNP0B00 or ESS1879                       a PnP BIOS / ISA id
@@ -61,6 +66,11 @@ void hw_pci_ids(struct hw_dev *d, unsigned ven, unsigned dev, unsigned long sub,
                 unsigned long cls, int bus, int slot, int fn, const char *path);
 /* A PnP BIOS node: compressed EISA ids (the first the node's own). */
 void hw_pnp_ids(struct hw_dev *d, const unsigned long *eisa, int n, int handle, unsigned long type);
+/* A node of the kernel's tree that none of the buses above has (an ISA Plug
+ * and Play device, a function a driver made a node for): its key below
+ * HKLM\Enum and that key's HardwareID, CompatibleIDs and DeviceDesc, NULL
+ * or "" when missing. Without HardwareID the key itself is the id. */
+void hw_node_ids(struct hw_dev *d, const char *key, const char *hw, const char *compat, const char *desc);
 /* Driver= of each device's Enum key, from the registry reg.c holds. */
 void hw_read_drivers(struct hw_dev *d, int n);
 
