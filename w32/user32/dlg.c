@@ -89,12 +89,12 @@ static HFONT dlg_font(const WORD *p, int ex, const WORD **after)
 /* a child window owns no dialog: the first window above it that is none does */
 static HWND dlg_owner(HWND owner)
 {
-    while (owner && (GetWindowLongA(owner, GWL_STYLE) & WS_CHILD))
+    while (owner && IS_CHILD_STYLE(GetWindowLongA(owner, GWL_STYLE)))
         owner = GetAncestor(owner, GA_PARENT);
     return owner;
 }
 
-static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, LPARAM lp, int modal, int locked)
+static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, LPARAM lp)
 {
     const WORD *p = tmpl;
     if (!p)
@@ -111,7 +111,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         p += 13;
     } else {
         style = *(const DWORD *)p;
-        exstyle = *(const DWORD *)(p + 2);
+        exstyle = 0;                    /* the template's is not looked at, as on Windows 98 SE */
         n = p[4];
         x = (short)p[5], y = (short)p[6], cx = (short)p[7], cy = (short)p[8];
         p += 9;
@@ -132,33 +132,32 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     HMENU hm = menu_id ? LoadMenuA(inst, MAKEINTRESOURCEA(menu_id)) : menu[0] ? LoadMenuA(inst, menu) : NULL;
 
     /* the window: the template's size is the client area */
-    if (!(style & WS_CHILD))
+    if (!IS_CHILD_STYLE(style))
         owner = dlg_owner(owner);
+    style |= DS_3DLOOK;                 /* every program of Windows 95's time or later has it */
     DWORD ws = style & ~WS_VISIBLE, wex = exstyle;
     if (style & DS_MODALFRAME)
         wex |= WS_EX_DLGMODALFRAME;
     if (style & DS_CONTROL)             /* a dialog inside a dialog: tab into it */
-        wex = (wex | WS_EX_CONTROLPARENT) & ~WS_EX_DLGMODALFRAME, ws &= ~(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME);
-    if (modal)
-        ws &= ~WS_CHILD, ws |= WS_POPUP;
-    /* DS_3DLOOK (Windows 98 SE, Worms Armageddon's menu): a top-level
-     * dialog gets WS_CLIPSIBLINGS and WS_EX_CONTROLPARENT, and below
-     * each control's WS_BORDER becomes WS_EX_CLIENTEDGE. */
-    int look3d = (style & DS_3DLOOK) != 0;
-    if (look3d && !(ws & WS_CHILD))
+        wex |= WS_EX_CONTROLPARENT, ws &= ~(WS_CAPTION | WS_SYSMENU);
+    /* With DS_3DLOOK a top-level dialog gets WS_CLIPSIBLINGS and
+     * WS_EX_CONTROLPARENT, and below each control's WS_BORDER becomes
+     * WS_EX_CLIENTEDGE. */
+    int child = IS_CHILD_STYLE(ws);
+    if (!child)
         ws |= WS_CLIPSIBLINGS, wex |= WS_EX_CONTROLPARENT;
     RECT r = { 0, 0, dlu_x(cx), dlu_y(cy) };
     AdjustWindowRectEx(&r, ws, hm != NULL, wex);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     POINT at = { dlu_x(x), dlu_y(y) };
-    if (ws & WS_CHILD)
+    if (child)
         ;                               /* in the parent's client area */
     else if (style & DS_CENTER) {
         at.x = (scr_w - ww) / 2;
         at.y = (scr_h - wh) / 2;
     } else if (owner && !(style & DS_ABSALIGN))
         ClientToScreen(owner, &at);
-    if (!(ws & WS_CHILD)) {
+    if (!child) {
         if (at.x + ww > scr_w) at.x = scr_w - ww;
         if (at.y + wh > scr_h) at.y = scr_h - wh;
         if (at.x < 0) at.x = 0;
@@ -168,7 +167,6 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
                              owner, hm, inst, NULL);
     if (!d)
         return NULL;
-    SetWindowWord(d, DWL_ENDED_, locked ? DLG_LOCKED : 0);
     SetWindowLongA(d, DWL_DLGPROC, (LONG)proc);
     SetWindowLongA(d, DWL_BASE_, MAKELONG(bx, by));
     /* WM_GETFONT already returns the template font during WM_SETFONT. */
@@ -192,7 +190,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
             p += 12;
         } else {
             cs = *(const DWORD *)p;
-            cex = *(const DWORD *)(p + 2);
+            cex = 0;
             x = (short)p[4], y = (short)p[5], cx = (short)p[6], cy = (short)p[7];
             id = p[8];
             p += 9;
@@ -204,7 +202,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         WORD extra = *p;
         const void *data = extra ? p : NULL;
         p = (const WORD *)((const BYTE *)(p + 1) + extra);
-        if (look3d && (cs & WS_BORDER))
+        if (cs & WS_BORDER)
             cs &= ~WS_BORDER, cex |= WS_EX_CLIENTEDGE;
         HWND c = CreateWindowExA(cex | WS_EX_NOPARENTNOTIFY, ccls_id ? ctl_class(ccls_id) : ccls,
                                  text_id ? (LPCSTR)text_id : text, cs | WS_CHILD, dlu_x(x), dlu_y(y), dlu_x(cx),
@@ -238,24 +236,24 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
 
 EXPORT HWND WINAPI CreateDialogIndirectParamA(HINSTANCE inst, LPCDLGTEMPLATEA t, HWND owner, DLGPROC proc, LPARAM lp)
 {
-    return create(inst, t, owner, proc, lp, 0, 0);
+    return create(inst, t, owner, proc, lp);
 }
 
 EXPORT HWND WINAPI CreateDialogIndirectParamW(HINSTANCE inst, LPCDLGTEMPLATEW t, HWND owner, DLGPROC proc, LPARAM lp)
 {
-    return create(inst, t, owner, proc, lp, 0, 0);
+    return create(inst, t, owner, proc, lp);
 }
 
 EXPORT HWND WINAPI CreateDialogParamA(HINSTANCE inst, LPCSTR name, HWND owner, DLGPROC proc, LPARAM lp)
 {
     HRSRC r = FindResourceA(inst, name, (LPCSTR)RT_DIALOG);
-    return r ? create(inst, LoadResource(inst, r), owner, proc, lp, 0, 0) : NULL;
+    return r ? create(inst, LoadResource(inst, r), owner, proc, lp) : NULL;
 }
 
 EXPORT HWND WINAPI CreateDialogParamW(HINSTANCE inst, LPCWSTR name, HWND owner, DLGPROC proc, LPARAM lp)
 {
     HRSRC r = FindResourceW(inst, name, (LPCWSTR)RT_DIALOG);
-    return r ? create(inst, LoadResource(inst, r), owner, proc, lp, 0, 0) : NULL;
+    return r ? create(inst, LoadResource(inst, r), owner, proc, lp) : NULL;
 }
 
 static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc, LPARAM lp)
@@ -265,9 +263,9 @@ static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc
     owner = dlg_owner(owner);
     HWND focus = GetFocus();
     int locked = dlg_lock_owner(owner);
-    HWND d = create(inst, t, owner, proc, lp, 1, locked);
+    HWND d = create(inst, t, owner, proc, lp);
     if (!d) {                           /* or destroyed in WM_INITDIALOG */
-        if (locked) {
+        if (locked == 1) {
             EnableWindow(owner, TRUE);
             if (focus && GetActiveWindow() == owner)
                 SetFocus(focus);
@@ -279,6 +277,7 @@ static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc
         DestroyWindow(d);
         return r;
     }
+    SetWindowWord(d, DWL_ENDED_, DLG_MODAL);
     return modal_loop(d, owner, !(GetWindowLongA(d, GWL_STYLE) & DS_NOIDLEMSG));
 }
 

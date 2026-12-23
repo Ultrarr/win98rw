@@ -130,6 +130,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | FIELDTST | [fields.c](../../tests/guitest/fields.c) | GUITEST's check of [an EDIT control's messages](../testing/win32.md#messages-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
 | FLDMENU | [fieldmenu.c](../../tests/guitest/fieldmenu.c) | GUITEST's check of [an EDIT control's menu](../testing/win32.md#the-menu-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
 | CLICKTST | [clicks.c](../../tests/guitest/clicks.c) | GUITEST's check of [buttons and the focus](../testing/win32.md#buttons-and-the-focus) alone, for Windows 98 SE too; prints every record |
+| WNDSTATE | [states.c](../../tests/guitest/states.c) | GUITEST's check of [the states of a window](../testing/win32.md#the-states-of-a-window) alone, for Windows 98 SE too; prints every record |
 | (GUITEST only) | [strange.c](../../tests/guitest/strange.c) | [requests that ended a program or never came back](../testing/win32.md#wine-system-dll-entries) |
 | DRAWTEST | [texts.c](../../tests/guitest/texts.c) | GUITEST's check of [DrawText](../testing/win32.md#drawtext) alone, for Windows 98 too; prints every result |
 | DLGTEST | [dialogs.c](../../tests/guitest/dialogs.c) | GUITEST's checks of [dialogs and menus](../testing/win32.md#dialogs-and-menus) alone, for Windows 98 SE too; prints what a program sees |

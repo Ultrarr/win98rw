@@ -1468,7 +1468,8 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
 {
     static int alt;                     /* Alt is down by this call */
     struct wnd *t = key_target();
-    int up = (f & KEYEVENTF_KEYUP) != 0, sys = alt || vk == VK_MENU || vk == VK_F10;
+    /* a key for a window without the focus is one of the system's */
+    int up = (f & KEYEVENTF_KEYUP) != 0, sys = alt || vk == VK_MENU || vk == VK_F10 || !focus_w;
     if (vk == VK_MENU)
         alt = !up;
     alt_watch(vk, !up, nheld);
@@ -1573,7 +1574,7 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
     if (!up) {
         alt_alone = 0;
         struct wnd *top = t;
-        while (top->style & WS_CHILD)
+        while (ISCHILD(top))
             top = top->parent;
         fg_input_pid = top->pid;
         fg_input_ms = GetTickCount();
@@ -2157,10 +2158,14 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             MSG m;
             memset(&m, 0, sizeof m);
             m.hwnd = t->h; m.message = WM_TIMER; m.wParam = t->id; m.lParam = (LPARAM)t->fn; m.time = now;
+            m.pt.x = mouse_x; m.pt.y = mouse_y;
             if (!matches(&m, h, lo, hi))
                 continue;
-            if (remove)
+            if (remove) {
                 t->due = now + t->ms;
+                last_time = now;
+                last_pos = m.pt;
+            }
             *out = m;
             return 1;
         }

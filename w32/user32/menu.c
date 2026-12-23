@@ -771,7 +771,7 @@ static int bar_layout(struct menu *m, int width)
 
 static int has_bar(struct wnd *w)
 {
-    return !(w->style & WS_CHILD) && w->menu && M(w->menu) && w != desktop;
+    return !ISCHILD(w) && w->menu && M(w->menu) && w != desktop;
 }
 
 int menu_bar_height(struct wnd *w, int width)
@@ -1650,13 +1650,13 @@ void menu_cancel(HWND h)
 EXPORT HMENU WINAPI GetMenu(HWND h)
 {
     struct wnd *w = W(h);
-    return w && !(w->style & WS_CHILD) ? w->menu : NULL;
+    return w ? w->menu : NULL;          /* a child's: its ID */
 }
 
 EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m)
 {
     struct wnd *w = W(h);
-    if (!w || (w->style & WS_CHILD) || (m && !M(m)))
+    if (!w || ISCHILD(w) || (m && !M(m)))
         return FALSE;
     w->menu = m;
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -1711,7 +1711,7 @@ EXPORT BOOL WINAPI GetMenuBarInfo(HWND h, LONG obj, LONG item, PMENUBARINFO bi)
     HMENU hm = NULL;
     int lv = -1, focus = 0;             /* the level that shows it, if one does */
     if (obj == OBJID_MENU) {
-        hm = w->style & WS_CHILD ? NULL : w->menu;
+        hm = ISCHILD(w) ? NULL : w->menu;
         focus = in_loop == h && !(tk && tk->sys);
         lv = tk && tk->bar && tk->owner == w ? 0 : -1;
     } else if (obj == OBJID_SYSMENU) {
@@ -1822,7 +1822,7 @@ static void sys_states(struct wnd *w, HMENU m)
  * and SC_MOUSEMENU (a click on the bar) */
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp)
 {
-    while (w->style & WS_CHILD)
+    while (ISCHILD(w))
         w = w->parent;
     if ((wp & 0xFFF0) == SC_MOUSEMENU) {
         if (!has_bar(w))

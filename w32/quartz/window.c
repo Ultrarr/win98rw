@@ -377,8 +377,9 @@ static HRESULT WINAPI vw_put_full(IVideoWindow *s, LONG v)
     } else {
         g->full = 0;
         SetWindowLongA(g->wnd, GWL_STYLE, g->keep_style);
-        SetParent(g->wnd, g->keep_owner);
-        SetWindowPos(g->wnd, HWND_NOTOPMOST, g->keep_rect.left, g->keep_rect.top,
+        SetWindowPos(g->wnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetParent(g->wnd, g->keep_owner);       /* as a child it could not leave the topmost ones */
+        SetWindowPos(g->wnd, HWND_TOP, g->keep_rect.left, g->keep_rect.top,
                      g->keep_rect.right - g->keep_rect.left, g->keep_rect.bottom - g->keep_rect.top,
                      SWP_FRAMECHANGED | SWP_NOACTIVATE);
         if (!g->default_dst)

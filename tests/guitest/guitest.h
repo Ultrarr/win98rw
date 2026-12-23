@@ -46,6 +46,9 @@ void test_field_menu(void);
 /* clicks.c */
 void test_clicks(void);
 
+/* states.c */
+void test_states(void);
+
 /* dialogs.c */
 void test_dialogs(void);
 

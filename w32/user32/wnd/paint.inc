@@ -3,7 +3,9 @@
 
 int visible_chain(struct wnd *w)
 {
-    for (; w; w = w->parent)
+    if (!ISVIS(w))
+        return 0;
+    while ((w = w->parent) != NULL)     /* in a minimized window nothing shows */
         if (!ISVIS(w) || w->iconic)
             return 0;
     return 1;
@@ -28,11 +30,11 @@ void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
     for (struct wnd *x = w; x->parent; x = x->parent)
         if (x->parent == desktop || (x->style & WS_CLIPSIBLINGS))
             for (struct wnd *s = x->parent->child; s && s != x; s = s->next)
-                if (ISVIS(s) && !s->iconic)
+                if (ISVIS(s))
                     rl_sub(out, &s->wr);
     if (client && (w == desktop || (w->style & WS_CLIPCHILDREN)))
         for (struct wnd *c = w->child; c; c = c->next)
-            if (ISVIS(c) && !c->iconic)
+            if (ISVIS(c))
                 rl_sub(out, &c->wr);
 }
 
@@ -62,7 +64,7 @@ static BOOL WINAPI in_foreground(HWND h)
     struct wnd *w = W(h);
     if (!w || !active_w)
         return TRUE;
-    while (w->style & WS_CHILD && w->parent)
+    while (ISCHILD(w) && w->parent)
         w = w->parent;
     return w == active_w || w == desktop;
 }
@@ -115,7 +117,7 @@ void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
 /* w itself, without its children, has to repaint what of r is its own */
 static int expose_self(struct wnd *w, const RECT *r)
 {
-    if (!ISVIS(w) || w->iconic)
+    if (!ISVIS(w))
         return 0;
     RECT x;
     if (!rc_and(&x, r, &w->wr))
@@ -136,7 +138,7 @@ static int expose_self(struct wnd *w, const RECT *r)
 
 static void expose_w(struct wnd *w, const RECT *r)
 {
-    if (!expose_self(w, r))
+    if (!expose_self(w, r) || w->iconic)
         return;
     for (struct wnd *ch = w->child; ch; ch = ch->next)
         expose_w(ch, r);
@@ -174,10 +176,12 @@ static void expose_under(struct wnd *w, const RECT *r, int all)
 /* a window of this process (or the desktop) that needs painting */
 static struct wnd *pending_in(struct wnd *w, DWORD me)
 {
-    if (!ISVIS(w) || w->iconic)
+    if (!ISVIS(w) || PARKED(w))
         return NULL;
     if ((w->need_nc || !rc_empty(&w->upd)) && (w->tid == me || !w->tid))
         return w;
+    if (w->iconic)
+        return NULL;
     for (struct wnd *c = w->child; c; c = c->next) {
         struct wnd *p = pending_in(c, me);
         if (p)

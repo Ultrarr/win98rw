@@ -75,6 +75,8 @@ static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
     g->arrow = imin(thick, g->len / 2);
     int track = g->len - 2 * g->arrow;
     int rg = range(s);
+    if (bar == SB_CTL && s->nMin == s->nMax && !s->nPage)
+        rg = 1;                         /* a control without a range has its thumb all the same */
     if (rg <= 0 || track < 8 || (w->style & WS_DISABLED) || flags_of(w, bar) == ESB_DISABLE_BOTH) {
         g->t0 = g->t1 = g->a0 + g->arrow;
         return;
@@ -89,18 +91,66 @@ static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
 
 void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed)
 {
-    /* dir: 0 up, 1 down, 2 left, 3 right; a triangle of 4 rows */
-    int cx = (r->left + r->right) / 2 + pressed, cy = (r->top + r->bottom) / 2 + pressed;
-    HBRUSH b = sysbrush(enabled ? COLOR_BTNTEXT : COLOR_GRAYTEXT);
-    for (int i = 0; i < 4; i++) {
-        RECT l;
-        int k = dir == 0 || dir == 2 ? i : 3 - i;
-        if (dir < 2)
-            rc_set(&l, cx - k, cy - 2 + i, cx + k + 1, cy - 1 + i);
-        else
-            rc_set(&l, cx - 2 + i, cy - k, cx - 1 + i, cy + k + 1);
-        FillRect(dc, &l, b);
+    /* dir: 0 up, 1 down, 2 left, 3 right; a triangle of 4 rows. One that
+     * is disabled is grey with a light edge. */
+    int cx = (r->left + r->right - 1) / 2 + pressed, cy = (r->top + r->bottom - 1) / 2 + pressed;
+    if (dir < 2)
+        cy++;
+    else if (dir == 3)
+        cx++;
+    for (int lit = !enabled; lit >= 0; lit--) {
+        HBRUSH b = sysbrush(lit ? COLOR_BTNHIGHLIGHT : enabled ? COLOR_BTNTEXT : COLOR_GRAYTEXT);
+        for (int i = 0; i < 4; i++) {
+            RECT l;
+            int k = dir == 0 || dir == 2 ? i : 3 - i;
+            if (dir < 2)
+                rc_set(&l, cx - k, cy - 2 + i, cx + k + 1, cy - 1 + i);
+            else
+                rc_set(&l, cx - 2 + i, cy - k, cx - 1 + i, cy + k + 1);
+            if (lit)
+                rc_off(&l, 1, 1);
+            FillRect(dc, &l, b);
+        }
     }
+}
+
+/* the track: face and highlight in turn, pixel by pixel, unless the scroll
+ * bar has a colour of its own */
+static void fill_track(HDC dc, const RECT *r)
+{
+    enum { N = 32 };
+    static HBITMAP tile;                /* two pixels bigger than N each way: a copy starts at any phase */
+    static COLORREF face, light;
+    static int bits;
+    if (GetSysColor(COLOR_SCROLLBAR) != GetSysColor(COLOR_BTNFACE)) {
+        FillRect(dc, r, sysbrush(COLOR_SCROLLBAR));
+        return;
+    }
+    if (rc_empty(r))
+        return;
+    /* copied from a small bitmap: a fill with a pattern brush takes 40 times as long */
+    COLORREF f = GetSysColor(COLOR_BTNFACE), l = GetSysColor(COLOR_BTNHIGHLIGHT);
+    int depth = GetDeviceCaps(dc, BITSPIXEL);
+    HDC mem = CreateCompatibleDC(dc);
+    if (!tile || GetObjectType(tile) != OBJ_BITMAP || f != face || l != light || bits != depth) {
+        if (tile && GetObjectType(tile) == OBJ_BITMAP)
+            DeleteObject(tile);
+        tile = CreateCompatibleBitmap(dc, N + 2, N + 2);
+        SelectObject(mem, tile);
+        for (int y = 0; y < 2; y++)
+            for (int x = 0; x < 2; x++)
+                SetPixel(mem, x, y, (x + y) & 1 ? l : f);
+        for (int n = 2; n < N + 2; n *= 2) {
+            BitBlt(mem, n, 0, n, n, mem, 0, 0, SRCCOPY);
+            BitBlt(mem, 0, n, 2 * n, n, mem, 0, 0, SRCCOPY);
+        }
+        face = f, light = l, bits = depth;
+    } else
+        SelectObject(mem, tile);
+    for (int y = r->top; y < r->bottom; y += N)
+        for (int x = r->left; x < r->right; x += N)
+            BitBlt(dc, x, y, imin(N, r->right - x), imin(N, r->bottom - y), mem, r->left & 1, r->top & 1, SRCCOPY);
+    DeleteDC(mem);
 }
 
 static int pressed_part = -1;       /* while tracking: which part looks pressed */
@@ -122,7 +172,15 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     rc_off(&a1, -ox, -oy); rc_off(&a2, -ox, -oy); rc_off(&tr, -ox, -oy); rc_off(&th, -ox, -oy);
     int en = g->t1 > g->t0, f = flags_of(w, bar);
     int pp = (pressed_w == w && pressed_bar == bar) ? pressed_part : -1;
-    FillRect(dc, &tr, sysbrush(COLOR_SCROLLBAR));
+    /* the thumb covers its part: not drawn twice */
+    RECT part = tr;
+    if (en) {
+        if (g->vert) part.bottom = th.top; else part.right = th.left;
+        fill_track(dc, &part);
+        part = tr;
+        if (g->vert) part.top = th.bottom; else part.left = th.right;
+    }
+    fill_track(dc, &part);
     if (arrows && !rc_empty(&a1)) {
         draw_button_face(dc, &a1, pp == SB_LINEUP, 0);
         sb_arrow(dc, &a1, g->vert ? 0 : 2, en && !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
@@ -447,8 +505,6 @@ EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
     if (ns != w->style) {
         w->style = ns;
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        if ((w = W(h)))
-            SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
     }
     return TRUE;
 }

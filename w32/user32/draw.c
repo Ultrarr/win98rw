@@ -50,6 +50,16 @@ EXPORT BOOL WINAPI SetSysColors(int n, const INT *idx, const COLORREF *c)
 static RECT work;
 static int work_set;
 
+/* minimized windows: how wide, how far apart, where they start and go */
+static MINIMIZEDMETRICS minimized = { sizeof minimized, 154, 0, 0, ARW_HIDE };
+void icon_metrics(int *width, int *hgap, int *vgap, int *arrange)
+{
+    *width = minimized.iWidth;
+    *hgap = minimized.iHorzGap;
+    *vgap = minimized.iVertGap;
+    *arrange = minimized.iArrange;
+}
+
 EXPORT int WINAPI GetSystemMetrics(int i)
 {
     if (i == SM_CXMAXTRACK || i == SM_CYMAXTRACK || i == SM_CXMAXIMIZED || i == SM_CYMAXIMIZED ||
@@ -62,8 +72,8 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_XVIRTUALSCREEN: case SM_YVIRTUALSCREEN: return 0;
     case SM_CXVSCROLL: case SM_CYHSCROLL: case SM_CYVSCROLL: case SM_CXHSCROLL: return 16;
     case SM_CYVTHUMB: case SM_CXHTHUMB: return 16;
-    case SM_CYCAPTION: return 18;
-    case SM_CYSMCAPTION: return 14;
+    case SM_CYCAPTION: return 19;  /* the title and the line under it */
+    case SM_CYSMCAPTION: return 16;
     case SM_CXBORDER: case SM_CYBORDER: return 1;
     case SM_CXDLGFRAME: case SM_CYDLGFRAME: return 3;
     case SM_CXFRAME: case SM_CYFRAME: return 4;
@@ -71,8 +81,9 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_CXICON: case SM_CYICON: case SM_CXCURSOR: case SM_CYCURSOR: return 32;
     case SM_CXSMICON: case SM_CYSMICON: return 16;
     case SM_CYMENU: return 19;      /* the bar and the line under it */
-    case SM_CXSIZE: case SM_CYSIZE: return 16;
-    case SM_CXSMSIZE: case SM_CYSMSIZE: return 12;
+    case SM_CXSIZE: case SM_CYSIZE: return 18;
+    case SM_CXSMSIZE: return 13;
+    case SM_CYSMSIZE: return 15;
     case SM_CXMENUSIZE: case SM_CYMENUSIZE: return 18;
     case SM_CXMIN: case SM_CXMINTRACK: return 112;
     case SM_CYMIN: case SM_CYMINTRACK: return 27;
@@ -81,20 +92,20 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_CXMAXIMIZED: return (work_set ? work.right - work.left : scr_w) + 8;
     case SM_CYMAXIMIZED: return (work_set ? work.bottom - work.top : scr_h) + 8;
     case SM_CXFULLSCREEN: return work_set ? work.right - work.left : scr_w;
-    case SM_CYFULLSCREEN: return (work_set ? work.bottom - work.top : scr_h) - 18;
+    case SM_CYFULLSCREEN: return (work_set ? work.bottom - work.top : scr_h) - 19;
     case SM_CXDOUBLECLK: case SM_CYDOUBLECLK: return 4;
     case SM_CXDRAG: case SM_CYDRAG: return 2;
     case SM_CXICONSPACING: case SM_CYICONSPACING: return 75;
-    case SM_CXMINSPACING: return 160;
-    case SM_CYMINSPACING: return 24;
-    case SM_CXMINIMIZED: return 160;
+    case SM_CXMINSPACING: return minimized.iWidth + 6 + minimized.iHorzGap;
+    case SM_CYMINSPACING: return 24 + minimized.iVertGap;
+    case SM_CXMINIMIZED: return minimized.iWidth + 6;
     case SM_CYMINIMIZED: return 24;
     case SM_CXMENUCHECK: case SM_CYMENUCHECK: return 13;
     case SM_MOUSEPRESENT: { POINT p; GetCursorPos(&p); return mouse_ok; }
     case SM_CMOUSEBUTTONS: return mouse_ok ? 2 : 0;
     case SM_CMONITORS: return 1;
     case SM_SAMEDISPLAYFORMAT: return 1;
-    case SM_ARRANGE: return ARW_HIDE;
+    case SM_ARRANGE: return minimized.iArrange;
     }
     return 0;
 }
@@ -208,7 +219,7 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         memset(m, 0, sz);
         m->cbSize = sz;
         m->iBorderWidth = 1; m->iScrollWidth = m->iScrollHeight = 16;
-        m->iCaptionWidth = m->iCaptionHeight = 18; m->iSmCaptionWidth = m->iSmCaptionHeight = 14;
+        m->iCaptionWidth = m->iCaptionHeight = 18; m->iSmCaptionWidth = 13; m->iSmCaptionHeight = 15;
         m->iMenuWidth = m->iMenuHeight = 18;
         GetObjectA(GetStockObject(SYSTEM_FONT), sizeof(LOGFONTA), &m->lfCaptionFont);
         GetObjectA(GetStockObject(DEFAULT_GUI_FONT), sizeof(LOGFONTA), &m->lfSmCaptionFont);
@@ -244,9 +255,25 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         *(int *)pv = 10;
         return TRUE;
     case SPI_GETBORDER: if (pv) *(int *)pv = 1; return TRUE;
-    case SPI_GETICONMETRICS: case SPI_GETANIMATION: case SPI_GETMINIMIZEDMETRICS:
+    case SPI_GETICONMETRICS: case SPI_GETANIMATION:
         if (pv) memset((u32 *)pv + 1, 0, *(UINT *)pv - 4);
         return TRUE;
+    case SPI_GETMINIMIZEDMETRICS:
+        if (!pv || *(UINT *)pv != sizeof minimized)
+            return FALSE;
+        *(MINIMIZEDMETRICS *)pv = minimized;
+        return TRUE;
+    case SPI_SETMINIMIZEDMETRICS: {
+        const MINIMIZEDMETRICS *m = pv;
+        if (!m || m->cbSize != sizeof minimized)
+            return FALSE;
+        minimized = *m;
+        if (minimized.iWidth < 0) minimized.iWidth = 0;
+        if (minimized.iHorzGap < 0) minimized.iHorzGap = 0;
+        if (minimized.iVertGap < 0) minimized.iVertGap = 0;
+        minimized.iArrange &= 15;
+        return TRUE;
+    }
     case SPI_GETHIGHCONTRAST:
         return FALSE;
     case SPI_GETSCREENSAVETIMEOUT: if (pv) *(int *)pv = 0; return TRUE;
