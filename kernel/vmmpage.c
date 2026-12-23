@@ -27,6 +27,12 @@
 #define PAGEZEROINIT 0x00000001u
 #define PAGEUSEALIGN 0x00000002u
 #define PAGEMAPGLOBAL 0x40000000u
+#define PC_FIXED 0x00000008u
+#define PC_LOCKED 0x00000080u
+#define PC_LOCKEDIFDP 0x00000100u
+#define PD_ZEROINIT 1u              /* pagers: swappable and zeroed */
+#define PAGEDISCARD 0x00010000u
+#define PTE_DISCARD 0x200u          /* in our page table entries: _PageDiscardPages may */
 #define PCC_ZEROINIT 0x00000001u
 #define PCC_NOLIN 0x10000000u
 
@@ -156,7 +162,10 @@ static void decommit(u32 lin, u32 n, u32 *frames)
  * given back. */
 static u32 c_page_commit(u32 page, u32 n, u32 hpd, u32 pager, u32 flags)
 {
-    (void)hpd; (void)pager;
+    (void)pager;
+    u32 bits = pte_bits(flags);
+    if (hpd == PD_ZEROINIT && !(flags & (PC_FIXED | PC_LOCKED | PC_LOCKEDIFDP)))
+        bits |= PTE_DISCARD;
     u32 lin = page << 12;
     u32 *frames = owned_frames(lin, n);
     if (!frames)
@@ -166,7 +175,7 @@ static u32 c_page_commit(u32 page, u32 n, u32 hpd, u32 pager, u32 flags)
         if (mm_pte_get(a) & 1)
             continue;
         u32 f = frames[i] ? frames[i] : frame_alloc();
-        if (!f || !mm_pte_set(a, f | pte_bits(flags))) {
+        if (!f || !mm_pte_set(a, f | bits)) {
             if (f && !frames[i])
                 frame_free(f);
             for (u32 k = 0; k < i; k++)
@@ -232,6 +241,11 @@ static u32 c_page_commit_phys(u32 page, u32 n, u32 phys, u32 flags)
     u32 *frames = owned_frames(lin, n);
     if (page >= RSV_END / 4096 || !frames)
         return 0;
+    u32 nul = vmmv86_nul_frame(phys);
+    if (nul) {                      /* _GetNulPageHandle's answer */
+        phys = nul >> 12;
+        flags &= ~PC_INCR;
+    }
     for (u32 i = 0; i < n; i++) {
         u32 p = (phys + ((flags & PC_INCR) ? i : 0)) << 12;
         decommit(lin + i * 4096, 1, frames + i);
@@ -350,6 +364,17 @@ static u32 global(u32 lin)
     return lin < 0x400000u ? vmm_high_linear(vm_cur) + lin : lin;
 }
 
+/* A page a VxD locks is no longer discarded, not even once it is unlocked
+ * (our choice: no lock counts) */
+static void keep(u32 lin, u32 n)
+{
+    for (u32 i = 0; i < n && lin >= RSV_BASE && lin + i * 4096 < RSV_END; i++) {
+        u32 v = mm_pte_get(lin + i * 4096);
+        if (v & PTE_DISCARD)
+            mm_pte_set(lin + i * 4096, v & ~PTE_DISCARD);
+    }
+}
+
 /* _LinPageLock(HLinPgStart, nPages, flags): nonzero; with PAGEMAPGLOBAL
  * the address to use in any context */
 static u32 c_lin_page_lock(u32 pg, u32 n, u32 flags)
@@ -361,6 +386,7 @@ static u32 c_lin_page_lock(u32 pg, u32 n, u32 flags)
         if (lin >= 0x400000u && lin < KBASE)
             mm_lin2phys(lin);
     }
+    keep(pg << 12, n);
     if (vdd_registering()) {
         if (!dpmi_video_lock(pg, n))
             return 0;
@@ -381,6 +407,25 @@ static u32 c_lin_page_unlock(u32 pg, u32 n, u32 flags)
     return 1;
 }
 
+/* _PageDiscardPages(LinPgNum, VM, nPages, flags): with PAGEDISCARD and
+ * PAGEZEROINIT the pages are zero afterwards. Those that a pager keeps the
+ * contents of, fixed and locked ones stay as they are, and so does a page
+ * only marked as not used lately (no PAGEDISCARD): the contents never
+ * leave the memory here. 0 if a page is not committed. */
+static u32 c_page_discard(u32 pg, u32 vm, u32 n, u32 flags)
+{
+    (void)vm;
+    for (u32 i = 0; i < n; i++)
+        if (!(mm_pte_get((pg + i) << 12) & 1))
+            return 0;
+    for (u32 i = 0; i < n && (flags & PAGEDISCARD) && (flags & PAGEZEROINIT); i++) {
+        u32 lin = (pg + i) << 12;
+        if (vmmpage_owned(lin) && (mm_pte_get(lin) & PTE_DISCARD))
+            memset(P2V(mm_pte_get(lin) & ~0xFFFu), 0, 4096);
+    }
+    return 1;
+}
+
 static u32 c_one(void) { return 1; }
 static u32 c_zero(void) { return 0; }
 
@@ -388,6 +433,7 @@ static u32 c_zero(void) { return 0; }
  * the linear base as the handle, like _PageReserve. */
 static u32 c_page_lock(u32 h, u32 n, u32 off, u32 flags)
 {
+    keep(h + off * 4096, n);
     if (!(flags & PAGEMAPGLOBAL))
         return 1;
     if (h >= RSV_BASE && h < RSV_END) {
@@ -555,14 +601,11 @@ void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)
     creg(0x64, c_lin_page_unlock);
     creg(0x56, c_page_lock);
     creg(0x57, c_one);              /* _PageUnLock */
+    creg(0x69, c_page_discard);     /* _PageDiscardPages */
     creg(0x61, c_copy_page_table);
     creg(0x67, c_page_check_lin_range);
     creg(0x6F, c_demand_info);
     creg(0x6E, c_selector_map_flat);
-    /* _ModifyPageBits and _PhysIntoV86: the VMs keep the identity map of
-     * adapter memory and never trap it (our choice): nonzero */
-    creg(0x60, c_one);
-    creg(0x5E, c_one);
     /* AGP (gart.c): through the chipset's GART miniport; without one
      * every GART service fails, as in Windows 98 on a machine without AGP */
     creg(0x1AD, gart_svc_register); /* _RegisterGARTHandler */

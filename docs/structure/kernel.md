@@ -32,6 +32,9 @@
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vmmpage.c` | Page reservation and commit (`_PageReserve`, `_PageCommitPhys`, `_LinPageLock`, `_CopyPageTable`), registration of [GART services](../cleanroom/gart.md#4-the-vmm-services) implemented in `gart.c`, registry path, string and debug services |
 | `vmmev.c` | Global/VM/priority events and time-outs, run from IRQ 0 |
+| `vmmfault.c` | fault, NMI and invalid page fault handlers of VxDs ([cleanroom/vxd-services.md](../cleanroom/vxd-services.md#24-handlers-v86-pages-time-slices-must-complete-sections)) |
+| `vmmv86.c` | V86 pages for VxDs: who owns them, memory mapped there, pages filled in when touched (24.4) |
+| `vmmsched.c` | time slice priorities, idle callbacks, must-complete sections (24.6) |
 | `appy.c` | the SHELL device's application time and posted messages: the queue, the callbacks on a ring-0 stack of their own and the requests to the message server (`w16/msgsrv16.c`); vendor API 470h–472h ([cleanroom/vxd-services.md](../cleanroom/vxd-services.md#21-application-time-and-posted-messages)) |
 | `rminit.c` | real-mode initialisation of static VxDs: the 16-bit object run in V86 mode before Sys_Critical_Init, the loader services, reference data ([cleanroom/vxd-services.md](../cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation)) |
 | `vxdsys.c` | SHELL (17h), VWIN32 (2Ah), VTD (05h), VKD (0Dh), VMD (0Ch) and DDRAW (4Ah, write combining) services that display drivers' VxDs link to, DSOUND (357Eh) for sound VxDs with a DirectSound HAL; ring-0 event handles |

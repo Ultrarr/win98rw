@@ -572,7 +572,7 @@ does for pictures. Not started:
   queries of another process's memory, device power, wide-character
   stubs, colour spaces, `.FOT` files, miter limits
   ([Less common exports](../testing/win32.md#less-common-exports))
-- [x] Done (#PRNUM): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
+- [x] Done (#620): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
   programs ([subst.md](../cleanroom/subst.md)), `FatalExit`, `UTRegister`
   and `UTUnRegister`, and KERNEL32's ordinals 93 to 98, the
   [Win16 lock](../cleanroom/win16-thunks.md#72-the-win16-lock) that S3,

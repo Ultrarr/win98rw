@@ -674,6 +674,8 @@ int dpmi_trap(struct regs *r)
         vm_yield(r);
         return 1;
     }
+    if (vmm_fault(r, FAULT_PM))
+        return 1;                   /* a VxD's Hook_PM_Fault handler */
     fault_addr = read_cr2();
     client_fault(r);
     return 1;

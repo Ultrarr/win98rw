@@ -11,7 +11,7 @@ _spec = importlib.util.spec_from_file_location('drvsurvey', ROOT / 'tools' / 'dr
 drvsurvey = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(drvsurvey)
 
-KERNEL_FILES = ('vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c', 'vpicd.c', 'vdmad.c',
+KERNEL_FILES = ('vmm.c', 'vmmpage.c', 'vmmev.c', 'vmmfault.c', 'vmmv86.c', 'vmmsched.c', 'config.c', 'vpicd.c', 'vdmad.c',
                 'v86mmgr.c', 'vxdldr.c', 'vdd.c', 'ios.c', 'configmg.c', 'vxdsys.c')
 
 

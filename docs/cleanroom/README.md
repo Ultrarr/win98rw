@@ -8,7 +8,7 @@ specification together with its code.
 
 | Specification | What is written from it |
 |---|---|
-| [cleanroom/vxd-services.md](vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA; what display and sound VxDs link to: page services, events and time-outs, the SHELL, VWIN32, VTD, VKD, VMD, NTKERN and DirectDraw devices (`kernel/vxdldr.c`, `v86mmgr.c`, `vmmpage.c`, `vmmev.c`, `vxdsys.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
+| [cleanroom/vxd-services.md](vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA; what display and sound VxDs link to: page services, events and time-outs, the SHELL, VWIN32, VTD, VKD, VMD, NTKERN and DirectDraw devices; fault and NMI handlers, V86 pages, time slices (`kernel/vxdldr.c`, `v86mmgr.c`, `vmmpage.c`, `vmmev.c`, `vmmfault.c`, `vmmv86.c`, `vmmsched.c`, `vxdsys.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
 | [cleanroom/vdd.md](vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
 | [cleanroom/configmg.md](configmg.md) | CONFIGMG: the PCI display devnode, the 16-bit protected mode API, disabled devices, the device status and resources CFGMGR32 gives programs (`kernel/configmg.c`, `w32/cfgmgr32/`) |
 | [cleanroom/disk.md](disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |

@@ -782,6 +782,20 @@ $(B)/IFSTEST.VXD: tests/ifstest.asm tests/ifstest.c tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/ifstest/ifstest.elf \
 		$(B)/ifstest/ifstesta.o $(B)/ifstest/ifstest.o $(LIBGCC32)
 	python3 tools/mkvxd.py $(B)/ifstest/ifstest.elf $@ IFSTEST
+
+# SVCTEST.VXD and SVCTEST.COM: VMM services of the driver packs' sound and
+# display VxDs, on win98rw and on Windows 98 SE (tests/svctest)
+$(B)/SVCTEST.VXD: tests/svctest/vxd.asm tests/svctest/svctest.c tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/svctest
+	$(NASM) -f elf32 -w+all -o $(B)/svctest/vxd.o tests/svctest/vxd.asm
+	$(CC) $(TESTVXD_FLAGS) -Os -c -o $(B)/svctest/svctest.o tests/svctest/svctest.c
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/svctest/svctest.elf \
+		$(B)/svctest/vxd.o $(B)/svctest/svctest.o $(LIBGCC32)
+	python3 tools/mkvxd.py $(B)/svctest/svctest.elf $@ SVCTEST
+$(B)/SVCTEST.COM: tests/svctest/dos.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+
 $(B)/FATW32.EXE: tests/fatw32.c
 	@mkdir -p $(B)
 	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \

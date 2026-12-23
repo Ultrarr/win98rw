@@ -18,7 +18,7 @@
 | Под системой | MS-DOS 7.1 (`IO.SYS`), реальный режим | FreeDOS (форк freedos-libretto), реальный режим | `scripts/freedos.sh` |
 | Запуск ядра | `WIN.COM` грузит `VMM32.VXD` | `W98RW.COM` грузит `W98RW.SYS` на 1 МиБ | `loader/w98rw.asm` |
 | Ядро | VMM и десятки VxD, упакованных в `VMM32.VXD` ([906 КБ в эталонном образе](BENCH.md#results)) | своё ядро, оно же VMM (540–562 КБ в тех же замерах), страничная память, V86, планировщик, сервисы VMM для VxD, диски, USB | `kernel/` |
-| Сервисы VMM для VxD | все (446 номеров) | [232 номера с обработчиками](VXD-SURVEY.md#vmm-service-coverage), для остальных ядро при первом вызове пишет имя в журнал и возвращает CF | `kernel/vmm.c`, `kernel/vmmsvc.h` |
+| Сервисы VMM для VxD | все (446 номеров) | [275 номеров с обработчиками](VXD-SURVEY.md#vmm-service-coverage), среди них всё, что из VMM просят видео- и звуковые VxD [драйверпака](DRIVERPACK-SURVEY.md). [Одна и та же проба](cleanroom/vxd-services.md#247-check) проходит у нас и в Windows 98 SE. Для остальных ядро при первом вызове пишет имя в журнал и возвращает CF | `kernel/vmm*.c`, `kernel/vmmsvc.h` |
 | Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG, MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD и нужные драйверам экрана части SHELL (в том числе «время приложений», когда VxD может вызвать 16-битную DLL), VWIN32, VTD, VKD, VMD, а для звуковых VxD — регистрация DirectSound HAL (DSOUND, 357Eh). Чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
 | DOS-машины | сколько позволяет память, у каждой свой DPMI, XMS и EMS | до 8 (`MAX_VMS`), у каждой свой DPMI (DPMI-программа может запустить другую), XMS, EMS 4.0 и блоки верхней памяти (своя копия у каждой машины); VCPI только у DOS-программы, которой отдана вся машина (режим MS-DOS); Windows-программа, которую запускает DOS-программа в окне, стартует на рабочем столе | `kernel/kernel.h`, `kernel/dpmi.c`, `kernel/xms.c`, `kernel/ems.c`, `kernel/vcpi.c`, `kernel/winexec.c` |
 | Диски | IOS с 32-битными драйверами портов (`ESDI_506.PDR`, `HSFLOP.PDR`), VCACHE, IFSMgr, VFAT, CDFS | в ядре: IDE/ATA по прерываниям (PIO блоками и bus master DMA, запись кэша в фоне), USB-флешки, общий кэш, FAT12/16/32; DOS ходит туда через интерфейс сетевого редиректора, Win32 напрямую; поверх — свои IOS, IFSMgr и VCACHE для родных драйверов дисков и файловых систем Windows 98; CD-ROM — свой драйвер ATAPI и своя ISO 9660 + Joliet (только чтение) с вызовами MSCDEX для DOS и звуковыми дорожками (MSCDEX и MCI `cdaudio`); дискеты остаются у DOS и BIOS | `kernel/ata.c`, `usbmsd.c`, `bcache.c`, `fat.c`, `kfs.c`, `ios.c`, `ifsmgr.c`, `vcache.c`, `isofs.c` |
@@ -136,7 +136,7 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 **Ядро и VxD**
 
 - В [статической проверке пакета](DRIVERPACK-SURVEY.md#summary)
-  нашлись все импорты у 199 из 300 VxD. Для проверки запуска использовали
+  нашлись все импорты у 207 из 300 VxD. Для проверки запуска использовали
   [другой набор](VXD-SURVEY.md#summary) из Windows 98 SE. В прогоне
   08.12.2026 из 49 VxD в `SYSTEM` и `SYSTEM\VMM32` запускались 23
   поодиночке и 26 при предварительной загрузке VCOMM. Семь устройств

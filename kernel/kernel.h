@@ -225,6 +225,15 @@ int vmm_nesting(void);                      /* V86 code runs inside a VxD call *
 void vmm_int20(struct regs *r);
 void vmm_int2e(struct regs *r);                 /* a kernel function by number from a VxD */
 int vmm_v86_int(struct regs *r, u8 vec);
+enum { FAULT_V86, FAULT_PM, FAULT_VMM, FAULT_MODES };
+int vmm_fault(struct regs *r, int mode);    /* vmmfault.c: 1 if a VxD's fault handler took it */
+int vmm_nmi(struct regs *r);                /* 0: no VxD is interested */
+void vmm_nmi_events(void);
+int vmm_invalid_page(struct regs *r, uptr lin);     /* 1: a VxD mapped something, again */
+int vmmv86_fault(uptr lin);                 /* vmmv86.c: a page a VxD fills in when it is touched */
+void vmmv86_vm_created(struct vm *v, const struct vm *parent);
+extern u32 vmm_idle_procs;                  /* vmmsched.c */
+void vmm_idle(void);
 int vmm_int2f(struct regs *r);
 void vmm_vm_created(struct vm *v);
 void vmm_vm_destroyed(struct vm *v);
@@ -322,6 +331,11 @@ struct vm {
     struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
     u8 suspended;               /* Suspend_VM count: not scheduled while set */
     u8 close_req;               /* Close_VM: ends at its next tick outside DOS */
+    /* for VxDs (vmmsched.c) */
+    u8 must, must_pend;         /* _EnterMustComplete count, what waits for its end */
+    u8 fg_only;                 /* without VMStat_Background: runs with the focus or in a window */
+    u8 idled;                   /* gave its time away since the last look */
+    s32 slice_adj;              /* PIT counts its next slice is longer */
     struct dpmi_host *dh;       /* its DPMI client's host (dpmi.c), or NULL */
     /* a Windows program it starts (winexec.c) */
     u8 wx_state;                /* 0 none, 1 asked (its window sees flag 80h), 2 taken, 3 answered */
@@ -343,6 +357,7 @@ extern struct vm vms[MAX_VMS];
 /* ems.c: EMS 4.0 and upper memory blocks for every VM */
 void ems_init(void);
 int ems_ram_page(uptr a);                   /* a UMB or EMS page frame page */
+int ems_page_unused(u32 page);              /* an upper memory page with nothing in it */
 int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);
@@ -466,6 +481,9 @@ int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
 u32 vm_slice_ms(void);                      /* vm.c: the VMs' time slice */
 void vm_set_slice_ms(u32 ms);
+void vm_adjust_slice(struct vm *v, s32 ms); /* its slice, or its next one, is longer */
+void vm_end_slice(void);                    /* the running VM's slice is over */
+extern struct vm *vm_wake_next;             /* picked first at the next switch, or NULL */
 void vtd_resync(void);                      /* program the PIT again */
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */

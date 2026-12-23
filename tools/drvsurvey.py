@@ -208,7 +208,7 @@ def our_vxd_services(root=None):
     # directly, through a function-like macro whose body does (TAB_FN,
     # C(n, f)), or from a { N, fn } array in a loop (TAB[A[i].n] = ...).
     # Handlers named *unimpl* are the kernel's "not implemented" thunks.
-    vmm = {'vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c'}
+    vmm = {'vmm.c', 'vmmpage.c', 'vmmev.c', 'vmmfault.c', 'vmmv86.c', 'vmmsched.c', 'config.c'}
     sources = {name for name in os.listdir(kdir) if name.endswith('.c')}
     for f in sorted(sources | vmm):
         t, defs = source(f)
