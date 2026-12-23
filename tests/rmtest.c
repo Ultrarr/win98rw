@@ -5,8 +5,8 @@
  * frames loaded from a .X file, and pixels rendered by D3DIM through a
  * device on a system memory surface: the scene background, a lit face
  * (directional and ambient light), a textured face, the depth test, a
- * cube with two materials seen from two sides; then a device on a window
- * (clipper) and Update.
+ * cube with two materials seen from two sides, a light's enable frame and
+ * a user visual; then a device on a window (clipper) and Update.
  *
  * Imports only D3DRM, DDRAW, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes RMTEST.LOG instead of
@@ -559,6 +559,115 @@ static IDirect3DRMMeshBuilder3 *square(float s, float z, float r, float g, float
 static void show(IDirect3DRMMeshBuilder3 *mb) { HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)mb), D3DRM_OK); }
 static void hide(IDirect3DRMMeshBuilder3 *mb) { HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)mb), D3DRM_OK); }
 
+/* the squares of three frames at -1, 0 and 1: lit (255) or ambient only */
+static void lit(IDirect3DRMLight *l, IDirect3DRMFrame *enable, int left, int mid, int right, const char *what)
+{
+    HR(IDirect3DRMLight_SetEnableFrame(l, enable), D3DRM_OK);
+    draw();
+    PX_IS(39, 64, left, left, left, 16, what);
+    PX_IS(64, 64, mid, mid, mid, 16, what);
+    PX_IS(89, 64, right, right, right, 16, what);
+}
+
+static int uv_calls[2], uv_seen, uv_bad;
+static int __cdecl uv_cb(IDirect3DRMUserVisual *v, void *arg, D3DRMUSERVISUALREASON why, IDirect3DRMDevice *d,
+                         IDirect3DRMViewport *p)
+{
+    if (arg != (void *)&uv_seen || !v || !d || !p || (int)why < 0 || (int)why > 1)
+        uv_bad = 1;
+    else
+        uv_calls[why]++;
+    if (why == D3DRMUSERVISUAL_RENDER) {
+        IDirect3DDevice2 *dd2 = NULL;
+        IDirect3DRMDevice2 *d2 = NULL;
+        if (SUCCEEDED(IDirect3DRMDevice_QueryInterface(d, &IID_IDirect3DRMDevice2, (void **)&d2))) {
+            if (SUCCEEDED(IDirect3DRMDevice2_GetDirect3DDevice2(d2, &dd2)) && dd2) {
+                /* put back: Windows 98 SE keeps what the callback sets */
+                IDirect3DDevice2_SetRenderState(dd2, D3DRENDERSTATE_CULLMODE, D3DCULL_CW);
+                IDirect3DDevice2_SetRenderState(dd2, D3DRENDERSTATE_CULLMODE, D3DCULL_CCW);
+                IDirect3DDevice2_Release(dd2);
+            } else
+                uv_bad = 1;
+            IDirect3DRMDevice2_Release(d2);
+        } else
+            uv_bad = 1;
+    }
+    return uv_seen;
+}
+
+/* a light's enable frame, user visuals, the device's buffer count and
+ * preferred texture formats; the answers are those of Windows 98 SE */
+static void t_scene(IDirect3DRMLight *sun, IDirect3DRMLight *amb)
+{
+    IDirect3DRMFrame *ef = (void *)4, *obj1 = NULL, *kid1 = NULL;
+    IDirect3DRMFrame3 *kid = NULL, *other = NULL;
+    IDirect3DRMUserVisual *uv = NULL;
+    IDirect3DRMMeshBuilder3 *m = square(0.4f, 0, 1, 1, 1);
+
+    HR(IDirect3DRMFrame3_SetPosition(obj, scene, 0, 0, 0), D3DRM_OK);
+    HR(IDirect3DRM3_CreateFrame(rm3, scene, &other), D3DRM_OK);
+    HR(IDirect3DRM3_CreateFrame(rm3, obj, &kid), D3DRM_OK);
+    HR(IDirect3DRMFrame3_SetPosition(kid, scene, -1, 0, 0), D3DRM_OK);
+    HR(IDirect3DRMFrame3_SetPosition(other, scene, 1, 0, 0), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddVisual(kid, (IUnknown *)m), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)m), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddVisual(other, (IUnknown *)m), D3DRM_OK);
+    HR(IDirect3DRMFrame3_QueryInterface(obj, &IID_IDirect3DRMFrame, (void **)&obj1), D3DRM_OK);
+    HR(IDirect3DRMFrame3_QueryInterface(kid, &IID_IDirect3DRMFrame, (void **)&kid1), D3DRM_OK);
+
+    HR(IDirect3DRMLight_GetEnableFrame(sun, &ef), D3DRM_OK);
+    CHECK(!ef, "enable frame of a new light");
+    lit(sun, NULL, 255, 255, 255, "no enable frame");
+    lit(sun, obj1, 255, 255, 49, "enable frame: the frame and its child");
+    HR(IDirect3DRMLight_GetEnableFrame(sun, &ef), D3DRM_OK);
+    CHECK(ef == obj1, "GetEnableFrame");
+    IDirect3DRMFrame_Release(ef);
+    lit(sun, kid1, 255, 49, 49, "enable frame: the child alone");
+    lit(sun, NULL, 255, 255, 255, "enable frame taken away");
+    HR(IDirect3DRMFrame3_DeleteLight(lightf, sun), D3DRM_OK);
+    lit(amb, obj1, 49, 49, 49, "an ambient light shines on all");
+    HR(IDirect3DRMLight_SetEnableFrame(amb, NULL), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddLight(lightf, sun), D3DRM_OK);
+
+    /* a user visual: asked whether it is seen, then told to draw; the
+     * visuals after it are drawn as before */
+    HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)m), D3DRM_OK);
+    HR(IDirect3DRM3_CreateUserVisual(rm3, uv_cb, &uv_seen, &uv), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)uv), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)m), D3DRM_OK);
+    lit(sun, NULL, 255, 255, 255, "user visual not seen");
+    CHECK(!uv_bad && uv_calls[0] == 1 && uv_calls[1] == 0, "user visual not seen: %d %d calls", uv_calls[0], uv_calls[1]);
+    uv_seen = 1;
+    lit(sun, NULL, 255, 255, 255, "after a user visual");
+    CHECK(!uv_bad && uv_calls[0] == 2 && uv_calls[1] == 1, "user visual: %d %d calls", uv_calls[0], uv_calls[1]);
+    HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)uv), D3DRM_OK);
+    IDirect3DRMUserVisual_Release(uv);
+
+    CHECK(IDirect3DRMDevice3_GetBufferCount(dev) == 1, "buffer count");
+    HR(IDirect3DRMDevice3_SetBufferCount(dev, 2), D3DRM_OK);
+    HR(IDirect3DRMDevice3_SetBufferCount(dev, 0), D3DRMERR_BADVALUE);
+    CHECK(IDirect3DRMDevice3_GetBufferCount(dev) == 2, "buffer count 2");
+    HR(IDirect3DRMDevice3_SetBufferCount(dev, 1), D3DRM_OK);
+
+    DDPIXELFORMAT pf;
+    memset(&pf, 0, sizeof pf);
+    pf.dwSize = sizeof pf;
+    HR(IDirect3DRMDevice3_FindPreferredTextureFormat(dev, DDBD_8 | DDBD_16, 0, &pf), D3DRM_OK);
+    CHECK(pf.dwRGBBitCount == 8 && (pf.dwFlags & DDPF_PALETTEINDEXED8), "the smallest depth: %d", (int)pf.dwRGBBitCount);
+    HR(IDirect3DRMDevice3_FindPreferredTextureFormat(dev, DDBD_8, D3DRMFPTF_ALPHA, &pf), D3DRMERR_TEXTUREFORMATNOTFOUND);
+    HR(IDirect3DRMDevice3_FindPreferredTextureFormat(dev, DDBD_8, D3DRMFPTF_ALPHA | D3DRMFPTF_NOALPHA, &pf), E_INVALIDARG);
+    HR(IDirect3DRMDevice3_FindPreferredTextureFormat(dev, DDBD_1, 0, &pf), E_INVALIDARG);
+
+    hide(m);
+    IDirect3DRMFrame_Release(obj1);
+    IDirect3DRMFrame_Release(kid1);
+    HR(IDirect3DRMFrame3_DeleteChild(obj, kid), D3DRM_OK);
+    HR(IDirect3DRMFrame3_DeleteChild(scene, other), D3DRM_OK);
+    IDirect3DRMFrame3_Release(kid);
+    IDirect3DRMFrame3_Release(other);
+    IDirect3DRMMeshBuilder3_Release(m);
+}
+
 static void t_pictures(void)
 {
     IDirect3DRMLight *sun = NULL, *amb = NULL;
@@ -799,6 +908,8 @@ static void t_pictures(void)
         IDirect3DRMMeshBuilder3_Release(wall);
         HR(IDirect3DRMFrame3_SetOrientation(lightf, scene, 0, 0, 1, 0, 1, 0), D3DRM_OK);
     }
+
+    t_scene(sun, amb);
 
     IDirect3DRMTexture3_Release(tex);
     IDirect3DRMLight_Release(amb);

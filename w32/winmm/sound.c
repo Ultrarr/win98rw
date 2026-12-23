@@ -227,8 +227,7 @@ EXPORT MMRESULT WINAPI mmioAdvance(HMMIO h, LPMMIOINFO info, UINT flags)
             if (!flush(m))
                 return MMIOERR_CANNOTWRITE;
             restart(m, pos_of(m));
-        }
-        if (flags & MMIO_READ)
+        } else                          /* MMIO_READ is 0 */
             fill(m);
     }
     if (info)

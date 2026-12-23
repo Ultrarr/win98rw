@@ -151,6 +151,8 @@ struct d3drm_viewport
     BOOL uniform_scaling;
     IDirect3DLight **d3d_lights;
     SIZE_T nb_d3d_lights;
+    struct rm_light *enabled;           /* the lights with an enable frame */
+    SIZE_T enabled_size;
 };
 
 struct d3drm_device
@@ -177,6 +179,7 @@ struct d3drm_device
     IDirect3DMaterial2 *mat;
     D3DMATERIALHANDLE hmat;
     D3DRMTEXTUREQUALITY texture_quality;
+    DWORD buffers;
     DWORD triangles;
     SIZE_T nb_viewports, viewports_size;
     struct d3drm_viewport **viewports;
@@ -268,6 +271,9 @@ struct d3drm_light
     D3DVALUE qattenuation;
     D3DVALUE umbra;
     D3DVALUE penumbra;
+    /* win98rw: the light shines on this frame and those below it only; no
+     * reference, the frame's destroy callback clears it */
+    struct d3drm_frame *enable;
 };
 
 struct color_rgb
@@ -436,6 +442,17 @@ struct d3drm_shadow
 };
 HRESULT d3drm_shadow_create(struct d3drm_shadow **shadow, IDirect3DRM *d3drm);
 struct d3drm_shadow *d3drm_shadow_from(IUnknown *iface);
+/* win98rw: uservisual.c */
+struct d3drm_user_visual
+{
+    struct d3drm_object obj;
+    IDirect3DRMUserVisual IDirect3DRMUserVisual_iface;
+    IDirect3DRM *d3drm;
+    D3DRMUSERVISUALCALLBACK cb;
+    void *ctx;
+};
+HRESULT d3drm_user_visual_create(struct d3drm_user_visual **uv, IDirect3DRM *d3drm);
+struct d3drm_user_visual *d3drm_user_visual_from(IUnknown *iface);
 /* win98rw: anim.c */
 HRESULT d3drm_animation_set_time(struct d3drm_animation *animation, D3DVALUE time);
 HRESULT d3drm_animation_set_create(IDirect3DRMAnimationSet2 **set, IDirect3DRM *d3drm);

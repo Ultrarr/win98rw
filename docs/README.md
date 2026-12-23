@@ -13,7 +13,7 @@
 
 | Area | Code and status | Testing and reference |
 |---|---|---|
-| Kernel and DOS | [Files](structure/kernel.md), [stage 2](plan/kernel.md) | [DOS](testing/dos.md), [DPMI](DOSRUN.md), [EMS](EMS.md), [VCPI](VCPI.md), [swap](SWAP.md) |
+| Kernel and DOS | [Files](structure/kernel.md), [stage 2](plan/kernel.md) | [DOS](testing/dos.md), [DPMI](DOSRUN.md), [EMS](EMS.md), [VCPI](VCPI.md), [swap](SWAP.md), [minimum memory](LOW-MEMORY.md) |
 | Drivers | [VxDs](plan/vxd.md), [WDM](WDM.md), [driver pack](DRIVERPACK.md) | [Installation](testing/drivers.md), [USB](USB.md), [serial](SERIAL.md) |
 | Windows | [Win32](structure/w32.md), [Win16](structure/w16.md), [stage 4](plan/win32.md) | [Win32](testing/win32.md), [display drivers](testing/display.md), [localisation](NLS.md) |
 | Desktop | [Shell and applications](plan/shell.md), [file manager](../apps/fm/README.md) | [Shell and registry](testing/shell.md), [DOS windows](DOSGFX.md) |

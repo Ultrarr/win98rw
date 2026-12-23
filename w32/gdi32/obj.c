@@ -831,6 +831,68 @@ EXPORT void WINAPI W98RW_GdiVisHook(const volatile u32 *gen, void (WINAPI *refre
     vis_gen = gen;
 }
 
+/* USER32: how many pictures under windows it has, and what is told of the
+ * drawing (gdi_over); without a rectangle it says if it wants to hear */
+static const u32 no_pictures;
+const volatile u32 *gdi_pictures = &no_pictures;
+static int (WINAPI *pictures_hear)(HWND, const RECT *);
+EXPORT void WINAPI W98RW_GdiOverHook(const volatile u32 *n, int (WINAPI *hear)(HWND, const RECT *))
+{
+    pictures_hear = hear;
+    gdi_pictures = n;
+}
+
+void gdi_over_(struct dc *d, const RECT *r)
+{
+    RECT box, x;
+    if (d->vis_track) {
+        if (!d->over_gen || d->over_gen != d->vis_gen) {
+            d->over = pictures_hear(d->hwnd, NULL);
+            d->over_gen = d->vis_gen;
+        }
+        if (!d->over)
+            return;
+    }
+    if (r)
+        box = *r;
+    else
+        rc_set(&box, 0, 0, d->s->w, d->s->h);
+    if (d->has_clip) {
+        x = d->clip.box;
+        rc_off(&x, d->org_x, d->org_y);
+        if (!d->clip.n || !rc_and(&box, &box, &x))
+            return;
+    }
+    if (d->vis_track && d->vis_has_clip && !rc_and(&box, &box, &d->vis_clip))
+        return;
+    if (!d->part) {
+        pictures_hear(d->hwnd, &box);
+        return;
+    }
+    for (int i = 0; i < d->part->n; i++) {
+        x = d->part->r[i];
+        rc_off(&x, d->org_x, d->org_y);
+        if (rc_and(&x, &x, &box))
+            pictures_hear(d->hwnd, &x);
+    }
+}
+
+void gdi_over_points(struct dc *d, const POINT *p, int n)
+{
+    if (!*gdi_pictures || !d->s->is_screen || n < 1)
+        return;
+    RECT r = { p->x, p->y, p->x, p->y };
+    for (; n > 0; n--, p++) {
+        r.left = imin(r.left, p->x);
+        r.top = imin(r.top, p->y);
+        r.right = imax(r.right, p->x);
+        r.bottom = imax(r.bottom, p->y);
+    }
+    r.right++;
+    r.bottom++;
+    gdi_over_(d, &r);
+}
+
 /* USER32: whether a window is the foreground window or inside it */
 static BOOL (WINAPI *in_foreground)(HWND);
 EXPORT void WINAPI W98RW_GdiForegroundHook(BOOL (WINAPI *fn)(HWND)) { in_foreground = fn; }
