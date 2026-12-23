@@ -108,10 +108,11 @@ What the game needed:
 - [The mouse level 10000h](MOUSE.md), which turns the speed up off: the
   view turned twice as fast as on Windows 98 SE.
 
-Still different: the game deletes its title picture's bitmap while the
-window shows it. SE puts back what the settings window covered without
-painting (`CS_SAVEBITS`), win98rw paints and finds no picture. Later
-starts have no settings window and show the picture.
+The game deletes its title picture's bitmap while the window shows it. As
+on SE, what the settings window of the first start covers is put back
+without painting [since H19](testing/win32.md#the-picture-under-a-window)
+(checked with a probe, not with the game again). Later starts have no
+settings window.
 
 Under `-icount` QEMU leaves holes of 10 ms in the recorded sound; without
 it the recordings of both systems have none.

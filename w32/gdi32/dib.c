@@ -5,6 +5,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
+#define SHARED_ARENA 0x08000000u       /* VirtualAlloc: every process sees it */
+#define SURF_PAGES 2                    /* surf.owned: bits from VirtualAlloc */
+
 static const RGBQUAD vga16[16] = {
     {0, 0, 0, 0}, {0, 0, 128, 0}, {0, 128, 0, 0}, {0, 128, 128, 0}, {128, 0, 0, 0}, {128, 0, 128, 0},
     {128, 128, 0, 0}, {192, 192, 192, 0}, {128, 128, 128, 0}, {0, 0, 255, 0}, {0, 255, 0, 0},
@@ -50,7 +53,9 @@ void surf_free(struct surf *s)
 {
     if (!s || s == &screen)
         return;
-    if (s->owned)
+    if (s->owned == SURF_PAGES)
+        VirtualFree(s->bits, 0, MEM_RELEASE);
+    else if (s->owned)
         mem_free(s->pitch < 0 ? s->bits + (s->h - 1) * s->pitch : s->bits);
     mem_free(s);
 }
@@ -601,6 +606,31 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWO
     if (b && (init & CBM_INIT) && bits && bmi)
         set_dibits(h, b, 0, (UINT)ht, bits, bmi, usage, turn_);
     return b;
+}
+
+/* USER32: a bitmap like the screen for the picture under a window
+ * (w32/user32/wnd/saves.inc). It has pages of its own, which go back to the
+ * system with it: a heap keeps what was freed for its next blocks. */
+EXPORT HBITMAP WINAPI W98RW_GdiPicture(int w, int h)
+{
+    disp_init();
+    struct surf *s = mem_alloc(sizeof *s);
+    if (!s)
+        return NULL;
+    s->w = w; s->h = h; s->bpp = screen.bpp;
+    s->pitch = ((w * s->bpp + 31) / 32) * 4;
+    s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
+    if (s->bpp == 8) {
+        s->npal = 256;
+        s->pal_is_screen = 1;
+    }
+    s->bits = VirtualAlloc(NULL, (u32)(s->pitch * h), MEM_COMMIT | SHARED_ARENA, PAGE_READWRITE);
+    if (!s->bits) {
+        mem_free(s);
+        return NULL;
+    }
+    s->owned = SURF_PAGES;
+    return bmp_handle(s);
 }
 
 /* A bitmap on memory that someone else owns, for DirectDraw's GetDC on a

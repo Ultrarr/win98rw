@@ -466,6 +466,11 @@ $(B)/TEXTTIME.EXE: tools/diskbg/texttime.c tools/diskbg/opphase.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# how long a window with a picture of what is below takes (PROBE=SAVETIME scripts/wndgap.sh)
+$(B)/SAVETIME.EXE: tools/diskbg/savetime.c tools/diskbg/opphase.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # how long a list view takes (PROBE=LVTIME scripts/wndgap.sh), and GDI's
 # paths, curves and regions (PROBE=CURVTIME)
 $(B)/LVTIME.EXE: tools/diskbg/lvtime.c tools/diskbg/opphase.h

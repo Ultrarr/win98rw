@@ -131,15 +131,31 @@ static void save_pending(struct save *v, struct wnd *w)
 /* A picture must not cost the memory that programs need: what is large
  * takes at most a part of what is free. Else all is painted as usual. */
 #define SAVE_SMALL 0x4000
+#define SAVE_BYTES(w, h) ((unsigned)((w) * (h)) * (unsigned)((scr_bpp + 7) / 8))
 static int save_fits(int w, int h)
 {
-    unsigned bytes = (unsigned)(w * h) * (unsigned)((scr_bpp + 7) / 8);
+    unsigned bytes = SAVE_BYTES(w, h);
     MEMORYSTATUS m;
     if (bytes <= SAVE_SMALL)
         return 1;
     m.dwLength = sizeof m;
     GlobalMemoryStatus(&m);
     return bytes <= m.dwAvailPhys / 8;
+}
+
+/* What is large has pages of its own: free again as soon as it is gone. */
+static HBITMAP save_bitmap(int w, int h)
+{
+    static HBITMAP (WINAPI *picture)(int, int);
+    if (SAVE_BYTES(w, h) > SAVE_SMALL) {
+        if (!picture)
+            picture = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPicture");
+        return picture ? picture(w, h) : NULL;
+    }
+    HDC dc = gdi_screen_dc(desktop->h);
+    HBITMAP bm = CreateCompatibleBitmap(dc, w, h);
+    DeleteDC(dc);
+    return bm;
 }
 
 /* the screen's pixels of r to or from bm; only: where, NULL for all of r */
@@ -190,11 +206,8 @@ static void save_take(struct wnd *w)
         save_spoil(s, &upd_rects(desktop)[i]);
     if (s->bad.n == 1 && EqualRect(&s->bad.r[0], &r))
         s->bm = NULL;                   /* nothing to keep */
-    else {
-        HDC dc = gdi_screen_dc(desktop->h);
-        s->bm = CreateCompatibleBitmap(dc, r.right - r.left, r.bottom - r.top);
-        DeleteDC(dc);
-    }
+    else
+        s->bm = save_bitmap(r.right - r.left, r.bottom - r.top);
     if (!s->bm) {
         mem_free(s);
         return;

@@ -9,7 +9,7 @@
 #ifdef SAVES_MAIN
 #define RECORDS_ALONE
 #endif
-#define RECORDS_CHECK 105
+#define RECORDS_CHECK 109
 #include "records.h"
 
 #define N(a) ((int)(sizeof a / sizeof *a))
@@ -451,8 +451,10 @@ void test_saves(void)
         RegisterClassA(&wc);
     }
     /* what is under P: grey on every desktop. Disabled, it is not activated
-     * when S goes. */
+     * when P or S goes, but a small window beside is: not one of the program
+     * that would cover the grey. */
     HWND back = CreateWindowExA(0, "Static", "", WS_POPUP | WS_VISIBLE | WS_DISABLED | SS_GRAYRECT, 80, 80, 360, 360, NULL, NULL, wc.hInstance, NULL);
+    HWND beside = CreateWindowExA(0, "Static", "", WS_POPUP | WS_VISIBLE, 620, 10, 4, 4, NULL, NULL, wc.hInstance, NULL);
     for (int i = 0; i < 2; i++) {
         cls_s = names[i];
         put(cls_s);
@@ -476,6 +478,7 @@ void test_saves(void)
         own(k);
     group("dialog, menu and list", 0x3C0398A6);
     unmake();
+    DestroyWindow(beside);
     DestroyWindow(back);
     for (int i = 0; i < 2; i++)
         UnregisterClassA(names[i], wc.hInstance);

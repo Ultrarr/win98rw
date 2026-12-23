@@ -14,7 +14,7 @@
 struct surf {
     int w, h, bpp, pitch;
     u8 *bits;               /* top row first; bottom-up DIBs: bits + (h-1)*|pitch| with pitch < 0 */
-    int owned;              /* bits allocated by us */
+    int owned;              /* bits allocated by us, 2: in pages of their own */
     int is_screen;          /* the frame buffer itself */
     int pal_is_screen;      /* colours are the hardware palette */
     int npal;
