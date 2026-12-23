@@ -306,7 +306,7 @@ Runs with QEMU 8.2.2, disc A with the program, B without:
 | W: disc out, disc A back, Enter | the program goes on, all right | the same |
 | B: disc B in place of A, Esc, then A | as E | as E |
 | S: disc out, `WriteFile` and `lstrlen` of pages not read | fail, error 998; 0; no box | blue screen, fail, error 87; 0 |
-| R: one 512-byte sector unreadable | two pages C0000006h, no box | one page C0000006h, one wrong, no blue screen |
+| R: one 512-byte sector unreadable | the one or two pages in its 2 KiB block C0000006h, no box | one page C0000006h, one wrong, no blue screen |
 | M: a view of the program's own file | the same bytes; disc out: box, C0000006h; disc back: right | the same bytes; blue screen, C0000006h; still fails |
 
 With 11 MiB tests T and E have the same results. What the start

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # CDPAGE.EXE in QEMU: a program of 8 MiB started from a CD (docs/testing/win32.md,
-# "Programs on a CD"). usage: cdpage.sh [TESTS], default TEWBSR.
+# "Programs on a CD"). usage: cdpage.sh [TESTS], default RTEWBS (R first: its
+# bad sector goes when the disc is loaded again, after each test).
 # Boots a copy of build/bench.img whose desktop starts CDPAGE, or with
 # SE=IMAGE a copy of a disk with Windows 98 SE (its partition at sector 63).
 # The CD is made here. SEEK= (ms) and KIBPS= make it as slow as a real drive
@@ -13,7 +14,7 @@ qemu=${QEMU:-qemu-system-i386}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b=${B:-$root/build}
 exe=${CDPAGE:-$b/CDPAGE.EXE}
-tests=${1:-TEWBSR}
+tests=${1:-RTEWBS}
 export MTOOLS_SKIP_CHECK=1
 tmp=$(mktemp -d)
 server= pid=
