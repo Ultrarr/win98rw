@@ -23,7 +23,7 @@ static struct map {
     int writable, shared;
     int reserved;           /* SEC_RESERVE: the program commits the pages (VirtualAlloc) */
     u8 prot, seen;          /* PAGE_READONLY, _READWRITE or _WRITECOPY; what VirtualQuery shows of its views */
-    char name[64];
+    char name[OBJ_NAME + 1];
 } maps[MAX_MAPS];
 #define MAX_VIEWS 64
 static struct view { u8 *addr; int map; struct proc *owner; } views[MAX_VIEWS];
@@ -101,21 +101,41 @@ void map_proc_end(struct proc *p)
         }
 }
 
+static int map_find(LPCSTR name)
+{
+    for (int i = 0; i < MAX_MAPS; i++)
+        if (maps[i].refs && maps[i].name[0] && same_name(maps[i].name, name))
+            return i;
+    return -1;
+}
+
+int map_has_name(LPCSTR name)
+{
+    return map_find(name) >= 0;
+}
+
 EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect, DWORD hi, DWORD lo,
                                        LPCSTR name)
 {
-    if (name && *name)
-        for (int i = 0; i < MAX_MAPS; i++)
-            if (maps[i].refs && !stricmp_(maps[i].name, name)) {
-                HANDLE h = h_new(H_MAP, (u16)(i + 1));
-                if (h == INVALID_HANDLE_VALUE) {
-                    SETERR(ERROR_TOO_MANY_OPEN_FILES);
-                    return NULL;
-                }
-                maps[i].refs++;
-                SETERR(ERROR_ALREADY_EXISTS);
-                return h;
+    if (!name_fits(name))
+        return NULL;
+    if (name && *name) {
+        int at = map_find(name);
+        if (at >= 0) {
+            HANDLE h = h_new(H_MAP, (u16)(at + 1));
+            if (h == INVALID_HANDLE_VALUE) {
+                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                return NULL;
             }
+            maps[at].refs++;
+            SETERR(ERROR_ALREADY_EXISTS);
+            return h;
+        }
+        if (obj_has_name(name)) {
+            SETERR(ERROR_INVALID_HANDLE);
+            return NULL;
+        }
+    }
     int i = 0;
     while (i < MAX_MAPS && maps[i].refs)
         i++;
@@ -166,12 +186,8 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
         m->loaded = 1;
     }
     m->size = lo;
-    if (name) {
-        u32 n = strlen(name);
-        if (n >= sizeof m->name)
-            n = sizeof m->name - 1;
-        memcpy(m->name, name, n);
-    }
+    if (name)
+        memcpy(m->name, name, strlen(name) + 1);
     m->refs = 1;
     HANDLE h = h_new(H_MAP, (u16)(i + 1));
     if (h == INVALID_HANDLE_VALUE) {
@@ -184,18 +200,20 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
 
 EXPORT HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name)
 {
-    for (int i = 0; name && i < MAX_MAPS; i++)
-        if (maps[i].refs && !stricmp_(maps[i].name, name)) {
-            HANDLE h = h_new(H_MAP, (u16)(i + 1));
-            if (h == INVALID_HANDLE_VALUE) {
-                SETERR(ERROR_TOO_MANY_OPEN_FILES);
-                return NULL;
-            }
-            maps[i].refs++;
-            return h;
-        }
-    SETERR(ERROR_FILE_NOT_FOUND);
-    return NULL;
+    if (!name_fits(name))
+        return NULL;
+    int at = name && *name ? map_find(name) : -1;
+    if (at < 0) {
+        SETERR(name && *name && obj_has_name(name) ? ERROR_INVALID_HANDLE : ERROR_INVALID_NAME);
+        return NULL;
+    }
+    HANDLE h = h_new(H_MAP, (u16)(at + 1));
+    if (h == INVALID_HANDLE_VALUE) {
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return NULL;
+    }
+    maps[at].refs++;
+    return h;
 }
 
 EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n, LPVOID want)

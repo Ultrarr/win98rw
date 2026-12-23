@@ -210,28 +210,31 @@ struct ani {
     WORD ms[ANI_MAX];                   /* and how long it shows */
 };
 struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINSTANCE inst; u32 id; DWORD pid; u8 *cbits; struct ani *ani; };
-#define MAX_ICONS 256
+#define MAX_ICONS 8192                  /* the handles are below 6A000h */
 #define ICON_BASE 0x62000u
 #define STOCK_BASE 0x61000u
-static struct icon icons[MAX_ICONS];
+static struct dyntab icon_tab = DYNTAB_INIT(struct icon, MAX_ICONS);
+#define icons ((struct icon *)icon_tab.base)
 static void ani_free(struct ani *a);
 static HCURSOR ani_load(const BYTE *f, DWORD size);
 
 static struct icon *I(HICON h)
 {
     u32 i = ((u32)h - ICON_BASE) / 4;
-    return (u32)h >= ICON_BASE && !((u32)h & 3) && i < MAX_ICONS && icons[i].used ? &icons[i] : NULL;
+    return (u32)h >= ICON_BASE && !((u32)h & 3) && i < icon_tab.cap && icons[i].used ? &icons[i] : NULL;
 }
 static int stock_id(HICON h) { return (u32)h >= STOCK_BASE && (u32)h < ICON_BASE ? 0x7000 + ((u32)h & 0xFFF) : 0; }
 
 static HICON new_icon(HBITMAP color, HBITMAP mask, int w, int h, int cursor, int hx, int hy)
 {
-    for (int i = 0; i < MAX_ICONS; i++)
-        if (!icons[i].used) {
-            struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0, NULL, NULL };
-            icons[i] = x;
-            return (HICON)(ICON_BASE + i * 4);
-        }
+    u32 i = 0;
+    while (i < icon_tab.cap && icons[i].used)
+        i++;
+    if (i < icon_tab.cap || dyntab_grow(&icon_tab, i + 1)) {
+        struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0, NULL, NULL };
+        icons[i] = x;
+        return (HICON)(ICON_BASE + i * 4);
+    }
     DeleteObject(color);
     DeleteObject(mask);
     return NULL;
@@ -366,7 +369,7 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
     /* every program's EXE is at the same address: its icons are its own */
     DWORD pid = IS_PRIVATE(inst) ? ME() : 0;
     if (shared && IS_INTRESOURCE(name))
-        for (int i = 0; i < MAX_ICONS; i++)
+        for (u32 i = 0; i < icon_tab.cap; i++)
             if (icons[i].used && icons[i].shared && icons[i].inst == inst && icons[i].id == (u32)name &&
                 icons[i].pid == pid && icons[i].cursor == cursor && icons[i].w == (cx ? cx : 32))
                 return (HICON)(ICON_BASE + i * 4);
@@ -397,7 +400,7 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
 /* the icons from a process's own modules go when it ends */
 PROCESS_END void icons_end(DWORD pid)
 {
-    for (int i = 0; i < MAX_ICONS; i++)
+    for (u32 i = 0; i < icon_tab.cap; i++)
         if (icons[i].used && icons[i].pid == pid) {
             DeleteObject(icons[i].color);
             DeleteObject(icons[i].mask);
