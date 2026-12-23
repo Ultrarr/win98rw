@@ -830,6 +830,7 @@ static struct track {
     HMENU sysm;
     UINT flags;
     int mouse;                      /* the mouse selects, not a key */
+    POINT at;                       /* where the pointer was last: a menu that opens under it selects nothing */
     int wait_lv, wait_sel;          /* the submenu that opens when the pointer has stayed (wait_sel -1: none) */
     DWORD wait_at;
     int done;
@@ -1002,7 +1003,7 @@ static void item_bitmap(HDC dc, struct mitem *it, HBITMAP pic, const RECT *r, in
         return;
     }
     if (pic >= HBMMENU_POPUP_CLOSE && pic <= HBMMENU_POPUP_MINIMIZE) {
-        static const char kind[] = { 0, 3, 1, 2 };
+        static const char kind[] = { TITLE_CLOSE, TITLE_RESTORE, TITLE_MAX, TITLE_MIN };
         title_sign(dc, &b, kind[(u32)pic - (u32)HBMMENU_POPUP_CLOSE], sysbrush(sel ? COLOR_HIGHLIGHT : COLOR_MENU),
                    sysbrush(it->state & MFS_GRAYED ? COLOR_GRAYTEXT : sel ? COLOR_HIGHLIGHTTEXT : COLOR_MENUTEXT));
         return;
@@ -1349,6 +1350,10 @@ static int hit(int x, int y, int *item)
 
 static void on_mouse(UINT msg, int x, int y)
 {
+    if (msg == WM_MOUSEMOVE && x == tk->at.x && y == tk->at.y)
+        return;                             /* only the windows moved (pointer_recheck) */
+    tk->at.x = x;
+    tk->at.y = y;
     int item = -1, lv = hit(x, y, &item);
     int down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
     int up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
@@ -1483,6 +1488,10 @@ static void on_key(UINT msg, int k)
         return;
     }
     switch (k) {
+    case VK_F1:                         /* help on the selected item */
+        if (m && l->sel >= 0 && l->sel < m->n)
+            help_send(tk->owner->h, HELPINFO_MENUITEM, (int)GetMenuItemID(l->m, l->sel), l->m);
+        return;
     case VK_ESCAPE:
         if (on_bar || (!tk->bar && tk->n == 1)) {
             tk->done = 1;
@@ -1572,6 +1581,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     t.bar = bar;
     t.sys = start == SYS;
     t.wait_sel = -1;
+    GetCursorPos(&t.at);
     t.sysm = bar && (owner->style & WS_SYSMENU) ? GetSystemMenu(owner->h, FALSE) : NULL;
     t.flags = flags;
     HWND oh = owner->h;
@@ -1686,7 +1696,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         case WM_CHAR: case WM_SYSCHAR:
             on_key(m.message, (int)(u8)m.wParam);
             break;
-        case WM_KEYUP: case WM_SYSKEYUP:
+        case WM_KEYUP: case WM_SYSKEYUP: case WM_KEYF1:
             break;
         default:
             DispatchMessageA(&m);

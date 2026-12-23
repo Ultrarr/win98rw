@@ -195,6 +195,17 @@ void __stdcall start(void)
     CHECK(7, (tm.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)) == (TMPF_TRUETYPE | TMPF_VECTOR) &&
           (tm.tmPitchAndFamily & TMPF_FIXED_PITCH) && tm.tmHeight - tm.tmInternalLeading == 20 &&
           tm.tmHeight >= 21 && tm.tmHeight <= 24 && tm.tmAscent >= 17 && tm.tmAscent <= 20, "TrueType metrics");
+    /* System stands for a bold raster font in whole multiples of 16 rows, as
+     * on Windows 98 SE: Delphi 1 sizes its forms by it */
+    static const signed char sys[][2] = { { 0, 16 }, { -8, 16 }, { -13, 16 }, { -20, 16 }, { -24, 32 }, { 20, 16 }, { 32, 32 } };
+    for (unsigned i = 0; i < sizeof sys / sizeof *sys; i++) {
+        TEXTMETRICA s;
+        HFONT sf = font("System", sys[i][0], FW_NORMAL, 0, DEFAULT_CHARSET);
+        SelectObject(dc, sf);
+        CHECK(60, GetTextMetricsA(dc, &s) && s.tmHeight == sys[i][1], "the heights of System");
+        SelectObject(dc, f);
+        DeleteObject(sf);
+    }
     SIZE a, b;
     CHECK(8, GetTextExtentPoint32A(dc, "iiii", 4, &a) && GetTextExtentPoint32A(dc, "WWWW", 4, &b) &&
           a.cx > 0 && b.cx > a.cx * 2 && a.cy == tm.tmHeight, "proportional widths");

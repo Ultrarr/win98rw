@@ -69,6 +69,7 @@ static void nc_send(struct wnd *w, HRGN part);
 #include "wnd/activate.inc"
 #include "wnd/lifetime.inc"
 #include "wnd/query.inc"
+#include "wnd/titlebar.inc"
 #include "wnd/defproc.inc"
 
 /* the desktop: its background */

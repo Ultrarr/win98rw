@@ -3,18 +3,34 @@
 
 /* ------------------------------------------------------- non-client area */
 
-static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
+/* the buttons at the right of the title bar. "?" (WS_EX_CONTEXTHELP) is only
+ * there when the window has neither of the other two and is no tool window. */
+struct caps { RECT close, max, min, help; };
+static int has_help(struct wnd *w)
+{
+    return (w->exstyle & (WS_EX_CONTEXTHELP | WS_EX_TOOLWINDOW)) == WS_EX_CONTEXTHELP && (w->style & WS_SYSMENU) &&
+           !(w->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX));
+}
+
+static void caption_buttons(struct wnd *w, struct caps *c)
 {
     int b = border_w(w), small = (w->exstyle & WS_EX_TOOLWINDOW) != 0;
     int bw = GetSystemMetrics(small ? SM_CXSMSIZE : SM_CXSIZE) - 2, bh = GetSystemMetrics(small ? SM_CYSMSIZE : SM_CYSIZE) - 4;
     int right = w->wr.right - w->wr.left - b - 2, top = b + 2;
-    rc_set(close, right - bw, top, right, top + bh);
-    rc_set(max, 0, 0, 0, 0);
-    rc_set(min, 0, 0, 0, 0);
+    rc_set(&c->close, right - bw, top, right, top + bh);
+    rc_set(&c->max, 0, 0, 0, 0);
+    c->min = c->help = c->max;
     if (w->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) {
-        rc_set(max, close->left - 2 - bw, top, close->left - 2, top + bh);
-        rc_set(min, max->left - bw, top, max->left, top + bh);
-    }
+        rc_set(&c->max, c->close.left - 2 - bw, top, c->close.left - 2, top + bh);
+        rc_set(&c->min, c->max.left - bw, top, c->max.left, top + bh);
+    } else if (has_help(w))
+        rc_set(&c->help, c->close.left - 2 - bw, top, c->close.left - 2, top + bh);
+}
+
+/* where the leftmost of them begins */
+static int buttons_left(const struct caps *c)
+{
+    return !rc_empty(&c->min) ? c->min.left : !rc_empty(&c->help) ? c->help.left : c->close.left;
 }
 
 /* the small icon at the left of the title bar, as in Windows 98 SE: the
@@ -58,20 +74,29 @@ static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 {
     int size = imin(r->right - r->left, r->bottom - r->top + 2);
-    int n = size < 14 ? 5 : size < 20 ? (kind == 0 ? 7 : 9) : (size * 9 / 16) | 1;  /* rows; 5: a tool window's */
-    int x = r->left + (r->right - r->left - (kind == 0 ? n + 1 : n)) / 2, y = r->top + (r->bottom - r->top - n) / 2;
-    if (kind == 0) {                    /* close: an x two pixels thick */
+    int n = size < 14 ? 5 : size < 20 ? (kind == TITLE_CLOSE ? 7 : 9) : (size * 9 / 16) | 1;  /* rows; 5: a tool window's */
+    int x = r->left + (r->right - r->left - (kind == TITLE_CLOSE ? n + 1 : n)) / 2, y = r->top + (r->bottom - r->top - n) / 2;
+    if (kind == TITLE_CLOSE) {                    /* close: an x two pixels thick */
         for (int i = 0; i < n; i++) {
             dot(dc, x + i, y + i, 2, 1, ink);
             if (i != n / 2)
                 dot(dc, x + n - 1 - i, y + i, 2, 1, ink);
         }
-    } else if (kind == 1) {             /* maximize */
+    } else if (kind == TITLE_MAX) {             /* maximize */
         RECT b; rc_set(&b, x, y, x + n, y + n);
         FrameRect(dc, &b, ink);
         dot(dc, x, y + 1, n, 1, ink);
-    } else if (kind == 2) {             /* minimize */
+    } else if (kind == TITLE_MIN) {             /* minimize */
         dot(dc, x + 1, y + n - 2, n - 3, 2, ink);
+    } else if (kind == TITLE_HELP) {    /* a question mark, in ninths of the sign */
+        static const u8 bars[][4] = {   /* column, row, width, height */
+            { 3, 0, 4, 1 }, { 2, 1, 2, 2 }, { 6, 1, 2, 2 }, { 5, 3, 2, 1 }, { 4, 4, 2, 2 }, { 4, 7, 2, 2 },
+        };
+        for (unsigned i = 0; i < sizeof bars / sizeof *bars; i++) {
+            const u8 *b = bars[i];
+            int l = b[0] * n / 9, t = b[1] * n / 9;
+            dot(dc, x + l, y + t, imax((b[0] + b[2]) * n / 9 - l, 1), imax((b[1] + b[3]) * n / 9 - t, 1), ink);
+        }
     } else {                            /* restore: a window behind another */
         int s = n * 2 / 3;
         RECT b; rc_set(&b, x + 2, y, x + 2 + s, y + s);
@@ -85,18 +110,27 @@ void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 }
 
 /* a title button with its sign, greyed when it does nothing; its light edge
- * is the outer one */
-void title_button(HDC dc, const RECT *r, int kind, int works, int pressed)
+ * is the outer one. Held down it is sunken and the sign moves by a pixel. */
+void title_button(HDC dc, const RECT *r, int kind, int works, int down)
 {
     RECT f = *r;
-    if (pressed) {
-        FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
-        draw_edge(dc, &f, EDGE_SUNKEN, BF_RECT);
-        rc_off(&f, 1, 1);
+    FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
+    if (down) {
+        int W_ = f.right - f.left, H_ = f.bottom - f.top;
+        dot(dc, f.left, f.bottom - 1, W_, 1, sysbrush(COLOR_BTNHIGHLIGHT));
+        dot(dc, f.right - 1, f.top, 1, H_, sysbrush(COLOR_BTNHIGHLIGHT));
+        dot(dc, f.left, f.top, W_ - 1, 1, sysbrush(COLOR_3DDKSHADOW));
+        dot(dc, f.left, f.top, 1, H_ - 1, sysbrush(COLOR_3DDKSHADOW));
+        dot(dc, f.left + 1, f.bottom - 2, W_ - 2, 1, sysbrush(COLOR_3DLIGHT));
+        dot(dc, f.right - 2, f.top + 1, 1, H_ - 2, sysbrush(COLOR_3DLIGHT));
+        dot(dc, f.left + 1, f.top + 1, W_ - 3, 1, sysbrush(COLOR_BTNSHADOW));
+        dot(dc, f.left + 1, f.top + 1, 1, H_ - 3, sysbrush(COLOR_BTNSHADOW));
+        OffsetRect(&f, 1, 1);
         title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), GetStockObject(BLACK_BRUSH));
         return;
     }
-    FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
+    dot(dc, f.left + 1, f.top + 1, f.right - f.left - 3, 1, sysbrush(COLOR_3DLIGHT));
+    dot(dc, f.left + 1, f.top + 1, 1, f.bottom - f.top - 3, sysbrush(COLOR_3DLIGHT));
     dot(dc, f.left, f.top, f.right - f.left, 1, sysbrush(COLOR_BTNHIGHLIGHT));
     dot(dc, f.left, f.top, 1, f.bottom - f.top, sysbrush(COLOR_BTNHIGHLIGHT));
     dot(dc, f.left + 1, f.bottom - 2, f.right - f.left - 1, 1, sysbrush(COLOR_BTNSHADOW));
@@ -162,19 +196,20 @@ static void nc_draw_all(struct wnd *w, enum caption as)
         cap.bottom = cap.top + cap_h(w) - 1;
         int act = !whole ? as == CAP_ACTIVE : (w == active_w || (ISCHILD(w) && !w->iconic)) != w->flashed;
         HBRUSH ground = sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
-        RECT cl, mx, mn;
-        caption_buttons(w, &cl, &mx, &mn);
+        struct caps bt;
+        caption_buttons(w, &bt);
+        RECT cl = bt.close;
         int buttons = whole && (w->style & WS_SYSMENU);
         if (whole || !(w->style & WS_SYSMENU)) {
             FillRect(dc, &cap, ground);
         } else {                        /* around the buttons: they stay as they are */
-            int left = rc_empty(&mn) ? cl.left : mn.left;
+            int left = buttons_left(&bt);
             dot(dc, cap.left, cap.top, left - cap.left, cap.bottom - cap.top, ground);
             dot(dc, left, cap.top, cap.right - left, cl.top - cap.top, ground);
             dot(dc, left, cl.bottom, cap.right - left, cap.bottom - cl.bottom, ground);
             dot(dc, cl.right, cl.top, cap.right - cl.right, cl.bottom - cl.top, ground);
-            if (!rc_empty(&mn))
-                dot(dc, mx.right, cl.top, cl.left - mx.right, cl.bottom - cl.top, ground);
+            if (left < cl.left)
+                dot(dc, cl.left - 2, cl.top, 2, cl.bottom - cl.top, ground);
         }
         if (whole) {
             RECT line = cap;
@@ -193,14 +228,16 @@ static void nc_draw_all(struct wnd *w, enum caption as)
             DrawIconEx(dc, ir.left, ir.top, ic, ir.right - ir.left, ir.bottom - ir.top, 0, NULL, DI_NORMAL);
             tr.left = ir.right + 2;
         }
-        tr.right = (w->style & WS_SYSMENU) ? (rc_empty(&mn) ? cl.left : mn.left) - 2 : cap.right;
+        tr.right = (w->style & WS_SYSMENU) ? buttons_left(&bt) - 2 : cap.right;
         DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
         if (buttons) {
-            title_button(dc, &cl, 0, !sysmenu_no_close(w->h), 0);
-            if (!rc_empty(&mx)) {       /* both are there when the window has one of them */
-                title_button(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, (w->style & WS_MAXIMIZEBOX) != 0, 0);
-                title_button(dc, &mn, w->iconic ? 3 : 2, (w->style & WS_MINIMIZEBOX) != 0, 0);
+            title_button(dc, &cl, TITLE_CLOSE, !sysmenu_no_close(w->h), 0);
+            if (!rc_empty(&bt.help))
+                title_button(dc, &bt.help, TITLE_HELP, 1, 0);
+            if (!rc_empty(&bt.max)) {       /* both are there when the window has one of them */
+                title_button(dc, &bt.max, (w->style & WS_MAXIMIZE) ? TITLE_RESTORE : TITLE_MAX, (w->style & WS_MAXIMIZEBOX) != 0, 0);
+                title_button(dc, &bt.min, w->iconic ? TITLE_RESTORE : TITLE_MIN, (w->style & WS_MINIMIZEBOX) != 0, 0);
             }
         }
         r.top = cap.bottom + 1;
@@ -275,16 +312,17 @@ int hit_test(struct wnd *w, int x, int y)
         if (bt) return HTBOTTOM;
     }
     if ((w->iconic || has_caption(w)) && ly >= b && ly < b + cap_h(w)) {
-        RECT cl, mx, mn;
-        caption_buttons(w, &cl, &mx, &mn);
-        POINT q = { lx, ly };
+        /* cells as high as the bar, side by side from the border on: more
+         * than the buttons drawn in them */
+        int cell = GetSystemMetrics(w->exstyle & WS_EX_TOOLWINDOW ? SM_CXSMSIZE : SM_CXSIZE), from_right = W_ - b - 1 - lx;
+        if (lx < b || from_right < 0)
+            return HTBORDER;
         if (w->style & WS_SYSMENU) {
-            RECT ir;
-            caption_icon_rect(w, &ir);
-            if (PtInRect(&ir, q) && !(w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW))) return HTSYSMENU;
-            if (PtInRect(&cl, q)) return HTCLOSE;
-            if (PtInRect(&mx, q)) return HTMAXBUTTON;
-            if (PtInRect(&mn, q)) return HTMINBUTTON;
+            if (lx < b + cell && !(w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW))) return HTSYSMENU;
+            if (from_right < cell) return HTCLOSE;
+            int more = (w->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) != 0;
+            if (from_right < 2 * cell && (more || has_help(w))) return more ? HTMAXBUTTON : HTHELP;
+            if (from_right < 3 * cell && more) return HTMINBUTTON;
         }
         return HTCAPTION;
     }

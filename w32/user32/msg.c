@@ -1529,7 +1529,7 @@ static int mouse_read(int *x, int *y)
 
 static RECT clip_cur;
 static int clip_on;
-static struct { HWND h; UINT msg; DWORD t; int x, y; } last_click;
+static struct { HWND h; UINT msg; DWORD t; int x, y; } last_click, click_before;
 
 
 static int mk_flags(int b)
@@ -1583,6 +1583,7 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
                 return;
         }
         DWORD now = GetTickCount();
+        click_before = last_click;
         if (last_click.h == t->h && last_click.msg == m && now - last_click.t <= GetDoubleClickTime() &&
             iabs(last_click.x - x) <= GetSystemMetrics(SM_CXDOUBLECLK) &&
             iabs(last_click.y - y) <= GetSystemMetrics(SM_CYDOUBLECLK) &&
@@ -1597,6 +1598,33 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         post(t->h, m, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
     else
         post(t->h, m - WM_LBUTTONDOWN + WM_NCLBUTTONDOWN, (WPARAM)hit, MAKELPARAM(x, y));
+}
+
+/* A button message a loop with the capture took, for the window that is
+ * under p now that the capture is gone; it stays ahead of what came since.
+ * It is one press, not a second one that makes a double click. */
+void mouse_again(const MSG *m, POINT p)
+{
+    int ev;
+    switch (m->message) {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK: ev = 0; break;
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_NCRBUTTONDOWN: case WM_NCRBUTTONDBLCLK: ev = 2; break;
+    default: ev = 4;
+    }
+    int had = qlen;
+    last_click = click_before;
+    mouse_event_at(p.x, p.y, ev, 1 << ev / 2);
+    if (qlen != had + 1)
+        return;
+    int last = (qhead + qlen - 1) % QLEN;
+    MSG c = q[last];
+    DWORD pid = qpid[last], tid = qtid[last];
+    for (int i = qlen - 1; i > 0; i--)
+        q_copy(i, i - 1);
+    q[qhead] = c;
+    qpid[qhead] = pid;
+    qtid[qhead] = tid;
+    qkey[qhead] = 0;
 }
 
 /* DirectInput (DINPUT.DLL) takes the keyboard (0) or the mouse (1) for one
@@ -1821,11 +1849,12 @@ static void mouse_poll(void)
     mouse_buttons(b);
 }
 
-/* Windows under the pointer changed (a top-level window went, a process
- * ended): the next thread that looks for messages makes a move where the
- * pointer is, so the window now under it sets its shape (WM_SETCURSOR),
- * as Windows does. Else the hourglass of a program that ended stays until
- * the mouse moves (InstallShield's setup). */
+/* A window was shown, hidden, moved, sized or went, or a process ended: the
+ * next thread that looks for messages makes a move where the pointer is, so
+ * the window now under it sets its shape (WM_SETCURSOR), as Windows does.
+ * Else the hourglass of a program that ended stays until the mouse moves
+ * (InstallShield's setup), and the arrow stays over a game's full-screen
+ * window that takes it away in WM_SETCURSOR (Tomb Raider II). */
 static volatile int pointer_stale;
 PROCESS_END void pointer_recheck(void) { pointer_stale = 1; }
 
@@ -2115,6 +2144,10 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                     i--;
                     continue;
                 }
+                /* F1: after the key, whatever the window does with that,
+                 * DefWindowProc is asked for help */
+                if (out->message == WM_KEYDOWN && out->wParam == VK_F1 && out->hwnd)
+                    post_char(out->hwnd, WM_KEYF1, 0, 0);
             }
             return 1;
         }

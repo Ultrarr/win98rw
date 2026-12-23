@@ -538,6 +538,19 @@ static u32 SizeofResource16(struct w16frame *f)   /* (h, hres) */
     return i && i <= MAXRES && res[i - 1].m ? res[i - 1].len : 0;
 }
 
+/* AccessResource(h, hres): the module's file, open for reading, at the
+ * resource; the caller closes it. Delphi 1 loads its forms this way. */
+static u32 AccessResource16(struct w16frame *f)
+{
+    u16 i = A(f, 0);
+    if (!i || i > MAXRES || !res[i - 1].m)
+        return 0xFFFF;
+    HANDLE h = CreateFileA(res[i - 1].m->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+        SetFilePointer(h, (LONG)res[i - 1].off, NULL, FILE_BEGIN);
+    return w16_file_new(h);
+}
+
 /* -------------------------------------------------------------- strings */
 
 static u32 lstrcpy16(struct w16frame *f)          /* (dst, src) */
@@ -1368,6 +1381,13 @@ static u32 lopen16(struct w16frame *f)
     return w16_file_new(h);
 }
 
+/* SetHandleCount(n): how many files the task may have open */
+static u32 SetHandleCount16(struct w16frame *f)
+{
+    u16 n = A(f, 0);
+    return n < 20 ? 20 : n > 255 ? 255 : n;
+}
+
 static u32 lclose16(struct w16frame *f)
 {
     return w16_file_close(A(f, 0)) ? 0 : 0xFFFF;
@@ -1605,6 +1625,7 @@ static const struct w16entry kernel_e[] = {
     { 61, 4, "LoadResource", LoadResource16, 0 },
     { 62, 2, "LockResource", GlobalLock16, 0 },
     { 63, 2, "FreeResource", ret_zero, 0 },
+    { 64, 4, "AccessResource", AccessResource16, 0 },
     { 65, 4, "SizeofResource", SizeofResource16, 0 },
     { 74, 10, "OpenFile", OpenFile16, 0 },
     { 360, 10, "OpenFileEx", OpenFile16, 0 },
@@ -1662,6 +1683,7 @@ static const struct w16entry kernel_e[] = {
     { 195, 0, "__C000H", 0, W16_SEG | 0xC000 },
     { 196, 6, "SelectorAccessRights", SelectorAccessRights16, 0 },
     { 197, 2, "GlobalFix", ret_zero, 0 },
+    { 199, 2, "SetHandleCount", SetHandleCount16, 0 },
     { 198, 2, "GlobalUnfix", ret_zero, 0 },
     { 216, 16, "RegEnumKey", RegEnumKey16, 0 },
     { 217, 12, "RegOpenKey", RegOpenKey16, 0 },

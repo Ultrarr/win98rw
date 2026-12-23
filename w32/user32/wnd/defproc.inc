@@ -18,20 +18,22 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
         SendMessageA(w->h, WM_SYSCOMMAND, SC_SIZE + (hit - HTLEFT + WMSZ_LEFT), lp);
         return 0;
     case HTCLOSE:
-        if (sysmenu_no_close(w->h))
-            return 0;
-        SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
+        if (!sysmenu_no_close(w->h))
+            button_track(w, hit, SC_CLOSE, lp);
+        return 0;
+    case HTHELP:
+        button_track(w, hit, SC_CONTEXTHELP, lp);
         return 0;
     case HTSYSMENU:                     /* the title bar icon: the system menu */
         SendMessageA(w->h, WM_SYSCOMMAND, SC_KEYMENU, ' ');
         return 0;
     case HTMAXBUTTON:
         if (w->style & WS_MAXIMIZEBOX)
-            SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+            button_track(w, hit, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
     case HTMINBUTTON:
         if (w->style & WS_MINIMIZEBOX)
-            SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
+            button_track(w, hit, SC_MINIMIZE, lp);
         return 0;
     case HTMENU:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_MOUSEMENU, lp);
@@ -152,6 +154,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case SC_RESTORE: ShowWindow(h, SW_RESTORE); break;
         case SC_KEYMENU: case SC_MOUSEMENU: menu_sys_command(w, wp, lp); break;
         case SC_MOVE: case SC_SIZE: size_move(w, wp, lp); break;
+        case SC_CONTEXTHELP: help_mode(w); break;
         }
         return 0;
     case WM_SYSKEYDOWN:
@@ -279,6 +282,14 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_GETFONT:
         return 0;
+    case WM_KEYF1:
+        help_send(h, HELPINFO_WINDOW, ISCHILD(w) ? GetDlgCtrlID(h) : 0, h);
+        return 0;
+    case WM_HELP: {                     /* on to the parent or the owner; lParam is this process's */
+        HWND up = GetParent(h);
+        struct wnd *t = up ? W(up) : NULL;
+        return t && t->pid == w->pid ? SendMessageA(up, WM_HELP, wp, lp) : 0;
+    }
     case WM_KEYDOWN: case WM_CHAR:
         return 0;
     }

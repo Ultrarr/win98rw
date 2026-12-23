@@ -1731,6 +1731,11 @@ static void tray_tick(void)
     }
     case 1:
         if (tray_last_id != 5 || tray_last_m != WM_LBUTTONDOWN) { test_end(23, "the click did not reach the icon's window"); return; }
+        /* the real pointer too: any window that changes makes USER32 look
+         * where it is, and the bar would hear that the mouse left */
+        POINT at = { tray_test_x(0), 10 };
+        ClientToScreen(bar, &at);
+        SetCursorPos(at.x, at.y);
         SendMessageA(bar, WM_MOUSEMOVE, 0, MAKELPARAM(tray_test_x(0) + 1, 10));   /* the click hid the tip: rest again */
         hot = HOT_NONE;
         SendMessageA(bar, WM_MOUSEMOVE, 0, MAKELPARAM(tray_test_x(0), 10));
