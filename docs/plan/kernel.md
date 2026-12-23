@@ -71,7 +71,8 @@ Done:
   programs' code and data and views of file mappings are read from their
   files when first touched, and unwritten pages are dropped instead of
   written to the swap file; a running program's file is not opened for
-  writing (`FILEPAGES` on the settings page turns it off).
+  writing (`FILEPAGES` on the settings page turns it off). The same for
+  [programs on a CD](../SWAP.md#pages-from-a-cd-rom) (#586).
 - The sound card for one user at a time (#190, [SOUNDARB.md](../SOUNDARB.md)):
   a DOS VM that touches the Sound Blaster first has it until its program
   ends, WINMM while it plays or records; the others do not see the card

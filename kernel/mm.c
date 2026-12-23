@@ -427,6 +427,8 @@ int mm_pte_to_file(u32 *pte, u32 id)
     return 1;
 }
 
+int mm_pte_swapped(u32 pte) { return !(pte & 1) && (pte & PTE_SWAP); }
+
 /* The page is still what its file holds: not read yet, or an unwritten
  * copy in memory (fmap.c 307h) */
 int mm_pte_files(u32 pte)

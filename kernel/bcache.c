@@ -326,6 +326,8 @@ void bc_idle(void)
  * taken into the cache as the call would, from the slot. */
 static int probe_miss(u32 dev, u32 lba, u32 k)
 {
+    if (dev >= DISK_CD0)
+        return cddisk_probe(dev, lba, k);
     if (kio_has(dev, lba, k))
         return 0;
     kio_miss(dev, lba, k);
@@ -354,7 +356,7 @@ static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
     u32 k = missing_run(dev, lba, 1 + ahead, RUN);
-    if (kio_probing && dev < DISK_IOS0 && probe_miss(dev, lba, k))
+    if (kio_probing && (dev < DISK_IOS0 || dev >= DISK_CD0) && probe_miss(dev, lba, k))
         return NULL;
     return fill(dev, lba, k);
 }

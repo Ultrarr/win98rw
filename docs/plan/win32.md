@@ -513,9 +513,11 @@ does for pictures. Not started:
 
 ## Other gaps
 
-- [ ] Programs on a CD or on drives DOS serves are read whole when they
-  start, not paged in from their files
-  ([SWAP.md](../SWAP.md#pages-of-files))
+- [x] Done (#586): programs on a CD are paged in from their files, with
+  Windows 98's question when the disc is gone
+  ([SWAP.md](../SWAP.md#pages-from-a-cd-rom)). Those on drives DOS or a VxD
+  serves are still read whole when they start, since a page fault cannot
+  enter DOS ([why](../SWAP.md#drives-that-stay-read-whole))
 - [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
   program has asked for yet (`tools/apigap.py` lists them)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)

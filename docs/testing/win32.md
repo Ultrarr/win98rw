@@ -289,6 +289,31 @@ Still different from SE: FS:[8] always shows the end (SE lowers it as the
 stack grows), `VirtualQuery` shows no guard page, and the exit code is the
 exception's (SE: FFFFFFFFh).
 
+## Programs on a CD
+
+`scripts/cdpage.sh [TESTS]` starts `CDPAGE.EXE` (`tools/cdpage`, `make
+build/CDPAGE.EXE`), a program with 8 MiB of pages it can check, from a CD in
+QEMU: plain 486, 20 MiB. `SE=IMAGE` does the same on a copy of a Windows 98
+disk. `SEEK=` and `KIBPS=` slow the drive down, `RAM=11` with a
+bench.img made with `BENCH_EXTRA_MIB=128` brings the swap file in.
+Runs with QEMU 8.2.2, disc A with the program, B without:
+
+| Test | win98rw | Windows 98 SE |
+|---|---|---|
+| T: start, a tenth of the pages, all, all again | all right | all right |
+| E: disc out, a page not read yet, Esc | box, C0000006h, the next pages without a box | blue screen, the same |
+| E: disc A back | all 2048 pages right | pages not read before still fail |
+| W: disc out, disc A back, Enter | the program goes on, all right | the same |
+| B: disc B in place of A, Esc, then A | as E | as E |
+| S: disc out, `WriteFile` and `lstrlen` of pages not read | fail, error 998; 0; no box | blue screen, fail, error 87; 0 |
+| R: one 512-byte sector unreadable | the one or two pages in its 2 KiB block C0000006h, no box | one page C0000006h, one wrong, no blue screen |
+| M: a view of the program's own file | the same bytes; disc out: box, C0000006h; disc back: right | the same bytes; blue screen, C0000006h; still fails |
+
+With 11 MiB tests T and E have the same results. What the start
+costs is in [BENCH.md](../BENCH.md#programs-on-a-cd), the rules in
+[SWAP.md](../SWAP.md#pages-from-a-cd-rom). Only the emulated drive was
+tried, no real one.
+
 ## Heap damage
 
 W32TEST 111–117 exercises empty heaps, partially committed arenas,

@@ -4507,6 +4507,30 @@ each, two and two at a time on a host with four CPUs, the same probe, disk and m
   `test-user32`, `test-gdi32` and `test-w16` passed. The free clusters
   counted during the waits differed from main's by the two that fsck.fat gives for the disks. Not run: a physical drive, SE again.
 
+### Programs on a CD
+
+[CDPAGE](testing/win32.md#programs-on-a-cd), a program of 8 MiB, started from the
+CD-ROM drive: main `3e7d24c`, the change and Windows 98 SE, one run each, QEMU 8.2.2,
+plain 486, 20 MiB. The slow drive takes 120 ms per seek and gives 1200 KiB/s
+(`SEEK=120 KIBPS=1200 scripts/cdpage.sh T`).
+
+| | Main | Now | Windows 98 SE |
+|---|---:|---:|---:|
+| Slow drive: start, ms | 40003 | 761 | 146 |
+| then every tenth page, ms | 1 | 18191 | 20876 |
+| then all pages, ms | 13 | 9429 | 16149 |
+| Host's speed: start, ms | 507 | 14 | 19 |
+| then every tenth page, ms | | 203 | 602 |
+| Memory after the start, KiB less free | 8396 | 204 | 80 |
+| after every tenth page | 8396 | 1112 | 1656 |
+
+- Every tenth page is the worst order for a drive: a seek for almost each of them. All
+  together still take less time than main's start.
+- The change's start is longer than SE's because it reads the small
+  sections, the headers and the import tables at once.
+- SE had 1.8 MiB free at the start, win98rw 15.0, so its memory column shows
+  what it found free, not all that the program took.
+
 ### H03b failure and retry controls
 
 [LOADFAIL](bench/h03b-controls.json) ran on Windows 98 SE and win98rw

@@ -135,6 +135,8 @@ static struct thread *thread_of(HANDLE h)
 static void dll_notify(DWORD why)
 {
     struct proc *p = cur;
+    if (k32_self()->quiet)
+        return;
     EnterCriticalSection(&p->loader);   /* no FreeLibrary of another thread meanwhile */
     for (struct module *m = p->mods; m; m = m->next)
         if (m->is_dll && m->entry)

@@ -66,6 +66,10 @@ int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended
 #define DISK_IOS0 DISK_MAX
 #define IOSDISK_MAX 8
 #define DISK_NONE (DISK_IOS0 + IOSDISK_MAX)   /* the disk of a volume whose medium was taken out: no sectors */
+/* the volumes of the kernel's ISO 9660 driver (isofs.c, ifs.h), read only:
+ * their files' pages (fmap.c) come through the cache, in 512-byte sectors */
+#define DISK_CD0 (DISK_NONE + 1)
+int cddisk_probe(u32 dev, u32 lba, u32 n);  /* bcache.c: 0 the sectors are there, -1 to be read first (kio.c) */
 u64 iosdisk_sectors(u32 dev);
 int iosdisk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 u64 disk_sectors(u32 dev);

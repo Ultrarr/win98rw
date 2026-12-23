@@ -439,6 +439,11 @@ static void as_vendor_call(struct regs *r)
             break;
         fmap_touch(r, a, r->ecx);
         return;
+    case W98RW_FMAP_DISC:
+        if (DOSHOST)
+            break;
+        fmap_disc(r, a);
+        return;
     case W98RW_COPY_PROCESS_MEMORY:
         if (DOSHOST || a >= H->as_cap || !H->as_tab[a].used)
             break;
