@@ -257,8 +257,8 @@ Left from H03:
   KERNEL32's own buffers, without letting others run. With three reads, about
   30 ms on the same disk, this is now the longest pause of a cold start.
 - **Smaller reads of a first window** that still hold the others up: the parts of
-  composite glyphs, a font file opened for the first time. INI files: Done (#PRNUM).
-- **Files that system DLLs read for a program** and the first call of a DLL's function. Done (#PRNUM):
+  composite glyphs, a font file opened for the first time. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
+- **Files that system DLLs read for a program** and the first call of a DLL's function. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
   [1 to 22 ms](../BENCH.md#reads-and-writes-inside-the-system) instead of 31 to 68. The first sound since the start
   still loads the card's driver DLLs inside WINMM, 108 ms.
 - **CDs and other FSD drives** are not read ahead for the loader.
@@ -280,7 +280,7 @@ are the history of these fixes. Not in the ordinary build, with the reason:
   meanwhile and the number is given out again, the flush returns error 6,
   its data is on the disk and the new file is untouched.
 - **Writes past the cache** still wait for the disk, 32 KiB at a time. The reads of the FAT and the
-  directory before a write no longer do: Done (#PRNUM), [6 to 10 ms](../BENCH.md#reads-and-writes-inside-the-system) for 6 MiB instead of 32 to 71.
+  directory before a write no longer do: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)), [6 to 10 ms](../BENCH.md#reads-and-writes-inside-the-system) for 6 MiB instead of 32 to 71.
   Doing them in the background needs a copy of the data, and the same
   goes for USB disks, IFSMgr's volumes and DOS programs, which still
   wait for a whole flush.

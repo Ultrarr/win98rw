@@ -228,7 +228,7 @@ Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI host (one per thread's
   TEB; nested DOS clients share them)
-- [x] Internal reads, module loads and writes stalled the desktop. Done (#PRNUM):
+- [x] Internal reads, module loads and writes stalled the desktop. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
   [INI files, pictures, icons, sounds, COM servers and the FAT](BENCH.md#reads-and-writes-inside-the-system)
   now pause others for 1 to 22 ms instead of 31 to 90, SE 7 to 77. Module loads (1 to 3 ms) and an
   [explicit flush](BENCH.md#h02b-flush-in-the-background) were done before. What is left is
