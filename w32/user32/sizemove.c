@@ -116,12 +116,9 @@ void size_move(struct wnd *w, WPARAM wp, LPARAM lp)
         return;
     RECT start = w->wr, r = start, shown = start;
     RECT pr = w->parent->cr;            /* the parent's client: a child stays in it */
-    RECT lim = (w->style & WS_CHILD) ? pr : (RECT){ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    RECT lim = ISCHILD(w) ? pr : (RECT){ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
     MINMAXINFO mm;
-    memset(&mm, 0, sizeof mm);
-    mm.ptMaxSize.x = GetSystemMetrics(SM_CXMAXIMIZED); mm.ptMaxSize.y = GetSystemMetrics(SM_CYMAXIMIZED);
-    mm.ptMinTrackSize.x = GetSystemMetrics(SM_CXMINTRACK); mm.ptMinTrackSize.y = GetSystemMetrics(SM_CYMINTRACK);
-    mm.ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK); mm.ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
+    minmax_default(w, &mm);
     if (sizing)
         SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
     int full = drag_full_windows(), b = GetSystemMetrics(SM_CXFRAME), drawn = 0;

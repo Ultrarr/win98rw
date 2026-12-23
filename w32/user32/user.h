@@ -29,7 +29,11 @@ struct wnd {
     struct cls *cls;
     DWORD style, exstyle;
     RECT wr, cr;                    /* window and client rectangles, screen coordinates */
-    RECT normal;                    /* restore position (maximized), parent client coordinates */
+    RECT normal;                    /* restore position (maximized or minimized), parent client coordinates */
+    POINT minpos, maxpos;           /* where it was last minimized, or maximized to a place of its own: */
+    unsigned char has_min, has_max; /* set (GetWindowPlacement) */
+    unsigned char to_max;           /* it was maximized when it was last minimized */
+    unsigned char owns;             /* it was made the owner of a window */
     struct wnd *parent, *owner, *child, *next;      /* child: topmost first */
     char *text;                     /* never NULL: wnd_set_text */
     WNDPROC proc;
@@ -59,7 +63,11 @@ struct wnd {
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
     unsigned char was_active;       /* it has been the active window */
-    unsigned char above;            /* SetWindowPos: it was above the window that moves in the Z order */
+    unsigned char above;            /* a move in the Z order: it was above the window that moves */
+    unsigned char flashed;          /* FlashWindow: the caption shows the other state */
+    unsigned char gdone;            /* the same, of an owner's group (position.inc): already put, */
+    int oz, nz;                     /* the places before and after, */
+    struct wnd *gnext, *gord;       /* the next member, the next in the new order */
     HWND dlg_focus;                 /* a dialog's: the control with the focus when it was left */
     HWND last_popup;                /* the window of its owner chain active last (GetLastActivePopup) */
 };
@@ -70,6 +78,14 @@ struct wnd {
 extern struct wnd *desktop;
 struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
+/* WS_CHILD | WS_POPUP is a pop-up: it has an owner, no parent (Windows 98 SE) */
+#define IS_CHILD_STYLE(s) (((s) & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+#define TOPMOST(w) (((w)->exstyle & WS_EX_TOPMOST) != 0)
+#define ISCHILD(w) IS_CHILD_STYLE((w)->style)
+/* minimized out of sight: a main window lives on in its taskbar button; a
+ * child, an owned or a tool window becomes a title at the bottom */
+#define PARKED(w) ((w)->iconic && (w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
+#define PARK_AT 3000
 int visible_chain(struct wnd *w);
 void wnd_set_text(struct wnd *w, const char *s);
 void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out);   /* clip: screen, or NULL */
@@ -78,6 +94,11 @@ void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children)
 struct wnd *paint_pending(struct wnd *from);
 extern int dos_screen;              /* msg.c: a DOS VM has the whole screen */
 void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
+void activate_next(struct wnd *closing);
+void minmax_default(struct wnd *w, MINMAXINFO *mm);      /* WM_GETMINMAXINFO starts from it */
+DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from the others */
+void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */
+void icon_metrics(int *width, int *hgap, int *vgap, int *arrange);      /* draw.c: SPI_GETMINIMIZEDMETRICS */
 void calc_client(struct wnd *w);     /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
@@ -211,8 +232,9 @@ HFONT ctl_font(HFONT f);
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
 #define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA: */
 #define DLG_ENDED 1                 /* EndDialog was called */
-#define DLG_LOCKED 2                /* EndDialog enables the owner */
+#define DLG_MODAL 2                 /* DialogBox's loop runs */
 int dlg_lock_owner(HWND owner);
+int is_groupbox(struct wnd *w);     /* ctl.c */
 INT_PTR modal_loop(HWND dlg, HWND owner, int idle);
 void dlg_first_focus(HWND dlg);
 HWND dlg_first_control(HWND dlg);

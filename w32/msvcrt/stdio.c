@@ -1454,8 +1454,8 @@ static int vscan(struct in *in, const char *f, va_list ap)
         int wout = in->wide ? size != -1 : size == 1;
 #define STORE(d, k, c) do { if (wout) ((u16 *)(d))[k] = in_wch(in, c); else ((char *)(d))[k] = in_ch(in, c); } while (0)
         switch (conv) {
-        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': {
-            int base = conv == 'x' || conv == 'X' ? 16 : conv == 'o' ? 8 : conv == 'i' ? 0 : 10;
+        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'p': {
+            int base = conv == 'x' || conv == 'X' || conv == 'p' ? 16 : conv == 'o' ? 8 : conv == 'i' ? 0 : 10;
             c = in_get(in);
             if ((c == '-' || c == '+') && k < width) { buf[k++] = (char)c; c = in_get(in); }
             while (c != -1 && k < width && k < 500 &&

@@ -329,6 +329,11 @@ static void btn_let_go(struct wnd *w)
         ReleaseCapture();
 }
 
+int is_groupbox(struct wnd *w)
+{
+    return B(w) && btype(w) == BS_GROUPBOX && (SendMessageA(w->h, WM_GETDLGCODE, 0, 0) & DLGC_STATIC);
+}
+
 static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = W(h);
@@ -416,7 +421,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         b->focus = 0;
         if (b->pushed)
             SendMessageA(h, BM_SETSTATE, FALSE, 0);
-        if (W(h) && GetCapture() == h)
+        if (W(h) && B(w) && b->held == HELD_MOUSE && GetCapture() == h)
             ReleaseCapture();
         if (!W(h) || !B(w))
             return 0;
@@ -766,18 +771,22 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
     if (!W(h))
         return FALSE;
     struct wnd *w = W(h);
-    HWND owner = GetWindow(h, GW_OWNER);
-    int was = GetWindowWord(h, DWL_ENDED_);
+    HWND owner = ISCHILD(w) ? w->parent != desktop ? w->parent->h : NULL : GetWindow(h, GW_OWNER);
     SetWindowLongA(h, DWL_RESULT_, (LONG)r);
+    int modal = ISCHILD(w) || (GetWindowWord(h, DWL_ENDED_) & DLG_MODAL);
     SetWindowWord(h, DWL_ENDED_, DLG_ENDED);
-    if ((was & DLG_LOCKED) && owner)
+    if (owner)                          /* also that of one that is not modal */
         EnableWindow(owner, TRUE);
-    if (GetFocus() && IsChild(h, GetFocus()))
+    if (modal && GetFocus() && IsChild(h, GetFocus()))
         SetFocus(h);
-    if (w->style & WS_VISIBLE)          /* without WM_SHOWWINDOW */
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | (owner ? SWP_NOACTIVATE : 0));
-    if (owner && GetActiveWindow() == h)
-        SetActiveWindow(owner);
+    /* without WM_SHOWWINDOW */
+    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (GetActiveWindow() == h) {
+        if (owner)
+            SetActiveWindow(owner);
+        else if ((w = W(h)) != NULL)
+            activate_next(w);
+    }
     return TRUE;
 }
 
@@ -1066,10 +1075,14 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
 /* The owner of a modal dialog is disabled before the dialog is made; its
  * WM_INITDIALOG finds it so, and no window with the focus. FALSE: it was
  * disabled already (or there is none), and stays so. */
+/* 0: no owner; 1: disabled now; 2: it was already. EndDialog enables it
+ * in either case, a dialog that is not made only what it disabled. */
 int dlg_lock_owner(HWND owner)
 {
-    if (!owner || !IsWindowEnabled(owner))
+    if (!owner)
         return 0;
+    if (!IsWindowEnabled(owner))
+        return 2;
     EnableWindow(owner, FALSE);
     return 1;
 }
@@ -1270,11 +1283,10 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     HWND dlg = CreateWindowExA(exstyle, "#32770", caption, style,
                                (scr_w - cw) / 2, (scr_h - ch) / 2 - 4, ww, wh, owner, NULL, NULL, NULL);
     if (!dlg) {
-        if (locked)
+        if (locked == 1)
             EnableWindow(owner, TRUE);
         return 0;
     }
-    SetWindowWord(dlg, DWL_ENDED_, locked ? DLG_LOCKED : 0);
     SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
     SetWindowLongA(dlg, DWL_USER, (LONG)&b);
     int cancel = 0;

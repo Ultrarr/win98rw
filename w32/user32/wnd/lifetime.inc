@@ -4,6 +4,8 @@
 /* ---------------------------------------------------- create and destroy */
 
 static int cascade;
+static void free_window(struct wnd *w);
+static void minimize(struct wnd *w, int cmd, int show);
 
 EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
@@ -34,6 +36,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
         SetLastError(ERROR_CANNOT_FIND_WND_CLASS);
         return NULL;
     }
+    int child = IS_CHILD_STYLE(style);
     struct wnd *parent = desktop, *owner = NULL;
     if (hparent && hparent != HWND_DESKTOP) {
         struct wnd *p = W(hparent);
@@ -41,15 +44,19 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
             SetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return NULL;
         }
-        if (style & WS_CHILD)
+        if (child)
             parent = p;
         else {
-            owner = p;
-            while (owner->style & WS_CHILD)
-                owner = owner->parent;
+            while (ISCHILD(p))
+                p = p->parent;
+            owner = p == desktop ? NULL : p;
         }
-    } else if (style & WS_CHILD) {
+    } else if (child) {
         SetLastError(ERROR_TLW_WITH_WSCHILD);
+        return NULL;
+    }
+    if (menu && !child && !IsMenu(menu)) {
+        SetLastError(ERROR_INVALID_MENU_HANDLE);
         return NULL;
     }
     u32 i = 1;
@@ -73,36 +80,57 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     w->cls = c;
     w->pid = ME();
     w->tid = MET();
-    /* what WM_NCCREATE and WM_CREATE are told: the style asked for */
-    DWORD cs_style = style, cs_ex = edge_ex(style | WS_POPUP, ex);
-    if (!(style & (WS_CHILD | WS_POPUP)))
-        style |= WS_CAPTION | WS_CLIPSIBLINGS;  /* overlapped windows always have a caption */
-    if (!(style & WS_CHILD))
-        style |= WS_CLIPSIBLINGS;
-    ex = edge_ex(style, ex);
-    if (style & WS_CHILD)
+    ex = fix_exstyle(style, ex);        /* an overlapped window gets its edge below */
+    if (child)
         ex &= ~WS_EX_TOPMOST;
     else if (owner && (owner->exstyle & WS_EX_TOPMOST))
         ex |= WS_EX_TOPMOST;            /* a topmost window's owned windows are topmost too */
-    w->style = style & ~WS_VISIBLE;
+    w->style = style & ~WS_VISIBLE;     /* the hook sees the caller's */
     w->exstyle = ex;
     w->parent = parent;
     w->owner = owner;
+    if (owner)
+        owner->owns = 1;
     w->proc = c->wc.lpfnWndProc;
     w->inst = inst;
     /* a top-level window without a menu of its own gets its class's */
-    if (!menu && !(style & WS_CHILD) && c->wc.lpszMenuName)
+    if (!menu && !child && c->wc.lpszMenuName)
         menu = LoadMenuA(c->wc.hInstance ? c->wc.hInstance : inst, c->wc.lpszMenuName);
     w->menu = menu;
     if (title && !IS_INTRESOURCE(title))
         wnd_set_text(w, title);
+    /* A CBT hook hears of it first. It has the numbers as they were given,
+     * CW_USEDEFAULT too, and may change them; the window has no place yet. */
+    CREATESTRUCTA cs = { param, inst, menu, hparent, cy, cx, y, x, (LONG)style, title, cname, ex };
+    CBT_CREATEWNDA cbt = { &cs, HWND_TOP };
+    HWND h = w->h;
+    if (hooks_cbt(HCBT_CREATEWND, (WPARAM)h, (LPARAM)&cbt)) {
+        if ((w = W(h)) != NULL) {
+            SendMessageA(h, WM_NCDESTROY, 0, 0);
+            if ((w = W(h)) != NULL)
+                free_window(w);
+        }
+        return NULL;
+    }
+    if (!W(h))
+        return NULL;
+    x = cs.x; y = cs.y; cx = cs.cx; cy = cs.cy;
+    /* an overlapped window always has a caption */
+    if (!(style & (WS_CHILD | WS_POPUP)))
+        style |= WS_CAPTION;
+    if (!child)
+        style |= WS_CLIPSIBLINGS;
+    w->style = style & ~WS_VISIBLE;
+    if (!(style & (WS_CHILD | WS_POPUP)))
+        w->exstyle |= WS_EX_WINDOWEDGE; /* even with the static edge */
+    w->iconic = (style & WS_MINIMIZE) != 0;
     int show = SW_SHOW;
     DWORD su[2];
     if (style & WS_POPUP) {
         /* no default place or size, as on Windows 98 */
         if (x == (int)CW_USEDEFAULT) x = y = 0;
         if (cx == (int)CW_USEDEFAULT) cx = cy = 0;
-    } else if (!(style & WS_CHILD)) {
+    } else if (!child) {
         if (x == (int)CW_USEDEFAULT) {
             /* with a default place y says how to show a WS_VISIBLE window
              * (CreateWindow in the SDK); 0 leaves it hidden */
@@ -129,31 +157,28 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
         if (x == (int)CW_USEDEFAULT) x = y = 0;
         if (cx == (int)CW_USEDEFAULT) cx = cy = 0;
     }
-    RECT pr = parent->cr;
-    rc_set(&w->wr, pr.left + x, pr.top + y, pr.left + x + cx, pr.top + y + cy);
-    nc_metrics(w, &w->cr);
-    link_w(w, NULL, (style & WS_CHILD) != 0);    /* children: creation order = tab order */
-    CREATESTRUCTA cs = { param, inst, menu, hparent, cy, cx, y, x, (LONG)cs_style, title, cname, cs_ex };
-    CBT_CREATEWNDA cbt = { &cs, HWND_TOP };
-    if (hooks_cbt(HCBT_CREATEWND, (WPARAM)w->h, (LPARAM)&cbt)) {
-        DestroyWindow(w->h);
-        return NULL;
-    }
-    if (!W(w->h))
-        return NULL;
+    x = cs.x = (short)x;                /* the numbers are 16 bits wide */
+    y = cs.y = (short)y;
+    cx = cs.cx = (short)cx;
+    cy = cs.cy = (short)cy;
     /* a sizable or overlapped window's size keeps within its tracking limits */
     if (has_minmax(style)) {
         MINMAXINFO mm;
-        minmax_default(&mm);
-        SendMessageA(w->h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
-        if (!W(w->h))
+        minmax_default(w, &mm);
+        SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
+        if (!W(h))
             return NULL;
         minmax_clamp(&mm, &cx, &cy);
-        w->wr.right = w->wr.left + cx;
-        w->wr.bottom = w->wr.top + cy;
         cs.cx = cx;
         cs.cy = cy;
     }
+    cx = imax(cx, 0);
+    cy = imax(cy, 0);
+    RECT pr = parent->cr;
+    rc_set(&w->wr, pr.left + x, pr.top + y, pr.left + x + cx, pr.top + y + cy);
+    nc_metrics(w, &w->cr);
+    unlink_w(w);
+    link_w(w, NULL, child);             /* children: creation order = tab order */
     if (!SendMessageA(w->h, WM_NCCREATE, 0, (LPARAM)&cs)) {
         DestroyWindow(w->h);
         return NULL;
@@ -172,24 +197,34 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
      * window when it is first shown (as in Windows) */
     if (style & (WS_CHILD | WS_POPUP)) {
         SendMessageA(w->h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+        if (!W(h))
+            return NULL;
         SendMessageA(w->h, WM_MOVE, 0, MAKELPARAM(w->cr.left - pr.left, w->cr.top - pr.top));
     } else
         w->need_size = 1;
-    /* WS_MAXIMIZE: maximized here, then shown (as Windows does) */
-    if ((style & WS_MAXIMIZE) && !(style & WS_MINIMIZE)) {
-        HWND h0 = w->h;
+    if (!W(h))
+        return NULL;
+    /* WS_MINIMIZE, WS_MAXIMIZE: put in its place here, then shown (as Windows does) */
+    if (style & WS_MINIMIZE) {
+        w->normal = w->wr;
+        rc_off(&w->normal, -pr.left, -pr.top);
+        if (w->style & WS_MAXIMIZE) {
+            w->to_max = 1;
+            w->style &= ~WS_MAXIMIZE;
+        }
+        minimize(w, SW_SHOWMINNOACTIVE, 0);
+    } else if (style & WS_MAXIMIZE) {
         w->style &= ~WS_MAXIMIZE;
-        if (!hooks_cbt(HCBT_MINMAX, (WPARAM)h0, SW_MAXIMIZE) && W(h0))
-            maximize(w, 0);
-        if (!(w = W(h0)))
-            return NULL;
-        style &= ~WS_MAXIMIZE;
+        if (!hooks_cbt(HCBT_MINMAX, (WPARAM)h, SW_MAXIMIZE) && W(h))
+            maximize(w, 0, 0);
     }
-    if ((style & WS_CHILD) && !(ex & WS_EX_NOPARENTNOTIFY) && parent != desktop)
-        SendMessageA(parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (u32)menu), (LPARAM)w->h);
-    if (style & WS_VISIBLE)
-        ShowWindow(w->h, (style & WS_MINIMIZE) ? SW_SHOWMINIMIZED : show);
-    return w->h;
+    if (!(w = W(h)))
+        return NULL;
+    if (child && !(ex & WS_EX_NOPARENTNOTIFY) && parent != desktop)
+        SendMessageA(parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (u32)menu), (LPARAM)h);
+    if ((style & WS_VISIBLE) && W(h))
+        ShowWindow(h, (style & WS_MINIMIZE) && show == SW_SHOW ? SW_SHOWMINIMIZED : show);
+    return W(h) ? h : NULL;
 }
 
 /* the window text, any length (NULL or "": none) */
@@ -207,6 +242,32 @@ void wnd_set_text(struct wnd *w, const char *s)
     w->text = t;
 }
 
+/* the window is gone: nothing knows its handle any more */
+static void free_window(struct wnd *w)
+{
+    menu_window_gone(w);
+    rgn_window_gone(w->h);
+    kill_timers(w->h);
+    if (focus_w == w) focus_w = NULL;
+    if (capture_w == w) capture_w = NULL;
+    if (active_w == w) active_w = NULL;
+    if (shell_w == w) shell_w = NULL;
+    if (w->owns)                    /* those that outlive it have no owner */
+        for (int i = 1; i < wins_top; i++)
+            if (wins[i] && wins[i]->owner == w)
+                wins[i]->owner = NULL;
+    unlink_w(w);
+    if (w->owndc)
+        DeleteDC(w->owndc);
+    w->destroying = 2;
+    wins[H2I(w->h)] = NULL;
+    queue_window_gone(w->h);
+    wnd_set_text(w, NULL);
+    mem_free(w->props);
+    mem_free(w->extra);
+    mem_free(w);
+}
+
 static void destroy_tree(struct wnd *w)
 {
     w->destroying = 1;
@@ -218,23 +279,7 @@ static void destroy_tree(struct wnd *w)
         destroy_tree(c);
     }
     SendMessageA(w->h, WM_NCDESTROY, 0, 0);
-    menu_window_gone(w);
-    rgn_window_gone(w->h);
-    kill_timers(w->h);
-    if (focus_w == w) focus_w = NULL;
-    if (capture_w == w) capture_w = NULL;
-    if (active_w == w) active_w = NULL;
-    if (shell_w == w) shell_w = NULL;
-    unlink_w(w);
-    if (w->owndc)
-        DeleteDC(w->owndc);
-    w->destroying = 2;
-    wins[H2I(w->h)] = NULL;
-    queue_window_gone(w->h);
-    wnd_set_text(w, NULL);
-    mem_free(w->props);
-    mem_free(w->extra);
-    mem_free(w);
+    free_window(w);
 }
 
 static BOOL destroy_window(HWND h);
@@ -257,28 +302,32 @@ static BOOL destroy_window(HWND h)
         return FALSE;
     if (hooks_cbt(HCBT_DESTROYWND, (WPARAM)h, 0))
         return FALSE;
-    /* owned windows go first */
-    for (int i = 1; i < wins_top; i++)
-        if (wins[i] && wins[i]->owner == w && !wins[i]->destroying)
-            destroy_window(wins[i]->h);
+    /* A top-level window's owned windows go first. Those of a child, and
+     * those that are no top-level windows, stay, without an owner. */
+    if (w->owns && !ISCHILD(w))
+        for (int i = 1; i < wins_top; i++)
+            if (wins[i] && wins[i]->owner == w && wins[i]->parent == desktop && !wins[i]->destroying)
+                destroy_window(wins[i]->h);
+    if (!(w = W(h)))
+        return TRUE;
     int was_vis = visible_chain(w);
     RECT r = w->wr;
-    if (was_vis && !(w->style & WS_CHILD) && PtInRect(&r, (POINT){ mouse_x, mouse_y }))
+    if (was_vis && !ISCHILD(w) && PtInRect(&r, (POINT){ mouse_x, mouse_y }))
         pointer_recheck();
     int was_active = w == active_w;
-    if ((w->style & WS_CHILD) && !(w->exstyle & WS_EX_NOPARENTNOTIFY) && w->parent != desktop)
+    if (ISCHILD(w) && !(w->exstyle & WS_EX_NOPARENTNOTIFY) && w->parent != desktop)
         SendMessageA(w->parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (u32)w->menu), (LPARAM)h);
     int hid = ISVIS(w);
-    if (hid && (w->style & WS_CHILD))   /* this exposes what was under it */
+    if (hid && ISCHILD(w))   /* this exposes what was under it */
         ShowWindow(h, SW_HIDE);
     else if (hid)
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (!(w = W(h)))
         return TRUE;
     /* the focus in a child that goes passes to its parent */
-    if ((w->style & WS_CHILD) && w->parent != desktop && focus_w) {
+    if (ISCHILD(w) && w->parent != desktop && focus_w) {
         struct wnd *f = focus_w;
-        while (f && f != w && (f->style & WS_CHILD))
+        while (f && f != w && ISCHILD(f))
             f = f->parent;
         if (f == w)
             SetFocus(w->parent->h);
@@ -287,10 +336,7 @@ static BOOL destroy_window(HWND h)
     }
     /* hiding it above may have passed the activation on already */
     if (active_w == w || (was_active && !active_w)) {
-        struct wnd *n = w->owner;
-        if (!n || !ISVIS(n) || (n->style & WS_DISABLED))
-            n = activation_fallback(w);
-        activate(n && n != w ? n : NULL, 0);
+        activate_next(w);
     }
     if (w->shell)
         shell_notify(HSHELL_WINDOWDESTROYED, h);
@@ -300,32 +346,149 @@ static BOOL destroy_window(HWND h)
     return TRUE;
 }
 
-/* maximized: the size and the place WM_GETMINMAXINFO gives (the work
- * area, its border outside), through SetWindowPos with SWP_STATECHANGED;
- * shown and activated, or (CreateWindow's WS_MAXIMIZE) left as it is */
-static void maximize(struct wnd *w, int show)
+/* the flags of a SetWindowPos that minimizes, maximizes or restores */
+#define SWP_STATE (SWP_FRAMECHANGED | SWP_NOCOPYBITS | 0x8000 /* SWP_STATECHANGED */)
+
+/* The place it comes back to: noted when it leaves it */
+static void keep_normal(struct wnd *w)
+{
+    if (w->iconic || (w->style & WS_MAXIMIZE))
+        return;
+    w->normal = w->wr;
+    rc_off(&w->normal, -w->parent->cr.left, -w->parent->cr.top);
+}
+
+/* maximized: the size and the place WM_GETMINMAXINFO gives, through
+ * SetWindowPos with SWP_STATECHANGED (not if it was maximized, but hidden);
+ * shown and activated unless flags has SWP_NOACTIVATE, or (CreateWindow's
+ * WS_MAXIMIZE) left as it is */
+static void reopened(HWND h);
+static void maximize(struct wnd *w, int show, UINT flags)
 {
     HWND h = w->h;
-    RECT pr = w->parent->cr, wa;
-    w->normal = w->wr;
-    rc_off(&w->normal, -pr.left, -pr.top);
-    SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
-    if (w->style & WS_CHILD) wa = pr, rc_off(&wa, -pr.left, -pr.top);
-    int b = border_w(w);
+    int iconic = w->iconic, was_max = (w->style & WS_MAXIMIZE) != 0;
     MINMAXINFO mm;
-    minmax_default(&mm);
-    mm.ptMaxPosition.x = wa.left - b; mm.ptMaxPosition.y = wa.top - b;
-    mm.ptMaxSize.x = wa.right - wa.left + 2 * b; mm.ptMaxSize.y = wa.bottom - wa.top + 2 * b;
+    keep_normal(w);
+    minmax_default(w, &mm);
     SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
     if (!(w = W(h)))
+        return;
+    if (iconic && (!SendMessageA(h, WM_QUERYOPEN, 0, 0) || !(w = W(h))))
         return;
     w->style |= WS_MAXIMIZE;
     w->iconic = 0;
     vis_gen++;
     w->style &= ~WS_MINIMIZE;
-    SetWindowPos(h, NULL, mm.ptMaxPosition.x, mm.ptMaxPosition.y, mm.ptMaxSize.x, mm.ptMaxSize.y,
-                 SWP_NOZORDER | SWP_FRAMECHANGED | 0x8000 /* SWP_STATECHANGED */ |
-                 (show ? SWP_SHOWWINDOW : SWP_NOACTIVATE));
+    if (w->has_max && !ISCHILD(w) && !has_minmax(w->style))
+        mm.ptMaxPosition = w->maxpos;   /* a pop-up stays where it was moved to */
+    else
+        w->has_max = ISCHILD(w);
+    w->maxpos = mm.ptMaxPosition;
+    if (show)
+        w->need_size = 0;
+    SetWindowPos(h, HWND_TOP, mm.ptMaxPosition.x, mm.ptMaxPosition.y, mm.ptMaxSize.x, mm.ptMaxSize.y,
+                 SWP_FRAMECHANGED | (was_max ? 0 : 0x8000) | flags | (show ? ISVIS(w) ? 0 : SWP_SHOWWINDOW : SWP_NOACTIVATE) |
+                 (iconic ? SWP_NOCOPYBITS : 0));
+    if (iconic && show && W(h))
+        reopened(h);
+}
+
+/* where a minimized window goes: out of sight, or the place it had, or
+ * the first free one at the bottom of its parent (or the work area) */
+static void icon_place(struct wnd *w, POINT *p)
+{
+    if (PARKED(w)) {
+        p->x = p->y = PARK_AT;
+        return;
+    }
+    if (w->has_min) {
+        *p = w->minpos;
+        return;
+    }
+    RECT a = w->parent->cr;
+    rc_off(&a, -a.left, -a.top);
+    if (w->parent == desktop)
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, &a, 0);
+    for (int k = 0; k < 256; k++) {
+        struct wnd *s;
+        icon_slot(&a, k, p);
+        for (s = w->parent->child; s; s = s->next)
+            if (s != w && s->iconic && s->has_min && s->minpos.x == p->x && s->minpos.y == p->y)
+                break;
+        if (!s)
+            return;
+    }
+}
+
+/* Minimized by cmd: SW_SHOWMINIMIZED leaves it active, without the focus;
+ * the others put a top-level window below all the others, and SW_MINIMIZE
+ * activates the next one. Its owned windows are hidden meanwhile. show 0: CreateWindow's
+ * WS_MINIMIZE, already marked so. */
+static void minimize(struct wnd *w, int cmd, int show)
+{
+    HWND h = w->h;
+    int stay = cmd == SW_SHOWMINIMIZED, was_active = 0;
+    if (show) {
+        w->need_size = 0;
+        if (w->owns) {
+            ShowOwnedPopups(h, FALSE);
+            if (!(w = W(h)))
+                return;
+        }
+        was_active = w == active_w;
+        if (focus_within(w)) {
+            struct wnd *p = ISCHILD(w) && w->parent != desktop ? w->parent : NULL;
+            SetFocus(p ? p->h : NULL);
+            if (!(w = W(h)))
+                return;
+        }
+        keep_normal(w);
+        w->to_max = (w->style & WS_MAXIMIZE) != 0;
+        w->style = (w->style & ~WS_MAXIMIZE) | WS_MINIMIZE;
+        w->iconic = 1;
+        vis_gen++;
+    }
+    POINT at;
+    icon_place(w, &at);
+    SetWindowPos(h, stay ? HWND_TOP : HWND_BOTTOM, at.x, at.y, GetSystemMetrics(SM_CXMINIMIZED),
+                 GetSystemMetrics(SM_CYMINIMIZED), SWP_STATE | (show ? SWP_SHOWWINDOW : 0) |
+                 (stay ? 0 : SWP_NOACTIVATE | (ISCHILD(w) ? SWP_NOZORDER : 0)));
+    if (cmd == SW_MINIMIZE && was_active && (w = W(h)) != NULL && w == active_w)
+        activate_next(w);
+}
+
+/* it was minimized and is not any more: its owned windows come back, it
+ * has the focus and hears WM_ACTIVATE once more */
+static void reopened(HWND h)
+{
+    struct wnd *w = W(h);
+    if (w && w->owns)
+        ShowOwnedPopups(h, TRUE);
+    if (!(w = W(h)))
+        return;
+    if (ISCHILD(w) || !focus_within(w))
+        SetFocus(h);                    /* this activates it if nothing did yet */
+    if ((w = W(h)) != NULL && w == active_w)
+        SendMessageA(h, WM_ACTIVATE, WA_ACTIVE, 0);
+}
+
+/* back to the place it had before it was minimized or maximized, shown and
+ * activated unless flags has SWP_NOACTIVATE, all in one SetWindowPos */
+static void restore(struct wnd *w, UINT flags)
+{
+    HWND h = w->h;
+    int iconic = w->iconic;
+    if (iconic && (!SendMessageA(h, WM_QUERYOPEN, 0, 0) || !(w = W(h))))
+        return;
+    w->style &= ~(WS_MAXIMIZE | WS_MINIMIZE);
+    w->iconic = 0;
+    w->need_size = 0;
+    vis_gen++;
+    SetWindowPos(h, HWND_TOP, w->normal.left, w->normal.top, w->normal.right - w->normal.left,
+                 w->normal.bottom - w->normal.top, SWP_FRAMECHANGED | 0x8000 | (iconic ? SWP_NOCOPYBITS : 0) |
+                 (ISVIS(w) ? 0 : SWP_SHOWWINDOW) | flags);
+    if (iconic && W(h))
+        reopened(h);
 }
 
 static BOOL show_window(HWND h, int cmd);
@@ -337,7 +500,7 @@ static int start_show(HWND h, int cmd)
 {
     struct wnd *w = W(h);
     DWORD v[2];
-    if (!w || (w->style & WS_CHILD) || w->owner || !has_caption(w) || w->pid != ME() ||
+    if (!w || ISCHILD(w) || w->owner || !has_caption(w) || w->pid != ME() ||
         !k32_start_use(STARTF_USESHOWWINDOW, v))
         return cmd;
     if (cmd != SW_SHOWNORMAL && cmd != SW_SHOW && cmd != SW_SHOWDEFAULT)
@@ -358,7 +521,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
     BOOL r = show_window(h, cmd);
     in_show--;
     struct wnd *w = W(h);
-    if (w && w->need_size && cmd != SW_HIDE) {
+    if (w && w->need_size && ISVIS(w)) {
         w->need_size = 0;
         SendMessageA(h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
                      w->iconic ? 0 : MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
@@ -373,100 +536,65 @@ static BOOL show_window(HWND h, int cmd)
     struct wnd *w = W(h);
     if (!w || w == desktop)             /* everything is on it: it stays */
         return FALSE;
-    BOOL was = (w->style & WS_VISIBLE) != 0;
+    BOOL was = (w->style & WS_VISIBLE) >> 24;       /* the 16 of Windows 98 SE */
     vis_gen++;
+    if (cmd < SW_HIDE || cmd >= SW_FORCEMINIMIZE)   /* Windows 98 knows no such way */
+        return was;
+    int minimized = cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED || cmd == SW_SHOWMINNOACTIVE;
+    int restored = cmd == SW_RESTORE || cmd == SW_SHOWNORMAL || cmd == SW_SHOWNOACTIVATE;
     /* a CBT hook hears of (and may stop) minimizing, maximizing, restoring */
-    switch (cmd) {
-    case SW_MINIMIZE: case SW_SHOWMINIMIZED: case SW_SHOWMINNOACTIVE: case SW_FORCEMINIMIZE:
-    case SW_MAXIMIZE: case SW_RESTORE:
+    if (minimized || cmd == SW_MAXIMIZE || (restored && (w->iconic || (w->style & WS_MAXIMIZE))))
         if (hooks_cbt(HCBT_MINMAX, (WPARAM)h, cmd) || !(w = W(h)))
             return was;
-        break;
-    case SW_SHOWNORMAL:
-        if ((w->iconic || (w->style & WS_MAXIMIZE)) && (hooks_cbt(HCBT_MINMAX, (WPARAM)h, cmd) || !(w = W(h))))
-            return was;
-        break;
-    }
-    switch (cmd) {
-    case SW_HIDE:
+    /* a child of a hidden parent: only marked visible or hidden */
+    int marked = ISCHILD(w) && w->parent != desktop && !visible_chain(w->parent);
+    if (cmd == SW_HIDE) {
         if (!was)
             return FALSE;
         SendMessageA(h, WM_SHOWWINDOW, FALSE, 0);
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                     ((w->style & WS_CHILD) ? SWP_NOACTIVATE : 0));
-        return was;
-    case SW_MINIMIZE: case SW_SHOWMINIMIZED: case SW_SHOWMINNOACTIVE: case SW_FORCEMINIMIZE:
-        if (!w->iconic) {
-            RECT r = w->wr;
-            w->iconic = 1;
-            vis_gen++;
-            w->style |= WS_MINIMIZE | WS_VISIBLE;
-            expose_under(w, &r, 0);
-            if (w == active_w) {
-                struct wnd *n = NULL;
-                for (struct wnd *s = desktop->child; s; s = s->next)
-                    if (s != w && ISVIS(s) && !s->iconic) { n = s; break; }
-                activate(n, 0);
-            }
-            SendMessageA(h, WM_SIZE, SIZE_MINIMIZED, 0);
-        }
-        return was;
-    case SW_MAXIMIZE:
-        if (!(w->style & WS_MAXIMIZE))
-            maximize(w, 1);
-        return was;
-    case SW_RESTORE: case SW_SHOWNORMAL:
-        if (w->iconic) {
-            w->iconic = 0;
-            vis_gen++;
-            w->style &= ~WS_MINIMIZE;
-            repaint_whole(w);
-            activate(w, 0);
-            SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
-            /* an active window that was minimized had no focus (WM_ACTIVATE
-             * leaves it out): restored, it takes it, as on Windows 98 SE
-             * (FSPROBE: WM_SETFOCUS after WM_SIZE, keys go to it) */
-            if ((w = W(h)) == NULL)
-                return was;
-            if (w == active_w && !(w->style & WS_CHILD)) {
-                struct wnd *f = focus_w;
-                while (f && f != w)
-                    f = (f->style & WS_CHILD) ? f->parent : NULL;
-                if (!f)
-                    SetFocus(h);
-                if ((w = W(h)) == NULL)
-                    return was;
-            }
-            if (!(w->style & WS_MAXIMIZE) || cmd == SW_SHOWNORMAL)
-                break;
+        if (!(w = W(h)))
             return was;
-        }
-        if (w->style & WS_MAXIMIZE) {
-            w->style &= ~WS_MAXIMIZE;
-            SetWindowPos(h, NULL, w->normal.left, w->normal.top, w->normal.right - w->normal.left,
-                         w->normal.bottom - w->normal.top, SWP_NOZORDER | SWP_FRAMECHANGED);
-        }
-        break;
+        if (marked)
+            w->style &= ~WS_VISIBLE;
+        else
+            SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE |
+                         (w == active_w ? 0 : SWP_NOZORDER | SWP_NOACTIVATE));
+        if ((w = W(h)) != NULL && w == focus_w && ISCHILD(w) && w->parent != desktop)
+            SetFocus(w->parent->h);
+        return was;
+    }
+    if (minimized && !w->iconic) {
+        minimize(w, cmd, 1);
+        return was;
+    }
+    if (cmd == SW_MAXIMIZE && (!was || !(w->style & WS_MAXIMIZE))) {
+        maximize(w, 1, 0);
+        return was;
+    }
+    if (restored && (w->iconic || (w->style & WS_MAXIMIZE))) {
+        UINT noact = cmd == SW_SHOWNOACTIVATE ? SWP_NOACTIVATE : 0;
+        if (cmd != SW_SHOWNORMAL && w->iconic && w->to_max)
+            maximize(w, 1, noact);
+        else
+            restore(w, noact);
+        return was;
     }
     if (!was || cmd == SW_SHOWNA) {    /* SW_SHOWNA goes through again for a shown window */
         SendMessageA(h, WM_SHOWWINDOW, TRUE, 0);
         if (!(w = W(h)))
             return was;
-        /* a child of a hidden parent: only marked visible */
-        if ((w->style & WS_CHILD) && w->parent != desktop && !visible_chain(w->parent)) {
+        if (marked) {
             w->style |= WS_VISIBLE;
             w->need_size = 0;
             return was;
         }
-        int noact = cmd == SW_SHOWNA || cmd == SW_SHOWNOACTIVATE || cmd == SW_SHOWMINNOACTIVE ||
-                    (w->style & WS_CHILD) || (w->exstyle & WS_EX_NOACTIVATE);
+        UINT noact = cmd == SW_SHOWNA && !ISCHILD(w) ? SWP_NOACTIVATE :     /* on top all the same */
+                     cmd == SW_SHOWNA || cmd == SW_SHOWNOACTIVATE || cmd == SW_SHOWMINNOACTIVE ||
+                    ISCHILD(w) || (w->exstyle & WS_EX_NOACTIVATE) ?
+                     SWP_NOACTIVATE | SWP_NOZORDER : 0;
         /* activated inside, before WM_WINDOWPOSCHANGED, as in Windows; the
          * frame and the background are drawn once, after the activation */
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                     (noact ? SWP_NOACTIVATE : 0));
-    } else if (cmd == SW_SHOWNORMAL || cmd == SW_RESTORE) {     /* SW_SHOW: nothing to do */
-        if (!(w->style & WS_CHILD))
-            activate(w, 0);
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | noact);
     }
     return was;
 }
@@ -516,16 +644,16 @@ EXPORT BOOL WINAPI EnableWindow(HWND h, BOOL on)
     struct wnd *w = W(h);
     if (!w || w == desktop)
         return FALSE;
-    BOOL was_disabled = (w->style & WS_DISABLED) != 0;
-    if (on == was_disabled) {
-        if (!on) {
-            SendMessageA(h, WM_CANCELMODE, 0, 0);
-            if (!(w = W(h)))
-                return was_disabled;
-        }
+    BOOL was_disabled = (w->style & WS_DISABLED) >> 24;     /* 8 */
+    if (!on) {                          /* also when it is disabled already */
+        SendMessageA(h, WM_CANCELMODE, 0, 0);
+        if (!(w = W(h)))
+            return was_disabled;
+    }
+    if (!on == !was_disabled) {
         if (on) w->style &= ~WS_DISABLED;
         else w->style |= WS_DISABLED;
-        if (!on && focus_w == w)
+        if (!on && focus_w == w && w->tid == MET())
             SetFocus(NULL);
         SendMessageA(h, WM_ENABLE, on, 0);
         invalidate(w, NULL, 1, 0);

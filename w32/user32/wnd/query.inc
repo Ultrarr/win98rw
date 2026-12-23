@@ -28,8 +28,8 @@ EXPORT HWND WINAPI GetParent(HWND h)
     struct wnd *w = W(h);
     if (!w)
         return NULL;
-    if (w->style & WS_CHILD)
-        return w->parent->h;
+    if (ISCHILD(w))
+        return w->parent ? w->parent->h : NULL;
     /* only a pop-up reports its owner; an owned overlapped window has none */
     return (w->style & WS_POPUP) && w->owner ? w->owner->h : NULL;
 }
@@ -41,11 +41,13 @@ EXPORT HWND WINAPI GetAncestor(HWND h, UINT how)
         return NULL;
     if (how == GA_PARENT)
         return w->parent->h;
-    while ((w->style & WS_CHILD) && w->parent != desktop)
+    if (how == GA_ROOTOWNER) {
+        for (HWND p; (p = GetParent(h)) != NULL; )
+            h = p;
+        return h;
+    }
+    while (w->parent != desktop)        /* whatever the styles are */
         w = w->parent;
-    if (how == GA_ROOTOWNER)
-        while (w->owner)
-            w = w->owner;
     return w->h;
 }
 
@@ -67,11 +69,11 @@ EXPORT HWND WINAPI SetParent(HWND h, HWND np)
     unlink_w(w);
     w->parent = p;
     link_w(w, NULL, 0);
-    int dx = p->cr.left + r.left - w->wr.left, dy = p->cr.top + r.top - w->wr.top;
-    rc_off(&w->wr, dx, dy);
-    rc_off(&w->cr, dx, dy);
-    move_children(w, dx, dy);
-    if (vis) ShowWindow(h, SW_SHOWNA);
+    /* it hears of the move, and a top-level one becomes active, also hidden */
+    SetWindowPos(h, NULL, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    if (!(w = W(h)))
+        return old;
+    if (vis) ShowWindow(h, ISCHILD(w) ? SW_SHOWNA : SW_SHOW);
     return old;
 }
 
@@ -80,7 +82,7 @@ EXPORT BOOL WINAPI IsChild(HWND hp, HWND h)
     struct wnd *p = W(hp), *w = W(h);
     if (!p || !w)
         return FALSE;
-    for (; w && (w->style & WS_CHILD); w = w->parent)
+    for (; w && ISCHILD(w); w = w->parent)
         if (w->parent == p)
             return TRUE;
     return FALSE;
@@ -136,7 +138,7 @@ EXPORT HWND WINAPI GetLastActivePopup(HWND h)
 EXPORT BOOL WINAPI EnumChildWindows(HWND h, WNDENUMPROC fn, LPARAM lp)
 {
     struct wnd *w = h ? W(h) : desktop;
-    if (!w)
+    if (!w || !w->child)                /* FALSE for none, too */
         return FALSE;
     for (struct wnd *c = w->child; c; ) {
         struct wnd *n = c->next;
@@ -209,9 +211,9 @@ EXPORT HWND WINAPI FindWindowA(LPCSTR cname, LPCSTR title) { return FindWindowEx
 static struct wnd *from_point(struct wnd *w, POINT p, int skip_disabled)
 {
     for (struct wnd *c = w->child; c; c = c->next) {
-        if (!ISVIS(c) || c->iconic || !PtInRect(&c->wr, p) || rgn_excludes(c, p.x, p.y))
+        if (!ISVIS(c) || !PtInRect(&c->wr, p) || rgn_excludes(c, p.x, p.y))
             continue;
-        if (c->style & WS_CHILD) {
+        if (ISCHILD(c)) {
             if (!PtInRect(&w->cr, p))
                 continue;
             if (c->style & WS_DISABLED)
@@ -241,7 +243,8 @@ EXPORT HWND WINAPI ChildWindowFromPointEx(HWND h, POINT p, UINT f)
     if (!PtInRect(&w->wr, s))
         return NULL;
     for (struct wnd *c = w->child; c; c = c->next) {
-        if (((f & CWP_SKIPINVISIBLE) && !ISVIS(c)) || ((f & CWP_SKIPDISABLED) && (c->style & WS_DISABLED)))
+        if (((f & CWP_SKIPINVISIBLE) && !ISVIS(c)) || ((f & CWP_SKIPDISABLED) && (c->style & WS_DISABLED)) ||
+            ((f & CWP_SKIPTRANSPARENT) && (c->exstyle & WS_EX_TRANSPARENT)))
             continue;
         if (PtInRect(&c->wr, s))
             return c->h;
@@ -254,7 +257,7 @@ EXPORT HWND WINAPI ChildWindowFromPoint(HWND h, POINT p) { return ChildWindowFro
 
 EXPORT BOOL WINAPI GetWindowRect(HWND h, RECT *r)
 {
-    struct wnd *w = h ? W(h) : desktop;
+    struct wnd *w = W(h);
     if (!w || !r)
         return FALSE;
     *r = w->wr;
@@ -263,7 +266,7 @@ EXPORT BOOL WINAPI GetWindowRect(HWND h, RECT *r)
 
 EXPORT BOOL WINAPI GetClientRect(HWND h, RECT *r)
 {
-    struct wnd *w = h ? W(h) : desktop;
+    struct wnd *w = W(h);
     if (!w || !r)
         return FALSE;
     rc_set(r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
@@ -273,8 +276,10 @@ EXPORT BOOL WINAPI GetClientRect(HWND h, RECT *r)
 EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
 {
     struct wnd *w = h ? W(h) : desktop;
-    if (!w)
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
+    }
     p->x += w->cr.left; p->y += w->cr.top;
     return TRUE;
 }
@@ -282,8 +287,10 @@ EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
 EXPORT BOOL WINAPI ScreenToClient(HWND h, POINT *p)
 {
     struct wnd *w = h ? W(h) : desktop;
-    if (!w)
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
+    }
     p->x -= w->cr.left; p->y -= w->cr.top;
     return TRUE;
 }
@@ -291,8 +298,10 @@ EXPORT BOOL WINAPI ScreenToClient(HWND h, POINT *p)
 EXPORT int WINAPI MapWindowPoints(HWND from, HWND to, POINT *p, UINT n)
 {
     struct wnd *a = from ? W(from) : desktop, *b = to ? W(to) : desktop;
-    if (!a || !b)
+    if (!a || !b) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
+    }
     int dx = a->cr.left - b->cr.left, dy = a->cr.top - b->cr.top;
     for (UINT i = 0; i < n; i++) { p[i].x += dx; p[i].y += dy; }
     return MAKELONG(dx, dy);
@@ -304,12 +313,16 @@ EXPORT BOOL WINAPI GetWindowPlacement(HWND h, WINDOWPLACEMENT *wp)
     if (!w)
         return FALSE;
     wp->length = sizeof *wp;
-    wp->flags = 0;
+    wp->flags = (w->style & WS_MAXIMIZE) || w->to_max ? WPF_RESTORETOMAXIMIZED : 0;
     /* never SW_HIDE: a hidden window answers SW_SHOWNORMAL too */
     wp->showCmd = w->iconic ? SW_SHOWMINIMIZED : (w->style & WS_MAXIMIZE) ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
     wp->ptMinPosition.x = wp->ptMinPosition.y = -1;
     wp->ptMaxPosition.x = wp->ptMaxPosition.y = -1;
-    if (w->style & WS_MAXIMIZE)
+    if (w->has_min)
+        wp->ptMinPosition = w->minpos;
+    if (w->has_max)
+        wp->ptMaxPosition = w->maxpos;
+    if ((w->style & WS_MAXIMIZE) || w->iconic)
         wp->rcNormalPosition = w->normal;
     else {
         wp->rcNormalPosition = w->wr;
@@ -323,11 +336,15 @@ EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
+    if (wp->length != sizeof *wp) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     RECT r = wp->rcNormalPosition;
     /* a top-level window that would be wholly off the screen is moved back
      * onto it (WINDOWPLACEMENT in the SDK); MSPAINT asks for CW_USEDEFAULT
      * here when it has no saved place */
-    if (!(w->style & WS_CHILD)) {
+    if (!ISCHILD(w)) {
         int cx = (int)((u32)r.right - (u32)r.left), cy = (int)((u32)r.bottom - (u32)r.top);
         if (r.left >= scr_w || r.top >= scr_h || r.right <= 0 || r.bottom <= 0) {
             int x = r.left < 0 ? 0 : r.left > scr_w - cx ? scr_w - cx : r.left;
@@ -337,8 +354,19 @@ EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
             r.bottom = r.top + cy;
         }
     }
-    SetWindowPos(h, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (wp->flags & WPF_SETMINPOSITION) {
+        w->minpos = wp->ptMinPosition;
+        w->has_min = w->minpos.x != -1 || w->minpos.y != -1;
+        if (w->iconic && w->has_min)
+            SetWindowPos(h, NULL, w->minpos.x, w->minpos.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (w->iconic || (w->style & WS_MAXIMIZE))
+        w->normal = r;                  /* for when it is restored */
+    else
+        SetWindowPos(h, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(h, (int)wp->showCmd);
+    if ((w = W(h)) != NULL && w->iconic && (wp->flags & WPF_RESTORETOMAXIMIZED))
+        w->to_max = 1;
     return TRUE;
 }
 
@@ -388,7 +416,10 @@ EXPORT LONG WINAPI GetWindowLongA(HWND h, int i)
     switch (i) {
     case GWL_WNDPROC: return (LONG)w->proc;
     case GWL_HINSTANCE: return (LONG)w->inst;
-    case GWL_HWNDPARENT: return (LONG)GetParent(h);
+    case GWL_HWNDPARENT:                /* the parent; a top-level window's owner */
+        if (w->parent != desktop)
+            return w->parent ? (LONG)w->parent->h : 0;
+        return w->owner ? (LONG)w->owner->h : 0;
     case GWL_STYLE: return (LONG)w->style;
     case GWL_EXSTYLE: return (LONG)w->exstyle;
     case GWL_USERDATA: return w->user;
@@ -416,20 +447,33 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
             w->proc = (WNDPROC)v;
         return o;
     case GWL_HINSTANCE: w->inst = (HINSTANCE)v; return o;
-    case GWL_HWNDPARENT: w->owner = W((HWND)v); return o;
+    case GWL_HWNDPARENT: {
+        struct wnd *n = W((HWND)v);
+        if (w->parent != desktop)
+            return (LONG)SetParent(h, (HWND)v);
+        if ((v && !n) || n == w) {
+            SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return 0;
+        }
+        w->owner = n == desktop ? NULL : n;     /* a child window, too */
+        if (w->owner)
+            w->owner->owns = 1;
+        return o;
+    }
     case GWL_STYLE: {
         STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
         SendMessageA(h, WM_STYLECHANGING, GWL_STYLE, (LPARAM)&ss);
         int vis = (w->style & WS_VISIBLE) != ((DWORD)v & WS_VISIBLE);
-        if (!(w->style & WS_CHILD))     /* a top-level window always has it, and the message says so */
+        if (!(w = W(h)))
+            return o;
+        if (!IS_CHILD_STYLE(ss.styleNew))   /* a top-level window always has it, and the message says so */
             ss.styleNew |= WS_CLIPSIBLINGS;
-        w->style = ss.styleNew;
-        w->exstyle = edge_ex(w->style, w->exstyle);
-        /* a class's own style bits do not ask for a new client area */
-        if ((ss.styleNew ^ (DWORD)o) & (WS_CAPTION | WS_THICKFRAME | WS_VSCROLL | WS_HSCROLL | WS_MINIMIZE | WS_MAXIMIZE))
-            calc_client(w);
+        w->style = ss.styleNew | (w->iconic ? WS_MINIMIZE : 0);
+        w->exstyle = fix_exstyle(w->style, w->exstyle);
+        vis_gen++;
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
-        if (vis) {
+        /* the client area follows only with SWP_FRAMECHANGED */
+        if (vis && (w = W(h)) != NULL) {
             if (w->style & WS_VISIBLE) repaint_whole(w);
             else expose_under(w, &w->wr, 0);
         }
@@ -438,8 +482,9 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
     case GWL_EXSTYLE: {
         STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
         SendMessageA(h, WM_STYLECHANGING, GWL_EXSTYLE, (LPARAM)&ss);
-        w->exstyle = edge_ex(w->style, ss.styleNew);
-        calc_client(w);
+        if (!(w = W(h)))
+            return o;
+        w->exstyle = fix_exstyle(w->style, w == shell_w ? ss.styleNew & ~WS_EX_TOPMOST : ss.styleNew);
         SendMessageA(h, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM)&ss);
         return o;
     }
@@ -460,7 +505,9 @@ EXPORT WORD WINAPI GetWindowWord(HWND h, int i)
     if (!w)
         return 0;
     if (i == GWL_ID) return (WORD)(u32)w->menu;
+    if (i == GWL_USERDATA) return (WORD)w->user;
     if (i >= 0 && i + 2 <= w->nextra) return *(WORD *)(w->extra + i);
+    SetLastError(ERROR_INVALID_INDEX);
     return 0;
 }
 EXPORT WORD WINAPI SetWindowWord(HWND h, int i, WORD v)
@@ -470,6 +517,7 @@ EXPORT WORD WINAPI SetWindowWord(HWND h, int i, WORD v)
         return 0;
     WORD o = GetWindowWord(h, i);
     if (i >= 0 && i + 2 <= w->nextra) *(WORD *)(w->extra + i) = v;
+    else if (i == GWL_USERDATA) w->user = MAKELONG(v, HIWORD(w->user));
     return o;
 }
 
@@ -549,4 +597,15 @@ EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)
     return w->tid ? w->tid : first_pid + 1;    /* KERNEL32: a process's first thread */
 }
 
-EXPORT BOOL WINAPI FlashWindow(HWND h, BOOL inv) { return FALSE; }
+/* The caption changes between active and inactive, or goes back to what it
+ * is; says what it was. WM_NCACTIVATE draws it. */
+EXPORT BOOL WINAPI FlashWindow(HWND h, BOOL inv)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    int active = w == active_w, was = active != w->flashed, now = inv ? !was : active;
+    w->flashed = now != active;
+    SendMessageA(h, WM_NCACTIVATE, now, 0);
+    return was;
+}

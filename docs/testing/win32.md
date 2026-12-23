@@ -1350,6 +1350,44 @@ buttons and their parent hear, against checksums of Windows 98 SE.
 Not copied: SE never returns from `BM_CLICK` to a hidden or disabled automatic radio button, so the check leaves it out.
 Still different: `GetNextDlgTabItem` gives the first control on SE when none has a tab stop, and `NULL` here.
 
+### The states of a window
+
+GUITEST check 96 ([states.c](../../tests/guitest/states.c), alone `make build/WNDSTATE.EXE`) records the Z order, the
+active window, places, return values and messages while windows with and without owners are shown, hidden, minimized, maximized, moved
+to another parent, disabled and flashed. Its four checksums are of Windows 98 SE.
+
+Owners and the Z order:
+
+- A window that is raised takes its owner and all windows of that owner along. One that is lowered does so too. An owner
+  never covers a window it owns.
+- `HWND_TOPMOST` and `HWND_NOTOPMOST` go to the whole group. Only a child of another window than the desktop ignores them.
+- When the active window goes away, its owner is next, else the next window that can be used. A tool window is
+  chosen only if it has been active before.
+
+`ShowWindow`:
+
+- It returns nonzero when the window was visible. Commands from 11 do nothing.
+- `SW_SHOWNORMAL` and `SW_RESTORE` do nothing to a visible window of normal size: it does not become active.
+- `SW_SHOWNA` raises a top-level window without making it active. A child of a hidden parent is only marked.
+- Minimizing with `SW_MINIMIZE` makes the next window active. After `SW_SHOWMINNOACTIVE` the active window stays so.
+- A window that was maximized before it was minimized comes back maximized, also with `SW_SHOWNOACTIVATE`.
+- `HCBT_MINMAX` comes for a restore only when the window is minimized or maximized.
+- `WM_GETMINMAXINFO` comes for minimized windows too. The first `WM_SIZE` of a window created hidden comes when it is shown.
+
+Other calls:
+
+- `SetParent` hides the window, moves it to the same place in the new parent and shows it. A hidden one stays hidden.
+- `EnableWindow` returns nonzero for a window that was disabled. `WM_CANCELMODE` comes at every disabling.
+- `WM_SETREDRAW` 0 takes `WS_VISIBLE` away and 1 sets it, also when the window was hidden before.
+- `lParam` of `WM_NCACTIVATE` is the other window. Its default draws the caption at once, and only that. `FlashWindow` returns the state
+  before the call.
+- `EndDialog` hides the dialog. A modal one takes the focus first.
+- The track of a scroll bar is a pattern of single pixels of `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT`.
+
+Wine's `user32:win` crashes on Windows 98 SE. To compare, build it so that one function runs at a time, and run each on
+both systems. Still different: what is drawn when part of a window is uncovered, MDI windows, and the input state, which
+SE has for each thread and win98rw once.
+
 ### DrawText
 
 GUITEST check 214 ([texts.c](../../tests/guitest/texts.c)) calls DrawText with fixed and

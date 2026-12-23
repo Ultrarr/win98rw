@@ -1676,6 +1676,7 @@ void __stdcall start(void)
     test_fields();
     test_field_menu();
     test_clicks();
+    test_states();
     test_texts();
     test_commctl();
     test_frames(w);
