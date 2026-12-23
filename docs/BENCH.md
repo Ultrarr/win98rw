@@ -5815,6 +5815,8 @@ Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](ben
 - **Now** the cache [borrows free memory for changes](cleanroom/disk.md#3-the-cache-bcachec), up to 5 MB on 20 MiB, and gives it back when somebody
   needs it, and PIO moves 32 bits at a time where the controller takes that. A flush right after costs what is left to write: 1.3 s
   after 5 MB, SE 2.6 s.
+- **SCRPAINT.** The first 18 pictures at 8 and 16 bits take 4873 and 6028 ms, on SE 4858 and 5875, on main 6072 and 7236. Of that
+  writing the file is 685 and 642, on SE 94 and 1073, on main 2498 and 2493.
 - **Other programs.** `scripts/flushgap.sh` (QEMU, 12 ms a seek, 1536 KiB/s), three runs of each build, next to a busy peer:
 
 | | Write, main | Now | Longest gap, main | Now | Write plus flush, main | Now |

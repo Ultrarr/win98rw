@@ -1036,5 +1036,289 @@
     "gap": 0
    }
   ]
+ },
+ "scrpaint": {
+  "SE": {
+   "8": [
+    {
+     "all": 4858,
+     "drawn": 1148,
+     "read back": 1188,
+     "written": 94
+    }
+   ],
+   "8, next to the second process": [
+    {
+     "all": 11660,
+     "drawn": 4035,
+     "read back": 3412,
+     "written": 0
+    },
+    {
+     "all": 11610,
+     "drawn": 4153,
+     "read back": 3228,
+     "written": 0
+    },
+    {
+     "all": 11515,
+     "drawn": 4213,
+     "read back": 3328,
+     "written": 0
+    }
+   ],
+   "16": [
+    {
+     "all": 5875,
+     "drawn": 1119,
+     "read back": 1844,
+     "written": 1073
+    },
+    {
+     "all": 3601,
+     "drawn": 1024,
+     "read back": 1661,
+     "written": 0
+    }
+   ],
+   "16, next to the second process": [
+    {
+     "all": 7836,
+     "drawn": 2447,
+     "read back": 2054,
+     "written": 0
+    },
+    {
+     "all": 6585,
+     "drawn": 1811,
+     "read back": 1998,
+     "written": 0
+    }
+   ],
+   "8 again": [
+    {
+     "all": 2992,
+     "drawn": 925,
+     "read back": 1160,
+     "written": 0
+    },
+    {
+     "all": 2988,
+     "drawn": 922,
+     "read back": 1172,
+     "written": 0
+    }
+   ],
+   "8 again, next to the second process": [
+    {
+     "all": 5584,
+     "drawn": 1808,
+     "read back": 1399,
+     "written": 0
+    },
+    {
+     "all": 5777,
+     "drawn": 1984,
+     "read back": 1465,
+     "written": 0
+    }
+   ],
+   "8 at the end": [
+    {
+     "all": 2876,
+     "drawn": 805,
+     "read back": 1164,
+     "written": 0
+    }
+   ]
+  },
+  "main": {
+   "8": [
+    {
+     "all": 6072,
+     "drawn": 1415,
+     "read back": 1234,
+     "written": 2498
+    }
+   ],
+   "8, next to the second process": [
+    {
+     "all": 7154,
+     "drawn": 2198,
+     "read back": 2342,
+     "written": 0
+    },
+    {
+     "all": 7250,
+     "drawn": 2128,
+     "read back": 2316,
+     "written": 0
+    },
+    {
+     "all": 7246,
+     "drawn": 2239,
+     "read back": 2289,
+     "written": 0
+    }
+   ],
+   "16": [
+    {
+     "all": 7236,
+     "drawn": 1639,
+     "read back": 2173,
+     "written": 2493
+    },
+    {
+     "all": 4714,
+     "drawn": 1628,
+     "read back": 2167,
+     "written": 0
+    }
+   ],
+   "16, next to the second process": [
+    {
+     "all": 9547,
+     "drawn": 2696,
+     "read back": 4174,
+     "written": 0
+    },
+    {
+     "all": 9647,
+     "drawn": 2820,
+     "read back": 4189,
+     "written": 0
+    }
+   ],
+   "8 again": [
+    {
+     "all": 3459,
+     "drawn": 1312,
+     "read back": 1230,
+     "written": 0
+    },
+    {
+     "all": 3460,
+     "drawn": 1309,
+     "read back": 1230,
+     "written": 0
+    }
+   ],
+   "8 again, next to the second process": [
+    {
+     "all": 7183,
+     "drawn": 2193,
+     "read back": 2248,
+     "written": 0
+    },
+    {
+     "all": 7163,
+     "drawn": 2261,
+     "read back": 2199,
+     "written": 0
+    }
+   ],
+   "8 at the end": [
+    {
+     "all": 3448,
+     "drawn": 1306,
+     "read back": 1226,
+     "written": 0
+    }
+   ]
+  },
+  "change": {
+   "8": [
+    {
+     "all": 4873,
+     "drawn": 1652,
+     "read back": 1401,
+     "written": 685
+    }
+   ],
+   "8, next to the second process": [
+    {
+     "all": 7183,
+     "drawn": 2204,
+     "read back": 2322,
+     "written": 0
+    },
+    {
+     "all": 7299,
+     "drawn": 2146,
+     "read back": 2358,
+     "written": 0
+    },
+    {
+     "all": 7249,
+     "drawn": 2186,
+     "read back": 2258,
+     "written": 0
+    }
+   ],
+   "16": [
+    {
+     "all": 6028,
+     "drawn": 1798,
+     "read back": 2520,
+     "written": 642
+    },
+    {
+     "all": 4713,
+     "drawn": 1628,
+     "read back": 2163,
+     "written": 0
+    }
+   ],
+   "16, next to the second process": [
+    {
+     "all": 9534,
+     "drawn": 2705,
+     "read back": 4254,
+     "written": 0
+    },
+    {
+     "all": 9508,
+     "drawn": 2714,
+     "read back": 4026,
+     "written": 0
+    }
+   ],
+   "8 again": [
+    {
+     "all": 3459,
+     "drawn": 1314,
+     "read back": 1229,
+     "written": 0
+    },
+    {
+     "all": 3457,
+     "drawn": 1314,
+     "read back": 1226,
+     "written": 0
+    }
+   ],
+   "8 again, next to the second process": [
+    {
+     "all": 7171,
+     "drawn": 2196,
+     "read back": 2213,
+     "written": 0
+    },
+    {
+     "all": 7007,
+     "drawn": 2175,
+     "read back": 2159,
+     "written": 0
+    }
+   ],
+   "8 at the end": [
+    {
+     "all": 3448,
+     "drawn": 1307,
+     "read back": 1229,
+     "written": 0
+    }
+   ]
+  }
  }
 }
