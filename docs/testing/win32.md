@@ -307,8 +307,8 @@ documentation:
   `WM_CAPTURECHANGED`, the focus before `WM_KILLFOCUS`, a new state before
   `WM_ENABLE`, a new place after `WM_WINDOWPOSCHANGED`, the other title
   buttons of a minimized or restored window (`EVENT_OBJECT_REORDER`) after
-  `WM_NCCALCSIZE`. Of the 988 sequences compared, 133 differ, most of
-  them in the messages themselves.
+  `WM_NCCALCSIZE`. [What still differs](#the-order-of-messages-and-events)
+  is listed with its reason.
   `winevent.c` keeps the hooks; without one, an event costs a test of a
   number.
 - **`DrawCaption`, `DrawCaptionTemp`.** The icon's place is as wide as the
@@ -1466,6 +1466,20 @@ GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `Sc
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
 what is not to be painted has to be the moved pixel or the old one.
 
+### Inverting rectangles
+
+`make CPU=486 B=build images build/INVPROBE.EXE`, then `PROBE=INVPROBE ARGS="t p 8 16" scripts/wndgap.sh`, about 20 s.
+[INVPROBE](../../tools/diskbg/invprobe.c) times 23 loops of `InvertRect`, `DrawFocusRect` and their relatives (`t`) on the
+screen and in a bitmap, and prints a sum for each of 126 pictures (`p`): rectangles of many sizes, also empty, reversed, clipped, scaled and
+mirrored, then eleven controls with the focus, and six pictures of 600×400 with large focus frames (numbers 200 to 205). The numbers are the depths to set. `f` writes the pictures to `C:\INV8.BIN` and so on, 200×120
+pixels of three bytes each (17 MB for two depths, more than bench.img holds: use the system disk). On Windows 98 SE start it with arguments from another
+program, since `run=` in WIN.INI splits them.
+
+Require the sums of the first 104 pictures and of 200 to 205 to be SE's. Those of controls differ, since fonts and some sizes do:
+compare the colours of the dots there. [Results](../BENCH.md#inverting-rectangles), [large frames](../BENCH.md#large-focus-frames).
+GUITEST check 279 ([pixels.c](../../tests/guitest/pixels.c)) compares each pixel with the [rule](../cleanroom/inverting.md) in DIB
+sections of 1 to 32 bits, through a region too.
+
 ### Speed of lists and curves
 
 `make CPU=486 B=build images build/LVTIME.EXE build/CURVTIME.EXE`, then `PROBE=LVTIME scripts/wndgap.sh` and
@@ -1898,8 +1912,7 @@ What the texts show, beyond the documentation:
 - The bar is 19 pixels high and `SM_CYMENU` says so.
 
 Not copied: SE sends `WM_SETCURSOR` when the program takes the mouse message, win98rw when the button moves;
-a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
-an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
+`WM_MEASUREITEM` comes with an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
 
@@ -1940,6 +1953,61 @@ and size on Windows 98 SE.
 
 Not copied: a title bar is one pixel lower than SE's, a sizing border without `WS_BORDER` or `WS_DLGFRAME` one
 pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window.
+
+### The order of messages and events
+
+Wine's `user32:msg` test records the messages, CBT hook calls and WinEvents of some 990 short scenes. To compare
+with SE, let it print each record (message, hook code or event number), run its functions one at a time on both systems
+and compare the lines. Leave out painting messages: they come when a window is painted, not in a fixed place. Of
+989 records 133 differed, now 69 do, 28 different ones without repeats. The record of `user32:msg` in
+[winetest.lst](../../tests/wine/winetest.lst) keeps the order from getting worse.
+
+What SE does:
+
+- **Buttons** draw at once when their state, check, style or text changes. `WM_CTLCOLORBTN` comes in the call, no
+  `WM_PAINT` later. `BM_SETSTATE` tells of the state before the button is drawn, `WM_SETTEXT` of the name after the text is set.
+- **Activation.** `HCBT_ACTIVATE`, the old window's `WM_NCACTIVATE` and `WM_ACTIVATE`, `EVENT_SYSTEM_FOREGROUND`,
+  `WM_QUERYNEWPALETTE`, `WM_WINDOWPOSCHANGING`, `WM_ACTIVATEAPP`, `WM_NCACTIVATE`, `WM_ACTIVATE`, the focus. The window hears
+  `WM_WINDOWPOSCHANGING` also when it is on top already. A topmost window above it, such as the taskbar, is then the
+  `hwndInsertAfter`. `SetFocus` in an inactive window gives the focus to the named child directly.
+- `SetActiveWindow(NULL)` activates the next window of the thread that can be used. Without one it does nothing.
+- **Owners.** `SetWindowPos` of a window with an owner or owned windows asks every window of the group and tells every one
+  of its own place, in the new order. One that already stands right does not move.
+- **Minimizing** hides the owned windows and takes the focus first. The window then gets its small place, `WM_MOVE`, `WM_SIZE`,
+  `EVENT_SYSTEM_MINIMIZESTART`, and only then the next one is activated. A child tells its topmost sibling
+  `WM_CHILDACTIVATE`. Restoring ends with the focus given to the window again and a second `WM_ACTIVATE`.
+- **Hiding** the active window can make a window it owns the next active one.
+- **Scroll bars.** `SetScrollInfo` of a control emits `EVENT_OBJECT_VALUECHANGE` also when nothing changes.
+- **Dialogs.** A modeless one is painted before `CreateDialog` returns. The default button loses its thick border when the dialog
+  gets `WM_ACTIVATE` inactive or is hidden, and has it again after the activation. `EndDialog` posts `WM_NULL`.
+  `EVENT_SYSTEM_DIALOGSTART` comes only when a message waits at the start of the loop.
+- **Keys.** F10 is `WM_SYSKEYDOWN`, and the menu opens when it is let go. With Ctrl held, Alt+key is
+  `WM_KEYDOWN`. Without a focus all keys are system keys, for the active window. Commands that a key makes come before
+  keys that wait.
+- **Menus.** The window of a `TrackPopupMenu` is made before `WM_ENTERMENULOOP`, the first popup of a bar without a CBT
+  call. A popup is not shown while keys wait. `EndMenu` ends an idle menu at once. `WM_MENUCOMMAND`
+  replaces `WM_COMMAND` with `MNS_NOTIFYBYPOS`.
+- **EDIT.** `EN_UPDATE`, the caret, `EN_CHANGE`, then `EVENT_OBJECT_VALUECHANGE`. A click takes the capture and moves the caret
+  before the focus arrives. The scroll bars hear of a new selection only when the text scrolls.
+
+Still different, with the reason:
+
+- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility)), 18 of the 28. When the test's thread is in the
+  background, SE activates its windows without `EVENT_SYSTEM_FOREGROUND`, or marks them active
+  without a message. Here the active window is the foreground window, so the event comes, and hiding or destroying
+  it activates another one.
+- **What else is on the screen**, five. Whether `WM_WINDOWPOSCHANGING` comes a second time, and `WM_WINDOWPOSCHANGED` after it, depends on
+  Explorer's windows above the test's. Our desktop and taskbar stand in another order.
+- `LB_SETCOUNT`: SE updates the scroll bar a different number of times.
+- `SetScrollRange` of a window without that bar: one more `EVENT_OBJECT_REORDER` here.
+- `SW_MINIMIZE` of a child in a hidden parent: one record has `WM_CHILDACTIVATE` to itself, others of the same call do not.
+- `EndMenu` in `WM_INITMENUPOPUP`: SE says `WM_INITMENUPOPUP` and `WM_EXITMENULOOP` a second time.
+- `CreateDialogParam` with a procedure that calls `DefWindowProcW`: SE has only a stub, so the dialog is not made. It works here.
+- Painting on purpose: an EDIT draws in `WM_PAINT`, not at every key. Lines typed quickly are drawn once.
+
+Creating, painting and closing a window takes 3.62 ms on the 486 profile, 3.90 ms before (SE 5.90 ms): it hears more messages, and
+the title buttons are drawn with five fills, not nine. 100 changes of a button's text take 34 ms, not 6, because the buttons
+are drawn in the call and not later. SE takes 29 ms.
 
 ### Title buttons and help
 

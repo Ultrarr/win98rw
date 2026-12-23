@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Dialogs and menus: the messages a program gets around them, their order
  * and the state it finds in them. The wanted texts are what Windows 98 SE
- * gave (docs/testing/win32.md#dialogs-and-menus), but for five that are ours:
+ * gave (docs/testing/win32.md#dialogs-and-menus), but for four that are ours:
  * places and widths, which come from the font; WM_MEASUREITEM's itemWidth,
- * which is not set there and 0 here; "activation", "a destroyed bar" and
- * "a click on a window that is not disabled", where each says why. DLGTEST.EXE (DIALOGS_MAIN) is only this, for Windows
- * 98 too; it prints every text. */
+ * which is not set there and 0 here; "a destroyed bar" and "a click on a
+ * window that is not disabled", where each says why. DLGTEST.EXE
+ * (DIALOGS_MAIN) is only this, for Windows 98 too; it prints every text. */
 #include "guitest.h"
 
 static char out[2048];
@@ -413,10 +413,8 @@ static void defaults(void)
     put("|");
     ShowWindow(d, SW_HIDE);
     state(d);
-    /* Windows takes the default style off b12 when the dialog is told that it
-     * is inactive; nothing is seen of it, and it is not done here */
     is(220, "activation",
-       "b14.kill d.command(100000D,0) | d-.active | d+.active own=1 vis=1 focus=D | d.command(200000D,0) "
+       "b14.kill d.command(100000D,0) | d-.active b12.style(0,1) | d+.active own=1 vis=1 focus=D | d.command(200000D,0) "
        "d.focus d.kill b11.focus own=1 vis=1 focus=B | d-.show d-.active o+.active b11.kill o.focus own=1 "
        "vis=0 focus=owner");
     on = 0;

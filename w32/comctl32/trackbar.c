@@ -213,7 +213,10 @@ static void paint(HWND h, struct tk *t, HDC given)
     }
     if (GetFocus() == h) {
         RECT f = c;
+        COLORREF fg = SetTextColor(dc, 0), bk = SetBkColor(dc, RGB(255, 255, 255));
         DrawFocusRect(dc, &f);
+        SetTextColor(dc, fg);
+        SetBkColor(dc, bk);
     }
     if (cdr & CDRF_NOTIFYPOSTPAINT)
         custom(h, dc, CDDS_POSTPAINT, 0, &c);

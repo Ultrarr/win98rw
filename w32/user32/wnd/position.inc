@@ -87,17 +87,33 @@ static struct wnd **group_put(struct wnd **pp, struct wnd *group, struct wnd *x,
     return &x->gord;
 }
 
-/* w goes below after (NULL: to the top; bottom: to the bottom) and its
- * group with it: the branch w is in takes, among those of the same owner,
- * the place that follows from w's own. Topmost members only move with a
- * topmost w. Returns the group (gnext) with the old places in oz, the new
- * ones in nz. */
-static struct wnd *group_move(struct wnd *w, struct wnd *after, int bottom)
+/* the last topmost window that is not of w's group: a window that goes to
+ * the top stands below it; NULL if there is none */
+static struct wnd *last_topmost(struct wnd *root)
 {
-    struct wnd *root = w, *group = NULL, *order = NULL, *at = NULL;
+    struct wnd *last = NULL;
+    for (struct wnd *s = desktop->child; s && TOPMOST(s); s = s->next)
+        if (!in_family(s, root))
+            last = s;
+    return last;
+}
+
+static struct wnd *group_root(struct wnd *w)
+{
+    for (int n = 0; w->owner && w->owner->parent == desktop && n < 32; n++)
+        w = w->owner;
+    return w;
+}
+
+/* the group of w in the order it gets when w goes below after (NULL: to
+ * the top; bottom: to the bottom), linked by gord: the branch w is in
+ * takes, among those of the same owner, the place that follows from w's
+ * own. *at: the last window above that place that is no member. */
+static struct wnd *group_order(struct wnd *w, struct wnd *after, int bottom, struct wnd **at)
+{
+    struct wnd *root = group_root(w), *group = NULL, *order = NULL;
     int key = bottom ? 0x7fffffff : -1, i = 0;
-    for (int n = 0; root->owner && root->owner->parent == desktop && n < 32; n++)
-        root = root->owner;
+    *at = NULL;
     for (struct wnd *s = desktop->child; s; s = s->next) {
         s->oz = 2 * i++;
         s->gdone = 0;
@@ -107,38 +123,59 @@ static struct wnd *group_move(struct wnd *w, struct wnd *after, int bottom)
             s->gnext = group, group = s;
     if (after) {
         key = after->oz + 1;
-        for (struct wnd *s = desktop->child; s; s = s->next) {  /* the last one above that is not a member */
+        for (struct wnd *s = desktop->child; s; s = s->next) {
             if (!in_family(s, root))
-                at = s;
+                *at = s;
             if (s == after)
                 break;
         }
     }
+    root->gdone = 1;
     *group_put(&order, group, root, w, key) = NULL;
+    return order;
+}
+
+/* w goes below after and its group with it, one after the other, as
+ * Windows 98 SE does it: a member that already stands below the one before
+ * it stays (zmoved: it did not). Topmost members only move with a topmost
+ * w. Returns the group (gnext) with the old places in oz, the new ones in
+ * nz. */
+static struct wnd *group_move(struct wnd *w, struct wnd *after, int bottom)
+{
+    struct wnd *at, *order = group_order(w, after, bottom, &at), *group = NULL;
+    for (struct wnd *m = order; m; m = m->gord) {
+        m->zmoved = 0;
+        m->gnext = group, group = m;
+    }
     for (int top = TOPMOST(w); top >= 0; top--) {       /* the topmost ones, the others */
-        struct wnd **pp = NULL;
-        for (struct wnd *m = order; m; m = m->gord)
-            if (TOPMOST(m) == top)
-                unlink_w(m);
+        struct wnd *prev = NULL;
+        int first = 1;
         for (struct wnd *m = order; m; m = m->gord) {
             if (TOPMOST(m) != top)
                 continue;
-            if (!pp) {
-                pp = &desktop->child;
-                if (bottom && !top) {
-                    while (*pp && *pp != shell_w) pp = &(*pp)->next;
-                } else if (at && top == TOPMOST(w)) {
-                    while (*pp && *pp != at) pp = &(*pp)->next;
-                    if (*pp) pp = &(*pp)->next;
-                } else if (!top)
-                    while (*pp && TOPMOST(*pp)) pp = &(*pp)->next;
+            if (first && bottom && !top) {
+                for (struct wnd *s = desktop->child; s && s != shell_w; s = s->next)
+                    if (!s->gdone)      /* no member */
+                        prev = s;
+            } else if (first && at && top == TOPMOST(w))
+                prev = at;
+            else if (first && !top)
+                for (struct wnd *s = desktop->child; s; s = s->next)
+                    prev = TOPMOST(s) ? s : prev;
+            first = 0;
+            struct wnd *was = NULL;
+            for (struct wnd *s = desktop->child; s && s != m; s = s->next)
+                was = s;
+            if (prev != m && prev != was) {
+                m->zmoved = 1;
+                unlink_w(m);
+                m->next = prev ? prev->next : desktop->child;
+                *(prev ? &prev->next : &desktop->child) = m;
             }
-            m->next = *pp;
-            *pp = m;
-            pp = &m->next;
+            prev = m;
         }
     }
-    i = 0;
+    int i = 0;
     for (struct wnd *s = desktop->child; s; s = s->next)
         s->nz = 2 * i++;
     vis_gen++;
@@ -213,6 +250,7 @@ static struct wnd *z_move(struct wnd *w, HWND after, UINT f)
     }
     w->oz = 0;
     w->gnext = NULL;
+    w->zmoved = 1;
     return w;
 }
 
@@ -324,20 +362,27 @@ static void minmax_clamp(const MINMAXINFO *mm, int *cx, int *cy)
  * EndDialog. */
 static struct wnd *activation_fallback(struct wnd *closing)
 {
+    int family = !closing->iconic && !closing->destroying;      /* a window it owns can follow a hidden one */
     struct wnd *o = closing->owner;     /* a dialog's owner before any other, a minimized one's after */
     if (o && (!ISVIS(o) || (o->style & WS_DISABLED) || o->iconic))
         o = NULL;
     if (o && !closing->iconic)
         return o;
+    struct wnd *icon = NULL;            /* a minimized one of the same thread, if there is nothing else */
     struct wnd *tool = NULL;            /* one of the same process that was active before, if there is no other */
     for (struct wnd *s = desktop->child; s; s = s->next)
-        if (s != closing && s != o && ISVIS(s) && !(s->style & WS_DISABLED) && !s->iconic) {
+        if (s != closing && s != o && ISVIS(s) && !(s->style & WS_DISABLED) && (family || !in_family(s, closing))) {
+            if (s->iconic) {
+                if (!icon && !closing->iconic && s->tid == closing->tid)
+                    icon = s;
+                continue;
+            }
             if (!(s->exstyle & WS_EX_TOOLWINDOW))
                 return s;
             if (!tool && s->pid == closing->pid && s->was_active)
                 tool = s;
         }
-    return o ? o : tool;
+    return o ? o : tool ? tool : icon;
 }
 
 void activate_next(struct wnd *closing) { activate(activation_fallback(closing), 0); }
@@ -356,6 +401,7 @@ struct place {
     RECT wr, cr;                        /* where it goes, on the screen, */
     RECT from, to;                      /* the pixels of its old client area that stay valid, and where they go */
     int px, py;                         /* with its parent's client area here */
+    HWND given;                         /* the hwndInsertAfter of WM_WINDOWPOSCHANGING */
     unsigned lost;                      /* rl_lost when the pixels were looked at */
     int moved, sized, zchanged, reordered, now_vis, hidden_pos;
     UINT client;                        /* SWP_NOCLIENTSIZE, SWP_NOCLIENTMOVE */
@@ -375,6 +421,8 @@ static void place_ask(struct place *p)
         SendMessageA(h, WM_WINDOWPOSCHANGING, 0, (LPARAM)wp);
         if (!(w = W(h)))
             return;
+        if (wp->hwndInsertAfter != p->given)
+            p->after = wp->hwndInsertAfter;
     }
     /* a minimized window keeps its size, and a parked one its place; asked
      * to move, it hears of a move all the same */
@@ -418,7 +466,6 @@ static void place_ask(struct place *p)
                 (cr.left == oc.left && cr.top == oc.top && !asked ? 0x1000 : 0);
     p->wr = wr;
     p->cr = cr;
-    p->after = wp->hwndInsertAfter;
     p->f = f;
     p->h = h;
 }
@@ -478,11 +525,35 @@ static void place_pixels(struct place *p, struct wnd *w, struct rl *seen, int co
 /* its place in the Z order, shown or hidden, its rectangles; what that
  * uncovers has to be painted. Sends no messages. seen: what was visible of
  * it, NULL if it is not to be drawn. */
+/* w is where it is to go already, as when it becomes the active window and
+ * is the top one: it only hears of the call, and nothing that is known
+ * about what can be seen of the windows goes out of date */
+static int place_same(struct place *p, struct wnd *w)
+{
+    UINT f = p->f;
+    if ((f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) || p->px != w->parent->cr.left ||
+        p->py != w->parent->cr.top || !EqualRect(&p->wr, &w->wr) || !EqualRect(&p->cr, &w->cr))
+        return 0;
+    if (f & SWP_NOZORDER)
+        return 1;
+    if (p->after != HWND_TOP || w->owner || w->owns || TOPMOST(w))
+        return 0;
+    struct wnd *s = w->parent->child;
+    while (w->parent == desktop && s && TOPMOST(s))
+        s = s->next;
+    return s == w;
+}
+
 static void place_move(struct place *p, struct rl *seen)
 {
     struct wnd *w = W(p->h);
     if (!w) {
         p->h = NULL;
+        return;
+    }
+    if (place_same(p, w)) {
+        p->reordered = p->zchanged = 0;
+        p->now_vis = visible_chain(w);
         return;
     }
     UINT f = p->f;
@@ -496,13 +567,11 @@ static void place_move(struct place *p, struct rl *seen)
         struct wnd *under = w->next;
         group = z_move(w, after, f);
         p->reordered = w->next != under || TOPMOST(w) != topmost;
-        zchanged = (group && ((group == w && !w->gnext) || w->oz != w->nz)) || TOPMOST(w) != topmost;
+        zchanged = (group && w->zmoved) || TOPMOST(w) != topmost;
     }
     p->zchanged = zchanged;
     if (f & SWP_SHOWWINDOW) {
         w->style |= WS_VISIBLE;
-        if (!in_show)               /* shown by SetWindowPos: no WM_SIZE later */
-            w->need_size = 0;
     }
     if (f & SWP_HIDEWINDOW) w->style &= ~WS_VISIBLE;
     w->wr = p->wr;
@@ -572,7 +641,7 @@ static void place_activate(struct place *p, int *done)
     UINT f = p->f;
     if (ev_hooks && w) {
         HWND up = w->parent->h;
-        if (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != (0x800 | 0x1000))))
+        if (w->parts == 3 || (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != (0x800 | 0x1000)))))
             ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
         if (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
             ev(f & SWP_SHOWWINDOW ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
@@ -588,6 +657,10 @@ static void place_activate(struct place *p, int *done)
     if ((f & SWP_SHOWWINDOW) && p->now_vis && SHELL_TOP(w) && !w->shell) {
         w->shell = 1;
         shell_notify(HSHELL_WINDOWCREATED, h);
+        if (!(w = W(h)))
+            return;
+        if (w == active_w)              /* a dialog: it was made active first */
+            shell_notify(HSHELL_WINDOWACTIVATED, h);
         if (!(w = W(h)))
             return;
     }
@@ -639,6 +712,20 @@ static void place_erase(struct place *p)
     }
 }
 
+/* An overlapped window hears its first WM_SIZE and WM_MOVE from ShowWindow,
+ * also after SetWindowPos has shown it, and then even when it is hidden */
+static void tell_size(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!in_show || !w || !w->need_size)
+        return;
+    w->need_size = 0;
+    SendMessageA(h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                 w->iconic ? 0 : MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+    if ((w = W(h)) != NULL)
+        SendMessageA(h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
+}
+
 static void place_tell(struct place *p)
 {
     HWND h = p->h;
@@ -646,7 +733,7 @@ static void place_tell(struct place *p)
     UINT f = p->f;
     if (!w)
         return;
-    p->wp.flags = f | (p->moved ? 0 : SWP_NOMOVE) | (p->sized ? 0 : SWP_NOSIZE) | (p->zchanged ? 0 : SWP_NOZORDER) |
+    p->wp.flags = (f & ~(0x800u | 0x1000)) | (p->moved ? 0 : SWP_NOMOVE) | (p->sized ? 0 : SWP_NOSIZE) | (p->zchanged ? 0 : SWP_NOZORDER) |
                   (p->hidden_pos ? SWP_NOREDRAW : 0) | p->client;
     /* nothing changed: no WM_WINDOWPOSCHANGED */
     if (p->moved || p->sized || p->zchanged || (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) ||
@@ -657,6 +744,8 @@ static void place_tell(struct place *p)
     }
     /* only ShowWindow gives the active window up: hidden by SetWindowPos it
      * stays the active one */
+    if (f & SWP_HIDEWINDOW)
+        tell_size(h);
     if ((f & SWP_HIDEWINDOW) && in_show && (w = W(h)) != NULL && w == active_w)
         activate_next(w);
 }
@@ -672,7 +761,7 @@ static void place_all(struct place *p, int n)
     for (int i = 0; i < n; i++) {
         struct wnd *w = W(p[i].h);
         p[i].lost = rl_lost;
-        if (w)
+        if (w && !(n == 1 && place_same(&p[i], w)))
             vis_region(w, WHOLE_WINDOW, NULL, &seen[i]);
     }
     for (int i = 0; i < n; i++) {
@@ -707,10 +796,92 @@ static void place_all(struct place *p, int n)
         place_tell(&p[i]);
 }
 
+/* What WM_WINDOWPOSCHANGING and WM_WINDOWPOSCHANGED name for after: the
+ * window that a top-level one comes to stand below, not HWND_TOP and the
+ * like (Windows 98 SE) */
+static HWND place_below(struct wnd *w, HWND after, UINT f)
+{
+    if ((f & SWP_NOZORDER) || w->parent != desktop)
+        return after;
+    struct wnd *s = NULL, *root = f & SWP_NOOWNERZORDER ? w : group_root(w);
+    if (after == HWND_BOTTOM) {
+        for (struct wnd *x = desktop->child; x && x != shell_w; x = x->next)
+            s = in_family(x, root) ? s : x;
+    } else if (after != HWND_TOP && after != HWND_TOPMOST && after != HWND_NOTOPMOST)
+        return after;
+    else if (after == HWND_NOTOPMOST || (after == HWND_TOP && !TOPMOST(w)))
+        s = last_topmost(root);
+    return s ? s->h : HWND_TOP;
+}
+
 static void place_set(struct place *p, HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
 {
+    struct wnd *w = W(h);
     p->h = h;                           /* the numbers are 16 bits wide */
-    p->wp = (WINDOWPOS){ h, after, (short)x, (short)y, (short)cx, (short)cy, f };
+    p->after = after;
+    p->given = w ? place_below(w, after, f) : after;
+    p->wp = (WINDOWPOS){ h, p->given, (short)x, (short)y, (short)cx, (short)cy, f };
+}
+
+/* SetWindowPos of a window with an owner or owned ones, in the Z order:
+ * its whole group goes, and Windows 98 SE treats it as a batch. Each hears
+ * of its own place, in their new order, each below the one before it. */
+#define GROUP_MAX 24
+static BOOL place_group(struct wnd *w, HWND after, int x, int y, int cx, int cy, UINT f)
+{
+    HWND h = w->h, own[GROUP_MAX], prev;
+    struct wnd *at, *a = after == HWND_TOP || after == HWND_BOTTOM || after == HWND_TOPMOST || after == HWND_NOTOPMOST ? NULL : W(after);
+    int n = 0, me = 0, top[GROUP_MAX];
+    /* topmost ones stay where they are when one that is not goes */
+    int all = TOPMOST(w) || after == HWND_TOPMOST || (a && TOPMOST(a));
+    for (struct wnd *m = group_order(w, a, after == HWND_BOTTOM, &at); m && n < GROUP_MAX; m = m->gord)
+        if (m == w || all || !TOPMOST(m)) {
+            if (m == w)
+                me = n;
+            top[n] = TOPMOST(m);
+            own[n++] = m->h;
+        }
+    struct place *p = n ? mem_alloc_raw((unsigned)n * sizeof *p) : NULL;
+    if (!p)
+        return FALSE;
+    prev = place_below(w, after, f);
+    for (int i = 0; i < n; i++) {
+        if (i == me)
+            place_set(&p[i], h, after, x, y, cx, cy, f);
+        else
+            place_set(&p[i], own[i], prev, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | (f & (SWP_NOREDRAW | SWP_NOSENDCHANGING)));
+        p[i].wp.hwndInsertAfter = p[i].given = prev;
+        prev = own[i];
+    }
+    for (int i = 0; i < n; i++) {
+        place_ask(&p[i]);
+        if (i != me) {
+            p[i].f |= SWP_NOMOVE | SWP_NOSIZE;
+            p[i].moved = p[i].sized = p[i].zchanged = 0;
+            p[i].client = 0x800 | 0x1000;
+        }
+    }
+    struct wnd *m = W(p[me].h);
+    if (m) {
+        struct rl seen;
+        for (int i = 0; i < n; i++)
+            if (W(p[i].h))
+                W(p[i].h)->zmoved = 0;
+        p[me].lost = rl_lost;
+        vis_region(m, WHOLE_WINDOW, NULL, &seen);
+        place_move(&p[me], p[me].f & SWP_NOREDRAW ? NULL : &seen);
+        for (int i = 0; i < n; i++)
+            if (i != me && (m = W(p[i].h)) != NULL)
+                p[i].zchanged = m->zmoved || TOPMOST(m) != top[i];
+        int done = 0;
+        place_activate(&p[me], &done);
+        place_erase(&p[me]);
+        for (int i = 0; i < n; i++)
+            place_tell(&p[i]);
+    }
+    BOOL ok = p[me].h && ((f & SWP_HIDEWINDOW) || W(h));
+    mem_free(p);
+    return ok;
 }
 
 /* May w go below after? 0: no window, or the desktop: the call fails; -1:
@@ -741,11 +912,13 @@ EXPORT_TURN BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, i
     int ok = place_after(w, after, f);
     if (ok <= 0)
         return ok < 0;
-    struct place p;
     /* a window it activates goes to the top, wherever it is asked to */
     if (!(f & (SWP_NOACTIVATE | SWP_NOZORDER | SWP_HIDEWINDOW)) && w != active_w && !ISCHILD(w) &&
         after != HWND_TOPMOST && after != HWND_NOTOPMOST)
         after = HWND_TOP;
+    if (!(f & (SWP_NOZORDER | SWP_NOOWNERZORDER)) && w->parent == desktop && (w->owner || w->owns))
+        return place_group(w, after, x, y, cx, cy, f);
+    struct place p;
     place_set(&p, h, after, x, y, cx, cy, f);
     place_all(&p, 1);
     return p.h && ((f & SWP_HIDEWINDOW) || W(h));

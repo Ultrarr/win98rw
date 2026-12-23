@@ -279,11 +279,11 @@ static void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
         qkey[(qhead + qlen - 1) % QLEN] = 1;
 }
 
-/* a key's character: a posted message, and those are read before the keys
- * that were pressed since */
-static void post_char(HWND h, UINT m, u8 ch, LPARAM lp)
+/* a message that is read before the keys already pressed, as posted ones
+ * are: a key's character, the command of a menu */
+void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (!post(h, m, ch, lp))
+    if (!post(h, m, wp, lp))
         return;
     int last = qlen - 1, at = 0;
     DWORD tid = qtid[(qhead + last) % QLEN], pid = qpid[(qhead + last) % QLEN];
@@ -299,6 +299,16 @@ static void post_char(HWND h, UINT m, u8 ch, LPARAM lp)
     qpid[at] = pid;
     qtid[at] = tid;
     qkey[at] = 0;
+}
+
+/* has the thread keys to read? */
+int key_waiting(void)
+{
+    DWORD me = MET();
+    for (int i = 0; i < qlen; i++)
+        if (qtid[(qhead + i) % QLEN] == me && qkey[(qhead + i) % QLEN])
+            return 1;
+    return 0;
 }
 
 /* HWND_BROADCAST, and HWND_TOPMOST (-1) as Windows 98 takes it: every
@@ -1030,7 +1040,7 @@ static int kernel_keys(u8 keys[32])
 
 /* the keys we said went down and not yet up, by DirectInput key code:
  * the message's virtual key, 0 for none */
-static struct { u16 vk; u8 sys; LPARAM lp; } held[256];
+static struct { u16 vk; LPARAM lp; } held[256];
 static u8 mods;                     /* BIOS shift flags last seen: 1-2 Shift, 4 Ctrl, 8 Alt */
 static int nheld;                   /* how many keys other than Shift, Ctrl, Alt are held */
 #define IS_MOD(dik) ((dik) == 0x2A || (dik) == 0x36 || (dik) == 0x1D || (dik) == 0x38)
@@ -1050,20 +1060,37 @@ static void alt_watch(int vk, int down, int others)
     }
 }
 
+/* Is it one of the system's (WM_SYSKEYDOWN, WM_SYSKEYUP)? alt and ctrl as
+ * they are after the key. F10 is, a key with Alt but without Ctrl, and one
+ * for a window without the focus. Alt let go is one only when no other key
+ * was pressed meanwhile (alt_alone, before alt_watch). */
+static int key_sys(int vk, int down, int alt, int ctrl)
+{
+    if (vk == VK_F10 || !focus_w)
+        return 1;
+    if (vk == VK_MENU && !down)
+        return alt_alone && !ctrl;
+    return alt && !ctrl;
+}
+
 static void key_up(int dik)
 {
-    if (!held[dik].vk)
+    int vk = held[dik].vk;
+    if (!vk)
         return;
-    alt_watch(held[dik].vk, 0, 0);
-    struct wnd *t = key_target();
-    post_key(t, held[dik].sys ? WM_SYSKEYUP : WM_KEYUP, held[dik].vk, held[dik].lp | 0xC0000000);
     held[dik].vk = 0;
+    int alt = held[0x38].vk || held[0xB8].vk, ctrl = held[0x1D].vk || held[0x9D].vk;
+    int sys = key_sys(vk, 0, alt, ctrl);
+    alt_watch(vk, 0, 0);
+    post_key(key_target(), sys ? WM_SYSKEYUP : WM_KEYUP, vk,
+             (held[dik].lp & ~(1 << 29)) | 0xC0000000 | (alt ? 1 << 29 : 0));
     if (!IS_MOD(dik))
         nheld--;
 }
 
-static void key_down(int dik, int vk, int sys, LPARAM lp)
+static void key_down(int dik, int vk, int alt, int ctrl, LPARAM lp)
 {
+    int sys = key_sys(vk, 1, alt, ctrl);
     struct wnd *t = key_target();
     if (t) {
         fg_input_pid = t->pid;
@@ -1077,7 +1104,6 @@ static void key_down(int dik, int vk, int sys, LPARAM lp)
     if (!held[dik].vk && !IS_MOD(dik))
         nheld++;
     held[dik].vk = (u16)vk;
-    held[dik].sys = (u8)sys;
     held[dik].lp = lp;
 }
 
@@ -1085,8 +1111,8 @@ static void key_down(int dik, int vk, int sys, LPARAM lp)
  * come from the BIOS's shift flags */
 static void mod_keys(u8 f)
 {
-    static const struct { u8 mask, dik, vk, sys; } m[] = {
-        { 2, 0x2A, VK_SHIFT, 0 }, { 1, 0x36, VK_SHIFT, 0 }, { 4, 0x1D, VK_CONTROL, 0 }, { 8, 0x38, VK_MENU, 1 },
+    static const struct { u8 mask, dik, vk; } m[] = {
+        { 2, 0x2A, VK_SHIFT }, { 1, 0x36, VK_SHIFT }, { 4, 0x1D, VK_CONTROL }, { 8, 0x38, VK_MENU },
     };
     u8 ch = (u8)((f ^ mods) & 0x0F);
     mods = (u8)(f & 0x0F);
@@ -1096,7 +1122,7 @@ static void mod_keys(u8 f)
         int alt = (f & 8) != 0;
         if (f & m[i].mask) {
             if (!held[m[i].dik].vk)
-                key_down(m[i].dik, m[i].vk, m[i].sys || alt, 1 | (LPARAM)m[i].dik << 16 | (alt ? 1 << 29 : 0));
+                key_down(m[i].dik, m[i].vk, alt, (f & 4) != 0, 1 | (LPARAM)m[i].dik << 16 | (alt ? 1 << 29 : 0));
         } else
             key_up(m[i].dik);
     }
@@ -1141,8 +1167,7 @@ static void kbd_poll_bios(void)
         }
         char_of[(rs & 0x7F) | (ext ? 0x80 : 0)] = ch;
         LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
-        int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
-        key_down((rs & 0x7F) | (ext ? 0x80 : 0), vk, sys, lp);
+        key_down((rs & 0x7F) | (ext ? 0x80 : 0), vk, alt, ctrl, lp);
     }
     /* up: what the kernel no longer sees down (without it, at once) */
     if (!nheld)
@@ -1293,7 +1318,7 @@ static void kin_key(u8 d, int down)
     LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
     if (mod) {
         kbd_shift_state(fl, 0);
-        key_down(d, vk, alt, lp);
+        key_down(d, vk, alt, ctrl, lp);
         return;
     }
     kbd_shift_state(fl, 1);
@@ -1309,8 +1334,7 @@ static void kin_key(u8 d, int down)
     if (!(d & 0x80))
         ch = kbd_char(rs, ch, fl);
     char_of[rs | (ext ? 0x80 : 0)] = ch;
-    int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
-    key_down(d, vk, sys, lp);
+    key_down(d, vk, alt, ctrl, lp);
     if (vk != VK_CAPITAL && vk != VK_NUMLOCK && vk != VK_SCROLL && vk != VK_PAUSE) {
         rep_dik = d;
         rep_at = GetTickCount() + key_delay_ms();
@@ -1324,7 +1348,8 @@ static void kin_repeat(void)
     if (!rep_dik || !held[rep_dik].vk || (int)(GetTickCount() - rep_at) < 0)
         return;
     rep_at = GetTickCount() + key_repeat_ms();
-    key_down(rep_dik, held[rep_dik].vk, held[rep_dik].sys, held[rep_dik].lp);
+    u8 fl = kin_flags();
+    key_down(rep_dik, held[rep_dik].vk, (fl & 8) != 0, (fl & 4) != 0, held[rep_dik].lp);
 }
 
 /* The BIOS of the desktop's VM still reads every key into its buffer;
@@ -1350,7 +1375,7 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
         ch = kbd_char(scan, (u8)(m->wParam + 32), 0);     /* Alt+letter in the active layout */
     if (!ch)
         return FALSE;
-    post_char(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
+    post_first(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
     return TRUE;
 }
 
@@ -1466,17 +1491,19 @@ EXPORT int WINAPI GetKeyNameTextA(LONG lp, LPSTR s, int n)
 }
 EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
 {
-    static int alt;                     /* Alt is down by this call */
+    static int alt, ctrl;               /* down by this call */
     if (input_blocker)
         return;
     struct wnd *t = key_target();
-    /* a key for a window without the focus is one of the system's */
-    int up = (f & KEYEVENTF_KEYUP) != 0, sys = alt || vk == VK_MENU || vk == VK_F10 || !focus_w;
+    int up = (f & KEYEVENTF_KEYUP) != 0;
     if (vk == VK_MENU)
         alt = !up;
+    else if (vk == VK_CONTROL)
+        ctrl = !up;
+    int sys = key_sys(vk, !up, alt, ctrl);
     if (vk)
         async_set(vk, !up);
-    alt_watch(vk, !up, nheld);
+    alt_watch(vk, !up, nheld || ctrl);
     post_key(t, sys ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : up ? WM_KEYUP : WM_KEYDOWN, vk,
              1 | (LPARAM)scan << 16 | (alt ? 1 << 29 : 0) | (up ? 0xC0000000 : 0));
 }
@@ -2225,7 +2252,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 /* F1: after the key, whatever the window does with that,
                  * DefWindowProc is asked for help */
                 if (out->message == WM_KEYDOWN && out->wParam == VK_F1 && out->hwnd)
-                    post_char(out->hwnd, WM_KEYF1, 0, 0);
+                    post_first(out->hwnd, WM_KEYF1, 0, 0);
             }
             return 1;
         }

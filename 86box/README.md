@@ -160,3 +160,28 @@ the driver flag clears during the intro and returns in the race.
 
 If 86Box complains about a device, send the error text: device names
 sometimes change between versions.
+
+## Debug registers
+
+By default 86Box ignores the breakpoints in DR0-DR7 on a 486 and later
+CPU: the registers can be written and read, but no debug exception comes.
+It then also clears the DE bit (EDX bit 2) of CPUID function 1. Up to
+version 6.0 this is fixed when 86Box is built (`DEBUGREGS486`, off). Later
+builds have an option among the machine settings, "Debug registers on 486
+and later processors", or in `86box.cfg`:
+
+    [Machine]
+    cpu_debug_regs_486 = 1
+
+This is all that stopped `DOSPRMPT /T` at DPMITEST's check 26 on every
+card. On 23 December 2026 the same disk ran in 86Box master 9a0c0ee
+(Pentium MMX, Rage Pro PCI):
+
+| `cpu_debug_regs_486` | DPMITEST | Result |
+|---|---|---|
+| 0 | before the change | `FAIL 26` in DOS and in the DOS window, `DOSPRMPT` ends at check 38 |
+| 1 | before the change | the watchpoint triggers, `DPMITEST: PASS`, `DOSPRMPT: PASS` |
+| 0 | current | "no watchpoint hit", `DPMITEST: PASS`, `DOSPRMPT: PASS` |
+
+Turn it on to check [the DPMI host's watchpoints](../docs/DOSRUN.md) or
+the hardware breakpoints of a debugger in 86Box.

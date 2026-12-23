@@ -344,10 +344,12 @@ PROCESS_END void hooks_thread_end(DWORD pid, DWORD tid)
         }
 }
 
+int cbt_quiet;                          /* menu.c makes a window that Windows 98 has all the time */
+
 /* wnd.c: a CBT event; nonzero means the hook forbids it */
 LRESULT hooks_cbt(int code, WPARAM wp, LPARAM lp)
 {
-    if (!cbt_hooks)
+    if (!cbt_hooks || cbt_quiet)
         return 0;
     int i = hook_next(WH_CBT, -1);
     return i >= 0 ? hook_call(i, code, wp, lp) : 0;

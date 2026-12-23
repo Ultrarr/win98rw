@@ -566,8 +566,12 @@ pm32:
         int     31h
         jc      .f26
         test    ax, 1
-        jz      .f26
-        mov     ax, 0B03h
+        jnz     .wphit
+        call    has_de                  ; a CPU without the debugging extensions
+        jc      .f26                    ; may be 86Box, whose debug registers do
+        mov     esi, msg_nowp           ; nothing by default: said, not failed
+        mov     [wp_msg], esi           ; (test-qemu.sh does not accept it)
+.wphit: mov     ax, 0B03h
         mov     bx, [wp_handle]
         int     31h
         mov     ax, 0B02h
@@ -585,7 +589,7 @@ pm32:
         jnc     .f26
         cmp     word [wpvar], 5
         jne     .f26
-        mov     esi, msg_wp
+        mov     esi, [wp_msg]
         call    print32
 
         mov     ax, 1683h               ; in a DOS VM (not the system VM):
@@ -1178,6 +1182,31 @@ dec32:  push    ecx
         pop     ecx
         ret
 
+; CF=1: CPUID reports the debugging extensions (DE, EDX bit 2)
+has_de: pushad
+        pushfd
+        pop     eax
+        mov     ecx, eax
+        xor     eax, 200000h            ; EFLAGS.ID: is there a CPUID?
+        push    eax
+        popfd
+        pushfd
+        pop     eax
+        xor     eax, ecx
+        test    eax, 200000h
+        jz      .no                     ; (test clears CF)
+        cpu     586
+        xor     eax, eax
+        cpuid
+        test    eax, eax
+        jz      .no
+        mov     eax, 1
+        cpuid
+        cpu     386
+        bt      edx, 2
+.no:    popad
+        ret
+
 print32:
         push    eax
         push    edx
@@ -1280,6 +1309,8 @@ msg_f23    db 'FAIL 23: DPMI memory limit of a DOS VM (0501h until refused, then
 msg_f24    db 'FAIL 24: a specific LDT descriptor (000Dh)', 13, 10, 0
 msg_f25    db 'FAIL 25: 0301h with words of the stack copied', 13, 10, 0
 msg_wp     db 'DPMITEST: a watchpoint (0B00h) triggered on a write', 13, 10, 0
+msg_nowp   db 'DPMITEST: no watchpoint hit (CPU without DE; 86Box: see docs/TESTING.md)', 13, 10, 0
+wp_msg     dd msg_wp
 msg_f26    db 'FAIL 26: debug watchpoints (0B00h-0B03h)', 13, 10, 0
 msg_title  db 'DPMITEST: INT 2Fh AX=168Eh sets the title its window reads', 13, 10, 0
 msg_f27    db 'FAIL 27: INT 2Fh AX=1681h/1682h/168Eh in a DOS VM', 13, 10, 0

@@ -113,33 +113,19 @@ static int focus_within(struct wnd *w)
     return f != NULL;
 }
 
-/* The window that becomes active goes on top, but it stays below hidden
- * windows if it is the first one that can be seen. Alone there already, it
- * hears nothing of it. */
-static HWND top_place(struct wnd *w)
-{
-    struct wnd *s = desktop->child, *last = NULL;
-    for (; s && s != w && (!ISVIS(s) || (TOPMOST(s) && !TOPMOST(w))); s = s->next)
-        last = s;
-    return s == w && last && TOPMOST(last) == TOPMOST(w) ? last->h : HWND_TOP;
-}
-
-static int on_top(struct wnd *w)
-{
-    struct wnd *s = desktop->child;
-    while (s && s != w && (!ISVIS(s) || (TOPMOST(s) && !TOPMOST(w))))
-        s = s->next;
-    return s == w && ISVIS(w);
-}
-
+static void focus_to(HWND h);
+static HWND focus_goal;                 /* SetFocus activates the window above this one */
+static HWND goal_met;                   /* and this one got the focus there */
 HWND prev_active;                       /* the window before it, for a dialog without an owner */
 
 void activate(struct wnd *w, int how)
 {
     int mouse = how & ACT_CLICK;
+    HWND goal_h = focus_goal;
+    focus_goal = NULL;                  /* not for one that a program activates meanwhile */
     while (w && ISCHILD(w))
         w = w->parent;
-    if (w == active_w || w == desktop)
+    if ((w == active_w && (w || !app_tid)) || w == desktop)
         return;
     if (!may_take_foreground(w, how))
         return;
@@ -197,8 +183,13 @@ void activate(struct wnd *w, int how)
     act_send(h, WM_QUERYNEWPALETTE, 0, 0);
     if (!(w = W(h)))
         return;
-    if (w->owner || w->owns || !on_top(w))
-        SetWindowPos(h, top_place(w), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    /* to the top: with a window to be seen above it, be it the taskbar, it
+     * hears of that each time; as the first one it stays below hidden ones */
+    struct wnd *top = desktop->child;
+    while (top && top != w && !ISVIS(top))
+        top = top->next;
+    if (top != w)
+        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     if (ntid != app_tid) {
         app_tid = ntid;
         activate_app(otid, FALSE, ntid);
@@ -210,10 +201,34 @@ void activate(struct wnd *w, int how)
     if (!(w = W(h)))
         return;
     act_send(h, WM_ACTIVATE, MAKEWPARAM(mouse ? WA_CLICKACTIVE : WA_ACTIVE, w->iconic), (LPARAM)(old ? old->h : NULL));
+    /* its default sets the focus; without that it comes here, from another
+     * window or with another thread's turn, and no hook hears of it. The
+     * window that SetFocus named gets it here too. */
+    struct wnd *goal = W(goal_h);
+    if ((w = W(h)) != NULL && w == active_w && !w->iconic && w->tid == MET()) {
+        if (goal && focus_w != goal) {
+            focus_to(goal_h);
+            goal_met = goal_h;
+        } else if (!goal && (focus_w ? !focus_within(w) : ntid != otid))
+            focus_to(h);
+    }
     if ((w = W(h)) != NULL && w->iconic && focus_w && !focus_within(w))
         SetFocus(NULL);                 /* minimized, it has none */
     if ((w = W(h)) != NULL && w->shell)
         shell_notify(HSHELL_WINDOWACTIVATED, h);
+}
+
+/* EndDialog has hidden dlg, the active window, which has no owner: nothing
+ * is active until it is destroyed, and no window hears of that */
+void activate_none(HWND dlg)
+{
+    struct wnd *w = W(dlg);
+    if (!w || active_w != w)
+        return;
+    w->ended = 1;
+    active_w = NULL;
+    focus_w = NULL;
+    app_tid = 0;
 }
 
 EXPORT HWND WINAPI SetActiveWindow(HWND h)
@@ -222,6 +237,14 @@ EXPORT HWND WINAPI SetActiveWindow(HWND h)
     struct wnd *w = W(h);
     if ((h && !w) || w == desktop)
         return NULL;
+    if (!w) {                           /* the next one of the thread, if there is one (Windows 98 SE) */
+        for (w = desktop->child; w; w = w->next)
+            if (w != active_w && w->tid == MET() && ISVIS(w) && !(w->style & WS_DISABLED) &&
+                !(w->exstyle & WS_EX_TOOLWINDOW) && !w->destroying)
+                break;
+        if (!w)
+            return o;
+    }
     activate(w, 0);
     return o;
 }
@@ -268,14 +291,26 @@ EXPORT HWND WINAPI SetFocus(HWND h)
         for (top = w; ISCHILD(top); top = top->parent)
             ;
         if (top != active_w) {
+            focus_goal = h;
+            goal_met = NULL;
             activate(top, 0);
             if (!(w = W(h)) || top != active_w)     /* the foreground lock kept it inactive */
                 return NULL;
             o = focus_w;                /* the activation gave it to the top window */
             oh = o ? o->h : NULL;
+            if (o == w || goal_met == h)
+                return oh;
         }
     } else if (hooks_cbt(HCBT_SETFOCUS, 0, (LPARAM)oh))
         return NULL;
+    focus_to(h);
+    return oh;
+}
+
+static void focus_to(HWND h)
+{
+    struct wnd *w = W(h), *o = focus_w;
+    HWND oh = o ? o->h : NULL;
     focus_w = w;
     if (!w)                             /* to nobody: told before the window hears it */
         ev(EVENT_OBJECT_FOCUS, NULL, OBJID_CLIENT, 0);
@@ -285,7 +320,6 @@ EXPORT HWND WINAPI SetFocus(HWND h)
         ev(EVENT_OBJECT_FOCUS, h, OBJID_CLIENT, 0);
     if (w && focus_w == w)
         SendMessageA(h, WM_SETFOCUS, (WPARAM)oh, 0);
-    return oh;
 }
 
 EXPORT HWND WINAPI GetCapture(void) { return capture_w ? capture_w->h : NULL; }

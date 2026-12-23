@@ -38,6 +38,8 @@ struct edit {
     struct lines ls;                /* where the lines start; n 0: to be found again */
     struct lines fresh;             /* lines_changed: the lines found again */
     struct undo un;
+    int late;                       /* the caret moves after the next WM_PAINT */
+    int still;                      /* the text changes: 1, the caret waits; 2, and has to move */
     int in_dlg;                     /* a dialog asked with a message (WM_GETDLGCODE): its keys are for us */
 };
 
@@ -462,20 +464,42 @@ static void update_bars(struct wnd *w)
     }
 }
 
+static void set_caret(struct wnd *w)
+{
+    struct edit *e = E(w);
+    int line = multi(w) ? line_of(e, e->caret) - e->top : 0, x = e->fmt.left + col_of(e, e->caret) - e->left;
+    if (x < e->fmt.left || x > e->fmt.right || line < 0 || line >= visible_lines(e))
+        SetCaretPos(-20000, -20000);                    /* scrolled away */
+    else
+        SetCaretPos(imax(imin(x, e->fmt.right - 2), e->fmt.left), e->fmt.top + line * e->lh);
+}
+/* Windows hides it while it does something: the WinEvents tell of that */
+static void caret_hush(struct wnd *w, int away)
+{
+    if (ev_hooks && E(w)->focus)
+        (away ? HideCaret : ShowCaret)(w->h);
+}
 static void place_caret(struct wnd *w)
 {
     struct edit *e = E(w);
     if (!e->focus)
         return;
-    int line = multi(w) ? line_of(e, e->caret) - e->top : 0, x = e->fmt.left + col_of(e, e->caret) - e->left;
-    if (ev_hooks)                                       /* WinEvents: off, moved, on again */
-        HideCaret(w->h);
-    if (x < e->fmt.left || x > e->fmt.right || line < 0 || line >= visible_lines(e))
-        SetCaretPos(-20000, -20000);                    /* scrolled away */
-    else
-        SetCaretPos(imax(imin(x, e->fmt.right - 2), e->fmt.left), e->fmt.top + line * e->lh);
-    if (ev_hooks)
-        ShowCaret(w->h);
+    if (e->still) {
+        e->still = 2;
+        return;
+    }
+    e->late = 0;
+    caret_hush(w, 1);
+    set_caret(w);
+    caret_hush(w, 0);
+}
+/* the caret that waited goes where it belongs */
+static void caret_moves(struct wnd *w)
+{
+    int was = E(w)->still;
+    E(w)->still = 0;
+    if (was == 2)
+        place_caret(w);
 }
 
 /* where the character starts that is at x, or the one after it with up */
@@ -672,13 +696,27 @@ static int tell(struct wnd *w, int code)
         notify_parent(w, code);
     return W(h) && E(w);
 }
-static int tell_changed(struct wnd *w) { return tell(w, EN_UPDATE) && tell(w, EN_CHANGE); }
-static int changed(struct wnd *w)
+/* the order of Windows: EN_UPDATE, the caret, EN_CHANGE, the WinEvent */
+static int tell_changed(struct wnd *w)
 {
     HWND h = w->h;
-    E(w)->modified = 1;
+    if (!tell(w, EN_UPDATE))
+        return 0;
+    int was = E(w)->still;
+    caret_moves(w);
+    if (!tell(w, EN_CHANGE))
+        return 0;
     ev(EVENT_OBJECT_VALUECHANGE, h, OBJID_CLIENT, 0);
-    return W(h) && E(w) && tell_changed(w);
+    if (!W(h) || !E(w))
+        return 0;
+    if (was)                            /* there may be more to change */
+        E(w)->still = 1;
+    return 1;
+}
+static int changed(struct wnd *w)
+{
+    E(w)->modified = 1;
+    return tell_changed(w);
 }
 
 static void no_undo(struct edit *e)
@@ -862,7 +900,7 @@ static int put_in(struct wnd *w, int a, const char *s, int n, int record, int fi
 
 /* EM_UNDO: takes out what was put in and puts back what was taken out.
  * Doing it again brings the other text back. */
-static LRESULT undo(struct wnd *w)
+static LRESULT undo_now(struct wnd *w)
 {
     struct edit *e = E(w);
     struct undo u = e->un;
@@ -904,11 +942,23 @@ static LRESULT undo(struct wnd *w)
     return 1;
 }
 
+static LRESULT undo(struct wnd *w)
+{
+    HWND h = w->h;
+    int in = E(w)->still;
+    if (!in)
+        E(w)->still = 1;
+    LRESULT r = undo_now(w);
+    if (!in && W(h) && E(w))
+        caret_moves(w);
+    return r;
+}
+
 enum { TYPED, BLOCK, BLOCK_NO_UNDO };       /* a key; a text from the program or the clipboard */
 
 /* puts s in the place of the selection, as far as the limit and the size
  * of the control let it */
-static void replace_sel(struct wnd *w, const char *s, int n, int how)
+static void replace_now(struct wnd *w, const char *s, int n, int how)
 {
     struct edit *e = E(w);
     int lo = sel_lo(e), hi = sel_hi(e), cut = lo < hi, record = how != BLOCK_NO_UNDO;
@@ -960,9 +1010,21 @@ static void replace_sel(struct wnd *w, const char *s, int n, int how)
         tell(w, EN_MAXTEXT);
 }
 
+static void replace_sel(struct wnd *w, const char *s, int n, int how)
+{
+    HWND h = w->h;
+    int in = E(w)->still;               /* the program does it while it hears EN_UPDATE */
+    if (!in)
+        E(w)->still = 1;
+    replace_now(w, s, n, how);
+    if (!in && W(h) && E(w))
+        caret_moves(w);
+}
+
 static void set_text(struct wnd *w, const char *s)
 {
     struct edit *e = E(w);
+    int in = e->still;
     int n = s ? (int)strlen(s) : 0;
     e->len = e->ls.n = 0;
     e->widest = -1;
@@ -970,18 +1032,19 @@ static void set_text(struct wnd *w, const char *s)
     e->caret = e->anchor = 0;
     e->top = e->left = 0;
     no_undo(e);
-    ev_quiet++;                         /* the caret moves once, below */
+    e->still = 1;
+    ev_quiet++;
     if (n)
         put_in(w, 0, s, n, 0, 1);
     ev_quiet--;
     e->caret = e->anchor = 0;
     e->top = e->left = 0;
     e->modified = 0;
-    HWND h = w->h;
-    if (w->created)
-        ev(EVENT_OBJECT_VALUECHANGE, h, OBJID_CLIENT, 0);
-    if (W(h) && E(w))
-        refresh(w);
+    refresh(w);
+    e->still = in;
+    e->late = e->focus;                 /* the caret moves when the text is drawn */
+    if (w->created && multi(w))
+        ev(EVENT_OBJECT_VALUECHANGE, w->h, OBJID_CLIENT, 0);
 }
 
 /* EM_FMTLINES: puts "\r\r\n" where a line is broken, or takes every one
@@ -1077,8 +1140,12 @@ static void clear_sel(struct wnd *w)
 {
     struct edit *e = E(w);
     if (sel_lo(e) != sel_hi(e) && !(w->style & ES_READONLY)) {
+        HWND h = w->h;
+        e->still = 1;
         take_out(w, sel_lo(e), sel_hi(e), 1);
         changed(w);
+        if (W(h) && E(w))
+            caret_moves(w);
     }
 }
 static void cut_sel(struct wnd *w)
@@ -1139,10 +1206,11 @@ static void edit_menu(struct wnd *w, LPARAM at)
 static void show_sel_moved(struct wnd *w, int had_sel)
 {
     struct edit *e = E(w);
-    if (show_caret_pos(w) || had_sel || sel_lo(e) != sel_hi(e)) {
+    int scrolled = show_caret_pos(w);
+    if (scrolled || had_sel || sel_lo(e) != sel_hi(e))
         InvalidateRect(w->h, NULL, FALSE);
+    if (scrolled)
         update_bars(w);
-    }
     place_caret(w);
 }
 
@@ -1473,6 +1541,8 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         HDC dc = BeginPaint(h, &ps);
         edit_paint(w, dc);
         EndPaint(h, &ps);
+        if (e->late)
+            place_caret(w);
         return 0;
     }
     case WM_SIZE:
@@ -1482,8 +1552,11 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETFOCUS:
         e->focus = 1;
         CreateCaret(h, NULL, 1, e->lh);
-        place_caret(w);
-        ShowCaret(h);
+        if (multi(w))
+            ShowCaret(h);
+        set_caret(w);
+        if (!multi(w))
+            ShowCaret(h);
         if (sel_lo(e) != sel_hi(e))
             InvalidateRect(h, NULL, FALSE);
         tell(w, EN_SETFOCUS);
@@ -1523,17 +1596,29 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             key_char(w, (int)(u8)wp);
         return 1;
     case WM_LBUTTONDOWN: {
-        if (w->style & ES_MULTILINE)    /* the order of Windows 98 */
+        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL), had = e->focus;
+        if (multi(w)) {                 /* the order of Windows 98 */
             SetCapture(h);
-        if (!e->focus)
+            move_to(w, p, (wp & MK_SHIFT) != 0);
+            if (!had)
+                SetFocus(h);
+            return 0;
+        }
+        if (!had)
             SetFocus(h);
-        if (!(w->style & ES_MULTILINE))
-            SetCapture(h);
-        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL);
+        if (!W(h) || !E(w))
+            return 0;
+        if (had)
+            caret_hush(w, 1);
+        SetCapture(h);
         move_to(w, p, (wp & MK_SHIFT) != 0);
+        if (had)
+            caret_hush(w, 0);
         return 0;
     }
     case WM_LBUTTONDBLCLK: {
+        if (!multi(w))
+            caret_hush(w, 1);
         SetCapture(h);
         int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL);
         int a = p, b = p;
@@ -1541,6 +1626,8 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         while (b < e->len && is_word(e->buf[b])) b++;
         e->anchor = a;
         move_to(w, b, 1);
+        if (!multi(w))
+            caret_hush(w, 0);
         return 0;
     }
     case WM_MOUSEMOVE:
@@ -1548,8 +1635,13 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             move_to(w, pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL), 1);
         return 0;
     case WM_LBUTTONUP:
-        if (GetCapture() == h)
+        if (GetCapture() == h) {
+            if (!multi(w))
+                caret_hush(w, 1);
             ReleaseCapture();
+            if (W(h) && E(w) && !multi(w))
+                caret_hush(w, 0);
+        }
         return 0;
     case WM_CONTEXTMENU:
         edit_menu(w, lp);

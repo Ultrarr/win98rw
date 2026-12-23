@@ -174,8 +174,9 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     SetWindowLongA(d, DWL_DLGPROC, (LONG)proc);
     SetWindowLongA(d, DWL_BASE_, MAKELONG(bx, by));
     /* WM_GETFONT already returns the template font during WM_SETFONT. */
-    if (style & DS_SETFONT) {
+    if (style & DS_SETFONT)
         SetWindowLongA(d, DWL_FONT_, (LONG)font);
+    if ((style & DS_SETFONT) && proc) { /* without a dialog procedure it hears neither this nor WM_INITDIALOG */
         SendMessageA(d, WM_SETFONT, (WPARAM)font, 0);
     }
 
@@ -225,16 +226,19 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         return NULL;
     /* a page of another dialog (DS_CONTROL) names no control and leaves the focus where it is */
     int page = (style & DS_CONTROL) != 0;
-    if (SendMessageA(d, WM_INITDIALOG, page ? 0 : (WPARAM)dlg_first_control(d), lp) && !page && IsWindow(d) &&
+    W(d)->dialog = 1;
+    if (proc && SendMessageA(d, WM_INITDIALOG, page ? 0 : (WPARAM)dlg_first_control(d), lp) && !page && IsWindow(d) &&
         !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED)) {
         HWND c = dlg_first_control(d);
         if (c)
             dlg_go_to(d, c);
         else
-            SetFocus(d);
+            dlg_first_focus(d);
     }
-    if (IsWindow(d) && (style & WS_VISIBLE) && !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED))
+    if (IsWindow(d) && (style & WS_VISIBLE) && !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED)) {
         ShowWindow(d, SW_SHOW);
+        UpdateWindow(d);
+    }
     return IsWindow(d) ? d : NULL;
 }
 
@@ -278,6 +282,7 @@ static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc
     }
     if (GetWindowWord(d, DWL_ENDED_) & DLG_ENDED) {         /* EndDialog in WM_INITDIALOG */
         INT_PTR r = GetWindowLongA(d, DWL_RESULT_);
+        ev(EVENT_SYSTEM_DIALOGEND, d, OBJID_WINDOW, 0);
         DestroyWindow(d);
         return r;
     }

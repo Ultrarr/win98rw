@@ -4449,8 +4449,71 @@ longest gaps of a busy peer process and the lateness of a 10 ms timer.
   still [read ahead](testing/win32.md#pauses-while-dlls-load) of the call: FM.EXE's first start held others up for
   64 and 68 ms (68 and 69 on main).
 - **Found on the way.** `InvertRect` of 80×30 pixels on the screen takes 0.8 ms (SE 0.01) and `DrawFocusRect` 1.15 ms (SE 0.08).
+  Done ([#651](https://github.com/Ultrarr/win98rw/pull/651)): [inverting rectangles](#inverting-rectangles).
 - **Compatibility.** `test-user32`, `test-gdi32`, `test-w16` and `test-shell` pass on the 486. Not run: a
   physical 486.
+
+### Inverting rectangles
+
+`InvertRect` and `DrawFocusRect` went through the loop for any brush and any raster operation, about 40
+instructions for four bytes, and `DrawFocusRect` made and deleted a pattern brush each time. Now an
+operation of the destination with one colour is `q & a ^ v` on whole dwords, `DSTINVERT` does not look at
+the brush, and the focus frame is drawn by GDI32 in [one call](cleanroom/inverting.md).
+[INVPROBE](testing/win32.md#inverting-rectangles), main with #649, the change and Windows 98 SE, 486 with
+20 MiB in QEMU, 8 bits a pixel, µs for one call:
+
+| | SE, no accelerator | Before | Now | SE, CIRRUSMM.DRV | Before | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| `InvertRect` 80×30 | 145 | 794 | 144 | 17 | 40 | 22 |
+| 16×16 | 53 | 240 | 54 | 17 | 40 | 23 |
+| 2×16, a caret | 37 | 198 | 32 | 17 | 207 | 42 |
+| 400×300 | 5000 | 26050 | 2550 | 50 | 50 | 0 |
+| 80×30 in a bitmap | 144 | 793 | 142 | 143 | 796 | 143 |
+| `DrawFocusRect` 80×30 | 262 | 1136 | 62 | 84 | 1216 | 62 |
+| 20×14 | 246 | 698 | 46 | 84 | 776 | 48 |
+| 400×300 | 470 | 8240 | 250 | 80 | 8640 | 260 |
+| 80×30 in a bitmap | 262 | 1128 | 60 | 260 | 1192 | 60 |
+| `PatBlt` `PATINVERT` 80×30 | 167 | 794 | 148 | 13 | 41 | 40 |
+| `InvertRgn` 80×30 | 143 | 795 | 108 | 24 | 41 | 22 |
+
+- **Without an accelerator** win98rw runs on VBE, SE on the plain frame buffer driver for QEMU's standard VGA.
+  Almost every row is now level with SE or ahead of it, at 16 bits too. At 32 bits `InvertRect` takes 466 µs (SE 380),
+  since GDI32 keeps the fourth byte 0. [All numbers](bench/inverting.json), with 16, 24 and 32 bits.
+- **With the driver** the chip inverts, and in QEMU it takes no time: the numbers are the price of the call. Narrow
+  columns and focus frames stay with the CPU, so a frame of 400×300 cost 260 µs (SE 80), as its sides
+  are 300 rows each. Done ([#654](https://github.com/Ultrarr/win98rw/pull/654)): [large frames](#large-focus-frames).
+- **In a program.** 500 times `FrameRect`, `InvertRect` and `DrawFocusRect` of [WNDGAP](#windows-and-drawing-of-user32) take 146 ms on
+  VBE (1024 before). GDIGAP's `fill-invert` went from 48 ms to 3. Their other rows moved by 3% at most, but for a few of under 40 ms.
+- **Pixels.** INVPROBE's 104 pictures at 8, 16, 24 and 32 bits have SE's sums, those at 8 and 16 bits with CIRRUSMM.DRV too. Before,
+  the focus frames differed: [the rules](cleanroom/inverting.md). DRAWSUM and PAINTTEST print the sums of the build before.
+- **Compatibility.** `test-gdi32`, `test-user32`, `test-w16`, `test-shell` and `test-ddraw-hal` pass on the 486. Not run: 86Box
+  (S3, GD5429) and a physical 486.
+
+### Large focus frames
+
+The sides of a focus frame were drawn a row at a time, with a look at the colour in each row. Now each of the two colours
+is one loop over every other row, and one that changes nothing is left out. At 24 and 32 bits the top and bottom
+use the same loop. The [same probe](testing/win32.md#inverting-rectangles) and machine, main with #651, the change and
+Windows 98 SE, 8 bits a pixel, µs for one `DrawFocusRect`:
+
+| | SE, no accelerator | Before | Now | SE, CIRRUSMM.DRV | Before | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| 20×14 | 246 | 46 | 44 | 84 | 48 | 46 |
+| 80×30 | 264 | 62 | 50 | 82 | 64 | 52 |
+| 100×100 | 308 | 112 | 54 | 84 | 112 | 56 |
+| 200×200 | 385 | 185 | 65 | 85 | 185 | 65 |
+| 400×300 | 470 | 260 | 75 | 85 | 265 | 80 |
+| 576×430 | 575 | 355 | 90 | 85 | 360 | 95 |
+| 576×20 | 306 | 70 | 64 | 84 | 72 | 64 |
+| 20×430 | 510 | 330 | 75 | 85 | 340 | 75 |
+
+- **Other depths.** At 16 bits 400×300 takes 85 µs on VBE (SE 525) and 95 with the driver (SE 85), 576×430 110 and 115
+  (SE 640 and 85). At 32 bits 400×300 takes 165 µs (SE 590). [All numbers](bench/inverting.json), under `large_frames`.
+- **With the driver** SE's time does not depend on the size, since the chip in QEMU takes no time: a real one does.
+- **Pixels.** The sums of the six new pictures at 8, 16, 24 and 32 bits are SE's, on the screen and in memory, those at 8 and 16 bits
+  with CIRRUSMM.DRV too, and so are still those of the 104 pictures of small rectangles.
+- **Compatibility.** `test-gdi32`, `test-user32`, `test-w16` and `test-shell` pass on the 486. Not run: 86Box
+  (S3, GD5429) and a physical 486.
 
 ### Long drawing calls
 
