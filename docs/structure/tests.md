@@ -82,6 +82,7 @@
 | `STKPROBE` | `tools/stkprobe/stkprobe.c` (`make test-exit`) | what a program's handlers get of its stack overflows, in 13 cases, [compared with Windows 98 SE](../testing/win32.md#a-programs-own-stack-overflow) |
 | `TASKPROB` | `tools/taskprobe/taskprobe.c` | who may take the foreground and which windows have a taskbar button, [compared with Windows 98 SE](../testing/shell.md#foreground-and-taskbar-buttons) |
 | `PENPROBE /T /C` | `tools/penprobe/penprobe.c` | compares GDI output for styled and wide pens with the [reference cases](../cleanroom/pens.md) |
+| `SCRPAINT` | `tools/scrpaint/scrpaint.c` | [drawing on the screen through the driver](../testing/gd5429.md#drawing-through-the-driver-h08d): pixels read back alone, beside a second process, across mode changes and full-screen DOS, `ScrollDC` |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
 | `KDRVTEST` | `tests/kdrvtest.c` | the kernel's services for chip drivers: the frame buffer mapped uncached, write combining and cached; with QEMU's edu device an interrupt acknowledged through its registers and DMA both ways through contiguous memory |

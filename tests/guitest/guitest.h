@@ -34,6 +34,9 @@ void test_defer(void);
 /* paints.c */
 void test_paints(void);
 
+/* scrolls.c */
+void test_scrolls(void);
+
 /* texts.c */
 void test_texts(void);
 

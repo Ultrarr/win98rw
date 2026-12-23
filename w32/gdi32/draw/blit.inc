@@ -416,6 +416,44 @@ static int band_stop(struct part *p, int dy, int bottom, int end)
     return 1;
 }
 
+/* A copy on one surface through a region of several rectangles: they go
+ * one at a time, each only when no other one still has to be read from it
+ * (the rectangles do not overlap, and all move the same way, so there is
+ * always such a one). The chip can then copy each. */
+static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int sy, DWORD rop)
+{
+    static struct rl all;               /* no turn is given in here */
+    rl_copy(&all, &d->eff);
+    RECT to, x;
+    rc_set(&to, dx, dy, dx + dw, dy + dh);
+    u8 done[RL_MAX];
+    int left = 0;
+    for (int i = 0; i < all.n; i++)
+        left += !(done[i] = !rc_and(&x, &all.r[i], &to));
+    for (; left; left--) {
+        int k = -1;
+        for (int i = 0; i < all.n && k < 0; i++) {
+            if (done[i])
+                continue;
+            k = i;
+            for (int j = 0; j < all.n && k >= 0; j++) {
+                RECT from = all.r[j];
+                rc_set(&from, from.left + sx - dx, from.top + sy - dy, from.right + sx - dx, from.bottom + sy - dy);
+                if (j != i && !done[j] && rc_and(&x, &from, &all.r[i]))
+                    k = -1;
+            }
+        }
+        if (k < 0)
+            for (k = 0; done[k]; k++)
+                ;
+        done[k] = 1;
+        d->eff.n = 1;
+        d->eff.r[0] = all.r[k];
+        blit(d, dx, dy, dw, dh, d->s, d, sx, sy, dw, dh, rop, NULL);
+    }
+    rl_copy(&d->eff, &all);
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -436,6 +474,10 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     if (sw < 0) { sx += sw; sw = -sw; }
     if (sh < 0) { sy += sh; sh = -sh; }
     struct surf *ds = dd->s;
+    if (src == ds && dd->eff.n > 1 && dw == sw && dh == sh && !fx && !fy) {
+        blit_rects(dd, dx, dy, dw, dh, sx, sy, rop);
+        return;
+    }
     if ((drv_on || accel_on) && src == ds && ds->is_screen && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
         dd->eff.n == 1) {
         RECT x, full;

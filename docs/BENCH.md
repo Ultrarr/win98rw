@@ -4311,7 +4311,7 @@ The longest gaps, ms.
   the change also has the faster text calls of #573). Boot varied by 0.5 s on main alone.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
-  heap on main and on the change with the distribution's compiler and QEMU 8.2.2. Not run: a GD5429 on 86Box, a physical 486.
+  heap on main and on the change with the distribution's compiler and QEMU 8.2.2. The [GD5429 on 86Box](testing/gd5429.md#drawing-through-the-driver-h08d) followed. Not run: a physical 486.
 
 ### Long drawing calls
 
@@ -4364,7 +4364,7 @@ blits take 1134 (1111).
 - **Compatibility.** `test-gdi32`, `test-user32` (also with forced switches), `test-w16` and
   `test-shell` passed on the 486 build. `test-ddraw-hal` failed in the same check of the
   driver's heap on main and on the change with the distribution's compiler and QEMU 8.2.2.
-  Not run: a GD5429 on 86Box, a physical 486.
+  The [GD5429 on 86Box](testing/gd5429.md#drawing-through-the-driver-h08d) followed. Not run: a physical 486.
 
 ### Lines of an EDIT control
 

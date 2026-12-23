@@ -178,6 +178,54 @@ static void test_colours(HDC screen)
     }
 }
 
+/* A bitmap copied onto itself through a region of several rectangles: each
+ * pixel is the one that was there before the copy, in every direction. */
+static void test_self(HDC screen)
+{
+    static const int depths[] = { 8, 16, 24, 32 };
+    for (int i = 0; i < 4 * 9 * 2; i++) {
+        BYTE *bits, *was;
+        int bpp = depths[i / 18], dx = (i / 2 % 3 - 1) * 7, dy = (i / 6 % 3 - 1) * 9;
+        DWORD rop = i & 1 ? SRCINVERT : SRCCOPY;
+        HDC dc = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen), want = CreateCompatibleDC(screen);
+        HBITMAP a = section(screen, bpp, &bits), b = section(screen, bpp, &was), c = section(screen, bpp, &was);
+        HRGN rgn = CreateRectRgn(0, 0, W, H), hole = CreateRectRgn(60, 30, 110, 70), more = CreateRectRgn(90, 60, 150, 100);
+        if (!dc || !src || !want || !a || !b || !c || !rgn || !hole || !more)
+            fail(247, "bitmaps to copy onto themselves");
+        HGDIOBJ o1 = SelectObject(dc, a), o2 = SelectObject(src, b), o3 = SelectObject(want, c);
+        CombineRgn(rgn, rgn, hole, RGN_DIFF);
+        CombineRgn(rgn, rgn, more, RGN_DIFF);
+        StretchDIBits(src, 0, 0, W, H, 0, 0, PW, PH, photo8, (BITMAPINFO *)&bi8, DIB_RGB_COLORS, SRCCOPY);
+        BitBlt(dc, 0, 0, W, H, src, 0, 0, SRCCOPY);
+        BitBlt(want, 0, 0, W, H, src, 0, 0, SRCCOPY);
+        SelectClipRgn(dc, rgn);
+        SelectClipRgn(want, rgn);
+        BitBlt(dc, 10 + dx, 10 + dy, W - 20, H - 20, dc, 10, 10, rop);
+        BitBlt(want, 10 + dx, 10 + dy, W - 20, H - 20, src, 10, 10, rop);
+        for (int y = 0; y < H; y += 3)
+            for (int x = i % 5; x < W; x += 5) {
+                COLORREF w = GetPixel(want, x, y), got = GetPixel(dc, x, y);
+                if (got != w) {
+                    char m[120];
+                    wsprintfA(m, "a copy onto itself by %d,%d at %d bits a pixel, %d,%d: %lx, not %lx", dx, dy, bpp, x, y, got, w);
+                    fail(247, m);
+                }
+            }
+        SelectObject(dc, o1);
+        SelectObject(src, o2);
+        SelectObject(want, o3);
+        DeleteDC(dc);
+        DeleteDC(src);
+        DeleteDC(want);
+        DeleteObject(a);
+        DeleteObject(b);
+        DeleteObject(c);
+        DeleteObject(rgn);
+        DeleteObject(hole);
+        DeleteObject(more);
+    }
+}
+
 /* Lines, polygons, fills and raster operations with random corners, one
  * sum for each kind. MORE=n draws n times as many of them. */
 #ifndef MORE
@@ -579,6 +627,7 @@ void test_paints(void)
         DeleteObject(r);
     }
     test_colours(screen);
+    test_self(screen);
     static const int depths[] = { 8, 16, 24, 32, 1, 4 };
     static DWORD want[8][CASES], got[CASES], shapes[12][SHAPES], shape[SHAPES];
     DWORD id;

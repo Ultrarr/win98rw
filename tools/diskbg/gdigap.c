@@ -377,7 +377,8 @@ void WINAPI start(void)
     check(CreateProcessA("C:\\GDIGAP.EXE", cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "peer");
     while (!s->ready)
         Sleep(1);
-    HANDLE tick = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
+    DWORD id;                           /* Windows 98 wants a place for it */
+    HANDLE tick = CreateThread(NULL, 0, ticker, NULL, 0, &id);
     check(tick && SetThreadPriority(tick, THREAD_PRIORITY_TIME_CRITICAL), "ticker");
     run(1);
     s->stop = quit = 1;

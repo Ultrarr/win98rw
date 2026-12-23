@@ -9,6 +9,7 @@ typedef uint8_t u8;
 
 /* A DPMI mapping starts on a page, not necessarily on a bank. */
 #define BASE 0xb8266000u
+#define PAGE 0x5000u                    /* stands in while a DOS program has the screen */
 static u32 pte[256], pages, fail;
 static u8 index_reg, gr[256];
 
@@ -30,8 +31,8 @@ static void outb(u16 port, u8 value)
 static int mm_map_user(u32 lin, u32 phys, int writable)
 {
     u32 i = (lin - BASE) >> 12;
-    assert(!(lin & 4095) && i < pages && writable && !pte[i]);
-    assert(phys >= 0xa0000 && phys < 0xb0000);
+    assert(!(lin & 4095) && i < pages && writable);
+    assert(phys == PAGE || (phys >= 0xa0000 && phys < 0xb0000));
     if (fail == lin)
         return 0;
     pte[i] = phys;
@@ -55,6 +56,21 @@ static void access_byte(u32 off)
     u32 bank = gr[9 + (aperture >> 15)];
     assert(off == (bank << ((gr[11] & 32) ? 14 : 12)) + (aperture & 32767));
     assert(index_reg == 0x31 && (gr[11] & 1));
+}
+
+/* one instruction with these operands ends after a few faults */
+static void instruction(u32 a, u32 b)
+{
+    u32 at[4] = { a, a + 3, b, b + 3 };
+    for (int faults = 0, i = 0; i < 4; i++)
+        if (!pte[at[i] >> 12]) {
+            assert(++faults < 12);
+            /* the second half is reported by where its page starts */
+            assert(vflat_map(BASE + ((i & 1) ? at[i] & ~4095u : at[i])));
+            i = -1;
+        }
+    for (int i = 0; i < 4; i++)
+        access_byte(at[i]);
 }
 
 int main(void)
@@ -84,6 +100,26 @@ int main(void)
             assert(!pte[i]);
         fail = 0;
         access_byte(17);
+        /* away: every page of it is the one page, the card is left alone */
+        u8 was[256];
+        memcpy(was, gr, sizeof was);
+        vflat_stand_in(PAGE);
+        for (u32 i = 0; i < pages; i++)
+            assert(!pte[i]);
+        for (u32 i = 0; i < flat.size; i += 4096) {
+            if (!pte[i >> 12])
+                assert(vflat_map(BASE + i));
+            assert(pte[i >> 12] == PAGE);
+        }
+        assert(!memcmp(was, gr, sizeof was) && index_reg == 0x31);
+        vflat_stand_in(0);
+        access_byte(17);
+        access_byte(flat.size - 1);
+        /* operands across the edges of banks, near and far from each other */
+        for (u32 a = 4096; a < flat.size - 4096; a += 4096)
+            for (u32 b = 4096; b < flat.size - 4096; b += 4096)
+                for (u32 d = 0; d < 4; d++)
+                    instruction(a - d, b - 2);
         vflat_invalidate();
     }
     return 0;

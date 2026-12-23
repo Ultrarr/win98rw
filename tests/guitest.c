@@ -1648,6 +1648,7 @@ void __stdcall start(void)
     test_sends();
     test_defer();
     test_paints();
+    test_scrolls();
     test_edits(w);
     test_texts();
     test_limits(inst);
