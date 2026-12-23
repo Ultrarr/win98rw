@@ -218,7 +218,7 @@ failure in an active driver or game.
 | H14 | Done ([#599](https://github.com/Ultrarr/win98rw/pull/599)) | [Tree view and image lists follow Windows 98 SE](../testing/win32.md#common-controls): item states, expansion, rectangles, notifications, label editing, typed words and drawing of the tree; drawing, blending, drag images and the [stream format](../cleanroom/imagelist-stream.md) of the lists. `comctl32:treeview` 314 → 10 failures (SE 11), `comctl32:imagelist` 523 → 37 (SE 208). GUITEST check 265 keeps it. |
 | H15 | Done ([#595](https://github.com/Ultrarr/win98rw/pull/595)) | [Dialogs and menus follow Windows 98 SE](../testing/win32.md#dialogs-and-menus): the order of messages around a modal dialog, `WM_QUIT` and `DestroyWindow` in its loop, the default button, item states and ids, the system menu as part of the bar, Alt alone. `user32:dialog` 287 → 80 failures, `user32:menu` 1046 → 411 (SE 462). GUITEST checks 220 and 237 keep it. |
 | H16 | Open; lists done ([#601](https://github.com/Ultrarr/win98rw/pull/601)) | [List boxes and combo boxes follow Windows 98 SE](../testing/win32.md#list-boxes-and-combo-boxes): `user32:listbox` 436 → 82 failures (SE 120), `user32:combo` 125 → 35 (SE 57). Open are the other counts above SE's that end no program: `sysparams` 187 (78), `dce` 60 (11), `win` 5273 (SE crashes in it), `brush` 525 (100), `path` 940 (67), `clipping` 33 (6), `listview` 425 (37), `monthcal` 44 (3), `mailslot` 91 (56). Take one test at a time and compare the failing lines with SE. |
-| H17 | Done ([#602](https://github.com/Ultrarr/win98rw/pull/602)) | [The menu of an EDIT control](../testing/win32.md#the-menu-of-an-edit-control) as on Windows 98 SE: items, states, place, keys, English and Russian. [Buttons and the focus](../testing/win32.md#buttons-and-the-focus): `BM_CLICK` takes the focus, a radio button tells of the focus, `BM_SETCHECK` by kind, no control in `WM_INITDIALOG` of a page. GUITEST checks 12 and 13 keep them. Left: `GetNextDlgTabItem` in a dialog without tab stops. |
+| H17 | Done ([#602](https://github.com/Ultrarr/win98rw/pull/602)) | [The menu of an EDIT control](../testing/win32.md#the-menu-of-an-edit-control) as on Windows 98 SE: items, states, place, keys, English and Russian. [Buttons and the focus](../testing/win32.md#buttons-and-the-focus): `BM_CLICK` takes the focus, a radio button tells of the focus, `BM_SETCHECK` by kind, no control in `WM_INITDIALOG` of a page. GUITEST checks 12 and 13 keep them. A program ended with its menu open no longer stops the menus of the others. Left: `GetNextDlgTabItem` in a dialog without tab stops. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -540,8 +540,11 @@ does for pictures. Not started:
   437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
   [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
   3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
-- **Writing files.** A new file of 5 MB takes 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That is now most of
-  what SCRPAINT takes longer in all. Not started.
+- **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
+  what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
+  32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
+  Left: SE's cache also keeps more of what was read; a thread that only calls `GetTickCount` can hold up another one's disk wait;
+  a physical disk.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

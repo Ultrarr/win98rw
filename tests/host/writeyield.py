@@ -23,6 +23,7 @@ def extract():
         yield macro_line(header, name)
     source = (ROOT / path).read_text(encoding="utf-8")
     yield macro_line(source, "KIO_CHUNK")
+    yield macro_line(source, "KIO_TURN_MS")
     for start, stop in [
         ("LOCALCALL DWORD dos_err(", "\n}\n"),
         ("static u32 io_watches;", "\n}\n"),

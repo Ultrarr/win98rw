@@ -5814,6 +5814,55 @@ driver has been seen to block inside DeviceIoControl. That remains a
 condition for enabling this path, together with separate compatibility
 and cost checks.
 
+### Writing files
+
+SCRPAINT on the [86Box GD5429](testing/gd5429.md#where-the-time-went) spent most of what it takes longer than Windows 98 SE in writing its
+picture file. WRITESPD ([how to run](testing/win32.md#writing-files)) times such writes on the same machine: PVI-486SP3C,
+Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](bench/file-write.json). Milliseconds, all / of them in `WriteFile`.
+
+| | SE | main | 32-bit PIO alone | Now |
+|---|---:|---:|---:|---:|
+| 18 pictures of 288000 bytes with 180 ms of work after each | 3781 / 147 | 5751 / 2487 | 5166 / 1900 | 4476 / 641 |
+| One picture | 4 | 115 | 82 | 8 |
+| 5 MB in calls of 4096 bytes | 245 | 2386 | 1797 | 348 |
+| 5 MB in calls of 32768 | 150 | 2447 | 1870 | 195 |
+| 5 MB over an old file, 65536 | 135 | 2147 | 1537 | 178 |
+| 5 MB in calls of 1 MiB | 140 | 2118 | 1520 | 189 |
+| `CopyFile` of 5 MB | 1135 | 4364 | 3043 | 1436 |
+| 100 files of 8 KB | 185 | 370 | 306 | 117 |
+| 10 s of work after 5 MB | 10661 | 10107 | 10068 | 10836 |
+
+- **Where the time went.** Both write to the disk at the same speed, about 2 MB/s, all of it the CPU's (PIO). SE keeps the whole
+  file in its cache, which takes the memory that is free, and begins to write after about a second. That then costs
+  the program 0.7 s in 10. Our cache of 640 KiB sent every write of 80 KiB or more past itself and let the
+  program wait, and a smaller one once half of the cache was changed. That is as old as the cache: the
+  [flush in the background](#h02b-flush-in-the-background) (#587) did not change this path.
+- **Now** the cache [borrows free memory for changes](cleanroom/disk.md#3-the-cache-bcachec), up to 5 MB on 20 MiB, and gives it back when somebody
+  needs it, and PIO moves 32 bits at a time where the controller takes that. A flush right after costs what is left to write: 1.3 s
+  after 5 MB, SE 2.6 s.
+- **SCRPAINT.** The first 18 pictures at 8 and 16 bits take 4873 and 6028 ms, on SE 4858 and 5875, on main 6072 and 7236. Of that
+  writing the file is 685 and 642, on SE 94 and 1073, on main 2498 and 2493.
+- **Other programs.** `scripts/flushgap.sh` (QEMU, 12 ms a seek, 1536 KiB/s), three runs of each build, next to a busy peer:
+
+| | Write, main | Now | Longest gap, main | Now | Write plus flush, main | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 MiB in 32 KiB calls | 713–731 | 2–4 | 73–77 | 2–4 | 909–932 | 787–811 |
+| 1 MiB in 128 KiB calls | 819–837 | 2–3 | 48–61 | 2–3 | 860–878 | 824–835 |
+| 1 MiB in one call | 825–833 | 1–3 | 49–51 | 1–4 | 866–873 | 786–800 |
+
+  Alone the sums are 803–853 in place of 814–1007, except 256 KiB: 282–286, was 261–265. The gaps of all flushes stay at 1–4 ms.
+- **Memory right after.** WRITESPD `memory` writes 5 MB and at once uses 13.5 MB of the 14 that are free. On main the write took 4 s (10 s
+  next to a busy thread) and the memory 0.02 to 0.2 s. Now the write takes 0.1 to 0.2 and the memory 3.3 to 5.2, since the
+  changes have to be on the disk first. The longest gap of the busy thread is 87 ms, once 274 (at first it was 4451, in one piece).
+- **Safety.** [diskfault.sh](testing/win32.md#disk-faults) passed on its three parts, also with 8 MiB: errors are reported and nothing is lost. After
+  a stop without a shutdown `fsck.fat` found nothing and every flushed file was whole. `cachetest` with borrowed memory found a commit
+  that said success too early when a held sector moved. It is fixed.
+- **8 MiB**: nothing to borrow, so nothing changed but the 32-bit transfers.
+- **Cost.** On the [bench](#results), 486 profile: writing 256 KiB 11.18 → 11.38 ms, reading 7.59 → 7.46, the rest within 1%.
+- **Left.** While it writes in the background, the PIO disk takes CPU time from the program: 0.4 s of the pictures' 3.2 s of work, SE less.
+  A thread that does nothing but call `GetTickCount` can keep another thread of its process waiting for the disk, before and after this change.
+  With DMA the wait was shorter from the start and was not measured. Not run: a physical disk. USB disks and volumes of IFSMgr's have their own paths.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

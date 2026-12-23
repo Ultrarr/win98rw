@@ -229,6 +229,7 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
 #define GONE(w) (tid ? (w)->tid == tid : (w)->pid == pid)
 PROCESS_END static void end_windows(DWORD pid, DWORD tid)
 {
+    menu_end(pid, tid);             /* first: destroying its windows looks at the menu */
     u8 few[256], *doomed = few;
     if (wins_top > (int)sizeof few && !(doomed = mem_alloc_raw((unsigned)wins_top)))
         doomed = few;               /* no memory: only the first ones go now */

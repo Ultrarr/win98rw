@@ -270,6 +270,7 @@ const struct cpl_opt cpl_opts[] = {
     /* the kernel, read when it starts */
     CH(DISK, GEN, 1, "ON|BIOS", 0),
     CH(IDEDMA, GEN, 1, "AUTO|ON|OFF", 0),
+    CH(IDE32, GEN, 1, "AUTO|OFF", 0),
     CH(DISKWAIT, GEN, 1, "ON|OFF", 0),
     NUM(VCACHE, GEN, 1, 256, 32, 4096),
     CH(USB, GEN, 1, "ON|OFF", 0),
