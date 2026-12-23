@@ -21,11 +21,12 @@
 #include "kernel.h"
 #include "ios.h"
 #include "ifsfsd.h"
+#include "ifs.h"
 
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
 
 #define BLK 2048
-#define MAX_VOL 8
+#define MAX_VOL CDDISK_MAX
 #define MAX_TRACKS 99
 #define CDA 0x80000000u             /* the "extent" of an audio track's file: this, and the track's index */
 #define CDA_SIZE 44
@@ -531,6 +532,72 @@ void isofs_probe(u32 fh, u32 pos, u32 n)
     }
 }
 
+/* -------------------------------------------------- pages of files (fmap.c)
+ *
+ * A volume is a disk of the cache (kfs.h, DISK_CD0), in sectors of 512
+ * bytes. Its sectors stay right when another disc is in the drive: rd()
+ * takes no blocks from that one, and v_disconnect drops them. */
+
+u64 isodisk_sectors(u32 i)
+{
+    return i < MAX_VOL && vols[i].used ? (u64)vols[i].blocks * (BLK / 512) : 0;
+}
+
+int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write)
+{
+    static u8 one[BLK];             /* a block of which only some sectors are wanted */
+    if (write || lba + n > isodisk_sectors(i))
+        return -1;
+    struct ivol *v = &vols[i];
+    u8 *p = buf;
+    u32 s = (u32)lba;
+    while (n) {
+        u32 o = s % (BLK / 512), k;
+        if (o || n < BLK / 512) {
+            k = BLK / 512 - o < n ? BLK / 512 - o : n;
+            if (rd(v, s / (BLK / 512), 1, one))
+                return -1;
+            memcpy(p, one + o * 512, k * 512);
+        } else {
+            k = n - n % (BLK / 512);
+            if (rd(v, s / (BLK / 512), k / (BLK / 512), p))
+                return -1;
+        }
+        s += k, n -= k, p += k * 512;
+    }
+    return 0;
+}
+
+int isodisk_probe(u32 vol, u32 lba, u32 n)
+{
+    struct ivol *v = &vols[vol];
+    int i = ios_drive_atapi(v->drive);
+    u32 b = lba / (BLK / 512), k = (lba + n + BLK / 512 - 1) / (BLK / 512) - b;
+    /* a disc that may be another one is looked at first (rd) */
+    if (i < 0 || !ios_vrp_current(v->vrp) || (v->vrp->event_flags & VRP_ef_media_uncertain) ||
+        kio_has(KIO_CD + (u32)i, b, k))
+        return 1;
+    kio_miss(KIO_CD + (u32)i, b, k);
+    return 0;
+}
+
+/* Where file fh's data are on its volume's disk (first sector, bytes): 0,
+ * or -1 if its pages cannot come from it (an audio track's file, a drive
+ * the kernel's ATAPI driver does not run) */
+int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size)
+{
+    struct fil *f = (struct fil *)fh;
+    if ((f->extent & CDA) || ios_drive_atapi(f->v->drive) < 0 || !f->size || f->extent >= f->v->blocks ||
+        (f->size + BLK - 1) / BLK > f->v->blocks - f->extent)
+        return -1;
+    *i = (u32)(f->v - vols);
+    *lba = f->extent * (BLK / 512);
+    *size = f->size;
+    return 0;
+}
+
+const u16 *isofs_label(u32 rh) { return ((struct ivol *)rh)->label; }
+
 static int f_write(struct ioreq *ir) { return fail(ir, E_ACC); }
 
 static int f_seek(struct ioreq *ir)
@@ -794,7 +861,9 @@ static int v_query(struct ioreq *ir)
 /* IFSMgr is done with the volume */
 static int v_disconnect(struct ioreq *ir)
 {
-    ((struct ivol *)ir->rh)->used = 0;
+    struct ivol *v = (struct ivol *)ir->rh;
+    isodisk_gone((u32)(v - vols));
+    v->used = 0;
     return 0;
 }
 

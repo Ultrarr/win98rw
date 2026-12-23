@@ -479,7 +479,7 @@ EXPORT VOID WINAPI W98RW_Reply(DWORD tid) { k32_reply(tid); }
  * for messages (W98RW_ThreadAlive); a thread that has not done so for ms
  * and does not wait in k32_wait (where messages sent to it are taken) is
  * hung. A thread that waits for an object takes sent messages there too,
- * so it is not. */
+ * so it is not; one stopped until a disc is back (k32_wait_stopped) is. */
 EXPORT VOID WINAPI W98RW_ThreadAlive(void)
 {
     if (hint)
@@ -488,7 +488,7 @@ EXPORT VOID WINAPI W98RW_ThreadAlive(void)
 EXPORT BOOL WINAPI W98RW_ThreadHung(DWORD tid, DWORD ms)
 {
     struct thread *t = thread_of(tid);
-    return t && hint && !t->waiting && (int)(hint->ms - t->alive_ms) >= (int)ms;
+    return t && hint && (t->stopped || (!t->waiting && (int)(hint->ms - t->alive_ms) >= (int)ms));
 }
 
 /* Not run at all until the count at n is no longer seen, or *also (if
@@ -513,6 +513,30 @@ static void wait_count(const volatile u32 *n, u32 seen, u32 bit, const volatile 
         take_sent();
         run_hooks();
     }
+}
+
+/* The thread stops in the middle of an instruction of the program until
+ * thread tid has ended (exc.c, disc_box). It cannot run a window procedure
+ * now, so it takes no sent messages and counts as hung: USER32 does not
+ * wait for it. */
+void k32_wait_stopped(DWORD tid)
+{
+    struct thread *t = k32_self();
+    t->stopped = 1;
+    while (thread_of(tid)) {
+        t->waiting = 1;
+        nwaiting++;
+        u32 b = 50, c = 0, d = 0;
+        while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
+            idle();
+            run_hooks();
+            b = 50;
+            c = 2;
+        }
+        t->waiting = 0;
+        nwaiting--;
+    }
+    t->stopped = 0;
 }
 
 /* The Close Program thread (USER32) waits here, not run at all, until

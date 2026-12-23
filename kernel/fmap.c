@@ -19,8 +19,13 @@
  * memory: on Windows 98 too, a program's pages come from its file (VMM's
  * pager for PE images), and its code is never written to WIN386.SWP.
  *
- * Files: those on the kernel's FAT drives (kfs.c); a program on a CD or on
- * a drive DOS serves is read whole by the loader as before. A file whose
+ * Files: those on the kernel's FAT drives (kfs.c) and on CD-ROMs that the
+ * kernel's own drivers read (isofs.c, ata.c); a program on a drive DOS or a
+ * VxD serves is read whole by the loader as before. A file on a CD is one
+ * run of its volume, which stays known while pages come from it: another
+ * disc's data are never taken for its own. Its clean pages do go to the
+ * swap file, since the disc may be gone when they are touched next, and
+ * the drive is slower than the disk. A file whose
  * pages are a program's image (306h EDX bit 31) is not written while they
  * are used (an open for writing gets the sharing error, as on Windows 98);
  * a file mapping's file may be, and its pages follow (a page not read yet
@@ -35,13 +40,17 @@
  * mm_user_hold), so that does not happen in practice. */
 #include "kernel.h"
 #include "kfs.h"
+#include "ifs.h"
 #include "../common/vendor/process.h"
 
 #define MAX_FILES 64
 #define AHEAD 63                    /* sectors read after a page's first one (32 KiB in all) */
+#define CD_AHEAD 123                /* on a CD: one command (31 blocks), a seek there takes so long */
 
 struct ffile {
-    void *node;                     /* kfs.c's node, one reference held; NULL: free */
+    void *node;                     /* kfs.c's node, one reference held */
+    void *vol;                      /* or a CD's volume, held; both NULL: free */
+    u32 size;                       /* of a CD's file; its place is ext[0] */
     u32 segs;                       /* segments that use it */
     u32 images;                     /* of them, a program's image */
     struct swext *ext;              /* runs on the disk (NULL: to be found) */
@@ -75,15 +84,29 @@ static void file_drop_runs(struct ffile *f)
     f->next = 0;
 }
 
+static int file_used(const struct ffile *f) { return f->node || f->vol; }
+
+/* nothing uses it any more: the node or the volume goes */
+static void file_free(struct ffile *f)
+{
+    file_drop_runs(f);
+    if (f->vol)
+        ifs_vol_put(f->vol);
+    else {
+        kfs_node_flags(f->node, 0, 0);
+        kfs_node_release(f->node);
+    }
+    f->node = f->vol = NULL;
+}
+
 static void file_release(struct ffile *f)
 {
-    if (--f->segs)
-        return;
-    file_drop_runs(f);
-    kfs_node_flags(f->node, 0, 0);
-    kfs_node_release(f->node);
-    f->node = NULL;
+    if (!--f->segs)
+        file_free(f);
 }
+
+static int file_readable(const struct ffile *f) { return f->vol || kfs_node_readable(f->node); }
+static u32 file_size(const struct ffile *f) { return f->vol ? f->size : kfs_node_size(f->node); }
 
 void fmap_unref(u32 id)
 {
@@ -91,7 +114,7 @@ void fmap_unref(u32 id)
     if (--s->refs)
         return;
     struct ffile *f = &files[s->file - 1];
-    if (s->image && !--f->images)
+    if (s->image && !--f->images && f->node)
         kfs_node_flags(f->node, 0, 1);
     file_release(f);
     if (id - 1 < seg_hint)
@@ -104,14 +127,15 @@ void fmap_unref(u32 id)
 void fmap_file_changed(void *node)
 {
     for (u32 i = 0; i < MAX_FILES; i++)
-        if (files[i].node == node)
+        if (files[i].node && files[i].node == node)
             file_drop_runs(&files[i]);
 }
 
 int fmap_rereadable(u32 id)
 {
     struct fseg *s = seg_of(id);
-    return kfs_node_readable(files[s->file - 1].node);
+    struct ffile *f = &files[s->file - 1];
+    return f->node && kfs_node_readable(f->node);
 }
 
 static int find_runs(struct ffile *f)
@@ -134,6 +158,39 @@ static int find_runs(struct ffile *f)
     return 0;
 }
 
+/* The same of a file on a CD: whole blocks of 2048 bytes, the drive reads
+ * no less. Where a scratch makes the long read fail, the blocks that are
+ * needed are read alone, and so are the others of that run later on: a
+ * drive takes seconds to give a block up. */
+static int cd_sectors(struct ffile *f, u32 fsec, u32 nsec, u8 *dst)
+{
+    static u32 bad_dev, bad_lba, bad_n;     /* the last long read that failed */
+    u32 size = f->ext[0].n, end = fsec + nsec;
+    if (end > size)
+        return -1;
+    for (u32 b = fsec & ~3u; b < end; b += 4)
+        for (u32 s = b; s < b + 4 && s < end; s++) {
+            u32 left = size - s - 1, one = 3 - (s - b), ahead = CD_AHEAD - (s - b), lba = f->ext[0].lba + s;
+            if (f->dev == bad_dev && lba - bad_lba < bad_n)
+                ahead = one;
+            struct bcb *c = bc_get(f->dev, lba, left < ahead ? left : ahead);
+            if (!c && !kio_probing && ahead > one) {
+                bad_dev = f->dev;
+                bad_lba = lba;
+                bad_n = ahead + 1;
+                c = bc_get(f->dev, lba, left < one ? left : one);
+            }
+            if (!c)
+                return -1;
+            if (s >= fsec) {
+                memcpy(dst, c->data, 512);
+                dst += 512;
+            }
+            bc_put(c);
+        }
+    return 0;
+}
+
 /* nsec sectors of the file from file sector fsec into dst through the
  * cache; the first miss reads up to AHEAD sectors after it */
 static int file_sectors(struct ffile *f, u32 fsec, u32 nsec, u8 *dst)
@@ -141,6 +198,8 @@ static int file_sectors(struct ffile *f, u32 fsec, u32 nsec, u8 *dst)
     u32 lo = 0, hi = f->next;
     if (!hi)
         return -1;
+    if (f->vol)
+        return cd_sectors(f, fsec, nsec, dst);
     while (hi - lo > 1) {
         u32 mid = (lo + hi) / 2;
         if (f->ext[mid].fsec <= fsec)
@@ -172,7 +231,7 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
     (void)user;
     struct fseg *s = seg_of(id);
     struct ffile *f = &files[s->file - 1];
-    if (bc_busy() || ata_sync_busy() || !kfs_node_readable(f->node)) {
+    if (bc_busy() || ata_sync_busy() || !file_readable(f)) {
         st_fail++;
         return -1;
     }
@@ -181,7 +240,7 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
         st_read++;
         return 0;                   /* past the data: zero */
     }
-    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = kfs_node_size(f->node);
+    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = file_size(f);
     u32 pos = s->off + at;
     if (pos >= size)
         n = 0;
@@ -212,6 +271,8 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
         if (n < 4096)
             memset(d + n, 0, 4096 - n);
         st_ahead_ms += vtd_ms() - t0;
+        if (f->vol)
+            ifs_vol_refused(f->vol, 0);
     }
     st_read++;
     return 0;
@@ -224,12 +285,12 @@ void fmap_probe(u32 id, uptr lin)
     static u8 page[4608];
     struct fseg *s = seg_of(id);
     struct ffile *f = &files[s->file - 1];
-    if (bc_busy() || ata_sync_busy() || !kfs_node_readable(f->node))
+    if (bc_busy() || ata_sync_busy() || !file_readable(f))
         return;
     u32 at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
     if (at >= s->len)
         return;
-    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = kfs_node_size(f->node);
+    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = file_size(f);
     u32 pos = s->off + at;
     if (pos >= size)
         return;
@@ -291,33 +352,44 @@ static int map_pages(uptr lin, u32 npages, u32 h, u32 off, u32 len, int image)
 {
     if (!mm_file_pages_init())
         return -1;
-    void *node = kfs_handle_node(h);
-    if (!node)
+    struct ffile n;
+    struct swext place = { 0 };
+    memset(&n, 0, sizeof n);
+    n.node = kfs_handle_node(h);
+    if (!n.node && !(n.vol = ifs_cd_file(h, &n.dev, &place.lba, &n.size)))
         return -1;
     int fi = -1;
     for (u32 i = 0; i < MAX_FILES; i++)
-        if (files[i].node == node)
+        if (n.node ? files[i].node == n.node : files[i].vol == n.vol && files[i].ext[0].lba == place.lba)
             fi = (int)i;
-    if (fi >= 0)
-        kfs_node_release(node);     /* the file's own reference is enough */
-    else {
+    if (fi >= 0) {                  /* the file's own reference is enough */
+        if (n.vol)
+            ifs_vol_put(n.vol);
+        else
+            kfs_node_release(n.node);
+    } else {
         for (u32 i = 0; i < MAX_FILES && fi < 0; i++)
-            if (!files[i].node)
+            if (!file_used(&files[i]))
                 fi = (int)i;
+        if (fi >= 0 && n.vol) {
+            place.n = (n.size + 511) / 512;
+            if ((n.ext = heap_alloc(sizeof place, 0)) != NULL) {
+                *n.ext = place;
+                n.next = 1;
+            } else
+                fi = -1;
+        }
         if (fi < 0) {
-            kfs_node_release(node);
+            file_free(&n);
             return -1;
         }
-        memset(&files[fi], 0, sizeof files[fi]);
-        files[fi].node = node;
+        files[fi] = n;
     }
     struct ffile *f = &files[fi];
     u32 id = seg_new();
     if (!id) {
-        if (!f->segs) {
-            kfs_node_release(node);
-            f->node = NULL;
-        }
+        if (!f->segs)
+            file_free(f);
         return -1;
     }
     struct fseg *s = &segs[id - 1];
@@ -334,17 +406,16 @@ static int map_pages(uptr lin, u32 npages, u32 h, u32 off, u32 len, int image)
             got++;
     }
     if (!got) {
-        if (!f->segs) {
-            kfs_node_release(node);
-            f->node = NULL;
-        }
+        if (!f->segs)
+            file_free(f);
         return 0;
     }
     s->refs = got;
     f->segs++;
     if (image)
         f->images++;
-    kfs_node_flags(node, f->images != 0, 1);
+    if (f->node)
+        kfs_node_flags(f->node, f->images != 0, 1);
     st_segs++;
     return (int)got;
 }
@@ -396,6 +467,42 @@ void fmap_vendor(struct regs *r, u32 lin, u32 npages)
     }
     }
     r->eax = 87;
+}
+
+/* A page fault at lin that stays a fault: why, for KERNEL32's exception */
+u32 fmap_page_error(uptr lin)
+{
+    u32 *pte = mm_pte_ptr(lin);
+    if (!pte || (*pte & 1) || (!mm_pte_swapped(*pte) && !mm_pte_files(*pte)))
+        return 0;
+    if (mm_pte_swapped(*pte))
+        return W98RW_EXC_IN_PAGE;
+    struct ffile *f = &files[seg_of(*pte >> 12)->file - 1];
+    return W98RW_EXC_IN_PAGE | (f->vol && ifs_vol_out(f->vol) ? W98RW_EXC_DISC : 0);
+}
+
+/* Vendor API 329h: the disc that the page at EBX comes from, for the
+ * question to the user: EBX = the drive (0 = A:), ECX = the serial number,
+ * EDX, ESI, EDI = the label (11 characters and a 0). EDX = 1: the user said
+ * no, so the page faults end as errors until the disc is back. EAX = 87 if
+ * the page is not a CD's. */
+void fmap_disc(struct regs *r, uptr lin)
+{
+    u32 *pte = mm_pte_ptr(lin), label[3];
+    struct ffile *f = pte && !(*pte & 1) && mm_pte_files(*pte) ? &files[seg_of(*pte >> 12)->file - 1] : NULL;
+    if (!f || !f->vol) {
+        r->eax = 87;
+        return;
+    }
+    r->eax = 0;
+    if (r->edx == 1) {
+        ifs_vol_refused(f->vol, 1);
+        return;
+    }
+    ifs_vol_name(f->vol, &r->ebx, &r->ecx, (char *)label);
+    r->edx = label[0];
+    r->esi = label[1];
+    r->edi = label[2];
 }
 
 u32 fmap_pages_read(void) { return st_read; }

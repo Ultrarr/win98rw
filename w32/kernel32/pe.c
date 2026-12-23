@@ -799,6 +799,41 @@ int pe_file_pages(void)
     return on;
 }
 
+/* An image on a CD: only sections above CD_READ are paged. A smaller one
+ * is read at once, as the seek would take as long as the data; so a program
+ * needs its disc for less later on, and one whose disc is bad is refused
+ * here. The same goes for the directories that the loader itself reads. */
+#define CD_READ 0x40000u
+
+static u32 sect_len(const IMAGE_SECTION_HEADER *x)
+{
+    return x->Misc.VirtualSize && x->SizeOfRawData > x->Misc.VirtualSize ? x->Misc.VirtualSize : x->SizeOfRawData;
+}
+
+static int on_cd(const struct src *f) { return f->h - KH >= 0x8000; }   /* IFSMgr's handles (kernel/ifsmgr.c) */
+
+static int touch(u32 a, u32 n)
+{
+    for (u32 p = a & ~0xFFFu; p < a + n; p += 4096)
+        if (IsBadReadPtr((void *)p, 1))
+            return 0;
+    return 1;
+}
+
+/* the directories the loader follows, of a paged image on a CD */
+static int touch_dirs(u32 base, u32 size, IMAGE_NT_HEADERS32 *nt)
+{
+    static const u8 dirs[] = { IMAGE_DIRECTORY_ENTRY_EXPORT, IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_DIRECTORY_ENTRY_TLS,
+                               IMAGE_DIRECTORY_ENTRY_IAT };
+    for (u32 i = 0; i < sizeof dirs; i++) {
+        const IMAGE_DATA_DIRECTORY *d = &nt->OptionalHeader.DataDirectory[dirs[i]];
+        if (dirs[i] < nt->OptionalHeader.NumberOfRvaAndSizes && d->VirtualAddress && d->VirtualAddress < size &&
+            d->Size <= size - d->VirtualAddress && !touch(base + d->VirtualAddress, d->Size))
+            return 0;
+    }
+    return 1;
+}
+
 static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 hsize)
 {
     if (!pe_file_pages() || f->h < KH || f->mem || nt->OptionalHeader.SectionAlignment < 4096 ||
@@ -809,6 +844,14 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
     for (u32 i = 0; i < n; i++)
         if ((s[i].VirtualAddress & 0xFFF) || s[i].VirtualAddress < hsize || s[i].VirtualAddress >= size)
             return 0;
+    int cd = on_cd(f);
+    if (cd) {
+        u32 big = 0;
+        for (u32 i = 0; i < n; i++)
+            big |= sect_len(&s[i]) > CD_READ;
+        if (!big || base != nt->OptionalHeader.ImageBase)
+            return 0;                       /* relocation touches every page */
+    }
     u32 h = ((u32)f->h - KH) | 0x80000000u;
     for (u32 i = 0; i <= n; i++) {
         u32 va, len, pos, end = size;
@@ -820,14 +863,14 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
             const IMAGE_SECTION_HEADER *x = &s[i - 1];
             va = x->VirtualAddress;
             pos = x->PointerToRawData;
-            len = x->SizeOfRawData;
-            if (x->Misc.VirtualSize && len > x->Misc.VirtualSize)
-                len = x->Misc.VirtualSize;
+            len = sect_len(x);
+            if (cd && len <= CD_READ)
+                continue;                   /* load_file reads it */
         }
         for (u32 j = 0; j < n; j++)         /* up to the next section */
             if (s[j].VirtualAddress > va && s[j].VirtualAddress < end)
                 end = s[j].VirtualAddress;
-        if (!len || (i && !pos))
+        if (!len || (i && !pos) || (cd && !i))
             continue;                       /* no data: zero pages, as committed */
         if (len > end - va)
             len = end - va;
@@ -835,7 +878,7 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
         if (k32_vcall(W98RW_FMAP_MAP, &b, &c, &d, &si, &di))
             return 0;                       /* the pages handed over so far stay the file's */
     }
-    return 1;
+    return cd ? 2 : 1;                      /* 2: load_file reads the headers and the small sections */
 }
 
 /* On Windows 98 a high DLL whose writable sections are all SHARED
@@ -955,15 +998,13 @@ static struct module *load_file(const char *path, DWORD *err)
         return NULL;
     }
     int pg = paged(&f, base, size, nt, hsize);
-    if (!pg)
+    if (pg != 1)
         memcpy((void *)base, hdr, hsize < n ? hsize : n);
     nt = nt_of(base);
     IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
-    for (u32 i = 0; !pg && i < nt->FileHeader.NumberOfSections; i++, s++) {
-        u32 len = s->SizeOfRawData;
-        if (s->Misc.VirtualSize && len > s->Misc.VirtualSize)
-            len = s->Misc.VirtualSize;
-        if (!len || !s->PointerToRawData)
+    for (u32 i = 0; pg != 1 && i < nt->FileHeader.NumberOfSections; i++, s++) {
+        u32 len = sect_len(s);
+        if (!len || !s->PointerToRawData || (pg && len > CD_READ))
             continue;
         f.pos = s->PointerToRawData;
         if (s->VirtualAddress + len > size || src_read(&f, (void *)(base + s->VirtualAddress), len) != len) {
@@ -971,6 +1012,11 @@ static struct module *load_file(const char *path, DWORD *err)
             dpmi_free(handle);
             return NULL;
         }
+    }
+    if (pg == 2 && !touch_dirs(base, size, nt)) {
+        src_close(&f, 0);
+        dpmi_free(handle);
+        return NULL;
     }
     src_close(&f, 1);
     if (base != nt->OptionalHeader.ImageBase)

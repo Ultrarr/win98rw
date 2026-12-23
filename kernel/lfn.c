@@ -897,6 +897,7 @@ static int del(struct regs *r, const char *full)
     s.sattr = (u8)((r->ecx & (A_HID | A_SYS)) & 0xFF);
     s.mattr = (u8)((r->ecx >> 8) & 0xFF & ~A_DIR);
     s.dir = w.dir;
+    s.gen = w.v ? w.v->gen : 0;
     s.patn = to_u(w.last, slen(w.last), s.pat);
     s.pat[s.patn] = 0;
     if (w.kind == 2) {

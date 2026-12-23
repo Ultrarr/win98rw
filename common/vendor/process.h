@@ -43,6 +43,13 @@
 #define W98RW_FMAP_TOUCH               0x326
 #define W98RW_TAKE_TURN                0x327
 #define W98RW_SET_ACCESS               0x328
+#define W98RW_FMAP_DISC                0x329
+
+/* In the vec of the exception block KERNEL32 gets for a page fault: the page
+ * could not be read from its file or the swap file; the CD it comes from is
+ * not in its drive (329h says which one). */
+#define W98RW_EXC_IN_PAGE              0x1000
+#define W98RW_EXC_DISC                 0x2000
 
 /* The size of the spare stack whose top W98RW_SET_EXCEPTION_HANDLER gets in ECX. */
 #define W98RW_SPARE_STACK              0x4000

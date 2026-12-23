@@ -106,6 +106,7 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *data)
     return 0;
 }
 
+int cddisk_probe(u32 dev, u32 lba, u32 n) { (void)lba; (void)n; assert(dev < 2); return 0; }
 u64 disk_sectors(u32 dev) { assert(dev < 2); return SECTORS; }
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {

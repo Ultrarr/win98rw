@@ -4097,10 +4097,16 @@ u64 disk_sectors(u32 dev)
 {
     if (dev < ATA_MAX)
         return dev < ata_count ? ata[dev].sectors : 0;
+    if (dev >= DISK_CD0)
+        return isodisk_sectors(dev - DISK_CD0);
     if (dev >= DISK_IOS0)
         return iosdisk_sectors(dev);
     return usbmsd_sectors(dev - DISK_USB0);
 }
+
+void isodisk_gone(u32 i) { bc_drop(DISK_CD0 + i); }
+
+int cddisk_probe(u32 dev, u32 lba, u32 n) { return isodisk_probe(dev - DISK_CD0, lba, n) ? 0 : -1; }
 
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
@@ -4112,6 +4118,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         return -1;
     if (dev < ATA_MAX)
         return ata_rw(dev, lba, n, buf, write);
+    if (dev >= DISK_CD0)
+        return isodisk_rw(dev - DISK_CD0, lba, n, buf, write);
     if (dev >= DISK_IOS0)
         return iosdisk_rw(dev, lba, n, buf, write);
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);

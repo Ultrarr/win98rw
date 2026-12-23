@@ -688,7 +688,9 @@ void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip)
     r->vec = 14;
     r->err = (err & 3) | 4;
     fault_addr = cr2;
+    by_kernel = 1;
     client_fault(r);
+    by_kernel = 0;
     /* a hardware interrupt that was on its way to the client's handler
      * still has to be answered (its EOI): by the real-mode handler, now
      * that the client has ended. The keyboard's was answered in vm.c. */

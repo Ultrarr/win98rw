@@ -169,9 +169,10 @@ mappings' `w32/kernel32/mapping.c`.
   imports, data) goes to the swap file like any other. Without a swap
   file nothing is given up: the pages keep their frames, as before.
 - **Which files.** Files on the kernel's FAT drives (IDE disks, USB
-  disks). A program on a CD, on a drive DOS serves (`DISK=BIOS`) or with
+  disks) and on [CD-ROMs](#pages-from-a-cd-rom) that the kernel's own drivers read.
+  A program on any other drive or with
   sections not on 4 KiB boundaries is read whole as before; so are the
-  file mappings of such files.
+  file mappings of such files ([why](#drives-that-stay-read-whole)).
 - **The file is not written** while a program's pages come from it: an
   open for writing gets `ERROR_SHARING_VIOLATION`, as on Windows 98 (a
   running program's file cannot be deleted or renamed either; that was
@@ -203,7 +204,63 @@ The setting `FILEPAGES` (`ON` by default; [SETTINGS.md](SETTINGS.md))
 turns it off for programs started after the next start of win98rw: a
 program's file is then read whole when it starts.
 
-What it costs and gives, `make bench` on the 486 build (486, 20 MiB)
+A program of 8 MiB on a CD starts in 0.8 s instead of 40 s from a slow drive
+and takes 204 KiB of memory instead of 8396 ([BENCH.md](BENCH.md#programs-on-a-cd)).
+
+### Pages from a CD-ROM
+
+A file on an ISO 9660 disc is one run of blocks, so its place never
+changes while its volume is mounted. Its volume is held while pages come
+from it, and another disc's data are never taken for its own
+([isofs.md](cleanroom/isofs.md#disc-changes)). What differs from a hard disk (our choices,
+except where Windows 98 SE is named):
+
+- **What is paged.** Sections above 256 KiB of an image at its own base. Smaller
+  sections and the headers are read when the program starts: the seek takes as
+  long as the data, and the program needs its disc for less afterwards. The
+  import, export and TLS tables are read then too, so a program that
+  cannot be read fails to start and does not fault in the loader. An image
+  that has to be relocated is read whole.
+- **Reading ahead**: 62 KiB, one command. When it fails, the blocks that
+  the page needs are read alone, so one bad sector costs the pages it is in.
+- **Clean pages go to the swap file** when memory runs short, and
+  are not given up: the disc may be gone by the next touch, and the hard disk is faster.
+- **The disc is not in the drive** when a page is needed. SE asks for it by
+  label and serial number on a blue screen. We ask in a message box
+  (`disc_box` in `exc.c`, vendor API 329h). OK reads
+  the page again, and asks again if the disc is still not there. Cancel
+  gives the program C0000006h (`EXCEPTION_IN_PAGE_ERROR`), and later pages
+  fail without a question. The program stands still in the middle of an instruction, so
+  the box has its own thread, and that thread is not announced to the program's DLLs.
+- **After Cancel** the pages are right again as soon as the disc is
+  back. On SE they go on failing.
+- **A sector that cannot be read**: C0000006h at once, as on SE, no question.
+- **Inside a system call** nobody is asked, since other
+  threads must not find the system DLLs in the middle of a call. A function
+  that checks its pointers fails (`WriteFile` with error 998, SE with 87
+  after its question); in any other the access is an in-page error.
+- **Not checked**: the box over a full-screen DirectDraw program.
+
+### Drives that stay read whole
+
+A page fault can come at any instruction, also inside a system DLL and
+while another program is inside DOS. The kernel must be able to read the
+page there without anybody else's help.
+
+- **Drives DOS serves** (`DISK=BIOS`, and drives of DOS drivers). The read
+  would be a call of INT 21h, or of the BIOS through INT 13h. DOS is not reentrant: the
+  fault may interrupt a DOS call of VM 1 or of the faulting
+  program itself, and a second one would overwrite DOS's stack and
+  buffers. Waiting until DOS is free does not help when the faulting thread is
+  the one that holds it. Reading the sectors behind DOS's back needs the
+  file's clusters from a FAT that DOS may still have changes for in its buffers.
+  The kernel reads disks itself by default, so this is the fallback
+  for machines whose controller it does not know.
+- **Volumes of VxD file systems and disk drivers** (Windows 98's CDFS with
+  ESDI_506, an installable FSD). Their reads
+  wait with nested events, and those may enter the code that faulted.
+
+What it costs and gives for a program on the hard disk, `make bench` on the 486 build (486, 20 MiB)
 against the commit before: boot to the desktop 2.8 s instead of 3.9 s
 (the shell and the system DLLs read only what they use), memory used at
 the desktop 84 KiB less; the start of a small program 0.5 ms slower

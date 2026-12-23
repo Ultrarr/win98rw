@@ -53,6 +53,7 @@ static u8 woke;                     /* a request ended since kio_irq_wake looked
 static u32 began_at;                /* vtd_ms when the last read into a slot began */
 static u8 quick[2];                 /* a disk's / a CD's last four reads: bit set if it ended within KIO_SPIN_MS */
 struct kio_run kio_missing;         /* what the probe found missing (n 0: nothing) */
+static struct kio_run failed;       /* the last read into a slot that failed (n 0: none) */
 u32 kio_waits, kio_switches, kio_idle_waits, kio_sync;     /* statistics (kio_report) */
 
 static u32 unit(u32 dev) { return dev >= KIO_CD ? 2048 : 512; }
@@ -145,6 +146,9 @@ void kio_ended(int read, int result)
         struct slot *s = reading();
         if (s) {
             s->state = result ? S_FREE : S_READY;
+            failed.dev = s->dev;
+            failed.lba = s->lba;
+            failed.n = result ? s->n : 0;
             s->at = vtd_ms_seen();
             u8 *q = &quick[s->dev >= KIO_CD];
             *q = (u8)((*q << 1 | (s->at - began_at <= KIO_SPIN_MS)) & 0xF);
@@ -260,6 +264,10 @@ int kio_probe_end(struct regs *r, u32 tries)
     }
     if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
         return KIO_GO;              /* a USB disk: read as before */
+    if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
+        failed.n = 0;               /* once is enough: the call finds the error out itself, */
+        return KIO_GO;              /* else it would be given up for this read for ever */
+    }
     u32 gen = kio_gen;
     if (!reading()) {
         if (ata_idle() && start())

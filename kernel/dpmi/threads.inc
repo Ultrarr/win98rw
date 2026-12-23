@@ -586,6 +586,8 @@ static int spare_busy(const struct regs *r)
     return sp <= H->exc_spare && H->exc_spare - sp <= W98RW_SPARE_STACK;
 }
 
+static u8 by_kernel;                /* dpmi_kernel_fault: going back to r does not touch the page again */
+
 /* exception vec (or EXC_KILL) for the current thread, at r */
 static int exc_push(struct regs *r, u32 vec)
 {
@@ -602,6 +604,8 @@ static int exc_push(struct regs *r, u32 vec)
         flag = EXC_NO_STACK;
     }
     struct exc_block *b = (struct exc_block *)(sp + 8);
+    if (vec == 14 && !(r->err & 1))
+        flag |= fmap_page_error(fault_addr) & ~(by_kernel ? W98RW_EXC_DISC : 0);
     b->vec = vec | flag; b->err = vec == EXC_KILL ? 0 : r->err; b->cr2 = vec == 14 ? fault_addr : 0;
     b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
     b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
