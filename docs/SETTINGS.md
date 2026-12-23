@@ -131,6 +131,7 @@ normal environment and registry lookup.
 | Variable | Default | Effect |
 |---|---|---|
 | `W98RW_FATFSD=D` | No letters | Reserve a second primary ATA FAT partition for a registered [file system driver](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) through IOS. Letters D–Z, case insensitive (e.g. `DE`). A–C are ignored. Use a disposable disk. The [built-in FAT FSD](cleanroom/fatfsd.md) runs below the priority of stock VFAT. |
+| `W98RW_NOVXD=1` | Off | The kernel loads no VxDs named by the registry's `StaticVxD` or SYSTEM.INI's `device=`: a way to start when one of them stops the machine, as Windows 98's Safe Mode. Those on W98RW.COM's command line still load. |
 | `W98RW_VDD_PNP=0` or `NAME.VXD` | On, any name | CONFIGMG offers the enabled display node to the loaded mini-VDD that the installed `*vdd` entry names, as Windows 98 SE does. `0` turns this off; a name limits it to that mini-VDD. Compare [BASE and ATIR3](testing/rage-pro.md) separately. On [Radeon](testing/radeon.md) the mini-VDD registers but declines the node, as on SE. |
 | `W98RW_DDRAW_WC=0` | Automatic | DDRAW.VXD withholds physical write combining from mini-VDDs. CPU detection and other mapping interfaces are unchanged. |
 

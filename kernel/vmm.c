@@ -3475,8 +3475,12 @@ void vmm_init(struct regs *init)
         memcpy(src[i].name, boot.vxd[i].name, 12);
         src[i].name[12] = 0;
     }
-    n = reg_vxds(src, n < MAX_VXDS ? n : MAX_VXDS);
-    n = ini_vxds(src, n);
+    if (n > MAX_VXDS)
+        n = MAX_VXDS;
+    if (vmm_flag("W98RW_NOVXD"))    /* a start without them, as 98's Safe Mode: one of them may stop it */
+        kprintf("vmm: StaticVxD and device= not loaded (W98RW_NOVXD)\n");
+    else
+        n = ini_vxds(src, reg_vxds(src, n));
     const char *minivdd = dispdrv_begin();  /* the installed display driver's */
     if (minivdd)
         n = add_vxd(src, n, minivdd, "mini-VDD ");
