@@ -129,6 +129,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |
 | IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |
 | INIRACE and WRITEC | [inirace.c](../../tools/diskbg/inirace.c), [writecheck.c](../../tools/diskbg/writecheck.c) | [handle reuse, partial writes and data after reboot](../testing/win32.md#focused-file-controls) |
+| FLUSHGAP | [flushgap.c](../../tools/diskbg/flushgap.c), run by `scripts/flushgap.sh` | [pauses while files are written and flushed](../testing/win32.md#pauses-while-files-are-flushed), files closed or reused during a flush |
 | FAULTCHK and FAULTDOS | [faultchk.c](../../tools/diskbg/faultchk.c), [faultdos.asm](../../tools/diskbg/faultdos.asm), run by `scripts/diskfault.sh` | [errors reported and data kept when the disk fails](../testing/win32.md#disk-faults) |
 | FSDCAP | [fsdcap.c](../../tools/diskbg/fsdcap.c) | [short and long names on the second volume at the shared node limit](../testing/win32.md#checking-the-file-node-limit) |
 | NODECAP | [nodecap.c](../../tools/diskbg/nodecap.c) | [failed creation and reuse at the file node limit](../testing/win32.md#checking-the-file-node-limit) |

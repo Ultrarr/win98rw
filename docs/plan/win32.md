@@ -227,7 +227,7 @@ only where retrying the operation is safe.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | H02a | Fix under test after H02, H03 and H08a | [Five handle reuse cases and a partial fault](../BENCH.md#file-integrity-and-progress) passed with close tracking. Both profile writers preserved all 524307 bytes after a read failure. The extra disk wait slowed lookup by 88% and missed reuse of the same file. Keep it off. The first [desktop pairs](../BENCH.md#h02a-desktop-and-compatibility) passed by median. The repeat exceeded I09's boot limit on both builds. Investigate the spread and repeat the disk timer and CPU checks. |
-| H02b | Final WriteFile pass enabled for direct callers. Write failures: Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)) | [Write failures](#h02b-write-checks) are reported and lose nothing in the ordinary build. Open: the pauses of an explicit flush and the [cases listed there](#h02b-write-checks). Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
+| H02b | Final WriteFile pass enabled for direct callers. Write failures: Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)) | [Write failures](#h02b-write-checks) are reported and lose nothing in the ordinary build. Pauses of an explicit flush: Done ([#NNN](https://github.com/Ultrarr/win98rw/pull/NNN)), [1–2 ms](../BENCH.md#h02b-flush-in-the-background). Open: the [cases listed there](#h02b-write-checks). Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
 | H03a | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)) | [Reads before the loader lock](../BENCH.md#h03-reads-before-the-loader-lock) are on in the ordinary build. They hold no lock, handle or module. Waits inside the loader stay off. History: [Forced overlap after a private read](../BENCH.md#h03a-forced-loader-overlap) passed three boots. [An unforced 3584-byte read](../BENCH.md#h03a-progress-during-the-read) gave zero useful peer progress in all 24 runs. [A 32 KiB section read](../BENCH.md#h03a-section-read) advanced the peer on 3/3 isolated first loads at 1 MiB/s but added about 2.75 ms by median. The same probe gave zero progress under host load. Keep both experiments off. Verify owner cleanup before enabling any wait. Stage one measured loader read in private storage before publishing the module. Preserve the process loader lock's ordering and recheck module identity after a wait. Race two loads of the same DLL and load an unrelated DLL in another process. The independent process must progress. No caller may observe unresolved imports. |
 | H03b | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)) | The [controls](../BENCH.md#h03-reads-before-the-loader-lock) gave the same results with the reads of H03a. A thread or program ended during them leaves nothing open. History: [Failures, retry and exit](../BENCH.md#h03b-failure-and-retry-controls) matched SE, including a second win98rw run with delayed process callbacks. [Twelve waits before rollback](../BENCH.md#h03b-wait-before-rollback) preserved the error, visibility and retry sequence. [Owner and callback observations](../BENCH.md#h03b-loader-ownership-and-callbacks) found a pending module by name before rollback and matched all 156 process callbacks. [Three local W32TEST boots](../BENCH.md#h03b-w32test-with-forced-waits) passed 19 stops each. [Normal owner exit](../BENCH.md#h03b-normal-owner-exit) matched SE for acceptance, refusal and reload. [Forced exit](../BENCH.md#h03b-forced-owner-exit) preserved name visibility and the handle on SE and all three controls. [Competing loads](../BENCH.md#h03b-competing-loads-before-open) matched SE when the second thread kept or released its reference. [After forced exit](../BENCH.md#h03b-process-attach-after-forced-exit) only a new process reran process attach. Verify resource reclamation separately. Repeat [W32TEST 130–134](../testing/win32.md#shared-dll-data) for each candidate, including failed import, refused attach, retry, last unload and process exit. Compare attach/detach counts, shared and private counters and the next clean reload with SE. Run `test-kernel32` and `test-w16`, including W16FAIL. |
 
@@ -259,9 +259,15 @@ FLUSH CACHE status, the IFSMgr and DOS commit results, the refusal of a
 volume lock and the FAT failures of point 2. Private builds named below
 are the history of these fixes. Not in the ordinary build, with the reason:
 
-- **Bounded explicit flush** (point 3). It adds 1.3–2.3% to write plus
-  flush, and a handle closed by another thread between two batches makes
-  the flush return error 6. This concerns pauses, not data.
+- **Bounded explicit flush** (point 3): Done ([#NNN](https://github.com/Ultrarr/win98rw/pull/NNN)), but not in
+  batches. The [background write-back does it](../BENCH.md#h02b-flush-in-the-background)
+  while the caller waits. If another thread closes the handle
+  meanwhile and the number is given out again, the flush returns error 6,
+  its data is on the disk and the new file is untouched.
+- **Writes past the cache** still wait for the disk, 32 KiB at a time.
+  Doing them in the background needs a copy of the data, and the same
+  goes for USB disks, IFSMgr's volumes and DOS programs, which still
+  wait for a whole flush.
 - **A volume mounted again through IFSMgr** while its changes cannot be
   written. They are dropped with a line in the log. Refusing the mount
   hands the volume to the next provider, and nothing yet tells the same
@@ -425,9 +431,10 @@ introduces a new failure. Preserve the known failing controls for each.
 - [ ] Check [ATA buffer placement](../BENCH.md#h02b-retry-desktop-and-memory)
   when revisiting memory use. The measured extra 4 KiB is acceptable
   for the 8 MiB minimum. Continue checking for growth across runs.
-- [ ] Keep [bounded explicit flush](../BENCH.md#h02b-flush-batch-sizes)
+- [x] Done ([#NNN](https://github.com/Ultrarr/win98rw/pull/NNN)). Keep [bounded explicit flush](../BENCH.md#h02b-flush-batch-sizes)
   separate from the completed WriteFile switch. Check the final error
   and the sum of write and flush times before changing flush policy.
+  [Both are measured](../BENCH.md#h02b-flush-in-the-background).
 
 ### System DLL preemption
 

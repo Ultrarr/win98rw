@@ -598,7 +598,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
                     return FALSE;
             }
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
-            u32 e = kio_call(W98RW_FS_WRITE, &b, &c, &all, (const u8 *)buf + done, NULL);
+            u32 e = kio_call(W98RW_FS_WRITE | wait, &b, &c, &all, (const u8 *)buf + done, NULL);
             /* A rejected request can leave ECX at the requested length.
              * A shorter count was committed and advanced the position. */
             if (e && c >= want)
@@ -777,14 +777,16 @@ EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
     return !dos(&r);
 }
 
-EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
+__attribute__((noinline)) EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
 {
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
     if (o->code == KIO) {
+        /* others may run until the disk is done, and close h: o is not
+         * looked at again */
         u32 b = o->dos;
-        u32 e = kio_call(W98RW_FS_COMMIT, &b, NULL, NULL, NULL, NULL);
+        u32 e = kio_call(W98RW_FS_COMMIT | K32_WAITS(), &b, NULL, NULL, NULL, NULL);
         if (e)
             SETERR(dos_err(e));
         return !e;

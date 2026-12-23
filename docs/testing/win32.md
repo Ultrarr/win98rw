@@ -967,16 +967,31 @@ each boot with `fsck.fat -nv`.
 ### Disk faults
 
 `make CPU=486 B=build build/FAULTCHK.EXE build/FAULTDOS.COM`, then
-`scripts/diskfault.sh`, about 25 s. It boots a copy of `usb.img` with a new FAT16 disk
+`scripts/diskfault.sh`, about 35 s. It boots a copy of `usb.img` with a new FAT16 disk
 as D:, served by [faultdisk.py](../../scripts/faultdisk.py) over NBD.
 The probes write a command into `D:\FAULT.CMD`, and the server fails the next
 writes or FLUSH CACHE commands, or reads of the sector with a given
 directory entry. The script then boots the same disk without faults,
 reads the files again and runs `fsck.fat -nv`. `PARTS=kfs` checks the
 kernel's own drive, `PARTS=fsd` the same disk through IFSMgr
-(`W98RW_FATFSD=D`). Require `diskfault: PASS`. `B=` picks the build under
+(`W98RW_FATFSD=D`). `PARTS=busy` lets a write and a FLUSH CACHE fail on a slow disk
+while two threads flush and a third must go on running. A build from before the
+[flush in the background](../BENCH.md#h02b-flush-in-the-background) fails that part. Require `diskfault: PASS`. `B=` picks the build under
 test and `FAULTCHK=` the directory with the probes, so that an older build
 can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
+
+### Pauses while files are flushed
+
+`make CPU=486 B=build images build/FLUSHGAP.EXE`, then `scripts/flushgap.sh`, about 25 s. It boots a copy
+of `bench.img` from a disk served by [faultdisk.py](../../scripts/faultdisk.py) with `SEEK=` ms (12) and `KIBPS=` (1536).
+[FLUSHGAP](../../tools/diskbg/flushgap.c) prints the time of writes of three sizes and of their
+flushes, alone and next to a busy peer, with the peer's longest gap and the lateness of a 10 ms
+timer. Then another thread closes the file, uses its handle again, writes
+on or ends the caller during a flush (`during=1` says that it got to run). The script stops
+the machine without a shutdown, runs `fsck.fat` and lets a second boot read all files (`VERIFY=0` leaves that out).
+Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the probe for an older one and `RAM=` the MiB.
+Compare the sums of write and flush in pairs of runs. The probe also runs on
+Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 
 ### Pauses while DLLs load
 

@@ -461,6 +461,7 @@ static struct req {
     u32 n, i, blk;                  /* i of them moved; blk sectors per block */
     u32 rest;                       /* sectors after the current command */
     u8 *p;                          /* the current command's data */
+    u32 began;                      /* vtd_ms */
     u32 since, ready_at;            /* vtd_ms: start or last interrupt; when the status said done */
     struct atapi_dev *c;
     u32 len, done;                  /* ATAPI: bytes wanted, bytes moved */
@@ -704,7 +705,7 @@ static void tell(void)
         rq.told = 1;
         if (!rq.d && rq.result)     /* a CD: the sense is lost, it may be a new disc */
             rq.c->changed = 1, rq.c->blocks = 0;
-        kio_ended(rq.rd, rq.result);
+        kio_ended(rq.rd, rq.result, rq.began);
     }
 }
 
@@ -720,6 +721,16 @@ int ata_spin(u32 ms)
             inb(ctl_of(rq.ch));
         }
     return rq.result != 1 || !rq.async;
+}
+
+/* the request is given up */
+static void no_answer(void)
+{
+    kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), rq.phase);
+    if (rq.phase == PH_DMA)
+        outb(rq.d->bm, 0);
+    rq.phase = PH_IDLE;
+    rq.result = -2;
 }
 
 static int wait_req(void)
@@ -777,13 +788,8 @@ static int wait_req(void)
         if (fl & EFL_IF)
             __asm__ volatile("sti");
     }
-    if (rq.result == 1) {
-        kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), rq.phase);
-        if (rq.phase == PH_DMA)
-            outb(rq.d->bm, 0);
-        rq.phase = PH_IDLE;
-        rq.result = -2;
-    }
+    if (rq.result == 1)
+        no_answer();
     tell();
     return rq.result;
 }
@@ -819,6 +825,26 @@ int ata_idle(void)
     return rq.result != 1;
 }
 
+int ata_flushing(u32 dev)
+{
+    return rq.result == 1 && rq.phase == PH_NODATA && rq.d == &ata[dev];
+}
+
+/* Callers may wait for the background request with other programs running
+ * (kio.c): nobody looks at the drive then but this, from the timer. */
+void ata_watch(void)
+{
+    if (!rq.async || !rq.d || rq.result != 1 || vtd_ms_seen() - rq.since < 5 * LOST_MS)
+        return;
+    if (would_interrupt()) {
+        ata_lost++;
+        ata_quiesce();
+    } else if (vtd_ms_seen() - rq.since > WAIT_MS) {
+        no_answer();
+        reap();
+    }
+}
+
 int ata_sync_busy(void)
 {
     return rq.result == 1 && !rq.async;
@@ -847,7 +873,7 @@ static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
     rq.told = 0;
     rq.rd = (u8)(async && !write);
     rq.by_irq = (u8)(async ? chans[rq.ch].on : by_irq(rq.ch));
-    rq.since = vtd_ms();
+    rq.since = rq.began = vtd_ms();
     rq.ready_at = 0;
     rq.phase = PH_IDLE;
     rq.result = 1;
@@ -936,12 +962,13 @@ static int flush(u32 dev, int async)
     rq.told = 0;
     rq.rd = 0;
     rq.by_irq = (u8)(async ? chans[ch].on : by_irq(ch));
-    rq.since = vtd_ms();
+    rq.since = rq.began = vtd_ms();
     rq.ready_at = 0;
     rq.result = 1;
     nien(ch, rq.by_irq);
     select(d, 0);
     rq.phase = PH_NODATA;
+    d->flushes++;
     outb(d->io + 7, d->lba48 ? 0xEA : 0xE7);
     if (async)
         return 0;
@@ -1093,7 +1120,7 @@ static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
     rq.p = buf;
     rq.len = len;
     rq.done = 0;
-    rq.since = vtd_ms();
+    rq.since = rq.began = vtd_ms();
     rq.ready_at = 0;
     nien(ch, rq.by_irq);
     u32 lim = len < 0xF800 ? (len ? len : 2) : 0xF800;
@@ -1142,7 +1169,7 @@ int atapi_read_async(u32 i, u32 lba, u32 n, void *buf)
     rq.p = buf;
     rq.len = n * 2048;
     rq.done = 0;
-    rq.since = vtd_ms();
+    rq.since = rq.began = vtd_ms();
     rq.ready_at = 0;
     nien(ch, 1);
     outb(c->io + 1, 0);             /* PIO */

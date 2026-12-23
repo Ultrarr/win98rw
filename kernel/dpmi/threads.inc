@@ -274,11 +274,11 @@ int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
 
 /* kio.c, at the drive's interrupt: a thread whose wait for the disk
  * ended, of the running one's priority or higher, gets the CPU now, if
- * the running thread may be preempted here (as on the timer) */
+ * the running thread may be preempted here (as on the timer). 1 it has it,
+ * 0 there is none, -1 the running one is in a system DLL: later. */
 int dpmi_io_wake(struct regs *r)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF) || !ct_open(r->eip))
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm)
         return 0;
     int best = -1;
     u32 bp = H->cts[H->ct_cur].prio;
@@ -290,6 +290,8 @@ int dpmi_io_wake(struct regs *r)
         }
     if (best < 0)
         return 0;
+    if (H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !(r->eflags & EFL_IF) || !ct_open(r->eip))
+        return -1;
     H->cts[best].state = CT_RUN;
     ct_switch(r, (u32)best);
     return 1;

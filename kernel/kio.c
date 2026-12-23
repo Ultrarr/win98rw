@@ -50,8 +50,8 @@ static u32 wanted_at;               /* when a caller began to wait for its read 
 static u8 wanted;
 u8 kio_probing;
 static u8 woke;                     /* a request ended since kio_irq_wake looked */
-static u32 began_at;                /* vtd_ms when the last read into a slot began */
-static u8 quick[2];                 /* a disk's / a CD's last four reads: bit set if it ended within KIO_SPIN_MS */
+static u8 quick[3];                 /* a disk's / a CD's last four reads, the last four writes: bit set if it ended within KIO_SPIN_MS */
+#define Q_WRITE 2
 struct kio_run kio_missing;         /* what the probe found missing (n 0: nothing) */
 static struct kio_run failed;       /* the last read into a slot that failed (n 0: none) */
 u32 kio_waits, kio_switches, kio_idle_waits, kio_sync;     /* statistics (kio_report) */
@@ -140,8 +140,9 @@ static struct slot *reading(void)
 }
 
 /* ata.c: a background request ended (a read into a slot: result 0 ok) */
-void kio_ended(int read, int result)
+void kio_ended(int read, int result, u32 began)
 {
+    u32 q = Q_WRITE;
     if (read) {
         struct slot *s = reading();
         if (s) {
@@ -150,11 +151,11 @@ void kio_ended(int read, int result)
             failed.lba = s->lba;
             failed.n = result ? s->n : 0;
             s->at = vtd_ms_seen();
-            u8 *q = &quick[s->dev >= KIO_CD];
-            *q = (u8)((*q << 1 | (s->at - began_at <= KIO_SPIN_MS)) & 0xF);
+            q = s->dev >= KIO_CD;
         }
         wanted = 0;
     }
+    quick[q] = (u8)((quick[q] << 1 | (vtd_ms_seen() - began <= KIO_SPIN_MS)) & 0xF);
     kio_gen++;
     woke = 1;
     sched_hint.alone = 0;           /* a thread waiting for it may run: KERNEL32 must not rest */
@@ -185,7 +186,6 @@ static int start(void)
     s->dev = kio_missing.dev;
     s->lba = kio_missing.lba;
     s->n = kio_missing.n;
-    began_at = vtd_ms();
     int k = kio_missing.dev >= KIO_CD ? atapi_read_async(kio_missing.dev - KIO_CD, (u32)kio_missing.lba, kio_missing.n, s->buf)
                                : ata_read_async(kio_missing.dev, kio_missing.lba, kio_missing.n, s->buf);
     if (k) {
@@ -217,8 +217,6 @@ void kio_miss(u32 dev, u64 lba, u32 n)
     kio_missing.n = n;
 }
 
-
-
 void kio_probe_begin(void)
 {
     kio_missing.n = 0;
@@ -245,49 +243,13 @@ static int give_up(struct regs *r, u32 gen)
     return 1;
 }
 
-/* After the probe: KIO_GO (do the call), KIO_AGAIN (probe once more: the
- * read is in) or KIO_SWITCHED (r is someone else now). */
-int kio_probe_end(struct regs *r, u32 tries)
+/* Until a background request ends (kio_gen is no longer gen): KIO_AGAIN,
+ * KIO_SWITCHED (the caller was given up: r is someone else now) or KIO_GO
+ * (the drive is silent). */
+static int wait_end(struct regs *r, u32 gen)
 {
-    static u8 off = 2;              /* W98RW_DISKWAIT=OFF: as before (read once) */
-    kio_probing = 0;
-    if (!kio_missing.n)
-        return KIO_GO;
-    if (off == 2) {
-        off = setting_is_off(vmm_getenv("W98RW_DISKWAIT"));
-        if (off)
-            kprintf("kio: off (W98RW_DISKWAIT)\n");
-    }
-    if (off || !kio_ctx.kind || tries >= KIO_TRIES) {
-        kio_sync++;
-        return KIO_GO;
-    }
-    if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
-        return KIO_GO;              /* a USB disk: read as before */
-    if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
-        failed.n = 0;               /* once is enough: the call finds the error out itself, */
-        return KIO_GO;              /* else it would be given up for this read for ever */
-    }
-    u32 gen = kio_gen;
-    if (!reading()) {
-        if (ata_idle() && start())
-            return KIO_GO;          /* no interrupt on its channel: read as before */
-        /* else a background write (or another wait's read) goes: its end
-         * is waited for, then the probe runs again */
-    }
-    kio_waits++;
-    wanted = 1;
-    wanted_at = vtd_ms_seen();
     u32 t0 = vtd_ms();
     int spun = 0;
-    /* A drive that answered its last four reads at once (a CF card, an
-     * emulator) is waited for a moment with the CPU on, as ata.c waits:
-     * handing the CPU over and back would cost more than the read, and an
-     * idle VM's HLT would wait for the next timer tick. A drive that took
-     * longer even once lately (a seek, a disk that answers in bursts) is
-     * not. */
-    if (quick[kio_missing.dev >= KIO_CD] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
-        return KIO_AGAIN;
     for (;;) {
         if (kio_gen != gen)
             return KIO_AGAIN;
@@ -314,17 +276,83 @@ int kio_probe_end(struct regs *r, u32 tries)
     }
 }
 
-/* cpu.c: the drive's interrupt came while a program or VM ran. A thread
- * or VM whose read just ended gets the CPU at once if the running one may
- * be switched out there (as Windows lifts a thread whose I/O completed):
- * else a program that reads in small pieces would wait a whole time slice
- * for each one. */
+static int is_off(void)             /* W98RW_DISKWAIT=OFF: as before (read once) */
+{
+    static u8 off = 2;
+    if (off == 2) {
+        off = setting_is_off(vmm_getenv("W98RW_DISKWAIT"));
+        if (off)
+            kprintf("kio: off (W98RW_DISKWAIT)\n");
+    }
+    return off;
+}
+
+/* A commit waits for the write-back (kfs.c), which goes on by itself: as
+ * wait_end. spin: a drive that is quick at writing may be waited for with
+ * the CPU on (the caller limits how long in all). */
+int kio_wait_write(struct regs *r, int spin)
+{
+    if (is_off() || !kio_ctx.kind)
+        return KIO_GO;
+    u32 gen = kio_gen;
+    if (ata_idle())
+        return KIO_AGAIN;           /* it ended already */
+    kio_waits++;
+    if (spin && quick[Q_WRITE] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
+        return KIO_AGAIN;
+    return wait_end(r, gen);
+}
+
+/* After the probe: KIO_GO (do the call), KIO_AGAIN (probe once more: the
+ * read is in) or KIO_SWITCHED (r is someone else now). */
+int kio_probe_end(struct regs *r, u32 tries)
+{
+    kio_probing = 0;
+    if (!kio_missing.n)
+        return KIO_GO;
+    if (is_off() || !kio_ctx.kind || tries >= KIO_TRIES) {
+        kio_sync++;
+        return KIO_GO;
+    }
+    if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
+        return KIO_GO;              /* a USB disk: read as before */
+    if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
+        failed.n = 0;               /* once is enough: the call finds the error out itself, */
+        return KIO_GO;              /* else it would be given up for this read for ever */
+    }
+    u32 gen = kio_gen;
+    if (!reading()) {
+        if (ata_idle() && start())
+            return KIO_GO;          /* no interrupt on its channel: read as before */
+        /* else a background write (or another wait's read) goes: its end
+         * is waited for, then the probe runs again */
+    }
+    kio_waits++;
+    wanted = 1;
+    wanted_at = vtd_ms_seen();
+    /* A drive that answered its last four reads at once (a CF card, an
+     * emulator) is waited for a moment with the CPU on, as ata.c waits:
+     * handing the CPU over and back would cost more than the read, and an
+     * idle VM's HLT would wait for the next timer tick. A drive that took
+     * longer even once lately (a seek, a disk that answers in bursts) is
+     * not. */
+    if (quick[kio_missing.dev >= KIO_CD] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
+        return KIO_AGAIN;
+    return wait_end(r, gen);
+}
+
+/* cpu.c: the drive's interrupt, or the timer's after it, came while a
+ * program or VM ran. A thread or VM whose request just ended gets the CPU
+ * at once if the running one may be switched out there (as Windows lifts a
+ * thread whose I/O completed): else a program that reads in small pieces
+ * would wait a whole time slice for each one. */
 void kio_irq_wake(struct regs *r)
 {
     if (!woke)
         return;
-    woke = 0;
-    if (!dpmi_io_wake(r))
+    int k = dpmi_io_wake(r);
+    woke = k < 0;                   /* not here: tried again at the next tick */
+    if (k <= 0)
         vm_io_wake(r);
 }
 
