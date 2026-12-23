@@ -224,6 +224,7 @@ failure in an active driver or game.
 | H20 | Deferred (Egor, 23 December 2026) | The input state of a thread. Put off because no known program fails without it, while the change is large and risky for all input. Take it up when a program is found that fails or misbehaves because of it: note the program here first. On Windows 98 SE each thread has its own active window, focus, capture and key state, and only the foreground thread gets the keyboard and mouse. `GetActiveWindow`, `GetFocus` and `GetCapture` answer for the calling thread, `SetFocus` in a background program is kept until it comes to the front, and `AttachThreadInput` joins two threads. win98rw has one state for the whole system: these calls also return other programs' windows, `GetForegroundWindow` is `GetActiveWindow`, and `AttachThreadInput` does nothing and says it worked. Who may notice: programs that open windows in several threads (a splash screen, a progress window), that set the focus while they are in the background, that ask `GetFocus() == NULL` to learn they are not in front, and automation tools that attach to another thread. No program in [GAMES.md](../GAMES.md) is known to fail from it. Size: large, two or three PRs. About 110 places in 12 files of USER32 use the state (`wnd/activate.inc`, `msg.c`, `wnd/lifetime.inc` the most). Risk: high, since every key, click and activation goes through it: Alt+Tab, full-screen games, DOS windows, menus, modal dialogs, the end of a program that hangs. Start with a probe with two threads and two programs on SE, then give each thread its state with the behaviour unchanged, then the calls one by one. |
 | H21 | Done ([#652](https://github.com/Ultrarr/win98rw/pull/652)) | [The order of window messages, hooks and WinEvents](../testing/win32.md#the-order-of-messages-and-events) follows Windows 98 SE: buttons, activation, owners and the Z order, showing and minimizing, scroll bars, dialogs, keys, menus and EDIT. Records that differ: 133 of 988 → 69 of 989, failures of `user32:msg` 1530 → 1053. `user32:win` 2000 → 2007: `SetActiveWindow(0)` activates another window as on SE. Left with a reason each: most of the rest needs the input state of a thread (H20), some depends on Explorer's windows above the test's, and EDIT keeps drawing in `WM_PAINT` for speed. Creating and closing a window went from 3.90 to 3.62 ms on the 486 profile. |
 | H22 | Done ([#664](https://github.com/Ultrarr/win98rw/pull/664)) | [WinEvents of the common controls](../testing/win32.md#winevents-of-the-controls) as Windows 98 SE sends them: header, list view, tree view, tab, track bar, up-down, progress bar, hot key, tool bar and status bar; 652 records are the same (GUITEST check 280). Wine's tests, which miss events since [#641](https://github.com/Ultrarr/win98rw/pull/641): `comctl32:header` 33 → 17 failures, `listview` 25 → 11, `tab` 1965 → 1927, `trackbar` 7 → 6, `updown` 27 → 9. Without a hook lists scroll and select as fast as before; filling one takes 1 % longer (LVTIME). |
+| H23 | Done ([#671](https://github.com/Ultrarr/win98rw/pull/671)) | Keys in tool bars and EDIT controls as on Windows 98 SE. [A tool bar](../testing/win32.md#the-keyboard-in-a-tool-bar) had no keyboard: now the arrows and letters move the hot button, Enter and Space press it, drop-down buttons open, and the parent is asked and told as on SE (GUITEST check 281, 2582 records). [EDIT](../testing/win32.md#messages-of-an-edit-control): the arrows with a selection start at the caret, a double click takes the blanks after a word, words are what stands between blanks, `EM_SETWORDBREAKPROC` works (GUITEST check 11, 1050 more records). |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -508,7 +509,8 @@ a single long call. Not started, with the longest gap on the 486:
   [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. After a jump of
   the caret SE sometimes scrolled one line further. Done ([#659](https://github.com/Ultrarr/win98rw/pull/659)): the caret
   [stands at the end of a broken line](../testing/win32.md#messages-of-an-edit-control) after an edit and End. 1 of 1012 edits
-  still scrolls differently (18 before). Left: Left and Right with a selection, blanks after a double-clicked word.
+  still scrolls differently (18 before). Done ([#671](https://github.com/Ultrarr/win98rw/pull/671)): the arrows with a
+  selection, [words and double clicks](../testing/win32.md#messages-of-an-edit-control) as on SE.
 - **DrawText on a long text**: measuring 30000 characters (223 ms; SE 142 ms), and the height of a text
   of more than 128 lines was wrong. Done ([#580](https://github.com/Ultrarr/win98rw/pull/580)):
   [66 ms](../BENCH.md#drawtext), any number of lines, with SE's line breaks and flags.
@@ -555,7 +557,10 @@ does for pictures. Not started:
   Left: conversions to 8 bits a pixel with other colours take 1.8 to 11 s for 600×400 (`BitBlt` to a DIB section, `GetDIBits` from 16 bits; SE 0.06 to 0.12).
   Done ([#665](https://github.com/Ultrarr/win98rw/pull/665)): [0.05 to 0.14 s, with SE's choice of colours](../testing/s3.md#pictures-brought-to-8-bits); a bitmap copied onto itself
   through a complicated region (SCRPAINT's "region", 5.4 s on the GD5429 at 8 bits) had another cause and is done too.
-  Left: `GetDIBits` with `DIB_PAL_COLORS` and to one bit [differs from SE](../cleanroom/colours.md#8-bits-with-a-colour-table).
+  Left: `GetDIBits` with `DIB_PAL_COLORS` and to one bit differs from SE.
+  Done ([#670](https://github.com/Ultrarr/win98rw/pull/670)): [SE's tables and its black and white](../cleanroom/colours.md#getdibits), 600×400 to one bit in [0.06 to 0.13 s](../testing/s3.md#pictures-brought-to-8-bits) (before 0.4 to 1.6, SE 0.04 to 0.11).
+  Left: `GetDIBits` to 4 bits from 16 and more takes 1.0 to 1.2 s for 600×400, on SE 0.06 to 0.12.
+  Done ([#672](https://github.com/Ultrarr/win98rw/pull/672)): [0.08 to 0.15 s](../testing/s3.md#pictures-brought-to-8-bits), with the same colours.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
@@ -568,6 +573,11 @@ does for pictures. Not started:
   3.5 times as long as on SE, `StretchBlt` 4 to 5 times. Done ([#639](https://github.com/Ultrarr/win98rw/pull/639)): [441 ms (SE 625) and 41 ms (SE 46)](../testing/gd5429.md#scaled-pictures-and-24-bit-bitmaps).
   Left: tall lines on the GD5429 take twice as long as on SE (page faults of the bank windows).
   Done ([#663](https://github.com/Ultrarr/win98rw/pull/663)): [531 ms for 2000 (was 874, SE 426), upright 98 (784, SE 85), XOR 1091 (5145, SE 1047)](../testing/gd5429.md#tall-lines).
+  Then without faults ([#668](https://github.com/Ultrarr/win98rw/pull/668)): 396 ms, upright 78, polylines 248 (SE 270); at 16 bits 493 (SE 496).
+  Left: XOR lines took 4% longer than on SE, 10% at 16 bits. Done ([#673](https://github.com/Ultrarr/win98rw/pull/673)): [855 ms (SE 1047), at 16 bits 943 (SE 1117)](../testing/gd5429.md#raster-operations),
+  with SE's pixels on this card.
+  Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
+  [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
   what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
   32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.

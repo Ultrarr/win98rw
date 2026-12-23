@@ -846,11 +846,111 @@ void test_other_colours(HDC screen)
         }
         DeleteObject(sb);
     }
-#undef NEXT
     SelectObject(dst, od);
     DeleteObject(db);
     DeleteDC(dst);
     DeleteDC(src);
+}
+
+/* GetDIBits to one bit, and its table with DIB_PAL_COLORS and in a core
+ * header, as Windows 98 SE (docs/cleanroom/colours.md, "GetDIBits") */
+void test_dib_words(HDC screen)
+{
+    enum { SIDE = 48 };
+    static const int depths[] = { 16, 24, 32, 8 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } to, from;
+    static struct { BITMAPINFOHEADER h; WORD w[257]; } words;
+    static struct { BITMAPCOREHEADER h; BYTE c[2][3], after; } core;
+    static struct { WORD version, n; PALETTEENTRY e[40]; } lp;
+    static BYTE got[SIDE * SIDE], same[SIDE * SIDE];
+    HDC dc = CreateCompatibleDC(screen);
+    DWORD seed = 11;
+    BYTE *s;
+    zero(&from, sizeof from);
+    from.h.biSize = sizeof from.h;
+    from.h.biWidth = SIDE;
+    from.h.biHeight = -SIDE;
+    from.h.biPlanes = 1;
+    lp.version = 0x300;
+    lp.n = 40;
+    for (int i = 0; i < 256; i++)
+        from.c[i].rgbRed = NEXT, from.c[i].rgbGreen = NEXT, from.c[i].rgbBlue = NEXT;
+    for (int i = 0; i < 40; i++)
+        lp.e[i].peRed = NEXT, lp.e[i].peGreen = NEXT, lp.e[i].peBlue = NEXT;
+    HPALETTE own = CreatePalette((LOGPALETTE *)&lp);
+    HGDIOBJ old = SelectPalette(dc, own, FALSE);
+    for (int k = 0; k < 4; k++) {
+        int bpp = depths[k], pitch = (SIDE * bpp + 31) / 32 * 4, bad = 0;
+        char m[80];
+        from.h.biBitCount = (WORD)bpp;
+        HBITMAP b = CreateDIBSection(dc, (BITMAPINFO *)&from, DIB_RGB_COLORS, (void **)&s, NULL, 0);
+        for (int i = 0; i < pitch * SIDE; i++)
+            s[i] = NEXT;
+        to.h = from.h;
+        to.h.biBitCount = 1;
+        if (GetDIBits(dc, b, 0, SIDE, got, (BITMAPINFO *)&to, DIB_RGB_COLORS) != SIDE || to.c[0].rgbRed || to.c[1].rgbRed != 255)
+            bad = 1;
+        for (int y = 0; y < SIDE; y++)
+            for (int x = 0; x < SIDE; x++) {
+                DWORD v = raw_pixel(s, pitch, bpp, x, y);
+                int white;
+                if (bpp == 8)
+                    white = from.c[v].rgbRed + from.c[v].rgbGreen + from.c[v].rgbBlue >= 383;
+                else if (bpp == 16)
+                    white = (v >> 10 & 31) + 2 * (v >> 5 & 31) + (v & 31) >= 60;
+                else
+                    white = (v >> 16 & 255) + 2 * (v >> 8 & 255) + (v & 255) >= 508;
+                bad += (got[y * 8 + x / 8] >> (7 - x % 8) & 1) != white;    /* rows of 8 bytes */
+            }
+        if (bad) {
+            wsprintfA(m, "%d bits to one: %d pixels", bpp, bad);
+            fail(282, m);
+        }
+        for (int bits = 1; bits <= 8; bits += bits == 1 ? 3 : 4) {
+            int n = 1 << bits, size = (SIDE * bits + 31) / 32 * 4 * SIDE;
+            to.h = words.h = from.h;
+            to.h.biBitCount = words.h.biBitCount = (WORD)bits;
+            words.w[n] = 0xBEEF;
+            bad = GetDIBits(dc, b, 0, SIDE, got, (BITMAPINFO *)&to, DIB_RGB_COLORS) != SIDE ||
+                  GetDIBits(dc, b, 0, SIDE, same, (BITMAPINFO *)&words, DIB_PAL_COLORS) != SIDE || words.w[n] != 0xBEEF;
+            for (int i = 0; i < size; i++)
+                bad += got[i] != same[i];
+            for (int i = 0; bits == 4 && bpp > 8 && i < SIDE * SIDE; i++) {     /* the nearest by the upper five bits */
+                DWORD v = raw_pixel(s, pitch, bpp, i % SIDE, i / SIDE), least = ~0u, mine = 0;
+                int up = bpp == 16 ? 0 : 3, wide = bpp == 16 ? 5 : 8, at = got[i / SIDE * (SIDE / 2) + i % SIDE / 2] >> (i & 1 ? 0 : 4) & 15;
+                int r = v >> (2 * wide + up) & 31, g = v >> (wide + up) & 31, b5 = v >> up & 31;
+                for (int k = 0; k < 16; k++) {
+                    int dr = r - (to.c[k].rgbRed >> 3), dg = g - (to.c[k].rgbGreen >> 3), db = b5 - (to.c[k].rgbBlue >> 3);
+                    DWORD d = (DWORD)(dr * dr + dg * dg + db * db);
+                    if (d < least)
+                        least = d;
+                    if (k == at)
+                        mine = d;
+                }
+                bad += mine != least;
+            }
+            for (int i = 0; i < n; i++)
+                bad += words.w[i] != GetNearestPaletteIndex(own, RGB(to.c[i].rgbRed, to.c[i].rgbGreen, to.c[i].rgbBlue));
+            if (bad) {
+                wsprintfA(m, "%d bits to %d with DIB_PAL_COLORS: %d", bpp, bits, bad);
+                fail(282, m);
+            }
+        }
+        core.h.bcSize = sizeof core.h;
+        core.h.bcWidth = core.h.bcHeight = SIDE;
+        core.h.bcPlanes = core.h.bcBitCount = 1;
+        core.after = 0x5A;
+        if (GetDIBits(dc, b, 0, SIDE, got, (BITMAPINFO *)&core, DIB_RGB_COLORS) != SIDE || core.c[0][0] || core.c[1][0] != 255 ||
+            core.c[1][2] != 255 || core.after != 0x5A)
+            fail(282, "GetDIBits with a core header");
+        if (GetDIBits(dc, b, 0, SIDE, got, (BITMAPINFO *)&to, 2))
+            fail(282, "GetDIBits with a usage there is not");
+        DeleteObject(b);
+    }
+#undef NEXT
+    SelectPalette(dc, old, FALSE);
+    DeleteObject(own);
+    DeleteDC(dc);
 }
 
 /* A window with holes copied onto itself: every visible pixel is one of

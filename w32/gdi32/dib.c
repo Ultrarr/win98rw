@@ -574,15 +574,130 @@ static void rgb332_row(u8 *q, const u8 part[2][256], const u8 *p, int bypp, int 
         q[i] = (u8)((p[2] & 0xE0) | (p[1] >> 3 & 0x1C) | p[0] >> 6);
 }
 
+/* One bit of a pixel of more than 8 bits, as Windows 98 SE: white from
+ * red + 2 green + blue = 508 on, with the lower three bits of a 16-bit
+ * pixel's channels set. 4 * 127.
+ * part: what each byte of a 16-bit pixel adds to that. */
+#define GREY_WHITE 508
+
+static void grey_bytes(const struct surf *b, u16 part[2][256])
+{
+    int six = b->gmask == 0x7E0;
+    for (u32 k = 0; k < 2; k++)
+        for (u32 i = 0; i < 256; i++) {
+            u32 v = i << 8 * k;
+            part[k][i] = (u16)((v >> (six ? 11 : 10) & 31) * 8 + (v >> (six ? 6 : 5) & 31) * 16 + (v & 31) * 8 + (k ? 0 : 7 * 4));
+        }
+}
+
+/* k pixels of p as the lower bits */
+static inline __attribute__((always_inline)) u32 grey_bits(const u16 part[2][256], const u8 *p, const int bypp, int k)
+{
+    u32 v = 0;
+#pragma GCC unroll 8
+    for (int i = 0; i < k; i++, p += bypp) {
+        int grey = bypp == 2 ? part[0][p[0]] + part[1][p[1]] : p[2] + 2 * p[1] + p[0];
+        v = v * 2 + ((u32)(GREY_WHITE - 1 - grey) >> 31);
+    }
+    return v;
+}
+
+/* v, k bits, are the first pixels in a byte */
+static void put_bits(u8 *q, u32 v, int k) { *q = (u8)((*q & 0xFF >> k) | v << (8 - k)); }
+
+static void grey_row(u8 *q, const u16 part[2][256], const u8 *p, int bypp, int n)
+{
+    if (bypp == 2)
+        for (; n >= 8; n -= 8, p += 16)
+            *q++ = (u8)grey_bits(part, p, 2, 8);
+    else if (bypp == 3)
+        for (; n >= 8; n -= 8, p += 24)
+            *q++ = (u8)grey_bits(part, p, 3, 8);
+    else
+        for (; n >= 8; n -= 8, p += 32)
+            *q++ = (u8)grey_bits(part, p, 4, 8);
+    if (n > 0)
+        put_bits(q, bypp == 2 ? grey_bits(part, p, 2, n) : bypp == 3 ? grey_bits(part, p, 3, n) : grey_bits(part, p, 4, n), n);
+}
+
+/* n pixels of 8 bits by a table to 1 or 4 */
+static void pack_row(u8 *q, int bpp, const u8 *p, int n, const u32 *map)
+{
+    if (bpp == 4) {
+        for (; n >= 2; n -= 2, p += 2)
+            *q++ = (u8)(map[p[0]] << 4 | map[p[1]]);
+        if (n > 0)
+            put_bits(q, map[*p], 4);
+        return;
+    }
+    for (int k; n > 0; n -= k, p += k, q++) {
+        u32 v = 0;
+        k = imin(n, 8);
+#pragma GCC unroll 8
+        for (int i = 0; i < k; i++)
+            v = v * 2 + map[p[i]];
+        put_bits(q, v, k);
+    }
+}
+
+/* The colours that GetDIBits gives the pixels of b in a DIB of bpp bits, in
+ * q (256), and what they are. own: b's colours, if it has up to 8 bits. */
+enum {
+    AS_THEY_ARE,        /* the same pixels, b's own colours */
+    CUT_332,            /* 3, 3 and 2 bits */
+    VGA_16,
+    BLACK_WHITE,
+    NEAREST,            /* the few colours of the DC's palette, *n of them */
+};
+static int dib_colors(const struct dc *d, const struct surf *b, int bpp, UINT usage, const RGBQUAD *own, RGBQUAD *q, int *n)
+{
+    static const RGBQUAD black_white[2] = { { 0, 0, 0, 0 }, { 255, 255, 255, 0 } };
+    /* a bitmap of one bit without colours of its own is black and white on the
+     * screen's bitmap */
+    int bare = b->bpp == 1 && !b->is_dib && bpp > 1;
+    int screen8 = b->pal_is_screen || (bare && screen.bpp == 8);
+    *n = 1 << bpp;
+    memset(q, 0, 256 * sizeof *q);
+    if (b->bpp <= bpp && !bare) {
+        memcpy(q, own, (unsigned)(1 << b->bpp) * sizeof *q);
+        return AS_THEY_ARE;
+    }
+    if (bpp == 8) {     /* black is the first and white the last */
+        if (screen8)
+            q[255] = black_white[1];
+        else
+            rgb332_table(q);
+        return CUT_332;
+    }
+    if (bpp == 1) {
+        memcpy(q, black_white, sizeof black_white);
+        return BLACK_WHITE;
+    }
+    if (usage == DIB_PAL_COLORS && screen8 && (*n = pal_colors(d, q, 16)) <= 16)
+        return NEAREST;
+    *n = 16;
+    memcpy(q, vga16, sizeof vga16);
+    return VGA_16;
+}
+
 EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bits, BITMAPINFO *bmi, UINT usage)
 {
     GDI_TURN;
     struct surf *b = bmp(hb);
-    if (!b || !bmi)
+    if (!b || !bmi || usage > DIB_PAL_COLORS)
         return 0;
     BITMAPINFOHEADER *hd = &bmi->bmiHeader;
-    if (!bits && !hd->biBitCount) {
+    BITMAPCOREHEADER *core = hd->biSize == sizeof(BITMAPCOREHEADER) ? (BITMAPCOREHEADER *)hd : NULL;
+    int bpp = core ? core->bcBitCount : hd->biBitCount;
+    if (!bits && !bpp) {
         /* fill in the header only */
+        if (core) {
+            core->bcWidth = (WORD)b->w;
+            core->bcHeight = (WORD)b->h;
+            core->bcPlanes = 1;
+            core->bcBitCount = (WORD)b->bpp;
+            return b->h;
+        }
         hd->biWidth = b->w;
         hd->biHeight = b->h;
         hd->biPlanes = 1;
@@ -592,34 +707,41 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         hd->biClrUsed = 0;
         return b->h;
     }
-    int cut = b->bpp > 8 && hd->biBitCount == 8 && usage == DIB_RGB_COLORS;     /* 3, 3 and 2 bits */
-    if (hd->biBitCount <= 8 && usage == DIB_RGB_COLORS) {
-        RGBQUAD *ct = (RGBQUAD *)((u8 *)hd + hd->biSize);
-        int n = 1 << hd->biBitCount;
-        if (b->bpp <= hd->biBitCount) {         /* its own colours, the first of the table */
-            const RGBQUAD *p = b->pal_is_screen ? screen_pal : b->pal;
+    RGBQUAD q[256], own[256];
+    int how = AS_THEY_ARE, colors = 0;
+    if (b->pal_is_screen)
+        pal_view(dc_get(h), own);
+    else if (b->bpp <= 8)
+        memcpy(own, b->pal, sizeof own);
+    if (bpp == 1 || bpp == 4 || bpp == 8) {     /* the whole table, whatever biClrUsed says */
+        u8 *ct = (u8 *)hd + hd->biSize;
+        int n = 1 << bpp;
+        how = dib_colors(dc_get(h), b, bpp, usage, own, q, &colors);
+        if (usage == DIB_PAL_COLORS)
+            pal_words(dc_get(h), q, n, bpp == 8 && b->pal_is_screen, (WORD *)ct);
+        else if (!core)
+            memcpy(ct, q, (unsigned)n * sizeof *q);
+        else
             for (int i = 0; i < n; i++)
-                ct[i] = i < 1 << b->bpp ? p[i] : (RGBQUAD){ 0 };
-        } else if (cut) {
-            rgb332_table(ct);
-        } else if (hd->biBitCount == 1) {
-            memset(ct, 0, 8);
-            ct[1].rgbRed = ct[1].rgbGreen = ct[1].rgbBlue = 255;
-        } else {
-            memcpy(ct, vga16, sizeof vga16);    /* 4 bpp from another depth: the 16 VGA colours */
-        }
+                memcpy(ct + i * 3, &q[i], 3);
     }
     if (!bits) {        /* the colours above, and the size the program allocates by */
-        int w = hd->biWidth ? iabs(hd->biWidth) : b->w, ht = hd->biHeight ? iabs(hd->biHeight) : b->h;
-        if (hd->biCompression == BI_RGB || hd->biCompression == BI_BITFIELDS)
-            hd->biSizeImage = (DWORD)(((w * hd->biBitCount + 31) / 32) * 4 * ht);
+        int w = !core && hd->biWidth ? iabs(hd->biWidth) : b->w, ht = !core && hd->biHeight ? iabs(hd->biHeight) : b->h;
+        if (!core && (hd->biCompression == BI_RGB || hd->biCompression == BI_BITFIELDS))
+            hd->biSizeImage = (DWORD)(((w * bpp + 31) / 32) * 4 * ht);
         return b->h;
     }
-    hd->biWidth = hd->biWidth ? hd->biWidth : b->w;
-    if (!hd->biHeight) hd->biHeight = b->h;
+    if (!core) {
+        hd->biWidth = hd->biWidth ? hd->biWidth : b->w;
+        if (!hd->biHeight) hd->biHeight = b->h;
+    }
     struct surf s;
-    if (!surf_from_bmi(&s, bmi, bits, usage, dc_get(h)))
+    if (!surf_from_bmi(&s, bmi, bits, DIB_RGB_COLORS, NULL))
         return 0;
+    if (s.bpp <= 8) {           /* the table is there for the program only */
+        memcpy(s.pal, q, sizeof q);
+        s.npal = colors;
+    }
     if (b->is_screen)
         cursor_hide();
     drv_sync();
@@ -633,18 +755,23 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
     t.w = imin(s.w, b->w);
     int from = (int)start;
     t.h = (int)lines;
-    if (hd->biHeight > 0) {
+    if (core || hd->biHeight > 0) {
         t.bits = (u8 *)bits + (t.h - 1) * (-s.pitch);
         from = full - (int)start - (int)lines;
     }
-    int wait = turn_ && !b->is_screen, same = t.bpp <= 8 && (b->bpp == t.bpp || (b->bpp < t.bpp && usage == DIB_RGB_COLORS));
-    u8 part332[2][256];
+    int wait = turn_ && !b->is_screen, same = t.bpp <= 8 && how == AS_THEY_ARE;
+    int cut = how == CUT_332 && b->bpp > 8, grey = how == BLACK_WHITE && b->bpp > 8;
+    union { u8 cut[2][256]; u16 grey[2][256]; } part2;
     if (cut && b->bpp == 16)
-        rgb332_bytes(b, part332);
-    int vga = b->bpp > 8 && t.bpp == 4 && usage == DIB_RGB_COLORS;
+        rgb332_bytes(b, part2.cut);
+    if (grey && b->bpp == 16)
+        grey_bytes(b, part2.grey);
     u32 map[256], v[ROW_CHUNK];
-    for (int i = 0; b->bpp <= 8 && i < 1 << b->bpp; i++)
-        map[i] = same ? (u32)i : px_color(&t, px_rgb(b, (u32)i));
+    for (int i = 0; b->bpp <= 8 && i < 1 << b->bpp; i++) {
+        COLORREF c = RGB(own[i].rgbRed, own[i].rgbGreen, own[i].rgbBlue);
+        map[i] = same ? (u32)i : how == CUT_332 ? (i ? 255 : 0) :
+                 how == BLACK_WHITE && b->pal_is_screen ? 2 * GetRValue(c) + 5 * GetGValue(c) + GetBValue(c) >= 1020 : px_color(&t, c);
+    }
     struct part part = { 0 };
     for (int y = 0; y < (int)lines; y++) {
         if (wait && y && turn_due()) {      /* the bitmap may be gone afterwards */
@@ -659,16 +786,20 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         u8 *q = t.bits + y * t.pitch;
         const u8 *p = b->bits + (from + y) * b->pitch;
         if (cut)
-            rgb332_row(q, part332, p, b->bpp / 8, t.w);
+            rgb332_row(q, part2.cut, p, b->bpp / 8, t.w);
+        else if (grey)
+            grey_row(q, part2.grey, p, b->bpp / 8, t.w);
+        else if (how == VGA_16 && b->bpp > 8)
+            vga_row(q, b, p, t.w);
         else if (same && b->bpp == 8)
             memcpy(q, p, (unsigned)t.w);
+        else if (b->bpp == 8 && t.bpp < 8)
+            pack_row(q, t.bpp, p, t.w, map);
         else if (b->bpp <= 8 || !direct_row(&t, q, b, p, t.w))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);
                 src_pixels(b, from + y, x, k, map, v);
-                if (vga)
-                    vga_pixels(b, v, k);
-                else if (b->bpp > 8)
+                if (b->bpp > 8)
                     conv_pixels(&t, b, 0, v, k);
                 px_row_put(&t, y, x, k, v);
             }

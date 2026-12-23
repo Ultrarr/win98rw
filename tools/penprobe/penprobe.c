@@ -230,6 +230,52 @@ static void cosmetic(void)
     report("poly-w5-notxor");
 }
 
+/* Lines through regions of many rectangles (docs/cleanroom/pens.md, "Many
+ * clip rectangles"), and of few */
+static void clips(void)
+{
+    static const char *const region_name[] = { "comb", "rows", "checks", "steps", "few" };
+    static const char *const pen_name[] = { "solid", "dash", "dot-opaque", "dashdot-notxor" };
+    static char name[64];
+    for (int g = 0; g < 5; g++)
+        for (int k = 0; k < 8; k++) {
+            HRGN all_of = CreateRectRgn(0, 0, 0, 0), one = CreateRectRgn(0, 0, 0, 0);
+            for (int i = 0; i < 25; i++) {
+                if (g == 0)
+                    SetRectRgn(one, i * 4, 0, i * 4 + 3, 40);
+                else if (g == 1)
+                    SetRectRgn(one, 1, i * 3, 39, i * 3 + 2);
+                else if (g == 2)
+                    SetRectRgn(one, i % 5 * 8 + (i / 5 & 1) * 4, i / 5 * 8, i % 5 * 8 + (i / 5 & 1) * 4 + 5, i / 5 * 8 + 8);
+                else if (g == 3)
+                    SetRectRgn(one, i * 3, i * 2, i * 3 + 7, i * 2 + 5);
+                else
+                    SetRectRgn(one, i % 2 * 20, i % 4 / 2 * 20, i % 2 * 20 + 17, i % 4 / 2 * 20 + 18);
+                CombineRgn(all_of, all_of, one, RGN_OR);
+            }
+            clear();
+            SelectClipRgn(dc, all_of);
+            use(CreatePen(k / 2 == 0 ? PS_SOLID : k / 2 == 1 ? PS_DASH : k / 2 == 2 ? PS_DOT : PS_DASHDOT, 1, RED));
+            if (k / 2 == 2)
+                SetBkMode(dc, OPAQUE);
+            if (k / 2 == 3)
+                SetROP2(dc, R2_NOTXORPEN);
+            if (k & 1) {
+                poly();
+                seg(39, 0, 0, 39);
+                seg(0, 7, 39, 34);
+            } else {
+                lines();
+                seg(38, 39, 22, 0);
+            }
+            SelectClipRgn(dc, NULL);
+            DeleteObject(all_of);
+            DeleteObject(one);
+            wsprintfA(name, "%s-%s-%s", region_name[g], pen_name[k / 2], k & 1 ? "poly" : "lines");
+            report(name);
+        }
+}
+
 static void wide(void)
 {
     static const int ws[] = { 3, 4, 5, 6, 9 };
@@ -455,6 +501,51 @@ static void api(void)
 /* a pen's width and style under a scaling mapping mode */
 /* arcs, pies and chords along the outline of the ellipse, both arc
  * directions; styled ellipses and rounded rectangles; odd round nibs */
+/* A colour table with colours that it has twice: WHITENESS and BLACKNESS
+ * set the indexes' bits, a copy between equal tables keeps them, and at 32
+ * bits an operation works on the fourth byte too */
+static void indexes(void)
+{
+    struct { BITMAPINFOHEADER h; RGBQUAD q[256]; } bi;
+    BYTE *px[2];
+    DWORD *deep;
+    HDC m[3];
+    memset(&bi, 0, sizeof bi);
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biWidth = 8;
+    bi.h.biHeight = -1;
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = 8;
+    for (int i = 0; i < 256; i++)
+        bi.q[i].rgbRed = bi.q[i].rgbGreen = bi.q[i].rgbBlue = (BYTE)(i < 4 ? 255 - i % 2 * 255 : i);
+    for (int i = 0; i < 2; i++) {
+        m[i] = CreateCompatibleDC(dc);
+        SelectObject(m[i], CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&px[i], NULL, 0));
+    }
+    bi.h.biBitCount = 32;
+    m[2] = CreateCompatibleDC(dc);
+    SelectObject(m[2], CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&deep, NULL, 0));
+    PatBlt(m[0], 0, 0, 8, 1, WHITENESS);
+    PatBlt(m[0], 0, 0, 2, 1, BLACKNESS);
+    GdiFlush();
+    px[0][2] = 3;
+    px[0][3] = 2;
+    BitBlt(m[1], 0, 0, 8, 1, m[0], 0, 0, SRCCOPY);
+    deep[0] = 0x123456;
+    PatBlt(m[2], 0, 0, 1, 1, DSTINVERT);
+    GdiFlush();
+    wsprintfA(line, "PENAPI indexes %02x %02x %02x %02x %02x inverted %08lx",
+              px[1][0], px[1][1], px[1][2], px[1][3], px[1][4], deep[0]);
+    note(line);
+    if (check)
+        compare_api(line);
+    for (int i = 0; i < 3; i++) {
+        HGDIOBJ b = GetCurrentObject(m[i], OBJ_BITMAP);
+        DeleteDC(m[i]);
+        DeleteObject(b);
+    }
+}
+
 static void curves(void)
 {
     static char name[64];
@@ -622,7 +713,9 @@ void __stdcall start(void)
     ext();
     mapping();
     curves();
+    clips();
     api();
+    indexes();
     note("PENPROBE: done");
     if (check) {
         wsprintfA(line, "PENPROBE: %d results as Windows 98, %d known differences, %d changed: %s",

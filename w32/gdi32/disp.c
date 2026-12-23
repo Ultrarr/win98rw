@@ -209,6 +209,58 @@ static int reg_display(const char *name, char *out, DWORD n)
     return 1;
 }
 
+/* Some drivers take the mode from the registry alone, not from
+ * VDD_GET_DISPLAY_CONFIG (V1000's VERITE.DRV). Windows 98 SE has it there
+ * while the driver sets a mode, also for a change that is not saved, and
+ * puts the old values back (docs/cleanroom/win16-display.md). */
+static int asked_w, asked_h, asked_bpp;     /* the last vdd_mode */
+static char kept_mode[2][32];
+static int mode_kept;
+
+static int reg_display_put(const char *res, const char *bits)
+{
+    HMODULE a = GetModuleHandleA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD) = a ? (void *)GetProcAddress(a, "RegSetValueExA") : NULL;
+    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    HKEY k;
+    if (!open || !set || !close || open(HKEY_LOCAL_MACHINE, "Config\\0001\\Display\\Settings", 0, KEY_ALL_ACCESS, &k))
+        return 0;
+    LONG r = set(k, "Resolution", 0, REG_SZ, (const BYTE *)res, (DWORD)strlen(res) + 1);
+    r |= set(k, "BitsPerPixel", 0, REG_SZ, (const BYTE *)bits, (DWORD)strlen(bits) + 1);
+    close(k);
+    return !r;
+}
+
+static char *dec_text(char *p, int v)
+{
+    if (v > 9)
+        p = dec_text(p, v / 10);
+    *p++ = (char)('0' + v % 10);
+    *p = 0;
+    return p;
+}
+
+void disp_reg_mode(int on)
+{
+    char res[32], bits[32];
+    if (!on) {
+        if (mode_kept)
+            reg_display_put(kept_mode[0], kept_mode[1]);
+        mode_kept = 0;
+        return;
+    }
+    if (!asked_w || !reg_display("Resolution", kept_mode[0], sizeof kept_mode[0]) ||
+        !reg_display("BitsPerPixel", kept_mode[1], sizeof kept_mode[1]))
+        return;
+    char *p = dec_text(res, asked_w);
+    *p++ = ',';
+    dec_text(p, asked_h);
+    dec_text(bits, asked_bpp);
+    if (lstrcmpA(res, kept_mode[0]) || lstrcmpA(bits, kept_mode[1]))
+        mode_kept = reg_display_put(res, bits);
+}
+
 /* ------------------------------------------- the display driver's modes */
 
 /* Windows 98 lists the desktop modes of an installed display driver
@@ -485,6 +537,9 @@ void disp_moved(void) { display_owner(1); }
 /* VDD_GET_DISPLAY_CONFIG answers w x h x bpp from now on */
 static int vdd_mode(int w, int h, int bpp)
 {
+    asked_w = w;
+    asked_h = h;
+    asked_bpp = bpp;
     drv_dev_reset();                    /* the pixels of bitmaps in video memory come back first */
     if (display_mode)
         return display_mode((DWORD)w, (DWORD)h, (DWORD)bpp) != 0;
@@ -506,6 +561,9 @@ void disp_init(void)
     k32_turn = (void *)GetProcAddress(k, "W98RW_TakeTurn");
     if (owed && k32_turn)
         gdi_owed = owed();
+    const volatile struct w98rw_bankwin *(WINAPI *windows)(void) = (void *)GetProcAddress(k, "W98RW_BankWindows");
+    if (windows)
+        gdi_windows = windows();
     default_pal();
     screen.bpp = 8;
     screen.is_screen = screen.pal_is_screen = 1;

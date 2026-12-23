@@ -4,6 +4,7 @@
 #define GDI_H
 #define _GDI32_
 #include "../lib/mini.h"
+#include "../../common/vendor/bankwin.h"
 #include "../lib/w98disp.h"
 #include "../lib/w98text.h"
 
@@ -57,6 +58,7 @@ extern int drv_on;
 extern char drv_name[];      /* its file, "" when none was started */
 extern int drv_banked;      /* the driver's primary is banked VRAM made linear by VFlatD */
 int drv_init(void);
+void disp_reg_mode(int on); /* the asked mode in the registry while the driver sets it */
 int drv_by_hand(void);       /* W98RW_DISPLAY names a driver */
 int drv_reenable(int bpp);
 int drv_reenable_mode(int w, int h, int bpp, int resume);
@@ -77,6 +79,7 @@ int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain br
 int drv_can_line(void);           /* does the chip draw lines? */
 #define LINE_POINTS 64            /* in one call */
 int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
+#define UPRIGHT_MIN 80              /* rows: the least that pays for the call */
 int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2);  /* a rectangle one pixel wide as a line; 0: not so */
 #define DRV_RECTANGLE 6            /* Output's OS_RECTANGLE and OS_ELLIPSE */
 #define DRV_ELLIPSE 7
@@ -294,6 +297,7 @@ int tt_ahead(const struct face *f, const u8 *s, int n);
  * (EXPORT_TURN): inlined into another it would take that one's caller for
  * its own. */
 extern const volatile u32 *gdi_owed;    /* KERNEL32's W98RW_TurnAddr */
+extern const volatile struct w98rw_bankwin *gdi_windows;       /* its W98RW_BankWindows, or NULL */
 extern void (WINAPI *k32_turn)(void);   /* W98RW_TakeTurn; both from disp_init */
 void gdi_turn(void);
 static inline __attribute__((always_inline)) int turn_due(void) { return gdi_owed && *gdi_owed; }
@@ -330,6 +334,9 @@ int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in fo
 u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
 const u8 *pal_cells(const struct dc *d);
 u32 pal_table_index(const struct dc *d, COLORREF c);    /* the same for a colour of a colour table */
+void pal_view(const struct dc *d, RGBQUAD *q);        /* the 256 colours of a bitmap like the 8-bit screen in d */
+int pal_colors(const struct dc *d, RGBQUAD *q, int most);     /* how many entries its palette has; into q if there are not more */
+void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w);      /* GetDIBits' table with DIB_PAL_COLORS */
 void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gone */
 struct gobj {
     u8 type, stock;
@@ -426,10 +433,14 @@ struct dc {
     struct vis_part *part;      /* vis is only what is inside it, or NULL (W98RW_GdiVisPart) */
     struct area clip;           /* the application's clip region (device coordinates) */
     struct area eff;            /* vis & clip & meta: what drawing may touch */
+    struct area bands;          /* line_bands: eff as one region in bands, */
+    int bands_kind;             /* if this is not 0 (BANDS_...) */
 };
+enum { BANDS_EFF = 1, BANDS_FEW, BANDS_MANY };
 struct vis_part { int n; RECT r[1]; };    /* from the DC's (0,0) */
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
+const struct area *line_bands(struct dc *d);    /* what a line is clipped to (pen.c) */
 /* USER32 keeps the picture under a dialog or menu (CS_SAVEBITS): drawing in
  * the windows below makes a part of it untrue, also where the clipping lets
  * nothing through. Every call that draws tells the rectangle it may touch,
@@ -516,7 +527,7 @@ int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int
 void map_row(u8 *q, const u8 *p, int n, const u32 *map);
 int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int n);
 void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n);       /* the same for pixel values */
-void vga_pixels(struct surf *src, u32 *v, int n);       /* to the 16 VGA colours in their usual order */
+void vga_row(u8 *q, const struct surf *src, const u8 *p, int n);       /* to 4 bits, the 16 VGA colours in their usual order */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2);
@@ -578,6 +589,7 @@ struct stroke {
     int w, k, opaque, failed;   /* device width; the style counter */
     int chip;                   /* the display driver may be drawing: wait before the CPU does */
     u32 fg, bg, mask;
+    u32 keep, flip;             /* a solid pen makes q & keep ^ flip of pixel q */
     struct brush_fill ink;
     int vx0, vy0, vx1, vy1;
     const RECT *r;              /* the visible rectangle the last line was in */
@@ -594,6 +606,7 @@ int stroke_turn(struct stroke *s);                  /* the others' turn, if it i
 int stroke_solid(const struct stroke *s);
 int stroke_driver(struct stroke *s, const POINT *p, int n);   /* a polyline by the display driver, all or (0) nothing */
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
+int stroke_segs(struct stroke *s, const POINT *p, int n);
 void stroke_end(struct stroke *s);
 void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */
 void stroke_pixels(struct stroke *s, const POINT *p, int n);

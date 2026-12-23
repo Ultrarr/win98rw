@@ -220,7 +220,7 @@ struct le_image {
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
 void le_unload(struct le_image *img);         /* frees the objects */
 void le_open_to_ring3(void);                  /* every VxD's objects ring-3 accessible, from now on */
-void vmm_open_to_ring3(void);                 /* ring 3 has a flat selector: VxD memory is user accessible */
+void vmm_open_to_ring3(void);                 /* VxD memory is user accessible from now on */
 
 /* vmm.c: VMM services for VxDs */
 extern int vmm_active;
@@ -516,6 +516,7 @@ u32 vtd_ms_slack(void);                     /* how far vtd_ms() can be past vtd_
 /* The scheduler's hint page (vendor API 31Ch): one kernel page that
  * KERNEL32 may read, not write, so that Sleep(0) and other yields skip
  * the trip into the kernel when no other thread can run (dpmi.c). */
+#include "../common/vendor/bankwin.h"
 struct sched_hint {
     volatile u32 ms;                        /* vtd_ms_seen() */
     volatile u32 slack;                     /* vtd_ms_slack() */
@@ -529,8 +530,9 @@ struct sched_hint {
     volatile u32 turn;                      /* thread id + 1 whose quantum ended in a system DLL, or 0 (327h, dpmi.c) */
     volatile u32 msgsrv;                    /* requests for the message server queued (appy.c) */
     volatile u32 msgsrv_start;              /* bit 0: it does not run and is wanted (472h), HINT_DRIVES */
+    volatile struct w98rw_bankwin bank;     /* VFlatD's windows (vflat.h) */
     volatile u32 lent;                      /* HINT_LENT, HINT_SHORT: allocations call 32Ah first */
-    u8 rest[4096 - 28 - 64 - 20];           /* the page holds nothing else */
+    u8 rest[4096 - 28 - 64 - 20 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
 };
 #define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
 #define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made (swap.c) */

@@ -1538,9 +1538,9 @@ always break the line before an edit again. [Results](../BENCH.md#lines-of-an-ed
 ### Messages of an EDIT control
 
 GUITEST check 11 ([fields.c](../../tests/guitest/fields.c)) sends an EDIT control its
-messages in some 1250 steps and records the answers, the notifications, the text, the
+messages in some 2300 steps and records the answers, the notifications, the text, the
 selection, the rectangle, the lines, the caret and the scroll bars. The checksum of each
-of the 21 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
+of the 23 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
 alone. On SE run it from StartUp and require `FIELDTST: done`. It prints every record to
 port E9h, so a group that differs is found by comparing the two logs. Its last lines are
 the margins of real fonts, which differ between the systems.
@@ -1577,6 +1577,17 @@ What SE does ([edit.c](../../w32/user32/edit.c) follows it):
   stays, Home and `EM_LINEINDEX` -1 go by the line the caret is seen in, `EM_LINEFROMCHAR` -1 by the position.
 - **Keys with the caret out of sight.** Up, Down and the pages bring it to the line above the first
   one shown or below the last at most, so the text moves by one line and not to where the caret was.
+- **Arrows.** Left and Right start at the caret, also when text is selected: without Shift the selection goes, and the
+  caret moves by one. In a single-line control Up is Left and Down is Right. In a multi-line one Up and Down go to the
+  nearest side of a character, and do nothing with Ctrl.
+- **Words.** A word is all between two blanks (space, tab) with the blanks after it. Punctuation and character A0h belong to it.
+  A line end is a word of its own; single `\r` characters start one, a single `\n` ends one. Ctrl+Left goes to the start of the word before
+  the caret, Ctrl+Right to that of the next one.
+- **Double click.** It selects the word at the mouse with its blanks: between two words the first, at the start of a line the one
+  there, and leaves the selection on an empty last line. Until the button comes up the mouse then selects whole words.
+- **The program's words.** `EM_SETWORDBREAKPROC` replaces the rules for keys, double clicks and line breaks. It answers 0, and the lines
+  are broken again after the next change.
+- **Line ends in one line.** A single-line control shows `\r` and `\n` as characters, and the arrows stop between them.
 - **Dialogs.** After `WM_GETDLGCODE` with a message a multi-line control handles the dialog's keys: Tab
   sends `WM_NEXTDLGCTL`, Enter presses the default button (unless `ES_WANTRETURN`), Esc posts `WM_CLOSE`.
 
@@ -1585,8 +1596,8 @@ on SE; the page of a horizontal scroll bar, which is several times the width on 
 `EM_SETMARGINS` on a text that is there, whose lines SE leaves broken for the old width; and
 the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control).
 
-Still different: Left and Right without Shift move from the caret on SE when text is selected, and to the end of the
-selection here. A double click takes the blanks after a word along on SE.
+Up and Down in a proportional font: SE goes to the right side of a character after about a third of its width, we after half.
+`EM_GETWORDBREAKPROC` answers with a function of its own on SE when the program has set none, with NULL here.
 
 Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
 `test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
@@ -2260,7 +2271,8 @@ What SE sends:
 | Up-down | `VALUECHANGE` | every `UDM_SETPOS`; a step, after the scroll message |
 | | `STATECHANGE` with 1 (up) or 2 (down) | an arrow goes down, before `UDN_DELTAPOS`, and comes up; keys of the buddy, too |
 | Progress bar, hot key | `VALUECHANGE` | the position or the key changes |
-| Tool bar | `STATECHANGE` | the state of a button changes, not for the button that a group turns off |
+| Tool bar | `STATECHANGE` | the state of a button changes, not for the button that a group turns off; a button drops down, before and after `TBN_DROPDOWN` |
+| | `FOCUS` | another button is hot, only while the bar has the focus: the button, or 0 for none |
 | Status bar | `NAMECHANGE` | every text that is set, with 1 for the simple text |
 
 A list view with `LVS_OWNERDATA` sends nothing about selections and nothing for `LVM_SETITEMCOUNT`. The month calendar, the
@@ -2273,11 +2285,40 @@ a track bar sends `TB_THUMBTRACK` as the thumb is taken; a tool bar sends `NM_LD
 
 Not copied, and left out of the records:
 
-- the keyboard in a tool bar, which on SE moves the hot button and tells of it;
 - a header without `HDS_FULLDRAG` on SE sets the width of a dragged divider only at the end;
 - `LVN_INCREMENTALSEARCH` before a letter's search, `TTN_SHOW` for a new text or place of a tooltip, and the moment at
   which a typed digit changes the date;
 - `TVM_DELETEITEM` of all items with one selected: SE selects the next one each time.
+
+#### The keyboard in a tool bar
+
+GUITEST check 281 ([toolkeys.c](../../tests/guitest/toolkeys.c)) sends a tool bar keys, letters and the focus in every style, from every
+button, with disabled, hidden, check and drop-down buttons and separators, and with a parent that refuses or
+chooses. It records the notifications, commands, WinEvents and the hot button: 2582 records in 11 groups, all the same on Windows 98 SE.
+`make build/TOOLKEYS.EXE` builds it alone; it is used like CCTEST.
+
+What SE does ([toolbar.c](../../w32/comctl32/toolbar.c) follows it):
+
+- **Focus.** Only a bar with `TBSTYLE_FLAT` has a hot button. When the bar gets the focus and none is hot, the first one that can be
+  pressed becomes hot; when it loses the focus, none is. `WM_GETDLGCODE` answers `DLGC_WANTARROWS` and `DLGC_WANTCHARS`,
+  so in a dialog the arrows stay in the bar and Tab leaves it.
+- **Arrows.** After `NM_KEYDOWN`, which the parent can refuse, Left and Up go to the button before, Right and Down to the one after,
+  in rows and in a vertical bar too. Separators, hidden and disabled buttons are passed over. At an end the bar sends
+  `TBN_WRAPHOTITEM` and goes on at the other one, unless the parent answers TRUE. It is sent in other styles too, where nothing gets hot.
+- **Up and Down on a hot drop-down button** send `TBN_DROPDOWN`; if the button is disabled they do nothing.
+- **Enter and Space** send the hot button's `WM_COMMAND` and no more: a check button does not change.
+- **Letters.** The letter of a button is the one after `&` in its text, or else the first one. `&` takes no room and the letter is underlined.
+  The search starts after the hot button and goes on from the start. The parent hears `TBN_MAPACCELERATOR`, `TBN_WRAPACCELERATOR`,
+  `TBN_DUPACCELERATOR` and `NM_CHAR` and can choose another button or stop. The button found becomes hot (`HICF_ACCELERATOR`, with
+  `HICF_DUPACCEL` if several have the letter) and is not pressed, but a drop-down button drops down, in every style.
+  `TB_MAPACCELERATOR` searches the same way.
+- **The mouse.** With `TB_SETANCHORHIGHLIGHT` the hot button stays when the mouse leaves. A drop-down button drops down when the mouse button
+  goes down on it, with `TBSTYLE_EX_DRAWDDARROWS` only on its arrow. If the parent then answers anything but `TBDDRET_DEFAULT`, the
+  button is pressed as well and sends its command when the mouse button comes up.
+
+Not copied: after a key dropped a button down and the parent answered `TBDDRET_NODEFAULT`, the next key drops it down again on SE;
+the button text `&&one` hangs SE's search for a letter. Seen on the way and left as it was: SE leaves no room for an image in a
+`TBSTYLE_LIST` button without one (-2), and `TB_GETROWS` counts the rows of a narrow bar differently.
 
 #### Month calendar
 

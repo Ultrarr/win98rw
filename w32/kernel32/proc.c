@@ -22,6 +22,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/bankwin.h"
 #include "../../common/vendor/drivers.h"
 #include "../../common/vendor/platform.h"
 #include "../../common/vendor/process.h"
@@ -45,6 +46,7 @@ static const volatile struct {
     u32 power;                      /* APM events the kernel posted (kernel/apm.c, 462h) */
     u32 turn;                       /* not 0: this thread's quantum ended in a system DLL (327h) */
     u32 msgsrv, msgsrv_start;       /* the message server: requests queued, 1: to be started (kernel/appy.c) */
+    struct w98rw_bankwin bank;      /* the windows of a banked frame buffer (kernel/vflat.h) */
     u32 lent;                       /* an allocation calls 32Ah first (k32_lent) */
 } *hint;
 static const u32 not_lent;
@@ -604,6 +606,11 @@ EXPORT const volatile u32 *WINAPI W98RW_InputSeqAddr(void)
 EXPORT const volatile u32 *WINAPI W98RW_TurnAddr(void)
 {
     return hint ? &hint->turn : NULL;
+}
+/* For GDI32: the frame buffer's windows on a banked card */
+EXPORT const volatile struct w98rw_bankwin *WINAPI W98RW_BankWindows(void)
+{
+    return hint ? &hint->bank : NULL;
 }
 EXPORT void WINAPI W98RW_TakeTurn(void)
 {

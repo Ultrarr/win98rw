@@ -9,7 +9,7 @@ Windows 98 SE draws, measured pixel by pixel; `w32/gdi32/pen.c`,
 
 ## How it was measured
 
-`tools/penprobe/penprobe.c` (PENPROBE.EXE) draws 178 cases, each on a
+`tools/penprobe/penprobe.c` (PENPROBE.EXE) draws 218 cases, each on a
 fresh 40×40 32 bpp DIB section: white background, pen colour red,
 background colour blue. For each case it logs a CRC of the picture and,
 with `/A`, the picture as 40 rows of text (`.` white, `#` pen, `o`
@@ -99,10 +99,40 @@ for x1 ≥ x0):
 - one walked from its other end: p0 = K − 8·⌊(K + n − f)/4⌋, where f is 1
   for a whole segment, as its left end is not drawn.
 
-A clip region of several rectangles does this in each of them. K grows by n
+A clip region of a few rectangles does this in each of them. K grows by n
 as if the whole segment were drawn. It is the same on the screen and in a bitmap in memory,
-with every ROP2: 280 single lines and 18 polylines with one and two clip
-rectangles, on SE and on win98rw, have the same pixels.
+with every ROP2. With many rectangles the rules are others.
+
+### Many clip rectangles
+
+The visible part (the clip region inside the surface) is taken as bands of
+rows with as few rectangles as possible: bands with equal columns are one
+band, also when they became equal only by the surface's edge. If the number of
+bands times the rectangles of the fullest band is more than 8, one-pixel
+lines, solid and dashed, are clipped in another way (one rule for all
+depths, the screen and bitmaps in memory):
+
+- Every segment starts with K = 0, in a `Polyline` too.
+- f counts for each *run* of visible pixels, not for each rectangle. A run
+  goes on from one rectangle to the next if its pixels follow each other.
+- A diagonal step between two visible pixels ends the run if a corner next to
+  it is not visible. For a line along y that is the corner in the old column
+  and the new row (in the line's direction), for a line along x either of
+  the two.
+- A pixel of a line along x that lies half way between two rows is taken as
+  visible or not by the lower of them. If a run does not begin at the start of
+  a line that goes down, and its first pixel is such a tie, that pixel is not drawn.
+- On a line along y, a tie at the beginning of a run after an invisible pixel
+  is not drawn if the line goes down or the other pixel is not visible. One at the
+  end of a run before an invisible pixel is not drawn if the other
+  pixel is not visible.
+
+A line that lies in one rectangle is drawn as without a region, with K = 0.
+
+Of 14,700 random lines and polylines (regions of 0 to 100 rectangles, all styles,
+raster operations and background modes, bitmaps of 8, 16, 24 and 32 bits)
+about 10 differ from SE, all by a tie at a corner of a complicated region; SE even
+draws pixels outside the region there. PENPROBE has 40 pictures of lines through five regions.
 
 A `Rectangle` outline is the closed polyline (l, t) → (r−1, t) →
 (r−1, b−1) → (l, b−1) → (l, t), one style counter for all four sides.
@@ -273,7 +303,18 @@ caps and joins. All of it is filled as one area by the polygon rule above.
   bytes with a NULL buffer.
 - The stock `BLACK_PEN`, `WHITE_PEN` and `NULL_PEN` have width 0.
 
+## Fourth byte
+
+At 32 bits a raster operation works on the unused fourth byte like on the
+others: `R2_NOT` makes FFh of 0. So do `PatBlt`, `InvertRect` and
+`Rectangle`. `R2_WHITE` leaves 0 in a line on SE and FFh here.
+
 ## Limits
+
+Solid upright lines of SE at 8 and 16 bits a pixel are sometimes one pixel short: if the
+visible part has a multiple of 32 rows (always from 416 rows on, sometimes
+from 32 in long lines), the first one is not drawn. It does not happen at 24 and
+32 bits. This is a defect and not copied.
 
 win98rw still draws these otherwise (PENPROBE's known differences):
 

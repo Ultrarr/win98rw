@@ -956,9 +956,9 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
     return r;
 }
 
-/* Once a VxD has given ring 3 a flat DPL 3 selector, or a Win16 driver
- * has taken the LDT to make one (dpmi/faults.inc), the memory VxDs own
- * is user accessible, as Windows 98's system arena is: their objects
+/* Once an installed display driver is up, a VxD has given ring 3 a flat
+ * DPL 3 selector, or a Win16 driver has taken the LDT to make one
+ * (dpmi/faults.inc), the memory VxDs own is user accessible, as Windows 98's system arena is: their objects
  * (le.c) and what _PageAllocate gives them. ATI's Radeon mini-VDD hands
  * such selectors to its ATI2CQAG.DLL, which reads the VxD's data and
  * writes pages the VxD allocated. Our own kernel memory stays closed. */
@@ -969,7 +969,7 @@ void vmm_open_to_ring3(void)
     if (sys_open)
         return;
     sys_open = 1;
-    kprintf("vmm: ring 3 has a flat selector: VxD memory is user accessible\n");
+    kprintf("vmm: VxD memory is user accessible\n");
     le_open_to_ring3();
     for (struct page_block *b = page_blocks; b; b = b->next)
         mm_user_range(b->lin, b->pages * 4096);
@@ -1119,8 +1119,13 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     if (n - 1 > ~phys)
         return 0;
     u32 end = phys + (n - 1);
-    if (end < mm_top_frame() * 4096u)
+    /* ring 3 may use them, as on Windows 98 SE (SVCTEST): a mini-VDD hands
+     * the addresses of the chip's registers to its 16-bit display driver,
+     * those of a Matrox Impression at AC000h too */
+    if (end < mm_top_frame() * 4096u) {
+        mm_user_range((uptr)P2V(phys), n);
         return (u32)P2V(phys);
+    }
 
     struct device_mapping **p = &mappings;
     for (; *p; p = &(*p)->next) {
@@ -1141,8 +1146,6 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     m->lin = lin & ~0xFFFu;
     m->next = NULL;
     *p = m;
-    /* ring 3 may use them, as on Windows 98 SE (SVCTEST): a mini-VDD hands
-     * the addresses of the chip's registers to its 16-bit display driver */
     mm_user_range(m->lin, m->last - m->first + 1);
     return lin;
 }
@@ -1573,6 +1576,19 @@ static int pmapi_logging(void)
 }
 static struct ddb vflat_ddb = { .req_device = 0x11f, .name = "VFLATD  ", .pm_api = 1 };
 
+/* VTDAPI, device 0442h: Windows 98's multimedia timer. AX = 0: version 1,
+ * 4: milliseconds in DX:AX. An ATI Rage 128 driver waits with it. The other
+ * functions answer AX = 0 (docs/cleanroom/vxd-services.md 24.9). */
+static struct ddb vtdapi_ddb = { .req_device = 0x442, .name = "VTDAPI  ", .pm_api = 1 };
+
+static void vtdapi_api(struct regs *r)
+{
+    u32 fn = (u16)r->eax, ms = vtd_ms();
+    r->eax = (r->eax & 0xFFFF0000u) | (fn == 4 ? (u16)ms : fn == 0 ? 1 : 0);
+    if (fn == 4)
+        r->edx = (r->edx & 0xFFFF0000u) | ms >> 16;
+}
+
 /* A device without an id is asked for by its name: BX = 0, ES:DI = the
  * eight characters of its DDB (AU30WAVE.DRV for AU30WAVE.VXD). */
 static struct ddb *dev_named(const char *name)
@@ -1591,6 +1607,8 @@ int vmm_pm_api_slot(u32 id, const char *name)
     struct ddb *d = id ? dev_by_id(id) : dev_named(name);
     if (!d && id == vflat_ddb.req_device && vflat_available())
         d = &vflat_ddb;
+    if (!d && id == vtdapi_ddb.req_device)
+        d = &vtdapi_ddb;
     if (pmapi_logging())
         kprintf("vmm: PM API entry of device %x asked for: %s\n", id,
                 !d ? "no such device" : d->pm_api ? "given" : "the device has none");
@@ -1613,6 +1631,10 @@ int vmm_pm_api(struct regs *r, u32 i)
         return 0;
     if (pmapi[i] == &vflat_ddb) {
         vflat_api(r);
+        return 1;
+    }
+    if (pmapi[i] == &vtdapi_ddb) {
+        vtdapi_api(r);
         return 1;
     }
     if (pmapi[i] == &vdd_ddb) {

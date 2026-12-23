@@ -1320,6 +1320,7 @@ void __stdcall start(void)
         test_pixel_colours(sdc);
         test_inverting(sdc);
         test_other_colours(sdc);
+        test_dib_words(sdc);
         test_copy_around();
         test_rounded_shapes(sdc);
         test_stretch16(sdc);
@@ -1714,6 +1715,7 @@ void __stdcall start(void)
     test_titles();
     test_listview();
     test_ccevents();
+    test_toolkeys();
     test_params();
     test_updates();
     test_moves();

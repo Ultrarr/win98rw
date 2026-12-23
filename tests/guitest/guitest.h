@@ -68,6 +68,7 @@ void test_commctl(void);
 /* listview.c */
 void test_listview(void);
 void test_ccevents(void);
+void test_toolkeys(void);
 
 /* params.c */
 void test_params(void);
@@ -118,6 +119,7 @@ void test_stretch16(HDC screen);
 void test_pixel_colours(HDC screen);
 void test_inverting(HDC screen);
 void test_other_colours(HDC screen);
+void test_dib_words(HDC screen);
 void test_copy_around(void);
 
 #endif

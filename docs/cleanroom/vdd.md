@@ -197,6 +197,13 @@ win98rw does the same (`kernel/vdd.c`, `kernel/vm.c`). Rules of ours:
   handlers then get the registers it has set as writes, from 3C2h to the
   attribute controller, and again after an INT 10h function that changes
   colours. The BIOS's reads are missing, so the counts differ from SE's.
+- In a window CRTC indexes from 20h up read FFh and ignore writes: they
+  are the card's own registers.
+- In a window, while the VM is in a text mode, the kernel answers VBE
+  function 4F05h itself (AX=004Fh; window position 0 for BH=1). The BIOS of the MediaGX
+  divides by a CRTC register that a window does not have. Our choice.
+- Attribute registers 0-15 are read with bit 5 of the index clear. A
+  MediaGX in 86Box answers EFh while the bit is set.
 - The VDD's own handler, which the first taker gets back, passes a byte
   to the card for the VM with the screen, else to the VM's registers.
   Taking the port over with that handler gives it back to the VDD.
@@ -761,6 +768,13 @@ drivers for banked chips ask for the range through VFLATD's protected
 mode API. The Cirrus 5446 has a linear aperture. The GD5429 VLB in
 86Box needs the following subset of VFlatD.
 
+Function 3 of the same API makes a range for a driver that brings its own bank
+routine: EAX = the size, EBX = the bank size, ESI = the physical address of the bank,
+ES:DI = 32-bit code without a RET that switches to the bank, CX = its length, up to 100 bytes. A probe on Windows 98 SE got
+AX = a selector and EDX = the linear address, the other registers kept, and function 0
+answers EAX = 0400h (version), EBX = the selector, ECX = the size, EDX = 0. Prototype: the DDK's `VFLATD_Create_Virtual_Frame_Buffer`.
+win98rw does not have it; the Matrox Impression Plus [wants it](../testing/drivers.md#matrox-rendition-rage-128-and-others).
+
 ### GD5429 observations and interface
 
 Sources include the [published VFlatD interface notes](https://www.os2museum.com/wp/undocumented-vflatd/),
@@ -813,6 +827,29 @@ the fault is the cost of the line. Our choices:
 
 `vflattest` counts the faults of lines and copies.
 
+#### Windows that GDI32 moves
+
+A fault costs about 15 µs on a DX4-75, the two port writes that move both windows 0.7. So GDI32
+draws solid lines taller than a bank, in all raster operations, through A0000h itself
+([bankwin.h](../../w32/gdi32/bankwin.h), [walk.h](../../w32/gdi32/walk.h)). This is our choice:
+
+- The kernel says in its hint page (vendor API 31Ch, KERNEL32's `W98RW_BankWindows`,
+  [the structure](../../common/vendor/bankwin.h)) where VFlatD's range is, what GR0B holds and what each window shows.
+  The base is 0 until the first fault after the mapping, a mode change or a full-screen DOS program: then GDI32
+  writes to the linear range, whose fault sets the windows up.
+- GDI32 can write the ports, as the system client runs with IOPL 3. It puts both windows side by side and moves them in
+  steps of 4 KiB (GR0B bit 5 clear), draws the rows that they show, and goes on.
+- At the end GR09, GR0A, GR0B and the index register are as they were, so VFlatD's pages are right again. Nobody uses them in between:
+  the timer switches no threads inside GDI32.
+- Only an interrupt can take the chip away, for a full-screen DOS program. Each part of a line is drawn with
+  interrupts off, for up to 102 rows or so many pixels of a flatter line, after a look at the base. If that is 0 the part goes to the linear range,
+  which is the scratch page then, and nothing is put back.
+- A line that VFlatD's windows show already, or that spans less than 32 KiB, is drawn through the linear range:
+  the windows stay near it for what is drawn next.
+
+`walktest` draws random lines and polylines this way on a model of the card, compares them with the plain rule and
+checks the registers.
+
 The kernel's display owner may have VFlatD's range as its frame buffer.
 While a full-screen DOS program has the chip and A0000h, all pages of the range
 are the scratch page and the bank registers stay as they are.
@@ -836,5 +873,7 @@ are the scratch page and the bank registers stay as they are.
   this as `W98RW_DisplayDepth(bpp)` and `W98RW_DisplayMode(w, h, bpp)`.
   The override lasts until changed or the desktop DPMI client exits.
   This is independent of registering a frame buffer with AX=D909h.
-  A mini-VDD can put it above the user address range accepted there,
-  as ATIR3 does at F0000000h. The depth request maps no memory.
+  A mini-VDD can put it above the user address range,
+  as ATIR3 does at F0000000h, or in pages it reserved itself (ATI2VXAA). AX=D909h
+  accepts such a range when its first page maps the card's memory and
+  refuses one that maps RAM. The depth request maps no memory.

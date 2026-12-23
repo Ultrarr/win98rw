@@ -22,6 +22,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/portio.h"
+#include "walk.h"
 
 /* floor(a / b) for b > 0 */
 static long long fdiv(long long a, long long b)
@@ -561,8 +563,14 @@ static void stroke_look(struct stroke *s, struct dc *d, const struct pen *p)
 {
     s->d = d;
     s->fg = dc_color(d, p->color);
-    s->ink.solid = s->fg;
-    s->bg = dc_color(d, d->bk);
+    s->ink.solid = s->flip = s->fg;
+    s->keep = 0;
+    if (d->rop2 != R2_COPYPEN) {
+        u32 all = d->s->bpp == 32 ? 0xFFFFFFFF : bpp_mask(d->s->bpp);
+        s->flip = rop2_apply(d->rop2, s->fg, 0) & all;
+        s->keep = (rop2_apply(d->rop2, s->fg, all) & all) ^ s->flip;
+    }
+    s->bg = s->mask == 0xFFFFFFFF ? 0 : dc_color(d, d->bk);   /* between the dashes */
     s->opaque = d->bkmode == OPAQUE;
     gdi_vis_box(d, &s->vx0, &s->vy0, &s->vx1, &s->vy1);
     s->r = NULL;
@@ -665,79 +673,27 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
 
 #define SMALL 0x2000                    /* sums of products of such coordinates fit */
 
-/* The line from (x0, y0) up to, not including, (x1, y1), another point,
- * all of it visible: what thin does without clipping. err is how far the
- * line is from the next step across, less a whole one, so its sign tells
- * when to take it. */
-static inline __attribute__((always_inline)) void line_walk(u8 *bits, int pitch, int bypp, u32 v, int x0, int y0, int x1, int y1)
-{
-    int dx = x1 - x0, dy = y1 - y0, flip = dx < 0;
-    if (flip) {                         /* from the left end, and one step before the first pixel */
-        dx = -dx;
-        dy = -dy;
-        x0 = x1;
-        y0 = y1;
-    }
-    u8 *p = bits + y0 * pitch + x0 * bypp;
-    if (!dy) {
-        unsigned di, cx;
-        if (flip)
-            p += bypp;
-        if (bypp == 1)
-            __asm__ volatile("rep stosb" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
-        else if (bypp == 2)
-            __asm__ volatile("rep stosw" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
-        else
-            __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
-        return;
-    }
-    int down = pitch, up = 0;
-    if (dy < 0) {
-        dy = -dy;
-        down = -down;
-        up = 1;
-    }
-    int n = dx, inc = 2 * dy, every = bypp;
-    if (dx < dy) {
-        n = dy;
-        inc = 2 * dx;
-        every = down;
-    }
-    int both = bypp + down, den = 2 * n, err = up - n - 1;
-    if (flip) {
-        err += inc;
-        if (err >= 0) { err -= den; p += both; }
-        else p += every;
-    }
-#define WALK(T)                                                         \
-    for (;;) {                                                          \
-        *(T *)p = (T)v;                                                 \
-        if (!--n)                                                       \
-            return;                                                     \
-        if ((err += inc) >= 0) { err -= den; p += both; }               \
-        else p += every;                                                \
-    }
-    if (bypp == 1) WALK(u8)
-    if (bypp == 2) WALK(u16)
-    WALK(u32)
-#undef WALK
-}
-
 static int plain_ink(const struct stroke *s)
 {
     int bypp = s->d->s->bpp >> 3;
-    return s->mask == 0xFFFFFFFF && s->d->rop2 == R2_COPYPEN && bypp && bypp != 3;
+    return s->mask == 0xFFFFFFFF && bypp && bypp != 3;
 }
 
-/* thin for what most lines are: one colour in R2_COPYPEN, short enough for
+/* thin for what most lines are: solid, short enough for
  * 32-bit sums, all in one visible rectangle. 0: not such a line */
 static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     struct dc *d = s->d;
     struct surf *sf = d->s;
+    if (s->t) {
+        x0 += s->t->ox; x1 += s->t->ox;
+        y0 += s->t->oy; y1 += s->t->oy;
+    }
     if (!plain_ink(s) || ((u32)(x0 + SMALL) | (u32)(y0 + SMALL) | (u32)(x1 + SMALL) | (u32)(y1 + SMALL)) >= 2 * SMALL)
         return 0;
     int dx = x1 - x0, dy = y1 - y0, n = imax(iabs(dx), iabs(dy));
+    if (s->keep && (!dx || !dy))
+        return 0;                       /* a rectangle: fill_rect has these raster operations */
     const RECT *r = s->r;
     if (!r || !rc_in(r, x0, y0))
         r = s->r = gdi_hit(d, NULL, x0, y0);
@@ -745,21 +701,44 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
     int back = n ? 1 : 0;
     if (!r || !(iabs(dx) >= iabs(dy) ? rc_in(r, x1 + (dx < 0 ? back : -back), y1) : rc_in(r, x1, y1 + (dy < 0 ? back : -back))))
         return 0;
+    if (d->rop2 != R2_COPYPEN && d->eff.n > 5 && !rc_in(r, x1, y1))
+        return 0;                       /* thin_many may draw it */
     s->k = (s->k + n) & 31;
     if (!n)
         return 1;
     wait_chip(s);
-    line_walk(sf->bits, sf->pitch, sf->bpp >> 3, s->fg, x0, y0, x1, y1);
+    struct bankwin b;
+    if (sf->is_screen && drv_banked && bank_open(&b, gdi_windows, sf->bits, sf->pitch)) {
+        if (s->keep)
+            line_banked_mix(&b, sf->bits, sf->pitch, sf->bpp >> 3, s->flip, s->keep, x0, y0, x1, y1);
+        else
+            line_banked(&b, sf->bits, sf->pitch, sf->bpp >> 3, s->flip, x0, y0, x1, y1);
+        bank_close(&b);
+    } else if (s->keep) {
+        line_mix(sf->bits, sf->pitch, sf->bpp >> 3, s->flip, s->keep, x0, y0, x1, y1);
+    } else {
+        line_walk(sf->bits, sf->pitch, sf->bpp >> 3, s->flip, x0, y0, x1, y1);
+    }
     return 1;
 }
 
-/* The same for the first segments of a polyline on a surface in memory, up
- * to one that does not lie in the visible rectangle of the first point
+static int straight(int x0, int y0, int x1, int y1)     /* a rectangle for the chip */
+{
+    return x0 == x1 ? iabs(y1 - y0) > 8 : y0 == y1 && iabs(x1 - x0) > 8;
+}
+
+/* The same for the first segments of a polyline, on a surface in memory or
+ * the screen of a banked card, up to one that does not lie in the visible rectangle of the first point
  * with both ends, or until it is the others' turn. How many are drawn;
  * the style counter, which is of no use to such a pen, stays. */
 static int poly_plain(struct stroke *s, const POINT *p, int n)
 {
-    if (!s->d || s->w != 1 || on_chip(s->d->s) || !plain_ink(s))
+    if (n < 2 || !s->d || s->failed || s->w != 1 || !plain_ink(s) ||
+        (on_chip(s->d->s) && straight(p[0].x, p[0].y, p[1].x, p[1].y)))
+        return 0;
+    struct bankwin b;
+    int banked = s->d->s->is_screen && drv_banked && bank_open(&b, gdi_windows, s->d->s->bits, s->d->s->pitch);
+    if (on_chip(s->d->s) && !banked)
         return 0;
     static const u32 never;
     const volatile u32 *owed = s->t && s->t->on && gdi_owed ? gdi_owed : &never;
@@ -767,7 +746,7 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
     u8 *bits = sf->bits;
     int pitch = sf->pitch, bypp = sf->bpp >> 3, ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;
     int x0 = p[0].x + ox, y0 = p[0].y + oy, i = 1;
-    u32 v = s->fg;
+    u32 v = s->flip, keep = s->keep;
     const RECT *r = gdi_hit(s->d, NULL, x0, y0);
     if (!r || r->left < -SMALL || r->top < -SMALL || r->right > SMALL || r->bottom > SMALL)
         return 0;
@@ -778,7 +757,19 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
         if ((u32)x1 - (u32)left >= w || (u32)y1 - (u32)top >= h)
             break;
         if (x0 != x1 || y0 != y1) {
-            if (bypp == 4)
+            if (keep && (x0 == x1 || y0 == y1))
+                break;                  /* a rectangle */
+            if (banked) {
+                if (straight(x0, y0, x1, y1))
+                    break;              /* and no wait for it */
+                wait_chip(s);
+                if (keep)
+                    line_banked_mix(&b, bits, pitch, bypp, v, keep, x0, y0, x1, y1);
+                else
+                    line_banked(&b, bits, pitch, bypp, v, x0, y0, x1, y1);
+            } else if (keep)
+                line_mix(bits, pitch, bypp, v, keep, x0, y0, x1, y1);
+            else if (bypp == 4)
                 line_walk(bits, pitch, 4, v, x0, y0, x1, y1);
             else if (bypp == 1)
                 line_walk(bits, pitch, 1, v, x0, y0, x1, y1);
@@ -788,6 +779,8 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
         x0 = x1;
         y0 = y1;
     }
+    if (banked)
+        bank_close(&b);
     return i - 1;
 }
 
@@ -798,6 +791,210 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
 static int thin_phase(int k, long long n, int flip, long long from)
 {
     return (int)(flip ? k - 8 * fdiv(k + n - from, 4) + n : k - 8 * fdiv(k + from, 4));
+}
+
+/* The visible part of a DC as the clipping of lines sees it: bands with as
+ * few rectangles as possible. Of a part of more than 8 squares (bands by
+ * the rectangles of the fullest one) Windows 98 clips lines in another way:
+ * BANDS_MANY, thin_many. */
+const struct area *line_bands(struct dc *d)
+{
+    if (d->bands_kind)
+        return d->bands_kind == BANDS_EFF ? &d->eff : &d->bands;
+    d->bands_kind = BANDS_EFF;
+    if (d->eff.n < 2)
+        return &d->eff;
+    struct area *b = &d->bands;
+    const RECT *e = d->eff.r;
+    int n = d->eff.n, sorted = 1;
+    b->n = 0;
+    for (int i = 1; i < n && sorted; i++)
+        sorted = e[i].top >= e[i - 1].bottom ||
+                 (e[i].top == e[i - 1].top && e[i].bottom == e[i - 1].bottom && e[i].left > e[i - 1].right);
+    if (sorted) {
+        if (!area_room(b, n))
+            return &d->eff;
+        for (int i = 0, above = 0, band = 0; i < n; ) {
+            int top = e[i].top;
+            for (; i < n && e[i].top == top; i++)
+                b->r[b->n++] = e[i];
+            area_band(b, &above, &band);
+        }
+    } else {                            /* seen in the order of the windows */
+        for (int i = 0; i < n; i++)
+            if (!area_combine_rect(b, e[i].left, e[i].top, e[i].right, e[i].bottom, RGN_OR))
+                return &d->eff;
+    }
+    int bands = 0, most = 0;
+    for (int i = 0, k; i < b->n; i = k, bands++) {
+        for (k = i + 1; k < b->n && b->r[k].top == b->r[i].top; k++) ;
+        most = imax(most, k - i);
+    }
+    d->bands_kind = bands * most > 8 ? BANDS_MANY : BANDS_FEW;
+    return b;
+}
+
+static const RECT *bands_hit(const struct area *a, const RECT *r, int x, int y)
+{
+    if (r && rc_in(r, x, y))
+        return r;
+    for (r = a->r; r < a->r + a->n; r++)
+        if (rc_in(r, x, y))
+            return r;
+    return NULL;
+}
+
+/* A line that is walked pixel by pixel from its own start */
+struct clip_walk {
+    const struct area *a;
+    const RECT *r;                      /* the last rectangle hit */
+    int along, down, side;              /* steps on x; to greater y; where a line on y goes from its top end */
+    int x, y, sx, sy;                   /* the pixel, and the steps along and across */
+    int rem, inc, den;                  /* the fraction of the shorter side: inc has the walk's sign */
+};
+
+static void clip_walk_on(struct clip_walk *w)
+{
+    if (w->along)
+        w->x += w->sx;
+    else
+        w->y += w->sy;
+    w->rem += w->inc;
+    int over = w->rem >= w->den ? 1 : w->rem < 0 ? -1 : 0;
+    w->rem -= over * w->den;
+    if (w->along)
+        w->y += over;
+    else
+        w->x += over * w->side;
+}
+/* the pixel and what a step reaches from it are inside the last rectangle */
+static int walk_inner(const struct clip_walk *w)
+{
+    const RECT *r = w->r;
+    return w->x > r->left && w->x < r->right - 1 && w->y > r->top && w->y < r->bottom - 2;
+}
+/* as far from this pixel as from its neighbour across */
+static int walk_tie(const struct clip_walk *w) { return w->rem == w->den - 1; }
+static int walk_in(struct clip_walk *w, int x, int y)
+{
+    const RECT *r = w->r, *end = w->a->r + w->a->n;
+    if (r && rc_in(r, x, y))
+        return 1;
+    if (r && y >= r->top && y < r->bottom) {    /* the same band: from there to the side */
+        int top = r->top;
+        if (x >= r->right)
+            while (r + 1 < end && r[1].top == top && x >= r[1].left)
+                r++;
+        else
+            while (r > w->a->r && r[-1].top == top && x < r->left)
+                r--;
+    } else {
+        for (r = w->a->r; r < end && !rc_in(r, x, y); r++) ;
+        if (r == end)
+            return 0;
+    }
+    if (!rc_in(r, x, y))
+        return 0;
+    w->r = r;
+    return 1;
+}
+/* where the clipping of a line along x takes the pixel to be */
+static int walk_row(const struct clip_walk *w) { return w->y + (w->along && walk_tie(w)); }
+
+/* A line in a visible part of many rectangles (docs/cleanroom/pens.md, "Many
+ * clip rectangles"). Pixels that follow each other are one run whatever
+ * rectangles they are in, but for a step across a corner that is not
+ * visible. The style begins anew in each run, and some of its ends that lie
+ * half way between two pixels are left out. dx, dy: from the start; n: the longer
+ * one, up to 2^28. */
+static void thin_many(struct stroke *s, const struct area *a, int x0, int y0, int dx, int dy, int n)
+{
+    struct dc *d = s->d;
+    struct surf *sf = d->s;
+    struct clip_walk w;
+    int flip = dx < 0, t, end = n;
+    w.a = a;
+    w.r = NULL;
+    w.along = iabs(dx) >= iabs(dy);
+    w.down = dy > 0;
+    w.side = (dx < 0) == (dy < 0) ? 1 : -1;
+    w.sx = flip ? -1 : 1;
+    w.sy = w.down ? 1 : -1;
+    w.den = 2 * n;
+    /* the pixels in the box, and one before to see where the first run begins */
+    if (w.along) {
+        t = flip ? x0 - (s->vx1 - 1) : s->vx0 - x0;
+        end = imin(end, (flip ? x0 - s->vx0 : s->vx1 - 1 - x0) + 1);
+    } else {
+        t = w.down ? s->vy0 - y0 : y0 - (s->vy1 - 1);
+        end = imin(end, (w.down ? s->vy1 - 1 - y0 : y0 - s->vy0) + 1);
+    }
+    t = imax(t - 1, 0);
+    if (t >= end)
+        return;
+    /* Along x the fraction is counted from the left end, along y from the
+     * top one; from there it is a step number j. */
+    int back = w.along ? flip : !w.down;
+    long long j = back ? (long long)n - t : t, num, first;
+    int each = w.along ? (flip ? -2 * dy : 2 * dy) : 2 * iabs(dx);
+    num = (long long)each * j + n - 1;
+    first = fdiv(num, w.den);
+    w.rem = (int)(num - first * w.den);
+    w.inc = back ? -each : each;
+    if (w.along) {
+        w.x = x0 + w.sx * t;
+        w.y = (flip ? y0 + dy : y0) + (int)first;
+    } else {
+        w.y = y0 + w.sy * t;
+        w.x = (w.down ? x0 : x0 + dx) + w.side * (int)first;
+    }
+    u32 mask = s->mask, all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp);
+    int joined = 0;                     /* the run begins at a corner */
+    while (t < end) {
+        if (!walk_in(&w, w.x, walk_row(&w))) {
+            clip_walk_on(&w);
+            t++;
+            joined = 0;
+            continue;
+        }
+        struct clip_walk o = w;
+        int from = t, to = t, tie = walk_tie(&w), cut = 0;
+        if (tie && t && (w.along ? w.down : !joined && (w.down || !walk_in(&w, w.x + w.side, w.y)))) {
+            clip_walk_on(&o);                /* the first pixel is not drawn */
+            from++;
+        }
+        for (;;) {                      /* to the last pixel of the run */
+            while (t + 1 < end && walk_inner(&w)) {
+                clip_walk_on(&w);
+                to = ++t;
+            }
+            struct clip_walk was = w;
+            int y = walk_row(&w), last = !w.along && walk_tie(&w) && !walk_in(&w, w.x + w.side, w.y);
+            clip_walk_on(&w);
+            if (++t >= n)
+                break;
+            int y1 = walk_row(&w);
+            if (t >= end || !walk_in(&w, w.x, y1)) {
+                cut = last;
+                joined = 0;
+                break;
+            }
+            if (was.x != w.x && y != y1 && (!walk_in(&w, was.x, y1) || (w.along && !walk_in(&w, w.x, y)))) {
+                joined = 1;
+                break;
+            }
+            to = t;
+        }
+        to -= cut;
+        u32 at = (u32)(from - 8 * ((flip ? to : from) >> 2));
+        for (; from <= to; from++, at++, clip_walk_on(&o)) {
+            int on = mask >> (at & 31) & 1;
+            if ((!on && !s->opaque) || !walk_in(&o, o.x, o.y))
+                continue;
+            u32 v = on ? s->fg : s->bg;
+            px_put(sf, o.x, o.y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(sf, o.x, o.y)) & all);
+        }
+    }
 }
 
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
@@ -830,6 +1027,18 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         return;
     }
     wait_chip(s);
+    const struct area *vis = &s->d->eff;
+    if (vis->n > 1 && (mask != 0xFFFFFFFF || vis->n > 5)) {     /* fewer are never many */
+        vis = line_bands(s->d);
+        if (s->d->bands_kind == BANDS_MANY && n < 0x10000000) {
+            const RECT *r = bands_hit(vis, NULL, x0, y0);
+            if (!r || !rc_in(r, x1, y1)) {
+                thin_many(s, vis, x0, y0, x1 - x0, y1 - y0, (int)n);
+                return;
+            }
+            K = 0;                      /* each line begins the style anew */
+        }
+    }
     /* Pixel i is i steps along the longer side. Across it is off by
      * floor((2 * m * i + n - 1) / 2n), m the shorter side: on x lines
      * m has dy's sign, on y lines the steps are counted from the top end
@@ -886,7 +1095,7 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
     int count = (int)(i1 - i0) + 1;
     struct dc *d = s->d;
     struct surf *sf = d->s;
-    const RECT *r = gdi_hit(d, NULL, x, y);
+    const RECT *r = bands_hit(vis, NULL, x, y);
     int copy = d->rop2 == R2_COPYPEN, bypp = sf->bpp / 8;
     if (r && (copy || mask == 0xFFFFFFFF) && bypp && bypp != 3) {
         /* all in one visible rectangle: a store per pixel, or for a raster
@@ -918,9 +1127,8 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
                     WALK(u32, PUT)                                      \
             } while (0)
             if (!copy) {
-                u32 all = bpp_mask(sf->bpp), flip0 = rop2_apply(d->rop2, v, 0) & all;
-                u32 keep = (rop2_apply(d->rop2, v, all) & all) ^ flip0;
-                v = flip0;
+                u32 keep = s->keep;
+                v = s->flip;
                 ALL_DEPTHS(COMBINED);
             } else if (mask == 0xFFFFFFFF)
                 ALL_DEPTHS(SOLID);
@@ -937,10 +1145,10 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
             return;
         }
     }
-    u32 at = 0, all = bpp_mask(sf->bpp);
+    u32 at = 0, all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp);
     const RECT *in = NULL;              /* the rectangle that at counts for */
     for (;; i0++) {
-        r = gdi_hit(d, r, x, y);
+        r = bands_hit(vis, r, x, y);
         if (r && r != in) {
             in = r;
             at = (u32)(thin_phase(K, n, flip, i0) + step * i0);
@@ -1094,9 +1302,35 @@ static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
     s->cnt[s->nc++] = 4;
 }
 
+/* A solid line down a banked screen, all of it in one visible rectangle:
+ * what thin comes to by way of fill_rect. 0: not such a line */
+static int upright(struct stroke *s, int x, int y0, int y1)
+{
+    if (!s->d->s->is_screen || s->mask != 0xFFFFFFFF)
+        return 0;
+    if (s->t) {
+        x += s->t->ox;
+        y0 += s->t->oy; y1 += s->t->oy;
+    }
+    RECT to;
+    if (y0 < y1)
+        rc_set(&to, x, y0, x + 1, y1);
+    else                                /* y1 is not drawn */
+        rc_set(&to, x, y1 + 1, x + 1, y0 + 1);
+    const RECT *r = gdi_hit(s->d, s->r, x, to.top);
+    if (!r || to.bottom > r->bottom || !drv_upright(s->d->s, &to, s->fg, s->d->rop2))
+        return 0;
+    s->r = r;
+    s->k = (s->k + to.bottom - to.top) & 31;
+    s->chip = 1;
+    return 1;
+}
+
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (!s->d || s->failed)
+        return;
+    if (drv_banked && x0 == x1 && s->w == 1 && iabs(y1 - y0) >= UPRIGHT_MIN && upright(s, x0, y0, y1))
         return;
     /* a long straight line on the chip's surface is a rectangle for it */
     if (s->w == 1 && !on_chip(s->d->s) && thin_plain(s, x0, y0, x1, y1))
@@ -1104,8 +1338,20 @@ void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
     POINT p[2] = { { x0, y0 }, { x1, y1 } };
     if (s->w > 1)
         wide(s, x0, y0, x1, y1);
-    else if (!stroke_driver(s, p, 2) && ((x0 == x1 ? iabs(y1 - y0) > 8 : y0 == y1 && iabs(x1 - x0) > 8) || !thin_plain(s, x0, y0, x1, y1)))
+    else if (!stroke_driver(s, p, 2) && (straight(x0, y0, x1, y1) || !thin_plain(s, x0, y0, x1, y1)))
         thin(s, x0, y0, x1, y1);
+}
+
+/* The segments between n points, by the CPU; s->t's others may run between
+ * them. 0: it is over, the window went meanwhile */
+int stroke_segs(struct stroke *s, const POINT *p, int n)
+{
+    for (int i = 1; (i += poly_plain(s, p + i - 1, n - i + 1)) < n; i++) {
+        if (turns_due(s->t) && !stroke_turn(s))
+            return 0;
+        stroke_seg(s, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y);
+    }
+    return 1;
 }
 
 void stroke_end(struct stroke *s)
@@ -1134,8 +1380,7 @@ void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *
         if (stroke_driver(&s, q, n + 1))
             return;
     }
-    for (int i = 1; (i += poly_plain(&s, p + i - 1, n - i + 1)) < n && (!turns_due(t) || stroke_turn(&s)); i++)
-        stroke_seg(&s, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y);
+    stroke_segs(&s, p, n);
     if (closed && n > 1)
         stroke_seg(&s, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y);
     stroke_end(&s);

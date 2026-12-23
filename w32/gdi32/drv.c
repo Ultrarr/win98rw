@@ -22,7 +22,7 @@
 
 int drv_on;
 int drv_banked;
-static u32 fn_reenable, fn_gamma, fn_validate, fn_setpal, driver_info;
+static u32 fn_reenable, fn_gamma, fn_validate, fn_setpal, fn_setcursor, driver_info;
 static u8 gdiinfo[256];            /* refreshed by ReEnable */
 static int busy;                    /* the accelerator may still be drawing */
 static int in_call;
@@ -73,7 +73,6 @@ static struct handed {
 } handed[2][16];
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
-#define UPRIGHT_MIN 80              /* rows: the same for a line down the screen */
 
 /* GDI's bitmap in memory (type 0) as a driver takes it */
 struct w16bitmap {
@@ -89,26 +88,6 @@ static u16 lo(u32 v) { return (u16)v; }
 /* For the calls that every figure makes: two WORD arguments as they lie on
  * the 16-bit stack, the later one first */
 static inline u32 words(int later, int earlier) { return (u32)earlier << 16 | (u16)later; }
-
-static u32 brush_for(u32 index)
-{
-    index &= 0xFF;
-    if (brush16[index])
-        return brush16[index];
-    u8 *b = mem_alloc(BRUSH_BYTES + 64);
-    static u8 lb[16];               /* LOGBRUSH: BS_SOLID, black */
-    u32 pb = map_ls(b, BRUSH_BYTES + 64), pl = map_ls(lb, sizeof lb);
-    u16 a[9] = { hi(pdev), lo(pdev), 2, hi(pl), lo(pl), hi(pb), lo(pb), 0, 0 };
-    in_call++;
-    u32 n = call16(fn_realize, a, 9, NULL);
-    in_call--;
-    if ((u16)n != BRUSH_BYTES)
-        dbgout("gdi: display driver brush of %u bytes\n", (u16)n);
-    *(u32 *)(b + BRUSH_FG) = index;
-    memset(b + BRUSH_BITS, (int)index, 64);
-    brush16[index] = pb;
-    return pb;
-}
 
 /* before the CPU touches the frame buffer */
 void drv_sync(void)
@@ -194,8 +173,9 @@ HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 b
     return ok;
 }
 
-/* the driver's physical brush for a LOGBRUSH */
-static int realize(const void *logbrush, u32 out)
+/* the driver's physical brush for a LOGBRUSH; 0 for a refusal. The DIB engine
+ * returns the size of its brush, MGAPDX64.DRV with its own format 8001h. */
+static u32 realize(const void *logbrush, u32 out)
 {
     static u8 lb[16];
     static u32 lb16;
@@ -206,28 +186,123 @@ static int realize(const void *logbrush, u32 out)
     in_call++;
     u32 n = call16(fn_realize, a, 9, NULL);
     in_call--;
-    return (u16)n != 0;
+    return (u16)n;
+}
+
+/* the driver's brush from 8 x 8 pixel values */
+static int realize_bits(const u32 px[64], u32 out)
+{
+    static struct bitmap8 {
+        struct w16bitmap b;
+        u8 px[8 * 8 * 4];
+    } bm;
+    static u32 bm16;
+    if (!bm16)
+        bm16 = map_ls(&bm, sizeof bm);
+    int bypp = screen.bpp / 8;
+    bm.b.w = bm.b.h = 8;
+    bm.b.widthbytes = (u16)(8 * bypp);
+    bm.b.planes = 1;
+    bm.b.bpp = (u8)screen.bpp;
+    bm.b.bits = bm16 + (u32)__builtin_offsetof(struct bitmap8, px);
+    bm.b.widthplanes = 8u * 8 * (u32)bypp;
+    for (int i = 0; i < 64; i++)
+        memcpy(bm.px + i * bypp, &px[i], (unsigned)bypp);
+    u8 lb[16] = { BS_PATTERN };
+    memcpy(lb + 2, &bm16, 4);
+    return realize(lb, out) != 0;
+}
+
+/* the COLORREF that is the pixel value v: a palette index at 8 bits (FF in
+ * the high byte), else its red, green and blue */
+static u32 physical_colour(u32 v)
+{
+    if (screen.bpp == 8)
+        return 0xFF000000u | (v & 0xFF);
+    u32 out = 0;
+    const u32 masks[3] = { screen.rmask, screen.gmask, screen.bmask };
+    for (int i = 0; i < 3 && masks[i]; i++) {
+        u32 top = masks[i] >> __builtin_ctz(masks[i]), c = (v & masks[i]) >> __builtin_ctz(masks[i]);
+        out |= (c * 255 + top / 2) / top << 8 * i;
+    }
+    return out;
+}
+
+/* A solid brush of the pixel value v at out (memory b, BRUSH_BYTES + 64).
+ * The DIB engine's brush gets the value itself, so no colour is converted.
+ * Some drivers return a brush of their own size, or keep notes for the chip
+ * behind the engine's bytes (ATI2DRAA.DRV): brushes of two colours then
+ * differ in other bytes too, and the colour cannot be changed afterwards.
+ * Those get the colour, and when it did not come out as the value, a pattern of it. */
+static int realize_solid(u8 *b, u32 out, u32 v)
+{
+    static int own_bpp, own;
+    int bypp = screen.bpp / 8;
+    u8 lb[16] = { 0 };                  /* LOGBRUSH: BS_SOLID, black */
+    if (own_bpp != screen.bpp) {
+        u8 white[BRUSH_BYTES + 64];
+        memset(b, 0, sizeof white);
+        memset(lb + 2, 0xFF, 3);
+        realize(lb, out);
+        memcpy(white, b, sizeof white);
+        memset(b, 0, sizeof white);
+        memset(lb + 2, 0, 3);
+        u32 n = realize(lb, out);
+        if (!n)
+            return 0;
+        own = n != BRUSH_BYTES;
+        for (int i = 0; i < (int)sizeof white; i++)
+            if (white[i] != b[i] && (i < BRUSH_FG || i >= BRUSH_FG + 4) && (i < BRUSH_BITS || i >= BRUSH_BITS + 64 * bypp))
+                own = 1;
+        own_bpp = screen.bpp;
+        if (own)
+            dbgout("gdi: the display driver has its own brush format (%x)\n", n);
+    }
+    if (own) {
+        u32 c = physical_colour(v), px[64];
+        memcpy(lb + 2, &c, 4);
+        if (realize(lb, out) == BRUSH_BYTES && !memcmp(b + BRUSH_FG, &v, (unsigned)bypp) &&
+            !memcmp(b + BRUSH_BITS, &v, (unsigned)bypp))
+            return 1;
+        for (int i = 0; i < 64; i++)
+            px[i] = v;
+        return realize_bits(px, out);
+    }
+    if (!realize(lb, out))
+        return 0;
+    memcpy(b + BRUSH_FG, &v, 4);
+    for (int i = 0; i < 64; i++)
+        memcpy(b + BRUSH_BITS + i * bypp, &v, (unsigned)bypp);
+    return 1;
+}
+
+static u32 brush_for(u32 index)
+{
+    index &= 0xFF;
+    if (!brush16[index]) {
+        u8 *b = mem_alloc(BRUSH_BYTES + 64);
+        u32 b16 = map_ls(b, BRUSH_BYTES + 64);
+        if (!realize_solid(b, b16, index))
+            return 0;
+        brush16[index] = b16;
+    }
+    return brush16[index];
 }
 
 static u32 wide_for(u32 v)
 {
+    static u32 wide_v;
     if (!wide_brush) {
         wide_brush = mem_alloc(BRUSH_BYTES + 64);
         wide16 = map_ls(wide_brush, BRUSH_BYTES + 64);
     }
-    u32 *fg = (u32 *)(wide_brush + BRUSH_FG);
-    if (wide_bpp == screen.bpp && *fg == v)
+    if (wide_bpp == screen.bpp && wide_v == v)
         return wide16;
-    if (wide_bpp != screen.bpp) {
-        static const u8 black[16];      /* LOGBRUSH: BS_SOLID, black */
-        if (!realize(black, wide16))
-            return 0;
-        wide_bpp = screen.bpp;
-    }
-    *fg = v;
-    int bypp = screen.bpp / 8;
-    for (int i = 0; i < 64; i++)
-        memcpy(wide_brush + BRUSH_BITS + i * bypp, &v, (unsigned)bypp);
+    wide_bpp = 0;
+    if (!realize_solid(wide_brush, wide16, v))
+        return 0;
+    wide_v = v;
+    wide_bpp = screen.bpp;
     return wide16;
 }
 
@@ -243,30 +318,12 @@ int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code)
  * (x, y) of the screen, or 0. The driver makes it from a bitmap, as from GDI. */
 static u32 tile_for(const u32 px[64])
 {
-    static struct bitmap8 {
-        struct w16bitmap b;
-        u8 px[8 * 8 * 4];
-    } bm;
-    static u32 bm16;
     if (tile_bpp == screen.bpp && !memcmp(px, tile_px, sizeof tile_px))
         return tile16;
-    if (!tile16) {
+    if (!tile16)
         tile16 = map_ls(mem_alloc(BRUSH_BYTES + 64), BRUSH_BYTES + 64);
-        bm16 = map_ls(&bm, sizeof bm);
-    }
-    int bypp = screen.bpp / 8;
-    bm.b.w = bm.b.h = 8;
-    bm.b.widthbytes = (u16)(8 * bypp);
-    bm.b.planes = 1;
-    bm.b.bpp = (u8)screen.bpp;
-    bm.b.bits = bm16 + (u32)__builtin_offsetof(struct bitmap8, px);
-    bm.b.widthplanes = 8u * 8 * (u32)bypp;
-    for (int i = 0; i < 64; i++)
-        memcpy(bm.px + i * bypp, &px[i], (unsigned)bypp);
-    u8 lb[16] = { BS_PATTERN };
-    memcpy(lb + 2, &bm16, 4);
     tile_bpp = 0;
-    if (!realize(lb, tile16))
+    if (!realize_bits(px, tile16))
         return 0;
     memcpy(tile_px, px, sizeof tile_px);
     tile_bpp = screen.bpp;
@@ -573,6 +630,18 @@ static int sel_valid(u16 sel)
     return ok;
 }
 
+static u32 try16(u32 fn, const u16 *a, int n);
+
+/* Win98rw draws the pointer itself. The chip's own can be on after a mode
+ * set, with whatever shape is in its memory: VERITE.DRV leaves a black
+ * square in the corner. SetCursor with no shape takes it off (DDK). */
+static void hide_cursor(void)
+{
+    u16 a[2] = { 0, 0 };
+    if (fn_setcursor)
+        try16(fn_setcursor, a, 2);
+}
+
 /* Enable and ReEnable both describe the new primary in the PDEVICE.
  * Validate the entire new format before publishing any part of it.
  * A depth of zero accepts the driver's initial mode. */
@@ -607,6 +676,13 @@ static int read_primary(int w0, int h0, int depth, int resume)
     if (*(const u16 *)pdev_mem != 0x5250)
         return 0;
     int w = *(const u16 *)(pdev_mem + 2), h = *(const u16 *)(pdev_mem + 4);
+    /* MGAPDX64.DRV's surface is all of the video memory, 8737 rows; the
+     * mode is what the GDIINFO says (dpHorzRes, dpVertRes) */
+    int sw = *(const u16 *)(gdiinfo + 8), sh = *(const u16 *)(gdiinfo + 10);
+    if (sw && sw < w)
+        w = sw;
+    if (sh && sh < h)
+        h = sh;
     int bpp = pdev_mem[9], pitch = *(const int *)(pdev_mem + DE_DELTA);
     if (!pitch)
         pitch = *(const u16 *)(pdev_mem + 6);
@@ -643,6 +719,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
+    hide_cursor();
     return 1;
 }
 
@@ -659,7 +736,10 @@ int drv_reenable_mode(int w, int h, int bpp, int resume)
 {
     u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
     drv_dev_reset();
-    return fn_reenable && (u16)call16(fn_reenable, a, 4, NULL) && read_primary(w, h, bpp, resume);
+    disp_reg_mode(1);
+    int set = fn_reenable && (u16)call16(fn_reenable, a, 4, NULL);
+    disp_reg_mode(0);
+    return set && read_primary(w, h, bpp, resume);
 }
 
 /* The driver's ValidateMode (exported by name, ordinal 700 by
@@ -880,7 +960,10 @@ int drv_init(void)
 {
     if (!choose())
         return 0;
-    if (enable(drv_name)) {
+    disp_reg_mode(1);
+    int on = enable(drv_name);
+    disp_reg_mode(0);
+    if (on) {
         start_tick = GetTickCount();
         return 1;
     }
@@ -939,6 +1022,7 @@ static int enable(const char *name)
     fn_gamma = proc(m, (const char *)32);
     fn_setpal = proc(m, (const char *)22);
     fn_validate = proc(m, "ValidateMode");
+    fn_setcursor = proc(m, (const char *)102);
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
@@ -957,7 +1041,7 @@ static int enable(const char *name)
     if (!try16(fn_enable, a, 9))
         return 0;
     u32 size = *(const u16 *)(gdiinfo + 26);
-    if (size < 0x30 || size > 0x4000)
+    if (size < 0x30)                /* any WORD else: 18552 bytes for a TGUI9440 */
         return 0;
     /* ReEnable reuses this selector. Allow for a full 8 bpp bitmap
      * description. Some drivers need more than the palette alone. */
@@ -972,10 +1056,12 @@ static int enable(const char *name)
     u16 b[9] = { hi(pdev), lo(pdev), 0 };
     int set = (u16)try16(fn_enable, b, 9);
     if (!set || !read_primary(0, 0, 0, 0)) {
-        dbgout("gdi: display driver %s: Enable failed\n", name);
+        const u16 *d16 = (const u16 *)pdev_mem;
+        dbgout("gdi: display driver %s: Enable failed (%u), PDEVICE %x %ux%u, %u bpp, row %u, bits %x:%x\n", name, set,
+               d16[0], d16[1], d16[2], pdev_mem[9], d16[3], *(const u16 *)(pdev_mem + DE_BITSSEL), *(const u32 *)(pdev_mem + DE_BITSOFF));
         if (set && fn_disable) {        /* a mode GDI cannot draw in */
             u16 d[2] = { hi(pdev), lo(pdev) };
-            call16(fn_disable, d, 2, NULL);
+            try16(fn_disable, d, 2);
         }
         return 0;
     }
