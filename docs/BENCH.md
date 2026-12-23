@@ -4449,7 +4449,7 @@ longest gaps of a busy peer process and the lateness of a 10 ms timer.
   still [read ahead](testing/win32.md#pauses-while-dlls-load) of the call: FM.EXE's first start held others up for
   64 and 68 ms (68 and 69 on main).
 - **Found on the way.** `InvertRect` of 80×30 pixels on the screen takes 0.8 ms (SE 0.01) and `DrawFocusRect` 1.15 ms (SE 0.08).
-  Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [inverting rectangles](#inverting-rectangles).
+  Done ([#651](https://github.com/Ultrarr/win98rw/pull/651)): [inverting rectangles](#inverting-rectangles).
 - **Compatibility.** `test-user32`, `test-gdi32`, `test-w16` and `test-shell` pass on the 486. Not run: a
   physical 486.
 
