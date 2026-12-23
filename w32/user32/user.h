@@ -68,13 +68,13 @@ struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
 int visible_chain(struct wnd *w);
 void wnd_set_text(struct wnd *w, const char *s);
-void vis_region(struct wnd *w, int client, struct rl *out);
+void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out);   /* clip: screen, or NULL */
 void expose(const RECT *r);         /* screen area to repaint everywhere */
 void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);
 struct wnd *paint_pending(struct wnd *from);
 extern int dos_screen;              /* msg.c: a DOS VM has the whole screen */
 void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
-void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos);  /* w->cr by WM_NCCALCSIZE */
+void calc_client(struct wnd *w);     /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
 #define ACT_CLICK 1                     /* activate(): by a mouse click (WA_CLICKACTIVE) */

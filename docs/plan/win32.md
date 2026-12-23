@@ -468,13 +468,16 @@ Any other call can get it the same way, after a measurement with
 [WNDGAP](../testing/win32.md#pauses-in-window-operations). It does nothing for
 a single long call. Not started, with the longest gap on the 486:
 
-- **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
-  in all), `CharToOemBuffA` and back for 256 KiB (470 ms), `DrawText` measuring 30000
-  characters (223 ms), the first painting of 100 controls (138 ms), breaking
+- **`EndDeferWindowPos` for 100 controls** (2.4 s): Done (#PRNUM). [The batch is
+  now one operation](../BENCH.md#enddeferwindowpos), 57 ms where SE needs 280 ms, with
+  SE's order of messages. It still lets nobody run inside. Left from it: SE copies the
+  pixels of a child that only moved and keeps it valid, we paint it again.
+- **One long call**: `CharToOemBuffA` and back for 256 KiB (470 ms), `DrawText` measuring 30000
+  characters (223 ms), the first painting of 100 controls (118 ms), breaking
   30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
-  Less work helps the first and the last more than a switch inside them. The text calls
+  Less work helps the last more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
-- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
+- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 
 ## Other gaps

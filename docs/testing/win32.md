@@ -907,7 +907,7 @@ its copy in `C:\`. [Results](../BENCH.md#h08b-text-conversions).
 
 `make CPU=486 B=build images build/WNDGAP.EXE`, then `scripts/wndgap.sh`,
 about 20 s, with the settings of `callgap.sh`.
-[WNDGAP](../../tools/diskbg/wndgap.c) runs 29 USER32 operations alone and
+[WNDGAP](../../tools/diskbg/wndgap.c) runs 30 USER32 operations alone and
 then next to a busy peer process: texts in an EDIT control, a list of
 1000 strings, 100 controls, whole windows, messages, text functions. For each it
 prints the time alone and in company, the longest gap of the peer and the
@@ -924,6 +924,19 @@ order and results are compared with fixed ones, which Windows 98 SE gives too:
 `make build/SENDTEST.EXE` builds these checks alone, since GUITEST does not
 load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
 every return from `SendMessage`. Require `test-user32` to pass with it.
+
+### Windows placed in a batch
+
+GUITEST checks 246–248 ([defer.c](../../tests/guitest/defer.c)) place windows with
+`DeferWindowPos` and compare the messages, their order and flags and the return
+values with fixed lines, which are those of Windows 98 SE: sizes, moves onto each
+other's place, the Z order, showing and hiding, one window twice, a changed
+`WM_WINDOWPOSCHANGING`, windows destroyed before and during the call, a batch
+inside a child's `WM_SIZE`, top-level windows, children of two parents, and wrong
+and used handles. After each case the pixels show the children where they are and
+nothing where they were. A hundred children in one batch may erase their parent once.
+`make build/DEFERTST.EXE` builds these checks alone. On SE run it from StartUp
+or `run=` and require `DEFERTST: PASS`. [Results](../BENCH.md#enddeferwindowpos).
 
 ### Comparing write completion on the 486
 

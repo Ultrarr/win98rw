@@ -46,10 +46,12 @@ int scr_w = 640, scr_h = 480;
 
 struct wnd *W(HWND h)
 {
-    u32 i = H2I(h);
-    if ((u32)h < 0x4000 || ((u32)h & 3) || i >= wn_tab.cap || !wins[i] || wins[i]->destroying > 1)
+    /* the most called function here: one comparison also catches h < 0x4000 */
+    u32 i = (u32)h - 0x4000;
+    struct wnd *w;
+    if ((i & 3) || (i >>= 2) >= wn_tab.cap || !(w = wins[i]) || w->destroying > 1)
         return NULL;
-    return wins[i];
+    return w;
 }
 
 /* These operations share the private window table and visibility generation. */
@@ -262,6 +264,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     wake(0);                        /* its senders and receivers go on */
     ddeml_end(pid, 0);              /* its DDE partners hear that it is gone */
     end_windows(pid, 0);
+    batches_end(pid);
     pointer_recheck();
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;

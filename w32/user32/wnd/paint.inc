@@ -9,9 +9,13 @@ int visible_chain(struct wnd *w)
     return 1;
 }
 
-void vis_region(struct wnd *w, int client, struct rl *out)
+/* clipped first: what lies outside the clip then costs a comparison,
+ * not a region to cut */
+void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
 {
     rl_set(out, client ? &w->cr : &w->wr);
+    if (clip)
+        rl_and(out, clip);
     if (!visible_chain(w)) {
         out->n = 0;
         return;
@@ -44,9 +48,7 @@ HDC dc_for(struct wnd *w, int client, const RECT *clip)
             w->owndc = dc;
     }
     struct rl v;
-    vis_region(w, client, &v);
-    if (clip)
-        rl_and(&v, clip);
+    vis_region(w, client, clip, &v);
     RECT *o = client ? &w->cr : &w->wr;
     gdi_set_vis(dc, o->left, o->top, v.r, v.n);
     if (gdi_track_vis)
@@ -74,9 +76,7 @@ static void WINAPI vis_refresh(HDC dc, HWND h, int client, const RECT *clip)
         return;
     }
     struct rl v;
-    vis_region(w, client, &v);
-    if (clip)
-        rl_and(&v, clip);
+    vis_region(w, client, clip, &v);
     RECT *o = client ? &w->cr : &w->wr;
     gdi_set_vis(dc, o->left, o->top, v.r, v.n);
 }
@@ -436,7 +436,7 @@ EXPORT BOOL WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, co
     if (dy < 0) { a = r; a.top = a.bottom + dy; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
     /* parts that were covered by other windows have no pixels to move */
     struct rl v;
-    vis_region(w, 1, &v);
+    vis_region(w, 1, NULL, &v);
     RECT box;
     rl_box(&v, &box);
     if (v.n != 1)
