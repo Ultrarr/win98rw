@@ -251,16 +251,17 @@ static void dos_call(struct regs *r, u8 ah, done_fn done, u32 arg, u16 es)
 static int vendor_entry(struct regs *r)
 {
     static const char name[] = "W98RW", msdos[] = "MS-DOS";
-    uptr p = sel_ptr((u16)r->ds, r->esi);
+    int c16 = !DOSHOST && !sel_big((u16)r->cs);    /* a 16-bit Windows driver */
+    uptr p = sel_ptr((u16)r->ds, c16 ? LO16(r->esi) : r->esi);
     u32 k = 0;
     while (k < sizeof msdos && peek8(p + k) == (u8)msdos[k])
         k++;
-    if (k == sizeof msdos && DOSHOST) {
+    if (k == sizeof msdos && (DOSHOST || (c16 && sel_host16))) {
         /* Windows' "MS-DOS" extensions, which Borland's RTM.EXE (16-bit
-         * DPMI programs) and 32RTM look for: an entry point whose
-         * function 0100h gives a selector for the LDT */
+         * DPMI programs), 32RTM and 16-bit display drivers look for: an
+         * entry point whose function 0100h gives a selector for the LDT */
         r->eax &= ~0xFFu;
-        r->es = H->cl.bits32 || !sel_host16 ? SEL_HOSTCODE : sel_host16;
+        r->es = (H->cl.bits32 && !c16) || !sel_host16 ? SEL_HOSTCODE : sel_host16;
         r->edi = STUB_MSDOS;
         return 1;
     }

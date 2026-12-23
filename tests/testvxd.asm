@@ -1477,6 +1477,10 @@ new_devnode:
         jne     .no
         mov     esi, msg_display
         VMMCall Out_Debug_String
+%ifdef VDDFAIL                          ; VDDFAIL.VXD: a mini-VDD that crashes here
+        mov     edi, 0FFFFFFF0h
+        mov     eax, [edi]
+%endif
 .ok:    mov     eax, CR_SUCCESS
         clc
         ret

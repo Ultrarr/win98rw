@@ -324,9 +324,43 @@ void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
     bitblt(dx, dy, pdev, sx, sy, w, h, 0x00CC0020, 0);
 }
 
+static int sel_valid(u16 sel)
+{
+    u32 limit;
+    u8 ok;
+    __asm__("lsll %2,%0; setz %1" : "=r"(limit), "=q"(ok) : "r"((u32)sel) : "cc");
+    return ok;
+}
+
 /* Enable and ReEnable both describe the new primary in the PDEVICE.
  * Validate the entire new format before publishing any part of it.
  * A depth of zero accepts the driver's initial mode. */
+/* The CPU's address of the screen, from the PDEVICE; NULL if there is none.
+ * A base of 0 is a flat selector with the linear address in the offset
+ * (3dfx), or no selector at all. */
+static u8 *primary_bits(u32 bytes)
+{
+    u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
+    u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
+    u32 base = (u32)map_sl((u32)sel << 16);
+    if (!sel_valid(sel) || !(base + off) || base + off < base || base + off > 0xFFFFFFFFu - bytes)
+        return NULL;
+    return (u8 *)(base + off);
+}
+
+/* DirectDraw's start moves the window through which the CPU sees the tiled
+ * screen of the 3dfx cards. The driver writes the new address into its
+ * PDEVICE, where the DIB engine reads it at each call. */
+static void follow_primary(void)
+{
+    u8 *bits = drv_on ? primary_bits((u32)(screen.pitch * screen.h)) : NULL;
+    if (!bits || bits == screen.bits)
+        return;
+    dbgout("gdi: the driver moved the frame buffer from %x to %x\n", (u32)screen.bits, (u32)bits);
+    screen.bits = bits;
+    disp_moved();
+}
+
 static int read_primary(int w0, int h0, int depth, int resume)
 {
     if (*(const u16 *)pdev_mem != 0x5250)
@@ -344,15 +378,13 @@ static int read_primary(int w0, int h0, int depth, int resume)
     int rgb565 = (flags & DE_565) != 0;
     if (resume && (pitch != screen.pitch || (bpp == 16 && rgb565 != (screen.gmask == 0x07E0))))
         return 0;
-    u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
-    u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
-    u8 *base = map_sl((u32)sel << 16);
-    if (!base || (u32)base + off < (u32)base || (u32)base + off > 0xFFFFFFFFu - (u32)(pitch * h))
+    u8 *bits = primary_bits((u32)(pitch * h));
+    if (!bits)
         return 0;
     screen.w = w;
     screen.h = h;
     screen.pitch = pitch;
-    screen.bits = base + off;
+    screen.bits = bits;
     screen.bpp = bpp;
     if (bpp >= 24) {
         screen.rmask = 0xFF0000;
@@ -591,6 +623,17 @@ static int choose(void)
 
 static int enable(const char *name);
 
+/* Enable's calls: a driver that crashes in them is given up for VBE */
+static int crashed;
+static u32 (WINAPI *try_call)(u32, const u16 *, int, int *);
+static u32 try16(u32 fn, const u16 *a, int n)
+{
+    int fault = 0;
+    u32 r = try_call ? try_call(fn, a, n, &fault) : call16(fn, a, n, NULL);
+    crashed |= fault;
+    return r;
+}
+
 int drv_init(void)
 {
     if (!choose())
@@ -600,8 +643,12 @@ int drv_init(void)
         return 1;
     }
     if (start_open) {
-        dbgout("gdi: the installed display driver %s did not start: VBE instead\n", drv_name);
-        start_ended();
+        dbgout("gdi: the installed display driver %s %s: VBE instead\n", drv_name,
+               crashed ? "crashed" : "did not start");
+        if (crashed)
+            start_open = 0;             /* DISPDRV.STS stays: not tried again */
+        else
+            start_ended();
     }
     drv_name[0] = 0;
     return 0;
@@ -625,6 +672,7 @@ static int enable(const char *name)
     u16 (WINAPI *load)(const char *) = (void *)GetProcAddress(h, "W16_LoadModule");
     u32 (WINAPI *proc)(u16, const char *) = (void *)GetProcAddress(h, "W16_GetProcAddress");
     call16 = (void *)GetProcAddress(h, "W16_CallProc");
+    try_call = (void *)GetProcAddress(h, "W16_TryCallProc");
     map_ls = (void *)GetProcAddress(h, "W16_MapLS");
     unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
@@ -662,7 +710,7 @@ static int enable(const char *name)
     driver_info = pi;
     dmode = map_ls(dm, sizeof dm);
     u16 a[9] = { hi(pi), lo(pi), 1 };
-    if (!call16(fn_enable, a, 9, NULL))
+    if (!try16(fn_enable, a, 9))
         return 0;
     u32 size = *(const u16 *)(gdiinfo + 26);
     if (size < 0x30 || size > 0x4000)
@@ -678,7 +726,7 @@ static int enable(const char *name)
     if (!pdev)
         return 0;
     u16 b[9] = { hi(pdev), lo(pdev), 0 };
-    int set = (u16)call16(fn_enable, b, 9, NULL);
+    int set = (u16)try16(fn_enable, b, 9);
     if (!set || !read_primary(0, 0, 0, 0)) {
         dbgout("gdi: display driver %s: Enable failed\n", name);
         if (set && fn_disable) {        /* a mode GDI cannot draw in */
@@ -781,6 +829,7 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
         memcpy(buf + ESC_MAX, out, (u32)no);
     u32 pi = in ? buf16 : 0, po = out ? buf16 + ESC_MAX : 0;
     int r = W98RW_GdiEscape16(code, pi, po);
+    follow_primary();
     if (out && no)
         memcpy(out, buf + ESC_MAX, (u32)no);
     esc_trace(code, n, in, no, out, r);

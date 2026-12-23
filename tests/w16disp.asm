@@ -511,6 +511,10 @@ enable: prologue
         mov     ax, 6Eh
         jmp     .out
 .device:                                ; EnableDevice: the "screen"
+%ifdef CRASH                            ; W16CRASH.DRV: a driver that faults here
+        mov     ax, 0FFFFh              ; no such selector
+        mov     es, ax
+%endif
         push    word 40h                ; GlobalAlloc(GMEM_ZEROINIT, VRAM)
         push    dword VRAM
         call    0:0FFFFh

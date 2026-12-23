@@ -124,6 +124,7 @@ v86_api:
         CSVC    _PageReserve, 11Dh
         CSVC    _PageCommit, 11Eh
         CSVC    _CopyPageTable, 61h
+        CSVC    _MapPhysToLinear, 6Ch
 
         CALLB   io_a, c_io_a
         CALLB   io_b, c_io_b
@@ -193,6 +194,30 @@ close_file:
         push    dword 21h
         int     20h
         dd      (1 << 16) | 8Fh         ; Exec_VxD_Int takes its argument off
+        pop     ebx
+        ret
+
+; u32 debug_flags(u32 flags, u32 *eax): _Debug_Flags_Service with CF set
+; and EAX = 12345678h. The bytes it took off the stack, bit 8 = CF after.
+        global  debug_flags
+debug_flags:
+        push    ebx
+        mov     ebx, esp
+        push    dword [esp + 8]
+        mov     eax, 12345678h
+        stc
+        int     20h
+        dd      (1 << 16) | 0F5h
+        pushfd
+        pop     ecx
+        and     ecx, 1
+        shl     ecx, 8
+        lea     ecx, [ecx + esp + 4]
+        sub     ecx, ebx
+        mov     esp, ebx
+        mov     edx, [esp + 12]
+        mov     [edx], eax
+        mov     eax, ecx
         pop     ebx
         ret
 
