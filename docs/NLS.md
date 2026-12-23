@@ -158,7 +158,8 @@ cell, as in Windows 98). Off, they stay the W98RW raster fonts above;
 `Arial` and the other TrueType names still get TrueType. Terminal and
 Fixedsys (the DOS window) and Small Fonts stay raster either way.
 System has one size on Windows, 16 pixels high and bold, and only its
-multiples; the TrueType one has the same heights (TTTEST check 60). Delphi
+multiples, with an internal leading of 3; ours has the same heights, TrueType or
+raster (TTTEST check 60). Delphi
 lays out its forms by that height.
 
 The switch is "TrueType system text" on the Control Panel's **win98rw
