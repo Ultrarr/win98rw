@@ -623,6 +623,17 @@ static int choose(void)
 
 static int enable(const char *name);
 
+/* Enable's calls: a driver that crashes in them is given up for VBE */
+static int crashed;
+static u32 (WINAPI *try_call)(u32, const u16 *, int, int *);
+static u32 try16(u32 fn, const u16 *a, int n)
+{
+    int fault = 0;
+    u32 r = try_call ? try_call(fn, a, n, &fault) : call16(fn, a, n, NULL);
+    crashed |= fault;
+    return r;
+}
+
 int drv_init(void)
 {
     if (!choose())
@@ -632,8 +643,12 @@ int drv_init(void)
         return 1;
     }
     if (start_open) {
-        dbgout("gdi: the installed display driver %s did not start: VBE instead\n", drv_name);
-        start_ended();
+        dbgout("gdi: the installed display driver %s %s: VBE instead\n", drv_name,
+               crashed ? "crashed" : "did not start");
+        if (crashed)
+            start_open = 0;             /* DISPDRV.STS stays: not tried again */
+        else
+            start_ended();
     }
     drv_name[0] = 0;
     return 0;
@@ -657,6 +672,7 @@ static int enable(const char *name)
     u16 (WINAPI *load)(const char *) = (void *)GetProcAddress(h, "W16_LoadModule");
     u32 (WINAPI *proc)(u16, const char *) = (void *)GetProcAddress(h, "W16_GetProcAddress");
     call16 = (void *)GetProcAddress(h, "W16_CallProc");
+    try_call = (void *)GetProcAddress(h, "W16_TryCallProc");
     map_ls = (void *)GetProcAddress(h, "W16_MapLS");
     unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
@@ -694,7 +710,7 @@ static int enable(const char *name)
     driver_info = pi;
     dmode = map_ls(dm, sizeof dm);
     u16 a[9] = { hi(pi), lo(pi), 1 };
-    if (!call16(fn_enable, a, 9, NULL))
+    if (!try16(fn_enable, a, 9))
         return 0;
     u32 size = *(const u16 *)(gdiinfo + 26);
     if (size < 0x30 || size > 0x4000)
@@ -710,7 +726,7 @@ static int enable(const char *name)
     if (!pdev)
         return 0;
     u16 b[9] = { hi(pdev), lo(pdev), 0 };
-    int set = (u16)call16(fn_enable, b, 9, NULL);
+    int set = (u16)try16(fn_enable, b, 9);
     if (!set || !read_primary(0, 0, 0, 0)) {
         dbgout("gdi: display driver %s: Enable failed\n", name);
         if (set && fn_disable) {        /* a mode GDI cannot draw in */

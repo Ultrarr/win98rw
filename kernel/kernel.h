@@ -224,6 +224,7 @@ struct vm;
 void vmm_init(struct regs *init);
 void vmm_client_enter(struct regs *r);
 extern int vmm_in_real_init;                /* a VxD's real-mode initialisation runs (rminit.c) */
+void vmm_guard_fault(const struct regs *at, const char *why);  /* returns unless it was the mini-VDD's call */
 int vmm_nesting(void);                      /* V86 code runs inside a VxD call */
 void vmm_int20(struct regs *r);
 void vmm_int2e(struct regs *r);                 /* a kernel function by number from a VxD */

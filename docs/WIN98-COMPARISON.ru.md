@@ -25,7 +25,7 @@
 | Реестр | в VMM, файлы `SYSTEM.DAT`/`USER.DAT` | в ядре, тот же формат файлов, общий для VxD и Win32 | `kernel/regapi.c`, `common/creg.c` |
 | Win32 | все Win32-программы в системной VM; `KERNEL32` в общей области | все Win32-программы в одном DPMI-клиенте в VM 1 (`W32RUN.COM`); у каждого процесса своё адресное пространство | `w32/w32run.asm`, `w32/kernel32/` |
 | USER и GDI | 32-битные `USER32`/`GDI32` во многом лишь переходники в 16-битные `USER.EXE`/`GDI.EXE`; общий замок Win16Mutex | свои 32-битные `USER32`/`GDI32`, таймер не переключает потоки внутри общей области DLL | `w32/user32/`, `w32/gdi32/`, `kernel/dpmi/threads.inc` |
-| Экран | 16-битный драйвер `.DRV` на DIBENG + mini-VDD | GDI32 рисует через VBE/VGA, свои [модули ускорения](STRUCTURE.md#optional-device-modules) или родной `.DRV` через `W16HOST` и mini-VDD. [Проверки по моделям](plan/display.md). Из драйверпака в 86Box [рисуют](testing/drivers.md#pack-drivers-in-86box) S3 Trio3D/2X, S3 Savage4 и Trident TGUI9660, а драйверы 3dfx Banshee и Voodoo 3 останавливают ядро при запуске | `w32/gdi32/disp.c`, `accel.c`, `w16/` |
+| Экран | 16-битный драйвер `.DRV` на DIBENG + mini-VDD | GDI32 рисует через VBE/VGA, свои [модули ускорения](STRUCTURE.md#optional-device-modules) или родной `.DRV` через `W16HOST` и mini-VDD. [Проверки по моделям](plan/display.md). Из драйверпака в 86Box [рисуют](testing/drivers.md#pack-drivers-in-86box) S3 Trio3D/2X, S3 Savage4, Trident TGUI9660, 3dfx Banshee и Voodoo 3 (последние две [сверены с SE](cleanroom/3dfx.md)). Если драйвер экрана падает при запуске, рабочий стол [открывается на VBE](cleanroom/vdd.md#when-the-driver-fails) | `w32/gdi32/disp.c`, `accel.c`, `w16/` |
 | Звук | VxD карты + драйвер wave, `DSOUND.VXD` | WINMM программирует карту из кольца 3 или работает через WDM либо `.DRV` с VxD. DirectSound умеет выводить звук в [первичный буфер драйвера](plan/vxd.md#g09-directsound-vxd). В 86Box штатные драйверы ESS Solo-1, C-Media 8338 и Creative SBPCI128 [загружаются и играют](testing/drivers.md#pack-drivers-in-86box) | `w32/winmm/card.c`, `wdm.c`, `drv16.c`, `kernel/kdrv.c` |
 | Клавиатура и мышь для окон | VKD/VMOUSE, очереди ввода по потокам | USER32 берёт клавиши из очереди скан-кодов ядра (той же, что читает DirectInput), а мышь из драйвера PS/2 в ядре или с USB (DOS-драйвер мыши не нужен); одна очередь сообщений на все процессы | `w32/user32/msg.c`, `kernel/input.c` ([MOUSE.md](MOUSE.md)) |
 | DirectX | DirectX 6.1 (с обновлениями до 9.0c) | свои DLL DirectX 1–9 на программных путях и своих драйверах чипов | `w32/ddraw/`, `w32/d3dim/` и др. |
@@ -148,7 +148,7 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   встроены в ядро. В том прогоне `NDIS2SUP` и `VRTWD.386` требовалось
   больше 1 КиБ глобальных данных V86. Сейчас [пул растёт до 16 КиБ](plan/vxd.md#g-storage-and-driver-packs).
   Оба драйвера получают память, но останавливаются на следующих этапах.
-  Остаются проблемы с сетью, модемами, VFD, `PCI` и двумя мини-драйверами
+  Остаются проблемы с сетью, модемами, VFD и двумя мини-драйверами
   джойстиков.
 - В [проверке IOS](VXD-SURVEY.md#summary) зарегистрировались 15 из 19
   драйверов `SYSTEM\IOSUBSYS`. Из них 11 выгрузились за отсутствием

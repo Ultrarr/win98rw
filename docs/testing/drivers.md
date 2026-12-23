@@ -127,10 +127,10 @@ display drivers. `/W` runs the wave checks of SNDTEST only.
 | `trio3d2x` | `[GFX]_s3_trio3d_2x` | DISPCHK passes through `S3LC2X.DRV` |
 | `tgui9660_pci` | `[GFX]_trident_9320_9440_9660_…` | DISPCHK passes through `TGIUL95.DRV` |
 | `savage4_pci` | `[GFX]_s3_savage4` | DISPCHK passes through `S3_8.DRV` |
-| `voodoo_banshee_pci`, `voodoo3_2k_pci` | `[GFX]_3dfx_voodoo_banshee`, `_3` | the kernel stops with an invalid opcode at address 4Fh while the mini-VDD handles `PNP_NEW_DEVNODE`: it jumps through an empty pointer. Cause not known |
+| `voodoo_banshee_pci`, `voodoo3_2k_pci` | `[GFX]_3dfx_voodoo_banshee`, `_3` | DISPCHK and HALTEST pass, [compared with SE](#3dfx-banshee-and-voodoo-3) |
 
 DISPCHK draws a few pixels and a `BitBlt`; it does not judge the picture
-or the speed. None of these was compared with Windows 98 SE.
+or the speed. Only the 3dfx cards were compared with Windows 98 SE.
 
 What these drivers needed from win98rw:
 
@@ -149,6 +149,28 @@ What these drivers needed from win98rw:
 Not covered: the DOS and gameport child devices of SBPCI128, CM8338 and
 ES1370 (`VIRTUAL\*`) stay without a driver; Vortex 2 needs its child
 nodes installed and AD1816 needs ISA Plug and Play enumeration.
+
+### 3dfx Banshee and Voodoo 3
+
+Until #629 the kernel stopped while the mini-VDD handled
+`PNP_NEW_DEVNODE`. The reasons and what else the drivers need are in
+[cleanroom/3dfx.md](../cleanroom/3dfx.md). On 23 December 2026, board
+56A5 with 64 MiB, W98RW_VIDEO for the mode:
+
+| Check | Voodoo 3 | Banshee |
+|---|---|---|
+| `DISPCHK /I /T`, 800×600 at 8 and 16 bpp | pass | pass |
+| `HALTEST /T`, the same modes | pass, 14596 and 10700 KiB of video memory | pass, 14704 and 11280 KiB |
+| `HALTEST /M`, 640×480, 8 → 16 → 8 and 16 → 8 → 16 | pass | pass |
+| The desktop (`SHELL`), 800×600 at 8 and 16 bpp | drawn | the same picture |
+| A second start on the same disk | the driver starts again, no `DISPDRV.STS` | the same |
+
+Windows 98 SE on the same machine: DISPCHK and `HALTEST /T` pass on the
+Voodoo 3. `HALTEST /M` on the Banshee gives the same surfaces, addresses
+within the card and capabilities.
+
+The cards were not tried in hardware, and Glide and Direct3D were not
+used.
 
 ## SMART through SMARTVSD
 

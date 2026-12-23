@@ -113,7 +113,8 @@ What still blocks:
 1. Video capture (ATI All-in-Wonder, Rage 128): `STREAM.SYS` and
    `DXAPI.SYS` (18 files), left for later.
 2. Single VxDs: the vendors' own devices
-   (PowerVR Kyro, Trident, Cirrus 546x) and `PCI` (0043h, 3dfx Voodoo 3/5).
+   (PowerVR Kyro, Trident, Cirrus 546x). `PCI` (0043h, 3dfx Voodoo 3/5):
+   Done (#PRNO).
 3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs,
    `OPENGL32.DLL` for the OpenGL drivers' helper DLLs.
 
@@ -205,7 +206,7 @@ missing; they say nothing about whether a driver that links runs.
 | `PERF` (0048h), `VMCPD` (0011h) | 9 (14) each | SND | Done: DEVTEST |
 | CONFIGMG, VDMAD, VTD, VWIN32 and SHELL services | up to 7 files each | SND, GFX | Done: DEVTEST and APPYTEST, the same answers on Windows 98 SE |
 | `STREAM.SYS`, `DXAPI.SYS` | 2 (18) and 2 (4) | GFX | ATI Rage and Rage 128 video capture: left for later |
-| `PCI` (0043h) | 2 (2) | GFX | 3dfx Voodoo 3/5 mini-VDD on 86Box: [stops earlier](testing/drivers.md#pack-drivers-in-86box), before it would call `_PCI_Read_Config` |
+| `PCI` (0043h) | 2 (2) | GFX | Done (#PRNO): the Voodoo 3's mini-VDD searches the bus with [`_PCI_Read_Config`](cleanroom/vxd-services.md#257-pci) |
 
 Failures observed at run time with drivers that link are tracked where
 they were seen, not here: [pack drivers in 86Box](testing/drivers.md#pack-drivers-in-86box), Rage Pro with BASE on the first desktop and
