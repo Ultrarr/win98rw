@@ -375,10 +375,19 @@ const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y)
 static void begin(struct dc *d)
 {
     d->s->drawn++;
-    if (d->s->is_screen) {
-        cursor_hide();
+    if (on_chip(d->s)) {
+        if (d->s->is_screen)
+            cursor_hide();
         drv_sync();
     }
+}
+
+/* before the driver's: the CPU does not wait for the chip */
+void gdi_chip(struct surf *s)
+{
+    s->drawn++;
+    if (s->is_screen)
+        cursor_hide();
 }
 
 /* A solid w x h block of an 8-bit surface. Columns one or two pixels
@@ -579,19 +588,19 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
 static int fill_quick(struct dc *d, const RECT *rc, u32 v, u32 code)
 {
     RECT x;
-    if (!d->s->is_screen || d->eff.n != 1 || !drv_can(code, 0) || !rc_and(&x, rc, &d->eff.r[0]) ||
+    if (!on_chip(d->s) || d->eff.n != 1 || !drv_can(code, 0) || !rc_and(&x, rc, &d->eff.r[0]) ||
         (x.bottom - x.top < 4 && (x.right - x.left) * (x.bottom - x.top) < CHIP_PIXELS))
         return 0;
     gdi_over(d, rc);
-    cursor_hide();
-    return drv_fill(&x, v, code);
+    gdi_chip(d->s);
+    return drv_fill(d->s, &x, v, code);
 }
 
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
 {
     struct surf *s = d->s;
     int copy8 = rop2 == R2_COPYPEN && s->bpp == 8;
-    int drv = s->is_screen && drv_can(rop2_code(rop2), 0);
+    int drv = on_chip(s) && drv_can(rop2_code(rop2), 0);
     int hw = drv || (!drv_on && accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
@@ -599,7 +608,7 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
         for (int i = 0; i < n; i++)
             gdi_over(d, &rc[i]);
     if (hw)
-        cursor_hide();              /* the CPU waits for the blitter only when it draws */
+        gdi_chip(s);                /* the CPU waits for the blitter only when it draws */
     else
         begin(d);
     struct rop rop;
@@ -611,7 +620,9 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
             if (!rc_and(&x, &d->eff.r[i], rc))
                 continue;
             if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= CHIP_PIXELS)) {
-                if (drv ? drv_fill(&x, v, rop2_code(rop2)) : accel_fill(&x, v))
+                if (drv ? drv_fill(s, &x, v, rop2_code(rop2)) : accel_fill(&x, v))
+                    continue;
+                if (drv && x.right - x.left == 1 && drv_upright(s, &x, v, rop2))
                     continue;
             }
             if (hw)
@@ -1108,8 +1119,8 @@ static int brush_tile(struct dc *d, const struct brush_fill *f, u32 px[64])
 #define TILE_ROWS 8
 #define TILE_PIXELS 256
 
-/* The parts of rc that the display driver fills; the others are left in
- * *rest. 1: nothing is left. */
+/* The parts of rc on the screen that the display driver fills; the others
+ * are left in *rest. 1: nothing is left. */
 static int fill_driver(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct area *rest)
 {
     u32 px[64];
@@ -1139,7 +1150,7 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
     if (f->empty && (code == 0xF0 || code == 0x5A))
         return;
     int plain = !f->pattern && !f->dither && !f->gaps, no_source = !uses_src(code);
-    if (plain && (code == 0xF0 || (d->s->is_screen && no_source && drv_can(code, 0)))) {
+    if (plain && (code == 0xF0 || (on_chip(d->s) && no_source && drv_can(code, 0)))) {
         fill_rect(d, rc, f->solid, rop2_of(code));
         return;
     }
@@ -1208,6 +1219,8 @@ EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
 }
 EXPORT_TURN BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { GDI_TURN; return SetPixel(h, x, y, c) != CLR_INVALID; }
 
+#define PIXEL_READ 32               /* waiting for the chip, and one from video memory (drv_weigh) */
+
 EXPORT_TURN COLORREF WINAPI GetPixel(HDC h, int x, int y)
 {
     GDI_TURN;
@@ -1217,6 +1230,7 @@ EXPORT_TURN COLORREF WINAPI GetPixel(HDC h, int x, int y)
     int X = lx(d, x), Y = ly(d, y);
     if (!area_hit(&d->eff, X, Y))
         return CLR_INVALID;
+    drv_weigh(d->s, -PIXEL_READ, 0);
     begin(d);
     return point_rgb(d->s, px_get(d->s, X, Y));
 }
@@ -1322,6 +1336,7 @@ EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
     gdi_over(d, NULL);
     if (!area_hit(&d->eff, X, Y) || X < 0 || Y < 0 || X >= w || Y >= ht)
         return FALSE;
+    drv_leave(d->s);
     begin(d);
     struct flood fl = { .key = dc_color(d, c), .same = t == FLOODFILLSURFACE };
     turns_init(&fl.t, h, d, turn_);

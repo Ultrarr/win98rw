@@ -435,15 +435,16 @@ static int usable(struct sheet *s, int id)
 static void show_ctl(struct sheet *s, int id, int on) { ShowWindow(GetDlgItem(s->dlg, id), on ? SW_SHOW : SW_HIDE); }
 static void enable_ctl(struct sheet *s, int id, int on) { EnableWindow(GetDlgItem(s->dlg, id), !!on); }
 
-/* the focus after a page change: the page's first control or what the page
- * answers PSN_QUERYINITIALFOCUS with; without a control, the tabs of a
+/* the focus after a page change: the page's first tab stop or what the page
+ * answers PSN_QUERYINITIALFOCUS with; without a tab stop, the tabs of a
  * sheet and the default button of a wizard. Tabs that have it keep it */
 static void focus_page(struct sheet *s, int first)
 {
     if (!first && !s->wiz && GetFocus() == s->tab)
         return;
     HWND p = s->cur >= 0 ? s->pg[s->cur].w : NULL, f = p ? GetNextDlgTabItem(p, NULL, FALSE) : NULL;
-    if (f && f != p && IsChild(p, f)) {
+    /* without a tab stop GetNextDlgTabItem answers any control */
+    if (f && f != p && IsChild(p, f) && (GetWindowLongA(f, GWL_STYLE) & WS_TABSTOP)) {
         HWND w = (HWND)notify_page(s, s->cur, PSN_QUERYINITIALFOCUS, (LPARAM)f);
         if (w && IsWindow(w))
             f = w;

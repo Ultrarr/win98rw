@@ -330,31 +330,10 @@ int mm_map_user(uptr lin, u32 phys, int writable)
     return 1;
 }
 
-/* n pages from lin on show the device's memory from phys on, writable; step
- * 0: all of them its first page. phys 0: nothing. Made for a bank switch per
- * fault (vflat.h): the CPU keeps no entry that was not present or that it
- * never used (the accessed bit), so only the others are flushed. */
-int mm_window(uptr lin, u32 phys, u32 step, u32 n)
-{
-    u32 v = phys ? phys | 7 : 0;
-    if (!v)
-        step = 0;
-    while (n) {
-        u32 *pt = pt_for(lin), i = (lin >> 12) & 1023, m = 1024 - i;
-        if (!pt)
-            return 0;
-        if (m > n)
-            m = n;
-        n -= m;
-        for (pt += i; m--; pt++, lin += 4096, v += step) {
-            u32 was = *pt;
-            *pt = v;
-            if ((was & 0x21) == 0x21)
-                invlpg(lin);
-        }
-    }
-    return 1;
-}
+/* The page table that lin is in, for who changes entries often (vflat.h);
+ * NULL: no frame for it */
+u32 *mm_ptes(uptr lin) { return pt_for(lin); }
+void mm_flush(void) { write_cr3(V2P(pd)); }
 
 /* mm_map_user with the page's caching bits: 08h PWT, 10h PCD (with the PAT
  * as kdrv.c sets it: 08h write combining, 10h uncached) */

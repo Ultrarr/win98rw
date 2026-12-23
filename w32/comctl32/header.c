@@ -408,12 +408,16 @@ static int insert_item(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wide
     d->ord[p] = i;
     d->n++;
     InvalidateRect(h, NULL, TRUE);
+    cc_event(EVENT_OBJECT_CREATE, h, i + 1);
     return i;
 }
 
 static BOOL delete_item(HWND h, struct hdr *d, int i)
 {
     if (i < 0 || i >= d->n)
+        return FALSE;
+    cc_event(EVENT_OBJECT_DESTROY, h, i + 1);
+    if (DATA(h) != d || i >= d->n)
         return FALSE;
     mem_free(d->it[i].text);
     memmove(&d->it[i], &d->it[i + 1], (unsigned)(d->n - i - 1) * sizeof *d->it);
@@ -440,8 +444,10 @@ static BOOL set_item_msg(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wi
         return FALSE;
     }
     set_item(&d->it[i], hi, wide);
-    if ((hi->mask & HDI_ORDER) && hi->iOrder >= 0 && hi->iOrder < d->n)
+    if ((hi->mask & HDI_ORDER) && hi->iOrder >= 0 && hi->iOrder < d->n) {
         move_to(d, i, hi->iOrder);
+        cc_event(EVENT_OBJECT_REORDER, h, 0);
+    }
     InvalidateRect(h, NULL, TRUE);
     hnotify(h, d, HDN_ITEMCHANGEDA, i, 0, &copy);
     mem_free(atext);
@@ -658,8 +664,10 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             memset(&n, 0, sizeof n);
             n.iItem = i;
             n.pitem = &hi;
-            if (!cc_notify(h, HDN_ENDDRAG, &n.hdr))
+            if (!cc_notify(h, HDN_ENDDRAG, &n.hdr)) {
                 move_to(d, i, hi.iOrder);
+                cc_event(EVENT_OBJECT_REORDER, h, 0);
+            }
             InvalidateRect(h, NULL, TRUE);
         } else if (d->press >= 0) {
             int i = d->press, in = d->pressed_in;
@@ -758,13 +766,14 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         memcpy((int *)lp, d->ord, (unsigned)d->n * sizeof(int));
         return TRUE;
     case HDM_SETORDERARRAY: {
-        if (!lp || (int)wp != d->n)
+        if ((int)wp != d->n)
             return FALSE;
         const int *a = (const int *)lp;
-        for (int p = 0; p < d->n; p++)
+        for (int p = 0; a && p < d->n; p++)
             if (a[p] >= 0 && a[p] < d->n)
                 move_to(d, a[p], p);
         InvalidateRect(h, NULL, TRUE);
+        cc_event(EVENT_OBJECT_REORDER, h, 0);
         return TRUE;
     }
     case HDM_CREATEDRAGIMAGE:

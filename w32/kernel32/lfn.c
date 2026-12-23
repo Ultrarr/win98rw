@@ -619,7 +619,15 @@ static u32 gen = 1;
 void lfn_changed(void)
 {
     gen++;
-    k32_files_changed();
+    k32_files_changed(NULL);
+}
+
+void lfn_changed_at(const char *path, const char *path2)
+{
+    gen++;
+    k32_files_changed(path);
+    if (path2)
+        k32_files_changed(path2);
 }
 
 /* the directory part of a FindFirstFile pattern, absolute (ANSI) */

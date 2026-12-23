@@ -1537,9 +1537,9 @@ always break the line before an edit again. [Results](../BENCH.md#lines-of-an-ed
 ### Messages of an EDIT control
 
 GUITEST check 11 ([fields.c](../../tests/guitest/fields.c)) sends an EDIT control its
-messages in some 900 steps and records the answers, the notifications, the text, the
+messages in some 1250 steps and records the answers, the notifications, the text, the
 selection, the rectangle, the lines, the caret and the scroll bars. The checksum of each
-of the 20 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
+of the 21 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
 alone. On SE run it from StartUp and require `FIELDTST: done`. It prints every record to
 port E9h, so a group that differs is found by comparing the two logs. Its last lines are
 the margins of real fonts, which differ between the systems.
@@ -1570,6 +1570,12 @@ What SE does ([edit.c](../../w32/user32/edit.c) follows it):
 - **Scrolling.** `EM_SETSEL` scrolls a single-line control, a multi-line one waits for
   `EM_SCROLLCARET` or a key. Sideways it goes a quarter of the width further than needed (multi-line)
   or puts the caret at three quarters (single-line).
+- **The caret where a line is broken.** The position is the end of one line and the start of the next. After an edit,
+  End, Up, Down or a click there the caret stands at the end of the first, and the control scrolls to show that
+  line. After `EM_SETSEL`, Left, Right, Home, Page Up and Page Down it is at the start of the second. End pressed again
+  stays, Home and `EM_LINEINDEX` -1 go by the line the caret is seen in, `EM_LINEFROMCHAR` -1 by the position.
+- **Keys with the caret out of sight.** Up, Down and the pages bring it to the line above the first
+  one shown or below the last at most, so the text moves by one line and not to where the caret was.
 - **Dialogs.** After `WM_GETDLGCODE` with a message a multi-line control handles the dialog's keys: Tab
   sends `WM_NEXTDLGCTL`, Enter presses the default button (unless `ES_WANTRETURN`), Esc posts `WM_CLOSE`.
 
@@ -1577,6 +1583,9 @@ Not copied: a limit above 65535, which SE cuts and we keep; Ctrl+A, which select
 on SE; the page of a horizontal scroll bar, which is several times the width on SE;
 `EM_SETMARGINS` on a text that is there, whose lines SE leaves broken for the old width; and
 the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control).
+
+Still different: Left and Right without Shift move from the caret on SE when text is selected, and to the end of the
+selection here. A double click takes the blanks after a word along on SE.
 
 Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
 `test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
@@ -1642,7 +1651,7 @@ buttons and their parent hear, against checksums of Windows 98 SE.
   Any other dialog without controls takes the focus itself.
 
 Not copied: SE never returns from `BM_CLICK` to a hidden or disabled automatic radio button, so the check leaves it out.
-Still different: `GetNextDlgTabItem` gives the first control on SE when none has a tab stop, and `NULL` here.
+`GetNextDlgTabItem` in a dialog without tab stops: see [Dialogs and menus](#dialogs-and-menus).
 
 ### The states of a window
 
@@ -1926,6 +1935,11 @@ What the texts show, beyond the documentation:
   `WM_INITDIALOG` gives -1 and enables it.
 - `SetFocus` does not move the thick border. `WM_NEXTDLGCTL`, Tab and the first focus after a `TRUE` from
   `WM_INITDIALOG` do. `BM_SETSTYLE` changes only the kind of the button (the low four bits).
+- When no control can take Tab, `GetNextDlgTabItem` gives the control it was asked from. Without one it gives the
+  first control, even a label or a disabled or hidden one, and the dialog itself if that is empty. It looks into
+  windows with `WS_EX_CONTROLPARENT` unless these are disabled or hidden. A top-level window counts as no control, a
+  child of another window gives `NULL`. The same control is in `wParam` of `WM_INITDIALOG` and gets the first focus. If it
+  is disabled the focus stays where it was. SE hangs or fails in two such cases, which the check leaves out.
 - Enter presses the focused button only if that is drawn as the default one, else the
   button of `DM_GETDEFID`. A letter presses a push button without moving the focus.
 - A single-line EDIT sends `EN_UPDATE` and `EN_CHANGE` for the text it is made with, before `WM_INITDIALOG`.
@@ -2019,7 +2033,7 @@ What SE does:
 
 Still different, with the reason:
 
-- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility)), 18 of the 28. When the test's thread is in the
+- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility), deferred), 18 of the 28. When the test's thread is in the
   background, SE activates its windows without `EVENT_SYSTEM_FOREGROUND`, or marks them active
   without a message. Here the active window is the foreground window, so the event comes, and hiding or destroying
   it activates another one.
@@ -2086,7 +2100,7 @@ mapped view returns FALSE and the page keeps its data. `VirtualAlloc` there fail
 GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down
 what a program sees of a LISTBOX and a COMBOBOX: notifications in their order, return values, the selected item,
 the anchor, the caret and the top item after every key and click, `WM_MEASUREITEM`, `WM_DRAWITEM`, `WM_COMPAREITEM` and
-`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 92 texts has to be the one in
+`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 96 texts has to be the one in
 [lists-se.h](../../tests/guitest/lists-se.h), which Windows 98 SE gave. The texts hold places and
 counts of rows, so they are only compared where the fonts are as high as SE's (System 16, MS Sans Serif 13): not on the
 system disk. There the menu widths of check 237 and the tree view's part of check 265 are left out too.
@@ -2100,6 +2114,9 @@ What the texts show, beyond the documentation:
   not at the next `WM_PAINT`.
 - `LBS_NOSEL` behaves as a single selection. A double click never selects. `LB_SETSEL` with `FALSE` moves neither
   the caret nor the anchor.
+- `LB_SELITEMRANGEEX` selects only when the first item is below the last one. The same item twice is taken out of the
+  selection, like a range given backwards. A negative number is an error and changes nothing. SE looks at the low 16
+  bits of the numbers only, we at all of them.
 - `LB_SETITEMHEIGHT` takes 1 to 255, `CB_SETITEMHEIGHT` for the field 0 to 255. `WM_SETFONT` leaves the rows of an owner-drawn list alone.
 - `CB_SETCURSEL` while the list is dropped counts as the user's: closing it reports the selection. A list that drops
   scrolls to the selected item before it gets its size.
@@ -2209,9 +2226,57 @@ What the records show, beyond the documentation:
 - `DrawEdge` with `BF_SOFT`, which the header uses, has the two light and the two dark colours the other way round. An
   edge that is raised and sunken at once is not drawn.
 
-Not copied: `LVM_SCROLL` past the last column of a list. The 12 failures of Wine's `comctl32:listview`
+Not copied: `LVM_SCROLL` past the last column of a list. The 11 failures of Wine's `comctl32:listview`
 are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
 before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
+
+#### WinEvents of the controls
+
+GUITEST check 280 ([ccevents.c](../../tests/guitest/ccevents.c)) records which WinEvents a control sends for its
+items, and where they come among its notifications: 652 records in 14 groups, all the same on Windows 98 SE.
+`make build/CCEVENT.EXE` builds it alone; it is used like CCTEST. The events have the object `OBJID_CLIENT` and as the
+child the number of the item from 1, for the tree view the item's handle. Child 0 is the control or no item.
+The controls call `NotifyWinEvent`, which returns at once while no hook is set.
+
+What SE sends:
+
+| Control | Event | When |
+| --- | --- | --- |
+| all with items | `CREATE` | after an item is inserted. A tool bar says 1 wherever the button went, and `REORDER` for more than one from `TB_ADDBUTTONS` |
+| | `DESTROY` | before an item goes, and before the notification about it |
+| Header | `REORDER` | `HDM_SETORDERARRAY`, an item set with `HDI_ORDER`, both also when nothing moves, and a dragged item |
+| List view | `FOCUS` | the item with the focus changes, only while the control has the focus: the item, or 0 for the one that lost it; and `WM_SETFOCUS`, before `NM_SETFOCUS` |
+| | `SELECTION`, `SELECTIONADD`, `SELECTIONREMOVE` | after `LVN_ITEMCHANGED`; `SELECTION` if the item is the only one selected |
+| | `STATECHANGE`, `NAMECHANGE` | the state image changes; the text is set, also to the same, not for a subitem |
+| | `REORDER` | every sort; `LVM_ARRANGE` in an icon view |
+| | `REORDER`, `DESTROY`, `CREATE` with 0 | `LVM_DELETEALLITEMS`, also of an empty list; no `DESTROY` for each item |
+| Tree view | `FOCUS`, `SELECTION` | after `TVN_SELCHANGED`, with or without the focus; `FOCUS` also for `WM_SETFOCUS` with an item selected |
+| | `STATECHANGE` | an item was expanded or collapsed, or has another state image |
+| | `NAMECHANGE`, `REORDER` | the text is set with `TVM_SETITEM`, not after a label was edited; every sort |
+| Tab | `SELECTION`, then `FOCUS` if the control has the focus | another tab is selected, after `TCN_SELCHANGE` |
+| | `FOCUS` | a button gets the focus, after `TCN_FOCUSCHANGE`; `WM_SETFOCUS` |
+| Track bar | `VALUECHANGE` | `TBM_SETPOS` with redraw that moves the thumb; the user moves it, before the scroll message |
+| Up-down | `VALUECHANGE` | every `UDM_SETPOS`; a step, after the scroll message |
+| | `STATECHANGE` with 1 (up) or 2 (down) | an arrow goes down, before `UDN_DELTAPOS`, and comes up; keys of the buddy, too |
+| Progress bar, hot key | `VALUECHANGE` | the position or the key changes |
+| Tool bar | `STATECHANGE` | the state of a button changes, not for the button that a group turns off |
+| Status bar | `NAMECHANGE` | every text that is set, with 1 for the simple text |
+
+A list view with `LVS_OWNERDATA` sends nothing about selections and nothing for `LVM_SETITEMCOUNT`. The month calendar, the
+date picker and the tooltips send nothing. `TVM_DELETEITEM` tells of a parent before its children.
+
+The same records changed some notifications: a tab control selects a tab when the mouse button goes down but a button when it comes up
+over it, the arrow keys, Home and End select tabs but only move the focus among buttons, and a refused selection keeps the focus where it was;
+a track bar sends `TB_THUMBTRACK` as the thumb is taken; a tool bar sends `NM_LDOWN`, `NM_CLICK`,
+`TBN_DRAGOUT` and `TBN_DELETINGBUTTON`, a status bar `SBN_SIMPLEMODECHANGE`; an up-down control ignores keys that are sent to itself.
+
+Not copied, and left out of the records:
+
+- the keyboard in a tool bar, which on SE moves the hot button and tells of it;
+- a header without `HDS_FULLDRAG` on SE sets the width of a dragged divider only at the end;
+- `LVN_INCREMENTALSEARCH` before a letter's search, `TTN_SHOW` for a new text or place of a tooltip, and the moment at
+  which a typed digit changes the date;
+- `TVM_DELETEITEM` of all items with one selected: SE selects the next one each time.
 
 #### Month calendar
 

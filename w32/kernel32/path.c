@@ -214,7 +214,7 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
             lp = (u32)&ln;          /* the same file, its name in another case */
         u32 si = (u32)a, di = (u32)b;
         u32 e = k32_vcall(W98RW_FS_RENAME, NULL, NULL, &lp, &si, &di);
-        lfn_changed();
+        lfn_changed_at(a, b);
         if (e == 0x0F)
             kio_drives(1);
         else {
@@ -540,13 +540,15 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
 
 /* what drive d (0: A:) stands for when it is a SUBST drive (kernel/subst.c):
  * to gets the directory, real (if given) the same in 8.3 names, both ANSI and
- * MAX_PATH bytes; 0 if it is none */
+ * MAX_PATH bytes; 0 if it is none. to NULL: only whether it is one */
 int drive_subst(u32 d, char *to, char *real)
 {
     static char b[SUBST_MAX + SUBST_REAL];
     u32 bx = d, cx = 2, si = (u32)b;
     if (!k32_have_vendor() || k32_vcall(W98RW_SUBST, &bx, &cx, NULL, &si, NULL))
         return 0;
+    if (!to)
+        return 1;
     nls_name_from_dos(b);
     nls_name_from_dos(b + SUBST_MAX);
     strcpy_(to, b);

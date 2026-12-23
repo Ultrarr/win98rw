@@ -1025,9 +1025,11 @@ in all 16 raster operations of a pen:
 - S3MM.DRV draws every line with the chip. Where a line runs between two pixels
   the chip decides some ties differently from [GDI's rule](pens.md#lines-one-pixel-wide), and a level
   line to the left also gets its end point. SE's pictures have these pixels, and so do ours. CIRRUSMM.DRV
-  gives all lines to the engine: the GD5429 has no line engine. The
+  gives all lines but upright ones to the engine: the GD5429 has no line engine. The
   [3dfx chips](3dfx.md#6-lines) decide a tie towards the line's start.
-- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens and arcs stay in GDI32.
+- Where the driver does not draw lines, level and upright ones are fills. CIRRUSMM.DRV refuses fills up to
+  8 pixels wide, but has the chip draw an upright line in `OS_POLYLINE`, so on a banked card
+  a fill one pixel wide and at least 80 rows high goes there (`drv_upright`). Shorter ones are quicker by the CPU. Dashed and wide pens and arcs stay in GDI32.
 
 ### Rectangles and ellipses through the driver
 
@@ -1062,8 +1064,20 @@ chip copies from them, with any raster operation, in the time of one call. The D
 - `BitBlt` takes it as the source like a bitmap in memory. From one in memory S3MM.DRV leaves every `BitBlt` to the
   engine, so GDI32 does not hand it those.
 
-GDI32's bitmaps stay in system memory, unlike SE's, where programs' drawing goes to them in
-video memory. A bitmap gets a copy there when it has been drawn from for as many pixels as it has, more than once, without
+On SE all bitmaps like the screen are there at 8 bits a pixel, as long as there is room. A bitmap of GDI32 starts in system memory and
+moves to video memory when that pays (`drv_weigh` in `drvbmp.c`). Its surface then is the driver's object: the driver gets that as the
+destination of `BitBlt` and `Output`, the CPU draws after `BeginAccess`. Its system memory is kept.
+
+- What decides is counted in bytes written over the bus. Reading one costs 13 of them, so a bitmap that takes a large part of the screen moves
+  at once. An operation with the pixels below (SRCAND) counts 5 a byte, showing the changed bitmap a half. Against it count text (3 for each
+  pixel of its box), `GetDIBits` and copies to DIBs (13), `SetDIBits` (4) and copies inside memory (a half).
+- At 8 times the bitmap's size and 16 KiB more it moves, at as much on the other side it comes back.
+- It also comes back when another bitmap needs the room and it has not been used for 256 uses, before a mode change, a full-screen DOS program and
+  DirectDraw, and for `GetBitmapBits`, flood fills and icons. Nothing is lost then, since the card still has our mode.
+- In its own bitmaps S3MM.DRV has patterns start at the screen's (0,0) and leaves ellipses to the engine. GDI32 draws both itself there, and at 16
+  bits a pixel lines too: the chip's take other pixels in places, and SE has 16-bit bitmaps in memory.
+
+A bitmap in system memory gets a copy in video memory when it has been drawn from for as many pixels as it has, more than once, without
 a change in between; `begin` and the calls that set bits count the changes. Up to 32 copies of up to 1024×1024 pixels
 are kept, DIB sections never get one. What an operation other than SRCCOPY draws just once, or in another format, goes
 through a bitmap of 256×64 pixels kept for that, since reading the screen over the bus is what
@@ -1075,7 +1089,9 @@ bitmaps there, nor over a mode change or while a DOS program has the screen. S3M
 `DDCREATEDRIVEROBJECT` and starts again when it hears `DestroyDriver` ([ddhal.md](ddhal.md)).
 
 HALTEST compares 240 fills on W16DISP.DRV's screen, which leaves them all to
-the engine, 40 pictures of lines and 48 from bitmaps, also in the video memory that W16DISP.DRV gives, with the same in a memory bitmap, at 8 and 16 bpp. The chips are
+the engine, 40 pictures of lines and 48 from bitmaps, also in the video memory that W16DISP.DRV gives, with the same in a memory bitmap, at 8 and 16 bpp.
+On W16RECT.DRV it moves bitmaps to video memory (`t_moved_bitmaps`): 42 scenes drawn there, half of them after the screen was given away, and 24
+bitmaps through a shortage, a change of the depth and DirectDraw's start. The chips are
 checked with [SCRPAINT](../testing/gd5429.md#fills-inversions-patterns-and-stretches).
 
 ### Changing the desktop depth

@@ -148,6 +148,7 @@ static void ddb_copy(struct surf *s, void *buf, LONG n, int to_surf)
 {
     int wb = ((s->w * s->bpp + 15) / 16) * 2;
     u8 *b = buf;
+    drv_leave(s);
     s->drawn += (u32)to_surf;
     for (int y = 0; y < s->h && (y + 1) * wb <= n; y++) {
         if (to_surf)
@@ -500,6 +501,7 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
         lines = (UINT)full - start;
     if (b->is_screen)
         cursor_hide();
+    drv_weigh(b, -DRV_BYTES * (int)lines * imin(s.w, b->w) * (b->bpp / 8), 0);
     drv_sync();
     int to = (int)start;
     s.h = (int)lines;
@@ -518,6 +520,7 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
             break;
         b = bmp(hb);
         b->drawn++;
+        drv_sync();
     }
     return (int)lines;
 }
@@ -580,6 +583,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         return 0;
     if (lines > (UINT)full - start)
         lines = (UINT)full - start;
+    drv_weigh(b, -DRV_READ * imin((int)lines, b->h) * imin(s.w, b->w) * (b->bpp / 8), 0);
     struct surf t = s;
     t.w = imin(s.w, b->w);
     int from = (int)start;
@@ -598,6 +602,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             if (!part_turn(&part, NULL, NULL, hb))
                 break;
             b = bmp(hb);
+            drv_sync();
         }
         if (from + y >= 0 && from + y < b->h && ++copied)
             for (int x = 0, k; x < t.w; x += k) {

@@ -212,3 +212,206 @@ static void t_driver_brushes(void)
     ReleaseDC(NULL, dc);
     InvalidateRect(NULL, NULL, TRUE);
 }
+
+/* A bitmap whose pixels have moved to video memory (w32/gdi32/drvbmp.c),
+ * which one does that takes all of its picture from the screen: what is drawn
+ * on it, by the driver or by GDI, is what a bitmap in memory gets, and comes
+ * back when the video memory is needed or goes. A chip's lines may differ
+ * from the CPU's: they are then as on the screen. */
+static int (WINAPI *in_video)(HBITMAP);         /* 1: moved, 0: not, -1: this driver has none there */
+static void (WINAPI *screen_goes)(void), (WINAPI *screen_back)(void);
+
+static int same(const void *a, const void *b, unsigned n)
+{
+    const BYTE *p = a, *q = b;
+    while (n && *p == *q)
+        n--, p++, q++;
+    return !n;
+}
+
+static void moved_bits(HDC dc, HBITMAP b, int i)
+{
+    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), BR_W, -BR_H, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    GetDIBits(dc, b, 0, BR_H, brush_bits[i], &bi, DIB_RGB_COLORS);
+}
+
+static void moved_scene(HDC dc, int step, HBRUSH br, HDC tile, HDC dib)
+{
+    static const DWORD rops[] = { PATCOPY, PATINVERT, DSTINVERT, 0x00A000C9, 0x00FA0089, 0x000F0001, 0x00A50065 };
+    if (step % 3 == 0)
+        brush_scene(dc, step, br, rops[step % 7], tile);
+    else if (step % 3 == 1)
+        line_scene(dc, step);
+    else
+        bitmap_scene(dc, step / 3, tile, dib, br);
+}
+
+static void moved_more(HDC dc, int step)
+{
+    BitBlt(dc, 11 + step % 4, 9, 90, 60, dc, 20, 5 + step % 8, SRCCOPY);
+    Rectangle(dc, 100, 70, 180 - step % 5, 101);
+    Ellipse(dc, 120, 15, 190, 60 + step % 5);
+    RoundRect(dc, 10, 80, 70, 115, 12, 10);
+    SetTextColor(dc, RGB(128, 0, 0));
+    SetBkMode(dc, step & 1 ? TRANSPARENT : OPAQUE);
+    TextOutA(dc, 8, 4 + step % 7, "Moved", 5);
+    SetBkMode(dc, OPAQUE);
+    SetPixel(dc, 3, 3, RGB(255, 0, 0));
+}
+
+static int screen_bpp(void)
+{
+    HDC dc = GetDC(NULL);
+    int bpp = GetDeviceCaps(dc, BITSPIXEL);
+    ReleaseDC(NULL, dc);
+    return bpp;
+}
+
+static void t_moved_bitmaps(void)
+{
+    HMODULE gdi = GetModuleHandleA("GDI32.DLL");
+    in_video = (void *)GetProcAddress(gdi, "W98RW_GdiInVideo");
+    screen_goes = (void *)GetProcAddress(gdi, "W98RW_GdiScreenAway");
+    screen_back = (void *)GetProcAddress(gdi, "W98RW_GdiRestoreMode");
+    CHECK(in_video && screen_goes && screen_back, "GDI32's exports");
+    DEVMODEA dm = { 0 };
+    dm.dmSize = sizeof dm;
+    dm.dmFields = DM_BITSPERPEL;
+    dm.dmBitsPerPel = screen_bpp() == 8 ? 16 : 8;
+    if (ChangeDisplaySettingsA(&dm, CDS_TEST))
+        return;                         /* W16DISP.DRV cannot set its mode again */
+    static const WORD rows[8] = { 0x81, 0x42, 0x24, 0x18, 0x3C, 0x24, 0x42, 0x81 };
+    HDC dc = GetDC(NULL), mem = CreateCompatibleDC(dc), twin = CreateCompatibleDC(dc), tile = CreateCompatibleDC(dc);
+    HBITMAP tb = CreateCompatibleBitmap(dc, 64, 48), other = CreateCompatibleBitmap(dc, BR_W, BR_H);
+    HBITMAP mono = CreateBitmap(8, 8, 1, 1, rows);
+    HGDIOBJ ot = SelectObject(tile, tb), oo = SelectObject(twin, other), om = GetCurrentObject(mem, OBJ_BITMAP);
+    HBRUSH br[4] = { CreateSolidBrush(RGB(0, 0, 128)), CreateSolidBrush(RGB(90, 170, 40)), CreatePatternBrush(mono),
+                     CreateHatchBrush(HS_DIAGCROSS, RGB(255, 0, 0)) };
+    BITMAPINFO di = { { sizeof(BITMAPINFOHEADER), 48, 36, 1, 24, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    BYTE *db;
+    HDC dib = CreateCompatibleDC(dc);
+    HBITMAP ds = CreateDIBSection(dc, &di, DIB_RGB_COLORS, (void **)&db, NULL, 0);
+    HGDIOBJ od = SelectObject(dib, ds);
+    for (int i = 0; ds && i < 48 * 36 * 3; i++)
+        db[i] = (i / 3 % 48 / 6 + i / 144 / 5) >> i % 3 & 1 ? 255 : 0;
+    int bad = 0, moved = 0, none = 0;
+    for (int n = 0; n < 42; n++) {
+        screen_goes();                  /* W16DISP.DRV's engine counts as a refusal: this forgets it */
+        screen_back();
+        HBITMAP b = CreateCompatibleBitmap(dc, BR_W, BR_H);
+        SelectObject(mem, b);
+        PatBlt(tile, 0, 0, 64, 48, WHITENESS);
+        PatBlt(tile, 5, 5, 20, 30, BLACKNESS);
+        BitBlt(mem, 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+        int at = in_video(b);
+        moved += at > 0;
+        none += at < 0;
+        moved_scene(mem, n, br[n % 4], tile, dib);
+        moved_more(mem, n);
+        moved_scene(twin, n, br[n % 4], tile, dib);
+        moved_more(twin, n);
+        moved_bits(dc, other, 1);
+        if (n & 1) {                    /* a DOS program takes the screen meanwhile */
+            screen_goes();
+            CHECK(in_video(b) <= 0, "a bitmap in video memory that is gone");
+            screen_back();
+        } else {                        /* shown first */
+            BitBlt(dc, 0, 0, BR_W, BR_H, mem, 0, 0, SRCCOPY);
+            HBITMAP seen = CreateCompatibleBitmap(dc, BR_W, BR_H);
+            SelectObject(mem, seen);
+            BitBlt(mem, 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+            SelectObject(mem, b);
+            moved_bits(dc, seen, 0);
+            DeleteObject(seen);
+            static DWORD shown[BR_W * BR_H];
+            memcpy(shown, brush_bits[0], sizeof shown);
+            moved_bits(dc, b, 0);
+            CHECK(same(shown, brush_bits[0], sizeof shown), "scene %d on the screen is not the bitmap's", n);
+        }
+        moved_bits(dc, b, 0);
+        if (!same(brush_bits[0], brush_bits[1], sizeof brush_bits[0]) && n % 3 == 1) {   /* as the chip has lines? */
+            moved_scene(dc, n, br[n % 4], tile, dib);
+            BitBlt(twin, 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+            moved_more(twin, n);
+            moved_bits(dc, other, 1);
+        }
+        int k = 0;
+        while (k < BR_W * BR_H && brush_bits[0][k] == brush_bits[1][k])
+            k++;
+        if (k < BR_W * BR_H && (!bad++ || fills_only))
+            note("scene %d: pixel %d,%d is %x in video memory, %x in memory", n, k % BR_W, k / BR_W,
+                 (unsigned)brush_bits[0][k], (unsigned)brush_bits[1][k]);
+        SelectObject(mem, om);
+        DeleteObject(b);
+    }
+    CHECK(!bad, "%d of 42 scenes differ in a bitmap in video memory", bad);
+    if (moved != 42 && none != 42 && !(fills_only && !moved))     /* CIRRUSMM.DRV makes none */
+        CHECK(0, "%d of 42 bitmaps moved to video memory", moved);
+
+    /* More than there is room for, and one drawn from so often that the
+     * others are old: each keeps its picture, through a change of the mode
+     * and the start of DirectDraw too */
+    static HBITMAP many[24];
+    static BYTE raw[2][BR_W * BR_H * 4];
+    int depth = GetDeviceCaps(dc, BITSPIXEL), held = 0;
+    screen_goes();
+    screen_back();
+    for (int i = 0; i < 24; i++) {
+        SelectObject(mem, many[i] = CreateCompatibleBitmap(dc, BR_W, BR_H));
+        BitBlt(mem, 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+        PatBlt(mem, 0, 0, BR_W, BR_H, i & 1 ? WHITENESS : BLACKNESS);
+        PatBlt(mem, i * 7, i * 4, 30, 20, DSTINVERT);
+        if (i == 6)
+            for (int k = 0; k < 300; k++)
+                BitBlt(dc, k % 50, k % 40, 32, 32, mem, 0, 0, SRCCOPY);
+        held += in_video(many[i]) > 0;
+    }
+    int changed = !ChangeDisplaySettingsA(&dm, 0);
+    if (changed) {
+        pump();
+        ChangeDisplaySettingsA(NULL, 0);
+        pump();
+    }
+    if (many[23]) {                     /* the last ones there again */
+        BitBlt(mem, 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+        PatBlt(mem, 0, 0, BR_W, BR_H, WHITENESS);
+        PatBlt(mem, 23 * 7, 23 * 4, 30, 20, DSTINVERT);
+    }
+    IDirectDraw *dd = NULL;
+    HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+    CHECK(in_video(many[23]) <= 0, "DirectDraw did not get the video memory back");
+    for (int i = bad = 0; i < 24; i++) {
+        int size = BR_W * BR_H * depth / 8;
+        SelectObject(twin, many[i]);
+        CHECK(GetPixel(twin, i * 7 + 3, i * 4 + 3) == (i & 1 ? 0 : RGB(255, 255, 255)), "GetPixel in bitmap %d", i);
+        SelectObject(twin, other);
+        PatBlt(twin, 0, 0, BR_W, BR_H, i & 1 ? WHITENESS : BLACKNESS);
+        PatBlt(twin, i * 7, i * 4, 30, 20, DSTINVERT);
+        GetBitmapBits(many[i], size, raw[0]);
+        GetBitmapBits(other, size, raw[1]);
+        bad += !same(raw[0], raw[1], (unsigned)size);
+        SelectObject(mem, om);
+        DeleteObject(many[i]);
+    }
+    CHECK(!bad, "%d of 24 bitmaps lost their pictures", bad);
+    IDirectDraw_Release(dd);
+    note("bitmaps in video memory: %d scenes, %d of 24 at once, mode changed: %d", moved, held, changed);
+    SelectObject(dib, od);
+    SelectObject(tile, ot);
+    SelectObject(twin, oo);
+    for (int i = 0; i < 4; i++)
+        DeleteObject(br[i]);
+    DeleteObject(ds);
+    DeleteObject(tb);
+    DeleteObject(other);
+    DeleteObject(mono);
+    DeleteDC(dib);
+    DeleteDC(tile);
+    DeleteDC(twin);
+    DeleteDC(mem);
+    ReleaseDC(NULL, dc);
+    InvalidateRect(NULL, NULL, TRUE);
+    pump();
+    Sleep(300);                         /* the other programs paint their windows, too */
+    pump();
+}

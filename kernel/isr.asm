@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        extern  isr_dispatch, espfix_ptr, pcspk
+        extern  isr_dispatch, espfix_ptr, pcspk, vflat, vflat_fault
         global  isr_table, enter_v86_frame, isr_resume
 
 IRQ0_VEC equ 50h                        ; IRQ_BASE in kernel.h
@@ -12,6 +12,8 @@ IRQ0_VEC equ 50h                        ; IRQ_BASE in kernel.h
 isr_%1:
 %if %1 = IRQ0_VEC
         jmp     irq0_fast
+%elif %1 = 14
+        jmp     page_fault
 %elif (%1 = 8) || (%1 >= 10 && %1 <= 14) || (%1 = 17)
         ; CPU pushed an error code
 %else
@@ -111,6 +113,55 @@ irq0_fast:
         inc     dword [ss:pcspk + PS_SLOW]
         pop     edx
         pop     eax
+        jmp     isr_common
+
+; A page fault in VFlatD's range by a program with a 32-bit stack is a bank
+; switch (vflat.h): nothing else changes, and drawing meets thousands of
+; them a second, so it does without the frame. All others go on to
+; isr_common.
+page_fault:
+        cmp     dword [ss:vflat], 0     ; base
+        je      .other
+        push    eax
+        push    ecx
+        push    edx
+        mov     eax, cr2
+        mov     ecx, eax
+        sub     ecx, [ss:vflat]
+        cmp     ecx, [ss:vflat + 4]     ; size
+        jae     .pop
+        mov     ecx, [esp + 12]         ; the error code: ring 3, not present
+        and     ecx, 5
+        cmp     ecx, 4
+        jne     .pop
+        test    dword [esp + 24], 20000h ; EFLAGS.VM
+        jnz     .pop
+        lar     ecx, word [esp + 32]    ; SS
+        jnz     .pop
+        test    ecx, 400000h            ; B: 32-bit stack
+        jz      .pop
+        push    ds
+        push    es
+        mov     ecx, 10h
+        mov     ds, ecx
+        mov     es, ecx
+        cld
+        push    eax
+        call    vflat_fault
+        add     esp, 4
+        pop     es
+        pop     ds
+        test    eax, eax
+        jz      .pop
+        pop     edx
+        pop     ecx
+        pop     eax
+        add     esp, 4                  ; error code
+        iretd
+.pop:   pop     edx
+        pop     ecx
+        pop     eax
+.other: push    dword 14
         jmp     isr_common
 
 ; Frame (struct regs): segments, vector, PUSHAD registers, error code,

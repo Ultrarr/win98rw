@@ -1785,6 +1785,32 @@ static void win98_extras(void)
     if (WaitForSingleObject(cn, 1000) != WAIT_OBJECT_0 || !FindNextChangeNotification(cn) ||
         WaitForSingleObject(cn, 0) != WAIT_TIMEOUT)
         fail(104, "a change notification is signalled by a new file and rearmed");
+    /* a file elsewhere, or in a directory below, is no change; with the
+     * subtree it is */
+    HANDLE ct = FindFirstChangeNotificationA("C:\\W32CHG", TRUE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    CreateDirectoryA("C:\\W32CHG\\Long name below", NULL);
+    if (WaitForSingleObject(cn, 0) != WAIT_OBJECT_0 || WaitForSingleObject(ct, 0) != WAIT_OBJECT_0)
+        fail(104, "a change notification is signalled by a new directory");
+    FindNextChangeNotification(cn);
+    FindNextChangeNotification(ct);
+    CloseHandle(CreateFileA("C:\\W32CHG.TXT", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+    DeleteFileA("C:\\W32CHG.TXT");
+    if (WaitForSingleObject(cn, 0) != WAIT_TIMEOUT || WaitForSingleObject(ct, 0) != WAIT_TIMEOUT)
+        fail(104, "a file outside the directory signals its change notification");
+    CloseHandle(CreateFileA("C:\\W32CHG\\Long name below\\A new file.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+    if (WaitForSingleObject(cn, 0) != WAIT_TIMEOUT || WaitForSingleObject(ct, 0) != WAIT_OBJECT_0)
+        fail(104, "a change notification with and without the subtree");
+    DeleteFileA("C:\\W32CHG\\Long name below\\A new file.txt");
+    FindCloseChangeNotification(ct);
+    ct = FindFirstChangeNotificationA("C:\\W32CHG\\Long name below", FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    CloseHandle(CreateFileA("C:\\W32CHG\\LONGNA~1\\B.TXT", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL));
+    if (WaitForSingleObject(ct, 0) != WAIT_OBJECT_0 || !MoveFileA("C:\\W32CHG\\LONGNA~1\\B.TXT", "C:\\W32CHG\\B.TXT") ||
+        WaitForSingleObject(cn, 0) != WAIT_OBJECT_0)
+        fail(104, "a change notification of a directory with a long name, and by a move");
+    FindCloseChangeNotification(ct);
+    DeleteFileA("C:\\W32CHG\\B.TXT");
+    RemoveDirectoryA("C:\\W32CHG\\Long name below");
+    FindNextChangeNotification(cn);
     DeleteFileA("C:\\W32CHG\\NEW.TXT");
     if (WaitForSingleObject(cn, 1000) != WAIT_OBJECT_0 || !FindCloseChangeNotification(cn))
         fail(104, "a change notification is signalled by a deleted file");

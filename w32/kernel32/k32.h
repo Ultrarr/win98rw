@@ -61,6 +61,7 @@ void nls_name_from_dos(char *s);
 /* a path with long names -> the same path in 8.3 names (lfn.c) */
 int lfn_short(const char *in, char *out, u32 size);
 void lfn_changed(void);                     /* a DOS call changed files */
+void lfn_changed_at(const char *path, const char *path2);   /* only these did (file.c's full paths; path2 may be NULL) */
 void lfn_find_dir(const char *pat, char *key, u32 size);
 void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
@@ -399,7 +400,7 @@ void watch_touch(void *buf, u32 n);     /* mem.c: a read into memory with a writ
 int map_holds(u32 addr, u32 private);   /* mapping.c: 1 a page of a view, not VirtualAlloc's; 2 one of SEC_RESERVE */
 LOCALCALL void mem_view(u32 base, u8 prot);     /* mem.c: what VirtualQuery shows of a mapping's bytes */
 #define MEM_SHARED_ 0x08000000u    /* Windows 9x shared arena */
-void k32_files_changed(void);       /* thread.c: change notifications fire (lfn_changed) */
+void k32_files_changed(const char *path);   /* thread.c: change notifications fire; NULL: all of them (lfn_changed) */
 int k32_proc_alive(u32 pid);        /* proc.c */
 int k32_atom_int(LPCSTR s, ATOM *a);   /* atom.c: "#123" or MAKEINTATOM */
 extern u32 k32_reap_due;            /* set when a process or thread ends */

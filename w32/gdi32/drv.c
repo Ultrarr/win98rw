@@ -73,6 +73,7 @@ static struct handed {
 } handed[2][16];
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
+#define UPRIGHT_MIN 80              /* rows: the same for a line down the screen */
 
 /* GDI's bitmap in memory (type 0) as a driver takes it */
 struct w16bitmap {
@@ -145,9 +146,11 @@ void drv_switch(int on)
 
 #define HOT static inline __attribute__((always_inline))    /* in every small figure's way */
 
-HOT int bitblt(int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
+u32 drv_dev16(const struct surf *s) { return s->is_screen ? pdev : s->chip; }
+
+HOT int bitblt(u32 to, int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
 {
-    u32 a[8] = { dmode, brush, rop, words(h, w), words(sy, sx), src, words(dy, dx), pdev };
+    u32 a[8] = { dmode, brush, rop, words(h, w), words(sy, sx), src, words(dy, dx), to };
     in_call++;
     u16 r = (u16)call_args(fn_bitblt, a, 8, 0);
     in_call--;
@@ -177,11 +180,11 @@ HOT struct handed *handed_for(const RECT *r, u32 code, int tile)
     return r->right - r->left > (busy ? h->narrow : imax(h->narrow, NARROW_MIN)) ? h : NULL;
 }
 
-HOT int brush_blt(const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
+HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
 {
     u32 before = engine_draws ? *engine_draws : 0;
     int w = r->right - r->left;
-    int ok = bitblt(r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush);
+    int ok = bitblt(drv_dev16(s), r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush);
     if (ok && (!engine_draws || *engine_draws == before))
         h->engine = 0;
     else if (w <= NARROW_MAX)
@@ -228,12 +231,12 @@ static u32 wide_for(u32 v)
     return wide16;
 }
 
-/* A rectangle of the screen under one pixel value; 0: draw it yourself */
-int drv_fill(const RECT *r, u32 v, u32 code)
+/* A rectangle of the surface under one pixel value; 0: draw it yourself */
+int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code)
 {
     struct handed *h = handed_for(r, code, 0);
     u32 b = !h ? 0 : screen.bpp == 8 ? brush16[v & 0xFF] ? brush16[v & 0xFF] : brush_for(v) : wide_for(v);
-    return b && brush_blt(r, code, 0, b, h);
+    return b && brush_blt(s, r, code, 0, b, h);
 }
 
 /* The physical brush of 8 x 8 pixel values, px[y & 7][x & 7] at the place
@@ -270,12 +273,13 @@ static u32 tile_for(const u32 px[64])
     return tile16;
 }
 
-/* A rectangle of the screen under such a pattern; 0: draw it yourself */
+/* A rectangle of the screen under such a pattern; 0: draw it yourself. In
+ * its own bitmaps S3MM.DRV has the pattern start at the screen's (0,0). */
 int drv_tile(const RECT *r, const u32 px[64], u32 code)
 {
     struct handed *h = handed_for(r, code, 1);
     u32 b = h ? tile_for(px) : 0;
-    return b && brush_blt(r, code, 1, b, h);
+    return b && brush_blt(&screen, r, code, 1, b, h);
 }
 
 /* Solid lines one pixel wide go to the driver's Output as a polyline of
@@ -322,11 +326,11 @@ static int pen_ready(u32 v)
 
 /* Output with la's points, clip rectangle and drawing mode: whether the
  * driver drew it without the engine */
-static int output(int style, int n, u32 pen, u32 brush, int rop2)
+static int output(const struct surf *s, int style, int n, u32 pen, u32 brush, int rop2)
 {
     la->dm[0] = (short)rop2;
     u32 before = engine_draws ? *engine_draws : 0;
-    u32 a[7] = { LA(clip), LA(dm), brush, pen, LA(pt), words(n, style), pdev };
+    u32 a[7] = { LA(clip), LA(dm), brush, pen, LA(pt), words(n, style), drv_dev16(s) };
     in_call++;
     u16 r = (u16)call_args(fn_output, a, 7, 0);
     in_call--;
@@ -340,7 +344,7 @@ static void clip_to(const RECT *clip)
     la->clip[2] = (short)clip->right; la->clip[3] = (short)clip->bottom;
 }
 
-int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
+int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, int rop2)
 {
     if (!pen_ready(v)) {
         line_refused = ENGINE_MAX;
@@ -351,12 +355,38 @@ int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
         la->pt[i][1] = (short)p[i].y;
     }
     clip_to(clip);
-    if (output(18 /* OS_POLYLINE */, n, LA(pen), 0, rop2)) {
+    if (output(s, 18 /* OS_POLYLINE */, n, LA(pen), 0, rop2)) {
         line_refused = 0;
         return 1;
     }
     if (++line_refused == ENGINE_MAX)
         dbgout("gdi: lines at %d bpp: not by the chip\n", screen.bpp);
+    return 0;
+}
+
+/* An upright line as such a polyline, on a card with banks, where it takes
+ * the CPU through many of them. CIRRUSMM.DRV has the chip fill it, though it
+ * refuses other lines and rectangles as narrow. */
+static int upright_refused;
+
+int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2)
+{
+    if (!drv_banked || !fn_output || screen.bpp == 32 || upright_refused >= ENGINE_MAX || r->bottom - r->top < UPRIGHT_MIN)
+        return 0;
+    if (!pen_ready(v)) {
+        upright_refused = ENGINE_MAX;
+        return 0;
+    }
+    la->pt[0][0] = la->pt[1][0] = (short)r->left;
+    la->pt[0][1] = (short)r->top;
+    la->pt[1][1] = (short)r->bottom;
+    clip_to(r);
+    if (output(s, 18 /* OS_POLYLINE */, 2, LA(pen), 0, rop2)) {
+        upright_refused = 0;
+        return 1;
+    }
+    if (++upright_refused == ENGINE_MAX)
+        dbgout("gdi: upright lines at %d bpp: not by the chip\n", screen.bpp);
     return 0;
 }
 
@@ -420,17 +450,17 @@ static int bytes_differ(u32 v)
     return screen.bpp == 16 ? (v & 255) != v >> 8 : screen.bpp > 16 && v != (v & 255) * 0x10101;
 }
 
-static int outline_right(int x, int y, u32 v)
+static int outline_right(struct surf *s, int x, int y, u32 v)
 {
     drv_sync();
     outline_bpp = screen.bpp;
-    outline_wrong = px_get(&screen, x, y) != v;
+    outline_wrong = px_get(s, x, y) != v;
     if (outline_wrong)
         dbgout("gdi: outlines at %d bpp: in wrong colours by the chip\n", screen.bpp);
     return !outline_wrong;
 }
 
-int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2)
+int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2)
 {
     int *refused = &shape_refused[kind != DRV_RECTANGLE];
     if (!pen_ready(pen ? *pen : 0)) {
@@ -452,18 +482,19 @@ int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const
     int on = kind == DRV_ELLIPSE;
     la->pt[1][0] = (short)(box->right - on); la->pt[1][1] = (short)(box->bottom - on);
     clip_to(clip);
-    if (output(kind, 2, pen16, brush, rop2)) {
+    if (output(s, kind, 2, pen16, brush, rop2)) {
         *refused = 0;
-        return !look || outline_right(x, y, *pen);
+        return !look || outline_right(s, x, y, *pen);
     }
     if (++*refused == ENGINE_MAX)
         dbgout("gdi: %s at %d bpp: not by the chip\n", kind == DRV_RECTANGLE ? "rectangles" : "ellipses", screen.bpp);
     return 0;
 }
 
-void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
+void drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h)
 {
-    bitblt(dx, dy, pdev, sx, sy, w, h, 0x00CC0020, 0);
+    u32 dev = drv_dev16(s);
+    bitblt(dev, dx, dy, dev, sx, sy, w, h, 0x00CC0020, 0);
 }
 
 /* --------------------------------------- bitmaps in video memory (drvbmp.c) */
@@ -527,10 +558,10 @@ u8 *drv_bits(const u8 *hdr)
     return base ? base + *(const u32 *)(hdr + DE_BITSOFF) : NULL;
 }
 
-int drv_from(u32 src16, const RECT *to, int sx, int sy, u32 rop)
+int drv_from(const struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 rop)
 {
     u32 before = engine_draws ? *engine_draws : 0;
-    bitblt(to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0);
+    bitblt(drv_dev16(d), to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0);
     return !engine_draws || *engine_draws == before;
 }
 
@@ -608,7 +639,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
-    line_refused = pen_bpp = shape_refused[0] = shape_refused[1] = 0;
+    line_refused = upright_refused = pen_bpp = shape_refused[0] = shape_refused[1] = 0;
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
@@ -954,7 +985,7 @@ static int enable(const char *name)
      * colour-expands text from video memory does not set it, as the chip
      * ignores it then, but QEMU's Cirrus refuses any blit from video
      * memory with a source pitch of 0. */
-    drv_copy(0, 0, 1, 0, 1, 1);
+    bitblt(pdev, 0, 0, pdev, 1, 0, 1, 1, 0x00CC0020, 0);
     dbgout("gdi: display driver %s, %dx%dx%d, frame buffer at %x\n", name, screen.w, screen.h,
            screen.bpp, (u32)screen.bits);
     return 1;

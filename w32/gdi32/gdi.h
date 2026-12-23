@@ -32,6 +32,9 @@ struct surf {
     u32 want_at;            /* drawn, when */
     int want;               /* so many pixels had been drawn from it since */
     short dev;              /* 1 + the copy's place, 0: none */
+    u32 chip;               /* the driver's bitmap that has the pixels, which are in video memory: bits and
+                             * pitch are of them there; 0: in our memory. Never the screen's */
+    int gain;               /* what they would have saved there of late (drv_weigh) */
 };
 
 /* the display (disp.c) */
@@ -68,27 +71,44 @@ void disp_moved(void);              /* disp.c: screen.bits has a new address */
 void drv_exit(void);
 void drv_sync(void);              /* before the CPU touches the screen */
 void drv_switch(int on);          /* a full-screen DOS program: off, back on */
+/* May the driver draw on s? The CPU does after drv_sync. */
+static inline int on_chip(const struct surf *s) { return s->is_screen || s->chip; }
 int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain brush or 8 x 8? */
 int drv_can_line(void);           /* does the chip draw lines? */
 #define LINE_POINTS 64            /* in one call */
-int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
+int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
+int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2);  /* a rectangle one pixel wide as a line; 0: not so */
 #define DRV_RECTANGLE 6            /* Output's OS_RECTANGLE and OS_ELLIPSE */
 #define DRV_ELLIPSE 7
 int drv_can_shape(int kind);
 /* one in box: a pen's colour or NULL, a plain brush's or an 8 x 8 one's pixels or neither; 0: draw it yourself */
-int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2);
-int drv_fill(const RECT *r, u32 v, u32 code);               /* 0: draw it yourself */
+int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2);
+int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code);   /* 0: draw it yourself */
 int drv_tile(const RECT *r, const u32 px[64], u32 code);    /* px[y & 7][x & 7] of the screen */
-void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
+void drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h);
 /* bitmaps in video memory (drvbmp.c) */
 struct devbmp;
 int drv_can_src(u32 code);        /* ask it for a ROP3 of the source and the screen? */
 struct devbmp *drv_cached(struct surf *s, int pixels, u32 code);    /* a copy of s, NULL: none (yet) */
+int drv_copied(const struct surf *s);         /* its copy still holds */
 struct devbmp *drv_scratch(struct surf **v, int *w, int *h);        /* room for w x h pixels, to be written after drv_sync */
 int drv_blt_again(struct surf *s, const RECT *to, int sx, int sy, u32 code);
-void drv_dev_blt(struct devbmp *b, const RECT *to, int sx, int sy, u32 code);
+void drv_dev_blt(struct surf *d, struct devbmp *b, const RECT *to, int sx, int sy, u32 code);
+void drv_chip_blt(struct surf *d, struct surf *s, const RECT *to, int sx, int sy, u32 code);  /* both on_chip */
+void drv_weigh_(struct surf *s, int gain, int covered);
+void drv_leave(struct surf *s);   /* the pixels back to our memory: the CPU has much to do with them */
+/* Before an operation on s that is gain bytes' worth of writing over the
+ * bus cheaper with the pixels in video memory (less than 0: dearer): they
+ * move when it pays. covered: it leaves nothing of what was there. */
+#define DRV_READ 13               /* so much dearer than writing it is to read video memory, */
+#define DRV_BYTES 4               /* and to write bytes one by one */
+static inline void drv_weigh(struct surf *s, int gain, int covered)
+{
+    if (drv_on && s->owned && !s->is_dib && !s->is_screen)
+        drv_weigh_(s, gain, covered);
+}
 void drv_dev_forget(struct surf *s);
-void drv_dev_reset(void);         /* none there any more */
+void drv_dev_reset(void);         /* none there any more; while the card still has our mode */
 void drv_dev_ddraw(void);         /* this process uses DirectDraw, whose memory it is now */
 struct face;
 /* our own drivers for the chips' 2D accelerators (accel.c; DX-5) */
@@ -532,6 +552,7 @@ static inline int lpx(struct dc *d, int x) { return (d->wex == d->vex ? x - d->w
 static inline int lpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->win_y : mdiv(y - d->win_y, d->vey, d->wey)) + d->vp_y; }
 /* draw.c's primitives in surface coordinates, for curve.c */
 void gdi_begin(struct dc *d);
+void gdi_chip(struct surf *s);      /* instead, before the display driver draws */
 struct brush_fill {
     struct surf *pattern;
     u32 solid;

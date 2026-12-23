@@ -235,6 +235,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETTEXT:
         set_text(&s->p[0], 0, lp);
         InvalidateRect(h, NULL, TRUE);
+        cc_event(EVENT_OBJECT_NAMECHANGE, h, 1);
         return TRUE;
     case WM_GETTEXT: {
         /* the first part's text; a zero size gives its length */
@@ -303,6 +304,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             InvalidateRect(h, &r, TRUE);
         }
         UpdateWindow(h);
+        cc_event(EVENT_OBJECT_NAMECHANGE, h, i == 255 ? 1 : i + 1);
         return TRUE;
     }
     case SB_GETTEXTA:
@@ -337,8 +339,11 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         place(h, s);
         return 0;
     case SB_SIMPLE:
+        if (s->simple == (wp != 0))
+            return 0;
         s->simple = wp != 0;
         InvalidateRect(h, NULL, TRUE);
+        cc_notify(h, SBN_SIMPLEMODECHANGE, NULL);
         return 0;
     case SB_ISSIMPLE:
         return s->simple;
