@@ -160,6 +160,8 @@ void swap_slot_free(u32 slot);
 int swap_used(void);                        /* a page is in the file */
 u32 swap_total_pages(void);
 u32 swap_free_pages(void);
+u32 swap_made_pages(void);                  /* 0: not made yet */
+u32 swap_limit_pages(int count, int *more); /* the size it may grow to; more: call again, the drive's room is being counted */
 void swap_report(void);                     /* counters to the log */
 /* dpmi.c: the next page of the desktop's memory to go out; live: it is in
  * the running page tables (INVLPG); *lin its address */
@@ -214,6 +216,7 @@ struct le_image {
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
 void le_unload(struct le_image *img);         /* frees the objects */
 void le_open_to_ring3(void);                  /* every VxD's objects ring-3 accessible, from now on */
+void vmm_open_to_ring3(void);                 /* ring 3 has a flat selector: VxD memory is user accessible */
 
 /* vmm.c: VMM services for VxDs */
 extern int vmm_active;
@@ -221,6 +224,7 @@ struct vm;
 void vmm_init(struct regs *init);
 void vmm_client_enter(struct regs *r);
 extern int vmm_in_real_init;                /* a VxD's real-mode initialisation runs (rminit.c) */
+void vmm_guard_fault(const struct regs *at, const char *why);  /* returns unless it was the mini-VDD's call */
 int vmm_nesting(void);                      /* V86 code runs inside a VxD call */
 void vmm_int20(struct regs *r);
 void vmm_int2e(struct regs *r);                 /* a kernel function by number from a VxD */

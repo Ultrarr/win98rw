@@ -160,7 +160,8 @@ struct teb {
     void *peb;          /* 30 (NT: a zeroed block, BeingDebugged = 0) */
     u32 r2[52];         /* 34 */
     struct thread *thread;  /* 104: ours */
-    u32 r3[3];
+    u32 flat_esp;           /* 108: W98RW_TEB_FLAT_ESP */
+    u32 r3[2];
 };
 #define TEB_THREAD 0x104
 

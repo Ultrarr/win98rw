@@ -433,8 +433,10 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
 fi
 # The installed display driver starts by itself (dispdrv.img, see
 # mkimages.sh), and a start that did not finish leaves the next desktop
-# and the next boot on VBE. The second boot needs what the first one
-# wrote, so the run uses a copy of the disk.
+# and the next boot on VBE. The third boot has a mini-VDD that faults at
+# its node, the fourth a driver that faults in Enable: the desktop runs
+# on VBE. The later boots need what the earlier ones wrote, so the run
+# uses a copy of the disk.
 want video && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="dispdrv-${1%%,*}-${2}m" hd="$logs/dispdrv.img" ok=1
@@ -442,8 +444,22 @@ want video && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     (( $(qemu_level "$cpu") < cpu_level )) && continue
     (( cpu_level == 4 )) && [[ $cpu == pentium,* ]] && continue     # two profiles are enough
     cp --sparse=always "$b/dispdrv.img" "$hd"
-    for boot in 1 2; do
+    for boot in 1 2 3 4; do
         log="$logs/$name-$boot.log"
+        if [[ $boot == 3 ]]; then           # installed anew, with a mini-VDD that crashes
+            mdel -i "$hd@@32256" ::/DISPDRV.STS
+            for f in TESTVXD.VXD SYSTEM/TESTVXD.VXD; do
+                mcopy -o -i "$hd@@32256" "$b/VDDFAIL.VXD" "::/$f" || ok=0
+            done
+        elif [[ $boot == 4 ]]; then         # and with a display driver that crashes in Enable
+            mdel -i "$hd@@32256" ::/DISPDRV.STS
+            for f in TESTVXD.VXD SYSTEM/TESTVXD.VXD; do
+                mcopy -o -i "$hd@@32256" "$b/TESTVXD.VXD" "::/$f" || ok=0
+            done
+            mcopy -o -i "$hd@@32256" "$b/W16CRASH.DRV" ::/SYSTEM/W16DISP.DRV || ok=0
+            printf '%s\r\n' '@ECHO OFF' 'W98RW /T' 'W32RUN DISPCHK /I /T' 'IF EXIST C:\DISPDRV.STS W32RUN DISPCHK /I /T' 'DONE' > "$logs/dispdrv.bat"
+            mcopy -o -i "$hd@@32256" "$logs/dispdrv.bat" ::/AUTOEXEC.BAT || ok=0
+        fi
         rm -f "$log"
         timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -vga std -display none -no-reboot \
             -nic none -monitor none -serial none \
@@ -456,6 +472,13 @@ want video && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
                    'gdi: display driver C:.SYSTEM.w16disp.drv, 640x480x8' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS'
                    'gdi: the last start with C:.SYSTEM.w16disp.drv did not finish: VBE instead'
                    'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=2
+        elif [[ $boot == 3 ]]; then
+            wants=('vmm: the mini-VDD testvxd.vxd failed: page fault' 'display: mini-VDD testvxd.vxd failed: w16disp.drv not started'
+                   'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=1
+        elif [[ $boot == 4 ]]; then
+            wants=('w16: exception c0000005 at ' 'gdi: the installed display driver C:.SYSTEM.w16disp.drv crashed: VBE instead'
+                   'gdi: the last start with C:.SYSTEM.w16disp.drv did not finish: VBE instead'
+                   'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=2
         else
             wants=('display: the last start with w16disp.drv did not finish' 'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=1
         fi
@@ -463,7 +486,7 @@ want video && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
             grep -q "$want" "$log" || { ok=0; echo "    boot $boot: missing: $want"; }
         done
         [[ $(grep -c 'DISPCHK: PASS' "$log") -eq $checks ]] || { ok=0; echo "    boot $boot: DISPCHK"; }
-        if [[ $boot == 2 ]] && grep -q 'gdi: display driver' "$log"; then ok=0; echo '    boot 2: the driver started'; fi
+        if [[ $boot != 1 ]] && grep -q 'gdi: display driver .*frame buffer' "$log"; then ok=0; echo "    boot $boot: the driver started"; fi
     done
     rm -f "$hd"
     if [[ $ok -eq 1 ]]; then

@@ -345,6 +345,20 @@ static DLGTEMPLATE *make_tmpl(DWORD style, int font)
     return t;
 }
 
+/* the parent of a toolbar: it draws red, and then says that it did or did not */
+static int ground_drawn;
+
+static LRESULT CALLBACK ground_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m != WM_ERASEBKGND)
+        return DefWindowProcA(h, m, wp, lp);
+    RECT r = { 0, 0, 200, 60 };
+    HBRUSH b = CreateSolidBrush(RGB(255, 0, 0));
+    FillRect((HDC)wp, &r, b);
+    DeleteObject(b);
+    return ground_drawn;
+}
+
 static HFONT sent_font, during_set, at_init;
 
 static INT_PTR CALLBACK font_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp)
@@ -675,6 +689,24 @@ static void comctl(void)
     CHECK(36, SendMessageA(tb, TB_COMMANDTOINDEX, 102, 0) == 1, "TB_COMMANDTOINDEX", 0);
     DestroyWindow(tb);
 
+    /* a transparent toolbar fills itself if its parent did not draw */
+    WNDCLASSA wc = { .lpfnWndProc = ground_proc, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "Ground" };
+    RegisterClassA(&wc);
+    HWND gr = CreateWindowExA(WS_EX_TOPMOST, "Ground", "", WS_POPUP | WS_VISIBLE, 0, 0, 200, 60, NULL, NULL, wc.hInstance, NULL);
+    tb = CreateWindowExA(0, TOOLBARCLASSNAMEA, "", WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | CCS_NODIVIDER, 0, 0, 0, 0, gr,
+                         (HMENU)5, NULL, NULL);
+    SendMessageA(tb, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    SendMessageA(tb, TB_AUTOSIZE, 0, 0);
+    HDC tdc = GetDC(tb);
+    for (ground_drawn = 0; ground_drawn < 2; ground_drawn++) {
+        COLORREF want = ground_drawn ? RGB(255, 0, 0) : GetSysColor(COLOR_3DFACE), got;
+        RedrawWindow(tb, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        got = GetPixel(tdc, 100, 5);
+        CHECK(67, got == want, ground_drawn ? "a toolbar over its parent" : "a toolbar without its parent's ground", got);
+    }
+    ReleaseDC(tb, tdc);
+    DestroyWindow(gr);
+
     /* trackbar, progress bar, up-down */
     HWND tk = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD, 0, 0, 100, 30, mainw, (HMENU)6, NULL, NULL);
     SendMessageA(tk, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
@@ -802,6 +834,41 @@ static void expect(int n, const char *want, const char *what)
     told[0] = 0;
 }
 
+/* MFC names the next page by the address of its template, and a page asks
+ * the tabs which one it is while it is made. The setup program of IrfanView does both. */
+static LPARAM next_page;
+static int tab_at_init;
+
+static INT_PTR CALLBACK named_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    (void)wp;
+    if (m == WM_INITDIALOG)
+        tab_at_init = (int)SendMessageA((HWND)SendMessageA(GetParent(d), PSM_GETTABCONTROL, 0, 0), TCM_GETCURSEL, 0, 0);
+    if (m != WM_NOTIFY)
+        return FALSE;
+    SetWindowLongA(d, DWL_MSGRESULT, ((NMHDR *)lp)->code == PSN_WIZNEXT ? next_page : 0);
+    return TRUE;
+}
+
+static void named_pages(PROPSHEETPAGEA *pg)
+{
+    static WORD copy[3][sizeof tmpl / sizeof tmpl[0]];
+    for (int i = 0; i < 3; i++) {
+        memcpy(copy[i], make_tmpl(WS_CHILD, 1), sizeof tmpl);
+        pg[i].dwFlags = PSP_DLGINDIRECT;
+        pg[i].pResource = (DLGTEMPLATE *)copy[i];
+        pg[i].pfnDlgProc = named_proc;
+    }
+    HWND w = told_sheet(PSH_WIZARD, pg);
+    HWND tabs = (HWND)SendMessageA(w, PSM_GETTABCONTROL, 0, 0);
+    next_page = (LPARAM)copy[2];
+    SendMessageA(w, PSM_PRESSBUTTON, PSBTN_NEXT, 0);
+    int cur = (int)SendMessageA(tabs, TCM_GETCURSEL, 0, 0);
+    CHECK(66, cur == 2, "PSN_WIZNEXT answered with a template's address", cur);
+    CHECK(66, tab_at_init == 2, "the tab of a page that is being made", tab_at_init);
+    DestroyWindow(w);
+}
+
 static int defid(HWND d) { return LOWORD(SendMessageA(d, DM_GETDEFID, 0, 0)); }
 
 static void sheets(void)
@@ -859,6 +926,7 @@ static void sheets(void)
     expect(65, "0r2r", "the pages at Cancel");
     CHECK(65, SendMessageA(w, PSM_GETRESULT, 0, 0) == 1, "Cancel after Apply", 0);
     DestroyWindow(w);
+    named_pages(pg);
 }
 
 /* ------------------------------------------------- the other libraries */

@@ -25,7 +25,7 @@ static int live;                    /* the driver of the key is to be used */
 
 static int same(const char *a, const char *b) { return !cfg_stricmp(a, b); }
 
-static const char *base(const char *p)
+const char *file_base(const char *p)
 {
     const char *b = p;
     for (; *p; p++)
@@ -88,14 +88,14 @@ const char *dispdrv_begin(void)
 {
     char id[128];
     struct rkey *k = configmg_display_key(id, sizeof id);
-    if (!k || !name_of(drv, sizeof drv, reg_str(k, "drv")) || same(base(drv), "vga.drv"))
+    if (!k || !name_of(drv, sizeof drv, reg_str(k, "drv")) || same(file_base(drv), "vga.drv"))
         return NULL;                /* VGA.DRV's 4 bpp desktop is our VBE one */
     int vxd = name_of(mini, sizeof mini, reg_str(k, "minivdd"));
     const char *set = vmm_getenv("W98RW_DISPLAY");
     if (set && *set && !same(set, "AUTO")) {
         /* set by hand: the mini-VDD belongs to it if it is this driver */
         kprintf("display: W98RW_DISPLAY=%s instead of the installed %s\n", set, drv);
-        return vxd && same(base(set), base(drv)) ? mini : NULL;
+        return vxd && same(file_base(set), file_base(drv)) ? mini : NULL;
     }
     if (peek8(0x417) & 3) {
         kprintf("display: Shift is down: %s not started\n", drv);
@@ -131,9 +131,14 @@ void dispdrv_end(const char *const *files, u32 n)
 {
     if (!live)
         return;
+    if (mini[0] && vmm_mini_failed()) { /* the marker stays: not tried again until it is installed anew */
+        kprintf("display: mini-VDD %s failed: %s not started, VBE instead\n", mini, drv);
+        configmg_display_failed();
+        return;
+    }
     int have = !mini[0];
     for (u32 i = 0; i < n && !have; i++)
-        have = files[i] && same(files[i], base(mini));
+        have = files[i] && same(files[i], file_base(mini));
     if (mini[0])
         done();
     if (!have) {

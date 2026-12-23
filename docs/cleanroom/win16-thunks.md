@@ -85,10 +85,14 @@ it so:
     call QT_Thunk
 ```
 
-The area from the caller's ESP (above the return address) up to
-`EBP - 40h` can contain both arguments and saved values. QT_Thunk
-copies it to the 16-bit stack in the same order, calls the target
-with a far call and returns `DX:AX` in EAX (also DX in EDX). On
+The area above the return address can contain both arguments and saved
+values. On SE the 16-bit routine sees all of the caller's stack there,
+whatever EBP is: with EBP 44h to 1200h bytes below the arguments
+`wsprintf` still read 1000 words. A display driver's DLL
+([3dfx.md](3dfx.md#5-the-32-bit-dll)) calls with EBP as a general
+register. QT_Thunk copies 200h bytes, or up to the top of the thread's
+stack, to the 16-bit stack in the same order (our choice), calls the
+target with a far call and returns `DX:AX` in EAX (also DX in EDX). On
 return to the caller, ESP has advanced by the number of argument
 bytes the 16-bit routine popped with RETF. The caller can still use
 the saved values before restoring ESP from EBP.

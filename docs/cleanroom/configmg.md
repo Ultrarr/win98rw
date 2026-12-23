@@ -260,7 +260,9 @@ Functions served (others answer CR_FAILURE and are logged once): 02h-0Ah
 (locate, parent/child/sibling, id size and id, depth, private dwords),
 1Ah, 1Bh, 1Fh, 21h, 22h (log confs and resource descriptors), 36h
 (status), 3Bh (allocated configuration), 3Ch-3Fh (devnode key size and
-name, read and write registry values), 44h (bus information).
+name, read and write registry values), 44h (bus information), 54h
+(`CM_Call_Enumerator_Function`, with which the 3dfx Banshee driver reads
+its card's configuration space).
 
 `CM_Get_First_Log_Conf` (1Ah, and the VxD service) with
 `ALLOC_LOG_CONF` gives a node that has no allocated configuration of

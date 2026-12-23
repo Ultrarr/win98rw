@@ -18,6 +18,12 @@ $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
 	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
 
+$(B)/VDDFAIL.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -DVDDFAIL -o $(B)/vddfail.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/vddfail.elf $(B)/vddfail.o
+	python3 tools/mkvxd.py $(B)/vddfail.elf $@ TESTVXD
+
 $(B)/SBUPDATE.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(B)
 	$(NASM) -DSBUPDATE -f elf32 -w+all -o $(B)/sbupdate.o $<

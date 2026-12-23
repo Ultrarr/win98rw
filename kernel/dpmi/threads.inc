@@ -620,13 +620,31 @@ static int spare_busy(const struct regs *r)
 
 static u8 by_kernel;                /* dpmi_kernel_fault: going back to r does not touch the page again */
 
+/* where the current thread's flat stack is free while it runs on a Win16
+ * one (W98RW_TEB_FLAT_ESP), 0 if it does not say */
+static u32 flat_esp(void)
+{
+    u32 teb = H->cts[H->ct_cur].fs ? sel_base(H->cts[H->ct_cur].fs) : 0;
+    if (!teb || !user_range(teb + W98RW_TEB_FLAT_ESP, 4) || !user_writable(teb + W98RW_TEB_FLAT_ESP, 4))
+        return 0;
+    u32 sp = peek32(teb + W98RW_TEB_FLAT_ESP);
+    return sp & 3 ? 0 : sp;
+}
+
 /* exception vec (or EXC_KILL) for the current thread, at r */
 static int exc_push(struct regs *r, u32 vec)
 {
     if (!H->exc_eip || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !H->cl.bits32 ||
-        sel_base((u16)r->ss) || sel_base(H->exc_ds))
+        sel_base(H->exc_ds))
         return 0;
-    u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
+    u32 top = r->esp;
+    if (sel_base((u16)r->ss) || !sel_big((u16)r->ss)) {
+        /* 16-bit code (a display driver's): the thread's flat stack */
+        top = vmm_nesting() ? 0 : flat_esp();
+        if (!top)
+            return 0;
+    }
+    u32 sp = (top - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
     if (!user_range(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM) ||
         !user_writable(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM)) {
         sp = (H->exc_spare - sizeof(struct exc_block) - 8) & ~3u;
@@ -648,7 +666,7 @@ static int exc_push(struct regs *r, u32 vec)
     r->esp = sp;
     r->eip = H->exc_eip;
     r->cs = H->exc_cs;
-    r->ds = r->es = H->exc_ds;
+    r->ss = r->ds = r->es = H->exc_ds;
     if (H->cts[H->ct_cur].fs)
         r->fs = H->cts[H->ct_cur].fs;
     r->eflags &= ~(EFL_TF | 0x400u | EFL_AC);

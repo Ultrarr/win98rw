@@ -621,7 +621,9 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     IDirectDrawSurface_Release(keep);
     CHECK(hal_free(dd) == free0, "heap after final release");
     view_mode(dd, "returned", &v2);
-    CHECK(v2.fb == desk.fb && v2.pitch == desk.pitch && v2.bpp == (DWORD)desk.bpp && v2.caps == v0.caps,
+    /* 3dfx's Banshee driver takes DDCAPS_BLTFOURCC back at 8 bpp and does
+     * not give it again, on Windows 98 SE too */
+    CHECK(v2.fb == desk.fb && v2.pitch == desk.pitch && v2.bpp == (DWORD)desk.bpp && !((v2.caps ^ v0.caps) & ~DDCAPS_BLTFOURCC),
           "primary after mode change");
     IDirectDrawSurface *tile = mk_surface(dd, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     DWORD before = calls ? calls() : 0;

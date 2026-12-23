@@ -46,6 +46,7 @@
 #define W98RW_FMAP_DISC                0x329
 #define W98RW_MEM_ROOM                 0x32A
 #define W98RW_WRITE_WATCH              0x32B
+#define W98RW_MEM_STATUS               0x32C
 
 /* In the vec of the exception block KERNEL32 gets for a page fault: the page
  * could not be read from its file or the swap file; the CD it comes from is
@@ -54,6 +55,10 @@
 #define W98RW_EXC_DISC                 0x2000
 
 /* The size of the spare stack whose top W98RW_SET_EXCEPTION_HANDLER gets in ECX. */
+/* in the TEB, while a thread runs on a Win16 stack: its flat ESP, below
+ * which its own stack is free; an exception in 16-bit code is delivered
+ * there (w16/thunk.S writes it) */
+#define W98RW_TEB_FLAT_ESP            0x108
 #define W98RW_SPARE_STACK              0x4000
 
 #endif

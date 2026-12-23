@@ -1523,7 +1523,8 @@ Painting it:
   invalid.
 - `rcPaint` is the part of the client area that can be drawn on. `fErase` says that `WM_ERASEBKGND` returned 0.
 - `UpdateWindow` paints the children too. A child painted before its parent takes its area out of the update region of a
-  parent without `WS_CLIPCHILDREN`.
+  parent without `WS_CLIPCHILDREN`, but never the parent's frame: the scroll bar beside a child that is wider than the
+  client area is still drawn (GUITEST check 107). SE then keeps all of the parent's update region, win98rw only the rest of it.
 - `RDW_ERASENOW` draws the frames and backgrounds of the window alone, with those of its children only if it has
   `WS_CLIPCHILDREN` or with `RDW_ALLCHILDREN`.
 
@@ -1690,12 +1691,12 @@ Two results of SE are not copied. Its coordinates have 16 bits, so heights beyon
 
 ### Property sheets and wizards
 
-APPTEST checks 39 and 61–65 (`sheets` in [apptest.c](../../tests/apptest.c)) write down what the
+APPTEST checks 39 and 61–66 (`sheets` in [apptest.c](../../tests/apptest.c)) write down what the
 pages of a wizard and of a sheet are told, and compare it with the order of Windows 98 SE. They also check the
-default button, the focus, `PSP_PREMATURE`, Apply and the results. `make test-shell` runs them, and with
+default button, the focus, `PSP_PREMATURE`, Apply, the results, and a next page named by its template's address. `make test-shell` runs them, and with
 them the driver pages of CONTROL. `make test-w16` runs pages of 16-bit providers.
 
-`SHEETPRB.EXE` (`tools/sheetprb/sheetprb.c`, built by `make images`) goes through 50 cases and prints
+`SHEETPRB.EXE` (`tools/sheetprb/sheetprb.c`, built by `make images`) goes through 52 cases and prints
 each step to port E9h and `C:\SHEETPRB.LOG`. It ends with `SHEETPRB: done`. `SHEETPRB 20-33` runs only
 these cases. On Windows 98 SE run it from StartUp (4 minutes in QEMU without KVM) and compare the logs.
 Expected differences: lines that begin with `at`, the texts of buttons in another language, tab widths, and those
@@ -1896,6 +1897,10 @@ Time to fill a list, 486 build, QEMU `-icount shift=5`, ms:
 costs more than before because it is on the screen when the key returns, as on SE.
 
 ### Common controls
+
+APPTEST check 67: a toolbar with `TBSTYLE_TRANSPARENT` (`TBSTYLE_FLAT` sets it too) asks its parent with `WM_ERASEBKGND` to
+draw the ground. If the parent answers 0, the bar fills itself with `COLOR_3DFACE`, whatever the parent drew.
+On SE the line above the buttons is a strip of 2 pixels outside the client area, on win98rw it is inside.
 
 GUITEST check 265 ([commctl.c](../../tests/guitest/commctl.c)) writes down what COMCTL32's image lists and
 tree view do: return values, the notifications in their order with their structures, the places of an item's

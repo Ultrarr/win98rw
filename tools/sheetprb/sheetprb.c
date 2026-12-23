@@ -31,6 +31,7 @@ static int set_buttons[8];              /* PSM_SETWIZBUTTONS at PSN_SETACTIVE, -
 static int button_result;               /* of PSCB_BUTTONPRESSED */
 static int create_result = 1;           /* of PSPCB_CREATE */
 static int only, last;                  /* cases only..last (0: all) */
+static int which;                       /* print what a page finds selected at each message */
 static int subclass;                    /* print the sheet's messages from PSCB_INITIALIZED on */
 static WNDPROC old_proc;
 
@@ -62,6 +63,17 @@ static const char *const names[NCODES] = { "SETACTIVE", "KILLACTIVE", "APPLY", "
 static int idx(HWND s) { HWND p = (HWND)SendMessageA(s, PSM_GETCURRENTPAGEHWND, 0, 0);
     return p ? (int)GetWindowLongA(p, DWL_USER) : -1; }
 
+/* the tab, the current page and the caption at a message to page p */
+static void selected(HWND s, int p, const char *what)
+{
+    char t[64];
+    if (!which)
+        return;
+    GetWindowTextA(s, t, sizeof t);
+    say("  page %d %s: tab %ld, current page %d, '%s'", p, what,
+        (long)SendMessageA((HWND)SendMessageA(s, PSM_GETTABCONTROL, 0, 0), TCM_GETCURSEL, 0, 0), idx(s), t);
+}
+
 static INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     int p = (int)GetWindowLongA(h, DWL_USER);
@@ -72,11 +84,14 @@ static INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         say("  page %d WM_INITDIALOG focus ctl %d, size %lu flags %lx style %lx visible %d sheet visible %d", p,
             wp ? GetDlgCtrlID((HWND)wp) : -1, g->dwSize, g->dwFlags, GetWindowLongA(h, GWL_STYLE),
             IsWindowVisible(h), IsWindowVisible(GetParent(h)));
+        selected(GetParent(h), p, "WM_INITDIALOG");
         return TRUE;
     }
     if (m == WM_NOTIFY) {
         PSHNOTIFY *n = (PSHNOTIFY *)lp;
         UINT c = PSN_FIRST - n->hdr.code;
+        if (c < NCODES)
+            selected(GetParent(h), p, names[c]);
         if (c < NCODES) {
             const char *who = n->hdr.hwndFrom == GetParent(h) ? "sheet" : "?";
             if (c == 12) {
@@ -253,7 +268,7 @@ static void clear(void)
     zero(&ph, sizeof ph);
     for (int i = 0; i < 8; i++)
         set_buttons[i] = -1;
-    nposts = quiet = accel = subclass = focus_id = button_result = 0;
+    nposts = quiet = accel = which = subclass = focus_id = button_result = 0;
     create_result = 1;
     sheet = NULL;
 }
@@ -1145,6 +1160,108 @@ static void more(void)
             SendMessageA(w, TCM_ADJUSTRECT, 1, (LPARAM)&r);
             say("    around %ld,%ld %ld,%ld", r.left, r.top, r.right, r.bottom);
             DestroyWindow(w);
+        }
+    }
+    if (begin(52, "ids of pages from a template in memory and by name")) {
+        static char name[] = "SHEETNAMED", same[] = "SHEETNAMED";
+        const void *t2 = LockResource(LoadResource(inst, FindResourceA(inst, MAKEINTRESOURCEA(103), (LPCSTR)RT_DIALOG)));
+        const void *t3 = LockResource(LoadResource(inst, FindResourceA(inst, MAKEINTRESOURCEA(104), (LPCSTR)RT_DIALOG)));
+        page(0, 101), page(1, 102), page(2, 0), page(3, 0), page(4, 0);
+        pg[2].dwFlags = pg[3].dwFlags = PSP_DLGINDIRECT;
+        pg[2].pResource = t2;
+        pg[3].pResource = t3;
+        pg[4].pszTemplate = name;
+        quiet = 1;
+        s = make(PSH_MODELESS | PSH_WIZARD, 5);
+        pump(s);
+        for (int i = 0; i < 6; i++) {
+            LONG id = SendMessageA(s, PSM_INDEXTOID, i, 0);
+            const char *what = id == (LONG)t2 ? "template 2" : id == (LONG)t3 ? "template 3" : id == (LONG)name ? "name" :
+                HIWORD(id) ? "another address" : "id";
+            say("  index %d: %s %ld, its index %ld", i, what, HIWORD(id) ? 0 : id,
+                (long)SendMessageA(s, PSM_IDTOINDEX, 0, id));
+            if (HIWORD(id) && !IsBadStringPtrA((LPCSTR)id, 32))
+                say("    text there: '%s'", !lstrcmpiA((LPCSTR)id, name) ? name : "other");
+        }
+        say("  indexes: 102 %ld, template 2 %ld, template 3 %ld, name %ld, the same name elsewhere %ld, 103 %ld, 0 %ld",
+            (long)SendMessageA(s, PSM_IDTOINDEX, 0, 102), (long)SendMessageA(s, PSM_IDTOINDEX, 0, (LPARAM)t2),
+            (long)SendMessageA(s, PSM_IDTOINDEX, 0, (LPARAM)t3), (long)SendMessageA(s, PSM_IDTOINDEX, 0, (LPARAM)name),
+            (long)SendMessageA(s, PSM_IDTOINDEX, 0, (LPARAM)same), (long)SendMessageA(s, PSM_IDTOINDEX, 0, 103),
+            (long)SendMessageA(s, PSM_IDTOINDEX, 0, 0));
+        give(0, PSN_WIZNEXT, (LONG)t2);
+        press(s, PSBTN_NEXT, "next, the answer is template 2");
+        say("  index of 0: %ld", (long)SendMessageA(s, PSM_IDTOINDEX, 0, 0));
+        give(2, PSN_WIZBACK, 102);
+        press(s, PSBTN_BACK, "back, the answer is 102");
+        give(1, PSN_WIZNEXT, (LONG)name);
+        press(s, PSBTN_NEXT, "next, the answer is the name");
+        give(4, PSN_WIZBACK, (LONG)t3);
+        press(s, PSBTN_BACK, "back, the answer is template 3");
+        give(3, PSN_WIZBACK, 555);
+        press(s, PSBTN_BACK, "back, the answer is 555");
+        give(3, PSN_WIZBACK, (LONG)&ph);
+        press(s, PSBTN_BACK, "back, the answer is another address");
+        give(3, PSN_WIZNEXT, (LONG)same);
+        press(s, PSBTN_NEXT, "next, the answer is the same name elsewhere");
+        send(s, PSM_SETCURSELID, 0, (LPARAM)t2, "PSM_SETCURSELID template 2");
+        send(s, PSM_SETCURSELID, 0, (LPARAM)name, "PSM_SETCURSELID the name");
+        send(s, PSM_SETCURSELID, 0, 101, "PSM_SETCURSELID 101");
+        give(0, PSN_WIZNEXT, 0);
+        give(1, PSN_SETACTIVE, (LONG)t3);
+        press(s, PSBTN_NEXT, "next, page 1 sends on to template 3");
+        end(s);
+        clear();
+        page(0, 0), page(1, 101), page(2, 0);
+        pg[0].pszTemplate = name;
+        pg[2].dwFlags = PSP_DLGINDIRECT;
+        pg[2].pResource = t2;
+        quiet = 1;
+        s = make(PSH_MODELESS | PSH_WIZARD, 3);
+        pump(s);
+        say("  a name first: index of 0 %ld, of 1 %ld, of 102 %ld", (long)SendMessageA(s, PSM_IDTOINDEX, 0, 0),
+            (long)SendMessageA(s, PSM_IDTOINDEX, 0, 1), (long)SendMessageA(s, PSM_IDTOINDEX, 0, 102));
+        send(s, PSM_SETCURSELID, 0, 101, "PSM_SETCURSELID 101");
+        send(s, PSM_SETCURSELID, 0, 0, "PSM_SETCURSELID 0");
+        end(s);
+    }
+    if (begin(53, "what is selected when the pages are told")) {
+        for (int wiz = 0; wiz < 2; wiz++) {
+            clear();
+            page(0, 101), page(1, 102), page(2, 103), page(3, 106), page(4, 104), page(5, 105);
+            quiet = which = 1;
+            ph.nStartPage = 1;
+            s = make(wiz ? PSH_MODELESS | PSH_WIZARD : PSH_MODELESS, 6);
+            pump(s);
+            state(s, wiz ? "a wizard at page 1" : "a sheet at page 1");
+            send(s, PSM_SETCURSEL, 2, 0, "to 2");
+            give(2, PSN_KILLACTIVE, 1);
+            send(s, PSM_SETCURSEL, 0, 0, "to 0, 2 refuses");
+            give(2, PSN_KILLACTIVE, 0);
+            give(0, PSN_SETACTIVE, -1);
+            send(s, PSM_SETCURSEL, 0, 0, "to 0, which gives -1");
+            give(0, PSN_SETACTIVE, 103);
+            send(s, PSM_SETCURSEL, 0, 0, "to 0, which sends on to 103");
+            give(0, PSN_SETACTIVE, 0);
+            send(s, PSM_SETCURSEL, 3, 0, "to 3, which cannot be made");
+            give(4, PSN_SETACTIVE, -1);
+            send(s, PSM_SETCURSEL, 4, 0, "to the last, which gives -1");
+            if (wiz) {
+                press(s, PSBTN_BACK, "back");
+                press(s, PSBTN_NEXT, "next");
+            } else {
+                HWND tab = (HWND)SendMessageA(s, PSM_GETTABCONTROL, 0, 0);
+                RECT r;
+                SendMessageA(tab, TCM_GETITEMRECT, 0, (LPARAM)&r);
+                say("  > click tab 0");
+                SendMessageA(tab, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+                SendMessageA(tab, WM_LBUTTONUP, 0, MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+                pump(s);
+                state(s, "click tab 0");
+                press(s, PSBTN_APPLYNOW, "apply");
+            }
+            send(s, PSM_REMOVEPAGE, SendMessageA(s, PSM_HWNDTOINDEX, SendMessageA(s, PSM_GETCURRENTPAGEHWND, 0, 0), 0), 0,
+                "remove the current page");
+            end(s);
         }
     }
     if (begin(48, "pictures")) {
