@@ -423,6 +423,11 @@ $(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/r
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DPARAMS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of what is painted when alone, for Windows 98 too
+$(B)/UPDTEST.EXE: tests/guitest/updates.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DUPDATES_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
 	@mkdir -p $(B)

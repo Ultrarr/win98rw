@@ -66,17 +66,15 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_NCPAINT:
-        nc_draw(w);
+        nc_draw(w, wp > 1 ? (HRGN)wp : NULL, CAP_AS_IS);
         return 0;
     case WM_NCACTIVATE:
         /* the caption is drawn as wParam says, here (no WM_NCPAINT, as in Windows);
          * not when the whole frame is about to be drawn anyway (a window being
          * shown by its own thread: SetWindowPos draws it before it returns) */
-        if (visible_chain(w) && !EqualRect(&w->wr, &w->cr) && !(w->need_nc && w->tid == GetCurrentThreadId())) {
-            if (wp) nc_as_active = w; else nc_as_inactive = w;
-            nc_draw(w);
-            nc_as_active = nc_as_inactive = NULL;
-        }
+        if (visible_chain(w) && !EqualRect(&w->wr, &w->cr) &&
+            !(w->need_nc && (w->upd.whole || !w->upd.n) && w->tid == GetCurrentThreadId()))
+            nc_draw(w, NULL, wp ? CAP_ACTIVE : CAP_INACTIVE);
         return TRUE;
     case WM_NCHITTEST:
         return hit_test(w, (short)LOWORD(lp), (short)HIWORD(lp));
@@ -110,7 +108,6 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SETTEXT:
         wnd_set_text(w, (const char *)lp);
         if (has_caption(w)) {
-            w->need_nc = 1;
             nc_paint(w);
         }
         if (w->shell)
@@ -132,7 +129,6 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         HICON old = w->icon[wp == ICON_BIG];
         w->icon[wp == ICON_BIG] = (HICON)lp;
         if (has_caption(w)) {
-            w->need_nc = 1;
             nc_paint(w);
         }
         if (w->shell)

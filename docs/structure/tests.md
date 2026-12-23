@@ -137,6 +137,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | FLDMENU | [fieldmenu.c](../../tests/guitest/fieldmenu.c) | GUITEST's check of [an EDIT control's menu](../testing/win32.md#the-menu-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
 | CLICKTST | [clicks.c](../../tests/guitest/clicks.c) | GUITEST's check of [buttons and the focus](../testing/win32.md#buttons-and-the-focus) alone, for Windows 98 SE too; prints every record |
 | WNDSTATE | [states.c](../../tests/guitest/states.c) | GUITEST's check of [the states of a window](../testing/win32.md#the-states-of-a-window) alone, for Windows 98 SE too; prints every record |
+| UPDTEST | [updates.c](../../tests/guitest/updates.c) | GUITEST's check of [what is painted when](../testing/win32.md#what-is-painted-when) alone, for Windows 98 SE too; prints every record |
 | (GUITEST only) | [frames.c](../../tests/guitest/frames.c) | [frames, static controls and the 3D look](../testing/win32.md#frames-and-static-controls), resource enumerations |
 | (GUITEST only) | [strange.c](../../tests/guitest/strange.c) | [requests that ended a program or never came back](../testing/win32.md#wine-system-dll-entries) |
 | DRAWTEST | [texts.c](../../tests/guitest/texts.c) | GUITEST's check of [DrawText](../testing/win32.md#drawtext) alone, for Windows 98 too; prints every result |

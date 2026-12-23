@@ -4578,6 +4578,24 @@ count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
 - A curve has the points Windows 98 gives it, more than before.
 - What became slower here is measured against SE and sped up [below](#scrolled-lists-and-curves).
 
+### Painting as Windows 98 SE does
+
+Since [H16's painting](testing/win32.md#what-is-painted-when) every window keeps an update region, and `SetWindowPos` draws the
+frames and backgrounds it uncovered before it returns, once for each call. [WNDGAP](testing/win32.md#pauses-in-window-operations)
+(`-icount shift=5`, 486 with 20 MiB, QEMU 8.2.2, GCC 13), in ms, against main `efd6ffa`:
+
+| Operation | main | Now | SE |
+|---|---:|---:|---:|
+| 100 controls moved together (`kids-move`) | 33 | 2 | 8 |
+| 100 controls placed in one batch (`kids-defer`) | 118 | 259 | 276 |
+| 100 controls placed one by one (`kids-each`) | 738 | 1611 | 1839 |
+| a window covered and uncovered (`win-cover`) | 0 | 4 | 6 |
+| 20 windows made and shown (`win-create-20`) | 90 | 124 | 154 |
+| 40 scrolls (`win-scroll-40`) | 4 | 11 | 17 |
+
+The other 24 operations are level with main. What takes longer is painting that main left out and SE does. `bench` is
+level with main: nothing is more than 4% slower.
+
 ### Scrolled lists and curves
 
 Matching Windows 98 SE ([H16](plan/win32.md)) had made an icon view of 1000 items slower to scroll

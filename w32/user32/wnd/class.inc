@@ -174,6 +174,8 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
             return FALSE;
         }
         *pp = c->next;
+        if (c->own.dc)
+            DeleteDC(c->own.dc);
         mem_free(c);
         return TRUE;
     }
@@ -185,6 +187,7 @@ EXPORT BOOL WINAPI GetClassInfoExA(HINSTANCE h, LPCSTR name, WNDCLASSEXA *wc)
 {
     if (!wc)
         return FALSE;                   /* Windows 98: fails, the last error as it was */
+    wnd_init();                         /* it registers the built-in ones */
     struct cls *c = cls_find_inst(name, h);
     if (!c) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
@@ -234,6 +237,7 @@ static struct cls *cls_mine(struct wnd *w)
     m->wc.lpszClassName = m->name;
     m->pid = w->pid;
     m->of = c;
+    memset(&m->own, 0, sizeof m->own);
     m->next = classes;
     classes = m;
     for (int i = 1; i < wins_top; i++)
