@@ -26,6 +26,8 @@ What it does, in about four minutes:
 4. Boots QEMU (`pentium,mmx`, 32 MiB, `-icount shift=3,sleep=off`,
    `-vga cirrus`), `tostart.py` skips the intro and walks the menu to START
    by screenshots, then the race runs for 90 s (`RACE` or the 2nd argument).
+   If the game stops at a black screen before the intro on a busy host, start it
+   again: that is [`sleep=off`](../../docs/BENCH.md#nfs-ii-se-started-from-a-slow-disk), not the build.
 5. Prints unlocks of the primary surface per second over the last 60 s of
    game time. The game uses 16 bpp for the intro and menu, then switches
    to 8 bpp for the race. It can update the primary several times per

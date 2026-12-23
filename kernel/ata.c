@@ -12,8 +12,9 @@
  * the kernel waits for it with interrupts on, and writes the cache back
  * in the background ("requests" below). LBA28, LBA48 for disks beyond
  * 128 GiB, CHS with the drive's current geometry for disks without LBA
- * (the BIOS has set it with INITIALIZE DEVICE PARAMETERS; we never reset
- * a drive, which would undo that). */
+ * (the BIOS has set it with INITIALIZE DEVICE PARAMETERS). A channel is
+ * reset only when a drive does not answer, and then gets that geometry
+ * back (reset_channel). */
 #include "kernel.h"
 #include "kfs.h"
 #include "vmmint.h"
@@ -504,6 +505,7 @@ static int prd_fill(u8 *buf, u32 bytes, int write)
 #define WAIT_MS 10000               /* our choice: a drive silent this long has failed */
 #define LOST_MS 20                  /* done by its status but no interrupt this long: lost */
 #define SPIN_MS 2                   /* our choice: a wait this short spins (interrupts on), then HLT */
+#define RESET_MS 5000               /* our choice: a drive busy this long after a reset has failed */
 
 static struct chan {
     u8 irq;                         /* 14, 15 */
@@ -520,6 +522,7 @@ static struct req {
     u8 reported;                    /* an asynchronous request's end was handed to the cache */
     u8 told;                        /* ... and to kio.c */
     u8 rd;                          /* an asynchronous read (into a slot of kio.c) */
+    u8 again;                       /* sent once more after a reset */
     struct ata_dev *d;
     u64 lba;                        /* the current command: n sectors at lba */
     u32 n, i, blk;                  /* i of them moved; blk sectors per block */
@@ -788,14 +791,74 @@ int ata_spin(u32 ms)
     return rq.result != 1 || !rq.async;
 }
 
-/* the request is given up */
+/* a command without data, polled (nIEN set); its error is no concern */
+static void simple_cmd(struct ata_dev *d, u8 count, u8 head, u8 cmd)
+{
+    select(d, head);
+    if (wait_idle(d->io) == 0xFF)
+        return;
+    outb(d->io + 2, count);
+    outb(d->io + 7, cmd);
+    delay400(d->ctl);
+    wait_idle(d->io);
+}
+
+/* A software reset (SRST) of channel ch: the drives drop the command they
+ * were at. Then the disks get back what the BIOS had set and a reset may
+ * undo: the CHS geometry and the block size of READ/WRITE MULTIPLE. 0, or
+ * -1 if they stay busy. Called with interrupts off. */
+static int reset_channel(u32 ch)
+{
+    u16 ctl = ctl_of(ch);
+    outb(ctl, 0x02 | 0x04);
+    chans[ch].nien = 2;
+    delay400(ctl);
+    for (u32 i = 0; i < 100; i++)
+        inb(ctl);                   /* SRST is held for 5 us at least */
+    outb(ctl, 0x02);
+    u32 t0 = vtd_ms();
+    while (vtd_ms() - t0 < 3)
+        ;                           /* the status counts 2 ms later */
+    while (inb(ctl) & ST_BSY)
+        if (vtd_ms() - t0 > RESET_MS)
+            return -1;
+    for (u32 i = 0; i < ata_count; i++) {
+        struct ata_dev *d = &ata[i];
+        if (ch_of(d->io) != ch)
+            continue;
+        if (d->spt && d->spt < 256 && d->heads && d->heads <= 16)
+            simple_cmd(d, (u8)d->spt, (u8)(d->heads - 1), 0x91);    /* INITIALIZE DEVICE PARAMETERS */
+        if (d->mult > 1)
+            simple_cmd(d, d->mult, 0, 0xC6);                        /* SET MULTIPLE MODE */
+    }
+    return 0;
+}
+
+/* The drive did not answer. The command may still be going in it: left
+ * alone, it would end later and the next request would get its data. So
+ * the channel is reset. A read or write is then sent once more, from the
+ * start of the command; else, and the second time, the request fails. */
 static void no_answer(void)
 {
-    kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), rq.phase);
-    if (rq.phase == PH_DMA)
+    u8 phase = rq.phase;
+    kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), phase);
+    if (phase == PH_DMA)
         outb(rq.d->bm, 0);
-    rq.phase = PH_IDLE;
-    rq.result = -2;
+    int dead = reset_channel(rq.ch);
+    if (dead)
+        kprintf("ata: channel %x stays busy after a reset\n", io_of(rq.ch));
+    if (!dead && !rq.again && (phase == PH_PIO_IN || phase == PH_PIO_OUT || phase == PH_DMA)) {
+        rq.again = 1;
+        if (phase != PH_DMA)
+            rq.p -= 512 * rq.i;     /* the blocks moved already */
+        rq.rest += rq.n;
+        rq.ready_at = 0;
+        int e = start_cmd();
+        rq.since = vtd_ms();
+        if (!e)
+            return;
+    }
+    finish(-2);
 }
 
 static int wait_req(void)
@@ -809,7 +872,8 @@ static int wait_req(void)
                 step();
                 t0 = vtd_ms();
             } else if (!(polls & 1023) && vtd_ms() - t0 > WAIT_MS) {
-                break;
+                no_answer();
+                t0 = vtd_ms();
             }
         }
     } else {
@@ -818,18 +882,21 @@ static int wait_req(void)
         ata_waiting++;
         u32 start = vtd_ms();
         while (rq.result == 1) {
-            if (vtd_ms() - start < SPIN_MS) {
+            u32 now = vtd_ms();
+            if (now - start < SPIN_MS || now - rq.since > ATA_REST_MS) {
                 for (u32 k = 0; k < 64 && rq.result == 1; k++) {
                     __asm__ volatile("sti; nop; nop; nop; nop; nop; nop; nop; nop; cli" ::: "memory");
                     inb(ctl_of(rq.ch)); /* the alternate status: an emulated drive may finish
                                          * its work only when the device is touched */
                 }
-                continue;
+                if (now - start < SPIN_MS)
+                    continue;
+            } else {
+                __asm__ volatile("sti; hlt; cli" ::: "memory");
             }
-            __asm__ volatile("sti; hlt; cli" ::: "memory");
             if (rq.result != 1)
                 break;
-            u32 now = vtd_ms();
+            now = vtd_ms();
             if (would_interrupt()) {
                 if (!rq.ready_at) {
                     rq.ready_at = now ? now : 1;
@@ -846,15 +913,13 @@ static int wait_req(void)
                         rq.since = now;
                 }
             } else if (now - rq.since > WAIT_MS) {
-                break;
+                no_answer();
             }
         }
         ata_waiting--;
         if (fl & EFL_IF)
             __asm__ volatile("sti");
     }
-    if (rq.result == 1)
-        no_answer();
     tell();
     return rq.result;
 }
@@ -936,6 +1001,7 @@ static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
     rq.async = (u8)async;
     rq.reported = 0;
     rq.told = 0;
+    rq.again = 0;
     rq.rd = (u8)(async && !write);
     rq.by_irq = (u8)(async ? chans[rq.ch].on : by_irq(rq.ch));
     rq.since = rq.began = vtd_ms();

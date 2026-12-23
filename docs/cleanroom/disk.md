@@ -75,9 +75,23 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   interrupt, say; the in-service register, OCW3 0Bh, tells). A request
   whose status says done but whose interrupt has not come for 20 ms is
   moved on by hand; after three such lost interrupts the channel is
-  polled for good (a line is logged). A drive that stays busy for 10 s
-  has failed the request. For a background request of a disk nobody waits
-  in the kernel, so the timer looks: after 100 ms without the interrupt, and after 10 s. No switch turns interrupts off.
+  polled for good (a line is logged). For a background request of a disk
+  nobody waits in the kernel, so the timer looks: after 100 ms without
+  the interrupt, and after 10 s. No switch turns interrupts off.
+- A drive that stays busy for 10 s did not answer (our choice). Its
+  command may still be going, and would end later: the next request would
+  then get the old command's data. So the channel gets a software reset
+  (SRST, bit 2 of the device control register, held for at least 5 us; the
+  status counts 2 ms after its end). The disks then get back what the BIOS
+  had set and a reset may undo: INITIALIZE DEVICE PARAMETERS (91h) with the
+  geometry in use, SET MULTIPLE MODE (C6h) with the block size of word 59.
+  A read or write is sent once more from the start of its command. If the
+  drive is still busy 5 s after the reset, or silent a second time, the
+  request fails. A FLUSH CACHE or an ATAPI packet fails after the reset.
+- Our choice: who waits for a drive for more than a second with nothing
+  else to run spins from then on instead of halting. QEMU's
+  `-icount sleep=off` jumps over a HLT to the next timer tick. All 10 s
+  could pass there while the host was still reading the sectors.
 - Our choice: when the Windows 98 port driver (`ESDI_506.PDR`, through
   IOS) takes a channel with an ATAPI device, the kernel gives that
   channel's IRQ back and turns its interrupt on (nIEN clear), as the BIOS
@@ -94,8 +108,8 @@ everything that is not a disk: program loading, PSPs, handles, devices.
 - READ MULTIPLE (C4h, EXT 29h) and WRITE MULTIPLE (C5h, EXT 39h) when
   word 59 says a block size is set (bit 8, bits 7-0 above 1): one DRQ per
   block of that many sectors, fewer waits for the drive. Our choice: the
-  setting is the BIOS's and is never changed (SET MULTIPLE MODE), since
-  the BIOS's own INT 13h may rely on it.
+  setting is the BIOS's and is never changed (after a reset SET MULTIPLE
+  MODE puts the same one back), since the BIOS's own INT 13h may rely on it.
 - PIO data moves 32 bits at a time where the controller takes that. The
   data register is 16 bits wide, but PCI and VESA local bus controllers
   split a 32-bit access at 1F0h into two transfers, and the bus access
