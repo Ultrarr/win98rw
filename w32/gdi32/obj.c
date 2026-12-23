@@ -1750,6 +1750,90 @@ static u32 pal_index(const struct dc *d, COLORREF c, int table)
 u32 pal_screen_index(const struct dc *d, COLORREF c) { return pal_index(d, c, 0); }
 u32 pal_table_index(const struct dc *d, COLORREF c) { return pal_index(d, c & 0xFFFFFF, 1); }
 
+/* the entry of p nearest to c, the first of equals */
+static u32 pal_entry(const struct gpal *p, COLORREF c)
+{
+    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c), best = 0;
+    u32 bd = ~0u;
+    for (int i = 0; i < p->n && bd; i++) {
+        int dg = g - p->e[i].peGreen;
+        u32 d = (u32)(dg * dg);
+        if (d >= bd)
+            continue;
+        int dr = r - p->e[i].peRed, db = b - p->e[i].peBlue;
+        d += (u32)(dr * dr + db * db);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return (u32)best;
+}
+
+static const struct gpal *dc_palette(const struct dc *d)
+{
+    struct gpal *p = d && d->pal ? pal(d->pal) : NULL;
+    return p && p->n ? p : pal(stock(DEFAULT_PALETTE));
+}
+
+/* The colours of a bitmap like the 8-bit screen under the DC's palette: its
+ * entries where RealizePalette puts them. At the places it leaves alone SE
+ * has black, here is what the screen shows. */
+void pal_view(const struct dc *d, RGBQUAD *q)
+{
+    struct gpal *p = (struct gpal *)dc_palette(d);
+    memcpy(q, screen_pal, sizeof screen_pal);
+    if (p == pal(stock(DEFAULT_PALETTE)))
+        return;
+    pal_place(p);
+    for (int i = 0; i < p->n; i++)
+        if (p->own[i])
+            q[p->slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+}
+
+int pal_colors(const struct dc *d, RGBQUAD *q, int most)
+{
+    const struct gpal *p = dc_palette(d);
+    for (int i = 0; i < p->n && p->n <= most; i++)
+        q[i] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+    return p->n;
+}
+
+/* The colour table that GetDIBits writes with DIB_PAL_COLORS (docs/cleanroom/colours.md):
+ * for each colour the nearest entry of the DC's palette. screen: they are
+ * the 256 of the hardware palette, and each one says which entry
+ * RealizePalette puts there, the first of several, 0 for none. */
+void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w)
+{
+    struct gpal *p = (struct gpal *)dc_palette(d);
+    if (screen) {
+        memset(w, 0, 512);
+        int own = p != pal(stock(DEFAULT_PALETTE));
+        if (own)
+            pal_place(p);
+        for (int i = p->n - 1; i >= 0; i--)
+            w[own ? p->slot[i] : i < 10 ? i : 236 + i] = (WORD)i;
+        return;
+    }
+    /* 256 colours take 65536 distances: a picture fetched in strips asks again
+     * for the same ones */
+    static struct { volatile LONG busy; int n, palette; RGBQUAD q[256]; PALETTEENTRY e[256]; WORD w[256]; } last;
+    int keep = n == 256 && !__sync_lock_test_and_set(&last.busy, 1);
+    if (keep && last.n == n && last.palette == p->n && !memcmp(last.q, q, sizeof last.q) &&
+        !memcmp(last.e, p->e, (unsigned)p->n * sizeof *p->e)) {
+        memcpy(w, last.w, sizeof last.w);
+    } else {
+        for (int i = 0; i < n; i++)
+            w[i] = (WORD)pal_entry(p, rq_rgb(&q[i]));
+        if (keep) {
+            last.n = n;
+            last.palette = p->n;
+            memcpy(last.q, q, sizeof last.q);
+            memcpy(last.e, p->e, (unsigned)p->n * sizeof *p->e);
+            memcpy(last.w, w, sizeof last.w);
+        }
+    }
+    if (keep)
+        __sync_lock_release(&last.busy);
+}
+
 /* the entries of q that differ from the hardware palette go there: the DAC
  * and the colour caches stay as they are when nothing changes (programs
  * realize their palette at every paint) */
@@ -1976,14 +2060,7 @@ EXPORT UINT WINAPI GetNearestPaletteIndex(HPALETTE h, COLORREF c)
     struct gpal *p = pal(h);
     if (!p || !p->n)
         return CLR_INVALID;
-    UINT best = 0;
-    u32 bd = ~0u;
-    for (int i = 0; i < p->n; i++) {
-        int dr = GetRValue(c) - p->e[i].peRed, dg = GetGValue(c) - p->e[i].peGreen, db = GetBValue(c) - p->e[i].peBlue;
-        u32 dd = (u32)(dr * dr + dg * dg + db * db);
-        if (dd < bd) { bd = dd; best = (UINT)i; }
-    }
-    return best;
+    return pal_entry(p, c);
 }
 EXPORT BOOL WINAPI UpdateColors(HDC h) { return TRUE; }
 

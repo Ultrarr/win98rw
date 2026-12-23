@@ -333,6 +333,9 @@ int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in fo
 u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
 const u8 *pal_cells(const struct dc *d);
 u32 pal_table_index(const struct dc *d, COLORREF c);    /* the same for a colour of a colour table */
+void pal_view(const struct dc *d, RGBQUAD *q);        /* the 256 colours of a bitmap like the 8-bit screen in d */
+int pal_colors(const struct dc *d, RGBQUAD *q, int most);     /* how many entries its palette has; into q if there are not more */
+void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w);      /* GetDIBits' table with DIB_PAL_COLORS */
 void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gone */
 struct gobj {
     u8 type, stock;
