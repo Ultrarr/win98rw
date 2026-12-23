@@ -839,6 +839,7 @@ void proc_exit(u32 code)
     if (me == procs)
         k32_exit_to_dos(code & 0xFF);
     dbg_process_exit(code);             /* its debugger, while its threads are still there */
+    me->ending = 1;
     thread_kill_others(me, code);
     proc_end(me, code);
     struct thread *t = k32_self();
@@ -846,6 +847,25 @@ void proc_exit(u32 code)
     t->exit_code = code;
     t->state = T_DONE;
     k32_reap_due = 1;
+    vcall(W98RW_THREAD_EXIT, &code, NULL);          /* does not return */
+    k32_exit_to_dos(code & 0xFF);
+}
+
+/* proc_exit itself faulted: what it has not given back stays, but the
+ * process is over for those who wait for it, and the others go on */
+void proc_abandon(u32 code)
+{
+    struct proc *me = cur;
+    struct thread *t = k32_self();
+    if (me == procs)
+        k32_exit_to_dos(code & 0xFF);
+    thread_stop_others(me, code);
+    me->exit_code = code;
+    me->state = P_DONE;
+    t->exit_code = code;
+    t->state = T_DONE;
+    k32_reap_due = 1;
+    obj_wake();
     vcall(W98RW_THREAD_EXIT, &code, NULL);          /* does not return */
     k32_exit_to_dos(code & 0xFF);
 }

@@ -180,6 +180,7 @@ struct proc {
     u8 tls_used[TLS_SLOTS];
     u32 tls_start, tls_raw, tls_size;    /* relocated EXE template, including zero fill in tls_size */
     u8 in_hooks;                /* running the idle hooks */
+    u8 ending;                  /* in proc_exit: no code of the program runs any more */
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     UINT error_mode;            /* SetErrorMode */
     DWORD prio_class;           /* SetPriorityClass (0: normal) */
@@ -280,6 +281,7 @@ void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31
 void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */
 void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
+void thread_stop_others(struct proc *p, u32 code);  /* the same without a word to USER32 or a debugger */
 void thread_freeze(struct thread *t, int on);   /* debug.c: stopped (on) or let go for a debugger */
 struct thread *thread_by_tid(u32 tid);      /* proc.c: a running thread, or NULL */
 
@@ -314,6 +316,7 @@ struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error
 extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
 extern int spawn_std_set;
 void proc_exit(u32 code) __attribute__((noreturn));
+void __attribute__((noreturn)) proc_abandon(u32 code);   /* a fault in proc_exit: end now, whatever is left */
 void proc_kill(struct proc *p, u32 code);
 void proc_release(struct proc *p);  /* a handle to it is closed */
 void *shared_alloc(u32 size, u32 *handle);

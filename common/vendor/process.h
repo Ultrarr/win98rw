@@ -43,4 +43,7 @@
 #define W98RW_FMAP_TOUCH               0x326
 #define W98RW_TAKE_TURN                0x327
 
+/* The size of the spare stack whose top W98RW_SET_EXCEPTION_HANDLER gets in ECX. */
+#define W98RW_SPARE_STACK              0x4000
+
 #endif

@@ -98,7 +98,7 @@ static void kill_kernel_thread(struct thread *t)
     k32_vcall(W98RW_THREAD_TERMINATE, &k, NULL, NULL, NULL, NULL);
 }
 
-void thread_kill_others(struct proc *p, u32 code)
+static void stop_others(struct proc *p, u32 code, int tell)
 {
     struct thread *me = k32_self();
     for (u32 i = 0; i < threads_top; i++) {
@@ -108,11 +108,16 @@ void thread_kill_others(struct proc *p, u32 code)
             t->exit_code = code;
             t->state = T_DONE;
             k32_reap_due = 1;
+            if (!tell)
+                continue;
             user_thread_end(t->tid);    /* its windows, before the process's */
             dbg_thread_gone(t);         /* the processes it debugged */
         }
     }
 }
+
+void thread_kill_others(struct proc *p, u32 code) { stop_others(p, code, 1); }
+void thread_stop_others(struct proc *p, u32 code) { stop_others(p, code, 0); }
 
 static struct thread *thread_of(HANDLE h)
 {

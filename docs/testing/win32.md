@@ -200,6 +200,48 @@ MEM_RESERVE and PAGE_NOACCESS. A plain 3000h request for 28h bytes
 returned 00750000h. The addresses illustrate placement on that boot.
 win98rw uses its own [shared arena](../STRUCTURE.md#address-space).
 
+## The end of a program
+
+`EXITPROB.EXE` (`tools/exitprobe/exitprobe.c`, built by `make images`)
+starts itself once for each case. The child makes a frame window with a
+child window and an owned one, ends in the way of the case and counts the
+messages its window procedure still gets in a file mapping. The parent
+looks at the exit code, for windows left behind and whether a window of
+its own still answers. `/T` keeps the log on port E9h only, `/O5` runs
+case 5 alone. `make test-exit` runs it. On Windows 98 set
+`run=C:\EXITPROB.EXE` in `WIN.INI` and read `C:\EXITPROB.LOG`.
+
+Compared on 23 December with Windows 98 SE (QuickInstall, QEMU, Pentium
+MMX, 64 MiB). win98rw ran as the 486 build with 20 MiB. "Before" is
+main at e10c972b.
+
+| Case | SE | Before | Now |
+|---|---|---|---|
+| 1, 2: `ExitProcess`, `TerminateProcess` of itself | no messages | 22, `WM_DESTROY` among them | no messages |
+| 3: access violation | no messages, exit code FFFFFFFFh | 22 messages, C0000005h | no messages, C0000005h |
+| 4, 5: stack overflow by nested `SendMessage`, by recursion | no messages, FFFFFFFFh | the program ends with C00000FDh; 22 messages in case 5 | no messages, C00000FDh |
+| 6: overflow, and the procedure answers every message with another | no messages, FFFFFFFFh | page fault below the spare stack, **all of Windows ends** | no messages, C00000FDh |
+| 7, 9: overflow with `SetUnhandledExceptionFilter` | the filter gets C00000FDh | not reached | the filter is not called |
+| 8: overflow in a second thread | no messages, FFFFFFFFh | not reached | no messages, C00000FDh |
+| 10: a thread with windows ends, the process goes on | no messages | not reached | no messages |
+
+How it works now:
+
+- USER32 (`end_windows` in `wnd.c`) gives the windows of what ended to
+  `DefWindowProc` before it destroys them.
+- The kernel delivers an exception that does not fit on the thread's stack
+  on KERNEL32's spare stack, of which there is one. KERNEL32 leaves it at
+  once for the top of the thread's own stack (`end_on_fresh_stack` in
+  `exc.c`), so the next program can have it. More than four exceptions
+  inside each other end the same way. DLLs are detached there as in any
+  `ExitProcess`.
+- A fault of our own code while a process ends (`proc_abandon`) gives up
+  the rest of the clean-up and ends the process.
+
+Still different from SE: the program's handlers and filter are not asked
+about a stack overflow, there is no error box for one, and the exit code
+is the exception's.
+
 ## Heap damage
 
 W32TEST 111–117 exercises empty heaps, partially committed arenas,

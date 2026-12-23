@@ -52,6 +52,9 @@ case $suite in
     dosloop)
         run=('W32RUN DOSCYCLE')
         expect=('DOSCYCLE: PASS') ;;
+    exit)
+        run=('W32RUN EXITPROB /T')
+        expect=('EXITPROB: PASS') ;;
     user32-edit)
         run=('W32RUN GUITEST /T /C:edit')
         expect=('GUITEST: EDIT: PASS') ;;
