@@ -754,7 +754,7 @@ static void set_bar(struct lv *v, int bar, int need, int total, int page, int po
 
 static void header_scroll(struct lv *v)
 {
-    if (v->hdr)
+    if (v->hdr && v->hdrpos != v->hpos)     /* it draws itself again */
         SendMessageA(v->hdr, WM_USER + 300, v->hdrpos = v->hpos, 0);
 }
 

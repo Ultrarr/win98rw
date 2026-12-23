@@ -797,8 +797,14 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
     if (GetActiveWindow() == h) {
         if (owner)
             SetActiveWindow(owner);
-        else if ((w = W(h)) != NULL)
-            activate_next(w);
+        else if ((w = W(h)) != NULL) {
+            /* back to the window of this thread that was active before */
+            struct wnd *o = W(prev_active);
+            if (o && o->tid == w->tid && ISVIS(o) && !(o->style & WS_DISABLED) && !o->iconic)
+                activate(o, 0);
+            else
+                activate_next(w);
+        }
     }
     return TRUE;
 }
@@ -1211,7 +1217,41 @@ EXPORT BOOL WINAPI MapDialogRect(HWND h, RECT *r)
 #define MB_UNITS_UP(px) (((px) * 8 + 12) / 13)
 #define MB_PIXELS(du) (((du) * 13 + 4) / 8)
 
-struct mbox { LPCSTR text; UINT type; int ids[3], n; };
+struct mbox {
+    LPCSTR text;
+    UINT type;
+    int ids[3], n;
+    HWND *held;                         /* the windows an MB_TASKMODAL box disabled */
+    int nheld;
+};
+
+/* MB_TASKMODAL without an owner takes the input from every top-level window
+ * of the calling thread; one that was disabled before stays so afterwards. */
+static void task_hold(struct mbox *b)
+{
+    int max = 0;
+    for (struct wnd *w = desktop->child; w; w = w->next)
+        max += w->tid == MET() && !(w->style & WS_DISABLED);
+    if (!max || !(b->held = mem_alloc_raw((unsigned)max * sizeof *b->held)))
+        return;
+    for (struct wnd *w = desktop->child; w && b->nheld < max; w = w->next)
+        if (w->tid == MET() && !(w->style & WS_DISABLED))
+            b->held[b->nheld++] = w->h;
+    for (int i = 0; i < b->nheld; i++)
+        EnableWindow(b->held[i], FALSE);
+}
+
+static void task_release(struct mbox *b)
+{
+    HWND *held = b->held;
+    int n = b->nheld;
+    b->held = NULL;                     /* WM_ENABLE may end the box again */
+    b->nheld = 0;
+    for (int i = 0; i < n; i++)
+        EnableWindow(held[i], TRUE);
+    if (held)
+        mem_free(held);
+}
 
 static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -1223,8 +1263,10 @@ static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             ok |= b->ids[i] == id;
         if (id == IDCANCEL && !ok && b && b->n == 1 && b->ids[0] == IDOK)
             id = IDOK, ok = 1;          /* Esc closes an OK-only box */
-        if (ok)
+        if (ok) {
+            task_release(b);            /* first, so that one of them can be active next */
             EndDialog(h, id);
+        }
         return TRUE;
     }
     return FALSE;
@@ -1240,14 +1282,17 @@ static const char *btn_name(int id, WORD lang)
     case IDIGNORE: return ui_text(UI_IGNORE, lang);
     case IDYES: return ui_text(UI_YES, lang);
     case IDNO: return ui_text(UI_NO, lang);
+    case IDCLOSE: return ui_text(UI_CLOSE_BUTTON, lang);
     }
     return "";
 }
 
+static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang);
+
 EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT type, WORD lang)
 {
     wnd_init();
-    struct mbox b = { text ? text : "", type, { 0 }, 0 };
+    struct mbox b = { text ? text : "", type, .n = 0 };
     /* on the debug console too: a box behind a full-screen game is
      * otherwise invisible */
     dbgout("user32: MessageBox \"%s\": %s\n", caption ? caption : "", b.text);
@@ -1260,8 +1305,41 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     default: b.ids[0] = IDOK; b.n = 1; break;
     }
     int def = (int)((type & MB_DEFMASK) >> 8);
-    if (def >= b.n)
-        def = 0;
+    return box_run(owner, b, caption, def < b.n ? def : 0, lang);
+}
+
+/* USER's SysErrorBox (16-bit, w16/user16.c): up to three buttons of any
+ * kind, SEB_* with 8000h for the default one. Returns which, 1 to 3. */
+EXPORT int WINAPI W98RW_SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UINT b3)
+{
+    static const u8 ids[] = { 0, IDOK, IDCANCEL, IDYES, IDNO, IDRETRY, IDABORT, IDIGNORE, IDCLOSE };
+    UINT s[3] = { b1, b2, b3 };
+    int def = 0, place[3];
+    wnd_init();
+    struct mbox b = { text ? text : "", MB_SYSTEMMODAL, .n = 0 };
+    dbgout("user32: SysErrorBox \"%s\": %s\n", caption ? caption : "", b.text);
+    for (int i = 0; i < 3; i++) {
+        UINT k = s[i] & 0xF;
+        if (!k || k >= sizeof ids)
+            continue;
+        if (s[i] & 0x8000)
+            def = b.n;
+        place[b.n] = i + 1;
+        b.ids[b.n++] = ids[k];
+    }
+    if (!b.n)
+        return 0;
+    int r = box_run(NULL, b, caption, def, 0);
+    for (int i = 0; i < b.n; i++)
+        if (b.ids[i] == r)
+            return place[i];
+    return 0;
+}
+
+/* The box itself: button def is the default one; returns the id pressed. */
+static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang)
+{
+    UINT type = b.type;
     /* measure the text */
     HDC dc = GetDC(NULL);
     HFONT font = message_font();
@@ -1293,11 +1371,14 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     if (!caption)
         caption = ui_text(UI_ERROR, lang);
     int locked = dlg_lock_owner(owner);
+    if (!owner && (type & MB_MODEMASK) == MB_TASKMODAL)
+        task_hold(&b);
     HWND dlg = CreateWindowExA(exstyle, "#32770", caption, style,
                                (scr_w - cw) / 2, (scr_h - ch) / 2 - 4, ww, wh, owner, NULL, NULL, NULL);
     if (!dlg) {
         if (locked == 1)
             EnableWindow(owner, TRUE);
+        task_release(&b);
         return 0;
     }
     SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
@@ -1329,7 +1410,9 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     if (defb)
         SetFocus(defb);
     MessageBeep(type & MB_ICONMASK);
-    return (int)modal_loop(dlg, owner, 0);
+    int r = (int)modal_loop(dlg, owner, 0);
+    task_release(&b);                   /* the box went without a button: WM_QUIT, DestroyWindow */
+    return r;
 }
 
 EXPORT int WINAPI MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type)

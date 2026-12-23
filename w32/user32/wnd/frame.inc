@@ -33,6 +33,13 @@ static HICON caption_icon(struct wnd *w)
     return h;
 }
 
+/* the icon of a maximized MDI child in the frame's menu bar: always one */
+HICON mdi_icon(struct wnd *w)
+{
+    HICON h = w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
+    return h ? h : LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+}
+
 static void caption_icon_rect(struct wnd *w, RECT *r)
 {
     int b = border_w(w), n = GetSystemMetrics(SM_CXSMICON), y = b + (cap_h(w) - 1 - n) / 2;
@@ -79,9 +86,16 @@ void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 
 /* a title button with its sign, greyed when it does nothing; its light edge
  * is the outer one */
-static void title_button(HDC dc, const RECT *r, int kind, int works)
+void title_button(HDC dc, const RECT *r, int kind, int works, int pressed)
 {
     RECT f = *r;
+    if (pressed) {
+        FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
+        draw_edge(dc, &f, EDGE_SUNKEN, BF_RECT);
+        rc_off(&f, 1, 1);
+        title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), GetStockObject(BLACK_BRUSH));
+        return;
+    }
     FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
     dot(dc, f.left, f.top, f.right - f.left, 1, sysbrush(COLOR_BTNHIGHLIGHT));
     dot(dc, f.left, f.top, 1, f.bottom - f.top, sysbrush(COLOR_BTNHIGHLIGHT));
@@ -183,10 +197,10 @@ static void nc_draw_all(struct wnd *w, enum caption as)
         DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
         if (buttons) {
-            title_button(dc, &cl, 0, !sysmenu_no_close(w->h));
+            title_button(dc, &cl, 0, !sysmenu_no_close(w->h), 0);
             if (!rc_empty(&mx)) {       /* both are there when the window has one of them */
-                title_button(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, (w->style & WS_MAXIMIZEBOX) != 0);
-                title_button(dc, &mn, w->iconic ? 3 : 2, (w->style & WS_MINIMIZEBOX) != 0);
+                title_button(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, (w->style & WS_MAXIMIZEBOX) != 0, 0);
+                title_button(dc, &mn, w->iconic ? 3 : 2, (w->style & WS_MINIMIZEBOX) != 0, 0);
             }
         }
         r.top = cap.bottom + 1;
@@ -200,6 +214,7 @@ static void nc_draw_all(struct wnd *w, enum caption as)
         RECT mb = r;
         mb.bottom = mb.top + mh - 1;
         menu_bar_draw(w, dc, &mb);
+        dot(dc, mb.left, mb.bottom, mb.right - mb.left, 1, sysbrush(COLOR_BTNFACE));    /* the line below it */
         r.top += mh;
     }
     if (w->exstyle & WS_EX_CLIENTEDGE) {

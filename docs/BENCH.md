@@ -241,7 +241,8 @@ these do not.
 | System Win32 DLLs in memory | 1,224 KB | 1,208 KB | 1,208 KB |
 | Kernel image (VMM32.VXD / W98RW.SYS) | 675 KB | 648 KB | 664 KB |
 
-Every row but one is ahead of Windows 98: writing 256 KB to a new file is
+Every row but one is ahead of Windows 98: writing 256 KB to a new file
+([ahead again since #624](#writing-256-kb-ahead-again)) is
 7 % behind on the 486 and 13 % on the Pentium MMX (there are no Windows 98
 file numbers for the Pentium III). A second full run of the same code
 gave the same 486 and Pentium III numbers to the displayed digit, except
@@ -278,7 +279,8 @@ exist for the 486 and Pentium MMX profiles.
 
 Every file call is faster than on Windows 98: opening a file and listing a
 folder by about 35 %, small files by more than half, reading by a third
-and writing a large file by 1 to 4 %. Writing a large file is close because
+and writing a large file by 1 to 4 % (6 to 10 % since
+[#624](#writing-256-kb-ahead-again)). Writing a large file is close because
 both systems copy the data into their cache; win98rw also links the new
 clusters into the FAT as it goes, a run of clusters at a time (Windows 98
 allocates later). Write-back itself runs in the background (at most 64
@@ -296,6 +298,39 @@ kernel's scheduler hint page (vendor API 31Ch) and enters the kernel only
 when another thread could run, so a `Sleep(0)` on the idle desktop costs
 about 60 instructions. The rest is the timer tick and the disk cache
 writing back what the probe wrote before it measured.
+
+### Writing 256 KB, ahead again
+
+By 23 December the row had fallen behind Windows 98. The full CI runs of
+`main` show steps, not one change; the last column is the full run of #624.
+
+| | Windows 98 | 15 Dec | 16 Dec | 22 Dec | 23 Dec | #624 |
+|---|---:|---:|---:|---:|---:|---:|
+| 486 | 10.7 ms | 10.2 ms | 10.5 ms | 10.6 ms | 11.4 ms | 9.7 ms |
+| Pentium MMX | 2.7 ms | 2.6 ms | 2.7 ms | 2.8 ms | 3.0 ms | 2.5 ms |
+
+[`qprof.sh`](../scripts/qprof.sh), phase 11, Pentium MMX profile, local
+QEMU 8.2: 333,206 instructions for the 64 calls on 15 December, 379,660
+on 23 December, 316,118 with #624. What was added to every 4 KB call:
+
+- how much memory the cache may borrow, asked twice, and whether the write
+  goes past the cache (#604, #610): 10,000;
+- the clock, read twice (#604, #610): 4,700;
+- the checks for room and for others that compute (#587, #610): 3,500;
+- more kinds of handle in KERNEL32's `WriteFile`: 8,000;
+- many small ones for the rest.
+
+Now free memory is looked at only once half of the cache is changed, the
+clock is read only for a write that may go past the cache, a file knows the
+run of clusters it was just given and does not read the FAT for each, a FAT
+sector is marked changed once per run, and a cached sector is found and
+overwritten in fewer instructions. The other rows did not move by more than
+2 % against `main`, but for the 486 boot row, which [moves with the host](#results).
+
+What the earlier changes were for still holds: `diskfault.sh` passed in all
+four parts, FLUSHGAP's gaps are 1 to 5 ms before and after, and 5 MB written
+next to a busy thread on 8 MiB (WRITESPD `memory`, slow disk) take 4.7 to
+4.8 s against 4.7 to 4.9 s before.
 
 ### The disk by interrupt
 
@@ -4620,8 +4655,8 @@ A list view of 1000 items, in ms (the counts are the steps of one operation):
 - **The scroll range** of an icon view needs the place of every item. It is kept until an item, a size or the view changes,
   and items above and below the painted rows are skipped by their position.
 - **The masks of icons** go out four pixels at a time (below), which all the paintings gain from.
-- **Left:** a report takes up to 32% longer than on SE for single lines, 19% for pages, and a list up to 14%. The time is
-  spread over DCs, texts and pictures, and SE moves the pixels with the display chip, where the bench has a plain frame buffer.
+- **Left then:** a report takes up to 32% longer than on SE for single lines, 19% for pages, and a list up to 14%. The time is
+  spread over DCs, texts and pictures, and SE moves the pixels with the display chip, where the bench has a plain frame buffer. [Since](#curves-and-reports-again) a report is faster than on SE line by line.
 
 Drawing on a 32-bit DIB section, where the display driver does not help SE, in µs for one call:
 
@@ -4660,7 +4695,8 @@ Drawing on a 32-bit DIB section, where the display driver does not help SE, in �
 - **Regions** are combined without copying: rows only one of the two has go over as they are.
 - **Bitmaps of 1 bit** are drawn half a byte at a time from a table of 16 entries. AND, OR and XOR of equal formats go by dwords.
 - **What was faster than SE already** (ellipses and their regions, clipping) is a control. Elliptic regions share the faster code.
-- **Left:** curves take 1.4 to 1.5 times as long as on SE (3.7 to 4 times before), pies, polygon regions and `CombineRgn` 14 to 16% longer.
+- **Left then:** curves take 1.4 to 1.5 times as long as on SE (3.7 to 4 times before), pies, polygon regions and `CombineRgn` 14 to 16% longer.
+  [Since then](#curves-and-reports-again) all of them are faster than on SE.
   On the screen SE leaves small rectangles, monochrome bitmaps and fills through a region to the Cirrus chip.
 - **The same pixels.** 30000 random calls (curves, polygons, arcs, regions, paths, 1-bit bitmaps, blits onto themselves, with clip regions,
   raster operations and coordinates up to ±200000) gave the same pixels, regions and answers on main and now at 1, 4, 8, 16, 24 and 32 bits a pixel. The list view
@@ -4669,6 +4705,83 @@ Drawing on a 32-bit DIB section, where the display driver does not help SE, in �
   blits 488 ms (1051), 2000 lines and 2000 rectangles within 7% of main.
 - **Compatibility.** `test-gdi32`, `test-user32`, the main and display runs on the 486 and the system runs pass. The Wine tests of
   GDI32 and of COMCTL32's list view, tree view, header, tab, tool bar and image lists have no new failure. Not run: a physical 486.
+
+### Curves and reports again
+
+What [the section above](#scrolled-lists-and-curves) left slower than Windows 98 SE, with the same probes on the same 486 (main `c6929c2`; for
+the lists, whose code had not changed since, `efd6ffa`). Drawing on a 32-bit DIB section, in µs for one call:
+
+| Call | main | Now | SE |
+|---|---:|---:|---:|
+| `PolyBezier` across 300×200 | 437 | 240 | 289 |
+| `PolyBezier`, 30 pixels | 156 | 88 | 113 |
+| `FlattenPath` | 228 | 177 | 217 |
+| `StrokePath`, a star and a curve | 836 | 650 | 824 |
+| `Pie` 150×150 | 2398 | 2009 | 2099 |
+| `CreatePolygonRgn`, a star | 1546 | 1070 | 1331 |
+| `CombineRgn`, an ellipse and 60 rectangles | 1657 | 1332 | 1456 |
+| `CreateEllipticRgn` 150×150 | 574 | 345 | – |
+| `CreateEllipticRgn` 150×150 and `FillRgn` | 1691 | 1462 | 4423 |
+| `CreateRoundRectRgn` and `FillRgn` | 1021 | 971 | 1673 |
+| `Polygon`, a star | 1941 | 1505 | 2316 |
+| `FillPath`, a star | 1689 | 1327 | 2285 |
+| `FillPath`, a curve | 1302 | 1215 | 1736 |
+| `Arc` 150×150 | 754 | 711 | 767 |
+| `LineTo`, 190 rows | 76 | 72 | 77 |
+| `Rectangle` 50×30 | 125 | 113 | 114 |
+| `Ellipse` 150×150 (control) | 2853 | 2853 | 4010 |
+| `PatBlt` through 60 rectangles (control) | 1498 | 1498 | 1996 |
+
+A report of 1000 items, in ms:
+
+| Operation | main | Now | SE |
+|---|---:|---:|---:|
+| 30 lines down | 71.5 | 42.9 | 60.0 |
+| 30 times a line down and up | 170 | 89.6 | 104 |
+| 5 pages | 60.9 | 54.3 | 48.9 |
+
+- **Curves** are walked with differences (`curve_small` in [path.c](../w32/gdi32/path.c)): the lines all halving ends in are equally
+  long steps of the parameter, so each next point is three additions in whole numbers. The points are those of halving.
+  1560 of 2.8 million random curves are too large for 32 bits and still go by floating point.
+- **Lines between the points** go straight into the bitmap one after another, without the set-up of a single `LineTo`.
+- **Polygon rows** where no edge begins, ends or crosses another take their spans from the edges as they are.
+  A region is built from these rows without a list in between, and equal rows become one band at once.
+- **Pies and elliptic regions** take each row's ends from the ellipse's own table.
+- **`CombineRgn`** estimates its memory as it goes and hands its list over instead of copying it.
+- **A report** sent its header a layout message for every line, though only sideways scrolling moves it, and the header was
+  drawn again. The scroll bar drew its whole track. Now only the part that the thumb uncovered is drawn, which the other views gain
+  from too (30 lines down in the small icon view 128 → 112 ms).
+- **Left:** pages of a report take 11% longer than on SE, single lines of a list view up to 4%, its pages 5%. No part stands out: a page is all
+  new rows, and their time goes to the texts, small pictures and DCs of each cell. SE draws them with the display chip, where the
+  bench has a plain frame buffer.
+- **The same pixels.** [DRAWSUM](testing/win32.md#speed-of-lists-and-curves) gives the same sums with both GDI32 in 324000 random calls at 1, 4, 8, 16, 24 and
+  32 bits a pixel, and 31.5 million points of random curves are equal. With one rounding made wrong on purpose 548 of 600 sums differ.
+- **Others wait no longer.** The longest pauses of GDIGAP are within 2 ms of main's.
+- **`gdi32:bitmap`** of the Wine tests ran into its limit of 6 minutes. It neither hung nor drew slowly: it prints 348000 failures through an
+  unbuffered `stdout`, and MSVCRT wrote every character with its own `WriteFile`. The `printf` functions, `fwrite` and `fputs`
+  now write what one call has at once, and the test ends after 25 s. CRTTEST check 37 looks at the file after each such call.
+- **Compatibility.** All groups of `test-qemu.sh` pass on the 486, Pentium MMX and Pentium III, and the Wine tests of GDI32 and COMCTL32 have no new
+  failure against main. Not run: a physical 486.
+
+### Small holes in a heap
+
+Since [#614](https://github.com/Ultrarr/win98rw/pull/614) filling a sorted list with 1000 strings took half as long again. USER32's list box had not
+changed. The settings USER32 now reads at the start leave a hole of a few bytes near the front of the shared heap, and `HeapAlloc`
+([mem.c](../w32/kernel32/mem.c)) began each search at the first free block of any size: every string walked over all the blocks made
+since. A profile (`qprof`) counted 0.27 million instructions in `HeapAlloc` before #614 and 10.6 million after, for the 1000 strings.
+
+The heap now remembers where to start for each of eight sizes (16 bytes to 1 KiB), so a small hole holds up only requests that may fit in it.
+The block found is the same as before. [WNDGAP](testing/win32.md#pauses-in-window-operations) (`-icount shift=5`, 486 with 20 MiB, QEMU 8.2.2, GCC 13), in ms:
+
+| Operation | Before #614 | main | Now | SE |
+|---|---:|---:|---:|---:|
+| 1000 strings into a sorted list | 356 | 510 | 346 | 592 |
+| the list emptied | 8 | 8 | 14 | – |
+| 100 controls made | 78 | 80 | 75 | – |
+| 100 controls destroyed | 10 | 14 | 17 | – |
+| a menu of 300 items made and destroyed | 12 | 11 | 14 | – |
+
+The other 25 operations are level with main. A `HeapFree` costs about 6 µs more on this 486, for keeping the eight places right.
 
 ### DrawText black text
 

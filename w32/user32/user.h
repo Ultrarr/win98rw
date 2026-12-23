@@ -76,6 +76,8 @@ struct wnd {
     short sbthumb[2][2];            /* as last drawn: where the thumb starts and ends in the bar; */
     unsigned char sbseen[2];        /* 0: not known, else 1 + the disabled arrows, 80h: a thumb */
     unsigned char sbmade;           /* the window bars' info exists (the first Set*, as Windows 98) */
+    HMENU sysmenu;                  /* its own copy (GetSystemMenu) */
+    unsigned char mdi_bar;          /* a maximized MDI child: the frame's bar has its WS_SYSMENU */
     void *mdi;                      /* an MDI client's state (mdi.c), not in its extra bytes */
     DWORD pid;                      /* the process that made it (desktop: 0) */
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
@@ -113,6 +115,7 @@ struct wnd *paint_pending(struct wnd *from);
 extern int dos_screen;              /* msg.c: a DOS VM has the whole screen */
 void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
 void activate_next(struct wnd *closing);
+extern HWND prev_active;                /* what was active before active_w */
 void minmax_default(struct wnd *w, MINMAXINFO *mm);      /* WM_GETMINMAXINFO starts from it */
 DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from the others */
 void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */
@@ -225,6 +228,11 @@ int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
 void track_mouse(struct wnd *w, int hit);
 
+void title_button(HDC dc, const RECT *r, int kind, int works, int pressed);
+HICON mdi_icon(struct wnd *w);
+void menu_mdi_add(HMENU bar, struct wnd *kid);     /* menu.c: for mdi.c */
+void menu_mdi_remove(HMENU bar);
+void menu_swap_popup(HMENU bar, HMENU old, HMENU now);
 void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink);    /* close, maximize, minimize, restore */
 
 /* menus (menu.c) */
@@ -238,6 +246,8 @@ int sysmenu_no_close(HWND h);
 void menu_window_gone(struct wnd *w);
 void menu_register(void);
 void mdi_register(void);                /* mdi.c: MDICLIENT */
+WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids, int tile);  /* misc98.c */
+int arrange_step(void);
 int mdi_create_ex(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND client,
                   HINSTANCE inst, LPVOID param, HWND *made);
 HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND hparent,
@@ -247,6 +257,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 void sb_paint(struct wnd *w, int bar);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
 void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 up 1 down 2 left 3 right */
+void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 
 /* caret (ctl.c) */
@@ -284,9 +295,10 @@ void icons_end(DWORD pid);           /* res.c: a process ended */
 HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
 /* USER's own words in the user's language (lang.c); lang 0: the user's */
-enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,
+enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR, UI_CLOSE_BUTTON,
        UI_RESTORE, UI_MOVE, UI_SIZE, UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE,
-       UI_UNDO, UI_CUT, UI_COPY, UI_PASTE, UI_DELETE, UI_SELECT_ALL, UI_N };
+       UI_UNDO, UI_CUT, UI_COPY, UI_PASTE, UI_DELETE, UI_SELECT_ALL,
+       UI_MORE_WINDOWS, UI_SELECT_WINDOW, UI_N };
 const char *ui_text(int id, WORD lang);
 const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
 void clip_end(DWORD pid, DWORD tid);    /* draw.c: the clipboard is closed for a process or thread that ended */

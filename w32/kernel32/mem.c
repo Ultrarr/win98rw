@@ -368,14 +368,18 @@ struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without he
 /* One header per reservation, independent of the block links. Keep the
  * committed prefix so a heap walk never has to probe reserved pages. */
 struct arena { u32 handle, size, have; struct heap *owner; };
+/* The sizes HeapAlloc's search has a start of its own for: a small hole
+ * near the front must not keep every larger request walking from there. */
+#define FITS 8
+static const u16 fit_size[FITS] = { 16, 32, 48, 64, 96, 128, 256, 1024 };
 struct heap {                       /* at the start of a page of its own */
     u32 magic, flags;
     struct blk *first;
-    /* where HeapAlloc's first-fit search starts: no block before it in
-     * the list is free (NULL: from the first). Blocks that live as long as
-     * the system (windows, DCs, bitmaps in the shared heap) are not walked
-     * again on every allocation. */
-    struct blk *ff;
+    /* where HeapAlloc's first-fit search starts: no block before ff[i] in
+     * the list is free and has fit_size[i] bytes or more (NULL: not known).
+     * Blocks that live as long as the system (windows, DCs, bitmaps in the
+     * shared heap) are not walked again on every allocation. */
+    struct blk *ff[FITS];
     u32 handle;                     /* of this page */
     u32 narenas;
     struct arena *arenas[];
@@ -428,7 +432,8 @@ static struct blk *arena_new(struct heap *hp, u32 need)
     if (hp->first)
         hp->first->prev = b;
     hp->first = b;
-    hp->ff = NULL;                /* a free block at the head */
+    for (int i = 0; i < FITS; i++)
+        hp->ff[i] = b;            /* a free block at the head, larger than any fit_size */
     return b;
 }
 
@@ -470,7 +475,7 @@ EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
     hp->magic = HEAP_MAGIC;
     hp->flags = flags;
     hp->first = NULL;
-    hp->ff = NULL;
+    memset(hp->ff, 0, sizeof hp->ff);
     hp->handle = h;
     hp->narenas = 0;
     return (HANDLE)hp;
@@ -591,6 +596,42 @@ static void heap_used(struct blk *b, u32 n)
     ((u32 *)(b + 1))[(b->used + 3) / 4] = 0;
 }
 
+/* the last of the sizes that n bytes reach (n is 16 or more) */
+static int fit_of(u32 n)
+{
+    int i = FITS - 1;
+    while (n < fit_size[i])
+        i--;
+    return i;
+}
+
+/* where the search for a block of fit_size[i] or more starts. No block of
+ * a smaller size before a place: none of a larger one either. If the place
+ * is stale, from the first block. */
+static struct blk *fit_start(struct heap *hp, int i)
+{
+    while (i && !hp->ff[i])
+        i--;
+    struct blk *b = hp->ff[i];
+    return b && (b->prev ? b->prev->next == b : hp->first == b) ? b : hp->first;
+}
+
+/* is b, a block of arena a, before f in the list? The newest arena comes
+ * first, the blocks of one arena are in address order. */
+static int blk_before(const struct heap *hp, const struct arena *a, const struct blk *b, const struct blk *f)
+{
+    if ((u32)f - (u32)a < a->size)
+        return b < f;
+    for (u32 i = hp->narenas; i; i--) {
+        const struct arena *x = hp->arenas[i - 1];
+        if (x == a)
+            return 1;
+        if ((u32)f - (u32)x < x->size)
+            return 0;
+    }
+    return 1;                           /* a place in no arena is stale */
+}
+
 EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
 {
     MAKE_ROOM(n);
@@ -626,13 +667,10 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
     }
     u32 need = (n + HEAP_PAD + 15) & ~15u;
     u32 steps = 0;
+    int fit = fit_of(need);
     for (int pass = 0; pass < 2; pass++) {
         int seen_free = 0;
-        /* If the search hint is stale, restart at the first block. */
-        struct blk *st = hp->ff;
-        if (st && (st->prev ? st->prev->next != st : hp->first != st))
-            st = NULL;
-        for (struct blk *b = st ? st : hp->first; b; b = b->next) {
+        for (struct blk *b = fit_start(hp, fit); b; b = b->next) {
             /* a block list that loops (a program wrote over a header):
              * say so and fail, rather than spin in here for ever */
             if (++steps == 2000000) {
@@ -641,11 +679,11 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
                     (u32)b);
                 break;
             }
-            if (!blk_free(b))
+            if (!blk_free(b) || b->size < fit_size[fit])
                 continue;
             if (!seen_free) {
                 seen_free = 1;
-                hp->ff = b;             /* every block before it is in use */
+                hp->ff[fit] = b;        /* every block before it is in use or smaller */
             }
             if (b->size < need)
                 continue;
@@ -751,15 +789,11 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
 #endif
     b->used = BLK_FREE | b->size;       /* its body stays committed */
     struct heap *hp = (struct heap *)h;
-    /* the search's start stays before every free block: within one arena
-     * the list is in address order; with several, start from the first */
-    if (hp->ff && (b < hp->ff || hp->narenas > 1))
-        hp->ff = NULL;
+    struct blk *was = b, *gone = NULL;
     /* merge with free neighbours that are adjacent in memory */
     if (b->next && blk_free(b->next) && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
         struct blk *n = b->next;
-        if (hp->ff == n)
-            hp->ff = b;
+        gone = n;
         b->used += sizeof *n + blk_have(n);
         b->size += n->size + sizeof *n;
         b->next = n->next;
@@ -774,8 +808,6 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
     }
     if (b->prev && blk_free(b->prev) && (u8 *)(b->prev + 1) + b->prev->size == (u8 *)b) {
         struct blk *pv = b->prev;
-        if (hp->ff == b)
-            hp->ff = pv;
         if (blk_have(pv) == pv->size)
             pv->used += sizeof *b + blk_have(b);
         pv->size += b->size + sizeof *b;
@@ -785,6 +817,15 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
 #ifdef K32_HEAPCHECK
         memset((u8 *)b, 0xFE, sizeof *b + 8);
 #endif
+        b = pv;
+    }
+    /* the searches' starts stay in the list and before every free block
+     * they are for */
+    const struct arena *a = arena_of(hp, b);
+    for (int i = 0; i < FITS; i++) {
+        struct blk *f = hp->ff[i];
+        if (f && (f == was || f == gone || (b->size >= fit_size[i] && blk_before(hp, a, b, f))))
+            hp->ff[i] = b;
     }
     return TRUE;
 }
@@ -844,7 +885,10 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
     if (!hp || hp->narenas > HEAP_ARENAS)
         return FALSE;
     const struct blk *prev = NULL;
-    int found = !p, hint = !hp->ff;
+    int found = !p;
+    u32 hints = 0;                      /* the searches' starts that were passed */
+    for (int i = 0; i < FITS; i++)
+        hints |= (u32)!hp->ff[i] << i;
     for (u32 i = hp->narenas; i; i--) {
         const struct arena *a = hp->arenas[i - 1];
         if (!a || a->owner != hp || a->have < ARENA_FIRST || a->have > a->size ||
@@ -860,11 +904,12 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
             off += sizeof *b;
             if (!b->size || (b->size & 15) || b->size > a->size - off)
                 return FALSE;
-            if (b == hp->ff)
-                hint = 1;
+            for (int i = 0; i < FITS; i++)
+                hints |= (u32)(b == hp->ff[i]) << i;
             if (blk_free(b)) {
                 u32 have = a->have - off;
-                if (!hint || blk_have(b) != (have < b->size ? have : b->size))
+                u32 fits = (2u << fit_of(b->size)) - 1;
+                if ((hints & fits) != fits || blk_have(b) != (have < b->size ? have : b->size))
                     return FALSE;
             } else {
                 if (!b->used || b->used > b->size || b->size > a->have - off)
@@ -876,7 +921,7 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
             off += b->size;
         }
     }
-    return found && hint && !(prev ? prev->next : hp->first);
+    return found && hints == (1u << FITS) - 1 && !(prev ? prev->next : hp->first);
 }
 EXPORT SIZE_T WINAPI HeapCompact(HANDLE h, DWORD f) { (void)h; (void)f; return 0x100000; }
 

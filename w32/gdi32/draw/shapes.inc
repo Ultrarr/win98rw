@@ -376,25 +376,64 @@ static int er_span(const struct ell_rows *e, int y, int *x0, int *x1)
     return *x0 < *x1;
 }
 
+/* the rows from to to - 1, off from the sides of the box */
+static inline int ell_put(struct area *a, const struct ell_rows *e, int off, int from, int to)
+{
+    if (e->l + off >= e->r - 1 - off)
+        return 1;
+    if (a->n == a->cap && !area_room(a, a->n + 1))
+        return 0;
+    rc_set(&a->r[a->n++], e->l + off, e->t + from, e->r - 1 - off, e->t + to);
+    return 1;
+}
+
+/* What er_span says of a brush, the rows that are alike as one rectangle.
+ * The sides only come out down to row ry, are straight up to row last - ry
+ * and go in again from there, where the row below counts as well. */
+static int ell_area(struct area *a, const struct ell_rows *e)
+{
+    const u16 *edge = e->edge;
+    const int ry = e->ry, last = e->last;
+    int from = 0, off = edge[0];
+    if (!area_room(a, a->n + imin(2 * ry, 256)))
+        return 0;
+    for (int i = 1; i <= ry; i++) {
+        if (edge[i] == off)
+            continue;
+        if (!ell_put(a, e, off, from, i))
+            return 0;
+        from = i;
+        off = edge[i];
+    }
+    for (int k = ry; k > 0; k--) {
+        int in = imax(edge[k], edge[k - 1] - 1);
+        if (in == off)
+            continue;
+        if (from < last - k && !ell_put(a, e, off, from, last - k))
+            return 0;
+        from = last - k;
+        off = in;
+    }
+    return from >= last || ell_put(a, e, off, from, last);
+}
+
+/* the same for the ellipse in q, with gdi_ell_ring's edge of it */
+int gdi_ring_area(struct area *a, const RECT *q, const u16 *edge)
+{
+    struct ell_rows e;
+    e.l = q->left; e.t = q->top; e.r = q->right; e.b = q->bottom;
+    e.last = q->bottom - q->top - 1;
+    e.ry = e.last / 2;
+    e.brush = 1;
+    e.edge = (u16 *)edge;
+    return ell_area(a, &e);
+}
+
 /* a region's rows: what a brush fills */
 int gdi_ell_area(struct area *a, int l, int t, int r, int b, int cw, int ch)
 {
     struct ell_rows e;
-    int ok = er_init(&e, l, t, r, b, 1, cw, ch) && area_room(a, imin(2 * e.ry, 256)), was = -1;
-    for (int i = 0; ok && i < e.last; i++) {
-        int off = imax(inset(e.edge, e.ry, i, e.last), inset(e.edge, e.ry, i + 1, e.last) - 1);
-        int next = i + 1;
-        if (i >= e.ry && i + e.ry < e.last)     /* straight sides, or an ellipse's middle rows */
-            next = e.last - e.ry;
-        if (l + off >= r - 1 - off)
-            off = -1;
-        else if (off == was)
-            a->r[a->n - 1].bottom = t + next;
-        else
-            ok = area_put(a, l + off, t + i, r - 1 - off, t + next);
-        was = off;
-        i = next - 1;
-    }
+    int ok = er_init(&e, l, t, r, b, 1, cw, ch) && ell_area(a, &e);
     er_free(&e);
     return ok;
 }
@@ -506,12 +545,28 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     return TRUE;
 }
 
+/* a row's pixels from x down to to, and from x up to before to */
+static inline POINT *ring_left(POINT *o, int x, int to, int y)
+{
+    for (; x >= to; x--, o++)
+        o->x = x, o->y = y;
+    return o;
+}
+static inline POINT *ring_right(POINT *o, int x, int to, int y)
+{
+    for (; x < to; x++, o++)
+        o->x = x, o->y = y;
+    return o;
+}
+
 /* The pixels of the 1-pixel outline Ellipse (or RoundRect with device
  * corners cw x ch, cw > 0) draws in the device box q, in order
  * counterclockwise on screen, starting from the right: sorted by the
  * angle of each pixel's centre about the centre of the box. Windows 98
- * draws 1-pixel arcs, pies and chords as parts of it. */
-POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
+ * draws 1-pixel arcs, pies and chords as parts of it. *rows_edge (or NULL):
+ * how far each row of the upper half is from the box's side, in the same
+ * block of memory. */
+POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count, const u16 **rows_edge)
 {
     *count = 0;
     u32 w = (u32)q->right - q->left, h = (u32)q->bottom - q->top;
@@ -526,18 +581,21 @@ POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
      * middle column: a0 to a1 and b0 to b1. The lower half is its mirror
      * image. */
     int mid = (q->left + q->right) >> 1, upper = last / 2;
-    struct runs { int a0, a1, b0, b1; } *rows = mem_alloc_raw((upper + 1) * sizeof *rows + (ry + 1) * sizeof(u16));
-    POINT *out = mem_alloc_raw(2 * (w + h + 4) * sizeof *out);
+    struct runs { int a0, a1, b0, b1; } few[100], *rows = upper < 100 ? few : mem_alloc_raw((upper + 1) * sizeof *rows);
+    POINT *out = mem_alloc_raw(2 * (w + h + 4) * sizeof *out + (ry + 1) * sizeof(u16));
     if (!rows || !out) {
-        mem_free(rows);
+        if (rows != few)
+            mem_free(rows);
         mem_free(out);
         return NULL;
     }
-    u16 *edge = (u16 *)(rows + upper + 1);
+    u16 *edge = (u16 *)(out + 2 * (w + h + 4));
     ellipse_edge(edge, rx, ry);
+    if (rows_edge)
+        *rows_edge = edge;
     struct runs *v = rows;
     for (int i = 0, prev = 0, off = edge[0]; i <= upper; i++, v++) {
-        int next = i < last ? inset(edge, ry, i + 1, last) : 0;
+        int next = i < upper ? edge[imin(ry, i + 1)] : i < last ? inset(edge, ry, i + 1, last) : 0;
         int inner = imax(off + 1, imax(prev, next));
         v->a0 = q->left + off;
         v->b1 = q->right - off;
@@ -555,20 +613,17 @@ POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
     POINT *o = out;
     int y = q->top + upper;
     for (v = &rows[upper]; v >= rows; v--, y--)
-        for (int x = v->b1 - 1, to = v->b0; x >= to; x--, o++)
-            o->x = x, o->y = y;
+        o = ring_left(o, v->b1 - 1, v->b0, y);
     y = q->top;
     for (v = rows; v <= &rows[upper]; v++, y++)
-        for (int x = v->a1 - 1, to = v->a0; x >= to; x--, o++)
-            o->x = x, o->y = y;
+        o = ring_left(o, v->a1 - 1, v->a0, y);
     for (v = &rows[last - upper - 1]; v >= rows; v--, y++)
-        for (int x = v->a0, to = v->a1; x < to; x++, o++)
-            o->x = x, o->y = y;
+        o = ring_right(o, v->a0, v->a1, y);
     y = q->bottom - 1;
     for (v = rows; v <= &rows[last - upper - 1]; v++, y--)
-        for (int x = v->b0, to = v->b1; x < to; x++, o++)
-            o->x = x, o->y = y;
-    mem_free(rows);
+        o = ring_right(o, v->b0, v->b1, y);
+    if (rows != few)
+        mem_free(rows);
     *count = (int)(o - out);
     return out;
 }

@@ -401,3 +401,143 @@ arbitrate. Our own format instead:
 Tests: `cfgtest` (the value from TESTDRV.INF's `LogConfig`),
 `settingtest` (the parser in `common/isasound.c`), and the sound runs on
 QEMU, which set no `BLASTER` and so get the Sound Blaster node this way.
+
+## 6. Range lists
+
+Drivers and arbitrators build sets of numbers (addresses, ports) with
+services 24h–2Eh, 56h, 62h and 63h (`kernel/cmrange.c`). Prototypes and
+CR_ codes from the DDK's `configmg.h`; the results below are what Windows
+98 SE answered to `DEVTEST.VXD` ([section 9](#9-check)).
+
+- A list is kept in order and its ranges never touch: adding 100h–1FFh to
+  a list with 200h–20Fh gives 100h–20Fh, and so does an overlap.
+- `Add_Range`: CR_INVALID_RANGE when the end is before the start; with
+  `CM_ADD_RANGE_DONOTADDIFCONFLICT` (1) CR_FAILURE when any value is in
+  the list already. Without it an overlap is no error.
+- `Delete_Range` cuts holes; deleting what is not there succeeds.
+- `Test_Range_Available`: CR_SUCCESS when none of the values is in the
+  list, CR_FAILURE otherwise.
+- `First_Range` and `Next_Range` give CR_FAILURE at the end and for an
+  empty list. The element handle is the range's address (our choice).
+- `Dup`, `Intersect`, `Merge`, `Substract` and `Invert_Range_List` (0 to
+  the given maximum) replace what the target held; the target may be one
+  of the sources (our choice).
+- `Find_Range(out, start, length, alignment mask, end, list)`: the first
+  aligned place from `start` on where `length` values, up to `end`, are
+  not in the list. CR_FAILURE when there is none.
+- A handle that is not a list: CR_INVALID_RANGE_LIST (11h).
+- `Dump_Range_List` writes the list to the kernel's log.
+
+`Write_Range_List` and `Read_Range_List` (68h, 69h: a list in the
+registry) are not there. No driver of the packs names them.
+
+## 7. Nodes at work
+
+A driver of a card with several functions makes a node for each
+(`Create_DevNode`) and says what the function needs with basic logical
+configurations. The rest is the Configuration Manager's
+(`kernel/cmnode.c`). Order and arguments of the calls are SE's.
+
+**A new node.** `Create_DevNode` only makes it. Later, from a global
+event (at boot: when the drivers have initialised), the node is offered
+to the VxD its driver key names:
+
+1. No `Driver` in the hardware key: problem `CM_PROB_NOT_CONFIGURED` (1).
+   Disabled ([section 3](#3-disabled-devices)): problem 22.
+2. `DevLoader` `*NAME`: `PNP_NEW_DEVNODE` with `DLVXD_LOAD_DEVLOADER` to
+   the VxD of that name. No such VxD: `CM_PROB_DEVLOADER_NOT_FOUND`;
+   `Register_DevLoader` makes such nodes be offered again. A device loader
+   of ours (`*mmdevldr`) loads the VxD of the `Driver` value. The value
+   may name several VxDs, separated by commas or blanks (Creative's
+   SBPCI128 has two). All are loaded in that order and each gets
+   `PNP_NEW_DEVNODE`; `CONFIG_START` goes to the one that registered.
+3. `CONFIG_FILTER` to the driver that registered (`Register_Device_Driver`)
+   and to the enumerators above it.
+4. Resources: the first basic configuration, by priority, all of whose
+   descriptors can be met becomes the allocated one. None:
+   `CM_PROB_NORMAL_CONFLICT`.
+5. `CONFIG_START` with sub-function 1 (`CONFIG_START_FIRST_START`). A
+   driver that refuses gets the problems of section 3 and the node loses
+   its resources.
+6. At the end of the boot, running nodes that a driver made get
+   `CONFIG_BEGIN_PNP_MODE` (13h).
+
+A driver that registers a second time for a running node is started at
+once, inside `Register_Device_Driver`, with sub-function 0 (SE).
+
+**What is taken.** Memory: RAM, FEC00000h and up, the BARs of all PCI
+functions and what nodes were given. Ports: the PC's own (DMA, PIC,
+timer, keyboard, IDE, VGA, floppy, PCI configuration), the serial and
+parallel ports of the BIOS data area, BARs and nodes. IRQ: 0, 1, 2, 6, 8,
+12–15, the serial ports', PCI lines (shareable) and nodes. DMA: 2, 4 and
+nodes. The size of a BAR is guessed from its alignment, at most 64 MiB
+or 256 ports, because a device in use must not have its BAR written to
+(our choice).
+
+`Query_Arbitrator_Free_Size` and `_Data`: 4 bytes for memory and ports, a
+range list **of what is taken** that the caller frees; 1 byte for DMA, a
+bit for each free channel; 24 bytes for IRQ: free lines, shareable lines
+(words), the number of users of each line (16 bytes), the lines that are
+level triggered. Which lines and ranges are free depends on the machine.
+
+**Stopping and starting.**
+
+| Service | What the drivers get |
+|---|---|
+| 0Ch `Query_Remove_SubTree` | `CONFIG_TEST` (sub 1) to each running node, children first, then `CONFIG_TEST_SUCCEEDED`. A refusal: CR_REMOVE_VETOED |
+| 40h `Disable_DevNode` | `CONFIG_TEST` (sub 0) unless flags ask not to, a refusal is CR_NOT_DISABLEABLE; `CONFIG_TEST_SUCCEEDED`; `CONFIG_STOP` (sub 1). Problem 22. A node that is not running: CR_SUCCESS, no calls |
+| 41h `Enable_DevNode` | later, from an event: `CONFIG_START` (sub 0), without a new filter call |
+| 0Dh `Remove_SubTree` | nobody is asked: `CONFIG_PREREMOVE`, `CONFIG_PREREMOVE2`, `CONFIG_REMOVE`; no `CONFIG_STOP`. The handle is invalid afterwards. A node of a device the kernel found stays (our choice) |
+| 12h `Reenumerate_DevNode`, 35h `Setup_DevNode` | the enumerator is asked for its children, the node is offered again |
+| 32h `Reset_Children_Marks`, 33h `Remove_Unmarked_Children` | children not made again between the two are removed |
+
+A driver sets `DN_REMOVABLE`, `DN_DISABLEABLE` and `DN_APM_DRIVER` in the
+flags of `Register_Device_Driver`. Once set they stay with the node, also
+when it registers again without them. Neither service refuses for want of
+the first two: SE asks the driver and goes on.
+
+**The rest.**
+
+- `Modify_Res_Des` gives a new handle, or the old one when the size stays
+  the same (our choice; SE's differs in value only). A descriptor keeps
+  its place in the list.
+- `Add_ID` adds to `HardwareID` (flags 0) or `CompatibleIDs` (1) of the
+  hardware key, separated by commas, once each.
+- `Set_Bus_Info` and `Get_Bus_Info`: a type and any number of bytes.
+  Too small a buffer is no error: the size needed comes back and nothing is
+  copied. A PCI function has type 4 and 4 bytes, bus and device/function.
+- `Get_HW_Prof_Flags`, `Set_HW_Prof_Flags`: `CSConfigFlags` of the device
+  in a profile, 0 being the current one. No value: 0.
+- `Read_Registry_Log_Confs` succeeds without adding anything. Windows'
+  binary `LogConfig` is not read (section 5); a node that has one is
+  logged.
+- `Broadcast_Device_Change_Message(wParam, lParam, flags)`: every
+  top-level window gets WM_DEVICECHANGE with `wParam` at application
+  time ([vxd-services.md](vxd-services.md#21-application-time-and-posted-messages)).
+  `lParam` is NULL or points to a `DEV_BROADCAST_` structure, which begins
+  with its size; the windows get a copy. A 16-bit window would get the
+  flat address too (our choice). Checked by APPYTEST.
+
+## 8. Power states of a node
+
+`CM_POWERSTATE_D0` to `D3` are the bits 0–3. Observed on SE:
+
+- A node starts in D0 and can do D0 only. `Set_DevNode_PowerCapabilities`
+  replaces that once; after that each call keeps the states all callers
+  named. D0 is always there. Bits above Fh: CR_INVALID_DATA (1Fh).
+- `Set_DevNode_PowerState` to a state the node does not have succeeds and
+  changes nothing. To one it has: CR_FAILURE unless the driver
+  registered as `DN_APM_DRIVER`. Then the driver gets `CONFIG_APM` (8) with
+  sub-function 80000006h (D0) to 80000009h (D3).
+- A node in D1–D3 is put into D0 before `CONFIG_STOP`.
+
+Nothing changes a PCI function's own power registers; the driver does
+that.
+
+## 9. Check
+
+`DEVTEST.VXD` and `DEVTEST.COM` (`tests/svctest/`) call all of the above
+but the broadcast and print what comes back and which calls the drivers
+get. `make test-vxd` runs them, and so does `test.img`; they pass on
+Windows 98 SE as well. The answers differ where the machine does: free
+IRQs, DMA channels and memory.

@@ -189,6 +189,14 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SendMessageA(GetParent(h), WM_CONTEXTMENU, wp, lp);
         return 0;
     case WM_SYSCHAR:
+        if (wp == '-')                  /* the system menu of the MDI child it is in */
+            for (struct wnd *k = w; ISCHILD(k); k = k->parent)
+                if (k->parent->mdi) {
+                    if (!(k->style & WS_SYSMENU))
+                        break;          /* its frame's menu bar has it */
+                    SendMessageA(k->h, WM_SYSCOMMAND, SC_KEYMENU, '-');
+                    return 0;
+                }
         if (wp != VK_RETURN && wp != VK_ESCAPE && wp != VK_TAB)
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)(u8)wp);
         return 0;
@@ -206,7 +214,13 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         /* the client: the class's pointer (none: the program sets it);
          * a frame: the resize arrows; elsewhere the arrow */
         LPCSTR id;
+        UINT by = HIWORD(lp);
         switch ((short)LOWORD(lp)) {
+        case HTERROR:                   /* a disabled window */
+            if (by == WM_LBUTTONDOWN || by == WM_RBUTTONDOWN || by == WM_MBUTTONDOWN)
+                MessageBeep(0);
+            id = IDC_ARROW;
+            break;
         case HTCLIENT: {                /* the window under the pointer is wp's, not ours if asked by a child */
             struct wnd *t = W((HWND)wp) ? W((HWND)wp) : w;
             if (t->cls->wc.hCursor) {

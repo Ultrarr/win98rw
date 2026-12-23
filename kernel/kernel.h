@@ -572,6 +572,8 @@ u16 dpmi_nest_stack(u32 *top);
 u16 dpmi_nest_ret(u32 *off);
 void vmm_nest_pm_return(struct regs *r);
 int dpmi_ss_big(u16 sel);
+int dpmi_sys_handler(u8 vec);
+u32 vmm_map_phys_user(u32 phys, u32 n);
 int dpmi_debug_trap(struct regs *r);     /* vector 1: watchpoints (INT 31h 0B00h) */
 void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vflat_available(void);
@@ -619,6 +621,7 @@ void io_trap(u16 port, int trap);
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
 int vm_fpu_present(void);
+void vm_fpu_copy(struct vm *v, void *buf, int set);    /* v's FPU state, FNSAVE's 108 bytes: out, or in */
 int vm_fpu_sse(void);                      /* SSE is on (CR4.OSFXSR) */
 u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text modes' DAC */            /* a math coprocessor (or the CPU's own FPU) */
 u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */
@@ -797,6 +800,7 @@ void vmmev_run_blocked(void);               /* the same while ring 0 blocks insi
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */
 extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */
+extern u32 vxd_period;                      /* and VTD_Begin_Min_Int_Period (vxdsys.c), 0: none */
 void dpmi_wake_all(void);                  /* Win32 threads waiting run again (VWIN32 events) */
 extern u32 mm_period;                       /* PIT counts WINMM's timers want (dpmi.c 31Fh), 0: none */
 void input_vendor_call(struct regs *r);

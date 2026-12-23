@@ -44,6 +44,7 @@ is an ordinary C program through our `MSVCRT.DLL`; checks 24-36 look up
 by name the calls Windows 98's `MSVCRT.DLL` has beyond the basics
 (finding files, `_dup`, drives, `_ecvt`, the extra math, `_spawnl` of
 itself, the wide calls, the C++ classes' vftables and `type_info`).
+Check 37 writes to an unbuffered stream and looks at the file after each call.
 
 Run `W32RUN W32TEST /CPU` in the test directory to see the x86 family
 and [Win32 processor features](../BUILD.md#processor-information-at-run-time).
@@ -431,11 +432,14 @@ tried, no real one.
 W32TEST 111–117 exercises empty heaps, partially committed arenas,
 allocations in multiple arenas, a different heap's handle, a freed
 block, coalescing and the shared heap. `HeapValidate(h, 0, NULL)` walks
-the blocks in arena order and checks their sizes, links and the hint
-used by first-fit allocation. With a pointer it also checks that the
+the blocks in arena order and checks their sizes, links and the places
+where first-fit searches start, one for each of eight sizes. With a pointer it also checks that the
 address starts a live block in that heap. The normal build can check
 the layout this way. Finding writes into a freed block's body needs the
 diagnostic build below.
+
+W32TEST 156 makes and frees 12000 blocks of up to 4 KiB in two arenas and
+checks their contents, and the layout every 50 steps.
 
 W32TEST 149 puts two DWORD-aligned allocations on a fresh heap.
 The normal allocator keeps one zero DWORD after the rounded payload,
@@ -1292,7 +1296,11 @@ what is not to be painted has to be the moved pixel or the old one.
 four views, scrolls, paints and selects. [CURVTIME](../../tools/diskbg/curvtime.c) times 24 GDI32 calls (curves, paths, arcs, regions,
 monochrome bitmaps) on the screen and on a 32-bit DIB section. Require `done` and no `FAIL`. Both also run from StartUp on Windows 98 SE;
 compare the DIB section there, since its display driver draws on the screen. Built with `-DPHASE` they mark each operation for
-[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves).
+[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves), [later ones](../BENCH.md#curves-and-reports-again).
+
+To see that a change of drawing keeps the pixels, build DRAWSUM ([drawsum.c](../../tools/diskbg/drawsum.c), `make CPU=486 build/DRAWSUM.EXE`) and run
+`ICOUNT= PROBE=DRAWSUM scripts/wndgap.sh` once with the old and once with the new GDI32.DLL in the image. It makes random calls (curves,
+polygons, arcs, lines, regions, paths) at six colour depths and prints a sum of the pixels, regions and answers for each block. Every line must be equal.
 
 ### Lines of an EDIT control
 
@@ -1453,7 +1461,8 @@ Other calls:
 - The track of a scroll bar is a pattern of single pixels of `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT`.
 
 Wine's `user32:win` crashes on Windows 98 SE. To compare, build it so that one function runs at a time, and run each on
-both systems. Still different: MDI windows, and the input state, which SE has for each thread and win98rw once.
+both systems. Still different: the input state, which SE has for each thread and win98rw once
+([H20](../plan/win32.md#h-stability-and-compatibility)).
 
 ### What is painted when
 
@@ -1517,6 +1526,67 @@ Not copied: `SWP_NOCOPYBITS` invalidates the whole window here, on SE only the p
 in `wParam` after a part of a parent was validated is 1 here where SE gives the rectangle of the window. SE chooses the window
 of a mouse message when the program reads it, win98rw when the mouse moves.
 
+### MDI windows
+
+GUITEST check 273 ([mdi.c](../../tests/guitest/mdi.c), alone `make build/MDITEST.EXE`) makes, activates, maximizes, arranges,
+scrolls and destroys the children of an MDI client. After each step it records the messages of frame, client and children and what
+is left: places, order, styles, IDs, titles, the menu bar, the window menu and the scroll bars. Its seven checksums are of
+Windows 98 SE. The code is `mdi.c`, with the menu bar's part in `menu.c` and the arranging in `misc98.c`.
+
+A new child:
+
+- Without `MDIS_ALLCHILDSTYLES` it always gets a caption, a sizing border, a system menu, both boxes and `WS_VISIBLE`. With it
+  the styles stay as given. `WS_POPUP` fails, and a hidden child is neither activated nor put into the window menu.
+- One step is `SM_CYSIZE` + `SM_CYFRAME`. The client's height divided by three steps is the number of steps. The default size
+  leaves that many free, and the default places repeat after them, counted by the children ever made. `y` has a default only
+  when `x` has.
+- A visible child restores the maximized active one. The new one is not maximized instead, unless it has `WS_MAXIMIZE`.
+- One that is created minimized does not become active when another one is.
+
+The active child:
+
+- Whatever brings a child to the top or gives it the focus activates it, through `WM_CHILDACTIVATE`. The old one gets
+  `WM_NCACTIVATE` and `WM_MDIACTIVATE`, then the new one is moved to the top and gets `WM_NCACTIVATE`, the focus and
+  `WM_MDIACTIVATE`, the second and third only while the frame is active. A disabled child cannot be active, a hidden one can.
+- The next child is the next visible, enabled one below. The one it replaces goes to the bottom. The previous child only comes to
+  the top.
+- `WM_MDIDESTROY` activates the next one first. The last child is hidden, and the focus goes to the client.
+- `SW_MINIMIZE` activates the topmost child then.
+
+A maximized child:
+
+- It is as large as the client area with its frame outside. When another child is activated, that one is maximized instead, or
+  the state ends if it has no `WS_MAXIMIZEBOX`.
+- It loses `WS_SYSMENU`. The frame's menu bar has its icon with its system menu in front, and three buttons at the right end. They
+  are items with `SC_MINIMIZE`, `SC_RESTORE` and `SC_CLOSE`. The frame passes such a `WM_COMMAND` on as `WM_SYSCOMMAND`. A child
+  created without `WS_SYSMENU` stays out of the bar.
+- The title is "Frame - [child]". A frame without a title stays without one.
+- `WM_MDIGETACTIVE` says maximized while some child is.
+
+The window menu:
+
+- A separator and nine lines "&1 title", with IDs from `idFirstChild`, and "More Windows..." for the rest, which opens a list.
+  An active child behind the ninth changes places with it.
+- Only `WM_MDIREFRESHMENU` makes the list again. Disabled children go to its end and are not shown, hidden ones only with
+  `MDIS_ALLCHILDSTYLES`. The IDs of the children follow the list. The ID of a destroyed child is the one after the last shown.
+
+Scroll bars and arranging:
+
+- A client created with `WS_HSCROLL` or `WS_VSCROLL` loses the styles until a child reaches out of the client area. The bars are
+  computed later, by a posted message. A step is 8 pixels, a line three steps. The children move when the thumb is let go, and the
+  end of scrolling computes the range again. There are none while a child is maximized.
+- Cascade and tile restore a maximized child, put the minimized ones in line and move all in one batch. The cascade starts with
+  the lowest. The row of the minimized ones stays free, unless the caller of `CascadeWindows` or `TileWindows` gives a rectangle.
+- Minimized windows are put in line in the order they lie in: from the bottom row up, each row from the left.
+  `WM_MDIICONARRANGE` does it later, by a posted message.
+
+The keys of `TranslateMDISysAccel` are Ctrl+F4, Ctrl+F6 and Ctrl+Tab, the last two with Shift for the previous child, not with Alt.
+`ScrollWindow` sends `WM_MOVE` to the children it moves, in every window.
+
+Not copied: `WM_MDISETMENU` returns the old menu bar as documented, on SE its low word and that of the window menu. After
+`DestroyWindow` of a child SE leaves a hole in the IDs, and the focus is nowhere if that child had it. In win98rw the IDs close up and
+the client gets the focus.
+
 ### DrawText
 
 GUITEST check 214 ([texts.c](../../tests/guitest/texts.c)) calls DrawText with fixed and
@@ -1576,7 +1646,7 @@ sheet's first messages.
 
 ### Dialogs and menus
 
-GUITEST checks 220 (dialogs) and 237 (menus), both in [dialogs.c](../../tests/guitest/dialogs.c),
+GUITEST checks 220 (dialogs), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
 write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
 visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
 one that Windows 98 SE gave. The few exceptions are named at the top of the file.
@@ -1592,6 +1662,15 @@ What the texts show, beyond the documentation:
   so a dialog that ends before that is never seen.
 - `EndDialog` enables the owner, takes the focus from the control, hides the dialog without
   `WM_SHOWWINDOW` and activates the owner. In `WM_INITDIALOG` it activates nothing.
+- A dialog without an owner gives the activation back to the window of its thread that was active before,
+  also when another one is above that.
+- A message box with `MB_TASKMODAL` and no owner disables every enabled top-level window of its thread, hidden
+  ones too, from the top one down. It enables these again, in the same order, before it goes. Windows of other
+  threads stay enabled. `MB_APPLMODAL` and `MB_SYSTEMMODAL` without an owner disable nothing. Dungeon Keeper's
+  setup asks about DirectX with such a box while its "Welcome" dialog is still there.
+- A disabled top-level window hears only `WM_SETCURSOR` with `HTERROR` of the mouse, for its children too. It
+  gets no `WM_NCHITTEST`, `WM_MOUSEACTIVATE` or button and is not raised. A click there brings its modal dialog
+  to the front when another window is there. On an enabled window every button message has its `WM_SETCURSOR`.
 - `WM_QUIT` in the loop ends the dialog with the number of its default button (`IDOK` without one), and the
   quit is posted again. `DestroyWindow` in the loop gives 0. Both leave the owner disabled. `DestroyWindow` in
   `WM_INITDIALOG` gives -1 and enables it.
@@ -1609,7 +1688,8 @@ What the texts show, beyond the documentation:
   `MF_HELP` puts an item of the bar and those after it at the right end.
 - The bar is 19 pixels high and `SM_CYMENU` says so.
 
-Not copied: a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
+Not copied: SE sends `WM_SETCURSOR` when the program takes the mouse message, win98rw when the button moves;
+a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
 an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.

@@ -190,7 +190,7 @@ static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b, int ring)
 #ifndef ARC_END
 #define ARC_END 0
 #endif
-struct ring_arc { POINT *ring; int n, i, m; POINT ps, pe, c; RECT q; };
+struct ring_arc { POINT *ring; const u16 *edge; int n, i, m; POINT ps, pe, c; RECT q; };
 
 static int thin_pen(struct dc *d)
 {
@@ -252,7 +252,7 @@ static int ring_arc(struct dc *d, int l, int t, int r, int b, int x1, int y1, in
 {
     RECT q;
     lrect(d, &q, l, t, r, b);
-    ra->ring = gdi_ell_ring(&q, 0, 0, &ra->n);
+    ra->ring = gdi_ell_ring(&q, 0, 0, &ra->n, &ra->edge);
     ra->q = q;
     if (!ra->ring || !ra->n) {
         mem_free(ra->ring);
@@ -391,7 +391,7 @@ void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch)
         ch = iabs(lwy(d, ch));
     }
     int n;
-    POINT *ring = gdi_ell_ring(&q, cw, ch, &n);
+    POINT *ring = gdi_ell_ring(&q, cw, ch, &n, NULL);
     struct stroke s;
     if (ring && n && stroke_begin(d, &s)) {
         struct axes x;
@@ -413,7 +413,7 @@ static void ring_fill(struct dc *d, const struct ring_arc *ra, int pie)
 {
     struct area a;
     area_init(&a);
-    if (!gdi_ell_area(&a, ra->q.left, ra->q.top, ra->q.right, ra->q.bottom, -1, -1) || !a.n) {
+    if (!gdi_ring_area(&a, &ra->q, ra->edge) || !a.n) {
         area_free(&a);
         return;
     }

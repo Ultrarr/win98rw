@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Dialogs and menus: the messages a program gets around them, their order
  * and the state it finds in them. The wanted texts are what Windows 98 SE
- * gave (docs/testing/win32.md#dialogs-and-menus), but for four that are ours:
+ * gave (docs/testing/win32.md#dialogs-and-menus), but for five that are ours:
  * places and widths, which come from the font; WM_MEASUREITEM's itemWidth,
- * which is not set there and 0 here; "activation" and "a destroyed bar",
- * where each says why. DLGTEST.EXE (DIALOGS_MAIN) is only this, for Windows
+ * which is not set there and 0 here; "activation", "a destroyed bar" and
+ * "a click on a window that is not disabled", where each says why. DLGTEST.EXE (DIALOGS_MAIN) is only this, for Windows
  * 98 too; it prints every text. */
 #include "guitest.h"
 
@@ -822,6 +822,210 @@ static void menu_loops(HWND w)
     DestroyMenu(pop);
 }
 
+/* ---------------------------------------------------------- message boxes */
+
+/* A box without an owner: which windows of its thread it takes the input
+ * from. a: the main window, b: owned by a, c: disabled before, d: hidden,
+ * e: another thread's. */
+enum { NPEERS = 5 };
+static HWND peers[NPEERS];
+static volatile LONG peer_up;
+
+static LRESULT WINAPI peer_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    char who[3] = { (char)GetWindowLongA(h, GWL_USERDATA), 0, 0 };
+    if (who[0] && who[0] != 'e') {
+        if (m == WM_ENABLE || m == WM_ACTIVATE)
+            who[1] = LOWORD(wp) ? '+' : '-';
+        if (m != WM_TIMER)
+            logm(who, m, wp, lp, 0);
+        if (on && (m == WM_SETCURSOR || m == WM_MOUSEACTIVATE) && HIWORD(lp) != WM_MOUSEMOVE) {
+            who[1] = 0;
+            put(who);
+            num(m == WM_SETCURSOR ? "cursor" : "mouse", lp);
+        }
+        if (on && (m == WM_LBUTTONDOWN || m == WM_NCLBUTTONDOWN || m == WM_LBUTTONUP || m == WM_NCLBUTTONUP)) {
+            who[1] = 0;
+            put(who);
+            num("button", m);
+        }
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static HWND peer(int i, DWORD style, HWND own)
+{
+    HWND h = CreateWindowExA(0, "BoxPeer", "peer", style, 10 + 215 * (i % 2), i < 2 ? 10 : i == 4 ? 180 : 330, 200, 120, own, NULL, GetModuleHandleA(NULL), NULL);
+    SetWindowLongA(h, GWL_USERDATA, 'a' + i);
+    return peers[i] = h;
+}
+
+static DWORD WINAPI peer_thread(void *arg)
+{
+    MSG m;
+    peer(4, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
+    InterlockedExchange((LONG *)&peer_up, 1);
+    while (GetMessageA(&m, NULL, 0, 0) > 0)
+        DispatchMessageA(&m);
+    DestroyWindow(peers[4]);
+    return 0;
+}
+
+static HWND box;
+static int click_on = -1, away;
+
+static void peers_on(void)
+{
+    char b[16];
+    int n = 0;
+    for (int i = 0; i < NPEERS; i++)
+        if (IsWindowEnabled(peers[i]))
+            b[n++] = (char)('a' + i);
+    b[n] = 0;
+    put("| enabled");
+    put(b);
+}
+
+/* what is active, and who is above it */
+static void who_active(void)
+{
+    char b[16];
+    int n = 0;
+    HWND act = GetForegroundWindow();
+    for (HWND h = GetWindow(act, GW_HWNDFIRST); h && h != act; h = GetWindow(h, GW_HWNDNEXT))
+        for (int i = 0; i < NPEERS; i++)
+            if (h == peers[i] && i != 4)
+                b[n++] = (char)('a' + i);
+    b[n] = 0;
+    put("active");
+    put(act == box ? "box" : act == peers[0] ? "a" : act == peers[1] ? "b" : act == peers[2] ? "c" : act == peers[4] ? "e" : "?");
+    put("under");
+    put(n ? b : "none");
+}
+
+/* a click in the client area of a peer, y above its lower edge */
+static void click(int i, int y)
+{
+    RECT r;
+    GetWindowRect(peers[i], &r);
+    SetCursorPos(r.right - 80, r.bottom - y);
+    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+}
+
+static void WINAPI box_up(HWND h, UINT m, UINT_PTR id, DWORD t)
+{
+    KillTimer(NULL, id);
+    if (!box) {
+        box = GetActiveWindow();
+        peers_on();
+        num("owned", GetWindow(box, GW_OWNER) != NULL);
+        put("|");
+        if (click_on >= 0) {
+            if (away) {
+                SetForegroundWindow(peers[4]);
+                who_active();
+                put("|");
+            }
+            click(click_on, 30);
+            SetTimer(NULL, 0, 150, (TIMERPROC)box_up);
+            return;
+        }
+    } else {
+        who_active();
+        put("|");
+        SetActiveWindow(box);
+    }
+    PostMessageA(GetFocus(), WM_KEYDOWN, VK_RETURN, 0);
+}
+
+static void one_box(UINT type, HWND own, int first, const char *name, const char *want)
+{
+    EnableWindow(peers[0], TRUE);
+    EnableWindow(peers[1], TRUE);
+    SetActiveWindow(peers[first]);
+    pump();
+    out[0] = 0;
+    on = 1;
+    box = NULL;
+    SetTimer(NULL, 0, 100, (TIMERPROC)box_up);
+    int r = MessageBoxA(own, "text", "box", type);
+    peers_on();
+    num("result", r);
+    for (int i = 0; i < NPEERS; i++)
+        if (GetActiveWindow() == peers[i])
+            num("active", 0xA + i);
+    on = 0;
+    pump();
+    is(13, name, want);
+}
+
+static void boxes(void)
+{
+    DWORD tid;
+    HANDLE t = CreateThread(NULL, 0, peer_thread, NULL, 0, &tid);
+    while (!peer_up) {                  /* its window may take the activation from ours */
+        pump();
+        Sleep(10);
+    }
+    peer(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
+    peer(1, WS_POPUP | WS_CAPTION | WS_VISIBLE, peers[0]);
+    peer(2, WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_DISABLED, NULL);
+    peer(3, WS_OVERLAPPEDWINDOW, NULL);
+    SetForegroundWindow(peers[0]);
+    pump();
+    one_box(MB_TASKMODAL, NULL, 1, "MB_TASKMODAL, no owner",
+            "b.cancel b.kill b-.enable a.cancel a-.enable d.cancel d-.enable b-.active | enabled e "
+            "owned=0 | b+.enable a+.enable d+.enable b+.active b.focus | enabled abde result=1 "
+            "active=B");
+    one_box(MB_TASKMODAL, NULL, 0, "MB_TASKMODAL, no owner, the main window active",
+            "b.cancel b-.enable a.cancel a.kill a-.enable d.cancel d-.enable a-.active | enabled e "
+            "owned=0 | b+.enable a+.enable d+.enable a+.active a.focus | enabled abde result=1 "
+            "active=A");
+    one_box(MB_TASKMODAL, peers[1], 1, "MB_TASKMODAL with an owner",
+            "b.cancel b.kill b-.enable b-.active | enabled ade owned=1 | b+.enable b+.active b.focus "
+            "| enabled abde result=1 active=B");
+    one_box(MB_APPLMODAL, NULL, 1, "MB_APPLMODAL, no owner",
+            "b-.active b.kill | enabled abde owned=0 | b+.active b.focus | enabled abde result=1 "
+            "active=B");
+    one_box(MB_SYSTEMMODAL, NULL, 1, "MB_SYSTEMMODAL, no owner",
+            "b-.active b.kill | enabled abde owned=0 | b+.active b.focus | enabled abde result=1 "
+            "active=B");
+    click_on = 0;
+    one_box(MB_TASKMODAL, NULL, 1, "a click on a window that the box disabled",
+            "b.cancel b.kill b-.enable a.cancel a-.enable d.cancel d-.enable b-.active | enabled e "
+            "owned=0 | a cursor=201FFFE a cursor=202FFFE active box under none | b+.enable a+.enable "
+            "d+.enable b+.active b.focus | enabled abde result=1 active=B");
+    one_box(MB_APPLMODAL, peers[0], 0, "a click on the box's owner",
+            "a.cancel a.kill a-.enable a-.active | enabled bde owned=1 | a cursor=201FFFE a "
+            "cursor=202FFFE active box under none | a+.enable a+.active a.focus | enabled abde "
+            "result=1 active=A");
+    click_on = 1;
+    /* SE sends WM_SETCURSOR as the program takes the button's message, we as
+     * the button moves: there each stands before its own button */
+    one_box(MB_APPLMODAL, NULL, 0, "a click on a window that is not disabled",
+            "a-.active a.kill | enabled abde owned=0 | b mouse=2010001 b+.active b.focus b "
+            "cursor=2010001 b cursor=2020001 b button=201 b button=202 active b under none | "
+            "b-.active b.kill b+.active b.focus | enabled abde result=1 active=B");
+    click_on = 2;
+    one_box(MB_APPLMODAL, NULL, 0, "a click on a disabled window next to the box",
+            "a-.active a.kill | enabled abde owned=0 | c cursor=201FFFE c cursor=202FFFE active box "
+            "under none | a+.active a.focus | enabled abde result=1 active=A");
+    away = 1;
+    click_on = 0;
+    one_box(MB_APPLMODAL, peers[0], 0, "a click on the box's owner, another thread in front",
+            "a.cancel a.kill a-.enable a-.active | enabled bde owned=1 | active e under none | a "
+            "cursor=201FFFE a cursor=202FFFE active box under none | a+.enable a+.active a.focus | "
+            "enabled abde result=1 active=A");
+    away = 0;
+    PostThreadMessageA(tid, WM_QUIT, 0, 0);
+    for (int i = 0; i < 500 && WaitForSingleObject(t, 10); i++)
+        pump();
+    CloseHandle(t);
+    for (int i = 3; i >= 0; i--)
+        DestroyWindow(peers[i]);
+}
+
 void test_dialogs(void)
 {
     WNDCLASSA c = { 0 };
@@ -831,6 +1035,9 @@ void test_dialogs(void)
     RegisterClassA(&c);
     c.lpfnWndProc = menu_proc;
     c.lpszClassName = "MenuOwner";
+    RegisterClassA(&c);
+    c.lpfnWndProc = peer_proc;
+    c.lpszClassName = "BoxPeer";
     RegisterClassA(&c);
     owner = CreateWindowExA(0, "DlgOwner", "owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 20, 20, 300, 200, NULL, NULL, c.hInstance, NULL);
     SetForegroundWindow(owner);
@@ -876,6 +1083,8 @@ void test_dialogs(void)
               "result=C quit=6 own=0 vis=1 focus=none");
     defaults();
     DestroyWindow(owner);
+    if (!bad)
+        boxes();
     if (bad)
         fail(bad, "dialogs");
     HWND w = CreateWindowExA(0, "MenuOwner", "menus", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 20, 20, 300, 200, NULL, NULL, c.hInstance, NULL);

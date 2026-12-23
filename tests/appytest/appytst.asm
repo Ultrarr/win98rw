@@ -18,6 +18,8 @@ W32_DEVICEIOCONTROL     equ 23h
 
 VMM_ID                  equ 01h
 SHELL_ID                equ 17h
+VWIN32_ID               equ 2Ah
+CONFIGMG_ID             equ 33h
 
         extern  dioc, thread_timeout
         section .text
@@ -64,6 +66,8 @@ control:
         dd      (%2 << 16) | 8000h | %3
 %endmacro
         CSVC    shell_post_message, SHELL_ID, 06h
+        CSVC    shell_execute, SHELL_ID, 07h
+        CSVC    cm_broadcast, CONFIGMG_ID, 58h
         CSVC    shell_call_at_appy_time, SHELL_ID, 0Eh
         CSVC    shell_cancel_appy_time, SHELL_ID, 0Fh
         CSVC    shell_query_appy_time, SHELL_ID, 0Dh
@@ -107,6 +111,10 @@ control:
         pop     ebp
         ret
 %endmacro
+        RSVC    vwin32_set_event, VWIN32_ID, 0Eh
+        RSVC    vwin32_wait, VWIN32_ID, 11h
+        RSVC    vwin32_wait_multiple, VWIN32_ID, 12h
+        RSVC    vwin32_error_box, VWIN32_ID, 1Ah
         RSVC    get_slice, VMM_ID, 34h
         RSVC    set_slice, VMM_ID, 35h
         RSVC    set_thread_time_out, VMM_ID, 0FDh

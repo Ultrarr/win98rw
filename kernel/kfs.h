@@ -116,6 +116,7 @@ void bc_hint(u32 sectors);                         /* the program's whole transf
 void bc_others(int computes);         /* the next write is a thread's, and another one computes */
 int bc_past(u32 sectors);                          /* such a part of a write goes past the cache */
 u32 bc_mark(void);                                 /* more changes than this: the writer waits */
+int bc_over(u32 n);                 /* n more would be more than that */
 int bc_held(void);                                 /* kfs_timer: programs read, the write-back waits */
 void bc_give_back(void);                           /* kfs_timer: borrowed memory nobody writes to any more */
 extern u32 bc_direct;                              /* sectors that did, writing */
@@ -287,6 +288,7 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
 int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
 int kfs_count_free(u32 drive, u32 max_ms);
+u32 kfs_clock_ms(u32 *ms);                 /* the same, and the milliseconds */
 u32 kfs_clock_now(void);                   /* the file system's time: seconds since 1980 */
 u32 kfs_clock_reset(void);                 /* the clock from the RTC again (after sleeping): seconds since 1980 */
 void kfs_flush(void);                       /* the cache onto the disks */

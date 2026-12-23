@@ -126,6 +126,24 @@ static inline __attribute__((always_inline)) struct bcb *find_hot(u32 dev, u32 l
     return NULL;
 }
 
+/* find for a file's data: one sector after the other, never the same twice */
+static inline __attribute__((always_inline)) struct bcb *look(u32 dev, u32 lba)
+{
+    for (u32 i = hash[hkey(dev, lba)]; i; ) {
+        struct bcb *b = B(i);
+        if (b->lba == lba && b->dev == dev)
+            return b;
+        i = b->hnext;
+    }
+    return NULL;
+}
+
+static inline __attribute__((always_inline)) void copy_sector(void *d, const void *s)
+{
+    u32 n = 128;
+    __asm__ volatile("rep movsl" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+}
+
 static inline __attribute__((always_inline)) struct bcb *find(u32 dev, u32 lba)
 {
     struct bcb *b = find_hot(dev, lba);
@@ -422,6 +440,10 @@ int bc_past(u32 n) { return past(n); }
  * can be borrowed. A program that writes more pays for the writing. */
 u32 bc_mark(void) { return maxbcb / 2 + x_limit(); }
 
+/* more than that, with n sectors on top? Most writes are below half of
+ * the cache, and need not ask how much memory is free. */
+int bc_over(u32 n) { return ndirty + n > maxbcb / 2 && ndirty + n > bc_mark(); }
+
 static u8 pumping;                  /* a background run or flush leads to the next (bc_pump) */
 static u32 drain_devs;              /* the disks written to since their last FLUSH CACHE */
 static u32 direct_since;            /* when a direct write left drain_devs set */
@@ -712,10 +734,10 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
     }
     int room = 1, change = big(n) ? 2 : 1;
     for (; n; n--, lba++, s += 512) {
-        struct bcb *b = find(dev, lba);
+        struct bcb *b = look(dev, lba);
         if (b) {                    /* cached: new contents in place */
             touch(b);
-            memcpy(b->data, s, 512);
+            copy_sector(b->data, s);
             mark_dirty(b);
             continue;
         }
@@ -729,7 +751,7 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
                 return -1;
             continue;
         }
-        memcpy(b->data, s, 512);
+        copy_sector(b->data, s);
         mark_dirty(b);
     }
     return 0;
