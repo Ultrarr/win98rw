@@ -239,9 +239,11 @@ What the game needed:
 - The shortcuts setup puts on the desktop
   [did not show](testing/shell.md#shell-and-programs).
 
-Still different in setup: it warns that the swap file needs 100 MB when
-win98rw reports a little less, and its temporary files stay, since nothing
-carries out the `[rename]` section of `WININIT.INI` at the restart.
+Setup no longer warns that the swap file needs 100 MB: programs now see
+[the size it may grow to](SWAP.md#what-programs-see), as on Windows 98 SE.
+
+Still different in setup: its temporary files stay, since nothing carries
+out the `[rename]` section of `WININIT.INI` at the restart.
 
 ### Installed games on QEMU
 

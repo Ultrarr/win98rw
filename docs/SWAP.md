@@ -138,10 +138,27 @@ be served: that is why disk transfers bring their buffers in first.
   (ours) its free pages, 28h (ours) the pages read from programs' files
   since the start, 2Ch (ours) the unwritten pages of files given up
   instead of written to the swap file.
-- `GlobalMemoryStatus`: `dwTotalPageFile` and `dwAvailPageFile` are the
-  memory plus the file, the free memory plus the file's room (what a
-  program can commit), as Windows 98 reports them. `dwAvailPhys` stays
-  the free memory.
+- `GlobalMemoryStatus` (vendor API 32Ch), as Windows 98 SE fills it:
+  - `dwTotalPageFile`: the memory plus the file **at the size it may grow
+    to**, not its present size. Windows 98 SE lets the file take all of the
+    drive's free room; here it is half of it, at most 1 GiB, or the set size
+    with `SWAPGROW=OFF`. Installers compare this with a minimum
+    (LEGO Rock Raiders: 100 MB).
+  - `dwAvailPageFile`: that less everything committed, touched or not.
+  - `dwAvailPhys`: the free memory; committing alone does not change it.
+  - `dwAvailVirtual`: the program's address space below 2 GiB that is
+    neither reserved nor committed.
+
+  | 64 MiB of memory, 1.1 GiB free on C: | total | available | with 40 MiB committed | address space |
+  |---|---|---|---|---|
+  | Windows 98 SE | 1075 MiB | 1068 MiB | 1028 MiB | 2040 MiB |
+  | win98rw | 655 MiB | 647 MiB | 607 MiB | 2040 MiB |
+
+  Neither page file value goes above 2 GiB (our choice: programs of the time
+  compare them as signed numbers). A drive that does not say how many
+  clusters are free has them counted once, 15 ms at a time with the others
+  running in between, when a program's own code asks. A system DLL that asks
+  before that gets the file's present size.
 
 ## Interplay
 
