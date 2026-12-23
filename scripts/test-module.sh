@@ -55,6 +55,9 @@ case $suite in
     exit)
         run=('W32RUN EXITPROB /T' 'W32RUN STKPROBE /T')
         expect=('EXITPROB: PASS' 'STKPROBE: PASS') ;;
+    apis)
+        run=('W32RUN APIPROBE /T /C')
+        expect=('APIPROBE: PASS') ;;
     start)
         run=('W32RUN STRTPROB /T')
         expect=('STRTPROB: PASS') ;;

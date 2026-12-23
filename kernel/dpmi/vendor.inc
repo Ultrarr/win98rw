@@ -396,15 +396,17 @@ static void as_vendor_call(struct regs *r)
         return;
     }
     case W98RW_QUERY_BLOCK: {
-        /* VirtualQuery: the block of the running address space (or the
-         * shared arena) that holds address EBX: EDX 1, EBX its start, ECX
+        /* VirtualQuery: the block of the running address space (ESI 0; else
+         * of address space ESI - 1, VirtualQueryEx), or of the shared
+         * arena, that holds address EBX: EDX 1, EBX its start, ECX
          * its bytes; none: EDX 0, EBX the page, ECX the free bytes from
          * there up to the next block (or the end of the arena) */
         u32 p = a & ~0xFFFu, next = a >= SHARED_LIN_BASE ? SHARED_LIN_END : CLIENT_LIN_END;
+        u32 as = r->esi ? r->esi - 1 : H->cur_as;
         if (a < CLIENT_LIN_BASE || DOSHOST) break;
         for (int b = 0; b < H->blocks_top; b++) {
             struct blk *k = &H->blocks[b];
-            if (!k->used || (k->as != AS_SHARED && k->as != H->cur_as))
+            if (!k->used || (k->as != AS_SHARED && k->as != as))
                 continue;
             if (p >= k->lin && (p - k->lin) / 4096 < k->npages) {
                 r->ebx = k->lin;
@@ -474,6 +476,16 @@ static void as_vendor_call(struct regs *r)
             !block_holds(a, r->ecx / 4096))
             break;
         mm_set_access(a, r->ecx / 4096, r->edx & 1);
+        r->eax = 0;
+        return;
+    case W98RW_WRITE_WATCH:
+        /* GetWriteWatch: of ECX pages from EBX, those written to: the
+         * addresses of up to ESI of them to EDI, their number in ECX; EDX
+         * bit 0: they count as unwritten from now on. EDI 0: no list. */
+        if ((a & 0xFFF) || !r->ecx || DOSHOST || !block_holds(a, r->ecx) ||
+            (r->edi && (r->esi > 0x100000 || !mm_user_ok(r->edi, r->esi * 4, 1))))
+            break;
+        r->ecx = mm_written(a, r->ecx, (u32 *)r->edi, r->esi, r->edx & 1);
         r->eax = 0;
         return;
     case W98RW_MEM_ROOM: {

@@ -20,6 +20,10 @@ EXPORTS
     FT_Exit48
     FT_Exit52
     FT_Exit56
+    MapHInstLS
+    MapHInstLS_PN
+    MapHInstSL
+    MapHInstSL_PN
     SMapLS
     SUnMapLS
     SMapLS_IP_EBP_8

@@ -246,6 +246,14 @@ $(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# The less common exports of KERNEL32 and GDI32 as on Windows 98; APIPROBE
+# /C is the check in the main run (docs/testing/win32.md).
+$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/apiref.h tools/apiprobe/stubs.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -ladvapi32 -lgcc
+
 # Paths, regions, clipping and brush objects as on Windows 98; PATHPRB /C
 # is the check in the main run (docs/cleanroom/paths.md).
 $(B)/PATHPRB.EXE: tools/pathprb/pathprb.c tools/pathprb/pathref.h

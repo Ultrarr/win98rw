@@ -197,6 +197,63 @@ static LCTYPE cal_lctype(CALTYPE t)
     return 0;
 }
 
+/* v as text; its length */
+static int decimal(char *b, DWORD v)
+{
+    char d[12];
+    int k = 0;
+    do d[k++] = (char)('0' + v % 10); while (v /= 10);
+    for (int i = 0; i < k; i++)
+        b[i] = d[k - 1 - i];
+    b[k] = 0;
+    return k;
+}
+
+/* The last year that two digits mean. SetCalendarInfo keeps it, the same
+ * for every calendar and locale. */
+#define YEAR_KEY "Control Panel\\International\\Calendars\\TwoDigitYearMax"
+#define YEAR_MAX 2029
+
+static DWORD two_digit_year_max(void)
+{
+    char b[8];
+    DWORD v = 0;
+    if (k32_reg_str(HKEY_CURRENT_USER, YEAR_KEY, "1", b, sizeof b))
+        for (const char *p = b; *p >= '0' && *p <= '9'; p++)
+            v = v * 10 + (DWORD)(*p - '0');
+    return v >= 99 && v <= 9999 ? v : YEAR_MAX;
+}
+
+/* Windows 98 sets nothing but that year; a text that is no number sets
+ * the standard one again */
+EXPORT BOOL WINAPI SetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPCSTR s)
+{
+    char b[8];
+    DWORD v = 0;
+    u32 n = 0;
+    if (!IsValidLocale(lcid, LCID_INSTALLED) || !s || !*s || !cal || cal > CAL_GREGORIAN_XLIT_FRENCH) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if ((t & ~(CAL_NOUSEROVERRIDE | CAL_USE_CP_ACP)) != CAL_ITWODIGITYEARMAX) {
+        SETERR(ERROR_INVALID_FLAGS);
+        return FALSE;
+    }
+    for (; s[n] >= '0' && s[n] <= '9' && n < 5; n++)
+        v = v * 10 + (DWORD)(s[n] - '0');
+    if (!n)
+        v = YEAR_MAX;
+    if (v < 99 || v > 9999) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    decimal(b, v);
+    DWORD e = k32_reg_set(HKEY_CURRENT_USER, YEAR_KEY, "1", b);
+    if (e)
+        SETERR(e);
+    return !e;
+}
+
 EXPORT int WINAPI GetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPSTR out, int n, LPDWORD val)
 {
     int num = (t & CAL_RETURN_NUMBER) != 0;
@@ -206,19 +263,14 @@ EXPORT int WINAPI GetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPSTR out, i
         return 0;
     }
     if (t == CAL_ICALINTVALUE || t == CAL_ITWODIGITYEARMAX) {
-        DWORD v = t == CAL_ICALINTVALUE ? CAL_GREGORIAN : 2029;
+        DWORD v = t == CAL_ICALINTVALUE ? CAL_GREGORIAN : two_digit_year_max();
         if (num) {
             if (val)
                 *val = v;
             return sizeof(DWORD);
         }
         char b[8];
-        int k = 0;
-        char d[8];
-        do d[k++] = (char)('0' + v % 10); while (v /= 10);
-        for (int i = 0; i < k; i++)
-            b[i] = d[k - 1 - i];
-        b[k] = 0;
+        int k = decimal(b, v);
         if (n && out)
             lstrcpynA(out, b, n);
         return k + 1;

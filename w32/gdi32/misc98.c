@@ -2,7 +2,8 @@
  * import and we did not have (tools/apigap.py lists what is still
  * missing): character sets, character placement, float widths, regions
  * and object enumeration, LineDDA, PolyTextOut and small DC calls.
- * Written from the Win32 SDK reference.
+ * Written from the Win32 SDK reference; the miter limit, DrawEscape and
+ * GetCharWidthW measured with tools/apiprobe (group "gdi").
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
@@ -127,7 +128,46 @@ EXPORT DWORD WINAPI GetGlyphOutline(HDC h, UINT c, UINT f, LPGLYPHMETRICS gm, DW
     return GetGlyphOutlineA(h, c, f, gm, n, b, m);
 }
 
+/* How much longer than the pen's width the point of a mitred corner may be
+ * (WidenPath and StrokePath, widen.c). Below 1: refused, without an error. */
+EXPORT BOOL WINAPI SetMiterLimit(HDC h, FLOAT limit, PFLOAT old)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !(limit >= 1))
+        return FALSE;
+    if (old)
+        *old = d->miter;
+    d->miter = limit;
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetMiterLimit(HDC h, PFLOAT limit)
+{
+    struct dc *d = dc_get(h);
+    if (d && limit)
+        *limit = d->miter;
+    return d != NULL;
+}
+
+/* no display driver has escapes that draw */
+EXPORT int WINAPI DrawEscape(HDC h, int code, int n, LPCSTR in) { return dc_get(h) ? 0 : -1; }
+
 /* ----------------------------------------------------- character widths */
+
+/* the widths of the ANSI characters that these are; unlike the other wide
+ * calls for widths this one works on Windows 98 */
+EXPORT BOOL WINAPI GetCharWidthW(HDC h, UINT a, UINT b, LPINT w)
+{
+    if (!w || b < a)
+        return FALSE;
+    for (UINT c = a; c <= b; c++) {
+        WCHAR u = (WCHAR)c;
+        char s[4] = "";
+        WideCharToMultiByte(CP_ACP, 0, &u, 1, s, sizeof s, NULL, NULL);
+        if (!GetCharWidthA(h, (u8)s[0], (u8)s[0], &w[c - a]))
+            return FALSE;
+    }
+    return TRUE;
+}
 
 EXPORT BOOL WINAPI GetCharWidthFloatA(HDC h, UINT a, UINT b, PFLOAT out)
 {

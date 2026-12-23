@@ -164,7 +164,7 @@ u32 vbe_vram_bytes(void);       /* the card's memory (VBE 4F00h) */
 void vbe_set_vram_bytes(u32 n); /* less: a chip driver keeps the end for itself */
 
 /* objects (obj.c) */
-enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_EMF, O_WMF };
+enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_EMF, O_WMF, O_CSPACE };
 /* style: PS_SOLID..PS_INSIDEFRAME (and what CreatePen took past them);
  * width: logical, 0 for a cosmetic pen; wy: LOGPEN's lopnWidth.y;
  * ext: ExtCreatePen's type, end cap and join bits */
@@ -220,6 +220,13 @@ void big_drop(const struct face *base);
 void tt_init(void);                                     /* font_init: the Fonts key, W98TTF.DLL */
 int tt_add(const char *path);                           /* AddFontResource of a .TTF/.TTC: faces added */
 int tt_remove(const char *path);
+int tt_has(const char *path);           /* a font of this file is there */
+struct ttdesc {                         /* a .TTF file's font, in its own units (fot.c) */
+    char family[LF_FACESIZE], style[LF_FACESIZE], full[LF_FULLFACESIZE];
+    int upem, ascent, descent, gap, weight, italic, pitchfam, avg, max;
+};
+int tt_describe(const char *path, struct ttdesc *d);
+int fot_font(const char *path, const u8 *d, u32 len, char *out);    /* the font a .FOT file is for */
 int tt_system(void);                                    /* TrueType stands in for the system's raster faces */
 #define TT_NAMED (-0x7FFFFFFF)
 const struct face *tt_match(const LOGFONTA *lf, int *score);   /* NULL: no TrueType font */
@@ -290,6 +297,7 @@ struct gobj {
         struct gpal *pal;
         struct area *rgn;
         struct dc *dc;
+        LOGCOLORSPACEA *cspace; /* icm.c */
         void *meta;             /* meta.c: an enhanced or Windows metafile */
     } u;
 };
@@ -358,6 +366,9 @@ struct dc {
     int vis_track, vis_client, vis_has_clip;
     u32 vis_gen;
     RECT vis_clip;              /* screen; BeginPaint's update rectangle */
+    FLOAT miter;                /* SetMiterLimit */
+    HANDLE cspace;              /* SetColorSpace (NULL: the default one) */
+    const char *profile;        /* SetICMProfile (NULL: the default one) */
     int saved;                  /* SaveDC level */
     struct mfrec *mf;           /* meta.c: a metafile DC's recorder */
     enum { REC_NONE, REC_EMF, REC_WMF } rec;    /* a metafile DC: nothing is drawn */
@@ -534,7 +545,7 @@ struct gpath {
     BYTE *t;                    /* PT_MOVETO / PT_LINETO / PT_BEZIERTO, | PT_CLOSEFIGURE */
 };
 int gpath_put(struct gpath *g, int x, int y, BYTE t);           /* 0: out of memory */
-int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext);   /* widen.c */
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter);   /* widen.c */
 void path_free(struct dc *d);
 int path_copy(struct dc *to, const struct dc *from);
 int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */
