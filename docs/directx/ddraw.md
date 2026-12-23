@@ -344,7 +344,9 @@ shows it on the Cirrus driver, in the desktop's mode and in a larger one:
   a primary made in another mode is still there.
 - GDI draws on and reads the original page (the GDI surface) whatever
   page a `Flip` shows. A window painted behind a flipping program stays
-  off the screen until it flips back (`FlipToGDISurface`).
+  off the screen until it flips back (`FlipToGDISurface`). Releasing the
+  chain brings that page back too, with our HEL as with a driver's flip, so
+  the next primary surface is the page on the screen.
 
 [LOSTPROBE](../testing/display.md#lost-surfaces-and-restore) adds what
 happens to the surfaces themselves (Cirrus driver, 4 MiB, SE against

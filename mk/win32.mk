@@ -4,7 +4,7 @@ FONTS := $(B)/SYS1251.FON $(B)/SYS1252.FON $(B)/OEM866.FON $(B)/OEM437.FON
 FONTDEPS := tools/mkfon.py tools/mkcp.py fonts/ter-u16b.bdf fonts/ter-u16n.bdf fonts/ter-u12n.bdf
 $(B)/SYS%.FON: $(FONTDEPS)
 	@mkdir -p $(B)
-	python3 tools/mkfon.py $@ $* W98SYS "W98RW System:fonts/ter-u16b.bdf:700:2" \
+	python3 tools/mkfon.py $@ $* W98SYS "W98RW System:fonts/ter-u16b.bdf:700:3" \
 		"W98RW Fixed:fonts/ter-u16n.bdf:400:2" "W98RW Small:fonts/ter-u12n.bdf:400:1" \
 		"W98RW Sans:fonts/ter-u12n.bdf:400:1:prop:pad=1"
 $(B)/OEM%.FON: $(FONTDEPS)

@@ -76,6 +76,9 @@ void test_mdi(void);
 /* edits.c */
 void test_edits(HWND parent);
 
+/* titles.c */
+void test_titles(void);
+
 /* frames.c */
 void test_frames(HWND parent);
 

@@ -553,6 +553,13 @@ a missing function.
   `timeEndPeriod`, `timeGetDevCaps`, `timeGetSystemTime`, `mciSendString`,
   `mciGetErrorString`, `mixerOpen` (window callbacks; a 16-bit callback
   function is refused with `MMSYSERR_INVALFLAG`), `mixerClose`.
+  `mciSendCommand` (701, the 16-bit parameter blocks converted by command),
+  `mciGetDeviceID` (703) and `mciExecute` (712) are in `mci16.c`. W16TEST
+  check 127 opens a wave device, asks for its capabilities and closes it.
+- **For Delphi 1 programs** (Tomb Raider II's `INTRO.EXE`), W16TEST check
+  127 too: KERNEL `AccessResource` (64) and `SetHandleCount` (199), USER
+  `EnumWindows` (54) and `DestroyCursor` (458), GDI `EnumFonts` (70) and
+  `EnumFontFamilies` (330) with 16-bit callbacks.
 - **USER, installable drivers**: `OpenDriver(name, section, lParam)`
   looks the name up in SYSTEM.INI's section (default `[drivers]`; the
   value is a file and optional arguments) or takes it as a file, loads it

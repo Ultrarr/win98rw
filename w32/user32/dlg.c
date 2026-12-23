@@ -140,6 +140,8 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     DWORD ws = style & ~WS_VISIBLE, wex = exstyle;
     if (style & DS_MODALFRAME)
         wex |= WS_EX_DLGMODALFRAME;
+    if (style & DS_CONTEXTHELP)
+        wex |= WS_EX_CONTEXTHELP;
     if (style & DS_CONTROL)             /* a dialog inside a dialog: tab into it */
         wex = (wex | WS_EX_CONTROLPARENT) & ~WS_EX_DLGMODALFRAME, ws &= ~(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME);
     /* With DS_3DLOOK a top-level dialog gets WS_CLIPSIBLINGS and

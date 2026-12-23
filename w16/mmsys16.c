@@ -413,6 +413,8 @@ static u32 mciSendString16(struct w16frame *f)
     return M(MCIERROR, mciSendStringA, (LPCSTR, LPSTR, UINT, HWND), P(f, 8), P(f, 4), A(f, 2), HW(f, 0));
 }
 
+u32 mciSendCommand16(struct w16frame *f), mciGetDeviceID16(struct w16frame *f), mciExecute16(struct w16frame *f);  /* mci16.c */
+
 static u32 mciGetErrorString16(struct w16frame *f)     /* (error, buffer, size) */
 {
     return (u16)M(BOOL, mciGetErrorStringA, (MCIERROR, LPSTR, UINT), D(f, 6), P(f, 2), A(f, 0));
@@ -448,7 +450,10 @@ static u32 mixerClose16(struct w16frame *f)
 }
 
 static const struct w16entry mmsystem_e[] = {
+    { 701, 12, "mciSendCommand", mciSendCommand16, 0 },
     { 702, 12, "mciSendString", mciSendString16, 0 },
+    { 703, 4, "mciGetDeviceID", mciGetDeviceID16, 0 },
+    { 712, 4, "mciExecute", mciExecute16, 0 },
     { 706, 10, "mciGetErrorString", mciGetErrorString16, 0 },
     { 800, 0, "mixerGetNumDevs", mixerGetNumDevs16, 0 },
     { 802, 18, "mixerOpen", mixerOpen16, 0 },

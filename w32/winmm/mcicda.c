@@ -163,10 +163,14 @@ static u32 to_frames(struct cda *c, DWORD v)
         f = c->start[MCI_TMSF_TRACK(v) - 1] + (MCI_TMSF_MINUTE(v) * 60 + MCI_TMSF_SECOND(v)) * 75 + MCI_TMSF_FRAME(v);
         break;
     default:
+        if (MCI_MSF_FRAME(v) >= 75)
+            return ~0u;
         f = (MCI_MSF_MINUTE(v) * 60 + MCI_MSF_SECOND(v)) * 75 + MCI_MSF_FRAME(v);
         break;
     }
-    return f <= c->start[c->ntr] ? f : ~0u;
+    /* SE refuses the frame after the last one, the end in the table of
+     * contents, too */
+    return f < c->start[c->ntr] ? f : ~0u;
 }
 
 /* frames to the format: a point on the disc, or (span) a length */
