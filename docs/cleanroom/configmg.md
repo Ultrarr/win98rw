@@ -231,6 +231,11 @@ reads were the only difference from SE. `configmg_pci` now sets bit 2
 in every function it finds, before any driver runs; TESTVXD checks the
 host bridge.
 
+Whether there is a PCI bus at all: the kernel writes 80000000h to port CF8h and
+reads it back (configuration mechanism 1). Asking device 0 of bus 0 is not enough: the
+SiS 85C496 of a 486 board (ASUS PVI-486SP3C) is device 5, and nothing answers at device 0.
+The kernel then saw no PCI device there, so the installed driver of a PCI display adapter did not start.
+
 ## 2. The protected mode API (INT 2Fh AX=1684h, BX=33h)
 
 A 16-bit display driver asks for CONFIGMG's protected mode entry point

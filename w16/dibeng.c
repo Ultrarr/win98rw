@@ -410,9 +410,21 @@ static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, in
 
 /* ------------------------------------------------------------ functions */
 
+/* What a display driver leaves to the engine on its screen: GDI32 then
+ * does it itself (w32/gdi32/drv.c). */
+static u32 engine_draws;
+EXPORT u32 *WINAPI W16_EngineDraws(void) { return &engine_draws; }
+static void count_draw(segptr pdev)
+{
+    const struct dibengine *de = w16_lin(pdev);
+    if (de && de->type == TYPE_DIBENG && (de->flags & DE_MINIDRIVER))
+        engine_draws++;
+}
+
 static u32 dib_bitblt(struct w16frame *f)
 {
     u32 rop = D(f, 8);
+    count_draw(D(f, 28));
     return blt(D(f, 28), (s16)A(f, 26), (s16)A(f, 24), D(f, 20), (s16)A(f, 18), (s16)A(f, 16),
                (s16)A(f, 14), (s16)A(f, 12), (u8)(rop >> 16), D(f, 4), D(f, 0));
 }
@@ -541,6 +553,11 @@ static u32 realize(segptr dev, s16 style, segptr in, segptr out)
             struct surf ps;
             if (!get_surf(*(const u32 *)(lb + 2), &ps))
                 break;
+            if (ps.bpp == s.bpp && s.bpp >= 8 && ps.w >= 8 && ps.h >= 8) {
+                for (int y = 0; y < 8; y++)
+                    memcpy(row(&bs, y), row(&ps, y), (u32)bpr);
+                break;
+            }
             for (int y = 0; y < 8 && y < ps.h; y++)
                 for (int x = 0; x < 8 && x < ps.w; x++) {
                     u32 v = getpx(&ps, x, y);

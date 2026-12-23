@@ -60,7 +60,9 @@ int drv_escape(int code, int n, const void *in, int no, void *out);
 void drv_exit(void);
 void drv_sync(void);              /* before the CPU touches the screen */
 void drv_switch(int on);          /* a full-screen DOS program: off, back on */
-void drv_fill(const RECT *r, u32 index);
+int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain brush or 8 x 8? */
+int drv_fill(const RECT *r, u32 v, u32 code);               /* 0: draw it yourself */
+int drv_tile(const RECT *r, const u32 px[64], u32 code);    /* px[y & 7][x & 7] of the screen */
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
 struct face;
 int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *adv, u32 index,

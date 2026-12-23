@@ -468,7 +468,7 @@ void usb_init(void)
     }
     const char *lg = vmm_getenv("W98RW_USBLOG");
     usb_log = lg && lg[0] == '1';
-    if ((pci_read(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
+    if (!pci_present())
         return;
     for (u32 pass = 0; pass < 2; pass++) {
         u32 found = 0;

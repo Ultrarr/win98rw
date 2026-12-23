@@ -31,6 +31,7 @@ static inline void copy_dwords(void *dst, const void *src, u32 count)
 
 /* pci.c: PCI configuration space (a register's dword) */
 u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg);
+int pci_present(void);
 void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v);
 
 /* console.c */
