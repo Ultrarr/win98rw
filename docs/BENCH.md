@@ -5864,7 +5864,7 @@ line. Repeated runs gave waits up to 11% apart, except SE's 10 MB next to a busy
 - With 8 MiB neither can keep the file, and the wait is mostly in the write.
 - After a program has used most of the memory, SE's cache stays small: the next 5 MB wait in `WriteFile`, 2.2 to 2.9 s.
 - SE is better in two places, both next to a busy thread. On 20 MiB, 12.5 MB hold that thread up once for 440 to 550 ms (SE 45, ours with nothing
-  to write 57). On 8 MiB the write itself takes 9.7 s, SE 2.8. Neither cause was looked for.
+  to write 57). On the slow disk with 8 MiB, later turns held it up to 1454 ms (SE not measured there). On 8 MiB the write itself takes 9.7 s, SE 2.8. Neither cause was looked for.
 
 ## Optional device modules
 
