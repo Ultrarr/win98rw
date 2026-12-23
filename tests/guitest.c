@@ -1318,6 +1318,7 @@ void __stdcall start(void)
         fail(2, "GetDeviceCaps");
     if (testmode && !edit_only) {
         test_pixel_colours(sdc);
+        test_inverting(sdc);
         test_rounded_shapes(sdc);
         test_stretch16(sdc);
         /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */

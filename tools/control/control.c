@@ -2119,6 +2119,7 @@ static void nav_draw(const DRAWITEMSTRUCT *di)
     DrawTextA(di->hDC, t, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (di->itemState & ODS_FOCUS) {
         InflateRect(&r, -4, -4);
+        SetBkColor(di->hDC, GetSysColor(COLOR_BTNFACE));
         DrawFocusRect(di->hDC, &r);
     }
     SelectObject(di->hDC, of);

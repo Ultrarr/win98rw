@@ -1161,8 +1161,10 @@ static void draw_text(HDC dc, const char *s, RECT r, int sel, int focus)
         SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
     SetBkMode(dc, TRANSPARENT);
     DrawTextA(dc, s, -1, &(RECT){ t.left + 2, r.top, r.right, r.bottom }, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER);
-    if (sel && focus)
+    if (sel && focus) {
+        SetBkColor(dc, GetSysColor(COLOR_HIGHLIGHT));
         DrawFocusRect(dc, &t);
+    }
 }
 
 static void draw_item(const DRAWITEMSTRUCT *di)
