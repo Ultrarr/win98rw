@@ -9,7 +9,7 @@ Windows 98 SE draws, measured pixel by pixel; `w32/gdi32/pen.c`,
 
 ## How it was measured
 
-`tools/penprobe/penprobe.c` (PENPROBE.EXE) draws 218 cases, each on a
+`tools/penprobe/penprobe.c` (PENPROBE.EXE) draws 277 cases, each on a
 fresh 40×40 32 bpp DIB section: white background, pen colour red,
 background colour blue. For each case it logs a CRC of the picture and,
 with `/A`, the picture as 40 rows of text (`.` white, `#` pen, `o`
@@ -18,7 +18,9 @@ background colour). It also logs what `ExtCreatePen`, `CreatePen` and
 QuickInstall image of the [bench method](../BENCH.md), in QEMU with
 `-vga cirrus`) it ran from the StartUp folder; the small probes that
 found the rules below drew single lines, dots and triangles in empty
-areas so that no shape touched another.
+areas so that no shape touched another. The rules for arcs, styled curves,
+wide lines and paths were fitted to about 13,000 random figures drawn by SE
+and are checked against them ([how far](#limits)).
 
 `tools/penprobe/penref.h` keeps the Windows 98 results: the CRC of every
 case and every API line. For the cases where win98rw still draws
@@ -147,29 +149,23 @@ centre of the box ((l + r)/2, (t + b)/2), starting from the right.
 `SetArcDirection` plays no part outside a path: a clockwise arc draws
 the same pixels as the counterclockwise one.
 
-- Each radial point (x1, y1), (x2, y2) gives the point P where the ray
-  from the centre through it meets the ellipse of radii (r − l)/2 and
-  (b − t)/2 about that centre.
-- The arc starts at the outline pixel nearest to the start's P and runs
-  counterclockwise to the one nearest to the end's P, which `Arc` leaves
-  out and `Pie` and `Chord` draw. For `Arc` nearest means the distance to
-  the pixel's centre (with P moved by +0.01 in x and y, which settles
-  ties toward the lower right). For `Pie` and `Chord` it is the larger of
-  the distances along x and y; the ray starts from the middle pixel (the
-  centre given below), P moves by −0.25 in x and y, and of equal pixels
-  the one farther right wins, then the one farther down. When the two are the same pixel the arc is the whole
-  outline.
-- `Pie` and `Chord` draw their straight lines from whole-pixel points:
-  x = (l + r + trunc(2·(Px − cx)) + 1) / 2 rounded down, y the same way
-  (twice the offset from the centre cut toward it, then halved with a
-  half rounded up). A pie's lines go from the end point to the centre
-  ((l + r − 1)/2, (t + b − 1)/2, rounded down) and on to the start
-  point, which is drawn too; a chord's line goes from the end point to
-  the start point, both drawn. The brush fills the inside first.
-- With a styled pen the arc is a polyline (one style counter) from the
-  start's whole-pixel point through the outline pixels to the end's,
-  whose vertices are as for styled ellipses below; the end point is
-  drawn.
+- The centre is the middle pixel, ((l + r − 1)/2, (t + b − 1)/2), rounded
+  down. If a radial point is that pixel, the call draws nothing and returns 0.
+- The ray from the middle pixel through a radial point passes between two
+  outline pixels that follow each other, or through the first of them. The
+  one nearer to the radial point itself is the end of the arc. Of two as near
+  the start takes the second, the end the first.
+- The arc runs counterclockwise from the start's pixel to the end's. `Arc`
+  leaves the last pixel out, `Pie` and `Chord` draw it.
+- If both ends are the same pixel, the arc is the whole outline, but nothing
+  if the end's ray is a little further counterclockwise than the start's.
+- A pie's lines go from the end pixel to the middle pixel and on to the start
+  pixel, a chord's from the end pixel to the start pixel. The last one is drawn too.
+- The brush comes first. It fills the rows it would fill in the whole ellipse,
+  cut by the lines between the same pixels, as one polygon.
+- With a styled pen the arc is a polyline (one style counter) through the
+  same pixels, with vertices as for styled ellipses below. The end pixel is not
+  drawn by the arc.
 
 Wide pens (of `CreatePen`) draw an arc as a polyline through the same
 outline pixels, start to end, both included, each segment with the nib
@@ -184,18 +180,15 @@ one style counter, counterclockwise. Its vertices are the outline
 pixels where the step from one pixel to the next changes (each
 straight run of steps is one segment), and some more:
 
-- an ellipse (and a `RoundRect` whose corner ellipse is at least as
-  big as the box both ways): with cx = ⌊(l + r − 1)/2⌋ and
-  cy = ⌊(t + b − 1)/2⌋, the top and bottom row pixels in column cx, the
-  left column pixel in row cy, and the right column pixels in rows cy
-  (where it starts) and cy + 1;
-- a rounded rectangle with corners cw × ch (each at most the box's
-  size): with x0 = ⌊(2r − cw − 1)/2⌋, x1 = ⌊(2l + cw − 1)/2⌋,
-  y0 = ⌊(2t + ch − 1)/2⌋ and y1 = ⌊(2b − ch − 1)/2⌋ (the middles of the
-  corner boxes), the top row pixels in columns x0 and x1 + 1, the
-  bottom row pixels in columns x1 + 1 and x0, the left column pixels in
-  rows y0 + 1 and y1, and the right column pixels in rows y0 + 1 (where
-  it starts) and y1.
+- in the top and bottom rows the pixels in columns ⌊(2r − cw − 1)/2⌋ and
+  ⌊(2l + cw)/2⌋;
+- in the left and right columns the pixels in rows ⌊(2t + ch)/2⌋ and
+  ⌊(2b − ch − 1)/2⌋.
+
+Here cw × ch is the size of the corners, at most the box's, and for an ellipse
+the box itself. These are the two middle columns and rows of an ellipse of an
+even size. The outline starts in the right column: in the second of the two rows
+for an ellipse and for corners as high as the box, in the first otherwise.
 
 The brush is filled first, as for a solid pen.
 
@@ -212,22 +205,19 @@ each point:
   corners; filled, that is w pixels each way);
 - widths 6 and more: a 16-sided polygon with corners at angles
   (k + ½)·22.5° (k = 0 … 15, clockwise on screen from the right),
-  radius w/2, each coordinate rounded to the nearest whole number, a
-  half rounded up. An odd width uses the polygon of w + 1 with its
-  coordinates clamped to −(w + 1)/2 … ⌊w/2⌋ (exact for 7, 9, 11 and 17;
-  see [Limits](#limits)).
+  radius w/2, the size of each coordinate rounded to the nearest whole
+  number, a half up. It is w pixels from side to side: with h the largest
+  coordinate, the outermost corners to the left and the top are at h − w.
 
 With the square nib each segment covers the convex hull of the nib at
-its two end points. With the round nib a segment covers the nib at each
-end and the band between them: the quadrilateral from the nib vertex
-each side picks, at both ends. The side facing (nx, ny) (the segment's
-normal, either way) picks vertex k by its sector, with slopes 1/2, 1
-and 2 for the sector edges: q = 0 when 2|ny| < |nx|, else 1 when
+its two end points. With the round nib a segment is one polygon: half of the
+nib's corners at one end, the other half at the other end, and the two sides
+between them. The side facing (nx, ny) (the segment's
+normal, either way) picks corner k by its sector, with slopes 1/2, 1
+and 2 for the sector edges: q = 0 when 2|ny| ≤ |nx|, else 1 when
 |ny| < |nx|, else 2 when |ny| < 2|nx|, else 3; then k = q for nx ≥ 0,
 ny ≥ 0; 7 − q for nx < 0, ny ≥ 0; 8 + q for nx < 0, ny < 0; 15 − q for
-nx ≥ 0, ny < 0. (Not the hull: an odd nib's clamped vertices leave the
-band narrower than the nibs in places.) A zero-length segment covers
-the nib. A polyline (and a closed shape's
+nx ≥ 0, ny < 0. A zero-length segment covers the nib. A polyline (and a closed shape's
 outline) covers the union of its segments, and each pixel of the union
 is drawn once: with `R2_NOTXORPEN` the result is the same as for an
 opaque pen. The end caps and joins of `ExtCreatePen` play no part here:
@@ -251,7 +241,9 @@ every combination of them draws the same pixels.
 - `RoundRect`: the same ring, between rounded rectangles; the outside
   one's corner ellipse is w larger each way, the inside one's w smaller
   (down to a plain rectangle). With `PS_INSIDEFRAME` the inside one's
-  corner ellipse is 2w smaller.
+  corner ellipse is 2w smaller. If the corners are smaller than what is
+  taken off, the inside is the whole rectangle.
+- If the inside of a ring has no pixels, the outside is drawn solid.
 - Arcs: see [Arcs, pies and chords](#arcs-pies-and-chords). Pies and
   chords with `PS_INSIDEFRAME` shrink their box by half the pen (a on
   the left and top, c on the right and bottom) first.
@@ -316,20 +308,38 @@ visible part has a multiple of 32 rows (always from 416 rows on, sometimes
 from 32 in long lines), the first one is not drawn. It does not happen at 24 and
 32 bits. This is a defect and not copied.
 
-win98rw still draws these otherwise (PENPROBE's known differences):
+Two more defects of SE are not copied, both with `PS_INSIDEFRAME` pens wider
+than a pixel:
 
-- Round nibs of odd widths 13, 15 and 19 (7, 9, 11 and 17 are exact):
-  Windows 98's nib is a little narrower in some rows; lines of odd
-  widths also differ by a pixel at an end in places.
-- One-pixel arcs: the end pixel on the outline is one off in some arcs
-  of flat or tall ellipses (1 or 2 pixels per arc); a styled arc's
-  last dash by a pixel.
-- Styled ellipses of some sizes: a vertex where the top or left run
-  crosses the middle sits one pixel off, so a dash moves (2 to 8
-  pixels); the vertex rule above fits boxes 56×56, 53×30 and 10×6
-  exactly.
-- `Ellipse` with a wide `PS_INSIDEFRAME` pen on an odd-sized box: three
-  pixels at the bottom.
-- Wide pens in paths: a few pixels in places
-  ([paths.md](paths.md#limits)). Pies and chords with wide pens are still
-  drawn as polygons of the flattened ellipse.
+- `Ellipse` and `RoundRect` of an odd height: in the last row but one the right end of
+  the outer and of the inner shape is a pixel or more short, so the outline
+  has a notch outside and a bump inside. Narrow inner ellipses (3×8, 5×10, 7×34) have it
+  at even heights too. PENPROBE's `shapes-insideframe-w4` and `-w5` differ for it.
+- `Arc` in a box that the pen shrinks to a side of exactly 2 pixels draws
+  nothing, and in one that it shrinks to 0 or less an ellipse turned inside
+  out.
+
+win98rw still draws these otherwise (6 of PENPROBE's 277 pictures with the two
+above):
+
+- Flat and square ends and bevelled and mitred corners in paths
+  (`ext-round-bevel-path`, `ext-round-miter-path`, `ways-w7-1`, `ways-w13-1`): a
+  side of the line is half a pixel off in some directions
+  ([paths.md](paths.md#limits)).
+
+Of the random figures of SE, with pens of 1 to 40 pixels, the same picture in win98rw:
+
+| Figures | Different before | Now |
+|---|---:|---:|
+| wide lines and dots | 260 of 887 | 0 |
+| arcs, one pixel | 506 of 700 | 0 |
+| arcs, wide | 182 of 300 | 0 |
+| pies and chords, one pixel | 658 of 1000 | 0 |
+| pies, wide | 142 of 200 | 4 (a pixel each, width 9) |
+| styled ellipses and round rectangles | 289 of 721 | 0 |
+| styled arcs, pies and chords | 898 of 900 | 0 |
+| wide ellipses | 37 of 200 | 0 |
+| wide round rectangles | 81 of 200 | 9 (28 pixels, the defect above) |
+| `PS_INSIDEFRAME` ellipses | 359 of 576 | 329 (744 pixels, the defect above) |
+| `PS_INSIDEFRAME` arcs | 105 of 150 | 22 (the defect above) |
+| `StrokePath`, wide | 248 of 700 | 89 (2064 pixels) |

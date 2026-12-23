@@ -12,9 +12,10 @@
  *   and grows by the pixels of every segment; a segment drawn right to
  *   left takes the pattern from its start point backwards.
  * - A pen wider than one device pixel is solid. Its nib is a square for
- *   widths up to 5 and a 16-sided polygon from 6. Every segment is the
- *   convex hull of the nib at both ends, and the whole line is the union
- *   of the segments, each pixel drawn once.
+ *   widths up to 5 and a 16-sided polygon from 6. Every segment is one
+ *   polygon: half the nib at one end, half at the other, and the sides
+ *   between them. The whole line is the union of the segments, each pixel
+ *   drawn once.
  * - A polygon edge gives one boundary per row from its top row to the row
  *   above its bottom: the top vertex on the first row; a steep edge the
  *   x at the row rounded half up; a flat edge the last pixel of the row's
@@ -62,19 +63,17 @@ static int nib(int w, POINT *out)
         out[3].x = -a; out[3].y = b;
         return 4;
     }
-    /* radius w / 2 (odd widths one more, clamped to the square of side w) */
-    long long two_r = w + (w & 1);
-    int lo = -((w + 1) / 2), hi = w / 2;
+    /* Radius w / 2, the vertices rounded to the nearest pixel, but the nib
+     * is w pixels from side to side: the outermost ones to the left and
+     * the top are that far from those to the right and the bottom. */
+    int hi = (int)(((long long)w * cos16[0] + (1 << 30)) >> 31);
     for (int i = 0; i < 16; i++) {
-        int q = i & 3;
         /* angle (i + 0.5) * 22.5: cos and sin from the first quadrant */
-        int c = (i & 4) ? -cos16[3 - q] : cos16[q], s = (i & 4) ? cos16[q] : cos16[3 - q];
-        if (i & 8) { c = -c; s = -s; }
-        /* floor(r * cos + 0.5) with r = two_r / 2 */
-        int x = (int)fdiv(two_r * c + (1LL << 30), 1LL << 31);
-        int y = (int)fdiv(two_r * s + (1LL << 30), 1LL << 31);
-        out[i].x = imax(lo, imin(hi, x));
-        out[i].y = imax(lo, imin(hi, y));
+        int q = i & 3, c = i & 4 ? 3 - q : q, sn = 3 - c;
+        int x = c ? (int)(((long long)w * cos16[c] + (1 << 30)) >> 31) : hi;
+        int y = sn ? (int)(((long long)w * cos16[sn] + (1 << 30)) >> 31) : hi;
+        out[i].x = ((i + 4) & 8) == 0 ? x : c ? -x : hi - w;
+        out[i].y = i < 8 ? y : sn ? -y : hi - w;
     }
     return 16;
 }
@@ -1224,17 +1223,17 @@ void stroke_pixels(struct stroke *s, const POINT *p, int n)
 static int sector(long long nx, long long ny)
 {
     long long ax = nx < 0 ? -nx : nx, ay = ny < 0 ? -ny : ny;
-    int q = 2 * ay < ax ? 0 : ay < ax ? 1 : ay < 2 * ax ? 2 : 3;
+    int q = 2 * ay <= ax ? 0 : ay < ax ? 1 : ay < 2 * ax ? 2 : 3;
     if (nx >= 0)
         return ny >= 0 ? q : 15 - q;
     return ny >= 0 ? 7 - q : 8 + q;
 }
 
-/* a wide segment: the nib at both ends and the band between them (a
- * square nib: their hull), kept for stroke_end */
+/* a wide segment: one polygon round the nib at both ends (a square nib:
+ * their hull), kept for stroke_end */
 static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
 {
-    if (s->np + 40 > s->cap_p) {
+    if (s->np + 20 > s->cap_p) {
         int cap = s->cap_p ? s->cap_p * 2 : 256;
         POINT *p = mem_alloc_raw((unsigned)cap * sizeof *p);
         INT *c = mem_alloc_raw((unsigned)(cap / 3) * sizeof *c);
@@ -1267,39 +1266,35 @@ static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
         s->cnt[s->nc++] = m;
         return;
     }
-    /* A round nib at both ends, and between them the band from the nib
-     * vertex for the direction a side faces, by its sector of 22.5
-     * degrees with sides at slopes 1/2, 1 and 2 (not the hull: an odd
-     * nib's clamped vertices leave the band narrower). */
-    for (int e = 0; e < 2; e++) {
-        POINT *o = s->pts + s->np;
-        for (int i = 0; i < 16; i++) {
-            o[i].x = (e ? x1 : x0) + s->nib[i].x;
-            o[i].y = (e ? y1 : y0) + s->nib[i].y;
-        }
-        s->np += 16;
-        s->cnt[s->nc++] = 16;
-        if (x0 == x1 && y0 == y1)
-            return;
-    }
-    long long dx = (long long)x1 - x0, dy = (long long)y1 - y0;
-    const POINT *a = &s->nib[sector(-dy, dx)], *b = &s->nib[sector(dy, -dx)];
+    /* Clockwise on screen, as the nib's vertices go: at the end the half
+     * between the two sides' vertices, at the start the other half. The
+     * vertex of a side is the one for the direction it faces, by sectors
+     * of 22.5 degrees with sides at slopes 1/2, 1 and 2. */
     POINT *o = s->pts + s->np;
-    /* the nib's turn: its vertices go clockwise on screen */
-    o[0].x = x0 + a->x; o[0].y = y0 + a->y;
-    o[1].x = x0 + b->x; o[1].y = y0 + b->y;
-    o[2].x = x1 + b->x; o[2].y = y1 + b->y;
-    o[3].x = x1 + a->x; o[3].y = y1 + a->y;
-    long long area = 0;
-    for (int i = 0; i < 4; i++)
-        area += (long long)o[i].x * o[(i + 1) & 3].y - (long long)o[(i + 1) & 3].x * o[i].y;
-    if (area < 0) {
-        POINT t = o[1];
-        o[1] = o[3];
-        o[3] = t;
+    int n = 0;
+    if (x0 == x1 && y0 == y1) {
+        for (; n < 16; n++) {
+            o[n].x = x0 + s->nib[n].x;
+            o[n].y = y0 + s->nib[n].y;
+        }
+    } else {
+        long long dx = (long long)x1 - x0, dy = (long long)y1 - y0;
+        int from = sector(dy, -dx), to = sector(-dy, dx);
+        for (int i = from; ; i = (i + 1) & 15) {
+            o[n].x = x1 + s->nib[i].x;
+            o[n++].y = y1 + s->nib[i].y;
+            if (i == to)
+                break;
+        }
+        for (int i = to; ; i = (i + 1) & 15) {
+            o[n].x = x0 + s->nib[i].x;
+            o[n++].y = y0 + s->nib[i].y;
+            if (i == from)
+                break;
+        }
     }
-    s->np += 4;
-    s->cnt[s->nc++] = 4;
+    s->np += n;
+    s->cnt[s->nc++] = n;
 }
 
 /* A solid line down a banked screen, all of it in one visible rectangle:
