@@ -86,9 +86,14 @@ struct wnd {
     unsigned char was_active;       /* it has been the active window */
     unsigned char above;            /* a move in the Z order: it was above the window that moves */
     unsigned char quiet;            /* a text change is no WinEvent (STATIC) */
-    unsigned char parts;            /* EVENT_OBJECT_REORDER in the next SetWindowPos: 1, or 2 if the client area changes */
+    unsigned char parts;            /* EVENT_OBJECT_REORDER in the next SetWindowPos: 1, 2 if the client area changes, 3 also without a title bar */
     unsigned char flashed;          /* FlashWindow: the caption shows the other state */
+    unsigned char dialog;           /* made from a dialog template */
+    unsigned char ended;            /* EndDialog hid it while it was active, and nothing is active since */
+    unsigned char std_frame;        /* DefWindowProc measured its frame */
+    unsigned char cap_on;           /* the title bar was drawn as the active window's */
     unsigned char gdone;            /* the same, of an owner's group (position.inc): already put, */
+    unsigned char zmoved;           /* it changed its place in it, */
     int oz, nz;                     /* the places before and after, */
     struct wnd *gnext, *gord;       /* the next member, the next in the new order */
     HWND dlg_focus;                 /* a dialog's: the control with the focus when it was left */
@@ -250,7 +255,7 @@ void colours_end(DWORD pid);            /* draw.c: SetSysColorsTemp */
 /* WinEvents (winevent.c): event of object obj (OBJID_*) of window h, or of
  * its element child. An in-context hook runs inside: look the window up
  * again after it. */
-extern int ev_hooks, ev_quiet;
+extern int ev_hooks, ev_quiet, cbt_quiet;
 void ev_tell(DWORD event, HWND h, LONG obj, LONG child);
 static inline void ev(DWORD event, HWND h, LONG obj, LONG child)
 {
@@ -284,6 +289,9 @@ void menu_swap_popup(HMENU bar, HMENU old, HMENU now);
 void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
 extern int alt_alone, alt_released;     /* msg.c: Alt is down, or was let go, with no other key between */
+void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp);
+int key_waiting(void);
+extern int f10_down;                    /* menu.c: DefWindowProc saw F10 go down; the menu bar opens as it goes up */
 void menu_cancel(HWND h);               /* WM_CANCELMODE */
 void menu_bar_draw(struct wnd *w, HDC dc, const RECT *r);
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp);
@@ -334,6 +342,7 @@ int dlg_lock_owner(HWND owner);
 int is_groupbox(struct wnd *w);     /* ctl.c */
 INT_PTR modal_loop(HWND dlg, HWND owner, int idle);
 void dlg_first_focus(HWND dlg);
+void activate_none(HWND dlg);
 HWND dlg_first_control(HWND dlg);
 void dlg_go_to(HWND dlg, HWND c);        /* the focus, and the default button's border */
 void mouse_restore(void);                       /* after a DOS program */

@@ -315,7 +315,7 @@ void sb_track(struct wnd *w, int bar, int x, int y)
  * messages (so a subclassed control sees them, as on Windows 98); the bars
  * in a window's frame are done here. */
 
-static BOOL show_bar(HWND h, int bar, BOOL show, int tell);
+static BOOL show_bar(HWND h, int bar, BOOL show);
 
 static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
 {
@@ -323,6 +323,7 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
     SCROLLINFO was = *s;
     int old = s->nPos, i = bar == SB_VERT;
     UINT m = si->fMask;
+    int first = !w->sbmade;
     if (bar != SB_CTL)
         w->sbmade = 1;
     if (m & SIF_RANGE) { s->nMin = si->nMin; s->nMax = si->nMax; }
@@ -335,18 +336,20 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
     int ret = m & SIF_RETPREV ? old : s->nPos;
     /* nothing to scroll: a window's bar goes away, or with
      * SIF_DISABLENOSCROLL its arrows are disabled; something to scroll
-     * shows it again (not for a change of the page alone) */
-    int show = -1;
+     * shows it again. The same range and page as before do neither: a bar
+     * that ShowScrollBar hid stays hidden (Windows 98 SE) */
+    int show = -1, other = first || s->nMin != was.nMin || s->nMax != was.nMax || s->nPage != was.nPage;
     if (m & (SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL)) {
         int f = w->sbflags[i];
         if (rg <= 0) {
             if (m & SIF_DISABLENOSCROLL)
                 f = ESB_DISABLE_BOTH;
-            else if (bar != SB_CTL && (m & (SIF_RANGE | SIF_PAGE)))
+            else if (bar != SB_CTL && other && (m & (SIF_RANGE | SIF_PAGE)))
                 show = 0;
-        } else if ((m & ~SIF_RETPREV) != SIF_PAGE) {
-            f = ESB_ENABLE_BOTH;
-            if (bar != SB_CTL)
+        } else {
+            if ((m & ~SIF_RETPREV) != SIF_PAGE)
+                f = ESB_ENABLE_BOTH;
+            if (bar != SB_CTL && other)
                 show = 1;
         }
         w->sbflags[i] = (unsigned char)f;
@@ -355,15 +358,16 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
             EnableWindow(w->h, f != ESB_DISABLE_BOTH);
     }
     HWND h = w->h;
-    /* no news of its value where the bar itself comes or goes */
+    /* news of its value whenever it is drawn again, but not where the bar
+     * itself comes or goes */
     int comes = show >= 0 && !!(w->style & (i ? WS_VSCROLL : WS_HSCROLL)) != show;
-    if (!comes && (s->nMin != was.nMin || s->nMax != was.nMax || s->nPos != old || s->nPage != was.nPage)) {
+    if (!comes && (redraw || bar == SB_CTL) && visible_chain(w) && (bar == SB_CTL || (w->style & (i ? WS_VSCROLL : WS_HSCROLL)))) {
         ev(EVENT_OBJECT_VALUECHANGE, h, bar == SB_CTL ? OBJID_CLIENT : i ? OBJID_VSCROLL : OBJID_HSCROLL, 0);
         if (!(w = W(h)))
             return ret;
     }
     if (comes)
-        show_bar(h, bar, show, 0);
+        show_bar(h, bar, show);
     else if (redraw)
         paint_bar(w, bar, 1);
     return ret;
@@ -518,9 +522,7 @@ EXPORT BOOL WINAPI GetScrollRange(HWND h, int bar, int *lo, int *hi)
     return TRUE;
 }
 
-/* tell: a WinEvent says that the window has other parts; SetScrollInfo and
- * SetScrollRange do not send it on Windows 98 */
-static BOOL show_bar(HWND h, int bar, BOOL show, int tell)
+static BOOL show_bar(HWND h, int bar, BOOL show)
 {
     struct wnd *w = W(h);
     if (!w)
@@ -531,8 +533,7 @@ static BOOL show_bar(HWND h, int bar, BOOL show, int tell)
     DWORD ns = show ? w->style | bits : w->style & ~bits;
     if (ns != w->style) {
         w->style = ns;
-        if (tell)
-            ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
+        w->parts = 3;
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     return TRUE;
@@ -540,7 +541,7 @@ static BOOL show_bar(HWND h, int bar, BOOL show, int tell)
 
 EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
 {
-    return show_bar(h, bar, show, 1);
+    return show_bar(h, bar, show);
 }
 
 /* both bars of an MDI client at once, one change of its frame (mdi.c);

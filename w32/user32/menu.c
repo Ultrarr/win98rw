@@ -823,7 +823,7 @@ int menu_bar_height(struct wnd *w, int width)
 }
 
 /* the tracking state, shared with the painting code */
-struct level { HMENU m; HWND w; int sel; RECT rc; };
+struct level { HMENU m; HWND w; int sel; RECT rc; int shown; };
 static struct track {
     struct wnd *owner;
     struct level l[8];
@@ -837,11 +837,17 @@ static struct track {
     DWORD wait_at;
     int done;
     UINT result;
+    int pos;                        /* its item, for WM_MENUCOMMAND */
+    HMENU from;
+    HWND first;                     /* TrackPopupMenu's window, made before anybody hears of the menu */
+    int picked, shown;              /* something was selected; there was a menu to see */
+    int idle, over;                 /* the loop runs somebody else's code; finish() is through */
 } *tk;
 static HWND in_loop;                    /* its bar has the keys: until WM_EXITMENULOOP is through */
 static DWORD loop_pid, loop_tid;        /* who runs the loop: *tk is on that thread's stack */
 static HWND held;                       /* the owner, for GetGUIThreadInfo */
 static int loop_popup, holds;           /* no bar; the capture is the menu's */
+int f10_down;                           /* DefWindowProc saw F10 go down: the menu opens as it goes up */
 
 /* A menu's loop has the mouse: SetCapture and ReleaseCapture of its thread
  * do nothing (Windows 98 SE) */
@@ -1162,13 +1168,17 @@ static void close_from(int lv)
         if (l->w && W(l->w)) {
             HWND h = l->w;
             int kept = tk->bar && tk->n == 2;
-            ev(EVENT_SYSTEM_MENUPOPUPEND, h, OBJID_CLIENT, 0);
+            if (M(l->m) && M(l->m)->n)
+                ev(EVENT_SYSTEM_MENUPOPUPEND, h, OBJID_CLIENT, 0);
             if (kept) {                 /* on Windows 98 the first one of a bar is never destroyed */
-                ev(EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
+                if (l->shown)
+                    ev(EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
                 ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
             }
             ev_quiet += kept;
+            cbt_quiet += kept;
             DestroyWindow(h);
+            cbt_quiet -= kept;
             ev_quiet -= kept;
         }
         /* GetMenuBarInfo still tells of the window here, as in Windows */
@@ -1224,12 +1234,47 @@ static void tell_owner(int lv)
 
 static void notify_select(int lv)
 {
+    tk->picked = 1;
     tell_owner(lv);
     if (ev_hooks && tk) {
         struct level *l = &tk->l[lv];
         int in_bar = tk->bar && lv == 0;
         ev(EVENT_OBJECT_FOCUS, in_bar ? tk->owner->h : l->w, in_bar ? bar_object() : OBJID_CLIENT,
            in_bar && tk->sys ? 1 : l->sel + 1);
+    }
+}
+
+/* a popup's window, without a place yet */
+static HWND popup_window(int kept)
+{
+    ev_quiet++;
+    cbt_quiet += kept;
+    HWND h = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "#32768", NULL, WS_POPUP | WS_DLGFRAME | WS_CLIPSIBLINGS,
+                             0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    cbt_quiet -= kept;
+    ev_quiet--;
+    if (h && !kept)
+        ev(EVENT_OBJECT_CREATE, h, OBJID_WINDOW, 0);
+    return h;
+}
+
+/* a popup is shown once its first item is selected; with keys waiting it is
+ * not shown until its submenu opens or they are all read */
+static void popup_show(int lv)
+{
+    struct level *l = &tk->l[lv];
+    if (lv >= tk->n || !l->w || l->shown)
+        return;
+    HWND h = l->w;
+    int alone = !tk->bar && lv == 0;
+    l->shown = 1;
+    ev_quiet++;
+    SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ev_quiet--;
+    ev(EVENT_OBJECT_SHOW, h, OBJID_WINDOW, 0);
+    if (alone) {
+        ev(EVENT_OBJECT_REORDER, desktop->h, OBJID_CLIENT, 0);
+        ev(EVENT_SYSTEM_MENUPOPUPSTART, h, OBJID_CLIENT, 0);
     }
 }
 
@@ -1251,7 +1296,8 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y, UINT f)
     if (m && W(oh))
         measure(m, oh);
     m = M(hm);
-    if (!m || !m->n) {                  /* nothing to show */
+    int alone = tk->n == 1, kept = tk->bar && tk->n == 2;
+    if (!m || (!m->n && !alone)) {      /* nothing to show */
         close_from(tk->n - 1);
         return;
     }
@@ -1270,41 +1316,48 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y, UINT f)
     if (y + wh > scr_h) y = alt_y - wh;
     x = imax(x, 0);
     y = imax(y, 0);
-    ev_quiet++;
-    l->w = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "#32768", NULL, WS_POPUP | WS_DLGFRAME | WS_CLIPSIBLINGS,
-                           x, y, ww, wh, NULL, NULL, NULL, NULL);
-    ev_quiet--;
-    if (!l->w) {
+    l->w = alone ? tk->first : popup_window(kept);
+    tk->first = NULL;
+    if (!W(l->w)) {
+        l->w = NULL;
         close_from(tk->n - 1);
         return;
     }
     SetWindowLongA(l->w, GWL_USERDATA, (LONG)l);
-    struct wnd *pw = W(l->w);
-    l->rc = pw->wr;
+    HWND h = l->w;
     ev_quiet++;
-    SetWindowPos(l->w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(h, HWND_TOPMOST, x, y, ww, wh, SWP_NOACTIVATE);
     ev_quiet--;
-    if (ev_hooks) {
-        HWND h = l->w;
-        int kept = tk->bar && tk->n == 2, alone = tk->n == 1, sys = tk->sys;
-        ev(kept ? EVENT_OBJECT_PARENTCHANGE : EVENT_OBJECT_CREATE, h, OBJID_WINDOW, 0);
-        if (kept && !sys)
+    static RECT last;                   /* where the kept one was */
+    RECT now;
+    GetWindowRect(h, &now);
+    l->rc = now;
+    int moved = now.left != last.left || now.top != last.top,
+        sized = now.right - now.left != last.right - last.left || now.bottom - now.top != last.bottom - last.top;
+    if (kept) {
+        last = now;
+        ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
+        if (!tk->sys)
             ev(EVENT_OBJECT_REORDER, desktop->h, OBJID_CLIENT, 0);
+    }
+    if (!kept || sized)
         ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
-        if (alone) {
-            ev(EVENT_OBJECT_SHOW, h, OBJID_WINDOW, 0);
-            ev(EVENT_OBJECT_REORDER, desktop->h, OBJID_CLIENT, 0);
-        } else
+    if (!alone) {
+        if (!kept || moved)
             ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
         ev(EVENT_SYSTEM_MENUPOPUPSTART, h, OBJID_CLIENT, 0);
     }
+    if (!m->n)
+        tk->done = 1;                   /* nothing to show: it is not */
 }
 
-/* a submenu is shown once its first item is selected */
+/* a submenu has its place and maybe an item: now the one before it is seen */
 static void sub_shown(int lv)
 {
-    if (tk->n > lv && tk->l[lv].w)
-        ev(EVENT_OBJECT_SHOW, tk->l[lv].w, OBJID_WINDOW, 0);
+    for (int i = 1; i < lv; i++)
+        popup_show(i);
+    if (!key_waiting())
+        popup_show(lv);
 }
 
 /* the submenu of an item, NULL if it has none or the program has destroyed
@@ -1410,12 +1463,15 @@ static int step(struct menu *m, int i, int d)
 }
 
 /* Enter on a gray item ends the menu, a click on one does not */
-static void choose(struct mitem *it, int key)
+static void choose(int lv, int i, int key)
 {
+    struct mitem *it = &M(tk->l[lv].m)->it[i];
     int off = (it->state & OFF) != 0;
     if ((it->type & MFT_SEPARATOR) || sub_of(it) || (off && !key))
         return;
     tk->result = off || it->sub ? 0 : it->id;   /* or its submenu is gone */
+    tk->pos = i;
+    tk->from = tk->l[lv].m;
     tk->done = 1;
 }
 
@@ -1482,7 +1538,7 @@ static void on_mouse(UINT msg, int x, int y)
         }
         m = M(tk->l[0].m);
         if (up && m && item < m->n)
-            choose(&m->it[item], 0);
+            choose(lv, item, 0);
         return;
     }
     if (item >= 0 && item != tk->l[lv].sel) {
@@ -1503,7 +1559,7 @@ static void on_mouse(UINT msg, int x, int y)
         close_from(lv + 1);
     m = M(tk->l[lv].m);
     if (up && item >= 0 && m && item < m->n)
-        choose(&m->it[item], 0);
+        choose(lv, item, 0);
 }
 
 static int mnemonic(struct menu *m, int c)
@@ -1557,7 +1613,7 @@ static int letter(int lv, int c)
         tk->hot = 0;
         open_sub(lv, 1);
     } else
-        choose(&m->it[i], 1);
+        choose(lv, i, 1);
     return 1;
 }
 
@@ -1600,7 +1656,7 @@ static void on_key(UINT msg, int k)
         }
         return;
     case VK_MENU: case VK_F10:
-        alt_alone = alt_released = 0;   /* and letting it go opens nothing */
+        alt_alone = alt_released = f10_down = 0;    /* and letting it go opens nothing */
         tk->done = 1;
         tk->result = 0;
         return;
@@ -1653,9 +1709,53 @@ static void on_key(UINT msg, int k)
             tk->hot = 0;
             open_sub(top, 1);
         } else
-            choose(&m->it[l->sel], 1);
+            choose(top, l->sel, 1);
         return;
     }
+}
+
+/* the menu goes and the owner hears that the loop is over */
+static void finish(void)
+{
+    struct track *t = tk;
+    HWND oh = t->owner->h;
+    int bar = t->bar, empty = !bar && t->n == 1 && M(t->l[0].m) && !M(t->l[0].m)->n;
+    UINT flags = t->flags;
+    t->over = t->done = 1;
+    if (t->n > 0 && (t->l[0].sel >= 0 || (bar && t->sys && t->picked)))
+        ev(EVENT_OBJECT_FOCUS, bar ? oh : t->l[0].w, bar ? bar_object() : OBJID_CLIENT, 0);
+    LONG what = bar_object();
+    if (empty)                          /* a popup without items was never there */
+        ev(EVENT_SYSTEM_MENUEND, oh, what, 0);
+    if (holds)
+        ev_capture(oh, NULL);
+    /* the window that had it heard that it is gone, so it does not come back */
+    holds = 0;
+    if (held && capture_w && capture_w->h == oh) {
+        capture_w = NULL;
+        SendMessageA(oh, WM_CAPTURECHANGED, 0, 0);
+    }
+    t->shown = !empty;
+    close_from(0);
+    if (t->first && W(t->first)) {      /* ended before it had a place */
+        ev(EVENT_SYSTEM_MENUPOPUPEND, t->first, OBJID_CLIENT, 0);
+        DestroyWindow(t->first);
+    }
+    t->l[0].sel = -1;
+    tk = NULL;
+    if (W(oh)) {
+        if (bar)
+            bar_repaint(W(oh));
+        if (t->shown && W(oh))
+            SendMessageA(oh, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
+        if (!empty)
+            ev(EVENT_SYSTEM_MENUEND, oh, what, 0);
+        if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
+            SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
+    }
+    in_loop = NULL;
+    held = NULL;
+    loop_pid = loop_tid = 0;
 }
 
 /* the loop, with a popup at x, y, or with the bar: start is the item, SYS
@@ -1683,34 +1783,43 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         t.l[i].sel = -1;
     if (bar)
         in_loop = oh;
-    if (!silent())
+    else
+        t.first = popup_window(0);
+    if (!silent()) {
+        t.idle = 1;
         SendMessageA(oh, WM_ENTERMENULOOP, !bar, 0);
-    ev_capture(capture_w ? capture_w->h : NULL, oh);
+        t.idle = 0;
+        if (t.over)                     /* EndMenu already */
+            return !bar && !(flags & TPM_RETURNCMD) ? (UINT)-1 : 0;
+    }
+    struct wnd *old_cap = capture_w;    /* the window that has it hears of it */
+    ev_capture(old_cap ? old_cap->h : NULL, oh);
+    if (W(oh)) {
+        held = oh;
+        capture_w = owner;
+        loop_popup = !bar;
+        holds = 1;
+    }
+    if (old_cap && W(old_cap->h))
+        SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
     SendMessageA(oh, WM_SETCURSOR, (WPARAM)oh, MAKELPARAM(HTMENU, 0));
     if (!silent())
         SendMessageA(oh, WM_INITMENU, (WPARAM)(hm ? hm : t.sysm), 0);
-    if (!W(oh)) {
-        tk = NULL;
-        in_loop = NULL;
-        loop_pid = loop_tid = 0;
-        return 0;
-    }
-    struct wnd *old_cap = capture_w;    /* before the WM_INITMENUPOPUP */
-    held = oh;
-    capture_w = owner;
-    loop_popup = !bar;
-    holds = 1;
-    if (old_cap && W(old_cap->h))       /* the window that had it hears of it */
-        SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
     ev(EVENT_SYSTEM_MENUSTART, oh, bar_object(), 0);
     if (!W(oh)) {                       /* a popup opened now could get its handle */
         capture_w = NULL;
         holds = 0;
         held = NULL;
+        if (W(t.first))
+            DestroyWindow(t.first);
         tk = NULL;
         in_loop = NULL;
         loop_pid = loop_tid = 0;
         return 0;
+    }
+    if (t.done) {
+        finish();
+        return !bar && !(flags & TPM_RETURNCMD) ? (UINT)-1 : 0;
     }
     if (bar) {
         t.l[0].m = hm;
@@ -1738,6 +1847,8 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         bar_repaint(owner);
     } else
         open_popup(hm, x, y, x, y, flags);
+    if (!bar && t.n == 1 && !t.done)
+        popup_show(0);
     MSG m;
     while (!t.done && W(oh) && t.n > 0) {
         /* nothing to do: the owner hears that the menu waits (a program
@@ -1759,7 +1870,11 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
             }
         }
         if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
+            for (int i = bar; i < t.n; i++)
+                popup_show(i);
+            t.idle = 1;                 /* here EndMenu ends it at once */
             SendMessageA(oh, WM_ENTERIDLE, MSGF_MENU, (LPARAM)t.l[t.n - 1].w);
+            t.idle = 0;
             if (t.done || !W(oh) || t.n <= 0)
                 break;
         }
@@ -1795,43 +1910,23 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         case WM_KEYUP: case WM_SYSKEYUP: case WM_KEYF1:
             break;
         default:
+            t.idle = 1;
             DispatchMessageA(&m);
+            t.idle = 0;
         }
     }
-    if (t.n > 0 && (t.l[0].sel >= 0 || (bar && t.sys)))
-        ev(EVENT_OBJECT_FOCUS, bar ? oh : t.l[0].w, bar ? bar_object() : OBJID_CLIENT, 0);
-    ev_capture(oh, NULL);
-    LONG what = bar_object();
-    /* the window that had it heard that it is gone, so it does not come back */
-    holds = 0;
-    if (capture_w == owner) {
-        capture_w = NULL;
-        if (W(oh))
-            SendMessageA(oh, WM_CAPTURECHANGED, 0, 0);
-    }
-    int shown = bar || t.n > 0;
-    close_from(0);
-    t.l[0].sel = -1;
-    tk = NULL;
-    if (W(oh)) {
-        if (bar)
-            bar_repaint(owner);
-        if (shown && W(oh))
-            SendMessageA(oh, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
-        ev(EVENT_SYSTEM_MENUEND, oh, what, 0);
-        if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
-            SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
-    }
-    in_loop = NULL;
-    held = NULL;
-    loop_pid = loop_tid = 0;
+    if (!t.over)
+        finish();
     process_paints();
-    if (bar && t.result && W(oh)) {
+    if (t.result && W(oh)) {
         if (t.sys)
             SendMessageA(oh, WM_SYSCOMMAND, t.result, 0);
-        else
-            PostMessageA(oh, WM_COMMAND, t.result, 0);
+        else if (M(hm) && (M(hm)->style & MNS_NOTIFYBYPOS) && !(flags & TPM_RETURNCMD))
+            post_first(oh, WM_MENUCOMMAND, (WPARAM)t.pos, (LPARAM)t.from);
+        else if (!(flags & (TPM_RETURNCMD | TPM_NONOTIFY)))
+            post_first(oh, WM_COMMAND, t.result, 0);
     }
+    int shown = t.shown;
     /* an empty popup is no answer */
     return shown && !(flags & TPM_RETURNCMD) ? (t.result ? t.result : (UINT)-1) : t.result;
 }
@@ -1849,8 +1944,6 @@ EXPORT BOOL WINAPI TrackPopupMenuEx(HMENU h, UINT f, int x, int y, HWND hw, LPTP
     SetLastError(ERROR_SUCCESS);
     if (f & TPM_RETURNCMD)
         return (BOOL)id;
-    if (id && id != (UINT)-1 && W(hw) && !(f & TPM_NONOTIFY))
-        PostMessageA(hw, WM_COMMAND, id, 0);
     return id != 0;
 }
 
@@ -1864,6 +1957,8 @@ EXPORT BOOL WINAPI EndMenu(void)
     if (tk) {
         tk->done = 1;
         tk->result = 0;
+        if (tk->idle && loop_tid == GetCurrentThreadId())
+            finish();
     }
     return TRUE;
 }

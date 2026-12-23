@@ -114,8 +114,8 @@ void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 void title_button(HDC dc, const RECT *r, int kind, int works, int down)
 {
     RECT f = *r;
-    FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
     if (down) {
+        FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
         int W_ = f.right - f.left, H_ = f.bottom - f.top;
         dot(dc, f.left, f.bottom - 1, W_, 1, sysbrush(COLOR_BTNHIGHLIGHT));
         dot(dc, f.right - 1, f.top, 1, H_, sysbrush(COLOR_BTNHIGHLIGHT));
@@ -129,14 +129,14 @@ void title_button(HDC dc, const RECT *r, int kind, int works, int down)
         title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), GetStockObject(BLACK_BRUSH));
         return;
     }
-    dot(dc, f.left + 1, f.top + 1, f.right - f.left - 3, 1, sysbrush(COLOR_3DLIGHT));
-    dot(dc, f.left + 1, f.top + 1, 1, f.bottom - f.top - 3, sysbrush(COLOR_3DLIGHT));
-    dot(dc, f.left, f.top, f.right - f.left, 1, sysbrush(COLOR_BTNHIGHLIGHT));
-    dot(dc, f.left, f.top, 1, f.bottom - f.top, sysbrush(COLOR_BTNHIGHLIGHT));
-    dot(dc, f.left + 1, f.bottom - 2, f.right - f.left - 1, 1, sysbrush(COLOR_BTNSHADOW));
-    dot(dc, f.right - 2, f.top + 1, 1, f.bottom - f.top - 2, sysbrush(COLOR_BTNSHADOW));
-    dot(dc, f.left, f.bottom - 1, f.right - f.left, 1, sysbrush(COLOR_3DDKSHADOW));
-    dot(dc, f.right - 1, f.top, 1, f.bottom - f.top, sysbrush(COLOR_3DDKSHADOW));
+    /* one on the other: five calls of GDI32, not the nine of a face and its
+     * edges; a window has up to four of these buttons */
+    int cx = f.right - f.left, cy = f.bottom - f.top;
+    dot(dc, f.left, f.top, cx, cy, sysbrush(COLOR_3DDKSHADOW));
+    dot(dc, f.left, f.top, cx - 1, cy - 1, sysbrush(COLOR_BTNHIGHLIGHT));
+    dot(dc, f.left + 1, f.top + 1, cx - 2, cy - 2, sysbrush(COLOR_BTNSHADOW));
+    dot(dc, f.left + 1, f.top + 1, cx - 3, cy - 3, sysbrush(COLOR_3DLIGHT));
+    dot(dc, f.left + 2, f.top + 2, cx - 4, cy - 4, sysbrush(COLOR_BTNFACE));
     if (!works) {
         rc_off(&f, 1, 1);
         title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), sysbrush(COLOR_BTNHIGHLIGHT));
@@ -164,7 +164,7 @@ void nc_paint(struct wnd *w) { nc_send(w, NULL); }
 /* the caption: as the window is, or as WM_NCACTIVATE says (that draws only
  * the caption) */
 enum caption { CAP_AS_IS, CAP_ACTIVE, CAP_INACTIVE };
-static void nc_draw_all(struct wnd *w, enum caption as)
+static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
 {
     HDC dc = dc_cache_for(w, WHOLE_WINDOW);
     gdi_cursor(mouse_x, mouse_y, 0);
@@ -195,6 +195,8 @@ static void nc_draw_all(struct wnd *w, enum caption as)
         RECT cap = r;
         cap.bottom = cap.top + cap_h(w) - 1;
         int act = !whole ? as == CAP_ACTIVE : (w == active_w || (ISCHILD(w) && !w->iconic)) != w->flashed;
+        if (!whole || !w->nc_only)      /* a part of the title bar may still show the other state */
+            w->cap_on = act;
         HBRUSH ground = sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
         struct caps bt;
         caption_buttons(w, &bt);
@@ -229,7 +231,7 @@ static void nc_draw_all(struct wnd *w, enum caption as)
             tr.left = ir.right + 2;
         }
         tr.right = (w->style & WS_SYSMENU) ? buttons_left(&bt) - 2 : cap.right;
-        DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextA(dc, title, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
         if (buttons) {
             title_button(dc, &cl, TITLE_CLOSE, !sysmenu_no_close(w->h), 0);
@@ -280,12 +282,22 @@ static void nc_draw_all(struct wnd *w, enum caption as)
 static void nc_draw(struct wnd *w, HRGN part, enum caption as)
 {
     HWND h = w->h;
+    char title[256];
+    const char *text = w->text;
+    /* the window says what its title is, each time it is drawn */
+    if ((w->iconic || has_caption(w)) && IS_PRIVATE(w->proc) && w->tid == MET()) {
+        title[0] = 0;
+        SendMessageA(h, WM_GETTEXT, sizeof title - 1, (LPARAM)title);
+        if (!(w = W(h)))
+            return;
+        text = title;
+    }
     struct rl in, *was = w->nc_only;
     if (part && (in.n = gdi_rgn_rects(part, in.r, RL_MAX)) >= 0 && in.n <= RL_MAX)
         w->nc_only = &in;
     else
         w->nc_only = NULL;
-    nc_draw_all(w, as);
+    nc_draw_all(w, as, text);
     if ((w = W(h)) != NULL)
         w->nc_only = was;
 }

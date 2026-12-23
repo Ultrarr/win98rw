@@ -26,7 +26,7 @@ static HBRUSH ctl_color(struct wnd *w, HDC dc, UINT msg)
  * It does not blink; painting the window hides it and shows it again. */
 
 static struct {
-    HWND h;
+    HWND h, last;
     int x, y, cx, cy;
     int hide;           /* ShowCaret/HideCaret count: shown at 0 */
     int drawn, paint_hidden;
@@ -89,7 +89,9 @@ EXPORT BOOL WINAPI CreateCaret(HWND h, HBITMAP bmp, int cx, int cy)
     caret.h = h;
     caret.cx = cx > 0 ? cx : 1;
     caret.cy = cy > 0 ? cy : 16;
-    caret.x = caret.y = 0;
+    if (caret.last != h)                /* else where its last one was (Windows 98 SE) */
+        caret.x = caret.y = 0;
+    caret.last = h;
     caret.hide = 1;
     ev(EVENT_OBJECT_CREATE, h, OBJID_CARET, 0);
     return TRUE;
@@ -99,7 +101,8 @@ EXPORT BOOL WINAPI DestroyCaret(void)
     HWND h = caret.h;
     int seen = h && !caret.hide;
     caret_off();
-    memset(&caret, 0, sizeof caret);
+    caret.h = NULL;
+    caret.drawn = caret.paint_hidden = 0;
     if (seen)
         ev(EVENT_OBJECT_HIDE, h, OBJID_CARET, 0);
     if (h)
@@ -186,6 +189,16 @@ static void btn_text(struct wnd *w, HDC dc, RECT *r, UINT f, int focus)
     }
 }
 
+/* where the title of a group is, in the font of dc */
+static void group_title(struct wnd *w, HDC dc, RECT *t)
+{
+    SIZE s;
+    TEXTMETRICA tm;
+    GetTextMetricsA(dc, &tm);
+    GetTextExtentPoint32A(dc, w->text, (int)strlen(w->text), &s);
+    rc_set(t, 8, 0, 8 + s.cx + 4, tm.tmHeight);
+}
+
 static void radio_glyph(HDC dc, int x, int y, int checked, int disabled)
 {
     /* a 12x12 circle: shadow upper-left, highlight lower-right, white inside */
@@ -212,7 +225,11 @@ static void radio_glyph(HDC dc, int x, int y, int checked, int disabled)
     }
 }
 
-static void btn_paint(struct wnd *w, HDC dc)
+/* The parent is asked for the colours of every kind: check boxes, radio
+ * buttons and groups by WM_CTLCOLORSTATIC, the others by WM_CTLCOLORBTN,
+ * whose answer a push button does not use. A BS_USERBUTTON tells the
+ * parent by code. */
+static void btn_paint(struct wnd *w, HDC dc, int code)
 {
     struct btn *b = B(w);
     RECT r;
@@ -221,11 +238,13 @@ static void btn_paint(struct wnd *w, HDC dc)
     int t = btype(w), dis = (w->style & WS_DISABLED) != 0;
     switch (t) {
     case BS_OWNERDRAW: {
+        if (w->parent == desktop)
+            break;                      /* nobody to draw it */
+        ctl_color(w, dc, WM_CTLCOLORBTN);
         DRAWITEMSTRUCT di = { ODT_BUTTON, (UINT)(u32)w->menu, 0, ODA_DRAWENTIRE,
                               (b->pushed ? ODS_SELECTED : 0) | (b->focus ? ODS_FOCUS : 0) | (dis ? ODS_DISABLED : 0),
                               w->h, dc, r, 0 };
-        if (w->parent != desktop)
-            SendMessageA(w->parent->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+        SendMessageA(w->parent->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
         break;
     }
     case BS_GROUPBOX: {         /* only the frame and the title: the inside belongs to the buttons */
@@ -236,10 +255,8 @@ static void btn_paint(struct wnd *w, HDC dc)
         f.top += tm.tmHeight / 2;
         draw_edge(dc, &f, EDGE_ETCHED, BF_RECT);
         if (w->text[0]) {
-            SIZE s;
-            GetTextExtentPoint32A(dc, w->text, (int)strlen(w->text), &s);
             RECT tr;
-            rc_set(&tr, r.left + 8, r.top, r.left + 8 + s.cx + 4, r.top + tm.tmHeight);
+            group_title(w, dc, &tr);
             FillRect(dc, &tr, bg);
             tr.left += 2;
             btn_text(w, dc, &tr, DT_LEFT | DT_NOCLIP, 0);
@@ -248,7 +265,7 @@ static void btn_paint(struct wnd *w, HDC dc)
     }
     case BS_CHECKBOX: case BS_AUTOCHECKBOX: case BS_3STATE: case BS_AUTO3STATE:
     case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: {
-        FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORBTN));
+        FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORSTATIC));
         int y = r.top + (r.bottom - r.top - 13) / 2;
         if (t == BS_RADIOBUTTON || t == BS_AUTORADIOBUTTON)
             radio_glyph(dc, r.left, y, b->check == 1, dis || b->pushed);
@@ -266,6 +283,7 @@ static void btn_paint(struct wnd *w, HDC dc)
     }
     default: {          /* push buttons */
         int def = t == BS_DEFPUSHBUTTON;
+        ctl_color(w, dc, WM_CTLCOLORBTN);
         draw_button_face(dc, &r, b->pushed, def);
         RECT tr = r;
         InflateRect(&tr, -4, -3);
@@ -280,13 +298,22 @@ static void btn_paint(struct wnd *w, HDC dc)
     }
     }
     SelectObject(dc, of);
+    if (t == BS_USERBUTTON)
+        notify_parent(w, code);
 }
 
-static void btn_redraw(struct wnd *w)
+/* A button that changes draws itself there and then, without WM_PAINT and
+ * without looking at what else waits to be painted (Windows 98 SE) */
+static void btn_draw(struct wnd *w, int code)
 {
-    InvalidateRect(w->h, NULL, FALSE);
-    UpdateWindow(w->h);
+    if (!visible_chain(w))
+        return;
+    HWND h = w->h;
+    HDC dc = GetDC(h);
+    btn_paint(w, dc, code);
+    ReleaseDC(h, dc);
 }
+static void btn_redraw(struct wnd *w) { btn_draw(w, BN_PAINT); }
 
 static void btn_click(struct wnd *w)
 {
@@ -296,31 +323,25 @@ static void btn_click(struct wnd *w)
     switch (btype(w)) {
     case BS_AUTOCHECKBOX: check = !b->check; break;
     case BS_AUTO3STATE: check = (b->check + 1) % 3; break;
-    case BS_AUTORADIOBUTTON:
-        check = 1;
-        if (w->parent) {
-            /* uncheck the other automatic radio buttons of the group */
-            struct wnd *first = w;
-            for (struct wnd *s = w->parent->child; s; s = s->next) {
-                if (s->style & WS_GROUP) first = s;
-                if (s == w) break;
-            }
-            for (struct wnd *s = first; s; s = s->next) {
-                if (s != first && (s->style & WS_GROUP)) break;
-                if (s != w && s->cls == w->cls && btype(s) == BS_AUTORADIOBUTTON && B(s) && B(s)->check) {
-                    B(s)->check = 0;
-                    s->style &= ~WS_TABSTOP;
-                    btn_redraw(s);
-                }
-            }
+    case BS_AUTORADIOBUTTON: {
+        /* this one is checked, then the others of the group are not: every
+         * window of it is asked if it is a radio button, automatic or not */
+        HWND p = w->parent->h, c = h;
+        for (int n = 0; n < 256; n++) {
+            if (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON)
+                SendMessageA(c, BM_SETCHECK, c == h, 0);
+            if (!W(h))
+                return;
+            if (!W(c) || !W(p) || (c = GetNextDlgGroupItem(p, c, FALSE)) == NULL || c == h)
+                break;
         }
         break;
+    }
     }
     if (check >= 0) {
         SendMessageA(h, BM_SETCHECK, (WPARAM)check, 0);
         if (!W(h))
             return;
-        UpdateWindow(h);
     }
     if (GetCapture() == h)
         ReleaseCapture();
@@ -374,17 +395,24 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_NCCREATE:
         w->ctl = mem_alloc(sizeof(struct btn));
+        if (btype(w) == BS_USERBUTTON)  /* only BM_SETSTYLE makes one */
+            w->style &= ~(DWORD)BS_TYPEMASK;
         break;
     case WM_NCDESTROY:
         mem_free(w->ctl);
         w->ctl = NULL;
         break;
     case WM_ERASEBKGND:
+        if (btype(w) == BS_OWNERDRAW) {
+            RECT r;
+            GetClientRect(h, &r);
+            FillRect((HDC)wp, &r, ctl_color(w, (HDC)wp, WM_CTLCOLORBTN));
+        }
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
-        btn_paint(w, dc);
+        btn_paint(w, dc, BN_PAINT);
         EndPaint(h, &ps);
         return 0;
     }
@@ -455,21 +483,34 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!W(h) || !B(w))
             return 0;
         btn_redraw(w);
-        if (w->style & BS_NOTIFY)
+        if (W(h) && (w->style & BS_NOTIFY))
             notify_parent(w, BN_KILLFOCUS);
+        InvalidateRect(h, NULL, FALSE); /* and once more later, as on Windows 98 SE */
         return 0;
     case WM_ENABLE:
         btn_redraw(w);
         return 0;
     case WM_SETTEXT: {
+        if (btype(w) == BS_GROUPBOX && visible_chain(w)) {      /* the old title goes */
+            HDC dc = GetDC(h);
+            HFONT of = SelectObject(dc, ctl_font(b->font));
+            HBRUSH bg = ctl_color(w, dc, WM_CTLCOLORSTATIC);
+            RECT r;
+            group_title(w, dc, &r);
+            if (w->text[0])
+                FillRect(dc, &r, bg);
+            SelectObject(dc, of);
+            ReleaseDC(h, dc);
+        }
         LRESULT r = DefWindowProcA(h, m, wp, lp);
-        InvalidateRect(h, NULL, FALSE);
+        if (W(h) && B(w))
+            btn_redraw(w);
         return r;
     }
     case WM_SETFONT:
         b->font = (HFONT)wp;
         if (lp)
-            InvalidateRect(h, NULL, FALSE);
+            InvalidateRect(h, NULL, TRUE);
         return 0;
     case WM_GETFONT:
         return (LRESULT)b->font;
@@ -487,7 +528,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         if (b->check != (int)wp) {
             b->check = (int)wp;
-            InvalidateRect(h, NULL, FALSE);
+            btn_redraw(w);
             ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         }
         return 0;
@@ -496,14 +537,14 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case BM_SETSTATE:
         if (b->pushed != (wp != 0)) {
             b->pushed = wp != 0;
-            btn_redraw(w);
+            btn_draw(w, wp ? BN_HILITE : BN_UNHILITE);
             ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         }
         return 0;
     case BM_SETSTYLE:
         w->style = (w->style & ~0xFu) | (wp & 0xF);   /* the kind alone */
         if (lp)
-            InvalidateRect(h, NULL, FALSE);
+            InvalidateRect(h, NULL, TRUE);
         ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         return 0;
     case BM_CLICK:
@@ -717,11 +758,11 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * The dialog class keeps its DLGPROC, result and default button in the
  * window's extra bytes, after DWL_MSGRESULT, DWL_DLGPROC and DWL_USER. */
 
-static HWND push_button(HWND c);
-static HWND shown_default(HWND dlg);
+#define PUSH_BUTTON (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)
+static void hide_default(HWND dlg, HWND at);
+static void show_default(HWND dlg, HWND from, HWND to);
+static void focus_on(HWND c);
 
-/* DM_SETDEFID sends the dialog nothing: a window procedure may set the
- * default button for every message it gets. */
 EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = W(h);
@@ -764,12 +805,15 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return MAKELONG(id ? id : IDOK, DC_HASDEFID);
     }
     case DM_SETDEFID: {
+        int was = GetWindowLongA(h, DWL_DEFID_);
+        HWND to = GetDlgItem(h, (int)LOWORD(wp));
+        if (to)
+            show_default(h, GetDlgItem(h, was ? was : IDOK), to);
+        if (!W(h))
+            return TRUE;
+        if (to)
+            ev(EVENT_OBJECT_DEFACTIONCHANGE, h, OBJID_WINDOW, 0);
         SetWindowLongA(h, DWL_DEFID_, (LONG)wp);
-        HWND b = GetDlgItem(h, (int)LOWORD(wp)), was = b ? shown_default(h) : NULL;
-        if (was)
-            SendMessageA(was, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
-        if (push_button(b) || (b = was) != NULL)    /* not a button: the border stays */
-            SendMessageA(b, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
         return TRUE;
     }
     case WM_NEXTDLGCTL: {
@@ -778,19 +822,33 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             dlg_go_to(h, n);
         return 0;
     }
-    case WM_ACTIVATE:                   /* the focus comes back where it was, and nowhere else */
+    case WM_ACTIVATE: {                 /* the focus comes back where it was; no button has the thick border meanwhile */
+        HWND f = GetFocus();
         if (LOWORD(wp) == WA_INACTIVE) {
-            HWND f = GetFocus();
-            w->dlg_focus = f && IsChild(h, f) ? f : NULL;
+            if (!w->dlg_focus && f && IsChild(h, f)) {
+                w->dlg_focus = f;
+                hide_default(h, f);
+            }
         } else {
-            HWND f = w->dlg_focus;
+            HWND c = w->dlg_focus;
             w->dlg_focus = NULL;
-            if (!f && GetFocus() && !IsChild(h, GetFocus()))
-                f = h;                  /* it was in the window active before */
-            if (f && IsWindowEnabled(f) && !w->iconic)
-                SetFocus(f);
+            if (c && IsWindowEnabled(c) && IsChild(h, c) && !w->iconic) {
+                if (f != c)
+                    show_default(h, f && W(f)->tid == MET() ? f : NULL, c);
+                SetFocus(c);
+            }
         }
         return 0;
+    }
+    case WM_SHOWWINDOW:                 /* a dialog about to go already looks inactive */
+        if (!wp) {
+            HWND f = GetFocus();
+            if (f && IsChild(h, f)) {
+                w->dlg_focus = f;
+                hide_default(h, f);
+            }
+        }
+        break;
     case WM_SETFOCUS:                   /* a dialog does not keep the focus */
         if (!(GetWindowWord(h, DWL_ENDED_) & DLG_ENDED))
             dlg_first_focus(h);
@@ -806,26 +864,20 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
     struct wnd *w = W(h);
     HWND owner = ISCHILD(w) ? w->parent != desktop ? w->parent->h : NULL : GetWindow(h, GW_OWNER);
     SetWindowLongA(h, DWL_RESULT_, (LONG)r);
-    int modal = ISCHILD(w) || (GetWindowWord(h, DWL_ENDED_) & DLG_MODAL);
     SetWindowWord(h, DWL_ENDED_, DLG_ENDED);
     if (owner)                          /* also that of one that is not modal */
         EnableWindow(owner, TRUE);
-    if (modal && GetFocus() && IsChild(h, GetFocus()))
+    if (GetFocus() && IsChild(h, GetFocus()))
         SetFocus(h);
     /* without WM_SHOWWINDOW */
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (GetActiveWindow() == h) {
         if (owner)
             SetActiveWindow(owner);
-        else if ((w = W(h)) != NULL) {
-            /* back to the window of this thread that was active before */
-            struct wnd *o = W(prev_active);
-            if (o && o->tid == w->tid && ISVIS(o) && !(o->style & WS_DISABLED) && !o->iconic)
-                activate(o, 0);
-            else
-                activate_next(w);
-        }
+        else                            /* nothing is active until DestroyWindow, and nobody is told */
+            activate_none(h);
     }
+    PostMessageA(h, WM_NULL, 0, 0);     /* a loop that waits looks again */
     return TRUE;
 }
 
@@ -918,9 +970,10 @@ EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
  * for Tab, or the first of all, an edit with its text selected */
 static void focus_on(HWND c)
 {
-    SetFocus(c);
-    if (W(c) && (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL))
+    if (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
         SendMessageA(c, EM_SETSEL, 0, -1);
+    if (W(c))
+        SetFocus(c);
 }
 
 HWND dlg_first_control(HWND dlg)
@@ -934,8 +987,7 @@ HWND dlg_first_control(HWND dlg)
 void dlg_first_focus(HWND dlg)
 {
     HWND c = dlg_first_control(dlg);
-    if (c)
-        focus_on(c);
+    focus_on(c ? c : dlg);
 }
 
 static HWND default_button(HWND dlg, int *id)
@@ -945,47 +997,55 @@ static HWND default_button(HWND dlg, int *id)
     return GetDlgItem(dlg, *id);
 }
 
-/* c if it is a push button */
-static HWND push_button(HWND c)
-{
-    return c && (SendMessageA(c, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)) ? c : NULL;
-}
 
-/* the push button that has the thick border */
-static HWND shown_default(HWND dlg)
+/* no push button has the thick border any more; the controls are asked
+ * once around, from at on */
+static void hide_default(HWND dlg, HWND at)
 {
     struct wnd *d = W(dlg), *list[256];
     HWND h[256];
-    int n = d ? tab_list(d, list, 0) : 0;
-    for (int i = 0; i < n; i++)
+    int n = d ? tab_list(d, list, 0) : 0, from = 0;
+    for (int i = 0; i < n; i++) {
         h[i] = list[i]->h;
-    for (int i = 0; i < n; i++)
-        if (W(h[i]) && (SendMessageA(h[i], WM_GETDLGCODE, 0, 0) & DLGC_DEFPUSHBUTTON))
-            return h[i];
-    return NULL;
+        if (h[i] == at)
+            from = i;
+    }
+    for (int k = 0; k < n; k++) {
+        HWND c = h[(from + k) % n];
+        if (W(c) && (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_DEFPUSHBUTTON) && W(c))
+            SendMessageA(c, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
+    }
 }
 
-/* A key of the dialog moves the focus to c, or its creation does. The thick border goes along: to
- * a push button with the focus, and from one that loses it back to the
- * dialog's default button. (SetFocus alone does not move it.) */
+/* The thick border as the focus goes from one control to the other (either
+ * may be NULL): to a push button that gets it, else to the dialog's default
+ * button. The questions come in the order of Windows 98 SE. */
+static void show_default(HWND dlg, HWND from, HWND to)
+{
+    LRESULT now = to ? SendMessageA(to, WM_GETDLGCODE, 0, 0) : 0;
+    LRESULT was = from && W(from) ? SendMessageA(from, WM_GETDLGCODE, 0, 0) : 0;
+    if ((now | was) & PUSH_BUTTON)
+        hide_default(dlg, to);
+    if (!(now & DLGC_UNDEFPUSHBUTTON)) {
+        if (!W(dlg))
+            return;
+        LRESULT d = SendMessageA(dlg, DM_GETDEFID, 0, 0);
+        to = HIWORD(d) == DC_HASDEFID ? GetDlgItem(dlg, LOWORD(d)) : NULL;
+        if (!to || !(SendMessageA(to, WM_GETDLGCODE, 0, 0) & DLGC_UNDEFPUSHBUTTON))
+            return;
+    }
+    if (W(to))
+        SendMessageA(to, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+}
+
+/* A key of the dialog moves the focus to c. (SetFocus alone does not move
+ * the thick border.) */
 void dlg_go_to(HWND dlg, HWND c)
 {
-    HWND from = push_button(GetFocus()), to;
+    HWND from = GetFocus();
     focus_on(c);
-    if (!W(dlg))
-        return;
-    to = push_button(c);
-    if (!to && from) {
-        int id;
-        to = push_button(default_button(dlg, &id));
-    }
-    if (!to && !from)
-        return;
-    HWND was = shown_default(dlg);
-    if (was && was != c)
-        SendMessageA(was, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
-    if (to && (was != c || !was))
-        SendMessageA(to, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+    if (W(dlg))
+        show_default(dlg, from && IsChild(dlg, from) ? from : NULL, c);
 }
 
 static HWND dlg_mnemonic(struct wnd *d, int ch)
@@ -1075,7 +1135,7 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
             if (msg->message == WM_KEYDOWN) {
                 int id;
                 HWND b;
-                if (code & DLGC_DEFPUSHBUTTON)
+                if ((b = GetFocus()) != NULL && (SendMessageA(b, WM_GETDLGCODE, 0, 0) & DLGC_DEFPUSHBUTTON))
                     b = msg->hwnd, id = GetDlgCtrlID(b);
                 else
                     b = default_button(dlg, &id);
@@ -1136,6 +1196,9 @@ INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
     int quit = 0;
     if (GetCapture())
         ReleaseCapture();
+    /* Windows 98 SE tells of the start only when there is something to do */
+    if (ev_hooks && PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE))
+        ev(EVENT_SYSTEM_DIALOGSTART, dlg, OBJID_WINDOW, 0);
     while (W(dlg) && !(GetWindowWord(dlg, DWL_ENDED_) & DLG_ENDED)) {
         if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
             if (!(W(dlg)->style & WS_VISIBLE)) {
