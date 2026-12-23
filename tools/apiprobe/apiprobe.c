@@ -1222,17 +1222,14 @@ void WINAPI start(void)
         protect();
     if (group(cmd, "drives"))
         drives();
-<<<<<<< HEAD
+    if (group(cmd, "owner"))
+        owner(me);
     if (group(cmd, "share"))
         shares(me);
     if (group(cmd, "attr"))
         attrs();
     if (group(cmd, "view"))
         views();
-=======
-    if (group(cmd, "owner"))
-        owner(me);
->>>>>>> origin/claude/project-thread-ucz4rk
     if (group(cmd, "subst"))
         subst();
     if (group(cmd, "levels"))

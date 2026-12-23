@@ -185,13 +185,8 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-<<<<<<< HEAD
-`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `share`, `attr`,
-`view`, `subst`, `levels`, `settings`, `fibers`)
-=======
-`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `subst`,
-`levels`, `settings`, `fibers`)
->>>>>>> origin/claude/project-thread-ucz4rk
+`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
+`attr`, `view`, `subst`, `levels`, `settings`, `fibers`)
 run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
