@@ -131,7 +131,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
         DestroyWindow(w->h);
         return NULL;
     }
-    calc_client(w, NULL, NULL, NULL);
+    calc_client(w);
     if (!W(w->h))
         return NULL;
     if (SendMessageA(w->h, WM_CREATE, 0, (LPARAM)&cs) == -1) {

@@ -1081,7 +1081,21 @@ static BOOL CALLBACK defbtn_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 {
     return m == WM_INITDIALOG;
 }
+static int setdef_depth, setdef_deep;
 static int btn_type(HWND d, int id) { return (int)(GetWindowLongA(GetDlgItem(d, id), GWL_STYLE) & 0xF); }
+
+/* sets the default button again for every message, as Wine's msg test does:
+ * setting it must not ask the dialog itself anything */
+static LRESULT CALLBACK setdef_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (setdef_depth < 50) {
+        setdef_depth++;
+        DefDlgProcA(d, DM_SETDEFID, IDOK, 0);
+        setdef_depth--;
+    } else
+        setdef_deep = 1;
+    return DefDlgProcA(d, m, wp, lp);
+}
 
 static void test_default_button(HWND parent, HINSTANCE inst)
 {
@@ -1102,6 +1116,9 @@ static void test_default_button(HWND parent, HINSTANCE inst)
     IsDialogMessageA(d, &k);
     if (GetFocus() != GetDlgItem(d, IDOK) || btn_type(d, IDCANCEL) != BS_PUSHBUTTON || btn_type(d, IDOK) != BS_DEFPUSHBUTTON)
         fail(240, "Tab moves the default look");
+    SetWindowLongA(d, GWL_WNDPROC, (LONG)setdef_proc);
+    if (SendMessageA(d, DM_GETDEFID, 0, 0) != MAKELONG(IDOK, DC_HASDEFID) || setdef_deep)
+        fail(240, "DM_SETDEFID sends the dialog messages");
     DestroyWindow(d);
 }
 
@@ -1629,7 +1646,10 @@ void __stdcall start(void)
     test_fault();
     test_threads(inst, w);
     test_sends();
+    test_defer();
     test_paints();
+    test_edits(w);
+    test_texts();
     test_limits(inst);
     test_depths(w, testmode);
     if (testmode)

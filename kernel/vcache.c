@@ -140,7 +140,10 @@ static void discard(struct vcb *b, u32 why)
     vxd_call(fsds[b->id].discard, &c);
 }
 
-/* drops a block from its owner: free for anyone */
+/* Drops a block from its owner: free for anyone. The key and the FSD's data
+ * are cleared, as on Windows 98 SE: when a volume goes, VFAT frees its
+ * blocks and then follows its own list of them until an empty link, for
+ * ever if the links are still there. */
 static void release(struct vcb *b)
 {
     hash_out(b);
@@ -149,6 +152,7 @@ static void release(struct vcb *b)
     b->holds = 0;
     b->dirty = 0;
     b->key1 = b->key2 = 0;
+    memset(b->fsd, 0, sizeof b->fsd);
 }
 
 static u32 owned(u32 id)
@@ -314,16 +318,19 @@ static void s_test_hold(struct sregs *f)
  * is not held, EBX, ECX, EBP carried from call to call */
 static void s_enum(struct sregs *f)
 {
-    u32 id = ah(f);
-    struct cregs c = { .ebx = f->ebx, .ecx = f->ecx, .ebp = f->ebp };
+    u32 id = ah(f), fn = f->edx;
+    struct cregs c = { .eax = f->eax, .ebx = f->ebx, .ecx = f->ecx, .edx = f->edx, .edi = f->edi, .ebp = f->ebp };
     for (u32 i = 0; i < nblocks; i++) {
         if (blocks[i].id != id || !id)
             continue;
         c.esi = (u32)&blocks[i];
         u32 fl = (blocks[i].holds ? 0 : EFL_ZF) | 0x2;
         u32 vxd_call_f(u32 proc, struct cregs *c, u32 eflags);
-        vxd_call_f(f->edx, &c, fl);
+        vxd_call_f(fn, &c, fl);
     }
+    f->ebx = c.ebx;
+    f->ecx = c.ecx;
+    f->edi = c.edi;
 }
 
 static void s_get_stats(struct sregs *f)

@@ -181,6 +181,7 @@ struct proc {
     u8 tls_used[TLS_SLOTS];
     u32 tls_start, tls_raw, tls_size;    /* relocated EXE template, including zero fill in tls_size */
     u8 in_hooks;                /* running the idle hooks */
+    u8 ending;                  /* in proc_exit: no code of the program runs any more */
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     UINT error_mode;            /* SetErrorMode */
     DWORD prio_class;           /* SetPriorityClass (0: normal) */
@@ -197,6 +198,7 @@ extern struct proc *cwd_owner;      /* whose current directory DOS has now */
 extern int cwd_on;
 void cwd_read(struct proc *p);
 void cwd_sync(void);
+u32 kio_removable(void);           /* file.c: those of them with a removable medium */
 u32 kio_drives(int fresh);          /* file.c: the drives the kernel serves itself (fresh: ask again) */
 u32 kio_open_ro(const char *dos_name);      /* the loader's reads: a kernel handle, 0 if DOS is to open it */
 u32 kio_read(u32 kh, void *dst, u32 n);
@@ -242,6 +244,8 @@ struct thread {
     u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
+    u32 stack_end;              /* the lowest address its stack may get to, with the guard open (stack_open) */
+    u32 stack_guard;            /* the same while the guard is closed, else 0 */
     u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
     u8 napc;                    /* QueueUserAPC calls waiting for an alertable wait */
     u8 dbg_frozen;              /* stopped while its process's debugger looks at an event (debug.c) */
@@ -277,11 +281,19 @@ static inline struct thread *k32_self(void)
 #define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))
 u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle);
+#define STACK_BELOW 0x10000u        /* address space under FS:[8], as on Windows 98 */
+#define STACK_SPARE 0x8000u         /* what of it the thread gets when the guard opens */
+#define STACK_GUARD (STACK_SPARE + 0x2000u)     /* the closed part: that and the last two pages */
+void stack_close(struct thread *t);
+int stack_open(struct thread *t);
+void stack_guard_again(u32 a);
+u32 exe_stack(const struct module *m);      /* api.c */
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
 void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31Dh) */
 void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */
 void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
+void thread_stop_others(struct proc *p, u32 code);  /* the same without a word to USER32 or a debugger */
 void thread_freeze(struct thread *t, int on);   /* debug.c: stopped (on) or let go for a debugger */
 struct thread *thread_by_tid(u32 tid);      /* proc.c: a running thread, or NULL */
 
@@ -316,6 +328,7 @@ struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error
 extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
 extern int spawn_std_set;
 void proc_exit(u32 code) __attribute__((noreturn));
+void __attribute__((noreturn)) proc_abandon(u32 code);   /* a fault in proc_exit: end now, whatever is left */
 void proc_kill(struct proc *p, u32 code);
 void proc_release(struct proc *p);  /* a handle to it is closed */
 void *shared_alloc(u32 size, u32 *handle);

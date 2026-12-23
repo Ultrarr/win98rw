@@ -600,6 +600,10 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * window's extra bytes, after DWL_MSGRESULT, DWL_DLGPROC and DWL_USER. */
 
 
+static void mark_default(HWND dlg, HWND focus, int id);
+
+/* DM_SETDEFID sends the dialog nothing: a window procedure may set the
+ * default button for every message it gets. */
 EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = W(h);
@@ -643,7 +647,7 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case DM_SETDEFID:
         SetWindowLongA(h, DWL_DEFID_, (LONG)wp);
-        dlg_show_default(h, GetFocus());
+        mark_default(h, GetFocus(), (int)LOWORD(wp));
         return TRUE;
     case WM_SHOWWINDOW: case WM_ACTIVATE:
         if (m == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE) {
@@ -740,8 +744,10 @@ static HWND default_button(HWND dlg, int *id)
 }
 
 /* The button Enter presses has the thick border: the push button with the
- * focus, or else the dialog's default button. */
-void dlg_show_default(HWND dlg, HWND focus)
+ * focus, or else the dialog's default button, id (0: none; ASK_ID: the
+ * dialog is asked for it). */
+#define ASK_ID (-1)
+static void mark_default(HWND dlg, HWND focus, int id)
 {
     struct wnd *d = W(dlg), *list[256];
     HWND h[256], def = NULL;
@@ -754,9 +760,12 @@ void dlg_show_default(HWND dlg, HWND focus)
         (SendMessageA(focus, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)))
         def = focus;
     else {
-        LRESULT id = SendMessageA(dlg, DM_GETDEFID, 0, 0);
-        if (HIWORD(id) == DC_HASDEFID)
-            def = GetDlgItem(dlg, LOWORD(id));
+        if (id == ASK_ID) {
+            LRESULT r = SendMessageA(dlg, DM_GETDEFID, 0, 0);
+            id = HIWORD(r) == DC_HASDEFID ? LOWORD(r) : 0;
+        }
+        if (id)
+            def = GetDlgItem(dlg, id);
     }
     for (int i = 0; i < n; i++) {
         struct wnd *b = W(h[i]);
@@ -770,6 +779,8 @@ void dlg_show_default(HWND dlg, HWND focus)
             SendMessageA(h[i], BM_SETSTYLE, (st & ~(DWORD)BS_TYPEMASK) | (h[i] == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), TRUE);
     }
 }
+
+void dlg_show_default(HWND dlg, HWND focus) { mark_default(dlg, focus, ASK_ID); }
 
 static HWND dlg_mnemonic(struct wnd *d, int ch)
 {

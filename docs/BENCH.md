@@ -4167,6 +4167,42 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-user32`,
   `test-shell`, `test-kernel32` and `test-w16`. Not run: a physical 486.
 
+### EndDeferWindowPos
+
+Placing 100 controls with `DeferWindowPos` was the longest call left from
+[H08c](#h08c-sendmessage). `DeferWindowPos` moved each window at once, and after
+each one the parent's background was erased over everything uncovered so far. A
+profile (`qprof`) of the 2.4 s gave 88% to cutting the 100 children out of the
+parent's visible region, 101 times. Now the windows are noted down and
+`EndDeferWindowPos` moves them together ([position.inc](../w32/user32/wnd/position.inc)),
+with one erase at the end. A visible region is also clipped to the area to paint before the
+children are cut out, and a rectangle that misses a child is no longer copied.
+[wndgap.sh](../scripts/wndgap.sh), main `63671dc`, the change and Windows 98 SE, 486 with
+20 MiB, one run each, ms. The other rows of the probe stayed within 1%.
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 controls placed by `DeferWindowPos` | 2431 | 57 | 280 | 2432 | 58 | 112 |
+| The same by 100 calls of `MoveWindow` | 2319 | 654 | 1843 | 2322 | 656 | 114 |
+| 100 controls painted for the first time | 139 | 118 | 105 | 138 | 118 | 78 |
+| Their window moved | 52 | 42 | 8 | 52 | 42 | 3 |
+| 20 windows made, painted and closed | 193 | 76 | 147 | 194 | 77 | 132 |
+
+- **Order.** [DEFERTST](testing/win32.md#windows-placed-in-a-batch) ran on SE first and its lines
+  are what GUITEST requires. All windows hear `WM_WINDOWPOSCHANGING` and
+  `WM_NCCALCSIZE` while they are still in their old places, only the first one may be
+  activated, then the parent is erased and each hears `WM_WINDOWPOSCHANGED`. A
+  destroyed window is left out. A batch over two parents moves nothing and succeeds.
+  A window that is none ends the batch and `DeferWindowPos` returns NULL.
+- **Z order.** A window put where it already is no longer counts as moved: it gets no
+  `WM_WINDOWPOSCHANGED` and no repaint, as on SE. That is the gain in the last row.
+- **Cost.** In the [bench](#how-we-measure) a window made, painted and closed takes 3.94 ms (3.91 on main, SE 5.90). Memory at the desktop
+  grew by 4 KB. The other rows stayed within 0.5%.
+- **Left.** SE copies the pixels of a child that only moved, we paint it again. The
+  call still lets no other program run until it is done.
+- **Compatibility.** `test-user32`, `test-gdi32`, `test-w16`, `test-shell` and a main boot pass on
+  the 486. Not run: a physical 486.
+
 ### H08d drawing
 
 GDI32 is not preempted either, so a program that drew held every other one up
@@ -4224,6 +4260,74 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. Not run: a GD5429 on 86Box, a physical 486.
+
+### Lines of an EDIT control
+
+A multi-line EDIT control broke its whole text into lines again after every
+change, and drew all its visible lines. Now it finds only the lines around the change again,
+up to the first one that starts at the same character as before, and moves the
+starts of the rest (`lines_changed` in [edit.c](../w32/user32/edit.c)). It draws the lines
+that changed, and the ones below when their number changed. The loop over the
+characters is shorter, and `memmove` towards higher addresses copies dwords.
+[wndgap.sh](../scripts/wndgap.sh), main `e10c972` and the change, 486 with 20 MiB, one run each, ms.
+SE is from the [H08c run](#h08c-sendmessage).
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 characters typed into 30000 | 1455 | 67 | 138 | 74 | 13 | 59 |
+| 30000 characters set as the text | 69 | 33 | 199 | 71 | 34 | 107 |
+| The control made narrower and wider again | 128 | 56 | 467 | 66 | 30 | 113 |
+| 1000 strings into a sorted list | 1838 | 1493 | 592 | 22 | 22 | 113 |
+
+- **The same lines.** 720000 random edits with random character widths gave the same table
+  as breaking the whole text (a program on the build machine, with the control's code). GUITEST does
+  [1200 with pixels](testing/win32.md#lines-of-an-edit-control).
+- **SE's line breaks.** The [same probe on SE](testing/win32.md#lines-of-an-edit-control) showed a difference
+  main had too. Any number of blanks could hang over the right edge. On SE one blank or
+  tab does, after a word, and further ones start the next line. A blank before the end of the
+  paragraph or text starts none. With that rule all 1200 texts break as on SE.
+- **Not copied from SE.** When a blank splits the first word of a line and its
+  first part would fit on the line before, SE sometimes leaves the line as it was. The same text set anew
+  breaks differently there. Ours does not depend on how the text came about.
+- **Cost.** USER32 is 1 KiB larger in its file and 4 KB more memory is in use at the desktop. Boot took 2.92 s on
+  both builds (medians of five, 2.8–6.2 s with the host's load). The other [bench](#how-we-measure) rows on the 486
+  changed by less than 1%.
+- **Compatibility.** `test-user32` passes on the 486. Not run: a physical 486.
+
+### DrawText
+
+DrawText kept its lines in a table of 128, so the height of a longer text was
+wrong and the rest was not drawn. A line of more than 512 characters was cut. To find
+the end of a line it measured the line again for every character. Now
+[text.c](../w32/user32/text.c) finds one line at a time, without a table, and
+draws or counts it at once. For a text of 48 characters or more it reads the
+widths of the font's characters once and adds them up. Drawing ends
+with the first line below the box.
+
+Main `d59af80c` and the change, 486 with 20 MiB (`-icount shift=5`), one run each. SE is the
+same machine with Windows 98 SE. [wndgap.sh](../scripts/wndgap.sh) measures the 30000 characters
+of the [H08c run](#h08c-sendmessage) in 66 ms (223 before, SE 142). A probe with
+the two fonts of dialogs gave, in ms:
+
+| Operation | Fixed font, main | Now | SE | GUI font, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 300 labels drawn | 66.9 | 56.2 | 59.2 | 64.7 | 53.9 | 47.4 |
+| 1000 labels measured | 133 | 126 | 120 | 133 | 126 | 100 |
+| 200 wrapped labels measured | 396 | 83 | 136 | 507 | 83 | 136 |
+| 100 wrapped labels drawn | 272 | 107 | 88 | 318 | 96 | 95 |
+| 200 labels with `DT_END_ELLIPSIS` measured | 36* | 67 | 49 | 36* | 77 | 53 |
+| 30000 characters measured | 200* | 71 | 153 | 352* | 68 | 140 |
+| the same with `&` prefixes | 200* | 95 | 317 | 352* | 90 | 371 |
+| 30000 characters drawn in a box of 200 pixels | 216 | 17 | 7.9 | 375 | 21 | 13 |
+| 30000 characters with tabs measured | 244* | 111 | 400 | 422* | 106 | 480 |
+
+\* Main did not do the whole work: it stopped after 128 lines, and did not cut the text while measuring.
+
+- **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the
+  random texts printed 5620 results, all equal on both systems.
+- **Still slower than SE**: short labels in the GUI font, ellipses, and a long text in a small box.
+- **Compatibility.** `test-user32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
+  Not run: a physical 486.
 
 ### H03 reads before the loader lock
 

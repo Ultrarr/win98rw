@@ -170,6 +170,20 @@ $(B)/TASKPROB.EXE: tools/taskprobe/taskprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# What a program's windows get when it ends, stack overflows (docs/testing/win32.md).
+$(B)/EXITPROB.EXE: tools/exitprobe/exitprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+# A program's own stack overflow (docs/testing/win32.md).
+$(B)/STKPROBE.EXE: tools/stkprobe/stkprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -mno-stack-arg-probe \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # A window's clipper on the shared primary on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/WCLPROBE.EXE: tools/wclprobe/wclprobe.c
 	@mkdir -p $(B)
@@ -265,6 +279,21 @@ $(B)/CALLGAP.EXE: tools/diskbg/callgap.c
 $(B)/SENDTEST.EXE: tests/guitest/sends.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSENDS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+# GUITEST's checks of DeferWindowPos alone, for Windows 98 too
+$(B)/DEFERTST.EXE: tests/guitest/defer.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DDEFER_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's check of an EDIT control's lines alone, for Windows 98 too
+$(B)/EDITTEST.EXE: tests/guitest/edits.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DEDITS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's checks of DrawText alone, for Windows 98 too
+$(B)/DRAWTEST.EXE: tests/guitest/texts.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DTEXTS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
@@ -617,6 +646,13 @@ $(B)/FATW32.EXE: tests/fatw32.c
 # FATVOL.EXE: names, aliases, times and a full disk on a FAT volume, on
 # win98rw and Windows 98 SE (scripts/fatvol.sh)
 $(B)/FATVOL.EXE: tests/fatvol.c
+	@mkdir -p $(B)
+	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# VOLSWAP.EXE: the disk of a removable drive changed under it
+# (scripts/volswap.sh)
+$(B)/VOLSWAP.EXE: tools/volswap/volswap.c
 	@mkdir -p $(B)
 	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \

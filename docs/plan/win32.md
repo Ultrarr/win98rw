@@ -211,6 +211,7 @@ failure in an active driver or game.
 | H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
 | H05 | On regression | Start at the first Wine `WORSE` result or program failure and compare with SE. Review changes to skips separately from API fixes. Keep the H01 sequence reproducible. The full runs failed from 17 December on three tests. The runner now counts a worse test's failures by line and message ([winetest.md](../directx/winetest.md#the-runner-and-the-records)). `kernel32:file` (35489) is back to 35480 on dev. `user32:monitor` asked for an adapter's monitors and got the adapter again with its PCI ID (since E07): `EnumDisplayDevicesA` with a device name now fails, 80 failures. Compare that call with SE through [DEVPROBE](../testing/display-ids.md). `user32:class` went from 294 to 296 by two comparisons of an unfilled structure. Local window classes now belong to the module that registered them and application global classes to their process, unless their window procedure is in the shared arena: 188 failures. Compare RegisterClass, GetClassInfo and UnregisterClass across instances with SE. |
 | H09 | Services done; Sony's programs under check | Sony's BatteryScope and PPK Setup (the VAIO's power key) need VxDs and a 16-bit driver that did not load or found services missing. Now there: [application time and posted messages](../cleanroom/vxd-services.md#21-application-time-and-posted-messages) for VxDs, four VMM services, the registry's `StaticVxD` and SYSTEM.INI's [`drivers=`](../cleanroom/win16-thunks.md#10-the-message-server-and-drivers), checked against SE with APPYTEST. What the battery and the power key report comes from the laptop's own hardware and is unverified. |
+| H10 | Done ([#579](https://github.com/Ultrarr/win98rw/pull/579), [#581](https://github.com/Ultrarr/win98rw/pull/581)) | [A program with windows that ran out of stack](../testing/win32.md#the-end-of-a-program) took the whole system down. Its window procedures were called while it ended, on KERNEL32's 16 KiB spare stack, and ran out of that too. They are no longer called when a process or thread ends, as on SE, and the end runs on a fresh stack. A stack overflow now goes [to the program's own handlers](../testing/win32.md#a-programs-own-stack-overflow) as C00000FDh, once until the program guards its stack again, as on SE. `CreateThread` gives at least the stack the program's header reserves. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -471,14 +472,22 @@ Any other call can get it the same way, after a measurement with
 [WNDGAP](../testing/win32.md#pauses-in-window-operations). It does nothing for
 a single long call. Not started, with the longest gap on the 486:
 
-- **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
-  in all), `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
-  conversions [got faster](../BENCH.md#speed-of-text-calls)), `DrawText` measuring 30000
-  characters (223 ms), the first painting of 100 controls (138 ms), breaking
-  30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
-  Less work helps the first and the last more than a switch inside them. The text calls
+- **`EndDeferWindowPos` for 100 controls** (2.4 s): Done ([#574](https://github.com/Ultrarr/win98rw/pull/574)). [The batch is
+  now one operation](../BENCH.md#enddeferwindowpos), 57 ms where SE needs 280 ms, with
+  SE's order of messages. It still lets nobody run inside. Left: SE copies the
+  pixels of a child that only moved and keeps it valid, we paint it again.
+- **One long call**: `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
+  conversions [got faster](../BENCH.md#speed-of-text-calls)), the first painting of 100 controls (118 ms).
+  Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
-- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
+- **Typing into a long text**: breaking 30000 characters into lines after a change
+  (about 70 ms for each character typed; SE 7 ms). Done ([#577](https://github.com/Ultrarr/win98rw/pull/577)):
+  [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
+  the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
+- **DrawText on a long text**: measuring 30000 characters (223 ms; SE 142 ms), and the height of a text
+  of more than 128 lines was wrong. Done ([#580](https://github.com/Ultrarr/win98rw/pull/580)):
+  [66 ms](../BENCH.md#drawtext), any number of lines, with SE's line breaks and flags.
+- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 
 #### Left from H08d

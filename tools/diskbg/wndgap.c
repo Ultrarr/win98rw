@@ -187,6 +187,13 @@ static int kids_place(void)
         d = DeferWindowPos(d, kid[i], NULL, i % 10 * 60 + 4, i / 10 * 40 + 4, 50, 28, SWP_NOZORDER | SWP_NOACTIVATE);
     return d && EndDeferWindowPos(d) && UpdateWindow(many);
 }
+static int kids_each(void)                  /* the same without a batch */
+{
+    int ok = 1;
+    for (int i = 0; i < KIDS; i++)
+        ok &= MoveWindow(kid[i], i % 10 * 60, i / 10 * 40, 56, 24, TRUE);
+    return ok && UpdateWindow(many);
+}
 static int kids_text(void)
 {
     for (int i = 0; i < KIDS; i++)
@@ -278,7 +285,7 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "list-scroll-20", list_scroll }, { "list-reset", list_reset },
     { "text-calc", text_calc }, { "text-draw", text_draw },
     { "kids-create-100", kids_make }, { "kids-show", kids_show }, { "kids-text", kids_text }, { "kids-move", kids_move },
-    { "kids-defer", kids_place }, { "kids-destroy", kids_end },
+    { "kids-defer", kids_place }, { "kids-each", kids_each }, { "kids-destroy", kids_end },
     { "win-cover", win_cover }, { "win-create-20", win_make }, { "win-scroll-40", win_scroll }, { "win-enum-100", win_enum },
     { "win-find-1000", win_find },
     { "msg-send-5000", msg_send }, { "msg-post-2000", msg_post }, { "menu-300", menu_make },

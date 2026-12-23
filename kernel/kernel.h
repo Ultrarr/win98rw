@@ -175,6 +175,7 @@ u32 mm_pte_out(u32 *pte);                   /* a page of the desktop goes out (d
 int mm_pte_in(u32 *pte, u32 *frame);        /* and comes back: 1 if *frame is to be filled */
 int mm_pte_is_out(u32 pte);
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
+void mm_set_access(uptr lin, u32 n, int on); /* closes pages to the program that has them, or opens them */
 int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */

@@ -483,6 +483,10 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
             if (totc) *totc = si;
             return TRUE;
         }
+        if (e == ERROR_NOT_READY || e == ERROR_GEN_FAILURE) {
+            SETERR(e == ERROR_NOT_READY ? ERROR_INVALID_DRIVE : e);     /* an empty drive: 15, as Windows 98 */
+            return FALSE;
+        }
         kio_drives(1);
     }
     struct rm r = { 0 };
@@ -899,7 +903,7 @@ EXPORT UINT WINAPI GetDriveTypeA(LPCSTR root)
     if (!rm_int(0x2F, &r) && (r.ebx & 0xFFFF) == 0xADAD && (r.eax & 0xFFFF))
         return DRIVE_CDROM;
     if (kio_drives(0) & (1u << d))
-        return DRIVE_FIXED;         /* a disk of the kernel's own */
+        return kio_removable() & (1u << d) ? DRIVE_REMOVABLE : DRIVE_FIXED;     /* a disk of the kernel's own */
     memset(&r, 0, sizeof r);
     r.eax = 0x4409;                 /* remote? (bit 12 of DX) */
     r.ebx = d + 1;
@@ -1137,7 +1141,7 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
         char lab[12];
         u32 b = drv, c = 0, d = 0, si = (u32)lab;
         if ((e = k32_vcall(W98RW_FS_VOLUME, &b, &c, &d, &si, NULL)) != 0) {
-            if (t == DRIVE_CDROM) { /* no disc */
+            if (t == DRIVE_CDROM || t == DRIVE_REMOVABLE) { /* no disc */
                 if (serial)
                     *serial = 0;
                 SETERR(dos_err(e));

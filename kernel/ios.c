@@ -643,6 +643,28 @@ static void kport_cd(struct iop *iop, u32 i)
     complete(iop);
 }
 
+static struct vrp *vrp_known(u32 p);
+
+/* A removable USB disk left to a file system driver (W98RW_FATFSD):
+ * DCB_port_specific is its number, DISK_USB0 on */
+static int usb_unit(const struct dcb *pd) { return pd->port_specific >= DISK_USB0 && pd->port_specific < DISK_IOS0; }
+
+/* the medium: IORS_SUCCESS the same, a new one told once */
+static u16 usb_medium(u32 i)
+{
+    int m = usbmsd_ready(i);
+    return !m ? IORS_SUCCESS : m == 1 ? IORS_UNCERTAIN_MEDIA : IORS_NO_MEDIA;
+}
+
+/* May a request for this volume touch the medium that is in? Not once
+ * the drive said that another one may be there: the volume tracker, or
+ * without one IFSMgr, has to look first. */
+static int usb_right(const struct ior *r)
+{
+    struct vrp *v = vrp_known(r->req_vol_handle);
+    return !v || (r->flags & IORF_BYPASS_VOLTRK) || (ios_vrp_current(v) && !(v->event_flags & VRP_ef_media));
+}
+
 /* The calldown routine at the bottom of the kernel's disks' DCBs: the
  * request runs to its end here, through the block cache. */
 static void __attribute__((used)) kport(struct iop *iop)
@@ -654,14 +676,14 @@ static void __attribute__((used)) kport(struct iop *iop)
         kport_cd(iop, pd->port_specific - ATAPI0);
         return;
     }
-    if (!is_dcb((u32)pd) || pd->port_specific >= ata_count) {
+    if (!is_dcb((u32)pd) || (pd->port_specific >= ata_count && !usb_unit(pd))) {
         if (ios_log)
             kprintf("ios: kport: IOP %p names DCB %p\n", iop, pd);
         r->status = IORS_INVALID_COMMAND;
         complete(iop);
         return;
     }
-    u32 dev = pd->port_specific;
+    u32 dev = pd->port_specific, usb = (u32)usb_unit(pd);
     u64 lba = r->start_addr[0] | (u64)r->start_addr[1] << 32;
     if ((r->flags & IORF_LOGICAL_START_SECTOR) && !(r->flags & IORF_PARTITION_BIAS_ADDED) && od) {
         lba += od->partition_start;
@@ -672,7 +694,13 @@ static void __attribute__((used)) kport(struct iop *iop)
     case IOR_READ: case IOR_WRITE: case IOR_VERIFY: case IOR_WRITEV: {
         int write = r->func == IOR_WRITE || r->func == IOR_WRITEV;
         u32 left = r->xfer_count;
-        if (lba + left > ata[dev].sectors) {
+        if (usb && !usb_right(r)) {
+            r->status = IORS_WRONG_MEDIA;
+            break;
+        }
+        if (usb && usbmsd_changed(dev - DISK_USB0) && (r->status = usb_medium(dev - DISK_USB0)) != IORS_SUCCESS)
+            break;
+        if (lba + left > disk_sectors(dev)) {
             r->status = IORS_INVALID_SECTOR;
             break;
         }
@@ -702,13 +730,15 @@ static void __attribute__((used)) kport(struct iop *iop)
              * IOS serves, fatfsd.c, writing or filling its sectors): the
              * disk itself, the cache cannot be entered twice and holds
              * those sectors already */
-            int e = bc_busy() ? disk_rw(dev, lba, n, (void *)buf, write)
+            int e = usb || bc_busy() ? disk_rw(dev, lba, n, (void *)buf, write)
                     : write ? bc_write(dev, (u32)lba, n, (const void *)buf)
                             : bc_read(dev, (u32)lba, n, (void *)buf);
-            if (write && bc_busy())
+            if (write && !usb && bc_busy())
                 bc_wrote(dev);
             if (e) {
-                r->status = IORS_MEDIA_ERROR;
+                r->status = usb && usbmsd_changed(dev - DISK_USB0) ? usb_medium(dev - DISK_USB0) : IORS_MEDIA_ERROR;
+                if (r->status == IORS_SUCCESS)
+                    r->status = IORS_MEDIA_ERROR;
                 break;
             }
             lba += n;
@@ -717,14 +747,22 @@ static void __attribute__((used)) kport(struct iop *iop)
         break;
     }
     case IOR_FLUSH_DRIVE: case IOR_FLUSH_DRIVE_AND_DISCARD:
-        if (bc_flush((int)dev))
+        if (!usb && bc_flush((int)dev))
             r->status = IORS_DEVICE_ERROR;
         break;
-    case IOR_MEDIA_CHECK: case IOR_MEDIA_CHECK_RESET: case IOR_LOCK_MEDIA:
+    case IOR_MEDIA_CHECK: case IOR_MEDIA_CHECK_RESET:
+        if (usb)
+            r->status = usb_medium(dev - DISK_USB0);
+        break;
+    case IOR_LOCK_MEDIA:
     case IOR_UNLOCK_MEDIA: case IOR_DOS_RESET: case IOR_COMPUTE_GEOM: case IOR_SPIN_UP:
     case IOR_SPIN_DOWN: case IOR_CLEAR_QUEUE: case IOR_RESTART_QUEUE: case IOR_ABORT_QUEUE:
         break;
     case IOR_IDE_PASS_THROUGH:
+        if (usb) {
+            r->status = IORS_INVALID_COMMAND;
+            break;
+        }
         /* SMARTVSD.VXD's requests: the client's first usage dword points to
          * the task file, the data are whole sectors at the buffer. As on
          * Windows 98 a command the drive refuses is an invalid command
@@ -744,6 +782,51 @@ static void __attribute__((used)) kport(struct iop *iop)
         r->status = IORS_INVALID_COMMAND;
     }
     complete(iop);
+}
+
+/* the DCB of a removable USB disk left to a file system driver */
+static void usb_dcbs(void)
+{
+    for (u32 i = 0; i < USBD_MAX; i++) {
+        if (kfs_fsd_usb(DISK_USB0 + i) < 0)
+            continue;
+        struct dcb *d = dcb_alloc(DCB_ALLOC);
+        if (!d)
+            return;
+        u64 n = usbmsd_sectors(i);
+        d->c.unit_number = (u8)(DISK_USB0 + i);
+        d->c.device_type = DCB_type_disk;
+        d->c.device_flags |= BDF_Writeable | BDF_Removable;
+        d->c.apparent_blk_shift = 9;
+        d->c.drive_lttr_equiv = 0xFF;
+        d->bus_type = DCB_BUS_SCSI;
+        d->max_xfer_len = (SGD_MAX - 2) * 4096;
+        d->max_sg_elements = SGD_MAX;
+        d->actual_sectors[0] = (u32)n;
+        d->actual_blk_size = 512;
+        d->actual_heads = 255;      /* SCSI's usual geometry */
+        d->actual_spt = 63;
+        d->actual_cyls = (u32)n / (255 * 63);
+        d->bdd.subtype = DCB_type_disk;
+        d->bdd.flags = d->c.device_flags;
+        d->bdd.apparent_sectors[0] = d->actual_sectors[0];
+        d->bdd.apparent_blk_size = 512;
+        d->bdd.apparent_heads = d->actual_heads;
+        d->bdd.apparent_cyls = d->actual_cyls;
+        d->bdd.apparent_spt = d->actual_spt;
+        d->port_specific = DISK_USB0 + i;
+        memset(d->vendor_id, ' ', sizeof d->vendor_id);
+        memcpy(d->vendor_id, "GENERIC ", 8);
+        memset(d->product_id, ' ', sizeof d->product_id);
+        const char *s = usbmsd_name(i);
+        for (u32 k = 0; k < 16 && s[k]; k++)
+            d->product_id[k] = (u8)s[k];
+        memcpy(d->rev_level, "W98R", 4);
+        memcpy(d->port_name, "KERNEL  ", 8);
+        cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+        dcb_link(d);
+        kprintf("ios: removable USB disk %u is DCB %p, through the kernel's driver\n", DISK_USB0 + i, d);
+    }
 }
 
 static void ata_dcbs(void)
@@ -797,7 +880,7 @@ static void ata_dcbs(void)
 static int ours(struct dcb *d)
 {
     u32 n = cd_count(d);
-    return n && cd_tab(d)[n - 1].io_address == (u32)kport && d->port_specific < ata_count;
+    return n && cd_tab(d)[n - 1].io_address == (u32)kport && (d->port_specific < ata_count || usb_unit(d));
 }
 
 /* --------------------------------------------- ILB service routines */
@@ -816,6 +899,20 @@ static u32 pick_letter(void)
         if (!(used >> i & 1))
             return i;
     return 0xFF;
+}
+
+/* Is this a drive with removable disks that has its letter? DISKTSD asks
+ * for more for such a drive as long as it gets them, whatever is on the
+ * disk that is in now; ours has one. */
+static int has_letter(u32 pdcb)
+{
+    struct dcb *pd = (struct dcb *)pdcb;
+    if (!is_dcb(pdcb) || pd->c.device_type != DCB_type_disk || !(pd->c.device_flags & BDF_Removable))
+        return 0;
+    for (u32 l = 0; l < 32; l++)
+        if (assoc[l] && assoc[l] != &pd->c && assoc[l]->physical_dcb == pdcb)
+            return 1;
+    return 0;
 }
 
 /* ILB_service_rtn: the ISP functions */
@@ -1009,7 +1106,7 @@ void __attribute__((used)) ios_service(struct isp *p)
                 picked &= ~(1u << q->letter[0]);
             break;
         }
-        u32 l = pick_letter();
+        u32 l = has_letter(q->pdcb) ? 0xFF : pick_letter();
         if (l == 0xFF) {
             p->result = 1;
             break;
@@ -1489,7 +1586,6 @@ static void c_deregister(struct drp *p)
  * IOS_SendCommand takes; VRP_logical_handle the drive's own DCB (the
  * logical one, or the physical one of a drive without partitions, such
  * as a CD-ROM). */
-#define VRP_ef_media (VRP_ef_media_changed | VRP_ef_media_uncertain)
 static struct vrp *vrps[32];        /* the current ones */
 struct vrp_own {                    /* a VRP and what IOS remembers of it */
     struct vrp v;
@@ -1564,6 +1660,8 @@ struct vrp *ios_get_vrp(u32 drive)
         pd->c.apparent_blk_shift = 11;
     }
     v->device_handle = (u32)&pd->bdd;
+    if (c != &pd->c && ours(pd) && usb_unit(pd))
+        c->partition_start = kfs_fsd_medium(drive);     /* of the medium that is in */
     v->partition_offset = c == &pd->c ? 0 : c->partition_start;
     v->logical_handle = (u32)c;
     c->vrp_ptr = (u32)v;
@@ -1803,12 +1901,49 @@ static int fat_or_ext(u8 t)
     return 0;
 }
 
+static struct dcb_common *logical(struct dcb *pd, u32 l, u32 start, u8 type)
+{
+    struct dcb_common *c = l < 26 ? heap_alloc(sizeof *c + 16, 1) : NULL;
+    if (!c)
+        return NULL;
+    c->physical_dcb = (u32)pd;
+    c->ptr_cd = pd->c.ptr_cd;
+    c->expansion_length = pd->c.expansion_length;
+    c->device_flags = DCB_DEV_LOGICAL;
+    c->partition_start = start;
+    c->partition_type = type;
+    c->apparent_blk_shift = 9;
+    c->device_type = pd->c.device_type;
+    c->sig = pd->c.sig;
+    c->user_drvlet = 0xFFFF;
+    c->drive_lttr_equiv = (u8)l;
+    c->unit_number = pd->c.unit_number;
+    assoc[l] = c;
+    picked |= 1u << l;
+    return c;
+}
+
+/* A removable USB disk has one drive, whatever medium is in it */
+static void usb_logical(struct dcb *pd)
+{
+    int l = kfs_fsd_usb(pd->port_specific);
+    if (l < 0 || (assoc[l] && assoc[l]->physical_dcb == (u32)pd && assoc[l] != &pd->c))
+        return;                     /* a type-specific driver made it */
+    struct dcb_common *c = logical(pd, (u32)l, 0, 6);
+    if (c)
+        kprintf("ios: %c: is removable USB disk %u (DCB %p)\n", 'A' + l, pd->port_specific, c);
+}
+
 static void own_logicals(void)
 {
     for (struct dcb *pd = dcb_head; pd; pd = (struct dcb *)pd->c.next_dcb) {
         if (!ours(pd))
             continue;
         u32 dev = pd->port_specific;
+        if (usb_unit(pd)) {
+            usb_logical(pd);
+            continue;
+        }
         static u8 mbr[512];
         if (bc_read(dev, 0, 1, mbr) || mbr[510] != 0x55 || mbr[511] != 0xAA)
             continue;
@@ -1827,23 +1962,9 @@ static void own_logicals(void)
             if (have)
                 continue;
             u32 l = left >= 0 ? (u32)left : pick_letter();
-            struct dcb_common *c = l < 26 ? heap_alloc(sizeof *c + 16, 1) : NULL;
+            struct dcb_common *c = logical(pd, l, start, type);
             if (!c)
                 break;
-            c->physical_dcb = (u32)pd;
-            c->ptr_cd = pd->c.ptr_cd;
-            c->expansion_length = pd->c.expansion_length;
-            c->device_flags = DCB_DEV_LOGICAL;
-            c->partition_start = start;
-            c->partition_type = type;
-            c->apparent_blk_shift = 9;
-            c->device_type = pd->c.device_type;
-            c->sig = pd->c.sig;
-            c->user_drvlet = 0xFFFF;
-            c->drive_lttr_equiv = (u8)l;
-            c->unit_number = pd->c.unit_number;
-            assoc[l] = c;
-            picked |= 1u << l;
             kprintf("ios: %c: is the partition of type %x at sector %u of disk %u (DCB %p)\n", 'A' + l, type,
                     start, dev, c);
         }
@@ -2068,6 +2189,7 @@ void ios_services(void)
             IDA->esdi_s_in_use = 1;
     }
     ata_dcbs();
+    usb_dcbs();
     tick_half = vtd_ms();
 }
 
@@ -2085,7 +2207,7 @@ static void kfs_letters(void)
         if (!pd || pd == (struct dcb *)c || !ours(pd))
             continue;
         /* a mounted volume, or a FAT one left to an FSD (W98RW_FATFSD) */
-        int left = kfs_fsd_part(pd->port_specific, c->partition_start);
+        int left = usb_unit(pd) ? kfs_fsd_usb(pd->port_specific) : kfs_fsd_part(pd->port_specific, c->partition_start);
         u32 k = left >= 0 ? (u32)left : 32;
         for (u32 i = 0; i < nvols && k == 32; i++)
             if (vols[i].dev == pd->port_specific && vols[i].start == c->partition_start)

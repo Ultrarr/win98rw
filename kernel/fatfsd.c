@@ -26,6 +26,7 @@
 static struct fvol {
     struct vrp *vrp;
     u32 used, drive, vi, sectors;
+    int rm;                         /* on a removable disk: several volumes per drive, each with its VRP */
 } fv[IOSDISK_MAX];
 
 static u32 dev_of(const struct fvol *f) { return DISK_IOS0 + (u32)(f - fv); }
@@ -788,12 +789,25 @@ static int v_flush(struct ioreq *ir)
     return kfs_fsd_flush(f->vi) ? fail(ir, 0x1D) : 0;
 }
 
+/* IFSMgr gives the volume up: another disk is in the drive and nothing
+ * of this one is open */
+static int v_disconnect(struct ioreq *ir)
+{
+    struct fvol *f = (struct fvol *)ir->rh;
+    if (f->used) {
+        kfs_fsd_unmount(f->vi);
+        f->used = 0;
+        f->vrp = NULL;
+    }
+    return 0;
+}
+
 static int v_nofunc(struct ioreq *ir) { return fail(ir, 1); }
 
 static const struct volfunc volfuncs = {
     IFS_VERSION, IFS_REVISION, 15,
     { (u32)v_delete, (u32)v_dir, (u32)v_attrib, (u32)v_flush, (u32)v_diskinfo, (u32)v_open, (u32)v_rename,
-      (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
+      (u32)v_nofunc, (u32)v_nofunc, (u32)v_disconnect, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
       (u32)v_findopen, (u32)v_nofunc },
 };
 
@@ -811,8 +825,9 @@ static int fat_mount_fsd(struct ioreq *ir)
     if (!tot)
         return fail(ir, 1);
     struct fvol *f = NULL;
+    int rm = ios_drive(ir->aux2) == 2;
     for (u32 i = 0; i < IOSDISK_MAX; i++)
-        if (fv[i].used && (fv[i].drive == ir->aux2 || fv[i].vrp == vr)) {
+        if (!rm && fv[i].used && (fv[i].drive == ir->aux2 || fv[i].vrp == vr)) {
             f = &fv[i];             /* a mount again: the old volume's changes go first */
             kfs_fsd_unmount(f->vi);
             f->used = 0;
@@ -826,11 +841,21 @@ static int fat_mount_fsd(struct ioreq *ir)
     f->vrp = vr;
     f->sectors = tot;
     bc_drop(dev_of(f));             /* what an earlier mount kept is not trusted */
-    int vi = kfs_fsd_mount(dev_of(f), tot);
+    int vi = kfs_fsd_mount(dev_of(f), tot, rm);
     if (vi < 0) {
         f->vrp = NULL;
         return fail(ir, 1);
     }
+    for (u32 i = 0; i < IOSDISK_MAX && rm; i++)
+        if (fv[i].used && fv[i].rm && fv[i].drive == ir->aux2 && V(&fv[i])->bootsum == vols[vi].bootsum) {
+            /* the disk that was here before */
+            kfs_fsd_unmount((u32)vi);
+            f->vrp = NULL;
+            kfs_fsd_again(fv[i].vi);
+            ir->rh = (u32)fv[i].vrp;
+            return fail(ir, ERROR_IFSVOL_EXISTS);
+        }
+    f->rm = rm;
     f->vi = (u32)vi;
     f->used = 1;
     f->drive = ir->aux2;

@@ -46,10 +46,12 @@ int scr_w = 640, scr_h = 480;
 
 struct wnd *W(HWND h)
 {
-    u32 i = H2I(h);
-    if ((u32)h < 0x4000 || ((u32)h & 3) || i >= wn_tab.cap || !wins[i] || wins[i]->destroying > 1)
+    /* the most called function here: one comparison also catches h < 0x4000 */
+    u32 i = (u32)h - 0x4000;
+    struct wnd *w;
+    if ((i & 3) || (i >>= 2) >= wn_tab.cap || !(w = wins[i]) || w->destroying > 1)
         return NULL;
-    return wins[i];
+    return w;
 }
 
 /* These operations share the private window table and visibility generation. */
@@ -216,8 +218,10 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
 }
 
 /* the windows of a process (tid 0) or a thread that ended are destroyed,
- * here in the caller's thread. In another process their procedures go
- * (its memory is not ours); our own process's run here. */
+ * here in the caller's thread. The program's procedures hear nothing of
+ * it, however it ended, as on Windows 98 SE (EXITPROB): the memory of
+ * another process is not ours, and in our own the program is past its
+ * end, perhaps because its procedures used up the stack. */
 #define GONE(w) (tid ? (w)->tid == tid : (w)->pid == pid)
 PROCESS_END static void end_windows(DWORD pid, DWORD tid)
 {
@@ -230,9 +234,9 @@ PROCESS_END static void end_windows(DWORD pid, DWORD tid)
         doomed[i] = w && GONE(w);
         if (!doomed[i])
             continue;
-        if (w->pid != ME() && IS_PRIVATE(w->proc))
+        if (IS_PRIVATE(w->proc))
             w->proc = DefWindowProcA;
-        if (w->pid != ME() && w->proc == DefDlgProcA && w->nextra >= DWL_DLGPROC + 4)
+        if (w->proc == DefDlgProcA && w->nextra >= DWL_DLGPROC + 4)
             *(u32 *)(w->extra + DWL_DLGPROC) = 0;
         w->tid = MET();             /* nothing waits for the ended thread */
     }
@@ -262,6 +266,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     wake(0);                        /* its senders and receivers go on */
     ddeml_end(pid, 0);              /* its DDE partners hear that it is gone */
     end_windows(pid, 0);
+    batches_end(pid);
     pointer_recheck();
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;

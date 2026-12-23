@@ -45,6 +45,8 @@ struct xreg {                           /* a frame on the FS:[0] chain */
 #define EXC_STACK_INVALID 8
 #define MAX_NESTED 4
 #define EXC_NO_STACK 0x100              /* in the block's vec: see exc_entry */
+#define EXC_OVERFLOW 0x400              /* ours: the guard of the thread's stack was hit */
+#define EXC_OPENED 0x800                /* ours: and is open now (own_stack) */
 #define EXC_KILL 0x200                  /* the kernel's watchdog: see exc_entry */
 #ifndef EXCEPTION_STACK_OVERFLOW
 #define EXCEPTION_STACK_OVERFLOW 0xC00000FD
@@ -197,6 +199,37 @@ EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEV
     return o;
 }
 
+/* The process ends with code on a fresh stack: at the top of the thread's
+ * own, since nothing on it is needed any more. What ran before may have
+ * used it up or be a chain of exceptions in exceptions, and the spare
+ * stack is too small for the end of a process and there for all of them.
+ * ExitProcess tells each DLL once, so one that gets here again from its
+ * DllMain does not stop the end. */
+static void __attribute__((noreturn, used, cdecl)) end_here(u32 code)
+{
+    struct thread *me = k32_self();
+    me->exc_depth = 0;
+    me->teb.seh = CHAIN_END;
+    ExitProcess(code);
+}
+
+#define END_STACK 0x8000                /* of the 64 KiB at its top that always have memory */
+static void __attribute__((noreturn)) end_on_fresh_stack(u32 code)
+{
+    struct thread *me = k32_self();
+    u32 top = me->teb.stack_top & ~15u;
+    if (top < SHARED_ARENA && top > END_STACK && !IsBadWritePtr((void *)(top - END_STACK), END_STACK)) {
+        u32 *sp = (u32 *)(top - 16);
+        *--sp = code;
+        *--sp = 0;                      /* end_here's return address */
+        __asm__ volatile("movl %0, %%esp\n\t"
+                         "xorl %%ebp, %%ebp\n\t"
+                         "jmp _end_here" :: "r"(sp) : "memory");
+        __builtin_unreachable();
+    }
+    end_here(code);                     /* a new process's first steps */
+}
+
 /* Offers rec to the thread's handlers. Returns only when one wants to go
  * on at ctx; resume does that. */
 static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
@@ -212,13 +245,13 @@ static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
         me->exc_sp[me->exc_depth] = here;
     if (++me->exc_depth > MAX_NESTED) {
         note("k32: exception %x while handling exceptions\n", rec->ExceptionCode);
-        ExitProcess(rec->ExceptionCode);
+        end_on_fresh_stack(rec->ExceptionCode);
     }
     /* a debugger has the first chance (debug.c) */
     if (dbg_exception(rec, ctx, 1) == DBG_CONTINUE)
         return;
     for (struct xreg *f = me->teb.seh; f != CHAIN_END; f = f->next) {
-        if (!f || ((u32)f & 3) || (me->teb.stack_low && ((u32)f < me->teb.stack_low ||
+        if (!f || ((u32)f & 3) || (me->teb.stack_low && ((u32)f < me->stack_end ||
             (u32)f >= me->teb.stack_top))) {
             rec->ExceptionFlags |= EXC_STACK_INVALID;
             break;
@@ -251,6 +284,8 @@ static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
     /* and the last chance, before the process ends */
     if (u == EXCEPTION_CONTINUE_SEARCH && dbg_exception(rec, ctx, 0) == DBG_CONTINUE)
         return;
+    if (rec->ExceptionCode == EXCEPTION_STACK_OVERFLOW)
+        end_on_fresh_stack(rec->ExceptionCode);
     ExitProcess(rec->ExceptionCode);
 }
 
@@ -326,8 +361,40 @@ __asm__(".text\n"
         "popl %edi\n\t"
         "ret\n");
 
+static int probing(u32 eip)
+{
+    return eip == (u32)probe_copy_at || eip == (u32)probe_scan_at || eip == (u32)probe_scan_atw;
+}
+
+static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b);
+
+/* The stack ran into its guard, or the exception did not fit above it:
+ * the guard opens and the exception goes on on the thread's own stack.
+ * Comes back when there is no guard (the second time), no memory, or ESP
+ * is not on the thread's stack. */
+static void own_stack(struct exc_block *b, u32 vec)
+{
+    struct thread *me = k32_self();
+    if (!me->stack_guard || b->esp > me->teb.stack_top || b->esp < me->stack_end + STACK_SPARE / 2 ||
+        !stack_open(me))
+        return;
+    u32 *sp = (u32 *)((b->esp - sizeof *b - 8) & ~3u);
+    struct exc_block *own = (struct exc_block *)(sp + 2);
+    memcpy(own, b, sizeof *b);
+    own->vec = vec;
+    sp[0] = 0;
+    sp[1] = (u32)own;
+    __asm__ volatile("movl %0, %%esp\n\t"
+                     "xorl %%ebp, %%ebp\n\t"
+                     "jmp _exc_entry" :: "r"(sp) : "memory");
+    __builtin_unreachable();
+}
+
 static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b)
 {
+    struct thread *me = k32_self();
+    if ((b->vec & 0xFF) == 14 && me->stack_guard && b->cr2 - me->stack_guard < STACK_GUARD && !probing(b->eip))
+        b->vec |= EXC_OVERFLOW;
     EXCEPTION_RECORD rec;
     CONTEXT ctx;
     memset(&rec, 0, sizeof rec);
@@ -348,15 +415,21 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
              cur->exe ? cur->exe->name : "program", b->eip);
         proc_exit(1);
     }
+    if (b->vec & (EXC_NO_STACK | EXC_OVERFLOW) && !(b->vec & EXC_OPENED))
+        own_stack(b, (b->vec & ~EXC_NO_STACK) | EXC_OPENED);
     if (b->vec & EXC_NO_STACK) {
-        /* the thread's stack could not take the exception (it ran out,
-         * or ESP is garbage): we are on the spare stack, the handlers
-         * cannot be reached, and the process ends without a box */
+        /* the thread's stack could not take the exception (it ran out
+         * for the second time, or ESP is garbage): we are on the spare
+         * stack, the handlers cannot be reached, and the process ends
+         * without a box, as on Windows 98. Nobody else runs until we
+         * have left the spare stack. */
         note("%s: exception at %x with no stack left (ESP %x), the program ends\n",
              cur->exe ? cur->exe->name : "program", b->eip, b->esp);
-        proc_exit(EXCEPTION_STACK_OVERFLOW);
+        if (cur->ending)
+            proc_abandon(EXCEPTION_STACK_OVERFLOW);
+        end_on_fresh_stack(EXCEPTION_STACK_OVERFLOW);
     }
-    switch (b->vec) {
+    switch (b->vec & 0xFF) {
     case 0: rec.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; break;
     case 1: rec.ExceptionCode = EXCEPTION_SINGLE_STEP; break;
     case 3:
@@ -370,7 +443,7 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     case 5: rec.ExceptionCode = EXCEPTION_ARRAY_BOUNDS_EXCEEDED; break;
     case 6: rec.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION; break;
     case 14:
-        rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        rec.ExceptionCode = b->vec & EXC_OVERFLOW ? EXCEPTION_STACK_OVERFLOW : EXCEPTION_ACCESS_VIOLATION;
         rec.NumberParameters = 2;
         rec.ExceptionInformation[0] = (b->err & 2) ? 1 : 0;
         rec.ExceptionInformation[1] = b->cr2;
@@ -396,13 +469,17 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
         resume(&ctx);
     }
     dbg("k32: exception %x at %x\n", rec.ExceptionCode, ctx.Eip);
+    if (cur->ending) {                  /* our own code: the program's does not run any more */
+        note("k32: exception %x at %x while a process ends\n", rec.ExceptionCode, ctx.Eip);
+        proc_abandon(rec.ExceptionCode);
+    }
     dispatch(&rec, &ctx);
     resume(&ctx);
 }
 
 /* where the host delivers an exception of a thread whose own stack is
  * unusable; in our image, so in memory that is always there */
-static u8 spare_stack[0x4000] __attribute__((aligned(16)));
+static u8 spare_stack[W98RW_SPARE_STACK] __attribute__((aligned(16)));
 
 void exc_init(void)
 {

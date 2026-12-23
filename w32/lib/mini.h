@@ -84,6 +84,8 @@ static inline int rc_and(RECT *d, const RECT *a, const RECT *b)
 void rc_union(RECT *d, const RECT *a, const RECT *b);
 static inline void rc_set(RECT *r, int l, int t, int ri, int b) { r->left = l; r->top = t; r->right = ri; r->bottom = b; }
 static inline void rc_off(RECT *r, int dx, int dy) { r->left += dx; r->right += dx; r->top += dy; r->bottom += dy; }
+/* two rectangles that are not empty overlap */
+static inline int rc_meet(const RECT *a, const RECT *b) { return a->left < b->right && b->left < a->right && a->top < b->bottom && b->top < a->bottom; }
 static inline int rc_in(const RECT *r, int x, int y) { return x >= r->left && x < r->right && y >= r->top && y < r->bottom; }
 
 /* a set of non-overlapping rectangles */

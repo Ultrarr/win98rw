@@ -187,8 +187,11 @@ registry, one program stopping the others. Done (#69–#74):
 - Memory is charged when it is committed: stack and heap reserves and
   `MEM_RESERVE` regions are address space only.
 - Bad pointers and stacks of a DPMI client fault the client, not the
-  kernel. A Win32 program gets an access violation it can handle; a
-  thread whose stack cannot take the exception ends only its process.
+  kernel. A Win32 program gets an access violation it can handle, and
+  its [first stack overflow](testing/win32.md#a-programs-own-stack-overflow)
+  too; a thread whose stack cannot take the exception ends only its
+  process, [also when it has windows](testing/win32.md#the-end-of-a-program)
+  (H10).
 - A failed DLL load leaves nothing behind; the last `FreeLibrary`
   unloads.
 - The registry reaches the disk two seconds after the last change (ten
@@ -311,8 +314,9 @@ Left:
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
 - **Modems and networking** (VCOMM, NDIS) are not planned.
 - **Memory protection.** General page protection is not planned for
-  offline game machines. `VirtualProtect` changes nothing and there is
-  no `PAGE_GUARD`. The [first page](STRUCTURE.md#address-space) is
+  offline game machines. `VirtualProtect` changes nothing, except
+  that it [guards a stack again](testing/win32.md#a-programs-own-stack-overflow),
+  and there is no `PAGE_GUARD`. The [first page](STRUCTURE.md#address-space) is
   guarded for Win32 program code (#411), in addition to W32RUN's data
   selector limit at 3FFh (#264).
 - **VCPI** only for a DOS program that has the machine (no desktop, no
