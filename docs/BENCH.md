@@ -5182,7 +5182,7 @@ change, three runs each, Windows 98 SE one run on the same virtual drive.
 
 ### The pauses left after internal reads
 
-The same probe on main `a4627b7` and on the change (@PR@), three runs each, three machines at a time.
+The same probe on main `a4627b7` and on the change ([#676](https://github.com/Ultrarr/win98rw/pull/676)), three runs each, three machines at a time.
 [All samples](bench/remaining-pauses.json). Longest gap of the busy peer, median (worst), ms.
 
 | | Main, 20 MiB | Now | Main, 8 MiB | Now |
