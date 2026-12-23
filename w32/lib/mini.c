@@ -386,7 +386,8 @@ void rl_add(struct rl *l, const struct rl *m)
         struct rl piece;
         rl_set(&piece, &m->r[j]);
         for (int i = 0; i < l->n; i++)
-            rl_sub(&piece, &l->r[i]);
+            if (rc_meet(&m->r[j], &l->r[i]))    /* most do not */
+                rl_sub(&piece, &l->r[i]);
         for (int i = 0; i < piece.n; i++)
             rl_push(l, piece.r[i].left, piece.r[i].top, piece.r[i].right, piece.r[i].bottom);
     }

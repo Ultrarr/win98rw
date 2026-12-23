@@ -4340,8 +4340,8 @@ children are cut out, and a rectangle that misses a child is no longer copied.
   `WM_WINDOWPOSCHANGED` and no repaint, as on SE. That is the gain in the last row.
 - **Cost.** In the [bench](#how-we-measure) a window made, painted and closed takes 3.94 ms (3.91 on main, SE 5.90). Memory at the desktop
   grew by 4 KB. The other rows stayed within 0.5%.
-- **Left.** SE copies the pixels of a child that only moved, we paint it again. The
-  call still lets no other program run until it is done.
+- **Left.** The call still lets no other program run until it is done. The pixels of a child that
+  only moved are copied since [the next section](#pixels-that-go-along).
 - **Compatibility.** `test-user32`, `test-gdi32`, `test-w16`, `test-shell` and a main boot pass on
   the 486. Not run: a physical 486.
 
@@ -4402,6 +4402,31 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. The [GD5429 on 86Box](testing/gd5429.md#drawing-through-the-driver-h08d) followed. Not run: a physical 486.
+
+### Pixels that go along
+
+Windows placed in a batch now keep their pixels as on SE, by [its rules](testing/win32.md#windows-placed-in-a-batch),
+and all they uncover is invalidated at once. `MoveWindow` and `SetWindowPos` copied already.
+[wndgap.sh](../scripts/wndgap.sh), main `43322de`, the change and Windows 98 SE with the same probe, 486 with 20 MiB,
+one run each, ms. The other rows of 100 controls and of windows stayed within 2 ms.
+
+| Operation on 100 controls | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| Placed by `DeferWindowPos` (`kids-defer`) | 259 | 188 | 280 | 173 | 111 | 111 |
+| Placed by `MoveWindow` (`kids-each`) | 1615 | 1477 | 1838 | 82 | 73 | 114 |
+| Moved by 4 pixels and back (`kids-shift`) | 515 | 211 | 170 | 173 | 78 | 93 |
+| The same with `SWP_NOCOPYBITS` (`kids-repaint`) | 526 | 340 | 319 | 182 | 94 | 103 |
+| Moved two places on and back (`kids-next`) | 412 | 223 | 273 | 130 | 82 | 111 |
+| Moved by 4 pixels and back by `MoveWindow` (`kids-shift-each`) | 3404 | 2378 | 4505 | 85 | 37 | 113 |
+
+- **Copy or paint.** Copying is the cheaper one, 211 against 340 ms. At first it was not (349 and 340): the parent's update
+  region has 200 rectangles after such a move, a list holds 96, and what the last one grew over was painted again, all 100
+  controls. Now neighbours in a row become one rectangle when no child lies between them, only the children in the
+  region are cut out of it, and only those that are really drawn over are painted again, 18 of the 100.
+- **Wrong pixels, fixed.** On main a child of a parent without `WS_CLIPCHILDREN` could stay undrawn after several moves, and
+  a batch of top-level windows could leave old pixels where one lies in another's old place. In both kinds of parent
+  the picture of 100 children after a batch is now SE's.
+- **Compatibility.** [MOVETEST](testing/win32.md#windows-placed-in-a-batch) gives the 413 lines of SE, on main 158 differ.
 
 ### Windows and drawing of USER32
 

@@ -194,6 +194,35 @@ static int kids_each(void)                  /* the same without a batch */
         ok &= MoveWindow(kid[i], i % 10 * 60, i / 10 * 40, 56, 24, TRUE);
     return ok && UpdateWindow(many);
 }
+/* they only move, by a few pixels or each to the place of the one two further on, and
+ * back; f: SWP_NOCOPYBITS has them painted instead */
+static int kids_slide(int by, int dx, int dy, UINT f)
+{
+    int ok = 1;
+    for (int back = 0; back < 2; back++) {
+        HDWP d = BeginDeferWindowPos(KIDS);
+        for (int i = 0; d && i < KIDS; i++) {
+            int at = back ? i : (i + by) % KIDS;
+            d = DeferWindowPos(d, kid[i], NULL, at % 10 * 60 + (back ? 0 : dx), at / 10 * 40 + (back ? 0 : dy), 0, 0,
+                               SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | f);
+        }
+        ok &= d && EndDeferWindowPos(d) && UpdateWindow(many);
+    }
+    return ok;
+}
+static int kids_shift(void) { return kids_slide(0, 4, 4, 0); }
+static int kids_repaint(void) { return kids_slide(0, 4, 4, SWP_NOCOPYBITS); }
+static int kids_next(void) { return kids_slide(2, 0, 0, 0); }
+static int kids_shift_each(void)
+{
+    int ok = 1;
+    for (int back = 0; back < 2; back++) {
+        for (int i = 0; i < KIDS; i++)
+            ok &= MoveWindow(kid[i], i % 10 * 60 + (back ? 0 : 4), i / 10 * 40 + (back ? 0 : 4), 56, 24, TRUE);
+        ok &= UpdateWindow(many);
+    }
+    return ok;
+}
 static int kids_text(void)
 {
     for (int i = 0; i < KIDS; i++)
@@ -358,7 +387,8 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "list-scroll-20", list_scroll }, { "list-reset", list_reset },
     { "text-calc", text_calc }, { "text-draw", text_draw },
     { "kids-create-100", kids_make }, { "kids-show", kids_show }, { "kids-text", kids_text }, { "kids-move", kids_move },
-    { "kids-defer", kids_place }, { "kids-each", kids_each }, { "kids-destroy", kids_end },
+    { "kids-defer", kids_place }, { "kids-each", kids_each }, { "kids-shift", kids_shift }, { "kids-repaint", kids_repaint }, { "kids-next", kids_next },
+    { "kids-shift-each", kids_shift_each }, { "kids-destroy", kids_end },
     { "win-cover", win_cover }, { "win-create-20", win_make }, { "win-scroll-40", win_scroll }, { "win-enum-100", win_enum },
     { "win-find-1000", win_find },
     { "msg-send-5000", msg_send }, { "msg-post-2000", msg_post }, { "menu-300", menu_make },

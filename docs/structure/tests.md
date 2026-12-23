@@ -128,7 +128,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | LDOWNER and LDGATE | [ldowner.c](../../tools/diskbg/ldowner.c) | [Normal worker exit after successful or refused DLL attach](../testing/win32.md#normal-exit-of-the-loading-thread) |
 | WAITPROB and WAITDLL | [probe](../../tools/diskbg/waitprobe.c), [DLL](../../tools/diskbg/waitdll.c) | peer progress and timer delays during writes, flushes, profile reads and DLL loads |
 | CALLGAP | [callgap.c](../../tools/diskbg/callgap.c) | [pauses in long calls into system DLLs](../testing/win32.md#pauses-in-long-dll-calls), switches at every instruction of a text conversion, comparison or mapping |
-| WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 30 window operations](../testing/win32.md#pauses-in-window-operations) |
+| WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 43 window operations](../testing/win32.md#pauses-in-window-operations) |
 | GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 32 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | INVPROBE | [invprobe.c](../../tools/diskbg/invprobe.c) | [time and pixels of `InvertRect` and `DrawFocusRect`](../testing/win32.md#inverting-rectangles), focus frames of controls |
 | TEXTTIME | [texttime.c](../../tools/diskbg/texttime.c) | [time of 15 DrawText operations](../testing/win32.md#drawtext) |
@@ -140,6 +140,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |
 | TURNTEST | [turns.c](../../tests/guitest/turns.c) | GUITEST's checks of [windows and USER32's drawing](../testing/win32.md#pauses-in-window-operations) while others take the CPU alone, for Windows 98 too |
 | DEFERTST | [defer.c](../../tests/guitest/defer.c) | GUITEST's checks of [`DeferWindowPos`](../testing/win32.md#windows-placed-in-a-batch) alone, for Windows 98 too |
+| MOVETEST | [moves.c](../../tests/guitest/moves.c) | GUITEST's check of [the pixels that go along with a window](../testing/win32.md#windows-placed-in-a-batch) alone, for Windows 98 SE too; prints every record |
 | EDITTEST | [edits.c](../../tests/guitest/edits.c) | GUITEST's check of [an EDIT control's lines](../testing/win32.md#lines-of-an-edit-control) alone, for Windows 98 too; prints them |
 | FIELDTST | [fields.c](../../tests/guitest/fields.c) | GUITEST's check of [an EDIT control's messages](../testing/win32.md#messages-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
 | FLDMENU | [fieldmenu.c](../../tests/guitest/fieldmenu.c) | GUITEST's check of [an EDIT control's menu](../testing/win32.md#the-menu-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
