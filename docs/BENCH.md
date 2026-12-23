@@ -4837,9 +4837,8 @@ A report of 1000 items, in ms:
 - **A report** sent its header a layout message for every line, though only sideways scrolling moves it, and the header was
   drawn again. The scroll bar drew its whole track. Now only the part that the thumb uncovered is drawn, which the other views gain
   from too (30 lines down in the small icon view 128 → 112 ms).
-- **Left:** pages of a report take 11% longer than on SE, single lines of a list view up to 4%, its pages 5%. No part stands out: a page is all
-  new rows, and their time goes to the texts, small pictures and DCs of each cell. SE draws them with the display chip, where the
-  bench has a plain frame buffer.
+- **Left then:** pages of a report took 11% longer than on SE, single lines of a list view up to 4%, its pages 5%.
+  [Since then](#pages-of-reports-and-lists) both are faster than on SE.
 - **The same pixels.** [DRAWSUM](testing/win32.md#speed-of-lists-and-curves) gives the same sums with both GDI32 in 324000 random calls at 1, 4, 8, 16, 24 and
   32 bits a pixel, and 31.5 million points of random curves are equal. With one rounding made wrong on purpose 548 of 600 sums differ.
 - **Others wait no longer.** The longest pauses of GDIGAP are within 2 ms of main's.
@@ -4848,6 +4847,34 @@ A report of 1000 items, in ms:
   now write what one call has at once, and the test ends after 25 s. CRTTEST check 37 looks at the file after each such call.
 - **Compatibility.** All groups of `test-qemu.sh` pass on the 486, Pentium MMX and Pentium III, and the Wine tests of GDI32 and COMCTL32 have no new
   failure against main. Not run: a physical 486.
+
+### Pages of reports and lists
+
+What [the section above](#curves-and-reports-again) left slower than Windows 98 SE, with LVTIME on the same 486 (`-icount shift=5`, QEMU 8.2.2,
+8 bits a pixel, CIRRUSMM.DRV on SE, GCC 13; main `c2abc0f`). SE was measured again and gave the earlier figures. 1000 items, in ms:
+
+| Operation | Report, main | Now | SE | List, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 30 lines (columns) down | 45.6 | 38.9 | 60.0 | 465 | 321 | 445 |
+| 30 times one down and up | 92.4 | 82.4 | 104 | 757 | 542 | 708 |
+| 5 pages | 56.2 | 44.1 | 49.0 | 120 | 84.0 | 111 |
+| 10 full paintings | 104 | 78.7 | 103 | 267 | 195 | 227 |
+| 60 items selected | 53.1 | 47.3 | 76.3 | 67.9 | 62.3 | 91.4 |
+| filled (control) | 63.1 | 63.1 | 596 | 74.1 | 74.1 | 1317 |
+
+The icon views gain as well: 5 pages 120 → 112 ms (SE 125) with large icons and 97.6 → 84.5 (SE 191) with small ones.
+
+- **The DCs of the pictures** (`il_hold` in [imagelist.c](../w32/comctl32/imagelist.c)). Every picture made two memory DCs, for the image and its
+  mask, and deleted them again. A painting of the list view now keeps them from one item to the next. Each pair of sheets of an image
+  list has a number, so a list that grows or goes while its items are painted is noticed.
+- **The width of a label** was measured for every painting, in a report twice, each time with a DC of its own. The width that the list view
+  keeps until the text or the font changes is used. Texts the parent is asked for are still measured.
+- **The buffer** for a text of the parent is no longer copied for every column.
+- **The same pixels.** 120 random list views (all four views, colour depths of the image list, overlays, state images, cut and selected items, custom
+  draw with other fonts and colours, texts from the parent), each looked at after 10 steps, gave the same sums with both COMCTL32 at 8 and at 16 bits
+  a pixel. The records of LVTEST and CCTEST are the same as before. The new group of GUITEST check 266, in which the parent adds pictures
+  during a painting, gives the same on SE. Without the look at the number of the sheets it fails.
+- **Compatibility.** The 29 Wine tests of COMCTL32 have the same failures as with main's DLL, one by one. Not run: a physical 486.
 
 ### Windows that keep the picture below
 

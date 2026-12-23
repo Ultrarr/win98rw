@@ -1485,7 +1485,8 @@ sections of 1 to 32 bits, through a region too.
 four views, scrolls, paints and selects. [CURVTIME](../../tools/diskbg/curvtime.c) times 24 GDI32 calls (curves, paths, arcs, regions,
 monochrome bitmaps) on the screen and on a 32-bit DIB section. Require `done` and no `FAIL`. Both also run from StartUp on Windows 98 SE;
 compare the DIB section there, since its display driver draws on the screen. Built with `-DPHASE` they mark each operation for
-[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves), [later ones](../BENCH.md#curves-and-reports-again).
+[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves), [later ones](../BENCH.md#curves-and-reports-again),
+[the last of the lists](../BENCH.md#pages-of-reports-and-lists).
 
 To see that a change of drawing keeps the pixels, build DRAWSUM ([drawsum.c](../../tools/diskbg/drawsum.c), `make CPU=486 build/DRAWSUM.EXE`) and run
 `ICOUNT= PROBE=DRAWSUM scripts/wndgap.sh` once with the old and once with the new GDI32.DLL in the image. It makes random calls (curves,
@@ -2096,15 +2097,16 @@ from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from fun
 
 #### List view
 
-GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in eleven groups: styles and
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in twelve groups: styles and
 settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
 lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
 CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
 no-break spaces.
 
-The last two groups scroll lists of 40 items in 17 steps, in the open and with a window over them. After each step the
+Two groups scroll lists of 40 items in 17 steps, in the open and with a window over them. After each step the
 pixels have to be those of a full painting. SE scrolls the same way but leaves some old pixels where a state image
-stands out above a small icon, which we do too, and beside the state images of a report, which we do not: the sum of the last group is ours.
+stands out above a small icon, which we do too, and beside the state images of a report, which we do not: the sum of the second of them is ours.
+In the last group the parent adds pictures to the image list while the items are painted, and the picture has to stay the same, as on SE.
 
 What the records show, beyond the documentation:
 
