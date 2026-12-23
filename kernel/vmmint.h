@@ -146,6 +146,20 @@ u32 vmmev_global_event(u32 proc, u32 ref);
 void vmmev_cancel_timeout(u32 h);
 void vmmev_cancel_event(u32 h);
 void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)));
+/* vmmfault.c, vmmv86.c, vmmsched.c */
+void vmmfault_services(void (*reg)(u32, void (*)(struct sregs *)));
+void vmmv86_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
+void vmmsched_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
+struct vm *vmmv86_owner(uptr lin, u32 *page);
+u32 vmmv86_nul_frame(u32 handle);           /* _GetNulPageHandle's page, 0 for any other handle */
+void vmm_enter_must(void);
+void vmm_leave_must(void);
+int vmm_must_wait(struct vm *v, int close);
+int vmm_must_resume(struct vm *v);
+int vmm_suspend(struct vm *v);              /* vmm.c: Suspend_VM */
+u32 *vmm_status(struct vm *v);              /* its CB_VM_Status */
+struct vm *vmm_vm_of_thread(u32 thread);
+u32 vmm_init_stage(void);                   /* 0 until Sys_Critical_Init is over */
 u32 vmm_client(struct vm *v);               /* its Client_Reg_Struc */
 u32 configmg_registry_path(struct ddb *d, char *buf, u32 n);  /* bytes with the NUL, 0 if none */
 int config_boolean(const char *v);          /* a profile Boolean: 1, 0, -1 if it is none */

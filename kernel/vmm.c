@@ -664,6 +664,44 @@ static void s_remove_io(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* Install/Remove_Mult_IO_Handlers: EDI = a table: a word with the number of
+ * entries, then for each a word, the port, and a dword, the procedure. All
+ * or none are installed; CF and EDX = the port that was taken. */
+#pragma pack(push, 1)
+struct io_table { u16 n; struct { u16 port; u32 proc; } e[]; };
+#pragma pack(pop)
+
+static u32 mult_io(const struct io_table *t, u32 n, void (*one)(struct sregs *))
+{
+    for (u32 i = 0; i < n; i++) {
+        struct sregs s = { .edx = t->e[i].port, .esi = t->e[i].proc };
+        one(&s);
+        if (s.eflags & EFL_CF)
+            return i;
+    }
+    return n;
+}
+
+static void s_install_mult_io(struct sregs *f)
+{
+    const struct io_table *t = (const struct io_table *)f->edi;
+    u32 done = mult_io(t, t->n, s_install_io);
+    SETF(f, EFL_CF, done < t->n);
+    if (done < t->n) {
+        mult_io(t, done, s_remove_io);
+        f->edx = t->e[done].port;
+    }
+}
+
+static void s_remove_mult_io(struct sregs *f)
+{
+    const struct io_table *t = (const struct io_table *)f->edi;
+    u32 done = mult_io(t, t->n, s_remove_io);
+    SETF(f, EFL_CF, done < t->n);
+    if (done < t->n)
+        f->edx = t->e[done].port;
+}
+
 /* EDX = port (and EBX = VM for the local ones). Only for a port with a
  * handler: anything else is ignored, so a driver cannot untrap a port the
  * kernel itself virtualises (our choice). Returns the slot. */
@@ -1737,6 +1775,38 @@ static void s_exec_int(struct sregs *f)
 
 static void s_resume_exec(struct sregs *f) { (void)f; resume_exec(); }
 
+/* _ExecIntMustComplete, _ResumeExecMustComplete: the same in a
+ * must-complete section */
+static void s_exec_int_must(struct sregs *f)
+{
+    vmm_enter_must();
+    s_exec_int(f);
+    vmm_leave_must();
+}
+
+static void s_resume_exec_must(struct sregs *f)
+{
+    (void)f;
+    vmm_enter_must();
+    resume_exec();
+    vmm_leave_must();
+}
+
+/* Build_Int_Stack_Frame: ECX = segment, EDX = offset of the VM's interrupt
+ * routine: flags, CS and IP on its stack, interrupts and tracing off, and
+ * it goes on there (16-bit frames in protected mode too, as
+ * Simulate_Far_Call) */
+static void s_build_int_frame(struct sregs *f)
+{
+    struct regs *r = sim_client();
+    push16(r, (u16)r->eflags);
+    push16(r, (u16)r->cs);
+    push16(r, (u16)r->eip);
+    r->eflags &= ~(u32)(EFL_IF | EFL_TF);
+    r->cs = f->ecx & 0xFFFF;
+    r->eip = f->edx & 0xFFFF;
+}
+
 #define CLIENT_BYTES (sizeof(struct regs) - offsetof(struct regs, edi))
 
 static void s_save_client(struct sregs *f)
@@ -1877,7 +1947,6 @@ static void s_set_pm_vec(struct sregs *f)
 }
 
 static u32 *service_slot(u32 id);
-static const u8 ret_insn = 0xC3;
 
 /* Hook_Device_Service: EAX = service, ESI = hook; ESI = the previous
  * entry point, which the hook calls to chain. */
@@ -1895,14 +1964,6 @@ static void s_unhook_service(struct sregs *f)
     (void)f;
     f->eflags |= EFL_CF;            /* only the last hook could be undone */
     kprintf("vmm: Unhook_Device_Service %x is not supported\n", f->eax);
-}
-
-/* Fault hooks: kept so the VxD sees success; faults still go to the kernel.
- * ESI = the "previous" handler, a plain RET. */
-static void s_hook_fault(struct sregs *f)
-{
-    f->esi = (u32)&ret_insn;
-    f->eflags &= ~EFL_CF;
 }
 
 /* Run_Preemptable_Events: the events a VxD scheduled run where it allows
@@ -2062,21 +2123,29 @@ static void rets_gone(struct vm *v)
  * the last resume. */
 #define VM_SUSPEND 0x0E
 #define VM_RESUME 0x0F
+int vmm_suspend(struct vm *v)
+{
+    if (!vm_suspend(v, 1))
+        return 0;
+    if (v->suspended == 1)
+        broadcast(VM_SUSPEND, v);
+    return 1;
+}
+
+/* In a must-complete section it waits for the section's end (vmmsched.c). */
 static void s_suspend(struct sregs *f)
 {
     struct vm *v = vm_of(f->ebx);
-    if (!v || !vm_suspend(v, 1)) {
-        f->eflags |= EFL_CF;
-        return;
-    }
-    if (v->suspended == 1)
-        broadcast(VM_SUSPEND, v);
-    f->eflags &= ~EFL_CF;
+    SETF(f, EFL_CF, !v || v->id == 1 || !(vmm_must_wait(v, 0) || vmm_suspend(v)));
 }
 
 static void s_resume(struct sregs *f)
 {
     struct vm *v = vm_of(f->ebx);
+    if (v && vmm_must_resume(v)) {
+        f->eflags &= ~EFL_CF;
+        return;
+    }
     if (!v || !v->suspended) {
         f->eflags |= EFL_CF;
         return;
@@ -2093,12 +2162,13 @@ static void s_resume(struct sregs *f)
 static void s_close_vm(struct sregs *f)
 {
     struct vm *v = vm_of(f->ebx);
-    SETF(f, EFL_CF, !v || !vm_close(v));
+    SETF(f, EFL_CF, !v || v->id == 1 || !(vmm_must_wait(v, 1) || vm_close(v)));
 }
 
 /* Adjust_Exec_Priority: EAX = change, EBX = VM. The scheduler has no
  * priorities (round robin), so nothing changes (our choice). */
 static void s_adjust_prio(struct sregs *f) { (void)f; }
+static void s_nothing(struct sregs *f) { (void)f; }
 
 /* -------------------------------------------- memory contexts, IDs */
 
@@ -2493,6 +2563,13 @@ static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[vm_cur->id - 1];
 static void s_sys_thread(struct sregs *f) { f->edi = (u32)thcbs[0]; }
 static void s_test_sys_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[0]); }
 static void s_test_cur_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[vm_cur->id - 1]); }
+struct vm *vmm_vm_of_thread(u32 thread)
+{
+    for (u32 i = 0; i < MAX_VMS; i++)
+        if (thread == (u32)thcbs[i] && vm_alive(&vms[i]))
+            return &vms[i];
+    return NULL;
+}
 static void s_initial_thread(struct sregs *f)
 {
     struct vm *v = vm_of(f->ebx);
@@ -2514,6 +2591,7 @@ static void s_next_thread(struct sregs *f)
 
 static u32 init_state;              /* SYSSTATE_* */
 static void s_init_state(struct sregs *f) { f->eax = init_state; }
+u32 vmm_init_stage(void) { return init_state; }
 static void s_boot_flags(struct sregs *f) { f->eax = 0; }
 
 /* Get_System_Time_Address: the dword the clock tick keeps at the system
@@ -2918,6 +2996,14 @@ static void s_exec_vxd_int(struct sregs *f)
     *r = save;
 }
 
+/* _ExecVxDIntMustComplete: the same in a must-complete section */
+static void s_exec_vxd_int_must(struct sregs *f)
+{
+    vmm_enter_must();
+    s_exec_vxd_int(f);
+    vmm_leave_must();
+}
+
 /* INT 21h in VM 1 with the given registers, DS = ds and ES = the
  * loader's buffer; the registers back (ES in *es). CF -> 1, -1 if DOS
  * cannot be called now. */
@@ -3280,6 +3366,38 @@ static u32 find_file(const char *name, char *path, u32 cap, u32 *len)
     return phys;
 }
 
+/* OpenFile: EDX = a file name without a path, EDI = room for 260 bytes:
+ * looked for in the Windows directory, the current one, then those of
+ * PATH, and opened for reading: EAX = the DOS handle, the path at EDI.
+ * CF: not found, or no DOS to call any more (after Init_Complete). */
+static void s_open_file(struct sregs *f)
+{
+    const char *name = (const char *)f->edx, *path = vmm_getenv("PATH");
+    char *to = (char *)f->edi;
+    f->eflags |= EFL_CF;
+    for (u32 k = 0; boot_io && (k < 2 || (path && *path)); k++) {
+        const char *dir = k == 0 ? config_dir : k == 1 ? "" : path;
+        u32 n = 0;
+        while (dir[n] && (k < 2 || dir[n] != ';') && n < 240) {
+            to[n] = dir[n];
+            n++;
+        }
+        if (k > 1)
+            path += n + (path[n] == ';');
+        if (n && to[n - 1] != '\\' && to[n - 1] != ':')
+            to[n++] = '\\';
+        for (u32 i = 0; name[i] && n < 259; i++)
+            to[n++] = name[i];
+        to[n] = 0;
+        u32 ax = 0x3D00, bx = 0, cx = 0, dx = f->edi;
+        if (!dos21(&ax, &bx, &cx, &dx)) {
+            f->eax = ax & 0xFFFF;
+            f->eflags &= ~EFL_CF;
+            return;
+        }
+    }
+}
+
 u32 vmm_read_file(const char *path, u32 *len) { return read_file(path, len); }
 
 
@@ -3297,6 +3415,9 @@ static void register_more(void)
     if (boot.testmode && !map_flat_selftest())
         panic("Map_Flat selftest failed");
     vmmev_services(reg);            /* events and time-outs (vmmev.c) */
+    vmmfault_services(reg);         /* fault, NMI and page fault handlers */
+    vmmv86_services(creg, reg);     /* the V86 address space */
+    vmmsched_services(creg, reg);   /* time slices, must-complete sections */
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);
     creg(0x77, c_free_gdt);
@@ -3335,9 +3456,6 @@ static void register_more(void)
     reg(0x45, s_set_pm_vec);
     reg(0x90, s_hook_service);
     reg(0x11C, s_unhook_service);
-    reg(0x7F, s_hook_fault);        /* Hook_V86_Fault */
-    reg(0x80, s_hook_fault);        /* Hook_PM_Fault */
-    reg(0x81, s_hook_fault);        /* Hook_VMM_Fault */
     reg(0xEF, s_nop);               /* Install_Exception_Handler */
     reg(0x104, s_nop);              /* Call_When_Thread_Switched: one thread per VM */
     creg(0xFF, c_alloc_tds);        /* _AllocateThreadDataSlot */
@@ -3348,6 +3466,14 @@ static void register_more(void)
     reg(0x83, s_begin_nest);        /* Begin_Nest_Exec */
     reg(0x84, s_exec_int);
     reg(0x85, s_resume_exec);
+    reg(0x137, s_resume_exec_must);
+    reg(0x13A, s_exec_int_must);
+    svc_tab[0x13B] = thunk_to(0x1013B, s_exec_vxd_int_must, regsvc_common4);
+    reg(0x4C, s_build_int_frame);
+    reg(0xB8, s_open_file);
+    reg(0xC7, s_nothing);           /* Debug_Test_Valid_Handle: checks in the debug version only */
+    reg(0x95, s_install_mult_io);
+    reg(0x117, s_remove_mult_io);
     reg(0x86, s_end_nest);
     reg(0x8D, s_save_client);
     reg(0x8E, s_restore_client);
@@ -3411,6 +3537,7 @@ static void register_more(void)
         panic("vmm: no V86 stub for nested execution");
 }
 
+u32 *vmm_status(struct vm *v) { return &cb(v)->status; }
 u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
 
 /* Load the VxDs the loader brought along and run their initialisation. */

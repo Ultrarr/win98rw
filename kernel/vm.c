@@ -63,7 +63,7 @@ void vm_set_slice_ms(u32 ms) { slice_ms = ms < 1 ? 1 : ms > 1000 ? 1000 : ms; }
  * current directory structures (88 bytes a drive, 2288 with LASTDRIVE=Z) */
 #define INST_PAGES 2
 #define INST_MAX (INST_PAGES * 4096)
-static u32 slice_used;
+static s32 slice_used;              /* below 0: a slice made longer */
 int vm_trace;                         /* log every VM switch */
 static u32 scratch;                 /* background VMs' graphics memory */
 static struct vm *fpu_owner;
@@ -482,7 +482,8 @@ static void vm_switch(struct regs *r, struct vm *next)
     inst_load(next);
     *r = next->regs;
     next->state = VM_READY;
-    slice_used = 0;
+    slice_used = -next->slice_adj;
+    next->slice_adj = 0;
     if (fpu_present)
         write_cr0(read_cr0() | 8);  /* TS: the FPU follows on first use */
     apply_traps();
@@ -508,6 +509,8 @@ static int eligible(struct vm *v)
 {
     if ((v->wants_full && v != vm_focus) || v->suspended)
         return 0;
+    if (v->fg_only && v != vm_focus && !v->dosbox && !v->crit && !in_dos(v))
+        return 0;                   /* a VxD took its VMStat_Background away */
     if (v->io_wait) {
         /* waits for the disk: until a background request ends (or, for
          * the Win32 programs' VM, one of their other threads can run) */
@@ -539,8 +542,26 @@ static int urgent(struct vm *w)
     return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending || w->ms.ev);
 }
 
+struct vm *vm_wake_next;
+
+/* Adjust_Execution_Time: at most a second either way (our choice) */
+void vm_adjust_slice(struct vm *v, s32 ms)
+{
+    s32 n = (ms < -1000 ? -1000 : ms > 1000 ? 1000 : ms) * 11932 / 10;
+    if (v == vm_cur)
+        slice_used -= n;
+    else
+        v->slice_adj = n;
+}
+
+void vm_end_slice(void) { slice_used = (s32)SLICE; }
+
 static struct vm *pick_next(void)
 {
+    struct vm *w = vm_wake_next;
+    vm_wake_next = NULL;
+    if (w && w != vm_cur && eligible(w))
+        return w;
     u32 c = (u32)(vm_cur - vms);
     for (u32 n = 1; n <= MAX_VMS; n++) {
         struct vm *v = &vms[(c + n) % MAX_VMS];
@@ -552,6 +573,8 @@ static struct vm *pick_next(void)
 
 void vm_yield(struct regs *r)
 {
+    if (vmm_idle_procs)
+        vmm_idle();
     if (vm_count < 2 || !vm_switchable(0xFF))
         return;
     struct vm *n = pick_next();
@@ -632,7 +655,7 @@ int vm_dos_gate(struct regs *r, u8 fn, u32 rewind)
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (w != v && w->state == VM_PARKED && eligible(w) &&
-                (slice_used >= SLICE || urgent(w))) {
+                (slice_used >= (s32)SLICE || urgent(w))) {
                 v->state = VM_BLOCKED;
                 v->blocked_fn = fn;
                 r->eip -= rewind;
@@ -672,7 +695,7 @@ int vm_int28(struct regs *r)
         if (w == v || !eligible(w))
             continue;
         if (w->state == VM_BLOCKED ||
-            (w->state == VM_PARKED && (slice_used >= SLICE / 4 || urgent(w) || v != vm_focus)))
+            (w->state == VM_PARKED && (slice_used >= (s32)SLICE / 4 || urgent(w) || v != vm_focus)))
             to = w;
     }
     if (!to) {
@@ -710,7 +733,7 @@ int vm_int16(struct regs *r)
          * But a VM waiting for a key polls here in a loop, and SeaBIOS
          * takes the timer IRQ inside its own code (where we never switch),
          * so a used-up time slice ends here, at the INT 16h. */
-        struct vm *n = slice_used >= SLICE ? pick_next() : NULL;
+        struct vm *n = slice_used >= (s32)SLICE ? pick_next() : NULL;
         if (!n)
             return 0;
         vm_switch(r, n);
@@ -722,7 +745,7 @@ int vm_int16(struct regs *r)
         for (u32 i = 0; i < MAX_VMS && !to; i++) {
             struct vm *w = &vms[i];
             if (w != v && eligible(w) && (w->state != VM_PARKED ||
-                slice_used >= SLICE / 4 || urgent(w) || v != vm_focus))
+                slice_used >= (s32)SLICE / 4 || urgent(w) || v != vm_focus))
                 to = w;
         }
     } else {
@@ -767,6 +790,8 @@ void vm_irq0(struct regs *r)
     ifs_timer();                    /* the FSDs' events */
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
+    vmm_nmi_events();
+    v->idled = 0;                   /* until it says so again */
     tick_open = 0;
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
     input_timer();                  /* a test press of Ctrl+Alt+Del */
@@ -804,9 +829,9 @@ void vm_irq0(struct regs *r)
         due = 0;                    /* the other lines first (vm_deliver_pending) */
     if (due)
         v->tick_pending--;
-    if (slice_used < SLICE * 64)
-        slice_used += vtd_real_period;
-    if (vm_count > 1 && slice_used >= SLICE) {
+    if (slice_used < (s32)SLICE * 64)
+        slice_used += (s32)vtd_real_period;
+    if (vm_count > 1 && slice_used >= (s32)SLICE) {
         struct vm *n = vm_switchable(0) ? pick_next() : NULL;
         if (n) {
             outb(0x20, 0x60);       /* specific EOI, IRQ 0 */
@@ -1672,6 +1697,7 @@ static void vm_fork(struct regs *r)
     kprintf("vm: VM %u created by VM %u, %u KiB private from %p\n",
             c->id, p->id, n * 4, b);
     vpicd_vm_created(c, p);
+    vmmv86_vm_created(c, p);
     vmm_vm_created(c);
     v86_iret(r);
     SET16(r->eax, c->id);
