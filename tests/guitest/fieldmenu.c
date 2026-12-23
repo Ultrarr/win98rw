@@ -616,6 +616,54 @@ static void commands(void)
     }
 }
 
+/* the other program (/M): opens a menu and is ended there */
+void menu_child_main(void)
+{
+    WNDCLASSA wc = { .lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "FMENUEND" };
+    RegisterClassA(&wc);
+    HWND h = CreateWindowExA(0, "FMENUEND", "", WS_POPUP | WS_VISIBLE, 420, 20, 60, 40, NULL, NULL, wc.hInstance, NULL);
+    HMENU m = CreatePopupMenu();
+    AppendMenuA(m, MF_STRING, 1, "one");
+    TrackPopupMenu(m, 0, 430, 30, 0, h, NULL);
+    ExitProcess(1);                     /* the menu ended by itself */
+}
+
+/* a program ended with its menu open leaves the menus of the others working */
+static void ended(void)
+{
+    char line[MAX_PATH + 8];
+    STARTUPINFOA si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi;
+    DWORD code = 0;
+    GetModuleFileNameA(NULL, line, MAX_PATH);
+    lstrcatA(line, " /M");
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(CHECK, "a program with a menu");
+    HWND mw = NULL;
+    for (int i = 0; i < 500 && !mw; i++) {
+        pump();
+        Sleep(20);
+        mw = FindWindowA("#32768", NULL);
+        if (mw && !IsWindowVisible(mw))
+            mw = NULL;
+    }
+    put(mw ? "its menu" : "no menu");
+    wait_pump();
+    TerminateProcess(pi.hProcess, 99);
+    WaitForSingleObject(pi.hProcess, 10000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    put2("exit %ld", (long)code, 0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    wait_pump();
+    put(mw && IsWindow(mw) && IsWindowVisible(mw) ? "menu there" : "menu gone");
+    put(FindWindowA("FMENUEND", NULL) ? "window there" : "window gone");
+    make(0, "hello", 1, 3);
+    ask_menu(NULL, point(10, 5));
+    gone();
+    is("a program ended with its menu open");
+}
+
 void test_field_menu(void)
 {
     WNDCLASSA wc = { .lpfnWndProc = top_proc, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "FMENUTOP" };
@@ -640,6 +688,8 @@ void test_field_menu(void)
     group("keys and mouse", 0xF5FEB54D);
     others();
     group("others", 0xDD8F89CA);
+    ended();
+    group("ended", 0xEAE4326A);
 #ifdef FLDMENU_MAIN
     make(0, "hello", 1, 3);
     SetFocus(ed);
@@ -680,6 +730,9 @@ void pump(void)
 }
 void WINAPI start(void)
 {
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && c[1] == 'M')
+            menu_child_main();
     test_field_menu();
     note("done");
     ExitProcess(0);
