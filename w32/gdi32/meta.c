@@ -408,22 +408,31 @@ static int obj_record(struct mfrec *m, HGDIOBJ h)
             BITMAP bm = { 0 };
             GetObjectA((HGDIOBJ)lb.lbHatch, sizeof bm, &bm);
             u32 size, hdr;
-            u8 *dib = dib_of(NULL, (HBITMAP)lb.lbHatch, 0, 0, bm.bmWidth, bm.bmHeight, &size, &hdr);
-            if (dib) {
+            u32 use = DIB_RGB_COLORS;
+            struct brush_dib *own = g->u.brush.dib;
+            u8 *dib = NULL;
+            if (own) {                  /* as the program gave it */
+                size = own->size;
+                hdr = own->hdr;
+                use = own->use;
+            } else
+                dib = dib_of(NULL, (HBITMAP)lb.lbHatch, 0, 0, bm.bmWidth, bm.bmHeight, &size, &hdr);
+            if (own || dib) {
+                const u8 *from = own ? own->data : dib;
                 if (m->wmf) {
                     at = rec_begin(m, 0x0142);
                     put16(m, BS_DIBPATTERN);
-                    put16(m, DIB_RGB_COLORS);
-                    put(m, dib, size);
+                    put16(m, (int)use);
+                    put(m, from, size);
                 } else {
                     at = rec_begin(m, 94);
                     put32(m, (u32)i);
-                    put32(m, DIB_RGB_COLORS);
+                    put32(m, use);
                     put32(m, 32);
                     put32(m, hdr);
                     put32(m, 32 + hdr);
                     put32(m, size - hdr);
-                    put(m, dib, size);
+                    put(m, from, size);
                 }
                 mem_free(dib);
                 rec_end(m, at);

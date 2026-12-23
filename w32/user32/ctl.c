@@ -292,6 +292,8 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!w)
         return 0;
     struct btn *b = B(w);
+    if (!b && m != WM_NCCREATE)         /* after WM_NCDESTROY */
+        return DefWindowProcA(h, m, wp, lp);
     switch (m) {
     case WM_NCCREATE:
         w->ctl = mem_alloc(sizeof(struct btn));
@@ -432,6 +434,8 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!w)
         return 0;
     struct stat *s = w->ctl;
+    if (!s && m != WM_NCCREATE)         /* after WM_NCDESTROY */
+        return DefWindowProcA(h, m, wp, lp);
     switch (m) {
     case WM_NCCREATE:
         w->ctl = mem_alloc(sizeof(struct stat));
@@ -909,8 +913,9 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
     return TRUE;
 }
 
-/* a modal loop for a dialog: the owner is disabled until EndDialog */
-INT_PTR modal_loop(HWND dlg, HWND owner)
+/* a modal loop for a dialog: the owner is disabled until EndDialog; with
+ * idle it hears (WM_ENTERIDLE) each time the dialog has nothing to do */
+INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
 {
     int re_enable = owner && IsWindowEnabled(owner);
     if (re_enable)
@@ -919,6 +924,11 @@ INT_PTR modal_loop(HWND dlg, HWND owner)
         ShowWindow(dlg, SW_SHOW);
     MSG m;
     while (W(dlg) && !GetWindowWord(dlg, DWL_ENDED_)) {
+        if (idle && owner && !PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
+            SendMessageA(owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)dlg);
+            if (!W(dlg) || GetWindowWord(dlg, DWL_ENDED_))
+                break;
+        }
         if (!GetMessageA(&m, NULL, 0, 0)) {
             PostQuitMessage((int)m.wParam);
             break;
@@ -1120,7 +1130,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     if (defb)
         SetFocus(defb);
     MessageBeep(type & MB_ICONMASK);
-    return (int)modal_loop(dlg, owner);
+    return (int)modal_loop(dlg, owner, 0);
 }
 
 EXPORT int WINAPI MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type)

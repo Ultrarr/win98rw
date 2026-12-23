@@ -168,7 +168,9 @@ enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_
  * width: logical, 0 for a cosmetic pen; wy: LOGPEN's lopnWidth.y;
  * ext: ExtCreatePen's type, end cap and join bits */
 struct pen { int style, width; COLORREF color; int wy; DWORD ext; };
-struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own; };   /* own: the pattern goes with it */
+/* own: the pattern goes with it; dib: the DIB it was made from, for metafiles */
+struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own; struct brush_dib *dib; };
+struct brush_dib { u32 size, hdr, use; u8 data[]; };     /* hdr: up to the bits; use: DIB_RGB_COLORS... */
 /* a raster font: a font resource of a .FON file, or a BIOS character set */
 struct face {
     const u8 *fnt, *bios;       /* the font resource; or BIOS glyphs (8 wide, h bytes each) */

@@ -398,6 +398,36 @@ EXPORT DWORD WINAPI ResumeThread(HANDLE h)
     return old;
 }
 
+/* CREATE_SUSPENDED: the new process p loads its program and then waits
+ * for ResumeThread before it runs any of it, so that the one who started
+ * it can read and change its memory, as on Windows. thread_hold: called
+ * by the parent; thread_held: by the child, once its program is there. */
+void thread_hold(struct proc *p)
+{
+    thread_first(p)->suspend = 1;
+    p->held = 1;
+}
+
+/* a process's first thread (its id is the process's and 1), NULL once
+ * nothing keeps it */
+struct thread *thread_first(struct proc *p)
+{
+    for (u32 i = 0; i < threads_top; i++)
+        if (threads[i].state != T_FREE && threads[i].tid == p->pid + 1)
+            return &threads[i];
+    return NULL;
+}
+
+void thread_held(void)
+{
+    struct thread *me = k32_self();
+    if (!me->proc->held)
+        return;
+    me->proc->held = 2;
+    if (me->suspend)
+        set_running(me, 0);
+}
+
 void thread_freeze(struct thread *t, int on)
 {
     t->dbg_frozen = (u8)(on != 0);

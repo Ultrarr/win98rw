@@ -1283,6 +1283,11 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
 
 /* the keys as the messages read so far say (with the kernel's queue;
  * from the BIOS's flags without it) */
+/* The mouse buttons as GetKeyState tells them: a program's own
+ * SetKeyboardState counts until the real ones change. */
+static int btn_set, btn_real;
+static int btn_now(void) { return mouse_btn == btn_real ? btn_set : mouse_btn; }
+
 EXPORT SHORT WINAPI GetKeyState(int vk)
 {
     u8 f = bios_flags();
@@ -1302,9 +1307,9 @@ EXPORT SHORT WINAPI GetKeyState(int vk)
     case VK_CAPITAL: return (f & 0x40) ? 1 : 0;
     case VK_NUMLOCK: return (f & 0x20) ? 1 : 0;
     case VK_SCROLL: return (f & 0x10) ? 1 : 0;
-    case VK_LBUTTON: return (mouse_btn & 1) ? (SHORT)0xFF80 : 0;
-    case VK_RBUTTON: return (mouse_btn & 2) ? (SHORT)0xFF80 : 0;
-    case VK_MBUTTON: return (mouse_btn & 4) ? (SHORT)0xFF80 : 0;
+    case VK_LBUTTON: return (btn_now() & 1) ? (SHORT)0xFF80 : 0;
+    case VK_RBUTTON: return (btn_now() & 2) ? (SHORT)0xFF80 : 0;
+    case VK_MBUTTON: return (btn_now() & 4) ? (SHORT)0xFF80 : 0;
     }
     if (vk < 0 || vk > 255)
         return 0;
@@ -1328,7 +1333,13 @@ EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
         k[i] = (BYTE)(GetKeyState(i) & 0x81);
     return TRUE;
 }
-EXPORT BOOL WINAPI SetKeyboardState(BYTE *k) { memcpy(keystate, k, 256); return TRUE; }
+EXPORT BOOL WINAPI SetKeyboardState(BYTE *k)
+{
+    memcpy(keystate, k, 256);
+    btn_real = mouse_btn;
+    btn_set = (k[VK_LBUTTON] & 0x80 ? 1 : 0) | (k[VK_RBUTTON] & 0x80 ? 2 : 0) | (k[VK_MBUTTON] & 0x80 ? 4 : 0);
+    return TRUE;
+}
 EXPORT int WINAPI GetKeyboardType(int t) { return t == 0 ? 4 : t == 2 ? 12 : 0; }
 EXPORT UINT WINAPI MapVirtualKeyA(UINT code, UINT type)
 {

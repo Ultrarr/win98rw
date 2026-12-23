@@ -8,6 +8,15 @@ static int cascade;
 EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
+    HWND made;
+    if ((ex & WS_EX_MDICHILD) && mdi_create_ex(ex, cname, title, style, x, y, cx, cy, hparent, inst, param, &made))
+        return made;
+    return create_window(ex, cname, title, style, x, y, cx, cy, hparent, menu, inst, param);
+}
+
+HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND hparent,
+                   HMENU menu, HINSTANCE inst, LPVOID param)
+{
     wnd_init();
     if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
         gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
@@ -197,6 +206,7 @@ static void destroy_tree(struct wnd *w)
     if (focus_w == w) focus_w = NULL;
     if (capture_w == w) capture_w = NULL;
     if (active_w == w) active_w = NULL;
+    if (shell_w == w) shell_w = NULL;
     unlink_w(w);
     if (w->owndc)
         DeleteDC(w->owndc);
@@ -325,7 +335,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
 static BOOL show_window(HWND h, int cmd)
 {
     struct wnd *w = W(h);
-    if (!w)
+    if (!w || w == desktop)             /* everything is on it: it stays */
         return FALSE;
     BOOL was = (w->style & WS_VISIBLE) != 0;
     vis_gen++;
@@ -468,7 +478,7 @@ EXPORT BOOL WINAPI IsWindowUnicode(HWND h) { return FALSE; }
 EXPORT BOOL WINAPI EnableWindow(HWND h, BOOL on)
 {
     struct wnd *w = W(h);
-    if (!w)
+    if (!w || w == desktop)
         return FALSE;
     BOOL was_disabled = (w->style & WS_DISABLED) != 0;
     if (on == was_disabled) {

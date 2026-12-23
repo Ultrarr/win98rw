@@ -34,6 +34,9 @@ kernel32 heap test_GlobalAlloc           Windows 98 crashes in it too
 kernel32 heap test_GlobalMemoryStatus   Windows 98 crashes in it too (no GlobalMemoryStatusEx: it divides by its zero total)
 kernel32 heap test_HeapCreate           Windows 98 crashes in it too
 kernel32 heap test_LocalAlloc           Windows 98 crashes in it too (calls RtlGetUserInfoHeap, which its NTDLL does not have)
+kernel32 loader test_InMemoryOrderModuleList  Windows 98 crashes in it too (it reads the module list of the NT PEB)
+kernel32 loader test_Loader              Windows 98 crashes in it too (no NtCreateSection: it calls a null pointer)
+kernel32 loader test_export_forwarder_dep_chain  Windows 98 crashes in it too (no LdrRegisterDllNotification: it calls a null pointer)
 kernel32 loader test_import_resolution  Windows 98 crashes in it too
 kernel32 loader test_section_access     Windows 98 hangs in it too
 kernel32 locale test_FoldStringW        Windows 98 has no FoldStringW: each of the 65536 characters fails twice (a timeout there too)
@@ -44,6 +47,14 @@ kernel32 module test_ddag_node         Windows 98 crashes in it too (no LdrFindE
 kernel32 module test_dont_resolve_dll_references  Windows 98 crashes in it too (no LdrFindEntryForAddress)
 kernel32 module test_hash_links        Windows 98 crashes in it too (no LdrFindEntryForAddress)
 kernel32 module test_tls_links         Windows 98 hangs in it too (no NtQueryInformationThread: it waits for a TEB address that never comes)
+kernel32 process test_CommandLine       Windows 98 crashes in it too (it reads the NT PEB through a null pointer)
+kernel32 process test_session_info       Windows 98 crashes in it too (no WTSGetActiveConsoleSessionId: it calls a null pointer)
+kernel32 process test_SuspendProcessState Windows 98 crashes in it too (it reads the NT PEB through a null pointer)
+kernel32 process test_handle_list_attribute Windows 98 crashes in it too (no InitializeProcThreadAttributeList: it calls a null pointer)
+kernel32 process test_dead_process      Windows 98 crashes in it too (its NtQueryInformationProcess is a stub: the test reads through the null pointer it left)
+kernel32 process test_startupinfo       Windows 98 crashes in it too (it changes the NT PEB through a null pointer)
+kernel32 process test_services_exe      Windows 98 crashes in it too (its NtQuerySystemInformation is a stub, and it has no services.exe)
+kernel32 process test_DebuggingFlag      Windows 98 hangs in it too (the child reads the NT PEB, crashes, and the test sends it back to the same instruction for ever)
 kernel32 sync test_QueueUserAPC         Windows 98 crashes in it too
 kernel32 sync test_WaitForMultipleObjects  Windows 98 crashes in it too (calls NtWaitForMultipleObjects, which its NTDLL does not have)
 kernel32 sync test_WaitForSingleObject  Windows 98 crashes in it too (calls NtWaitForSingleObject, which its NTDLL does not have)
@@ -69,11 +80,15 @@ kernel32 volume test_mountmgr_query_points  Windows 98 crashes in it too (no NtD
 # user32
 user32 class test_actctx_classes       Windows 98 fails it too: it tests window classes in activation contexts (Windows XP), which Windows 98 lacks
 user32 class test_class_name           Windows 98 crashes in it too (RegisterClassExW fails there: no window, then a null class name)
+user32 win test_icons                    Windows 98 has no InternalGetWindowIcon (Windows XP): the test calls a null pointer
+user32 win test_IsWindowUnicode        Windows 98 ends in it too (RegisterClassW and CreateWindowExW are stubs there: assert)
+user32 win test_winproc_handles        Windows 98 crashes in it too (GetClassInfoW is a stub there: the test calls the address it did not get)
 user32 class test_comctl32_class       Windows 98 fails it too: it tests COMCTL32 6 classes through activation contexts (Windows XP), which Windows 98 lacks
 user32 class test_uxtheme               Windows 98 has no UXTHEME.DLL (it crashes there)
 user32 class test_wndproc_forwards     Windows 98 crashes in it too (no RtlImageDirectoryEntryToData: the export table it reads is never found)
 user32 clipboard test_messages          Windows 98 hangs in it too
 user32 cursoricon test_monochrome_icon  Windows 98 hangs in it too
+user32 dialog test_IsDialogMessage       Windows 98 hangs in it too (CreateWindowExW is a stub there: it waits for a message to a window that was not made)
 user32 dde test_dde_aw_transaction      Windows 98 crashes in it too
 user32 edit test_fontsize               Windows 98 hangs in it too
 user32 input test_DefRawInputProc      Windows 98 fails it too: it tests raw input, DefRawInputProc (Windows XP), which Windows 98 lacks
@@ -90,7 +105,11 @@ gdi32 font test_GetGlyphIndices        Windows 98 fails it too: it tests GetGlyp
 gdi32 font test_long_names             Windows 98 fails it too: it tests fonts added with AddFontResourceExA (Windows 2000), which Windows 98 lacks
 
 # comctl32
+comctl32 imagelist test_loadimage       Windows 98 crashes in it too (no ImageList_GetFlags: it calls a null pointer)
+comctl32 misc test_RegisterClassNameW    Windows 98 crashes in it too (RegisterClassNameW is COMCTL32 6: it calls a null pointer)
 comctl32 imagelist test_color_table     Windows 98 crashes in it too
+comctl32 propsheet test_page_dialog_texture Windows 98 crashes in it too (no IsThemeDialogTextureEnabled: it calls a null pointer)
+comctl32 treeview test_WM_PRINTCLIENT   Windows 98 crashes in it too (no GetWindowTheme: it calls a null pointer)
 comctl32 treeview test_WM_PAINT         Windows 98 crashes in it too
 
 # dsound

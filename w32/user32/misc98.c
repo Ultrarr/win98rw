@@ -393,20 +393,22 @@ EXPORT BOOL WINAPI PaintDesktop(HDC dc)
  * button down: TRUE; the button goes up or Esc: FALSE */
 EXPORT BOOL WINAPI DragDetect(HWND h, POINT p)
 {
+    /* p is in h's client area, whatever the documentation says (SE): the
+     * place in the messages is compared with it as it is */
     int dx = GetSystemMetrics(SM_CXDRAG), dy = GetSystemMetrics(SM_CYDRAG);
     MSG m;
+    if (GetKeyState(VK_LBUTTON) >= 0 && GetKeyState(VK_RBUTTON) >= 0 && GetKeyState(VK_MBUTTON) >= 0)
+        return FALSE;                   /* nothing is held: no release would end the wait */
     SetCapture(h);
     for (;;) {
         if (!GetMessageA(&m, NULL, 0, 0)) {
             PostQuitMessage((int)m.wParam);
             break;
         }
-        if (m.message == WM_MOUSEMOVE || m.message == WM_LBUTTONUP) {
-            POINT q = { (short)LOWORD(m.lParam), (short)HIWORD(m.lParam) };
-            ClientToScreen(m.hwnd, &q);
-            if (m.message == WM_LBUTTONUP)
-                break;
-            if (iabs(q.x - p.x) > dx || iabs(q.y - p.y) > dy) {
+        if (m.message == WM_LBUTTONUP)
+            break;
+        if (m.message == WM_MOUSEMOVE) {
+            if (iabs((short)LOWORD(m.lParam) - p.x) >= dx || iabs((short)HIWORD(m.lParam) - p.y) >= dy) {
                 ReleaseCapture();
                 return TRUE;
             }

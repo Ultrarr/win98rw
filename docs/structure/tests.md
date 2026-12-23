@@ -125,6 +125,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |
 | DEFERTST | [defer.c](../../tests/guitest/defer.c) | GUITEST's checks of [`DeferWindowPos`](../testing/win32.md#windows-placed-in-a-batch) alone, for Windows 98 too |
 | EDITTEST | [edits.c](../../tests/guitest/edits.c) | GUITEST's check of [an EDIT control's lines](../testing/win32.md#lines-of-an-edit-control) alone, for Windows 98 too; prints them |
+| (GUITEST only) | [strange.c](../../tests/guitest/strange.c) | [requests that ended a program or never came back](../testing/win32.md#wine-system-dll-entries) |
 | DRAWTEST | [texts.c](../../tests/guitest/texts.c) | GUITEST's check of [DrawText](../testing/win32.md#drawtext) alone, for Windows 98 too; prints every result |
 | LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way |
 | VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |

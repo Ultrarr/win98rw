@@ -55,8 +55,9 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
         input=$!
         # the main run holds every test: 112 s of 120 on main by 15.12,
-        # so it gets more room than the single-test runs
-        timeout 180 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+        # so it gets more room than the single-test runs; 156 to 178 s on
+        # CI's machines by 23.12, whose speed differs by half
+        timeout 240 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
             -nic none -monitor "unix:$mon,server,nowait" -serial none \
             -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
@@ -359,7 +360,8 @@ want video && for p in "486 20" "pentium3 64"; do
     rm -f "$log" "$mon"
     python3 "$root/scripts/cursorshot.py" "$log" "$mon" "$logs/$name-cursor.png" > "$logs/$name-cursor.txt" &
     shot=$!
-    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -vga cirrus $edu \
+    # GUITEST runs twice and DXTEST three times here: 86 s on a fast machine by 23.12
+    timeout 150 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -vga cirrus $edu \
         -nic none -monitor "unix:$mon,server,nowait" -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/video.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null

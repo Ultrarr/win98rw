@@ -10,6 +10,11 @@ The call in START_TEST becomes `if (0) f(...); else skip(...)`: the rest of
 the test still runs, and the log says what was left out. Only parts that
 fail on Windows 98 too belong in the list (docs/directx/winetest.md).
 
+A test that gives up before its first check, because its set-up needs a
+call Windows 98 fails, is let on by a line of edit.lst next to the skip
+list: module, test and a text in the test's file, ` => `, what stands
+there instead (each text must be there exactly once).
+
     wineskip.py tree TREE SKIP.LST MODULE...  patch the tests of Wine's git
         tree in place, each file from its committed text, so that running it
         again changes nothing and an entry taken out of the list restores it
@@ -38,6 +43,32 @@ def read_list(path):
     return skips
 
 
+def read_edits(path):
+    """edit.lst: {(module, test): [(old, new)]}"""
+    edits = {}
+    if not os.path.exists(path):
+        return edits
+    for n, line in enumerate(open(path, encoding='utf-8'), 1):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        parts = line.split(None, 2)
+        if len(parts) < 3 or ' => ' not in parts[2]:
+            sys.exit(f'{path}:{n}: module, test and "old => new" expected')
+        old, new = parts[2].split(' => ', 1)
+        edits.setdefault((parts[0], parts[1]), []).append((old.strip(), new.strip()))
+    return edits
+
+
+def edit(text, pairs, where):
+    """the text with each old text, there exactly once, replaced"""
+    for old, new in pairs:
+        if text.count(old) != 1:
+            sys.exit(f'{where}: "{old}" is there {text.count(old)} times, not once')
+        text = text.replace(old, new)
+    return text
+
+
 def patch(text, test, funcs, where):
     """the text with the calls of funcs in START_TEST(test) left out"""
     m = re.search(r'^START_TEST\(\s*%s\s*\)\s*\n\{' % re.escape(test), text, re.M)
@@ -58,6 +89,7 @@ def patch(text, test, funcs, where):
 
 def tree(root, listpath, modules):
     skips = read_list(listpath)
+    edits = read_edits(os.path.join(os.path.dirname(listpath), 'edit.lst'))
     for mod in modules:
         d = f'dlls/{mod}/tests'
         files = subprocess.run(['git', '-C', root, 'ls-files', d], check=True,
@@ -70,14 +102,16 @@ def tree(root, listpath, modules):
                                   capture_output=True, text=True, errors='surrogateescape').stdout
             if (mod, test) in skips:
                 want = patch(want, test, skips[(mod, test)], rel)
+            if (mod, test) in edits:
+                want = edit(want, edits[(mod, test)], rel)
             path = os.path.join(root, rel)
             have = open(path, encoding='utf-8', errors='surrogateescape').read()
             if have != want:
                 with open(path, 'w', encoding='utf-8', errors='surrogateescape') as f:
                     f.write(want)
-    for (mod, test) in skips:
+    for (mod, test) in [*skips, *edits]:
         if mod in modules and not os.path.exists(os.path.join(root, f'dlls/{mod}/tests/{test}.c')):
-            sys.exit(f'{listpath}: no test {mod} {test}')
+            sys.exit(f'{listpath} or edit.lst: no test {mod} {test}')
 
 
 def copy(src, out, mod, listpath):
