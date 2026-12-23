@@ -7,7 +7,8 @@
  * for the system's code pages, SYS<ANSI code page>.FON and OEM<OEM code
  * page>.FON (made by tools/mkfon.py from the Terminus Font). A bare name is
  * looked for next to GDI32.DLL, in the Windows directory, its FONTS
- * folder and the system directory. AddFontResource adds more files.
+ * folder and the system directory. AddFontResource adds more files, .FOT
+ * files (fot.c) among them.
  * Without any font file the BIOS character sets (8x16 and 8x8) stand in.
  *
  * CreateFont picks the closest font: the OEM character set or not, the
@@ -111,7 +112,11 @@ static int add_file(const u8 *d, u32 len, u32 file)
 }
 
 static u32 file_ids;
-static struct { char path[MAX_PATH]; u32 id; } files[32];   /* id 0: TrueType (ttf.c) */
+static struct {
+    char path[MAX_PATH];
+    char *ttf;                  /* a .FOT file: the font's file, if the .FOT brought it */
+    u32 id;                     /* 0: TrueType (ttf.c) */
+} files[32];
 static int nfiles;
 
 /* a free entry of files (RemoveFontResource empties them) */
@@ -129,16 +134,45 @@ static int is_tt(const char *path)
     return l > 4 && (!stricmp_(path + l - 4, ".TTF") || !stricmp_(path + l - 4, ".TTC"));
 }
 
+static int is_fot(const char *path)
+{
+    unsigned l = strlen(path);
+    return l > 4 && !stricmp_(path + l - 4, ".FOT");
+}
+
+/* a .FOT file for the font in ttf. A font that is there already (the FONTS
+ * folder's) is not added again and stays when the .FOT file is removed. */
+static int load_fot(const char *path, const char *ttf)
+{
+    int old = 0;
+    for (int i = 0; i < nfiles; i++)
+        old |= !stricmp_(files[i].path, ttf) || (files[i].ttf && !stricmp_(files[i].ttf, ttf));
+    if (!old)
+        old = tt_has(ttf);
+    if (!old && !tt_add(ttf))
+        return 0;
+    int k = file_slot();
+    if (k >= 0) {
+        strncpy_(files[k].path, path, MAX_PATH);
+        files[k].id = 0;
+        files[k].ttf = old ? NULL : mem_alloc(strlen(ttf) + 1);
+        if (files[k].ttf)
+            strncpy_(files[k].ttf, ttf, MAX_PATH);
+    }
+    return 1;
+}
+
 static int load_path(const char *path)
 {
     for (int i = 0; i < nfiles; i++)
         if (!stricmp_(files[i].path, path))
-            return 0;
+            return is_fot(path);
     if (is_tt(path)) {
         int n = tt_add(path), k = n ? file_slot() : -1;
         if (k >= 0) {
             strncpy_(files[k].path, path, MAX_PATH);
             files[k].id = 0;
+            files[k].ttf = NULL;
         }
         return n;
     }
@@ -151,11 +185,18 @@ static int load_path(const char *path)
     if (d && ReadFile(h, d, size, &got, NULL) && got == size)
         n = add_file(d, size, ++file_ids);
     CloseHandle(h);
+    if (d && !n && got == size) {
+        char ttf[MAX_PATH];
+        int fot = fot_font(path, d, size, ttf);
+        mem_free(d);
+        return fot ? load_fot(path, ttf) : 0;
+    }
     if (n) {
         int k = file_slot();
         if (k >= 0) {
             strncpy_(files[k].path, path, MAX_PATH);
             files[k].id = file_ids;
+            files[k].ttf = NULL;
         }
         dbgout("gdi: %d fonts from %s\n", n, path);
     } else if (d)
@@ -439,7 +480,9 @@ EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR name)
                 if (faces[k].file == files[i].id)
                     faces[k].removed = 1;
             if (!files[i].id)
-                tt_remove(files[i].path);
+                tt_remove(files[i].ttf ? files[i].ttf : files[i].path);
+            mem_free(files[i].ttf);
+            files[i].ttf = NULL;
             files[i].path[0] = 0;
             return TRUE;
         }

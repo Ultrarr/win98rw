@@ -460,7 +460,7 @@ static int flatten(struct dc *d)
 }
 
 /* what a pen w pixels wide covers; close: every figure is closed */
-static struct gpath *widened(const struct gpath *g, int w, DWORD ext, int close)
+static struct gpath *widened(const struct gpath *g, int w, DWORD ext, FLOAT miter, int close)
 {
     struct gpath *out = gpath_new();
     POINT *p = mem_alloc_raw((unsigned)(g->n + 1) * sizeof *p);
@@ -469,7 +469,7 @@ static struct gpath *widened(const struct gpath *g, int w, DWORD ext, int close)
         memcpy(p, g->p, (unsigned)g->n * sizeof *p);
     for (int i = 0, end; ok && i < g->n; i = end) {
         end = figure_end(g, i);
-        ok = widen_figure(out, p + i, end - i, close || (g->t[end - 1] & PT_CLOSEFIGURE), w, ext);
+        ok = widen_figure(out, p + i, end - i, close || (g->t[end - 1] & PT_CLOSEFIGURE), w, ext, miter);
     }
     mem_free(p);
     if (ok)
@@ -492,7 +492,7 @@ static void stroke(struct dc *d, int close)
     INT *c;
     if (w > 1) {
         /* all as one area, whatever the DC's fill mode */
-        struct gpath *wide = widened(g, w, pen->ext, close);
+        struct gpath *wide = widened(g, w, pen->ext, d->miter, close);
         POINT *p = wide ? polygons(wide, 8, d->org_x, d->org_y, &c, &k) : NULL;
         if (p && k) {
             struct brush_fill ink = { 0 };
@@ -563,7 +563,7 @@ static BOOL widen_path(struct dc *d)
         return TRUE;
     if (!pen || !pen->width)
         return FALSE;
-    struct gpath *w = flatten(d) ? widened(d->path, pen_width(d, pen), pen->ext, 0) : NULL;
+    struct gpath *w = flatten(d) ? widened(d->path, pen_width(d, pen), pen->ext, d->miter, 0) : NULL;
     if (!w)
         return FALSE;
     gpath_free(d->path);

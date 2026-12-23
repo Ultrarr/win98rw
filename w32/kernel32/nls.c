@@ -21,7 +21,6 @@
 #include "../../common/vendor/process.h"
 #include "../../common/vendor/registry.h"
 
-u32 k32_kcall(u32 fn, const u32 *args);    /* proc.c: the kernel's registry */
 size_t strlen_w(const WCHAR *s);
 
 struct cp { u16 id; u8 oem; const u16 *hi; const u8 *to; };

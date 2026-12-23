@@ -360,6 +360,10 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
     }
+    if (!name[0]) {
+        SETERR(ERROR_BAD_PATHNAME);
+        return INVALID_HANDLE_VALUE;
+    }
     u32 mode = (access & GENERIC_WRITE) ? ((access & GENERIC_READ) ? 2 : 1) : 0;
     mode |= (share & FILE_SHARE_WRITE) ? 0x40 : (share & FILE_SHARE_READ) ? 0x20 : 0x10;
     if (!stricmp_(name, "CON") || !stricmp_(name, "CONOUT$") || !stricmp_(name, "CONIN$"))
@@ -367,6 +371,10 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     HANDLE slot;
     if (slot_open(name, access, flags, &slot))
         return slot;
+    if (pipe_name(name)) {
+        SETERR(ERROR_BAD_NETPATH);
+        return INVALID_HANDLE_VALUE;
+    }
     if (name[0] == '\\' && name[1] == '\\' && name[2] == '.' && name[3] == '\\') {
         HANDLE h = vxd_open(name + 4, flags);
         if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_NOT_FOUND)

@@ -179,6 +179,9 @@ mappings' `w32/kernel32/mapping.c`.
   again, to be read on the next touch. A written page (relocations,
   imports, data) goes to the swap file like any other. Without a swap
   file nothing is given up: the pages keep their frames, as before.
+- **Watched pages.** `GetWriteWatch` uses the same dirty bit. A page
+  that leaves its frame with the bit clear keeps that in its entry
+  (`PTE_CLEAN`) and comes back with the bit clear.
 - **Which files.** Files on the kernel's FAT drives (IDE disks, USB
   disks) and on [CD-ROMs](#pages-from-a-cd-rom) that the kernel's own drivers read.
   A program on any other drive or with

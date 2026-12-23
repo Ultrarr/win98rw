@@ -115,7 +115,15 @@ also checks this on a later call, after W16HOST initialization.
 
 `UTRegister`/`UTUnRegister` (universal thunks) are Win32s only:
 WinDirect uses them when `GetVersion` reports a major version below 4,
-which ours never does. They are not provided.
+which ours never does. They are not provided. (SE exports them; both
+return 0.)
+
+`MapHModuleLS`, `MapHModuleSL`, `MapHInstLS`, `MapHInstSL` and the `_PN`
+forms turn module handles between 32-bit and 16-bit code
+(`w32/kernel32/thunk16.c`). The `MapHInst` calls take and return EAX. The
+program's own module becomes its 16-bit instance and back; 0 stands for
+the program itself, but a `_PN` call passes 0 through. A small unknown
+value stays as it is in the `LS` direction and gives 0 in the `SL` one.
 
 ## 3. Win16 entry points of a thunked DLL
 

@@ -458,3 +458,78 @@ EXPORT BOOL WINAPI GetThreadSelectorEntry(HANDLE t, DWORD sel, LPLDT_ENTRY e)
     }
     return TRUE;
 }
+
+/* ---------------------------------------------- module handles for thunks
+ * A 32-bit module's handle for 16-bit code is a selector of its image, made
+ * the first time it is asked for. MapHInstLS, MapHInstSL and their _PN
+ * forms take and return EAX and keep the other registers; they convert
+ * instance handles in thunk code. Measured on Windows 98 SE
+ * (docs/cleanroom/win16-thunks.md). */
+struct hmap { u32 base; struct proc *owner; u16 sel; };     /* sel 0: free; no owner: a shared DLL */
+static struct dyntab hm_tab = DYNTAB_INIT(struct hmap, 4096);
+static u32 hm_top;
+#define hmaps ((struct hmap *)hm_tab.base)
+
+LOCALCALL void thunk_proc_end(struct proc *p)
+{
+    for (u32 i = 0; i < hm_top; i++)
+        if (hmaps[i].sel && hmaps[i].owner == p) {
+            UnMapLS((DWORD)hmaps[i].sel << 16);
+            hmaps[i].sel = 0;
+        }
+}
+
+EXPORT DWORD WINAPI MapHModuleLS(HMODULE h)
+{
+    u32 base = h ? (u32)h : cur->exe->base, i;
+    struct module *m = mod_by_base(base);
+    if (!m)
+        return 0;
+    struct proc *owner = m->shared ? NULL : cur;
+    struct hmap *room = NULL;
+    for (i = 0; i < hm_top; i++) {
+        if (hmaps[i].sel && hmaps[i].base == base && hmaps[i].owner == owner)
+            return hmaps[i].sel;
+        if (!hmaps[i].sel && !room)
+            room = &hmaps[i];
+    }
+    if (!room && tab_grow(&hm_tab, hm_top + 1))
+        room = &hmaps[hm_top++];
+    if (!room)
+        return 0;
+    *room = (struct hmap){ base, owner, dpmi_sel(base, 0xFFFF, 0x00F2) };
+    return room->sel;
+}
+
+EXPORT HMODULE WINAPI MapHModuleSL(WORD w)
+{
+    if (!w)
+        return (HMODULE)cur->exe->base;
+    for (u32 i = 0; i < hm_top; i++)
+        if (hmaps[i].sel == w && (!hmaps[i].owner || hmaps[i].owner == cur))
+            return (HMODULE)hmaps[i].base;
+    return NULL;
+}
+
+/* what is a 16-bit handle already stays */
+LOCALCALL __attribute__((used)) u32 hinst_ls(u32 h)
+{
+    return h && h < 0x10000 ? h : MapHModuleLS((HMODULE)h);
+}
+LOCALCALL __attribute__((used)) u32 hinst_sl(u32 h) { return (u32)MapHModuleSL((WORD)h); }
+
+/* _PN: 0 stays 0 ("pass null"); a 16-bit handle is AX alone */
+#define HINST(name, fn, test)                                               \
+    __asm__(".globl _" name "\n"                                            \
+            "_" name ":\n"                                                  \
+            test                                                            \
+            "    pushl %ecx\n"                                              \
+            "    pushl %edx\n"                                              \
+            "    call _" fn "\n"                                            \
+            "    popl %edx\n"                                               \
+            "    popl %ecx\n"                                               \
+            "1:  ret\n")
+HINST("MapHInstLS", "hinst_ls", "");
+HINST("MapHInstLS_PN", "hinst_ls", "    testl %eax, %eax\n    jz 1f\n");
+HINST("MapHInstSL", "hinst_sl", "");
+HINST("MapHInstSL_PN", "hinst_sl", "    movzwl %ax, %eax\n    testl %eax, %eax\n    jz 1f\n");
