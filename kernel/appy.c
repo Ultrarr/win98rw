@@ -78,7 +78,7 @@ static void kick(void)
 {
     sched_hint.msgsrv++;
     if (!srv.alive && !srv.dead)
-        sched_hint.msgsrv_start = 1;
+        sched_hint.msgsrv_start |= HINT_MSGSRV;
 }
 
 /* ------------------------------------------------- the callback's stack */
@@ -339,7 +339,7 @@ void appy_client_gone(void)
 {
     if (srv.alive)
         server_gone();
-    sched_hint.msgsrv_start = 0;
+    sched_hint.msgsrv_start &= ~HINT_MSGSRV;
 }
 
 /* the first thing the server has to do, MSGSRV_NONE when it may wait */
@@ -406,7 +406,7 @@ void appy_vendor_call(struct regs *r, u32 ct)
         }
         srv.alive = 1;
         srv.ct = ct;
-        sched_hint.msgsrv_start = 0;
+        sched_hint.msgsrv_start &= ~HINT_MSGSRV;
         break;
     case W98RW_MSGSRV_STEP: {
         u32 p = dpmi_sel_base((u16)r->ds) + r->esi;
@@ -422,8 +422,8 @@ void appy_vendor_call(struct regs *r, u32 ct)
         break;
     }
     case W98RW_MSGSRV_CLAIM:
-        r->ebx = sched_hint.msgsrv_start;
-        sched_hint.msgsrv_start = 0;
+        r->ebx = sched_hint.msgsrv_start & HINT_MSGSRV;
+        sched_hint.msgsrv_start &= ~HINT_MSGSRV;
         break;
     default:
         e = 1;

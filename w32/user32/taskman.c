@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 #include "../lib/vendor.h"
+#include "../../common/vendor/files.h"
 #include "../../common/vendor/msgsrv.h"
 
 enum { T_TITLE, T_END, T_DOWN, T_CANCEL, T_HUNG, T_N };
@@ -238,6 +239,32 @@ static void msgsrv_start(void)
     }
 }
 
+/* WM_DEVICECHANGE to every top-level window for the drives that SUBST made
+ * or removed (kernel/subst.c). KERNEL32's DefineDosDevice calls it; what a
+ * DOS program did, the thread below tells. */
+EXPORT VOID WINAPI W98RW_DriveChange(void)
+{
+    static struct { DWORD size, type, reserved, units; WORD flags; } v;
+    unsigned b = 0, c = 3;
+    while (b = 0, c = 3, !vendor(W98RW_SUBST, &b, &c, NULL, 0) && b) {
+        HWND l[256];
+        int n = 0;
+        wnd_init();
+        for (struct wnd *w = desktop->child; w && n < 256; w = w->next)
+            l[n++] = w->h;              /* a window may go while another answers */
+        v.size = 18;
+        v.type = 2;                     /* DBT_DEVTYP_VOLUME */
+        v.units = b & 0x03FFFFFF;
+        v.flags = 1;                    /* DBTF_MEDIA, as on Windows 98 */
+        for (int i = 0; i < n; i++) {
+            DWORD_PTR r;
+            if (IsWindow(l[i]))         /* DBT_DEVICEREMOVECOMPLETE, DBT_DEVICEARRIVAL */
+                SendMessageTimeoutA(l[i], WM_DEVICECHANGE, b & SUBST_GONE ? 0x8004 : 0x8000, (LPARAM)&v,
+                                    SMTO_ABORTIFHUNG, HUNG_MS, &r);
+        }
+    }
+}
+
 EXPORT DWORD WINAPI W98RW_CloseProgramThread(LPVOID unused)
 {
     (void)unused;
@@ -249,7 +276,8 @@ EXPORT DWORD WINAPI W98RW_CloseProgramThread(LPVOID unused)
     DWORD seen = wait(0xFFFFFFFFu);     /* the count now: returns at once */
     for (;;) {
         DWORD now = wait(seen);
-        if (now == seen) {              /* a VxD wants the message server */
+        if (now == seen) {              /* a drive changed, or a VxD wants the message server */
+            W98RW_DriveChange();
             msgsrv_start();
             continue;
         }

@@ -572,19 +572,31 @@ does for pictures. Not started:
   queries of another process's memory, device power, wide-character
   stubs, colour spaces, `.FOT` files, miter limits
   ([Less common exports](../testing/win32.md#less-common-exports))
-- [ ] What is left of KERNEL32 and GDI32: `DefineDosDeviceA` (on SE it
-  makes and removes SUBST drives); `FatalExit`; the 16-bit callback
-  thunks (`AllocLSCallback`, `AllocSLCallback`, `FreeLSCallback`,
-  `FreeSLCallback`, `GetLSCallbackTarget`, `GetSLCallbackTarget`,
-  `GetLSCallbackTemplate`, `GetSLCallbackTemplate`, `IsLSCallback`,
-  `IsSLCallback`, `Callback4` to `Callback64`); `UTRegister` and
-  `UTUnRegister` (0 on SE); calls between the system's own parts
-  (`CloseSystemHandle`, `CreateKernelThread`, `RegisterSysMsgHandler`,
-  `SignalSysMsgHandlers`, `_DebugOut`, `_DebugPrintf`, `dprintf`); GDI32's
-  `ByeByeGDI`, `GdiPlayDCScript`, `GdiPlayJournal`, `GdiPlayScript`,
-  `gdiPlaySpoolStream`, `pfnRealizePalette`, `pfnSelectPalette`; what
-  either DLL exports by ordinal alone. Also colour matching itself (ICM
-  can be turned on nowhere) and the miter limit in metafiles
+- [x] Done (#620): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
+  programs ([subst.md](../cleanroom/subst.md)), `FatalExit`, `UTRegister`
+  and `UTUnRegister`, and KERNEL32's ordinals 93 to 98, the
+  [Win16 lock](../cleanroom/win16-thunks.md#72-the-win16-lock) that S3,
+  Matrox and Trident display drivers import
+- What is left of KERNEL32 and GDI32 is not planned. The import tables of
+  the driver pack name none of it; on SE only the system's own DLLs do:
+  - the 16-bit callback thunks (`AllocLSCallback`, `AllocSLCallback`,
+    `FreeLSCallback`, `FreeSLCallback`, `GetLSCallbackTarget`,
+    `GetSLCallbackTarget`, `GetLSCallbackTemplate`,
+    `GetSLCallbackTemplate`, `IsLSCallback`, `IsSLCallback`, `Callback4`
+    to `Callback64`): used by dial-up networking, telephony and SE's
+    16-bit USER, which we do not have; undocumented
+  - `CloseSystemHandle`, `CreateKernelThread`, `RegisterSysMsgHandler`,
+    `SignalSysMsgHandlers`: calls between KERNEL32 and SE's own kernel
+    parts, which are built differently here
+  - `_DebugOut`, `_DebugPrintf`, `dprintf`: text for the debugging Windows
+  - GDI32's `GdiPlayDCScript`, `GdiPlayJournal`, `GdiPlayScript` and
+    `gdiPlaySpoolStream`: the print spooler
+  - `ByeByeGDI`, `pfnRealizePalette`, `pfnSelectPalette`: set up by SE's
+    USER32 for its own GDI32
+  - KERNEL32's other ordinals (1 to 92, 99 to 122) and GDI32's 100 to
+    104: no driver of the pack imports them
+- [ ] Colour matching itself (ICM can be turned on nowhere) and the miter
+  limit in metafiles
 - [ ] The exports of Windows 98's USER32 that no program has asked for
   yet: 180 names, most of them wide-character calls that fail on Windows
   98 too (`tools/apigap.py` lists them)

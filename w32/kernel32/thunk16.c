@@ -64,6 +64,58 @@ EXPORT DWORD WINAPI GetProcAddress16(HINSTANCE h, LPCSTR name)
     return w16_proc((u16)(u32)h, name);
 }
 
+/* ----------------------------------------------------------- levels
+ * KERNEL32's ordinals 93 to 98 (docs/cleanroom/win16-thunks.md 7.2): the
+ * 32-bit half of a display driver holds the Win16 lock while it uses the
+ * chip, so that no 16-bit code of its other half runs meanwhile. The lock
+ * is W16HOST's; what GetpWin16Lock gives stands for it. Another pointer is
+ * a level of the caller's own: it starts with a critical section. */
+static struct syslevel { CRITICAL_SECTION cs; u32 level; } win16_level = { .level = 2 };
+static u32 (WINAPI *w16_syslock)(int);
+
+static u32 win16_lock(int step)         /* 1 take, -1 leave, 0 ask: how often this thread holds it */
+{
+    if (!w16())
+        return 0;
+    if (!w16_syslock)
+        w16_syslock = (void *)GetProcAddress(GetModuleHandleA("W16HOST.DLL"), "W16_SysLock");
+    return w16_syslock ? w16_syslock(step) : 0;
+}
+
+VOID WINAPI GetpWin16Lock(struct syslevel **p) { *p = &win16_level; }
+
+VOID WINAPI _EnterSysLevel(struct syslevel *l)
+{
+    if (l == &win16_level)
+        win16_lock(1);
+    else
+        EnterCriticalSection(&l->cs);
+}
+
+VOID WINAPI _LeaveSysLevel(struct syslevel *l)
+{
+    if (l == &win16_level)
+        win16_lock(-1);
+    else
+        LeaveCriticalSection(&l->cs);
+}
+
+DWORD WINAPI _ConfirmWin16Lock(void) { return win16_lock(0); }
+
+/* checks of the debugging Windows: is the level held, is it not */
+VOID WINAPI _ConfirmSysLevel(struct syslevel *l) { (void)l; }
+VOID WINAPI _CheckNotSysLevel(struct syslevel *l) { (void)l; }
+
+/* Universal thunks are for Win32s: on Windows 98 a program gets nothing */
+EXPORT BOOL WINAPI UTRegister(HMODULE m, LPCSTR dll16, LPCSTR init, LPCSTR proc, void **thunk, void *back, LPVOID buf)
+{
+    (void)m, (void)dll16, (void)init, (void)proc, (void)back, (void)buf;
+    if (thunk)
+        *thunk = NULL;
+    return FALSE;
+}
+EXPORT VOID WINAPI UTUnRegister(HMODULE m) { (void)m; }
+
 /* QT_Thunk's body: ra points at the caller's return address; the
  * arguments for the 16-bit routine are the bytes above it up to the
  * caller's EBP - 40h (the caller keeps 40h bytes of locals there) */

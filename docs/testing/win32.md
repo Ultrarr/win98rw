@@ -184,7 +184,9 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `settings`, `fibers`) run only those.
+`gdi`, `colours`, `fot`, `files`, `subst`, `levels`, `settings`, `fibers`)
+run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
+to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
 
@@ -208,13 +210,27 @@ What SE does, beyond the documentation:
 - **Colour spaces.** The default one names SE's sRGB profile by its full
   path. Without a colour module `SetICMMode(ICM_ON)` fails with error
   2300. A colour space that is selected cannot be deleted.
+- **SUBST drives** (`DefineDosDeviceA`) are described in
+  [subst.md](../cleanroom/subst.md).
+- **Ordinals of KERNEL32.** 1 to 122 are calls without names, and
+  `GetProcAddress` gives none of KERNEL32's exports by number (error 50);
+  only a program's import table reaches them. Display drivers of S3,
+  Matrox and Trident import 93, 97 and 98 to hold
+  [the Win16 lock](../cleanroom/win16-thunks.md#72-the-win16-lock).
+- **`FatalExit`** is a breakpoint: without a debugger the program ends
+  with the message of a crash. Going on from it ends the program with
+  code -1. A breakpoint's exception record has one parameter.
+- **`UTRegister`** returns 0, sets no error and clears the caller's thunk.
 - **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
 
 Known differences: `VirtualProtectEx` gives 40h as the old protection,
 because we do not keep it; the profile's path is `C:\WINDOWS` in capitals;
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
-`SetSystemTime` in March was one hour earlier than what was set;
-`DefineDosDeviceA` is missing.
+`SetSystemTime` in March was one hour earlier than what was set; a file
+opened for one program alone opens a second time, by either name of a
+SUBST drive's file or by the same one, where SE gives error 32 (the
+kernel has no [sharing modes](../cleanroom/disk.md)); DOS's table shows a
+SUBST drive as [a redirected one](../cleanroom/subst.md#our-choices).
 
 ## Shared VirtualAlloc on Windows 98
 

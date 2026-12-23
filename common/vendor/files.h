@@ -21,6 +21,12 @@
 #define W98RW_FS_VOLUME                0x42E
 #define W98RW_FS_ADDREF                0x42F
 
+/* SUBST drives (kernel/subst.c): EBX drive, ECX what to do */
+#define W98RW_SUBST                    0x480
+#define SUBST_MAX  260                  /* the directory as programs are told it */
+#define SUBST_REAL 68                   /* the same in 8.3 names, as long as DOS takes one */
+#define SUBST_GONE 0x80000000u          /* a change: the drive went */
+
 /* FS_READ and FS_WRITE: the caller's buffer is not there (ERROR_NOACCESS) */
 #define W98RW_E_BUFFER                 998
 

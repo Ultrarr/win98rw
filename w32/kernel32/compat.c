@@ -82,6 +82,15 @@ EXPORT BOOL WINAPI Beep(DWORD hz, DWORD ms)
     return TRUE;
 }
 
+/* a breakpoint for the debugger (without one the program ends there, with
+ * the message of a crash); going on from it ends the program too */
+EXPORT void WINAPI FatalExit(int code)
+{
+    (void)code;
+    DebugBreak();
+    ExitProcess(0xFFFFFFFFu);
+}
+
 /* the message in a box when USER32 is there, then the process ends */
 EXPORT void WINAPI FatalAppExitA(UINT action, LPCSTR msg)
 {

@@ -160,6 +160,17 @@ void w16_unlock(void)
     LeaveCriticalSection(&lock16);
 }
 
+/* KERNEL32's _EnterSysLevel (1), _LeaveSysLevel (-1) and _ConfirmWin16Lock
+ * (0) of the Win16 lock: how often this thread holds it */
+EXPORT u32 WINAPI W16_SysLock(int step)
+{
+    if (step > 0)
+        w16_lock();
+    else if (step < 0 && lock_ready && lock_owner == GetCurrentThreadId())
+        w16_unlock();
+    return lock_ready && lock_owner == GetCurrentThreadId() ? (u32)lock_depth : 0;
+}
+
 /* A built-in entry that waits (Yield, GetMessage, a modal dialog) lets
  * go of the lock meanwhile, as Windows 98 releases the Win16Mutex: a
  * callback on another thread (a timer, a MIDI driver) can then run its

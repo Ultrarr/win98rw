@@ -248,11 +248,17 @@ $(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
 
 # The less common exports of KERNEL32 and GDI32 as on Windows 98; APIPROBE
 # /C is the check in the main run (docs/testing/win32.md).
-$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/apiref.h tools/apiprobe/stubs.h
+$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/subst.c tools/apiprobe/levels.c tools/apiprobe/probe.h tools/apiprobe/apiref.h tools/apiprobe/stubs.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -ladvapi32 -lgcc
+		-Wl,--minor-os-version,0 -o $@ $(filter %.c,$^) -lkernel32 -luser32 -lgdi32 -ladvapi32 -lgcc
+# its DOS side: SUBST drives as a DOS program sees and makes them
+$(B)/APIPROBD.COM: tools/apiprobe/apiprobd.c tools/cdswap/com.ld
+	@mkdir -p $(B)
+	$(CC) -m16 -march=i386 -Os $(filter-out -O2,$(KERNEL_FLAGS)) -fomit-frame-pointer -c -o $(B)/apiprobd.o $<
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T tools/cdswap/com.ld -o $(B)/apiprobd.elf $(B)/apiprobd.o
+	$(OBJCOPY) -O binary $(B)/apiprobd.elf $@
 
 # Paths, regions, clipping and brush objects as on Windows 98; PATHPRB /C
 # is the check in the main run (docs/cleanroom/paths.md).
