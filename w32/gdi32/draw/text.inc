@@ -31,14 +31,15 @@ static struct font *cur_font(struct dc *d)
     return &d->sfont;
 }
 
-/* glyph row bits (MSB = leftmost pixel) -> byte masks of 8 pixels */
+/* glyph row bits (MSB = leftmost pixel) -> byte masks of 8 pixels: FF where
+ * the surface stays, 0 under the ink */
 static u32 xm[256][2];
 static int xm_ok;
 static void xm_init(void)
 {
     for (u32 v = 0; v < 256; v++)
         for (u32 b = 0; b < 8; b++)
-            if (v & (0x80u >> b))
+            if (!(v & (0x80u >> b)))
                 xm[v][b / 4] |= 0xFFu << (b % 4 * 8);
     xm_ok = 1;
 }
@@ -80,6 +81,9 @@ static inline void text_px(struct dc *d, int x, int y, u32 v)
     px_put(s, x, y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(s, x, y)) & bpp_mask(s->bpp));
 }
 
+/* the dword p with the colour f4 where the mask m is 0 */
+static inline u32 ink(u32 p, u32 m, u32 f4) { return ((p ^ f4) & m) ^ f4; }
+
 /* n rows of eight glyph pixels (one byte of col each, cut to the columns
  * in cm) in the color f4 on an 8-bit surface: two masked dword writes
  * per row, xm turns the glyph bits into byte masks */
@@ -89,8 +93,8 @@ static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, in
         u32 bits = *col++ & cm;
         if (bits) {
             u32 a = *(u32 *)o, b = *(u32 *)(o + 4);
-            *(u32 *)o = a ^ ((a ^ f4) & xm[bits][0]);
-            *(u32 *)(o + 4) = b ^ ((b ^ f4) & xm[bits][1]);
+            *(u32 *)o = ink(a, xm[bits][0], f4);
+            *(u32 *)(o + 4) = ink(b, xm[bits][1], f4);
         }
         o += pitch;
     } while (--n);
@@ -156,15 +160,25 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
             u8 *o = t->org + a * t->pitch + x;
             u32 cm = (0xFF00u >> w) & 0xFF, f4 = t->f4;
             int k = b - a, pitch = t->pitch;
-            do {
-                u32 bits = *col++ & cm;
-                if (bits) {
-                    u32 p0 = *(u32 *)o, p1 = *(u32 *)(o + 4);
-                    *(u32 *)o = p0 ^ ((p0 ^ f4) & xm[bits][0]);
-                    *(u32 *)(o + 4) = p1 ^ ((p1 ^ f4) & xm[bits][1]);
-                }
-                o += pitch;
-            } while (--k);
+            if (!f4)                    /* black, as most text is: one AND does it */
+                do {
+                    u32 bits = *col++ & cm;
+                    if (bits) {
+                        *(u32 *)o &= xm[bits][0];
+                        *(u32 *)(o + 4) &= xm[bits][1];
+                    }
+                    o += pitch;
+                } while (--k);
+            else
+                do {
+                    u32 bits = *col++ & cm;
+                    if (bits) {
+                        u32 p0 = *(u32 *)o, p1 = *(u32 *)(o + 4);
+                        *(u32 *)o = ink(p0, xm[bits][0], f4);
+                        *(u32 *)(o + 4) = ink(p1, xm[bits][1], f4);
+                    }
+                    o += pitch;
+                } while (--k);
         }
         x += gt->adv[c] + t->extra;
     }
@@ -244,10 +258,10 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
                 if (!bits)
                     continue;
                 u32 m0 = xm[bits][0], m1 = xm[bits][1];
-                if (m0)
-                    *(u32 *)o ^= (*(u32 *)o ^ f4) & m0;
-                if (m1)
-                    *(u32 *)(o + 4) ^= (*(u32 *)(o + 4) ^ f4) & m1;
+                if (~m0)
+                    *(u32 *)o = ink(*(u32 *)o, m0, f4);
+                if (~m1)
+                    *(u32 *)(o + 4) = ink(*(u32 *)(o + 4), m1, f4);
             }
             continue;
         }

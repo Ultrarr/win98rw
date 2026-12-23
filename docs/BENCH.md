@@ -4477,14 +4477,39 @@ are not those of the table above. Into the screen, in ms:
 | the same with `DT_END_ELLIPSIS` | 54.1 | 6.9 | 50.6 | 58.1 | 11.2 | 56.4 |
 
 - **Into a bitmap** all 30 results are faster than SE's.
-- **Still slower than SE**, on the screen only: ellipses with `DT_NOPREFIX` (9% and 14%) and paths in the GUI font
-  (7%). About half of that time goes into the pixels, which the CPU draws here.
+- **Slower than SE at that point**, on the screen only: ellipses with `DT_NOPREFIX` (9% and 14%) and paths in the GUI font
+  (7%). About half of that time went into the pixels, which the CPU draws here. [Now all are faster](#drawtext-black-text).
 - **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the random texts
   printed 5620 results, all equal on both systems.
 - **Other work.** `bench.sh`, three runs each: a window is created and painted in 3.6 ms (3.9 before), a program with
   a window starts in 10.8 ms (11.6). The boot time varied more between runs (3.7 to 9.9 s, the host's disk) than between the builds.
 - **Compatibility.** `test-user32`, `test-gdi32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
   Not run: a physical 486.
+
+### DrawText black text
+
+A profile (`qprof`) of the two operations that were still slower than on SE gave 52% to the loop that draws the
+characters on an 8-bit surface (`text8` in [text.inc](../w32/gdi32/draw/text.inc)).
+
+- **Black text.** Black is colour 0, so one AND with a mask draws four pixels. Before, a load, three operations and a
+  store did, which other colours still take.
+- **The check for glyphs not made yet** (`made` in [ttf.c](../w32/gdi32/ttf.c)) looks at four characters at a time.
+
+[TEXTTIME](testing/win32.md#drawtext) on main `affaf6f` and the change, and on SE, set up as above. Into the screen, in ms:
+
+| Operation | Fixed font, main | Now | SE | GUI font, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 200 with `DT_END_ELLIPSIS` drawn | 64 | 56 | 102 | 78.6 | 68.2 | 119 |
+| 200 drawn with `DT_NOPREFIX` | 60.8 | 52.8 | 55.8 | 74 | 63.6 | 64.8 |
+| 200 paths with `DT_PATH_ELLIPSIS` drawn | 63 | 55.7 | 63.5 | 78.7 | 68.4 | 73.4 |
+| 300 labels drawn | 48.5 | 44.6 | 59.2 | 47.7 | 44.3 | 59.5 |
+| 100 wrapped labels drawn | 140 | 124 | 176 | 114 | 100 | 181 |
+
+- **Now all 15 operations are faster than on SE**, in both fonts, on the screen as well as into a bitmap. The closest is
+  `DT_NOPREFIX` in the GUI font (2%). Measuring 1000 short labels takes 1% longer than before (35.8 ms, SE 99.5).
+- **The same pixels.** DRAWTEST printed the same 1421 results with both builds. A program on the build machine drew
+  800000 random characters in black, white and other colours and compared them with a pixel by pixel copy.
+- **Compatibility.** `test-user32`, `test-gdi32`, `test-shell` and `test-w16` pass on the 486. Not run: a physical 486.
 
 ### H03 reads before the loader lock
 

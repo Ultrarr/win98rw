@@ -711,14 +711,24 @@ static void make(struct ttinst *i, u8 c)
     }
 }
 
+/* how many of the first characters of s have their glyphs made */
+static int made(const u8 *rd, const u8 *s, int n)
+{
+    int k = 0;
+    /* ready is 0, 1 or 2 */
+    while (k + 4 <= n && (rd[s[k]] & rd[s[k + 1]] & rd[s[k + 2]] & rd[s[k + 3]]) == 1)
+        k += 4;
+    while (k < n && rd[s[k]] == 1)
+        k++;
+    return k;
+}
+
 #define AHEAD_CODES 64                  /* different characters at once: a line of text */
 int tt_ahead(const struct face *cf, const u8 *s, int n)
 {
     struct ttinst *i = cf->tt;
-    int k = 0, m = 0, fl = 0;
+    int k = made(i->ready, s, n), m = 0, fl = 0;
     i->stamp = ++tt_clock;
-    while (k < n && i->ready[s[k]] == 1)
-        k++;
     if (k >= n)
         return 0;
     while (k < n && i->ready[s[k]])
@@ -750,10 +760,7 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
 {
     struct ttinst *i = cf->tt;
     i->stamp = ++tt_clock;
-    const u8 *rd = i->ready;
-    int k = 0;
-    while (k < n && rd[s[k]] == 1)
-        k++;
+    int k = made(i->ready, s, n);
     if (k == n)
         return;
     struct gtab *gt = (struct gtab *)tt_table(cf);
