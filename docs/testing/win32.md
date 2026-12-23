@@ -1075,6 +1075,11 @@ On SE run it from StartUp and compare the lines that begin with
 `DRAWTEST: `. Only the line with the size of the font's cell may differ.
 With `-DMORE=5` added to the compiler's flags it makes five times as many random texts.
 
+Speed: `make CPU=486 B=build images build/TEXTTIME.EXE`, then `PROBE=TEXTTIME scripts/wndgap.sh`, about 15 s.
+[TEXTTIME](../../tools/diskbg/texttime.c) times 15 operations with labels, ellipses and long texts, in two fonts,
+into the screen and into a bitmap. Require `TEXTTIME done` and no `FAIL`. It also runs from StartUp on Windows 98 SE.
+Built with `-DPHASE` it marks each operation for [qprof](../BENCH.md#profiling).
+
 The rules of SE that the results show, beyond the documented ones:
 
 - "\r\n" and "\n\r" are one line end, and so is "\r" alone. A line end that closes the text
