@@ -21,7 +21,8 @@ struct surf {
     RGBQUAD pal[256];
     u32 rmask, gmask, bmask; /* 16/32 bpp */
     int is_dib;             /* a DIB section: GetObject returns DIBSECTION */
-    int plain;              /* one bit: black and white, not the DC's two colours (mono_stretch) */
+    int plain;              /* one bit: a DIB's own two colours, never the DC's */
+    int even_green;         /* RGB555 rows to go to RGB565 with the new bit of green 0 (SetDIBits, SetDIBitsToDevice) */
     BITMAPINFOHEADER bih;   /* for DIB sections */
     HANDLE section;
     u32 pal_gen;            /* the screen palette generation of xlat */
@@ -290,7 +291,9 @@ int tt_abc(const struct face *f, UINT ch, ABC *abc);
 struct gpal {
     int n;
     PALETTEENTRY e[256];
-    u8 *map15, *bg_map15;              /* 15-bit colour -> screen index as realized (32 KiB), then 4 KiB of "known" bits */
+    /* 15-bit colour -> screen index as realized (32 KiB), 4 KiB of "known" bits,
+     * then the last colours of colour tables (PAL_TABLE_LAST, obj.c) */
+    u8 *map15, *bg_map15;
     /* pal_place (obj.c): where the entries go in the hardware palette */
     u8 mapped, realized;
     int map_nostatic;       /* for these static colours, */
@@ -304,6 +307,7 @@ struct gpal {
 struct dc;
 int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in force */
 u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
+u32 pal_table_index(const struct dc *d, COLORREF c);    /* the same for a colour of a colour table */
 void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gone */
 struct gobj {
     u8 type, stock;

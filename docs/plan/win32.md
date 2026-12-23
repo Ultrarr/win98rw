@@ -543,7 +543,9 @@ does for pictures. Not started:
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
-  other palette entries for the same colours.
+  other palette entries for the same colours. Done ([#643](https://github.com/Ultrarr/win98rw/pull/643)): [the rules](../cleanroom/colours.md) measured on SE
+  with the GD5429, S3 and 3dfx drivers and followed in pens, text, brushes, colour tables, pixels and one-bit bitmaps.
+  [CLRPROBE](../testing/gd5429.md#colours) finds SE's pixels on the GD5429 and S3 screens and in memory; what one driver alone does is written down, not copied.
 - **Speed.** Conversions went pixel by pixel. Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): rows at a time, `SetDIBitsToDevice` from 24 bits
   437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
   [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). `CreateDIBitmap` from 24 bits took

@@ -1032,8 +1032,12 @@ pixel wide or none and a solid or 8×8 brush or none, in all 16 raster operation
 
 - The call is `OS_RECTANGLE` (6) or `OS_ELLIPSE` (7) with two points, once for each visible rectangle. A
   rectangle ends before its second point, an ellipse on it, so GDI32 gives the ellipse right − 1, bottom − 1.
-- A missing pen is a null pointer. A missing brush may be one too by the DDK, but CIRRUSMM.DRV then fills a
-  rectangle with the last pattern, so GDI32 gives a realized hollow brush (BS_HOLLOW). Other pens and brushes are those of the lines and fills.
+- A missing pen or brush may be a null pointer by the DDK, but with a GD5429 CIRRUSMM.DRV faults on the pen, and it fills
+  a rectangle without a brush with the last pattern. So GDI32 gives a realized pen (PS_NULL) and hollow brush (BS_HOLLOW).
+  Other pens and brushes are those of the lines and fills.
+- At 16 bpp the same driver draws the outline of a rectangle in the low byte of the pen's colour alone
+  (2121h for 0421h). GDI32 reads the first outline of a mode back whose colour shows that, and draws all outlines
+  itself if it is wrong. The S3's are right.
 - A driver that leaves them to the engine is not asked any more after four in a row, as for lines.
 - On the S3 the pictures are SE's, also the corners of a rectangle in XOR and NOT, which the CPU's
   loop drew once and the chip draws twice. Other round rectangles stay in GDI32.

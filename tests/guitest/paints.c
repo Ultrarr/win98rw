@@ -233,7 +233,9 @@ static void test_scaled(HDC screen)
         DWORD c = rgb[(PH - 1 - i / PW) * PW + i % PW];
         int best = 1 << 30, got = 0;
         for (int k = 0; k < 256; k = k == 7 ? 248 : k + 1) {
-            int away = squared(e[k].peRed - (int)(c >> 16 & 255)) + squared(e[k].peGreen - (int)(c >> 8 & 255)) + squared(e[k].peBlue - (int)(c & 255));
+            /* Windows 98 looks at the upper five bits (docs/cleanroom/colours.md) */
+            int away = squared((e[k].peRed >> 3) - (int)(c >> 19 & 31)) + squared((e[k].peGreen >> 3) - (int)(c >> 11 & 31)) +
+                       squared((e[k].peBlue >> 3) - (int)(c >> 3 & 31));
             if (away < best)
                 best = away;
             if (k == index[i])

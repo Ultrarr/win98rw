@@ -87,6 +87,7 @@
 | `PENPROBE /T /C` | `tools/penprobe/penprobe.c` | compares GDI output for styled and wide pens with the [reference cases](../cleanroom/pens.md) |
 | `SCRPAINT` | `tools/scrpaint/scrpaint.c` | [drawing on the screen through the driver](../testing/gd5429.md#drawing-through-the-driver-h08d): pixels read back alone, beside a second process, across mode changes and full-screen DOS, `ScrollDC` |
 | `SHEETPRB` | `tools/sheetprb/sheetprb.c` | what property sheets and wizards tell their pages and where everything stands, [compared with Windows 98 SE](../testing/win32.md#property-sheets-and-wizards) |
+| `CLRPROBE /T /C` | `tools/clrprobe/clrprobe.c` | compares the pixels that 1536 colours become in pens, text, brushes and bitmaps, on a 256-colour bitmap and in memory, with the [reference cases](../cleanroom/colours.md) |
 | `HATCHPRB /T /C` | `tools/hatchprb/hatchprb.c` | compares hatched brushes and brush origins in seven bitmap formats with the [reference cases](../cleanroom/hatches.md) |
 | `PATHPRB /T /C` | `tools/pathprb/pathprb.c` | compares paths, widened pens, regions, clipping, brush objects and stretched monochrome bitmaps with the [reference cases](../cleanroom/paths.md) |
 | `FONTPRB /T /C` | `tools/fontprb/fontprb.c` | compares the choice, enlargement, metrics, styles and text of raster fonts with the [reference cases](../cleanroom/raster-fonts.md) |

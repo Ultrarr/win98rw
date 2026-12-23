@@ -252,6 +252,14 @@ $(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Colours of pens, text, brushes and bitmaps as on Windows 98; CLRPROBE /C
+# is the check in the main run (docs/cleanroom/colours.md).
+$(B)/CLRPROBE.EXE: tools/clrprobe/clrprobe.c tools/clrprobe/clrref.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # The less common exports of KERNEL32 and GDI32 as on Windows 98; APIPROBE
 # /C is the check in the main run (docs/testing/win32.md).
 $(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/drives.c tools/apiprobe/files.c tools/apiprobe/protect.c tools/apiprobe/owner.c tools/apiprobe/subst.c tools/apiprobe/levels.c tools/apiprobe/probe.h tools/apiprobe/apiref.h tools/apiprobe/stubs.h

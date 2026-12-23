@@ -77,6 +77,3 @@ This holds for hatches, pattern brushes and dithered colours alike.
   each selection (HATCHPRB's `reselect` and `unselected`).
 - A metafile records region fills as `PatBlt`, so they play back with the
   background.
-- The dither of some solid colours on the 8-bit screen: a channel has one
-  pixel in 64 more or less than on Windows (`RGB(100, 50, 30)` is 50, 25
-  and 15 of 64, on Windows 50, 24 and 14).

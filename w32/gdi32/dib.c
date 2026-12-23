@@ -94,6 +94,7 @@ int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT 
         s->bits = (u8 *)bits + (s->h - 1) * pitch;
     }
     const u8 *ct = (const u8 *)h + h->biSize;
+    s->plain = s->bpp == 1;
     if (s->bpp <= 8) {
         int n = h->biSize != sizeof(BITMAPCOREHEADER) && h->biClrUsed ? (int)h->biClrUsed : 1 << s->bpp;
         if (n > 256) n = 256;
@@ -247,6 +248,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
         s->bits = nb;
     }
     s->is_dib = 1;
+    s->plain = t.plain;
     s->pal_is_screen = 0;
     if (t.bpp <= 8) { s->npal = t.npal; memcpy(s->pal, t.pal, sizeof t.pal); }
     s->rmask = t.rmask; s->gmask = t.gmask; s->bmask = t.bmask;
@@ -358,6 +360,7 @@ again:;
         return 0;
     if (lines > (UINT)full - start)
         lines = (UINT)full - start;
+    s.even_green = 1;
     if (bmi->bmiHeader.biHeight > 0) {
         int pitch = -s.pitch;
         s.h = (int)lines;
@@ -424,16 +427,21 @@ static void pal_map(struct surf *dst, struct surf *src, u32 *map)
 
 /* n rows of src from y on into dst (row 0 is dst's row dy0), converted to
  * dst's colours (a table for palette sources; the same value when both
- * have the same colours). stop: it ends between two rows when the others
+ * have the same colours). d: on a 256-colour screen's bitmap the palette of
+ * that DC counts, if it has its own (CLRPROBE), as when a blit draws the DIB. stop: it ends between two rows when the others
  * are due. The answer is the row it got to. */
-static int convert_rows(struct surf *dst, int dy0, struct surf *src, int y, int n, int stop)
+static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct surf *src, int y, int n, int stop)
 {
     u32 map[256], v[ROW_CHUNK];
     int pal = src->bpp <= 8;
     int same = pal ? src->bpp == dst->bpp && src->pal_is_screen == dst->pal_is_screen &&
                      !memcmp(src->pal, dst->pal, (unsigned)src->npal * 4)
                    : src->bpp == dst->bpp && src->gmask == dst->gmask;
-    if (pal && !same)
+    int own = d && !same && dst->bpp == 8 && dst->pal_is_screen && pal_screen_index(d, 0) != ~0u;
+    if (pal && own)
+        for (int i = 0; i < 1 << src->bpp; i++)
+            map[i] = pal_table_index(d, px_rgb(src, (u32)i));
+    else if (pal && !same)
         pal_map(dst, src, map);
     else if (pal)
         for (int i = 0; i < 1 << src->bpp; i++)
@@ -444,7 +452,7 @@ static int convert_rows(struct surf *dst, int dy0, struct surf *src, int y, int 
             break;
         if (y >= src->h || dy0 + y < 0 || dy0 + y >= dst->h)
             continue;
-        if (!pal && !same && direct_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
+        if (!pal && !same && !own && direct_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
             continue;
         if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
             const u8 *sp = src->bits + y * src->pitch;
@@ -460,7 +468,10 @@ static int convert_rows(struct surf *dst, int dy0, struct surf *src, int y, int 
         for (int x = 0; x < w; x += ROW_CHUNK) {
             int k = w - x < ROW_CHUNK ? w - x : ROW_CHUNK;
             src_pixels(src, y, x, k, pal ? map : NULL, v);
-            if (!pal && !same)
+            if (own && !pal)
+                for (int i = 0; i < k; i++)
+                    v[i] = pal_screen_index(d, px_rgb(src, v[i]));
+            else if (!pal && !same)
                 conv_pixels(dst, src, 0, v, k);
             px_row_put(dst, dy0 + y, x, k, v);
         }
@@ -492,6 +503,7 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
     drv_sync();
     int to = (int)start;
     s.h = (int)lines;
+    s.even_green = 1;
     if (bmi->bmiHeader.biHeight > 0) {
         /* bottom-up: bits hold rows full-start-lines .. full-start-1 */
         s.bits = (u8 *)bits + (s.h - 1) * (-s.pitch);
@@ -501,7 +513,7 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
         wait = 0;
     struct part part = { 0 };
     b->drawn++;
-    while ((part.rows = convert_rows(b, to, &s, part.rows, s.h, wait)) < s.h) {
+    while ((part.rows = convert_rows(dc_get(h), b, to, &s, part.rows, s.h, wait)) < s.h) {
         if (!part_turn(&part, NULL, NULL, hb))
             break;
         b = bmp(hb);

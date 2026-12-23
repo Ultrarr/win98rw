@@ -42,6 +42,7 @@ specification together with its code.
 | [cleanroom/raster-fonts.md](raster-fonts.md) | Raster fonts: which size is taken and how it is enlarged, made up bold and italic, metrics, widths, underlines, justification (`w32/gdi32/font.c`, `enlarge.c`, `draw/text.inc`) |
 | [cleanroom/paths.md](paths.md) | GDI paths and widened pens, text in a path, regions, clipping, the visible area of memory and metafile DCs, what the brush functions take, the pixels of a stretched monochrome bitmap (`w32/gdi32/path.c`, `widen.c`, `region.c`, `obj.c`, `draw/blit.inc`) |
 | [cleanroom/fot.md](fot.md) | `.FOT` files: the module `CreateScalableFontResource` writes and `AddFontResource` reads (`w32/gdi32/fot.c`) |
+| [cleanroom/colours.md](colours.md) | Which pixel a colour becomes at 16 bits: rounding of pens, text, colour tables and pixels, one-bit bitmaps, what differs between display drivers (`w32/gdi32/draw.c`, `dib.c`, `draw/blit.inc`) |
 | [cleanroom/palette-colours.md](palette-colours.md) | Colours on the 8-bit screen: which static colour an RGB colour takes, `PALETTEINDEX`/`PALETTERGB`, the 8×8 dither of solid brushes, where DirectDraw's palette goes (`w32/gdi32/draw.c`, `obj.c`, `w32/ddraw/hel.c`) |
 | [cleanroom/propsheet.md](propsheet.md) | property sheets and wizards: the notifications and their order, focus and default button, keys, places, wizard 97 (`w32/comctl32/propsheet.c`, `tab.c`) |
 | [cleanroom/imagelist-stream.md](imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |
