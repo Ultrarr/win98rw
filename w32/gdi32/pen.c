@@ -113,8 +113,9 @@ static int hull(POINT *p, int n, POINT *out)
 struct edge {
     int x0, y0, x1, y1, dir;    /* dir: 1 drawn downwards, -1 upwards */
     int x, late;                /* the boundary on the current row; what the next step begins from is late further */
-    int step, carry;            /* what x grows by, and by how much more when rem is full */
-    u32 rem, add, d;
+    int step, carry;            /* what x grows by, and by how much more when rem gets to 0 */
+    int rem;                    /* the fraction less a whole one: -d to -1 */
+    u32 add, d;
     struct edge *next;          /* the next one that starts on this row */
 };
 
@@ -127,7 +128,8 @@ static void edge_start(struct edge *e, int y)
     e->late = 0;
     if (e->x1 == e->x0) {
         e->step = e->carry = 0;
-        e->rem = e->add = 0;
+        e->rem = -1;
+        e->add = 0;
         e->d = 1;
         return;
     }
@@ -170,7 +172,7 @@ static void edge_start(struct edge *e, int y)
     q -= c;
     e->step = neg ? -st : st;
     e->carry = neg ? -1 : 1;
-    e->rem = rem;
+    e->rem = (int)(rem - d);
     e->add = add;
     e->d = d;
     if (k)
@@ -180,12 +182,11 @@ static void edge_start(struct edge *e, int y)
 }
 
 /* the boundary one row further down */
-static inline int edge_next(struct edge *e)
+static inline __attribute__((always_inline)) int edge_next(struct edge *e)
 {
-    int x = e->x + e->step;
-    u32 rem = e->rem + e->add;
-    if (rem >= e->d) {
-        rem -= e->d;
+    int x = e->x + e->step, rem = e->rem + (int)e->add;
+    if (rem >= 0) {
+        rem -= (int)e->d;
         x += e->carry;
     }
     e->rem = rem;
@@ -223,14 +224,14 @@ static int edges_pair(struct edge **pair, struct edge **act, int n, int mode)
     return m & ~1;
 }
 
-/* The spans of a region's row; one that begins where the last one ends
- * makes that one longer. */
-static int rows_area(struct area *a, struct edge *const *pair, int n, int y)
+/* The spans of a region's row as its next band, from *band on, or as one
+ * row more of the band before (from *above on) if the columns are the
+ * same; a span that begins where the last one ends makes that one longer.
+ * a has room for them. */
+static inline void rows_area(struct area *a, struct edge *const *pair, int n, int y, int *above, int *band)
 {
-    if (!area_room(a, a->n + n / 2))
-        return 0;
-    RECT *r = &a->r[a->n], *first = r;
-    for (; n; n -= 2, pair += 2) {
+    RECT *first = &a->r[*band], *r = first;
+    for (struct edge *const *e = pair + n; pair < e; pair += 2) {
         int x0 = pair[0]->x, x1 = pair[1]->x;
         if (x0 >= x1)
             continue;
@@ -241,11 +242,123 @@ static int rows_area(struct area *a, struct edge *const *pair, int n, int y)
         rc_set(r, x0, y, x1, y + 1);
         r++;
     }
-    a->n = (int)(r - a->r);
-    return 1;
+    int m = (int)(r - first);
+    if (!m)
+        return;
+    RECT *was = &a->r[*above];
+    if (first - was == m && was->bottom == y) {
+        int i = 0;
+        while (i < m && was[i].left == first[i].left && was[i].right == first[i].right)
+            i++;
+        if (i == m) {
+            for (i = 0; i < m; i++)
+                was[i].bottom = y + 1;
+            return;
+        }
+    }
+    *above = *band;
+    a->n = *band += m;
 }
 
 #define FILL_SPANS 64                   /* handed over at once */
+
+/* The rows from y to before stop in which no edge begins or ends and every
+ * two of the n edges in use bound a span: as bands to *r (area) or as
+ * spans to *v, (ox, oy) off. The first row not done; *mixed: that one has
+ * its edges on it, but no longer in order. */
+static inline __attribute__((always_inline)) int rows_steady(struct edge **act, int n, int y, int stop, int *mixed,
+                                                             int area, RECT **r, struct span **v, int ox, int oy)
+{
+    RECT *o = *r;
+    struct span *u = *v;
+    struct edge **e = act + n;
+    int row = y + oy;
+    for (int again = 0; y < stop; y++, row++) {
+        int last = -0x7FFFFFFF, moved = again ^ 1;
+        RECT *w = o;
+        struct span *z = u;
+        for (struct edge **q = act; q < e; q += 2) {
+            struct edge *g = q[0];
+            int x = g->x, x0 = edge_next(g);
+            if (x0 != x)
+                moved = 1;
+            g = q[1];
+            x = g->x;
+            int x1 = edge_next(g);
+            if (x1 != x)
+                moved = 1;
+            if (x0 <= last || x1 <= x0) {
+                for (q += 2; q < e; q++)
+                    edge_next(*q);
+                *mixed = 1;
+                goto out;
+            }
+            last = x1;
+            if (area) {
+                w->left = x0;
+                w->right = x1;
+                w++;
+            } else {
+                z->x0 = x0 + ox;
+                z->x1 = x1 + ox;
+                z->y = row;
+                z++;
+            }
+        }
+        if (!area) {
+            u = z;
+        } else if (moved) {
+            for (; o < w; o++) {
+                o->top = y;
+                o->bottom = y + 1;
+            }
+            again = 1;
+        } else {
+            for (RECT *b = o - (n >> 1); b < o; b++)
+                b->bottom = y + 1;
+        }
+    }
+out:
+    *r = o;
+    *v = u;
+    return y;
+}
+
+/* The same into a, which has the room, with its last bands as rows_area
+ * has them */
+static __attribute__((noinline)) int area_steady(struct area *a, struct edge **act, int n, int y, int stop, int *mixed, int *above, int *band)
+{
+    int m = n >> 1;
+    RECT *r = &a->r[a->n], *was = r;
+    struct span *none = NULL;
+    y = rows_steady(act, n, y, stop, mixed, 1, &r, &none, 0, 0);
+    int k = (int)(r - was);
+    if (!k)
+        return y;
+    a->n += m;                          /* the first may go on with the band above */
+    area_band(a, above, band);
+    if (a->n == (int)(was - a->r)) {
+        /* it does: the bottom of that one is the first's */
+        k -= m;
+        memmove(was, was + m, (unsigned)k * sizeof *was);
+        if (!k)
+            return y;
+    } else {
+        k -= m;
+    }
+    if (k) {
+        a->n += k;
+        *band = a->n;
+        *above = a->n - m;
+    }
+    return y;
+}
+
+static __attribute__((noinline)) int spans_steady(struct span **v, struct edge **act, int n, int y, int stop, int *mixed, int ox, int oy)
+{
+    RECT *none = NULL;
+    return rows_steady(act, n, y, stop, mixed, 0, &none, v, ox, oy);
+}
 
 /* The spans go to the DC in brush f, or as rectangles into a (0: no memory).
  * With t the others may run between the rows. The edges are the call's own:
@@ -331,7 +444,42 @@ static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly,
                 same = y + 1;
                 act[na++] = g;
             }
+        } else if (np && np == na) {
+            /* on to the next row where an edge begins or ends, or until
+             * the room for the spans is used up */
+            int stop = y + 1, most = same;
+            if (a) {
+                if (!area_room(a, a->n + (imin(same - y, 64) + 1) * (np >> 1))) {
+                    ok = 0;
+                    break;
+                }
+                most = imin(same, y + 64);
+            } else if (np <= FILL_SPANS / 4) {
+                if (ns + np > FILL_SPANS) {
+                    gdi_spans(d, f, row, ns);
+                    ns = 0;
+                }
+                most = imin(same, y + (FILL_SPANS - ns) / (np >> 1));
+            } else {
+                goto each;
+            }
+            while (stop < most && !first[stop - y0])
+                stop++;
+            if (a) {
+                y = area_steady(a, act, na, y, stop, &mixed, &above, &band);
+            } else {
+                struct span *v = &row[ns];
+                y = spans_steady(&v, act, na, y, stop, &mixed, ox, oy);
+                ns = (int)(v - row);
+            }
+            if (!mixed) {
+                y--;
+                if (a)
+                    continue;
+                goto turn;
+            }
         } else {
+        each:;
             /* the order hardly changes from one row to the next */
             int last = -0x7FFFFFFF;
             for (int i = 0; i < na; i++) {
@@ -345,8 +493,10 @@ static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly,
             np = edges_pair(pair, act, na, mode);
         }
         if (a) {
-            ok = rows_area(a, pair, np, y);
-            area_band(a, &above, &band);
+            if (a->cap - a->n < np >> 1 && !area_room(a, a->n + (np >> 1)))
+                ok = 0;
+            else
+                rows_area(a, pair, np, y, &above, &band);
             continue;
         }
         for (int i = 0; i < np; i += 2) {
@@ -361,6 +511,7 @@ static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly,
             row[ns].x1 = r + ox;
             row[ns++].y = y + oy;
         }
+turn:
         if (y + 1 < y1 && turns_due(t)) {
             gdi_spans(d, f, row, ns);
             ns = 0;
@@ -413,7 +564,13 @@ static void stroke_look(struct stroke *s, struct dc *d, const struct pen *p)
 int stroke_begin(struct dc *d, struct stroke *s)
 {
     struct gobj *o = obj_get(d->pen, O_PEN);
-    memset(s, 0, sizeof *s);
+    s->t = NULL;
+    s->k = s->failed = s->chip = 0;
+    s->mask = 0xFFFFFFFF;
+    memset(&s->ink, 0, __builtin_offsetof(struct brush_fill, tile));
+    s->nn = s->np = s->nc = s->cap_p = 0;
+    s->pts = NULL;
+    s->cnt = NULL;
     if (!o || o->u.pen.style == PS_NULL || d->rop2 == R2_NOP)
         return 0;
     const struct pen *p = &o->u.pen;
@@ -493,82 +650,55 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
 
 #define SMALL 0x2000                    /* sums of products of such coordinates fit */
 
-/* thin for what most lines are: one colour in R2_COPYPEN, short enough for
- * 32-bit sums, all in one visible rectangle. 0: not such a line */
-static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0, int x1, int y1)
+/* The line from (x0, y0) up to, not including, (x1, y1), another point,
+ * all of it visible: what thin does without clipping. err is how far the
+ * line is from the next step across, less a whole one, so its sign tells
+ * when to take it. */
+static inline __attribute__((always_inline)) void line_walk(u8 *bits, int pitch, int bypp, u32 v, int x0, int y0, int x1, int y1)
 {
-    struct dc *d = s->d;
-    struct surf *sf = d->s;
-    int bypp = sf->bpp >> 3;
-    if (s->mask != 0xFFFFFFFF || d->rop2 != R2_COPYPEN || !bypp || bypp == 3 ||
-        ((u32)(x0 + SMALL) | (u32)(y0 + SMALL) | (u32)(x1 + SMALL) | (u32)(y1 + SMALL)) >= 2 * SMALL)
-        return 0;
     int dx = x1 - x0, dy = y1 - y0, flip = dx < 0;
-    if (flip) {
+    if (flip) {                         /* from the left end, and one step before the first pixel */
         dx = -dx;
         dy = -dy;
+        x0 = x1;
+        y0 = y1;
     }
-    int ady = dy < 0 ? -dy : dy, n = dx > ady ? dx : ady;
-    const RECT *r = s->r;
-    if (!r || !rc_in(r, x0, y0))
-        r = s->r = gdi_hit(d, NULL, x0, y0);
-    /* the end point is not drawn: the last pixel is one step before it */
-    int back = n ? 1 : 0;
-    if (!r || !(dx >= ady ? rc_in(r, x1 + (flip ? back : -back), y1) : rc_in(r, x1, y1 + (y1 < y0 ? back : -back))))
-        return 0;
-    s->k = (s->k + n) & 31;
-    if (!n)
-        return 1;
-    wait_chip(s);
+    u8 *p = bits + y0 * pitch + x0 * bypp;
     if (!dy) {
-        u8 *to = sf->bits + y0 * sf->pitch + (flip ? x1 + 1 : x0) * bypp;
         unsigned di, cx;
+        if (flip)
+            p += bypp;
         if (bypp == 1)
-            __asm__ volatile("rep stosb" : "=&D"(di), "=&c"(cx) : "0"(to), "1"(n), "a"(s->fg) : "memory");
+            __asm__ volatile("rep stosb" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
         else if (bypp == 2)
-            __asm__ volatile("rep stosw" : "=&D"(di), "=&c"(cx) : "0"(to), "1"(n), "a"(s->fg) : "memory");
+            __asm__ volatile("rep stosw" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
         else
-            __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"(to), "1"(n), "a"(s->fg) : "memory");
-        return 1;
+            __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
+        return;
     }
-    /* The same as thin does without clipping, from the left end or, to the
-     * left, one pixel past it: err is how far the line is from the next
-     * step across. */
-    int pitch = sf->pitch, x = flip ? x1 : x0, y = flip ? y1 : y0, den = 2 * n, err = n - 1, every, more, inc;
-    if (dx >= ady) {
-        every = bypp;
-        more = dy < 0 ? -pitch : pitch;
-        inc = 2 * ady;
-        if (flip) {
-            err += 2 * dy;
-            x++;
-            if (err < 0) { err += den; y--; }
-            else if (err >= den) { err -= den; y++; }
-        }
-        if (dy < 0)
-            err = den - 1 - err;
-    } else {
-        every = dy > 0 ? pitch : -pitch;
-        more = bypp;
+    int down = pitch, up = 0;
+    if (dy < 0) {
+        dy = -dy;
+        down = -down;
+        up = 1;
+    }
+    int n = dx, inc = 2 * dy, every = bypp;
+    if (dx < dy) {
+        n = dy;
         inc = 2 * dx;
-        if (flip) {
-            y += dy > 0 ? 1 : -1;
-            err += dy > 0 ? inc : -inc;
-            if (err < 0) { err += den; x++; }
-            else if (err >= den) { err -= den; x++; }
-        }
-        if (dy < 0)
-            err = den - 1 - err;
+        every = down;
     }
-    u8 *p = sf->bits + y * pitch + x * bypp;
-    u32 v = s->fg;
-    int both = every + more;
-    err -= den;                         /* the sign tells when it is full */
+    int both = bypp + down, den = 2 * n, err = up - n - 1;
+    if (flip) {
+        err += inc;
+        if (err >= 0) { err -= den; p += both; }
+        else p += every;
+    }
 #define WALK(T)                                                         \
     for (;;) {                                                          \
         *(T *)p = (T)v;                                                 \
         if (!--n)                                                       \
-            return 1;                                                   \
+            return;                                                     \
         if ((err += inc) >= 0) { err -= den; p += both; }               \
         else p += every;                                                \
     }
@@ -576,6 +706,74 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
     if (bypp == 2) WALK(u16)
     WALK(u32)
 #undef WALK
+}
+
+static int plain_ink(const struct stroke *s)
+{
+    int bypp = s->d->s->bpp >> 3;
+    return s->mask == 0xFFFFFFFF && s->d->rop2 == R2_COPYPEN && bypp && bypp != 3;
+}
+
+/* thin for what most lines are: one colour in R2_COPYPEN, short enough for
+ * 32-bit sums, all in one visible rectangle. 0: not such a line */
+static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0, int x1, int y1)
+{
+    struct dc *d = s->d;
+    struct surf *sf = d->s;
+    if (!plain_ink(s) || ((u32)(x0 + SMALL) | (u32)(y0 + SMALL) | (u32)(x1 + SMALL) | (u32)(y1 + SMALL)) >= 2 * SMALL)
+        return 0;
+    int dx = x1 - x0, dy = y1 - y0, n = imax(iabs(dx), iabs(dy));
+    const RECT *r = s->r;
+    if (!r || !rc_in(r, x0, y0))
+        r = s->r = gdi_hit(d, NULL, x0, y0);
+    /* the end point is not drawn: the last pixel is one step before it */
+    int back = n ? 1 : 0;
+    if (!r || !(iabs(dx) >= iabs(dy) ? rc_in(r, x1 + (dx < 0 ? back : -back), y1) : rc_in(r, x1, y1 + (dy < 0 ? back : -back))))
+        return 0;
+    s->k = (s->k + n) & 31;
+    if (!n)
+        return 1;
+    wait_chip(s);
+    line_walk(sf->bits, sf->pitch, sf->bpp >> 3, s->fg, x0, y0, x1, y1);
+    return 1;
+}
+
+/* The same for the first segments of a polyline on a surface in memory, up
+ * to one that does not lie in the visible rectangle of the first point
+ * with both ends, or until it is the others' turn. How many are drawn;
+ * the style counter, which is of no use to such a pen, stays. */
+static int poly_plain(struct stroke *s, const POINT *p, int n)
+{
+    if (!s->d || s->w != 1 || s->d->s->is_screen || !plain_ink(s))
+        return 0;
+    static const u32 never;
+    const volatile u32 *owed = s->t && s->t->on && gdi_owed ? gdi_owed : &never;
+    const struct surf *sf = s->d->s;
+    u8 *bits = sf->bits;
+    int pitch = sf->pitch, bypp = sf->bpp >> 3, ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;
+    int x0 = p[0].x + ox, y0 = p[0].y + oy, i = 1;
+    u32 v = s->fg;
+    const RECT *r = gdi_hit(s->d, NULL, x0, y0);
+    if (!r || r->left < -SMALL || r->top < -SMALL || r->right > SMALL || r->bottom > SMALL)
+        return 0;
+    const int left = r->left, top = r->top;
+    const u32 w = (u32)(r->right - left), h = (u32)(r->bottom - top);
+    for (; i < n && !*owed; i++) {
+        int x1 = p[i].x + ox, y1 = p[i].y + oy;
+        if ((u32)x1 - (u32)left >= w || (u32)y1 - (u32)top >= h)
+            break;
+        if (x0 != x1 || y0 != y1) {
+            if (bypp == 4)
+                line_walk(bits, pitch, 4, v, x0, y0, x1, y1);
+            else if (bypp == 1)
+                line_walk(bits, pitch, 1, v, x0, y0, x1, y1);
+            else
+                line_walk(bits, pitch, 2, v, x0, y0, x1, y1);
+        }
+        x0 = x1;
+        y0 = y1;
+    }
+    return i - 1;
 }
 
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
@@ -902,7 +1100,7 @@ void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *
         if (stroke_driver(&s, q, n + 1))
             return;
     }
-    for (int i = 1; i < n && (!turns_due(t) || stroke_turn(&s)); i++)
+    for (int i = 1; (i += poly_plain(&s, p + i - 1, n - i + 1)) < n && (!turns_due(t) || stroke_turn(&s)); i++)
         stroke_seg(&s, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y);
     if (closed && n > 1)
         stroke_seg(&s, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y);

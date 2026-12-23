@@ -19,6 +19,7 @@ MODS = [('kernel.nm', 'K', 0xC0000000, 0xC1000000),
         ('USER32.DLL.nm', 'U32', 0xBF900000, 0xBFA00000),
         ('GDI32.DLL.nm', 'G32', 0xBF800000, 0xBF900000),
         ('W16HOST.DLL.nm', 'W16', 0xBF700000, 0xBF800000),
+        ('COMCTL32.DLL.nm', 'CC', 0xBF500000, 0xBF600000),
         ('DDRAW.DLL.nm', 'DD', 0x6A000000, 0x6C000000),
         ('D3DIM.DLL.nm', 'D3D', 0x6C000000, 0x6E000000)]
 

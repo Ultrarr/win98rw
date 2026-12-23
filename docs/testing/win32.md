@@ -44,6 +44,7 @@ is an ordinary C program through our `MSVCRT.DLL`; checks 24-36 look up
 by name the calls Windows 98's `MSVCRT.DLL` has beyond the basics
 (finding files, `_dup`, drives, `_ecvt`, the extra math, `_spawnl` of
 itself, the wide calls, the C++ classes' vftables and `type_info`).
+Check 37 writes to an unbuffered stream and looks at the file after each call.
 
 Run `W32RUN W32TEST /CPU` in the test directory to see the x86 family
 and [Win32 processor features](../BUILD.md#processor-information-at-run-time).
@@ -1292,7 +1293,11 @@ what is not to be painted has to be the moved pixel or the old one.
 four views, scrolls, paints and selects. [CURVTIME](../../tools/diskbg/curvtime.c) times 24 GDI32 calls (curves, paths, arcs, regions,
 monochrome bitmaps) on the screen and on a 32-bit DIB section. Require `done` and no `FAIL`. Both also run from StartUp on Windows 98 SE;
 compare the DIB section there, since its display driver draws on the screen. Built with `-DPHASE` they mark each operation for
-[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves).
+[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves), [later ones](../BENCH.md#curves-and-reports-again).
+
+To see that a change of drawing keeps the pixels, build DRAWSUM ([drawsum.c](../../tools/diskbg/drawsum.c), `make CPU=486 build/DRAWSUM.EXE`) and run
+`ICOUNT= PROBE=DRAWSUM scripts/wndgap.sh` once with the old and once with the new GDI32.DLL in the image. It makes random calls (curves,
+polygons, arcs, lines, regions, paths) at six colour depths and prints a sum of the pixels, regions and answers for each block. Every line must be equal.
 
 ### Lines of an EDIT control
 
