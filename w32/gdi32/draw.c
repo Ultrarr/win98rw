@@ -751,6 +751,8 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
             if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= CHIP_PIXELS)) {
                 if (drv ? drv_fill(s, &x, v, rop2_code(rop2)) : accel_fill(&x, v))
                     continue;
+                if (drv && x.right - x.left == 1 && drv_upright(s, &x, v, rop2))
+                    continue;
             }
             if (hw)
                 drv_sync();

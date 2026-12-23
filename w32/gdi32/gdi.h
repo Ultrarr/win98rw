@@ -77,6 +77,7 @@ int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain br
 int drv_can_line(void);           /* does the chip draw lines? */
 #define LINE_POINTS 64            /* in one call */
 int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
+int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2);  /* a rectangle one pixel wide as a line; 0: not so */
 #define DRV_RECTANGLE 6            /* Output's OS_RECTANGLE and OS_ELLIPSE */
 #define DRV_ELLIPSE 7
 int drv_can_shape(int kind);
