@@ -5894,7 +5894,7 @@ Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](ben
 - **Safety.** [diskfault.sh](testing/win32.md#disk-faults) passed on its three parts, also with 8 MiB: errors are reported and nothing is lost. After
   a stop without a shutdown `fsck.fat` found nothing and every flushed file was whole. `cachetest` with borrowed memory found a commit
   that said success too early when a held sector moved. It is fixed.
-- **8 MiB**: nothing to borrow, so nothing changed but the 32-bit transfers.
+- **8 MiB**: nothing to borrow, so nothing changed but the 32-bit transfers ([later](#next-to-a-busy-thread) a little next to a busy thread).
 - **Cost.** On the [bench](#results), 486 profile: writing 256 KiB 11.18 → 11.38 ms, reading 7.59 → 7.46, the rest within 1%.
 - **Left.** While it writes in the background, the PIO disk takes CPU time from the program: 0.4 s of the pictures' 3.2 s of work, SE less.
   A thread that does nothing but call `GetTickCount` can keep another thread of its process waiting for the disk, before and after this change.
@@ -5925,7 +5925,37 @@ line. Repeated runs gave waits up to 11% apart, except SE's 10 MB next to a busy
 - With 8 MiB neither can keep the file, and the wait is mostly in the write.
 - After a program has used most of the memory, SE's cache stays small: the next 5 MB wait in `WriteFile`, 2.2 to 2.9 s.
 - SE is better in two places, both next to a busy thread. On 20 MiB, 12.5 MB hold that thread up once for 440 to 550 ms (SE 45, ours with nothing
-  to write 57). On the slow disk with 8 MiB, later turns held it up to 1454 ms (SE not measured there). On 8 MiB the write itself takes 9.7 s, SE 2.8. Neither cause was looked for.
+  to write 57). On the slow disk with 8 MiB, later turns held it up to 1454 ms (SE not measured there). On 8 MiB the write itself takes 9.7 s, SE 2.8.
+  [Both are fixed](#next-to-a-busy-thread).
+
+### Next to a busy thread
+
+The two gaps to SE from the control above. The same machines and probe, 23 December, the kernel and KERNEL32 of #606 and the new ones on the same disk; SE's numbers
+are those of the control. [All numbers](bench/file-write.json), under `next to a busy thread`. Milliseconds.
+
+| | SE | Before | Now |
+|---|---:|---:|---:|
+| 8 MiB: 5 MB written next to a busy thread | 2816 | 9952 | 1929 |
+| The same alone | 2800 | 1463 | 1470 |
+| 8 MiB: longest pause of the busy thread while 5 MB of memory are used | 76 | 276 | 106 |
+| 20 MiB: the same, 12.5 MB of memory | 45 | 331 | 80 |
+| 20 MiB, 10 MB | 45 | 86 | 69 |
+| 8 MiB, slow disk (QEMU): 5 MB written next to a busy thread | | 9984–10184 | 4466–4553 |
+| Longest pause there while memory is used | | 1448 | 288 |
+
+- **The write.** On 8 MiB the cache had nothing to borrow, so `WriteFile` went past it, 32 KiB at a time. Such a part takes 9 ms, all of it
+  the CPU's. After each one KERNEL32 let the others run, and the busy thread kept the CPU until its quantum ended at a timer tick, some 50 ms later.
+  Now such a write may borrow 256 KiB if another thread computes, the disk's interrupt writes in the background, and the writer
+  goes on as soon as there is room. Where not even that is free, the others get their turn every 10 ms instead of after every part: 5910.
+- **The pause.** Three things held the kernel. It made the swap file in one piece: 117 ms for counting the free clusters, 83 for
+  the file's own, 30 for its place on the disk. It wrote borrowed memory back 128 KiB at a time. And while a program touches new pages with
+  the memory full, most timer ticks come while the kernel writes to the swap file, where threads cannot be switched, so its quantum did not end.
+  Now the file is made in parts, the count reads whole sectors, the parts are 64 KiB, and a quantum that ended inside a page fault ends right after it.
+- **What it costs.** The busy thread now gets its share while the other one uses the memory. That one then takes longer: 5 MB on 8 MiB 4402 in place of 2598 (SE 6689),
+  12.5 MB on 20 MiB 6765 in place of 6589 (SE 13601).
+- **Unchanged:** WRITESPD's [other timings](#writing-files) alone on 20 MiB (5 MB in 178 to 196, `CopyFile` 1484 and 1475), FLUSHGAP on 20 MiB
+  (gaps of 1 to 4 ms), and on 8 MiB, where that probe leaves no memory to borrow (gaps of 35 to 73 before and after). diskfault.sh passed with 20 and 8 MiB.
+- **Left.** The pause is still up to twice SE's: a part of 20 to 50 ms, then the quantum of a third thread. A physical disk was not run.
 
 ## Optional device modules
 

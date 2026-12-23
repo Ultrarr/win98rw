@@ -150,6 +150,7 @@ int swap_active(void);                      /* the swap file may be used (made o
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
 void swap_probe(u32 slot);                  /* what swap_read would read (kio.c) */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
+int swap_prepare_part(void);               /* a part of making it: 1 if there is more to do */
 int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
 u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
 int dpmi_swap_possible(void);               /* the desktop's pages may go out now */
@@ -707,6 +708,7 @@ int kio_holds_writes(void);                 /* ata.c: hold the write-back's next
 void kio_report(void);
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */
 int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads);  /* another VM runs */
+int dpmi_peer_computes(void);               /* kfs.c: another thread would go on computing */
 int dpmi_host0_ready(void);                 /* vm.c: a Win32 thread can run */
 int dpmi_io_wake(struct regs *r);           /* a thread whose read ended runs now: 1; 0 none waits, -1 r may not be preempted */
 void vm_io_wake(struct regs *r);            /* ... a VM */
@@ -715,6 +717,7 @@ void dpmi_null_exit(const struct regs *r);      /* cpu.c: the null-pointer page 
 int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);
 int dpmi_open_step(struct regs *r);         /* cpu.c, OPEN_STEP builds: a single step in open code */
+void dpmi_fault_turn(struct regs *r);       /* after it: the turn of others that a tick inside the kernel could not give */
 int dpmi_fault_may_wait(const struct regs *r);  /* cpu.c: a page fault may wait for the disk */
 
 /* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */

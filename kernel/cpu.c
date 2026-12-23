@@ -193,6 +193,8 @@ static void dispatch(struct regs *r)
             k = mm_fault(read_cr2(), 1);
             kio_ctx.kind = KIO_NONE;
             kio_ctx.r = NULL;
+            if (k && dpmi_fault_may_wait(r))    /* r may be someone else by now */
+                dpmi_fault_turn(r);
         } else {
             k = mm_fault(read_cr2(), from_v86 || from_client);
         }

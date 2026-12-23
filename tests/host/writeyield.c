@@ -70,6 +70,7 @@ struct scenario {
     u32 count, error;               /* last ECX and vendor error */
     u32 expected, total;            /* Win32 error and bytes accepted by all calls */
     u32 quick;                      /* bit i means call i took no time */
+    u32 ran;                        /* bit i: the others ran while call i waited (EDX 1) */
 };
 static const struct scenario *test;
 static struct hobj file;
@@ -90,8 +91,8 @@ static struct hobj *h_get(HANDLE h, int type)
 static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst)
 {
     /* a pass before every call but the first, unless the last one was quick
-     * and did not wait for the disk */
-    if (calls && (!(test->quick & (1u << (calls - 1))) || (test->drains & (1u << (calls - 1)))))
+     * or the others ran during it */
+    if (calls && !((test->quick | test->ran) & (1u << (calls - 1))))
         turns++;
     CHECK(!final && turns == passes && calls < 3);
     /* only a program's own call may be given up for the disk */
@@ -103,6 +104,8 @@ static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst)
     CHECK(left && *c == (left > KIO_CHUNK ? KIO_CHUNK : left));
     if (test->drains & (1u << calls))
         *d = 0;
+    else if (test->ran & (1u << calls))
+        *d = 1;
     if (!(test->quick & (1u << calls)))
         clock_ms += KIO_TURN_MS;
     calls++;
@@ -183,38 +186,41 @@ static void run(const struct scenario *s)
                    (s->drains & (1u << (chunks - 1)));
     CHECK(final == (u32)eligible);
     CHECK(passes == turns + (s->mode == CANCEL) + final);
-    CHECK(s->quick || passes == (chunks ? chunks - 1 : 0) + final);
+    CHECK(s->quick || s->ran || passes == (chunks ? chunks - 1 : 0) + final);
 }
 
 int main(void)
 {
     _Static_assert(KIO_CHUNK == 32768, "32 KiB vendor write");
     static const struct scenario cases[] = {
-        { "zero", DIRECT, 0, 0, 0, 0, 0, 0, 0 },
-        { "one byte", DIRECT, 1, 1, 1, 0, 0, 1, 0 },
-        { "full", DIRECT, 32768, 1, 32768, 0, 0, 32768, 0 },
-        { "old kernel", DIRECT, 32768, 0, 32768, 0, 0, 32768, 0 },
-        { "shared caller", SHARED, 32768, 1, 32768, 0, 0, 32768, 0 },
-        { "no count", NO_COUNT, 32768, 1, 32768, 0, 0, 32768, 0 },
-        { "final reuse", REUSE, 32768, 1, 32768, 0, 0, 32768, 0 },
-        { "denied", DIRECT, 32768, 1, 0, 5, ERROR_ACCESS_DENIED, 0, 0 },
-        { "unchanged ECX", DIRECT, 32768, 1, 32768, W98RW_E_BUFFER, ERROR_NOACCESS, 0, 0 },
-        { "short", DIRECT, 32768, 1, 511, 0, ERROR_DISK_FULL, 511, 0 },
-        { "no space", DIRECT, 32768, 1, 0, 0, ERROR_DISK_FULL, 0, 0 },
-        { "second does not fit", DIRECT, 65536, 3, 0, 0, ERROR_DISK_FULL, 0, 0 },
-        { "prefix and error", DIRECT, 65536, 3, 511, 39, ERROR_DISK_FULL, 33279, 0 },
-        { "second rejected", DIRECT, 65536, 3, 32768, 5, ERROR_ACCESS_DENIED, 32768, 0 },
-        { "first drain only", DIRECT, 32769, 1, 1, 0, 0, 32769, 0 },
-        { "last drain only", DIRECT, 32769, 2, 1, 0, 0, 32769, 0 },
-        { "three drains", DIRECT, 65537, 7, 1, 0, 0, 65537, 0 },
-        { "three old calls", DIRECT, 65537, 0, 1, 0, 0, 65537, 0 },
-        { "shared multi", SHARED, 65536, 3, 32768, 0, 0, 65536, 0 },
-        { "profile multi", PROFILE, 65536, 3, 32768, 0, 0, 65536, 0 },
-        { "intermediate reuse", CANCEL, 65536, 3, 32768, 0, ERROR_INVALID_HANDLE, 32768, 0 },
-        { "three quick calls", DIRECT, 65537, 0, 1, 0, 0, 65537, 7 },
-        { "quick calls and a drain", DIRECT, 65537, 1, 1, 0, 0, 65537, 7 },
-        { "quick, last drains", DIRECT, 65537, 4, 1, 0, 0, 65537, 7 },
-        { "one slow call", DIRECT, 65537, 0, 1, 0, 0, 65537, 5 }
+        { "zero", DIRECT, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { "one byte", DIRECT, 1, 1, 1, 0, 0, 1, 0, 0 },
+        { "full", DIRECT, 32768, 1, 32768, 0, 0, 32768, 0, 0 },
+        { "old kernel", DIRECT, 32768, 0, 32768, 0, 0, 32768, 0, 0 },
+        { "shared caller", SHARED, 32768, 1, 32768, 0, 0, 32768, 0, 0 },
+        { "no count", NO_COUNT, 32768, 1, 32768, 0, 0, 32768, 0, 0 },
+        { "final reuse", REUSE, 32768, 1, 32768, 0, 0, 32768, 0, 0 },
+        { "denied", DIRECT, 32768, 1, 0, 5, ERROR_ACCESS_DENIED, 0, 0, 0 },
+        { "unchanged ECX", DIRECT, 32768, 1, 32768, W98RW_E_BUFFER, ERROR_NOACCESS, 0, 0, 0 },
+        { "short", DIRECT, 32768, 1, 511, 0, ERROR_DISK_FULL, 511, 0, 0 },
+        { "no space", DIRECT, 32768, 1, 0, 0, ERROR_DISK_FULL, 0, 0, 0 },
+        { "second does not fit", DIRECT, 65536, 3, 0, 0, ERROR_DISK_FULL, 0, 0, 0 },
+        { "prefix and error", DIRECT, 65536, 3, 511, 39, ERROR_DISK_FULL, 33279, 0, 0 },
+        { "second rejected", DIRECT, 65536, 3, 32768, 5, ERROR_ACCESS_DENIED, 32768, 0, 0 },
+        { "first drain only", DIRECT, 32769, 1, 1, 0, 0, 32769, 0, 0 },
+        { "last drain only", DIRECT, 32769, 2, 1, 0, 0, 32769, 0, 0 },
+        { "three drains", DIRECT, 65537, 7, 1, 0, 0, 65537, 0, 0 },
+        { "three old calls", DIRECT, 65537, 0, 1, 0, 0, 65537, 0, 0 },
+        { "shared multi", SHARED, 65536, 3, 32768, 0, 0, 65536, 0, 0 },
+        { "profile multi", PROFILE, 65536, 3, 32768, 0, 0, 65536, 0, 0 },
+        { "intermediate reuse", CANCEL, 65536, 3, 32768, 0, ERROR_INVALID_HANDLE, 32768, 0, 0 },
+        { "three quick calls", DIRECT, 65537, 0, 1, 0, 0, 65537, 7, 0 },
+        { "quick calls and a drain", DIRECT, 65537, 1, 1, 0, 0, 65537, 7, 0 },
+        { "quick, last drains", DIRECT, 65537, 4, 1, 0, 0, 65537, 7, 0 },
+        { "one slow call", DIRECT, 65537, 0, 1, 0, 0, 65537, 5, 0 },
+        { "others ran", DIRECT, 65537, 0, 1, 0, 0, 65537, 0, 7 },
+        { "others ran once", DIRECT, 65537, 0, 1, 0, 0, 65537, 0, 1 },
+        { "others ran, then a drain", DIRECT, 65537, 4, 1, 0, 0, 65537, 0, 3 }
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i)
         run(&cases[i]);

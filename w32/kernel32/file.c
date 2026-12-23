@@ -574,11 +574,12 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             ini_changed();
         if (n > KIO_CHUNK && kio_stat(o->dos, &size, &stamp))
             size = ~0u;
-        u32 since = n > KIO_CHUNK ? k32_ms() : 0, waited = 0;
+        u32 since = n > KIO_CHUNK ? k32_ms() : 0;
         while (done < n) {
-            /* The others' turn once the disk was waited for, or after a
-             * while: a pass costs a busy thread's whole time slice. */
-            if (done && (waited || k32_ms() - since >= KIO_TURN_MS)) {
+            /* The others' turn after a while, not after every part that
+             * waited for the disk: a pass costs a busy thread's whole time
+             * slice, several times what the part took. */
+            if (done && k32_ms() - since >= KIO_TURN_MS) {
                 if (!profile) {
                     struct thread *t = k32_self();
                     if (t->io_file) {
@@ -608,7 +609,8 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
              * A shorter count was committed and advanced the position. */
             if (e && c >= want)
                 c = 0;
-            waited = !all;
+            if (all == 1)
+                since = k32_ms();   /* it waited for the disk while the others ran */
             done += c;
             if (put)
                 *put = done;

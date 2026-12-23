@@ -311,6 +311,21 @@ int dpmi_host0_ready(void)
     return 0;
 }
 
+/* kfs.c: another thread is computing: its quantum ended in the program's
+ * own code or right after a call of a system DLL (327h). One that just woke
+ * from a wait is not counted: most of them wait again at once. */
+int dpmi_peer_computes(void)
+{
+    if (DOSHOST || !H->active)
+        return 0;
+    for (u32 i = 0; i < H->ct_top; i++) {
+        const struct ct *t = &H->cts[i];
+        if (i != H->ct_cur && t->state == CT_RUN && (ct_open(t->regs.eip) || t->regs.eax == W98RW_TAKE_TURN))
+            return 1;
+    }
+    return 0;
+}
+
 /* cpu.c: a page fault of the running thread where the timer could switch
  * threads anyway (ct_open): it may wait for the disk as another thread
  * runs (kio.c) */
@@ -521,6 +536,21 @@ void dpmi_preempt(struct regs *r, u32 now)
         open_trace(r->eip, "tick");
         ct_switch(r, (u32)n);
     }
+}
+
+/* cpu.c: the running thread's page fault is served, where the timer could
+ * switch threads (dpmi_fault_may_wait). Most ticks of a program that
+ * brings in one page after another, each with a write to the swap file,
+ * come while the kernel works for it, and nobody can be switched there:
+ * the others waited for several quanta. A quantum that ended then ends now. */
+void dpmi_fault_turn(struct regs *r)
+{
+    u32 now = vtd_ms_seen();
+    if (now - H->ct_since < CT_QUANTUM)
+        return;
+    int n = ct_turn(now);
+    if (n >= 0)
+        ct_switch(r, (u32)n);
 }
 
 /* ------------------------------------------------- client exceptions */

@@ -198,8 +198,12 @@ its channel stays with the BIOS.
   later. Our cache stays small, but borrows free memory for changes
   (our design):
   - up to a quarter of the machine's memory and 8 MiB, while an eighth
-    of the memory, at least 2 MiB, stays free: about 5 MB on 20 MiB,
-    next to nothing on 8 MiB. It takes a page at a time from the lowest free
+    of the memory, at least 2 MiB, stays free: about 5 MB on 20 MiB.
+    Where that leaves less than 256 KiB, a big write of a Win32 thread may
+    still have 256 KiB, as long as 256 KiB stay free, if another thread is
+    computing: then the write-back works in the background while that one
+    runs. Alone, a write past the cache is quicker, since nothing is copied
+    twice (8 MiB, 5 MB on the emulated 20CT: 1.5 s against 1.8). It takes a page at a time from the lowest free
     frames, so that high memory stays whole for contiguous blocks. The
     entries lie in a reserved linear range and are mapped as they are used.
   - Changed sectors go there once a quarter of the cache is changes, or
@@ -207,7 +211,7 @@ its channel stays with the BIOS.
     the cache. What the cache has read stays in it.
   - The pages go back a second after the last use, 32 a tick, or when
     somebody needs memory (`bc_reclaim`): clean ones at once, others
-    after their contents are written, 128 KiB at a time. Page faults,
+    after their contents are written, 64 KiB at a time. Page faults,
     commits, contiguous blocks, XMS and the swap file ask for them, and
     every count of free memory includes them. Only pages at the end can
     go back, since the entries go with them.
@@ -609,25 +613,31 @@ eighth more (at most 512 KiB), so that a program that reads and writes in
 turn does not wait for every part. The
 call is only made again while it has done nothing, so nothing is
 written twice. It keeps the handle's generation in EDI, and a handle that was closed and
-given out again returns error 6. After 32 rounds it goes the old way. When the caller waited,
-KERNEL32 lets another thread run after the call.
+given out again returns error 6. After 32 rounds it goes the old way. EDX
+tells KERNEL32 how the caller waited: 1, the others ran meanwhile, so they need no
+turn after the call; 0, they stood still (a drive so quick that the kernel waited
+for it, or nobody could run), and another thread runs after the call.
 
 A write past the cache (section 3) stays synchronous, 32 KiB at a
 time: the program's buffer must not change under the drive, and a
-copy would cost a PIO drive more than the wait gives. KERNEL32 lets another thread run
-after each part that took 4 ms or more.
+copy would cost a PIO drive more than the wait gives. With 256 KiB to borrow
+(section 3) a write next to a computing thread does not take this way.
 
 **Between the parts of a long `WriteFile`** (32 KiB each) KERNEL32 lets
-the others run when the last part waited for the disk or 10 ms have gone
-by. A pass after every part gave a busy thread a whole time slice each
-time: 5 MB next to one took 10 s and takes 0.2.
+the others run when 10 ms have gone by since they last ran, be it after the
+last pass or while a part waited for room. A pass gives a busy thread a whole time slice,
+which ends at a timer tick: 20 to 55 ms, for a part that takes 9 on a PIO disk. With a
+pass after every part, 5 MB next to a busy thread took 10 s on 20 MiB before
+the cache borrowed memory, and on 8 MiB after that.
 
 **Memory the cache has borrowed** (section 3). A program that wants more
 than is free waits until its changes are on the disk. `VirtualAlloc`,
 `HeapAlloc`, `GlobalAlloc` and `LocalAlloc` of 256 KiB or more, called
 from the program's own code, ask for a part of it at a time (vendor API
-32Ah: ECX bytes wanted, on return 1 if there is more to write) and let the
+32Ah: ECX bytes wanted, on return 1 if there is more to do) and let the
 others run after 40 ms. In one piece they stood still for up to 4.4 s.
+If there is not enough memory even then, the same calls
+[make the swap file](../SWAP.md#when), a part at a time.
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.

@@ -463,7 +463,9 @@ static void commits(void)
         now += pick(3);
 #ifdef BORROW
         if (!pick(200))
-            spare = pick(3) ? 512 + pick(80) : 0;
+            spare = pick(3) ? 512 + pick(80) : pick(2) * pick(200);
+        if (!pick(50))
+            bc_others(pick(2));
         if (!pick(500))
             ata_read_at = now;
         if (!pick(300)) {                       /* somebody needs memory */
@@ -631,6 +633,21 @@ static void borrow(void)
     spare = 512;
     bc_hint(1024);
     assert(bc_past(64) && bc_mark() == bc_capacity() / 2);
+    /* But a little is taken if another thread could run meanwhile, so that
+     * the write-back can work in the background. */
+    bc_others(1);
+    transfers = 0;
+    assert(!bc_past(64) && bc_mark() == bc_capacity() / 2 + X_WORTH);
+    for (u32 i = 64; i < SECTORS; i += 64)
+        assert(!bc_write(1, i, 64, data + i * 512));
+    assert(!transfers && nlent && nlent <= X_SMALL);
+    bc_others(0);
+    assert(!bc_flush(-1) && !memcmp(other_disk + 64 * 512, data + 64 * 512, (SECTORS - 64) * 512));
+    assert(bc_reclaim(~0u) && !nlent && bc_past(64));
+    bc_others(1);
+    spare = X_SMALL_LEAVE + X_SMALL - 1;
+    assert(bc_past(64));
+    bc_others(0);
     bc_hint(0);
     /* Programs that read the disk are left alone for a second, then a
      * batch goes. */

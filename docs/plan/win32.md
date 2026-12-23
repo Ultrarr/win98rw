@@ -549,8 +549,12 @@ does for pictures. Not started:
   a physical disk.
 - **Memory right after a big write.** Done as a control ([#606](https://github.com/Ultrarr/win98rw/pull/606)): a program that writes 5 MB and at once wants most
   of the memory waits 1.5 to 3.3 s longer on the emulated 20CT, [on Windows 98 SE 2.8 to 4.4 s](../BENCH.md#memory-right-after-a-big-write), so the
-  cache stays as it is. Left, both next to a busy thread of the same program: a pause of about 0.5 s for that thread when
-  nearly all memory is taken (SE 45 ms), and 5 MB written on 8 MiB take 9.7 s (SE 2.8).
+  cache stays as it is.
+- **Next to a busy thread** of the same program that thread stood still once for 0.33 to 0.55 s when nearly all memory was taken (SE 45 ms), and
+  5 MB written on 8 MiB took 9.7 s (SE 2.8). Done ([#610](https://github.com/Ultrarr/win98rw/pull/610)): 0.08 s and 1.9 s.
+  [The causes](../BENCH.md#next-to-a-busy-thread): the swap file was made in one piece, quanta that ended inside the kernel were lost, and
+  every 32 KiB of a write gave the other thread a whole quantum. Left: with less than 512 KiB free the write still
+  goes past the cache (5.9 s); a thread that touches swapped pages inside a system DLL keeps the CPU (0.5 s once, the shell on 8 MiB).
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 
