@@ -1311,6 +1311,24 @@ EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, in
     return compare(open, f, a, na, b, nb);
 }
 
+/* The word sort too, so "abc" < "ABC" < "abd", unlike strcmp. The
+ * Setup API's string tables (its own SETUPAPI.DLL in installers) look up
+ * lower case names in lists kept in this order. */
+EXPORT int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
+{
+    int open = K32_WAITS() != 0;
+    if (!a || !b)
+        return !a ? (b ? -1 : 0) : 1;
+    return compare(open, 0, a, -1, b, -1) - 2;
+}
+
+EXPORT int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
+{
+    if (!a || !b)
+        return !a ? (b ? -1 : 0) : 1;
+    return CompareStringW(LOCALE_USER_DEFAULT, 0, a, -1, b, -1) - 2;
+}
+
 EXPORT int WINAPI lstrcmpiA(LPCSTR a, LPCSTR b)
 {
     int open = K32_WAITS() != 0;

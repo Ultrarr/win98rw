@@ -43,18 +43,18 @@ $(B)/MCIAVI32.DLL: $(MCIAVI32_OBJS)
 QUARTZSRC := $(wildcard w32/quartz/*.c) w32/lib/mini.c
 
 $(eval $(call pe_objects,QUARTZ,$(QUARTZSRC),$(GUIFLAGS) -Os))
-$(B)/QUARTZ.DLL: $(QUARTZ_OBJS) w32/quartz/quartz.def
+$(B)/QUARTZ.DLL: $(QUARTZ_OBJS) w32/quartz/quartz.def $(B)/obj/ver-QUARTZ.o
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70800000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
-		$(QUARTZ_OBJS) w32/quartz/quartz.def -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+		$(QUARTZ_OBJS) $(B)/obj/ver-QUARTZ.o w32/quartz/quartz.def -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
 
 # AMSTREAM.DLL: DirectShow multimedia streams into DirectDraw surfaces,
 # private at 070C00000h.
 AMSSRC := $(wildcard w32/amstream/*.c) w32/lib/mini.c
 
 $(eval $(call pe_objects,AMSTREAM,$(AMSSRC),$(GUIFLAGS) -Os))
-$(B)/AMSTREAM.DLL: $(AMSTREAM_OBJS) w32/amstream/amstream.def
+$(B)/AMSTREAM.DLL: $(AMSTREAM_OBJS) w32/amstream/amstream.def $(B)/obj/ver-AMSTREAM.o
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70C00000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
-		$(AMSTREAM_OBJS) w32/amstream/amstream.def -lavifil32 -lmsvfw32 -lddraw -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+		$(AMSTREAM_OBJS) $(B)/obj/ver-AMSTREAM.o w32/amstream/amstream.def -lavifil32 -lmsvfw32 -lddraw -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
 
 # MPGFILE.DLL: the AVIFile file handler for MPEG-1 (system streams, video
 # and Layer II audio elementary streams), private at 070A00000h. AVIFIL32

@@ -828,9 +828,17 @@ static HRESULT WINAPI d3drm_device1_DeleteUpdateCallback(IDirect3DRMDevice *ifac
 
 static HRESULT WINAPI d3drm_device3_SetBufferCount(IDirect3DRMDevice3 *iface, DWORD count)
 {
-    FIXME("iface %p, count %lu stub!\n", iface, count);
+    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, count %lu.\n", iface, count);
+
+    /* how many buffers the program flips between: we redraw each viewport
+     * in full, so nothing depends on it */
+    if (!count)
+        return D3DRMERR_BADVALUE;
+    device->buffers = count;
+
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm_device2_SetBufferCount(IDirect3DRMDevice2 *iface, DWORD count)
@@ -853,9 +861,11 @@ static HRESULT WINAPI d3drm_device1_SetBufferCount(IDirect3DRMDevice *iface, DWO
 
 static DWORD WINAPI d3drm_device3_GetBufferCount(IDirect3DRMDevice3 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p.\n", iface);
+
+    return device->buffers;
 }
 
 static DWORD WINAPI d3drm_device2_GetBufferCount(IDirect3DRMDevice2 *iface)
@@ -1390,12 +1400,70 @@ static HRESULT WINAPI d3drm_device2_GetDirect3DDevice2(IDirect3DRMDevice2 *iface
     return D3DRM_OK;
 }
 
+struct find_format
+{
+    DWORD bitdepths, flags;
+    DDPIXELFORMAT *pf;
+    BOOL found, alpha;
+};
+
+static HRESULT CALLBACK find_format_cb(DDSURFACEDESC *desc, void *ctx)
+{
+    const DDPIXELFORMAT *pf = &desc->ddpfPixelFormat;
+    struct find_format *f = ctx;
+    BOOL palettized = !!(pf->dwFlags & (DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2 | DDPF_PALETTEINDEXED4
+            | DDPF_PALETTEINDEXED8));
+    BOOL alpha = !!(pf->dwFlags & (DDPF_ALPHAPIXELS | DDPF_ALPHA));
+    DWORD depth;
+
+    if (pf->dwFlags & DDPF_FOURCC)
+        return D3DENUMRET_OK;
+    switch (pf->dwRGBBitCount)
+    {
+        case 1: depth = DDBD_1; break;
+        case 2: depth = DDBD_2; break;
+        case 4: depth = DDBD_4; break;
+        case 8: depth = DDBD_8; break;
+        case 16: depth = DDBD_16; break;
+        case 24: depth = DDBD_24; break;
+        case 32: depth = DDBD_32; break;
+        default: return D3DENUMRET_OK;
+    }
+    if ((f->bitdepths && !(f->bitdepths & depth))
+            || ((f->flags & D3DRMFPTF_ALPHA) && !alpha) || ((f->flags & D3DRMFPTF_NOALPHA) && alpha)
+            || ((f->flags & D3DRMFPTF_PALETTIZED) && !palettized)
+            || ((f->flags & D3DRMFPTF_NOTPALETTIZED) && palettized))
+        return D3DENUMRET_OK;
+    /* the smallest depth that fits; of one depth, the format without alpha
+     * (Windows 98 SE) */
+    if (!f->found || pf->dwRGBBitCount < f->pf->dwRGBBitCount
+            || (pf->dwRGBBitCount == f->pf->dwRGBBitCount && f->alpha && !alpha))
+    {
+        *f->pf = *pf;
+        f->alpha = alpha;
+    }
+    f->found = TRUE;
+    return D3DENUMRET_OK;
+}
+
 static HRESULT WINAPI d3drm_device3_FindPreferredTextureFormat(IDirect3DRMDevice3 *iface,
         DWORD bitdepths, DWORD flags, DDPIXELFORMAT *pf)
 {
-    FIXME("iface %p, bitdepths %lu, flags %#lx, pf %p stub!\n", iface, bitdepths, flags, pf);
+    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
+    struct find_format f = { bitdepths, flags, pf, FALSE, FALSE };
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, bitdepths %#lx, flags %#lx, pf %p.\n", iface, bitdepths, flags, pf);
+
+    if (!pf || (bitdepths & ~(DDBD_4 | DDBD_8 | DDBD_16 | DDBD_24 | DDBD_32))
+            || (flags & (D3DRMFPTF_ALPHA | D3DRMFPTF_NOALPHA)) == (D3DRMFPTF_ALPHA | D3DRMFPTF_NOALPHA)
+            || (flags & (D3DRMFPTF_PALETTIZED | D3DRMFPTF_NOTPALETTIZED)) == (D3DRMFPTF_PALETTIZED | D3DRMFPTF_NOTPALETTIZED))
+        return E_INVALIDARG;
+    if (!device->dev2)
+        return D3DRMERR_BADOBJECT;
+    if (FAILED(hr = IDirect3DDevice2_EnumTextureFormats(device->dev2, find_format_cb, &f)))
+        return hr;
+    return f.found ? D3DRM_OK : D3DRMERR_TEXTUREFORMATNOTFOUND;
 }
 
 static HRESULT WINAPI d3drm_device3_RenderStateChange(IDirect3DRMDevice3 *iface,
@@ -1714,6 +1782,7 @@ HRESULT d3drm_device_create(struct d3drm_device **device, IDirect3DRM *d3drm)
     object->IDirect3DRMDevice3_iface.lpVtbl = &d3drm_device3_vtbl;
     object->IDirect3DRMWinDevice_iface.lpVtbl = &d3drm_device_win_vtbl;
     object->d3drm = d3drm;
+    object->buffers = 1;
     object->quality = D3DRMRENDER_FLAT;
     object->texture_quality = D3DRMTEXTURE_NEAREST;
     d3drm_object_init(&object->obj, classname);

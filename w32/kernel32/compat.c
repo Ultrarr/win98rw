@@ -226,15 +226,6 @@ EXPORT DWORD WINAPI SetThreadExecutionState(DWORD es)
 EXPORT BOOL WINAPI IsSystemResumeAutomatic(void) { return FALSE; }
 EXPORT BOOL WINAPI RequestWakeupLatency(LATENCY_TIME latency) { (void)latency; return TRUE; }
 
-EXPORT int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
-{
-    if (!a || !b)
-        return !a ? (b ? -1 : 0) : 1;
-    while (*a && *a == *b)
-        a++, b++;
-    return *a < *b ? -1 : *a > *b;
-}
-
 EXPORT LPWSTR WINAPI lstrcpynW(LPWSTR d, LPCWSTR s, int n)
 {
     if (!d || !s || n <= 0)

@@ -54,7 +54,7 @@ COM classes with `InprocServer32` in the hive before the first boot
 | DirectPlay Object | `{D1EB6D20-8923-11D0-9D97-00A0C90A43CB}` | `dplayx.dll` |
 | DirectPlayLobby Object | `{2FE8F810-B2A5-11D0-A787-0000F803ABFC}` | `dplayx.dll` |
 | Direct3DRM | `{4516EC41-8F20-11D0-9B6D-0000C0781BC3}` | `d3drm.dll` |
-| DirectXFile | `{4516EC43-8F20-11D0-9B6D-0000C0781BC3}` | `d3dxof.dll` |
+| DirectXFile Object | `{4516EC43-8F20-11D0-9B6D-0000C0781BC3}` | `d3dxof.dll` |
 
 The DirectShow classes (`QUARTZ.DLL`, `DEVENUM.DLL`, `AMSTREAM.DLL`)
 are registered with full paths (`C:\WINDOWS\SYSTEM\QUARTZ.DLL`).

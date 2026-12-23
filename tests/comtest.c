@@ -173,6 +173,28 @@ static void directx(void)
         WORD v[4] = { 0 };
         CHECK(20, dll_version(dlls[i], v) && v[0] == 4 && v[1] == 9 && v[2] == 0 && v[3] == 904, dlls[i], v[1]);
     }
+    /* what old installers compare theirs with */
+    static const char *const kept[] = { "D3DRM.DLL", "D3DXOF.DLL", "QUARTZ.DLL", "AMSTREAM.DLL" };
+    for (unsigned i = 0; i < sizeof kept / sizeof kept[0]; i++) {
+        WORD v[4] = { 0 };
+        int show = i >= 2;
+        CHECK(20, dll_version(kept[i], v) && v[0] == (show ? 6 : 4) && v[1] == (show ? 5 : 9) &&
+              v[2] == (show ? 1 : 0) && v[3] == 904, kept[i], v[1]);
+    }
+    /* the classes its setup finds registered, with their DLLs */
+    static const struct { const char *id, *dll; } cls[] = {
+        { "{4516EC43-8F20-11D0-9B6D-0000C0781BC3}", "d3dxof.dll" },     /* DirectXFile */
+        { "{E436EBB3-524F-11CE-9F53-0020AF0BA770}", "quartz.dll" },     /* filter graph */
+        { "{E436EBB2-524F-11CE-9F53-0020AF0BA770}", "quartz.dll" },     /* filter mapper */
+        { "{49C47CE5-9BA4-11D0-8212-00C04FC32C45}", "amstream.dll" },   /* multimedia stream */
+    };
+    for (unsigned i = 0; i < sizeof cls / sizeof cls[0]; i++) {
+        char key[80], path[MAX_PATH];
+        LONG size = sizeof path;
+        wsprintfA(key, "CLSID\\%s\\InprocServer32", cls[i].id);
+        int l = RegQueryValueA(HKEY_CLASSES_ROOT, key, path, &size) == ERROR_SUCCESS ? lstrlenA(path) : 0;
+        CHECK(20, l >= lstrlenA(cls[i].dll) && !lstrcmpiA(path + l - lstrlenA(cls[i].dll), cls[i].dll), cls[i].id, l);
+    }
 
     /* 21: DirectDraw and DirectSound by CLSID */
     IDirectDraw *dd = NULL;

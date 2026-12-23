@@ -1441,6 +1441,14 @@ static void t_dx3_5_6(void)
     IDirectDrawSurface *rt = mk1(dd, 64, 64, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE);
     IDirect3DDevice2 *dev2 = NULL;
     HR(IDirect3D2_CreateDevice(d2, &IID_IDirect3DRGBDevice, rt, &dev2), D3D_OK);
+    /* the device's own interface asked for through an older one */
+    IDirect3DDevice *old = NULL;
+    IDirect3DDevice2 *same = NULL;
+    HR(IDirect3DDevice2_QueryInterface(dev2, &IID_IDirect3DDevice, (void **)&old), D3D_OK);
+    HR(IDirect3DDevice_QueryInterface(old, &IID_IDirect3DDevice2, (void **)&same), D3D_OK);
+    CHECK(same == dev2, "IDirect3DDevice2 of the Direct3D 1 interface");
+    IDirect3DDevice2_Release(same);
+    IDirect3DDevice_Release(old);
     IDirect3DViewport2 *vp2 = NULL;
     HR(IDirect3D2_CreateViewport(d2, &vp2, NULL), D3D_OK);
     HR(IDirect3DDevice2_AddViewport(dev2, vp2), D3D_OK);

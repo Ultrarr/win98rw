@@ -106,6 +106,9 @@ void __stdcall start(void)
               CompareStringA(LOCALE_USER_DEFAULT, 0, "\xB8\xEB\xEA\xE0", -1, "\xE6\xF3\xEA", -1) == CSTR_LESS_THAN,
           "елка < ёлка < жук");
     CHECK(27, lstrcmpiA("abc", "ABD") < 0 && lstrcmpiA("b", "A") > 0, "lstrcmpi Latin");
+    CHECK(76, lstrcmpA("abc", "ABC") == -1 && lstrcmpA("ABC", "abd") == -1 && lstrcmpA("b", "A") == 1 &&
+              lstrcmpA("abc", "abc") == 0 && lstrcmpA(NULL, "a") == -1 && lstrcmpA("a", NULL) == 1,
+          "lstrcmp sorts words, not bytes");
     a[0] = 0;
     CHECK(28, LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, a_pusk, -1, a, 300) == 5 && same(a, "\xCF\xD3\xD1\xCA"),
           "LCMapString upper");
