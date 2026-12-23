@@ -210,6 +210,7 @@ failure in an active driver or game.
 | H03 | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)), traced with I09 | [Cold, warm and competing loads](../BENCH.md#stage-0-follow-up) separated explicit reads, mapping, callback and lock time. Keep the loader lock across provisional imports. Require evidence of a separate desktop benefit before moving a read. |
 | H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
 | H05 | On regression | Start at the first Wine `WORSE` result or program failure and compare with SE. Review changes to skips separately from API fixes. Keep the H01 sequence reproducible. The full runs failed from 17 December on three tests. The runner now counts a worse test's failures by line and message ([winetest.md](../directx/winetest.md#the-runner-and-the-records)). `kernel32:file` (35489) is back to 35480 on dev. `user32:monitor` asked for an adapter's monitors and got the adapter again with its PCI ID (since E07): `EnumDisplayDevicesA` with a device name now fails, 80 failures. Compare that call with SE through [DEVPROBE](../testing/display-ids.md). `user32:class` went from 294 to 296 by two comparisons of an unfilled structure. Local window classes now belong to the module that registered them and application global classes to their process, unless their window procedure is in the shared arena: 188 failures. Compare RegisterClass, GetClassInfo and UnregisterClass across instances with SE. |
+| H09 | Services done; Sony's programs under check | Sony's BatteryScope and PPK Setup (the VAIO's power key) need VxDs and a 16-bit driver that did not load or found services missing. Now there: [application time and posted messages](../cleanroom/vxd-services.md#21-application-time-and-posted-messages) for VxDs, four VMM services, the registry's `StaticVxD` and SYSTEM.INI's [`drivers=`](../cleanroom/win16-thunks.md#10-the-message-server-and-drivers), checked against SE with APPYTEST. What the battery and the power key report comes from the laptop's own hardware and is unverified. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -476,10 +477,14 @@ a single long call. Not started, with the longest gap on the 486:
   pixels of a child that only moved and keeps it valid, we paint it again.
 - **One long call**: `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
   conversions [got faster](../BENCH.md#speed-of-text-calls)), `DrawText` measuring 30000
-  characters (223 ms), the first painting of 100 controls (118 ms), breaking
-  30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
-  Less work helps the last more than a switch inside it. The text calls
+  characters (223 ms; it measures each line again for every character and stops after 128
+  lines, so the height of a longer text is wrong), the first painting of 100 controls (118 ms).
+  Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
+- **Typing into a long text**: breaking 30000 characters into lines after a change
+  (about 70 ms for each character typed; SE 7 ms). Done ([#577](https://github.com/Ultrarr/win98rw/pull/577)):
+  [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
+  the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 

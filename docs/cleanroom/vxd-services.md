@@ -1594,7 +1594,8 @@ clear); `Time_Slice_Sleep` runs what is due and returns.
 | 115h `_Deallocate_Device_CB_Area` | nonzero; the area stays unused |
 | CONFIGMG 0Dh, 33h, 35h, 37h, 40h, 58h (`Remove_SubTree`, `Reenumerate_DevNode`, `Reset_Children_Marks`, `Remove_Unmarked_Children`, `Disable_DevNode`, `Broadcast_Device_Change_Message`) | CR_SUCCESS: the tree is made once |
 | CONFIGMG 54h (`Call_Enumerator_Function`) | PCI configuration reads and writes as described in [Microsoft KB 140730](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140730). Pass the PCI devnode, function 0 (read) or 1 (write), byte offset, buffer, byte count and flags 0. Access stays within the 256-byte configuration space of that function; see [configmg.md](configmg.md#pci-enumerator-functions). DDC remains unsupported. |
-| CONFIGMG 4Eh, 2Fh (`Call_At_Appy_Time`, `Load_DLVxDs`) | CR_FAILURE, no appy time or loading here |
+| CONFIGMG 2Fh (`Load_DLVxDs`) | CR_FAILURE, no loading here |
+| CONFIGMG 4Eh (`Call_At_Appy_Time(handler, ref, 0)`, [configmg.h]) | the handler gets `ref` at application time ([section 21](#21-application-time-and-posted-messages)) |
 
 TESTVXD checks reserve, commit, commit of physical pages, the page table
 entry, decommit and free (svc_bits 40h), and a global event followed by
@@ -1624,8 +1625,9 @@ a NUL) and [vxdwraps.h] (`Open_Boot_Log` returns a DWORD, "0 means
 success"); what Windows 98 writes them to is not documented here. Everything not
 listed logs "not implemented" with carry set.
 
-There is no ring-0 path into USER32 here, so SHELL answers as Windows 98
-does before the shell has started: no appy time, no posted messages.
+Application time, posted messages and calls into 16-bit DLLs (SHELL 6,
+0Dh-0Fh and 13h-18h) are in
+[section 21](#21-application-time-and-posted-messages).
 
 | Service | Ours |
 |---|---|
@@ -1634,8 +1636,8 @@ does before the shell has started: no appy time, no posted messages.
 | SHELL 3 `SYSMODAL_Message` (EBX VM, EAX MB_ flags, ECX text, EDI caption) | the text goes to the log; EAX = IDOK, or IDIGNORE (MB_ABORTRETRYIGNORE), IDYES (MB_YESNO[CANCEL]), IDCANCEL (MB_RETRYCANCEL) |
 | SHELL 5 `GetVMInfo` | EAX = ECX = 0 |
 | SHELL 0Ch `Update_User_Activity` | nothing |
-| SHELL 6 `_SHELL_PostMessage`, 0Dh `_QueryAppyTimeAvailable`, 0Eh `_CallAtAppyTime`, 10h `_BroadcastSystemMessage`, 15h-18h `_LoadLibrary`, `_FreeLibrary`, `_GetProcAddress`, `_CallDll` | 0 (not posted, not available) |
-| SHELL 0Fh `_CancelAppyTimeEvent`, 12h `_UnhookSystemBroadcast` | nothing |
+| SHELL 10h `_BroadcastSystemMessage` | 0 (not sent) |
+| SHELL 12h `_UnhookSystemBroadcast` | nothing |
 | SHELL 11h `_HookSystemBroadcast(fn, ref, order)` | a handle (1, 2, ...); the hook is never called |
 | VWIN32 1 `DIOCCompletionRoutine` (EBX ring-0 event) | sets the event |
 | VWIN32 2 `_VWIN32_QueueUserApc` | nothing (no ring-3 APCs, our choice) |
@@ -1997,6 +1999,81 @@ offset, and `Stop` pauses playback. Closing or losing the DPMI client
 unmaps the ring before `Release` and `Close`. ES1688 plays without a
 separate wave open despite `DSDDESC_DOMMSYSTEMOPEN`. This path does
 not provide wave format changes through MMSYSTEM or primary locking.
+
+## 21. Application time and posted messages
+
+Written for Sony's VxDs of the VAIO PCG-C1X (BatteryScope's `VSBS.386`
+and `VSMB.386`, the power key's `TGLBTN.VXD`, `SXBIOS.VXD`): their import
+tables name the services below. Sources: [DDK95: Application Time
+Events], [DDK95: Two-way Communication] and the pages of the services
+named there; the numbers from `shell.h` and `vmm.h`; [Win95-static] for
+the registry; and APPYTEST (below), a probe of ours run on Windows 98 SE
+in QEMU. "SE" marks what only that run told us. The code is in
+`kernel/appy.c`, `kernel/vmmev.c`, `kernel/vm.c` and `kernel/vmm.c`.
+
+### 21.1 Services
+
+| Service | Result |
+|---|---|
+| SHELL 0Dh `_SHELL_QueryAppyTimeAvailable()` | nonzero when the desktop can serve application time |
+| SHELL 0Eh `_SHELL_CallAtAppyTime(fn, ref, flags, ms)` | a handle, 0 without memory. `fn(ref, flags)` runs once, cdecl, when application time comes. `CAAFL_TIMEOUT` (2): after `ms` at the latest; its flags then have bit 1 set and the services below may not be used. `CAAFL_RING0` (1): it needs no application time and runs from a global event with flags 0 (SE) |
+| SHELL 0Fh `_SHELL_CancelAppyTimeEvent(h)` | the event does not come; 0 is ignored |
+| SHELL 6 `_SHELL_PostMessage(hwnd, msg, wParam, lParam, fn, ref)` | nonzero when it is queued. `fn(rc, ref)`, if given, follows once it is posted. `rc` is nonzero also when there is no such window (SE). Message 0 posts nothing and only calls `fn`. The high word of `msg` (`SPM_UM_*`) says how to schedule it: every message is scheduled here, none is posted inside the call (the DDK allows both, SE posts at once from the system VM) |
+| SHELL 15h `_SHELL_LoadLibrary(name)` | the 16-bit instance handle, below 32 an error (2: no such file) |
+| SHELL 16h `_SHELL_FreeLibrary(h)` | nothing: modules stay loaded here ([win16-thunks.md](win16-thunks.md)) |
+| SHELL 17h `_SHELL_GetProcAddress(h, name or ordinal)` | the 16:16 address, 0 if there is none |
+| SHELL 18h `_SHELL_CallDll(dll, name or ordinal, n, args)` | loads the DLL, calls the function in ring 3 with the `n` bytes at `args` on its stack as they are (Pascal: the last argument first) and returns DX:AX. 2 without the DLL, 0 without the function. With `dll` 0 the second operand is a 16:16 address |
+| SHELL 13h `_SHELL_LocalAllocEx(flags, n, init)` | EAX = 16:16 address, EDX = linear address, both 0 on failure. `LMEM_STRING` (10000h): `init` is a string and gives the size. The block is always zeroed first; it is a segment of its own, not a part of a local heap (our choice) |
+| SHELL 14h `_SHELL_LocalFree(p)` | frees it |
+
+13h to 18h work at application time only; outside it they do nothing,
+return 0 and leave a line in the log (the DDK warns of a crash).
+
+| VMM service | Result |
+|---|---|
+| 34h `Get_Time_Slice_Granularity`, 35h `Set_Time_Slice_Granularity` (EAX) | the time slice of the VMs in ms. Ours starts at 20 (`MinTimeSlice`'s documented default), SE's at 16 |
+| 0FDh `Set_Thread_Time_Out` (EAX ms, EDI thread, EDX reference data, ESI callback; SE does not look at EBX) | ESI = handle, 0 on failure. The callback gets ECX = ms late, EDX = the reference data, EDI = the thread. It runs from the system VM's event queue when the time is up, not when that thread is next scheduled (our choice: ring-3 threads have no event queue of their own here) |
+| 13Fh `VMM_GetDDBList` | EAX = the first DDB, the VMM's; `DDB_Next` leads through all VxDs, the built-in ones too |
+
+### 21.2 The message server
+
+In Windows 98 the callbacks run in the context of MSGSRV32, a 16-bit
+program without a window. Ours is `W16RUN.EXE /MSGSRV`
+([win16-thunks.md](win16-thunks.md#10-the-message-server-and-drivers)).
+USER32's Close Program thread starts it at the first request, so a system
+without such VxDs has no such process. Requests made before the desktop
+is up wait for it.
+
+Its thread sleeps in the kernel (vendor API 318h, ECX bit 4) until there
+is work, then calls 471h `MSGSRV_STEP`. The kernel begins the callback
+inside that call, on an 8 KiB ring-0 stack of its own. When the callback
+asks for something only ring 3 can do, its stack is left as it is and
+471h returns the request (`common/vendor/msgsrv.h`). The server does it
+as any program would and brings the answer with the next 471h, which goes
+on with the callback. So a DLL called this way may wait for the disk or
+let others run, and no interrupt handler is ever nested over ring 3. One
+callback runs at a time, in the order the requests came; a time-out
+(`CAAFL_TIMEOUT`) may run while another callback waits for its call, as on
+SE.
+
+If the server's process ends inside a callback, application time is over
+until the restart. If it ends otherwise, the next request starts it again.
+
+### 21.3 Static VxDs of the registry
+
+Subkeys of `HKLM\System\CurrentControlSet\Services\VxD` with a
+`StaticVxD` value name a VxD the VMM loads when it starts
+([Win95-static]), as `SXBIOS.VXD`'s setup writes it. They join those of
+SYSTEM.INI's `[386Enh] device=`; a name that begins with `*` is a device
+built into the VMM and is skipped.
+
+### 21.4 Check
+
+`tests/appytest/`: APPYTST.VXD makes all these calls, APPYDRV.DRV is the
+16-bit side and APPYTEST.EXE checks the results. The same three files
+pass on Windows 98 SE and here. The run with SYSTEM.INI's `drivers=` and
+`StaticVxD` is `appy-boot` in `scripts/test-qemu.sh`, the one where the
+first request starts the server `appy-ondemand`.
 
 ## Summary of points marked "not documented"
 

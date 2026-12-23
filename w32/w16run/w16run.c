@@ -1,12 +1,14 @@
 /* W16RUN.EXE: the process of a 16-bit Windows program. KERNEL32's
  * CreateProcess starts it for an NE .EXE as W16RUN "path" tail; it hands
  * the program to W16HOST.DLL (W16_RunTask, w16/task16.c), which runs it
- * as a Win16 task until it ends the process.
+ * as a Win16 task until it ends the process. W16RUN /MSGSRV is the
+ * message server instead (w16/msgsrv16.c), one for the whole desktop.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 
 typedef int (WINAPI *run_fn)(const char *, const char *, int);
 typedef int (WINAPI *init_fn)(int);
+typedef int (WINAPI *serve_fn)(void);
 
 /* the next word of the command line (quotes taken off) into w */
 static const char *word(const char *p, char *w, int max)
@@ -44,6 +46,10 @@ void __stdcall start(void)
         ExitProcess(1);
     }
     init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1');
+    if (!lstrcmpiA(path, "/MSGSRV")) {
+        serve_fn serve = (serve_fn)(void *)GetProcAddress(h, "W16_MessageServer");
+        ExitProcess(serve ? (UINT)serve() : 1);
+    }
     STARTUPINFOA si;
     si.cb = sizeof si;
     GetStartupInfoA(&si);

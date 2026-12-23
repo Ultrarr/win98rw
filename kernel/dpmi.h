@@ -77,6 +77,8 @@ struct ct {
     u32 cad_seen;                   /* then: sched_hint.cad when it began to wait */
     u8 wake_power;                  /* CT_WAIT: an APM event wakes it (318h ECX bit 3) */
     u32 power_seen;                 /* then: sched_hint.power when it began to wait */
+    u8 wake_msgsrv;                 /* CT_WAIT: work for the message server wakes it (318h ECX bit 4) */
+    u32 msgsrv_seen;                /* then: sched_hint.msgsrv when it began to wait */
     union {
         struct {
             u32 wake_ms;            /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */

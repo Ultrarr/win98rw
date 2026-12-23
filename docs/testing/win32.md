@@ -958,6 +958,20 @@ probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 
+### Lines of an EDIT control
+
+GUITEST check 249 ([edits.c](../../tests/guitest/edits.c)) gives a multi-line EDIT
+control 15 texts with blanks at its right edge and compares where the lines start with
+fixed numbers, which are those of Windows 98 SE. Then come 400 random edits in each of
+three controls (two that break lines, one that does not). After each one the text and the
+lines have to be those of a control that is given the whole text at once. After
+every fourth the pixels have to be those of a full repaint.
+
+`make build/EDITTEST.EXE` builds the check alone and prints the lines, the selection
+and the first visible line after each edit. On SE run it from StartUp and
+require `EDITTEST: done`. There `EDIT lines after edit` is expected 188 times: SE does not
+always break the line before an edit again. [Results](../BENCH.md#lines-of-an-edit-control).
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.

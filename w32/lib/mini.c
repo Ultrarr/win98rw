@@ -34,6 +34,11 @@ void *memmove(void *d, const void *s, unsigned n)
     const u8 *sp = s;
     if (dp <= sp || dp >= sp + n)
         return memcpy(d, s, n);
+    /* from the end, a dword at a time: what a dword is written over has
+     * been read already, also when d and s are less than four bytes apart */
+    typedef unsigned __attribute__((may_alias, aligned(1))) dw;
+    for (; n >= 4; n -= 4)
+        *(dw *)(dp + n - 4) = *(const dw *)(sp + n - 4);
     while (n--)
         dp[n] = sp[n];
     return d;

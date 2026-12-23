@@ -119,9 +119,11 @@ static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now
         return 0;
     if (t->wake_input && t->wake_irqs != irq_events)
         goto wake;
-    if (t->wake_cad && t->cad_seen != sched_hint.cad)
+    if (t->wake_cad && (t->cad_seen != sched_hint.cad || sched_hint.msgsrv_start))
         goto wake;
     if (t->wake_power && t->power_seen != sched_hint.power)
+        goto wake;
+    if (t->wake_msgsrv && t->msgsrv_seen != sched_hint.msgsrv)
         goto wake;
     if (t->wake_ms == NO_DUE)
         return 0;

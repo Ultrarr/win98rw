@@ -123,6 +123,7 @@ static void as_vendor_call(struct regs *r)
         if (n < 0) break;               /* the last one ends with the client */
         if (H->exc_spare_ct == (int)H->ct_cur)
             H->exc_spare_ct = -1;
+        appy_thread_gone(H->ct_cur);
         H->cts[H->ct_cur].state = CT_FREE;
         ct_switch(r, (u32)n);
         return;
@@ -157,7 +158,10 @@ static void as_vendor_call(struct regs *r)
          * when Ctrl+Alt+Del's count (hint page) is no longer EDX (the
          * Close Program thread; arms the kernel's Ctrl+Alt+Del, 415h), bit
          * 3 = when the APM events' count (hint page) is no longer EDX
-         * (USER32's power thread, apm.c). EAX = 0 when
+         * (USER32's power thread, apm.c), bit 4 = when the count of
+         * requests for the message server (hint page) is no longer EDX
+         * (appy.c). Bit 2 also wakes when that server is wanted and does
+         * not run: the Close Program thread starts it. EAX = 0 when
          * another thread woke it, 2 when its time or an interrupt did, 1
          * when no thread can run now (the caller rests the CPU and calls
          * again) */
@@ -185,6 +189,9 @@ static void as_vendor_call(struct regs *r)
             t->power_seen = r->edx;
             apm_armed = 1;          /* the power thread answers the BIOS's requests */
         }
+        t->wake_msgsrv = (r->ecx >> 4) & 1;
+        if (t->wake_msgsrv)
+            t->msgsrv_seen = r->edx;
         t->state = CT_WAIT;
         if (ct_ready(t, &now)) {
             r->eax = t->woke;
@@ -209,6 +216,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_input = 0;
         t->wake_cad = 0;
         t->wake_power = 0;
+        t->wake_msgsrv = 0;
         t->state = CT_WAIT;
         if (a < H->ct_cap && a != H->ct_cur) {
             if (H->cts[a].state == CT_WAIT) {
@@ -317,6 +325,7 @@ static void as_vendor_call(struct regs *r)
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE) break;
         if (H->exc_spare_ct == (int)a)
             H->exc_spare_ct = -1;
+        appy_thread_gone(a);
         H->cts[a].state = CT_FREE;
         r->eax = 0;
         return;
