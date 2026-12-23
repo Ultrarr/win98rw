@@ -2071,7 +2071,7 @@ void ios_services(void)
     tick_half = vtd_ms();
 }
 
-/* Our choice: a partition the kernel mounted keeps the kernel's letter,
+/* Our choice: a partition the kernel gave a letter keeps that letter,
  * whatever letter the TSD gave its logical DCB (the TSD cannot see the
  * real-mode drive map, which is kept empty). */
 static void kfs_letters(void)
@@ -2084,19 +2084,21 @@ static void kfs_letters(void)
                     c->partition_start, c->partition_type);
         if (!pd || pd == (struct dcb *)c || !ours(pd))
             continue;
-        for (u32 i = 0; i < nvols; i++) {
-            u32 k = vols[i].drive;
-            if (vols[i].dev != pd->port_specific || vols[i].start != c->partition_start || k == l || k >= 32)
-                continue;
-            assoc[l] = NULL;
-            picked &= ~(1u << l);
-            if (assoc[k])
-                assoc[k]->drive_lttr_equiv = 0xFF;
-            assoc[k] = c;
-            c->drive_lttr_equiv = (u8)k;
-            kprintf("ios: drive %c: (DCB %p) is the kernel's %c:\n", 'A' + l, c, 'A' + k);
-            break;
-        }
+        /* a mounted volume, or a FAT one left to an FSD (W98RW_FATFSD) */
+        int left = kfs_fsd_part(pd->port_specific, c->partition_start);
+        u32 k = left >= 0 ? (u32)left : 32;
+        for (u32 i = 0; i < nvols && k == 32; i++)
+            if (vols[i].dev == pd->port_specific && vols[i].start == c->partition_start)
+                k = vols[i].drive;
+        if (k == l || k >= 32)
+            continue;
+        assoc[l] = NULL;
+        picked &= ~(1u << l);
+        if (assoc[k])
+            assoc[k]->drive_lttr_equiv = 0xFF;
+        assoc[k] = c;
+        c->drive_lttr_equiv = (u8)k;
+        kprintf("ios: drive %c: (DCB %p) is the kernel's %c:\n", 'A' + l, c, 'A' + k);
     }
 }
 

@@ -160,7 +160,9 @@ static u32 owned(u32 id)
 }
 
 /* a block for a new key: a free one, a new page, or the least recently
- * used unheld block (its owner's discard handler runs first) */
+ * used unheld block (its owner's discard handler runs first). A dirty one
+ * is not given away: VFAT's handler only forgets the block, and its data
+ * were lost. */
 static struct vcb *take(u32 id)
 {
     for (u32 i = 0; i < nblocks; i++)
@@ -176,7 +178,7 @@ static struct vcb *take(u32 id)
         }
     }
     for (struct vcb *b = lru_head; b; b = b->next)
-        if (!b->holds) {
+        if (!b->holds && !b->dirty) {
             discard(b, VC_DISCARD);
             if (b->holds || !b->inlru)
                 continue;           /* the handler held it or freed it */

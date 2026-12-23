@@ -34,6 +34,7 @@
  * settings) turns it off. */
 #include "kernel.h"
 #include "kfs.h"
+#include "ifs.h"
 #include "../common/vendor/serial.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
@@ -254,6 +255,7 @@ void klog_vendor_call(struct regs *r)
         return;
     }
     klog_sync();
+    ifs_flush();
     kfs_flush();
     r->eax = 0;
 }

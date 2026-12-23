@@ -23,7 +23,7 @@ typedef int BOOL;
 #define EXPORT
 #define WINAPI
 enum {
-    FALSE, TRUE, H_FILE, FILE_HANDLE = 12, KERNEL_HANDLE = 17,
+    FALSE, TRUE, H_FILE, FILE_HANDLE = 12, OLD_SIZE = 4711, KERNEL_HANDLE = 17,
     ERROR_INVALID_FUNCTION = 1, ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3,
     ERROR_TOO_MANY_OPEN_FILES = 4, ERROR_ACCESS_DENIED = 5, ERROR_INVALID_HANDLE = 6,
     ERROR_NOT_ENOUGH_MEMORY = 8, ERROR_NO_MORE_FILES = 18, ERROR_FILE_EXISTS = 80,
@@ -37,6 +37,8 @@ static u32 caller_pc, last_error;
 static struct hobj *h_get(HANDLE h, int type);
 static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst);
 static void k32_pass(void);
+static int kio_stat(u32 kh, u32 *size, u32 *datetime);
+static void write_undo(u32 kh, u32 done, u32 size);
 #define k32_self() (&self)
 #define SETERR(e) (last_error = (e))
 #define ini_changed() ((void)0)
@@ -102,6 +104,23 @@ static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst)
     }
     accepted += *c;
     return 0;
+}
+
+/* the size before a write in several pieces */
+static int kio_stat(u32 kh, u32 *size, u32 *datetime)
+{
+    CHECK(!final && !calls && kh == KERNEL_HANDLE && test->length > KIO_CHUNK);
+    *size = OLD_SIZE;
+    *datetime = 0;
+    return 0;
+}
+
+/* the disk filled up in a later piece: all of the write is taken back */
+static void write_undo(u32 kh, u32 done, u32 size)
+{
+    CHECK(!final && kh == KERNEL_HANDLE && size == OLD_SIZE);
+    CHECK(done == accepted && accepted < test->length && !test->error);
+    accepted = 0;
 }
 
 static void k32_pass(void)
@@ -170,6 +189,7 @@ int main(void)
         { "unchanged ECX", DIRECT, 32768, 1, 32768, W98RW_E_BUFFER, ERROR_NOACCESS, 0 },
         { "short", DIRECT, 32768, 1, 511, 0, ERROR_DISK_FULL, 511 },
         { "no space", DIRECT, 32768, 1, 0, 0, ERROR_DISK_FULL, 0 },
+        { "second does not fit", DIRECT, 65536, 3, 0, 0, ERROR_DISK_FULL, 0 },
         { "prefix and error", DIRECT, 65536, 3, 511, 39, ERROR_DISK_FULL, 33279 },
         { "second rejected", DIRECT, 65536, 3, 32768, 5, ERROR_ACCESS_DENIED, 32768 },
         { "first drain only", DIRECT, 32769, 1, 1, 0, 0, 32769 },

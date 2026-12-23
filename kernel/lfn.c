@@ -182,6 +182,8 @@ static u8 upper_oem(u8 c)
  * characters before the last period and 3 after it. FCB form. */
 static void basis(const char *l, u8 *fcb)
 {
+    while ((*l == '.' || *l == ' ') && l[1])
+        l++;                            /* ".name" is a name, not an extension */
     u32 n = slen(l), last = n;
     for (u32 i = 0; i < n; i++)
         if (l[i] == '.')
@@ -539,6 +541,8 @@ static int ok(struct regs *r)
 
 static int fail(struct regs *r, u32 e)
 {
+    if (e == E_FULL || e == E_DIRFULL || e == 0x70)
+        e = E_ACC;                  /* no room: as DOS's own calls say it (kfs.c, ret_cf) */
     r->eflags |= EFL_CF;
     SET16(r->eax, e);
     return 1;
@@ -1180,7 +1184,7 @@ static int volinfo(struct regs *r, u32 d, int kind)
     else if (ios_drive_cd(d))
         fs = "CDFS";
     else
-        fs = "IFS";                     /* our choice: another FSD's drive */
+        fs = kfs_fsd_type(d) == 32 ? "FAT32" : kfs_fsd_type(d) ? "FAT" : "IFS";    /* IFS: our choice */
     u32 size = r->ecx & 0xFFFF;
     if (size > slen(fs))
         put_str(LIN(r->v86_es, r->edi), fs, size);

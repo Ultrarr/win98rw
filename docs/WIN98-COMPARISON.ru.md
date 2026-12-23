@@ -151,8 +151,11 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   На втором томе [IFSTEST.VXD](cleanroom/ifsmgr.md#10-tests) проверяет
   запись, ошибки и освобождение файлов из Win32, DOS и кольца 0.
   [Штатный VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume)
-  Windows 98 работает на втором томе FAT16, но даты каталогов расходятся
-  с SE. В QEMU [драйверы CD-ROM
+  Windows 98 работает на втором томе. Для [FAT12, FAT16 и
+  FAT32](cleanroom/fatfsd.md#fat12-and-fat32) программы получают те же
+  ответы, что в SE: имена, псевдонимы, даты, свободное место, ошибки на
+  полном диске. Проверка FAT ошибок не находит. Сменные диски под
+  штатным VFAT ещё не проверяли. В QEMU [драйверы CD-ROM
   Windows 98 SE](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) обслуживают
   чтение через ISO 9660 и Joliet ядра. DOS и Win32 читают файлы с диска.
   Вместе с ними работает и штатная `CDFS.VXD`: она сама монтирует диск,

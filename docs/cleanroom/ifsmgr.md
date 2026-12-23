@@ -70,7 +70,11 @@ depend on sizes:
   `IFSMgr_Get_Version` returns 22h in EAX with the carry clear.
 - Register-based services: `IFSMgr_Get_Version`, `IFSMgr_Get_DOSTime`
   (date in the high word of EAX, time in the low, EDX the milliseconds
-  in the two-second step), `IFSMgr_Get_DOSTimeRounded`,
+  in the two-second step), `IFSMgr_Get_DOSTimeRounded` (EAX points to
+  three dwords to fill: the time one two-second step ahead, the time,
+  and the hundredths of a second in its step, 0 to 199; VFAT stores the
+  first as the time of the last write and the others as the creation
+  time, observed on Windows 98 SE),
   `IFSMgr_Ring0_FileIO`, `IFSMgr_Ring0GetDriveInfo` (EDX the drive, carry
   clear for ours), `IFSMgr_RunScheduledEvents`. All others are C calls.
 - Services not in this list log their first call and fail (the VMM's
@@ -235,6 +239,17 @@ Every call builds an IOREQ in IFSMgr's memory:
   `UFLG_NT_DOS` match `*` (any run) and `?` (one character) without
   regard to case, with the DOS exceptions the guide lists: `*.*` matches
   every name and a pattern ending in a dot matches names without one.
+- `IFSMgr_GetConversionTablePtrs` returns the address of a count (6) and
+  six pointers: Unicode to ANSI and OEM, ANSI and OEM to Unicode, the
+  upper-case deltas (words) and the upper-case index (a byte per
+  character). An index byte is the **byte offset** of the character's
+  delta. The first five deltas are 0. The offsets 0 to 8 reach only
+  those, and tell what an unchanged character may do in a name: 0 the
+  end, 1 `/` and `\`, 2 control characters and `":<>|`, 3 the space,
+  4 `*`, 5 `?`, 6 the period, 7 `+,;=[]`, 8 any other. Read from the
+  tables of Windows 98 SE. Without the kinds VFAT takes `Mixed.Txt` for a
+  name without a long form: a search gives `MIXED.TXT`, and deleting the
+  file leaves its long name entry on the disk.
 - `IFSMgr_ParseOneElement` gives an element's path flags, -1 for a
   separator; `IFSMgr_FSDParsePath` parses `ir_data` into `ir_ppath`
   (allocated when it holds 0FFFFFBBBh) and returns the flags.
@@ -255,7 +270,9 @@ The block cache service FSDs use for their buffers (`vcache.h`), with
   handle and EAX its buffer, carry set when the block was not there
   (made, with `Create`). A new block takes a free one or the least
   recently used one that is not held, after its owner's discard handler
-  (ESI the handle, AL `VC_DISCARD`) has had it.
+  (ESI the handle, AL `VC_DISCARD`) has had it. A block whose dirty flag
+  is set is not taken: VFAT's handler only forgets a block, so taking one
+  loses what the program wrote.
 - `FreeBlock`, `MakeMRU`, `MakeLRU`, `MakeMedian`, `RemoveFromLRU`,
   `Hold`, `Unhold` (ZF when the last hold went), `TestHold`, `Enum`,
   `GetStats`, `SwapBuffers`, `GetSize`, `CheckAvail` as in the header.
@@ -302,9 +319,22 @@ reopens `Long name from Win32.txt`, `Sub Dir\inner file.txt` and
 `BIG.BIN` (1,000 + 40,000 + 29,000 bytes, byte i = 65 + i % 23).
 Both runs passed. DOS reads both lines and `LONGNA~1.TXT`. After a DOS
 disk reset (INT 21h AH=0Dh), a second win98rw boot reads them again and
-reads `SUBDIR~1\INNERF~1.TXT`. Directory dates on win98rw are wrong.
-Short-only names repeat as alternate names where SE leaves the field
-empty. This check does not cover FAT32 or a VFAT boot disk.
+reads `SUBDIR~1\INNERF~1.TXT`.
+
+The later [FAT12, FAT16 and FAT32 comparison](fatfsd.md#fat12-and-fat32)
+found and closed these differences: large files lost data in the block
+cache, dates were wrong, `Mixed.Txt` was listed in upper case, deleted
+files left long name entries, and the last changes were not written when
+the machine went off, slept or handed itself to a DOS game. A VFAT boot
+disk is not covered.
+
+Free space: `VFN_GETDISKINFO` with `ir_options` 1, `ir_length` 2Ch and
+`ir_data` at the structure of INT 21h AX=7303h gives FAT32's real
+clusters. The plain call joins them until the number fits in 16 bits.
+VFAT answers 52h to a new directory both on a full disk and in a full
+root directory. IFSMgr passes 70h on when no cluster is free, 5
+otherwise. A data write that ends in 27h or 70h is a count of 0 for
+programs and stays an error for ring 0.
 
 A ring-0 probe on SE distinguished the name services. For `G04` (six
 input bytes), 49h writes eleven space-padded WCHARs and returns 22.
@@ -314,7 +344,8 @@ containing a space gives zero and a null first byte. Writing WCHARs for
 48h returns the dotted name's length in bytes. 6Eh returns one for a
 lossless conversion. 45h creates a Unicode basis (flags 1 for shortening,
 2 for substitution, 4 for case change), 46h and 47h handle numeric tails.
-51h supplies both pairs of code page tables and the uppercase tables.
+51h supplies both pairs of code page tables and the uppercase tables
+([section 7](#7-services-for-fsds)).
 
 PAGESWAP (07h) and PERF (48h) answer version 0400h as on SE. The
 optional PERF service 1 request is declined. No counters are installed.

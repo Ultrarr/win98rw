@@ -877,6 +877,25 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     fi
 done
 
+# FAT12 and FAT32 on a second disk, by the kernel's file system and by the
+# FSD: names, aliases, times, a full disk, a second boot, fsck.fat
+for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
+    set -- $p
+    if [[ $1 == pentium,* ]]; then
+        want main || continue
+    else
+        want system || continue
+    fi
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$1") < cpu_level )) && continue
+    if B="$b" QEMU="$qemu" "$root/scripts/fatvol.sh" "$logs" "$1" "$2"; then
+        echo "PASS fatvol-${1%%,*}"; summary+="fatvol-${1%%,*} 1/1  "
+    else
+        echo "FAIL fatvol-${1%%,*}"; summary+="fatvol-${1%%,*} 0/1  "; fail=1
+        tail -n 60 "$logs/fatvol-${1%%,*}-"*.log
+    fi
+done
+
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the
 # partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
 # ring-0 file calls there and on C: (ifs.img) and VCACHE; IFSDOS and IFSW32
