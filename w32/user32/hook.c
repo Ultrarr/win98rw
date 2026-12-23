@@ -655,19 +655,6 @@ EXPORT BOOL WINAPI AnimateWindow(HWND h, DWORD t, DWORD f)
 
 /* ------------------------------------------------- odds and ends */
 
-EXPORT int WINAPI DrawTextW(HDC dc, LPCWSTR s, int n, LPRECT r, UINT fmt)
-{
-    if (!s)
-        return 0;
-    if (n < 0)
-        for (n = 0; s[n]; n++)
-            ;
-    char b[1024];
-    int k = n ? WideCharToMultiByte(CP_ACP, 0, s, n, b, sizeof b - 1, NULL, NULL) : 0;
-    b[k > 0 ? k : 0] = 0;
-    return DrawTextA(dc, b, -1, r, fmt & ~DT_MODIFYSTRING);
-}
-
 /* there is no help viewer */
 EXPORT BOOL WINAPI WinHelpA(HWND h, LPCSTR file, UINT cmd, ULONG_PTR data) { return cmd == HELP_QUIT; }
 
