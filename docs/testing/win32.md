@@ -1391,7 +1391,7 @@ its copy in `C:\`. Results: [pauses](../BENCH.md#h08b-text-conversions),
 
 `make CPU=486 B=build images build/WNDGAP.EXE`, then `scripts/wndgap.sh`,
 about 20 s, with the settings of `callgap.sh`.
-[WNDGAP](../../tools/diskbg/wndgap.c) runs 39 USER32 operations alone and
+[WNDGAP](../../tools/diskbg/wndgap.c) runs 43 USER32 operations alone and
 then next to a busy peer process: texts in an EDIT control, a list of
 1000 strings, 100 controls, whole windows, messages, text functions, drawing. For each it
 prints the time alone and in company, the longest gap of the peer and the
@@ -1428,6 +1428,25 @@ and used handles. After each case the pixels show the children where they are an
 nothing where they were. A hundred children in one batch may erase their parent once.
 `make build/DEFERTST.EXE` builds these checks alone. On SE run it from StartUp
 or `run=` and require `DEFERTST: PASS`. [Results](../BENCH.md#enddeferwindowpos).
+
+GUITEST check 220 ([moves.c](../../tests/guitest/moves.c), alone `make build/MOVETEST.EXE`) records which pixels of a
+moved window go along: the messages with their regions, the update regions after the call, and the pixels before and
+after the painting. Each case runs as a batch, by `SetWindowPos` and by `MoveWindow`, with and without `WS_CLIPCHILDREN`,
+`WS_CLIPSIBLINGS` and `CS_HREDRAW | CS_VREDRAW`. The last group compares the picture of a hundred children. Its
+checksums are of Windows 98 SE, whose rules for a batch are:
+
+- All windows go to their new places first, then their pixels are copied in the order of the batch. A pixel is not kept when
+  an earlier window of the batch has put its own over it, nor where such a window was before.
+- What all of them uncovered is invalidated once, after that: the `WM_NCPAINT` of each window brings the whole region.
+- No pixel is kept where a parent without `WS_CLIPCHILDREN` has something to paint, since it will draw over the child. Such
+  a parent is not erased before the call returns either. This holds for a single move too.
+- An entry for a window that is in the batch already does nothing if it asked for the place and size that the window had
+  before the call.
+- Top-level windows follow the same rules.
+
+Not copied: under a parent with children that lie on each other SE leaves old pixels of a child in a window placed with
+`SWP_NOCOPYBITS`, win98rw draws it all. A region of more than 96 rectangles gets coarser here, so that
+more is painted than on SE, 18 of 100 children that moved a little. [Results](../BENCH.md#pixels-that-go-along).
 
 ### Pauses in drawing
 
@@ -1665,7 +1684,7 @@ The update region:
 
 - A window has one of its own. It can include the frame, and is a real region: two corners are two rectangles.
 - `GetUpdateRect` and `GetUpdateRgn` give the part of the client area that the client areas of its parents and the screen
-  leave of it. When the region covers all of that part, the whole window counts as invalid, frame included: none of its
+  leave of it. When its rectangles together cover all of that part, the whole window counts as invalid, frame included: none of its
   pixels go along when it moves.
 - Invalidating a window also invalidates the children there, frame and background too, unless it has
   `WS_CLIPCHILDREN`. `RDW_ALLCHILDREN` and `RDW_NOCHILDREN` override this.

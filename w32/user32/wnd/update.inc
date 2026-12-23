@@ -20,7 +20,7 @@ static void upd_get(const struct wnd *w, struct rl *l)
 static void upd_clear(struct wnd *w)
 {
     w->upd.n = 0;
-    w->upd.whole = 0;
+    w->upd.whole = w->upd.tight = 0;
 }
 
 static int rc_covers(const RECT *a, const RECT *b)
@@ -64,6 +64,8 @@ static void upd_set(struct wnd *w, const struct rl *l)
     }
     w->upd.whole = 0;
     w->upd.n = (short)n;
+    if (n <= RL_MAX / 2)
+        w->upd.tight = 0;
     if (n > 1)
         memcpy(w->upd.r, l->r, (unsigned)n * sizeof(RECT));
     else if (n)
@@ -77,21 +79,105 @@ void upd_window_gone(struct wnd *w)
     w->upd.cap = w->upd.n = 0;
 }
 
-static void __attribute__((noinline)) upd_union(struct wnd *w, const struct rl *l, const RECT *all)
+/* do the rectangles, none of them on another, cover all of it? */
+static int rl_covers(const struct rl *l, const RECT *all)
 {
-    struct rl u;
-    upd_get(w, &u);
-    rl_add(&u, l);
-    rl_merge(&u, w->upd.n);
     RECT x;
     int left = (all->right - all->left) * (all->bottom - all->top);
-    for (int i = 0; i < u.n; i++)       /* none is on another */
-        if (rc_and(&x, all, &u.r[i]))
+    for (int i = 0; i < l->n; i++)
+        if (rc_and(&x, all, &l->r[i]))
             left -= (x.right - x.left) * (x.bottom - x.top);
-    if (left > 0)
-        upd_set(w, &u);
-    else
+    return left <= 0;
+}
+
+/* A region (screen coordinates) becomes invalid in w and, unless w has
+ * WS_CLIPCHILDREN, in its children. These always hear WM_NCPAINT and
+ * WM_ERASEBKGND for it; w only as asked. */
+enum {
+    INV_ERASE = 1, INV_NC = 2, INV_INTERNAL = 4,
+    INV_ALL = 8,                        /* the children also under WS_CLIPCHILDREN */
+    INV_ALONE = 16,                     /* no children */
+    INV_CUT = 32                        /* a parent with WS_CLIPCHILDREN shares it out: what a child with
+                                         * WS_CLIPSIBLINGS takes is not for those under it, nor for the parent */
+};
+#define INV_EXPOSE (INV_ERASE | INV_ALL | INV_CUT)
+
+/* Fewer rectangles for a little more of w: two of the same height, or
+ * width, with less than their own size between them become one, unless a
+ * child or a part of another rectangle would come into it. The rest of a
+ * grid of controls that moved is such a row for each line of it. */
+static void __attribute__((noinline)) upd_loosen(const struct wnd *w, struct rl *l)
+{
+    for (int i = 0; i < l->n; i++)
+        for (int j = i + 1; j < l->n; j++) {
+            const RECT *a = &l->r[i], *b = &l->r[j];
+            RECT box;
+            int gap, size;
+            if (a->top == b->top && a->bottom == b->bottom) {
+                gap = a->left < b->left ? b->left - a->right : a->left - b->right;
+                size = a->right - a->left < b->right - b->left ? a->right - a->left : b->right - b->left;
+            } else if (a->left == b->left && a->right == b->right) {
+                gap = a->top < b->top ? b->top - a->bottom : a->top - b->bottom;
+                size = a->bottom - a->top < b->bottom - b->top ? a->bottom - a->top : b->bottom - b->top;
+            } else
+                continue;
+            if (gap >= size)
+                continue;
+            rc_union(&box, a, b);
+            int k = 0;
+            while (k < l->n && (k == i || k == j || !rc_meet(&box, &l->r[k])))
+                k++;
+            const struct wnd *c = w->child;
+            while (c && !(ISVIS(c) && rc_meet(&box, &c->wr)))
+                c = c->next;
+            if (k < l->n || c)
+                continue;
+            l->r[i] = box;
+            l->r[j] = l->r[--l->n];
+            j = i;
+        }
+}
+
+static void inv_walk(struct wnd *w, const struct rl *r, const RECT *reach, int f);
+
+/* There were too many rectangles for a list since rl_lost was lost: the last
+ * one in l has grown. A parent that does not clip its children will draw
+ * over those in it. */
+static void __attribute__((noinline)) upd_grown(struct wnd *w, unsigned lost, const RECT *last)
+{
+    if (rl_lost == lost || (w->style & WS_CLIPCHILDREN) || w == desktop || w->iconic)
+        return;
+    RECT in = reach_in(w), x;
+    for (struct wnd *c = w->child; c; c = c->next)
+        if (ISVIS(c) && rc_and(&x, last, &c->wr) && rc_and(&x, &x, &in)) {
+            struct rl l;
+            rl_set(&l, &x);
+            inv_walk(c, &l, &in, INV_EXPOSE | INV_NC);
+        }
+}
+
+static void __attribute__((noinline)) upd_union(struct wnd *w, const struct rl *l, const RECT *all)
+{
+    struct rl u, few;
+    int first = w->upd.n;
+    unsigned lost = rl_lost;
+    upd_get(w, &u);
+    if (u.n + l->n > RL_MAX && !w->upd.tight) {
+        upd_loosen(w, &u);
+        w->upd.tight = u.n > first - first / 4;     /* it takes long: not each time for nothing */
+        rl_copy(&few, l);
+        upd_loosen(w, &few);
+        l = &few;
+        first = u.n;
+    }
+    rl_add(&u, l);
+    RECT last = u.r[RL_MAX - 1];
+    rl_merge(&u, first);
+    if (rl_covers(&u, all))
         upd_set_whole(w);
+    else
+        upd_set(w, &u);
+    upd_grown(w, lost, &last);
 }
 
 /* reach: reach_in(the parent). All of the client area that can be seen
@@ -102,11 +188,10 @@ static void upd_add(struct wnd *w, const struct rl *l, const RECT *reach)
     if (w->upd.whole || !rc_and(&all, &w->wr, reach))
         return;
     rc_and(&all, &all, &w->cr);
-    for (int i = 0; i < l->n; i++)
-        if (rc_covers(&l->r[i], &all)) {
-            upd_set_whole(w);
-            return;
-        }
+    if (l->n && rl_covers(l, &all)) {
+        upd_set_whole(w);
+        return;
+    }
     if (!w->upd.n || (l->n == 1 && w->upd.n == 1 && rc_covers(&l->r[0], &w->upd.box)))
         upd_set(w, l);
     else if (l->n != 1 || w->upd.n != 1 || !rc_covers(&w->upd.box, &l->r[0]))
@@ -177,20 +262,6 @@ static int upd_meets(const struct wnd *w, const RECT *r)
 
 static int upd_pending(const struct wnd *w) { return w->upd.n || w->upd.internal; }
 
-/* A region (screen coordinates) becomes invalid in w and, unless w has
- * WS_CLIPCHILDREN, in its children. These always hear WM_NCPAINT and
- * WM_ERASEBKGND for it; w only as asked. */
-enum {
-    INV_ERASE = 1, INV_NC = 2, INV_INTERNAL = 4,
-    INV_ALL = 8,                        /* the children also under WS_CLIPCHILDREN */
-    INV_ALONE = 16,                     /* no children */
-    INV_CUT = 32                        /* a parent with WS_CLIPCHILDREN shares it out: what a child with
-                                         * WS_CLIPSIBLINGS takes is not for those under it, nor for the parent */
-};
-#define INV_EXPOSE (INV_ERASE | INV_ALL | INV_CUT)
-
-static void inv_walk(struct wnd *w, const struct rl *r, const RECT *reach, int f);
-
 static int rl_meets(const struct rl *l, const RECT *r)
 {
     for (int i = 0; i < l->n; i++)
@@ -216,11 +287,12 @@ static void inv_self(struct wnd *w, const struct rl *r, const RECT *reach, int f
 static void __attribute__((noinline)) inv_share(struct wnd *w, const struct rl *r, const RECT *reach, int f)
 {
     struct rl left;
-    RECT in, x;
+    RECT in, x, box;
     rl_copy(&left, r);
-    int any = rc_and(&in, reach, &w->cr);
+    rl_box(r, &box);
+    int any = rc_and(&in, reach, &w->cr) && rc_and(&box, &box, &in);
     for (struct wnd *c = w->child; c && left.n && any; c = c->next)
-        if (ISVIS(c) && rc_and(&x, &in, &c->wr) && rl_meets(&left, &x)) {
+        if (rc_meet(&box, &c->wr) && ISVIS(c) && rc_and(&x, &in, &c->wr) && rl_meets(&left, &x)) {
             inv_walk(c, &left, &in, f | INV_ERASE | INV_NC);
             if (covers(c) && (w == desktop || (c->style & WS_CLIPSIBLINGS)))
                 rl_sub(&left, w == desktop ? &c->wr : &x);     /* the frame of w stays w's */

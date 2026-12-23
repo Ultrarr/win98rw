@@ -493,8 +493,9 @@ a single long call. Not started, with the longest gap on the 486:
 
 - **`EndDeferWindowPos` for 100 controls** (2.4 s): Done ([#574](https://github.com/Ultrarr/win98rw/pull/574)). [The batch is
   now one operation](../BENCH.md#enddeferwindowpos), 57 ms where SE needs 280 ms, with
-  SE's order of messages. It still lets nobody run inside. Left: SE copies the
-  pixels of a child that only moved and keeps it valid, we paint it again.
+  SE's order of messages. It still lets nobody run inside. The pixels of a child that only
+  moved: Done ([#NNN](https://github.com/Ultrarr/win98rw/pull/NNN)). [They are copied as on
+  SE](../BENCH.md#pixels-that-go-along), and the longest gap is SE's 111 ms.
 - **One long call**: `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
   conversions [got faster](../BENCH.md#speed-of-text-calls)), the first painting of 100 controls (118 ms).
   Less work helps the first more than a switch inside it. The text calls
