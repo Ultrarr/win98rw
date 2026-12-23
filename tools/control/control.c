@@ -663,13 +663,18 @@ static void choose_update(HWND h)
     }
     update_models = drv_models(update_ctx.inf, &count);
     const char *id = cpl_hardware_id(gen_id);
-    if (id && *id && strlen(id) < sizeof update_id)
-        pending = drv_find(update_models, count, id);
+    /* an enumerated device has several, the best first */
+    for (size_t n; id && *id && !pending; id += n + (id[n] == ',')) {
+        n = strcspn(id, ",");
+        if (!n || n >= sizeof update_id)
+            continue;
+        snprintf(update_id, sizeof update_id, "%.*s", (int)n, id);
+        pending = drv_find(update_models, count, update_id);
+    }
     if (!pending) {
         SetDlgItemTextA(h, 100, T(S_DM_MISMATCH));
         return;
     }
-    strcpy(update_id, id);       /* drv_install reloads the registry */
     snprintf(preview, sizeof preview, T(S_DM_PENDING), pending->desc, update_id);
     SetDlgItemTextA(h, 100, preview);
 }
@@ -1210,7 +1215,7 @@ static void devmgr_page(void)
  * confirms first. 1 if removed. */
 static int devmgr_remove(int i, int ask)
 {
-    char b[300], id[96];
+    char b[400], id[200];
     if (i < 0 || i >= ndevs) {
         say(T(S_DM_PICK));
         return 0;

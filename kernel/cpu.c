@@ -273,7 +273,10 @@ static void dispatch(struct regs *r)
         vm_irq_kernel(irq);
         return;
     }
-    if (r->vec == 7 && (from_v86 || from_client) && vm_nm(r))
+    /* a VxD that uses the FPU saves the state it finds: the running VM's
+     * (the kernel's own code has no FPU instruction that can come here) */
+    int from_vxd = !from_v86 && !from_client && r->eip >= KBASE && r->eip >= (u32)_kernel_end;
+    if (r->vec == 7 && (from_v86 || from_client || from_vxd) && vm_nm(r))
         return;
     if (from_client && dpmi_trap(r))
         return;

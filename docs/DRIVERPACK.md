@@ -185,8 +185,16 @@ After you add drivers to `C:\DRIVERS`, run `DRVINST /X C:\DRIVERS`.
   built-in sound chips of the notebooks are found this way. Setting
   `W98RW_NOPNPBIOS=1` skips the PnP BIOS.
 
-Cards that only ISA Plug and Play isolation would find (an ISA sound card
-in a desktop) are not found yet; `DRVINST /F /H` takes their ids by hand.
+- **ISA Plug and Play**: the kernel isolates the cards at boot and has a
+  node for each of their functions ([cleanroom/isapnp.md](cleanroom/isapnp.md));
+  the ids are those of its hardware key, such as `*YMH0021`.
+- **Functions that a card's driver makes devices for** (`VIRTUAL\...`,
+  `MF\...`: Sound Blaster emulation, joystick, MIDI port). They exist only
+  after that driver has started. Installing a driver of class `MEDIA` or
+  `MultiFunction` therefore writes `DRVINST /F /A /C` to `RunOnce`: at the
+  next start it installs the pack's drivers for these functions alone and
+  starts them without another restart. Run it by hand if the desktop is
+  not used.
 
 `/H` gives devices instead of the computer's, for tests and on the host:
 `/H PCI:1013:00D6` (vendor and device, optionally `:subsys:rev:class` in

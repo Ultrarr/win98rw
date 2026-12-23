@@ -11,6 +11,7 @@ specification together with its code.
 | [cleanroom/vxd-services.md](vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA; what display and sound VxDs link to: page services, events and time-outs, the SHELL, VWIN32, VTD, VKD, VMD, NTKERN and DirectDraw devices; fault and NMI handlers, V86 pages, time slices (`kernel/vxdldr.c`, `v86mmgr.c`, `vmmpage.c`, `vmmev.c`, `vmmfault.c`, `vmmv86.c`, `vmmsched.c`, `vxdsys.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
 | [cleanroom/vdd.md](vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
 | [cleanroom/configmg.md](configmg.md) | CONFIGMG: the PCI display devnode, the 16-bit protected mode API, disabled devices, the device status and resources CFGMGR32 gives programs (`kernel/configmg.c`, `w32/cfgmgr32/`) |
+| [cleanroom/isapnp.md](isapnp.md) | ISA Plug and Play: isolation, resource data, the nodes and their configurations as on SE (`kernel/isapnp.c`) |
 | [cleanroom/disk.md](disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
 | [cleanroom/ifsmgr.md](ifsmgr.md) | IFSMgr and VCACHE for file system drivers: registration and mounting, requests and parsed paths, Win32, DOS and ring-0 callers, hooks, events, the cache blocks (`kernel/ifsmgr.c`, `vcache.c`, `ifs.h`) |
 | [cleanroom/ems.md](ems.md) | LIM EMS 4.0 (INT 67h) as the kernel gives it, the `EMMXXXX0` device, upper memory blocks in DOS's memory chain (`kernel/ems.c`) |

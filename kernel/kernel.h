@@ -594,7 +594,7 @@ int dpmi_video_lock(u32 pg, u32 n);
 void dpmi_video_gart(u32 lin, u32 n, u32 dev);
 void dpmi_video_unlock(u32 pg, u32 n);
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
-int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */
+int vmm_pm_api_slot(u32 dev, const char *name); /* name: for id 0; -1 if the device has no PM API */
 void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off);
 void dpmi_set_pm_vec(u8 v, u16 sel, u32 off);
 void vmm_pm_callback(struct regs *r, u32 i);    /* vmm.c */
@@ -606,7 +606,7 @@ int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_preempt(struct regs *r, u32 now);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
-int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client */
+int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client: 1, a 32-bit one: 3 */
 void dpmi_vm_switch(struct vm *next);       /* vm.c: next runs now */
 u64 dpmi_vm_pages(const struct vm *v);    /* EDX:EAX = not present : allocated */
 void dpmi_vm_exit(struct vm *v);            /* vm.c: VM v ends (the running one) */

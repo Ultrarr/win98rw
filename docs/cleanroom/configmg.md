@@ -453,9 +453,12 @@ to the VxD its driver key names:
    may name several VxDs, separated by commas or blanks (Creative's
    SBPCI128 has two). All are loaded in that order and each gets
    `PNP_NEW_DEVNODE`; `CONFIG_START` goes to the one that registered.
+   `*CONFIGMG` is CONFIGMG itself: the VxDs are then in `DeviceDriver`,
+   and there need not be any (Aureal's Vortex).
 3. `CONFIG_FILTER` to the driver that registered (`Register_Device_Driver`)
-   and to the enumerators above it.
-4. Resources: the first basic configuration, by priority, all of whose
+   and to the enumerators above it. Before that every basic configuration
+   is copied into a filtered one, which the filter may change.
+4. Resources: the first filtered configuration, by priority, all of whose
    descriptors can be met becomes the allocated one. None:
    `CM_PROB_NORMAL_CONFLICT`.
 5. `CONFIG_START` with sub-function 1 (`CONFIG_START_FIRST_START`). A
@@ -464,15 +467,39 @@ to the VxD its driver key names:
 6. At the end of the boot, running nodes that a driver made get
    `CONFIG_BEGIN_PNP_MODE` (13h).
 
+7. `CONFIG_ENUMERATE` when the driver registered as an enumerator. The
+   node the call is about (`dnAboutDevNode`) is the enumerator's own:
+   Aureal's VxD makes no child otherwise.
+
 A driver that registers a second time for a running node is started at
 once, inside `Register_Device_Driver`, with sub-function 0 (SE).
+
+**Names of children.** A name with one backslash (`VIRTUAL\SSC-SBEmu`) has
+no instance; the node gets its parent's id for one, `&` for the
+backslashes, all in capitals. Its hardware key gets `HardwareID` = the
+name without the instance and `Capabilities` = 14 00 00 00 when the
+driver writes none.
+
+**Functions listed in the registry.** With `Enumerator` = `*CONFIGMG` in
+the driver key CONFIGMG makes the children: for `Child0000`, `Child0001`…
+below the parent's hardware key a node `MF\CHILDnnnn\<parent's id>` with
+that key's `HardwareID`. `ResourceMap` holds the numbers of the parent's
+resources the child gets, the IRQ counted first. `MFFlags` and
+`VaryingResourceMap` (parts of a range) are not read.
+
+**A driver installed later.** `DRVINST` starts such a node at once with
+vendor API 44Bh (`Setup_DevNode`, EBX = node); the VxD is then read
+through the kernel's file system instead of DOS.
 
 **What is taken.** Memory: RAM, FEC00000h and up, the BARs of all PCI
 functions and what nodes were given. Ports: the PC's own (DMA, PIC,
 timer, keyboard, IDE, VGA, floppy, PCI configuration), the serial and
 parallel ports of the BIOS data area, BARs and nodes. IRQ: 0, 1, 2, 6, 8,
 12–15, the serial ports', PCI lines (shareable) and nodes. DMA: 2, 4 and
-nodes. The size of a BAR is guessed from its alignment, at most 64 MiB
+nodes. A line is shared only between users that are all shareable
+(`IRQ_DES` flags bit 0) and triggered the same way (bit 1: level). On SE
+the ports of a CM8338 that asked for IRQ 5 shareable but edge triggered
+got the next configuration's line when a PCI card had 5. The size of a BAR is guessed from its alignment, at most 64 MiB
 or 256 ports, because a device in use must not have its BAR written to
 (our choice).
 
@@ -507,7 +534,8 @@ the first two: SE asks the driver and goes on.
   hardware key, separated by commas, once each.
 - `Set_Bus_Info` and `Get_Bus_Info`: a type and any number of bytes.
   Too small a buffer is no error: the size needed comes back and nothing is
-  copied. A PCI function has type 4 and 4 bytes, bus and device/function.
+  copied. A PCI function has type 4 and 4 bytes, bus and device/function;
+  an ISA Plug and Play device [type 10h](isapnp.md#3-the-nodes-as-on-se).
 - `Get_HW_Prof_Flags`, `Set_HW_Prof_Flags`: `CSConfigFlags` of the device
   in a profile, 0 being the current one. No value: 0.
 - `Read_Registry_Log_Confs` succeeds without adding anything. Windows'

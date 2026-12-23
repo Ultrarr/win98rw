@@ -146,9 +146,35 @@ What these drivers needed from win98rw:
 - [a task database](../cleanroom/win16-thunks.md#3-win16-entry-points-of-a-thunked-dll)
   behind the task handle (Savage4).
 
-Not covered: the DOS and gameport child devices of SBPCI128, CM8338 and
-ES1370 (`VIRTUAL\*`) stay without a driver; Vortex 2 needs its child
-nodes installed and AD1816 needs ISA Plug and Play enumeration.
+### ISA Plug and Play and cards with several functions
+
+The same day, with [ISA Plug and Play](../cleanroom/isapnp.md) and
+[child nodes](../cleanroom/configmg.md#7-nodes-at-work), and with Windows
+98 SE on the same virtual machine: a probe compared the names, ids and
+resources of the nodes, and the wave position after a pause.
+
+| Card in 86Box | Pack folder | Functions | Result |
+|---|---|---|---|
+| `ymf719` | `[SND]_yamaha_opl3sax` | sound, joystick | SNDTEST and DSTEST pass |
+| `ess_es1868` | `[SND]_ess_isa_all` | control, sound; joystick and IDE have no driver in the pack | DSTEST passes. SNDTEST stops at check 44: the driver holds the position for up to 55 ms after `waveOutRestart`, to the millisecond as on SE |
+| `ad1816` | `[SND]_analog_devices_ad1815_ad1816` | sound, MPU-401, joystick | SNDTEST passes. DSTEST stops at check 42: a 300 ms one-shot ends after 590 ms (SE: 700 ms) |
+| `cs4236b` | `[SND]_crystal_cs423x` | sound, joystick, control, MPU-401 | SNDTEST passes, DSTEST stops at check 42 |
+| `guspnp` | `[SND]_gus_pnp` | sound, Sound Blaster, MPU-401 | SNDTEST and DSTEST pass. SE's own first start left the card without resources (problem 15), so there is nothing to compare |
+| `cmi8338` | `[SND]_cmedia_cm8338` | Sound Blaster, joystick, DOS box | SNDTEST passes, DSTEST as above |
+| `vortex2` | `[SND]_aureal_vortex_2` | `MF\CHILD0000`; joystick, MPU-401, Sound Blaster | SNDTEST and DSTEST pass; the driver writes the same registers as on SE |
+
+What they needed from win98rw besides the nodes:
+
+- [shared IRQs](../cleanroom/vxd-services.md#83-several-vxds-on-one-irq)
+  (Vortex 2);
+- what [sound VxDs take for granted](../cleanroom/vxd-services.md#247-what-sound-vxds-take-for-granted):
+  the FPU and the PM API of a VxD without an id (Vortex 2), the client's
+  mode in `CB_VM_Status` and INT 21h while the Win16 driver runs
+  (UltraSound);
+- a DMA buffer for a VxD that asks for the first megabyte (UltraSound).
+
+QEMU emulates none of these cards. The functions of SBPCI128 were not run
+again.
 
 ### 3dfx Banshee and Voodoo 3
 

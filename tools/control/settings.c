@@ -285,6 +285,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(VCPI, GEN, 1, "ON|OFF", 0),
     CH(APM, GEN, 1, "ON|OFF", 0),
     CH(GART, GEN, 1, "AUTO|ON|OFF", 0),
+    CH(ISAPNP, GEN, 1, "ON|OFF", 0),
     /* programs, read when one starts */
     CH(DOSRUN, GEN, 0, "AUTO|RAM|DISK|OFF", 3),
     CH(VMDPMI, GEN, 1, "ON|OFF", 0),
@@ -440,7 +441,7 @@ const char *cpl_class_value(const char *cls, const char *name)
 
 static struct rkey *enum_key(const char *id, int create)
 {
-    char p[200];
+    char p[240];
     snprintf(p, sizeof p, "HKLM\\Enum\\%s", id);
     return reg_open_path(p, create);
 }
@@ -458,7 +459,7 @@ const char *cpl_profile(void)
 
 static struct rkey *profile_key(const char *id, int create)
 {
-    char p[200];
+    char p[240];
     snprintf(p, sizeof p, DISABLE_KEY "\\%s", id);
     return reg_open_path(p, create);
 }

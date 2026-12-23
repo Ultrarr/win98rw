@@ -16,6 +16,7 @@
 #include "inf.h"
 #include "install.h"
 #include "../../common/reg.h"
+#include "../../common/regstore.h"
 #include "../../common/stdvga.h"
 
 #define INDEX_NAME "DRVINDEX.TXT"
@@ -264,6 +265,41 @@ void hw_pnp_ids(struct hw_dev *d, const unsigned long *eisa, int n, int handle, 
     snprintf(d->what, sizeof d->what, "PnP BIOS %s %s", b, class_name(type));
 }
 
+/* the ids of a comma list */
+static void add_list(struct hw_dev *d, const char *s)
+{
+    while (s && *s) {
+        size_t n = strcspn(s, ",");
+        char b[sizeof d->ids[0]];
+        while (n && *s == ' ')
+            s++, n--;
+        snprintf(b, sizeof b, "%.*s", (int)n, s);
+        if (n && n < sizeof b)
+            add_id(d, b);
+        s += n;
+        if (*s)
+            s++;
+    }
+}
+
+void hw_node_ids(struct hw_dev *d, const char *key, const char *hw, const char *compat, const char *desc)
+{
+    memset(d, 0, sizeof *d);
+    snprintf(d->instance, sizeof d->instance, "%s", key);
+    add_list(d, hw);
+    if (!d->nids) {
+        char b[sizeof d->instance];
+        snprintf(b, sizeof b, "%s", key);
+        char *s = strrchr(b, '\\');     /* without the instance */
+        if (s && s != strchr(b, '\\'))
+            *s = 0;
+        add_list(d, b);
+    }
+    d->nhw = d->nids;
+    add_list(d, compat);
+    snprintf(d->what, sizeof d->what, "%s", desc && *desc ? desc : d->nids ? d->ids[0] : key);
+}
+
 int hw_from_text(struct hw_dev *d, const char *t)
 {
     if (!cfg_strnicmp(t, "PCI:", 4)) {
@@ -463,6 +499,29 @@ int drvpack_match(const char *pack, struct hw_dev *d, int n)
 
 /* ------------------------------------------------------------ install */
 
+/* A driver was installed for a device. The node of a function that another
+ * driver made is started now. A sound card's or a multi-function card's
+ * driver may make nodes for more functions when it starts, at the next
+ * boot: the pack is asked for their drivers then, before the desktop. */
+static void started(struct drv_ctx *c, const char *pack, const struct hw_dev *d, const char *cls)
+{
+#if defined(_WIN32) && defined(__i386__)
+    if (!c->windir || !c->windir[0] || c->windir[1] != ':' || !regstore_live())
+        return;
+    if (!cfg_stricmp(cls, "MEDIA") || !cfg_stricmp(cls, "MultiFunction")) {
+        char line[600];
+        snprintf(line, sizeof line, "\"%sDRVINST.EXE\" /F /A /C /Q \"%s\"", c->windir, pack);
+        struct rkey *k = reg_open(reg_predef(HKEY_LOCAL_MACHINE),
+                                  "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce", 1);
+        if (k && !reg_set_str(k, "DriverPack", line))
+            drv_reg_save(c->windir);
+    }
+    hw_start_node(d->instance);
+#else
+    (void)c; (void)pack; (void)d; (void)cls;
+#endif
+}
+
 const char *drvpack_install(struct drv_ctx *c, const char *pack, struct hw_dev *d, int k,
                             char *key, int keycap)
 {
@@ -491,8 +550,10 @@ const char *drvpack_install(struct drv_ctx *c, const char *pack, struct hw_dev *
         c->copied = c->missing = 0;
         err = drv_install(c, mod, m->id, key, keycap);
         c->instance = keep;
-        if (!err)
+        if (!err) {
             snprintf(d->driver, sizeof d->driver, "%s", key);
+            started(c, pack, d, m->cls);
+        }
     }
     free(mods);
     inf_free(inf);
