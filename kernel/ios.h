@@ -209,6 +209,7 @@ _Static_assert(sizeof(struct dcb) == 0x12B, "DCB");
 #define DCB_type_floppy 0x0A
 #define DCB_BUS_ESDI 0
 #define DCB_BUS_SCSI 1
+#define DCB_DEV2_ATAPI 2                    /* device_flags2: as ESDI_506.PDR marks an ATAPI drive */
 #define DCB_DEV_PHYSICAL 0x00008000u
 #define DCB_DEV_LOGICAL 0x00004000u
 #define DCB_DEV_MUST_CONFIGURE 0x00000400u
