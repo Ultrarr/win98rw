@@ -1345,6 +1345,8 @@ void __stdcall start(void)
         test_edit(w, inst);
         test_edits(w);
         test_fields();
+        test_field_menu();
+        test_clicks();
         DestroyWindow(w);
         finish("GUITEST: EDIT: PASS\r\n", 0);
     }
@@ -1668,6 +1670,8 @@ void __stdcall start(void)
     test_scrolls();
     test_edits(w);
     test_fields();
+    test_field_menu();
+    test_clicks();
     test_texts();
     test_commctl();
     test_strange(w);

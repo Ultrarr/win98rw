@@ -330,7 +330,7 @@ static void keys(int k)
     hold(VK_SHIFT, 1); key("shift-f8", VK_F8); hold(VK_SHIFT, 0); key("down", VK_DOWN); st();
     chr('f'); st(); chr('f'); st(); chr('A'); st(); chr('~'); st(); chr('1'); st();
     num("code", s(WM_GETDLGCODE, 0, 0));
-    is(12, modes[k].name);
+    is(11, modes[k].name);
     end();
 }
 
@@ -348,7 +348,7 @@ static void letters(void)
     s(LB_SETCURSEL, 5, 0); s(LB_SETCURSEL, (WPARAM)-1, 0); st(); chr('a'); st();
     s(LB_SETCURSEL, 2, 0); s(LB_SETCURSEL, (WPARAM)-1, 0); st(); key("down", VK_DOWN); st();
     s(LB_SETCURSEL, 2, 0); s(LB_SETCURSEL, (WPARAM)-1, 0); s(LB_SETCARETINDEX, 4, 0); key("up", VK_UP); st();
-    is(12, "letters");
+    is(11, "letters");
     end();
 }
 
@@ -366,7 +366,7 @@ static void wants(void)
             chr('g'); st();
             key("return", VK_RETURN); st();
             num("code", s(WM_GETDLGCODE, 0, 0));
-            is(13, o ? "wants keys, owner-drawn" : "wants keys");
+            is(14, o ? "wants keys, owner-drawn" : "wants keys");
             end();
         }
     vkey = chritem = -1;

@@ -792,6 +792,7 @@ static struct track {
     int sys;                        /* the system menu: the item left of the bar's first */
     HMENU sysm;
     UINT flags;
+    int mouse;                      /* the mouse selects, not a key */
     int done;
     UINT result;
 } *tk;
@@ -1097,7 +1098,8 @@ static void notify_select(int lv)
         return;
     }
     struct mitem *it = &m->it[l->sel];
-    UINT f = it->type | it->state | (it->sub ? MF_POPUP : 0) | (it->bmp ? MF_BITMAP : 0) | (tk->sys ? MF_SYSMENU : 0);
+    UINT f = it->type | it->state | (it->sub ? MF_POPUP : 0) | (it->bmp ? MF_BITMAP : 0) | (tk->sys ? MF_SYSMENU : 0) |
+             (tk->mouse ? MF_MOUSESELECT : 0);
     SendMessageA(tk->owner->h, WM_MENUSELECT, MAKEWPARAM(it->sub ? (UINT)l->sel : it->id, f), (LPARAM)l->m);
 }
 
@@ -1550,15 +1552,20 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
             ClientToScreen(m.hwnd, &p);
             UINT msg = m.message == WM_RBUTTONDOWN && (flags & TPM_RIGHTBUTTON) ? WM_LBUTTONDOWN :
                        m.message == WM_RBUTTONUP && (flags & TPM_RIGHTBUTTON) ? WM_LBUTTONUP : m.message;
+            t.mouse = 1;
             on_mouse(msg, p.x, p.y);
+            t.mouse = 0;
             break;
         }
         case WM_NCMOUSEMOVE: case WM_NCLBUTTONDOWN: case WM_NCLBUTTONUP: case WM_NCRBUTTONDOWN: case WM_NCRBUTTONUP:
+            t.mouse = 1;
             on_mouse(m.message - WM_NCMOUSEMOVE + WM_MOUSEMOVE, (short)LOWORD(m.lParam), (short)HIWORD(m.lParam));
+            t.mouse = 0;
             break;
         case WM_KEYDOWN: case WM_SYSKEYDOWN:
             on_key(m.message, (int)m.wParam);
-            TranslateMessage(&m);
+            if (!t.done)                /* the Enter that ends it is no character for the owner */
+                TranslateMessage(&m);
             break;
         case WM_CHAR: case WM_SYSCHAR:
             on_key(m.message, (int)(u8)m.wParam);
@@ -1569,7 +1576,10 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
             DispatchMessageA(&m);
         }
     }
-    capture_w = old_cap && W(old_cap->h) ? old_cap : NULL;
+    /* the window that had it heard that it is gone, so it does not come back */
+    int held = capture_w == owner;
+    if (held)
+        capture_w = NULL;
     int shown = bar || t.n > 0;
     close_from(0);
     t.l[0].sel = -1;
@@ -1577,9 +1587,11 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     if (W(oh)) {
         if (bar)
             bar_repaint(owner);
-        if (shown)
+        if (held)
+            SendMessageA(oh, WM_CAPTURECHANGED, 0, 0);
+        if (shown && W(oh))
             SendMessageA(oh, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
-        if (bar || !(flags & TPM_NONOTIFY))
+        if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
             SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
     }
     in_loop = NULL;

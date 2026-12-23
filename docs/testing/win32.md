@@ -1260,13 +1260,68 @@ Not copied: a limit above 65535, which SE cuts and we keep; Ctrl+A, which select
 on SE; the page of a horizontal scroll bar, which is several times the width on SE;
 `EM_SETMARGINS` on a text that is there, whose lines SE leaves broken for the old width; and
 the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control).
-SE also opens a menu with the right button (Undo, Cut, Copy, Paste, Delete, Select All). We have none yet.
 
 Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
 `test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
 things outside the control were fixed: messages posted to a destroyed window reached the next window
 with its handle, a program that ended with the clipboard open kept it closed to all others, and
 `AdjustWindowRect` counted a caption for style 0 (`user32:win` 5282 to 5015).
+
+### The menu of an EDIT control
+
+GUITEST check 12 ([fieldmenu.c](../../tests/guitest/fieldmenu.c)) opens the menu for 26 kinds of
+content and style, at several points, by messages and by real keys and clicks. It records the
+items, the place, and what the control and its parent hear. The checksums of its seven groups are those of Windows 98 SE.
+`make build/FLDMENU.EXE` builds the check alone. On SE run it from StartUp, require `FLDMENU: done` and
+compare the logs. The line after `every message` is for reading only and differs.
+
+- `WM_CONTEXTMENU` first gives the control the focus. The click moves neither the caret nor the selection.
+  The menu's top left corner is at the point, or in the middle of the window for the keys (`lParam` -1).
+- The items are Undo, Cut, Copy, Paste, Delete and Select All, in Russian if that is the user's language
+  ([lang.c](../../w32/user32/lang.c)).
+
+| Item | Number, sent to the control as a message | Can be chosen |
+|---|---|---|
+| Undo | `WM_UNDO` | as `EM_CANUNDO`, also when read-only |
+| Cut | `WM_CUT` | with a selection, not read-only |
+| Copy | `WM_COPY` | with a selection |
+| Paste | `WM_PASTE` | with text in the clipboard, not read-only |
+| Delete | `WM_CLEAR` | with a selection, not read-only |
+| Select All | 401h, sent as `EM_SETSEL` 0, -1 | unless all of it is selected, or there is no text |
+
+- In a password only Undo and Select All can be chosen. A multi-line control with `ES_PASSWORD` is none: it shows
+  and copies its text until `EM_SETPASSWORDCHAR`.
+- The control owns the menu with `TPM_NONOTIFY` and `TPM_RETURNCMD`: it hears `WM_MENUSELECT`, but no
+  `WM_INITMENUPOPUP` or `WM_COMMAND`. The right button chooses too.
+- Ctrl+X, C, V, Z, Shift+Delete, Shift+Insert, Ctrl+Insert and Alt+Backspace send the control the same messages, and
+  `WM_CUT` sends `WM_COPY`. A program that watches for those messages sees every way.
+
+Found on the way in every popup menu: the window that had the mouse captured does not get it back, the owner hears
+`WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that
+chooses an item no longer reaches the owner as a character (it would have been a new line here).
+
+Not copied: a clipboard with Unicode text alone enables Paste here, not on SE. SE opens the menu for
+the real menu key only. Here a `WM_KEYUP` with `VK_APPS` that a program sends does it too.
+
+### Buttons and the focus
+
+GUITEST check 13 ([clicks.c](../../tests/guitest/clicks.c), alone `make build/CLICKTST.EXE`) records what the nine kinds of
+buttons and their parent hear, against checksums of Windows 98 SE.
+
+- `BM_CLICK` is `WM_LBUTTONDOWN` and `WM_LBUTTONUP` at 0, 0. The button takes the focus, unless it is disabled. A disabled
+  one clicks all the same.
+- The mouse and the space bar capture the mouse and send `BM_SETSTATE` 1 and 0. An automatic button then sends itself
+  `BM_SETCHECK`. The capture ends, and `BN_CLICKED` comes last.
+- A radio button that gets the focus unchecked sends `BN_CLICKED` (after `BN_SETFOCUS`) and stays unchecked, automatic
+  or not. The mouse and Alt+letter do not add this one to the click.
+- An arrow key in a dialog also clicks an automatic radio button that is not checked, with `BM_CLICK`.
+- `BM_SETCHECK` takes 0 and 1, and 2 only for the three-state kinds. Push buttons and group boxes ignore it. `WM_NCHITTEST` of
+  a group box is `HTTRANSPARENT`.
+- `WM_INITDIALOG` of a dialog with `DS_CONTROL` has 0 in `wParam`, and TRUE does not move the focus.
+  Any other dialog without controls takes the focus itself.
+
+Not copied: SE never returns from `BM_CLICK` to a hidden or disabled automatic radio button, so the check leaves it out.
+Still different: `GetNextDlgTabItem` gives the first control on SE when none has a tab stop, and `NULL` here.
 
 ### DrawText
 
@@ -1367,7 +1422,7 @@ number as its text buffer or a submenu that is destroyed.
 
 ### List boxes and combo boxes
 
-GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11–14, 16, 18, 21–25, 58–60, 69 and 94) writes down
+GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down
 what a program sees of a LISTBOX and a COMBOBOX: notifications in their order, return values, the selected item,
 the anchor, the caret and the top item after every key and click, `WM_MEASUREITEM`, `WM_DRAWITEM`, `WM_COMPAREITEM` and
 `WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 92 texts has to be the one in

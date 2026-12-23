@@ -1069,8 +1069,57 @@ static void clear_sel(struct wnd *w)
 }
 static void cut_sel(struct wnd *w)
 {
-    if (!(w->style & ES_READONLY) && copy_sel(w))
+    HWND h = w->h;
+    if (!(w->style & ES_READONLY) && SendMessageA(h, WM_COPY, 0, 0) && W(h) && E(w))
         clear_sel(w);
+}
+
+/* The menu of the right button and of the menu keys (at is -1: in the
+ * middle). Its numbers are the messages that do the work, so a program
+ * that watches the control hears those and nothing about the menu. */
+#define ID_SELECT_ALL 0x401
+static void edit_menu(struct wnd *w, LPARAM at)
+{
+    HWND h = w->h;
+    if (!E(w)->focus)
+        SetFocus(h);
+    if (!W(h) || !E(w))
+        return;
+    struct edit *e = E(w);
+    int sel = sel_lo(e) != sel_hi(e), hidden = e->pass != 0, change = !(w->style & ES_READONLY) && !hidden;
+    const struct { WORD id, text; int can; } items[] = {
+        { WM_UNDO, UI_UNDO, can_undo(e) },
+        { 0, 0, 0 },
+        { WM_CUT, UI_CUT, sel && change },
+        { WM_COPY, UI_COPY, sel && !hidden },
+        { WM_PASTE, UI_PASTE, change && IsClipboardFormatAvailable(CF_TEXT) },
+        { WM_CLEAR, UI_DELETE, sel && change },
+        { 0, 0, 0 },
+        { ID_SELECT_ALL, UI_SELECT_ALL, sel_hi(e) - sel_lo(e) < e->len },
+    };
+    POINT p = { (short)LOWORD(at), (short)HIWORD(at) };
+    if (at == -1) {
+        RECT r;
+        GetWindowRect(h, &r);
+        p.x = (r.left + r.right) / 2;
+        p.y = (r.top + r.bottom) / 2;
+    }
+    HMENU m = CreatePopupMenu();
+    if (!m)
+        return;
+    for (unsigned i = 0; i < sizeof items / sizeof *items; i++)
+        if (items[i].id)
+            AppendMenuA(m, items[i].can ? MF_STRING : MF_STRING | MF_GRAYED | MF_DISABLED, items[i].id, ui_text(items[i].text, 0));
+        else
+            AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+    UINT id = (UINT)TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
+    DestroyMenu(m);
+    if (!id || !W(h))
+        return;
+    if (id == ID_SELECT_ALL)
+        SendMessageA(h, EM_SETSEL, 0, -1);
+    else
+        SendMessageA(h, id, 0, 0);
 }
 
 static void show_sel_moved(struct wnd *w, int had_sel)
@@ -1173,7 +1222,7 @@ static void key_down(struct wnd *w, int vk)
         if (w->style & ES_READONLY)
             return;
         if (shift) {
-            cut_sel(w);
+            SendMessageA(w->h, WM_CUT, 0, 0);
             return;
         }
         if (sel_lo(e) == sel_hi(e)) {
@@ -1185,8 +1234,8 @@ static void key_down(struct wnd *w, int vk)
         clear_sel(w);
         return;
     case VK_INSERT:
-        if (ctrl) copy_sel(w);
-        else if (shift) paste(w);
+        if (ctrl || shift)
+            SendMessageA(w->h, ctrl ? WM_COPY : WM_PASTE, 0, 0);
         return;
     }
 }
@@ -1194,14 +1243,15 @@ static void key_down(struct wnd *w, int vk)
 static void key_char(struct wnd *w, int c)
 {
     struct edit *e = E(w);
-    if (c == 3) { copy_sel(w); return; }                        /* Ctrl+C */
+    /* a program that watches the control sees these as messages */
+    if (c == 3) { SendMessageA(w->h, WM_COPY, 0, 0); return; }   /* Ctrl+C */
     if (c == 1) { e->anchor = 0; move_to(w, e->len, 1); return; }   /* Ctrl+A */
     if (w->style & ES_READONLY)
         return;
     switch (c) {
-    case 24: cut_sel(w); return;                                 /* Ctrl+X */
-    case 22: paste(w); return;                                   /* Ctrl+V */
-    case 26: undo(w); return;                                    /* Ctrl+Z */
+    case 24: SendMessageA(w->h, WM_CUT, 0, 0); return;           /* Ctrl+X */
+    case 22: SendMessageA(w->h, WM_PASTE, 0, 0); return;         /* Ctrl+V */
+    case 26: SendMessageA(w->h, WM_UNDO, 0, 0); return;          /* Ctrl+Z */
     case 8:
         if (sel_lo(e) == sel_hi(e)) {
             int p = e->caret;
@@ -1363,7 +1413,8 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return FALSE;
         w->ctl = e;
         e->limit = 30000;
-        e->pass = (w->style & ES_PASSWORD) ? '*' : 0;
+        /* a multi-line one hides its text only after EM_SETPASSWORDCHAR */
+        e->pass = (w->style & ES_PASSWORD) && !multi(w) ? '*' : 0;
         e->side = (int)(w->style & (ES_CENTER | ES_RIGHT));
         if (e->side == (ES_CENTER | ES_RIGHT))
             e->side = ES_CENTER;
@@ -1447,7 +1498,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (wp != VK_BACK || !(lp & 0x20000000))
             break;
         if (!(w->style & ES_READONLY))
-            undo(w);
+            SendMessageA(h, WM_UNDO, 0, 0);
         return 1;
     case WM_SYSCHAR:
         if (wp != VK_BACK)
@@ -1481,6 +1532,9 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONUP:
         if (GetCapture() == h)
             ReleaseCapture();
+        return 0;
+    case WM_CONTEXTMENU:
+        edit_menu(w, lp);
         return 0;
     case WM_VSCROLL: case WM_HSCROLL:
         return scroll(w, m == WM_VSCROLL ? SB_VERT : SB_HORZ, LOWORD(wp), HIWORD(wp));
