@@ -544,6 +544,10 @@ does for pictures. Not started:
   32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
   Left: SE's cache also keeps more of what was read; a thread that only calls `GetTickCount` can hold up another one's disk wait;
   a physical disk.
+- **Memory right after a big write.** Done as a control (#PRNUM): a program that writes 5 MB and at once wants most
+  of the memory waits 1.5 to 3.3 s longer on the emulated 20CT, [on Windows 98 SE 2.8 to 4.4 s](../BENCH.md#memory-right-after-a-big-write), so the
+  cache stays as it is. Left, both next to a busy thread of the same program: a pause of about 0.5 s for that thread when
+  nearly all memory is taken (SE 45 ms), and 5 MB written on 8 MiB take 9.7 s (SE 2.8).
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

@@ -1320,5 +1320,406 @@
     }
    ]
   }
+ },
+ "memory against SE": {
+  "description": "WRITESPD memory8, memory10 and the like, 23 December, one start of the machine each: 5 MB written, then \"use KiB\" of memory allocated and filled at once, and the same memory with nothing to write (quiet). \"disk 86Box\": the machine of writespd above. \"slow disk\": QEMU 8.2.2, plain 486, 20 MiB, 12 ms a seek and 1536 KiB/s. The build is that of #604, sources of f9eafaf.",
+  "sha256": {
+   "W98RW.SYS": "733935de773dd9ca32682a248712d7f24fbde60cbd8e42a4171edb59b995af1f",
+   "KERNEL32.DLL": "414e3d7e1dd90817a392b5b1253d9988a91f63f74ee13c5e3ea59f7e03ff79b2"
+  },
+  "disk 86Box": {
+   "20 MiB": {
+    "SE": [
+     {
+      "busy": 0,
+      "free": 1092,
+      "after": 1088,
+      "writes": 135,
+      "use KiB": 10240,
+      "use": 4691,
+      "longest": 2835,
+      "gap": 0,
+      "quiet": 1545,
+      "quiet longest": 16
+     },
+     {
+      "busy": 0,
+      "free": 1092,
+      "after": 1088,
+      "writes": 135,
+      "use KiB": 12800,
+      "use": 5522,
+      "longest": 2845,
+      "gap": 0,
+      "quiet": 1935,
+      "quiet longest": 20
+     },
+     {
+      "busy": 1,
+      "free": 1092,
+      "after": 1084,
+      "writes": 670,
+      "use KiB": 10240,
+      "use": 12595,
+      "longest": 2970,
+      "gap": 45,
+      "quiet": 8235,
+      "quiet longest": 140
+     },
+     {
+      "busy": 1,
+      "free": 1092,
+      "after": 1084,
+      "writes": 679,
+      "use KiB": 12800,
+      "use": 13601,
+      "longest": 2925,
+      "gap": 45,
+      "quiet": 10644,
+      "quiet longest": 136,
+      "quiet gap": 50
+     }
+    ],
+    "win98rw": [
+     {
+      "busy": 0,
+      "free": 13136,
+      "after": 12812,
+      "writes": 164,
+      "use KiB": 10240,
+      "use": 2976,
+      "longest": 1311,
+      "gap": 0,
+      "quiet": 1517,
+      "quiet longest": 15
+     },
+     {
+      "busy": 0,
+      "free": 13136,
+      "after": 12812,
+      "writes": 164,
+      "use KiB": 12800,
+      "use": 3892,
+      "longest": 2013,
+      "gap": 0,
+      "quiet": 1899,
+      "quiet longest": 20
+     },
+     {
+      "busy": 1,
+      "free": 13136,
+      "after": 12812,
+      "writes": 729,
+      "use KiB": 10240,
+      "use": 5996,
+      "longest": 2901,
+      "gap": 88,
+      "quiet": 3163,
+      "quiet longest": 119
+     },
+     {
+      "busy": 1,
+      "free": 13136,
+      "after": 12812,
+      "writes": 730,
+      "use KiB": 12800,
+      "use": 6937,
+      "longest": 3193,
+      "gap": 550,
+      "quiet": 3984,
+      "quiet longest": 120,
+      "quiet gap": 57
+     }
+    ]
+   },
+   "8 MiB": {
+    "SE": [
+     {
+      "busy": 0,
+      "free": 0,
+      "after": 0,
+      "writes": 2800,
+      "use KiB": 2048,
+      "use": 806,
+      "longest": 115,
+      "gap": 0,
+      "quiet": 307,
+      "quiet longest": 11
+     },
+     {
+      "busy": 0,
+      "free": 0,
+      "after": 0,
+      "writes": 2800,
+      "use KiB": 4096,
+      "use": 1859,
+      "longest": 126,
+      "gap": 0,
+      "quiet": 623,
+      "quiet longest": 16
+     },
+     {
+      "busy": 0,
+      "free": 0,
+      "after": 0,
+      "writes": 2800,
+      "use KiB": 5120,
+      "use": 2320,
+      "longest": 126,
+      "gap": 0,
+      "quiet": 824,
+      "quiet longest": 20
+     },
+     {
+      "busy": 1,
+      "free": 0,
+      "after": 0,
+      "writes": 2816,
+      "use KiB": 5120,
+      "use": 6689,
+      "longest": 200,
+      "gap": 76,
+      "quiet": 3845,
+      "quiet longest": 170
+     }
+    ],
+    "win98rw": [
+     {
+      "busy": 0,
+      "free": 1192,
+      "after": 1188,
+      "writes": 1509,
+      "use KiB": 2048,
+      "use": 558,
+      "longest": 56,
+      "gap": 0,
+      "quiet": 346,
+      "quiet longest": 37
+     },
+     {
+      "busy": 0,
+      "free": 1192,
+      "after": 1188,
+      "writes": 1509,
+      "use KiB": 4096,
+      "use": 1528,
+      "longest": 341,
+      "gap": 0,
+      "quiet": 648,
+      "quiet longest": 33
+     },
+     {
+      "busy": 0,
+      "free": 1192,
+      "after": 1188,
+      "writes": 1509,
+      "use KiB": 5120,
+      "use": 1917,
+      "longest": 343,
+      "gap": 0,
+      "quiet": 960,
+      "quiet longest": 48
+     },
+     {
+      "busy": 1,
+      "free": 1192,
+      "after": 1188,
+      "writes": 9707,
+      "use KiB": 5120,
+      "use": 2431,
+      "longest": 135,
+      "gap": 221,
+      "quiet": 1783,
+      "quiet longest": 119
+     }
+    ]
+   }
+  },
+  "slow disk": {
+   "SE": [
+    {
+     "busy": 0,
+     "free": 856,
+     "after": 852,
+     "writes": 148,
+     "use KiB": 12800,
+     "use": 13563,
+     "longest": 8922,
+     "gap": 0,
+     "quiet": 109,
+     "quiet longest": 15
+    },
+    {
+     "busy": 1,
+     "free": 856,
+     "after": 848,
+     "writes": 554,
+     "use KiB": 12800,
+     "use": 14540,
+     "longest": 8396,
+     "gap": 32,
+     "quiet": 375,
+     "quiet longest": 81
+    }
+   ],
+   "win98rw": [
+    {
+     "busy": 0,
+     "free": 14312,
+     "after": 13988,
+     "writes": 13,
+     "use KiB": 12800,
+     "use": 3997,
+     "longest": 3944,
+     "gap": 0,
+     "quiet": 62,
+     "quiet longest": 1
+    },
+    {
+     "busy": 1,
+     "free": 14312,
+     "after": 13988,
+     "writes": 15,
+     "use KiB": 12800,
+     "use": 5601,
+     "longest": 5487,
+     "gap": 170,
+     "quiet": 104,
+     "quiet longest": 56
+    }
+   ]
+  },
+  "repeats, 86Box": {
+   "20 MiB": {
+    "SE": [
+     {
+      "busy": 0,
+      "free": 1096,
+      "after": 1092,
+      "writes": 145,
+      "use KiB": 12800,
+      "use": 5654,
+      "longest": 2851,
+      "gap": 0,
+      "quiet": 1930,
+      "quiet longest": 16
+     },
+     {
+      "busy": 0,
+      "free": 1100,
+      "after": 1096,
+      "writes": 140,
+      "use KiB": 10240,
+      "use": 4691,
+      "longest": 2830,
+      "gap": 0,
+      "quiet": 1565,
+      "quiet longest": 16
+     },
+     {
+      "busy": 1,
+      "free": 1096,
+      "after": 1088,
+      "writes": 657,
+      "use KiB": 10240,
+      "use": 11360,
+      "longest": 2920,
+      "gap": 41,
+      "quiet": 8510,
+      "quiet longest": 185
+     }
+    ],
+    "win98rw": [
+     {
+      "busy": 1,
+      "free": 13136,
+      "after": 12812,
+      "writes": 686,
+      "use KiB": 12800,
+      "use": 7147,
+      "longest": 3349,
+      "gap": 441,
+      "quiet": 3874,
+      "quiet longest": 120
+     },
+     {
+      "busy": 1,
+      "free": 13136,
+      "after": 12812,
+      "writes": 686,
+      "use KiB": 10240,
+      "use": 5891,
+      "longest": 2852,
+      "gap": 89,
+      "quiet": 3163,
+      "quiet longest": 120
+     },
+     {
+      "busy": 0,
+      "free": 13136,
+      "after": 12812,
+      "writes": 165,
+      "use KiB": 10240,
+      "use": 2974,
+      "longest": 1310,
+      "gap": 0,
+      "quiet": 1517,
+      "quiet longest": 16
+     },
+     {
+      "busy": 0,
+      "free": 13136,
+      "after": 12812,
+      "writes": 164,
+      "use KiB": 12800,
+      "use": 3893,
+      "longest": 2014,
+      "gap": 0,
+      "quiet": 1898,
+      "quiet longest": 20
+     }
+    ]
+   },
+   "8 MiB": {
+    "SE": [
+     {
+      "busy": 0,
+      "free": 0,
+      "after": 0,
+      "writes": 2801,
+      "use KiB": 5120,
+      "use": 2339,
+      "longest": 130,
+      "gap": 0,
+      "quiet": 824,
+      "quiet longest": 20
+     },
+     {
+      "busy": 1,
+      "free": 0,
+      "after": 0,
+      "writes": 2865,
+      "use KiB": 5120,
+      "use": 7267,
+      "longest": 160,
+      "gap": 81,
+      "quiet": 4314,
+      "quiet longest": 135
+     },
+     {
+      "busy": 0,
+      "free": 0,
+      "after": 0,
+      "writes": 2800,
+      "use KiB": 4096,
+      "use": 1777,
+      "longest": 126,
+      "gap": 0,
+      "quiet": 644,
+      "quiet longest": 16
+     }
+    ]
+   }
+  }
  }
 }

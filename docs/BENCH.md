@@ -5826,9 +5826,10 @@ Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](ben
 | 1 MiB in one call | 825–833 | 1–3 | 49–51 | 1–4 | 866–873 | 786–800 |
 
   Alone the sums are 803–853 in place of 814–1007, except 256 KiB: 282–286, was 261–265. The gaps of all flushes stay at 1–4 ms.
-- **Memory right after.** WRITESPD `memory` writes 5 MB and at once uses 13.5 MB of the 14 that are free. On main the write took 4 s (10 s
+- **Memory right after.** WRITESPD `memory` wrote 5 MB and at once used 13.5 MB of the 14 that are free. On main the write took 4 s (10 s
   next to a busy thread) and the memory 0.02 to 0.2 s. Now the write takes 0.1 to 0.2 and the memory 3.3 to 5.2, since the
   changes have to be on the disk first. The longest gap of the busy thread is 87 ms, once 274 (at first it was 4451, in one piece).
+  [SE waits no less](#memory-right-after-a-big-write).
 - **Safety.** [diskfault.sh](testing/win32.md#disk-faults) passed on its three parts, also with 8 MiB: errors are reported and nothing is lost. After
   a stop without a shutdown `fsck.fat` found nothing and every flushed file was whole. `cachetest` with borrowed memory found a commit
   that said success too early when a held sector moved. It is fixed.
@@ -5837,6 +5838,33 @@ Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](ben
 - **Left.** While it writes in the background, the PIO disk takes CPU time from the program: 0.4 s of the pictures' 3.2 s of work, SE less.
   A thread that does nothing but call `GetTickCount` can keep another thread of its process waiting for the disk, before and after this change.
   With DMA the wait was shorter from the start and was not measured. Not run: a physical disk. USB disks and volumes of IFSMgr's have their own paths.
+
+### Memory right after a big write
+
+A control for the wait above: does SE give the memory back sooner? It does not, so nothing was changed. WRITESPD
+([how to run](testing/win32.md#writing-files)) writes 5 MB, at once allocates and fills part of the memory, and does the same later with
+nothing to write. The wait is the difference. 86Box as above (with 20 and 8 MiB), the build of #604, 23 December, a fresh start for each
+line. Repeated runs gave waits up to 11% apart, except SE's 10 MB next to a busy thread: 2850 and 4360. [All numbers](bench/file-write.json), under `memory against SE`. Milliseconds.
+
+| | Write, SE | Ours | Wait for the memory, SE | Ours | Longest step (64 KiB), SE | Ours |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 MiB, 10 MB used | 135 | 164 | 3146 | 1459 | 2835 | 1311 |
+| 20 MiB, 12.5 MB | 135 | 164 | 3587 | 1993 | 2845 | 2013 |
+| 20 MiB, 10 MB, next to a busy thread | 670 | 729 | 4360 | 2833 | 2970 | 2901 |
+| 20 MiB, 12.5 MB, next to a busy thread | 679 | 730 | 2957 | 2953 | 2925 | 3193 |
+| 8 MiB, 2 MB | 2800 | 1509 | 499 | 212 | 115 | 56 |
+| 8 MiB, 4 MB | 2800 | 1509 | 1236 | 880 | 126 | 341 |
+| 8 MiB, 5 MB | 2800 | 1509 | 1496 | 957 | 126 | 343 |
+| 8 MiB, 5 MB, next to a busy thread | 2816 | 9707 | 2844 | 648 | 200 | 135 |
+| QEMU, slow disk, 20 MiB, 12.5 MB | 148 | 13 | 13454 | 3935 | 8922 | 3944 |
+| The same next to a busy thread | 554 | 15 | 14165 | 5497 | 8396 | 5487 |
+
+- With 20 MiB both keep the 5 MB in memory, and the program that then wants that memory waits until they are on the disk, on SE
+  in one step of 2.8 s. 5 MB of memory fit beside the changes and cost nothing extra on either.
+- With 8 MiB neither can keep the file, and the wait is mostly in the write.
+- After a program has used most of the memory, SE's cache stays small: the next 5 MB wait in `WriteFile`, 2.2 to 2.9 s.
+- SE is better in two places, both next to a busy thread. On 20 MiB, 12.5 MB hold that thread up once for 440 to 550 ms (SE 45, ours with nothing
+  to write 57). On 8 MiB the write itself takes 9.7 s, SE 2.8. Neither cause was looked for.
 
 ## Optional device modules
 
