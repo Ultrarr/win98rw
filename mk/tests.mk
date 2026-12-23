@@ -246,6 +246,14 @@ $(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Paths, regions, clipping and brush objects as on Windows 98; PATHPRB /C
+# is the check in the main run (docs/cleanroom/paths.md).
+$(B)/PATHPRB.EXE: tools/pathprb/pathprb.c tools/pathprb/pathref.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Optional responsiveness probes. Keep them off the regular system disks.
 WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
 $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c
@@ -315,6 +323,11 @@ $(B)/FLUSHGAP.EXE: tools/diskbg/flushgap.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# How long a program waits when it writes files (scripts/flushgap.sh PROBE=WRITESPD)
+$(B)/WRITESPD.EXE: tools/diskbg/writespd.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _entry@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # H08b: pauses of one long call that computes in a system DLL (scripts/callgap.sh)
 $(B)/CALLGAP.EXE: tools/diskbg/callgap.c
 	@mkdir -p $(B)
@@ -371,9 +384,14 @@ $(B)/LISTTEST.EXE: tests/guitest/lists.c tests/guitest/guitest.h
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DLISTS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # GUITEST's checks of image lists and the tree view alone, for Windows 98 too
-$(B)/CCTEST.EXE: tests/guitest/commctl.c tests/guitest/guitest.h
+$(B)/CCTEST.EXE: tests/guitest/commctl.c tests/guitest/guitest.h tests/guitest/records.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DCOMMCTL_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's checks of the list view alone, for Windows 98 too
+$(B)/LVTEST.EXE: tests/guitest/listview.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DLISTVIEW_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c

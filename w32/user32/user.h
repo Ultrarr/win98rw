@@ -149,6 +149,7 @@ HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coord
 #define IS_PRIVATE(a) ((u32)(a) >= 0x400000 && (u32)(a) < 0xB8000000)
 int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r);
 void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
+void menu_end(DWORD pid, DWORD tid);  /* menu.c: the same, the menu it had open */
 
 /* messages and input (msg.c) */
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */

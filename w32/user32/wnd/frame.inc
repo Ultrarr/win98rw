@@ -17,17 +17,18 @@ static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
     }
 }
 
-/* the small icon at the left of the title bar, as in Windows 98: the
- * window's own (WM_SETICON), else its class's; a main window without one
- * gets the generic program icon. Dialogs with a modal frame and tool
- * windows have none. */
+/* the small icon at the left of the title bar, as in Windows 98 SE: the
+ * window's own (WM_SETICON), else its class's, else the generic one. A
+ * window with a modal frame shows only its own; a tool window has none. */
 static HICON caption_icon(struct wnd *w)
 {
-    if (!(w->style & WS_SYSMENU) || (w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW)))
+    if (!(w->style & WS_SYSMENU) || (w->exstyle & WS_EX_TOOLWINDOW))
         return NULL;
-    HICON h = w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
-    if (!h && !ISCHILD(w) && (w->style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
-        w->cls->wc.lpfnWndProc != DefDlgProcA)
+    HICON h = w->icon[0] ? w->icon[0] : w->icon[1];
+    if (h || (w->exstyle & WS_EX_DLGMODALFRAME))
+        return h;
+    h = w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
+    if (!h && !ISCHILD(w))
         h = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
     return h;
 }
@@ -75,8 +76,9 @@ void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
     }
 }
 
-/* a title button: its light edge is the outer one */
-static void title_button(HDC dc, const RECT *r)
+/* a title button with its sign, greyed when it does nothing; its light edge
+ * is the outer one */
+static void title_button(HDC dc, const RECT *r, int kind, int works)
 {
     RECT f = *r;
     FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
@@ -86,9 +88,12 @@ static void title_button(HDC dc, const RECT *r)
     dot(dc, f.right - 2, f.top + 1, 1, f.bottom - f.top - 2, sysbrush(COLOR_BTNSHADOW));
     dot(dc, f.left, f.bottom - 1, f.right - f.left, 1, sysbrush(COLOR_3DDKSHADOW));
     dot(dc, f.right - 1, f.top, 1, f.bottom - f.top, sysbrush(COLOR_3DDKSHADOW));
+    if (!works) {
+        rc_off(&f, 1, 1);
+        title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), sysbrush(COLOR_BTNHIGHLIGHT));
+    }
+    title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), works ? GetStockObject(BLACK_BRUSH) : sysbrush(COLOR_BTNSHADOW));
 }
-
-static void glyph(HDC dc, const RECT *r, int kind, HBRUSH ink) { title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), ink); }
 
 void nc_paint(struct wnd *w)
 {
@@ -169,19 +174,10 @@ static void nc_draw(struct wnd *w)
         DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
         if (buttons) {
-            title_button(dc, &cl);
-            if (sysmenu_no_close(w->h)) {
-                RECT lit = cl;
-                rc_off(&lit, 1, 1);
-                glyph(dc, &lit, 0, sysbrush(COLOR_BTNHIGHLIGHT));
-                glyph(dc, &cl, 0, sysbrush(COLOR_BTNSHADOW));
-            } else
-                glyph(dc, &cl, 0, GetStockObject(BLACK_BRUSH));
-            if (!rc_empty(&mx)) {
-                title_button(dc, &mx);
-                glyph(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, GetStockObject(BLACK_BRUSH));
-                title_button(dc, &mn);
-                glyph(dc, &mn, w->iconic ? 3 : 2, GetStockObject(BLACK_BRUSH));
+            title_button(dc, &cl, 0, !sysmenu_no_close(w->h));
+            if (!rc_empty(&mx)) {       /* both are there when the window has one of them */
+                title_button(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, (w->style & WS_MAXIMIZEBOX) != 0);
+                title_button(dc, &mn, w->iconic ? 3 : 2, (w->style & WS_MINIMIZEBOX) != 0);
             }
         }
         r.top = cap.bottom + 1;

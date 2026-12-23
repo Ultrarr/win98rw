@@ -217,8 +217,9 @@ failure in an active driver or game.
 | H13 | Done ([#597](https://github.com/Ultrarr/win98rw/pull/597)) | [Property sheets and wizards follow Windows 98 SE](../cleanroom/propsheet.md): wizards (before, they were shown as sheets), wizard 97 with its header and pictures, `PSN_QUERYINITIALFOCUS`, `PSN_TRANSLATEACCELERATOR`, `PSP_PREMATURE`, answers to `PSN_SETACTIVE`, Apply per page, sizes and places. `comctl32:propsheet` 39 → 5 failures (SE 9). [APPTEST 61–65](../testing/win32.md#property-sheets-and-wizards) keep it. |
 | H14 | Done ([#599](https://github.com/Ultrarr/win98rw/pull/599)) | [Tree view and image lists follow Windows 98 SE](../testing/win32.md#common-controls): item states, expansion, rectangles, notifications, label editing, typed words and drawing of the tree; drawing, blending, drag images and the [stream format](../cleanroom/imagelist-stream.md) of the lists. `comctl32:treeview` 314 → 10 failures (SE 11), `comctl32:imagelist` 523 → 37 (SE 208). GUITEST check 265 keeps it. |
 | H15 | Done ([#595](https://github.com/Ultrarr/win98rw/pull/595)) | [Dialogs and menus follow Windows 98 SE](../testing/win32.md#dialogs-and-menus): the order of messages around a modal dialog, `WM_QUIT` and `DestroyWindow` in its loop, the default button, item states and ids, the system menu as part of the bar, Alt alone. `user32:dialog` 287 → 80 failures, `user32:menu` 1046 → 411 (SE 462). GUITEST checks 220 and 237 keep it. |
-| H16 | Open; lists ([#601](https://github.com/Ultrarr/win98rw/pull/601)) and window states (#PRNO) done | [List boxes and combo boxes follow Windows 98 SE](../testing/win32.md#list-boxes-and-combo-boxes): `user32:listbox` 436 → 82 failures (SE 120), `user32:combo` 125 → 35 (SE 57). [The Z order, activation, `ShowWindow` and `SetParent` do too](../testing/win32.md#the-states-of-a-window): `user32:win` 5273 → 2285. Open are the other counts above SE's that end no program: `sysparams` 180 (78), `dce` 57 (11), `win` 2285 (SE crashes in it; left are mostly the update region, class and parent DCs, MDI and the input state of a thread), `brush` 525 (100), `path` 940 (67), `clipping` 33 (6), `listview` 425 (37), `monthcal` 44 (3), `mailslot` 91 (56). Take one test at a time and compare the failing lines with SE. |
-| H17 | Done ([#602](https://github.com/Ultrarr/win98rw/pull/602)) | [The menu of an EDIT control](../testing/win32.md#the-menu-of-an-edit-control) as on Windows 98 SE: items, states, place, keys, English and Russian. [Buttons and the focus](../testing/win32.md#buttons-and-the-focus): `BM_CLICK` takes the focus, a radio button tells of the focus, `BM_SETCHECK` by kind, no control in `WM_INITDIALOG` of a page. GUITEST checks 12 and 13 keep them. Left: `GetNextDlgTabItem` in a dialog without tab stops. |
+| H16 | Open; lists done ([#601](https://github.com/Ultrarr/win98rw/pull/601)), brushes, paths and clipping done ([#607](https://github.com/Ultrarr/win98rw/pull/607)), list view and month calendar done ([#608](https://github.com/Ultrarr/win98rw/pull/608)), window states done (#PRNO) | [List boxes and combo boxes follow Windows 98 SE](../testing/win32.md#list-boxes-and-combo-boxes): `user32:listbox` 436 → 82 failures (SE 120), `user32:combo` 125 → 35 (SE 57). [The Z order, activation, `ShowWindow` and `SetParent`](../testing/win32.md#the-states-of-a-window): `user32:win` 5273 → 2285. [Paths, regions, clipping and brushes](../cleanroom/paths.md): `gdi32:brush` 525 → 33 (SE 100), `path` 940 → 66 (SE 67), `clipping` 33 → 6 (SE 6). [The list view and the month calendar](../testing/win32.md#list-view) follow it too: `comctl32:listview` 425 → 12 (SE 37), `comctl32:monthcal` 44 → 7 (SE 3). Open are the other counts above SE's that end no program: `sysparams` 180 (78), `dce` 57 (11), `win` 2285 (SE crashes in it; left are mostly the update region, class and parent DCs, MDI and the input state of a thread), `mailslot` 91 (56). Take one test at a time and compare the failing lines with SE. |
+| H17 | Done ([#602](https://github.com/Ultrarr/win98rw/pull/602)) | [The menu of an EDIT control](../testing/win32.md#the-menu-of-an-edit-control) as on Windows 98 SE: items, states, place, keys, English and Russian. [Buttons and the focus](../testing/win32.md#buttons-and-the-focus): `BM_CLICK` takes the focus, a radio button tells of the focus, `BM_SETCHECK` by kind, no control in `WM_INITDIALOG` of a page. GUITEST checks 12 and 13 keep them. A program ended with its menu open no longer stops the menus of the others. Left: `GetNextDlgTabItem` in a dialog without tab stops. |
+| H18 | Open | `CS_SAVEBITS`: [what Windows 98 SE does](../testing/win32.md#frames-and-static-controls) for dialogs, menus and combo lists. It keeps the screen under the window and puts it back when the window goes, without `WM_PAINT`, unless the window moved, something under it was invalidated or another window covered it. Without the class style only the uncovered part is painted there; here the whole owner is. Unreal Gold's first start shows it. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -504,6 +505,7 @@ a single long call. Not started, with the longest gap on the 486:
 - **DrawText on labels and ellipses**: short labels, cut texts and a long text in a small box were slower than on SE.
   Done ([#584](https://github.com/Ultrarr/win98rw/pull/584)): [labels 1.7 to 2.9 times faster, ellipses 1.8 to 4.9 times](../BENCH.md#drawtext-labels-and-ellipses).
   Left: on the screen, ellipses with `DT_NOPREFIX` and paths take 7 to 14% longer than on SE.
+  Done ([#605](https://github.com/Ultrarr/win98rw/pull/605)): [2 to 12% less than on SE](../BENCH.md#drawtext-black-text).
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 
@@ -521,8 +523,9 @@ does for pictures. Not started:
   rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
-  as on SE in all bitmap formats and on the screen. Left, found by the same probe: the chord line of `Pie` and
-  `Chord`, `StretchBlt` from a monochrome bitmap with a brush, solid brushes on 1-bit surfaces.
+  as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
+  `Chord`, `StretchBlt` from a monochrome bitmap with a brush and solid brushes on 1-bit surfaces:
+  Done ([#607](https://github.com/Ultrarr/win98rw/pull/607)), [rules](../cleanroom/paths.md).
 - **A Windows 98 display driver** is asked for solid fills at 8 bits a pixel, copies and some text only.
   Done ([#594](https://github.com/Ultrarr/win98rw/pull/594)): fills at all depths, inversions and patterns go to the driver,
   stretching is faster in GDI32 ([GD5429](../testing/gd5429.md#fills-inversions-patterns-and-stretches),
@@ -539,8 +542,19 @@ does for pictures. Not started:
   437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
   [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
   3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
-- **Writing files.** A new file of 5 MB takes 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That is now most of
-  what SCRPAINT takes longer in all. Not started.
+- **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
+  what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
+  32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
+  Left: SE's cache also keeps more of what was read; a thread that only calls `GetTickCount` can hold up another one's disk wait;
+  a physical disk.
+- **Memory right after a big write.** Done as a control ([#606](https://github.com/Ultrarr/win98rw/pull/606)): a program that writes 5 MB and at once wants most
+  of the memory waits 1.5 to 3.3 s longer on the emulated 20CT, [on Windows 98 SE 2.8 to 4.4 s](../BENCH.md#memory-right-after-a-big-write), so the
+  cache stays as it is.
+- **Next to a busy thread** of the same program that thread stood still once for 0.33 to 0.55 s when nearly all memory was taken (SE 45 ms), and
+  5 MB written on 8 MiB took 9.7 s (SE 2.8). Done ([#610](https://github.com/Ultrarr/win98rw/pull/610)): 0.08 s and 1.9 s.
+  [The causes](../BENCH.md#next-to-a-busy-thread): the swap file was made in one piece, quanta that ended inside the kernel were lost, and
+  every 32 KiB of a write gave the other thread a whole quantum. Left: with less than 512 KiB free the write still
+  goes past the cache (5.9 s); a thread that touches swapped pages inside a system DLL keeps the CPU (0.5 s once, the shell on 8 MiB).
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

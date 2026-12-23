@@ -175,7 +175,9 @@ struct proc {
     STARTUPINFOA *si;
     DWORD si_left;              /* STARTF_* its windows have not used yet (W98RW_StartUse) */
     u8 con_title;               /* lpTitle names the console, if it is a console program */
+    u32 version;                /* the Windows its EXE is made for, major.minor (GetProcessVersion) */
     char cmdline[300];
+    WCHAR *cmdline_w;           /* GetCommandLineW's copy, in the process heap; NULL: not asked yet */
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
     u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
     char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */

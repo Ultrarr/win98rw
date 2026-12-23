@@ -26,10 +26,12 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
         SendMessageA(w->h, WM_SYSCOMMAND, SC_KEYMENU, ' ');
         return 0;
     case HTMAXBUTTON:
-        SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+        if (w->style & WS_MAXIMIZEBOX)
+            SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
     case HTMINBUTTON:
-        SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
+        if (w->style & WS_MINIMIZEBOX)
+            SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
         return 0;
     case HTMENU:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_MOUSEMENU, lp);

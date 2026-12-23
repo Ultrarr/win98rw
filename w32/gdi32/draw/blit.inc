@@ -19,8 +19,23 @@ void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
     int i;
     switch (s->bpp) {
     case 1:
-        for (i = 0; i < n; i++, sx++) out[i] = p[sx >> 3] >> (7 - (sx & 7)) & 1;
-        break;
+    {
+        const u32 two[2] = { map ? map[0] : 0, map ? map[1] : 1 };
+        for (i = 0; i < n && (sx & 7); i++, sx++) out[i] = two[p[sx >> 3] >> (7 - (sx & 7)) & 1];
+        for (p += sx >> 3; i + 8 <= n; i += 8, sx += 8) {
+            u32 b = *p++;
+            out[i] = two[b >> 7];
+            out[i + 1] = two[b >> 6 & 1];
+            out[i + 2] = two[b >> 5 & 1];
+            out[i + 3] = two[b >> 4 & 1];
+            out[i + 4] = two[b >> 3 & 1];
+            out[i + 5] = two[b >> 2 & 1];
+            out[i + 6] = two[b >> 1 & 1];
+            out[i + 7] = two[b & 1];
+        }
+        for (int k = 7; i < n; i++, k--) out[i] = two[*p >> k & 1];
+        return;
+    }
     case 4:
         for (i = 0; i < n; i++, sx++) out[i] = sx & 1 ? p[sx >> 1] & 15 : p[sx >> 1] >> 4;
         break;
@@ -557,7 +572,7 @@ static struct part *part_of(struct part *p, struct surf *dst, struct surf *src)
 static int band_first(struct dc *d, int dy, int dh, const struct part *p, int *end)
 {
     RECT box;
-    rl_box(&d->eff, &box);
+    box = d->eff.box;
     *end = imin(dy + dh, box.bottom);
     return imax(dy + p->rows, box.top);
 }
@@ -588,11 +603,16 @@ static int band_stop(struct part *p, int dy, int bottom, int end)
  * always such a one). The chip can then copy each. */
 static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int sy, DWORD rop)
 {
-    static struct rl all;               /* no turn is given in here */
-    rl_copy(&all, &d->eff);
+    struct area all;
+    u8 few[64], *done = d->eff.n <= 64 ? few : mem_alloc_raw((unsigned)d->eff.n);
+    area_init(&all);
+    if (!done || !area_copy(&all, &d->eff)) {
+        if (done != few)
+            mem_free(done);
+        return;
+    }
     RECT to, x;
     rc_set(&to, dx, dy, dx + dw, dy + dh);
-    u8 done[RL_MAX];
     int left = 0;
     for (int i = 0; i < all.n; i++)
         left += !(done[i] = !rc_and(&x, &all.r[i], &to));
@@ -613,11 +633,13 @@ static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int
             for (k = 0; done[k]; k++)
                 ;
         done[k] = 1;
-        d->eff.n = 1;
-        d->eff.r[0] = all.r[k];
+        area_rect(&d->eff, all.r[k].left, all.r[k].top, all.r[k].right, all.r[k].bottom);
         blit(d, dx, dy, dw, dh, d->s, d, sx, sy, dw, dh, rop, NULL);
     }
-    rl_copy(&d->eff, &all);
+    area_copy(&d->eff, &all);           /* there was room for it */
+    area_free(&all);
+    if (done != few)
+        mem_free(done);
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -736,7 +758,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         for (int i = 0; i < n; i++) {
             if (ds->bpp == 1 && src->bpp > 1)   /* only the background is white */
                 map[i] = px_rgb(src, (u32)i) == bk;
-            else if (src->bpp == 1 && ds->bpp != 1)
+            else if (src->bpp == 1 && ds->bpp != 1 && !src->plain)
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
             else if (own)
                 map[i] = pal_screen_index(dd->pal, px_rgb(src, (u32)i));
@@ -780,7 +802,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     }
     if (part) {
         RECT box;
-        rl_box(&dd->eff, &box);
+        box = dd->eff.box;
         lo = imax(lo + (up ? 0 : part->rows), box.top);
         hi = imin(hi - (up ? part->rows : 0), box.bottom);
         if (src != ds)
@@ -872,7 +894,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
 
 /* When a DIB is also its own destination, a later span may read earlier
  * writes. Order the clip rectangles without modifying the DC's region. */
-static void dib_clip_order(const struct rl *region, u8 *order, int lower_first)
+static void dib_clip_order(const struct area *region, u16 *order, int lower_first)
 {
     for (int i = 0; i < region->n; i++) {
         const RECT *r = &region->r[i];
@@ -885,7 +907,7 @@ static void dib_clip_order(const struct rl *region, u8 *order, int lower_first)
             order[j] = order[j - 1];
             j--;
         }
-        order[j] = (u8)i;
+        order[j] = (u16)i;
     }
 }
 
@@ -899,7 +921,7 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     struct surf *saved = NULL;
     RECT bounds = { 0, 0, src->w, src->h }, from = { sx, sy, sx + sw, sy + sh };
     RECT to = { dx, dy, dx + dw, dy + dh }, visible, overlap;
-    rl_box(&d->eff, &visible);
+    visible = d->eff.box;
     if (!rc_and(&to, &to, &visible) || !rc_and(&from, &from, &bounds))
         return TRUE;
     int stretch = (flags & (MIRROR_X | MIRROR_Y | SHARED_DIB)) || dw != sw || dh != sh;
@@ -935,8 +957,10 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     int with_brush = uses_brush(code);
     if (with_brush)
         prepare_brush(d, d->brush, &f);
-    u8 order[RL_MAX];
     int reorder = (flags & SHARED_DIB) && d->eff.n > 1;
+    u16 few[64], *order = d->eff.n <= 64 ? few : mem_alloc_raw((unsigned)d->eff.n * sizeof *order);
+    if (!order)
+        reorder = 0;
     if (reorder)
         dib_clip_order(&d->eff, order, flags & LOWER_CLIPS_FIRST);
     int top = to.top, end = to.bottom, bottom;
@@ -953,8 +977,10 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
                 stretch16(d, &clip, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, same, flags);
         }
         if (part && band_stop(part, dy, bottom, end))
-            return TRUE;
+            break;                      /* nothing was saved then */
     }
+    if (order != few)
+        mem_free(order);
     surf_free(saved);
     return TRUE;
 }
@@ -992,6 +1018,161 @@ static int standard16(struct surf *s)
     return s->bpp == 16 && (s->gmask == 0x03E0 || s->gmask == 0x07E0);
 }
 
+/* How Windows 98 scales one axis of a one-bit bitmap from sn to dn
+ * pixels (docs/cleanroom/paths.md, "A stretched monochrome bitmap"): the
+ * first and the last source pixel of each destination pixel from v0 up to
+ * v1. mirror: the source runs from the high end; dib: into a DIB section;
+ * mode: the DC's stretching mode, all of a shrunk pixel's sources go into
+ * it with the first two. */
+static void mono_axis(int sn, int dn, int mirror, int vertical, int dib, int mode, int v0, int v1, int *lo, int *hi)
+{
+    int more = imax(sn, dn), less = imin(sn, dn), start, all = mode == BLACKONWHITE || mode == WHITEONBLACK;
+    if (sn == dn)
+        start = 0;
+    else if (mirror)
+        start = vertical ? less >> 1 : (less + 1) >> 1;
+    else if (dib)
+        start = vertical ? less >> 1 : imax((less >> 1) - 1, 0);
+    else if (more == less + 1)          /* the last one twice, or left out */
+        start = dn > sn ? less - 1 : more - 1;
+    else
+        start = vertical ? (less - 1) >> 1 : more % less;
+    int first = mirror ? !vertical : !dib;      /* which one of several */
+    for (int i = v0; i < v1; i++) {
+        lo[i - v0] = -1;
+        hi[i - v0] = -1;
+    }
+    for (int i = 0, k = 0, e = start; i < more; i++) {
+        while (e >= more) {
+            e -= more;
+            k++;
+        }
+        e += less;
+        int s = dn > sn ? k : i, t = dn > sn ? i : k;
+        if (t >= dn)
+            break;
+        if (mirror)
+            t = dn - 1 - t;
+        if (t < v0 || t >= v1)
+            continue;
+        t -= v0;
+        if (lo[t] < 0 || (!all && !first))
+            lo[t] = s;
+        if (hi[t] < 0 || all || !first)
+            hi[t] = s;
+    }
+}
+
+/* StretchBlt of a one-bit bitmap: scaled into a one-bit surface as large
+ * as what the destination can show, then drawn unscaled. A DIB section
+ * gets black and white pixels, everything else the DC's colours. 0: no
+ * memory for it. */
+static int mono_stretch(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
+                        int sx, int sy, int sw, int sh, DWORD rop, struct part *part)
+{
+    static const RGBQUAD bw[2] = { { 0, 0, 0, 0 }, { 255, 255, 255, 0 } };
+    int mx = (dw < 0) != (sw < 0), my = (dh < 0) != (sh < 0), dib = d->s->is_dib;
+    dw = extent16(&dx, dw, 1);
+    dh = extent16(&dy, dh, 1);
+    sw = extent16(&sx, sw, 1);
+    sh = extent16(&sy, sh, 1);
+    int x0 = imax(dx, 0), x1 = imin(dx + dw, d->s->w), y0 = imax(dy, 0), y1 = imin(dy + dh, d->s->h);
+    if (!dw || !dh || !sw || !sh || x0 >= x1 || y0 >= y1)
+        return 1;
+    int w = x1 - x0, h = y1 - y0, white = d->stretch == WHITEONBLACK;
+    struct surf *t = surf_new(w, h, 1, src->is_dib ? src->pal : bw, 2);
+    int *ax = mem_alloc_raw((unsigned)(w + h) * 2 * sizeof *ax);
+    if (!t || !ax) {
+        if (t)
+            surf_free(t);
+        mem_free(ax);
+        return 0;
+    }
+    t->plain = dib && !src->is_dib;
+    int *xl = ax, *xh = xl + w, *yl = xh + w, *yh = yl + h;
+    mono_axis(sw, dw, mx, 0, dib, d->stretch, x0 - dx, x1 - dx, xl, xh);
+    mono_axis(sh, dh, my, 1, dib, d->stretch, y0 - dy, y1 - dy, yl, yh);
+    /* only what the bitmap has: the others stay as they were */
+    int a = w, b = 0, top = h, bottom = 0, single = 1;
+    for (int x = 0; x < w; x++) {
+        xl[x] = imax(xl[x] + sx, 0);
+        xh[x] = imin(xh[x] + sx, src->w - 1);
+        if (xl[x] <= xh[x]) {
+            a = imin(a, x);
+            b = x + 1;
+            single &= xl[x] == xh[x];
+        }
+    }
+    for (int y = 0; y < h; y++) {
+        yl[y] = imax(yl[y] + sy, 0);
+        yh[y] = imin(yh[y] + sy, src->h - 1);
+        if (yl[y] <= yh[y]) {
+            top = imin(top, y);
+            bottom = y + 1;
+        }
+    }
+    int bytes = (w + 7) / 8, from = src->w, to = 0;
+    for (int x = a; x < b; x++) {
+        from = imin(from, xl[x] >> 3);
+        to = imax(to, (xh[x] >> 3) + 1);
+    }
+    /* a source row's bytes, then its pixels, a byte each */
+    int span = imax(to - from, 0);
+    u8 *line = mem_alloc_raw((unsigned)span * 9 + 1), *px = line + span;
+    if (!line) {
+        mem_free(ax);
+        surf_free(t);
+        return 0;
+    }
+    for (int x = a; x < b; x++) {
+        xl[x] -= from * 8;
+        xh[x] -= from * 8;
+    }
+    for (int y = 0; y < h; y++) {
+        u8 *q = row(t, y);
+        if (y && yl[y] == yl[y - 1] && yh[y] == yh[y - 1]) {
+            memcpy(q, row(t, y - 1), (unsigned)bytes);
+            continue;
+        }
+        if (yl[y] > yh[y])
+            continue;
+        memcpy(line, row(src, yl[y]) + from, (unsigned)span);
+        for (int s = yl[y] + 1; s <= yh[y]; s++) {      /* rows that become one */
+            const u8 *p = row(src, s) + from;
+            for (int i = 0; i < span; i++)
+                line[i] = white ? line[i] | p[i] : line[i] & p[i];
+        }
+        u8 *e = px;
+        for (int i = 0; i < span; i++, e += 8) {
+            u32 v = line[i];
+            *(u32 *)e = (v >> 7 | v << 2 | v << 11 | v << 20) & 0x01010101;
+            *(u32 *)(e + 4) = (v >> 3 | v << 6 | v << 15 | v << 24) & 0x01010101;
+        }
+        u32 bits = 0;
+        for (int x = a; x < b; x++) {
+            u32 v;
+            if (single) {
+                v = px[xl[x]];
+            } else {                            /* columns that become one */
+                v = !white;
+                for (int i = xl[x]; i <= xh[x]; i++)
+                    v = white ? v | px[i] : v & px[i];
+            }
+            bits = bits << 1 | v;
+            if ((x & 7) == 7)
+                q[x >> 3] = (u8)bits;
+        }
+        if (b & 7)
+            q[b >> 3] = (u8)(bits << (8 - (b & 7)));
+    }
+    mem_free(line);
+    mem_free(ax);
+    if (a < b && top < bottom)
+        blit(d, x0 + a, y0 + top, b - a, bottom - top, t, sdc, a, top, b - a, bottom - top, rop, part);
+    surf_free(t);
+    return 1;
+}
+
 /* A raw DIB supplies pixels without a source DC. On SE the
  * 16-bit DIB path measures Y from the bottom in both storage orders. */
 BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -1011,7 +1192,7 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
          * StretchBlt tests only the adjusted rectangle. */
         if (dib && (dw < 0 || dh < 0)) {
             RECT bounds;
-            rl_box(&d->eff, &bounds);
+            bounds = d->eff.box;
             if ((dw < 0 && dx <= bounds.left) || (dh < 0 && dy <= bounds.top))
                 return TRUE;
         }
@@ -1047,6 +1228,9 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
             return blit_edges16(d, dx, dy, dw, dh, sx, sy, sw, sh, rop, flags);
         return blit16(d, dx, dy, dw, dh, src, sx, sy, sw, sh, rop, flags, part);
     }
+    if (!dib && stretch && src && src->bpp == 1 && uses_src(code) &&
+        mono_stretch(d, dx, dy, dw, dh, src, sdc, sx, sy, sw, sh, rop, part))
+        return TRUE;
     if (dib && src->pitch < 0)
         sy = src->h - sy - sh;
     blit(d, dx, dy, dw, dh, src, sdc, sx, sy, sw, sh, rop, part);

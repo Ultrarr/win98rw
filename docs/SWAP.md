@@ -67,6 +67,9 @@ Growing takes a few FAT sectors, as making the file does: on the 486 the
 8 MiB step takes 6 to 22 ms. The swap line of the kernel's report says
 how many times the file grew.
 
+Free memory that the disk cache has [borrowed](cleanroom/disk.md#3-the-cache-bcachec)
+for changes comes back before the file grows or a page goes out.
+
 When nothing more can be promised, the request fails: `VirtualAlloc`
 returns NULL, a program whose image does not fit is not started
 (`CreateProcess` fails with `ERROR_NOT_ENOUGH_MEMORY`), and the shell
@@ -108,10 +111,18 @@ straight into its new frame.
   so `VirtualAlloc`, heaps, images) only promises it, as before (mm.c's
   count of promised frames). With the file, the promises may go as far as
   the free frames and the file's free slots together; the file is made
-  when a commit first needs it.
+  when a commit first needs it. Counting the drive's free clusters and
+  taking those of the file held every program up for 0.23 s on a 486 with a
+  21 MiB file. A program that asks for 256 KiB or more therefore makes it in parts
+  (`swap_prepare_part`, vendor API 32Ah: 15 ms of counting, 4 MiB of the
+  file), and KERNEL32 lets the others run in between. Smaller requests, the system's
+  own ones and a file that grows still do it in one piece.
 - **A page fault** (the first touch of a promised page, a page of the file
   touched) that finds 48 frames or fewer free pages out first, until 64
-  are free.
+  are free. The timer cannot switch threads while the kernel does that, so a
+  program that touches one page after another kept the CPU for many
+  quanta. When its fault is served and the quantum is over, the next thread
+  runs (`dpmi_fault_turn`).
 - **The kernel's own allocations** never wait for the disk: when promises
   rest on the file they stop 16 frames short of the end instead, leaving
   those for the faults that page out.

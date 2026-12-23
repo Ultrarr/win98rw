@@ -797,6 +797,18 @@ static struct track {
     UINT result;
 } *tk;
 static HWND in_loop;                    /* its bar has the keys: until WM_EXITMENULOOP is through */
+static DWORD loop_pid, loop_tid;        /* who runs the loop: *tk is on that thread's stack */
+
+/* a process (tid 0) or a thread ended, perhaps in the middle of a menu:
+ * its popups go with its windows, and the others can open menus again */
+PROCESS_END void menu_end(DWORD pid, DWORD tid)
+{
+    if (tid ? loop_tid != tid : loop_pid != pid)
+        return;
+    tk = NULL;
+    in_loop = NULL;
+    loop_pid = loop_tid = 0;
+}
 
 /* the bar of w in screen coordinates (its bottom line included) */
 static void bar_rect(struct wnd *w, RECT *r)
@@ -1480,6 +1492,8 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     struct track t;
     memset(&t, 0, sizeof t);
     tk = &t;
+    loop_pid = GetCurrentProcessId();
+    loop_tid = GetCurrentThreadId();
     t.owner = owner;
     t.bar = bar;
     t.sys = start == SYS;
@@ -1498,6 +1512,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     if (!W(oh)) {
         tk = NULL;
         in_loop = NULL;
+        loop_pid = loop_tid = 0;
         return 0;
     }
     if (bar) {
@@ -1595,6 +1610,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
             SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
     }
     in_loop = NULL;
+    loop_pid = loop_tid = 0;
     process_paints();
     if (bar && t.result && W(oh)) {
         if (t.sys)

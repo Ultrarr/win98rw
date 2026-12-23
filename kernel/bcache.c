@@ -10,19 +10,31 @@
  * change (kfs_timer), when a program asks (commit, close of a written
  * file is not one: as in Windows 98, writing is lazy), and when the cache
  * needs room. A miss reads the sectors after it too when the caller says
- * they are useful (the rest of a cluster, of a directory, of a file). */
+ * they are useful (the rest of a cluster, of a directory, of a file).
+ *
+ * While much is being written the cache grows into free memory, so that a
+ * program need not wait for the disk ("borrowed memory" below). */
 #include "kernel.h"
 #include "kfs.h"
 
-#define HASH 1024
+#define HASH 2048
 #define RUN 128                     /* sectors per disk request through the bounce buffer */
 
 static struct bcb *bcbs;            /* the entries, index + 1 in the links */
-static u32 nbcb, maxbcb, *pages;
+static u32 nbcb, maxbcb, *pages;    /* maxbcb: without the borrowed ones, which come after it */
+static u32 xmax;                    /* at most so many borrowed entries */
 static u32 hash[HASH];
 static u32 lru_head, lru_tail;      /* head: most recently used */
 static u32 ndirty, dirty_since;
 static u32 flight_i, flight_n;     /* held entries of the current ATA write */
+#define PER_PAGE (4096 / sizeof(struct bcb))
+#define X_SHARE 4                   /* our choice: borrow at most a quarter of the memory ... */
+#define X_FRAMES 2048u              /* ... and at most 8 MiB, */
+#define X_LEAVE_SHARE 8             /* ... leaving an eighth of it free ... */
+#define X_LEAVE 512u                /* ... and at least 2 MiB */
+#define X_WORTH 512u                /* sectors, 256 KiB: for less a big write goes past the cache */
+#define X_SMALL (X_WORTH / 8)       /* so much, in pages, may be borrowed with less to spare while others run ... */
+#define X_SMALL_LEAVE 64u           /* ... leaving 256 KiB: enough to write in the background */
 static u8 bounce[RUN * 512] __attribute__((aligned(16)));   /* reads */
 static u8 wbuf[RUN * 512] __attribute__((aligned(16)));     /* bc_flush (it can run inside a read) */
 u32 bc_hits, bc_misses, bc_kb;
@@ -39,16 +51,30 @@ void bc_init(void)
 {
     /* 1/32 of the memory, between 128 KiB and 2 MiB: 640 KiB on the 20 MB
      * Libretto, 1 MiB at 32 MB, 2 MiB from 64 MB */
-    u32 kb = mm_total_frames() * 4 / 32;
+    u32 kb = mm_total_frames() * 4 / 32 & ~3u;
     if (kb < 128) kb = 128;
     if (kb > 2048) kb = 2048;
     maxbcb = kb * 2;
-    bcbs = heap_alloc(maxbcb * sizeof *bcbs, 1);
+    xmax = mm_total_frames() / X_SHARE;
+    if (xmax > X_FRAMES)
+        xmax = X_FRAMES;
+    xmax *= 8;
+    /* the entries follow each other in linear memory; those of borrowed
+     * pages get frames when they are needed */
+    u32 n = (maxbcb + PER_PAGE - 1) / PER_PAGE, all = (maxbcb + xmax + PER_PAGE - 1) / PER_PAGE;
+    bcbs = (struct bcb *)mm_reserve(all);
     pages = heap_alloc(maxbcb / 8 * sizeof *pages, 1);
+    for (u32 i = 0; bcbs && i < n; i++)
+        if (!mm_page_in((uptr)bcbs + i * 4096))
+            bcbs = NULL;
     if (!bcbs || !pages)
-        maxbcb = 0;
+        maxbcb = xmax = 0;
     bc_kb = kb;
 }
+
+/* A borrowed entry. It is never in the LRU list: it is dirty, on its way
+ * to the disk, or in the list of clean ones (xfree). */
+static inline __attribute__((always_inline)) int is_x(const struct bcb *b) { return b >= bcbs + maxbcb; }
 
 static inline __attribute__((always_inline)) void lru_unlink(struct bcb *b)
 {
@@ -68,11 +94,13 @@ static inline __attribute__((always_inline)) void lru_front(struct bcb *b)
 /* b becomes the most recently used */
 static inline __attribute__((always_inline)) void touch(struct bcb *b)
 {
-    if (lru_head != I(b)) {
+    if (lru_head != I(b) && !is_x(b)) {
         lru_unlink(b);
         lru_front(b);
     }
 }
+
+static void drop_listed(void);
 
 /* the two entries found last: the FAT (two copies) and directories ask for
  * the same sectors many times in a row; they were made the most recently
@@ -111,19 +139,166 @@ static inline __attribute__((always_inline)) struct bcb *find(u32 dev, u32 lba)
     return NULL;
 }
 
+/* ------------------------------------------- borrowed memory
+ * A program that writes more than the cache holds waits for the disk. While
+ * the machine has memory to spare, the changes go into pages borrowed from
+ * it instead, as Windows 98's cache grows, and the background write-back
+ * takes them to the disk while the program goes on. They hold changes only:
+ * nothing is read into them, so they do not push out what the cache keeps.
+ * A second after the last change is written the pages go back (bc_give_back); at
+ * once when somebody needs memory (bc_reclaim, from mm.c). Everything
+ * that counts free memory counts them as free (bc_borrowed).
+ *
+ * xfree: the clean ones nobody writes at the moment, oldest first. They
+ * still have the contents of their sector until they are taken again. */
+static u32 xfree_head, xfree_tail, x_since;
+
+static void x_add(struct bcb *b)
+{
+    b->next = 0;
+    b->prev = xfree_tail;
+    if (xfree_tail) B(xfree_tail)->next = I(b); else xfree_head = I(b);
+    xfree_tail = I(b);
+    b->xfree = 1;
+    x_since = vtd_ms_seen();
+}
+
+static void x_unlink(struct bcb *b)
+{
+    if (b->prev) B(b->prev)->next = b->next; else xfree_head = b->next;
+    if (b->next) B(b->next)->prev = b->prev; else xfree_tail = b->prev;
+    b->prev = b->next = 0;
+    b->xfree = 0;
+}
+
+static u32 borrowed(void) { return nbcb > maxbcb ? nbcb - maxbcb : 0; }
+
+/* The write that comes is a program's, and another thread computes: a
+ * write past the cache would stop that one for every part, or it would
+ * take a whole quantum after some (file.c). With nobody waiting, past the
+ * cache is the quicker way. */
+static u8 others;
+void bc_others(int computes) { others = computes != 0; }
+
+/* how many entries may be borrowed now, those that are included */
+static u32 x_limit(void)
+{
+    u32 have = borrowed(), leave = mm_total_frames() / X_LEAVE_SHARE, free = mm_spare_frames();
+    if (have >= xmax)
+        return have;
+    if (leave < X_LEAVE)
+        leave = X_LEAVE;
+    u32 spare = free > leave ? (free - leave) * 8 : 0;
+    if (others && have + spare < X_SMALL * 8 && free > X_SMALL_LEAVE) {
+        spare = (free - X_SMALL_LEAVE) * 8;
+        if (spare > X_SMALL * 8 - have)
+            spare = X_SMALL * 8 - have;
+    }
+    return spare < xmax - have ? have + spare : xmax;
+}
+
+/* Inside one of the calls at the end (busy): a page of a file touched then
+ * (fmap.c) cannot be read through the cache, which is in the middle of
+ * something. The kernel brings a program's buffers in before it gives
+ * them to the cache (mm_user_ok, mm_user_hold), so this is a last guard. */
+static u32 busy;
+int bc_busy(void) { return busy != 0; }
+
+/* one more page: 8 entries */
+static int x_grow(void)
+{
+    if (nbcb < maxbcb || x_limit() < borrowed() + 8)
+        return 0;
+    if (!(nbcb % PER_PAGE) && !mm_page_in((uptr)&bcbs[nbcb]))
+        return 0;
+    u32 f = frame_alloc_raw();
+    if (!f) {
+        if (!(nbcb % PER_PAGE))
+            mm_page_out((uptr)&bcbs[nbcb]);
+        return 0;
+    }
+    for (u32 i = 0; i < 8; i++) {
+        struct bcb *b = &bcbs[nbcb++];
+        memset(b, 0, sizeof *b);
+        b->data = (u8 *)P2V(f) + i * 512;
+        b->lba = ~0u;
+        x_add(b);
+    }
+    return 1;
+}
+
+/* an entry of borrowed memory for a change */
+static struct bcb *x_take(void)
+{
+    do
+        for (u32 i = xfree_head; i; i = B(i)->next)
+            if (!B(i)->pin && !B(i)->hold) {
+                struct bcb *b = B(i);
+                x_unlink(b);
+                hash_del(b);
+                b->lba = ~0u;
+                return b;
+            }
+    while (x_grow());
+    return NULL;
+}
+
+/* The clean pages at the end go back. An entry still in the write-back's
+ * list is clean and so not looked at again; the list forgets it. */
+static void x_trim(u32 max)
+{
+    u32 had = nbcb;
+    while (nbcb > maxbcb && max--) {
+        u32 k = 0;
+        while (k < 8 && B(nbcb - k)->xfree && !B(nbcb - k)->pin && !B(nbcb - k)->hold)
+            k++;
+        if (k < 8)
+            break;
+        u32 f = V2P(B(nbcb - 7)->data);
+        for (k = 0; k < 8; k++) {
+            x_unlink(B(nbcb - k));
+            hash_del(B(nbcb - k));
+        }
+        nbcb -= 8;
+        frame_free(f);
+        if (!(nbcb % PER_PAGE))
+            mm_page_out((uptr)&bcbs[nbcb]);
+    }
+    if (nbcb != had) {
+        last[0] = last[1] = NULL;
+        drop_listed();
+    }
+}
+
 static void mark_dirty(struct bcb *b)
 {
     if (!b->dirty) {
         b->dirty = 1;
+        if (b->xfree)
+            x_unlink(b);
         if (!ndirty++)
             dirty_since = vtd_ms();
     }
 }
 
-/* a free entry, or the least recently used one nobody holds (written out
- * first if it is dirty) */
-static struct bcb *take(void)
+/* the disk has b's contents */
+static void mark_clean(struct bcb *b)
 {
+    b->dirty = 0;
+    ndirty--;
+    if (is_x(b))
+        x_add(b);
+}
+
+/* a free entry, or the least recently used one nobody holds (written out
+ * first if it is dirty). change: for a sector that is written, which goes
+ * to borrowed memory once a quarter of the cache is changes, or at once if
+ * it is part of a big transfer (2). */
+static struct bcb *take(int change)
+{
+    struct bcb *x;
+    if (change && nbcb >= maxbcb && (change > 1 || ndirty >= maxbcb / 4) && (x = x_take()))
+        return x;
     if (nbcb < maxbcb) {
         if (!(nbcb & 7)) {
             u32 f = frame_alloc();
@@ -171,9 +346,9 @@ static struct bcb *take(void)
     return NULL;
 }
 
-static struct bcb *install(u32 dev, u32 lba)
+static struct bcb *install(u32 dev, u32 lba, int change)
 {
-    struct bcb *b = take();
+    struct bcb *b = take(change);
     if (!b)
         return NULL;
     b->dev = dev;
@@ -207,7 +382,7 @@ static struct bcb *fill(u32 dev, u32 lba, u32 n)
         return NULL;
     struct bcb *first = NULL;
     for (u32 i = 0; i < n; i++) {
-        struct bcb *b = install(dev, lba + i);
+        struct bcb *b = install(dev, lba + i, 0);
         if (!b)
             break;
         memcpy(b->data, bounce + i * 512, 512);
@@ -237,7 +412,15 @@ static u32 missing_run(u32 dev, u32 lba, u32 n, u32 max)
 static u32 hint;
 void bc_hint(u32 sectors) { hint = sectors; }
 static int big(u32 n) { return n >= maxbcb / 8 || (n >= 16 && hint >= maxbcb / 8); }
-int bc_big(u32 n) { return big(n); }
+
+/* a write this big goes past the cache, unless there is memory to borrow
+ * for a good part of it: then the program does not wait for the disk */
+static int past(u32 n) { return big(n) && x_limit() < X_WORTH; }
+int bc_past(u32 n) { return past(n); }
+
+/* So many sectors may wait to be written: half of the cache and all that
+ * can be borrowed. A program that writes more pays for the writing. */
+u32 bc_mark(void) { return maxbcb / 2 + x_limit(); }
 
 static u8 pumping;                  /* a background run or flush leads to the next (bc_pump) */
 static u32 drain_devs;              /* the disks written to since their last FLUSH CACHE */
@@ -371,7 +554,7 @@ static struct bcb *bc_new_(u32 dev, u32 lba)
     struct bcb *b = find(dev, lba);
     if (b)
         touch(b);
-    else if (!(b = install(dev, lba)))
+    else if (!(b = install(dev, lba, 1)))
         return NULL;
     pin(b);
     return b;
@@ -390,18 +573,43 @@ void bc_dirty(struct bcb *b)
     mark_dirty(b);
 }
 
+static void round_again(void);
+/* b is borrowed: its sector moves into the cache proper */
+static struct bcb *settle(struct bcb *b)
+{
+    if (b->pin)
+        ata_quiesce();              /* on its way to the disk */
+    struct bcb *n = install(b->dev, b->lba, 0);
+    if (!n)
+        return NULL;
+    memcpy(n->data, b->data, 512);
+    hash_del(b);
+    b->lba = ~0u;
+    if (b->dirty) {
+        mark_dirty(n);
+        mark_clean(b);
+        round_again();              /* it may have passed n's place already */
+    }
+    return n;
+}
+
 /* A sector that must be there later without a read that may fail then
  * (kfs.c: the directory entry of a file being written). Apart from pin:
  * a direct write goes to a file's clusters, never over such a sector, so
  * it need not look its range up for one. */
 int bc_hold(u32 dev, u32 lba)
 {
+    busy++;
     struct bcb *b = bc_get(dev, lba, 0);
-    if (!b)
-        return -1;
-    b->hold++;
-    bc_put(b);
-    return 0;
+    if (b) {
+        bc_put(b);
+        if (is_x(b))
+            b = settle(b);
+    }
+    if (b)
+        b->hold++;
+    busy--;
+    return b ? 0 : -1;
 }
 
 void bc_unhold(u32 dev, u32 lba)
@@ -437,7 +645,7 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
             /* in a slot: kept as the call would keep it; the call reads
              * it from there */
             for (u32 i = 0; room && keep && i < k; i++) {
-                struct bcb *e = install(dev, lba + i);
+                struct bcb *e = install(dev, lba + i, 0);
                 if (e)
                     memcpy(e->data, kio_sector(dev, lba + i), 512);
                 else
@@ -454,7 +662,7 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
         if (disk_rw(dev, lba, k, d, 0))
             return -1;
         for (u32 i = 0; room && keep && i < k; i++) {
-            struct bcb *e = install(dev, lba + i);
+            struct bcb *e = install(dev, lba + i, 0);
             if (e)
                 memcpy(e->data, d + i * 512, 512);
             else
@@ -482,7 +690,7 @@ static int range_held(u32 dev, u32 lba, u32 n)
 static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
 {
     const u8 *s = src;
-    if (big(n) && maxbcb && !range_held(dev, lba, n)) {
+    if (past(n) && maxbcb && !range_held(dev, lba, n)) {
         bc_direct += n;
         if (!drain_devs)
             direct_since = vtd_ms();
@@ -496,15 +704,13 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
             struct bcb *b = find(dev, lba + i);
             if (b) {
                 memcpy(b->data, s + i * 512, 512);
-                if (b->dirty) {
-                    b->dirty = 0;
-                    ndirty--;
-                }
+                if (b->dirty)
+                    mark_clean(b);
             }
         }
         return 0;
     }
-    int room = 1;
+    int room = 1, change = big(n) ? 2 : 1;
     for (; n; n--, lba++, s += 512) {
         struct bcb *b = find(dev, lba);
         if (b) {                    /* cached: new contents in place */
@@ -513,7 +719,7 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
             mark_dirty(b);
             continue;
         }
-        if (!room || !(b = install(dev, lba))) {
+        if (!room || !(b = install(dev, lba, change))) {
             room = 0;               /* one failed reclaim per transfer */
             /* A direct single sector also leaves a drive flush due. */
             if (!drain_devs)
@@ -535,8 +741,10 @@ void bc_forget(u32 dev, u32 lba, u32 n)
         struct bcb *b = find(dev, lba);
         if (b && !b->pin && !b->hold && !b->dirty) {
             hash_del(b);
-            lru_unlink(b);
             b->lba = ~0u;
+            if (is_x(b))
+                continue;           /* it is in xfree */
+            lru_unlink(b);
             /* to the end of the list: taken first */
             b->prev = lru_tail;
             b->next = 0;
@@ -560,16 +768,17 @@ u32 bc_drop(u32 dev)
         if (b->dev != dev || b->lba == ~0u)
             continue;
         if (b->dirty) {
-            b->dirty = 0;
-            ndirty--;
+            mark_clean(b);
             lost++;
         }
         pins -= b->pin;
         b->pin = 0;
         b->hold = 0;
         hash_del(b);
-        lru_unlink(b);
         b->lba = ~0u;
+        if (is_x(b))
+            continue;
+        lru_unlink(b);
         b->prev = lru_tail;
         b->next = 0;
         if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
@@ -602,24 +811,39 @@ static void sift(u32 *x, u32 i, u32 n)
     }
 }
 
-static u32 *list;                   /* dirty entries in disk order (bc_flush, bc_drain) */
+/* Dirty entries in disk order (bc_flush, bc_drain): at most maxbcb at a
+ * time, so that sorting them does not take long in an interrupt. A round
+ * looks at every entry once, with as many lists as it takes. */
+static u32 *list;
 static u32 cap, drain_n, drain_i;   /* bc_drain's place in list */
-static u16 lists;                   /* how many dirty_list made that were not left half written */
+static u32 scan;                    /* the round has looked at the entries up to here */
+static u16 rounds;                  /* how many were begun that were not left half written */
 static u32 flush_now;               /* disks whose FLUSH CACHE a commit waits for: before the next run */
 
 static int grow_list(void)
 {
-    if (cap < nbcb) {
-        heap_free(list);
-        cap = maxbcb;
-        list = heap_alloc(cap * sizeof *list, 0);
-        if (!list)
-            cap = 0;
+    if (!cap) {
+        busy++;                     /* what is borrowed cannot be written out for it */
+        list = heap_alloc(maxbcb * sizeof *list, 0);
+        busy--;
+        cap = list ? maxbcb : 0;
     }
-    return cap >= nbcb;
+    return cap != 0;
 }
 
-static void sort_list(u32 n)
+/* entries that are gone leave the list (x_trim): they were clean */
+static void drop_listed(void)
+{
+    u32 n = drain_i;
+    for (u32 k = drain_i; k < drain_n; k++)
+        if (list[k] <= nbcb)
+            list[n++] = list[k];
+    drain_n = n;
+    if (scan > nbcb)
+        scan = nbcb;
+}
+
+static void sort_list(u32 *list, u32 n)
 {
     for (u32 i = n / 2; i-- > 0;)
         sift(list, i, n);
@@ -631,14 +855,40 @@ static void sort_list(u32 n)
 
 static void dirty_list(void)
 {
+    int whole;
     drain_n = drain_i = 0;
-    lists++;
-    for (u32 i = 1; i <= nbcb; i++)
-        if (ready(B(i)))
-            list[drain_n++] = i;
-    sort_list(drain_n);
+    do {
+        if (scan >= nbcb)
+            scan = 0;
+        whole = !scan;
+        if (whole)
+            rounds++;
+        while (scan < nbcb && drain_n < cap)
+            if (ready(B(++scan)))
+                list[drain_n++] = scan;
+    } while (!drain_n && !whole);   /* the rest of a round had nothing: the next one */
+    sort_list(list, drain_n);
     if (!drain_n && ndirty)
         dirty_since = vtd_ms();
+}
+
+/* nothing is dirty: every list and the round are done */
+static void list_done(void)
+{
+    drain_n = drain_i = 0;
+    scan = nbcb;
+}
+
+/* A round that is under way does not count for a commit, and the next
+ * list begins at the first entry again. */
+static void round_again(void)
+{
+    ata_quiesce();                  /* the run under way uses the list */
+    if (drain_i < drain_n || scan < nbcb) {
+        rounds--;
+        scan = nbcb;
+    }
+    drain_n = drain_i = 0;
 }
 
 /* No memory for the sorted list. A failed transfer can still have
@@ -648,8 +898,7 @@ static int write_one(struct bcb *b)
     drain_devs |= 1u << b->dev;
     if (disk_rw(b->dev, b->lba, 1, b->data, 1))
         return -1;
-    b->dirty = 0;
-    ndirty--;
+    mark_clean(b);
     return 0;
 }
 
@@ -713,15 +962,14 @@ static u32 bc_drain_(u32 max, u32 max_ms)
             break;
         }
         for (u32 k = drain_i; k < j; k++)
-            B(list[k])->dirty = 0;
-        ndirty -= j - drain_i;
+            mark_clean(B(list[k]));
         done += j - drain_i;
         drain_i = j;
     }
     if (drain_i >= drain_n || !ndirty)
         flush_drives(0);
     if (!ndirty)
-        drain_n = drain_i = 0;
+        list_done();
     return done;
 }
 
@@ -745,6 +993,8 @@ static void release_run(int retry)
         if (retry)
             mark_dirty(b);
         bc_put(b);
+        if (is_x(b) && !b->dirty && !b->xfree)
+            x_add(b);
     }
     flight_n = 0;
 }
@@ -813,14 +1063,41 @@ static int pump_next(void)
         if (!flight_n)
             return 0;               /* already reported, nothing in flight */
         if (!ndirty)
-            drain_n = drain_i = 0;
+            list_done();
         return 1;
     }
     return flush_next(~0u) > 0;
 }
 
+/* While programs read the disk the write-back goes in batches, so that
+ * the heads do not move for every run: BATCH runs a second (our choice).
+ * Whoever waits for the writing (a commit, a write that needs room) calls
+ * bc_pump or bc_commit_step and is not held up. */
+#define BATCH 16
+static u8 credit;
+static u32 batch_at;                /* the last batch ended, or nobody read */
+int bc_held(void)
+{
+    u32 now = vtd_ms_seen();
+    if (now - ata_read_at > 100) {
+        batch_at = now;
+        return 0;
+    }
+    if (credit) {
+        credit--;
+        batch_at = now;
+        return 0;
+    }
+    if (now - batch_at < 1000)
+        return 1;
+    credit = BATCH - 1;
+    return 0;
+}
+
 static int bc_pump_(void)
 {
+    if (!credit)
+        credit = 1;
     if (!ata_idle())
         return 1;
     ata_quiesce();                  /* the end of the last one is told */
@@ -831,7 +1108,7 @@ static int bc_pump_(void)
 void bc_write_next(void)
 {
     if (pumping)
-        pumping = (u8)pump_next();
+        pumping = !bc_held() && pump_next();
 }
 
 /* the disk has (or has not) taken a background run; dev is written to */
@@ -859,11 +1136,12 @@ u32 bc_capacity(void) { return maxbcb; }
  *   bit 30      the sectors are written, the FLUSH CACHE is waited for
  *   bits 28-29  the disk
  *   bits 16-23  failures[] of the disk at the start
- *   bits 0-15   lists at the start; with bit 30 the disk's FLUSH CACHEs then
+ *   bits 0-15   rounds at the start; with bit 30 the disk's FLUSH CACHEs then
  *
- * Every sector dirty at the start is in the list that is made next, or was
- * written before. Changes made meanwhile may keep the cache dirty for ever,
- * so the end of that list ends the wait, not an empty cache. */
+ * Every sector dirty at the start is in a list of the round that begins
+ * next, or was written before. Changes made meanwhile may keep the cache
+ * dirty for ever, so the end of that round ends the wait, not an empty
+ * cache. */
 #define CB_FLUSH 0x40000000u
 #define CB_FAILURES(s) ((u8)((s) >> 16))
 _Static_assert(ATA_MAX == 4, "the disk's two bits");
@@ -872,7 +1150,7 @@ u32 bc_commit_begin(u32 dev)
 {
     if (dev >= ata_count || (delayed & (1u << dev)))
         return 0;                   /* it failed lately: tried again now, not in a second */
-    return BC_COMMIT | dev << 28 | (u32)failures[dev] << 16 | lists;
+    return BC_COMMIT | dev << 28 | (u32)failures[dev] << 16 | rounds;
 }
 
 static int commit_step(u32 *state)
@@ -884,8 +1162,8 @@ static int commit_step(u32 *state)
         return BC_FAILED;
     int going = ata_flushing(dev);
     if (!(*state & CB_FLUSH)) {
-        s16 made = (s16)(lists - (u16)*state);
-        if ((!ndirty && !flight_n) || made > 1 || (made == 1 && drain_i >= drain_n && !flight_n)) {
+        s16 made = (s16)(rounds - (u16)*state);
+        if ((!ndirty && !flight_n) || made > 1 || (made == 1 && drain_i >= drain_n && scan >= nbcb && !flight_n)) {
             if (!(drain_devs & bit) && !going)
                 return BC_DONE;     /* and the drive flushed */
             *state = (*state & 0xFFFF0000u) | CB_FLUSH | (u16)(ata[dev].flushes - (drain_devs & bit ? 0 : 1));
@@ -894,6 +1172,8 @@ static int commit_step(u32 *state)
     } else if ((s16)(ata[dev].flushes - going - (u16)*state) > 0)
         return BC_DONE;
     if (ata_idle()) {
+        if (!credit)
+            credit = 1;
         pumping = (u8)pump_next();
         if (failures[dev] != CB_FAILURES(*state))
             return BC_FAILED;       /* at once */
@@ -903,6 +1183,48 @@ static int commit_step(u32 *state)
     return BC_WAIT;
 }
 
+/* n dirty entries are written now; the disks (bits) that failed */
+static u32 write_list(u32 *x, u32 n)
+{
+    u32 failed = 0;
+    sort_list(x, n);
+    for (u32 i = 0; i < n;) {
+        u32 j = i + 1;
+        while (j < n && j - i < RUN && B(x[j])->dev == B(x[i])->dev && B(x[j])->lba == B(x[i])->lba + (j - i))
+            j++;
+        for (u32 k = i; k < j; k++)
+            memcpy(wbuf + (k - i) * 512, B(x[k])->data, 512);
+        struct bcb *f = B(x[i]);
+        drain_devs |= 1u << f->dev;
+        if (disk_rw(f->dev, f->lba, j - i, wbuf, 1)) {
+            kprintf("bcache: write of %u sectors at %u failed: still dirty\n", j - i, f->lba);
+            failed |= 1u << f->dev;
+        } else {
+            for (u32 k = i; k < j; k++)
+                mark_clean(B(x[k]));
+        }
+        i = j;
+    }
+    return failed;
+}
+
+/* The changes in the last pages of borrowed memory are written, so that
+ * these pages can go back. Not with the write-back's list: a round goes on. */
+#define TAIL 16                     /* pages: one request (RUN) */
+static void write_tail(u32 pages)
+{
+    static u32 tail[TAIL * 8];
+    ata_quiesce();
+    u32 n = 0;
+    for (u32 at = nbcb - pages * 8; at < nbcb;)
+        if (B(++at)->dirty)
+            tail[n++] = at;
+    u32 failed = write_list(tail, n);
+    for (u32 i = 0; failed; i++, failed >>= 1)
+        if (failed & 1)
+            defer_write(i);
+}
+
 static u32 bc_flush_(int dev)
 {
     ata_quiesce();                  /* a background write ends first: wbuf, and the order of writes */
@@ -910,38 +1232,21 @@ static u32 bc_flush_(int dev)
     u32 asked = dev < 0 ? ~0u : (u32)dev >= DISK_IOS0 ? 1u << dev | ((1u << ATA_MAX) - 1) : 1u << dev;
     if (!ndirty)
         return flush_drives(1) & asked;
-    if (drain_i < drain_n)
-        lists--;                    /* a commit must not count it as written */
-    drain_n = drain_i = 0;          /* the list is made again here */
+    round_again();                  /* the list is made again here */
     grow_list();
-    u32 n = 0, failed = 0;
-    for (u32 i = 1; i <= nbcb; i++)
-        if (B(i)->dirty && (dev < 0 || B(i)->dev == (u32)dev)) {
-            if (n < cap)
-                list[n++] = i;
-            else if (write_one(B(i)))
-                failed |= 1u << B(i)->dev;
+    u32 failed = 0;
+    for (u32 at = 0; at < nbcb;) {
+        u32 n = 0;
+        while (at < nbcb && (n < cap || !cap)) {
+            struct bcb *b = B(++at);
+            if (!b->dirty || (dev >= 0 && b->dev != (u32)dev))
+                continue;
+            if (cap)
+                list[n++] = at;
+            else if (write_one(b))
+                failed |= 1u << b->dev;
         }
-    sort_list(n);
-    for (u32 i = 0; i < n;) {
-        u32 j = i + 1;
-        while (j < n && j - i < RUN && B(list[j])->dev == B(list[i])->dev &&
-               B(list[j])->lba == B(list[i])->lba + (j - i))
-            j++;
-        for (u32 k = i; k < j; k++)
-            memcpy(wbuf + (k - i) * 512, B(list[k])->data, 512);
-        struct bcb *f = B(list[i]);
-        drain_devs |= 1u << f->dev;
-        if (disk_rw(f->dev, f->lba, j - i, wbuf, 1)) {
-            kprintf("bcache: write of %u sectors at %u failed: still dirty\n", j - i, f->lba);
-            failed |= 1u << f->dev;
-            i = j;
-            continue;
-        }
-        for (u32 k = i; k < j; k++)
-            B(list[k])->dirty = 0;
-        ndirty -= j - i;
-        i = j;
+        failed |= write_list(list, n);
     }
     if (dev < 0)
         delayed = 0;
@@ -954,12 +1259,38 @@ static u32 bc_flush_(int dev)
     return (failed | flush_drives(1)) & asked;
 }
 
-/* Inside one of the calls above (busy): a page of a file touched then
- * (fmap.c) cannot be read through the cache, which is in the middle of
- * something. The kernel brings a program's buffers in before it gives
- * them to the cache (mm_user_ok, mm_user_hold), so this is a last guard. */
-static u32 busy;
-int bc_busy(void) { return busy != 0; }
+
+/* frames the cache has borrowed: they count as free */
+u32 bc_borrowed(void) { return borrowed() / 8; }
+
+/* a few pages at a time: this runs in the timer interrupt */
+void bc_give_back(void)
+{
+    if (nbcb > maxbcb && !busy && vtd_ms_seen() - x_since >= 1000)
+        x_trim(32);
+}
+
+/* mm.c: an allocation needs n frames more. The clean borrowed ones go
+ * back at once. For the others their contents have to be written, which is
+ * done here if the disk can be used now, 64 KiB at a time (TAIL): a program
+ * that touches a lot of memory lets the others run in between. 1 if some memory came free. */
+int bc_reclaim(u32 n)
+{
+    if (nbcb <= maxbcb || busy)
+        return 0;
+    u32 had = nbcb;
+    busy++;
+    x_trim(n);
+    while ((had - nbcb) / 8 < n && nbcb > maxbcb && !ata_sync_busy()) {
+        u32 was = nbcb, pages = borrowed() / 8 < TAIL ? borrowed() / 8 : TAIL;
+        write_tail(pages);
+        x_trim(pages);
+        if (nbcb == was)
+            break;
+    }
+    busy--;
+    return nbcb < had;
+}
 
 /* noinline: a copy of it in bc_hold would take bc_get_ out of line here,
  * where every lookup of a FAT or directory sector passes */

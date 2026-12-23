@@ -62,6 +62,17 @@ static struct proc *proc_by_pid(DWORD pid)
     return NULL;
 }
 
+/* 0: this process */
+EXPORT DWORD WINAPI GetProcessVersion(DWORD pid)
+{
+    struct proc *p = pid ? proc_by_pid(pid) : cur;
+    if (!p) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return p->version;
+}
+
 /* the process the debugger thread tid belongs to */
 static struct proc *debugger_proc(u32 tid)
 {

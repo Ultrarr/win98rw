@@ -7,7 +7,8 @@
  * pointers (the animated IDC_WAIT, an .ANI file, start feedback),
  * OLE32's DoDragDrop,
  * a second GUITEST as a child process (/P) with a window of its own, DDE
- * between this one (a DDEML server) and another (/E, the client), a
+ * between this one (a DDEML server) and another (/E, the client),
+ * one that is ended with its menu open (/M), a
  * failing one (/F) and the box that says so, and a second thread with a
  * window and a message loop; a program that stops responding (/H):
  * SendMessageTimeout, IsHungAppWindow, the queue's share per thread and
@@ -1291,6 +1292,9 @@ void __stdcall start(void)
     for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'f')
             *(volatile int *)0xB0000010 = 1;     /* no handler: the failure box */
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'm')
+            menu_child_main();
     note("Win32 GUI program running");
     HINSTANCE inst = GetModuleHandleA(NULL);
     int testmode = 0, edit_only = 0;
@@ -1675,6 +1679,8 @@ void __stdcall start(void)
     test_states();
     test_texts();
     test_commctl();
+    test_frames(w);
+    test_listview();
     test_strange(w);
     test_limits(inst);
     test_depths(w, testmode);

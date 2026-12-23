@@ -281,6 +281,32 @@ void __stdcall start(void)
     sz = GetGlyphOutlineA(dc, 'O', GGO_BITMAP, &gm, 0, NULL, &m);
     CHECK(23, sz != GDI_ERROR && sz == ((gm.gmBlackBoxX + 31) / 32) * 4 * gm.gmBlackBoxY, "GGO_BITMAP size");
     CHECK(24, GetGlyphOutlineA(dc, 'O', GGO_BEZIER, &gm, 0, NULL, &m) != GDI_ERROR, "GGO_BEZIER");
+    /* text in a path: the glyph's outline, behind it the rectangle of an
+     * opaque background; a raster font has no outline */
+    HFONT big = font("Arial", -40, 400, 0, 0);
+    HGDIOBJ was = SelectObject(dc, big);
+    POINT pp[16];
+    BYTE pt[16];
+    int bk = SetBkMode(dc, TRANSPARENT);
+    BOOL drew = BeginPath(dc) && TextOutA(dc, 10, 20, "L", 1) && EndPath(dc);
+    int np = GetPath(dc, pp, pt, 16);
+    CHECK(36, drew && np == 6 && pt[0] == PT_MOVETO && pt[4] == PT_LINETO && pt[5] == (PT_LINETO | PT_CLOSEFIGURE),
+          "the path of L");
+    SetBkMode(dc, OPAQUE);
+    drew = BeginPath(dc) && TextOutA(dc, 10, 20, "L", 1) && EndPath(dc);
+    np = GetPath(dc, pp, pt, 16);
+    CHECK(37, drew && np == 11 && pp[0].x == 10 && pp[0].y == 20 && pp[2].x == pp[1].x && pp[2].y > pp[1].y && pp[4].x == 10 &&
+          pt[4] == PT_LINETO && pt[5] == PT_MOVETO, "the path of L on its background");
+    SelectObject(dc, GetStockObject(OEM_FIXED_FONT));
+    GetTextMetricsA(dc, &tm);
+    BeginPath(dc);
+    drew = TextOutA(dc, 10, 20, "L", 1);
+    EndPath(dc);
+    CHECK(38, (tm.tmPitchAndFamily & TMPF_TRUETYPE) || (!drew && GetPath(dc, NULL, NULL, 0) == 0),
+          "a raster font in a path");
+    SetBkMode(dc, bk);
+    SelectObject(dc, was);
+    DeleteObject(big);
     UINT ol = GetOutlineTextMetricsA(dc, 0, NULL);
     CHECK(25, ol > sizeof(OUTLINETEXTMETRICA) && ol <= sizeof buf, "GetOutlineTextMetrics size");
     OUTLINETEXTMETRICA *otm = (OUTLINETEXTMETRICA *)buf;

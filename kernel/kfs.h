@@ -15,6 +15,7 @@ struct ata_dev {
     u32 ops, errors;
     u16 bm;                         /* bus master registers of the channel, 0 if none */
     u8 mult, dma;                   /* sectors per DRQ block (READ/WRITE MULTIPLE), DMA on */
+    u8 io32;                        /* the data register takes 32 bits at a time */
     u8 fc;                          /* IDENTIFY says it has FLUSH CACHE: an error of it is a real one */
     u16 flushes;                    /* FLUSH CACHE commands begun */
     char model[41];
@@ -39,6 +40,7 @@ int ata_sync_busy(void);            /* a request the kernel waits for goes (not 
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
 void ata_irq_start(void);           /* IRQ 14/15 become the kernel's (kfs_init) */
 void ata_irq_give(u32 ch);          /* Windows 98's port driver takes channel ch (ios.c) */
+extern u32 ata_read_at;
 extern u32 ata_irqs, ata_lost, ata_bg;
 
 /* ATAPI CD-ROM drives (ata.c): those on a channel without disks */
@@ -92,11 +94,12 @@ int kfs_disk_busy(u32 dev);         /* a file of a volume of a gone disk is stil
 struct bcb {
     u32 dev, lba;
     u8 *data;
-    u16 pin, dirty;
+    u16 pin;
+    u8 dirty, xfree;                /* xfree: borrowed and clean (bcache.c) */
     u32 hnext;                      /* hash chain: index + 1 */
     u32 prev, next;                 /* LRU list: index + 1 */
-    u32 hold;                       /* bc_hold; 32 bytes: an index is a shift, not a division */
-};
+    u32 hold;                       /* bc_hold */
+} __attribute__((aligned(32)));        /* 32 bytes: an index is a shift, and none crosses a page */
 void bc_init(void);
 struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
 struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
@@ -105,7 +108,11 @@ void bc_dirty(struct bcb *b);
 int bc_hold(u32 dev, u32 lba);                     /* stays in the cache until bc_unhold; 0 or -1 */
 void bc_unhold(u32 dev, u32 lba);
 void bc_hint(u32 sectors);                         /* the program's whole transfer, while a part of it runs */
-int bc_big(u32 sectors);                           /* such a part goes past the cache */
+void bc_others(int computes);         /* the next write is a thread's, and another one computes */
+int bc_past(u32 sectors);                          /* such a part of a write goes past the cache */
+u32 bc_mark(void);                                 /* more changes than this: the writer waits */
+int bc_held(void);                                 /* kfs_timer: programs read, the write-back waits */
+void bc_give_back(void);                           /* kfs_timer: borrowed memory nobody writes to any more */
 extern u32 bc_direct;                              /* sectors that did, writing */
 void bc_idle(void);                                /* kfs_timer: FLUSH CACHE after direct writes */
 int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
@@ -162,6 +169,7 @@ extern struct vol vols[FAT_MAX_VOL];
 extern u32 nvols;
 int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v);
 u32 fat_free(struct vol *v);
+int fat_count_free(struct vol *v, u32 max_ms);
 u32 fat_bootsum(const u8 *sector);
 void fat_walk_forget(void);
 
@@ -273,6 +281,7 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
 int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
+int kfs_count_free(u32 drive, u32 max_ms);
 u32 kfs_clock_now(void);                   /* the file system's time: seconds since 1980 */
 u32 kfs_clock_reset(void);                 /* the clock from the RTC again (after sleeping): seconds since 1980 */
 void kfs_flush(void);                       /* the cache onto the disks */

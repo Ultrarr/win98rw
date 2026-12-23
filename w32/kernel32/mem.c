@@ -58,8 +58,31 @@ static u32 va_aligned(u32 a, u32 len, DWORD type, u32 *h)
     return b;
 }
 
+/* The kernel's disk cache borrows free memory for what a program wrote. A
+ * program that asks for so much that the disk has to take that first, or
+ * that the swap file has to be made, lets the others run in between. Only for the program's own calls: the system
+ * DLLs' are not interrupted. */
+#define ROOM_BYTES 0x40000u         /* our choice: less is there within 0.1 s */
+#define ROOM_TURN_MS 40             /* our choice: the others' turn after so long */
+static __attribute__((noinline)) void make_room(u32 size)
+{
+    u32 since = k32_ms(), waited = 0;
+    for (u32 c = size; k32_have_vendor() && !k32_vcall(W98RW_MEM_ROOM, NULL, &c, NULL, NULL, NULL) && c; c = size) {
+        waited = 1;
+        if (k32_ms() - since >= ROOM_TURN_MS) {
+            k32_pass();
+            since = k32_ms();
+        }
+    }
+    if (waited)
+        k32_pass();                 /* the call itself takes a while, too */
+}
+#define MAKE_ROOM(size) ((size) >= ROOM_BYTES && K32_WAITS() ? make_room(size) : (void)0)
+
 EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
+    if (type & MEM_COMMIT)
+        MAKE_ROOM(size);
     /* write watches, physical and large pages are Windows 2000's and
      * later: Windows 98 refuses them */
     if (!size || (type & (MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES))) {
@@ -443,6 +466,7 @@ static void heap_used(struct blk *b, u32 n)
 
 EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
 {
+    MAKE_ROOM(n);
 #ifdef K32_HEAPCHECK
     struct heap *hcp = heap_of(h);
     if (!hcp)
@@ -729,14 +753,14 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
 }
 EXPORT SIZE_T WINAPI HeapCompact(HANDLE h, DWORD f) { (void)h; (void)f; return 0x100000; }
 
-EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
+EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return HeapAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
 EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
 EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
 /* GMEM_MODIFY / LMEM_MODIFY change the flags only: the block stays */
 EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; return HeapReAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
-EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
+EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { MAKE_ROOM(n); return HeapAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
 EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
 EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }

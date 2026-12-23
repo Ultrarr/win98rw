@@ -133,8 +133,12 @@ void test_gdi_curves(void)
     /* a path of two rectangles, the inner one a hole when ALTERNATE */
     CLEAR();
     BeginPath(m);
-    Rectangle(m, 10, 10, 40, 40);
-    Rectangle(m, 20, 20, 30, 30);
+    static const POINT outer[4] = { { 10, 10 }, { 40, 10 }, { 40, 40 }, { 10, 40 } };
+    static const POINT inner[4] = { { 20, 20 }, { 30, 20 }, { 30, 30 }, { 20, 30 } };
+    Polygon(m, outer, 4);
+    Polygon(m, inner, 4);
+    if (Rectangle(m, 50, 50, 60, 60))
+        fail(134, "Rectangle has no place in a path, as on Windows 98");
     EndPath(m);
     SetPolyFillMode(m, ALTERNATE);
     if (!FillPath(m))
@@ -197,7 +201,7 @@ static int CALLBACK count_emr(HDC dc, HANDLETABLE *ht, const ENHMETARECORD *r, i
 }
 
 /* metafiles (recorded and played back), WidenPath, AngleArc and
- * SetTextJustification: stubs before the stub sweep */
+ * SetTextJustification (AngleArc refuses, as on Windows 98) */
 void test_gdi_metafiles(void)
 {
     HDC sc = GetDC(NULL), m = CreateCompatibleDC(sc);
@@ -210,6 +214,15 @@ void test_gdi_metafiles(void)
     HDC e = CreateEnhMetaFileA(NULL, NULL, NULL, "GUITEST\0square\0");
     if (!e || GetObjectType(e) != OBJ_ENHMETADC || GetDeviceCaps(e, TECHNOLOGY) != DT_METAFILE)
         fail(138, "CreateEnhMetaFileA");
+    /* its visible area is the screen; the one of a new memory DC a pixel */
+    RECT vis;
+    if (GetClipBox(e, &vis) != SIMPLEREGION || vis.right != GetSystemMetrics(SM_CXSCREEN) || !PtVisible(e, 5, 5) ||
+        IntersectClipRect(e, 0, 0, 95, 95) != SIMPLEREGION || GetClipBox(e, &vis) != SIMPLEREGION || vis.right != 95)
+        fail(138, "the visible area of a metafile DC");
+    HDC fresh = CreateCompatibleDC(NULL);
+    if (GetClipBox(fresh, &vis) != SIMPLEREGION || vis.right != 1 || vis.bottom != 1)
+        fail(138, "the visible area of a new memory DC");
+    DeleteDC(fresh);
     HPEN rp = CreatePen(PS_SOLID, 1, R);
     SelectObject(e, GetStockObject(BLACK_BRUSH));
     Rectangle(e, 10, 10, 40, 40);
@@ -308,11 +321,12 @@ void test_gdi_metafiles(void)
     SelectObject(m, op);
     SelectObject(m, obr);
     DeleteObject(wide);
-    /* AngleArc ends a quarter turn on */
+    /* AngleArc is one of the calls that Windows 98 has and refuses */
     POINT cp;
     MoveToEx(m, 50, 50, NULL);
-    if (!AngleArc(m, 50, 50, 20, 0.0f, 90.0f) || !GetCurrentPositionEx(m, &cp) || cp.x < 49 || cp.x > 51 ||
-        cp.y < 29 || cp.y > 31)
+    SetLastError(0);
+    if (AngleArc(m, 50, 50, 20, 0.0f, 90.0f) || GetLastError() != ERROR_CALL_NOT_IMPLEMENTED ||
+        !GetCurrentPositionEx(m, &cp) || cp.x != 50 || cp.y != 50)
         fail(143, "AngleArc");
     /* SetTextJustification widens the spaces */
     SIZE s0, s1;

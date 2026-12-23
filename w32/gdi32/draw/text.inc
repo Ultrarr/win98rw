@@ -31,14 +31,15 @@ static struct font *cur_font(struct dc *d)
     return &d->sfont;
 }
 
-/* glyph row bits (MSB = leftmost pixel) -> byte masks of 8 pixels */
+/* glyph row bits (MSB = leftmost pixel) -> byte masks of 8 pixels: FF where
+ * the surface stays, 0 under the ink */
 static u32 xm[256][2];
 static int xm_ok;
 static void xm_init(void)
 {
     for (u32 v = 0; v < 256; v++)
         for (u32 b = 0; b < 8; b++)
-            if (v & (0x80u >> b))
+            if (!(v & (0x80u >> b)))
                 xm[v][b / 4] |= 0xFFu << (b % 4 * 8);
     xm_ok = 1;
 }
@@ -80,6 +81,9 @@ static inline void text_px(struct dc *d, int x, int y, u32 v)
     px_put(s, x, y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(s, x, y)) & bpp_mask(s->bpp));
 }
 
+/* the dword p with the colour f4 where the mask m is 0 */
+static inline u32 ink(u32 p, u32 m, u32 f4) { return ((p ^ f4) & m) ^ f4; }
+
 /* n rows of eight glyph pixels (one byte of col each, cut to the columns
  * in cm) in the color f4 on an 8-bit surface: two masked dword writes
  * per row, xm turns the glyph bits into byte masks */
@@ -89,8 +93,8 @@ static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, in
         u32 bits = *col++ & cm;
         if (bits) {
             u32 a = *(u32 *)o, b = *(u32 *)(o + 4);
-            *(u32 *)o = a ^ ((a ^ f4) & xm[bits][0]);
-            *(u32 *)(o + 4) = b ^ ((b ^ f4) & xm[bits][1]);
+            *(u32 *)o = ink(a, xm[bits][0], f4);
+            *(u32 *)(o + 4) = ink(b, xm[bits][1], f4);
         }
         o += pitch;
     } while (--n);
@@ -156,15 +160,25 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
             u8 *o = t->org + a * t->pitch + x;
             u32 cm = (0xFF00u >> w) & 0xFF, f4 = t->f4;
             int k = b - a, pitch = t->pitch;
-            do {
-                u32 bits = *col++ & cm;
-                if (bits) {
-                    u32 p0 = *(u32 *)o, p1 = *(u32 *)(o + 4);
-                    *(u32 *)o = p0 ^ ((p0 ^ f4) & xm[bits][0]);
-                    *(u32 *)(o + 4) = p1 ^ ((p1 ^ f4) & xm[bits][1]);
-                }
-                o += pitch;
-            } while (--k);
+            if (!f4)                    /* black, as most text is: one AND does it */
+                do {
+                    u32 bits = *col++ & cm;
+                    if (bits) {
+                        *(u32 *)o &= xm[bits][0];
+                        *(u32 *)(o + 4) &= xm[bits][1];
+                    }
+                    o += pitch;
+                } while (--k);
+            else
+                do {
+                    u32 bits = *col++ & cm;
+                    if (bits) {
+                        u32 p0 = *(u32 *)o, p1 = *(u32 *)(o + 4);
+                        *(u32 *)o = ink(p0, xm[bits][0], f4);
+                        *(u32 *)(o + 4) = ink(p1, xm[bits][1], f4);
+                    }
+                    o += pitch;
+                } while (--k);
         }
         x += gt->adv[c] + t->extra;
     }
@@ -244,10 +258,10 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
                 if (!bits)
                     continue;
                 u32 m0 = xm[bits][0], m1 = xm[bits][1];
-                if (m0)
-                    *(u32 *)o ^= (*(u32 *)o ^ f4) & m0;
-                if (m1)
-                    *(u32 *)(o + 4) ^= (*(u32 *)(o + 4) ^ f4) & m1;
+                if (~m0)
+                    *(u32 *)o = ink(*(u32 *)o, m0, f4);
+                if (~m1)
+                    *(u32 *)(o + 4) = ink(*(u32 *)(o + 4), m1, f4);
             }
             continue;
         }
@@ -456,6 +470,67 @@ static struct dc *text_prep(struct dc *d, HDC h, LPCSTR s, int n, int wait)
     return d;
 }
 
+/* Text in an open path: the outlines of a TrueType font's glyphs, X, Y the
+ * top left corner of the text, behind them the rectangle of the background.
+ * A raster font has none: nothing is added and the call fails. */
+static BOOL text_path(struct dc *d, const struct face *fc, int X, int Y, const char *s, int n, const INT *dx,
+                      const RECT *back)
+{
+    struct gpath *g = d->path;
+    if (n && !fc->tt)
+        return FALSE;
+    d->path_open = 2;
+    X -= d->org_x;
+    Y -= d->org_y;
+    if (back)
+        for (int i = 0; i < 5; i++)
+            if (!gpath_put(g, (((i + 1) & 2 ? back->right : back->left) - d->org_x) * 16,
+                           (((i & 3) >= 2 ? back->bottom : back->top) - d->org_y) * 16, i ? PT_LINETO : PT_MOVETO))
+                return FALSE;
+    u8 *buf = NULL;
+    DWORD room = 0;
+    BOOL ok = TRUE;
+    for (int i = 0; i < n && ok; i++) {
+        GLYPHMETRICS gm;
+        DWORD size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, 0, NULL);
+        if (size == GDI_ERROR)
+            size = 0;
+        if (size > room) {
+            mem_free(buf);
+            buf = mem_alloc_raw(size);
+            room = buf ? size : 0;
+            ok = buf != NULL;
+        }
+        if (ok && size)
+            size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, size, buf);
+        for (DWORD at = 0; ok && at < size; ) {
+            const TTPOLYGONHEADER *c = (const TTPOLYGONHEADER *)(buf + at);
+            DWORD end = at + c->cb;
+            int first = g->n;
+#define ADD(p, t) gpath_put(g, X * 16 + (p).x.value * 16 + ((p).x.fract >> 12),                  \
+                            (Y + fc->ascent) * 16 - (p).y.value * 16 - ((p).y.fract >> 12), t)
+            ok = ADD(c->pfxStart, PT_MOVETO);
+            BYTE t = PT_LINETO;
+            for (at += sizeof *c; ok && at < end; ) {
+                const TTPOLYCURVE *r = (const TTPOLYCURVE *)(buf + at);
+                t = r->wType == TT_PRIM_LINE ? PT_LINETO : PT_BEZIERTO;
+                for (int k = 0; ok && k < r->cpfx; k++)
+                    ok = ADD(r->apfx[k], t);
+                at += sizeof *r + (r->cpfx - 1) * sizeof r->apfx[0];
+            }
+#undef ADD
+            /* closing the figure draws its last line */
+            int last = g->n - 1;
+            if (t == PT_LINETO && last > first && g->p[last].x == g->p[first].x && g->p[last].y == g->p[first].y)
+                g->n = last--;
+            g->t[last] |= PT_CLOSEFIGURE;
+        }
+        X += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+    }
+    mem_free(buf);
+    return ok;
+}
+
 static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
 {
     struct dc *d = dc_get(h);
@@ -487,15 +562,22 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     RECT box, cl;
     if (rc)
         lrect(d, &cl, rc->left, rc->top, rc->right, rc->bottom);
+    rc_set(&box, X, Y, X + w, Y + f->face->h);
+    if (d->path_open) {
+        if (!text_path(d, f->face, X, Y, s, (int)n, dx, rc && (opt & ETO_OPAQUE) ? &cl :
+                       d->bkmode == OPAQUE && n && !(opt & ETO_OPAQUE) ? &box : NULL))
+            return FALSE;
+        goto moved;
+    }
     if (rc && (opt & ETO_OPAQUE))
         fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
     if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
-        rc_set(&box, X, Y, X + w, Y + f->face->h);
         if (rc && (opt & ETO_CLIPPED))
             rc_and(&box, &box, &cl);
         fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
     }
     draw_text(d, f, X, Y, s, (int)n, dx, w, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
+moved:
     if (d->align & TA_UPDATECP) {
         if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_LEFT)
             d->cur.x += dwx(d, w);

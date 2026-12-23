@@ -6,13 +6,13 @@
 static int has_caption(struct wnd *w) { return (w->style & WS_CAPTION) == WS_CAPTION; }
 static int cap_h(struct wnd *w) { return GetSystemMetrics(w->exstyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION); }
 
-/* WS_EX_WINDOWEDGE is not the program's to choose: a window with a dialog
- * or sizing frame has it, unless it asks for the static edge */
+/* WS_EX_WINDOWEDGE is the system's to set, by the frame the window has: a
+ * program that asks for it or takes it away is not heard (Windows 98 SE) */
 DWORD fix_exstyle(DWORD style, DWORD ex)
 {
-    if ((ex & WS_EX_DLGMODALFRAME) || (!(ex & WS_EX_STATICEDGE) && (style & (WS_DLGFRAME | WS_THICKFRAME))))
-        return ex | WS_EX_WINDOWEDGE;
-    return ex & ~WS_EX_WINDOWEDGE;
+    int frame = (style & (WS_DLGFRAME | WS_THICKFRAME)) &&
+                (!(ex & WS_EX_STATICEDGE) || !(style & (WS_CHILD | WS_POPUP)));
+    return (ex & WS_EX_DLGMODALFRAME) || frame ? ex | WS_EX_WINDOWEDGE : ex & ~WS_EX_WINDOWEDGE;
 }
 
 /* the frame, from the outside in: the raised or the static edge, the

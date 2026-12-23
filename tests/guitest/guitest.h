@@ -42,6 +42,7 @@ void test_fields(void);
 
 /* fieldmenu.c */
 void test_field_menu(void);
+void menu_child_main(void);
 
 /* clicks.c */
 void test_clicks(void);
@@ -61,8 +62,14 @@ void test_texts(void);
 /* commctl.c */
 void test_commctl(void);
 
+/* listview.c */
+void test_listview(void);
+
 /* edits.c */
 void test_edits(HWND parent);
+
+/* frames.c */
+void test_frames(HWND parent);
 
 /* strange.c */
 void test_strange(HWND parent);

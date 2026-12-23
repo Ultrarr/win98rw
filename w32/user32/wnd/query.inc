@@ -466,7 +466,9 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         int vis = (w->style & WS_VISIBLE) != ((DWORD)v & WS_VISIBLE);
         if (!(w = W(h)))
             return o;
-        w->style = ss.styleNew | (w->iconic ? WS_MINIMIZE : 0) | (IS_CHILD_STYLE(ss.styleNew) ? 0 : WS_CLIPSIBLINGS);
+        if (!IS_CHILD_STYLE(ss.styleNew))   /* a top-level window always has it, and the message says so */
+            ss.styleNew |= WS_CLIPSIBLINGS;
+        w->style = ss.styleNew | (w->iconic ? WS_MINIMIZE : 0);
         w->exstyle = fix_exstyle(w->style, w->exstyle);
         vis_gen++;
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);

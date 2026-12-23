@@ -206,6 +206,22 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
 
 EXPORT LPSTR WINAPI GetCommandLineA(void) { return cur->cmdline; }
 
+/* real on Windows 98, unlike most W calls (Unreal reads its options from
+ * it): a copy made at the first call and the same one from then on */
+EXPORT LPWSTR WINAPI GetCommandLineW(void)
+{
+    if (!cur->cmdline_w) {
+        int n = MultiByteToWideChar(CP_ACP, 0, cur->cmdline, -1, NULL, 0);
+        WCHAR *w = HeapAlloc(GetProcessHeap(), 0, n * sizeof *w);
+        if (!w)
+            return NULL;
+        MultiByteToWideChar(CP_ACP, 0, cur->cmdline, -1, w, n);
+        if (InterlockedCompareExchangePointer((void **)&cur->cmdline_w, w, NULL))
+            HeapFree(GetProcessHeap(), 0, w);
+    }
+    return cur->cmdline_w;
+}
+
 EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
 {
     end_ahead(K32_WAITS());

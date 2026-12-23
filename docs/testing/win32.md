@@ -477,6 +477,12 @@ GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
 W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
+GDI32's `brush`, `path` and `clipping` were compared with SE line by line afterwards. They
+now fail in 33, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
+fail on SE too, two in `brush` come from the lock count of `GlobalFlags`. The rules are
+in [paths.md](../cleanroom/paths.md), the probe is
+[PATHPRB](display.md#comparing-paths-regions-and-brushes-with-windows-98).
+
 ## Responsiveness on the 486
 
 For [I09](../plan/hardware.md#i-performance) compare each change with
@@ -1097,6 +1103,23 @@ Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the p
 Compare the sums of write and flush in pairs of runs. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 
+### Writing files
+
+[WRITESPD](../../tools/diskbg/writespd.c) (`make CPU=486 B=build build/WRITESPD.EXE`) times 18 pictures of 288000 bytes with
+180 ms of work after each, files of 5 MB in calls of several sizes, a copy and 100 small files: all of it, in
+`WriteFile`, the longest call, fixed work right after, and a flush. Then it reads the files back. It also runs on
+Windows 98 SE from the StartUp group. Its lines go to port E9h and `C:\WRITESPD.LOG`. The disk needs 25 MB free.
+Compare on one machine: the [emulated 20CT](gd5429.md) has the PIO disk this is about.
+`WRITESPD verify` reads the files again after a restart. [Results](../BENCH.md#writing-files).
+
+`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (2 to 5 minutes; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
+at once allocates and fills a quarter, a half and five eighths of the machine's memory, and later the same with nothing to write (`quiet`), first alone,
+then next to a busy thread, whose longest `gap` it prints: during the write, while the memory is used, and during `quiet`. The second `longest` belongs to `quiet`.
+Then the script checks the disk, and the file after a restart, as above. Require `WRITESPD verify done` and no `FAIL`.
+`ARGS=quick` runs the shorter half of the timings.
+`memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
+for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
+
 ### Pauses while DLLs load
 
 `make CPU=486 B=build images loadgap-files`, then `scripts/loadgap.sh`,
@@ -1271,7 +1294,7 @@ with its handle, a program that ended with the clipboard open kept it closed to 
 
 GUITEST check 12 ([fieldmenu.c](../../tests/guitest/fieldmenu.c)) opens the menu for 26 kinds of
 content and style, at several points, by messages and by real keys and clicks. It records the
-items, the place, and what the control and its parent hear. The checksums of its seven groups are those of Windows 98 SE.
+items, the place, and what the control and its parent hear. The checksums of its eight groups are those of Windows 98 SE.
 `make build/FLDMENU.EXE` builds the check alone. On SE run it from StartUp, require `FLDMENU: done` and
 compare the logs. The line after `every message` is for reading only and differs.
 
@@ -1295,6 +1318,10 @@ compare the logs. The line after `every message` is for reading only and differs
   `WM_INITMENUPOPUP` or `WM_COMMAND`. The right button chooses too.
 - Ctrl+X, C, V, Z, Shift+Delete, Shift+Insert, Ctrl+Insert and Alt+Backspace send the control the same messages, and
   `WM_CUT` sends `WM_COPY`. A program that watches for those messages sees every way.
+
+A program that ends with a menu open (Ctrl+Alt+Del, a failure) takes only its own menu along. The state of the open
+menu is shared by all programs and lies on the stack of the thread that runs it, so
+`menu_end` ([menu.c](../../w32/user32/menu.c)) drops it with that process or thread. The check ends GUITEST `/M` this way and then opens a menu.
 
 Found on the way in every popup menu: the window that had the mouse captured does not get it back, the owner hears
 `WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that
@@ -1458,6 +1485,46 @@ an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `Get
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
 
+### Wide character calls
+
+GUITEST check 105 ([frames.c](../../tests/guitest/frames.c)) and W32TEST check 152. Windows 98 SE exports
+most W calls of KERNEL32 as stubs, but these work there, and programs call them after they saw Windows 98
+(Unreal's CORE.DLL stops at once without the first):
+
+- `GetCommandLineW` gives a copy of the command line in 16 bits, at the same address every time.
+- `EnumResourceTypesW`, `EnumResourceNamesW` and `EnumResourceLanguagesW` work like the A calls. A type or name
+  that is a number is passed as the number, the others as strings; the type and name the caller gave are passed
+  on as given. The result is the callback's last one, and `FALSE` with the last error untouched when the module
+  has no such type or name.
+- `GetProcessVersion` is the subsystem version in the EXE's header.
+
+### Frames and static controls
+
+GUITEST check 104 ([frames.c](../../tests/guitest/frames.c)): what the system itself makes of a window's style
+and size on Windows 98 SE.
+
+- `WS_EX_WINDOWEDGE` is the system's. It is there with `WS_EX_DLGMODALFRAME`, and with `WS_DLGFRAME` or
+  `WS_THICKFRAME` unless a child or popup window has `WS_EX_STATICEDGE`. Asking for it or taking it away with
+  `SetWindowLong` does nothing. `WM_NCCREATE` is told the edge the style asked for.
+- `WS_EX_DLGMODALFRAME` does not add `WS_DLGFRAME`: with `WS_BORDER` it makes no title bar.
+- A top-level window always has `WS_CLIPSIBLINGS`, also after `SetWindowLong`.
+- A static control takes the size of its bitmap or icon plus its own frame, when it is made with one and at each
+  `STM_SETIMAGE` or `STM_SETICON`; without a picture its size becomes 0. `SS_CENTERIMAGE` keeps the size,
+  `SS_REALSIZEIMAGE` does not.
+- `SS_ETCHEDHORZ`, `SS_ETCHEDVERT` and `SS_SUNKEN` are a `WS_EX_STATICEDGE`. An etched line is 2 pixels thick and as
+  long as the client area was.
+- Every dialog of a program made for Windows 4.0 has `DS_3DLOOK`: `WS_EX_CONTROLPARENT`, and
+  `WS_EX_CLIENTEDGE` in place of `WS_BORDER` on its controls.
+- `WM_GETDLGCODE` of an owner-draw button is `DLGC_BUTTON` alone, so the default border never changes its kind.
+- Dialog units are rounded to the nearest pixel, a half up.
+- With one of `WS_MINIMIZEBOX` and `WS_MAXIMIZEBOX` both buttons are in the title bar, the other one greyed.
+- The title bar has the class's or the generic icon, with a modal frame only one set by `WM_SETICON`.
+
+Not copied: a title bar is one pixel lower than SE's, a sizing border without `WS_BORDER` or `WS_DLGFRAME` one
+pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window. `CS_SAVEBITS` does
+nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
+([H18](../plan/win32.md)).
+
 ### List boxes and combo boxes
 
 GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down
@@ -1544,6 +1611,43 @@ For image lists:
 Not copied: on a desktop with more than 8 bits a pixel SE drags a picture of 16 bits a pixel and leaves some of its
 pixels on the screen, and it lets the white of a picture without a mask through in an icon. The 37 failures of Wine's `comctl32:imagelist` that are left come
 from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from functions of version 6.
+
+#### List view
+
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in nine groups: styles and
+settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
+lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
+CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
+no-break spaces.
+
+What the records show, beyond the documentation:
+
+- An item of an icon view gets its position when one is first needed: the first free slot. A label covers more slots only
+  once it was measured, one with `LVS_NOLABELWRAP` always. Changing between the icon views keeps the slots.
+- A label of the icon view shows two lines, the second with "..."; the lines that are not shown still count for the
+  scroll range.
+- The first extended style leaves two empty rows of pixels under a report's header for good. `LVS_EX_GRIDLINES` draws in them.
+- A row is as high as the font or the tallest of the small and the state image, and 1. Images stand at its top.
+  A state image ends where the item's image does; in a report it is cut to the image's height.
+- `LVN_ITEMCHANGING` comes for every state change, also for one that changes nothing; `LVN_ITEMCHANGED` only after a change.
+  The focus leaves the old item before the new one has it.
+- A press on an item of a selection keeps the others until the button is up. A double click never selects.
+- `LVM_INSERTITEM` with a negative index gives -1, but in a sorted list index 0. A sorted list refuses `LPSTR_TEXTCALLBACK`.
+- A virtual report asks for `LVIF_INDENT` to say where an item is. `LVN_ODFINDITEM` names the item to begin with, not the one before it.
+- Check boxes are flat, 13 pixels, in `COLOR_GRAYTEXT`, and their image list goes with the list view, whatever the styles say.
+- Icons are painted from the last to the first, each label with the background colour.
+- `DrawEdge` with `BF_SOFT`, which the header uses, has the two light and the two dark colours the other way round. An
+  edge that is raised and sunken at once is not drawn.
+
+Not copied: `LVM_SCROLL` past the last column of a list. The 12 failures of Wine's `comctl32:listview`
+are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
+before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
+
+#### Month calendar
+
+Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL` and `MCM_SETTODAY` paint at once. Of the 7
+failures left in Wine's `comctl32:monthcal` three are manifests, as on SE, and four an additional
+`WM_NCPAINT` from USER32.
 
 ### Comparing write completion on the 486
 

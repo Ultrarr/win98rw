@@ -248,7 +248,10 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         return TRUE;
     case SPI_SETMOUSE:
         if (!pv) return FALSE;
-        memcpy(mouse_params, pv, sizeof mouse_params);
+        /* kept in 16 bits, as Windows 98 does: Unreal asks for level 10000h
+         * while it has the mouse and gets none */
+        for (int i = 0; i < 3; i++)
+            mouse_params[i] = (short)((int *)pv)[i];
         return TRUE;
     case SPI_GETMOUSESPEED:
         if (!pv) return FALSE;
@@ -420,10 +423,16 @@ void draw_edge(HDC dc, RECT *rc, UINT edge, UINT f)
         if (edge & (BDR_RAISEDOUTER | BDR_SUNKENOUTER)) border(dc, &r, COLOR_BTNSHADOW, COLOR_BTNSHADOW, f);
         if (edge & (BDR_RAISEDINNER | BDR_SUNKENINNER)) border(dc, &r, COLOR_BTNFACE, COLOR_BTNFACE, f);
     } else {
-        if (edge & BDR_RAISEDOUTER) border(dc, &r, COLOR_3DLIGHT, COLOR_3DDKSHADOW, f);
-        else if (edge & BDR_SUNKENOUTER) border(dc, &r, COLOR_BTNSHADOW, COLOR_BTNHIGHLIGHT, f);
-        if (edge & BDR_RAISEDINNER) border(dc, &r, COLOR_BTNHIGHLIGHT, COLOR_BTNSHADOW, f);
-        else if (edge & BDR_SUNKENINNER) border(dc, &r, COLOR_3DDKSHADOW, COLOR_3DLIGHT, f);
+        /* soft edges have the two light and the two dark colours the other
+         * way round; an edge both raised and sunken is none, and one like
+         * that outside has nothing inside either */
+        int soft = (f & BF_SOFT) != 0, light = soft ? COLOR_BTNHIGHLIGHT : COLOR_3DLIGHT, high = soft ? COLOR_3DLIGHT : COLOR_BTNHIGHLIGHT;
+        int dark = soft ? COLOR_3DDKSHADOW : COLOR_BTNSHADOW, darkest = soft ? COLOR_BTNSHADOW : COLOR_3DDKSHADOW;
+        UINT out = edge & BDR_OUTER, in = out == BDR_OUTER ? 0 : edge & BDR_INNER;
+        if (out == BDR_RAISEDOUTER) border(dc, &r, light, COLOR_3DDKSHADOW, f);
+        else if (out == BDR_SUNKENOUTER) border(dc, &r, dark, COLOR_BTNHIGHLIGHT, f);
+        if (in == BDR_RAISEDINNER) border(dc, &r, high, COLOR_BTNSHADOW, f);
+        else if (in == BDR_SUNKENINNER) border(dc, &r, darkest, COLOR_3DLIGHT, f);
     }
     if (f & BF_MIDDLE)
         FillRect(dc, &r, sysbrush(COLOR_BTNFACE));

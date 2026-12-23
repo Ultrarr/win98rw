@@ -80,7 +80,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     w->cls = c;
     w->pid = ME();
     w->tid = MET();
-    ex = fix_exstyle(style, ex);
+    ex = fix_exstyle(style | WS_POPUP, ex); /* an overlapped window gets its edge below */
     if (child)
         ex &= ~WS_EX_TOPMOST;
     else if (owner && (owner->exstyle & WS_EX_TOPMOST))

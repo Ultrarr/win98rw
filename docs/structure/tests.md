@@ -86,6 +86,7 @@
 | `SCRPAINT` | `tools/scrpaint/scrpaint.c` | [drawing on the screen through the driver](../testing/gd5429.md#drawing-through-the-driver-h08d): pixels read back alone, beside a second process, across mode changes and full-screen DOS, `ScrollDC` |
 | `SHEETPRB` | `tools/sheetprb/sheetprb.c` | what property sheets and wizards tell their pages and where everything stands, [compared with Windows 98 SE](../testing/win32.md#property-sheets-and-wizards) |
 | `HATCHPRB /T /C` | `tools/hatchprb/hatchprb.c` | compares hatched brushes and brush origins in seven bitmap formats with the [reference cases](../cleanroom/hatches.md) |
+| `PATHPRB /T /C` | `tools/pathprb/pathprb.c` | compares paths, widened pens, regions, clipping, brush objects and stretched monochrome bitmaps with the [reference cases](../cleanroom/paths.md) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
 | `KDRVTEST` | `tests/kdrvtest.c` | the kernel's services for chip drivers: the frame buffer mapped uncached, write combining and cached; with QEMU's edu device an interrupt acknowledged through its registers and DMA both ways through contiguous memory |
@@ -131,17 +132,20 @@ They are outside the main group. Some explicitly check failures in the starting 
 | FLDMENU | [fieldmenu.c](../../tests/guitest/fieldmenu.c) | GUITEST's check of [an EDIT control's menu](../testing/win32.md#the-menu-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
 | CLICKTST | [clicks.c](../../tests/guitest/clicks.c) | GUITEST's check of [buttons and the focus](../testing/win32.md#buttons-and-the-focus) alone, for Windows 98 SE too; prints every record |
 | WNDSTATE | [states.c](../../tests/guitest/states.c) | GUITEST's check of [the states of a window](../testing/win32.md#the-states-of-a-window) alone, for Windows 98 SE too; prints every record |
+| (GUITEST only) | [frames.c](../../tests/guitest/frames.c) | [frames, static controls and the 3D look](../testing/win32.md#frames-and-static-controls), resource enumerations |
 | (GUITEST only) | [strange.c](../../tests/guitest/strange.c) | [requests that ended a program or never came back](../testing/win32.md#wine-system-dll-entries) |
 | DRAWTEST | [texts.c](../../tests/guitest/texts.c) | GUITEST's check of [DrawText](../testing/win32.md#drawtext) alone, for Windows 98 too; prints every result |
 | DLGTEST | [dialogs.c](../../tests/guitest/dialogs.c) | GUITEST's checks of [dialogs and menus](../testing/win32.md#dialogs-and-menus) alone, for Windows 98 SE too; prints what a program sees |
 | LISTTEST | [lists.c](../../tests/guitest/lists.c) | GUITEST's checks of [list boxes and combo boxes](../testing/win32.md#list-boxes-and-combo-boxes) alone, for Windows 98 SE too; prints what a program sees. The wanted texts are in [lists-se.h](../../tests/guitest/lists-se.h) |
 | CCTEST | [commctl.c](../../tests/guitest/commctl.c) | GUITEST's checks of [image lists and the tree view](../testing/win32.md#common-controls) alone, for Windows 98 SE too; prints every record |
+| LVTEST | [listview.c](../../tests/guitest/listview.c) | GUITEST's checks of [the list view](../testing/win32.md#list-view) alone, for Windows 98 SE too; prints every record |
 | LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way |
 | VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |
 | IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |
 | INIRACE and WRITEC | [inirace.c](../../tools/diskbg/inirace.c), [writecheck.c](../../tools/diskbg/writecheck.c) | [handle reuse, partial writes and data after reboot](../testing/win32.md#focused-file-controls) |
 | FLUSHGAP | [flushgap.c](../../tools/diskbg/flushgap.c), run by `scripts/flushgap.sh` | [pauses while files are written and flushed](../testing/win32.md#pauses-while-files-are-flushed), files closed or reused during a flush |
+| WRITESPD | [writespd.c](../../tools/diskbg/writespd.c), run by `scripts/flushgap.sh` with `PROBE=WRITESPD`, or on Windows 98 SE | [how long a program waits when it writes files](../testing/win32.md#writing-files) or needs memory right after |
 | FAULTCHK and FAULTDOS | [faultchk.c](../../tools/diskbg/faultchk.c), [faultdos.asm](../../tools/diskbg/faultdos.asm), run by `scripts/diskfault.sh` | [errors reported and data kept when the disk fails](../testing/win32.md#disk-faults) |
 | FSDCAP | [fsdcap.c](../../tools/diskbg/fsdcap.c) | [short and long names on the second volume at the shared node limit](../testing/win32.md#checking-the-file-node-limit) |
 | NODECAP | [nodecap.c](../../tools/diskbg/nodecap.c) | [failed creation and reuse at the file node limit](../testing/win32.md#checking-the-file-node-limit) |
@@ -153,7 +157,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | Test | Source | What it checks |
 |---|---|---|
 | `shortwrite` (host) | `tests/host/shortwrite.c`, `tests/host/shortwrite.py` | Failed extensions and overwrites, accepted bytes, size on last close, both FAT16 copies, a directory or FAT sector that cannot be read |
-| `cachetest` (host) | `tests/host/cachetest.c` | Direct writes, held sectors, partial transfers, synchronous retry, delayed ATA completion, failed drive flushes, sectors held for a directory entry and pressure on two memory disks |
+| `cachetest` (host) | `tests/host/cachetest.c` | Direct writes, held sectors, partial transfers, synchronous retry, delayed ATA completion, failed drive flushes, sectors held for a directory entry and pressure on two memory disks. Built again as `borrowtest` with a small cache: borrowed memory taken, given back and reclaimed, with failures and commits meanwhile |
 | `vflattest`, `settingtest`, `banktest` (host) | `tests/host/` | VFlatD mappings, kernel settings and banked display memory |
 | `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, [device disable flags](../cleanroom/configmg.md#3-disabled-devices) and CREG files, the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
 | `make check-survey` | [test_drvsurvey.py](../../tests/host/test_drvsurvey.py) | [VxD service inventory](../DRIVERPACK-SURVEY.md#what-is-read) on synthetic and real kernel sources, including source lines for errors. No driver pack required. |

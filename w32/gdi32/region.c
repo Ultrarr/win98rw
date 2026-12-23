@@ -1,0 +1,453 @@
+/* GDI32 for win98rw: regions.
+ *
+ * A region is a list of rectangles in bands: from top to bottom, in a band
+ * all with the same rows and from left to right without touching each
+ * other, and no two bands one under the other with the same columns. So
+ * equal regions have equal lists, and two regions are combined in one pass
+ * over both. Programs see this list too (GetRegionData), in the order
+ * Windows 98 gives it. What the calls answer follows Windows 98 SE,
+ * measured with PATHPRB (docs/cleanroom/paths.md, "Regions").
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "gdi.h"
+
+/* ---------------------------------------------------- areas (struct area) */
+
+void area_init(struct area *a)
+{
+    a->n = 0;
+    a->cap = AREA_OWN;
+    a->r = a->own;
+    rc_set(&a->box, 0, 0, 0, 0);
+}
+
+void area_free(struct area *a)
+{
+    if (a->r != a->own)
+        mem_free(a->r);
+    area_init(a);
+}
+
+static int area_room(struct area *a, int n)
+{
+    if (n <= a->cap)
+        return 1;
+    int cap = imax(n, a->cap * 2);
+    RECT *r = mem_alloc_raw((unsigned)cap * sizeof *r);
+    if (!r)
+        return 0;
+    memcpy(r, a->r, (unsigned)a->n * sizeof *r);
+    if (a->r != a->own)
+        mem_free(a->r);
+    a->r = r;
+    a->cap = cap;
+    return 1;
+}
+
+int area_put(struct area *a, int l, int t, int r, int b)
+{
+    if (l >= r || t >= b)
+        return 1;
+    if (a->n == a->cap && !area_room(a, a->n + 1))
+        return 0;
+    rc_set(&a->r[a->n++], l, t, r, b);
+    return 1;
+}
+
+/* The rectangles from *band on are a new band, the ones from *above up to
+ * it the band before: the same columns right below them make it one. */
+void area_band(struct area *a, int *above, int *band)
+{
+    int n = a->n - *band, same = n && n == *band - *above && a->r[*above].bottom == a->r[*band].top;
+    for (int i = 0; same && i < n; i++)
+        same = a->r[*above + i].left == a->r[*band + i].left && a->r[*above + i].right == a->r[*band + i].right;
+    if (same) {
+        int bottom = a->r[*band].bottom;
+        a->n = *band;
+        for (int i = *above; i < *band; i++)
+            a->r[i].bottom = bottom;
+    } else if (n) {
+        *above = *band;
+    }
+    *band = a->n;
+}
+
+void area_fit(struct area *a)
+{
+    rc_set(&a->box, 0, 0, 0, 0);
+    if (!a->n)
+        return;
+    a->box = a->r[0];
+    a->box.bottom = a->r[a->n - 1].bottom;
+    for (int i = 1; i < a->n; i++) {
+        a->box.left = imin(a->box.left, a->r[i].left);
+        a->box.right = imax(a->box.right, a->r[i].right);
+    }
+}
+
+void area_rect(struct area *a, int l, int t, int r, int b)
+{
+    a->n = 0;
+    area_put(a, l, t, r, b);
+    area_fit(a);
+}
+
+int area_copy(struct area *d, const struct area *s)
+{
+    if (d == s)
+        return 1;
+    if (!area_room(d, s->n))
+        return 0;
+    d->n = s->n;
+    d->box = s->box;
+    memcpy(d->r, s->r, (unsigned)s->n * sizeof *d->r);
+    return 1;
+}
+
+void area_off(struct area *a, int dx, int dy)
+{
+    for (int i = 0; i < a->n; i++)
+        rc_off(&a->r[i], dx, dy);
+    if (a->n)
+        rc_off(&a->box, dx, dy);
+}
+
+int area_hit(const struct area *a, int x, int y)
+{
+    for (int i = 0; i < a->n; i++)
+        if (rc_in(&a->r[i], x, y))
+            return 1;
+    return 0;
+}
+
+int area_kind(const struct area *a) { return !a->n ? NULLREGION : a->n == 1 ? SIMPLEREGION : COMPLEXREGION; }
+
+/* where the band of rectangle i ends */
+static int band_end(const struct area *a, int i)
+{
+    int top = a->r[i].top;
+    while (i < a->n && a->r[i].top == top)
+        i++;
+    return i;
+}
+
+/* out = a mode b (RGN_AND, _OR, _XOR, _DIFF), all three different areas */
+static int area_mix(struct area *out, const struct area *a, const struct area *b, int mode)
+{
+    static const u8 truth[5] = { 0, 8, 14, 6, 2 };      /* bit (in b) * 2 + (in a) is in the result */
+    const struct area *s[2] = { a, b };
+    int at[2] = { 0, 0 }, end[2], above = 0, band = 0, y = -0x7FFFFFFF - 1;
+    out->n = 0;
+    for (int k = 0; k < 2; k++)
+        end[k] = s[k]->n ? band_end(s[k], 0) : 0;
+    while (at[0] < a->n || at[1] < b->n) {
+        /* the rows from y on in which neither band begins or ends */
+        int top = 0x7FFFFFFF, bottom = 0x7FFFFFFF, in[2];
+        for (int k = 0; k < 2; k++)
+            if (at[k] < s[k]->n)
+                top = imin(top, imax(y, s[k]->r[at[k]].top));
+        for (int k = 0; k < 2; k++) {
+            in[k] = at[k] < s[k]->n && s[k]->r[at[k]].top <= top;
+            if (at[k] < s[k]->n)
+                bottom = imin(bottom, in[k] ? s[k]->r[at[k]].bottom : s[k]->r[at[k]].top);
+        }
+        /* along them from edge to edge */
+        int i[2] = { at[0] * 2, at[1] * 2 }, e[2] = { in[0] ? end[0] * 2 : 0, in[1] ? end[1] * 2 : 0 };
+        int inside = 0, was = 0, start = 0;
+        while (i[0] < e[0] || i[1] < e[1]) {
+            int x[2];
+            for (int k = 0; k < 2; k++)
+                x[k] = i[k] >= e[k] ? 0x7FFFFFFF : i[k] & 1 ? s[k]->r[i[k] / 2].right : s[k]->r[i[k] / 2].left;
+            int next = imin(x[0], x[1]);
+            for (int k = 0; k < 2; k++)
+                if (i[k] < e[k] && x[k] == next) {
+                    inside ^= 1 << k;
+                    i[k]++;
+                }
+            int now = truth[mode] >> inside & 1;
+            if (now && !was)
+                start = next;
+            else if (was && !now && !area_put(out, start, top, next, bottom))
+                return 0;
+            was = now;
+        }
+        area_band(out, &above, &band);
+        y = bottom;
+        for (int k = 0; k < 2; k++)
+            if (in[k] && s[k]->r[at[k]].bottom == bottom) {
+                at[k] = end[k];
+                end[k] = at[k] < s[k]->n ? band_end(s[k], at[k]) : at[k];
+            }
+    }
+    area_fit(out);
+    return 1;
+}
+
+/* d = a mode b; d may be a or b */
+int area_combine(struct area *d, const struct area *a, const struct area *b, int mode)
+{
+    struct area out;
+    area_init(&out);
+    int ok = area_mix(&out, a, b, mode) && area_copy(d, &out);
+    area_free(&out);
+    return ok;
+}
+
+int area_combine_rect(struct area *d, int l, int t, int r, int b, int mode)
+{
+    if (mode == RGN_AND && d->n <= 1) {
+        RECT x;
+        rc_set(&x, l, t, r, b);
+        if (!d->n || !rc_and(&x, &x, &d->box))
+            rc_set(&x, 0, 0, 0, 0);
+        area_rect(d, x.left, x.top, x.right, x.bottom);
+        return 1;
+    }
+    struct area x;
+    area_init(&x);
+    area_rect(&x, l, t, r, b);
+    return area_combine(d, d, &x, mode);
+}
+
+/* one more rectangle; those that come in the order of a region are only
+ * appended */
+struct build { struct area *a; int above, band; };
+
+static int build_rect(struct build *w, RECT q)
+{
+    struct area *a = w->a;
+    RECT r = { imin(q.left, q.right), imin(q.top, q.bottom), imax(q.left, q.right), imax(q.top, q.bottom) };
+    if (rc_empty(&r))
+        return 1;
+    const RECT *last = a->n > w->band ? &a->r[a->n - 1] : NULL;
+    if (last && last->top == r.top && last->bottom == r.bottom && last->right < r.left)
+        return area_put(a, r.left, r.top, r.right, r.bottom);
+    area_band(a, &w->above, &w->band);
+    if (!a->n || a->r[a->n - 1].bottom <= r.top)
+        return area_put(a, r.left, r.top, r.right, r.bottom);
+    if (!area_combine_rect(a, r.left, r.top, r.right, r.bottom, RGN_OR))
+        return 0;
+    /* its last band is open again */
+    w->band = a->n - 1;
+    while (w->band && a->r[w->band - 1].top == a->r[w->band].top)
+        w->band--;
+    w->above = w->band ? w->band - 1 : 0;
+    while (w->above && a->r[w->above - 1].top == a->r[w->above].top)
+        w->above--;
+    return 1;
+}
+
+static void build_end(struct build *w)
+{
+    area_band(w->a, &w->above, &w->band);
+    area_fit(w->a);
+}
+
+/* --------------------------------------------------------- region objects */
+
+struct area *rgn(HRGN h)
+{
+    struct gobj *o = obj_get(h, O_RGN);
+    return o ? o->u.rgn : NULL;
+}
+
+/* a new region without rectangles */
+static HRGN rgn_new(struct area **a)
+{
+    HGDIOBJ h = obj_new(O_RGN);
+    if (!h)
+        return NULL;
+    *a = mem_alloc_raw(sizeof **a);
+    if (!*a) {
+        obj_free(obj_get(h, 0));
+        return NULL;
+    }
+    area_init(*a);
+    obj_get(h, 0)->u.rgn = *a;
+    return h;
+}
+
+/* the finished region, or none if there was no memory for all of it */
+static HRGN rgn_done(HRGN h, int ok)
+{
+    if (ok)
+        return h;
+    DeleteObject(h);
+    return NULL;
+}
+
+EXPORT HRGN WINAPI CreateRectRgn(int l, int t, int r, int b)
+{
+    struct area *a;
+    HRGN h = rgn_new(&a);
+    if (h)
+        area_rect(a, imin(l, r), imin(t, b), imax(l, r), imax(t, b));
+    return h;
+}
+EXPORT HRGN WINAPI CreateRectRgnIndirect(const RECT *r) { return CreateRectRgn(r->left, r->top, r->right, r->bottom); }
+
+EXPORT BOOL WINAPI SetRectRgn(HRGN h, int l, int t, int r, int b)
+{
+    struct area *a = rgn(h);
+    if (!a)
+        return FALSE;
+    area_rect(a, imin(l, r), imin(t, b), imax(l, r), imax(t, b));
+    return TRUE;
+}
+
+/* the rows a brush fills in the same ellipse or rounded rectangle; cw < 0:
+ * an ellipse */
+static HRGN round_rgn(int l, int t, int r, int b, int cw, int ch)
+{
+    struct area *a;
+    if (r < l) { int z = l; l = r; r = z; }
+    if (b < t) { int z = t; t = b; b = z; }
+    if (r - l < 2 || b - t < 2)
+        return NULL;
+    HRGN h = rgn_new(&a);
+    if (!h)
+        return NULL;
+    int ok = gdi_ell_area(a, l, t, r, b, cw, ch);
+    rc_set(&a->box, l, t, r - 1, b - 1);
+    return rgn_done(h, ok);
+}
+EXPORT HRGN WINAPI CreateEllipticRgn(int l, int t, int r, int b) { return round_rgn(l, t, r, b, -1, -1); }
+EXPORT HRGN WINAPI CreateEllipticRgnIndirect(const RECT *r) { return round_rgn(r->left, r->top, r->right, r->bottom, -1, -1); }
+EXPORT HRGN WINAPI CreateRoundRectRgn(int l, int t, int r, int b, int w, int h)
+{
+    return w && h ? round_rgn(l, t, r, b, iabs(w), iabs(h)) : CreateRectRgn(l, t, r, b);
+}
+
+/* The rows Polygon fills. Region coordinates have 16 bits. */
+EXPORT HRGN WINAPI CreatePolyPolygonRgn(const POINT *pts, const INT *counts, int npoly, int mode)
+{
+    if (!pts || !counts || npoly <= 0)
+        return NULL;
+    int total = 0;
+    for (int k = 0; k < npoly; k++) {
+        if (counts[k] < 2)
+            return NULL;
+        total += counts[k];
+    }
+    POINT *p = mem_alloc_raw((unsigned)total * sizeof *p);
+    struct area *a;
+    HRGN h = p ? rgn_new(&a) : NULL;
+    if (!h) {
+        mem_free(p);
+        return NULL;
+    }
+    RECT box = { 0x7FFF, 0x7FFF, -0x8000, -0x8000 };
+    for (int i = 0; i < total; i++) {
+        p[i].x = (short)pts[i].x;
+        p[i].y = (short)pts[i].y;
+        rc_set(&box, imin(box.left, p[i].x), imin(box.top, p[i].y), imax(box.right, p[i].x), imax(box.bottom, p[i].y));
+    }
+    int ok = polygon_area(a, p, counts, npoly, mode == ALTERNATE ? ALTERNATE : WINDING);
+    if (a->n)
+        a->box = box;                   /* of the points, though the area may be smaller */
+    mem_free(p);
+    return rgn_done(h, ok);
+}
+EXPORT HRGN WINAPI CreatePolygonRgn(const POINT *pts, int n, int mode) { return CreatePolyPolygonRgn(pts, &n, 1, mode); }
+
+EXPORT_TURN int WINAPI CombineRgn(HRGN d, HRGN a, HRGN b, int mode)
+{
+    GDI_TURN;
+    struct area *xd = rgn(d), *xa = rgn(a), *xb = rgn(b);
+    if (!xd || !xa || mode < RGN_AND || mode > RGN_COPY || (mode != RGN_COPY && !xb))
+        return ERROR;
+    if (!(mode == RGN_COPY ? area_copy(xd, xa) : area_combine(xd, xa, xb, mode)))
+        return ERROR;
+    return area_kind(xd);
+}
+
+EXPORT int WINAPI OffsetRgn(HRGN h, int dx, int dy)
+{
+    struct area *a = rgn(h);
+    if (!a)
+        return ERROR;
+    area_off(a, dx, dy);
+    return area_kind(a);
+}
+
+EXPORT int WINAPI GetRgnBox(HRGN h, RECT *r)
+{
+    struct area *a = rgn(h);
+    if (!a)
+        return ERROR;
+    *r = a->box;
+    return area_kind(a);
+}
+
+EXPORT BOOL WINAPI PtInRegion(HRGN h, int x, int y) { struct area *a = rgn(h); return a && area_hit(a, x, y); }
+EXPORT BOOL WINAPI RectInRegion(HRGN h, const RECT *r)
+{
+    struct area *a = rgn(h);
+    RECT x, q = { imin(r->left, r->right), imin(r->top, r->bottom), imax(r->left, r->right), imax(r->top, r->bottom) };
+    for (int i = 0; a && i < a->n; i++)
+        if (rc_and(&x, &a->r[i], &q))
+            return TRUE;
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI EqualRgn(HRGN a, HRGN b)
+{
+    struct area *x = rgn(a), *y = rgn(b);
+    return x && y && x->n == y->n && !memcmp(x->r, y->r, (unsigned)x->n * sizeof *x->r);
+}
+
+/* USER32 reads update regions through this */
+EXPORT int WINAPI W98RW_GdiRgnRects(HRGN h, RECT *out, int max)
+{
+    struct area *a = rgn(h);
+    if (!a)
+        return -1;
+    memcpy(out, a->r, (unsigned)imin(a->n, max) * sizeof *out);
+    return a->n;
+}
+
+/* RGNDATA: a header and the rectangles */
+EXPORT DWORD WINAPI GetRegionData(HRGN h, DWORD size, LPRGNDATA d)
+{
+    struct area *a = rgn(h);
+    if (!a)
+        return 0;
+    DWORD need = sizeof(RGNDATAHEADER) + (DWORD)a->n * sizeof(RECT);
+    if (!d)
+        return need;
+    if (size < need)
+        return 0;
+    d->rdh.dwSize = sizeof(RGNDATAHEADER);
+    d->rdh.iType = RDH_RECTANGLES;
+    d->rdh.nCount = (DWORD)a->n;
+    d->rdh.nRgnSize = (DWORD)a->n * sizeof(RECT);
+    d->rdh.rcBound = a->box;
+    memcpy(d->Buffer, a->r, (unsigned)a->n * sizeof(RECT));
+    return need;
+}
+
+static int moved(double v) { int i = (int)(v < 0 ? v - 0.5 : v + 0.5); return i; }
+
+/* The rectangles of d, whatever its size field says, each one's corners
+ * moved by x. A rotation has no rectangles to give. */
+EXPORT HRGN WINAPI ExtCreateRegion(const XFORM *x, DWORD size, const RGNDATA *d)
+{
+    if (!d || d->rdh.iType != RDH_RECTANGLES || (x && (x->eM12 != 0 || x->eM21 != 0)))
+        return NULL;
+    struct area *a;
+    HRGN h = rgn_new(&a);
+    if (!h)
+        return NULL;
+    struct build w = { a, 0, 0 };
+    const RECT *r = (const RECT *)d->Buffer;
+    int ok = 1;
+    for (DWORD i = 0; ok && i < d->rdh.nCount; i++) {
+        RECT q = r[i];
+        if (x)
+            rc_set(&q, moved(q.left * x->eM11 + x->eDx), moved(q.top * x->eM22 + x->eDy),
+                   moved(q.right * x->eM11 + x->eDx), moved(q.bottom * x->eM22 + x->eDy));
+        ok = build_rect(&w, q);
+    }
+    build_end(&w);
+    return rgn_done(h, ok);
+}

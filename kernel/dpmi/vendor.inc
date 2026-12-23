@@ -476,6 +476,22 @@ static void as_vendor_call(struct regs *r)
         mm_set_access(a, r->ecx / 4096, r->edx & 1);
         r->eax = 0;
         return;
+    case W98RW_MEM_ROOM: {
+        /* ECX bytes are to be committed. If the disk cache has lent itself
+         * the memory, a part of it comes back; if there is not enough even
+         * then, a part of the swap file is made. ECX 1: call again for
+         * more, after others have run. */
+        u32 need = r->ecx / 4096 + KERNEL_SPARE;
+        r->eax = 0;
+        r->ecx = 0;
+        if (need <= mm_commit_frames())
+            return;
+        if (bc_borrowed() && !bc_reclaim(1))
+            return;                 /* not now */
+        if (need > mm_commit_frames())
+            r->ecx = bc_borrowed() || swap_prepare_part();
+        return;
+    }
     case W98RW_SET_COMMIT: {
         u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
