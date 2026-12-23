@@ -214,7 +214,13 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         /* the client: the class's pointer (none: the program sets it);
          * a frame: the resize arrows; elsewhere the arrow */
         LPCSTR id;
+        UINT by = HIWORD(lp);
         switch ((short)LOWORD(lp)) {
+        case HTERROR:                   /* a disabled window */
+            if (by == WM_LBUTTONDOWN || by == WM_RBUTTONDOWN || by == WM_MBUTTONDOWN)
+                MessageBeep(0);
+            id = IDC_ARROW;
+            break;
         case HTCLIENT: {                /* the window under the pointer is wp's, not ours if asked by a child */
             struct wnd *t = W((HWND)wp) ? W((HWND)wp) : w;
             if (t->cls->wc.hCursor) {

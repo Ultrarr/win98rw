@@ -178,7 +178,11 @@ scenes, so its coverage does not extend to the levels below.
   displayed the automap with **Level: 1**. Quit Diablo returned to
   the desktop.
 * **Dungeon Keeper.** Use the CD data track, decline the DirectX 3
-  update and keep the default installation directory. Run
+  update and keep the default installation directory. Setup also
+  finishes with the update accepted, with a Sound Blaster 16 and without
+  a sound card, on the 486 and P-MMX builds (23 December). Its log ends
+  with the start of `ctdetect.exe` then, long before "Setup Complete".
+  Enter pressed once more while files are copied asks "Exit Setup". Run
   `"C:\Program Files\Bullfrog\Keeper\Keeper95.exe"`. After the
   intro, Start New Game opened the campaign map. Selecting the
   first flag loaded the dungeon heart and the treasure room
