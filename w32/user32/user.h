@@ -167,12 +167,17 @@ void track_mouse(struct wnd *w, int hit);
 /* menus (menu.c) */
 void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
+void menu_cancel(HWND h);               /* WM_CANCELMODE */
 void menu_bar_draw(struct wnd *w, HDC dc, const RECT *r);
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp);
 int sysmenu_no_close(HWND h);
 void menu_window_gone(struct wnd *w);
 void menu_register(void);
 void mdi_register(void);                /* mdi.c: MDICLIENT */
+int mdi_create_ex(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND client,
+                  HINSTANCE inst, LPVOID param, HWND *made);
+HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND hparent,
+                   HMENU menu, HINSTANCE inst, LPVOID param);   /* CreateWindowExA past the MDI client */
 
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);
@@ -197,7 +202,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_DEFID_ 20
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
 #define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA */
-INT_PTR modal_loop(HWND dlg, HWND owner);
+INT_PTR modal_loop(HWND dlg, HWND owner, int idle);
 void dlg_show_default(HWND dlg, HWND focus);        /* the thick border goes to the button Enter presses */
 void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */

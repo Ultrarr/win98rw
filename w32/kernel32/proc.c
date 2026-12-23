@@ -693,6 +693,7 @@ static u32 child_main(void)
     }
     if (m->is_dll)
         proc_exit(254);
+    thread_held();                      /* CREATE_SUSPENDED */
     dbg_initial_break();                /* a debugger that started it stops it here */
     return k32_run_exe(m);
 }

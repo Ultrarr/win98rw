@@ -21,6 +21,7 @@ struct node {
     int image, selimage, children;
     UINT state;
     LPARAM lp;
+    struct tv *owner;                   /* the tree it is in; NULL once deleted */
 };
 struct tv {
     struct node root;
@@ -33,7 +34,14 @@ struct tv {
     int in_scroll;
 };
 
-#define N(h) ((struct node *)(h))
+/* the item behind a handle a program gave, NULL when it is not one of this
+ * tree's: an item it deleted, TVI_* constants, any other number */
+static struct node *item(struct tv *t, HTREEITEM i)
+{
+    struct node *n = (struct node *)i;
+    return !((u32)n & 3) && !IsBadReadPtr(n, sizeof *n) && n->owner == t ? n : NULL;
+}
+#define N(h) item(t, (HTREEITEM)(h))
 static int is_root_item(HTREEITEM i) { return i == TVI_ROOT || !i; }
 
 static const char *node_text(HWND h, struct node *n, char *buf, int len)
@@ -50,7 +58,15 @@ static const char *node_text(HWND h, struct node *n, char *buf, int len)
     d.item.state = n->state;
     buf[0] = 0;
     cc_notify(h, TVN_GETDISPINFOA, &d.hdr);
-    return d.item.pszText && d.item.pszText != LPSTR_TEXTCALLBACKA ? d.item.pszText : "";
+    if (!d.item.pszText || d.item.pszText == LPSTR_TEXTCALLBACKA)
+        return "";
+    if (d.hdr.code == TVN_GETDISPINFOW) {   /* the program answered in Unicode, and says so */
+        char a[260] = "";
+        WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)d.item.pszText, -1, a, sizeof a - 1, NULL, NULL);
+        strncpy_(buf, a, (unsigned)len);
+        return buf;
+    }
+    return d.item.pszText;
 }
 
 static int node_image(HWND h, struct node *n, int selected)
@@ -412,6 +428,9 @@ static int select_node(HWND h, struct tv *t, struct node *n, UINT cause)
         return 1;
     if (send_tv(h, TVN_SELCHANGINGA, cause, t->sel, n))
         return 0;
+    /* the program may delete items in any notification */
+    if (n && !N(n))
+        return 0;
     struct node *old = t->sel;
     if (old)
         old->state &= ~TVIS_SELECTED;
@@ -421,7 +440,7 @@ static int select_node(HWND h, struct tv *t, struct node *n, UINT cause)
         ensure_visible(h, t, n);
     }
     InvalidateRect(h, NULL, TRUE);
-    send_tv(h, TVN_SELCHANGEDA, cause, old, n);
+    send_tv(h, TVN_SELCHANGEDA, cause, N(old), N(n));
     return 1;
 }
 
@@ -440,7 +459,7 @@ static int expand(HWND h, struct tv *t, struct node *n, UINT code)
         return TRUE;
     UINT act = want ? TVE_EXPAND : TVE_COLLAPSE;
     if (!(n->state & TVIS_EXPANDEDONCE) || !want) {
-        if (send_tv(h, TVN_ITEMEXPANDINGA, act, NULL, n))
+        if (send_tv(h, TVN_ITEMEXPANDINGA, act, NULL, n) || !N(n))
             return FALSE;
     }
     if (want)
@@ -457,7 +476,8 @@ static int expand(HWND h, struct tv *t, struct node *n, UINT code)
         select_node(h, t, n, TVC_UNKNOWN);
     update_scroll(h, t);
     InvalidateRect(h, NULL, TRUE);
-    send_tv(h, TVN_ITEMEXPANDEDA, act, NULL, n);
+    if (N(n))
+        send_tv(h, TVN_ITEMEXPANDEDA, act, NULL, n);
     return TRUE;
 }
 
@@ -466,7 +486,7 @@ static void set_node(HWND h, struct tv *t, struct node *n, const TVITEMA *it)
     if (it->mask & TVIF_TEXT) {
         if (n->text && n->text != CB_TEXT)
             mem_free(n->text);
-        n->text = it->pszText == LPSTR_TEXTCALLBACKA ? CB_TEXT : cc_strdup(it->pszText);
+        n->text = !it->pszText || it->pszText == LPSTR_TEXTCALLBACKA ? CB_TEXT : cc_strdup(it->pszText);
     }
     if (it->mask & TVIF_IMAGE)
         n->image = it->iImage;
@@ -519,8 +539,11 @@ static struct node *insert(HWND h, struct tv *t, const TVINSERTSTRUCTA *is)
         return NULL;
     struct node *parent = is_root_item(is->hParent) ? &t->root : N(is->hParent);
     struct node *n = mem_alloc(sizeof *n);
-    if (!n)
+    if (!parent || !n) {
+        mem_free(n);
         return NULL;
+    }
+    n->owner = t;
     set_node(h, t, n, &is->item);
     struct node *after = NULL, *last = parent->child;
     while (last && last->next)
@@ -540,7 +563,7 @@ static struct node *insert(HWND h, struct tv *t, const TVINSERTSTRUCTA *is)
         }
     } else {
         after = N(is->hInsertAfter);
-        if (after->parent != parent)
+        if (!after || after->parent != parent)
             after = last;
     }
     link_after(parent, after, n);
@@ -575,6 +598,7 @@ static void delete_node(HWND h, struct tv *t, struct node *n)
     }
     if (t->drop == n)
         t->drop = NULL;
+    n->owner = NULL;
     if (n->text && n->text != CB_TEXT)
         mem_free(n->text);
     mem_free(n);
@@ -610,8 +634,6 @@ static struct node *get_next(struct tv *t, struct node *n, UINT code)
 
 static int sort_children(HWND h, struct tv *t, struct node *p, PFNTVCOMPARE cmp, LPARAM data, int recurse)
 {
-    if (!p)
-        p = &t->root;
     /* insertion sort of the sibling list */
     struct node *sorted = NULL;
     while (p->child) {
@@ -694,7 +716,7 @@ static void click(HWND h, struct tv *t, int x, int y, int dbl, int right)
         n->state = (n->state & ~TVIS_STATEIMAGEMASK) | INDEXTOSTATEIMAGEMASK(img == 2 ? 1 : 2);
         InvalidateRect(h, NULL, FALSE);
     }
-    if (cc_notify(h, dbl ? NM_DBLCLK : NM_CLICK, NULL))
+    if (cc_notify(h, dbl ? NM_DBLCLK : NM_CLICK, NULL) || (n && !N(n)))
         return;
     if (!n || (fl & (TVHT_ONITEMRIGHT | TVHT_ONITEMINDENT)))
         if (!(GetWindowLongA(h, GWL_STYLE) & TVS_FULLROWSELECT) || !n)
@@ -857,7 +879,10 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             t->sel = NULL;
             t->top = 0;
         } else {
-            delete_node(h, t, N(lp));
+            struct node *n = N(lp);
+            if (!n)
+                return FALSE;
+            delete_node(h, t, n);
         }
         update_scroll(h, t);
         InvalidateRect(h, NULL, TRUE);
@@ -867,7 +892,7 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         RECT *r = (RECT *)lp;
         if (!r)
             return FALSE;
-        struct node *n = *(struct node **)r;
+        struct node *n = N(*(HTREEITEM *)r);
         if (!n || !is_visible(n))
             return FALSE;
         int row = row_of(t, n) - t->top;
@@ -901,17 +926,19 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case TVM_GETNEXTITEM: return (LRESULT)get_next(t, N(lp), (UINT)wp);
     case TVM_SELECTITEM:
         switch (wp & 0xFF) {
-        case TVGN_CARET: return select_node(h, t, N(lp), TVC_UNKNOWN);
+        case TVGN_CARET: return lp && !N(lp) ? FALSE : select_node(h, t, N(lp), TVC_UNKNOWN);
         case TVGN_DROPHILITE:
             t->drop = N(lp);
             InvalidateRect(h, NULL, TRUE);
             return TRUE;
-        case TVGN_FIRSTVISIBLE:
-            if (lp) {
-                ensure_visible(h, t, N(lp));
-                scroll_to(h, t, row_of(t, N(lp)));
+        case TVGN_FIRSTVISIBLE: {
+            struct node *n = N(lp);
+            if (n) {
+                ensure_visible(h, t, n);
+                scroll_to(h, t, row_of(t, n));
             }
             return TRUE;
+        }
         }
         return FALSE;
     case TVM_GETITEMA: {
@@ -919,28 +946,38 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!it || !it->hItem || is_root_item(it->hItem))
             return FALSE;
         struct node *n = N(it->hItem);
+        if (!n)
+            return FALSE;
         if ((it->mask & TVIF_TEXT) && it->pszText && it->cchTextMax > 0) {
-            if (n->text == CB_TEXT)
-                it->pszText = LPSTR_TEXTCALLBACKA;
-            else
-                strncpy_(it->pszText, n->text ? n->text : "", (unsigned)it->cchTextMax);
+            /* what the program leaves to its parent is asked for here too */
+            char b[260];
+            const char *x = node_text(h, n, b, sizeof b);
+            if (x != it->pszText)
+                strncpy_(it->pszText, x, (unsigned)it->cchTextMax);
+            if (!(n = N(it->hItem)))
+                return FALSE;
         }
         if (it->mask & TVIF_IMAGE)
-            it->iImage = n->image;
+            it->iImage = node_image(h, n, 0);
         if (it->mask & TVIF_SELECTEDIMAGE)
-            it->iSelectedImage = n->selimage;
+            it->iSelectedImage = node_image(h, n, 1);
+        if (!(n = N(it->hItem)))
+            return FALSE;
         it->lParam = n->lp;         /* programs read it without TVIF_PARAM */
         if (it->mask & TVIF_STATE)
             it->state = n->state & (it->stateMask ? it->stateMask : 0xFFFFFFFF);
         if (it->mask & TVIF_CHILDREN)
-            it->cChildren = n->children == I_CHILDRENCALLBACK ? I_CHILDRENCALLBACK : n->child ? 1 : n->children;
+            it->cChildren = n->child ? 1 : n->children == I_CHILDRENCALLBACK ? has_children(h, n) : n->children;
         return TRUE;
     }
     case TVM_SETITEMA: {
         const TVITEMA *it = (const TVITEMA *)lp;
         if (!it || !it->hItem || is_root_item(it->hItem))
             return FALSE;
-        set_node(h, t, N(it->hItem), it);
+        struct node *n = N(it->hItem);
+        if (!n)
+            return FALSE;
+        set_node(h, t, n, it);
         InvalidateRect(h, NULL, TRUE);
         return TRUE;
     }
@@ -952,13 +989,16 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return (LRESULT)hi->hItem;
     }
     case TVM_ENSUREVISIBLE: ensure_visible(h, t, N(lp)); return TRUE;
-    case TVM_SORTCHILDREN: return sort_children(h, t, is_root_item((HTREEITEM)lp) ? NULL : N(lp), NULL, 0, (int)wp);
+    case TVM_SORTCHILDREN: {
+        struct node *p = is_root_item((HTREEITEM)lp) ? &t->root : N(lp);
+        return p && sort_children(h, t, p, NULL, 0, (int)wp);
+    }
     case TVM_SORTCHILDRENCB: {
         const TVSORTCB *s = (const TVSORTCB *)lp;
         if (!s)
             return FALSE;
-        return sort_children(h, t, is_root_item(s->hParent) ? NULL : N(s->hParent), s->lpfnCompare, s->lParam,
-                             (int)wp);
+        struct node *p = is_root_item(s->hParent) ? &t->root : N(s->hParent);
+        return p && sort_children(h, t, p, s->lpfnCompare, s->lParam, (int)wp);
     }
     case TVM_GETVISIBLECOUNT: return page(h, t);
     case TVM_GETITEMHEIGHT: return t->rowh;

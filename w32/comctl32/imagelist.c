@@ -19,9 +19,11 @@ struct _IMAGELIST {
 };
 #define IL_MAGIC 0x4C4D4949u
 
+/* the image list behind a handle, NULL for anything else: programs pass
+ * handles they never made or have destroyed */
 static struct _IMAGELIST *IL(HIMAGELIST h)
 {
-    return h && h->magic == IL_MAGIC ? h : NULL;
+    return !((u32)h & 3) && !IsBadReadPtr(h, sizeof *h) && h->magic == IL_MAGIC ? h : NULL;
 }
 
 static HBITMAP mk_bitmap(int w, int h, int mono)
@@ -457,6 +459,18 @@ EXPORT HIMAGELIST WINAPI ImageList_LoadImageA(HINSTANCE inst, LPCSTR name, int c
     }
     DeleteObject(img);
     return l;
+}
+
+/* Windows 98 has it, though its LoadImageW takes only resource ids and
+ * names it can write in the ANSI code page */
+EXPORT HIMAGELIST WINAPI ImageList_LoadImageW(HINSTANCE inst, LPCWSTR name, int cx, int grow, COLORREF key, UINT type, UINT flags)
+{
+    char a[MAX_PATH];
+    if (IS_INTRESOURCE(name))
+        return ImageList_LoadImageA(inst, (LPCSTR)name, cx, grow, key, type, flags);
+    if (!WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL))
+        return NULL;
+    return ImageList_LoadImageA(inst, a, cx, grow, key, type, flags);
 }
 
 EXPORT HIMAGELIST WINAPI ImageList_Duplicate(HIMAGELIST h)

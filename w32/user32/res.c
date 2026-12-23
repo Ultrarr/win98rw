@@ -56,41 +56,108 @@ EXPORT int WINAPI LoadStringW(HINSTANCE h, UINT id, LPWSTR buf, int n)
 
 /* ----------------------------------------------------------------- bitmaps */
 
+/* the entries of a DIB's colour table; -1 when it cannot have that many */
 static int dib_colors(const BITMAPINFOHEADER *bh)
 {
-    if (bh->biBitCount <= 8)
-        return bh->biClrUsed ? (int)bh->biClrUsed : 1 << bh->biBitCount;
+    if (bh->biBitCount <= 8) {
+        DWORD max = 1u << bh->biBitCount;
+        return !bh->biClrUsed ? (int)max : bh->biClrUsed <= 256 ? (int)bh->biClrUsed : -1;
+    }
     return bh->biCompression == BI_BITFIELDS ? 3 : 0;
 }
 
-/* a packed DIB (header, colours, bits) to a bitmap */
-static HBITMAP packed_dib(const BITMAPINFOHEADER *bh, int dibsection)
+/* the bytes of a row, 0 when the size makes no sense */
+static DWORD dib_row(int w, int h, int bpp)
 {
-    if (bh->biSize < sizeof(BITMAPINFOHEADER))
-        return NULL;                    /* OS/2 BITMAPCOREHEADER: not yet */
-    const BYTE *bits = (const BYTE *)bh + bh->biSize + dib_colors(bh) * 4;
+    if (w <= 0 || h <= 0 || w > 0xFFFF || h > 0xFFFF)
+        return 0;
+    DWORD row = (((DWORD)w * (DWORD)bpp + 31) / 32) * 4;
+    return row <= 0x7FFFFFFF / (DWORD)h ? row : 0;
+}
+
+/* need bytes at p, of which only have are there: p itself, or a copy in
+ * *tmp with zeros for the rest. NULL when there is nothing at all. */
+static const BYTE *padded(const BYTE *p, DWORD have, DWORD need, BYTE **tmp)
+{
+    *tmp = NULL;
+    if (need <= have)
+        return p;
+    if (!have || !(*tmp = mem_alloc(need)))
+        return NULL;
+    memcpy(*tmp, p, have);
+    return *tmp;
+}
+
+/* a packed DIB (header, colours, bits) of size bytes to a bitmap. The
+ * header is a BITMAPINFOHEADER, one of the longer ones, which start like
+ * it, or OS/2's BITMAPCOREHEADER with 3-byte colours; it is not trusted:
+ * the DIB may come from any file. */
+static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
+{
+    const BYTE *p = dib;
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    if (size < sizeof(BITMAPCOREHEADER))
+        return NULL;
+    memset(&bi, 0, sizeof bi);
+    DWORD hs = *(const DWORD *)p, at = hs;
+    if (hs == sizeof(BITMAPCOREHEADER)) {
+        const BITMAPCOREHEADER *c = dib;
+        bi.h.biWidth = c->bcWidth;
+        bi.h.biHeight = c->bcHeight;
+        bi.h.biPlanes = 1;
+        bi.h.biBitCount = c->bcBitCount;
+        int n = c->bcBitCount <= 8 ? 1 << c->bcBitCount : 0;
+        if ((size - at) / 3 < (DWORD)n)
+            return NULL;
+        for (int i = 0; i < n; i++, at += 3) {
+            bi.c[i].rgbBlue = p[at];
+            bi.c[i].rgbGreen = p[at + 1];
+            bi.c[i].rgbRed = p[at + 2];
+        }
+    } else if (hs >= sizeof bi.h && hs <= size) {
+        memcpy(&bi.h, p, sizeof bi.h);
+        int n = dib_colors(&bi.h);
+        /* the longer headers have the three masks inside */
+        if (bi.h.biBitCount > 8 && n && hs >= sizeof bi.h + 12)
+            memcpy(bi.c, p + sizeof bi.h, 12);
+        else {
+            if (n < 0 || (size - at) / 4 < (DWORD)n)
+                return NULL;
+            memcpy(bi.c, p + at, (unsigned)n * 4);
+            at += (DWORD)n * 4;
+        }
+    } else
+        return NULL;
+    bi.h.biSize = sizeof bi.h;
+    int h = bi.h.biHeight < 0 ? -bi.h.biHeight : bi.h.biHeight;
+    DWORD row = dib_row(bi.h.biWidth, h, bi.h.biBitCount);
+    if (!row)
+        return NULL;
+    int rle = bi.h.biCompression == BI_RLE8 || bi.h.biCompression == BI_RLE4;
+    if (rle && (!bi.h.biSizeImage || bi.h.biSizeImage > size - at))
+        bi.h.biSizeImage = size - at;   /* where the decoder stops */
+    BYTE *tmp;
+    const BYTE *bits = padded(p + at, size - at, rle ? bi.h.biSizeImage : row * (DWORD)h, &tmp);
+    if (!bits)
+        return NULL;
     HDC dc = GetDC(NULL);
     HBITMAP b;
-    if (dibsection && (bh->biCompression == BI_RLE8 || bh->biCompression == BI_RLE4)) {
-        /* an uncompressed section, filled by GDI32's RLE decoder */
-        struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
-        memcpy(&bi, bh, sizeof bi.h + (unsigned)dib_colors(bh) * 4);
-        bi.h.biCompression = BI_RGB;
-        bi.h.biSizeImage = 0;
-        void *p = NULL;
-        b = CreateDIBSection(dc, (const BITMAPINFO *)&bi, DIB_RGB_COLORS, &p, NULL, 0);
-        if (b)
-            SetDIBits(dc, b, 0, (UINT)(bh->biHeight < 0 ? -bh->biHeight : bh->biHeight), bits,
-                      (const BITMAPINFO *)bh, DIB_RGB_COLORS);
-    } else if (dibsection) {
-        void *p = NULL;
-        b = CreateDIBSection(dc, (const BITMAPINFO *)bh, DIB_RGB_COLORS, &p, NULL, 0);
-        int h = bh->biHeight < 0 ? -bh->biHeight : bh->biHeight;
-        if (b && p)
-            memcpy(p, bits, (unsigned)(((bh->biWidth * bh->biBitCount + 31) / 32) * 4 * h));
+    if (dibsection) {
+        /* of an RLE one an uncompressed section, filled by GDI32's decoder */
+        DWORD comp = bi.h.biCompression;
+        void *to = NULL;
+        if (rle)
+            bi.h.biCompression = BI_RGB;
+        b = CreateDIBSection(dc, (const BITMAPINFO *)&bi, DIB_RGB_COLORS, &to, NULL, 0);
+        bi.h.biCompression = comp;
+        if (b && rle)
+            SetDIBits(dc, b, 0, (UINT)h, bits, (const BITMAPINFO *)&bi, DIB_RGB_COLORS);
+        else if (b && to)
+            memcpy(to, bits, row * (DWORD)h);
     } else
-        b = CreateDIBitmap(dc, bh, CBM_INIT, bits, (const BITMAPINFO *)bh, DIB_RGB_COLORS);
+        b = CreateDIBitmap(dc, &bi.h, CBM_INIT, bits, (const BITMAPINFO *)&bi, DIB_RGB_COLORS);
     ReleaseDC(NULL, dc);
+    mem_free(tmp);
     return b;
 }
 
@@ -100,14 +167,14 @@ EXPORT HBITMAP WINAPI LoadBitmapA(HINSTANCE h, LPCSTR name)
         return NULL;                    /* OBM_* system bitmaps: none yet */
     HRSRC r = FindResourceA(h, name, (LPCSTR)RT_BITMAP);
     const void *p = r ? LoadResource(h, r) : NULL;
-    return p ? packed_dib(p, 0) : NULL;
+    return p ? packed_dib(p, SizeofResource(h, r), 0) : NULL;
 }
 
 EXPORT HBITMAP WINAPI LoadBitmapW(HINSTANCE h, LPCWSTR name)
 {
     HRSRC r = h ? FindResourceW(h, name, (LPCWSTR)RT_BITMAP) : NULL;
     const void *p = r ? LoadResource(h, r) : NULL;
-    return p ? packed_dib(p, 0) : NULL;
+    return p ? packed_dib(p, SizeofResource(h, r), 0) : NULL;
 }
 
 /* a whole file in memory (freed with mem_free) */
@@ -180,12 +247,20 @@ EXPORT HICON WINAPI CreateIconFromResourceEx(PBYTE bits, DWORD size, BOOL icon, 
         hy = ((WORD *)bits)[1];
         bits += 4;
     }
+    size -= icon ? 0 : 4;
     const BITMAPINFOHEADER *bh = (const void *)bits;
     if (bh->biSize != sizeof *bh || bh->biCompression != BI_RGB)
         return NULL;                    /* PNG icons are Vista's */
     int w = bh->biWidth, h = bh->biHeight / 2, nc = dib_colors(bh);
-    const BYTE *xorb = bits + bh->biSize + nc * 4;
-    const BYTE *andb = xorb + ((w * bh->biBitCount + 31) / 32) * 4 * h;
+    DWORD row = dib_row(w, h, bh->biBitCount), at = bh->biSize + (DWORD)nc * 4;
+    if (nc < 0 || !row || at > size)
+        return NULL;
+    DWORD masks = row * (DWORD)h;
+    BYTE *tmp;
+    const BYTE *xorb = padded(bits + at, size - at, masks + dib_row(w, h, 1) * (DWORD)h, &tmp);
+    if (!xorb)
+        return NULL;
+    const BYTE *andb = xorb + masks;
     struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
     memcpy(&bi, bh, bh->biSize + nc * 4);
     bi.h.biHeight = h;
@@ -199,6 +274,7 @@ EXPORT HICON WINAPI CreateIconFromResourceEx(PBYTE bits, DWORD size, BOOL icon, 
     if (!color || !mask) {
         DeleteObject(color);
         DeleteObject(mask);
+        mem_free(tmp);
         return NULL;
     }
     HICON r = new_icon(color, mask, w, h, !icon, hx, hy);
@@ -232,6 +308,7 @@ EXPORT HICON WINAPI CreateIconFromResourceEx(PBYTE bits, DWORD size, BOOL icon, 
                     ic->cbits[128 + y * 4 + x / 8] |= bit;
             }
     }
+    mem_free(tmp);
     return r;
 }
 
@@ -420,13 +497,13 @@ EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int
         if (!(f & LR_LOADFROMFILE)) {
             HRSRC r = h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL;
             const void *p = r ? LoadResource(h, r) : NULL;
-            return p ? packed_dib(p, (f & LR_CREATEDIBSECTION) != 0) : NULL;
+            return p ? packed_dib(p, SizeofResource(h, r), (f & LR_CREATEDIBSECTION) != 0) : NULL;
         }
         DWORD size;
         BYTE *p = read_file(name, &size);
         HBITMAP b = NULL;
-        if (p && size > 14 + sizeof(BITMAPINFOHEADER) && p[0] == 'B' && p[1] == 'M')
-            b = packed_dib((const void *)(p + 14), (f & LR_CREATEDIBSECTION) != 0);
+        if (p && size > 14 && p[0] == 'B' && p[1] == 'M')
+            b = packed_dib(p + 14, size - 14, (f & LR_CREATEDIBSECTION) != 0);
         mem_free(p);
         return b;
     }

@@ -195,6 +195,7 @@ struct proc {
     /* debugging (debug.c) */
     u32 dbg_tid;                /* the thread that debugs it (0: none) */
     u8 dbg_kids;                /* DEBUG_PROCESS: the processes it starts are debugged too */
+    u8 held;                    /* CREATE_SUSPENDED: 1 still loading, 2 waiting at its start */
     u8 dbg_new;                 /* started for its debugger: the breakpoint before its entry point is due */
     u8 dbg_started;             /* its debugger has had CREATE_PROCESS_DEBUG_EVENT */
     u32 kstack[256];            /* first steps of a new process */
@@ -305,6 +306,9 @@ void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
 void thread_stop_others(struct proc *p, u32 code);  /* the same without a word to USER32 or a debugger */
 void thread_freeze(struct thread *t, int on);   /* debug.c: stopped (on) or let go for a debugger */
+void thread_hold(struct proc *p);   /* CREATE_SUSPENDED: the parent asks for it */
+struct thread *thread_first(struct proc *p);
+void thread_held(void);             /* and the child stops, its program loaded */
 struct thread *thread_by_tid(u32 tid);      /* proc.c: a running thread, or NULL */
 
 /* debugging (debug.c): what the debugged process tells its debugger */

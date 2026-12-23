@@ -16,7 +16,11 @@
 #include "res.h"
 
 #define MAXPAGES 32
+#define PSP_MAGIC 0x50535057
 struct _PSP {               /* behind HPROPSHEETPAGE: the caller's page, copied */
+    u32 magic;              /* PSP_MAGIC: made by CreatePropertySheetPage */
+    int wide;               /* p is a PROPSHEETPAGEW: the same but for its strings */
+    char *title;            /* our copy of an ANSI page's title, in p.pszTitle too */
     PROPSHEETPAGEA p;       /* followed by the caller's extra bytes */
 };
 struct page {
@@ -27,6 +31,7 @@ struct sheet {
     PROPSHEETHEADERA h;
     struct page pg[MAXPAGES];
     int n, cur, applied, closed, restart;
+    int wide;               /* PropertySheetW's: a page given in place of a handle is Unicode */
     HWND dlg, tab;
     RECT area;              /* where pages go, sheet client coordinates */
     int start;
@@ -34,38 +39,96 @@ struct sheet {
 
 /* --------------------------------------------------------------- pages */
 
-EXPORT HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA p)
+static int is_page(const struct _PSP *h)
+{
+    return h && !((u32)h & 3) && !IsBadReadPtr(h, sizeof *h) && h->magic == PSP_MAGIC;
+}
+
+static struct _PSP *new_page(LPCPROPSHEETPAGEA p, int wide)
 {
     if (!p || p->dwSize < PROPSHEETPAGEA_V1_SIZE)
         return NULL;
     unsigned n = p->dwSize > sizeof(PROPSHEETPAGEA) ? p->dwSize : sizeof(PROPSHEETPAGEA);
-    struct _PSP *h = mem_alloc(n);
+    struct _PSP *h = mem_alloc(FIELD_OFFSET(struct _PSP, p) + n);
     if (!h)
         return NULL;
-    memcpy(h, p, p->dwSize);
+    memcpy(&h->p, p, p->dwSize);
+    h->magic = PSP_MAGIC;
+    h->wide = wide;
+    /* the program may drop its title once the page is made */
+    if (!wide && (p->dwFlags & PSP_USETITLE) && HIWORD((UINT_PTR)p->pszTitle)) {
+        unsigned len = strlen(p->pszTitle) + 1;
+        h->title = mem_alloc(len);
+        if (!h->title) {
+            mem_free(h);
+            return NULL;
+        }
+        memcpy(h->title, p->pszTitle, len);
+        h->p.pszTitle = h->title;
+    }
     if ((h->p.dwFlags & PSP_USECALLBACK) && h->p.pfnCallback)
         h->p.pfnCallback(NULL, PSPCB_ADDREF, &h->p);
     return h;
 }
 
+EXPORT HPROPSHEETPAGE WINAPI CreatePropertySheetPageA(LPCPROPSHEETPAGEA p) { return new_page(p, 0); }
+
+/* the page keeps its Unicode strings, which its callback and its
+ * WM_INITDIALOG get back; the sheet's own work with them is in ANSI */
+EXPORT HPROPSHEETPAGE WINAPI CreatePropertySheetPageW(LPCPROPSHEETPAGEW p)
+{
+    return new_page((LPCPROPSHEETPAGEA)p, 1);
+}
+
 EXPORT BOOL WINAPI DestroyPropertySheetPage(HPROPSHEETPAGE hp)
 {
     struct _PSP *h = hp;
-    if (!h)
+    if (!is_page(h))
         return FALSE;
     if ((h->p.dwFlags & PSP_USECALLBACK) && h->p.pfnCallback)
         h->p.pfnCallback(NULL, PSPCB_RELEASE, &h->p);
+    h->magic = 0;
+    mem_free(h->title);
     mem_free(h);
     return TRUE;
 }
 
+/* a string of the page or an integer resource: buf holds a wide page's
+ * string in ANSI */
+static LPCSTR page_str(const struct _PSP *h, LPCSTR s, char *buf, int n)
+{
+    if (!h->wide || !HIWORD((UINT_PTR)s))
+        return s;
+    if (!WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)s, -1, buf, n, NULL, NULL))
+        buf[n - 1] = 0;             /* cut short, or not a string at all */
+    return buf;
+}
+
 static const WORD *page_template(struct _PSP *h)
 {
+    char name[128] = "";
     if (h->p.dwFlags & PSP_DLGINDIRECT)
         return (const WORD *)h->p.pResource;
-    HRSRC r = FindResourceA(h->p.hInstance, h->p.pszTemplate, (LPCSTR)RT_DIALOG);
+    HRSRC r = FindResourceA(h->p.hInstance, page_str(h, h->p.pszTemplate, name, sizeof name), (LPCSTR)RT_DIALOG);
     HGLOBAL g = r ? LoadResource(h->p.hInstance, r) : NULL;
     return g ? LockResource(g) : NULL;
+}
+
+/* what a program gives as an HPROPSHEETPAGE: some give the PROPSHEETPAGE
+ * itself, which is made a page here (A or W as the sheet) if its template
+ * is found; NULL if it is neither */
+static struct _PSP *page_of(void *p, int wide)
+{
+    if (is_page(p))
+        return p;
+    if (!p || IsBadReadPtr(p, PROPSHEETPAGEA_V1_SIZE) || *(DWORD *)p > 0x10000 || IsBadReadPtr(p, *(DWORD *)p))
+        return NULL;
+    struct _PSP *h = new_page(p, wide);
+    if (h && !page_template(h)) {
+        DestroyPropertySheetPage(h);
+        return NULL;
+    }
+    return h;
 }
 
 static const WORD *skip_sz(const WORD *p)   /* a string or ordinal */
@@ -190,9 +253,10 @@ static void page_title(struct _PSP *h, char *out, int n)
     int cx, cy;
     out[0] = 0;
     if (h->p.dwFlags & PSP_USETITLE) {
-        if (HIWORD((UINT_PTR)h->p.pszTitle))
-            strncpy_(out, h->p.pszTitle, (unsigned)n);
-        else
+        if (HIWORD((UINT_PTR)h->p.pszTitle)) {
+            char t[256] = "";
+            strncpy_(out, page_str(h, h->p.pszTitle, t, sizeof t), (unsigned)n);
+        } else
             LoadStringA(h->p.hInstance, LOWORD((UINT_PTR)h->p.pszTitle), out, n);
         return;
     }
@@ -313,22 +377,28 @@ static void cancel(struct sheet *s)
     close_sheet(s, s->applied ? 1 : 0);
 }
 
-static int add_page(struct sheet *s, struct _PSP *hp)
+static int insert_page(struct sheet *s, int at, struct _PSP *hp)
 {
     if (!hp || s->n >= MAXPAGES)
         return 0;
+    at = imax(0, imin(at, s->n));
     char t[128];
     page_title(hp, t, sizeof t);
     TCITEMA ti;
     memset(&ti, 0, sizeof ti);
     ti.mask = TCIF_TEXT;
     ti.pszText = t;
-    s->pg[s->n].hp = hp;
-    s->pg[s->n].w = NULL;
-    SendMessageA(s->tab, TCM_INSERTITEMA, s->n, (LPARAM)&ti);
+    memmove(&s->pg[at + 1], &s->pg[at], (unsigned)(s->n - at) * sizeof s->pg[0]);
+    s->pg[at].hp = hp;
+    s->pg[at].w = NULL;
     s->n++;
+    if (s->cur >= at)
+        s->cur++;
+    SendMessageA(s->tab, TCM_INSERTITEMA, at, (LPARAM)&ti);
     return 1;
 }
+
+static int add_page(struct sheet *s, struct _PSP *hp) { return insert_page(s, s->n, hp); }
 
 static void remove_page(struct sheet *s, int i)
 {
@@ -473,7 +543,24 @@ static INT_PTR WINAPI sheet_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
         remove_page(s, find_page(s, wp, lp));
         RET(0);
     case PSM_ADDPAGE:
-        RET(add_page(s, (struct _PSP *)lp));
+        RET(add_page(s, page_of((void *)lp, s->wide)));
+    case PSM_INSERTPAGE: {      /* after the page wp, a handle or an index */
+        int at = HIWORD(wp) ? find_page(s, (WPARAM)-2, (LPARAM)wp) + 1 : (int)wp;
+        if (at < 0)
+            RET(FALSE);
+        RET(insert_page(s, at, page_of((void *)lp, s->wide)));
+    }
+    case PSM_INDEXTOPAGE:
+        RET(wp < (WPARAM)s->n ? s->pg[wp].hp : NULL);
+    case PSM_INDEXTOHWND:
+        RET(wp < (WPARAM)s->n ? s->pg[wp].w : NULL);
+    case PSM_PAGETOINDEX:
+        RET(find_page(s, (WPARAM)-1, lp ? lp : 1));
+    case PSM_HWNDTOINDEX:
+        for (int i = 0; wp && i < s->n; i++)
+            if (s->pg[i].w == (HWND)wp)
+                RET(i);
+        RET(-1);
     case PSM_CHANGED:
         EnableWindow(GetDlgItem(d, IDC_APPLY), TRUE);
         RET(0);
@@ -529,14 +616,14 @@ static INT_PTR WINAPI sheet_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-EXPORT INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h)
+/* the pages of a wide sheet are Unicode; its own strings come in ANSI */
+static INT_PTR property_sheet(LPCPROPSHEETHEADERA h, int wide)
 {
-    if (!h || h->dwSize < PROPSHEETHEADERA_V1_SIZE)
-        return -1;
     struct sheet *s = mem_alloc(sizeof *s);
     if (!s)
         return -1;
     memcpy(&s->h, h, imin((int)h->dwSize, (int)sizeof s->h));
+    s->wide = wide;
     s->start = (h->dwFlags & PSH_USEPSTARTPAGE) ? 0 : (int)h->nStartPage;
     /* the template, so a PSCB_PRECREATE callback can change it */
     HRSRC r = FindResourceA(cc_inst, MAKEINTRESOURCEA(IDD_SHEET), (LPCSTR)RT_DIALOG);
@@ -558,15 +645,15 @@ EXPORT INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h)
         const BYTE *p = (const BYTE *)h->ppsp;
         for (UINT i = 0; p && i < h->nPages && n < MAXPAGES; i++) {
             const PROPSHEETPAGEA *pp = (const PROPSHEETPAGEA *)p;
-            struct _PSP *hp = CreatePropertySheetPageA(pp);
+            struct _PSP *hp = new_page(pp, wide);
             if (hp)
                 list[n++] = hp;
             p += pp->dwSize;
         }
     } else {
         for (UINT i = 0; h->phpage && i < h->nPages && n < MAXPAGES; i++)
-            if (h->phpage[i])
-                list[n++] = h->phpage[i];
+            if ((list[n] = page_of(h->phpage[i], wide)) != NULL)
+                n++;
     }
     if ((h->dwFlags & PSH_USEPSTARTPAGE) && h->pStartPage)
         for (int i = 0; i < n; i++) {
@@ -595,7 +682,13 @@ EXPORT INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h)
         ShowWindow(d, SW_SHOW);
         return (INT_PTR)d;
     }
-    /* modal: the owner is disabled until the sheet closes */
+    /* modal: no sheet if no page of it could be made */
+    if (n && s->cur < 0) {
+        DestroyWindow(d);
+        mem_free(s);
+        return 0;
+    }
+    /* the owner is disabled until the sheet closes */
     HWND owner = h->hwndParent;
     int re = owner && IsWindowEnabled(owner);
     if (re)
@@ -621,4 +714,35 @@ EXPORT INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h)
         SetActiveWindow(owner);
     mem_free(s);
     return res;
+}
+
+EXPORT INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h)
+{
+    return !h || h->dwSize < PROPSHEETHEADERA_V1_SIZE ? -1 : property_sheet(h, 0);
+}
+
+/* the ANSI of a string, NULL and an integer resource as they are */
+static LPCSTR sheet_str(LPCWSTR s, char *buf, int n)
+{
+    if (!HIWORD((UINT_PTR)s))
+        return (LPCSTR)s;
+    buf[0] = 0;
+    if (!WideCharToMultiByte(CP_ACP, 0, s, -1, buf, n, NULL, NULL))
+        buf[n - 1] = 0;
+    return buf;
+}
+
+EXPORT INT_PTR WINAPI PropertySheetW(LPCPROPSHEETHEADERW h)
+{
+    if (!h || h->dwSize < PROPSHEETHEADERW_V1_SIZE)
+        return -1;
+    char cap[256], start[256];
+    PROPSHEETHEADERA a;         /* the same structure but for its strings */
+    memset(&a, 0, sizeof a);
+    memcpy(&a, h, imin((int)h->dwSize, (int)sizeof a));
+    a.dwSize = imin((int)h->dwSize, (int)sizeof a);
+    a.pszCaption = sheet_str(h->pszCaption, cap, sizeof cap);
+    if (h->dwFlags & PSH_USEPSTARTPAGE)
+        a.pStartPage = sheet_str(h->pStartPage, start, sizeof start);
+    return property_sheet(&a, 1);
 }

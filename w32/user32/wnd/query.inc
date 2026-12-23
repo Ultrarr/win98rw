@@ -4,7 +4,24 @@
 /* ------------------------------------------------------- tree and lookup */
 
 EXPORT HWND WINAPI GetDesktopWindow(void) { wnd_init(); return desktop->h; }
-EXPORT HWND WINAPI GetShellWindow(void) { return GetDesktopWindow(); }
+/* the desktop when no shell has given its own */
+EXPORT HWND WINAPI GetShellWindow(void) { return shell_w ? shell_w->h : GetDesktopWindow(); }
+
+/* The shell names its desktop window, which then stays at the bottom. One
+ * at a time, not a topmost one; NULL: there is none any more. */
+EXPORT BOOL WINAPI SetShellWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!h) {
+        shell_w = NULL;
+        return TRUE;
+    }
+    if (!w || shell_w || w->parent != desktop || (w->exstyle & WS_EX_TOPMOST))
+        return FALSE;
+    shell_w = w;
+    SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    return TRUE;
+}
 
 EXPORT HWND WINAPI GetParent(HWND h)
 {
@@ -329,7 +346,7 @@ EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
 
 EXPORT int WINAPI GetWindowTextA(HWND h, LPSTR s, int n)
 {
-    if (!s || n <= 0)
+    if (n <= 0 || IsBadWritePtr(s, 1))      /* a bad buffer: 0, no fault */
         return 0;
     s[0] = 0;
     struct wnd *w = W(h);
@@ -388,6 +405,10 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
     struct wnd *w = W(h);
     if (!w)
         return 0;
+    if (w == desktop) {                 /* the system's, not a program's */
+        SetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
     LONG o = GetWindowLongA(h, i);
     switch (i) {
     case GWL_WNDPROC:

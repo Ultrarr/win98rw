@@ -197,6 +197,14 @@ come from that call (console fonts and titles, timer queues,
 font calls of Windows 2000, `CoGetApartmentType`). A part that only
 touches such a call among others stays in.
 
+A few tests give up before their first check because their set-up uses a
+call that Windows 98 fails: `RegisterClassW`, or a function that is
+looked up and called without a check. `tests/wine/edit.lst` changes
+such a line of the test (module, test, the old text ` => ` the new one).
+Each old text must be in the file exactly once, so a new version of the
+tests stops the build instead of losing the change. It is for set-up
+only, never for a check.
+
 ## What they find today
 
 At the time of writing (Wine 11.0, `winetest.lst`):
@@ -225,23 +233,25 @@ programs (`tests/wine/win98.lst`):
 
 ### The system DLLs
 
-The same for the system DLLs' tests (Wine 11.0, 2026-12-16): the record
+The same for the system DLLs' tests (Wine 11.0, 2026-12-23): the record
 on win98rw, then what Windows 98 gives. A count is the number of
 failures; Windows 98 fails many of Wine's tests too, since they are
 written against later Windows versions.
 
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
-| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` timeout / crash, `directory` crash / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / crash, `file` 35480 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` crash / crash, `locale` timeout / timeout, `mailslot` 91 / 56, `module` 16 / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` crash / timeout, `profile` 183 / 181, `resource` 0 / 0, `sync` 38 / crash, `thread` crash / crash, `time` 7 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 3755–3759 / 1 (`test_mapping` tests a handle it never set, once in each of 4 runs), `volume` 126 / crash |
-| user32 | `broadcast` 10 / 10, `class` 188 / crash, `clipboard` timeout / timeout, `combo` 125 / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 527 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 436 / 120, `menu` crash / timeout, `monitor` 80 / 110, `msg` timeout / 0 (the same caveat), `resource` 2 / 3, `scroll` 12 (some runs: timeout) / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
-| gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 285 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2574 / crash, `palette` 1526 / 1048, `path` 940 / 67, `pen` 432 / 704 |
-| comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 18 / 4, `imagelist` crash / crash, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 425 / 37, `misc` crash / timeout, `monthcal` 44 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` crash / crash, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 31 / 31, `tooltips` 22 / 30, `trackbar` 6 / 3, `treeview` crash / crash, `updown` 12 / 3 |
+| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 10 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / crash, `file` 35480 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 639 / timeout, `mailslot` 91 / 56, `module` 16 / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 428 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 38 / crash, `thread` 20 / crash, `time` 7 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 3755–3759 / 1 (`test_mapping` tests a handle it never set, once in each of 4 runs), `volume` 126 / crash |
+| user32 | `broadcast` 10 / 10, `class` 188 / crash, `clipboard` 733 / timeout, `combo` 125 / 57, `cursoricon` 1169 / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 287 / 27, `edit` 313 / timeout, `generated` 0 / 0, `input` 527 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 436 / 120, `menu` 1046 / timeout, `monitor` 80 / 110, `msg` 1845 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` 5273 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| gdi32 | `bitmap` 347974 / crash, `brush` 525 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 285 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2566 / crash, `palette` 1526 / 1048, `path` 940 / 67, `pen` 417 / 704 |
+| comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 18 / 4, `imagelist` 523 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 425 / 37, `misc` 99 / timeout, `monthcal` 44 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` 39 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 31 / 31, `tooltips` 22 / 30, `trackbar` 6 / 3, `treeview` 314 / 11, `updown` 12 / 3 |
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
 
-- USER32: messages (`msg` runs to its limit; `scroll` sometimes waits
-  for its child processes past its limit in the full run), `listbox`, `dce`, `sysparams` (frame metrics a pixel
-  off), `combo`.
+- USER32: `listbox`, `dce`, `sysparams` (frame metrics a pixel off),
+  `combo`, `dialog`, and EDIT and menus, which SE does not finish. The
+  [plan](../plan/win32.md#h-stability-and-compatibility) has them as H12,
+  H15 and H16. Until H01 (2026-12-23) twelve of the system DLLs' tests
+  crashed or ran out of time; [what they found](../testing/win32.md#wine-system-dll-entries).
 - GDI32: `brush` (pattern brushes from `DIB_PAL_COLORS` bits), `clipping`,
   `path`, `gdiobj`. In `palette`, all but two failures come from
   `test_system_palette_entries`, which expects NT's answer for a device
@@ -253,7 +263,7 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   memory DC with a 1-bit bitmap, so the constant grey) and a bad handle
   (nothing copied), and every untouched entry fails as well. The other
   two are `DIBINDEX` colours.
-- COMCTL32: `listview` (header and edit-box message sequences,
+- COMCTL32: `treeview`, `imagelist` (H14), `propsheet` (H13), `listview` (header and edit-box message sequences,
   ownerdata notifications), `monthcal` (day-state ranges, hit test
   flags), `header` (custom height), `updown` and `trackbar` (message
   sequences at creation that USER32 sends differently). The `tab` count
@@ -265,7 +275,7 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   details: `GetClassInfo` with a null instance finds a class of the
   program, and changing `GCLP_HMODULE` does not move a class to another
   module.
-- KERNEL32: `mailslot`. `thread` runs to its end since SSE is on; its
+- KERNEL32: `process` (H11), `mailslot`. `thread` runs to its end since SSE is on; its
   first thread's x87 control word is 37Fh, as on Windows 98, where the
   test wants 27Fh. The `debugger` test can check
   little of the debugging API on a Windows 98 system: its loops need

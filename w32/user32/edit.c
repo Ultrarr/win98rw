@@ -19,6 +19,7 @@ struct edit {
     int cw, lh;                     /* average character width, line height */
     u8 wid[256];                    /* the width of each character */
     int modified, focus;
+    int given;                      /* the program knows the buffer (EM_GETHANDLE) */
     char pass;
     int wrap, width;                /* breaks long lines; the text's width in pixels */
     struct lines ls;                /* where the lines start; n 0: to be found again */
@@ -458,20 +459,73 @@ static void changed(struct wnd *w)
         notify_parent(w, EN_CHANGE);
 }
 
-static int grow(struct edit *e, int need)
+/* The text of a multiline edit whose buffer the program has seen is local
+ * memory of that program, as Windows documents it: the handle can go to
+ * LocalLock and LocalFree. Any other text is on USER32's heap. */
+static void buf_free(struct edit *e)
 {
-    if (need + 1 <= e->cap)
-        return 1;
-    int cap = imax(need + 1, e->cap * 2);
-    char *n = mem_alloc((unsigned)cap);
+    if (e->given)
+        LocalFree(e->buf);
+    else
+        mem_free(e->buf);
+}
+
+static int buf_new(struct edit *e, int cap, int given)
+{
+    char *n = given ? LocalAlloc(LMEM_FIXED, (unsigned)cap) : mem_alloc((unsigned)cap);
     if (!n)
         return 0;
     if (e->buf)
         memcpy(n, e->buf, (unsigned)e->len + 1);
-    mem_free(e->buf);
+    else
+        n[0] = 0;
+    buf_free(e);
     e->buf = n;
     e->cap = cap;
+    e->given = given;
     return 1;
+}
+
+static int grow(struct edit *e, int need)
+{
+    return need + 1 <= e->cap || buf_new(e, imax(need + 1, e->cap * 2), e->given);
+}
+
+/* the text may have changed in the program's hands: its length again */
+static void buf_look(struct edit *e)
+{
+    int n = 0;
+    SIZE_T cap = LocalSize(e->buf);
+    if (cap && cap < (SIZE_T)e->cap)    /* the program put a smaller block there */
+        e->cap = (int)cap;
+    while (n < e->cap - 1 && e->buf[n])
+        n++;
+    e->buf[n] = 0;
+    if (n == e->len)
+        return;
+    e->len = n;
+    e->caret = imin(e->caret, n);
+    e->anchor = imin(e->anchor, n);
+    e->ls.n = 0;
+}
+
+/* EM_SETHANDLE: the text is the one in h from now on. The old buffer is
+ * the program's to free when it has asked for it. */
+static void set_handle(struct wnd *w, HLOCAL h)
+{
+    struct edit *e = E(w);
+    SIZE_T cap = h ? LocalSize(h) : 0;
+    if (!cap || cap > 0x7FFFFFFF)
+        return;
+    if (!e->given)
+        mem_free(e->buf);
+    e->buf = (char *)h;
+    e->cap = (int)cap;
+    e->given = 1;
+    e->len = -1;
+    buf_look(e);
+    e->caret = e->anchor = e->top = e->left = e->modified = 0;
+    refresh(w);
 }
 
 static void cut_range(struct edit *e, int a, int b)
@@ -781,9 +835,15 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!w)
         return 0;
     struct edit *e = E(w);
+    if (!e && m != WM_NCCREATE)         /* after WM_NCDESTROY */
+        return DefWindowProcA(h, m, wp, lp);
+    if (e && e->given && m != WM_NCDESTROY && m != EM_SETHANDLE)   /* the old buffer may be gone at EM_SETHANDLE */
+        buf_look(e);
     switch (m) {
     case WM_NCCREATE: {
         e = mem_alloc(sizeof *e);
+        if (!e)
+            return FALSE;
         w->ctl = e;
         e->limit = multi(w) ? 0x7FFFFFFE : 30000;
         e->pass = (w->style & ES_PASSWORD) ? '*' : 0;
@@ -798,7 +858,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_NCDESTROY:
         if (e) {
-            mem_free(e->buf);
+            buf_free(e);
             mem_free(e->ls.p);
             mem_free(e->fresh.p);
             mem_free(e);
@@ -982,6 +1042,14 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         update_bars(w);
         place_caret(w);
         return TRUE;
+    case EM_GETHANDLE:                  /* multiline only, as Windows */
+        if (!multi(w) || (!e->given && !buf_new(e, e->cap, 1)))
+            return 0;
+        return (LRESULT)e->buf;
+    case EM_SETHANDLE:
+        if (multi(w))
+            set_handle(w, (HLOCAL)wp);
+        return 0;
     case EM_SETPASSWORDCHAR:
         e->pass = (char)wp;
         e->ls.n = 0;

@@ -43,6 +43,9 @@ void test_texts(void);
 /* edits.c */
 void test_edits(HWND parent);
 
+/* strange.c */
+void test_strange(HWND parent);
+
 /* dde.c */
 void dde_child_main(HINSTANCE inst);
 void test_dde(void);

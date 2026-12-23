@@ -13,6 +13,7 @@
 
 struct mdi {
     HWND active;
+    int swapping;                   /* the maximized state goes from one child to another */
     HMENU frame_menu, window_menu;
     UINT first;
     int n;
@@ -47,7 +48,9 @@ static void mdi_activate(HWND client, struct mdi *m, HWND h)
     HWND old = m->active;
     if (old && !IsWindow(old))
         old = m->active = NULL;
-    if (old == h)
+    /* restored or maximized below, a child gets WM_CHILDACTIVATE and asks
+     * to be the active one: two maximized children would do it for ever */
+    if (old == h || m->swapping)
         return;
     int maxed = old && (GetWindowLongA(old, GWL_STYLE) & WS_MAXIMIZE);
     m->active = h;
@@ -55,8 +58,11 @@ static void mdi_activate(HWND client, struct mdi *m, HWND h)
         SendMessageA(old, WM_NCACTIVATE, FALSE, 0), SendMessageA(old, WM_MDIACTIVATE, (WPARAM)old, (LPARAM)h);
     if (h) {
         SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        if (maxed)
+        if (maxed) {
+            m->swapping = 1;
             ShowWindow(old, SW_RESTORE), ShowWindow(h, SW_MAXIMIZE);
+            m->swapping = 0;
+        }
         SendMessageA(h, WM_NCACTIVATE, TRUE, 0);
         SendMessageA(h, WM_MDIACTIVATE, (WPARAM)old, (LPARAM)h);
         if (GetFocus() != h && !IsChild(h, GetFocus()))
@@ -99,8 +105,8 @@ static HWND create_child(HWND client, struct mdi *m, const MDICREATESTRUCTA *cs,
     int maxed = (style & WS_MAXIMIZE) || (m->active && (GetWindowLongA(m->active, GWL_STYLE) & WS_MAXIMIZE));
     style &= ~(WS_MAXIMIZE | WS_POPUP);
     UINT id = m->first + m->n;
-    HWND h = CreateWindowExA(ex | WS_EX_MDICHILD, cs->szClass, cs->szTitle, style & ~WS_VISIBLE, x, y, cx, cy,
-                             client, (HMENU)(UINT_PTR)id, cs->hOwner, (LPVOID)cs);
+    HWND h = create_window(ex | WS_EX_MDICHILD, cs->szClass, cs->szTitle, style & ~WS_VISIBLE, x, y, cx, cy,
+                           client, (HMENU)(UINT_PTR)id, cs->hOwner, (LPVOID)cs);
     if (!h)
         return NULL;
     m->kids[m->n++] = h;
@@ -114,6 +120,20 @@ static HWND create_child(HWND client, struct mdi *m, const MDICREATESTRUCTA *cs,
         ShowWindow(h, SW_SHOW);
     mdi_activate(client, m, h);
     return h;
+}
+
+/* CreateWindowEx with WS_EX_MDICHILD: the client's work, as for
+ * WM_MDICREATE, so the child gets a MDICREATESTRUCT in lpCreateParams.
+ * 0 if the parent is no MDI client. */
+int mdi_create_ex(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND client,
+                  HINSTANCE inst, LPVOID param, HWND *made)
+{
+    struct mdi *m = M(client);
+    if (!m)
+        return 0;
+    MDICREATESTRUCTA cs = {cls, title, inst, x, y, cx, cy, style, (LPARAM)param};
+    *made = create_child(client, m, &cs, ex);
+    return 1;
 }
 
 static void arrange(HWND client, struct mdi *m, int tile)
