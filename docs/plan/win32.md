@@ -559,7 +559,7 @@ does for pictures. Not started:
   Left: `GetDIBits` with `DIB_PAL_COLORS` and to one bit differs from SE.
   Done ([#670](https://github.com/Ultrarr/win98rw/pull/670)): [SE's tables and its black and white](../cleanroom/colours.md#getdibits), 600×400 to one bit in [0.06 to 0.13 s](../testing/s3.md#pictures-brought-to-8-bits) (before 0.4 to 1.6, SE 0.04 to 0.11).
   Left: `GetDIBits` to 4 bits from 16 and more takes 1.0 to 1.2 s for 600×400, on SE 0.06 to 0.12.
-  Done ([PRNUM](PRLINK)): [0.08 to 0.15 s](../testing/s3.md#pictures-brought-to-8-bits), with the same colours.
+  Done ([#672](https://github.com/Ultrarr/win98rw/pull/672)): [0.08 to 0.15 s](../testing/s3.md#pictures-brought-to-8-bits), with the same colours.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
