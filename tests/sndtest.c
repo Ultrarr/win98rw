@@ -762,6 +762,10 @@ static void check_mixer(void)
     l.dwComponentType = MIXERLINE_COMPONENTTYPE_SRC_WAVEOUT;
     CHECK(72, mixerGetLineInfoA((HMIXEROBJ)mx, &l, MIXER_OBJECTF_HMIXER | MIXER_GETLINEINFOF_COMPONENTTYPE) == 0 &&
               l.cControls == 2, "mixerGetLineInfo wave");
+    /* without MIXER_OBJECTF_HMIXER the handle is taken too, as in Windows
+     * 98 SE (Age of Empires has no music otherwise) */
+    CHECK(76, mixerGetLineInfoA((HMIXEROBJ)mx, &l, MIXER_OBJECTF_MIXER | MIXER_GETLINEINFOF_COMPONENTTYPE) == 0,
+          "mixerGetLineInfo with a handle and no flag for it");
     MIXERCONTROLA c;
     MIXERLINECONTROLSA lc = { 0 };
     lc.cbStruct = sizeof lc;

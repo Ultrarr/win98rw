@@ -194,6 +194,12 @@ path.
   the call fails.
 - `CreateFile` fails with `ERROR_PATH_NOT_FOUND`, whether the name in
   front is a file, a directory or nothing. `FindFirstFile` finds nothing.
+- `MoveFile("C:\Long Dir\", "C:\Long Dir\")` succeeds and changes nothing:
+  the directory keeps its long name (W32TEST 148). The 1.0c patch of Age of
+  Empires does this to the game's folder.
+- `MoveFile` of a file with a separator behind its name fails with
+  `ERROR_INVALID_NAME` (123). A missing file moved into a missing directory
+  gives `ERROR_FILE_NOT_FOUND` (2), an existing one `ERROR_PATH_NOT_FOUND` (3).
 - `RemoveDirectory` of a missing directory with a separator behind it
   gives `ERROR_PATH_NOT_FOUND` (3).
 - An empty path gives `ERROR_BAD_PATHNAME`.

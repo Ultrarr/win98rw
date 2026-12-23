@@ -107,6 +107,23 @@ until then each had its own range (cdaudio from 48), and a second
 process could find the small tables full. SNDTEST checks the IDs and
 the second cdaudio.
 
+### Sound Blaster 16 volumes
+
+A volume of WINMM (0 to FFFFh) goes to the SB16 mixer's registers 30h-39h, whose 32 levels are 2 dB apart. Windows
+98 SE's driver does not write the top five bits: half the volume is level 28 (-6 dB), not 16 (-30 dB). Measured on
+SE in QEMU with `auxSetVolume`, `waveOutSetVolume` and `mixerSetControlDetails`, reading the registers back; the
+curve is the same for the master and every line. The first volume that gives a level:
+
+| Volume | 0 | 0800 | 1000 | 1800 | 2000 | 2800 | 3000 | 3800 | 4000 | 4800 | 5800 | 6800 | 8000 | 9800 | B000 | D800 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Level | 0 | 12 | 16 | 18 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 |
+
+On both systems every line starts at 8000h. The chip starts with CD and line in silent, so CD music was not heard in
+a game that sets no volume. win98rw does this once in a session and reads the registers after that. The older cards
+(SB Pro, ESS) keep the linear levels; they were not measured.
+
+`mixerGetLineInfo` and the other mixer calls take a mixer handle also without `MIXER_OBJECTF_HMIXER` (SNDTEST 76).
+
 ## PC speaker
 
 Without a sound chip (the Libretto 20CT, or 86Box's `libretto-20ct.cfg`

@@ -11,10 +11,12 @@ int visible_chain(struct wnd *w)
     return 1;
 }
 
+static void erase_now_x(struct wnd *w, int kids);       /* position.inc */
+
 /* cut out of the windows under it and of a WS_CLIPCHILDREN parent: not
  * with WS_EX_TRANSPARENT, whose window draws on what they painted (Age of
  * Empires' setup has buttons without a picture of their own) */
-static int covers(struct wnd *w) { return ISVIS(w) && !w->iconic && !(w->exstyle & WS_EX_TRANSPARENT); }
+static int covers(struct wnd *w) { return ISVIS(w) && !(w->exstyle & WS_EX_TRANSPARENT); }
 
 /* clipped first: what lies outside the clip then costs a comparison,
  * not a region to cut */
@@ -301,9 +303,9 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
         nc_paint(w);
     RECT u = w->upd, scr = u;
     rc_off(&scr, w->cr.left, w->cr.top);
-    int erase = w->upd_erase, erased = w->upd_erased;
+    int erase = w->upd_erase;
     rc_set(&w->upd, 0, 0, 0, 0);
-    w->upd_erase = w->upd_erased = 0;
+    w->upd_erase = 0;
     /* without WS_CLIPCHILDREN the parent paints over its children: they
      * paint again afterwards, even if they already did (UpdateWindow) */
     if (!(w->style & WS_CLIPCHILDREN) && w != desktop && !rc_empty(&u))
@@ -326,9 +328,13 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
     ps->rcPaint = u;
-    ps->fErase = erased == ERASE_REFUSED;       /* FALSE too when nothing was to be erased */
-    if (erase)
-        ps->fErase = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+    if (erase) {
+        int bare = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+        if (!(w = W(h)))
+            return dc;
+        w->bare = bare;
+    }
+    ps->fErase = w->bare;
     w->painting++;
     return dc;
 }
@@ -424,8 +430,7 @@ EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
         if (f & RDW_ALLCHILDREN) update_tree(w);
         else update_one(w->h);
     } else if (f & RDW_ERASENOW) {
-        if (w->need_nc)
-            nc_paint(w);
+        erase_now_x(w, !(f & RDW_NOCHILDREN));  /* the frame and the background, not WM_PAINT */
     }
     return TRUE;
 }
