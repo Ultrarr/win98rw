@@ -5,9 +5,10 @@
  * minidriver, loaded with W16HOST.DLL. GDI32 enables it instead of
  * setting a VESA mode: the driver sets the mode, and GDI32 hands it
  * screen to screen copies and fills: solid, dithered and patterned, with
- * the raster operations that have no source, and solid lines one pixel
- * wide. What the driver only passes on to the DIB engine GDI32 stops
- * asking for (drv_can, drv_can_line). W98RW_DISPLAY=OFF: no driver.
+ * the raster operations that have no source, solid lines one pixel wide,
+ * and rectangles and ellipses under such a pen. What the driver only passes on to the DIB engine GDI32 stops
+ * asking for (drv_can, drv_can_line, drv_can_shape). What comes from a
+ * bitmap goes through video memory (drvbmp.c). W98RW_DISPLAY=OFF: no driver.
  * Everything else, text too, GDI32 draws into the frame buffer itself,
  * after the driver's BeginAccess has waited for the accelerator.
  * W98RW_W16TRACE=1 logs the driver's calls.
@@ -16,6 +17,7 @@
  * Specification: docs/cleanroom/win16-display.md, sections 5 and 6.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "drv.h"
 #include "../../common/dispdrv.h"
 
 int drv_on;
@@ -33,6 +35,7 @@ static u32 (WINAPI *map_ls)(const void *, u32);
 static void (WINAPI *unmap_ls)(u32);
 static void *(WINAPI *map_sl)(u32);
 static void (WINAPI *screen_switch)(int);
+static int (WINAPI *destroy_driver)(void);
 static u32 fn_bitblt, fn_realize, fn_disable, fn_control, fn_output;
 static u32 pdev, dmode, begin_acc;
 static u8 *pdev_mem;
@@ -67,9 +70,16 @@ static struct handed {
     u8 engine;                      /* how many times in a row the engine did it */
     u8 narrow;                      /* up to this width it always does (CIRRUSMM.DRV: 8 pixels) */
 } handed[2][16];
-#define ENGINE_MAX 4                /* so often: not asked for any more in this mode */
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
+
+/* GDI's bitmap in memory (type 0) as a driver takes it */
+struct w16bitmap {
+    u16 type, w, h, widthbytes;
+    u8 planes, bpp;
+    u32 bits, widthplanes, pdevice;
+    u16 rest[5];
+} __attribute__((packed));
 
 static u16 hi(u32 v) { return (u16)(v >> 16); }
 static u16 lo(u32 v) { return (u16)v; }
@@ -115,10 +125,12 @@ void drv_sync(void)
  * in the VGA modes. */
 void drv_switch(int on)
 {
-    if (on)
+    if (on) {
         busy = 0;                   /* nothing of ours is drawing */
-    else
+    } else {
         drv_sync();                 /* the last blit ends first */
+        drv_dev_reset();
+    }
     in_call++;
     if (screen_switch)
         screen_switch(on);
@@ -217,44 +229,46 @@ int drv_fill(const RECT *r, u32 v, u32 code)
     return b && brush_blt(r, code, 0, b, h);
 }
 
-/* The same under 8 x 8 pixel values, px[y & 7][x & 7] at the place (x, y)
- * of the screen. The driver makes its brush from a bitmap, as from GDI. */
+/* The physical brush of 8 x 8 pixel values, px[y & 7][x & 7] at the place
+ * (x, y) of the screen, or 0. The driver makes it from a bitmap, as from GDI. */
+static u32 tile_for(const u32 px[64])
+{
+    static struct bitmap8 {
+        struct w16bitmap b;
+        u8 px[8 * 8 * 4];
+    } bm;
+    static u32 bm16;
+    if (tile_bpp == screen.bpp && !memcmp(px, tile_px, sizeof tile_px))
+        return tile16;
+    if (!tile16) {
+        tile16 = map_ls(mem_alloc(BRUSH_BYTES + 64), BRUSH_BYTES + 64);
+        bm16 = map_ls(&bm, sizeof bm);
+    }
+    int bypp = screen.bpp / 8;
+    bm.b.w = bm.b.h = 8;
+    bm.b.widthbytes = (u16)(8 * bypp);
+    bm.b.planes = 1;
+    bm.b.bpp = (u8)screen.bpp;
+    bm.b.bits = bm16 + (u32)__builtin_offsetof(struct bitmap8, px);
+    bm.b.widthplanes = 8u * 8 * (u32)bypp;
+    for (int i = 0; i < 64; i++)
+        memcpy(bm.px + i * bypp, &px[i], (unsigned)bypp);
+    u8 lb[16] = { BS_PATTERN };
+    memcpy(lb + 2, &bm16, 4);
+    tile_bpp = 0;
+    if (!realize(lb, tile16))
+        return 0;
+    memcpy(tile_px, px, sizeof tile_px);
+    tile_bpp = screen.bpp;
+    return tile16;
+}
+
+/* A rectangle of the screen under such a pattern; 0: draw it yourself */
 int drv_tile(const RECT *r, const u32 px[64], u32 code)
 {
-    static struct {
-        u16 type, w, h, widthbytes;
-        u8 planes, bpp;
-        u32 bits, widthplanes, pdevice;
-        u16 rest[5];
-        u8 px[8 * 8 * 4];
-    } __attribute__((packed)) bm;
-    static u32 bm16;
     struct handed *h = handed_for(r, code, 1);
-    if (!h)
-        return 0;
-    if (tile_bpp != screen.bpp || memcmp(px, tile_px, sizeof tile_px)) {
-        if (!tile16) {
-            tile16 = map_ls(mem_alloc(BRUSH_BYTES + 64), BRUSH_BYTES + 64);
-            bm16 = map_ls(&bm, sizeof bm);
-        }
-        int bypp = screen.bpp / 8;
-        bm.w = bm.h = 8;
-        bm.widthbytes = (u16)(8 * bypp);
-        bm.planes = 1;
-        bm.bpp = (u8)screen.bpp;
-        bm.bits = bm16 + (u32)__builtin_offsetof(__typeof__(bm), px);
-        bm.widthplanes = 8u * 8 * (u32)bypp;
-        for (int i = 0; i < 64; i++)
-            memcpy(bm.px + i * bypp, &px[i], (unsigned)bypp);
-        u8 lb[16] = { BS_PATTERN };
-        memcpy(lb + 2, &bm16, 4);
-        tile_bpp = 0;
-        if (!realize(lb, tile16))
-            return 0;
-        memcpy(tile_px, px, sizeof tile_px);
-        tile_bpp = screen.bpp;
-    }
-    return brush_blt(r, code, 1, tile16, h);
+    u32 b = h ? tile_for(px) : 0;
+    return b && brush_blt(r, code, 1, b, h);
 }
 
 /* Solid lines one pixel wide go to the driver's Output as a polyline of
@@ -277,7 +291,9 @@ int drv_can_line(void)
     return drv_on && !screen_away && fn_output && screen.bpp != 32 && line_refused < ENGINE_MAX;
 }
 
-int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
+/* la is there and its pen is one of this mode's in colour v; 0: a pen of
+ * the driver's own */
+static int pen_ready(u32 v)
 {
     if (!la) {
         la = mem_alloc(sizeof *la);
@@ -289,28 +305,47 @@ int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
         in_call++;
         u32 size = call16(fn_realize, a, 9, NULL);
         in_call--;
-        if ((u16)size != PEN_BYTES) {      /* a pen of the driver's own */
-            line_refused = ENGINE_MAX;
+        if ((u16)size != PEN_BYTES)
             return 0;
-        }
         pen_bpp = screen.bpp;
     }
     memcpy(la->pen + 8, &v, 4);
-    for (int i = 0; i < n; i++) {
-        la->pt[i][0] = (short)p[i].x;
-        la->pt[i][1] = (short)p[i].y;
-    }
-    la->clip[0] = (short)clip->left; la->clip[1] = (short)clip->top;
-    la->clip[2] = (short)clip->right; la->clip[3] = (short)clip->bottom;
+    return 1;
+}
+
+/* Output with la's points, clip rectangle and drawing mode: whether the
+ * driver drew it without the engine */
+static int output(int style, int n, u32 pen, u32 brush, int rop2)
+{
     la->dm[0] = (short)rop2;
     u32 before = engine_draws ? *engine_draws : 0;
-    u16 a[14] = { hi(pdev), lo(pdev), 18 /* OS_POLYLINE */, (u16)n, hi(LA(pt)), lo(LA(pt)), hi(LA(pen)), lo(LA(pen)),
-                  0, 0, hi(LA(dm)), lo(LA(dm)), hi(LA(clip)), lo(LA(clip)) };
+    u16 a[14] = { hi(pdev), lo(pdev), (u16)style, (u16)n, hi(LA(pt)), lo(LA(pt)), hi(pen), lo(pen),
+                  hi(brush), lo(brush), hi(LA(dm)), lo(LA(dm)), hi(LA(clip)), lo(LA(clip)) };
     in_call++;
     u16 r = (u16)call16(fn_output, a, 14, NULL);
     in_call--;
     busy = 1;
-    if (r && r != 0xFFFF && (!engine_draws || *engine_draws == before)) {
+    return r && r != 0xFFFF && (!engine_draws || *engine_draws == before);
+}
+
+static void clip_to(const RECT *clip)
+{
+    la->clip[0] = (short)clip->left; la->clip[1] = (short)clip->top;
+    la->clip[2] = (short)clip->right; la->clip[3] = (short)clip->bottom;
+}
+
+int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
+{
+    if (!pen_ready(v)) {
+        line_refused = ENGINE_MAX;
+        return 0;
+    }
+    for (int i = 0; i < n; i++) {
+        la->pt[i][0] = (short)p[i].x;
+        la->pt[i][1] = (short)p[i].y;
+    }
+    clip_to(clip);
+    if (output(18 /* OS_POLYLINE */, n, LA(pen), 0, rop2)) {
         line_refused = 0;
         return 1;
     }
@@ -319,9 +354,112 @@ int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2)
     return 0;
 }
 
+/* Whole rectangles and ellipses, as DRV_RECTANGLE and DRV_ELLIPSE */
+static int shape_refused[2];
+
+int drv_can_shape(int kind)
+{
+    return drv_on && !screen_away && fn_output && screen.bpp != 32 && shape_refused[kind != DRV_RECTANGLE] < ENGINE_MAX;
+}
+
+int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2)
+{
+    int *refused = &shape_refused[kind != DRV_RECTANGLE];
+    if (!pen_ready(pen ? *pen : 0)) {
+        *refused = ENGINE_MAX;
+        return 0;
+    }
+    u32 brush = 0;
+    if (solid || px) {
+        brush = px ? tile_for(px) : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
+        if (!brush)
+            return 0;
+    }
+    la->pt[0][0] = (short)box->left; la->pt[0][1] = (short)box->top;
+    /* a rectangle ends before its second point, an ellipse on it */
+    int on = kind == DRV_ELLIPSE;
+    la->pt[1][0] = (short)(box->right - on); la->pt[1][1] = (short)(box->bottom - on);
+    clip_to(clip);
+    if (output(kind, 2, pen ? LA(pen) : 0, brush, rop2)) {
+        *refused = 0;
+        return 1;
+    }
+    if (++*refused == ENGINE_MAX)
+        dbgout("gdi: %s at %d bpp: not by the chip\n", kind == DRV_RECTANGLE ? "rectangles" : "ellipses", screen.bpp);
+    return 0;
+}
+
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
 {
     bitblt(dx, dy, pdev, sx, sy, w, h, 0x00CC0020, 0);
+}
+
+/* --------------------------------------- bitmaps in video memory (drvbmp.c) */
+
+#define RC_DEVBITS 0x8000
+
+int drv_devbits(void)
+{
+    return !in_call && unmap_ls && map_sl && (*(const u16 *)(gdiinfo + 38) & RC_DEVBITS) &&
+           (screen.bpp == 8 || screen.bpp == 16);
+}
+
+int drv_ddraw_ends(void)
+{
+    if (!destroy_driver)
+        return 0;
+    drv_sync();
+    in_call++;
+    int r = destroy_driver();
+    in_call--;
+    return r;
+}
+
+u32 drv_map(void *p, u32 len) { return map_ls(p, len); }
+void drv_unmap(u32 p16) { unmap_ls(p16); }
+
+static u32 realize_bitmap(int style, u32 in, u32 out)
+{
+    u16 a[9] = { hi(pdev), lo(pdev), (u16)style, hi(in), lo(in), hi(out), lo(out), 0, 0 };
+    in_call++;
+    u32 r = call16(fn_realize, a, 9, NULL);
+    in_call--;
+    return r;
+}
+
+u32 drv_bitmap(int w, int h, u32 out)
+{
+    static struct w16bitmap bm;
+    static u32 bm16;
+    if (!bm16)
+        bm16 = map_ls(&bm, sizeof bm);
+    int bypp = screen.bpp / 8;
+    memset(&bm, 0, sizeof bm);
+    bm.w = (u16)w;
+    bm.h = (u16)h;
+    bm.widthbytes = (u16)((w * bypp + 1) & ~1);
+    bm.planes = 1;
+    bm.bpp = (u8)screen.bpp;
+    bm.widthplanes = (u32)bm.widthbytes * (u32)h;
+    return realize_bitmap(5 /* OBJ_PBITMAP */, bm16, out);
+}
+
+void drv_unbitmap(u32 p16) { realize_bitmap(-5, p16, p16); }
+
+u8 *drv_bits(const u8 *hdr)
+{
+    if (*(const u16 *)hdr != 0x5250 || hdr[9] != screen.bpp || *(const int *)(hdr + DE_DELTA) != screen.pitch ||
+        *(const u16 *)(hdr + DE_BITSSEL) != *(const u16 *)(pdev_mem + DE_BITSSEL))
+        return NULL;
+    u8 *base = map_sl((u32)*(const u16 *)(hdr + DE_BITSSEL) << 16);
+    return base ? base + *(const u32 *)(hdr + DE_BITSOFF) : NULL;
+}
+
+int drv_from(u32 src16, const RECT *to, int sx, int sy, u32 rop)
+{
+    u32 before = engine_draws ? *engine_draws : 0;
+    bitblt(to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0);
+    return !engine_draws || *engine_draws == before;
 }
 
 /* Enable and ReEnable both describe the new primary in the PDEVICE.
@@ -366,7 +504,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
-    line_refused = pen_bpp = 0;
+    line_refused = pen_bpp = shape_refused[0] = shape_refused[1] = 0;
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
@@ -385,6 +523,7 @@ int drv_reenable(int bpp)
 int drv_reenable_mode(int w, int h, int bpp, int resume)
 {
     u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
+    drv_dev_reset();
     return fn_reenable && (u16)call16(fn_reenable, a, 4, NULL) && read_primary(w, h, bpp, resume);
 }
 
@@ -629,6 +768,7 @@ static int enable(const char *name)
     unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
     screen_switch = (void *)GetProcAddress(h, "W16_ScreenSwitch");
+    destroy_driver = (void *)GetProcAddress(h, "W16_DDDestroyDriver");
     volatile u32 *(WINAPI *draws)(void) = (void *)GetProcAddress(h, "W16_EngineDraws");
     engine_draws = draws ? draws() : NULL;
     if (!init || !load || !proc || !call16 || !map_ls || !map_sl ||
@@ -774,6 +914,8 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
         buf = mem_alloc(2 * ESC_MAX);
         buf16 = map_ls(buf, 2 * ESC_MAX);
     }
+    if (code == 3075 /* DCICOMMAND: DirectDraw */)
+        drv_dev_ddraw();
     memset(buf, 0, 2 * ESC_MAX);
     if (in && n)
         memcpy(buf, in, (u32)n);
@@ -792,6 +934,7 @@ void drv_exit(void)
     if (!drv_on)
         return;
     drv_sync();
+    drv_dev_reset();
     if (fn_disable) {
         u16 a[2] = { hi(pdev), lo(pdev) };
         call16(fn_disable, a, 2, NULL);

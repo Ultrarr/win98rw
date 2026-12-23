@@ -60,6 +60,33 @@ static void line_scene(HDC dc, int step)
     DeleteObject(r);
     DeleteObject(r2);
 }
+/* Pictures from memory with every operation of the source and the screen:
+ * twice from a bitmap that has not changed, so that the second one can come
+ * from a copy in video memory, after it was drawn on, through a clip
+ * region, past the bitmap's edges, and once from a DIB section. */
+static const DWORD src_rops[] = { SRCCOPY, SRCAND, SRCPAINT, SRCINVERT, NOTSRCCOPY, SRCERASE, NOTSRCERASE, MERGEPAINT,
+                                  0x00220326, 0x007700E6, 0x00990066, 0x00DD0228 };
+static void bitmap_scene(HDC dc, int step, HDC tile, HDC dib, HBRUSH ground)
+{
+    DWORD rop = src_rops[step % 12];
+    HRGN r = CreateRectRgn(3, 3, 120, 110), r2 = CreateRectRgn(40, 50, 77, 61);
+    CombineRgn(r, r, r2, RGN_DIFF);
+    HGDIOBJ old = SelectObject(dc, ground);
+    PatBlt(dc, 0, 0, BR_W, BR_H, PATCOPY);
+    SelectObject(dc, old);
+    PatBlt(tile, 0, 0, 64, 48, WHITENESS);
+    for (int i = 0; i < 3; i++) {
+        PatBlt(tile, 3 + step % 9 + i * 16, 5 + i * 9, 20, 12, i & 1 ? DSTINVERT : BLACKNESS);
+        SelectClipRgn(dc, i == 1 ? r : NULL);
+        BitBlt(dc, 1 + i * 60, 2 + i, 64, 48, tile, 0, 0, rop);
+        BitBlt(dc, 5 + i * 50, 40 + step % 5, 50, 40, tile, 7, 3, rop);
+        BitBlt(dc, 120 - i * 40, 85, 70, 30, tile, -4, 30, rop);
+        BitBlt(dc, 30 + i * 3, 60, 40, 32, dib, step % 5, 1, rop);
+    }
+    SelectClipRgn(dc, NULL);
+    DeleteObject(r);
+    DeleteObject(r2);
+}
 static void t_driver_brushes(void)
 {
     static const DWORD rops[] = { PATCOPY, 0x000500A9, 0x000A0329, 0x000F0001, 0x00500325, DSTINVERT, PATINVERT, 0x005F00E9,
@@ -108,6 +135,32 @@ static void t_driver_brushes(void)
             at++;
         bad += at < BR_W * BR_H;
     }
+    BITMAPINFO di = { { sizeof(BITMAPINFOHEADER), 48, 36, 1, 24, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    BYTE *db;
+    HDC dib = CreateCompatibleDC(dc);
+    HBITMAP ds = CreateDIBSection(dc, &di, DIB_RGB_COLORS, (void **)&db, NULL, 0);
+    HGDIOBJ od = SelectObject(dib, ds);
+    for (int i = 0; ds && i < 48 * 36 * 3; i++)
+        db[i] = (i / 3 % 48 / 6 + i / 144 / 5) >> i % 3 & 1 ? 255 : 0;
+    int late = 0;
+    for (int k = 0; k < 48; k++) {
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), BR_W, -BR_H, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+        bitmap_scene(dc, k, tile, dib, br[k % 5]);
+        BitBlt(mem[0], 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+        bitmap_scene(mem[1], k, tile, dib, br[k % 5]);
+        for (int i = 0; i < 2; i++)
+            GetDIBits(dc, bm[i], 0, BR_H, brush_bits[i], &bi, DIB_RGB_COLORS);
+        int at = 0;
+        while (at < BR_W * BR_H && brush_bits[0][at] == brush_bits[1][at])
+            at++;
+        if (at < BR_W * BR_H && !late++)
+            note("rop %x: pixel %d,%d is %x on the screen, %x in memory", (unsigned)src_rops[k % 12], at % BR_W, at / BR_W,
+                 (unsigned)brush_bits[0][at], (unsigned)brush_bits[1][at]);
+    }
+    CHECK(ds && !late, "%d of 48 pictures from memory on the driver's screen differ", late);
+    SelectObject(dib, od);
+    DeleteObject(ds);
+    DeleteDC(dib);
     HDC own = GetDC(NULL);
     PatBlt(own, 0, 0, 8, 8, WHITENESS);
     MoveToEx(own, 6, 2, NULL);

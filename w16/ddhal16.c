@@ -148,6 +148,37 @@ const struct w16builtin w16_ddhal = { "W16DDHAL", ddhal_e, sizeof ddhal_e / size
 /* the driver's DDHALINFO after its last SetInfo (0 before) */
 EXPORT struct w16_ddhal *WINAPI W16_DDHalInfo(void) { return hal.calls ? &hal : 0; }
 
+/* The last program with DirectDraw has ended: the driver's own DestroyDriver,
+ * if it is the 16-bit kind, after which the driver has its video memory
+ * for itself again. For GDI32 (drvbmp.c), which knows when. The structure
+ * is DDHAL_DESTROYDRIVERDATA: the device, the result, the function itself. */
+EXPORT int WINAPI W16_DDDestroyDriver(void)
+{
+    static u32 done;
+    static struct {
+        segptr dd;
+        u32 result;
+        segptr fn;
+        u8 gbl[1024];                   /* DDRAWI_DIRECTDRAW_GBL: DDRAW.DLL's own is gone */
+    } d;
+    u32 fn = *(u32 *)(hal.cb + 8);
+    if (done == hal.calls || (hal.cb[4] & 1) || !fn || !w16_lin(fn))
+        return 0;
+    done = hal.calls;
+    memset(&d, 0, sizeof d);
+    u16 sel = w16_sel_new((u32)&d, sizeof d - 1, 0);
+    if (!sel)
+        return 0;
+    segptr p = SEGPTR(sel, 0);
+    d.dd = p + (u32)__builtin_offsetof(__typeof__(d), gbl);
+    d.fn = fn;
+    u16 a[2] = { sel, 0 };
+    u32 r = w16_call(fn, 0, a, 2);
+    w16_sel_free(sel);
+    w16_log("the driver's DestroyDriver: %x, result %x", r, d.result);
+    return 1;
+}
+
 /* DDRAW.DLL's heap manager, for the driver's DDHAL_VidMemAlloc/Free */
 EXPORT void WINAPI W16_DDSetVidMemFns(void *alloc, void *free_)
 {

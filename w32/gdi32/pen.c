@@ -776,6 +776,15 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
     return i - 1;
 }
 
+/* The style position of pixel i of a line n pixels long is this plus i, or
+ * less i for a line to the left. Windows 98 clips the line first: from is
+ * its first pixel, from the left end, in the visible rectangle that is
+ * drawn in, and the pattern's groups of four are counted from there. */
+static int thin_phase(int k, long long n, int flip, long long from)
+{
+    return (int)(flip ? k - 8 * fdiv(k + n - from, 4) + n : k - 8 * fdiv(k + from, 4));
+}
+
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (s->t) {
@@ -788,17 +797,8 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
     long long n = dx > ady ? dx : ady;
     if (!n)
         return;
-    long long K = s->k;
+    int K = s->k, step = flip ? -1 : 1;
     s->k = (int)((K + n) & 31);
-    /* the style position of pixel i: c + d * i */
-    long long c, step;
-    if (!flip) {
-        c = K - 8 * fdiv(K, 4);
-        step = 1;
-    } else {
-        c = K - 8 * fdiv(K + n - 1, 4) + n;
-        step = -1;
-    }
     long long i0 = flip ? 1 : 0, i1 = flip ? n : n - 1;
     u32 mask = s->mask;
     if (mask == 0xFFFFFFFF && (ady == 0 || dx == 0)) {
@@ -879,7 +879,7 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         if (rc_in(r, x + px * (count - 1) + qx * off, y + py * (count - 1) + qy * off)) {
             u8 *p = sf->bits + y * sf->pitch + x * bypp;
             int every = py * sf->pitch + px * bypp, more = every + qy * sf->pitch + qx * bypp;
-            u32 v = s->fg, bg = s->bg, at = (u32)(c + step * i0);
+            u32 v = s->fg, bg = s->bg, at = (u32)(thin_phase(K, n, flip, i0) + step * i0);
 #define WALK(T, V)                                                      \
             for (;;) {                                                  \
                 *(T *)p = (T)(V);                                       \
@@ -908,10 +908,16 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
             return;
         }
     }
-    u32 at = (u32)(c + step * i0), all = bpp_mask(sf->bpp);
-    for (;;) {
+    u32 at = 0, all = bpp_mask(sf->bpp);
+    const RECT *in = NULL;              /* the rectangle that at counts for */
+    for (;; i0++) {
+        r = gdi_hit(d, r, x, y);
+        if (r && r != in) {
+            in = r;
+            at = (u32)(thin_phase(K, n, flip, i0) + step * i0);
+        }
         int on = mask >> (at & 31) & 1;
-        if ((on || s->opaque) && (r = gdi_hit(d, r, x, y))) {
+        if (r && (on || s->opaque)) {
             u32 v = on ? s->fg : s->bg;
             if (copy)
                 px_put(sf, x, y, v);
