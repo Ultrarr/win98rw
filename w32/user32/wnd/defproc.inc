@@ -160,6 +160,13 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         else if (wp == VK_F10)
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
         return 0;
+    case WM_SYSKEYUP: case WM_KEYUP:    /* Alt alone: the menu bar, or the title bar's icon */
+        if (wp == VK_MENU && alt_released) {
+            alt_released = 0;
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        } else if (wp == VK_APPS && m == WM_KEYUP)
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
+        return 0;
     /* A right click (or the Menu key, or Shift+F10 above) asks the window
      * for its shortcut menu; a child that does not show one passes the
      * request to its parent. */
@@ -260,11 +267,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_GETFONT:
         return 0;
-    case WM_KEYUP:
-        if (wp == VK_APPS)
-            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
-        return 0;
-    case WM_KEYDOWN: case WM_CHAR: case WM_SYSKEYUP:
+    case WM_KEYDOWN: case WM_CHAR:
         return 0;
     }
     return 0;

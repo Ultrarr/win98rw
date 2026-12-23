@@ -37,6 +37,9 @@ void test_paints(void);
 /* scrolls.c */
 void test_scrolls(void);
 
+/* dialogs.c */
+void test_dialogs(void);
+
 /* texts.c */
 void test_texts(void);
 

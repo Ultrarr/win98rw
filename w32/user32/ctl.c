@@ -274,11 +274,13 @@ static void btn_click(struct wnd *w)
                 if (s != first && (s->style & WS_GROUP)) break;
                 if (s != w && s->cls == w->cls && btype(s) == BS_AUTORADIOBUTTON && B(s) && B(s)->check) {
                     B(s)->check = 0;
+                    s->style &= ~WS_TABSTOP;
                     btn_redraw(s);
                 }
             }
         }
         b->check = 1;
+        w->style |= WS_TABSTOP;
         btn_redraw(w);
         break;
     }
@@ -373,6 +375,8 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         btn_redraw(w);
         if ((btype(w) == BS_AUTORADIOBUTTON) && !b->check && (GetKeyState(VK_LBUTTON) & 0x80) == 0)
             btn_click(w);
+        if (W(h) && (w->style & BS_NOTIFY))
+            notify_parent(w, BN_SETFOCUS);
         return 0;
     case WM_KILLFOCUS:
         b->focus = 0;
@@ -380,6 +384,8 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             ReleaseCapture();
         b->pushed = 0;
         btn_redraw(w);
+        if (w->style & BS_NOTIFY)
+            notify_parent(w, BN_KILLFOCUS);
         return 0;
     case WM_ENABLE:
         btn_redraw(w);
@@ -399,6 +405,10 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case BM_GETCHECK:
         return b->check;
     case BM_SETCHECK:
+        if (btype(w) == BS_RADIOBUTTON || btype(w) == BS_AUTORADIOBUTTON) {
+            /* Tab goes to the checked one of a group */
+            w->style = (w->style & ~WS_TABSTOP) | (wp ? WS_TABSTOP : 0);
+        }
         if (b->check != (int)wp) {
             b->check = (int)wp;
             InvalidateRect(h, NULL, FALSE);
@@ -411,12 +421,15 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         btn_redraw(w);
         return 0;
     case BM_SETSTYLE:
-        w->style = (w->style & ~0xFFFF) | (wp & 0xFFFF);
+        w->style = (w->style & ~0xFu) | (wp & 0xF);   /* the kind alone */
         if (lp)
             InvalidateRect(h, NULL, FALSE);
         return 0;
     case BM_CLICK:
-        btn_click(w);
+        SendMessageA(h, BM_SETSTATE, TRUE, 0);
+        SendMessageA(h, BM_SETSTATE, FALSE, 0);
+        if (W(h))
+            btn_click(w);
         return 0;
     case BM_GETIMAGE: case BM_SETIMAGE:
         return 0;
@@ -603,8 +616,8 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * The dialog class keeps its DLGPROC, result and default button in the
  * window's extra bytes, after DWL_MSGRESULT, DWL_DLGPROC and DWL_USER. */
 
-
-static void mark_default(HWND dlg, HWND focus, int id);
+static HWND push_button(HWND c);
+static HWND shown_default(HWND dlg);
 
 /* DM_SETDEFID sends the dialog nothing: a window procedure may set the
  * default button for every message it gets. */
@@ -647,22 +660,40 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return GetWindowLongA(h, DWL_FONT_);
     case DM_GETDEFID: {
         int id = GetWindowLongA(h, DWL_DEFID_);
-        return id ? MAKELONG(id, DC_HASDEFID) : 0;
+        return MAKELONG(id ? id : IDOK, DC_HASDEFID);
     }
-    case DM_SETDEFID:
+    case DM_SETDEFID: {
         SetWindowLongA(h, DWL_DEFID_, (LONG)wp);
-        mark_default(h, GetFocus(), (int)LOWORD(wp));
+        HWND b = GetDlgItem(h, (int)LOWORD(wp)), was = b ? shown_default(h) : NULL;
+        if (was)
+            SendMessageA(was, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
+        if (push_button(b) || (b = was) != NULL)    /* not a button: the border stays */
+            SendMessageA(b, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
         return TRUE;
-    case WM_SHOWWINDOW: case WM_ACTIVATE:
-        if (m == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE) {
+    }
+    case WM_NEXTDLGCTL: {
+        HWND n = LOWORD(lp) ? (HWND)wp : GetNextDlgTabItem(h, GetFocus(), wp != 0);
+        if (n)
+            dlg_go_to(h, n);
+        return 0;
+    }
+    case WM_ACTIVATE:                   /* the focus comes back where it was, and nowhere else */
+        if (LOWORD(wp) == WA_INACTIVE) {
             HWND f = GetFocus();
-            if (!f || !IsChild(h, f)) {
-                HWND n = GetNextDlgTabItem(h, NULL, FALSE);
-                if (n) SetFocus(n);
-            }
-            return 0;
+            w->dlg_focus = f && IsChild(h, f) ? f : NULL;
+        } else {
+            HWND f = w->dlg_focus;
+            w->dlg_focus = NULL;
+            if (!f && GetFocus() && !IsChild(h, GetFocus()))
+                f = h;                  /* it was in the window active before */
+            if (f && IsWindowEnabled(f) && !w->iconic)
+                SetFocus(f);
         }
-        break;
+        return 0;
+    case WM_SETFOCUS:                   /* a dialog does not keep the focus */
+        if (!(GetWindowWord(h, DWL_ENDED_) & DLG_ENDED))
+            dlg_first_focus(h);
+        return 0;
     }
     return DefWindowProcA(h, m, wp, lp);
 }
@@ -671,9 +702,19 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
 {
     if (!W(h))
         return FALSE;
+    struct wnd *w = W(h);
+    HWND owner = GetWindow(h, GW_OWNER);
+    int was = GetWindowWord(h, DWL_ENDED_);
     SetWindowLongA(h, DWL_RESULT_, (LONG)r);
-    SetWindowWord(h, DWL_ENDED_, 1);
-    ShowWindow(h, SW_HIDE);
+    SetWindowWord(h, DWL_ENDED_, DLG_ENDED);
+    if ((was & DLG_LOCKED) && owner)
+        EnableWindow(owner, TRUE);
+    if (GetFocus() && IsChild(h, GetFocus()))
+        SetFocus(h);
+    if (w->style & WS_VISIBLE)          /* without WM_SHOWWINDOW */
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | (owner ? SWP_NOACTIVATE : 0));
+    if (owner && GetActiveWindow() == h)
+        SetActiveWindow(owner);
     return TRUE;
 }
 
@@ -695,13 +736,23 @@ static int tab_list(struct wnd *d, struct wnd **list, int n)
     return n;
 }
 
+/* The part of the dialog that ctl's keys go around in: the dialog, or,
+ * for a control below a window without WS_EX_CONTROLPARENT, that window */
+static struct wnd *key_root(struct wnd *d, struct wnd *c)
+{
+    struct wnd *p = c;
+    while (p && p != d && p->parent && (p == c || (p->exstyle & WS_EX_CONTROLPARENT)))
+        p = p->parent;
+    return p ? p : d;
+}
+
 EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
 {
-    struct wnd *d = W(dlg), *c = W(ctl);
-    if (!d || !d->child)
+    struct wnd *d = W(dlg), *c = ctl == dlg ? NULL : W(ctl);
+    if (!d || (!c && prev))
         return NULL;
     struct wnd *list[256];
-    int n = tab_list(d, list, 0), at = -1;
+    int n = tab_list(c && IsChild(dlg, ctl) ? key_root(d, c) : d, list, 0), at = -1;
     for (int i = 0; i < n; i++)
         if (list[i] == c)
             at = i;
@@ -710,34 +761,70 @@ EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
         if (tabbable(list[i]))
             return list[i]->h;
     }
+    return c ? ctl : NULL;
+}
+
+/* A group ends before the next WS_GROUP. Past the dialog's last control the
+ * search goes on with its first: only a control with WS_GROUP sends it
+ * back to the start of the group. */
+EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
+{
+    struct wnd *d = W(dlg), *c = ctl == dlg ? NULL : W(ctl), *list[256];
+    if (!d || (c ? !IsChild(dlg, ctl) : prev))
+        return NULL;
+    int n = tab_list(c ? key_root(d, c) : d, list, 0), at = -1;
+    for (int i = 0; i < n; i++)
+        if (list[i] == c)
+            at = i;
+    if (c && at < 0)
+        return ctl;
+    int first = imax(at, 0);
+    while (first > 0 && !(list[first]->style & WS_GROUP))
+        first--;
+    int i = at, back = 0;
+    for (int k = 0; k < 2 * n; k++) {
+        if (!prev) {
+            i = (i + 1) % n;
+            if (c && (list[i]->style & WS_GROUP) && i != at) {
+                if (back++)
+                    break;
+                i = first;
+            }
+        } else if (list[i]->style & WS_GROUP) {
+            while (i + 1 < n && !(list[i + 1]->style & WS_GROUP))
+                i++;
+        } else
+            i = i ? i - 1 : n - 1;
+        if (i == at)
+            break;
+        if (ISVIS(list[i]) && !(list[i]->style & WS_DISABLED))
+            return list[i]->h;
+    }
     return ctl;
 }
 
-EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
+/* WM_INITDIALOG's TRUE and the dialog's own WM_SETFOCUS: the first control
+ * for Tab, or the first of all, an edit with its text selected */
+static void focus_on(HWND c)
 {
-    struct wnd *d = W(dlg), *c = W(ctl);
-    if (!d || !c || (c->parent != d && !IsChild(dlg, ctl)))
-        return NULL;
-    d = c->parent;                      /* the group is among ctl's siblings */
-    /* the group: from the last WS_GROUP at or before ctl to the next one */
-    struct wnd *first = d->child;
-    for (struct wnd *s = d->child; s; s = s->next) {
-        if (s->style & WS_GROUP) first = s;
-        if (s == c) break;
-    }
-    struct wnd *list[256];
-    int n = 0, at = 0;
-    for (struct wnd *s = first; s && n < 256; s = s->next) {
-        if (s != first && (s->style & WS_GROUP)) break;
-        if (s == c) at = n;
-        list[n++] = s;
-    }
-    for (int k = 1; k <= n; k++) {
-        struct wnd *s = list[((at + (prev ? -k : k)) % n + n) % n];
-        if (ISVIS(s) && !(s->style & WS_DISABLED))
-            return s->h;
-    }
-    return ctl;
+    SetFocus(c);
+    if (W(c) && (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL))
+        SendMessageA(c, EM_SETSEL, 0, -1);
+}
+
+HWND dlg_first_control(HWND dlg)
+{
+    HWND c = GetNextDlgTabItem(dlg, NULL, FALSE);
+    if (!c)
+        c = GetNextDlgGroupItem(dlg, NULL, FALSE);
+    return c ? c : GetWindow(dlg, GW_CHILD);
+}
+
+void dlg_first_focus(HWND dlg)
+{
+    HWND c = dlg_first_control(dlg);
+    if (c)
+        focus_on(c);
 }
 
 static HWND default_button(HWND dlg, int *id)
@@ -747,44 +834,48 @@ static HWND default_button(HWND dlg, int *id)
     return GetDlgItem(dlg, *id);
 }
 
-/* The button Enter presses has the thick border: the push button with the
- * focus, or else the dialog's default button, id (0: none; ASK_ID: the
- * dialog is asked for it). */
-#define ASK_ID (-1)
-static void mark_default(HWND dlg, HWND focus, int id)
+/* c if it is a push button */
+static HWND push_button(HWND c)
 {
-    struct wnd *d = W(dlg), *list[256];
-    HWND h[256], def = NULL;
-    if (!d)
-        return;
-    int n = tab_list(d, list, 0);
-    for (int i = 0; i < n; i++)
-        h[i] = list[i]->h;
-    if (focus && IsChild(dlg, focus) &&
-        (SendMessageA(focus, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)))
-        def = focus;
-    else {
-        if (id == ASK_ID) {
-            LRESULT r = SendMessageA(dlg, DM_GETDEFID, 0, 0);
-            id = HIWORD(r) == DC_HASDEFID ? LOWORD(r) : 0;
-        }
-        if (id)
-            def = GetDlgItem(dlg, id);
-    }
-    for (int i = 0; i < n; i++) {
-        struct wnd *b = W(h[i]);
-        if (!b)
-            continue;
-        LRESULT code = SendMessageA(h[i], WM_GETDLGCODE, 0, 0);
-        DWORD st = b->style & 0xFFFF, type = st & BS_TYPEMASK;
-        if (!W(h[i]) || type == BS_OWNERDRAW)
-            continue;
-        if (h[i] == def ? (code & DLGC_UNDEFPUSHBUTTON) != 0 : (code & DLGC_DEFPUSHBUTTON) != 0)
-            SendMessageA(h[i], BM_SETSTYLE, (st & ~(DWORD)BS_TYPEMASK) | (h[i] == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), TRUE);
-    }
+    return c && (SendMessageA(c, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)) ? c : NULL;
 }
 
-void dlg_show_default(HWND dlg, HWND focus) { mark_default(dlg, focus, ASK_ID); }
+/* the push button that has the thick border */
+static HWND shown_default(HWND dlg)
+{
+    struct wnd *d = W(dlg), *list[256];
+    HWND h[256];
+    int n = d ? tab_list(d, list, 0) : 0;
+    for (int i = 0; i < n; i++)
+        h[i] = list[i]->h;
+    for (int i = 0; i < n; i++)
+        if (W(h[i]) && (SendMessageA(h[i], WM_GETDLGCODE, 0, 0) & DLGC_DEFPUSHBUTTON))
+            return h[i];
+    return NULL;
+}
+
+/* A key of the dialog moves the focus to c, or its creation does. The thick border goes along: to
+ * a push button with the focus, and from one that loses it back to the
+ * dialog's default button. (SetFocus alone does not move it.) */
+void dlg_go_to(HWND dlg, HWND c)
+{
+    HWND from = push_button(GetFocus()), to;
+    focus_on(c);
+    if (!W(dlg))
+        return;
+    to = push_button(c);
+    if (!to && from) {
+        int id;
+        to = push_button(default_button(dlg, &id));
+    }
+    if (!to && !from)
+        return;
+    HWND was = shown_default(dlg);
+    if (was && was != c)
+        SendMessageA(was, BM_SETSTYLE, BS_PUSHBUTTON, TRUE);
+    if (to && (was != c || !was))
+        SendMessageA(to, BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+}
 
 static HWND dlg_mnemonic(struct wnd *d, int ch)
 {
@@ -829,15 +920,18 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                 LRESULT cc = SendMessageA(c, WM_GETDLGCODE, 0, 0);
                 if (cc & DLGC_STATIC) {             /* a label: the control after it */
                     HWND n = GetNextDlgTabItem(dlg, c, FALSE);
-                    if (n) SetFocus(n);
-                    dlg_show_default(dlg, n);
-                } else if (cc & DLGC_BUTTON) {
-                    SetFocus(c);
-                    dlg_show_default(dlg, c);
-                    SendMessageA(c, BM_CLICK, 0, 0);
+                    if (n)
+                        dlg_go_to(dlg, n);
+                } else if (cc & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)) {
+                    /* pressed without the focus */
+                    SendMessageA(c, BM_SETSTATE, TRUE, 0);
+                    SendMessageA(c, BM_SETSTATE, FALSE, 0);
+                    if (W(c))
+                        SendMessageA(GetParent(c), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(c), BN_CLICKED), (LPARAM)c);
                 } else {
-                    SetFocus(c);
-                    dlg_show_default(dlg, c);
+                    dlg_go_to(dlg, c);
+                    if (cc & DLGC_BUTTON)
+                        SendMessageA(c, BM_CLICK, 0, 0);
                 }
                 return TRUE;
             }
@@ -863,12 +957,8 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                 break;
             if (msg->message == WM_KEYDOWN) {
                 HWND n = GetNextDlgTabItem(dlg, GetFocus(), shift);
-                if (n) {
-                    SetFocus(n);
-                    if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
-                        SendMessageA(n, EM_SETSEL, 0, -1);
-                    dlg_show_default(dlg, n);
-                }
+                if (n)
+                    dlg_go_to(dlg, n);
             }
             return TRUE;
         case VK_RETURN:
@@ -877,7 +967,7 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
             if (msg->message == WM_KEYDOWN) {
                 int id;
                 HWND b;
-                if (code & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON))
+                if (code & DLGC_DEFPUSHBUTTON)
                     b = msg->hwnd, id = GetDlgCtrlID(b);
                 else
                     b = default_button(dlg, &id);
@@ -899,8 +989,7 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
             {
                 HWND n = GetNextDlgGroupItem(dlg, msg->hwnd, msg->wParam == VK_LEFT || msg->wParam == VK_UP);
                 if (n && n != msg->hwnd) {
-                    SetFocus(n);
-                    dlg_show_default(dlg, n);
+                    dlg_go_to(dlg, n);
                     if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON)
                         SendMessageA(n, BM_CLICK, 0, 0);
                 }
@@ -913,24 +1002,41 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
     return TRUE;
 }
 
-/* a modal loop for a dialog: the owner is disabled until EndDialog; with
- * idle it hears (WM_ENTERIDLE) each time the dialog has nothing to do */
+/* The owner of a modal dialog is disabled before the dialog is made; its
+ * WM_INITDIALOG finds it so, and no window with the focus. FALSE: it was
+ * disabled already (or there is none), and stays so. */
+int dlg_lock_owner(HWND owner)
+{
+    if (!owner || !IsWindowEnabled(owner))
+        return 0;
+    EnableWindow(owner, FALSE);
+    return 1;
+}
+
+/* The loop of a modal dialog. It is shown when the queue has nothing for the
+ * thread, and with idle the owner hears then (WM_ENTERIDLE) that it waits.
+ * EndDialog enables the owner; a dialog destroyed without it, or a
+ * WM_QUIT, leaves it disabled, as in Windows 98. */
 INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
 {
-    int re_enable = owner && IsWindowEnabled(owner);
-    if (re_enable)
-        EnableWindow(owner, FALSE);
-    if (!IsWindowVisible(dlg))
-        ShowWindow(dlg, SW_SHOW);
     MSG m;
-    while (W(dlg) && !GetWindowWord(dlg, DWL_ENDED_)) {
-        if (idle && owner && !PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
-            SendMessageA(owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)dlg);
-            if (!W(dlg) || GetWindowWord(dlg, DWL_ENDED_))
+    int quit = 0;
+    if (GetCapture())
+        ReleaseCapture();
+    while (W(dlg) && !(GetWindowWord(dlg, DWL_ENDED_) & DLG_ENDED)) {
+        if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
+            if (!(W(dlg)->style & WS_VISIBLE)) {
+                ShowWindow(dlg, SW_SHOW);
+                UpdateWindow(dlg);
+            }
+            if (idle && owner && W(dlg))
+                SendMessageA(owner, WM_ENTERIDLE, MSGF_DIALOGBOX, (LPARAM)dlg);
+            if (!W(dlg) || (GetWindowWord(dlg, DWL_ENDED_) & DLG_ENDED))
                 break;
         }
         if (!GetMessageA(&m, NULL, 0, 0)) {
             PostQuitMessage((int)m.wParam);
+            quit = 1;
             break;
         }
         if (!IsDialogMessageA(dlg, &m)) {
@@ -938,13 +1044,12 @@ INT_PTR modal_loop(HWND dlg, HWND owner, int idle)
             DispatchMessageA(&m);
         }
     }
-    INT_PTR r = W(dlg) ? GetWindowLongA(dlg, DWL_RESULT_) : -1;
-    if (re_enable)
-        EnableWindow(owner, TRUE);
-    if (W(dlg))
-        DestroyWindow(dlg);
-    if (owner && IsWindow(owner))
-        SetActiveWindow(owner);
+    if (!W(dlg))
+        return 0;
+    INT_PTR r = quit ? LOWORD(GetWindowLongA(dlg, DWL_DEFID_)) : GetWindowLongA(dlg, DWL_RESULT_);
+    if (quit && !r)
+        r = IDOK;                       /* Windows 98 has the default button's ID there */
+    DestroyWindow(dlg);
     return r;
 }
 
@@ -1093,14 +1198,22 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     RECT wr;
     rc_set(&wr, 0, 0, cw, ch);
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-    AdjustWindowRectEx(&wr, style, FALSE, WS_EX_DLGMODALFRAME);
+    int sysmodal = (type & MB_MODEMASK) == MB_SYSTEMMODAL;
+    DWORD exstyle = WS_EX_CONTROLPARENT | WS_EX_WINDOWEDGE | (sysmodal ? 0 : WS_EX_DLGMODALFRAME) |
+                    (sysmodal || (type & MB_TOPMOST) ? WS_EX_TOPMOST : 0);
+    AdjustWindowRectEx(&wr, style, FALSE, exstyle);
     int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
     if (!caption)
         caption = ui_text(UI_ERROR, lang);
-    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | ((type & MB_TOPMOST) ? WS_EX_TOPMOST : 0), "#32770", caption, style,
+    int locked = dlg_lock_owner(owner);
+    HWND dlg = CreateWindowExA(exstyle, "#32770", caption, style,
                                (scr_w - cw) / 2, (scr_h - ch) / 2 - 4, ww, wh, owner, NULL, NULL, NULL);
-    if (!dlg)
+    if (!dlg) {
+        if (locked)
+            EnableWindow(owner, TRUE);
         return 0;
+    }
+    SetWindowWord(dlg, DWL_ENDED_, locked ? DLG_LOCKED : 0);
     SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
     SetWindowLongA(dlg, DWL_USER, (LONG)&b);
     int cancel = 0;

@@ -191,11 +191,13 @@ static void minmax_clamp(const MINMAXINFO *mm, int *cx, int *cy)
 
 /* Hiding and destroying the same window must agree on the next one.
  * Otherwise closing a splash screen can give the foreground to the
- * taskbar before the application shows its main window. */
+ * taskbar before the application shows its main window. A disabled window
+ * is not the next one: the owner of a modal dialog that ended without
+ * EndDialog. */
 static struct wnd *activation_fallback(struct wnd *closing)
 {
     for (struct wnd *s = desktop->child; s; s = s->next)
-        if (s != closing && ISVIS(s) && !s->iconic && !(s->exstyle & WS_EX_TOOLWINDOW))
+        if (s != closing && ISVIS(s) && !(s->style & WS_DISABLED) && !s->iconic && !(s->exstyle & WS_EX_TOOLWINDOW))
             return s;
     return NULL;
 }

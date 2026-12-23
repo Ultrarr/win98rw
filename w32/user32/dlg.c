@@ -94,7 +94,7 @@ static HWND dlg_owner(HWND owner)
     return owner;
 }
 
-static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, LPARAM lp, int modal)
+static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, LPARAM lp, int modal, int locked)
 {
     const WORD *p = tmpl;
     if (!p)
@@ -168,6 +168,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
                              owner, hm, inst, NULL);
     if (!d)
         return NULL;
+    SetWindowWord(d, DWL_ENDED_, locked ? DLG_LOCKED : 0);
     SetWindowLongA(d, DWL_DLGPROC, (LONG)proc);
     SetWindowLongA(d, DWL_BASE_, MAKELONG(bx, by));
     /* WM_GETFONT already returns the template font during WM_SETFONT. */
@@ -220,51 +221,56 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     }
     if (!IsWindow(d))
         return NULL;
-    HWND first = GetNextDlgTabItem(d, NULL, FALSE);
-    if (SendMessageA(d, WM_INITDIALOG, (WPARAM)first, lp) && IsWindow(d)) {
-        first = GetNextDlgTabItem(d, NULL, FALSE);
-        if (first) {
-            SetFocus(first);
-            if (SendMessageA(first, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
-                SendMessageA(first, EM_SETSEL, 0, -1);
-        }
+    if (SendMessageA(d, WM_INITDIALOG, (WPARAM)dlg_first_control(d), lp) && IsWindow(d) &&
+        !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED) && (!(style & DS_CONTROL) || (style & WS_VISIBLE))) {
+        HWND c = dlg_first_control(d);
+        if (c)
+            dlg_go_to(d, c);
     }
-    if (IsWindow(d))
-        dlg_show_default(d, GetFocus());
-    if (IsWindow(d) && (style & WS_VISIBLE) && !GetWindowWord(d, DWL_ENDED_))
+    if (IsWindow(d) && (style & WS_VISIBLE) && !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED))
         ShowWindow(d, SW_SHOW);
     return IsWindow(d) ? d : NULL;
 }
 
 EXPORT HWND WINAPI CreateDialogIndirectParamA(HINSTANCE inst, LPCDLGTEMPLATEA t, HWND owner, DLGPROC proc, LPARAM lp)
 {
-    return create(inst, t, owner, proc, lp, 0);
+    return create(inst, t, owner, proc, lp, 0, 0);
 }
 
 EXPORT HWND WINAPI CreateDialogIndirectParamW(HINSTANCE inst, LPCDLGTEMPLATEW t, HWND owner, DLGPROC proc, LPARAM lp)
 {
-    return create(inst, t, owner, proc, lp, 0);
+    return create(inst, t, owner, proc, lp, 0, 0);
 }
 
 EXPORT HWND WINAPI CreateDialogParamA(HINSTANCE inst, LPCSTR name, HWND owner, DLGPROC proc, LPARAM lp)
 {
     HRSRC r = FindResourceA(inst, name, (LPCSTR)RT_DIALOG);
-    return r ? create(inst, LoadResource(inst, r), owner, proc, lp, 0) : NULL;
+    return r ? create(inst, LoadResource(inst, r), owner, proc, lp, 0, 0) : NULL;
 }
 
 EXPORT HWND WINAPI CreateDialogParamW(HINSTANCE inst, LPCWSTR name, HWND owner, DLGPROC proc, LPARAM lp)
 {
     HRSRC r = FindResourceW(inst, name, (LPCWSTR)RT_DIALOG);
-    return r ? create(inst, LoadResource(inst, r), owner, proc, lp, 0) : NULL;
+    return r ? create(inst, LoadResource(inst, r), owner, proc, lp, 0, 0) : NULL;
 }
 
 static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc, LPARAM lp)
 {
-    owner = dlg_owner(owner);
-    HWND d = t ? create(inst, t, owner, proc, lp, 1) : NULL;
-    if (!d)
+    if (!t)
         return -1;
-    if (GetWindowWord(d, DWL_ENDED_)) {         /* EndDialog in WM_INITDIALOG */
+    owner = dlg_owner(owner);
+    HWND focus = GetFocus();
+    int locked = dlg_lock_owner(owner);
+    HWND d = create(inst, t, owner, proc, lp, 1, locked);
+    if (!d) {                           /* or destroyed in WM_INITDIALOG */
+        if (locked) {
+            EnableWindow(owner, TRUE);
+            if (focus && GetActiveWindow() == owner)
+                SetFocus(focus);
+        }
+        return -1;
+    }
+    if (GetWindowWord(d, DWL_ENDED_) & DLG_ENDED) {         /* EndDialog in WM_INITDIALOG */
         INT_PTR r = GetWindowLongA(d, DWL_RESULT_);
         DestroyWindow(d);
         return r;
