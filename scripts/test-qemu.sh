@@ -1027,6 +1027,30 @@ if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
         grep -aE '^(APPY|shell:|w16:)' "$logs/appy-$1.log" | sed 's/^/    /'
     done
 fi
+# Real-mode initialisation of static VxDs (tests/realinit): SYSTEM.INI's
+# device= names one that checks what it is given and one that refuses
+if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
+    log="$logs/realinit.log" img="$logs/realinit.img"
+    rm -f "$log"
+    cp "$b/system.img" "$img"
+    mcopy -o -i "$img@@32256" "$b/REALINIT.VXD" "$b/REALREF.VXD" ::/WINDOWS/SYSTEM/
+    mcopy -i "$img@@32256" ::/WINDOWS/SYSTEM.INI "$img.ini"
+    sed -i 's/^\[386Enh\]\r$/&\ndevice=REALREF.VXD\r\ndevice=REALINIT.VXD\r/I' "$img.ini"
+    printf '\r\n[REALINIT]\r\nLine=one\r\nLine=two\r\nOn=yes\r\nOff=0\r\nWord=zz\r\nDec=1234\r\nHex=1F\r\n' >> "$img.ini"
+    mcopy -o -i "$img@@32256" "$img.ini" ::/WINDOWS/SYSTEM.INI
+    timeout 60 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -nic none -monitor none -serial none \
+        -debugcon "file:$log" -drive "file=$img,format=raw,if=ide" -boot c 2>/dev/null &
+    pid=$!
+    while kill -0 $pid 2>/dev/null && ! grep -qE '^REALINIT: |PANIC' "$log" 2>/dev/null; do sleep 0.5; done
+    kill $pid 2>/dev/null; wait $pid 2>/dev/null
+    if grep -q '^REALINIT: PASS' "$log" && ! grep -q 'REALREF *: FAIL' "$log"; then
+        echo "PASS realinit"; summary+="realinit 1/1  "
+    else
+        echo "FAIL realinit"; summary+="realinit 0/1  "; fail=1
+    fi
+    grep -aE 'REALINIT|REALREF' "$log" | sed 's/^/    /'
+    rm -f "$img" "$img.ini"
+fi
 # The programs from the system disk's own folders: the tests in C:\TESTS
 # find the system DLLs next to KERNEL32.DLL in C:\WINDOWS (a copy of the
 # image with an AUTOEXEC.BAT that runs them with /T instead of the shell)

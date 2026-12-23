@@ -1359,7 +1359,8 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    and Windows 3.x when the type bits are 8000h.
 2. VXDLDR (6.1) loads only modules marked dynamic; the boot-time loader
    (`W98RW file.VXD` and system VxDs) gives dynamic modules
-   Sys_Dynamic_Device_Init and static ones the normal init sequence.
+   Sys_Dynamic_Device_Init and static ones the normal init sequence;
+   what SYSTEM.INI and `StaticVxD` name is always static (22.1).
 3. A tool that builds a **static** VxD sets the module flags to 28000h;
    one that builds a dynamic VxD sets 38000h. In both cases it should
    set OS type 4, CPU type 2, and put the DDB's device id and SDK version
@@ -2075,6 +2076,101 @@ built into the VMM and is skipped.
 pass on Windows 98 SE and here. The run with SYSTEM.INI's `drivers=` and
 `StaticVxD` is `appy-boot` in `scripts/test-qemu.sh`, the one where the
 first request starts the server `appy-ondemand`.
+
+## 22. Static loading and real-mode initialisation
+
+Sources: [DDK95: New Services in the VMM32 Real Mode Loader, VMM32 Real
+Mode Loader, LDRSRV_Copy_Extended_Memory, VxD_REAL_INIT_SEG,
+Sys_Critical_Init], the names and numbers in the DDK's `vmm.inc`, and
+black-box runs of our own VxDs on Windows 98 SE in QEMU (2026-12-23),
+marked [SE]. Code: `kernel/rminit.c`, `vmm_init` in `kernel/vmm.c`.
+
+### 22.1 Which VxDs are static
+
+What SYSTEM.INI's `[386Enh] device=` and the registry's `StaticVxD` name
+is loaded as a static VxD, whatever its module flags say: a VxD marked
+38000h (dynamically loadable) gets Sys_Critical_Init, Device_Init and
+Init_Complete and no Sys_Dynamic_Device_Init [SE]. Sony's `TglBtn.VxD` is
+such a one. VxDs on W98RW.COM's command line and the display driver's
+mini-VDD stand in for what VXDLDR loads on Windows 98, so there the mark
+still counts (12.2; our choice).
+
+Windows 98's loader refuses a static VxD whose DDB lacks the `Prev` and
+`Rsv` marks in the byte order MASM gives them ("built with an old beta
+version of Windows DDK") [SE]. We load it.
+
+### 22.2 The real-mode part
+
+A static VxD may have a 16-bit object that the loader calls before
+protected mode. It is the object with neither 2000h (32-bit) nor 10h
+(discardable) in its flags; the Microsoft linker writes 1005h. Flags 5, 7
+and 1005h were called, 13h, 15h and 17h were not [SE]. The LE header's
+entry point gives the offset in it (`NDIS2SUP.VXD` has 11h), but it does not say whether
+there is such an object: VxDs of Windows 3.x leave object and offset 0
+and are called at 0 [SE].
+
+On entry [SE]:
+
+| Register | Value |
+|---|---|
+| CS = DS = ES | the object's segment; SS:SP the loader's stack |
+| AX | 040Ah, the VMM's version |
+| BX | bit 0 the device id is loaded already, bits 1 and 2 the INT 2Fh list of TSRs (`vmm.inc`; 0 here) |
+| ECX | the loader services' far address |
+| EDX | reference data from that list; 0 |
+| SI | the segment of the DOS environment |
+
+The return is near. AX says what becomes of the VxD:
+
+| AX | Meaning | Windows 98 SE |
+|---|---|---|
+| 0 | load it | loaded |
+| 1, 3 | do not load it | "Cannot load a device file that is specified in SYSTEM.INI", waits for a key |
+| 8001h | the same, without a message | goes on at once |
+| 2 | do not start Windows | does not start; here only the VxD is left out (our choice) |
+
+EDX becomes DDB_Reference_Data and is in EDX with all three init
+messages [SE]. BX points to a list of V86 pages not to be used (words, 0
+ends it), SI to a list of instance data (far pointer and size in bytes, a
+null pointer ends it); 0 for none. We log the pages, as nothing here gives
+them away later, and add the instance data (no source found that spells
+the two lists out; the layouts are those of the INT 2Fh AX=1605h
+structures [RBIL]).
+
+### 22.3 Loader services
+
+A far call with the function in AX. SI points to the section (0:
+`[386Enh]`), DI to the key, both in DS. Other registers stay [SE].
+
+| AX | Service | Answer |
+|---|---|---|
+| 0 | profile string | ES:DX = the string; not there: CF, ES:DX as they were |
+| 1 | next string of the same key, ES:DX = the previous one | the same |
+| 2 | reserved | nothing changes, no carry |
+| 3 | Boolean | ECX = FFFFFFFFh or 0; not there or not a Boolean: CF, ECX as it was |
+| 4, 5 | decimal, hexadecimal number | ECX; text without digits gives 0; not there: CF |
+| 6 | copy CX bytes at DS:SI to extended memory, DX = kind | EAX = the linear address |
+| 7 | memory information | not documented; CF and a log line here |
+| 100h-10Bh | the registry, read only | their registers are not documented; CF and a log line here |
+
+### 22.4 How it runs here
+
+The kernel has left real mode by the time it loads VxDs, so the object
+runs in virtual 8086 mode in VM 1, from the loader's 32 KiB buffer, right
+after its VxD is loaded and before any Sys_Critical_Init. DOS and BIOS
+calls work. LMSW, CLTS and MOV CR0 do nothing (`VMCPD.VXD` looks for the
+coprocessor that way). The strings of services 0 and 1 live in the same
+buffer and are gone after the call.
+
+### 22.5 Check
+
+`tests/realinit/`: REALINIT.VXD checks the registers, the services, the
+messages and the reference data; REALREF.VXD refuses to be loaded. Both
+files run unchanged on Windows 98 SE with the same result (`realinit` in
+`scripts/test-qemu.sh`). Of Windows 98 SE's own VxDs with such an object,
+`VFAT`, `QEMMFIX` and `VMCPD` (reference data 3: a coprocessor) say yes
+here; `NDIS2SUP` refuses (8001h), as it does on SE; `NDIS` answers 8001h
+and `VSERVER` 8003h without a network.
 
 ## Summary of points marked "not documented"
 

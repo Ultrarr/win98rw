@@ -37,9 +37,9 @@ APPYTST_DDB:
         dd      0                       ; DDB_Reference_Data
         dd      0, 0                    ; DDB_Service_Table_Ptr, _Size
         dd      0                       ; DDB_Win32_Service_Table
-        dd      'Prev'
+        dd      50726576h               ; 'Prev' and 'RsvN' as MASM stores them:
         dd      50h                     ; DDB_Size
-        dd      'Rsv1', 'Rsv2', 'Rsv3'
+        dd      52737631h, 52737632h, 52737633h  ; Windows 98 wants them in a static VxD
 
 control:
         cmp     eax, W32_DEVICEIOCONTROL

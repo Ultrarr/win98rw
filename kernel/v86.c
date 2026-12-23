@@ -128,6 +128,16 @@ int v86_trap(struct regs *r)
         r->eip = (u16)(r->eip + 3);
         return 1;
     }
+    /* LMSW AX.. (0F 01 /6), CLTS (0F 06) and MOV CR0,r32 in a VxD's
+     * real-mode initialisation, which Windows runs in real mode: a check
+     * for a coprocessor (VMCPD). The kernel keeps its own CR0. */
+    if (op == 0x0F && vmm_in_real_init) {
+        u8 b = peek8(ip + 1), m = peek8(ip + 2);
+        if (b == 0x06 || (b == 0x01 && (m & 0xF8) == 0xF0) || (b == 0x22 && (m & 0xF8) == 0xC0)) {
+            r->eip = (u16)(r->eip + (b == 0x06 ? 2 : 3));
+            return 1;
+        }
+    }
     /* IN/OUT on a trapped port, with an optional operand-size prefix */
     {
         u32 len = 0;

@@ -73,16 +73,23 @@ on the system disk.
 
 ### Real-mode initialisation
 
-A VxD may have a real-mode initialisation entry: the LE header's entry
-point (`eip` object, nonzero) in a 16-bit object, which Windows 98's
-loader calls in real mode before protected mode. The kernel's LE loader
-does not call it. Read from the LE headers only (2026-12-18, G06): of the
-set, `CONFIGMG`, `IFSMGR`, `VCACHE`, `VMOUSE` and `VMM` have one (built
-into the kernel), and `NDIS`, `NDIS2SUP`, `QEMMFIX`, `VFAT`, `VMCPD`,
-`VREDIR` and `VSERVER`. `NDIS`, `QEMMFIX`, `VMCPD` and `VSERVER` run
-without it; `VREDIR` stops for want of networking, `VFAT` now runs in G04, and `NDIS2SUP` stopped at the temporary V86 data refused
-in Sys_Dynamic_Device_Init (table above). None of them shows a failure
-that the missing real-mode step explains, so it is not done.
+Since H09 (2026-12-23) the kernel runs the 16-bit object that Windows
+98's loader calls before protected mode ([vxd-services.md, section
+22](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation)).
+The VxDs of this set with one that are not built into the kernel, each
+alone by SYSTEM.INI's `device=`:
+
+| VxD | Its answer | Then |
+|---|---|---|
+| `VFAT`, `QEMMFIX` | load | runs |
+| `VMCPD` | load, reference data 3 | runs; asks VXDLDR for its service 0Ch, which is not implemented |
+| `VRTWD.386` | load | as in the table above |
+| `VREDIR` | load | fails Sys_Critical_Init (device 480h, a network) |
+| `NDIS2SUP` | do not load (8001h), as on SE | |
+| `NDIS` | do not load (8001h) | |
+| `VSERVER` | not needed (8003h) | |
+
+The other tables come from earlier runs without that step.
 
 ## SYSTEM\IOSUBSYS (`--iosubsys`)
 
