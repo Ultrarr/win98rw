@@ -200,6 +200,48 @@ MEM_RESERVE and PAGE_NOACCESS. A plain 3000h request for 28h bytes
 returned 00750000h. The addresses illustrate placement on that boot.
 win98rw uses its own [shared arena](../STRUCTURE.md#address-space).
 
+## The end of a program
+
+`EXITPROB.EXE` (`tools/exitprobe/exitprobe.c`, built by `make images`)
+starts itself once for each case. The child makes a frame window with a
+child window and an owned one, ends in the way of the case and counts the
+messages its window procedure still gets in a file mapping. The parent
+looks at the exit code, for windows left behind and whether a window of
+its own still answers. `/T` keeps the log on port E9h only, `/O5` runs
+case 5 alone. `make test-exit` runs it. On Windows 98 set
+`run=C:\EXITPROB.EXE` in `WIN.INI` and read `C:\EXITPROB.LOG`.
+
+Compared on 23 December with Windows 98 SE (QuickInstall, QEMU, Pentium
+MMX, 64 MiB). win98rw ran as the 486 build with 20 MiB. "Before" is
+main at e10c972b.
+
+| Case | SE | Before | Now |
+|---|---|---|---|
+| 1, 2: `ExitProcess`, `TerminateProcess` of itself | no messages | 22, `WM_DESTROY` among them | no messages |
+| 3: access violation | no messages, exit code FFFFFFFFh | 22 messages, C0000005h | no messages, C0000005h |
+| 4, 5: stack overflow by nested `SendMessage`, by recursion | no messages, FFFFFFFFh | the program ends with C00000FDh; 22 messages in case 5 | no messages, C00000FDh |
+| 6: overflow, and the procedure answers every message with another | no messages, FFFFFFFFh | page fault below the spare stack, **all of Windows ends** | no messages, C00000FDh |
+| 7, 9: overflow with `SetUnhandledExceptionFilter` | the filter gets C00000FDh | not reached | the filter is not called |
+| 8: overflow in a second thread | no messages, FFFFFFFFh | not reached | no messages, C00000FDh |
+| 10: a thread with windows ends, the process goes on | no messages | not reached | no messages |
+
+How it works now:
+
+- USER32 (`end_windows` in `wnd.c`) gives the windows of what ended to
+  `DefWindowProc` before it destroys them.
+- The kernel delivers an exception that does not fit on the thread's stack
+  on KERNEL32's spare stack, of which there is one. KERNEL32 leaves it at
+  once for the top of the thread's own stack (`end_on_fresh_stack` in
+  `exc.c`), so the next program can have it. More than four exceptions
+  inside each other end the same way. DLLs are detached there as in any
+  `ExitProcess`.
+- A fault of our own code while a process ends (`proc_abandon`) gives up
+  the rest of the clean-up and ends the process.
+
+Still different from SE: the program's handlers and filter are not asked
+about a stack overflow, there is no error box for one, and the exit code
+is the exception's.
+
 ## Heap damage
 
 W32TEST 111–117 exercises empty heaps, partially committed arenas,
@@ -928,7 +970,7 @@ every return from `SendMessage`. Require `test-user32` to pass with it.
 
 ### Windows placed in a batch
 
-GUITEST checks 214–216 ([defer.c](../../tests/guitest/defer.c)) place windows with
+GUITEST checks 217–219 ([defer.c](../../tests/guitest/defer.c)) place windows with
 `DeferWindowPos` and compare the messages, their order and flags and the return
 values with fixed lines, which are those of Windows 98 SE: sizes, moves onto each
 other's place, the Z order, showing and hiding, one window twice, a changed
@@ -971,6 +1013,40 @@ every fourth the pixels have to be those of a full repaint.
 and the first visible line after each edit. On SE run it from StartUp and
 require `EDITTEST: done`. There `EDIT lines after edit` is expected 188 times: SE does not
 always break the line before an edit again. [Results](../BENCH.md#lines-of-an-edit-control).
+
+### DrawText
+
+GUITEST check 214 ([texts.c](../../tests/guitest/texts.c)) calls DrawText with fixed and
+random texts, boxes and flags. For each call it takes the returned height, the rectangle,
+the text (`DT_MODIFYSTRING` changes it) and the drawn text, which it reads back
+from the pixels of a bitmap. A checksum for each group of calls has to be the one that
+Windows 98 SE gave. Texts of up to 35001 lines, `DrawTextW` and a mapping mode
+that counts upwards have fixed expected values.
+
+`make build/DRAWTEST.EXE` builds the check alone and prints every result to port E9.
+On SE run it from StartUp and compare the lines that begin with
+`DRAWTEST: `. Only the line with the size of the font's cell may differ.
+With `-DMORE=5` added to the compiler's flags it makes five times as many random texts.
+
+The rules of SE that the results show, beyond the documented ones:
+
+- "\r\n" and "\n\r" are one line end, and so is "\r" alone. A line end that closes the text
+  begins an empty line, except with `DT_EDITCONTROL`.
+- After a word one blank or tab may hang over the right edge, and it is dropped. Further ones
+  start the next line. With `DT_RIGHT` the one blank starts the next line too.
+- A word wider than the box stays whole without `DT_EDITCONTROL`. `DT_CALCRECT` then
+  widens the box to the widest word and breaks the lines again.
+- Tab stops count from the left edge of the text. `DrawTextEx` takes their distance
+  only from the structure, `DrawText` from bits 8–15 of the flags.
+- `DT_WORDBREAK` in a box without width returns 1 and leaves the rectangle. An empty text returns 1.
+  With a length of -1 `NULL` is an empty text, and a single line has its height without text too.
+- `DT_VCENTER` and `DT_BOTTOM` count with `DT_SINGLELINE` only, and the two together do nothing.
+- `DT_HIDEPREFIX` and `DT_PREFIXONLY` do nothing.
+- Without `DT_NOCLIP` drawing stops at the first line that starts below the box.
+  With `DT_END_ELLIPSIS` the rest of the text goes into the last line that is drawn, and is cut there.
+
+Two results of SE are not copied. Its coordinates have 16 bits, so heights beyond
+32767 wrap, and its `DrawTextW` returns 0. [Speed](../BENCH.md#drawtext).
 
 ### Comparing write completion on the 486
 

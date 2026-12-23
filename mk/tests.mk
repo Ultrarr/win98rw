@@ -170,6 +170,13 @@ $(B)/TASKPROB.EXE: tools/taskprobe/taskprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# What a program's windows get when it ends, stack overflows (docs/testing/win32.md).
+$(B)/EXITPROB.EXE: tools/exitprobe/exitprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # A window's clipper on the shared primary on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/WCLPROBE.EXE: tools/wclprobe/wclprobe.c
 	@mkdir -p $(B)
@@ -275,6 +282,11 @@ $(B)/DEFERTST.EXE: tests/guitest/defer.c tests/guitest/guitest.h
 $(B)/EDITTEST.EXE: tests/guitest/edits.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DEDITS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's checks of DrawText alone, for Windows 98 too
+$(B)/DRAWTEST.EXE: tests/guitest/texts.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DTEXTS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c

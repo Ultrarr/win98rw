@@ -1,0 +1,466 @@
+/* USER32.DLL for win98rw: DrawText. Lines, blanks at their ends, tabs,
+ * margins, "..." and results are those of Windows 98 SE, as seen in its
+ * answers and pixels (docs/testing/win32.md, "DrawText"), except that
+ * coordinates have 32 bits here.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+
+struct dt {
+    HDC dc;
+    UINT f;
+    int tab;                    /* pixels between tab stops, 0: a tab has no width; with DT_EXPANDTABS */
+    int width;                  /* the box without the margins */
+    int table;                  /* wid[] may be used: a character has the same width everywhere */
+    int extra;
+    short wid[256];             /* the widths met so far, -1: not asked for yet */
+};
+
+/* a line as it is shown: n characters, and after a cut "..." and the end
+ * of a path. Joined in one piece when there is a cut (cut_text). */
+struct piece {
+    const char *s;
+    int n;
+};
+
+static int blank(char c) { return c == ' ' || c == '\t'; }
+static int line_end(char c) { return c == '\r' || c == '\n'; }
+/* "\r\n" and "\n\r" are one */
+static int line_end_len(const char *s, int n) { return n > 1 && line_end(s[1]) && s[1] != s[0] ? 2 : 1; }
+
+/* the width of characters that are all shown */
+static int plain_w(struct dt *t, const char *s, int n)
+{
+    if (n <= 0)
+        return 0;
+    if (!t->table) {
+        SIZE z;
+        return GetTextExtentPoint32A(t->dc, s, n, &z) ? z.cx : 0;
+    }
+    int x = 0;
+    for (int i = 0; i < n; i++) {
+        u8 c = (u8)s[i];
+        if (t->wid[c] < 0) {
+            INT w = 0;
+            GetCharWidth32A(t->dc, c, c, &w);
+            t->wid[c] = (short)(w + t->extra);
+        }
+        x += t->wid[c];
+    }
+    return x;
+}
+
+/* the '&' at s[i]: 1 if it only marks the next character, 2 if it is the
+ * first of "&&" (one is shown) */
+static int prefix(const char *s, int i, int n) { return i + 1 < n && s[i + 1] == '&' ? 2 : 1; }
+
+/* the width of s[0..n) without its '&' prefixes; tabs are characters */
+static int width(struct dt *t, const char *s, int n)
+{
+    if (t->f & DT_NOPREFIX)
+        return plain_w(t, s, n);
+    int x = 0, a = 0;
+    for (int i = 0; i < n; i++)
+        if (s[i] == '&') {
+            x += plain_w(t, s + a, i - a);
+            a = i + 1;
+            if (prefix(s, i, n) == 2)
+                i++;            /* the second one is shown */
+        }
+    return x + plain_w(t, s + a, n - a);
+}
+
+/* the next tab stop after x, counted from the left edge of the text; left
+ * of it (centred and right-aligned lines) the division goes towards 0, as on SE */
+static int stop(struct dt *t, int x) { return t->tab ? (x / t->tab + 1) * t->tab : x; }
+
+/* where s[0..n) ends when it starts at x */
+static int ends_at(struct dt *t, const char *s, int n, int x)
+{
+    int a = 0;
+    if (t->f & DT_EXPANDTABS)
+        for (int i = 0; i < n; i++)
+            if (s[i] == '\t') {
+                x = stop(t, x + width(t, s + a, i - a));
+                a = i + 1;
+            }
+    return x + width(t, s + a, n - a);
+}
+
+/* -------------------------------------------------------------- drawing */
+
+struct out {
+    int left, y, ascent;        /* tab stops count from left */
+    UINT opt;
+    const RECT *clip;
+    const char *end;            /* of the whole text: a line broken inside "&&" */
+};
+
+static void underline(struct dt *t, const struct out *o, int x, char c)
+{
+    HPEN p = CreatePen(PS_SOLID, 1, GetTextColor(t->dc)), old = SelectObject(t->dc, p);
+    MoveToEx(t->dc, o->left + x, o->y + o->ascent + 1, NULL);
+    LineTo(t->dc, o->left + x + plain_w(t, &c, 1), o->y + o->ascent + 1);
+    SelectObject(t->dc, old);
+    DeleteObject(p);
+}
+
+static void put(struct dt *t, const struct out *o, int x, const char *s, int n)
+{
+    if (n > 0)
+        ExtTextOutA(t->dc, o->left + x, o->y, o->opt, o->clip, s, (UINT)n, NULL);
+}
+
+/* s[0..n) between two tabs, from x on; returns where it ends */
+static int draw_run(struct dt *t, const struct out *o, const char *s, int n, int x)
+{
+    char b[256];
+    int k = 0, mark = 0;                /* the last prefix of a run is the one underlined */
+    char under = 0;
+    if (t->f & DT_NOPREFIX) {
+        put(t, o, x, s, n);
+        return x + plain_w(t, s, n);
+    }
+    for (int i = 0; i < n; i++) {
+        if (s[i] == '&') {
+            if (prefix(s, i, n) == 2)
+                i++;
+            else if (i + 1 == n && s + n < o->end && s[n] == '&')
+                break;
+            else {
+                mark = x + plain_w(t, b, k);
+                under = i + 1 < n && s[i + 1] ? s[i + 1] : ' ';
+                continue;
+            }
+        }
+        if (k == (int)sizeof b) {
+            put(t, o, x, b, k);
+            x += plain_w(t, b, k);
+            k = 0;
+        }
+        b[k++] = s[i];
+    }
+    put(t, o, x, b, k);
+    if (under)
+        underline(t, o, mark, under);
+    return x + plain_w(t, b, k);
+}
+
+static void draw_line(struct dt *t, const struct out *o, const char *s, int n, int x)
+{
+    int a = 0;
+    if (t->f & DT_EXPANDTABS)
+        for (int i = 0; i < n; i++)
+            if (s[i] == '\t') {
+                x = stop(t, draw_run(t, o, s + a, i - a, x));
+                a = i + 1;
+            }
+    draw_run(t, o, s + a, n - a, x);
+}
+
+/* ---------------------------------------------------------------- "..." */
+
+/* how many characters of s[0..n) fit into w, at least min. A search by
+ * halves that stops at an exact fit: whether a prefix after the last
+ * character that fits is taken along depends on it, as on SE. */
+static int fits(struct dt *t, const char *s, int n, int w, int min)
+{
+    int lo = 0, hi = n;
+    if (w <= 0)
+        return imin(min, n);
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2, mw = width(t, s, mid);
+        if (mw == w)
+            return mid;
+        if (mw < w)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return imax(lo, imin(min, n));
+}
+
+/* cuts *p to the box: "text..." or "path...\name". The new text is in
+ * *mem (to be freed), 0 if *p fits or there is no memory. With
+ * DT_MODIFYSTRING it is no longer than the old one: fewer dots then. */
+static int cut_text(struct dt *t, struct piece *p, UINT how, char **mem)
+{
+    const char *s = p->s;
+    int n = p->n, dots, k, name = n;
+    if (width(t, s, n) <= t->width)       /* tabs count as characters here */
+        return 0;
+    dots = plain_w(t, "...", 3);
+    char *b = mem_alloc_raw((unsigned)n + 8);
+    if (!b)
+        return 0;
+    if (how & DT_PATH_ELLIPSIS) {
+        /* the last part of the path, with its '\\', stays */
+        for (name = n - 2; name > 0 && s[name] != '\\'; name--)
+            ;
+        if (name < 0 || s[name] != '\\')
+            name = 0;
+        k = fits(t, s, name, t->width - dots - width(t, s + name, n - name), 0);
+        int nd = t->f & DT_MODIFYSTRING ? imin(3, name - k) : 3;
+        memcpy(b, s, (unsigned)k);
+        memcpy(b + k, "...", (unsigned)nd);
+        memcpy(b + k + nd, s + name, (unsigned)(n - name));
+        n = k + nd + n - name;
+        if (how & DT_END_ELLIPSIS && width(t, b, n) > t->width) {
+            k = fits(t, b, n, t->width - dots, 1);
+            memcpy(b + k, "...", 3);
+            n = k + 3;
+        }
+    } else {
+        k = fits(t, s, n, t->width - dots, 1);
+        memcpy(b, s, (unsigned)k);
+        memcpy(b + k, "...", 3);
+        n = t->f & DT_MODIFYSTRING ? imin(k + 3, n) : k + 3;
+    }
+    b[n] = 0;
+    p->s = *mem = b;
+    p->n = n;
+    return 1;
+}
+
+/* ---------------------------------------------------------------- lines */
+
+/* the line at s[0..n): *shown gets how many characters it shows, *hard
+ * whether a line end follows, *cut whether it is one word that is to be
+ * cut (DT_WORD_ELLIPSIS). Returns where the next line starts. */
+static int next_line(struct dt *t, const char *s, int n, int *shown, int *hard, int *cut)
+{
+    int breaks = t->f & DT_WORDBREAK, i = 0, x = 0, next;
+    *hard = *cut = 0;
+    while (i < n) {
+        if (line_end(s[i])) {
+            *shown = i;
+            *hard = 1;
+            return i + line_end_len(s + i, n - i);
+        }
+        if (!breaks) {
+            *cut = t->f & DT_WORD_ELLIPSIS;
+            i++;
+            continue;
+        }
+        /* a blank, or a word up to the next one */
+        int j = i + 1, end;
+        if (!blank(s[i]))
+            while (j < n && !blank(s[j]) && !line_end(s[j]))
+                j++;
+        end = ends_at(t, s + i, j - i, x);
+        if (end <= t->width) {
+            x = end;
+            i = j;
+            continue;
+        }
+        /* over the edge. One blank after a word is left out there, except
+         * from a right-aligned line: it starts the next one */
+        int skip = (t->f & 3) < DT_RIGHT;
+        if (i && blank(s[i]))
+            next = i + skip;
+        else if (i)
+            next = i;
+        else {
+            /* the first word is wider than the box */
+            i = j;
+            if ((t->f & DT_EDITCONTROL) && !blank(s[0])) {
+                int cx = 0, amp = 0;
+                for (i = 0; i < j; i++) {
+                    amp = s[i] == '&' && !amp && !(t->f & DT_NOPREFIX);
+                    if (!amp)           /* a prefix, or the first of "&&", has no width */
+                        cx += plain_w(t, s + i, 1);
+                    if (cx > t->width && i)
+                        break;
+                }
+            } else if (t->f & DT_WORD_ELLIPSIS) {
+                *cut = 1;
+                if (i < n && line_end(s[i])) {
+                    *shown = i;
+                    *hard = 1;
+                    return i + line_end_len(s + i, n - i);
+                }
+            }
+            next = i + (skip && !(t->f & DT_EDITCONTROL) && i < n && blank(s[i]));
+        }
+        /* a centred or right-aligned line does not count its last blank */
+        *shown = i - ((t->f & 3) && next < n && i && blank(s[i - 1]));
+        return next;
+    }
+    *shown = n;
+    return n;
+}
+
+static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRAWTEXTPARAMS *p)
+{
+    if (!text && len <= 0)
+        text = (char[1]){ 0 };
+    if (!text || !r || (p && p->cbSize != sizeof *p))
+        return 0;
+    if (!len)
+        return 1;
+    int n = len < 0 ? (int)strlen(text) : len;
+    if (p)
+        p->uiLengthDrawn = 0;
+    if (!n && !(f & DT_SINGLELINE)) {   /* a single line has its height without text too */
+        if (f & DT_CALCRECT) {
+            r->right = r->left + (p ? p->iLeftMargin + p->iRightMargin : 0);
+            r->bottom = r->top;
+        }
+        return 1;
+    }
+    struct dt t;
+    struct out o;
+    TEXTMETRICA tm;
+    GetTextMetricsA(dc, &tm);
+    int lm = p ? p->iLeftMargin : 0, margins = lm + (p ? p->iRightMargin : 0);
+    int lh = tm.tmHeight + (f & DT_EXTERNALLEADING ? tm.tmExternalLeading : 0), calc = f & DT_CALCRECT;
+    t.dc = dc;
+    t.f = f;
+    t.width = r->right - r->left - margins;
+    t.table = t.extra = 0;
+    t.tab = (tabs < 0 ? 8 : tabs) * imax(tm.tmAveCharWidth, 1);
+    if ((f & DT_WORDBREAK) && !(f & DT_SINGLELINE) && t.width <= 0)
+        return 1;
+    if (GetMapMode(dc) != MM_TEXT) {
+        POINT a[2] = { { 0, 0 }, { 0, 1000 } };
+        LPtoDP(dc, a, 2);
+        if (a[1].y < a[0].y)
+            lh = -lh;                   /* y grows upwards */
+    } else if (n >= 48) {
+        /* the widths of characters add up, unless blanks are stretched */
+        SIZE z;
+        INT w;
+        t.extra = GetTextCharacterExtra(dc);
+        if (GetCharWidth32A(dc, ' ', ' ', &w) && GetTextExtentPoint32A(dc, " ", 1, &z) && z.cx == w + t.extra) {
+            memset(t.wid, 0xFF, sizeof t.wid);
+            t.table = 1;
+        }
+    }
+    o.left = r->left + lm;
+    o.ascent = lh < 0 ? -tm.tmAscent - 2 : tm.tmAscent;
+    o.opt = f & DT_NOCLIP ? 0 : ETO_CLIPPED;
+    o.clip = r;
+    o.end = text + n;
+    int top = r->top, y, right = 0, at, drawn;
+    if (f & DT_SINGLELINE) {
+        UINT v = f & (DT_VCENTER | DT_BOTTOM);
+        if (v == DT_VCENTER)
+            top += (r->bottom - r->top - lh) / 2;
+        else if (v == DT_BOTTOM)
+            top = r->bottom - lh;
+    }
+    for (;;) {
+        int again = 0;
+        y = top;
+        at = 0;
+        for (;;) {
+            struct piece line = { text + at, n - at };
+            int next = n - at, hard = 0, cut = 0, last;
+            /* the last line there is room for takes the rest of the text, to end in "..." */
+            int need = f & DT_EDITCONTROL ? 2 * lh : lh;
+            int full = (f & DT_SINGLELINE) || ((f & DT_END_ELLIPSIS) && !calc && !(f & DT_NOCLIP) &&
+                                               (lh > 0 ? y + need > r->bottom : y + need < r->bottom));
+            if (!full)
+                next = next_line(&t, text + at, n - at, &line.n, &hard, &cut);
+            last = at + next >= n && (!hard || (f & DT_EDITCONTROL));
+            drawn = at + next;
+            char *mem = NULL;
+            UINT how = f & (DT_END_ELLIPSIS | DT_PATH_ELLIPSIS);
+            if (f & DT_WORD_ELLIPSIS)
+                how |= DT_END_ELLIPSIS;
+            if (cut)
+                how = DT_END_ELLIPSIS;
+            if (how && (cut || at + next >= n) && cut_text(&t, &line, how, &mem)) {
+                if (!cut && (f & DT_MODIFYSTRING))
+                    memcpy(text + at, line.s, (unsigned)line.n + 1);
+                if (full)
+                    drawn = at + line.n;
+            }
+            int x = 0;
+            if (f & 3) {
+                int free = t.width - ends_at(&t, line.s, line.n, 0);
+                x = f & DT_CENTER ? free >> 1 : free;
+            }
+            if (calc)
+                right = imax(right, ends_at(&t, line.s, line.n, x) - x);
+            else {
+                o.y = y;
+                draw_line(&t, &o, line.s, line.n, x);
+            }
+            mem_free(mem);
+            at += next;
+            y += lh;
+            if (last)
+                break;
+            if (!calc && !(f & DT_NOCLIP)) {
+                /* a line that starts below the box is not drawn, as an EDIT
+                 * control one that would end below it */
+                int over = lh > 0 ? y - r->bottom : r->bottom - y;
+                if (over > 0 || ((f & DT_EDITCONTROL) && over + iabs(lh) > 0))
+                    break;
+            }
+        }
+        /* a box to be measured grows to its widest word, and the lines are
+         * those of the wider box */
+        if (calc && !(f & DT_SINGLELINE) && right > t.width) {
+            again = (f & (DT_WORDBREAK | DT_END_ELLIPSIS | DT_WORD_ELLIPSIS | DT_PATH_ELLIPSIS)) != 0;
+            t.width = right;
+        }
+        if (!again)
+            break;
+    }
+    if (calc) {
+        r->right = r->left + right + margins;
+        r->bottom = y;
+    }
+    if (p)
+        p->uiLengthDrawn = (UINT)drawn;
+    return y != r->top ? y - r->top : 1;
+}
+
+EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTPARAMS *p)
+{
+    if (USER_WAITS() && s)
+        gdi_text_ahead(dc, s, n < 0 ? (int)strlen(s) : n);
+    return draw_text(dc, s, n, r, f, p && (f & DT_TABSTOP) ? p->iTabLength : -1, p);
+}
+
+/* with DT_TABSTOP bits 8 to 15 are the distance of the tab stops, not flags */
+static int with_tabs(HDC dc, char *s, int n, RECT *r, UINT f)
+{
+    int tabs = -1;
+    if (f & DT_TABSTOP) {
+        tabs = (int)(f >> 8 & 0xFF);
+        f &= ~0xFF00u;
+    }
+    return draw_text(dc, s, n, r, f, tabs, NULL);
+}
+
+EXPORT int WINAPI DrawTextA(HDC dc, LPCSTR s, int n, RECT *r, UINT f)
+{
+    if (USER_WAITS() && s)
+        gdi_text_ahead(dc, s, n < 0 ? (int)strlen(s) : n);
+    return with_tabs(dc, (char *)s, n, r, f);
+}
+
+/* Windows 98 has only the name of this one; through the ANSI code page */
+EXPORT int WINAPI DrawTextW(HDC dc, LPCWSTR s, int n, LPRECT r, UINT f)
+{
+    if (!s)
+        return 0;
+    if (n < 0)
+        n = lstrlenW(s);
+    char few[256], *b = few;
+    unsigned size = (unsigned)n * 2 + 8;
+    if (size > sizeof few && !(b = mem_alloc(size)))
+        return 0;
+    int k = n ? WideCharToMultiByte(CP_ACP, 0, s, n, b, (int)size - 5, NULL, NULL) : 0;
+    b[k] = 0;
+    if (USER_WAITS())
+        gdi_text_ahead(dc, b, k);
+    int h = with_tabs(dc, b, k ? k : -1, r, f);
+    if (k && (f & DT_MODIFYSTRING) && (int)strlen(b) != k)
+        MultiByteToWideChar(CP_ACP, 0, b, -1, (LPWSTR)s, n + 1);
+    if (b != few)
+        mem_free(b);
+    return h;
+}

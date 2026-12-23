@@ -4294,6 +4294,41 @@ SE is from the [H08c run](#h08c-sendmessage).
   changed by less than 1%.
 - **Compatibility.** `test-user32` passes on the 486. Not run: a physical 486.
 
+### DrawText
+
+DrawText kept its lines in a table of 128, so the height of a longer text was
+wrong and the rest was not drawn. A line of more than 512 characters was cut. To find
+the end of a line it measured the line again for every character. Now
+[text.c](../w32/user32/text.c) finds one line at a time, without a table, and
+draws or counts it at once. For a text of 48 characters or more it reads the
+widths of the font's characters once and adds them up. Drawing ends
+with the first line below the box.
+
+Main `d59af80c` and the change, 486 with 20 MiB (`-icount shift=5`), one run each. SE is the
+same machine with Windows 98 SE. [wndgap.sh](../scripts/wndgap.sh) measures the 30000 characters
+of the [H08c run](#h08c-sendmessage) in 66 ms (223 before, SE 142). A probe with
+the two fonts of dialogs gave, in ms:
+
+| Operation | Fixed font, main | Now | SE | GUI font, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 300 labels drawn | 66.9 | 56.2 | 59.2 | 64.7 | 53.9 | 47.4 |
+| 1000 labels measured | 133 | 126 | 120 | 133 | 126 | 100 |
+| 200 wrapped labels measured | 396 | 83 | 136 | 507 | 83 | 136 |
+| 100 wrapped labels drawn | 272 | 107 | 88 | 318 | 96 | 95 |
+| 200 labels with `DT_END_ELLIPSIS` measured | 36* | 67 | 49 | 36* | 77 | 53 |
+| 30000 characters measured | 200* | 71 | 153 | 352* | 68 | 140 |
+| the same with `&` prefixes | 200* | 95 | 317 | 352* | 90 | 371 |
+| 30000 characters drawn in a box of 200 pixels | 216 | 17 | 7.9 | 375 | 21 | 13 |
+| 30000 characters with tabs measured | 244* | 111 | 400 | 422* | 106 | 480 |
+
+\* Main did not do the whole work: it stopped after 128 lines, and did not cut the text while measuring.
+
+- **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the
+  random texts printed 5620 results, all equal on both systems.
+- **Still slower than SE**: short labels in the GUI font, ellipses, and a long text in a small box.
+- **Compatibility.** `test-user32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
+  Not run: a physical 486.
+
 ### H03 reads before the loader lock
 
 The loader itself still lets nobody run while it waits for the disk.

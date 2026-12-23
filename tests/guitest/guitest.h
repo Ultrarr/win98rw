@@ -34,6 +34,9 @@ void test_defer(void);
 /* paints.c */
 void test_paints(void);
 
+/* texts.c */
+void test_texts(void);
+
 /* edits.c */
 void test_edits(HWND parent);
 

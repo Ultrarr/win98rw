@@ -561,7 +561,8 @@ static int user_writable(uptr lin, u32 n)
  * block's address, then the block. A thread whose stack cannot take it
  * (ESP is garbage, or the stack ran out) gets it on KERNEL32's spare
  * stack with EXC_NO_STACK set, and KERNEL32 ends its process there; one
- * thread at a time, until that thread has ended. 0: not ours to deliver. */
+ * thread at a time, until it has left that stack or ended. 0: not ours
+ * to deliver. */
 static int exc_deliver(struct regs *r)
 {
     /* 1 (a single step or a debug register's breakpoint) and 3 (INT 3)
@@ -573,6 +574,17 @@ static int exc_deliver(struct regs *r)
     return known && exc_push(r, r->vec);
 }
 
+/* a thread still runs on the spare stack (KERNEL32 goes from there to the
+ * top of the thread's own as its first step) */
+static int spare_busy(const struct regs *r)
+{
+    int n = H->exc_spare_ct;
+    if (n < 0)
+        return 0;
+    u32 sp = n == (int)H->ct_cur ? r->esp : H->cts[n].regs.esp;
+    return sp <= H->exc_spare && H->exc_spare - sp <= W98RW_SPARE_STACK;
+}
+
 /* exception vec (or EXC_KILL) for the current thread, at r */
 static int exc_push(struct regs *r, u32 vec)
 {
@@ -582,7 +594,7 @@ static int exc_push(struct regs *r, u32 vec)
     u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
     if (!user_range(sp, sizeof(struct exc_block) + 8) || !user_writable(sp, sizeof(struct exc_block) + 8)) {
         sp = (H->exc_spare - sizeof(struct exc_block) - 8) & ~3u;
-        if (!H->exc_spare || H->exc_spare_ct >= 0 || !user_range(sp, sizeof(struct exc_block) + 8))
+        if (!H->exc_spare || spare_busy(r) || !user_range(sp, sizeof(struct exc_block) + 8))
             return 0;               /* nowhere to deliver: the whole client ends */
         H->exc_spare_ct = (int)H->ct_cur;
         flag = EXC_NO_STACK;
