@@ -3,7 +3,7 @@
  * it only computes on the caller's memory. A peer process counts and a
  * high-priority thread sleeps 10 ms at a time, as in LOADGAP. Every result is
  * checked against one worked out here. Then other threads are let in at every
- * instruction of short conversions (the trap flag) and at the timer's ticks
+ * instruction of short calls (the trap flag) and at the timer's ticks
  * of long ones, threads and a program end inside them, and a source faults
  * or comes from the disk. Run through scripts/callgap.sh. */
 #include <windows.h>
@@ -194,14 +194,16 @@ __asm__(".text\n"
         "popl %fs:0\n\taddl $4, %esp\n\t"
         "popl %edi\n\tpopl %esi\n\tpopl %ebx\n\tpopl %ebp\n\tret\n");
 
-/* one short conversion: every branch of both calls is in the list */
+/* one short call: every branch of the calls is in the list */
+enum { TO_WIDE, TO_BYTES, COMPARE, MAP, TYPES };
 struct conv {
-    BYTE wide;                  /* from UTF-16 */
-    WORD cp;
+    BYTE call;
+    WORD cp;                    /* TYPES: which types */
     DWORD flags;
     const void *src;
     short n, room;
     char def;                   /* 0: none given */
+    const char *other;          /* COMPARE: the second string, room its length */
 };
 static const WCHAR w_mix[] = { 'a', 0xE9, 0x416, 0x20AC, 0xD83D, 0xDE00, 0xD800, 'z', 0x201C, 0x2665, 0xA0, 0xC0,
                                0x152, 0x2302, 0x263A, 0x2026, 0x2013, 0x2018, 0x2022, 0x2116, 0xA9, 0xAE, 0xA6, 0xD7, 0x2002, 0x2009, 0 };
@@ -224,6 +226,25 @@ static const struct conv convs[] = {
     { 1, CP_UTF8, 0, w_mix, -1, 96, 0 },
     { 1, CP_UTF8, 0, w_mix, 26, 0, 0 },
     { 1, CP_UTF8, 0, w_mix, 26, 9, 0 },
+    { COMPARE, 0, 0, "the same text", -1, -1, 0, "the same text" },
+    { COMPARE, 0, NORM_IGNORECASE, "Text \xC0\xE0z", 8, 8, 0, "tEXT \xE0\xC0y" },
+    { COMPARE, 0, 0, "abcdefgh", 8, 6, 0, "abcdef" },
+    { COMPARE, 0, 0, "abcdefg", -1, 8, 0, "abcdefgh" },
+    { COMPARE, 0, NORM_IGNORESYMBOLS, "a-b, c", -1, 4, 0, "ab c" },
+    { COMPARE, 0, NORM_IGNORESYMBOLS | NORM_IGNORECASE, "a (b)", 5, -1, 0, "A.B.d" },
+    { MAP, 0, LCMAP_UPPERCASE, "Text \xE0\xFF", -1, 16, 0 },
+    { MAP, 0, LCMAP_LOWERCASE, "Text \xC0\xD8", 7, 7, 0 },
+    { MAP, 0, LCMAP_UPPERCASE, "needs", -1, 0, 0 },
+    { MAP, 0, LCMAP_LOWERCASE, "too long", 8, 4, 0 },
+    { MAP, 0, LCMAP_SORTKEY, "Key \xE0", -1, 64, 0 },
+    { TYPES, CT_CTYPE1, 0, "aZ 5.\t\xE0", -1, 0, 0 },
+    { TYPES, CT_CTYPE2, 0, "aZ 5.\t\xE0", 7, 0, 0 },
+    { TYPES, CT_CTYPE3, 0, "a5", 2, 0, 0 },
+    { COMPARE, 0, NORM_IGNORECASE, "Same \xC0", -1, -1, 0, "sAME \xE1" },
+    { COMPARE, 0, 0, "abc", -1, -1, 0, "abcd" },
+    { COMPARE, 0, 0, "abcd", -1, -1, 0, "abc" },
+    { COMPARE, 0, NORM_IGNORESYMBOLS, "ab", -1, 4, 0, "ab c" },
+    { MAP, 0, 0, "as it is", 8, 8, 0 },
 };
 #define NCONV (sizeof convs / sizeof convs[0])
 struct done { DWORD n, error; BOOL used; BYTE out[128]; };
@@ -242,7 +263,13 @@ static DWORD __cdecl convert(void *p)
         stepping = 1;
         __asm__ volatile("pushfl\n\torl $0x100, (%%esp)\n\tpopfl" ::: "memory", "cc");
     }
-    if (c->wide)
+    if (c->call == COMPARE)
+        n = CompareStringA(LOCALE_USER_DEFAULT, c->flags, c->src, c->n, c->other, room);
+    else if (c->call == MAP)
+        n = LCMapStringA(LOCALE_USER_DEFAULT, c->flags, c->src, c->n, room ? (LPSTR)d->out : NULL, room);
+    else if (c->call == TYPES)
+        n = GetStringTypeA(LOCALE_USER_DEFAULT, c->cp, c->src, c->n, (LPWORD)d->out);
+    else if (c->call == TO_BYTES)
         n = WideCharToMultiByte(c->cp, c->flags, c->src, c->n, room ? (LPSTR)d->out : NULL, room,
                                 c->def ? &c->def : NULL, c->cp == CP_UTF8 ? NULL : &d->used);
     else
@@ -285,7 +312,9 @@ static DWORD WINAPI repeater(void *arg)
 }
 
 #define BIG 65536
-/* long conversions there and back in memory of its own */
+static WORD type_of[256];       /* CT_CTYPE1 of each byte, asked with nobody else there */
+
+/* long calls, there and back, in memory of its own */
 static DWORD WINAPI roundtrip(void *arg)
 {
     DWORD k = (DWORD)arg, cp = k & 1 ? CP_UTF8 : 1252, rounds = 0;
@@ -301,6 +330,18 @@ static DWORD WINAPI roundtrip(void *arg)
         n = MultiByteToWideChar(cp, 0, (LPCSTR)o, n, u, BIG);
         for (DWORD i = 0; i < BIG; i++)
             if (n != BIG || u[i] != a[k * 777 + i]) {
+                ++wrong;
+                break;
+            }
+        /* upper case of lower case differs in most bytes, not in a letter */
+        const BYTE *p = a + k * 777;
+        LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_LOWERCASE, (LPCSTR)p, BIG, (LPSTR)u, BIG);
+        LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, (LPCSTR)p, BIG, (LPSTR)o, BIG);
+        if (CompareStringA(LOCALE_USER_DEFAULT, NORM_IGNORECASE, (LPCSTR)u, BIG, (LPCSTR)o, BIG) != CSTR_EQUAL)
+            ++wrong;
+        GetStringTypeA(LOCALE_USER_DEFAULT, CT_CTYPE1, (LPCSTR)p, BIG, u);
+        for (DWORD i = 0; i < BIG; i++)
+            if (u[i] != type_of[p[i]]) {
                 ++wrong;
                 break;
             }
@@ -322,8 +363,12 @@ static DWORD WINAPI every_ms(void *arg)
 
 static DWORD WINAPI for_ever(void *arg)
 {
-    for (;;)
+    for (;;) {
         WideCharToMultiByte(1252, 0, w, N, arg, N, NULL, NULL);
+        CompareStringA(LOCALE_USER_DEFAULT, 0, (LPCSTR)a, N, (LPCSTR)a, N);
+        LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, (LPCSTR)a, N, arg, N);
+        GetStringTypeA(LOCALE_USER_DEFAULT, CT_CTYPE1, (LPCSTR)a, N / 2, arg);
+    }
     return 0;
 }
 
@@ -369,6 +414,13 @@ static void interleave(void)
     }
     check(plain[0].n == 10 && plain[3].n == 2 && plain[4].n == 0 && plain[4].error == ERROR_INSUFFICIENT_BUFFER &&
           plain[8].n == 0 && plain[10].used == TRUE && plain[14].n == 0, "short conversions");
+    check(plain[18].n == CSTR_EQUAL && plain[19].n == CSTR_GREATER_THAN && plain[20].n == CSTR_GREATER_THAN &&
+          plain[21].n == CSTR_LESS_THAN && plain[24].n == 8 && plain[26].n == 6 && plain[27].n == 0 &&
+          plain[27].error == ERROR_INSUFFICIENT_BUFFER && plain[29].n, "short calls");
+    BYTE bytes[256];
+    for (DWORD i = 0; i < 256; i++)
+        bytes[i] = (BYTE)i;
+    check(GetStringTypeA(LOCALE_USER_DEFAULT, CT_CTYPE1, (LPCSTR)bytes, 256, type_of), "types");
 
     /* every instruction; Windows 98 SE's call, stepped, answers with an
      * error (87), so only ours */
@@ -476,7 +528,8 @@ static void busy(void)
 {
     w = VirtualAlloc(NULL, 2 * N, MEM_COMMIT, PAGE_READWRITE);
     void *o = VirtualAlloc(NULL, N, MEM_COMMIT, PAGE_READWRITE);
-    check(w && o, "busy memory");
+    a = VirtualAlloc(NULL, N, MEM_COMMIT, PAGE_READWRITE);
+    check(w && o && a, "busy memory");
     begin_thread(for_ever, o);
     Sleep(300);
     ExitProcess(57);
@@ -507,6 +560,29 @@ static void cost(void)
         r = WideCharToMultiByte(1252, 0, w, 11, (LPSTR)b, 32, NULL, NULL);
     alone("w-to-a-short", t);
     check(r == 11, "short");
+    t = GetTickCount();
+    for (int i = 0; i < 100000; i++)
+        r = lstrcmpiA("A Name.txt", "a name.TXT");
+    alone("compare-short", t);
+    check(r == 0, "compare-short");
+    /* Cyrillic, where Windows has the code page: bytes C0h up are letters */
+    static const struct { UINT cp; const char *to_w, *to_a; } other[] = {
+        { 1251, "a-to-w-1251", "w-to-a-1251" }, { 866, "a-to-w-866", "w-to-a-866" } };
+    for (int i = 0; i < 2; i++) {
+        if (!IsValidCodePage(other[i].cp))
+            continue;
+        ALONE(other[i].to_w, MultiByteToWideChar(other[i].cp, 0, (LPCSTR)a, N, w, N));
+        ALONE(other[i].to_a, WideCharToMultiByte(other[i].cp, 0, w, N, (LPSTR)b, 2 * N, NULL, NULL));
+        check(r == N && same_b(N), other[i].to_a);
+    }
+    ALONE("map-upper", LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, (LPCSTR)a, N, (LPSTR)b, N));
+    /* every letter in the other case */
+    LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_LOWERCASE, (LPCSTR)a, N, (LPSTR)w, N);
+    ALONE("compare-case", CompareStringA(LOCALE_USER_DEFAULT, NORM_IGNORECASE, (LPCSTR)w, N, (LPCSTR)b, N));
+    check(r == CSTR_EQUAL, "compare-case");
+    ALONE("compare", CompareStringA(LOCALE_USER_DEFAULT, 0, (LPCSTR)a, N, (LPCSTR)a, N));
+    check(r == CSTR_EQUAL, "compare alone");
+    ALONE("char-type-half", GetStringTypeA(LOCALE_USER_DEFAULT, CT_CTYPE1, (LPCSTR)a, N / 2, w));
 }
 
 #define TIMED(label, call) do { DWORD t_ = begin(); r = (int)(call); end(label, t_); } while (0)
@@ -537,6 +613,10 @@ static void measure(void)
     check(same_b(N), "move");
     TIMED("compare", CompareStringA(LOCALE_USER_DEFAULT, 0, (LPCSTR)a, N, (LPCSTR)b, N));
     check(r == CSTR_EQUAL, "compare");
+    LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_LOWERCASE, (LPCSTR)a, N, (LPSTR)w, N);
+    LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, (LPCSTR)a, N, (LPSTR)b, N);
+    TIMED("compare-case", CompareStringA(LOCALE_USER_DEFAULT, NORM_IGNORECASE, (LPCSTR)w, N, (LPCSTR)b, N));
+    check(r == CSTR_EQUAL, "compare-case");
     TIMED("bad-read", IsBadReadPtr(b, N));
     check(!r, "bad-read");
     void *z = NULL;

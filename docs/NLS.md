@@ -11,7 +11,9 @@ time (from the open Unicode tables that ship with Python).
 - ANSI: 1250, 1251, 1252; OEM: 437, 850, 866; UTF-8 (65001).
 - `MultiByteToWideChar`, `WideCharToMultiByte` (with best-fit
   replacement: « » to ", — to -; flags `MB_USEGLYPHCHARS`,
-  `WC_NO_BEST_FIT_CHARS`), `GetCPInfo`, `IsValidCodePage`.
+  `WC_NO_BEST_FIT_CHARS`), `GetCPInfo`, `IsValidCodePage`. Both ways take one look-up a
+  character: `mkcp.py` puts the best fits into the table to bytes, where a byte 20h–7Eh for a
+  character from 80h up is always a best fit ([speed](BENCH.md#speed-of-text-calls)).
 - The system code pages and locale are read from where Windows 98 keeps
   them:
 

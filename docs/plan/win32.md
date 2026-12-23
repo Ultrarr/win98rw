@@ -446,15 +446,17 @@ when enabling each new operation.
 The open code is a range of addresses in KERNEL32 (vendor API 325h). To
 add a function, it must read constant tables and the caller's memory only,
 be entered only from the program's own code, and pass
-[CALLGAP](../testing/win32.md#pauses-in-long-dll-calls)'s interleavings. Not started:
+[CALLGAP](../testing/win32.md#pauses-in-long-dll-calls)'s interleavings.
 
 - **Other KERNEL32 calls on the caller's text**, 1 MiB each: `GetStringTypeA`
-  (6.3 s), `CompareStringA` (0.8 s), `LCMapStringA` (0.4 s) and UTF-7. Programs
-  rarely pass them more than a line. `CompareStringA` fills a shared table on
-  its first call, which has to stay outside.
+  (6.3 s), `CompareStringA` (0.8 s), `LCMapStringA` (0.4 s). Done ([#573](https://github.com/Ultrarr/win98rw/pull/573)):
+  [0.24, 0.07 and 0.28 s](../BENCH.md#speed-of-text-calls), and the timer switches inside them.
+  UTF-7 and the UTF-16 forms (`GetStringTypeW`, `CompareStringW`, `LCMapStringW`) are not started.
 - **Speed of the conversions.** UTF-16 to a code page takes 2.6 s for 1 MiB
   characters against 0.8 s on SE: a binary search for each character from 80h up.
-- **HeapAlloc** with zeroing (22 ms for 1 MiB) and `RtlMoveMemory` (8 ms) stay
+  Done ([#573](https://github.com/Ultrarr/win98rw/pull/573)): [0.7 s](../BENCH.md#speed-of-text-calls) with a table, the same bytes for
+  every code page.
+- Not started: **HeapAlloc** with zeroing (22 ms for 1 MiB) and `RtlMoveMemory` (8 ms) stay
   near the 20 ms quantum. The heap holds shared state.
 - A program that only calls such functions in a loop still lets others run
   only when a tick falls into its own code.
@@ -469,7 +471,8 @@ Any other call can get it the same way, after a measurement with
 a single long call. Not started, with the longest gap on the 486:
 
 - **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
-  in all), `CharToOemBuffA` and back for 256 KiB (470 ms), `DrawText` measuring 30000
+  in all), `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
+  conversions [got faster](../BENCH.md#speed-of-text-calls)), `DrawText` measuring 30000
   characters (223 ms), the first painting of 100 controls (138 ms), breaking
   30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
   Less work helps the first and the last more than a switch inside them. The text calls
