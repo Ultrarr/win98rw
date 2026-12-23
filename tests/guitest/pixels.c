@@ -915,6 +915,20 @@ void test_dib_words(HDC screen)
                   GetDIBits(dc, b, 0, SIDE, same, (BITMAPINFO *)&words, DIB_PAL_COLORS) != SIDE || words.w[n] != 0xBEEF;
             for (int i = 0; i < size; i++)
                 bad += got[i] != same[i];
+            for (int i = 0; bits == 4 && bpp > 8 && i < SIDE * SIDE; i++) {     /* the nearest by the upper five bits */
+                DWORD v = raw_pixel(s, pitch, bpp, i % SIDE, i / SIDE), least = ~0u, mine = 0;
+                int up = bpp == 16 ? 0 : 3, wide = bpp == 16 ? 5 : 8, at = got[i / SIDE * (SIDE / 2) + i % SIDE / 2] >> (i & 1 ? 0 : 4) & 15;
+                int r = v >> (2 * wide + up) & 31, g = v >> (wide + up) & 31, b5 = v >> up & 31;
+                for (int k = 0; k < 16; k++) {
+                    int dr = r - (to.c[k].rgbRed >> 3), dg = g - (to.c[k].rgbGreen >> 3), db = b5 - (to.c[k].rgbBlue >> 3);
+                    DWORD d = (DWORD)(dr * dr + dg * dg + db * db);
+                    if (d < least)
+                        least = d;
+                    if (k == at)
+                        mine = d;
+                }
+                bad += mine != least;
+            }
             for (int i = 0; i < n; i++)
                 bad += words.w[i] != GetNearestPaletteIndex(own, RGB(to.c[i].rgbRed, to.c[i].rgbGreen, to.c[i].rgbBlue));
             if (bad) {

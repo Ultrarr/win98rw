@@ -789,6 +789,8 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             rgb332_row(q, part2.cut, p, b->bpp / 8, t.w);
         else if (grey)
             grey_row(q, part2.grey, p, b->bpp / 8, t.w);
+        else if (how == VGA_16 && b->bpp > 8)
+            vga_row(q, b, p, t.w);
         else if (same && b->bpp == 8)
             memcpy(q, p, (unsigned)t.w);
         else if (b->bpp == 8 && t.bpp < 8)
@@ -797,9 +799,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);
                 src_pixels(b, from + y, x, k, map, v);
-                if (how == VGA_16 && b->bpp > 8)
-                    vga_pixels(b, v, k);
-                else if (b->bpp > 8)
+                if (b->bpp > 8)
                     conv_pixels(&t, b, 0, v, k);
                 px_row_put(&t, y, x, k, v);
             }

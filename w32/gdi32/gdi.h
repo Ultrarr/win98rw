@@ -526,7 +526,7 @@ int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int
 void map_row(u8 *q, const u8 *p, int n, const u32 *map);
 int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int n);
 void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n);       /* the same for pixel values */
-void vga_pixels(struct surf *src, u32 *v, int n);       /* to the 16 VGA colours in their usual order */
+void vga_row(u8 *q, const struct surf *src, const u8 *p, int n);       /* to 4 bits, the 16 VGA colours in their usual order */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2);

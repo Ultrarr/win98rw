@@ -192,17 +192,75 @@ void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n)
     }
 }
 
-/* n pixel values of src, more than 8 bits each, become the 16 VGA colours as
- * GetDIBits numbers them: chosen as on the 8-bit screen, where the upper
- * eight are 248 to 255 */
-void vga_pixels(struct surf *src, u32 *v, int n)
+/* what a byte of a pixel of 24 or 32 bits adds to its cell */
+static u32 cell_part[3][256];
+
+static void cell_init(void)
 {
+    if (!cell_part[0][255])
+        for (u32 i = 0; i < 256; i++) {
+            cell_part[2][i] = i >> 3 << 10;
+            cell_part[1][i] = i >> 3 << 5;
+            cell_part[0][i] = i >> 3;
+        }
+}
+
+/* A pixel's 15-bit cell, r << 10 | g << 5 | b. bypp: 2, 3 or 4; six: RGB565 */
+static inline __attribute__((always_inline)) u32 cell_at(const u8 *p, const int bypp, const int six)
+{
+    if (bypp == 2) {
+        u32 v = *(const u16 *)p;
+        return six ? (v >> 1 & 0x7FE0) | (v & 31) : v & 0x7FFF;
+    }
+    return cell_part[2][p[2]] + cell_part[1][p[1]] + cell_part[0][p[0]];
+}
+
+/* The 16 VGA colours as GetDIBits numbers them, by cell: chosen as on the
+ * 8-bit screen, where the upper eight are 248 to 255. A cell is worked out
+ * when a pixel first asks for it. */
+#define VGA_KNOWN 16
+static __attribute__((noinline)) u32 vga_ask(u8 *map, u32 cell)
+{
+    u32 k = (near16_of((cell >> 10) << 19 | (cell >> 5 & 31) << 11 | (cell & 31) << 3) & 15) | VGA_KNOWN;
+    if (map)
+        map[cell] = (u8)k;
+    return k;
+}
+
+static inline __attribute__((always_inline)) void vga_pack(u8 *q, u8 *map, const u8 *p, int n, const int bypp, const int six)
+{
+    for (; n >= 2 && map; n -= 2, p += 2 * bypp) {
+        u32 x = map[cell_at(p, bypp, six)], y = map[cell_at(p + bypp, bypp, six)];
+        if (__builtin_expect(!(x & y & VGA_KNOWN), 0)) {
+            x = vga_ask(map, cell_at(p, bypp, six));
+            y = vga_ask(map, cell_at(p + bypp, bypp, six));
+        }
+        *q++ = (u8)(x << 4 | (y & 15));
+    }
+    for (int low = 0; n > 0; n--, p += bypp, q += low, low ^= 1) {
+        u32 k = vga_ask(map, cell_at(p, bypp, six)) & 15;
+        *q = (u8)(low ? (*q & 0xF0) | k : (*q & 15) | k << 4);
+    }
+}
+
+/* n pixels of src, more than 8 bits each, at p become the 16 VGA colours in
+ * a DIB row of 4 bits */
+void vga_row(u8 *q, const struct surf *src, const u8 *p, int n)
+{
+    static u8 *map;             /* NULL: not used yet, or no memory */
     if (near16.gen != screen_pal_gen + 1)
         near16_init();
-    for (int i = 0; i < n; i++) {
-        COLORREF c = px_rgb(src, v[i]);
-        v[i] = near16_of((u32)GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c)) & 15;
-    }
+    cell_init();
+    if (!map && (map = mem_alloc_raw(32768)))
+        memset(map, 0, 32768);
+    if (src->bpp == 16 && src->gmask == 0x7E0)
+        vga_pack(q, map, p, n, 2, 1);
+    else if (src->bpp == 16)
+        vga_pack(q, map, p, n, 2, 0);
+    else if (src->bpp == 24)
+        vga_pack(q, map, p, n, 3, 0);
+    else
+        vga_pack(q, map, p, n, 4, 0);
 }
 
 /* n pixels of 8 bits by a table, whole dwords to a surface that may be video
