@@ -186,7 +186,7 @@ in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
-`attr`, `view`, `subst`, `levels`, `settings`, `fibers`)
+`attr`, `view`, `mfile`, `subst`, `levels`, `settings`, `fibers`)
 run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -230,6 +230,14 @@ What SE does, beyond the documentation:
   SE and is refused here.
 - **Opens of one file, attributes** (groups `share`, `attr`): the rules are
   in [disk.md](../cleanroom/disk.md).
+- **The file of a metafile** (group `mfile`). It is there from
+  `CreateEnhMetaFile` or `CreateMetaFile` on, which fail if somebody has
+  the file open. While it records, nobody opens an enhanced metafile's
+  file, and a Windows metafile's can be read but not written. A closed,
+  copied or loaded enhanced metafile keeps its file open for reading, and
+  opens for writing give error 32 until `DeleteEnhMetaFile`. A Windows
+  metafile lets go of its file when it is closed. These calls leave the
+  last error alone when they succeed.
 - **A drive that is not there** (group `drives`). Nearly every call gives
   error 3. B: is different: with one floppy drive SE has no B:, and each
   call has its own error, 15 or 5. DOS takes B: for A: there, asks on the

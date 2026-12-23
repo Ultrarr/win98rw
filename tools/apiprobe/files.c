@@ -1,6 +1,7 @@
-/* APIPROBE's groups "share", "attr" and "view": which opens of one file
- * go together, the attributes a file is created with, and what
- * VirtualQuery says of a file mapping's views.
+/* APIPROBE's groups "share", "attr", "view" and "mfile": which opens of one
+ * file go together, the attributes a file is created with, what
+ * VirtualQuery says of a file mapping's views, and how a metafile's file is
+ * held.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "probe.h"
 
@@ -429,4 +430,71 @@ void views(void)
     CloseHandle(r);
     CloseHandle(f);
     DeleteFileA(F);
+}
+
+/* the file of a metafile: r/RW, r/R, 0/RW, w/RW and rw/- opens of it */
+static void opens_now(const char *what, const char *n)
+{
+    static const struct { DWORD a, s; } o[] = {
+        { GENERIC_READ, 3 }, { GENERIC_READ, 1 }, { 0, 3 }, { GENERIC_WRITE, 3 }, { GENERIC_READ | GENERIC_WRITE, 0 },
+    };
+    char row[6] = { 0 };
+    for (int i = 0; i < 5; i++)
+        row[i] = mark_of(at(n, o[i].a, o[i].s, OPEN_EXISTING, 0));
+    HANDLE h = at(n, GENERIC_READ, 3, OPEN_EXISTING, 0);
+    say("API mfile %s: %s size %d", what, row, h == BAD ? -1 : (int)GetFileSize(h, NULL));
+    if (h != BAD)
+        CloseHandle(h);
+}
+
+void metafiles(void)
+{
+    DeleteFileA(F);
+    CLR;
+    HDC dc = CreateEnhMetaFileA(NULL, F, NULL, NULL);
+    DWORD e = GetLastError();
+    say("API mfile emf create: %d %d", dc != NULL, e);
+    opens_now("emf recording", F);
+    Rectangle(dc, 1, 1, 9, 9);
+    CLR;
+    HENHMETAFILE m = CloseEnhMetaFile(dc);
+    e = GetLastError();
+    say("API mfile emf close: %d %d", m != NULL, e);
+    opens_now("emf closed", F);
+    HENHMETAFILE c = CopyEnhMetaFileA(m, G);
+    opens_now("emf copied", G);
+    DeleteEnhMetaFile(c);
+    DeleteEnhMetaFile(m);
+    opens_now("emf deleted", F);
+    m = GetEnhMetaFileA(F);
+    opens_now("emf loaded", F);
+    DeleteEnhMetaFile(m);
+    DeleteFileA(F);
+    CLR;
+    dc = CreateMetaFileA(F);
+    e = GetLastError();
+    say("API mfile wmf create: %d %d", dc != NULL, e);
+    opens_now("wmf recording", F);
+    CLR;
+    HMETAFILE w = CloseMetaFile(dc);
+    e = GetLastError();
+    say("API mfile wmf close: %d %d", w != NULL, e);
+    opens_now("wmf closed", F);
+    DeleteMetaFile(w);
+    HANDLE h = at(F, GENERIC_READ, 3, OPEN_EXISTING, 0);    /* somebody reads it */
+    CLR;
+    dc = CreateEnhMetaFileA(NULL, F, NULL, NULL);
+    e = GetLastError();
+    say("API mfile emf over an open file: %d %d", dc != NULL, e);
+    CLR;
+    dc = CreateMetaFileA(F);
+    e = GetLastError();
+    say("API mfile wmf over an open file: %d %d", dc != NULL, e);
+    CloseHandle(h);
+    CLR;
+    dc = CreateEnhMetaFileA(NULL, "C:\\NODIR\\A.EMF", NULL, NULL);
+    e = GetLastError();
+    say("API mfile emf in no folder: %d %d", dc != NULL, e);
+    DeleteFileA(F);
+    DeleteFileA(G);
 }

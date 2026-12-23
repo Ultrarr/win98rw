@@ -15,6 +15,7 @@ void drives(void);                          /* drives.c */
 void shares(const char *me);                 /* files.c */
 void attrs(void);
 void views(void);
+void metafiles(void);
 void protect(void);                         /* protect.c */
 void owner(const char *me);                 /* owner.c */
 void icons_child(void);

@@ -33,6 +33,7 @@ struct mfdata {
     int wmf;
     u32 len;
     u8 *bits;
+    HANDLE file;                /* EMF: its file, open while the handle lives, or NULL */
 };
 
 static HANDLE mf_handle(int wmf, u8 *bits, u32 len)
@@ -89,6 +90,7 @@ struct mfrec {
     RECT frame;                 /* .01 mm, from CreateEnhMetaFile */
     int have_frame;
     char file[MAX_PATH];
+    HANDLE out;                 /* that file, open for writing from the start, or NULL */
     struct mfrec *next;
 };
 struct mfrec *mf_recorders;            /* NULL: no metafile is being recorded */
@@ -914,17 +916,27 @@ void mf_cliprgn(struct dc *d, HRGN r, int mode)
 
 /* --------------------------------------------------- making metafiles */
 
+static HANDLE new_file(const char *name);
 static HDC rec_new(int wmf, HDC ref, const char *file, const RECT *frame, const char *desc)
 {
-    HDC h = CreateCompatibleDC(ref);
-    if (!h)
+    DWORD last = GetLastError();
+    HANDLE out = file && *file ? new_file(file) : NULL;
+    if (file && *file && !out) {
+        if (wmf)
+            SetLastError(last);
         return NULL;
-    struct mfrec *m = mem_alloc(sizeof *m);
+    }
+    HDC h = CreateCompatibleDC(ref);
+    struct mfrec *m = h ? mem_alloc(sizeof *m) : NULL;
     if (!m) {
-        DeleteDC(h);
+        if (h)
+            DeleteDC(h);
+        if (out)
+            CloseHandle(out);
         return NULL;
     }
     m->wmf = wmf;
+    m->out = out;
     m->hdc = h;
     if (file) {
         unsigned l = strlen(file);
@@ -940,6 +952,13 @@ static HDC rec_new(int wmf, HDC ref, const char *file, const RECT *frame, const 
         u8 hdr[18];
         memset(hdr, 0, sizeof hdr);
         put(m, hdr, sizeof hdr);
+        if (out) {                  /* the others may read it from here on */
+            DWORD w;
+            WriteFile(out, hdr, sizeof hdr, &w, NULL);
+            CloseHandle(out);
+            out = CreateFileA(file, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+            m->out = out == INVALID_HANDLE_VALUE ? NULL : out;
+        }
     } else {
         u32 hdr[22];
         memset(hdr, 0, sizeof hdr);
@@ -973,6 +992,7 @@ static HDC rec_new(int wmf, HDC ref, const char *file, const RECT *frame, const 
     dc_update(d);
     m->next = mf_recorders;
     mf_recorders = m;
+    SetLastError(last);
     return h;
 }
 
@@ -993,6 +1013,8 @@ static struct mfrec *rec_take(HDC h, int wmf)
 
 static void rec_free(struct mfrec *m)
 {
+    if (m->out)
+        CloseHandle(m->out);
     mem_free(m->buf);
     mem_free(m->tab);
     mem_free(m);
@@ -1002,33 +1024,63 @@ static void rec_free(struct mfrec *m)
 void mf_dc_deleted(struct dc *d)
 {
     struct mfrec *m = rec_take(d->self, d->mf->wmf);
-    if (m)
-        rec_free(m);
+    if (!m)
+        return;
+    if (m->out && !m->wmf) {                    /* nothing is left of it */
+        CloseHandle(m->out);
+        m->out = NULL;
+        DeleteFileA(m->file);
+    }
+    rec_free(m);
 }
 
-static int write_file(const char *name, const void *p, u32 n)
+/* A metafile's file as on Windows 98 SE: it is there from CreateEnhMetaFile
+ * or CreateMetaFile on. While it records nobody else opens an enhanced
+ * metafile's, and nobody writes to a Windows metafile's. A closed, copied or
+ * loaded enhanced metafile keeps its file open for reading, so that nobody
+ * writes to it before DeleteEnhMetaFile. */
+static HANDLE new_file(const char *name)
 {
     HANDLE f = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return 0;
+    return f == INVALID_HANDLE_VALUE ? NULL : f;
+}
+
+static HANDLE hold_file(const char *name)
+{
+    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    return f == INVALID_HANDLE_VALUE ? NULL : f;
+}
+
+/* writes a new file and closes it */
+static int fill_file(HANDLE f, const void *p, u32 n)
+{
     DWORD w = 0;
+    if (!f)
+        return 0;
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
     int ok = WriteFile(f, p, n, &w, NULL) && w == n;
     CloseHandle(f);
     return ok;
 }
 
-static u8 *read_file(const char *name, u32 *n)
+/* the handle of an enhanced metafile that is in a file */
+static HENHMETAFILE in_file(HENHMETAFILE h, HANDLE f)
 {
-    HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return NULL;
+    if (h)
+        mf_data(h, 0)->file = f;
+    else if (f)
+        CloseHandle(f);
+    return h;
+}
+
+static u8 *read_file(HANDLE f, u32 *n)
+{
     DWORD size = GetFileSize(f, NULL), r = 0;
     u8 *p = size && size != INVALID_FILE_SIZE ? mem_alloc_raw(size) : NULL;
     if (p && (!ReadFile(f, p, size, &r, NULL) || r != size)) {
         mem_free(p);
         p = NULL;
     }
-    CloseHandle(f);
     *n = size;
     return p;
 }
@@ -1065,6 +1117,7 @@ EXPORT HDC WINAPI CreateMetaFileW(LPCWSTR file)
 
 EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC h)
 {
+    DWORD last = GetLastError();
     struct mfrec *m = rec_take(h, 0);
     if (!m)
         return NULL;
@@ -1103,19 +1156,26 @@ EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC h)
     hdr[19] = (u32)pxh;
     hdr[20] = (u32)mmw;                         /* szlMillimeters */
     hdr[21] = (u32)mmh;
-    if (m->file[0] && !write_file(m->file, m->buf, m->len)) {
+    HANDLE out = m->out;
+    m->out = NULL;
+    if (m->file[0] && !fill_file(out, m->buf, m->len)) {
         rec_free(m);
         return NULL;
     }
     u8 *bits = m->buf;
     u32 len = m->len;
+    HANDLE file = m->file[0] ? hold_file(m->file) : NULL;
     m->buf = NULL;
     rec_free(m);
-    return mf_handle(0, bits, len);
+    HENHMETAFILE mf = in_file(mf_handle(0, bits, len), file);
+    if (mf)
+        SetLastError(last);
+    return mf;
 }
 
 EXPORT HMETAFILE WINAPI CloseMetaFile(HDC h)
 {
+    DWORD last = GetLastError();
     struct mfrec *m = rec_take(h, 1);
     if (!m)
         return NULL;
@@ -1130,14 +1190,19 @@ EXPORT HMETAFILE WINAPI CloseMetaFile(HDC h)
     u16 w[9] = { (u16)(m->file[0] ? 2 : 1), 9, 0x300, (u16)(m->len / 2), (u16)((m->len / 2) >> 16),
                  (u16)m->maxobj, (u16)m->maxrec, (u16)(m->maxrec >> 16), 0 };
     memcpy(p, w, 18);
-    if (m->file[0] && !write_file(m->file, m->buf, m->len)) {
+    HANDLE out = m->out;
+    m->out = NULL;
+    if (m->file[0] && !fill_file(out, m->buf, m->len)) {
         rec_free(m);
         return NULL;
     }
     m->buf = NULL;
     u32 len = m->len;
     rec_free(m);
-    return mf_handle(1, p, len);
+    HMETAFILE mf = mf_handle(1, p, len);
+    if (mf)
+        SetLastError(last);
+    return mf;
 }
 
 /* ----------------------------------------------------- handles, files */
@@ -1179,12 +1244,13 @@ EXPORT UINT WINAPI GetEnhMetaFileBits(HENHMETAFILE h, UINT n, LPBYTE b)
 EXPORT HENHMETAFILE WINAPI GetEnhMetaFileA(LPCSTR file)
 {
     u32 n;
-    u8 *p = read_file(file, &n);
-    if (!p)
+    HANDLE f = hold_file(file);
+    if (!f)
         return NULL;
-    HENHMETAFILE h = SetEnhMetaFileBits(n, p);
+    u8 *p = read_file(f, &n);
+    HENHMETAFILE h = p ? SetEnhMetaFileBits(n, p) : NULL;
     mem_free(p);
-    return h;
+    return in_file(h, f);
 }
 
 EXPORT HENHMETAFILE WINAPI GetEnhMetaFileW(LPCWSTR file)
@@ -1199,6 +1265,8 @@ EXPORT BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE h)
     struct mfdata *m = mf_data(h, 0);
     if (!m)
         return FALSE;
+    if (m->file)
+        CloseHandle(m->file);
     mem_free(m->bits);
     mem_free(m);
     obj_free(obj_get(h, 0));
@@ -1207,13 +1275,17 @@ EXPORT BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE h)
 
 EXPORT HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE h, LPCSTR file)
 {
+    DWORD last = GetLastError();
     struct mfdata *m = mf_data(h, 0);
     if (!m)
         return NULL;
-    if (file && !write_file(file, m->bits, m->len))
+    if (file && !fill_file(new_file(file), m->bits, m->len))
         return NULL;
     u8 *c = dup_bits(m->bits, m->len);
-    return c ? mf_handle(0, c, m->len) : NULL;
+    HENHMETAFILE copy = c ? in_file(mf_handle(0, c, m->len), file ? hold_file(file) : NULL) : NULL;
+    if (copy)
+        SetLastError(last);
+    return copy;
 }
 
 EXPORT HENHMETAFILE WINAPI CopyEnhMetaFileW(HENHMETAFILE h, LPCWSTR file)
@@ -1336,7 +1408,11 @@ EXPORT UINT WINAPI GetMetaFileBitsEx(HMETAFILE h, UINT n, LPVOID b)
 EXPORT HMETAFILE WINAPI GetMetaFileA(LPCSTR file)
 {
     u32 n;
-    u8 *p = read_file(file, &n);
+    HANDLE f = CreateFileA(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return NULL;
+    u8 *p = read_file(f, &n);
+    CloseHandle(f);
     if (!p)
         return NULL;
     u32 skip = n >= 22 && rd32(p) == 0x9AC6CDD7 ? 22 : 0;
@@ -1373,7 +1449,7 @@ EXPORT HMETAFILE WINAPI CopyMetaFileA(HMETAFILE h, LPCSTR file)
         return NULL;
     if (file) {
         c[0] = 2;                               /* a disk metafile */
-        if (!write_file(file, c, m->len)) {
+        if (!fill_file(new_file(file), c, m->len)) {
             mem_free(c);
             return NULL;
         }
