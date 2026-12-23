@@ -763,7 +763,10 @@ static void s_directed_control(struct sregs *f)
 
 /* --------------------------------------------- C-style (cdecl) services */
 
-static u32 c_heap_alloc(u32 n, u32 flags) { return (u32)heap_alloc(n, flags & 1); }
+/* Always cleared, not only with HeapZeroInit: Windows 98's heap is fresh
+ * at boot and some VxDs rely on it, ours has held the images of files by
+ * then (vxd-services.md, 22.5). */
+static u32 c_heap_alloc(u32 n, u32 flags) { (void)flags; return (u32)heap_alloc(n, 1); }
 static u32 c_heap_free(u32 p, u32 flags) { (void)flags; return (u32)heap_free((void *)p); }
 static u32 c_heap_size(u32 p, u32 flags) { (void)flags; return heap_size((void *)p); }
 static u32 c_heap_realloc(u32 p, u32 n, u32 flags) { return (u32)heap_realloc((void *)p, n, flags & 1); }
@@ -1646,24 +1649,6 @@ void vmm_nest_pm_return(struct regs *r)
     nest_return(r);
 }
 
-static void s_end_nest(struct sregs *f)
-{
-    (void)f;
-    if (!begin_depth)
-        return;
-    if (--begin_depth < MAX_NEST) {
-        struct regs *r = client_of(vm_cur);
-        const struct regs *b = &begun[begin_depth];
-        if ((r->eflags ^ b->eflags) & EFL_VM) {
-            r->eflags = (r->eflags & ~EFL_VM) | (b->eflags & EFL_VM);
-            r->ds = b->ds; r->es = b->es; r->fs = b->fs; r->gs = b->gs;
-            r->v86_ds = b->v86_ds; r->v86_es = b->v86_es; r->v86_fs = b->v86_fs; r->v86_gs = b->v86_gs;
-        }
-        r->cs = b->cs; r->eip = b->eip;
-        r->ss = b->ss; r->esp = b->esp;
-    }
-}
-
 /* A V86 frame for an interrupt the VxD runs while the VM's client is in
  * protected mode (the display driver calling the VDD, which calls the
  * mini-VDD, which sets a mode with INT 10h): the client registers go to
@@ -1677,6 +1662,46 @@ static int pm_v86_frame(struct regs *v, const struct regs *c)
     v->cs = nest_seg;
     v->eip = nest_off;
     return 1;
+}
+
+/* Begin_Nest_V86_Exec: the nesting runs in V86 mode whatever the client
+ * is in; one in protected mode gets a V86 stack of the DPMI host's */
+static void s_begin_nest_v86(struct sregs *f)
+{
+    (void)f;
+    struct regs *r = client_of(vm_cur), v;
+    if (begin_depth < MAX_NEST)
+        begun[begin_depth] = *r;
+    begin_depth++;
+    if (r->eflags & EFL_VM) {
+        r->cs = nest_seg;
+        r->eip = nest_off;
+    } else if (pm_v86_frame(&v, r)) {
+        *r = v;
+    } else {
+        kprintf("vmm: Begin_Nest_V86_Exec: no V86 stack for the protected-mode client\n");
+    }
+}
+
+static void s_end_nest(struct sregs *f)
+{
+    (void)f;
+    if (!begin_depth)
+        return;
+    if (--begin_depth < MAX_NEST) {
+        struct regs *r = client_of(vm_cur);
+        const struct regs *b = &begun[begin_depth];
+        if ((r->eflags ^ b->eflags) & EFL_VM) {
+            if (b->eflags & EFL_VM)
+                r->eflags |= EFL_VM;
+            else
+                r->eflags = b->eflags;
+            r->ds = b->ds; r->es = b->es; r->fs = b->fs; r->gs = b->gs;
+            r->v86_ds = b->v86_ds; r->v86_es = b->v86_es; r->v86_fs = b->v86_fs; r->v86_gs = b->v86_gs;
+        }
+        r->cs = b->cs; r->eip = b->eip;
+        r->ss = b->ss; r->esp = b->esp;
+    }
 }
 
 static void pm_v86_back(struct regs *c, const struct regs *v)
@@ -3319,7 +3344,7 @@ static void register_more(void)
     creg(0x100, c_free_tds);
     reg(0x1A, s_enable_ints);
     reg(0x1B, s_disable_ints);
-    reg(0x82, s_begin_nest);        /* Begin_Nest_V86_Exec */
+    reg(0x82, s_begin_nest_v86);    /* Begin_Nest_V86_Exec */
     reg(0x83, s_begin_nest);        /* Begin_Nest_Exec */
     reg(0x84, s_exec_int);
     reg(0x85, s_resume_exec);

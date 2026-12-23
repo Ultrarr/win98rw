@@ -1914,7 +1914,11 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
 - `Begin_Nest_Exec` while a protected-mode application runs in the VM
   executes in protected mode on a locked PM stack even if the VM was in
   V86 mode when the event came; `End_Nest_Exec` restores the mode,
-  segment registers, CS:EIP and SS:ESP saved by Begin. A nested execution
+  segment registers, CS:EIP and SS:ESP saved by Begin.
+  `Begin_Nest_V86_Exec` always runs in V86 mode: for a client in
+  protected mode on the DPMI host's V86 stack, and `End_Nest_Exec` goes
+  back (APPYTEST: `Simulate_Int` and `Simulate_Far_Call` from a
+  `DeviceIoControl` give the same on Windows 98 SE). A nested execution
   inside another takes the stack below the current one. Simulate_Far_Call,
   Simulate_Push/Pop and Simulate_Far_Ret work on the PM client stack, 16-
   or 32-bit by the B bit of SS.
@@ -2072,7 +2076,8 @@ built into the VMM and is skipped.
 ### 21.4 Check
 
 `tests/appytest/`: APPYTST.VXD makes all these calls, APPYDRV.DRV is the
-16-bit side and APPYTEST.EXE checks the results. The same three files
+16-bit side, APPYREF.DRV refuses `DRV_LOAD` and APPYTEST.EXE checks the
+results. The same files
 pass on Windows 98 SE and here. The run with SYSTEM.INI's `drivers=` and
 `StaticVxD` is `appy-boot` in `scripts/test-qemu.sh`, the one where the
 first request starts the server `appy-ondemand`.
@@ -2162,15 +2167,43 @@ calls work. LMSW, CLTS and MOV CR0 do nothing (`VMCPD.VXD` looks for the
 coprocessor that way). The strings of services 0 and 1 live in the same
 buffer and are gone after the call.
 
-### 22.5 Check
+### 22.5 Heap blocks
+
+`_HeapAllocate` without `HeapZeroInit` promises nothing about a block's
+contents. At Sys_Critical_Init on Windows 98 SE blocks of 38h to 1000h
+bytes were nevertheless all zero, later ones partly held old data, and a
+block freed and allocated again kept what was in it [SE]. Our heap holds
+file images before the first VxD runs, so a VxD that forgets the flag saw
+code bytes. We clear every block a VxD allocates (our choice; no VxD can
+count on old data).
+
+### 22.6 Check
 
 `tests/realinit/`: REALINIT.VXD checks the registers, the services, the
-messages and the reference data; REALREF.VXD refuses to be loaded. Both
+messages, the reference data and that a new block is clean; REALREF.VXD refuses to be loaded. Both
 files run unchanged on Windows 98 SE with the same result (`realinit` in
 `scripts/test-qemu.sh`). Of Windows 98 SE's own VxDs with such an object,
 `VFAT`, `QEMMFIX` and `VMCPD` (reference data 3: a coprocessor) say yes
 here; `NDIS2SUP` refuses (8001h), as it does on SE; `NDIS` answers 8001h
 and `VSERVER` 8003h without a network.
+
+## 23. The HMA
+
+On Windows 98 SE pages 100h to 10Fh of a VM map physical 100000h to
+10FFFFh, in low memory and at `CB_High_Linear` alike: HIMEM.SYS is always
+loaded, DOS lives in the HMA and A20 stays on. The first bytes are
+HIMEM's `VDISK3.3` mark, `00 00 00 56 44 49 53 4B ...` [SE].
+
+VxDs see the difference. Sony's `SXBIOS.VXD` looks for a table in the
+BIOS area; when there is none its pointer ends at `CB_High_Linear` +
+0FFFFFh, and its time-out procedure tests the word at 100000h that
+follows. With A20 off that was the vector of INT 0, the test succeeded
+and it called a BIOS entry that did not exist (measured in QEMU on both
+systems by its reads, 2026-12-23).
+
+So A20 starts enabled here too, with an HMA of zeros (no mark: our
+choice, as the HMA is free for a program to take). XMS function 04h
+still turns it off, where Windows 98 answers 94h (still enabled).
 
 ## Summary of points marked "not documented"
 

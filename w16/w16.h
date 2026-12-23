@@ -89,6 +89,8 @@ u32 InitTask16(struct w16frame *f);
 struct w16mod *w16_load(const char *path);
 struct w16mod *w16_load_task(const char *path);
 void w16_unload_task(struct w16mod *m);
+void w16_unload_dll(struct w16mod *m);
+extern u32 w16_loads;              /* modules loaded from files so far */
 struct w16mod *w16_load_system(const char *name);
 struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);

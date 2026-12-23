@@ -822,15 +822,22 @@ describes, and loads the installable drivers of SYSTEM.INI.
   gets `DRV_LOAD`, then `DRV_ENABLE`, with id 0 and a handle; it is not
   opened (observed on Windows 98 SE with APPYTEST). A later `OpenDriver`
   of the same module sends `DRV_OPEN` only. `DRV_LOAD` answered with 0
-  drops the driver.
+  drops the driver: it is unloaded (`DllEntryPoint` with
+  `DLL_PROCESS_DETACH` and `WEP` called first), and `GetModuleHandle` no
+  longer finds it (observed on Windows 98 SE with APPYREF.DRV). A module
+  that was loaded before stays.
 - `mmsystem.dll` and `power.drv`, in every Windows 98's line, are skipped:
   MMSYSTEM is built in, and the kernel does the power management
   ([apm.md](apm.md)).
 - The shell starts the server when the line names anything else, and waits
-  until the drivers are loaded (10 s at most) before it starts the
-  programs of the registry's `Run` keys and `[Startup]`. BatteryScope's
+  until the drivers are loaded before it starts the programs of the
+  registry's `Run` keys and `[Startup]`. There is no time limit: a driver
+  may show a message box first. The desktop and the Start menu work
+  meanwhile. BatteryScope's
   `BSFT16.DLL`, for example, looks for `SBS.DRV` with `GetModuleHandle`
-  and does not load it.
+  and does not load it; with a refused `SBS.DRV` left in
+  memory it called the driver and hung, instead of saying that the driver
+  is missing.
 - **Not sent**: Windows 98 SE also sends these drivers message 0 before
   `DRV_LOAD`, 10h (undocumented) for programs that start, and
   `DRV_EXITAPPLICATION` (0Ch) when one ends; and `DRV_DISABLE` and

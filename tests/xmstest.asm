@@ -108,7 +108,14 @@ start:
         cmp     dx, [free0]
         CHECK   ne, 7
 
-        ; 8: A20 off -> FFFF:0020 aliases 0000:0010; on -> it does not
+        ; 8: A20 is on from the start, as under Windows 98; off ->
+        ; FFFF:0020 aliases 0000:0010; on -> it does not
+        mov     ah, 07h
+        call    far [xms]
+        cmp     ax, 1
+        CHECK   ne, 8
+        mov     ah, 04h                 ; global disable
+        call    far [xms]
         mov     ah, 07h
         call    far [xms]
         test    ax, ax
@@ -138,6 +145,8 @@ start:
         pop     ds
         CHECK   ne, 8
         mov     ah, 06h                 ; local disable
+        call    far [xms]
+        mov     ah, 03h                 ; global enable
         call    far [xms]
         push    cs
         pop     es
