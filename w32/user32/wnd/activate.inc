@@ -132,6 +132,8 @@ static int on_top(struct wnd *w)
     return s == w && ISVIS(w);
 }
 
+HWND prev_active;                       /* the window before it, for a dialog without an owner */
+
 void activate(struct wnd *w, int how)
 {
     int mouse = how & ACT_CLICK;
@@ -155,6 +157,8 @@ void activate(struct wnd *w, int how)
         act_send(old->h, WM_NCACTIVATE, FALSE, (LPARAM)(w ? w->h : NULL));
         act_send(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
     }
+    if (w)
+        prev_active = old ? old->h : NULL;
     active_w = w;
     if (old && W(old->h))
         old->flashed = 0;
