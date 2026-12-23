@@ -15,19 +15,36 @@
 struct region {
     u32 base, size, handle;
     struct proc *owner;
-    DWORD prot;
+    DWORD prot;                     /* it was allocated with (prot_known) */
+    u8 *pages;                      /* each page's protection, in the shared heap; NULL: all have page */
+    u8 page;
+    u8 fresh;                       /* nothing was committed yet */
     u8 watch;                       /* reserved with MEM_WRITE_WATCH */
 };
 static struct dyntab rg_tab = DYNTAB_INIT(struct region, MAX_REGIONS);
 static u32 rg_top;                  /* no region from here on was ever used */
 #define regions ((struct region *)rg_tab.base)
 
+static u32 watches;                 /* live regions with a write watch */
+
+static void region_end(struct region *g)
+{
+    if (g->pages)
+        HeapFree(W98RW_SharedHeap(), 0, g->pages);
+    if (g->watch)
+        watches--;
+    g->size = 0;
+    g->owner = NULL;
+    g->pages = NULL;
+    g->watch = 0;
+}
+
 /* p ends: its reservations go with its address space */
 LOCALCALL void mem_proc_end(struct proc *p)
 {
     for (u32 i = 0; i < rg_top; i++)
-        if (regions[i].owner == p)
-            regions[i].size = 0, regions[i].owner = NULL;
+        if (regions[i].size && regions[i].owner == p)
+            region_end(&regions[i]);
 }
 
 static struct region *region_in(const struct proc *p, u32 a)
@@ -39,6 +56,74 @@ static struct region *region_in(const struct proc *p, u32 a)
     return NULL;
 }
 static struct region *region_of(u32 a) { return region_in(cur, a); }
+
+/* The protection Windows 98 SE keeps for one that is asked for; 0: it
+ * refuses it with error 87. There is no execute right, PAGE_NOCACHE is
+ * dropped, and guard and copy-on-write pages are not to be had
+ * (tools/apiprobe, group "protect"). */
+static u8 prot_known(DWORD prot)
+{
+    switch (prot & ~PAGE_NOCACHE) {
+    case PAGE_NOACCESS: return PAGE_NOACCESS;
+    case PAGE_READONLY: case PAGE_EXECUTE: case PAGE_EXECUTE_READ: return PAGE_READONLY;
+    case PAGE_READWRITE: case PAGE_EXECUTE_READWRITE: return PAGE_READWRITE;
+    }
+    return 0;
+}
+
+static u8 page_prot(const struct region *g, u32 a)
+{
+    return g->pages ? g->pages[(a - g->base) >> 12] : g->page;
+}
+
+/* the pages of [a, a + pages) that are alike committed or not, from a on */
+static u32 commit_run(u32 a, u32 pages, u32 *committed)
+{
+    *committed = 1;
+    if (k32_have_vendor() && k32_vcall(W98RW_QUERY_COMMIT, &a, &pages, committed, NULL, NULL))
+        *committed = 1;
+    return pages;
+}
+
+/* What the program asked for is only written down: the pages stay open.
+ * With no memory for the table all pages of the region keep the old one. */
+static void set_prot(struct region *g, u32 a, u32 n, u8 prot)
+{
+    if (!g->pages && prot == g->page)
+        return;
+    if (n == g->size >> 12) {
+        if (g->pages)
+            HeapFree(W98RW_SharedHeap(), 0, g->pages);
+        g->pages = NULL;
+        g->page = prot;
+        return;
+    }
+    if (!g->pages) {
+        g->pages = HeapAlloc(W98RW_SharedHeap(), 0, g->size >> 12);
+        if (!g->pages)
+            return;
+        memset(g->pages, g->page, g->size >> 12);
+    }
+    memset(g->pages + ((a - g->base) >> 12), prot, n);
+}
+
+/* pages [a, a + n) are about to be committed: those that are not yet get
+ * prot, the others keep theirs */
+static void commit_prot(struct region *g, u32 a, u32 n, u8 prot)
+{
+    if (g->fresh) {
+        g->fresh = 0;
+        g->page = prot;
+        return;
+    }
+    for (u32 k, on; n; a += k << 12, n -= k) {
+        k = commit_run(a, n, &on);
+        if (!k || k > n)
+            k = n;
+        if (!on)
+            set_prot(g, a, k, prot);
+    }
+}
 
 static u32 va_block(u32 a, u32 len, DWORD type, u32 *h)
 {
@@ -89,10 +174,17 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
 {
     if (type & MEM_COMMIT)
         MAKE_ROOM(size);
-    /* physical and large pages are Windows 2000's and later: Windows 98
-     * refuses them */
-    if (!size || (type & (MEM_PHYSICAL | MEM_LARGE_PAGES))) {
+    /* Windows 98 SE refuses every type and protection it does not know:
+     * MEM_RESET, physical and large pages and guard pages among them */
+    u8 page = prot_known(prot);
+    if (!page || !(type & (MEM_COMMIT | MEM_RESERVE)) ||
+        (type & ~(MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_SHARED_)) ||
+        ((type & MEM_WRITE_WATCH) && !(type & MEM_RESERVE))) {
         SETERR(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (!size) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     u32 a = (u32)addr & ~0xFFFu;
@@ -104,25 +196,20 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
             return NULL;
         }
         if (g) {                        /* inside a reservation */
-            if (type & MEM_WRITE_WATCH) {   /* only with a new one */
-                SETERR(ERROR_INVALID_PARAMETER);
+            if (type & MEM_RESERVE) {       /* the addresses are taken */
+                SETERR(ERROR_NOT_ENOUGH_MEMORY);
                 return NULL;
             }
             if (size > g->base + g->size - (u32)addr) {
                 SETERR(ERROR_INVALID_ADDRESS);
                 return NULL;
             }
-            if ((type & MEM_COMMIT) && !k32_commit(a, (u32)addr - a + size, 1)) {
+            commit_prot(g, a, ((u32)addr - a + size + 0xFFF) >> 12, page);
+            if (!k32_commit(a, (u32)addr - a + size, 1)) {
                 SETERR(ERROR_NOT_ENOUGH_MEMORY);
                 return NULL;
             }
-            if (type & MEM_COMMIT)
-                return (LPVOID)((type & MEM_RESERVE) ? a : (u32)addr);
-            return (LPVOID)a;
-        }
-        if (!(type & MEM_RESERVE) && !(type & MEM_COMMIT)) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return NULL;
+            return addr;
         }
         if (!shared)
             a = (u32)addr & ~0xFFFFu;   /* private reservations are 64 KiB aligned */
@@ -160,8 +247,11 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     g->size = len;
     g->handle = h;
     g->owner = shared ? NULL : cur;
-    g->prot = prot;
+    g->prot = g->page = page;
+    g->pages = NULL;
+    g->fresh = !(type & MEM_COMMIT);
     g->watch = (type & MEM_WRITE_WATCH) != 0;
+    watches += g->watch;
     return (LPVOID)b;
 }
 
@@ -180,30 +270,72 @@ EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
         SETERR(ERROR_INVALID_ADDRESS);
         return FALSE;
     }
-    if (type & MEM_RELEASE) {
-        dpmi_free(g->handle);
-        g->size = 0;
-    } else if (type & MEM_DECOMMIT) {   /* the pages give their memory back */
-        u32 a = (u32)addr & ~0xFFFu;
-        if (!size && a == g->base)
-            size = g->size;
-        if (size > g->base + g->size - a) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
-        k32_commit(a, (u32)addr - a + size, 0);
+    u32 a = (u32)addr & ~0xFFFu;
+    if ((type != MEM_RELEASE || size) && (type != MEM_DECOMMIT || (!size && a != g->base))) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
     }
+    if (type == MEM_RELEASE) {
+        if (a != g->base)
+            return FALSE;               /* and no error is set, there too */
+        dpmi_free(g->handle);
+        region_end(g);
+        return TRUE;
+    }
+    if (!size)                          /* the pages give their memory back */
+        size = g->size;
+    if (size > g->base + g->size - (u32)addr)
+        return FALSE;                   /* the same */
+    k32_commit(a, (u32)addr - a + size, 0);
     return TRUE;
 }
 
-EXPORT BOOL WINAPI VirtualProtect(LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
+/* The protection is kept per page and shown again, but not enforced. All
+ * the pages must be committed. */
+EXPORT BOOL WINAPI VirtualProtect(LPVOID addr, SIZE_T n, DWORD prot, PDWORD old)
 {
-    (void)n;
-    if (prot & (PAGE_NOACCESS | PAGE_GUARD))
-        stack_guard_again((u32)a);
+    u32 a = (u32)addr & ~0xFFFu, left = ((u32)addr & 0xFFF) + n;
+    u8 page = prot_known(prot);
+    MEMORY_BASIC_INFORMATION mi;
+    DWORD was = 0;
+    if (!page || !n || left < n) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    left = (left >> 12) + ((left & 0xFFF) != 0);
+    for (u32 at = a, k = left, run; k; k -= run, at += run << 12) {
+        if (!VirtualQuery((LPCVOID)at, &mi, sizeof mi) || mi.State != MEM_COMMIT) {
+            SETERR(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        if (!was)
+            was = mi.Protect;
+        run = mi.RegionSize >> 12;
+        if (!run || run > k)
+            run = k;
+    }
+    struct region *g = region_of(a);
+    if (g && left <= (g->base + g->size - a) >> 12)
+        set_prot(g, a, left, page);
+    if (page == PAGE_NOACCESS)
+        stack_guard_again(a);
     if (old)
-        *old = PAGE_EXECUTE_READWRITE;
+        *old = was;
     return TRUE;
+}
+
+/* ReadFile counts every page of its buffer as written, before it looks at
+ * the handle: so does Windows 98 SE */
+void watch_touch(void *buf, u32 n)
+{
+    struct region *g = watches && n ? region_of((u32)buf) : NULL;
+    if (!g || !g->watch)
+        return;
+    u32 a = (u32)buf, end = g->base + g->size;
+    if (n < end - a)
+        end = a + n;
+    for (; a < end; a = (a & ~0xFFFu) + 0x1000)
+        __asm__ volatile("lock; orb $0, (%0)" : : "r"(a) : "memory", "cc");
 }
 
 /* The pages of a reservation made with MEM_WRITE_WATCH that were written
@@ -231,7 +363,7 @@ EXPORT UINT WINAPI GetWriteWatch(DWORD flags, PVOID addr, SIZE_T n, PVOID *at, U
     if (!count || !gran)
         return 0;
     if (!at)
-        return ERROR_INVALID_PARAMETER;
+        return *count ? ERROR_INVALID_PARAMETER : 0;
     if (!watched((u32)addr, n, &pages))
         return (UINT)-1;
     room = *count;
@@ -301,7 +433,7 @@ EXPORT SIZE_T WINAPI VirtualQueryEx(HANDLE h, LPCVOID a, PMEMORY_BASIC_INFORMATI
     return p ? query(p, a, mi, len) : 0;
 }
 
-/* like VirtualProtect: nothing of a page's protection changes */
+/* another process's pages: nothing of their protection changes */
 EXPORT BOOL WINAPI VirtualProtectEx(HANDLE h, LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
 {
     struct proc *p = proc_running(h, ERROR_INVALID_PARAMETER);
@@ -333,9 +465,11 @@ static SIZE_T query(struct proc *who, LPCVOID a, PMEMORY_BASIC_INFORMATION mi, S
         mi->RegionSize = b + s - p;
         mi->State = MEM_COMMIT;
         mi->Protect = mi->AllocationProtect = PAGE_EXECUTE_READWRITE;
-        if (g)
-            mi->Protect = mi->AllocationProtect = g->prot;
-        if ((g && !g->owner) || (!g && !m && (who == cur || p >= SHARED_ARENA))) {
+        if (g) {
+            mi->AllocationProtect = g->prot;
+            mi->Protect = page_prot(g, p);
+        }
+        if ((g && (!g->owner || who == cur)) || (!g && !m && (who == cur || p >= SHARED_ARENA))) {
             /* consecutive pages of the same commit state */
             u32 at = p, pages = mi->RegionSize >> 12, committed = 0;
             if (k32_have_vendor() && !k32_vcall(W98RW_QUERY_COMMIT, &at, &pages, &committed, NULL, NULL)) {
@@ -345,6 +479,12 @@ static SIZE_T query(struct proc *who, LPCVOID a, PMEMORY_BASIC_INFORMATION mi, S
                     mi->Protect = PAGE_NOACCESS;    /* Windows 98's answer (NT gives 0) */
                 }
             }
+        }
+        if (g && g->pages && mi->State == MEM_COMMIT) {     /* and of the same protection */
+            u32 n = 0x1000;
+            while (n < mi->RegionSize && page_prot(g, p + n) == mi->Protect)
+                n += 0x1000;
+            mi->RegionSize = n;
         }
         if (!g && !m)
             mi->Protect = mi->State == MEM_COMMIT ? PAGE_READWRITE : PAGE_NOACCESS, mi->AllocationProtect = PAGE_READWRITE;

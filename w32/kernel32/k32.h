@@ -66,6 +66,7 @@ void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
 struct k32_lname { u16 n; u16 c[255]; };
 u32 name_tail(const char *name);
+int no_floppy_b(const char *name);           /* path.c */
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 int lfn_last(const char *in, struct k32_lname *ln);
 
@@ -367,6 +368,7 @@ void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void obj_wake(void);                /* threads blocked on objects look again */
+void watch_touch(void *buf, u32 n);     /* mem.c: a read into memory with a write watch */
 int map_holds(u32 addr, u32 private);   /* mapping.c: a page of a view, not VirtualAlloc's */
 void k32_files_changed(void);       /* thread.c: change notifications fire (lfn_changed) */
 int k32_proc_alive(u32 pid);        /* proc.c */

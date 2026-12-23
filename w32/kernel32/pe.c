@@ -119,6 +119,8 @@ static int f_open(const char *path)
     u32 k = kio_open_ro(path);
     if (k)
         return (int)(k + KH);
+    if (no_floppy_b(path))
+        return -1;
     memcpy(xb, path, n + 1);
     struct rm r = { 0 };
     r.eax = 0x3D00;

@@ -185,7 +185,8 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `subst`, `levels`, `settings`, `fibers`)
+`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `subst`, `levels`,
+`settings`, `fibers`)
 run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -202,7 +203,27 @@ What SE does, beyond the documentation:
 - **Write watching** (`MEM_WRITE_WATCH`). `GetWriteWatch` counts the pages
   of the range that lie in the region, also when the range goes past its
   end. A commit cannot ask for watching, only the reserve can. The kernel
-  tells the pages by their dirty bit (vendor API 32Bh).
+  tells the pages by their dirty bit (vendor API 32Bh). `ReadFile` counts
+  every page of its buffer as written, even if it reads nothing or the
+  handle is bad.
+- **Protections** (group `protect`). SE keeps one of three for a page:
+  no access, read-only (also for the execute and execute-read ones) and
+  read-write. `PAGE_NOCACHE` is dropped. `PAGE_GUARD`, `PAGE_WRITECOPY`,
+  combinations and unknown bits fail with error 87, and so do unknown
+  types (`MEM_RESET`, `AT_ROUND_TO_PAGE`) and `VirtualProtect` on pages
+  that are not all committed. Committing a page again leaves its
+  protection. A reserve inside a reservation fails with error 8.
+  `VirtualFree` takes `MEM_RELEASE` without a size or `MEM_DECOMMIT`,
+  nothing else. We keep the protection of each page of a `VirtualAlloc`
+  region and show it in `VirtualQuery`, but
+  [do not enforce it](../PLAN.md#decisions).
+- **A drive that is not there** (group `drives`). Nearly every call gives
+  error 3. B: is different: with one floppy drive SE has no B:, and each
+  call has its own error, 15 or 5. DOS takes B: for A: there, asks on the
+  screen for the other diskette and waits for a key, which stops the
+  whole system. So KERNEL32 answers for B: itself (`no_floppy_b` in
+  `path.c`) and no such name reaches DOS. `LoadLibrary` of a file that is
+  missing gives 1157 on any drive.
 - **Named pipes.** With no network, a pipe of this computer cannot be
   opened (`ERROR_BAD_NETPATH`), nor waited for. The calls that take a
   pipe's handle check it and fail.
@@ -224,8 +245,9 @@ What SE does, beyond the documentation:
 - **`UTRegister`** returns 0, sets no error and clears the caller's thunk.
 - **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
 
-Known differences: `VirtualProtectEx` gives 40h as the old protection,
-because we do not keep it; the profile's path is `C:\WINDOWS` in capitals;
+Known differences: the protection of images, heaps and views of files is
+not kept (`VirtualProtect` checks what it is asked for, and an image
+shows 40h), nor is that of another process's pages; the profile's path is `C:\WINDOWS` in capitals;
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
 `SetSystemTime` in March was one hour earlier than what was set; a file
 opened for one program alone opens a second time, by either name of a
@@ -391,7 +413,7 @@ What SE's answers show, and what we do:
   (`thread_stack` in `thread.c`, vendor API 328h). The first access opens
   the two pages and 32 KiB below them (`stack_open`). The 32 KiB are our
   choice: our DLLs use more of the caller's stack than SE's.
-- `VirtualProtect` with `PAGE_NOACCESS` or `PAGE_GUARD` on a page of the
+- `VirtualProtect` with `PAGE_NOACCESS` on a page of the
   running thread's stack closes them again. C runtimes do that in
   `_resetstkoflw`. SE moves the guard down from that page as the stack
   grows; ours is always at the end.
