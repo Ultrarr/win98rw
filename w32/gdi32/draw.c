@@ -325,6 +325,10 @@ static u32 rop2_code(int rop2)
     return (t & 3) * 5 | (t >> 2) * 0x50;
 }
 
+static int uses_src(u32 code) { return ((code >> 2) ^ code) & 0x33; }
+/* the ROP2 of a ROP3 without a source */
+static int rop2_of(u32 code) { return (int)((code & 3) | (code >> 2 & 12)) + 1; }
+
 const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y)
 {
     if (r && rc_in(r, x, y))
@@ -425,7 +429,8 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
     struct surf *s = d->s;
     int copy8 = rop2 == R2_COPYPEN && s->bpp == 8;
-    int hw = (drv_on && !screen_away && s->is_screen && copy8) || (accel_on && s->is_screen && rop2 == R2_COPYPEN);
+    int drv = s->is_screen && drv_can(rop2_code(rop2), 0);
+    int hw = drv || (!drv_on && accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
     if (hw)
@@ -446,11 +451,7 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
         if (!rc_and(&x, &d->eff.r[i], rc))
             continue;
         if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= 64)) {
-            if (drv_on) {
-                drv_fill(&x, v);
-                continue;
-            }
-            if (accel_fill(&x, v))
+            if (drv ? drv_fill(&x, v, rop2_code(rop2)) : accel_fill(&x, v))
                 continue;
         }
         if (hw)
@@ -588,6 +589,15 @@ void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f)
     }
 }
 
+/* the pixel of a pattern's bitmap that lies at (x, y) */
+static u32 pattern_px(struct dc *d, const struct brush_fill *f, int x, int y)
+{
+    int tx = (int)((unsigned)x - d->org_x - f->x);
+    int ty = (int)((unsigned)y - d->org_y - f->y);
+    struct surf *p = f->pattern;
+    return px_get(p, (tx % p->w + p->w) % p->w, (ty % p->h + p->h) % p->h);
+}
+
 static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
 {
     if (!f->pattern && !f->dither)
@@ -599,8 +609,7 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
     if (f->dither)
         return f->tile[(ty & 3) * 4 + (tx & 3)];
     struct surf *p = f->pattern;
-    int px = (tx % p->w + p->w) % p->w, py = (ty % p->h + p->h) % p->h;
-    u32 v = px_get(p, px, py);
+    u32 v = pattern_px(d, f, x, y);
     if (p->bpp == 1)
         return hatch_color(d, v ? d->bk : d->text);
     return px_color(d->s, px_rgb(p, v));
@@ -741,13 +750,69 @@ void shape_rect(struct dc *d, const RECT *rc, HBRUSH hb)
     fill_brush(d, rc, &f, 0xF0, NULL);
 }
 
+/* The brush as the 8 x 8 pixels that a display driver takes, where they
+ * lie on the screen: 0, it does not repeat after 8 or has gaps. */
+static int brush_tile(struct dc *d, const struct brush_fill *f, u32 px[64])
+{
+    if (f->gaps || (f->pattern && ((8 % f->pattern->w) || (8 % f->pattern->h))))
+        return 0;
+    u32 ink[2];
+    int mono = f->pattern && f->pattern->bpp == 1;
+    if (mono) {                         /* look its two colours up once */
+        ink[0] = hatch_color(d, d->text);
+        ink[1] = hatch_color(d, d->bk);
+    }
+    for (int i = 0; i < 64; i++)
+        px[i] = mono ? ink[pattern_px(d, f, i & 7, i >> 3)] : brush_px(d, f, i & 7, i >> 3);
+    return 1;
+}
+
+/* the smallest rectangle for which a pattern is worth the driver's call */
+#define TILE_ROWS 8
+#define TILE_PIXELS 256
+
+/* The parts of rc that the display driver fills; the others are left in
+ * *rest. 1: nothing is left. */
+static int fill_driver(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct rl *rest)
+{
+    u32 px[64];
+    int ready = 0;
+    rest->n = 0;
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT x;
+        if (!rc_and(&x, &d->eff.r[i], rc))
+            continue;
+        int h = x.bottom - x.top;
+        if (h >= TILE_ROWS && h * (x.right - x.left) >= TILE_PIXELS && drv_can(code, 1)) {
+            if (!ready)
+                ready = brush_tile(d, f, px) ? 1 : -1;
+            if (ready > 0) {
+                cursor_hide();
+                if (drv_tile(&x, px, code))
+                    continue;
+            }
+        }
+        rest->r[rest->n++] = x;
+    }
+    return !rest->n;
+}
+
 static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct part *part)
 {
     if (f->empty && (code == 0xF0 || code == 0x5A))
         return;
-    if (code == 0xF0 && !f->pattern && !f->dither) {
-        fill_rect(d, rc, f->solid, R2_COPYPEN);
+    int plain = !f->pattern && !f->dither && !f->gaps, no_source = !uses_src(code);
+    if (plain && (code == 0xF0 || (d->s->is_screen && no_source && drv_can(code, 0)))) {
+        fill_rect(d, rc, f->solid, rop2_of(code));
         return;
+    }
+    static struct rl rest;              /* no turn is given before it is used up */
+    const struct rl *todo = &d->eff;
+    if (!plain && d->s->is_screen && no_source && drv_can(code, 1)) {
+        if (fill_driver(d, rc, f, code, &rest))
+            return;
+        todo = &rest;
+        part = NULL;                    /* only what is small is left, or the driver's first refusals */
     }
     begin(d);
     struct rop r;
@@ -764,9 +829,9 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
             lo = hi;
         band.top = top;
         band.bottom = bottom;
-        for (int i = 0; i < d->eff.n; i++) {
+        for (int i = 0; i < todo->n; i++) {
             RECT x;
-            if (!rc_and(&x, &d->eff.r[i], &band))
+            if (!rc_and(&x, &todo->r[i], &band))
                 continue;
             for (int y = x.top; y < x.bottom; y++)
                 brush_row(d, f, &r, x.left, y, x.right - x.left);
@@ -970,7 +1035,7 @@ EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
             d = fl.t.d;
             fl.key = dc_color(d, c);
             fl.r = NULL;
-            prepare_brush(d, d->brush, &f);
+            prepare_shape(d, d->brush, &f);
         }
     }
     #undef DONE

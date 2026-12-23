@@ -3,7 +3,6 @@
 
 /* ------------------------------------------------------------------ blits */
 
-static int uses_src(u32 code) { return ((code >> 2) ^ code) & 0x33; }
 static int uses_brush(u32 code) { return ((code >> 4) ^ code) & 0x0F; }
 
 /* The unstretched blits with the raster operations icons, masks and
@@ -294,6 +293,10 @@ static u32 convert16(struct surf *src, struct surf *dst, u32 value, int simple)
     return ((value & 0x7FE0) << 1) | (value & 31) | (simple ? 0 : value & 32);
 }
 
+/* one row of a stretched picture, packed as it goes to the surface (no turn
+ * is given while it is in use) */
+static u32 stretch_line[8192 / 4];
+
 static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, int dh,
                       struct surf *src, int sx, int sy, int sw, int sh,
                       u32 code, const struct brush_fill *brush, int same, int flags)
@@ -320,6 +323,12 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
     if (direct && clip->left == dx && sw > dw)
         first = (sw - 1 - dw / 2) / dw;
     int repeat = direct && (clip->left & 1);
+    /* A plain copy from elsewhere: a row is made once and stored as often
+     * as it repeats, a pixel is converted once. */
+    int bypp = dd->s->bpp / 8;
+    int whole = code == 0xCC && !same && !combine && !(flags & SHARED_DIB) && !carry &&
+                sx >= 0 && sx + sw <= src->w && (clip->right - clip->left) * bypp <= (int)sizeof stretch_line;
+    int made = -1;
     for (int i = 0; i < clip->bottom - clip->top; i++, blit_advance(&v, dh)) {
         int y = up ? clip->bottom - 1 - i : clip->top + i;
         int yy = sy + v.pos;
@@ -328,6 +337,27 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
         const u8 *s = row(src, yy);
         u8 *d = row(dd->s, y);
         struct blit_axis u = start;
+        if (whole) {
+            int n = clip->right - clip->left, last = -1;
+            u32 value = 0, old = 0;
+            for (int k = made == yy ? n : 0; k < n; k++) {
+                int leading = k <= repeat;
+                if (!leading)
+                    blit_advance(&u, dw);
+                int col = leading ? first : u.pos;
+                if (col != last) {
+                    u32 v = transfer_pixel(s, sx + (mirror & MIRROR_X ? sw - 1 - col : col), src->bpp);
+                    if (v != old || last < 0)
+                        value = convert ? convert16(src, dd->s, v, simple) : v & mask;
+                    old = v;
+                    last = col;
+                }
+                pack_put((u8 *)stretch_line, k, bypp, value);
+            }
+            made = yy;
+            memcpy(d + clip->left * bypp, stretch_line, (unsigned)(n * bypp));
+            continue;
+        }
         int paired = (flags & SHARED_DIB) && s == d;
         u16 even = 0;
         u32 prev = carry ? previous_rgb16(src, sx, sy, sw, sh, dw, dh, clip->left - dx,
@@ -378,17 +408,23 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
  * band to end, and all the clip rectangles are done as far. */
 #define BAND_PIXELS 1024
 
-/* Whether a call may stop between its rows: only where no row reads what
- * another one wrote. */
-static struct part *part_of(struct part *p, struct surf *dst, struct surf *src)
+/* whether two surfaces have memory in common */
+static int blit_shared(const struct surf *dst, const struct surf *src)
 {
-    if (!p || src == dst)
-        return NULL;
+    if (src == dst)
+        return 1;
     const u8 *a = dst->bits, *b = src->bits;
     u32 an = (u32)(iabs(dst->pitch) * dst->h), bn = (u32)(iabs(src->pitch) * src->h);
     if (dst->pitch < 0) a += (dst->h - 1) * dst->pitch;
     if (src->pitch < 0) b += (src->h - 1) * src->pitch;
-    return a < b + bn && b < a + an ? NULL : p;
+    return a < b + bn && b < a + an;
+}
+
+/* Whether a call may stop between its rows: only where no row reads what
+ * another one wrote. */
+static struct part *part_of(struct part *p, struct surf *dst, struct surf *src)
+{
+    return p && !blit_shared(dst, src) ? p : NULL;
 }
 
 /* The next band of the rows dy..dy+dh: from *top up to the bottom that is
@@ -401,10 +437,16 @@ static int band_first(struct dc *d, int dy, int dh, const struct part *p, int *e
     *end = imin(dy + dh, box.bottom);
     return imax(dy + p->rows, box.top);
 }
-static int band_next(int top, int end, int dw)
+static int band_next(int top, int end, int dw, int pixels)
 {
-    int n = dw < BAND_PIXELS ? BAND_PIXELS / dw : 1;
+    int n = imax(1, pixels / dw);
     return end - top > n ? top + n : end;
+}
+/* the same time in a stretch: a pixel that is repeated costs next to nothing */
+static int stretch_band(int dw, int dh, int sw, int sh)
+{
+    int n = BAND_PIXELS * imin(imax(1, dw / sw), 8);
+    return imin(n * imin(imax(1, dh / sh), 8), BAND_ROWS);
 }
 /* after the rows up to bottom: 1, stop here */
 static int band_stop(struct part *p, int dy, int bottom, int end)
@@ -452,6 +494,68 @@ static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int
         blit(d, dx, dy, dw, dh, d->s, d, sx, sy, dw, dh, rop, NULL);
     }
     rl_copy(&d->eff, &all);
+}
+
+/* how a blit makes a source pixel one of the surface it draws on */
+struct blit_conv {
+    struct dc *dd;
+    struct surf *src;
+    const u32 *map;             /* by index, NULL: none */
+    int raw, own;               /* the same pixels; the DC's own palette */
+    u32 raw_mask;
+    COLORREF bk;                /* the source's background: white in a 1-bit surface */
+};
+static u32 blit_value(const struct blit_conv *c, u32 v)
+{
+    struct surf *src = c->src, *ds = c->dd->s;
+    if (c->raw) return v & c->raw_mask;
+    if (c->map) return c->map[v];
+    if (ds->bpp == 1) return px_rgb(src, v) == c->bk ? 1 : 0;
+    if (src->bpp == 16 && ds->bpp >= 24) return blt_rgb16(src, v);
+    if (c->own) return pal_screen_index(c->dd->pal, px_rgb(src, v));
+    return bmp_color(ds, px_rgb(src, v), 0);
+}
+
+/* The pixels x->left.. of a stretched row into stretch_line, each source
+ * pixel read and converted once. The answer is how many there are, *skip
+ * how many before them lie outside the source (as do all after them). */
+static int stretch_row(const struct blit_conv *c, const RECT *x, int sx, int syy, struct blit_axis u, int dw, int *skip)
+{
+    int bypp = c->dd->s->bpp / 8, last = -1, n = 0;
+    u32 v = 0;
+    *skip = 0;
+    for (int i = x->left; i < x->right; i++, blit_advance(&u, dw)) {
+        int sxx = sx + u.pos;
+        if (sxx < 0 || sxx >= c->src->w) {
+            if (n)
+                break;
+            ++*skip;
+            continue;
+        }
+        if (sxx != last)
+            v = blit_value(c, px_get(c->src, last = sxx, syy));
+        pack_put((u8 *)stretch_line, n++, bypp, v);
+    }
+    return n;
+}
+
+/* stretch_line's n pixels to (x, y) */
+static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *rop, const struct brush_fill *f)
+{
+    int bypp = dd->s->bpp / 8, most = PACKED / bypp;
+    u8 *q = row(dd->s, y) + x * bypp;
+    const u8 *s = (const u8 *)stretch_line;
+    u32 brush[PACKED / 4];
+    if (rop->code == 0xCC) {
+        memcpy(q, s, (unsigned)(n * bypp));
+        return;
+    }
+    for (int off = 0; off < n; off += most) {
+        int k = imin(n - off, most);
+        if (f)
+            brush_pack(dd, f, x + off, y, k, bypp, (u8 *)brush);
+        rop_bytes(q + off * bypp, f ? (u8 *)brush : s + off * bypp, s + off * bypp, k * bypp, rop, bypp == 4 ? 0xFFFFFF : ~0u);
+    }
 }
 
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
@@ -519,7 +623,6 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 map[i] = bmp_color(ds, px_rgb(src, (u32)i), 1);
         }
     }
-    COLORREF sbk = sdc ? sdc->bk : RGB(255, 255, 255);
     struct brush_fill f;
     int with_brush = uses_brush(code);
     if (with_brush)
@@ -530,6 +633,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     /* The Win98 stretch path feeds colour bits to the raster operation.
      * A plain copy or an unscaled blit keeps the spare bit of RGB555. */
     u32 raw_mask = stretch && code != 0xCC && src->bpp == 16 && src->gmask == 0x03E0 ? 0x7FFF : ~0u;
+    struct blit_conv conv = { dd, src, use_map && !raw ? map : NULL, raw, own, raw_mask, sdc ? sdc->bk : RGB(255, 255, 255) };
     /* overlapping copies on one surface go in the right direction */
     int back_y = src == ds && dy > sy, back_x = src == ds && dx > sx;
     /* Unscaled rows share the same horizontal clipping. Skip the
@@ -562,10 +666,12 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         else if (!rows || sdc != dd || dd->eff.n != 1)
             part = NULL;
     }
+    int lines = !rows && ds->bpp >= 8 && dd->s->w * (ds->bpp / 8) <= (int)sizeof stretch_line && !blit_shared(ds, src);
+    int made_for = -1, made_y = 0, made_n = 0, made_skip = 0;
     while (lo < hi) {
         int top = lo, bottom = hi;
         if (part)
-            band_take(&lo, &hi, up, dw, rows ? BAND_ROWS : BAND_PIXELS, &top, &bottom);
+            band_take(&lo, &hi, up, dw, rows ? BAND_ROWS : lines ? stretch_band(dw, dh, sw, sh) : BAND_PIXELS, &top, &bottom);
         else
             lo = hi;
         for (int i = 0; i < dd->eff.n; i++) {
@@ -596,6 +702,13 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                         continue;
                     if (copy)
                         memmove(row(ds, y) + a * bytes, row(src, syy) + sa * bytes, (unsigned)((b - a) * bytes));
+                    else if (code == 0xCC && !quick)    /* a palette's colours in 24 bits */
+                        for (int k = 0; k < b - a; k += ROW_CHUNK) {
+                            u32 v[ROW_CHUNK];
+                            int m = imin(b - a - k, ROW_CHUNK);
+                            src_pixels(src, syy, sa + k, m, map, v);
+                            px_row_put(ds, y, a + k, m, v);
+                        }
                     else if (quick)
                         blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
                     else
@@ -610,19 +723,22 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 int syy = sy + v.pos;
                 if (syy < 0 || syy >= src->h)
                     continue;
+                if (lines) {
+                    if (made_for != i || made_y != syy) {
+                        made_n = stretch_row(&conv, &x, sx, syy, first_x, dw, &made_skip);
+                        made_for = i;
+                        made_y = syy;
+                    }
+                    stretch_put(dd, x.left + made_skip, y, made_n, &r3, with_brush ? &f : NULL);
+                    continue;
+                }
                 struct blit_axis u = first_x;
                 for (int xi = 0; xi < x.right - x.left; xi++, blit_advance(&u, dw)) {
                     int xx = back_x ? x.right - 1 - xi : x.left + xi;
                     int sxx = sx + u.pos;
                     if (sxx < 0 || sxx >= src->w)
                         continue;
-                    u32 sv = px_get(src, sxx, syy), s;
-                    if (raw) s = sv & raw_mask;
-                    else if (use_map) s = map[sv];
-                    else if (ds->bpp == 1) s = px_rgb(src, sv) == sbk ? 1 : 0;
-                    else if (src->bpp == 16 && ds->bpp >= 24) s = blt_rgb16(src, sv);
-                    else if (own) s = pal_screen_index(dd->pal, px_rgb(src, sv));
-                    else s = bmp_color(ds, px_rgb(src, sv), 0);
+                    u32 s = blit_value(&conv, px_get(src, sxx, syy));
                     if (code != 0xCC) {
                         u32 p = with_brush ? brush_px(dd, &f, xx, y) : 0;
                         s = rop_do(&r3, p, s, px_get(ds, xx, y)) & m;
@@ -713,7 +829,7 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     if (part)
         top = band_first(d, dy, dh, part, &end);
     for (; top < end; top = bottom) {
-        bottom = part ? band_next(top, end, dw) : end;
+        bottom = part ? band_next(top, end, dw, stretch_band(dw, dh, sw, sh)) : end;
         to.top = top;
         to.bottom = bottom;
         for (int i = 0; i < d->eff.n; i++) {
