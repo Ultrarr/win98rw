@@ -40,6 +40,12 @@ struct devbmp {
 static struct devbmp copies[COPIES], scratch;
 static u32 uses;                    /* of all the copies */
 static int scratch_refused;
+/* Drivers whose bitmaps are no use here, although they have RC_DEVBITS:
+ * they refuse all (MediaGX, V2200), leave them in our memory (Millennium)
+ * or have them at a pitch of their own (Rage 128). After TRIES in a row
+ * without a single good one GDI32 stops asking at this depth and pitch. */
+#define TRIES 8
+static int unfit, fits, tried_bpp, tried_pitch;
 
 static DWORD dd_pid[8];             /* the programs that use DirectDraw */
 static int dd_n;
@@ -132,20 +138,34 @@ static int ddraw_used(void)
         if (p)
             CloseHandle(p);
     }
-    if (!dd_n)
+    if (!dd_n) {
         drv_ddraw_ends();
+        unfit = 0;                      /* the memory was DirectDraw's */
+    }
     return dd_n;
+}
+
+static int no_use(void)
+{
+    if (tried_bpp != screen.bpp || tried_pitch != screen.pitch) {
+        tried_bpp = screen.bpp;
+        tried_pitch = screen.pitch;
+        unfit = fits = 0;
+    }
+    return !fits && unfit >= TRIES;
 }
 
 /* May operation code (a ROP3's) go through video memory now? */
 int drv_can_src(u32 code)
 {
+    if (no_use())
+        return 0;
     return drv_on && !screen_away && !drv_banked && !dd_owned && (code & 15) == code >> 4 && rops[code & 15] &&
            refused[code & 15] < ENGINE_MAX && drv_devbits() && !ddraw_used();
 }
 
 /* a bitmap w x h in video memory; 0: no room, or not for such a one */
-static int make(struct devbmp *b, int w, int h)
+static int make_one(struct devbmp *b, int w, int h)
 {
     u32 size = drv_bitmap(w, h, 0);
     if (!size || size == 0x80000000u)
@@ -172,6 +192,17 @@ static int make(struct devbmp *b, int w, int h)
     if (b->v.bits)
         return 1;
     drop(b);
+    return 0;
+}
+
+static int make(struct devbmp *b, int w, int h)
+{
+    if (no_use())
+        return 0;
+    if (make_one(b, w, h))
+        return fits = 1;
+    if (!fits && ++unfit == TRIES)
+        dbgout("gdi: no use for the display driver's bitmaps\n");
     return 0;
 }
 

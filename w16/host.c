@@ -553,22 +553,69 @@ const struct w16known *w16_known_name(const char *mod, const char *name)
 /* RETF n for entries that pop a count only known when called
  * (CallProc32W): the handler sets w16_pop */
 int w16_pop = -1;
-static u16 retf_at[128];
+static u16 retf_at[256];
 
 static u16 retf_stub(u16 n)
 {
-    if (n & 3 || n / 4 >= 128)
+    if (n & 1 || n / 2 >= 256)
         return 0;
-    if (!retf_at[n / 4]) {
+    if (!retf_at[n / 2]) {
         if (thunk_next + 4 > THUNK_SIZE)
             return 0;
         u8 *p = thunk + thunk_next;
         p[0] = 0xCA;
         put16(p + 1, n);
-        retf_at[n / 4] = (u16)thunk_next;
+        retf_at[n / 2] = (u16)thunk_next;
         thunk_next += 4;
     }
-    return retf_at[n / 4];
+    return retf_at[n / 2];
+}
+
+/* CLC or STC, then RETF: for DOS3Call, whose callers test the carry flag
+ * as after INT 21h. The handler sets w16_carry. */
+int w16_carry = -1;
+static u16 carry_stub(int cf)
+{
+    static u16 at[2];
+    if (!at[cf]) {
+        if (thunk_next + 4 > THUNK_SIZE)
+            return 0;
+        u8 *p = thunk + thunk_next;
+        p[0] = cf ? 0xF9 : 0xF8;
+        p[1] = 0xCB;
+        at[cf] = (u16)thunk_next;
+        thunk_next += 4;
+    }
+    return at[cf];
+}
+
+/* The entry C16ThkSL01's rewritten stubs jump to (win16-thunks.md 6.5):
+ * at 0 the plain entry (EAX = 0, EDX = the connection), at 35h the one
+ * Rendition's CSVERITE.DLL makes its own stub for: EAX = the flat target
+ * table, which our function gets as EAX = -1, EDX = the table. to: the
+ * thunk of KERNEL.631 in the same segment. 0 when the segment is full. */
+u16 w16_sl01_code(u16 to)
+{
+    static u16 at;
+    if (!at) {
+        if (thunk_next + 0x40 > THUNK_SIZE)
+            return 0;
+        static const u8 direct[] = { 0x66, 0x8B, 0xD0,          /* mov edx, eax */
+                                     0x66, 0x83, 0xC8, 0xFF };  /* or eax, -1 */
+        u8 *p = thunk + thunk_next;
+        u16 rel;
+        memset(p, 0x90, 0x40);
+        p[0] = 0xE9;                                            /* jmp near to */
+        rel = (u16)(to - (thunk_next + 3));
+        memcpy(p + 1, &rel, 2);
+        memcpy(p + 0x35, direct, sizeof direct);
+        p[0x35 + sizeof direct] = 0xE9;
+        rel = (u16)(to - (thunk_next + 0x35 + sizeof direct + 3));
+        memcpy(p + 0x36 + sizeof direct, &rel, 2);
+        at = (u16)thunk_next;
+        thunk_next += 0x40;
+    }
+    return at;
 }
 
 /* The thunk saved the Win16 segments before switching to flat selectors.
@@ -640,6 +687,12 @@ void w16_dispatch(u32 sp, u32 ss)
         if (r2)
             w16_jret[0] = r2;
         w16_pop = -1;
+    }
+    if (w16_carry >= 0) {
+        u16 r2 = carry_stub(w16_carry);
+        if (r2)
+            w16_jret[0] = r2;
+        w16_carry = -1;
     }
 }
 
@@ -800,6 +853,11 @@ EXCEPTION_DISPOSITION __attribute__((used, cdecl)) w16_try_handler(EXCEPTION_REC
         return ExceptionContinueSearch;
     struct try_frame *t = frame;
     dbgout("w16: exception %x at %x:%x, the call is given up\n", rec->ExceptionCode, ctx->SegCs & 0xFFFF, ctx->Eip);
+    if (w16_trace)
+        dbgout("w16:   address %x, eax %x ebx %x ecx %x edx %x esi %x edi %x ebp %x esp %x, ds %x es %x fs %x gs %x\n",
+               rec->NumberParameters > 1 ? rec->ExceptionInformation[1] : 0, ctx->Eax, ctx->Ebx, ctx->Ecx, ctx->Edx,
+               ctx->Esi, ctx->Edi, ctx->Ebp, ctx->Esp, ctx->SegDs & 0xFFFF, ctx->SegEs & 0xFFFF, ctx->SegFs & 0xFFFF,
+               ctx->SegGs & 0xFFFF);
     RtlUnwind(frame, NULL, rec, 0);
     ctx->Esp = t->esp;
     ctx->Ebp = t->ebp;

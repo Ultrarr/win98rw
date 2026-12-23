@@ -43,6 +43,11 @@ static DDHAL_DDCALLBACKS vcb;           /* the vendor's tables, flat */
 static DDHAL_DDSURFACECALLBACKS vsurf;
 static DWORD calls;                     /* HAL calls handled, for W98RW_DDTRACE */
 static DWORD hal_caps;                  /* the driver's own DDCAPS_* */
+/* The driver described no heap at all: every surface, the primary
+ * included, gets its memory from the driver's CreateSurface (Rendition's
+ * drivers; docs/cleanroom/ddhal.md, "A driver without heaps"). */
+static int own_vram;
+static LPDDHAL_GETAVAILDRIVERMEMORY avail_memory;
 
 int native_active(void) { return active; }
 struct surface *native_client;
@@ -71,7 +76,7 @@ static void clear_placement(struct surface *s)
 void native_release(struct surface *s)
 {
     LPDDHALSURFCB_DESTROYSURFACE f = VSURF(DestroySurface, SURFCB32_DESTROYSURFACE);
-    s->native_mem = 0;
+    s->native_mem = s->hal_seen = 0;
     if (f && !dd_detaching) {
         DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
         struct surface *prev = native_client;
@@ -83,6 +88,32 @@ void native_release(struct surface *s)
     clear_placement(s);
 }
 
+/* the driver's CreateSurface can be asked for memory */
+static int can_make(void)
+{
+    return own_vram || (dd_gbl.vmiData.dwNumHeaps && (dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR));
+}
+
+static int claim(struct surface *owner, struct surface *s, DWORD size)
+{
+    if (own_vram)                       /* the driver's own bookkeeping */
+        return s->gbl.fpVidMem > (FLATPTR)disp.fb && s->gbl.fpVidMem + size > s->gbl.fpVidMem;
+    return vram_claim(owner, s, s->gbl.fpVidMem, size);
+}
+
+/* The driver's CreateSurface noted the surface (its dwReserved1) and left
+ * the memory to DirectDraw: DestroySurface ends the note. */
+void native_forget(struct surface *s)
+{
+    LPDDHALSURFCB_DESTROYSURFACE f = VSURF(DestroySurface, SURFCB32_DESTROYSURFACE);
+    s->hal_seen = 0;
+    if (f && !dd_detaching) {
+        DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
+        f(&d);
+    }
+    s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
+}
+
 static int claim_rows(struct surface *owner, struct surface *s)
 {
     LONG pitch = s->gbl.lPitch;
@@ -92,9 +123,9 @@ static int claim_rows(struct surface *owner, struct surface *s)
     /* A FourCC whose layout DirectDraw does not know: the driver vouches
      * for the size, the block must still belong to this surface. */
     if ((pf->dwFlags & DDPF_FOURCC) && !yuv_bits(pf))
-        return s->gbl.fpVidMem && pitch > 0 && vram_claim(owner, s, s->gbl.fpVidMem, 1);
+        return s->gbl.fpVidMem && pitch > 0 && claim(owner, s, 1);
     return s->gbl.fpVidMem && size && (DWORD)pitch >= row_bytes(s->desc.dwWidth, pf) &&
-           vram_claim(owner, s, s->gbl.fpVidMem, size);
+           claim(owner, s, size);
 }
 
 /* One CreateSurface for the whole ring. The driver already owns
@@ -105,8 +136,7 @@ HRESULT native_chain(struct surface *root)
     if (primary && (!(native.caps.ddsCaps.dwCaps & DDSCAPS_FLIP) || !VSURF(Flip, SURFCB32_FLIP)))
         return DDERR_NOFLIPHW;
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
-    if ((!make && !primary) || !dd_gbl.vmiData.dwNumHeaps ||
-        !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
+    if ((!make && !primary) || !can_make())
         return primary ? DDERR_NOFLIPHW : DDERR_NOOVERLAYHW;
     DDSURFACEDESC desc = { 0 };
     desc.dwSize = sizeof desc;
@@ -182,6 +212,55 @@ HRESULT native_chain(struct surface *root)
     }
     calls++;
     return DD_OK;
+}
+
+/* A single primary: the driver owns its page already, but a driver
+ * without heaps keeps a record of its own for every surface it is shown
+ * and Lock and Blt look it up. */
+void native_primary(struct surface *s)
+{
+    LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
+    if (!make || s->native_mem)
+        return;
+    DDSURFACEDESC desc = { 0 };
+    desc.dwSize = sizeof desc;
+    desc.dwFlags = DDSD_CAPS;
+    desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, 0, DD_OK, NULL };
+    if (can && can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
+        return;
+    LPDDRAWI_DDRAWSURFACE_LCL list[] = { &s->lcl };
+    DDHAL_CREATESURFACEDATA d = { &dd_gbl, &desc, list, 1, DD_OK, NULL };
+    DWORD r = make(&d);
+    dbgout("ddraw: primary made by the driver: %u, %x, at %x, pitch %d, reserved %x\n", r, d.ddRVal,
+           (DWORD)s->gbl.fpVidMem, s->gbl.lPitch, (DWORD)s->lcl.dwReserved1);
+    if (SUCCEEDED(d.ddRVal)) {          /* handled or not, the record is there */
+        s->native_mem = 1;
+        calls++;
+    } else {
+        clear_placement(s);
+    }
+    s->gbl.fpVidMem = (FLATPTR)disp.fb;
+    s->gbl.lPitch = disp.pitch;
+}
+
+/* GetAvailDriverMemory: the memory a driver manages itself, beside the
+ * heaps it described */
+void native_vidmem(DWORD caps, DWORD *total, DWORD *freeb)
+{
+    if (!active || !avail_memory)
+        return;
+    DDHAL_GETAVAILDRIVERMEMORYDATA d;
+    memset(&d, 0, sizeof d);
+    d.lpDD = &dd_gbl;
+    d.DDSCaps.dwCaps = caps;
+    d.GetAvailDriverMemory = avail_memory;
+    if (avail_memory(&d) != DDHAL_DRIVER_HANDLED || FAILED(d.ddRVal))
+        return;
+    dbgout("ddraw: GetAvailDriverMemory(%x): total %u, free %u\n", caps, d.dwTotal, d.dwFree);
+    *total += d.dwTotal;
+    *freeb += d.dwFree;
 }
 
 HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags)
@@ -327,8 +406,7 @@ HRESULT native_place(struct surface *s)
     if (alpha)
         declined = type == DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
     if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY &&
-                  type != DDSCAPS_ZBUFFER && type != DDSCAPS_TEXTURE) ||
-        !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
+                  type != DDSCAPS_ZBUFFER && type != DDSCAPS_TEXTURE) || !can_make())
         return declined;
 
     BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
@@ -393,9 +471,15 @@ HRESULT native_place(struct surface *s)
         if (r == DDHAL_DRIVER_HANDLED && FAILED(d.ddRVal) && d.ddRVal != DDERR_UNSUPPORTED)
             hr = d.ddRVal;
     }
+    DWORD note = s->gbl.dwReserved1, lnote = s->lcl.dwReserved1;
     s->gbl = old_gbl;
     s->lcl = old_lcl;
     s->more = old_more;
+    if (r == DDHAL_DRIVER_NOTHANDLED && SUCCEEDED(d.ddRVal) && hr == S_FALSE && (note || lnote)) {
+        s->gbl.dwReserved1 = note;
+        s->lcl.dwReserved1 = lnote;
+        s->hal_seen = 1;
+    }
     return hr;
 }
 
@@ -407,6 +491,8 @@ void native_leave_mode(void)
         for (struct surface *s = dd->surfaces; s; s = s->next)
             if (s->native_mem)
                 native_release(s);
+            else if (s->hal_seen)
+                native_forget(s);
     active = 0;
 }
 
@@ -754,14 +840,14 @@ void native_resume(void)
         active = 1;
 }
 
-/* GetDriverInfo(GUID_MiscellaneousCallbacks) -> UpdateNonLocalHeap with
- * the heap's index in dd_gbl's list and its two addresses. */
-static void tell_nonlocal_heap(void)
+/* GetDriverInfo(GUID_MiscellaneousCallbacks) */
+static DDHAL_DDMISCELLANEOUSCALLBACKS misc;
+static void ask_misc(void)
 {
+    memset(&misc, 0, sizeof misc);
+    avail_memory = NULL;
     if (!(hal.dwFlags & DDHALINFO_GETDRIVERINFOSET) || !hal.GetDriverInfo)
         return;
-    DDHAL_DDMISCELLANEOUSCALLBACKS misc;
-    memset(&misc, 0, sizeof misc);
     misc.dwSize = sizeof misc;
     DDHAL_GETDRIVERINFODATA q;
     memset(&q, 0, sizeof q);
@@ -770,8 +856,17 @@ static void tell_nonlocal_heap(void)
     q.dwExpectedSize = sizeof misc;
     q.lpvData = &misc;
     q.dwContext = dd_gbl.dwReserved3;
-    if (hal.GetDriverInfo(&q) != DDHAL_DRIVER_HANDLED || q.ddRVal != DD_OK ||
-        !(misc.dwFlags & DDHAL_MISCCB32_UPDATENONLOCALHEAP) || !misc.UpdateNonLocalHeap)
+    if (hal.GetDriverInfo(&q) != DDHAL_DRIVER_HANDLED || q.ddRVal != DD_OK)
+        misc.dwFlags = 0;
+    if (misc.dwFlags & DDHAL_MISCCB32_GETAVAILDRIVERMEMORY)
+        avail_memory = misc.GetAvailDriverMemory;
+}
+
+/* UpdateNonLocalHeap with the heap's index in dd_gbl's list and its two
+ * addresses. */
+static void tell_nonlocal_heap(void)
+{
+    if (!(misc.dwFlags & DDHAL_MISCCB32_UPDATENONLOCALHEAP) || !misc.UpdateNonLocalHeap)
         return;
     const VIDMEM *v = agp_heap();
     const DWORD *h = (const DWORD *)v->lpHeap;    /* VMEMHEAP: fpGARTLin at 5, fpGARTDev at 6 */
@@ -904,10 +999,12 @@ int native_init(void)
         dd_gbl.dwReserved3 = driver_context;
         accepted = 1;
     }
+    ask_misc();
     /* A nonlocal heap template: DirectDraw reserves it through the GART
      * and tells the driver where it is. Without one the runtime turns
      * the driver's nonlocal caps off, as the DDK describes. */
     DWORD nl_caps2 = 0, nl_ddscaps = 0;
+    own_vram = !hal.vmiData.dwNumHeaps && (vcb.dwFlags & CB32_CREATESURFACE) && vcb.CreateSurface;
     agp_release();
     if (hal.ddCaps.dwCaps2 & DDCAPS2_NONLOCALVIDMEM)
         for (DWORD i = 0; i < hal.vmiData.dwNumHeaps; i++) {

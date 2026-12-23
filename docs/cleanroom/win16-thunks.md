@@ -138,7 +138,7 @@ the DLL is loaded.
 **KERNEL**: as for display drivers, plus `GetCurrentTask` (36, the
 selector of a task database, one per thread, below), `LoadLibrary` (95) also finding
 built-in modules by file name (`WIN87EM.DLL`), `DOS3Call` (102, the same
-service as INT 21h below, the carry flag not returned).
+service as INT 21h below; Rendition's CSTHUNK.DLL tests its carry flag).
 
 A task handle is the selector of a task database, and drivers read it:
 S3's Savage4 driver (`S3_8.DRV`) looks at the running program's name to
@@ -395,10 +395,13 @@ So `C16ThkSL01` starts with the stack of the call to the exported
 function: its far return address, then its Pascal arguments.
 
 **`ThunkConnect16`, "SL01", `DLL_PROCESS_ATTACH`:** if `fpData` is 0,
-make the connection (our layout: the first dword is the target table's
-flat address, 0 until connected; then what `C16ThkSL01` needs: the API
+make the connection (our layout, `struct sl_conn`: the first dword is the target table's
+flat address, 0 until connected, then the 32-bit DLL's base at that time,
+the number of processes connected and the last one's id; then what `C16ThkSL01` needs: the API
 database, the 32-bit DLL's name) and store its flat address in
-`fpData`. If `flags2` bit 31 is set and the targets are not known yet,
+`fpData`. The 16-bit DLL and its data belong to all processes, so the
+connection is in memory they share. A process whose copy of the 32-bit DLL
+is at another base gets the table moved by the difference. If `flags2` bit 31 is set and the targets are not known yet,
 `LoadLibraryA(dll32)`: its `DllMain` calls `ThunkConnect32`. Returns 1.
 Other reasons: 1.
 
@@ -406,7 +409,8 @@ Other reasons: 1.
 DLL and find its block as for "LS01" (6.2 steps 2-3); its `fpData` must
 not be 0 (else failure: `ThunkConnect16` has not run); the connection's
 target table = `thunkData16Name + offsetTargetTable`;
-`td32->data = fpData`; 1. `DLL_PROCESS_DETACH`: the connection's table
+`td32->data = fpData`; 1. `DLL_PROCESS_DETACH`: when no other process
+is connected, the connection's table
 becomes 0 again (calls from 16-bit code fail from then on, our choice);
 1.
 
@@ -415,9 +419,11 @@ becomes 0 again (calls from 16-bit code fail from then on, our choice);
 1. `EAX` != 0 (first call through this stub): `EDX` is the 16-bit
    block; its connection must exist. The 32 bytes at `EAX` are
    rewritten so that later calls come straight back with `EAX` = 0 and
-   `EDX` = the connection (ours: `66 33 C0` xor eax,eax,
-   `66 BA <connection>` mov edx, `EA <off> <sel>` jmp far
-   `C16ThkSL01`). Then as 2.
+   `EDX` = the connection: `66 33 C0` xor eax,eax, two NOPs, at 5
+   `66 BA <connection>` mov edx, at 0Bh `66 EA <off32> <sel>` jmp far.
+   The layout matters: `CSVERITE.DLL` replaces a stub that it finds in this
+   state by its own, which loads `EAX` = its flat target table and jumps 35h bytes behind the
+   address at 0Dh. Our entry has code for that at 35h. Then as 2.
 2. `EAX` = 0: `EDX` = the connection, target n = `CX / 4`. If the table
    is 0, `LoadLibraryA` of the 32-bit DLL once more.
 3. If target n is still not known: return to the caller with `DX:AX` =
@@ -433,7 +439,8 @@ becomes 0 again (calls from 16-bit code fail from then on, our choice);
 
 W16TEST checks 47-49 run a hand-made pair: `ThunkConnect16`, a call
 before the 32-bit half is connected (the API database's error value),
-`ThunkConnect32`, then calls through the rewritten stub.
+`ThunkConnect32`, then calls through the rewritten stub. Check 48 also wants the
+connection in shared memory. A return may pop any even number of bytes up to 510.
 
 ## 7. What W16HOST's built-in modules give 16-bit code
 

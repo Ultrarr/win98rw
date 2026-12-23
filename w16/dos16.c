@@ -299,8 +299,11 @@ int w16_int21(struct w16frame *f)
         char *p = DSDX(f);
         DWORD done = 0;
         if (h < FH0) {              /* standard devices: nothing in, out to the log */
-            if (ah == 0x40 && n && p)
-                w16_log("dos16: %.*s", n, p);
+            if (ah == 0x40 && n && p) {
+                char t[128];        /* strncpy_ always ends it */
+                strncpy_(t, p, n < sizeof t ? n + 1u : sizeof t);
+                w16_log("dos16: %s", t);
+            }
             SET(f->eax, ah == 0x40 ? n : 0);
             return 0;
         }
