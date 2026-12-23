@@ -514,23 +514,50 @@ static void flush_owed(u32 dev)
     defer_write(dev);
 }
 
+/* the drive's own cache onto the medium, if it was written to since the
+ * last time: 0 or -1. The kernel's port (ios.c) comes here inside the cache. */
+int bc_flush_drive(u32 dev)
+{
+    if (!(drain_devs & (1u << dev)))
+        return 0;
+    drain_devs &= ~(1u << dev);
+    if (!disk_flush(dev))
+        return 0;
+    flush_owed(dev);
+    return -1;
+}
+
 /* FLUSH CACHE for the disks written to since theirs: on a flush, and a
  * second after a direct write when nothing else is waiting (kfs_timer).
  * One bit per disk that failed; the timer (force 0) leaves such a disk
- * alone for a second. */
+ * alone for a second, and the USB disks to bc_usb_idle. The volumes IOS
+ * serves come first, as they lie on the other disks. */
 static u32 flush_drives(int force)
 {
     u32 failed = 0;
-    for (u32 d = 0; d < ata_count; d++)
-        if ((drain_devs & (1u << d)) && (force || !resting(d))) {
-            drain_devs &= ~(1u << d);
-            if (ata_flush(d)) {
-                flush_owed(d);
-                failed |= 1u << d;
-            }
-        }
-    drain_devs &= (1u << ata_count) - 1;    /* the others have no such command here */
+    for (u32 d = DISK_NONE; d-- > 0 && drain_devs;)
+        if ((drain_devs & (1u << d)) &&
+            (force || (!resting(d) && (d < DISK_USB0 || d >= DISK_IOS0))) &&
+            bc_flush_drive(d))
+            failed |= 1u << d;
     return failed;
+}
+
+/* kfs_timer: the FLUSH CACHE of a USB disk that is not written to any more.
+ * The kernel waits for it, so not after every run or every small file a
+ * program copies. Soon where the disk can be pulled out (no hand is
+ * faster), else after a second: the drive has little left to write then.
+ * Both times are our choice. */
+void bc_usb_idle(void)
+{
+    if (!(drain_devs & (((1u << USBD_MAX) - 1) << DISK_USB0)))
+        return;
+    busy++;
+    for (u32 i = 0; i < USBD_MAX; i++)
+        if ((drain_devs & (1u << (DISK_USB0 + i))) && !resting(DISK_USB0 + i) &&
+            usbmsd_quiet(i) >= (usbmsd_removable(i) ? 100u : 1000u))
+            bc_flush_drive(DISK_USB0 + i);
+    busy--;
 }
 
 void bc_flush_failed(u32 dev)
@@ -553,8 +580,11 @@ void bc_idle(void)
      * sectors and no drive flush request until it is reported. */
     if (flight_n && ata_idle())
         ata_quiesce();
-    if (drain_devs && !ndirty && vtd_ms() - direct_since >= 1000 && ata_idle() && !bc_pump())
+    if (drain_devs && !ndirty && vtd_ms() - direct_since >= 1000 && ata_idle() && !bc_pump()) {
+        busy++;
         flush_drives(0);
+        busy--;
+    }
 }
 
 /* During a probe (kio.c) a miss reads nothing: the run the call would
@@ -1307,13 +1337,13 @@ static void write_tail(u32 pages)
             defer_write(i);
 }
 
-static u32 bc_flush_(int dev)
+/* drives 0: without the FLUSH CACHE */
+static u32 bc_flush_(int dev, int drives)
 {
     ata_quiesce();                  /* a background write ends first: wbuf, and the order of writes */
-    /* a volume IOS serves (fatfsd.c) lies on one of the ATA disks */
-    u32 asked = dev < 0 ? ~0u : (u32)dev >= DISK_IOS0 ? 1u << dev | ((1u << ATA_MAX) - 1) : 1u << dev;
+    u32 asked = dev < 0 ? ~0u : 1u << dev;
     if (!ndirty)
-        return flush_drives(1) & asked;
+        return drives ? flush_drives(1) & asked : 0;
     round_again();                  /* the list is made again here */
     grow_list();
     u32 failed = 0;
@@ -1338,7 +1368,7 @@ static u32 bc_flush_(int dev)
         for (u32 i = 0; i < DISK_IOS0 + IOSDISK_MAX; i++)
             if (failed & (1u << i))
                 defer_write(i);
-    return (failed | flush_drives(1)) & asked;
+    return (drives ? failed | flush_drives(1) : failed) & asked;
 }
 
 
@@ -1490,9 +1520,18 @@ int bc_pump(void)
 u32 bc_flush_errors(int dev)
 {
     busy++;
-    u32 failed = bc_flush_(dev);
+    u32 failed = bc_flush_(dev, 1);
     busy--;
     return failed;
+}
+
+/* the changes of dev to its drive; the FLUSH CACHE follows by itself */
+int bc_write_out(u32 dev)
+{
+    busy++;
+    u32 failed = bc_flush_((int)dev, 0);
+    busy--;
+    return failed ? -1 : 0;
 }
 
 int bc_flush(int dev)

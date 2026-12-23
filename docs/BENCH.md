@@ -4030,6 +4030,39 @@ The kernel takes one page more. A boot issued the same ATA commands
 apart from one more read of the larger kernel file. boot_ms varied from 3.3 to
 6.7 s on both and shows no difference.
 
+### H02b drive caches behind USB and IFSMgr
+
+What a drive keeps in its own cache, 2026-12-23, QEMU 8.2.2, ordinary builds of
+main `c07c962` and of [#678](https://github.com/Ultrarr/win98rw/pull/678).
+
+- **Windows 98 SE** (QuickInstall micro, `ESDI_506.PDR`, commands traced with
+  `ide_bus_exec_cmd`, one run): FlushFileBuffers, closing a written file, a write with
+  FILE_FLAG_WRITE_THROUGH and the shutdown sent no FLUSH CACHE. It has no
+  USB mass storage driver of its own.
+- **Faults.** With `PARTS="usb usbfsd"` of [diskfault.sh](testing/win32.md#disk-faults) main
+  reported success for a failed drive flush on both routes. The change reports
+  an error and the next flush succeeds. All six parts passed, the two
+  through IFSMgr also with SE's DISKTSD and VOLTRACK.
+  [volswap.sh](cleanroom/fatfsd.md#removable-disks) passed with the own file system, the
+  FSD and SE's VFAT.
+- **Mounted again.** A trial kernel mounted the fixed D: again every 300 ms
+  during `PARTS=fsd`. With the FSD of main FAULTCHK ended with error 31 and lost a
+  file. With the change it passed and the volume stayed the same.
+
+Times on an emulated USB stick (UHCI, plain 486, 20 MiB), in ms, three rounds
+in each of two boots. QEMU's stick answers at once, so this is the cost of the command only:
+
+| | main | Command after every close | Now |
+|---|---:|---:|---:|
+| 100 files of 4 KiB, removable | 1599–1648 | 1815–1871 | 1587–1647 |
+| 5 MiB and a flush, removable | 4387–4438 | 4388–4415 | 4397–4436 |
+| 5 MiB and a flush, fixed | 4395–4409 | 4393–4430 | 4396–4407 |
+| Commands in all three rounds, removable | 0 | 303 | 6 |
+
+IDE is as before: in two pairs of [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed), taken with
+the second variant, flushes differed by at most 11 ms of about 800, in either direction. No real USB
+drive was measured.
+
 ### H02b flush in the background
 
 `FlushFileBuffers` wrote everything inside the kernel, so nobody else ran until the

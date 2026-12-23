@@ -332,14 +332,15 @@ static int node_sync(struct fnode *f)
 }
 
 /* A removable disk may leave the drive at any time: what a finished
- * operation changed goes out at once. */
+ * operation changed goes out at once, and out of the drive's own cache a
+ * moment later (bc_usb_idle), so that many small files do not each wait. */
 static int rm_sync(u32 vi)
 {
     struct vol *v = &vols[vi];
     if (!v->rm || v->dead || v->none)
         return 0;
     int k = fat_flush_info(v);
-    return bc_flush((int)v->dev) || k ? E_GEN : 0;
+    return bc_write_out(v->dev) || k ? E_GEN : 0;
 }
 
 static void node_put(struct fnode *f)
@@ -415,6 +416,7 @@ void kfs_timer(void)
     kio_timer();
     ata_watch();
     bc_give_back();
+    bc_usb_idle();
     swap_timer();
     if (bc_dirty_age() >= 1000) {
         sync_all();
@@ -4463,6 +4465,15 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     if (dev >= DISK_IOS0)
         return iosdisk_rw(dev, lba, n, buf, write);
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);
+}
+
+int disk_flush(u32 dev)
+{
+    if (dev < ATA_MAX)
+        return ata_flush(dev);
+    if (dev >= DISK_NONE)
+        return 0;
+    return dev >= DISK_IOS0 ? iosdisk_flush(dev) : usbmsd_flush(dev - DISK_USB0);
 }
 
 static int kfs_booted;              /* later disks are the kernel's file system's */

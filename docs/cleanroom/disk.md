@@ -185,7 +185,9 @@ its channel stays with the BIOS.
     contents. Other requests wait before reusing the buffer. An
     interrupt may start the next run. The timer collects a completion
     that could not be reported in the interrupt. Once the available
-    runs are complete, the drives get FLUSH CACHE. With a USB disk
+    runs are complete, the drives get FLUSH CACHE. A USB disk gets
+    [its own command](../USB.md#mass-storage) once it is not written
+    to any more. With a USB disk
     or a polled channel the timer starts writes for up to 64 sectors
     or 2 ms per tick. The same limits apply if the sorted list could
     not be allocated. One disk request may itself take longer.
@@ -203,6 +205,8 @@ its channel stays with the BIOS.
   disk directly. This too leaves a drive flush pending.
 - A FLUSH CACHE that fails stays due for that drive. An explicit flush
   asks again at once and reports the error, the timer after a second.
+- A disk number of a volume behind IOS (`DISK_IOS0` on) is flushed with
+  `IOR_FLUSH_DRIVE` ([fatfsd.md](fatfsd.md#selection-and-io)), before the disks it lies on.
 - A sector can be held (`bc_hold`): it stays in the cache until it is
   let go. Unlike a reference it does not send a direct write through the
   cache, since only directory sectors are held.

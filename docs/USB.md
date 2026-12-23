@@ -142,9 +142,24 @@ GetDriveType and INT 21h 4408h; other USB disks are fixed ones:
 - A file open on a disk that was replaced fails with 31. What was not
   written yet is lost, with a log line; it never goes to the new disk. A
   disk that was only taken out and put back goes on with its open files.
-- What a closed file, a new directory, a delete or a rename changed is on
-  the disk when the call returns. An open file's changes wait about a
+- What a closed file, a new directory, a delete or a rename changed is in
+  the drive when the call returns. An open file's changes wait about a
   second, as on the other disks.
+
+A drive may keep what it was sent in a cache of its own. SYNCHRONIZE
+CACHE(10) for the whole medium makes it write that down (`usbmsd_flush`):
+
+- Before FlushFileBuffers, a DOS commit or disk reset and the other full flushes return. A
+  failure is error 31, and the command stays due.
+- By itself 100 ms after the last write to a removable disk and a second
+  after the last to a fixed one (our choice). Sent after every closed
+  file it made [copying small files 14% slower](BENCH.md#h02b-drive-caches-behind-usb-and-ifsmgr).
+- Many sticks do not know the command. One that refuses it as illegal
+  (sense 5), or that breaks off, stays silent or gives no reason the first time, is not
+  asked again, and its flushes succeed as before (our choice). The log has
+  `no SYNCHRONIZE CACHE`. A silent one holds the system for 5 s, once.
+  An error of the medium or the hardware is always an error.
+  After one success so is anything else but a refusal as illegal.
 
 ## Serial adapters and the debug link
 
@@ -217,6 +232,11 @@ The same switches are on the Control Panel's win98rw Settings page
 - Printers, network adapters and other classes are not bound.
 
 ## Tests
+
+`msdtest` (`make check-kernel`) runs `usbmsd.c` against models of devices
+that refuse SYNCHRONIZE CACHE, break off, say nothing or fail.
+[diskfault.sh](testing/win32.md#disk-faults) with `PARTS="usb usbfsd"` lets
+writes and flushes of an emulated stick fail. No real stick was tried.
 
 `usb.img` (`make images`), group `usb` of `scripts/test-qemu.sh`. QEMU
 gets a USB controller with a `usb-mouse`, a `usb-kbd`, a
