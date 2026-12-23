@@ -35,6 +35,12 @@ the last `main` run of the same build.
   timers and devices, which is what the OS controls. Caches, pipelines and
   the speed of real disks are not modelled; real hardware is measured
   separately ([HARDWARE.md](HARDWARE.md)).
+- **Not for repeated starts of a game.** With `sleep=off` the time the host
+  takes to read its disk image can be any length for an idle guest. On a
+  busy host NFS II SE then sometimes stops before its first video: it
+  switches its 100 Hz timer off for good if the first tick takes more than
+  100 ms. Leave `sleep=off` out to test whether a program starts:
+  [16 starts from a slow disk](#nfs-ii-se-started-from-a-slow-disk) had no such stop.
 - **Guest clock before 22 December 2026.** With `timeBeginPeriod(1)` and a
   waiting program our `timeGetTime` lost timer periods: 3 to 15 % under
   `-icount`, about 40 % without it
@@ -4521,6 +4527,81 @@ count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
 - An elliptic region was its bounding rectangle on main, so its fill was cheaper: now it has a
   rectangle for each row, and costs less than `Ellipse` does.
 - A curve has the points Windows 98 gives it, more than before.
+- What became slower here is measured against SE and sped up [below](#scrolled-lists-and-curves).
+
+### Scrolled lists and curves
+
+Matching Windows 98 SE ([H16](plan/win32.md)) had made an icon view of 1000 items slower to scroll
+([#608](https://github.com/Ultrarr/win98rw/pull/608)), and curves, scaled monochrome bitmaps and filled elliptic regions slower to draw
+([#607](https://github.com/Ultrarr/win98rw/pull/607)). [LVTIME and CURVTIME](testing/win32.md#speed-of-lists-and-curves) time both on main `4e75ed79`, on the
+change and on SE: 486 with 20 MiB (`-icount shift=5`, QEMU 8.2.2), 8 bits a pixel, CIRRUSMM.DRV on SE, GCC 13.
+
+A list view of 1000 items, in ms (the counts are the steps of one operation):
+
+| Operation | Icons, main | Now | SE | Small icons, main | Now | SE | List, main | Now | SE | Report, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 30 lines down | 1644 | 133 | 237 | 1448 | 111 | 236 | 1040 | 445 | 445 | 393 | 67.5 | 60.0 |
+| 30 times a line down and up | 3304 | 311 | 593 | 2893 | 218 | 462 | 2082 | 729 | 708 | 797 | 137 | 104 |
+| 5 pages | 276 | 120 | 125 | 242 | 96.3 | 190 | 174 | 116 | 111 | 72.6 | 58.2 | 48.9 |
+| 10 full paintings | 425 | 221 | 260 | 356 | 174 | 388 | 343 | 260 | 227 | 130 | 101 | 103 |
+| 60 items selected | – | 108 | 142 | – | 76.5 | 132 | 75.6 | 65.1 | 91.4 | 60.9 | 49.5 | 76.5 |
+| filled (control) | 69.0 | 69.0 | 215 | 65.5 | 65.8 | 215 | 65.5 | 65.6 | 1317 | 59.8 | 59.9 | 596 |
+
+- **Scrolling** drew the whole window again. It now moves what is still seen with `ScrollDC` and draws the strip that came
+  into view, as SE does. It still draws everything while a label is edited, without a background colour, before a
+  painting that is due, and when it scrolls both ways at once.
+- **The scroll range** of an icon view needs the place of every item. It is kept until an item, a size or the view changes,
+  and items above and below the painted rows are skipped by their position.
+- **The masks of icons** go out four pixels at a time (below), which all the paintings gain from.
+- **Left:** a report takes up to 32% longer than on SE for single lines, 19% for pages, and a list up to 14%. The time is
+  spread over DCs, texts and pictures, and SE moves the pixels with the display chip, where the bench has a plain frame buffer.
+
+Drawing on a 32-bit DIB section, where the display driver does not help SE, in µs for one call:
+
+| Call | main | Now | SE |
+|---|---:|---:|---:|
+| `PolyBezier` across 300×200 | 1079 | 438 | 289 |
+| `PolyBezier`, 30 pixels | 453 | 155 | 113 |
+| `LineTo`, 190 rows | 92 | 76 | 77 |
+| `Polygon`, a star | 3402 | 1941 | 2316 |
+| `Rectangle` 50×30 | 155 | 125 | 114 |
+| `Arc` 150×150 | 2931 | 754 | 767 |
+| `Pie` 150×150 | 6089 | 2398 | 2099 |
+| `StrokePath`, a star and a curve | 1453 | 836 | 824 |
+| the same with a pen 5 wide | 12409 | 8581 | 12179 |
+| `FillPath`, a star | 3096 | 1689 | 2285 |
+| `FillPath`, a curve | 1971 | 1302 | 1736 |
+| `FlattenPath` | 453 | 229 | 217 |
+| `CreateEllipticRgn` 150×150 and `FillRgn` | 2457 | 1691 | 4423 |
+| `CreateRoundRectRgn` and `FillRgn` | 1974 | 1018 | 1673 |
+| `CreatePolygonRgn`, a star | 2596 | 1546 | 1331 |
+| `CombineRgn`, an ellipse and 60 rectangles | 4346 | 1657 | 1456 |
+| `BitBlt` 64×64 from a 1-bit bitmap | 1900 | 825 | 931 |
+| `StretchBlt` from it to 32×32 | 2630 | 2376 | 4047 |
+| to 128×128 | 13908 | 8432 | 11533 |
+| to 200×200 | 30031 | 17156 | 21833 |
+| `Ellipse` 150×150 (control) | 2968 | 2853 | 4010 |
+| `FillRgn` of an ellipse (control) | 1119 | 1119 | 2319 |
+| `PatBlt` through 60 rectangles (control) | 1494 | 1498 | 1996 |
+
+- **Lines** one pixel wide in one colour that lie in one visible rectangle need no 64-bit sums and no clipping by
+  division (`thin_plain` in [pen.c](../w32/gdi32/pen.c)).
+- **Curves** are halved in whole numbers (`curve_small` in [path.c](../w32/gdi32/path.c)): halving is exact in them, so the points are the same as
+  in floating point, which very large curves still use. A single curve needs no memory from the heap.
+- **Polygons** keep their edges in order between the rows where one begins or ends, and hand over 64 rows at a time.
+- **Arcs** look for their ends only near the ends, and an ellipse up to 256 pixels across is computed in 32 bits.
+- **Regions** are combined without copying: rows only one of the two has go over as they are.
+- **Bitmaps of 1 bit** are drawn half a byte at a time from a table of 16 entries. AND, OR and XOR of equal formats go by dwords.
+- **What was faster than SE already** (ellipses and their regions, clipping) is a control. Elliptic regions share the faster code.
+- **Left:** curves take 1.4 to 1.5 times as long as on SE (3.7 to 4 times before), pies, polygon regions and `CombineRgn` 14 to 16% longer.
+  On the screen SE leaves small rectangles, monochrome bitmaps and fills through a region to the Cirrus chip.
+- **The same pixels.** 30000 random calls (curves, polygons, arcs, regions, paths, 1-bit bitmaps, blits onto themselves, with clip regions,
+  raster operations and coordinates up to ±200000) gave the same pixels, regions and answers on main and now at 1, 4, 8, 16, 24 and 32 bits a pixel. The list view
+  looks after every scroll as when it is drawn again (GUITEST check 266).
+- **Others wait no longer.** [GDIGAP](testing/win32.md#pauses-in-drawing): 300 region operations 1.1 s (6.9), their longest pause 15 ms (45), 2000 masked
+  blits 488 ms (1051), 2000 lines and 2000 rectangles within 7% of main.
+- **Compatibility.** `test-gdi32`, `test-user32`, the main and display runs on the 486 and the system runs pass. The Wine tests of
+  GDI32 and of COMCTL32's list view, tree view, header, tab, tool bar and image lists have no new failure. Not run: a physical 486.
 
 ### DrawText black text
 
@@ -5894,7 +5975,7 @@ Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](ben
 - **Safety.** [diskfault.sh](testing/win32.md#disk-faults) passed on its three parts, also with 8 MiB: errors are reported and nothing is lost. After
   a stop without a shutdown `fsck.fat` found nothing and every flushed file was whole. `cachetest` with borrowed memory found a commit
   that said success too early when a held sector moved. It is fixed.
-- **8 MiB**: nothing to borrow, so nothing changed but the 32-bit transfers.
+- **8 MiB**: nothing to borrow, so nothing changed but the 32-bit transfers ([later](#next-to-a-busy-thread) a little next to a busy thread).
 - **Cost.** On the [bench](#results), 486 profile: writing 256 KiB 11.18 → 11.38 ms, reading 7.59 → 7.46, the rest within 1%.
 - **Left.** While it writes in the background, the PIO disk takes CPU time from the program: 0.4 s of the pictures' 3.2 s of work, SE less.
   A thread that does nothing but call `GetTickCount` can keep another thread of its process waiting for the disk, before and after this change.
@@ -5925,7 +6006,37 @@ line. Repeated runs gave waits up to 11% apart, except SE's 10 MB next to a busy
 - With 8 MiB neither can keep the file, and the wait is mostly in the write.
 - After a program has used most of the memory, SE's cache stays small: the next 5 MB wait in `WriteFile`, 2.2 to 2.9 s.
 - SE is better in two places, both next to a busy thread. On 20 MiB, 12.5 MB hold that thread up once for 440 to 550 ms (SE 45, ours with nothing
-  to write 57). On the slow disk with 8 MiB, later turns held it up to 1454 ms (SE not measured there). On 8 MiB the write itself takes 9.7 s, SE 2.8. Neither cause was looked for.
+  to write 57). On the slow disk with 8 MiB, later turns held it up to 1454 ms (SE not measured there). On 8 MiB the write itself takes 9.7 s, SE 2.8.
+  [Both are fixed](#next-to-a-busy-thread).
+
+### Next to a busy thread
+
+The two gaps to SE from the control above. The same machines and probe, 23 December, the kernel and KERNEL32 of #606 and the new ones on the same disk; SE's numbers
+are those of the control. [All numbers](bench/file-write.json), under `next to a busy thread`. Milliseconds.
+
+| | SE | Before | Now |
+|---|---:|---:|---:|
+| 8 MiB: 5 MB written next to a busy thread | 2816 | 9952 | 1929 |
+| The same alone | 2800 | 1463 | 1470 |
+| 8 MiB: longest pause of the busy thread while 5 MB of memory are used | 76 | 276 | 106 |
+| 20 MiB: the same, 12.5 MB of memory | 45 | 331 | 80 |
+| 20 MiB, 10 MB | 45 | 86 | 69 |
+| 8 MiB, slow disk (QEMU): 5 MB written next to a busy thread | | 9984–10184 | 4466–4553 |
+| Longest pause there while memory is used | | 1448 | 288 |
+
+- **The write.** On 8 MiB the cache had nothing to borrow, so `WriteFile` went past it, 32 KiB at a time. Such a part takes 9 ms, all of it
+  the CPU's. After each one KERNEL32 let the others run, and the busy thread kept the CPU until its quantum ended at a timer tick, some 50 ms later.
+  Now such a write may borrow 256 KiB if another thread computes, the disk's interrupt writes in the background, and the writer
+  goes on as soon as there is room. Where not even that is free, the others get their turn every 10 ms instead of after every part: 5910.
+- **The pause.** Three things held the kernel. It made the swap file in one piece: 117 ms for counting the free clusters, 83 for
+  the file's own, 30 for its place on the disk. It wrote borrowed memory back 128 KiB at a time. And while a program touches new pages with
+  the memory full, most timer ticks come while the kernel writes to the swap file, where threads cannot be switched, so its quantum did not end.
+  Now the file is made in parts, the count reads whole sectors, the parts are 64 KiB, and a quantum that ended inside a page fault ends right after it.
+- **What it costs.** The busy thread now gets its share while the other one uses the memory. That one then takes longer: 5 MB on 8 MiB 4402 in place of 2598 (SE 6689),
+  12.5 MB on 20 MiB 6765 in place of 6589 (SE 13601).
+- **Unchanged:** WRITESPD's [other timings](#writing-files) alone on 20 MiB (5 MB in 178 to 196, `CopyFile` 1484 and 1475), FLUSHGAP on 20 MiB
+  (gaps of 1 to 4 ms), and on 8 MiB, where that probe leaves no memory to borrow (gaps of 35 to 73 before and after). diskfault.sh passed with 20 and 8 MiB.
+- **Left.** The pause is still up to twice SE's: a part of 20 to 50 ms, then the quantum of a third thread. A physical disk was not run.
 
 ## Optional device modules
 
@@ -6519,6 +6630,27 @@ ATIR3 files matched the new race by SHA-256. Both raced at 640×480×8.
 
 The change got the game to the menu by the first check. Race
 throughput stayed within the spread of the earlier runs.
+
+### NFS II SE started from a slow disk
+
+System disk with the game in `[Startup]`, P-MMX profile, 32 MiB, QEMU 8.2.2
+with `-icount shift=3`, four at a time on a host with four cores. The disk came from
+[faultdisk.py](../scripts/faultdisk.py) with 8 ms a seek and 6000 KiB/s. A start counts
+when the first video plays.
+
+| Kernel | Clock | Starts | Disk gave up | Crash in a system program | Stopped |
+|---|---|---:|---:|---:|---:|
+| before the channel reset | `sleep=off` | 6 | 3 | 1 | 2 |
+| with it | `sleep=off` | 42 | 0 | 0 | 6 |
+| with it | default | 16 | 0 | 0 | 0 |
+
+Before, 10 s of guest time passed while the host read a few sectors. The kernel gave the read
+up, so a page of a program could not be read (C0000006), and the drive kept the old command
+([disk.md](cleanroom/disk.md#2-ata-disks-atac)). The stops left with `sleep=off` are the game's own
+100 ms limit for its first timer tick. One of the 16 starts with the default clock ended in
+NFS2SEN.EXE itself (4865DF, reading address 94h): it checks a pointer and
+reads it again in the next instruction, and another of its threads can clear it between
+the two. The same starts on Windows 98 SE were not counted.
 
 ## Where the time goes (profiling)
 

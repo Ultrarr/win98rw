@@ -654,11 +654,14 @@ EXPORT BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy, UIN
     if (ic) {
         HDC m = CreateCompatibleDC(dc);
         HGDIOBJ o = SelectObject(m, ic->mask);
+        /* made smaller it loses lines; the DC's own way (ANDed together) is for text */
+        int mode = SetStretchBltMode(tgt, COLORONCOLOR);
         if (f & DI_MASK)
             StretchBlt(tgt, tx, ty, cx, cy, m, 0, 0, w, ht, (f & DI_IMAGE) ? SRCAND : SRCCOPY);
         SelectObject(m, ic->color);
         if (f & DI_IMAGE)
             StretchBlt(tgt, tx, ty, cx, cy, m, 0, 0, w, ht, (f & DI_MASK) ? SRCINVERT : SRCCOPY);
+        SetStretchBltMode(tgt, mode);
         SelectObject(m, o);
         DeleteDC(m);
     } else

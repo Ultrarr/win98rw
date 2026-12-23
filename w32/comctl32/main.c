@@ -57,8 +57,8 @@ HFONT cc_font(void)
     static HFONT f;
     if (!f) {
         NONCLIENTMETRICSA nm;
-        nm.cbSize = sizeof nm;
-        if (SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, sizeof nm, &nm, 0))
+        nm.cbSize = 340;              /* the structure as Windows 98 has it */
+        if (SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, 340, &nm, 0))
             f = CreateFontIndirectA(&nm.lfMessageFont);
         if (!f)
             f = (HFONT)GetStockObject(DEFAULT_GUI_FONT);

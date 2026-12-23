@@ -1445,6 +1445,88 @@ static void lists_drawn(void)
     group("list drawn", in_font(0xDA3BDB09));
 }
 
+/* the pixels of the list as they are on the screen */
+#define SCROLL_W 230
+#define SCROLL_H 150
+static DWORD *shot(HBITMAP *b)
+{
+    BITMAPINFO bi;
+    DWORD *px = NULL;
+    zero(&bi, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = SCROLL_W;
+    bi.bmiHeader.biHeight = -SCROLL_H;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    HDC dc = GetDC(par), m = CreateCompatibleDC(dc);
+    *b = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+    HGDIOBJ old = SelectObject(m, *b);
+    BitBlt(m, 0, 0, SCROLL_W, SCROLL_H, dc, 0, 0, SRCCOPY);
+    GdiFlush();
+    SelectObject(m, old);
+    DeleteDC(m);
+    ReleaseDC(par, dc);
+    return px;
+}
+
+/* Scrolling moves what is on the screen and draws only what came into
+ * view: it has to look as if all of it was drawn again. Windows does not
+ * put right the pixels of a state image that stands out above its item
+ * (style 0 of view 1), nor those beside one in a report: the second
+ * group has no such marks here, and its sum is ours. */
+static void lists_scrolled(void)
+{
+    static const struct { int w; DWORD st, ex; int im; } v[] = {
+        { 0, 0, 0, 1 }, { 0, LVS_NOLABELWRAP, LVS_EX_CHECKBOXES, 1 }, { 1, 0, 0, 1 }, { 1, 0, 0, 3 }, { 2, 0, 0, 1 }, { 2, 0, 0, 3 },
+        { 3, 0, 0, 1 }, { 3, LVS_NOCOLUMNHEADER, 0, 0 }, { 3, 0, 0, 3 },
+        { 3, 0, LVS_EX_FULLROWSELECT, 3 }, { 3, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES, 3 } };
+    static const struct { UINT m; int w, l; } s[] = {
+        { WM_VSCROLL, SB_LINEDOWN, 0 }, { WM_VSCROLL, SB_LINEDOWN, 0 }, { WM_VSCROLL, SB_PAGEDOWN, 0 }, { WM_VSCROLL, SB_LINEUP, 0 },
+        { WM_HSCROLL, SB_LINERIGHT, 0 }, { WM_HSCROLL, SB_LINERIGHT, 0 }, { WM_HSCROLL, SB_LINELEFT, 0 }, { LVM_ENSUREVISIBLE, 25, 0 },
+        { LVM_SCROLL, 7, 0 }, { LVM_SCROLL, 0, 40 }, { LVM_SCROLL, 13, -20 }, { LVM_SCROLL, -9, 0 }, { LVM_ENSUREVISIBLE, 3, 0 },
+        { WM_VSCROLL, SB_BOTTOM, 0 }, { WM_VSCROLL, SB_LINEUP, 0 }, { WM_HSCROLL, SB_PAGERIGHT, 0 }, { WM_VSCROLL, SB_TOP, 0 } };
+    for (int k = 0; k < N(v); k++) {
+        if (v[k].w == 3 && v[k].im == 3 && !v[k].ex)
+            group("list scrolled", 0x658F64D1);
+        for (int covered = 0; covered < 2; covered++) {
+            new_list(views[v[k].w] | LVS_SHOWSELALWAYS | v[k].st, v[k].ex, SCROLL_W, SCROLL_H);
+            images(v[k].im);
+            columns();
+            fill(40, LVIF_IMAGE);
+            for (int i = 1; i < 40; i += 3)
+                set_state(i, LVIS_SELECTED | (v[k].im & 2 ? 0x1000 : 0), 0xF00F);
+            nrec = 0;
+            SetFocus(par);
+            /* a window over a part of it */
+            HWND over = covered ? CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE, 40 + 60, 40 + 50, 50, 30, par, NULL, NULL, NULL) : NULL;
+            UpdateWindow(lv);
+            pump();
+            P4("view %d style %x ex %x images %d", v[k].w, v[k].st, v[k].ex, v[k].im);
+            P1(" covered %d:", covered);
+            for (int i = 0; i < N(s); i++) {
+                HBITMAP a, b;
+                L(s[i].m, s[i].w, s[i].l);
+                UpdateWindow(lv);
+                DWORD *was = shot(&a);
+                RedrawWindow(lv, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+                DWORD *now = shot(&b);
+                int bad = 0;
+                for (int n = 0; was && now && n < SCROLL_W * SCROLL_H; n++)
+                    bad += was[n] != now[n];
+                P2(was && now && !bad ? " same" : " step %d: %d differ", i, bad);
+                DeleteObject(a);
+                DeleteObject(b);
+            }
+            end_rec();
+            if (over)
+                DestroyWindow(over);
+        }
+    }
+    DestroyWindow(lv);
+    lv = NULL;
+    group("rows scrolled", 0x1CED90A5);
+}
+
 void test_listview(void)
 {
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_LISTVIEW_CLASSES };
@@ -1476,6 +1558,7 @@ void test_listview(void)
     lists_labels();
     lists_owned();
     lists_drawn();
+    lists_scrolled();
     DestroyWindow(par);
     lv = NULL;
     for (int i = 0; i < 4; i++)

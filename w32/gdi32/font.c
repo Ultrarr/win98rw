@@ -350,12 +350,16 @@ int glyph_adv(const struct face *f, u8 c)
 /* ----------------------------------------------------------- matching */
 
 static const char *const aliases[][2] = {
+    /* Windows 98's own raster fonts: enumerated under these names */
     { "System", "W98RW System" }, { "Fixedsys", "W98RW Fixed" }, { "Courier", "W98RW Fixed" },
-    { "Courier New", "W98RW Fixed" }, { "Lucida Console", "W98RW Fixed" }, { "Terminal", "W98RW Terminal" },
-    { "Small Fonts", "W98RW Small" }, { "MS Sans Serif", "W98RW Sans" }, { "MS Shell Dlg", "W98RW Sans" },
-    { "MS Shell Dlg 2", "W98RW Sans" }, { "Microsoft Sans Serif", "W98RW Sans" }, { "Helv", "W98RW Sans" },
-    { "Arial", "W98RW Sans" }, { "Tahoma", "W98RW Sans" },
+    { "Terminal", "W98RW Terminal" }, { "Small Fonts", "W98RW Small" }, { "MS Sans Serif", "W98RW Sans" },
+    { "Helv", "W98RW Sans" },
+    /* TrueType there, drawn with a raster font while there is no TrueType */
+    { "Courier New", "W98RW Fixed" }, { "Lucida Console", "W98RW Fixed" }, { "MS Shell Dlg", "W98RW Sans" },
+    { "MS Shell Dlg 2", "W98RW Sans" }, { "Microsoft Sans Serif", "W98RW Sans" }, { "Arial", "W98RW Sans" },
+    { "Tahoma", "W98RW Sans" },
 };
+#define RASTER_NAMES 7
 
 static int face_score(const struct face *f, const LOGFONTA *lf)
 {
@@ -475,12 +479,16 @@ static int enum_fonts(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM
     disp_init();
     font_init();
     int r = 1;
+    const char *own = face;             /* the raster font the name stands for */
+    for (int i = 0; face && i < RASTER_NAMES; i++)
+        if (!stricmp_(face, aliases[i][0]) && !tt_family(face))
+            own = aliases[i][1];
     for (int i = 0; i < nfaces && r; i++) {
         const struct face *f = &faces[i];
         if (f->removed || (charset != DEFAULT_CHARSET && charset != f->charset))
             continue;
         if (face && *face) {
-            if (stricmp_(face, f->name))
+            if (stricmp_(own, f->name))
                 continue;
         } else {
             int seen = 0;
@@ -504,8 +512,8 @@ static int enum_fonts(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM
         lf->lfOutPrecision = OUT_RASTER_PRECIS;
         lf->lfQuality = PROOF_QUALITY;
         lf->lfPitchAndFamily = (BYTE)((f->pitchfam & 0xF0) | ((f->pitchfam & 1) ? VARIABLE_PITCH : FIXED_PITCH));
-        strncpy_(lf->lfFaceName, f->name, LF_FACESIZE);
-        strncpy_((char *)elf.elfFullName, f->name, LF_FULLFACESIZE);
+        strncpy_(lf->lfFaceName, own != face ? face : f->name, LF_FACESIZE);
+        strncpy_((char *)elf.elfFullName, own != face ? face : f->name, LF_FULLFACESIZE);
         strncpy_((char *)elf.elfStyle, f->weight >= FW_BOLD ? "Bold" : "Regular", LF_FACESIZE);
         r = fn(lf, (TEXTMETRICA *)&tm, RASTER_FONTTYPE, lp);
     }

@@ -364,6 +364,9 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     mode |= (share & FILE_SHARE_WRITE) ? 0x40 : (share & FILE_SHARE_READ) ? 0x20 : 0x10;
     if (!stricmp_(name, "CON") || !stricmp_(name, "CONOUT$") || !stricmp_(name, "CONIN$"))
         return con_open(name, access);
+    HANDLE slot;
+    if (slot_open(name, access, flags, &slot))
+        return slot;
     if (name[0] == '\\' && name[1] == '\\' && name[2] == '.' && name[3] == '\\') {
         HANDLE h = vxd_open(name + 4, flags);
         if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_NOT_FOUND)
@@ -523,6 +526,8 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
 
 __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
+    if (slot_is(h))
+        return slot_read(h, buf, n, got, ov);
     DWORD c = 0;
     if (!at_offset(h, ov))
         return read_file(h, buf, n, got, K32_WAITS(), 0);
@@ -574,11 +579,12 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             ini_changed();
         if (n > KIO_CHUNK && kio_stat(o->dos, &size, &stamp))
             size = ~0u;
-        u32 since = n > KIO_CHUNK ? k32_ms() : 0, waited = 0;
+        u32 since = n > KIO_CHUNK ? k32_ms() : 0;
         while (done < n) {
-            /* The others' turn once the disk was waited for, or after a
-             * while: a pass costs a busy thread's whole time slice. */
-            if (done && (waited || k32_ms() - since >= KIO_TURN_MS)) {
+            /* The others' turn after a while, not after every part that
+             * waited for the disk: a pass costs a busy thread's whole time
+             * slice, several times what the part took. */
+            if (done && k32_ms() - since >= KIO_TURN_MS) {
                 if (!profile) {
                     struct thread *t = k32_self();
                     if (t->io_file) {
@@ -608,7 +614,8 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
              * A shorter count was committed and advanced the position. */
             if (e && c >= want)
                 c = 0;
-            waited = !all;
+            if (all == 1)
+                since = k32_ms();   /* it waited for the disk while the others ran */
             done += c;
             if (put)
                 *put = done;
@@ -655,6 +662,8 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
 
 __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
 {
+    if (slot_is(h))
+        return slot_write(h, buf, n, put, ov);
     u32 wait = 0;
     DWORD c = 0;
 #if !defined(K32_WRITE_PASS) || K32_WRITE_PASS

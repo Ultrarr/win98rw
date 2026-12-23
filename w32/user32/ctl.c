@@ -329,6 +329,11 @@ static void btn_let_go(struct wnd *w)
         ReleaseCapture();
 }
 
+int is_groupbox(struct wnd *w)
+{
+    return B(w) && btype(w) == BS_GROUPBOX && (SendMessageA(w->h, WM_GETDLGCODE, 0, 0) & DLGC_STATIC);
+}
+
 static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = W(h);
@@ -357,10 +362,10 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_GETDLGCODE:
         switch (btype(w)) {
         case BS_DEFPUSHBUTTON: return DLGC_BUTTON | DLGC_DEFPUSHBUTTON;
-        case BS_PUSHBUTTON: case BS_OWNERDRAW: return DLGC_BUTTON | DLGC_UNDEFPUSHBUTTON;
+        case BS_PUSHBUTTON: return DLGC_BUTTON | DLGC_UNDEFPUSHBUTTON;
         case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: return DLGC_BUTTON | DLGC_RADIOBUTTON;
         case BS_GROUPBOX: return DLGC_STATIC;
-        default: return DLGC_BUTTON;
+        default: return DLGC_BUTTON;    /* an owner-draw button too: the default border is not for it */
         }
     case WM_NCHITTEST:                  /* the inside of a group belongs to its buttons */
         if (btype(w) == BS_GROUPBOX)
@@ -416,7 +421,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         b->focus = 0;
         if (b->pushed)
             SendMessageA(h, BM_SETSTATE, FALSE, 0);
-        if (W(h) && GetCapture() == h)
+        if (W(h) && B(w) && b->held == HELD_MOUSE && GetCapture() == h)
             ReleaseCapture();
         if (!W(h) || !B(w))
             return 0;
@@ -483,6 +488,26 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 struct stat { HFONT font; HANDLE image; };
 
+/* The control takes the size of its picture, with its frame around it, and
+ * no size without one (Windows 98 SE, SS_REALSIZEIMAGE or not); only a
+ * centred picture lies in the size the control has. */
+static void stat_fit(struct wnd *w, struct stat *s)
+{
+    int cx = 0, cy = 0, t = (int)(w->style & SS_TYPEMASK);
+    BITMAP bm;
+    if ((w->style & SS_CENTERIMAGE) || (t != SS_ICON && t != SS_BITMAP))
+        return;
+    if (s->image && t == SS_ICON)
+        cx = GetSystemMetrics(SM_CXICON), cy = GetSystemMetrics(SM_CYICON);
+    else if (s->image && GetObjectA(s->image, sizeof bm, &bm))
+        cx = bm.bmWidth, cy = bm.bmHeight;
+    if (s->image) {
+        cx += w->wr.right - w->wr.left - (w->cr.right - w->cr.left);
+        cy += w->wr.bottom - w->wr.top - (w->cr.bottom - w->cr.top);
+    }
+    SetWindowPos(w->h, NULL, 0, 0, cx, cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = W(h);
@@ -494,6 +519,10 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_NCCREATE:
         w->ctl = mem_alloc(sizeof(struct stat));
+        /* the sunken border and the etched lines are a static edge */
+        if ((w->style & SS_SUNKEN) || (w->style & SS_TYPEMASK) == SS_ETCHEDHORZ ||
+            (w->style & SS_TYPEMASK) == SS_ETCHEDVERT)
+            w->exstyle |= WS_EX_STATICEDGE;
         break;
     case WM_CREATE: {
         /* an icon or bitmap named by the window text, from the creating module */
@@ -506,22 +535,17 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 s->image = LoadIconA(inst, name);
                 if (!s->image && IS_INTRESOURCE(name))
                     s->image = LoadIconA(NULL, name);
-                if (s->image && !(w->style & SS_REALSIZEIMAGE))
-                    SetWindowPos(h, NULL, 0, 0, 32, 32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             } else
                 s->image = LoadBitmapA(inst, name);
+            if (s->image)
+                stat_fit(w, s);
         }
-        /* an etched line is its border alone: no client height (width) */
+        /* an etched line is the two sides of its edge, as long as the client area was */
         if (t == SS_ETCHEDHORZ || t == SS_ETCHEDVERT) {
-            RECT wr, cr;
-            GetWindowRect(h, &wr);
+            RECT cr;
             GetClientRect(h, &cr);
-            int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
-            if (t == SS_ETCHEDHORZ)
-                wh -= cr.bottom;
-            else
-                ww -= cr.right;
-            SetWindowPos(h, NULL, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(h, NULL, 0, 0, t == SS_ETCHEDHORZ ? cr.right : 2, t == SS_ETCHEDHORZ ? 2 : cr.bottom,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
         return 0;
     }
@@ -542,9 +566,6 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         /* the parent's WM_CTLCOLORSTATIC sees the control clipped to itself */
         IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
         HFONT of = SelectObject(dc, ctl_font(s->font));
-        if (w->style & SS_SUNKEN) {
-            draw_edge(dc, &r, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
-        }
         switch (t) {
         case SS_BLACKRECT: FillRect(dc, &r, sysbrush(COLOR_3DDKSHADOW)); break;
         case SS_GRAYRECT: FillRect(dc, &r, sysbrush(COLOR_BTNSHADOW)); break;
@@ -552,8 +573,7 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case SS_BLACKFRAME: FrameRect(dc, &r, sysbrush(COLOR_3DDKSHADOW)); break;
         case SS_GRAYFRAME: FrameRect(dc, &r, sysbrush(COLOR_BTNSHADOW)); break;
         case SS_WHITEFRAME: FrameRect(dc, &r, sysbrush(COLOR_BTNHIGHLIGHT)); break;
-        case SS_ETCHEDHORZ: r.bottom = r.top + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_TOP | BF_BOTTOM); break;
-        case SS_ETCHEDVERT: r.right = r.left + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_LEFT | BF_RIGHT); break;
+        case SS_ETCHEDHORZ: case SS_ETCHEDVERT: break;      /* the edge around no client area */
         case SS_ETCHEDFRAME: draw_edge(dc, &r, EDGE_ETCHED, BF_RECT); break;
         case SS_ICON: case SS_BITMAP: case SS_ENHMETAFILE: {
             /* a bitmap covers its place: the brush only around a centred one */
@@ -563,13 +583,16 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (t == SS_ENHMETAFILE && s->image)
                 PlayEnhMetaFile(dc, s->image, &r);
             BITMAP bm;
+            int mid = (w->style & SS_CENTERIMAGE) != 0;
             if (t == SS_ICON && s->image)
-                DrawIconEx(dc, 0, 0, s->image, 0, 0, 0, NULL, DI_NORMAL | DI_DEFAULTSIZE);
+                DrawIconEx(dc, mid ? (r.right - GetSystemMetrics(SM_CXICON)) / 2 : 0,
+                           mid ? (r.bottom - GetSystemMetrics(SM_CYICON)) / 2 : 0, s->image, 0, 0, 0, NULL,
+                           DI_NORMAL | DI_DEFAULTSIZE);
             else if (t == SS_BITMAP && s->image && GetObjectA(s->image, sizeof bm, &bm)) {
                 HDC m = CreateCompatibleDC(dc);
                 HGDIOBJ o = SelectObject(m, s->image);
-                int x = (w->style & SS_CENTERIMAGE) ? (r.right - bm.bmWidth) / 2 : 0;
-                int y = (w->style & SS_CENTERIMAGE) ? (r.bottom - bm.bmHeight) / 2 : 0;
+                int x = mid ? (r.right - bm.bmWidth) / 2 : 0;
+                int y = mid ? (r.bottom - bm.bmHeight) / 2 : 0;
                 BitBlt(dc, x, y, bm.bmWidth, bm.bmHeight, m, 0, 0, SRCCOPY);
                 SelectObject(m, o);
                 DeleteDC(m);
@@ -638,6 +661,9 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return 0;
         HANDLE o = s->image;
         s->image = m == STM_SETICON ? (HANDLE)wp : (HANDLE)lp;
+        stat_fit(w, s);
+        if (!W(h))
+            return (LRESULT)o;
         InvalidateRect(h, NULL, TRUE);
         UpdateWindow(h);
         return (LRESULT)o;
@@ -745,18 +771,22 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
     if (!W(h))
         return FALSE;
     struct wnd *w = W(h);
-    HWND owner = GetWindow(h, GW_OWNER);
-    int was = GetWindowWord(h, DWL_ENDED_);
+    HWND owner = ISCHILD(w) ? w->parent != desktop ? w->parent->h : NULL : GetWindow(h, GW_OWNER);
     SetWindowLongA(h, DWL_RESULT_, (LONG)r);
+    int modal = ISCHILD(w) || (GetWindowWord(h, DWL_ENDED_) & DLG_MODAL);
     SetWindowWord(h, DWL_ENDED_, DLG_ENDED);
-    if ((was & DLG_LOCKED) && owner)
+    if (owner)                          /* also that of one that is not modal */
         EnableWindow(owner, TRUE);
-    if (GetFocus() && IsChild(h, GetFocus()))
+    if (modal && GetFocus() && IsChild(h, GetFocus()))
         SetFocus(h);
-    if (w->style & WS_VISIBLE)          /* without WM_SHOWWINDOW */
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | (owner ? SWP_NOACTIVATE : 0));
-    if (owner && GetActiveWindow() == h)
-        SetActiveWindow(owner);
+    /* without WM_SHOWWINDOW */
+    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (GetActiveWindow() == h) {
+        if (owner)
+            SetActiveWindow(owner);
+        else if ((w = W(h)) != NULL)
+            activate_next(w);
+    }
     return TRUE;
 }
 
@@ -1045,10 +1075,14 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
 /* The owner of a modal dialog is disabled before the dialog is made; its
  * WM_INITDIALOG finds it so, and no window with the focus. FALSE: it was
  * disabled already (or there is none), and stays so. */
+/* 0: no owner; 1: disabled now; 2: it was already. EndDialog enables it
+ * in either case, a dialog that is not made only what it disabled. */
 int dlg_lock_owner(HWND owner)
 {
-    if (!owner || !IsWindowEnabled(owner))
+    if (!owner)
         return 0;
+    if (!IsWindowEnabled(owner))
+        return 2;
     EnableWindow(owner, FALSE);
     return 1;
 }
@@ -1146,8 +1180,8 @@ EXPORT BOOL WINAPI MapDialogRect(HWND h, RECT *r)
     /* the dialog's own base units (its template font), else the system font's */
     LONG b = W(h) && W(h)->nextra >= DWL_BASE_ + 4 ? GetWindowLongA(h, DWL_BASE_) : 0;
     int bx = LOWORD(b) ? LOWORD(b) : 8, by = HIWORD(b) ? HIWORD(b) : 16;
-    r->left = r->left * bx / 4; r->right = r->right * bx / 4;
-    r->top = r->top * by / 8; r->bottom = r->bottom * by / 8;
+    r->left = (r->left * bx + 2) / 4; r->right = (r->right * bx + 2) / 4;    /* as dlg.c dlu_x */
+    r->top = (r->top * by + 4) / 8; r->bottom = (r->bottom * by + 4) / 8;
     return TRUE;
 }
 
@@ -1217,7 +1251,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
         def = 0;
     /* measure the text */
     HDC dc = GetDC(NULL);
-    HFONT font = GetStockObject(DEFAULT_GUI_FONT);      /* the message font */
+    HFONT font = message_font();
     HFONT of = SelectObject(dc, font);
     static const LPCSTR icon_ids[4] = { IDI_HAND, IDI_QUESTION, IDI_EXCLAMATION, IDI_ASTERISK };
     UINT ik = (type & MB_ICONMASK) >> 4;
@@ -1249,11 +1283,10 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     HWND dlg = CreateWindowExA(exstyle, "#32770", caption, style,
                                (scr_w - cw) / 2, (scr_h - ch) / 2 - 4, ww, wh, owner, NULL, NULL, NULL);
     if (!dlg) {
-        if (locked)
+        if (locked == 1)
             EnableWindow(owner, TRUE);
         return 0;
     }
-    SetWindowWord(dlg, DWL_ENDED_, locked ? DLG_LOCKED : 0);
     SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
     SetWindowLongA(dlg, DWL_USER, (LONG)&b);
     int cancel = 0;

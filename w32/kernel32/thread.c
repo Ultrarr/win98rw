@@ -879,6 +879,8 @@ void obj_addref(u8 type, u16 ref)
         map_addref(ref);
     else if (type == H_PIPE)
         pipe_addref(ref);
+    else if (type >= H_SLOT)
+        slot_addref(type, ref);
     else if (type == H_THREAD)
         threads[ref - 1].refs++;
     else
@@ -895,6 +897,10 @@ void obj_release(u8 type, u16 ref)
     }
     if (type == H_PIPE) {
         pipe_release(ref);
+        return;
+    }
+    if (type >= H_SLOT) {
+        slot_release(type, ref);
         return;
     }
     if (type == H_THREAD) {

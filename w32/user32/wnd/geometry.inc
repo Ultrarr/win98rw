@@ -4,14 +4,29 @@
 /* ------------------------------------------------------------ geometry */
 
 static int has_caption(struct wnd *w) { return (w->style & WS_CAPTION) == WS_CAPTION; }
-static int cap_h(struct wnd *w) { return w->exstyle & WS_EX_TOOLWINDOW ? 14 : 18; }
+static int cap_h(struct wnd *w) { return GetSystemMetrics(w->exstyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION); }
 
+/* WS_EX_WINDOWEDGE is the system's to set, by the frame the window has: a
+ * program that asks for it or takes it away is not heard (Windows 98 SE).
+ * The static edge replaces it, but not in a new overlapped window. */
+DWORD fix_exstyle(DWORD style, DWORD ex)
+{
+    int frame = (style & (WS_DLGFRAME | WS_THICKFRAME)) && !(ex & WS_EX_STATICEDGE);
+    return (ex & WS_EX_DLGMODALFRAME) || frame ? ex | WS_EX_WINDOWEDGE : ex & ~WS_EX_WINDOWEDGE;
+}
+
+/* the frame, from the outside in: the raised or the static edge, the
+ * sizing border, the border line */
 static int border_w(struct wnd *w)
 {
-    if (w->style & WS_THICKFRAME) return 4;
-    if ((w->style & WS_DLGFRAME) || (w->exstyle & WS_EX_DLGMODALFRAME)) return 3;
-    if (w->style & WS_BORDER) return 1;
-    return 0;
+    int b = w->exstyle & WS_EX_WINDOWEDGE ? 2 : w->exstyle & WS_EX_STATICEDGE ? 1 : 0;
+    if (w->iconic)                      /* a title and nothing else */
+        return 3;
+    if (w->style & WS_THICKFRAME)
+        b += GetSystemMetrics(SM_CXFRAME) - 3;
+    if ((w->style & (WS_BORDER | WS_DLGFRAME)) || (w->exstyle & WS_EX_DLGMODALFRAME))
+        b++;
+    return b;
 }
 
 void frame_metrics(struct wnd *w, int *border, int *caption)
@@ -25,13 +40,21 @@ void frame_metrics(struct wnd *w, int *border, int *caption)
 static void std_client(struct wnd *w, const RECT *wr, RECT *c)
 {
     *c = *wr;
-    int b = border_w(w) + (w->exstyle & WS_EX_CLIENTEDGE ? 2 : 0) + (w->exstyle & WS_EX_STATICEDGE ? 1 : 0);
+    if (w->iconic) {
+        c->right = c->left;
+        c->bottom = c->top;
+        return;
+    }
+    int b = border_w(w) + (w->exstyle & WS_EX_CLIENTEDGE ? 2 : 0);
     c->left += b; c->right -= b; c->top += b; c->bottom -= b;
     if (has_caption(w))
         c->top += cap_h(w);
     c->top += menu_bar_height(w, wr->right - wr->left - 2 * border_w(w));
-    if (w->style & WS_VSCROLL) c->right -= GetSystemMetrics(SM_CXVSCROLL);
-    if (w->style & WS_HSCROLL) c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
+    /* a scroll bar that does not fit is not there */
+    if ((w->style & WS_VSCROLL) && c->right - c->left >= GetSystemMetrics(SM_CXVSCROLL))
+        c->right -= GetSystemMetrics(SM_CXVSCROLL);
+    if ((w->style & WS_HSCROLL) && c->bottom - c->top > GetSystemMetrics(SM_CYHSCROLL))
+        c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
     if (c->right < c->left) c->right = c->left;
     if (c->bottom < c->top) c->bottom = c->top;
 }
@@ -39,9 +62,10 @@ static void std_client(struct wnd *w, const RECT *wr, RECT *c)
 /* The client area cr of w for its window rectangle wr, as the window's
  * procedure has it (WM_NCCALCSIZE: a program may take the frame for its
  * own, as Winamp does). old_wr/old_cr: where it is before a move or
- * resize (NULL: it is new or only its style changed). Coordinates in the
- * message are the parent's client area's, ours are the screen's. cr may be
- * &w->cr; returns 0, with cr untouched, when the window is gone. */
+ * resize: the message has wParam TRUE and coordinates of the parent's
+ * client area. NULL: it is new; wParam FALSE and the screen's coordinates,
+ * a child's too. A client area turned inside out is kept as it is. cr may
+ * be &w->cr; returns 0, with cr untouched, when the window is gone. */
 static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos, RECT *cr)
 {
     HWND h = w->h;
@@ -66,16 +90,13 @@ static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const R
         p.lppos = &wp;
         SendMessageA(h, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
         c = p.rgrc[0];
+        rc_off(&c, dx, dy);
     } else {
         c = *wr;
-        rc_off(&c, -dx, -dy);
         SendMessageA(h, WM_NCCALCSIZE, FALSE, (LPARAM)&c);
     }
     if (!W(h))
         return 0;
-    rc_off(&c, dx, dy);
-    if (c.right < c.left) c.right = c.left;
-    if (c.bottom < c.top) c.bottom = c.top;
     *cr = c;
     return 1;
 }
@@ -90,29 +111,23 @@ void calc_client(struct wnd *w)
 
 void nc_metrics(struct wnd *w, RECT *c)
 {
-    *c = w->wr;
     if (w == desktop)
-        return;
-    int b = border_w(w) + (w->exstyle & WS_EX_CLIENTEDGE ? 2 : 0) + (w->exstyle & WS_EX_STATICEDGE ? 1 : 0);
-    c->left += b; c->right -= b; c->top += b; c->bottom -= b;
-    if (has_caption(w))
-        c->top += cap_h(w);
-    c->top += menu_bar_height(w, w->wr.right - w->wr.left - 2 * border_w(w));
-    if (w->style & WS_VSCROLL) c->right -= GetSystemMetrics(SM_CXVSCROLL);
-    if (w->style & WS_HSCROLL) c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
-    if (c->right < c->left) c->right = c->left;
-    if (c->bottom < c->top) c->bottom = c->top;
+        *c = w->wr;
+    else
+        std_client(w, &w->wr, c);
 }
 
+/* the frame round a client area; scroll bars do not count */
 EXPORT BOOL WINAPI AdjustWindowRectEx(RECT *r, DWORD style, BOOL menu, DWORD ex)
 {
     struct wnd t;
     memset(&t, 0, sizeof t);
-    t.style = style; t.exstyle = ex;
-    rc_set(&t.wr, 0, 0, 1000, 1000);
-    RECT c;
-    nc_metrics(&t, &c);
-    r->left -= c.left; r->top -= c.top; r->right += 1000 - c.right; r->bottom += 1000 - c.bottom;
+    t.style = style;
+    t.exstyle = fix_exstyle(style, ex);
+    int b = border_w(&t) + (ex & WS_EX_CLIENTEDGE ? 2 : 0);
+    InflateRect(r, b, b);
+    if (has_caption(&t))
+        r->top -= cap_h(&t);
     if (menu)
         r->top -= GetSystemMetrics(SM_CYMENU);
     return TRUE;

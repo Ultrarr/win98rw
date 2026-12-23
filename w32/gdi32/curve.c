@@ -213,6 +213,40 @@ static void from_centre(double dx, double dy, double a, double b, double *px, do
     *py = dy * f;
 }
 
+/* The outline pixel nearest to (fx, fy), in 1/4096 of a pixel; pie: as
+ * ring_arc says below. It is less than REACH pixels away along x and y, so
+ * only what lies there is measured; all of them if nothing does. From one
+ * pixel to the next the outline goes one row and column at most, so a
+ * pixel further away tells how many there are to skip. */
+#define REACH 3
+static int ring_nearest(const struct ring_arc *ra, int fx, int fy, int pie)
+{
+    int left = (fx >> 12) - REACH, top = (fy >> 12) - REACH;
+    for (int all = 0; ; all = 1) {
+        s64 best = 0;
+        int at = -1;
+        const POINT *p = ra->ring, *z = p;
+        for (int i = 0, away; i < ra->n; i += away, p += away) {
+            if (!all) {
+                away = imax(iabs(2 * (p->x - left) - (2 * REACH + 1)), iabs(2 * (p->y - top) - (2 * REACH + 1)));
+                away = (away - 2 * REACH) >> 1; /* rows or columns outside */
+                if (away > 0)
+                    continue;
+            }
+            away = 1;
+            int ex = iabs(p->x * 4096 - fx), ey = iabs(p->y * 4096 - fy);
+            s64 e = !pie ? (s64)ex * ex + (s64)ey * ey : ex > ey ? ex : ey;
+            if (at < 0 || e < best || (pie && e == best && (p->x > z->x || (p->x == z->x && p->y > z->y)))) {
+                best = e;
+                at = i;
+                z = p;
+            }
+        }
+        if (all || (at >= 0 && best < (pie ? (s64)REACH * 4096 : (s64)(REACH * 4096) * (REACH * 4096))))
+            return at;
+    }
+}
+
 static int ring_arc(struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2,
                     int pie, struct ring_arc *ra)
 {
@@ -251,17 +285,7 @@ static int ring_arc(struct dc *d, int l, int t, int r, int b, int x1, int y1, in
         py += pie ? -0.25 : 0.01;
         /* in 1/4096 of a pixel */
         int fx = (int)(px * 4096) - 2048, fy = (int)(py * 4096) - 2048;
-        s64 best = 0;
-        at[k] = 0;
-        for (int i = 0; i < ra->n; i++) {
-            const POINT *p = &ra->ring[i], *z = &ra->ring[at[k]];
-            int ex = iabs(p->x * 4096 - fx), ey = iabs(p->y * 4096 - fy);
-            s64 e = !pie ? (s64)ex * ex + (s64)ey * ey : ex > ey ? ex : ey;
-            if (!i || e < best || (pie && e == best && (p->x > z->x || (p->x == z->x && p->y > z->y)))) {
-                best = e;
-                at[k] = i;
-            }
-        }
+        at[k] = ring_nearest(ra, fx, fy, pie);
     }
     ra->i = at[0];
     ra->m = (at[1] - at[0] + ra->n) % ra->n;
@@ -271,11 +295,9 @@ static int ring_arc(struct dc *d, int l, int t, int r, int b, int x1, int y1, in
 /* the outline pixels from the start; with_end: the end one too */
 static void ring_draw(struct stroke *s, const struct ring_arc *ra, int with_end)
 {
-    int m = ra->m ? ra->m + with_end : ra->n;
-    for (int k = 0; k < m; k++) {
-        const POINT *p = &ra->ring[(ra->i + k) % ra->n];
-        stroke_pixel(s, p->x, p->y);
-    }
+    int m = ra->m ? ra->m + with_end : ra->n, first = imin(m, ra->n - ra->i);
+    stroke_pixels(s, ra->ring + ra->i, first);
+    stroke_pixels(s, ra->ring, m - first);
 }
 
 /* With a styled pen Windows 98 draws the outline as a polyline through

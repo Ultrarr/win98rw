@@ -1676,9 +1676,12 @@ void __stdcall start(void)
     test_fields();
     test_field_menu();
     test_clicks();
+    test_states();
     test_texts();
     test_commctl();
+    test_frames(w);
     test_listview();
+    test_params();
     test_strange(w);
     test_limits(inst);
     test_depths(w, testmode);

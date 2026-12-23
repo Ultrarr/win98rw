@@ -3,7 +3,9 @@
 
 int visible_chain(struct wnd *w)
 {
-    for (; w; w = w->parent)
+    if (!ISVIS(w))
+        return 0;
+    while ((w = w->parent) != NULL)     /* in a minimized window nothing shows */
         if (!ISVIS(w) || w->iconic)
             return 0;
     return 1;
@@ -67,7 +69,7 @@ static BOOL WINAPI in_foreground(HWND h)
     struct wnd *w = W(h);
     if (!w || !active_w)
         return TRUE;
-    while (w->style & WS_CHILD && w->parent)
+    while (ISCHILD(w) && w->parent)
         w = w->parent;
     return w == active_w || w == desktop;
 }
@@ -120,7 +122,7 @@ void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
 /* w itself, without its children, has to repaint what of r is its own */
 static int expose_self(struct wnd *w, const RECT *r)
 {
-    if (!ISVIS(w) || w->iconic)
+    if (!ISVIS(w))
         return 0;
     RECT x;
     if (!rc_and(&x, r, &w->wr))
@@ -141,7 +143,7 @@ static int expose_self(struct wnd *w, const RECT *r)
 
 static void expose_w(struct wnd *w, const RECT *r)
 {
-    if (!expose_self(w, r))
+    if (!expose_self(w, r) || w->iconic)
         return;
     for (struct wnd *ch = w->child; ch; ch = ch->next)
         expose_w(ch, r);
@@ -179,10 +181,12 @@ static void expose_under(struct wnd *w, const RECT *r, int all)
 /* a window of this process (or the desktop) that needs painting */
 static struct wnd *pending_in(struct wnd *w, DWORD me)
 {
-    if (!ISVIS(w) || w->iconic)
+    if (!ISVIS(w) || PARKED(w))
         return NULL;
     if ((w->need_nc || !rc_empty(&w->upd)) && (w->tid == me || !w->tid))
         return w;
+    if (w->iconic)
+        return NULL;
     /* a transparent window paints after its siblings, over them */
     for (int see = 0, any = 1; see < 2 && any; see++) {
         any = 0;

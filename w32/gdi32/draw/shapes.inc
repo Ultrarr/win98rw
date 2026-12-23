@@ -178,6 +178,35 @@ void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
     }
 }
 
+/* several: one colour goes out rectangle by visible rectangle */
+void gdi_spans(struct dc *d, const struct brush_fill *f, const struct span *v, int n)
+{
+    struct surf *s = d->s;
+    if (f->empty || d->rop2 != R2_COPYPEN || f->pattern || f->dither || (s->bpp != 8 && s->bpp != 32)) {
+        for (int i = 0; i < n; i++)
+            gdi_span(d, f, v[i].x0, v[i].x1, v[i].y);
+        return;
+    }
+    int pitch = s->pitch;
+    u32 ink = f->solid;
+    for (int i = 0; i < d->eff.n; i++) {
+        const RECT r = d->eff.r[i];
+        const struct span *p = v, *e = v + n;
+        for (; p < e; p++) {
+            int a = imax(p->x0, r.left), w = imin(p->x1, r.right) - a;
+            if (w <= 0 || p->y < r.top || p->y >= r.bottom)
+                continue;
+            u8 *at = s->bits + p->y * pitch;
+            if (s->bpp == 8) {
+                fill8(at + a, pitch, w, 1, ink);
+            } else {
+                unsigned di, cx;
+                __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"((u32 *)at + a), "1"(w), "a"(ink) : "memory");
+            }
+        }
+    }
+}
+
 /* the brush over a rectangle in the DC's ROP2; one colour goes out in one
  * piece */
 static void inside(struct dc *d, const struct brush_fill *f, int l, int t, int r, int b)
@@ -252,6 +281,25 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
  * end of the longer axis, swapping the walk for wide ellipses. The
  * midpoint between the two possible next pixels decides the minor step.
  * Use doubled coordinates for the midpoint, so no division is needed. */
+#define EDGE_WALK(T)                                                                    \
+    T aa = (T)(a * a), bb = (T)(b * b), limit = 4 * aa * bb;                            \
+    for (;;) {                                                                          \
+        int row = swap ? a - x : b - y;                                                 \
+        if (!swap || row != previous)                                                   \
+            edge[row] = swap ? b - y : a - x;                                           \
+        previous = row;                                                                 \
+        if (x == a && !y)                                                               \
+            break;                                                                      \
+        if (bb * x < aa * y || !y) {                                                    \
+            x++;                                                                        \
+            if (y && 4 * bb * x * x + aa * (2 * y - 1) * (2 * y - 1) > limit)           \
+                y--;                                                                    \
+        } else {                                                                        \
+            y--;                                                                        \
+            if (x < a && bb * (2 * x + 1) * (2 * x + 1) + 4 * aa * y * y < limit)       \
+                x++;                                                                    \
+        }                                                                               \
+    }
 static void ellipse_edge(u16 *edge, int rx, int ry)
 {
     if (!rx || !ry) {
@@ -259,25 +307,13 @@ static void ellipse_edge(u16 *edge, int rx, int ry)
         return;
     }
     int swap = rx > ry, a = imin(rx, ry), b = imax(rx, ry);
-    u64 aa = a * a, bb = b * b, limit = 4 * aa * bb;
     int x = 0, y = b, previous = -1;
-    for (;;) {
-        int row = swap ? a - x : b - y;
-        if (!swap || row != previous)
-            edge[row] = swap ? b - y : a - x;
-        previous = row;
-        if (x == a && !y)
-            break;
-        if (bb * x < aa * y || !y) {
-            x++;
-            if (y && 4 * bb * x * x + aa * (2 * y - 1) * (2 * y - 1) > limit)
-                y--;
-        } else {
-            y--;
-            if (x < a && bb * (2 * x + 1) * (2 * x + 1) + 4 * aa * y * y < limit)
-                x++;
-        }
+    if (a <= 0x3FFF / b) {              /* a pixel off the ellipse the sums are less than 3 * limit */
+        EDGE_WALK(u32)
+    } else {
+        EDGE_WALK(u64)
     }
+#undef EDGE_WALK
     /* A horizontal run turning straight down shares its last pixel
      * with the next row. Leave that pixel to the vertical run. */
     for (int i = 1; i < ry; i++)
@@ -285,7 +321,8 @@ static void ellipse_edge(u16 *edge, int rx, int ry)
             edge[i]++;
 }
 
-static int inset(const u16 *edge, int ry, int row, int last)
+/* how far row i of an ellipse or its corners is from the box's sides */
+static inline int inset(const u16 *edge, int ry, int row, int last)
 {
     return edge[imin(ry, imin(row, last - row))];
 }
@@ -343,10 +380,20 @@ static int er_span(const struct ell_rows *e, int y, int *x0, int *x1)
 int gdi_ell_area(struct area *a, int l, int t, int r, int b, int cw, int ch)
 {
     struct ell_rows e;
-    int ok = er_init(&e, l, t, r, b, 1, cw, ch), above = 0, band = 0, x0, x1;
-    for (int y = t; ok && y < b; y++) {
-        ok = !er_span(&e, y, &x0, &x1) || area_put(a, x0, y, x1, y + 1);
-        area_band(a, &above, &band);
+    int ok = er_init(&e, l, t, r, b, 1, cw, ch) && area_room(a, imin(2 * e.ry, 256)), was = -1;
+    for (int i = 0; ok && i < e.last; i++) {
+        int off = imax(inset(e.edge, e.ry, i, e.last), inset(e.edge, e.ry, i + 1, e.last) - 1);
+        int next = i + 1;
+        if (i >= e.ry && i + e.ry < e.last)     /* straight sides, or an ellipse's middle rows */
+            next = e.last - e.ry;
+        if (l + off >= r - 1 - off)
+            off = -1;
+        else if (off == was)
+            a->r[a->n - 1].bottom = t + next;
+        else
+            ok = area_put(a, l + off, t + i, r - 1 - off, t + next);
+        was = off;
+        i = next - 1;
     }
     er_free(&e);
     return ok;
@@ -475,61 +522,54 @@ POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
         rx = imin(rx, cw / 2);
         ry = imin(ry, ch / 2);
     }
-    u16 *edge = mem_alloc_raw((ry + 1) * sizeof *edge);
-    struct runs { int a0, a1, b0, b1; } *rows = mem_alloc_raw(h * sizeof *rows);
+    /* Each row of the upper half and its outline left and right of the
+     * middle column: a0 to a1 and b0 to b1. The lower half is its mirror
+     * image. */
+    int mid = (q->left + q->right) >> 1, upper = last / 2;
+    struct runs { int a0, a1, b0, b1; } *rows = mem_alloc_raw((upper + 1) * sizeof *rows + (ry + 1) * sizeof(u16));
     POINT *out = mem_alloc_raw(2 * (w + h + 4) * sizeof *out);
-    if (!edge || !rows || !out) {
-        mem_free(edge);
+    if (!rows || !out) {
         mem_free(rows);
         mem_free(out);
         return NULL;
     }
+    u16 *edge = (u16 *)(rows + upper + 1);
     ellipse_edge(edge, rx, ry);
-    for (int i = 0; i <= last; i++) {
-        int off = inset(edge, ry, i, last);
-        int prev = i ? inset(edge, ry, i - 1, last) : 0, next = i < last ? inset(edge, ry, i + 1, last) : 0;
+    struct runs *v = rows;
+    for (int i = 0, prev = 0, off = edge[0]; i <= upper; i++, v++) {
+        int next = i < last ? inset(edge, ry, i + 1, last) : 0;
         int inner = imax(off + 1, imax(prev, next));
-        struct runs *v = &rows[i];
         v->a0 = q->left + off;
-        v->a1 = q->left + inner;
-        v->b0 = q->right - inner;
         v->b1 = q->right - off;
-        if (!i || i == last || v->a1 >= v->b0)
-            v->a1 = v->b0 = v->b1;
-    }
-    mem_free(edge);
-    /* Counterclockwise from the right: a quarter's rows and the pixels in
-     * them follow one another by angle. mid: the first column of the
-     * right half; upper: the rows down to the middle one. */
-    int n = 0, mid = (q->left + q->right) >> 1, upper = last / 2;
-#define LEFTWARD(FROM, TO)                                                  \
-    for (int k = 1; k >= 0; k--)                                            \
-        for (int x = imin(k ? v->b1 : v->a1, TO) - 1; x >= imax(k ? v->b0 : v->a0, FROM); x--) \
-            out[n].x = x, out[n++].y = q->top + i;
-#define RIGHTWARD(FROM, TO)                                                 \
-    for (int k = 0; k < 2; k++)                                             \
-        for (int x = imax(k ? v->b0 : v->a0, FROM); x < imin(k ? v->b1 : v->a1, TO); x++) \
-            out[n].x = x, out[n++].y = q->top + i;
-    for (int i = upper; i >= 0; i--) {
-        const struct runs *v = &rows[i];
-        LEFTWARD(mid, q->right)
-    }
-    for (int i = 0; i <= last; i++) {
-        const struct runs *v = &rows[i];
-        if (i <= upper) {
-            LEFTWARD(q->left, mid)
+        if (!i || v->a0 - off + inner >= v->b1 + off - inner) {
+            v->a1 = v->b0 = mid;
         } else {
-            RIGHTWARD(q->left, mid)
+            v->a1 = q->left + inner;
+            v->b0 = q->right - inner;
         }
+        prev = off;
+        off = next;
     }
-    for (int i = last; i > upper; i--) {
-        const struct runs *v = &rows[i];
-        RIGHTWARD(mid, q->right)
-    }
-#undef LEFTWARD
-#undef RIGHTWARD
+    /* Counterclockwise from the right: a quarter's rows and the pixels in
+     * them follow one another by angle. */
+    POINT *o = out;
+    int y = q->top + upper;
+    for (v = &rows[upper]; v >= rows; v--, y--)
+        for (int x = v->b1 - 1, to = v->b0; x >= to; x--, o++)
+            o->x = x, o->y = y;
+    y = q->top;
+    for (v = rows; v <= &rows[upper]; v++, y++)
+        for (int x = v->a1 - 1, to = v->a0; x >= to; x--, o++)
+            o->x = x, o->y = y;
+    for (v = &rows[last - upper - 1]; v >= rows; v--, y++)
+        for (int x = v->a0, to = v->a1; x < to; x++, o++)
+            o->x = x, o->y = y;
+    y = q->bottom - 1;
+    for (v = rows; v <= &rows[last - upper - 1]; v++, y--)
+        for (int x = v->b0, to = v->b1; x < to; x++, o++)
+            o->x = x, o->y = y;
     mem_free(rows);
-    *count = n;
+    *count = (int)(o - out);
     return out;
 }
 

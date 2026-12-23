@@ -269,6 +269,10 @@ static int wait_end(struct regs *r, u32 gen)
                 return KIO_AGAIN;
             continue;
         }
+        if (vtd_ms() - t0 > ATA_REST_MS && !ata_idle()) {
+            ata_spin(KIO_SPIN_MS);  /* long: no HLT any more (kfs.h) */
+            continue;
+        }
         kio_idle_waits++;
         ata_waiting++;
         __asm__ volatile("sti; hlt; cli" ::: "memory");

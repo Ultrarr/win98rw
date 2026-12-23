@@ -1721,5 +1721,366 @@
     ]
    }
   }
+ },
+ "next to a busy thread": {
+  "description": "WRITESPD memory8, memory10 (+), 23 December, one start of the machine each; \"write gap\": the busy thread's longest pause during the write. \"86Box\": the machine of writespd above. \"slow disk\": QEMU 8.2.2, plain 486, 8 MiB, 12 ms a seek and 1536 KiB/s, all six turns in one start. Before: the sources of 334d806.",
+  "sha256 now": {
+   "W98RW.SYS": "c1bfea4f1ab9cd685b7d936fba40667d6cc649d89e6cb5af39ab66cf431bda24",
+   "KERNEL32.DLL": "e8bc2364ebaf31ace69a9a093307c29cf95745dca7bf1cc23e828dd8ac13f47e"
+  },
+  "86Box": {
+   "20 MiB before": [
+    {
+     "busy": 1,
+     "free": 13464,
+     "after": 13140,
+     "writes": 758,
+     "write gap": 18,
+     "use KiB": 12800,
+     "use": 6589,
+     "longest": 2797,
+     "gap": 331,
+     "quiet": 3976,
+     "quiet longest": 120,
+     "quiet gap": 57
+    },
+    {
+     "busy": 1,
+     "free": 13464,
+     "after": 13140,
+     "writes": 758,
+     "write gap": 18,
+     "use KiB": 10240,
+     "use": 5441,
+     "longest": 2197,
+     "gap": 86,
+     "quiet": 3211,
+     "quiet longest": 120,
+     "quiet gap": 57
+    }
+   ],
+   "20 MiB now": [
+    {
+     "busy": 1,
+     "free": 13464,
+     "after": 13140,
+     "writes": 730,
+     "write gap": 17,
+     "use KiB": 12800,
+     "use": 6765,
+     "longest": 2812,
+     "gap": 80,
+     "quiet": 3979,
+     "quiet longest": 92,
+     "quiet gap": 57
+    },
+    {
+     "busy": 1,
+     "free": 13464,
+     "after": 13140,
+     "writes": 784,
+     "write gap": 18,
+     "use KiB": 10240,
+     "use": 5162,
+     "longest": 1863,
+     "gap": 69,
+     "quiet": 3119,
+     "quiet longest": 92,
+     "quiet gap": 57
+    }
+   ],
+   "8 MiB before": [
+    {
+     "busy": 0,
+     "free": 1604,
+     "after": 1600,
+     "writes": 1463,
+     "write gap": 0,
+     "use KiB": 5120,
+     "use": 1874,
+     "longest": 298,
+     "gap": 0,
+     "quiet": 923,
+     "quiet longest": 47,
+     "quiet gap": 0
+    },
+    {
+     "busy": 1,
+     "free": 1604,
+     "after": 1600,
+     "writes": 9952,
+     "write gap": 25,
+     "use KiB": 5120,
+     "use": 2598,
+     "longest": 249,
+     "gap": 276,
+     "quiet": 1637,
+     "quiet longest": 120,
+     "quiet gap": 276
+    }
+   ],
+   "8 MiB now": [
+    {
+     "busy": 0,
+     "free": 1604,
+     "after": 1600,
+     "writes": 1470,
+     "write gap": 0,
+     "use KiB": 5120,
+     "use": 1727,
+     "longest": 202,
+     "gap": 0,
+     "quiet": 924,
+     "quiet longest": 45,
+     "quiet gap": 0
+    },
+    {
+     "busy": 0,
+     "free": 1604,
+     "after": 1600,
+     "writes": 1470,
+     "write gap": 0,
+     "use KiB": 4096,
+     "use": 1313,
+     "longest": 202,
+     "gap": 0,
+     "quiet": 648,
+     "quiet longest": 35,
+     "quiet gap": 0
+    },
+    {
+     "busy": 1,
+     "free": 1604,
+     "after": 1584,
+     "writes": 1929,
+     "write gap": 29,
+     "use KiB": 5120,
+     "use": 4402,
+     "longest": 785,
+     "gap": 106,
+     "quiet": 2017,
+     "quiet longest": 110,
+     "quiet gap": 67
+    }
+   ],
+   "8 MiB, nothing lent (test build)": [
+    {
+     "busy": 1,
+     "free": 1600,
+     "after": 1596,
+     "writes": 5910,
+     "write gap": 26,
+     "use KiB": 5120,
+     "use": 4032,
+     "longest": 508,
+     "gap": 95,
+     "quiet": 1998,
+     "quiet longest": 93,
+     "quiet gap": 66
+    }
+   ]
+  },
+  "slow disk, 8 MiB": {
+   "before": [
+    {
+     "busy": 0,
+     "free": 2464,
+     "after": 2460,
+     "writes": 3859,
+     "write gap": 0,
+     "use KiB": 2048,
+     "use": 199,
+     "longest": 190,
+     "gap": 0,
+     "quiet": 6,
+     "quiet longest": 1,
+     "quiet gap": 0
+    },
+    {
+     "busy": 0,
+     "free": 2228,
+     "after": 2300,
+     "writes": 3887,
+     "write gap": 0,
+     "use KiB": 4096,
+     "use": 1602,
+     "longest": 472,
+     "gap": 0,
+     "quiet": 239,
+     "quiet longest": 62,
+     "quiet gap": 0
+    },
+    {
+     "busy": 0,
+     "free": 4088,
+     "after": 3352,
+     "writes": 3918,
+     "write gap": 0,
+     "use KiB": 5120,
+     "use": 1328,
+     "longest": 74,
+     "gap": 0,
+     "quiet": 730,
+     "quiet longest": 55,
+     "quiet gap": 0
+    },
+    {
+     "busy": 1,
+     "free": 4440,
+     "after": 3432,
+     "writes": 10178,
+     "write gap": 70,
+     "use KiB": 2048,
+     "use": 13,
+     "longest": 1,
+     "gap": 0,
+     "quiet": 10,
+     "quiet longest": 1,
+     "quiet gap": 0
+    },
+    {
+     "busy": 1,
+     "free": 3292,
+     "after": 3364,
+     "writes": 9984,
+     "write gap": 54,
+     "use KiB": 4096,
+     "use": 560,
+     "longest": 61,
+     "gap": 818,
+     "quiet": 355,
+     "quiet longest": 185,
+     "quiet gap": 62
+    },
+    {
+     "busy": 1,
+     "free": 4040,
+     "after": 3056,
+     "writes": 10184,
+     "write gap": 69,
+     "use KiB": 5120,
+     "use": 1445,
+     "longest": 53,
+     "gap": 1448,
+     "quiet": 613,
+     "quiet longest": 61,
+     "quiet gap": 739
+    }
+   ],
+   "now": [
+    {
+     "busy": 0,
+     "free": 2464,
+     "after": 2460,
+     "writes": 3840,
+     "write gap": 0,
+     "use KiB": 2048,
+     "use": 472,
+     "longest": 462,
+     "gap": 0,
+     "quiet": 9,
+     "quiet longest": 1,
+     "quiet gap": 0
+    },
+    {
+     "busy": 0,
+     "free": 2228,
+     "after": 2300,
+     "writes": 3863,
+     "write gap": 0,
+     "use KiB": 4096,
+     "use": 1725,
+     "longest": 583,
+     "gap": 0,
+     "quiet": 169,
+     "quiet longest": 59,
+     "quiet gap": 0
+    },
+    {
+     "busy": 0,
+     "free": 4072,
+     "after": 3352,
+     "writes": 3912,
+     "write gap": 0,
+     "use KiB": 5120,
+     "use": 1312,
+     "longest": 62,
+     "gap": 0,
+     "quiet": 727,
+     "quiet longest": 56,
+     "quiet gap": 0
+    },
+    {
+     "busy": 1,
+     "free": 4468,
+     "after": 3416,
+     "writes": 4466,
+     "write gap": 79,
+     "use KiB": 2048,
+     "use": 6,
+     "longest": 1,
+     "gap": 0,
+     "quiet": 31,
+     "quiet longest": 21,
+     "quiet gap": 2
+    },
+    {
+     "busy": 1,
+     "free": 3320,
+     "after": 3348,
+     "writes": 4553,
+     "write gap": 92,
+     "use KiB": 4096,
+     "use": 1607,
+     "longest": 333,
+     "gap": 288,
+     "quiet": 810,
+     "quiet longest": 110,
+     "quiet gap": 73
+    },
+    {
+     "busy": 1,
+     "free": 4068,
+     "after": 3040,
+     "writes": 4506,
+     "write gap": 80,
+     "use KiB": 5120,
+     "use": 4171,
+     "longest": 313,
+     "gap": 269,
+     "quiet": 1349,
+     "quiet longest": 164,
+     "quiet gap": 64
+    }
+   ]
+  },
+  "writespd, 86Box 20 MiB": {
+   "before": [
+    "start work_1000=1002",
+    "pictures 288000 work 180 all=4470 writes=632 longest=109 work_0=0 flush=357",
+    "one picture all=8 writes=8 longest=8 work_500=502 flush=88",
+    "5 MB by 4096 all=333 writes=287 longest=2 work_1000=1287 flush=1059",
+    "5 MB by 32768 all=195 writes=172 longest=2 work_1000=1175 flush=1290",
+    "5 MB by 32768 then work all=184 writes=183 longest=15 work_10000=10826 flush=1",
+    "5 MB by 65536 over all=178 writes=177 longest=3 work_1000=1148 flush=1336",
+    "5 MB by 1048576 all=188 writes=170 longest=37 work_1000=1167 flush=1316",
+    "1 MB by 65536 all=50 writes=32 longest=3 work_1000=1149 flush=167",
+    "copy 5 MB all=1475",
+    "100 files of 8192 all=114 work_1000=1090"
+   ],
+   "now": [
+    "start work_1000=1002",
+    "pictures 288000 work 180 all=4454 writes=610 longest=96 work_0=0 flush=352",
+    "one picture all=8 writes=8 longest=8 work_500=502 flush=97",
+    "5 MB by 4096 all=334 writes=307 longest=2 work_1000=1324 flush=997",
+    "5 MB by 32768 all=196 writes=168 longest=2 work_1000=1178 flush=1283",
+    "5 MB by 32768 then work all=185 writes=179 longest=15 work_10000=10826 flush=1",
+    "5 MB by 65536 over all=179 writes=179 longest=3 work_1000=1151 flush=1325",
+    "5 MB by 1048576 all=189 writes=171 longest=37 work_1000=1158 flush=1333",
+    "1 MB by 65536 all=50 writes=31 longest=3 work_1000=1150 flush=173",
+    "copy 5 MB all=1484",
+    "100 files of 8192 all=115 work_1000=1055"
+   ]
+  }
  }
 }

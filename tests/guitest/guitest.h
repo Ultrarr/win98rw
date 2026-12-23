@@ -47,6 +47,9 @@ void menu_child_main(void);
 /* clicks.c */
 void test_clicks(void);
 
+/* states.c */
+void test_states(void);
+
 /* dialogs.c */
 void test_dialogs(void);
 
@@ -61,9 +64,14 @@ void test_commctl(void);
 
 /* listview.c */
 void test_listview(void);
+/* params.c */
+void test_params(void);
 
 /* edits.c */
 void test_edits(HWND parent);
+
+/* frames.c */
+void test_frames(HWND parent);
 
 /* strange.c */
 void test_strange(HWND parent);

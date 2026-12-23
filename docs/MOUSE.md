@@ -24,7 +24,10 @@ left to (67,51) on SE. GUITEST 213 checks the same relative move.
 
 `SPI_SETMOUSE` changes the two thresholds and acceleration level for
 the session. With level 1 the first threshold doubles movement. With
-level 2 crossing both thresholds quadruples it. The PS/2 queue and
+level 2 crossing both thresholds quadruples it. As on Windows 98 SE the
+three values are kept as signed 16-bit words, which `SPI_GETMOUSE`
+returns, and any other level but 0 works as 1: Unreal's level of 10000h
+becomes 0, no acceleration. The PS/2 queue and
 relative `mouse_event` use the same settings. Absolute input bypasses
 them. The speed slider stays at 10. These settings are not persisted.
 

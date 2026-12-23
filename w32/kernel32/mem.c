@@ -59,19 +59,23 @@ static u32 va_aligned(u32 a, u32 len, DWORD type, u32 *h)
 }
 
 /* The kernel's disk cache borrows free memory for what a program wrote. A
- * program that asks for so much that the disk has to take that first lets
- * the others run in between. Only for the program's own calls: the system
+ * program that asks for so much that the disk has to take that first, or
+ * that the swap file has to be made, lets the others run in between. Only for the program's own calls: the system
  * DLLs' are not interrupted. */
 #define ROOM_BYTES 0x40000u         /* our choice: less is there within 0.1 s */
 #define ROOM_TURN_MS 40             /* our choice: the others' turn after so long */
 static __attribute__((noinline)) void make_room(u32 size)
 {
-    u32 since = k32_ms();
-    for (u32 c = size; k32_have_vendor() && !k32_vcall(W98RW_MEM_ROOM, NULL, &c, NULL, NULL, NULL) && c; c = size)
+    u32 since = k32_ms(), waited = 0;
+    for (u32 c = size; k32_have_vendor() && !k32_vcall(W98RW_MEM_ROOM, NULL, &c, NULL, NULL, NULL) && c; c = size) {
+        waited = 1;
         if (k32_ms() - since >= ROOM_TURN_MS) {
             k32_pass();
             since = k32_ms();
         }
+    }
+    if (waited)
+        k32_pass();                 /* the call itself takes a while, too */
 }
 #define MAKE_ROOM(size) ((size) >= ROOM_BYTES && K32_WAITS() ? make_room(size) : (void)0)
 

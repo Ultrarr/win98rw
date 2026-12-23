@@ -1593,6 +1593,8 @@ struct module *pe_load(const char *name, DWORD *err)
             return NULL;
         }
         exe_mod = m;
+        const IMAGE_OPTIONAL_HEADER32 *oh = &nt_of(m->base)->OptionalHeader;
+        cur->version = MAKELONG(oh->MinorSubsystemVersion, oh->MajorSubsystemVersion);
         dbg_process_start(m);           /* a debugger hears of the process first */
     } else if (!m->shared) {
         dbg_dll_load(m);                /* shared ones when the process takes them (use_shared) */

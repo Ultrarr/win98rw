@@ -106,8 +106,6 @@ EXPORT HMODULE WINAPI LoadLibraryW(LPCWSTR name)
     return LoadLibraryA(a);
 }
 
-EXPORT DWORD WINAPI GetProcessVersion(DWORD pid) { (void)pid; return 0x00040000; }
-
 /* x86 keeps its instruction cache coherent: nothing to flush (ATL.DLL
  * calls it after writing its window procedure thunks) */
 EXPORT BOOL WINAPI FlushInstructionCache(HANDLE p, LPCVOID a, SIZE_T n)
@@ -128,7 +126,6 @@ EXPORT int WINAPI lstrlenW(LPCWSTR s)
     EXPORT ret WINAPI name args { SETERR(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
 W_STUB(DWORD, GetModuleFileNameW, (HMODULE m, LPWSTR b, DWORD n))
 W_STUB(HANDLE, FindFirstFileW, (LPCWSTR p, LPWIN32_FIND_DATAW d))
-W_STUB(LPWSTR, GetCommandLineW, (void))
 W_STUB(BOOL, SetEnvironmentVariableW, (LPCWSTR n, LPCWSTR v))
 W_STUB(BOOL, SetCurrentDirectoryW, (LPCWSTR p))
 W_STUB(DWORD, GetCurrentDirectoryW, (DWORD n, LPWSTR b))
@@ -145,8 +142,6 @@ W_STUB(DWORD, ExpandEnvironmentStringsW, (LPCWSTR s, LPWSTR d, DWORD n))
 W_STUB(DWORD, GetEnvironmentVariableW, (LPCWSTR n, LPWSTR b, DWORD l))
 W_STUB(HMODULE, LoadLibraryExW, (LPCWSTR n, HANDLE f, DWORD fl))
 W_STUB(DWORD, FormatMessageW, (DWORD f, LPCVOID s, DWORD id, DWORD l, LPWSTR b, DWORD n, va_list *a))
-W_STUB(BOOL, EnumResourceNamesW, (HMODULE m, LPCWSTR t, ENUMRESNAMEPROCW f, LONG_PTR p))
-W_STUB(BOOL, EnumResourceLanguagesW, (HMODULE m, LPCWSTR t, LPCWSTR n, ENUMRESLANGPROCW f, LONG_PTR p))
 W_STUB(UINT, GetSystemDirectoryW, (LPWSTR b, UINT n))
 W_STUB(UINT, GetWindowsDirectoryW, (LPWSTR b, UINT n))
 EXPORT VOID WINAPI OutputDebugStringW(LPCWSTR s) { (void)s; }

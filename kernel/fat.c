@@ -257,34 +257,51 @@ static struct { struct vol *v; u32 c, n; } freecnt;
 /* The free clusters, counted once if the volume does not say. During a
  * probe a sector that is not in the cache ends the call: the answer
  * means nothing then. */
-u32 fat_free(struct vol *v)
+u32 fat_free(struct vol *v) { return fat_count_free(v, ~0u) ? 0 : v->freec; }
+
+/* The same for at most about max_ms: 1 if there is more to count. */
+int fat_count_free(struct vol *v, u32 max_ms)
 {
-    if (v->freec == ~0u) {
-        u32 n = 0, c = 2, sec = ~0u;
-        if (freecnt.v == v)
-            c = freecnt.c, n = freecnt.n;
-        for (; c < v->nclus + 2; c++) {
-            u32 s = fat_off(v, c) / 512;
-            if (s != sec) {
-                u32 left = v->fatsz - 1 - s;
-                struct bcb *b = bc_get(v->dev, v->fat + s, left < COUNT_AHEAD ? left : COUNT_AHEAD);
-                bc_put(b);
-                sec = s;
+    if (v->freec != ~0u)
+        return 0;
+    u32 n = 0, c = 2, end = v->nclus + 2, t0 = vtd_ms();
+    if (freecnt.v == v)
+        c = freecnt.c, n = freecnt.n;
+    while (c < end) {
+        u32 off = fat_off(v, c), s = off / 512, left = v->fatsz - 1 - s;
+        struct bcb *b = bc_get(v->dev, v->fat + s, left < COUNT_AHEAD ? left : COUNT_AHEAD);
+        int more = !b && kio_probing;
+        if (!more && v->type == 12) {
+            for (bc_put(b); c < end && fat_off(v, c) / 512 == s; c++) {
+                u32 val = fat_get(v, c);    /* it may go on in the next sector */
+                more = val == FAT_NOREAD && kio_probing;
+                if (more)
+                    break;
+                n += !val;
             }
-            u32 val = fat_get(v, c);
-            if (val == FAT_NOREAD && kio_probing) {
-                freecnt.v = v;
-                freecnt.c = c;
-                freecnt.n = n;
-                return 0;
-            }
-            if (!val)
-                n++;
+        } else if (!more) {         /* a sector that cannot be read has no free ones */
+            u32 k = (512 - off % 512) / (v->type / 8);
+            if (k > end - c)
+                k = end - c;
+            c += k;
+            if (b && v->type == 16)
+                for (const u16 *e = (const u16 *)(b->data + off % 512); k--; e++)
+                    n += !*e;
+            else if (b)
+                for (const u32 *e = (const u32 *)(b->data + off % 512); k--; e++)
+                    n += !(*e & 0x0FFFFFFF);
+            bc_put(b);
         }
-        freecnt.v = NULL;
-        v->freec = n;
+        if (more || (c < end && max_ms != ~0u && vtd_ms() - t0 >= max_ms)) {
+            freecnt.v = v;
+            freecnt.c = c;
+            freecnt.n = n;
+            return 1;
+        }
     }
-    return v->freec;
+    freecnt.v = NULL;
+    v->freec = n;
+    return 0;
 }
 
 static int free_chain_fast(struct vol *v, u32 c);

@@ -431,7 +431,7 @@ static void user(void)
         HWND st = d3 ? GetDlgItem(d3, 1753) : NULL;
         LONG cs = st ? GetWindowLongA(st, GWL_STYLE) : 0, cx = st ? GetWindowLongA(st, GWL_EXSTYLE) : 0;
         CHECK(60, st && !(cs & WS_BORDER) && (cx & (WS_EX_CLIENTEDGE | WS_EX_TRANSPARENT)) ==
-                      (WS_EX_CLIENTEDGE | WS_EX_TRANSPARENT), "DS_3DLOOK control edge", cs);
+                      WS_EX_CLIENTEDGE, "DS_3DLOOK control edge", cs);
         RECT cr, wr;
         if (st) {
             GetClientRect(st, &cr);

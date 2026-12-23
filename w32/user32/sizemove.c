@@ -14,7 +14,8 @@
 #define KEY_STEP 8                  /* pixels per arrow key (Ctrl: 1) */
 
 /* SPI_GETDRAGFULLWINDOWS: -1 not read yet. W98RW_DRAGFULL (the registry
- * through it) is 1 or 0; otherwise (AUTO) full windows on a Pentium or
+ * through it) is 1 or 0; otherwise (AUTO) what SPI_SETDRAGFULLWINDOWS left
+ * in the registry (DragFullWindows), else full windows on a Pentium or
  * later and the outline on a 486, where repainting the windows below at
  * every step is slow */
 static int drag_full = -1;
@@ -39,7 +40,7 @@ int drag_full_windows(void)
         if (v[0] == '1' || v[0] == '0')
             drag_full = v[0] == '1';
         else
-            drag_full = cpu_family() >= 5;
+            drag_full = drag_full_kept() >= 0 ? drag_full_kept() != 0 : cpu_family() >= 5;
     }
     return drag_full;
 }
@@ -116,12 +117,9 @@ void size_move(struct wnd *w, WPARAM wp, LPARAM lp)
         return;
     RECT start = w->wr, r = start, shown = start;
     RECT pr = w->parent->cr;            /* the parent's client: a child stays in it */
-    RECT lim = (w->style & WS_CHILD) ? pr : (RECT){ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    RECT lim = ISCHILD(w) ? pr : (RECT){ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
     MINMAXINFO mm;
-    memset(&mm, 0, sizeof mm);
-    mm.ptMaxSize.x = GetSystemMetrics(SM_CXMAXIMIZED); mm.ptMaxSize.y = GetSystemMetrics(SM_CYMAXIMIZED);
-    mm.ptMinTrackSize.x = GetSystemMetrics(SM_CXMINTRACK); mm.ptMinTrackSize.y = GetSystemMetrics(SM_CYMINTRACK);
-    mm.ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK); mm.ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
+    minmax_default(w, &mm);
     if (sizing)
         SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
     int full = drag_full_windows(), b = GetSystemMetrics(SM_CXFRAME), drawn = 0;

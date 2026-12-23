@@ -78,7 +78,8 @@ struct lv {
     int spx, spy;                   /* LVM_SETICONSPACING, 0: by the picture */
     int colw, colset;               /* small icon and list column; set by the program */
     int texth, rowh, measured;
-    const RECT *known;              /* what items_rect() would say, while it is known */
+    RECT items;                     /* icon views: what items_rect() found, */
+    int items_ok;                   /* and nothing changed since */
     int hdrh, gap;                  /* where the rows of a report start; what of it is not the header */
     int top, hpos;                  /* report: first row, pixels sideways; list: first column */
     int ox, oy;                     /* icon views: origin */
@@ -303,6 +304,7 @@ static void icon_label(struct lv *v, int i, int *w, int *h)
 }
 static void forget_sizes(struct lv *v)
 {
+    v->items_ok = 0;
     if (v->it)
         for (int i = 0; i < v->n; i++)
             v->it[i].tw = v->it[i].ww = -1;
@@ -326,6 +328,7 @@ static void metrics(struct lv *v)
     if (v->il[LVSIL_STATE])
         ImageList_GetIconSize(v->il[LVSIL_STATE], &v->stx, &v->sty);
     v->rowh = v->measured ? v->measured : imax(v->texth, imax(v->sy, v->sty)) + 1;
+    v->items_ok = 0;
 }
 
 /* ----------------------------------------------------------- columns */
@@ -368,6 +371,7 @@ static void full_client(struct lv *v, int *w, int *h)
 
 static void change_all(struct lv *v)
 {
+    v->items_ok = 0;
     if (!v->noredraw)
         InvalidateRect(v->h, NULL, TRUE);
 }
@@ -381,6 +385,7 @@ static void touch(struct lv *v)
         InvalidateRect(v->h, &r, FALSE);
     }
     v->dirty = 1;
+    v->items_ok = 0;
 }
 
 /* The width of a list view column: its widest text. */
@@ -647,11 +652,38 @@ static void item_parts(struct lv *v, int i, struct parts *p)
     parts_at(v, i, indent, p);
 }
 
+/* What item i takes in an icon view, as if it was not scrolled, from the
+ * sizes that are kept: its bounds without a state image beside a large
+ * icon, the lines of the label that are not shown, and 2 pixels more to
+ * the right and below. 0: its label was not measured yet. */
+static inline int item_extent(struct lv *v, int i, RECT *r)
+{
+    const struct lvitem *it = &v->it[i];
+    int one = v->style & LVS_NOLABELWRAP, w = v->type == LVS_ICON && !one ? it->ww : it->tw;
+    if (w < 0)
+        return 0;
+    r->left = it->x;
+    r->top = it->y;
+    if (v->type == LVS_SMALLICON) {
+        r->right = it->x + v->sx + w + 6;
+        r->bottom = it->y + v->rowh + 2;
+        if (v->stx && (it->state & LVIS_STATEIMAGEMASK))
+            r->left -= v->stx;
+        return 1;
+    }
+    int label = it->x + v->lx / 2 - (w + 4) / 2;
+    r->left = imin(it->x - 8, label);
+    r->top -= 2;
+    r->right = imax(it->x + v->lx + 8, label + w + 4) + 2;
+    r->bottom = it->y + v->ly + 6 + (one ? v->texth : it->wh);
+    return 1;
+}
+
 /* What the items of an icon view take, as if it was not scrolled. */
 static void items_rect(struct lv *v, RECT *r)
 {
-    if (v->known) {
-        *r = *v->known;
+    if (v->items_ok) {
+        *r = v->items;
         return;
     }
     if (v->od || !v->n) {           /* all the slots; measuring would ask for every text */
@@ -663,6 +695,16 @@ static void items_rect(struct lv *v, RECT *r)
     }
     for (int i = 0; i < v->n; i++) {
         struct parts p;
+        RECT q;
+        if (item_extent(v, i, &q)) {
+            if (!i)
+                *r = q;
+            r->left = imin(r->left, q.left);
+            r->top = imin(r->top, q.top);
+            r->right = imax(r->right, q.right);
+            r->bottom = imax(r->bottom, q.bottom);
+            continue;
+        }
         item_parts(v, i, &p);
         if (v->type == LVS_ICON)    /* a state image may stick out */
             p.bounds.left += p.state;
@@ -674,6 +716,8 @@ static void items_rect(struct lv *v, RECT *r)
         r->right = imax(r->right, (int)p.bounds.right + 2);
         r->bottom = imax(r->bottom, (int)p.bounds.bottom + p.hidden + 2);
     }
+    v->items = *r;
+    v->items_ok = 1;
 }
 
 /* The same with the origin, and as large as the window. */
@@ -900,11 +944,44 @@ static void redraw_selection(struct lv *v)
 
 /* ---------------------------------------------------------- scrolling */
 
-/* Scrolls to a row, column or origin. What is still seen of a report is
- * moved rather than drawn again. */
+/* The items went by (dx, dy). As on Windows 98, what is still seen of them
+ * is moved on the screen, and only what came into view is drawn. */
+static void scrolled(struct lv *v, int dx, int dy)
+{
+    RECT c, r;
+    if (v->noredraw)
+        return;
+    GetClientRect(v->h, &c);
+    if (v->type == LVS_REPORT)      /* the lines above the first row go sideways only */
+        c.top = v->hdrh - (dy ? 0 : v->gap);
+    /* not what waits to be painted, an edit control, or the parent's
+     * background, which stays */
+    if ((dx && dy) || iabs(dx) >= c.right || iabs(dy) >= c.bottom - c.top || v->edit || v->bk == CLR_NONE || GetUpdateRect(v->h, NULL, FALSE)) {
+        change_all(v);
+        return;
+    }
+    HDC dc = GetDC(v->h);
+    if (GetClipBox(dc, &r) == SIMPLEREGION && r.left <= c.left && r.top <= c.top && r.right >= c.right && r.bottom >= c.bottom) {
+        /* all of it is seen: a strip comes into view */
+        ScrollDC(dc, dx, dy, &c, &c, NULL, NULL);
+        r = c;
+        if (dx > 0) r.right = dx;
+        if (dx < 0) r.left = r.right + dx;
+        if (dy > 0) r.bottom = r.top + dy;
+        if (dy < 0) r.top = r.bottom + dy;
+        InvalidateRect(v->h, &r, TRUE);
+    } else if (ScrollDC(dc, dx, dy, &c, &c, NULL, &r))
+        InvalidateRect(v->h, &r, TRUE);
+    else
+        change_all(v);
+    ReleaseDC(v->h, dc);
+}
+
+/* Scrolls to a row, column or origin. */
 static void scroll_to(struct lv *v, int x, int y)
 {
     settle(v);
+    int ox = v->ox, oy = v->oy, top = v->top, hpos = v->hpos;
     if (icons(v)) {
         RECT c;
         GetClientRect(v->h, &c);
@@ -920,9 +997,7 @@ static void scroll_to(struct lv *v, int x, int y)
         v->ox = x;
         v->oy = y;
         v->dirty = 1;
-        v->known = &r;              /* scrolling does not move an item */
         settle(v);
-        v->known = NULL;
     } else if (v->type == LVS_LIST) {
         if (x == v->top)
             return;
@@ -938,7 +1013,12 @@ static void scroll_to(struct lv *v, int x, int y)
         settle(v);
     }
     header_scroll(v);
-    change_all(v);
+    if (icons(v))
+        scrolled(v, ox - v->ox, oy - v->oy);
+    else if (v->type == LVS_LIST)
+        scrolled(v, (top - v->top) * v->colw, 0);
+    else
+        scrolled(v, hpos - v->hpos, (top - v->top) * v->rowh);
 }
 
 /* LVM_SCROLL: by pixels, in whole rows and columns where there are. */
@@ -1135,8 +1215,11 @@ static void put_state(struct lv *v, int i, UINT s)
     v->selcount += ((s & SEL) != 0) - ((raw_state(v, i) & SEL) != 0);
     if (v->od)
         v->od[i] = (unsigned char)(s & 15);
-    else
+    else {
+        if ((v->it[i].state ^ s) & LVIS_STATEIMAGEMASK)
+            v->items_ok = 0;
         v->it[i].state = s;
+    }
 }
 
 /* The state change of one item: LVN_ITEMCHANGING always, which may
@@ -1388,6 +1471,7 @@ static int set_item(struct lv *v, const LVITEMA *li)
     if (m & LVIF_TEXT) {
         it->text = set_text(it->text, li->pszText);
         it->tw = it->ww = -1;
+        v->items_ok = 0;
         changed |= LVIF_TEXT;
         if (v->type == LVS_LIST)
             v->widest = 1;
@@ -2066,10 +2150,13 @@ static void paint(struct lv *v, HDC given)
             cache_hint(v, from, to);
         /* icons from the last, so that the first is on top */
         if (!IsRectEmpty(&clip)) {
-            if (icons(v))
+            if (icons(v)) {
+                /* most are out of sight: the rows where one may be seen */
+                int high = v->type == LVS_ICON ? v->ly + 6 + 2 * v->texth : v->rowh, y0 = clip.top + v->oy - high, y1 = clip.bottom + v->oy + 2;
                 for (int i = imin(to, v->n - 1); i >= from; i--)
-                    draw_item(v, dc, &clip, i, hasfocus, told);
-            else
+                    if (!v->it || i >= v->n || (v->it[i].y > y0 && v->it[i].y < y1))
+                        draw_item(v, dc, &clip, i, hasfocus, told);
+            } else
                 for (int i = from; i <= to && i < v->n; i++)
                     draw_item(v, dc, &clip, i, hasfocus, told);
         }
@@ -2448,7 +2535,8 @@ static void end_edit(struct lv *v, int save)
     /* the label is drawn, then the focus comes back unless it went
      * elsewhere */
     if (!v->dead) {
-        ShowWindow(e, SW_HIDE);
+        SetWindowPos(e, NULL, 0, 0, 0, 0,    /* ShowWindow would move the focus already */
+                     SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         UpdateWindow(v->h);
     }
     if (had && !v->dead && (GetFocus() == e || !GetFocus()))
@@ -3103,6 +3191,7 @@ static LRESULT set_position(struct lv *v, int i, int x, int y)
     /* items without a place yet get theirs around this one and its label */
     int lw, lh;
     v->follow = 1;
+    v->items_ok = 0;
     v->it[i].x = x;
     v->it[i].y = y;
     if (v->type == LVS_ICON)

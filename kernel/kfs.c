@@ -3094,7 +3094,8 @@ static int commit(struct regs *r, u32 state, u32 devices, int *k)
 #define ROOM_TRIES 32               /* our choice */
 #define ROOM_MORE 1024              /* our choice: 512 KiB */
 #define ROOM_GEN(h) ((u32)((h)->gen & 0x7FFF) << 16)
-#define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0xFFFF : 0)
+#define ROOM_RAN 0x8000u            /* someone else ran while this call waited */
+#define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0x7FFF : 0)
 static int room_wait(struct regs *r, const struct kh *h, u32 n)
 {
     u32 mark = bc_mark(), need = n / 512 + 8;
@@ -3104,14 +3105,16 @@ static int room_wait(struct regs *r, const struct kh *h, u32 n)
     u32 t0 = vtd_ms();
     if (!(r->edi & ROOM_WAIT))
         r->edi = ROOM_WAIT | ROOM_GEN(h);
+    u32 ran = r->edi & ROOM_RAN;
     mark -= mark / 8 < ROOM_MORE ? mark / 8 : ROOM_MORE;
     while (bc_dirty_count() && bc_dirty_count() + need > mark && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
         if (!bc_pump())
             break;
-        r->edi++;
+        r->edi = (r->edi + 1) | ROOM_RAN;   /* for the call made again after a switch */
         int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
         if (w == KIO_SWITCHED)
             return 1;
+        r->edi = (r->edi & ~ROOM_RAN) | ran;
         if (w == KIO_GO)
             break;
     }
@@ -3543,19 +3546,25 @@ void kfs_vendor_call(struct regs *r)
             KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
         else if (n) {
             r->ecx = n;
+            bc_others(n >= 8192 && kio_ctx.kind == KIO_THREAD && dpmi_peer_computes());
             if (room_wait(r, h, n)) {
+                bc_others(0);
                 bc_hint(0);
                 return;
             }
             r->ecx = 0;
             u32 past = bc_direct, t0 = vtd_ms();
             k = node_write(f, h->pos, (const u8 *)p, n, &done);
+            bc_others(0);
 #ifdef KFS_WAIT_TRACE
             u32 dirty = bc_dirty_count(), t = vtd_ms();
 #endif
-            /* a write that waited for the disk: KERNEL32 lets others run */
-            if (write_paced(done) || ROOM_ROUNDS(r->edi) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
+            /* 0: a write that waited for the disk with the others stopped,
+             * KERNEL32 lets them run; 1: they ran while it waited */
+            if (write_paced(done) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
                 r->edx = 0;
+            else if (ROOM_ROUNDS(r->edi))
+                r->edx = (r->edi & ROOM_RAN) != 0;
 #ifdef KFS_WAIT_TRACE
             if (dirty > bc_mark()) {
                 wt.paced++;
@@ -3973,6 +3982,8 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
         node_put(f);
         return k;
     }
+    if (!n)
+        goto kept;                  /* a part: the caller comes back for the rest */
     *n = 0;
     u32 c = f->first, fsec = 0, spc = 1u << v->shift;
     for (u32 i = 0; i < ncl && c >= 2 && !fat_is_eoc(v, c); i++, c = fat_get(v, c)) {
@@ -3999,6 +4010,7 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
     /* a disk checker or a defragmenter may still lock the volume: as
      * under Windows 98, they leave a hidden system file where it is, and
      * the kernel pages nothing out while DOS has the volume */
+kept:
     f->flags |= F_SWAP;
     if (again)
         node_put(f);                /* its first reference is enough */
@@ -4009,6 +4021,13 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
 
 /* the volume is the kernel's now (not locked by a DOS program) */
 int kfs_vol_ours(u32 vi) { return vi < nvols && !vols[vi].locked && !vols[vi].dead; }
+
+/* they are counted, for at most about max_ms: 1 if there is more to count */
+int kfs_count_free(u32 drive, u32 max_ms)
+{
+    struct vol *v = kfs_on ? kfs_vol(drive) : NULL;
+    return v && !v->none && fat_count_free(v, max_ms);
+}
 
 /* free bytes of the volume of drive (A: = 0), 0 if it is not the kernel's */
 u64 kfs_free_bytes(u32 drive)

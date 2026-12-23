@@ -242,18 +242,20 @@ static void memory(DWORD share, int busy)
 {
     char line[200];
     MEMORYSTATUS m;
-    DWORD had, left, size, quiet, l0, l1, t0, t1, after, longest, longest2;
+    DWORD had, left, size, quiet, l0, l1, t0, t1, after, longest, longest2, during;
     m.dwLength = sizeof m;
     GlobalMemoryStatus(&m);
     had = m.dwAvailPhys;
     size = (((m.dwTotalPhys + 0xFFFFF) & ~0xFFFFFu) >> 4) * share;
     write_big(1);
     Sleep(1500);
+    gap = 0;
     if (busy)
         SetEvent(on);
     t0 = GetTickCount();
     write_big(0);
     t1 = GetTickCount();
+    during = gap;
     GlobalMemoryStatus(&m);
     left = m.dwAvailPhys;
     gap = 0;
@@ -267,8 +269,8 @@ static void memory(DWORD share, int busy)
     quiet = use(size, share + 1, &l0);
     longest2 = gap;
     ResetEvent(on);
-    wsprintfA(line, "WRITESPD memory busy=%d free=%lu after=%lu writes=%lu use_%lu=%lu longest=%lu gap=%lu quiet=%lu longest=%lu gap=%lu\r\n",
-              busy, had >> 10, left >> 10, t1 - t0, size >> 10, after, l1, longest, quiet, l0, longest2);
+    wsprintfA(line, "WRITESPD memory busy=%d free=%lu after=%lu writes=%lu gap=%lu use_%lu=%lu longest=%lu gap=%lu quiet=%lu longest=%lu gap=%lu\r\n",
+              busy, had >> 10, left >> 10, t1 - t0, during, size >> 10, after, l1, longest, quiet, l0, longest2);
     emit(line);
 }
 

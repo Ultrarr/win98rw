@@ -5,8 +5,8 @@
 
 static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
 {
-    int b = border_w(w), ch = cap_h(w);
-    int bw = ch - 2, bh = ch - 4;
+    int b = border_w(w), small = (w->exstyle & WS_EX_TOOLWINDOW) != 0;
+    int bw = GetSystemMetrics(small ? SM_CXSMSIZE : SM_CXSIZE) - 2, bh = GetSystemMetrics(small ? SM_CYSMSIZE : SM_CYSIZE) - 4;
     int right = w->wr.right - w->wr.left - b - 2, top = b + 2;
     rc_set(close, right - bw, top, right, top + bh);
     rc_set(max, 0, 0, 0, 0);
@@ -17,25 +17,26 @@ static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
     }
 }
 
-/* the small icon at the left of the title bar, as in Windows 98: the
- * window's own (WM_SETICON), else its class's; a main window without one
- * gets the generic program icon. Dialogs with a modal frame and tool
- * windows have none. */
+/* the small icon at the left of the title bar, as in Windows 98 SE: the
+ * window's own (WM_SETICON), else its class's, else the generic one. A
+ * window with a modal frame shows only its own; a tool window has none. */
 static HICON caption_icon(struct wnd *w)
 {
-    if (!(w->style & WS_SYSMENU) || (w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW)))
+    if (!(w->style & WS_SYSMENU) || (w->exstyle & WS_EX_TOOLWINDOW))
         return NULL;
-    HICON h = w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
-    if (!h && !(w->style & WS_CHILD) && (w->style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
-        w->cls->wc.lpfnWndProc != DefDlgProcA)
+    HICON h = w->icon[0] ? w->icon[0] : w->icon[1];
+    if (h || (w->exstyle & WS_EX_DLGMODALFRAME))
+        return h;
+    h = w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
+    if (!h && !ISCHILD(w))
         h = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
     return h;
 }
 
 static void caption_icon_rect(struct wnd *w, RECT *r)
 {
-    int b = border_w(w);
-    rc_set(r, b + 1, b + (cap_h(w) - 1 - 16) / 2, b + 17, b + (cap_h(w) - 1 - 16) / 2 + 16);
+    int b = border_w(w), n = GetSystemMetrics(SM_CXSMICON), y = b + (cap_h(w) - 1 - n) / 2;
+    rc_set(r, b + 1, y, b + 1 + n, y + n);
 }
 
 static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
@@ -49,34 +50,56 @@ static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
  * cold start would read GDI32's line drawing from the disk for them */
 void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 {
-    int x = r->left + (r->right - r->left - 8) / 2, y = r->top + (r->bottom - r->top - 7) / 2;
+    int size = imin(r->right - r->left, r->bottom - r->top + 2);
+    int n = size < 14 ? 5 : size < 20 ? (kind == 0 ? 7 : 9) : (size * 9 / 16) | 1;  /* rows; 5: a tool window's */
+    int x = r->left + (r->right - r->left - (kind == 0 ? n + 1 : n)) / 2, y = r->top + (r->bottom - r->top - n) / 2;
     if (kind == 0) {                    /* close: an x two pixels thick */
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < n; i++) {
             dot(dc, x + i, y + i, 2, 1, ink);
-            if (i != 3)
-                dot(dc, x + 6 - i, y + i, 2, 1, ink);
+            if (i != n / 2)
+                dot(dc, x + n - 1 - i, y + i, 2, 1, ink);
         }
     } else if (kind == 1) {             /* maximize */
-        RECT b; rc_set(&b, x, y, x + 9, y + 8);
+        RECT b; rc_set(&b, x, y, x + n, y + n);
         FrameRect(dc, &b, ink);
-        dot(dc, x, y + 1, 9, 1, ink);
+        dot(dc, x, y + 1, n, 1, ink);
     } else if (kind == 2) {             /* minimize */
-        dot(dc, x + 1, y + 5, 6, 2, ink);
-    } else {                            /* restore */
-        RECT b; rc_set(&b, x + 2, y, x + 9, y + 5);
+        dot(dc, x + 1, y + n - 2, n - 3, 2, ink);
+    } else {                            /* restore: a window behind another */
+        int s = n * 2 / 3;
+        RECT b; rc_set(&b, x + 2, y, x + 2 + s, y + s);
         FrameRect(dc, &b, ink);
-        rc_set(&b, x, y + 3, x + 7, y + 8);
+        dot(dc, x + 2, y + 1, s, 1, ink);
+        rc_set(&b, x, y + n / 3, x + s, y + n / 3 + s);
         FillRect(dc, &b, ground);
         FrameRect(dc, &b, ink);
+        dot(dc, x, y + n / 3 + 1, s, 1, ink);
     }
 }
 
-static void glyph(HDC dc, const RECT *r, int kind, HBRUSH ink) { title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), ink); }
+/* a title button with its sign, greyed when it does nothing; its light edge
+ * is the outer one */
+static void title_button(HDC dc, const RECT *r, int kind, int works)
+{
+    RECT f = *r;
+    FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
+    dot(dc, f.left, f.top, f.right - f.left, 1, sysbrush(COLOR_BTNHIGHLIGHT));
+    dot(dc, f.left, f.top, 1, f.bottom - f.top, sysbrush(COLOR_BTNHIGHLIGHT));
+    dot(dc, f.left + 1, f.bottom - 2, f.right - f.left - 1, 1, sysbrush(COLOR_BTNSHADOW));
+    dot(dc, f.right - 2, f.top + 1, 1, f.bottom - f.top - 2, sysbrush(COLOR_BTNSHADOW));
+    dot(dc, f.left, f.bottom - 1, f.right - f.left, 1, sysbrush(COLOR_3DDKSHADOW));
+    dot(dc, f.right - 1, f.top, 1, f.bottom - f.top, sysbrush(COLOR_3DDKSHADOW));
+    if (!works) {
+        rc_off(&f, 1, 1);
+        title_sign(dc, &f, kind, sysbrush(COLOR_BTNFACE), sysbrush(COLOR_BTNHIGHLIGHT));
+    }
+    title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), works ? GetStockObject(BLACK_BRUSH) : sysbrush(COLOR_BTNSHADOW));
+}
 
 void nc_paint(struct wnd *w)
 {
     w->need_nc = 0;
-    if (w == desktop || !visible_chain(w))
+    if (w == desktop || PARKED(w) || !visible_chain(w))
         return;
     if (w->wr.left == w->cr.left && w->wr.top == w->cr.top && w->wr.right == w->cr.right && w->wr.bottom == w->cr.bottom)
         return;
@@ -95,27 +118,48 @@ static void nc_draw(struct wnd *w)
     RECT r;
     rc_set(&r, 0, 0, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top);
     int b = border_w(w);
-    if (b >= 3) {
+    int raised = w->iconic || (w->exstyle & WS_EX_WINDOWEDGE);
+    int whole = !nc_as_active && !nc_as_inactive;   /* else only the caption changes */
+    if (!whole) {
+        InflateRect(&r, -b, -b);
+        b = 0;
+    } else if (raised) {
         draw_edge(dc, &r, EDGE_RAISED, BF_RECT | BF_ADJUST);
-        for (int i = 2; i < b; i++) {
-            FrameRect(dc, &r, sysbrush(COLOR_BTNFACE));
-            InflateRect(&r, -1, -1);
-        }
-    } else if (b == 1) {
-        FrameRect(dc, &r, GetStockObject(BLACK_BRUSH));
+        b -= 2;
+    } else if (w->exstyle & WS_EX_STATICEDGE) {
+        draw_edge(dc, &r, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
+        b--;
+    }
+    for (; b > 0; b--) {                /* the sizing border, the border line */
+        int line = b == 1 && !raised && ((w->style & (WS_BORDER | WS_DLGFRAME)) || (w->exstyle & WS_EX_DLGMODALFRAME));
+        FrameRect(dc, &r, line ? GetStockObject(BLACK_BRUSH) : sysbrush(COLOR_BTNFACE));
         InflateRect(&r, -1, -1);
     }
-    if (has_caption(w)) {
+    if (w->iconic || has_caption(w)) {
         RECT cap = r;
         cap.bottom = cap.top + cap_h(w) - 1;
-        int act = nc_as_active == w ? 1 : nc_as_inactive == w ? 0 : w == active_w || (w->style & WS_CHILD);
-        FillRect(dc, &cap, sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
-        RECT line = cap;
-        line.top = cap.bottom; line.bottom = line.top + 1;
-        FillRect(dc, &line, sysbrush(COLOR_BTNFACE));
+        int act = nc_as_active == w ? 1 : nc_as_inactive == w ? 0 : (w == active_w || (ISCHILD(w) && !w->iconic)) != w->flashed;
+        HBRUSH ground = sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
         RECT cl, mx, mn;
         caption_buttons(w, &cl, &mx, &mn);
-        HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+        int buttons = whole && (w->style & WS_SYSMENU);
+        if (whole || !(w->style & WS_SYSMENU)) {
+            FillRect(dc, &cap, ground);
+        } else {                        /* around the buttons: they stay as they are */
+            int left = rc_empty(&mn) ? cl.left : mn.left;
+            dot(dc, cap.left, cap.top, left - cap.left, cap.bottom - cap.top, ground);
+            dot(dc, left, cap.top, cap.right - left, cl.top - cap.top, ground);
+            dot(dc, left, cl.bottom, cap.right - left, cap.bottom - cl.bottom, ground);
+            dot(dc, cl.right, cl.top, cap.right - cl.right, cl.bottom - cl.top, ground);
+            if (!rc_empty(&mn))
+                dot(dc, mx.right, cl.top, cl.left - mx.right, cl.bottom - cl.top, ground);
+        }
+        if (whole) {
+            RECT line = cap;
+            line.top = cap.bottom; line.bottom = line.top + 1;
+            FillRect(dc, &line, sysbrush(COLOR_BTNFACE));
+        }
+        HFONT of = SelectObject(dc, caption_font((w->exstyle & WS_EX_TOOLWINDOW) != 0));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, syscolor(act ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
         RECT tr = cap;
@@ -124,29 +168,24 @@ static void nc_draw(struct wnd *w)
         if (ic) {
             RECT ir;
             caption_icon_rect(w, &ir);
-            DrawIconEx(dc, ir.left, ir.top, ic, 16, 16, 0, NULL, DI_NORMAL);
+            DrawIconEx(dc, ir.left, ir.top, ic, ir.right - ir.left, ir.bottom - ir.top, 0, NULL, DI_NORMAL);
             tr.left = ir.right + 2;
         }
         tr.right = (w->style & WS_SYSMENU) ? (rc_empty(&mn) ? cl.left : mn.left) - 2 : cap.right;
         DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
-        if (w->style & WS_SYSMENU) {
-            draw_button_face(dc, &cl, 0, 0);
-            if (sysmenu_no_close(w->h)) {
-                RECT lit = cl;
-                rc_off(&lit, 1, 1);
-                glyph(dc, &lit, 0, sysbrush(COLOR_BTNHIGHLIGHT));
-                glyph(dc, &cl, 0, sysbrush(COLOR_BTNSHADOW));
-            } else
-                glyph(dc, &cl, 0, GetStockObject(BLACK_BRUSH));
-            if (!rc_empty(&mx)) {
-                draw_button_face(dc, &mx, 0, 0);
-                glyph(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, GetStockObject(BLACK_BRUSH));
-                draw_button_face(dc, &mn, 0, 0);
-                glyph(dc, &mn, 2, GetStockObject(BLACK_BRUSH));
+        if (buttons) {
+            title_button(dc, &cl, 0, !sysmenu_no_close(w->h));
+            if (!rc_empty(&mx)) {       /* both are there when the window has one of them */
+                title_button(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, (w->style & WS_MAXIMIZEBOX) != 0);
+                title_button(dc, &mn, w->iconic ? 3 : 2, (w->style & WS_MINIMIZEBOX) != 0);
             }
         }
         r.top = cap.bottom + 1;
+    }
+    if (w->iconic || !whole) {
+        DeleteDC(dc);
+        return;
     }
     int mh = menu_bar_height(w, r.right - r.left);
     if (mh) {
@@ -161,10 +200,6 @@ static void nc_draw(struct wnd *w)
         if (w->style & WS_VSCROLL) e.right += GetSystemMetrics(SM_CXVSCROLL);
         if (w->style & WS_HSCROLL) e.bottom += GetSystemMetrics(SM_CYHSCROLL);
         draw_edge(dc, &e, EDGE_SUNKEN, BF_RECT);
-    } else if (w->exstyle & WS_EX_STATICEDGE) {
-        RECT e = c;
-        InflateRect(&e, 1, 1);
-        draw_edge(dc, &e, BDR_SUNKENOUTER, BF_RECT);
     }
     if (w->style & (WS_VSCROLL | WS_HSCROLL)) {
         RECT sb;
@@ -189,7 +224,7 @@ int hit_test(struct wnd *w, int x, int y)
         return HTCLIENT;
     int lx = x - w->wr.left, ly = y - w->wr.top, b = border_w(w);
     int W_ = w->wr.right - w->wr.left, H_ = w->wr.bottom - w->wr.top;
-    if ((w->style & WS_THICKFRAME) && !(w->style & WS_MAXIMIZE)) {
+    if ((w->style & WS_THICKFRAME) && !(w->style & WS_MAXIMIZE) && !w->iconic) {
         int l = lx < b, r = lx >= W_ - b, t = ly < b, bt = ly >= H_ - b;
         int cl = lx < 16, cr = lx >= W_ - 16, ct = ly < 16, cb = ly >= H_ - 16;
         if ((t && cl) || (l && ct)) return HTTOPLEFT;
@@ -201,14 +236,14 @@ int hit_test(struct wnd *w, int x, int y)
         if (t) return HTTOP;
         if (bt) return HTBOTTOM;
     }
-    if (has_caption(w) && ly >= b && ly < b + cap_h(w)) {
+    if ((w->iconic || has_caption(w)) && ly >= b && ly < b + cap_h(w)) {
         RECT cl, mx, mn;
         caption_buttons(w, &cl, &mx, &mn);
         POINT q = { lx, ly };
         if (w->style & WS_SYSMENU) {
             RECT ir;
             caption_icon_rect(w, &ir);
-            if (PtInRect(&ir, q) && caption_icon(w)) return HTSYSMENU;
+            if (PtInRect(&ir, q) && !(w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW))) return HTSYSMENU;
             if (PtInRect(&cl, q)) return HTCLOSE;
             if (PtInRect(&mx, q)) return HTMAXBUTTON;
             if (PtInRect(&mn, q)) return HTMINBUTTON;

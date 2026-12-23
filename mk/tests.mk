@@ -363,6 +363,11 @@ $(B)/CLICKTST.EXE: tests/guitest/clicks.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DCLICKS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the states of windows alone, for Windows 98 too
+$(B)/WNDSTATE.EXE: tests/guitest/states.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSTATES_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of DrawText alone, for Windows 98 too
 $(B)/DRAWTEST.EXE: tests/guitest/texts.c tests/guitest/guitest.h
 	@mkdir -p $(B)
@@ -388,6 +393,11 @@ $(B)/LVTEST.EXE: tests/guitest/listview.c tests/guitest/guitest.h tests/guitest/
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DLISTVIEW_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the system's settings alone, for Windows 98 too
+$(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DPARAMS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # H08c: pauses of window operations (scripts/wndgap.sh)
 $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
 	@mkdir -p $(B)
@@ -412,7 +422,16 @@ $(B)/GDIGAP.EXE: tools/diskbg/gdigap.c
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # how long DrawText takes (PROBE=TEXTTIME scripts/wndgap.sh)
-$(B)/TEXTTIME.EXE: tools/diskbg/texttime.c
+$(B)/TEXTTIME.EXE: tools/diskbg/texttime.c tools/diskbg/opphase.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# how long a list view takes (PROBE=LVTIME scripts/wndgap.sh), and GDI's
+# paths, curves and regions (PROBE=CURVTIME)
+$(B)/LVTIME.EXE: tools/diskbg/lvtime.c tools/diskbg/opphase.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lcomctl32 -lkernel32 -luser32 -lgdi32 -lgcc
+$(B)/CURVTIME.EXE: tools/diskbg/curvtime.c tools/diskbg/opphase.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 

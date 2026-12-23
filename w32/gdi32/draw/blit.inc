@@ -174,6 +174,7 @@ struct blit_conv {
     struct dc *dd;
     struct surf *src;
     const u32 *map;             /* by index, NULL: none */
+    const u32 *mono;            /* mono_table's for blit_row, NULL: none */
     int raw, own;               /* the same pixels; the DC's own palette */
     u32 raw_mask;
     COLORREF bk;                /* the source's background: white in a 1-bit surface */
@@ -186,9 +187,147 @@ static void conv_row(const struct blit_conv *c, int sy, int sx, int n, u32 *v)
         conv_pixels(c->dd->s, c->src, 1, v, n);
 }
 
+/* What draws a one-bit bitmap: the four pixels of each half byte, packed as
+ * they go to the surface (bytes / 4 dwords each). */
+static void mono_table(u32 *t, int bypp, const u32 *color)
+{
+    static const u32 bytes[16] = {      /* the ones of a half byte as bytes */
+        0x00000000, 0xFF000000, 0x00FF0000, 0xFFFF0000, 0x0000FF00, 0xFF00FF00, 0x00FFFF00, 0xFFFFFF00,
+        0x000000FF, 0xFF0000FF, 0x00FF00FF, 0xFFFF00FF, 0x0000FFFF, 0xFF00FFFF, 0x00FFFFFF, 0xFFFFFFFF };
+    static const u32 words[4] = { 0, 0xFFFF0000, 0x0000FFFF, 0xFFFFFFFF };
+    u32 zero = color[0], flip = zero ^ color[1];
+    if (bypp == 1) {
+        zero = (zero & 255) * 0x01010101u;
+        flip = (flip & 255) * 0x01010101u;
+        for (int i = 0; i < 16; i++)
+            t[i] = zero ^ (flip & bytes[i]);
+        return;
+    }
+    if (bypp == 2) {
+        zero = (zero & 0xFFFF) * 0x10001u;
+        flip = (flip & 0xFFFF) * 0x10001u;
+        for (int i = 0; i < 16; i++, t += 2) {
+            t[0] = zero ^ (flip & words[i >> 2]);
+            t[1] = zero ^ (flip & words[i & 3]);
+        }
+        return;
+    }
+    for (int i = 0; i < 16; i++, t += bypp)
+        for (int k = 0; k < 4; k++)
+            pack_put((u8 *)t, k, bypp, color[i >> (3 - k) & 1]);
+}
+
+static inline void mono_px(u8 *q, int bypp, u32 v, u32 code)
+{
+    u32 o = bypp == 1 ? *q : bypp == 2 ? *(u16 *)q : bypp == 4 ? *(u32 *)q : 0;
+    if (code != 0xCC)
+        v = code == 0x88 ? o & v : code == 0x66 ? o ^ v : o | v;
+    pack_put(q, 0, bypp, bypp == 4 ? v & 0xFFFFFF : v);
+}
+
+/* Bytes of pixels, sh bits into p, k dwords for each half byte. What
+ * leaves the surface as it is (a mask's transparent part) is not stored. */
+static inline __attribute__((always_inline)) void mono_half(dword_ *q, const u32 *v, const int k, const u32 code)
+{
+#pragma GCC unroll 4
+    for (int i = 0; i < k; i++) {
+        if (code == 0xCC) q[i] = v[i];
+        else if (code == 0x88) { if (v[i] != ~0u) q[i] &= v[i]; }
+        else if (code == 0x66) q[i] = (q[i] ^ v[i]) & (k == 4 ? 0xFFFFFF : ~0u);
+        else if (k == 4) q[i] = (q[i] | v[i]) & 0xFFFFFF;
+        else if (v[i]) q[i] |= v[i];
+    }
+}
+static inline __attribute__((always_inline)) void mono_bytes(u8 *at, int bytes, const u8 *p, int sh, const u32 *t, const int k, const u32 code)
+{
+    dword_ *q = (dword_ *)at;
+    int right = 8 - sh;
+    for (; bytes; bytes--, q += 2 * k) {
+        u32 b = *p++;
+        if (right != 8)
+            b = (b << 8 | *p) >> right & 255;
+        mono_half(q, t + (b >> 4) * k, k, code);
+        mono_half(q + k, t + (b & 15) * k, k, code);
+    }
+}
+
+/* n pixels of a one-bit row, from bit sx of p, onto the surface from q; t
+ * from mono_table, color the two */
+static __attribute__((noinline)) void mono_row(u8 *q, int bypp, int n, const u8 *p, int sx, const u32 *color, const u32 *t, u32 code)
+{
+    for (; n >= 32 && ((u32)q & 3); n--, sx++, q += bypp)
+        mono_px(q, bypp, color[p[sx >> 3] >> (7 - (sx & 7)) & 1], code);
+    int bytes = n >> 3, sh = sx & 7;
+    const u8 *from = p + (sx >> 3);
+    if (bytes) {
+#define RUN(K, C) mono_bytes(q, bytes, from, sh, t, K, C)
+        switch (bypp << 8 | code) {
+        case 0x1CC: RUN(1, 0xCC); break;
+        case 0x188: RUN(1, 0x88); break;
+        case 0x166: RUN(1, 0x66); break;
+        case 0x1EE: RUN(1, 0xEE); break;
+        case 0x2CC: RUN(2, 0xCC); break;
+        case 0x288: RUN(2, 0x88); break;
+        case 0x266: RUN(2, 0x66); break;
+        case 0x2EE: RUN(2, 0xEE); break;
+        case 0x3CC: RUN(3, 0xCC); break;    /* the only operation at 24 bits */
+        case 0x4CC: RUN(4, 0xCC); break;
+        case 0x488: RUN(4, 0x88); break;
+        case 0x466: RUN(4, 0x66); break;
+        default: RUN(4, 0xEE); break;
+        }
+#undef RUN
+        q += bytes * 8 * bypp;
+        sx += bytes * 8;
+        from += bytes;
+        n &= 7;
+    }
+    if (n >= 4 && bypp == 1) {          /* what icons' masks often have left */
+        u32 v = t[(sh > 4 ? (from[0] << 8 | from[1]) >> (12 - sh) : from[0] >> (4 - sh)) & 15];
+        if (code == 0xCC) *(dword_ *)q = v;
+        else if (code == 0x88) *(dword_ *)q &= v;
+        else if (code == 0x66) *(dword_ *)q ^= v;
+        else *(dword_ *)q |= v;
+        q += 4;
+        sx += 4;
+        n -= 4;
+    }
+    for (; n > 0; n--, sx++, q += bypp)
+        mono_px(q, bypp, color[p[sx >> 3] >> (7 - (sx & 7)) & 1], code);
+}
+
+/* q = q & s, q ^ s or q | s for pixels of the same kind, a dword at a time */
+static void same_row(u8 *q, const u8 *s, int bytes, u32 code, u32 mask)
+{
+#define RUN(OP)                                                                         \
+    for (; bytes >= 32 && ((u32)q & 3); bytes--, q++, s++) *q = *q OP *s;                 \
+    if (mask == ~0u)                                                                    \
+        for (; bytes >= 4; bytes -= 4, q += 4, s += 4) *(dword_ *)q = *(dword_ *)q OP *(const dword_ *)s; \
+    else                                                                                \
+        for (; bytes >= 4; bytes -= 4, q += 4, s += 4) *(dword_ *)q = (*(dword_ *)q OP *(const dword_ *)s) & mask; \
+    for (; bytes > 0; bytes--, q++, s++) *q = *q OP *s;
+    if (code == 0x88) { RUN(&) }
+    else if (code == 0x66) { RUN(^) }
+    else { RUN(|) }
+#undef RUN
+}
+
 static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int sx, u32 code, int back)
 {
     struct surf *ds = c->dd->s;
+    int bypp = ds->bpp / 8;
+    if (c->mono) {
+        mono_row(row(ds, y) + x * bypp, bypp, n, row(c->src, sy), sx, c->map, c->mono, code);
+        return;
+    }
+    if (c->raw && code != 0xCC) {
+        u8 *q = row(ds, y) + x * bypp;
+        const u8 *s = row(c->src, sy) + sx * bypp;
+        if (q + n * bypp <= s || s + n * bypp <= q) {
+            same_row(q, s, n * bypp, code, bypp == 4 ? 0xFFFFFF : ~0u);
+            return;
+        }
+    }
     u32 v[ROW_CHUNK];
     u8 *d = row(ds, y);
     /* a copy within one row to the right goes from the right end */
@@ -776,7 +915,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     /* The Win98 stretch path feeds colour bits to the raster operation.
      * A plain copy or an unscaled blit keeps the spare bit of RGB555. */
     u32 raw_mask = stretch && code != 0xCC && src->bpp == 16 && src->gmask == 0x03E0 ? 0x7FFF : ~0u;
-    struct blit_conv conv = { dd, src, use_map && !raw ? map : NULL, raw, own, raw_mask, sdc ? sdc->bk : RGB(255, 255, 255) };
+    struct blit_conv conv = { dd, src, use_map && !raw ? map : NULL, NULL, raw, own, raw_mask, sdc ? sdc->bk : RGB(255, 255, 255) };
     /* overlapping copies on one surface go in the right direction */
     int back_y = src == ds && dy > sy, back_x = src == ds && dx > sx;
     /* Unscaled rows share the same horizontal clipping. Skip the
@@ -785,8 +924,13 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     int quick = fast_dst(ds->bpp) && fast_rop(code);
     int deep = !raw && !use_map;        /* pixels that are converted, not looked up */
     int rows = !stretch && !fx && ds->bpp >= 8 && (!deep || (!own && !blit_shared(ds, src)));
+    u32 halves[16 * 4];
     if (!(rows && (code == 0xCC || quick)))
         rop_set(&r3, code);
+    else if (src->bpp == 1 && conv.map && (ds->bpp <= 16 || dw * dh >= 256)) {
+        mono_table(halves, ds->bpp / 8, map);
+        conv.mono = halves;
+    }
     /* Whole rows that are copied are quick; the others come in bands. On
      * one surface the rows go in the order in which none reads what
      * another one wrote, and so they do in bands if there is one

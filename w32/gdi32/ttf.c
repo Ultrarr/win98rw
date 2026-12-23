@@ -403,6 +403,8 @@ static const char *family_of(const char *name)
     return NULL;
 }
 
+int tt_family(const char *name) { return family_of(name) != NULL; }
+
 /* byte -> character for each code page we know */
 static u16 uni_tab[4][256];
 static int uni_cp[4];

@@ -26,10 +26,12 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
         SendMessageA(w->h, WM_SYSCOMMAND, SC_KEYMENU, ' ');
         return 0;
     case HTMAXBUTTON:
-        SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+        if (w->style & WS_MAXIMIZEBOX)
+            SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
     case HTMINBUTTON:
-        SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
+        if (w->style & WS_MINIMIZEBOX)
+            SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
         return 0;
     case HTMENU:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_MOUSEMENU, lp);
@@ -122,6 +124,10 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_GETTEXTLENGTH:
         return (LRESULT)strlen(w->text);
+    case WM_SETREDRAW:                  /* only marked: a window that is not visible is not drawn */
+        w->style = wp ? w->style | WS_VISIBLE : w->style & ~WS_VISIBLE;
+        vis_gen++;
+        return 0;
     case WM_SETICON: {
         HICON old = w->icon[wp == ICON_BIG];
         w->icon[wp == ICON_BIG] = (HICON)lp;
@@ -141,6 +147,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         DestroyWindow(h);
         return 0;
     case WM_SYSCOMMAND:
+        if (w->style & WS_DISABLED)
+            return 0;
         switch (wp & 0xFFF0) {
         case SC_CLOSE: SendMessageA(h, WM_CLOSE, 0, 0); break;
         case SC_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
@@ -181,7 +189,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, lp);
         return 0;
     case WM_CONTEXTMENU:
-        if ((w->style & WS_CHILD) && GetParent(h))
+        if (ISCHILD(w) && GetParent(h))
             SendMessageA(GetParent(h), WM_CONTEXTMENU, wp, lp);
         return 0;
     case WM_SYSCHAR:
@@ -193,11 +201,11 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SetFocus(h);
         return 0;
     case WM_MOUSEACTIVATE:
-        if ((w->style & WS_CHILD) && w->parent != desktop)
+        if (ISCHILD(w) && w->parent != desktop)
             return SendMessageA(w->parent->h, WM_MOUSEACTIVATE, wp, lp);
         return MA_ACTIVATE;
     case WM_SETCURSOR: {
-        if ((w->style & WS_CHILD) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))
+        if (ISCHILD(w) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))
             return TRUE;
         /* the client: the class's pointer (none: the program sets it);
          * a frame: the resize arrows; elsewhere the arrow */
@@ -225,7 +233,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         WINDOWPOS *p = (WINDOWPOS *)lp;
         if (!(p->flags & SWP_NOSIZE) && has_minmax(w->style)) {
             MINMAXINFO mm;
-            minmax_default(&mm);
+            minmax_default(w, &mm);
             SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
             minmax_clamp(&mm, &p->cx, &p->cy);
         }
@@ -236,7 +244,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         WINDOWPOS *p = (WINDOWPOS *)lp;
         if (!(p->flags & 0x1000))           /* SWP_NOCLIENTMOVE */
             SendMessageA(h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
-        if (!(p->flags & 0x800) && (w = W(h)) != NULL)  /* SWP_NOCLIENTSIZE */
+        if ((!(p->flags & 0x800) || (p->flags & 0x8000)) && (w = W(h)) != NULL)  /* SWP_NOCLIENTSIZE, SWP_STATECHANGED */
             SendMessageA(h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
                          w->iconic ? 0 : MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
         return 0;
@@ -252,7 +260,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp == SW_PARENTCLOSING && !wp)
             ShowWindow(h, SW_HIDE);
         else if (lp == SW_PARENTOPENING && wp)
-            ShowWindow(h, SW_SHOWNOACTIVATE);
+            ShowWindow(h, SW_SHOWNA);
         return 0;
     case WM_CANCELMODE:                     /* the menu loop ends, the capture goes */
         menu_cancel(h);

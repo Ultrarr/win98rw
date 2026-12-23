@@ -143,54 +143,76 @@ EXPORT DWORD WINAPI SizeofResource(HMODULE h, HRSRC r)
     return r ? ((IMAGE_RESOURCE_DATA_ENTRY *)r)->Size : 0;
 }
 
-/* EnumResourceNamesA: ids are passed as ids, strings as ASCII copies */
-EXPORT BOOL WINAPI EnumResourceNamesA(HMODULE h, LPCSTR type, ENUMRESNAMEPROCA fn, LONG_PTR p)
+/* The three levels of the resource directory, for the A and W calls. As
+ * on Windows 98 (docs/testing/win32.md#wide-character-calls): the types and names
+ * found are passed as ids or copies of the strings, those the caller gave
+ * as they were given; the result is the last one of the callback, FALSE
+ * when there is nothing to enumerate, and the last error stays. */
+enum { RES_TYPES, RES_NAMES, RES_LANGS };
+
+static BOOL res_enum(int level, int wide, HMODULE h, const void *type, const void *name, void *fn, LONG_PTR p)
 {
     u32 base;
-    IMAGE_RESOURCE_DIRECTORY *root = res_root(h, &base);
-    IMAGE_RESOURCE_DIRECTORY *d = root ? subdir(root, find_entry(root, root, NULL, type)) : NULL;
-    if (!d) {
-        SETERR(ERROR_RESOURCE_TYPE_NOT_FOUND);
+    IMAGE_RESOURCE_DIRECTORY *root = res_root(h, &base), *d = root;
+    if (d && level > RES_TYPES)
+        d = subdir(root, find_entry(root, d, wide ? type : NULL, wide ? NULL : type));
+    if (d && level > RES_NAMES)
+        d = subdir(root, find_entry(root, d, wide ? name : NULL, wide ? NULL : name));
+    if (!d)
         return FALSE;
-    }
     IMAGE_RESOURCE_DIRECTORY_ENTRY *e = (void *)(d + 1);
     int n = d->NumberOfNamedEntries + d->NumberOfIdEntries;
+    BOOL r = FALSE;
     for (int i = 0; i < n; i++) {
-        char buf[64];
-        LPSTR name;
+        void *id = (void *)(u32)e[i].Id, *copy = NULL;
         if (e[i].NameIsString) {
+            if (level == RES_LANGS)
+                continue;
             IMAGE_RESOURCE_DIR_STRING_U *s = (void *)((u8 *)root + e[i].NameOffset);
-            int l = s->Length < 63 ? s->Length : 63;
-            for (int j = 0; j < l; j++)
-                buf[j] = s->NameString[j] < 128 ? (char)s->NameString[j] : '?';
-            buf[l] = 0;
-            name = buf;
-        } else
-            name = (LPSTR)(u32)e[i].Id;
-        if (!fn(h, type, name, p))
+            u32 size = (s->Length + 1u) * 2;
+            id = copy = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+            if (!copy)
+                return FALSE;
+            if (wide)
+                memcpy(copy, s->NameString, s->Length * 2);
+            else
+                WideCharToMultiByte(CP_ACP, 0, s->NameString, s->Length, copy, size - 1, NULL, NULL);
+        }
+        if (level == RES_TYPES)
+            r = ((ENUMRESTYPEPROCA)fn)(h, id, p);
+        else if (level == RES_NAMES)
+            r = ((ENUMRESNAMEPROCA)fn)(h, type, id, p);
+        else
+            r = ((ENUMRESLANGPROCA)fn)(h, type, name, (WORD)e[i].Id, p);
+        if (copy)
+            HeapFree(GetProcessHeap(), 0, copy);
+        if (!r)
             break;
     }
-    return TRUE;
+    return r;
 }
 
+EXPORT BOOL WINAPI EnumResourceTypesA(HMODULE h, ENUMRESTYPEPROCA fn, LONG_PTR p)
+{
+    return res_enum(RES_TYPES, 0, h, NULL, NULL, fn, p);
+}
+EXPORT BOOL WINAPI EnumResourceTypesW(HMODULE h, ENUMRESTYPEPROCW fn, LONG_PTR p)
+{
+    return res_enum(RES_TYPES, 1, h, NULL, NULL, fn, p);
+}
+EXPORT BOOL WINAPI EnumResourceNamesA(HMODULE h, LPCSTR type, ENUMRESNAMEPROCA fn, LONG_PTR p)
+{
+    return res_enum(RES_NAMES, 0, h, type, NULL, fn, p);
+}
+EXPORT BOOL WINAPI EnumResourceNamesW(HMODULE h, LPCWSTR type, ENUMRESNAMEPROCW fn, LONG_PTR p)
+{
+    return res_enum(RES_NAMES, 1, h, type, NULL, fn, p);
+}
 EXPORT BOOL WINAPI EnumResourceLanguagesA(HMODULE h, LPCSTR type, LPCSTR name, ENUMRESLANGPROCA fn, LONG_PTR p)
 {
-    u32 base;
-    IMAGE_RESOURCE_DIRECTORY *root = res_root(h, &base);
-    IMAGE_RESOURCE_DIRECTORY *t = root ? subdir(root, find_entry(root, root, NULL, type)) : NULL;
-    if (!t) {
-        SETERR(ERROR_RESOURCE_TYPE_NOT_FOUND);
-        return FALSE;
-    }
-    IMAGE_RESOURCE_DIRECTORY *d = subdir(root, find_entry(root, t, NULL, name));
-    if (!d) {
-        SETERR(ERROR_RESOURCE_NAME_NOT_FOUND);
-        return FALSE;
-    }
-    IMAGE_RESOURCE_DIRECTORY_ENTRY *e = (void *)(d + 1);
-    int n = d->NumberOfNamedEntries + d->NumberOfIdEntries;
-    for (int i = 0; i < n; i++)
-        if (!e[i].NameIsString && !fn(h, type, name, (WORD)e[i].Id, p))
-            break;
-    return TRUE;
+    return res_enum(RES_LANGS, 0, h, type, name, fn, p);
+}
+EXPORT BOOL WINAPI EnumResourceLanguagesW(HMODULE h, LPCWSTR type, LPCWSTR name, ENUMRESLANGPROCW fn, LONG_PTR p)
+{
+    return res_enum(RES_LANGS, 1, h, type, name, fn, p);
 }

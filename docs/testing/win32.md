@@ -1077,7 +1077,7 @@ each boot with `fsck.fat -nv`.
 ### Disk faults
 
 `make CPU=486 B=build build/FAULTCHK.EXE build/FAULTDOS.COM`, then
-`scripts/diskfault.sh`, about 35 s. It boots a copy of `usb.img` with a new FAT16 disk
+`scripts/diskfault.sh`, about two minutes. It boots a copy of `usb.img` with a new FAT16 disk
 as D:, served by [faultdisk.py](../../scripts/faultdisk.py) over NBD.
 The probes write a command into `D:\FAULT.CMD`, and the server fails the next
 writes or FLUSH CACHE commands, or reads of the sector with a given
@@ -1086,7 +1086,10 @@ reads the files again and runs `fsck.fat -nv`. `PARTS=kfs` checks the
 kernel's own drive, `PARTS=fsd` the same disk through IFSMgr
 (`W98RW_FATFSD=D`). `PARTS=busy` lets a write and a FLUSH CACHE fail on a slow disk
 while two threads flush and a third must go on running. A build from before the
-[flush in the background](../BENCH.md#h02b-flush-in-the-background) fails that part. Require `diskfault: PASS`. `B=` picks the build under
+[flush in the background](../BENCH.md#h02b-flush-in-the-background) fails that part.
+`PARTS=silent` has one read and one write that the drive answers only after 20 s, longer than
+the kernel waits. The kernel has to [reset the channel](../cleanroom/disk.md#2-ata-disks-atac) and send them again. A build
+without that fails the write. Require `diskfault: PASS`. `B=` picks the build under
 test and `FAULTCHK=` the directory with the probes, so that an older build
 can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
 
@@ -1114,7 +1117,7 @@ Compare on one machine: the [emulated 20CT](gd5429.md) has the PIO disk this is 
 
 `PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (2 to 5 minutes; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
 at once allocates and fills a quarter, a half and five eighths of the machine's memory, and later the same with nothing to write (`quiet`), first alone,
-then next to a busy thread, whose longest `gap` it prints. The second `longest` and `gap` belong to `quiet`.
+then next to a busy thread, whose longest `gap` it prints: during the write, while the memory is used, and during `quiet`. The second `longest` belongs to `quiet`.
 Then the script checks the disk, and the file after a restart, as above. Require `WRITESPD verify done` and no `FAIL`.
 `ARGS=quick` runs the shorter half of the timings.
 `memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
@@ -1225,6 +1228,15 @@ PAINTTEST also copies bitmaps onto themselves through a region, in nine directio
 GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `ScrollDC` 26 times, half of
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
 what is not to be painted has to be the moved pixel or the old one.
+
+### Speed of lists and curves
+
+`make CPU=486 B=build images build/LVTIME.EXE build/CURVTIME.EXE`, then `PROBE=LVTIME scripts/wndgap.sh` and
+`PROBE=CURVTIME scripts/wndgap.sh`, about 20 s each. [LVTIME](../../tools/diskbg/lvtime.c) fills a list view with 1000 items in each of the
+four views, scrolls, paints and selects. [CURVTIME](../../tools/diskbg/curvtime.c) times 24 GDI32 calls (curves, paths, arcs, regions,
+monochrome bitmaps) on the screen and on a 32-bit DIB section. Require `done` and no `FAIL`. Both also run from StartUp on Windows 98 SE;
+compare the DIB section there, since its display driver draws on the screen. Built with `-DPHASE` they mark each operation for
+[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves).
 
 ### Lines of an EDIT control
 
@@ -1350,6 +1362,44 @@ buttons and their parent hear, against checksums of Windows 98 SE.
 Not copied: SE never returns from `BM_CLICK` to a hidden or disabled automatic radio button, so the check leaves it out.
 Still different: `GetNextDlgTabItem` gives the first control on SE when none has a tab stop, and `NULL` here.
 
+### The states of a window
+
+GUITEST check 96 ([states.c](../../tests/guitest/states.c), alone `make build/WNDSTATE.EXE`) records the Z order, the
+active window, places, return values and messages while windows with and without owners are shown, hidden, minimized, maximized, moved
+to another parent, disabled and flashed. Its four checksums are of Windows 98 SE.
+
+Owners and the Z order:
+
+- A window that is raised takes its owner and all windows of that owner along. One that is lowered does so too. An owner
+  never covers a window it owns.
+- `HWND_TOPMOST` and `HWND_NOTOPMOST` go to the whole group. Only a child of another window than the desktop ignores them.
+- When the active window goes away, its owner is next, else the next window that can be used. A tool window is
+  chosen only if it has been active before.
+
+`ShowWindow`:
+
+- It returns nonzero when the window was visible. Commands from 11 do nothing.
+- `SW_SHOWNORMAL` and `SW_RESTORE` do nothing to a visible window of normal size: it does not become active.
+- `SW_SHOWNA` raises a top-level window without making it active. A child of a hidden parent is only marked.
+- Minimizing with `SW_MINIMIZE` makes the next window active. After `SW_SHOWMINNOACTIVE` the active window stays so.
+- A window that was maximized before it was minimized comes back maximized, also with `SW_SHOWNOACTIVATE`.
+- `HCBT_MINMAX` comes for a restore only when the window is minimized or maximized.
+- `WM_GETMINMAXINFO` comes for minimized windows too. The first `WM_SIZE` of a window created hidden comes when it is shown.
+
+Other calls:
+
+- `SetParent` hides the window, moves it to the same place in the new parent and shows it. A hidden one stays hidden.
+- `EnableWindow` returns nonzero for a window that was disabled. `WM_CANCELMODE` comes at every disabling.
+- `WM_SETREDRAW` 0 takes `WS_VISIBLE` away and 1 sets it, also when the window was hidden before.
+- `lParam` of `WM_NCACTIVATE` is the other window. Its default draws the caption at once, and only that. `FlashWindow` returns the state
+  before the call.
+- `EndDialog` hides the dialog. A modal one takes the focus first.
+- The track of a scroll bar is a pattern of single pixels of `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT`.
+
+Wine's `user32:win` crashes on Windows 98 SE. To compare, build it so that one function runs at a time, and run each on
+both systems. Still different: what is drawn when part of a window is uncovered, MDI windows, and the input state, which
+SE has for each thread and win98rw once.
+
 ### DrawText
 
 GUITEST check 214 ([texts.c](../../tests/guitest/texts.c)) calls DrawText with fixed and
@@ -1367,7 +1417,7 @@ With `-DMORE=5` added to the compiler's flags it makes five times as many random
 Speed: `make CPU=486 B=build images build/TEXTTIME.EXE`, then `PROBE=TEXTTIME scripts/wndgap.sh`, about 15 s.
 [TEXTTIME](../../tools/diskbg/texttime.c) times 15 operations with labels, ellipses and long texts, in two fonts,
 into the screen and into a bitmap. Require `TEXTTIME done` and no `FAIL`. It also runs from StartUp on Windows 98 SE.
-Built with `-DPHASE` it marks each operation for [qprof](../BENCH.md#profiling).
+Built with `-DPHASE` it marks each operation for [qprof](../BENCH.md#where-the-time-goes-profiling).
 
 The rules of SE that the results show, beyond the documented ones:
 
@@ -1446,6 +1496,46 @@ Not copied: a dialog told that it is inactive takes the default look off its but
 an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
+
+### Wide character calls
+
+GUITEST check 105 ([frames.c](../../tests/guitest/frames.c)) and W32TEST check 152. Windows 98 SE exports
+most W calls of KERNEL32 as stubs, but these work there, and programs call them after they saw Windows 98
+(Unreal's CORE.DLL stops at once without the first):
+
+- `GetCommandLineW` gives a copy of the command line in 16 bits, at the same address every time.
+- `EnumResourceTypesW`, `EnumResourceNamesW` and `EnumResourceLanguagesW` work like the A calls. A type or name
+  that is a number is passed as the number, the others as strings; the type and name the caller gave are passed
+  on as given. The result is the callback's last one, and `FALSE` with the last error untouched when the module
+  has no such type or name.
+- `GetProcessVersion` is the subsystem version in the EXE's header.
+
+### Frames and static controls
+
+GUITEST check 104 ([frames.c](../../tests/guitest/frames.c)): what the system itself makes of a window's style
+and size on Windows 98 SE.
+
+- `WS_EX_WINDOWEDGE` is the system's. It is there with `WS_EX_DLGMODALFRAME`, and with `WS_DLGFRAME` or
+  `WS_THICKFRAME` unless a child or popup window has `WS_EX_STATICEDGE`. Asking for it or taking it away with
+  `SetWindowLong` does nothing. `WM_NCCREATE` is told the edge the style asked for.
+- `WS_EX_DLGMODALFRAME` does not add `WS_DLGFRAME`: with `WS_BORDER` it makes no title bar.
+- A top-level window always has `WS_CLIPSIBLINGS`, also after `SetWindowLong`.
+- A static control takes the size of its bitmap or icon plus its own frame, when it is made with one and at each
+  `STM_SETIMAGE` or `STM_SETICON`; without a picture its size becomes 0. `SS_CENTERIMAGE` keeps the size,
+  `SS_REALSIZEIMAGE` does not.
+- `SS_ETCHEDHORZ`, `SS_ETCHEDVERT` and `SS_SUNKEN` are a `WS_EX_STATICEDGE`. An etched line is 2 pixels thick and as
+  long as the client area was.
+- Every dialog of a program made for Windows 4.0 has `DS_3DLOOK`: `WS_EX_CONTROLPARENT`, and
+  `WS_EX_CLIENTEDGE` in place of `WS_BORDER` on its controls.
+- `WM_GETDLGCODE` of an owner-draw button is `DLGC_BUTTON` alone, so the default border never changes its kind.
+- Dialog units are rounded to the nearest pixel, a half up.
+- With one of `WS_MINIMIZEBOX` and `WS_MAXIMIZEBOX` both buttons are in the title bar, the other one greyed.
+- The title bar has the class's or the generic icon, with a modal frame only one set by `WM_SETICON`.
+
+Not copied: a title bar is one pixel lower than SE's, a sizing border without `WS_BORDER` or `WS_DLGFRAME` one
+pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window. `CS_SAVEBITS` does
+nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
+([H18](../plan/win32.md)).
 
 ### List boxes and combo boxes
 
@@ -1536,11 +1626,15 @@ from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from fun
 
 #### List view
 
-GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in nine groups: styles and
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in eleven groups: styles and
 settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
 lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
 CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
 no-break spaces.
+
+The last two groups scroll lists of 40 items in 17 steps, in the open and with a window over them. After each step the
+pixels have to be those of a full painting. SE scrolls the same way but leaves some old pixels where a state image
+stands out above a small icon, which we do too, and beside the state images of a report, which we do not: the sum of the last group is ours.
 
 What the records show, beyond the documentation:
 
@@ -1570,6 +1664,60 @@ before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not hav
 Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL` and `MCM_SETTODAY` paint at once. Of the 7
 failures left in Wine's `comctl32:monthcal` three are manifests, as on SE, and four an additional
 `WM_NCPAINT` from USER32.
+
+### System parameters
+
+GUITEST check 267 ([params.c](../../tests/guitest/params.c)) asks `SystemParametersInfo` and `GetSystemMetrics`, changes every setting,
+and writes down the answers, the metrics that follow, the values in the registry and the `WM_SETTINGCHANGE` messages. The checksum of each of its
+seven groups is that of Windows 98 SE. The group of the window metrics is not compared on the system disk, whose window font is higher.
+`make build/PARTEST.EXE` builds the check alone and prints every record; it is used like [CCTEST](#common-controls).
+
+The settings are one set for all programs ([params.c](../../w32/user32/params.c)). They are read from `HKCU\Control Panel` at the first
+question. What the records show, beyond the documentation:
+
+- `WM_SETTINGCHANGE` goes out only with both `SPIF_UPDATEINIFILE` and `SPIF_SENDCHANGE`. Its text is "Windows", and there is
+  none for the wallpaper.
+- `NONCLIENTMETRICS` is 340 bytes and `ICONMETRICS` 76. Any other size is refused.
+- Sizes are kept in the registry as twips below zero (-270 is 18 pixels), fonts as a 16-bit `LOGFONT` with the height in points.
+- A title and a menu bar are never lower than their font and 2, and no size is below 8. The border is 1 to 50.
+- `SM_CXMIN` is three buttons, the icon, four letters of the title font and the frame. A letter is the mean width of the 52
+  letters, not the font's own average.
+- The screen saver's time is kept below zero while the saver is off, so a time of 0 forgets which it was.
+- The double click's size and the drag size are signed 16-bit numbers. The double click time ends at 5000 ms.
+- `SPI_SETMOUSESPEED` takes 1 to 20. The pointer moves by n/32 of the mouse's own way: 1, 2, 4, then 8 to 32 in steps of 4,
+  which is the standard 10, then 40 to 112 in steps of 8.
+- An even action that Windows 98 does not know writes 0 to the pointer and fails.
+- `EnumDisplaySettings` knows only the names NULL and `\\.\Display1`.
+
+The settings work, too: titles, buttons, menus and scroll bars take their sizes and fonts from them, menus wait `MenuShowDelay` before a submenu opens and follow
+`MenuDropAlignment`, `SwapMouseButton` swaps the buttons, and the repeat of the keyboard, the double click, the pointer's speed
+and the foreground lock follow theirs.
+
+Not copied: SE shows a new border width only after the next change of a setting. It crashes on `SPI_SETMOUSE` without a pointer; we
+fail the call. Small titles and icons have 8 points here, where SE says 4 and 6 and draws MS Sans Serif's smallest bitmap, which is 8.
+Our raster font has narrower letters, so `SM_CXMIN` is 108, not 112.
+
+Wine's `user32:sysparams` went from 180 to 49 failures (SE 78). GDI32 now enumerates our raster fonts under the names of Windows 98's. Left are the name of MS Sans Serif in the list of all fonts (ours has its own
+name), the wide-character calls, which work here and are stubs there, and values the test expects of later Windows.
+
+### Mailslots
+
+[mailslot.c](../../w32/kernel32/mailslot.c) has them as SE does on a computer without a network. W32TEST checks one from its creation to the last handle.
+What was measured on SE, beyond the documentation:
+
+- `CreateMailslot` takes only names of this computer, `\\.\mailslot\NAME`, with slashes of either kind. The name may contain a directory that was never made.
+- `CreateFile` always gives a handle, whether the mailslot exists or not. It has to ask for `GENERIC_WRITE` alone; the sharing and
+  the creation mode do not matter. The write looks for the mailslot: `ERROR_FILE_NOT_FOUND` if there is none.
+- What is written to another computer or a domain succeeds and is gone.
+- A message longer than the mailslot allows is lost, and the writer is not told.
+- `ReadFile` with no waiting time gives TRUE and 0 bytes when there is nothing. After a waiting time it fails with `ERROR_ACCESS_DENIED`,
+  as it does when the buffer is smaller than the message, which stays.
+
+Not copied: `GetMailslotInfo` gives the size of the next message, their number and the waiting time, where SE gives wrong numbers for all three.
+Names are compared whole, not by their first eight letters and three of the extension. A mailslot holds 64 KB of
+messages, SE's about 4 KB; a full one fails the write with `ERROR_SEM_TIMEOUT`.
+
+Wine's `kernel32:mailslot` went from 91 to 41 failures (SE 56). All 41 fail on SE too.
 
 ### Comparing write completion on the 486
 
