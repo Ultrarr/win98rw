@@ -116,9 +116,10 @@ extern int driver_desktop;              /* hosted desktop even on a temporary VB
 int hel_init(int emulate);
 BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp);
 BOOL dd_primary_gamma(void);
-void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
+#define MAX_HEAPS 4                     /* of a display driver, in local memory */
+void hel_use_heaps(const VIDMEM *v, int n);
 void hel_follow_primary(void);
-void hel_publish_heaps(void);           /* dd_gbl's heap list: local, then nonlocal */
+void hel_publish_heaps(void);           /* dd_gbl's heap list: the local ones, then the nonlocal one */
 int hel_nonlocal_index(void);           /* the nonlocal heap's place in that list, -1: none */
 
 /* agp.c: the nonlocal (AGP) heap a driver describes, reserved through the GART */

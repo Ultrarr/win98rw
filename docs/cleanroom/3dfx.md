@@ -85,7 +85,8 @@ taken modulo 2^32.
 
 At 640×480×16 SE counted 14983168 bytes of video memory on the Banshee,
 ours counts 13139968. The driver also lists three rectangular heaps
-there, which we do not use. At 8 bpp both count 15294464. Open.
+there, for 1843200 bytes, the difference. Their rows (500h bytes) are narrower
+than the screen's (800h), so we [do not use them](ddhal.md#7-ddrawdll-over-the-hal-our-design). At 8 bpp both count 15294464. Open.
 
 ## 5. The 32-bit DLL
 
