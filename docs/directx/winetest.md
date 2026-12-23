@@ -247,7 +247,7 @@ written against later Windows versions.
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
 
-- USER32: the input state of a thread (`win`), which the [plan](../plan/win32.md#h-stability-and-compatibility) has as H16.
+- USER32: the input state of a thread (`win`), which the [plan](../plan/win32.md#h-stability-and-compatibility) has as H20.
   [Painting](../testing/win32.md#what-is-painted-when) and DCs (`dce`) follow SE since then, and so do
   [MDI windows](../testing/win32.md#mdi-windows). Dialogs and menus follow SE since H15
   ([rules](../testing/win32.md#dialogs-and-menus)), the EDIT control since H12

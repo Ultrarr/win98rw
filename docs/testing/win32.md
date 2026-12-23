@@ -432,11 +432,14 @@ tried, no real one.
 W32TEST 111–117 exercises empty heaps, partially committed arenas,
 allocations in multiple arenas, a different heap's handle, a freed
 block, coalescing and the shared heap. `HeapValidate(h, 0, NULL)` walks
-the blocks in arena order and checks their sizes, links and the hint
-used by first-fit allocation. With a pointer it also checks that the
+the blocks in arena order and checks their sizes, links and the places
+where first-fit searches start, one for each of eight sizes. With a pointer it also checks that the
 address starts a live block in that heap. The normal build can check
 the layout this way. Finding writes into a freed block's body needs the
 diagnostic build below.
+
+W32TEST 156 makes and frees 12000 blocks of up to 4 KiB in two arenas and
+checks their contents, and the layout every 50 steps.
 
 W32TEST 149 puts two DWORD-aligned allocations on a fresh heap.
 The normal allocator keeps one zero DWORD after the rounded payload,
@@ -1458,7 +1461,8 @@ Other calls:
 - The track of a scroll bar is a pattern of single pixels of `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT`.
 
 Wine's `user32:win` crashes on Windows 98 SE. To compare, build it so that one function runs at a time, and run each on
-both systems. Still different: the input state, which SE has for each thread and win98rw once.
+both systems. Still different: the input state, which SE has for each thread and win98rw once
+([H20](../plan/win32.md#h-stability-and-compatibility)).
 
 ### What is painted when
 
