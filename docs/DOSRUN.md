@@ -176,6 +176,13 @@ there, the free memory as before (give or take the disk cache); a DOS
 program without DPMI must run without a handover, and with
 `W98RW_DOSRUN=OFF` DPMITEST must get no DPMI.
 
+Before each handover the test waits 700 ms and only then notes the free
+memory. The kernel's background disk reads use up to two buffers of up to
+64 KiB, each kept for 500 ms after its read
+([cleanroom/disk.md](cleanroom/disk.md)). Without the wait, two buffers of
+36 KiB from loading the programs before it were sometimes still held, and
+the test found 72 KiB more afterwards and failed. Nothing leaked.
+
 ## DPMI in DOS windows
 
 Every DOS VM other than VM 1 (a DOS window, a full-screen DOS session,

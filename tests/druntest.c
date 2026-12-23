@@ -108,6 +108,12 @@ static DWORD run(const char *line, DWORD *in)
 static void handover(const char *mode, int want_disk)
 {
     SetEnvironmentVariableA("W98RW_DOSRUN", mode);
+    /* The kernel reads the disk in the background into at most two buffers
+     * of up to 64 KiB (kernel/kio.c) and keeps each for 500 ms after its
+     * read. Those of what ran just before (this program's start, the last
+     * DOS program) would be missing from the free memory here and be back
+     * by the time of the second look: they have to go first. */
+    Sleep(700);
     DWORD in[8], before = avail(), count0;
     CHECK(info(in), "W98RW_DosRunInfo");
     count0 = in[6];
