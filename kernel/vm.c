@@ -790,6 +790,7 @@ void vm_irq0(struct regs *r)
     ifs_timer();                    /* the FSDs' events */
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
+    vtd_irq0_end();                 /* when the next interrupt comes */
     vmm_nmi_events();
     v->idled = 0;                   /* until it says so again */
     tick_open = 0;
@@ -830,7 +831,7 @@ void vm_irq0(struct regs *r)
     if (due)
         v->tick_pending--;
     if (slice_used < (s32)SLICE * 64)
-        slice_used += (s32)vtd_real_period;
+        slice_used += (s32)vtd_tick_counts;
     if (vm_count > 1 && slice_used >= (s32)SLICE) {
         struct vm *n = vm_switchable(0) ? pick_next() : NULL;
         if (n) {
@@ -875,6 +876,7 @@ void vm_irq_kernel(u32 irq)
             vmmev_run();            /* a VxD may wait for its own time-out */
             in_tick = 0;
         }
+        vtd_irq0_end();
     } else if (irq == 1 && kbd_lose_next) {
         kbd_lose_next = 0;
         outb(0x20, 0x61);

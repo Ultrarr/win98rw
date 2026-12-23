@@ -276,31 +276,32 @@ static void vtd_version(struct sregs *f)
 {
     f->eax = 0x0400;
     f->ebx = 1;                         /* fastest period, ms */
-    f->ecx = 55;                        /* slowest */
+    f->ecx = 54;                        /* slowest */
     f->eflags &= ~EFL_CF;
 }
 
 static void vtd_period(struct sregs *f)
 {
-    f->eax = (vtd_real_period * 1000u + PIT_HZ / 2) / PIT_HZ;
+    f->eax = (vtd_period_counts() * 1000u + PIT_HZ / 2) / PIT_HZ;
     if (!f->eax)
         f->eax = 1;
     f->eflags &= ~EFL_CF;
 }
 
 /* VTD_Begin_Min_Int_Period / VTD_End_Min_Int_Period: EAX = ms. Between
- * the two the timer interrupt, and with it the VMM's time-outs, comes at
- * least that often (vtd_recalc). */
-#define MIN_INT_MS 55
+ * the two the VMM's time-outs are at least that exact. They are exact to
+ * 5 ms anyway (vtd_arm), so only less makes the PIT faster (vtd_recalc). */
+#define MIN_INT_MS 54                   /* what SE takes */
+#define TIMEOUT_MS 5
 u32 vxd_period;                         /* the shortest asked for, in PIT counts */
 static u16 min_int[MIN_INT_MS + 1];     /* how many ask for each */
 
 static void min_int_changed(void)
 {
     u32 ms = 1;
-    while (ms <= MIN_INT_MS && !min_int[ms])
+    while (ms < TIMEOUT_MS && !min_int[ms])
         ms++;
-    vxd_period = ms < MIN_INT_MS ? ms * PIT_HZ / 1000 : 0;
+    vxd_period = ms < TIMEOUT_MS ? ms * PIT_HZ / 1000 : 0;
     vtd_recalc();
 }
 
