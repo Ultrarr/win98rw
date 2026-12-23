@@ -133,8 +133,12 @@ static void handover(const char *mode, int want_disk)
     DWORD after = avail(), cache = (DWORD)ms_.dwTotalPhys / 32;
     if (cache > 2048 * 1024)
         cache = 2048 * 1024;
-    CHECK(after + cache + 64 * 1024 >= before && before + 64 * 1024 >= after,
+    /* the first time some memory that earlier programs left behind goes
+     * back as well (36 to 72 KiB); after that nothing moves */
+    static DWORD more = 256 * 1024;
+    CHECK(after + cache + 64 * 1024 >= before && before + more >= after,
           "free memory %lu KiB before, %lu KiB after", before >> 10, after >> 10);
+    more = 64 * 1024;
     note("%s: desktop out in %lu ms, back in %lu ms; %lu KiB as %lu KiB of LZ4 %s; %lu KiB free for the program; %lu ms in all",
          mode ? mode : "default", (in[1] + 500) / 1000, (in[2] + 500) / 1000, in[3], in[4],
          (in[0] & 2) ? "on disk" : "in memory", in[5], ms);
