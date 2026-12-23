@@ -1650,6 +1650,7 @@ void __stdcall start(void)
     test_paints();
     test_edits(w);
     test_texts();
+    test_strange(w);
     test_limits(inst);
     test_depths(w, testmode);
     if (testmode)

@@ -373,6 +373,54 @@ reported 14,463 tests, 89 failures and zero skips, matching the
 recorded allowance. This result covers the sequence through
 stateblock, not the rest of the Wine suite.
 
+### Wine system DLL entries
+
+The other 100 entries of [winetest.lst](../../tests/wine/winetest.lst) are
+Wine's tests of KERNEL32, USER32, GDI32 and COMCTL32 (H01). They ran in
+every Full CI run, but 12 of them had `crash` or `timeout` as their
+expected result, which hid what came after. They were run with
+`K32_HEAPCHECK` and, one by one with every line printed, next to
+Windows 98 SE in QEMU. Now each runs to its end and has a count
+([the table](../directx/winetest.md#the-system-dlls)). Where SE itself
+fails or ends in the same place, the part is in `skip.lst`.
+
+With `K32_HEAPCHECK` (`make B=DIR MINGW="i686-w64-mingw32-gcc
+-DK32_HEAPCHECK" DIR/KERNEL32.DLL`) one block was damaged by our DLLs:
+an EDIT control whose memory the program had taken with `EM_GETHANDLE`
+looked at the old, already freed block when `EM_SETHANDLE` came, and put
+a zero at the end of it. It was found only once `edit` ran that far.
+Two reports are the tests' own: `heap` writes past a block on purpose,
+and `font` writes to a block of size 0. `gdi32:bitmap` is too slow with
+the check and was not run with it.
+
+What ended a program, or the use of the whole desktop, and is fixed:
+
+- `ShowWindow`, `SetWindowLong` and `EnableWindow` worked on the desktop
+  window: one program could hide it, and nothing was drawn any more, for
+  any program. They are refused now.
+- `DragDetect` waited for a mouse message when no button was held.
+  Its point is in the window's client area, as measured on SE, although
+  the documentation says otherwise.
+- BMP files, cursors and icons whose header promises more than the file has.
+- Messages to a list box, EDIT, button or static control after its
+  `WM_NCDESTROY`; `EM_GETHANDLE` and `EM_SETHANDLE`.
+- Menus whose submenu or own handle is destroyed while they are open.
+  `WM_CANCELMODE` ends a menu, and a modal dialog sends `WM_ENTERIDLE`.
+- `WS_EX_MDICHILD` with `CreateWindowEx`; two maximized MDI children
+  activated each other without end.
+- Tree view: handles that are no items, and texts, images and child
+  flags that the parent has (`LPSTR_TEXTCALLBACK`).
+- Property sheets: a `PROPSHEETPAGE` in place of a page handle,
+  `PSM_INSERTPAGE` and the messages that turn pages into numbers and back.
+- `CreateProcess` with `CREATE_SUSPENDED` ran the program at once, and
+  `hThread` was no thread handle: `ResumeThread` failed.
+- `SetShellWindow` was missing. A pattern brush made from a DIB was
+  recorded in a metafile in the screen's depth, now as the DIB it came from.
+
+GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
+W32TEST check 151 repeat these. The differences that remain are H11–H16 in
+the [plan](../plan/win32.md#h-stability-and-compatibility).
+
 ## Responsiveness on the 486
 
 For [I09](../plan/hardware.md#i-performance) compare each change with

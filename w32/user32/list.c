@@ -266,6 +266,8 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!w)
         return 0;
     struct lb *l = L(w);
+    if (!l && m != WM_NCCREATE)         /* after WM_NCDESTROY */
+        return DefWindowProcA(h, m, wp, lp);
     switch (m) {
     case WM_NCCREATE: {
         l = mem_alloc(sizeof *l);

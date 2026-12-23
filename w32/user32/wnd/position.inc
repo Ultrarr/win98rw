@@ -16,13 +16,21 @@ static void unlink_w(struct wnd *w)
     w->next = NULL;
 }
 
+/* The shell's desktop window (SetShellWindow): it stays below the other
+ * top-level windows. */
+static struct wnd *shell_w;
+
 /* after: NULL = top (below the topmost windows unless w is topmost), HWND_BOTTOM */
 static void link_w(struct wnd *w, struct wnd *after, int bottom)
 {
     vis_gen++;
     struct wnd **pp = &w->parent->child;
+    if (w == shell_w)
+        bottom = 1;
+    else if (after && after == shell_w)
+        after = NULL, bottom = 1;
     if (bottom) {
-        while (*pp) pp = &(*pp)->next;
+        while (*pp && (*pp != shell_w || w == shell_w)) pp = &(*pp)->next;
     } else if (after) {
         while (*pp && *pp != after) pp = &(*pp)->next;
         if (*pp) pp = &(*pp)->next;

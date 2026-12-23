@@ -524,6 +524,18 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             child->dbg_kids = (flags & DEBUG_PROCESS) && !(flags & DEBUG_ONLY_THIS_PROCESS);
             child->dbg_new = 1;
         }
+        if (child && (flags & CREATE_SUSPENDED)) {
+            /* it stops before its first instruction, with its program in
+             * memory; a debugged one stops for its debugger on the way */
+            thread_hold(child);
+            child->refs++;              /* it may end meanwhile */
+            struct thread *t = thread_first(child);
+            t->refs++;
+            while (!child->dbg_tid && child->state == P_RUN && child->held == 1)
+                k32_wait(5, 0);
+            t->refs--;
+            child->refs--;
+        }
     } else if (is_ne(path)) {
         /* a 16-bit Windows program: W16RUN.EXE (in the Windows folder)
          * runs it as a Win16 task in a process of its own (w16/task16.c) */
@@ -575,14 +587,20 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
         child->error_mode = 0;
     if (pi) {
         pi->hProcess = h;
-        pi->hThread = h_new(H_PROC, ref);
+        /* the thread's own handle, for ResumeThread and the like; a DOS
+         * program that has run and ended has only its exit code */
+        struct thread *t = child ? thread_first(child) : NULL;
+        pi->hThread = t ? h_new(H_THREAD, (u16)(t - threads + 1)) : h_new(H_PROC, ref);
         if (pi->hThread != INVALID_HANDLE_VALUE) {
-            handles[(u32)pi->hThread / 4].code = code;
-            if (child)
+            if (t)
+                t->refs++;
+            else
+                handles[(u32)pi->hThread / 4].code = code;
+            if (child && !t)
                 child->refs++;
         }
         pi->dwProcessId = child ? child->pid : 0x1000 + (u32)h;
-        pi->dwThreadId = child ? child->pid + 1 : 0x1001 + (u32)h;
+        pi->dwThreadId = t ? t->tid : 0x1001 + (u32)h;
     } else {
         CloseHandle(h);
     }

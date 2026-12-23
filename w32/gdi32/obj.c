@@ -125,6 +125,7 @@ static HBRUSH new_brush(int style, COLORREF c, int hatch, HBITMAP pat)
     if (h) {
         struct brush *b = &obj_get(h, 0)->u.brush;
         b->style = style; b->color = c; b->hatch = hatch; b->pattern = pat;
+        b->own = 0; b->dib = NULL;
     }
     return h;
 }
@@ -286,6 +287,24 @@ EXPORT HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *l)
     }
     return NULL;                    /* BS_DIBPATTERN8X8, BS_MONOPATTERN, BS_INDEXED... */
 }
+/* a copy of a pattern's packed DIB as a metafile records it, its bits at
+ * off; NULL: the metafile takes the bitmap */
+static struct brush_dib *brush_dib(const void *p, u32 off, UINT use)
+{
+    const BITMAPINFOHEADER *h = p;
+    if (h->biSize < sizeof *h || use > DIB_PAL_COLORS)  /* an old header has 3-byte colours */
+        return NULL;
+    u32 n = (((u32)h->biWidth * h->biBitCount + 31) / 32) * 4 * (u32)(h->biHeight < 0 ? -h->biHeight : h->biHeight);
+    struct brush_dib *d = mem_alloc_raw(sizeof *d + off + n);
+    if (!d)
+        return NULL;
+    d->size = off + n;
+    d->hdr = off;
+    d->use = use;
+    memcpy(d->data, p, off + n);
+    ((BITMAPINFOHEADER *)d->data)->biSizeImage = n;
+    return d;
+}
 /* a packed DIB (header, colours, bits) as a pattern: the brush keeps
  * its own bitmap made from it */
 EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
@@ -313,6 +332,7 @@ EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
         return NULL;
     }
     obj_get(b, 0)->u.brush.own = 1;
+    obj_get(b, 0)->u.brush.dib = brush_dib(p, off, u);
     return b;
 }
 EXPORT HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL g, UINT u)
@@ -801,6 +821,7 @@ EXPORT_TURN BOOL WINAPI DeleteObject(HGDIOBJ h)
     case O_BRUSH:
         if (o->u.brush.own && o->u.brush.pattern)
             DeleteObject(o->u.brush.pattern);
+        mem_free(o->u.brush.dib);
         break;
     case O_PAL: mem_free(o->u.pal->map15); mem_free(o->u.pal->bg_map15); mem_free(o->u.pal); break;
     case O_RGN: mem_free(o->u.rgn); break;

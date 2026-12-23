@@ -993,6 +993,22 @@ static void shared_dll_test(void)
     if (!count || count() != 1 || !FreeLibrary(h))
         fail(134, "reload after the last process released the shared image");
     say("W32TEST: shared DLL data, per-process loads and unloads: PASS\r\n");
+
+    /* CREATE_SUSPENDED: the program is in memory and has run nothing;
+     * hThread is its first thread */
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi))
+        fail(151, "CreateProcess, suspended");
+    WORD mz = 0;
+    DWORD got = 0;
+    if (WaitForSingleObject(pi.hProcess, 200) != WAIT_TIMEOUT ||
+        !ReadProcessMemory(pi.hProcess, (void *)GetModuleHandleA(NULL), &mz, 2, &got) || mz != 0x5A4D)
+        fail(151, "a suspended process waits with its program loaded");
+    if (ResumeThread(pi.hThread) != 1 || WaitForSingleObject(pi.hThread, 10000) != WAIT_OBJECT_0 ||
+        WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code != 1)
+        fail(151, "ResumeThread of a suspended process");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
 }
 
 /* A load that fails leaves nothing behind (the next one fails the same

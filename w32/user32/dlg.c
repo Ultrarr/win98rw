@@ -86,6 +86,14 @@ static HFONT dlg_font(const WORD *p, int ex, const WORD **after)
     return f;
 }
 
+/* a child window owns no dialog: the first window above it that is none does */
+static HWND dlg_owner(HWND owner)
+{
+    while (owner && (GetWindowLongA(owner, GWL_STYLE) & WS_CHILD))
+        owner = GetAncestor(owner, GA_PARENT);
+    return owner;
+}
+
 static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, LPARAM lp, int modal)
 {
     const WORD *p = tmpl;
@@ -124,8 +132,8 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     HMENU hm = menu_id ? LoadMenuA(inst, MAKEINTRESOURCEA(menu_id)) : menu[0] ? LoadMenuA(inst, menu) : NULL;
 
     /* the window: the template's size is the client area */
-    if (owner && (GetWindowLongA(owner, GWL_STYLE) & WS_CHILD) && !(style & WS_CHILD))
-        owner = GetAncestor(owner, GA_ROOT);
+    if (!(style & WS_CHILD))
+        owner = dlg_owner(owner);
     DWORD ws = style & ~WS_VISIBLE, wex = exstyle;
     if (style & DS_MODALFRAME)
         wex |= WS_EX_DLGMODALFRAME;
@@ -252,8 +260,7 @@ EXPORT HWND WINAPI CreateDialogParamW(HINSTANCE inst, LPCWSTR name, HWND owner, 
 
 static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc, LPARAM lp)
 {
-    if (owner && (GetWindowLongA(owner, GWL_STYLE) & WS_CHILD))
-        owner = GetAncestor(owner, GA_ROOT);
+    owner = dlg_owner(owner);
     HWND d = t ? create(inst, t, owner, proc, lp, 1) : NULL;
     if (!d)
         return -1;
@@ -262,7 +269,7 @@ static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc
         DestroyWindow(d);
         return r;
     }
-    return modal_loop(d, owner);
+    return modal_loop(d, owner, !(GetWindowLongA(d, GWL_STYLE) & DS_NOIDLEMSG));
 }
 
 EXPORT INT_PTR WINAPI DialogBoxIndirectParamA(HINSTANCE inst, LPCDLGTEMPLATEA t, HWND owner, DLGPROC proc, LPARAM lp)

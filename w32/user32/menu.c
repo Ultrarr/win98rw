@@ -123,6 +123,10 @@ static char *dup(const char *s)
 
 static void set_from_info(struct mitem *it, LPCMENUITEMINFOA mi);
 
+/* hbmpItem came with Windows 98: a Windows 95 program's structure ends
+ * before it */
+static int has_bmp_item(LPCMENUITEMINFOA mi) { return (mi->fMask & MIIM_BITMAP) && mi->cbSize >= sizeof *mi; }
+
 /* MF_ flags (AppendMenu and friends) into an item */
 static void set_from_flags(struct mitem *it, UINT f, UINT_PTR id, LPCSTR s)
 {
@@ -139,6 +143,8 @@ static void set_from_flags(struct mitem *it, UINT f, UINT_PTR id, LPCSTR s)
         it->data = (ULONG_PTR)s;
     else if (!(f & MF_SEPARATOR) && s)
         it->text = dup(s);
+    if (!(f & (MF_BITMAP | MF_OWNERDRAW)))
+        it->bmp = NULL;                 /* it had one before ModifyMenu */
     if (!(f & (MF_BITMAP | MF_OWNERDRAW | MF_SEPARATOR)) && !s)
         it->type |= MFT_SEPARATOR;
 }
@@ -158,6 +164,11 @@ static struct mitem *insert_at(struct menu *m, int at)
     }
     if (at < 0 || at > m->n)
         at = m->n;
+    /* the buttons a maximized MDI child has in the menu bar stay its last
+     * items: what is inserted after them goes in front of them */
+    while (at > 0 && (UINT_PTR)m->it[at - 1].bmp >= (UINT_PTR)HBMMENU_SYSTEM &&
+           (UINT_PTR)m->it[at - 1].bmp <= (UINT_PTR)HBMMENU_MBAR_CLOSE_D)
+        at--;
     memmove(&m->it[at + 1], &m->it[at], (unsigned)(m->n - at) * sizeof *m->it);
     memset(&m->it[at], 0, sizeof *m->it);
     m->n++;
@@ -351,8 +362,16 @@ EXPORT BOOL WINAPI GetMenuItemInfoA(HMENU h, UINT what, BOOL bypos, LPMENUITEMIN
     if (mi->fMask & MIIM_SUBMENU) mi->hSubMenu = it->sub;
     if (mi->fMask & MIIM_DATA) mi->dwItemData = it->data;
     if (mi->fMask & MIIM_CHECKMARKS) mi->hbmpChecked = mi->hbmpUnchecked = NULL;
-    if (mi->fMask & MIIM_BITMAP) mi->hbmpItem = it->bmp;
-    if (mi->fMask & (MIIM_TYPE | MIIM_STRING)) {
+    if (has_bmp_item(mi)) mi->hbmpItem = it->bmp;
+    if ((mi->fMask & MIIM_TYPE) && (it->bmp || (it->type & MFT_BITMAP)) &&
+        !(it->text && it->bmp >= HBMMENU_POPUP_CLOSE && it->bmp <= HBMMENU_POPUP_MINIMIZE)) {
+        /* the bitmap in place of the text, also of an item that got it with
+         * MIIM_BITMAP: dwTypeData is no buffer here, and programs leave
+         * anything in it */
+        mi->fType |= MFT_BITMAP;
+        mi->dwTypeData = (LPSTR)it->bmp;
+        mi->cch = it->text ? strlen(it->text) : 0;
+    } else if (mi->fMask & (MIIM_TYPE | MIIM_STRING)) {
         const char *t = it->text ? it->text : "";
         if (mi->dwTypeData && mi->cch)
             strncpy_(mi->dwTypeData, t, mi->cch);
@@ -378,7 +397,12 @@ static void set_from_info(struct mitem *it, LPCMENUITEMINFOA mi)
     if (mi->fMask & MIIM_ID) it->id = mi->wID;
     if (mi->fMask & MIIM_SUBMENU) it->sub = mi->hSubMenu;
     if (mi->fMask & MIIM_DATA) it->data = mi->dwItemData;
-    if (mi->fMask & MIIM_BITMAP) it->bmp = mi->hbmpItem;
+    if (has_bmp_item(mi)) it->bmp = mi->hbmpItem;
+    if ((mi->fMask & MIIM_TYPE) && (mi->fType & MFT_BITMAP)) {
+        /* of a HBMMENU_* value only the low word counts (Word 95) */
+        u32 b = (u32)mi->dwTypeData;
+        it->bmp = (HBITMAP)(LOWORD(b) < 12 ? LOWORD(b) : b);
+    }
     if ((mi->fMask & MIIM_STRING) || ((mi->fMask & MIIM_TYPE) && !(mi->fType & (MFT_BITMAP | MFT_SEPARATOR | MFT_OWNERDRAW)))) {
         mem_free(it->text);
         it->text = mi->dwTypeData ? dup(mi->dwTypeData) : NULL;
@@ -819,6 +843,10 @@ static LRESULT WINAPI popup_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 1;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case MN_GETHMENU: {
+        struct level *l = (struct level *)GetWindowLongA(h, GWL_USERDATA);
+        return l && tk ? (LRESULT)l->m : 0;
+    }
     }
     return DefWindowProcA(h, m, wp, lp);
 }
@@ -907,12 +935,16 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y)
     SetWindowPos(l->w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
+/* the submenu of an item, NULL if it has none or the program has destroyed
+ * it: the item is then as good as one without */
+static struct menu *sub_of(const struct mitem *it) { return it->sub ? M(it->sub) : NULL; }
+
 /* open the submenu of the selected item of level lv */
 static void open_sub(int lv, int select_first)
 {
     struct level *l = &tk->l[lv];
     struct menu *m = M(l->m);
-    if (!m || l->sel < 0 || !m->it[l->sel].sub || (m->it[l->sel].state & MFS_GRAYED))
+    if (!m || l->sel < 0 || !sub_of(&m->it[l->sel]) || (m->it[l->sel].state & MFS_GRAYED))
         return;
     close_from(lv + 1);
     RECT r;
@@ -967,7 +999,7 @@ static int step(struct menu *m, int i, int d)
 
 static void choose(struct mitem *it)
 {
-    if ((it->state & MFS_GRAYED) || (it->type & MFT_SEPARATOR) || it->sub)
+    if ((it->state & MFS_GRAYED) || (it->type & MFT_SEPARATOR) || sub_of(it))
         return;
     tk->result = it->id;
     tk->done = 1;
@@ -1008,7 +1040,7 @@ static void on_mouse(UINT msg, int x, int y)
         } else if (tk->n > 0 && !(tk->bar && tk->n == 1)) {
             struct level *t = &tk->l[tk->n - 1];
             struct menu *m = M(t->m);
-            if (t->sel >= 0 && m && !m->it[t->sel].sub)
+            if (t->sel >= 0 && m && !sub_of(&m->it[t->sel]))
                 select_in(tk->n - 1, -1);
         }
         return;
@@ -1035,9 +1067,9 @@ static void on_mouse(UINT msg, int x, int y)
     if (item >= 0 && item != tk->l[lv].sel) {
         close_from(lv + 1);
         select_in(lv, item);
-        if (m->it[item].sub)
+        if (sub_of(&m->it[item]))
             open_sub(lv, 0);
-    } else if (item >= 0 && tk->n > lv + 1 && !m->it[item].sub)
+    } else if (item >= 0 && tk->n > lv + 1 && !sub_of(&m->it[item]))
         close_from(lv + 1);
     if (up && item >= 0)
         choose(&m->it[item]);
@@ -1065,6 +1097,11 @@ static void on_key(UINT msg, int k)
     struct level *l = &tk->l[top];
     struct menu *m = M(l->m);
     int on_bar = tk->bar && top == 0;
+    if (!m) {                   /* destroyed while it is shown */
+        tk->done = 1;
+        tk->result = 0;
+        return;
+    }
     if (msg == WM_CHAR || msg == WM_SYSCHAR) {
         if (k == ' ' && tk->sys)
             return;
@@ -1072,7 +1109,7 @@ static void on_key(UINT msg, int k)
         if (i < 0)
             return;
         select_in(top, i);
-        if (m->it[i].sub)
+        if (sub_of(&m->it[i]))
             open_sub(top, 1);
         else
             choose(&m->it[i]);
@@ -1104,7 +1141,7 @@ static void on_key(UINT msg, int k)
         select_in(top, step(m, l->sel, k == VK_UP ? -1 : 1));
         return;
     case VK_LEFT: case VK_RIGHT:
-        if (k == VK_RIGHT && !on_bar && l->sel >= 0 && m->it[l->sel].sub) {
+        if (k == VK_RIGHT && !on_bar && l->sel >= 0 && sub_of(&m->it[l->sel])) {
             open_sub(top, 1);
             return;
         }
@@ -1128,7 +1165,7 @@ static void on_key(UINT msg, int k)
                 return;
             return;
         }
-        if (m->it[l->sel].sub) {
+        if (sub_of(&m->it[l->sel])) {
             tk->hot = 0;
             open_sub(top, 1);
         } else
@@ -1173,6 +1210,8 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int bar_item, int keyboa
     }
     struct wnd *old_cap = capture_w;
     capture_w = owner;
+    if (old_cap && W(old_cap->h))       /* the window that had it hears of it */
+        SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
     MSG m;
     while (!t.done && W(oh) && t.n > 0) {
         /* nothing to do: the owner hears that the menu waits (a program
@@ -1267,6 +1306,13 @@ EXPORT BOOL WINAPI EndMenu(void)
         tk->result = 0;
     }
     return TRUE;
+}
+
+/* WM_CANCELMODE to the window that has the menu up (DefWindowProc) */
+void menu_cancel(HWND h)
+{
+    if (tk && tk->owner && tk->owner->h == h)
+        EndMenu();
 }
 
 /* --------------------------------------------------- windows and their menus */
