@@ -190,6 +190,9 @@ static struct qs *qs_of(DWORD tid, int make)
     return free_s;
 }
 
+/* asked for the first time while there are WinEvent hooks */
+int has_queue(int make) { return qs_of(MET(), make) != NULL; }
+
 static void qs_clear(DWORD me, UINT f);
 static UINT qs_now(DWORD me);
 static UINT qs_new(DWORD me, UINT now_bits);
@@ -1463,11 +1466,15 @@ EXPORT int WINAPI GetKeyNameTextA(LONG lp, LPSTR s, int n)
 EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
 {
     static int alt;                     /* Alt is down by this call */
+    if (input_blocker)
+        return;
     struct wnd *t = key_target();
     /* a key for a window without the focus is one of the system's */
     int up = (f & KEYEVENTF_KEYUP) != 0, sys = alt || vk == VK_MENU || vk == VK_F10 || !focus_w;
     if (vk == VK_MENU)
         alt = !up;
+    if (vk)
+        async_set(vk, !up);
     alt_watch(vk, !up, nheld);
     post_key(t, sys ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : up ? WM_KEYUP : WM_KEYDOWN, vk,
              1 | (LPARAM)scan << 16 | (alt ? 1 << 29 : 0) | (up ? 0xC0000000 : 0));
@@ -1542,6 +1549,8 @@ static int mk_flags(int b)
 /* one mouse event: a move, or a button going down (0, 2, 4) or up (1, 3, 5) */
 static void mouse_event_at(int x, int y, int ev, int buttons)
 {
+    if (ev < 0)
+        pointer_place(x, y);
     int hit = HTCLIENT;
     struct wnd *t = capture_w && W(capture_w->h) ? capture_w : window_hit(x, y, 1, &hit);
     if (!t)
@@ -1810,7 +1819,7 @@ static void mouse_poll_kernel(void)
                 /* A key pressed on the desktop (Alt+Enter in particular)
                  * can come up after DOS takes the screen. Finish that
                  * press, but leave keys first pressed in DOS to the VM. */
-                if (kin_keys > 0 && (!dos_screen || (e[i].type == 2 && KDOWN(e[i].code)))) {
+                if (kin_keys > 0 && ((!dos_screen && !input_blocker) || (e[i].type == 2 && KDOWN(e[i].code)))) {
                     if (moved) {        /* in order with the mouse */
                         mouse_moved(x, y, mouse_btn);
                         x = mouse_x; y = mouse_y; moved = 0;
@@ -1822,7 +1831,7 @@ static void mouse_poll_kernel(void)
             }
             if (e[i].type != 3 || !mouse_kernel)
                 continue;
-            if (dos_screen || excl_pid[1]) {
+            if (dos_screen || excl_pid[1] || input_blocker) {
                 mouse_btn = buttons_seen(e[i].code & 7);
                 continue;           /* not ours now */
             }
@@ -1866,7 +1875,7 @@ static void mouse_poll(void)
     }
     if (!mouse_ok)
         return;
-    if (excl_pid[1] || dos_screen)
+    if (excl_pid[1] || dos_screen || input_blocker)
         return;
     int x, y, b = buttons_seen(mouse_read(&x, &y));
     mouse_moved(x, y, b);
@@ -1961,6 +1970,8 @@ EXPORT int WINAPI ShowCursor(BOOL on)
     u->balance += delta;
     cursor_count += delta;
     show_cursor();
+    if (cursor_count == (on ? 0 : -1))
+        ev(on ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, NULL, OBJID_CURSOR, 0);
     return cursor_count;
 }
 EXPORT BOOL WINAPI ClipCursor(const RECT *r)
@@ -1977,7 +1988,10 @@ EXPORT BOOL WINAPI GetClipCursor(RECT *r)
 }
 EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PTR x)
 {
+    if (input_blocker)
+        return;
     mouse_init();
+    pointer_extra = x;
     if (f & MOUSEEVENTF_MOVE) {
         if (f & MOUSEEVENTF_ABSOLUTE) { mouse_x = (int)(dx * (DWORD)scr_w / 65536); mouse_y = (int)(dy * (DWORD)scr_h / 65536); }
         else mouse_relative(&mouse_x, &mouse_y, (int)dx, (int)dy);
@@ -1987,6 +2001,7 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
     if (f & MOUSEEVENTF_LEFTUP) { mouse_btn &= ~1; mouse_event_at(mouse_x, mouse_y, 1, mouse_btn); }
     if (f & MOUSEEVENTF_RIGHTDOWN) { mouse_btn |= 2; mouse_event_at(mouse_x, mouse_y, 2, mouse_btn); }
     if (f & MOUSEEVENTF_RIGHTUP) { mouse_btn &= ~2; mouse_event_at(mouse_x, mouse_y, 3, mouse_btn); }
+    pointer_extra = 0;
 }
 
 /* ------------------------------------------------------ the message loop */
@@ -2165,6 +2180,10 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
     int remove = flags & PM_REMOVE;
     DWORD me = MET();
     qs_clear(me, 0xFFFF & ~qs_kept(lo, hi, remove));
+    if (ev_hooks) {
+        qs_of(me, 1);
+        ev_deliver();
+    }
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < qlen; i++) {
             MSG *m = &q[(qhead + i) % QLEN];
@@ -2172,6 +2191,15 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 if (IS_DDE_MSG(m->message))
                     dde_msg_dropped(m);
                 if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }
+                continue;
+            }
+            if (qtid[(qhead + i) % QLEN] == me && m->message == WM_SHOWASYNC) {
+                HWND sw = m->hwnd;
+                int cmd = (int)m->wParam;
+                m->hwnd = NO_HWND;                  /* dropped above */
+                m->message = WM_NULL;
+                ShowWindow(sw, cmd);
+                i = -1;
                 continue;
             }
             if (qtid[(qhead + i) % QLEN] != me || !matches(m, h, lo, hi))
@@ -2731,6 +2759,10 @@ void mouse_release(void)
 PROCESS_END void msg_end(DWORD pid, DWORD tid)
 {
     hooks_thread_end(pid, tid);
+    ev_end(pid, tid);
+    rare_end(pid, tid);
+    if (!tid)
+        colours_end(pid);
     if (tid) {
         struct qs *e = qs_of(tid, 0);
         if (e)

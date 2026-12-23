@@ -45,6 +45,53 @@ EXPORT BOOL WINAPI SetSysColors(int n, const INT *idx, const COLORREF *c)
     return TRUE;
 }
 
+/* The first n colours and brushes for a time: what comes back takes them
+ * away again, SetSysColorsTemp(NULL, NULL, it). Nothing is drawn again and
+ * nobody is told. The colours of a program that ends without that go. */
+static struct temp { struct temp *next; DWORD pid; COLORREF c[31]; HBRUSH b[31]; } *temps;
+EXPORT DWORD WINAPI SetSysColorsTemp(const COLORREF *c, const HBRUSH *b, UINT n)
+{
+    if (c && b) {
+        struct temp *t = mem_alloc(sizeof *t);
+        if (!t)
+            return 0;
+        memcpy(t->c, colors, sizeof colors);
+        memcpy(t->b, brushes, sizeof brushes);
+        t->pid = ME();
+        t->next = temps;
+        temps = t;
+        for (UINT i = 0; i < n && i < 31; i++)
+            colors[i] = c[i], brushes[i] = b[i];
+        return (DWORD)t;
+    }
+    for (struct temp *t = temps; t; t = t->next)
+        if ((UINT)t == n) {
+            memcpy(colors, t->c, sizeof colors);
+            memcpy(brushes, t->b, sizeof brushes);
+            while (temps) {             /* and those that were set on top of it */
+                struct temp *k = temps;
+                temps = k->next;
+                mem_free(k);
+                if (k == t)
+                    break;
+            }
+            return TRUE;
+        }
+    return FALSE;
+}
+PROCESS_END void colours_end(DWORD pid)
+{
+    for (struct temp *t = temps, *low = NULL; ; t = t->next) {
+        if (t && t->pid == pid)
+            low = t;                    /* the oldest: what it found */
+        if (!t) {
+            if (low)
+                SetSysColorsTemp(NULL, NULL, (UINT)low);
+            return;
+        }
+    }
+}
+
 /* ------------------------------------------------------------ rectangles */
 
 EXPORT BOOL WINAPI SetRect(RECT *r, int l, int t, int ri, int b) { if (!r) return FALSE; rc_set(r, l, t, ri, b); return TRUE; }

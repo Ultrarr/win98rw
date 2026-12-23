@@ -138,6 +138,9 @@ void size_move(struct wnd *w, WPARAM wp, LPARAM lp)
         SetCursorPos(anchor.x, anchor.y);
     }
     struct wnd *old_cap = capture_w;
+    ev(EVENT_SYSTEM_MOVESIZESTART, h, OBJID_WINDOW, 0);
+    if (!W(h))
+        return;
     SetCapture(h);
     track_cursor = LoadCursorA(NULL, edges_cursor(sizing ? edges : 0));
     SetCursor(track_cursor);
@@ -274,5 +277,6 @@ void size_move(struct wnd *w, WPARAM wp, LPARAM lp)
         capture_w = old_cap;
     if (W(h))
         SendMessageA(h, WM_EXITSIZEMOVE, 0, 0);
+    ev(EVENT_SYSTEM_MOVESIZEEND, h, OBJID_WINDOW, 0);
     process_paints();
 }

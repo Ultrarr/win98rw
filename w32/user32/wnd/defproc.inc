@@ -114,6 +114,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         if (w->shell)
             shell_notify(HSHELL_REDRAW, h);
+        if ((w = W(h)) != NULL && !w->quiet && !w->destroying)
+            ev(EVENT_OBJECT_NAMECHANGE, h, OBJID_WINDOW, 0);
         return TRUE;
     case WM_GETTEXT: {
         if (!wp || !lp)

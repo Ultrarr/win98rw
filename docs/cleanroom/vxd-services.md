@@ -2539,7 +2539,8 @@ other.
 none), caption and text (flat). Buttons: 1 OK, 2 Cancel, 3 Yes, 4 No,
 5 Retry, 6 Abort, 7 Ignore, 8 Close; 8000h marks the default. The box is
 USER's `SysErrorBox` (`USER.320`), system modal, with button 1 on the left.
-Ours looks like a message box; SE draws a white box without a title bar.
+It is a white box without a title bar
+([how it answers](../testing/win32.md#less-common-exports-of-user32)).
 Outside application time the box comes up later and the default button is
 the answer at once (our choice).
 

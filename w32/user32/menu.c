@@ -780,16 +780,18 @@ static void draw_mdi_item(HDC dc, const struct mitem *it, const RECT *r, int pre
     title_button(dc, &b, kind, !off, pressed && !off);
 }
 
+static int temp_h;                      /* DrawMenuBarTemp: how high a row is */
+static HFONT temp_font;
 static int bar_layout(struct menu *m, int width)
 {
-    int x = 0, y = 0, h = BAR_H;
+    int row = temp_h ? temp_h : BAR_H, x = 0, y = 0, h = row;
     for (int i = 0; i < m->n; i++) {
         struct mitem *it = &m->it[i];
         int w = (it->type & MFT_OWNERDRAW) ? it->cx : mdi_item(it) ? mdi_item_w(it) : it->text ? text_w(it->text, (int)strlen(it->text)) + 16 : 16;
         if (x > 0 && (x + w > width || (it->type & (MFT_MENUBREAK | MFT_MENUBARBREAK)))) {
             x = 0;
             y += h;
-            h = BAR_H;
+            h = row;
         }
         if (it->type & MFT_OWNERDRAW)
             h = imax(h, it->cy);
@@ -918,9 +920,11 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *br)
     if (!m)
         return;
     RECT r = *br;
+    int all = bar_layout(m, r.right - r.left);
+    if (temp_h)
+        r.bottom = r.top + all;
     FillRect(dc, &r, sysbrush(COLOR_MENU));
-    bar_layout(m, r.right - r.left);
-    HFONT of = SelectObject(dc, menu_font());
+    HFONT of = SelectObject(dc, temp_font ? temp_font : menu_font());
     for (int i = 0; i < m->n; i++) {
         RECT ir = m->it[i].r;
         rc_off(&ir, r.left, r.top);
@@ -941,6 +945,33 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *br)
         draw_item_text(dc, &m->it[i], &tr, 0, 1);
     }
     SelectObject(dc, of);
+}
+
+/* A bar of any menu, with any font, in any DC. Each of its rows is as high
+ * as the rectangle; that is also what Windows 98 SE returns. */
+EXPORT int WINAPI DrawMenuBarTemp(HWND h, HDC dc, LPRECT r, HMENU hm, HFONT font)
+{
+    struct wnd *w = W(h);
+    if (!w || !M(hm) || !dc || !r || r->bottom <= r->top)
+        return 0;
+    HMENU was = w->menu;
+    HGDIOBJ of = font ? SelectObject(mdc(), font) : NULL;
+    int bk = GetBkMode(dc);
+    COLORREF fg = GetTextColor(dc);
+    temp_h = r->bottom - r->top;
+    temp_font = font;
+    measure(M(hm), h);
+    w->menu = hm;
+    menu_bar_draw(w, dc, r);
+    if ((w = W(h)) != NULL)
+        w->menu = was;
+    temp_h = 0;
+    temp_font = NULL;
+    if (of)
+        SelectObject(mdc(), of);
+    SetBkMode(dc, bk);
+    SetTextColor(dc, fg);
+    return r->bottom - r->top;
 }
 
 static void bar_repaint(struct wnd *w)
@@ -1103,6 +1134,12 @@ void menu_register(void)
 
 static void select_in(int lv, int i);
 
+/* WinEvents of the menu: the bar and the system menu's button are objects
+ * of the owner, an open popup is a window of its own. Windows 98 SE keeps
+ * one window for the popups of a bar, which it shows and hides; ours are
+ * made new each time and only look like that (kept). While they come the
+ * window functions tell nothing: the menu does, in SE's order. */
+static LONG bar_object(void) { return !tk->bar ? OBJID_WINDOW : tk->sys ? OBJID_SYSMENU : OBJID_MENU; }
 static int silent(void) { return (tk->flags & TPM_NONOTIFY) && !tk->bar; }
 
 static void mark(struct level *l, int on)
@@ -1122,8 +1159,18 @@ static void close_from(int lv)
             tk->n = 0;
             break;
         }
-        if (l->w)
-            DestroyWindow(l->w);
+        if (l->w && W(l->w)) {
+            HWND h = l->w;
+            int kept = tk->bar && tk->n == 2;
+            ev(EVENT_SYSTEM_MENUPOPUPEND, h, OBJID_CLIENT, 0);
+            if (kept) {                 /* on Windows 98 the first one of a bar is never destroyed */
+                ev(EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
+                ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
+            }
+            ev_quiet += kept;
+            DestroyWindow(h);
+            ev_quiet -= kept;
+        }
         /* GetMenuBarInfo still tells of the window here, as in Windows */
         if (!silent() && W(tk->owner->h))
             SendMessageA(tk->owner->h, WM_UNINITMENUPOPUP, (WPARAM)l->m, MAKELPARAM(0, tk->sys ? MF_SYSMENU : 0));
@@ -1153,7 +1200,7 @@ static void item_screen(int lv, int i, RECT *r)
         rc_off(r, pw->cr.left, pw->cr.top);
 }
 
-static void notify_select(int lv)
+static void tell_owner(int lv)
 {
     struct level *l = &tk->l[lv];
     struct menu *m = M(l->m);
@@ -1173,6 +1220,17 @@ static void notify_select(int lv)
     UINT f = it->type | it->state | (it->sub ? MF_POPUP : 0) | (it->bmp ? MF_BITMAP : 0) | (tk->sys ? MF_SYSMENU : 0) |
              (tk->mouse ? MF_MOUSESELECT : 0);
     SendMessageA(tk->owner->h, WM_MENUSELECT, MAKEWPARAM(it->sub ? (UINT)l->sel : it->id, f), (LPARAM)l->m);
+}
+
+static void notify_select(int lv)
+{
+    tell_owner(lv);
+    if (ev_hooks && tk) {
+        struct level *l = &tk->l[lv];
+        int in_bar = tk->bar && lv == 0;
+        ev(EVENT_OBJECT_FOCUS, in_bar ? tk->owner->h : l->w, in_bar ? bar_object() : OBJID_CLIENT,
+           in_bar && tk->sys ? 1 : l->sel + 1);
+    }
 }
 
 /* a popup at x, y, or at the other side of alt_x, alt_y where the screen
@@ -1212,8 +1270,10 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y, UINT f)
     if (y + wh > scr_h) y = alt_y - wh;
     x = imax(x, 0);
     y = imax(y, 0);
+    ev_quiet++;
     l->w = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "#32768", NULL, WS_POPUP | WS_DLGFRAME | WS_CLIPSIBLINGS,
                            x, y, ww, wh, NULL, NULL, NULL, NULL);
+    ev_quiet--;
     if (!l->w) {
         close_from(tk->n - 1);
         return;
@@ -1221,7 +1281,30 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y, UINT f)
     SetWindowLongA(l->w, GWL_USERDATA, (LONG)l);
     struct wnd *pw = W(l->w);
     l->rc = pw->wr;
+    ev_quiet++;
     SetWindowPos(l->w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ev_quiet--;
+    if (ev_hooks) {
+        HWND h = l->w;
+        int kept = tk->bar && tk->n == 2, alone = tk->n == 1, sys = tk->sys;
+        ev(kept ? EVENT_OBJECT_PARENTCHANGE : EVENT_OBJECT_CREATE, h, OBJID_WINDOW, 0);
+        if (kept && !sys)
+            ev(EVENT_OBJECT_REORDER, desktop->h, OBJID_CLIENT, 0);
+        ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
+        if (alone) {
+            ev(EVENT_OBJECT_SHOW, h, OBJID_WINDOW, 0);
+            ev(EVENT_OBJECT_REORDER, desktop->h, OBJID_CLIENT, 0);
+        } else
+            ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
+        ev(EVENT_SYSTEM_MENUPOPUPSTART, h, OBJID_CLIENT, 0);
+    }
+}
+
+/* a submenu is shown once its first item is selected */
+static void sub_shown(int lv)
+{
+    if (tk->n > lv && tk->l[lv].w)
+        ev(EVENT_OBJECT_SHOW, tk->l[lv].w, OBJID_WINDOW, 0);
 }
 
 /* the submenu of an item, NULL if it has none or the program has destroyed
@@ -1242,6 +1325,7 @@ static void open_sub(int lv, int select_first)
         open_popup(tk->sysm, w->wr.left + b, w->wr.top + b + cap, w->wr.left + b, w->wr.top + b, 0);
         if (select_first && tk->n == 2)
             select_in(1, 0);
+        sub_shown(1);
         return;
     }
     if (!m || l->sel < 0 || !sub_of(&m->it[l->sel]) || (m->it[l->sel].state & MFS_GRAYED))
@@ -1261,6 +1345,7 @@ static void open_sub(int lv, int select_first)
         bar_repaint(tk->owner);
     if (select_first && tk->n == lv + 2)
         select_in(lv + 1, 0);
+    sub_shown(lv + 1);
 }
 
 static void redraw_level(int lv)
@@ -1285,8 +1370,13 @@ static void select_in(int lv, int i)
         i = -1;
     if (l->sel == i && !(lv == 0 && tk->bar && tk->sys))
         return;
-    if (lv == 0)
+    if (lv == 0) {
+        if (tk->bar && tk->sys) {
+            ev(EVENT_SYSTEM_MENUEND, tk->owner->h, OBJID_SYSMENU, 0);
+            ev(EVENT_SYSTEM_MENUSTART, tk->owner->h, OBJID_MENU, 0);
+        }
         tk->sys = 0;
+    }
     mark(l, 0);
     l->sel = i;
     mark(l, 1);
@@ -1299,6 +1389,10 @@ static void select_sys(void)
 {
     mark(&tk->l[0], 0);
     tk->l[0].sel = -1;
+    if (tk->l[0].m && !tk->sys) {
+        ev(EVENT_SYSTEM_MENUEND, tk->owner->h, OBJID_MENU, 0);
+        ev(EVENT_SYSTEM_MENUSTART, tk->owner->h, OBJID_SYSMENU, 0);
+    }
     tk->sys = 1;
     redraw_level(0);
     notify_select(0);
@@ -1579,7 +1673,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     loop_tid = GetCurrentThreadId();
     t.owner = owner;
     t.bar = bar;
-    t.sys = start == SYS;
+    t.sys = start == SYS && !hm;    /* with a bar: select_sys goes there from it */
     t.wait_sel = -1;
     GetCursorPos(&t.at);
     t.sysm = bar && (owner->style & WS_SYSMENU) ? GetSystemMenu(owner->h, FALSE) : NULL;
@@ -1591,6 +1685,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         in_loop = oh;
     if (!silent())
         SendMessageA(oh, WM_ENTERMENULOOP, !bar, 0);
+    ev_capture(capture_w ? capture_w->h : NULL, oh);
     SendMessageA(oh, WM_SETCURSOR, (WPARAM)oh, MAKELPARAM(HTMENU, 0));
     if (!silent())
         SendMessageA(oh, WM_INITMENU, (WPARAM)(hm ? hm : t.sysm), 0);
@@ -1607,6 +1702,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     holds = 1;
     if (old_cap && W(old_cap->h))       /* the window that had it hears of it */
         SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
+    ev(EVENT_SYSTEM_MENUSTART, oh, bar_object(), 0);
     if (!W(oh)) {                       /* a popup opened now could get its handle */
         capture_w = NULL;
         holds = 0;
@@ -1702,6 +1798,10 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
             DispatchMessageA(&m);
         }
     }
+    if (t.n > 0 && (t.l[0].sel >= 0 || (bar && t.sys)))
+        ev(EVENT_OBJECT_FOCUS, bar ? oh : t.l[0].w, bar ? bar_object() : OBJID_CLIENT, 0);
+    ev_capture(oh, NULL);
+    LONG what = bar_object();
     /* the window that had it heard that it is gone, so it does not come back */
     holds = 0;
     if (capture_w == owner) {
@@ -1718,6 +1818,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
             bar_repaint(owner);
         if (shown && W(oh))
             SendMessageA(oh, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
+        ev(EVENT_SYSTEM_MENUEND, oh, what, 0);
         if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
             SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
     }
@@ -1788,6 +1889,7 @@ EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m)
     if (!w || ISCHILD(w) || (m && !M(m)))
         return FALSE;
     w->menu = m;
+    w->parts = 2;
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     return TRUE;
 }
@@ -1845,6 +1947,8 @@ EXPORT BOOL WINAPI DrawMenuBar(HWND h)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
+    if (ISCHILD(w))                 /* no menu bar there */
+        return TRUE;
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     return TRUE;
 }

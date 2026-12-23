@@ -69,6 +69,9 @@ EXPORT HWND WINAPI SetParent(HWND h, HWND np)
     unlink_w(w);
     w->parent = p;
     link_w(w, NULL, 0);
+    ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
+    if (!W(h))
+        return old;
     /* it hears of the move, and a top-level one becomes active, also hidden */
     SetWindowPos(h, NULL, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     if (!(w = W(h)))

@@ -179,15 +179,15 @@ the gap shows.
 
 ## Less common exports
 
-`tools/apiprobe/apiprobe.c` (APIPROBE.EXE) calls exports of KERNEL32 and
-GDI32 that few programs use and logs one line for each case. The lines of
+`tools/apiprobe/apiprobe.c` (APIPROBE.EXE) calls exports of KERNEL32,
+GDI32 and USER32 that few programs use and logs one line for each case. The lines of
 Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
-`attr`, `view`, `mfile`, `subst`, `levels`, `settings`, `fibers`)
-run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
+`attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
+`settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
@@ -281,6 +281,73 @@ shows 40h), nor is that of another process's pages; the profile's path is `C:\WI
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
 `SetSystemTime` in March was one hour earlier than what was set; DOS's table shows a
 SUBST drive as [a redirected one](../cleanroom/subst.md#our-choices).
+
+## Less common exports of USER32
+
+The groups `user` (`tools/apiprobe/user.c`) and `events` (`events.c`) of
+the same probe. `/G:user:NAME` runs one part (`rects`, `captions`, `temp`,
+`cursors`, `devices`, `points`, `block`, `drag`, `small`, `endtask`, and
+`end0` to `end7`, the slow cases of `EndTask`, which the main run leaves
+out), `/G:events:rules`, `:ao` and `:ai` one of the events' three; `/P`
+logs the pictures of the captions. What SE does, beyond the
+documentation:
+
+- **Stubs.** 140 exports, most of them wide-character calls, set
+  `ERROR_CALL_NOT_IMPLEMENTED` and return 0; desktops and window stations
+  are among them (`SwitchDesktop`, `CloseDesktop`, `GetInputDesktop`).
+- **WinEvents** (`SetWinEventHook`). A hook in context is called at once;
+  one out of context when its thread next looks for messages, not in
+  `Sleep`, `SendMessage` or `MsgWaitForMultipleObjects`, and waiting
+  events do not show in `GetQueueStatus`. An event that waits is lost when
+  its hook ends. Only the thread that set a hook can end it. The system's own
+  events (windows, focus, menus, the caret, buttons, lists, combo boxes,
+  scroll bars, moving and sizing, dialogs) come in the order that the
+  logs in `apiref.h` show. Their places among the messages were compared
+  with Wine's `msg` test run on SE: the capture is told before
+  `WM_CAPTURECHANGED`, the focus before `WM_KILLFOCUS`, a new state before
+  `WM_ENABLE`, a new place after `WM_WINDOWPOSCHANGED`, the other title
+  buttons of a minimized or restored window (`EVENT_OBJECT_REORDER`) after
+  `WM_NCCALCSIZE`. Of the 988 sequences compared, 133 differ, most of
+  them in the messages themselves.
+  `winevent.c` keeps the hooks; without one, an event costs a test of a
+  number.
+- **`DrawCaption`, `DrawCaptionTemp`.** The icon's place is as wide as the
+  caption is high; the picture is the window's own small icon. With a
+  font of its own, a text or no window at all the second still draws.
+  `DrawCaptionTempW` fails.
+- **`SetSysColorsTemp`** changes `GetSysColor` and `GetSysColorBrush` for
+  every program until it is called with NULL; ours also puts the colours
+  back when the program that set them ends.
+- **`SetSystemCursor`** takes the arrow, the I-beam, the hourglass, the
+  cross, the up arrow and 32649 to 32651, copies the picture and leaves
+  the caller its cursor (the documentation says it is destroyed).
+  `SPI_SETCURSORS` brings the old ones back.
+- **`BlockInput`** holds back `keybd_event` and `mouse_event` too, those of
+  the caller also. Only the thread that blocked may let go.
+- **`GetMouseMovePoints`** always knows 64 places, empty ones at 0, 0. For
+  bad arguments it returns 87, not -1.
+- **`EndTask`** always asks, whatever its two flags say and whether the
+  program answers or not. 2 means cancelled, 3 that the program was
+  ended, with exit code 0 and without `WM_CLOSE`.
+- **`SysErrorBox`** is the white box of the system itself: up to three
+  buttons, the place of the one pressed as the result. Enter and Space
+  work only when a button has the focus, Esc presses Cancel, and a letter
+  presses the button where it is underlined. Without buttons SE waits for
+  ever; ours returns 0.
+- **`AlignRects`** puts the first rectangle at 0, 0 and the others next to
+  it, places and sizes on a grid of 8 unless flag 1 is set.
+- **`RegisterDeviceNotification`** wants a filter for a device interface
+  and a window. No driver here announces interfaces, so nothing is sent.
+
+Known differences: a list box resizes itself before its creation is told,
+and a pop-up menu's window is made after the menu's start is told; SE
+tells twice of the default button's state when a dialog opens; the
+gradient of a caption drawn into a 16-colour or 24-bit bitmap differs by
+one step in places, and on SE there the text and the icon leave gaps; one
+case of `AlignRects` without the grid is one pixel off; an icon given to
+`SetSystemCursor` changes nothing; a hook in context hears of another
+program's events out of context. The pictures of icons and the letters
+are our own, so the sums of the captions differ too.
 
 ## DLLs of the same name
 

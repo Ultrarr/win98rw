@@ -228,8 +228,11 @@ static void layout(struct wnd *w)
     struct cb *c = C(w);
     RECT r;
     item_rect(w, &r);
-    if (c->edit)
+    if (c->edit) {
+        ev_quiet += !w->created;            /* it is made in this place on Windows 98 */
         MoveWindow(c->edit, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
+        ev_quiet -= !w->created;
+    }
     if (c->list && kind(w) == CBS_SIMPLE)
         MoveWindow(c->list, 0, c->fh + 6, w->cr.right - w->cr.left, imax(w->cr.bottom - w->cr.top - c->fh - 6, 0), TRUE);
 }
@@ -312,14 +315,24 @@ static void drop(struct wnd *w)
     c->tracked = NOT_TRACKED;
     if (i >= 0)                             /* while the list is as high as it can be */
         lb(c, LB_SETTOPINDEX, (WPARAM)i, 0);
+    ev_quiet++;
     size_list(w, height);
+    ev_quiet--;
     height = imax(l->wr.bottom - l->wr.top, 2);
     int x = w->wr.left, y = w->wr.bottom;
     if (y + height > scr_h && w->wr.top - height >= 0)
         y = w->wr.top - height;
     field(w);
     list_caret(l, kind(w) == CBS_DROPDOWNLIST);
+    ev_quiet++;
     SetWindowPos(c->list, HWND_TOPMOST, x, y, list_width(w), height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    ev_quiet--;
+    if (ev_hooks) {                         /* the order of Windows 98 SE */
+        HWND lh = c->list;
+        ev(EVENT_OBJECT_REORDER, desktop->h, OBJID_CLIENT, 0);
+        ev(EVENT_OBJECT_LOCATIONCHANGE, lh, OBJID_WINDOW, 0);
+        ev(EVENT_OBJECT_SHOW, lh, OBJID_WINDOW, 0);
+    }
     if (W(h) && c->dropped)
         SetCapture(c->list);
 }
@@ -356,6 +369,11 @@ static void close_up(struct wnd *w, int ok)
         if (!ok)
             lb(c, LB_SETCURSEL, (WPARAM)tracked, 0);
         notify(w, CBN_SELENDOK);
+        if (!W(h) || !c->dropped)
+            return;
+    }
+    if (cur(c) >= 0) {
+        ev(EVENT_OBJECT_SELECTION, c->list, OBJID_CLIENT, cur(c) + 1);
         if (!W(h) || !c->dropped)
             return;
     }
@@ -652,6 +670,8 @@ static BOOL make(struct wnd *w, const CREATESTRUCTA *cs)
         if (l) {                        /* programs see a child of the desktop */
             l->style = (l->style & ~WS_POPUP) | WS_CHILD;
             l->menu = (HMENU)ID_LIST;
+            ev(EVENT_OBJECT_PARENTCHANGE, l->h, OBJID_WINDOW, 0);
+            ev(EVENT_OBJECT_LOCATIONCHANGE, l->h, OBJID_WINDOW, 0);
         }
     }
     if (!c->list)
