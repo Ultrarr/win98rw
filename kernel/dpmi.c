@@ -638,7 +638,11 @@ int dpmi_trap(struct regs *r)
             pm_push_int(r, H->as_tab[H->cur_as].i21_sel, H->as_tab[H->cur_as].i21_off);
             return 1;
         }
-        if (!is_default(vec)) {
+        /* A display driver's 16-bit INT 2Fh hook addresses its stack with
+         * SP and BP. It is for Win16 code: a Win32 program's own calls, on
+         * its flat stack, go past it (win16-display.md). */
+        int past = vec == 0x2F && !DOSHOST && sel_big((u16)r->cs) && !sel_big(H->pmvec_sel[vec]);
+        if (!is_default(vec) && !past) {
             int narrow = win16_mux(r, vec) && !sel_big((u16)r->cs);
             pm_push_frame(r, H->pmvec_sel[vec], H->pmvec_off[vec], H->cl.bits32 && !narrow);
             return 1;

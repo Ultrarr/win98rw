@@ -50,6 +50,7 @@ static struct {
     u32 arg[2];                         /* the callback's arguments */
     u32 op, res, res2;
     u32 *stack, esp, kesp;
+    void *guard;                        /* its call into the mini-VDD (vmm_guard_swap) */
 } srv;
 static struct msgsrv_req req;
 static u32 ring0_proc, timeout_proc;
@@ -104,9 +105,12 @@ static void go(void)
             *--sp = 0;                  /* EBP, EBX, ESI, EDI */
         srv.esp = (u32)sp;
         srv.inside = 1;
+        srv.guard = NULL;
     }
     srv.on = 1;
+    void *g = vmm_guard_swap(srv.guard);
     k_stack_switch(&srv.kesp, srv.esp);
+    srv.guard = vmm_guard_swap(g);
     srv.on = 0;
     if (srv.stack[0] != STACK_MARK)
         panic("shell: a VxD's callback at application time ran out of stack");

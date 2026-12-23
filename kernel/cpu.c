@@ -300,6 +300,8 @@ static void dispatch(struct regs *r)
     }
     if (!from_v86 && !from_client && vmm_fault(r, FAULT_VMM))
         return;
+    if (!from_v86 && !from_client)
+        vmm_guard_fault(r, r->vec < 20 ? exc_name[r->vec] : "interrupt");
     dump_regs(r);
     panic("%s %s (vector %u)", from_v86 ? "V86" : "kernel",
           r->vec < 20 ? exc_name[r->vec] : "interrupt", r->vec);

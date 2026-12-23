@@ -502,6 +502,31 @@ __asm__(".globl _qt_sub@8\n"
         "    leave\n"
         "    ret $8\n");
 
+/* the same with QT_Thunk called directly and a meaningless EBP below the
+ * stack, as a display driver's DLL does: the arguments still arrive */
+void *qt_direct;
+u32 qt_target;
+u32 qt_low_ebp(void);
+__asm__(".globl _qt_low_ebp\n"
+        "_qt_low_ebp:\n"
+        "    pushl %ebp\n"
+        "    pushl %ebx\n"
+        "    movl %esp, %ebx\n"
+        "    pushl $0x4444aaaa\n"
+        "    pushw $50\n"
+        "    pushw $8\n"
+        "    movl _qt_target, %edx\n"
+        "    leal -0x200(%esp), %ebp\n"
+        "    call *_qt_direct\n"
+        "    movzwl %ax, %eax\n"
+        "    cmpl $0x4444aaaa, (%esp)\n"
+        "    je 1f\n"
+        "    orl $0x80000000, %eax\n"
+        "1:  movl %ebx, %esp\n"
+        "    popl %ebx\n"
+        "    popl %ebp\n"
+        "    ret\n");
+
 /* Sub pops four bytes. A saved DWORD below the thunk scratch area
  * must be at ESP afterwards, even though we passed eight bytes in all. */
 u32 qt_saved(void);
@@ -1450,6 +1475,11 @@ void __stdcall start(void)
     r = qt_saved();
     if (r != 0x4444aaaa)
         fail(123, "QT_Thunk: stack after RETF 4", r);
+    qt_direct = (void *)GetProcAddress(k32, "QT_Thunk");
+    qt_target = td32.table[0];
+    r = qt_low_ebp();
+    if (r != 42)
+        fail(127, "QT_Thunk with EBP below the stack", r);
     r = qt_sub_es(hiw(pq));
     if ((u16)r != 43 || hiw(r) != hiw(pq))
         fail(106, "QT_Thunk with a Win16 selector in ES", r);
