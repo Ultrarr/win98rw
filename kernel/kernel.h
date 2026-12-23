@@ -514,6 +514,7 @@ u32 vtd_ms_slack(void);                     /* how far vtd_ms() can be past vtd_
 /* The scheduler's hint page (vendor API 31Ch): one kernel page that
  * KERNEL32 may read, not write, so that Sleep(0) and other yields skip
  * the trip into the kernel when no other thread can run (dpmi.c). */
+#include "../common/vendor/bankwin.h"
 struct sched_hint {
     volatile u32 ms;                        /* vtd_ms_seen() */
     volatile u32 slack;                     /* vtd_ms_slack() */
@@ -527,7 +528,8 @@ struct sched_hint {
     volatile u32 turn;                      /* thread id + 1 whose quantum ended in a system DLL, or 0 (327h, dpmi.c) */
     volatile u32 msgsrv;                    /* requests for the message server queued (appy.c) */
     volatile u32 msgsrv_start;              /* bit 0: it does not run and is wanted (472h), HINT_DRIVES */
-    u8 rest[4096 - 28 - 64 - 16];           /* the page holds nothing else */
+    volatile struct w98rw_bankwin bank;     /* VFlatD's windows (vflat.h) */
+    u8 rest[4096 - 28 - 64 - 16 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
 };
 #define HINT_MSGSRV 1u
 #define HINT_DRIVES 2u                      /* drives came or went and nobody told the programs yet (subst.c) */

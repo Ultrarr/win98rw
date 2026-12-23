@@ -4,6 +4,7 @@
 #define GDI_H
 #define _GDI32_
 #include "../lib/mini.h"
+#include "../../common/vendor/bankwin.h"
 #include "../lib/w98disp.h"
 #include "../lib/w98text.h"
 
@@ -77,6 +78,7 @@ int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain br
 int drv_can_line(void);           /* does the chip draw lines? */
 #define LINE_POINTS 64            /* in one call */
 int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
+#define UPRIGHT_MIN 80              /* rows: the least that pays for the call */
 int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2);  /* a rectangle one pixel wide as a line; 0: not so */
 #define DRV_RECTANGLE 6            /* Output's OS_RECTANGLE and OS_ELLIPSE */
 #define DRV_ELLIPSE 7
@@ -294,6 +296,7 @@ int tt_ahead(const struct face *f, const u8 *s, int n);
  * (EXPORT_TURN): inlined into another it would take that one's caller for
  * its own. */
 extern const volatile u32 *gdi_owed;    /* KERNEL32's W98RW_TurnAddr */
+extern const volatile struct w98rw_bankwin *gdi_windows;       /* its W98RW_BankWindows, or NULL */
 extern void (WINAPI *k32_turn)(void);   /* W98RW_TakeTurn; both from disp_init */
 void gdi_turn(void);
 static inline __attribute__((always_inline)) int turn_due(void) { return gdi_owed && *gdi_owed; }
@@ -598,6 +601,7 @@ int stroke_turn(struct stroke *s);                  /* the others' turn, if it i
 int stroke_solid(const struct stroke *s);
 int stroke_driver(struct stroke *s, const POINT *p, int n);   /* a polyline by the display driver, all or (0) nothing */
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
+int stroke_segs(struct stroke *s, const POINT *p, int n);
 void stroke_end(struct stroke *s);
 void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */
 void stroke_pixels(struct stroke *s, const POINT *p, int n);

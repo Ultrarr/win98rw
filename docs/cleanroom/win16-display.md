@@ -1029,7 +1029,8 @@ in all 16 raster operations of a pen:
   [3dfx chips](3dfx.md#6-lines) decide a tie towards the line's start.
 - Where the driver does not draw lines, level and upright ones are fills. CIRRUSMM.DRV refuses fills up to
   8 pixels wide, but has the chip draw an upright line in `OS_POLYLINE`, so on a banked card
-  a fill one pixel wide and at least 80 rows high goes there (`drv_upright`). Shorter ones are quicker by the CPU. Dashed and wide pens and arcs stay in GDI32.
+  a fill one pixel wide and at least 80 rows high goes there (`drv_upright`). Shorter ones are quicker by the CPU.
+  Other solid lines go [through windows that GDI32 moves](vdd.md#windows-that-gdi32-moves) there. Dashed and wide pens and arcs stay in GDI32.
 
 ### Rectangles and ellipses through the driver
 

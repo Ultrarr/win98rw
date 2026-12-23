@@ -54,6 +54,7 @@ static void vflat_invalidate(void)
         vflat.was[0] = vflat.was[1] = 0;
         vflat.lo = vflat.hi = NOWHERE;
         vflat.run = 0;
+        sched_hint.bank.base = 0;           /* until the next fault */
     }
 }
 
@@ -140,6 +141,7 @@ static int vflat_map(uptr lin)
         used |= vflat_drop(slot ^ 1);
         other = vflat.down ? at - VFLAT_WINDOW : at + VFLAT_WINDOW;
     }
+    sched_hint.bank.base = 0;
     if (!vflat.away) {
         u8 idx = inb(0x3ce);
         outb(0x3ce, 0x0b);
@@ -151,10 +153,15 @@ static int vflat_map(uptr lin)
         if (both)
             outw(0x3ce, (u16)((9 + (slot ^ 1)) | (other >> shift) << 8));
         outb(0x3ce, idx);
+        sched_hint.bank.mode = mode | 1;
+        sched_hint.bank.size = vflat.size;
+        sched_hint.bank.base = vflat.base;
     }
     vflat_show(slot, at);
     if (both)
         vflat_show(slot ^ 1, other);
+    sched_hint.bank.at[0] = vflat.mapped[0];
+    sched_hint.bank.at[1] = vflat.mapped[1];
     if (used || at & (VFLAT_WINDOW - 1))    /* what replaces pages of the other window */
         mm_flush();
     vflat.next = slot ^ 1;              /* the one that nobody has asked for yet, or the older */

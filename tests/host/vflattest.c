@@ -44,6 +44,8 @@ static u32 *mm_ptes(u32 lin)
 
 static void mm_flush(void) { memset(tlb, 0, sizeof tlb); }
 
+#include "../../common/vendor/bankwin.h"
+static struct { struct w98rw_bankwin bank; } sched_hint;
 #include "../../kernel/vflat.h"
 
 static u32 *pte(u32 page)
@@ -76,6 +78,10 @@ static void access_byte(u32 off)
     u32 bank = gr[9 + (aperture >> 15)];
     assert(off == (bank << ((gr[11] & 32) ? 14 : 12)) + (aperture & 32767));
     assert(index_reg == 0x31 && (gr[11] & 1));
+    /* and GDI32 is told where the windows are */
+    assert(sched_hint.bank.base == base && sched_hint.bank.size == vflat.size && sched_hint.bank.mode == gr[11]);
+    assert(sched_hint.bank.at[0] == vflat.mapped[0] && sched_hint.bank.at[1] == vflat.mapped[1]);
+    assert(sched_hint.bank.at[aperture >> 15] && off - (sched_hint.bank.at[aperture >> 15] - 1) < 0x8000);
 }
 
 /* one instruction with these operands ends after a few faults */
@@ -97,6 +103,7 @@ static void nothing_shown(void)
 {
     for (u32 i = 0; i < pages; i++)
         assert(!*pte(i) && !tlb[i]);
+    assert(!sched_hint.bank.base);
 }
 
 static long since(void)
@@ -186,7 +193,7 @@ int main(void)
         vflat_stand_in(PAGE);
         nothing_shown();
         for (u32 i = 0; i < vflat.size; i += 4096)
-            assert(look(i) == PAGE);
+            assert(look(i) == PAGE && !sched_hint.bank.base);
         assert(!memcmp(was, gr, sizeof was) && index_reg == 0x31);
         vflat_stand_in(0);
         nothing_shown();

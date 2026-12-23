@@ -73,7 +73,6 @@ static struct handed {
 } handed[2][16];
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
-#define UPRIGHT_MIN 80              /* rows: the same for a line down the screen */
 
 /* GDI's bitmap in memory (type 0) as a driver takes it */
 struct w16bitmap {
