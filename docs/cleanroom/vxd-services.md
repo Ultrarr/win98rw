@@ -2183,6 +2183,24 @@ files run unchanged on Windows 98 SE with the same result (`realinit` in
 here; `NDIS2SUP` refuses (8001h), as it does on SE; `NDIS` answers 8001h
 and `VSERVER` 8003h without a network.
 
+## 23. The HMA
+
+On Windows 98 SE pages 100h to 10Fh of a VM map physical 100000h to
+10FFFFh, in low memory and at `CB_High_Linear` alike: HIMEM.SYS is always
+loaded, DOS lives in the HMA and A20 stays on. The first bytes are
+HIMEM's `VDISK3.3` mark, `00 00 00 56 44 49 53 4B ...` [SE].
+
+VxDs see the difference. Sony's `SXBIOS.VXD` looks for a table in the
+BIOS area; when there is none its pointer ends at `CB_High_Linear` +
+0FFFFFh, and its time-out procedure tests the word at 100000h that
+follows. With A20 off that was the vector of INT 0, the test succeeded
+and it called a BIOS entry that did not exist (measured in QEMU on both
+systems by its reads, 2026-12-23).
+
+So A20 starts enabled here too, with an HMA of zeros (no mark: our
+choice, as the HMA is free for a program to take). XMS function 04h
+still turns it off, where Windows 98 answers 94h (still enabled).
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).

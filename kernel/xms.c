@@ -6,7 +6,9 @@
  * Extended memory blocks are physically contiguous runs of frames, so a
  * locked block has a real physical address. The HMA is 64 KiB of our own
  * frames mapped at 1 MiB in VM 1 while A20 is "enabled"; otherwise that
- * range wraps to 0 as on a real PC with A20 off. */
+ * range wraps to 0 as on a real PC with A20 off. A20 starts enabled, as
+ * under Windows 98 (HIMEM.SYS, DOS in the HMA): Sony's SXBIOS.VXD reads
+ * across 1 MiB in the VM and took the vectors at 0 for a BIOS table. */
 #include "kernel.h"
 #include "kfs.h"
 
@@ -334,7 +336,8 @@ void xms_init(void)
 {
     u16 s, o;
     for (u32 i = 0; i < 16; i++)
-        hma_frames[i] = frame_must();
+        memset(P2V(hma_frames[i] = frame_must()), 0, 4096);
+    a20_global = 1;
     set_a20();
     v86_callback_alloc(xms_entry, &xms_seg, &xms_off);
     v86_callback_alloc(int2f_hook, &s, &o);

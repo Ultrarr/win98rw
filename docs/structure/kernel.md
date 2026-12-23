@@ -10,7 +10,7 @@
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM; `vtd.c` also keeps the clock (`vtd_ms`): the PIT count, with each IRQ 0 counting one period (`vtd_ms_irq0`) |
-| `xms.c` | XMS 3.0 |
+| `xms.c` | XMS 3.0; the HMA, which every VM has from the start (A20 enabled, as under Windows 98: [vxd-services.md](../cleanroom/vxd-services.md#23-the-hma)) |
 | `ems.c` | EMS 4.0 (INT 67h) and upper memory blocks, one set per VM ([EMS.md](../EMS.md)) |
 | `vcpi.c`, `vcpisw.asm` | VCPI 1.0 (INT 67h AH=DEh) for a DOS program that has the machine, and the trampoline for its mode switches ([VCPI.md](../VCPI.md)) |
 | `sndarb.c` | the sound card for one user at a time: a DOS VM or WINMM (vendor API 418h–41Bh, [SOUNDARB.md](../SOUNDARB.md)) |
