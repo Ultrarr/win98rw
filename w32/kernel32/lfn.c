@@ -250,6 +250,8 @@ static int dir_find(int d, const struct vol *v, u32 dir, struct look *l)
     return 0;
 }
 
+static u8 up83(u8 ch);
+
 /* is this component a name DOS takes as it is? */
 static int is_83(const char *c, u32 n)
 {
@@ -265,9 +267,29 @@ static int is_83(const char *c, u32 n)
         }
         if (ch == ' ' || ch == '+' || ch == ',' || ch == ';' || ch == '=' || ch == '[' || ch == ']')
             return 0;
+        if (ch >= 0x80 && !up83(ch))
+            return 0;
         if (dots) ext++; else base++;
     }
     return base && base <= 8 && ext <= 3 && !(dots && !ext);
+}
+
+/* the ANSI character in upper case, 0 if the DOS code page has no such
+ * character: Windows then puts "_" in the alias (code page 437 has e with
+ * a grave accent, but not E) */
+static u8 up83(u8 ch)
+{
+    if (ch < 0x80)
+        return ch >= 'a' && ch <= 'z' ? (u8)(ch - 32) : ch;
+    u16 w, back;
+    char o, a;
+    if (MultiByteToWideChar(CP_ACP, 0, (LPCSTR)&ch, 1, (LPWSTR)&w, 1) != 1)
+        return ch;
+    w = fold(w);
+    if (WideCharToMultiByte(CP_OEMCP, WC_NO_BEST_FIT_CHARS, (LPCWSTR)&w, 1, &o, 1, NULL, NULL) != 1 ||
+        MultiByteToWideChar(CP_OEMCP, 0, &o, 1, (LPWSTR)&back, 1) != 1 || back != w)
+        return 0;
+    return WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)&w, 1, &a, 1, NULL, NULL) == 1 ? (u8)a : 0;
 }
 
 static int is_sep(char c) { return c == '\\' || c == '/'; }
@@ -361,6 +383,12 @@ static int walk(int drive, const char *full, char *res, u32 size, u32 *dir_out)
         char comp[260];
         if (n >= 255)
             return 0;
+        /* trailing dots and blanks are not part of a name */
+        for (u32 m = wild ? 0 : n; m; m--)
+            if (s[m - 1] != '.' && s[m - 1] != ' ') {
+                n = m;
+                break;
+            }
         memcpy(comp, s, n);
         comp[n] = 0;
         int found = 0;
@@ -436,6 +464,8 @@ int lfn_short(const char *in, char *out, u32 size)
  * characters before the last period and 3 after it. */
 static void basis(const char *l, u32 n, char *out)
 {
+    while (n > 1 && (*l == '.' || *l == ' '))
+        l++, n--;                       /* ".name" is a name, not an extension */
     u32 last = n;
     for (u32 i = 0; i < n; i++)
         if (l[i] == '.')
@@ -445,13 +475,8 @@ static void basis(const char *l, u32 n, char *out)
         u8 c = (u8)l[i];
         if (c == ' ' || c == '.')
             continue;
-        if (c >= 'a' && c <= 'z')
-            c = (u8)(c - 32);
-        else if (c >= 0xE0)             /* Cyrillic (code page 1251) */
-            c = (u8)(c - 32);
-        else if (c == 0xB8)
-            c = 0xA8;
-        if (c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
+        c = up83(c);
+        if (!c || c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
             c = '_';
         out[o++] = (char)c;
         k++;
@@ -465,13 +490,8 @@ static void basis(const char *l, u32 n, char *out)
             u8 c = (u8)l[i];
             if (c == ' ')
                 continue;
-            if (c >= 'a' && c <= 'z')
-                c = (u8)(c - 32);
-            else if (c >= 0xE0)
-                c = (u8)(c - 32);
-            else if (c == 0xB8)
-                c = 0xA8;
-            if (c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
+            c = up83(c);
+            if (!c || c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
                 c = '_';
             out[o++] = (char)c;
             e++;
@@ -552,6 +572,26 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
     memcpy(out, res, k);
     strcpy_(out + k, b);
     return 1;
+}
+
+/* The last name of a path as a long name, for a rename that only changes
+ * the case of the file's own name; 0 if the 8.3 name alone says it */
+int lfn_last(const char *in, struct k32_lname *ln)
+{
+    const char *s = in, *e;
+    for (const char *p = in; *p; p++)
+        if (is_sep(*p) || *p == ':')
+            s = p + 1;
+    e = s + strlen(s);
+    while (e > s && (e[-1] == ' ' || e[-1] == '.'))
+        e--;
+    int w = e > s ? MultiByteToWideChar(CP_ACP, 0, s, (int)(e - s), ln->c, 255) : 0, plain = is_83(s, (u32)(e - s));
+    if (w <= 0)
+        return 0;
+    ln->n = (u16)w;
+    for (int i = 0; i < w && plain; i++)
+        plain = fold(ln->c[i]) == ln->c[i];
+    return !plain;
 }
 
 /* ------------------------------------------- long names for FindFirstFile */
@@ -662,15 +702,18 @@ static void dc_load(const char *key)
     }
 }
 
-/* fd has the 8.3 name from DOS: put the long one in cFileName */
+/* fd has the 8.3 name from DOS: put the long one in cFileName. A file
+ * with an 8.3 name only has no alternate name. */
 void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd)
 {
+    fd->cAlternateFileName[0] = 0;
     if (!key[0] || (fd->cFileName[0] == '.' && (!fd->cFileName[1] || fd->cFileName[1] == '.')))
         return;
     if (dc.gen != gen || stricmp_(dc.key, key))
         dc_load(key);
     for (u32 i = 0; i < dc.n; i++)
         if (!stricmp_(dc.e[i].s, fd->cFileName)) {
+            lstrcpynA(fd->cAlternateFileName, fd->cFileName, sizeof fd->cAlternateFileName);
             lstrcpynA(fd->cFileName, dc.pool + dc.e[i].at, MAX_PATH);
             return;
         }

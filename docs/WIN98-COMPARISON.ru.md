@@ -19,7 +19,7 @@
 | Запуск ядра | `WIN.COM` грузит `VMM32.VXD` | `W98RW.COM` грузит `W98RW.SYS` на 1 МиБ | `loader/w98rw.asm` |
 | Ядро | VMM и десятки VxD, упакованных в `VMM32.VXD` ([906 КБ в эталонном образе](BENCH.md#results)) | своё ядро, оно же VMM (540–562 КБ в тех же замерах), страничная память, V86, планировщик, сервисы VMM для VxD, диски, USB | `kernel/` |
 | Сервисы VMM для VxD | все (446 номеров) | [232 номера с обработчиками](VXD-SURVEY.md#vmm-service-coverage), для остальных ядро при первом вызове пишет имя в журнал и возвращает CF | `kernel/vmm.c`, `kernel/vmmsvc.h` |
-| Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG, MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD и нужные драйверам экрана части SHELL, VWIN32, VTD, VKD, VMD, а для звуковых VxD — регистрация DirectSound HAL (DSOUND, 357Eh). Чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
+| Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG, MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD и нужные драйверам экрана части SHELL (в том числе «время приложений», когда VxD может вызвать 16-битную DLL), VWIN32, VTD, VKD, VMD, а для звуковых VxD — регистрация DirectSound HAL (DSOUND, 357Eh). Чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
 | DOS-машины | сколько позволяет память, у каждой свой DPMI, XMS и EMS | до 8 (`MAX_VMS`), у каждой свой DPMI (DPMI-программа может запустить другую), XMS, EMS 4.0 и блоки верхней памяти (своя копия у каждой машины); VCPI только у DOS-программы, которой отдана вся машина (режим MS-DOS); Windows-программа, которую запускает DOS-программа в окне, стартует на рабочем столе | `kernel/kernel.h`, `kernel/dpmi.c`, `kernel/xms.c`, `kernel/ems.c`, `kernel/vcpi.c`, `kernel/winexec.c` |
 | Диски | IOS с 32-битными драйверами портов (`ESDI_506.PDR`, `HSFLOP.PDR`), VCACHE, IFSMgr, VFAT, CDFS | в ядре: IDE/ATA по прерываниям (PIO блоками и bus master DMA, запись кэша в фоне), USB-флешки, общий кэш, FAT12/16/32; DOS ходит туда через интерфейс сетевого редиректора, Win32 напрямую; поверх — свои IOS, IFSMgr и VCACHE для родных драйверов дисков и файловых систем Windows 98; CD-ROM — свой драйвер ATAPI и своя ISO 9660 + Joliet (только чтение) с вызовами MSCDEX для DOS и звуковыми дорожками (MSCDEX и MCI `cdaudio`); дискеты остаются у DOS и BIOS | `kernel/ata.c`, `usbmsd.c`, `bcache.c`, `fat.c`, `kfs.c`, `ios.c`, `ifsmgr.c`, `vcache.c`, `isofs.c` |
 | Реестр | в VMM, файлы `SYSTEM.DAT`/`USER.DAT` | в ядре, тот же формат файлов, общий для VxD и Win32 | `kernel/regapi.c`, `common/creg.c` |
@@ -151,8 +151,11 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   На втором томе [IFSTEST.VXD](cleanroom/ifsmgr.md#10-tests) проверяет
   запись, ошибки и освобождение файлов из Win32, DOS и кольца 0.
   [Штатный VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume)
-  Windows 98 работает на втором томе FAT16, но даты каталогов расходятся
-  с SE. В QEMU [драйверы CD-ROM
+  Windows 98 работает на втором томе. Для [FAT12, FAT16 и
+  FAT32](cleanroom/fatfsd.md#fat12-and-fat32) программы получают те же
+  ответы, что в SE: имена, псевдонимы, даты, свободное место, ошибки на
+  полном диске. Проверка FAT ошибок не находит. Сменные диски под
+  штатным VFAT ещё не проверяли. В QEMU [драйверы CD-ROM
   Windows 98 SE](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) обслуживают
   чтение через ISO 9660 и Joliet ядра. DOS и Win32 читают файлы с диска.
   Вместе с ними работает и штатная `CDFS.VXD`: она сама монтирует диск,
@@ -406,6 +409,12 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 добавляла в список 1000 строк, остальные ждали 1,8 с, теперь не дольше
 23 мс, [у Windows 98 SE 113 мс](BENCH.md#h08c-sendmessage). Один долгий вызов
 USER32 по-прежнему останавливает всех до конца.
+Так же отдают процессор функции рисования GDI32, а картинка, которую надо
+пересчитать в другой формат или масштаб, пропускает остальных и между
+строками. Раньше одна картинка 1280×960 останавливала остальных на 4,6 с,
+2000 линий на 2,7–5 с, теперь пауза 11–16 мс, [у Windows 98 SE до 131 мс](BENCH.md#h08d-drawing).
+Сами эти операции у нас пока в основном медленнее, чем в SE. Длинная ломаная, сложный
+многоугольник и заливка области по-прежнему останавливают всех до конца вызова.
 Ctrl+Alt+Del позволяет завершить процесс, но общие данные могут остаться
 изменёнными лишь наполовину.
 

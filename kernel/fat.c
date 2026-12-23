@@ -706,7 +706,7 @@ static int free_run(struct vol *v, u32 dir, u32 n, struct dpos *pos)
             bc_put(b);
             b = NULL;
             if (!dir && v->type != 32)
-                return E_ACC;       /* the root of FAT12/16 is full */
+                return E_DIRFULL;   /* the root of FAT12/16 is full */
             u32 first = dir ? dir : v->rootclus, last = first, guard = v->nclus;
             for (u32 nx; guard-- && !fat_is_eoc(v, nx = fat_get(v, last)); last = nx)
                 ;
@@ -714,7 +714,7 @@ static int free_run(struct vol *v, u32 dir, u32 n, struct dpos *pos)
                 return E_GEN;       /* not the end: linking here would cut the rest off */
             u32 c = fat_alloc(v, last);
             if (!c)
-                return E_FULL;
+                return E_DIRFULL;
             walk_forget();
             if (zero_cluster(v, c))
                 return E_GEN;
@@ -949,7 +949,7 @@ int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *
         return k;
     u32 c = fat_alloc(v, 0);
     if (!c)
-        return E_ACC;               /* DOS answers "access denied" on a full disk too */
+        return E_FULL;
     if (zero_cluster(v, c)) {
         fat_free_chain(v, c);
         return E_GEN;
@@ -975,7 +975,7 @@ int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *
     k = fat_create_alias(v, dir, name, ln, A_DIR, c, &e, &pos, tail);
     if (k)
         fat_free_chain(v, c);
-    return k;
+    return k == E_DIRFULL ? E_ACC : k;  /* as Windows 98; for a file it is 52h */
 }
 
 int fat_rmdir(struct vol *v, u32 dir, const u8 *name)

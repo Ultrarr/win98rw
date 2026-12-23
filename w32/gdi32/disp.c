@@ -490,6 +490,10 @@ void disp_init(void)
     display_mode = (void *)GetProcAddress(k, "W98RW_DisplayMode");
     xfer = (void *)GetProcAddress(k, "W98RW_TransferBuffer");
     map_phys = (void *)GetProcAddress(k, "W98RW_MapPhysical");
+    const volatile u32 *(WINAPI *owed)(void) = (void *)GetProcAddress(k, "W98RW_TurnAddr");
+    k32_turn = (void *)GetProcAddress(k, "W98RW_TakeTurn");
+    if (owed && k32_turn)
+        gdi_owed = owed();
     default_pal();
     screen.bpp = 8;
     screen.is_screen = screen.pal_is_screen = 1;

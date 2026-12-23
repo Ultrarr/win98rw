@@ -550,8 +550,9 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
     }
 }
 
-EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
+EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
@@ -564,10 +565,11 @@ EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
     px_put(d->s, X, Y, v);
     return point_rgb(d->s, v);
 }
-EXPORT BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { return SetPixel(h, x, y, c) != CLR_INVALID; }
+EXPORT_TURN BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { GDI_TURN; return SetPixel(h, x, y, c) != CLR_INVALID; }
 
-EXPORT COLORREF WINAPI GetPixel(HDC h, int x, int y)
+EXPORT_TURN COLORREF WINAPI GetPixel(HDC h, int x, int y)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
@@ -595,8 +597,9 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
  * FLOODFILLSURFACE the area of colour c around the point; inside the
  * clipping region only. Scan line by scan line, with a mark per pixel so
  * a brush of the same colour does not fill forever. */
-EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
+EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || (t != FLOODFILLBORDER && t != FLOODFILLSURFACE))
         return FALSE;

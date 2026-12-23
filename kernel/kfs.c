@@ -122,9 +122,15 @@ u32 kfs_clock_now(void)
     return clock_base + (vtd_ms() - clock_ms) / 1000;
 }
 
-void fat_stamp(u16 *date, u16 *time)
+void fat_stamp(u16 *date, u16 *time) { fat_stamp_at(0, date, time); }
+
+/* the time `ahead` seconds from now; the hundredths of a second in the
+ * two-second step */
+u32 fat_stamp_at(u32 ahead, u16 *date, u16 *time)
 {
-    u32 t = clock_base + (vtd_ms() - clock_ms) / 1000, days = t / 86400, sec = t % 86400;
+    u32 ms = vtd_ms() - clock_ms, t = clock_base + ms / 1000, hund = (t & 1) * 100 + ms % 1000 / 10;
+    t += ahead;
+    u32 days = t / 86400, sec = t % 86400;
     u32 y = 1980;
     for (;;) {
         u32 n = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
@@ -143,6 +149,7 @@ void fat_stamp(u16 *date, u16 *time)
     }
     *date = (u16)((y - 1980) << 9 | m << 5 | (days + 1));
     *time = (u16)((sec / 3600) << 11 | (sec / 60 % 60) << 5 | (sec % 60) / 2);
+    return hund;
 }
 
 /* ---------------------------------------------------------- file nodes */
@@ -600,6 +607,29 @@ static int node_grow(struct fnode *f, u32 k)
     return 0;
 }
 
+/* The clusters past the end of the file go. A program must not see
+ * them as its file's, nor a disk check as a chain that is too long. */
+static void node_trim(struct fnode *f)
+{
+    struct vol *v = &vols[f->vol];
+    if (!f->first || (f->flags & F_SWAP))
+        return;
+    if (!f->size) {
+        u32 c = f->first;
+        f->first = 0;
+        f->flags |= F_DIRTY; nodes_dirty = 1;
+        fat_free_chain(v, c);
+    } else {
+        u32 last = node_clus(f, (f->size - 1) >> cshift(v));
+        if (last) {
+            u32 tail = fat_get(v, last);
+            if (!fat_is_eoc(v, tail) && !fat_set(v, last, 0x0FFFFFFF))
+                fat_free_chain(v, tail);
+        }
+    }
+    f->ck = f->cc = f->nrun = 0;
+}
+
 static u8 zeros[4096];
 
 static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done);
@@ -613,6 +643,9 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
     return k;
 }
 
+/* All of it or nothing: a write that the disk has no room for leaves the
+ * file as it was, with a count of 0 and no error (KERNEL32 makes it
+ * ERROR_DISK_FULL, a DOS program looks at the count), as Windows 98 */
 static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
 {
     struct vol *v = &vols[f->vol];
@@ -626,6 +659,21 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
         fmap_file_changed(f);
     if ((u64)pos + n > 0xFFFFFFFFu)
         n = 0xFFFFFFFFu - pos;
+    {
+        /* the clusters of the whole write at once; where the chain was
+         * known stays known (node_clus goes on from there) */
+        u32 ck = f->ck, cc = f->cc, had = f->first;
+        if (node_grow(f, (pos + n - 1) >> cs) == E_FULL) {
+            node_trim(f);
+            return 0;
+        }
+        if (!had) {
+            ck = 0;
+            cc = f->first;
+        }
+        f->ck = ck;
+        f->cc = cc;
+    }
     if (pos > f->size) {
         /* the gap after the end reads as zeros */
         u32 z = f->size;
@@ -638,18 +686,6 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
         }
     }
     u32 old = f->size;
-    {
-        /* the clusters of the whole write at once; where the chain was
-         * known stays known (node_clus goes on from there) */
-        u32 ck = f->ck, cc = f->cc, had = f->first;
-        node_grow(f, (pos + n - 1) >> cs);    /* short of room: below */
-        if (!had) {
-            ck = 0;
-            cc = f->first;
-        }
-        f->ck = ck;
-        f->cc = cc;
-    }
     while (*done < n) {
         u32 p = pos + *done, k = p >> cs;
         int g = node_grow(f, k);
@@ -716,22 +752,8 @@ failed:
     /* The first node_grow may have allocated the whole request. Only
      * trim an extension. Keep everything up to the greater of the old
      * end and the accepted prefix, including an existing partial cluster. */
-    if (pos + n > f->size && f->first && !(f->flags & F_SWAP)) {
-        if (!f->size) {
-            u32 c = f->first;
-            f->first = 0;
-            f->flags |= F_DIRTY; nodes_dirty = 1;
-            fat_free_chain(v, c);
-        } else {
-            u32 last = node_clus(f, (f->size - 1) >> cs);
-            if (last) {
-                u32 tail = fat_get(v, last);
-                if (!fat_is_eoc(v, tail) && !fat_set(v, last, 0x0FFFFFFF))
-                    fat_free_chain(v, tail);
-            }
-        }
-        f->ck = f->cc = f->nrun = 0;
-    }
+    if (pos + n > f->size)
+        node_trim(f);
     return E_GEN;
 }
 
@@ -745,7 +767,8 @@ static int node_truncate(struct fnode *f, u32 size)
         fmap_file_changed(f);
     if (size > f->size) {
         u32 w;
-        return node_write(f, size - 1, zeros, 1, &w);
+        int k = node_write(f, size - 1, zeros, 1, &w);
+        return k || w ? k : E_FULL;
     }
     if (node_hold(f))
         return E_GEN;
@@ -1045,7 +1068,7 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
     k = fat_create_alias(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC),
                          0, &e, &pos, tail);
     if (k)
-        return k == E_FULL ? E_ACC : k;
+        return k;
     struct fnode *f = node_get(t.vi, &pos, &e);
     if (!f)
         return E_MANY;
@@ -1157,7 +1180,9 @@ static int op_isdir(const char *full)
     return (e.attr & A_DIR) ? 0 : E_PNF;
 }
 
-static int op_rename(const char *from, const char *to, const struct lname *ln)
+/* w32: a call of KERNEL32's, where a file's own name in another case is
+ * a new name */
+static int op_rename(const char *from, const char *to, const struct lname *ln, int w32)
 {
     struct target a, b;
     int k = resolve(from, &a, 0);
@@ -1175,7 +1200,14 @@ static int op_rename(const char *from, const char *to, const struct lname *ln)
         return k;
     if (node_find(a.vi, &pos))
         return E_ACC;               /* open: refused, as SHARE refuses it */
-    return fat_rename(a.v, a.dir, a.name, b.dir, b.name, ln);
+    int same = w32 && a.dir == b.dir;
+    for (u32 i = 0; i < 11; i++)
+        same &= a.name[i] == b.name[i];
+    if (same)
+        k = fat_recase(a.v, &pos, &e, ln);
+    else
+        k = fat_rename(a.v, a.dir, a.name, b.dir, b.name, ln);
+    return k == E_DIRFULL ? E_ACC : k;
 }
 
 /* free space: clusters of spc sectors */
@@ -1333,6 +1365,10 @@ static void ret_cf(struct regs *r, int err)
     u16 f = peek16(V(st + 4));
     if (err) {
         f |= 1;
+        /* no room, on the disk or in a directory: "access denied" to a
+         * DOS program */
+        if (err == E_FULL || err == E_DIRFULL || err == 0x70)
+            err = E_ACC;
         r->eax = (r->eax & 0xFFFF0000u) | (u16)err;
     } else
         f &= (u16)~1;
@@ -2208,7 +2244,7 @@ static int kfs_int2f_(struct regs *r)
     }
     case 0x11:                      /* rename FN1 to FN2 */
         get_name(s + SDA_FN2, full2, sizeof full2);
-        k = ours_path(s + SDA_FN2) ? op_rename(full, full2, NULL) : 0x11;
+        k = ours_path(s + SDA_FN2) ? op_rename(full, full2, NULL, 0) : 0x11;
         break;
     case 0x13:
         k = op_delete(full);
@@ -2557,6 +2593,30 @@ static int lock_call(struct regs *r)
     return 1;
 }
 
+/* INT 21h AX=7303h, the free space of FAT32's DOS interface, in real
+ * clusters. DOS takes a redirected drive's space in sectors (INT 2Fh
+ * AX=11A3h) and would call each sector a cluster. */
+static int space32(struct regs *r)
+{
+    u32 s = LIN(r->v86_ds, r->edx), out = LIN(r->v86_es, r->edi), size = r->ecx & 0xFFFF;
+    u32 d = peek8(V(sda() + 0x16)), spc, bps = 512, total, fr;
+    if (peek8(V(s)) && peek8(V(s + 1)) == ':')
+        d = (peek8(V(s)) | 0x20u) - 'a';
+    struct vol *v = d < 26 ? kfs_vol(d) : NULL;
+    if (size < 0x2C || (!v && !ifs_drive(d)))
+        return 0;
+    if (v)
+        op_space(v, &spc, &total, &fr);
+    else if (ifs_space(d, &spc, &bps, &total, &fr))
+        return 0;
+    u32 w[11] = { 0x2C, spc, bps, fr, total, fr * spc, total * spc, fr, total, 0, 0 };
+    for (u32 i = 0; i < 11; i++)
+        poke32(V(out + i * 4), w[i]);
+    r->eip = (u16)(r->eip + 2);
+    r->eflags &= ~EFL_CF;
+    return 1;
+}
+
 int kfs_int21(struct regs *r)
 {
     if ((r->eax & 0xFF00) == 0x7100 && boot.sda_seg)
@@ -2568,6 +2628,8 @@ int kfs_int21(struct regs *r)
     u32 ax = r->eax & 0xFFFF;
     if (ax == 0x440D && lock_call(r))
         return 1;
+    if (ax == 0x7303)
+        return space32(r);
     u32 bl = r->ebx & 0xFF;
     u32 drive;
     if (ax == 0x4408 || ax == 0x4409 || ax == 0x440D || ax == 0x6900 || ax == 0x6901) {
@@ -2860,8 +2922,8 @@ struct kfind {
     u8 pat[11], attr;
     u8 fattr, pad[3];
     u32 size, datetime, cdatetime, adate;
-    u8 name[11], pad2;
-    char lname[260];                /* an FSD's long name (DOS code page), "" if none */
+    u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks (our drives only) */
+    char lname[260];                /* the long name (DOS code page), "" if none */
 };
 #define KFIND_MAGIC 0x444E4946
 
@@ -2964,7 +3026,7 @@ static int ifs_full(const char *a) { return a[0] >= 'A' && a[0] <= 'Z' && a[1] =
 /* the vendor API on an FSD's drives and handles: 1 if done */
 static int ifs_vendor(struct regs *r, u32 base)
 {
-    char a[128], b[128];
+    char a[260], b[260];            /* long names here (the kernel's own drives take 8.3 paths) */
     u32 h = r->ebx;
     int k = 0;
     int byh = h >= IFS_HANDLE0 && h < IFS_HANDLE0 + 0x1000;
@@ -3155,7 +3217,7 @@ static int ifs_vendor(struct regs *r, u32 base)
             u32 flags = 0x4006, len = 260u << 16 | 255;
             ifs_volinfo(r->ebx, &flags, &len);
             r->ecx = serial;
-            r->edx = flags << 16;   /* not FAT */
+            r->edx = flags << 16 | kfs_fsd_type(r->ebx);    /* type 0: not FAT */
             r->esi = len;
         }
         break;
@@ -3440,7 +3502,7 @@ void kfs_vendor_call(struct regs *r)
         {
             int bad;
             const struct lname *ln = ulname(base, r->edx, &bad);
-            k = bad ? E_NAME : op_rename(a, b, ln);
+            k = bad ? E_NAME : op_rename(a, b, ln, 1);
         }
         break;
     case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
@@ -3470,7 +3532,15 @@ void kfs_vendor_call(struct regs *r)
         kf->cdatetime = (u32)e.cdate << 16 | e.ctime;
         kf->adate = e.adate;
         memcpy(kf->name, e.name, 11);
-        kf->lname[0] = 0;
+        static struct lname ln;
+        u32 n = fat_long_name(v, &pos, &e, &ln) ? 0 : ln.n;
+        kf->lossy = 0;
+        for (u32 i = 0; i < n; i++) {
+            u8 c = ln.c[i] < 0x80 ? (u8)ln.c[i] : ifs_uni_to_oem(ln.c[i]);
+            kf->lossy |= !c;
+            kf->lname[i] = (char)(c ? c : '_');
+        }
+        kf->lname[n] = 0;
         break;
     }
     case W98RW_FS_SPACE: {
@@ -3878,6 +3948,24 @@ static void upcase_init(void)
             kfs_upcase[i] = peek8(V(LIN(boot.upcase_seg, boot.upcase_off) + i));
 }
 
+/* The registry is read: upper case by its OEM code page, as KERNEL32 and
+ * the file system drivers have it. FreeDOS's own table is for code page
+ * 437 only and made Latin letters of Cyrillic ones in a file's name; DOS
+ * gets the right one too. */
+void kfs_codepage(void)
+{
+    u32 cp = ifs_oemcp();
+    for (u32 i = 0; i < 128; i++) {
+        u8 b = ifs_uni_to_oem(ifs_upcase(ifs_oem_to_uni((u8)(0x80 + i))));
+        if (b)
+            kfs_upcase[i] = b;
+        else if (cp != 437)
+            kfs_upcase[i] = (u8)(0x80 + i);
+        if (cp != 437 && boot.upcase_seg)
+            poke8(V(LIN(boot.upcase_seg, boot.upcase_off) + i), kfs_upcase[i]);
+    }
+}
+
 /* ------------------------------------------------------------- USB disks */
 
 static u32 usb_boot_disks;          /* found by usb_init, before the drives are known */
@@ -4028,7 +4116,7 @@ int kfs_disk_busy(u32 dev)
 /* FAT volumes left to a file system driver (W98RW_FATFSD=letters): IOS
  * makes their partitions logical DCBs with DOS's letter (ios.c) */
 #define FSD_LEFT_MAX 8
-static struct { u8 dev, letter; u32 start, sectors; } fsd_left[FSD_LEFT_MAX];
+static struct { u8 dev, letter, type; u32 start, sectors, serial; } fsd_left[FSD_LEFT_MAX];
 static u32 nfsd, fsd_letters;
 
 int kfs_fsd_part(u32 dev, u32 start)
@@ -4047,6 +4135,28 @@ u32 kfs_fsd_sectors(u32 drive, u32 start)
         if (fsd_left[i].letter == drive && fsd_left[i].start == start)
             return fsd_left[i].sectors;
     return 0;
+}
+
+/* what the volume left to a file system driver is: 12, 16, 32 and its
+ * serial number; 0 for another drive */
+static u32 fsd_left_of(u32 drive)
+{
+    u32 i = 0;
+    while (i < nfsd && fsd_left[i].letter != drive)
+        i++;
+    return i;
+}
+
+u32 kfs_fsd_type(u32 drive)
+{
+    u32 i = fsd_left_of(drive);
+    return i < nfsd ? fsd_left[i].type : 0;
+}
+
+u32 kfs_fsd_serial(u32 drive)
+{
+    u32 i = fsd_left_of(drive);
+    return i < nfsd ? fsd_left[i].serial : 0;
 }
 
 static u32 letters_of(const char *s)
@@ -4164,6 +4274,8 @@ void kfs_init(void)
              * hands its requests to IFSMgr once the driver mounted it */
             fsd_left[nfsd].dev = (u8)v->dev;
             fsd_left[nfsd].letter = (u8)hit;
+            fsd_left[nfsd].type = (u8)v->type;
+            fsd_left[nfsd].serial = v->serial;
             fsd_left[nfsd].sectors = v->sectors;
             fsd_left[nfsd++].start = v->start;
             poke16(V(c + 0x43), (u16)(fl | 0x8000));
@@ -4209,7 +4321,7 @@ void kfs_init(void)
 int kfs_lfn_getattr(const char *full, struct dirent *e) { return op_getattr(full, e); }
 int kfs_lfn_setattr(const char *full, u8 attr) { return op_setattr(full, attr); }
 int kfs_lfn_mkdir(const char *full, int make, const struct lname *ln) { return op_mkdir(full, make, ln); }
-int kfs_lfn_rename(const char *from, const char *to, const struct lname *ln) { return op_rename(from, to, ln); }
+int kfs_lfn_rename(const char *from, const char *to, const struct lname *ln) { return op_rename(from, to, ln, 0); }
 
 /* one file, no wildcards (full is an exact 8.3 path) */
 int kfs_lfn_delete(const char *full)

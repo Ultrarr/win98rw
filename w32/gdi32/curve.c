@@ -395,8 +395,9 @@ static void ring_fill(HDC h, struct dc *d, POINT *p, int n)
     d->pen = keep;
 }
 
-EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+EXPORT_TURN BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -440,8 +441,9 @@ EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2
     return Polyline(h, p, n);
 }
 
-EXPORT BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+EXPORT_TURN BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -452,8 +454,9 @@ EXPORT BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     return PolylineTo(h, p, (DWORD)n);  /* a line from the current position to its start */
 }
 
-EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+EXPORT_TURN BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -490,8 +493,9 @@ EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2
     return Polygon(h, p, n + 1);
 }
 
-EXPORT BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+EXPORT_TURN BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -545,8 +549,9 @@ static void sin_cos_any(double x, double *s, double *c)
  * the circle around (x, y), counterclockwise for a positive sweep
  * (degrees); the current position ends at the arc's end. Drawn (and
  * recorded) as LineTo and PolylineTo. */
-EXPORT BOOL WINAPI AngleArc(HDC h, int x, int y, DWORD r, FLOAT start, FLOAT sweep)
+EXPORT_TURN BOOL WINAPI AngleArc(HDC h, int x, int y, DWORD r, FLOAT start, FLOAT sweep)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || (int)r < 0)
         return FALSE;
@@ -573,8 +578,9 @@ EXPORT BOOL WINAPI AngleArc(HDC h, int x, int y, DWORD r, FLOAT start, FLOAT swe
 }
 
 /* the corners are quarters of a w x h ellipse */
-EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
+EXPORT_TURN BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -670,8 +676,9 @@ static POINT *flatten(struct dc *d, const POINT *p, DWORD n, int *out_n)
     return o;
 }
 
-EXPORT BOOL WINAPI PolyBezier(HDC h, const POINT *p, DWORD n)
+EXPORT_TURN BOOL WINAPI PolyBezier(HDC h, const POINT *p, DWORD n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || !p || n < 4 || (n - 1) % 3)
         return FALSE;
@@ -692,8 +699,9 @@ EXPORT BOOL WINAPI PolyBezier(HDC h, const POINT *p, DWORD n)
     return r;
 }
 
-EXPORT BOOL WINAPI PolyBezierTo(HDC h, const POINT *p, DWORD n)
+EXPORT_TURN BOOL WINAPI PolyBezierTo(HDC h, const POINT *p, DWORD n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || !p || !n || n % 3)
         return FALSE;
@@ -711,8 +719,9 @@ EXPORT BOOL WINAPI PolyBezierTo(HDC h, const POINT *p, DWORD n)
     return r;
 }
 
-EXPORT BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
+EXPORT_TURN BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || !p || !t || n < 0)
         return FALSE;
@@ -1109,8 +1118,9 @@ static void fill(struct dc *d, struct gpath *g)
     mem_free(dev);
 }
 
-EXPORT BOOL WINAPI StrokePath(HDC h)
+EXPORT_TURN BOOL WINAPI StrokePath(HDC h)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)
@@ -1121,8 +1131,9 @@ EXPORT BOOL WINAPI StrokePath(HDC h)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI FillPath(HDC h)
+EXPORT_TURN BOOL WINAPI FillPath(HDC h)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)
@@ -1133,8 +1144,9 @@ EXPORT BOOL WINAPI FillPath(HDC h)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI StrokeAndFillPath(HDC h)
+EXPORT_TURN BOOL WINAPI StrokeAndFillPath(HDC h)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)

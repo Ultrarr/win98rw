@@ -4167,6 +4167,97 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-user32`,
   `test-shell`, `test-kernel32` and `test-w16`. Not run: a physical 486.
 
+### H08d drawing
+
+GDI32 is not preempted either, so a program that drew held every other one up
+until it was done. Its drawing calls now give a turn that is owed as their last
+act, as [SendMessage](#h08c-sendmessage) does (`GDI_TURN` in [gdi.h](../w32/gdi32/gdi.h)), and a
+picture that is converted or scaled pixel by pixel lets the others in between its rows (`struct part`).
+`PROBE=GDIGAP` [wndgap.sh](../scripts/wndgap.sh) runs 27 drawing operations next to a busy
+peer process and a 10 ms timer: main `63671dc`, the change and Windows 98 SE with the same
+probe, all at 8 bits a pixel, 486 with 20 MiB on the clock of the [bench](#how-we-measure), one run
+each, [all numbers](bench/h08d-gdigap.json). "Alone" is the operation's own time.
+The longest gaps, ms.
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE | Lateness, main | Lateness, now | Lateness, SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1280×960 at 24 bits into a bitmap (`CreateDIBitmap`) | 4587 | 4603 | 576 | 4571 | 16 | 101 | 4562 | 5 | 0 |
+| The same scaled to 600×400 (`StretchDIBits`) | 1458 | 1468 | 973 | 1458 | 12 | 101 | 1449 | 4 | 2 |
+| 600×400 of it (`SetDIBitsToDevice`) | 1456 | 1467 | 111 | 1457 | 13 | 70 | 1448 | 5 | 1 |
+| 600×400 back to 24 bits (`GetDIBits`) | 944 | 947 | 49 | 935 | 13 | 35 | 926 | 5 | 0 |
+| A bitmap scaled to twice its size (`StretchBlt`) | 586 | 593 | 12 | 587 | 11 | 8 | 577 | 4 | 0 |
+| 2000 lines | 5073 | 5087 | 299 | 2725–5070 | 15 | 90 | 2734–5061 | 6 | 0 |
+| 1000 sprites of two 32×32 blits | 1102 | 1110 | 239 | 504–598 | 13 | 95 | 494–588 | 6 | 1 |
+| 2000 rectangles | 707 | 710 | 47 | 402–449 | 11 | 33 | 391–438 | 4 | 0 |
+| 200 ellipses | 632 | 633 | 711 | 632 | 14 | 101 | 622 | 5 | 1 |
+| 1000 lines of text | 448 | 449 | 103 | 309–332 | 13 | 81 | 298–322 | 5 | 0 |
+| A flood fill of 600×400 | 1400 | 1401 | 57 | 1401 | 1402 | 44 | 1391 | 1391 | 0 |
+| A line of 250 segments, 5 wide | 3472 | 3473 | 10786 | 3472 | 3472 | 112 | 3465 | 3482 | 0 |
+
+- **What changed.** All loops of calls and the pictures. In company they take
+  twice as long, since the peer now gets its half of the CPU.
+- **Unchanged.** Long single calls other than pictures, see
+  [what is left](plan/win32.md#left-from-h08d). SE lets others run there.
+- **Why it is safe.** At the end of a call GDI32 has nothing left to do. Between two
+  rows of a picture the call lets go of all it looked up. It starts again from its
+  handles, so it follows a window that moved. Each object has a serial number: if a
+  handle names another object by then, or a DC has another bitmap, the
+  call ends there. A copy whose rows could read each other's results does not stop,
+  and neither do calls made by USER32 and other system DLLs or into a metafile.
+- **Pixels.** 104 pictures (13 ways to draw them, 8 to 32 bits a pixel, with and without
+  a clip region of many rectangles) came out the same alone and next to
+  threads that take the CPU every millisecond, and the same as on main.
+- **Lifetime.** In 48 rounds another thread selected another bitmap or deleted the DC or the
+  bitmap in use and made new ones, which got the old handles 36 times. In 24 more a window was
+  moved, sized and closed below another. No call went on on an object that was not
+  its own, nothing was drawn over the upper window and no GDI object was left. SE passed the
+  [same probe](testing/win32.md#pauses-in-drawing). Without the serial
+  numbers it fails. Main fails it because others ran 0 times in a second.
+- **Forced switches.** With a diagnostic kernel that gives the CPU away at every
+  place that asks for it, the same probe and all of GUITEST passed.
+- **A Windows 98 display driver.** With `CIRRUSMM.DRV` as the desktop's driver in QEMU the
+  gaps and the checks were the same.
+- **Cost.** 3000 small blits took 297 ms (main 291), 10000 `SetPixel` 321 (316), 5000
+  text measurements 140 (138). A window made, painted and closed took 3.94 ms (3.91), one page
+  more was in use for DLLs and 8 KiB in all. The other bench rows stayed within 1%, but for the start of FM.EXE (53.5 ms, main 54.4;
+  the change also has the faster text calls of #573). Boot varied by 0.5 s on main alone.
+- **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
+  `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
+  heap on main and on the change with the distribution's compiler and QEMU 8.2.2. Not run: a GD5429 on 86Box, a physical 486.
+
+### Lines of an EDIT control
+
+A multi-line EDIT control broke its whole text into lines again after every
+change, and drew all its visible lines. Now it finds only the lines around the change again,
+up to the first one that starts at the same character as before, and moves the
+starts of the rest (`lines_changed` in [edit.c](../w32/user32/edit.c)). It draws the lines
+that changed, and the ones below when their number changed. The loop over the
+characters is shorter, and `memmove` towards higher addresses copies dwords.
+[wndgap.sh](../scripts/wndgap.sh), main `e10c972` and the change, 486 with 20 MiB, one run each, ms.
+SE is from the [H08c run](#h08c-sendmessage).
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 characters typed into 30000 | 1455 | 67 | 138 | 74 | 13 | 59 |
+| 30000 characters set as the text | 69 | 33 | 199 | 71 | 34 | 107 |
+| The control made narrower and wider again | 128 | 56 | 467 | 66 | 30 | 113 |
+| 1000 strings into a sorted list | 1838 | 1493 | 592 | 22 | 22 | 113 |
+
+- **The same lines.** 720000 random edits with random character widths gave the same table
+  as breaking the whole text (a program on the build machine, with the control's code). GUITEST does
+  [1200 with pixels](testing/win32.md#lines-of-an-edit-control).
+- **SE's line breaks.** The [same probe on SE](testing/win32.md#lines-of-an-edit-control) showed a difference
+  main had too. Any number of blanks could hang over the right edge. On SE one blank or
+  tab does, after a word, and further ones start the next line. A blank before the end of the
+  paragraph or text starts none. With that rule all 1200 texts break as on SE.
+- **Not copied from SE.** When a blank splits the first word of a line and its
+  first part would fit on the line before, SE sometimes leaves the line as it was. The same text set anew
+  breaks differently there. Ours does not depend on how the text came about.
+- **Cost.** USER32 is 1 KiB larger in its file and 4 KB more memory is in use at the desktop. Boot took 2.92 s on
+  both builds (medians of five, 2.8–6.2 s with the host's load). The other [bench](#how-we-measure) rows on the 486
+  changed by less than 1%.
+- **Compatibility.** `test-user32` passes on the 486. Not run: a physical 486.
+
 ### H03 reads before the loader lock
 
 The loader itself still lets nobody run while it waits for the disk.

@@ -18,7 +18,7 @@
  * blocked VM runs its call, except for the console functions 01h-0Ch,
  * whose stack the parked VM is using.
  *
- * Scheduling. Round robin on the timer, about 20 ms per slice, never while
+ * Scheduling. Round robin on the timer, 20 ms per slice (a VxD may change it), never while
  * a VM is inside a hardware interrupt handler. HLT, INT 2Fh AX=1680h and
  * waiting for DOS give the CPU away early.
  *
@@ -55,7 +55,10 @@ struct vm vms[MAX_VMS];
 struct vm *vm_cur, *vm_focus;
 u32 vm_count;
 
-#define SLICE 23864                 /* PIT counts in 20 ms */
+static u32 slice_ms = 20;           /* Set_Time_Slice_Granularity */
+#define SLICE (slice_ms * 11932 / 10)   /* the same in PIT counts */
+u32 vm_slice_ms(void) { return slice_ms; }
+void vm_set_slice_ms(u32 ms) { slice_ms = ms < 1 ? 1 : ms > 1000 ? 1000 : ms; }
 /* Instance data: the IVT, BIOS bytes, DOS's swappable data area and its
  * current directory structures (88 bytes a drive, 2288 with LASTDRIVE=Z) */
 #define INST_PAGES 2

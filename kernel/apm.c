@@ -39,6 +39,7 @@
 #include "kernel.h"
 #include "bootinfo.h"
 #include "kfs.h"
+#include "ifs.h"
 #include "settings.h"
 #include "../common/vendor/platform.h"
 #pragma GCC optimize("Os")         /* rarely called: size matters */
@@ -120,8 +121,10 @@ static u32 apm_sleep(u32 state, int flush)
 {
     struct apm_regs a;
     int critical = pending == 0x0008;
-    if (flush)
-        kfs_flush();                /* nothing waits in the cache while the battery may run out */
+    if (flush) {                    /* nothing waits in the caches while the battery may run out */
+        ifs_flush();
+        kfs_flush();
+    }
     u32 before = kfs_clock_reset();
     u8 m1 = inb(0x21), m2 = inb(0xA1);
     kprintf("apm: %s\n", state == 1 ? "standby" : "suspend");

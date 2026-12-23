@@ -877,6 +877,25 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     fi
 done
 
+# FAT12 and FAT32 on a second disk, by the kernel's file system and by the
+# FSD: names, aliases, times, a full disk, a second boot, fsck.fat
+for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
+    set -- $p
+    if [[ $1 == pentium,* ]]; then
+        want main || continue
+    else
+        want system || continue
+    fi
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$1") < cpu_level )) && continue
+    if B="$b" QEMU="$qemu" "$root/scripts/fatvol.sh" "$logs" "$1" "$2"; then
+        echo "PASS fatvol-${1%%,*}"; summary+="fatvol-${1%%,*} 1/1  "
+    else
+        echo "FAIL fatvol-${1%%,*}"; summary+="fatvol-${1%%,*} 0/1  "; fail=1
+        tail -n 60 "$logs/fatvol-${1%%,*}-"*.log
+    fi
+done
+
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the
 # partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
 # ring-0 file calls there and on C: (ifs.img) and VCACHE; IFSDOS and IFSW32
@@ -960,6 +979,46 @@ with open(sys.argv[1], 'r+b') as f:
 PY
     sysimg system-chs-486-20m 486 20 "$chs" ',cyls=957,heads=8,secs=32,bios-chs-trans=none'
     rm -f "$chs" "$logs/MBRCHS.BIN"
+fi
+# VxDs at application time (tests/appytest): APPYTEST from the shell's
+# [Startup] on a copy of the system disk. "ondemand": the VxD's first
+# request starts the message server; "boot": SYSTEM.INI's [boot] drivers=
+# loads the 16-bit driver and the registry's StaticVxD the VxD
+appy_run() { # name arguments
+    local name=appy-$1 log="$logs/appy-$1.log" img="$logs/appy-$1.img" d="$logs/appy-$1.d" i
+    i="$img@@32256"
+    rm -rf "$d" "$log"; mkdir -p "$d"
+    cp "$b/system.img" "$img"
+    mcopy -o -i "$i" "$b/APPYTEST.EXE" "$b/APPYTST.VXD" ::/WINDOWS/
+    mcopy -o -i "$i" "$b/APPYDRV.DRV" "$b/APPYST.VXD" ::/WINDOWS/SYSTEM/
+    mcopy -i "$i" ::/WINDOWS/SHELL.INI ::/WINDOWS/SYSTEM.DAT ::/WINDOWS/USER.DAT ::/WINDOWS/SYSTEM.INI "$d/"
+    sed -i "s|^\[Startup\]|&\nAPPYTEST=APPYTEST.EXE /T$2|" "$d/SHELL.INI"
+    if [[ -n $2 ]]; then
+        sed -i 's/^\[boot\]\r$/&\ndrivers=mmsystem.dll power.drv APPYDRV.DRV\r/' "$d/SYSTEM.INI"
+        "$b/host/drvinst" /Q /D "$d" "$root/tests/appytest/APPYTEST.INF" 'ROOT\W98RW0003'
+    fi
+    mcopy -o -i "$i" "$d/SHELL.INI" "$d/SYSTEM.DAT" "$d/SYSTEM.INI" ::/WINDOWS/
+    timeout 60 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -nic none -monitor none -serial none \
+        -debugcon "file:$log" -drive "file=$img,format=raw,if=ide" -boot c 2>/dev/null &
+    local pid=$!
+    while kill -0 $pid 2>/dev/null && ! grep -qE $'^APPYTEST: (PASS|FAIL)\r?$|PANIC' "$log" 2>/dev/null; do sleep 0.5; done
+    kill $pid 2>/dev/null; wait $pid 2>/dev/null
+    rm -rf "$img" "$d"
+    grep -q '^APPYTEST: PASS' "$log"
+}
+if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
+    appy_run ondemand '' & ondemand=$!
+    appy_run boot ' /O'; boot=$?
+    wait $ondemand; ondemand=$?
+    for r in "ondemand $ondemand" "boot $boot"; do
+        set -- $r
+        if [[ $2 == 0 ]]; then
+            echo "PASS appy-$1"; summary+="appy-$1 1/1  "
+        else
+            echo "FAIL appy-$1"; summary+="appy-$1 0/1  "; fail=1
+        fi
+        grep -aE '^(APPY|shell:|w16:)' "$logs/appy-$1.log" | sed 's/^/    /'
+    done
 fi
 # The programs from the system disk's own folders: the tests in C:\TESTS
 # find the system DLLs next to KERNEL32.DLL in C:\WINDOWS (a copy of the

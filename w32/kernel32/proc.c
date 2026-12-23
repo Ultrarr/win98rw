@@ -44,6 +44,7 @@ static const volatile struct {
     u32 irqs[16];                   /* interrupts counted per IRQ a ring-3 driver took (405h) */
     u32 power;                      /* APM events the kernel posted (kernel/apm.c, 462h) */
     u32 turn;                       /* not 0: this thread's quantum ended in a system DLL (327h) */
+    u32 msgsrv, msgsrv_start;       /* the message server: requests queued, 1: to be started (kernel/appy.c) */
 } *hint;
 
 /* 64 KiB for a new process until its program runs: the DLLs' DllMain
@@ -490,26 +491,20 @@ EXPORT BOOL WINAPI W98RW_ThreadHung(DWORD tid, DWORD ms)
     return t && hint && !t->waiting && (int)(hint->ms - t->alive_ms) >= (int)ms;
 }
 
-/* The Close Program thread (USER32) waits here, not run at all, until
- * Ctrl+Alt+Del's count in the kernel is no longer seen; it returns the
- * new count. The first such wait makes the kernel take Ctrl+Alt+Del
- * from the BIOS (kernel/input.c). */
-EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
+/* Not run at all until the count at n is no longer seen, or *also (if
+ * given) is not 0: bit is 318h's in ECX for that count */
+static void wait_count(const volatile u32 *n, u32 seen, u32 bit, const volatile u32 *also)
 {
-    if (!have_vendor || !hint) {
-        for (;;)
-            k32_wait(INFINITE, 0);
-    }
     struct thread *t = k32_self();
-    while (hint->cad == seen) {
+    while (*n == seen && !(also && *also)) {
         t->waiting = 1;
         nwaiting++;
-        u32 b = 0xFFFFFFFFu, c = 4, d = seen;
+        u32 b = 0xFFFFFFFFu, c = bit, d = seen;
         while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
             idle();
             run_hooks();
             b = 0xFFFFFFFFu;
-            c = 4 | 2;
+            c = bit | 2;
             d = seen;
         }
         t->waiting = 0;
@@ -518,6 +513,20 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
         take_sent();
         run_hooks();
     }
+}
+
+/* The Close Program thread (USER32) waits here, not run at all, until
+ * Ctrl+Alt+Del's count in the kernel is no longer seen; it returns the
+ * new count. The first such wait makes the kernel take Ctrl+Alt+Del
+ * from the BIOS (kernel/input.c). It also returns, the count unchanged,
+ * when the message server is wanted (W98RW_MSGSRV_CLAIM). */
+EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
+{
+    if (!have_vendor || !hint) {
+        for (;;)
+            k32_wait(INFINITE, 0);
+    }
+    wait_count(&hint->cad, seen, 4, &hint->msgsrv_start);
     return hint->cad;
 }
 
@@ -533,26 +542,20 @@ EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
         for (;;)
             k32_wait(INFINITE, 0);
     }
-    struct thread *t = k32_self();
-    while (hint->power == seen) {
-        t->waiting = 1;
-        nwaiting++;
-        u32 c = 8, d = seen;
-        b = 0xFFFFFFFFu;
-        while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
-            idle();
-            run_hooks();
-            b = 0xFFFFFFFFu;
-            c = 8 | 2;
-            d = seen;
-        }
-        t->waiting = 0;
-        nwaiting--;
-        proc_reap();
-        take_sent();
-        run_hooks();
-    }
+    wait_count(&hint->power, seen, 8, NULL);
     return hint->power;
+}
+
+/* The message server's thread (w16/msgsrv16.c) waits here for work from
+ * the kernel (kernel/appy.c). */
+EXPORT DWORD WINAPI W98RW_WaitMsgSrv(DWORD seen)
+{
+    if (!have_vendor || !hint) {
+        for (;;)
+            k32_wait(INFINITE, 0);
+    }
+    wait_count(&hint->msgsrv, seen, 16, NULL);
+    return hint->msgsrv;
 }
 
 /* For USER32: where the kernel's input queue keeps its next event number

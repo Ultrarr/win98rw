@@ -35,8 +35,9 @@ EXPORT BOOL WINAPI MoveToEx(HDC h, int x, int y, POINT *o)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI LineTo(HDC h, int x, int y)
+EXPORT_TURN BOOL WINAPI LineTo(HDC h, int x, int y)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -51,8 +52,9 @@ EXPORT BOOL WINAPI LineTo(HDC h, int x, int y)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
+EXPORT_TURN BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || n < 2)
         return FALSE;
@@ -75,8 +77,9 @@ static BOOL lines_to(HDC h, const POINT *p, DWORD n)
             return FALSE;
     return TRUE;
 }
-EXPORT BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
+EXPORT_TURN BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -92,8 +95,9 @@ static BOOL polylines(HDC h, const POINT *p, const DWORD *c, DWORD n)
         Polyline(h, p, (int)c[i]);
     return TRUE;
 }
-EXPORT BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
+EXPORT_TURN BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -146,8 +150,9 @@ void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
     }
 }
 
-EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
+EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -463,8 +468,9 @@ POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
     return out;
 }
 
-EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
+EXPORT_TURN BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -497,8 +503,9 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
 
 /* polygons in the fill mode, several as one area (holes where ALTERNATE
  * says so), then their outlines */
-EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
+EXPORT_TURN BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || !pt || !c || n < 1)
         return FALSE;
@@ -531,8 +538,9 @@ EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
+EXPORT_TURN BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -543,8 +551,9 @@ EXPORT BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
     return MF_QUIET(d, BOOL, PolyPolygon(h, pt, &n, 1));
 }
 
-EXPORT BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
+EXPORT_TURN BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -582,8 +591,9 @@ static int rgn_rects(HRGN r, RECT *out)
     return n < 0 ? 0 : imin(n, RL_MAX);
 }
 
-EXPORT BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
+EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -597,9 +607,10 @@ EXPORT BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
     }
     return TRUE;
 }
-EXPORT BOOL WINAPI PaintRgn(HDC h, HRGN r) { struct dc *d = dc_get(h); return d && FillRgn(h, r, d->brush); }
-EXPORT BOOL WINAPI InvertRgn(HDC h, HRGN r)
+EXPORT_TURN BOOL WINAPI PaintRgn(HDC h, HRGN r) { GDI_TURN; struct dc *d = dc_get(h); return d && FillRgn(h, r, d->brush); }
+EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -613,8 +624,9 @@ EXPORT BOOL WINAPI InvertRgn(HDC h, HRGN r)
     }
     return TRUE;
 }
-EXPORT BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
+EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;

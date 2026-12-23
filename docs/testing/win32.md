@@ -968,6 +968,39 @@ order and results are compared with fixed ones, which Windows 98 SE gives too:
 load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
 every return from `SendMessage`. Require `test-user32` to pass with it.
 
+### Pauses in drawing
+
+`make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
+`PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
+[GDIGAP](../../tools/diskbg/gdigap.c) does with 27 GDI32 operations what WNDGAP does with
+windows: blits, DIBs, pixels, lines, shapes, text, objects, DCs and regions.
+Require `GDIGAP done`. [Results](../BENCH.md#h08d-drawing).
+
+GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
+computing thread and one that wakes every millisecond. A program that only draws
+has to let the first one run. 104 pictures must come out as they do alone. Then a
+thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
+sizes and closes the window below another one. No new object and no other window may
+get any of its pixels, and no GDI object may be left. `PROBE=PAINTTEST scripts/wndgap.sh` runs these checks
+alone; the `pictures' sum` it prints compares the pixels of two builds. Both
+probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. The
+kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
+call and after every few rows of a picture. Require `test-user32` to pass with it.
+
+### Lines of an EDIT control
+
+GUITEST check 249 ([edits.c](../../tests/guitest/edits.c)) gives a multi-line EDIT
+control 15 texts with blanks at its right edge and compares where the lines start with
+fixed numbers, which are those of Windows 98 SE. Then come 400 random edits in each of
+three controls (two that break lines, one that does not). After each one the text and the
+lines have to be those of a control that is given the whole text at once. After
+every fourth the pixels have to be those of a full repaint.
+
+`make build/EDITTEST.EXE` builds the check alone and prints the lines, the selection
+and the first visible line after each edit. On SE run it from StartUp and
+require `EDITTEST: done`. There `EDIT lines after edit` is expected 188 times: SE does not
+always break the line before an edit again. [Results](../BENCH.md#lines-of-an-edit-control).
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.

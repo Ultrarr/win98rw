@@ -210,7 +210,8 @@ failure in an active driver or game.
 | H03 | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)), traced with I09 | [Cold, warm and competing loads](../BENCH.md#stage-0-follow-up) separated explicit reads, mapping, callback and lock time. Keep the loader lock across provisional imports. Require evidence of a separate desktop benefit before moving a read. |
 | H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
 | H05 | On regression | Start at the first Wine `WORSE` result or program failure and compare with SE. Review changes to skips separately from API fixes. Keep the H01 sequence reproducible. The full runs failed from 17 December on three tests. The runner now counts a worse test's failures by line and message ([winetest.md](../directx/winetest.md#the-runner-and-the-records)). `kernel32:file` (35489) is back to 35480 on dev. `user32:monitor` asked for an adapter's monitors and got the adapter again with its PCI ID (since E07): `EnumDisplayDevicesA` with a device name now fails, 80 failures. Compare that call with SE through [DEVPROBE](../testing/display-ids.md). `user32:class` went from 294 to 296 by two comparisons of an unfilled structure. Local window classes now belong to the module that registered them and application global classes to their process, unless their window procedure is in the shared arena: 188 failures. Compare RegisterClass, GetClassInfo and UnregisterClass across instances with SE. |
-| H09 | Done (#PRNUM) | [A program with windows that ran out of stack](../testing/win32.md#the-end-of-a-program) took the whole system down. Its window procedures were called while it ended, on KERNEL32's 16 KiB spare stack, and ran out of that too. They are no longer called when a process or thread ends, as on SE, and the end runs on a fresh stack. Not started: SE offers a stack overflow to the program's own handlers as C00000FDh and we do not. |
+| H09 | Services done; Sony's programs under check | Sony's BatteryScope and PPK Setup (the VAIO's power key) need VxDs and a 16-bit driver that did not load or found services missing. Now there: [application time and posted messages](../cleanroom/vxd-services.md#21-application-time-and-posted-messages) for VxDs, four VMM services, the registry's `StaticVxD` and SYSTEM.INI's [`drivers=`](../cleanroom/win16-thunks.md#10-the-message-server-and-drivers), checked against SE with APPYTEST. What the battery and the power key report comes from the laptop's own hardware and is unverified. |
+| H10 | Done (#PRNUM) | [A program with windows that ran out of stack](../testing/win32.md#the-end-of-a-program) took the whole system down. Its window procedures were called while it ended, on KERNEL32's 16 KiB spare stack, and ran out of that too. They are no longer called when a process or thread ends, as on SE, and the end runs on a fresh stack. Not started: SE offers a stack overflow to the program's own handlers as C00000FDh and we do not. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -440,7 +441,7 @@ when enabling each new operation.
 | H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
 | H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
 | H08c | Done ([#572](https://github.com/Ultrarr/win98rw/pull/572)) | [SendMessage](../BENCH.md#h08c-sendmessage): a program that fills a list or an edit control held every other one up until it was done, 1.8 s for 1000 strings on the 486. Others now run when the call returns to the program, with gaps of 23 ms (SE 113). No USER32 state is open there, so no window needs a reference or a lock. The other operations keep the exclusion ([left](#left-from-h08c)). Original check: Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
-| H08d | After H08c | Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
+| H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. Not run: the GD5429 on 86Box. The other long calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
 
 #### Left from H08b
 
@@ -474,12 +475,34 @@ a single long call. Not started, with the longest gap on the 486:
 - **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
   in all), `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
   conversions [got faster](../BENCH.md#speed-of-text-calls)), `DrawText` measuring 30000
-  characters (223 ms), the first painting of 100 controls (138 ms), breaking
-  30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
-  Less work helps the first and the last more than a switch inside them. The text calls
+  characters (223 ms; it measures each line again for every character and stops after 128
+  lines, so the height of a longer text is wrong), the first painting of 100 controls (138 ms).
+  Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
+- **Typing into a long text**: breaking 30000 characters into lines after a change
+  (about 70 ms for each character typed; SE 7 ms). Done ([#577](https://github.com/Ultrarr/win98rw/pull/577)):
+  [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
+  the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
+
+#### Left from H08d
+
+Any other GDI32 call that programs make in loops can get `GDI_TURN`
+([gdi.h](../../w32/gdi32/gdi.h)) after a measurement with
+[GDIGAP](../testing/win32.md#pauses-in-drawing). A call may stop in the middle only
+if it can start again from its handles past the work that is done, as `struct part`
+does for pictures. Not started:
+
+- **One long call**, the gap on the 486: a line of 250 wide segments (3.5 s), 1000 thin
+  ones (1.6 s), a polygon of 250 corners (1.4 s), a flood fill of 600×400 (1.4 s), a blit of a bitmap
+  onto itself with an unusual raster operation (1.9 s). They keep their state on the way,
+  and a blit onto itself reads what it wrote.
+- **Speed.** What gives the CPU away is still slow: against SE on the same
+  machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times, `GetDIBits` 19,
+  2000 lines 17, `Rectangle` 15, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
+- `FillRect`, `DrawText` and the other drawing calls of USER32 do not
+  give the CPU away. A program that also calls GDI32 does it there.
 
 ## Other gaps
 

@@ -751,6 +751,13 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
 static u32 cm_success(void) { return CR_SUCCESS; }
 static u32 cm_failure(void) { return CR_FAILURE; }
 
+/* Call_At_Appy_Time(handler, ref, flags 0): handler(ref) at application
+ * time (appy.c; it takes a second argument, the caller cleans up) */
+static u32 cm_appy(u32 handler, u32 ref)
+{
+    return appy_call(handler, ref, 0, 0) ? CR_SUCCESS : CR_FAILURE;
+}
+
 /* CONFIGMG_Call_Enumerator_Function on a PCI devnode:
  * PCI_ENUM_FUNC_GET_DEVICE_INFO (0) reads and PCI_ENUM_FUNC_SET_DEVICE_INFO
  * (1) writes its configuration space. The offset and count are in bytes,
@@ -852,7 +859,7 @@ void configmg_services(void)
         { 0x37, cm_success },       /* Remove_Unmarked_Children */
         { 0x40, cm_success },       /* Disable_DevNode */
         { 0x58, cm_success },       /* Broadcast_Device_Change_Message */
-        { 0x4E, cm_failure },       /* Call_At_Appy_Time: no appy time (no SHELL) */
+        { 0x4E, cm_appy },
         { 0x54, cm_call_enum },
         { 0x2F, cm_failure },       /* Load_DLVxDs */
     };

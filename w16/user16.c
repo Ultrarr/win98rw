@@ -1444,44 +1444,43 @@ static int drv_users(struct w16mod *m)
     return n;
 }
 
-static u32 OpenDriver16(struct w16frame *f)     /* (name, section, lParam) */
+/* the driver in file, sent DRV_LOAD and DRV_ENABLE if it is new: its place
+ * in drvs or -1 */
+static int drv_load(const char *file, u16 cs, int *first)
 {
-    const char *name = P(f, 8), *sect = P(f, 4);
-    char file[128], *args = 0;
     int i;
-    if (!name)
-        return 0;
     for (i = 0; i < NDRV && drvs[i].m; i++)
         ;
     if (i == NDRV)
-        return 0;
-    if (!GetPrivateProfileStringA(sect && *sect ? sect : "drivers", name, "", file, sizeof file, "system.ini"))
-        lstrcpynA(file, name, sizeof file);
-    for (char *p = file; *p; p++)
-        if (*p == ' ') {
-            *p = 0;
-            args = p + 1;
-            break;
-        }
-    struct w16mod *m = w16_load_lib(file, f->cs);
+        return -1;
+    struct w16mod *m = w16_load_lib(file, cs);
     segptr proc = m ? w16_proc_name(m, "DriverProc") : 0;
     if (w16_trace)
-        w16_log("OpenDriver(%s, %s) -> %s %s", name, sect ? sect : "", file, proc ? "" : "(no DriverProc)");
+        w16_log("driver %s %s", file, proc ? "" : "(no DriverProc)");
     if (!proc)
-        return 0;
-    int first = !drv_users(m);
+        return -1;
+    *first = !drv_users(m);
     drvs[i].m = m;
     drvs[i].proc = proc;
     drvs[i].id = 0;
-    if (first) {
+    if (*first) {
         if (!drv_call(i, 1, 0, 0)) {            /* DRV_LOAD */
             drvs[i].m = 0;
-            return 0;
+            return -1;
         }
         drv_call(i, 2, 0, 0);                   /* DRV_ENABLE */
     }
+    return i;
+}
+
+/* open the driver in file: its HDRVR or 0 */
+static u16 drv_open(const char *file, const char *args, u32 l2, u16 cs)
+{
+    int first, i = drv_load(file, cs, &first);
+    if (i < 0)
+        return 0;
     u16 asel = args && *args ? w16_sel_new((u32)args, (u32)strlen(args), 0) : 0;
-    u32 id = drv_call(i, 3, asel ? SEGPTR(asel, 0) : 0, D(f, 0));  /* DRV_OPEN */
+    u32 id = drv_call(i, 3, asel ? SEGPTR(asel, 0) : 0, l2);    /* DRV_OPEN */
     if (asel)
         w16_sel_free(asel);
     if (!id) {
@@ -1494,6 +1493,36 @@ static u32 OpenDriver16(struct w16frame *f)     /* (name, section, lParam) */
     }
     drvs[i].id = id;
     return HDRV16(i);
+}
+
+static u32 OpenDriver16(struct w16frame *f)     /* (name, section, lParam) */
+{
+    const char *name = P(f, 8), *sect = P(f, 4);
+    char file[128], *args = 0;
+    if (!name)
+        return 0;
+    if (!GetPrivateProfileStringA(sect && *sect ? sect : "drivers", name, "", file, sizeof file, "system.ini"))
+        lstrcpynA(file, name, sizeof file);
+    for (char *p = file; *p; p++)
+        if (*p == ' ') {
+            *p = 0;
+            args = p + 1;
+            break;
+        }
+    return drv_open(file, args, D(f, 0), f->cs);
+}
+
+/* a driver of [boot] drivers=: loaded and enabled, not opened, as in
+ * Windows 98 SE; who opens it later sends it DRV_OPEN only */
+int w16_boot_driver(const char *name)
+{
+    char file[128];
+    if (!GetPrivateProfileStringA("drivers", name, "", file, sizeof file, "system.ini"))
+        lstrcpynA(file, name, sizeof file);
+    w16_lock();
+    int first, i = drv_load(file, 0, &first);
+    w16_unlock();
+    return i >= 0;
 }
 
 static u32 SendDriverMessage16(struct w16frame *f)  /* (hdrv, msg, l1, l2) */
