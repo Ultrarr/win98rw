@@ -1863,8 +1863,17 @@ void input_poll(void)
     mouse_init();
     kin_init();
     if (pointer_stale && desktop && mouse_ok && !excl_pid[1] && !dos_screen) {
-        pointer_stale = 0;
-        mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
+        /* by the thread of the window there: another one would wait for it
+         * in WM_NCHITTEST and WM_SETCURSOR (a film's thread while the
+         * program sleeps) */
+        struct wnd *t = capture_w && W(capture_w->h) ? capture_w : window_at(mouse_x, mouse_y);
+        if (!t || !t->tid || t->tid == MET()) {
+            pointer_stale = 0;
+            mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
+        } else if (pointer_stale == 1) {
+            pointer_stale = 2;
+            wake(t->tid);
+        }
     }
     if (kin_keys > 0) {
         mouse_poll();               /* the keys come with the mouse's events */
