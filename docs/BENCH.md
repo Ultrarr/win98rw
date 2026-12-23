@@ -35,6 +35,12 @@ the last `main` run of the same build.
   timers and devices, which is what the OS controls. Caches, pipelines and
   the speed of real disks are not modelled; real hardware is measured
   separately ([HARDWARE.md](HARDWARE.md)).
+- **Not for repeated starts of a game.** With `sleep=off` the time the host
+  takes to read its disk image can be any length for an idle guest. On a
+  busy host NFS II SE then sometimes stops before its first video: it
+  switches its 100 Hz timer off for good if the first tick takes more than
+  100 ms. Leave `sleep=off` out to test whether a program starts:
+  [16 starts from a slow disk](#nfs-ii-se-started-from-a-slow-disk) had no such stop.
 - **Guest clock before 22 December 2026.** With `timeBeginPeriod(1)` and a
   waiting program our `timeGetTime` lost timer periods: 3 to 15 % under
   `-icount`, about 40 % without it
@@ -6624,6 +6630,27 @@ ATIR3 files matched the new race by SHA-256. Both raced at 640×480×8.
 
 The change got the game to the menu by the first check. Race
 throughput stayed within the spread of the earlier runs.
+
+### NFS II SE started from a slow disk
+
+System disk with the game in `[Startup]`, P-MMX profile, 32 MiB, QEMU 8.2.2
+with `-icount shift=3`, four at a time on a host with four cores. The disk came from
+[faultdisk.py](../scripts/faultdisk.py) with 8 ms a seek and 6000 KiB/s. A start counts
+when the first video plays.
+
+| Kernel | Clock | Starts | Disk gave up | Crash in a system program | Stopped |
+|---|---|---:|---:|---:|---:|
+| before the channel reset | `sleep=off` | 6 | 3 | 1 | 2 |
+| with it | `sleep=off` | 42 | 0 | 0 | 6 |
+| with it | default | 16 | 0 | 0 | 0 |
+
+Before, 10 s of guest time passed while the host read a few sectors. The kernel gave the read
+up, so a page of a program could not be read (C0000006), and the drive kept the old command
+([disk.md](cleanroom/disk.md#2-ata-disks-atac)). The stops left with `sleep=off` are the game's own
+100 ms limit for its first timer tick. One of the 16 starts with the default clock ended in
+NFS2SEN.EXE itself (4865DF, reading address 94h): it checks a pointer and
+reads it again in the next instruction, and another of its threads can clear it between
+the two. The same starts on Windows 98 SE were not counted.
 
 ## Where the time goes (profiling)
 

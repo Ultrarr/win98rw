@@ -8,6 +8,9 @@ and a command:
     write N   the next N write requests fail, nothing of them is written
     flush N   the next N FLUSH CACHE commands fail
     read S    reads of the sector with the 8.3 directory name S fail
+    silent read, silent write
+              the next read or write takes SILENT s and then succeeds: longer
+              than the kernel waits for a drive (ata.c, WAIT_MS)
     off       no more faults (this request always succeeds)
 A command other than off counts from 200 ms after the write, so that the
 marker's own flush is not hit. Every fault is printed.
@@ -21,6 +24,7 @@ import sys
 import time
 
 IHAVEOPT, REPLY, REQ, RSP = 0x49484156454F5054, 0x3E889045565A9, 0x25609513, 0x67446698
+SILENT = 20
 FLAGS = 1 | 4                       # has flags, sends flush
 
 
@@ -29,6 +33,7 @@ class Faults:
         self.fd, self.seen, self.next, self.at = fd, 0, None, 0
         self.write = self.flush = 0
         self.bad = -1
+        self.silent = ''
 
     def marker(self, data):
         for i in range(0, len(data), 512):
@@ -51,6 +56,9 @@ class Faults:
         if word == 'off':
             self.write = self.flush = 0
             self.bad = -1
+            self.silent = ''
+        elif word == 'silent':
+            self.silent = arg
         elif word == 'read':
             image = os.pread(self.fd, os.fstat(self.fd).st_size, 0)
             at = image.find(arg.encode('ascii'))
@@ -61,6 +69,13 @@ class Faults:
             self.bad = at // 512
         else:
             setattr(self, word, int(arg))
+
+
+    def hold(self, cmd):
+        if self.silent and cmd == ('read', 'write').index(self.silent):
+            print('fault: silent', self.silent, flush=True)
+            self.silent = ''
+            time.sleep(SILENT)
 
 
 def get(s, n):
@@ -105,6 +120,7 @@ def main():
         _, _, cmd, handle, at, n = struct.unpack('>IHHQQI', get(s, 28))
         data, error = b'', 0
         f.arm()
+        f.hold(cmd)
         if rate and cmd < 2:
             time.sleep((0 if at == head else seek) + n / rate)
             head = at + n
