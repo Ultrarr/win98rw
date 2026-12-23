@@ -447,7 +447,10 @@ to the VxD its driver key names:
 2. `DevLoader` `*NAME`: `PNP_NEW_DEVNODE` with `DLVXD_LOAD_DEVLOADER` to
    the VxD of that name. No such VxD: `CM_PROB_DEVLOADER_NOT_FOUND`;
    `Register_DevLoader` makes such nodes be offered again. A device loader
-   of ours (`*mmdevldr`) loads the VxD of the `Driver` value.
+   of ours (`*mmdevldr`) loads the VxD of the `Driver` value. The value
+   may name several VxDs, separated by commas or blanks (Creative's
+   SBPCI128 has two). All are loaded in that order and each gets
+   `PNP_NEW_DEVNODE`; `CONFIG_START` goes to the one that registered.
 3. `CONFIG_FILTER` to the driver that registered (`Register_Device_Driver`)
    and to the enumerators above it.
 4. Resources: the first basic configuration, by priority, all of whose
