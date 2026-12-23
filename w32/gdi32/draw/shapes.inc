@@ -526,6 +526,66 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
     er_free(&in);
 }
 
+/* The rows of a figure as rectangles: rows with the same columns are one,
+ * which the chip fills at once, and an upright side of the outline is one
+ * column. With apart no pixel is both the brush's and the pen's: the chip's
+ * rectangles come last then, and nobody has to wait for them. Otherwise a
+ * row's brush goes before its pen. */
+#define FIG_RECTS 32
+struct figure {
+    struct dc *d;
+    const struct brush_fill *fill, *ink;
+    int apart;
+    struct { int n; RECT r[FIG_RECTS]; } part[3];      /* the brush, the pen on the left and on the right */
+};
+
+static void figure_brush(struct figure *g)
+{
+    struct dc *d = g->d;
+    const struct brush_fill *f = g->fill;
+    int n = g->part[0].n, large = 0;
+    RECT *r = g->part[0].r;
+    if (f->pattern || f->dither || f->gaps) {
+        for (int i = 0; i < n; i++)
+            fill_brush(d, &r[i], f, rop2_code(d->rop2), NULL);
+        return;
+    }
+    for (int i = 0; g->apart && i < n; i++)     /* the large ones to the end */
+        if ((r[i].bottom - r[i].top) * (r[i].right - r[i].left) < CHIP_PIXELS) {
+            RECT x = r[i];
+            r[i] = r[large];
+            r[large++] = x;
+        }
+    if (n)
+        fill_rects(d, r, n, f->solid, d->rop2);
+}
+
+static void figure_flush(struct figure *g)
+{
+    if (!g->apart)
+        figure_brush(g);
+    for (int k = 1; k < 3; k++)
+        if (g->part[k].n)
+            fill_rects(g->d, g->part[k].r, g->part[k].n, g->ink->solid, g->d->rop2);
+    if (g->apart)
+        figure_brush(g);
+    g->part[0].n = g->part[1].n = g->part[2].n = 0;
+}
+
+static inline void figure_rows(struct figure *g, int k, int x0, int x1, int y, int rows)
+{
+    int n = g->part[k].n;
+    RECT *r = &g->part[k].r[n - 1];
+    if (x0 >= x1)
+        return;
+    if (n && r->bottom == y && r->left == x0 && r->right == x1) {
+        r->bottom += rows;
+        return;
+    }
+    rc_set(++r, x0, y, x1, y + rows);
+    g->part[k].n = n + 1;
+}
+
 /* Zero corner dimensions select an ellipse. The same quadrant reflected
  * at both ends leaves any extra rows and columns in the straight sides. */
 BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
@@ -559,31 +619,39 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     if (!edge)
         return FALSE;
     ellipse_edge(edge, rx, ry);
-    begin(d);
     if (pen)
         ink.solid = dc_color(d, p->color);
+    struct figure g;
+    g.d = d;
+    g.fill = &fill;
+    g.ink = &ink;
+    g.apart = pen && d->rop2 == R2_COPYPEN;
+    g.part[0].n = g.part[1].n = g.part[2].n = 0;
     int last = h - 1;
-    for (int y = top; y < bottom; y++) {
+    for (int y = top, rows; y < bottom; y += rows) {
         int i = y - q.top, off = inset(edge, ry, i, last);
         int next = i < last ? inset(edge, ry, i + 1, last) : 0;
-        /* The brush excludes the right and bottom edges. Paint it before
-         * the outline even with a pen selected, as visible under XOR. */
-        if (i < last) {
-            int start = imax(off, next - 1);
-            gdi_span(d, &fill, q.left + start, q.right - 1 - start, y);
-        }
-        if (!pen)
-            continue;
-        int left = q.left + off, right = q.right - off;
         int prev = i ? inset(edge, ry, i - 1, last) : 0;
         int inner = imax(off + 1, imax(prev, next));
-        if (!i || i == last || q.left + inner >= q.right - inner) {
-            gdi_span(d, &ink, left, right, y);
-        } else {
-            gdi_span(d, &ink, left, q.left + inner, y);
-            gdi_span(d, &ink, q.right - inner, right, y);
+        int whole = !i || i == last || q.left + inner >= q.right - inner;      /* the pen's */
+        /* between the corners all rows are the same */
+        rows = i > ry && i < last - ry ? imin(bottom, q.top + last - ry) - y : 1;
+        /* The brush excludes the right and bottom edges. Paint it before
+         * the outline even with a pen selected, as visible under XOR. */
+        if (i < last && !fill.empty && !(g.apart && whole)) {
+            int start = g.apart ? inner : imax(off, next - 1);
+            figure_rows(&g, 0, q.left + start, q.right - (g.apart ? 0 : 1) - start, y, rows);
         }
+        if (pen && whole) {
+            figure_rows(&g, 1, q.left + off, q.right - off, y, rows);
+        } else if (pen) {
+            figure_rows(&g, 1, q.left + off, q.left + inner, y, rows);
+            figure_rows(&g, 2, q.right - inner, q.right - off, y, rows);
+        }
+        if (g.part[0].n == FIG_RECTS || g.part[1].n == FIG_RECTS || g.part[2].n == FIG_RECTS)
+            figure_flush(&g);
     }
+    figure_flush(&g);
     if (edge != local)
         mem_free(edge);
     return TRUE;

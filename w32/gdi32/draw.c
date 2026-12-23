@@ -459,6 +459,22 @@ static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
 
 static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop *rop, int x, int y, int n);
 
+/* so many pixels, or 4 rows, are worth a call into the driver of the chip */
+#define CHIP_PIXELS 64
+
+/* A rectangle worth a call into the display driver, which it fills with v:
+ * the short way when one visible rectangle holds the DC. 0: not so */
+static int fill_quick(struct dc *d, const RECT *rc, u32 v, u32 code)
+{
+    RECT x;
+    if (!d->s->is_screen || d->eff.n != 1 || !drv_can(code, 0) || !rc_and(&x, rc, &d->eff.r[0]) ||
+        (x.bottom - x.top < 4 && (x.right - x.left) * (x.bottom - x.top) < CHIP_PIXELS))
+        return 0;
+    gdi_over(d, rc);
+    cursor_hide();
+    return drv_fill(&x, v, code);
+}
+
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
 {
     struct surf *s = d->s;
@@ -488,7 +504,7 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
             RECT x;
             if (!rc_and(&x, &d->eff.r[i], rc))
                 continue;
-            if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= 64)) {
+            if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= CHIP_PIXELS)) {
                 if (drv ? drv_fill(&x, v, rop2_code(rop2)) : accel_fill(&x, v))
                     continue;
             }
@@ -620,6 +636,52 @@ static void pattern_palette(struct dc *d, struct surf *p, const struct brush_dib
     }
 }
 
+/* The last few solid brushes as this screen or bitmap shows them: programs
+ * draw with the same ones again and again, and a dithered one takes 64
+ * colours to look up. Only for 8 bits a pixel with the static colours and
+ * for 16. */
+struct solid_brush {
+    COLORREF c;
+    u32 key;                        /* the format: 0: nothing here */
+    int dither;                     /* as in struct brush_fill */
+    u32 solid, tile[64];
+};
+
+static const struct solid_brush *solid_brush(struct surf *s, COLORREF c)
+{
+    static struct solid_brush last[8];
+    u32 key;
+    if (c & 0xFF000000)
+        return NULL;
+    if (s->bpp == 16)
+        key = s->gmask << 2 | 1;
+    else if (static_screen(s))
+        key = screen_pal_gen << 2 | 2;
+    else
+        return NULL;
+    struct solid_brush *b = &last[(c + (c >> 7) + (c >> 14)) & 7];
+    if (b->c != c || b->key != key) {
+        b->solid = s->bpp == 16 ? point_pixel(s, c) : 0;
+        b->dither = s->bpp == 16 ? brush_tile16(s, c, &b->solid, b->tile) ? 4 : 0 : brush_tile8(c, &b->solid, b->tile);
+        b->c = c;
+        b->key = key;
+    }
+    return b;
+}
+
+/* a brush that is one pixel value on d: 1 and *v */
+static int brush_plain(struct dc *d, HBRUSH hb, u32 *v)
+{
+    struct gobj *o = obj_get(hb, O_BRUSH);
+    if (!o || o->u.brush.style != BS_SOLID || o->u.brush.unfit)
+        return 0;
+    const struct solid_brush *b = solid_brush(d->s, o->u.brush.color);
+    if (!b || b->dither)
+        return 0;
+    *v = b->solid;
+    return 1;
+}
+
 /* Prepare the brush once per primitive. Its phase always comes from the
  * destination, even when the caller clips or reverses a scan line. */
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
@@ -634,13 +696,21 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     f->gaps = NULL;
     f->x = hb == d->brush ? d->sel_x : d->brush_x;
     f->y = hb == d->brush ? d->sel_y : d->brush_y;
-    f->solid = b ? dc_color(d, b->color) : 0;
+    f->solid = 0;
     if (!b)
         return;
+    const struct solid_brush *known = b->style == BS_SOLID ? solid_brush(d->s, b->color) : NULL;
+    if (known) {
+        f->solid = known->solid;
+        f->dither = known->dither;
+        if (f->dither)
+            memcpy(f->tile, known->tile, (unsigned)(f->dither * f->dither) * sizeof f->tile[0]);
+        return;
+    }
+    f->solid = dc_color(d, b->color);
     if (b->style == BS_HATCHED) {
         u32 bk = dc_color(d, d->bk);
         const u8 *rows = hatches[b->hatch];
-        f->solid = dc_color(d, b->color);
         if (bk == f->solid)
             return;
         for (int i = 0; i < 64; i++)
@@ -658,10 +728,9 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     } else if (b->style == BS_SOLID && d->s->bpp == 1) {
         if (!(b->color & 0x03000000))
             f->dither = brush_tile1(d->s, b->color, &f->solid, f->tile);
-    } else if (b->style == BS_SOLID && d->s->bpp == 16)
+    } else if (b->style == BS_SOLID && d->s->bpp == 16) {
         f->dither = brush_tile16(d->s, b->color, &f->solid, f->tile) ? 4 : 0;
-    else if (b->style == BS_SOLID && !(b->color & 0x03000000) && static_screen(d->s))
-        f->dither = brush_tile8(b->color & 0xFFFFFF, &f->solid, f->tile);
+    }
 }
 
 /* Shapes, paths and regions leave the pixels between a hatch's lines
@@ -829,6 +898,11 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
         return;
     }
     struct brush_fill f;
+    if (code == 0xF0 && brush_plain(d, hb, &f.solid)) {
+        if (!fill_quick(d, rc, f.solid, code))
+            fill_rect(d, rc, f.solid, R2_COPYPEN);
+        return;
+    }
     prepare_brush(d, hb, &f);
     fill_brush(d, rc, &f, code, part);
 }

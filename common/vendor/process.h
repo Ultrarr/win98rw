@@ -59,6 +59,8 @@
  * which its own stack is free; an exception in 16-bit code is delivered
  * there (w16/thunk.S writes it) */
 #define W98RW_TEB_FLAT_ESP            0x108
+/* and the thread's id there, for W16HOST's way into the display driver */
+#define W98RW_TEB_TID                 0x10C
 #define W98RW_SPARE_STACK              0x4000
 
 #endif
