@@ -41,5 +41,6 @@
 #define W98RW_COPY_PROCESS_MEMORY      0x324
 #define W98RW_SET_OPEN_CODE            0x325
 #define W98RW_FMAP_TOUCH               0x326
+#define W98RW_TAKE_TURN                0x327
 
 #endif

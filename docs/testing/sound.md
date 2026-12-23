@@ -78,6 +78,22 @@ the frame before the "to" point (34:21:10 for track 4 at 34:21:11);
 win98rw does the same since B06, and both answer `stopped` after the
 two-second play.
 
+CDSWAP's part `M` (`build/CDSWAP.EXE`,
+[the comparison](../cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05))
+compares the answers of `cdaudio` on an audio disc, a mixed disc and an
+empty drive. On SE, and so on win98rw:
+
+- `pause` stops the play (mode `stopped`), and `resume` then fails with
+  `MCIERR_UNSUPPORTED_FUNCTION` (274);
+- the last track and the whole disc are one frame shorter than the table
+  of contents says;
+- with no disc `media present` is false, the mode is `open`, `ready` is
+  false, the current track 1; the number of tracks, lengths, positions
+  and a play fail with `MCIERR_HARDWARE` (262);
+- `identity` is the [serial number](../cleanroom/isofs.md#audio-discs) in
+  decimal;
+- `door open` opens the tray.
+
 MCIPROBE (`build/MCIPROBE.EXE`) checks the device IDs MCI gives out. On
 SE every open device, of any type and in any process, gets the lowest ID
 from 1 that no open device has: cdaudio, waveaudio, the sequencer and a
@@ -475,7 +491,7 @@ The pin refuses 11025 Hz stereo (SNDTEST 40 in the original run).
 SE converts in KMixer. See the [WINMM retry](#hd-audio-rate-conversion-and-underruns).
 Recording 2 × 250 ms: win98rw records 44.1 and 48 kHz stereo
 in real time (buffers back at 277 and 551 ms) but 22.05 kHz mono at
-half speed (573 and 1097 ms); SE has no reference here, its capture
+half speed (573 and 1097 ms, [fixed since](#hd-audio-clock-and-capture-speed)); SE has no reference here, its capture
 stream is not paced by QEMU (both buffers back after 33 ms with every
 backend).
 
@@ -510,6 +526,65 @@ control. Keep the ordinary QEMU run in the comparison.
 The G07 repeat with the rebuilt i486 kernel and W16HOST passed
 SNDTEST in both modes. DSTEST 42 measured 229 ms with the default
 clock (failed) and 421 ms with instruction counting (passed).
+
+The early end was the guest's clock, not the sound: see the
+[clock and capture check](#hd-audio-clock-and-capture-speed).
+
+### HD Audio clock and capture speed
+
+QEMU 8.2.2, `-cpu coreduo -m 128 -device intel-hda -device hda-duplex`,
+the driver installed from the pack on win98rw (Pentium MMX image) and on
+Windows 98 SE. HDAPROBE (private helpers repository,
+`templates/qemu/hdaclock`) times the same things with `timeGetTime` and
+with the time stamp counter, which in QEMU is the host's clock.
+
+| Idle host | Windows 98 SE | win98rw before | win98rw now |
+|---|---|---|---|
+| `Sleep(250)` at a 1 ms period, real time | 250–262 ms | 379–414 ms | 250–252 ms |
+| DirectSound 300 ms one-shot, clock / real | 243–298 / 248–298 ms | 402–436 / 403–436 ms | 398–426 / 398–427 ms |
+| `waveOut` 1000 ms, clock / real | 992–994 / 995–999 ms | 1029–1031 / 1032–1033 ms | 1033–1035 / 1032–1033 ms |
+
+| Host with 8 busy loops on 4 processors | Windows 98 SE | win98rw before | win98rw now |
+|---|---|---|---|
+| `Sleep(250)`, real time | 268–473 ms | 754–917 ms | 535–757 ms |
+| 300 ms one-shot, clock / real | 161–247 / 276–357 ms | 235–282 / 436–467 ms | 168–292 / 383–455 ms |
+| `waveOut` 1000 ms, clock / real | 655–710 / 1003–1027 ms | 569–793 / 1033 ms | 633–649 / 1032–1038 ms |
+
+- **Our fault: the clock lost timer periods.** With `timeBeginPeriod(1)`
+  and a sleeping program only IRQ 0 reads the PIT. The kernel took a
+  counter that was as far into its period as at the last read, or
+  farther, for the same period, and dropped a whole one each time an
+  interrupt was served no sooner than the one before: about 40 % of the
+  time on QEMU, 3 to 15 % with `-icount`. IRQ 0 now counts the period
+  itself (`vtd_ms_irq0`). It affected every sound card and real hardware
+  as well; SNDTEST check 12 compares the clock with the RTC (the old
+  kernel is 1.1 s behind after 3 s).
+- **QEMU's part: interrupts lost on a busy host.** When the host does not
+  run QEMU for longer than a PIT period, the ticks of that time merge into
+  one. The sound goes on by the host's clock, so the guest sees it end
+  early. Windows 98 SE falls behind in the same way and would fail
+  DSTEST 42 too. Judge DSTEST 42 on a host with processors to spare, or
+  with `-icount`: on the fixed kernel it passed in all 5 runs on an idle
+  host (372 to 412 ms) and failed (277 ms) under the 8 loops.
+- **Recording is not supported by this driver** (its README: "Playback
+  only"). QEMU's trace shows that a capture pin runs the *output*
+  converter and never the input one. The buffers hold silence on both
+  systems, with a tone on QEMU's ALSA input too. Windows 98 SE returns
+  the first buffers at once and all four (1 s) after 0.5 to 0.9 s.
+- **The half speed was our PortCls.** It took at most one notification
+  frame (10 ms) at an interrupt, as ReactOS does. At 22.05 kHz the driver
+  interrupts every two frames, mono and stereo alike. Now a capture pin
+  takes all that was recorded ([WDM.md](../WDM.md#sound)): 1000 ms at
+  22.05 kHz comes back after 929 ms (before: 2135 ms), at 44.1 kHz after
+  925 and at 48 kHz after 973 ms. QEMU's HDA runs a stream fast until its
+  own buffer is half full, hence the missing 70 ms.
+  `AC97WDM.SYS` gives its frame as one period now, so RECTEST on
+  `wdmrec.img` fails (check 84) with the old PortCls.
+
+Installed from the full pack by `scripts/drvcheck.sh hda`, SNDTEST and
+DSTEST pass (one-shot 392 ms). ES1370 (corrected QEMU model) passes the
+same way. The Sound Blaster 16, WSS, AC'97, native driver, PC speaker and
+AC97WDM runs of `scripts/test-qemu.sh` pass.
 
 ## WavePci playback (Vinyl AC'97) on QEMU
 

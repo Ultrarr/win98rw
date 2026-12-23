@@ -123,10 +123,16 @@ static int static_screen(const struct surf *s)
  * a static colour (static_index). */
 u32 dc_color(struct dc *d, COLORREF c)
 {
-    if (!static_screen(d->s))
+    if (!static_screen(d->s)) {
+        if ((c & 0x03000000) && d->s->bpp == 8 && d->s->pal_is_screen) {    /* SYSPAL_NOSTATIC */
+            u32 v = pal_screen_index(d, c & 0x02000000 ? c & 0xFFFFFF : c);
+            if (v != ~0u)
+                return v;
+        }
         return px_color(d->s, c);
+    }
     if (c & 0x03000000) {
-        u32 v = pal_screen_index(d->pal, c & 0x02000000 ? c & 0xFFFFFF : c);
+        u32 v = pal_screen_index(d, c & 0x02000000 ? c & 0xFFFFFF : c);
         if (v != ~0u)
             return v;
         if (c & 0x01000000)
@@ -551,7 +557,7 @@ EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
         return CLR_INVALID;
     MF3(d, MFO_SETPIXEL, x, y, c);
     begin(d);
-    u32 v = static_screen(d->s) ? dc_color(d, c) : point_pixel(d->s, c);
+    u32 v = d->s->bpp == 8 && d->s->pal_is_screen ? dc_color(d, c) : point_pixel(d->s, c);
     int X = lx(d, x), Y = ly(d, y);
     if (!rl_hit(&d->eff, X, Y))
         return CLR_INVALID;

@@ -643,6 +643,7 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case DM_SETDEFID:
         SetWindowLongA(h, DWL_DEFID_, (LONG)wp);
+        dlg_show_default(h, GetFocus());
         return TRUE;
     case WM_SHOWWINDOW: case WM_ACTIVATE:
         if (m == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE) {
@@ -738,6 +739,38 @@ static HWND default_button(HWND dlg, int *id)
     return GetDlgItem(dlg, *id);
 }
 
+/* The button Enter presses has the thick border: the push button with the
+ * focus, or else the dialog's default button. */
+void dlg_show_default(HWND dlg, HWND focus)
+{
+    struct wnd *d = W(dlg), *list[256];
+    HWND h[256], def = NULL;
+    if (!d)
+        return;
+    int n = tab_list(d, list, 0);
+    for (int i = 0; i < n; i++)
+        h[i] = list[i]->h;
+    if (focus && IsChild(dlg, focus) &&
+        (SendMessageA(focus, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON)))
+        def = focus;
+    else {
+        LRESULT id = SendMessageA(dlg, DM_GETDEFID, 0, 0);
+        if (HIWORD(id) == DC_HASDEFID)
+            def = GetDlgItem(dlg, LOWORD(id));
+    }
+    for (int i = 0; i < n; i++) {
+        struct wnd *b = W(h[i]);
+        if (!b)
+            continue;
+        LRESULT code = SendMessageA(h[i], WM_GETDLGCODE, 0, 0);
+        DWORD st = b->style & 0xFFFF, type = st & BS_TYPEMASK;
+        if (!W(h[i]) || type == BS_OWNERDRAW)
+            continue;
+        if (h[i] == def ? (code & DLGC_UNDEFPUSHBUTTON) != 0 : (code & DLGC_DEFPUSHBUTTON) != 0)
+            SendMessageA(h[i], BM_SETSTYLE, (st & ~(DWORD)BS_TYPEMASK) | (h[i] == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), TRUE);
+    }
+}
+
 static HWND dlg_mnemonic(struct wnd *d, int ch)
 {
     ch = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)ch);
@@ -782,11 +815,15 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                 if (cc & DLGC_STATIC) {             /* a label: the control after it */
                     HWND n = GetNextDlgTabItem(dlg, c, FALSE);
                     if (n) SetFocus(n);
+                    dlg_show_default(dlg, n);
                 } else if (cc & DLGC_BUTTON) {
                     SetFocus(c);
+                    dlg_show_default(dlg, c);
                     SendMessageA(c, BM_CLICK, 0, 0);
-                } else
+                } else {
                     SetFocus(c);
+                    dlg_show_default(dlg, c);
+                }
                 return TRUE;
             }
             if (msg->message == WM_SYSCHAR)
@@ -815,6 +852,7 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                     SetFocus(n);
                     if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
                         SendMessageA(n, EM_SETSEL, 0, -1);
+                    dlg_show_default(dlg, n);
                 }
             }
             return TRUE;
@@ -847,6 +885,7 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
                 HWND n = GetNextDlgGroupItem(dlg, msg->hwnd, msg->wParam == VK_LEFT || msg->wParam == VK_UP);
                 if (n && n != msg->hwnd) {
                     SetFocus(n);
+                    dlg_show_default(dlg, n);
                     if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON)
                         SendMessageA(n, BM_CLICK, 0, 0);
                 }
@@ -948,6 +987,17 @@ EXPORT BOOL WINAPI MapDialogRect(HWND h, RECT *r)
 
 /* ------------------------------------------------------------- MessageBox */
 
+/* Laid out as Windows 98 does (measured there): the message font, text and
+ * buttons 11 pixels from the edges and 15 apart, heights and the text's
+ * top in whole dialog units (13 pixels are 8 units), a text line at most
+ * 5/8 of the screen less the margins. Without a Cancel button (and with
+ * more than one) there is no way out but the buttons: the system menu has
+ * no Close and the close box is greyed; for a lone OK too, though Escape
+ * still ends that one. */
+#define MB_UNITS(px) (((px) * 8 + 6) / 13)      /* nearest */
+#define MB_UNITS_UP(px) (((px) * 8 + 12) / 13)
+#define MB_PIXELS(du) (((du) * 13 + 4) / 8)
+
 struct mbox { LPCSTR text; UINT type; int ids[3], n; };
 
 static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1001,46 +1051,56 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
         def = 0;
     /* measure the text */
     HDC dc = GetDC(NULL);
-    HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    HFONT font = GetStockObject(DEFAULT_GUI_FONT);      /* the message font */
+    HFONT of = SelectObject(dc, font);
+    static const LPCSTR icon_ids[4] = { IDI_HAND, IDI_QUESTION, IDI_EXCLAMATION, IDI_ASTERISK };
+    UINT ik = (type & MB_ICONMASK) >> 4;
+    int iw = ik >= 1 && ik <= 4 ? 48 : 0;           /* the icon and its gap */
     RECT tr;
-    rc_set(&tr, 0, 0, scr_w * 3 / 4, 0);
+    rc_set(&tr, 0, 0, scr_w * 5 / 8 - 28 - iw, 0);
     DrawTextA(dc, b.text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS | DT_NOPREFIX);
     SelectObject(dc, of);
     ReleaseDC(NULL, dc);
-    int bw = 75, bh = 23, gap = 6;
+    int bw = 75, bh = 23, gap = 6, mg = 11;
     int buttons_w = b.n * bw + (b.n - 1) * gap;
-    static const LPCSTR icon_ids[4] = { IDI_HAND, IDI_QUESTION, IDI_EXCLAMATION, IDI_ASTERISK };
-    UINT ik = (type & MB_ICONMASK) >> 4;
-    int iw = ik >= 1 && ik <= 4 ? 32 + 12 : 0;      /* the icon and its gap */
-    int th = imax(tr.bottom - tr.top, iw ? 32 : 0);
-    int cw = imax(iw + tr.right - tr.left, buttons_w) + 2 * 12;
-    int ch = th + 12 + 12 + bh + 12;
+    int th = *b.text ? tr.bottom - tr.top : 0;
+    int sh = MB_PIXELS(MB_UNITS_UP(th) + 1);        /* the text's window */
+    int area = imax(sh, iw ? 34 : 0);
+    int ty = iw && th < 32 ? MB_PIXELS(MB_UNITS(mg + (32 - th) / 2)) : mg;
+    int cw = imax(iw + tr.right - tr.left, buttons_w) + 2 + 2 * mg - 1;
+    int ch = mg + area + 15 + bh + mg;
     RECT wr;
     rc_set(&wr, 0, 0, cw, ch);
-    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_DLGFRAME;
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
     AdjustWindowRectEx(&wr, style, FALSE, WS_EX_DLGMODALFRAME);
     int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
     if (!caption)
         caption = ui_text(UI_ERROR, lang);
     HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | ((type & MB_TOPMOST) ? WS_EX_TOPMOST : 0), "#32770", caption, style,
-                               (scr_w - ww) / 2, (scr_h - wh) / 2, ww, wh, owner, NULL, NULL, NULL);
+                               (scr_w - cw) / 2, (scr_h - ch) / 2 - 4, ww, wh, owner, NULL, NULL, NULL);
     if (!dlg)
         return 0;
     SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
     SetWindowLongA(dlg, DWL_USER, (LONG)&b);
+    int cancel = 0;
+    for (int i = 0; i < b.n; i++)
+        cancel |= b.ids[i] == IDCANCEL;
+    if (!cancel)
+        DeleteMenu(GetSystemMenu(dlg, FALSE), SC_CLOSE, MF_BYCOMMAND);
     if (iw) {
-        HWND ic = CreateWindowExA(0, "Static", "", WS_CHILD | WS_VISIBLE | SS_ICON, 12, 12, 32, 32, dlg, (HMENU)20, NULL, NULL);
+        HWND ic = CreateWindowExA(0, "Static", "", WS_CHILD | WS_VISIBLE | SS_ICON, mg, mg, 32, 32, dlg, (HMENU)20, NULL, NULL);
         SendMessageA(ic, STM_SETICON, (WPARAM)LoadIconA(NULL, icon_ids[ik - 1]), 0);
     }
-    CreateWindowExA(0, "Static", b.text, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
-                    12 + iw, 12 + (th - (tr.bottom - tr.top)) / 2, tr.right - tr.left, tr.bottom - tr.top, dlg,
-                    (HMENU)0xFFFF, NULL, NULL);
-    int x = (cw - buttons_w) / 2, y = ch - 12 - bh;
+    HWND st = CreateWindowExA(0, "Static", b.text, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_LEFT | SS_NOPREFIX,
+                              mg + iw, ty, cw - 2 * mg + 1 - iw, sh, dlg, (HMENU)0xFFFF, NULL, NULL);
+    SendMessageA(st, WM_SETFONT, (WPARAM)font, FALSE);
+    int x = (cw - buttons_w) / 2, y = ch - mg - bh;
     HWND defb = NULL;
     for (int i = 0; i < b.n; i++) {
         HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i], lang),
                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | (i == 0 ? WS_GROUP : 0) | (i == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
                                  x + i * (bw + gap), y, bw, bh, dlg, (HMENU)(u32)b.ids[i], NULL, NULL);
+        SendMessageA(c, WM_SETFONT, (WPARAM)font, FALSE);
         if (i == def)
             defb = c;
     }

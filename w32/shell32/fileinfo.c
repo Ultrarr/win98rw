@@ -141,10 +141,30 @@ static int ext_is(const char *path, const char *ext)
     return e && !stricmp_(e + 1, ext);
 }
 
+/* a shell link by its name (MFC opens a link's target instead of the link
+ * only when the link's attributes say SFGAO_LINK) */
+int path_is_link(const char *path) { return ext_is(path, "lnk"); }
+
 EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UINT cb, UINT f)
 {
     char path[MAX_PATH];
     if (f & SHGFI_PIDL) {
+        if (p && pidl_path((LPCITEMIDLIST)p, "", path) && !path[0]) {   /* My Computer */
+            int s = (f & SHGFI_SMALLICON) != 0;
+            if (fi && cb >= sizeof *fi) {
+                if (f & SHGFI_ICON)
+                    fi->hIcon = CopyIcon(shell_icon(SI_MYCOMPUTER, s));
+                if (f & (SHGFI_ICON | SHGFI_SYSICONINDEX))
+                    fi->iIcon = SI_MYCOMPUTER;
+                if (f & SHGFI_ATTRIBUTES)
+                    fi->dwAttributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
+                if (f & SHGFI_DISPLAYNAME)
+                    mycomp_name(fi->szDisplayName, sizeof fi->szDisplayName);
+                if (f & SHGFI_TYPENAME)
+                    fi->szTypeName[0] = 0;
+            }
+            return f & SHGFI_SYSICONINDEX ? (DWORD_PTR)system_list(s) : 1;
+        }
         if (!SHGetPathFromIDListA((LPCITEMIDLIST)p, path))
             return 0;
     } else {
@@ -168,7 +188,7 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     int idx = icon_index(path, attr);
     int small = (f & SHGFI_SMALLICON) != 0;
     if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
-        !(f & SHGFI_USEFILEATTRIBUTES) && ext_is(path, "lnk")) {
+        !(f & SHGFI_USEFILEATTRIBUTES) && path_is_link(path)) {
         /* a shell link shows its target's icon (link.c) */
         char t[MAX_PATH], a[MAX_PATH], d[MAX_PATH];
         int show;
@@ -188,7 +208,8 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
             fi->iIcon = idx;
         if (f & SHGFI_ATTRIBUTES)
             fi->dwAttributes = (attr & FILE_ATTRIBUTE_DIRECTORY) ? SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR
-                                                                  : SFGAO_FILESYSTEM | SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANRENAME | SFGAO_CANDELETE;
+                                                                  : SFGAO_FILESYSTEM | SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANRENAME | SFGAO_CANDELETE |
+                                                                    (path_is_link(path) ? SFGAO_LINK : 0);
         if (f & SHGFI_DISPLAYNAME) {
             const char *b = path;
             for (const char *q = path; *q; q++)

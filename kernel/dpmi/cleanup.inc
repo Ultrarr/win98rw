@@ -5,6 +5,7 @@
 
 static void as_switch(u32 a);
 static void as_drop(u32 a);
+static void client_pop(void);
 
 /* Is real-mode seg:off code that goes away with the client: in a DOS
  * memory block its PSP owns, or one of the host's real-mode callbacks?
@@ -39,10 +40,30 @@ static int rm_client_code(u16 seg, u16 off)
     return 0;
 }
 
+/* The real-mode vectors the client set and its PSP's environment, as they
+ * were before it. */
+static void rm_state_back(void)
+{
+    for (u32 v = 0; v < 256; v++) {
+        if (H->rmvec_saved[v] && (!DOSHOST || rm_client_code(peek16(v * 4 + 2), peek16(v * 4)))) {
+            poke16(v * 4, H->rmvec_orig[v][1]);
+            poke16(v * 4 + 2, H->rmvec_orig[v][0]);
+            H->rmvec_saved[v] = 0;
+        }
+    }
+    if (H->cl.psp)
+        poke16(((uptr)H->cl.psp << 4) + 0x2C, H->cl.env_seg);
+}
+
 static void cleanup(void)
 {
     if (H->active)
         vmm_pm_app(0, H->cl.bits32);   /* End_PM_App */
+    if (H->waiting) {               /* a nested client: only what is its own */
+        rm_state_back();
+        client_pop();
+        return;
+    }
     if (!handed_over() && !DOSHOST) {          /* not a DOS program (desktop out, DOS VM): these are the desktop's */
         registry_client_gone();
         klog_sync();                /* the log file, before the last flush */
@@ -69,15 +90,7 @@ static void cleanup(void)
         mm_unmap_n(H->blocks[i].lin, H->blocks[i].npages, !H->blocks[i].phys_map);
         H->blocks[i].used = 0;
     }
-    for (u32 v = 0; v < 256; v++) {
-        if (H->rmvec_saved[v] && (!DOSHOST || rm_client_code(peek16(v * 4 + 2), peek16(v * 4)))) {
-            poke16(v * 4, H->rmvec_orig[v][1]);
-            poke16(v * 4 + 2, H->rmvec_orig[v][0]);
-            H->rmvec_saved[v] = 0;
-        }
-    }
-    if (H->cl.psp)
-        poke16(((uptr)H->cl.psp << 4) + 0x2C, H->cl.env_seg);
+    rm_state_back();
     /* The system host survives a client exit. A resident VxD may
      * return its own selectors to the next client of the same VM. */
     for (u32 i = 0; i < LDT_ENTRIES; i++) {
@@ -106,9 +119,10 @@ static void cleanup(void)
 /* Ends the client: back to its real-mode context and DOS function 4Ch. */
 void client_terminate(struct regs *r, u8 code)
 {
+    struct dpmi_client c = H->cl;   /* cleanup may bring back the one before it */
     kprintf("dpmi: client exits with code %u\n", code);
     cleanup();
-    go_v86(r, H->cl.rm_cs, H->cl.rm_ip, H->cl.rm_ss, H->cl.rm_sp, H->cl.psp, H->cl.psp);
+    go_v86(r, c.rm_cs, c.rm_ip, c.rm_ss, c.rm_sp, c.psp, c.psp);
     r->eax = 0x4C00u | code;
     r->eflags |= EFL_IF;
     v86_reflect(r, 0x21);

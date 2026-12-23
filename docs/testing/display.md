@@ -419,7 +419,15 @@ instead (no DirectDraw); its lines start with `D` and give each brush's
 216×216 picture of 729 colours with StretchDIBits (24 and 8 bpp),
 SetDIBitsToDevice, BitBlt from a DIB section and from a device bitmap,
 and with a realized logical palette, and logs each 8×8 block. On SE, start it from a
-batch file in StartUp: `WIN.INI` `run=` drops the arguments. The
+batch file in StartUp: `WIN.INI` `run=` drops the arguments. `/R`
+realizes logical palettes of up to 256 colours, with the static colours
+in several places, with equal colours, `PC_NOCOLLAPSE`, `PC_RESERVED` and
+`PC_EXPLICIT` entries, in the foreground, in the background
+(`bForceBackground`) and with `SYSPAL_NOSTATIC`, and logs what
+`RealizePalette` returned, where each entry went (`to`) and which entry
+each hardware colour came from (`system`). Its log is the same on SE and
+on win98rw. The run without switches also realizes a black palette in the
+foreground and in the background over a DirectDraw palette. The
 results are in
 [directx/ddraw.md](../directx/ddraw.md#the-primarys-palette-and-gdi)
 and [cleanroom/palette-colours.md](../cleanroom/palette-colours.md).

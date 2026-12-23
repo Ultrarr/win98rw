@@ -170,6 +170,19 @@ static void rm_call(struct regs *r, u32 fn)
         v86_push16(r, ret_seg);
         v86_push16(r, ret_off);
     }
+    /* a VxD's hook of the interrupt sees a simulated one as it sees a
+     * program's (v86.c): the V86 client stands behind the INT */
+    if (fn == 0x0300 && !(cs == i10_seg && ip == i10_off)) {
+        u32 sp = r->esp;
+        r->cs = ret_seg;
+        r->eip = ret_off;
+        r->esp = LO16(sp + 6);
+        if (vmm_v86_int(r, vec))
+            return;
+        r->cs = cs;
+        r->eip = ip;
+        r->esp = sp;
+    }
     /* long file names (DJGPP's transfer buffer): done by the kernel */
     if (fn == 0x0300 && vec == 0x21 && (r->eax & 0xFF00) == 0x7100)
         lfn_int21_entry(r);
@@ -188,6 +201,7 @@ static void done_dosalloc(struct regs *r, const struct regs *v, struct ctx *c)
         return;
     }
     u16 seg = (u16)v->eax;
+    own_by(r);
     u16 sel = new_sel((u32)seg << 4, c->arg * 16 - 1, 0xF2, 0);
     SET16(r->eax, seg);
     SET16(r->edx, sel);

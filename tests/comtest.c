@@ -22,6 +22,7 @@
 #include <ocidl.h>
 #include <olectl.h>
 #include <exdisp.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <initguid.h>
 #include <mmsystem.h>
@@ -465,6 +466,39 @@ static void storage(void)
     CHECK(27, hr == S_OK && stg, "StgCreateDocfile", hr);
     hr = WriteClassStg(stg, &CLSID_ComTest);
     CHECK(27, hr == S_OK, "WriteClassStg", hr);
+    /* the "\1CompObj" stream is there only for this pair */
+    {
+        CLIPFORMAT cf = 0;
+        LPOLESTR ut = NULL;
+        IStorage *co = NULL;
+        CLIPFORMAT mine = (CLIPFORMAT)RegisterClipboardFormatA("COMTEST format");
+        hr = IStorage_CreateStorage(stg, L"Co", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &co);
+        CHECK(27, hr == S_OK && co, "CreateStorage for CompObj", hr);
+        hr = WriteFmtUserTypeStg(co, mine, L"Test Document");
+        CHECK(27, hr == S_OK, "WriteFmtUserTypeStg", hr);
+        hr = ReadFmtUserTypeStg(co, &cf, &ut);
+        CHECK(27, hr == S_OK && cf == mine && ut && !wcscmp(ut, L"Test Document"), "ReadFmtUserTypeStg", hr);
+        CoTaskMemFree(ut);
+        hr = WriteFmtUserTypeStg(co, CF_TEXT, L"T");
+        CHECK(27, hr == S_OK, "WriteFmtUserTypeStg (CF_TEXT)", hr);
+        hr = ReadFmtUserTypeStg(co, &cf, &ut);
+        CHECK(27, hr == S_OK && cf == CF_TEXT && ut && !wcscmp(ut, L"T"), "ReadFmtUserTypeStg (CF_TEXT)", hr);
+        CoTaskMemFree(ut);
+        hr = SetConvertStg(co, TRUE);
+        CHECK(27, hr == S_OK && GetConvertStg(co) == S_OK, "SetConvertStg", hr);
+        hr = SetConvertStg(co, FALSE);
+        CHECK(27, hr == S_OK && GetConvertStg(co) == S_FALSE, "SetConvertStg off", hr);
+        IStorage_Release(co);
+        IStorage_DestroyElement(stg, L"Co");
+        HGLOBAL g1 = GlobalAlloc(GMEM_MOVEABLE, 5);
+        memcpy(GlobalLock(g1), "copy", 5);
+        GlobalUnlock(g1);
+        HGLOBAL g2 = OleDuplicateData(g1, CF_TEXT, 0);
+        CHECK(27, g2 && g2 != g1 && !strcmp(GlobalLock(g2), "copy"), "OleDuplicateData", 0);
+        GlobalFree(g1);
+        GlobalUnlock(g2);
+        GlobalFree(g2);
+    }
     hr = IStorage_CreateStream(stg, L"Small", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
     CHECK(27, hr == S_OK && st, "CreateStream", hr);
     hr = IStream_Write(st, "hello, storage", 14, &n);
@@ -1021,6 +1055,10 @@ static void shell_bits(void)
     CHECK(30, hr == S_OK && GetFileAttributesA("C:\\COMLINK.LNK") != INVALID_FILE_ATTRIBUTES, "Save", hr);
     IPersistFile_Release(pf);
     IShellLinkA_Release(sl);
+    SHFILEINFOA fi;
+    memset(&fi, 0, sizeof fi);
+    CHECK(30, SHGetFileInfoA("C:\\COMLINK.LNK", 0, &fi, sizeof fi, SHGFI_ATTRIBUTES) && (fi.dwAttributes & SFGAO_LINK),
+          "SFGAO_LINK", fi.dwAttributes);
 
     sl = NULL;
     pf = NULL;
@@ -1046,17 +1084,46 @@ static void shell_bits(void)
     hr = IShellFolder_EnumObjects(desk, NULL, SHCONTF_FOLDERS, &en);
     CHECK(31, hr == S_OK && en, "EnumObjects", hr);
     int found_c = 0;
-    LPITEMIDLIST id;
+    LPITEMIDLIST id, mc = NULL;
     ULONG got;
+    hr = SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &mc);
+    CHECK(31, hr == S_OK && mc && mc->mkid.cb, "CSIDL_DRIVES has an item", hr);
+    /* setup programs look for My Computer among the desktop's folders */
     while (IEnumIDList_Next(en, 1, &id, &got) == S_OK && got == 1) {
-        STRRET sr;
-        if (IShellFolder_GetDisplayNameOf(desk, id, SHGDN_FORPARSING, &sr) == S_OK && sr.uType == STRRET_CSTR &&
-            !lstrcmpiA(sr.cStr, "C:\\"))
-            found_c = 1;
+        if (IShellFolder_CompareIDs(desk, 0, id, mc) == S_OK)
+            found_c++;
         CoTaskMemFree(id);
     }
-    CHECK(31, found_c, "the desktop folder lists C:\\", 0);
+    CHECK(31, found_c == 1, "the desktop folder lists My Computer", found_c);
     IEnumIDList_Release(en);
+
+    /* My Computer: not the desktop, no path, a folder with the drives;
+     * a list joined by hand of its item and a drive's names the drive */
+    IShellFolder *mf = NULL;
+    SFGAOF at = SFGAO_FOLDER;
+    CHECK(31, !SHGetPathFromIDListA(mc, buf), "My Computer has no path", 0);
+    hr = IShellFolder_GetAttributesOf(desk, 1, (LPCITEMIDLIST *)&mc, &at);
+    CHECK(31, hr == S_OK && at == SFGAO_FOLDER, "My Computer is a folder", at);
+    hr = IShellFolder_BindToObject(desk, mc, NULL, &IID_IShellFolder, (void **)&mf);
+    CHECK(31, hr == S_OK && mf, "bind to My Computer", hr);
+    if (mf) {
+        found_c = 0;
+        hr = IShellFolder_EnumObjects(mf, NULL, SHCONTF_FOLDERS, &en);
+        CHECK(31, hr == S_OK && en, "EnumObjects of My Computer", hr);
+        while (IEnumIDList_Next(en, 1, &id, &got) == S_OK && got == 1) {
+            BYTE two[1024];
+            memcpy(two, mc, mc->mkid.cb);
+            memcpy(two + mc->mkid.cb, id, id->mkid.cb);
+            memset(two + mc->mkid.cb + id->mkid.cb, 0, 2);
+            if (SHGetPathFromIDListA((LPCITEMIDLIST)two, buf) && !lstrcmpiA(buf, "C:\\"))
+                found_c = 1;
+            CoTaskMemFree(id);
+        }
+        CHECK(31, found_c, "My Computer lists C:\\", 0);
+        IEnumIDList_Release(en);
+        IShellFolder_Release(mf);
+    }
+    CoTaskMemFree(mc);
     IShellFolder_Release(desk);
     CoUninitialize();
 }
@@ -1187,6 +1254,11 @@ int main(int argc, char **argv)
     CoTaskMemFree(ps);
     hr = ProgIDFromCLSID(&CLSID_ComNoServer, &ps);
     CHECK(10, hr == REGDB_E_CLASSNOTREG && !ps, "ProgIDFromCLSID without a ProgID", hr);
+    hr = OleRegGetUserType(&CLSID_ComTest, USERCLASSTYPE_FULL, &ps);
+    CHECK(10, hr == S_OK && ps && !wcscmp(ps, L"win98rw COM test"), "OleRegGetUserType", hr);
+    CoTaskMemFree(ps);
+    hr = OleRegGetUserType(&CLSID_NULL, USERCLASSTYPE_FULL, &ps);
+    CHECK(10, hr == REGDB_E_CLASSNOTREG && !ps, "OleRegGetUserType of an unknown class", hr);
 
     /* 11: class objects of the program itself */
     hr = CoRegisterClassObject(&CLSID_ComLocal, (IUnknown *)&local_fac, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &cookie);

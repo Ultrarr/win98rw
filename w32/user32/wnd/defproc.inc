@@ -18,6 +18,8 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
         SendMessageA(w->h, WM_SYSCOMMAND, SC_SIZE + (hit - HTLEFT + WMSZ_LEFT), lp);
         return 0;
     case HTCLOSE:
+        if (sysmenu_no_close(w->h))
+            return 0;
         SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
         return 0;
     case HTSYSMENU:                     /* the title bar icon: the system menu */
@@ -81,7 +83,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCLBUTTONDBLCLK:
         if (wp == HTVSCROLL || wp == HTHSCROLL)
             return nc_lbutton(w, (int)wp, lp);
-        if (wp == HTSYSMENU)
+        if (wp == HTSYSMENU && !sysmenu_no_close(h))
             SendMessageA(h, WM_SYSCOMMAND, SC_CLOSE, lp);
         if (wp == HTCAPTION && (w->style & WS_MAXIMIZEBOX))
             SendMessageA(h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
@@ -149,8 +151,10 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_SYSKEYDOWN:
-        if (wp == VK_F4 && (lp & (1 << 29)))
-            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
+        if (wp == VK_F4 && (lp & (1 << 29))) {
+            if (!sysmenu_no_close(GetAncestor(h, GA_ROOT)))
+                SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
+        }
         else if (wp == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000))
             SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
         else if (wp == VK_F10)

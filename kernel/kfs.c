@@ -1703,6 +1703,11 @@ static int ifs_redir(struct regs *r)
         break;
     }
     }
+    /* A drive's error (13h to 1Fh: no disc, another disc, a bad one) is
+     * what the program sees after INT 24h's "fail": no file for a search,
+     * access denied for the rest (Windows 98 SE, CDSWAPD) */
+    if (k >= 0x13 && k <= 0x1F)
+        k = fn == 0x1B || fn == 0x1C ? 0x12 : 5;
     ret_cf(r, k);
     return 1;
 }
@@ -1834,9 +1839,12 @@ static u16 cd_request(u32 d, u32 hb)
     u8 cmd = peek8(V(hb + 2));
     u32 xa = LIN(peek16(V(hb + 0x10)), peek16(V(hb + 0x0E)));
     u32 blocks = isofs_blocks(d);
+    int disc = ifs_disc(d) || blocks;
     switch (cmd) {
     case 3: {                       /* IOCTL input: the control block's first byte says what */
         u8 code = peek8(V(xa));
+        if (!disc && (code == 8 || code == 10 || code == 11 || code == 15))
+            return 0x8100 | 0x0C;       /* no disc: general failure */
         switch (code) {
         case 0:                     /* the device header's address */
             poke32(V(xa + 1), cd_header());
@@ -1853,18 +1861,25 @@ static u16 cd_request(u32 d, u32 hb)
         case 5:                     /* the drive's own bytes: none */
             poke8(V(xa + 1), 0);
             break;
-        case 6:                     /* door closed and unlocked, cooked and raw, data and
-                                     * audio, HSG and Red Book; bit 11: no disc */
-            poke32(V(xa + 1), 0x0216u | (blocks ? 0 : 0x0800u));
+        case 6:                     /* what the drive can do, as Windows 98 has it: door
+                                     * locked, cooked reads, data and audio, prefetching,
+                                     * channel control, HSG and Red Book; with no disc
+                                     * also bits 0-2, 10 and 11; bit 14: playing */
+            poke32(V(xa + 1), !disc ? 0x0F97u : 0x0390u | (cda.playing && !cda.paused && cd_subq(d) == 0x11 ? 0x4000u : 0));
             break;
         case 7:                     /* sector size: cooked 2048, raw 2352 */
             poke16(V(xa + 2), peek8(V(xa + 1)) ? 2352 : 2048);
             break;
-        case 8:                     /* the volume's size in sectors */
-            poke32(V(xa + 1), blocks);
+        case 8: {                   /* the volume's size: where the lead-out starts, from 00:00:00 */
+            u32 n = cd_toc(d), end = blocks + 150;
+            for (u32 k = 0; k < n; k++)
+                if (toc[4 + k * 8 + 2] == 0xAA)
+                    end = lba_of(toc_msf(k)) + 150;
+            poke32(V(xa + 1), end);
             break;
-        case 9:                     /* media changed: 1 no (IFSMgr remounts a new disc) */
-            poke8(V(xa + 1), 1);
+        }
+        case 9:                     /* media changed: FFh yes, told once; 1 no */
+            poke8(V(xa + 1), ifs_disc_new(d) ? 0xFF : 1);
             break;
         case 10: {                  /* audio disc: first and last track, the lead-out */
             u32 n = cd_toc(d);
@@ -1891,7 +1906,7 @@ static u16 cd_request(u32 d, u32 hb)
                     goto track_done;
                 }
             if (n || t != 1)
-                return 0x8100 | 0x0C;       /* general failure: no such track */
+                return 0x8100 | 0x02;       /* no such track */
             poke32(V(xa + 2), msf(0));
             poke8(V(xa + 6), 0x41);
         track_done:
@@ -1917,19 +1932,35 @@ static u16 cd_request(u32 d, u32 hb)
             poke8(V(xa + 9), subq[10]);
             poke8(V(xa + 10), subq[11]);
             break;
-        case 15:                    /* audio status: paused, where the last play or
-                                     * resume starts and ends */
+        case 15:                    /* audio status: 0 playing, 1 paused, 2 stopped; where
+                                     * the last play or resume starts and its last block */
             cd_subq(d);
-            poke16(V(xa + 1), cda.paused ? 1 : 0);
-            poke32(V(xa + 3), cda.end ? msf(cda.start) : 0);
-            poke32(V(xa + 7), cda.end ? msf(cda.end) : 0);
+            poke16(V(xa + 1), !cda.playing ? 2 : cda.paused ? 1 : 0);
+            poke32(V(xa + 3), msf(cda.start));
+            poke32(V(xa + 7), msf(cda.end ? cda.end - 1 : 0));
             break;
         default:
             return 0x8100 | 0x03;   /* unknown command */
         }
         return 0x0100;
     }
-    case 12:                        /* IOCTL output (eject, lock, reset, ...): done */
+    case 12: {                      /* IOCTL output: eject, (un)lock, close the tray; others (reset, ...): done */
+        u8 code = peek8(V(xa));
+        u8 door[12] = { 0x1B, 0, 0, 0, code ? 3 : 2 }, lock[12] = { 0x1E, 0, 0, 0, 0 };
+        if (code == 1)
+            lock[4] = peek8(V(xa + 1)) & 1;
+        if (code == 0 || code == 1)
+            cd_cmd(d, lock, NULL, 0);
+        if (code == 0 || code == 5)
+            cda.playing = cda.paused = 0;
+        if (code == 0 || code == 5) {
+            u32 e = cd_cmd(d, door, NULL, 0);
+            ifs_door(d);
+            if (e)
+                return 0x8100 | 0x0C;
+        }
+        return 0x0100;
+    }
     case 13: case 14:               /* open, close */
     case 131:                       /* seek */
         return 0x0100;
@@ -1939,7 +1970,7 @@ static u16 cd_request(u32 d, u32 hb)
             at = lba_of(at);
         if (!n)
             return 0x0100;
-        u32 a = msf(at), b = msf(at + n);
+        u32 a = msf(at), b = msf(at + n - 1);   /* SE's drives get the last block to play */
         u8 c[12] = { 0x47, 0, 0, (u8)(a >> 16), (u8)(a >> 8), (u8)a, (u8)(b >> 16), (u8)(b >> 8), (u8)b };
         if (cd_cmd(d, c, NULL, 0))
             return 0x8100 | 0x0C;   /* general failure: no audio there, or no drive */
@@ -1952,20 +1983,20 @@ static u16 cd_request(u32 d, u32 hb)
     case 133: {                     /* stop audio: a play pauses, a paused one is reset */
         if (cda.playing && !cda.paused && cd_subq(d) == 0x11) {
             u8 c[12] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 0 };
+            cda.start = lba_of((u32)subq[9] << 16 | (u32)subq[10] << 8 | subq[11]);
             cd_cmd(d, c, NULL, 0);
-            cda.paused = 1;
+            cda.paused = 1;         /* the resume starts here */
             return 0x0100;
         }
         u8 c[12] = { 0x4E };
         if (cda.playing)
             cd_cmd(d, c, NULL, 0);
         cda.playing = cda.paused = 0;
-        cda.start = cda.end = 0;
         return 0x0100;
     }
     case 136: {                     /* resume a paused play */
         if (!cda.playing || !cda.paused)
-            return 0x8100 | 0x0C;
+            return 0x8100 | 0x02;
         u8 c[12] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 1 };
         if (cd_cmd(d, c, NULL, 0))
             return 0x8100 | 0x0C;
@@ -2873,7 +2904,9 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  *        EDX free clusters, ESI clusters
  *  42Dh  EBX handle or 0: written to the disk (everything with 0)
  *  42Eh  EBX drive, ESI -> 11 bytes: the label -> ECX serial number,
- *        EDX FAT type (12, 16, 32)
+ *        EDX FAT type (12, 16, 32; 0: an FSD's volume) and in its high
+ *        word the file system's flags, ESI the longest name and in its
+ *        high word the longest path
  *  42Fh  EBX handle: one more reference to it (DuplicateHandle; the
  *        position is shared, as with INT 21h AH=45h)
  * Paths are full ("X:\..."), in the DOS code page. KFS_DOS (100h) for a
@@ -3058,7 +3091,7 @@ static int ifs_vendor(struct regs *r, u32 base)
             break;
         }
         if (!ucheck(p, n, !wr)) {
-            k = 0x1E + wr;
+            k = W98RW_E_BUFFER;
             break;
         }
         if (!wr)
@@ -3181,8 +3214,11 @@ static int ifs_vendor(struct regs *r, u32 base)
             break;
         }
         if (!(k = ifs_label(r->ebx, (u8 *)p, &serial))) {
+            u32 flags = 0x4006, len = 260u << 16 | 255;
+            ifs_volinfo(r->ebx, &flags, &len);
             r->ecx = serial;
-            r->edx = kfs_fsd_type(r->ebx);  /* 0: not FAT */
+            r->edx = flags << 16 | kfs_fsd_type(r->ebx);    /* type 0: not FAT */
+            r->esi = len;
         }
         break;
     }
@@ -3336,7 +3372,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         if (!ucheck(p, n, !wr)) {
-            k = 0x1E + wr;          /* read fault, write fault: never a kernel fault */
+            k = W98RW_E_BUFFER;     /* never a kernel fault */
             break;
         }
         struct fnode *f = &nodes[h->node];
@@ -3556,7 +3592,8 @@ void kfs_vendor_call(struct regs *r)
         else
             memset((void *)p, ' ', 11);
         r->ecx = v->serial;
-        r->edx = v->type;
+        r->edx = 0x4006u << 16 | v->type;
+        r->esi = 260u << 16 | 255;
         break;
     }
     case W98RW_FS_ADDREF:

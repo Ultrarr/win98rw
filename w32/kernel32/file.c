@@ -363,6 +363,10 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     }
     if (name[0] == '\\' && name[1] == '\\' && (name[2] == '.' || name[2] == '?') && name[3] == '\\')
         return wdm_open(name + 4);
+    if (name_tail(name)) {
+        SETERR(ERROR_PATH_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
     /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */
     u32 action;
     switch (disp) {
@@ -482,7 +486,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
             if (got)
                 *got = done;
             if (e) {
-                SETERR(e == 0x1E ? ERROR_NOACCESS : dos_err(e));
+                SETERR(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
                 return FALSE;
             }
             if (c < want)
@@ -596,7 +600,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             if (put)
                 *put = done;
             if (e) {
-                SETERR(e == 0x1F ? ERROR_NOACCESS : dos_err(e));
+                SETERR(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
                 return FALSE;
             }
             if (c < want) {

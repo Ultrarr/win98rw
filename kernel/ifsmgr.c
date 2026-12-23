@@ -44,15 +44,27 @@ static struct prov { u32 fn; u8 type, prio, dflt; } provs[MAX_PROV];  /* local F
 static u32 nprov;
 static u32 nother;                  /* network, mailslot and character FSDs: counted, never called */
 
-static struct ivol {
-    u8 state;                       /* 0 none, 1 mounted */
-    u8 prov;
-    u8 removable;
-    u8 claimed;                     /* it is in DOS's drive table */
+/* A mounted volume. The one in the drive is ivol[].v; a disc taken out
+ * keeps its volume while a file or a search on it is open. */
+struct fsvol {
+    u8 used, drive, prov;
+    u32 handles;                    /* open files and searches */
     u32 rh;                         /* the FSD's volume handle */
     struct volfunc *vf;
     struct vrp *vrp;
-    u32 tried;                      /* vtd_ms of the last failed mount */
+    u32 serial;                     /* 0: not asked yet */
+};
+#define MAX_FSVOL 40
+static struct fsvol fsvols[MAX_FSVOL];
+
+static struct ivol {
+    struct fsvol *v;                /* what is mounted, NULL: nothing */
+    u8 removable;
+    u8 claimed;                     /* it is in DOS's drive table */
+    u8 fresh;                       /* a disc no DOS program was told of (MSCDEX's media changed) */
+    struct vrp *none;               /* the drive's VRP while no file system has its disc */
+    u32 tried;                      /* vtd_ms of the last failed mount (not a removable drive's) */
+    u32 checked;                    /* vtd_ms of the last media check */
 } ivol[26];
 
 #define MAX_IH 64
@@ -62,6 +74,7 @@ static struct ih {
     u8 vm, who;                     /* the VM that opened it (its number + 1) and IFS_DOS, _W32 or _R0 */
     u32 fh, pos, size, mode;
     void *kf;                       /* kind 3 */
+    struct fsvol *v;                /* kinds 1 and 2: the volume it is on */
     struct hndlfunc hf;
 } ihs[MAX_IH];
 
@@ -164,6 +177,7 @@ static u16 upc(u16 c)
 #define PP_MAX 1100
 struct rq {
     struct ioreq ir;
+    struct fsvol *v;                /* the volume it goes to */
     u8 pp[PP_MAX], pp2[PP_MAX];
     u16 ufn[262], up[262];
     struct hndlfunc hf;
@@ -364,7 +378,8 @@ static struct rq *rq_new(u32 d)
     struct rq *q = heap_alloc(sizeof *q, 1);
     if (!q)
         return NULL;
-    q->ir.rh = ivol[d].rh;
+    q->v = ivol[d].v;
+    q->ir.rh = q->v ? q->v->rh : 0;
     q->ir.user = 0;
     q->ir.aux2 = (u32)q->ufn;
     q->ir.aux3 = (u32)q->up;
@@ -374,10 +389,22 @@ static struct rq *rq_new(u32 d)
 
 static int vcall(u32 d, u32 vfn, int id, struct rq *q)
 {
-    struct volfunc *vf = ivol[d].vf;
+    struct volfunc *vf = q->v ? q->v->vf : NULL;
     if (!vf || vfn >= vf->size || !vf->fn[vfn])
         return 1;                   /* ERROR_INVALID_FUNCTION */
-    return call(vf->fn[vfn], id, d, &q->ir);
+    q->v->handles++;                /* it stays while the FSD waits for the drive */
+    int e = call(vf->fn[vfn], id, d, &q->ir);
+    q->v->handles--;
+    return e;
+}
+
+/* the FSD opened a file (kind 1) or a search (2) for the request */
+static void ih_on(struct ih *h, u32 kind, struct rq *q)
+{
+    h->kind = (u8)kind;
+    h->fh = q->ir.fh;
+    h->v = q->v;
+    h->v->handles++;
 }
 
 static int mcall(struct ih *h, u32 hm, int id, struct ioreq *ir)
@@ -385,7 +412,7 @@ static int mcall(struct ih *h, u32 hm, int id, struct ioreq *ir)
     struct hndlmisc *m = (struct hndlmisc *)h->hf.misc;
     if (!m || hm >= m->size || !m->fn[hm])
         return 1;
-    ir->rh = ivol[h->drive].rh;
+    ir->rh = h->v->rh;
     ir->fh = h->fh;
     ir->sfn = (u16)(h - ihs);
     return call(m->fn[hm], id, h->drive, ir);
@@ -401,23 +428,62 @@ static int drive_of(const char *full)
     return c >= 'A' && c <= 'Z' && full[1] == ':' ? c - 'A' : -1;
 }
 
-static int mount(u32 d)
+/* The FSD's volume is no longer the drive's and nothing of it is open */
+static void vol_release(struct fsvol *o)
+{
+    if (!o || !o->used || o->handles || ivol[o->drive].v == o)
+        return;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.rh = o->rh;
+    if (o->vf && VFN_DISCONNECT < o->vf->size && o->vf->fn[VFN_DISCONNECT])
+        call(o->vf->fn[VFN_DISCONNECT], IFSFN_DISCONNECT, o->drive, &ir);
+    ios_replace_vrp(o->drive, 0, o->vrp, NULL);
+    o->used = 0;
+}
+
+/* VRP_fsd_entry of a drive without a volume. The volume tracker calls it
+ * to have the disc verified: it is never the one that was there. */
+static u32 none_fsd(struct ioreq *ir)
+{
+    ir->error = -1;
+    return ~0u;
+}
+
+/* The drive has no volume: the new VRP stands for its disc (or the lack
+ * of one), and the next access looks again. */
+static void vol_none(u32 d, struct vrp *vr)
 {
     struct ivol *v = &ivol[d];
-    if (v->state)
-        return 1;
+    struct vrp *old = v->none;
+    v->none = old ? old : vr;
+    v->none->fsd_entry = (u32)none_fsd;
+    ios_replace_vrp(d, IRS_V_R_DEF, old ? vr : NULL, v->none);
+}
+
+/* Asks the FSDs what the disc in the drive is. A disc whose volume is
+ * still known (ERROR_IFSVOL_EXISTS, with its VRP in ir_rh) gets that
+ * volume back. The old volume goes when nothing of it is open. */
+static int mount(u32 d, int empty)
+{
+    struct ivol *v = &ivol[d];
+    struct fsvol *old = v->v, *n = NULL;
     if (!nprov || kfs_vol(d))
         return 0;
-    if (v->tried && vtd_ms() - v->tried < 2000)
+    int kind = ios_drive(d);
+    if (!kind)
+        return 0;
+    v->removable = kind == 2;
+    if (!v->removable && v->tried && vtd_ms() - v->tried < 2000)
         return 0;
     struct vrp *vr = ios_get_vrp(d);
     if (!vr)
         return 0;
-    v->removable = (vr->demand_flags & 0x4000) != 0;
-    for (u32 i = 0; i < nprov; i++) {
+    int known = 0;
+    for (u32 i = 0; i < nprov && !n && !empty; i++) {
         struct rq *q = rq_new(d);
         if (!q)
-            return 0;
+            break;
         q->ir.flags = IR_FSD_MOUNT;
         q->ir.aux1 = (u32)vr;
         q->ir.aux2 = d;
@@ -426,64 +492,115 @@ static int mount(u32 d)
         q->ir.pid = pid();
         u32 r = ccall1(provs[i].fn, (u32)&q->ir);
         int e = q->ir.error ? q->ir.error : (int)r;
-        if (!e && q->ir.aux1) {
-            v->rh = q->ir.rh;
-            v->vf = (struct volfunc *)q->ir.aux1;
-            v->vrp = vr;
-            v->prov = (u8)i;
-            v->state = 1;
-            vr->fsd_hvol = v->rh;
-            vr->fsd_entry = provs[i].fn;
-            if (!v->claimed)
-                v->claimed = (u8)kfs_cds_claim(d);
-            kprintf("ifs: %c: mounted by the FSD at %p%s\n", 'A' + d, provs[i].fn,
-                    v->claimed ? "" : " (not in DOS's drive table)");
-            heap_free(q);
-            v->tried = 0;
-            return 1;
-        }
+        u32 rh = q->ir.rh, vf = q->ir.aux1;
         heap_free(q);
+        if (e == ERROR_IFSVOL_EXISTS) {
+            for (u32 k = 0; k < MAX_FSVOL; k++)
+                if (fsvols[k].used && fsvols[k].drive == d && (u32)fsvols[k].vrp == rh)
+                    n = &fsvols[k];
+            known = 1;
+            break;
+        }
+        if (!e && vf) {
+            for (u32 k = 0; k < MAX_FSVOL && !n; k++)
+                if (!fsvols[k].used)
+                    n = &fsvols[k];
+            if (!n)
+                break;
+            memset(n, 0, sizeof *n);
+            n->used = 1;
+            n->drive = (u8)d;
+            n->prov = (u8)i;
+            n->rh = rh;
+            n->vf = (struct volfunc *)vf;
+            n->vrp = vr;
+            vr->fsd_hvol = rh;
+            vr->fsd_entry = provs[i].fn;
+            kprintf("ifs: %c: mounted by the FSD at %p\n", 'A' + d, provs[i].fn);
+            break;
+        }
         /* an empty tray: Windows 98's IFSMgr does not ask the other FSDs */
-        if (e == ERROR_IFSVOL_EXISTS || (e == 0x15 && v->removable))
+        if (e == 0x15 && v->removable)
             break;
     }
-    v->tried = vtd_ms() | 1;
-    return 0;
+    v->v = n;
+    if (n && old != n)
+        v->fresh = 1;
+    if (old && old != n)
+        vol_release(old);
+    v->checked = vtd_ms();
+    if (!n) {
+        if (old)
+            kprintf("ifs: %c: no volume\n", 'A' + d);
+        vol_none(d, vr);
+        v->tried = vtd_ms() | 1;
+        return 0;
+    }
+    if (known)
+        ios_replace_vrp(d, 0, vr, n->vrp);
+    else {
+        ios_replace_vrp(d, 0, NULL, vr);
+        ios_mount_notify(d, vr);
+    }
+    if (v->none) {
+        ios_replace_vrp(d, IRS_V_R_DEF, v->none, NULL);
+        v->none = NULL;
+    }
+    v->tried = 0;
+    if (!v->claimed && !(v->claimed = (u8)kfs_cds_claim(d)))
+        kprintf("ifs: %c: not in DOS's drive table\n", 'A' + d);
+    return 1;
 }
 
-/* the volume went away (a CD was taken out): its handles are dead */
-static void unmount(u32 d)
+/* Is a volume there, for a call with a path? A drive with removable
+ * media is asked whether its disc changed when its volume's VRP says so,
+ * or after 2 seconds without asking (our choice of the time). */
+#define CHECK_MS 2000
+static int ready(u32 d)
 {
     struct ivol *v = &ivol[d];
-    if (!v->state)
-        return;
-    for (u32 i = 0; i < MAX_IH; i++)
-        if (ihs[i].kind && ihs[i].kind != 3 && ihs[i].drive == d)
-            ihs[i].kind = 0;
-    v->vrp->fsd_hvol = 0;
-    v->vrp->fsd_entry = 0;
-    v->state = 0;
-    v->tried = vtd_ms() | 1;
-    kprintf("ifs: %c: not ready, unmounted\n", 'A' + d);
+    if (v->v && !v->removable)
+        return 1;
+    u32 *fl = v->v ? &v->v->vrp->event_flags : NULL;
+    if (fl && !(*fl & VRP_ef_media_uncertain) && vtd_ms() - v->checked < CHECK_MS)
+        return 1;
+    v->checked = vtd_ms();
+    u32 st = v->removable ? ios_media_check(d, v->v ? v->v->vrp : NULL) : IORS_SUCCESS;
+    if (fl && st == IORS_SUCCESS && !(*fl & VRP_ef_media_changed)) {
+        /* only uncertain, and the drive says it is the same disc: as on SE
+         * no new mount, whose reads would end an audio play */
+        *fl &= ~VRP_ef_media_uncertain;
+        return 1;
+    }
+    return mount(d, st == IORS_NO_MEDIA);
 }
 
-static int not_ready(u32 d, int e)
+/* The drive's door was opened or closed: the next call asks at once */
+void ifs_door(u32 d) { ivol[d].checked = vtd_ms() - CHECK_MS; }
+
+/* Is there a disc (a volume) in drive d now? */
+int ifs_disc(u32 d) { return ifs_drive(d) && ready(d); }
+
+/* Another disc than at the last call of this */
+int ifs_disc_new(u32 d)
 {
-    if (e == 0x15 && ivol[d].removable)
-        unmount(d);
-    return e;
+    if (!ifs_disc(d) || !ivol[d].fresh)
+        return 0;
+    ivol[d].fresh = 0;
+    return 1;
 }
 
+/* Drive d is an FSD's: mounted, or a drive for removable media */
 int ifs_drive(u32 d)
 {
-    return d < 26 && (ivol[d].state || (ivol[d].claimed && mount(d)));
+    return d < 26 && (ivol[d].v || (ivol[d].claimed && (ivol[d].removable || mount(d, 0))));
 }
 
 u32 ifs_drive_mask(void)
 {
     u32 m = 0;
     for (u32 d = 0; d < 26; d++)
-        if (ivol[d].state || (ivol[d].removable && ivol[d].claimed))
+        if (ivol[d].v || (ivol[d].removable && ivol[d].claimed))
             m |= 1u << d;
     return m;
 }
@@ -497,8 +614,7 @@ static void scan(void)
     if (!nprov)
         return;
     for (u32 d = 2; d < 26; d++)
-        if (!ivol[d].state && !kfs_vol(d) && ios_get_vrp(d) && !mount(d) && ivol[d].removable &&
-            !ivol[d].claimed)
+        if (!ivol[d].v && !kfs_vol(d) && !mount(d, 0) && ivol[d].removable && !ivol[d].claimed)
             ivol[d].claimed = (u8)kfs_cds_claim(d);     /* an empty CD drive: mounted when asked */
 }
 
@@ -540,6 +656,8 @@ static int start(const char *full, int lfn, struct rq **out, u32 *flags, int *dp
     int d = drive_of(full);
     if (d < 0 || !ifs_drive((u32)d))
         return 0x0F;
+    if (!ready((u32)d))
+        return 0x15;
     struct rq *q = rq_new((u32)d);
     if (!q)
         return 8;
@@ -578,10 +696,9 @@ int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, 
     e = vcall((u32)d, VFN_OPEN, IFSFN_OPEN, q);
     if (e) {
         heap_free(q);
-        return not_ready((u32)d, e);
+        return e;
     }
-    ih->kind = 1;
-    ih->fh = q->ir.fh;
+    ih_on(ih, 1, q);
     ih->size = q->ir.pos;
     ih->mode = mode;
     ih->lfn = (u8)lfn;
@@ -602,7 +719,7 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
         return 5;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
-    ir.rh = ivol[ih->drive].rh;
+    ir.rh = ih->v->rh;
     ir.fh = ih->fh;
     ir.sfn = (u16)(ih - ihs);
     ir.data = (u32)buf;
@@ -612,7 +729,7 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
     if (write && n && (e == E_FULL || e == 0x70))
         return 0;                   /* the disk is full: a count of 0, as kfs.c's node_write */
     if (e)
-        return not_ready(ih->drive, e);
+        return e;
     *done = ir.length <= n ? ir.length : n;
     if (write && (pos + *done > ih->size || !n))
         ih->size = pos + *done;
@@ -739,6 +856,10 @@ int ifs_close(u32 h)
         mcall(ih, HM_CLOSE, IFSFN_CLOSE, &ir);
     } else if (ih->kind == 2)
         mcall(ih, HM_CLOSE, IFSFN_FINDCLOSE, &ir);
+    if (ih->kind != 3) {
+        ih->v->handles--;
+        vol_release(ih->v);
+    }
     ih->kind = 0;
     return 0;
 }
@@ -895,7 +1016,7 @@ static void fill_found(const struct w32find *fd, struct ifs_found *f)
          * ("WARCRAFT2", not "WARCRAFT" cut at 8) */
         memset(f->name83, ' ', 11);
         for (u32 k = 0; k < 11 && s[k]; k++)
-            f->name83[k] = (u8)(s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k]);
+            f->name83[k] = (u8)s[k];    /* its case stays ("Audio CD") */
     } else {
         int low = 0;
         for (u32 k = 0; fd->name[k]; k++)
@@ -926,10 +1047,9 @@ int ifs_find_first(const char *full, u32 attr, int lfn, u32 *h, struct ifs_found
     e = vcall((u32)d, VFN_FINDOPEN, IFSFN_FINDOPEN, q);
     if (e) {
         heap_free(q);
-        return not_ready((u32)d, e == 2 || e == 3 ? (e == 3 ? 3 : 0x12) : e);
+        return e == 2 || e == 3 ? (e == 3 ? 3 : 0x12) : e;
     }
-    ih->kind = 2;
-    ih->fh = q->ir.fh;
+    ih_on(ih, 2, q);
     fill_found(&q->fd, f);
     *h = ih_num(ih);
     heap_free(q);
@@ -946,7 +1066,7 @@ int ifs_find_next(u32 h, struct ifs_found *f)
         return 8;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
-    ir.rh = ivol[ih->drive].rh;
+    ir.rh = ih->v->rh;
     ir.fh = ih->fh;
     ir.sfn = (u16)(ih - ihs);
     ir.data = (u32)fd;
@@ -967,6 +1087,8 @@ int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime)
     if (d >= 0 && full[2] && !full[i]) {   /* the root */
         if (!ifs_drive((u32)d))
             return 0x0F;
+        if (!ready((u32)d))
+            return 0x15;
         *attr = 0x10, *size = 0, *datetime = 0;
         return 0;
     }
@@ -997,7 +1119,7 @@ static int simple(const char *full, int lfn, u32 vfn, int id, u8 flags, u32 attr
     q->ir.aux1 = 0;
     e = vcall((u32)d, vfn, id, q);
     heap_free(q);
-    return not_ready((u32)d, e);
+    return e;
 }
 
 int ifs_setattr(const char *full, u32 attr)
@@ -1043,13 +1165,13 @@ int ifs_rename(const char *from, const char *to, int lfn)
     q->ir.aux2 = (u32)u2;           /* ir_uFName: the new name's case (our reading) */
     e = vcall((u32)d, VFN_RENAME, IFSFN_RENAME, q);
     heap_free(q);
-    return not_ready((u32)d, e);
+    return e;
 }
 
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec)
 {
-    if (!ifs_drive(d))
-        return 0x0F;
+    if (!ifs_drive(d) || !ready(d))
+        return 0x0F;                /* an empty drive too, as on Windows 98 */
     struct rq *q = rq_new(d);
     if (!q)
         return 8;
@@ -1079,9 +1201,37 @@ int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec)
         *total = q->ir.pos;
         *spc = q->ir.options ? q->ir.options : 1;
         *freec = q->ir.aux2;
+        if (*spc == 1 && ios_drive_cd(d)) {     /* Windows 98 shows a CD in 32 KiB clusters */
+            *spc = 16;
+            *total /= 16;
+            *freec /= 16;
+        }
     }
     heap_free(q);
-    return not_ready(d, e);
+    return e;
+}
+
+/* An audio disc's serial number, from the file of one of its tracks:
+ * whatever FSD made it knows the disc's table of contents. */
+static u32 cda_track_serial(u32 d)
+{
+    char pat[16] = "X:\\Track*.cda", name[16];
+    u32 h, got = 0, w[7] = { 0 };
+    struct ifs_found f;
+    pat[0] = (char)('A' + d);
+    if (ifs_find_first(pat, 0, 1, &h, &f))
+        return 0;
+    ifs_close(h);
+    u32 i = 0;
+    for (; i < 12 && f.lname[i]; i++)
+        name[3 + i] = f.lname[i];
+    name[3 + i] = 0;
+    memcpy(name, pat, 3);
+    if (ifs_open(name, 0, 1, 0, 1, &h, &got))
+        return 0;
+    int e = ifs_rw(h, 0, w, sizeof w, 0, &got);
+    ifs_close(h);
+    return !e && got == sizeof w && w[2] == 0x41444443 /* CDDA */ ? w[6] : 0;
 }
 
 int ifs_label(u32 d, u8 *label11, u32 *serial)
@@ -1102,16 +1252,51 @@ int ifs_label(u32 d, u8 *label11, u32 *serial)
         }
         ifs_close(h);
     }
-    struct vrp *v = ifs_drive(d) ? ivol[d].vrp : NULL;
-    if (!(*serial = kfs_fsd_serial(d)) && v)
-        *serial = v->partition_offset ^ 0x57393852u;        /* our choice: stable per partition */
-    return ifs_drive(d) ? 0 : 0x0F;
+    if (!ifs_drive(d))
+        return 0x0F;
+    if (!ready(d))
+        return 0x15;
+    struct fsvol *v = ivol[d].v;
+    if (!v->serial) {
+        if (ios_drive_cd(d) && !(v->serial = iso_serial(v->vrp)))
+            v->serial = cda_track_serial(d);
+        if (!v->serial)             /* our choice: stable per partition */
+            v->serial = v->vrp->partition_offset ^ 0x57393852u;
+    }
+    u32 fat = kfs_fsd_serial(d);    /* a FAT volume left to an FSD: its boot sector's */
+    *serial = fat ? fat : v->serial;
+    return 0;
+}
+
+int ifs_volinfo(u32 d, u32 *flags, u32 *lengths)
+{
+    if (!ifs_drive(d))
+        return 0x0F;
+    if (!ready(d))
+        return 0x15;
+    struct rq *q = rq_new(d);
+    if (!q)
+        return 8;
+    u8 name[32];
+    q->ir.options = 2;              /* the file system's name and flags */
+    q->ir.ppath = 0;
+    q->ir.data = (u32)name;
+    q->ir.length = sizeof name;
+    if (vcall(d, VFN_QUERY, IFSFN_QUERY, q)) {
+        *flags = 0x4006;            /* long names, Unicode on the disk, case kept */
+        *lengths = 260u << 16 | 255;
+    } else {
+        *flags = q->ir.options;
+        *lengths = q->ir.length;
+    }
+    heap_free(q);
+    return 0;
 }
 
 void ifs_flush(void)
 {
     for (u32 d = 0; d < 26; d++)
-        if (ivol[d].state) {
+        if (ivol[d].v) {
             struct rq *q = rq_new(d);
             if (!q)
                 return;
@@ -1145,6 +1330,7 @@ static void block(u32 key, int events)
     if (ifs_log)
         kprintf("ifs: IFSMgr_Block(%p)\n", key);
     __asm__ volatile("pushfl; popl %0" : "=r"(fl));
+    vm_tick_waits();
     while (!woken(key)) {
         __asm__ volatile("sti\n hlt\n cli" ::: "memory");
         ios_poll();
@@ -1302,7 +1488,7 @@ static u32 c_deregister(u32 type, u32 id, u32 force, u32 ver)
     (void)force; (void)ver;
     if (type == 0 && id && id <= nprov) {
         for (u32 d = 0; d < 26; d++)
-            if (ivol[d].state && ivol[d].prov == id - 1)
+            if (ivol[d].v && ivol[d].v->prov == id - 1)
                 return ~0u;         /* still mounted */
     }
     return 0;
@@ -1869,24 +2055,49 @@ static u32 c_fsd_parse(struct ioreq *ir)
 static void s_drive_info(struct sregs *f)
 {
     u32 d = f->edx & 0xFF;
-    int ours = d < 26 && (ivol[d].state || ivol[d].claimed);
+    int ours = d < 26 && (ivol[d].v || ivol[d].claimed);
     f->eax = 0;
     SETF(f, EFL_CF, !ours);
 }
 
+/* IFSMgr_CDROM_Attach: the VRP CDFS sends its own requests to the drive
+ * with (the device requests of DOS programs, audio). A drive with no disc
+ * gives its default volume's, as on Windows 98 SE, where MSCDEX's device
+ * status works on an empty drive. The volume stays until the detach. */
 static u32 c_cdrom_attach(u32 d, u32 *pvrp, u32 do_mount)
 {
     if (d >= 26)
         return ~0u;
-    if (!ivol[d].state && (!do_mount || !mount(d)))
+    int there = do_mount ? ready(d) : ivol[d].v != NULL;
+    struct vrp *vr = there ? ivol[d].v->vrp : do_mount ? ivol[d].none : NULL;
+    if (!vr)
         return ~0u;
+    if (there)
+        ivol[d].v->handles++;
     if (pvrp)
-        *pvrp = (u32)ivol[d].vrp;
+        *pvrp = (u32)vr;
     return 0;
 }
-static u32 c_cdrom_detach(u32 d, u32 vrp) { (void)d; (void)vrp; return 0; }
+
+static u32 c_cdrom_detach(u32 d, u32 vrp)
+{
+    for (u32 k = 0; k < MAX_FSVOL; k++) {
+        struct fsvol *o = &fsvols[k];
+        if (o->used && o->drive == d && (u32)o->vrp == vrp && o->handles) {
+            o->handles--;
+            vol_release(o);
+            break;
+        }
+    }
+    return 0;
+}
 static u32 c_notify_arrival(u32 d) { if (d < 26) ivol[d].tried = 0; return 0; }
-static u32 c_notify_removal(u32 d) { if (d < 26) unmount(d); return 0; }
+static u32 c_notify_removal(u32 d) 
+{
+    if (d < 26 && ivol[d].v && ivol[d].removable)
+        ivol[d].v->vrp->event_flags |= VRP_ef_media_uncertain;
+    return 0;
+}
 
 /* hooks: the new one is called first and calls on through *returned */
 static u32 c_install_hook(u32 fn)
@@ -2024,13 +2235,12 @@ static void s_ring0_fileio(struct sregs *f)
         q->ir.data = f->edx;
         q->ir.aux1 = (u32)&ih->hf;
         e = vcall((u32)d, VFN_FINDOPEN, IFSFN_FINDOPEN, q);
-        u32 fh = q->ir.fh;
+        if (!e)
+            ih_on(ih, 2, q);
         heap_free(q);
         if (e)
             break;
-        ih->kind = 2;
         ih->who = IFS_R0;
-        ih->fh = fh;
         f->eax = ih_num(ih);
         break;
     }
@@ -2041,7 +2251,7 @@ static void s_ring0_fileio(struct sregs *f)
         }
         struct ioreq ir;
         memset(&ir, 0, sizeof ir);
-        ir.rh = ivol[ih->drive].rh;
+        ir.rh = ih->v->rh;
         ir.fh = ih->fh;
         ir.data = f->edx;
         ir.length = sizeof(struct w32find);

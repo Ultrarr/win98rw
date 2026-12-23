@@ -30,6 +30,7 @@ setup program where it has one.
 | Colin McRae Rally | Full installation, driving in colour and pause at Wellsford with the software HAL | [IOS linkage block and installation](#colin-mcrae-rally-kernel-panic) (B11) | compare exit code 13 and the earlier QMIXER.DLL fault |
 | System Shock 2 | Typical install and launcher exit | InstallShield broadcast, Toolhelp module list | the game itself is not run: its [SafeDisc 1 loader](#other-startup-failures) reads the interrupt table, and Windows 98 SE rejects the disc image too (B12) |
 | Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 and profile name case |
+| StarCraft 1.00, Brood War 1.05 and 1.16.1 | [setup of both, custom games, a campaign briefing, save, load, exit and restart](#starcraft-and-brood-war), compared with Windows 98 SE | the character directory made with a trailing `\`, background palettes, `TAPI32.DLL`, the installer's colours, text and directory tree (B15) | multiplayer is not checked |
 | Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu), [save, load and restart](#diablo-restart-on-qemu) | #197, shared mapping lifetime (B10) | SE comparison |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
@@ -41,11 +42,46 @@ setup program where it has one.
 | Need for Speed II SE | intro, menu and race on the software renderer, including the 86Box GD5429 VLB with banked VBE and CIRRUSMM.DRV ([measurements](BENCH.md#nfs-ii-se-on-the-86box-gd5429)); intro, menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) | #223, #244, #279, #280 | |
 | Need for Speed III | intro, menu, a race on the software renderer; menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) | #223, #244 | on SE the game asks for its CD when the machine has no CD-ROM drive (an empty drive will do); win98rw's mouse did not move in the 86Box run, the keyboard did |
 | Carmageddon (`CARM95.EXE`) | setup, menus, a race | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
-| Carmageddon 2 | setup, the registration program, the launcher | #213 | the game itself is not run: its SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass |
+| Carmageddon 2 | US CD: setup, the registration program, the launcher. GOG 2.1.0.28 (the 1998 executables without protection, GOG's wrapper DLLs removed): `CARMA2_SW.EXE` intro movies, menus, a race in 640x480x8 with DirectSound and the DirectInput keyboard, the race menu, Quit, a second start from Start > Run (on 4c79a5f) | #213, #569 | the CD's SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass; no CD music (the GOG copy plays OGG files through its own `WINMM.DLL`); `CARMA2_HW.EXE` needs 3dfx Glide (`glide2x`), which win98rw does not have |
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
+
+### StarCraft and Brood War
+
+B15, on QEMU (Pentium MMX, 64 MiB, Cirrus, Sound Blaster 16) on win98rw
+and on Windows 98 SE with the same disc images: StarCraft 1.00, the
+expansion Brood War 1.05 installed over it, then the official 1.16.1
+patch. There is no disc protection that stops them, and Brood War's setup
+asks for no CD key.
+
+On both systems: setup, the intro film, the menu, a new character, a
+custom game against the computer with units moved by the mouse, save,
+exit to the desktop, a second start and loading the save. The type of a
+custom game (Melee, Free For All) is the last one played.
+
+What StarCraft needed:
+
+- Setup's screens: colours of text drawn over its palette, line breaks in
+  the licence, the frame of the default button and the tree of folders,
+  which starts at My Computer.
+- "File error creating new character": it makes its directory with
+  [a separator at the end](cleanroom/lfn.md#win32-a-separator-at-the-end-of-a-path).
+
+What Brood War needed:
+
+- The first briefing after the start was black, with its speech and music
+  playing: [a black palette in the background](cleanroom/palette-colours.md#in-the-background).
+- 1.16.1 stopped a new game with "Error initializing standard.snp":
+  [TAPI32.DLL](cleanroom/tapi.md).
+- The patch program's dialog lies on its own black full-screen window. The
+  taskbar came up over it within a minute; it now stays behind a dialog
+  whose owner covers the screen.
+
+SE had no sound driver in this machine, so the sound was heard on win98rw
+only: speech, music and effects went to the Sound Blaster 16 without
+gaps. Multiplayer was not tried: win98rw has no network.
 
 ### Installed games on QEMU
 
@@ -697,7 +733,7 @@ runs used standard VGA, so this is not a matched graphics test.
   **Copy protection.** The disc carries SafeDisc 1. `SHOCK\` holds the
   239351-byte `SHOCK2.EXE`, `SHOCK2.ICD` (2873344 bytes), `CLCD16.DLL`,
   `CLCD32.DLL` and `DPLAYERX.DLL`, and the root `00000001.TMP`. This
-  is the file set of [Carmageddon 2](#windows-programs), whose loader takes ring 0
+  is the file set of the [Carmageddon 2](#windows-programs) CD, whose loader takes ring 0
   through the interrupt table. The fault happens in the loader's
   process, so the game's own code has not been seen to run. The MDF
   image has 793 deliberately bad sectors at LBA 819–10058, and its MDS

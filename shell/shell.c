@@ -2049,7 +2049,8 @@ static void test_tick(void)
 }
 
 /* The bar goes behind an active window that covers the whole screen (a
- * full-screen game), as Windows 98's taskbar does, and comes back on top
+ * full-screen game) or belongs to one (the dialog of Blizzard's updater on
+ * its black screen), as Windows 98's taskbar does, and comes back on top
  * when another window is active. Checked on activation and with the
  * clock, since a game often sizes its window after it got active. */
 static void bar_fullscreen_check(void)
@@ -2057,8 +2058,8 @@ static void bar_fullscreen_check(void)
     HWND f = GetForegroundWindow();
     int cover = 0;
     RECT r;
-    if (f && f != bar && f != desk && IsWindowVisible(f) && GetWindowRect(f, &r))
-        cover = r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(SM_CXSCREEN) &&
+    for (; !cover && f && f != bar && f != desk; f = GetWindow(f, GW_OWNER))
+        cover = IsWindowVisible(f) && GetWindowRect(f, &r) && r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(SM_CXSCREEN) &&
                 r.bottom >= GetSystemMetrics(SM_CYSCREEN);
     if (cover == bar_behind)
         return;

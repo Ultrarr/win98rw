@@ -35,6 +35,12 @@ the last `main` run of the same build.
   timers and devices, which is what the OS controls. Caches, pipelines and
   the speed of real disks are not modelled; real hardware is measured
   separately ([HARDWARE.md](HARDWARE.md)).
+- **Guest clock before 22 December 2026.** With `timeBeginPeriod(1)` and a
+  waiting program our `timeGetTime` lost timer periods: 3 to 15 % under
+  `-icount`, about 40 % without it
+  ([sound.md](testing/sound.md#hd-audio-clock-and-capture-speed)). Older
+  times and frame rates that a program took by that clock can be off by as
+  much; those taken by the time stamp counter are not affected.
 - **Profiles** are the same as in the boot tests: 486 with 20 MB, 2^5 ns
   per instruction (about 31 MIPS, Libretto 20CT); Pentium MMX with 32 MB,
   2^3 ns (125 MIPS, Libretto 70CT); Pentium III with 64 MB, 2^1 ns
@@ -4059,6 +4065,60 @@ own time with the CPU to itself. ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did
   `test-kernel32` with a new check that fails on main (W32TEST 150) and `test-w16`.
   Not run: a physical 486.
+
+### H08c SendMessage
+
+The timer switches no threads in USER32, so a program that makes one short
+call after another is hardly ever found in its own code, and every other
+program waited until it was done. A thread whose quantum ends in a system DLL
+now owes the others a turn, and `SendMessage` gives it as its last act before
+it returns to the program (`take_turn` in [msg.c](../w32/user32/msg.c),
+`ct_take_turn` in [threads.inc](../kernel/dpmi/threads.inc)).
+[wndgap.sh](../scripts/wndgap.sh) runs 29 window operations next to a busy
+peer process and a 10 ms timer: main `d248dee`, the change and Windows 98 SE with the same
+probe, 486 with 20 MiB on the clock of the [bench](#how-we-measure), one run
+each, [all numbers](bench/h08c-wndgap.json). "Alone" is the operation's own time.
+The longest gaps, ms.
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE | Lateness, main | Lateness, now | Lateness, SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1000 strings into a sorted list | 1828 | 1835 | 592 | 1136–1827 | 22 | 113 | 1125–1818 | 11 | 0 |
+| 20 characters typed into 30000 | 1450 | 1453 | 138 | 1450 | 74 | 59 | 1440 | 62 | 0 |
+| 50 searches in the list | 241 | 243 | 2517 | 241 | 20 | 114 | 232 | 8 | 0 |
+| The list scrolled 20 times | 116 | 115 | 35 | 115 | 14 | 36 | 107 | 4 | 0 |
+| The list emptied | 1210 | 9 | 2 | 1211 | 9 | 2 | 1201 | 0 | 0 |
+| 100 controls placed by `DeferWindowPos` | 2427 | 2427 | 276 | 2429 | 2428 | 146 | 2419 | 2419 | 0 |
+| `CharToOemBuff` and back, 256 KiB | 469 | 469 | 186 | 469 | 470 | 85 | 459 | 460 | 0 |
+| 30000 characters measured by `DrawText` | 223 | 222 | 142 | 223 | 223 | 98 | 214 | 214 | 0 |
+| 20 windows made, painted and closed | 192 | 192 | 154 | 193 | 193 | 95 | 183 | 183 | 0 |
+
+- **What changed.** The four rows of short messages. The gap is now at most one call and one quantum. In
+  company the operations take longer (the list 3.6 s), since the peer now
+  gets its half of the CPU. On SE the list took no longer next to the peer.
+- **Emptying a list** repainted the scroll bar after each string. It does
+  so once now. That is less work, not a switch.
+- **Unchanged.** One long call still holds the others up for as long as it
+  takes, and so do loops of calls other than `SendMessage`. SE lets others run
+  there. See [what is left](plan/win32.md#left-from-h08c).
+- **Why it is safe.** The switch comes when USER32 has nothing left to do but
+  return, and only to the program's own code, where the timer may switch
+  anyway. So no window reference has to outlive it and no lock is held. USER32's
+  own sends and those of other system DLLs do not switch.
+- **Order and results.** GUITEST 242–245 check nested sends, a window
+  destroyed by its own message, a handle used again, sends between two threads and
+  a timeout. SE gave the same order and results with
+  [the same code](testing/win32.md#pauses-in-window-operations). It leaves the last error at 0
+  after a send to a destroyed window, where we set 1400, before the change too. On main
+  check 242 fails: others ran 0 times in a second.
+- **Forced switches.** With a diagnostic kernel that gives the CPU away at
+  every return from `SendMessage` all of GUITEST passed, the hung window,
+  Close Program and the watchdog included.
+- **Cost.** An empty `SendMessage` to a window of the same thread took 0.6 µs more
+  (24 and 27 ms for 5000), one to the shell 97.9 µs (96.7–97.2 on main). The other
+  bench rows stayed within 0.5% and memory did not change. Boot varied by seconds with the
+  host's load on both builds.
+- **Compatibility.** Three main boots on the plain 486 passed, and so did `test-user32`,
+  `test-shell`, `test-kernel32` and `test-w16`. Not run: a physical 486.
 
 ### H03 reads before the loader lock
 

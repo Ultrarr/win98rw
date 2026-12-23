@@ -47,6 +47,41 @@ device stops working with win98rw (a PC Card, a network card), try the
 setting "Upper memory for DOS" = `OFF` on the win98rw settings page and
 say whether that helps.
 
+## A DPMI program started by another
+
+`build/NESTPROB.COM` (`tests/nestprob.asm`, `make images`) is an outer
+DPMI client that handles the timer, the keyboard, IRQ 5, INT 60h and
+exception 0 in protected mode and starts a second copy of itself. After
+each phase the inner copy prints how often the handlers of both ran, in
+hexadecimal: INT 8, INT 9, IRQ 5, INT 60h in protected mode, INT 60h in
+real mode, exception 0. Run it in a DOS window with a Sound Blaster at
+220h, IRQ 5, and press keys meanwhile. `NESTPROB 11` uses 16-bit clients,
+`31` and `13` mix them, `/X` adds a divide error in the inner copy, `/L`
+ends it with its handlers still set, `/T` also writes to port E9h.
+
+On QEMU 8.2 (2026-12-22, Pentium MMX, `-device sb16`) Windows 98 SE and
+win98rw compare as follows. A yes means that the outer client's handler
+got every interrupt of the phase:
+
+| The inner client | SE | win98rw before | win98rw now |
+|---|---|---|---|
+| is still in real mode | yes | yes | yes |
+| is in protected mode without handlers | yes | no | yes |
+| has timer and keyboard handlers that chain | both ran | only its own | both ran |
+| the same, waiting in real mode | both ran | only its own | both ran |
+| has a timer handler that does not chain | only its own | only its own | only its own |
+| IRQ 5 and INT 60h in protected mode, not hooked by it | yes | no | yes |
+| divides by zero without a handler | the outer handler ran | inner client ended | the outer handler ran |
+| INT 31h AX=0204h and 0202h give it | the outer handlers | the host's defaults | the outer handlers |
+| LDT | shared | its own | shared |
+| ends with its handlers set | they stay set | the outer's are back | the outer's are back |
+| has the other size (32 in 16 or 16 in 32 bits) | refused, CF at the mode switch | runs, outer handlers do not | runs, outer handlers do not |
+
+Before, IRQ 5 also stayed lost for the outer client after the inner one
+had ended, as nobody had acknowledged it on the card. That is still so
+with clients of different sizes. [DOSRUN.md](../DOSRUN.md#a-program-started-by-a-dpmi-client)
+says how the host does it and why the last two rows differ.
+
 ## DOS games from the desktop
 
 A DOS program that needs DPMI (DOS/4GW and the like) started from the

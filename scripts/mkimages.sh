@@ -141,7 +141,7 @@ fi
 set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
     KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL CRTDLL.DLL COMCTL32.DLL COMDLG32.DLL SHELL32.DLL OLE32.DLL OLEAUT32.DLL
     VERSION.DLL WSOCK32.DLL WINSPOOL.DRV CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL SHDOCVW.DLL W16HOST.DLL MPR.DLL LZ32.DLL CTL3D32.DLL
-    NTDLL.DLL IMM32.DLL RPCRT4.DLL
+    NTDLL.DLL IMM32.DLL TAPI32.DLL RPCRT4.DLL
     SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON
     WINMM.DLL DSOUND.DLL DSDMO.DLL DINPUT.DLL DINPUT8.DLL DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL
     DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL KSUSER.DLL
@@ -181,9 +181,11 @@ cp "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b/MCIAVI32.DLL" "$b/AVI
 stage_pack
 # C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
 # scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
-# window, a DPMI client of the window's VM next to the desktop's
+# window, a DPMI client of the window's VM next to the desktop's; the
+# makefile runs a second WMAKE, a nested client under the same DOS/4GW
 mkdir -p "$set/W4G"
-printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
+printf 'all: .SYMBOLIC\r\n\t@WMAKE -h -f C:\\W4G\\T2.MAK\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
+printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: a second WMAKE, started by the first\r\n' > "$set/W4G/T2.MAK"
 printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$set/W4G/W4GTEST.BAT"
 cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
 stage_windows

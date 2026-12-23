@@ -9,7 +9,7 @@
 | `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages (the swap file's free slots back promises past the free memory), page tables, page faults (demand-zero pages, pages in the swap file), the checks of a program's buffer (`mm_user_ok`, `mm_mapped_range`) and the pages kept in while the kernel uses them, kernel heap (_HeapAllocate) |
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
-| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
+| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM; `vtd.c` also keeps the clock (`vtd_ms`): the PIT count, with each IRQ 0 counting one period (`vtd_ms_irq0`) |
 | `xms.c` | XMS 3.0 |
 | `ems.c` | EMS 4.0 (INT 67h) and upper memory blocks, one set per VM ([EMS.md](../EMS.md)) |
 | `vcpi.c`, `vcpisw.asm` | VCPI 1.0 (INT 67h AH=DEh) for a DOS program that has the machine, and the trampoline for its mode switches ([VCPI.md](../VCPI.md)) |
@@ -21,7 +21,7 @@
 | `swap.c` | the swap file: made when first needed, its runs on the disk, slots, paging out by the clock in batches and back in on a fault ([SWAP.md](../SWAP.md)) |
 | `fmap.c` | pages of files: programs' images and views of file mappings read from their files when first touched, segments, the vendor API's 306h-308h ([SWAP.md](../SWAP.md#pages-of-files)) |
 | `dsound.c` | [DirectSound VxD primary](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds) for WINMM (vendor API 41Dh), DMA mapping, position, playback and cleanup |
-| `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh, 41Ch): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters, the audio commands of the kernel's CD-ROM drives for WINMM's `cdaudio` (41Ch) |
+| `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput and USER32 (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
 | `vvga.c` | graphics in DOS windows: the virtual VGA, planar memory through an instruction emulator, the video BIOS in graphics modes, the picture for the window, full screen and back ([DOSGFX.md](../DOSGFX.md)) |

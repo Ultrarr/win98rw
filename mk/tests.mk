@@ -1,5 +1,5 @@
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
 # Convert the whole list once. Pair each FOO.COM with its own foo.asm
 # before adding the common prerequisites, so $< stays the assembly file.
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
@@ -114,6 +114,19 @@ $(B)/CDAPROBE.EXE: tools/cdaprobe/cdaprobe.c
 	$(MINGW) $(TESTFLAGS) \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lwinmm -lkernel32 -luser32 -lgcc
+
+# The disc in the CD-ROM drive changed, taken out or with audio tracks, seen
+# by Win32 and DOS programs (docs/cleanroom/isofs.md, the G05 comparisons).
+$(B)/CDSWAP.EXE: tools/cdswap/cdswap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lwinmm -lkernel32 -luser32 -lgcc
+$(B)/CDSWAPD.COM: tools/cdswap/cdswapd.c tools/cdswap/com.ld
+	@mkdir -p $(B)
+	$(CC) -m16 -march=i386 -Os $(filter-out -O2,$(KERNEL_FLAGS)) -fomit-frame-pointer -c -o $(B)/cdswapd.o $<
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T tools/cdswap/com.ld -o $(B)/cdswapd.elf $(B)/cdswapd.o
+	$(OBJCOPY) -O binary $(B)/cdswapd.elf $@
 
 # The device IDs MCI gives out on Windows 98 and win98rw (docs/testing/sound.md).
 $(B)/MCIPROBE.EXE: tools/mciprobe/mciprobe.c
@@ -247,6 +260,16 @@ loadgap-files: $(LOADGAP_FILES)
 $(B)/CALLGAP.EXE: tools/diskbg/callgap.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+# H08c: GUITEST's checks of SendMessage alone, for Windows 98 too
+$(B)/SENDTEST.EXE: tests/guitest/sends.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSENDS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+# H08c: pauses of window operations (scripts/wndgap.sh)
+$(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)

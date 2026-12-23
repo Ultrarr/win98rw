@@ -50,7 +50,7 @@ NEED_FEATURES equ 1 << 23                       ; MMX
 ; Resident part: the kernel writes its V86 call stubs here (XMS entry point,
 ; INT 2Fh hook). W98RW stays resident with just these bytes, as WIN.COM does.
         align   16
-v86_stubs:   times 256 db 0
+v86_stubs:   times 320 db 0
 V86_STUBS_LEN equ $ - v86_stubs
 ; V86MMGR's API translation buffer (DOS calls on behalf of VxDs)
         align   16

@@ -180,3 +180,21 @@ name in upper case and no long name entry is written. Otherwise the alias gets t
 
 `SET W98RW_LFNLOG=1` before `W98RW` logs every call the kernel takes,
 with its result.
+
+## Win32: a separator at the end of a path
+
+What Windows 98 SE's KERNEL32 does with `dir\` (compared with win98rw
+call by call; `w32/kernel32/lfn.c` `name_tail`, `path.c`, `file.c`;
+W32TEST 100). StarCraft makes its directory of characters with such a
+path.
+
+- `CreateDirectory`, `RemoveDirectory`, `MoveFile` (both names) and
+  `GetFileAttributes` drop one `\` or `/` behind the last name. The
+  directory's name is the name without it, long or 8.3. With two of them
+  the call fails.
+- `CreateFile` fails with `ERROR_PATH_NOT_FOUND`, whether the name in
+  front is a file, a directory or nothing. `FindFirstFile` finds nothing.
+- `RemoveDirectory` of a missing directory with a separator behind it
+  gives `ERROR_PATH_NOT_FOUND` (3).
+- An empty path gives `ERROR_BAD_PATHNAME`.
+- `cAlternateFileName` is empty when the 8.3 name is the name itself.

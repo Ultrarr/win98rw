@@ -174,7 +174,7 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
     H->blocks[b].lin = want;
     H->blocks[b].size = size;
     H->blocks[b].npages = npages;
-    H->blocks[b].used = 1;
+    H->blocks[b].used = H->own;
     H->blocks[b].phys_map = 0;
     H->blocks[b].pinned = 0;
     H->blocks[b].as = want >= CLIENT_LIN_END ? AS_SHARED : (u8)H->cur_as;

@@ -12,8 +12,10 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * over all of them); the timer switches to the next one while a thread
  * runs the program's own code (from CLIENT_LIN_BASE to the shared arena),
  * so the system DLLs above it need no locks (our choice): only the few
- * functions KERNEL32 names with 325h are interrupted (ct_open). When a quantum ends, the ready thread of the highest
- * priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
+ * functions KERNEL32 names with 325h are interrupted (ct_open), and a
+ * thread whose quantum ends in a DLL is asked to give the CPU away when
+ * the program's call is over (327h, ct_take_turn). When a quantum ends,
+ * the ready thread of the highest priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
  * robin among equals; one that has waited CT_STARVED ms runs before them
  * all, once. A thread that starts to wait (318h) hands the CPU on by
  * priority too (ct_next_wait). Yields (312h) go round robin, whatever
@@ -54,6 +56,15 @@ static int ct_open(u32 eip)
            (eip - H->open_lin < H->open_len && !(null_step && null_step_ct == H->ct_cur));
 }
 
+/* The hint page's turn when nobody waits for the thread to leave the
+ * system DLL. TURN_ALWAYS, a diagnostic build (H08c): every place that
+ * asks gives the CPU away, as if a quantum ended there each time. */
+#ifdef TURN_ALWAYS
+#define TURN_NONE 0xFFFFFFFFu
+#else
+#define TURN_NONE 0u
+#endif
+
 /* r (the frame we return to) becomes thread n's context. The quantum
  * goes on: for a thread that hands the CPU to the one it waits for (31Ah,
  * 31Bh), which works on its behalf. */
@@ -69,6 +80,7 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
     as_switch(t->as);
     copy_dwords(r, &t->regs, bytes / 4);
     H->ct_cur = n;
+    sched_hint.turn = TURN_NONE;
     return t;
 }
 
@@ -397,11 +409,71 @@ int dpmi_open_step(struct regs *r)
 #define open_trace(eip, how) ((void)0)
 #endif
 
+/* The thread that gets the CPU from the running one at now, if the place
+ * allows it; -1: the running one goes on. */
+static int ct_turn(u32 now)
+{
+    if (now - H->ct_since < CT_QUANTUM) {
+        /* before the quantum ends: only for a thread of a higher priority
+         * whose wait just ended (its time came), as Windows lets a timer
+         * thread in at once (WINMM's timer thread, ticking a game's clock
+         * at 100 Hz, behind a main thread that computes) */
+        struct ct *base = H->cts, *end = base + H->ct_top;
+        u32 cp = base[H->ct_cur].prio;
+        for (struct ct *t = base; t < end; t++)
+            if (t->prio > cp && (t->state == CT_WAIT || t->state == CT_IOWAIT) &&
+                ct_ready(t, &now))
+                return (int)(t - base);
+        return -1;
+    }
+    int n = ct_next_prio(now);
+    if (n < 0)
+        H->ct_since = H->cts[H->ct_cur].ran_ms = now;  /* it goes on: a new quantum */
+    return n;
+}
+
+/* Whether ct_turn would look for another thread now: the same questions,
+ * with nothing changed, for a tick where the thread cannot be switched. */
+static int ct_owes(u32 now)
+{
+    if (now - H->ct_since >= CT_QUANTUM)
+        return 1;
+    struct ct *base = H->cts, *end = base + H->ct_top;
+    u32 cp = base[H->ct_cur].prio;
+    for (struct ct *t = base; t < end; t++)
+        if (t->prio > cp &&
+            ((t->state == CT_WAIT && ((t->wake_ms != NO_DUE && (int)(now - t->wake_ms) >= 0) ||
+                                      (t->wake_input && t->wake_irqs != irq_events))) ||
+             (t->state == CT_IOWAIT && t->io_gen != kio_gen)))
+            return 1;
+    return 0;
+}
+
+/* Vendor API 327h: the program's call into a system DLL is over, and the
+ * timer found its quantum over meanwhile (sched_hint.turn). The DLL calls
+ * this as its last act, so this is the switch the timer would make at the
+ * program's next instruction. A program that makes one short call after
+ * another is hardly ever found in its own code, and held everyone up. */
+static void ct_take_turn(struct regs *r)
+{
+    sched_hint.turn = TURN_NONE;
+    if (DOSHOST || H->depth || !(r->eflags & EFL_IF))
+        return;
+#ifdef TURN_ALWAYS
+    int n = ct_next_wait(NO_DUE);
+#else
+    int n = ct_turn(vtd_ms_seen());
+#endif
+    if (n >= 0)
+        ct_switch(r, (u32)n);
+}
+
 /* the timer, while the client's VM runs: another thread, of any process,
  * gets the CPU after a quantum in the program's own code. So a program
  * that computes without waiting for messages does not stop the others,
  * and the work a thread has left after answering a message (31Bh) is
- * done at the latest then. */
+ * done at the latest then. In a system DLL the thread goes on, and the
+ * hint page says that it owes the others a turn (327h). */
 void dpmi_preempt(struct regs *r, u32 now)
 {
     if (!DOSHOST && H->active && vm_cur == dpmi_vm)
@@ -435,30 +507,16 @@ void dpmi_preempt(struct regs *r, u32 now)
         }
     }
 #endif
-    if (!ct_open(eip))
-        return;
-    if (now - H->ct_since < CT_QUANTUM) {
-        /* before the quantum ends: only for a thread of a higher priority
-         * whose wait just ended (its time came), as Windows lets a timer
-         * thread in at once (WINMM's timer thread, ticking a game's clock
-         * at 100 Hz, behind a main thread that computes) */
-        struct ct *base = H->cts, *end = base + H->ct_top;
-        u32 cp = base[H->ct_cur].prio;
-        for (struct ct *t = base; t < end; t++)
-            if (t->prio > cp && (t->state == CT_WAIT || t->state == CT_IOWAIT) &&
-                ct_ready(t, &now)) {
-                open_trace(r->eip, "tick");
-                ct_switch(r, (u32)(t - base));
-                return;
-            }
+    if (!ct_open(eip)) {
+        if (sched_hint.turn != H->ct_cur + 1 && ct_owes(now))
+            sched_hint.turn = H->ct_cur + 1;
         return;
     }
-    int n = ct_next_prio(now);
+    int n = ct_turn(now);
     if (n >= 0) {
         open_trace(r->eip, "tick");
         ct_switch(r, (u32)n);
-    } else
-        H->ct_since = H->cts[H->ct_cur].ran_ms = now;  /* it goes on: a new quantum */
+    }
 }
 
 /* ------------------------------------------------- client exceptions */

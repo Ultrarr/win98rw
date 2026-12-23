@@ -131,7 +131,7 @@ $(B)/ole32.res.o: w32/ole32/ole32.rc $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 
-$(eval $(call pe_objects,OLE32,w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c,$(GUIFLAGS) -Os))
+$(eval $(call pe_objects,OLE32,w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/ole32/embed.c w32/lib/mini.c,$(GUIFLAGS) -Os))
 $(B)/OLE32.DLL: $(OLE32_OBJS) $(B)/ole32.res.o
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ $(OLE32_OBJS) $(B)/ole32.res.o -ladvapi32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
@@ -189,6 +189,14 @@ $(B)/IMM32.DLL: $(IMM32_OBJS)
 $(eval $(call pe_objects,MPR,w32/mpr/mpr.c w32/lib/mini.c,$(GUIFLAGS) -Os))
 $(B)/MPR.DLL: $(MPR_OBJS)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF330000 -Wl,-e,_DllMain@12 -o $@ $(MPR_OBJS) -lkernel32 -lgcc
+
+# TAPI32.DLL (the Telephony API of a system without a telephony device):
+# what games with modem play import. Not in the shared arena: who has
+# called lineInitialize is each process's own matter.
+
+$(eval $(call pe_objects,TAPI32,w32/tapi32/tapi32.c w32/lib/mini.c,$(GUIFLAGS) -Os))
+$(B)/TAPI32.DLL: $(TAPI32_OBJS)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x73200000 -Wl,-e,_DllMain@12 -o $@ $(TAPI32_OBJS) -lkernel32 -lgcc
 
 # LZ32.DLL: expanding files packed by COMPRESS.EXE (SZDD), for the
 # installers of the time; process memory, its handle table is per process

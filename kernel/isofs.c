@@ -12,6 +12,10 @@
  * same basis (our choice); 8.3 names in mixed case ("Dune") get their
  * upper-case form ("DUNE"). The volume is read only.
  *
+ * An audio disc is a volume too, as Windows 98 shows it: "Audio CD" with a
+ * 44-byte file "Track01.cda" for each audio track, made here from the
+ * drive's table of contents.
+ *
  * Blocks are read through IOS (ios_vrp_io) on the volume's VRP; a few
  * recent ones are kept. */
 #include "kernel.h"
@@ -21,7 +25,14 @@
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
 
 #define BLK 2048
-#define MAX_VOL 4
+#define MAX_VOL 8
+#define MAX_TRACKS 99
+#define CDA 0x80000000u             /* the "extent" of an audio track's file: this, and the track's index */
+#define CDA_SIZE 44
+/* the longest name Windows 98 reports for a CD: with Joliet, without it */
+#define JOLIET_NAME 110
+#define ISO_NAME 221
+#define E_READ 0x1E                 /* a file's disc is out or unreadable: ERROR_READ_FAULT */
 #define NCACHE 8
 #define RUN 16                      /* blocks read at once into the bounce buffer */
 
@@ -30,7 +41,11 @@ struct ivol {
     u32 drive, used, joliet, blocks;
     u32 root, rootlen;              /* the root directory's extent and size */
     u16 label[33];
+    u32 desc, sum[2];               /* the volume descriptor that gave the names, and its check sums */
     u32 gen;                        /* a new mount: cached blocks of the old one are stale */
+    u32 ntr;                        /* an audio disc: its tracks, and the track after them */
+    u32 start[MAX_TRACKS + 1];      /* where they start: blocks from 00:02:00 */
+    u8 num[MAX_TRACKS], data[MAX_TRACKS];
 };
 static struct ivol vols[MAX_VOL];
 static u32 gen_next = 1;
@@ -41,6 +56,44 @@ static struct cblk {
 } cache[NCACHE];
 static u32 age_now;
 static u8 *bounce;
+
+static void sums(const u8 *b, u32 *sum)
+{
+    u32 c[4] = { 0 }, x = 0;
+    for (u32 i = 0; i < BLK; i++) {
+        c[i & 3] += b[i];
+        x = (x << 5 | x >> 27) ^ b[i];
+    }
+    sum[0] = (c[3] & 0xFF) << 24 | (c[2] & 0xFF) << 16 | (c[1] & 0xFF) << 8 | (c[0] & 0xFF);
+    sum[1] = x;
+}
+
+/* Blocks from the drive. When the disc may have changed (the VRP says so)
+ * the volume's descriptor is looked at first: another disc's blocks are
+ * never taken for this one's. A volume still being mounted has nothing to
+ * compare with. */
+static int rd(struct ivol *v, u32 lba, u32 n, void *buf)
+{
+    for (u32 t = 0; t < 3; t++) {
+        if (v->used && (v->vrp->event_flags & VRP_ef_media_uncertain)) {
+            static u8 d[BLK];
+            u32 s[2];
+            v->vrp->event_flags &= ~(VRP_ef_media_changed | VRP_ef_media_uncertain);
+            if (ios_vrp_io(v->vrp, v->desc, 1, d, 0) && ios_vrp_io(v->vrp, v->desc, 1, d, 0))
+                s[0] = ~v->sum[0];
+            else
+                sums(d, s);
+            if (s[0] != v->sum[0] || s[1] != v->sum[1]) {
+                v->vrp->event_flags |= VRP_ef_media_changed | VRP_ef_media_uncertain;
+                return -1;
+            }
+            v->vrp->event_flags &= ~(VRP_ef_media_changed | VRP_ef_media_uncertain);
+        }
+        if (!ios_vrp_io(v->vrp, lba, n, buf, 0))
+            return 0;               /* else once more: a new disc answers "changed" first */
+    }
+    return -1;
+}
 
 /* one block of the volume, through the cache; NULL if it cannot be read */
 static const u8 *block(struct ivol *v, u32 lba)
@@ -57,8 +110,8 @@ static const u8 *block(struct ivol *v, u32 lba)
     if (!c->data && !(c->data = heap_alloc(BLK, 0)))
         return NULL;
     c->gen = 0;
-    if (ios_vrp_io(v->vrp, lba, 1, c->data, 0) && ios_vrp_io(v->vrp, lba, 1, c->data, 0))
-        return NULL;                /* once more: a new disc answers "changed" first */
+    if (rd(v, lba, 1, c->data))
+        return NULL;
     c->gen = v->gen;
     c->lba = lba;
     c->age = ++age_now;
@@ -177,6 +230,59 @@ static int ueq(const u16 *a, const u16 *b)
     return *a == *b;
 }
 
+/* --------------------------------------------------------- audio discs */
+
+u32 atapi_toc(u32 i, void *buf, u32 len);   /* ata.c (kfs.h has other names of this file's) */
+
+/* the drive's table of contents (READ TOC, Red Book addresses): 0, or -1 */
+static int read_toc(struct ivol *v)
+{
+    static u8 b[4 + 8 * (MAX_TRACKS + 1)];
+    int i = ios_drive_atapi(v->drive);
+    if (i < 0 || atapi_toc((u32)i, b, sizeof b))
+        return -1;
+    u32 len = ((u32)b[0] << 8 | b[1]) + 2, n = 0;
+    for (u32 o = 4; o + 8 <= len && o + 8 <= sizeof b && n <= MAX_TRACKS; o += 8) {
+        u32 f = ((u32)b[o + 5] * 60 + b[o + 6]) * 75 + b[o + 7];
+        v->start[n] = f >= 150 ? f - 150 : 0;
+        if (b[o + 2] == 0xAA) {
+            v->ntr = n;
+            return n ? 0 : -1;
+        }
+        if (n == MAX_TRACKS)
+            break;
+        v->num[n] = b[o + 2];
+        v->data[n++] = (b[o + 1] & 4) != 0;
+    }
+    return -1;
+}
+
+static u32 red_book(u32 frames)     /* frame, second, minute, 0 in memory */
+{
+    return frames / 4500 << 16 | frames / 75 % 60 << 8 | frames % 75;
+}
+
+/* An audio disc's serial number: its tracks' start addresses added up,
+ * and for one or two tracks the disc's length in frames too. */
+static u32 cda_serial(const struct ivol *v)
+{
+    u32 s = 0;
+    for (u32 i = 0; i < v->ntr; i++)
+        s += red_book(v->start[i] + 150);
+    return v->ntr < 3 ? s + v->start[v->ntr] - v->start[0] : s;
+}
+
+/* the file of a track: RIFF "CDDA" with a chunk "fmt " */
+static void cda_file(const struct ivol *v, u32 i, u8 *out)
+{
+    u32 at = v->start[i], n = v->start[i + 1] - at;
+    u32 w[CDA_SIZE / 4] = {
+        0x46464952, CDA_SIZE - 8, 0x41444443, 0x20746D66, 24,
+        1 | (u32)v->num[i] << 16, cda_serial(v), at, n, red_book(at + 150), red_book(n),
+    };
+    memcpy(out, w, sizeof w);
+}
+
 /* ------------------------------------------------------- directories */
 
 /* Walks a directory's records: the callback sees each one (not "." and
@@ -185,10 +291,33 @@ static int ueq(const u16 *a, const u16 *b)
  * block cannot be read. */
 typedef int (*visit_fn)(struct rec *e, const u16 *alias, void *ctx);
 
+static int walk_tracks(struct ivol *v, visit_fn fn, void *ctx)
+{
+    for (u32 i = 0; i < v->ntr; i++) {
+        struct rec e = { CDA | i, CDA_SIZE, 0x01, 0, CDA_SIZE, { 0 }, 11 };
+        u16 alias[13] = { 0 };
+        static const char name[] = "Track00.cda";
+        if (v->data[i])
+            continue;
+        for (u32 k = 0; name[k]; k++)
+            e.name[k] = (u8)name[k];
+        e.name[5] = (u16)('0' + v->num[i] / 10);
+        e.name[6] = (u16)('0' + v->num[i] % 10);
+        for (u32 k = 0; k < e.n; k++)
+            alias[k] = up(e.name[k]);
+        int r = fn(&e, alias, ctx);
+        if (r)
+            return r;
+    }
+    return 0;
+}
+
 static int walk_dir(struct ivol *v, u32 extent, u32 size, visit_fn fn, void *ctx)
 {
     struct rec e;
     u16 alias[13];
+    if (v->ntr)
+        return walk_tracks(v, fn, ctx);
     /* aliases: the earlier names' bases in this directory */
     static struct { u16 b6[7], ext[4]; } seen[256];
     u32 nseen = 0;
@@ -326,6 +455,14 @@ static int f_read(struct ioreq *ir)
         n = 0;
     else if (n > f->size - pos)
         n = f->size - pos;
+    if (f->extent & CDA) {
+        u8 b[CDA_SIZE];
+        cda_file(f->v, f->extent & ~CDA, b);
+        memcpy((void *)ir->data, b + pos, n);
+        ir->length = n;
+        ir->pos = pos + n;
+        return 0;
+    }
     if (n && !bounce && !(bounce = heap_alloc(RUN * BLK, 0)))
         return fail(ir, E_NOMEM);
     while (done < n) {
@@ -336,14 +473,14 @@ static int f_read(struct ioreq *ir)
         if (nb == 1) {
             const u8 *b = block(f->v, f->extent + s);
             if (!b)
-                return fail(ir, E_NOTREADY);
+                return fail(ir, E_READ);
             k = BLK - o;
             if (k > n - done)
                 k = n - done;
             memcpy((u8 *)ir->data + done, b + o, k);
         } else {
-            if (ios_vrp_io(f->v->vrp, f->extent + s, nb, bounce, 0))
-                return fail(ir, E_NOTREADY);
+            if (rd(f->v, f->extent + s, nb, bounce))
+                return fail(ir, E_READ);
             k = nb * BLK - o;
             if (k > n - done)
                 k = n - done;
@@ -374,7 +511,7 @@ void isofs_probe(u32 fh, u32 pos, u32 n)
 {
     struct fil *f = (struct fil *)fh;
     int i = ios_drive_atapi(f->v->drive);
-    if (i < 0 || pos >= f->size)
+    if (i < 0 || pos >= f->size || (f->extent & CDA))
         return;
     if (n > f->size - pos)
         n = f->size - pos;
@@ -506,7 +643,7 @@ static int find_next(struct ioreq *ir)
         if ((s->attr & 0x08) && s->v->label[0] && attr_ok(s->attr, 0x08)) {
             struct w32find *fd = (struct w32find *)ir->data;
             memset(fd, 0, sizeof *fd);
-            fd->attr = 0x08;
+            fd->attr = 0x09;
             memcpy(fd->name, s->v->label, sizeof s->v->label);
             return 0;
         }
@@ -641,32 +778,94 @@ static int v_diskinfo(struct ioreq *ir)
     return 0;
 }
 
+static int v_query(struct ioreq *ir)
+{
+    if (ir->options != 2)
+        return fail(ir, 1);
+    static const u16 name[] = { 'C', 'D', 'F', 'S', 0 };
+    if (ir->data && ir->length >= sizeof name)
+        memcpy((void *)ir->data, name, sizeof name);
+    struct ivol *v = (struct ivol *)ir->rh;
+    ir->length = 260u << 16 | (v->joliet ? JOLIET_NAME : ISO_NAME);
+    ir->options = v->joliet ? 0x4004 : 0x4000;      /* long names, Unicode on the disk */
+    return 0;
+}
+
+/* IFSMgr is done with the volume */
+static int v_disconnect(struct ioreq *ir)
+{
+    ((struct ivol *)ir->rh)->used = 0;
+    return 0;
+}
+
 static int v_denied(struct ioreq *ir) { return fail(ir, E_ACC); }
 static int v_nofunc(struct ioreq *ir) { return fail(ir, 1); }
 
 static const struct volfunc volfuncs = {
     IFS_VERSION, IFS_REVISION, 15,
     { (u32)v_denied, (u32)v_dir, (u32)v_attrib, (u32)f_ok, (u32)v_diskinfo, (u32)v_open, (u32)v_denied,
-      (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
+      (u32)v_nofunc, (u32)v_query, (u32)v_disconnect, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
       (u32)v_findopen, (u32)v_nofunc },
 };
 
 /* -------------------------------------------------------------- mounting */
 
+static struct ivol *vol_new(void)
+{
+    for (u32 i = 0; i < MAX_VOL; i++)
+        if (!vols[i].used)
+            return &vols[i];
+    return NULL;
+}
+
+/* a disc that was here before */
+static int known(struct ioreq *ir, const struct ivol *v)
+{
+    for (u32 i = 0; i < MAX_VOL; i++)
+        if (vols[i].used && vols[i].drive == v->drive && vols[i].desc == v->desc &&
+            vols[i].sum[0] == v->sum[0] && vols[i].sum[1] == v->sum[1]) {
+            ir->rh = (u32)vols[i].vrp;
+            return fail(ir, ERROR_IFSVOL_EXISTS);
+        }
+    return 0;
+}
+
+/* The drive's disc as an audio disc: 0 when it is one, with the answer in
+ * ir (a volume that is known already has ir_error set), or -1. */
+static int cda_mount(struct ioreq *ir, struct ivol *v)
+{
+    int audio = 0;
+    if (read_toc(v))
+        return -1;
+    for (u32 i = 0; i < v->ntr; i++) {
+        audio |= !v->data[i];
+        v->sum[1] = (v->sum[1] << 5 | v->sum[1] >> 27) ^ v->start[i + 1];
+    }
+    if (!audio)
+        return -1;
+    v->sum[0] = cda_serial(v);
+    if (known(ir, v))
+        return 0;
+    v->blocks = v->start[v->ntr];
+    static const char label[] = "Audio CD";
+    for (u32 i = 0; label[i]; i++)
+        v->label[i] = (u8)label[i];
+    v->used = 1;
+    ir->error = 0;
+    ir->rh = (u32)v;
+    ir->aux1 = (u32)&volfuncs;
+    kprintf("isofs: %c: audio disc, %u tracks\n", 'A' + v->drive, v->ntr);
+    return 0;
+}
+
 static int iso_mount(struct ioreq *ir)
 {
-    if (ir->flags != 0)             /* IR_FSD_MOUNT only; unmounting needs nothing */
+    if (ir->flags != 0)             /* IR_FSD_MOUNT only: rd() verifies, v_disconnect frees */
         return 0;
     struct vrp *vr = (struct vrp *)ir->aux1;
     if (!vr || vr->block_size != BLK || !ios_drive_cd(ir->aux2))
         return fail(ir, 1);
-    struct ivol *v = NULL;
-    for (u32 i = 0; i < MAX_VOL; i++)
-        if (vols[i].used && vols[i].drive == ir->aux2)
-            v = &vols[i];           /* the drive's last disc: replaced */
-    for (u32 i = 0; i < MAX_VOL && !v; i++)
-        if (!vols[i].used)
-            v = &vols[i];
+    struct ivol *v = vol_new();
     if (!v)
         return fail(ir, E_NOMEM);
     memset(v, 0, sizeof *v);
@@ -674,12 +873,14 @@ static int iso_mount(struct ioreq *ir)
     v->drive = ir->aux2;
     v->gen = gen_next++;
     u32 pvd = 0, svd = 0;
+    int e = 1;                      /* not ISO 9660 */
     for (u32 lba = 16; lba < 16 + 32; lba++) {
         const u8 *b = block(v, lba);
-        if (!b)
-            return fail(ir, E_NOTREADY);
-        if (b[1] != 'C' || b[2] != 'D' || b[3] != '0' || b[4] != '0' || b[5] != '1')
-            return fail(ir, 1);     /* not ISO 9660 */
+        if (!b || b[1] != 'C' || b[2] != 'D' || b[3] != '0' || b[4] != '0' || b[5] != '1') {
+            e = b ? 1 : E_NOTREADY;
+            pvd = 0;
+            break;
+        }
         if (b[0] == 255)
             break;
         if (b[0] == 1 && !pvd)
@@ -688,10 +889,14 @@ static int iso_mount(struct ioreq *ir)
             svd = lba;
     }
     if (!pvd)
-        return fail(ir, 1);
+        return cda_mount(ir, v) ? fail(ir, e) : ir->error;
     const u8 *b = block(v, svd ? svd : pvd);
     if (!b || (u32)(b[128] | b[129] << 8) != BLK)
         return fail(ir, 1);         /* logical blocks of 2048 bytes only */
+    v->desc = svd ? svd : pvd;
+    sums(b, v->sum);
+    if (known(ir, v))
+        return ir->error;
     v->joliet = svd != 0;
     v->blocks = le32(b + 80);
     v->root = le32(b + 156 + 2);
@@ -717,7 +922,7 @@ static int iso_mount(struct ioreq *ir)
 static struct ivol *drive_vol(u32 d)
 {
     for (u32 i = 0; i < MAX_VOL; i++)
-        if (vols[i].used && vols[i].drive == d)
+        if (vols[i].used && vols[i].drive == d && ios_vrp_current(vols[i].vrp))
             return &vols[i];
     return NULL;
 }
@@ -758,6 +963,31 @@ void isofs_probe_blocks(u32 d, u32 lba, u32 n)
             kio_miss(KIO_CD + (u32)i, lba + k, v->blocks - (lba + k));
             return;
         }
+}
+
+/* The serial number Windows 98 gives a CD: the volume descriptor's bytes
+ * added up in four columns, the Joliet descriptor's when there is one. 0:
+ * not an ISO 9660 disc. */
+u32 iso_serial(struct vrp *vr)
+{
+    for (u32 i = 0; i < MAX_VOL; i++)
+        if (vols[i].used && vols[i].vrp == vr)
+            return vols[i].sum[0];
+    u32 sum[2] = { 0 };
+    u8 *b = heap_alloc(BLK, 0);
+    for (u32 lba = 16; b && lba < 16 + 32; lba++) {
+        if (ios_vrp_io(vr, lba, 1, b, 0) || b[1] != 'C' || b[2] != 'D' || b[3] != '0' || b[4] != '0' ||
+            b[5] != '1' || b[0] == 255)
+            break;
+        int joliet = b[0] == 2 && b[88] == '%' && b[89] == '/' && (b[90] == '@' || b[90] == 'C' || b[90] == 'E');
+        if (joliet || (b[0] == 1 && !sum[0]))
+            sums(b, sum);
+        if (joliet)
+            break;
+    }
+    if (b)
+        heap_free(b);
+    return sum[0];
 }
 
 void isofs_init(void)

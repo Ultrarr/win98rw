@@ -741,7 +741,7 @@ EXPORT BOOL WINAPI DeleteObject(HGDIOBJ h)
         if (o->u.brush.own && o->u.brush.pattern)
             DeleteObject(o->u.brush.pattern);
         break;
-    case O_PAL: mem_free(o->u.pal->map15); mem_free(o->u.pal); break;
+    case O_PAL: mem_free(o->u.pal->map15); mem_free(o->u.pal->bg_map15); mem_free(o->u.pal); break;
     case O_RGN: mem_free(o->u.rgn); break;
     }
     obj_free(o);
@@ -841,7 +841,13 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
 }
 EXPORT int WINAPI GetObjectW(HGDIOBJ h, int n, void *out) { return GetObjectA(h, n, out); }
 
-EXPORT BOOL WINAPI UnrealizeObject(HGDIOBJ h) { return obj_get(h, 0) != NULL; }
+EXPORT BOOL WINAPI UnrealizeObject(HGDIOBJ h)
+{
+    struct gobj *o = obj_get(h, 0);
+    if (o && o->type == O_PAL)
+        o->u.pal->realized = 0;             /* the next RealizePalette counts its entries again */
+    return o != NULL;
+}
 EXPORT BOOL WINAPI GdiFlush(void)
 {
     if (bank_dirty)
@@ -1211,6 +1217,7 @@ EXPORT HPALETTE WINAPI SelectPalette(HDC h, HPALETTE p, BOOL bg)
         return NULL;
     HPALETTE o = d->pal;
     d->pal = p;
+    d->pal_bg = bg != 0;
     return o;
 }
 
@@ -1221,75 +1228,220 @@ int pal_nostatic(void)
     return nostatic;
 }
 EXPORT DWORD W98RW_GdiPalettePid;    /* who put colours into the hardware palette last (USER32 reads it) */
+static HPALETTE pal_cur;             /* the palette realized last */
 
 static void pal_changed(struct gpal *p)
 {
     mem_free(p->map15);
     p->map15 = NULL;
+    p->mapped = p->realized = p->bg_mapped = 0;
 }
 
-/* The screen index colour c has in a DC with palette hp selected, as if hp
- * were realized: the nearest of the static colours and of hp's entries
- * where RealizePalette puts them. Windows matches the colours of a DIB to
- * the DC's logical palette this way, so a program that converts its
- * bitmaps before it realizes its palette (Winamp) gets them right. ~0 for
- * the default palette. */
-/* Where logical entry i of p goes in the hardware palette: a PC_EXPLICIT
- * entry names a hardware entry itself; an entry with exactly a static
- * colour (black, white...) uses that static entry, as Windows matches it
- * unless PC_NOCOLLAPSE or PC_RESERVED says to keep it apart; the others
- * go to entry first + i. InstallShield 5 realizes a palette of the static
- * colours and black for its full-screen window: it must not wipe the
- * picture's colours that its wizard panel realized. */
-static int pal_slot(const struct gpal *p, int i, int first)
+/* The places of a logical palette's entries in the hardware palette, as
+ * Windows 98 SE gives them (docs/cleanroom/palette-colours.md, PALPROBE
+ * /R): entry by entry, a PC_EXPLICIT entry names a hardware entry itself;
+ * one with exactly a static colour (black, white...) or the colour of an
+ * earlier entry shares that place unless PC_NOCOLLAPSE or PC_RESERVED
+ * says to keep it apart; the others take the next free place from 10 to
+ * 245 (1 to 254 without static colours). When no place is left an entry
+ * takes the nearest colour there is, a PC_RESERVED one entry 0. A palette
+ * laid out like the hardware's keeps every entry's number, and
+ * InstallShield 5's palette of static colours and black does not wipe
+ * what its wizard panel realized. */
+#define PAL_OWN 1               /* pal_place: the entry's colour goes into the hardware palette */
+
+static u32 pe_rgb(const PALETTEENTRY *e) { return (u32)RGB(e->peRed, e->peGreen, e->peBlue); }
+static u32 rq_rgb(const RGBQUAD *q) { return (u32)RGB(q->rgbRed, q->rgbGreen, q->rgbBlue); }
+static int pal_is_static(int j) { return nostatic ? j == 0 || j == 255 : j < 10 || j >= 246; }
+
+static void place(const struct gpal *p, u8 *used, u32 *hw, u8 *slot, u8 *own)
 {
-    const PALETTEENTRY *e = &p->e[i];
-    if (e->peFlags & PC_EXPLICIT)
-        return (e->peRed | e->peGreen << 8) & 0xFF;
-    if (!nostatic && !(e->peFlags & (PC_NOCOLLAPSE | PC_RESERVED)))
-        for (int k = 0; k < 20; k++) {
-            int j = k < 10 ? k : 236 + k;
-            if (screen_pal[j].rgbRed == e->peRed && screen_pal[j].rgbGreen == e->peGreen &&
-                screen_pal[j].rgbBlue == e->peBlue)
-                return j;
+    /* hash chains of the hardware entries that can be shared */
+    short head[64], next[256];
+    memset(head, 0xFF, sizeof head);
+#define PAL_HASH(c) (((c) ^ (c) >> 7 ^ (c) >> 14) & 63)
+    for (int j = 255; j >= 0; j--) {
+        if (!used[j])
+            continue;
+        u32 c = hw[j] = rq_rgb(&screen_pal[j]);
+        next[j] = head[PAL_HASH(c)];
+        head[PAL_HASH(c)] = (short)j;
+    }
+    int free_at = 0, left = 0;
+    u8 late[256];
+    for (int i = 0; i < p->n; i++) {
+        const PALETTEENTRY *e = &p->e[i];
+        u32 c = pe_rgb(e);
+        own[i] = 0;
+        if (e->peFlags & PC_EXPLICIT) {
+            slot[i] = e->peRed;
+            continue;
         }
-    return first + i;
+        if (!(e->peFlags & (PC_NOCOLLAPSE | PC_RESERVED))) {
+            int j = head[PAL_HASH(c)];
+            while (j >= 0 && hw[j] != c)
+                j = next[j];
+            if (j >= 0) {
+                slot[i] = (u8)j;
+                continue;
+            }
+        }
+        while (free_at < 256 && used[free_at])
+            free_at++;
+        if (free_at == 256) {
+            slot[i] = 0;
+            if (!(e->peFlags & PC_RESERVED))
+                late[left++] = (u8)i;
+            continue;
+        }
+        int j = free_at;
+        used[j] = 1;
+        hw[j] = c;
+        slot[i] = (u8)j;
+        own[i] = PAL_OWN;
+        if (!(e->peFlags & PC_RESERVED)) {
+            next[j] = head[PAL_HASH(c)];
+            head[PAL_HASH(c)] = (short)j;
+        }
+    }
+    for (int k = 0; k < left; k++) {
+        const PALETTEENTRY *e = &p->e[late[k]];
+        u32 bd = ~0u;
+        for (int j = 0; j < 256 && bd; j++) {
+            if (!used[j])
+                continue;
+            int dr = e->peRed - (int)GetRValue(hw[j]), dg = e->peGreen - (int)GetGValue(hw[j]);
+            int db = e->peBlue - (int)GetBValue(hw[j]);
+            u32 d = (u32)(dr * dr + dg * dg + db * db);
+            if (d < bd) { bd = d; slot[late[k]] = (u8)j; }
+        }
+    }
 }
 
-u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
+/* the places in the foreground: only the static colours are taken */
+static void pal_place(struct gpal *p)
 {
-    struct gpal *p = hp && hp != stock(DEFAULT_PALETTE) ? pal(hp) : NULL;
+    if (p->mapped && p->map_nostatic == nostatic) {
+        if (p->map_gen == screen_pal_gen)
+            return;
+        /* the hardware palette changed: do the static colours differ? */
+        int same = 1;
+        for (int j = 0; j < 256 && same; j++)
+            if (pal_is_static(j))
+                same = rq_rgb(&screen_pal[j]) == p->hw[j];
+        p->map_gen = screen_pal_gen;
+        if (same)
+            return;
+        mem_free(p->map15);
+        p->map15 = NULL;
+    }
+    u8 used[256];
+    for (int j = 0; j < 256; j++)
+        used[j] = (u8)pal_is_static(j);
+    place(p, used, p->hw, p->slot, p->own);
+    p->mapped = 1;
+    p->map_nostatic = nostatic;
+    p->map_gen = screen_pal_gen;
+}
+
+/* The screen index colour c has in DC d, as if its palette were realized: the nearest of hp's entries where RealizePalette puts
+ * them. Windows matches the colours of a DIB to the DC's logical palette
+ * this way, so a program that converts its bitmaps before it realizes its
+ * palette (Winamp) gets them right. ~0 for the default palette. */
+u32 pal_screen_index(const struct dc *d, COLORREF c)
+{
+    struct gpal *p = d->pal && d->pal != stock(DEFAULT_PALETTE) ? pal(d->pal) : NULL;
     if (!p || !p->n)
         return ~0u;
-    int first = nostatic ? 0 : 10, n = imin(p->n, nostatic ? 256 : 236);
+    pal_place(p);
+    int bg = d->pal_bg && p->bg_mapped && d->s->is_screen;
+    const u8 *slot = bg ? p->bg_slot : p->slot;
+    u8 **map = bg ? &p->bg_map15 : &p->map15;
     if (c & 0x01000000)                     /* PALETTEINDEX */
-        return (u32)pal_slot(p, (int)(c & 0xFFFF) < n ? (int)(c & 0xFFFF) : 0, first);   /* past the end: entry 0, as SE */
+        return slot[(int)(c & 0xFFFF) < p->n ? (int)(c & 0xFFFF) : 0];   /* past the end: entry 0, as SE */
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
     u32 key = (u32)(r >> 3) << 10 | (u32)(g >> 3) << 5 | (u32)(b >> 3);
-    if (!p->map15 && !(p->map15 = mem_alloc(32768 + 4096)))
+    if (!*map && !(*map = mem_alloc(32768 + 4096)))
         return (u32)screen_index(c & 0xFFFFFF);
-    u8 *ok = p->map15 + 32768;
+    u8 *ok = *map + 32768;
     if (ok[key >> 3] & (1 << (key & 7)))
-        return p->map15[key];
+        return (*map)[key];
     /* Windows 98 SE (PALPROBE /B): the nearest entry of the logical
      * palette alone, never a static colour, by plain distance from the
      * middle of the colour's 15-bit cell; the first entry on a tie */
     r = (r & 0xF8) | 4; g = (g & 0xF8) | 4; b = (b & 0xF8) | 4;
     u32 bd = ~0u;
     int best = 0;
-    for (int i = 0; i < n && bd; i++) {
+    for (int i = 0; i < p->n && bd; i++) {
         int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
         u32 d = (u32)(dr * dr + dg * dg + db * db);
-        if (d < bd) { bd = d; best = pal_slot(p, i, first); }
+        if (d < bd) { bd = d; best = slot[i]; }
     }
-    p->map15[key] = (u8)best;
+    (*map)[key] = (u8)best;
     ok[key >> 3] |= (u8)(1 << (key & 7));
     return (u32)best;
 }
 
-/* the selected palette goes into the hardware palette: entries 10-245
- * (0-255 after SetSystemPaletteUse(SYSPAL_NOSTATIC)), or where an entry
- * is already, as Windows does for the foreground window */
+/* the entries of q that differ from the hardware palette go there: the DAC
+ * and the colour caches stay as they are when nothing changes (programs
+ * realize their palette at every paint) */
+static void pal_load(const RGBQUAD *q)
+{
+    int lo = 0, hi = 255;
+    while (lo < 256 && !memcmp(&q[lo], &screen_pal[lo], sizeof q[0])) lo++;
+    if (lo == 256)
+        return;
+    while (!memcmp(&q[hi], &screen_pal[hi], sizeof q[0])) hi--;
+    disp_set_pal(lo, hi - lo + 1, &q[lo]);
+    W98RW_GdiPalettePid = GetCurrentProcessId();
+}
+
+/* The places in the hardware palette that belong to the palette in the
+ * foreground (or DirectDraw's) and to those realized behind it since: a
+ * palette in the background never changes them. */
+static u8 claimed[256];
+
+void pal_claim(int all) { memset(claimed, all, sizeof claimed); }
+
+/* A palette selected with bForceBackground (Smacker realizes a black one
+ * so): its entries share the colours that are there and take only places
+ * that belong to nobody. The number of entries whose place changed. */
+static UINT realize_behind(struct gpal *p)
+{
+    if (p->bg_mapped && p->bg_gen == screen_pal_gen)
+        return 0;
+    u8 used[256], slot[256], own[256];
+    u32 hw[256];
+    for (int j = 0; j < 256; j++)
+        used[j] = (u8)(claimed[j] || pal_is_static(j));
+    place(p, used, hw, slot, own);
+    if (!p->bg_mapped) {
+        if (p->realized)
+            memcpy(p->bg_slot, p->slot, sizeof p->bg_slot);
+        else
+            memset(p->bg_slot, 0, sizeof p->bg_slot);
+    }
+    RGBQUAD q[256];
+    memcpy(q, screen_pal, sizeof q);
+    UINT n = 0;
+    for (int i = 0; i < p->n; i++) {
+        n += slot[i] != p->bg_slot[i];
+        p->bg_slot[i] = slot[i];
+        if (own[i]) {
+            claimed[slot[i]] = 1;
+            q[slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+        }
+    }
+    pal_load(q);
+    mem_free(p->bg_map15);
+    p->bg_map15 = NULL;
+    p->bg_mapped = 1;
+    p->bg_gen = screen_pal_gen;
+    return n;
+}
+
+/* the selected palette goes into the hardware palette, each entry where
+ * pal_place puts it, as Windows does for the foreground window */
 EXPORT UINT WINAPI RealizePalette(HDC h)
 {
     DC_OR(GDI_ERROR);
@@ -1303,23 +1455,23 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
      * under its wizard panel, whose picture keeps its colours) */
     if (d->hwnd && in_foreground && !in_foreground(d->hwnd))
         return 0;
+    if (d->pal_bg)
+        return d->s->is_screen ? realize_behind(p) : 0;
+    pal_place(p);
     RGBQUAD q[256];
-    int first = nostatic ? 0 : 10, max = nostatic ? 256 : 236;
-    int n = imin(p->n, max);
-    for (int i = 0; i < n; i++) {
-        if (pal_slot(p, i, first) != first + i) {
-            q[i] = screen_pal[first + i];   /* it lands elsewhere: this hardware entry stays */
-            continue;
-        }
-        q[i].rgbRed = p->e[i].peRed; q[i].rgbGreen = p->e[i].peGreen; q[i].rgbBlue = p->e[i].peBlue; q[i].rgbReserved = 0;
-    }
-    /* programs realize their palette at every paint: the DAC and the
-     * colour caches stay as they are when nothing changes */
-    if (memcmp(&screen_pal[first], q, (unsigned)n * sizeof q[0])) {
-        disp_set_pal(first, n, q);
-        W98RW_GdiPalettePid = GetCurrentProcessId();
-    }
-    return (UINT)p->n;              /* every entry of the logical palette, as Windows 98 SE */
+    memcpy(q, screen_pal, sizeof q);
+    memset(claimed, 0, sizeof claimed);
+    for (int i = 0; i < p->n; i++)
+        if (p->own[i])
+            claimed[p->slot[i]] = 1, q[p->slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+    pal_load(q);
+    p->map_gen = screen_pal_gen;    /* only its own entries changed, no static colour */
+    pal_cur = d->pal;
+    /* the number of entries placed: every entry the first time and after a
+     * change of the palette, none when their places are known already */
+    int n = p->realized ? 0 : p->n;
+    p->realized = 1;
+    return (UINT)n;
 }
 
 /* USER32, when process pid ends: if it was the last to put its colours
@@ -1332,6 +1484,7 @@ EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
         return 0;
     W98RW_GdiPalettePid = 0;
     nostatic = 0;
+    memset(claimed, 0, sizeof claimed);
     if (!screen.pal_is_screen || screen.bpp != 8)
         return 0;
     disp_default_pal();
@@ -1340,7 +1493,20 @@ EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
 EXPORT UINT WINAPI SetSystemPaletteUse(HDC h, UINT u)
 {
     UINT o = nostatic ? SYSPAL_NOSTATIC : SYSPAL_STATIC;
-    nostatic = u == SYSPAL_NOSTATIC;
+    int on = u == SYSPAL_NOSTATIC;
+    if (nostatic && !on && screen.pal_is_screen && screen.bpp == 8) {
+        /* the static colours come back at once, as on Windows 98 SE */
+        RGBQUAD q[256], s[256];
+        disp_static_pal(s);
+        memcpy(q, screen_pal, sizeof q);
+        for (int j = 0; j < 256; j++)
+            if (j < 10 || j >= 246)
+                q[j] = s[j];
+        pal_load(q);
+    }
+    if (on != nostatic)
+        memset(claimed, 0, sizeof claimed);
+    nostatic = on;
     return o;
 }
 EXPORT UINT WINAPI GetSystemPaletteUse(HDC h) { return nostatic ? SYSPAL_NOSTATIC : SYSPAL_STATIC; }
@@ -1409,21 +1575,32 @@ EXPORT BOOL WINAPI ResizePalette(HPALETTE h, UINT n)
     pal_changed(p);
     return TRUE;
 }
-/* AnimatePalette changes realized entries in place, for palette effects */
+/* AnimatePalette changes the PC_RESERVED entries among the n, in the
+ * logical palette and, while it is the realized one, on the screen */
 EXPORT BOOL WINAPI AnimatePalette(HPALETTE h, UINT first, UINT n, const PALETTEENTRY *e)
 {
     struct gpal *p = pal(h);
-    if (!p)
+    if (!p || h == stock(DEFAULT_PALETTE))
         return FALSE;
-    SetPaletteEntries(h, first, n, e);
+    int hw = pal_cur == h && W98RW_GdiPalettePid == GetCurrentProcessId() && p->realized;
+    if (hw)
+        pal_place(p);
     RGBQUAD q[256];
-    int base = nostatic ? 0 : 10;
-    UINT k = 0;
-    for (; k < n && first + k < (UINT)p->n && base + first + k < 256; k++) {
-        q[k].rgbRed = e[k].peRed; q[k].rgbGreen = e[k].peGreen; q[k].rgbBlue = e[k].peBlue; q[k].rgbReserved = 0;
+    memcpy(q, screen_pal, sizeof q);
+    for (UINT k = 0; k < n && first + k < (UINT)p->n; k++) {
+        PALETTEENTRY *o = &p->e[first + k];
+        if (!(o->peFlags & PC_RESERVED))
+            continue;
+        *o = e[k];
+        if (hw && p->own[first + k])
+            q[p->slot[first + k]] = (RGBQUAD){ e[k].peBlue, e[k].peGreen, e[k].peRed, 0 };
     }
-    disp_set_pal(base + (int)first, (int)k, q);
-    W98RW_GdiPalettePid = GetCurrentProcessId();
+    mem_free(p->map15);
+    p->map15 = NULL;
+    if (hw) {
+        pal_load(q);
+        p->map_gen = screen_pal_gen;
+    }
     return TRUE;
 }
 EXPORT UINT WINAPI GetNearestPaletteIndex(HPALETTE h, COLORREF c)

@@ -65,6 +65,7 @@ void lfn_find_dir(const char *pat, char *key, u32 size);
 void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
 struct k32_lname { u16 n; u16 c[255]; };
+u32 name_tail(const char *name);
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 int lfn_last(const char *in, struct k32_lname *ln);
 

@@ -22,6 +22,16 @@ static BOOL path_call(u32 ax, LPCSTR name)
     return TRUE;
 }
 
+/* an empty name, or more separators at its end than Windows 98 takes
+ * there: the error it gives */
+static BOOL tail_ok(LPCSTR n, u32 most)
+{
+    if (!n || (*n && name_tail(n) <= most))
+        return TRUE;
+    SETERR(*n ? ERROR_PATH_NOT_FOUND : ERROR_BAD_PATHNAME);
+    return FALSE;
+}
+
 /* a path call to the kernel (428h op) or else to DOS (ax) */
 static BOOL path_op(u32 op, u32 ax, LPCSTR n)
 {
@@ -37,6 +47,8 @@ EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n); }
 EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
 {
     (void)sa;
+    if (!tail_ok(n, 1))
+        return FALSE;
     if (path_op(3, 0x3900, n))
         return TRUE;
     /* DOS says "access denied" for a name that exists; Win32 says so
@@ -49,6 +61,8 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
  * ERROR_CURRENT_DIRECTORY), RemoveDirectory(".") included */
 EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
 {
+    if (!tail_ok(n, 1))
+        return FALSE;
     char full[MAX_PATH], here[MAX_PATH];
     DWORD fl = n ? GetFullPathNameA(n, sizeof full, full, NULL) : 0;
     DWORD hl = GetCurrentDirectoryA(sizeof here, here);
@@ -66,7 +80,11 @@ EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
             return FALSE;
         }
     }
-    return path_op(4, 0x3A00, n);
+    if (path_op(4, 0x3A00, n))
+        return TRUE;
+    if (n && name_tail(n) && GetLastError() == ERROR_FILE_NOT_FOUND)
+        SETERR(ERROR_PATH_NOT_FOUND);
+    return FALSE;
 }
 EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
@@ -93,11 +111,13 @@ EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 
 __attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
 {
+    if (!tail_ok(name, 1))
+        return INVALID_FILE_ATTRIBUTES;
     u32 c = 0;
     int e = kio_pathop(name, 0, &c, NULL, NULL, K32_WAITS());
     if (e >= 0) {
-        if (e) {
-            SETERR(dos_err((u32)e));
+        if (e) {                    /* Windows 98: no disc in the drive is "access denied" here */
+            SETERR(e == ERROR_NOT_READY ? ERROR_ACCESS_DENIED : dos_err((u32)e));
             return INVALID_FILE_ATTRIBUTES;
         }
         c &= 0x37;
@@ -129,6 +149,8 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
     static struct k32_lname ln;
     static char nw[MAX_PATH];
     u32 lp = 0;
+    if (!tail_ok(from, 1) || !tail_ok(to, 1))
+        return FALSE;
     if (to && lfn_new(to, nw, sizeof nw, &ln) && kio_path(nw, b))
         lp = (u32)&ln;              /* to a long name */
     if (kio_path(from, a) && (lp || kio_path(to, b))) {
@@ -485,13 +507,8 @@ static BOOL disk_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
     DWORD b = 0, c = 0, d = 0, t = 0;
     if (!free_space(root, &b, &c, &d, &t, wait))
         return FALSE;
-    if (GetDriveTypeA(root) == DRIVE_CDROM) {
-        u32 bytes = b * c;
-        t = bytes >= 2048 ? (u32)((u64)t * bytes / 2048) : t;
-        b = 1;
-        c = 2048;
+    if (GetDriveTypeA(root) == DRIVE_CDROM)
         d = 0;
-    }
     if (spc) *spc = b;
     if (bps) *bps = c;
     if (freec) *freec = d;
@@ -538,13 +555,17 @@ static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
  * the first long names of a big one */
 static void find_long(struct find *f, WIN32_FIND_DATAA *fd)
 {
-    if (!f->k.lossy)
-        return;
-    WIN32_FIND_DATAA t = *fd;
-    lstrcpynA(t.cFileName, fd->cAlternateFileName, sizeof t.cAlternateFileName);
-    lfn_find_fill(f->dir, &t);
-    if (t.cAlternateFileName[0])
-        *fd = t;
+    if (!f->kio)
+        lfn_find_fill(f->dir, fd);
+    else if (f->k.lossy) {
+        WIN32_FIND_DATAA t = *fd;
+        lstrcpynA(t.cFileName, fd->cAlternateFileName, sizeof t.cAlternateFileName);
+        lfn_find_fill(f->dir, &t);
+        if (t.cAlternateFileName[0])
+            *fd = t;
+    }
+    if (!lstrcmpA(fd->cFileName, fd->cAlternateFileName))
+        fd->cAlternateFileName[0] = 0;  /* no alias but the name itself */
 }
 
 /* a search is its handle's code; the DTA is at xb + 400h during a call */
@@ -646,6 +667,8 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
     u32 wait = K32_WAITS();
     char full[KIO_PATH];
     char star[MAX_PATH];
+    if (!tail_ok(pat, 0))
+        return INVALID_HANDLE_VALUE;
     pat = win32_star(pat, star);
     if (pat && kio_path(pat, full)) {
         struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
@@ -696,7 +719,7 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
     lfn_find_dir(pat, f->dir, sizeof f->dir);
-    lfn_find_fill(f->dir, fd);
+    find_long(f, fd);
     HANDLE h = h_new(H_FIND, 0);
     if (h == INVALID_HANDLE_VALUE)
         return h;
@@ -728,7 +751,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
     }
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
-    lfn_find_fill(f->dir, fd);
+    find_long(f, fd);
     return TRUE;
 }
 
@@ -822,6 +845,37 @@ EXPORT UINT WINAPI GetTempFileNameA(LPCSTR path, LPCSTR prefix, UINT unique, LPS
             return 0;
     }
     return 0;
+}
+
+/* win98rw: a device request (MSCDEX, INT 2Fh AX=1510h) to CD-ROM drive d
+ * (0 = A:): the header of len bytes at req, and for the IOCTLs the control
+ * block of clen bytes, whose address goes into the header. Whoever answers
+ * MSCDEX's calls does it, the kernel or a file system driver such as
+ * CDFS.VXD. The status word; 8000h: no answer. WINMM's cdaudio uses it. */
+EXPORT DWORD WINAPI W98RW_CdRequest(DWORD d, BYTE *req, DWORD len, BYTE *ctl, DWORD clen)
+{
+    if (len < 13 || len > 64 || clen > 256)
+        return 0x8000;
+    struct rm r = { 0 };
+    u8 *h = xb, *c = xb + 64;
+    memcpy(h, req, len);
+    h[0] = (u8)len;
+    h[3] = h[4] = 0;
+    if (clen) {
+        memcpy(c, ctl, clen);
+        *(u16 *)(h + 14) = xb_off(c);
+        *(u16 *)(h + 16) = boot.rmseg;
+        *(u16 *)(h + 18) = (u16)clen;
+    }
+    r.eax = 0x1510;
+    r.ecx = d;
+    r.ebx = xb_off(h);
+    r.ds = r.es = boot.rmseg;
+    if (rm_int(0x2F, &r) || !(*(u16 *)(h + 3) & 0x8100))
+        return 0x8000;
+    if (clen)
+        memcpy(ctl, c, clen);
+    return *(u16 *)(h + 3);
 }
 
 /* removable (A:, B: and DOS says so), CD-ROM (MSCDEX knows it), remote
@@ -1078,10 +1132,20 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
     /* the label and serial number of a drive the kernel serves (games
      * find their CD by its label) */
     u32 drv = (u32)((root[0] | 0x20) - 'a');
+    u32 fl = FS_CASE_IS_PRESERVED, longest = 255, e;
     if (drv < 26 && (kio_drives(0) & (1u << drv))) {
         char lab[12];
         u32 b = drv, c = 0, d = 0, si = (u32)lab;
-        if (!k32_vcall(W98RW_FS_VOLUME, &b, &c, &d, &si, NULL)) {
+        if ((e = k32_vcall(W98RW_FS_VOLUME, &b, &c, &d, &si, NULL)) != 0) {
+            if (t == DRIVE_CDROM) { /* no disc */
+                if (serial)
+                    *serial = 0;
+                SETERR(dos_err(e));
+                return FALSE;
+            }
+        } else {
+            fl = d >> 16;
+            longest = si & 0xFFFF;
             int k = 11;
             while (k && (lab[k - 1] == ' ' || !lab[k - 1]))
                 k--;
@@ -1090,14 +1154,13 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
                 lstrcpynA(name, lab, (int)nname);
             if (serial && c)
                 *serial = c;
-            fat32 = d == 32;
+            fat32 = (d & 0xFFFF) == 32;
         }
     }
     if (maxlen)
-        *maxlen = 255;
+        *maxlen = longest;
     if (flags)
-        *flags = t == DRIVE_CDROM ? FS_CASE_IS_PRESERVED
-                                 : FS_CASE_IS_PRESERVED | FS_UNICODE_STORED_ON_DISK | 0x4000u;  /* the last: long name calls */
+        *flags = fl;
     if (fs && nfs)
         lstrcpynA(fs, t == DRIVE_CDROM ? "CDFS" : fat32 ? "FAT32" : "FAT", (int)nfs);
     return TRUE;

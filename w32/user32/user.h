@@ -127,6 +127,7 @@ void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void qs_mark(DWORD tid, UINT bits);
 int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
+void take_turn(void);                   /* msg.c: the program's call is over; others may run if they are due */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
@@ -164,6 +165,7 @@ void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
 void menu_bar_draw(struct wnd *w, HDC dc, const RECT *r);
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp);
+int sysmenu_no_close(HWND h);
 void menu_window_gone(struct wnd *w);
 void menu_register(void);
 void mdi_register(void);                /* mdi.c: MDICLIENT */
@@ -192,6 +194,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
 #define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA */
 INT_PTR modal_loop(HWND dlg, HWND owner);
+void dlg_show_default(HWND dlg, HWND focus);        /* the thick border goes to the button Enter presses */
 void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */
 void WINAPI W98RW_UserScreenRestored(void);

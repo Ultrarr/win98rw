@@ -903,6 +903,28 @@ them with a disassembly of KERNEL32 between `nls_open_start` and
 `nls_open_end`. The probe also runs from StartUp on Windows 98 SE, with
 its copy in `C:\`. [Results](../BENCH.md#h08b-text-conversions).
 
+### Pauses in window operations
+
+`make CPU=486 B=build images build/WNDGAP.EXE`, then `scripts/wndgap.sh`,
+about 20 s, with the settings of `callgap.sh`.
+[WNDGAP](../../tools/diskbg/wndgap.c) runs 29 USER32 operations alone and
+then next to a busy peer process: texts in an EDIT control, a list of
+1000 strings, 100 controls, whole windows, messages, text functions. For each it
+prints the time alone and in company, the longest gap of the peer and the
+lateness of a 10 ms timer. Require `WNDGAP done`. It also runs from StartUp on
+Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#h08c-sendmessage).
+
+GUITEST checks 242–245 ([sends.c](../../tests/guitest/sends.c)) run next to a
+computing thread and one that wakes every millisecond. A program that only sends
+messages has to let the first one run. Then come 20 rounds of sends six deep between two
+windows, a window destroyed by its own message, a handle used again, a
+send back from another thread, a timeout whose late answer must not
+reach the next send, and two threads that send to each other at once. The
+order and results are compared with fixed ones, which Windows 98 SE gives too:
+`make build/SENDTEST.EXE` builds these checks alone, since GUITEST does not
+load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
+every return from `SendMessage`. Require `test-user32` to pass with it.
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.

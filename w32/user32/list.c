@@ -113,7 +113,7 @@ static int sorted_pos(struct wnd *w, const char *s)
     return lo;
 }
 
-static void remove_at(struct wnd *w, int i)
+static void drop_at(struct wnd *w, int i)
 {
     struct lb *l = L(w);
     if (w->parent && w->parent != desktop && !has_strings(w)) {
@@ -126,6 +126,10 @@ static void remove_at(struct wnd *w, int i)
     if (l->cur == i) l->cur = -1;
     else if (l->cur > i) l->cur--;
     if (l->top >= l->n) l->top = imax(l->n - 1, 0);
+}
+static void remove_at(struct wnd *w, int i)
+{
+    drop_at(w, i);
     InvalidateRect(w->h, NULL, FALSE);
     bars(w);
 }
@@ -279,7 +283,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCDESTROY:
         if (l) {
             while (l->n)
-                remove_at(w, l->n - 1);
+                drop_at(w, l->n - 1);
             mem_free(l->it);
             mem_free(l);
         }
@@ -397,10 +401,11 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         remove_at(w, (int)wp);
         return l->n;
     case LB_RESETCONTENT:
-        while (l->n)
-            remove_at(w, l->n - 1);
+        while (l->n)                /* the window and its bar once, not for each string */
+            drop_at(w, l->n - 1);
         l->cur = -1;
         l->top = 0;
+        InvalidateRect(h, NULL, FALSE);
         bars(w);
         return 0;
     case LB_GETCOUNT:

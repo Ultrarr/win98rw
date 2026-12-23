@@ -47,7 +47,9 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    once in a shared area with a shared heap. Each Win32 thread is a
    thread of the DPMI host with its own registers, FPU state and TEB.
    Threads are preempted on the timer (20 ms quantum), but only in
-   program code: the system DLLs need no locks. The one exception is the loop
+   program code: the system DLLs need no locks. A quantum that ends inside a DLL
+   is made up for when `SendMessage` returns to the program (vendor API 327h, `take_turn`
+   in `w32/user32/msg.c`). The one exception is the loop
    of `MultiByteToWideChar` and `WideCharToMultiByte` when a program calls
    them, which reads constant tables and touches the program's memory only
    (vendor API 325h, `ct_open` in `kernel/dpmi/threads.inc`).
@@ -73,7 +75,7 @@ third-party programs that were run: [GAMES.md](GAMES.md).
 | 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, the registers of another thread 309h (GetThreadContext/SetThreadContext), exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch, thread priorities 31Dh; INT 21h of 16-bit code to W16HOST 31Eh; the multimedia timers' resolution 31Fh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6B400000, 6C000000 | DDRAW.DLL, DSOUND.DLL, DSDMO.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 72000000, 72800000 | D3DRM.DLL, D3DXOF.DLL (in process memory, a copy for each process) |
-| 73000000, 73100000 | LZ32.DLL, CTL3D32.DLL (in process memory, a copy for each process) |
+| 73000000, 73100000, 73200000 | LZ32.DLL, CTL3D32.DLL, TAPI32.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 6E000000, 6E100000, 6E200000, 6E300000 | DSETUP.DLL, DPLAYX.DLL, DPLAY.DLL, DPNET.DLL (in process memory) |
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |

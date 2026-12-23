@@ -350,6 +350,31 @@ static DWORD next_sec(void)                 /* waits for the RTC's next second: 
     return timeGetTime();
 }
 
+/* The clock at a 1 ms period while the program sleeps, against two RTC
+ * seconds: then only the timer interrupt reads it, and each has to count
+ * as one period however late it is served. An emulator on a busy host
+ * loses interrupts, hence three tries. */
+static void check_clock(void)
+{
+    long off = 0;
+    timeBeginPeriod(1);
+    for (int i = 0; i < 3; i++) {
+        DWORD t0 = next_sec();
+        unsigned a = rtc_sec();
+        Sleep(1500);
+        DWORD t = next_sec() - t0;
+        unsigned b = rtc_sec();
+        a = (a >> 4) * 10 + (a & 15);
+        b = (b >> 4) * 10 + (b & 15);
+        off = (long)t - (long)((b + 60 - a) % 60 * 1000);
+        num("the clock against the RTC, ms", off);
+        if (off >= -100 && off <= 100)
+            break;
+    }
+    timeEndPeriod(1);
+    CHECK(12, off >= -100 && off <= 100, "the clock does not follow the RTC while the program sleeps");
+}
+
 static unsigned spin(void)                  /* loop rounds in 100 ms, the best of five: the processor left to us */
 {
     unsigned best = 0;
@@ -840,8 +865,10 @@ void __stdcall start(void)
         ExitProcess(0);
     }
     ours = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_LoadDriver") != NULL;
-    if (!wave_only)
+    if (!wave_only) {
         check_timers();
+        check_clock();
+    }
     if (waveOutGetNumDevs() == 0) {
         say("SNDTEST: no sound card, wave checks skipped\r\n");
     } else {

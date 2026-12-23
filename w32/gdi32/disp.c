@@ -65,6 +65,7 @@ static void default_pal_in(RGBQUAD *pal)
 }
 
 static void default_pal(void) { default_pal_in(screen_pal); }
+void disp_static_pal(RGBQUAD *q) { default_pal_in(q); }
 
 /* Restore the desktop colours after a program with its own palette. */
 void disp_default_pal(void)
@@ -502,7 +503,8 @@ void disp_init(void)
     if (on && drv_init()) {
         mode_set = 1;
     } else if (on && rm_int && xfer && map_phys &&
-               (vbe_mode(disp_find(w, h, bpp)) || vbe_mode(disp_find(w, h, 8)) || vbe_mode(disp_find(640, 480, 8)) ||
+               (vbe_mode(disp_find(w, h, bpp)) || vbe_mode(disp_find(w, h, 8)) || vbe_mode(disp_find(640, 480, bpp)) ||
+                vbe_mode(disp_find(640, 480, 8)) ||
                 vbe_mode(disp_find(w, h, 16)) || vbe_mode(disp_find(640, 480, 16)))) {
         /* (a card without 8-bit VBE modes, like QEMU's ATI: 16 bits) */
         mode_set = 1;

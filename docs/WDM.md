@@ -81,7 +81,9 @@ buffer), and it copies at most one notification frame per interrupt. The
 patch writes the data right ahead of the hardware, as much as the
 queued writes hold, turns what the hardware just played into silence,
 and makes `KSPROPERTY_AUDIO_POSITION`'s `PlayOffset` the bytes the
-hardware played. `portcls-dmus-pin.patch`: the pin of a MIDI or
+hardware played. A capture pin gives the queued reads everything recorded
+since the last interrupt; with one frame at most, a driver that interrupts
+less often than once a frame recorded slower than real time. `portcls-dmus-pin.patch`: the pin of a MIDI or
 DirectMusic port answered no request. With the patch, a pin of an
 `IMiniportMidi` miniport takes `KSPROPERTY_CONNECTION_STATE` and
 `IOCTL_KS_WRITE_STREAM`, whose `KSMUSICFORMAT` events go to the
@@ -344,10 +346,10 @@ the first render filter, and without `/T` it only reports to `KSPOS.LOG`
 (also on Windows 98 SE). `/T` is for WavePci drivers: a WaveCyclic pin
 completes a write once it is copied into the cyclic buffer.
 
-AC97WDM tells PortCls a notification frame of 8 periods: ReactOS's
-PortCls copies at most one frame per interrupt, and QEMU finishes several
-buffer descriptors between two interrupts when its audio timer runs
-slowly (the recording run's is 40 ms).
+AC97WDM tells PortCls a notification frame of one period. QEMU finishes
+several buffer descriptors between two interrupts when its audio timer
+runs slowly (the recording run's is 40 ms), so RECTEST also checks that a
+capture pin takes more than one frame at an interrupt.
 
 ## WINMM on a WDM sound driver
 
@@ -496,7 +498,7 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 
 | Driver | Device | Result |
 |---|---|---|
-| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | Loads and plays through WINMM and DirectSound. Positions and `WOM_DONE` follow the hardware as on SE ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)). SNDTEST passes with rate conversion. See [the restart checks](testing/sound.md#hd-audio-rate-conversion-and-underruns) for DSTEST timing. The driver uses `MFENCE` and needs SSE2. |
+| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | Loads and plays through WINMM and DirectSound. Positions and `WOM_DONE` follow the hardware as on SE ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)). SNDTEST passes with rate conversion. DSTEST passes too ([clock and capture](testing/sound.md#hd-audio-clock-and-capture-speed)). The driver does not record: its capture pin delivers silence, on SE as well. The driver uses `MFENCE` and needs SSE2. |
 | `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, `VinylCmp.inf`) | `-device AC97`: the INF also names Intel's `8086:2415`, and DRVINST `/F` ranks it over `VALCX95.INF` (newer date) | installs, loads and plays through WINMM and DirectSound ([installed on a disk copy](DRIVERPACK.md#installing-on-a-disk-copy), 18 December 2026). Completions, positions and recorded samples as on SE. SNDTEST, DSTEST and RECTEST pass on a QEMU whose AC'97 Run bit is fixed. On stock QEMU sound is lost, on SE as well ([details](testing/sound.md#wavepci-playback-vinyl-ac97-on-qemu)) |
 
 ## Next

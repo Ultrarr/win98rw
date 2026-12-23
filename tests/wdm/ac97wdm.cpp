@@ -219,13 +219,13 @@ public:
         return w->nChannels == 2 && w->wBitsPerSample == 16 && w->nSamplesPerSec == RATE ? STATUS_SUCCESS
                                                                                           : STATUS_INVALID_PARAMETER;
     }
-    /* one descriptor per period; the ring is the 32 of them. The frame
-     * the port is told is 8 periods: ReactOS's PortCls copies at most one
-     * frame per service, and an emulator may finish several descriptors
-     * between two interrupts (QEMU's audio timer runs every 10-40 ms) */
+    /* one descriptor per period, a frame; the ring is the 32 of them. An
+     * emulator may finish several descriptors between two interrupts
+     * (QEMU's audio timer runs every 10-40 ms): the port has to take all
+     * of them */
     STDMETHODIMP_(ULONG) SetNotificationFreq(ULONG ms, PULONG frame)
     {
-        *frame = chunk * 8;
+        *frame = chunk;
         return ms;
     }
     STDMETHODIMP_(NTSTATUS) SetState(KSSTATE s);

@@ -62,7 +62,8 @@ merge when all of the following hold.
 - **Scope.** The final WriteFile handoff is enabled, and so are the H03
   [reads before the loader lock](BENCH.md#h03-reads-before-the-loader-lock). Keep waits
   inside the loader and G10 independent stacks disabled in ordinary builds, and
-  H08 timer preemption limited to the [text conversions of H08b](BENCH.md#h08b-text-conversions).
+  H08 timer preemption limited to the [text conversions of H08b](BENCH.md#h08b-text-conversions)
+  and the [return from SendMessage of H08c](BENCH.md#h08c-sendmessage).
   Enabling one requires its own compatibility and cost
   checks. [G10d](plan/vxd.md#blocking-vxd-calls) is done in the lab. A
   real driver that blocks in a call remains a prerequisite for that
@@ -115,8 +116,8 @@ on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. System Shock 2 (B12) waits for a copy without SafeDisc. Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). Keep B02 through B09 as controls. |
-| QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) is done: the stock CDFS mounts the disc and reads as on SE. Disc changes and audio discs under it have not been tried. |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. System Shock 2 (B12) waits for a copy without SafeDisc. Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). StarCraft and Brood War play as on SE (B15). Keep B02 through B09 as controls. |
+| QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) is done: the stock CDFS mounts the disc and reads as on SE, also after [disc changes and with audio discs](cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) (#571). |
 
 A reproducible kernel panic, hang or heap corruption takes priority. The
 [H01 diagnostic runs](testing/win32.md#wine-sequence-through-d3d9-stateblock)
@@ -134,7 +135,7 @@ at every step.
 | 0 | [I09](plan/hardware.md#i-performance), [H02 and H03](plan/win32.md#h-stability-and-compatibility), [G10a](plan/vxd.md#blocking-vxd-calls) and [H08a](plan/win32.md#system-dll-preemption) | Save the baseline. Measure disk and loader waits separately, reproduce a VxD wait and identify safe points for another thread to enter. |
 | 1 | [H02a–b and H03a–b · disk and loader](plan/win32.md#disk-and-loader-waits) | Let other threads run at explicit points. Prove the same file contents, errors and DLL lifetime, with shorter stalls. |
 | 2 | [G10b–d · blocking VxD calls](plan/vxd.md#blocking-vxd-calls) | [QUEUEVXD](BENCH.md#g10c-three-waiters-on-one-semaphore) matched SE for three independent callers, including reprioritization during a wait. G10b is done. [Caller state and fault recovery](BENCH.md#g10b-caller-state-and-page-faults) passed with two processes and the [stack policy](BENCH.md#g10b-stack-policy) is one page per waiting call. The [dynamic queue](BENCH.md#g10c-dynamic-queue-on-486) resumed 40 callers on an 8 MiB guest. G10c is done: [posts during enqueue, deeper nesting and unrelated IRQs](BENCH.md#g10c-posts-during-a-wait-and-unrelated-interrupts) released one caller per token. [Burst signals, IRQ0 and deferred thread exit](BENCH.md#g10d-burst-signals-and-deferred-termination) passed in the lab with one SE order variation. [LIFEVXD](BENCH.md#g10d-device-interrupts-and-process-exit) exercised IRQ3/4, priority handoff, delayed close and child exit. The lab defaults follow SE. Unload retry and switching inside the service are separate experiments. [VXTEST](BENCH.md#g10d-external-termination-and-nested-calls) exercised TerminateProcess, nested waits and three opens. [VCTEST](BENCH.md#g10d-controlled-termination-on-486) matched SE return order for one and three waiters, mixed completion and a busy child in its EXE at 8 and 20 MiB on win98rw. A [late post after reopen](BENCH.md#late-signal-after-reopening-the-parent-handle) now completes beyond 30 seconds. [Ordinary calls](BENCH.md#g10d-suspended-controllers) stayed within one tick per 128 calls of the previous queue and 2.07–2.51% above the initial 486 reference. In [VDTEST](BENCH.md#g10d-overlapping-process-exits), a second child completed and unloaded its driver while the first waited for a separate signal. With the first signal withheld, the first child stayed pending for over 31.5 s on SE and win98rw. [Suspended primary threads](BENCH.md#g10d-suspended-controllers) matched SE through termination and ordinary resume. G10d is done: [disk waits, shared owners, armed callbacks and missing completions](BENCH.md#g10d-disk-waits-shared-owners-and-missing-completions) matched SE. Follow the [G10d termination rule](plan/vxd.md#termination-during-a-driver-wait). Reproducing the SE timer race is outside the compatibility goals and does not block H08b. ESDI_506 and VOLTRACK ran on private IOS stacks. Verify a blocking real driver before enabling a driver path. |
-| 3 | [H08b–d · system DLL preemption](plan/win32.md#system-dll-preemption) | H08b is done ([#555](https://github.com/Ultrarr/win98rw/pull/555)): [text conversions](BENCH.md#h08b-text-conversions) in KERNEL32 let others run, as on SE. Next is H08c. Start with one measured operation. Extend timer preemption only to code whose shared state and callbacks have passed forced interleavings. |
+| 3 | [H08b–d · system DLL preemption](plan/win32.md#system-dll-preemption) | H08b is done ([#555](https://github.com/Ultrarr/win98rw/pull/555)): [text conversions](BENCH.md#h08b-text-conversions) in KERNEL32 let others run, as on SE. H08c is done ([#572](https://github.com/Ultrarr/win98rw/pull/572)): [SendMessage](BENCH.md#h08c-sendmessage) does when it returns to the program. Next is H08d. Start with one measured operation. Extend timer preemption only to code whose shared state and callbacks have passed forced interleavings. |
 
 Start with explicit waits because the caller can finish updating its
 state before it yields. A VxD may wait several calls deep, so check its
@@ -166,7 +167,7 @@ Open a stage number for completed work and remaining tasks.
 | # | Stage | Status |
 |---|---|---|
 | <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | Boot and disk paths work. Handling the outer client's protected-mode interrupts while a nested DPMI client runs remains open |
+| <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second FAT16 volume. The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU. Windows 98's CDFS and real-mode initialisation remain open |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
 | <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
@@ -218,8 +219,8 @@ registry, one program stopping the others. Done (#69–#74):
 
 Left:
 
-- [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
-  TEB)
+- [ ] The LDT stays at 1024 selectors per DPMI host (one per thread's
+  TEB; nested DOS clients share them)
 - [ ] Internal reads, module loads and writes past the cache can still
   stall the desktop. VxD waits can service interrupts and events but
   cannot suspend a ring-0 thread. A long call in shared DLL code can

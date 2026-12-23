@@ -9,6 +9,7 @@ static void int31(struct regs *r)
     u64 *d;
     u32 v;
     set_cf(r, 0);
+    own_by(r);
     /* calls that reach DOS wait while another VM is inside it */
     if (fn >= 0x0100 && fn <= 0x0102 &&
         vm_dos_gate(r, fn == 0x0100 ? 0x48 : fn == 0x0101 ? 0x49 : 0x4A, 2))
@@ -98,7 +99,7 @@ static void int31(struct regs *r)
         u32 i = LDT_IDX(r->ebx & 0xFFFF);
         if (!(r->ebx & 4) || !i || i >= LDT_SPECIFIC) { err(r, 0x8022); break; }
         if (H->ldt_used[i]) { err(r, 0x8011); break; }
-        H->ldt_used[i] = LDT_CLIENT;
+        H->ldt_used[i] = H->own;
         H->ldt[i] = seg_desc(0, 0, 0xF2, 0x4);
         break;
     }
@@ -275,7 +276,7 @@ static void int31(struct regs *r)
             break;
         }
         H->blocks[b].lin = lin; H->blocks[b].size = size; H->blocks[b].npages = npages;
-        H->blocks[b].used = 1; H->blocks[b].phys_map = 1; H->blocks[b].as = DOSHOST ? (u8)H->cur_as : AS_SHARED;
+        H->blocks[b].used = H->own; H->blocks[b].phys_map = 1; H->blocks[b].as = DOSHOST ? (u8)H->cur_as : AS_SHARED;
         H->blocks[b].pinned = 0;
         v = lin + off;
         SET16(r->ebx, HI16(v)); SET16(r->ecx, v);

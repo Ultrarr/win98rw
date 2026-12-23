@@ -213,7 +213,7 @@ static void record(int n, unsigned rate, int bits, int ch, double k1000)
     double sh = share(x, frames, 1, k1000);
     num("  share of 1000 Hz, percent", (long)(sh * 100));
     CHECK(n + 3, full >= 5 && in_datas >= full, "headers did not come back (WIM_DATA)");
-    CHECK(n + 3, t.u.ms >= el / 2 && t.u.ms <= el * 2, "the position does not follow the time");
+    CHECK(n + 3, t.u.ms >= el * 3 / 4 && t.u.ms <= el * 5 / 4, "the position does not follow the time");
     CHECK(n + 4, last >= 0 && sh > 0.5, "the recording is not the 1000 Hz tone");
     CHECK(n + 5, waveInStop(h) == 0, "waveInStop");
     CHECK(n + 5, waveInClose(h) == WAVERR_STILLPLAYING, "waveInClose with headers queued");
