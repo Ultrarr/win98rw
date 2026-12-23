@@ -131,8 +131,10 @@ display drivers. `/W` runs the wave checks of SNDTEST only.
 
 With the Savage4 and the Trio3D/2X, `DOSPRMPT /T` also passed GFXTEST: DOS
 graphics in a window, mode 12h full screen and back, while the mini-VDD had
-[port 3C2h](../cleanroom/vdd.md#taking-over-a-vga-port). The run then stops
-at DPMITEST's debug watchpoints (check 26). The Voodoo 3 gets as far since
+[port 3C2h](../cleanroom/vdd.md#taking-over-a-vga-port). The run then stopped
+at DPMITEST's debug watchpoints (check 26) because of
+[an 86Box setting](../../86box/README.md#debug-registers), not a driver. The test
+no longer stops there. The Voodoo 3 gets as far since
 #642, at 8 and 16 bpp. Before, the test ended at check 65, because the
 kernel took the [mini-VDD's FPU instructions](../cleanroom/3dfx.md#7-the-mini-vdd-uses-the-fpu)
 for a fault.

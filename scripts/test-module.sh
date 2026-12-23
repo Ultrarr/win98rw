@@ -49,7 +49,7 @@ case $suite in
         expect=('VMTEST: PASS' 'VXDTEST: PASS' 'SVCTEST: PASS' 'DEVTEST: PASS') ;;
     dpmi)
         run=('DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K')
-        expect=('DPMITEST: PASS' 'dpmi: bad client memory at c0100ff4 \(to be written') ;;
+        expect=('DPMITEST: PASS' 'DPMITEST: a watchpoint \(0B00h\) triggered on a write' 'dpmi: bad client memory at c0100ff4 \(to be written') ;;
     kernel32)
         run=('W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN DBGTEST /T')
         expect=('W32TEST: PASS' 'CONTEST: PASS' 'DBGTEST: PASS') ;;
