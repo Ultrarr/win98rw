@@ -310,6 +310,11 @@ $(B)/GDIGAP.EXE: tools/diskbg/gdigap.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# how long DrawText takes (PROBE=TEXTTIME scripts/wndgap.sh)
+$(B)/TEXTTIME.EXE: tools/diskbg/texttime.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc

@@ -4325,8 +4325,58 @@ the two fonts of dialogs gave, in ms:
 
 - **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the
   random texts printed 5620 results, all equal on both systems.
-- **Still slower than SE**: short labels in the GUI font, ellipses, and a long text in a small box.
+- **Slower than SE after this**: short labels in the GUI font, ellipses, and a long text in a small box.
+  [Less work for each call](#drawtext-labels-and-ellipses) followed.
 - **Compatibility.** `test-user32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
+  Not run: a physical 486.
+
+### DrawText labels and ellipses
+
+Where the time went, and what changed:
+
+- **The font's file (GDI32).** Before it draws, DrawText asks for the data of glyphs that are not made yet.
+  A `&` or a line end is never drawn, so its glyph is never made and each call asked again through
+  the font engine: about a third of the time to measure a label. Now a character is asked for once.
+- **Many calls (both).** A label took a separate GDI32 call for each metric and piece of
+  text. Now one call returns the font's size and the widths of its characters
+  ([w98text.h](../w32/lib/w98text.h)), and USER32 adds them up for a text of any length. Mapping
+  modes, justified text and negative spacing still go through GDI32's measuring.
+- **Ellipses (USER32).** The search for the place of the cut measured the text again at every step, and the whole text
+  before it. Now one look finds the place and ends at the edge of the box. A text cut to fewer
+  than 260 characters needs no memory from the heap.
+- **Small things.** The line under a prefix is a filled rectangle instead of a pen made, used and deleted.
+  The end of the text is found four bytes at a time. The nearest static colour is remembered.
+
+[TEXTTIME](testing/win32.md#drawtext) on main `3e7d24c4` and the change, 486 with 20 MiB (`-icount shift=5`, QEMU 8.2.2), one
+run each, and on Windows 98 SE on the same machine with its Cirrus driver, 8 bits a pixel. The operations
+are not those of the table above. Into the screen, in ms:
+
+| Operation | Fixed font, main | Now | SE | GUI font, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 300 labels drawn | 82.7 | 48.3 | 59.2 | 81.9 | 47.5 | 59.5 |
+| 300 centred labels drawn | 91.6 | 51.7 | 68.2 | 90.6 | 50.7 | 65.6 |
+| 300 labels drawn as a STATIC does | 108 | 56.5 | 87.4 | 104 | 53.6 | 85.3 |
+| 1000 labels measured | 104 | 35.3 | 99.4 | 104 | 35.3 | 99.4 |
+| 200 wrapped labels measured | 131 | 78.2 | 247 | 122 | 70.8 | 270 |
+| 100 wrapped labels drawn | 175 | 140 | 176 | 146 | 114 | 180 |
+| 200 labels with `DT_END_ELLIPSIS` measured | 101 | 23.9 | 79.4 | 122 | 24.8 | 86.3 |
+| 200 drawn | 145 | 64.0 | 102 | 181 | 78.6 | 119 |
+| 200 drawn with `DT_NOPREFIX` | 125 | 60.7 | 55.8 | 154 | 73.9 | 64.8 |
+| 200 paths with `DT_PATH_ELLIPSIS` drawn | 123 | 63.0 | 63.3 | 140 | 78.6 | 73.5 |
+| 30000 characters measured | 98.4 | 80.2 | 303 | 93.8 | 76.4 | 366 |
+| the same with `&` prefixes | 105 | 79.7 | 320 | 99.5 | 75.3 | 419 |
+| the same with tabs | 111 | 83.9 | 325 | 118 | 88.4 | 467 |
+| 30000 characters drawn in a box of 200 pixels | 19.8 | 6.9 | 9.9 | 24.4 | 11.2 | 16.6 |
+| the same with `DT_END_ELLIPSIS` | 54.1 | 6.9 | 50.6 | 58.1 | 11.2 | 56.4 |
+
+- **Into a bitmap** all 30 results are faster than SE's.
+- **Still slower than SE**, on the screen only: ellipses with `DT_NOPREFIX` (9% and 14%) and paths in the GUI font
+  (7%). About half of that time goes into the pixels, which the CPU draws here.
+- **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the random texts
+  printed 5620 results, all equal on both systems.
+- **Other work.** `bench.sh`, three runs each: a window is created and painted in 3.6 ms (3.9 before), a program with
+  a window starts in 10.8 ms (11.6). The boot time varied more between runs (3.7 to 9.9 s, the host's disk) than between the builds.
+- **Compatibility.** `test-user32`, `test-gdi32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
   Not run: a physical 486.
 
 ### H03 reads before the loader lock

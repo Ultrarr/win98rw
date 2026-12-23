@@ -63,7 +63,7 @@ COLORREF px_rgb(struct surf *s, u32 v)
  * palette in the foreground. */
 static int static_entry(int k) { return k < 10 ? k : 236 + k; }
 
-int static_index(COLORREF c)
+static int static_find(COLORREF c)
 {
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
     for (int k = 0; k < 20; k++) {
@@ -82,6 +82,19 @@ int static_index(COLORREF c)
         if (d < bd) { bd = d; best = static_entry(k); }
     }
     return best;
+}
+
+/* the last few answers: a text asks for its two colours each time */
+int static_index(COLORREF c)
+{
+    static struct { u32 gen; COLORREF c; int k; } last[4];
+    int i = (int)((c + (c >> 7)) & 3);
+    if (last[i].gen != screen_pal_gen + 1 || last[i].c != c) {
+        last[i].k = static_find(c);
+        last[i].c = c;
+        last[i].gen = screen_pal_gen + 1;
+    }
+    return last[i].k;
 }
 
 /* A bitmap's colours on the 8-bit screen with the default palette, as

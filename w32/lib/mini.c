@@ -53,12 +53,22 @@ int memcmp(const void *a, const void *b, unsigned n)
     return 0;
 }
 
+/* four characters at a time: an aligned word is never on two pages */
 unsigned strlen(const char *s)
 {
-    unsigned n = 0;
-    while (s[n])
-        n++;
-    return n;
+    typedef u32 __attribute__((may_alias)) word;
+    const char *p = s;
+    for (; (u32)p & 3; p++)
+        if (!*p)
+            return (unsigned)(p - s);
+    for (;; p += 4) {
+        u32 v = *(const word *)p;
+        if ((v - 0x01010101u) & ~v & 0x80808080u)
+            break;
+    }
+    while (*p)
+        p++;
+    return (unsigned)(p - s);
 }
 
 char *strncpy_(char *d, const char *s, unsigned n)
