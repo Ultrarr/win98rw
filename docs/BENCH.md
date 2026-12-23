@@ -4232,8 +4232,8 @@ The longest gaps, ms.
 
 - **What changed.** All loops of calls and the pictures. In company they take
   twice as long, since the peer now gets its half of the CPU.
-- **Unchanged.** Long single calls other than pictures, see
-  [what is left](plan/win32.md#left-from-h08d). SE lets others run there.
+- **Unchanged here.** Long single calls other than pictures. Their numbers
+  now are [below](#long-drawing-calls).
 - **Why it is safe.** At the end of a call GDI32 has nothing left to do. Between two
   rows of a picture the call lets go of all it looked up. It starts again from its
   handles, so it follows a window that moved. Each object has a serial number: if a
@@ -4260,6 +4260,55 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. Not run: a GD5429 on 86Box, a physical 486.
+
+### Long drawing calls
+
+A line of many segments, a polygon, a flood fill or a blit of a bitmap onto itself
+was one call that let nobody in, and most of its time was work done over again for each
+pixel or row. The same [GDIGAP](testing/win32.md#pauses-in-drawing) runs, now
+with 32 operations: main `3e7d24c`, the change and Windows 98 SE at 8 bits a pixel, 486
+with 20 MiB, one run each, [all numbers](bench/gdigap-long-calls.json). Milliseconds.
+
+| One call on 600×400 | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE | Lateness, main | Lateness, now | Lateness, SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A line of 1000 segments | 1619 | 102 | 74 | 1620 | 11 | 62 | 1610 | 3 | 0 |
+| The same dashed | 1628 | 222 | 270 | 1630 | 11 | 95 | 1618 | 3 | 1 |
+| A line of 250 segments, 5 wide | 3475 | 302 | 10813 | 3474 | 12 | 111 | 3486 | 3 | 1 |
+| A polygon of 250 corners | 1448 | 232 | 260 | 1450 | 12 | 95 | 1438 | 3 | 0 |
+| A flood fill | 1402 | 69 | 56 | 1403 | 13 | 55 | 1392 | 3 | 0 |
+| A bitmap blitted onto itself, operation `B8074Ah` | 1894 | 78 | 17 | 1894 | 12 | 11 | 1884 | 3 | 1 |
+| The same with `SRCAND` | 98 | 99 | 13 | 101 | 14 | 8 | 89 | 3 | 0 |
+| `PatBlt` in a dithered colour | 555 | 27 | 8 | 556 | 11 | 6 | 546 | 2 | 0 |
+| `PatBlt` in an 8×8 pattern | 1796 | 60 | 8 | 1798 | 13 | 8 | 1787 | 1 | 0 |
+| `PatBlt` with `DSTINVERT` | 1499 | 48 | 9 | 1500 | 12 | 9 | 1489 | 2 | 0 |
+
+Loops of short calls gained too: 2000 `LineTo` take 353 ms (main 5089, SE 265), 2000
+rectangles 304 (711, SE 47) and 3000 copies of 32×32 203 (298, SE 152). 2000 sprite
+blits take 1134 (1111).
+
+- **Less work.** A line keeps a fraction from pixel to pixel in place of a 64-bit division,
+  and looks for the visible rectangle again only when it leaves it. A polygon's
+  edges move on by a sum per row and stay sorted. A flood fill looks at whole runs. A
+  raster operation takes four bytes at a time, and a pattern is made once a row.
+- **Turns.** What remained still held a 10 ms timer up for 50 to 300 ms, so these calls
+  now let the others in: between segments, between rows of a fill, between runs of a
+  flood fill. They go on from their own copy of the work, on what the DC's handle names by
+  then (`struct turns` in [gdi.h](../w32/gdi32/gdi.h)): a window that moved is
+  followed, and the call ends if the DC or its bitmap is another one. A blit onto itself
+  stops between rows, in the order that keeps what it still has to read, if one DC and
+  one visible rectangle are involved.
+- **Pixels.** 192 more pictures (16 kinds of lines, shapes, fills and raster operations
+  with random corners, 1 to 32 bits a pixel, with and without a clip region of many
+  rectangles) are the same as on main, alone, next to threads that take the CPU, with
+  forced switches and with `CIRRUSMM.DRV`. PENPROBE's reference passed.
+- **Lifetime.** The [checks of H08d](#h08d-drawing) now also draw a polygon and a flood fill
+  while the DC, its bitmap or its window goes. No GDI object was left.
+- **Cost.** GDI32.DLL is 11 KiB larger and 8 KiB more RAM is in use. The other bench rows
+  stayed within 1%, but for a window made, painted and closed (3.82 ms, main 3.90).
+- **Compatibility.** `test-gdi32`, `test-user32` (also with forced switches), `test-w16` and
+  `test-shell` passed on the 486 build. `test-ddraw-hal` failed in the same check of the
+  driver's heap on main and on the change with the distribution's compiler and QEMU 8.2.2.
+  Not run: a GD5429 on 86Box, a physical 486.
 
 ### Lines of an EDIT control
 

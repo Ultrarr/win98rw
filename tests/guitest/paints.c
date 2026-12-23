@@ -144,6 +144,191 @@ static void draw_all(HDC screen, int bpp, HRGN clip, DWORD out[CASES])
     DeleteObject(pic);
 }
 
+/* Lines, polygons, fills and raster operations with random corners, one
+ * sum for each kind. MORE=n draws n times as many of them. */
+#ifndef MORE
+#define MORE 1
+#endif
+#define SHAPES 16
+#define CORNERS 60
+static DWORD seed;
+static int rnd(int n)
+{
+    seed = seed * 1103515245 + 12345;
+    return (int)((seed >> 16 & 0x7FFF) * (DWORD)n >> 15);
+}
+static COLORREF colour(void) { return RGB(rnd(256), rnd(256), rnd(256)); }
+static void corners(POINT *p, int n, int off)
+{
+    for (int i = 0; i < n; i++) {
+        p[i].x = rnd(W + 2 * off) - off;
+        p[i].y = rnd(H + 2 * off) - off;
+    }
+}
+/* the pen and brush are new ones; the old ones go */
+static void tools(HDC dc, int style, int width, int kind, HBITMAP tile)
+{
+    HBRUSH b = kind == 0 ? CreateSolidBrush(colour()) : kind == 1 ? CreateHatchBrush(rnd(6), colour()) : CreatePatternBrush(tile);
+    DeleteObject(SelectObject(dc, CreatePen(style, width, colour())));
+    DeleteObject(SelectObject(dc, b));
+    SetBkColor(dc, colour());
+    SetTextColor(dc, colour());
+    SetBrushOrgEx(dc, rnd(8), rnd(8), NULL);
+}
+static void draw_shapes(HDC screen, int bpp, HRGN clip, DWORD out[SHAPES])
+{
+    static const DWORD rops[] = { 0x00B8074A, NOTSRCCOPY, MERGEPAINT, SRCERASE, 0x00E20746, MERGECOPY, SRCPAINT, SRCINVERT };
+    static const DWORD pats[] = { PATINVERT, DSTINVERT, 0x00A000C9, 0x000500A9, PATCOPY };
+    static const int styles[] = { PS_SOLID, PS_DASH, PS_DOT, PS_DASHDOT, PS_DASHDOTDOT };
+    BYTE *bits, *from, *bits8, *bits1, *tilebits;
+    HDC dc = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen);
+    HBITMAP bmp = section(screen, bpp, &bits), pic = section(screen, 24, &from);
+    HBITMAP pic8 = section(screen, 8, &bits8), pic1 = section(screen, 1, &bits1);
+    struct dib t = bi24;
+    t.h.biWidth = 5;
+    t.h.biHeight = 7;
+    HBITMAP tile = CreateDIBSection(screen, (BITMAPINFO *)&t, DIB_RGB_COLORS, (void **)&tilebits, NULL, 0);
+    if (!dc || !src || !bmp || !pic || !pic8 || !pic1 || !tile)
+        fail(247, "bitmaps to draw shapes on");
+    HGDIOBJ od = SelectObject(dc, bmp), os = SelectObject(src, pic);
+    DWORD size = (DWORD)((W * bpp + 31) / 32 * 4 * H);
+    seed = 7;
+    for (int i = 0; i < 16 * 7; i++)
+        tilebits[i] = (BYTE)(i % 16 < 15 ? rnd(256) : 0);
+    StretchDIBits(src, 0, 0, W, H, 0, 0, PW, PH, photo, (BITMAPINFO *)&bi32, DIB_RGB_COLORS, SRCCOPY);
+    SelectObject(src, pic8);
+    StretchDIBits(src, 0, 0, W, H, 0, 0, PW, PH, photo8, (BITMAPINFO *)&bi8, DIB_RGB_COLORS, SRCCOPY);
+    SelectObject(src, pic1);
+    PatBlt(src, 0, 0, W, H, WHITENESS);
+    Ellipse(src, 10, 10, 150, 100);
+    Rectangle(src, 70, 30, 190, 60);
+    for (int k = 0; k < SHAPES; k++) {
+        POINT p[CORNERS];
+        int r = 1;
+        SelectObject(src, pic);
+        SelectClipRgn(dc, NULL);
+        SetROP2(dc, R2_COPYPEN);
+        SetBkMode(dc, OPAQUE);
+        BitBlt(dc, 0, 0, W, H, src, 0, 0, SRCCOPY);
+        if (k == 9 || k == 10)
+            PatBlt(dc, 0, 0, W, H, WHITENESS);
+        SelectClipRgn(dc, clip);
+        seed = (DWORD)k + 1;
+#ifdef PAINTS_MAIN                      /* a flood fill there is a page fault in Windows 98 SE */
+        if ((k == 9 || k == 10) && bpp == 32 && clip) {
+            out[k] = 0;
+            continue;
+        }
+#endif
+        for (int more = 0; more < MORE; more++) {
+            corners(p, CORNERS, 40);
+            switch (k) {
+            case 0: tools(dc, PS_SOLID, 1, 0, tile); r = Polyline(dc, p, CORNERS); break;
+            case 1: tools(dc, styles[1 + more % 4], 1, 0, tile); r = Polyline(dc, p, CORNERS / 2); break;
+            case 2:
+                tools(dc, styles[1 + (more + 2) % 4], 1, 0, tile);
+                SetBkMode(dc, TRANSPARENT);
+                SetROP2(dc, 1 + rnd(16));
+                r = Polyline(dc, p, CORNERS / 2);
+                break;
+            case 3: tools(dc, PS_SOLID, 2 + rnd(4), 0, tile); r = Polyline(dc, p, CORNERS / 2); break;
+            case 4: tools(dc, PS_SOLID, 6 + rnd(9), 0, tile); SetROP2(dc, 1 + rnd(16)); r = Polyline(dc, p, CORNERS / 3); break;
+            case 5: tools(dc, PS_SOLID, 1, 0, tile); r = Polygon(dc, p, CORNERS / 2); break;
+            case 6:
+                tools(dc, PS_DOT, 1, 1 + more % 2, tile);
+                SetPolyFillMode(dc, WINDING);
+                SetROP2(dc, 1 + rnd(16));
+                r = Polygon(dc, p, CORNERS / 3);
+                SetPolyFillMode(dc, ALTERNATE);
+                break;
+            case 7: {
+                static const INT parts[] = { 3, 20, 7, 30 };
+                static const DWORD lines[] = { 2, 20, 8, 30 };
+                tools(dc, PS_SOLID, 3, 2, tile);
+                SetROP2(dc, R2_XORPEN);
+                r = PolyPolygon(dc, p, parts, 4) && PolyPolyline(dc, p, lines, 4) && PolylineTo(dc, p, 20);
+                break;
+            }
+            case 8:
+                tools(dc, styles[more % 5], 1, 0, tile);
+                for (int i = 0; i + 1 < CORNERS; i += 2) {
+                    SetROP2(dc, i & 4 ? R2_COPYPEN : R2_NOT);
+                    MoveToEx(dc, p[i].x, p[i].y, NULL);
+                    r &= 0 != LineTo(dc, p[i + 1].x, p[i + 1].y);
+                }
+                break;
+            case 9: case 10: {
+                /* areas between lines: up to the lines, then one colour */
+                HPEN o = SelectObject(dc, GetStockObject(BLACK_PEN));
+                Polyline(dc, p, 12);
+                SelectObject(dc, o);
+                tools(dc, PS_SOLID, 1, k == 9 ? 0 : more % 3, tile);
+                for (int i = 0; i < 6; i++) {
+                    int x = 2 + rnd(W - 4), y = 2 + rnd(H - 4);
+                    ExtFloodFill(dc, x, y, i & 1 ? RGB(0, 0, 0) : GetPixel(dc, x, y), i & 1 ? FLOODFILLBORDER : FLOODFILLSURFACE);
+                }
+                break;
+            }
+            case 11:
+                for (int i = 0; i < 10; i++) {
+                    tools(dc, PS_SOLID, 1, i % 3, tile);
+                    r &= 0 != PatBlt(dc, p[i].x, p[i].y, rnd(W) - 50, rnd(H) - 30, pats[i % 5]);
+                }
+                break;
+            case 12:                    /* onto itself */
+                for (int i = 0; i < 12; i++) {
+                    tools(dc, PS_SOLID, 1, i % 3, tile);
+                    r &= 0 != BitBlt(dc, rnd(30), i % 4 ? rnd(20) : 5, 150, 90, dc, rnd(30), i % 4 ? rnd(20) : 5, rops[i % 8]);
+                }
+                break;
+            case 13: case 14:
+                for (int i = 0; i < 9; i++) {
+                    tools(dc, PS_SOLID, 1, i % 3, tile);
+                    SelectObject(src, i % 3 == 0 ? pic : i % 3 == 1 ? pic8 : pic1);
+                    r &= 0 != BitBlt(dc, rnd(90) - 20, rnd(60) - 20, 60 + rnd(100), 40 + rnd(60), src, rnd(30), rnd(20), rops[rnd(8)]);
+                }
+                break;
+            case 15:
+                for (int i = 0; i < 12; i++) {
+                    tools(dc, i & 1 ? PS_NULL : PS_SOLID, 1, i % 3, tile);
+                    SetROP2(dc, i & 4 ? 1 + rnd(16) : R2_COPYPEN);
+                    if (i % 3 == 0)
+                        r &= 0 != Rectangle(dc, p[i].x, p[i].y, p[i + 12].x, p[i + 12].y);
+                    else if (i % 3 == 1)
+                        r &= 0 != Ellipse(dc, p[i].x, p[i].y, p[i].x + 90, p[i].y + 70);
+                    else
+                        r &= 0 != RoundRect(dc, p[i].x, p[i].y, p[i].x + 90, p[i].y + 70, 20, 30);
+                }
+                break;
+            }
+            if (k < 8 && more % 3 == 0) {   /* corners far outside */
+                corners(p, 6, 9000);
+                r = r && (k < 5 ? Polyline(dc, p, 6) : Polygon(dc, p, 6));
+            }
+            if (!r) {
+                char b[100];
+                wsprintfA(b, "shape %d at %d bits a pixel", k, bpp);
+                fail(247, b);
+            }
+        }
+        GdiFlush();
+        out[k] = sum(0, bits, size);
+    }
+    SelectClipRgn(dc, NULL);
+    SetROP2(dc, R2_COPYPEN);
+    DeleteObject(SelectObject(dc, GetStockObject(BLACK_PEN)));
+    DeleteObject(SelectObject(dc, GetStockObject(WHITE_BRUSH)));
+    SelectObject(dc, od);
+    SelectObject(src, os);
+    DeleteDC(dc);
+    DeleteDC(src);
+    DeleteObject(bmp);
+    DeleteObject(pic);
+    DeleteObject(pic8);
+    DeleteObject(pic1);
+    DeleteObject(tile);
+}
+
 /* ------------------------------ what goes while a thread draws on it */
 
 static HANDLE go, done;
@@ -173,6 +358,20 @@ static DWORD WINAPI painter(void *arg)
             GetDIBits(job_dc, job_bmp, 0, PH, back, (BITMAPINFO *)&h, DIB_RGB_COLORS);
             break;
         }
+        case 5: {                       /* rectangles around it all, one in another: many edges a row */
+            static POINT p[400];
+            for (int i = 0; i < 400; i++) {
+                int off = 10 + i / 4;
+                p[i].x = (i + 1) & 2 ? PW + off : -off;
+                p[i].y = i & 2 ? PH + off : -off;
+            }
+            SetPolyFillMode(job_dc, WINDING);
+            Polygon(job_dc, p, 400);
+            break;
+        }
+        case 6:
+            ExtFloodFill(job_dc, 9, 9, RGB(255, 255, 255), FLOODFILLSURFACE);
+            break;
         }
         SetEvent(done);
     }
@@ -191,6 +390,7 @@ static HBITMAP blank(HDC screen, HDC dc, HGDIOBJ *old)
     if (old)
         *old = o;
     PatBlt(dc, 0, 0, PW, PH, WHITENESS);
+    SelectObject(dc, GetStockObject(GRAY_BRUSH));
     return b;
 }
 
@@ -208,11 +408,11 @@ static void test_deleted(HDC screen)
 {
     int inside = 0, again = 0;
     char b[200];
-    for (int round = 0; round < 48; round++) {
+    for (int round = 0; round < 72; round++) {
         HGDIOBJ old, old2;
         HDC dc = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen);
         HBITMAP bmp = blank(screen, dc, &old), from = blank(screen, src, &old2);
-        int how = round & 3;
+        int how = round < 48 ? round & 3 : round & 1;   /* the last ones: a polygon, a flood fill */
         if (how == 3) {                 /* a bitmap that no DC holds */
             SelectObject(dc, old);
             job_dc = screen;
@@ -222,6 +422,8 @@ static void test_deleted(HDC screen)
         job_src = src;
         job_bmp = bmp;
         job = how == 0 ? 1 : how == 1 ? 1 : how == 2 ? 2 : round & 4 ? 3 : 4;
+        if (round >= 48)
+            job = round & 2 ? 5 : 6;
         ResetEvent(done);
         SetEvent(go);
         Sleep(1 + round / 4 % 3);
@@ -275,7 +477,7 @@ static void test_deleted(HDC screen)
             DeleteObject(from);
         }
     }
-    wsprintfA(b, "paints: an object went inside a call %d times of 48, its handle came back %d times", inside, again);
+    wsprintfA(b, "paints: an object went inside a call %d times of 72, its handle came back %d times", inside, again);
     note(b);
 }
 
@@ -291,12 +493,13 @@ static void test_windows(HDC screen)
     if (!top || !tdc)
         fail(249, "the window on top");
     PatBlt(tdc, 0, 0, W, H, WHITENESS);
-    for (int round = 0; round < 24; round++) {
+    for (int round = 0; round < 36; round++) {
         HWND w = CreateWindowExA(0, "GuiTestPaint", NULL, WS_POPUP | WS_VISIBLE, 20 + round, 30, W, H, NULL, NULL, inst, NULL);
         UpdateWindow(w);
         HDC dc = GetDC(w);
         job_dc = dc;
-        job = 1;
+        job = round < 24 ? 1 : 5;
+        SelectObject(dc, GetStockObject(GRAY_BRUSH));
         ResetEvent(done);
         SetEvent(go);
         Sleep(1);
@@ -323,7 +526,7 @@ static void test_windows(HDC screen)
     ReleaseDC(top, tdc);
     DestroyWindow(top);
     (void)screen;
-    wsprintfA(b, "paints: a window moved inside a call %d times of 24", inside);
+    wsprintfA(b, "paints: a window moved inside a call %d times of 36", inside);
     note(b);
 }
 
@@ -341,12 +544,25 @@ void test_paints(void)
         CombineRgn(clip, clip, r, RGN_OR);
         DeleteObject(r);
     }
-    static const int depths[] = { 8, 16, 24, 32 };
-    DWORD want[8][CASES], got[CASES], id;
+    static const int depths[] = { 8, 16, 24, 32, 1, 4 };
+    static DWORD want[8][CASES], got[CASES], shapes[12][SHAPES], shape[SHAPES];
+    DWORD id;
     for (int i = 0; i < 8; i++)
         draw_all(screen, depths[i / 2], i & 1 ? clip : NULL, want[i]);
     wsprintfA(b, "paints: the pictures' sum %lx", sum(0, want, sizeof want));   /* to compare two builds */
     note(b);
+    for (int i = 0; i < 12; i++) {
+        draw_shapes(screen, depths[i / 2], i & 1 ? clip : NULL, shapes[i]);
+        wsprintfA(b, "paints: the shapes' sum %lx at %d bits a pixel%s", sum(0, shapes[i], sizeof shapes[i]), depths[i / 2],
+                  i & 1 ? ", clipped" : "");
+        note(b);
+#ifdef PAINTS_MAIN
+        for (int k = 0; k < SHAPES; k++) {
+            wsprintfA(b, "shape %d: %lx", k, shapes[i][k]);
+            note(b);
+        }
+#endif
+    }
 
     HANDLE spin = CreateThread(NULL, 0, spinner, NULL, 0, &id), wake = CreateThread(NULL, 0, waker, NULL, 0, &id);
     SetThreadPriority(wake, THREAD_PRIORITY_TIME_CRITICAL);
@@ -380,7 +596,16 @@ void test_paints(void)
                 fail(247, b);
             }
     }
-    wsprintfA(b, "paints: %d pictures as alone", 8 * CASES);
+    for (int i = 0; i < 12; i++) {
+        draw_shapes(screen, depths[i / 2], i & 1 ? clip : NULL, shape);
+        for (int k = 0; k < SHAPES; k++)
+            if (shape[k] != shapes[i][k]) {
+                wsprintfA(b, "shape %d at %d bits a pixel%s: %lx, alone %lx", k, depths[i / 2], i & 1 ? ", clipped" : "",
+                          shape[k], shapes[i][k]);
+                fail(247, b);
+            }
+    }
+    wsprintfA(b, "paints: %d pictures as alone", 8 * CASES + 12 * SHAPES);
     note(b);
 
     go = CreateEventA(NULL, FALSE, FALSE, NULL);

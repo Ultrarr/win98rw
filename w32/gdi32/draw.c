@@ -281,27 +281,45 @@ void px_put(struct surf *s, int x, int y, u32 v)
     }
 }
 
-static u32 bpp_mask(int bpp) { return bpp >= 32 ? 0xFFFFFF : bpp == 24 ? 0xFFFFFF : (1u << bpp) - 1; }
+/* A ternary raster operation, bit (P << 2 | S << 1 | D) of the code, as
+ * the exclusive or of the products of its inputs that it takes:
+ * k[0] ^ D k[1] ^ S k[2] ^ SD k[3] ^ P k[4] ^ PD k[5] ^ PS k[6] ^ PSD k[7],
+ * each k all ones or 0. It works on any number of pixels at a time. */
+struct rop { u32 code, k[8]; };
 
-/* binary raster operation: code-1 is the truth table, bit (P << 1 | D) */
-static inline u32 rop2_apply(int code, u32 p, u32 d)
+static void rop_set(struct rop *r, u32 code)
 {
-    u32 t = (u32)(code - 1) & 15, r = 0;
-    if (t & 1) r |= ~p & ~d;
-    if (t & 2) r |= ~p & d;
-    if (t & 4) r |= p & ~d;
-    if (t & 8) r |= p & d;
-    return r;
+    r->code = code & 0xFF;
+    for (int i = 0; i < 8; i++)
+        r->k[i] = code >> i & 1 ? ~0u : 0;
+    for (int b = 1; b < 8; b <<= 1)
+        for (int i = 0; i < 8; i++)
+            if (i & b)
+                r->k[i] ^= r->k[i ^ b];
 }
 
-/* ternary raster operation: bit (P << 2 | S << 1 | D) of the code */
-static inline u32 rop3_apply(u32 code, u32 p, u32 s, u32 d)
+static inline u32 rop_do(const struct rop *r, u32 p, u32 s, u32 d)
 {
-    u32 r = 0;
-    for (int i = 0; i < 8; i++)
-        if (code & (1u << i))
-            r |= (i & 4 ? p : ~p) & (i & 2 ? s : ~s) & (i & 1 ? d : ~d);
-    return r;
+    const u32 *k = r->k;
+    return k[0] ^ (d & k[1]) ^ (s & (k[2] ^ (d & k[3]))) ^
+           (p & (k[4] ^ (d & k[5]) ^ (s & (k[6] ^ (d & k[7])))));
+}
+
+/* a binary one with the pen or brush: bit (P << 1 | D) of code - 1 */
+static u32 rop2_code(int rop2)
+{
+    u32 t = (u32)(rop2 - 1) & 15;
+    return (t & 3) * 5 | (t >> 2) * 0x50;
+}
+
+const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y)
+{
+    if (r && rc_in(r, x, y))
+        return r;
+    for (int i = 0; i < d->eff.n; i++)
+        if (rc_in(&d->eff.r[i], x, y))
+            return &d->eff.r[i];
+    return NULL;
 }
 
 static void begin(struct dc *d)
@@ -388,6 +406,8 @@ static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
     }
 }
 
+static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop *rop, int x, int y, int n);
+
 void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
     struct surf *s = d->s;
@@ -399,7 +419,14 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
         cursor_hide();              /* the CPU waits for the blitter only when it draws */
     else
         begin(d);
-    u32 m = bpp_mask(s->bpp);
+    struct brush_fill f;
+    struct rop rop;
+    if (!copy8 && (rop2 != R2_COPYPEN || s->bpp < 16)) {    /* pixels that are combined or shared */
+        f.pattern = NULL;
+        f.dither = 0;
+        f.solid = v;
+        rop_set(&rop, rop2_code(rop2));
+    }
     for (int i = 0; i < d->eff.n; i++) {
         RECT x;
         if (!rc_and(&x, &d->eff.r[i], rc))
@@ -423,8 +450,7 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
             continue;
         }
         for (int y = x.top; y < x.bottom; y++)
-            for (int xx = x.left; xx < x.right; xx++)
-                px_put(s, xx, y, rop2 == R2_COPYPEN ? v : rop2_apply(rop2, v, px_get(s, xx, y)) & m);
+            brush_row(d, &f, &rop, x.left, y, x.right - x.left);
     }
 }
 
@@ -523,7 +549,105 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
     return px_color(d->s, px_rgb(p, v));
 }
 
-void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
+/* The next rows of a call in parts, [*lo, *hi) being what is left: band
+ * pixels of them, from the bottom if the call goes that way. */
+static void band_take(int *lo, int *hi, int up, int w, int band, int *top, int *bottom)
+{
+    int n = imax(1, band / imax(1, w));
+    *top = *lo;
+    *bottom = *hi;
+    if (*hi - *lo <= n) {
+        *lo = *hi;
+    } else if (up) {
+        *top = *hi -= n;
+    } else {
+        *bottom = *lo += n;
+    }
+}
+/* rows that are drawn a dword at a time: some 3 ms on a 486 */
+#define BAND_ROWS 8192
+
+/* A row of pixels in the surface's own format, PACKED bytes at most at a
+ * time, combined a dword at a time. For 8 bits a pixel and more. */
+#define PACKED 512
+typedef u32 __attribute__((may_alias, aligned(1))) dword_;
+
+static void pack_put(u8 *p, int i, int bypp, u32 v)
+{
+    switch (bypp) {
+    case 1: p[i] = (u8)v; break;
+    case 2: ((u16 *)p)[i] = (u16)v; break;
+    case 3: p += i * 3; p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); break;
+    default: ((u32 *)p)[i] = v; break;
+    }
+}
+
+/* the brush's n pixels from (x, y): one period of it, repeated */
+static void brush_pack(struct dc *d, const struct brush_fill *f, int x, int y, int n, int bypp, u8 *out)
+{
+    int period = f->dither ? f->dither : f->pattern ? f->pattern->w : 1, k = imin(n, period);
+    for (int i = 0; i < k; i++)
+        pack_put(out, i, bypp, brush_px(d, f, x + i, y));
+    int i = k * bypp, bytes = n * bypp;
+    int one = i, back = one;            /* whole periods, four bytes or more */
+    while (back < 4)
+        back += one;
+    for (; i < bytes && i < back; i++)
+        out[i] = out[i - one];
+    for (; i + 4 <= bytes; i += 4)
+        *(dword_ *)(out + i) = *(dword_ *)(out + i - back);
+    for (; i < bytes; i++)
+        out[i] = out[i - back];
+}
+
+/* q = rop(p, s, q) for so many bytes; mask: the bits of a dword that a
+ * pixel keeps. s: NULL when the operation has no source. */
+static void rop_bytes(u8 *q, const u8 *p, const u8 *s, int bytes, const struct rop *rop, u32 mask)
+{
+    int i = 0;
+    if (s)
+        for (; i + 4 <= bytes; i += 4)
+            *(dword_ *)(q + i) = rop_do(rop, *(const dword_ *)(p + i), *(const dword_ *)(s + i), *(dword_ *)(q + i)) & mask;
+    else {
+        u32 k0 = rop->k[0], k1 = rop->k[1], k4 = rop->k[4], k5 = rop->k[5];
+        for (; i + 4 <= bytes; i += 4) {
+            u32 v = *(dword_ *)(q + i), b = *(const dword_ *)(p + i);
+            *(dword_ *)(q + i) = (k0 ^ (v & k1) ^ (b & (k4 ^ (v & k5)))) & mask;
+        }
+    }
+    for (; i < bytes; i++)
+        q[i] = (u8)rop_do(rop, p[i], s ? s[i] : 0, q[i]);
+}
+
+/* n pixels from (x, y), all visible: the brush under an operation without
+ * a source */
+static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop *rop, int x, int y, int n)
+{
+    struct surf *s = d->s;
+    int bypp = s->bpp / 8, copy = rop->code == 0xF0;
+    if (!bypp) {
+        u32 m = bpp_mask(s->bpp);
+        for (; n > 0; n--, x++) {
+            u32 p = brush_px(d, f, x, y);
+            px_put(s, x, y, copy ? p : rop_do(rop, p, 0, px_get(s, x, y)) & m);
+        }
+        return;
+    }
+    u32 buf[PACKED / 4];
+    u8 *q = row(s, y) + x * bypp;
+    int most = PACKED / bypp, same = !f->pattern && !f->dither;
+    for (int done = 0; done < n; done += most, q += most * bypp) {
+        int k = imin(n - done, most);
+        if (!done || !same)
+            brush_pack(d, f, x + done, y, k, bypp, (u8 *)buf);
+        if (copy)
+            memcpy(q, buf, (unsigned)(k * bypp));
+        else
+            rop_bytes(q, (u8 *)buf, NULL, k * bypp, rop, bypp == 4 ? 0xFFFFFF : ~0u);
+    }
+}
+
+void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part *part)
 {
     u32 code = rop >> 16 & 0xFF;
     if (code == 0x00) { fill_rect(d, rc, px_color(d->s, RGB(0, 0, 0)), R2_COPYPEN); return; }
@@ -537,16 +661,32 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
         return;
     }
     begin(d);
-    u32 m = bpp_mask(d->s->bpp);
-    for (int i = 0; i < d->eff.n; i++) {
-        RECT x;
-        if (!rc_and(&x, &d->eff.r[i], rc))
-            continue;
-        for (int y = x.top; y < x.bottom; y++)
-            for (int xx = x.left; xx < x.right; xx++) {
-                u32 p = brush_px(d, &f, xx, y);
-                px_put(d->s, xx, y, code == 0xF0 ? p : rop3_apply(code, p, 0, px_get(d->s, xx, y)) & m);
-            }
+    struct rop r;
+    rop_set(&r, code);
+    RECT band;
+    rl_box(&d->eff, &band);
+    int lo = imax(rc->top + (part ? part->rows : 0), band.top), hi = imin(rc->bottom, band.bottom);
+    band = *rc;
+    while (lo < hi) {
+        int top = lo, bottom = hi;
+        if (part)
+            band_take(&lo, &hi, 0, rc->right - rc->left, BAND_ROWS, &top, &bottom);
+        else
+            lo = hi;
+        band.top = top;
+        band.bottom = bottom;
+        for (int i = 0; i < d->eff.n; i++) {
+            RECT x;
+            if (!rc_and(&x, &d->eff.r[i], &band))
+                continue;
+            for (int y = x.top; y < x.bottom; y++)
+                brush_row(d, &f, &r, x.left, y, x.right - x.left);
+        }
+        if (part && lo < hi && turn_due()) {
+            part->rows = lo - rc->top;
+            part->more = 1;
+            return;
+        }
     }
 }
 
@@ -593,10 +733,80 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
 #include "draw/text.inc"
 #include "draw/blit.inc"
 
+/* the first pixel from x to end (excluded) that is v (is) or is not v */
+static int px_find(struct surf *s, int y, int x, int end, u32 v, int is)
+{
+    if (s->bpp == 8) {
+        const u8 *p = row(s, y);
+        u8 b = (u8)v;
+        if (is) {
+            while (x < end && p[x] != b)
+                x++;
+            return x;
+        }
+        while (x < end && ((u32)(p + x) & 3) && p[x] == b)
+            x++;
+        if (((u32)(p + x) & 3) == 0)
+            while (x + 4 <= end && *(const dword_ *)(p + x) == b * 0x01010101u)
+                x += 4;
+        while (x < end && p[x] == b)
+            x++;
+        return x;
+    }
+    if (s->bpp == 16) {
+        const u16 *p = (const u16 *)row(s, y);
+        while (x < end && (p[x] == v) != is)
+            x++;
+        return x;
+    }
+    while (x < end && (px_get(s, x, y) == v) != is)
+        x++;
+    return x;
+}
+
+/* What a flood fill looks for: pixels that are the colour (same) or are
+ * not, inside the clipping region. Coordinates are those of the fill's
+ * start, turns.ox and oy off the surface's. */
+struct flood { struct turns t; u32 key; int same; const RECT *r; };
+
+/* the first pixel from x to end that belongs to the area (in) or does not */
+static int flood_find(struct flood *f, int x, int end, int y, int in)
+{
+    struct dc *d = f->t.d;
+    x += f->t.ox;
+    end += f->t.ox;
+    y += f->t.oy;
+    while (x < end) {
+        f->r = gdi_hit(d, f->r, x, y);
+        if (f->r) {
+            int stop = imin(end, f->r->right);
+            x = px_find(d->s, y, x, stop, f->key, in ? f->same : !f->same);
+            if (x < stop)
+                break;
+            continue;
+        }
+        if (!in)
+            break;
+        /* outside: on to where the next visible rectangle begins */
+        int next = end;
+        for (int i = 0; i < d->eff.n; i++) {
+            const RECT *r = &d->eff.r[i];
+            if (y >= r->top && y < r->bottom && r->left > x)
+                next = imin(next, r->left);
+        }
+        x = next;
+    }
+    return x - f->t.ox;
+}
+
+static int flood_in(struct flood *f, int x, int y) { return flood_find(f, x, x + 1, y, 1) == x; }
+
 /* Flood fill with the brush: FLOODFILLBORDER fills out to the colour c,
  * FLOODFILLSURFACE the area of colour c around the point; inside the
- * clipping region only. Scan line by scan line, with a mark per pixel so
- * a brush of the same colour does not fill forever. */
+ * clipping region only. Run by run, with a mark per pixel so a brush of
+ * the same colour does not fill forever. A run is all of the area that
+ * its row has there, so none meets a marked pixel on its way: only its
+ * first pixel is looked up. */
 EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
 {
     GDI_TURN;
@@ -604,61 +814,77 @@ EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
     if (!d || (t != FLOODFILLBORDER && t != FLOODFILLSURFACE))
         return FALSE;
     MF4(d, MFO_EXTFLOODFILL, x, y, c, t);
-    int X = lx(d, x), Y = ly(d, y);
-    struct surf *sf = d->s;
-    if (!rl_hit(&d->eff, X, Y) || X < 0 || Y < 0 || X >= sf->w || Y >= sf->h)
+    int X = lx(d, x), Y = ly(d, y), w = d->s->w, ht = d->s->h;
+    if (!rl_hit(&d->eff, X, Y) || X < 0 || Y < 0 || X >= w || Y >= ht)
         return FALSE;
     begin(d);
-    u32 key = dc_color(d, c);
+    struct flood fl = { .key = dc_color(d, c), .same = t == FLOODFILLSURFACE };
+    turns_init(&fl.t, h, d, turn_);
     struct brush_fill f;
     prepare_brush(d, d->brush, &f);
-    #define INSIDE(px, py) (rl_hit(&d->eff, px, py) && \
-        ((px_get(sf, px, py) == key) == (t == FLOODFILLSURFACE)))
-    if (!INSIDE(X, Y))
+    if (!flood_in(&fl, X, Y))
         return FALSE;
-    u32 bytes = ((u32)sf->w * (u32)sf->h + 7) / 8;
-    u8 *done = mem_alloc(bytes);
+    unsigned pitch = ((unsigned)w + 7) / 8;
+    u8 *done = mem_alloc(pitch * (unsigned)ht);
     struct { int x, y; } *st = mem_alloc_raw(4096 * sizeof *st);
     if (!done || !st) {
         mem_free(done);
         mem_free(st);
         return FALSE;
     }
-    #define DONE(px, py) (done[((u32)(py) * (u32)sf->w + (u32)(px)) >> 3] & (1u << (((u32)(py) * (u32)sf->w + (u32)(px)) & 7)))
-    #define MARK(px, py) (done[((u32)(py) * (u32)sf->w + (u32)(px)) >> 3] |= (u8)(1u << (((u32)(py) * (u32)sf->w + (u32)(px)) & 7)))
+    #define DONE(m, px) ((m)[(px) >> 3] >> ((px) & 7) & 1)
     int n = 0;
     st[n].x = X; st[n++].y = Y;
     while (n) {
         n--;
-        int px = st[n].x, py = st[n].y;
-        if (DONE(px, py) || !INSIDE(px, py))
+        int py = st[n].y, l = st[n].x;
+        u8 *m = done + (unsigned)py * pitch;
+        if (DONE(m, l) || !flood_in(&fl, l, py))
             continue;
-        int l = px, r = px;
-        while (l > 0 && !DONE(l - 1, py) && INSIDE(l - 1, py))
+        int r = flood_find(&fl, l + 1, w, py, 0) - 1;
+        while (l > 0 && flood_in(&fl, l - 1, py))
             l--;
-        while (r + 1 < sf->w && !DONE(r + 1, py) && INSIDE(r + 1, py))
-            r++;
-        for (int i = l; i <= r; i++)
-            MARK(i, py);
-        /* the rows above and below: one seed per run */
-        for (int dy = -1; dy <= 1; dy += 2) {
-            int ny = py + dy;
-            if (ny < 0 || ny >= sf->h)
-                continue;
-            int in = 0;
-            for (int i = l; i <= r; i++) {
-                int ok = !DONE(i, ny) && INSIDE(i, ny);
-                if (ok && !in && n < 4096) {
-                    st[n].x = i; st[n++].y = ny;
-                }
-                in = ok;
+        for (int i = l; i <= r;) {
+            if (!(i & 7) && i + 7 <= r) {
+                m[i >> 3] = 0xFF;
+                i += 8;
+            } else {
+                m[i >> 3] |= (u8)(1u << (i & 7));
+                i++;
             }
         }
-        gdi_span(d, &f, l, r + 1, py);
+        /* the rows above and below: one seed per run */
+        for (int ny = py - 1; ny <= py + 1; ny += 2) {
+            if (ny < 0 || ny >= ht)
+                continue;
+            m = done + (unsigned)ny * pitch;
+            for (int i = l; i <= r;) {
+                if (DONE(m, i)) {           /* filled, whatever its colour is now */
+                    i += !(i & 7) && m[i >> 3] == 0xFF ? 8 : 1;
+                    continue;
+                }
+                i = flood_find(&fl, i, r + 1, ny, 1);
+                if (i > r)
+                    break;
+                if (DONE(m, i))
+                    continue;
+                if (n < 4096) {
+                    st[n].x = i; st[n++].y = ny;
+                }
+                i = flood_find(&fl, i + 1, r + 1, ny, 0);
+            }
+        }
+        gdi_span(fl.t.d, &f, l + fl.t.ox, r + 1 + fl.t.ox, py + fl.t.oy);
+        if (n && turns_due(&fl.t)) {
+            if (!draw_turn(&fl.t))
+                break;
+            d = fl.t.d;
+            fl.key = dc_color(d, c);
+            fl.r = NULL;
+            prepare_brush(d, d->brush, &f);
+        }
     }
-    #undef INSIDE
     #undef DONE
-    #undef MARK
     mem_free(st);
     mem_free(done);
     return TRUE;

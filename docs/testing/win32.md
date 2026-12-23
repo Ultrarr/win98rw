@@ -1032,17 +1032,20 @@ or `run=` and require `DEFERTST: PASS`. [Results](../BENCH.md#enddeferwindowpos)
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
-[GDIGAP](../../tools/diskbg/gdigap.c) does with 27 GDI32 operations what WNDGAP does with
+[GDIGAP](../../tools/diskbg/gdigap.c) does with 32 GDI32 operations what WNDGAP does with
 windows: blits, DIBs, pixels, lines, shapes, text, objects, DCs and regions.
-Require `GDIGAP done`. [Results](../BENCH.md#h08d-drawing).
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
-has to let the first one run. 104 pictures must come out as they do alone. Then a
+has to let the first one run. 104 pictures and 192 sets of random lines, shapes, fills and raster
+operations must come out as they do alone. Then a
 thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
 sizes and closes the window below another one. No new object and no other window may
 get any of its pixels, and no GDI object may be left. `PROBE=PAINTTEST scripts/wndgap.sh` runs these checks
-alone; the `pictures' sum` it prints compares the pixels of two builds. Both
+alone; the sums it prints compare the pixels of two builds (`-DMORE=n` added to the
+compiler's flags draws n times as many shapes). On SE a flood fill at 32 bits a pixel through
+many rectangles is a page fault, so PAINTTEST leaves that one out; GUITEST has it. Both
 probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
