@@ -713,13 +713,14 @@ static void erase(HWND h, struct tb *t, HDC dc)
     GetClientRect(h, &c);
     HWND p = GetParent(h);
     if ((t->style & TBSTYLE_TRANSPARENT) && p) {
-        /* the parent paints what is behind the bar */
+        /* the parent may paint what is behind the bar */
         POINT o = { 0, 0 }, old;
         MapWindowPoints(h, p, &o, 1);
         OffsetWindowOrgEx(dc, o.x, o.y, &old);
-        SendMessageA(p, WM_ERASEBKGND, (WPARAM)dc, 0);
+        LRESULT done = SendMessageA(p, WM_ERASEBKGND, (WPARAM)dc, 0);
         SetWindowOrgEx(dc, old.x, old.y, NULL);
-        return;
+        if (done)
+            return;         /* a parent that answers 0 left it to the bar */
     }
     FillRect(dc, &c, GetSysColorBrush(COLOR_3DFACE));
 }
