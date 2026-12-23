@@ -2,11 +2,16 @@
  * display driver (drv.c), its device bitmaps (RC_DEVBITS). The chip draws
  * from them in no time; the CPU would send every pixel over the bus, and
  * read the screen over it for an operation like SRCAND.
- * A program's bitmap stays in our memory, where all drawing on it goes. One
+ * A program's bitmap starts in our memory, where drawing on it goes. One
  * that is drawn from again and has not changed gets a copy there
  * (drv_cached); struct surf's drawn says whether the copy still holds. What
  * an operation other than SRCCOPY draws once goes through a small bitmap
  * kept for that (drv_scratch).
+ * A bitmap for which it pays moves there altogether (drv_weigh): one that
+ * takes parts of the screen, or is drawn on by the chip's operations and
+ * shown. Its memory is kept, and the pixels come back to it whenever the
+ * video memory is needed or lost (drop), or the CPU works on them (text,
+ * GetDIBits).
  * DirectDraw has the same memory for its surfaces: while a program uses
  * it, and after every change of the mode, there are no bitmaps there.
  * Specification: docs/cleanroom/win16-display.md, "Bitmaps in video memory".
@@ -26,6 +31,10 @@ struct devbmp {
     u32 hdr16;
     struct surf *of;                /* whose copy, */
     u32 drawn;                      /* and as it was then */
+    /* while of's pixels are there and not a copy (of->chip) */
+    u8 *mem;                        /* its own memory */
+    int mem_pitch;
+    u32 mem_drawn;                  /* what that has is as it was then */
     u32 used;                       /* uses, at the last one */
 };
 static struct devbmp copies[COPIES], scratch;
@@ -42,10 +51,34 @@ static const u32 rops[16] = {
 };
 static u8 refused[16];              /* how many times in a row the engine did it */
 
+static void copy_rows(u8 *q, int qp, const u8 *p, int pp, const struct surf *s)
+{
+    for (int y = 0; y < s->h; y++, p += pp, q += qp)
+        memcpy(q, p, (unsigned)(s->w * (s->bpp / 8)));
+}
+
+void drv_leave(struct surf *s)
+{
+    if (!s->chip)
+        return;
+    struct devbmp *b = &copies[s->dev - 1];
+    if (b->mem_drawn != s->drawn) {
+        drv_sync();
+        copy_rows(b->mem, b->mem_pitch, s->bits, s->pitch, s);
+    }
+    s->bits = b->mem;
+    s->pitch = b->mem_pitch;
+    s->chip = 0;
+    s->gain = 0;
+    b->drawn = s->drawn;                /* what is there is a copy now */
+}
+
 static void drop(struct devbmp *b)
 {
-    if (b->of)
+    if (b->of) {
+        drv_leave(b->of);
         b->of->dev = 0;
+    }
     b->of = NULL;
     if (b->hdr) {
         drv_unbitmap(b->hdr16);
@@ -66,6 +99,8 @@ void drv_dev_reset(void)
 
 void drv_dev_forget(struct surf *s)
 {
+    if (s->chip)
+        copies[s->dev - 1].mem_drawn = s->drawn;    /* nobody wants the pixels */
     if (s->dev)
         drop(&copies[s->dev - 1]);
 }
@@ -140,6 +175,8 @@ static int make(struct devbmp *b, int w, int h)
     return 0;
 }
 
+/* The one that was used longest ago, if that is some time: what the drawing
+ * now going on has weighed (drv_weigh) never is */
 static struct devbmp *oldest(void)
 {
     struct devbmp *o = NULL;
@@ -147,6 +184,79 @@ static struct devbmp *oldest(void)
         if (copies[i].hdr && uses - copies[i].used >= KEEP_USES && (!o || uses - copies[i].used > uses - o->used))
             o = &copies[i];
     return o;
+}
+
+/* s's place in video memory, or a new one with nothing in it yet; NULL: none */
+static struct devbmp *place(struct surf *s)
+{
+    struct devbmp *b;
+    if (s->dev)
+        return &copies[s->dev - 1];
+    for (b = copies; b < copies + COPIES && b->hdr; b++)
+        ;
+    if (b == copies + COPIES) {
+        b = oldest();
+        if (!b)
+            return NULL;
+        drop(b);
+    }
+    while (!make(b, s->w, s->h)) {
+        struct devbmp *o = oldest();
+        if (!o)
+            return NULL;
+        drop(o);
+    }
+    b->of = s;
+    b->drawn = s->drawn - 1;
+    b->used = ++uses;
+    s->dev = (short)(b - copies + 1);
+    return b;
+}
+
+static void upload(struct devbmp *b, struct surf *s)
+{
+    drv_sync();
+    copy_rows(b->v.bits, b->v.pitch, s->bits, s->pitch, s);
+    b->drawn = s->drawn;
+}
+
+/* What the bus has to carry decides, in bytes written (reading one costs
+ * DRV_READ of them, W16HOST's call about a thousand). The pixels move after
+ * operations that would have saved MOVES times their size, and some for
+ * the driver's work: a move that turns out wrong costs one reading. */
+#define MOVES 8
+#define MOVE_WORK 16384
+
+void drv_weigh_(struct surf *s, int gain, int covered)
+{
+    int most = s->w * s->h;
+    if (s->bpp != screen.bpp || most > COPY_PIXELS || (s->bpp == 8 ? !s->pal_is_screen : s->gmask != screen.gmask))
+        return;
+    most = most * (s->bpp / 8) * MOVES + MOVE_WORK;
+    s->gain = imax(-most, imin(most, s->gain + gain));
+    if (s->chip) {
+        copies[s->dev - 1].used = ++uses;
+        if (s->gain == -most)
+            drv_leave(s);
+        return;
+    }
+    if (s->gain < most || !drv_can_src(0xCC))
+        return;
+    struct devbmp *b = place(s);
+    s->gain = b ? 0 : -most;
+    if (!b)
+        return;
+    b->mem_drawn = s->drawn;
+    if (covered)
+        b->mem_drawn--;
+    else if (b->drawn != s->drawn)
+        upload(b, s);
+    b->mem = s->bits;
+    b->mem_pitch = s->pitch;
+    b->used = ++uses;
+    s->bits = b->v.bits;
+    s->pitch = b->v.pitch;
+    s->chip = b->hdr16;
 }
 
 /* The copy of s to draw pixels pixels of it from with this operation, or
@@ -167,37 +277,24 @@ struct devbmp *drv_cached(struct surf *s, int pixels, u32 code)
         s->want += pixels;
         if (s->want < s->w * s->h || (first && code == 0xCC))
             return NULL;
-        if (!b) {
-            for (b = copies; b < copies + COPIES && b->hdr; b++)
-                ;
-            if (b == copies + COPIES) {
-                b = oldest();
-                if (b)
-                    drop(b);
-            }
-            int ok;
-            while (b && !(ok = make(b, s->w, s->h))) {
-                struct devbmp *o = oldest();
-                if (!o)
-                    break;
-                drop(o);
-            }
-            if (!b || !b->hdr) {        /* not soon again */
-                s->want = -8 * s->w * s->h;
-                return NULL;
-            }
-            b->of = s;
-            s->dev = (short)(b - copies + 1);
+        if (!(b = place(s))) {          /* not soon again */
+            s->want = -8 * s->w * s->h;
+            return NULL;
         }
-        drv_sync();
-        const u8 *p = s->bits;
-        u8 *q = b->v.bits;
-        for (int y = 0; y < s->h; y++, p += s->pitch, q += b->v.pitch)
-            memcpy(q, p, (unsigned)(s->w * (s->bpp / 8)));
-        b->drawn = s->drawn;
+        upload(b, s);
     }
     b->used = ++uses;
     return b;
+}
+
+int drv_copied(const struct surf *s) { return s->dev && copies[s->dev - 1].drawn == s->drawn; }
+
+/* For the tests: 1 if a bitmap's pixels are in video memory, 0 if not, -1
+ * if the driver does not have them there now */
+EXPORT int WINAPI W98RW_GdiInVideo(HBITMAP h)
+{
+    struct gobj *o = obj_get(h, O_BITMAP);
+    return !o ? 0 : o->u.bmp->chip ? 1 : drv_can_src(0xCC) ? 0 : -1;
 }
 
 /* The bitmap for what is drawn once, NULL: none. Its size goes to w and h. */
@@ -213,24 +310,37 @@ struct devbmp *drv_scratch(struct surf **v, int *w, int *h)
     return &scratch;
 }
 
-void drv_dev_blt(struct devbmp *b, const RECT *to, int sx, int sy, u32 code)
+static void chip_blt(struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 code)
 {
     int i = code & 15;
-    if (drv_from(b->hdr16, to, sx, sy, rops[i]))
+    if (drv_from(d, src16, to, sx, sy, rops[i]))
         refused[i] = 0;
     else if (++refused[i] == ENGINE_MAX && code == 0xCC)
         dbgout("gdi: bitmaps from video memory at %d bpp: not by the chip\n", screen.bpp);
 }
 
-/* A blit from a bitmap whose copy still holds, into one rectangle: 0, the
- * long way has to look at it */
+void drv_dev_blt(struct surf *d, struct devbmp *b, const RECT *to, int sx, int sy, u32 code)
+{
+    chip_blt(d, b->hdr16, to, sx, sy, code);
+}
+
+void drv_chip_blt(struct surf *d, struct surf *s, const RECT *to, int sx, int sy, u32 code)
+{
+    chip_blt(d, drv_dev16(s), to, sx, sy, code);
+}
+
+/* A blit from a bitmap whose copy still holds, or whose pixels
+ * are there, into one rectangle of the screen: 0, the long way has to look
+ * at it */
 int drv_blt_again(struct surf *s, const RECT *to, int sx, int sy, u32 code)
 {
     struct devbmp *b = s->dev ? &copies[s->dev - 1] : NULL;
-    if (!b || b->drawn != s->drawn || !drv_can_src(code))
+    if (!b || (!s->chip && b->drawn != s->drawn) || !drv_can_src(code))
         return 0;
+    if (s->chip)
+        drv_weigh(s, (to->right - to->left) * (to->bottom - to->top) * (s->bpp / 8) / 2, 0);
     b->used = ++uses;
     cursor_hide();
-    drv_dev_blt(b, to, sx, sy, code);
+    drv_dev_blt(&screen, b, to, sx, sy, code);
     return 1;
 }

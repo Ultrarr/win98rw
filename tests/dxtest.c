@@ -535,6 +535,7 @@ void __stdcall start(void)
     }
     {
         if (fills_only) {
+            t_moved_bitmaps();
             t_driver_brushes();
             DestroyWindow(win);
             note("fills and lines: PASS");
@@ -545,7 +546,7 @@ void __stdcall start(void)
         if (gamma_only)
             t_gamma_caps(1, 1);
         if (on_w98rw && !gamma_only && !video_only && !nonlocal_only && !banked_only)
-            t_driver_palette(), t_driver_brushes();
+            t_driver_palette(), t_moved_bitmaps(), t_driver_brushes();
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");

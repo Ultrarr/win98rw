@@ -271,6 +271,7 @@ static HBRUSH pattern_copy(HBITMAP b)
     }
     struct surf *d = co->u.bmp;
     int n = (s->w * s->bpp + 7) / 8;
+    drv_leave(s);
     for (int y = 0; y < s->h; y++)
         memcpy(d->bits + y * d->pitch, s->bits + y * s->pitch, (unsigned)n);
     d->npal = s->npal;
