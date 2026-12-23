@@ -577,7 +577,7 @@ does for pictures. Not started:
   system, and `VirtualAlloc`, `VirtualProtect`, `VirtualFree` and
   `VirtualQuery` follow SE's rules for protections and types
   ([Less common exports](../testing/win32.md#less-common-exports))
-- [x] Done (#PRNUM): a DLL named by its path is that file even if another
+- [x] Done (#634): a DLL named by its path is that file even if another
   DLL of the same name is loaded, and the search order, `FreeLibrary` and
   `GetModuleHandle` follow SE
   ([DLLs of the same name](../testing/win32.md#dlls-of-the-same-name)).
