@@ -498,7 +498,6 @@ static void process(void)
 static void files(void)
 {
     K(BOOL, CreateDirectoryExA, LPCSTR, LPCSTR, LPSECURITY_ATTRIBUTES);
-    K(BOOL, DefineDosDeviceA, DWORD, LPCSTR, LPCSTR);
     K(DWORD, QueryDosDeviceA, LPCSTR, LPSTR, DWORD);
     K(BOOL, ReadFileEx, HANDLE, LPVOID, DWORD, LPOVERLAPPED, LPOVERLAPPED_COMPLETION_ROUTINE);
     K(BOOL, WriteFileEx, HANDLE, LPCVOID, DWORD, LPOVERLAPPED, LPOVERLAPPED_COMPLETION_ROUTINE);
@@ -559,58 +558,6 @@ static void files(void)
         say("API dosdev list: %d %s", n != 0, err());
         for (char *p = b; n && *p && p < b + n; p += lstrlenA(p) + 1)
             say("INFO dosdev name %s", p);
-    }
-    if (pDefineDosDeviceA && pQueryDosDeviceA) {
-        DWORD n;
-        CreateDirectoryA("C:\\APISUB", 0);
-        CLR;
-        BOOL r = pDefineDosDeviceA(0, "Q:", "C:\\APISUB");
-        say("API dosdev define: %d %s", r, err());
-        memset(b, 0, 64);
-        CLR;
-        n = pQueryDosDeviceA("Q:", b, sizeof b);
-        const char *e = err();
-        say("API dosdev defined: %lu %s [%s] type %u attr %lx", n, e, b, GetDriveTypeA("Q:\\"), GetFileAttributesA("Q:\\"));
-        HANDLE h = CreateFileA("Q:\\X.TXT", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
-        CloseHandle(h);
-        say("API dosdev file: %d there %d drives %d", h != INVALID_HANDLE_VALUE, GetFileAttributesA("C:\\APISUB\\X.TXT") != ~0u,
-            (int)(GetLogicalDrives() >> 16 & 1));
-        CLR;
-        r = pDefineDosDeviceA(0, "Q:", "C:\\WINDOWS");
-        say("API dosdev define again: %d %s", r, err());
-        memset(b, 0, 64);
-        n = pQueryDosDeviceA("Q:", b, sizeof b);
-        say("API dosdev defined again: %lu [%s] [%s]", n, b, b + lstrlenA(b) + 1);
-        CLR;
-        r = pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "Q:", 0);
-        say("API dosdev remove: %d %s", r, err());
-        memset(b, 0, 64);
-        n = pQueryDosDeviceA("Q:", b, sizeof b);
-        say("API dosdev removed: %lu [%s] drives %d", n, b, (int)(GetLogicalDrives() >> 16 & 1));
-        CLR;
-        r = pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "Q:", 0);
-        say("API dosdev remove again: %d %s", r, err());
-        CLR;
-        r = pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "Q:", 0);
-        say("API dosdev remove none: %d %s", r, err());
-        CLR;
-        r = pDefineDosDeviceA(DDD_RAW_TARGET_PATH, "Q:", "\\Device\\X");
-        say("API dosdev raw: %d %s", r, err());
-        pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "Q:", 0);
-        CLR;
-        r = pDefineDosDeviceA(0, "APIDEV", "C:\\APISUB");
-        say("API dosdev name: %d %s", r, err());
-        pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "APIDEV", 0);
-        CLR;
-        r = pDefineDosDeviceA(0, "Q:", "C:\\NOSUCH");
-        say("API dosdev no target: %d %s", r, err());
-        pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "Q:", 0);
-        CLR;
-        r = pDefineDosDeviceA(DDD_REMOVE_DEFINITION, "C:", 0);
-        e = err();
-        say("API dosdev remove C: %d %s attr %d", r, e, GetFileAttributesA("C:\\APISUB") != ~0u);
-        DeleteFileA("C:\\APISUB\\X.TXT");
-        RemoveDirectoryA("C:\\APISUB");
     }
     if (pReadFileEx && pWriteFileEx) {
         OVERLAPPED o;
@@ -1234,6 +1181,8 @@ void WINAPI start(void)
         Sleep(20000);
         ExitProcess(0);
     }
+    if (has(cmd, " /FATAL"))
+        fatal();
     GetModuleFileNameA(0, me, sizeof me);
     k32 = GetModuleHandleA("KERNEL32.DLL");
     gdi = GetModuleHandleA("GDI32.DLL");
@@ -1269,6 +1218,8 @@ void WINAPI start(void)
         files();
     if (group(cmd, "subst"))
         subst();
+    if (group(cmd, "levels"))
+        levels(me);
     if (group(cmd, "settings"))
         settings();
     if (group(cmd, "fibers"))

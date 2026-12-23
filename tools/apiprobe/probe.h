@@ -12,3 +12,5 @@ const char *err(void);
 #define CLR SetLastError(0x5A5A)
 
 void subst(void);                           /* subst.c */
+void levels(const char *me);                /* levels.c */
+void fatal(void);

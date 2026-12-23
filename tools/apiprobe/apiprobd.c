@@ -261,6 +261,7 @@ static void odd(void)
     make("make relative", drv, "APISUB");
     ask(drv);
     dos(0x71AA, (u16)(0x100 | drv), 0, 0);
+    dos(0x3B00, 0, 0, OFF("C:\\APISUB\\SUB"));      /* for "C:" */
     static const char *const to[] = {
         "C:\\APISUB\\", "c:\\apisub", "C:", "C:\\", "\\APISUB", "C:/APISUB", "C:\\APISUB\\SUB\\..", "C:\\APISUB\\X.TXT", "C:\\APISUB\\ALONGD~1",
         "X:\\", "", "C:WINDOWS",
@@ -271,6 +272,7 @@ static void odd(void)
         ask(drv);
         dos(0x71AA, (u16)(0x100 | drv), 0, 0);
     }
+    dos(0x3B00, 0, 0, OFF("C:\\"));
     make("make first", drv, "C:\\APISUB");
     make("make second", (u8)(drv + 1), "Q:\\SUB");
     ask((u8)(drv + 1));

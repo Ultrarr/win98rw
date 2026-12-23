@@ -197,7 +197,7 @@ stage_windows
 # directories, which each VM must still have of its own (VMTEST)
 mkdir -p "$tmp/add/SYSTEM/IOSUBSYS"
 cp "$b/IOSTEST.VXD" "$tmp/add/SYSTEM/IOSUBSYS/"
-cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/PENPROBE.EXE" "$b/HATCHPRB.EXE" "$b/PATHPRB.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM" "$tmp/add/"
+cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/PENPROBE.EXE" "$b/HATCHPRB.EXE" "$b/PATHPRB.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM" "$b/SUBST.COM" "$tmp/add/"
 # W16MODE.DRV's mode list in its software key, on test.img only
 cp -r "$win" "$tmp/modewin"
 "$b/host/drvinst" /Q /D "$tmp/modewin" "$root/tests/drivers/MODETEST.INF" 'ROOT\W98RW0002'

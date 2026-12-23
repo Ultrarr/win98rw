@@ -523,6 +523,7 @@ static void drives_changed(void)
 {
     kio_drives(1);
     lfn_changed();
+    DWORD e = GetLastError();
     HMODULE u = GetModuleHandleA("USER32.DLL");
     BOOL own = !u;
     if (own)
@@ -532,6 +533,7 @@ static void drives_changed(void)
         tell();
     if (own && u)
         FreeLibrary(u);
+    SETERR(e);
 }
 
 /* Makes and removes SUBST drives, and nothing else, as on Windows 98:

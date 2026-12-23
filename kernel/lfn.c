@@ -1044,7 +1044,7 @@ static int ren(struct regs *r, const char *from)
         return fail(r, k);
     if (!a.found)
         return fail(r, E_FNF);
-    if (d2 != a.drive)
+    if (subst_drive(d2) != subst_drive(a.drive))
         return fail(r, E_NOTSAME);
     if ((k = walk(to, &w, 1)) != 0)
         return fail(r, k);

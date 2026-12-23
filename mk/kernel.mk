@@ -17,6 +17,12 @@ $(B)/START.COM: tools/start/start.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 
+$(B)/SUBST.COM: tools/subst/subst.c tools/cdswap/com.ld
+	@mkdir -p $(B)
+	$(CC) -m16 -march=i386 -Os $(filter-out -O2,$(KERNEL_FLAGS)) -fomit-frame-pointer -c -o $(B)/subst.o $<
+	$(LD) -m elf_i386 --no-warn-rwx-segments -T tools/cdswap/com.ld -o $(B)/subst.elf $(B)/subst.o
+	$(OBJCOPY) -O binary $(B)/subst.elf $@
+
 DEPFILES += $(KOBJS:.o=.d)
 $(B)/kernel/%.o: kernel/%.c mk/kernel.mk mk/toolchain.mk
 	@mkdir -p $(@D)

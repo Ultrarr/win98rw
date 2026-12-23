@@ -59,6 +59,33 @@ static const char *last(DWORD ms)
     }
 }
 
+/* the system's SUBST command (SUBST.EXE of Windows 98, our SUBST.COM) */
+static void command(const char *tail)
+{
+    char exe[MAX_PATH], line[MAX_PATH + 40], *part, b[MAX_PATH];
+    PROCESS_INFORMATION pi;
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_SHOWMINNOACTIVE;
+    if (!SearchPathA(0, "SUBST.EXE", 0, sizeof exe, exe, &part) && !SearchPathA(0, "SUBST.COM", 0, sizeof exe, exe, &part)) {
+        say("API subst command: none");
+        return;
+    }
+    wsprintfA(line, "%s %s", exe, tail);
+    DWORD w = 99, code = 99;
+    if (CreateProcessA(0, line, 0, 0, FALSE, 0, 0, 0, &si, &pi)) {
+        w = WaitForSingleObject(pi.hProcess, 10000);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    b[0] = 0;
+    query("Q:", b, sizeof b);
+    say("API subst command %s: wait %lu code %lu then [%s]", tail, w, code, b);
+}
+
 /* -------------------------------------------------------------- pieces */
 /* define or remove, and what the drive is then */
 static BOOL step(const char *what, DWORD fl, const char *dev, const char *to)
@@ -153,7 +180,7 @@ static void used(void)
     char *part;
     DWORD ser[2] = { 1, 2 }, x[8], n;
     step("root dir", 0, "Q:", "C:\\APISUB");
-    say("API subst told define:%s", told(300));
+    say("API subst told define:%s", last(1000));
     say("API subst type: %u %u %u drives %lx", GetDriveTypeA("Q:\\"), GetDriveTypeA("Q:"), GetDriveTypeA("Q:\\SUB"),
         GetLogicalDrives() >> 16);
     for (int i = 0; i < 2; i++) {
@@ -236,7 +263,7 @@ static void used(void)
     say("API subst cd up more: %d %lu [%s]", r, n, a);
     /* taken away with a file open and the current directory on it */
     step("remove in use", DDD_REMOVE_DEFINITION, "Q:", 0);
-    say("API subst told remove:%s", told(300));
+    say("API subst told remove:%s", last(1000));
     n = GetCurrentDirectoryA(sizeof a, a);
     say("API subst gone cd: %lu [%s]", n, a);
     CLR;
@@ -404,6 +431,11 @@ void subst(void)
     dos("CQ");
     dos("OQ");
     gone("Q:");
+    command("Q: C\\APISUB\\SUB");
+    command("Q: C:\\APISUB\\SUB");
+    command("Q: C:\\APISUB");
+    command("Q: /D");
+    command("Q: /D");
     static const char *const files[] = { "X.TXT", "D.TXT", "A long name.text", "SUB\\In the directory.text", "A long directory\\Here.text" };
     for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
         wsprintfA(b, "C:\\APISUB\\%s", files[i]);

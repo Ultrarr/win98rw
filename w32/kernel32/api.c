@@ -527,6 +527,10 @@ EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
 {
     struct module *m = mod_by_base((u32)h);
     u32 a = 0;
+    if (m && (u32)name < 0x10000 && m == mod_by_name("KERNEL32.DLL")) {
+        SETERR(ERROR_NOT_SUPPORTED);    /* Windows 98 gives none of KERNEL32's own by ordinal */
+        return NULL;
+    }
     if (m)
         a = (u32)name < 0x10000 ? pe_export(m, NULL, (u32)name) : pe_export(m, name, 0);
     if (!a) {
