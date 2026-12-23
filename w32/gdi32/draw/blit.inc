@@ -495,7 +495,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     int copy = code == 0xCC && raw && ds->bpp >= 8;
     int quick = fast_dst(ds->bpp) && fast_rop(code);
     int rows = !stretch && !fx && (copy || ((raw || use_map) && ds->bpp >= 8));
-    if (code != 0xCC && !(rows && quick))
+    if (!(rows && (copy || quick)))    /* SRCCOPY too: from 8 to 24 bits it goes through the rows below */
         rop_set(&r3, code);
     /* Whole rows that are copied are quick; the others come in bands. On
      * one surface the rows go in the order in which none reads what

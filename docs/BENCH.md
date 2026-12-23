@@ -4301,6 +4301,10 @@ blits take 1134 (1111).
   with random corners, 1 to 32 bits a pixel, with and without a clip region of many
   rectangles) are the same as on main, alone, next to threads that take the CPU, with
   forced switches and with `CIRRUSMM.DRV`. PENPROBE's reference passed.
+  Found on the 86Box GD5429 afterwards and fixed: `BitBlt` with `SRCCOPY` from 4 or 8 to
+  24 bits a pixel (a program that reads the 256-colour screen) gave noise, from an
+  operation that was not set up. The sums only compared two drawings of one build.
+  GUITEST and PAINTTEST now also compare such a copy with its source.
 - **Lifetime.** The [checks of H08d](#h08d-drawing) now also draw a polygon and a flood fill
   while the DC, its bitmap or its window goes. No GDI object was left.
 - **Cost.** GDI32.DLL is 11 KiB larger and 8 KiB more RAM is in use. The other bench rows
