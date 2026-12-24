@@ -62,6 +62,28 @@ capture is released or taken by another window, the drag ends without a message,
 
 The list of a combo box stays open after its bar has been dragged and has the capture again.
 
+## Holding an arrow or the track
+
+Found with a moved mouse and with posted messages, for controls and windows' own bars, at several double-click times and keyboard speeds;
+what the program does meanwhile was tried at each message.
+
+1. The capture is taken, `EVENT_SYSTEM_SCROLLINGSTART` is emitted, the part is drawn pressed with `EVENT_OBJECT_STATECHANGE` for it (1 and 5 the
+   arrows, 2 and 4 the track before and after the thumb), and the program hears the first `SB_LINE*` or `SB_PAGE*`.
+2. The message comes again after 4/5 of the double-click time (400 ms at 500), then every tenth of it (50 ms). The keyboard's speed has
+   no part in this. The time runs from before the message, and messages that wait in the queue go first.
+3. A loop reads the thread's messages as for the thumb: hooks see `MSGF_SCROLLBAR`, keys are dropped, the rest is dispatched.
+4. **The mouse leaves the part:** it is drawn as not pressed, with `EVENT_OBJECT_STATECHANGE`. No message comes while the mouse is away,
+   but the time goes on in the same steps. The border is exact: one pixel outside is away.
+5. **The mouse comes back:** the part is pressed again, with the event, and **the program hears the message at once**. The time starts anew with
+   the short step, even if the first, long one was not over. Only `WM_MOUSEMOVE` and `WM_LBUTTONDOWN` scroll so; another mouse message
+   over the part only presses it again. A move inside the part does nothing.
+6. The part is looked up in the bar as it is at that moment. When the thumb reaches the mouse, paging stops. When the mouse goes
+   further on, past the thumb, it pages at once. The other side of the thumb does nothing.
+7. The button goes up: the capture is given back, the part is drawn as not pressed, `SB_ENDSCROLL` comes, then `EVENT_SYSTEM_SCROLLINGEND`.
+
+`WM_CANCELMODE`, which disabling a window or both arrows of a control sends, ends it as step 7 does. Hiding the control, another range or page, or disabling
+only the pressed arrow does not end it. When the capture is released or taken by another window, win98rw ends it without a message.
+
 ## The states of GetScrollBarInfo
 
 | `rgstate` | Unavailable | Invisible |
@@ -82,6 +104,11 @@ The list of a combo box stays open after its bar has been dragged and has the ca
 - After another window has taken the capture during a drag, Windows 98 drags no window's own thumb in that program any more. win98rw does.
 - Windows 98 ends and starts the capture anew in step 2 for WinEvents, too; win98rw emits `EVENT_SYSTEM_CAPTURESTART` once.
 - `WM_CTLCOLORSCROLLBAR` is not sent to a control's parent.
-- The arrows and the track are not held in a loop of messages: no capture, `MSGF_SCROLLBAR` or `EVENT_SYSTEM_SCROLLINGSTART`, and when the mouse
-  comes back to the pressed part Windows 98 scrolls at once.
+- A program that releases the capture, or gives it to another window, while an arrow or the track is held: Windows 98 goes on scrolling for ever,
+  also after the button is up, and later presses are dead. win98rw stops.
+- The time in which a held arrow scrolls again is a system timer on Windows 98, so hooks see its `WM_SYSTIMER`. Here they do not.
+- `SIF_TRACKPOS` while an arrow or the track is held is left over from an earlier drag on Windows 98. win98rw gives `nPos`.
+- When a program *posts* the end of the press, Windows 98 shows the part pressed until `SB_ENDSCROLL` has been answered.
+- A pressed arrow on Windows 98 is flat: a border of one pixel in `COLOR_BTNSHADOW` with the face in it. A pressed track is drawn with its colours
+  inverted. win98rw draws a sunken button, and the track as always.
 - Buttons of 8 pixels or less, or in a bar 1 pixel thick, differ in a few pixels.

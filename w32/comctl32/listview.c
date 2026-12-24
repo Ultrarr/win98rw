@@ -359,14 +359,17 @@ static void col_places(struct lv *v)
 
 /* ------------------------------------------------------------ layout */
 
-/* The client area without and with the scroll bars there are now. */
+/* The room for the items and the scroll bars. Windows 98 takes the window's
+ * size and either no border at all or, with any kind of edge, two pixels a
+ * side: with a border of one pixel (WS_BORDER) or three this is not the
+ * client area, and the page of the bars differs from it. */
 static void full_client(struct lv *v, int *w, int *h)
 {
     RECT r;
-    DWORD st = GetWindowLongA(v->h, GWL_STYLE);
-    GetClientRect(v->h, &r);
-    *w = r.right + (st & WS_VSCROLL ? GetSystemMetrics(SM_CXVSCROLL) : 0);
-    *h = r.bottom + (st & WS_HSCROLL ? GetSystemMetrics(SM_CYHSCROLL) : 0);
+    int edge = GetWindowLongA(v->h, GWL_EXSTYLE) & (WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_WINDOWEDGE);
+    GetWindowRect(v->h, &r);
+    *w = imax(0, r.right - r.left - (edge ? 2 * GetSystemMetrics(SM_CXEDGE) : 0));
+    *h = imax(0, r.bottom - r.top - (edge ? 2 * GetSystemMetrics(SM_CYEDGE) : 0));
 }
 
 static void change_all(struct lv *v)
@@ -720,16 +723,16 @@ static void items_rect(struct lv *v, RECT *r)
     v->items_ok = 1;
 }
 
-/* The same with the origin, and as large as the window. */
-static void view_rect(struct lv *v, int w, int h)
+/* The same with a window of that size at the origin. */
+static RECT view_rect(struct lv *v, int w, int h)
 {
     RECT r;
     items_rect(v, &r);
     r.left = imin(r.left, v->ox);
     r.top = imin(r.top, v->oy);
-    r.right = imax(imax(r.right, v->ox), r.left + w);
-    r.bottom = imax(imax(r.bottom, v->oy), r.top + h);
-    v->vr = r;
+    r.right = imax(r.right, v->ox + w);
+    r.bottom = imax(r.bottom, v->oy + h);
+    return r;
 }
 
 /* Shows or hides one scroll bar; most calls change nothing. */
@@ -810,14 +813,18 @@ static void settle(struct lv *v)
                 if (v->type == LVS_SMALLICON && second.bounds.right + 2 - first.bounds.left <= w)
                     v->ox = imin(v->ox, (int)first.bounds.left + v->ox);
             }
-            view_rect(v, 0, 0);
+            v->vr = view_rect(v, 0, 0);
             int tw = v->vr.right - v->vr.left, th = v->vr.bottom - v->vr.top;
             vb = th > h;
             hb = tw > w - (vb ? cx : 0);
             vb = th > h - (hb ? cy : 0);
             int pw = w - (vb && show ? cx : 0), ph = h - (hb && show ? cy : 0), per = grid(v).n;
-            v->vr.right = imax((int)v->vr.right, v->vr.left + pw);
-            v->vr.bottom = imax((int)v->vr.bottom, v->vr.top + ph);
+            /* the range is at least the client area, not the page */
+            RECT c;
+            DWORD st = GetWindowLongA(v->h, GWL_STYLE);
+            GetClientRect(v->h, &c);
+            v->vr.right = imax((int)v->vr.right, v->vr.left + c.right + (st & WS_VSCROLL ? cx : 0) - (vb && show ? cx : 0));
+            v->vr.bottom = imax((int)v->vr.bottom, v->vr.top + c.bottom + (st & WS_HSCROLL ? cy : 0) - (hb && show ? cy : 0));
             /* with nothing to scroll, all is brought into view */
             v->ox = hb || !v->follow ? imax((int)v->vr.left, imin(v->ox, v->vr.right - pw)) : (int)v->vr.left;
             v->oy = vb || !v->follow ? imax((int)v->vr.top, imin(v->oy, v->vr.bottom - ph)) : (int)v->vr.top;
@@ -977,27 +984,37 @@ static void scrolled(struct lv *v, int dx, int dy)
     ReleaseDC(v->h, dc);
 }
 
-/* Scrolls to a row, column or origin. */
-static void scroll_to(struct lv *v, int x, int y)
+/* Scrolls to a row, column or origin; by_bar: for WM_HSCROLL or WM_VSCROLL. */
+static void scroll_view(struct lv *v, int x, int y, int by_bar)
 {
     settle(v);
     int ox = v->ox, oy = v->oy, top = v->top, hpos = v->hpos;
     if (icons(v)) {
-        RECT c;
-        GetClientRect(v->h, &c);
+        int w, h;
+        DWORD st = GetWindowLongA(v->h, GWL_STYLE);
         if (x == v->ox && y == v->oy)
             return;
-        /* what is left empty before the first item can be scrolled away */
-        RECT r;
-        items_rect(v, &r);
-        x = x == v->ox ? x : imax((int)r.left, imin(x, r.right - c.right));
-        y = y == v->oy ? y : imax((int)r.top, imin(y, r.bottom - c.bottom));
+        full_client(v, &w, &h);     /* less the bars: a page, not the client area */
+        w -= st & WS_VSCROLL ? GetSystemMetrics(SM_CXVSCROLL) : 0;
+        h -= st & WS_HSCROLL ? GetSystemMetrics(SM_CYHSCROLL) : 0;
+        /* what is left empty before the first item can be scrolled away,
+         * but by the scroll bars it stays in the range */
+        RECT r = v->vr;
+        if (!by_bar)
+            items_rect(v, &r);
+        x = x == v->ox ? x : imax((int)r.left, imin(x, r.right - w));
+        y = y == v->oy ? y : imax((int)r.top, imin(y, r.bottom - h));
         if (x == v->ox && y == v->oy)
             return;
         v->ox = x;
         v->oy = y;
-        v->dirty = 1;
-        settle(v);
+        if (by_bar) {
+            set_bar(v, SB_HORZ, v->bar[SB_HORZ].cbSize != 0, r.right - r.left, w, x - r.left);
+            set_bar(v, SB_VERT, v->bar[SB_VERT].cbSize != 0, r.bottom - r.top, h, y - r.top);
+        } else {
+            v->dirty = 1;
+            settle(v);
+        }
     } else if (v->type == LVS_LIST) {
         if (x == v->top)
             return;
@@ -1020,6 +1037,8 @@ static void scroll_to(struct lv *v, int x, int y)
     else
         scrolled(v, hpos - v->hpos, (top - v->top) * v->rowh);
 }
+
+static void scroll_to(struct lv *v, int x, int y) { scroll_view(v, x, y, 0); }
 
 /* LVM_SCROLL: by pixels, in whole rows and columns where there are. */
 static int scroll_by(struct lv *v, int dx, int dy)
@@ -1108,7 +1127,7 @@ static void on_scroll(struct lv *v, int bar, WPARAM wp)
     else if (report)
         scroll_to(v, bar == SB_HORZ ? p : v->hpos, bar == SB_HORZ ? v->top : p);
     else
-        scroll_to(v, bar == SB_HORZ ? v->vr.left + p : v->ox, bar == SB_HORZ ? v->oy : v->vr.top + p);
+        scroll_view(v, bar == SB_HORZ ? v->vr.left + p : v->ox, bar == SB_HORZ ? v->oy : v->vr.top + p, 1);
 }
 
 /* --------------------------------------------------------- hit tests */
@@ -3665,7 +3684,9 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
             return FALSE;
         settle(v);
         if (icons(v)) {
-            *r = v->vr;
+            RECT c;
+            GetClientRect(h, &c);
+            *r = view_rect(v, c.right, c.bottom);
             OffsetRect(r, -v->ox, -v->oy);
         } else
             SetRect(r, 0x7FFFFFFF, 0, 0, 0);

@@ -241,8 +241,6 @@ void shell_notify(int code, HWND h);
 #define W98RW_HSHELL_FULLSCREEN 0x7F01
 #define W98RW_HSHELL_WINDOWED 0x7F02
 void process_paints(void);
-int mouse_hold(int *x, int *y);
-void mouse_release(void);
 #define WM_KEYF1 0x4D                   /* no name in the SDK: F1 went down */
 void mouse_again(const MSG *m, POINT p);
 void help_send(HWND h, int type, int id, HANDLE item);   /* wnd/titlebar.inc: WM_HELP */

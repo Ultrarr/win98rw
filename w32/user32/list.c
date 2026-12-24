@@ -422,7 +422,7 @@ static void scroll(struct wnd *w, int bar, int code, int pos)
     struct lb *l = L(w);
     int t = l->top, line = l->columns ? rows(w) : 1;
     if (bar == SB_HORZ && !l->columns) {
-        int x = l->xoff, page = width(w) * 2 / 3;
+        int x = l->xoff, page = width(w) / 3 * 2;
         switch (code) {
         case SB_LINELEFT: x -= l->cw; break;
         case SB_LINERIGHT: x += l->cw; break;

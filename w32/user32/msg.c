@@ -2844,41 +2844,6 @@ void process_paints(void)
 /* the buttons down now (size_move: let go while nobody looked) */
 int mouse_buttons_down(void) { return mouse_btn; }
 
-/* modal mouse tracking (scroll bars, buttons): the buttons held now, with
- * the cursor kept up to date; mouse_release() forgets a left button that
- * a tracking loop has consumed */
-int mouse_hold(int *x, int *y)
-{
-    mouse_init();
-    if (!mouse_ok) {
-        *x = mouse_x; *y = mouse_y;
-        return 0;
-    }
-    if (mouse_kernel) {
-        /* no DOS driver to ask: the kernel's events since the last look */
-        mouse_poll_kernel();
-        *x = mouse_x; *y = mouse_y;
-        yield();
-        return mouse_btn;
-    }
-    int b = mouse_read(x, y);
-    mouse_x = *x; mouse_y = *y;
-    yield();
-    return b;
-}
-
-void mouse_release(void)
-{
-    mouse_btn &= ~1;
-    if (mouse_kernel) {
-        /* the kernel's events came as messages: the loop has had them */
-        MSG m;
-        while (PeekMessageA(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE | PM_NOYIELD) ||
-               PeekMessageA(&m, NULL, WM_NCMOUSEMOVE, WM_NCMBUTTONDBLCLK, PM_REMOVE | PM_NOYIELD))
-            ;
-    }
-}
-
 /* a process (tid 0: W98RW_UserProcessEnd) or a thread (W98RW_UserThreadEnd)
  * ended: its messages, timers and waits go */
 #define ENDED(p, t) (tid ? (t) == tid : (p) == pid)

@@ -3,7 +3,7 @@
  * and of windows' own bars of many lengths, thicknesses, ranges and pages,
  * as GetScrollBarInfo tells them, as they are drawn and as the mouse finds
  * them, and what a program hears and a control does while the thumb is
- * dragged. GUITEST compares a checksum of the records of a group with the one
+ * dragged or an arrow or the track is held. GUITEST compares a checksum of the records of a group with the one
  * of Windows 98 SE. SCROLBAR.EXE (SCROLBAR_MAIN) is only this, for Windows 98
  * too, where GUITEST does not load, and prints the records:
  *   <V or H> <thickness>x<length> <range> <page> <position>: <arrow> <thumb> <states> <pixels along the bar> <codes by place>
@@ -27,19 +27,22 @@ static int first;                       /* the first of them */
 static struct {
     HWND bar;                           /* NULL: no drag now */
     int kind, meddle, heard, step;
+    int held;                           /* not the thumb: Windows 98 has an old nTrackPos then */
     void (*look)(HWND);
 } drag;
-enum { NOTHING, SET_POS, SET_POS_AT_END, SET_RANGE, SET_PAGE, LET_GO, TAKE_MOUSE, CANCEL, DISABLE, DESTROY, MEDDLES };
+enum { NOTHING, SET_POS, SET_POS_AT_END, SET_RANGE, SET_PAGE, LET_GO, TAKE_MOUSE, CANCEL, DISABLE, DESTROY, MEDDLES, SCROLL };
 
 static void meddle(int code, int pos)
 {
     int n = ++drag.heard, kind = drag.kind;
     SCROLLINFO s = { sizeof s, SIF_ALL, 0, 0, 0, 0, 0 };
     GetScrollInfo(drag.bar, kind, &s);
-    P4(" %d/%d at %d,%d", code, pos, s.nPos, s.nTrackPos);
+    P4(drag.held ? " %d/%d at %d" : " %d/%d at %d,%d", code, pos, s.nPos, s.nTrackPos);
     put(GetCapture() == drag.bar ? "" : GetCapture() ? " another's mouse" : " no mouse");
     if ((drag.meddle == SET_POS && code != SB_ENDSCROLL) || (drag.meddle == SET_POS_AT_END && code == SB_THUMBPOSITION))
         SetScrollPos(drag.bar, kind, pos, TRUE);
+    if (drag.meddle == SCROLL && code <= SB_PAGEDOWN)
+        SetScrollPos(drag.bar, kind, s.nPos + (code & 1 ? 1 : -1) * (code < SB_PAGEUP ? 1 : 100), TRUE);
     if (n != 2)
         return;
     switch (drag.meddle) {
@@ -60,7 +63,7 @@ static void meddle(int code, int pos)
 static LRESULT CALLBACK leaves(int code, WPARAM w, LPARAM l)
 {
     const MSG *m = (const MSG *)l;
-    if (code >= 0 && w == PM_REMOVE && drag.bar && (m->message == WM_MOUSEMOVE || m->message == WM_LBUTTONUP)) {
+    if (code >= 0 && w == PM_REMOVE && drag.bar && m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST) {
         if (drag.look)
             drag.look(drag.bar);
         P1(", %d:", ++drag.step);
@@ -181,6 +184,31 @@ static void window_bar(int vert, int len, int page, int pos, int how)
     DestroyWindow(h);
 }
 
+/* The press at p (o is the corner of the window's inside), which goes on
+ * until the messages posted before it are read. */
+static void pressed_at(HWND h, int kind, int vert, POINT p, POINT o)
+{
+    drag.bar = h;
+    drag.kind = kind;
+    drag.heard = drag.step = 0;
+    if (kind == SB_CTL)
+        SendMessageA(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(p.x - o.x, p.y - o.y));
+    else
+        SendMessageA(h, WM_NCLBUTTONDOWN, vert ? HTVSCROLL : HTHSCROLL, MAKELPARAM(p.x, p.y));
+    if (drag.look)
+        drag.look(h);
+    drag.bar = NULL;
+    drag.look = NULL;
+    put(IsWindow(h) ? " end" : " gone");
+    if (GetCapture()) {
+        put(" with the mouse");
+        ReleaseCapture();
+    }
+    MSG m;                              /* what a drag cut short left */
+    while (PeekMessageA(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE))
+        ;
+}
+
 /* The thumb is pressed 3 pixels from its start and goes by the steps (along
  * the bar, across it). */
 static void pull(HWND h, int kind, int vert, const int (*steps)[2], int n)
@@ -204,25 +232,7 @@ static void pull(HWND h, int kind, int vert, const int (*steps)[2], int n)
     }
     PostMessageA(h, WM_LBUTTONUP, 0, at);
     P2(" thumb %d-%d:", b.xyThumbTop, b.xyThumbBottom);
-    drag.bar = h;
-    drag.kind = kind;
-    drag.heard = drag.step = 0;
-    if (kind == SB_CTL)
-        SendMessageA(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(p.x - o.x, p.y - o.y));
-    else
-        SendMessageA(h, WM_NCLBUTTONDOWN, vert ? HTVSCROLL : HTHSCROLL, MAKELPARAM(p.x, p.y));
-    if (drag.look)
-        drag.look(h);
-    drag.bar = NULL;
-    drag.look = NULL;
-    put(IsWindow(h) ? " end" : " gone");
-    if (GetCapture()) {
-        put(" with the mouse");
-        ReleaseCapture();
-    }
-    MSG m;                              /* what a drag cut short left */
-    while (PeekMessageA(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE))
-        ;
+    pressed_at(h, kind, vert, p, o);
 }
 
 static int kind_of(int own, int vert) { return own ? (vert ? SB_VERT : SB_HORZ) : SB_CTL; }
@@ -277,6 +287,65 @@ static void meddled(int own, int vert, int how)
         DestroyWindow(h);
     }
     end_rec();
+}
+
+/* A part of the bar 0..1000 with a page of 100 is pressed at the first of
+ * the steps, the others are posted: a message, a place along the bar, one
+ * across it. The program scrolls by 1 or 100. */
+struct at { UINT m; int along, across; };
+static void hold(int own, int vert, int pos, int how, const struct at *steps, int n)
+{
+    enum { THICK = 16, LEN = 200 };
+    HWND h = bar_to_drag(own, vert, THICK, LEN, 1000, 100, pos);
+    int kind = kind_of(own, vert);
+    SCROLLBARINFO b;
+    zero(&b, sizeof b);
+    b.cbSize = sizeof b;
+    pump();
+    UpdateWindow(h);
+    GetScrollBarInfo(h, own ? (vert ? OBJID_VSCROLL : OBJID_HSCROLL) : OBJID_CLIENT, &b);
+    RECT r = b.rcScrollBar;
+    POINT p[16], o = { 0, 0 };
+    ClientToScreen(h, &o);
+    P2(" does %d, held at %d:", how, steps[0].along);
+    for (int i = 0; i < n; i++) {
+        p[i].x = r.left + (vert ? steps[i].across : steps[i].along);
+        p[i].y = r.top + (vert ? steps[i].along : steps[i].across);
+        if (i)
+            PostMessageA(h, steps[i].m, MK_LBUTTON, MAKELPARAM(p[i].x - o.x, p[i].y - o.y));
+    }
+    PostMessageA(h, WM_LBUTTONUP, 0, MAKELPARAM(p[n - 1].x - o.x, p[n - 1].y - o.y));
+    drag.meddle = how;
+    drag.held = 1;
+    pressed_at(h, kind, vert, p[0], o);
+    drag.meddle = drag.held = 0;
+    if (IsWindow(h)) {
+        P1(" pos %d", GetScrollPos(h, kind));
+        DestroyWindow(h);
+    }
+    end_rec();
+}
+
+#define HOLD(own, vert, pos, how, steps) hold(own, vert, pos, how, steps, sizeof steps / sizeof steps[0])
+enum { M = WM_MOUSEMOVE };
+static const struct at arrow[] = { { 0, 5, 5 }, { M, 6, 6 }, { M, 5, 30 }, { M, 5, 40 }, { M, 5, 5 }, { M, 6, 5 }, { M, 100, 5 }, { M, 6, 5 } };
+
+static void holds(int own, int vert)
+{
+    static const struct at last[] = { { 0, 195, 5 }, { M, 195, -1 }, { M, 195, 0 }, { M, 184, 5 }, { M, 183, 5 }, { M, 184, 5 }, { M, 199, 15 }, { M, 200, 15 }, { M, 199, 15 }, { M, 199, 16 } };
+    static const struct at first[] = { { 0, 5, 5 }, { M, -1, 5 }, { M, 0, 5 }, { M, 15, 5 }, { M, 16, 5 }, { M, 15, 0 }, { M, 15, -1 }, { M, 5, 15 }, { M, 5, 16 } };
+    static const struct at others[] = { { 0, 5, 5 }, { M, 5, 40 }, { WM_RBUTTONDOWN, 5, 5 }, { M, 5, 5 }, { M, 5, 40 }, { WM_RBUTTONUP, 5, 5 }, { M, 5, 40 },
+                                        { WM_LBUTTONDOWN, 5, 5 }, { M, 5, 40 }, { WM_LBUTTONDBLCLK, 5, 5 }, { WM_LBUTTONDOWN, 5, 5 }, { WM_MBUTTONDOWN, 5, 5 } };
+    static const struct at page[] = { { 0, 150, 5 }, { M, 151, 5 }, { M, 150, 40 }, { M, 150, 5 }, { M, 190, 5 }, { M, 170, 5 }, { M, 25, 5 }, { M, 170, 5 } };
+    static const struct at reach[] = { { 0, 75, 5 }, { M, 75, 40 }, { M, 75, 5 }, { M, 76, 5 }, { M, 75, 40 }, { M, 75, 5 }, { M, 110, 5 }, { M, 30, 5 }, { M, 160, 5 }, { M, 160, 40 }, { M, 160, 5 } };
+    static const struct at back[] = { { 0, 100, 5 }, { M, 100, 40 }, { M, 100, 5 }, { M, 100, 40 }, { M, 100, 5 }, { M, 190, 5 }, { M, 30, 5 }, { M, 5, 5 } };
+    HOLD(own, vert, 500, SCROLL, arrow);
+    HOLD(own, vert, 500, NOTHING, first);
+    HOLD(own, vert, 500, NOTHING, last);
+    HOLD(own, vert, 500, SCROLL, others);
+    HOLD(own, vert, 200, NOTHING, page);
+    HOLD(own, vert, 200, SCROLL, reach);
+    HOLD(own, vert, 700, SCROLL, back);
 }
 
 static void look_list(HWND h) { P1(" top %d", SendMessageA(h, LB_GETTOPINDEX, 0, 0)); }
@@ -523,6 +592,17 @@ void test_scrolbar(void)
 
     controls();
     group("controls while the thumb is dragged", 0xB8D70108);
+
+    for (int own = 0; own < 2; own++)
+        for (int v = 0; v < 2; v++) {
+            holds(own, v);
+            HOLD(own, v, 500, SET_RANGE, arrow);
+            HOLD(own, v, 500, SET_PAGE, arrow);
+            HOLD(own, v, 500, CANCEL, arrow);
+            if (!own)
+                HOLD(own, v, 500, DISABLE, arrow);
+        }
+    group("holding an arrow or the track", 0x2C0BB774);
 
     /* last: destroying a window whose bar is dragged leaves Windows 98 unsound */
     for (int own = 0; own < 2; own++)
