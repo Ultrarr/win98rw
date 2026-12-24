@@ -180,12 +180,11 @@ u32 fat_get(struct vol *v, u32 c)
  * is not read for that: it gets what the first one holds, as DOS writes the
  * same sector to every copy. A read would cost a seek for each sector, and
  * the others would wait for it. */
-static __attribute__((noinline)) struct bcb *copy_past_first(struct vol *v, u32 i, u32 s)
+static __attribute__((noinline)) struct bcb *copy_new(struct vol *v, u32 lba, u32 s)
 {
-    u32 lba = v->fat + i * v->fatsz + s;
-    struct bcb *b = bc_find(v->dev, lba), *a;
-    if (b || !(a = bc_get(v->dev, v->fat + s, 7)))
-        return b;
+    struct bcb *b, *a = bc_get(v->dev, v->fat + s, 7);
+    if (!a)
+        return NULL;
     if (!(b = bc_find(v->dev, lba)) && (b = bc_new_table(v->dev, lba))) {   /* found: read ahead just now */
         memcpy(b->data, a->data, 512);
         bc_dirty(b);
@@ -196,7 +195,11 @@ static __attribute__((noinline)) struct bcb *copy_past_first(struct vol *v, u32 
 
 static inline struct bcb *fat_copy_sector(struct vol *v, u32 i, u32 s)
 {
-    return i ? copy_past_first(v, i, s) : bc_get(v->dev, v->fat + s, 7);
+    if (!i)
+        return bc_get(v->dev, v->fat + s, 7);
+    u32 lba = v->fat + i * v->fatsz + s;
+    struct bcb *b = bc_find(v->dev, lba);
+    return b ? b : copy_new(v, lba, s);
 }
 
 /* copy i of the FAT; *old (FAT16/32) gets
@@ -479,6 +482,37 @@ static int chain_run(struct vol *v, u32 c, u32 n)
     return 0;
 }
 
+/* The same for the clusters c..c+n-1 and the link to them from prev, the
+ * cluster in front of c, where all of it is in one sector of the FAT: a
+ * file that grows, mostly. One look at the sector per copy, the first copy
+ * last, so if one fails the chain that counts is as it was. 1 done, 0 not
+ * so: chain_run and fat_set do it, over whatever is there by then. */
+static int chain_on(struct vol *v, u32 prev, u32 c, u32 n)
+{
+    u32 per = v->type == 16 ? 256 : 128, at = prev % per;
+    if (!prev || prev + 1 != c || at + n >= per)
+        return 0;
+    for (u32 i = v->mirror ? v->nfats : 1; i-- > 0;) {
+        struct bcb *b = fat_copy_sector(v, i, prev / per);
+        if (!b)
+            return 0;
+        if (v->type == 16) {
+            u16 *e = (u16 *)b->data + at;
+            for (u32 j = 0; j < n; j++)
+                *e++ = (u16)(c + j);
+            *e = 0xFFFF;
+        } else {
+            u32 *e = (u32 *)b->data + at;
+            for (u32 j = 0; j < n; j++, e++)
+                *e = (*e & 0xF0000000u) | (c + j);
+            *e |= 0x0FFFFFFF;
+        }
+        bc_dirty(b);
+        bc_put(b);
+    }
+    return 1;
+}
+
 /* Up to want free clusters that follow each other on the disk, linked
  * after prev (0: a new chain): the first of them, *got how many; 0 if the
  * disk is full. A file that grows by more than a cluster at a time gets
@@ -512,7 +546,7 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
     n += free_from(v, &k, c + 1, want - 1 < end - c - 1 ? want - 1 : end - c - 1);
     fcur_put(&k);
     walk_forget();
-    if (chain_run(v, c, n) || (prev && fat_set(v, prev, c))) {
+    if (!chain_on(v, prev, c, n) && (chain_run(v, c, n) || (prev && fat_set(v, prev, c)))) {
         fat_free_chain(v, c);
         return 0;
     }
