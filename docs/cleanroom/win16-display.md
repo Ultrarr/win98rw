@@ -1025,6 +1025,8 @@ operations would set the byte that GDI32 keeps 0. The rules:
 - **A pattern** is a BS_PATTERN LOGBRUSH whose BITMAP has 8×8 pixels of the
   screen's depth, already turned to the place on the screen that they
   cover. The brush origin given to the driver is 0, 0.
+- **Greys and colours at 24 bpp.** A chip that fills bytes (GD5429) can fill a pixel of three equal bytes only,
+  and its driver gives the DIB engine the others. GDI32 counts the engine's draws for the two kinds separately.
 - **What the chip does** is not in the GDIINFO. A driver passes the rest to
   the DIB engine, which is slower than GDI32's own loops. W16HOST counts
   the engine's `DIB_BitBlt` calls on the driver's screen (`W16_EngineDraws`),

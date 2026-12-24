@@ -158,6 +158,13 @@ int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int
         cell_row(q, o->map, own_ask, o, src, p, n);
         return 1;
     }
+    if (dst->bpp >= 24 && src->bpp >= 24 && dst->bpp != src->bpp) {     /* the same colours */
+        if (dst->bpp == 32)
+            row_24_32((u32 *)q, p, n);
+        else
+            row_32_24(q, (const u32_ *)p, n);
+        return 1;
+    }
     if (src->bpp < 24)
         return 0;
     if (dst->bpp == 16 && (dst->gmask == 0x7E0 || dst->gmask == 0x3E0)) {

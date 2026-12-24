@@ -78,7 +78,14 @@ void drv_sync(void);              /* before the CPU touches the screen */
 void drv_switch(int on);          /* a full-screen DOS program: off, back on */
 /* May the driver draw on s? The CPU does after drv_sync. */
 static inline int on_chip(const struct surf *s) { return s->is_screen || s->chip; }
-int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain brush or 8 x 8? */
+int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain brush (drv_plain) or 8 x 8 (1)? */
+/* The kind of a plain brush of the pixel value v, for drv_can. A chip that fills
+ * bytes, as the GD5429 at 24 bits, knows greys only there: what it leaves to the
+ * engine for other colours must not keep it from them. */
+static inline int drv_plain(u32 v)
+{
+    return screen.bpp == 24 && (v & 0xFFFFFF) != (v & 0xFF) * 0x10101u ? 3 : 0;
+}
 int drv_can_line(void);           /* does the chip draw lines? */
 #define LINE_POINTS 64            /* in one call */
 int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
