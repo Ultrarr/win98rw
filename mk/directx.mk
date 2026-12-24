@@ -49,6 +49,7 @@ $(eval $(call pe_objects,DSMIX,w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mix
 $(B)/obj/DSMIX/w32/dsound/mix.o: private PE_EXTRA := -fno-math-errno
 $(B)/obj/DSMIX/w32/dsound/mixmmx.o: private PE_EXTRA := -mmmx
 $(eval $(call pe_objects,DSOUND,$(DSSRC),$(GUIFLAGS) -Os -ffunction-sections -fno-math-errno))
+$(B)/obj/DSOUND/w32/lib/com.o: private PE_EXTRA := -DCOM_NO_OUT=E_INVALIDARG
 $(B)/DSOUND.DLL: $(DSOUND_OBJS) $(DSMIX_OBJS) w32/dsound/dsound.def $(B)/obj/ver-DSOUND.o
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,--gc-sections -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSOUND_OBJS) $(DSMIX_OBJS) $(B)/obj/ver-DSOUND.o w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
 

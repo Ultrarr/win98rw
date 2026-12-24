@@ -3,6 +3,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "com.h"
 
+/* what DllGetClassObject and CreateInstance answer without a place for the
+ * object; DSOUND differs (mk/directx.mk) */
+#ifndef COM_NO_OUT
+#define COM_NO_OUT E_POINTER
+#endif
+
 LONG com_objects;
 
 static const GUID iid_unknown = { 0x00000000, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
@@ -64,7 +70,7 @@ static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **o
 {
     const struct com_class *c = self;
     if (!out)
-        return E_POINTER;
+        return COM_NO_OUT;
     *out = NULL;
     if (c->create_in)
         return c->create_in(c, outer, iid, out);
@@ -83,7 +89,7 @@ const void *const com_factory_vt[] = { f_qi, f_addref, f_release, f_create, f_lo
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, LPVOID *out)
 {
     if (!out)
-        return E_POINTER;
+        return COM_NO_OUT;
     *out = NULL;
     for (unsigned i = 0; i < com_nclasses; i++)
         if (same_guid(clsid, com_classes[i].clsid))
