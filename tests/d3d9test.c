@@ -793,8 +793,11 @@ enum { RT_TEMP, RT_INPUT, RT_CONST, RT_ADDR, RT_RASTOUT, RT_ATTROUT, RT_TEXCRDOU
 #define XYZW 0xE4
 #define XXXX 0x00
 #define YYYY 0x55
+#define ZZZZ 0xAA
+#define NEG 0x01000000u                   /* source modifier */
 enum { OP_MOV = 1, OP_ADD, OP_SUB, OP_MAD, OP_MUL, OP_RCP, OP_M4x4 = 20, OP_LOOP = 27, OP_ENDLOOP = 29,
-       OP_DCL = 31, OP_REP = 38, OP_ENDREP, OP_IF, OP_IFC, OP_ELSE, OP_ENDIF, OP_DEF = 81 };
+       OP_DCL = 31, OP_POW, OP_CRS, OP_SGN, OP_ABS, OP_NRM, OP_SINCOS, OP_REP = 38, OP_ENDREP, OP_IF, OP_IFC, OP_ELSE, OP_ENDIF, OP_MOVA = 46,
+       OP_EXPP = 78, OP_LOGP, OP_DEF = 81 };
 
 static IDirect3DVertexShader9 *mkvs(const DWORD *code)
 {
@@ -821,6 +824,70 @@ static void vs_tri(const struct cv *v, int n, D3DPRIMITIVETYPE pt, int prims)
     scene(1);
     HR(IDirect3DDevice9_DrawPrimitiveUP(dev, pt, (UINT)prims, v, sizeof v[0]), D3D_OK);
     scene(0);
+}
+
+/* the colour a shader gives to a triangle over the middle of the picture */
+static void vs_colour(const DWORD *code, const struct cv *tri, DWORD want)
+{
+    IDirect3DVertexShader9 *s = mkvs(code);
+    HR(IDirect3DDevice9_SetVertexShader(dev, s), D3D_OK);
+    vs_tri(tri, 3, D3DPT_TRIANGLELIST, 1);
+    PX(320, 240, want, 8);
+    HR(IDirect3DDevice9_SetVertexShader(dev, NULL), D3D_OK);
+    IDirect3DVertexShader9_Release(s);
+}
+
+/* the instructions that are not a plain operation on each component; each
+ * one follows an instruction with other sources */
+static void t_shader_math(const struct cv *tri)
+{
+    static const float c[7][4] = {      /* c20.. */
+        { 0.5f, 2, -0.75f, 0 }, { 3, 0, 4, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0.5f, -0.75f },
+        { 0.52359878f, 0, 0, 0 },       /* pi / 6; then D3DSINCOSCONST1 and 2 */
+        { -1.5500992e-006f, -2.1701389e-005f, 0.0026041667f, 0.00026041668f },
+        { -0.020833334f, -0.125f, 1.0f, 0.5f },
+    };
+    HR(IDirect3DDevice9_SetVertexShaderConstantF(dev, 20, c[0], 7), D3D_OK);
+    /* 0.5 ^ 2, (3 0 4) made unit length, |-0.75| */
+    static const DWORD s1[] = {
+        VS20, OP_DCL | L(2), DCL(D3DDECLUSAGE_POSITION, 0), DST(RT_INPUT, 0, 15),
+        OP_M4x4 | L(3), DST(RT_RASTOUT, 0, 15), SRC(RT_INPUT, 0, XYZW), SRC(RT_CONST, 0, XYZW),
+        OP_MOV | L(2), DST(RT_TEMP, 0, 15), SRC(RT_CONST, 22, YYYY),
+        OP_POW | L(3), DST(RT_TEMP, 0, 1), SRC(RT_CONST, 20, XXXX), SRC(RT_CONST, 20, YYYY),
+        OP_NRM | L(2), DST(RT_TEMP, 1, 7), SRC(RT_CONST, 21, XYZW),
+        OP_MOV | L(2), DST(RT_TEMP, 0, 2), SRC(RT_TEMP, 1, ZZZZ),
+        OP_ABS | L(2), DST(RT_TEMP, 2, 15), SRC(RT_CONST, 20, XYZW),
+        OP_MOV | L(2), DST(RT_TEMP, 0, 4), SRC(RT_TEMP, 2, ZZZZ),
+        OP_MOV | L(2), DST(RT_ATTROUT, 0, 15), SRC(RT_TEMP, 0, XYZW), END,
+    };
+    vs_colour(s1, tri, 0x40CCBF);
+    /* (0 1 0) x (0 0 0.5), sign(-0.75) * -0.75, cos(pi / 6) * c[a0 + 20].y */
+    static const DWORD s2[] = {
+        VS20, OP_DCL | L(2), DCL(D3DDECLUSAGE_POSITION, 0), DST(RT_INPUT, 0, 15),
+        OP_M4x4 | L(3), DST(RT_RASTOUT, 0, 15), SRC(RT_INPUT, 0, XYZW), SRC(RT_CONST, 0, XYZW),
+        OP_MOV | L(2), DST(RT_TEMP, 0, 15), SRC(RT_CONST, 22, YYYY),
+        OP_CRS | L(3), DST(RT_TEMP, 1, 7), SRC(RT_CONST, 22, XYZW), SRC(RT_CONST, 23, XYZW),
+        OP_MOV | L(2), DST(RT_TEMP, 0, 1), SRC(RT_TEMP, 1, XXXX),
+        OP_SGN | L(4), DST(RT_TEMP, 2, 15), SRC(RT_CONST, 20, XYZW), SRC(RT_TEMP, 4, XYZW), SRC(RT_TEMP, 5, XYZW),
+        OP_MUL | L(3), DST(RT_TEMP, 0, 2), SRC(RT_TEMP, 2, ZZZZ), SRC(RT_CONST, 23, 0xFF),
+        OP_SINCOS | L(4), DST(RT_TEMP, 3, 3), SRC(RT_CONST, 24, XXXX), SRC(RT_CONST, 25, XYZW), SRC(RT_CONST, 26, XYZW),
+        OP_MOVA | L(2), DST(RT_ADDR, 0, 1), SRC(RT_CONST, 20, YYYY),
+        OP_MUL | L(4), DST(RT_TEMP, 0, 4), SRC(RT_TEMP, 3, XXXX), SRC(RT_CONST, 20, YYYY) | RELA, SRC(RT_ADDR, 0, XXXX),
+        OP_MOV | L(2), DST(RT_ATTROUT, 0, 15), SRC(RT_TEMP, 0, XYZW), END,
+    };
+    vs_colour(s2, tri, 0x80BFDD);
+    /* the partial precision ones of vs_1_1: 2 ^ 0.5 / 2, -log2 |-0.75| */
+    static const DWORD s3[] = {
+        VS11, OP_DCL, DCL(D3DDECLUSAGE_POSITION, 0), DST(RT_INPUT, 0, 15),
+        OP_M4x4, DST(RT_RASTOUT, 0, 15), SRC(RT_INPUT, 0, XYZW), SRC(RT_CONST, 0, XYZW),
+        OP_MOV, DST(RT_TEMP, 0, 15), SRC(RT_CONST, 22, YYYY),
+        OP_EXPP, DST(RT_TEMP, 1, 15), SRC(RT_CONST, 20, XXXX),
+        OP_MUL, DST(RT_TEMP, 0, 1), SRC(RT_TEMP, 1, ZZZZ), SRC(RT_CONST, 20, XXXX),
+        OP_LOGP, DST(RT_TEMP, 2, 15), SRC(RT_CONST, 20, ZZZZ),
+        OP_MOV, DST(RT_TEMP, 0, 2), SRC(RT_TEMP, 2, ZZZZ) | NEG,
+        OP_MOV, DST(RT_ATTROUT, 0, 15), SRC(RT_TEMP, 0, XYZW), END,
+    };
+    vs_colour(s3, tri, 0xB46AFF);
 }
 
 static void t_shaders(void)
@@ -900,6 +967,20 @@ static void t_shaders(void)
     vs_tri(cut, 3, D3DPT_TRIANGLELIST, 1);
     PX(320, 240, 0xFFFF00, 8);
     PX(320, 40, 0x000000, 8);
+
+    /* the same by indices: the cut triangle makes more indices than it had, which
+     * must not change those of the triangle after it */
+    struct cv two[6] = { cut[0], cut[1], cut[2],
+                         { -3, -2, 5, 0xFF00FFFF }, { -2, -2, 5, 0xFF00FFFF }, { -2.5f, -1.4f, 5, 0xFF00FFFF } };
+    static const WORD ti[6] = { 0, 1, 2, 3, 4, 5 };
+    clear(0);
+    scene(1);
+    HR(IDirect3DDevice9_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, 6, 2, ti, D3DFMT_INDEX16, two,
+                                               sizeof two[0]), D3D_OK);
+    scene(0);
+    PX(320, 240, 0xFFFF00, 8);
+    PX(200, 326, 0x00FFFF, 8);
+    t_shader_math(tri);
 
     /* bad shaders are refused, and so are pixel shaders here */
     static const DWORD bad[] = { 0xFFFE0300, END };

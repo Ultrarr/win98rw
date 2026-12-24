@@ -61,6 +61,21 @@ static IDirectDraw7 *new_dd(void)
     return dd;
 }
 
+/* the window of the cooperative level */
+static HWND focus_of(const struct be_params *p) { return p->focus ? p->focus : p->hwnd; }
+
+static void init_desc(DDSURFACEDESC2 *d)
+{
+    memset(d, 0, sizeof *d);
+    d->dwSize = sizeof *d;
+}
+
+static void get_desc(IDirectDrawSurface7 *s, DDSURFACEDESC2 *d)
+{
+    init_desc(d);
+    IDirectDrawSurface7_GetSurfaceDesc(s, d);
+}
+
 /* ---------------------------------------------------------------- formats */
 
 static void fmt_to_pf(DWORD fmt, DDPIXELFORMAT *pf)
@@ -74,10 +89,8 @@ static void fmt_to_pf(DWORD fmt, DDPIXELFORMAT *pf)
         pf->dwFlags = DDPF_ZBUFFER | (f->stencil ? DDPF_STENCILBUFFER : 0);
         pf->dwZBufferBitDepth = f->bpp;
         pf->dwStencilBitDepth = f->stencil;
-        pf->dwZBitMask = f->depth == 32 ? 0xFFFFFFFF : f->depth == 24 ? 0xFFFFFF00 : f->depth == 15 ? 0xFFFE : 0xFFFF;
-        if (f->bpp == 32 && f->depth == 24)
-            pf->dwZBitMask = 0xFFFFFF00;
-        pf->dwStencilBitMask = f->stencil == 8 ? 0xFF : f->stencil == 4 ? 0x0F : f->stencil == 1 ? 1 : 0;
+        pf->dwZBitMask = 0xFFFFFFFF >> (32 - f->depth) << (f->bpp - f->depth);      /* the high bits */
+        pf->dwStencilBitMask = (1u << f->stencil) - 1;
         return;
     }
     if (fmt == FMT_P8) {
@@ -145,8 +158,7 @@ int be_desktop(struct be_mode *m)
     if (!dd)
         return 0;
     DDSURFACEDESC2 d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    init_desc(&d);
     int ok = SUCCEEDED(IDirectDraw7_GetDisplayMode(dd, &d));
     IDirectDraw7_Release(dd);
     if (!ok)
@@ -172,24 +184,18 @@ int be_get_caps(struct be_caps *c)
     const D3DDEVICEDESC7 *d = &dev_desc;
     memset(c, 0, sizeof *c);
     c->dev_caps = d->dwDevCaps;
-    const D3DPRIMCAPS *l = &d->dpcLineCaps, *t = &d->dpcTriCaps;
-    c->line_misc = l->dwMiscCaps; c->line_raster = l->dwRasterCaps; c->line_zcmp = l->dwZCmpCaps;
-    c->line_src = l->dwSrcBlendCaps; c->line_dst = l->dwDestBlendCaps; c->line_acmp = l->dwAlphaCmpCaps;
-    c->line_shade = l->dwShadeCaps; c->line_tex = l->dwTextureCaps; c->line_filter = l->dwTextureFilterCaps;
-    c->line_blend = l->dwTextureBlendCaps; c->line_addr = l->dwTextureAddressCaps;
+    const D3DPRIMCAPS *t = &d->dpcTriCaps;
     c->misc = t->dwMiscCaps; c->raster = t->dwRasterCaps; c->zcmp = t->dwZCmpCaps;
     c->src = t->dwSrcBlendCaps; c->dst = t->dwDestBlendCaps; c->acmp = t->dwAlphaCmpCaps;
     c->shade = t->dwShadeCaps; c->tex = t->dwTextureCaps; c->filter = t->dwTextureFilterCaps;
-    c->blend = t->dwTextureBlendCaps; c->addr = t->dwTextureAddressCaps;
-    c->render_depth = d->dwDeviceRenderBitDepth; c->z_depth = d->dwDeviceZBufferBitDepth;
-    c->min_tex_w = d->dwMinTextureWidth; c->min_tex_h = d->dwMinTextureHeight;
+    c->addr = t->dwTextureAddressCaps;
     c->max_tex_w = d->dwMaxTextureWidth; c->max_tex_h = d->dwMaxTextureHeight;
     c->max_repeat = d->dwMaxTextureRepeat; c->max_aspect = d->dwMaxTextureAspectRatio;
     c->max_aniso = d->dwMaxAnisotropy;
     c->guard_l = d->dvGuardBandLeft; c->guard_t = d->dvGuardBandTop;
     c->guard_r = d->dvGuardBandRight; c->guard_b = d->dvGuardBandBottom;
     c->extents_adjust = d->dvExtentsAdjust;
-    c->stencil_caps = d->dwStencilCaps; c->fvf_caps = d->dwFVFCaps; c->texop_caps = d->dwTextureOpCaps;
+    c->stencil_caps = d->dwStencilCaps; c->texop_caps = d->dwTextureOpCaps;
     c->max_stages = d->wMaxTextureBlendStages; c->max_textures = d->wMaxSimultaneousTextures;
     c->max_lights = d->dwMaxActiveLights; c->vp_caps = d->dwVertexProcessingCaps;
     c->max_clip_planes = d->wMaxUserClipPlanes; c->max_blend_mats = d->wMaxVertexBlendMatrices;
@@ -199,17 +205,17 @@ int be_get_caps(struct be_caps *c)
 
 /* ---------------------------------------------------------------- devices */
 
-static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, DWORD caps2,
-                                    int levels, HRESULT *hr)
+/* what the rasterizer draws into: it reads what it drew, so not from the card */
+#define TARGET_CAPS (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY)
+
+static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fmt, DWORD caps, int levels, HRESULT *hr)
 {
     DDSURFACEDESC2 d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    init_desc(&d);
     d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
     d.dwWidth = w;
     d.dwHeight = h;
     d.ddsCaps.dwCaps = caps;
-    d.ddsCaps.dwCaps2 = caps2;
     if (levels > 1) {
         d.dwFlags |= DDSD_MIPMAPCOUNT;
         d.dwMipMapCount = (DWORD)levels;
@@ -217,10 +223,8 @@ static IDirectDrawSurface7 *mk_surf(IDirectDraw7 *dd, DWORD w, DWORD h, DWORD fm
     }
     fmt_to_pf(fmt, &d.ddpfPixelFormat);
     IDirectDrawSurface7 *s = NULL;
-    HRESULT r = IDirectDraw7_CreateSurface(dd, &d, &s, NULL);
-    if (hr)
-        *hr = r;
-    return SUCCEEDED(r) ? s : NULL;
+    *hr = IDirectDraw7_CreateSurface(dd, &d, &s, NULL);
+    return SUCCEEDED(*hr) ? s : NULL;
 }
 
 static HRESULT map_hr(HRESULT hr)
@@ -247,9 +251,8 @@ static void free_surfaces(struct be *b)
         IDirect3DDevice7_Release(b->dev);
         b->dev = NULL;
     }
-    if (b->rt && b->rt_z) {
+    if (b->rt && b->rt_z)
         IDirectDrawSurface7_DeleteAttachedSurface(b->rt, 0, b->rt_z);
-    }
     if (b->rt)
         IDirectDrawSurface7_Release(b->rt);
     if (b->rt_z)
@@ -277,13 +280,11 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
     if (p->multithread)
         coop |= DDSCL_MULTITHREADED;
     coop |= p->fpu_preserve ? DDSCL_FPUPRESERVE : DDSCL_FPUSETUP;
-    HWND focus = p->focus ? p->focus : p->hwnd;
-    hr = IDirectDraw7_SetCooperativeLevel(b->dd, focus, coop);
+    hr = IDirectDraw7_SetCooperativeLevel(b->dd, focus_of(p), coop);
     if (FAILED(hr))
         return map_hr(hr);
     DDSURFACEDESC2 d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    init_desc(&d);
     if (p->windowed) {
         if (b->mode_set) {
             IDirectDraw7_RestoreDisplayMode(b->dd);
@@ -294,18 +295,14 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
         hr = IDirectDraw7_CreateSurface(b->dd, &d, &b->front, NULL);
         if (FAILED(hr))
             return map_hr(hr);
-        memset(&d, 0, sizeof d);
-        d.dwSize = sizeof d;
-        IDirectDrawSurface7_GetSurfaceDesc(b->front, &d);
+        get_desc(b->front, &d);
         if (pf_to_fmt(&d.ddpfPixelFormat) != p->fmt)
             return DC_INVALIDCALL;      /* the back buffer must match the desktop */
         if (SUCCEEDED(IDirectDraw7_CreateClipper(b->dd, 0, &b->clip, NULL))) {
-            IDirectDrawClipper_SetHWnd(b->clip, 0, p->hwnd ? p->hwnd : focus);
+            IDirectDrawClipper_SetHWnd(b->clip, 0, p->hwnd ? p->hwnd : p->focus);
             IDirectDrawSurface7_SetClipper(b->front, b->clip);
         }
-        /* our renderer reads what it drew: not from the card */
-        b->back = mk_surf(b->dd, p->w, p->h, p->fmt,
-                          DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY, 0, 1, &hr);
+        b->back = mk_surf(b->dd, p->w, p->h, p->fmt, TARGET_CAPS, 1, &hr);
         if (!b->back)
             return map_hr(hr);
     } else {
@@ -329,12 +326,9 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
          * (CIRRUSMM.DRV on the GD5429 lists 5-6-5 and shows 5-5-5). The
          * application then draws into a buffer of its format, and Present
          * converts it. */
-        memset(&d, 0, sizeof d);
-        d.dwSize = sizeof d;
-        IDirectDrawSurface7_GetSurfaceDesc(b->back, &d);
+        get_desc(b->back, &d);
         if (f->bpp == 16 && pf_to_fmt(&d.ddpfPixelFormat) != p->fmt) {
-            IDirectDrawSurface7 *own = mk_surf(b->dd, p->w, p->h, p->fmt,
-                                               DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY, 0, 1, &hr);
+            IDirectDrawSurface7 *own = mk_surf(b->dd, p->w, p->h, p->fmt, TARGET_CAPS, 1, &hr);
             if (!own)
                 return map_hr(hr);
             b->page = b->back;
@@ -343,14 +337,11 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
         }
     }
     if (p->zfmt) {
-        DDSURFACEDESC2 bd;
-        memset(&bd, 0, sizeof bd);
-        bd.dwSize = sizeof bd;
-        IDirectDrawSurface7_GetSurfaceDesc(b->back, &bd);
-        DWORD mem = bd.ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY);
-        b->zbuf = mk_surf(b->dd, p->w, p->h, p->zfmt, DDSCAPS_ZBUFFER | mem, 0, 1, &hr);
+        get_desc(b->back, &d);
+        DWORD mem = d.ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY);
+        b->zbuf = mk_surf(b->dd, p->w, p->h, p->zfmt, DDSCAPS_ZBUFFER | mem, 1, &hr);
         if (!b->zbuf && mem == DDSCAPS_VIDEOMEMORY)
-            b->zbuf = mk_surf(b->dd, p->w, p->h, p->zfmt, DDSCAPS_ZBUFFER, 0, 1, &hr);
+            b->zbuf = mk_surf(b->dd, p->w, p->h, p->zfmt, DDSCAPS_ZBUFFER, 1, &hr);
         if (!b->zbuf)
             return map_hr(hr);
         hr = IDirectDrawSurface7_AddAttachedSurface(b->back, b->zbuf);
@@ -401,7 +392,7 @@ void be_close(struct be *b)
     if (b->dd) {
         if (b->mode_set)
             IDirectDraw7_RestoreDisplayMode(b->dd);
-        IDirectDraw7_SetCooperativeLevel(b->dd, b->p.focus ? b->p.focus : b->p.hwnd, DDSCL_NORMAL);
+        IDirectDraw7_SetCooperativeLevel(b->dd, focus_of(&b->p), DDSCL_NORMAL);
         IDirectDraw7_Release(b->dd);
     }
     mem_free(b);
@@ -413,8 +404,8 @@ HRESULT be_reset(struct be *b, const struct be_params *p)
     /* An exclusive DirectDraw object refuses another window
      * (DDERR_HWNDALREADYSET), so a reset onto a new window goes
      * through the normal level first */
-    HWND was = b->p.focus ? b->p.focus : b->p.hwnd, now = p->focus ? p->focus : p->hwnd;
-    if (was != now)
+    HWND was = focus_of(&b->p);
+    if (was != focus_of(p))
         IDirectDraw7_SetCooperativeLevel(b->dd, was, DDSCL_NORMAL);
     HRESULT hr = open_surfaces(b, p);
     if (FAILED(hr))
@@ -448,10 +439,19 @@ DWORD be_vidmem(struct be *b)
     return fr > 4u << 20 ? fr : 4u << 20;
 }
 
-void be_gamma(struct be *b, const WORD *ramp)
+static IDirectDrawGammaControl *gamma_of(struct be *b)
 {
     IDirectDrawGammaControl *g = NULL;
-    if (b->front && SUCCEEDED(IDirectDrawSurface7_QueryInterface(b->front, &IID_IDirectDrawGammaControl, (void **)&g))) {
+    if (!b->front ||
+        FAILED(IDirectDrawSurface7_QueryInterface(b->front, &IID_IDirectDrawGammaControl, (void **)&g)))
+        return NULL;
+    return g;
+}
+
+void be_gamma(struct be *b, const WORD *ramp)
+{
+    IDirectDrawGammaControl *g = gamma_of(b);
+    if (g) {
         IDirectDrawGammaControl_SetGammaRamp(g, 0, (DDGAMMARAMP *)ramp);
         IDirectDrawGammaControl_Release(g);
     }
@@ -459,12 +459,11 @@ void be_gamma(struct be *b, const WORD *ramp)
 
 int be_get_gamma(struct be *b, WORD *ramp)
 {
-    IDirectDrawGammaControl *g = NULL;
-    int ok = 0;
-    if (b->front && SUCCEEDED(IDirectDrawSurface7_QueryInterface(b->front, &IID_IDirectDrawGammaControl, (void **)&g))) {
-        ok = SUCCEEDED(IDirectDrawGammaControl_GetGammaRamp(g, 0, (DDGAMMARAMP *)ramp));
-        IDirectDrawGammaControl_Release(g);
-    }
+    IDirectDrawGammaControl *g = gamma_of(b);
+    if (!g)
+        return 0;
+    int ok = SUCCEEDED(IDirectDrawGammaControl_GetGammaRamp(g, 0, (DDGAMMARAMP *)ramp));
+    IDirectDrawGammaControl_Release(g);
     return ok;
 }
 
@@ -483,7 +482,8 @@ int be_scanline(struct be *b, DWORD *line, int *vblank)
         return 0;
     DWORD hz = b->p.refresh ? b->p.refresh : 60, h = b->p.h ? b->p.h : 480;
     DWORD total = h + h / 20 + 1;
-    DWORD pos = (DWORD)((c.QuadPart % (f.QuadPart / hz ? f.QuadPart / hz : 1)) * total / (f.QuadPart / hz ? f.QuadPart / hz : 1));
+    LONGLONG frame = f.QuadPart / hz ? f.QuadPart / hz : 1;
+    DWORD pos = (DWORD)(c.QuadPart % frame * total / frame);
     *vblank = pos >= h;
     *line = *vblank ? 0 : pos;
     return 1;
@@ -495,20 +495,18 @@ be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int
 {
     DWORD caps;
     switch (kind) {
-    case BE_TARGET: caps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY; break;
+    case BE_TARGET: caps = TARGET_CAPS; break;
     case BE_DEPTH: caps = DDSCAPS_ZBUFFER | DDSCAPS_SYSTEMMEMORY; break;
     case BE_TEXTURE: caps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY; break;
     case BE_TEXTURE_RT: caps = DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY; break;
     default: caps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY; break;
     }
     HRESULT r;
-    IDirectDrawSurface7 *s = mk_surf(b->dd, w, h, fmt, caps, 0, levels, &r);
-    if (hr)
-        *hr = s ? DC_OK : map_hr(r);
+    IDirectDrawSurface7 *s = mk_surf(b->dd, w, h, fmt, caps, levels, &r);
+    *hr = s ? DC_OK : map_hr(r);
     return s;
 }
 
-void be_surf_addref(be_surf *s) { IDirectDrawSurface7_AddRef((IDirectDrawSurface7 *)s); }
 void be_surf_release(be_surf *s) { if (s) IDirectDrawSurface7_Release((IDirectDrawSurface7 *)s); }
 
 be_surf *be_next_mip(be_surf *s)
@@ -524,8 +522,7 @@ be_surf *be_next_mip(be_surf *s)
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch)
 {
     DDSURFACEDESC2 d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    init_desc(&d);
     HRESULT hr = IDirectDrawSurface7_Lock((IDirectDrawSurface7 *)s, (RECT *)r, &d,
                                          DDLOCK_WAIT | DDLOCK_NOSYSLOCK | (readonly ? DDLOCK_READONLY : 0), NULL);
     if (FAILED(hr))
@@ -537,65 +534,69 @@ HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch
 
 void be_unlock(be_surf *s) { IDirectDrawSurface7_Unlock((IDirectDrawSurface7 *)s, NULL); }
 
-static DWORD surf_fmt(IDirectDrawSurface7 *s, DWORD *w, DWORD *h)
+/* the format with its alpha, and the whole surface as a rectangle */
+static const struct fmt_info *surf_fmt(IDirectDrawSurface7 *s, RECT *all)
 {
     DDSURFACEDESC2 d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
-    IDirectDrawSurface7_GetSurfaceDesc(s, &d);
-    if (w)
-        *w = d.dwWidth;
-    if (h)
-        *h = d.dwHeight;
-    if (d.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)
-        return FMT_D16;
-    DWORD f = pf_to_fmt(&d.ddpfPixelFormat);
-    if (f == FMT_X8R8G8B8 && d.ddpfPixelFormat.dwRGBAlphaBitMask)
-        return FMT_A8R8G8B8;
-    if (f == FMT_X1R5G5B5 && d.ddpfPixelFormat.dwRGBAlphaBitMask == 0x8000)
-        return FMT_A1R5G5B5;
-    if (d.ddpfPixelFormat.dwRGBBitCount == 16 && d.ddpfPixelFormat.dwRGBAlphaBitMask == 0xF000)
-        return FMT_A4R4G4B4;
-    if (d.ddpfPixelFormat.dwRGBBitCount == 16 && d.ddpfPixelFormat.dwRBitMask == 0x0F00)
-        return FMT_X4R4G4B4;
-    return f;
+    get_desc(s, &d);
+    const DDPIXELFORMAT *pf = &d.ddpfPixelFormat;
+    rc_set(all, 0, 0, (int)d.dwWidth, (int)d.dwHeight);
+    DWORD f = pf_to_fmt(pf), a = pf->dwRGBAlphaBitMask;
+    if (pf->dwFlags & DDPF_ZBUFFER)
+        f = FMT_D16;
+    else if (f == FMT_X8R8G8B8 && a)
+        f = FMT_A8R8G8B8;
+    else if (f == FMT_X1R5G5B5 && a == 0x8000)
+        f = FMT_A1R5G5B5;
+    else if (pf->dwRGBBitCount == 16 && a == 0xF000)
+        f = FMT_A4R4G4B4;
+    else if (pf->dwRGBBitCount == 16 && pf->dwRBitMask == 0x0F00)
+        f = FMT_X4R4G4B4;
+    return fmt_find(f);
 }
 
 static int shift_of(DWORD m) { int s = 0; if (!m) return 0; while (!(m & 1)) { m >>= 1; s++; } return s; }
 static int bits_of(DWORD m) { int n = 0; while (m) { n += (int)(m & 1); m >>= 1; } return n; }
 
-static DWORD expand(DWORD v, int bn)
+/* Pixels of a format to and from A8R8G8B8. A channel of fewer than 8
+ * bits is widened through a table; one that is not there reads as 0,
+ * alpha as 255. */
+struct px {
+    int bpp;
+    struct { DWORD mask; int shift, bits; BYTE wide[64]; } c[4];   /* a, r, g, b */
+};
+
+static void px_init(struct px *x, const struct fmt_info *f)
 {
-    if (bn >= 8)
-        return v >> (bn - 8);
-    if (!bn)
-        return 0;
-    return (v * 255 + ((1u << bn) - 1) / 2) / ((1u << bn) - 1);
+    const DWORD mask[4] = { f->a, f->r, f->g, f->b };
+    x->bpp = f->bpp;
+    for (int k = 0; k < 4; k++) {
+        int bits = bits_of(mask[k]);
+        x->c[k].mask = mask[k];
+        x->c[k].shift = shift_of(mask[k]);
+        x->c[k].bits = bits;
+        x->c[k].wide[0] = !bits && !k ? 255 : 0;
+        DWORD max = (1u << bits) - 1;
+        for (DWORD v = 1; bits < 8 && v <= max; v++)
+            x->c[k].wide[v] = (BYTE)((v * 255 + max / 2) / max);
+    }
 }
 
-static DWORD to_argb(const struct fmt_info *f, DWORD p)
+static DWORD to_argb(const struct px *x, DWORD p)
 {
     DWORD out = 0;
-    DWORD m[4] = { f->a, f->r, f->g, f->b };
-    for (int c = 0; c < 4; c++) {
-        DWORD v = m[c] ? expand((p & m[c]) >> shift_of(m[c]), bits_of(m[c])) : c == 0 ? 255 : 0;
-        out |= (v & 255) << (24 - 8 * c);
+    for (int k = 0; k < 4; k++) {
+        DWORD v = (p & x->c[k].mask) >> x->c[k].shift;
+        out = out << 8 | (x->c[k].bits < 8 ? x->c[k].wide[v] : v);
     }
     return out;
 }
 
-static DWORD from_argb(const struct fmt_info *f, DWORD c)
+static DWORD from_argb(const struct px *x, DWORD c)
 {
     DWORD out = 0;
-    DWORD m[4] = { f->a, f->r, f->g, f->b };
-    for (int k = 0; k < 4; k++) {
-        if (!m[k])
-            continue;
-        DWORD v = (c >> (24 - 8 * k)) & 255;
-        int bn = bits_of(m[k]);
-        v = bn >= 8 ? v << (bn - 8) : v >> (8 - bn);
-        out |= (v << shift_of(m[k])) & m[k];
-    }
+    for (int k = 0; k < 4; k++, c <<= 8)
+        out |= (c >> 24 >> (8 - x->c[k].bits)) << x->c[k].shift;
     return out;
 }
 
@@ -619,63 +620,82 @@ static void put_px(BYTE *p, int bpp, DWORD v)
     }
 }
 
+/* walks n steps over a range of size cells: the cell is at + i * size / n */
+struct step { int at, whole, part, rest, n; };
+
+static void step_init(struct step *s, int at, int size, int n)
+{
+    *s = (struct step){ at, size / n, size % n, 0, n };
+}
+
+static void step(struct step *s)
+{
+    s->at += s->whole;
+    s->rest += s->part;
+    if (s->rest >= s->n) {
+        s->rest -= s->n;
+        s->at++;
+    }
+}
+
+/* the average of four pixels, rounded */
+static DWORD mix4(DWORD a, DWORD b, DWORD c, DWORD d)
+{
+    const DWORD m = 0x00FF00FF, two = 0x00020002;
+    DWORD lo = ((a & m) + (b & m) + (c & m) + (d & m) + two) >> 2 & m;
+    DWORD hi = ((a >> 8 & m) + (b >> 8 & m) + (c >> 8 & m) + (d >> 8 & m) + two) >> 2 & m;
+    return hi << 8 | lo;
+}
+
 HRESULT be_copy(be_surf *dst, const RECT *dr, be_surf *src, const RECT *sr, int filter)
 {
-    DWORD dw, dh, sw, sh;
-    DWORD df = surf_fmt(dst, &dw, &dh), sf = surf_fmt(src, &sw, &sh);
-    RECT d = { 0, 0, (LONG)dw, (LONG)dh }, s = { 0, 0, (LONG)sw, (LONG)sh };
-    if (dr)
-        d = *dr;
-    if (sr)
-        s = *sr;
-    if (rc_empty(&d) || rc_empty(&s) || d.left < 0 || d.top < 0 || d.right > (LONG)dw || d.bottom > (LONG)dh ||
-        s.left < 0 || s.top < 0 || s.right > (LONG)sw || s.bottom > (LONG)sh)
+    RECT d, s, all_d, all_s;
+    const struct fmt_info *fd = surf_fmt(dst, &all_d), *fs = surf_fmt(src, &all_s);
+    d = dr ? *dr : all_d;
+    s = sr ? *sr : all_s;
+    if (rc_empty(&d) || rc_empty(&s) || d.left < 0 || d.top < 0 || d.right > all_d.right || d.bottom > all_d.bottom ||
+        s.left < 0 || s.top < 0 || s.right > all_s.right || s.bottom > all_s.bottom)
         return DC_INVALIDCALL;
-    int same_size = d.right - d.left == s.right - s.left && d.bottom - d.top == s.bottom - s.top;
-    if (filter && same_size)
+    int w = d.right - d.left, h = d.bottom - d.top, ws = s.right - s.left, hs = s.bottom - s.top;
+    if (w == ws && h == hs)
         filter = 0;
-    if (!filter && (df == sf || (fmt_find(df) && fmt_find(sf) && fmt_find(df)->bpp == fmt_find(sf)->bpp &&
-                                 fmt_find(df)->r == fmt_find(sf)->r && fmt_find(df)->g == fmt_find(sf)->g))) {
-        HRESULT hr = IDirectDrawSurface7_Blt((IDirectDrawSurface7 *)dst, &d, (IDirectDrawSurface7 *)src, &s,
-                                            DDBLT_WAIT, NULL);
-        return map_hr(hr);
-    }
+    if (!filter && (fd == fs || (fd && fs && fd->bpp == fs->bpp && fd->r == fs->r && fd->g == fs->g)))
+        return map_hr(IDirectDrawSurface7_Blt((IDirectDrawSurface7 *)dst, &d, (IDirectDrawSurface7 *)src, &s,
+                                              DDBLT_WAIT, NULL));
     /* different formats: through ARGB, nearest */
-    const struct fmt_info *fd = fmt_find(df), *fs = fmt_find(sf);
-    if (!fd || !fs || (fd->flags & FI_DEPTH) || (fs->flags & FI_DEPTH) || df == FMT_P8 || sf == FMT_P8)
+    if (!fd || !fs || (fd->flags & FI_DEPTH) || (fs->flags & FI_DEPTH) || fd->fmt == FMT_P8 || fs->fmt == FMT_P8 ||
+        src == dst)
         return DC_INVALIDCALL;
     void *db, *sb;
     int dp, sp;
-    if (src == dst)
-        return DC_INVALIDCALL;
     if (FAILED(be_lock(src, NULL, 1, &sb, &sp)))
         return DC_INVALIDCALL;
     if (FAILED(be_lock(dst, NULL, 0, &db, &dp))) {
         be_unlock(src);
         return DC_INVALIDCALL;
     }
-    int w = d.right - d.left, h = d.bottom - d.top, ws = s.right - s.left, hs = s.bottom - s.top;
+    struct px to, from;
+    px_init(&to, fd);
+    px_init(&from, fs);
     int bd = fd->bpp / 8, bs = fs->bpp / 8;
-    for (int y = 0; y < h; y++) {
-        int yy = s.top + y * hs / h;
-        BYTE *o = (BYTE *)db + (d.top + y) * dp + d.left * bd;
-        const BYTE *i = (const BYTE *)sb + yy * sp;
-        if (filter) {
-            /* a 2x2 box around the sample (the mip chain's filter) */
-            const BYTE *i2 = yy + 1 < s.bottom && hs > h ? i + sp : i;
-            for (int x = 0; x < w; x++, o += bd) {
-                int xx = s.left + x * ws / w, x2 = xx + 1 < s.right && ws > w ? xx + 1 : xx;
-                DWORD c[4] = { to_argb(fs, get_px(i + xx * bs, fs->bpp)), to_argb(fs, get_px(i + x2 * bs, fs->bpp)),
-                               to_argb(fs, get_px(i2 + xx * bs, fs->bpp)), to_argb(fs, get_px(i2 + x2 * bs, fs->bpp)) };
-                DWORD r = 0;
-                for (int k = 0; k < 32; k += 8)
-                    r |= ((((c[0] >> k) & 255) + ((c[1] >> k) & 255) + ((c[2] >> k) & 255) + ((c[3] >> k) & 255) + 2) >> 2) << k;
-                put_px(o, fd->bpp, from_argb(fd, r));
+    struct step y, x;
+    step_init(&y, s.top, hs, h);
+    for (int j = 0; j < h; j++, step(&y)) {
+        BYTE *o = (BYTE *)db + (d.top + j) * dp + d.left * bd;
+        const BYTE *i = (const BYTE *)sb + y.at * sp;
+        /* filter: a 2x2 box around the sample (the mip chain's filter) */
+        const BYTE *i2 = y.at + 1 < s.bottom && hs > h ? i + sp : i;
+        step_init(&x, s.left, ws, w);
+        for (int k = 0; k < w; k++, o += bd, step(&x)) {
+            DWORD c = to_argb(&from, get_px(i + x.at * bs, from.bpp));
+            if (filter) {
+                int right = (x.at + 1 < s.right && ws > w ? x.at + 1 : x.at) * bs;
+                c = mix4(c, to_argb(&from, get_px(i + right, from.bpp)),
+                         to_argb(&from, get_px(i2 + x.at * bs, from.bpp)),
+                         to_argb(&from, get_px(i2 + right, from.bpp)));
             }
-            continue;
+            put_px(o, to.bpp, from_argb(&to, c));
         }
-        for (int x = 0; x < w; x++, o += bd)
-            put_px(o, fd->bpp, from_argb(fd, to_argb(fs, get_px(i + (s.left + x * ws / w) * bs, fs->bpp))));
     }
     be_unlock(dst);
     be_unlock(src);
@@ -691,38 +711,36 @@ void be_releasedc(be_surf *s, HDC dc) { IDirectDrawSurface7_ReleaseDC((IDirectDr
 
 HRESULT be_fill(be_surf *dst, const RECT *r, DWORD argb)
 {
-    DWORD f = surf_fmt(dst, NULL, NULL);
-    const struct fmt_info *fi = fmt_find(f);
-    if (!fi)
+    RECT all;
+    const struct fmt_info *f = surf_fmt(dst, &all);
+    struct px to;
+    if (!f)
         return DC_INVALIDCALL;
+    px_init(&to, f);
     DDBLTFX fx;
     memset(&fx, 0, sizeof fx);
     fx.dwSize = sizeof fx;
-    fx.dwFillColor = from_argb(fi, argb);
+    fx.dwFillColor = from_argb(&to, argb);
     return map_hr(IDirectDrawSurface7_Blt((IDirectDrawSurface7 *)dst, (RECT *)r, NULL, NULL,
                                           DDBLT_COLORFILL | DDBLT_WAIT, &fx));
 }
 
 void be_draw_cursor(be_surf *s, const DWORD *argb, int w, int h, int x, int y)
 {
-    DWORD sw, sh;
-    const struct fmt_info *f = fmt_find(surf_fmt(s, &sw, &sh));
+    RECT all;
+    const struct fmt_info *f = surf_fmt(s, &all);
+    struct px to;
     void *bits;
     int pitch;
     if (!f || (f->flags & FI_DEPTH) || f->bpp < 16 || FAILED(be_lock(s, NULL, 0, &bits, &pitch)))
         return;
-    for (int j = 0; j < h; j++) {
-        int yy = y + j;
-        if (yy < 0 || yy >= (int)sh)
-            continue;
-        for (int i = 0; i < w; i++) {
-            int xx = x + i;
+    px_init(&to, f);
+    for (int j = imax(0, -y); j < imin(h, all.bottom - y); j++)
+        for (int i = imax(0, -x); i < imin(w, all.right - x); i++) {
             DWORD c = argb[j * w + i];
-            if (xx < 0 || xx >= (int)sw || (c >> 24) < 128)
-                continue;
-            put_px((BYTE *)bits + yy * pitch + xx * (f->bpp / 8), f->bpp, from_argb(f, c | 0xFF000000));
+            if (c >> 24 >= 128)
+                put_px((BYTE *)bits + (y + j) * pitch + (x + i) * (f->bpp / 8), f->bpp, from_argb(&to, c | 0xFF000000));
         }
-    }
     be_unlock(s);
 }
 
@@ -807,63 +825,24 @@ HRESULT be_validate(struct be *b, DWORD *passes)
 
 /* ---------------------------------------------------------------- drawing */
 
-DWORD fvf_stride(DWORD fvf)
-{
-    DWORD n = 0;
-    switch (fvf & D3DFVF_POSITION_MASK) {
-    case D3DFVF_XYZ: n = 12; break;
-    case D3DFVF_XYZRHW: n = 16; break;
-    case D3DFVF_XYZB1: n = 16; break;
-    case D3DFVF_XYZB2: n = 20; break;
-    case D3DFVF_XYZB3: n = 24; break;
-    case D3DFVF_XYZB4: n = 28; break;
-    case D3DFVF_XYZB5: n = 32; break;
-    }
-    if (fvf & D3DFVF_NORMAL) n += 12;
-    if (fvf & 0x20) n += 4;              /* D3DFVF_PSIZE (D3D8) */
-    if (fvf & D3DFVF_DIFFUSE) n += 4;
-    if (fvf & D3DFVF_SPECULAR) n += 4;
-    int nt = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
-    for (int i = 0; i < nt; i++) {
-        switch ((fvf >> (16 + 2 * i)) & 3) {
-        case D3DFVF_TEXTUREFORMAT1: n += 4; break;
-        case D3DFVF_TEXTUREFORMAT2: n += 8; break;
-        case D3DFVF_TEXTUREFORMAT3: n += 12; break;
-        case D3DFVF_TEXTUREFORMAT4: n += 16; break;
-        }
-    }
-    return n;
-}
+#define F_PSIZE 0x20                    /* D3DFVF_PSIZE: Direct3D 8, not in DX7 */
 
-static void strided_from_fvf(struct be_strided *s, DWORD fvf, const BYTE *v, DWORD stride)
+static void strided_from_fvf(D3DDRAWPRIMITIVESTRIDEDDATA *s, DWORD fvf, const BYTE *v, DWORD stride)
 {
+    struct fvf_layout l;
+    fvf_layout(fvf, &l);
     memset(s, 0, sizeof *s);
-    DWORD o = 0;
-    s->pos = v;
-    s->pos_s = stride;
-    switch (fvf & D3DFVF_POSITION_MASK) {
-    case D3DFVF_XYZ: o = 12; break;
-    case D3DFVF_XYZRHW: case D3DFVF_XYZB1: o = 16; break;
-    case D3DFVF_XYZB2: o = 20; break;
-    case D3DFVF_XYZB3: o = 24; break;
-    case D3DFVF_XYZB4: o = 28; break;
-    case D3DFVF_XYZB5: o = 32; break;
-    }
-    if (fvf & D3DFVF_NORMAL) { s->normal = v + o; s->normal_s = stride; o += 12; }
-    if (fvf & 0x20) o += 4;
-    if (fvf & D3DFVF_DIFFUSE) { s->diffuse = v + o; s->diffuse_s = stride; o += 4; }
-    if (fvf & D3DFVF_SPECULAR) { s->specular = v + o; s->specular_s = stride; o += 4; }
-    int nt = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
-    for (int i = 0; i < nt && i < 8; i++) {
-        s->tex[i] = v + o;
-        s->tex_s[i] = stride;
-        switch ((fvf >> (16 + 2 * i)) & 3) {
-        case D3DFVF_TEXTUREFORMAT1: o += 4; break;
-        case D3DFVF_TEXTUREFORMAT2: o += 8; break;
-        case D3DFVF_TEXTUREFORMAT3: o += 12; break;
-        case D3DFVF_TEXTUREFORMAT4: o += 16; break;
-        }
-    }
+#define PART(part, offset) (s->part.lpvData = (void *)(v + (offset)), s->part.dwStride = stride)
+    PART(position, 0);
+    if (fvf & D3DFVF_NORMAL)
+        PART(normal, l.normal);
+    if (fvf & D3DFVF_DIFFUSE)
+        PART(diffuse, l.diffuse);
+    if (fvf & D3DFVF_SPECULAR)
+        PART(specular, l.specular);
+    for (int i = 0; i < l.ntex; i++)
+        PART(textureCoords[i], l.tex[i]);
+#undef PART
 }
 
 static HRESULT draw_hr(HRESULT hr)
@@ -873,36 +852,20 @@ static HRESULT draw_hr(HRESULT hr)
     return SUCCEEDED(hr) ? DC_OK : DC_INVALIDCALL;
 }
 
-HRESULT be_draw_strided(struct be *b, DWORD pt, DWORD fvf, const struct be_strided *s, DWORD nv,
-                        const WORD *idx, DWORD ni)
-{
-    D3DDRAWPRIMITIVESTRIDEDDATA sd;
-    memset(&sd, 0, sizeof sd);
-    sd.position.lpvData = (void *)s->pos; sd.position.dwStride = s->pos_s;
-    sd.normal.lpvData = (void *)s->normal; sd.normal.dwStride = s->normal_s;
-    sd.diffuse.lpvData = (void *)s->diffuse; sd.diffuse.dwStride = s->diffuse_s;
-    sd.specular.lpvData = (void *)s->specular; sd.specular.dwStride = s->specular_s;
-    for (int i = 0; i < 8; i++) {
-        sd.textureCoords[i].lpvData = (void *)s->tex[i];
-        sd.textureCoords[i].dwStride = s->tex_s[i];
-    }
-    fvf &= ~(DWORD)0x20;                 /* point size: not in DX7 */
-    HRESULT hr = idx ? IDirect3DDevice7_DrawIndexedPrimitiveStrided(b->dev, (D3DPRIMITIVETYPE)pt, fvf, &sd, nv,
-                                                                    (WORD *)idx, ni, 0)
-                     : IDirect3DDevice7_DrawPrimitiveStrided(b->dev, (D3DPRIMITIVETYPE)pt, fvf, &sd, nv, 0);
-    return draw_hr(hr);
-}
-
 HRESULT be_draw(struct be *b, DWORD pt, DWORD fvf, const void *v, DWORD stride, DWORD nv, const WORD *idx, DWORD ni)
 {
-    if (stride != fvf_stride(fvf) || (fvf & 0x20)) {
-        struct be_strided s;
+    D3DPRIMITIVETYPE type = (D3DPRIMITIVETYPE)pt;
+    HRESULT hr;
+    if (stride != fvf_stride(fvf) || (fvf & F_PSIZE)) {
+        D3DDRAWPRIMITIVESTRIDEDDATA s;
         strided_from_fvf(&s, fvf, v, stride);
-        return be_draw_strided(b, pt, fvf, &s, nv, idx, ni);
+        fvf &= ~(DWORD)F_PSIZE;
+        hr = idx ? IDirect3DDevice7_DrawIndexedPrimitiveStrided(b->dev, type, fvf, &s, nv, (WORD *)idx, ni, 0)
+                 : IDirect3DDevice7_DrawPrimitiveStrided(b->dev, type, fvf, &s, nv, 0);
+    } else {
+        hr = idx ? IDirect3DDevice7_DrawIndexedPrimitive(b->dev, type, fvf, (void *)v, nv, (WORD *)idx, ni, 0)
+                 : IDirect3DDevice7_DrawPrimitive(b->dev, type, fvf, (void *)v, nv, 0);
     }
-    HRESULT hr = idx ? IDirect3DDevice7_DrawIndexedPrimitive(b->dev, (D3DPRIMITIVETYPE)pt, fvf, (void *)v, nv,
-                                                             (WORD *)idx, ni, 0)
-                     : IDirect3DDevice7_DrawPrimitive(b->dev, (D3DPRIMITIVETYPE)pt, fvf, (void *)v, nv, 0);
     return draw_hr(hr);
 }
 
@@ -912,7 +875,7 @@ HRESULT be_process(struct be *b, DWORD fvf, const void *v, DWORD stride, DWORD n
     D3DVERTEXBUFFERDESC d;
     IDirect3DVertexBuffer7 *src = NULL, *dst = NULL;
     HRESULT hr;
-    DWORD in_fvf = fvf & ~(DWORD)0x20, ss = fvf_stride(in_fvf);
+    DWORD in_fvf = fvf & ~(DWORD)F_PSIZE, ss = fvf_stride(in_fvf);
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     d.dwCaps = D3DVBCAPS_SYSTEMMEMORY;
@@ -928,28 +891,13 @@ HRESULT be_process(struct be *b, DWORD fvf, const void *v, DWORD stride, DWORD n
     BYTE *p;
     hr = IDirect3DVertexBuffer7_Lock(src, DDLOCK_WAIT, (void **)&p, NULL);
     if (SUCCEEDED(hr)) {
-        if (ss == stride && !(fvf & 0x20)) {
-            memcpy(p, v, n * ss);
-        } else {
-            /* drop the point size and any padding */
-            struct be_strided st;
-            strided_from_fvf(&st, fvf, v, stride);
-            DWORD psz = (DWORD)(st.normal ? 12 : 0), pos = fvf_stride(in_fvf & D3DFVF_POSITION_MASK);
-            int nt = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
-            for (DWORD i = 0; i < n; i++) {
-                BYTE *o = p + i * ss;
-                memcpy(o, st.pos + i * stride, pos);
-                o += pos;
-                if (st.normal) { memcpy(o, st.normal + i * stride, psz); o += psz; }
-                if (st.diffuse) { memcpy(o, st.diffuse + i * stride, 4); o += 4; }
-                if (st.specular) { memcpy(o, st.specular + i * stride, 4); o += 4; }
-                for (int t = 0; t < nt && t < 8; t++) {
-                    DWORD f = (fvf >> (16 + 2 * t)) & 3;
-                    DWORD sz = f == D3DFVF_TEXTUREFORMAT1 ? 4 : f == D3DFVF_TEXTUREFORMAT3 ? 12 : f == D3DFVF_TEXTUREFORMAT4 ? 16 : 8;
-                    memcpy(o, st.tex[t] + i * stride, sz);
-                    o += sz;
-                }
-            }
+        /* without the point size and any padding */
+        struct fvf_layout l;
+        fvf_layout(fvf, &l);
+        DWORD size = l.tex[l.ntex], gap = fvf & F_PSIZE ? 4 : 0, head = l.diffuse - gap;
+        for (DWORD i = 0; i < n; i++, p += ss, v = (const BYTE *)v + stride) {
+            memcpy(p, v, head);
+            memcpy(p + head, (const BYTE *)v + l.diffuse, size - l.diffuse);
         }
         IDirect3DVertexBuffer7_Unlock(src);
         hr = IDirect3DVertexBuffer7_ProcessVertices(dst, D3DVOP_TRANSFORM | D3DVOP_CLIP | (lighting ? D3DVOP_LIGHT : 0),
