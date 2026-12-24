@@ -147,8 +147,8 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   C-Media CM8378, Crystal CS4280 and CS462x, OPTi 924, 929 and 931,
   Rockwell Riptide and Yamaha SW1000XG. Of the 41 folders 21 are complete.
   This checks imports only; [four sound cards in 86Box](testing/drivers.md#pack-drivers-in-86box)
-  were tried with the drivers themselves. The ESS driver registers its HAL, but
-  DirectSound does not use a registered HAL yet ([plan G09](plan/vxd.md#g09-directsound-vxd)).
+  were tried with the drivers themselves. The ESS driver registers its HAL, and
+  DirectSound uses it ([plan G09](plan/vxd.md#g09-directsound-vxd)).
 
 ### Disk controllers (35 folders)
 
@@ -195,6 +195,8 @@ in the totals above. Gaps are ranked by
 the driver folders they block, outside network (NDIS, NETDI) and
 SCSIPORT miniports, which are out of scope. These are imports that are
 missing; they say nothing about whether a driver that links runs.
+USER32's `CharUpperW`, `GetWindowLongW`, `SetWindowLongW` and
+`ShowWindowAsync` in the [tables](survey/driverpack-tables.md) are exported since #641.
 
 | Gap | Folders (files) | Class | How to test |
 |---|---|---|---|

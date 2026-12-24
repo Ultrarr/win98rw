@@ -505,7 +505,9 @@ be entered only from the program's own code, and pass
 - A program that only calls such functions in a loop still lets others run
   only when a tick falls into its own code. Done ([#702](https://github.com/Ultrarr/win98rw/pull/702)):
   they run [when the call returns](../BENCH.md#sharing-the-processor).
-- Not started: a thread that slept, of the same priority as two busy ones, runs up to 70 ms late (SE 6 to 24).
+- A thread that slept, of the same priority as two busy ones, ran up to 70 ms late (SE 6 to 25). Done ([#714](https://github.com/Ultrarr/win98rw/pull/714)):
+  [up to 20, on average 10](../BENCH.md#sleeping-next-to-busy-programs). Not started: a thread that waits for an event of a busy one runs when that one's
+  quantum ends, 20 ms later, on SE at once.
 
 #### Left from H08c
 
@@ -612,6 +614,8 @@ does for pictures. Not started:
   Done ([#712](https://github.com/Ultrarr/win98rw/pull/712)): [764 ms at 24 bits (was 3311, SE 863), XOR 1660 (6062, SE 2427)](../testing/gd5429.md#lines-at-24-bits-a-pixel-dashes-and-clipped-lines),
   dashed XOR and clipped lines at SE's speed or faster too, with SE's pixels.
   Left: text at 24 bits (2.5 times SE's time) and reading the screen into a 32-bit DIB section there (1.7 times).
+  Done ([#717](https://github.com/Ultrarr/win98rw/pull/717)): [text 139 ms (was 492, SE 197), reading 670 (1665, SE 956)](../testing/gd5429.md#text-and-copies-at-24-bits-a-pixel); the lines of #712 have SE's pixels with 2 MiB too.
+  Left: at 16 bits copies between the screen or a bitmap and a 32-bit DIB section take 1.3 to 2.4 times SE's time, and at 8 bits rectangles of a colour outside the palette twice.
   Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [the call takes 43 µs for 300×300 (was 51 ms, SE 38)](../testing/gd5429.md#the-screen-onto-itself), and stretches of the screen onto itself have SE's pixels.
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.

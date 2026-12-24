@@ -37,7 +37,7 @@ Undocumented choices are marked "our choice" here and in the code.
  IDirectMusicLoader8 ── streams ── objects by class (IPersistStream::Load)       DMLOADER
 ```
 
-COM: until the classes are registered (`DIRECTX.INF`, a later PR), one
+COM: `DIRECTX.INF` does not register the DirectMusic classes yet, so one
 DLL of ours creates another's objects through `dm_create`: first
 `CoCreateInstance`, then, when OLE32 does not know the class, the DLL that
 serves it (`LoadLibrary` + `DllGetClassObject`), found in a table in

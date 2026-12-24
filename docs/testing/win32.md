@@ -129,6 +129,7 @@ Check 290 stretches pictures whole and through clip regions of one row: the firs
 [code made for the row](gd5429.md#stretches-with-code-made-for-the-row), the others through the loops, and both must have the same pixels.
 Check 291 draws 8-bit pictures of every width up to 70 onto 16, 24 and 32 bits, at every place in a dword, and works the
 colours out itself ([how they are drawn](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces)).
+Check 293 writes text at 24 and 32 bits, in four fonts, cut by a region and with the program's own distances, and copies between the two; the pixels must be the same.
 
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
@@ -762,7 +763,7 @@ W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
 GDI32's `brush`, `path` and `clipping` were compared with SE line by line afterwards. They
-now fail in 33, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
+now fail in 34, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
 fail on SE too, two in `brush` come from the lock count of `GlobalFlags`. The rules are
 in [paths.md](../cleanroom/paths.md), the probe is
 [PATHPRB](display.md#comparing-paths-regions-and-brushes-with-windows-98).
@@ -1532,13 +1533,17 @@ more is painted than on SE, 18 of 100 children that moved a little. [Results](..
 `make CPU=486 B=build images build/CPUSHARE.EXE`, then `PROBE=CPUSHARE scripts/wndgap.sh`, about 25 s.
 [CPUSHARE](../../tools/diskbg/cpushare.c) works (computes, draws, sends messages) next to one or two copies of itself, which compute
 or make one short system call after another, and next to a thread that sleeps and wakes. For each case it prints what each
-got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, and how
-late the sleeping thread was. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
+got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, how
+late the sleeping thread was (`late_ms` at most, `late_avg` on average) and its own part of the CPU (`own`). The `signal-30` thread waits for an
+event that the working program sets every 30 ms. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
 third thread computes too). It also runs from `run=` on Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#sharing-the-processor).
 
 W32TEST check 157 is the worst case in short: a computing thread next to one that calls `GetSystemTime` in a loop must
 get at least a quarter of the time. It is left out on a CPU without CPUID's DE bit, as 86Box shows itself without
 [`cpu_debug_regs_486`](../../86box/README.md): breakpoints do nothing there.
+
+Check 158: a thread that sleeps 10 ms ten times next to two computing ones needs at most 350 ms, 200 as a rule. Before
+[threads that slept went first](../BENCH.md#sleeping-next-to-busy-programs) it was 400.
 
 ### Pauses in drawing
 
@@ -1681,11 +1686,11 @@ the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control
 Up and Down in a proportional font: SE goes to the right side of a character after about a third of its width, we after half.
 `EM_GETWORDBREAKPROC` answers with a function of its own on SE when the program has set none, with NULL here.
 
-Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
+Wine's `user32:edit` went from 313 failures to 27. SE has 38 without
 `test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
 things outside the control were fixed: messages posted to a destroyed window reached the next window
 with its handle, a program that ended with the clipboard open kept it closed to all others, and
-`AdjustWindowRect` counted a caption for style 0 (`user32:win` 5282 to 5015).
+`AdjustWindowRect` counted a caption for style 0.
 
 ### The menu of an EDIT control
 

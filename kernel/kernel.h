@@ -369,7 +369,8 @@ extern struct vm vms[MAX_VMS];
 /* ems.c: EMS 4.0 and upper memory blocks for every VM */
 void ems_init(void);
 int ems_ram_page(uptr a);                   /* a UMB or EMS page frame page */
-int ems_page_unused(u32 page);              /* an upper memory page with nothing in it */
+#define EMS_UPPER_END 0xF0
+void ems_pages_unused(int mark[EMS_UPPER_END]); /* 1 for each upper memory page with nothing in it */
 int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);

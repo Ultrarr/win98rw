@@ -1470,3 +1470,78 @@ void test_small_mixes(HDC screen)
     DeleteObject(pic);
     DeleteObject(mono);
 }
+
+static int same3(const BYTE *a, const BYTE *b)
+{
+    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+}
+
+/* Text, fills and copies on pixels of three bytes have the pixels of the same
+ * on four: every place in a dword, wide and narrow characters, cut by a
+ * region, with the program's own spacing; then copies between the two. */
+void test_text24(HDC screen)
+{
+    enum { MW = 150, MH = 40, P24 = (MW * 3 + 3) & ~3 };
+    static BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 0, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    static const char text[] = "Wide i.l MmW_g@ 08";
+    static const INT dx[18] = { 9, 3, 12, 7, 0, 8, 5, 11, 6, 2, 9, 9, 4, 13, 7, 6, 8, 1 };
+    static const struct { int h, weight; const char *name; } fonts[4] = {
+        { -11, 400, "MS Sans Serif" }, { -13, 700, "Arial" }, { 15, 400, "Fixedsys" }, { -30, 400, "Times New Roman" } };
+    HDC dc[2];
+    BYTE *px[2];
+    char msg[80];
+    for (int i = 0; i < 2; i++) {
+        bi.bmiHeader.biBitCount = (WORD)(24 + 8 * i);
+        dc[i] = CreateCompatibleDC(screen);
+        if (!dc[i] || !SelectObject(dc[i], CreateDIBSection(screen, &bi, DIB_RGB_COLORS, (void **)&px[i], NULL, 0)))
+            fail(293, "24-bit text setup");
+    }
+    for (int k = 0; k < 4 * 32; k++) {
+        HFONT f = CreateFontA(fonts[k & 3].h, 0, 0, 0, fonts[k & 3].weight, 0, 0, 0, 0, 0, 0, 0, 0, fonts[k & 3].name);
+        HRGN r = CreateRectRgn(k * 7 % 40, k % 9, 60 + k * 5 % 90, 20 + k % 20);
+        COLORREF ink = k & 4 ? RGB(k * 3, 200 - k, 77 + k) : k & 8 ? 0xFFFFFF : 0, back = k & 8 ? RGB(k, 9, k * 2) : RGB(192, 192, 192);
+        for (int i = 0; i < 2; i++) {
+            RECT whole = { 0, 0, MW, MH }, part = { k % 5, 0, MW - k % 7, MH };
+            HBRUSH b = CreateSolidBrush(RGB(k * 2, 255 - k, k));
+            HGDIOBJ old = SelectObject(dc[i], f);
+            FillRect(dc[i], &whole, GetStockObject(WHITE_BRUSH));
+            FillRect(dc[i], &part, b);
+            DeleteObject(b);
+            SetTextColor(dc[i], ink);
+            SetBkColor(dc[i], back);
+            SetBkMode(dc[i], k & 16 ? OPAQUE : TRANSPARENT);
+            SelectClipRgn(dc[i], k & 32 ? r : NULL);
+            ExtTextOutA(dc[i], k / 4 % 13 - 4, k % 11 - 2, 0, NULL, text, 18, k & 64 ? dx : NULL);
+            SelectClipRgn(dc[i], NULL);
+            SelectObject(dc[i], old);
+        }
+        DeleteObject(r);
+        DeleteObject(f);
+        GdiFlush();
+        for (int y = 0; y < MH; y++)
+            for (int x = 0; x < MW; x++)
+                if (!same3(px[0] + y * P24 + x * 3, px[1] + (y * MW + x) * 4) || px[1][(y * MW + x) * 4 + 3]) {
+                    wsprintfA(msg, "24-bit text, case %d: (%d,%d) differs", k, x, y);
+                    fail(293, msg);
+                }
+        int to = k & 1, w = 1 + k, x = k / 2 % 5, sx = k / 8 % 5;     /* and a copy to the other one */
+        if (w > MW - 5)
+            w = MW - 5;
+        BitBlt(dc[to], x, 0, w, 8, dc[!to], sx, 20, SRCCOPY);
+        GdiFlush();
+        for (int y = 0; y < 8; y++)
+            for (int n = 0; n < w; n++) {
+                BYTE *a = to ? px[1] + (y * MW + x + n) * 4 : px[0] + y * P24 + (x + n) * 3;
+                BYTE *b = to ? px[0] + (y + 20) * P24 + (sx + n) * 3 : px[1] + ((y + 20) * MW + sx + n) * 4;
+                if (!same3(a, b) || (to && a[3])) {
+                    wsprintfA(msg, "24 and 32 bits, case %d: copied pixel (%d,%d) differs", k, n, y);
+                    fail(293, msg);
+                }
+            }
+    }
+    for (int i = 0; i < 2; i++) {
+        HBITMAP own = GetCurrentObject(dc[i], OBJ_BITMAP);
+        DeleteDC(dc[i]);
+        DeleteObject(own);
+    }
+}

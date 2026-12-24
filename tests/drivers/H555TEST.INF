@@ -1,0 +1,24 @@
+; The mode list of W16H555.DRV: one mode of 16 bits and none of 32, as a
+; Cirrus GD5429 has none. With a mode in the list, DirectDraw sets it
+; through the driver, whose screen is 5-5-5 (D3D8TEST and D3D9TEST).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=Display
+
+[Manufacturer]
+win98rw=Models
+
+[Models]
+"Test display (5-5-5)"=Display,ROOT\W98RW0004
+
+[Display]
+AddReg=Display.AddReg,Modes.AddReg
+
+[Display.AddReg]
+HKR,,DevLoader,,*vdd
+HKR,DEFAULT,drv,,w16h555.drv
+
+[Modes.AddReg]
+HKR,"MODES\16\640,480"

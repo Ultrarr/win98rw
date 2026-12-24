@@ -214,6 +214,22 @@ EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
     return FALSE;
 }
 
+/* the hooks end at the last one there is: no wait looks past it */
+static void hooks_trim(void)
+{
+    while (nhooks && !hooks[nhooks - 1])
+        nhooks--;
+}
+
+/* fn has nothing to do until it is added again. It may say so itself. */
+EXPORT void WINAPI W98RW_RemoveIdleHook(void (WINAPI *fn)(void))
+{
+    for (u32 i = 0; i < nhooks; i++)
+        if (hooks[i] == fn)
+            hooks[i] = NULL;
+    hooks_trim();
+}
+
 /* A module leaves memory: its idle hooks go with it (a shared DLL such as
  * WINMM that a failed load brought in and dropped again would leave one
  * behind for every other process to call) */
@@ -222,17 +238,21 @@ void idle_hooks_forget(u32 base, u32 size)
     for (u32 i = 0; i < nhooks; i++)
         if ((u32)hooks[i] - base < size)
             hooks[i] = NULL;
+    hooks_trim();
 }
 
 static void run_hooks(void)
 {
-    if (!nhooks || cur->in_hooks)
+    if (!nhooks)
         return;
-    cur->in_hooks = 1;
+    struct proc *p = cur;
+    if (p->in_hooks)
+        return;
+    p->in_hooks = 1;
     for (u32 i = 0; i < nhooks; i++)
         if (hooks[i])
             hooks[i]();
-    cur->in_hooks = 0;
+    p->in_hooks = 0;
 }
 
 /* reserve: address space only, for k32_commit (see dpmi_reserve) */

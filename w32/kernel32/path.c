@@ -784,7 +784,10 @@ static void find_long(struct find *f, WIN32_FIND_DATAA *fd)
         if (t.cAlternateFileName[0])
             *fd = t;
     }
-    if (!lstrcmpA(fd->cFileName, fd->cAlternateFileName))
+    u32 i = 0;                      /* byte by byte: lstrcmpA's word sort is dear, once per file */
+    while (fd->cFileName[i] && fd->cFileName[i] == fd->cAlternateFileName[i])
+        i++;
+    if (fd->cFileName[i] == fd->cAlternateFileName[i])
         fd->cAlternateFileName[0] = 0;  /* no alias but the name itself */
 }
 

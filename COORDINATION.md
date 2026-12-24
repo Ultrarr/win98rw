@@ -220,7 +220,9 @@ tree and refer to the original PRs when investigating a regression.
   as 85cef66. The branch had the final WriteFile pass in 08c9f6a, LOADRACE
   in b08f38d and the forced loader exit and VxD tests in f4729d4.
   Production loader waits, VxD suspension and timer preemption
-  remain disabled. G10d now exercises two terminating processes and
+  were disabled then. Since #551 the loader reads ahead while others
+  run ([H03](docs/BENCH.md#h03-reads-before-the-loader-lock)).
+  G10d exercises two terminating processes and
   suspended controllers in a private kernel and KERNEL32 pair.
 
 ## Work log

@@ -299,9 +299,8 @@ returned caps and Lock pitch. Release each surface before the next.
   Since the kernel has GART services ([gart.md](gart.md)) the runtime
   reserves a driver's nonlocal heap and sets these caps once the heap is
   reserved ([gart.md section 7](gart.md#7-directdraw-nonlocal-heaps)).
-  BASE on AGP does not open the desktop on win98rw at present
-  ([TESTING.md](../testing/rage-pro.md#ati-base-with-the-default-settings)), so
-  this table has not been measured again.
+  The heap itself is there since [the AGP query](#the-agp-query-to-the-mini-vdd)
+  is answered; the 42 queries and 26 creations have not been repeated.
 
 What BASE does on AGP before it describes its heaps, on win98rw with
 `W98RW_TRACE=2`, `W98RW_DDTRACE=1` and `W98RW_REGTRACE=1` (86Box P3B-F,
@@ -2761,7 +2760,7 @@ extra mode switches are part of win98rw.
    [screen DC checks](#gamma-on-primary-and-offscreen-surfaces)
    when working on gamma. The [ramp lifetime check](#gamma-and-the-lifetime-of-the-primary)
    also covers BASE on AGP. Repeat the [AGP memory comparison](#local-and-nonlocal-video-memory)
-   when the full BASE desktop opens with the [440BX miniport](../testing/gart.md).
+   with the [440BX miniport](../testing/gart.md).
    Do not hardcode addresses from a trace.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with

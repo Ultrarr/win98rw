@@ -876,8 +876,7 @@ are the scratch page and the bank registers stay as they are.
 - VM 1 (the DOS VM running the Win32 DPMI client) is "the Windows VM";
   VM handles given to the mini-VDD are VM 1's.
 - The kernel's display-owner API (PR #30) stays in charge of full screen
-  DOS boxes; the mini-VDD's mode switch callbacks are called from it in
-  a later step.
+  DOS boxes; the mini-VDD's mode switch callbacks are not called.
 - `VDD_GET_DISPLAY_CONFIG` and `VDD_Get_DISPLAYINFO` default to 640x480,
   8 bits per pixel, 96 DPI. They read the kernel's `W98RW_VIDEO`
   override with the same mode parser as GDI32. The Display page's

@@ -96,6 +96,8 @@ struct ct {
     u8 fresh;                       /* its wait ended and it has not run since */
     u32 io_gen;                     /* CT_IOWAIT: kio_gen when it began to wait for the disk */
     u32 cpu_ms;                     /* all it has run so far; only differences count */
+    u32 ahead_ms;                   /* what it has run, less its share of the time since (ct_ahead) */
+    u32 ahead_at;                   /* vtd_ms_seen() up to which that share is counted */
     u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
     u32 as;
     struct regs regs;

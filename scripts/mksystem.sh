@@ -136,10 +136,10 @@ c="$img@@$(( spt * 512 ))"
 printf 'FILES=40\r\nBUFFERS=5\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98SYNC.EXE\r\nINSTALL=C:\\WINDOWS\\WININIT.EXE\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P=C:\\AUTOEXEC.BAT\r\n' > "$tmp/FDCONFIG.SYS"
 # MS-DOS mode (docs/VCPI.md): a DOS window that runs a program without
 # the desktop writes DOSMODE.BAT and ends the desktop; it runs here, once,
-# and the desktop starts again.
-printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' ':DESKTOP' 'C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE' \
-    'IF NOT EXIST C:\WINDOWS\DOSMODE.BAT GOTO END' 'IF EXIST C:\WINDOWS\DOSMODE_.BAT DEL C:\WINDOWS\DOSMODE_.BAT' \
-    'REN C:\WINDOWS\DOSMODE.BAT DOSMODE_.BAT' 'CALL C:\WINDOWS\DOSMODE_.BAT' 'GOTO DESKTOP' ':END' > "$tmp/AUTOEXEC.BAT"
+# and the desktop starts again. Before each start of the desktop comes
+# C:\WINDOWS\WINSTART.BAT, where setup programs finish their clean-up
+# (docs/cleanroom/wininit.md).
+sed 's/$/\r/' "$root/scripts/autoexec.bat" > "$tmp/AUTOEXEC.BAT"
 mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
 if [[ ${MODULES:-standard} != minimal ]]; then

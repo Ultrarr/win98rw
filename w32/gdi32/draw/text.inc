@@ -182,9 +182,12 @@ struct t8 {
     const struct gtab *gt;
     int pitch, extra, left, right, wide, r0, r1;
     u32 f4;
+    int h;                      /* the rows of a character */
+    const INT *dx;              /* textw: the way to the next character, NULL: the face's */
+    struct four24 f24;          /* textw at 24 bits: f4 four times */
 };
 
-/* The usual text: characters of at most eight columns that lie whole
+/* The usual text: characters that lie whole
  * between the columns left and right of an 8-bit surface, with the face's
  * own spacing. Draws those of s it can, only the rows that have ink (the
  * loop of glyph8), and returns their number; *px goes along. */
@@ -195,7 +198,7 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
     for (i = 0; i < n; i++) {
         u32 c = s[i];
         int w = gt->w[c];
-        if (x < t->left || x + w > t->right || x > t->wide || w > 8)
+        if (x < t->left || x + w > t->right || x + ((w - 1) & ~7) > t->wide || w == W_ASK)
             break;
         int a = gt->top[c], b = gt->bot[c];
         if (a < t->r0) a = t->r0;
@@ -203,7 +206,7 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
         if (a < b) {
             const u8 *col = gt->bits[c] + a;
             u8 *o = t->org + a * t->pitch + x;
-            u32 cm = (0xFF00u >> w) & 0xFF, f4 = t->f4;
+            u32 cm = w >= 8 ? 0xFF : (0xFF00u >> w) & 0xFF, f4 = t->f4;
             int k = b - a, pitch = t->pitch;
             if (!f4)                    /* black, as most text is: one AND does it */
                 do {
@@ -224,6 +227,8 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
                     }
                     o += pitch;
                 } while (--k);
+            for (int c0 = 8; c0 < w; c0 += 8)
+                glyph8(t->org + a * pitch + x + c0, pitch, gt->bits[c] + c0 / 8 * t->h + a, b - a, w - c0 >= 8 ? 0xFF : (0xFF00u >> (w - c0)) & 0xFF, f4);
         }
         x += gt->adv[c] + t->extra;
     }
@@ -231,35 +236,57 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
     return i;
 }
 
-/* text8 with put_bits (t->f4 is the colour) */
-static __attribute__((noinline)) int textw(const struct t8 *t, int bpp, const u8 *s, int n, int *px)
+/* n rows of eight pixels from o on, a byte of col each, cut to cm: put_bits */
+static inline __attribute__((always_inline)) void ink_rows(u8 *o, int pitch, const int bpp, const u8 *col, int n, u32 cm, u32 f)
+{
+    do {
+        u32 bits = *col++ & cm;
+        if (bits)
+            put_bits(o, bpp, bits, f);
+        o += pitch;
+    } while (--n);
+}
+
+/* text8 with put_bits (t->f4 is the colour), or ink24 at 24 bits: for
+ * characters of any width, and also with the program's own spacing */
+static inline __attribute__((always_inline)) int textw_at(const struct t8 *t, const int bypp, const u8 *s, int n, int *px)
 {
     const struct gtab *gt = t->gt;
-    int x = *px, i, sh = bpp >> 4;
+    int x = *px, i;
     for (i = 0; i < n; i++) {
         u32 c = s[i];
         int w = gt->w[c];
-        if (x < t->left || x + w > t->right || x > t->wide || w > 8)
+        if (x < t->left || x + w > t->right || w == W_ASK)
             break;
         int a = gt->top[c], b = gt->bot[c];
         if (a < t->r0) a = t->r0;
         if (b > t->r1) b = t->r1;
         if (a < b) {
             const u8 *col = gt->bits[c] + a;
-            u8 *o = t->org + a * t->pitch + (x << sh);
-            u32 cm = (0xFF00u >> w) & 0xFF;
-            int k = b - a, pitch = t->pitch;
-            do {
-                u32 bits = *col++ & cm;
-                if (bits)
-                    put_bits(o, bpp, bits, t->f4);
-                o += pitch;
-            } while (--k);
+            u8 *o = t->org + a * t->pitch + x * bypp;
+            for (; w > 0; w -= 8, col += t->h, o += 8 * bypp) {
+                u32 cm = w >= 8 ? 0xFF : (0xFF00u >> w) & 0xFF;
+                if (bypp == 3)
+                    ink24(o, t->pitch, col, b - a, cm, &t->f24);
+                else
+                    ink_rows(o, t->pitch, bypp * 8, col, b - a, cm, t->f4);
+            }
         }
-        x += gt->adv[c] + t->extra;
+        x += t->dx ? t->dx[i] : gt->adv[c] + t->extra;
     }
     *px = x;
     return i;
+}
+#define TEXTW(BYPP) \
+    static __attribute__((noinline)) int textw##BYPP(const struct t8 *t, const u8 *s, int n, int *px) { return textw_at(t, BYPP, s, n, px); }
+TEXTW(1)
+TEXTW(2)
+TEXTW(3)
+TEXTW(4)
+#undef TEXTW
+static int textw(const struct t8 *t, int bpp, const u8 *s, int n, int *px)
+{
+    return (bpp == 8 ? textw1 : bpp == 16 ? textw2 : bpp == 24 ? textw3 : textw4)(t, s, n, px);
 }
 
 /* Pixels in video memory */
@@ -291,13 +318,21 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
             glyph8(row(sf, y + r0) + px, sf->pitch, col + r0, r1 - r0, cm, f4);
             continue;
         }
-        int wide = !fast && sf->bpp != 24 && sf->bpp >= 8;
+        if (!fast && sf->bpp >= 8) {    /* stores, no read */
+            u8 *o = row(sf, y + r0) + px * (sf->bpp / 8);
+            if (sf->bpp == 24) {
+                const struct four24 f = four24(fg);
+                ink24(o, sf->pitch, col + r0, r1 - r0, cm, &f);
+            } else if (sf->bpp == 8)
+                ink_rows(o, sf->pitch, 8, col + r0, r1 - r0, cm, fg);
+            else if (sf->bpp == 16)
+                ink_rows(o, sf->pitch, 16, col + r0, r1 - r0, cm, fg);
+            else
+                ink_rows(o, sf->pitch, 32, col + r0, r1 - r0, cm, fg);
+            continue;
+        }
         for (int r = r0; r < r1; r++) {
             u32 bits = col[r] & cm;
-            if (wide && bits) {             /* stores, no read */
-                put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
-                continue;
-            }
             for (int c = 0; bits; bits = (bits << 1) & 0xFF, c++)
                 if (bits & 0x80)
                     px_put(sf, px + c, y + r, fg);
@@ -308,6 +343,7 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
 /* a bitmap of h rows of pitch bytes, its top left pixel at (x, y), what is inside e */
 static void bitmap_rows(struct surf *sf, const u8 *from, int pitch, int h, int x, int y, const RECT *e, u32 fg)
 {
+    const struct four24 f24 = four24(fg);
     for (int r = imax(0, e->top - y); r < imin(h, e->bottom - y); r++) {
         const u8 *b = from + r * pitch;
         for (int c = imax(0, (e->left - x) >> 3); c < pitch; c++) {
@@ -321,7 +357,9 @@ static void bitmap_rows(struct surf *sf, const u8 *from, int pitch, int h, int x
                 bits &= 0xFFu >> (e->left - px);
             if (px + 8 > e->right)
                 bits &= 0xFFu << (px + 8 - e->right);
-            if (sf->bpp >= 8 && sf->bpp != 24)
+            if (sf->bpp == 24)
+                ink24(row(sf, y + r) + px * 3, 0, (const u8 *)&bits, 1, 0xFF, &f24);
+            else if (sf->bpp >= 8)
                 put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
             else
                 for (int k = 0; bits & 0xFF; bits <<= 1, k++)
@@ -415,15 +453,16 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
     const struct gtab *gt = face_glyphs(fc);
     struct surf *sf = d->s;
     int h = fc->h, fast = sf->bpp == 8 && !text_vram(sf);
-    int wide = !fast && sf->bpp != 24 && sf->bpp >= 8;
+    int wide = !fast && sf->bpp >= 8;
     int r0 = imax(0, e->top - y), r1 = imin(h, e->bottom - y);
     int extra = d->extra, x0 = x, back = 0;
-    if (gt && (fast || wide) && !dx && r0 < r1 && !(fc->tt && extra < 0)) {
-        /* text8 (textw) draws what it can; a character cut by e or wider
-         * than eight columns goes through glyph_rows */
+    if (gt && (wide || (fast && !dx)) && r0 < r1 && !(fc->tt && extra < 0)) {
+        /* text8 (textw) draws what it can; a character cut by e goes
+         * through glyph_rows */
         struct t8 t = { sf->bits + y * sf->pitch, gt, sf->pitch, extra, e->left, e->right, sf->w - 8, r0, r1,
-                        fast ? (u8)fg * 0x01010101u : fg };
+                        fast ? (u8)fg * 0x01010101u : fg, h, NULL, four24(fg) };
         for (int i = 0; i < n && x - fc->under < e->right; i++) {
+            t.dx = dx ? dx + i : NULL;
             i += fast ? text8(&t, (const u8 *)s + i, n - i, &x) : textw(&t, sf->bpp, (const u8 *)s + i, n - i, &x);
             if (i >= n)
                 break;
@@ -433,7 +472,7 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
                 w = tt_cols(fc, c, &lead);
             if (a < b && x - lead + w > e->left && x - lead < e->right)
                 glyph_rows(d, gt->bits[c], w, h, x - lead, y, a, b, e, fg, fast);
-            x += gt->adv[c] + extra;
+            x += dx ? dx[i] : gt->adv[c] + extra;
         }
     } else
         for (int i = 0; i < n && x - fc->under < e->right; i++) {

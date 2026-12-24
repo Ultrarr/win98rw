@@ -1,7 +1,7 @@
 # FM.EXE: file manager
 
 A small two-panel file manager that replaces Explorer's folder windows in
-win98rw. One 34 KiB executable, no C runtime, imports only KERNEL32, USER32
+win98rw. One small executable, no C runtime, imports only KERNEL32, USER32
 and GDI32 (ADVAPI32 is loaded only to look up file associations). Panels,
 drive bars, the command line and the key bar are drawn by FM itself, so the
 only USER32 controls it uses are EDIT and BUTTON (in its input box) and
@@ -46,8 +46,7 @@ kept), so a long copy shows progress and stops on Esc. When a target exists
 FM asks once per operation: overwrite all, skip existing, or stop. Moving
 inside a drive is a rename; across drives it is a copy and a delete.
 
-On win98rw: `W32RUN FM` (the interactive floppy has FM.EXE and FM.INI).
-Starting programs from FM needs CreateProcessA, which our KERNEL32 does
-not have yet; until then FM shows "Cannot start" (error 50).
+On win98rw: File Manager on the desktop, or `W32RUN FM` without it. The
+system disk has FM.EXE and FM.INI.
 
 Build: `make build/FM.EXE` (in the toolchain container, or any MinGW).

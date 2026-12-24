@@ -3,6 +3,7 @@
  * surface coordinates; logical coordinates only get an offset (MM_TEXT).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "pix24.h"
 
 /* --------------------------------------------------------------- pixels */
 
@@ -562,7 +563,7 @@ static void fill8(u8 *p, int pitch, int w, int h, u32 v)
 }
 
 /* A solid w x h block at (x, y) of a 16, 24 or 32-bit surface: REP STOSD
- * of pixel pairs (16 bpp) or pixels (32 bpp); 24 bpp byte by byte. */
+ * of pixel pairs (16 bpp) or pixels (32 bpp); at 24 bpp four pixels at a time. */
 static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
 {
     if (w <= 0 || h <= 0)
@@ -585,13 +586,7 @@ static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
             p += s->pitch;
         } while (--h);
     } else {
-        do {
-            u8 *q = p + x * 3;
-            for (int i = 0; i < w; i++, q += 3) {
-                q[0] = (u8)v; q[1] = (u8)(v >> 8); q[2] = (u8)(v >> 16);
-            }
-            p += s->pitch;
-        } while (--h);
+        fill24(p + x * 3, s->pitch, w, h, v);
     }
 }
 
@@ -715,7 +710,7 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
 static int fill_quick(struct dc *d, const RECT *rc, u32 v, u32 code)
 {
     RECT x;
-    if (!on_chip(d->s) || d->eff.n != 1 || !drv_can(code, 0) || !rc_and(&x, rc, &d->eff.r[0]) ||
+    if (!on_chip(d->s) || d->eff.n != 1 || !drv_can(code, drv_plain(v)) || !rc_and(&x, rc, &d->eff.r[0]) ||
         (x.bottom - x.top < 4 && (x.right - x.left) * (x.bottom - x.top) < CHIP_PIXELS))
         return 0;
     gdi_over(d, rc);
@@ -727,7 +722,7 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
 {
     struct surf *s = d->s;
     int copy8 = rop2 == R2_COPYPEN && s->bpp == 8;
-    int drv = on_chip(s) && drv_can(rop2_code(rop2), 0);
+    int drv = on_chip(s) && drv_can(rop2_code(rop2), drv_plain(v));
     int hw = drv || (!drv_on && accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
@@ -1395,7 +1390,7 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
     if (f->empty && (code == 0xF0 || code == 0x5A))
         return;
     int plain = !f->pattern && !f->dither && !f->gaps, no_source = !uses_src(code);
-    if (plain && (code == 0xF0 || (on_chip(d->s) && no_source && drv_can(code, 0)))) {
+    if (plain && (code == 0xF0 || (on_chip(d->s) && no_source && drv_can(code, drv_plain(f->solid))))) {
         fill_rect(d, rc, f->solid, rop2_of(code));
         return;
     }

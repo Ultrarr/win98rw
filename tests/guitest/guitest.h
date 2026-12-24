@@ -127,6 +127,7 @@ void test_mixes(HDC screen);
 void test_stretch_rows(HDC screen);
 void test_from8(HDC screen);
 void test_small_mixes(HDC screen);
+void test_text24(HDC screen);
 void test_pixel_colours(HDC screen);
 void test_inverting(HDC screen);
 void test_other_colours(HDC screen);

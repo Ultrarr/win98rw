@@ -199,8 +199,8 @@ table per character set serves all. `DINPUT.DLL` answers the
 - COM: `DllGetClassObject` makes `CLSID_DirectInput` and
   `CLSID_DirectInputDevice` (`DINPUT8.DLL`: the `8` classes);
   objects made through COM need `Initialize`. `DllRegisterServer` writes
-  their `HKCR\CLSID\{...}\InprocServer32` keys (stage DX-1 registers them
-  through an INF).
+  their `HKCR\CLSID\{...}\InprocServer32` keys (`DIRECTX.INF`
+  does the same when a system is made).
 - The predefined data formats `c_dfDIKeyboard`, `c_dfDIMouse`,
   `c_dfDIMouse2`, `c_dfDIJoystick` and `c_dfDIJoystick2` are exported as
   data too (`fmt.c`); programs normally link their own copy from the
@@ -267,6 +267,5 @@ Esc; `input.img` boots into it and then the control panel's joystick
 page, for 86Box and the laptops (the checklist is in
 [Joystick tests](../testing/input.md#the-joystick-in-86box-and-on-a-laptop)).
 
-Not yet: the joystick on 86Box and real hardware, Wine's dinput tests
-(stage DX-1 builds the harness), USER32 using the kernel's mouse when
-there is no DOS mouse driver.
+Not yet: the joystick on 86Box and real hardware. Wine's dinput tests are
+[not built](winetest.md#what-they-find-today).

@@ -1934,6 +1934,38 @@ static void turn_and_view_test(void)
     if (debug_regs() && both / 2 < alone / 4)
         fail(157, "a thread that calls the system in a loop takes the others' time");
 
+    /* a thread that sleeps next to two busy ones of its priority: it ran two
+     * quanta (40 ms) after its time, and one at most is right. The best of
+     * three rounds: the emulator's host may be busy as well. The quanta are
+     * 20 ms long only while somebody asks for a finer timer than 55 ms. */
+    HMODULE mm = LoadLibraryA("WINMM.DLL");
+    UINT (WINAPI *period)(UINT) = mm ? (void *)GetProcAddress(mm, "timeBeginPeriod") : NULL;
+    if (!period || period(1))
+        fail(158, "timeBeginPeriod");
+    stop = 0;
+    HANDLE two[2] = { CreateThread(NULL, 0, th_busy, NULL, 0, NULL), CreateThread(NULL, 0, th_busy, NULL, 0, NULL) };
+    DWORD best = ~0u;
+    for (int round = 0; round < 3; round++) {
+        Sleep(100);
+        DWORD from = GetTickCount();
+        for (int i = 0; i < 10; i++)
+            Sleep(10);
+        from = GetTickCount() - from;
+        if (from < best)
+            best = from;
+    }
+    stop = 1;
+    WaitForMultipleObjects(2, two, TRUE, INFINITE);
+    CloseHandle(two[0]);
+    CloseHandle(two[1]);
+    ((UINT (WINAPI *)(UINT))(void *)GetProcAddress(mm, "timeEndPeriod"))(1);
+    FreeLibrary(mm);
+    say("W32TEST: ten sleeps of 10 ms next to two busy threads: ");
+    number(best);
+    say(" ms\r\n");
+    if (best > 350)
+        fail(158, "a thread that sleeps next to two busy ones runs late");
+
     char s[4] = "abc";
     if (!IsBadCodePtr(NULL) || IsBadCodePtr((FARPROC)turn_thread) || !IsBadCodePtr((FARPROC)0xA0000000))
         fail(155, "IsBadCodePtr");

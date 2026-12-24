@@ -227,8 +227,6 @@ The same switches are on the Control Panel's win98rw Settings page
 - CH340 follows the vendor requests that open-source drivers (Linux
   `ch341`, BSD `uchcom`) use; QEMU has no such device, so it is checked
   on real hardware only.
-- A card reader's media change is not seen: put the card in before boot
-  or replug the reader.
 - Printers, network adapters and other classes are not bound.
 
 ## Tests

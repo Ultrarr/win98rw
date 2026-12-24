@@ -574,8 +574,7 @@ Chosen once at load (`blt_init`) from CPUID:
 
 Writes to video memory use write-only loops (no read-modify-write over the
 bus). With SSE they use the SSE additions on MMX registers, which need no
-operating system support for the XMM state (the kernel does not set
-CR4.OSFXSR): non-temporal stores that leave the cache alone and reach the
+operating system support for the XMM state: non-temporal stores that leave the cache alone and reach the
 bus as whole lines. Destinations in system memory keep the MMX loops (the
 program reads them again soon, so they should stay in the cache).
 

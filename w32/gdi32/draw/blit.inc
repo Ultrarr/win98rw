@@ -907,17 +907,6 @@ static void conv_run(const struct blit_conv *c, u8 *q, const u8 *p, int k)
     if (!c->map && conv_direct(c, q, p, k))
         return;
     int bpp = imax(src->bpp, 8), from = bpp / 8, to = ds->bpp / 8;
-    if (from >= 3 && to >= 3 && from != to) {   /* the same colours */
-        const u8 *last = p + (k - 1) * from;
-        _Pragma("GCC unroll 4")
-        for (; p < last; p += from, q += to)
-            *(dword_ *)q = to == 4 ? *(const dword_ *)p & 0xFFFFFF : *(const dword_ *)p;
-        *(u16 *)q = *(const u16 *)p;
-        q[2] = p[2];
-        if (to == 4)
-            q[3] = 0;
-        return;
-    }
     if (to == 4 && (c->map || from >= 3)) {     /* what is read is what goes there */
         read_pixels(p, bpp, 0, k, c->map, (u32 *)q);
         return;

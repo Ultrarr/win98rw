@@ -16,16 +16,16 @@ these chips today is in [hal.md](hal.md) (video) and
 
 | Laptop (tier) | Chip | VRAM | 2D blitter | Overlay (YUV) | 3D | Best DirectX level | Public register sources |
 |---|---|---|---|---|---|---|---|
-| Libretto 20CT (core) | Cirrus CL-GD7548 | 1 MB | yes | yes **(verify)** | no | DirectDraw HAL, D3D software only | Cirrus 754x databook **(verify availability)**, X.Org `cirrus` driver (alp) **(verify 7548 support)** |
-| Libretto 70CT (core) | C&T F65550 | 1 MB **(verify, 2 MB on some models)** | yes (HiQV) | yes | no | DirectDraw HAL | C&T 65550 databook, X.Org `chips` driver |
-| VAIO C1X (core) | NeoMagic NM2200 (MagicMedia 256AV) | 2.5 MB | yes | yes | no | DirectDraw HAL | X.Org `neomagic` driver, Linux `neofb` |
-| VAIO Z505LE, C1VP (core) | ATI Rage Mobility M1 (Mach64 core with Rage Pro 3D) | 8 MB | yes | yes | Rage Pro: 1 texture, bilinear, mipmaps, fog, alpha, 16-bit Z, triangle setup | Direct3D HAL DX6 DDI (no T&L), DX8/9 with software vertex processing and no pixel shaders | X.Org `ati`/`mach64` driver, Mesa `mach64` DRI driver (Mesa 7.x), Linux `atyfb`, Utah-GLX |
-| VAIO C1MW, Flybook A33i (core) | ATI Mobility Radeon M6 (RV100) | 8 MB / 16 MB | yes | yes | DX7 class: multitexture (2 or 3 units **(verify)**), DOT3, cube maps, EMBM, 24-bit Z + 8-bit stencil, **no T&L unit** (RV100 lacks TCL) | Direct3D HAL DX7 DDI without T&L | Mesa `r100` (classic `radeon` driver, Mesa "amber" branch), Linux `radeon` DRM, X.Org `radeon` |
-| HP tc1100 (stretch) | NVIDIA GeForce4 420 Go (NV17M) | 32 MB | yes | yes | DX7 class with hardware T&L, 2 textures, register combiners (no D3D pixel shaders) | DX7 DDI with T&L | nouveau (envytools/rnndb documentation, `nouveau_vieux` in Mesa amber) |
-| Libretto U100 (stretch) | Intel Extreme Graphics 2 (855GM) | shared | yes | yes | DX7 class, no T&L | DX7 DDI | Mesa `i830` classic driver (amber), Linux `i915`, Intel PRM **(verify which volumes are public)** |
-| VGN-UX50, LOOX U50X (stretch) | Intel GMA 950 (945GM) | shared | yes | yes | Pixel shaders 2.0, no hardware vertex shaders | DX9 SM2 with software vertex processing | Intel 945 PRM, Mesa `i915` |
-| VGN-TT (stretch) | Intel GMA 4500MHD | shared | | | DX10 hardware | as GMA 950 at most | Intel G45 PRM |
-| VAIO P (stretch) | Intel GMA 500 (PowerVR SGX) | shared | | | no public documentation | VBE only | none |
+| Libretto 20CT (main) | Cirrus CL-GD7548 | 1 MB | yes | yes **(verify)** | no | DirectDraw HAL, D3D software only | Cirrus 754x databook **(verify availability)**, X.Org `cirrus` driver (alp) **(verify 7548 support)** |
+| Libretto 70CT (main) | C&T F65550 | 1 MB **(verify, 2 MB on some models)** | yes (HiQV) | yes | no | DirectDraw HAL | C&T 65550 databook, X.Org `chips` driver |
+| VAIO C1X (main) | NeoMagic NM2200 (MagicMedia 256AV) | 2.5 MB | yes | yes | no | DirectDraw HAL | X.Org `neomagic` driver, Linux `neofb` |
+| VAIO Z505LE, C1VP (main) | ATI Rage Mobility M1 (Mach64 core with Rage Pro 3D) | 8 MB | yes | yes | Rage Pro: 1 texture, bilinear, mipmaps, fog, alpha, 16-bit Z, triangle setup | Direct3D HAL DX6 DDI (no T&L), DX8/9 with software vertex processing and no pixel shaders | X.Org `ati`/`mach64` driver, Mesa `mach64` DRI driver (Mesa 7.x), Linux `atyfb`, Utah-GLX |
+| VAIO C1MW, Flybook A33i (main) | ATI Mobility Radeon M6 (RV100) | 8 MB / 16 MB | yes | yes | DX7 class: multitexture (2 or 3 units **(verify)**), DOT3, cube maps, EMBM, 24-bit Z + 8-bit stencil, **no T&L unit** (RV100 lacks TCL) | Direct3D HAL DX7 DDI without T&L | Mesa `r100` (classic `radeon` driver, Mesa "amber" branch), Linux `radeon` DRM, X.Org `radeon` |
+| HP tc1100 (secondary) | NVIDIA GeForce4 420 Go (NV17M) | 32 MB | yes | yes | DX7 class with hardware T&L, 2 textures, register combiners (no D3D pixel shaders) | DX7 DDI with T&L | nouveau (envytools/rnndb documentation, `nouveau_vieux` in Mesa amber) |
+| Libretto U100 (secondary) | Intel Extreme Graphics 2 (855GM) | shared | yes | yes | DX7 class, no T&L | DX7 DDI | Mesa `i830` classic driver (amber), Linux `i915`, Intel PRM **(verify which volumes are public)** |
+| VGN-UX50, LOOX U50X (secondary) | Intel GMA 950 (945GM) | shared | yes | yes | Pixel shaders 2.0, no hardware vertex shaders | DX9 SM2 with software vertex processing | Intel 945 PRM, Mesa `i915` |
+| VGN-TT (secondary) | Intel GMA 4500MHD | shared | | | DX10 hardware | as GMA 950 at most | Intel G45 PRM |
+| VAIO P (secondary) | Intel GMA 500 (PowerVR SGX) | shared | | | no public documentation | VBE only | none |
 
 ### Per chip notes
 
@@ -60,7 +60,7 @@ emulated by QEMU or 86Box: register work is tested on the real laptop only
 (the 86Box profile uses a Cirrus 5446 instead).
 
 **ATI Rage Mobility M1 (VAIO Z505LE, C1VP).** The first real Direct3D
-target and the most important 3D chip of the collection (two core
+target and the most important 3D chip of the collection (two main
 laptops). Mach64 2D engine plus the Rage Pro 3D engine: one texture per
 pass (multitexture through multiple passes), perspective-correct texture
 mapping, bilinear and trilinear **(verify)** filtering, mipmapping, fog,
@@ -74,13 +74,13 @@ DMA path. 86Box emulates a desktop Rage Pro (`mach64_ragepro`) for 2D
 real hardware only.
 
 **ATI Mobility Radeon M6 (VAIO C1MW, Flybook A33i).** DX7 class, the
-best 3D chip of the core set, but with no hardware T&L (RV100 has no TCL
+best 3D chip of the main tier, but with no hardware T&L (RV100 has no TCL
 unit, unlike the desktop Radeon 7200), so the CPU (Crusoe TM5800) does all
 vertex work. Both laptops are Crusoe. QEMU's desktop RV100 can exercise
 common 2D operations. The mobile driver needs a separate check.
 
-**GeForce4 420 Go, Intel 855GM, GMA 950 (stretch).** Planned after the
-core chips. The GeForce4 Go is the only chip of the collection with
+**GeForce4 420 Go, Intel 855GM, GMA 950 (secondary).** Planned after the
+main tier. The GeForce4 Go is the only chip of the collection with
 hardware T&L that fits Windows 98's period. The GMA 950 is the only one
 with pixel shaders 2.0. NVIDIA and Intel documentation came late or only
 partly; nouveau and Mesa are the main sources.
@@ -116,7 +116,7 @@ partly; nouveau and Mesa are the main sources.
 | VAIO Z505LE, C1VP, C1MW | Yamaha YMF744 / YMF754 / YMF753 (DS-XG / DS-1E) | PCI | Native PCI (bus master, many hardware voices with per-voice volume, pan and rate), legacy SB Pro / OPL3 / MPU-401 block for DOS, AC'97 codec | **hardware mixing** of secondary buffers; falls back to software mixing into one voice | Linux/ALSA `ymfpci` | none (86Box profile uses SB Pro 2 for the legacy mode) |
 | Flybook A33i | ALi AC'97 (M5451 or the M1535 AC'97 controller **(verify)**) | PCI | AC'97 | software mixing | ALSA `ali5451` or `intel8x0`-like **(verify)** | |
 | Libretto U100, tc1100 | Intel ICH4 AC'97 + AD1981B / CX20468 | PCI | ICH AC'97 bus master | software mixing | ALSA `intel8x0`, Intel ICH datasheet | **QEMU `ac97`** (ICH AC'97) |
-| UX50, LOOX, TT, VAIO P | Intel HD Audio | PCI | HDA | software mixing (stretch) | Intel HDA specification (public) | QEMU `intel-hda` |
+| UX50, LOOX, TT, VAIO P | Intel HD Audio | PCI | HDA | software mixing (secondary) | Intel HDA specification (public) | QEMU `intel-hda` |
 | (emulator only) | Sound Blaster 16 | ISA | SB16 DSP 4.x, 8/16-bit DMA | software mixing | Creative's SB hardware programming guide | QEMU `sb16`, 86Box |
 
 Notes:
@@ -140,13 +140,13 @@ Libretto 20CT, plays through the PC speaker, so its games get a device.
   handled by the kernel and USER32.
 - **Game port:** none of the laptops has one built in; docking stations
   and port replicators of the era sometimes did **(verify for the
-  Libretto and VAIO port replicators)**. USB joysticks need USB (stretch).
+  Libretto and VAIO port replicators)**. USB joysticks need USB (secondary).
   The kernel reads the analog game port ([dinput.md](dinput.md)) for
   86Box and for desktop machines.
 
 ## 4. Testing in emulators
 
-| What | QEMU (CI) | 86Box (manual, Egor) |
+| What | QEMU (CI) | 86Box (outside CI) |
 |---|---|---|
 | DirectDraw HEL, all modes | `-vga std` (Bochs VBE: linear frame buffer, 8/16/24/32 bpp, display start for flipping) | any profile |
 | DirectDraw HAL blits | `-vga cirrus` (CL-GD5446 BitBLT engine): our Cirrus driver, close to the 7548 | `libretto-20ct` (GD5428), `vaio-c1x` (GD5446) |

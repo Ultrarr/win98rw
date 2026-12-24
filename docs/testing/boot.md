@@ -52,8 +52,9 @@ starts `W98RW` from `FDCONFIG.SYS` (`INSTALL=`, before the shell, so
 `COMMAND.COM` finds XMS and swaps itself out while a program runs:
 about 570 KiB stay free in a DOS window), after
 [WININIT](../cleanroom/wininit.md) has replaced the files a setup program
-found in use, then `AUTOEXEC.BAT` starts
-the desktop shell. Its
+found in use, then `AUTOEXEC.BAT` (`scripts/autoexec.bat`) runs
+`C:\WINDOWS\WINSTART.BAT` if a setup program left one, and starts the
+desktop shell. Its
 `Shut Down` returns to the DOS prompt, with our kernel still running
 under it.
 
@@ -66,7 +67,7 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | `C:\WINDOWS\DRIVERS` | [Optional display and sound modules](../BUILD.md#optional-device-modules). Omitted with `MODULES=minimal`. |
 | `C:\WINDOWS\SYSTEM32\DRIVERS` | `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` for [WDM sound](../WDM.md#sound) |
 | `C:\WINDOWS\SYSTEM` | `REGSVR32.EXE`, `NTKERN.VXD`, `NTOSKRNL.EXE`, `HAL.DLL`, `PCI.DLL`, `KSUSER.DLL` and DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |
-| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with `W16TEST.DRV`, `W16DLG.DLL`, `W16FAIL.DLL`, `W16MID.DRV` and `W16APP.EXE`, `W32PROBE`, `DISKBG`, `VDDPROBE`, `VDSPROBE`, and for [AGP memory](gart.md) `NLPROBE` and `GARTTEST` |
+| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with `W16TEST.DRV`, `W16DLG.DLL`, `W16FAIL.DLL`, `W16MID.DRV` and `W16APP.EXE`, `W32PROBE`, `DISKBG`, `VDDPROBE`, `VDSPROBE`, `TASKPROB`, and for [AGP memory](gart.md) `NLPROBE` and `GARTTEST` |
 
 The system disk does not install the test devices from `TESTDRV.INF`.
 Use [`make test-w16`](../BUILD.md#focused-builds-and-tests) for the full

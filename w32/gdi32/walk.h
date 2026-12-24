@@ -8,16 +8,8 @@
 #ifndef GDI32_WALK_H
 #define GDI32_WALK_H
 #include "bankwin.h"
+#include "pix24.h"
 
-typedef u16 __attribute__((may_alias, aligned(1))) u16_;
-
-/* A pixel of three bytes: a word and a byte, as nothing beside it may be
- * read or written */
-static inline __attribute__((always_inline)) void put24(u8 *p, u32 v)
-{
-    *(u16_ *)p = (u16)v;
-    p[2] = (u8)(v >> 16);
-}
 static inline __attribute__((always_inline)) void mix24(u8 *p, u32 v, u32 keep)
 {
     *(u16_ *)p = (u16)((*(u16_ *)p & keep) ^ v);
@@ -172,25 +164,6 @@ static inline u8 *run_fill(u8 *p, int bypp, u32 v, int n)
     return p;
 }
 
-/* The same with three bytes a pixel: one by one up to a dword boundary, then
- * four at a time in three dwords */
-static inline __attribute__((always_inline)) u8 *run_fill24(u8 *p, u32 v, int n)
-{
-    for (; n && (u32)p & 3; n--, p += 3)
-        put24(p, v);
-    if (n >= 4) {
-        u32 a = v | v << 24, b = v >> 8 | v << 16, c = v >> 16 | v << 8;
-        do {
-            ((u32 *)p)[0] = a;
-            ((u32 *)p)[1] = b;
-            ((u32 *)p)[2] = c;
-            p += 12;
-        } while ((n -= 4) >= 4);
-    }
-    for (; n; n--, p += 3)
-        put24(p, v);
-    return p;
-}
 static inline __attribute__((always_inline)) u8 *run_mix24(u8 *p, u32 v, u32 keep, int n)
 {
     for (; n && (u32)p & 3; n--, p += 3)

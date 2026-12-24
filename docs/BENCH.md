@@ -117,7 +117,8 @@ win98rw on 2026-12-15 by the full CI run of `main` after #393 (QEMU
 version), each build on its own CPU's profile, with the same probe and
 the same FM.EXE; the four window and message rows (two starts of a
 program with a window, creating a window, the message round trip) after
-the fix of the window speed (2026-12-15, local QEMU 8.2.2). The numbers of the current code are in the summary of
+the fix of the window speed (2026-12-15, local QEMU 8.2.2). A newer set is the
+[reference of 24 December](#saved-reference-of-24-december-2026), and the numbers of the current code are in the summary of
 every full CI run. ✅ better than Windows 98, ❌ worse.
 
 #### 486-20m (20 MB, 31 MIPS)
@@ -252,7 +253,7 @@ Pentium III), opening a file (325 against 326 µs) and the start of FM.EXE
 (48.9 against 49.0 ms), both on the 486. Its Pentium MMX job stopped in
 the boot tests before the measurement, so those numbers are from one run.
 
-To compare a later build with it:
+To compare a later build with it (or with the newer [reference of 24 December](#saved-reference-of-24-december-2026)):
 
     make CPU=pmmx bench BENCH_PREV=docs/bench/base-20261223-pmmx.json
 
@@ -260,6 +261,78 @@ The compiler changes the numbers, so a local build with other compiler
 versions is not comparable: build with the
 [pinned toolchain container](../README.md#building-and-testing), or take the numbers of a full CI run. Its
 "Benchmark report" step prints `results.json` unrounded in the job log.
+
+### Saved reference of 24 December 2026
+
+One day and about 95 pull requests later, compared with the reference of
+23 December by the same full CI run (51520619896, QEMU 11.1.0,
+`main` with the fixes of [#713](https://github.com/Ultrarr/win98rw/pull/713));
+in brackets the change since the 23rd. Unrounded:
+[`base-20261224-486.json`](bench/base-20261224-486.json),
+[`base-20261224-pmmx.json`](bench/base-20261224-pmmx.json) and
+[`base-20261224-p2.json`](bench/base-20261224-p2.json). Compare later
+builds with these.
+
+| Metric | 486-20m | pentium-32m | pentium3-64m |
+|---|---:|---:|---:|
+| Boot to desktop (power-on to StartUp) | 4,745 ms (+69 %) | 2,247 ms (+2 %) | 2,030 ms (+0 %) |
+| Memory used at the desktop | 5,560 KB (+7 %) | 5,936 KB (+7 %) | 6,700 KB (+10 %) |
+| Memory free at the desktop | 14,920 KB (-2 %) | 26,832 KB (-1 %) | 58,836 KB (-1 %) |
+| CPU taken by the idle system | 0.62 % (+0.13 pp) | 0.35 % (+0.08 pp) | 0.21 % (+0.03 pp) |
+| Start and exit of a Win32 program | 5.99 ms (+5 %) | 1.51 ms (+5 %) | 0.37 ms (+7 %) |
+| Start of a program that opens a window | 11.29 ms (+5 %) | 2.86 ms (+4 %) | 0.70 ms (+5 %) |
+| Start of FM.EXE until it is ready for input | 48.3 ms (-1 %) | 12.5 ms (+1 %) | 2.9 ms (-1 %) |
+| Create, paint and close a window | 3.28 ms (-4 %) | 0.83 ms (-6 %) | 0.21 ms (-5 %) |
+| PostMessage + GetMessage round trip | 46.6 µs (+5 %) | 11.6 µs (+5 %) | 2.8 µs (+8 %) |
+| SendMessage to the shell (another process) | 96.7 µs (+2 %) | 24.4 µs (+1 %) | 6.0 µs (+2 %) |
+| Open and close a file by name | 333 µs (+2 %) | 82 µs (+2 %) | 20 µs (+3 %) |
+| List a folder of 32 files (FindFirstFile/FindNextFile) | 2,823 µs (+0 %) | 706 µs (+0 %) | 172 µs (+0 %) |
+| Create, write 1 KB, close and delete a file | 917 µs (+2 %) | 230 µs (+3 %) | 56 µs (+3 %) |
+| Write 256 KB to a new file | 9.4 ms (-18 %) | 2.4 ms (-20 %) | 0.6 ms (-19 %) |
+| Read 256 KB from a file | 7.7 ms (+2 %) | 2.0 ms (+2 %) | 0.5 ms (+2 %) |
+| System Win32 DLLs in memory | 1,616 KB (+32 %) | 1,596 KB (+32 %) | 1,592 KB (+32 %) |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 773 KB (+15 %) | 742 KB (+15 %) | 760 KB (+14 %) |
+
+Every row is ahead of Windows 98. Two rows are coarser than they look: the
+486 boot row of this run is the host's (see below), and one round of the
+idle probe is 0.05 percentage points on the Pentium MMX (its
+row was 0.29 % in the run before, with the same idle code).
+
+What had become slower was found by
+measuring the commits in between, then with
+[`qprof.sh`](../scripts/qprof.sh):
+
+| What | Since | Cause | Now |
+|---|---|---|---|
+| Idle system, Pentium III 0.19 to 0.35 %, behind Windows 98's 0.31 % | #646, #647 | SHELL writes the registry when it starts. ADVAPI32's save hook then stayed in KERNEL32's waits, so every `Sleep(0)` of every program called it. | The hook leaves when no change waits to be written. |
+| Writing 256 KB, Pentium MMX 2.5 to 2.6 ms | #667 | More lookups for the second copy of the FAT in every 4 KB call. | A file that grows links its new clusters with one look at the FAT's sector per copy. |
+| Listing a folder, 5 % | #630 | `lstrcmpA`'s word sort compared the long name with the short one, once per file. | Byte by byte. |
+| Boot, 486, 0.15 of 0.34 s | #618 | All of C0000h to EFFFFh was read again for each of its free pages. | It is read once. |
+
+What stays, as the price of what the changes are for:
+
+- starting a program takes 5 to 7 % longer: its file is looked at before
+  anything is held, so that the others run while a slow disk brings it
+  (#676), and a DLL named by its path is told from another of the same
+  name (#634). It is still 4 times as fast as on Windows 98;
+- a posted message takes 5 % longer: DispatchMessage notes which pages a
+  message needs (#687) and other small additions;
+- memory in use is 6 to 10 % more. No single change stands out: the kernel
+  image has grown by about 90 KB, GDI32's, USER32's and KERNEL32's pages in
+  use by about 190 KB, and the disk cache holds more of the larger files;
+- the rest of the boot time on the 486 (about 0.17 s) came in small steps
+  with the larger files.
+
+#702 (equal shares of the processor) changed no row by more than 2 % on the
+Pentium MMX and Pentium III; SendMessage to another process takes 3 % longer on the 486.
+
+**The boot row needs its own measurement.** With `sleep=off` a guest that
+waits for the disk skips ahead while the host still reads the image. On a
+busy host the same 486 build then boots in 2.8 to 7 s, or 17 to 22 s at
+worst, on 23 December's code as on today's. Without `sleep=off`
+(`-icount shift=5`) nine boots of one build stayed within 5 % alone and
+with six at once, and only so the real difference showed: 2.84 s on
+23 December, 3.18 s before the fix, 3.01 s after it (local builds, QEMU 8.2.2).
 
 ### File calls
 
@@ -1381,6 +1454,7 @@ includes any waits after the final marker. Wait time includes interrupt
 handling and elapsed virtual time while the guest CPU is halted.
 This locates the variation on one image. It does not establish the
 cause of the interrupt delay or a timing limit on physical hardware.
+
 ### H02b boot controls
 
 [Nine diagnostic snapshots](bench/h02b-boot-controls.json) used the
@@ -3871,6 +3945,7 @@ per-boot gaps during flush were 74, 75 and 78 ms on the control
 and 5, 6 and 6 ms in the trial on the guest clock. All six trial
 boots completed the same byte counts. This timing probe does not
 check persistence across reboot. Keep batching out of normal builds.
+
 ### H02b flush batch sizes
 
 [24 further snapshots](bench/h02b-batches.json) compared the same
@@ -4727,7 +4802,7 @@ Main `a1418f54`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
   Those vary from run to run on main too: +6% on the screen, −6% in a bitmap.
 - **Busy neighbours.** Next to a busy thread many operations take 3 times as long as alone in this run, not twice: the neighbour gets two thirds of the CPU.
   Done since: [Sharing the processor](#sharing-the-processor).
-  Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change. Not solved.
+  Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change.
 - **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. LOADGAP: the first file manager window has a gap of 72 ms (main 70).
 - **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50): [done since](#raster-operations-with-a-brush-and-getdibits).
 
@@ -4798,8 +4873,38 @@ Main `25be163`, the change and Windows 98 SE, 486 with 20 MiB, 24 December 2026,
   gaps of 11 to 23 ms. Single long calls differ in both directions with the place where the quantum ends inside them: painting or
   shifting 100 controls 101 to 107 ms (main 80 to 97), `CharToOemBuff` 195 (386), 2000 posted messages 15 (46).
   `scripts/bench.sh` on the 486: within 1.6%, the same memory, the kernel image 2 KiB larger.
-- **Left.** A sleeping thread of the same priority as two busy ones is up to 70 ms late (SE 6 to 24). A program that has
+- **Left.** A program that has
   watchpoints of its own, and 86Box without its debug register setting, get main's behaviour for calls in a loop.
+
+### Sleeping next to busy programs
+
+A thread that slept waited for its turn behind every busy thread of its priority: two quanta next to two of them. Main `fe8e4a7`, the change and
+Windows 98 SE, the machine and probe of [the section above](#sharing-the-processor), 24 December 2026, one run each,
+[all numbers](bench/cpushare-sleep.json). How late the thread ran, average (and longest) in ms, and its part of the CPU:
+
+| The thread | Busy threads | Main | Now | SE | CPU, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| sleeps 10 ms | 2 | 35 (70) | 10 (19) | 6 (25) | | | |
+| sleeps 10 ms | 3 | 51 (60) | 10 (30) | 2 (26) | | | |
+| sleeps 10 ms, computes 5 to 7 | 2 | 30 (31) | 10 (31) | 6 (21) | 15% | 26% | 30% |
+| sleeps 10 ms, computes 5 to 7 | 3 | 50 (51) | 11 (51) | 3 (38) | 11% | 26% | 18% |
+| sleeps 1 ms, computes 15 to 20 | 2 | 39 (40) | 22 (40) | 0 (0) | 21% | 26% | 39% |
+| sleeps 1 ms, computes 15 to 20 | 3 | 59 (60) | 25 (60) | 10 (47) | 15% | 21% | 23% |
+| waits for an event that a busy one sets | 2 | 40 (40) | 20 (20) | 0 (11) | | | |
+| waits for an event that a busy one sets | 3 | 60 (60) | 21 (40) | 2 (16) | | | |
+
+- **The rule.** When a quantum ends, or the running thread starts to wait, a thread whose own wait has ended goes before those of its priority that only
+  wait for their turn. It may while it has run less than its share of the time, or less than a quantum more. So a program that computes and sleeps
+  1 ms in between takes nothing from the others: each gets its third or quarter.
+- **Turns.** The others follow in the order in which they last had the CPU, not by their place in the table: behind a thread that went
+  ahead stands one that has just had its turn.
+- **Shares** of the cases without such a thread stay within 2 points of main, time-critical threads are as punctual as before.
+- **Other pauses.** GDIGAP, WNDGAP, FLUSHGAP and LOADGAP: the same gaps (medians 13 and 15 ms in the first two, main 14 and 16) and timers as late as before.
+  `scripts/bench.sh` on the 486, 9 runs of main and 18 of the change: no row slower, the same memory. 42 boots without a crash.
+- **Answers to messages.** A thread in `SendMessage` looks up every 100 ms. When the answer came at that very moment, the CPU did not go to it but by
+  turns, and the new order let the other thread go on first (Wine's user32:win saw a window that `DestroyWindow` had not freed yet, 6 runs of 11).
+  The answer now hands the CPU over in that case too: 15 runs of 15 as on main.
+- **Left.** The running thread keeps its quantum, so an event is answered at its end; SE lets the woken thread in at once.
 
 ### Pictures of 8 bits on deeper surfaces
 

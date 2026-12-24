@@ -29,7 +29,7 @@ setup program where it has one.
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | [Anthology on Rage Pro](#gta-on-rage-pro-pci) (B14) |
 | Colin McRae Rally | Full installation, driving in colour and pause at Wellsford with the software HAL | [IOS linkage block and installation](#colin-mcrae-rally-kernel-panic) (B11) | compare exit code 13 and the earlier QMIXER.DLL fault |
 | System Shock 2 | Typical install and launcher exit | InstallShield broadcast, Toolhelp module list | the game itself is not run: its [SafeDisc 1 loader](#other-startup-failures) reads the interrupt table, and Windows 98 SE rejects the disc image too (B12) |
-| Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 and profile name case |
+| Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 |
 | StarCraft 1.00, Brood War 1.05 and 1.16.1 | [setup of both, custom games, a campaign briefing, save, load, exit and restart](#starcraft-and-brood-war), compared with Windows 98 SE | the character directory made with a trailing `\`, background palettes, `TAPI32.DLL`, the installer's colours, text and directory tree (B15) | multiplayer is not checked |
 | Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu), [save, load and restart](#diablo-restart-on-qemu) | #197, shared mapping lifetime (B10), [menu, pointer and drives](#diablo-against-windows-98-se) (#721) | multiplayer not tried |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
@@ -244,7 +244,10 @@ Setup no longer warns that the swap file needs 100 MB: programs now see
 
 Setup leaves its temporary files to the `[rename]` section of
 `WININIT.INI`. The restart carries it out since [#677](https://github.com/Ultrarr/win98rw/pull/677)
-([rules](cleanroom/wininit.md)); this setup was not run again with it.
+([rules](cleanroom/wininit.md)): run again on b99a042, all nine files were
+gone. It leaves their empty folders to `WINSTART.BAT`, which runs since [#719](https://github.com/Ultrarr/win98rw/pull/719).
+In that run "Browse" in the setup opened a "Save As" box and did not change
+the folder.
 
 ### Alt+Tab in games
 

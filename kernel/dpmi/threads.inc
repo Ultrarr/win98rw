@@ -18,7 +18,9 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * the ready thread of the highest priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
  * robin among equals; one that has waited CT_STARVED ms runs before them
  * all, once. A thread that starts to wait (318h) hands the CPU on by
- * priority too (ct_next_wait). Yields (312h) go round robin, whatever
+ * priority too (ct_next_wait). Among equals, one whose wait has just
+ * ended runs before those that only wait for their turn, as long as it has
+ * not run more than its share (ct_ahead). Yields (312h) go round robin, whatever
  * the priority: a thread that polls (a critical section held by another)
  * must let the others run (our choice). The timer also lets a thread of
  * a higher priority in at once when its wait ends (dpmi_preempt). */
@@ -88,7 +90,9 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
     ret_drop();
     o->held = o->fresh = t->fresh = 0;
     u32 now = vtd_ms_seen();
-    o->cpu_ms += now - H->ct_from;
+    u32 ran = now - H->ct_from;
+    o->cpu_ms += ran;
+    o->ahead_ms += ran;
     H->ct_from = now;
     copy_dwords(&o->regs, r, bytes / 4);
     vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
@@ -208,23 +212,70 @@ static int ct_next_any(int same_as, int *wrapped, int any)
 
 static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrapped, 0); }
 
+/* Whether thread t, whose wait has just ended, goes before the other ready
+ * threads of its priority (n with it) instead of behind them all: next to
+ * two busy programs one that sleeps would run two quanta late each time.
+ * It may while it has run less than its share, 1/n of the time, or not a
+ * quantum more. So one that computes and sleeps a millisecond in between
+ * takes nothing from the others: it gets its turns, as they do. Two quanta
+ * more count at most: what it did alone or in a long call is soon forgotten. */
+static int ct_ahead(struct ct *t, u32 n)
+{
+    u32 now = vtd_ms_seen();
+    if (t->ahead_ms) {
+        u32 share = (now - t->ahead_at) / n;
+        if (share < t->ahead_ms) {
+            t->ahead_ms -= share;
+            t->ahead_at += share * n;
+            if (t->ahead_ms > 2 * CT_QUANTUM)
+                t->ahead_ms = 2 * CT_QUANTUM;
+            return t->ahead_ms < CT_QUANTUM;
+        }
+        t->ahead_ms = 0;
+    }
+    t->ahead_at = now;
+    return 1;
+}
+
+/* of two such threads, the one to ask: it ran less, or longer ago */
+static int ct_before(const struct ct *a, const struct ct *b)
+{
+    return a->ahead_ms != b->ahead_ms ? a->ahead_ms < b->ahead_ms : (s32)(a->ran_ms - b->ran_ms) < 0;
+}
+
 /* When a quantum ends: the ready thread that runs next by priority (see
  * above), or -1 when the current one goes on (nothing ready of its
- * priority or higher). With all threads at one priority, as ct_next. */
+ * priority or higher). Of equals the one that got the CPU longest ago, as
+ * ct_next when they all just compute. Not simply the next one: behind a
+ * thread that went ahead of its turn (ct_ahead) stands somebody who had his. */
 static int ct_next_prio(u32 now)
 {
     int best = -1, best_p = H->cts[H->ct_cur].prio;
+    struct ct *woken = NULL;
+    u32 best_age = 0, equals = 1;    /* the current one is ready too */
     for (u32 k = 1; k < H->ct_top; k++) {
         u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
         if (H->cts[j].state == CT_FREE || !ct_ready(&H->cts[j], &now))
             continue;
-        int p = (int)(now - H->cts[j].ran_ms) >= CT_STARVED ? 32 : H->cts[j].prio;
-        if (p > best_p || (p == best_p && best < 0)) {
-            best = (int)j;
+        u32 age = now - H->cts[j].ran_ms;
+        int p = (int)age >= CT_STARVED ? 32 : H->cts[j].prio;
+        if (p < best_p)
+            continue;
+        if (p > best_p) {
+            best = -1;
+            woken = NULL;
             best_p = p;
+            equals = 0;
         }
+        equals++;
+        if (best < 0 || age > best_age) {
+            best = (int)j;
+            best_age = age;
+        }
+        if (H->cts[j].fresh && (!woken || ct_before(&H->cts[j], woken)))
+            woken = &H->cts[j];
     }
-    return best;
+    return woken && ct_ahead(woken, equals) ? (int)(woken - H->cts) : best;
 }
 
 /* When the current thread starts to wait (318h): the ready thread of the
@@ -238,15 +289,16 @@ static int ct_next_prio(u32 now)
  * does go on, though, for the rest of its quantum, if it has run less than
  * the one that has waited for its turn: otherwise two busy threads get
  * unequal parts when a third one wakes every 30 ms, always in the quantum
- * of the same one. A thread whose own wait has just ended still goes first. */
+ * of the same one. A thread whose own wait has just ended still goes first,
+ * ahead of its turn too (ct_ahead). */
 static int ct_next_wait(u32 now)
 {
     u32 seen = now == NO_DUE ? vtd_ms_seen() : now;
     struct ct *base = H->cts, *end = base + H->ct_top, *cur = base + H->ct_cur;
     struct ct *best = NULL;
     int best_p = -1;
-    struct ct *held = NULL;
-    u32 best_age = 0;
+    struct ct *held = NULL, *woken = NULL;
+    u32 best_age = 0, equals = 0;
     /* Walk the array in round-robin order. Only the winner needs an index. */
     for (struct ct *t = cur + 1; ; t++) {
         if (t == end)
@@ -259,12 +311,23 @@ static int ct_next_wait(u32 now)
         int p = (int)age >= CT_STARVED ? 32 : t->prio;
         if (t->held)
             held = t;
-        if (p > best_p || (p == best_p && age > best_age)) {
+        if (p < best_p)
+            continue;
+        if (p > best_p) {
+            woken = NULL;
+            equals = 0;
+        }
+        if (p > best_p || age > best_age) {
             best = t;
             best_p = p;
             best_age = age;
         }
+        equals++;
+        if (t->fresh && (!woken || ct_before(t, woken)))
+            woken = t;
     }
+    if (woken && woken != best && ct_ahead(woken, equals))
+        return (int)(woken - base);
     if (held && best_p == held->prio && !best->fresh && best != held) {
         /* what they ran before they met does not count */
         s32 more = (s32)(held->cpu_ms - best->cpu_ms);

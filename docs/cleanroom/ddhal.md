@@ -146,7 +146,7 @@ the function pointers inside the callback tables flat 32-bit addresses
 | 436 | dwFlags | `DDHALINFO_ISPRIMARYDISPLAY` 1, `MODEXILLEGAL` 2, `GETDRIVERINFOSET` 4 |
 | 440 | lpPDevice | 16:16 -> the driver's PDEVICE |
 | 444 | hInstance | |
-| 448, 452 | lpD3DGlobalDriverData, lpD3DHALCallbacks | Direct3D HAL (not used yet) |
+| 448, 452 | lpD3DGlobalDriverData, lpD3DHALCallbacks | Direct3D HAL, handed on to `D3DIM.DLL` |
 | 456 | lpDDExeBufCallbacks | 16:16 -> execute buffer callbacks |
 
 `VIDMEM` (24 bytes): dwFlags (`VIDMEM_ISLINEAR` 1, `VIDMEM_ISRECTANGULAR`
