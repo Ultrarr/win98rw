@@ -162,20 +162,21 @@ static HBITMAP packed_dib(const void *dib, DWORD size, int dibsection)
     return b;
 }
 
+static HBITMAP res_bitmap(HINSTANCE h, HRSRC r, int dibsection)
+{
+    const void *p = r ? LoadResource(h, r) : NULL;
+    return p ? packed_dib(p, SizeofResource(h, r), dibsection) : NULL;
+}
+
+/* no module: OBM_* system bitmaps, none yet */
 EXPORT HBITMAP WINAPI LoadBitmapA(HINSTANCE h, LPCSTR name)
 {
-    if (!h)
-        return NULL;                    /* OBM_* system bitmaps: none yet */
-    HRSRC r = FindResourceA(h, name, (LPCSTR)RT_BITMAP);
-    const void *p = r ? LoadResource(h, r) : NULL;
-    return p ? packed_dib(p, SizeofResource(h, r), 0) : NULL;
+    return res_bitmap(h, h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL, 0);
 }
 
 EXPORT HBITMAP WINAPI LoadBitmapW(HINSTANCE h, LPCWSTR name)
 {
-    HRSRC r = h ? FindResourceW(h, name, (LPCWSTR)RT_BITMAP) : NULL;
-    const void *p = r ? LoadResource(h, r) : NULL;
-    return p ? packed_dib(p, SizeofResource(h, r), 0) : NULL;
+    return res_bitmap(h, h ? FindResourceW(h, name, (LPCWSTR)RT_BITMAP) : NULL, 0);
 }
 
 /* a whole file in memory (freed with mem_free) */
@@ -216,7 +217,24 @@ struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINST
 #define STOCK_BASE 0x61000u
 static struct dyntab icon_tab = DYNTAB_INIT(struct icon, MAX_ICONS);
 #define icons ((struct icon *)icon_tab.base)
-static void ani_free(struct ani *a);
+static HICON handle_of(struct icon *ic) { return (HICON)(ICON_BASE + (u32)(ic - icons) * 4); }
+
+static void ani_free(struct ani *a)
+{
+    if (a) {
+        mem_free(a->bits);
+        mem_free(a);
+    }
+}
+/* what an icon holds goes; its place in the table stays taken */
+static void icon_free(struct icon *ic)
+{
+    DeleteObject(ic->color);
+    DeleteObject(ic->mask);
+    mem_free(ic->cbits);
+    ani_free(ic->ani);
+}
+
 static HCURSOR ani_load(const BYTE *f, DWORD size);
 
 static struct icon *I(HICON h)
@@ -234,7 +252,7 @@ static HICON new_icon(HBITMAP color, HBITMAP mask, int w, int h, int cursor, int
     if (i < icon_tab.cap || dyntab_grow(&icon_tab, i + 1)) {
         struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0, NULL, NULL };
         icons[i] = x;
-        return (HICON)(ICON_BASE + i * 4);
+        return handle_of(&icons[i]);
     }
     DeleteObject(color);
     DeleteObject(mask);
@@ -357,13 +375,6 @@ EXPORT int WINAPI LookupIconIdFromDirectoryEx(PBYTE dir, BOOL icon, int cx, int 
 
 EXPORT int WINAPI LookupIconIdFromDirectory(PBYTE dir, BOOL icon) { return LookupIconIdFromDirectoryEx(dir, icon, 32, 32, 0); }
 
-/* an icon from a module, shared: loading it twice gives the same handle */
-static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared, int cursor);
-static HICON load_icon(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared)
-{
-    return load_image(inst, name, cx, cy, shared, 0);
-}
-
 /* an icon or a cursor from a module, shared: loading it twice gives the same handle */
 static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared, int cursor)
 {
@@ -373,7 +384,7 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
         for (u32 i = 0; i < icon_tab.cap; i++)
             if (icons[i].used && icons[i].shared && icons[i].inst == inst && icons[i].id == (u32)name &&
                 icons[i].pid == pid && icons[i].cursor == cursor && icons[i].w == (cx ? cx : 32))
-                return (HICON)(ICON_BASE + i * 4);
+                return handle_of(&icons[i]);
     HICON h = NULL;
     DWORD was = GetLastError();
     HRSRC r = cursor ? FindResourceA(inst, name, (LPCSTR)RT_ANICURSOR) : NULL;   /* an animated one first */
@@ -400,16 +411,17 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
     }
     return h;
 }
+static HICON load_icon(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared)
+{
+    return load_image(inst, name, cx, cy, shared, 0);
+}
 
 /* the icons from a process's own modules go when it ends */
 PROCESS_END void icons_end(DWORD pid)
 {
     for (u32 i = 0; i < icon_tab.cap; i++)
         if (icons[i].used && icons[i].pid == pid) {
-            DeleteObject(icons[i].color);
-            DeleteObject(icons[i].mask);
-            mem_free(icons[i].cbits);
-            ani_free(icons[i].ani);
+            icon_free(&icons[i]);
             icons[i].used = 0;
         }
 }
@@ -419,13 +431,10 @@ PROCESS_END void icons_end(DWORD pid)
  * 16x16. Without them the GDI drawings of draw_stock_icon stand in. */
 static struct icon *stock_icon(int id, int size)
 {
-    static HINSTANCE user;
-    if (!user)
-        user = GetModuleHandleA("USER32.DLL");
     if (id < 0x7F00 || id > 0x7F05)
         id = 0x7F00;
     int s = size <= 16 ? 16 : 32;
-    return I(load_icon(user, MAKEINTRESOURCEA(id), s, s, 1));
+    return I(load_icon(USER_INST, MAKEINTRESOURCEA(id), s, s, 1));
 }
 
 /* an icon loaded from a resource, again at another size: what Windows
@@ -447,7 +456,7 @@ HICON icon_small_of(HICON big)
     if (!ic)
         return big;                     /* a system icon: drawn at any size */
     struct icon *s = icon_at_size(ic, 16, 16);
-    return s == ic ? big : (HICON)(ICON_BASE + (u32)(s - icons) * 4);
+    return s == ic ? big : handle_of(s);
 }
 
 EXPORT HICON WINAPI LoadIconA(HINSTANCE h, LPCSTR name)
@@ -457,14 +466,19 @@ EXPORT HICON WINAPI LoadIconA(HINSTANCE h, LPCSTR name)
     return load_icon(h, name, 32, 32, 1);
 }
 
-EXPORT HICON WINAPI LoadIconW(HINSTANCE h, LPCWSTR name)
+/* a resource's name in the ANSI code page: a number as it is, else b */
+LPCSTR res_name(LPCWSTR name, char *b, int size)
 {
     if (IS_INTRESOURCE(name))
-        return LoadIconA(h, (LPCSTR)name);
+        return (LPCSTR)name;
+    int k = WideCharToMultiByte(CP_ACP, 0, name, -1, b, size, NULL, NULL);
+    b[k ? k - 1 : 0] = 0;
+    return b;
+}
+EXPORT HICON WINAPI LoadIconW(HINSTANCE h, LPCWSTR name)
+{
     char a[64];
-    int k = WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL);
-    a[k ? k - 1 : 0] = 0;
-    return LoadIconA(h, a);
+    return LoadIconA(h, res_name(name, a, sizeof a));
 }
 
 /* a .ICO file: like a group, with file offsets instead of ids */
@@ -479,12 +493,13 @@ static HICON ico_file(LPCSTR name, int cx, int cy)
     if (size >= 6 && d[1] == 1 && 6u + d[2] * 16u <= size) {
         /* rewrite the 16-byte entries as 14-byte group entries numbered 0.. */
         BYTE *g = mem_alloc(6 + d[2] * 14);
-        memcpy(g, f, 6);
-        for (int i = 0; i < d[2]; i++) {
+        if (g)
+            memcpy(g, f, 6);
+        for (int i = 0; g && i < d[2]; i++) {
             memcpy(g + 6 + i * 14, f + 6 + i * 16, 12);
             *(WORD *)(g + 6 + i * 14 + 12) = (WORD)i;
         }
-        int i = LookupIconIdFromDirectoryEx(g, TRUE, cx, cy, 0);
+        int i = g ? LookupIconIdFromDirectoryEx(g, TRUE, cx, cy, 0) : -1;
         mem_free(g);
         if (i >= 0) {
             DWORD len = *(DWORD *)(f + 6 + i * 16 + 8), off = *(DWORD *)(f + 6 + i * 16 + 12);
@@ -503,11 +518,8 @@ EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int
     if (f & LR_LOADFROMFILE)
         file_ahead(DLL_WAITS(), name, 0, AHEAD_WHOLE);
     if (type == IMAGE_BITMAP) {
-        if (!(f & LR_LOADFROMFILE)) {
-            HRSRC r = h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL;
-            const void *p = r ? LoadResource(h, r) : NULL;
-            return p ? packed_dib(p, SizeofResource(h, r), (f & LR_CREATEDIBSECTION) != 0) : NULL;
-        }
+        if (!(f & LR_LOADFROMFILE))
+            return res_bitmap(h, h ? FindResourceA(h, name, (LPCSTR)RT_BITMAP) : NULL, (f & LR_CREATEDIBSECTION) != 0);
         DWORD size;
         BYTE *p = read_file(name, &size);
         HBITMAP b = NULL;
@@ -535,12 +547,8 @@ EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int
 
 EXPORT HANDLE WINAPI LoadImageW(HINSTANCE h, LPCWSTR name, UINT type, int cx, int cy, UINT f)
 {
-    if (IS_INTRESOURCE(name))
-        return LoadImageA(h, (LPCSTR)name, type, cx, cy, f);
     char a[260];
-    int k = WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL);
-    a[k ? k - 1 : 0] = 0;
-    return LoadImageA(h, a, type, cx, cy, f);
+    return LoadImageA(h, res_name(name, a, sizeof a), type, cx, cy, f);
 }
 
 /* a copy of part of a bitmap in the screen format */
@@ -594,10 +602,7 @@ EXPORT BOOL WINAPI DestroyIcon(HICON h)
         return stock_id(h) != 0;
     if (ic->shared)
         return TRUE;                    /* LoadIcon's icons live as long as the program */
-    DeleteObject(ic->color);
-    DeleteObject(ic->mask);
-    mem_free(ic->cbits);
-    ani_free(ic->ani);
+    icon_free(ic);
     ic->used = 0;
     return TRUE;
 }
@@ -655,8 +660,7 @@ EXPORT_TURN BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy
     static int draw_icon_looked;
     if (!draw_icon_looked) {
         draw_icon_looked = 1;
-        HMODULE g = GetModuleHandleA("GDI32.DLL");
-        draw_icon = g ? (void *)GetProcAddress(g, "W98RW_GdiDrawIcon") : NULL;
+        draw_icon = GDI_PROC("GdiDrawIcon");
     }
     if (ic && !off && (f & DI_NORMAL) == DI_NORMAL && cx == w && cy == ht && draw_icon &&
         draw_icon(tgt, tx, ty, ic->color, ic->mask))
@@ -698,7 +702,7 @@ EXPORT HANDLE WINAPI CopyImage(HANDLE h, UINT type, int cx, int cy, UINT f)
          * icon came from one (this process's module), else the same image */
         struct icon *ic = I(h);
         if (ic && cx > 0 && cy > 0 && (cx != ic->w || cy != ic->h))
-            h = (HICON)(ICON_BASE + (u32)(icon_at_size(ic, cx, cy) - icons) * 4);
+            h = handle_of(icon_at_size(ic, cx, cy));
         return CopyIcon(h);
     }
     if (type == IMAGE_BITMAP) {
@@ -797,11 +801,8 @@ void draw_stock_icon(HDC dc, int x, int y, int id)
  * Windows gives them; an unknown one gives the arrow */
 static HCURSOR sys_cursor(u32 id)
 {
-    static HINSTANCE user;
-    if (!user)
-        user = GetModuleHandleA("USER32.DLL");
-    HCURSOR h = load_image(user, MAKEINTRESOURCEA(id), 32, 32, 1, 1);
-    return h ? h : id != 32512 ? load_image(user, MAKEINTRESOURCEA(32512), 32, 32, 1, 1) : NULL;
+    HCURSOR h = load_image(USER_INST, MAKEINTRESOURCEA(id), 32, 32, 1, 1);
+    return h ? h : id != 32512 ? load_image(USER_INST, MAKEINTRESOURCEA(32512), 32, 32, 1, 1) : NULL;
 }
 
 EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)
@@ -814,12 +815,8 @@ EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)
 
 EXPORT HCURSOR WINAPI LoadCursorW(HINSTANCE h, LPCWSTR name)
 {
-    if (IS_INTRESOURCE(name))
-        return LoadCursorA(h, (LPCSTR)name);
     char a[64];
-    int k = WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL);
-    a[k ? k - 1 : 0] = 0;
-    return LoadCursorA(h, a);
+    return LoadCursorA(h, res_name(name, a, sizeof a));
 }
 
 /* a cursor from the bytes of a .CUR file (or a .ICO one: hot spot 0, 0) */
@@ -839,14 +836,6 @@ static HCURSOR cur_data(const BYTE *c, DWORD size)
     HCURSOR h = CreateIconFromResourceEx(r, len + 4, FALSE, 0x30000, 0, 0, 0);
     mem_free(r);
     return h;
-}
-
-static void ani_free(struct ani *a)
-{
-    if (a) {
-        mem_free(a->bits);
-        mem_free(a);
-    }
 }
 
 /* an animated cursor: a RIFF "ACON" file (or RT_ANICURSOR resource) with
@@ -1025,10 +1014,7 @@ static void cursor_put(struct icon *ic, struct icon *from)
             a = NULL;
         }
     }
-    DeleteObject(ic->color);
-    DeleteObject(ic->mask);
-    mem_free(ic->cbits);
-    ani_free(ic->ani);
+    icon_free(ic);
     ic->color = color;
     ic->mask = mask;
     ic->cbits = bits;
@@ -1056,12 +1042,11 @@ EXPORT BOOL WINAPI SetSystemCursor(HCURSOR c, DWORD id)
 /* SPI_SETCURSORS */
 void cursors_back(void)
 {
-    HINSTANCE user = GetModuleHandleA("USER32.DLL");
-    for (int i = 0; i < MAX_ICONS; i++) {
+    for (u32 i = 0; i < icon_tab.cap; i++) {
         struct icon *ic = &icons[i];
-        if (!ic->used || !ic->cursor || !ic->shared || ic->inst != user)
+        if (!ic->used || !ic->cursor || !ic->shared || ic->inst != USER_INST)
             continue;
-        HCURSOR own = load_image(user, MAKEINTRESOURCEA(ic->id), 32, 32, 0, 1);
+        HCURSOR own = load_image(USER_INST, MAKEINTRESOURCEA(ic->id), 32, 32, 0, 1);
         if (I(own)) {
             cursor_put(ic, I(own));
             I(own)->shared = 0;

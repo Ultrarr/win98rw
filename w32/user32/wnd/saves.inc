@@ -149,7 +149,7 @@ static HBITMAP save_bitmap(int w, int h)
     static HBITMAP (WINAPI *picture)(int, int);
     if (SAVE_BYTES(w, h) > SAVE_SMALL) {
         if (!picture)
-            picture = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPicture");
+            picture = GDI_PROC("GdiPicture");
         return picture ? picture(w, h) : NULL;
     }
     HDC dc = gdi_screen_dc(desktop->h);
@@ -161,7 +161,7 @@ static HBITMAP save_bitmap(int w, int h)
 /* the screen's pixels of r to or from bm; only: where, NULL for all of r */
 static void save_copy(HBITMAP bm, const RECT *r, const struct rl *only)
 {
-    int cx = r->right - r->left, cy = r->bottom - r->top;
+    int cx = rc_w(r), cy = rc_h(r);
     saves_quiet++;
     int caret = caret_away(desktop);
     HDC dc = gdi_screen_dc(desktop->h), mem = CreateCompatibleDC(dc);
@@ -193,7 +193,7 @@ static void save_take(struct wnd *w)
         dos_screen || !rc_and(&r, &w->wr, &desktop->wr) || EqualRect(&r, &desktop->wr))
         return;
     vis_region(w, WHOLE_WINDOW, NULL, &v);
-    if (v.n != 1 || !EqualRect(&v.r[0], &r) || !save_fits(r.right - r.left, r.bottom - r.top))
+    if (v.n != 1 || !EqualRect(&v.r[0], &r) || !save_fits(rc_w(&r), rc_h(&r)))
         return;                         /* it is covered, or there is no room */
     struct save *s = mem_alloc_raw(sizeof *s);
     if (!s)
@@ -207,7 +207,7 @@ static void save_take(struct wnd *w)
     if (s->bad.n == 1 && EqualRect(&s->bad.r[0], &r))
         s->bm = NULL;                   /* nothing to keep */
     else
-        s->bm = save_bitmap(r.right - r.left, r.bottom - r.top);
+        s->bm = save_bitmap(rc_w(&r), rc_h(&r));
     if (!s->bm) {
         mem_free(s);
         return;

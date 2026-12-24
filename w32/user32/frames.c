@@ -150,7 +150,7 @@ static void arrow_part(HDC dc, int x, int y, int n, int dir, HBRUSH b)
 /* the square in the middle of *r: its size, its corner in *x and *y */
 static int square(const RECT *r, int *x, int *y)
 {
-    int cx = r->right - r->left, cy = r->bottom - r->top, n = imin(cx, cy);
+    int cx = rc_w(r), cy = rc_h(r), n = imin(cx, cy);
     *x = r->left + (cx - n) / 2;
     *y = r->top + (cy - n) / 2;
     return n;
@@ -264,7 +264,7 @@ static void size_grip(HDC dc, const RECT *r, UINT state)
 {
     enum { MOST = 64 };
     int plain = (state & (DFCS_FLAT | DFCS_MONO)) != 0;
-    int ground = plain ? COLOR_WINDOW : COLOR_BTNFACE, cx = r->right - r->left, cy = r->bottom - r->top, n = imin(imin(cx, cy), MOST);
+    int ground = plain ? COLOR_WINDOW : COLOR_BTNFACE, cx = rc_w(r), cy = rc_h(r), n = imin(imin(cx, cy), MOST);
     int edge = size_of(GRIP_E, n), dark = size_of(GRIP_D, n), light = size_of(GRIP_U, n), step = size_of(GRIP_P, n);
     struct { BITMAPINFOHEADER h; COLORREF c[3]; } bi;
     u8 bits[MOST * MOST / 2];
@@ -367,7 +367,7 @@ static void menu_sign(HDC dc, const RECT *r, UINT type, UINT state)
     }
     HBRUSH ink = GetStockObject(BLACK_BRUSH);
     FillRect(dc, r, GetStockObject(WHITE_BRUSH));
-    if (r->right - r->left >= 12)
+    if (rc_w(r) >= 12)
         x--;
     if (type == DFC_POPUPMENU)
         title_part(dc, x, y, n, title_kind(state), ink);

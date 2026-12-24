@@ -25,24 +25,28 @@ static const char *const ru_utf8[UI_N] = {
     [UI_MORE_WINDOWS] = "Др&угие окна...", [UI_SELECT_WINDOW] = "Выбор окна",
 };
 
+/* the words are Russian: by the user's language (lang 0) or the one named */
+static int russian(WORD lang)
+{
+    return PRIMARYLANGID(lang ? lang : GetUserDefaultLangID()) == LANG_RUSSIAN && GetACP() == 1251;
+}
+static int to_ansi(const char *utf8, char *b, int size)
+{
+    WCHAR w[256];
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, 256);
+    return n > 0 && WideCharToMultiByte(CP_ACP, 0, w, n, b, size, NULL, NULL);
+}
+const char *ui_word(const char *eng, const char *rus_utf8, char *b, int size)
+{
+    return russian(0) && to_ansi(rus_utf8, b, size) ? b : eng;
+}
+
 const char *ui_text(int id, WORD lang)
 {
     static char ru[UI_N][32];
-    static int ready;
     if (id < 0 || id >= UI_N)
         return "";
-    if (!lang)
-        lang = GetUserDefaultLangID();
-    if (PRIMARYLANGID(lang) != LANG_RUSSIAN || GetACP() != 1251)
+    if (!russian(lang) || (!ru[id][0] && !to_ansi(ru_utf8[id], ru[id], sizeof ru[id])))
         return en[id];
-    if (!ready) {
-        ready = 1;
-        for (int i = 0; i < UI_N; i++) {
-            WCHAR w[32];
-            int n = MultiByteToWideChar(CP_UTF8, 0, ru_utf8[i], -1, w, 32);
-            if (n <= 0 || !WideCharToMultiByte(CP_ACP, 0, w, n, ru[i], sizeof ru[i], NULL, NULL))
-                strncpy_(ru[i], en[i], sizeof ru[i]);
-        }
-    }
     return ru[id];
 }

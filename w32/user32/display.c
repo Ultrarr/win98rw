@@ -1,4 +1,4 @@
-/* USER32.DLL for win98rw: display settings. EnumDisplaySettings lists the
+/* USER32.DLL for win98rw: display settings and the monitor. EnumDisplaySettings lists the
  * desktop modes of GDI32's display driver part (the card's VESA modes from
  * 640x480 up, one 16 bpp mode per size; with a hosted Windows 98 driver
  * the registry modes it validates), the current one and the one in the
@@ -17,14 +17,21 @@ static struct { WORD w, h, bpp; } dmodes[MAX_DMODES];
 static int ndmodes = -1;
 static int driver_list;             /* the modes are the display driver's */
 
+static void add_mode(const struct w98rw_mode *m)
+{
+    if (ndmodes == MAX_DMODES)
+        return;
+    dmodes[ndmodes].w = m->w;
+    dmodes[ndmodes].h = m->h;
+    dmodes[ndmodes++].bpp = m->bpp;
+}
+
 static void list_modes(void)
 {
     if (ndmodes >= 0)
         return;
     ndmodes = 0;
-    HMODULE g = GetModuleHandleA("GDI32.DLL");
-    W98RW_DISPMODES get = (W98RW_DISPMODES)(void *)GetProcAddress(g, "W98RW_DispModes");
-    W98RW_DISPMODES drv = (W98RW_DISPMODES)(void *)GetProcAddress(g, "W98RW_DispDriverModes");
+    W98RW_DISPMODES get = GDI_PROC("DispModes"), drv = GDI_PROC("DispDriverModes");
     static struct w98rw_mode m[96];
     /* A hosted Windows 98 driver: its registry list as Windows 98 gives
      * it, sorted by depth and size, including a mode served by another
@@ -32,10 +39,8 @@ static void list_modes(void)
     int n = drv ? drv(m, 96) : -1;
     if (n >= 0) {
         driver_list = 1;
-        for (int i = 0; i < n && i < 96 && ndmodes < MAX_DMODES; i++) {
-            dmodes[ndmodes].w = m[i].w; dmodes[ndmodes].h = m[i].h; dmodes[ndmodes].bpp = m[i].bpp;
-            ndmodes++;
-        }
+        for (int i = 0; i < n && i < 96; i++)
+            add_mode(&m[i]);
         return;
     }
     n = get ? get(m, 96) : 0;
@@ -48,49 +53,12 @@ static void list_modes(void)
         for (int k = 0; k < ndmodes; k++)
             if (dmodes[k].w == m[i].w && dmodes[k].h == m[i].h && dmodes[k].bpp == m[i].bpp)
                 dup = 1;            /* 5-5-5 and 5-6-5: one 16 bpp mode */
-        if (!dup && ndmodes < MAX_DMODES) {
-            dmodes[ndmodes].w = m[i].w; dmodes[ndmodes].h = m[i].h; dmodes[ndmodes].bpp = m[i].bpp;
-            ndmodes++;
-        }
+        if (!dup)
+            add_mode(&m[i]);
     }
 }
 
-static HKEY settings_key(int create)
-{
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *mk)(HKEY, LPCSTR, PHKEY) = a ? (void *)GetProcAddress(a, "RegCreateKeyA") : NULL;
-    HKEY k = NULL;
-    const char *path = "Config\\0001\\Display\\Settings";
-    if (create ? !mk || mk(HKEY_LOCAL_MACHINE, path, &k) : !open || open(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
-        return NULL;
-    return k;
-}
-
-static void reg_close(HKEY k)
-{
-    LONG (WINAPI *close)(HKEY) = (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegCloseKey");
-    if (close)
-        close(k);
-}
-
-static int reg_get(HKEY k, const char *name, char *out, DWORD n)
-{
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) =
-        (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegQueryValueExA");
-    DWORD type = 0, cb = n - 1;
-    if (!query || query(k, name, NULL, &type, (BYTE *)out, &cb) || type != REG_SZ)
-        return 0;
-    out[cb < n ? cb : n - 1] = 0;
-    return 1;
-}
-
-static int reg_put(HKEY k, const char *name, const char *v)
-{
-    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD) =
-        (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegSetValueExA");
-    return set && !set(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)strlen(v) + 1);
-}
+#define SETTINGS_KEY "Config\\0001\\Display\\Settings"        /* of HKLM */
 
 static int num(const char **p)
 {
@@ -104,22 +72,22 @@ static int num(const char **p)
 static void registry_mode(int *w, int *h, int *bpp)
 {
     *w = 640; *h = 480; *bpp = 8;
-    HKEY k = settings_key(0);
-    if (!k)
+    HMODULE a = reg_begin();
+    if (!a)
         return;
     char b[32];
-    if (reg_get(k, "Resolution", b, sizeof b)) {
+    if (reg_str(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Resolution", b, sizeof b)) {
         const char *p = b;
-        int a = num(&p), c = 0;
-        if (*p == ',') { p++; c = num(&p); }
-        if (a >= 320 && c >= 200) { *w = a; *h = c; }
+        int cx = num(&p), cy = 0;
+        if (*p == ',') { p++; cy = num(&p); }
+        if (cx >= 320 && cy >= 200) { *w = cx; *h = cy; }
     }
-    if (reg_get(k, "BitsPerPixel", b, sizeof b)) {
+    if (reg_str(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "BitsPerPixel", b, sizeof b)) {
         const char *p = b;
         int v = num(&p);
         if (v == 8 || v == 16 || v == 24 || v == 32) *bpp = v;
     }
-    reg_close(k);
+    reg_end(a);
 }
 
 static int screen_bpp(void)
@@ -200,29 +168,17 @@ EXPORT BOOL WINAPI EnumDisplaySettingsExA(LPCSTR dev, DWORD mode, DEVMODEA *dm, 
  * configmg.md). 0 if there is none. */
 static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
 {
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *enumk)(HKEY, DWORD, LPSTR, DWORD) = a ? (void *)GetProcAddress(a, "RegEnumKeyA") : NULL;
-    HKEY e, k;
+    static const char nodes[] = "Config Manager\\Enum";
     char node[32], path[300], cls[16];
     int found = 0;
-    if (!open || !enumk || open(HKEY_DYN_DATA, "Config Manager\\Enum", 0, KEY_READ, &e))
-        return 0;
-    for (DWORD i = 0; !found && i < 512 && !enumk(e, i, node, sizeof node); i++) {
-        if (open(e, node, 0, KEY_READ, &k))
+    for (DWORD i = 0; !found && i < 512 && reg_subkey(HKEY_DYN_DATA, nodes, i, node, sizeof node); i++) {
+        snprintf_(path, sizeof path, "%s\\%s", nodes, node);
+        if (!reg_str(HKEY_DYN_DATA, path, "HardWareKey", hw, nhw) || strlen(hw) + 6 >= sizeof path)
             continue;
-        int ok = reg_get(k, "HardWareKey", hw, nhw);
-        reg_close(k);
-        if (!ok || strlen(hw) + 6 >= sizeof path)
-            continue;
-        strncpy_(path, "Enum\\", sizeof path);
-        strncpy_(path + 5, hw, sizeof path - 5);
-        if (open(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
-            continue;
-        found = reg_get(k, "Class", cls, sizeof cls) && !stricmp_(cls, "Display") && reg_get(k, "Driver", drv, ndrv);
-        reg_close(k);
+        snprintf_(path, sizeof path, "Enum\\%s", hw);
+        found = reg_str(HKEY_LOCAL_MACHINE, path, "Class", cls, sizeof cls) && !stricmp_(cls, "Display") &&
+                reg_str(HKEY_LOCAL_MACHINE, path, "Driver", drv, ndrv);
     }
-    reg_close(e);
     return found;
 }
 
@@ -259,19 +215,17 @@ EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA 
     strncpy_(d->DeviceString, "VESA display", sizeof d->DeviceString);
     d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_VGA_COMPATIBLE;
     char hw[200], drv[64], key[120], desc[128];
-    if (!display_keys(hw, sizeof hw, drv, sizeof drv))
+    HMODULE a = reg_begin();
+    if (!a)
         return TRUE;
-    strncpy_(key, "System\\CurrentControlSet\\Services\\Class\\", sizeof key);
-    strncpy_(key + strlen(key), drv, sizeof key - strlen(key));
-    HMODULE a = GetModuleHandleA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    HKEY k;
-    if (open && !open(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &k)) {
-        if (reg_get(k, "DriverDesc", desc, sizeof desc))
+    int found = display_keys(hw, sizeof hw, drv, sizeof drv);
+    if (found) {
+        snprintf_(key, sizeof key, "System\\CurrentControlSet\\Services\\Class\\%s", drv);
+        if (reg_str(HKEY_LOCAL_MACHINE, key, "DriverDesc", desc, sizeof desc))
             strncpy_(d->DeviceString, desc, sizeof d->DeviceString);
-        reg_close(k);
     }
-    if (cb >= sizeof *d) {
+    reg_end(a);
+    if (found && cb >= sizeof *d) {
         strncpy_(d->DeviceID, hw, sizeof d->DeviceID);
         strncpy_(d->DeviceKey, key, sizeof d->DeviceKey);
     }
@@ -280,8 +234,7 @@ EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA 
 
 static LONG set_mode(int w, int h, int bpp, BOOL test)
 {
-    LONG (WINAPI *set)(int, int, int, BOOL) =
-        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiSetMode");
+    LONG (WINAPI *set)(int, int, int, BOOL) = GDI_PROC("GdiSetMode");
     return set ? set(w, h, bpp, test) : DISP_CHANGE_FAILED;
 }
 
@@ -324,17 +277,11 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
     if (r != DISP_CHANGE_SUCCESSFUL || (flags & CDS_TEST))
         return r;
     if (flags & CDS_UPDATEREGISTRY) {
-        HKEY k = settings_key(1);
         char b[32];
-        int ok = k != NULL;
-        if (k) {
-            wsprintfA(b, "%d,%d", w, h);
-            ok = reg_put(k, "Resolution", b);
-            wsprintfA(b, "%d", bpp);
-            ok = reg_put(k, "BitsPerPixel", b) && ok;
-            reg_close(k);
-        }
-        if (!ok)
+        snprintf_(b, sizeof b, "%d,%d", w, h);
+        int ok = reg_put_str(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "Resolution", b);
+        snprintf_(b, sizeof b, "%d", bpp);
+        if (!reg_put_str(HKEY_LOCAL_MACHINE, SETTINGS_KEY, "BitsPerPixel", b) || !ok)
             r = DISP_CHANGE_NOTUPDATED;
     }
     if (defer) {
@@ -348,7 +295,7 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
         pending = old;
     display_change(w, h, bpp, 1, !reset && (flags & CDS_FULLSCREEN));
     mouse_restore();
-    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_WHOLE);
     return r;
 }
 
@@ -359,12 +306,19 @@ EXPORT LONG WINAPI ChangeDisplaySettingsExA(LPCSTR dev, DEVMODEA *dm, HWND hwnd,
 
 /* The Unicode forms (Wine's tests and newer programs call them): the
  * modes as the ANSI forms give them, the names widened. */
+static void widen(WCHAR *to, const char *s, int max)
+{
+    int i = 0;
+    for (; i < max - 1 && s[i]; i++)
+        to[i] = (BYTE)s[i];
+    to[i] = 0;
+}
+
 static void dm_a2w(const DEVMODEA *a, DEVMODEW *w)
 {
     memset(w, 0, FIELD_OFFSET(DEVMODEW, dmICMMethod));
     w->dmSize = FIELD_OFFSET(DEVMODEW, dmICMMethod);
-    for (int i = 0; i < CCHDEVICENAME && a->dmDeviceName[i]; i++)
-        w->dmDeviceName[i] = a->dmDeviceName[i];
+    widen(w->dmDeviceName, (const char *)a->dmDeviceName, CCHDEVICENAME);
     w->dmSpecVersion = a->dmSpecVersion;
     w->dmFields = a->dmFields;
     w->dmBitsPerPel = a->dmBitsPerPel;
@@ -429,15 +383,85 @@ EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR device, DWORD i, PDISPLAY_DEVICEW
     DWORD cb = d->cb;
     memset(d, 0, cb < sizeof *d ? cb : sizeof *d);
     d->cb = cb;
-    for (int k = 0; k < 32 && a.DeviceName[k]; k++)
-        d->DeviceName[k] = (BYTE)a.DeviceName[k];
-    for (int k = 0; k < 128 && a.DeviceString[k]; k++)
-        d->DeviceString[k] = (BYTE)a.DeviceString[k];
+    widen(d->DeviceName, a.DeviceName, 32);
+    widen(d->DeviceString, a.DeviceString, 128);
     d->StateFlags = a.StateFlags;
-    if (cb >= sizeof *d)
-        for (int k = 0; k < 128; k++) {
-            d->DeviceID[k] = (BYTE)a.DeviceID[k];
-            d->DeviceKey[k] = (BYTE)a.DeviceKey[k];
-        }
+    if (cb >= sizeof *d) {
+        widen(d->DeviceID, a.DeviceID, 128);
+        widen(d->DeviceKey, a.DeviceKey, 128);
+    }
     return TRUE;
+}
+
+/* ------------------------------------------------------- the monitor */
+
+#define THE_MONITOR ((HMONITOR)0x12340042)
+/* One monitor, the screen: a point or rectangle off it has none unless
+ * the flags ask for the nearest or the primary one (MONITOR_DEFAULTTONULL
+ * is 0); an empty rectangle counts as its top left corner */
+static HMONITOR monitor_or_default(int on, DWORD f)
+{
+    return on || f != MONITOR_DEFAULTTONULL ? THE_MONITOR : NULL;
+}
+EXPORT HMONITOR WINAPI MonitorFromPoint(POINT p, DWORD f)
+{
+    return monitor_or_default(p.x >= 0 && p.y >= 0 && p.x < GetSystemMetrics(SM_CXSCREEN) &&
+                              p.y < GetSystemMetrics(SM_CYSCREEN), f);
+}
+EXPORT HMONITOR WINAPI MonitorFromRect(LPCRECT r, DWORD f)
+{
+    if (!r)
+        return monitor_or_default(0, f);
+    if (r->right <= r->left || r->bottom <= r->top) {
+        POINT p = { r->left, r->top };
+        return MonitorFromPoint(p, f);
+    }
+    RECT screen, both;
+    SetRect(&screen, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    return monitor_or_default(IntersectRect(&both, &screen, r), f);
+}
+EXPORT HMONITOR WINAPI MonitorFromWindow(HWND h, DWORD f)
+{
+    RECT r;
+    if (!IsWindow(h) || !GetWindowRect(h, &r))
+        return monitor_or_default(0, f);
+    if (IsIconic(h)) {
+        WINDOWPLACEMENT wp;
+        memset(&wp, 0, sizeof wp);
+        wp.length = sizeof wp;
+        if (GetWindowPlacement(h, &wp))
+            r = wp.rcNormalPosition;
+    }
+    return MonitorFromRect(&r, f);
+}
+EXPORT BOOL WINAPI GetMonitorInfoA(HMONITOR m, LPMONITORINFO mi)
+{
+    if (m != THE_MONITOR || !mi || mi->cbSize < sizeof(MONITORINFO))
+        return FALSE;
+    SetRect(&mi->rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &mi->rcWork, 0);
+    mi->dwFlags = MONITORINFOF_PRIMARY;
+    if (mi->cbSize >= sizeof(MONITORINFOEXA))
+        strncpy_(((MONITORINFOEXA *)mi)->szDevice, "\\\\.\\Display1", CCHDEVICENAME);
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetMonitorInfoW(HMONITOR m, LPMONITORINFO mi)
+{
+    if (!mi || mi->cbSize < sizeof(MONITORINFO))
+        return FALSE;
+    DWORD cb = mi->cbSize;
+    MONITORINFOEXA a;
+    a.cbSize = sizeof a;
+    if (!GetMonitorInfoA(m, (LPMONITORINFO)&a))
+        return FALSE;
+    memcpy(mi, &a, sizeof(MONITORINFO));
+    mi->cbSize = cb;
+    if (cb >= sizeof(MONITORINFOEXW))
+        widen(((MONITORINFOEXW *)mi)->szDevice, a.szDevice, CCHDEVICENAME);
+    return TRUE;
+}
+EXPORT BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC fn, LPARAM lp)
+{
+    RECT r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    return fn ? fn(THE_MONITOR, dc, &r, lp) : FALSE;
 }

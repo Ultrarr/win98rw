@@ -46,8 +46,20 @@ BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 BOOL (WINAPI *gdi_focus)(HDC, const RECT *);
 int scr_w = 640, scr_h = 480;
 
+/* SetWindowPos flags that the SDK's header does not name */
+#define SWP_NOCLIENTSIZE 0x0800u
+#define SWP_NOCLIENTMOVE 0x1000u
+#define SWP_STATECHANGED 0x8000u        /* minimized, maximized or restored */
+#define SAME_CLIENT (SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE)
+
 #define H2I(h) ((((u32)(h)) - 0x4000) >> 2)
 #define I2H(i) ((HWND)(0x4000 + ((u32)(i) << 2)))
+
+int fail(DWORD error)
+{
+    SetLastError(error);
+    return FALSE;
+}
 
 struct wnd *W(HWND h)
 {
@@ -57,6 +69,32 @@ struct wnd *W(HWND h)
     if ((i & 3) || (i >>= 2) >= wn_tab.cap || !(w = wins[i]) || w->destroying > 1)
         return NULL;
     return w;
+}
+
+struct wnd *root_of(struct wnd *w)
+{
+    while (w && ISCHILD(w))
+        w = w->parent;
+    return w;
+}
+
+/* w's rectangle in the coordinates of its parent */
+static RECT in_parent(const struct wnd *w)
+{
+    RECT r = w->wr;
+    rc_off(&r, -w->parent->cr.left, -w->parent->cr.top);
+    return r;
+}
+
+/* WM_SIZE and WM_MOVE, as w is now */
+static void send_size(struct wnd *w)
+{
+    SendMessageA(w->h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                 w->iconic ? 0 : MAKELPARAM(rc_w(&w->cr), rc_h(&w->cr)));
+}
+static void send_place(struct wnd *w)
+{
+    SendMessageA(w->h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
 }
 
 /* These operations share the private window table and visibility generation. */
@@ -90,32 +128,41 @@ static LRESULT WINAPI desktop_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcA(h, m, wp, lp);
 }
 
+void *sys_proc(const char *dll, const char *name)
+{
+    HMODULE m = GetModuleHandleA(dll);
+    return m ? (void *)GetProcAddress(m, name) : NULL;
+}
+
 void gdi_link(void)
 {
+    static const struct { void *to; const char *name; } calls[] = {
+        { &gdi_screen_dc, "W98RW_GdiScreenDC" },
+        { &gdi_set_vis, "W98RW_GdiSetVis" },
+        { &gdi_reset_dc, "W98RW_GdiResetDC" },
+        { &gdi_dc_window, "W98RW_GdiDCWindow" },
+        { &gdi_cursor, "W98RW_GdiCursor" },
+        { &gdi_text_ahead, "W98RW_GdiTextAhead" },
+        { &gdi_text_info, "W98RW_GdiTextInfo" },
+        { &gdi_text_line, "W98RW_GdiTextLine" },
+        { &gdi_cursor_shape, "W98RW_GdiCursorShape" },
+        { &gdi_screen_size, "W98RW_GdiScreenSize" },
+        { &gdi_rgn_rects, "W98RW_GdiRgnRects" },
+        { &gdi_fill, "W98RW_GdiFill" },
+        { &gdi_focus, "W98RW_GdiFocus" },
+        { &gdi_track_vis, "W98RW_GdiTrackVis" },
+        { &gdi_vis_part, "W98RW_GdiVisPart" },
+    };
     HMODULE g = GetModuleHandleA("GDI32.DLL");
-    gdi_screen_dc = (void *)GetProcAddress(g, "W98RW_GdiScreenDC");
-    gdi_set_vis = (void *)GetProcAddress(g, "W98RW_GdiSetVis");
-    gdi_reset_dc = (void *)GetProcAddress(g, "W98RW_GdiResetDC");
-    gdi_dc_window = (void *)GetProcAddress(g, "W98RW_GdiDCWindow");
-    gdi_cursor = (void *)GetProcAddress(g, "W98RW_GdiCursor");
-    gdi_text_ahead = (void *)GetProcAddress(g, "W98RW_GdiTextAhead");
-    gdi_text_info = (void *)GetProcAddress(g, "W98RW_GdiTextInfo");
-    gdi_text_line = (void *)GetProcAddress(g, "W98RW_GdiTextLine");
-    gdi_cursor_shape = (void *)GetProcAddress(g, "W98RW_GdiCursorShape");
-    gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
-    gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
-    gdi_fill = (void *)GetProcAddress(g, "W98RW_GdiFill");
-    gdi_focus = (void *)GetProcAddress(g, "W98RW_GdiFocus");
-    gdi_track_vis = (void *)GetProcAddress(g, "W98RW_GdiTrackVis");
-    gdi_vis_part = (void *)GetProcAddress(g, "W98RW_GdiVisPart");
-    void (WINAPI *hook)(const volatile u32 *, void (WINAPI *)(HDC, HWND, int, const RECT *)) =
-        (void *)GetProcAddress(g, "W98RW_GdiVisHook");
+    for (unsigned i = 0; i < sizeof calls / sizeof *calls; i++)
+        *(FARPROC *)calls[i].to = GetProcAddress(g, calls[i].name);
+    void (WINAPI *hook)(const volatile u32 *, void (WINAPI *)(HDC, HWND, int, const RECT *)) = GDI_PROC("GdiVisHook");
     if (hook)
         hook(&vis_gen, vis_refresh);
-    void (WINAPI *over)(const volatile u32 *, int (WINAPI *)(HWND, const RECT *)) = (void *)GetProcAddress(g, "W98RW_GdiOverHook");
+    void (WINAPI *over)(const volatile u32 *, int (WINAPI *)(HWND, const RECT *)) = GDI_PROC("GdiOverHook");
     if (over)
         over(&nsaves, saves_drawn);
-    void (WINAPI *fg)(BOOL (WINAPI *)(HWND)) = (void *)GetProcAddress(g, "W98RW_GdiForegroundHook");
+    void (WINAPI *fg)(BOOL (WINAPI *)(HWND)) = GDI_PROC("GdiForegroundHook");
     if (fg)
         fg(in_foreground);
 }
@@ -227,8 +274,7 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
     if (w->proc && w->tid && w->tid != MET()) {
         if (xsend_async(w, m, wp, lp, cb, d))
             return TRUE;
-        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
-        return FALSE;
+        return fail(ERROR_NOT_ENOUGH_QUOTA);
     }
     LRESULT r = 0;
     wsend_x(w, m, wp, lp, 0, INFINITE, &r);
@@ -305,12 +351,12 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     /* its 256-colour palette goes out of the hardware with it */
     static const DWORD *pal_pid;    /* read here: GDI32's code is not touched for nothing */
     if (!pal_pid)
-        pal_pid = (const DWORD *)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPalettePid");
+        pal_pid = GDI_PROC("GdiPalettePid");
     if (!pal_pid || *pal_pid != pid)
         return;
-    int (WINAPI *pal_end)(DWORD) = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPaletteProcessEnd");
+    int (WINAPI *pal_end)(DWORD) = GDI_PROC("GdiPaletteProcessEnd");
     if (pal_end && pal_end(pid))
-        RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        RedrawWindow(desktop->h, NULL, NULL, RDW_WHOLE);
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are
@@ -331,11 +377,11 @@ PROCESS_END EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
 EXPORT void WINAPI W98RW_UserScreenRestored(void)
 {
     wnd_init();
-    void (WINAPI *restore)(void) = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiRestoreMode");
+    void (WINAPI *restore)(void) = GDI_PROC("GdiRestoreMode");
     if (restore)
         restore();
     mouse_restore();
-    RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    RedrawWindow(desktop->h, NULL, NULL, RDW_WHOLE);
 }
 
 /* ------------------------------------------- MFC 4.2's other imports */

@@ -371,9 +371,9 @@ static void thumb_track(struct wnd *w, int bar, const struct geo *at, int x, int
     int along = 2 * GetSystemMetrics(at->vert ? SM_CYVSCROLL : SM_CXHSCROLL);
     RECT reach = at->r;                 /* outside, the thumb is back at its start */
     if (at->vert)
-        InflateRect(&reach, 2 * (at->r.right - at->r.left), along);
+        InflateRect(&reach, 2 * rc_w(&at->r), along);
     else
-        InflateRect(&reach, along, 2 * (at->r.bottom - at->r.top));
+        InflateRect(&reach, along, 2 * rc_h(&at->r));
     SetCapture(h);
     if (W(h) != w || capture_w != w)
         return;
@@ -726,7 +726,7 @@ static BOOL show_bar(HWND h, int bar, BOOL show)
     if (ns != w->style) {
         w->style = ns;
         w->parts = 3;
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        set_state(h, SWP_FRAMECHANGED);
     }
     return TRUE;
 }
@@ -751,7 +751,7 @@ void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert)
     w->sbmade = 1;
     if (ns != w->style) {
         w->style = ns;
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        set_state(h, SWP_FRAMECHANGED);
     } else {
         if (horz) paint_bar(w, SB_HORZ, 1);
         if (vert) paint_bar(w, SB_VERT, 1);

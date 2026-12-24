@@ -51,6 +51,7 @@ static struct edit *E(struct wnd *w) { return (struct edit *)w->ctl; }
 static int multi(struct wnd *w) { return (w->style & ES_MULTILINE) != 0; }
 static int sel_lo(struct edit *e) { return imin(e->caret, e->anchor); }
 static int sel_hi(struct edit *e) { return imax(e->caret, e->anchor); }
+static int has_sel(struct edit *e) { return sel_lo(e) != sel_hi(e); }
 /* may the text move to show the caret? A multi-line control does that only
  * while it is shown. */
 static int may_scroll_x(struct wnd *w)
@@ -101,19 +102,17 @@ static int end_before(const char *s, int p)
 
 static int no_lines[1];             /* one line: no memory for the table */
 
+/* the text, its width or its font changed: the lines are found and measured again */
+static void forget_lines(struct edit *e)
+{
+    e->ls.n = 0;
+    e->widest = -1;
+}
+
 static int add_line(struct lines *t, int start)
 {
-    if (t->n == t->cap) {
-        int cap = t->cap ? t->cap * 2 : 16;
-        int *n = mem_alloc((unsigned)cap * sizeof *n);
-        if (!n)
-            return 0;
-        if (t->p)
-            memcpy(n, t->p, (unsigned)t->n * sizeof *n);
-        mem_free(t->p);
-        t->p = n;
-        t->cap = cap;
-    }
+    if (t->n == t->cap && !more_room(&t->p, t->n, &t->cap, 16, sizeof *t->p))
+        return 0;
     t->p[t->n++] = start;
     return 1;
 }
@@ -307,7 +306,7 @@ static int line_x(struct edit *e, int start, int end)
 {
     if (!e->side)
         return 0;
-    int room = e->fmt.right - e->fmt.left - text_w(e, start, end, 0);
+    int room = rc_w(&e->fmt) - text_w(e, start, end, 0);
     return imax(e->side == ES_RIGHT ? room - 1 : room / 2, 0);
 }
 /* x of a position in its line, in pixels; at the '\n' of a line end that
@@ -365,7 +364,7 @@ static int widest(struct edit *e)
 /* the lines are broken at the width of the rectangle */
 static void set_width(struct edit *e)
 {
-    int n = e->fmt.right - e->fmt.left;
+    int n = rc_w(&e->fmt);
     if (n > 0 && n != e->width) {
         e->width = n;
         if (e->wrap)
@@ -380,10 +379,10 @@ static void set_format(struct wnd *w, RECT r, int from_client)
 {
     struct edit *e = E(w);
     int b = e->border ? 2 : (w->exstyle & WS_EX_CLIENTEDGE) ? 1 : 0;
-    int cy = r.bottom - r.top, high = cy >= e->lh + 2 * b;
+    int cy = rc_h(&r), high = cy >= e->lh + 2 * b;
     if (r.right <= r.left || cy <= 0)
         return;
-    if (from_client && r.right - r.left > e->ml + e->mr) {
+    if (from_client && rc_w(&r) > e->ml + e->mr) {
         r.left += e->ml;
         r.right -= e->mr;
     }
@@ -394,7 +393,7 @@ static void set_format(struct wnd *w, RECT r, int from_client)
     if (!multi(w)) {
         r.bottom = r.top + imin(e->lh, cy);
     } else {
-        if (cy < e->lh || r.right - r.left < e->cw)
+        if (cy < e->lh || rc_w(&r) < e->cw)
             return;
         r.bottom = r.top + (cy - (high ? 2 * b : 0)) / e->lh * e->lh;
     }
@@ -408,8 +407,8 @@ static void format_client(struct wnd *w)
     set_format(w, r, 1);
 }
 
-static int visible_lines(struct edit *e) { return imax((e->fmt.bottom - e->fmt.top) / e->lh, 1); }
-static int visible_cols(struct edit *e) { return imax(e->fmt.right - e->fmt.left, 1); }
+static int visible_lines(struct edit *e) { return imax(rc_h(&e->fmt) / e->lh, 1); }
+static int visible_cols(struct edit *e) { return imax(rc_w(&e->fmt), 1); }
 
 /* EM_SETMARGINS, and WM_SETFONT with the margins of the font: what the
  * characters of an outline font reach out of their cells. Those are only
@@ -437,7 +436,7 @@ static void set_margins(struct wnd *w, int what, int l, int r)
         if (r == EC_USEFONTINFO) r = fr;
         for (int i = 0; i < 26; i++)
             letters += e->wid['a' + i] + e->wid['A' + i];
-        if (e->fmt.right - e->fmt.left + e->ml + e->mr - l - r < 2 * ((letters / 26 + 1) / 2))
+        if (rc_w(&e->fmt) + e->ml + e->mr - l - r < 2 * ((letters / 26 + 1) / 2))
             return;
     }
     e->fmt.left += l - e->ml;
@@ -464,8 +463,7 @@ static void metrics(struct wnd *w)
     for (int i = 0; i < 256; i++)
         e->wid[i] = (u8)imax(imin(cw[i], 255), 0);
     e->lh = imax(tm.tmHeight, 1);
-    e->ls.n = 0;
-    e->widest = -1;
+    forget_lines(e);
 }
 
 /* EM_SETTABSTOPS: n distances in quarters of an average character */
@@ -481,24 +479,24 @@ static int set_tabs(struct edit *e, int n, const int *units)
     mem_free(e->tabs);
     e->tabs = t;
     e->ntabs = n;
-    e->ls.n = 0;
-    e->widest = -1;
+    forget_lines(e);
     return 1;
 }
 
 /* ---------------------------------------------------------------- display */
 
+static void set_bar(struct wnd *w, int bar, int max, int page, int pos)
+{
+    SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0, max, (UINT)page, pos, 0 };
+    SetScrollInfo(w->h, bar, &si, TRUE);
+}
 static void update_bars(struct wnd *w)
 {
     struct edit *e = E(w);
-    if (w->style & WS_VSCROLL) {
-        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0, line_count(e) - 1, (UINT)visible_lines(e), e->top, 0 };
-        SetScrollInfo(w->h, SB_VERT, &si, TRUE);
-    }
-    if ((w->style & WS_HSCROLL) && !e->wrap) {
-        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0, widest(e), (UINT)visible_cols(e), e->left, 0 };
-        SetScrollInfo(w->h, SB_HORZ, &si, TRUE);
-    }
+    if (w->style & WS_VSCROLL)
+        set_bar(w, SB_VERT, line_count(e) - 1, visible_lines(e), e->top);
+    if ((w->style & WS_HSCROLL) && !e->wrap)
+        set_bar(w, SB_HORZ, widest(e), visible_cols(e), e->left);
 }
 
 static void set_caret(struct wnd *w)
@@ -662,13 +660,10 @@ static void edit_paint(struct wnd *w, HDC dc)
         box = cr;
     HFONT of = SelectObject(dc, ctl_font(e->font));
     int ro = (w->style & (ES_READONLY | WS_DISABLED)) != 0;
-    HWND h = w->h, p = w->parent && w->parent != desktop ? w->parent->h : w->h;
-    UINT cm = ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT;
-    HBRUSH bg = (HBRUSH)SendMessageA(p, cm, (WPARAM)dc, (LPARAM)h);
+    HWND h = w->h;
+    HBRUSH bg = ctl_colours(w, ctl_parent(w), dc, ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT);
     if (!W(h))
         return;
-    if (!bg)
-        bg = (HBRUSH)DefWindowProcA(h, cm, (WPARAM)dc, (LPARAM)h);
     if (w->style & WS_DISABLED)
         SetTextColor(dc, syscolor(COLOR_GRAYTEXT));
     COLORREF fg = GetTextColor(dc), bk = GetBkColor(dc);
@@ -722,15 +717,11 @@ static void edit_paint(struct wnd *w, HDC dc)
 
 /* ---------------------------------------------------------------- editing */
 
-/* tells the parent, or the window that owns one that is not a child; 0
- * when the control is gone after that */
+/* 0 when the control is gone after that */
 static int tell(struct wnd *w, int code)
 {
     HWND h = w->h;
-    if (w->owner && (!w->parent || w->parent == desktop))
-        SendMessageA(w->owner->h, WM_COMMAND, MAKEWPARAM((u32)w->menu & 0xFFFF, code), (LPARAM)h);
-    else
-        notify_parent(w, code);
+    ctl_notify(w, code);
     return W(h) && E(w);
 }
 /* the order of Windows: EN_UPDATE, the caret, EN_CHANGE, the WinEvent */
@@ -810,8 +801,7 @@ static void buf_look(struct edit *e)
     e->len = n;
     e->caret = imin(e->caret, n);
     e->anchor = imin(e->anchor, n);
-    e->ls.n = 0;
-    e->widest = -1;
+    forget_lines(e);
 }
 
 /* EM_SETHANDLE: the text is the one in h from now on. The old buffer is
@@ -830,8 +820,7 @@ static void set_handle(struct wnd *w, HLOCAL h)
     e->len = -1;
     buf_look(e);
     e->caret = e->anchor = e->tail = e->top = e->left = e->modified = 0;
-    e->ls.n = 0;
-    e->widest = -1;
+    forget_lines(e);
     no_undo(e);
     refresh(w);
 }
@@ -1067,8 +1056,8 @@ static void set_text(struct wnd *w, const char *s)
     struct edit *e = E(w);
     int in = e->still;
     int n = s ? (int)strlen(s) : 0;
-    e->len = e->ls.n = 0;
-    e->widest = -1;
+    e->len = 0;
+    forget_lines(e);
     if (e->buf) e->buf[0] = 0;
     e->caret = e->anchor = 0;
     e->top = e->left = 0;
@@ -1128,8 +1117,7 @@ static void format_lines(struct wnd *w, int on)
         e->caret = imin(e->caret, n);
         e->anchor = imin(e->anchor, n);
     }
-    e->ls.n = 0;
-    e->widest = -1;
+    forget_lines(e);
     refresh(w);
 }
 
@@ -1180,7 +1168,7 @@ static void paste(struct wnd *w)
 static void clear_sel(struct wnd *w)
 {
     struct edit *e = E(w);
-    if (sel_lo(e) != sel_hi(e) && !(w->style & ES_READONLY)) {
+    if (has_sel(e) && !(w->style & ES_READONLY)) {
         HWND h = w->h;
         e->still = 1;
         take_out(w, sel_lo(e), sel_hi(e), 1);
@@ -1208,7 +1196,7 @@ static void edit_menu(struct wnd *w, LPARAM at)
     if (!W(h) || !E(w))
         return;
     struct edit *e = E(w);
-    int sel = sel_lo(e) != sel_hi(e), hidden = e->pass != 0, change = !(w->style & ES_READONLY) && !hidden;
+    int sel = has_sel(e), hidden = e->pass != 0, change = !(w->style & ES_READONLY) && !hidden;
     const struct { WORD id, text; int can; } items[] = {
         { WM_UNDO, UI_UNDO, can_undo(e) },
         { 0, 0, 0 },
@@ -1248,7 +1236,7 @@ static void show_sel_moved(struct wnd *w, int had_sel)
 {
     struct edit *e = E(w);
     int scrolled = show_caret_pos(w);
-    if (scrolled || had_sel || sel_lo(e) != sel_hi(e))
+    if (scrolled || had_sel || has_sel(e))
         InvalidateRect(w->h, NULL, FALSE);
     if (scrolled)
         update_bars(w);
@@ -1259,7 +1247,7 @@ static void show_sel_moved(struct wnd *w, int had_sel)
 static void move_caret(struct wnd *w, int pos, int extend, int tail)
 {
     struct edit *e = E(w);
-    int back = pos < e->caret, had_sel = sel_lo(e) != sel_hi(e);
+    int back = pos < e->caret, had_sel = has_sel(e);
     pos = imax(imin(pos, e->len), 0);
     /* never leave the caret inside a line end */
     for (int k = 1; k < 3 && multi(w); k++)
@@ -1419,7 +1407,7 @@ static void key_down(struct wnd *w, int vk)
             SendMessageA(w->h, WM_CUT, 0, 0);
             return;
         }
-        if (sel_lo(e) == sel_hi(e)) {
+        if (!has_sel(e)) {
             int q = p + imax(multi(w) ? line_end(e->buf, e->len, p) : 0, 1);
             if (p >= e->len)
                 return;
@@ -1447,7 +1435,7 @@ static void key_char(struct wnd *w, int c)
     case 22: SendMessageA(w->h, WM_PASTE, 0, 0); return;         /* Ctrl+V */
     case 26: SendMessageA(w->h, WM_UNDO, 0, 0); return;          /* Ctrl+Z */
     case 8:
-        if (sel_lo(e) == sel_hi(e)) {
+        if (!has_sel(e)) {
             int p = e->caret;
             if (!p)
                 return;
@@ -1683,14 +1671,14 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         set_caret(w);
         if (!multi(w))
             ShowCaret(h);
-        if (sel_lo(e) != sel_hi(e))
+        if (has_sel(e))
             InvalidateRect(h, NULL, FALSE);
         tell(w, EN_SETFOCUS);
         return 0;
     case WM_KILLFOCUS:
         e->focus = 0;
         DestroyCaret();
-        if (sel_lo(e) != sel_hi(e) && !(w->style & ES_NOHIDESEL))
+        if (has_sel(e) && !(w->style & ES_NOHIDESEL))
             InvalidateRect(h, NULL, FALSE);
         tell(w, EN_KILLFOCUS);
         return 0;
@@ -1828,7 +1816,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp) *(DWORD *)lp = (DWORD)sel_hi(e);
         return MAKELONG(sel_lo(e), sel_hi(e));
     case EM_SETSEL: {
-        int a = (int)wp, b = (int)lp, had_sel = sel_lo(e) != sel_hi(e);
+        int a = (int)wp, b = (int)lp, had_sel = has_sel(e);
         if (a < 0) a = b = sel_hi(e);
         if (b < 0 || b > e->len) b = e->len;
         if (a > e->len) a = e->len;
@@ -1922,8 +1910,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         e->pass = (char)wp;
         if (e->pass) w->style |= ES_PASSWORD;
         else w->style &= ~ES_PASSWORD;
-        e->ls.n = 0;
-        e->widest = -1;
+        forget_lines(e);
         InvalidateRect(h, NULL, FALSE);
         place_caret(w);
         return 0;
