@@ -52,8 +52,9 @@ starts `W98RW` from `FDCONFIG.SYS` (`INSTALL=`, before the shell, so
 `COMMAND.COM` finds XMS and swaps itself out while a program runs:
 about 570 KiB stay free in a DOS window), after
 [WININIT](../cleanroom/wininit.md) has replaced the files a setup program
-found in use, then `AUTOEXEC.BAT` starts
-the desktop shell. Its
+found in use, then `AUTOEXEC.BAT` (`scripts/autoexec.bat`) runs
+`C:\WINDOWS\WINSTART.BAT` if a setup program left one, and starts the
+desktop shell. Its
 `Shut Down` returns to the DOS prompt, with our kernel still running
 under it.
 
