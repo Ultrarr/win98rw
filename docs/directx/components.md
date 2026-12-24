@@ -316,10 +316,8 @@ Microsoft's.
 
 ## 12. Runtime files (overview)
 
-The authoritative file list of the reference runtime comes from a
-directory listing of the reference image (`dir`, allowed as observation),
-recorded in `docs/directx/files.txt` when the first stage starts. Our set
-is smaller. The files we plan to provide, by stage of [plan.md](plan.md):
+The versions, files and registry entries of the reference runtime are in
+[files.md](files.md), with what win98rw reports. Our set is smaller. The files we plan to provide, by stage of [plan.md](plan.md):
 
 | Our file | Provides | Stage |
 |---|---|---|
