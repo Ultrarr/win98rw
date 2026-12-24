@@ -14,6 +14,9 @@
 ; the mode (GDIINFO). Its ReEnable also fails when GDI has not taken the
 ; hardware cursor off, when INT 31h reads more than DI from 16-bit code,
 ; and without the VTDAPI device.
+; W16H555.DRV is W16HIGH.DRV with 5:5:5 pixels. Its HAL describes that
+; screen, but lists the mode as 5:6:5, as CIRRUSMM.DRV does on the
+; GD5429 (D3D8TEST, D3D9TEST).
 ; W16MODE.DRV is W16RECT.DRV that also takes the resolution VDD reports
 ; on ReEnable and exports ValidateMode (by name, as Windows 98 looks it
 ; up): 8, 16 and 32 bpp when the screen fits the 1200 KiB "video
@@ -40,7 +43,11 @@ NONRES_AT equ   1000h
 %ifdef HIGH_COLOR
 DEPTH   equ     16
 COLORS  equ     -1
+%ifdef RGB555
+FLAGS   equ     1                       ; MINIDRIVER
+%else
 FLAGS   equ     41h                     ; MINIDRIVER, RGB565 like VBE 111h on QEMU
+%endif
 %elifdef BANKED
 DEPTH   equ     8
 COLORS  equ     256
@@ -52,6 +59,11 @@ FLAGS   equ     3                       ; MINIDRIVER, PALETTIZED
 %endif
 PITCH   equ     640 * DEPTH / 8
 SCREEN  equ     640 * 480
+%ifdef RGB555
+HEAP_PITCH equ  1280                    ; the HAL describes the 16-bit screen
+%else
+HEAP_PITCH equ  640
+%endif
 %ifdef RECT_HEAP
 VRAM    equ     SCREEN * 4              ; the HAL still offers only 800 rows at 8 bpp
 %else
@@ -891,6 +903,9 @@ fix_deletedc equ $ - 4
         mov     di, halinfo + 416
         call    copy4
 %endif
+%ifdef RGB555
+        mov     [halinfo + 434], ds     ; lpModeInfo
+%endif
 %ifdef BANKED
         mov     [halinfo + 434], ds     ; lpModeInfo
         call    vdd_register
@@ -903,13 +918,13 @@ fix_deletedc equ $ - 4
         add     ax, [offscr]            ; after what VDD_DRIVER_REGISTER keeps
         adc     dx, [offscr + 2]
 %else
-        add     ax, SCREEN & 0FFFFh
-        adc     dx, SCREEN >> 16
+        add     ax, SCREEN * HEAP_PITCH / 640 & 0FFFFh
+        adc     dx, SCREEN * HEAP_PITCH / 640 >> 16
 %endif
 %ifdef RECT_HEAP
         mov     [heap2 + 4], ax
         mov     [heap2 + 6], dx
-        add     ax, 640 * RECT_LOW
+        add     ax, HEAP_PITCH * RECT_LOW
         adc     dx, 0
 %endif
         mov     [heap + 4], ax
@@ -1083,8 +1098,13 @@ mode_h: dw      480
 ; as S3MM.DRV: the memory after a reserved area, then the few rows before
 ; it. Offscreen plain is allowed on the second pass.
 RECT_LOW equ    14
-heap:   dd      2, 0, 640, 40h, 0, 800 - RECT_LOW
-heap2:  dd      2, 0, 640, 40h, 0, RECT_LOW
+%ifdef RGB555
+RECT_ROWS equ   480                     ; a 16-bit screen leaves these at its own pitch
+%else
+RECT_ROWS equ   800
+%endif
+heap:   dd      2, 0, HEAP_PITCH, 40h, 0, RECT_ROWS - RECT_LOW
+heap2:  dd      2, 0, HEAP_PITCH, 40h, 0, RECT_LOW
 %else
 %ifdef BANKED
 offscr: dd      SCREEN                  ; the heap's offset from fpPrimary
@@ -1097,8 +1117,12 @@ heap:   dd      1, 0, 0, 0, 0, 0        ; VIDMEM: linear, set at run time
 %endif
 halinfo:
         dd      460, ddcb, surfcb, 0
-        dd      0, 0, 640, 480, 640     ; vmiData: fpPrimary set at run time
+        dd      0, 0, 640, 480, HEAP_PITCH      ; vmiData: fpPrimary set at run time
+%ifdef RGB555
+        dd      20h, 40h, 0, 16, 7C00h, 3E0h, 1Fh, 0    ; ddpfDisplay: RGB
+%else
         dd      20h, 60h, 0, 8, 0, 0, 0, 0      ; ddpfDisplay: RGB, palettized 8
+%endif
         dd      8, 8, 8, 8, 8           ; alignments
 %ifdef AGP
         dd      2, heap
@@ -1122,11 +1146,15 @@ halinfo:
         dd      400h                    ; dwZBufferBitDepths: DDBD_16
 %endif
 vidmem_tf:
-        dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
+        dd      VRAM - SCREEN * HEAP_PITCH / 640, VRAM - SCREEN * HEAP_PITCH / 640      ; dwVidMemTotal, dwVidMemFree
 %ifdef RECT_HEAP
         times 62 dd 0
         dd      60
+%ifdef RGB555
+        dd      0, 0, 0, 1, mode555
+%else
         dd      0, 0, 0, 0, 0           ; GetDriverInfo, mode index, FOURCCs, modes
+%endif
 %else
         dd      1, 0, 6                 ; max visible, current, FourCC count
         times 13 dd 0                   ; alignment fields and ROPs
@@ -1148,6 +1176,12 @@ vidmem_tf:
         dd      5, 0, 0, 0, 0, 0        ; primary display, GetDriverInfo set; PDEVICE, hInstance at run time
 %else
         dd      1, 0, 0, 0, 0, 0        ; primary display; PDEVICE, hInstance set at run time
+%endif
+%ifdef RGB555
+mode555:
+        dd      640, 480, 1280, 16
+        dw      0, 0
+        dd      0F800h, 7E0h, 1Fh, 0
 %endif
 %ifdef BANKED
 bank_modes:
@@ -1172,7 +1206,11 @@ bmi:    dd      40, 640, -480
 tallbmi: dd     40, 640, -480
         dw      1, DEPTH
         dd      3, 0, 0, 0, 0, 0        ; BI_BITFIELDS
+%ifdef RGB555
+        dd      7C00h, 3E0h, 1Fh
+%else
         dd      0F800h, 7E0h, 1Fh
+%endif
 cursor: dd      -1
 vtd_api: dd     0
 rmcall: times 32h db 0                  ; INT 31h AX=0300h: AX at 1Ch, SS:SP 0
