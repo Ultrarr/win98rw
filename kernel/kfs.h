@@ -228,6 +228,7 @@ _Static_assert(sizeof(struct dirent) == 32, "directory entry");
 #define E_NOTREADY 0x15
 #define E_GEN 0x1F
 #define E_SHARE 0x20
+#define E_LOCK 0x21                   /* another program locked these bytes */
 #define E_FULL 0x27
 #define E_DIRFULL 0x52             /* no room for a directory entry: ERROR_CANNOT_MAKE */
 #define E_EXISTS 0x50
@@ -360,6 +361,11 @@ void kfs_node_release(void *n);
 void kfs_node_flags(void *n, int image, int mapped);
 u32 kfs_node_size(void *n);
 int kfs_node_readable(void *n);
+struct fnode;                       /* a file, kfsint.h */
+int kfs_node_range(void *n, u32 pos, u32 len);  /* locked bytes among these */
+void kfs_range_call(struct regs *r);
+int kfs_range_no(struct fnode *f, u32 h, int win32, u32 pos, u32 n, int write);  /* ifsmgr.c's transfer: E_LOCK or 0 */
+void kfs_range_closed(struct fnode *f, u32 h);
 int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev);
 void fmap_file_changed(void *n);            /* fmap.c: a file pages come from was written */
 int bc_busy(void);                          /* bcache.c: inside a call of the cache */

@@ -31,6 +31,7 @@ struct fnode {
     u8 created;                     /* the attributes of a file that Win32 has created again: 80h | them (op_open) */
     u32 first, size;
     u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
+    struct frange *ranges;          /* locked by programs (kfsrange.c) */
     u32 nrun;                       /* runs of the chain seen so far (node_clus) */
     struct crun { u32 k, c, n; } run[NODE_RUNS];   /* clusters k..k+n-1 are c..c+n-1 */
 };
@@ -118,6 +119,29 @@ u32 disk_bios(u32 dev);
 extern u32 kfs_on;                          /* the kernel serves drives */
 extern u32 cds_lin;                         /* DOS's current directory structures, linear, */
 extern u32 ncds;                            /* and how many there are */
+
+/* kfsrange.c: locked byte ranges. file is the open of the file, who the
+ * program; the checks give E_LOCK or 0 */
+#define RANGE_DOS 0x80000000u               /* who: a DOS VM */
+#define RANGE_ALL 0xFFFFFFFFu
+u32 range_win32(void);                      /* the running Win32 process */
+u32 range_dos(void);                        /* the running DOS VM */
+int range_there(const struct fnode *f, u32 lo, u32 n);
+int range_lock(struct fnode *f, u32 file, u32 who, u32 lo, u32 n);
+int range_unlock(struct fnode *f, u32 file, u32 who, u32 lo, u32 n);
+void range_drop(struct fnode *f, u32 file, u32 who);
+void range_who_gone(u32 who);               /* kfs.c: a program's, in every file */
+
+int range_check(const struct fnode *f, u32 file, u32 who, u32 pos, u32 n, int write);
+
+/* May n bytes at pos be read or written? E_LOCK or 0 */
+static inline int range_no(const struct fnode *f, u32 file, u32 who, u32 pos, u32 n, int write)
+{
+    return f->ranges ? range_check(f, file, who, pos, n, write) : 0;
+}
+
+/* kfsw32.c */
+struct fnode *kfs_handle_file(u32 h, u32 *pos);     /* of KERNEL32's handle h, no reference; NULL if none */
 
 /* mscdex.c */
 int mscdex(struct regs *r);

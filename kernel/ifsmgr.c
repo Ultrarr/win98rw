@@ -672,6 +672,12 @@ static struct ih *file_get(u32 h)
     return ih && ih->kind == 1 ? ih : NULL;
 }
 
+struct fnode *ifs_node(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih ? fatfsd_node(ih->hf.read, ih->fh) : NULL;
+}
+
 static u32 ih_num(struct ih *h) { return IFS_HANDLE0 + (u32)(h - ihs); }
 
 /* ------------------------------------------------------- the calls (ifs.h) */
@@ -768,6 +774,8 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
         ready(ih->drive);
     if (write ? !(ih->mode & 3) : (ih->mode & 3) == 1)
         return 5;
+    if (ih->who != IFS_R0 && kfs_range_no(ifs_node(h), h, ih->who == IFS_W32, pos, n, write))
+        return E_LOCK;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
     ir.rh = ih->v->rh;
@@ -967,6 +975,7 @@ int ifs_close(u32 h)
     if (ih->kind == 3)
         kfs_r0_close(ih->kf);
     else if (ih->kind == 1) {
+        kfs_range_closed(ifs_node(h), h);
         ir.flags = CLOSE_FINAL;
         mcall(ih, HM_CLOSE, IFSFN_CLOSE, &ir);
         if (ih->mode & 3)

@@ -203,6 +203,7 @@ void node_put(struct fnode *f)
         kprintf("kfs: a closed file's directory entry could not be written\n");
     if ((f->flags & F_WROTE) && rm_sync(f->vol))
         kprintf("kfs: a closed file could not be written to the removable disk\n");
+    range_drop(f, RANGE_ALL, RANGE_ALL);
     f->used = 0;
 }
 
@@ -808,6 +809,7 @@ void kfs_fsd_unmount(u32 vi)
     for (u32 k = 0; k < nodes_top; k++)
         if (nodes[k].used && nodes[k].vol == vi) {
             node_sync(&nodes[k]);
+            range_drop(&nodes[k], RANGE_ALL, RANGE_ALL);
             nodes[k].used = 0;
         }
     fat_flush_info(&vols[vi]);
@@ -1309,6 +1311,13 @@ u32 kfs_r0_size(void *h) { return ((struct fnode *)h)->size; }
  * reads them through the cache by the file's runs on the disk. */
 
 void kfs_node_release(void *n) { node_put(n); }
+
+void range_who_gone(u32 who)
+{
+    for (u32 k = 0; k < nodes_top; k++)
+        if (nodes[k].used)
+            range_drop(&nodes[k], RANGE_ALL, who);
+}
 
 /* image: not to be written while pages come from it; mapped: changes are
  * told to fmap.c (fmap_file_changed) */

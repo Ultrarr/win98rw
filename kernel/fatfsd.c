@@ -313,6 +313,9 @@ static int f_read(struct ioreq *ir)
     return 0;
 }
 
+/* the node behind handle fh of the FSD whose read function is fn, if it is this one */
+struct fnode *fatfsd_node(u32 fn, u32 fh) { return fn == (u32)f_read ? ((struct fil *)fh)->node : NULL; }
+
 static int f_write(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;

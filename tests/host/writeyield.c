@@ -52,6 +52,7 @@ static BOOL fail(DWORD e) { SETERR(e); return FALSE; }
 #define slot_is(h) 0
 #define slot_write(...) (abort(), 0)
 #define wdm_rw(...) (abort(), 0)
+#define kio_refused(kh, op, n) 0      /* no program locks bytes here (APIPROBE's locks do) */
 /* no scenario passes an OVERLAPPED (FSTEST does) */
 #define at_offset(h, ov) ((ov) ? (abort(), 0) : 0)
 #define at_end(ov, ok, count, out) ((void)(ok), abort(), 0)

@@ -12,6 +12,9 @@ void fat_stamp(u16 *date, u16 *time) { *date = 2; *time = 3; }
 #define fmap_file_changed(f) abort()
 /* These tests write an existing node. Creating or renaming one is a bug. */
 #define fat_exact_alias(name, ln) (abort(), 0)
+/* no program locks bytes here */
+#define RANGE_ALL 0xFFFFFFFFu
+#define range_drop(f, file, who) ((void)0)
 static struct { u32 n; } kio_missing;  /* no background reads here: a probe reads at once */
 #include "../../kernel/fat.c"
 #include "shortwrite.inc"

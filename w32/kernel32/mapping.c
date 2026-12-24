@@ -34,15 +34,15 @@ void map_addref(u16 ref)
         maps[ref - 1].refs++;
 }
 
-static void map_flush(struct map *m)
+static BOOL map_flush(struct map *m)
 {
     if (m->file == INVALID_HANDLE_VALUE || !m->writable || !m->mem || !m->loaded)
-        return;
+        return TRUE;
+    BOOL ok = TRUE;
     DWORD put;
     if (!m->paged) {
         SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
-        WriteFile(m->file, m->mem, m->size, &put, NULL);
-        return;
+        return WriteFile(m->file, m->mem, m->size, &put, NULL);
     }
     u32 pages = (m->size + 4095) / 4096;
     for (u32 p = 0; p < pages; p += 32) {
@@ -53,9 +53,14 @@ static void map_flush(struct map *m)
             if (d >> i & 1) {
                 u32 at = (p + i) * 4096, n = m->size - at < 4096 ? m->size - at : 4096;
                 SetFilePointer(m->file, (LONG)at, NULL, FILE_BEGIN);
-                WriteFile(m->file, m->mem + at, n, &put, NULL);
+                if (!WriteFile(m->file, m->mem + at, n, &put, NULL)) {
+                    volatile u8 *b0 = m->mem + at;
+                    *b0 = *b0;      /* still to be written */
+                    ok = FALSE;
+                }
             }
     }
+    return ok;
 }
 
 void map_release(u16 ref)
@@ -67,7 +72,7 @@ void map_release(u16 ref)
         return;
     map_flush(m);
     if (m->file != INVALID_HANDLE_VALUE)
-        CloseHandle(m->file);
+        handle_close(m->file);
     if (m->mem) {
         u8 *mem = m->mem;
         m->mem = NULL;                  /* no view any more: VirtualFree takes it */
@@ -222,7 +227,13 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
         } else {
             DWORD got = 0;
             SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
-            ReadFile(m->file, m->mem, m->size, &got, NULL);
+            if (!ReadFile(m->file, m->mem, m->size, &got, NULL)) {
+                /* no view with zeros, which would be written back */
+                DWORD e = GetLastError();
+                VirtualFree(m->mem, 0, MEM_RELEASE);
+                m->mem = NULL;
+                return fail_null(e);
+            }
         }
         m->loaded = 1;
     }
@@ -265,8 +276,10 @@ EXPORT BOOL WINAPI FlushViewOfFile(LPCVOID p, SIZE_T n)
     for (int v = 0; v < MAX_VIEWS; v++)
         if (views[v].addr && views[v].owner == cur && (const u8 *)p >= maps[views[v].map - 1].mem &&
             (const u8 *)p < maps[views[v].map - 1].mem + maps[views[v].map - 1].size) {
-            map_flush(&maps[views[v].map - 1]);
-            return TRUE;
+            DWORD e = GetLastError();
+            BOOL ok = map_flush(&maps[views[v].map - 1]);
+            SETERR(e);              /* a failure is not told, as on Windows 98 */
+            return ok;
         }
     return FALSE;
 }

@@ -16,6 +16,9 @@ void shares(const char *me);                 /* files.c */
 void attrs(void);
 void views(void);
 void metafiles(void);
+void locks(const char *me);                 /* locks.c */
+void lockbox(void);
+void lock_kid(const char *cmd);
 void protect(void);                         /* protect.c */
 void owner(const char *me);                 /* owner.c */
 void icons_child(void);

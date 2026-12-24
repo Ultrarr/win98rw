@@ -27,6 +27,15 @@
 #define SUBST_REAL 68                   /* the same in 8.3 names, as long as DOS takes one */
 #define SUBST_GONE 0x80000000u          /* a change: the drive went */
 
+/* locked byte ranges (kernel/kfsrange.c): EBX a file handle, ECX: */
+#define W98RW_FS_RANGE                 0x481
+#define W98RW_RANGE_LOCK   0            /* ESI the first byte, EDI how many */
+#define W98RW_RANGE_UNLOCK 1
+#define W98RW_RANGE_READ   2            /* may EDI bytes be read at the handle's position? */
+#define W98RW_RANGE_WRITE  3
+#define W98RW_RANGE_GONE   5            /* the process with the address space ESI ended (no handle) */
+#define W98RW_RANGE_LEAVE  4            /* the process with the address space ESI closed its last handle to it */
+
 /* FS_READ and FS_WRITE: the caller's buffer is not there (ERROR_NOACCESS) */
 #define W98RW_E_BUFFER                 998
 

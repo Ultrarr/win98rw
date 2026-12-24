@@ -24,6 +24,7 @@ u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none *
 int isofs_read(u32 d, u32 lba, u32 n, uptr buf);  /* n blocks into buf: 0 or -1 */
 u32 iso_serial(struct vrp *v);       /* the serial number of the ISO 9660 disc behind a VRP */
 int isofs_is(const void *vf);        /* the FSD of a volume is ours */
+struct fnode *fatfsd_node(u32 fn, u32 fh);  /* fatfsd.c: a file's node, fn the FSD's read function */
 int isofs_reads(u32 fn);             /* fn is the FSD's read function (kio.c's probes) */
 int isofs_peek(u32 rh, const u8 *pp, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);   /* a load's reads, ahead */
 void isofs_probe(u32 fh, u32 pos, u32 n);   /* what a read of file fh would read (kio.c) */
@@ -77,6 +78,7 @@ void ifs_vol_refused(void *v, int no);  /* the user cancelled: not asked for aga
 void ifs_vol_name(void *v, u32 *drive, u32 *serial, char label[12]);
 const u16 *isofs_label(u32 rh);     /* a volume's label */
 u32 ifs_release(int who, u32 vm);   /* closes KERNEL32's (who IFS_W32) or VM vm's (who -1, vm its number + 1) */
+struct fnode *ifs_node(u32 h);      /* a file's node, when its FSD is ours for FAT; else NULL */
 u32 *ifs_pos(u32 h);                /* Win32's file position, NULL if not a file */
 int ifs_getattr(const char *full, u32 *attr, u32 *size, u32 *datetime);
 int ifs_setattr(const char *full, u32 attr);

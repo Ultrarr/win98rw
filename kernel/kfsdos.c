@@ -209,6 +209,7 @@ void kfs_vm_gone(struct vm *v)
 {
     dfind_end(v, 1, 0);
     lfn_vm_gone(v);
+    range_who_gone(RANGE_DOS | (u32)(v - vms));
     ifs_release(-1, (u32)(v - vms) + 1);
 }
 
@@ -312,6 +313,20 @@ static void open_args(u8 fn, u32 argp, u32 *mode, u32 *action, u8 *attr)
         *action = peek16(V(s + SDA_EXT_ACTION));
         *attr = (u8)peek16(V(s + SDA_EXT_ATTR));
     }
+}
+
+/* The program was refused bytes that another one locked. DOS looks at the
+ * extended error (INT 21h AH=59h) in its data area and keeps one it finds:
+ * lock violation, class "locked", action "retry later", a block device.
+ * Reads and writes themselves give "access denied" (Windows 98 SE). */
+static int refused(int transfer)
+{
+    u32 s = sda();
+    poke8(V(s + 3), 2);
+    poke16(V(s + 4), E_LOCK);
+    poke8(V(s + 6), 2);
+    poke8(V(s + 7), 0x0A);
+    return transfer ? E_ACC : E_LOCK;
 }
 
 /* CX bytes read into the DTA; planar video memory (Dangerous Dave 2's
@@ -506,6 +521,7 @@ static int redirector(struct regs *r)
         } else if (n)
             node_sync(f);
         else {
+            range_drop(f, esdi, range_dos());
             share_count(f, peek16(V(esdi + 0x19)), -1);
             node_put(f);
         }
@@ -523,7 +539,9 @@ static int redirector(struct regs *r)
             if (fn == 0x08)
                 KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
             k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
-        } else if (fn == 0x08)
+        } else if ((k = range_no(f, esdi, range_dos(), pos, n, fn == 0x09)) != 0)
+            ;
+        else if (fn == 0x08)
             k = read_dta(f, pos, dta, n, &done);
         else if (n) {
             k = node_write(f, pos, (u8 *)V(dta), n, &done);
@@ -539,10 +557,20 @@ static int redirector(struct regs *r)
         if (fsd)
             ifs_size(h, &size);
         poke32(V(esdi + 0x11), fsd ? size : f->size);
+        if (k == E_LOCK)
+            k = refused(1);
         break;
     }
-    case 0x0A: case 0x0B:           /* lock, unlock: nothing to share with (as without SHARE) */
+    case 0x0A: case 0x0B: {         /* lock, unlock (BL = 1, or 0Bh): DS:DX -> the first byte, how many */
+        u32 p = LIN(r->v86_ds, r->edx), at = peek32(V(p)), n = peek32(V(p + 4));
+        int un = fn == 0x0B || (r->ebx & 0xFF);
+        struct fnode *l = fsd ? ifs_node(h) : f;
+        if (l)                      /* a CD takes every lock */
+            k = (un ? range_unlock : range_lock)(l, fsd ? h : esdi, range_dos(), at, n);
+        if (k == E_LOCK)
+            k = refused(0);
         break;
+    }
     case 0x0C: case 0xA3: {         /* free space (16-bit counts); in sectors (FreeDOS's extension) */
         u32 d = peek8(V(esdi)) - 'A', spc, bps = 512, total, fr;
         if (fsd)

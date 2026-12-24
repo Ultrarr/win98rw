@@ -235,9 +235,23 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
     return (int)e;
 }
 
-void kio_close(u32 kh)
+int kio_close(u32 kh)
 {
-    k32_vcall1(W98RW_FS_CLOSE, kh);
+    u32 c = 0;
+    k32_vcall(W98RW_FS_CLOSE, &kh, &c, NULL, NULL, NULL);
+    return (int)c;
+}
+
+/* Locked byte ranges (kernel/kfsrange.c): op on n bytes from at on */
+u32 kio_range(u32 kh, u32 op, u32 at, u32 n)
+{
+    return k32_vcall(W98RW_FS_RANGE, &kh, &op, NULL, &at, &n);
+}
+
+/* A transfer in several parts is refused as a whole, before the first one */
+static u32 kio_refused(u32 kh, u32 op, u32 n)
+{
+    return n > KIO_CHUNK ? kio_range(kh, op, 0, n) : 0;
 }
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait);
@@ -476,6 +490,9 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
         return fail(ERROR_INVALID_FUNCTION);
     DWORD done = 0;
     if (o->code == KIO) {
+        u32 no = kio_refused(o->dos, W98RW_RANGE_READ, n);
+        if (no)
+            return fail(dos_err(no));
         while (done < n) {
             if (done) {
                 k32_pass();
@@ -560,7 +577,9 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
         return fail(ERROR_INVALID_FUNCTION);
     DWORD done = 0;
     if (o->code == KIO) {
-        u32 size = 0, stamp;
+        u32 size = 0, stamp, no = kio_refused(o->dos, W98RW_RANGE_WRITE, n);
+        if (no)
+            return fail(dos_err(no));
         if (n)
             ini_changed();
         if (n > KIO_CHUNK && kio_stat(o->dos, &size, &stamp))
@@ -1021,16 +1040,28 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
     return (HFILE)(UINT_PTR)h;
 }
 
-/* DOS SHARE is not loaded: there are no byte-range locks to take */
+/* Byte ranges, as on Windows 98 SE (docs/cleanroom/disk.md): offsets of 32
+ * bits, a range of no bytes is always free. DOS's own drives have no locks
+ * (no SHARE is loaded): every one is taken there. */
+static BOOL range_op(HANDLE h, u32 op, DWORD lo, DWORD hi, DWORD nlo, DWORD nhi)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    if (o->code > KIO)
+        return fail(ERROR_INVALID_HANDLE);
+    if (hi || nhi)
+        return fail(ERROR_INVALID_PARAMETER);
+    u32 e = o->code == KIO && nlo ? kio_range(o->dos, op, lo, nlo) : 0;
+    return !e || fail(dos_err(e));
+}
 EXPORT BOOL WINAPI LockFile(HANDLE h, DWORD lo, DWORD hi, DWORD nlo, DWORD nhi)
 {
-    (void)lo; (void)hi; (void)nlo; (void)nhi;
-    return h && h != INVALID_HANDLE_VALUE;
+    return range_op(h, W98RW_RANGE_LOCK, lo, hi, nlo, nhi);
 }
 EXPORT BOOL WINAPI UnlockFile(HANDLE h, DWORD lo, DWORD hi, DWORD nlo, DWORD nhi)
 {
-    (void)lo; (void)hi; (void)nlo; (void)nhi;
-    return h && h != INVALID_HANDLE_VALUE;
+    return range_op(h, W98RW_RANGE_UNLOCK, lo, hi, nlo, nhi);
 }
 
 EXPORT DWORD WINAPI GetFileAttributesW(LPCWSTR p) { return fail_all(ERROR_CALL_NOT_IMPLEMENTED); }
