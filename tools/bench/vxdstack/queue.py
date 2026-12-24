@@ -102,9 +102,9 @@ s32 *vq_tokens(u32 h)
 """
 
 cpu = read("cpu.c")
-anchor = "            int taken = vpicd_hw_int(irq, from_v86 || from_client);"
-cpu = replace(cpu, anchor, """            extern int vq_device_irq(u32, int);
-            int taken = vq_device_irq(irq, from_v86 || from_client);""")
+anchor = "        int taken = vpicd_hw_int(irq, in_vm);"
+cpu = replace(cpu, anchor, """        extern int vq_device_irq(u32, int);
+        int taken = vq_device_irq(irq, in_vm);""")
 # A call on a private stack recovers before the ordinary client path,
 # which knows only the frame of the trap being served on the boot stack.
 anchor = "    if (!from_v86 && !from_client && r->vec == 14 && client_armed && client_armed == vm_frame &&"
@@ -118,15 +118,15 @@ cpu = replace(cpu, anchor, """        extern int vq_active(void);
         if (vq_active())
             panic("VQ client fault with live continuation");
 """ + anchor)
-anchor = """                vm_irq0(r);         /* virtual timer and scheduler */
-                kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
+anchor = """            vm_irq0(r);         /* virtual timer and scheduler */
+            kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
 """
-cpu = replace(cpu, anchor, """                extern void vq_irq_enter(void);
-                extern void vq_irq_return(void);
-                vq_irq_enter();
-                vm_irq0(r);         /* virtual timer and scheduler */
-                kio_irq_wake(r);
-                vq_irq_return();
+cpu = replace(cpu, anchor, """            extern void vq_irq_enter(void);
+            extern void vq_irq_return(void);
+            vq_irq_enter();
+            vm_irq0(r);         /* virtual timer and scheduler */
+            kio_irq_wake(r);
+            vq_irq_return();
 """)
 anchor = "    vm_deliver_pending(r);\n    dpmi_null_exit(r);"
 cpu = replace(cpu, anchor, """    extern int vq_return_enabled;
@@ -157,10 +157,10 @@ vendor = replace(vendor, anchor, anchor + """
         if (H->cts[H->ct_cur].state == CT_RUN && vq_yield_to_waiter(r))
             return;""")
 anchor = """        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
-            !user_range((uptr)b, sizeof *b)"""
+            !prog_ok((uptr)b, sizeof *b, r->ecx == 0)"""
 vendor = replace(vendor, anchor, """        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
             (r->ecx && (H->cts[a].state == CT_VXD || H->cts[a].state == CT_VXD_DONE)) ||
-            !user_range((uptr)b, sizeof *b)""")
+            !prog_ok((uptr)b, sizeof *b, r->ecx == 0)""")
 anchor = """    case W98RW_THREAD_TERMINATE:
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE) break;"""
 vendor = replace(vendor, anchor, anchor + """
