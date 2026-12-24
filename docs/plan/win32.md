@@ -603,7 +603,7 @@ does for pictures. Not started:
   Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [the call takes 43 µs for 300×300 (was 51 ms, SE 38)](../testing/gd5429.md#the-screen-onto-itself), and stretches of the screen onto itself have SE's pixels.
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.
-  Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [18,340 random stretches](../testing/gd5429.md#pictures-stretched-onto-the-screen) at 8, 16, 24 and 32 bits have SE's pixels, but for 14 explained ones; within 2% of the speed before, except where pixels are now joined.
+  Done ([#699](https://github.com/Ultrarr/win98rw/pull/699)): [18,340 random stretches](../testing/gd5429.md#pictures-stretched-onto-the-screen) at 8, 16, 24 and 32 bits have SE's pixels, but for 14 explained ones; within 2% of the speed before, except where pixels are now joined.
   Left: reductions of 24-bit and 8-bit DIBs with `BLACKONWHITE` onto 24 and 32 bits take up to 19% longer than on SE. Plain ones between equal depths do too in QEMU: enlarged 34 ms at 8 bits (SE 14), 41 at 32 (SE 21), reduced 24 (SE 4) and 25 (SE 6); not measured on a card.
   Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
   [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.

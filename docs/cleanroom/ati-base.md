@@ -1874,7 +1874,7 @@ with another one it is [the slot of its first entry](#between-two-surfaces-at-8-
 #### Between two surfaces at 8, 24 and 32 bits
 
 Measured on SE in QEMU with random stretches of noise
-([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM),
+([#699](https://github.com/Ultrarr/win98rw/pull/699),
 [counts and times](../testing/gd5429.md#pictures-stretched-onto-the-screen)).
 The [columns and rows](#stretchblt-sampling-at-16-bpp) are those of 16 bits,
 between surfaces of any two depths, from 4-bit DIBs and raw 1-bit DIBs too,
