@@ -139,9 +139,8 @@ GDI32 (0BF000000h), one copy for all processes.
   Other fonts, and all at an angle, grow evenly: the size nearest to the height, or the next one that is not higher.
 - `lfWidth` other than 0 (its sign does not count) is the average width, and the glyphs are stretched or
   squeezed to it as on Windows 98 SE: with p the pixels an em and a the average width at that size in whole pixels,
-  they are hinted for ⌊p·width/a⌋ pixels an em across, at most 250. Of 450 fonts measured on SE (Arial, Times
-  New Roman and Courier New) the average is the same in all, the width of a text in 365; the others are off by a pixel
-  in some letters, or are past the 250 pixels. SE's cells
+  they are hinted for ⌊p·f⌋ pixels an em across, f = width/a rounded to 1/256, at most 250. The widths of 1677 stretched fonts
+  measured on SE are all the same here. SE's cells
   are often a pixel lower for a stretched font, ours stay as without a width. The system's faces below, which
   are raster fonts on Windows, ignore it (SE repeats their pixels a whole number of times). TTTEST 61.
 - `lfEscapement` turns the text ([rules](cleanroom/rotated-text.md)). The bitmaps of turned

@@ -84,7 +84,10 @@ A tab added while none is selected becomes the selected one.
 
 ## Drawing
 
-- The label of tabs at the left runs upwards, at the right downwards.
+- The label of tabs at the left runs upwards, at the right downwards, drawn with the control's font at 90 or 270 degrees.
+  Its ampersands count and are drawn, nothing is underlined, and a disabled control's label looks like any other.
+- Across a tab at the side, with r the room that the font's height or the picture leaves, both stand ⌊r/2⌋ + 1 from the outer edge. In a
+  button it is ⌊(r − 1)/2⌋, or ⌊r/2⌋ for r below 6, and one more while it is pressed or selected.
 - The selected tab is 2 pixels larger along the row and towards the outside, and covers the edge of the page.
 - A selected button has a background of face and highlight in turn, pixel by pixel. Flat buttons have an edge only when selected, and an
   etched line 5 pixels after each.
@@ -93,5 +96,8 @@ A tab added while none is selected becomes the selected one.
 
 - Adding a button that does not fit to a row with `TCS_FIXEDWIDTH` and `TCS_BUTTONS` brings up no arrows on SE until something else changes.
   Here they come at once.
-- SE turns the text at the side with the font, a TrueType one if the control's font has bitmaps only. Here the control
-  draws it upright and turns the picture, also for a font that [GDI32 could turn](rotated-text.md). The measures of SE's turned font may differ by a pixel or two, and SE counts the ampersands there.
+- For a font that has bitmaps only, SE takes a TrueType one at the side. Here the control draws the text upright with
+  its own font and turns the picture, also for the faces that [stay upright](rotated-text.md) as they stand in for a raster font.
+- In a tab that is a pixel larger than the font, SE puts the text one pixel further from the edge at the left.
+- With `WM_SETFONT` before and `TCM_SETPADDING` after it, but no tabs yet, SE uses the new vertical padding. Here it waits for
+  the next time the tabs are measured.

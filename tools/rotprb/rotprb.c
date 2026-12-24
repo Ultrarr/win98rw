@@ -1,7 +1,8 @@
 /* ROTPRB.EXE - turned text (lfEscapement) on Windows 98 and win98rw: the
  * metrics, extents and pixels of a made-up TrueType font (mkfont.py) at
  * many angles, sizes, widths and styles, with every alignment, background,
- * line, mapping mode and colour depth, and a raster font, which does not
+ * line, mapping mode and colour depth, upright text in scaled mapping modes
+ * and metafiles played into other sizes, and a raster font, which does not
  * turn. Each case logs
  *   ROT <case> <crc32> <text>
  * The log goes to C:\ROTPRB.LOG and to port E9h, the emulator's debug
