@@ -456,6 +456,10 @@ and a driver's [other heaps](../cleanroom/ddhal.md#several-heaps) count too. DXT
 ("video memory heap"). VMPROBE logs to `C:\VMPROBE.LOG` from the
 StartUp folder, or to the debug port with `/T`.
 
+These rules are for linear heaps. In a [rectangular heap](../cleanroom/ddhal.md#rectangular-heaps) (S3) surfaces lie side by
+side with the pitch of the screen. `VMPROBE /R` logs the places there and `VMPROBE /N` checks that
+no access changes the pixels of a [neighbour](../testing/s3.md#narrow-surfaces-side-by-side-e02).
+
 A driver may also report a [nonlocal heap](../cleanroom/gart.md#7-directdraw-nonlocal-heaps).
 DirectDraw reserves it through the chipset miniport and commits pages for
 surfaces requested with `DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM`.

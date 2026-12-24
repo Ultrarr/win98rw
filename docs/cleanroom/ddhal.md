@@ -194,9 +194,40 @@ Observed on SE with the S3 ([numbers](../testing/s3.md#free-video-memory-as-on-w
 - Fewer than four rows left over in a rectangular heap are not kept as a free block. They
   belong to the surface above them: a hole of four rows takes one surface of
   one row, and `GetAvailableVidMem` then counts nothing free in it.
-- Surfaces narrower than the heap lie side by side. win98rw does not do that yet.
+- Surfaces narrower than the heap [lie side by side](#rectangular-heaps).
 
-DDRAW does the first two. A heap that overlaps an earlier one is left out.
+DDRAW does the same. A heap that overlaps an earlier one is left out.
+
+### Rectangular heaps
+
+How Windows 98 SE divides a rectangular heap, from the outside: `VMPROBE /R` (tools/vmprobe)
+makes and releases surfaces and logs each one's column, row and pitch and the free bytes. These rules
+give every place and every count in 10,888 steps on the S3 Trio64V2/DX with S3MM.DRV, at 640×480 with 8 and 16 bits a
+pixel. They were found on half of the steps and checked on the other half. `w32/ddraw/rectheap.c` follows them.
+
+- The pitch of every surface is the heap's. The width in bytes is rounded up to 8; rows are not rounded.
+- Of the free rectangles that hold the request, the narrowest is taken, of those the lowest (fewest rows), of
+  those the one that has been free for the longest time.
+- With fewer than four rows left under the surface, they stay with it. What is left beside it is
+  always free, even 8 bytes.
+- The rest is cut off with one or two straight cuts. If more bytes are left on the right than rows
+  below, the first cut goes down the full height of the rectangle: the right part keeps this height,
+  the part below is as wide as the surface. Otherwise the first cut goes across the full width: the
+  part below keeps this width, the right part is as high as the surface.
+- A released rectangle joins the other part of its own cut when that is free, and the joined one again
+  the other part of its cut, and so on.
+- If the other part is taken, one more pair joins: rectangles cut one after the other in the same direction
+  lie in a row, each cut off the rest of the one before. A released one at the end of such a row joins the
+  free rest behind it that an older cut in this direction left. When it is that rest that
+  is released later, it does not join the free one before it.
+- Two free neighbours from different cuts stay apart, so a request can fail although they would hold it
+  together. When everything is released the heap is one rectangle again.
+
+The host test `recttest` (`make check-ddraw`) repeats the random sequences of the probe and compares
+checksums of the places with SE's; `recttest LOG` replays a log of `VMPROBE /R`.
+
+In win98rw a surface with a planar YUV layout takes whole rows, as its second and third
+plane have shorter rows than the pitch. S3MM.DRV refuses the FourCC surfaces that it lists, so SE's way is not known.
 
 ### A driver without heaps
 
@@ -281,10 +312,11 @@ a new mode.
   GDI32 and DDRAW follow it. Of the
   [rectangular heaps](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-videomemory),
   DDRAW can use those that span whole rows after the primary. The byte
-  width must match the display pitch and be a multiple of 64. Each
-  surface takes complete rows. Its pitch in the descriptor, the HAL
-  and Lock is the display pitch. Narrower heaps
-  and packing several surfaces side by side remain unsupported.
+  width must match the display pitch and be a multiple of 8.
+  Surfaces [lie side by side](#rectangular-heaps). Their pitch in the
+  descriptor, the HAL and Lock is the display pitch, so the bytes after
+  a row's last pixel belong to a neighbour. Narrower heaps remain
+  unsupported.
 - **Offscreen placement.** For a single OFFSCREENPLAIN surface in
   local video memory with the display format and a linear heap,
   DDRAW tries the driver's 32-bit CreateSurface before allocating

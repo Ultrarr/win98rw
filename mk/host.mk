@@ -88,12 +88,17 @@ $(B)/host/chiptest: tests/host/chiptest.c tests/host/chip/gdi.h w32/gdi32/mach64
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c w32/gdi32/radeon.c w32/gdi32/cirrus.c
 
+# DirectDraw's rectangular video memory heaps against Windows 98 SE's placement
+$(B)/host/recttest: tests/host/recttest.c w32/ddraw/rectheap.c w32/ddraw/rectheap.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -DRECT_HOST $(HOSTSAN) -o $@ $<
+
 # MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
 $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c w32/mpgfile/demux.c w32/mpgfile/mpg.h tests/host/mpghost.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST $(HOSTSAN) -o $@ $(filter %.c,$^)
 
-HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls
+HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
@@ -112,6 +117,9 @@ check-gdi32: $(B)/host/banktest $(B)/host/chiptest $(B)/host/walktest
 	$(B)/host/banktest
 	$(B)/host/walktest
 	$(B)/host/chiptest
+
+check-ddraw: $(B)/host/recttest
+	$(B)/host/recttest
 
 check-drivers: $(B)/host/cfgtest $(B)/TESTVXD.VXD $(B)/host/drvinst
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
