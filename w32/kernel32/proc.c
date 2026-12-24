@@ -77,19 +77,18 @@ u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi)
     return eax;
 }
 
-static u32 vcall(u32 fn, u32 *ebx, u32 *esi)
+static u32 vcall(u32 fn, u32 *ebx)
 {
-    return k32_vcall(fn, ebx, NULL, NULL, esi, NULL);
+    return k32_vcall(fn, ebx, NULL, NULL, NULL, NULL);
 }
+
+LOCALCALL u32 k32_vcall1(u32 fn, u32 ebx) { return vcall(fn, &ebx); }
 
 /* the kernel's registry (kernel/regapi.c), as ADVAPI32 calls it: fn with
  * the argument array; a Win32 error code */
 u32 k32_kcall(u32 fn, const u32 *args)
 {
-    u32 b = (u32)args;
-    if (!k32_vendor.sel)
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    return vcall(fn, &b, NULL);
+    return k32_vendor.sel ? k32_vcall1(fn, (u32)args) : ERROR_CALL_NOT_IMPLEMENTED;
 }
 
 static void set_fs(u16 fs)
@@ -115,7 +114,7 @@ void proc_init(void)
     if (!(eax & 0xFF) && es) {
         k32_vendor.sel = es;
         k32_vendor.off = edi;
-        if (vcall(W98RW_AS_CURRENT, &as, NULL) == 0 && vcall(W98RW_THREAD_CURRENT, &kid, NULL) == 0)
+        if (vcall(W98RW_AS_CURRENT, &as) == 0 && vcall(W98RW_THREAD_CURRENT, &kid) == 0)
             have_vendor = 1;
     }
     tab_grow(&proc_tab, 1);
@@ -281,8 +280,7 @@ void proc_reap(void)
         if (p->state != P_DONE || p == cur)
             continue;
         if (p->as_live) {
-            u32 as = p->as;
-            vcall(W98RW_AS_FREE, &as, NULL);
+            k32_vcall1(W98RW_AS_FREE, p->as);
             p->as_live = 0;
         }
         if (!p->refs)
@@ -335,6 +333,14 @@ static int k32_alone(void)
     return due == 0xFFFFFFFFu || (int)(due - hint->ms) > (int)hint->slack;
 }
 
+/* the end of a turn of the others: what may be done between two calls */
+static void turn_over(void)
+{
+    proc_reap();
+    take_sent();
+    run_hooks();
+}
+
 /* Gives the CPU to the next thread that runs; once per round (and when
  * no other runs) the CPU rests until the next interrupt. Then the
  * messages sent to this thread meanwhile are taken. */
@@ -345,19 +351,14 @@ void k32_yield(void)
         run_hooks();
         return;
     }
-    u32 b = 0;
-    if (k32_alone() || vcall(W98RW_YIELD, &b, NULL))
+    if (k32_alone() || k32_vcall1(W98RW_YIELD, 0))
         idle();
-    proc_reap();
-    take_sent();
-    run_hooks();
+    turn_over();
 }
 
 /* win98rw: for USER32's message loop and other waits */
 EXPORT VOID WINAPI W98RW_Yield(void) { k32_yield(); }
 
-/* the same for USER32's MsgWaitForMultipleObjects: messages this
- * process's threads send are left for GetMessage/PeekMessage */
 /* USER32's MsgWaitForMultipleObjects: while on, the thread's waits take
  * only what other processes send; returns the old setting */
 EXPORT DWORD WINAPI W98RW_QuietWaits(DWORD on)
@@ -370,11 +371,9 @@ EXPORT DWORD WINAPI W98RW_QuietWaits(DWORD on)
 
 EXPORT VOID WINAPI W98RW_YieldQuiet(void)
 {
-    struct thread *t = k32_self();
-    u8 was = t->sleeping;
-    t->sleeping = 1;
+    DWORD was = W98RW_QuietWaits(1);
     k32_yield();
-    t->sleeping = was;
+    W98RW_QuietWaits(was);
 }
 
 /* The thread waits without being run: until another thread wakes it
@@ -385,36 +384,48 @@ EXPORT VOID WINAPI W98RW_YieldQuiet(void)
  * that run meanwhile never pass through this one's message loop. */
 static u32 nwaiting;
 
+/* how: 318h's ECX (1: until input too, 4-16: until the count seen changes).
+ * With to that thread is woken first and runs at once. The kernel's answer. */
+static u32 kernel_wait(u32 ms, u32 how, u32 seen, const struct thread *to)
+{
+    struct thread *t = k32_self();
+    u32 b = to ? to->kid : ms, c = how, d = to ? ms : seen, e;
+    t->waiting = 1;
+    nwaiting++;
+    e = k32_vcall(to ? W98RW_WAKE_AND_WAIT : W98RW_WAIT, &b, &c, &d, NULL, NULL);
+    while (e == 1) {
+        idle();                     /* nothing runs: other VMs may */
+        run_hooks();
+        b = ms;
+        c = how | 2;                /* the same wait goes on */
+        d = seen;
+        e = k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL);
+    }
+    t->waiting = 0;
+    nwaiting--;
+    return e;
+}
+
 /* 0: another thread woke it (USER32: a message), 1: its time came or an
  * interrupt did */
 u32 k32_wait(u32 ms, int input)
 {
-    struct thread *t = k32_self();
     if (!have_vendor) {
         k32_yield();
         return 1;
     }
-    t->waiting = 1;
-    nwaiting++;
-    u32 b = ms, c = input ? 1 : 0, e;
-    while ((e = k32_vcall(W98RW_WAIT, &b, &c, NULL, NULL, NULL)) == 1) {
-        idle();                     /* nothing runs: other VMs may */
-        run_hooks();
-        b = ms;
-        c = (input ? 1 : 0) | 2;    /* the same wait goes on */
-    }
-    t->waiting = 0;
-    nwaiting--;
-    proc_reap();
-    take_sent();
-    run_hooks();
+    u32 e = kernel_wait(ms, input ? 1 : 0, 0, NULL);
+    turn_over();
     return e ? 1 : 0;
 }
 
-static struct thread *thread_of(u32 tid);
-struct thread *thread_by_tid(u32 tid) { return thread_of(tid); }
+static __attribute__((noreturn)) void wait_forever(void)
+{
+    for (;;)
+        k32_wait(INFINITE, 0);
+}
 
-static struct thread *thread_of(u32 tid)
+struct thread *thread_by_tid(u32 tid)
 {
     if (tid & 0x80000000u) {            /* not a process's first: its slot is in the id */
         if ((tid & TID_SLOT) >= threads_top)
@@ -431,7 +442,7 @@ static struct thread *thread_of(u32 tid)
 /* tid's thread (0: every thread) goes on if it waits in k32_wait */
 static void wake_one(u32 tid, u32 signal)
 {
-    struct thread *t = nwaiting ? thread_of(tid) : NULL;
+    struct thread *t = nwaiting ? thread_by_tid(tid) : NULL;
     if (t && t->waiting) {
         u32 k = t->kid;
         k32_vcall(W98RW_WAKE, &k, &signal, NULL, NULL, NULL);
@@ -451,13 +462,9 @@ void k32_wake(u32 tid)
         wake_one(tid, 0);
         return;
     }
-    for (u32 i = 0; i < threads_top; i++) {
-        struct thread *t = &threads[i];
-        if (t->state == T_RUN && t->waiting) {
-            u32 k = t->kid;
-            k32_vcall(W98RW_WAKE, &k, NULL, NULL, NULL, NULL);
-        }
-    }
+    for (u32 i = 0; i < threads_top; i++)
+        if (threads[i].state == T_RUN && threads[i].waiting)
+            k32_vcall1(W98RW_WAKE, threads[i].kid);
 }
 
 /* For a message sent to a thread of another process (USER32's xsend):
@@ -467,25 +474,12 @@ void k32_wake(u32 tid)
  * next in the round. 0: woken by a thread, 1: the time came. */
 u32 k32_send_wait(u32 tid, u32 ms)
 {
-    struct thread *t = k32_self(), *to = thread_of(tid);
-    if (!have_vendor || !to || to == t) {
+    struct thread *to = thread_by_tid(tid);
+    if (!have_vendor || !to || to == k32_self()) {
         k32_wake(tid);
         return k32_wait(ms, 0);
     }
-    t->waiting = 1;
-    nwaiting++;
-    u32 b = to->kid, c = 0, d = ms, e;
-    e = k32_vcall(W98RW_WAKE_AND_WAIT, &b, NULL, &d, NULL, NULL);
-    while (e == 1) {
-        idle();                     /* nothing runs: other VMs may */
-        run_hooks();
-        b = ms;
-        c = 2;                      /* the same wait goes on */
-        e = k32_vcall(W98RW_WAIT, &b, &c, NULL, NULL, NULL);
-    }
-    t->waiting = 0;
-    nwaiting--;
-    return e ? 1 : 0;
+    return kernel_wait(ms, 0, 0, to) ? 1 : 0;
 }
 
 /* The answer to it: tid's thread, if it waits, goes on at once; this one
@@ -493,11 +487,9 @@ u32 k32_send_wait(u32 tid, u32 ms)
  * painting, does not hold the sender up) */
 void k32_reply(u32 tid)
 {
-    struct thread *to = nwaiting ? thread_of(tid) : NULL;
-    if (to && to->waiting && to != k32_self()) {
-        u32 k = to->kid;
-        k32_vcall(W98RW_WAKE_AND_SWITCH, &k, NULL, NULL, NULL, NULL);
-    }
+    struct thread *to = nwaiting ? thread_by_tid(tid) : NULL;
+    if (to && to->waiting && to != k32_self())
+        k32_vcall1(W98RW_WAKE_AND_SWITCH, to->kid);
 }
 
 /* win98rw, for USER32: GetMessage with nothing to do waits here for at
@@ -526,7 +518,7 @@ EXPORT VOID WINAPI W98RW_ThreadAlive(void)
 }
 EXPORT BOOL WINAPI W98RW_ThreadHung(DWORD tid, DWORD ms)
 {
-    struct thread *t = thread_of(tid);
+    struct thread *t = thread_by_tid(tid);
     return t && hint && (t->stopped || ((!t->waiting || t->cs_wait) && (int)(hint->ms - t->alive_ms) >= (int)ms));
 }
 
@@ -534,23 +526,9 @@ EXPORT BOOL WINAPI W98RW_ThreadHung(DWORD tid, DWORD ms)
  * given) is not 0: bit is 318h's in ECX for that count */
 static void wait_count(const volatile u32 *n, u32 seen, u32 bit, const volatile u32 *also)
 {
-    struct thread *t = k32_self();
     while (*n == seen && !(also && *also)) {
-        t->waiting = 1;
-        nwaiting++;
-        u32 b = 0xFFFFFFFFu, c = bit, d = seen;
-        while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
-            idle();
-            run_hooks();
-            b = 0xFFFFFFFFu;
-            c = bit | 2;
-            d = seen;
-        }
-        t->waiting = 0;
-        nwaiting--;
-        proc_reap();
-        take_sent();
-        run_hooks();
+        kernel_wait(INFINITE, bit, seen, NULL);
+        turn_over();
     }
 }
 
@@ -562,19 +540,8 @@ void k32_wait_stopped(DWORD tid)
 {
     struct thread *t = k32_self();
     t->stopped = 1;
-    while (thread_of(tid)) {
-        t->waiting = 1;
-        nwaiting++;
-        u32 b = 50, c = 0, d = 0;
-        while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
-            idle();
-            run_hooks();
-            b = 50;
-            c = 2;
-        }
-        t->waiting = 0;
-        nwaiting--;
-    }
+    while (thread_by_tid(tid))
+        kernel_wait(50, 0, 0, NULL);
     t->stopped = 0;
 }
 
@@ -585,10 +552,8 @@ void k32_wait_stopped(DWORD tid)
  * when the message server is wanted (W98RW_MSGSRV_CLAIM). */
 EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
 {
-    if (!have_vendor || !hint) {
-        for (;;)
-            k32_wait(INFINITE, 0);
-    }
+    if (!have_vendor || !hint)
+        wait_forever();
     wait_count(&hint->cad, seen, 4, &hint->msgsrv_start);
     return hint->cad;
 }
@@ -600,11 +565,8 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
  * here. Without APM it never returns. */
 EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
 {
-    u32 b = 0;
-    if (!have_vendor || !hint || k32_vcall(W98RW_APM_VERSION, &b, NULL, NULL, NULL, NULL)) {
-        for (;;)
-            k32_wait(INFINITE, 0);
-    }
+    if (!have_vendor || !hint || k32_vcall1(W98RW_APM_VERSION, 0))
+        wait_forever();
     wait_count(&hint->power, seen, 8, NULL);
     return hint->power;
 }
@@ -613,10 +575,8 @@ EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
  * the kernel (kernel/appy.c). */
 EXPORT DWORD WINAPI W98RW_WaitMsgSrv(DWORD seen)
 {
-    if (!have_vendor || !hint) {
-        for (;;)
-            k32_wait(INFINITE, 0);
-    }
+    if (!have_vendor || !hint)
+        wait_forever();
     wait_count(&hint->msgsrv, seen, 16, NULL);
     return hint->msgsrv;
 }
@@ -654,14 +614,13 @@ EXPORT const volatile u32 *WINAPI W98RW_ColdAddr(void)
 }
 EXPORT void WINAPI W98RW_ColdAhead(DWORD key)
 {
-    u32 b = key;
     if (have_vendor && !cur->loader.OwningThread)
-        k32_vcall(W98RW_COLD_AHEAD | KIO_MAYWAIT, &b, NULL, NULL, NULL, NULL);
+        k32_vcall1(W98RW_COLD_AHEAD | KIO_MAYWAIT, key);
 }
 EXPORT void WINAPI W98RW_TakeTurn(void)
 {
     if (have_vendor)
-        k32_vcall(W98RW_TAKE_TURN, NULL, NULL, NULL, NULL, NULL);
+        k32_vcall1(W98RW_TAKE_TURN, 0);
 }
 
 void k32_turn(void)
@@ -702,40 +661,27 @@ EXPORT BOOL WINAPI W98RW_TestStuck(DWORD ms)
  * messages are taken and no hooks run, so the call stays a call. */
 void k32_pass(void)
 {
-    u32 b = 0;
     if (have_vendor && !k32_alone())
-        vcall(W98RW_YIELD, &b, NULL);
+        k32_vcall1(W98RW_YIELD, 0);
 }
 
 /* Sleep: Sleep(0) only lets the threads that can run go first; a longer
  * sleep waits without being run until its time */
-static void k32_sleep_in(u32 ms);
 void k32_sleep(u32 ms)
 {
     struct thread *t = k32_self();
     t->sleeping = 1;
-    k32_sleep_in(ms);
-    t->sleeping = 0;
-}
-
-static void k32_sleep_in(u32 ms)
-{
     if (!ms) {
-        u32 b = 0;
-        if (have_vendor && !k32_alone())
-            vcall(W98RW_YIELD, &b, NULL);
-        proc_reap();
-        take_sent();
-        run_hooks();
-        return;
+        k32_pass();
+        turn_over();
+    } else if (ms == INFINITE)
+        wait_forever();
+    else {
+        u32 end = k32_ms() + ms;
+        for (int left = (int)ms; left > 0; left = (int)(end - k32_ms()))
+            k32_wait((u32)left, 0);
     }
-    if (ms == INFINITE) {
-        for (;;)
-            k32_wait(INFINITE, 0);
-    }
-    u32 end = k32_ms() + ms;
-    for (int left = (int)ms; left > 0; left = (int)(end - k32_ms()))
-        k32_wait((u32)left, 0);
+    t->sleeping = 0;
 }
 
 static u32 child_main(void)
@@ -862,10 +808,8 @@ EXPORT BOOL WINAPI W98RW_StartUse(DWORD flag, DWORD v[2])
 
 struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, const STARTUPINFOA *si)
 {
-    if (!have_vendor) {
-        SETERR(ERROR_NOT_SUPPORTED);
-        return NULL;
-    }
+    if (!have_vendor)
+        return fail_null(ERROR_NOT_SUPPORTED);
     struct proc *p = NULL;
     for (u32 i = 1; i < proc_tab.cap && !p; i++)
         if (procs[i].state == P_FREE)
@@ -887,13 +831,12 @@ struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, con
             env_copy(env, envb);
     }
     STARTUPINFOA *sic = p && si ? si_copy(si) : NULL;
-    if (!p || !env || (si && !sic) || strlen(path) >= sizeof p->path || vcall(W98RW_AS_CREATE, &as, NULL)) {
+    if (!p || !env || (si && !sic) || strlen(path) >= sizeof p->path || vcall(W98RW_AS_CREATE, &as)) {
         if (p && env && env_own)
             HeapFree(W98RW_SharedHeap(), 0, env);
         if (sic)
             HeapFree(W98RW_SharedHeap(), 0, sic);
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     }
     memset(p, 0, sizeof *p);
     p->state = P_RUN;
@@ -941,26 +884,16 @@ struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, con
     memcpy(p->cmdline, cmd, n);
     p->cmdline[n] = 0;
     struct thread *t = thread_new(p);
-    if (!t) {
-        vcall(W98RW_AS_FREE, &as, NULL);
-        spawn_free(p);
-        p->state = P_FREE;
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
     u32 *sp = p->kstack + sizeof p->kstack / 4;
     *--sp = 0;                          /* child_boot's return address */
-    u32 eip = (u32)child_boot, esp = (u32)sp, edx = as, esi = t->fs, edi = 0;
-    if (k32_vcall(W98RW_THREAD_CREATE, &eip, &esp, &edx, &esi, &edi)) {
-        t->state = T_FREE;
-        vcall(W98RW_AS_FREE, &as, NULL);
+    if (!t || !thread_start(t, child_boot, sp, as)) {
+        if (t)
+            thread_drop(t);
+        k32_vcall1(W98RW_AS_FREE, as);
         spawn_free(p);
         p->state = P_FREE;
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     }
-    t->kid = eip;
-    thread_prio_apply(t);
     dbg("k32: process %x for %s, address space %u\n", p->pid, path, as);
     return p;
 }
@@ -1035,13 +968,8 @@ void proc_exit(u32 code)
     me->ending = 1;
     thread_kill_others(me, code);
     proc_end(me, code);
-    struct thread *t = k32_self();
-    dbg_thread_gone(t);                 /* the processes it debugged end too */
-    t->exit_code = code;
-    t->state = T_DONE;
-    k32_reap_due = 1;
-    vcall(W98RW_THREAD_EXIT, &code, NULL);          /* does not return */
-    k32_exit_to_dos(code & 0xFF);
+    dbg_thread_gone(k32_self());        /* the processes it debugged end too */
+    thread_leave(code);
 }
 
 /* proc_exit itself faulted: what it has not given back stays, but the
@@ -1049,18 +977,12 @@ void proc_exit(u32 code)
 void proc_abandon(u32 code)
 {
     struct proc *me = cur;
-    struct thread *t = k32_self();
     if (me == procs)
         k32_exit_to_dos(code & 0xFF);
     thread_stop_others(me, code);
     me->exit_code = code;
     me->state = P_DONE;
-    t->exit_code = code;
-    t->state = T_DONE;
-    k32_reap_due = 1;
-    obj_wake();
-    vcall(W98RW_THREAD_EXIT, &code, NULL);          /* does not return */
-    k32_exit_to_dos(code & 0xFF);
+    thread_leave(code);
 }
 
 /* TerminateProcess on another process: it never runs again */
@@ -1085,10 +1007,4 @@ void proc_release(struct proc *p)
 }
 
 /* a process with this id has not ended */
-int k32_proc_alive(u32 pid)
-{
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (procs[i].state == P_RUN && procs[i].pid == pid)
-            return 1;
-    return 0;
-}
+int k32_proc_alive(u32 pid) { return proc_by_pid(pid) != NULL; }

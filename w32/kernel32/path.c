@@ -901,10 +901,8 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
     if (!o)
         return FALSE;
     struct find *f = find_of(h);
-    if (f->kio && f->k.magic == KFIND_IFS && f->k.dir) {
-        u32 b = f->k.dir;
-        k32_vcall(W98RW_FS_CLOSE, &b, NULL, NULL, NULL, NULL);   /* the driver's search ends */
-    }
+    if (f->kio && f->k.magic == KFIND_IFS && f->k.dir)
+        k32_vcall1(W98RW_FS_CLOSE, f->k.dir);   /* the driver's search ends */
     release(f);
     h_free(o);
     return TRUE;

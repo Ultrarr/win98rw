@@ -28,7 +28,7 @@ static HANDLE new_device(u32 code, u32 ref, u32 b, u32 close)
 {
     HANDLE h = h_new_code(H_FILE, (u16)ref, code);
     if (h == INVALID_HANDLE_VALUE)
-        k32_vcall(close, &b, NULL, NULL, NULL, NULL);
+        k32_vcall1(close, b);
     else
         SETERR(0);
     return h;
