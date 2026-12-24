@@ -11,117 +11,36 @@
  * D3DRMSHADOW_TRUEALPHA.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
-static const struct IDirect3DRMShadowVtbl shadow1_vtbl;
-static const struct IDirect3DRMShadow2Vtbl shadow2_vtbl;
+RM_IMPL(IDirect3DRMShadow, d3drm_shadow)
+RM_IMPL(IDirect3DRMShadow2, d3drm_shadow)
 
-static inline struct d3drm_shadow *impl_from_IDirect3DRMShadow(IDirect3DRMShadow *iface)
+static void *shadow_query(struct d3drm_shadow *s, REFIID riid)
 {
-    return CONTAINING_RECORD(iface, struct d3drm_shadow, IDirect3DRMShadow_iface);
-}
-
-static inline struct d3drm_shadow *impl_from_IDirect3DRMShadow2(IDirect3DRMShadow2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_shadow, IDirect3DRMShadow2_iface);
-}
-
-struct d3drm_shadow *d3drm_shadow_from(IUnknown *iface)
-{
-    if (!iface)
-        return NULL;
-    if (iface->lpVtbl == (void *)&shadow2_vtbl)
-        return impl_from_IDirect3DRMShadow2((IDirect3DRMShadow2 *)iface);
-    if (iface->lpVtbl == (void *)&shadow1_vtbl)
-        return impl_from_IDirect3DRMShadow((IDirect3DRMShadow *)iface);
+    if (IsEqualGUID(riid, &IID_IDirect3DRMShadow2))
+        return &s->IDirect3DRMShadow2_iface;
+    if (IsEqualGUID(riid, &IID_IDirect3DRMShadow) || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
+            || IsEqualGUID(riid, &IID_IDirect3DRMObject) || IsEqualGUID(riid, &IID_IUnknown))
+        return &s->IDirect3DRMShadow_iface;
     return NULL;
 }
 
-static HRESULT WINAPI shadow2_QueryInterface(IDirect3DRMShadow2 *iface, REFIID riid, void **out)
+static void shadow_destroy(struct d3drm_shadow *s)
 {
-    struct d3drm_shadow *s = impl_from_IDirect3DRMShadow2(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMShadow2))
-        *out = &s->IDirect3DRMShadow2_iface;
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMShadow) || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject) || IsEqualGUID(riid, &IID_IUnknown))
-        *out = &s->IDirect3DRMShadow_iface;
-    else
-    {
-        *out = NULL;
-        return E_NOINTERFACE;
-    }
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
+    d3drm_object_cleanup((IDirect3DRMObject *)&s->IDirect3DRMShadow_iface, &s->obj);
+    if (s->visual)
+        IUnknown_Release(s->visual);
+    if (s->light)
+        IDirect3DRMLight_Release(s->light);
+    IDirect3DRM_Release(s->d3drm);
+    free(s);
 }
 
-static ULONG WINAPI shadow2_AddRef(IDirect3DRMShadow2 *iface)
-{
-    return InterlockedIncrement(&impl_from_IDirect3DRMShadow2(iface)->obj.ref);
-}
-
-static ULONG WINAPI shadow2_Release(IDirect3DRMShadow2 *iface)
-{
-    struct d3drm_shadow *s = impl_from_IDirect3DRMShadow2(iface);
-    ULONG ref = InterlockedDecrement(&s->obj.ref);
-    if (!ref)
-    {
-        d3drm_object_cleanup((IDirect3DRMObject *)&s->IDirect3DRMShadow_iface, &s->obj);
-        if (s->visual)
-            IUnknown_Release(s->visual);
-        if (s->light)
-            IDirect3DRMLight_Release(s->light);
-        IDirect3DRM_Release(s->d3drm);
-        free(s);
-    }
-    return ref;
-}
-
-static HRESULT WINAPI shadow2_Clone(IDirect3DRMShadow2 *iface, IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI shadow2_AddDestroyCallback(IDirect3DRMShadow2 *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return d3drm_object_add_destroy_callback(&impl_from_IDirect3DRMShadow2(iface)->obj, cb, ctx);
-}
-
-static HRESULT WINAPI shadow2_DeleteDestroyCallback(IDirect3DRMShadow2 *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return d3drm_object_delete_destroy_callback(&impl_from_IDirect3DRMShadow2(iface)->obj, cb, ctx);
-}
-
-static HRESULT WINAPI shadow2_SetAppData(IDirect3DRMShadow2 *iface, DWORD data)
-{
-    impl_from_IDirect3DRMShadow2(iface)->obj.appdata = data;
-    return D3DRM_OK;
-}
-
-static DWORD WINAPI shadow2_GetAppData(IDirect3DRMShadow2 *iface)
-{
-    return impl_from_IDirect3DRMShadow2(iface)->obj.appdata;
-}
-
-static HRESULT WINAPI shadow2_SetName(IDirect3DRMShadow2 *iface, const char *name)
-{
-    return d3drm_object_set_name(&impl_from_IDirect3DRMShadow2(iface)->obj, name);
-}
-
-static HRESULT WINAPI shadow2_GetName(IDirect3DRMShadow2 *iface, DWORD *size, char *name)
-{
-    return d3drm_object_get_name(&impl_from_IDirect3DRMShadow2(iface)->obj, size, name);
-}
-
-static HRESULT WINAPI shadow2_GetClassName(IDirect3DRMShadow2 *iface, DWORD *size, char *name)
-{
-    return d3drm_object_get_class_name(&impl_from_IDirect3DRMShadow2(iface)->obj, size, name);
-}
+RM_OBJECT(shadow1, IDirect3DRMShadow, E_NOINTERFACE, shadow_query, shadow_destroy)
+RM_OBJECT(shadow2, IDirect3DRMShadow2, E_NOINTERFACE, shadow_query, shadow_destroy)
 
 static HRESULT WINAPI shadow2_SetVisual(IDirect3DRMShadow2 *iface, IUnknown *visual, DWORD flags)
 {
@@ -242,17 +161,7 @@ static HRESULT WINAPI shadow2_SetOptions(IDirect3DRMShadow2 *iface, DWORD flags)
 
 static const struct IDirect3DRMShadow2Vtbl shadow2_vtbl =
 {
-    shadow2_QueryInterface,
-    shadow2_AddRef,
-    shadow2_Release,
-    shadow2_Clone,
-    shadow2_AddDestroyCallback,
-    shadow2_DeleteDestroyCallback,
-    shadow2_SetAppData,
-    shadow2_GetAppData,
-    shadow2_SetName,
-    shadow2_GetName,
-    shadow2_GetClassName,
+    RM_OBJECT_VTBL(shadow2),
     shadow2_Init,
     shadow2_GetVisual,
     shadow2_SetVisual,
@@ -264,74 +173,25 @@ static const struct IDirect3DRMShadow2Vtbl shadow2_vtbl =
     shadow2_SetOptions,
 };
 
-#define S2(i) (&impl_from_IDirect3DRMShadow(i)->IDirect3DRMShadow2_iface)
-
-static HRESULT WINAPI shadow1_QueryInterface(IDirect3DRMShadow *iface, REFIID riid, void **out)
-{
-    return shadow2_QueryInterface(S2(iface), riid, out);
-}
-
-static ULONG WINAPI shadow1_AddRef(IDirect3DRMShadow *iface) { return shadow2_AddRef(S2(iface)); }
-static ULONG WINAPI shadow1_Release(IDirect3DRMShadow *iface) { return shadow2_Release(S2(iface)); }
-
-static HRESULT WINAPI shadow1_Clone(IDirect3DRMShadow *iface, IUnknown *outer, REFIID iid, void **out)
-{
-    return shadow2_Clone(S2(iface), outer, iid, out);
-}
-
-static HRESULT WINAPI shadow1_AddDestroyCallback(IDirect3DRMShadow *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return shadow2_AddDestroyCallback(S2(iface), cb, ctx);
-}
-
-static HRESULT WINAPI shadow1_DeleteDestroyCallback(IDirect3DRMShadow *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return shadow2_DeleteDestroyCallback(S2(iface), cb, ctx);
-}
-
-static HRESULT WINAPI shadow1_SetAppData(IDirect3DRMShadow *iface, DWORD data)
-{
-    return shadow2_SetAppData(S2(iface), data);
-}
-
-static DWORD WINAPI shadow1_GetAppData(IDirect3DRMShadow *iface) { return shadow2_GetAppData(S2(iface)); }
-
-static HRESULT WINAPI shadow1_SetName(IDirect3DRMShadow *iface, const char *name)
-{
-    return shadow2_SetName(S2(iface), name);
-}
-
-static HRESULT WINAPI shadow1_GetName(IDirect3DRMShadow *iface, DWORD *size, char *name)
-{
-    return shadow2_GetName(S2(iface), size, name);
-}
-
-static HRESULT WINAPI shadow1_GetClassName(IDirect3DRMShadow *iface, DWORD *size, char *name)
-{
-    return shadow2_GetClassName(S2(iface), size, name);
-}
-
 static HRESULT WINAPI shadow1_Init(IDirect3DRMShadow *iface, IDirect3DRMVisual *visual, IDirect3DRMLight *light,
         D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz)
 {
-    return shadow2_Init(S2(iface), (IUnknown *)visual, light, px, py, pz, nx, ny, nz);
+    return shadow2_Init(&impl_from_IDirect3DRMShadow(iface)->IDirect3DRMShadow2_iface, (IUnknown *)visual, light,
+            px, py, pz, nx, ny, nz);
 }
 
-static const struct IDirect3DRMShadowVtbl shadow1_vtbl =
+static const struct IDirect3DRMShadowVtbl shadow1_vtbl = { RM_OBJECT_VTBL(shadow1), shadow1_Init };
+
+struct d3drm_shadow *d3drm_shadow_from(IUnknown *iface)
 {
-    shadow1_QueryInterface,
-    shadow1_AddRef,
-    shadow1_Release,
-    shadow1_Clone,
-    shadow1_AddDestroyCallback,
-    shadow1_DeleteDestroyCallback,
-    shadow1_SetAppData,
-    shadow1_GetAppData,
-    shadow1_SetName,
-    shadow1_GetName,
-    shadow1_GetClassName,
-    shadow1_Init,
-};
+    if (!iface)
+        return NULL;
+    if (iface->lpVtbl == (void *)&shadow2_vtbl)
+        return impl_from_IDirect3DRMShadow2((IDirect3DRMShadow2 *)iface);
+    if (iface->lpVtbl == (void *)&shadow1_vtbl)
+        return impl_from_IDirect3DRMShadow((IDirect3DRMShadow *)iface);
+    return NULL;
+}
 
 HRESULT d3drm_shadow_create(struct d3drm_shadow **out, IDirect3DRM *d3drm)
 {

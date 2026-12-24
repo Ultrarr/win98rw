@@ -161,9 +161,11 @@ rotations, animation sets, both ways of loading them from `.X`), pixels
 rendered on a 16-bit surface (scene background, a lit face, ambient
 light only, a texture, the depth test, a cube with two materials from
 both sides and through a child frame), `Pick` and `RayPick` on that
-scene, a shadow on a wall (opaque and half transparent), a light's enable
+scene (mesh builders, meshes, bounding boxes), the shadow of a builder
+(opaque and half transparent) and of a mesh on a wall, a light's enable
 frame, a user visual, the texture format choice, `Tick`, and a
-device on a window. It prints `RMTEST: PASS`. It runs on
+device on a window. It prints `RMTEST: PASS`; `make test-d3d` runs it
+with the other Direct3D tests. It runs on
 Windows 98 too, writing `RMTEST.LOG`. Without `/T` it shows a turning
 cube in a window for five seconds.
 

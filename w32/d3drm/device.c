@@ -1791,19 +1791,3 @@ HRESULT d3drm_device_create(struct d3drm_device **device, IDirect3DRM *d3drm)
 
     return D3DRM_OK;
 }
-
-/* win98rw */
-struct d3drm_device *d3drm_device_from(IUnknown *iface)
-{
-    if (!iface)
-        return NULL;
-    if (iface->lpVtbl == (void *)&d3drm_device3_vtbl)
-        return impl_from_IDirect3DRMDevice3((IDirect3DRMDevice3 *)iface);
-    if (iface->lpVtbl == (void *)&d3drm_device2_vtbl)
-        return impl_from_IDirect3DRMDevice2((IDirect3DRMDevice2 *)iface);
-    if (iface->lpVtbl == (void *)&d3drm_device1_vtbl)
-        return impl_from_IDirect3DRMDevice((IDirect3DRMDevice *)iface);
-    if (iface->lpVtbl == (void *)&d3drm_device_win_vtbl)
-        return impl_from_IDirect3DRMWinDevice((IDirect3DRMWinDevice *)iface);
-    return NULL;
-}

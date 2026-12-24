@@ -1166,15 +1166,3 @@ HRESULT d3drm_viewport_create(struct d3drm_viewport **viewport, IDirect3DRM *d3d
 
     return S_OK;
 }
-
-/* win98rw */
-struct d3drm_viewport *d3drm_viewport_from(IUnknown *iface)
-{
-    if (!iface)
-        return NULL;
-    if (iface->lpVtbl == (void *)&d3drm_viewport2_vtbl)
-        return impl_from_IDirect3DRMViewport2((IDirect3DRMViewport2 *)iface);
-    if (iface->lpVtbl == (void *)&d3drm_viewport1_vtbl)
-        return impl_from_IDirect3DRMViewport((IDirect3DRMViewport *)iface);
-    return NULL;
-}

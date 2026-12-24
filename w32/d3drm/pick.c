@@ -17,7 +17,7 @@
  * (NULL: world) and gives positions and normals in those coordinates.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
@@ -40,25 +40,21 @@ struct picked_array
 
 /* ------------------------------------------------------ the arrays */
 
-static inline struct picked_array *impl_from_IDirect3DRMPickedArray(IDirect3DRMPickedArray *iface)
-{
-    return CONTAINING_RECORD(iface, struct picked_array, IDirect3DRMPickedArray_iface);
-}
+RM_IMPL(IDirect3DRMPickedArray, picked_array)
+RM_IMPL(IDirect3DRMPicked2Array, picked_array)
 
-static inline struct picked_array *impl_from_IDirect3DRMPicked2Array(IDirect3DRMPicked2Array *iface)
+static void release_picks(struct pick *p, SIZE_T n)
 {
-    return CONTAINING_RECORD(iface, struct picked_array, IDirect3DRMPicked2Array_iface);
+    for (; n; --n, ++p)
+    {
+        IUnknown_Release((IUnknown *)p->visual);
+        IDirect3DRMFrameArray_Release(p->frames);
+    }
 }
 
 static void picked_array_free(struct picked_array *a)
 {
-    DWORD i;
-    for (i = 0; i < a->size; ++i)
-    {
-        IUnknown_Release((IUnknown *)a->picks[i].visual);
-        if (a->picks[i].frames)
-            IDirect3DRMFrameArray_Release(a->picks[i].frames);
-    }
+    release_picks(a->picks, a->size);
     free(a->picks);
     free(a);
 }
@@ -77,8 +73,7 @@ static HRESULT get_pick(struct picked_array *a, DWORD index, IDirect3DRMVisual *
     }
     if (frames)
     {
-        if (p->frames)
-            IDirect3DRMFrameArray_AddRef(p->frames);
+        IDirect3DRMFrameArray_AddRef(p->frames);
         *frames = p->frames;
     }
     if (desc)
@@ -86,35 +81,29 @@ static HRESULT get_pick(struct picked_array *a, DWORD index, IDirect3DRMVisual *
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI picked1_QueryInterface(IDirect3DRMPickedArray *iface, REFIID riid, void **out)
+static void *picked1_query(struct picked_array *a, REFIID riid)
 {
-    if (IsEqualGUID(riid, &IID_IDirect3DRMPickedArray) || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMPickedArray_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    return IsEqualGUID(riid, &IID_IDirect3DRMPickedArray) || IsEqualGUID(riid, &IID_IUnknown)
+            ? &a->IDirect3DRMPickedArray_iface : NULL;
 }
 
-static ULONG WINAPI picked1_AddRef(IDirect3DRMPickedArray *iface)
+static void *picked2_query(struct picked_array *a, REFIID riid)
 {
-    return InterlockedIncrement(&impl_from_IDirect3DRMPickedArray(iface)->ref);
+    return IsEqualGUID(riid, &IID_IDirect3DRMPicked2Array) || IsEqualGUID(riid, &IID_IUnknown)
+            ? &a->IDirect3DRMPicked2Array_iface : NULL;
 }
 
-static ULONG WINAPI picked1_Release(IDirect3DRMPickedArray *iface)
-{
-    struct picked_array *a = impl_from_IDirect3DRMPickedArray(iface);
-    ULONG ref = InterlockedDecrement(&a->ref);
-    if (!ref)
-        picked_array_free(a);
-    return ref;
-}
+RM_UNKNOWN(picked1, IDirect3DRMPickedArray, ref, E_NOINTERFACE, picked1_query, picked_array_free)
+RM_UNKNOWN(picked2, IDirect3DRMPicked2Array, ref, E_NOINTERFACE, picked2_query, picked_array_free)
 
 static DWORD WINAPI picked1_GetSize(IDirect3DRMPickedArray *iface)
 {
     return impl_from_IDirect3DRMPickedArray(iface)->size;
+}
+
+static DWORD WINAPI picked2_GetSize(IDirect3DRMPicked2Array *iface)
+{
+    return impl_from_IDirect3DRMPicked2Array(iface)->size;
 }
 
 static HRESULT WINAPI picked1_GetPick(IDirect3DRMPickedArray *iface, DWORD index, IDirect3DRMVisual **visual,
@@ -137,46 +126,6 @@ static HRESULT WINAPI picked1_GetPick(IDirect3DRMPickedArray *iface, DWORD index
     return D3DRM_OK;
 }
 
-static const struct IDirect3DRMPickedArrayVtbl picked1_vtbl =
-{
-    picked1_QueryInterface,
-    picked1_AddRef,
-    picked1_Release,
-    picked1_GetSize,
-    picked1_GetPick,
-};
-
-static HRESULT WINAPI picked2_QueryInterface(IDirect3DRMPicked2Array *iface, REFIID riid, void **out)
-{
-    if (IsEqualGUID(riid, &IID_IDirect3DRMPicked2Array) || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMPicked2Array_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI picked2_AddRef(IDirect3DRMPicked2Array *iface)
-{
-    return InterlockedIncrement(&impl_from_IDirect3DRMPicked2Array(iface)->ref);
-}
-
-static ULONG WINAPI picked2_Release(IDirect3DRMPicked2Array *iface)
-{
-    struct picked_array *a = impl_from_IDirect3DRMPicked2Array(iface);
-    ULONG ref = InterlockedDecrement(&a->ref);
-    if (!ref)
-        picked_array_free(a);
-    return ref;
-}
-
-static DWORD WINAPI picked2_GetSize(IDirect3DRMPicked2Array *iface)
-{
-    return impl_from_IDirect3DRMPicked2Array(iface)->size;
-}
-
 static HRESULT WINAPI picked2_GetPick(IDirect3DRMPicked2Array *iface, DWORD index, IDirect3DRMVisual **visual,
         IDirect3DRMFrameArray **frames, D3DRMPICKDESC2 *desc)
 {
@@ -185,23 +134,29 @@ static HRESULT WINAPI picked2_GetPick(IDirect3DRMPicked2Array *iface, DWORD inde
     return get_pick(impl_from_IDirect3DRMPicked2Array(iface), index, visual, frames, desc);
 }
 
+static const struct IDirect3DRMPickedArrayVtbl picked1_vtbl =
+{
+    RM_UNKNOWN_VTBL(picked1), picked1_GetSize, picked1_GetPick,
+};
+
 static const struct IDirect3DRMPicked2ArrayVtbl picked2_vtbl =
 {
-    picked2_QueryInterface,
-    picked2_AddRef,
-    picked2_Release,
-    picked2_GetSize,
-    picked2_GetPick,
+    RM_UNKNOWN_VTBL(picked2), picked2_GetSize, picked2_GetPick,
 };
 
 /* ------------------------------------------------------- the search */
 
 #define PICK_MAX_DEPTH 32
 
+struct ray
+{
+    D3DVECTOR org, dir;
+    float tmin, tmax;                   /* what counts of it */
+};
+
 struct walk
 {
-    D3DVECTOR org, dir;                 /* the ray in world coordinates */
-    float tmin, tmax;
+    struct ray ray;                     /* in world coordinates */
     DWORD flags;
     IDirect3DRMFrame3 *path[PICK_MAX_DEPTH];
     unsigned depth;
@@ -210,15 +165,23 @@ struct walk
     BOOL failed;
 };
 
-/* the hit on one visual */
+/* the nearest hit on one visual; all 0: none yet */
 struct hit
 {
+    BOOL found;
     float t;
     DWORD face;
     LONG group;
     D3DVECTOR pos, normal;              /* local coordinates */
     float tu, tv;
     D3DCOLOR color;
+};
+
+/* a corner of a face; normal and uv may be NULL */
+struct corner
+{
+    const D3DVECTOR *pos, *normal;
+    const float *uv;
 };
 
 static D3DVECTOR vsub(const D3DVECTOR *a, const D3DVECTOR *b)
@@ -242,39 +205,21 @@ static float vdot(const D3DVECTOR *a, const D3DVECTOR *b)
     return a->x * b->x + a->y * b->y + a->z * b->z;
 }
 
-static void xform_point(D3DVECTOR *d, const D3DVECTOR *v, const struct d3drm_matrix *m)
+/* to length 1; 0 stays 0 */
+static void vnormalize(D3DVECTOR *v)
 {
-    D3DVECTOR t;
-    t.x = v->x * m->_11 + v->y * m->_21 + v->z * m->_31 + m->_41;
-    t.y = v->x * m->_12 + v->y * m->_22 + v->z * m->_32 + m->_42;
-    t.z = v->x * m->_13 + v->y * m->_23 + v->z * m->_33 + m->_43;
-    *d = t;
-}
-
-static void xform_vector(D3DVECTOR *d, const D3DVECTOR *v, const struct d3drm_matrix *m)
-{
-    D3DVECTOR t;
-    t.x = v->x * m->_11 + v->y * m->_21 + v->z * m->_31;
-    t.y = v->x * m->_12 + v->y * m->_22 + v->z * m->_32;
-    t.z = v->x * m->_13 + v->y * m->_23 + v->z * m->_33;
-    *d = t;
-}
-
-static void mat_mul(struct d3drm_matrix *d, const struct d3drm_matrix *a, const struct d3drm_matrix *b)
-{
-    const float *x = &a->_11, *y = &b->_11;
-    float r[16];
-    int i, j;
-    for (i = 0; i < 4; ++i)
-        for (j = 0; j < 4; ++j)
-            r[i * 4 + j] = x[i * 4] * y[j] + x[i * 4 + 1] * y[4 + j] + x[i * 4 + 2] * y[8 + j] + x[i * 4 + 3] * y[12 + j];
-    memcpy(d, r, sizeof r);
+    float len = sqrtf(vdot(v, v));
+    if (len > 0.0f)
+    {
+        v->x /= len; v->y /= len; v->z /= len;
+    }
 }
 
 /* Moller-Trumbore, both sides: t along the ray, (u, v) barycentric */
-static BOOL ray_triangle(const D3DVECTOR *o, const D3DVECTOR *d, const D3DVECTOR *a, const D3DVECTOR *b,
-        const D3DVECTOR *c, float *t, float *u, float *v)
+static BOOL ray_triangle(const struct ray *r, const D3DVECTOR *a, const D3DVECTOR *b, const D3DVECTOR *c,
+        float *t, float *u, float *v)
 {
+    const D3DVECTOR *o = &r->org, *d = &r->dir;
     D3DVECTOR e1 = vsub(b, a), e2 = vsub(c, a), p = vcross(d, &e2), s, q;
     float det = vdot(&e1, &p), inv;
     if (det > -1e-12f && det < 1e-12f)
@@ -293,10 +238,10 @@ static BOOL ray_triangle(const D3DVECTOR *o, const D3DVECTOR *d, const D3DVECTOR
 }
 
 /* the slab test against a box: the entry t */
-static BOOL ray_box(const D3DVECTOR *o, const D3DVECTOR *d, const D3DVECTOR *lo, const D3DVECTOR *hi,
-        float tmin, float tmax, float *t)
+static BOOL ray_box(const struct ray *r, const D3DVECTOR *lo, const D3DVECTOR *hi, float *t)
 {
-    const float *po = &o->x, *pd = &d->x, *pl = &lo->x, *ph = &hi->x;
+    float tmin = r->tmin, tmax = r->tmax;
+    const float *po = &r->org.x, *pd = &r->dir.x, *pl = &lo->x, *ph = &hi->x;
     int i;
     for (i = 0; i < 3; ++i)
     {
@@ -324,18 +269,6 @@ static BOOL ray_box(const D3DVECTOR *o, const D3DVECTOR *d, const D3DVECTOR *lo,
     return TRUE;
 }
 
-static void box_add(D3DVECTOR *lo, D3DVECTOR *hi, const D3DVECTOR *p, BOOL *any)
-{
-    if (!*any)
-    {
-        *lo = *hi = *p;
-        *any = TRUE;
-        return;
-    }
-    lo->x = min(lo->x, p->x); lo->y = min(lo->y, p->y); lo->z = min(lo->z, p->z);
-    hi->x = max(hi->x, p->x); hi->y = max(hi->y, p->y); hi->z = max(hi->z, p->z);
-}
-
 static D3DVECTOR lerp3(const D3DVECTOR *a, const D3DVECTOR *b, const D3DVECTOR *c, float u, float v)
 {
     D3DVECTOR r;
@@ -346,90 +279,115 @@ static D3DVECTOR lerp3(const D3DVECTOR *a, const D3DVECTOR *b, const D3DVECTOR *
     return r;
 }
 
-static BOOL try_hit(struct hit *h, BOOL *found, float t, float tmin, float tmax)
+/* a hit at t is the nearest so far: the caller fills in the rest */
+static BOOL new_hit(struct hit *h, const struct ray *r, float t)
 {
-    if (t < tmin || t > tmax)
+    if (t < r->tmin || t > r->tmax || (h->found && t >= h->t))
         return FALSE;
-    if (*found && t >= h->t)
-        return FALSE;
-    *found = TRUE;
+    h->found = TRUE;
     h->t = t;
     return TRUE;
 }
 
-static BOOL hit_builder(struct d3drm_mesh_builder *mb, const D3DVECTOR *o, const D3DVECTOR *d,
-        float tmin, float tmax, DWORD flags, struct hit *h)
+static void hit_triangle(struct hit *h, const struct ray *r, const struct corner *a, const struct corner *b,
+        const struct corner *c, LONG group, DWORD face, D3DCOLOR color)
+{
+    float t, u, v, w;
+    if (!ray_triangle(r, a->pos, b->pos, c->pos, &t, &u, &v) || !new_hit(h, r, t))
+        return;
+    h->group = group;
+    h->face = face;
+    h->color = color;
+    h->pos = lerp3(a->pos, b->pos, c->pos, u, v);
+    if (a->normal && b->normal && c->normal)
+        h->normal = lerp3(a->normal, b->normal, c->normal, u, v);
+    else
+    {
+        D3DVECTOR e1 = vsub(b->pos, a->pos), e2 = vsub(c->pos, a->pos);
+        h->normal = vcross(&e1, &e2);
+    }
+    h->tu = h->tv = 0.0f;
+    if (a->uv && b->uv && c->uv)
+    {
+        w = 1.0f - u - v;
+        h->tu = a->uv[0] * w + b->uv[0] * u + c->uv[0] * v;
+        h->tv = a->uv[1] * w + b->uv[1] * u + c->uv[1] * v;
+    }
+}
+
+/* D3DRMRAYPICK_ONLYBOUNDINGBOXES: the box around n points, stride bytes
+ * apart */
+static void hit_box(struct hit *h, const struct ray *r, const void *points, SIZE_T n, SIZE_T stride,
+        LONG group, D3DCOLOR color)
+{
+    const D3DVECTOR *p = points;
+    D3DVECTOR lo, hi;
+    float t;
+    if (!n)
+        return;
+    for (lo = hi = *p; --n;)
+    {
+        p = (const D3DVECTOR *)((const BYTE *)p + stride);
+        lo.x = min(lo.x, p->x); lo.y = min(lo.y, p->y); lo.z = min(lo.z, p->z);
+        hi.x = max(hi.x, p->x); hi.y = max(hi.y, p->y); hi.z = max(hi.z, p->z);
+    }
+    if (!ray_box(r, &lo, &hi, &t) || !new_hit(h, r, t))
+        return;
+    h->group = group;
+    h->color = color;
+    h->pos.x = r->org.x + r->dir.x * t; h->pos.y = r->org.y + r->dir.y * t; h->pos.z = r->org.z + r->dir.z * t;
+}
+
+/* a corner in the face data of a builder: the numbers of a vertex and of
+ * a normal */
+static BOOL builder_corner(const struct d3drm_mesh_builder *mb, const DWORD *f, struct corner *c)
+{
+    if (f[0] >= mb->nb_vertices)
+        return FALSE;
+    c->pos = &mb->vertices[f[0]];
+    c->normal = f[1] < mb->nb_normals ? &mb->normals[f[1]] : NULL;
+    c->uv = f[0] < mb->nb_coords2d ? (const float *)mb->pCoords2d + f[0] * 2 : NULL;
+    return TRUE;
+}
+
+static void hit_builder(struct hit *h, const struct ray *r, const struct d3drm_mesh_builder *mb, DWORD flags)
 {
     const DWORD *p = mb->pFaceData, *end = p + mb->face_data_size;
-    BOOL found = FALSE;
-    DWORD nf, j;
+    DWORD nf, j, n;
 
     if (flags & D3DRMRAYPICK_ONLYBOUNDINGBOXES)
     {
-        D3DVECTOR lo, hi;
-        BOOL any = FALSE;
-        float t;
-        for (j = 0; j < mb->nb_vertices; ++j)
-            box_add(&lo, &hi, &mb->vertices[j], &any);
-        if (!any || !ray_box(o, d, &lo, &hi, tmin, tmax, &t))
-            return FALSE;
-        memset(h, 0, sizeof(*h));
-        h->t = t;
-        h->group = -1;
-        h->pos.x = o->x + d->x * t; h->pos.y = o->y + d->y * t; h->pos.z = o->z + d->z * t;
-        h->color = mb->color;
-        return TRUE;
+        hit_box(h, r, mb->vertices, mb->nb_vertices, sizeof(*mb->vertices), -1, mb->color);
+        return;
     }
-    for (nf = 0; p && p < end && *p; ++nf)
+    for (nf = 0; p && p < end && (n = *p++); ++nf, p += 2 * n)
     {
-        DWORD n = *p++;
-        const DWORD *f = p;
+        D3DCOLOR color = mb->color;
+        struct corner a, b, c;
         if (p + 2 * n > end)
             break;
-        p += 2 * n;
+        if (mb->material_indices && nf < mb->nb_faces && mb->material_indices[nf] < mb->nb_materials)
+            color = mb->materials[mb->material_indices[nf]].color;
         for (j = 2; j < n; ++j)
-        {
-            DWORD i0 = f[0], i1 = f[2 * (j - 1)], i2 = f[2 * j];
-            float t, u, v;
-            if (i0 >= mb->nb_vertices || i1 >= mb->nb_vertices || i2 >= mb->nb_vertices)
-                continue;
-            if (!ray_triangle(o, d, &mb->vertices[i0], &mb->vertices[i1], &mb->vertices[i2], &t, &u, &v)
-                    || !try_hit(h, &found, t, tmin, tmax))
-                continue;
-            h->face = nf;
-            h->group = -1;
-            h->pos = lerp3(&mb->vertices[i0], &mb->vertices[i1], &mb->vertices[i2], u, v);
-            h->color = mb->color;
-            if (mb->material_indices && nf < mb->nb_faces && mb->material_indices[nf] < mb->nb_materials)
-                h->color = mb->materials[mb->material_indices[nf]].color;
-            h->tu = h->tv = 0.0f;
-            if (i0 < mb->nb_coords2d && i1 < mb->nb_coords2d && i2 < mb->nb_coords2d)
-            {
-                const float *c = (const float *)mb->pCoords2d;
-                float w = 1.0f - u - v;
-                h->tu = c[i0 * 2] * w + c[i1 * 2] * u + c[i2 * 2] * v;
-                h->tv = c[i0 * 2 + 1] * w + c[i1 * 2 + 1] * u + c[i2 * 2 + 1] * v;
-            }
-            if (f[1] < mb->nb_normals && f[2 * (j - 1) + 1] < mb->nb_normals && f[2 * j + 1] < mb->nb_normals)
-                h->normal = lerp3(&mb->normals[f[1]], &mb->normals[f[2 * (j - 1) + 1]],
-                        &mb->normals[f[2 * j + 1]], u, v);
-            else
-            {
-                D3DVECTOR e1 = vsub(&mb->vertices[i1], &mb->vertices[i0]);
-                D3DVECTOR e2 = vsub(&mb->vertices[i2], &mb->vertices[i0]);
-                h->normal = vcross(&e1, &e2);
-            }
-            if (flags & D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES)
-                tmax = t;
-        }
+            if (builder_corner(mb, p, &a) && builder_corner(mb, p + 2 * (j - 1), &b)
+                    && builder_corner(mb, p + 2 * j, &c))
+                hit_triangle(h, r, &a, &b, &c, -1, nf, color);
     }
-    return found;
 }
 
-static BOOL hit_mesh(struct d3drm_mesh *mesh, const D3DVECTOR *o, const D3DVECTOR *d,
-        float tmin, float tmax, DWORD flags, struct hit *h)
+static BOOL group_corner(const struct mesh_group *grp, unsigned i, struct corner *c)
 {
-    BOOL found = FALSE;
+    const D3DRMVERTEX *v = &grp->vertices[i];
+    if (i >= grp->nb_vertices)
+        return FALSE;
+    c->pos = &v->position;
+    c->normal = &v->normal;
+    c->uv = &v->tu;                     /* and tv after it */
+    return TRUE;
+}
+
+static void hit_mesh(struct hit *h, const struct ray *r, const struct d3drm_mesh *mesh, DWORD flags)
+{
     SIZE_T g;
 
     for (g = 0; g < mesh->nb_groups; ++g)
@@ -441,54 +399,20 @@ static BOOL hit_mesh(struct d3drm_mesh *mesh, const D3DVECTOR *o, const D3DVECTO
             continue;
         if (flags & D3DRMRAYPICK_ONLYBOUNDINGBOXES)
         {
-            D3DVECTOR lo, hi;
-            BOOL any = FALSE;
-            float t;
-            for (j = 0; j < grp->nb_vertices; ++j)
-                box_add(&lo, &hi, &grp->vertices[j].position, &any);
-            if (any && ray_box(o, d, &lo, &hi, tmin, tmax, &t) && try_hit(h, &found, t, tmin, tmax))
-            {
-                h->face = 0;
-                h->group = g;
-                h->pos.x = o->x + d->x * t; h->pos.y = o->y + d->y * t; h->pos.z = o->z + d->z * t;
-                h->normal.x = h->normal.y = h->normal.z = 0.0f;
-                h->tu = h->tv = 0.0f;
-                h->color = grp->color;
-            }
+            hit_box(h, r, &grp->vertices->position, grp->nb_vertices, sizeof(*grp->vertices), g, grp->color);
             continue;
         }
-        for (nf = 0; f < end; ++nf)
+        for (nf = 0; f < end; ++nf, f += n)
         {
+            struct corner a, b, c;
             n = grp->vertex_per_face ? grp->vertex_per_face : *f++;
             if (!n || f + n > end)
                 break;
             for (j = 2; j < n; ++j)
-            {
-                const D3DRMVERTEX *a, *b, *c;
-                float t, u, v, w;
-                if (f[0] >= grp->nb_vertices || f[j - 1] >= grp->nb_vertices || f[j] >= grp->nb_vertices)
-                    continue;
-                a = &grp->vertices[f[0]];
-                b = &grp->vertices[f[j - 1]];
-                c = &grp->vertices[f[j]];
-                if (!ray_triangle(o, d, &a->position, &b->position, &c->position, &t, &u, &v)
-                        || !try_hit(h, &found, t, tmin, tmax))
-                    continue;
-                w = 1.0f - u - v;
-                h->face = nf;
-                h->group = g;
-                h->pos = lerp3(&a->position, &b->position, &c->position, u, v);
-                h->normal = lerp3(&a->normal, &b->normal, &c->normal, u, v);
-                h->tu = a->tu * w + b->tu * u + c->tu * v;
-                h->tv = a->tv * w + b->tv * u + c->tv * v;
-                h->color = grp->color;
-                if (flags & D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES)
-                    tmax = t;
-            }
-            f += n;
+                if (group_corner(grp, f[0], &a) && group_corner(grp, f[j - 1], &b) && group_corner(grp, f[j], &c))
+                    hit_triangle(h, r, &a, &b, &c, g, nf, grp->color);
         }
     }
-    return found;
 }
 
 static void walk_frame(struct walk *w, struct d3drm_frame *frame, const struct d3drm_matrix *parent_world);
@@ -496,38 +420,25 @@ static void walk_frame(struct walk *w, struct d3drm_frame *frame, const struct d
 static void add_pick(struct walk *w, IDirect3DRMVisual *visual, const struct hit *h, const struct d3drm_matrix *world)
 {
     struct pick *p;
-    D3DVECTOR n;
-    float len;
 
-    if (!d3drm_array_reserve((void **)&w->picks, &w->size, w->count + 1, sizeof(*w->picks)))
+    if (!RM_RESERVE(w->picks, w->size, w->count + 1)
+            || !(w->picks[w->count].frames = d3drm_frame_array_new(w->depth, w->path)))
     {
         w->failed = TRUE;
         return;
     }
-    p = &w->picks[w->count];
-    memset(p, 0, sizeof(*p));
-    if (!(p->frames = d3drm_frame_array_new(w->depth, w->path)))
-    {
-        w->failed = TRUE;
-        return;
-    }
+    p = &w->picks[w->count++];
     IUnknown_AddRef((IUnknown *)visual);
     p->visual = visual;
     p->t = h->t;
     p->desc.ulFaceIdx = h->face;
     p->desc.lGroupIdx = h->group;
-    xform_point(&p->desc.vPosition, &h->pos, world);
+    d3drm_vector_transform_affine(&p->desc.vPosition, &h->pos, world);
     p->desc.tu = h->tu;
     p->desc.tv = h->tv;
-    xform_vector(&n, &h->normal, world);
-    len = sqrtf(vdot(&n, &n));
-    if (len > 0.0f)
-    {
-        n.x /= len; n.y /= len; n.z /= len;
-    }
-    p->desc.dvNormal = n;
+    d3drm_vector_rotate(&p->desc.dvNormal, &h->normal, world);
+    vnormalize(&p->desc.dvNormal);
     p->desc.dcColor = h->color;
-    ++w->count;
 }
 
 static void walk_visual(struct walk *w, IDirect3DRMVisual *visual, const struct d3drm_matrix *world)
@@ -536,9 +447,8 @@ static void walk_visual(struct walk *w, IDirect3DRMVisual *visual, const struct 
     struct d3drm_mesh *mesh;
     struct d3drm_frame *f;
     struct d3drm_matrix inv;
-    D3DVECTOR o, d;
+    struct ray local = w->ray;
     struct hit h;
-    BOOL found = FALSE;
 
     if ((f = unsafe_impl_from_IDirect3DRMFrame3((IDirect3DRMFrame3 *)visual)))
     {
@@ -552,14 +462,14 @@ static void walk_visual(struct walk *w, IDirect3DRMVisual *visual, const struct 
         return;
     /* the ray in the frame's coordinates: the same t along it */
     d3drm_matrix_invert_affine(&inv, world);
-    xform_point(&o, &w->org, &inv);
-    xform_vector(&d, &w->dir, &inv);
+    d3drm_vector_transform_affine(&local.org, &w->ray.org, &inv);
+    d3drm_vector_rotate(&local.dir, &w->ray.dir, &inv);
     memset(&h, 0, sizeof(h));
     if (mb)
-        found = hit_builder(mb, &o, &d, w->tmin, w->tmax, w->flags, &h);
+        hit_builder(&h, &local, mb, w->flags);
     else
-        found = hit_mesh(mesh, &o, &d, w->tmin, w->tmax, w->flags, &h);
-    if (found)
+        hit_mesh(&h, &local, mesh, w->flags);
+    if (h.found)
         add_pick(w, visual, &h, world);
 }
 
@@ -572,19 +482,13 @@ static void walk_frame(struct walk *w, struct d3drm_frame *frame, const struct d
         return;
     if (!(frame->traversal_options & D3DRMFRAME_PICKENABLE))
         return;
-    mat_mul(&world, &frame->transform, parent_world);
+    d3drm_matrix_multiply_affine(&world, &frame->transform, parent_world);
     w->path[w->depth++] = &frame->IDirect3DRMFrame3_iface;
     for (i = 0; i < frame->nb_visuals; ++i)
         walk_visual(w, frame->visuals[i], &world);
     for (i = 0; i < frame->nb_children; ++i)
         walk_frame(w, unsafe_impl_from_IDirect3DRMFrame3(frame->children[i]), &world);
     --w->depth;
-}
-
-static int __cdecl pick_cmp(const void *a, const void *b)
-{
-    float x = ((const struct pick *)a)->t, y = ((const struct pick *)b)->t;
-    return x < y ? -1 : x > y ? 1 : 0;
 }
 
 /* insertion sort, stable, nearest first */
@@ -594,24 +498,20 @@ static void sort_picks(struct pick *p, SIZE_T n)
     for (i = 1; i < n; ++i)
     {
         struct pick x = p[i];
-        for (j = i; j > 0 && pick_cmp(&p[j - 1], &x) > 0; --j)
+        for (j = i; j > 0 && p[j - 1].t > x.t; --j)
             p[j] = p[j - 1];
         p[j] = x;
     }
 }
 
+/* the array of what was found, or NULL and nothing kept */
 static struct picked_array *walk_result(struct walk *w)
 {
     struct picked_array *a;
-    SIZE_T i;
 
     if (w->failed || !(a = calloc(1, sizeof(*a))))
     {
-        for (i = 0; i < w->count; ++i)
-        {
-            IUnknown_Release((IUnknown *)w->picks[i].visual);
-            IDirect3DRMFrameArray_Release(w->picks[i].frames);
-        }
+        release_picks(w->picks, w->count);
         free(w->picks);
         return NULL;
     }
@@ -624,21 +524,12 @@ static struct picked_array *walk_result(struct walk *w)
     return a;
 }
 
-static const struct d3drm_matrix ident =
-{
-    1.0f, 0.0f, 0.0f, 0.0f,
-    0.0f, 1.0f, 0.0f, 0.0f,
-    0.0f, 0.0f, 1.0f, 0.0f,
-    0.0f, 0.0f, 0.0f, 1.0f,
-};
-
 HRESULT d3drm_viewport_pick(struct d3drm_viewport *vp, LONG x, LONG y, IDirect3DRMPickedArray **visuals)
 {
-    struct d3drm_frame *camera, *scene;
-    IDirect3DRMFrame3 *c3;
+    struct d3drm_frame *camera;
     struct picked_array *a;
-    D3DRMVECTOR4D s;
-    D3DVECTOR p0, p1;
+    D3DRMVECTOR4D s = { x + 0.5f, y + 0.5f, 0.0f, 1.0f };
+    D3DVECTOR back;
     struct walk w;
     HRESULT hr;
 
@@ -649,32 +540,19 @@ HRESULT d3drm_viewport_pick(struct d3drm_viewport *vp, LONG x, LONG y, IDirect3D
         return D3DRMERR_BADOBJECT;
     if (x < (LONG)vp->x || y < (LONG)vp->y || x >= (LONG)(vp->x + vp->width) || y >= (LONG)(vp->y + vp->height))
         return D3DRMERR_BADVALUE;
-    if (FAILED(hr = IDirect3DRMFrame_QueryInterface(vp->camera, &IID_IDirect3DRMFrame3, (void **)&c3)))
-        return hr;
-    camera = unsafe_impl_from_IDirect3DRMFrame3(c3);
-    IDirect3DRMFrame3_Release(c3);
-    if (!camera)
+    if (!(camera = unsafe_impl_from_IDirect3DRMFrame(vp->camera)))
         return D3DRMERR_BADOBJECT;
-    for (scene = camera; scene->parent; scene = scene->parent)
-        ;
 
     /* the pixel's centre at the front and at the back clipping plane */
-    s.x = x + 0.5f;
-    s.y = y + 0.5f;
-    s.w = 1.0f;
-    s.z = 0.0f;
-    if (FAILED(hr = d3drm_viewport_inverse_transform(vp, &p0, &s)))
+    memset(&w, 0, sizeof(w));
+    if (FAILED(hr = d3drm_viewport_inverse_transform(vp, &w.ray.org, &s)))
         return hr;
     s.z = 1.0f;
-    if (FAILED(hr = d3drm_viewport_inverse_transform(vp, &p1, &s)))
+    if (FAILED(hr = d3drm_viewport_inverse_transform(vp, &back, &s)))
         return hr;
-
-    memset(&w, 0, sizeof(w));
-    w.org = p0;
-    w.dir = vsub(&p1, &p0);
-    w.tmin = 0.0f;
-    w.tmax = 1.0f;
-    walk_frame(&w, scene, &ident);
+    w.ray.dir = vsub(&back, &w.ray.org);
+    w.ray.tmax = 1.0f;
+    walk_frame(&w, d3drm_frame_scene(camera), &d3drm_identity);
     if (!(a = walk_result(&w)))
         return E_OUTOFMEMORY;
     *visuals = &a->IDirect3DRMPickedArray_iface;
@@ -692,60 +570,42 @@ HRESULT d3drm_frame_ray_pick(struct d3drm_frame *frame, struct d3drm_frame *refe
     if (!ray || !visuals)
         return D3DRMERR_BADVALUE;
     *visuals = NULL;
-    if (reference)
-        d3drm_frame_world(reference, &ref_world);
-    else
-        ref_world = ident;
-    if (frame->parent)
-        d3drm_frame_world(frame->parent, &parent);
-    else
-        parent = ident;
+    d3drm_frame_world(reference, &ref_world);
+    d3drm_frame_world(frame->parent, &parent);
 
     memset(&w, 0, sizeof(w));
-    xform_point(&w.org, &ray->dvPos, &ref_world);
-    xform_vector(&w.dir, &ray->dvDir, &ref_world);
-    w.tmin = 0.0f;
-    w.tmax = 1e30f;
+    d3drm_vector_transform_affine(&w.ray.org, &ray->dvPos, &ref_world);
+    d3drm_vector_rotate(&w.ray.dir, &ray->dvDir, &ref_world);
+    w.ray.tmax = 1e30f;
     w.flags = flags;
     walk_frame(&w, frame, &parent);
+    if (!(a = walk_result(&w)))
+        return E_OUTOFMEMORY;
 
-    if (flags & D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES)
+    if ((flags & D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES) && a->size > 1)
     {
         /* only the nearest */
-        sort_picks(w.picks, w.count);
-        for (i = 1; i < w.count; ++i)
-        {
-            IUnknown_Release((IUnknown *)w.picks[i].visual);
-            IDirect3DRMFrameArray_Release(w.picks[i].frames);
-        }
-        if (w.count > 1)
-            w.count = 1;
+        release_picks(a->picks + 1, a->size - 1);
+        a->size = 1;
     }
     /* positions and normals back to the reference's coordinates */
     d3drm_matrix_invert_affine(&inv, &ref_world);
-    for (i = 0; i < w.count; ++i)
+    for (i = 0; i < a->size; ++i)
     {
-        struct pick *p = &w.picks[i];
-        D3DVECTOR n;
-        float len;
-        xform_point(&p->desc.vPosition, &p->desc.vPosition, &inv);
-        xform_vector(&n, &p->desc.dvNormal, &inv);
-        len = sqrtf(vdot(&n, &n));
-        if (len > 0.0f)
-        {
-            n.x /= len; n.y /= len; n.z /= len;
-        }
+        D3DRMPICKDESC2 *d = &a->picks[i].desc;
+        d3drm_vector_transform_affine(&d->vPosition, &d->vPosition, &inv);
         if (flags & D3DRMRAYPICK_INTERPOLATENORMAL)
-            p->desc.dvNormal = n;
+        {
+            d3drm_vector_rotate(&d->dvNormal, &d->dvNormal, &inv);
+            vnormalize(&d->dvNormal);
+        }
         else
-            p->desc.dvNormal.x = p->desc.dvNormal.y = p->desc.dvNormal.z = 0.0f;
+            memset(&d->dvNormal, 0, sizeof(d->dvNormal));
         if (!(flags & D3DRMRAYPICK_INTERPOLATEUV))
-            p->desc.tu = p->desc.tv = 0.0f;
+            d->tu = d->tv = 0.0f;
         if (!(flags & D3DRMRAYPICK_INTERPOLATECOLOR))
-            p->desc.dcColor = 0;
+            d->dcColor = 0;
     }
-    if (!(a = walk_result(&w)))
-        return E_OUTOFMEMORY;
     *visuals = &a->IDirect3DRMPicked2Array_iface;
     return D3DRM_OK;
 }
