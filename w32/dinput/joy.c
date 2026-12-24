@@ -208,13 +208,3 @@ int joy_kinds(const struct dikind **list, int max)
     }
     return n;
 }
-
-/* GUID_Joystick is joystick 1 */
-const struct dikind *joy_by_guid(REFGUID g)
-{
-    if (!same_guid(g, &GUID_Joystick))
-        return NULL;
-    const struct dikind *list[2];
-    int n = joy_kinds(list, 2);
-    return n && list[0]->joy == 1 ? list[0] : NULL;
-}

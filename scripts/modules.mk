@@ -1,8 +1,8 @@
 # Short local iterations. Keep all compiler flags and prerequisites in mk/.
-MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d w16 sound registry shell serial
+MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d input w16 sound registry shell serial
 WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis dlls vxd
 SUITES := kernel dpmi $(WINDOWS_SUITES)
-BUILDS := kernel dpmi $(MODULES_WITH_TESTS) input wdm usb
+BUILDS := kernel dpmi $(MODULES_WITH_TESTS) wdm usb
 .PHONY: help test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
 
 help:
@@ -61,6 +61,7 @@ FILES_dosloop := DOSCYCLE.EXE COMCTL32.DLL OLE32.DLL MPR.DLL LZ32.DLL CTL3D32.DL
 FILES_ddraw := $(HAL_FILES) DXTEST.EXE
 FILES_ddraw-hal := $(HAL_FILES) W16BANK.DRV W16RECT.DRV W16HIGH.DRV VXDTEST.COM
 FILES_d3d := $(HAL_FILES) W16H555.DRV D3DIM.DLL D3D8.DLL D3D9.DLL D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE
+FILES_input := DINPUT.DLL DINPUT8.DLL WINMM.DLL DITEST.EXE
 # W16DLG's ApiTest opens W16MID by name through OpenDriver.
 FILES_w16 := $(INSTALL_FILES) W16HOST.DLL W16TEST.EXE W16TEST.DRV W16DLG.DLL W16FAIL.DLL W16MID.DRV W16APP.EXE W16RUN.EXE \
              COMCTL32.DLL WINMM.DLL VERSION.DLL LZ32.DLL DDRAW.DLL W16THAL.DLL drivers/SOUND/RWSB.DLL

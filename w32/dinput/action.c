@@ -8,23 +8,16 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "di.h"
 
-/* the object a device semantic names on d's kind, or -1 */
+/* the object a device semantic (DIKEYBOARD_*, DIMOUSE_*) names on d's
+ * kind, or -1 */
 static int semantic_obj(const struct didev *d, DWORD sem)
 {
-    DWORD dev = sem >> 24, ofs = sem & 0xFF, what = sem & 0x0000FF00u;
-    if (dev == 0x81 && d->k == &kind_keyboard) {
-        for (int i = 0; i < d->k->nobj; i++)
-            if (d->k->obj[i].ofs == ofs)
-                return i;
-    } else if (dev == 0x82 && d->k == &kind_mouse) {
-        for (int i = 0; i < d->k->nobj; i++) {
-            const struct diobj *o = &d->k->obj[i];
-            if (o->ofs != ofs)
-                continue;
-            if (what == 0x0400 ? (o->type & DIDFT_BUTTON) != 0 : (o->type & DIDFT_AXIS) != 0)
-                return i;
-        }
-    }
+    if (sem >> 24 != (d->k == &kind_keyboard ? 0x81u : d->k == &kind_mouse ? 0x82u : 0x100u))
+        return -1;
+    DWORD type = d->k == &kind_mouse && (sem & 0xFF00) != 0x0400 ? DIDFT_AXIS : DIDFT_BUTTON;
+    for (int i = 0; i < d->k->nobj; i++)
+        if (d->k->obj[i].ofs == (sem & 0xFF) && (d->k->obj[i].type & type))
+            return i;
     return -1;
 }
 
@@ -34,10 +27,8 @@ static int format_ok(const DIACTIONFORMATA *af)
            af->dwActionSize == sizeof(DIACTIONA) && (!af->dwNumActions || af->rgoAction);
 }
 
-HRESULT dev_build_action_map(struct didev *d, void *p, const void *user, DWORD flags, int wide)
+HRESULT dev_build_action_map(struct didev *d, DIACTIONFORMATA *af, DWORD flags)
 {
-    DIACTIONFORMATA *af = p;
-    (void)user; (void)wide;
     if (!d->k)
         return DIERR_NOTINITIALIZED;
     if (!format_ok(af))
@@ -70,10 +61,8 @@ HRESULT dev_build_action_map(struct didev *d, void *p, const void *user, DWORD f
 /* The program's data become one DWORD per action (dwDataSize bytes), the
  * buffer and axis range come from the format; uAppData goes with each
  * buffered event. */
-HRESULT dev_set_action_map(struct didev *d, void *p, const void *user, DWORD flags, int wide)
+HRESULT dev_set_action_map(struct didev *d, const DIACTIONFORMATA *af, DWORD flags)
 {
-    DIACTIONFORMATA *af = p;
-    (void)user; (void)wide;
     if (!d->k)
         return DIERR_NOTINITIALIZED;
     if (!format_ok(af) || af->dwDataSize < af->dwNumActions * 4)
@@ -107,10 +96,10 @@ HRESULT dev_set_action_map(struct didev *d, void *p, const void *user, DWORD fla
     HRESULT r = dev_set_format(d, &f);
     if (SUCCEEDED(r)) {
         for (int i = 0; i < d->k->nobj; i++) {
-            d->appdata[i] = (UINT_PTR)-1;
+            d->o[i].appdata = (UINT_PTR)-1;
             for (DWORD m = 0; m < n; m++)
-                if (d->ofs[i] == (int)of[m].dwOfs)
-                    d->appdata[i] = app[m];
+                if (d->o[i].ofs == (int)of[m].dwOfs)
+                    d->o[i].appdata = app[m];
         }
         DIPROPDWORD pd = { { sizeof pd, sizeof(DIPROPHEADER), 0, DIPH_DEVICE }, af->dwBufferSize };
         dev_set_prop(d, DIPROP_BUFFERSIZE, &pd.diph);
@@ -124,9 +113,8 @@ HRESULT dev_set_action_map(struct didev *d, void *p, const void *user, DWORD fla
     return r;
 }
 
-HRESULT di_enum_semantics(struct di *di, const void *user, void *p, void *cb, void *ref, DWORD flags, int wide)
+HRESULT di_enum_semantics(struct di *di, DIACTIONFORMATA *af, void *cb, void *ref, DWORD flags, int wide)
 {
-    DIACTIONFORMATA *af = p;
     if (!di->version)
         return DIERR_NOTINITIALIZED;
     if (!format_ok(af) || !cb)
@@ -141,15 +129,14 @@ HRESULT di_enum_semantics(struct di *di, const void *user, void *p, void *cb, vo
             use[m++] = list[i];
     for (int i = 0; i < m; i++) {
         void *dev;
-        if (FAILED(dev_create(di, use[i]->guid, wide, &dev, 1)))
+        if (FAILED(dev_create(di, use[i]->guid, wide, &dev)))
             continue;
         struct didev *d = ((struct iface *)dev)->obj;
-        HRESULT r = dev_build_action_map(d, af, user, 0, wide);
+        HRESULT r = dev_build_action_map(d, af, 0);
         union { DIDEVICEINSTANCEA a; DIDEVICEINSTANCEW w; } inst;
         di_instance(use[i], &inst, wide, 1, wide ? sizeof inst.w : sizeof inst.a);
         DWORD fl = r == DI_OK ? DIEDBS_MAPPEDPRI1 : 0;
-        BOOL go = wide ? ((LPDIENUMDEVICESBYSEMANTICSCBW)cb)(&inst.w, dev, fl, (DWORD)(m - i - 1), ref)
-                       : ((LPDIENUMDEVICESBYSEMANTICSCBA)cb)(&inst.a, dev, fl, (DWORD)(m - i - 1), ref);
+        BOOL go = ((semantics_cb)cb)(&inst, dev, fl, (DWORD)(m - i - 1), ref);
         dev_release(dev);
         if (go == DIENUM_STOP)
             break;
