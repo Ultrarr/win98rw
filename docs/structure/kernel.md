@@ -48,6 +48,7 @@
 | `winexec.c` | Windows programs that DOS programs in DOS windows run (INT 21h AX=4B00h of a PE or NE file, `START.COM`): the VM waits while its window starts the program (INT 2Fh AX=D910h-D913h, [cleanroom/winexec.md](../cleanroom/winexec.md)) |
 | `vmclip.c` | The clipboard of DOS programs (INT 2Fh AX=1700h-1709h): one copy for every DOS VM, which the DOS window shares with USER32's clipboard (INT 2Fh AX=D915h/D916h, [cleanroom/dosclip.md](../cleanroom/dosclip.md)) |
 | `fatfsd.c` | [FAT through IOS](../cleanroom/fatfsd.md) on a selected second drive, with the FAT code and open-file nodes shared with KFS |
+| `clock.c` | the files' clock: the RTC read once and counted on by `vtd_ms`, DOS and FAT time stamps, conversions between DOS times and FILETIMEs |
 | `lfn.c` | long file names for DOS programs: INT 21h AX=71xxh on the kernel's FAT drives and FSDs' drives, the 8.3 open and change of directory through DOS with a stub ([cleanroom/lfn.md](../cleanroom/lfn.md)) |
 | `subst.c` | SUBST drives: the directory each letter stands for, put in front of paths for `kfs.c`, `ifsmgr.c` and `lfn.c`; the changes USER32 tells the programs ([cleanroom/subst.md](../cleanroom/subst.md)); vendor API 480h |
 | `isofs.c` | the kernel's ISO 9660 and Joliet file system driver on IFSMgr's FSD interface, for CD-ROM drives served by IOS ([cleanroom/isofs.md](../cleanroom/isofs.md)): long names and 8.3 aliases, read only |

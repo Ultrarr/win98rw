@@ -19,6 +19,7 @@
  * Blocks are read through IOS (ios_vrp_io) on the volume's VRP; a few
  * recent ones are kept. */
 #include "kernel.h"
+#include "kfs.h"
 #include "ios.h"
 #include "ifsfsd.h"
 #include "ifs.h"
@@ -49,7 +50,7 @@ struct ivol {
     u32 start[MAX_TRACKS + 1];      /* where they start: blocks from 00:02:00 */
     u8 num[MAX_TRACKS], data[MAX_TRACKS];
 };
-static struct ivol vols[MAX_VOL];
+static struct ivol discs[MAX_VOL];
 static u32 gen_next = 1;
 
 static struct cblk {
@@ -104,7 +105,7 @@ static int rd(struct ivol *v, u32 lba, u32 n, void *buf)
 static int held(const struct ivol *v, u32 lba, u32 n, u8 *buf)
 {
     return v->used && ios_vrp_current(v->vrp) && !(v->vrp->event_flags & VRP_ef_media_uncertain) &&
-           isodisk_held((u32)(v - vols), lba * (BLK / 512), n * (BLK / 512), buf);
+           isodisk_held((u32)(v - discs), lba * (BLK / 512), n * (BLK / 512), buf);
 }
 
 /* Block lba into the disk cache, with up to `more` after it: 0, or -1 (in a
@@ -113,7 +114,7 @@ static int fetch(struct ivol *v, u32 lba, u32 more)
 {
     more = more < FETCH ? more : FETCH - 1;
     for (u32 i = 0; i < BLK / 512; i++)
-        if (isodisk_fetch((u32)(v - vols), lba * (BLK / 512) + i, (more + 1) * (BLK / 512) - 1 - i))
+        if (isodisk_fetch((u32)(v - discs), lba * (BLK / 512) + i, (more + 1) * (BLK / 512) - 1 - i))
             return -1;
     return 0;
 }
@@ -148,8 +149,6 @@ static const u8 *block_of(struct ivol *v, u32 lba, u32 more)
 
 static const u8 *block(struct ivol *v, u32 lba) { return block_of(v, lba, 0); }
 
-static u32 le32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
-
 /* ------------------------------------------------------------- names */
 
 static u16 up(u16 c)
@@ -181,8 +180,8 @@ static u32 dos_stamp(const u8 *t)
 
 static void decode(const struct ivol *v, const u8 *r, struct rec *e)
 {
-    e->extent = le32(r + 2);
-    e->size = e->len = le32(r + 10);
+    e->extent = rd32(r + 2);
+    e->size = e->len = rd32(r + 10);
     e->datetime = dos_stamp(r + 18);
     e->attr = 0x01 | (r[25] & 2 ? 0x10 : 0) | (r[25] & 1 ? 0x02 : 0);
     u32 len = r[32], n = 0;
@@ -261,8 +260,6 @@ static int ueq(const u16 *a, const u16 *b)
 }
 
 /* --------------------------------------------------------- audio discs */
-
-u32 atapi_toc(u32 i, void *buf, u32 len);   /* ata.c (kfs.h has other names of this file's) */
 
 /* the drive's table of contents (READ TOC, Red Book addresses): 0, or -1 */
 static int read_toc(struct ivol *v)
@@ -471,12 +468,6 @@ struct srch {
     u16 pat[66];
 };
 
-static int fail(struct ioreq *ir, int e)
-{
-    ir->error = (s16)e;
-    return e;
-}
-
 static int f_read(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
@@ -494,7 +485,7 @@ static int f_read(struct ioreq *ir)
         return 0;
     }
     if (n && !bounce && !(bounce = heap_alloc(RUN * BLK, 0)))
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     while (done < n) {
         u32 at = pos + done, s = at / BLK, o = at % BLK, k;
         u32 nb = (o + (n - done) + BLK - 1) / BLK;
@@ -503,14 +494,14 @@ static int f_read(struct ioreq *ir)
         if (nb == 1) {
             const u8 *b = block(f->v, f->extent + s);
             if (!b)
-                return fail(ir, E_READ);
+                return fsd_fail(ir, E_READ);
             k = BLK - o;
             if (k > n - done)
                 k = n - done;
             memcpy((u8 *)ir->data + done, b + o, k);
         } else {
             if (!held(f->v, f->extent + s, nb, bounce) && rd(f->v, f->extent + s, nb, bounce))
-                return fail(ir, E_READ);
+                return fsd_fail(ir, E_READ);
             k = nb * BLK - o;
             if (k > n - done)
                 k = n - done;
@@ -592,7 +583,7 @@ int isofs_peek(u32 rh, const u8 *pp, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *do
     for (u32 c = 0, m; ncopy && c < n; c += m) {
         u32 at = pos + c, o = at % 512;
         u8 s[512];
-        if (!isodisk_held((u32)(v - vols), e.extent * (BLK / 512) + at / 512, 1, s))
+        if (!isodisk_held((u32)(v - discs), e.extent * (BLK / 512) + at / 512, 1, s))
             return E_READ;
         m = 512 - o < n - c ? 512 - o : n - c;
         memcpy(buf + c, s + o, m);
@@ -609,7 +600,7 @@ int isofs_peek(u32 rh, const u8 *pp, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *do
 
 u64 isodisk_sectors(u32 i)
 {
-    return i < MAX_VOL && vols[i].used ? (u64)vols[i].blocks * (BLK / 512) : 0;
+    return i < MAX_VOL && discs[i].used ? (u64)discs[i].blocks * (BLK / 512) : 0;
 }
 
 int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write)
@@ -617,7 +608,7 @@ int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write)
     static u8 one[BLK];             /* a block of which only some sectors are wanted */
     if (write || lba + n > isodisk_sectors(i))
         return -1;
-    struct ivol *v = &vols[i];
+    struct ivol *v = &discs[i];
     u8 *p = buf;
     u32 s = (u32)lba;
     while (n) {
@@ -639,7 +630,7 @@ int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write)
 
 int isodisk_probe(u32 vol, u32 lba, u32 n)
 {
-    struct ivol *v = &vols[vol];
+    struct ivol *v = &discs[vol];
     int i = ios_drive_atapi(v->drive);
     u32 b = lba / (BLK / 512), k = (lba + n + BLK / 512 - 1) / (BLK / 512) - b;
     /* a disc that may be another one is looked at first (rd) */
@@ -659,7 +650,7 @@ int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size)
     if ((f->extent & CDA) || ios_drive_atapi(f->v->drive) < 0 || !f->size || f->extent >= f->v->blocks ||
         (f->size + BLK - 1) / BLK > f->v->blocks - f->extent)
         return -1;
-    *i = (u32)(f->v - vols);
+    *i = (u32)(f->v - discs);
     *lba = f->extent * (BLK / 512);
     *size = f->size;
     return 0;
@@ -667,7 +658,7 @@ int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size)
 
 const u16 *isofs_label(u32 rh) { return ((struct ivol *)rh)->label; }
 
-static int f_write(struct ioreq *ir) { return fail(ir, E_ACC); }
+static int f_write(struct ioreq *ir) { return fsd_fail(ir, E_ACC); }
 
 static int f_seek(struct ioreq *ir)
 {
@@ -684,12 +675,6 @@ static int f_close(struct ioreq *ir)
     return 0;
 }
 
-static int f_ok(struct ioreq *ir)
-{
-    (void)ir;
-    return 0;
-}
-
 static int f_times(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
@@ -697,25 +682,18 @@ static int f_times(struct ioreq *ir)
         ir->aux2 = f->datetime;
         return 0;
     }
-    return fail(ir, E_ACC);
-}
-
-static void ft(u32 *dst, u32 dt)
-{
-    u64 t = ifs_dos_to_ft(dt);
-    dst[0] = (u32)t;
-    dst[1] = (u32)(t >> 32);
+    return fsd_fail(ir, E_ACC);
 }
 
 static int f_enum(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
     if (ir->flags != ENUMH_GETFILEINFO)
-        return fail(ir, 1);
+        return fsd_fail(ir, 1);
     struct byhandle *b = (struct byhandle *)ir->data;
     memset(b, 0, sizeof *b);
     b->attr = f->attr;
-    ft(b->wtime, f->datetime);
+    fsd_time(b->wtime, f->datetime);
     b->ctime[0] = b->atime[0] = b->wtime[0];
     b->ctime[1] = b->atime[1] = b->wtime[1];
     b->serial = f->v->drive;
@@ -727,20 +705,8 @@ static int f_enum(struct ioreq *ir)
 
 static const struct hndlmisc file_misc = {
     IFS_VERSION, IFS_REVISION, 8,
-    { (u32)f_seek, (u32)f_close, (u32)f_ok, (u32)f_ok, (u32)f_times, 0, 0, (u32)f_enum },
+    { (u32)f_seek, (u32)f_close, (u32)fsd_ok, (u32)fsd_ok, (u32)f_times, 0, 0, (u32)f_enum },
 };
-
-/* the attributes searched for (low byte) and those that must be there
- * (the next byte), as FAT has them */
-static int attr_ok(u32 want, u32 have)
-{
-    u32 mm = (want >> 8) & 0x3F;
-    if (((mm & have) ^ mm) & 0x3F)
-        return 0;
-    if ((have & 0x08) && !(want & 0x08))
-        return 0;
-    return !(have & 0x16 & ~want);
-}
 
 struct fctx { struct srch *s; u32 idx; struct w32find *fd; };
 
@@ -750,18 +716,17 @@ static int find_one(struct rec *e, const u16 *alias, void *ctx)
     if (c->idx++ < c->s->next)
         return 0;
     c->s->next++;
-    if (!attr_ok(c->s->attr, e->attr))
+    if (!fsd_attr_ok(c->s->attr, e->attr))
         return 0;
     u16 upn[66];
     for (u32 k = 0; k <= e->n; k++)
         upn[k] = up(e->name[k]);
-    if (!ifs_meta_match(c->s->pat, upn, UFLG_NT | UFLG_META) &&
-        !(alias[0] && ifs_meta_match(c->s->pat, alias, UFLG_NT | UFLG_META)))
+    if (!fsd_match(c->s->pat, upn, alias))
         return 0;
     struct w32find *fd = c->fd;
     memset(fd, 0, sizeof *fd);
     fd->attr = e->attr;
-    ft(fd->wtime, e->datetime);
+    fsd_time(fd->wtime, e->datetime);
     fd->ctime[0] = fd->atime[0] = fd->wtime[0];
     fd->ctime[1] = fd->atime[1] = fd->wtime[1];
     fd->size_lo = e->size;
@@ -776,7 +741,7 @@ static int find_next(struct ioreq *ir)
     struct srch *s = (struct srch *)ir->fh;
     if (!s->label_done) {
         s->label_done = 1;
-        if ((s->attr & 0x08) && s->v->label[0] && attr_ok(s->attr, 0x08)) {
+        if ((s->attr & 0x08) && s->v->label[0] && fsd_attr_ok(s->attr, 0x08)) {
             struct w32find *fd = (struct w32find *)ir->data;
             memset(fd, 0, sizeof *fd);
             fd->attr = 0x09;
@@ -787,20 +752,9 @@ static int find_next(struct ioreq *ir)
     struct fctx c = { s, 0, (struct w32find *)ir->data };
     int r = walk_dir(s->v, s->extent, s->size, find_one, &c);
     if (r < 0)
-        return fail(ir, E_NOTREADY);
-    return r ? 0 : fail(ir, E_NOMORE);
+        return fsd_fail(ir, E_NOTREADY);
+    return r ? 0 : fsd_fail(ir, E_NOMORE);
 }
-
-static int find_close(struct ioreq *ir)
-{
-    heap_free((void *)ir->fh);
-    return 0;
-}
-
-static const struct hndlmisc find_misc = {
-    IFS_VERSION, IFS_REVISION, 8,
-    { 0, (u32)find_close, 0, 0, 0, 0, 0, 0 },
-};
 
 /* ------------------------------------------------------ volume functions */
 
@@ -810,18 +764,18 @@ static int v_open(struct ioreq *ir)
     struct rec e;
     int k = lookup(v, (const u8 *)ir->ppath, 0xFFFF, &e);
     if (k == E_FNF && (ir->options & 0x10))
-        return fail(ir, E_ACC);     /* nothing is created on a CD */
+        return fsd_fail(ir, E_ACC);     /* nothing is created on a CD */
     if (k)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (*(const u16 *)ir->ppath <= 4 || (e.attr & 0x10))
-        return fail(ir, E_ACC);     /* a directory */
+        return fsd_fail(ir, E_ACC);     /* a directory */
     if ((ir->options & 0xF) != 1)
-        return fail(ir, (ir->options & 0xF) ? E_ACC : 0x50);    /* replace: no; create new: it is there */
+        return fsd_fail(ir, (ir->options & 0xF) ? E_ACC : 0x50);    /* replace: no; create new: it is there */
     if (ir->flags & 3)              /* ACCESS_READONLY only */
-        return fail(ir, E_ACC);
+        return fsd_fail(ir, E_ACC);
     struct fil *f = heap_alloc(sizeof *f, 1);
     if (!f)
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     f->v = v;
     f->extent = e.extent;
     f->size = e.size;
@@ -843,37 +797,31 @@ static int v_findopen(struct ioreq *ir)
 {
     struct ivol *v = (struct ivol *)ir->rh;
     const u8 *pp = (const u8 *)ir->ppath;
-    u32 last = *(const u16 *)(pp + 2), total = *(const u16 *)pp;
+    u32 last = *(const u16 *)(pp + 2);
     struct rec d;
     int k = lookup(v, pp, last, &d);
     if (k == E_NOTREADY)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (k || !(d.attr & 0x10))
-        return fail(ir, E_PNF);
+        return fsd_fail(ir, E_PNF);
     struct srch *s = heap_alloc(sizeof *s, 1);
     if (!s)
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     s->v = v;
     s->extent = d.extent;
     s->size = d.len;
     s->attr = ir->length & 0xFFFF;
     s->label_done = last > 4;       /* the label is in the root only */
-    if (last < total) {
-        u32 n = (*(const u16 *)(pp + last) - 2) / 2;
-        if (n > 65)
-            n = 65;
-        memcpy(s->pat, pp + last + 2, 2 * n);
-    } else
-        s->pat[0] = '*';
+    fsd_pattern(pp, s->pat, 65);
     struct hndlfunc *h = (struct hndlfunc *)ir->aux1;
     h->read = (u32)find_next;
     h->write = 0;
-    h->misc = (u32)&find_misc;
+    h->misc = (u32)&fsd_find_misc;
     ir->fh = (u32)s;
     if (find_next(ir)) {
         int e = ir->error == E_NOTREADY ? E_NOTREADY : E_FNF;
         heap_free(s);
-        return fail(ir, e);
+        return fsd_fail(ir, e);
     }
     return 0;
 }
@@ -884,24 +832,24 @@ static int v_attrib(struct ioreq *ir)
     struct rec e;
     int k = lookup(v, (const u8 *)ir->ppath, 0xFFFF, &e);
     if (k)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (ir->flags == GET_ATTRIBUTES) {
         ir->length = e.attr;
         return 0;
     }
-    return fail(ir, E_ACC);
+    return fsd_fail(ir, E_ACC);
 }
 
 static int v_dir(struct ioreq *ir)
 {
     struct ivol *v = (struct ivol *)ir->rh;
     if (ir->flags != 2)             /* CHECK_DIR; making or removing one: no */
-        return fail(ir, E_ACC);
+        return fsd_fail(ir, E_ACC);
     struct rec e;
     int k = lookup(v, (const u8 *)ir->ppath, 0xFFFF, &e);
     if (k == E_NOTREADY)
-        return fail(ir, k);
-    return !k && (e.attr & 0x10) ? 0 : fail(ir, E_PNF);
+        return fsd_fail(ir, k);
+    return !k && (e.attr & 0x10) ? 0 : fsd_fail(ir, E_PNF);
 }
 
 static int v_diskinfo(struct ioreq *ir)
@@ -917,7 +865,7 @@ static int v_diskinfo(struct ioreq *ir)
 static int v_query(struct ioreq *ir)
 {
     if (ir->options != 2)
-        return fail(ir, 1);
+        return fsd_fail(ir, 1);
     static const u16 name[] = { 'C', 'D', 'F', 'S', 0 };
     if (ir->data && ir->length >= sizeof name)
         memcpy((void *)ir->data, name, sizeof name);
@@ -931,30 +879,42 @@ static int v_query(struct ioreq *ir)
 static int v_disconnect(struct ioreq *ir)
 {
     struct ivol *v = (struct ivol *)ir->rh;
-    isodisk_gone((u32)(v - vols));
+    isodisk_gone((u32)(v - discs));
     v->used = 0;
     return 0;
 }
 
-static int v_denied(struct ioreq *ir) { return fail(ir, E_ACC); }
-static int v_nofunc(struct ioreq *ir) { return fail(ir, 1); }
+static int v_denied(struct ioreq *ir) { return fsd_fail(ir, E_ACC); }
 
 static const struct volfunc volfuncs = {
     IFS_VERSION, IFS_REVISION, 15,
-    { (u32)v_denied, (u32)v_dir, (u32)v_attrib, (u32)f_ok, (u32)v_diskinfo, (u32)v_open, (u32)v_denied,
-      (u32)v_nofunc, (u32)v_query, (u32)v_disconnect, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
-      (u32)v_findopen, (u32)v_nofunc },
+    { (u32)v_denied, (u32)v_dir, (u32)v_attrib, (u32)fsd_ok, (u32)v_diskinfo, (u32)v_open, (u32)v_denied,
+      (u32)fsd_nofunc, (u32)v_query, (u32)v_disconnect, (u32)fsd_nofunc, (u32)fsd_nofunc, (u32)fsd_nofunc,
+      (u32)v_findopen, (u32)fsd_nofunc },
 };
 
 int isofs_is(const void *vf) { return vf == &volfuncs; }
 
 /* -------------------------------------------------------------- mounting */
 
+/* the type of the ISO 9660 volume descriptor in block b (255: the last
+ * one), or -1 if it is none */
+static int desc_type(const u8 *b)
+{
+    return b[1] == 'C' && b[2] == 'D' && b[3] == '0' && b[4] == '0' && b[5] == '1' ? b[0] : -1;
+}
+
+/* a supplementary descriptor with Joliet's names (UCS-2, by its escape sequence) */
+static int is_joliet(const u8 *b)
+{
+    return b[0] == 2 && b[88] == '%' && b[89] == '/' && (b[90] == '@' || b[90] == 'C' || b[90] == 'E');
+}
+
 static struct ivol *vol_new(void)
 {
     for (u32 i = 0; i < MAX_VOL; i++)
-        if (!vols[i].used)
-            return &vols[i];
+        if (!discs[i].used)
+            return &discs[i];
     return NULL;
 }
 
@@ -962,10 +922,10 @@ static struct ivol *vol_new(void)
 static int known(struct ioreq *ir, const struct ivol *v)
 {
     for (u32 i = 0; i < MAX_VOL; i++)
-        if (vols[i].used && vols[i].drive == v->drive && vols[i].desc == v->desc &&
-            vols[i].sum[0] == v->sum[0] && vols[i].sum[1] == v->sum[1]) {
-            ir->rh = (u32)vols[i].vrp;
-            return fail(ir, ERROR_IFSVOL_EXISTS);
+        if (discs[i].used && discs[i].drive == v->drive && discs[i].desc == v->desc &&
+            discs[i].sum[0] == v->sum[0] && discs[i].sum[1] == v->sum[1]) {
+            ir->rh = (u32)discs[i].vrp;
+            return fsd_fail(ir, ERROR_IFSVOL_EXISTS);
         }
     return 0;
 }
@@ -1004,10 +964,10 @@ static int iso_mount(struct ioreq *ir)
         return 0;
     struct vrp *vr = (struct vrp *)ir->aux1;
     if (!vr || vr->block_size != BLK || !ios_drive_cd(ir->aux2))
-        return fail(ir, 1);
+        return fsd_fail(ir, 1);
     struct ivol *v = vol_new();
     if (!v)
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     memset(v, 0, sizeof *v);
     v->vrp = vr;
     v->drive = ir->aux2;
@@ -1016,7 +976,7 @@ static int iso_mount(struct ioreq *ir)
     int e = 1;                      /* not ISO 9660 */
     for (u32 lba = 16; lba < 16 + 32; lba++) {
         const u8 *b = block(v, lba);
-        if (!b || b[1] != 'C' || b[2] != 'D' || b[3] != '0' || b[4] != '0' || b[5] != '1') {
+        if (!b || desc_type(b) < 0) {
             e = b ? 1 : E_NOTREADY;
             pvd = 0;
             break;
@@ -1025,22 +985,22 @@ static int iso_mount(struct ioreq *ir)
             break;
         if (b[0] == 1 && !pvd)
             pvd = lba;
-        if (b[0] == 2 && !svd && b[88] == '%' && b[89] == '/' && (b[90] == '@' || b[90] == 'C' || b[90] == 'E'))
+        if (!svd && is_joliet(b))
             svd = lba;
     }
     if (!pvd)
-        return cda_mount(ir, v) ? fail(ir, e) : ir->error;
+        return cda_mount(ir, v) ? fsd_fail(ir, e) : ir->error;
     const u8 *b = block(v, svd ? svd : pvd);
-    if (!b || (u32)(b[128] | b[129] << 8) != BLK)
-        return fail(ir, 1);         /* logical blocks of 2048 bytes only */
+    if (!b || rd16(b + 128) != BLK)
+        return fsd_fail(ir, 1);         /* logical blocks of 2048 bytes only */
     v->desc = svd ? svd : pvd;
     sums(b, v->sum);
     if (known(ir, v))
         return ir->error;
     v->joliet = svd != 0;
-    v->blocks = le32(b + 80);
-    v->root = le32(b + 156 + 2);
-    v->rootlen = le32(b + 156 + 10);
+    v->blocks = rd32(b + 80);
+    v->root = rd32(b + 156 + 2);
+    v->rootlen = rd32(b + 156 + 10);
     u32 n = 0;
     if (v->joliet)
         for (u32 i = 0; i + 1 < 32; i += 2)
@@ -1062,8 +1022,8 @@ static int iso_mount(struct ioreq *ir)
 static struct ivol *drive_vol(u32 d)
 {
     for (u32 i = 0; i < MAX_VOL; i++)
-        if (vols[i].used && vols[i].drive == d && ios_vrp_current(vols[i].vrp))
-            return &vols[i];
+        if (discs[i].used && discs[i].drive == d && ios_vrp_current(discs[i].vrp))
+            return &discs[i];
     return NULL;
 }
 
@@ -1111,15 +1071,14 @@ void isofs_probe_blocks(u32 d, u32 lba, u32 n)
 u32 iso_serial(struct vrp *vr)
 {
     for (u32 i = 0; i < MAX_VOL; i++)
-        if (vols[i].used && vols[i].vrp == vr)
-            return vols[i].sum[0];
+        if (discs[i].used && discs[i].vrp == vr)
+            return discs[i].sum[0];
     u32 sum[2] = { 0 };
     u8 *b = heap_alloc(BLK, 0);
     for (u32 lba = 16; b && lba < 16 + 32; lba++) {
-        if (ios_vrp_io(vr, lba, 1, b, 0) || b[1] != 'C' || b[2] != 'D' || b[3] != '0' || b[4] != '0' ||
-            b[5] != '1' || b[0] == 255)
+        if (ios_vrp_io(vr, lba, 1, b, 0) || desc_type(b) < 0 || b[0] == 255)
             break;
-        int joliet = b[0] == 2 && b[88] == '%' && b[89] == '/' && (b[90] == '@' || b[90] == 'C' || b[90] == 'E');
+        int joliet = is_joliet(b);
         if (joliet || (b[0] == 1 && !sum[0]))
             sums(b, sum);
         if (joliet)

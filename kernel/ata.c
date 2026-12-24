@@ -536,7 +536,6 @@ static struct req {
 } rq;
 
 u32 ata_read_at;                    /* vtd_ms: the last read of a disk began */
-u32 ata_irqs, ata_lost, ata_bg;     /* statistics: interrupts, lost ones, background writes */
 u16 ata_lines;                      /* the IRQs the kernel took for its channels */
 volatile u8 ata_waiting;            /* a request waits with interrupts on (vm_irq_kernel) */
 
@@ -903,7 +902,6 @@ static int wait_req(void)
                     rq.ready_at = now ? now : 1;
                 } else if (now - rq.ready_at >= LOST_MS) {
                     struct chan *c = &chans[rq.ch];
-                    ata_lost++;
                     if (++c->lost == 3) {
                         kprintf("ata: IRQ %u does not come: channel %x polled from now on\n", c->irq,
                                 io_of(rq.ch));
@@ -968,7 +966,6 @@ void ata_watch(void)
     if (!rq.async || !rq.d || rq.result != 1 || vtd_ms_seen() - rq.since < 5 * LOST_MS)
         return;
     if (would_interrupt()) {
-        ata_lost++;
         ata_quiesce();
     } else if (vtd_ms_seen() - rq.since > WAIT_MS) {
         no_answer();
@@ -1068,7 +1065,6 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf)
         reap();                     /* failed at once: told as any other end */
         return 0;
     }
-    ata_bg++;
     return 0;
 }
 
@@ -1124,7 +1120,6 @@ int ata_irq(u32 irq, int in_vm)
     if (rq.result == 1 && rq.ch == ch && rq.by_irq) {
         if (step()) {
             chans[ch].irqs++;
-            ata_irqs++;
             rq.since = vtd_ms();
             rq.ready_at = 0;
         }
