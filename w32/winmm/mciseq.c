@@ -56,6 +56,14 @@ static struct seq {
     WAVEHDR wh;
 } seq[MAX_MCI];
 
+/* from the process's heap, not WINMM's shared one: it goes with the process */
+static void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), 0, n); }
+static void release(void *p)
+{
+    if (p)
+        HeapFree(GetProcessHeap(), 0, p);
+}
+
 static struct seq *dev(MCIDEVICEID id)
 {
     for (int i = 0; i < MAX_MCI; i++)
@@ -132,7 +140,7 @@ static MCIERROR parse(struct seq *s)
         return MCIERR_INVALID_FILE;
     at += 8 + be32(p + at + 4);
     u32 cap = n / 2 + 16;
-    s->ev = mem_alloc_raw(cap * sizeof *s->ev);
+    s->ev = alloc(cap * sizeof *s->ev);
     if (!s->ev)
         return MCIERR_OUT_OF_MEMORY;
     s->nev = 0;
@@ -179,7 +187,7 @@ static MCIERROR parse(struct seq *s)
                 /* sent with its F0; the length sits between: keep a copy */
                 e.kind = E_SYSEX;
                 e.msg = sl + 1;
-                u8 *c = mem_alloc_raw(sl + 1);
+                u8 *c = alloc(sl + 1);
                 if (!c)
                     continue;
                 c[0] = 0xF0;
@@ -206,16 +214,16 @@ static MCIERROR parse(struct seq *s)
             s->len = tick;
         at = end;
     }
-    struct ev *tmp = mem_alloc_raw(s->nev * sizeof *tmp + 1);
+    struct ev *tmp = alloc(s->nev * sizeof *tmp + 1);
     if (!tmp)
         return MCIERR_OUT_OF_MEMORY;
     sort(s->ev, tmp, s->nev);
-    mem_free(tmp);
+    release(tmp);
     /* the tempo map */
     u32 nt = 1;
     for (u32 i = 0; i < s->nev; i++)
         nt += s->ev[i].kind == E_TEMPO;
-    s->tm = mem_alloc_raw(nt * sizeof *s->tm);
+    s->tm = alloc(nt * sizeof *s->tm);
     if (!s->tm)
         return MCIERR_OUT_OF_MEMORY;
     s->tm[0] = (struct tempo){ 0, 500000, 0 };
@@ -308,10 +316,10 @@ static void unload(struct seq *s)
     if (s->ev)
         for (u32 i = 0; i < s->nev; i++)
             if (s->ev[i].kind == E_SYSEX)
-                mem_free((void *)(UINT_PTR)s->ev[i].aux);
-    mem_free(s->ev);
-    mem_free(s->tm);
-    mem_free(s->data);
+                release((void *)(UINT_PTR)s->ev[i].aux);
+    release(s->ev);
+    release(s->tm);
+    release(s->data);
     s->ev = NULL;
     s->tm = NULL;
     s->data = NULL;
@@ -352,7 +360,7 @@ static MCIERROR load(struct seq *s, const char *path)
     if (f == INVALID_HANDLE_VALUE)
         return MCIERR_FILE_NOT_FOUND;
     DWORD n = GetFileSize(f, NULL), got = 0;
-    s->data = n != INVALID_FILE_SIZE && n ? mem_alloc_raw(n) : NULL;
+    s->data = n != INVALID_FILE_SIZE && n ? alloc(n) : NULL;
     if (!s->data || !ReadFile(f, s->data, n, &got, NULL) || got != n) {
         CloseHandle(f);
         unload(s);
@@ -402,7 +410,7 @@ static void close_stream(struct seq *s)
     midiStreamStop(st);
     midiOutUnprepareHeader((HMIDIOUT)st, &s->hdr, sizeof s->hdr);
     midiStreamClose(st);
-    mem_free(s->buf);
+    release(s->buf);
     s->buf = NULL;
 }
 
@@ -505,7 +513,7 @@ static MCIERROR play(struct seq *s, u32 from, u32 to)
             continue;
         size += 12 + (e->kind == E_SYSEX ? (e->msg + 3) & ~3u : 0);
     }
-    s->buf = mem_alloc_raw(size);
+    s->buf = alloc(size);
     if (!s->buf)
         return MCIERR_OUT_OF_MEMORY;
     u8 *o = s->buf;
@@ -530,7 +538,7 @@ static MCIERROR play(struct seq *s, u32 from, u32 to)
     MMRESULT r = midiStreamOpen(&s->st, &id, 1, (DWORD_PTR)seq_cb, (DWORD_PTR)s, CALLBACK_FUNCTION);
     if (r) {
         s->st = NULL;
-        mem_free(s->buf);
+        release(s->buf);
         s->buf = NULL;
         return r == MMSYSERR_ALLOCATED ? MCIERR_SEQ_PORT_INUSE : MCIERR_SEQ_NOMIDIPRESENT;
     }
