@@ -722,6 +722,13 @@ does for pictures. Not started:
   processes and threads start and end), `RegisterSystemThread` and
   `RegisterTasklist` (its shell and task list), `WNDPROC_CALLBACK` (the
   address of a thunk to 16-bit window procedures)
+- [x] Done (#766): small errors the refactoring found, as SE answers:
+  [strftime, StrToInt and streams in memory](../testing/win32.md#strftime-strtoint-and-streams-in-memory),
+  [GetDeviceID](../directx/dsound.md#capture), MCI's codes for files it
+  cannot read, WDM drivers with a missing import, CD reads into planar
+  video memory
+- [ ] `LockFile` and `UnlockFile` do nothing: SE refuses reads and writes
+  of a locked range through another handle
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0
