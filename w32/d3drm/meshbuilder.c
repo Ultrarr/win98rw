@@ -1421,8 +1421,11 @@ static HRESULT WINAPI d3drm_mesh_builder3_AddFaces(IDirect3DRMMeshBuilder3 *ifac
         return E_OUTOFMEMORY;
     if (normal_count)
     {
+        /* of unit length, as on Windows 98 SE (AddNormal and SetNormal keep theirs) */
         memcpy(mesh_builder->normals + n0, normals, normal_count * sizeof(*normals));
         mesh_builder->nb_normals = n0 + normal_count;
+        for (SIZE_T i = n0; i < mesh_builder->nb_normals; ++i)
+            D3DRMVectorNormalize(&mesh_builder->normals[i]);
     }
 
     /* the face data keeps its 0 at the end */
@@ -1987,6 +1990,7 @@ HRESULT d3drm_mesh_builder_create(struct d3drm_mesh_builder **mesh_builder, IDir
     object->d3drm = d3drm;
     object->quality = D3DRMRENDER_GOURAUD;
     object->color = 0xffffffff;
+    object->perspective = TRUE;
     IDirect3DRM_AddRef(object->d3drm);
 
     d3drm_object_init(&object->obj, classname);
