@@ -1988,6 +1988,31 @@ static void turn_and_view_test(void)
     stop = 1;
     WaitForSingleObject(higher, INFINITE);
     CloseHandle(higher);
+
+    /* one that computes there, while a third thread wakes all the time: it
+     * lost the rest of its turn to that one. Percent, the best of three. */
+    LONG part = 0;
+    HANDLE pair[2];
+    stop = 0;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    for (int i = 0; i < 2; i++)
+        pair[i] = CreateThread(NULL, 0, th_prio, (LPVOID)i, 0, NULL);
+    SetThreadPriority(pair[0], THREAD_PRIORITY_BELOW_NORMAL);
+    for (int round = 0; round < 3; round++) {
+        LONG low = prio_spins[0], all = low + prio_spins[1];
+        for (DWORD from = GetTickCount(); GetTickCount() - from < 400; )
+            Sleep(4);
+        low = prio_spins[0] - low;
+        all = prio_spins[0] + prio_spins[1] - all;
+        low = MulDiv(low, 100, all);
+        if (low > part)
+            part = low;
+    }
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    stop = 1;
+    WaitForMultipleObjects(2, pair, TRUE, INFINITE);
+    CloseHandle(pair[0]);
+    CloseHandle(pair[1]);
     ((UINT (WINAPI *)(UINT))(void *)GetProcAddress(mm, "timeEndPeriod"))(1);
     FreeLibrary(mm);
     say("W32TEST: ten signals of a busy thread, answered within 5 ms: ");
@@ -2000,6 +2025,11 @@ static void turn_and_view_test(void)
     say(" ms\r\n");
     if (below > 400)
         fail(160, "a thread below the priority of a busy one hardly runs");
+    say("W32TEST: percent of the CPU one level below a busy thread: ");
+    say_num(part, 1);
+    say("\r\n");
+    if (part < 24)
+        fail(161, "a thread below a busy one loses its turns to one that wakes");
     say("W32TEST: ten sleeps of 10 ms next to two busy threads: ");
     say_num(best, 1);
     say(" ms\r\n");

@@ -4965,12 +4965,14 @@ What a thread that computes all the time gets of the CPU, in percent of what bot
 
 | Levels below | Busy threads | Main | Now | SE | Without, now | SE |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1 | 1 | 0 | 22 | 36 | 21 | 33 |
+| 1 | 1 | 0 | 33 | 36 | 20 to 41 | 33 |
 | 2 | 1 | 0 | 9 | 10 | 101 | 167 |
 | 4 | 1 | 0 | 2 | 3 | 301 | 353 |
 | 7 | 1 | 0 | 1 | 1 | 609 | 605 |
-| 1 | 2 | 0 | 10 | 7 | 101 | 233 |
-| 1 | 2 that wait for each other | 0 | 34 | 17 | 23 | 130 |
+| 1 | 2 | 0 | 10 | 7 | 80 to 100 | 233 |
+| 1 | 2 that wait for each other | 0 | 17 | 17 | 53 to 60 | 130 |
+
+The rows with one level below are those of [H08f](#the-rest-of-a-turn).
 
 - **The rule.** When a quantum ends, or a thread starts to wait, a ready thread of a lower priority may have a turn of 10 ms. For each ms that it ran of it, it then waits
   2 ms one level below, 10 two levels below, 10 more for each further level, 60 at most; next to n busy threads n² times as long. A thread that hardly computes owes
@@ -4981,7 +4983,21 @@ What a thread that computes all the time gets of the CPU, in percent of what bot
 - **New threads** start 1.3 ms after `CreateThread` on average, 3.5 at most (main 8.7 and 19, SE 4 to 6 and 16): as a thread whose time has come, once its maker had the CPU for 5 ms.
   One of a lower priority after 9 (main not within 0.5 s, SE 23 to 31).
 - **Unchanged:** the shares of 67 CPUSHARE cases, the gaps and times of WNDGAP and GDIGAP, and `scripts/bench.sh` on the 486 (within 3%, the same memory).
-- **Left.** One level below, a thread that computes gets 22% where SE gives 36: a third thread that wakes ends its turn early. Next to two busy threads that wait for each other it gets more than on SE. Open as [H08f](plan/win32.md#system-dll-preemption).
+
+#### The rest of a turn
+
+[H08f](plan/win32.md#system-dll-preemption), main `e170141` against the change, same machine and probe, eight runs, 24 December 2026, `h08f` in [the numbers](bench/lowprio.json).
+One level below a busy thread, one that computes got 22% of the CPU, on SE 34 to 36: a third thread that woke took the CPU, and the rest of the turn was lost.
+Its turns lasted 4.7 ms on average, now 8.2.
+
+- **An interrupted turn goes on** when the thread that took the CPU waits again, unless that one ran for 20 ms or more. The parts add up in what the thread owes.
+- **Two busy threads that wait for each other** are never both ready, so they counted as one: 34%, on SE 17. A turn that begins when one of them waits now costs 3 ms more
+  for each ms: 17%, and two levels below 7% (SE 7). One that only sleeps or waits for input is not such a thread.
+- **Who counts as busy.** A thread whose wait has just ended does not. With the longer turns one such thread at the wrong moment made the next turn up to 0.9 s late.
+- **A sleeper** that waits again within 1 ms owes nothing, also when the clock went on by one meanwhile.
+- **The other levels** keep their shares: 9% two levels below, 2 to 3% four, 1% from seven on. Next to a busy thread one level above normal, a normal one gets 29% (main 21, SE 32 to 35).
+- **Unchanged:** SIGNALS with the start of new threads (LOWPRIO: 1.3 ms on average, SE 4 to 6), CPUSHARE, WNDGAP and GDIGAP within the spread between runs of one build, and `scripts/bench.sh` on the 486
+  (all within 2% but the boot time, which varies more than that between runs of one build).
 
 ### Pictures of 8 bits on deeper surfaces
 
