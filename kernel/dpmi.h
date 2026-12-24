@@ -102,6 +102,8 @@ struct ct {
     u32 ahead_ms;                   /* what it has run, less its share of the time since (ct_ahead) */
     u32 ahead_at;                   /* vtd_ms_seen() up to which that share is counted */
     u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
+    u32 low;                        /* it runs although one of a higher priority is ready (ct_low_turn): ms to wait for each ms, else 0 */
+    u32 low_due;                    /* no such turn again before this, by vtd_ms_seen() */
     u32 as;
     struct regs regs;
     u8 fpu[FPU_IMG] __attribute__((aligned(16)));
@@ -157,6 +159,7 @@ struct dpmi_host {
     u8 ct_idle;                     /* the running thread waits as nobody else can run (318h gave 1) */
     u32 nheld;                      /* threads interrupted before the end of their quantum so far (ct_preempt) */
     u32 nsignals;                   /* threads woken by a signal so far (ct_signal) */
+    u32 low_ms;                     /* when one of a lower priority last had its turn (ct_low_turn) */
     u32 ct_since;                   /* vtd_ms() when the running thread's quantum began */
     u32 ct_from;                    /* vtd_ms() of the last switch, handed over or not */
     u32 vcalls;                     /* vendor calls 300h-31Fh so far (the watchdog) */

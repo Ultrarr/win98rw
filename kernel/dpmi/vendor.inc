@@ -120,6 +120,7 @@ static void as_vendor_call(struct regs *r)
         t->state = CT_RUN;
         t->prio = H->cts[H->ct_cur].prio;     /* KERNEL32 sets it (31Dh) */
         t->ran_ms = vtd_ms_seen();
+        t->fresh = t->ask = 1;          /* it begins as one whose time has come (ct_early) */
         if (n >= H->ct_top)
             H->ct_top = n + 1;
         r->ebx = n;
@@ -336,6 +337,8 @@ static void as_vendor_call(struct regs *r)
     }
     case W98RW_THREAD_SET_PRIORITY:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
+        if (H->cts[a].prio != r->ecx)
+            H->cts[a].low_due = vtd_ms_seen();  /* what it owed was for the old one */
         H->cts[a].prio = (u8)r->ecx;
         r->eax = 0;
         return;

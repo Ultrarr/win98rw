@@ -137,12 +137,13 @@ DISKBG += LOADGAP:loadgap FLUSHGAP:flushgap WRITESPD:writespd CALLGAP:callgap
 # scripts/wndgap.sh PROBE=NAME. Pauses of window operations (WNDGAP) and of
 # drawing (GDIGAP); how the processor is divided between programs
 # (CPUSHARE); how soon a thread runs that waits for a busy one's signal
-# (SIGNALS); time and pixels of InvertRect and DrawFocusRect (INVPROBE);
+# (SIGNALS), and one of a lower priority than a busy one (LOWPRIO); time and
+# pixels of InvertRect and DrawFocusRect (INVPROBE);
 # time of DrawText (TEXTTIME), of a window with a picture of what is below
 # (SAVETIME), of a list view (LVTIME), of paths, curves and regions
 # (CURVTIME); checksums of random drawing, the same on two builds of GDI32
 # (DRAWSUM)
-DISKBG += WNDGAP:wndgap GDIGAP:gdigap CPUSHARE:cpushare SIGNALS:signals INVPROBE:invprobe \
+DISKBG += WNDGAP:wndgap GDIGAP:gdigap CPUSHARE:cpushare SIGNALS:signals LOWPRIO:lowprio INVPROBE:invprobe \
 	TEXTTIME:texttime SAVETIME:savetime CURVTIME:curvtime DRAWSUM:drawsum
 $(foreach p,$(DISKBG),$(eval $(call diskbg,$(word 1,$(subst :, ,$p)),$(word 2,$(subst :, ,$p)))))
 $(eval $(call diskbg,LVTIME,lvtime,,comctl32))
