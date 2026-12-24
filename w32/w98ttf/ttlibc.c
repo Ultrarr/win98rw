@@ -3,15 +3,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stddef.h>
 
-void *memchr(const void *s, int c, size_t n)
-{
-    const unsigned char *p = s;
-    for (; n; n--, p++)
-        if (*p == (unsigned char)c)
-            return (void *)p;
-    return NULL;
-}
-
 int strcmp(const char *a, const char *b)
 {
     while (*a && *a == *b)
@@ -27,43 +18,6 @@ int strncmp(const char *a, const char *b, size_t n)
     return 0;
 }
 
-char *strcpy(char *d, const char *s)
-{
-    char *r = d;
-    while ((*d++ = *s++))
-        ;
-    return r;
-}
-
-char *strcat(char *d, const char *s)
-{
-    char *r = d;
-    while (*d)
-        d++;
-    strcpy(d, s);
-    return r;
-}
-
-char *strncpy(char *d, const char *s, size_t n)
-{
-    char *r = d;
-    for (; n && *s; n--)
-        *d++ = *s++;
-    for (; n; n--)
-        *d++ = 0;
-    return r;
-}
-
-char *strrchr(const char *s, int c)
-{
-    const char *r = NULL;
-    do
-        if (*s == (char)c)
-            r = s;
-    while (*s++);
-    return (char *)r;
-}
-
 char *strstr(const char *h, const char *n)
 {
     if (!*n)
@@ -76,29 +30,6 @@ char *strstr(const char *h, const char *n)
             return (char *)h;
     }
     return NULL;
-}
-
-long strtol(const char *s, char **end, int base)
-{
-    long v = 0;
-    int neg = 0;
-    while (*s == ' ' || *s == '\t')
-        s++;
-    if (*s == '-' || *s == '+')
-        neg = *s++ == '-';
-    if ((!base || base == 16) && s[0] == '0' && (s[1] | 32) == 'x')
-        s += 2, base = 16;
-    if (!base)
-        base = *s == '0' ? 8 : 10;
-    for (;; s++) {
-        int d = *s >= '0' && *s <= '9' ? *s - '0' : (*s | 32) >= 'a' && (*s | 32) <= 'z' ? (*s | 32) - 'a' + 10 : 99;
-        if (d >= base)
-            break;
-        v = v * base + d;
-    }
-    if (end)
-        *end = (char *)s;
-    return neg ? -v : v;
 }
 
 /* a shell sort: FreeType sorts a few short tables */

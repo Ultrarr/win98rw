@@ -372,7 +372,7 @@ EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
         int ok = 0;
         if (bm && indexed) {
             struct surf *s = obj_get(bm, O_BITMAP)->u.bmp;
-            int pitch = ((w * bpp + 31) / 32) * 4;
+            int pitch = dib_pitch(w, bpp);
             for (int y = 0; y < ht; y++) {
                 const u8 *from = (const u8 *)p + off + (ht - 1 - y) * pitch;
                 for (int x = 0; x < w; x++) {
@@ -1678,15 +1678,19 @@ static void pal_place(struct gpal *p)
     p->map_gen = screen_pal_gen;
 }
 
-/* the place of the entry nearest to r g b, the first on a tie */
-static u32 pal_nearest(const struct gpal *p, const u8 *slot, int r, int g, int b)
+/* the entry of p nearest to c, the first of equals */
+static u32 pal_entry(const struct gpal *p, COLORREF c)
 {
+    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c), best = 0;
     u32 bd = ~0u;
-    int best = 0;
     for (int i = 0; i < p->n && bd; i++) {
-        int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
-        u32 d = (u32)(dr * dr + dg * dg + db * db);
-        if (d < bd) { bd = d; best = slot[i]; }
+        int dg = g - p->e[i].peGreen;
+        u32 d = (u32)(dg * dg);
+        if (d >= bd)
+            continue;
+        int dr = r - p->e[i].peRed, db = b - p->e[i].peBlue;
+        d += (u32)(dr * dr + db * db);
+        if (d < bd) { bd = d; best = i; }
     }
     return (u32)best;
 }
@@ -1741,7 +1745,7 @@ static u32 pal_index(const struct dc *d, COLORREF c, int table)
     if (table) {        /* its colours are matched as they are */
         u32 *last = (u32 *)(*map + 32768 + 4096) + table_hash(c &= 0xFFFFFF);
         if ((*last & 0xFFFFFF) != c)
-            *last = c | pal_nearest(p, slot, r, g, b) << 24;
+            *last = c | (u32)slot[pal_entry(p, c)] << 24;
         return *last >> 24;
     }
     u8 *ok = *map + 32768;
@@ -1750,7 +1754,7 @@ static u32 pal_index(const struct dc *d, COLORREF c, int table)
     /* Windows 98 SE (PALPROBE /B): the nearest entry of the logical
      * palette alone, never a static colour, by plain distance from the
      * middle of the colour's 15-bit cell; the first entry on a tie */
-    u32 best = pal_nearest(p, slot, (r & 0xF8) | 4, (g & 0xF8) | 4, (b & 0xF8) | 4);
+    u32 best = slot[pal_entry(p, (c & 0xF8F8F8) | 0x040404)];
     (*map)[key] = (u8)best;
     ok[key >> 3] |= (u8)(1 << (key & 7));
     return best;
@@ -1758,23 +1762,6 @@ static u32 pal_index(const struct dc *d, COLORREF c, int table)
 
 u32 pal_screen_index(const struct dc *d, COLORREF c) { return pal_index(d, c, 0); }
 u32 pal_table_index(const struct dc *d, COLORREF c) { return pal_index(d, c & 0xFFFFFF, 1); }
-
-/* the entry of p nearest to c, the first of equals */
-static u32 pal_entry(const struct gpal *p, COLORREF c)
-{
-    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c), best = 0;
-    u32 bd = ~0u;
-    for (int i = 0; i < p->n && bd; i++) {
-        int dg = g - p->e[i].peGreen;
-        u32 d = (u32)(dg * dg);
-        if (d >= bd)
-            continue;
-        int dr = r - p->e[i].peRed, db = b - p->e[i].peBlue;
-        d += (u32)(dr * dr + db * db);
-        if (d < bd) { bd = d; best = i; }
-    }
-    return (u32)best;
-}
 
 static const struct gpal *dc_palette(const struct dc *d)
 {
@@ -1794,7 +1781,7 @@ void pal_view(const struct dc *d, RGBQUAD *q)
     pal_place(p);
     for (int i = 0; i < p->n; i++)
         if (p->own[i])
-            q[p->slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+            q[p->slot[i]] = pe_quad(p->e[i]);
 }
 
 /* What a stretch of such a bitmap onto itself makes of its indexes in d:
@@ -1822,7 +1809,7 @@ int pal_colors(const struct dc *d, RGBQUAD *q, int most)
 {
     const struct gpal *p = dc_palette(d);
     for (int i = 0; i < p->n && p->n <= most; i++)
-        q[i] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+        q[i] = pe_quad(p->e[i]);
     return p->n;
 }
 
@@ -1911,7 +1898,7 @@ static UINT realize_behind(struct gpal *p)
         p->bg_slot[i] = slot[i];
         if (own[i]) {
             claimed[slot[i]] = 1;
-            q[slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+            q[slot[i]] = pe_quad(p->e[i]);
         }
     }
     pal_load(q);
@@ -1945,7 +1932,7 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     memset(claimed, 0, sizeof claimed);
     for (int i = 0; i < p->n; i++)
         if (p->own[i])
-            claimed[p->slot[i]] = 1, q[p->slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+            claimed[p->slot[i]] = 1, q[p->slot[i]] = pe_quad(p->e[i]);
     pal_load(q);
     p->map_gen = screen_pal_gen;    /* only its own entries changed, no static colour */
     pal_cur = d->pal;
@@ -2076,7 +2063,7 @@ EXPORT BOOL WINAPI AnimatePalette(HPALETTE h, UINT first, UINT n, const PALETTEE
             continue;
         *o = e[k];
         if (hw && p->own[first + k])
-            q[p->slot[first + k]] = (RGBQUAD){ e[k].peBlue, e[k].peGreen, e[k].peRed, 0 };
+            q[p->slot[first + k]] = pe_quad(e[k]);
     }
     mem_free(p->map15);
     p->map15 = NULL;

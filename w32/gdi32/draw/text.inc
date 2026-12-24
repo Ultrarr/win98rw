@@ -151,7 +151,7 @@ static inline u32 ink(u32 p, u32 m, u32 f4) { return ((p ^ f4) & m) ^ f4; }
 /* n rows of eight glyph pixels (one byte of col each, cut to the columns
  * in cm) in the color f4 on an 8-bit surface: two masked dword writes
  * per row, xm turns the glyph bits into byte masks */
-static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, int n, u32 cm, u32 f4)
+static inline __attribute__((always_inline)) void glyph8_rows(u8 *o, int pitch, const u8 *col, int n, u32 cm, u32 f4)
 {
     do {
         u32 bits = *col++ & cm;
@@ -163,6 +163,14 @@ static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, in
         o += pitch;
     } while (--n);
 }
+
+static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, int n, u32 cm, u32 f4)
+{
+    glyph8_rows(o, pitch, col, n, cm, f4);
+}
+
+/* the columns of a glyph byte that are the glyph's, w wide from there on */
+static inline u32 byte_cols(int w) { return w >= 8 ? 0xFF : (0xFF00u >> w) & 0xFF; }
 
 /* The pixels of a glyph byte (bit 7 leftmost) at q in the colour f on a 16
  * or 32-bit surface, or on the display driver's 8-bit screen: a store for each pixel with ink, no read (reading the
@@ -225,7 +233,7 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
         if (a < b) {
             const u8 *col = gt->bits[c] + a;
             u8 *o = t->org + a * t->pitch + x;
-            u32 cm = w >= 8 ? 0xFF : (0xFF00u >> w) & 0xFF, f4 = t->f4;
+            u32 cm = byte_cols(w), f4 = t->f4;
             int k = b - a, pitch = t->pitch;
             if (!f4)                    /* black, as most text is: one AND does it */
                 do {
@@ -237,17 +245,9 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
                     o += pitch;
                 } while (--k);
             else
-                do {
-                    u32 bits = *col++ & cm;
-                    if (bits) {
-                        u32 p0 = *(u32 *)o, p1 = *(u32 *)(o + 4);
-                        *(u32 *)o = ink(p0, xm[bits][0], f4);
-                        *(u32 *)(o + 4) = ink(p1, xm[bits][1], f4);
-                    }
-                    o += pitch;
-                } while (--k);
+                glyph8_rows(o, pitch, col, k, cm, f4);
             for (int c0 = 8; c0 < w; c0 += 8)
-                glyph8(t->org + a * pitch + x + c0, pitch, gt->bits[c] + c0 / 8 * t->h + a, b - a, w - c0 >= 8 ? 0xFF : (0xFF00u >> (w - c0)) & 0xFF, f4);
+                glyph8(t->org + a * pitch + x + c0, pitch, gt->bits[c] + c0 / 8 * t->h + a, b - a, byte_cols(w - c0), f4);
         }
         x += gt->adv[c] + t->extra;
     }
@@ -284,7 +284,7 @@ static inline __attribute__((always_inline)) int textw_at(const struct t8 *t, co
             const u8 *col = gt->bits[c] + a;
             u8 *o = t->org + a * t->pitch + x * bypp;
             for (; w > 0; w -= 8, col += t->h, o += 8 * bypp) {
-                u32 cm = w >= 8 ? 0xFF : (0xFF00u >> w) & 0xFF;
+                u32 cm = byte_cols(w);
                 if (bypp == 3)
                     ink24(o, t->pitch, col, b - a, cm, &t->f24);
                 else
@@ -320,8 +320,8 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
     struct surf *sf = d->s;
     u32 f4 = (u8)fg * 0x01010101u;
     for (int c0 = 0; c0 < w; c0 += 8) {
-        int px = gx + c0, cw = imin(8, w - c0);
-        u32 cm = (0xFF00u >> cw) & 0xFF;
+        int px = gx + c0;
+        u32 cm = byte_cols(w - c0);
         if (px < e->left) {
             if (e->left - px >= 8)
                 continue;

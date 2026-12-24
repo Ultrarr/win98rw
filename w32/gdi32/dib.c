@@ -48,7 +48,7 @@ static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npa
         return NULL;
     own_forget();
     s->w = w; s->h = h; s->bpp = bpp;
-    s->pitch = ((w * bpp + 31) / 32) * 4;
+    s->pitch = dib_pitch(w, bpp);
     u32 len = (u32)(s->pitch * h);
     s->owned = 1;
     s->bits = fill == BITS_SECTION ? section_bits(len, &s->owned) : fill == BITS_RAW ? mem_alloc_raw(len) : mem_alloc(len);
@@ -100,20 +100,16 @@ int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT 
     const BITMAPINFOHEADER *h = &bmi->bmiHeader;
     memset(s, 0, sizeof *s);
     own_forget();
-    int w = h->biWidth, ht = h->biHeight;
-    if (h->biSize == sizeof(BITMAPCOREHEADER)) {
-        const BITMAPCOREHEADER *c = (const void *)h;
-        w = c->bcWidth; ht = c->bcHeight;
-        s->bpp = c->bcBitCount;
-    } else
-        s->bpp = h->biBitCount;
-    if (w <= 0 || !ht || (h->biSize != sizeof(BITMAPCOREHEADER) && h->biCompression != BI_RGB && h->biCompression != BI_BITFIELDS))
+    const BITMAPCOREHEADER *core = h->biSize == sizeof *core ? (const void *)h : NULL;
+    const int w = core ? core->bcWidth : h->biWidth, ht = core ? core->bcHeight : h->biHeight;
+    s->bpp = core ? core->bcBitCount : h->biBitCount;
+    if (w <= 0 || !ht || (!core && h->biCompression != BI_RGB && h->biCompression != BI_BITFIELDS))
         return 0;
     if (s->bpp != 1 && s->bpp != 4 && s->bpp != 8 && s->bpp != 16 && s->bpp != 24 && s->bpp != 32)
         return 0;
     s->w = w;
     s->h = ht < 0 ? -ht : ht;
-    int pitch = ((w * s->bpp + 31) / 32) * 4;
+    int pitch = dib_pitch(w, s->bpp);
     if (ht < 0) {
         s->pitch = pitch;
         s->bits = (u8 *)bits;
@@ -124,21 +120,18 @@ int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT 
     const u8 *ct = (const u8 *)h + h->biSize;
     s->plain = s->bpp == 1;
     if (s->bpp <= 8) {
-        int n = h->biSize != sizeof(BITMAPCOREHEADER) && h->biClrUsed ? (int)h->biClrUsed : 1 << s->bpp;
+        int n = !core && h->biClrUsed ? (int)h->biClrUsed : 1 << s->bpp;
         if (n > 256) n = 256;
         s->npal = n;
         for (int i = 0; i < n; i++) {
             if (usage == DIB_PAL_COLORS) {
                 u16 idx = ((const u16 *)ct)[i];
                 struct gobj *o = d ? obj_get(d->pal, O_PAL) : NULL;
-                if (o && idx < o->u.pal->n) {
-                    s->pal[i].rgbRed = o->u.pal->e[idx].peRed;
-                    s->pal[i].rgbGreen = o->u.pal->e[idx].peGreen;
-                    s->pal[i].rgbBlue = o->u.pal->e[idx].peBlue;
-                }
-            } else if (h->biSize == sizeof(BITMAPCOREHEADER)) {
-                s->pal[i].rgbBlue = ct[i * 3]; s->pal[i].rgbGreen = ct[i * 3 + 1]; s->pal[i].rgbRed = ct[i * 3 + 2];
-            } else
+                if (o && idx < o->u.pal->n)
+                    s->pal[i] = pe_quad(o->u.pal->e[idx]);
+            } else if (core)
+                s->pal[i] = (RGBQUAD){ ct[i * 3], ct[i * 3 + 1], ct[i * 3 + 2], 0 };
+            else
                 s->pal[i] = ((const RGBQUAD *)ct)[i];
         }
     } else {
@@ -263,8 +256,6 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
         return NULL;
     s->is_dib = 1;
     s->plain = t.plain;
-    s->pal_is_screen = 0;
-    if (t.bpp <= 8) { s->npal = t.npal; memcpy(s->pal, t.pal, sizeof t.pal); surf_colors(s); }
     s->rmask = t.rmask; s->gmask = t.gmask; s->bmask = t.bmask;
     s->bih = bmi->bmiHeader;
     s->bih.biSizeImage = (DWORD)(s->pitch * s->h);
@@ -632,7 +623,7 @@ static int dib_fits(const struct surf *b, const BITMAPINFO *bmi)
     int core = h->biSize == sizeof(BITMAPCOREHEADER);
     const BITMAPCOREHEADER *c = (const void *)h;
     int w = core ? c->bcWidth : h->biWidth, ht = core ? c->bcHeight : h->biHeight, bpp = core ? c->bcBitCount : h->biBitCount;
-    return b->h >= (ht < 0 ? -ht : ht) && (b->w == w || (b->w * b->bpp + 15) / 16 * 2 == (w * bpp + 31) / 32 * 4);
+    return b->h >= (ht < 0 ? -ht : ht) && (b->w == w || (b->w * b->bpp + 15) / 16 * 2 == dib_pitch(w, bpp));
 }
 
 EXPORT_TURN int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage)
@@ -809,7 +800,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         hd->biPlanes = 1;
         hd->biBitCount = (WORD)b->bpp;
         hd->biCompression = BI_RGB;
-        hd->biSizeImage = (DWORD)(((b->w * b->bpp + 31) / 32) * 4 * b->h);
+        hd->biSizeImage = (DWORD)(dib_pitch(b->w, b->bpp) * b->h);
         hd->biClrUsed = 0;
         return b->h;
     }
@@ -834,7 +825,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
     if (!bits) {        /* the colours above, and the size the program allocates by */
         int w = !core && hd->biWidth ? iabs(hd->biWidth) : b->w, ht = !core && hd->biHeight ? iabs(hd->biHeight) : b->h;
         if (!core && (hd->biCompression == BI_RGB || hd->biCompression == BI_BITFIELDS))
-            hd->biSizeImage = (DWORD)(((w * bpp + 31) / 32) * 4 * ht);
+            hd->biSizeImage = (DWORD)(dib_pitch(w, bpp) * ht);
         return b->h;
     }
     if (!core) {
@@ -950,7 +941,7 @@ EXPORT HBITMAP WINAPI W98RW_GdiPicture(int w, int h)
     if (!s)
         return NULL;
     s->w = w; s->h = h; s->bpp = screen.bpp;
-    s->pitch = ((w * s->bpp + 31) / 32) * 4;
+    s->pitch = dib_pitch(w, s->bpp);
     s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
     if (s->bpp == 8) {
         s->npal = 256;

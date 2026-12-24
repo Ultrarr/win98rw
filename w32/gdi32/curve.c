@@ -102,6 +102,23 @@ static void radial(const struct ell *e, int x, int y, double *px, double *py)
     *py = e->cy + dy * k;
 }
 
+/* the parameter of the ellipse (gdi_pseudo) at (x, y) on it */
+static double ell_at(const struct ell *e, double x, double y)
+{
+    return gdi_pseudo((x - e->cx) / (e->a > 0 ? e->a : 1), -(y - e->cy) / (e->b > 0 ? e->b : 1));
+}
+
+/* how far (x, y) is from the parameter ps, [0, 4) */
+static double ell_off(const struct ell *e, double ps, int cw, double x, double y)
+{
+    double pk = ell_at(e, x, y), off = cw ? ps - pk : pk - ps;
+    while (off < 0)
+        off += 4;
+    while (off >= 4)
+        off -= 4;
+    return off;
+}
+
 /* the arc of the ellipse in l,t,r,b from the radial (x1,y1) to (x2,y2)
  * in the DC's arc direction: its points, start and end included */
 static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2,
@@ -115,9 +132,7 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
     radial(&e, x2, y2, &ex, &ey);
     int cw = d->arcdir == AD_CLOCKWISE;
     /* angles as the parameter of the ellipse, counterclockwise on screen */
-    double a = e.a > 0 ? e.a : 1, bb = e.b > 0 ? e.b : 1;
-    double ps = gdi_pseudo((sx - e.cx) / a, -(sy - e.cy) / bb);
-    double pe = gdi_pseudo((ex - e.cx) / a, -(ey - e.cy) / bb);
+    double ps = ell_at(&e, sx, sy), pe = ell_at(&e, ex, ey);
     double span = cw ? ps - pe : pe - ps;
     while (span <= 0)
         span += 4;                  /* the same point twice: the whole ellipse */
@@ -128,12 +143,7 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
     double best = 5;
     int first = 0;
     for (int k = 0; k < e.n; k++) {
-        double pk = gdi_pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
-        double off = cw ? ps - pk : pk - ps;
-        while (off < 0)
-            off += 4;
-        while (off >= 4)
-            off -= 4;
+        double off = ell_off(&e, ps, cw, xs[k], ys[k]);
         if (off > 0 && off < best) {
             best = off;
             first = k;
@@ -141,12 +151,7 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
     }
     for (int i = 0; i < e.n && n < max - 1; i++) {
         int k = cw ? (first - i + e.n) % e.n : (first + i) % e.n;
-        double pk = gdi_pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
-        double off = cw ? ps - pk : pk - ps;
-        while (off < 0)
-            off += 4;
-        while (off >= 4)
-            off -= 4;
+        double off = ell_off(&e, ps, cw, xs[k], ys[k]);
         if (off <= 0 || off >= span)
             break;
         out[n].x = round_(xs[k]);
@@ -167,10 +172,10 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
  * the outline stays inside it */
 static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b, int ring)
 {
-    struct gobj *o = obj_get(d->pen, O_PEN);
-    if (!o || o->u.pen.style != PS_INSIDEFRAME)
+    const struct pen *p = cur_pen(d);
+    if (!p || p->style != PS_INSIDEFRAME)
         return;
-    int w = pen_width(d, &o->u.pen), a = w / 2, c = ring ? a : w - a;
+    int w = pen_width(d, p), a = w / 2, c = ring ? a : w - a;
     if (w <= 1)
         return;
     int sx = (*r < *l) ? -1 : 1, sy = (*b < *t) ? -1 : 1;
@@ -190,15 +195,15 @@ struct ring_arc { POINT *ring; const u16 *edge; int n, i, m; POINT c; RECT q; };
 
 static int thin_pen(struct dc *d)
 {
-    struct gobj *o = obj_get(d->pen, O_PEN);
-    return o && o->u.pen.style != PS_NULL && pen_width(d, &o->u.pen) <= 1;
+    const struct pen *p = cur_pen(d);
+    return p && p->style != PS_NULL && pen_width(d, p) <= 1;
 }
 
 /* a wide pen of CreatePen: the outline pixels joined as a polyline */
 static int ring_pen(struct dc *d)
 {
-    struct gobj *o = obj_get(d->pen, O_PEN);
-    return o && o->u.pen.style != PS_NULL && !o->u.pen.ext;
+    const struct pen *p = cur_pen(d);
+    return p && p->style != PS_NULL && !p->ext;
 }
 
 /* The outline pixel at the radial through (x, y). It passes between two
@@ -306,8 +311,8 @@ static void ring_poly(struct stroke *s, const POINT *ring, int n, int k0, int m,
 
 static int styled(struct dc *d)
 {
-    struct gobj *o = obj_get(d->pen, O_PEN);
-    return o && o->u.pen.style >= PS_DASH && o->u.pen.style <= PS_DASHDOTDOT;
+    const struct pen *p = cur_pen(d);
+    return p && p->style >= PS_DASH && p->style <= PS_DASHDOTDOT;
 }
 
 /* a styled arc: from the start pixel to the end pixel, without that one */
@@ -417,6 +422,17 @@ static int no_radial(struct dc *d, int l, int t, int r, int b, int x1, int y1, i
     return (lx(d, x1) == cx && ly(d, y1) == cy) || (lx(d, x2) == cx && ly(d, y2) == cy);
 }
 
+/* the arc of a thin pen of d or of a wide one; with_end: with its last pixel */
+static void ring_outline(struct dc *d, struct stroke *s, const struct ring_arc *ra, int thin, int with_end)
+{
+    if (!thin)
+        ring_wide(s, ra);
+    else if (styled(d))
+        ring_styled_arc(s, ra);
+    else
+        ring_draw(s, ra, with_end);
+}
+
 /* Pie and Chord: the brush, then the arc and the lines from its ends to
  * the centre or to each other */
 static void sector(HDC h, struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2, int pie, int program)
@@ -434,13 +450,7 @@ static void sector(HDC h, struct dc *d, int l, int t, int r, int b, int x1, int 
     if (d && stroke_begin(d, &s)) {
         s.t = &w;
         POINT from = ra.ring[ra.i], to = ra.ring[(ra.i + ra.m) % ra.n];
-        if (!thin) {
-            ring_wide(&s, &ra);
-        } else if (styled(d)) {
-            ring_styled_arc(&s, &ra);
-        } else {
-            ring_draw(&s, &ra, 1);
-        }
+        ring_outline(d, &s, &ra, thin, 1);
         if (pie) {
             stroke_seg(&s, to.x, to.y, ra.c.x, ra.c.y);
             stroke_seg(&s, ra.c.x, ra.c.y, from.x, from.y);
@@ -456,40 +466,30 @@ EXPORT_TURN BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, i
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d)
-        return FALSE;
-    if (d->path_open)
+    if (!d || d->path_open)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ARC, l, t, r, b, x1, y1, x2, y2), Arc(h, l, t, r, b, x1, y1, x2, y2));
     if (no_radial(d, l, t, r, b, x1, y1, x2, y2))
         return FALSE;
-    struct ring_arc ra;
-    if (thin_pen(d)) {
+    const int thin = thin_pen(d);
+    if (!thin)
+        inside_frame(d, &l, &t, &r, &b, ring_pen(d));
+    if (thin || ring_pen(d)) {
+        struct ring_arc ra;
         struct stroke s;
-        if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
-            if (stroke_begin(d, &s)) {
-                if (styled(d))
-                    ring_styled_arc(&s, &ra);
-                else
-                    ring_draw(&s, &ra, 0);
-            }
-            mem_free(ra.ring);
-        }
-        return TRUE;
-    }
-    inside_frame(d, &l, &t, &r, &b, ring_pen(d));
-    if (ring_pen(d)) {
-        struct stroke s;
-        if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
-            if (stroke_begin(d, &s)) {
-                struct turns w;
+        struct turns w;
+        if (!ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra))
+            return TRUE;
+        if (stroke_begin(d, &s)) {
+            if (!thin) {
                 turns_init(&w, h, d, turn_);
                 s.t = &w;
-                ring_wide(&s, &ra);
-                stroke_end(&s);
             }
-            mem_free(ra.ring);
+            ring_outline(d, &s, &ra, thin, 0);
+            if (!thin)
+                stroke_end(&s);
         }
+        mem_free(ra.ring);
         return TRUE;
     }
     POINT p[ARCMAX];
@@ -528,34 +528,29 @@ BOOL gdi_arcto(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2
     return PolylineTo(h, p, (DWORD)n);  /* a line from the current position to its start */
 }
 
+static BOOL pie_chord(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2, int pie, int program)
+{
+    struct dc *d = dc_get(h);
+    if (!d || d->path_open)
+        return FALSE;
+    MF_AGAIN(d, mf_op(d, pie ? MFO_PIE : MFO_CHORD, l, t, r, b, x1, y1, x2, y2),
+             pie_chord(h, l, t, r, b, x1, y1, x2, y2, pie, 0));
+    if (no_radial(d, l, t, r, b, x1, y1, x2, y2))
+        return FALSE;
+    sector(h, d, l, t, r, b, x1, y1, x2, y2, pie, program);
+    return TRUE;
+}
+
 EXPORT_TURN BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
     GDI_TURN;
-    struct dc *d = dc_get(h);
-    if (!d)
-        return FALSE;
-    if (d->path_open)
-        return FALSE;
-    MF_AGAIN(d, mf_op(d, MFO_PIE, l, t, r, b, x1, y1, x2, y2), Pie(h, l, t, r, b, x1, y1, x2, y2));
-    if (no_radial(d, l, t, r, b, x1, y1, x2, y2))
-        return FALSE;
-    sector(h, d, l, t, r, b, x1, y1, x2, y2, 1, turn_);
-    return TRUE;
+    return pie_chord(h, l, t, r, b, x1, y1, x2, y2, 1, turn_);
 }
 
 EXPORT_TURN BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
     GDI_TURN;
-    struct dc *d = dc_get(h);
-    if (!d)
-        return FALSE;
-    if (d->path_open)
-        return FALSE;
-    MF_AGAIN(d, mf_op(d, MFO_CHORD, l, t, r, b, x1, y1, x2, y2), Chord(h, l, t, r, b, x1, y1, x2, y2));
-    if (no_radial(d, l, t, r, b, x1, y1, x2, y2))
-        return FALSE;
-    sector(h, d, l, t, r, b, x1, y1, x2, y2, 0, turn_);
-    return TRUE;
+    return pie_chord(h, l, t, r, b, x1, y1, x2, y2, 0, turn_);
 }
 
 /* sin and cos of any angle (radians), by small steps from 0 */
@@ -650,17 +645,14 @@ EXPORT_TURN BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int 
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d)
-        return FALSE;
-    if (d->path_open)
+    if (!d || d->path_open)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ROUNDRECT, l, t, r, b, w, hh, 0, 0), RoundRect(h, l, t, r, b, w, hh));
     if (r < l) { int z = l; l = r; r = z; }
     if (b < t) { int z = t; t = b; b = z; }
     w = iabs(w);
     hh = iabs(hh);
-    struct gobj *o = obj_get(d->pen, O_PEN);
-    const struct pen *p = o ? &o->u.pen : NULL;
+    const struct pen *p = cur_pen(d);
     int pw = p && p->style != PS_NULL ? pen_width(d, p) : 1;
     struct turns go;
     turns_init(&go, h, d, turn_);
@@ -676,9 +668,9 @@ EXPORT_TURN BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int 
         if (pw > 1) {
             /* the brush inside, then the pen's ring */
             gdi_rounded(&go, l, t, r, b, w, hh, 1);
-            o = go.d ? obj_get(go.d->pen, O_PEN) : NULL;
-            if (o)
-                gdi_ring(go.d, l, t, r, b, w, hh, &o->u.pen, pw);
+            p = go.d ? cur_pen(go.d) : NULL;
+            if (p)
+                gdi_ring(go.d, l, t, r, b, w, hh, p, pw);
             return TRUE;
         }
     }
