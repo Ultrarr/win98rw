@@ -111,6 +111,9 @@ extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
 extern struct w98rw_disp disp;          /* the mode on the screen */
 extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) */
 extern int disp_owned;                  /* we set the mode (GDI steps aside) */
+int hel_desktop_kept(void);             /* exclusive in the desktop's own mode, GDI drawing there too */
+void hel_pointer(const RECT *r);        /* GDI's software pointer goes off r of the screen (NULL: all) ... */
+void hel_pointer_back(void);            /* ... and may come back */
 extern int driver_desktop;              /* hosted desktop even on a temporary VBE mode */
 
 int hel_init(int emulate);
@@ -272,6 +275,7 @@ struct surface {
     int lost;
     enum { SURF_UNLOCKED, SURF_READ, SURF_WRITE, SURF_WRITE_RECT } locked;
     RECT lock_rect;                 /* SURF_WRITE_RECT on a Mode X primary */
+    int pointer_off;                /* a Lock or GetDC keeps GDI's pointer off the screen */
     HDC dc;
     HBITMAP dc_bmp, dc_old;
     struct palette *pal;
@@ -388,7 +392,7 @@ struct surface *surf_primary(void);                 /* the visible primary, if a
 void gamma_suspend(struct ddraw *dd);
 void gamma_resume(struct ddraw *dd);
 void gamma_mode_changed(void);
-void surf_lose_primary(struct ddraw *dd);
+void surf_lose_vram(struct ddraw *dd);
 HRESULT surf_gdi_page(struct surface *p);
 extern const void *surf_vt[SF_NIF];
 

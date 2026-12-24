@@ -160,6 +160,24 @@ removes the button. SE keeps the button of a window that becomes a tool
 window while shown even after the window is gone. win98rw removes it with
 the window.
 
+### The taskbar and full-screen windows
+
+`SCRPROBE /B /S` ([how to run it](display.md#who-has-the-screen)) watches the
+taskbar while windows grow, shrink and go. USER32 tells the shell when a
+visible top-level window starts or stops covering the screen
+(`W98RW_HSHELL_FULLSCREEN`, `W98RW_HSHELL_WINDOWED`). On both systems the bar goes
+behind within 150 ms when the active window grows to the screen or past
+it, and a window one row or column smaller, or the size of the work area,
+does not count. It comes in front again when the window shrinks or is
+minimized. The differences:
+
+| Case | SE | win98rw |
+|---|---|---|
+| an inactive window grows to the screen | the bar goes behind | when it is activated |
+| another window is activated while the full-screen one is visible | the bar stays behind until it is activated itself | it comes in front |
+| the full-screen window becomes one row shorter | stays behind | comes in front |
+| the window is hidden or destroyed | in front at once | within 600 ms |
+
 ## Registry and RegEdit
 
 The registry is stored as in Windows 98: `SYSTEM.DAT` and `USER.DAT`
