@@ -31,7 +31,7 @@ int reg_text(const struct reg *r, HKEY root, const char *key, const char *name, 
 static inline u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
 static inline u32 rd32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 
-static inline RGBQUAD pe_quad(PALETTEENTRY e) { return (RGBQUAD){ e.peBlue, e.peGreen, e.peRed, 0 }; }
+#define pe_quad(e) ((RGBQUAD){ (e).peBlue, (e).peGreen, (e).peRed, 0 })
 /* the bytes of a row of a DIB */
 static inline int dib_pitch(int w, int bpp) { return (w * bpp + 31) / 32 * 4; }
 /* takes e out of a list */

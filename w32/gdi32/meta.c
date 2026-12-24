@@ -119,7 +119,8 @@ struct mfrec *mf_recorders;            /* NULL: no metafile is being recorded */
 
 int mf_is_wmf(const struct dc *d) { return d->mf && d->mf->wmf; }
 
-static void put(struct mfrec *m, const void *p, u32 n)
+/* room for n more bytes, NULL: no memory */
+static u8 *grow(struct mfrec *m, u32 n)
 {
     if (m->len + n > m->cap) {
         u32 cap = m->cap ? m->cap * 2 : 4096;
@@ -128,7 +129,7 @@ static void put(struct mfrec *m, const void *p, u32 n)
         u8 *b = mem_alloc_raw(cap);
         if (!b) {
             m->bad = 1;
-            return;
+            return NULL;
         }
         if (m->buf) {
             memcpy(b, m->buf, m->len);
@@ -137,19 +138,25 @@ static void put(struct mfrec *m, const void *p, u32 n)
         m->buf = b;
         m->cap = cap;
     }
-    memcpy(m->buf + m->len, p, n);
     m->len += n;
+    return m->buf + m->len - n;
+}
+static void put(struct mfrec *m, const void *p, u32 n)
+{
+    u8 *to = grow(m, n);
+    if (to)
+        memcpy(to, p, n);
 }
 /* integers: 4 bytes each in an EMF, 2 in a WMF */
 static void put_ints(struct mfrec *m, const int *v, int n)
 {
-    if (!m->wmf)
+    if (!m->wmf) {
         put(m, v, (u32)n * 4);
-    else
-        for (int i = 0; i < n; i++) {
-            u16 w = (u16)v[i];
-            put(m, &w, 2);
-        }
+        return;
+    }
+    u16 *to = (u16 *)grow(m, (u32)n * 2);
+    for (int i = 0; to && i < n; i++)
+        to[i] = (u16)v[i];
 }
 #define INTS(...) (const int[]){ __VA_ARGS__ }, sizeof((const int[]){ __VA_ARGS__ }) / sizeof(int)
 #define PUT(m, ...) put_ints(m, INTS(__VA_ARGS__))
