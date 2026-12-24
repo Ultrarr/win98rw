@@ -114,13 +114,13 @@ check-link: $(B)/host/linkcrc-agent $(B)/host/linkcrc-sync
 	$(call unittest,test_w98link)
 
 # Python: the checkers of the measurements and of the VxD stack lab
-# (tools/bench), the CI summary, the settings' translations and drvsurvey.py's
+# (tools/bench), the CI summary, what test-qemu.sh selects, the settings' translations and drvsurvey.py's
 # inventory of the kernel's VxD services (no driver pack)
 unittest = PYTHONPATH=tests/host python3 -m unittest $1
 check-bench:
 	$(call unittest,test_series test_stack test_waits $(basename $(notdir $(wildcard tests/host/test_vxd_*.py))))
 check-ci:
-	$(call unittest,test_ci_summary)
+	$(call unittest,test_ci_summary test_selection)
 check-settings:
 	$(call unittest,test_settings)
 check-survey:

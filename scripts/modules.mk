@@ -3,7 +3,7 @@ MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d input w16 sound registry s
 WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis dlls vxd
 SUITES := kernel dpmi $(WINDOWS_SUITES)
 BUILDS := kernel dpmi $(MODULES_WITH_TESTS) wdm usb
-.PHONY: help test-fm test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
+.PHONY: help test-wininit test-fm test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
 
 help:
 	@echo 'Build a component and its probes without images:'

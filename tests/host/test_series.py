@@ -3,7 +3,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -105,6 +107,45 @@ class DesktopSeries(unittest.TestCase):
             self.assertIn("file_write_ms", output.getvalue())
             report = json.loads((root / "results.json").read_text(encoding="utf-8"))
             self.assertTrue(report["profiles"][series.PROFILE]["incomplete"])
+            text = (root / "report.md").read_text(encoding="utf-8")
+            self.assertIn("**The probe did not finish: some numbers are missing.**", text)
+            self.assertIn("⚠️", text)
+
+    def test_report_encoding(self):
+        # the report again where the default encoding is ASCII, as CP1251
+        # on Windows it has no ⚠️, and in Python's UTF-8 mode
+        test = f"{Path(__file__).stem}.DesktopSeries.test_done_without_all_measurements"
+        for mode in "01":
+            env = dict(os.environ, LC_ALL="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8=mode)
+            with self.subTest(utf8=mode):
+                run = subprocess.run([sys.executable, "-m", "unittest", test], cwd=Path(__file__).parent,
+                                     env=env, capture_output=True)
+                self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", "replace"))
+
+    def test_equal_free_memory(self):
+        row = self.fixed["profiles"][series.PROFILE]
+        for free, cell, behind in ((999, "❌ -0 %", True), (1000, "+0 %", False),
+                                   (1001, "✅ +0 %", False), (0, "❌ -100 %", True)):
+            with self.subTest(free=free), TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "W98RW.SYS").write_bytes(b"")
+                files = {}
+                # everything else ties; the previous run had twice the memory
+                for name, kb in (("base", 1000), ("prev", 2000)):
+                    old = dict(self.fixed, qemu="", profiles={
+                        series.PROFILE: dict(row, free_kb=kb, dll_kb=0, kernel_kb=0)})
+                    files[name] = root / f"{name}.json"
+                    files[name].write_text(json.dumps(old), encoding="utf-8")
+                with patch.object(bench, "parse_log", return_value=(dict(row, free_kb=free), {})), \
+                        patch.object(bench.os, "popen", side_effect=lambda _: StringIO()), \
+                        patch.dict(os.environ, GITHUB_SHA="ce08798", GITHUB_ACTIONS="", CPU="486"):
+                    self.invoke(bench.main, "--strict", "--build", folder, "--out", folder,
+                                "--baseline", files["base"], "--prev", files["prev"],
+                                f"{series.PROFILE}:5:20:unused")
+                text = (root / "report.md").read_text(encoding="utf-8")
+                self.assertIn(f"| Memory free at the desktop | 1,000 KB | {free:,} KB | {cell} |", text)
+                self.assertEqual("Behind Windows 98 on 1 metric" in text, behind)
+                self.assertEqual("No measured loss against Windows 98." in text, not behind)
 
     def test_three_references(self):
         parent = deepcopy(self.fixed)

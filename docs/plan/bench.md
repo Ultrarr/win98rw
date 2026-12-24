@@ -4,15 +4,22 @@
 
 ## Main profile selection
 
-**Open.** [The main loop](../../scripts/runs/main.sh) filters machines
+**Done (#775).** [The runner](../../scripts/test-qemu.sh) checks the
+selection before the first boot and the result of each main profile after
+the last. The rules are in [BUILD.md](../BUILD.md#focused-builds-and-tests).
+
+[The main loop](../../scripts/runs/main.sh) filters machines
 by CPU and `PROFILES`, then repeats the main disk boot `REPEAT` times.
 [WININIT](../../scripts/runs/disks.sh) runs once on Pentium III whenever
 `main` is selected. A newer build also runs the older CPU refusal test.
-[The final check](../../scripts/test-qemu.sh) rejects an empty summary,
-so a successful auxiliary test can hide zero main boots.
+Before #775 the final check rejected only an empty summary, so a
+successful auxiliary test could hide zero main boots.
 
 The following results come from the selection logic at `d4efa3fa`
 with successful stand-ins for the boots. They exercise no guest code.
+[test_selection.py](../../tests/host/test_selection.py) repeats them
+in `make check-ci`: the first still succeeds, the other three now fail
+before any boot.
 
 | CPU | PROFILES | REPEAT | Main boots | Result of the model |
 |---|---|---|---|---|
@@ -21,34 +28,38 @@ with successful stand-ins for the boots. They exercise no guest code.
 | 486 | 486 | 0 | 0 | Success with `486-20m 0/0` and WININIT |
 | p2 | 486 | 3 | 0 | Success from refusal and WININIT |
 
-- [ ] Validate a positive repeat count and the requested profiles.
+- [x] **Done (#775).** Validate a positive repeat count and the requested profiles.
   When `main` is requested, require a main result for each requested
   compatible profile. Reject an empty selection. Keep refusal, USB,
   FAT and WININIT results separate. Cover all four cases above and
   preserve standalone `TEST_GROUPS=wininit`.
-- [ ] List `test-wininit` in [make help](../../scripts/modules.mk) and
+- [x] **Done (#775).** List `test-wininit` in [make help](../../scripts/modules.mk) and
   [Focused](../../.github/workflows/focused.yml). Compare suite names
   and their prerequisites with the [guest targets](../BUILD.md#focused-builds-and-tests).
+  `make check-ci` compares the names. `start` and `wininit` also need
+  Open Watcom, which Focused now caches for them.
 
 ## Report checks
 
-Both issues were reproduced on the host at `d4efa3fa` with Python 3.12.
+**Done (#775).** Both issues were reproduced on the host at `d4efa3fa` with Python 3.12.
 They concern [report generation](../../tools/bench/bench.py). They do
 not require new timings or a change to the I09 thresholds.
 
-- [ ] **Equal free memory.** With synthetic `free_kb` values of 1000
+- [x] **Equal free memory. Done (#775).** With synthetic `free_kb` values of 1000
   on both sides, the Markdown report says “Behind Windows 98” and
   marks the row ❌ +0 %. [series.py](../../tools/bench/series.py) treats
   equality as a tie. Test 999, 1000 and 1001 against 1000 in
   [test_series.py](../../tests/host/test_series.py). Only 999 should
   be marked as behind Windows 98. Keep free memory out of the
-  strict regression thresholds against the previous run.
-- [ ] **Report encoding.** On Windows with CP1251 as the default,
+  strict regression thresholds against the previous run. No free memory
+  at all, which the report left out, now counts as behind too.
+- [x] **Report encoding. Done (#775).** On Windows with CP1251 as the default,
   `DesktopSeries.test_done_without_all_measurements` raises
   `UnicodeEncodeError` while writing `report.md`. Write the report as
   UTF-8 explicitly. Run the test with and without Python's UTF-8 mode.
   In both cases require a readable report, an incomplete profile in
-  `results.json` and status 1 from the strict comparison.
+  `results.json` and status 1 from the strict comparison. The test does
+  this on Linux with ASCII as the default. It was not repeated on Windows.
 
 ## Existing checks
 

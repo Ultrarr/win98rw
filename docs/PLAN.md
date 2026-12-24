@@ -44,10 +44,8 @@ H29 comes from code inspection and still needs guest checks.
 | Order | Task | What to verify |
 |---|---|---|
 | 1 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
-| 2 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
-| 3 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
-| 4 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
-| 5 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 2 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
+| 3 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
@@ -135,7 +133,7 @@ Open a stage number for completed work and remaining tasks.
 
 | # | Stage | Status |
 |---|---|---|
-| <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | In use. [Profile selection](plan/bench.md#main-profile-selection) and [report checks](plan/bench.md#report-checks) remain open. |
+| <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | In use. [Profile selection](plan/bench.md#main-profile-selection) and [report checks](plan/bench.md#report-checks) are done (#775). |
 | <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second [FAT12, FAT16 or FAT32 volume](cleanroom/fatfsd.md#fat12-and-fat32). The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU and its [CDFS](cleanroom/isofs.md#windows-98s-cdfsvxd) mounts discs. The [real-mode part](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs runs |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and [tested games](GAMES.md) run on the listed profiles, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |

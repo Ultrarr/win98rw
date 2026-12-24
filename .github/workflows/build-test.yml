@@ -97,9 +97,9 @@ jobs:
           path: build/dos4gw
           key: dos4gw-${{ hashFiles('scripts/dos4gw.env', 'scripts/dos4gw.sh') }}
 
-      # Open Watcom's 16-bit C compiler for the Win16 test DLL (tests/w16dlg)
+      # Open Watcom's 16-bit C compiler (mk/rules.mk): Win16 tests, WININIT.EXE
       - name: Cache Open Watcom for Win16
-        if: inputs.suite == '' || contains(fromJSON('["shell","w16","sound-native","serial","setup"]'), inputs.suite)
+        if: inputs.suite == '' || contains(fromJSON('["shell","w16","sound-native","serial","start","wininit","setup"]'), inputs.suite)
         uses: actions/cache@v4
         with:
           path: build/ow
