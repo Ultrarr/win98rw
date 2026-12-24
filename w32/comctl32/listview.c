@@ -225,20 +225,7 @@ static char *set_text(char *old, const char *s)
 
 /* ------------------------------------------------------------- sizes */
 
-static HFONT list_font(struct lv *v) { return v->font ? v->font : cc_font(); }
-
-static int text_width(struct lv *v, const char *s)
-{
-    if (!s || !*s)
-        return 0;
-    HDC dc = GetDC(v->h);
-    HGDIOBJ o = SelectObject(dc, list_font(v));
-    SIZE sz;
-    GetTextExtentPoint32A(dc, s, (int)strlen(s), &sz);
-    SelectObject(dc, o);
-    ReleaseDC(v->h, dc);
-    return sz.cx;
-}
+static int text_width(struct lv *v, const char *s) { return cc_text_width(v->h, v->font, s); }
 
 static int spacing_x(struct lv *v) { return v->spx ? v->spx : GetSystemMetrics(SM_CXICONSPACING) - GetSystemMetrics(SM_CXICON) + v->lx; }
 static int spacing_y(struct lv *v) { return v->spy ? v->spy : GetSystemMetrics(SM_CYICONSPACING) - GetSystemMetrics(SM_CYICON) + v->ly; }
@@ -247,16 +234,15 @@ static int spacing_y(struct lv *v) { return v->spy ? v->spy : GetSystemMetrics(S
 static void wrapped(struct lv *v, const char *s, int *w, int *h)
 {
     RECT r = { 0, 0, imax(spacing_x(v) - 7, 8), 0 };
-    HDC dc = GetDC(v->h);
-    HGDIOBJ o = SelectObject(dc, list_font(v));
+    HGDIOBJ o;
+    HDC dc = cc_dc(v->h, v->font, &o);
     if (!*s)
         r.right = r.bottom = 0;
     else
         DrawTextA(dc, s, -1, &r, DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
     *w = r.right - r.left;
     *h = imax(r.bottom, v->texth);
-    SelectObject(dc, o);
-    ReleaseDC(v->h, dc);
+    cc_undc(v->h, dc, o);
 }
 
 /* What is seen of a label that is h high: two lines. */
@@ -313,13 +299,7 @@ static void forget_sizes(struct lv *v)
 /* The font's and the pictures' sizes. */
 static void metrics(struct lv *v)
 {
-    HDC dc = GetDC(v->h);
-    HGDIOBJ o = SelectObject(dc, list_font(v));
-    TEXTMETRICA tm;
-    GetTextMetricsA(dc, &tm);
-    SelectObject(dc, o);
-    ReleaseDC(v->h, dc);
-    v->texth = tm.tmHeight;
+    v->texth = cc_font_height(v->h, v->font, NULL);
     v->lx = v->ly = v->sx = v->sy = v->stx = v->sty = 0;
     if (v->il[LVSIL_NORMAL])
         ImageList_GetIconSize(v->il[LVSIL_NORMAL], &v->lx, &v->ly);
@@ -739,7 +719,7 @@ static RECT view_rect(struct lv *v, int w, int h)
 static void set_bar(struct lv *v, int bar, int need, int total, int page, int pos)
 {
     SCROLLINFO si = { sizeof si, SIF_ALL, 0, imax(total - 1, 0), (UINT)page, pos, 0 };
-    int has = (GetWindowLongA(v->h, GWL_STYLE) & (bar == SB_VERT ? WS_VSCROLL : WS_HSCROLL)) != 0;
+    int has = (cc_style(v->h) & (bar == SB_VERT ? WS_VSCROLL : WS_HSCROLL)) != 0;
     if (!need) {
         if (has) {
             ShowScrollBar(v->h, bar, FALSE);
@@ -821,7 +801,7 @@ static void settle(struct lv *v)
             int pw = w - (vb && show ? cx : 0), ph = h - (hb && show ? cy : 0), per = grid(v).n;
             /* the range is at least the client area, not the page */
             RECT c;
-            DWORD st = GetWindowLongA(v->h, GWL_STYLE);
+            DWORD st = cc_style(v->h);
             GetClientRect(v->h, &c);
             v->vr.right = imax((int)v->vr.right, v->vr.left + c.right + (st & WS_VSCROLL ? cx : 0) - (vb && show ? cx : 0));
             v->vr.bottom = imax((int)v->vr.bottom, v->vr.top + c.bottom + (st & WS_HSCROLL ? cy : 0) - (hb && show ? cy : 0));
@@ -849,7 +829,7 @@ static void set_header_height(struct lv *v)
     v->hdrh = 0;
     if (!v->hdr)
         return;
-    if (v->type != LVS_REPORT || (v->style & LVS_NOSCROLL) || !((v->style | GetWindowLongA(v->h, GWL_STYLE)) & WS_VISIBLE)) {
+    if (v->type != LVS_REPORT || (v->style & LVS_NOSCROLL) || !((v->style | cc_style(v->h)) & WS_VISIBLE)) {
         ShowWindow(v->hdr, SW_HIDE);
     } else {
         RECT c;
@@ -890,7 +870,7 @@ static HWND need_header(struct lv *v)
         SendMessageA(v->hdr, HDM_SETUNICODEFORMAT, TRUE, 0);
         if (v->il[LVSIL_SMALL])
             SendMessageA(v->hdr, HDM_SETIMAGELIST, 0, (LPARAM)v->il[LVSIL_SMALL]);
-        SendMessageA(v->hdr, WM_SETFONT, (WPARAM)list_font(v), 0);
+        SendMessageA(v->hdr, WM_SETFONT, (WPARAM)cc_use(v->font), 0);
         set_header_height(v);
     }
     return v->hdr;
@@ -991,7 +971,7 @@ static void scroll_view(struct lv *v, int x, int y, int by_bar)
     int ox = v->ox, oy = v->oy, top = v->top, hpos = v->hpos;
     if (icons(v)) {
         int w, h;
-        DWORD st = GetWindowLongA(v->h, GWL_STYLE);
+        DWORD st = cc_style(v->h);
         if (x == v->ox && y == v->oy)
             return;
         full_client(v, &w, &h);     /* less the bars: a page, not the client area */
@@ -1104,23 +1084,13 @@ static void on_scroll(struct lv *v, int bar, WPARAM wp)
     SCROLLINFO si = { sizeof si, SIF_ALL, 0, 0, 0, 0, 0 };
     int list = v->type == LVS_LIST, report = v->type == LVS_REPORT, line = 1;
     /* both of the list view's messages move its one bar */
-    if (!GetScrollInfo(v->h, list ? SB_HORZ : bar, &si) || !(GetWindowLongA(v->h, GWL_STYLE) & (list || bar == SB_HORZ ? WS_HSCROLL : WS_VSCROLL)))
+    if (!GetScrollInfo(v->h, list ? SB_HORZ : bar, &si) || !(cc_style(v->h) & (list || bar == SB_HORZ ? WS_HSCROLL : WS_VSCROLL)))
         return;
     if (report && bar == SB_HORZ)
         line = 8;
     else if (icons(v))
         line = imax(1, (bar == SB_HORZ ? spacing_x(v) : spacing_y(v)) / 2);
-    int p = si.nPos, page = imax((int)si.nPage, 1);
-    switch (LOWORD(wp)) {
-    case SB_LINEUP: p -= line; break;
-    case SB_LINEDOWN: p += line; break;
-    case SB_PAGEUP: p -= page; break;
-    case SB_PAGEDOWN: p += page; break;
-    case SB_THUMBTRACK: case SB_THUMBPOSITION: p = si.nTrackPos; break;
-    case SB_TOP: p = 0; break;
-    case SB_BOTTOM: p = si.nMax; break;
-    default: return;
-    }
+    int page = imax((int)si.nPage, 1), p = cc_scroll(wp, si.nPos, line, page, si.nTrackPos, si.nMax);
     p = imax(0, imin(p, si.nMax + 1 - page));
     if (list)
         scroll_to(v, p, 0);
@@ -1447,20 +1417,13 @@ static int grow(struct lv *v, int need)
 {
     if (need <= v->cap)
         return 1;
-    int nc = imax(v->cap, 16), size = ownerdata(v) ? 1 : sizeof *v->it;
-    while (nc < need)
-        nc = nc > 0x100000 ? need : nc * 2;
-    void *was = ownerdata(v) ? (void *)v->od : (void *)v->it, *now = mem_alloc(nc * size);
+    void *now = cc_grow(ownerdata(v) ? (void *)v->od : (void *)v->it, &v->cap, v->n, need, ownerdata(v) ? 1 : sizeof *v->it);
     if (!now)
         return 0;
-    if (was)
-        memcpy(now, was, v->n * size);
-    mem_free(was);
     if (ownerdata(v))
         v->od = now;
     else
         v->it = now;
-    v->cap = nc;
     return 1;
 }
 
@@ -1940,13 +1903,6 @@ static int find_item(struct lv *v, int start, const LVFINDINFOA *f)
  * without the focus (LVS_SHOWSELALWAYS), or plain. */
 enum { PLAIN, HIGH, FADED };
 
-static void fill(HDC dc, const RECT *r, COLORREF c)
-{
-    HBRUSH b = CreateSolidBrush(c);
-    FillRect(dc, r, b);
-    DeleteObject(b);
-}
-
 static void draw_image(struct il_hold *from, HIMAGELIST l, int i, HDC dc, int x, int y, UINT state, int high, COLORREF bk)
 {
     UINT st = ILD_TRANSPARENT | (state & LVIS_OVERLAYMASK);
@@ -1995,9 +1951,9 @@ static void draw_label(struct lv *v, HDC dc, const struct parts *p, struct look 
     else if (v->type == LVS_LIST)
         r.right = imin(r.right, r.left + k->width + 4);
     if (k->how != PLAIN)
-        fill(dc, &r, GetSysColor(k->how == HIGH ? COLOR_HIGHLIGHT : COLOR_3DFACE));
+        cc_fill(dc, &r, GetSysColor(k->how == HIGH ? COLOR_HIGHLIGHT : COLOR_3DFACE));
     else if (k->bk != CLR_NONE && (k->bk != CLR_DEFAULT || (icon && v->bk != CLR_NONE)))    /* labels may lie over others */
-        fill(dc, &r, k->bk == CLR_DEFAULT ? v->bk : k->bk);
+        cc_fill(dc, &r, k->bk == CLR_DEFAULT ? v->bk : k->bk);
     SetTextColor(dc, k->how == HIGH ? GetSysColor(COLOR_HIGHLIGHTTEXT) : k->how == FADED ? GetSysColor(COLOR_BTNTEXT) : k->fg);
     t = r;
     t.left += 2;
@@ -2025,7 +1981,7 @@ static void draw_sub(struct lv *v, HDC dc, int i, int c, const struct parts *p, 
         return;
     const char *t = item_text(v, i, c, b);
     if (!(full && k->how != PLAIN) && k->bk != CLR_NONE && k->bk != CLR_DEFAULT)
-        fill(dc, &r, k->bk);
+        cc_fill(dc, &r, k->bk);
     if (v->exs & LVS_EX_SUBITEMIMAGES) {
         int im = v->it && i < v->n && c <= v->it[i].nsub ? v->it[i].sub[c - 1].image : I_IMAGECALLBACK;
         if (im == I_IMAGECALLBACK) {
@@ -2082,7 +2038,7 @@ static void draw_item(struct lv *v, HDC dc, struct il_hold *from, const RECT *cl
     k.focus = (k.state & FOC) && hasfocus;
     NMLVCUSTOMDRAW cd;
     LRESULT ans = CDRF_DODEFAULT;
-    k.fg = v->fg == CLR_DEFAULT ? GetSysColor(COLOR_WINDOWTEXT) : v->fg;
+    k.fg = cc_color(v->fg, COLOR_WINDOWTEXT);
     k.bk = v->textbk;
     if (told & CDRF_NOTIFYITEMDRAW) {
         memset(&cd, 0, sizeof cd);
@@ -2100,18 +2056,7 @@ static void draw_item(struct lv *v, HDC dc, struct il_hold *from, const RECT *cl
         k.bk = cd.clrTextBk;
     }
     if ((v->style & LVS_OWNERDRAWFIXED) && v->type == LVS_REPORT) {
-        DRAWITEMSTRUCT di;
-        memset(&di, 0, sizeof di);
-        di.CtlType = ODT_LISTVIEW;
-        di.CtlID = GetDlgCtrlID(v->h);
-        di.itemID = i;
-        di.itemAction = ODA_DRAWENTIRE;
-        di.itemState = (k.state & SEL ? ODS_SELECTED : 0) | (k.focus ? ODS_FOCUS : 0);
-        di.hwndItem = v->h;
-        di.hDC = dc;
-        di.rcItem = p.bounds;
-        di.itemData = item_lp(v, i);
-        SendMessageA(GetParent(v->h), WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+        cc_drawitem(GetParent(v->h), v->h, ODT_LISTVIEW, i, (k.state & SEL ? ODS_SELECTED : 0) | (k.focus ? ODS_FOCUS : 0), dc, &p.bounds, item_lp(v, i));
         if (ans & CDRF_NOTIFYPOSTPAINT)
             cd_send(v, &cd, CDDS_ITEMPOSTPAINT);
         return;
@@ -2186,7 +2131,7 @@ static void paint(struct lv *v, HDC given)
     RECT c, clip;
     GetClientRect(v->h, &c);
     c.top = v->type == LVS_REPORT ? v->hdrh - v->gap : 0;
-    HGDIOBJ of = SelectObject(dc, list_font(v));
+    HGDIOBJ of = SelectObject(dc, cc_use(v->font));
     int save = SaveDC(dc), hasfocus = GetFocus() == v->h;
     SetBkMode(dc, TRANSPARENT);
     IntersectClipRect(dc, 0, c.top, c.right, c.bottom);
@@ -2262,10 +2207,10 @@ static HIMAGELIST drag_image(struct lv *v, int i, POINT *at)
     HBITMAP b = CreateCompatibleBitmap(wd, imax(w, 1), imax(h, 1));
     HIMAGELIST l = ImageList_Create(imax(w, 1), imax(h, 1), ILC_COLOR24 | ILC_MASK, 1, 1);
     if (dc && b && l) {
-        HGDIOBJ ob = SelectObject(dc, b), of = SelectObject(dc, list_font(v));
+        HGDIOBJ ob = SelectObject(dc, b), of = SelectObject(dc, cc_use(v->font));
         RECT all = { 0, 0, w, h };
         COLORREF bk = GetSysColor(COLOR_WINDOW);
-        fill(dc, &all, bk);
+        cc_fill(dc, &all, bk);
         SetBkMode(dc, TRANSPARENT);
         SetViewportOrgEx(dc, -p.bounds.left, -p.bounds.top, NULL);
         /* as it is, without the selection */
@@ -2278,7 +2223,7 @@ static HIMAGELIST drag_image(struct lv *v, int i, POINT *at)
         k.state = was & LVIS_OVERLAYMASK;
         k.how = PLAIN;
         k.focus = 0;
-        k.fg = v->fg == CLR_DEFAULT ? GetSysColor(COLOR_WINDOWTEXT) : v->fg;
+        k.fg = cc_color(v->fg, COLOR_WINDOWTEXT);
         k.bk = CLR_NONE;
         ask(v, i, 0, LVIF_IMAGE, 0, NULL, 0, &a);
         k.image = v->it && v->it[i].image != I_IMAGECALLBACK ? v->it[i].image : a.iImage;
@@ -2310,12 +2255,12 @@ static HIMAGELIST check_images(struct lv *v)
         HBITMAP b = CreateCompatibleBitmap(wd, 16, 16);
         HGDIOBJ o = SelectObject(dc, b);
         RECT r = { 0, 0, 16, 16 }, box = { 2, 2, 15, 15 };
-        fill(dc, &r, none);
-        fill(dc, &box, GetSysColor(COLOR_WINDOW));
+        cc_fill(dc, &r, none);
+        cc_fill(dc, &box, GetSysColor(COLOR_WINDOW));
         FrameRect(dc, &box, GetSysColorBrush(COLOR_GRAYTEXT));
         for (int i = 0; k && i < 7; i++) {      /* the tick: seven strokes, three high */
             RECT t = { 5 + i, i < 2 ? 7 + i : 11 - i, 6 + i, i < 2 ? 10 + i : 14 - i };
-            fill(dc, &t, GetSysColor(COLOR_WINDOWTEXT));
+            cc_fill(dc, &t, GetSysColor(COLOR_WINDOWTEXT));
         }
         SelectObject(dc, o);
         ImageList_AddMasked(l, b, none);
@@ -2390,17 +2335,10 @@ static int insert_col(struct lv *v, int i, const LVCOLUMNA *lc)
 {
     if (!lc || i < 0 || !need_header(v))
         return -1;
-    if (v->ncol == v->colcap) {
-        int nc = v->colcap ? v->colcap * 2 : 8;
-        struct col *n = mem_alloc(nc * sizeof *n);
-        if (!n)
-            return -1;
-        if (v->col)
-            memcpy(n, v->col, v->ncol * sizeof *n);
-        mem_free(v->col);
-        v->col = n;
-        v->colcap = nc;
-    }
+    struct col *all = cc_grow(v->col, &v->colcap, v->ncol, v->ncol + 1, sizeof *all);
+    if (!all)
+        return -1;
+    v->col = all;
     i = imin(i, v->ncol);
     HDITEMA hi;
     to_header(lc, i, &hi);
@@ -2663,8 +2601,8 @@ static HWND edit_label(struct lv *v, int i)
                              0, 0, 0, 0, v->h, NULL, cc_inst, NULL);
     if (!e)
         return NULL;
-    SetWindowLongA(e, GWL_STYLE, GetWindowLongA(e, GWL_STYLE) | WS_BORDER);
-    SendMessageA(e, WM_SETFONT, (WPARAM)list_font(v), FALSE);
+    SetWindowLongA(e, GWL_STYLE, cc_style(e) | WS_BORDER);
+    SendMessageA(e, WM_SETFONT, (WPARAM)cc_use(v->font), FALSE);
     SendMessageA(e, EM_LIMITTEXT, TEXT_MAX, 0);
     edit_old = (WNDPROC)SetWindowLongA(e, GWL_WNDPROC, (LONG)edit_sub);
     if (v->hdr)
@@ -2704,44 +2642,6 @@ static HWND edit_label(struct lv *v, int i)
 #define EDIT_TIMER 1
 
 static int down(int vk) { return GetKeyState(vk) < 0; }
-
-/* A button is down: waits until it is up (0) or the mouse has moved far
- * enough to drag (1). */
-static int drags(struct lv *v, int right, int x, int y)
-{
-    HWND h = v->h;
-    int dx = GetSystemMetrics(SM_CXDRAG), dy = GetSystemMetrics(SM_CYDRAG), vk = right ? VK_RBUTTON : VK_LBUTTON;
-    SetCapture(h);
-    for (;;) {
-        MSG m;
-        if (!PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-            /* an up that went elsewhere must not stop the program */
-            if (MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT) == WAIT_TIMEOUT && GetAsyncKeyState(vk) >= 0)
-                break;
-            continue;
-        }
-        if (m.message == WM_QUIT) {
-            PostQuitMessage((int)m.wParam);
-            break;
-        }
-        if (m.hwnd == h && (m.message == WM_LBUTTONUP || m.message == WM_RBUTTONUP || m.message == WM_LBUTTONDOWN || m.message == WM_RBUTTONDOWN))
-            break;
-        if (m.hwnd == h && m.message == WM_MOUSEMOVE) {
-            int mx = GET_X_LPARAM_(m.lParam), my = GET_Y_LPARAM_(m.lParam);
-            if (mx < x - dx || mx > x + dx || my < y - dy || my > y + dy) {
-                ReleaseCapture();
-                return 1;
-            }
-            continue;
-        }
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-        if (v->dead || GetCapture() != h)
-            return 0;
-    }
-    ReleaseCapture();
-    return 0;
-}
 
 static LRESULT click_notify(struct lv *v, UINT code, int i, int sub, int x, int y)
 {
@@ -2800,7 +2700,7 @@ static void click(struct lv *v, int x, int y, int dbl, int right)
     /* a press shows at once, unless the button is up again already */
     int quick = PeekMessageA(&m, h, up, up, PM_NOREMOVE);
     if (quick) {
-        drag = drags(v, right, x, y);
+        drag = cc_drags(h, right, x, y);
         cc_notify(h, NM_RELEASEDCAPTURE, NULL);
     }
     if (!v->dead && i >= 0 && i < v->n && !box)
@@ -2812,7 +2712,7 @@ static void click(struct lv *v, int x, int y, int dbl, int right)
     if (GetFocus() != h)
         SetFocus(h);
     if (!quick) {
-        drag = drags(v, right, x, y);
+        drag = cc_drags(h, right, x, y);
         if (!v->dead)
             cc_notify(h, NM_RELEASEDCAPTURE, NULL);
     }
@@ -2910,12 +2810,11 @@ static int key_target(struct lv *v, int vk, int cur)
     return to;
 }
 
-static void key(struct lv *v, int vk, LPARAM lp)
+static void key(struct lv *v, int vk)
 {
     NMLVKEYDOWN k;
     memset(&k, 0, sizeof k);
     k.wVKey = (WORD)vk;
-    (void)lp;
     KillTimer(v->h, EDIT_TIMER);
     cc_notify(v->h, LVN_KEYDOWN, &k.hdr);
     int ctrl = down(VK_CONTROL), multi = !(v->style & LVS_SINGLESEL), shift = down(VK_SHIFT), to = 0;
@@ -3067,6 +2966,11 @@ static LRESULT with_wide(struct lv *v, UINT m, WPARAM wp, LPARAM lp)
 
 /* ---------------------------------------------------------- questions */
 
+static RECT one_part(const struct parts *p, int code)
+{
+    return code == LVIR_ICON ? p->icon : code == LVIR_LABEL ? p->label : code == LVIR_SELECTBOUNDS ? p->sel : p->bounds;
+}
+
 static int item_rect(struct lv *v, int i, RECT *r)
 {
     struct parts p;
@@ -3075,7 +2979,7 @@ static int item_rect(struct lv *v, int i, RECT *r)
     int code = r->left;
     settle(v);
     item_parts(v, i, &p);
-    *r = code == LVIR_ICON ? p.icon : code == LVIR_LABEL ? p.label : code == LVIR_SELECTBOUNDS ? p.sel : p.bounds;
+    *r = one_part(&p, code);
     return code >= LVIR_BOUNDS && code <= LVIR_SELECTBOUNDS;
 }
 
@@ -3091,7 +2995,7 @@ static int sub_rect(struct lv *v, int i, RECT *r)
     if (sub < 1) {
         if (i < 0 || i >= v->n)
             return FALSE;
-        *r = code == LVIR_ICON ? p.icon : code == LVIR_LABEL ? p.label : code == LVIR_SELECTBOUNDS ? p.sel : p.bounds;
+        *r = one_part(&p, code);
         return code != LVIR_SELECTBOUNDS || !sub;
     }
     RECT c = { 0, 0, 0, 0 };
@@ -3249,7 +3153,7 @@ static void style_changed(struct lv *v, DWORD now)
         v->rearrange = 1;
     /* LVS_NOSORTHEADER is for the header's birth only */
     if (v->hdr && (what & LVS_NOCOLUMNHEADER))
-        SetWindowLongA(v->hdr, GWL_STYLE, (LONG)((GetWindowLongA(v->hdr, GWL_STYLE) & ~HDS_HIDDEN) | (now & LVS_NOCOLUMNHEADER ? HDS_HIDDEN : 0)));
+        SetWindowLongA(v->hdr, GWL_STYLE, (LONG)((cc_style(v->hdr) & ~HDS_HIDDEN) | (now & LVS_NOCOLUMNHEADER ? HDS_HIDDEN : 0)));
     if (what & LVS_NOLABELWRAP)
         forget_sizes(v);
     relayout(v);
@@ -3291,18 +3195,8 @@ static LRESULT set_position(struct lv *v, int i, int x, int y)
 
 static HWND tool_tip(struct lv *v)
 {
-    if (!v->tip) {
-        v->tip = CreateWindowExA(0, TOOLTIPS_CLASSA, NULL, WS_POPUP | TTS_NOPREFIX, 0, 0, 0, 0, v->h, NULL, cc_inst, NULL);
-        TOOLINFOA t;
-        memset(&t, 0, sizeof t);
-        t.cbSize = sizeof t;
-        t.uFlags = TTF_IDISHWND;
-        t.hwnd = v->h;
-        t.uId = (UINT_PTR)v->h;
-        t.lpszText = LPSTR_TEXTCALLBACKA;
-        if (v->tip)
-            SendMessageA(v->tip, TTM_ADDTOOLA, 0, (LPARAM)&t);
-    }
+    if (!v->tip)
+        v->tip = cc_make_tip(v->h, 0, WS_POPUP | TTS_NOPREFIX, 0, LPSTR_TEXTCALLBACKA);
     return v->tip;
 }
 
@@ -3442,7 +3336,7 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (v->bk == CLR_NONE)
             return SendMessageA(GetParent(h), WM_ERASEBKGND, wp, lp);
         GetClientRect(h, &c);
-        fill((HDC)wp, &c, v->bk);
+        cc_fill((HDC)wp, &c, v->bk);
         return TRUE;
     }
     case WM_SETFONT:
@@ -3501,7 +3395,7 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_KEYDOWN:
-        key(v, i, lp);
+        key(v, i);
         return 0;
     case WM_CHAR:
         letter(v, i);
@@ -3543,11 +3437,7 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
     case LVM_GETITEMW: case LVM_SETITEMW: case LVM_INSERTITEMW: case LVM_GETITEMTEXTW: case LVM_SETITEMTEXTW: case LVM_FINDITEMW:
     case LVM_GETSTRINGWIDTHW: case LVM_GETCOLUMNW: case LVM_SETCOLUMNW: case LVM_INSERTCOLUMNW:
         return with_wide(v, m, wp, lp);
-    case LVM_SETUNICODEFORMAT: {
-        LRESULT o = v->unicode;
-        v->unicode = wp != 0;
-        return o;
-    }
+    case LVM_SETUNICODEFORMAT: return cc_swap(v->unicode, wp != 0);
     case LVM_GETUNICODEFORMAT: return v->unicode;
     case CCM_GETVERSION: return 0;
 
@@ -3564,25 +3454,11 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
     case LVM_SETEXTENDEDLISTVIEWSTYLE: return set_ex_style(v, (DWORD)wp, (DWORD)lp);
     case LVM_GETEXTENDEDLISTVIEWSTYLE: return (LRESULT)v->exs;
     case LVM_GETHOTITEM: return v->hot;
-    case LVM_SETHOTITEM: {
-        int o = v->hot;
-        if (i >= -1 && i < v->n)
-            v->hot = i;
-        return o;
-    }
+    case LVM_SETHOTITEM: return cc_swap(v->hot, i >= -1 && i < v->n ? i : v->hot);
     case LVM_GETSELECTIONMARK: return v->mark;
-    case LVM_SETSELECTIONMARK: {
-        int o = v->mark;
-        if (lp >= -1 && lp < v->n)
-            v->mark = (int)lp;
-        return o;
-    }
+    case LVM_SETSELECTIONMARK: return cc_swap(v->mark, lp >= -1 && lp < v->n ? (int)lp : v->mark);
     case LVM_GETHOVERTIME: return (LRESULT)v->hover;
-    case LVM_SETHOVERTIME: {
-        DWORD o = v->hover;
-        v->hover = (DWORD)lp;
-        return (LRESULT)o;
-    }
+    case LVM_SETHOVERTIME: return (LRESULT)cc_swap(v->hover, (DWORD)lp);
     case LVM_GETHOTCURSOR: return (LRESULT)(v->hotcur ? v->hotcur : LoadCursorA(NULL, (LPCSTR)IDC_ARROW));
     case LVM_SETHOTCURSOR: {
         LRESULT o = message(v, h, LVM_GETHOTCURSOR, 0, 0);
@@ -3590,11 +3466,7 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
         return o;
     }
     case LVM_GETTOOLTIPS: return (LRESULT)tool_tip(v);
-    case LVM_SETTOOLTIPS: {
-        HWND o = v->tip;
-        v->tip = (HWND)wp;
-        return (LRESULT)o;
-    }
+    case LVM_SETTOOLTIPS: return (LRESULT)cc_swap(v->tip, (HWND)wp);
 
     case LVM_GETITEMCOUNT: return v->n;
     case LVM_SETITEMCOUNT: return set_count(v, i, (UINT)lp);
@@ -3743,8 +3615,7 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
         return r;
     }
 
-    case LVM_EDITLABELA: return (LRESULT)edit_label(v, i);
-    case LVM_EDITLABELW: return (LRESULT)edit_label(v, i);
+    case LVM_EDITLABELA: case LVM_EDITLABELW: return (LRESULT)edit_label(v, i);
     case LVM_GETEDITCONTROL: return (LRESULT)v->edit;
     case LVM_CREATEDRAGIMAGE: return (LRESULT)drag_image(v, i, (POINT *)lp);
     case LVM_GETISEARCHSTRINGA: case LVM_SETWORKAREAS: case LVM_GETWORKAREAS: case LVM_GETNUMBEROFWORKAREAS:

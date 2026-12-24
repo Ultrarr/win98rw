@@ -53,7 +53,7 @@ struct dt {
 
 static void default_format(HWND h, struct dt *d)
 {
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
+    DWORD st = cc_style(h);
     LCTYPE t = (st & DTS_TIMEFORMAT) == DTS_TIMEFORMAT ? LOCALE_STIMEFORMAT
              : (st & DTS_LONGDATEFORMAT) ? LOCALE_SLONGDATE : LOCALE_SSHORTDATE;
     if (!GetLocaleInfoA(LOCALE_USER_DEFAULT, t, d->fmt, sizeof d->fmt))
@@ -190,10 +190,7 @@ static int editable(const struct fld *f) { return f->kind != 0; }
 
 /* -------------------------------------------------------------- layout */
 
-static int btn_w(HWND h)
-{
-    return GetSystemMetrics(SM_CXVSCROLL);
-}
+static int btn_w(void) { return GetSystemMetrics(SM_CXVSCROLL); }
 
 static void check_rect(HWND h, RECT *r)
 {
@@ -215,7 +212,7 @@ static int text_left(HWND h, struct dt *d)
 static void btn_rect(HWND h, RECT *r)
 {
     GetClientRect(h, r);
-    r->left = r->right - btn_w(h);
+    r->left = r->right - btn_w();
 }
 
 static void layout_fields(HWND h, struct dt *d, HDC dc)
@@ -234,7 +231,7 @@ static void layout_fields(HWND h, struct dt *d, HDC dc)
 
 static void place_updown(HWND h, struct dt *d)
 {
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
+    DWORD st = cc_style(h);
     RECT r;
     GetClientRect(h, &r);
     if (st & DTS_UPDOWN) {
@@ -242,7 +239,7 @@ static void place_updown(HWND h, struct dt *d)
             d->ud = CreateWindowA(UPDOWN_CLASSA, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 0, 0,
                                   h, (HMENU)1, cc_inst, NULL);
         if (d->ud)
-            MoveWindow(d->ud, r.right - btn_w(h), 0, btn_w(h), r.bottom, TRUE);
+            MoveWindow(d->ud, r.right - btn_w(), 0, btn_w(), r.bottom, TRUE);
     } else if (d->ud) {
         DestroyWindow(d->ud);
         d->ud = NULL;
@@ -251,15 +248,19 @@ static void place_updown(HWND h, struct dt *d)
 
 /* ------------------------------------------------------------- values */
 
+/* the limit s is beyond, or s itself */
+static const SYSTEMTIME *inside(struct dt *d, const SYSTEMTIME *s)
+{
+    if ((d->limits & GDTR_MIN) && cc_cmp_time(s, &d->lim[0]) < 0)
+        s = &d->lim[0];
+    if ((d->limits & GDTR_MAX) && cc_cmp_time(s, &d->lim[1]) > 0)
+        s = &d->lim[1];
+    return s;
+}
+
 static int in_range(struct dt *d, const SYSTEMTIME *s)
 {
-    if (s->wYear < 1601 || s->wYear > 30827)
-        return 0;
-    if ((d->limits & GDTR_MIN) && cc_cmp_time(s, &d->lim[0]) < 0)
-        return 0;
-    if ((d->limits & GDTR_MAX) && cc_cmp_time(s, &d->lim[1]) > 0)
-        return 0;
-    return 1;
+    return s->wYear >= 1601 && s->wYear <= 30827 && inside(d, s) == s;
 }
 
 static void notify_change(HWND h, struct dt *d)
@@ -276,16 +277,43 @@ static void notify_change(HWND h, struct dt *d)
 static void user_set(HWND h, struct dt *d, SYSTEMTIME s)
 {
     s.wDayOfWeek = (WORD)cc_day_of_week(s.wYear, s.wMonth, s.wDay);
-    if ((d->limits & GDTR_MIN) && cc_cmp_time(&s, &d->lim[0]) < 0)
-        s = d->lim[0];
-    if ((d->limits & GDTR_MAX) && cc_cmp_time(&s, &d->lim[1]) > 0)
-        s = d->lim[1];
+    s = *inside(d, &s);
     if (!cc_cmp_time(&s, &d->st) && d->valid)
         return;
     d->st = s;
     d->valid = 1;
     InvalidateRect(h, NULL, FALSE);
     notify_change(h, d);
+}
+
+/* the DTS_SHOWNONE check box: the mouse or the space bar */
+static void toggle(HWND h, struct dt *d)
+{
+    d->valid = !d->valid;
+    InvalidateRect(h, NULL, FALSE);
+    notify_change(h, d);
+}
+
+/* a key on a callback field: the parent makes the new value */
+static SYSTEMTIME ask_key(HWND h, struct dt *d, const struct fld *f, int vk)
+{
+    char x[32];
+    NMDATETIMEWMKEYDOWNA k;
+    memset(&k, 0, sizeof k);
+    literal(d->fmt + f->off, f->len, x, sizeof x);
+    k.nVirtKey = vk;
+    k.pszFormat = x;
+    k.st = d->st;
+    cc_notify(h, DTN_WMKEYDOWNA, &k.nmhdr);
+    return k.st;
+}
+
+/* another month or year: the day must be one of it */
+static void set_month(SYSTEMTIME *s, int y, int m)
+{
+    s->wYear = (WORD)y;
+    s->wMonth = (WORD)m;
+    s->wDay = (WORD)imin(s->wDay, cc_days_in_month(m, y));
 }
 
 static int wrap(int v, int lo, int hi)
@@ -302,30 +330,13 @@ static void step(HWND h, struct dt *d, int i, int delta)
     SYSTEMTIME s = d->st;
     switch (f->kind) {
     case 'd': s.wDay = (WORD)wrap(s.wDay + delta, 1, cc_days_in_month(s.wMonth, s.wYear)); break;
-    case 'M':
-        s.wMonth = (WORD)wrap(s.wMonth + delta, 1, 12);
-        s.wDay = (WORD)imin(s.wDay, cc_days_in_month(s.wMonth, s.wYear));
-        break;
-    case 'y':
-        s.wYear = (WORD)imax(1601, imin(9999, s.wYear + delta));
-        s.wDay = (WORD)imin(s.wDay, cc_days_in_month(s.wMonth, s.wYear));
-        break;
+    case 'M': set_month(&s, s.wYear, wrap(s.wMonth + delta, 1, 12)); break;
+    case 'y': set_month(&s, imax(1601, imin(9999, s.wYear + delta)), s.wMonth); break;
     case 'h': case 'H': s.wHour = (WORD)wrap(s.wHour + delta, 0, 23); break;
     case 'm': s.wMinute = (WORD)wrap(s.wMinute + delta, 0, 59); break;
     case 's': s.wSecond = (WORD)wrap(s.wSecond + delta, 0, 59); break;
     case 't': s.wHour = (WORD)((s.wHour + 12) % 24); break;
-    case 'X': {
-        char x[32];
-        NMDATETIMEWMKEYDOWNA k;
-        memset(&k, 0, sizeof k);
-        literal(d->fmt + f->off, f->len, x, sizeof x);
-        k.nVirtKey = delta > 0 ? VK_UP : VK_DOWN;
-        k.pszFormat = x;
-        k.st = s;
-        cc_notify(h, DTN_WMKEYDOWNA, &k.nmhdr);
-        s = k.st;
-        break;
-    }
+    case 'X': s = ask_key(h, d, f, delta > 0 ? VK_UP : VK_DOWN); break;
     default:
         return;
     }
@@ -358,13 +369,12 @@ static void type_digit(HWND h, struct dt *d, int digit)
     case 'd': if (v >= 1) s.wDay = (WORD)v; break;
     case 'M':
         if (v >= 1)
-            s.wMonth = (WORD)v, s.wDay = (WORD)imin(s.wDay, cc_days_in_month(v, s.wYear));
+            set_month(&s, s.wYear, v);
         break;
     case 'y':
         if (d->ndigits < 4)
             return;     /* the year is taken when complete or when leaving it */
-        s.wYear = (WORD)imax(1601, v);
-        s.wDay = (WORD)imin(s.wDay, cc_days_in_month(s.wMonth, s.wYear));
+        set_month(&s, imax(1601, v), s.wMonth);
         break;
     case 'h': if (v >= 1) s.wHour = (WORD)(v % 12 + (s.wHour >= 12 ? 12 : 0)); break;
     case 'H': s.wHour = (WORD)v; break;
@@ -379,8 +389,7 @@ static void leave_field(HWND h, struct dt *d)
     if (d->focus >= 0 && d->f[d->focus].kind == 'y' && d->ndigits && d->ndigits < 4) {
         SYSTEMTIME s = d->st;
         int v = d->typed;
-        s.wYear = (WORD)(d->ndigits <= 2 ? (v < 30 ? 2000 + v : 1900 + v) : imax(1601, v));
-        s.wDay = (WORD)imin(s.wDay, cc_days_in_month(s.wMonth, s.wYear));
+        set_month(&s, d->ndigits <= 2 ? (v < 30 ? 2000 + v : 1900 + v) : imax(1601, v), s.wMonth);
         user_set(h, d, s);
     }
     d->typed = d->ndigits = 0;
@@ -431,7 +440,7 @@ static void close_up(HWND h, struct dt *d)
 
 static void drop_down(HWND h, struct dt *d)
 {
-    if (d->mc || (GetWindowLongA(h, GWL_STYLE) & DTS_UPDOWN))
+    if (d->mc || (cc_style(h) & DTS_UPDOWN))
         return;
     leave_field(h, d);
     d->mc = CreateWindowExA(WS_EX_TOOLWINDOW, MONTHCAL_CLASSA, NULL, WS_POPUP | WS_BORDER,
@@ -453,7 +462,7 @@ static void drop_down(HWND h, struct dt *d)
     RECT r, w;
     SendMessageA(d->mc, MCM_GETMINREQRECT, 0, (LPARAM)&r);
     GetWindowRect(h, &w);
-    int x = GetWindowLongA(h, GWL_STYLE) & DTS_RIGHTALIGN ? w.right - r.right : w.left;
+    int x = cc_style(h) & DTS_RIGHTALIGN ? w.right - r.right : w.left;
     int y = w.bottom;
     if (y + r.bottom > GetSystemMetrics(SM_CYSCREEN))
         y = w.top - r.bottom;
@@ -471,7 +480,7 @@ static void paint(HWND h, struct dt *d, HDC given)
 {
     PAINTSTRUCT ps;
     HDC dc = given ? given : BeginPaint(h, &ps);
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
+    DWORD st = cc_style(h);
     int en = IsWindowEnabled(h);
     RECT c;
     GetClientRect(h, &c);
@@ -527,6 +536,13 @@ static void set_format(HWND h, struct dt *d, const char *f)
     InvalidateRect(h, NULL, TRUE);
 }
 
+/* a colour of the calendar: its own default until one is set */
+static COLORREF mc_color(struct dt *d, unsigned i)
+{
+    static const int sys[6] = { COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_ACTIVECAPTION, COLOR_CAPTIONTEXT, COLOR_WINDOW, COLOR_GRAYTEXT };
+    return d->mccol_set[i] ? d->mccol[i] : GetSysColor(sys[i]);
+}
+
 LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     struct dt *d = DATA(h);
@@ -538,7 +554,6 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         d = mem_alloc(sizeof *d);
         if (!d)
             return FALSE;
-        memset(d, 0, sizeof *d);
         SET_DATA(h, d);
         d->fixed = cs->style & DTS_SHOWNONE;
         GetLocalTime(&d->st);
@@ -626,16 +641,14 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SETTEXT:
         return 0;       /* the text comes from the date (comctl32 4.72 answers 0) */
     case WM_LBUTTONDOWN: {
-        int x = GET_X_LPARAM_(lp), y = GET_Y_LPARAM_(lp);
-        DWORD st = GetWindowLongA(h, GWL_STYLE);
+        int x = GET_X_LPARAM_(lp);
+        DWORD st = cc_style(h);
         SetFocus(h);
         if (d->fixed & DTS_SHOWNONE) {
             RECT r;
             check_rect(h, &r);
             if (x < r.right + 2) {
-                d->valid = !d->valid;
-                InvalidateRect(h, NULL, FALSE);
-                notify_change(h, d);
+                toggle(h, d);
                 return 0;
             }
         }
@@ -656,7 +669,6 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                 return 0;
             }
         }
-        (void)y;
         for (int i = 0; i < d->nf; i++)
             if (editable(&d->f[i]) && x >= d->f[i].x0 && x < d->f[i].x1 && i != d->focus) {
                 leave_field(h, d);
@@ -680,24 +692,12 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             drop_down(h, d);
             return 0;
         case VK_SPACE:
-            if (d->fixed & DTS_SHOWNONE) {
-                d->valid = !d->valid;
-                InvalidateRect(h, NULL, FALSE);
-                notify_change(h, d);
-            }
+            if (d->fixed & DTS_SHOWNONE)
+                toggle(h, d);
             return 0;
         }
-        if (d->focus >= 0 && d->f[d->focus].kind == 'X') {
-            char x[32];
-            NMDATETIMEWMKEYDOWNA k;
-            memset(&k, 0, sizeof k);
-            literal(d->fmt + d->f[d->focus].off, d->f[d->focus].len, x, sizeof x);
-            k.nVirtKey = (int)wp;
-            k.pszFormat = x;
-            k.st = d->st;
-            cc_notify(h, DTN_WMKEYDOWNA, &k.nmhdr);
-            user_set(h, d, k.st);
-        }
+        if (d->focus >= 0 && d->f[d->focus].kind == 'X')
+            user_set(h, d, ask_key(h, d, &d->f[d->focus], (int)wp));
         return 0;
     case WM_SYSKEYDOWN:
         if (wp == VK_DOWN) {
@@ -775,10 +775,7 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (!lp || !cc_set_range((DWORD)wp, (SYSTEMTIME *)lp, d->lim, &d->limits, 1))
             return FALSE;
         /* the value moves inside the new limits */
-        if ((d->limits & GDTR_MIN) && cc_cmp_time(&d->st, &d->lim[0]) < 0)
-            d->st = d->lim[0];
-        if ((d->limits & GDTR_MAX) && cc_cmp_time(&d->st, &d->lim[1]) > 0)
-            d->st = d->lim[1];
+        d->st = *inside(d, &d->st);
         InvalidateRect(h, NULL, FALSE);
         return TRUE;
     }
@@ -799,26 +796,14 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case DTM_SETMCCOLOR: {
         if (wp > MCSC_TRAILINGTEXT)
             return -1;
-        COLORREF o = d->mccol_set[wp] ? d->mccol[wp] : 0;
-        if (!d->mccol_set[wp]) {
-            /* the calendar's own default until one is set */
-            static const int sys[6] = { COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_ACTIVECAPTION,
-                                        COLOR_CAPTIONTEXT, COLOR_WINDOW, COLOR_GRAYTEXT };
-            o = GetSysColor(sys[wp]);
-        }
+        COLORREF o = mc_color(d, wp);
         d->mccol[wp] = (COLORREF)lp;
         d->mccol_set[wp] = 1;
         if (d->mc)
             SendMessageA(d->mc, MCM_SETCOLOR, wp, lp);
         return o;
     }
-    case DTM_GETMCCOLOR: {
-        if (wp > MCSC_TRAILINGTEXT)
-            return -1;
-        static const int sys[6] = { COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_ACTIVECAPTION,
-                                    COLOR_CAPTIONTEXT, COLOR_WINDOW, COLOR_GRAYTEXT };
-        return d->mccol_set[wp] ? d->mccol[wp] : GetSysColor(sys[wp]);
-    }
+    case DTM_GETMCCOLOR: return wp > MCSC_TRAILINGTEXT ? (LRESULT)-1 : (LRESULT)mc_color(d, wp);
     case DTM_SETMCFONT:
         d->mcfont = (HFONT)wp;
         if (d->mc)
@@ -833,17 +818,9 @@ LRESULT WINAPI datetime_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (!sz)
             return FALSE;
         char b[256];
-        int n = text_of(h, d, b, sizeof b);
-        HDC dc = GetDC(h);
-        HGDIOBJ o = SelectObject(dc, d->font);
-        SIZE t;
-        TEXTMETRICA tm;
-        GetTextExtentPoint32A(dc, b, n, &t);
-        GetTextMetricsA(dc, &tm);
-        SelectObject(dc, o);
-        ReleaseDC(h, dc);
-        sz->cx = text_left(h, d) + t.cx + btn_w(h) + 6;
-        sz->cy = tm.tmHeight + 6;
+        text_of(h, d, b, sizeof b);
+        sz->cx = text_left(h, d) + cc_text_width(h, d->font, b) + btn_w() + 6;
+        sz->cy = cc_font_height(h, d->font, NULL) + 6;
         return TRUE;
     }
     }

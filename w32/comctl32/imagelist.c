@@ -122,6 +122,14 @@ static HBITMAP dib_sheet(int w, int h, int bpp, const RGBQUAD *table, u8 **bits)
 
 static LONG sheets;             /* the last number given to a pair of sheets */
 
+static void free_sheets(struct _IMAGELIST *l)
+{
+    if (l->img)
+        DeleteObject(l->img);
+    if (l->mask)
+        DeleteObject(l->mask);
+}
+
 /* new sheets with room for cap images, the images there are kept; the old
  * sheets go unless they are another list's */
 static int resize(struct _IMAGELIST *l, int cap, int leave)
@@ -171,10 +179,8 @@ static int resize(struct _IMAGELIST *l, int cap, int leave)
     if (old)
         done(s);
     done(d);
-    if (l->img && !leave)
-        DeleteObject(l->img);
-    if (l->mask && !leave)
-        DeleteObject(l->mask);
+    if (!leave)
+        free_sheets(l);
     l->img = img;
     l->mask = mask;
     l->sheet = InterlockedIncrement(&sheets);
@@ -305,9 +311,7 @@ EXPORT BOOL WINAPI ImageList_Destroy(HIMAGELIST h)
     struct _IMAGELIST *l = IL(h);
     if (!l)
         return FALSE;
-    DeleteObject(l->img);
-    if (l->mask)
-        DeleteObject(l->mask);
+    free_sheets(l);
     l->magic = 0;
     mem_free(l);
     return TRUE;
