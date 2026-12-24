@@ -216,9 +216,11 @@ static void t_adapter(IDirect3D9 *d3d)
         HR(IDirect3D9_EnumAdapterModes(d3d, 0, f, n, &dm), D3DERR_INVALIDCALL);
         for (UINT i = 0; i < n; i++) {
             HR(IDirect3D9_EnumAdapterModes(d3d, 0, f, i, &dm), D3D_OK);
-            CHECK(dm.Format == f, "mode format");
+            /* the two 16-bit formats have the same modes */
+            CHECK(dm.Format == f || (f != D3DFMT_X8R8G8B8 && (dm.Format == D3DFMT_R5G6B5 || dm.Format == D3DFMT_X1R5G5B5)),
+                  "mode format");
             if (f != D3DFMT_X8R8G8B8 && dm.Width == W && dm.Height == H)
-                fmt16 = f;
+                fmt16 = dm.Format;
         }
     }
     CHECK(fmt16 != D3DFMT_UNKNOWN, "no 640x480 mode of 16 bits");
@@ -240,7 +242,6 @@ static void t_adapter(IDirect3D9 *d3d)
     }
     HR(IDirect3D9_GetDeviceCaps(d3d, 0, D3DDEVTYPE_REF, &c), D3DERR_NOTAVAILABLE);
     HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE), D3D_OK);
-    HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8, FALSE), D3D_OK);
     HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_X8R8G8B8, FALSE), D3DERR_NOTAVAILABLE);
     HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, 0, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8), D3D_OK);
     HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE,
@@ -267,6 +268,68 @@ static void t_adapter(IDirect3D9 *d3d)
         IDirect3DDevice9 *d = NULL;
         HRESULT hr = IDirect3D9_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, win, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &d);
         CHECK(FAILED(hr) && !d, "windowed device on an 8-bit desktop");
+    }
+}
+
+/* The mode list, CheckDeviceType, CheckDeviceFormat and CreateDevice
+ * agree on every display format: a card without 32-bit modes offers none
+ * (W16H555.DRV stands for a GD5429). */
+static HRESULT try_device(IDirect3D9 *d3d, UINT w, UINT h, D3DFORMAT f, WINBOOL windowed)
+{
+    D3DPRESENT_PARAMETERS pp;
+    memset(&pp, 0, sizeof pp);
+    pp.BackBufferWidth = w;
+    pp.BackBufferHeight = h;
+    pp.BackBufferFormat = f;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = win;
+    pp.Windowed = windowed;
+    IDirect3DDevice9 *d = NULL;
+    HRESULT hr = IDirect3D9_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, win, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &d);
+    if (d) {
+        HR(IDirect3DDevice9_Clear(d, 0, NULL, D3DCLEAR_TARGET, 0xFF8000, 1.0f, 0), D3D_OK);
+        HR(IDirect3DDevice9_Present(d, NULL, NULL, NULL, NULL), D3D_OK);
+        IDirect3DDevice9_Release(d);
+    }
+    pump();
+    return hr;
+}
+
+static void t_modes(IDirect3D9 *d3d)
+{
+    static const D3DFORMAT f[] = { D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_X8R8G8B8 };
+    static const char *const name[] = { "5-6-5", "5-5-5", "32 bits" };
+    D3DDISPLAYMODE desk, m, now;
+    HR(IDirect3D9_GetAdapterDisplayMode(d3d, 0, &desk), D3D_OK);
+    for (UINT k = 0; k < sizeof f / sizeof f[0]; k++) {
+        UINT n = IDirect3D9_GetAdapterModeCount(d3d, 0, f[k]);
+        UINT listed = 0;
+        for (UINT i = 0; i < n; i++) {
+            HR(IDirect3D9_EnumAdapterModes(d3d, 0, f[k], i, &m), D3D_OK);
+            listed++;
+            HRESULT hr = try_device(d3d, m.Width, m.Height, f[k], FALSE);
+            /* a large frame may not fit in a small machine's memory */
+            int big = (hr == E_OUTOFMEMORY || hr == D3DERR_OUTOFVIDEOMEMORY) && m.Width * m.Height > 1024 * 768;
+            CHECK(hr == D3D_OK || big, "%ux%u, %s is in the list, CreateDevice gives %x", m.Width, m.Height, name[k], (unsigned)hr);
+        }
+        note("full screen, %s: %u modes", name[k], listed);
+        HRESULT want = listed ? D3D_OK : D3DERR_NOTAVAILABLE;
+        HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], FALSE), want);
+        if (f[k] == D3DFMT_X8R8G8B8)
+            HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], D3DFMT_A8R8G8B8, FALSE), want);
+        if (!listed)
+            HR(try_device(d3d, W, H, f[k], FALSE), D3DERR_NOTAVAILABLE);
+        /* in a window the desktop's format is the only one */
+        HRESULT in_window = desk.Format == f[k] ? D3D_OK : D3DERR_NOTAVAILABLE;
+        HR(IDirect3D9_CheckDeviceType(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], TRUE), in_window);
+        CHECK(SUCCEEDED(try_device(d3d, W / 2, H / 2, f[k], TRUE)) == SUCCEEDED(in_window), "a window of %s", name[k]);
+        if (desk.Format == f[k])
+            want = D3D_OK;
+        HR(IDirect3D9_CheckDeviceFormat(d3d, 0, D3DDEVTYPE_HAL, f[k], 0, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8), want);
+        HR(IDirect3D9_CheckDepthStencilMatch(d3d, 0, D3DDEVTYPE_HAL, f[k], f[k], D3DFMT_D16), want);
+        HR(IDirect3D9_GetAdapterDisplayMode(d3d, 0, &now), D3D_OK);
+        CHECK(now.Width == desk.Width && now.Height == desk.Height && now.Format == desk.Format, "the desktop's mode after %s",
+              name[k]);
     }
 }
 
@@ -967,6 +1030,7 @@ static void t_formats(D3DPRESENT_PARAMETERS *pp)
             D3DPRESENT_PARAMETERS q = *pp;
             q.BackBufferFormat = f[i];
             q.SwapEffect = copy ? D3DSWAPEFFECT_COPY : D3DSWAPEFFECT_FLIP;
+            q.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
             HR(IDirect3DDevice9_Reset(dev, &q), D3D_OK);
             back_fmt = f[i];
             IDirect3DSurface9 *bb = NULL, *img = NULL;
@@ -994,6 +1058,12 @@ static void t_formats(D3DPRESENT_PARAMETERS *pp)
                 }
             IDirect3DSurface9_UnlockRect(img);
             IDirect3DSurface9_Release(img);
+            DWORD t0 = GetTickCount(), shown = 0, ms;
+            do {
+                HR(IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL), D3D_OK);
+                shown++;
+            } while ((ms = GetTickCount() - t0) < 300);
+            note("speed Present 640x480, %s, %s: %u us", i ? "5-5-5" : "5-6-5", copy ? "copy" : "flip", (unsigned)(ms * 1000 / shown));
         }
     HR(IDirect3DDevice9_Reset(dev, pp), D3D_OK);
     back_fmt = was;
@@ -1148,6 +1218,7 @@ void __stdcall start(void)
     IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
     CHECK(d3d != NULL, "Direct3DCreate9");
     t_adapter(d3d);
+    t_modes(d3d);
     D3DPRESENT_PARAMETERS pp;
     dev = gdev = make_device(d3d, &pp);
     if (on_w98rw)

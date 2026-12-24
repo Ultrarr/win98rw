@@ -32,12 +32,12 @@ Done:
   networking and modems, two devices of the `VMM32.VXD` bundle (VFAT,
   VFD), `PCI`, two joystick minidrivers, and two that needed more than the
   loader's 1 KiB global V86 data pool (`NDIS2SUP`, `VRTWD.386`; G06).
+  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS: 16
+  of the 19 drivers there register, and our IOS does not load `SCSIPORT.PDR`, `HSFLOP.PDR` or `RMM.PDR`.
 - Global V86 data as in Windows 98 (G06): up to 16 KiB from the loader's
   resident area, with the DDK's alignment, zero, instance and inquire
   flags; only what was used by the end of initialisation stays resident
   ([vxd-services.md](../cleanroom/vxd-services.md) sections 4.5 and 6.4).
-  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS: 16
-  of the 19 drivers there register, and our IOS does not load `SCSIPORT.PDR`, `HSFLOP.PDR` or `RMM.PDR`.
 - IFSMgr, VCACHE and VCDFSD are built in (#163, #164); what they do is
   under stage 2.
 

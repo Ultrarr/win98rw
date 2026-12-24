@@ -55,7 +55,8 @@ static HRESULT WINAPI d_GetAdapterIdentifier(IDirect3D9 *This, UINT a, DWORD fla
     return D3D_OK;
 }
 
-/* D3D9 enumerates modes within one format. Index each format on first use
+/* D3D9 enumerates modes within one format, and the two 16-bit formats have
+ * the same modes (mode_serves). Index each format on first use
  * in the original DirectDraw order. Counts may reach 256, indices end at 255. */
 struct mode_group {
     DWORD fmt;
@@ -82,11 +83,11 @@ static int display_fmt(DWORD f) { return mode_group(f) != NULL; }
 static struct mode_group *modes_for_format(DWORD fmt)
 {
     struct mode_group *g = mode_group(fmt);
-    if (g && g->count < 0) {
+    if (g && g->count <= 0) {
         UINT n = load_modes();
         int count = 0;
         for (UINT i = 0; i < n; i++)
-            if (modes[i].fmt == fmt)
+            if (mode_serves(&modes[i], fmt))
                 g->index[count++] = (BYTE)i;
         g->count = count;
     }
@@ -138,7 +139,7 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D9 *This, UINT a, D3DDEVTYPE t
 {
     if (a)
         return D3DERR_INVALIDCALL;
-    if (t != D3DDEVTYPE_HAL || !display_fmt(disp))
+    if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp))
         return D3DERR_NOTAVAILABLE;
     if (usage & (D3DUSAGE_QUERY_SRGBREAD | D3DUSAGE_QUERY_SRGBWRITE | D3DUSAGE_QUERY_VERTEXTEXTURE |
                  D3DUSAGE_QUERY_LEGACYBUMPMAP | D3DUSAGE_DMAP))
@@ -185,7 +186,7 @@ static HRESULT WINAPI d_CheckDepthStencilMatch(IDirect3D9 *This, UINT a, D3DDEVT
     if (a)
         return D3DERR_INVALIDCALL;
     const struct fmt_info *r = fmt_find(rt);
-    if (t != D3DDEVTYPE_HAL || !r || !(r->flags & FI_TARGET) || !depth9_ok(ds))
+    if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp) || !r || !(r->flags & FI_TARGET) || !depth9_ok(ds))
         return D3DERR_NOTAVAILABLE;
     return D3D_OK;
 }

@@ -1,7 +1,7 @@
 # win98rw и Windows 98: сравнение подходов
 
 Сравнение с Windows 98 SE по коду и результатам проверок win98rw на
-`ce08798` (#532). В [разделе 3](#3-минусы-текущие) собраны пробелы
+`b99a042` (#715). В [разделе 3](#3-минусы-текущие) собраны пробелы
 реализации. В [разделе 4](#4-минусы-фундаментальные) разобрано, какие
 ограничения можно снять, сохранив поведение для программ и драйверов,
 и где требования несовместимы.
@@ -19,13 +19,13 @@
 | Запуск ядра | `WIN.COM` грузит `VMM32.VXD` | `W98RW.COM` грузит `W98RW.SYS` на 1 МиБ | `loader/w98rw.asm` |
 | Ядро | VMM и десятки VxD, упакованных в `VMM32.VXD` ([906 КБ в эталонном образе](BENCH.md#results)) | своё ядро, оно же VMM (540–562 КБ в тех же замерах), страничная память, V86, планировщик, сервисы VMM для VxD, диски, USB | `kernel/` |
 | Сервисы VMM для VxD | все (446 номеров) | [275 номеров с обработчиками](VXD-SURVEY.md#vmm-service-coverage), среди них всё, что из VMM просят видео- и звуковые VxD [драйверпака](DRIVERPACK-SURVEY.md). [Одна и та же проба](cleanroom/vxd-services.md#248-check) проходит у нас и в Windows 98 SE. [Кому нужны остальные 171](VXD-SURVEY.md#the-other-171-numbers). Для остальных ядро при первом вызове пишет имя в журнал и возвращает CF | `kernel/vmm*.c`, `kernel/vmmsvc.h` |
-| Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG (в том числе [карты ISA Plug and Play](cleanroom/isapnp.md), раздача ресурсов, остановка и питание устройств), MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD, PERF, VMCPD, VPOWERD и нужные драйверам экрана и звука части SHELL (в том числе «время приложений», когда VxD может вызвать 16-битную DLL), VWIN32, VTD, VKD, VMD, а для звуковых VxD — регистрация DirectSound HAL (DSOUND, 357Eh). Чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
+| Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG (в том числе [карты ISA Plug and Play](cleanroom/isapnp.md), раздача ресурсов, остановка и питание устройств), MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD, PCI, PERF, VMCPD, VPOWERD и нужные драйверам экрана и звука части SHELL (в том числе «время приложений», когда VxD может вызвать 16-битную DLL), VWIN32, VTD, VKD, VMD, DDRAW, а для звуковых VxD — регистрация DirectSound HAL (DSOUND, 357Eh). Чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
 | DOS-машины | сколько позволяет память, у каждой свой DPMI, XMS и EMS | до 8 (`MAX_VMS`), у каждой свой DPMI (DPMI-программа может запустить другую), XMS, EMS 4.0 и блоки верхней памяти (своя копия у каждой машины); VCPI только у DOS-программы, которой отдана вся машина (режим MS-DOS); Windows-программа, которую запускает DOS-программа в окне, стартует на рабочем столе | `kernel/kernel.h`, `kernel/dpmi.c`, `kernel/xms.c`, `kernel/ems.c`, `kernel/vcpi.c`, `kernel/winexec.c` |
 | Диски | IOS с 32-битными драйверами портов (`ESDI_506.PDR`, `HSFLOP.PDR`), VCACHE, IFSMgr, VFAT, CDFS | в ядре: IDE/ATA по прерываниям (PIO блоками и bus master DMA, запись кэша в фоне), USB-флешки, общий кэш, FAT12/16/32; DOS ходит туда через интерфейс сетевого редиректора, Win32 напрямую; поверх — свои IOS, IFSMgr и VCACHE для родных драйверов дисков и файловых систем Windows 98; CD-ROM — свой драйвер ATAPI и своя ISO 9660 + Joliet (только чтение) с вызовами MSCDEX для DOS и звуковыми дорожками (MSCDEX и MCI `cdaudio`); дискеты остаются у DOS и BIOS | `kernel/ata.c`, `usbmsd.c`, `bcache.c`, `fat.c`, `kfs.c`, `ios.c`, `ifsmgr.c`, `vcache.c`, `isofs.c` |
 | Реестр | в VMM, файлы `SYSTEM.DAT`/`USER.DAT` | в ядре, тот же формат файлов, общий для VxD и Win32 | `kernel/regapi.c`, `common/creg.c` |
 | Win32 | все Win32-программы в системной VM; `KERNEL32` в общей области | все Win32-программы в одном DPMI-клиенте в VM 1 (`W32RUN.COM`); у каждого процесса своё адресное пространство | `w32/w32run.asm`, `w32/kernel32/` |
 | USER и GDI | 32-битные `USER32`/`GDI32` во многом лишь переходники в 16-битные `USER.EXE`/`GDI.EXE`; общий замок Win16Mutex | свои 32-битные `USER32`/`GDI32`, таймер не переключает потоки внутри общей области DLL | `w32/user32/`, `w32/gdi32/`, `kernel/dpmi/threads.inc` |
-| Экран | 16-битный драйвер `.DRV` на DIBENG + mini-VDD | GDI32 рисует через VBE/VGA, свои [модули ускорения](STRUCTURE.md#optional-device-modules) или родной `.DRV` через `W16HOST` и mini-VDD. [Проверки по моделям](plan/display.md). Из драйверпака в 86Box [рисуют](testing/drivers.md#pack-drivers-in-86box) S3 Trio3D/2X, S3 Savage4, Trident TGUI9660, 3dfx Banshee и Voodoo 3 (последние две [сверены с SE](cleanroom/3dfx.md)). Если драйвер экрана падает при запуске, рабочий стол [открывается на VBE](cleanroom/vdd.md#when-the-driver-fails) | `w32/gdi32/disp.c`, `accel.c`, `w16/` |
+| Экран | 16-битный драйвер `.DRV` на DIBENG + mini-VDD | GDI32 рисует через VBE/VGA, свои [модули ускорения](STRUCTURE.md#optional-device-modules) или родной `.DRV` через `W16HOST` и mini-VDD. [Проверки по моделям](plan/display.md). Из драйверпака в 86Box [рисуют](testing/drivers.md#pack-drivers-in-86box) S3 Trio3D/2X, S3 Savage4, Trident TGUI9660, 3dfx Banshee и Voodoo 3 (последние две [сверены с SE](cleanroom/3dfx.md)), а также [Rage 128, Verite, TGUI9440, MediaGX и VBEMP](testing/drivers.md#matrox-rendition-rage-128-and-others); драйверы Matrox из самой Windows 98 SE тоже работают. Если драйвер экрана падает при запуске, рабочий стол [открывается на VBE](cleanroom/vdd.md#when-the-driver-fails) | `w32/gdi32/disp.c`, `accel.c`, `w16/` |
 | Звук | VxD карты + драйвер wave, `DSOUND.VXD` | WINMM программирует карту из кольца 3 или работает через WDM либо `.DRV` с VxD. DirectSound умеет выводить звук в [первичный буфер драйвера](plan/vxd.md#g09-directsound-vxd). В 86Box штатные драйверы ESS Solo-1, C-Media 8338 и Creative SBPCI128 [загружаются и играют](testing/drivers.md#pack-drivers-in-86box) | `w32/winmm/card.c`, `wdm.c`, `drv16.c`, `kernel/kdrv.c` |
 | Клавиатура и мышь для окон | VKD/VMOUSE, очереди ввода по потокам | USER32 берёт клавиши из очереди скан-кодов ядра (той же, что читает DirectInput), а мышь из драйвера PS/2 в ядре или с USB (DOS-драйвер мыши не нужен); одна очередь сообщений на все процессы | `w32/user32/msg.c`, `kernel/input.c` ([MOUSE.md](MOUSE.md)) |
 | DirectX | DirectX 6.1 (с обновлениями до 9.0c) | свои DLL DirectX 1–9 на программных путях и своих драйверах чипов | `w32/ddraw/`, `w32/d3dim/` и др. |
@@ -114,11 +114,10 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   (`DRVINST.EXE`).
 - [Jazz Jackrabbit 2](GAMES.md#level-transition-and-restart) проходит
   смену уровня, выход и повторный запуск в одной сессии на QEMU и
-  Rage Pro PCI. В [Diablo 1.08](GAMES.md#diablo-restart-on-qemu) на
-  `d9baafc` в QEMU (Pentium III, 64 МиБ, VGA, без звука) прошли
-  сохранение, загрузка и выход, но второй запуск не дошёл до меню.
-  [B10](plan/games.md#b-games) остаётся открытой до повторной проверки
-  на текущей сборке и SE с той же установкой игры.
+  Rage Pro PCI. [Diablo 1.08](GAMES.md#diablo-restart-on-qemu) в QEMU
+  сохраняет и загружает игру, выходит и снова запускается до меню без
+  перезагрузки. Для [B10](plan/games.md#b-games) осталось сравнить ту же
+  установку игры с SE.
 - На 486 и Pentium ядро эмулирует часть инструкций Pentium Pro (CMOV,
   FCMOV, FCOMI). Это помогает программам, собранным под i686.
 
@@ -150,8 +149,8 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   Оба драйвера получают память, но останавливаются на следующих этапах.
   Остаются проблемы с сетью, модемами, VFD и двумя мини-драйверами
   джойстиков.
-- В [проверке IOS](VXD-SURVEY.md#summary) зарегистрировались 15 из 19
-  драйверов `SYSTEM\IOSUBSYS`. Из них 11 выгрузились за отсутствием
+- В [проверке IOS](VXD-SURVEY.md#summary) зарегистрировались 16 из 19
+  драйверов `SYSTEM\IOSUBSYS`. Из них 12 выгрузились за отсутствием
   устройства. Наш IOS не загружает `SCSIPORT.PDR`, `HSFLOP.PDR` и `RMM.PDR`.
   На втором томе [IFSTEST.VXD](cleanroom/ifsmgr.md#10-tests) проверяет
   запись, ошибки и освобождение файлов из Win32, DOS и кольца 0.
@@ -159,15 +158,17 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   Windows 98 работает на втором томе. Для [FAT12, FAT16 и
   FAT32](cleanroom/fatfsd.md#fat12-and-fat32) программы получают те же
   ответы, что в SE: имена, псевдонимы, даты, свободное место, ошибки на
-  полном диске. Проверка FAT ошибок не находит. Сменные диски под
-  штатным VFAT ещё не проверяли. В QEMU [драйверы CD-ROM
+  полном диске. Проверка FAT ошибок не находит. [Сменные
+  диски](cleanroom/fatfsd.md#removable-disks) под штатным VFAT тоже
+  отвечают как в SE (проверены USB-диски, не Zip и не SCSI). В QEMU [драйверы CD-ROM
   Windows 98 SE](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) обслуживают
   чтение через ISO 9660 и Joliet ядра. DOS и Win32 читают файлы с диска.
   Вместе с ними работает и штатная `CDFS.VXD`: она сама монтирует диск,
   и [сравнение G05](cleanroom/isofs.md#vcdfsd-comparison-g05) показало те
   же файлы, имена и ответы MSCDEX, что в SE. Без штатных драйверов CD-ROM
-  она выгружается, и диск читает наш ISOFS. Смену диска и диски
-  с аудиодорожками под ней ещё не проверяли. Поддержки UDF и VFAT
+  она выгружается, и диск читает наш ISOFS. Смена диска и диски
+  с аудиодорожками [сверены с SE](cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05)
+  в обоих случаях. Поддержки UDF и VFAT
   для дискет пока нет.
 - Часть VxD, которую Windows 98 вызывает до защищённого режима, выполняется
   в V86 ([раздел 22](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation)),
@@ -268,8 +269,10 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   селектора на клиента DPMI (по одному на TEB каждого потока).
 - При чтении из кода программы или её частной DLL ядро может переключить
   поток во время `ReadFile`, поиска файлов и подгрузки страниц из файла
-  программы или файла подкачки. Внутренние чтения системных DLL и
-  загрузчика модулей остаются синхронными. `ReadFile` и `WriteFile`
+  программы или файла подкачки. Сами системные DLL и загрузчик модулей ждут
+  диск синхронно, но многое из нужного читается в кэш заранее, пока
+  работают другие: [DLL перед загрузкой, файлы программы при запуске,
+  глифы, INI и значки](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others). `ReadFile` и `WriteFile`
   передают данные блоками по 32 КиБ и между блоками уступают процессор
   другим потокам. Если при записи последнего блока ядру пришлось
   освободить место в кэше, прямой вызов `WriteFile` из программы может
@@ -330,8 +333,8 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 - «Диспетчер устройств» — страница Панели управления (`CONTROL devices`):
   дерево устройств по типам, «Свойства» (вкладки «Общие» с состоянием и
   флажком отключения, «Драйвер», «Ресурсы») и «Удалить». В отличие от
-  Windows 98 ресурсы только показываются (менять их нельзя), профиль
-  оборудования один, кнопки «Обновить драйвер» нет.
+  Windows 98 ресурсы только показываются (менять их нельзя), а выбрать
+  профиль оборудования нельзя: действует текущий из реестра.
   Вкладки поставщиков берутся из `EnumPropPages` (16 бит) и
   `EnumPropPages32` (32 бит) ключей класса и драйвера; что именно Windows 98
   передаёт 32-битному поставщику первым аргументом, не задокументировано,
@@ -379,14 +382,15 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 - 3D-ускорителей нет: Direct3D работает на программном растеризаторе.
 - В 86Box прошли проверки [ATI Rage Pro PCI и AGP, LT Pro AGP и XL PCI](plan/display.md#c-rage-and-agp),
   [S3 Trio64V2/DX и Cirrus GD5429](plan/display.md#e-other-display-drivers).
-  У S3 расходится объём свободной видеопамяти. Для [Radeon 7000 в QEMU](testing/radeon.md#with-an-ati-video-bios)
+  [Свободная видеопамять S3](testing/s3.md#free-video-memory-as-on-windows-98-se-e02)
+  совпадает с SE. Для [Radeon 7000 в QEMU](testing/radeon.md#with-an-ati-video-bios)
   обе системы доходят до ожидания командного процессора, которого нет
   в эмуляторе. Запуск рабочего стола с этим драйвером не подтверждён.
 - Помимо SB16 проверена [Yamaha DS-XG YMF744](testing/sound.md#yamaha-ds-xg-ymf744-on-86box).
   На 86Box с [ESS ES1688](testing/sound.md#directsound-on-a-sound-vxd)
   в записи слышны все пять тонов DirectSound через первичный буфер VxD.
-  Драйвер не заявляет аппаратных вторичных буферов. Воспроизведение
-  через `waveOut` остаётся открытым и на эталонной машине с SE.
+  Драйвер не заявляет аппаратных вторичных буферов. `waveOut` через
+  него [сверен с SE](testing/sound.md#es1688-waveout-against-windows-98-se).
 - Для WDM есть [тестовый AC'97](WDM.md#sound). В QEMU с
   [HD Audio](testing/sound.md#hd-audio-clock-and-capture-speed)
   проходят SNDTEST и DSTEST. Записывать этот драйвер не умеет, в SE
@@ -444,7 +448,9 @@ USER32 по-прежнему останавливает всех до конца
 пересчитать в другой формат или масштаб, пропускает остальных и между
 строками. Раньше одна картинка 1280×960 останавливала остальных на 4,6 с,
 2000 линий на 2,7–5 с, теперь пауза 11–16 мс, [у Windows 98 SE до 131 мс](BENCH.md#h08d-drawing).
-Картинки, прямоугольники и текст у нас пока медленнее, чем в SE. Длинная ломаная, сложный
+Само рисование теперь в большинстве замеров не медленнее, чем в SE. Медленнее остаются, например,
+картинки 16×16 с [узорной кистью](BENCH.md#small-pictures-and-raster-operations-of-8-bit-pictures) (до двух раз) и
+копии [между 16 и 32 битами на GD5429](testing/gd5429.md#text-and-copies-at-24-bits-a-pixel) (1,3–2,4 раза). Длинная ломаная, сложный
 многоугольник и заливка области раньше останавливали всех на 1,4–3,5 с до конца вызова.
 Теперь они сами занимают 0,07–0,3 с, примерно как в SE, и тоже пропускают остальных:
 [паузы 11–14 мс, у Windows 98 SE до 111 мс](BENCH.md#long-drawing-calls).

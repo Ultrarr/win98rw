@@ -95,9 +95,11 @@ case $suite in
                 'HALTEST: driver planar YUV: PASS' 'HALTEST: no HAL of the display driver, [0-9]+ checks: PASS') ;;
     d3d)
         # W16H555 lists a 5-6-5 mode and shows 5-5-5, as CIRRUSMM.DRV on the GD5429
+        "$b/host/drvinst" /Q /D "$set" "$root/tests/drivers/H555TEST.INF" 'ROOT\W98RW0004'
         run=('W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T' 'SET W98RW_DISPLAY=W16H555.DRV'
              'W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
-        expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS') ;;
+        expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'D3D8TEST: full screen, 32 bits: [1-9]' 'D3D9TEST: full screen, 32 bits: [1-9]'
+                'D3D8TEST: full screen, 32 bits: 0 modes' 'D3D9TEST: full screen, 32 bits: 0 modes') ;;
     w16)
         run=("${install_drivers[@]}" 'W32RUN W16TEST /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'W16TEST: PASS') ;;

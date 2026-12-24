@@ -11,10 +11,37 @@ static struct be_mode modes[MAX_MODES];
 
 static UINT load_modes(void)
 {
-    static int count = -1;
-    if (count < 0)
+    static int count;
+    if (!count)
         count = be_modes(modes, MAX_MODES);
     return (UINT)count;
+}
+
+/* A mode's 16-bit format says little: SetDisplayMode takes a depth, and
+ * the back end converts to the format the screen has. So a mode of either
+ * serves both, as Microsoft documents for EnumAdapterModes. */
+static int mode_serves(const struct be_mode *m, DWORD f)
+{
+    return m->fmt == f || ((f == D3DFMT_R5G6B5 || f == D3DFMT_X1R5G5B5) &&
+                           (m->fmt == D3DFMT_R5G6B5 || m->fmt == D3DFMT_X1R5G5B5));
+}
+
+/* a full-screen device of this display format can be created */
+static int full_screen_fmt(DWORD f)
+{
+    if (!display_fmt(f))
+        return 0;
+    for (UINT i = 0, n = load_modes(); i < n; i++)
+        if (mode_serves(&modes[i], f))
+            return 1;
+    return 0;
+}
+
+/* a device of this display format can be created, full screen or in a window */
+static int adapter_fmt(DWORD f)
+{
+    struct be_mode m;
+    return full_screen_fmt(f) || (display_fmt(f) && be_desktop(&m) && m.fmt == f);
 }
 
 static HRESULT copy_mode(D3DDISPLAYMODE *out, const struct be_mode *m)
@@ -61,7 +88,8 @@ static HRESULT check_device_type(UINT a, D3DDEVTYPE t, D3DFORMAT disp, D3DFORMAT
         struct be_mode m;
         if (!be_desktop(&m) || m.fmt != (DWORD)disp)
             return D3DERR_NOTAVAILABLE;
-    }
+    } else if (!full_screen_fmt(disp))
+        return D3DERR_NOTAVAILABLE;     /* a GD5429 has no mode of 32 bits */
     return D3D_OK;
 }
 

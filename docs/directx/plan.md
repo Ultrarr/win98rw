@@ -106,7 +106,7 @@ Windows 98 installation or the vendor's package
 | Step | State |
 |---|---|
 | Win16 host `W16HOST.DLL`: NE loader, 32↔16-bit calls, the KERNEL and USER entry points display drivers import ([../cleanroom/win16-display.md](../cleanroom/win16-display.md)) | done (#38) |
-| VDD in the kernel with the mini-VDD table and its protected mode API ([../cleanroom/vdd.md](../cleanroom/vdd.md)) | done (#39); VFlatD subset for the GD5429 with up to 1 MiB (#280) |
+| VDD in the kernel with the mini-VDD table and its protected mode API ([../cleanroom/vdd.md](../cleanroom/vdd.md)) | done (#39); [VFlatD](../cleanroom/vdd.md#6-vflatd) for the GD5429 with up to 2 MiB (#280, #708) and for a window that the driver switches (#698) |
 | DIB engine built into W16HOST: devices, pens and brushes, BitBlt with every ROP3, text, stretching, the software cursor, 1–32 bpp | done (#40, #79) |
 | The driver's `Enable`; GDI32 draws solid fills, screen copies and text through the driver, the rest into the frame buffer (`W98RW_DISPLAY`) | done for `CIRRUSMM.DRV` (#58, #62, #66) |
 | CONFIGMG's PCI display devnode and 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)) | done (#64) |
@@ -114,8 +114,8 @@ Windows 98 installation or the vendor's package
 | Laptop drivers | Windows 98 supplies Cirrus 7548 (`CIRRUSMM.DRV`) and C&T 65550 (`CHIPS.DRV`). NeoMagic NM2200 and Rage Mobility M1 need vendor drivers (`NMGC5.DRV`, `ATI2DRAE.DRV`; #88). Emulated substitutes cannot validate those chips. |
 
 The [DirectSound VxD](../plan/vxd.md#g09-directsound-vxd) accepts HAL
-registration. Playback through that HAL and support for Windows 98
-VJoyD mini-drivers for digital joysticks remain open.
+registration and DSOUND plays through that HAL (G09c). Support for
+Windows 98 VJoyD mini-drivers for digital joysticks remains open.
 
 ### Display driver checks in 86Box
 
