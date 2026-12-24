@@ -269,7 +269,7 @@ static void s_next_vm(struct sregs *f)
 }
 static void s_focus(struct sregs *f) { f->ebx = handle(vm_focus); }
 static void s_reenter(struct sregs *f) { f->ecx = 0; f->eflags |= EFL_ZF; }
-static void s_nop(struct sregs *f) { f->eflags &= ~EFL_CF; }
+void svc_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 /* _Debug_Flags_Service, for the debugging VMM: only takes its argument off */
 static void s_debug_flags(struct sregs *f) { (void)f; }
 static void s_crit_status(struct sregs *f) { f->ecx = 0; f->eflags &= ~EFL_CF; f->eflags |= EFL_ZF; }
@@ -488,7 +488,7 @@ static void push16(struct regs *r, u16 v)
     }
     u16 sp = (u16)(r->esp - 2);
     poke16(b + sp, v);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    SET16(r->esp, sp);
 }
 
 static u16 pop16(struct regs *r)
@@ -502,7 +502,7 @@ static u16 pop16(struct regs *r)
     }
     u16 sp = (u16)r->esp;
     u16 v = peek16(b + sp);
-    r->esp = (r->esp & 0xFFFF0000u) | (u16)(sp + 2);
+    SET16(r->esp, sp + 2);
     return v;
 }
 
@@ -1161,8 +1161,8 @@ static void build_services(void)
     reg(0x04, s_test_sys);
     reg(0x05, s_validate);
     reg(0x06, s_reenter);
-    reg(0x1F, s_nop);               /* Begin_Critical_Section: one CPU, ring 0 runs with IF=0 */
-    reg(0x20, s_nop);               /* End_Critical_Section */
+    reg(0x1F, svc_ok);               /* Begin_Critical_Section: one CPU, ring 0 runs with IF=0 */
+    reg(0x20, svc_ok);               /* End_Critical_Section */
     reg(0x29, s_crit_status);
     reg(0x30, s_focus);
     reg(0x3B, s_next_vm);
@@ -1551,9 +1551,9 @@ static struct ddb vtdapi_ddb = { .req_device = 0x442, .name = "VTDAPI  ", .pm_ap
 static void vtdapi_api(struct regs *r)
 {
     u32 fn = (u16)r->eax, ms = vtd_ms();
-    r->eax = (r->eax & 0xFFFF0000u) | (fn == 4 ? (u16)ms : fn == 0 ? 1 : 0);
+    SET16(r->eax, fn == 4 ? (u16)ms : fn == 0 ? 1 : 0);
     if (fn == 4)
-        r->edx = (r->edx & 0xFFFF0000u) | ms >> 16;
+        SET16(r->edx, ms >> 16);
 }
 
 /* A device without an id is asked for by its name: BX = 0, ES:DI = the
@@ -1642,7 +1642,7 @@ int vmm_int2f(struct regs *r)
     u16 seg, off;
     vmm_v86_api_addr(dev_by_id(r->ebx & 0xFFFF), &seg, &off);
     r->v86_es = seg;
-    r->edi = (r->edi & 0xFFFF0000u) | off;
+    SET16(r->edi, off);
     v86_iret(r);
     return 1;
 }
@@ -2084,7 +2084,7 @@ static void s_get_pm_vec(struct sregs *f)
     u16 sel;
     u32 off;
     dpmi_get_pm_vec((u8)f->eax, &sel, &off);
-    f->ecx = (f->ecx & ~0xFFFFu) | sel;
+    SET16(f->ecx, sel);
     f->edx = off;
     f->eflags &= ~EFL_CF;
 }
@@ -2827,7 +2827,7 @@ static void s_machine_info(struct sregs *f)
         fl |= 1u << 23;                         /* RDTSC */
     if (boot.cpu_features & 0x08)
         fl |= 1u << 22;                         /* 4 MiB pages */
-    f->eax = (f->eax & 0xFFFF0000u) | 0x0710;   /* DOS 7.10, as 98 reports */
+    SET16(f->eax, 0x0710);   /* DOS 7.10, as 98 reports */
     f->ebx = fl | 0xFC00;                       /* AT class model byte */
     f->ecx = 0;
     f->edx = 0;
@@ -3083,7 +3083,7 @@ static void s_exec_vxd_int(struct sregs *f)
     if (!ok) {
         kprintf("vmm: Exec_VxD_Int %x not possible now\n", vec);
         f->eflags |= EFL_CF;
-        f->eax = (f->eax & 0xFFFF0000u) | 1;
+        SET16(f->eax, 1);
         return;
     }
     uptr xb = (uptr)seg << 4;
@@ -3147,7 +3147,7 @@ more:                               /* the next part of a long read or write */
             moved += n;
             if (n == max && moved < (f->ecx & 0xFFFF))
                 goto more;
-            r->eax = (r->eax & 0xFFFF0000u) | moved;
+            SET16(r->eax, moved);
         }
         r->ecx = f->ecx;
     }
@@ -3392,7 +3392,7 @@ u32 vmm_load_file(const char *path, u32 *len, u32 *err)
     u32 h = ax & 0xFFFF;
     ax = 0x4202; bx = h; cx = 0; dx = 0;
     u32 size = dos21(&ax, &bx, &cx, &dx) ? 0 : (dx & 0xFFFF) << 16 | (ax & 0xFFFF);
-    u32 phys = size && size < (4u << 20) ? frame_alloc_contig((size + 4095) / 4096) : 0;
+    u32 phys = size && size < (4u << 20) ? frame_alloc_contig(PAGES(size)) : 0;
     u32 got = 0;
     if (!phys)
         e = size && size < (4u << 20) ? 3 : 2;
@@ -3410,7 +3410,7 @@ u32 vmm_load_file(const char *path, u32 *len, u32 *err)
     ax = 0x3E00; bx = h; cx = 0; dx = 0;
     dos21(&ax, &bx, &cx, &dx);
     if (phys && got != size) {
-        frame_free_contig(phys, (size + 4095) / 4096);
+        frame_free_contig(phys, PAGES(size));
         phys = 0;
         e = 2;
     }
@@ -3495,12 +3495,6 @@ int vmm_dyn_control(struct ddb *d, u32 msg)
 int vmm_boot_io(void) { return boot_io; }
 const char *vmm_windir(void) { return config_dir; }
 
-static int name_eq(const char *a, const char *b)
-{
-    while (*a && (*a & 0xDF) == (*b & 0xDF)) a++, b++;
-    return !*a && !*b;
-}
-
 /* Reads a VxD file: as given, then in the kernel's directory and its
  * SYSTEM, IOSUBSYS and SYSTEM\IOSUBSYS subdirectories. */
 static u32 find_file(const char *name, char *path, u32 cap, u32 *len)
@@ -3554,7 +3548,7 @@ static void register_more(void)
     static u32 pageswap_tab[7];
     static const struct builtin_svc pageswap[] = {
         { 0, svc_version_4 },
-        { 6, s_nop },               /* PageSwap_Test_IO_Valid: no VxD runs in the middle of our paging */
+        { 6, svc_ok },               /* PageSwap_Test_IO_Valid: no VxD runs in the middle of our paging */
     };
     VMM_BUILTIN(&pageswap_ddb, pageswap_tab, pageswap);
     perf_services();
@@ -3608,8 +3602,8 @@ static void register_more(void)
     reg(0x45, s_set_pm_vec);
     reg(0x90, s_hook_service);
     reg(0x11C, s_unhook_service);
-    reg(0xEF, s_nop);               /* Install_Exception_Handler */
-    reg(0x104, s_nop);              /* Call_When_Thread_Switched: one thread per VM */
+    reg(0xEF, svc_ok);               /* Install_Exception_Handler */
+    reg(0x104, svc_ok);              /* Call_When_Thread_Switched: one thread per VM */
     creg(0xFF, c_alloc_tds);        /* _AllocateThreadDataSlot */
     creg(0x100, c_free_tds);
     reg(0x1A, s_enable_ints);
@@ -3705,7 +3699,7 @@ static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
     if (n >= MAX_VXDS)
         return n;
     for (u32 i = 0; i < n; i++)
-        if (name_eq(src[i].name, bn))
+        if (!cfg_stricmp(src[i].name, bn))
             return n;
     char path[160];
     u32 len = 0, phys = find_file(v, path, sizeof path, &len);
@@ -3843,7 +3837,7 @@ void vmm_init(struct regs *init)
     if (want_ntkern)
         ntk_services();
     for (u32 i = 0; i < n; i++)     /* the file images are not needed now */
-        for (u32 p = 0; p < (src[i].size + 4095) / 4096; p++)
+        for (u32 p = 0; p < PAGES(src[i].size); p++)
             frame_free(src[i].phys + p * 4096);
     u32 sys = handle(&vms[0]);
     static const u32 states[3] = { 0, 0x10000000, 0x20000000 };

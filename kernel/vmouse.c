@@ -568,7 +568,7 @@ int vmouse_deliver(struct regs *r)
     uptr st = r->ss << 4;
     poke16(st + sp, done_off);
     poke16(st + (u16)(sp + 2), stub_seg);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    SET16(r->esp, sp);
     SET16(r->eax, m->q[0].ev);
     SET16(r->ebx, m->q[0].buttons | (u16)((u8)m->ev_wheel << 8));
     SET16(r->ecx, m->q[0].x);

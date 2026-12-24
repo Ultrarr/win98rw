@@ -724,7 +724,7 @@ static u8 ems_call(struct regs *r, struct ems_vm *e)
             e->call_sp++;
             /* the INT frame stays below: the target's RETF comes to
              * ems_ret, which maps the old pages and returns from INT 67h */
-            r->esp = (r->esp & 0xFFFF0000u) | ((r->esp - 4) & 0xFFFF);
+            SET16(r->esp, r->esp - 4);
             poke16(lin(r->ss, r->esp), ret_off);
             poke16(lin(r->ss, r->esp + 2), ret_seg);
         } else {

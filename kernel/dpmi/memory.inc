@@ -147,7 +147,7 @@ static u32 lin_take(u32 npages)
  * are committed (vendor API 305h) or, while memory lasts, touched. */
 static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
 {
-    u32 npages = (size + 4095) / 4096;
+    u32 npages = PAGES(size);
     int b = block_new();
     if (b < 0 || !npages || size > CLIENT_LIN_END - CLIENT_LIN_BASE)
         return 0;
@@ -209,7 +209,7 @@ static int map_phys(u32 lin, u32 phys, u32 npages, u32 cache)
 
 static u32 map_shared(u32 phys, u32 size, u32 cache, int own)
 {
-    u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
+    u32 off = phys & 0xFFF, npages = PAGES(off + size);
     int b = block_new();
     u32 lin = b < 0 || !size ? 0 : shared_take(npages);
     if (!lin || !map_phys(lin, phys, npages, cache))

@@ -824,7 +824,7 @@ int vvga_fault(struct regs *r, uptr cr2)
     default:
         goto unknown;
     }
-    r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + d.len) & 0xFFFF);
+    SET16(r->eip, r->eip + d.len);
     return 1;
 unknown:
     if (unknown_logged < 16) {
@@ -1342,7 +1342,7 @@ int vvga_int10(struct regs *r)
     default:
         return 0;
     }
-    r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
+    SET16(r->eip, r->eip + 2);
     return 1;
 }
 

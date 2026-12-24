@@ -216,7 +216,7 @@ int dosrun_out(struct regs *r)
         return 0;
     }
     u64 t0 = vtd_counts();
-    ds_pages = (sizeof *dr_save + 4095) / 4096;
+    ds_pages = PAGES(sizeof *dr_save);
     if (mm_free_frames() < ds_pages + 16 || !(ds_phys = frame_alloc_contig(ds_pages))) {
         kprintf("dosrun: no memory to hand the machine over\n");
         return 0;

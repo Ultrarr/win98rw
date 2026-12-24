@@ -7,12 +7,8 @@
  * does, and is made again (rewind bytes back). */
 static int int31_waits(struct regs *r, u32 rewind)
 {
-    static const u8 dos[] = { 0x48, 0x49, 0x4A };
     u32 fn = LO16(r->eax);
-    if (fn >= 0x0100 && fn <= 0x0102)
-        return vm_dos_gate(r, dos[fn - 0x0100], rewind);
-    return fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
-           vm_dos_gate(r, peek8(sel_ptr((u16)r->es, rd(r, r->edi)) + 29), rewind);
+    return ((fn >= 0x0100 && fn <= 0x0102) || (fn == 0x0300 && (u8)r->ebx == 0x21)) && vm_dos_gate(r, rewind);
 }
 
 static void int31(struct regs *r)
@@ -264,7 +260,7 @@ static void int31(struct regs *r)
         break;
     case 0x0800: {                  /* map physical memory */
         u32 phys = PAIR(r->ebx, r->ecx), size = PAIR(r->esi, r->edi);
-        u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
+        u32 off = phys & 0xFFF, npages = PAGES(off + size);
         /* The system client gets the VxDs' mapping, as on Windows 98: a
          * display driver maps the frame buffer here, its mini-VDD with
          * _MapPhysToLinear, and DirectDraw compares the addresses (Matrox).

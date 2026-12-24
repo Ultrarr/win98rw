@@ -10,7 +10,7 @@ static int readable(uptr lin, u32 n);
 
 static u32 *sys_pdes;               /* host0's client range while a DOS VM's is in the directory */
 
-static u32 host_pages(void) { return (sizeof(struct dpmi_host) + 4095) / 4096; }
+static u32 host_pages(void) { return PAGES(sizeof(struct dpmi_host)); }
 
 /* Client t's descriptors and client range in place of the running one's.
  * Below 4 MiB each VM has its page table anyway (vm.c); the client range
@@ -140,25 +140,13 @@ static int client_push(void)
         return 0;
     }
     o->waiting = H->waiting;
-    o->cl = H->cl;
-    o->xl = H->xl;
-    o->dta_sel = H->dta_sel;
-    o->dta_off = H->dta_off;
-    memcpy(o->pmvec_sel, H->pmvec_sel, sizeof o->pmvec_sel);
-    memcpy(o->pmvec_off, H->pmvec_off, sizeof o->pmvec_off);
-    memcpy(o->exc_hsel, H->exc_hsel, sizeof o->exc_hsel);
-    memcpy(o->exc_hoff, H->exc_hoff, sizeof o->exc_hoff);
-    memcpy(o->rmvec_orig, H->rmvec_orig, sizeof o->rmvec_orig);
-    memcpy(o->rmvec_saved, H->rmvec_saved, sizeof o->rmvec_saved);
-    memcpy(o->wp_used, H->wp_used, sizeof o->wp_used);
-    o->mouse_cb = H->mouse_cb;
-    o->mouse_sel = H->mouse_sel;
-    o->mouse_off = H->mouse_off;
-    o->vif = H->vif;
-    o->depth = H->depth;
-    o->nup = H->nup;
-    o->nirqf = H->nirqf;
-    o->dos_quota = H->dos_quota;
+#define KEEP(f) do { _Static_assert(sizeof o->f == sizeof H->f, #f); memcpy(&o->f, &H->f, sizeof o->f); } while (0)
+    KEEP(cl); KEEP(xl); KEEP(dta_sel); KEEP(dta_off);
+    KEEP(pmvec_sel); KEEP(pmvec_off); KEEP(exc_hsel); KEEP(exc_hoff);
+    KEEP(rmvec_orig); KEEP(rmvec_saved); KEEP(wp_used);
+    KEEP(mouse_cb); KEEP(mouse_sel); KEEP(mouse_off); KEEP(vif);
+    KEEP(depth); KEEP(nup); KEEP(nirqf); KEEP(dos_quota);
+#undef KEEP
     memset(H->rmvec_saved, 0, sizeof H->rmvec_saved);
     H->dta_sel = 0;
     H->dos_quota = H->dos_pages + vm_dpmi_quota();
@@ -279,7 +267,7 @@ static void host_end(void)
         sndarb_exit(h->vm, 0);      /* its program had the sound card: no more */
     host_tabs_free(h);
     if (h->ldt_shared)
-        mm_user_unshare((u32)h->ldt, sizeof h->ldt);
+        mm_kernel_range((u32)h->ldt, sizeof h->ldt);
     frame_free_contig(V2P(h), host_pages());
     for (u32 i = 0; i < MAX_VMS; i++)
         if (vms[i].dh)

@@ -403,7 +403,7 @@ void kdrv_vendor_call(struct regs *r)
         return;
     }
     case W98RW_ALLOC_DMA: {
-        u32 n = (r->ecx + 4095) / 4096;
+        u32 n = PAGES(r->ecx);
         if (!n || n > 1024)
             break;
         u32 phys = frame_alloc_aligned(n, 1, 0, r->edx ? r->edx : 0xFFFFFFFFu);

@@ -315,7 +315,7 @@ static int winx_vm1(struct regs *r)
     for (u32 k = 0; k <= rn; k++)
         poke8(b + W1_PATH + k, (u8)run[k]);
     kprintf("winexec: VM 1 has no desktop: %s runs through W32RUN\n", full);
-    r->esp = (r->esp & 0xFFFF0000u) | nsp;
+    SET16(r->esp, nsp);
     r->v86_ds = r->ss;
     SET16(r->edx, nsp + W1_PATH);
     r->v86_es = r->ss;
@@ -340,12 +340,12 @@ static void vm1_back(struct regs *r)
     r->eip = peek16(b + W1_IP);
     r->cs = peek16(b + W1_CS);
     u16 f = (u16)((peek16(b + W1_FL) & ~EFL_CF) | cf);
-    r->eflags = (r->eflags & 0xFFFF0000u) | (f & 0x0FD5u) | EFL_IOPL3 | 2;
+    SET16(r->eflags, (f & 0x0FD5u) | EFL_IOPL3 | 2);
     r->v86_ds = peek16(b + W1_DS);
     SET16(r->edx, peek16(b + W1_DX));
     r->v86_es = peek16(b + W1_ES);
     SET16(r->ebx, peek16(b + W1_BX));
-    r->esp = (r->esp & 0xFFFF0000u) | peek16(b + W1_SP);
+    SET16(r->esp, peek16(b + W1_SP));
 }
 
 /* V86 INT 21h instruction (r at it): 1 if taken */

@@ -72,7 +72,7 @@ static void hives(int keep)
         boot.reg_size[h] = 0;
         kprintf("registry: %s, %u bytes%s\n", names[h], size,
                 r == CREG_BAD ? ", damaged (partly read)" : r ? ", out of memory" : "");
-        for (u32 i = 0; i < (size + 4095) / 4096; i++)
+        for (u32 i = 0; i < PAGES(size); i++)
             frame_free(phys + i * 4096);
     }
 }

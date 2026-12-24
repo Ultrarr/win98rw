@@ -21,7 +21,7 @@ static void v86_push16(struct regs *r, u16 v)
 {
     u16 sp = (u16)(r->esp - 2);
     poke16(((uptr)r->ss << 4) + sp, v);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    SET16(r->esp, sp);
 }
 
 /* A V86 frame for running real mode code on behalf of the protected mode
@@ -131,6 +131,10 @@ static void done_psp(struct regs *r, const struct regs *v, struct ctx *c)
         SET16(r->ebx, sel | 3);
 }
 
+/* INT 21h AH=50h/51h/62h of a 16-bit DOS client: the PSP is a selector
+ * in protected mode, as in Windows (Borland's RTM sets the PSP of the
+ * program it loads and keeps it in a segment register). 50h: BX becomes
+ * the segment; 1 for 51h/62h, whose result becomes a selector. */
 static int psp_call(struct regs *r)
 {
     u8 ah = (u8)(r->eax >> 8);
@@ -185,7 +189,7 @@ void *dpmi_pm_output(struct regs *r, u32 bytes)
     if (!client_mem(p, bytes, 1))
         return NULL;
     int big = sel_big((u16)r->ss);
-    u32 sp = big ? r->esp : LO16(r->esp);
+    u32 sp = seg_off(big, r->esp);
     uptr frame = sel_base((u16)r->ss) + sp;
     if (p < frame + 4 && frame < p + bytes) {
         if ((!big && sp > 0xFFFC) || !client_mem(frame, 4, 0))
@@ -196,7 +200,7 @@ void *dpmi_pm_output(struct regs *r, u32 bytes)
             return NULL;
         r->cs = cs;
         r->eip = ip;
-        r->esp = big ? sp + 4 : (r->esp & 0xFFFF0000u) | LO16(sp + 4);
+        set_off(&r->esp, big, sp + 4);
     }
     return (void *)p;
 }
@@ -218,8 +222,8 @@ static int pm_push_frame(struct regs *r, u32 sel, u32 off, int bits32)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss);
-    u32 sp = big ? r->esp : LO16(r->esp);
-    u32 n = bits32 ? 12 : 6, low = big ? sp - n : LO16(sp - n);
+    u32 sp = seg_off(big, r->esp);
+    u32 n = bits32 ? 12 : 6, low = seg_off(big, sp - n);
     if ((!big && low > 0x10000 - n) || !client_mem(base + low, n, 1)) {
         client_bad_mem(r, base + low, 1);
         return 0;
@@ -236,7 +240,7 @@ static int pm_push_frame(struct regs *r, u32 sel, u32 off, int bits32)
         poke16(base + LO16(sp + 2), (u16)r->cs);
         poke16(base + LO16(sp + 4), (u16)fl);
     }
-    r->esp = big ? sp : (r->esp & 0xFFFF0000u) | LO16(sp);
+    set_off(&r->esp, big, sp);
     /* a DOS VM's client: a software interrupt leaves vif as it is (the
      * handler's IRET could not set it again) */
     r->eflags &= DOSHOST ? ~EFL_TF : ~(EFL_IF | EFL_TF);
@@ -271,7 +275,7 @@ static void pm_pop_frame(struct regs *r, int hw, int bits32)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss);
-    u32 sp = big ? r->esp : LO16(r->esp);
+    u32 sp = seg_off(big, r->esp);
     u32 keep = r->eflags & FLAG_MASK;
     u32 n = bits32 ? 12 : 6;
     if ((!big && sp > 0x10000 - n) || !client_mem(base + sp, n, 0)) {
@@ -286,15 +290,15 @@ static void pm_pop_frame(struct regs *r, int hw, int bits32)
     } else {
         r->eip = peek16(base + LO16(sp));
         r->cs = peek16(base + LO16(sp + 2));
-        r->eflags = (r->eflags & 0xFFFF0000u) | peek16(base + LO16(sp + 4));
+        SET16(r->eflags, peek16(base + LO16(sp + 4)));
         sp += 6;
     }
     if (DOSHOST)
         vif_set(r->eflags & EFL_IF);
     if (hw)
         keep = r->eflags & FLAG_MASK;
-    r->eflags = pm_fl((r->eflags & ~FLAG_MASK) | keep | 2) & ~(EFL_VM | 0x4000u);
-    r->esp = big ? sp : (r->esp & 0xFFFF0000u) | LO16(sp);
+    r->eflags = pm_fl((r->eflags & ~FLAG_MASK) | keep | 2) & ~(EFL_VM | EFL_NT);
+    set_off(&r->esp, big, sp);
 }
 
 void pm_pop_iret(struct regs *r, int hw)
@@ -302,13 +306,13 @@ void pm_pop_iret(struct regs *r, int hw)
     pm_pop_frame(r, hw, H->cl.bits32);
 }
 
-/* Is vec where the client sees one of the 16 hardware interrupts? */
-static int irq_vector(u32 vec)
+/* The hardware interrupt the client sees at vec, 16 for none */
+static u32 irq_of(u32 vec)
 {
-    for (u32 i = 0; i < 16; i++)
-        if (vpic_vector(i) == vec)
-            return 1;
-    return 0;
+    u32 i = 0;
+    while (i < 16 && vpic_vector(i) != vec)
+        i++;
+    return i;
 }
 
 /* The client chained to the host's default handler of a vector (r: at
@@ -322,7 +326,7 @@ static int irq_vector(u32 vec)
 static void done_stub(struct regs *r, const struct regs *v, struct ctx *c)
 {
     u32 vec = r->eip / 4;
-    int hw = irq_vector(vec);
+    int hw = irq_of(vec) < 16;
     if (!hw)
         done_int(r, v, c);
     /* A Win16 hook may jump to the old vector with its frame intact. */
@@ -330,26 +334,21 @@ static void done_stub(struct regs *r, const struct regs *v, struct ctx *c)
 }
 
 /* the same through the default handler the client chained to */
-static void done_psp(struct regs *r, const struct regs *v, struct ctx *c);
 static void done_stub_psp(struct regs *r, const struct regs *v, struct ctx *c)
 {
     done_psp(r, v, c);
     pm_pop_iret(r, 0);
 }
 
-/* INT 21h AH=50h/51h/62h of a 16-bit DOS client: the PSP is a selector
- * in protected mode, as in Windows (Borland's RTM sets the PSP of the
- * program it loads and keeps it in a segment register). 50h: BX becomes
- * the segment; 1 for 51h/62h, whose result becomes a selector. */
-static int psp_call(struct regs *r);
-
-static int is_default(u32 vec)
+static int default_in(const struct dpmi_host *h, u32 vec)
 {
-    return H->pmvec_sel[vec] == SEL_HOSTCODE && H->pmvec_off[vec] == vec * 4;
+    return h->pmvec_sel[vec] == SEL_HOSTCODE && h->pmvec_off[vec] == vec * 4;
 }
+
+static int is_default(u32 vec) { return default_in(H, vec); }
 
 /* the system client hooked the vector in protected mode */
 int dpmi_sys_handler(u8 vec)
 {
-    return host0.active && !(host0.pmvec_sel[vec] == SEL_HOSTCODE && host0.pmvec_off[vec] == vec * 4u);
+    return host0.active && !default_in(&host0, vec);
 }

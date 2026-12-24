@@ -20,6 +20,17 @@ static void rmcs_load(struct regs *r, uptr s, u16 *cs, u16 *ip)
     }
 }
 
+/* its registers written; CS:IP and SS:SP are the caller's to write */
+static void rmcs_store(uptr s, const struct regs *v)
+{
+    poke32(s, v->edi); poke32(s + 4, v->esi); poke32(s + 8, v->ebp);
+    poke32(s + 16, v->ebx); poke32(s + 20, v->edx);
+    poke32(s + 24, v->ecx); poke32(s + 28, v->eax);
+    poke16(s + 32, (u16)v->eflags);
+    poke16(s + 34, (u16)v->v86_es); poke16(s + 36, (u16)v->v86_ds);
+    poke16(s + 38, (u16)v->v86_fs); poke16(s + 40, (u16)v->v86_gs);
+}
+
 /* Our VBE table in global V86 data, which can only be had while the
  * system initialises (vmm.c): made then, whether a program asks or not */
 void dpmi_v86_reserve(void)
@@ -79,12 +90,7 @@ static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
         return;
     }
     int dac = c->arg == 0x4F09 && (u16)v->eax != 0x004F && vbe_dac_answer(s);
-    poke32(s, v->edi); poke32(s + 4, v->esi); poke32(s + 8, v->ebp);
-    poke32(s + 16, v->ebx); poke32(s + 20, v->edx);
-    poke32(s + 24, v->ecx); poke32(s + 28, v->eax);
-    poke16(s + 32, (u16)v->eflags);
-    poke16(s + 34, (u16)v->v86_es); poke16(s + 36, (u16)v->v86_ds);
-    poke16(s + 38, (u16)v->v86_fs); poke16(s + 40, (u16)v->v86_gs);
+    rmcs_store(s, v);
     if (c->arg == 0x4F0A && (u16)v->eax != 0x004F)
         vbe_pm_answer(s);
     if (dac)
@@ -99,7 +105,7 @@ static void rm_call(struct regs *r, u32 fn)
     /* CX words from the client's stack go onto the real-mode stack, above
      * the return frame (the host's own real-mode stack has room for 64) */
     u32 nw = LO16(r->ecx);
-    uptr sw = sel_ptr((u16)r->ss, dpmi_ss_big((u16)r->ss) ? r->esp : LO16(r->esp));
+    uptr sw = sel_ptr((u16)r->ss, seg_off(dpmi_ss_big((u16)r->ss), r->esp));
     if (nw > 64 && !peek16(s + 46) && !peek16(s + 48)) {
         err(r, 0x8012);
         return;

@@ -44,7 +44,7 @@ void config_load(const char *dir)
             if (bad)
                 kprintf("config: %u line(s) of %s not understood\n", bad, path);
         }
-        frame_free_contig(phys, (len + 4095) / 4096);
+        frame_free_contig(phys, PAGES(len));
         kprintf("config: %s, %u bytes\n", path, len);
     }
     reg_root();

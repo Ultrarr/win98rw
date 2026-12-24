@@ -80,16 +80,17 @@ static inline void pm_sels_to_v86(struct regs *r)
     r->v86_gs = (u16)r->gs;
 }
 /* AL, AX or EAX: what an IN of size bytes loads */
-static inline void set_acc(struct regs *r, int size, u32 v)
+static inline void set_acc(u32 *eax, int size, u32 v)
 {
     u32 keep = size == 1 ? ~0xFFu : size == 2 ? ~0xFFFFu : 0;
-    r->eax = (r->eax & keep) | (v & ~keep);
+    *eax = (*eax & keep) | (v & ~keep);
 }
 #define EFL_CF 0x1
 #define EFL_TF 0x100
 #define EFL_IF 0x200
 #define EFL_OF 0x800
 #define EFL_IOPL3 0x3000
+#define EFL_NT 0x4000
 #define EFL_VM 0x20000
 #define EFL_AC 0x40000
 void gdt_init(void);
@@ -235,7 +236,6 @@ int mm_bring(struct regs *r, uptr lin);     /* cold.c: one page the same way, wh
 int mm_on_disk(uptr lin);
 int mm_user_wait(struct regs *r, uptr lin, u32 n);  /* before it: they come back from the disk while others run */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
-void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
@@ -324,7 +324,6 @@ struct vmouse {
     u8 drawn, in_handler;
     u16 owner_psp;              /* the program that reset it */
     u16 ev;                     /* events for the handler, not yet delivered */
-    u16 ev_buttons;             /* buttons at the last event; s8 wheel with it */
     s8 ev_wheel;
     u8 nq;                      /* more calls of the handler waiting, oldest first */
     struct { u16 ev, buttons, x, y; } q[8];
@@ -346,7 +345,6 @@ struct vm {
     u32 priv[10];                   /* ... its frames, by the 64 KiB of the address (conv_alloc) */
     u32 shadow[8];              /* text video memory while not focused */
     u8 *inst;                   /* instance data while not running */
-    u8 blocked_fn;
     u8 io_wait;                 /* given up for the disk (kio.c): 1, 2 also until a Win32 thread can run */
     u32 io_gen;                 /* ... kio_gen then */
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
@@ -455,7 +453,7 @@ void vm_fpu_detach(void);                  /* before threads' images move or are
 void vm_yield(struct regs *r);
 int vm_suspend(struct vm *v, int on);      /* Suspend_VM/Resume_VM: 1 if done */
 int vm_close(struct vm *v);                /* Close_VM: 1 if it will end */
-int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
+int vm_dos_gate(struct regs *r, u32 rewind);
 int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);

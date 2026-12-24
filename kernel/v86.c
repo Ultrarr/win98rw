@@ -23,7 +23,7 @@ void v86_reflect(struct regs *r, u8 vec)
     poke16(st + (u16)(sp + 4), (u16)r->eflags);
     poke16(st + (u16)(sp + 2), (u16)r->cs);
     poke16(st + sp, (u16)r->eip);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    SET16(r->esp, sp);
     r->eflags &= ~(EFL_IF | EFL_TF | EFL_AC);
     r->eip = peek16(vec * 4u);
     r->cs = peek16(vec * 4u + 2);
@@ -74,9 +74,9 @@ int v86_trap(struct regs *r)
             return 1;               /* a Windows program (winexec.c) */
         if (vec == 0x21 && kfs_int21(r))
             return 1;               /* a drive query about one of the kernel's disks */
-        if (vec == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+        if (vec == 0x21 && vm_dos_gate(r, 0))
             return 1;
-        if ((vec == 0x20 || (vec >= 0x25 && vec <= 0x27)) && vm_dos_gate(r, 0x80, 0))
+        if ((vec == 0x20 || (vec >= 0x25 && vec <= 0x27)) && vm_dos_gate(r, 0))
             return 1;
         if (vec == 0x28 && vm_int28(r))
             return 1;
@@ -257,8 +257,8 @@ void v86_iret(struct regs *r)
     r->eip = peek16(st + sp);
     r->cs = peek16(st + (u16)(sp + 2));
     u16 f = peek16(st + (u16)(sp + 4));
-    r->esp = (r->esp & 0xFFFF0000u) | (u16)(sp + 6);
-    r->eflags = (r->eflags & 0xFFFF0000u) | (f & 0x0FD5u) | EFL_IOPL3 | 2;
+    SET16(r->esp, sp + 6);
+    SET16(r->eflags, (f & 0x0FD5u) | EFL_IOPL3 | 2);
 }
 
 /* ---- trapped I/O ports (see io_trap) ---- */
@@ -355,7 +355,7 @@ static int port_io(struct regs *r, u16 port, int size, int out)
         u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
         hooks[i].out(port, v, size);
     } else {
-        set_acc(r, size, hooks[i].in(port, size));
+        set_acc(&r->eax, size, hooks[i].in(port, size));
     }
     return 1;
 }

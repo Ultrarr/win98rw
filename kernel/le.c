@@ -144,9 +144,9 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
     for (u32 i = 0; i < nobj; i++) {
         const u8 *o = ot + i * 24;
         u32 vsize = rd32(o), fl = rd32(o + 8), pmi = rd32(o + 12), np = rd32(o + 16);
-        u32 frames = (vsize + 4095) / 4096;
-        if ((np * psize + 4095) / 4096 > frames)
-            frames = (np * psize + 4095) / 4096;
+        u32 frames = PAGES(vsize);
+        if (PAGES(np * psize) > frames)
+            frames = PAGES(np * psize);
         if (!frames)
             frames = 1;
         u32 phys = frame_alloc_contig(frames);
@@ -213,12 +213,8 @@ static int ring3_open;
 static void img_user(struct le_image *img, int on)
 {
     for (u32 i = 0; i < img->nobj; i++)
-        if (img->base[i]) {
-            if (on)
-                mm_user_range(img->base[i], img->frames[i] * 4096);
-            else
-                mm_kernel_range(img->base[i], img->frames[i] * 4096);
-        }
+        if (img->base[i])
+            (on ? mm_user_range : mm_kernel_range)(img->base[i], img->frames[i] * 4096);
 }
 
 static void track(struct le_image *img)

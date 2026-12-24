@@ -13,13 +13,7 @@ static void irqf_save(u32 eip, u32 cs, u32 fl, u32 ss, u32 esp, u32 at)
             H->irqf[i - 1] = H->irqf[i];
         H->nirqf--;
     }
-    H->irqf[H->nirqf].eip = eip;
-    H->irqf[H->nirqf].cs = cs;
-    H->irqf[H->nirqf].eflags = fl;
-    H->irqf[H->nirqf].ss = ss;
-    H->irqf[H->nirqf].esp = esp;
-    H->irqf[H->nirqf].at = at;
-    H->nirqf++;
+    H->irqf[H->nirqf++] = (struct irq_frame){ eip, cs, fl, ss, esp, at };
 }
 
 /* A client code selector the interrupted code could have run in. */
@@ -50,18 +44,18 @@ static void irq_return(struct regs *r)
     } else {
         k = (int)--H->nirqf;
     }
+    const struct irq_frame *f = &H->irqf[k];
     if (!H->irqf_bad) {
         kprintf("dpmi: interrupt handler left a bad frame (%x:%x at %x:%x), back to %x:%x\n",
-                r->cs, r->eip, r->ss, r->esp, H->irqf[k].cs, H->irqf[k].eip);
+                r->cs, r->eip, r->ss, r->esp, f->cs, f->eip);
         H->irqf_bad = 1;
     }
-    u32 fl = H->irqf[k].eflags;
-    r->eip = H->irqf[k].eip;
-    r->cs = H->irqf[k].cs;
-    r->ss = H->irqf[k].ss;
-    r->esp = H->irqf[k].esp;
-    vif_set(fl & EFL_IF);
-    r->eflags = pm_fl((fl & ~(EFL_VM | 0x4000u)) | 2);
+    r->eip = f->eip;
+    r->cs = f->cs;
+    r->ss = f->ss;
+    r->esp = f->esp;
+    vif_set(f->eflags & EFL_IF);
+    r->eflags = pm_fl((f->eflags & ~(EFL_VM | EFL_NT)) | 2);
 }
 
 /* A 16-bit handler (a Win16 driver's, set with 0205h) of the system
@@ -114,22 +108,14 @@ static int irq16_push(struct regs *r, u8 vec)
         ss = H->irq16_sel;
         sp = IRQ16_STACK - 16;
     }
-    struct vm *v = vm_cur;
-    u32 irq = (vec & 0xF8) == v->vbase[0] ? vec - v->vbase[0] : (vec & 0xF8) == v->vbase[1] ? vec - v->vbase[1] + 8 : 16;
-    H->i16[H->ni16].eip = r->eip;
-    H->i16[H->ni16].cs = r->cs;
-    H->i16[H->ni16].eflags = r->eflags;
-    H->i16[H->ni16].ss = r->ss;
-    H->i16[H->ni16].esp = r->esp;
-    H->i16[H->ni16].irq = irq;
-    H->i16[H->ni16].own = ss == H->irq16_sel;
-    H->i16[H->ni16].v86 = (u8)v86;
+    H->i16[H->ni16] = (struct irq16_frame){ r->eip, r->cs, r->eflags, r->ss, r->esp, irq_of(vec),
+                                            ss == H->irq16_sel, (u8)v86 };
     u32 fl = cur_flags(r);
     if (v86) {
         H->irq16_rm = *r;
         r->ds = r->es = r->gs = 0;
         r->fs = H->depth ? H->ctxs[H->depth - 1].pm.fs : 0;
-        r->eflags = pm_fl(fl & ~(EFL_VM | 0x4000u)) | 2;
+        r->eflags = pm_fl(fl & ~(EFL_VM | EFL_NT)) | 2;
         r->esp = 0;
     }
     H->ni16++;
@@ -152,43 +138,43 @@ static void irq16_return(struct regs *r)
         client_terminate(r, 0xFF);
         return;
     }
-    H->ni16--;
-    if (H->i16[H->ni16].v86) {
+    const struct irq16_frame *f = &H->i16[--H->ni16];
+    if (f->v86) {
         *r = H->irq16_rm;
     } else {
-        r->eip = H->i16[H->ni16].eip;
-        r->cs = H->i16[H->ni16].cs;
-        r->eflags = H->i16[H->ni16].eflags;
-        r->ss = H->i16[H->ni16].ss;
-        r->esp = H->i16[H->ni16].esp;
+        r->eip = f->eip;
+        r->cs = f->cs;
+        r->eflags = f->eflags;
+        r->ss = f->ss;
+        r->esp = f->esp;
     }
-    if (H->i16[H->ni16].irq < 16)
-        vpicd_handler_done(H->i16[H->ni16].irq);
+    if (f->irq < 16)
+        vpicd_handler_done(f->irq);
 }
 
 int dpmi_irq(struct regs *r, u8 vec)
 {
-    if (!is_default(vec) && irq16_push(r, vec))
-        return 1;
-    if (DOSHOST && !is_default(vec)) {
-        /* two frames: the interrupted code's, and one that returns to
-         * STUB_IRQRET, which takes the first one off with its vif */
-        u32 eip = r->eip, cs = r->cs, fl = cur_flags(r), ss = r->ss, esp = r->esp;
-        if (pm_push_int(r, SEL_HOSTCODE, STUB_IRQRET)) {
-            irqf_save(eip, cs, fl, ss, esp, r->esp);
-            vif_set(0);
-            pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]);
-        } else if ((r->eflags & EFL_VM) && vec != vpic_vector(1)) {
-            v86_reflect(r, vec);
-        }
-        return 1;
-    }
     if (!is_default(vec)) {
+        if (irq16_push(r, vec))
+            return 1;
+        int ok;
+        if (DOSHOST) {
+            /* two frames: the interrupted code's, and one that returns to
+             * STUB_IRQRET, which takes the first one off with its vif */
+            u32 eip = r->eip, cs = r->cs, fl = cur_flags(r), ss = r->ss, esp = r->esp;
+            ok = pm_push_int(r, SEL_HOSTCODE, STUB_IRQRET);
+            if (ok) {
+                irqf_save(eip, cs, fl, ss, esp, r->esp);
+                vif_set(0);
+                pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]);
+            }
+        } else {
+            ok = pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]);
+        }
         /* a client that ended on its bad stack leaves the interrupt to
          * the real-mode handler (its EOI); the keyboard's was answered
          * in vm.c */
-        if (!pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]) && (r->eflags & EFL_VM) &&
-            vec != vpic_vector(1))
+        if (!ok && (r->eflags & EFL_VM) && vec != vpic_vector(1))
             v86_reflect(r, vec);
         return 1;
     }
@@ -224,8 +210,7 @@ static int dpmi_exc_push(struct regs *r)
     }
     uptr base = sel_base(ss);
     int big = sel_big(ss), w = H->cl.bits32 ? 4 : 2;
-    if (!big)
-        sp = LO16(sp);
+    sp = seg_off(big, sp);
     u32 low = sp - 8 * (u32)w;
     if ((!big && (sp < 8u * (u32)w || low > 0x10000 - 8u * (u32)w)) || !client_mem(base + low, 8u * (u32)w, 1))
         return 0;
@@ -254,8 +239,8 @@ static void dpmi_exc_back(struct regs *r, int host, u32 n)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss), w = H->cl.bits32 ? 4 : 2;
-    u32 sp = (big ? r->esp : LO16(r->esp)) + (host ? 2u * (u32)w : 0);
-    if (!client_mem(base + (big ? sp : LO16(sp)), 6u * (u32)w, 0)) {
+    u32 sp = seg_off(big, r->esp) + (host ? 2u * (u32)w : 0);
+    if (!client_mem(base + seg_off(big, sp), 6u * (u32)w, 0)) {
         client_bad_mem(r, base + sp, 0);
         return;
     }
@@ -275,7 +260,7 @@ static void dpmi_exc_back(struct regs *r, int host, u32 n)
     }
     if (DOSHOST)
         vif_set(fl & EFL_IF);
-    r->eflags = pm_fl((fl & 0x0CD5u) | 2) & ~(EFL_VM | 0x4000u);
+    r->eflags = pm_fl((fl & 0x0CD5u) | 2) & ~(EFL_VM | EFL_NT);
     if (!host)
         return;
     r->vec = n;
@@ -358,12 +343,9 @@ static void msdos_call(struct regs *r)
             H->ldt_shared = 1;
         }
     }
-    if (!H->ldt_sel) {
-        set_cf(r, 1);
-        return;
-    }
-    SET16(r->eax, H->ldt_sel | 3);
-    set_cf(r, 0);
+    if (H->ldt_sel)
+        SET16(r->eax, H->ldt_sel | 3);
+    set_cf(r, !H->ldt_sel);
 }
 
 /* INT 33h AX=000Ch of a 16-bit DOS client: its handler ES:DX is called

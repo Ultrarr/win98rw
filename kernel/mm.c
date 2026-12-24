@@ -153,6 +153,15 @@ u32 frame_must(void)
  * (fmap.c), 0 if it holds anything else; made with the first segment */
 static u16 *frame_seg;
 
+/* frame f is nobody's again */
+static void frame_back(u32 f)
+{
+    mark(f, 0);
+    nfree++;
+    if (f < lowest)
+        lowest = f;
+}
+
 void frame_free(u32 phys)
 {
     u32 f = phys / 4096;
@@ -162,10 +171,7 @@ void frame_free(u32 phys)
         fmap_unref(frame_seg[f]);   /* the page goes: its segment has one page less */
         frame_seg[f] = 0;
     }
-    mark(f, 0);
-    nfree++;
-    if (f < lowest)
-        lowest = f;
+    frame_back(f);
 }
 
 /* Frames that can still be promised: free, and not reserved for a
@@ -321,14 +327,16 @@ static int map(uptr lin, u32 phys, u32 flags)
     return 1;
 }
 
-/* 0: no memory for a page table */
-int mm_map_user(uptr lin, u32 phys, int writable)
+/* the same for a page that may have been mapped; 0: no memory for a page table */
+static int map_now(uptr lin, u32 phys, u32 flags)
 {
-    if (!map(lin, phys, writable ? 6 : 4))
+    if (!map(lin, phys, flags))
         return 0;
     invlpg(lin);
     return 1;
 }
+
+int mm_map_user(uptr lin, u32 phys, int writable) { return map_now(lin, phys, writable ? 6 : 4); }
 
 /* The page table that lin is in, for who changes entries often (vflat.h);
  * NULL: no frame for it */
@@ -337,13 +345,7 @@ void mm_flush(void) { write_cr3(V2P(pd)); }
 
 /* mm_map_user with the page's caching bits: 08h PWT, 10h PCD (with the PAT
  * as kdrv.c sets it: 08h write combining, 10h uncached) */
-int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
-{
-    if (!map(lin, phys, 6 | (cache & 0x18)))
-        return 0;
-    invlpg(lin);
-    return 1;
-}
+int mm_map_user_cache(uptr lin, u32 phys, u32 cache) { return map_now(lin, phys, 6 | (cache & 0x18)); }
 
 /* Demand-zero pages (DPMI memory blocks): the page table entry is not
  * present; the first access faults and gets a zeroed frame
@@ -374,7 +376,7 @@ int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
  * unwritten (the dirty bit clear) the swap file's eviction gives the frame
  * back without writing it, and the entry becomes the file's again. */
 #define PTE_FILE 0x100u
-#define PTE_OUT_BIT 0x800u            /* PTE_OUT, below */
+#define PTE_OUT 0x800u              /* put away for a DOS program (mm_pte_out) */
 #define PTE_DIRTY 0x40u
 /* in an entry whose page is in the swap file or put away (PTE_OUT): it had
  * no PTE_DIRTY. The bit comes back with the page, for mm_written */
@@ -428,10 +430,25 @@ u32 mm_lin_to_phys(uptr lin)
         return ~0u;
     if (pde & 0x80)
         return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
-    u32 *pte = pte_of(lin);
-    if (!pte || !(*pte & 1))
-        return ~0u;
-    return (*pte & ~0xFFFu) | (lin & 0xFFFu);
+    u32 pte = *pte_of(lin);
+    return pte & 1 ? (pte & ~0xFFFu) | (lin & 0xFFFu) : ~0u;
+}
+
+/* An entry that is not present goes: the slot of the swap file, the page
+ * of a file and the promise it stands for are given back. 0: it stands
+ * for nothing. */
+static int entry_drop(u32 v)
+{
+    if (v & PTE_SWAP) {
+        swap_slot_free(v >> 12);
+        return 1;
+    }
+    if (!(v & (PTE_FILE | PTE_DEMAND)))
+        return 0;
+    if (v & PTE_FILE)
+        fmap_unref(v >> 12);
+    nreserved--;
+    return 1;
 }
 
 /* #PF at lin (any ring): 1 if it was a demand-zero page or a page in the
@@ -541,7 +558,7 @@ int mm_file_pages_init(void)
 int mm_pte_to_file(u32 *pte, u32 id)
 {
     u32 v = *pte;
-    if ((v & 1) || !(v & PTE_DEMAND) || (v & (PTE_SWAP | PTE_FILE | PTE_OUT_BIT)))
+    if ((v & 1) || !(v & PTE_DEMAND) || (v & (PTE_SWAP | PTE_FILE | PTE_OUT)))
         return 0;
     *pte = id << 12 | (v & 0x1Eu) | PTE_FILE;
     return 1;
@@ -575,10 +592,7 @@ void mm_pte_to_file_again(u32 *pte)
     u32 v = *pte, f = (v & ~0xFFFu) / 4096;
     *pte = (u32)frame_seg[f] << 12 | (v & 0x1Eu) | PTE_FILE;
     frame_seg[f] = 0;               /* the reference goes back to the entry */
-    mark(f, 0);
-    nfree++;
-    if (f < lowest)
-        lowest = f;
+    frame_back(f);
     nreserved++;
 }
 int mm_pte_pinned(u32 pte) { return (pte & PTE_PIN) != 0; }
@@ -683,14 +697,7 @@ void mm_decommit(uptr lin, u32 n)
             continue;
         if (*pte & 1)
             frame_free(*pte & ~0xFFFu);
-        else if (*pte & PTE_SWAP)
-            swap_slot_free(*pte >> 12);
-        else if (*pte & PTE_FILE) {
-            fmap_unref(*pte >> 12);
-            nreserved--;
-        } else if (*pte & PTE_DEMAND)
-            nreserved--;
-        else
+        else if (!entry_drop(*pte))
             continue;
         *pte = PTE_LAZY | (*pte & 6);
         invlpg(lin + i * 4096);
@@ -699,18 +706,13 @@ void mm_decommit(uptr lin, u32 n)
 
 u32 mm_unmap(uptr lin)
 {
-    u32 *pde = &pd[lin >> 22];
-    if (!(*pde & 1))
+    u32 *pte = pte_of(lin), phys = 0;
+    if (!pte)
         return 0;
-    u32 *pte = &((u32 *)P2V(*pde & ~0xFFFu))[(lin >> 12) & 1023];
-    u32 phys = (*pte & 1) ? (*pte & ~0xFFFu) : 0;
-    if (!(*pte & 1) && (*pte & PTE_SWAP))
-        swap_slot_free(*pte >> 12);
-    else if (!(*pte & 1) && (*pte & PTE_FILE)) {
-        fmap_unref(*pte >> 12);
-        nreserved--;
-    } else if (!(*pte & 1) && (*pte & PTE_DEMAND))
-        nreserved--;
+    if (*pte & 1)
+        phys = *pte & ~0xFFFu;
+    else
+        entry_drop(*pte);
     *pte = 0;
     invlpg(lin);
     return phys;
@@ -738,13 +740,9 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
                     if (free_frames)
                         frame_free(e & ~0xFFFu);
                     invlpg(lin + k * 4096);
-                } else if (e & PTE_SWAP) {
-                    swap_slot_free(e >> 12);
-                } else if (e & PTE_FILE) {
-                    fmap_unref(e >> 12);
-                    nreserved--;
-                } else if (e & PTE_DEMAND)
-                    nreserved--;
+                } else {
+                    entry_drop(e);
+                }
                 pt[k] = 0;
             }
             if (m == 1024 && lin >= 0x400000u && lin < 0xB0000000u) {
@@ -767,7 +765,6 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
  * the caller to save and free. A committed page not yet touched gives
  * its promise back and keeps PTE_DEMAND with PTE_OUT. Other entries stay
  * as they are; 0 is returned for them. */
-#define PTE_OUT 0x800u
 u32 mm_pte_out(u32 *pte)
 {
     u32 v = *pte;
@@ -854,8 +851,9 @@ void mm_user_range(uptr lin, u32 len)
     }
 }
 
-/* The pages of lin (len bytes) are the system's alone again: freed VxD
- * objects that mm_user_range had opened */
+/* The pages of lin (len bytes) are the system's alone again: what
+ * mm_user_range or mm_user_share had opened. The page directory entry
+ * keeps its user bit; the page table's entries decide. */
 void mm_kernel_range(uptr lin, u32 len)
 {
     if (lin < KBASE || !len)
@@ -906,11 +904,10 @@ int mm_page_in(uptr lin)
     u32 f = frame_alloc();
     if (!f)
         return 0;
-    if (!map(lin, f, 2)) {
+    if (!map_now(lin, f, 2)) {
         frame_free(f);
         return 0;
     }
-    invlpg(lin);
     return 1;
 }
 
@@ -939,11 +936,7 @@ u32 mm_page_flags(uptr lin)
     return pt ? pt[(lin >> 12) & 1023] & 0x1E : 0;
 }
 
-void mm_remap(uptr lin, u32 phys, u32 flags)
-{
-    if (map(lin, phys, flags))
-        invlpg(lin);
-}
+void mm_remap(uptr lin, u32 phys, u32 flags) { map_now(lin, phys, flags); }
 
 /* INT 15h AH=87h from V86 code (the VGA BIOS clearing a linear frame
  * buffer, say): n bytes from src to dst, each either in VM 1's first
@@ -960,8 +953,7 @@ static u8 *side(u32 a, u32 n, int slot)
     if (!win && !(win = mm_map_device(0, 8192)))
         return NULL;
     uptr l = win + (u32)slot * 4096;
-    map(l, a, 2 | 0x10);
-    invlpg(l);
+    map_now(l, a, 2 | 0x10);
     return (u8 *)l + (a & 0xFFF);
 }
 
@@ -1067,11 +1059,11 @@ void mm_init(void)
         used_to = (boot.load_end + 4095) / 4096;    /* VxD files from the loader */
     /* a hole below 16 MiB (a BIOS setting for ISA cards): its frames are
      * never handed out */
-    u32 hole = 0x1000, hole_end = 0x1000;
+    u32 hole = 0x1000;
     if (boot.low_kb && boot.low_kb < 15 * 1024 && nframes > 0x1000)
         hole = 0x100 + boot.low_kb / 4;
     for (u32 f = 0; f < nframes; f++) {
-        int absent = f >= hole && f < hole_end;
+        int absent = f >= hole && f < 0x1000;
         int used = f < used_to || absent;
         mark(f, used);
         if (!used)
@@ -1121,8 +1113,6 @@ int mm_selftest(void)
     return ok;
 }
 
-/* 1 if ring 3 may read (write: and write) the page at lin; a demand-zero
- * page gets its frame first */
 /* Lets ring 3 use mapped system pages, as Windows 9x does for its shared
  * system arena: a mini-VDD may point a display driver's selector at its
  * own data. Returns the pages it opened. */
@@ -1143,20 +1133,8 @@ u32 mm_user_share(uptr lin, u32 len)
     return n;
 }
 
-/* The reverse of mm_user_share: the pages are the system's alone again
- * (their frames go back to the kernel). The page directory entry keeps
- * its user bit; the page table's entries decide. */
-void mm_user_unshare(uptr lin, u32 len)
-{
-    for (uptr p = lin & ~0xFFFu; len && p < lin + len; p += 0x1000) {
-        u32 *pte = pte_of(p);
-        if (pte && (*pte & 4)) {
-            *pte &= ~4u;
-            invlpg(p);
-        }
-    }
-}
-
+/* 1 if ring 3 may read (write: and write) the page at lin; a demand-zero
+ * page gets its frame first */
 int mm_user_access(uptr lin, int write)
 {
     u32 *pte = pte_of(lin), need = write ? 7 : 5;
@@ -1304,19 +1282,12 @@ int mm_mapped_range(uptr lin, u32 n)
  * 0xFFFFFFFF if it is not mapped. */
 static u32 lin2phys(uptr lin, int pin)
 {
-    u32 pde = pd[lin >> 22];
-    if (!(pde & 1))
-        return 0xFFFFFFFFu;
-    if (pde & 0x80)
-        return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
-    u32 *pte = &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
-    if (!(*pte & 1))
+    u32 *pte = pte_of(lin);
+    if (pte && !(*pte & 1))
         mm_demand_fault(lin);       /* DMA, checks */
-    if (!(*pte & 1))
-        return 0xFFFFFFFFu;
-    if (pin && lin >= 0x400000u && lin < KBASE)
+    if (pte && (*pte & 1) && pin && lin >= 0x400000u && lin < KBASE)
         *pte |= PTE_PIN;            /* a device may use the address: never swapped */
-    return (*pte & ~0xFFFu) | (lin & 0xFFF);
+    return mm_lin_to_phys(lin);
 }
 
 u32 mm_lin2phys(uptr lin) { return lin2phys(lin, 1); }

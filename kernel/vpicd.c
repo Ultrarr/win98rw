@@ -825,7 +825,6 @@ static void s_virt_count(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-static void s_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 struct ddb vpicd_ddb = { .req_device = 3, .name = "VPICD   " };
 static u32 vpicd_tab[32];
@@ -851,13 +850,13 @@ void vpicd_services(void)
         { 0x0F, s_call_when_hw_int },
         { 0x10, s_force_owner },
         { 0x11, s_force_default },
-        { 0x12, s_ok },             /* Auto_Mask_At_Inst_Swap */
-        { 0x13, s_ok },             /* Begin_Inst_Page_Swap */
-        { 0x14, s_ok },             /* End_Inst_Page_Swap */
+        { 0x12, svc_ok },             /* Auto_Mask_At_Inst_Swap */
+        { 0x13, svc_ok },             /* Begin_Inst_Page_Swap */
+        { 0x14, svc_ok },             /* End_Inst_Page_Swap */
         { 0x15, s_virtual_eoi },
         { 0x16, s_virt_count },
-        { 0x17, s_ok },             /* Post_Sys_Critical_Init */
-        { 0x18, s_ok },             /* VM_SlavePIC_Mask_Change */
+        { 0x17, svc_ok },             /* Post_Sys_Critical_Init */
+        { 0x18, svc_ok },             /* VM_SlavePIC_Mask_Change */
     };
     VMM_BUILTIN(&vpicd_ddb, vpicd_tab, s);
 }

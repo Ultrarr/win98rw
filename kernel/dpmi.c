@@ -98,7 +98,7 @@ void set_cf(struct regs *r, int on)
 
 static void err(struct regs *r, u16 code)
 {
-    r->eax = (r->eax & 0xFFFF0000u) | code;
+    SET16(r->eax, code);
     set_cf(r, 1);
 }
 
@@ -386,6 +386,11 @@ static u32 rd(struct regs *r, u32 v)
     return v;
 }
 
+/* An offset in a 32-bit (big) or 16-bit segment, and one put into a
+ * register, whose high half a 16-bit segment leaves alone */
+static u32 seg_off(int big, u32 v) { return big ? v : LO16(v); }
+static void set_off(u32 *reg, int big, u32 v) { *reg = big ? v : (*reg & 0xFFFF0000u) | LO16(v); }
+
 /* The one selector for a real-mode segment (0002h): 64 KiB from seg:0 */
 u16 seg_sel(u16 seg)
 {
@@ -570,7 +575,7 @@ int dpmi_trap(struct regs *r)
                 int31(r);
                 return 1;
             }
-            if (n == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+            if (n == 0x21 && vm_dos_gate(r, 0))
                 return 1;
             if ((n == 0x21 && xl_call(r, 1)) || (n == 0x33 && mouse_call(r, 1)))
                 return 1;
@@ -583,7 +588,7 @@ int dpmi_trap(struct regs *r)
         if (dpmi_trace > 0 && vec != 0x31 && !(vec == 0x2F && LO16(r->eax) == 0x1680))   /* not the idle call */
             kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x at %x:%x%s\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx),
                     LO16(r->es), LO16(r->edi), LO16(r->cs), r->eip, DOSHOST ? " (DOS VM)" : "");
-        if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+        if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, 0))
             return 1;
         /* INT n is two bytes; only INT3 (CCh) and INTO (CEh) are one */
         r->eip += (vec == 3 || vec == 4) && peek8(sel_ptr((u16)r->cs, r->eip)) != 0xCD ? 1 : 2;
@@ -1018,7 +1023,6 @@ void dpmi_set_pm_vec(u8 v, u16 sel, u32 off)
  * still read the BIOS data, as on Windows 98:
  * their fault opens the page for one instruction (the trap flag), and
  * the single-step trap closes it again. */
-static u8 null_shut;                /* the entry has no user bit now */
 static u8 null_step, null_step_tf;  /* one instruction with the page open; the TF it had */
 static u32 null_step_ct;            /* of this thread */
 
@@ -1032,16 +1036,13 @@ static void null_set(int shut)
     /* the entry of the address space running now: VMs and clients have
      * their own page tables, so the entry is looked at, not a flag */
     u32 *pte = mm_pte_ptr(0);
-    if (!pte || !(*pte & 1)) {
-        null_shut = 0;
+    if (!pte || !(*pte & 1))
         return;
-    }
     u32 v = shut ? *pte & ~4u : *pte | 4u;
     if (v != *pte) {
         *pte = v;
         invlpg(0);
     }
-    null_shut = (u8)shut;
 }
 
 /* cpu.c, on every way back to ring 3 or V86 */

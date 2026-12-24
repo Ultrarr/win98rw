@@ -44,6 +44,7 @@ struct builtin_svc { u32 n; void (*h)(struct sregs *); };
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns);
 #define VMM_BUILTIN(d, tab, svcs) vmm_builtin(d, tab, NELEM(tab), svcs, NELEM(svcs))
 void svc_version_4(struct sregs *f);        /* Get_Version: 4.00, our choice where a device's own is not known */
+void svc_ok(struct sregs *f);               /* a service with nothing to do: CF clear */
 void vmm_wait_irq(void);                    /* sleep until an interrupt came and its events ran; keeps IF */
 
 /* System_Control message to one device; EAX it returned in *eax. */

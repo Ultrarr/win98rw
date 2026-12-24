@@ -46,7 +46,7 @@ static int up_enter(struct regs *r, u16 sel, u32 off, u32 stub)
     H->up_vif[H->nup] = H->vif;
     H->up_mouse[H->nup] = 0;
     H->up[H->nup++] = *r;
-    r->eflags = pm_fl(r->eflags & ~(EFL_VM | EFL_TF | 0x4000u)) | 2;
+    r->eflags = pm_fl(r->eflags & ~(EFL_VM | EFL_TF | EFL_NT)) | 2;
     r->ss = H->up_sel;
     r->esp = sp;
     r->ds = r->es = r->fs = r->gs = 0;
@@ -107,11 +107,8 @@ static void rmcb_hit(struct regs *r)
         v86_retf(r);
         return;
     }
-    poke32(s, r->edi); poke32(s + 4, r->esi); poke32(s + 8, r->ebp); poke32(s + 12, 0);
-    poke32(s + 16, r->ebx); poke32(s + 20, r->edx); poke32(s + 24, r->ecx); poke32(s + 28, r->eax);
-    poke16(s + 32, (u16)r->eflags);
-    poke16(s + 34, (u16)r->v86_es); poke16(s + 36, (u16)r->v86_ds);
-    poke16(s + 38, (u16)r->v86_fs); poke16(s + 40, (u16)r->v86_gs);
+    rmcs_store(s, r);
+    poke32(s + 12, 0);
     poke16(s + 42, (u16)r->eip); poke16(s + 44, (u16)r->cs);
     poke16(s + 46, (u16)r->esp); poke16(s + 48, (u16)r->ss);
     if (!H->rmcb_ss)
@@ -171,8 +168,7 @@ static void rmcb_free(struct regs *r)
 /* A string instruction's element at sel:off (16- or 32-bit addressing) */
 static int str_mem(struct regs *r, u16 sel, u32 *off, int asz, int size, int write, uptr *lin)
 {
-    u32 o = asz ? *off : LO16(*off);
-    *lin = sel_ptr(sel, o);
+    *lin = sel_ptr(sel, seg_off(asz, *off));
     if (!client_mem(*lin, (u32)size, write)) {
         client_bad_mem(r, *lin, write);
         return 0;
@@ -191,7 +187,7 @@ static int dos_gp(struct regs *r)
     u32 n = 0;
     u8 op;
     for (;;) {
-        uptr a = cb + (big ? r->eip + n : LO16(r->eip + n));
+        uptr a = cb + seg_off(big, r->eip + n);
         if (n > 14 || !readable(a, 1))
             return 0;
         op = peek8(a);
@@ -219,7 +215,7 @@ static int dos_gp(struct regs *r)
     case 0xF4:                      /* HLT: idle */
         break;
     case 0xE4: case 0xE5: case 0xE6: case 0xE7: {
-        uptr a = cb + (big ? r->eip + n : LO16(r->eip + n));
+        uptr a = cb + seg_off(big, r->eip + n);
         if (!readable(a, 1))
             return 0;
         port = peek8(a);
@@ -241,10 +237,10 @@ static int dos_gp(struct regs *r)
         } else {
             if (!v86_port_in((u16)port, size, &v))
                 return 0;
-            set_acc(r, size, v);
+            set_acc(&r->eax, size, v);
         }
     } else if (port >= 0) {         /* INS (6Ch/6Dh), OUTS (6Eh/6Fh) */
-        u32 cnt = rep ? (asz ? r->ecx : LO16(r->ecx)) : 1, v;
+        u32 cnt = rep ? seg_off(asz, r->ecx) : 1, v;
         int step = (r->eflags & 0x400) ? -size : size, out = op >= 0x6E;
         u32 *idx = out ? &r->esi : &r->edi;
         u16 sel = out ? seg : (u16)r->es;
@@ -265,13 +261,13 @@ static int dos_gp(struct regs *r)
                 else if (size == 2) poke16(lin, (u16)v);
                 else poke32(lin, v);
             }
-            *idx = asz ? *idx + (u32)step : (*idx & 0xFFFF0000u) | LO16(*idx + (u32)step);
+            set_off(idx, asz, *idx + (u32)step);
             cnt--;
             if (rep)
-                r->ecx = asz ? cnt : (r->ecx & 0xFFFF0000u) | cnt;
+                set_off(&r->ecx, asz, cnt);
         }
     }
-    r->eip = big ? r->eip + n : (r->eip & 0xFFFF0000u) | LO16(r->eip + n);
+    set_off(&r->eip, big, r->eip + n);
     if (op == 0xFB)
         vm_deliver_pending(r);
     else if (op == 0xF4)

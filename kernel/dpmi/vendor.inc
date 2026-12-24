@@ -558,7 +558,7 @@ static void as_vendor_call(struct regs *r)
         return;
     }
     case W98RW_SET_COMMIT: {
-        u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
+        u32 lin = a & ~0xFFFu, n = PAGES((a & 0xFFF) + r->ecx);
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
         if (!(r->edx & 1)) {
             if (lin >= SHARED_DYN_BASE && dpmi_video_client())
