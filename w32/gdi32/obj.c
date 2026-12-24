@@ -278,6 +278,7 @@ static HBRUSH pattern_copy(HBITMAP b)
         memcpy(d->bits + y * d->pitch, s->bits + y * s->pitch, (unsigned)n);
     d->npal = s->npal;
     memcpy(d->pal, s->pal, sizeof d->pal);
+    surf_colors(d);
     d->pal_is_screen = s->pal_is_screen;
     d->rmask = s->rmask; d->gmask = s->gmask; d->bmask = s->bmask;
     HBRUSH h = new_brush(BS_PATTERN, 0, 0, c);
@@ -382,6 +383,7 @@ EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
             s->npal = 256;
             s->pal_is_screen = 0;
             memset(s->pal, 0, sizeof s->pal);
+            surf_colors(s);
             ok = 1;
         } else if (bm) {
             HDC dc = CreateCompatibleDC(NULL);
