@@ -58,7 +58,7 @@ OSVER := -Wl,--major-os-version,4 -Wl,--minor-os-version,0
 # on PATH. A test driver must not inherit the system's CPU selection.
 TESTARCH := -march=i486 -mtune=pentium
 TESTFLAGS := -Os $(TESTARCH) -std=gnu11 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables \
-	-Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type
+	-Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unterminated-string-initialization -Wno-cast-function-type
 TESTLINK := $(OSVER) -Wl,--disable-dynamicbase -Wl,--no-insert-timestamp
 TESTVXD_FLAGS := -m32 $(TESTARCH) $(KERNEL_FLAGS)
 
