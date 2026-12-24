@@ -48,30 +48,12 @@ static void say(struct drv_ctx *c, const char *fmt, const char *a, const char *b
     }
 }
 
-/* ------------------------------------------------------------ files */
+/* field n of a line, 0 if it has fewer */
+static const char *field(const struct inf_line *l, int n) { return n < l->nf ? l->f[n] : 0; }
+/* the same, "" if it has fewer */
+static const char *fieldz(const struct inf_line *l, int n) { return n < l->nf ? l->f[n] : ""; }
 
-char *drv_read_file(const char *path, unsigned long *len)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return 0;
-    unsigned long cap = 4096, n = 0;
-    char *b = malloc(cap + 1);
-    for (;;) {
-        if (n == cap) {
-            cap *= 2;
-            b = realloc(b, cap + 1);
-        }
-        size_t got = fread(b + n, 1, cap - n, f);
-        if (!got)
-            break;
-        n += got;
-    }
-    fclose(f);
-    b[n] = 0;
-    *len = n;
-    return b;
-}
+/* ------------------------------------------------------------ files */
 
 int drv_write_file(const char *path, const char *data, unsigned long len)
 {
@@ -91,23 +73,23 @@ static int exists(const char *path)
 }
 
 /* Path separators of the INF ('\') become this system's. */
-static void fixsep(struct drv_ctx *c, char *p)
+static void fixsep(char *p)
 {
     for (; *p; p++)
         if (*p == '\\' || *p == '/')
-            *p = c->sep;
+            *p = DRV_SEP;
 }
 
 /* Creates the directories of a file's path. */
-static void mkdirs(struct drv_ctx *c, const char *path)
+static void mkdirs(const char *path)
 {
     char tmp[260];
     snprintf(tmp, sizeof tmp, "%s", path);
     for (char *p = tmp + 1; *p; p++)
-        if (*p == c->sep && p[-1] != ':') {
+        if (*p == DRV_SEP && p[-1] != ':') {
             *p = 0;
             MKDIR(tmp);
-            *p = c->sep;
+            *p = DRV_SEP;
         }
 }
 
@@ -130,35 +112,38 @@ static const char *sub_of(int id)
     return 0;
 }
 
+/* a directory without its trailing separator */
+static const char *bare(char *b, const char *dir)
+{
+    size_t n = strlen(dir);
+    if (n && (dir[n - 1] == '\\' || dir[n - 1] == '/'))
+        n--;
+    snprintf(b, 260, "%.*s", (int)n, dir);
+    return b;
+}
+
 /* %NN% in INF text: a path without a trailing separator */
 static const char *dirid(int id, void *ctx)
 {
     struct drv_ctx *c = ctx;
     static int slot;
     char *b = c->dirbuf[slot++ & 7];
-    size_t wl = strlen(c->windir);
     if (id == 24 || id == 30 || id == 31) {     /* root of the drive */
-        if (wl >= 2 && c->windir[1] == ':')
-            snprintf(b, 260, "%.2s", c->windir);
-        else
-            snprintf(b, 260, "%.*s", (int)(wl ? wl - 1 : 0), c->windir);
+        if (strlen(c->windir) < 2 || c->windir[1] != ':')
+            return bare(b, c->windir);
+        snprintf(b, 260, "%.2s", c->windir);
         return b;
     }
-    if (id == 1) {
-        if (!c->inf)
-            return 0;
-        size_t n = strlen(c->inf->dir);
-        snprintf(b, 260, "%.*s", (int)(n ? n - 1 : 0), c->inf->dir);
-        return b;
-    }
+    if (id == 1)
+        return c->inf ? bare(b, c->inf->dir) : 0;
     const char *s = sub_of(id);
     if (!s)
         return 0;
     if (*s)
         snprintf(b, 260, "%s%s", c->windir, s);
     else
-        snprintf(b, 260, "%.*s", (int)(wl ? wl - 1 : 0), c->windir);
-    fixsep(c, b);
+        bare(b, c->windir);
+    fixsep(b);
     return b;
 }
 
@@ -167,12 +152,8 @@ static struct inf *load_inf(struct drv_ctx *c, const char *inf_path)
 {
     struct inf tmp, *save = c->inf;
     memset(&tmp, 0, sizeof tmp);
-    const char *sl = strrchr(inf_path, '\\'), *sl2 = strrchr(inf_path, '/');
-    if (sl2 > sl)
-        sl = sl2;
-    char dir[260] = "";
-    if (sl)
-        snprintf(dir, sizeof dir, "%.*s", (int)(sl - inf_path + 1), inf_path);
+    char dir[260];
+    snprintf(dir, sizeof dir, "%.*s", (int)inf_dir_len(inf_path), inf_path);
     tmp.dir = dir;
     c->inf = &tmp;
     struct inf *inf = inf_load(inf_path, dirid, c);
@@ -182,13 +163,6 @@ static struct inf *load_inf(struct drv_ctx *c, const char *inf_path)
 
 struct inf *drv_open(struct drv_ctx *c, const char *inf_path)
 {
-    if (!c->sep) {
-#ifdef _WIN32
-        c->sep = '\\';
-#else
-        c->sep = '/';
-#endif
-    }
     c->inf = load_inf(c, inf_path);
     return c->inf;
 }
@@ -239,6 +213,18 @@ const struct drv_model *drv_find(struct drv_model *m, int n, const char *hwid)
 int drv_reg_load(const char *windir) { return regstore_load(windir); }
 int drv_reg_save(const char *windir) { return regstore_save(windir); }
 
+static void load_registry(struct drv_ctx *c)
+{
+    if (drv_reg_load(c->windir) < 0)
+        say(c, "Warning: part of the registry could not be read", 0, 0);
+}
+
+/* 0, or the message for a failure */
+static const char *save_registry(struct drv_ctx *c)
+{
+    return drv_reg_save(c->windir) ? "cannot write the registry" : 0;
+}
+
 static struct rkey *root_key(const char *r, struct rkey *hkr)
 {
     if (ieq(r, "HKR")) return hkr;
@@ -247,6 +233,13 @@ static struct rkey *root_key(const char *r, struct rkey *hkr)
     if (ieq(r, "HKCR")) return reg_predef(HKEY_CLASSES_ROOT);
     if (ieq(r, "HKU")) return reg_predef(HKEY_USERS);
     return 0;
+}
+
+/* the key an AddReg or DelReg line names ("HKR,subkey,..."), 0 if there is none */
+static struct rkey *line_key(const struct inf_line *l, struct rkey *hkr, int create)
+{
+    struct rkey *k = l->nf ? root_key(l->f[0], hkr) : 0;
+    return k ? reg_open(k, fieldz(l, 1), create) : 0;
 }
 
 static unsigned long num(const char *s) { return strtoul(s, 0, 0); }
@@ -262,14 +255,13 @@ static void add_reg(struct drv_ctx *c, const char *sect, struct rkey *hkr)
         struct inf_line *l = &s->l[i];
         if (l->nf < 1)
             continue;
-        struct rkey *k = root_key(l->f[0], hkr);
-        if (!k) {
+        if (!root_key(l->f[0], hkr)) {
             say(c, "  AddReg: unknown root in \"%s\"", l->raw, 0);
             continue;
         }
-        k = reg_open(k, l->nf > 1 ? l->f[1] : "", 1);
-        const char *name = l->nf > 2 ? l->f[2] : 0;
-        unsigned long fl = l->nf > 3 && *l->f[3] ? num(l->f[3]) : 0;
+        struct rkey *k = line_key(l, hkr, 1);
+        const char *name = field(l, 2);
+        unsigned long fl = num(fieldz(l, 3));
         int nv = l->nf > 4 ? l->nf - 4 : 0;
         if (!name || (!*name && !nv && !fl))
             continue;                           /* key only */
@@ -306,7 +298,7 @@ static void add_reg(struct drv_ctx *c, const char *sect, struct rkey *hkr)
             free(b);
         } else
             reg_set(k, name, type == 0x20000 ? REG_EXPAND_SZ : REG_SZ,
-                    nv ? l->f[4] : "", (uint32_t)strlen(nv ? l->f[4] : "") + 1);
+                    fieldz(l, 4), (uint32_t)strlen(fieldz(l, 4)) + 1);
     }
 }
 
@@ -329,10 +321,7 @@ static void del_reg(struct drv_ctx *c, const char *sect, struct rkey *hkr)
     struct inf_sect *s = inf_section(c->inf, sect);
     for (int i = 0; s && i < s->n; i++) {
         struct inf_line *l = &s->l[i];
-        struct rkey *k = l->nf ? root_key(l->f[0], hkr) : 0;
-        if (!k)
-            continue;
-        k = reg_open(k, l->nf > 1 ? l->f[1] : "", 0);
+        struct rkey *k = line_key(l, hkr, 0);
         if (!k)
             continue;
         if (l->nf > 2)
@@ -349,54 +338,57 @@ static void dest_dir(struct drv_ctx *c, const char *sect, char *out, size_t cap)
 {
     struct inf_sect *d = inf_section(c->inf, "DestinationDirs");
     struct inf_line *hit = 0;
-    for (int i = 0; d && i < d->n; i++)
-        if (d->l[i].key && ieq(d->l[i].key, sect))
-            hit = &d->l[i];
-    for (int i = 0; d && !hit && i < d->n; i++)
-        if (d->l[i].key && ieq(d->l[i].key, "DefaultDestDir"))
-            hit = &d->l[i];
+    static const char *const def = "DefaultDestDir";
+    for (const char *name = sect; !hit && name; name = name == def ? 0 : def)
+        for (int i = 0; d && i < d->n; i++)
+            if (d->l[i].key && ieq(d->l[i].key, name))
+                hit = &d->l[i];
     int id = hit && hit->nf ? atoi(hit->f[0]) : 11;
     const char *p = dirid(id, c);
     if (id == -1 && hit && hit->nf > 1)
         snprintf(out, cap, "%s", hit->f[1]);
-    else if (hit && hit->nf > 1 && *hit->f[1])
-        snprintf(out, cap, "%s%c%s", p ? p : "", c->sep, hit->f[1]);
+    else if (hit && *fieldz(hit, 1))
+        snprintf(out, cap, "%s%c%s", p ? p : "", DRV_SEP, hit->f[1]);
     else
         snprintf(out, cap, "%s", p ? p : "");
     size_t n = strlen(out);
     if (n && out[n - 1] != '\\' && out[n - 1] != '/' && n + 1 < cap) {
-        out[n] = c->sep;
+        out[n] = DRV_SEP;
         out[n + 1] = 0;
     }
-    fixsep(c, out);
+    fixsep(out);
 }
 
-/* Try the original name and its COMPRESS spelling in this directory
- * before falling back to a flattened package. */
-static int source_in(struct drv_ctx *c, const char *dir, const char *name, const char *packed, char *out, size_t cap)
+/* A file in a directory (with a trailing separator), by any case of its
+ * name: the host's file system is case-sensitive, and may have VBE.vxd for
+ * vbe.vxd. */
+static int find_in_dir(const char *dir, const char *name, char *out, size_t cap)
 {
-    for (int pass = 0; pass < 2; pass++) {
-        const char *file = pass ? packed : name;
-        if ((size_t)snprintf(out, cap, "%s%s", dir, file) >= cap)
-            continue;
-        fixsep(c, out);
-        if (exists(out))
-            return 1;
+    if ((size_t)snprintf(out, cap, "%s%s", dir, name) >= cap)
+        return 0;
+    fixsep(out);
+    if (exists(out))
+        return 1;
 #ifndef _WIN32
-        /* The build host may have VBE.vxd for vbe.vxd. */
-        DIR *d = opendir(*dir ? dir : ".");
-        struct dirent *e;
-        while (d && (e = readdir(d)))
-            if (ieq(e->d_name, file)) {
-                int n = snprintf(out, cap, "%s%s", dir, e->d_name);
-                closedir(d);
-                return n >= 0 && (size_t)n < cap;
-            }
-        if (d)
+    DIR *d = opendir(*dir ? dir : ".");
+    struct dirent *e;
+    while (d && (e = readdir(d)))
+        if (ieq(e->d_name, name)) {
+            int n = snprintf(out, cap, "%s%s", dir, e->d_name);
             closedir(d);
+            return n >= 0 && (size_t)n < cap;
+        }
+    if (d)
+        closedir(d);
 #endif
-    }
     return 0;
+}
+
+/* The original name and its COMPRESS spelling in this directory, before
+ * a flattened package. */
+static int source_in(const char *dir, const char *name, const char *packed, char *out, size_t cap)
+{
+    return find_in_dir(dir, name, out, cap) || find_in_dir(dir, packed, out, cap);
 }
 
 static struct inf_line *source_line(struct inf *inf, const char *section, const char *key)
@@ -426,27 +418,19 @@ static int find_source(struct drv_ctx *c, const char *name, const char *packed, 
     if (!f)
         f = source_line(c->inf, "SourceDisksFiles", packed);
     struct inf_line *d = f && f->nf ? source_line(c->inf, "SourceDisksNames", f->f[0]) : NULL;
-    const char *disk = d && d->nf > 3 ? source_path(d->f[3]) : "";
-    const char *sub = f && f->nf > 1 ? source_path(f->f[1]) : "";
+    const char *disk = d ? source_path(fieldz(d, 3)) : "";
+    const char *sub = f ? source_path(fieldz(f, 1)) : "";
     const char *root = c->inf->dir;
-    char dir[300];
-    if (*disk) {
-        int n = snprintf(dir, sizeof dir, "%s%s\\%s%s", root, disk, sub, *sub ? "\\" : "");
-        if (n >= 0 && (size_t)n < sizeof dir) {
-            fixsep(c, dir);
-            if (source_in(c, dir, name, packed, out, cap))
-                return 1;
-        }
+    for (int pass = *disk ? 0 : 1; pass < 2; pass++) {      /* the disk's directory, then without it */
+        char dir[300];
+        int n = snprintf(dir, sizeof dir, "%s%s%s%s%s", root, pass ? "" : disk, pass ? "" : "\\", sub, *sub ? "\\" : "");
+        if (n < 0 || (size_t)n >= sizeof dir || (pass && !*sub))
+            continue;
+        fixsep(dir);
+        if (source_in(dir, name, packed, out, cap))
+            return 1;
     }
-    if (*sub) {
-        int n = snprintf(dir, sizeof dir, "%s%s\\", root, sub);
-        if (n >= 0 && (size_t)n < sizeof dir) {
-            fixsep(c, dir);
-            if (source_in(c, dir, name, packed, out, cap))
-                return 1;
-        }
-    }
-    return source_in(c, root, name, packed, out, cap);
+    return source_in(root, name, packed, out, cap);
 }
 
 /* The name COMPRESS gives a file: the extension's last letter becomes
@@ -501,7 +485,7 @@ static unsigned long pe_off(const unsigned char *d, unsigned long len, unsigned 
 static int in_system(struct drv_ctx *c, const char *dll)
 {
     char p[300];
-    snprintf(p, sizeof p, "%sSYSTEM%c%s", c->windir, c->sep, dll);
+    snprintf(p, sizeof p, "%sSYSTEM%c%s", c->windir, DRV_SEP, dll);
     if (exists(p))
         return 1;
     for (char *q = p + strlen(c->windir) + 7; *q; q++)
@@ -578,7 +562,7 @@ static void copy_one(struct drv_ctx *c, const char *dir, const char *dst, const 
         data = (char *)x;
         len = xn;
     }
-    mkdirs(c, to);
+    mkdirs(to);
     if (!data || drv_write_file(to, data, len)) {
         say(c, "  %s: cannot copy to %s", dst, to);
         c->missing++;
@@ -588,6 +572,14 @@ static void copy_one(struct drv_ctx *c, const char *dir, const char *dst, const 
         check_runtime(c, dst, (const unsigned char *)data, len);
     }
     free(data);
+}
+
+/* A line of a file section: "destination,source" (also "destination=source"),
+ * 0 for one that is not given. */
+static const char *line_files(const struct inf_line *l, const char **src)
+{
+    *src = field(l, l->key ? 0 : 1);
+    return l->key ? l->key : field(l, 0);
 }
 
 static void copy_files(struct drv_ctx *c, const char *sect)
@@ -605,12 +597,9 @@ static void copy_files(struct drv_ctx *c, const char *sect)
     }
     dest_dir(c, sect, dir, sizeof dir);
     for (int i = 0; i < s->n; i++) {
-        struct inf_line *l = &s->l[i];
-        const char *dst = l->key ? l->key : l->nf ? l->f[0] : 0;
-        if (!dst || !*dst)
-            continue;
-        const char *src = l->key ? (l->nf ? l->f[0] : 0) : (l->nf > 1 ? l->f[1] : 0);
-        copy_one(c, dir, dst, src);
+        const char *src, *dst = line_files(&s->l[i], &src);
+        if (dst && *dst)
+            copy_one(c, dir, dst, src);
     }
 }
 
@@ -632,9 +621,7 @@ static void ren_files(struct drv_ctx *c, const char *sect)
     struct inf_sect *s = inf_section(c->inf, sect);
     dest_dir(c, sect, dir, sizeof dir);
     for (int i = 0; s && i < s->n; i++) {
-        struct inf_line *l = &s->l[i];
-        const char *nw = l->key ? l->key : l->nf ? l->f[0] : 0;
-        const char *old = l->key ? (l->nf ? l->f[0] : 0) : (l->nf > 1 ? l->f[1] : 0);
+        const char *old, *nw = line_files(&s->l[i], &old);
         if (!nw || !old)
             continue;
         snprintf(a, sizeof a, "%s%s", dir, old);
@@ -654,12 +641,30 @@ static void ini_path(struct drv_ctx *c, const char *f, char *path, size_t cap)
         snprintf(path, cap, "%s", f);
     else
         snprintf(path, cap, "%s%s", c->windir, f);
-    fixsep(c, path);
-    if (!exists(path)) {
-        char *b = strrchr(path, c->sep);
-        for (b = b ? b + 1 : path; *b; b++)
-            *b = (char)toupper((unsigned char)*b);
-    }
+    fixsep(path);
+    if (!exists(path))
+        inf_upper(path + inf_dir_len(path));
+}
+
+/* Takes the entry old out of a section of the line's INI file and puts nw
+ * in (0: nothing); 0 when the file is written. A missing file is made if
+ * create. *path gets its name. */
+static int ini_edit(struct drv_ctx *c, const struct inf_line *l, const char *old, const char *nw, int create,
+                    char *path, size_t cap)
+{
+    ini_path(c, l->f[0], path, cap);
+    unsigned long len = 0;
+    uint32_t nl;
+    char *t = drv_read_file(path, &len);
+    if (!t && !create)
+        return -1;
+    char *out = ini_update(t ? t : "", (uint32_t)len, l->f[1], old, nw, &nl);
+    int r = out ? drv_write_file(path, out, nl) : -1;
+    if (!r)
+        say(c, "  %s [%s] updated", l->f[0], l->f[1]);
+    free(out);
+    free(t);
+    return r;
 }
 
 static void update_inis(struct drv_ctx *c, const char *sect)
@@ -667,22 +672,9 @@ static void update_inis(struct drv_ctx *c, const char *sect)
     struct inf_sect *s = inf_section(c->inf, sect);
     for (int i = 0; s && i < s->n; i++) {
         struct inf_line *l = &s->l[i];
-        if (l->nf < 2)
-            continue;
         char path[300];
-        const char *f = l->f[0];
-        ini_path(c, f, path, sizeof path);
-        unsigned long len = 0;
-        char *t = drv_read_file(path, &len);
-        uint32_t nl;
-        char *out = ini_update(t ? t : "", (uint32_t)len, l->f[1], l->nf > 2 ? l->f[2] : 0,
-                               l->nf > 3 ? l->f[3] : 0, &nl);
-        if (out && drv_write_file(path, out, nl) == 0)
-            say(c, "  %s [%s] updated", f, l->f[1]);
-        else
+        if (l->nf >= 2 && ini_edit(c, l, field(l, 2), field(l, 3), 1, path, sizeof path))
             say(c, "  %s: cannot write", path, 0);
-        free(out);
-        free(t);
     }
 }
 
@@ -696,9 +688,9 @@ static void update_ini_fields(struct drv_ctx *c, const char *sect)
             continue;
         char path[300];
         ini_path(c, l->f[0], path, sizeof path);
-        const char *old = l->nf > 3 && *l->f[3] ? l->f[3] : 0;
-        const char *nw = l->nf > 4 && *l->f[4] ? l->f[4] : 0;
-        int flags = l->nf > 5 ? (int)strtoul(l->f[5], 0, 0) : 0;
+        const char *old = *fieldz(l, 3) ? l->f[3] : 0;
+        const char *nw = *fieldz(l, 4) ? l->f[4] : 0;
+        int flags = (int)num(fieldz(l, 5));
         if (!old && !nw)
             continue;
         if (dos_ini_fields(path, l->f[1], l->f[2], old, nw, flags))
@@ -717,19 +709,19 @@ static void boot_root(struct drv_ctx *c, char *out, size_t cap)
 {
     const char *w = c->windir;
     if (w[0] && w[1] == ':' && (regstore_live() || strlen(w) <= 3)) {
-        snprintf(out, cap, "%.2s%c", w, c->sep);
+        snprintf(out, cap, "%.2s%c", w, DRV_SEP);
         return;
     }
     snprintf(out, cap, "%s", w);
-    fixsep(c, out);
+    fixsep(out);
     size_t n = strlen(out);
-    while (n > 1 && out[n - 1] == c->sep)
+    while (n > 1 && out[n - 1] == DRV_SEP)
         out[--n] = 0;
-    char *b = strrchr(out, c->sep);
+    char *b = strrchr(out, DRV_SEP);
     if (b)
         b[1] = 0;
     else
-        snprintf(out, cap, ".%c", c->sep);
+        snprintf(out, cap, ".%c", DRV_SEP);
 }
 
 /* A file in the boot root by its DOS name (upper or lower case on the
@@ -759,22 +751,14 @@ static int dos_entries(struct drv_ctx *c, struct inf_sect *s, struct dos_entry *
         struct inf_line *l = &s->l[i];
         if (!l->key)
             continue;
-        const char *f[4] = { 0, 0, 0, 0 };
-        for (int k = 0; k < 4 && k < l->nf; k++)
-            f[k] = l->f[k];
-        int ldids = !cfg_stricmp(l->key, "PrefixPath") || !cfg_stricmp(l->key, "RemOldPath") ? 2
-                  : !cfg_stricmp(l->key, "TmpDir") ? 1 : 0;
+        const char *f[4];
+        for (int k = 0; k < 4; k++)
+            f[k] = field(l, k);
+        int ldids = ieq(l->key, "PrefixPath") || ieq(l->key, "RemOldPath") ? 2 : ieq(l->key, "TmpDir");
         for (int k = 0; k < ldids; k++)
-            if (f[k] && *f[k] && isdigit((unsigned char)*f[k])) {
-                const char *d = dirid(atoi(f[k]), c);
-                f[k] = d ? d : 0;
-            }
-        e[n].key = l->key;
-        e[n].a = f[0];
-        e[n].b = f[1];
-        e[n].c = f[2];
-        e[n].d = f[3];
-        n++;
+            if (f[k] && isdigit((unsigned char)*f[k]))
+                f[k] = dirid(atoi(f[k]), c);
+        e[n++] = (struct dos_entry){ l->key, f[0], f[1], f[2], f[3] };
     }
     return n;
 }
@@ -807,34 +791,16 @@ static void update_cfgsys(struct drv_ctx *c, const char *sect)
     if (dos_cfgsys(path, e, n, dosdir))
         say(c, "  %s: cannot write", path, 0);
     else
-        say(c, "  %s updated", strrchr(path, c->sep) ? strrchr(path, c->sep) + 1 : path, 0);
+        say(c, "  %s updated", path + inf_dir_len(path), 0);
 }
-
-/* ------------------------------------------------------------ install */
 
 /* ------------------------------------------------- Include and Needs */
 
-/* A file in a directory, by any case of its name (the host's file system
- * is case-sensitive). dir ends with a separator. */
-static int find_in_dir(struct drv_ctx *c, const char *dir, const char *name, char *out, size_t cap)
+/* the Windows directory's INF directory */
+static void inf_dir(struct drv_ctx *c, char *out, size_t cap)
 {
-    snprintf(out, cap, "%s%s", dir, name);
-    fixsep(c, out);
-    if (exists(out))
-        return 1;
-#ifndef _WIN32
-    DIR *d = opendir(*dir ? dir : ".");
-    struct dirent *e;
-    while (d && (e = readdir(d)))
-        if (ieq(e->d_name, name)) {
-            snprintf(out, cap, "%s%s", dir, e->d_name);
-            closedir(d);
-            return 1;
-        }
-    if (d)
-        closedir(d);
-#endif
-    return 0;
+    snprintf(out, cap, "%sINF%c", c->windir, DRV_SEP);
+    fixsep(out);
 }
 
 /* An INF that Include or AlsoInstall names: next to the INF being
@@ -852,9 +818,8 @@ static struct inf *include_inf(struct drv_ctx *c, const char *name)
     if (c->ninc == (int)(sizeof c->inc / sizeof *c->inc))
         return 0;
     char p[300], infdir[300];
-    snprintf(infdir, sizeof infdir, "%sINF%c", c->windir, c->sep);
-    fixsep(c, infdir);
-    if (!find_in_dir(c, c->inf->dir, name, p, sizeof p) && !find_in_dir(c, infdir, name, p, sizeof p)) {
+    inf_dir(c, infdir, sizeof infdir);
+    if (!find_in_dir(c->inf->dir, name, p, sizeof p) && !find_in_dir(infdir, name, p, sizeof p)) {
         say(c, "  %s: not found (Include)", name, 0);
         return 0;
     }
@@ -968,7 +933,7 @@ static void also_cb(struct drv_ctx *c, const char *v)
     run_other(c, include_inf(c, file), sect, g_depth);
 }
 
-static void restart_cb(struct drv_ctx *c, const char *s) { (void)s; c->restart = 1; }
+static int is_restart(const char *s) { return ieq(s, "Reboot") || ieq(s, "Restart"); }
 
 /* An install section's directives. Include first, then what Needs and
  * AlsoInstall name (they come before the section's own work, so its own
@@ -993,12 +958,9 @@ static void run_install(struct drv_ctx *c, struct inf_sect *is, int depth)
     each(c, is, "UpdateCfgSys", update_cfgsys);
     each(c, is, "DelReg", del_reg_cb);
     each(c, is, "AddReg", add_reg_cb);
-    for (int i = 0; i < is->n; i++)
-        if (is->l[i].key && (ieq(is->l[i].key, "Reboot") || ieq(is->l[i].key, "Restart")))
-            restart_cb(c, 0);
-    for (int i = 0; i < is->n; i++)
-        if (!is->l[i].key && is->l[i].nf == 1 && (ieq(is->l[i].f[0], "Reboot") || ieq(is->l[i].f[0], "Restart")))
-            restart_cb(c, 0);
+    for (int i = 0; i < is->n; i++)     /* "Reboot" alone or as a key */
+        if (is->l[i].key ? is_restart(is->l[i].key) : is->l[i].nf == 1 && is_restart(is->l[i].f[0]))
+            c->restart = 1;
 }
 
 /* Enum key of a hardware id: *PNPB003 -> ROOT\*PNPB003\0000,
@@ -1009,16 +971,14 @@ static void enum_path(const char *hwid, char *out, size_t cap)
         snprintf(out, cap, "Enum\\%s\\0000", hwid);
     else
         snprintf(out, cap, "Enum\\ROOT\\%s\\0000", hwid);
-    for (char *p = out + 5; *p; p++)     /* device ids are upper case */
-        *p = (char)toupper((unsigned char)*p);
+    inf_upper(out + 5);                 /* device ids are upper case */
 }
 
 /* Copies the INF to INF\OEMn.INF (unless it is there already) */
 static void keep_inf(struct drv_ctx *c, char *name, size_t cap)
 {
     char infdir[300], p[300];
-    snprintf(infdir, sizeof infdir, "%sINF%c", c->windir, c->sep);
-    fixsep(c, infdir);
+    inf_dir(c, infdir, sizeof infdir);
     const char *base = c->inf->path + strlen(c->inf->dir);
     if (!cfg_strnicmp(c->inf->dir, infdir, (uint32_t)strlen(infdir)) && strlen(c->inf->dir) == strlen(infdir)) {
         snprintf(name, cap, "%s", base);
@@ -1036,7 +996,7 @@ static void keep_inf(struct drv_ctx *c, char *name, size_t cap)
             if (!same)
                 continue;
         } else {
-            mkdirs(c, p);
+            mkdirs(p);
             if (drv_write_file(p, data, len))
                 break;
         }
@@ -1120,8 +1080,7 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     struct inf_sect *is = inf_section(inf, m->section);
     if (!is)
         return "install section not found";
-    if (drv_reg_load(c->windir) < 0)
-        say(c, "Warning: part of the registry could not be read", 0, 0);
+    load_registry(c);
 
     /* Enum key and driver key (an earlier install of the device is reused) */
     char ep[240];
@@ -1209,9 +1168,7 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
         snprintf(sts, sizeof sts, "%s" DISPDRV_STS, c->windir);
         remove(sts);
     }
-    if (drv_reg_save(c->windir))
-        return "cannot write the registry";
-    return 0;
+    return save_registry(c);
 }
 
 /* An install section that is not for a device (DefaultInstall, as
@@ -1222,15 +1179,12 @@ const char *drv_install_section(struct drv_ctx *c, const char *section)
     struct inf_sect *is = inf_section(c->inf, section);
     if (!is)
         return "install section not found";
-    if (drv_reg_load(c->windir) < 0)
-        say(c, "Warning: part of the registry could not be read", 0, 0);
+    load_registry(c);
     say(c, "Installing [%s] of %s", section, c->inf->path);
     g_hkr = 0;
     run_install(c, is, 0);
     free_includes(c);
-    if (drv_reg_save(c->windir))
-        return "cannot write the registry";
-    return 0;
+    return save_registry(c);
 }
 
 /* ------------------------------------------------------------ removal */
@@ -1251,8 +1205,7 @@ static void uninst_files(struct drv_ctx *c, const char *sect)
         return;
     dest_dir(c, sect, dir, sizeof dir);
     for (int i = 0; i < s->n; i++) {
-        struct inf_line *l = &s->l[i];
-        const char *dst = l->key ? l->key : l->nf ? l->f[0] : 0;
+        const char *src, *dst = line_files(&s->l[i], &src);
         if (!dst || !*dst)
             continue;
         snprintf(p, sizeof p, "%s%s", dir, dst);
@@ -1269,15 +1222,12 @@ static void uninst_reg(struct drv_ctx *c, const char *sect)
     struct inf_sect *s = inf_section(c->inf, sect);
     for (int i = 0; s && i < s->n; i++) {
         struct inf_line *l = &s->l[i];
-        struct rkey *k = l->nf ? root_key(l->f[0], g_hkr) : 0;
-        if (!k)
-            continue;
-        k = reg_open(k, l->nf > 1 ? l->f[1] : "", 0);
+        struct rkey *k = line_key(l, g_hkr, 0);
         if (!k)
             continue;
         if (l->nf > 2)
             reg_delete_value(k, l->f[2]);
-        if (k != g_hkr && !k->vals && !k->child && l->nf > 1 && *l->f[1])
+        if (k != g_hkr && !k->vals && !k->child && *fieldz(l, 1))
             reg_delete_key(k);
     }
 }
@@ -1288,34 +1238,15 @@ static void uninst_inis(struct drv_ctx *c, const char *sect)
     struct inf_sect *s = inf_section(c->inf, sect);
     for (int i = 0; s && i < s->n; i++) {
         struct inf_line *l = &s->l[i];
-        if (l->nf < 4 || !*l->f[3])
-            continue;
         char path[300];
-        ini_path(c, l->f[0], path, sizeof path);
-        unsigned long len = 0;
-        char *t = drv_read_file(path, &len);
-        if (!t)
-            continue;
-        uint32_t nl;
-        char *out = ini_update(t, (uint32_t)len, l->f[1], l->f[3], 0, &nl);
-        if (out && drv_write_file(path, out, nl) == 0)
-            say(c, "  %s [%s] updated", l->f[0], l->f[1]);
-        free(out);
-        free(t);
+        if (*fieldz(l, 3))
+            ini_edit(c, l, l->f[3], 0, 0, path, sizeof path);
     }
 }
 
 const char *drv_remove(struct drv_ctx *c, const char *dev)
 {
-    if (!c->sep) {
-#ifdef _WIN32
-        c->sep = '\\';
-#else
-        c->sep = '/';
-#endif
-    }
-    if (drv_reg_load(c->windir) < 0)
-        say(c, "Warning: part of the registry could not be read", 0, 0);
+    load_registry(c);
     struct rkey *hklm = reg_predef(HKEY_LOCAL_MACHINE);
     char ep[240];
     snprintf(ep, sizeof ep, "Enum\\%s", dev);
@@ -1338,11 +1269,10 @@ const char *drv_remove(struct drv_ctx *c, const char *dev)
 
     /* the INF's own uninstall directives (ATI's INFs have them) */
     char infdir[300], p[300];
-    snprintf(infdir, sizeof infdir, "%sINF%c", c->windir, c->sep);
-    fixsep(c, infdir);
+    inf_dir(c, infdir, sizeof infdir);
     struct inf *save = c->inf;
     c->inf = 0;
-    if (*infname && *section && find_in_dir(c, infdir, infname, p, sizeof p))
+    if (*infname && *section && find_in_dir(infdir, infname, p, sizeof p))
         c->inf = load_inf(c, p);
     struct inf_sect *is = c->inf ? inf_section(c->inf, section) : 0;
     if (is) {
@@ -1362,7 +1292,5 @@ const char *drv_remove(struct drv_ctx *c, const char *dev)
     if (hkr)
         reg_delete_key(hkr);
     reg_delete_key(ek);
-    if (drv_reg_save(c->windir))
-        return "cannot write the registry";
-    return 0;
+    return save_registry(c);
 }
