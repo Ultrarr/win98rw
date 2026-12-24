@@ -4798,8 +4798,35 @@ Main `25be163`, the change and Windows 98 SE, 486 with 20 MiB, 24 December 2026,
   gaps of 11 to 23 ms. Single long calls differ in both directions with the place where the quantum ends inside them: painting or
   shifting 100 controls 101 to 107 ms (main 80 to 97), `CharToOemBuff` 195 (386), 2000 posted messages 15 (46).
   `scripts/bench.sh` on the 486: within 1.6%, the same memory, the kernel image 2 KiB larger.
-- **Left.** A sleeping thread of the same priority as two busy ones is up to 70 ms late (SE 6 to 24). A program that has
+- **Left.** A program that has
   watchpoints of its own, and 86Box without its debug register setting, get main's behaviour for calls in a loop.
+
+### Sleeping next to busy programs
+
+A thread that slept waited for its turn behind every busy thread of its priority: two quanta next to two of them. Main `fe8e4a7`, the change and
+Windows 98 SE, the machine and probe of [the section above](#sharing-the-processor), 24 December 2026, one run each,
+[all numbers](bench/cpushare-sleep.json). How late the thread ran, average (and longest) in ms, and its part of the CPU:
+
+| The thread | Busy threads | Main | Now | SE | CPU, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| sleeps 10 ms | 2 | 35 (70) | 10 (19) | 6 (25) | | | |
+| sleeps 10 ms | 3 | 51 (60) | 10 (30) | 2 (26) | | | |
+| sleeps 10 ms, computes 5 to 7 | 2 | 30 (31) | 10 (31) | 6 (21) | 15% | 26% | 30% |
+| sleeps 10 ms, computes 5 to 7 | 3 | 50 (51) | 11 (51) | 3 (38) | 11% | 26% | 18% |
+| sleeps 1 ms, computes 15 to 20 | 2 | 39 (40) | 22 (40) | 0 (0) | 21% | 26% | 39% |
+| sleeps 1 ms, computes 15 to 20 | 3 | 59 (60) | 25 (60) | 10 (47) | 15% | 21% | 23% |
+| waits for an event that a busy one sets | 2 | 40 (40) | 20 (20) | 0 (11) | | | |
+| waits for an event that a busy one sets | 3 | 60 (60) | 21 (40) | 2 (16) | | | |
+
+- **The rule.** When a quantum ends, or the running thread starts to wait, a thread whose own wait has ended goes before those of its priority that only
+  wait for their turn. It may while it has run less than its share of the time, or less than a quantum more. So a program that computes and sleeps
+  1 ms in between takes nothing from the others: each gets its third or quarter.
+- **Turns.** The others follow in the order in which they last had the CPU, not by their place in the table: behind a thread that went
+  ahead stands one that has just had its turn.
+- **Shares** of the cases without such a thread stay within 2 points of main, time-critical threads are as punctual as before.
+- **Other pauses.** GDIGAP, WNDGAP, FLUSHGAP and LOADGAP: the same gaps (medians 13 and 15 ms in the first two, main 14 and 16) and timers as late as before.
+  `scripts/bench.sh` on the 486, 9 runs of main and 18 of the change: no row slower, the same memory. 42 boots without a crash.
+- **Left.** The running thread keeps its quantum, so an event is answered at its end; SE lets the woken thread in at once.
 
 ### Pictures of 8 bits on deeper surfaces
 
