@@ -29,6 +29,7 @@ static UINT colorok, setrgb, helpmsg;
 static enum work work;
 static int check, veto, nok, nhelp, nmeasure, ninit, copy, own_control;
 static char face[LF_FACESIZE];
+static int kind;                        /* of the font chosen: TRUETYPE_FONTTYPE or RASTER_FONTTYPE */
 static struct file_dialog_failure bad;
 
 #define T(cond, what, value) \
@@ -82,15 +83,23 @@ static void work_font(HWND d)
     T(SendMessageA(d, WM_CHOOSEFONT_GETLOGFONT, 0, (LPARAM)&l) == 1, "WM_CHOOSEFONT_GETLOGFONT without a face", 0);
     while (i < n && !(send(d, cmb1, CB_GETITEMDATA, (WPARAM)i, 0) & TRUETYPE_FONTTYPE))
         i++;
-    T(i < n, "a TrueType font", n);
+    kind = i < n ? TRUETYPE_FONTTYPE : RASTER_FONTTYPE;
+    if (i == n)                         /* a disk without TrueType fonts */
+        i = 0;
+    T(n > 0, "the fonts", n);
     pick(d, cmb1, i);
     send(d, cmb1, CB_GETLBTEXT, (WPARAM)i, (LPARAM)face);
     T(send(d, cmb2, CB_GETCOUNT, 0, 0) == 4, "four styles", send(d, cmb2, CB_GETCOUNT, 0, 0));
-    T(HIWORD(send(d, cmb2, CB_GETITEMDATA, 0, 0)) == (REGULAR_FONTTYPE | SCREEN_FONTTYPE | TRUETYPE_FONTTYPE), "the type of a style",
+    T(HIWORD(send(d, cmb2, CB_GETITEMDATA, 0, 0)) == (REGULAR_FONTTYPE | SCREEN_FONTTYPE | kind), "the type of a style",
       send(d, cmb2, CB_GETITEMDATA, 0, 0));
     pick(d, cmb2, 2);                   /* bold */
-    T(send(d, cmb3, CB_GETITEMDATA, 10, 0) == 24, "the sizes", send(d, cmb3, CB_GETITEMDATA, 10, 0));
-    pick(d, cmb3, 10);
+    if (kind == TRUETYPE_FONTTYPE) {
+        T(send(d, cmb3, CB_GETITEMDATA, 10, 0) == 24, "the sizes", send(d, cmb3, CB_GETITEMDATA, 10, 0));
+        pick(d, cmb3, 10);
+    } else {                            /* it has only its own sizes, another is typed */
+        SetDlgItemTextA(d, cmb3, "24");
+        SendMessageA(d, WM_COMMAND, MAKEWPARAM(cmb3, CBN_EDITCHANGE), (LPARAM)GetDlgItem(d, cmb3));
+    }
     CheckDlgButton(d, chx2, BST_CHECKED);
     press(d, chx2);
     memset(&l, 0, sizeof l);
@@ -252,7 +261,7 @@ const struct file_dialog_failure *color_font_dialogs(void)
     T((e = font_error(sizeof cf, CF_ENABLEHOOK, 0)) == CDERR_NOHOOK, "ChooseFont: no hook procedure", e);
     T((e = font_error(sizeof cf, CF_LIMITSIZE, 0)) == CFERR_MAXLESSTHANMIN, "ChooseFont: limits the wrong way round", e);
     r = show(FONT_WORK, CF_ENABLETEMPLATE | CF_EFFECTS | CF_APPLY | CF_SHOWHELP, FONT_TEMPLATE);
-    T(r && cf.iPointSize == 240 && cf.nFontType == (BOLD_FONTTYPE | SCREEN_FONTTYPE | TRUETYPE_FONTTYPE), "ChooseFont: size and type", cf.nFontType);
+    T(r && cf.iPointSize == 240 && (cf.nFontType & ~SIMULATED_FONTTYPE) == (BOLD_FONTTYPE | SCREEN_FONTTYPE | kind), "ChooseFont: size and type", cf.nFontType);
     T(!strcmp(lf.lfFaceName, face) && lf.lfWeight == FW_BOLD && lf.lfUnderline && !lf.lfWidth, "ChooseFont: the font returned", lf.lfWeight);
     T(nmeasure > 0, "ChooseFont: the hook sees messages before WM_INITDIALOG", nmeasure);
 
