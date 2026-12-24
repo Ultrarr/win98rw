@@ -252,10 +252,7 @@ passes and the desktop stays as it was. DirectDraw offers no second device, and 
 DirectDraw's free memory on the Millennium (8 MiB) is SE's since #682, as it uses [both heaps](../cleanroom/ddhal.md#several-heaps) of the
 driver: 8,081,408 bytes at 640×480×8 (3,887,104 before) and 7,774,208 at 16 bits, with the same free bytes after filling them.
 
-The **Matrox Impression Plus** (`mga_impression_plus_pci`, `102B:0D10`, SE's `MGA.DRV`) does not run its driver: Enable
-fails, and as its BIOS offers no VBE mode either, the desktop comes up in VGA mode 13h, 320×200×8. That is too small to
-work with and for DISPCHK, whose second rectangle is off the screen; HALTEST stops at its first surface in video memory. On SE the driver runs at
-640×480×8 without a DirectDraw HAL and DISPCHK passes. See [E08](../plan/display.md#e-other-display-drivers).
+The Matrox Impression Plus has [its own section](#matrox-impression-plus).
 
 What was wrong in win98rw, by card:
 
@@ -279,6 +276,32 @@ GDI32 has no use for the [bitmaps in video memory](../cleanroom/win16-display.md
 
 W16HIGH.DRV and W16TEST check these without the cards: 5:6:5 by the masks, a surface higher than the mode, the pointer off, INT 31h from 16-bit code,
 VTDAPI, and the thunks' connection. Lab scripts, probes and the SE disks' recipe: win98helpers, `templates/cloud86box/packgfx`.
+
+### Matrox Impression Plus
+
+`mga_impression_plus_pci` (`102B:0D10`) with SE's `MGA.DRV`, `MGA.VXD` and `SXCIEXT.DLL` (`MSDISP.INF`), 86Box, 24 December 2026. The
+card has no linear frame buffer: a 4 KiB bank on its 16 KiB PCI aperture, which the driver gives to
+[VFlatD's function 3](../cleanroom/vdd.md#a-window-switched-by-the-driver). Its BIOS has no VBE mode either, so without its driver the
+desktop is in VGA mode 13h, 320×200×8.
+
+| Check | win98rw | Windows 98 SE |
+|---|---|---|
+| The desktop at 640×480×8 | right | right |
+| `DISPCHK /I /T` | pass at 640×480×8 and 800×600×16 | pass at 640×480×8 |
+| The desktop at 800×600×16 | right | not run |
+| `DOSPRMPT /T` | pass | not run |
+| `HALTEST /T` | 240 fills as in memory, then it stops at its first surface in video memory: the driver has no DirectDraw HAL | stops with a failed check |
+| `CreateSurface` in video memory | 8876017Ch, out of video memory | 88760233h, no DirectDraw hardware |
+| Caps without a HAL (`GetCaps`), caps of the primary | the HEL's in both structures; C200h, in video memory | hardware caps 0A000000h; 8A00h, in system memory |
+
+The last two rows are DirectDraw's answers for any driver without a HAL and are open.
+
+What was wrong: the kernel had no function 3 of VFlatD, and [DIBENG's functions](../cleanroom/win16-display.md#5-dibeng) did not
+return with the PDEVICE's selector in ES, through which `MGA.DRV` fills in its PDEVICE.
+
+86Box (ad1284d) answers a 32-bit read at an address that is no multiple of 4 in this card's aperture with the dword around it (`athena_win_readl`).
+A raster operation that reads the screen then gives wrong pixels: 162 of HALTEST's 240 fills differed. A real bus gets such a read in parts. The
+runs above are with a fix of that, in win98helpers, `templates/cloud86box/packgfx`.
 
 ## SMART through SMARTVSD
 

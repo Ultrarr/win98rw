@@ -244,12 +244,12 @@ static void t_nonlocal(IDirectDraw *dd)
     big.dwSize = sizeof big;
     big.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
     big.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
-    big.dwWidth = 1024;
-    big.dwHeight = 1100;
+    big.dwWidth = 512;                  /* no wider than the screen: W16AGP.DRV has no wide surfaces */
+    big.dwHeight = 2200;
     IDirectDrawSurface *none = NULL;
     HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DDERR_OUTOFVIDEOMEMORY);
     CHECK(none == NULL, "surface returned on failure");
-    big.dwHeight = 900;                 /* what is left still fits */
+    big.dwHeight = 1800;                /* what is left still fits */
     HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DD_OK);
     if (none)
         IDirectDrawSurface_Release(none);

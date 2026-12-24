@@ -110,6 +110,7 @@ void test_dragdrop(HWND w);
 
 /* drawing.c */
 void test_halftone(void);
+int stretch_at(int i, int src, int dst, int across);     /* drawing.c */
 void test_stretch_blt(void);
 void test_gdi_curves(void);
 void test_gdi_metafiles(void);

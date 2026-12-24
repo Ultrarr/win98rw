@@ -1796,8 +1796,8 @@ void pal_view(const struct dc *d, RGBQUAD *q)
 }
 
 /* What a stretch of such a bitmap onto itself makes of its indexes in d:
- * those where the DC's palette has an entry stay, the others are black for
- * SE. 1: some change. */
+ * those where the DC's palette has an entry stay, the others become its
+ * first entry's. 1: some change. */
 int pal_stays(const struct dc *d, u32 *map)
 {
     struct gpal *p = (struct gpal *)dc_palette(d);
@@ -1806,13 +1806,14 @@ int pal_stays(const struct dc *d, u32 *map)
     if (!plain)
         pal_place(p);
     const u8 *slot = pal_behind(d, p) ? p->bg_slot : p->slot;
+    const u32 first = plain || !p->n ? 0 : slot[0];
     for (int i = 0; i < p->n; i++)
         stays[plain ? i < 10 ? i : 236 + i : slot[i]] = 1;
     for (int i = 0; i < 256; i++) {
-        map[i] = stays[i] ? (u32)i : 0;
+        map[i] = stays[i] ? (u32)i : first;
         n += stays[i];
     }
-    return n < 255 + stays[0];
+    return n < 256;
 }
 
 int pal_colors(const struct dc *d, RGBQUAD *q, int most)

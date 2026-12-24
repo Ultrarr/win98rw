@@ -120,6 +120,9 @@ larger, with SRCINVERT, smaller in both combining modes and mirrored.
 GUITEST /T check 287 fills, inverts and blits through a region like a comb and compares the
 pixels with the same done rectangle by rectangle. A large DIB section must begin black.
 
+GUITEST /T check 288 stretches one DIB section onto another at 8, 24 and 32 bits, mirrored too, by
+[SE's rule](../cleanroom/ati-base.md#between-two-surfaces-at-8-24-and-32-bits); checks 158 and 247 use it as well.
+
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
 XOR around a hole, then compare equal and unequal negative widths.

@@ -181,7 +181,13 @@ static void test_colours(HDC screen)
 #ifndef PAINTS_MAIN                     /* SE takes other entries for some colours */
 static int squared(int v) { return v * v; }
 
-/* Made larger and smaller, a pixel is the one at x * source / size. On an
+/* where SE takes a pixel from: a change by one at most is a plain copy */
+static int scaled_at(int i, int src, int dst, int across, int plain)
+{
+    return !plain ? stretch_at(i, src, dst, across) : i < src ? i : src - 1;
+}
+
+/* Made larger and smaller, a pixel is the one of SE's rule. On an
  * 8-bit screen a colour of a DIB gets the nearest static colour. */
 static void test_scaled(HDC screen)
 {
@@ -207,9 +213,12 @@ static void test_scaled(HDC screen)
         }
         SetStretchBltMode(dc, COLORONCOLOR);
         StretchBlt(dc, 0, 0, w, h, src, 0, 0, sw, sh, SRCCOPY);
+        int edges = w - sw <= 1 && sw - w <= 1 && h - sh <= 1 && sh - h <= 1;
         for (int y = 0; y < h; y += 7)
             for (int x = 0; x < w; x += i & 1 ? 1 : 3) {
-                COLORREF want = bpp == 8 ? plain[y * sh / h][x * sw / w] : GetPixel(src, x * sw / w, y * sh / h);
+                /* the first column of a copy without conversion: by the rule of the rows */
+                int u = scaled_at(x, sw, w, x || bpp != 24 || w > sw, edges), v = scaled_at(y, sh, h, 0, edges);
+                COLORREF want = bpp == 8 ? plain[v][u] : GetPixel(src, u, v);
                 COLORREF got = GetPixel(dc, x, y);
                 if (got != want) {
                     wsprintfA(m, "%dx%d scaled to %dx%d at %d bits a pixel at %d,%d: %lx, not %lx", sw, sh, w, h, bpp, x, y, got, want);

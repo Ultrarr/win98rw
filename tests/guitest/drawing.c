@@ -20,8 +20,68 @@ void test_halftone(void)
         fail(125, "CreateHalftonePalette");
 }
 
-/* Compare every pixel against the direct division, including clipped edges
- * and pixels skipped because the source lies outside the bitmap. */
+/* The source position of a stretched pixel on Windows 98 SE
+ * (docs/cleanroom/ati-base.md, "StretchBlt sampling at 16 bpp") */
+int stretch_at(int i, int src, int dst, int across)
+{
+    int bias = src < dst ? src / 2 - across : src - dst / 2 - !across;
+    if (src > dst && bias > src - 1)
+        bias = src - 1;
+    return src == dst ? i : (i * src + (bias > 0 ? bias : 0)) / dst;
+}
+
+/* Two DIB sections of a depth: the plain copy, and at 24 bits the pixels
+ * that BLACKONWHITE joins; mirrored too. 11x9 to w x h. */
+static void stretch_two(int bpp, int w, int h, int mode, int back)
+{
+    BITMAPINFO *bi = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *bi + 256 * 4);
+    bi->bmiHeader = (BITMAPINFOHEADER){ sizeof(BITMAPINFOHEADER), 32, -32, 1, (WORD)bpp, BI_RGB, 0, 0, 0, 0, 0 };
+    for (int i = 0; i < 256; i++)
+        bi->bmiColors[i].rgbRed = bi->bmiColors[i].rgbGreen = bi->bmiColors[i].rgbBlue = (BYTE)i;
+    HDC dc[2];
+    HGDIOBJ old[2];
+    BYTE *bits[2];
+    int by = bpp / 8, bad = 0;
+    for (int i = 0; i < 2; i++) {
+        dc[i] = CreateCompatibleDC(NULL);
+        old[i] = SelectObject(dc[i], CreateDIBSection(NULL, bi, DIB_RGB_COLORS, (void **)&bits[i], NULL, 0));
+        for (int k = 0; k < 32 * 32 * by; k++)
+            bits[i][k] = i ? 0x5A : (BYTE)((k * 7213) >> 5);
+        for (int k = 3; bpp == 32 && k < 32 * 32 * 4; k += 4)
+            bits[i][k] = 0;
+    }
+    SetStretchBltMode(dc[1], mode);
+    StretchBlt(dc[1], back ? 4 + w - 1 : 4, 3, back ? -w : w, h, dc[0], 6, 5, 11, 9, SRCCOPY);
+    GdiFlush();
+    int raster = back || (bpp == 24 && mode == BLACKONWHITE), joins = raster && mode == BLACKONWHITE;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int u = stretch_at(x, 11, w, 1), v = stretch_at(y, 9, h, 0);
+            int u0 = joins && x ? stretch_at(x - 1, 11, w, 1) + 1 : joins ? 0 : u, v0 = joins && y ? stretch_at(y - 1, 9, h, 0) + 1 : joins ? 0 : v;
+            if (!raster && !x && w < 11)
+                u = u0 = stretch_at(0, 11, w, 0);
+            for (int k = 0; k < (bpp == 32 ? 3 : by); k++) {
+                int want = 255;
+                for (int b = v0 < v ? v0 : v; b <= v; b++)
+                    for (int a = u0 < u ? u0 : u; a <= u; a++)
+                        want &= bits[0][((5 + b) * 32 + 6 + (back ? 10 - a : a)) * by + k];
+                bad += bits[1][((3 + y) * 32 + 4 + x) * by + k] != want;
+            }
+        }
+    if (bad) {
+        char msg[80];
+        wsprintfA(msg, "StretchBlt of %d bits to %dx%d mode %d%s: %d bytes", bpp, w, h, mode, back ? " mirrored" : "", bad);
+        fail(288, msg);
+    }
+    for (int i = 0; i < 2; i++) {
+        DeleteObject(SelectObject(dc[i], old[i]));
+        DeleteDC(dc[i]);
+    }
+    HeapFree(GetProcessHeap(), 0, bi);
+}
+
+/* Compare every pixel against SE's rule, including clipped edges and
+ * pixels skipped because the source lies outside the bitmap. */
 void test_stretch_blt(void)
 {
     static const struct blt_case { int dx, dy, dw, dh, sx, sy, sw, sh, flipx, flipy; } cases[] = {
@@ -43,19 +103,21 @@ void test_stretch_blt(void)
     HGDIOBJ old = SelectObject(dc, bm);
     if (!dc || !bm || !old || IntersectClipRect(dc, 1, 1, 15, 15) == ERROR)
         fail(158, "StretchBlt setup");
+    SetStretchBltMode(dc, COLORONCOLOR);
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         const struct blt_case *c = &cases[i];
         for (int p = 0; p < 256; p++)
             bits[p] = p;
-        if (!StretchBlt(dc, c->dx, c->dy + (c->flipy ? c->dh : 0), c->dw, c->flipy ? -c->dh : c->dh,
-                        dc, c->sx + (c->flipx ? c->sw : 0), c->sy, c->flipx ? -c->sw : c->sw, c->sh, SRCCOPY))
+        if (!StretchBlt(dc, c->dx, c->dy + (c->flipy ? c->dh - 1 : 0), c->dw, c->flipy ? -c->dh : c->dh,
+                        dc, c->sx + (c->flipx ? c->sw - 1 : 0), c->sy, c->flipx ? -c->sw : c->sw, c->sh, SRCCOPY))
             fail(158, "StretchBlt");
         for (int p = 0; p < 256; p++) {
             int x = p % 16, y = p / 16, u = x - c->dx, v = y - c->dy;
             DWORD want = p;
             if (x >= 1 && x < 15 && y >= 1 && y < 15 && u >= 0 && u < c->dw && v >= 0 && v < c->dh) {
-                int sx = c->sx + (c->flipx ? c->dw - 1 - u : u) * c->sw / c->dw;
-                int sy = c->sy + (c->flipy ? c->dh - 1 - v : v) * c->sh / c->dh;
+                int col = stretch_at(u, c->sw, c->dw, 1);
+                int sx = c->sx + (c->flipx ? c->sw - 1 - col : col);
+                int sy = c->sy + stretch_at(c->flipy ? c->dh - 1 - v : v, c->sh, c->dh, 0);
                 if (sx >= 0 && sx < 16 && sy >= 0 && sy < 16)
                     want = sy * 16 + sx;
             }
@@ -78,6 +140,13 @@ void test_stretch_blt(void)
     SelectObject(dc, old);
     DeleteObject(bm);
     DeleteDC(dc);
+    static const BYTE depths[] = { 8, 24, 32 }, sizes[][2] = { { 22, 18 }, { 17, 20 }, { 5, 4 }, { 7, 21 }, { 23, 6 } };
+    for (unsigned i = 0; i < sizeof depths; i++)
+        for (unsigned k = 0; k < sizeof sizes / sizeof sizes[0]; k++)
+            for (int back = 0; back < 2; back++) {
+                stretch_two(depths[i], sizes[k][0], sizes[k][1], COLORONCOLOR, back);
+                stretch_two(depths[i], sizes[k][0], sizes[k][1], BLACKONWHITE, back);
+            }
 }
 
 /* GDI that was missing or faked until the stub sweep: mapping modes,
