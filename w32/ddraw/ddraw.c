@@ -685,6 +685,8 @@ static void disabled_caps(DDCAPS_DX7 *c, int hardware)
     memset(c, 0, sizeof *c);
     if (hardware) {
         c->dwCaps = DDCAPS_NOHARDWARE;
+        if (disp.flags & W98RW_DISP_BANKED)     /* SE with MGA.DRV on the Impression Plus */
+            c->dwCaps |= DDCAPS_BANKSWITCHED;
         c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_CERTIFIED;
         if (dd_primary_gamma())
             c->dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
@@ -860,6 +862,18 @@ static HRESULT WINAPI dd_WaitForVerticalBlank(void *This, DWORD flags, HANDLE ev
     return d.ddRVal;
 }
 
+/* An installed display driver without a DirectDraw HAL: on Windows 98 SE
+ * the default device then answers every question as an emulation-only
+ * one does (NOHAL.EXE; docs/directx/ddraw.md, "A display driver without
+ * a HAL"). Not on the VBE desktop, where our HEL is the device itself,
+ * nor with the software renderer standing in for a 3D chip, which
+ * offers textures in video memory. */
+void dd_no_hardware(void)
+{
+    if (!dd_creation && driver_desktop && ddrv == &hel && !soft_hal())
+        dd_creation = DDCREATE_EMULATIONONLY;
+}
+
 /* The first initialized object selects the display driver. Windows 98
  * shares that choice across objects, including COM Initialize. Opening
  * the default device can add the HEL to a hardware-only session. It
@@ -879,6 +893,7 @@ static HRESULT initialize(struct ddraw *dd, GUID *guid)
         if (request == DDCREATE_HARDWAREONLY && ddrv == &hel)
             return DDERR_NODIRECTDRAWHW;
         dd_creation = request;
+        dd_no_hardware();
     } else if (request == DDCREATE_EMULATIONONLY && dd_creation != DDCREATE_EMULATIONONLY)
         return E_FAIL;
     else if (!request && dd_creation == DDCREATE_HARDWAREONLY)

@@ -236,7 +236,7 @@ Each was installed with `DRVINST /F /A` (SE's with the INF's path), restarted, a
 
 | Check | Result |
 |---|---|
-| `DISPCHK /I /T` and `HALTEST /T`, 640×480×8 | pass on all. VBEMP has no DirectDraw HAL |
+| `DISPCHK /I /T` and `HALTEST /T`, 640×480×8 | pass on all. VBEMP has [no DirectDraw HAL](../directx/ddraw.md#a-display-driver-without-a-hal) |
 | The same at 800×600×16 | pass; the TGUI9440 at 640×480×16. Its 1 MiB leaves almost no video memory at 800×600×16, too little for HALTEST (check 11) |
 | `HALTEST /T /M` and `/T /2`, 8 → 16 → 8 bits from the first and from a second program | pass on all but VBEMP, which was not asked |
 | `DOSPRMPT /T`: a DOS window, graphics in it, full screen and back | pass on all |
@@ -291,10 +291,11 @@ desktop is in VGA mode 13h, 320×200×8.
 | The desktop at 800×600×16 | right | not run |
 | `DOSPRMPT /T` | pass | not run |
 | `HALTEST /T` | 240 fills as in memory, then it stops at its first surface in video memory: the driver has no DirectDraw HAL | stops with a failed check |
-| `CreateSurface` in video memory | 8876017Ch, out of video memory | 88760233h, no DirectDraw hardware |
-| Caps without a HAL (`GetCaps`), caps of the primary | the HEL's in both structures; C200h, in video memory | hardware caps 0A000000h; 8A00h, in system memory |
+| `CreateSurface` in video memory | 88760233h, no DirectDraw hardware (8876017Ch before #705) | 88760233h |
+| Caps without a HAL (`GetCaps`), caps of the primary | hardware caps 0A000000h; 8A00h, in system memory (the HEL's caps and C200h before #705) | hardware caps 0A000000h; 8A00h |
 
-The last two rows are DirectDraw's answers for any driver without a HAL and are open.
+The last two rows are DirectDraw's answers for [any driver without a HAL](../directx/ddraw.md#a-display-driver-without-a-hal).
+HALTEST now checks them there and ends with `no HAL of the display driver: PASS`, on SE too.
 
 What was wrong: the kernel had no function 3 of VFlatD, and [DIBENG's functions](../cleanroom/win16-display.md#5-dibeng) did not
 return with the PDEVICE's selector in ES, through which `MGA.DRV` fills in its PDEVICE.
