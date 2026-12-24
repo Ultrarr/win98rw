@@ -4726,6 +4726,7 @@ Main `a1418f54`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
   Those vary from run to run on main too: +6% on the screen, −6% in a bitmap.
 - **Busy neighbours.** Next to a busy thread many operations take 3 times as long as alone in this run, not twice: the neighbour gets two thirds of the CPU.
   Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change. Not solved.
+- **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. LOADGAP: the first file manager window has a gap of 72 ms (main 70).
 - **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50).
 
 ### Lines of an EDIT control
