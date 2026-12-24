@@ -299,15 +299,20 @@ EXPORT UINT WINAPI GetKBCodePage(void) { return GetOEMCP(); }
 /* the scan code and shift state of an OEM character (-1: not on the keyboard) */
 EXPORT DWORD WINAPI OemKeyScan(WORD oem)
 {
-    char o = (char)oem, a;
-    OemToCharBuffA(&o, &a, 1);
-    SHORT v = VkKeyScanA(a);
-    if (v == -1)
-        return 0xFFFFFFFF;
-    UINT sc = MapVirtualKeyA(v & 0xFF, 0);
-    if (!sc)
-        return 0xFFFFFFFF;
-    return sc | (DWORD)(v & 0xFF00) << 8;
+    char o = (char)oem, a = o, back;
+    if ((u8)o >= ' ') {
+        OemToCharBuffA(&o, &a, 1);
+        CharToOemBuffA(&a, &back, 1);
+        if (back != o)
+            return 0xFFFFFFFF;          /* only a similar character */
+    }
+    /* as on Windows 98 SE: Ctrl+C before Ctrl+Break, Backspace, and the
+     * Latin letters' keys in the Russian layout too */
+    int letter = (a | 0x20) >= 'a' && (a | 0x20) <= 'z';
+    int v = a == 3 ? 'C' | 0x200 : a == '\b' ? VK_BACK : letter ? (a & ~0x20) | (a & 0x20 ? 0 : 0x100) : VkKeyScanA(a);
+    UINT sc = v == -1 ? 0 : MapVirtualKeyA(v & 0xFF, 0), state = (UINT)v >> 8 & 0xFF;
+    /* 2 Shift, 4 Ctrl; not the characters that take Alt */
+    return !sc || state > 3 ? 0xFFFFFFFF : sc | state << 17;
 }
 
 /* ------------------------------------------------- input from programs */

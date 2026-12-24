@@ -1660,7 +1660,7 @@ GUITEST check 298 ([typing.c](../../tests/guitest/typing.c)) presses keys with `
 messages: every virtual key alone, with Shift, Ctrl, Alt and their combinations, with its place (scan code), without
 one and with a wrong one, Caps Lock and Num Lock, held keys, and characters typed as numbers with Alt. It records
 the messages, the characters, what `TranslateMessage` returned and the key states, and the whole tables of `MapVirtualKey`,
-`VkKeyScan` and `ToAscii`, in the US and in the Russian layout: 5870 records in 32 groups. 30 groups are the same on
+`VkKeyScan`, `OemKeyScan` (characters below 80h) and `ToAscii`, in the US and in the Russian layout: 6126 records in 34 groups. 32 groups are the same on
 Windows 98 SE. The two with OEM numbers are printed only: the characters depend on the code page, 437 on the SE used.
 `make build/TYPETEST.EXE` builds it alone; it is used like CCTEST. SE needs `KBDRU.KBD` in `WINDOWS\SYSTEM` for the Russian part.
 
@@ -1680,6 +1680,12 @@ What SE does ([keys.c](../../w32/user32/keys.c) and [kbd.c](../../w32/user32/kbd
 - Alt held and a number on the keypad types that character of the OEM code page when Alt goes up, of the ANSI one with a zero in front,
   modulo 256. The places count, not the keys. Another key starts the number again.
 - In the Russian layout the right Alt key is Ctrl and Alt, and types `@ $ ^ & [ ] { } < > ~ ' "` and others.
+
+- `OemKeyScan` returns the shift state as 2 Shift and 4 Ctrl, and -1 for a character that needs Alt or that the code page
+  only has something similar to. In the Russian layout it still finds the keys of Latin letters, which `VkKeyScan` does not.
+
+Wine's `user32:input` expects `OemKeyScan` to agree with `VkKeyScanW`, which does nothing on SE. So SE fails 250 of
+those 512 cases, and so do we (134 before).
 
 Real keys go the same way. 38 of them, pressed in QEMU in both layouts, gave the same messages on SE and here.
 Not copied: SE makes ¶ (B6h) of OEM character 14h, ours leaves the control character.

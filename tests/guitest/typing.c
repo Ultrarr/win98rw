@@ -269,6 +269,11 @@ static void tables(const DWORD *want)
         end_rec();
     }
     group("ToAscii", want[2]);
+    for (WORD c = 0; c < 0x80; c++) {   /* from 80h on it depends on the OEM code page */
+        P2("oem %x: %x", c, OemKeyScan(c));
+        end_rec();
+    }
+    group("OemKeyScan", want[12]);
 }
 
 /* Alt held and the number of a character on the keypad: these first, and
@@ -355,10 +360,10 @@ void test_typing(void)
      * page, which is 437 there and may be 866 here */
     static const DWORD us[] = {
         0x63E6FB33, 0x878404DA, 0x4B080E5A, 0x910F701C, 0x37929B3E, 0xB8A8C88A, 0xEA63215C, 0xB1E62A1D,
-        0xB184F5E3, 0x56D8E15D, 0x1FAD2F9E, 0x2874A838,
+        0xB184F5E3, 0x56D8E15D, 0x1FAD2F9E, 0x2874A838, 0xF4971878,
     }, ru_sums[] = {
         0x29749ABF, 0xD9B34BAC, 0xAFE4D897, 0x71442891, 0xE4CAA590, 0xEB8D7FF5, 0x01443335, 0x851F63B7,
-        0xC8BF82DB, 0x02C2C7DD, 0xED545A5D, 0x880F6838,
+        0xC8BF82DB, 0x02C2C7DD, 0xED545A5D, 0x880F6838, 0xBCB3C7EE,
     };
     send_input = (void *)GetProcAddress(GetModuleHandleA("USER32"), "SendInput");
     win = CreateWindowA("STATIC", "typing", WS_POPUP | WS_VISIBLE, 50, 50, 200, 100, NULL, NULL, GetModuleHandleA(NULL), NULL);
