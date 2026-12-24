@@ -78,12 +78,12 @@ void ifs_vol_name(void *v, u32 *drive, u32 *serial, char label[12]);
 const u16 *isofs_label(u32 rh);     /* a volume's label */
 u32 ifs_release(int who, u32 vm);   /* closes KERNEL32's (who IFS_W32) or VM vm's (who -1, vm its number + 1) */
 u32 *ifs_pos(u32 h);                /* Win32's file position, NULL if not a file */
-int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime);
+int ifs_getattr(const char *full, u32 *attr, u32 *size, u32 *datetime);
 int ifs_setattr(const char *full, u32 attr);
 int ifs_delete(const char *full, int lfn);
 int ifs_dir(const char *full, int op, int lfn);     /* 0 make, 1 remove, 2 is it a directory */
 int ifs_rename(const char *from, const char *to, int lfn);
-int ifs_find_first(const char *full, u32 attr, int lfn, u32 *h, struct ifs_found *f);
+int ifs_find_first(const char *full, u32 attr, u32 *h, struct ifs_found *f);
 int ifs_find_next(u32 h, struct ifs_found *f);
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec);
 int ifs_label(u32 d, u8 *label11, u32 *serial);
@@ -96,8 +96,9 @@ u16 ifs_oem_to_uni(u8 b);
 u32 ifs_oemcp(void);
 u8 ifs_uni_to_oem(u16 c);           /* 0 if the code page lacks it */
 u16 ifs_upcase(u16 c);
-u64 ifs_dos_to_ft(u32 datetime);    /* date << 16 | time -> FILETIME */
+u64 ifs_dos_to_ft(u32 datetime);    /* clock.c: date << 16 | time -> FILETIME */
 u32 ifs_ft_to_dos(u32 lo, u32 hi);  /* -> date << 16 | time */
+int ifs_bad83(u16 c);               /* in no 8.3 name (long names take + , ; = [ ]) */
 u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem);
 #define IFS_HANDLE0 0x8000          /* ifs handles are IFS_HANDLE0 + n, apart from the kernel's 1..256 */
 #endif

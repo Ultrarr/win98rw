@@ -45,14 +45,6 @@ void lfn_init(void)
 
 /* ------------------------------------------------------------ strings */
 
-static u32 slen(const char *s)
-{
-    u32 n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
 static void scpy(char *d, const char *s, u32 size)
 {
     u32 i = 0;
@@ -64,7 +56,7 @@ static void scpy(char *d, const char *s, u32 size)
 /* "dir" + "\" + "name" (dir "X:" or "X:\A") */
 static int join(char *out, u32 size, const char *dir, const char *name)
 {
-    u32 a = slen(dir), b = slen(name);
+    u32 a = strlen(dir), b = strlen(name);
     if (a + 1 + b + 1 > size)
         return 0;
     memcpy(out, dir, a);
@@ -184,7 +176,7 @@ static void basis(const char *l, u8 *fcb)
 {
     while ((*l == '.' || *l == ' ') && l[1])
         l++;                            /* ".name" is a name, not an extension */
-    u32 n = slen(l), last = n;
+    u32 n = strlen(l), last = n;
     for (u32 i = 0; i < n; i++)
         if (l[i] == '.')
             last = i;
@@ -228,7 +220,7 @@ static void upper83(const char *s, u8 *fcb)
 /* a long name for the kernel's FAT code */
 static int make_lname(const char *s, struct lname *ln)
 {
-    u32 n = slen(s);
+    u32 n = strlen(s);
     if (!n || n > 255)
         return 0;
     ln->n = (u16)to_u(s, n, ln->c);
@@ -273,13 +265,13 @@ static int full_path(const char *in, char *out, u32 *drive, int wild)
         u32 cds = kfs_lfn_cds(d);
         char cwd[68];
         if (cds && get_str(cds, cwd, sizeof cwd) && cwd[1] == ':' && cwd[2] == '\\') {
-            u32 n = slen(cwd + 2);
+            u32 n = strlen(cwd + 2);
             memcpy(buf, cwd + 2, n);
             o = n;
         }
         buf[o++] = '\\';
     }
-    u32 n = slen(p);
+    u32 n = strlen(p);
     if (o + n + 1 > sizeof buf)
         return E_PNF;
     memcpy(buf + o, p, n + 1);
@@ -381,7 +373,7 @@ static void ent_ifs(const struct ifs_found *f, struct ent *x)
     memcpy(x->n83, f->name83, 11);
     name83(f->name83, x->sname);
     scpy(x->lname, f->lname, sizeof x->lname);
-    x->lun = to_u(x->lname, slen(x->lname), x->lu);
+    x->lun = to_u(x->lname, strlen(x->lname), x->lu);
     x->lossy = 0;                       /* the FSD made the name in the code page */
     x->attr = f->attr;
     x->size = f->size;
@@ -399,7 +391,7 @@ static int ent_is(const struct ent *x, const u16 *u, u32 n)
     if (x->lun && ueq(x->lu, x->lun, u, n))
         return 1;
     u16 s[13];
-    u32 sn = to_u(x->sname, slen(x->sname), s);
+    u32 sn = to_u(x->sname, strlen(x->sname), s);
     return ueq(s, sn, u, n);
 }
 
@@ -410,7 +402,7 @@ static int fat_find(struct vol *v, u32 dir, const char *name, struct ent *x, str
 {
     static const u8 any[12] = "???????????";
     u16 u[255];
-    u32 n = to_u(name, slen(name), u), idx = 0;
+    u32 n = to_u(name, strlen(name), u), idx = 0;
     struct dirent e;
     for (;;) {
         int k = fat_dir_next(v, dir, &idx, any, A_HID | A_SYS | A_DIR, &e, pos);
@@ -429,7 +421,7 @@ static int ifs_one(const char *full, struct ent *x)
 {
     u32 h = 0;
     struct ifs_found f;
-    int k = ifs_find_first(full, 0x37, 1, &h, &f);
+    int k = ifs_find_first(full, 0x37, &h, &f);
     if (h)
         ifs_close(h);
     if (k)
@@ -556,16 +548,6 @@ static int fail(struct regs *r, u32 e)
     return 1;
 }
 
-/* n / d with a 32-bit divisor */
-static u64 div32(u64 n, u32 d, u32 *rem)
-{
-    u32 hi = (u32)(n >> 32), lo = (u32)n, qh = hi / d, rm = hi % d, ql;
-    __asm__("divl %4" : "=a"(ql), "=d"(rm) : "a"(lo), "d"(rm), "rm"(d));
-    if (rem)
-        *rem = rm;
-    return (u64)qh << 32 | ql;
-}
-
 static u64 ft_of(u16 date, u16 time, u32 cms)
 {
     if (!date)
@@ -601,7 +583,7 @@ static int via_dos(struct regs *r, u8 ah, int si, const char *path, u16 dx, u16 
 {
     if (!stub_seg)
         return fail(r, E_NOTSUP);
-    u32 n = slen(path) + 1, size = (FR_PATH + n + 1) & ~1u;
+    u32 n = strlen(path) + 1, size = (FR_PATH + n + 1) & ~1u;
     u16 sp = (u16)r->esp, nsp = (u16)(sp - size);
     if (sp < size + 64)
         return fail(r, 8);              /* no stack to spare (our choice: out of memory) */
@@ -732,7 +714,7 @@ static int name_match(const struct find *s, const struct ent *x)
         if (ifs_meta_match(s->pat, n, 2 /* UFLG_NT */))
             return 1;
     }
-    u32 sn = to_u(x->sname, slen(x->sname), n);
+    u32 sn = to_u(x->sname, strlen(x->sname), n);
     n[sn] = 0;
     return ifs_meta_match(s->pat, n, 2) != 0;
 }
@@ -848,7 +830,7 @@ static int find_first(struct regs *r, const char *full)
     s->seq = ++find_seq;
     s->dir = w.dir;
     s->gen = w.v ? w.v->gen : 0;
-    s->patn = to_u(w.last, slen(w.last), s->pat);
+    s->patn = to_u(w.last, strlen(w.last), s->pat);
     s->pat[s->patn] = 0;
     if (w.kind == 2) {
         char p[PMAX];
@@ -856,7 +838,7 @@ static int find_first(struct regs *r, const char *full)
             s->used = 0;
             return fail(r, E_PNF);
         }
-        k = ifs_find_first(p, s->label ? A_VOL : 0x37, 1, &s->ih, &s->f);
+        k = ifs_find_first(p, s->label ? A_VOL : 0x37, &s->ih, &s->f);
         if (k) {
             s->ih = 0;
             s->used = 0;
@@ -906,12 +888,12 @@ static int del(struct regs *r, const char *full)
     s.mattr = (u8)((r->ecx >> 8) & 0xFF & ~A_DIR);
     s.dir = w.dir;
     s.gen = w.v ? w.v->gen : 0;
-    s.patn = to_u(w.last, slen(w.last), s.pat);
+    s.patn = to_u(w.last, strlen(w.last), s.pat);
     s.pat[s.patn] = 0;
     if (w.kind == 2) {
         if (!join(p, sizeof p, w.lp, "*"))
             return fail(r, E_PNF);
-        if (ifs_find_first(p, 0x37, 1, &s.ih, &s.f)) {
+        if (ifs_find_first(p, 0x37, &s.ih, &s.f)) {
             s.ih = 0;
             return fail(r, E_FNF);
         }
@@ -1145,7 +1127,7 @@ static int truename(struct regs *r, const char *full)
     char on[SUBST_PATH];
     if (!(r->ecx & 0x8000)) {           /* a SUBST drive's directory instead of its letter */
         full = subst_path(full, on, NULL);
-        if (slen(full) >= PMAX)
+        if (strlen(full) >= PMAX)
             return fail(r, E_PNF);
         if (!full[3])
             on[2] = 0;                  /* "C:\" from a drive that is a root: full is on */
@@ -1183,7 +1165,7 @@ static int getcwd(struct regs *r, u32 d)
     if (!cds || !get_str(cds, cwd, sizeof cwd) || cwd[1] != ':')
         return fail(r, 0x0F);
     cwd[0] = (char)('A' + d);
-    u32 n = slen(cwd);
+    u32 n = strlen(cwd);
     if (n > 3 && cwd[n - 1] == '\\')
         cwd[n - 1] = 0;
     if (!cwd[3])
@@ -1209,7 +1191,7 @@ static int volinfo(struct regs *r, u32 d, int kind)
     else
         fs = kfs_fsd_type(d) == 32 ? "FAT32" : kfs_fsd_type(d) ? "FAT" : "IFS";    /* IFS: our choice */
     u32 size = r->ecx & 0xFFFF;
-    if (size > slen(fs))
+    if (size > strlen(fs))
         put_str(LIN(r->v86_es, r->edi), fs, size);
     u32 fl = 0x4006, len = 260u << 16 | 255;    /* the LFN functions, Unicode on the disk, case kept */
     int e = kind == 1 ? 0 : ifs_volinfo(d, &fl, &len);
@@ -1317,7 +1299,7 @@ int lfn_subst(u32 d, const char *path, int w32)
     if (d >= 26 || subst_is(d) || (kfs_dos_letters() >> d & 1))
         return E_DRIVE;
     const char *rest = path[0] && path[1] == ':' ? path + 2 : path;
-    u32 n = slen(rest);
+    u32 n = strlen(rest);
     if (!w32 && rest != path && !n)
         ;                               /* "C:": the directory it is in, for DOS programs only */
     else if ((rest[0] != '\\' && rest[0] != '/') || (n > 1 && (rest[n - 1] == '\\' || rest[n - 1] == '/')))
@@ -1543,7 +1525,7 @@ int lfn_full(const char *path, char *out, u32 size)
     int k = full_path(path, full, &drive, 0);
     if (k)
         return k;
-    if (slen(full) + 2 > size)
+    if (strlen(full) + 2 > size)
         return E_PNF;
     scpy(out, full, size);
     if (!out[2]) {                      /* "C:": the root */
@@ -1611,5 +1593,5 @@ int lfn_kernel_short(const char *path, char *out, u32 size, u8 attr, int make)
     }
     if (w.x.attr & A_DIR)
         return E_ACC;
-    return short_of(&w, p) && slen(p) < size ? (scpy(out, p, size), 0) : E_PNF;
+    return short_of(&w, p) && strlen(p) < size ? (scpy(out, p, size), 0) : E_PNF;
 }

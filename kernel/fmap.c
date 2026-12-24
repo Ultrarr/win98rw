@@ -69,7 +69,7 @@ struct fseg {
 static struct ffile files[MAX_FILES];
 static struct fseg *segs;           /* kernel heap; id - 1 */
 static u32 nsegs, segs_cap, seg_hint;
-static u32 st_read, st_ahead_ms, st_fail, st_segs;
+static u32 st_read, st_fail, st_segs;
 
 static struct fseg *seg_of(u32 id)
 {
@@ -196,25 +196,17 @@ static int cd_sectors(struct ffile *f, u32 fsec, u32 nsec, u8 *dst)
  * cache; the first miss reads up to AHEAD sectors after it */
 static int file_sectors(struct ffile *f, u32 fsec, u32 nsec, u8 *dst)
 {
-    u32 lo = 0, hi = f->next;
-    if (!hi)
+    if (!f->next)
         return -1;
     if (f->vol)
         return cd_sectors(f, fsec, nsec, dst);
-    while (hi - lo > 1) {
-        u32 mid = (lo + hi) / 2;
-        if (f->ext[mid].fsec <= fsec)
-            lo = mid;
-        else
-            hi = mid;
-    }
-    for (u32 i = lo; nsec && i < f->next; i++) {
-        if (fsec < f->ext[i].fsec || fsec >= f->ext[i].fsec + f->ext[i].n)
+    for (const struct swext *e = swext_at(f->ext, f->next, fsec); nsec && e < f->ext + f->next; e++) {
+        u32 off = fsec - e->fsec, left = e->n - off;
+        if (off >= e->n)
             return -1;
-        u32 off = fsec - f->ext[i].fsec, left = f->ext[i].n - off;
         while (nsec && left) {
             u32 ahead = left - 1 < AHEAD ? left - 1 : AHEAD;
-            struct bcb *b = bc_get(f->dev, f->ext[i].lba + off, ahead);
+            struct bcb *b = bc_get(f->dev, e->lba + off, ahead);
             if (!b)
                 return -1;
             memcpy(dst, b->data, 512);
@@ -225,34 +217,35 @@ static int file_sectors(struct ffile *f, u32 fsec, u32 nsec, u8 *dst)
     return nsec ? -1 : 0;
 }
 
+/* The part of the file that the page at lin of segment s shows: *pos and how
+ * many bytes; 0 if none (past the data, or the file was cut). */
+static u32 page_part(const struct fseg *s, struct ffile *f, uptr lin, u32 *pos)
+{
+    u32 at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
+    if (at >= s->len)
+        return 0;
+    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = file_size(f);
+    *pos = s->off + at;
+    return *pos >= size ? 0 : n < size - *pos ? n : size - *pos;
+}
+
 /* A page of segment id (the one at lin) into dst, a zeroed frame: 0, or -1
  * if it cannot be read now */
-int fmap_read(u32 id, uptr lin, void *dst, int user)
+int fmap_read(u32 id, uptr lin, void *dst)
 {
-    (void)user;
     struct fseg *s = seg_of(id);
     struct ffile *f = &files[s->file - 1];
     if (bc_busy() || ata_sync_busy() || !file_readable(f)) {
         st_fail++;
         return -1;
     }
-    u32 at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
-    if (at >= s->len) {
-        st_read++;
-        return 0;                   /* past the data: zero */
-    }
-    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = file_size(f);
-    u32 pos = s->off + at;
-    if (pos >= size)
-        n = 0;
-    else if (n > size - pos)
-        n = size - pos;             /* the file was cut: the rest reads as zero */
-    if (n) {
+    u32 pos, n = page_part(s, f, lin, &pos);
+    if (n) {                        /* the rest reads as zero */
         if (!f->ext && find_runs(f)) {
             st_fail++;
             return -1;
         }
-        u32 t0 = vtd_ms(), first = pos / 512, last = (pos + n - 1) / 512;
+        u32 first = pos / 512, last = (pos + n - 1) / 512;
         u8 *d = dst;
         if (pos % 512) {
             /* not on a sector: the sectors into the frame's tail, then moved
@@ -271,7 +264,6 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
         }
         if (n < 4096)
             memset(d + n, 0, 4096 - n);
-        st_ahead_ms += vtd_ms() - t0;
         if (f->vol)
             ifs_vol_refused(f->vol, 0);
     }
@@ -283,14 +275,12 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
  * ahead after it, as far as they lie together on the disk. */
 static int kio_probe_sectors(struct ffile *f, u32 fsec, u32 ahead)
 {
-    for (u32 i = 0; i < f->next; i++) {
-        struct swext *e = &f->ext[i];
-        if (fsec - e->fsec >= e->n)
-            continue;
-        u32 off = fsec - e->fsec, left = e->n - off - 1;
+    if (!f->next)
+        return 1;
+    const struct swext *e = swext_at(f->ext, f->next, fsec);
+    u32 off = fsec - e->fsec, left = e->n - off - 1;
+    if (off < e->n)
         bc_put(bc_get(f->dev, e->lba + off, left < ahead ? left : ahead));
-        break;
-    }
     return !kio_missing.n;
 }
 
@@ -303,16 +293,8 @@ void fmap_probe(u32 id, uptr lin)
     struct ffile *f = &files[s->file - 1];
     if (bc_busy() || ata_sync_busy() || !file_readable(f))
         return;
-    u32 at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
-    if (at >= s->len)
-        return;
-    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = file_size(f);
-    u32 pos = s->off + at;
-    if (pos >= size)
-        return;
-    if (n > size - pos)
-        n = size - pos;
-    if (!f->ext && find_runs(f))
+    u32 pos, n = page_part(s, f, lin, &pos), at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
+    if (!n || (!f->ext && find_runs(f)))
         return;
     u32 first = pos / 512, last = (pos + n - 1) / 512;
     /* A system DLL's function: it goes on in others, which lie before it as
@@ -527,10 +509,3 @@ void fmap_disc(struct regs *r, uptr lin)
 }
 
 u32 fmap_pages_read(void) { return st_read; }
-
-void fmap_report(void)
-{
-    if (st_read)
-        kprintf("fmap: %u pages read from files (%u ms), %u segments in use, %u reads refused\n",
-                st_read, st_ahead_ms, st_segs, st_fail);
-}
