@@ -559,6 +559,8 @@ does for pictures. Not started:
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [mirrored stretches 128 ms](../testing/gd5429.md#the-screen-onto-itself), with SE's pixels at 8 and 24 bits too.
   Done ([#695](https://github.com/Ultrarr/win98rw/pull/695)): [regions, wide pens and `CreateDIBSection`](../BENCH.md#regions-wide-pens-and-large-dib-sections): `FillRgn` 86 ms (was 641, SE 378), arcs 19 (161, SE 87), a DIB through a region 224 (830, SE 277), the section 1 (78, SE 5).
   Done ([#703](https://github.com/Ultrarr/win98rw/pull/703)): [raster operations with a brush and `GetDIBits`](../BENCH.md#raster-operations-with-a-brush-and-getdibits): an ellipse with `R2_XORPEN` 20 ms (was 53, SE 22), `BitBlt` with `PSDPxax` 16 (80, SE 17), `GetDIBits` 45 (160, SE 49).
+  Found on the way: `BitBlt` and DIBs of 8 bits onto 16, 24 and 32 went pixel by pixel. Done ([#710](https://github.com/Ultrarr/win98rw/pull/710)): [600×400 in 28 to 37 ms](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces) (was 138 to 149, SE 33 to 39).
+  Left: 16×16 pictures into DIB sections take 0.11 to 0.14 ms (SE 0.08 to 0.09), raster operations of 8-bit pictures at 32 bits 67 to 84 ms (SE 48 to 69).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
@@ -606,6 +608,8 @@ does for pictures. Not started:
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.
   Done ([#699](https://github.com/Ultrarr/win98rw/pull/699)): [18,340 random stretches](../testing/gd5429.md#pictures-stretched-onto-the-screen) at 8, 16, 24 and 32 bits have SE's pixels, but for 14 explained ones; within 2% of the speed before, except where pixels are now joined.
   Left: reductions of 24-bit and 8-bit DIBs with `BLACKONWHITE` onto 24 and 32 bits take up to 19% longer than on SE. Plain ones between equal depths do too in QEMU: enlarged 34 ms at 8 bits (SE 14), 41 at 32 (SE 21), reduced 24 (SE 4) and 25 (SE 6); not measured on a card.
+  Done ([#706](https://github.com/Ultrarr/win98rw/pull/706)): [GDI32 makes code for the row](../testing/gd5429.md#stretches-with-code-made-for-the-row): enlarged 9 ms at 8 bits, 18 at 32, reduced 4 and 6; on the GD5429 all kinds are faster than on SE at 8, 16 and 24 bits.
+  Left: in QEMU 16×16 pictures take up to 7% longer than on SE, an 8-bit DIB reduced onto 16 bits 9%.
   Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
   [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of

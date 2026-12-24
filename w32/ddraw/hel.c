@@ -11,6 +11,7 @@
 struct dd_driver hel;
 struct dd_driver *ddrv = &hel;
 static struct dd_driver *desktop_driver;
+static int emulation_asked;             /* by the program (DDCREATE_EMULATIONONLY), not by a driver without a HAL */
 DDRAWI_DIRECTDRAW_GBL dd_gbl;
 struct w98rw_disp disp;
 DDHALMODEINFO dd_mode;
@@ -1117,6 +1118,7 @@ int hel_init(int emulate)
     if (!init_display())
         return 0;
     remember_mode();
+    emulation_asked = emulate;
     if (emulate) {
         native_leave_mode();
         ddrv = &hel;
@@ -1158,6 +1160,9 @@ EXPORT void WINAPI W98RW_DDDesktopChanged(void)
     dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
     gamma_mode_changed();
     mode_gen++;
+    /* A driver whose HAL could not serve the last mode may serve this one. */
+    if (dd_creation == DDCREATE_EMULATIONONLY && !emulation_asked && native_connected())
+        dd_creation = 0;
     fill_vmi(1);
     if (driver_desktop) {
         native_mode = -1;
@@ -1168,6 +1173,7 @@ EXPORT void WINAPI W98RW_DDDesktopChanged(void)
         for (struct ddraw *dd = all_dd; dd; dd = dd->next)
             if (dd->initialized) {
                 hel_init(0);
+                dd_no_hardware();
                 break;
             }
     }

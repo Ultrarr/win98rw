@@ -87,11 +87,12 @@ case $suite in
         run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'
              'SET W98RW_DISPLAY=W16BANK.DRV' 'W32RUN HALTEST /T /B /A'
              'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /T /2'
+             'SET W98RW_DDHAL=0' 'W32RUN HALTEST /T' 'SET W98RW_DDHAL='
              'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
         expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS' 'HALTEST: surfaces side by side: PASS'
                 'HALTEST: banked display driver, [0-9]+ checks: PASS' 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS'
                 'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: from a second program: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
-                'HALTEST: driver planar YUV: PASS') ;;
+                'HALTEST: driver planar YUV: PASS' 'HALTEST: no HAL of the display driver, [0-9]+ checks: PASS') ;;
     d3d)
         run=('W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
         expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS') ;;

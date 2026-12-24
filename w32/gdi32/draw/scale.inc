@@ -228,6 +228,12 @@ static struct ramp ramp_of(const struct blit_axis *a, u32 dst)
     return (struct ramp){ a->pos, a->step, fraction(a->rem, dst), fraction(a->delta, dst) };
 }
 
+/* one pixel on: f += df, and its carry into the position */
+static inline __attribute__((always_inline)) void ramp_step(u32 *f, int *pos, u32 df, int step)
+{
+    __asm__("addl %2, %0\n\tadcl %3, %1" : "+r"(*f), "+r"(*pos) : "g"(df), "g"(step) : "cc");
+}
+
 /* n pixels of bypp bytes from the row p, at the places r goes through */
 static __attribute__((noinline)) void scale_row(u8 *q, const u8 *p, int n, int bypp, struct ramp *r)
 {
@@ -256,16 +262,16 @@ static __attribute__((noinline)) void scale_row(u8 *q, const u8 *p, int n, int b
     }
 #define SCALE(T)                                                                        \
     {                                                                                   \
-        const T *s = (const T *)p + r->pos;                                             \
+        const T *s = (const T *)p;                                                      \
         T *o = (T *)q;                                                                  \
         const int step = r->step;                                                       \
+        int pos = r->pos;                                                               \
         _Pragma("GCC unroll 4")                                                         \
         for (int i = 0; i < n; i++) {                                                   \
-            o[i] = *s;                                                                  \
-            f += df;                                                                    \
-            s += step + (f < df);                                                       \
+            o[i] = s[pos];                                                              \
+            ramp_step(&f, &pos, df, step);                                              \
         }                                                                               \
-        r->pos = s - (const T *)p;                                                      \
+        r->pos = pos;                                                                   \
     }
     switch (bypp) {
     case 1: SCALE(u8) break;

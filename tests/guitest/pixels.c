@@ -1237,3 +1237,136 @@ void test_copy_around(void)
     DestroyWindow(w);
     pump();
 }
+
+/* Stretches of many rows, whose rows are made by code that is put together
+ * for them, against the same ones drawn a row at a time through a clip region,
+ * where loops do it: they come first, as the code is kept. */
+void test_stretch_rows(HDC screen)
+{
+    enum { MW = 97, MH = 41, BYTES = (MW * 4) * MH };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    static const struct { short sx, sw, sh, dx, dw, dh, mode; } st[] = {
+        { 0, 97, 41, 0, 48, 20, COLORONCOLOR }, { 3, 90, 40, 1, 61, 25, COLORONCOLOR }, { 1, 30, 13, 2, 95, 41, COLORONCOLOR },
+        { 5, 40, 20, 3, 80, 40, COLORONCOLOR }, { 0, 97, 41, 1, 91, 37, BLACKONWHITE }, { 2, 95, 39, 0, 31, 13, WHITEONBLACK },
+        { 2, 80, 41, 90, -53, 41, BLACKONWHITE }, { 0, 50, 41, 96, -97, 41, COLORONCOLOR }, { 0, 97, 41, 5, 4, 9, WHITEONBLACK },
+        { 7, 64, 41, 8, 64, 30, BLACKONWHITE }, { 9, 60, 41, 75, -60, 41, COLORONCOLOR },
+    };
+    HDC src[4], dst[4], all[4];
+    BYTE *from[4], *a[4], *b[4];
+    char msg[80];
+    for (int i = 0; i < 4; i++) {
+        HDC *dc[3] = { &src[i], &dst[i], &all[i] };
+        BYTE **px[3] = { &from[i], &a[i], &b[i] };
+        bi.h.biBitCount = (WORD)(i * 8 + 8);
+        for (int k = 0; k < 3; k++) {
+            for (int c = 0; c < 256; c++)
+                bi.c[c] = k ? (RGBQUAD){ (BYTE)c, (BYTE)c, (BYTE)c, 0 } : (RGBQUAD){ (BYTE)(c * 7), (BYTE)c, (BYTE)(c * 3), 0 };
+            *dc[k] = CreateCompatibleDC(screen);
+            if (!*dc[k] || !SelectObject(*dc[k], CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)px[k], NULL, 0)))
+                fail(290, "stretch setup");
+        }
+        int pitch = (MW * (i + 1) + 3) & ~3;
+        for (int k = 0; k < pitch * MH; k++)
+            from[i][k] = i == 3 && (k & 3) == 3 ? 0 : (BYTE)(k * 29 ^ k >> 5 ^ k >> 9);
+    }
+    for (int f = 0; f < 4; f++)
+        for (int t = 0; t < 4; t++)
+            for (unsigned n = 0; n < sizeof st / sizeof *st; n++) {
+                int pitch = (MW * (t + 1) + 3) & ~3;
+                DWORD rop = n % 4 == 3 ? SRCINVERT : SRCCOPY;
+                for (int k = 0; k < pitch * MH; k++)
+                    a[t][k] = b[t][k] = t == 3 && (k & 3) == 3 ? 0 : (BYTE)(k ^ k >> 3);
+                SetStretchBltMode(dst[t], st[n].mode);
+                SetStretchBltMode(all[t], st[n].mode);
+                for (int y = 0; y < MH; y++) {
+                    HRGN row = CreateRectRgn(0, y, MW, y + 1);
+                    SelectClipRgn(dst[t], row);
+                    DeleteObject(row);
+                    StretchBlt(dst[t], st[n].dx, 0, st[n].dw, st[n].dh, src[f], st[n].sx, 0, st[n].sw, st[n].sh, rop);
+                }
+                SelectClipRgn(dst[t], NULL);
+                StretchBlt(all[t], st[n].dx, 0, st[n].dw, st[n].dh, src[f], st[n].sx, 0, st[n].sw, st[n].sh, rop);
+                GdiFlush();
+                for (int k = 0; k < pitch * MH; k++)
+                    if (a[t][k] != b[t][k]) {
+                        wsprintfA(msg, "stretch %u from %d to %d bits, byte %d: %x, not %x", n, f * 8 + 8, t * 8 + 8, k, b[t][k], a[t][k]);
+                        fail(290, msg);
+                    }
+            }
+    for (int i = 0; i < 4; i++) {
+        HDC dc[3] = { src[i], dst[i], all[i] };
+        for (int k = 0; k < 3; k++) {
+            HBITMAP own = GetCurrentObject(dc[k], OBJ_BITMAP);
+            DeleteDC(dc[k]);
+            DeleteObject(own);
+        }
+    }
+}
+
+/* Pictures of 8 bits onto 16, 24 and 32, every width up to 70 at every place
+ * in a dword, noisy and with runs, against the colours worked out here. Their
+ * channels end in three ones: no rounding. */
+void test_from8(HDC screen)
+{
+    enum { MW = 80, MH = 3, ROW = MW * 4 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    static const DWORD rop[4] = { SRCCOPY, SRCAND, SRCINVERT, SRCPAINT };
+    static BYTE want[ROW * MH];
+    RGBQUAD table[256];
+    HDC src = CreateCompatibleDC(screen), dst[4];
+    BYTE *from, *to[4];
+    char msg[80];
+    for (int c = 0; c < 256; c++)
+        table[c] = bi.c[c] = (RGBQUAD){ (BYTE)(c * 5 | 7), (BYTE)(c * 11 | 7), (BYTE)(c * 23 | 7), 0 };
+    BOOL ok = src && SelectObject(src, CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&from, NULL, 0));
+    for (int i = 0; i < 4; i++) {               /* 555, 565, 24 and 32 bits */
+        static const DWORD masks[3] = { 0xF800, 0x7E0, 0x1F };
+        bi.h.biBitCount = (WORD)(i < 2 ? 16 : i * 8 + 8);
+        bi.h.biCompression = i == 1 ? BI_BITFIELDS : BI_RGB;
+        memcpy(bi.c, masks, sizeof masks);
+        dst[i] = CreateCompatibleDC(screen);
+        ok = ok && dst[i] && SelectObject(dst[i], CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&to[i], NULL, 0));
+    }
+    if (!ok)
+        fail(291, "8-bit picture setup");
+    bi.h.biBitCount = 8;
+    bi.h.biCompression = BI_RGB;
+    memcpy(bi.c, table, sizeof table);
+    for (int i = 0; i < 4; i++)
+        for (int w = 1; w <= 70; w++)
+            for (int k = 0; k < 16; k++) {
+                int x = k & 3, sx = k >> 2, bytes = i < 2 ? 2 : i + 1, pitch = (MW * bytes + 3) & ~3, op = w % 5 ? 0 : k & 3;
+                GdiFlush();
+                for (int n = 0; n < MW * MH; n++)
+                    from[n] = w & 1 ? (BYTE)(n * 77 ^ n >> 3) : (BYTE)(n % MW / 37 * 50 + w);
+                for (int n = 0; n < pitch * MH; n++)
+                    want[n] = to[i][n] = i == 3 && (n & 3) == 3 ? 0 : (BYTE)(n * 13 ^ w);
+                for (int y = 0; y < MH; y++)
+                    for (int n = 0; n < w; n++) {
+                        RGBQUAD c = table[from[y * MW + sx + n]];
+                        DWORD v = i == 0 ? (DWORD)(c.rgbRed >> 3 << 10 | c.rgbGreen >> 3 << 5 | c.rgbBlue >> 3) :
+                                  i == 1 ? (DWORD)(c.rgbRed >> 3 << 11 | c.rgbGreen >> 2 << 5 | c.rgbBlue >> 3) :
+                                           (DWORD)(c.rgbRed << 16 | c.rgbGreen << 8 | c.rgbBlue);
+                        for (int b = 0; b < bytes; b++, v >>= 8) {
+                            BYTE *q = &want[y * pitch + (x + n) * bytes + b];
+                            *q = (BYTE)(op == 0 ? v : op == 1 ? *q & v : op == 2 ? *q ^ v : *q | v);
+                        }
+                    }
+                if (op || k & 1)
+                    BitBlt(dst[i], x, 0, w, MH, src, sx, 0, rop[op]);
+                else
+                    SetDIBitsToDevice(dst[i], x, 0, (DWORD)w, MH, sx, 0, 0, MH, from, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+                GdiFlush();
+                for (int n = 0; n < pitch * MH; n++)
+                    if (to[i][n] != want[n]) {
+                        wsprintfA(msg, "8-bit picture, kind %d, %d wide, case %d, byte %d: %x, not %x", i, w, k, n, to[i][n], want[n]);
+                        fail(291, msg);
+                    }
+            }
+    for (int i = 0; i < 5; i++) {
+        HDC dc = i < 4 ? dst[i] : src;
+        HBITMAP own = GetCurrentObject(dc, OBJ_BITMAP);
+        DeleteDC(dc);
+        DeleteObject(own);
+    }
+}
