@@ -174,6 +174,8 @@ static void dispatch(struct regs *r)
         return;                     /* an NMI that a VxD handles */
     if (r->vec == 14 && (from_v86 || from_client) && dpmi_null_fault(r, read_cr2()))
         return;                     /* the null-pointer page, for code that may read it */
+    if (r->vec == 1 && from_client && vbank_trap(r))
+        return;
     if (r->vec == 1 && from_client && dpmi_null_step(r))
         return;
 #ifdef OPEN_STEP
@@ -181,7 +183,7 @@ static void dispatch(struct regs *r)
         return;
 #endif
     if (r->vec == 14) {
-        if (from_client && !(r->err & 1) && vflat_fault(read_cr2()))
+        if (from_client && !(r->err & 1) && (vflat_fault(read_cr2()) || vbank_fault(read_cr2(), r)))
             return;
         /* a page of the swap file or of a file, touched by a Win32
          * program's own code or by its call of a system DLL: the thread may wait for it while others

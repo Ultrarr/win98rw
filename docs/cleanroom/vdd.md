@@ -773,7 +773,22 @@ routine: EAX = the size, EBX = the bank size, ESI = the physical address of the 
 ES:DI = 32-bit code without a RET that switches to the bank, CX = its length, up to 100 bytes. A probe on Windows 98 SE got
 AX = a selector and EDX = the linear address, the other registers kept, and function 0
 answers EAX = 0400h (version), EBX = the selector, ECX = the size, EDX = 0. Prototype: the DDK's `VFLATD_Create_Virtual_Frame_Buffer`.
-win98rw does not have it; the Matrox Impression Plus [wants it](../testing/drivers.md#matrox-rendition-rage-128-and-others).
+The Matrox Impression Plus [uses it](../testing/drivers.md#matrox-impression-plus) with 4 MiB and a bank of 4 KiB.
+win98rw answers function 0 with EAX = 0400h unless the card is a GD5429 (below); the device is there for every display driver.
+
+### A window switched by the driver
+
+[vflatbank.h](../../kernel/vflatbank.h) serves the range of function 3. Our choices:
+
+- The bank code is copied, gets a RET and runs in the kernel with EAX = the bank. A page fault in the range runs it and maps the
+  window's pages at the bank's place in the range. Only one bank is there at a time.
+- One window cannot serve an instruction that needs two banks (a `MOVS` within the screen, an operand across the end of a bank): it
+  would fault for ever. An address that comes back within four faults is served without the window. A `MOVS` of flat 32-bit code
+  is done by the kernel through a buffer, up to the end of a page. For any other instruction up to four pages of the range become
+  copies in RAM, the instruction runs alone (EFLAGS.TF), and the pages it wrote go back to the card.
+- A mode change (VDD_PRE_MODE_CHANGE) unmaps the window. While a DOS program has the screen, the range is the same spare page as the GD5429's.
+
+`vbanktest` runs such instructions on a simulated card with windows of 4, 16 and 64 KiB and compares the memory.
 
 ### GD5429 observations and interface
 
