@@ -1996,7 +1996,7 @@ static void turn_and_view_test(void)
     if (most < 7)
         fail(159, "a thread that waits for a busy one's signal runs late");
     say("W32TEST: ten sleeps of 10 ms below a busy thread: ");
-    number(below);
+    say_num(below, 1);
     say(" ms\r\n");
     if (below > 400)
         fail(160, "a thread below the priority of a busy one hardly runs");
