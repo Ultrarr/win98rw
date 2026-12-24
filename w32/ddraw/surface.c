@@ -121,6 +121,14 @@ static void pointer_release(struct surface *s)
 
 /* ------------------------------------------------------------- memory */
 
+/* Out of a rectangular heap: the pitch is the surface's own again. */
+static void own_pitch(struct surface *s)
+{
+    if (s->own_pitch)
+        s->desc.lPitch = s->gbl.lPitch = s->own_pitch;
+    s->own_pitch = 0;
+}
+
 static void mem_release(struct surface *s)
 {
     if (s->hal_seen)
@@ -142,6 +150,7 @@ static void mem_release(struct surface *s)
     s->vram_off = 0;
     s->bits = NULL;
     s->gbl.fpVidMem = 0;
+    own_pitch(s);
 }
 
 /* The bytes stay as they were: Windows 98 SE neither clears a new
@@ -213,7 +222,14 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
                     return DDERR_OUTOFVIDEOMEMORY;
                 rows = (size + (DWORD)s->desc.lPitch - 1) / (DWORD)s->desc.lPitch;
             }
-            off = vram_surface(&s->desc.lPitch, rows, caps);
+            LONG own = s->desc.lPitch;
+            /* The planes of planar YUV after the first have shorter rows than
+             * the pitch and would reach into the neighbours in a rectangular
+             * heap: such a surface takes whole rows there. */
+            off = vram_surface(&s->desc.lPitch, rows, caps,
+                               (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) && yuv_bits(&s->desc.ddpfPixelFormat) != 16);
+            if (off && s->desc.lPitch != own)
+                s->own_pitch = own;
         }
         if (!off && s->hal_seen)
             native_forget(s);
@@ -736,7 +752,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         b->desc.ddsCaps = root->desc.ddsCaps;
         b->desc.ddsCaps.dwCaps = (caps & ~(DDSCAPS_PRIMARYSURFACE | DDSCAPS_VISIBLE | DDSCAPS_FRONTBUFFER)) |
                                  (i == 0 ? DDSCAPS_BACKBUFFER : 0);
-        set_geometry(b, w, h, &pf, root->desc.lPitch);
+        set_geometry(b, w, h, &pf, root->own_pitch ? root->own_pitch : root->desc.lPitch);
         b->lcl.dwFlags |= DDRAWISURF_IMPLICITCREATE | (primary ? DDRAWISURF_PARTOFPRIMARYCHAIN : 0);
         b->ref[surf_slot_of_ddver(ver)] = 1;
         b->gen = mode_gen;
@@ -1524,11 +1540,11 @@ static void swap_mem(struct surface *a, struct surface *b)
 {
 #define SW(f) do { __typeof__(a->f) t = a->f; a->f = b->f; b->f = t; } while (0)
     SW(bits); SW(sysmem); SW(in_vram); SW(vram_off);
+    SW(desc.lPitch); SW(gbl.lPitch); SW(own_pitch);
     if (a->native_mem && b->native_mem) {
         /* The local driver data belongs to the surface. The global
          * data describes the allocation currently backing it. */
         vram_swap_owners(a, b);
-        SW(desc.lPitch); SW(gbl.lPitch);
         SW(gbl.dwBlockSizeX); SW(gbl.dwBlockSizeY);
         SW(gbl.dwReserved1);
     }

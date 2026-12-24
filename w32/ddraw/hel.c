@@ -6,6 +6,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dd.h"
+#include "rectheap.h"
 
 struct dd_driver hel;
 struct dd_driver *ddrv = &hel;
@@ -62,24 +63,24 @@ static int nonlocal_index = -1;
  * heaps"). Without a driver there is one, after the visible page. */
 static struct vheap {
     DWORD start, end;                   /* offsets from disp.fb, modulo 2^32: a heap can lie below the visible page (3dfx) */
-    DWORD pitch;                        /* of a rectangular heap: surfaces take whole rows; 0 = linear */
+    DWORD pitch;                        /* of a rectangular heap (rectheap.c); 0 = linear */
     VIDMEM desc;                        /* a linear one's lpHeap points here (VidMemFree) */
 } vheaps[MAX_HEAPS];
 static int nheaps;
 
-/* The blocks, heap by heap and in address order within one, as many as
- * there are surfaces (Windows 98 fills 4 MiB with 922 surfaces of 64x64
- * bytes). off is an offset from disp.fb. */
+/* The blocks of the linear heaps, heap by heap and in address order
+ * within one, as many as there are surfaces (Windows 98 fills 4 MiB
+ * with 922 surfaces of 64x64 bytes). off is an offset from disp.fb. */
 struct vblock { DWORD off, size; int used, heap; struct surface *owner; };
 static struct vblock block0[64], *blocks = block0;
 static int nblocks, max_blocks = 64;
 #define VRAM_GRAIN 4                    /* sizes and starts, as SE places 33x7 then 1x1 */
-#define RECT_REST 4                     /* fewer rows than this left over stay with the block, as on SE */
 
 /* v: n of the driver's heaps, whose addresses are in disp.fb's mapping */
 static void set_heaps(const VIDMEM *v, int n)
 {
     nheaps = nblocks = 0;
+    rect_reset();
     for (int i = 0; i < n && i < MAX_HEAPS; i++) {
         struct vheap *h = &vheaps[nheaps];
         h->desc = v[i];
@@ -87,12 +88,14 @@ static void set_heaps(const VIDMEM *v, int n)
         if (v[i].dwFlags & VIDMEM_ISRECTANGULAR) {
             h->pitch = v[i].dwWidth;
             h->end = h->start + v[i].dwWidth * v[i].dwHeight;
+            if (rect_heap(nheaps, v[i].dwWidth, v[i].dwHeight))
+                nheaps++;
         } else {
             h->pitch = 0;
             h->end = (DWORD)v[i].fpEnd + 1 - (DWORD)disp.fb;
             h->desc.lpHeap = (LPVMEMHEAP)h;
+            blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, 0, nheaps++, NULL };
         }
-        blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, 0, nheaps++, NULL };
     }
     hel_publish_heaps();
 }
@@ -171,7 +174,7 @@ static DWORD vram_alloc(int heap, DWORD size, struct surface *owner)
             i = k;
     if (i < 0)
         return 0;
-    if (blocks[i].size > size && blocks[i].size - size >= RECT_REST * vheaps[heap].pitch) {
+    if (blocks[i].size > size) {
         if (!more_blocks())
             return 0;
         for (int j = nblocks; j > i + 1; j--)
@@ -191,21 +194,26 @@ static DWORD vram_alloc(int heap, DWORD size, struct surface *owner)
 
 /* A heap names the surfaces that must not go there: ddsCaps on the first
  * pass over all heaps, ddsCapsAlt on the second (DDK). In a rectangular
- * heap a surface has its rows to itself. */
-DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
+ * heap surfaces lie side by side: *pitch, the bytes of a row, becomes
+ * the heap's. */
+DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps, int whole_rows)
 {
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < nheaps; i++) {
             const struct vheap *h = &vheaps[i];
-            DWORD row = h->pitch ? h->pitch : (DWORD)*pitch;
-            if ((caps & (pass ? h->desc.ddsCapsAlt.dwCaps : h->desc.ddsCaps.dwCaps)) ||
-                (DWORD)*pitch > row || !row || height > ~0u / row)
+            DWORD row = (DWORD)*pitch, x, y;
+            if ((caps & (pass ? h->desc.ddsCapsAlt.dwCaps : h->desc.ddsCaps.dwCaps)) || !row)
                 continue;
-            DWORD off = vram_alloc(i, row * height, NULL);
-            if (off) {
-                *pitch = (LONG)row;
-                return off;
+            if (h->pitch) {
+                if (row <= h->pitch && rect_alloc(i, whole_rows ? h->pitch : row, height, &x, &y)) {
+                    *pitch = (LONG)h->pitch;
+                    return h->start + y * h->pitch + x;
+                }
+                continue;
             }
+            DWORD off = height > ~0u / row ? 0 : vram_alloc(i, row * height, NULL);
+            if (off)
+                return off;
         }
     return 0;
 }
@@ -236,7 +244,17 @@ static void block_free(DWORD off, struct surface *owner)
     }
 }
 
-void vram_free(DWORD off) { block_free(off, NULL); }
+void vram_free(DWORD off)
+{
+    for (int i = 0; i < nheaps; i++) {
+        const struct vheap *h = &vheaps[i];
+        if (h->pitch && off - h->start < h->end - h->start) {
+            rect_free(i, (off - h->start) % h->pitch, (off - h->start) / h->pitch);
+            return;
+        }
+    }
+    block_free(off, NULL);
+}
 
 /* The returned pointer may be aligned up within the block. For a
  * chain, transfer each back buffer out of the front's allocations. */
@@ -275,7 +293,7 @@ void vram_discard(struct surface *s)
 
 DWORD vram_free_bytes(void)
 {
-    DWORD n = 0;
+    DWORD n = rect_free_bytes();
     for (int i = 0; i < nblocks; i++)
         if (!blocks[i].used)
             n += blocks[i].size;

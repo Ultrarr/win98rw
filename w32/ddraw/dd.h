@@ -150,7 +150,7 @@ void hel_vblank(int end);               /* wait for the start (end: the end) of 
 int hel_in_vblank(void);
 int hel_flip_may(int wait);               /* a new vsync flip may go ahead (Flip(0) refused once) */
 void hel_flip_wait_page(const void *bits); /* wait while a pending flip still shows bits */
-DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps);   /* offset from disp.fb, 0 when full */
+DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps, int whole_rows);   /* offset from disp.fb, 0 when full */
 int soft_hal(void);                     /* D3DIM's rasterizer stands in for a 3D chip */
 void vram_free(DWORD off);
 DWORD vram_free_bytes(void);
@@ -267,6 +267,7 @@ struct surface {
     DWORD primary_mem;              /* requested location, before caps_mem reports the actual one */
     int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
     DWORD vram_off;
+    LONG own_pitch;                 /* in a rectangular heap, whose pitch it has: the pitch it asked for; else 0 */
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */
     int display_bpp;                /* desktop depth at creation, independent of the FourCC */
