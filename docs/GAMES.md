@@ -246,6 +246,32 @@ Setup leaves its temporary files to the `[rename]` section of
 `WININIT.INI`. The restart carries it out since [#677](https://github.com/Ultrarr/win98rw/pull/677)
 ([rules](cleanroom/wininit.md)); this setup was not run again with it.
 
+### Alt+Tab in games
+
+On 23 and 24 December Alt+Tab away and back, twice in each place, was tried on
+QEMU (Pentium MMX, 64 MiB, `-vga std` with the software pointer, Sound
+Blaster 16):
+
+| Game | Where | Result |
+|---|---|---|
+| Quake II 3.24, software renderer | a demo, the first level | the desktop, then the game in its own colours; its menu opens over a demo, as at any key |
+| Carmageddon 2, `CARMA2_SW.EXE` | the films (320×200), menus, a race | works; the race goes on |
+| Dungeon Keeper, `KEEPER95.EXE` | the menu, the map, the first level (320×200) | works |
+| Fallout 1.2, `FALLOUTW.EXE` | the first cave, the game menu | works |
+| Need for Speed II SE, `NFS2SEN.EXE` | the menu and the films on win98rw, the menu and a race on SE | stays in the game on both |
+
+Each game was tried with the DOS box it was started from still open, and,
+all but Need for Speed II SE, as the only window: then Alt+Tab goes to the
+desktop, as on SE. The intro of Dungeon Keeper shows wrong colours after
+the return until its next scene, on SE too.
+
+Need for Speed II SE eats Tab and Esc in a keyboard hook, and on SE
+[DirectDraw holds both keys](directx/ddraw.md#threads-alt-tab-and-lost-surfaces)
+for a full-screen program. Without that win98rw let the user out, and the
+race came back without the background of its instruments: the game draws it
+once and does not expect to lose it. Setup is needed for Dungeon Keeper: the
+CD's `KEEPER` folder copied by hand stops at Start New Game.
+
 ### Installed games on QEMU
 
 On d9baafc the Pentium MMX build ran on QEMU's Pentium III with
