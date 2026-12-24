@@ -150,7 +150,7 @@ GDI32 (0BF000000h), one copy for all processes.
 - `GetTextMetrics` (`TMPF_TRUETYPE | TMPF_VECTOR`), `GetCharWidth`,
   `GetCharABCWidths` (the real A and C), `GetTextExtentPoint32`,
   `GetGlyphOutline` (`GGO_METRICS`, `GGO_BITMAP`, `GGO_NATIVE`,
-  `GGO_BEZIER`; the `GGO_GRAYn_BITMAP` formats give the same glyph with
+  `GGO_BEZIER`, [the points as on Windows](cleanroom/glyph-outlines.md); the `GGO_GRAYn_BITMAP` formats give the same glyph with
   full levels only, and the matrix is not applied: our choices),
   `GetOutlineTextMetrics`, `GetFontData`, `GetRasterizerCaps`
   (`TT_AVAILABLE | TT_ENABLED`), `EnumFontFamilies(Ex)` and `EnumFonts`

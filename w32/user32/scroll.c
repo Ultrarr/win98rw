@@ -146,7 +146,7 @@ static void fill_track(HDC dc, const RECT *r, int pressed)
 }
 
 /* an arrow button: flat while it is pressed, unlike DrawFrameControl's */
-static void arrow_button(HDC dc, const RECT *r, int dir, int enabled, int pressed)
+void arrow_button(HDC dc, const RECT *r, int dir, int enabled, int pressed)
 {
     if (rc_empty(r))
         return;

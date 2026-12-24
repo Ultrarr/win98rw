@@ -55,4 +55,6 @@ specification together with its code.
 | [cleanroom/tabs.md](tabs.md) | the tab control: sizes, rows, scrolling, focus, drawing (`w32/comctl32/tab.c`) |
 | [cleanroom/frame-controls.md](frame-controls.md) | `DrawFrameControl`: frames, title, scroll and menu signs, check boxes, radio buttons, the size grip (`w32/user32/frames.c`, `signs.h`) |
 | [cleanroom/scroll-bars.md](scroll-bars.md) | Scroll bars: the lengths of arrows and thumb, their places, what the mouse finds, dragging the thumb, holding an arrow or the track, the states of `GetScrollBarInfo` (`w32/user32/scroll.c`) |
+| [cleanroom/combo-boxes.md](combo-boxes.md) | How a combo box looks: the pressed button, the colours it asks for, borders (`w32/user32/combo.c`) |
+| [cleanroom/glyph-outlines.md](glyph-outlines.md) | The points `GetGlyphOutline` and text in a path give for a TrueType character (`w32/gdi32/ttf.c`) |
 | [cleanroom/imagelist-stream.md](imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |

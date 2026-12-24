@@ -1309,75 +1309,82 @@ static FIXED fx(long v)        /* 26.6 -> 16.16 */
     return f;
 }
 
-/* the outline as TTPOLYGONHEADERs (GGO_NATIVE: lines and quadratic
- * B-splines; GGO_BEZIER: lines and cubic Béziers); the size it takes */
+/* As on Windows 98 SE (docs/cleanroom/glyph-outlines.md) a point at the
+ * same place as the one before it is left out, the first of a contour when
+ * it is where the last one is; the one that stays is then on the curve. */
+static void outline_tidy(struct w98tt_outline *o)
+{
+    int at = 0, first = 0;
+    for (int c = 0; c < o->n_contours; c++) {
+        const int last = o->ends[c], from = at;
+        int wrapped = 0;                /* points before the first that stays are where the last is */
+        long px = o->xy[last * 2], py = o->xy[last * 2 + 1];
+        for (int k = first; k <= last; k++) {
+            const long x = o->xy[k * 2], y = o->xy[k * 2 + 1];
+            if (x == px && y == py) {
+                if (at > from)
+                    o->tags[at - 1] |= 1;
+                else
+                    wrapped = 1;
+                continue;
+            }
+            o->xy[at * 2] = px = x;
+            o->xy[at * 2 + 1] = py = y;
+            o->tags[at++] = o->tags[k];
+        }
+        if (wrapped && at > from)
+            o->tags[at - 1] |= 1;
+        o->ends[c] = (short)(at - 1);
+        first = last + 1;
+    }
+    o->n_points = at;
+}
+
+/* The outline as TTPOLYGONHEADERs (GGO_NATIVE: lines and quadratic
+ * B-splines; GGO_BEZIER: lines and cubic Béziers); the size it takes. A
+ * contour starts at its first point, or, when that is off the curve, at
+ * the last one or half way to it. The line back to the start is not told,
+ * a curve that ends there is. */
 static DWORD outline_out(const struct w98tt_outline *o, int bezier, u8 *buf, DWORD n)
 {
     DWORD at = 0;
     #define PUT(p, sz) do { if (buf && at + (sz) <= n) memcpy(buf + at, (p), (sz)); at += (sz); } while (0)
     int first = 0;
     for (int c = 0; c < o->n_contours; c++) {
-        int last = o->ends[c], cnt = last - first + 1;
-        if (cnt < 2) {
-            first = last + 1;
+        const long *xy = o->xy + first * 2;
+        const char *tag = o->tags + first;
+        const int cnt = o->ends[c] + 1 - first;
+        first += cnt;
+        if (cnt < 2)
             continue;
+        int k = tag[0] & 1;                 /* the point to tell next */
+        long sx = xy[0], sy = xy[1];
+        if (!k) {
+            sx = xy[cnt * 2 - 2];
+            sy = xy[cnt * 2 - 1];
+            if (!(tag[cnt - 1] & 1))
+                sx = (xy[0] + sx) / 2, sy = (xy[1] + sy) / 2;
         }
-        /* start on a point on the curve (or between two off it) */
-        int s = -1;
-        for (int k = 0; k < cnt && s < 0; k++)
-            if (o->tags[first + k] & 1)
-                s = k;
-        long sx, sy;
-        if (s >= 0) {
-            sx = o->xy[(first + s) * 2];
-            sy = o->xy[(first + s) * 2 + 1];
-        } else {
-            s = 0;
-            sx = (o->xy[first * 2] + o->xy[last * 2]) / 2;
-            sy = (o->xy[first * 2 + 1] + o->xy[last * 2 + 1]) / 2;
-        }
-        DWORD hdr = at;
+        const DWORD hdr = at;
         TTPOLYGONHEADER ph = { 0, TT_POLYGON_TYPE, { fx(sx), fx(sy) } };
         PUT(&ph, sizeof ph);
-        long px = sx, py = sy;      /* the last point on the curve */
-        int k = (o->tags[first + s] & 1) ? 1 : 0;
-        while (k <= cnt) {
-            int idx = first + (s + k) % cnt;
-            int on = k == cnt ? 1 : o->tags[idx] & 1;
-            long x = k == cnt ? sx : o->xy[idx * 2], y = k == cnt ? sy : o->xy[idx * 2 + 1];
-            if (on) {
-                /* a run of lines */
-                DWORD rec = at;
-                TTPOLYCURVE pc = { TT_PRIM_LINE, 0, { { { 0 }, { 0 } } } };
-                PUT(&pc, sizeof pc - sizeof(POINTFX));
-                int m = 0;
-                while (k <= cnt) {
-                    idx = first + (s + k) % cnt;
-                    if (k < cnt && !(o->tags[idx] & 1))
-                        break;
-                    x = k == cnt ? sx : o->xy[idx * 2];
-                    y = k == cnt ? sy : o->xy[idx * 2 + 1];
-                    POINTFX p = { fx(x), fx(y) };
-                    PUT(&p, sizeof p);
-                    px = x, py = y;
-                    m++, k++;
-                }
-                if (buf && rec + 4 <= n)
-                    ((TTPOLYCURVE *)(buf + rec))->cpfx = (WORD)m;
-                continue;
-            }
-            /* off the curve: a quadratic spline up to the next point on it */
-            DWORD rec = at;
-            TTPOLYCURVE pc = { (WORD)(bezier ? TT_PRIM_CSPLINE : TT_PRIM_QSPLINE), 0, { { { 0 }, { 0 } } } };
-            PUT(&pc, sizeof pc - sizeof(POINTFX));
+        long px = sx, py = sy;              /* the last point on the curve */
+        while (k < cnt) {
+            const DWORD rec = at;
+            const int line = tag[k] & 1;
+            TTPOLYCURVE pc = { (WORD)(line ? TT_PRIM_LINE : bezier ? TT_PRIM_CSPLINE : TT_PRIM_QSPLINE), 0, { { { 0 }, { 0 } } } };
             int m = 0;
-            while (k <= cnt) {
-                idx = first + (s + k) % cnt;
-                long cx = o->xy[idx * 2], cy = o->xy[idx * 2 + 1];
-                int nk = k + 1, nidx = first + (s + nk) % cnt;
-                int non = nk >= cnt ? 1 : o->tags[nidx] & 1;
-                long ex = nk >= cnt ? sx : o->xy[nidx * 2], ey = nk >= cnt ? sy : o->xy[nidx * 2 + 1];
-                if (!non)
+            PUT(&pc, sizeof pc - sizeof(POINTFX));
+            for (; line && k < cnt && (tag[k] & 1); k++, m++) {
+                POINTFX p = { fx(px = xy[k * 2]), fx(py = xy[k * 2 + 1]) };
+                PUT(&p, sizeof p);
+            }
+            for (int end = line; !end; ) {  /* a spline up to the next point on the curve */
+                const long cx = xy[k * 2], cy = xy[k * 2 + 1];
+                k++;
+                long ex = k < cnt ? xy[k * 2] : sx, ey = k < cnt ? xy[k * 2 + 1] : sy;
+                end = k == cnt || (tag[k] & 1);
+                if (!end)
                     ex = (cx + ex) / 2, ey = (cy + ey) / 2;     /* the implied point between two off it */
                 if (bezier) {
                     POINTFX p[3] = { { fx(px + (cx - px) * 2 / 3), fx(py + (cy - py) * 2 / 3) },
@@ -1386,28 +1393,18 @@ static DWORD outline_out(const struct w98tt_outline *o, int bezier, u8 *buf, DWO
                     PUT(p, sizeof p);
                     m += 3;
                 } else {
-                    POINTFX p = { fx(cx), fx(cy) };
-                    PUT(&p, sizeof p);
-                    m++;
-                    if (non) {
-                        POINTFX q = { fx(ex), fx(ey) };
-                        PUT(&q, sizeof q);
-                        m++;
-                    }
+                    POINTFX p[2] = { { fx(cx), fx(cy) }, { fx(ex), fx(ey) } };
+                    PUT(p, (1 + end) * sizeof *p);
+                    m += 1 + end;
                 }
                 px = ex, py = ey;
-                k++;
-                if (non) {
-                    k++;
-                    break;
-                }
+                k += end && k < cnt;
             }
             if (buf && rec + 4 <= n)
                 ((TTPOLYCURVE *)(buf + rec))->cpfx = (WORD)m;
         }
         if (buf && hdr + 4 <= n)
             ((TTPOLYGONHEADER *)(buf + hdr))->cb = at - hdr;
-        first = last + 1;
     }
     #undef PUT
     return at;
@@ -1417,9 +1414,10 @@ static DWORD outline_out(const struct w98tt_outline *o, int bezier, u8 *buf, DWO
 static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const struct w98tt_turn *t, int fl, unsigned code,
                           UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf)
 {
-    gm->gmBlackBoxX = (UINT)(g->w ? g->w : 1);
-    gm->gmBlackBoxY = (UINT)(g->h ? g->h : 1);
-    gm->gmptGlyphOrigin.x = g->left;
+    const int blank = !g->w && !g->h;       /* a space: no box, no size */
+    gm->gmBlackBoxX = (UINT)(blank ? 0 : imax(g->w, 1));
+    gm->gmBlackBoxY = (UINT)(blank ? 0 : imax(g->h, 1));
+    gm->gmptGlyphOrigin.x = blank ? 0 : g->left;
     gm->gmptGlyphOrigin.y = g->h ? g->top : 0;
     gm->gmCellIncX = (short)g->adv;
     gm->gmCellIncY = 0;
@@ -1436,7 +1434,7 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
         DWORD pitch = gray ? (gm->gmBlackBoxX + 3) & ~3u : ((gm->gmBlackBoxX + 31) / 32) * 4;
         DWORD size = pitch * gm->gmBlackBoxY;
         if (!g->w || !g->h)
-            return gray ? 0 : size;
+            return blank || gray ? 0 : size;
         if (!n || !buf)
             return size;
         if (n < size)
@@ -1459,6 +1457,7 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
         struct w98tt_outline ol;
         if (!(t ? ft_turned(i->font->ft, t, fl & ~W98TT_ITALIC, code, NULL, &ol) : ft_outline(i->font->ft, size_of(i), fl, code, &ol)))
             return GDI_ERROR;
+        outline_tidy(&ol);
         DWORD size = outline_out(&ol, fmt == GGO_BEZIER, NULL, 0);
         if (!n || !buf)
             return size;
@@ -1521,6 +1520,12 @@ int tt_reach(const struct face *f, u8 ch)
         return s->left + s->w;
     }
     return i->ready[ch] == 1 && i->left[ch] != NO_LEFT ? i->left[ch] + i->ink[ch] : i->gt->w[ch];
+}
+
+int tt_left(const struct face *f, u8 ch)
+{
+    const signed char l = f->tt->left[ch];
+    return l == NO_LEFT ? 0 : l;
 }
 
 int tt_cols(const struct face *f, u8 ch, int *lead)

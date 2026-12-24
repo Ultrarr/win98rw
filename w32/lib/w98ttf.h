@@ -40,12 +40,12 @@ struct w98tt_glyph {
 };
 
 /* an outline in 26.6 pixels (y up), as FreeType keeps it: valid until the
- * next call */
+ * next call, and the caller may change the points */
 struct w98tt_outline {
     int n_contours, n_points;
-    const short *ends;          /* the last point of each contour */
-    const long *xy;             /* x, y of each point */
-    const char *tags;           /* bit 0: on the curve; else bit 1: cubic control (never in TrueType) */
+    short *ends;                /* the last point of each contour */
+    long *xy;                   /* x, y of each point */
+    char *tags;                 /* bit 0: on the curve; else bit 1: cubic control (never in TrueType) */
     int adv;                    /* advance in pixels */
 };
 
