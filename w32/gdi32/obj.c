@@ -593,6 +593,7 @@ static void visible(struct dc *d, struct area *e)
 void dc_update(struct dc *d)
 {
     d->bands_kind = 0;
+    d->eff_gen++;
     if (d->rec)
         area_rect(&d->eff, 0, 0, 0, 0);
     else
@@ -618,6 +619,7 @@ static struct dc *dc_alloc(void)
         area_init(&d->eff);
         area_init(&d->bands);
         d->part = NULL;
+        d->eff_gen = 0;
     }
     memset(d, 0, __builtin_offsetof(struct dc, vis));
     d->vis.n = d->clip.n = d->eff.n = d->bands_kind = 0;
@@ -1384,7 +1386,7 @@ EXPORT int WINAPI SetMetaRgn(HDC h)
         area_copy(d->meta, &d->clip);
     } else if (d->has_clip)
         area_combine(d->meta, d->meta, &d->clip, RGN_AND);
-    d->has_clip = 0;
+    d->has_clip = d->clip.n = 0;
     return clip_done(d);
 }
 
@@ -1400,7 +1402,7 @@ static int clip_select(struct dc *d, HRGN r, int mode)
     if (d->rec && !r && !d->has_clip)
         return NULLREGION;
     if (!x) {
-        d->has_clip = 0;
+        d->has_clip = d->clip.n = 0;    /* SaveDC need not copy its rectangles */
     } else if (mode == RGN_COPY) {
         d->has_clip = area_copy(&d->clip, x);
     } else {

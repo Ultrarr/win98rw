@@ -18,6 +18,7 @@ static void frame_ahead(void)
         return;
     code_ahead((const void *)title_button, FRAME_PAGES);
     code_ahead((const void *)sysmenu_no_close, 1);
+    code_ahead((const void *)gdi_text_ahead, 1);    /* called from in here, so not waited for either */
     done = 1;                           /* not before: another thread may have come here meanwhile */
 }
 

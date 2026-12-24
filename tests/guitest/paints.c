@@ -309,7 +309,7 @@ static void test_self(HDC screen)
 #ifndef MORE
 #define MORE 1
 #endif
-#define SHAPES 16
+#define SHAPES 22
 #define CORNERS 60
 static DWORD seed;
 static int rnd(int n)
@@ -460,6 +460,81 @@ static void draw_shapes(HDC screen, int bpp, HRGN clip, DWORD out[SHAPES])
                         r &= 0 != RoundRect(dc, p[i].x, p[i].y, p[i].x + 90, p[i].y + 70, 20, 30);
                 }
                 break;
+            case 16:                    /* curves */
+                for (int i = 0; i < 4; i++) {
+                    tools(dc, i & 1 ? PS_SOLID : styles[(more + i) % 5], i & 1 ? 1 + 2 * i : 1, 0, tile);
+                    SetROP2(dc, i & 2 ? 1 + rnd(16) : R2_COPYPEN);
+                    r &= 0 != (i == 3 ? PolyBezierTo(dc, p + 6, 12) : PolyBezier(dc, p + 5 * i, 25));
+                }
+                break;
+            case 17:                    /* paths */
+                for (int i = 0; i < 6; i++) {
+                    tools(dc, i & 1 ? PS_SOLID : styles[(more + i) % 5], i & 1 ? 2 + 2 * i : 1, (i + 1) % 3, tile);
+                    SetROP2(dc, i & 2 ? 1 + rnd(16) : R2_COPYPEN);
+                    SetPolyFillMode(dc, i & 1 ? WINDING : ALTERNATE);
+                    BeginPath(dc);
+                    PolyBezier(dc, p + 4 * i, 13);
+                    if (i & 1)
+                        CloseFigure(dc);
+                    Polygon(dc, p + 20 + 3 * i, 9);
+                    r &= 0 != EndPath(dc);
+                    r &= 0 != (i % 3 == 0 ? StrokePath(dc) : i % 3 == 1 ? FillPath(dc) : StrokeAndFillPath(dc));
+                }
+                SetPolyFillMode(dc, ALTERNATE);
+                break;
+            case 18:
+                for (int i = 0; i < 9; i++) {
+                    const POINT *a = &p[4 * i];
+                    int x = a->x + 60 + rnd(150), y = a->y + 50 + rnd(90);
+                    tools(dc, i & 1 ? PS_SOLID : styles[(more + i) % 5], i & 1 ? 2 + i : 1, (i + 1) % 3, tile);
+                    SetROP2(dc, i & 4 ? 1 + rnd(16) : R2_COPYPEN);
+                    if (i % 3 == 0)
+                        Pie(dc, a->x, a->y, x, y, a[1].x, a[1].y, a[2].x, a[2].y);
+                    else if (i % 3 == 1)
+                        Chord(dc, a->x, a->y, x, y, a[1].x, a[1].y, a[2].x, a[2].y);
+                    else
+                        Arc(dc, a->x, a->y, x, y, a[1].x, a[1].y, a[2].x, a[2].y);
+                }
+                break;
+            case 19:                    /* scaled onto itself, also over what it reads */
+                for (int i = 0; i < 16; i++) {
+                    int w = 30 + rnd(150), h = 20 + rnd(90), sw = i % 5 ? 30 + rnd(150) : w, sh = i % 5 ? 20 + rnd(90) : h;
+                    int x = rnd(60) - 10, y = rnd(50) - 10, sx = rnd(60) - 5, sy = rnd(50) - 5;
+                    tools(dc, PS_SOLID, 1, i % 3, tile);
+                    SetStretchBltMode(dc, i % 7 == 6 ? BLACKONWHITE : COLORONCOLOR);
+                    if (i % 4 == 2)
+                        x += w, w = -w;
+                    if (i % 4 == 3 || i == 6)
+                        y += h, h = -h;
+                    if (i == 8)
+                        sx = x, sy = y;
+                    StretchBlt(dc, x, y, w, h, dc, sx, sy, sw, sh, i % 3 ? SRCCOPY : rops[rnd(8)]);
+                }
+                break;
+            case 20: {                  /* regions */
+                HRGN g = CreatePolygonRgn(p, CORNERS / 2, more & 1 ? WINDING : ALTERNATE);
+                for (int i = 0; i < 5; i++) {
+                    HBRUSH b = i == 1 ? CreateHatchBrush(rnd(6), colour()) : CreatePatternBrush(tile);
+                    tools(dc, PS_SOLID, 1, i % 3, tile);
+                    SetBkMode(dc, i & 1 ? TRANSPARENT : OPAQUE);
+                    OffsetRgn(g, rnd(9) - 4, rnd(9) - 4);
+                    r &= 0 != (i < 2 ? FillRgn(dc, g, b) : i == 2 ? InvertRgn(dc, g) : i == 3 ? PaintRgn(dc, g) : FrameRgn(dc, g, b, 2, 3));
+                    DeleteObject(b);
+                }
+                SetBkMode(dc, OPAQUE);
+                DeleteObject(g);
+                break;
+            }
+            case 21:                    /* large ones */
+                for (int i = 0; i < 12; i++) {
+                    tools(dc, i & 1 ? PS_SOLID : styles[(more + i) % 5], i & 1 ? 1 + 2 * i : 1, i / 2 % 3, tile);
+                    SetROP2(dc, i & 2 ? 1 + rnd(16) : R2_COPYPEN);
+                    SetBkMode(dc, i % 5 ? OPAQUE : TRANSPARENT);
+                    int x = rnd(60) - 20, y = rnd(40) - 20, x1 = W - rnd(50) + 10, y1 = H - rnd(40) + 10;
+                    r &= 0 != (i % 3 == 0 ? Rectangle(dc, x, y, x1, y1) : i % 3 == 1 ? Ellipse(dc, x, y, x1, y1) :
+                                            RoundRect(dc, x, y, x1, y1, 50, 70));
+                }
+                break;
             }
             if (k < 8 && more % 3 == 0) {   /* corners far outside */
                 corners(p, 6, 9000);
@@ -532,6 +607,43 @@ static DWORD WINAPI painter(void *arg)
         case 6:
             ExtFloodFill(job_dc, 9, 9, RGB(255, 255, 255), FLOODFILLSURFACE);
             break;
+        case 7: case 8: {               /* a path all over it, by the brush, by a pen of 400 pixels */
+            HPEN wide = job == 8 ? CreatePen(PS_SOLID, 400, RGB(128, 128, 128)) : NULL;
+            HGDIOBJ o = wide ? SelectObject(job_dc, wide) : NULL;
+            BeginPath(job_dc);
+            for (int i = 0; i < 60; i++)
+                Rectangle(job_dc, 0, 0, 1, 1), MoveToEx(job_dc, -20 - i, -20, NULL), LineTo(job_dc, PW + 20, -20),
+                    LineTo(job_dc, PW + 20 + i, PH + 20), LineTo(job_dc, -20, PH + 20 + i), CloseFigure(job_dc);
+            EndPath(job_dc);
+            SetPolyFillMode(job_dc, WINDING);
+            if (wide)
+                StrokePath(job_dc);
+            else
+                FillPath(job_dc);
+            if (o)
+                SelectObject(job_dc, o);
+            DeleteObject(wide);
+            break;
+        }
+        case 9: case 10: {              /* a region of all of it in many pieces */
+            HRGN g = CreateRectRgn(0, 0, 0, 0), t = CreateRectRgn(0, 0, 0, 0);
+            for (int i = 0; i < 2 * PH; i++) {
+                SetRectRgn(t, i & 1 ? PW / 2 : 0, i / 2, i & 1 ? PW : PW / 2, i / 2 + 1);
+                CombineRgn(g, g, t, RGN_OR);
+            }
+            DeleteObject(t);
+            if (job == 9) {
+                FillRgn(job_dc, g, GetStockObject(GRAY_BRUSH));
+            } else {
+                Pie(job_dc, -400, -400, PW + 400, PH + 400, PW + 400, PH / 2, PW + 400, PH / 2);
+                Ellipse(job_dc, -400, -400, PW + 400, PH + 400);
+            }
+            DeleteObject(g);
+            break;
+        }
+        case 11:                        /* onto itself: nothing but white, or another one's colour */
+            StretchBlt(job_dc, PW - 1, 0, -PW, PH, job_dc, 0, 0, PW, PH, SRCCOPY);
+            break;
         }
         SetEvent(done);
     }
@@ -568,7 +680,7 @@ static void test_deleted(HDC screen)
 {
     int inside = 0, again = 0;
     char b[200];
-    for (int round = 0; round < 72; round++) {
+    for (int round = 0; round < 132; round++) {
         HGDIOBJ old, old2;
         HDC dc = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen);
         HBITMAP bmp = blank(screen, dc, &old), from = blank(screen, src, &old2);
@@ -584,6 +696,8 @@ static void test_deleted(HDC screen)
         job = how == 0 ? 1 : how == 1 ? 1 : how == 2 ? 2 : round & 4 ? 3 : 4;
         if (round >= 48)
             job = round & 2 ? 5 : 6;
+        if (round >= 72)                /* paths, a region, shapes, a copy onto itself */
+            job = 7 + (round - 72) / 2 % 5;
         ResetEvent(done);
         SetEvent(go);
         Sleep(1 + round / 4 % 3);
@@ -637,7 +751,7 @@ static void test_deleted(HDC screen)
             DeleteObject(from);
         }
     }
-    wsprintfA(b, "paints: an object went inside a call %d times of 72, its handle came back %d times", inside, again);
+    wsprintfA(b, "paints: an object went inside a call %d times of 132, its handle came back %d times", inside, again);
     note(b);
 }
 

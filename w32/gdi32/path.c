@@ -506,7 +506,7 @@ static int flatten(struct dc *d)
 }
 
 /* what a pen w pixels wide covers; close: every figure is closed */
-static struct gpath *widened(const struct gpath *g, int w, DWORD ext, FLOAT miter, int close)
+static struct gpath *widened(const struct gpath *g, int w, DWORD ext, FLOAT miter, int close, struct turns *t)
 {
     struct gpath *out = gpath_new();
     POINT *p = mem_alloc_raw((unsigned)(g->n + 1) * sizeof *p);
@@ -515,7 +515,7 @@ static struct gpath *widened(const struct gpath *g, int w, DWORD ext, FLOAT mite
         memcpy(p, g->p, (unsigned)g->n * sizeof *p);
     for (int i = 0, end; ok && i < g->n; i = end) {
         end = figure_end(g, i);
-        ok = widen_figure(out, p + i, end - i, close || (g->t[end - 1] & PT_CLOSEFIGURE), w, ext, miter);
+        ok = widen_figure(out, p + i, end - i, close || (g->t[end - 1] & PT_CLOSEFIGURE), w, ext, miter, t);
     }
     mem_free(p);
     if (ok)
@@ -530,63 +530,72 @@ static const struct pen *path_pen(struct dc *d)
     return o && o->u.pen.style != PS_NULL ? &o->u.pen : NULL;
 }
 
-static void stroke(struct dc *d, int close)
+/* g with the pen; the others may run in between, as in fill */
+static void stroke(struct turns *t, const struct gpath *g, int close)
 {
+    struct dc *d = t->d;
     const struct pen *pen = path_pen(d);
-    struct gpath *g = d->path;
+    int ox = d->org_x - t->ox, oy = d->org_y - t->oy;   /* as before the turns */
     int w = pen ? pen_width(d, pen) : 0, k;
     INT *c;
     if (w > 1) {
         /* all as one area, whatever the DC's fill mode */
-        struct gpath *wide = widened(g, w, pen->ext, d->miter, close);
-        POINT *p = wide ? polygons(wide, 8, d->org_x, d->org_y, &c, &k) : NULL;
-        if (p && k) {
-            struct brush_fill ink = { 0 };
-            ink.solid = dc_color(d, pen->color);
-            gdi_begin(d);
-            fill98(d, p, c, k, WINDING, &ink, NULL, NULL);
+        struct gpath *wide = widened(g, w, pen->ext, d->miter, close, t);
+        POINT *p = wide ? polygons(wide, 8, ox, oy, &c, &k) : NULL;
+        struct stroke s;
+        if (p && k && stroke_begin(t->d, &s)) {
+            s.t = t;
+            fill98(t->d, p, c, k, WINDING, &s.ink, &s, t);
         }
         mem_free(p);
         gpath_free(wide);
     } else if (w) {
-        POINT *p = polygons(g, 8, d->org_x, d->org_y, &c, &k);
-        for (int i = 0, at = 0; p && i < k; at += c[i], i++)
-            stroke_poly(d, p + at, c[i], close || (g->t[at + c[i] - 1] & PT_CLOSEFIGURE), NULL);
+        POINT *p = polygons(g, 8, ox, oy, &c, &k);
+        for (int i = 0, at = 0; p && i < k && t->d; at += c[i], i++)
+            stroke_poly(t->d, p + at, c[i], close || (g->t[at + c[i] - 1] & PT_CLOSEFIGURE), t);
         mem_free(p);
     }
 }
 
-static void fill(struct dc *d)
+static void fill(struct turns *t, const struct gpath *g)
 {
+    struct dc *d = t->d;
     INT *c;
     int k;
-    POINT *p = polygons(d->path, 8, d->org_x, d->org_y, &c, &k);
+    POINT *p = polygons(g, 8, d->org_x, d->org_y, &c, &k);
     if (p && k) {
         gdi_begin(d);
-        fill_polys(d, p, c, k, NULL);
+        fill_polys(d, p, c, k, t);
     }
     mem_free(p);
 }
 
 /* what: 1 the brush, 2 the pen. The path is used up. */
-static BOOL draw_path(HDC h, int op, int what)
+static BOOL draw_path(HDC h, int op, int what, int program)
 {
     struct dc *d = dc_get(h);
     if (!closed_path(d))
         return FALSE;
     MF0(d, op);
-    BOOL ok = flatten(d);
-    if (ok && (what & 1))
-        fill(d);
-    if (ok && (what & 2))
-        stroke(d, what & 1);
-    path_free(d);
-    return ok;
+    if (!flatten(d)) {
+        path_free(d);
+        return FALSE;
+    }
+    struct gpath *g = d->path;          /* no longer the DC's: others may run */
+    struct turns t;
+    turns_init(&t, h, d, program);
+    d->path = NULL;
+    if (what & 1)
+        fill(&t, g);
+    if (t.d && (what & 2))
+        stroke(&t, g, what & 1);
+    gpath_free(g);
+    return TRUE;
 }
 
-EXPORT_TURN BOOL WINAPI StrokePath(HDC h) { GDI_TURN; return draw_path(h, MFO_STROKEPATH, 2); }
-EXPORT_TURN BOOL WINAPI FillPath(HDC h) { GDI_TURN; return draw_path(h, MFO_FILLPATH, 1); }
-EXPORT_TURN BOOL WINAPI StrokeAndFillPath(HDC h) { GDI_TURN; return draw_path(h, MFO_STROKEANDFILLPATH, 3); }
+EXPORT_TURN BOOL WINAPI StrokePath(HDC h) { GDI_TURN; return draw_path(h, MFO_STROKEPATH, 2, turn_); }
+EXPORT_TURN BOOL WINAPI FillPath(HDC h) { GDI_TURN; return draw_path(h, MFO_FILLPATH, 1, turn_); }
+EXPORT_TURN BOOL WINAPI StrokeAndFillPath(HDC h) { GDI_TURN; return draw_path(h, MFO_STROKEANDFILLPATH, 3, turn_); }
 
 EXPORT BOOL WINAPI FlattenPath(HDC h)
 {
@@ -609,7 +618,7 @@ static BOOL widen_path(struct dc *d)
         return TRUE;
     if (!pen || !pen->width)
         return FALSE;
-    struct gpath *w = flatten(d) ? widened(d->path, pen_width(d, pen), pen->ext, d->miter, 0) : NULL;
+    struct gpath *w = flatten(d) ? widened(d->path, pen_width(d, pen), pen->ext, d->miter, 0, NULL) : NULL;
     if (!w)
         return FALSE;
     gpath_free(d->path);

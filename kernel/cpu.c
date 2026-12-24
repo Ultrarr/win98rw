@@ -201,7 +201,11 @@ static void dispatch(struct regs *r)
             if (k && dpmi_fault_may_wait(r, read_cr2(), &called))    /* r may be someone else by now */
                 dpmi_fault_turn(r);
         } else {
-            k = mm_fault(read_cr2(), from_v86 || from_client);
+            uptr at = read_cr2();
+            int disk = from_client && mm_on_disk(at);
+            k = mm_fault(at, from_v86 || from_client);
+            if (k && disk)
+                dpmi_cold_fault(r, at);
         }
         if (k)
             return;                 /* first touch of a demand-zero page, or a page in the swap file */

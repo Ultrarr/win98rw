@@ -760,10 +760,10 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
     if (direct && clip->left == dx && sw > dw)
         first = (sw - 1 - dw / 2) / dw;
     int repeat = direct && (clip->left & 1);
-    /* A plain copy from elsewhere: a row is made once and stored as often
-     * as it repeats, a pixel is converted once. */
+    /* A plain copy: a row is made once and stored as often as it repeats, a
+     * pixel is converted once. With same the source is a copy or lies apart. */
     int bypp = dd->s->bpp / 8;
-    int whole = code == 0xCC && !same && !combine && !(flags & SHARED_DIB) && !carry &&
+    int whole = code == 0xCC && !combine && !(flags & SHARED_DIB) && !carry &&
                 sx >= 0 && sx + sw <= src->w && (u32)dw < AXIS_MOST && (clip->right - clip->left) * bypp <= (int)sizeof stretch_line;
     /* not even scaled (32 bits have a spare byte to look after) */
     int plain = whole && convert && dw == sw && dh == sh && !mirror &&
@@ -935,8 +935,12 @@ static int area_banded(struct area *a, const struct area *from)
  * has to read. all is in bands from top to bottom, each from left to
  * right, and all move the same way: down, the lowest band goes first, and to
  * the right, the last one of a band. The chip can then copy each. */
-static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int sy, DWORD rop)
+static int blit_direct(struct dc *d, const RECT *x, int off_x, int off_y, int up);
+static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int sy, DWORD rop, int program)
 {
+    struct turns t;
+    turns_init(&t, d->self, d, program);
+    int moved = 0, other = 0;           /* a turn left another visible part: look at that, too; eff is not was */
     struct area was, all;
     area_init(&was);
     area_init(&all);
@@ -958,13 +962,70 @@ static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int
         for (int i = back ? last : first; i >= first && i <= last; i += back ? -1 : 1) {
             if (!rc_and(&x, &all.r[i], &to))
                 continue;
-            area_rect(&d->eff, all.r[i].left, all.r[i].top, all.r[i].right, all.r[i].bottom);
-            blit(d, dx, dy, dw, dh, d->s, d, sx, sy, dw, dh, rop, NULL);
+            rc_off(&x, t.ox, t.oy);
+            int from = 0, n = 1;
+            if (moved) {
+                from = clip_ordered(d) ? area_first(&was, x.top) : 0;
+                for (n = 0; from + n < was.n && !(clip_ordered(d) && was.r[from + n].top >= x.bottom); )
+                    n++;
+            }
+            for (int j = 0; j < n; j++) {
+                RECT y = x;
+                if (moved && !rc_and(&y, &x, &was.r[from + (up || back ? n - 1 - j : j)]))
+                    continue;
+                if (rop >> 16 == 0xCC && blit_direct(d, &y, sx - dx, sy - dy, up))
+                    continue;
+                other = 1;
+                area_rect(&d->eff, y.left, y.top, y.right, y.bottom);
+                blit(d, dx + t.ox, dy + t.oy, dw, dh, d->s, d, sx + t.ox, sy + t.oy, dw, dh, rop, NULL);
+            }
+            if (!turns_due(&t))
+                continue;
+            if (other)
+                area_copy(&d->eff, &was);
+            other = 0;
+            u32 gen = d->eff_gen;
+            d = draw_turn(&t) ? t.d : NULL;
+            if (!d)
+                goto out;
+            if (d->eff_gen != gen) {
+                moved = 1;
+                if (!area_copy(&was, &d->eff))
+                    goto out;
+            }
         }
     }
-    area_copy(&d->eff, &was);           /* there was room for it */
+    if (other)
+        area_copy(&d->eff, &was);       /* there was room for it */
+out:
     area_free(&was);
     area_free(&all);
+}
+
+/* SRCCOPY of the visible rectangle x from (off_x, off_y) further on the same
+ * surface, by the CPU in our memory; 0: let blit do it */
+static int blit_direct(struct dc *d, const RECT *x, int off_x, int off_y, int up)
+{
+    struct surf *s = d->s;
+    int bytes = s->bpp / 8;
+    if (!bytes || on_chip(s))
+        return 0;
+    RECT from, all;
+    rc_set(&all, 0, 0, s->w, s->h);
+    rc_set(&from, x->left + off_x, x->top + off_y, x->right + off_x, x->bottom + off_y);
+    if (!rc_and(&from, &from, &all))
+        return 1;
+    int n = from.bottom - from.top, y = up ? from.bottom - 1 : from.top, by = up ? -s->pitch : s->pitch;
+    const u8 *p = row(s, y) + from.left * bytes;
+    u8 *q = row(s, y - off_y) + (from.left - off_x) * bytes;
+    unsigned len = (unsigned)((from.right - from.left) * bytes);
+    if (len == 1)
+        for (; n > 0; n--, p += by, q += by)
+            *q = *p;
+    else
+        for (; n > 0; n--, p += by, q += by)
+            memmove(q, p, len);
+    return 1;
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -1226,7 +1287,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     if (sh < 0) { sy += sh; sh = -sh; }
     struct surf *ds = dd->s;
     if (src == ds && dd->eff.n > 1 && dw == sw && dh == sh && !fx && !fy) {
-        blit_rects(dd, dx, dy, dw, dh, sx, sy, rop);
+        blit_rects(dd, dx, dy, dw, dh, sx, sy, rop, part && sdc == dd);
         return;
     }
     int same_size = dw == sw && dh == sh && !fx && !fy;
@@ -1321,7 +1382,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
      * another one wrote, and so they do in bands if there is one
      * rectangle to draw in and one DC, whose rows all move together. */
     int up = 0, lo = dy, hi = dy + dh;
-    if ((copy && rows) || (part && !part->rows && (u32)dw < 64 && (u32)dh < 64))
+    if ((copy && rows && dd->eff.n < 64) || (part && !part->rows && (u32)dw < 64 && (u32)dh < 64))
         part = NULL;                    /* soon done */
     if (part && src == ds) {
         up = back_y;
@@ -1336,19 +1397,22 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         hi = imin(hi - (up ? part->rows : 0), box.bottom);
         if (src != ds)
             part = part_of(part, ds, src);
-        else if (!rows || sdc != dd || dd->eff.n != 1)
+        else if (sdc != dd || dd->eff.n != 1)
             part = NULL;
     }
-    int lines = !rows && ds->bpp >= 8 && dd->s->w * (ds->bpp / 8) <= (int)sizeof stretch_line && !blit_shared(ds, src);
+    int lines = !rows && ds->bpp >= 8 && dd->s->w * (ds->bpp / 8) <= (int)sizeof stretch_line && (src == ds || !blit_shared(ds, src));
     int made_for = -1, made_y = 0, made_n = 0, made_skip = 0;
     while (lo < hi) {
         int top = lo, bottom = hi;
         if (part)
-            band_take(&lo, &hi, up, dw, rows ? deep ? BAND_ROWS / 2 : BAND_ROWS : lines ? stretch_band(BAND_LINES, dw, dh, sw, sh) : BAND_PIXELS, &top, &bottom);
+            band_take(&lo, &hi, up, dw, rows ? deep ? BAND_ROWS / 2 : BAND_ROWS : lines && src != ds ? stretch_band(BAND_LINES, dw, dh, sw, sh) : BAND_PIXELS, &top, &bottom);
         else
             lo = hi;
-        for (int i = 0; i < dd->eff.n; i++) {
+        int ordered = clip_ordered(dd);
+        for (int i = clip_first(dd, top); i < dd->eff.n; i++) {
             RECT x, full;
+            if (ordered && dd->eff.r[i].top >= bottom)
+                break;
             rc_set(&full, dx, top, dx + dw, bottom);
             if (!rc_and(&x, &dd->eff.r[i], &full))
                 continue;
@@ -1383,15 +1447,21 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 continue;
             }
             struct blit_axis first_x = blit_start((back_x ? x.right - 1 : x.left) - dx, sw, dw, fx, back_x);
+            struct blit_axis line_x = back_x ? blit_start(x.left - dx, sw, dw, fx, 0) : first_x;
             struct blit_axis v = blit_start((back_y ? x.bottom - 1 : x.top) - dy, sh, dh, fy, back_y);
             for (int yi = 0; yi < x.bottom - x.top; yi++, blit_advance(&v, dh)) {
                 int y = back_y ? x.bottom - 1 - yi : x.top + yi;
                 int syy = sy + v.pos;
                 if (syy < 0 || syy >= src->h)
                     continue;
-                if (lines) {
+                /* On one surface a row that is read is no longer what was
+                 * made of it once it is written to, and one that is drawn
+                 * from itself reads its own pixels as they change. */
+                if (src == ds && made_y == y)
+                    made_for = -1;
+                if (lines && (src != ds || syy != y)) {
                     if (made_for != i || made_y != syy) {
-                        made_n = stretch_row(&conv, &x, sx, syy, first_x, dw, &made_skip);
+                        made_n = stretch_row(&conv, &x, sx, syy, line_x, dw, &made_skip);
                         made_for = i;
                         made_y = syy;
                     }
@@ -1471,8 +1541,19 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
         sx -= from.left;
         sy -= from.top;
     }
+    /* The others may run while the pixels come from their own copy: the
+     * call goes on with it. Without one it starts again from its handles. */
+    struct turns t;
+    turns_init(&t, d->self, d, part && saved);
     if (!stretch && src->gmask == d->s->gmask) {
-        blit(d, dx, dy, dw, dh, src, d, sx, sy, sw, sh, rop, saved ? NULL : part);
+        struct part own = { 0 }, *p = saved ? t.on ? &own : NULL : part;
+        for (;;) {
+            blit(d, dx + t.ox, dy + t.oy, dw, dh, src, d, sx, sy, sw, sh, rop, p);
+            if (p != &own || !own.more || !draw_turn(&t))
+                break;
+            own.more = 0;
+            d = t.d;
+        }
         surf_free(saved);
         return TRUE;
     }
@@ -1495,11 +1576,14 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     if (reorder)
         dib_clip_order(&d->eff, order, flags & LOWER_CLIPS_FIRST);
     int top = to.top, end = to.bottom, bottom;
-    part = same || (flags & SHARED_DIB) ? NULL : part_of(part, d->s, src);
+    if (saved || (flags & SHARED_DIB))
+        part = NULL;
+    else if (!same)                     /* same: what is read and what is drawn lie apart */
+        part = part_of(part, d->s, src);
     if (part)
         top = band_first(d, dy, dh, part, &end);
     for (; top < end; top = bottom) {
-        bottom = part ? band_next(top, end, dw, stretch_band(BAND_PIXELS, dw, dh, sw, sh)) : end;
+        bottom = part || t.on ? band_next(top, end, dw, stretch_band(BAND_PIXELS, dw, dh, sw, sh)) : end;
         to.top = top;
         to.bottom = bottom;
         for (int i = 0; i < d->eff.n; i++) {
@@ -1509,6 +1593,23 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
         }
         if (part && band_stop(part, dy, bottom, end))
             break;                      /* nothing was saved then */
+        if (bottom < end && turns_due(&t)) {
+            int ox = t.ox, oy = t.oy;
+            if (!draw_turn(&t))
+                break;
+            d = t.d;
+            dx += t.ox - ox;
+            dy += t.oy - oy;
+            bottom += t.oy - oy;
+            rc_set(&to, dx, dy, dx + dw, dy + dh);
+            visible = d->eff.box;
+            if (!rc_and(&to, &to, &visible))
+                break;
+            bottom = imax(bottom, to.top);
+            end = to.bottom;
+            if (with_brush)
+                prepare_brush(d, d->brush, &f);
+        }
     }
     if (order != few)
         mem_free(order);
@@ -1699,8 +1800,21 @@ static int mono_stretch(struct dc *d, int dx, int dy, int dw, int dh, struct sur
     }
     mem_free(line);
     mem_free(ax);
-    if (a < b && top < bottom)
-        blit(d, x0 + a, y0 + top, b - a, bottom - top, t, sdc, a, top, b - a, bottom - top, rop, part);
+    /* From the surface itself the pixels cannot be scaled again after a
+     * turn: the call goes on with the ones it has. */
+    int once = part && blit_shared(d->s, src);
+    struct part own = { 0 };
+    struct turns go;
+    turns_init(&go, d->self, d, once && sdc == d);
+    if (once)
+        part = go.on ? &own : NULL;
+    while (a < b && top < bottom) {
+        blit(d, x0 + a + go.ox, y0 + top + go.oy, b - a, bottom - top, t, sdc, a, top, b - a, bottom - top, rop, part);
+        if (!own.more || !draw_turn(&go))
+            break;
+        own.more = 0;
+        sdc = d = go.d;
+    }
     surf_free(t);
     return 1;
 }
@@ -1757,6 +1871,8 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
                     flags |= LOWER_CLIPS_FIRST;
             }
         }
+        if (src == d->s && sdc && sdc != d)
+            part = NULL;                /* two DCs, of which one may move */
         if (src == d->s && stretch && simple)
             return blit_edges16(d, dx, dy, dw, dh, sx, sy, sw, sh, rop, flags);
         return blit16(d, dx, dy, dw, dh, src, sx, sy, sw, sh, rop, flags, part);

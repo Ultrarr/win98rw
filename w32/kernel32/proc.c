@@ -48,6 +48,7 @@ static const volatile struct {
     u32 msgsrv, msgsrv_start;       /* the message server: requests queued, 1: to be started (kernel/appy.c) */
     struct w98rw_bankwin bank;      /* the windows of a banked frame buffer (kernel/vflat.h) */
     u32 lent;                       /* an allocation calls 32Ah first (k32_lent) */
+    u32 cold;                       /* messages whose pages are known (32Dh) */
 } *hint;
 static const u32 not_lent;
 const volatile u32 *k32_lent = &not_lent;
@@ -611,6 +612,20 @@ EXPORT const volatile u32 *WINAPI W98RW_TurnAddr(void)
 EXPORT const volatile struct w98rw_bankwin *WINAPI W98RW_BankWindows(void)
 {
     return hint ? &hint->bank : NULL;
+}
+/* For USER32, at the start of a DispatchMessage the program made: if the word at
+ * W98RW_ColdAddr has the bit of the message's key, the pages that this message
+ * had to read inside the system DLLs are brought in, while others may run
+ * (kernel/cold.c). Nothing may be held or looked up yet. */
+EXPORT const volatile u32 *WINAPI W98RW_ColdAddr(void)
+{
+    return hint ? &hint->cold : NULL;
+}
+EXPORT void WINAPI W98RW_ColdAhead(DWORD key)
+{
+    u32 b = key;
+    if (have_vendor && !cur->loader.OwningThread)
+        k32_vcall(W98RW_COLD_AHEAD | KIO_MAYWAIT, &b, NULL, NULL, NULL, NULL);
 }
 EXPORT void WINAPI W98RW_TakeTurn(void)
 {

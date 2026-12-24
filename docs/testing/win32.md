@@ -1349,7 +1349,7 @@ Then the script checks the disk, and the file after a restart, as above. Require
 `memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
 for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
 `tight` (`RAM=8 FLUSHGAP_TIMEOUT=300`, about 2 minutes) keeps ten sixteenths of the memory filled, writes 5 MB and inverts a bitmap that is in the swap file, by lines and
-in one call, alone and next to the busy thread. [Results](../BENCH.md#with-all-memory-taken).
+in one call, alone and next to the busy thread. A minute of the taskbar's clock begins in most runs; start it several times. Results: [memory](../BENCH.md#with-all-memory-taken), [the clock](../BENCH.md#the-taskbars-clock-with-all-memory-taken).
 
 ### Pauses while DLLs load
 
@@ -1469,13 +1469,13 @@ more is painted than on SE, 18 of 100 children that moved a little. [Results](..
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
-[GDIGAP](../../tools/diskbg/gdigap.c) does with 32 GDI32 operations what WNDGAP does with
-windows: blits, DIBs, pixels, lines, shapes, text, objects, DCs and regions.
-Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls).
+[GDIGAP](../../tools/diskbg/gdigap.c) does with 61 GDI32 operations what WNDGAP does with
+windows: blits, DIBs, pixels, lines, shapes, curves, paths, text, objects, DCs and regions.
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
-has to let the first one run. 104 pictures and 192 sets of random lines, shapes, fills and raster
+has to let the first one run. 104 pictures and 264 sets of random lines, shapes, fills and raster
 operations must come out as they do alone. Then a
 thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
 sizes and closes the window below another one. No new object and no other window may
