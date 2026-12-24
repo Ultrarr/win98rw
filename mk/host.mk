@@ -108,10 +108,10 @@ check-drivers: $(B)/host/cfgtest $(B)/TESTVXD.VXD $(B)/host/drvinst
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
 	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest
 
-# The serial test link: the CRC commands, then w98link.py against an agent in memory
+# The serial test link: the CRC commands, then w98link.py and, where C# is there, w98link.exe against an agent in memory
 check-link: $(B)/host/linkcrc-agent $(B)/host/linkcrc-sync
 	$(run_each)
-	$(call unittest,test_w98link)
+	$(call unittest,test_w98link test_w98link_cs)
 
 # Python: the checkers of the measurements and of the VxD stack lab
 # (tools/bench), the CI summary, what test-qemu.sh selects, the settings' translations and drvsurvey.py's

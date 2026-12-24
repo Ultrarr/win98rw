@@ -480,6 +480,55 @@ static NTSTATUS NTAPI add_device(PDRIVER_OBJECT drv, PDEVICE_OBJECT pdo)
 
 static VOID NTAPI unload(PDRIVER_OBJECT drv) { }
 
+/* TWNO.SYS fails to start and leaves a work item (twno.c): it stays while
+ * the item waits (held up here by one of ours) or runs, goes on the next
+ * failure after the routine has returned, and is fresh again after that */
+static KEVENT hold_in, hold_go;
+static VOID NTAPI hold_worker(PVOID ctx)
+{
+    KeSetEvent(&hold_in, IO_NO_INCREMENT, FALSE);
+    KeWaitForSingleObject(&hold_go, Executive, KernelMode, FALSE, NULL);
+}
+
+static void test_late_work(PUNICODE_STRING twno)
+{
+    static const WCHAR *const names[] = {
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWIOQ",
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWEXQ",
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWIOR",
+        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWEXR",
+    };
+    static WORK_QUEUE_ITEM hold;
+    int good = 1;
+    KeInitializeEvent(&hold_in, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&hold_go, SynchronizationEvent, FALSE);
+    for (int i = 0; i < 4; i++) {
+        int waiting = i < 2;
+        UNICODE_STRING n;
+        RtlInitUnicodeString(&n, names[i]);
+        if (waiting) {
+            ExInitializeWorkItem(&hold, hold_worker, NULL);
+            ExQueueWorkItem(&hold, DelayedWorkQueue);
+            good &= wait_ms(&hold_in, 2000) == STATUS_SUCCESS;
+        }
+        NTSTATUS r[4];
+        r[0] = ZwLoadDriver(&n);
+        r[1] = ZwLoadDriver(&n);        /* a routine that runs may go on now */
+        if (waiting)
+            KeSetEvent(&hold_go, IO_NO_INCREMENT, FALSE);
+        sleep_ms(50);
+        r[2] = ZwLoadDriver(&n);
+        r[3] = ZwLoadDriver(twno);
+        DbgPrint("TESTWDM: %ws: %x %x %x %x\n", names[i] + 52, r[0], r[1], r[2], r[3]);
+        good &= r[0] == STATUS_NO_SUCH_DEVICE && r[1] == STATUS_DEVICE_BUSY && r[2] == STATUS_DATA_ERROR &&
+                r[3] == STATUS_NO_SUCH_DEVICE;
+    }
+    if (good)
+        pass(TW_LATEWORK, "work items of a driver that fails to start");
+    else
+        fail(TW_LATEWORK, "work items of a driver that fails to start");
+}
+
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
 {
     DbgPrint("TESTWDM: DriverEntry, %wZ\n", path);
@@ -548,6 +597,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
         fail(TW_REFUSE, "a driver that fails to start");
         DbgPrint("TESTWDM: %x %x %x %x %x\n", r[0], r[1], r[2], r[3], r[4]);
     }
+    test_late_work(&a);
 
     for (int i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         drv->MajorFunction[i] = dispatch_pass;

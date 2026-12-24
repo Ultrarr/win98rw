@@ -195,6 +195,9 @@ NTSTATUS NTAPI IoAllocateDriverObjectExtension(PDRIVER_OBJECT drv, PVOID id, ULO
 
 /* ---------------------------------------------------------- devices */
 
+/* a device keeps its driver object: a work item may still use both */
+static void release_device(void *o) { ObfDereferenceObject(((DEVICE_OBJECT *)o)->DriverObject); }
+
 NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT drv, ULONG extsize, PUNICODE_STRING name, DEVICE_TYPE type,
                               ULONG chars, BOOLEAN exclusive, PDEVICE_OBJECT *out)
 {
@@ -206,13 +209,14 @@ NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT drv, ULONG extsize, PUNICODE_STRING
         return STATUS_OBJECT_NAME_COLLISION;
     }
     ULONG ext = (extsize + 7) & ~7u;
-    DEVICE_OBJECT *d = ob_create(OBT_DEVICE, sizeof(DEVICE_OBJECT) + ext + sizeof(struct ntk_devext), NULL);
+    DEVICE_OBJECT *d = ob_create(OBT_DEVICE, sizeof(DEVICE_OBJECT) + ext + sizeof(struct ntk_devext), release_device);
     if (!d)
         return STATUS_INSUFFICIENT_RESOURCES;
     d->Type = 3;                        /* IO_TYPE_DEVICE */
     d->Size = (USHORT)(sizeof(DEVICE_OBJECT) + extsize);
     d->ReferenceCount = 0;
     d->DriverObject = drv;
+    ObfReferenceObject(drv);
     d->DeviceExtension = extsize ? (PVOID)(d + 1) : NULL;
     d->DeviceObjectExtension = (PDEVOBJ_EXTENSION)((char *)(d + 1) + ext);
     d->DeviceObjectExtension->Type = 13;    /* IO_TYPE_DEVICE_OBJECT_EXTENSION */
@@ -1199,8 +1203,9 @@ VOID NTAPI IoFreeWorkItem(PIO_WORKITEM w) { pool_free(w); }
 static void run_work_item(PVOID p)
 {
     struct _IO_WORKITEM *w = p;
-    w->fn(w->dev, w->ctx);
-    ObfDereferenceObject(w->dev);
+    DEVICE_OBJECT *dev = w->dev;
+    w->fn(dev, w->ctx);             /* it may free w */
+    ObfDereferenceObject(dev);
 }
 
 VOID NTAPI IoQueueWorkItem(PIO_WORKITEM w, PIO_WORKITEM_ROUTINE fn, WORK_QUEUE_TYPE q, PVOID ctx)
@@ -1209,7 +1214,7 @@ VOID NTAPI IoQueueWorkItem(PIO_WORKITEM w, PIO_WORKITEM_ROUTINE fn, WORK_QUEUE_T
     w->fn = fn;
     w->ctx = ctx;
     ObfReferenceObject(w->dev);     /* the device stays while the item waits */
-    ke_queue_work(run_work_item, w);
+    ke_queue_work(run_work_item, w, fn);
 }
 
 /* -------------------------------------------- device timer (1 s) */

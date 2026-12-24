@@ -39,14 +39,11 @@ bus and profile tested.
 
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
-H28 and H29 come from code inspection and still need guest checks.
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
-| 2 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
-| 3 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
-| 4 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 1 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
+| 2 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
@@ -220,8 +217,7 @@ Left:
   file even if the remote read fails. Use a new destination path.
 - [File locks](plan/win32.md#other-gaps) are incomplete on other file
   system drivers. On IOS FAT drives, a locked range can prevent the
-  entire mapping from opening. Track the separate [inherited handle
-  case](plan/win32.md#driver-and-file-lifetimes) on the kernel's own FAT path.
+  entire mapping from opening.
 - [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
   exits, but its SafeDisc 1 loader faults at 0042424Ch reading the
   interrupt table. SE rejects the same disc image (B12).

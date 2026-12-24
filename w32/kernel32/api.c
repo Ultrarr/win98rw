@@ -16,8 +16,7 @@
 
 void pe_init_self(void);
 
-/* what each process has for itself */
-#define std_h (cur->std_h)
+/* what each process has for itself (its standard handles: cur->std_h) */
 #define env_block (cur->env)
 int k32_trace_on(void);
 
@@ -45,6 +44,7 @@ HANDLE h_new_code(u8 type, u16 ref, u32 code)
     handles[i].owner = (u8)(cur - procs);
     handles[i].dos = ref;
     handles[i].code = code;
+    handles[i].inherit = 0;
     return (HANDLE)(i * 4);
 }
 
@@ -55,6 +55,99 @@ LOCALCALL void h_free(struct hobj *o)
         h_low = (u32)(o - handles);
 }
 
+/* ------------------------------------------------ inherited file handles
+ *
+ * There is one table of handles, so an inherited handle is the parent's
+ * own entry. Which processes have inherited which file handles, and not
+ * closed them yet, is a list in the shared heap. When the process that
+ * owns the entry closes it, one of the others takes it over. */
+static struct heir { struct heir *next; struct hobj *o; struct proc *p; } *heirs;
+
+static struct heir **heir_at(const struct hobj *o, const struct proc *p)
+{
+    struct heir **at = &heirs;
+    while (*at && ((*at)->o != o || (*at)->p != p))
+        at = &(*at)->next;
+    return at;
+}
+
+static void heir_drop(struct heir **at)
+{
+    struct heir *e = *at;
+    *at = e->next;
+    HeapFree(W98RW_SharedHeap(), 0, e);
+}
+
+static int heir_add(struct hobj *o, struct proc *p)
+{
+    if (*heir_at(o, p))
+        return 1;
+    struct heir *e = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *e);
+    if (!e)
+        return 0;
+    *e = (struct heir){ heirs, o, p };
+    heirs = e;
+    return 1;
+}
+
+/* p, which cur starts with bInheritHandles, gets the file handles cur has
+ * that can be inherited, and its standard ones anyway. 0: no memory */
+int heirs_new(struct proc *p)
+{
+    for (u32 i = 4; i < h_top; i++) {
+        struct hobj *o = &handles[i];
+        if (o->type == H_FILE && o->code == KIO && o->inherit && (&procs[o->owner] == cur || *heir_at(o, cur)) &&
+            !heir_add(o, p))
+            return 0;
+    }
+    for (u32 i = 0; i < 3; i++) {
+        struct hobj *o = h_file(p->std_h[i], KIO);
+        if (o && &procs[o->owner] != p && !heir_add(o, p))
+            return 0;
+    }
+    return 1;
+}
+
+void heirs_end(struct proc *p)
+{
+    for (struct heir **at = &heirs; *at;)
+        if ((*at)->p == p)
+            heir_drop(at);
+        else
+            at = &(*at)->next;
+}
+
+/* Process p has closed a handle to kernel file kh, which others may have
+ * still. The ranges it locked go with the last one it has. closing: the
+ * entry that goes, or NULL. */
+static void ranges_left(u32 kh, struct proc *p, const struct hobj *closing)
+{
+    for (u32 i = 4; i < h_top; i++) {
+        const struct hobj *o = &handles[i];
+        if (o != closing && o->type == H_FILE && o->code == KIO && o->dos == kh && &procs[o->owner] == p)
+            return;
+    }
+    for (const struct heir *e = heirs; e; e = e->next)
+        if (e->p == p && e->o->dos == kh)
+            return;
+    kio_range(kh, W98RW_RANGE_LEAVE, p->as, 0);
+}
+
+/* the owner of o closes it: another process that has it owns it now, or 0 */
+static int heir_takes(struct hobj *o)
+{
+    struct heir **at = &heirs;
+    while (*at && (*at)->o != o)
+        at = &(*at)->next;
+    if (!*at)
+        return 0;
+    struct proc *was = &procs[o->owner];
+    o->owner = (u8)((*at)->p - procs);
+    heir_drop(at);
+    ranges_left(o->dos, was, NULL);
+    return 1;
+}
+
 /* p ends: its handles are closed, its memory goes with its address space */
 void api_proc_end(struct proc *p)
 {
@@ -63,6 +156,7 @@ void api_proc_end(struct proc *p)
     map_proc_end(p);
     mem_proc_end(p);
     thunk_proc_end(p);
+    heirs_end(p);
     for (u32 i = 4; i < h_top; i++)
         if (handles[i].type != H_FREE && handles[i].owner == (u8)(p - procs)) {
             if (handles[i].type == H_FIND)
@@ -128,7 +222,7 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
         o->dos = (u16)r.eax;
     }
     if (o->type == H_FILE && !file_duplicated(h, n)) {
-        CloseHandle(n);
+        handle_close(n);
         return NULL;
     }
     if (o->type == H_PROC && o->dos)
@@ -148,31 +242,17 @@ HANDLE con_handle(int obj)
 EXPORT HANDLE WINAPI GetStdHandle(DWORD n)
 {
     if (n >= (DWORD)-12 && n <= (DWORD)-10)
-        return std_h[(DWORD)-10 - n];
+        return cur->std_h[(DWORD)-10 - n];
     return fail_handle(ERROR_INVALID_PARAMETER);
 }
 
 EXPORT BOOL WINAPI SetStdHandle(DWORD n, HANDLE h)
 {
     if (n >= (DWORD)-12 && n <= (DWORD)-10) {
-        std_h[(DWORD)-10 - n] = h;
+        cur->std_h[(DWORD)-10 - n] = h;
         return TRUE;
     }
     return FALSE;
-}
-
-/* A handle to a file of the kernel's closes. The ranges its process locked
- * through it go with the last one the process has, though another process
- * keeps the file open. */
-static void kio_left(struct hobj *o)
-{
-    if (!kio_close(o->dos))
-        return;
-    for (u32 i = 4; i < h_top; i++)
-        if (&handles[i] != o && handles[i].type == H_FILE && handles[i].code == KIO && handles[i].dos == o->dos &&
-            handles[i].owner == o->owner)
-            return;
-    kio_range(o->dos, W98RW_RANGE_LEAVE, procs[o->owner].as, 0);
 }
 
 BOOL handle_close(HANDLE h)
@@ -203,9 +283,12 @@ BOOL handle_close(HANDLE h)
         k32_vcall1(W98RW_WDM_CLOSE, b);
     } else if (o->code == VXD)
         k32_vcall1(W98RW_VXD_CLOSE, o->dos);
-    else if (o->code == KIO)
-        kio_left(o);
-    else if (o->dos > 2) {
+    else if (o->code == KIO) {
+        if (heir_takes(o))
+            return TRUE;
+        if (kio_close(o->dos))
+            ranges_left(o->dos, &procs[o->owner], o);
+    } else if (o->dos > 2) {
         struct rm r = { 0 };
         r.eax = 0x3E00; r.ebx = o->dos;
         dos(&r);
@@ -216,18 +299,28 @@ BOOL handle_close(HANDLE h)
     return TRUE;
 }
 
-/* A file handle that belongs to the process that started this one is still
- * needed there (there is one table of handles): only what this process
- * locked through it goes. */
-EXPORT BOOL WINAPI CloseHandle(HANDLE h)
+/* p closes h. A file handle that it inherited is still another process's.
+ * One that p has not, or has closed already, is no handle to it when that
+ * can be told: its parent's, or one that can be inherited. (The shared
+ * DLLs close what they opened in other processes.) */
+BOOL handle_close_by(struct proc *p, HANDLE h)
 {
     struct hobj *o = h_file(h, KIO);
-    if (o && &procs[o->owner] != cur && procs[o->owner].state == P_RUN && procs[o->owner].pid == cur->parent) {
-        kio_range(o->dos, W98RW_RANGE_LEAVE, cur->as, 0);
-        return TRUE;
+    if (o && &procs[o->owner] != p) {
+        struct heir **at = heir_at(o, p);
+        if (*at) {
+            heir_drop(at);
+            ranges_left(o->dos, p, NULL);
+            return TRUE;
+        }
+        const struct proc *owner = &procs[o->owner];
+        if (owner->state == P_RUN && (o->inherit || owner->pid == p->parent))
+            return fail(ERROR_INVALID_HANDLE);
     }
     return handle_close(h);
 }
+
+EXPORT BOOL WINAPI CloseHandle(HANDLE h) { return handle_close_by(cur, h); }
 
 /* ------------------------------------------------------ process, modules */
 
@@ -976,13 +1069,13 @@ void k32_init_api(void)
     for (u32 i = 0; i < 3; i++) {
         handles[i + 1].type = H_FILE;
         handles[i + 1].dos = (u16)i;
-        std_h[i] = (HANDLE)((i + 1) * 4);
+        cur->std_h[i] = (HANDLE)((i + 1) * 4);
     }
     con_init();
     for (u32 i = 0; i < 3; i++) {   /* the console device: a real console */
         HANDLE c = con_std(i);
         if (c)
-            std_h[i] = c;
+            cur->std_h[i] = c;
     }
     const char *c = (const char *)boot.cmdline;
     while (*c == ' ')
