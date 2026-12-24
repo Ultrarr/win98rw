@@ -196,6 +196,8 @@ int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (wr
 u32 mm_written(uptr lin, u32 n, u32 *at, u32 room, int clear);
 void mm_set_access(uptr lin, u32 n, int on); /* closes pages to the program that has them, or opens them */
 int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
+int mm_bring(struct regs *r, uptr lin);     /* cold.c: one page the same way, wherever it is */
+int mm_on_disk(uptr lin);
 int mm_user_wait(struct regs *r, uptr lin, u32 n);  /* before it: they come back from the disk while others run */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */
@@ -532,7 +534,8 @@ struct sched_hint {
     volatile u32 msgsrv_start;              /* bit 0: it does not run and is wanted (472h), HINT_DRIVES */
     volatile struct w98rw_bankwin bank;     /* VFlatD's windows (vflat.h) */
     volatile u32 lent;                      /* HINT_LENT, HINT_SHORT: allocations call 32Ah first */
-    u8 rest[4096 - 28 - 64 - 20 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
+    volatile u32 cold;                      /* W98RW_COLD_BIT of the messages whose pages are known (cold.c), 0 while none had to go */
+    u8 rest[4096 - 28 - 64 - 24 - sizeof(struct w98rw_bankwin)];           /* the page holds nothing else */
 };
 #define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
 #define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made (swap.c) */
@@ -770,6 +773,11 @@ void dpmi_null_exit(const struct regs *r);      /* cpu.c: the null-pointer page 
 int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);
 int dpmi_open_step(struct regs *r);         /* cpu.c, OPEN_STEP builds: a single step in open code */
+void dpmi_cold_fault(const struct regs *r, uptr at);
+/* cold.c: the pages that a window's message had to read */
+void cold_begin(void);
+void cold_note(u32 key, u32 as, uptr lin);
+void cold_ahead(struct regs *r, u32 key, u32 as);
 void dpmi_fault_turn(struct regs *r);       /* after it: the turn of others that a tick inside the kernel could not give */
 int dpmi_fault_may_wait(const struct regs *r, uptr at, u8 *called);  /* cpu.c: a page fault may wait for the disk */
 

@@ -37,6 +37,9 @@
  *         thread's quantum is (or a thread of a higher priority is due),
  *         others run now, as on a timer tick in the program's own code.
  *         Worth calling when the hint page's turn is not 0. EAX = 0
+ *   32Dh  the pages noted for the message key EBX are read now if they are
+ *         not in memory (kernel/cold.c). The caller may wait for the disk
+ *         (KIO_MAYWAIT). EAX = 0
  *   328h  the ECX bytes at EBX (whole pages, in one block of the caller's
  *         own) are closed to programs (EDX = 0: an access is a page fault)
  *         or open again (1). KERNEL32 guards the end of a stack with it
@@ -440,6 +443,11 @@ static void as_vendor_call(struct regs *r)
             r->ecx * 4096 > SHARED_LIN_END - a)
             break;
         fmap_touch(r, a, r->ecx);
+        return;
+    case W98RW_COLD_AHEAD:
+        if (DOSHOST)
+            break;
+        cold_ahead(r, a, H->cts[H->ct_cur].as);
         return;
     case W98RW_FMAP_DISC:
         if (DOSHOST)

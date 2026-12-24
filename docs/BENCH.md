@@ -4642,6 +4642,54 @@ blits take 1134 (1111).
   driver's heap on main and on the change with the distribution's compiler and QEMU 8.2.2.
   The [GD5429 on 86Box](testing/gd5429.md#drawing-through-the-driver-h08d) followed. Not run: a physical 486.
 
+### Curves, paths, regions and stretches onto themselves
+
+What [long drawing calls](#long-drawing-calls) left open. [GDIGAP](testing/win32.md#pauses-in-drawing) has 29 more operations for it, 61 now.
+Main `08f535ea`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB, 24 December 2026, one run each,
+[all numbers](bench/gdigap-curves.json). Milliseconds for one call on 600×400; the region is a comb of 300 teeth.
+
+| | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| `StrokePath`, 5 wide | 591 | 521 | 4104 | 590 | 28 | 102 |
+| `StrokeAndFillPath`, 5 wide | 1089 | 783 | 4182 | 1090 | 23 | 105 |
+| `FillPath` in a pattern | 509 | 273 | 156 | 510 | 17 | 95 |
+| `FillPath` | 114 | 114 | 152 | 115 | 16 | 96 |
+| `StrokePath` | 59 | 63 | 37 | 60 | 11 | 34 |
+| `Pie`, wide pen | 182 | 174 | 95 | 179 | 22 | 89 |
+| `Arc`, wide pen | 160 | 161 | 87 | 161 | 23 | 79 |
+| `Ellipse`, wide pen | 53 | 25 | 23 | 55 | 14 | 21 |
+| `Ellipse` in a pattern | 47 | 19 | 12 | 49 | 13 | 8 |
+| `Ellipse` with `R2_XORPEN` | 76 | 54 | 22 | 77 | 28 | 13 |
+| `RoundRect`, wide pen | 57 | 18 | 13 | 59 | 11 | 13 |
+| `Rectangle` in a pattern | 54 | 16 | 8 | 56 | 11 | 7 |
+| `FillRect` in a pattern | 50 | 11 | 8 | 51 | 12 | 8 |
+| A picture through a region | 191 | 226 | 171 | 152 | 38 | 81 |
+| A copy onto itself through a region | 447 | 128 | 156 | 408 | 39 | 102 |
+| `SRCINVERT` through a region | 698 | 459 | 248 | 38 | 39 | 95 |
+| A DIB through a region | 1362 | 830 | 277 | 38 | 40 | 92 |
+| `FillRgn` | 1378 | 642 | 378 | 1377 | 12 | 96 |
+| `InvertRgn` | 199 | 199 | 217 | 199 | 12 | 101 |
+| `FrameRgn` | 87 | 82 | 12826 | 88 | 26 | 141 |
+| Stretched onto itself, larger | 694 | 28 | 80 | 694 | 11 | 79 |
+| The same, smaller | 168 | 19 | 90 | 168 | 11 | 90 |
+| The same, mirrored | 684 | 691 | 123 | 685 | 14 | 95 |
+| Larger, 16 bits | 537 | 54 | 198 | 537 | 12 | 107 |
+| Mirrored with `SRCINVERT`, 16 bits | 776 | 764 | 219 | 776 | 14 | 95 |
+| 3000 `SaveDC` and `RestoreDC` | 6221 | 91 | 230 | 14 | 12 | 95 |
+
+- **Turns.** Paths, curves, ellipses, rectangles, fills of regions, copies through 64 rectangles or more and stretches onto the
+  same surface let others in between rows, corners or rectangles. They go on from their own copy of the path or region (`struct turns`).
+  A stretch at 1 bit a pixel reads its source once and goes on with that.
+- **Less work.** A pattern's row is made once and stored by four bytes. The side of a wide pen's nib is looked up once
+  for a run of equal steps. A copy through a region goes straight to the rectangle. A DC without a region no longer keeps the
+  rectangles of its last one, which `SaveDC` copied each time.
+- **Slower:** the picture through a region alone, 191 → 226, since it now stops; curves and ellipses by 1 to 2%.
+- **Still behind SE** alone: wide pens on arcs, fills of regions, mirrored stretches. The longest gap of these calls is 40 ms, SE's up to 141.
+  `CreateDIBSection` for 600×400 has a gap of 105 to 124 ms (SE 5 to 7), before and after: it clears its memory in one go.
+- **Pixels.** The sums of DRAWSUM (601 lines) and PAINTTEST (now 22 kinds of shapes) are main's, alone, next to busy threads and with forced switches.
+  [CURVTIME](testing/win32.md#speed-of-lists-and-curves): wide strokes 12% faster, the other rows within 5%, but for monochrome bitmaps stretched to twice and three times their size (−4 to +11%).
+- **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw`, `test-kernel`, `test-kernel32`, `test-dpmi`, `test-exit` and `test-start` passed on the 486 build.
+
 ### Lines of an EDIT control
 
 A multi-line EDIT control broke its whole text into lines again after every
@@ -6612,8 +6660,33 @@ GDI32 touches the swapped pages. The emulated 20CT with 8 MiB, 23 December, `ccc
 - **Slow disk** (QEMU, 12 ms a seek, 1536 KiB/s, 8 MiB): `tight` next to a busy thread writes in 9.7 s (was 13.6), the longest pauses are 447 and 348 ms (5334 and 3714).
   FLUSHGAP's pauses during writes fell from 34–38 ms to 2. Its 1 MiB with the flush takes 1121 in place of 847 there, and the busy thread gets over ten times the CPU meanwhile.
 - **Unchanged:** WRITESPD on 20 MiB, and on the [bench](#results) (486, local build) everything but boot, which varies with that QEMU. Writing 256 KiB: 9.7 → 9.8 ms. diskfault.sh passed.
-- **Left.** One call that touches many swapped pages cannot be interrupted: the shell in USER32 holds others up to 0.55 s once, a solid fill in one GDI32 call for its whole length.
-  A physical disk was not run.
+- **Left.** A solid fill in one GDI32 call holds the others up for as long as its pages take, if it is not one that stops between rows. A physical disk was not run.
+  The shell in USER32, up to 0.55 s: done, [below](#the-taskbars-clock-with-all-memory-taken).
+
+### The taskbar's clock with all memory taken
+
+On a slow disk (12 ms a seek, 1536 KiB/s, 8 MiB) a busy thread stood still for 0.5 to 0.6 s in most runs of `WRITESPD tight`. That was once a
+minute: the taskbar paints the new time, the code for it had left the memory since the last one, and some 20 pages came back one after another inside USER32 and GDI32,
+where no thread can be switched. The builds before and after #676 do the same. Now the kernel remembers which pages a program's message had to read inside
+the system DLLs ([cold.c](../kernel/cold.c)), and `DispatchMessage` asks for them first, where others may run.
+Pages also go out to slots of the swap file that lie together: a batch of 16 pages takes 58 ms; before, one page fault with such a write took up to 226.
+24 December 2026, the turn next to a busy thread, [each run](bench/gdigap-curves.json), under `tight`. Milliseconds.
+
+| | Before #676, 8 starts | Before, 8 starts | Now, 6 starts |
+|---|---:|---:|---:|
+| Longest pause during the 640 lines | 236 to 552 | 243 to 622 | 208 to 270 |
+| during the write | 230 to 238 | 174 to 242 | 172 to 233 |
+| during the one call | 262 to 399 | 225 to 359 | 271 to 342 |
+| The 640 lines | 7451 to 10516 | 7055 to 10092 | 9907 to 11599 |
+| 5 MB written | 9267 to 9708 | 9418 to 9861 | 9395 to 9766 |
+| One call | 6869 to 7179 | 6943 to 7043 | 6926 to 7115 |
+
+- **What it costs.** The clock shows its new minute later: next to two threads that want all the memory and the disk, bringing 50 pages back took about 6 s,
+  where it took 2 s with everybody stopped. So keys and the mouse do not wait for that: their messages are handled at once, as before. While no page
+  had to leave the memory a message costs one look at the kernel's hint page and two writes.
+- **Left.** The first time a message needs its pages after start they are not known yet. 0.2 to 0.35 s remain where one call writes a batch and reads its pages.
+- **First window.** `scripts/loadgap.sh`: the pause of a program's first window went from 10–17 to 37 ms when GDI32 grew and a function moved to a page of its own. That page is read ahead now: 12 to 16.
+- **Checks.** `diskfault.sh` (`kfs`, `busy`) passed. GUITEST with 8 MiB ends with a failure of check 109, with the same sum as without the change; with 20 MiB it passes.
 
 ## Time-outs of VxDs
 

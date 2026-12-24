@@ -39,6 +39,7 @@
 #include "ddepriv.h"
 #include "../lib/vendor.h"
 #include "../../common/vendor/drivers.h"
+#include "../../common/vendor/process.h"
 
 #define QLEN 512
 #define QCAP (QLEN / 2)             /* posted messages one thread may have waiting */
@@ -98,6 +99,8 @@ static void (WINAPI *k32_turn)(void);               /* W98RW_TakeTurn */
 static void (WINAPI *k32_alive)(void);              /* W98RW_ThreadAlive: we look for messages */
 static BOOL (WINAPI *k32_hung)(DWORD, DWORD);       /* W98RW_ThreadHung */
 static BOOL (WINAPI *k32_startuse)(DWORD, DWORD *); /* W98RW_StartUse */
+static const volatile u32 *cold_bits = &no_turns;   /* W98RW_ColdAddr */
+static void (WINAPI *k32_cold)(DWORD);              /* W98RW_ColdAhead */
 static void link_wait(void)
 {
     static int looked;
@@ -116,6 +119,11 @@ static void link_wait(void)
     user_owed = owed ? owed : &no_turns;
     k32_hung = (void *)GetProcAddress(k, "W98RW_ThreadHung");
     k32_startuse = (void *)GetProcAddress(k, "W98RW_StartUse");
+    k32_cold = (void *)GetProcAddress(k, "W98RW_ColdAhead");
+    const volatile u32 *(WINAPI *bits)(void) = (void *)GetProcAddress(k, "W98RW_ColdAddr");
+    const volatile u32 *cold = bits && k32_cold ? bits() : NULL;
+    if (cold)
+        cold_bits = cold;
 }
 
 /* takes flag (STARTF_*) of what this process was started with, once */
@@ -2572,7 +2580,40 @@ __asm__(".text\n"
         "popl %ebp\n\t"
         "ret\n");
 
+/* The program's own DispatchMessage: the kernel notes under the message's
+ * key which pages of ours it had to read, and brings them in here the next
+ * time if they went meanwhile. Others may run then, so nothing has been
+ * looked up yet. A timer's message differs by its number. Keys and the mouse
+ * are not kept waiting for that: somebody sits there. */
+static void cold_key(u32 key) { __asm__ volatile("movl %0, %%fs:%c1" :: "r"(key), "i"(W98RW_TEB_COLD)); }
+static void dispatch_begin(const MSG *m)
+{
+    u32 key = (((u32)m->hwnd * 31 + m->message) * 31 + (m->message == WM_TIMER ? m->wParam : 0)) * 0x9E3779B1u | 1;
+    if ((*cold_bits & W98RW_COLD_BIT(key)) && !(m->message >= WM_KEYFIRST && m->message <= WM_KEYLAST) &&
+        !(m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST) && !(m->message >= WM_NCMOUSEMOVE && m->message <= WM_NCMBUTTONDBLCLK))
+        k32_cold(key);
+    cold_key(key);
+}
+
+static LRESULT dispatch(const MSG *m);
 EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
+{
+    if (!USER_WAITS())
+        return dispatch(m);
+    dispatch_begin(m);
+    LRESULT r = dispatch(m);
+    cold_key(0);
+    return r;
+}
+LRESULT dispatch_w(const MSG *m)        /* DispatchMessageW, for the program */
+{
+    dispatch_begin(m);
+    LRESULT r = dispatch(m);
+    cold_key(0);
+    return r;
+}
+
+static LRESULT dispatch(const MSG *m)
 {
     struct wnd *o = m->hwnd ? W(m->hwnd) : NULL;
     if (o && o->tid && o->tid != MET()) {

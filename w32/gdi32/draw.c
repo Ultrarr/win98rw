@@ -934,6 +934,7 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         o = obj_get(hb = d->brush, O_BRUSH);
     struct brush *b = o ? &o->u.brush : NULL;
     f->empty = !b || b->style == BS_NULL;
+    f->made = 0;
     f->pattern = NULL;
     f->dither = 0;
     f->gaps = NULL;
@@ -1045,9 +1046,66 @@ static void pack_put(u8 *p, int i, int bypp, u32 v)
     }
 }
 
+/* The brush in a row, eight pixels from an x that is a multiple of 8 on, if
+ * it repeats after 8 pixels and rows; else NULL. Made when it is first asked
+ * for: f's DC stays the same until the next prepare_brush. */
+static const u8 *brush_line(struct dc *d, const struct brush_fill *f, int y, int bypp)
+{
+    struct brush_fill *m = (struct brush_fill *)f;
+    int k = y & 7;
+    if (f->made >> k & 1)
+        return f->line[k];
+    if (f->gaps || (!f->dither && (!f->pattern || (8 % f->pattern->w) || (8 % f->pattern->h))))
+        return NULL;
+    for (int i = 0; i < 8; i++)
+        pack_put(m->line[k], i, bypp, brush_px(d, f, i, k));
+    m->made |= (u8)(1 << k);
+    return f->line[k];
+}
+
+/* bytes of such a line to q, from its byte at on */
+static void line_put(u8 *q, const u8 *line, int at, int bytes, int bypp)
+{
+    int period = 8 * bypp;
+    if (bytes < 24) {
+        for (; bytes > 0; bytes--) {
+            *q++ = line[at];
+            if (++at == period)
+                at = 0;
+        }
+        return;
+    }
+    u32 v[8];
+    u8 *o = (u8 *)v;
+    int all = period == 24 ? 24 : 32;       /* whole periods in v */
+    for (int i = 0; i < all; i++) {
+        o[i] = line[at];
+        if (++at == period)
+            at = 0;
+    }
+    for (; bytes >= all; bytes -= all, q += all) {
+        dword_ *w = (dword_ *)q;
+        w[0] = v[0]; w[1] = v[1]; w[2] = v[2]; w[3] = v[3]; w[4] = v[4]; w[5] = v[5];
+        if (all == 32) {
+            w[6] = v[6];
+            w[7] = v[7];
+        }
+    }
+    int i = 0;
+    for (; i + 4 <= bytes; i += 4)
+        *(dword_ *)(q + i) = v[i >> 2];
+    for (; i < bytes; i++)
+        q[i] = o[i];
+}
+
 /* the brush's n pixels from (x, y): one period of it, repeated */
 static void brush_pack(struct dc *d, const struct brush_fill *f, int x, int y, int n, int bypp, u8 *out)
 {
+    const u8 *line = f->pattern || f->dither ? brush_line(d, f, y, bypp) : NULL;
+    if (line) {
+        line_put(out, line, (x & 7) * bypp, n * bypp, bypp);
+        return;
+    }
     int period = f->dither ? f->dither : f->pattern ? f->pattern->w : 1, k = imin(n, period);
     for (int i = 0; i < k; i++)
         pack_put(out, i, bypp, brush_px(d, f, x + i, y));
@@ -1094,7 +1152,7 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
         if (bits == 0xFF) {
             struct brush_fill line;
             line.pattern = NULL;
-            line.dither = 0;
+            line.dither = line.made = 0;
             line.gaps = NULL;
             line.solid = f->solid;
             brush_row(d, &line, rop, x, y, n);
@@ -1117,6 +1175,11 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
     u32 buf[PACKED / 4];
     u8 *q = row(s, y) + x * bypp;
     int most = PACKED / bypp, same = !f->pattern && !f->dither;
+    const u8 *line = copy && !same ? brush_line(d, f, y, bypp) : NULL;
+    if (line) {
+        line_put(q, line, (x & 7) * bypp, n * bypp, bypp);
+        return;
+    }
     for (int done = 0; done < n; done += most, q += most * bypp) {
         int k = imin(n - done, most);
         if (!done || !same)
@@ -1147,7 +1210,7 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
         if (fill_quick(d, rc, 0, code))
             return;
         f.pattern = NULL;
-        f.dither = f.empty = 0;
+        f.dither = f.empty = f.made = 0;
         f.gaps = NULL;
         f.solid = 0;
     } else {
@@ -1305,8 +1368,11 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
             lo = hi;
         band.top = top;
         band.bottom = bottom;
-        for (int i = 0; i < todo->n; i++) {
+        int ordered = todo == &d->eff && clip_ordered(d);
+        for (int i = ordered ? clip_first(d, band.top) : 0; i < todo->n; i++) {
             RECT x;
+            if (ordered && todo->r[i].top >= band.bottom)
+                break;
             if (!rc_and(&x, &todo->r[i], &band))
                 continue;
             if (plain && no_source) {

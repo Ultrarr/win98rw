@@ -611,6 +611,17 @@ void dpmi_kernel_tick(void)
     }
 }
 
+/* cpu.c: a page was read where nobody could be switched (cold.c) */
+void dpmi_cold_fault(const struct regs *r, uptr at)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || r->eip < SHARED_LIN_BASE)
+        return;
+    const struct ct *t = &H->cts[H->ct_cur];
+    uptr key = sel_base(t->fs) + W98RW_TEB_COLD;
+    if (there(key, 4) && *(const u32 *)key)
+        cold_note(*(const u32 *)key, t->as, at);
+}
+
 /* cpu.c: the running thread's page fault is served, where the timer could
  * switch threads (dpmi_fault_may_wait). Most ticks of a program that
  * brings in one page after another, each with a write to the swap file,

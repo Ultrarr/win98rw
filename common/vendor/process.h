@@ -47,6 +47,7 @@
 #define W98RW_MEM_ROOM                 0x32A
 #define W98RW_WRITE_WATCH              0x32B
 #define W98RW_MEM_STATUS               0x32C
+#define W98RW_COLD_AHEAD               0x32D
 
 /* In the vec of the exception block KERNEL32 gets for a page fault: the page
  * could not be read from its file or the swap file; the CD it comes from is
@@ -61,6 +62,10 @@
 #define W98RW_TEB_FLAT_ESP            0x108
 /* and the thread's id there, for W16HOST's way into the display driver */
 #define W98RW_TEB_TID                 0x10C
+/* and the key of the message that the program's DispatchMessage works on, or 0;
+ * the bit of the hint page's word for it (kernel/cold.c) */
+#define W98RW_TEB_COLD                0x110
+#define W98RW_COLD_BIT(key)            (1u << ((key) >> 27))
 #define W98RW_SPARE_STACK              0x4000
 
 #endif

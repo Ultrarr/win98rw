@@ -19,6 +19,7 @@
 | `dosrun.c` | the DPMI host handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, an option, [DOSRUN.md](../DOSRUN.md)) |
 | `p6emu.c` | the DPMI host's emulation of Pentium Pro instructions (CMOVcc, FCMOVcc, FCOMI) on older CPUs |
 | `swap.c` | the swap file: made when first needed, its runs on the disk, slots, paging out by the clock in batches and back in on a fault ([SWAP.md](../SWAP.md)) |
+| `cold.c` | the pages that a program's message had to read inside the system DLLs, brought back before it is handled again (vendor API 32Dh, [SWAP.md](../SWAP.md#when)) |
 | `fmap.c` | pages of files: programs' images and views of file mappings read from their files (FAT drives, CDs) when first touched, segments, the vendor API's 306h-308h and 329h ([SWAP.md](../SWAP.md#pages-of-files)) |
 | `dsound.c` | [DirectSound VxD primary](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds) for WINMM (vendor API 41Dh), DMA mapping, position, playback and cleanup |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
