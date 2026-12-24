@@ -129,6 +129,13 @@ static void hash_del(struct bcb *b)
     b->hnext = 0;
 }
 
+/* b is no sector's any more */
+static void vacate(struct bcb *b)
+{
+    hash_del(b);
+    b->lba = ~0u;
+}
+
 static inline __attribute__((always_inline)) struct bcb *find_hot(u32 dev, u32 lba)
 {
     for (u32 k = 0; k < 2; k++)
@@ -160,12 +167,9 @@ static inline __attribute__((always_inline)) struct bcb *find(u32 dev, u32 lba)
     struct bcb *b = find_hot(dev, lba);
     if (b)
         return b;
-    for (u32 i = hash[hkey(dev, lba)]; i; i = B(i)->hnext)
-        if (B(i)->lba == lba && B(i)->dev == dev) {
-            last[last_n++ & 1] = B(i);
-            return B(i);
-        }
-    return NULL;
+    if ((b = look(dev, lba)))
+        last[last_n++ & 1] = b;
+    return b;
 }
 
 /* ------------------------------------------- borrowed memory
@@ -266,8 +270,7 @@ static struct bcb *x_take(void)
             if (!B(i)->pin && !B(i)->hold) {
                 struct bcb *b = B(i);
                 x_unlink(b);
-                hash_del(b);
-                b->lba = ~0u;
+                vacate(b);
                 return b;
             }
     while (x_grow());
@@ -366,10 +369,9 @@ static struct bcb *take(int change)
                 can_write = 1;
                 continue;
             }
-            hash_del(b);
+            vacate(b);
             lru_unlink(b);
             lru_front(b);
-            b->lba = ~0u;
             return b;
         }
         if (pass)
@@ -488,6 +490,13 @@ static void defer_write(u32 dev)
     }
     if (dev < ATA_MAX)
         failures[dev]++;
+}
+
+static void defer_writes(u32 devs)
+{
+    for (u32 d = 0; devs; d++, devs >>= 1)
+        if (devs & 1)
+            defer_write(d);
 }
 
 static int resting(u32 dev)
@@ -662,8 +671,7 @@ static struct bcb *settle(struct bcb *b)
     if (!n)
         return NULL;
     memcpy(n->data, b->data, 512);
-    hash_del(b);
-    b->lba = ~0u;
+    vacate(b);
     if (b->dirty) {
         mark_dirty(n);
         mark_clean(b);
@@ -698,6 +706,19 @@ void bc_unhold(u32 dev, u32 lba)
         b->hold--;
 }
 
+/* k sectors that were read (at src, NULL: in a slot of kio.c) are kept:
+ * 0 once there is no room */
+static int keep_run(u32 dev, u32 lba, u32 k, const u8 *src)
+{
+    for (u32 i = 0; i < k; i++) {
+        struct bcb *b = install(dev, lba + i, 0);
+        if (!b)
+            return 0;
+        memcpy(b->data, src ? src + i * 512 : kio_sector(dev, lba + i), 512);
+    }
+    return 1;
+}
+
 static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
 {
     u8 *d = dst;
@@ -723,13 +744,8 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
                 return -1;
             /* in a slot: kept as the call would keep it; the call reads
              * it from there */
-            for (u32 i = 0; room && keep && i < k; i++) {
-                struct bcb *e = install(dev, lba + i, 0);
-                if (e)
-                    memcpy(e->data, kio_sector(dev, lba + i), 512);
-                else
-                    room = 0;
-            }
+            if (room && keep)
+                room = keep_run(dev, lba, k, NULL);
             if (d) {
                 kio_take(dev, lba, k, d);   /* the call itself is the probe (KIO_TRY) */
                 d += k * 512;
@@ -740,13 +756,8 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
         bc_misses += k;
         if (disk_rw(dev, lba, k, d, 0))
             return -1;
-        for (u32 i = 0; room && keep && i < k; i++) {
-            struct bcb *e = install(dev, lba + i, 0);
-            if (e)
-                memcpy(e->data, d + i * 512, 512);
-            else
-                room = 0;
-        }
+        if (room && keep)
+            room = keep_run(dev, lba, k, d);
         d += k * 512, lba += k, n -= k;
     }
     return 0;
@@ -771,9 +782,7 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
     const u8 *s = src;
     if (past(n) && maxbcb && !range_held(dev, lba, n)) {
         bc_direct += n;
-        if (!drain_devs)
-            direct_since = vtd_ms();
-        drain_devs |= 1u << dev;
+        bc_wrote(dev);
         if (disk_rw(dev, lba, n, (void *)s, 1)) {
             bc_forget(dev, lba, n); /* keep earlier writes still owed */
             return -1;
@@ -801,9 +810,7 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
         if (!room || !(b = install(dev, lba, change))) {
             room = 0;               /* one failed reclaim per transfer */
             /* A direct single sector also leaves a drive flush due. */
-            if (!drain_devs)
-                direct_since = vtd_ms();
-            drain_devs |= 1u << dev;
+            bc_wrote(dev);
             if (disk_rw(dev, lba, 1, (void *)s, 1))
                 return -1;
             continue;
@@ -821,11 +828,9 @@ void bc_forget(u32 dev, u32 lba, u32 n)
     for (; n; n--, lba++) {
         struct bcb *b = find(dev, lba);
         if (b && !b->pin && !b->hold && !b->dirty) {
-            hash_del(b);
-            b->lba = ~0u;
-            if (is_x(b))
-                continue;           /* it is in xfree */
-            lru_back(b);
+            vacate(b);
+            if (!is_x(b))           /* else it is in xfree */
+                lru_back(b);
         }
     }
 }
@@ -850,11 +855,9 @@ u32 bc_drop(u32 dev)
         pins -= b->pin;
         b->pin = 0;
         b->hold = 0;
-        hash_del(b);
-        b->lba = ~0u;
-        if (is_x(b))
-            continue;
-        lru_back(b);
+        vacate(b);
+        if (!is_x(b))
+            lru_back(b);
     }
     return lost;
 }
@@ -974,6 +977,32 @@ static int write_one(struct bcb *b)
     return 0;
 }
 
+/* The run of dirty sectors that starts at x[0], of n entries in disk
+ * order, into wbuf: how many */
+static u32 gather(const u32 *x, u32 n)
+{
+    struct bcb *f = B(x[0]);
+    u32 j = 0;
+    do
+        memcpy(wbuf + j * 512, B(x[j])->data, 512);
+    while (++j < n && j < RUN && B(x[j])->dirty && B(x[j])->dev == f->dev && B(x[j])->lba == f->lba + j);
+    return j;
+}
+
+/* that run of j is written: 0, or -1 and it stays dirty */
+static int write_run(const u32 *x, u32 j)
+{
+    struct bcb *f = B(x[0]);
+    drain_devs |= 1u << f->dev;
+    if (disk_rw(f->dev, f->lba, j, wbuf, 1)) {
+        kprintf("bcache: write of %u sectors at %u failed: still dirty\n", j, f->lba);
+        return -1;
+    }
+    for (u32 k = 0; k < j; k++)
+        mark_clean(B(x[k]));
+    return 0;
+}
+
 /* Resume after the last attempt so that an error on one disk does
  * not block writes to another on every tick. */
 static u32 drain_unsorted(u32 max, u32 max_ms)
@@ -1020,23 +1049,14 @@ static u32 bc_drain_(u32 max, u32 max_ms)
             drain_i++;
             continue;
         }
-        u32 j = drain_i + 1, room = max - done < RUN ? max - done : RUN;
-        while (j < drain_n && j - drain_i < room && B(list[j])->dirty && B(list[j])->dev == f->dev &&
-               B(list[j])->lba == f->lba + (j - drain_i))
-            j++;
-        for (u32 k = drain_i; k < j; k++)
-            memcpy(wbuf + (k - drain_i) * 512, B(list[k])->data, 512);
-        drain_devs |= 1u << f->dev;
-        if (disk_rw(f->dev, f->lba, j - drain_i, wbuf, 1)) {
-            kprintf("bcache: write of %u sectors at %u failed: still dirty\n", j - drain_i, f->lba);
-            drain_i = j;
+        u32 left = drain_n - drain_i, room = max - done;
+        u32 *x = list + drain_i, j = gather(x, left < room ? left : room);
+        drain_i += j;
+        if (write_run(x, j)) {
             defer_write(f->dev);
             break;
         }
-        for (u32 k = drain_i; k < j; k++)
-            mark_clean(B(list[k]));
-        done += j - drain_i;
-        drain_i = j;
+        done += j;
     }
     if (drain_i >= drain_n || !ndirty)
         flush_drives(0);
@@ -1086,18 +1106,13 @@ static int flush_next(u32 devs)
     return 0;
 }
 
-/* The run of dirty sectors that starts at x[0], of n entries in disk
- * order, goes to the disk: how many, 0 if it cannot in the background */
+/* The run gather() finds goes to the disk: how many, 0 if it cannot in the background */
 static u32 send_run(u32 *x, u32 n)
 {
     struct bcb *f = B(x[0]);
     if (f->dev >= ATA_MAX)
         return 0;                   /* a USB disk: written synchronously */
-    u32 j = 1;
-    while (j < n && j < RUN && B(x[j])->dirty && B(x[j])->dev == f->dev && B(x[j])->lba == f->lba + j)
-        j++;
-    for (u32 k = 0; k < j; k++)
-        memcpy(wbuf + k * 512, B(x[k])->data, 512);
+    u32 j = gather(x, n);
     /* Set up first. A failed start can call bc_write_done inline. */
     flight = x;
     flight_n = j;
@@ -1304,22 +1319,10 @@ static u32 write_list(u32 *x, u32 n)
 {
     u32 failed = 0;
     sort_list(x, n);
-    for (u32 i = 0; i < n;) {
-        u32 j = i + 1;
-        while (j < n && j - i < RUN && B(x[j])->dev == B(x[i])->dev && B(x[j])->lba == B(x[i])->lba + (j - i))
-            j++;
-        for (u32 k = i; k < j; k++)
-            memcpy(wbuf + (k - i) * 512, B(x[k])->data, 512);
-        struct bcb *f = B(x[i]);
-        drain_devs |= 1u << f->dev;
-        if (disk_rw(f->dev, f->lba, j - i, wbuf, 1)) {
-            kprintf("bcache: write of %u sectors at %u failed: still dirty\n", j - i, f->lba);
-            failed |= 1u << f->dev;
-        } else {
-            for (u32 k = i; k < j; k++)
-                mark_clean(B(x[k]));
-        }
-        i = j;
+    for (u32 i = 0, j; i < n; i += j) {
+        j = gather(x + i, n - i);
+        if (write_run(x + i, j))
+            failed |= 1u << B(x[i])->dev;
     }
     return failed;
 }
@@ -1331,10 +1334,7 @@ static void write_tail(u32 pages)
     for (u32 at = nbcb - pages * 8; at < nbcb;)
         if (B(++at)->dirty)
             tail[n++] = at;
-    u32 failed = write_list(tail, n);
-    for (u32 i = 0; failed; i++, failed >>= 1)
-        if (failed & 1)
-            defer_write(i);
+    defer_writes(write_list(tail, n));
 }
 
 /* drives 0: without the FLUSH CACHE */
@@ -1364,13 +1364,9 @@ static u32 bc_flush_(int dev, int drives)
         delayed = 0;
     else if ((u32)dev < DISK_IOS0 + IOSDISK_MAX)
         delayed &= ~(1u << dev);
-    if (failed)
-        for (u32 i = 0; i < DISK_IOS0 + IOSDISK_MAX; i++)
-            if (failed & (1u << i))
-                defer_write(i);
+    defer_writes(failed);
     return (drives ? failed | flush_drives(1) : failed) & asked;
 }
-
 
 /* frames the cache has borrowed: they count as free */
 u32 bc_borrowed(void) { return borrowed() / 8; }
@@ -1434,7 +1430,7 @@ int bc_room(u32 n)
 __attribute__((noinline)) struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
 {
     busy++;
-    struct bcb * r = bc_get_(dev, lba, ahead);
+    struct bcb *r = bc_get_(dev, lba, ahead);
     busy--;
     return r;
 }
@@ -1444,7 +1440,7 @@ int bc_cached(u32 dev, u32 lba) { return find(dev, lba) != NULL; }
 struct bcb *bc_new(u32 dev, u32 lba)
 {
     busy++;
-    struct bcb * r = bc_new_(dev, lba);
+    struct bcb *r = bc_new_(dev, lba);
     busy--;
     return r;
 }
