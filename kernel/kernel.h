@@ -610,6 +610,8 @@ void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vflat_available(void);
 void vflat_api(struct regs *r);
 int vflat_fault(uptr lin);
+int vbank_fault(uptr lin, struct regs *r);  /* the same for a window that the driver's code switches */
+int vbank_trap(struct regs *r);             /* a single step of vbank_fault's */
 int vflat_has(u32 lin, u32 bytes);          /* VFlatD's linear frame buffer */
 void vflat_fence(u32 page);                 /* page: a DOS program has the screen; 0: it is back */
 void vflat_reset(void);

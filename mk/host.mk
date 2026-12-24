@@ -22,6 +22,11 @@ $(B)/host/vflattest: tests/host/vflattest.c kernel/vflat.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
+# its programs run at addresses below 4 GiB, as the kernel's do
+$(B)/host/vbanktest: tests/host/vbanktest.c kernel/vflatbank.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -Wno-int-to-pointer-cast -no-pie -fno-pie -o $@ $<
+
 $(B)/host/cachetest: tests/host/cachetest.c kernel/bcache.c kernel/kfs.h kernel/kernel.h kernel/types.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
@@ -102,8 +107,9 @@ HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
-check-kernel: $(B)/host/vflattest $(B)/host/settingtest $(B)/host/cachetest $(B)/host/borrowtest $(B)/host/msdtest $(B)/host/shortwrite $(WRITEYIELD)
+check-kernel: $(B)/host/vflattest $(B)/host/vbanktest $(B)/host/settingtest $(B)/host/cachetest $(B)/host/borrowtest $(B)/host/msdtest $(B)/host/shortwrite $(WRITEYIELD)
 	$(B)/host/vflattest
+	$(B)/host/vbanktest
 	$(B)/host/settingtest
 	$(B)/host/cachetest
 	$(B)/host/borrowtest

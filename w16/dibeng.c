@@ -10,6 +10,8 @@
 #define D(f, o) arg_d(f, o)
 
 #define TYPE_DIBENG 0x5250          /* 'RP' */
+#define TYPE_DIB 0x4449             /* 'ID': a DIB in memory */
+#define DE_SELECTEDDIB 4
 #define DE_MINIDRIVER 0x0001
 #define DE_PALETTIZED 0x0002
 #define DE_565 0x0040
@@ -480,7 +482,23 @@ static u32 dib_enable(struct w16frame *f)
         memcpy(gi, initial_info, sizeof initial_info);
         return sizeof initial_info;
     }
+    /* EnableDevice: the header becomes that of a DIB of one 24-bit pixel,
+     * the engine's own, whatever it was. A driver may count on it and set
+     * only the fields that are its screen's (Matrox's MGA.DRV). */
+    struct dibengine *de = w16_lin(dev);
+    static struct { u8 before[16]; BITMAPINFOHEADER h; u32 bits; } one = { { 0 }, { sizeof(BITMAPINFOHEADER), 1, 1, 1, 24, 0, 4, 0, 0, 0, 0 }, 0 };
+    static segptr at;
+    if (!at) {
+        u16 sel = w16_sel_new((u32)&one, sizeof one - 1, 0);
+        at = sel ? SEGPTR(sel, sizeof one.before) : 0;
+    }
+    if (de && at) {
+        *de = (struct dibengine){ .type = TYPE_DIB, .width = 1, .height = 1, .widthbytes = 4, .planes = 1, .bpp = 24,
+                                  .delta = 4, .bitsoff = OFFOF(at) + sizeof one.h, .bitssel = SELOF(at),
+                                  .flags = DE_SELECTEDDIB, .version = 0x400, .bmi = at };
+    }
     screen_pdev = dev;
+    f->es = SELOF(dev);
     return 1;
 }
 
@@ -1375,7 +1393,15 @@ static u32 xlat(segptr p, int get)
     return 0;
 }
 
-static u32 dib_setxlat(struct w16frame *f) { return xlat(D(f, 0), 0); }
+/* It returns with ES = the screen PDEVICE's selector, as on Windows 98 SE.
+ * Matrox's MGA.DRV writes the PDEVICE through it next (win16-display.md). */
+static u32 dib_setxlat(struct w16frame *f)
+{
+    u32 r = xlat(D(f, 0), 0);
+    if (screen_pdev)
+        f->es = SELOF(screen_pdev);
+    return r;
+}
 static u32 dib_getxlat(struct w16frame *f) { return xlat(D(f, 0), 1); }
 static u32 dib_setxlat_ext(struct w16frame *f) { return xlat(D(f, 4), 0); }
 static u32 dib_getxlat_ext(struct w16frame *f) { return xlat(D(f, 4), 1); }

@@ -88,7 +88,7 @@ int dpmi_video_client(void) { return !DOSHOST && !handed_over(); }
  * installs the PTEs on first access. */
 u32 dpmi_video_reserve(u32 pages)
 {
-    if (!dpmi_video_client() || !pages || pages > 256)
+    if (!dpmi_video_client() || !pages || pages > 4096)
         return 0;
     int b = block_new();
     u32 lin = b < 0 ? 0 : shared_take(pages);

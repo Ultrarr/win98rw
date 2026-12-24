@@ -5,6 +5,16 @@
  * Specification: docs/cleanroom/vdd.md. */
 #include "vmmint.h"
 #include "vflat.h"
+
+/* a display driver's bank switch: EAX = bank; all other registers may change */
+static void vbank_call(const u8 *code, u32 bank)
+{
+    u32 a = bank, d;
+    __asm__ volatile("pushl %%ebx\n pushl %%esi\n pushl %%edi\n pushl %%ebp\n cld\n call *%%ecx\n"
+                     "popl %%ebp\n popl %%edi\n popl %%esi\n popl %%ebx\n cld"
+                     : "+a"(a), "=d"(d), "+c"(code) :: "memory", "cc");
+}
+#include "vflatbank.h"
 #include "../common/vidmode.h"
 
 #define NMINI 62                    /* dispatch entries of a Windows 98 mini-VDD */
@@ -385,6 +395,7 @@ void vdd_pm_api(struct regs *r)
     }
     case 0x86:                      /* VDD_PRE_MODE_CHANGE */
         vflat_invalidate();
+        vbank_stand_in(vbank.away);
         mini_call(MV_PRE_CRTC_MODE_CHANGE, &c, 0);
         break;
     case 0x87:                      /* VDD_POST_MODE_CHANGE */
@@ -469,15 +480,87 @@ void vdd_report(void)
     }
 }
 
-int vflat_available(void)
+/* a GD5429, whose banks we switch ourselves */
+static int vflat_gd5429(void)
 {
-    if (chip_id != 0x40 || !video_bytes || !dpmi_video_client())
+    if (chip_id != 0x40 || !video_bytes)
         return 0;
     u8 idx = inb(0x3d4);
     outb(0x3d4, 0x27);
     u8 id = inb(0x3d5);
     outb(0x3d4, idx);
     return (id & 0xfc) == 0x9c;
+}
+
+/* the device is there for every display driver, as on Windows 98 */
+int vflat_available(void)
+{
+    return dpmi_video_client();
+}
+
+/* a range of pages of the desktop's, and a selector for it */
+static u32 vflat_range(u32 pages, u16 *sel)
+{
+    u32 base = dpmi_video_reserve(pages);
+    if (base && !(*sel = dpmi_vxd_ldt_alloc(seg_desc(base, pages - 1, 0xf2, 0xc), 1, 0))) {
+        dpmi_unmap_shared(base);
+        base = 0;
+    }
+    return base;
+}
+
+static void vbank_reset(void)
+{
+    if (vbank.base) {
+        vbank_stand_in(0);
+        dpmi_unmap_shared(vbank.base);
+        dpmi_ldt_free(vbank.sel);
+        vbank.base = vbank.size = vbank.steps = 0;
+    }
+}
+
+/* A range of bytes behind a window of win bytes at phys, which CX bytes of
+ * 32-bit code at ES:DI switch to bank EAX */
+static int vflat_banked(struct regs *r, u32 bytes, u32 win, u32 phys)
+{
+    u32 pages = (bytes + 4095) >> 12, len = (u16)r->ecx;
+    u32 src = dpmi_sel_base((u16)r->es) + (dpmi_ss_big((u16)r->es) ? r->edi : (u16)r->edi);
+    if (!pages || bytes > 0x1000000 || !win || (win & 4095) || win > 0x10000 || (win & (win - 1)) || (phys & 4095) ||
+        !len || len > VBANK_CODE || mm_lin2phys(src) == 0xFFFFFFFFu || mm_lin2phys(src + len - 1) == 0xFFFFFFFFu)
+        return 0;
+    pages = (pages + (win >> 12) - 1) & ~((win >> 12) - 1);
+    if (vbank.base && vbank.size != pages << 12)
+        vbank_reset();
+    if (!vbank.ram) {
+        u32 ram = mm_reserve(VBANK_COPIES);
+        for (u32 i = 0; i < VBANK_COPIES; i++)
+            if (!ram || !mm_page_in(ram + i * 4096)) {
+                while (ram && i--)
+                    mm_page_out(ram + i * 4096);
+                return 0;
+            }
+        vbank.ram = ram;
+    }
+    if (!vbank.base) {
+        u32 base = vflat_range(pages, &vbank.sel);
+        if (!base)
+            return 0;
+        for (u32 i = 0; i < pages; i++)
+            if (!mm_ptes(base + i * 4096)) {
+                dpmi_unmap_shared(base);
+                dpmi_ldt_free(vbank.sel);
+                return 0;
+            }
+        vbank.base = base;
+        vbank.size = pages << 12;
+        kprintf("vdd: VFlatD %u KiB at %x, a window of %u KiB at %x\n", pages * 4, base, win >> 10, phys);
+    }
+    vbank_stand_in(vbank.away);
+    memcpy(vbank.code, (const void *)src, len);
+    vbank.code[len] = 0xC3;
+    vbank.bytes = win;
+    vbank.phys = phys;
+    return 1;
 }
 
 void vflat_reset(void)
@@ -488,6 +571,7 @@ void vflat_reset(void)
         memset(&vflat, 0, sizeof vflat);
         sched_hint.bank.base = 0;
     }
+    vbank_reset();
 }
 
 void vflat_api(struct regs *r)
@@ -499,27 +583,25 @@ void vflat_api(struct regs *r)
     }
     u32 pages = (u16)r->eax;
     if (vmm_trace)
-        kprintf("vdd: VFlatD fn=%x ax=%x cx=%x\n", (u16)r->edx, pages, (u16)r->ecx);
+        kprintf("vdd: VFlatD fn=%x eax=%x ebx=%x cx=%x esi=%x\n", (u16)r->edx, r->eax, r->ebx, (u16)r->ecx, r->esi);
     r->eflags &= ~EFL_CF;
     switch ((u16)r->edx) {
     case 0:                         /* Query: CIRRUSMM.DLL uses EDX for fpPrimary */
-        r->eax = 0x200;
-        r->ebx = vflat.sel;
-        r->ecx = vflat.size;
-        r->edx = vflat.base;
+        r->eax = vflat_gd5429() ? 0x200 : 0x400;
+        r->ebx = vbank.base ? vbank.sel : vflat.sel;
+        r->ecx = vbank.base ? vbank.size : vflat.size;
+        r->edx = vbank.base ? vbank.base : vflat.base;
         return;
     case 1:                         /* Get_Video_Base: AX is a page count */
-        if (!pages || pages > 256 || pages > video_bytes / 4096)
+        if (!pages || pages > 256 || pages > video_bytes / 4096 || !vflat_gd5429())
             break;
         if (!vflat.base) {
-            u32 base = dpmi_video_reserve(pages);
+            u32 base = vflat_range(pages, &vflat.sel);
             if (!base)
                 break;
-            vflat.sel = dpmi_vxd_ldt_alloc(seg_desc(base, pages - 1, 0xf2, 0xc), 1, 0);
-            if (!vflat.sel || !vflat_begin(base, pages)) {
+            if (!vflat_begin(base, pages)) {
                 dpmi_unmap_shared(base);
-                if (vflat.sel)
-                    dpmi_ldt_free(vflat.sel);
+                dpmi_ldt_free(vflat.sel);
                 vflat.sel = 0;
                 break;
             }
@@ -530,12 +612,18 @@ void vflat_api(struct regs *r)
         r->eax = vflat.sel;
         r->edx = vflat.base;
         return;
+    case 3:                         /* Create_Virtual_Frame_Buffer */
+        if (!vflat_banked(r, r->eax, r->ebx, r->esi))
+            break;
+        r->eax = vbank.sel;
+        r->edx = vbank.base;
+        return;
     case 2:
         vflat_reset();
         return;
     case 5:                         /* Begin/End_Linear_Access: always available */
     case 6:
-        if (vflat.base)
+        if (vflat.base || vbank.base)
             return;
         break;
     }
@@ -546,15 +634,35 @@ void vflat_api(struct regs *r)
 /* the range is in VFlatD's */
 int vflat_has(u32 lin, u32 bytes)
 {
-    return vflat.base && lin >= vflat.base && bytes <= vflat.size && lin - vflat.base <= vflat.size - bytes;
+    u32 base = vbank.base ? vbank.base : vflat.base, size = vbank.base ? vbank.size : vflat.size;
+    return base && lin >= base && bytes <= size && lin - base <= size - bytes;
 }
 
 void vflat_fence(u32 page)
 {
     vflat_stand_in(page);
+    vbank_stand_in(page);
 }
 
 int vflat_fault(uptr lin)
 {
     return vflat.base && dpmi_video_client() && vflat_map(lin);
+}
+
+int vbank_fault(uptr lin, struct regs *r)
+{
+    return vbank.base && dpmi_video_client() && vbank_map(lin, r);
+}
+
+/* The end of an instruction that needed copies. 1: nobody else waits for it */
+int vbank_trap(struct regs *r)
+{
+    u32 d6;
+    if (!vbank.steps && !vbank.ncopies)
+        return 0;
+    __asm__ volatile("mov %%dr6, %0" : "=r"(d6));
+    if (!(d6 & 0x4000) || !vbank_step(r))
+        return 0;
+    __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0x4000u));
+    return !(d6 & 0xF);             /* a watchpoint too: it goes on */
 }
