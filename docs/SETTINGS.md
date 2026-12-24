@@ -141,6 +141,7 @@ Set the following before `W32RUN`. They use the Win32 lookup described above.
 
 | Variable | Default | Effect |
 |---|---|---|
+| `W98RW_VBEBANK=1` | Off | GDI32 uses the 64 KiB bank window of VBE 1.2 on any card (`video.img` tests [DOS windows](structure/tests.md#windows-and-applications) with it). |
 | `W98RW_W16LOG=file` | Off | W16HOST enables tracing and appends Win16 calls to the named file. |
 | `W98RW_ACCEL_VLB=0` | Automatic | Disable [legacy local bus acceleration](testing/drivers.md#chip-drivers-on-the-laptops) while keeping PCI detection. |
 | `W98RW_ESCTRACE=1` | Off | Trace [display escapes and profile reads](testing/gart.md#agp-gart-on-86box) with `W98RW_TRACE` enabled. |

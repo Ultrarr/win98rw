@@ -647,7 +647,23 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
 static int plain_ink(const struct stroke *s)
 {
     int bypp = s->d->s->bpp >> 3;
-    return s->mask == 0xFFFFFFFF && bypp && bypp != 3;
+    return s->mask == 0xFFFFFFFF && bypp;
+}
+
+/* A rectangle for the chip? The GD5429 does not fill at 24 bits, and an upright
+ * line comes through many of its banks: line_banked has none of their faults. */
+static int straight(const struct surf *sf, int x0, int y0, int x1, int y1)
+{
+    if (x0 == x1)
+        return iabs(y1 - y0) > 8 && !(drv_banked && sf->is_screen && sf->bpp == 24);
+    return y0 == y1 && iabs(x1 - x0) > 8;
+}
+
+/* a rectangle for fill_rect, which has the raster operations: with three
+ * bytes a pixel an upright line is slower there */
+static int mixed_rect(const struct surf *sf, int x0, int y0, int x1, int y1)
+{
+    return y0 == y1 || (x0 == x1 && sf->bpp != 24);
 }
 
 /* thin for what most lines are: solid, short enough for
@@ -663,8 +679,8 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
     if (!plain_ink(s) || ((u32)(x0 + SMALL) | (u32)(y0 + SMALL) | (u32)(x1 + SMALL) | (u32)(y1 + SMALL)) >= 2 * SMALL)
         return 0;
     int dx = x1 - x0, dy = y1 - y0, n = imax(iabs(dx), iabs(dy));
-    if (s->keep && (!dx || !dy))
-        return 0;                       /* a rectangle: fill_rect has these raster operations */
+    if (s->keep && mixed_rect(sf, x0, y0, x1, y1))
+        return 0;
     const RECT *r = s->r;
     if (!r || !rc_in(r, x0, y0))
         r = s->r = gdi_hit(d, NULL, x0, y0);
@@ -693,11 +709,6 @@ static __attribute__((noinline)) int thin_plain(struct stroke *s, int x0, int y0
     return 1;
 }
 
-static int straight(int x0, int y0, int x1, int y1)     /* a rectangle for the chip */
-{
-    return x0 == x1 ? iabs(y1 - y0) > 8 : y0 == y1 && iabs(x1 - x0) > 8;
-}
-
 /* The same for the first segments of a polyline, on a surface in memory or
  * the screen of a banked card, up to one that does not lie in the visible rectangle of the first point
  * with both ends, or until it is the others' turn. How many are drawn;
@@ -705,7 +716,7 @@ static int straight(int x0, int y0, int x1, int y1)     /* a rectangle for the c
 static int poly_plain(struct stroke *s, const POINT *p, int n)
 {
     if (n < 2 || !s->d || s->failed || s->w != 1 || !plain_ink(s) ||
-        (on_chip(s->d->s) && straight(p[0].x, p[0].y, p[1].x, p[1].y)))
+        (on_chip(s->d->s) && straight(s->d->s, p[0].x, p[0].y, p[1].x, p[1].y)))
         return 0;
     struct bankwin b;
     int banked = s->d->s->is_screen && drv_banked && bank_open(&b, gdi_windows, s->d->s->bits, s->d->s->pitch);
@@ -728,10 +739,10 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
         if ((u32)x1 - (u32)left >= w || (u32)y1 - (u32)top >= h)
             break;
         if (x0 != x1 || y0 != y1) {
-            if (keep && (x0 == x1 || y0 == y1))
-                break;                  /* a rectangle */
+            if (keep && mixed_rect(sf, x0, y0, x1, y1))
+                break;
             if (banked) {
-                if (straight(x0, y0, x1, y1))
+                if (straight(sf, x0, y0, x1, y1))
                     break;              /* and no wait for it */
                 wait_chip(s);
                 if (keep)
@@ -744,6 +755,8 @@ static int poly_plain(struct stroke *s, const POINT *p, int n)
                 line_walk(bits, pitch, 4, v, x0, y0, x1, y1);
             else if (bypp == 1)
                 line_walk(bits, pitch, 1, v, x0, y0, x1, y1);
+            else if (bypp == 3)
+                line_walk(bits, pitch, 3, v, x0, y0, x1, y1);
             else
                 line_walk(bits, pitch, 2, v, x0, y0, x1, y1);
         }
@@ -968,6 +981,162 @@ static void thin_many(struct stroke *s, const struct area *a, int x0, int y0, in
     }
 }
 
+/* Pixels of a line that follow each other, all of them visible. A raster
+ * operation makes q & keep ^ v of a pixel q. */
+struct dots {
+    int bypp, every, more;              /* bytes to the next pixel, and with a step across */
+    u32 e, de, full;                    /* the step across is due when e, which grows by de, gets to full */
+    u32 v, keep, v2, keep2;             /* the pen, and the background between dashes */
+    u32 mask, at;                       /* the style, and the position in it, which moves by step */
+    int step, kind;
+};
+enum { DOTS_SOME = 1, DOTS_BOTH = 2, DOTS_MIX = 4 };   /* dashes, those with a background; a raster operation */
+
+static __attribute__((noinline)) void dots_on(const struct dots *o, u8 *p, int count)
+{
+    const int bypp = o->bypp, every = o->every, more = o->more;
+    const u32 de = o->de, full = o->full, v = o->v, keep = o->keep, mask = o->mask, step = (u32)o->step;
+    u32 e = o->e, at = o->at;
+#define STORE_u8(v, k) (*p = (u8)(v))
+#define STORE_u16(v, k) (*(u16 *)p = (u16)(v))
+#define STORE_u24(v, k) put24(p, v)
+#define STORE_u32(v, k) (*(u32 *)p = (v))
+#define MIX_u8(v, k) (*p = (u8)((*p & (k)) ^ (v)))
+#define MIX_u16(v, k) (*(u16 *)p = (u16)((*(u16 *)p & (k)) ^ (v)))
+#define MIX_u24(v, k) mix24(p, v, k)
+#define MIX_u32(v, k) (*(u32 *)p = (*(u32 *)p & (k)) ^ (v))
+#define ALL(PUT) PUT(v, keep)
+#define SOME(PUT) do { if (mask >> (at & 31) & 1) PUT(v, keep); at += step; } while (0)
+#define BOTH(PUT) do { if (mask >> (at & 31) & 1) PUT(v, keep); else PUT(o->v2, o->keep2); at += step; } while (0)
+#define WALK(WHICH, PUT)                                                \
+    for (;;) {                                                          \
+        WHICH(PUT);                                                     \
+        if (!--count)                                                   \
+            break;                                                      \
+        e += de;                                                        \
+        if (e >= full) { e -= full; p += more; }                        \
+        else p += every;                                                \
+    }
+#define ALL_DEPTHS(WHICH, PUT) do {                                     \
+        if (bypp == 1)                                                  \
+            WALK(WHICH, PUT##_u8)                                       \
+        else if (bypp == 2)                                             \
+            WALK(WHICH, PUT##_u16)                                      \
+        else if (bypp == 3)                                             \
+            WALK(WHICH, PUT##_u24)                                      \
+        else                                                            \
+            WALK(WHICH, PUT##_u32)                                      \
+    } while (0)
+    switch (o->kind) {
+    case 0: ALL_DEPTHS(ALL, STORE); break;
+    case DOTS_SOME: ALL_DEPTHS(SOME, STORE); break;
+    case DOTS_BOTH: ALL_DEPTHS(BOTH, STORE); break;
+    case DOTS_MIX: ALL_DEPTHS(ALL, MIX); break;
+    case DOTS_MIX | DOTS_SOME: ALL_DEPTHS(SOME, MIX); break;
+    default: ALL_DEPTHS(BOTH, MIX); break;
+    }
+#undef ALL_DEPTHS
+#undef WALK
+#undef BOTH
+#undef SOME
+#undef ALL
+#undef MIX_u8
+#undef MIX_u16
+#undef MIX_u24
+#undef MIX_u32
+#undef STORE_u8
+#undef STORE_u16
+#undef STORE_u24
+#undef STORE_u32
+}
+
+#define NEVER 0x7FFFFFFF
+
+/* how many of o's pixels it takes to step across c times, c > 0 */
+static int dots_steps(const struct dots *o, u32 e, u32 c)
+{
+    unsigned long long n = (unsigned long long)o->full * c - e - 1;     /* e < full */
+    u32 rest;
+    if ((u32)(n >> 32) >= o->de)
+        return NEVER;
+    u32 q = div_long((u32)(n >> 32), (u32)n, o->de, &rest);
+    return q < NEVER ? (int)q + 1 : NEVER;
+}
+
+/* Pixels to leave out from (x, y), which is in no rectangle, before the line
+ * can come into one: along x or y to the right, up or down */
+static int dots_skip(const struct dots *o, u32 e, const struct area *vis, int x, int y, int along, int up)
+{
+    int least = NEVER;
+    for (const RECT *r = vis->r; r < vis->r + vis->n; r++) {
+        int dx = r->left - x, dy = up ? y - r->bottom + 1 : r->top - y;
+        if (x >= r->right || (up ? y < r->top : y >= r->bottom))
+            continue;                   /* behind it */
+        int n = along ? dx : dy, across = along ? dy : dx;
+        if (n < least && across > 0)
+            n = imax(n, dots_steps(o, e, (u32)across));
+        least = imin(least, n);
+    }
+    return imax(least, 1);
+}
+
+/* The windows of a banked screen (bankwin.h) for such a line */
+struct dots_bank {
+    struct bankwin b;
+    int on, top, bottom;                /* the rows that they show from b.at or next on */
+    u32 origin, next;                   /* where row 0 is in VFlatD's range; where the windows are to go */
+};
+
+/* rows: how many below or above row y the line ends. As in line_banked,
+ * what VFlatD's windows show and what is not tall goes the usual way. */
+static void dots_bank_open(struct dots_bank *w, const struct surf *sf, int y, int up, int rows)
+{
+    int y0 = imax(up ? y - rows : y, 0), y1 = imin(up ? y : y + rows, sf->h - 1);
+    if (y0 > y1 || !bank_open(&w->b, gdi_windows, sf->bits, sf->pitch))
+        return;
+    w->origin = (u32)sf->bits - w->b.base;
+    u32 lo = w->origin + (u32)(y0 * sf->pitch), hi = w->origin + (u32)((y1 + 1) * sf->pitch) - 1;
+    w->on = hi - lo >= BANK_BOTH / 2 && !bank_shown(&w->b, lo, hi);
+    w->top = w->bottom = 0;
+}
+
+/* Windows that show row y, and more in the line's direction; *c is cut to
+ * the whole rows in them */
+static void dots_bank_row(struct dots_bank *w, int y, int up, RECT *c)
+{
+    if (y < w->top || y >= w->bottom) {
+        u32 pitch = w->b.pitch, step = bank_step(&w->b), off = w->origin + (u32)y * pitch, most = w->b.k->size - BANK_BOTH;
+        if (up) {
+            off = (off + pitch + step - 1) & ~(step - 1);
+            off = off > BANK_BOTH ? off - BANK_BOTH : 0;
+        } else {
+            off &= ~(step - 1);
+        }
+        w->next = off = off < most ? off : most;
+        w->top = off <= w->origin ? 0 : (int)((off - w->origin + pitch - 1) / pitch);
+        w->bottom = (int)((off + BANK_BOTH - w->origin) / pitch);
+    }
+    c->top = imax(c->top, w->top);
+    c->bottom = imin(c->bottom, w->bottom);
+}
+
+static inline void dots_draw(const struct dots *o, struct dots_bank *w, u8 *p, int n)
+{
+    if (!w->on) {
+        dots_on(o, p, n);
+        return;
+    }
+    irq_off();
+    u8 *first = bank_move(&w->b, w->next);
+    if (first)
+        p = first + ((u32)p - w->b.base);
+    else
+        irq_back(w->b.irq);
+    dots_on(o, p, n);
+    if (first)
+        irq_back(w->b.irq);
+}
+
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (s->t) {
@@ -1066,58 +1235,71 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
     int count = (int)(i1 - i0) + 1;
     struct dc *d = s->d;
     struct surf *sf = d->s;
-    const RECT *r = bands_hit(vis, NULL, x, y);
-    int copy = d->rop2 == R2_COPYPEN, bypp = sf->bpp / 8;
-    if (r && (copy || mask == 0xFFFFFFFF) && bypp && bypp != 3) {
-        /* all in one visible rectangle: a store per pixel, or for a raster
-         * operation, which is q & keep ^ flip then, a read as well */
-        int off = (int)fdiv(err + inc * (count - 1), den);
-        if (rc_in(r, x + px * (count - 1) + qx * off, y + py * (count - 1) + qy * off)) {
-            u8 *p = sf->bits + y * sf->pitch + x * bypp;
-            int every = py * sf->pitch + px * bypp, more = every + qy * sf->pitch + qx * bypp;
-            u32 v = s->fg, bg = s->bg, at = (u32)(thin_phase(K, n, flip, i0) + step * i0);
-#define WALK(T, PUT)                                                    \
-            for (;;) {                                                  \
-                PUT(T);                                                 \
-                if (!--count)                                           \
-                    break;                                              \
-                e += de;                                                \
-                if (e >= full) { e -= full; p += more; }                \
-                else p += every;                                        \
-            }
-#define SOLID(T) (*(T *)p = (T)v)
-#define COMBINED(T) (*(T *)p = (T)((*(T *)p & keep) ^ v))
-#define STYLED(T) (*(T *)p = (T)(at += (u32)step, mask >> ((at - (u32)step) & 31) & 1 ? v : bg))
-#define DASHES(T) do { if (mask >> (at & 31) & 1) *(T *)p = (T)v; at += (u32)step; } while (0)
-#define ALL_DEPTHS(PUT) do {                                            \
-                if (bypp == 1)                                          \
-                    WALK(u8, PUT)                                       \
-                else if (bypp == 2)                                     \
-                    WALK(u16, PUT)                                      \
-                else                                                    \
-                    WALK(u32, PUT)                                      \
-            } while (0)
-            if (!copy) {
-                u32 keep = s->keep;
-                v = s->flip;
-                ALL_DEPTHS(COMBINED);
-            } else if (mask == 0xFFFFFFFF)
-                ALL_DEPTHS(SOLID);
-            else if (s->opaque)
-                ALL_DEPTHS(STYLED);
-            else
-                ALL_DEPTHS(DASHES);
-#undef ALL_DEPTHS
-#undef DASHES
-#undef COMBINED
-#undef SOLID
-#undef STYLED
-#undef WALK
-            return;
-        }
-    }
+    const RECT *r = NULL, *in = NULL;   /* in: the rectangle that at counts for */
     u32 at = 0, all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp);
-    const RECT *in = NULL;              /* the rectangle that at counts for */
+    if (sf->bpp >= 8) {
+        /* As many pixels at once as lie in one visible rectangle, and in the
+         * windows of a banked screen */
+        struct dots o;
+        struct dots_bank w;
+        o.bypp = sf->bpp >> 3;
+        o.every = py * sf->pitch + px * o.bypp;
+        o.more = o.every + qy * sf->pitch + qx * o.bypp;
+        o.de = de;
+        o.full = full;
+        o.mask = mask;
+        o.step = step;
+        o.kind = mask == 0xFFFFFFFF ? 0 : s->opaque ? DOTS_BOTH : DOTS_SOME;
+        o.v = s->flip;
+        o.keep = s->keep;
+        o.v2 = rop2_apply(d->rop2, s->bg, 0) & all;
+        o.keep2 = (rop2_apply(d->rop2, s->bg, all) & all) ^ o.v2;
+        if (o.keep || (o.kind == DOTS_BOTH && o.keep2))     /* else no pixel has to be read */
+            o.kind |= DOTS_MIX;
+        int up = along ? falls : py < 0;
+        w.on = 0;
+        w.next = w.b.pitch = w.b.index = 0;
+        if (sf->is_screen && drv_banked && count * sf->pitch >= (int)BANK_BOTH / 2)    /* it may be tall */
+            dots_bank_open(&w, sf, y, up, along ? (int)fdiv(err + inc * (count - 1), den) : count - 1);
+        while (count) {
+            int m;                      /* so many pixels at once */
+            RECT c;
+            r = bands_hit(vis, r, x, y);
+            if (r) {
+                if (r != in) {
+                    in = r;
+                    at = (u32)(thin_phase(K, n, flip, i0) + step * i0);
+                }
+                c = *r;
+                if (w.on)
+                    dots_bank_row(&w, y, up, &c);
+                /* steps along and across that stay inside */
+                m = imin(count, along ? c.right - x : up ? y - c.top + 1 : c.bottom - y);
+                u32 across = (u32)(along ? up ? y - c.top + 1 : c.bottom - y : c.right - x);
+                /* a step is taken once a pixel at most */
+                if ((u32)m > across && (unsigned long long)de * (u32)(m - 1) + e >= (unsigned long long)full * across)
+                    m = dots_steps(&o, e, across);
+                o.e = e;
+                o.at = at;
+                dots_draw(&o, &w, sf->bits + y * sf->pitch + x * o.bypp, m);
+            } else {
+                m = imin(count, dots_skip(&o, e, vis, x, y, along, up));
+            }
+            if (!(count -= m))
+                break;
+            unsigned long long sum = (unsigned long long)de * (u32)m + e;
+            u32 over = sum < full ? 0 : div_long((u32)(sum >> 32), (u32)sum, full, &e);
+            if (!over)
+                e = (u32)sum;
+            x += px * m + qx * (int)over;
+            y += py * m + qy * (int)over;
+            at += (u32)(step * m);
+            i0 += m;
+        }
+        if (w.on)
+            bank_close(&w.b);
+        return;
+    }
     for (;; i0++) {
         r = bands_hit(vis, r, x, y);
         if (r && r != in) {
@@ -1127,10 +1309,7 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         int on = mask >> (at & 31) & 1;
         if (r && (on || s->opaque)) {
             u32 v = on ? s->fg : s->bg;
-            if (copy)
-                px_put(sf, x, y, v);
-            else
-                px_put(sf, x, y, rop2_apply(d->rop2, v, px_get(sf, x, y)) & all);
+            px_put(sf, x, y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(sf, x, y)) & all);
         }
         if (!--count)
             break;
@@ -1171,7 +1350,7 @@ void stroke_pixels(struct stroke *s, const POINT *p, int n)
         return;
     struct dc *d = s->d;
     struct surf *sf = d->s;
-    int bypp = sf->bpp >> 3, plain = s->mask == 0xFFFFFFFF && d->rop2 == R2_COPYPEN && bypp && bypp != 3;
+    int bypp = sf->bpp >> 3, plain = s->mask == 0xFFFFFFFF && d->rop2 == R2_COPYPEN && bypp;
     if (!plain) {
         for (int i = 0; i < n; i++)
             stroke_pixel(s, p[i].x, p[i].y);
@@ -1191,6 +1370,7 @@ void stroke_pixels(struct stroke *s, const POINT *p, int n)
         u8 *q = bits + y * pitch;
         if (bypp == 1) q[x] = (u8)v;
         else if (bypp == 2) ((u16 *)q)[x] = (u16)v;
+        else if (bypp == 3) put24(q + x * 3, v);
         else ((u32 *)q)[x] = v;
     }
 }
@@ -1505,7 +1685,7 @@ void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
     POINT p[2] = { { x0, y0 }, { x1, y1 } };
     if (s->w > 1)
         wide(s, x0, y0, x1, y1);
-    else if (!stroke_driver(s, p, 2) && (straight(x0, y0, x1, y1) || !thin_plain(s, x0, y0, x1, y1)))
+    else if (!stroke_driver(s, p, 2) && (straight(s->d->s, x0, y0, x1, y1) || !thin_plain(s, x0, y0, x1, y1)))
         thin(s, x0, y0, x1, y1);
 }
 

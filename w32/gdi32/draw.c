@@ -881,6 +881,7 @@ static void pattern_palette(struct dc *d, struct surf *p, const struct brush_dib
         }
         p->pal[i] = q;
     }
+    surf_colors(p);
 }
 
 /* The last few solid brushes as this screen or bitmap shows them: programs
@@ -931,6 +932,39 @@ static int brush_plain(struct dc *d, HBRUSH hb, u32 *v)
 
 /* Prepare the brush once per primitive. Its phase always comes from the
  * destination, even when the caller clips or reverses a scan line. */
+static u32 brush_number(void)
+{
+    static u32 last;
+    if (!++last)
+        last++;
+    return last;
+}
+
+/* The number of a hatch or a one-bit pattern, a, on a surface of more
+ * than 8 bits: the last one's if they look the same, so that a small picture
+ * finds what mix_line has made of it. */
+static u32 brush_known(const struct dc *d, const struct gobj *o, const struct brush_fill *f)
+{
+    static struct { u32 serial, text, bk, red, green; int bpp, x, y; } last;
+    static u32 number;
+    const struct surf *s = d->s;
+    const int x = d->org_x + f->x, y = d->org_y + f->y;
+    if (s->bpp <= 8)
+        return 0;
+    if (number && last.serial == o->serial && last.x == x && last.y == y && last.text == d->text && last.bk == d->bk &&
+        last.bpp == s->bpp && last.red == s->rmask && last.green == s->gmask)
+        return number;
+    last.serial = o->serial;
+    last.text = d->text;
+    last.bk = d->bk;
+    last.red = s->rmask;
+    last.green = s->gmask;
+    last.bpp = s->bpp;
+    last.x = x;
+    last.y = y;
+    return number = brush_number();
+}
+
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
 {
     struct gobj *o = obj_get(hb, O_BRUSH);
@@ -965,6 +999,7 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         for (int i = 0; i < 64; i++)
             f->tile[i] = rows[i >> 3] << (i & 7) & 0x80 ? f->solid : bk;
         f->dither = 8;
+        f->mixes = brush_known(d, o, f);
         return;
     }
     if (b->style == BS_PATTERN) {
@@ -972,6 +1007,8 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         if (bmp)
             f->pattern = bmp->u.bmp;
         f->bits = b->bits;
+        if (bmp && !b->dib && bmp->u.bmp->bpp == 1)
+            f->mixes = brush_known(d, o, f);
         if (bmp && b->dib && b->dib->use == DIB_PAL_COLORS && b->bits <= 8)
             pattern_palette(d, bmp->u.bmp, b->dib);
     } else if (b->style == BS_SOLID && d->s->bpp == 1) {
@@ -990,6 +1027,7 @@ void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f)
     prepare_brush(d, hb, f);
     if (o && o->u.brush.style == BS_HATCHED) {
         f->gaps = hatches[o->u.brush.hatch];
+        f->mixes = 0;
         f->dither = 8;
     }
 }
@@ -1151,6 +1189,7 @@ static void rop_bytes(u8 *q, const u8 *p, const u8 *s, int bytes, const struct r
 }
 
 #include "draw/mix.inc"
+#include "draw/mixcode.inc"
 
 /* n pixels from (x, y), all visible: the brush under an operation without
  * a source */
