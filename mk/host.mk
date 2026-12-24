@@ -75,7 +75,15 @@ $(eval $(call writeyield,1,-DK32_WRITE_PASS=1))
 # Exercise the actual WriteFile default without defining K32_WRITE_PASS.
 $(eval $(call writeyield,default,-DEXPECT_FINAL=1))
 
-HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls
+# The CRC commands of W98AGENT and of W98SYNC, cut out of their sources
+$(B)/host/linkcrc.inc: tests/host/linkcrc.py apps/w98agent/agent.c tools/w98sync/w98sync.c
+	@mkdir -p $(B)/host
+	python3 $< $@
+linkcrc = $(call hosttest_bin,linkcrc-$1,tests/host/linkcrc.c,-D$2 -Wno-unused-function -I$(B)/host,$(B)/host/linkcrc.inc)
+$(eval $(call linkcrc,agent,AGENT))
+$(eval $(call linkcrc,sync,SYNC))
+
+HOST_CHECKS := check-kernel check-gdi32 check-ddraw check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls check-link
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
@@ -99,6 +107,11 @@ check-drivers: $(B)/host/cfgtest $(B)/TESTVXD.VXD $(B)/host/drvinst
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
 	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest
+
+# The serial test link: the CRC commands, then w98link.py against an agent in memory
+check-link: $(B)/host/linkcrc-agent $(B)/host/linkcrc-sync
+	$(run_each)
+	$(call unittest,test_w98link)
 
 # Python: the checkers of the measurements and of the VxD stack lab
 # (tools/bench), the CI summary, the settings' translations and drvsurvey.py's

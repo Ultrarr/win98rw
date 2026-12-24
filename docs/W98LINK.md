@@ -87,9 +87,8 @@ DTR-DSR wires. The FTDI-compatible cables from the shop were clean at
 115200, which the link's CRC and retries absorb.
 
 On Linux, [w98link.py](../scripts/w98link.py) uses pyserial for a serial
-device or `unix:PATH` for QEMU's `-chardev socket`. Use a **new local path**
-for `get`. A failed download can truncate an existing file. See
-[Python download failures](#python-download-failures).
+device or `unix:PATH` for QEMU's `-chardev socket`. A failed `get`
+[leaves the local file as it was](#python-download-failures).
 
 ## Updating the disk
 
@@ -131,9 +130,8 @@ minutes, packed); later rounds move only what was rebuilt.
   ([DOSRUN.md](DOSRUN.md)). Up to 8 at once; `WAIT` gives the exit code
   once one ends.
 - **Files.** Whole paths on the win98rw side (`C:\TESTS\X.EXE`); data in
-  pieces of 1 KiB, or 4 KiB packed with LZ4 into 1 KiB. The C# client
-  checks the whole file's size and CRC-32 for `put` and `get`. The
-  ordinary Python commands check frames only.
+  pieces of 1 KiB, or 4 KiB packed with LZ4 into 1 KiB. Both
+  clients check the whole file's size and CRC-32 for `put` and `get`.
 - **Screenshots.** The desktop through GDI (`BitBlt` of the screen into
   a DIB section), 16 bits (RGB 555) or 24, packed with LZ4 in blocks of
   64 KiB. A DOS program in full screen is not on the desktop and is not
@@ -202,33 +200,32 @@ An error answer's payload is a Win32 error code (u32).
 
 ### Read errors during a file CRC
 
-[H32](plan/shell.md#h-desktop-tools) tracks the CRC command in
-[W98AGENT](../apps/w98agent/agent.c). In `do_crc`, a failed `ReadFile`
-ends the loop just like a successful zero-byte read. The agent sends
-a normal eight-byte reply for the prefix read so far. A standalone
-`crc` result can therefore describe only part of the file.
-
-At `d4efa3fa`, a host test of the handler with a simulated read fault
-on the first call returned success with size 0. A fault after one block
-returned success with size 32768, just like a complete 32768-byte file.
-Require an error reply with the original read error in both failure
-cases. Keep successful empty, one-block and multi-block files as
-controls. Repeat the ordinary transfer with `make test-serial`.
+[H32](plan/shell.md#h-desktop-tools): a read that fails while W98AGENT
+computes a file's CRC is answered with an error frame carrying that
+read's Win32 error, never with the size and CRC of the part before it.
+W98SYNC's CRC command does the same with the DOS error, and such a file
+does not go on its list. `make check-link` runs both programs' `do_crc`,
+cut out of their sources, on files of 0 to 100000 bytes in memory with
+every read failing in turn, the one that would find the end included.
+No real disk read error was tried in the guest.
 
 ### Python download failures
 
-[H33](plan/shell.md#h-desktop-tools) covers the standalone Python client.
-In `main`, `open(..., 'wb')` runs before `link.get`. At `d4efa3fa` a host
-test used a seven-byte temporary file and a substitute `Link.get` raising
-`AgentError`. The command returned 1 and the file was empty. Also,
-`Link.get` accepts a reply containing only the size even when bytes
-are outstanding. The [C# client](../tools/w98link/w98link.cs) checks the
-received file against the remote size and CRC before opening the destination.
+[H33](plan/shell.md#h-desktop-tools): `w98link.py get` takes a file only
+when as many bytes came as the agent says it has and the CRC command
+agrees. The bytes then go to a new file next to the local one, which
+replaces it once written, with the old file's permission bits. On any
+failure the local file stays as it was and the command returns 1. A file
+that grows while it is fetched is refused. A device such as `/dev/stdout`
+is written directly. `put` checks the size and CRC there too, but the
+file on the win98rw side is replaced from the first frame on.
 
-Test a read failure, a premature empty block, a size or CRC mismatch and
-a local write failure. Keep the original destination in each case. Verify
-successful empty and multi-block files too. Exercise ordinary `put` and
-`get` separately from the explicit CRC calls in `test` and `sync`.
+`make check-link` runs `get` and `put` against an agent in memory: whole
+files, empty ones included, a missing file, a failed read, an empty block
+too early, another size or CRC, a failed CRC command, a full disk and a
+refused rename. The [C# client](../tools/w98link/w98link.cs) checks the
+size and CRC before it opens the local file, but then writes over it in
+place: a full disk on that side can still damage the old copy.
 
 ### Serial integration
 
