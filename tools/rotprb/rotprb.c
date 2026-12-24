@@ -604,8 +604,85 @@ static void depths(HBITMAP b8)
                 wsprintfA(n, "bpp%d-%d-%d", bpp[k], few[i], s);
                 draw(n, &f, s);
             }
+        struct want f = { -300, 0, 0, 0, 0, 0, 1, 0 };
+        wsprintfA(n, "bpp%d-large", bpp[k]);
+        draw(n, &f, 0);
         SelectObject(dc, b8);
         DeleteObject(b);
+    }
+}
+
+/* Characters of more than 255 pixels: a part of the text is on the bitmap
+ * (docs/cleanroom/large-text.md) */
+static void large(void)
+{
+    static const short hs[] = { -230, -251, 256, -400, 700, -1000 }, es[] = { 0, 300, 900, 2000 };
+    static const short ws[][2] = { { -20, 200 }, { -60, 400 }, { -400, 20 }, { 300, 300 }, { -10, 3000 }, { -300, 2000 } };
+    static BYTE buf[70000];
+    static const INT dx[] = { 90, 60, 0, 120 };
+    MAT2 unit = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    char n[60];
+    for (int i = 0; i < COUNT(hs) + COUNT(ws); i++)
+        for (int k = 0; k < COUNT(es) * 4; k++) {
+            const int s = k & 3, e = es[k >> 2], wide = i - COUNT(hs), h = wide < 0 ? hs[i] : ws[wide][0], m = h < 0 ? -h : h;
+            struct want f = { h, wide < 0 ? 0 : ws[wide][1], e, e, s & 1 ? 700 : 400, s >> 1, s == 0, s == 3 };
+            if (wide >= 0 && s)
+                continue;
+            HFONT t = font(&f), o = SelectObject(dc, t);
+            metrics();
+            clear();
+            SetBkColor(dc, RGB(255, 0, 0));
+            SetBkMode(dc, s < 2 ? OPAQUE : TRANSPARENT);
+            SetTextAlign(dc, TA_BASELINE);
+            TextOutA(dc, W / 2 - (k & 7) * m / 9, H / 2 + (e == 2000 ? -m / 4 : m / 4), "CEiD", 4);
+            SetTextAlign(dc, 0);
+            SelectObject(dc, o);
+            DeleteObject(t);
+            wsprintfA(n, "large%dx%d-%d-%d", h, f.w, e, s);
+            done(n, 1);
+        }
+    for (int i = 0; i < 2; i++) {
+        struct want f = { i ? -600 : -300, 0, i ? 300 : 0, i ? 300 : 0, 0, 0, 0, 0 };
+        HFONT t = font(&f), o = SelectObject(dc, t);
+        for (int c = 0; c < 9; c++) {
+            RECT q = { 60, 90, 200, 230 };
+            GLYPHMETRICS g = { 0 };
+            SIZE z = { 0, 0 };
+            DWORD size;
+            int fit = 0, w[4] = { 0 };
+            clear();
+            SetBkMode(dc, OPAQUE);
+            SetBkColor(dc, RGB(255, 0, 0));
+            switch (c) {
+            case 0: ExtTextOutA(dc, 10, 10, ETO_CLIPPED, &q, "EiD", 3, NULL); break;
+            case 1: ExtTextOutA(dc, 10, 10, ETO_CLIPPED | ETO_OPAQUE, &q, "EiD", 3, dx); break;
+            case 2: SetBkMode(dc, TRANSPARENT); ExtTextOutA(dc, 10, 40, 0, NULL, "iEiD", 4, dx); break;
+            case 3: SetTextCharacterExtra(dc, -100); GetTextExtentPoint32A(dc, "EiD", 3, &z); TextOutA(dc, 10, 10, "EiD", 3); break;
+            case 4: GetTextExtentExPointA(dc, "EiD", 3, 400, &fit, w, &z); break;
+            case 5: case 6: case 7:
+                size = GetGlyphOutlineA(dc, 'E', c == 5 ? GGO_BITMAP : c == 6 ? GGO_NATIVE : GGO_METRICS, &g, sizeof buf, buf, &unit);
+                say("%d %dx%d at %d,%d inc %d,%d", (int)size, (int)g.gmBlackBoxX, (int)g.gmBlackBoxY, (int)g.gmptGlyphOrigin.x,
+                    (int)g.gmptGlyphOrigin.y, g.gmCellIncX, g.gmCellIncY);
+                if (c < 7 && size <= sizeof buf)
+                    say(" %08lx", crc(0, buf, (int)size));
+                break;
+            case 8:
+                for (int k = 0; k < 3; k++) {       /* a region of parts */
+                    HRGN rg = CreateRectRgn(20 + 90 * k, 30 + 50 * k, 80 + 90 * k, 180 + 50 * k);
+                    ExtSelectClipRgn(dc, rg, k ? RGN_OR : RGN_COPY);
+                    DeleteObject(rg);
+                }
+                TextOutA(dc, 10, 10, "ED", 2);
+                SelectClipRgn(dc, NULL);
+                break;
+            }
+            SetTextCharacterExtra(dc, 0);
+            say(" s%d,%d f%d %d,%d,%d", (int)z.cx, (int)z.cy, fit, w[0], w[1], w[2]);
+            wsprintfA(n, "largecall%d-%d", i, c);
+            done(n, 1);
+        }
+        SelectObject(dc, o);
+        DeleteObject(t);
     }
 }
 
@@ -643,6 +720,7 @@ void __stdcall start(void)
     raster();
     scales();
     replayed();
+    large();
     depths(b8);
     SelectObject(dc, old);
     DeleteObject(b8);

@@ -302,7 +302,7 @@ $(B)/PATHPRB.EXE: tools/pathprb/pathprb.c tools/pathprb/pathref.h
 $(B)/fontprb.h: tools/fontprb/mkfont.py tools/mkfon.py tools/mkcp.py
 	@mkdir -p $(B)
 	python3 $< > $@
-$(B)/FONTPRB.EXE: tools/fontprb/fontprb.c tools/fontprb/fontref.h $(B)/fontprb.h
+$(B)/FONTPRB.EXE: tools/fontprb/fontprb.c tools/fontprb/fontref.h $(B)/fontprb.h $(B)/rotprb.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -I$(B) \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
