@@ -46,53 +46,33 @@
 #include <windows.h>
 #include <shellapi.h>
 #include "dosprmptres.h"
+#define APP_STRINGS (IDS_DOS_LAST + 1)
+#include "../app.h"
 
-void *memset(void *d, int c, unsigned n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
+/* KERNEL32's functions for DOS windows (setup) */
+static DWORD (WINAPI *vm_create)(LPCSTR, LPCSTR);
+static DWORD (WINAPI *vm_screen)(DWORD, LPVOID, DWORD);
+static DWORD (WINAPI *vm_keys)(DWORD, const BYTE *, DWORD);
+static BOOL (WINAPI *vm_full)(DWORD, BOOL);
+static BOOL (WINAPI *vm_request_full)(DWORD);
+/* newer kernels only: NULL without */
+static BOOL (WINAPI *vm_mouse)(DWORD, int, int, DWORD, DWORD);
+static DWORD (WINAPI *vm_paste)(DWORD, const BYTE *, DWORD);
+static DWORD (WINAPI *vm_gfx)(DWORD, LPVOID, DWORD, BOOL);
+static BOOL (WINAPI *vm_vcpi)(DWORD, BOOL);
+static DWORD (WINAPI *vm_winreq)(DWORD, LPVOID, DWORD);
+static BOOL (WINAPI *vm_windone)(DWORD, DWORD, DWORD);
+static DWORD (WINAPI *vm_titles)(DWORD, LPVOID, DWORD);
+static DWORD (WINAPI *clip_get)(LPVOID, DWORD);
+static BOOL (WINAPI *clip_put)(LPCVOID, DWORD);
 
-void *memcpy(void *d, const void *s, unsigned n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-typedef DWORD (WINAPI *create_t)(LPCSTR, LPCSTR);
-typedef DWORD (WINAPI *screen_t)(DWORD, LPVOID, DWORD);
-typedef DWORD (WINAPI *keys_t)(DWORD, const BYTE *, DWORD);
-typedef BOOL (WINAPI *full_t)(DWORD, BOOL);
-typedef BOOL (WINAPI *req_t)(DWORD);
-typedef BOOL (WINAPI *mouse_t)(DWORD, int, int, DWORD, DWORD);
-typedef DWORD (WINAPI *paste_t)(DWORD, const BYTE *, DWORD);
-typedef DWORD (WINAPI *gfx_t)(DWORD, LPVOID, DWORD, BOOL);
-typedef BOOL (WINAPI *vcpi_t)(DWORD, BOOL);
-typedef DWORD (WINAPI *winreq_t)(DWORD, LPVOID, DWORD);
-typedef BOOL (WINAPI *windone_t)(DWORD, DWORD, DWORD);
-typedef DWORD (WINAPI *titles_t)(DWORD, LPVOID, DWORD);
-typedef DWORD (WINAPI *clipget_t)(LPVOID, DWORD);
-typedef BOOL (WINAPI *clipput_t)(LPCVOID, DWORD);
-
-static create_t vm_create;
-static screen_t vm_screen;
-static keys_t vm_keys;
-static full_t vm_full;
-static req_t vm_request_full;
-static mouse_t vm_mouse;            /* newer kernels only: NULL without */
-static paste_t vm_paste;
-static gfx_t vm_gfx;                /* newer kernels only: NULL without */
-static vcpi_t vm_vcpi;              /* newer kernels only: NULL without */
-static winreq_t vm_winreq;          /* newer kernels only: NULL without */
-static windone_t vm_windone;
-static titles_t vm_titles;          /* newer kernels only: NULL without */
-static clipget_t clip_get;          /* newer kernels only: NULL without */
-static clipput_t clip_put;
+static const struct { void *fn; const char *name; } vm_fns[] = {
+    { &vm_create, "W98RW_DosVmCreate" }, { &vm_screen, "W98RW_DosVmScreen" }, { &vm_keys, "W98RW_DosVmKeys" },
+    { &vm_full, "W98RW_DosVmFullScreen" }, { &vm_request_full, "W98RW_DosVmRequestFullScreen" },
+    { &vm_mouse, "W98RW_DosVmMouse" }, { &vm_paste, "W98RW_DosVmPaste" }, { &vm_gfx, "W98RW_DosVmGraphics" },
+    { &vm_vcpi, "W98RW_DosVmVcpi" }, { &vm_winreq, "W98RW_DosVmWinRequest" }, { &vm_windone, "W98RW_DosVmWinDone" },
+    { &vm_titles, "W98RW_DosVmTitles" }, { &clip_get, "W98RW_DosClipGet" }, { &clip_put, "W98RW_DosClipPut" },
+};
 
 #define MAXCOLS 132
 #define MAXROWS 60
@@ -147,11 +127,10 @@ static struct dw *D;                    /* the window being handled */
 
 static int cw = 8, ch = 16;             /* character cell in pixels */
 static HFONT font;
-static int test_mode;                   /* DOSPRMPT /T */
+static int test_mode;                   /* DOSPRMPT /T (selftest.h) */
 static int test_keys;                   /* /T /K: QEMU supplies the keystrokes for MOUSTEST */
 static int standalone;                  /* DOSPRMPT.EXE: quit with the last window */
 static int windows;                     /* open DOS windows */
-static HINSTANCE inst;                  /* the EXE, or the DLL (DllMain) */
 
 #define TIMER_POLL 1
 #define TIMER_BLINK 2
@@ -165,53 +144,13 @@ static const COLORREF vga[16] = {
     RGB(255, 85, 85), RGB(255, 85, 255), RGB(255, 255, 85), RGB(255, 255, 255),
 };
 
-static void e9(const char *s)
-{
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
+/* the text cell at x, y: its character, then its colours */
+static const BYTE *cell_of(int x, int y) { return scr + 16 + (y * cols + x) * 2; }
+static int is_text(void) { return have_screen && (scr[3] & 1); }
 
-static void test_fail(int n, const char *what)
+static int box(HWND owner, const char *text, UINT flags)
 {
-    char b[160];
-    if (D) {
-    wsprintfA(b, "DOSPRMPT: vm %d screen %d flags %x mode %x %dx%d\r\n", (int)vm, have_screen, scr[3], scr[0], scr[1], scr[2]);
-    e9(b);
-    for (int y = 0; have_screen && (scr[3] & 1) && y < rows; y++) {
-        int x = 0;
-        for (; x < cols && x < 80; x++) {
-            BYTE c = scr[16 + (y * cols + x) * 2];
-            b[x] = c >= ' ' && c < 0x7F ? (char)c : '.';
-        }
-        b[x] = '\r'; b[x + 1] = '\n'; b[x + 2] = 0;
-        e9(b);
-    }
-    }
-    wsprintfA(b, "DOSPRMPT: FAIL %d: %s\r\n", n, what);
-    e9(b);
-    ExitProcess((UINT)n);
-}
-
-/* ------------------------------------------------------------ strings */
-
-/* Our resource string in the user's language (from inst, so the DLL reads
- * its own), loaded once; def (English) when it is missing */
-static const char *str(UINT id, const char *def)
-{
-    static char pool[4096];
-    static int used;
-    static const char *s[IDS_DOS_LAST + 1];
-    if (id > IDS_DOS_LAST)
-        return def;
-    if (s[id])
-        return s[id];
-    int room = (int)sizeof pool - used;
-    int n = room > 2 ? LoadStringA(inst, id, pool + used, room) : 0;
-    if (n <= 0 || n >= room - 1)
-        return def;
-    s[id] = pool + used;
-    used += n + 1;
-    return s[id];
+    return MessageBoxA(owner, text, str(IDS_DOS_TITLE), flags);
 }
 
 /* ------------------------------------------------------------ MS-DOS mode */
@@ -267,15 +206,6 @@ static void dm_set(const char *prog, int on)
     RegCloseKey(k);
 }
 
-static const char *base_name(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            b = p + 1;
-    return b;
-}
-
 static void put(HANDLE f, const char *a, const char *b)
 {
     DWORD w;
@@ -289,7 +219,7 @@ static void put(HANDLE f, const char *a, const char *b)
  * shell to end; owner: the window for messages */
 static void dos_mode(HWND owner, const char *prog, const char *args)
 {
-    char win[MAX_PATH], bat[MAX_PATH], dir[MAX_PATH], sdir[MAX_PATH], full[MAX_PATH], sprog[MAX_PATH], line[600];
+    char win[MAX_PATH], bat[MAX_PATH], dir[MAX_PATH], full[MAX_PATH], sprog[MAX_PATH], line[600];
     if (!GetWindowsDirectoryA(win, sizeof win - 16))
         lstrcpyA(win, "C:\\WINDOWS");
     wsprintfA(bat, "%s\\DOSMODE.BAT", win);
@@ -302,7 +232,6 @@ static void dos_mode(HWND owner, const char *prog, const char *args)
     int n = lstrlenA(dir);
     if (n > 3 && dir[n - 1] == '\\')
         dir[n - 1] = 0;
-    lstrcpyA(sdir, dir);
     HANDLE f = CreateFileA(bat, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return;
@@ -310,10 +239,10 @@ static void dos_mode(HWND owner, const char *prog, const char *args)
     put(f, "REM MS-DOS mode (DOSPRMPT): AUTOEXEC.BAT runs this, then the desktop again", NULL);
     wsprintfA(line, "%s\\DOSMOUSE", win);
     put(f, line, NULL);
-    if (sdir[0] && sdir[1] == ':') {
-        wsprintfA(line, "%c:", sdir[0]);
+    if (dir[0] && dir[1] == ':') {
+        wsprintfA(line, "%c:", dir[0]);
         put(f, line, NULL);
-        put(f, "CD ", sdir);
+        put(f, "CD ", dir);
     }
     wsprintfA(line, "%s %s", sprog, args ? args : "");
     put(f, line, NULL);
@@ -327,8 +256,7 @@ static void dos_mode(HWND owner, const char *prog, const char *args)
     if (shell)
         PostMessageA(shell, RegisterWindowMessageA("W98RW_DosMode"), 0, 0);
     else
-        MessageBoxA(owner, str(IDS_DOS_MODE_NO_SHELL, "The program runs when the desktop is shut down (Start, Shut Down)."),
-                    str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONINFORMATION);
+        box(owner, str(IDS_DOS_MODE_NO_SHELL), MB_OK | MB_ICONINFORMATION);
 }
 
 /* the window's program got no VCPI (none in a DOS window) and soon ended:
@@ -340,7 +268,7 @@ static void vcpi_asked(void)
         return;
     d->f_vcpi = 1;
     if (test_mode) {
-        e9("DOSPRMPT: a program ended without VCPI in the window\r\n");
+        debug_out("DOSPRMPT: a program ended without VCPI in the window\r\n");
         vcpi_seen = 1;
         vm_vcpi(vm, FALSE);
         d->f_vcpi = 2;
@@ -349,11 +277,10 @@ static void vcpi_asked(void)
     char msg[700];
     int yes = 0;
     if (d->f_prog[0]) {
-        wsprintfA(msg, str(IDS_DOS_VCPI_ASK, "%s needs MS-DOS mode (VCPI). Run it without the desktop?"), base_name(d->f_prog));
-        yes = MessageBoxA(d->f_wnd, msg, str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_YESNO | MB_ICONQUESTION) == IDYES;
+        wsprintfA(msg, str(IDS_DOS_VCPI_ASK), base_name(d->f_prog));
+        yes = box(d->f_wnd, msg, MB_YESNO | MB_ICONQUESTION) == IDYES;
     } else {
-        MessageBoxA(d->f_wnd, str(IDS_DOS_VCPI_NO_PROG, "This program needs MS-DOS mode (VCPI)."),
-                    str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONINFORMATION);
+        box(d->f_wnd, str(IDS_DOS_VCPI_NO_PROG), MB_OK | MB_ICONINFORMATION);
     }
     D = d;                              /* the box's messages may have changed it */
     d->f_vcpi = 2;
@@ -419,15 +346,15 @@ static void wx_take(void)
     req[n] = 0;
     WORD flags = (WORD)(req[0] | req[1] << 8);
     char *prog = (char *)req + 2, *args = prog + lstrlenA(prog) + 1, *dir = args + lstrlenA(args) + 1;
-    DWORD err = 0, code = 0;
+    DWORD err = 0;
     HANDLE proc = NULL;
     static const int shows[4] = { SW_SHOWNORMAL, SW_SHOWMINNOACTIVE, SW_SHOWMAXIMIZED, SW_SHOWNORMAL };
     int show = shows[(flags >> 4) & 3];
     wx_seen = 1;
     if (test_mode) {
-        e9("DOSPRMPT: the VM starts a Windows program: ");
-        e9(prog);
-        e9("\r\n");
+        debug_out("DOSPRMPT: the VM starts a Windows program: ");
+        debug_out(prog);
+        debug_out("\r\n");
     }
     if ((scr[3] & 3) == 3 && vm_full)
         vm_full(vm, FALSE);             /* full screen in text: back to the desktop, where it starts */
@@ -437,9 +364,7 @@ static void wx_take(void)
         lstrcpynA(line, prog, sizeof line);
         char *file;
         const char *params = wx_split(line, &file);
-        HMODULE sh = LoadLibraryA("SHELL32.DLL");
-        BOOL (WINAPI *exec)(LPSHELLEXECUTEINFOA) =
-            sh ? (BOOL (WINAPI *)(LPSHELLEXECUTEINFOA))(void *)GetProcAddress(sh, "ShellExecuteExA") : NULL;
+        __typeof__(&ShellExecuteExA) exec = DLLFN("SHELL32.DLL", ShellExecuteExA);
         SHELLEXECUTEINFOA e;
         memset(&e, 0, sizeof e);
         e.cbSize = sizeof e;
@@ -457,17 +382,12 @@ static void wx_take(void)
             proc = e.hProcess;
     } else {
         static char cmd[400];
-        STARTUPINFOA si;
         PROCESS_INFORMATION pi;
-        memset(&si, 0, sizeof si);
-        si.cb = sizeof si;
         wsprintfA(cmd, *args ? "\"%s\" %s" : "\"%s\"", prog, args);
-        if (!CreateProcessA(prog, cmd, NULL, NULL, FALSE, 0, NULL, *dir ? dir : NULL, &si, &pi)) {
-            err = wx_error();
-        } else {
-            CloseHandle(pi.hThread);
+        if (spawn(prog, cmd, *dir ? dir : NULL, &pi))
             proc = pi.hProcess;
-        }
+        else
+            err = wx_error();
     }
     if (!err && (flags & WX_WAIT) && proc) {
         d->f_wx_proc = proc;            /* answered when it ends (wx_poll) */
@@ -475,10 +395,23 @@ static void wx_take(void)
     }
     if (proc)
         CloseHandle(proc);
-    vm_windone(vm, err, code);
+    vm_windone(vm, err, 0);
 }
 
 /* START /W: has its program ended? */
+static void wx_poll(void)
+{
+    struct dw *d = D;
+    if (!d->f_wx_proc || WaitForSingleObject(d->f_wx_proc, 0) != WAIT_OBJECT_0)
+        return;
+    DWORD code = 0;
+    GetExitCodeProcess(d->f_wx_proc, &code);
+    CloseHandle(d->f_wx_proc);
+    d->f_wx_proc = NULL;
+    if (vm)
+        vm_windone(vm, 0, code);
+}
+
 /* ------------------------------------------- the DOS programs' clipboard */
 
 /* DOS programs' INT 2Fh AX=17xxh clipboard lives in the kernel
@@ -575,19 +508,6 @@ static void clip_sync(HWND h)
     clip_from_dos(h);
     if (GetClipboardSequenceNumber() != clip_seq)
         clip_to_dos(h);
-}
-
-static void wx_poll(void)
-{
-    struct dw *d = D;
-    if (!d->f_wx_proc || WaitForSingleObject(d->f_wx_proc, 0) != WAIT_OBJECT_0)
-        return;
-    DWORD code = 0;
-    GetExitCodeProcess(d->f_wx_proc, &code);
-    CloseHandle(d->f_wx_proc);
-    d->f_wx_proc = NULL;
-    if (vm)
-        vm_windone(vm, 0, code);
 }
 
 /* ------------------------------------------------------------ keys */
@@ -688,31 +608,21 @@ static void keys_release_all(void)
  * Enter and a few signs of the US layout */
 static void type_text(const char *s)
 {
-    static const char row1[] = "1234567890-=", row2[] = "qwertyuiop[]",
-                      row3[] = "asdfghjkl;'", row4[] = "zxcvbnm,./";
+    /* by scan code; \1: a key that types nothing here */
+    static const char keys[] = "\1\1" "1234567890-=" "\1\1" "qwertyuiop[]" "\r\1" "asdfghjkl;'" "\1\1" "\\zxcvbnm,./" "\1\1\1 ";
     for (; *s; s++) {
-        char c = *s;
+        char c = *s >= 'A' && *s <= 'Z' ? (char)(*s + 32) : *s == ':' ? ';' : *s;
         BYTE sc = 0;
-        if (c >= 'A' && c <= 'Z')
-            c = (char)(c + 32);
-        for (int i = 0; row1[i] && !sc; i++) if (row1[i] == c) sc = (BYTE)(2 + i);
-        for (int i = 0; row2[i] && !sc; i++) if (row2[i] == c) sc = (BYTE)(0x10 + i);
-        for (int i = 0; row3[i] && !sc; i++) if (row3[i] == c) sc = (BYTE)(0x1E + i);
-        for (int i = 0; row4[i] && !sc; i++) if (row4[i] == c) sc = (BYTE)(0x2C + i);
-        if (c == ' ') sc = 0x39;
-        if (c == '\r') sc = 0x1C;
-        if (c == '\\') sc = 0x2B;
-        if (c == ':') {                 /* Shift+; */
+        while (keys[sc] && keys[sc] != c)
+            sc++;
+        if (!keys[sc])
+            continue;
+        if (*s == ':')                  /* Shift+; */
             put_code(0x2A);
-            put_code(0x27);
-            put_code(0xA7);
-            put_code(0xAA);
-            continue;
-        }
-        if (!sc)
-            continue;
         put_code(sc);
         put_code((BYTE)(sc | 0x80));
+        if (*s == ':')
+            put_code(0xAA);
     }
     flush_keys();
 }
@@ -733,28 +643,22 @@ static void fit_window(void)
 static void set_title(void)
 {
     int full = have_screen && (scr[3] & 2);
-    const char *def = full ? str(IDS_DOS_TITLE_FULL, "MS-DOS Prompt (full screen)") :
-                             str(IDS_DOS_TITLE, "MS-DOS Prompt");
+    const char *def = full ? str(IDS_DOS_TITLE_FULL) : str(IDS_DOS_TITLE);
     /* the titles its programs set (INT 2Fh AX=168Eh): "VM - program",
      * either alone, or ours */
     char t[128], w[128];
     DWORD n = vm && vm_titles ? vm_titles(vm, t, sizeof t - 1) : 0;
     D->f_title_gen = have_screen ? scr[12] : 0;
     if (n >= 2) {
-        const char *app = t, *vmt = t + lstrlenA(t) + 1;
-        int k = 0;
+        const char *app = t, *own = t + lstrlenA(t) + 1;    /* the program's, its VM's */
         t[n] = 0;
-        for (const char *p = *vmt ? vmt : app; *p && k < (int)sizeof w - 1; p++)
-            w[k++] = *p;
-        if (*vmt && *app) {
-            for (const char *p = " - "; *p && k < (int)sizeof w - 1; p++)
-                w[k++] = *p;
-            for (const char *p = app; *p && k < (int)sizeof w - 1; p++)
-                w[k++] = *p;
+        lstrcpynA(w, *own ? own : app, sizeof w);
+        if (*own && *app) {
+            lstrcpynA(w + lstrlenA(w), " - ", (int)sizeof w - lstrlenA(w));
+            lstrcpynA(w + lstrlenA(w), app, (int)sizeof w - lstrlenA(w));
         }
-        w[k] = 0;
-        if (k) {
-            OemToCharBuffA(w, w, (DWORD)k);
+        if (w[0]) {
+            OemToCharA(w, w);
             SetWindowTextA(main_wnd, w);
             return;
         }
@@ -857,7 +761,24 @@ static int vm_has_mouse(void)
     return vm && vm_mouse && have_screen && (scr[3] & 0x21) && !(scr[3] & 2) && (scr[11] & 1);
 }
 
-/* the marked block to the clipboard, as text (ANSI) and OEM text */
+/* g to the clipboard as f, with g2 as f2 (0: g alone); 0: it is busy, and
+ * they are freed */
+static int clip_set(UINT f, HGLOBAL g, UINT f2, HGLOBAL g2)
+{
+    if (!OpenClipboard(main_wnd)) {
+        GlobalFree(g);
+        if (f2)
+            GlobalFree(g2);
+        return 0;
+    }
+    EmptyClipboard();
+    SetClipboardData(f, g);
+    if (f2)
+        SetClipboardData(f2, g2);
+    CloseClipboard();
+    return 1;
+}
+
 /* the marked part of the picture to the clipboard, as a 256-colour DIB */
 static int copy_sel_gfx(void)
 {
@@ -882,22 +803,16 @@ static int copy_sel_gfx(void)
     for (int y = 0; y < h; y++)
         memcpy(bits + (h - 1 - y) * pitch, pic + (y0 + y) * D->f_gw + x0, (unsigned)w);
     GlobalUnlock(g);
-    if (!OpenClipboard(main_wnd)) {
-        GlobalFree(g);
-        return 0;
-    }
-    EmptyClipboard();
-    SetClipboardData(CF_DIB, g);
-    CloseClipboard();
-    return 1;
+    return clip_set(CF_DIB, g, 0, NULL);
 }
 
+/* the marked block to the clipboard, as text (ANSI) and OEM text */
 static int copy_sel(void)
 {
     int x0, y0, x1, y1;
     if (sel && gfx_mode)
         return copy_sel_gfx();
-    if (!sel || !have_screen || !(scr[3] & 1))
+    if (!sel || !is_text())
         return 0;
     sel_rect(&x0, &y0, &x1, &y1);
     DWORD size = (DWORD)((y1 - y0 + 1) * (x1 - x0 + 3) + 1);
@@ -912,7 +827,7 @@ static int copy_sel(void)
     for (int y = y0; y <= y1; y++) {
         int line = n;
         for (int x = x0; x <= x1; x++) {
-            BYTE c = scr[16 + (y * cols + x) * 2];
+            BYTE c = *cell_of(x, y);
             u[n++] = (char)(c ? c : ' ');
         }
         while (n > line && u[n - 1] == ' ')
@@ -927,16 +842,7 @@ static int copy_sel(void)
         memcpy(t, u, (unsigned)n + 1);
     GlobalUnlock(g);
     GlobalUnlock(o);
-    if (!OpenClipboard(main_wnd)) {
-        GlobalFree(g);
-        GlobalFree(o);
-        return 0;
-    }
-    EmptyClipboard();
-    SetClipboardData(CF_TEXT, g);
-    SetClipboardData(CF_OEMTEXT, o);
-    CloseClipboard();
-    return 1;
+    return clip_set(CF_TEXT, g, CF_OEMTEXT, o);
 }
 
 static void flush_paste(void)
@@ -1073,15 +979,13 @@ static void paint(HDC dc)
         return;
     }
     HGDIOBJ of = SelectObject(dc, font);
-    if (!have_screen || !(scr[3] & 1)) {
+    if (!is_text()) {
         RECT r;
         GetClientRect(main_wnd, &r);
         FillRect(dc, &r, GetStockObject(BLACK_BRUSH));
         SetTextColor(dc, vga[7]);
         SetBkColor(dc, vga[0]);
-        const char *m = !vm ? str(IDS_DOS_ENDED, "The DOS session has ended.") :
-                        (scr[3] & 0x10) ? str(IDS_DOS_NEEDS_FULL, "This program needs the full screen (Alt+Enter).") :
-                        str(IDS_DOS_RUNS_FULL, "The DOS session runs full screen. Alt+Enter brings it back.");
+        const char *m = str(!vm ? IDS_DOS_ENDED : (scr[3] & 0x10) ? IDS_DOS_NEEDS_FULL : IDS_DOS_RUNS_FULL);
         /* the window's font is the OEM one: the ANSI text in the OEM code page */
         char o[MAXCOLS];
         int n = lstrlenA(m);
@@ -1093,15 +997,15 @@ static void paint(HDC dc)
         SelectObject(dc, of);
         return;
     }
-    const BYTE *cell = scr + 16;
     char run[MAXCOLS];
     for (int y = 0; y < rows; y++) {
         int x = 0;
         while (x < cols) {
-            BYTE a = cell[(y * cols + x) * 2 + 1];
+            const BYTE *cell = cell_of(x, y);
+            BYTE a = cell[1];
             int n = 0;
-            while (x + n < cols && cell[(y * cols + x + n) * 2 + 1] == a) {
-                BYTE c = cell[(y * cols + x + n) * 2];
+            while (x + n < cols && cell[n * 2 + 1] == a) {
+                BYTE c = cell[n * 2];
                 run[n++] = (char)(c ? c : ' ');
             }
             SetTextColor(dc, vga[a & 15]);
@@ -1134,513 +1038,7 @@ static void paint(HDC dc)
     SelectObject(dc, of);
 }
 
-/* ------------------------------------------------------------ self-test */
-
-/* s anywhere on the screen, or (col0) at the start of a line */
-static int screen_has(const char *s, int col0)
-{
-    if (!have_screen || !(scr[3] & 1))
-        return 0;
-    int n = lstrlenA(s);
-    for (int y = 0; y < rows; y++)
-        for (int x = 0; x + n <= cols && (!col0 || !x); x++) {
-            int k = 0;
-            while (k < n && scr[16 + (y * cols + x + k) * 2] == (BYTE)s[k])
-                k++;
-            if (k == n)
-                return 1;
-        }
-    return 0;
-}
-
-/* Only full-screen DOS masks the yellow X on blue under the pointer. */
-static void check_mouse_cell(int code)
-{
-    const BYTE *p = scr + 16 + (12 * 80 + 40) * 2;
-    if (!(scr[3] & 1) || scr[0] != 3 || cols != 80 || rows != 25 ||
-        (scr[11] & 3) != 3 || p[0] != 'X' || p[1] != ((scr[3] & 2) ? 0x61 : 0x1E))
-        test_fail(code, "MOUSTEST cursor over X in mode 3");
-}
-
-/* a pixel of the window's picture (a DAC index); -1 outside */
-static int gfx_px(int x, int y)
-{
-    if (!gfx_mode || x < 0 || y < 0 || x >= D->f_gw || y >= D->f_gh)
-        return -1;
-    return D->f_gfx[16 + 768 + y * D->f_gw + x];
-}
-
-static int gfx_is(int mode, int w, int h)
-{
-    return gfx_mode && D->f_gfx[0] == mode && D->f_gw == w && D->f_gh == h;
-}
-
-static void gfx_check(int x, int y, int want, int code)
-{
-    int got = gfx_px(x, y);
-    if (got != want) {
-        char b[96];
-        wsprintfA(b, "DOSPRMPT: pixel %d, %d is %d, not %d\r\n", x, y, got, want);
-        e9(b);
-        test_fail(code, "a pixel of the picture in the window");
-    }
-}
-
-/* the picture of mode 12h as GFXTEST draws it (DAC indexes of the EGA
- * palette: colour 4 -> 4, 11 -> 3Bh, 9 -> 39h, 15 -> 3Fh, 13 -> 3Dh) */
-static void check_12h(int code)
-{
-    gfx_check(100, 5, 4, code);         /* set/reset */
-    gfx_check(100, 50, 0x3B, code);     /* XOR */
-    gfx_check(8, 200, 0x39, code);      /* write mode 2, bit mask F0h */
-    gfx_check(12, 200, 0, code);
-    gfx_check(100, 305, 4, code);       /* write mode 1 copy */
-    gfx_check(100, 150, 0, code);
-    gfx_check(639, 479, 0x3F, code);    /* BIOS pixel */
-    int yellow = 0;
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 8; x++)
-            yellow += gfx_px(x, y) == 0x3E;
-    if (yellow < 10)
-        test_fail(code, "the BIOS's 'B' in mode 12h");
-}
-
-/* the graphics part of the self-test (GFXTEST.COM): 1 when a step is done */
-static int gfx_step(int *step)
-{
-    switch (*step) {
-    case 20:                            /* mode 4 */
-        if (!gfx_is(4, 320, 200) || gfx_px(319, 199) != 0x15)
-            return 0;
-        gfx_check(0, 0, 0x17, 40);      /* B800:0 = E4h: colours 3, 2, 1, 0 */
-        gfx_check(1, 0, 0x15, 40);
-        gfx_check(2, 0, 0x13, 40);
-        gfx_check(3, 0, 0, 40);
-        gfx_check(10, 10, 0x17, 40);
-        if (D->f_sx != 2 || D->f_sy != 2)
-            test_fail(41, "320x200 is not shown at double size");
-        e9("DOSPRMPT: mode 4 in the window\r\n");
-        type_text(" ");
-        *step = 21;
-        return 1;
-    case 21:                            /* mode 13h */
-        if (!gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xAA || !(scr[11] & 1))
-            return 0;
-        gfx_check(300, 150, 1, 42);
-        for (int x = 20; x < 256; x += 47)
-            gfx_check(x, 10, x, 42);
-        gfx_check(100, 100, 0x37, 42);
-        if (D->f_gfx[16 + 3] != 63 || D->f_gfx[16 + 4] || D->f_gfx[16 + 7] != 63 || D->f_gfx[16 + 6])
-            test_fail(43, "the DAC in mode 13h");
-        {
-            int white = 0;
-            for (int y = 0; y < 8; y++)
-                for (int x = 0; x < 8; x++)
-                    white += gfx_px(x, y) == 15;
-            if (white < 8)
-                test_fail(44, "the BIOS's 'A' in mode 13h");
-        }
-        /* the mouse: picture pixel 160, 50 is 320, 50 for INT 33h */
-        vm_mouse(vm, 160, 50, 0, 0);
-        vm_mouse(vm, 160, 50, 1, 0);
-        vm_mouse(vm, 160, 50, 0, 0);
-        e9("DOSPRMPT: mode 13h in the window, clicked at 160, 50\r\n");
-        type_text(" ");
-        *step = 22;
-        return 1;
-    case 22:                            /* mode 12h */
-        if (!gfx_is(0x12, 640, 480) || gfx_px(0, 479) != 0x3D)
-            return 0;
-        check_12h(45);
-        e9("DOSPRMPT: mode 12h in the window\r\n");
-        if (!vm_request_full(vm))
-            test_fail(46, "full screen in mode 12h");
-        *step = 23;
-        return 1;
-    case 23:
-        if (!(scr[3] & 2))
-            return 0;
-        if (!vm_full(vm, FALSE))
-            test_fail(47, "back into the window in mode 12h");
-        *step = 24;
-        return 1;
-    case 24:
-        if ((scr[3] & 2) || !gfx_is(0x12, 640, 480) || GetForegroundWindow() != main_wnd)
-            return 0;
-        check_12h(48);                  /* through the card and back */
-        e9("DOSPRMPT: graphics full screen and back\r\n");
-        /* mark 16x16 pixels from 96, 0 (Shift: the program has no mouse
-         * now, but marking must work either way) and copy them */
-        SendMessageA(main_wnd, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, MAKELPARAM(96, 0));
-        SendMessageA(main_wnd, WM_MOUSEMOVE, MK_LBUTTON | MK_SHIFT, MAKELPARAM(111, 15));
-        SendMessageA(main_wnd, WM_LBUTTONUP, MK_SHIFT, MAKELPARAM(111, 15));
-        SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
-        SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
-        {
-            int ok = 0;
-            if (OpenClipboard(main_wnd)) {
-                HGLOBAL g = GetClipboardData(CF_DIB);
-                const BITMAPINFOHEADER *bh = g ? GlobalLock(g) : NULL;
-                if (bh) {
-                    const RGBQUAD *pal = (const RGBQUAD *)(bh + 1);
-                    const BYTE *bits = (const BYTE *)(pal + 256);
-                    ok = bh->biWidth == 16 && bh->biHeight == 16 && bh->biBitCount == 8 &&
-                         bits[0] == 4 && pal[4].rgbRed == 170 && !pal[4].rgbGreen && !pal[4].rgbBlue;
-                    GlobalUnlock(g);
-                }
-                CloseClipboard();
-            }
-            if (!ok || sel)
-                test_fail(49, "copying a block of the picture (CF_DIB)");
-        }
-        e9("DOSPRMPT: copied a block of the picture\r\n");
-        type_text(" ");
-        *step = 25;
-        return 1;
-    case 25:                            /* mode X */
-        if (!gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xAB)
-            return 0;
-        if (D->f_gfx[1] != 2)
-            test_fail(50, "mode X is not unchained");
-        gfx_check(5, 3, 0x2C, 50);
-        gfx_check(6, 3, 0x2D, 50);
-        gfx_check(4, 3, 0, 50);
-        e9("DOSPRMPT: mode X in the window\r\n");
-        type_text(" ");
-        *step = 27;
-        return 1;
-    }
-    return 0;
-}
-
-static void test_step(void)
-{
-    static int step, ticks;
-    static DWORD returned;
-    static const char *command;
-    static int sent;
-    ticks++;
-    /* DosVmKeys acknowledges scan bytes queued for IRQ 1, not characters
-     * read by COMMAND.COM. The BIOS holds only 15 characters. Wait for
-     * the root prompt and the echo of each short burst, including the
-     * last one before Enter. In particular, type IF only after START /W
-     * has returned and the next prompt is on the screen. */
-    if (command) {
-        if (ticks > 300)
-            test_fail(56, "the shell did not echo the typed command");
-        if (pend_n || !have_screen || !(scr[3] & 1) || scr[5] >= rows ||
-            scr[4] != 4 + sent || scr[4] >= cols)
-            return;
-        const BYTE *line = scr + 16 + 2 * scr[5] * cols;
-        if (line[2] != ':' || line[4] != '\\' || line[6] != '>')
-            return;
-        for (int i = 0; i < sent; i++)
-            if (line[2 * (4 + i)] != (BYTE)command[i])
-                return;
-        if (command[sent] == '\r') {
-            type_text("\r");
-            command += sent + 1;
-            sent = 0;
-            if (!*command)
-                command = NULL;
-        } else {
-            char part[9];
-            int n = 0;
-            while (n < 8 && command[sent] && command[sent] != '\r')
-                part[n++] = command[sent++];
-            part[n] = 0;
-            type_text(part);
-        }
-        return;
-    }
-    switch (step) {
-    case 0:                             /* the shell's prompt */
-        if (ticks == 1) {               /* the title: our string, any language */
-            char want[128], got[128];
-            if (LoadStringA(inst, IDS_DOS_TITLE, want, sizeof want) <= 0)
-                test_fail(8, "no string resources");
-            if (!GetWindowTextA(main_wnd, got, sizeof got) || lstrcmpA(want, got))
-                test_fail(9, "the window title is not the resource string");
-        }
-        if (screen_has(":\\>", 0)) {
-            command = "echo dosprompt ok\r";
-            step = 1, ticks = 0;
-            e9("DOSPRMPT: the shell runs in the window\r\n");
-        } else if (ticks > 300) {
-            test_fail(1, "no shell prompt in the window");
-        }
-        break;
-    case 1:
-        if (screen_has("dosprompt ok", 1) && !pend_n) {   /* ECHO's output line */
-            step = 10, ticks = 0;
-            e9("DOSPRMPT: typed keys run a command\r\n");
-            if (!vm_mouse || !vm_paste)
-                test_fail(11, "W98RW_DosVmMouse, W98RW_DosVmPaste");
-            command = "moustest /t\r";
-        } else if (ticks > 300) {
-            test_fail(2, "typed command did not run");
-        }
-        break;
-    case 10:                            /* MOUSTEST has the mouse, its cursor shows */
-        if (screen_has("MOUSTEST: READY", 1) && (scr[11] & 3) == 3 && !pend_n) {
-            check_mouse_cell(57);
-            if (!vm_has_mouse() || (!test_keys && !vm_request_full(vm)))
-                test_fail(58, "MOUSTEST full-screen request");
-            if (test_keys)
-                e9("DOSPRMPT: input dosfull\r\n");
-            step = 13, ticks = 0;
-        } else if (ticks > 300) {
-            test_fail(13, "MOUSTEST did not take the mouse");
-        }
-        break;
-    case 13:
-        if (scr[3] & 2) {
-            check_mouse_cell(59);
-            if (test_keys)
-                e9("DOSPRMPT: input dosmode\r\n");
-            else
-                type_text("f");
-            step = 14, ticks = 0;
-        } else if (ticks > 300) {
-            test_fail(60, "MOUSTEST did not go full screen");
-        }
-        break;
-    case 14:
-        if ((scr[3] & 2) && screen_has("MOUSTEST: FULL", 1)) {
-            check_mouse_cell(61);
-            if (test_keys && ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_MENU)) & 0x8000))
-                test_fail(69, "Alt or Enter still down in full screen");
-            if (test_keys)
-                e9("DOSPRMPT: input dosback\r\n");
-            else if (!vm_full(vm, FALSE))
-                test_fail(62, "MOUSTEST back into the window");
-            step = 15, ticks = 0;
-        } else if (ticks > 300) {
-            test_fail(63, "MOUSTEST did not finish the full-screen mode set");
-        }
-        break;
-    case 15:
-    case 16:
-        if (!(scr[3] & 2) && GetForegroundWindow() == main_wnd) {
-            if (test_keys) {
-                /* A repeated Enter can take the screen back after a brief
-                 * return. Wait past even the longest keyboard delay. */
-                if (step == 15) {
-                    returned = GetTickCount();
-                    step = 16;
-                }
-                if (GetTickCount() - returned < 1200)
-                    break;
-                if ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_MENU)) & 0x8000)
-                    test_fail(67, "Alt or Enter still down after Alt+Enter");
-                e9("DOSPRMPT: Alt+Enter round trip: PASS\r\n");
-            }
-            check_mouse_cell(64);
-            if (test_keys)
-                e9("DOSPRMPT: input dosread\r\n");
-            else
-                type_text("r");
-            step = 17, ticks = 0;
-        } else if (step == 16) {
-            test_fail(66, "MOUSTEST lost the window after Alt+Enter");
-        } else if (ticks > 300) {
-            test_fail(65, "MOUSTEST did not return to the foreground");
-        }
-        break;
-    case 17:                            /* DOS has sampled B800h before the mouse moves */
-        if (screen_has("MOUSTEST: BACK 1E58 6158 1E58", 1)) {
-            DWORD cell = (DWORD)(cw | ch << 8);
-            int x = 10 * cw + cw / 2, y = 5 * ch + ch / 2;
-            if (!vm_has_mouse())
-                test_fail(12, "the window does not give the mouse to the program");
-            vm_mouse(vm, x, y, 0, cell);
-            vm_mouse(vm, x, y, 1, cell);
-            vm_mouse(vm, x, y, 0, cell);
-            vm_mouse(vm, x, y, 1u << 8, cell);
-            e9("DOSPRMPT: MOUSTEST has the mouse, clicked at 10, 5\r\n");
-            step = 11, ticks = 0;
-        } else if (ticks > 300) {
-            test_fail(68, "MOUSTEST did not verify the windowed cell");
-        }
-        break;
-    case 11:
-        if (screen_has("MOUSTEST: PASS", 1) && !(scr[11] & 1)) {
-            /* mark "dosprompt ok" with the mouse and copy it (right button) */
-            int y = 0;
-            while (y < rows && !(scr[16 + y * cols * 2] == 'd' && scr[16 + (y * cols + 1) * 2] == 'o'))
-                y++;
-            if (y == rows)
-                test_fail(14, "no line to mark");
-            SendMessageA(main_wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(1, y * ch + 1));
-            SendMessageA(main_wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(11 * cw + 1, y * ch + ch - 1));
-            SendMessageA(main_wnd, WM_LBUTTONUP, 0, MAKELPARAM(11 * cw + 1, y * ch + ch - 1));
-            SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
-            SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
-            int ok = 0;
-            if (OpenClipboard(main_wnd)) {
-                HGLOBAL g = GetClipboardData(CF_TEXT);
-                const char *t = g ? GlobalLock(g) : NULL;
-                ok = t && !lstrcmpA(t, "dosprompt ok");
-                if (t)
-                    GlobalUnlock(g);
-                CloseClipboard();
-            }
-            if (!ok || sel)
-                test_fail(15, "marking with the mouse did not copy \"dosprompt ok\"");
-            e9("DOSPRMPT: marked and copied a line with the mouse\r\n");
-            /* paste a command: the right button with nothing marked */
-            static const char cmd[] = "echo pasted ok\r\n";
-            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, sizeof cmd);
-            char *t = g ? GlobalLock(g) : NULL;
-            if (!t || !OpenClipboard(main_wnd))
-                test_fail(16, "clipboard");
-            memcpy(t, cmd, sizeof cmd);
-            GlobalUnlock(g);
-            EmptyClipboard();
-            SetClipboardData(CF_TEXT, g);
-            CloseClipboard();
-            SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
-            SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
-            step = 12, ticks = 0;
-        } else if (ticks > 300) {
-            test_fail(17, "MOUSTEST did not pass, or kept the mouse after it ended");
-        }
-        break;
-    case 12:
-        if (screen_has("pasted ok", 1) && !paste_n) {
-            e9("DOSPRMPT: pasted a command\r\n");
-            step = 20, ticks = 0;
-            if (!vm_gfx)
-                test_fail(19, "W98RW_DosVmGraphics");
-            command = "gfxtest /t\r";
-        } else if (ticks > 300) {
-            test_fail(18, "the pasted command did not run");
-        }
-        break;
-    case 20: case 21: case 22: case 23: case 24: case 25: case 26:
-        if (gfx_step(&step))
-            ticks = 0;
-        else if (ticks > 400)
-            test_fail(30 + step - 20, "graphics in the window (GFXTEST)");
-        break;
-    case 27:                            /* GFXTEST is back in text mode */
-        if (screen_has("GFXTEST: PASS", 1) && !(scr[3] & 0x20) && !D->f_shown_gfx) {
-            e9("DOSPRMPT: GFXTEST ran in the window\r\n");
-            step = 28, ticks = 0;
-            command = "cls\rdpmitest /t\r";
-        } else if (ticks > 300) {
-            test_fail(37, "GFXTEST did not pass in the window");
-        }
-        break;
-    case 28:                            /* a DPMI client in the window, next to the desktop's */
-        if (screen_has("DPMITEST: PASS", 1) && screen_has("In a DOS VM with a host", 1) && !pend_n) {
-            e9("DOSPRMPT: DPMITEST ran in the window\r\n");
-            step = 29, ticks = 0;
-            command = "cls\rc:\\w4g\\w4gtest\r";
-        } else if (ticks > 400) {
-            test_fail(38, "DPMITEST did not pass in the window");
-        }
-        break;
-    case 29:                            /* a DOS/4GW program (WMAKE) in the window */
-        if (screen_has("W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS", 1) && !pend_n) {
-            e9("DOSPRMPT: a DOS/4GW program ran in the window\r\n");
-            step = 30, ticks = 0;
-            if (!vm_vcpi)
-                test_fail(40, "W98RW_DosVmVcpi");
-            command = "cls\rvcpitest /t /w\r";
-        } else if (ticks > 600) {
-            test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
-        }
-        break;
-    case 30:                            /* VCPI asked for in the window: no at once, the offer after */
-        if (screen_has("VCPITEST: no VCPI in a DOS window: PASS", 1) && vcpi_seen && !pend_n) {
-            e9("DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered\r\n");
-            step = 31, ticks = 0;
-            if (!vm_winreq || !vm_windone)
-                test_fail(51, "W98RW_DosVmWinRequest");
-            command = "cls\rwinxtest /t\r";
-        } else if (ticks > 300) {
-            test_fail(41, "VCPITEST /W: no VCPI answer, or no MS-DOS mode offer after it");
-        }
-        break;
-    case 31:                            /* Windows programs from the window's VM */
-        if (screen_has("WINXTEST: PASS", 1) && wx_seen && !pend_n) {
-            e9("DOSPRMPT: WINXTEST started Windows programs from the window\r\n");
-            step = 32, ticks = 0;
-            command = "cls\rstart /w winxw exit 7\rif errorlevel 7 echo start-w-ok\r";
-        } else if (ticks > 600) {
-            test_fail(52, "WINXTEST did not pass in the window");
-        }
-        break;
-    case 32:                            /* START.COM by a name: found, waited for, its exit code */
-        if (screen_has("start-w-ok", 1) && !pend_n) {
-            e9("DOSPRMPT: START /W waited for a Windows program\r\n");
-            step = 33, ticks = 0;
-            if (!clip_get || !clip_put)
-                test_fail(55, "W98RW_DosClipGet, W98RW_DosClipPut");
-            static const char w2d[] = "win-to-dos";
-            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, sizeof w2d);
-            char *t = g ? GlobalLock(g) : NULL;
-            if (!t || !OpenClipboard(main_wnd))
-                test_fail(16, "clipboard");
-            memcpy(t, w2d, sizeof w2d);
-            GlobalUnlock(g);
-            EmptyClipboard();
-            SetClipboardData(CF_TEXT, g);
-            CloseClipboard();
-            command = "cls\rcliptest /t\r";
-        } else if (ticks > 400) {
-            test_fail(53, "START /W WINXW EXIT 7 did not set ERRORLEVEL 7");
-        }
-        break;
-    case 33: {                          /* the clipboard of DOS programs, both ways */
-        int ok = 0;
-        if (screen_has("CLIPTEST: PASS", 1) && OpenClipboard(main_wnd)) {
-            HGLOBAL g = GetClipboardData(CF_TEXT);
-            const char *t = g ? GlobalLock(g) : NULL;
-            ok = t && !lstrcmpA(t, "dos-to-win");
-            if (t)
-                GlobalUnlock(g);
-            CloseClipboard();
-        }
-        if (ok && !pend_n) {
-            e9("DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop\r\n");
-            step = 2, ticks = 0;
-            if (!vm_request_full(vm))
-                test_fail(3, "W98RW_DosVmRequestFullScreen");
-        } else if (ticks > 500) {
-            test_fail(54, "CLIPTEST did not pass, or its text did not reach the desktop's clipboard");
-        }
-        break;
-    }
-    case 2:                             /* USER32 puts it full screen */
-        if (scr[3] & 2) {
-            step = 3, ticks = 0;
-            if (!vm_full(vm, FALSE))
-                test_fail(5, "back into the window");
-        } else if (ticks > 300) {
-            test_fail(4, "Alt+Enter request did not go full screen");
-        }
-        break;
-    case 3:
-        if (!(scr[3] & 2) && GetForegroundWindow() == main_wnd) {
-            e9("DOSPRMPT: full screen and back into the window\r\n");
-            command = "exit\r";
-            step = 4, ticks = 0;
-        } else if (ticks > 300) {
-            test_fail(6, "the window did not get the screen back");
-        }
-        break;
-    case 4:
-        if (!vm) {
-            e9("DOSPRMPT: PASS\r\n");
-            step = 5;
-        } else if (ticks > 300) {
-            test_fail(7, "EXIT did not end the VM");
-        }
-        break;
-    }
-}
+#include "selftest.h"
 
 /* ------------------------------------------------------------ window */
 
@@ -1751,8 +1149,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         break;
     case WM_CLOSE:
         if (vm && !test_mode) {
-            if (MessageBoxA(h, str(IDS_DOS_STILL_RUNNING, "The DOS session is still running. Type EXIT in it to end it?"),
-                            str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_YESNO | MB_ICONQUESTION) == IDYES)
+            if (box(h, str(IDS_DOS_STILL_RUNNING), MB_YESNO | MB_ICONQUESTION) == IDYES)
                 type_text("\rexit\r");
             return 0;
         }
@@ -1797,23 +1194,10 @@ static int setup(void)
     if (done)
         return done > 0;
     done = -1;
-    HMODULE k32 = GetModuleHandleA("KERNEL32.DLL");
-    vm_create = (create_t)GetProcAddress(k32, "W98RW_DosVmCreate");
-    vm_screen = (screen_t)GetProcAddress(k32, "W98RW_DosVmScreen");
-    vm_keys = (keys_t)GetProcAddress(k32, "W98RW_DosVmKeys");
-    vm_full = (full_t)GetProcAddress(k32, "W98RW_DosVmFullScreen");
-    vm_request_full = (req_t)GetProcAddress(k32, "W98RW_DosVmRequestFullScreen");
+    for (unsigned i = 0; i < sizeof vm_fns / sizeof *vm_fns; i++)
+        *(void **)vm_fns[i].fn = dll_fn("KERNEL32.DLL", vm_fns[i].name);
     if (!vm_create || !vm_screen || !vm_keys || !vm_full || !vm_request_full)
         return 0;
-    vm_mouse = (mouse_t)GetProcAddress(k32, "W98RW_DosVmMouse");
-    vm_paste = (paste_t)GetProcAddress(k32, "W98RW_DosVmPaste");
-    vm_gfx = (gfx_t)GetProcAddress(k32, "W98RW_DosVmGraphics");
-    vm_vcpi = (vcpi_t)GetProcAddress(k32, "W98RW_DosVmVcpi");
-    vm_winreq = (winreq_t)GetProcAddress(k32, "W98RW_DosVmWinRequest");
-    vm_windone = (windone_t)GetProcAddress(k32, "W98RW_DosVmWinDone");
-    vm_titles = (titles_t)GetProcAddress(k32, "W98RW_DosVmTitles");
-    clip_get = (clipget_t)GetProcAddress(k32, "W98RW_DosClipGet");
-    clip_put = (clipput_t)GetProcAddress(k32, "W98RW_DosClipPut");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);
@@ -1863,8 +1247,8 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
     }
     if (prog[0] && !test_mode && dm_get(prog)) {    /* set to run in MS-DOS mode */
         char msg[700];
-        wsprintfA(msg, str(IDS_DOS_MODE_ASK, "%s is set to run in MS-DOS mode. Continue?"), base_name(prog));
-        if (MessageBoxA(NULL, msg, str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        wsprintfA(msg, str(IDS_DOS_MODE_ASK), base_name(prog));
+        if (box(NULL, msg, MB_YESNO | MB_ICONQUESTION) == IDYES) {
             dos_mode(NULL, prog, pargs);
             went_dos = 1;
             return NULL;
@@ -1881,7 +1265,7 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r = { 0, 0, d->f_cols * cw, d->f_rows * ch };
     AdjustWindowRect(&r, style, FALSE);
-    HWND h = CreateWindowExA(0, "W98RW_DosPrompt", str(IDS_DOS_TITLE, "MS-DOS Prompt"), style,
+    HWND h = CreateWindowExA(0, "W98RW_DosPrompt", str(IDS_DOS_TITLE), style,
                              CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
                              NULL, NULL, inst, NULL);
     if (!h) {
@@ -1902,7 +1286,7 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
         if (sm) {
             AppendMenuA(sm, MF_SEPARATOR, 0, NULL);
             AppendMenuA(sm, MF_STRING | (dm_get(prog) ? MF_CHECKED : 0), IDM_DOSMODE,
-                        str(IDS_DOS_MODE_ITEM, "MS-DOS mode (without the desktop)"));
+                        str(IDS_DOS_MODE_ITEM));
         }
     }
     ShowWindow(h, SW_SHOW);
@@ -1941,9 +1325,7 @@ void __stdcall start(void)
             ExitProcess(0);             /* the desktop ends for the program */
         if (test_mode)
             test_fail(10, "DosPromptOpen");
-        MessageBoxA(NULL, setup() ? str(IDS_DOS_CANNOT_START, "Could not start a DOS session.") :
-                                    str(IDS_DOS_NEEDS_W98RW, "MS-DOS Prompt needs win98rw."),
-                    str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONSTOP);
+        box(NULL, str(setup() ? IDS_DOS_CANNOT_START : IDS_DOS_NEEDS_W98RW), MB_OK | MB_ICONSTOP);
         ExitProcess(1);
     }
     MSG m;

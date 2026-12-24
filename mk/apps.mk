@@ -4,7 +4,7 @@
 $(B)/fm.res.o: apps/fm/fm.rc apps/fm/fmres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
-$(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h $(B)/fm.res.o
+$(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h apps/app.h $(B)/fm.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
@@ -13,7 +13,7 @@ $(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h $(B)/fm.res.o
 		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/fm.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
 # W98AGENT.EXE, the test agent on the kernel's serial port (docs/W98LINK.md)
-$(B)/W98AGENT.EXE: apps/w98agent/agent.c common/lz4.c common/lz4.h common/vendor/serial.h
+$(B)/W98AGENT.EXE: apps/w98agent/agent.c apps/app.h common/lz4.c common/lz4.h common/vendor/serial.h
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
@@ -81,7 +81,7 @@ $(B)/shell.res.o: shell/shell.rc shell/shellres.h $(ICONS)
 $(B)/SHELL.INI: shell/SHELL.INI
 	@mkdir -p $(B)
 	cp $< $@
-$(B)/SHELL.EXE: shell/shell.c shell/shellres.h apps/dosprmpt/dosprmptres.h $(B)/shell.res.o | $(B)/SHELL.INI
+$(B)/SHELL.EXE: shell/shell.c shell/selftest.h shell/shellres.h apps/app.h apps/dosprmpt/dosprmptres.h $(B)/shell.res.o | $(B)/SHELL.INI
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -s -nostdlib \
 		-ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -e _start@0 \
@@ -93,7 +93,7 @@ $(B)/SHELL.EXE: shell/shell.c shell/shellres.h apps/dosprmpt/dosprmptres.h $(B)/
 $(B)/dosprmpt.res.o: apps/dosprmpt/dosprmpt.rc apps/dosprmpt/dosprmptres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
-$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
+$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/selftest.h apps/dosprmpt/dosprmptres.h apps/app.h $(B)/dosprmpt.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
@@ -103,7 +103,7 @@ $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 
 # The same as a DLL for the desktop shell. DosPromptOpen(cmd) opens a DOS
 # window in the calling program.
-$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
+$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/selftest.h apps/dosprmpt/dosprmptres.h apps/app.h $(B)/dosprmpt.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-DDOSPRMPT_DLL -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \

@@ -20,6 +20,7 @@
  * on the debug console). No C runtime: KERNEL32, USER32, GDI32.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../app.h"
 #include "../../common/lz4.h"
 #include "../../common/vendor/serial.h"
 
@@ -38,23 +39,6 @@ enum {
     T_ERROR = 0xFF,
 };
 
-void *memset(void *d, int c, unsigned n)
-{
-    u8 *p = d;
-    while (n--)
-        *p++ = (u8)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, unsigned n)
-{
-    u8 *p = d;
-    const u8 *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
 static int test_mode;
 
 static void note(const char *fmt, ...)
@@ -67,8 +51,7 @@ static void note(const char *fmt, ...)
     va_end(ap);
     lstrcatA(b, "\r\n");
     if (test_mode)
-        for (const char *p = b; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+        debug_out(b);
 }
 
 /* ------------------------------------------------------- the kernel */
@@ -141,17 +124,19 @@ static void send_all(const u8 *p, u32 n)
     }
 }
 
-/* the answer: the last one is kept, for a request that comes again */
+/* the request being carried out, and the answer: the last one is kept,
+ * for a request that comes again */
+static u8 rq_type, rq_seq;
 static u8 out[6 + MAXP + 4];
 static u32 out_n;
 static u8 *pay = out + 6;           /* the answer's payload is built here */
 
-static void reply(u8 type, u8 seq, u32 len)
+static void send_frame(u8 type, u32 len)
 {
     out[0] = 0xA5;
     out[1] = 0x5A;
     out[2] = type;
-    out[3] = seq;
+    out[3] = rq_seq;
     out[4] = (u8)len;
     out[5] = (u8)(len >> 8);
     wr32(out + 6 + len, crc32(0, out + 2, 4 + len));
@@ -159,10 +144,13 @@ static void reply(u8 type, u8 seq, u32 len)
     send_all(out, out_n);
 }
 
-static void fail(u8 seq, u32 err)
+/* the request is done; its answer has len bytes in pay */
+static void reply(u32 len) { send_frame(rq_type | 0x80, len); }
+
+static void fail(u32 err)
 {
     wr32(pay, err ? err : ERROR_GEN_FAILURE);
-    reply(T_ERROR, seq, 4);
+    send_frame(T_ERROR, 4);
 }
 
 /* a string at the payload's offset at, within n bytes: NULL if it does
@@ -179,37 +167,30 @@ static const char *str_at(const u8 *p, u32 n, u32 at)
 
 static HANDLE runs[MAXRUN];
 
-static void do_run(u8 seq, const u8 *p, u32 n)
+static void do_run(const u8 *p, u32 n)
 {
     const char *cmd = str_at(p, n, 4);
     static char line[MAXP];
-    int slot = -1;
-    for (int i = 0; i < MAXRUN; i++)
-        if (!runs[i]) {
-            slot = i;
-            break;
-        }
-    if (!cmd || slot < 0)
-        return fail(seq, cmd ? ERROR_TOO_MANY_OPEN_FILES : ERROR_INVALID_PARAMETER);
+    int slot = 0;
+    while (slot < MAXRUN && runs[slot])
+        slot++;
+    if (!cmd || slot == MAXRUN)
+        return fail(cmd ? ERROR_TOO_MANY_OPEN_FILES : ERROR_INVALID_PARAMETER);
     lstrcpyA(line, cmd);
-    STARTUPINFOA si;
     PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-        return fail(seq, GetLastError());
-    CloseHandle(pi.hThread);
+    if (!spawn(NULL, line, NULL, &pi))
+        return fail(GetLastError());
     runs[slot] = pi.hProcess;
     note("run %d: %s", slot, cmd);
     wr32(pay, (u32)slot);
-    reply(T_RUN | 0x80, seq, 4);
+    reply(4);
 }
 
-static void do_wait(u8 seq, const u8 *p, u32 n)
+static void do_wait(const u8 *p, u32 n)
 {
     u32 id = n >= 4 ? rd32(p) : MAXRUN;
     if (id >= MAXRUN || !runs[id])
-        return fail(seq, ERROR_INVALID_HANDLE);
+        return fail(ERROR_INVALID_HANDLE);
     DWORD code = STILL_ACTIVE;
     int done = WaitForSingleObject(runs[id], 0) == WAIT_OBJECT_0;
     if (done) {
@@ -220,98 +201,103 @@ static void do_wait(u8 seq, const u8 *p, u32 n)
     }
     wr32(pay, (u32)done);
     wr32(pay + 4, code);
-    reply(T_WAIT | 0x80, seq, 8);
+    reply(8);
 }
 
 /* ------------------------------------------------------------- files */
 
-static void do_read(u8 seq, const u8 *p, u32 n)
+static HANDLE open_read(const char *path)
+{
+    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+}
+
+static void do_read(const u8 *p, u32 n)
 {
     const char *path = str_at(p, n, 8);
     if (!path)
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     u32 off = rd32(p), len = rd32(p + 4);
     if (len > CHUNK)
         len = CHUNK;
-    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = open_read(path);
     if (f == INVALID_HANDLE_VALUE)
-        return fail(seq, GetLastError());
+        return fail(GetLastError());
     DWORD size = GetFileSize(f, NULL), got = 0;
     if (off < size) {
         SetFilePointer(f, (LONG)off, NULL, FILE_BEGIN);
         if (!ReadFile(f, pay + 4, len, &got, NULL)) {
             DWORD e = GetLastError();
             CloseHandle(f);
-            return fail(seq, e);
+            return fail(e);
         }
     }
     CloseHandle(f);
     wr32(pay, size);
-    reply(T_READ | 0x80, seq, 4 + got);
+    reply(4 + got);
 }
 
 /* offset, flags (1: a new file, 2: the data is an LZ4 block of the size
  * in the next 4 bytes), the path's length (u16), the path, the data */
-static void do_write(u8 seq, const u8 *p, u32 n)
+static void do_write(const u8 *p, u32 n)
 {
     if (n < 10)
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     u32 off = rd32(p), flags = rd32(p + 4), pl = (u32)p[8] | (u32)p[9] << 8;
     if (10 + pl > n || !pl || p[10 + pl - 1])
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     const char *path = (const char *)p + 10;
     const u8 *data = p + 10 + pl;
     u32 dn = n - 10 - pl;
     static u8 raw[CHUNK * 4];
     if (flags & 2) {
         if (dn < 4)
-            return fail(seq, ERROR_INVALID_PARAMETER);
+            return fail(ERROR_INVALID_PARAMETER);
         u32 rn = rd32(data);
         if (rn > sizeof raw || lz4_unpack(data + 4, dn - 4, raw, rn))
-            return fail(seq, ERROR_INVALID_DATA);
+            return fail(ERROR_INVALID_DATA);
         data = raw;
         dn = rn;
     }
     HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, flags & 1 ? CREATE_ALWAYS : OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE)
-        return fail(seq, GetLastError());
+        return fail(GetLastError());
     DWORD w = 0;
     SetFilePointer(f, (LONG)off, NULL, FILE_BEGIN);
     BOOL ok = !dn || WriteFile(f, data, dn, &w, NULL);
     DWORD e = GetLastError();
     CloseHandle(f);
     if (!ok)
-        return fail(seq, e);
+        return fail(e);
     wr32(pay, w);
-    reply(T_WRITE | 0x80, seq, 4);
+    reply(4);
 }
 
-static void do_path(u8 seq, u8 type, const u8 *p, u32 n)
+static void do_path(const u8 *p, u32 n)
 {
     const char *path = str_at(p, n, 0);
     if (!path)
-        return fail(seq, ERROR_INVALID_PARAMETER);
-    BOOL ok = type == T_DEL ? DeleteFileA(path) : CreateDirectoryA(path, NULL);
+        return fail(ERROR_INVALID_PARAMETER);
+    BOOL ok = rq_type == T_DEL ? DeleteFileA(path) : CreateDirectoryA(path, NULL);
     if (!ok)
-        return fail(seq, GetLastError());
-    reply(type | 0x80, seq, 0);
+        return fail(GetLastError());
+    reply(0);
 }
 
 /* entries from index on: u32 attributes, u32 size, the name; the answer
  * starts with the next index (FFFFFFFFh: no more) */
-static void do_list(u8 seq, const u8 *p, u32 n)
+static void do_list(const u8 *p, u32 n)
 {
     const char *pat = str_at(p, n, 4);
     if (!pat)
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     u32 from = rd32(p), i = 0, o = 4, next = 0xFFFFFFFFu;
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) {
         DWORD e = GetLastError();
         if (e != ERROR_FILE_NOT_FOUND && e != ERROR_NO_MORE_FILES)
-            return fail(seq, e);
+            return fail(e);
     } else {
         do {
             if (i++ < from)
@@ -329,19 +315,19 @@ static void do_list(u8 seq, const u8 *p, u32 n)
         FindClose(h);
     }
     wr32(pay, next);
-    reply(T_LIST | 0x80, seq, o);
+    reply(o);
 }
 
 static u8 fbuf[32768];
 
-static void do_crc(u8 seq, const u8 *p, u32 n)
+static void do_crc(const u8 *p, u32 n)
 {
     const char *path = str_at(p, n, 0);
     if (!path)
-        return fail(seq, ERROR_INVALID_PARAMETER);
-    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        return fail(ERROR_INVALID_PARAMETER);
+    HANDLE f = open_read(path);
     if (f == INVALID_HANDLE_VALUE)
-        return fail(seq, GetLastError());
+        return fail(GetLastError());
     u32 c = 0, size = 0;
     DWORD got;
     while (ReadFile(f, fbuf, sizeof fbuf, &got, NULL) && got) {
@@ -351,7 +337,7 @@ static void do_crc(u8 seq, const u8 *p, u32 n)
     CloseHandle(f);
     wr32(pay, size);
     wr32(pay + 4, c);
-    reply(T_CRC | 0x80, seq, 8);
+    reply(8);
 }
 
 /* ------------------------------------------------------- screenshots */
@@ -362,12 +348,12 @@ static u8 *shot;
 static u32 shot_n, shot_cap;
 static u32 lzwork[LZ4_WORK / 4];
 
-static void do_shot(u8 seq, const u8 *p, u32 n)
+static void do_shot(const u8 *p, u32 n)
 {
     u32 bpp = n >= 4 && rd32(p) == 24 ? 24 : 16;
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
     if (w <= 0 || h <= 0)
-        return fail(seq, ERROR_NOT_READY);
+        return fail(ERROR_NOT_READY);
     HDC sdc = GetDC(NULL);
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
@@ -384,7 +370,7 @@ static void do_shot(u8 seq, const u8 *p, u32 n)
         if (bm) DeleteObject(bm);
         if (mdc) DeleteDC(mdc);
         ReleaseDC(NULL, sdc);
-        return fail(seq, ERROR_NOT_ENOUGH_MEMORY);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     }
     HGDIOBJ old = SelectObject(mdc, bm);
     BitBlt(mdc, 0, 0, w, h, sdc, 0, 0, SRCCOPY);
@@ -417,19 +403,19 @@ static void do_shot(u8 seq, const u8 *p, u32 n)
     DeleteObject(bm);
     ReleaseDC(NULL, sdc);
     if (!shot)
-        return fail(seq, ERROR_NOT_ENOUGH_MEMORY);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     note("screenshot %dx%d, %u bits: %u bytes, %u packed", w, h, bpp, total, shot_n);
     wr32(pay, (u32)w);
     wr32(pay + 4, (u32)h);
     wr32(pay + 8, bpp);
     wr32(pay + 12, shot_n);
-    reply(T_SHOT | 0x80, seq, 16);
+    reply(16);
 }
 
-static void do_shotread(u8 seq, const u8 *p, u32 n)
+static void do_shotread(const u8 *p, u32 n)
 {
     if (n < 8)
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     u32 off = rd32(p), len = rd32(p + 4);
     if (len > CHUNK)
         len = CHUNK;
@@ -438,7 +424,7 @@ static void do_shotread(u8 seq, const u8 *p, u32 n)
     if (len > shot_n - off)
         len = shot_n - off;
     memcpy(pay, shot + off, len);
-    reply(T_SHOTREAD | 0x80, seq, len);
+    reply(len);
 }
 
 /* ------------------------------------------------------ keys, mouse */
@@ -446,7 +432,7 @@ static void do_shotread(u8 seq, const u8 *p, u32 n)
 static u32 wd_s;
 static void watchdog(u32 s);
 
-static void do_keys(u8 seq, const u8 *p, u32 n)
+static void do_keys(const u8 *p, u32 n)
 {
     for (u32 at = 0; at < n;) {
         u32 k = n - at > 32 ? 32 : n - at;
@@ -458,33 +444,33 @@ static void do_keys(u8 seq, const u8 *p, u32 n)
             if (!e)
                 break;
             if (e != 8 || t > 200)
-                return fail(seq, e == 8 ? ERROR_BUSY : e);
+                return fail(e == 8 ? ERROR_BUSY : e);
             Sleep(20);
             if (wd_s)
                 watchdog(wd_s);
         }
         at += k;
     }
-    reply(T_KEYS | 0x80, seq, 0);
+    reply(0);
 }
 
-static void do_mouse(u8 seq, const u8 *p, u32 n)
+static void do_mouse(const u8 *p, u32 n)
 {
     if (n < 16)
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     struct vr r = { W98RW_COM_MOUSE, rd32(p), rd32(p + 4), rd32(p + 8), rd32(p + 12), 0 };
     vcall(&r);
-    reply(T_MOUSE | 0x80, seq, 0);
+    reply(0);
 }
 
 /* the kernel log from a position: the next position, then the text */
-static void do_log(u8 seq, const u8 *p, u32 n)
+static void do_log(const u8 *p, u32 n)
 {
     struct vr r = { W98RW_COM_CONTROL, 4, CHUNK, n >= 4 ? rd32(p) : 0, (u32)(pay + 4), 0 };
     if (vcall(&r))
-        return fail(seq, ERROR_NOT_SUPPORTED);
+        return fail(ERROR_NOT_SUPPORTED);
     wr32(pay, r.d);
-    reply(T_LOG | 0x80, seq, 4 + r.c);
+    reply(4 + r.c);
 }
 
 /* the answer must be out of the port before the machine restarts */
@@ -499,10 +485,10 @@ static void drain(void)
     Sleep(50);                      /* the FIFO's last bytes */
 }
 
-static void do_reboot(u8 seq, const u8 *p, u32 n)
+static void do_reboot(const u8 *p, u32 n)
 {
     u32 hard = n >= 4 && (rd32(p) & 1);
-    reply(T_REBOOT | 0x80, seq, 0);
+    reply(0);
     drain();
     note("restart%s", hard ? " (hard)" : "");
     log_raw(1);
@@ -527,19 +513,19 @@ static void watchdog(u32 s)
     wd_last = GetTickCount();
 }
 
-static void do_watchdog(u8 seq, const u8 *p, u32 n)
+static void do_watchdog(const u8 *p, u32 n)
 {
     u32 s = n >= 4 ? rd32(p) : 0;
     if (s > 3600 || (s && s < 2))
-        return fail(seq, ERROR_INVALID_PARAMETER);
+        return fail(ERROR_INVALID_PARAMETER);
     watchdog(s);
     note("watchdog %u s", s);
-    reply(T_WATCHDOG | 0x80, seq, 0);
+    reply(0);
 }
 
 /* ------------------------------------------------------ the request */
 
-static void hello(u8 seq)
+static void hello(void)
 {
     SYSTEM_INFO si;
     MEMORYSTATUS ms;
@@ -553,42 +539,40 @@ static void hello(u8 seq)
     wsprintfA(t, "win98rw agent, built " __DATE__ ", CPU family %u, %u KiB of %u KiB free, screen %dx%d",
               si.wProcessorLevel, (u32)(ms.dwAvailPhys / 1024), (u32)(ms.dwTotalPhys / 1024),
               GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    reply(T_HELLO | 0x80, seq, 12 + (u32)lstrlenA(t) + 1);
+    reply(12 + (u32)lstrlenA(t) + 1);
 }
-
-static int last_seq = -1, last_type = -1;
 
 static int handle(u8 type, u8 seq, const u8 *p, u32 n)
 {
-    if (seq == last_seq && type == last_type && out_n) {
+    if (seq == rq_seq && type == rq_type && out_n) {
         send_all(out, out_n);       /* the answer was lost: the same again */
         return 0;
     }
-    last_seq = seq;
-    last_type = type;
+    rq_seq = seq;
+    rq_type = type;
     switch (type) {
-    case T_HELLO: hello(seq); break;
-    case T_RUN: do_run(seq, p, n); break;
-    case T_WAIT: do_wait(seq, p, n); break;
-    case T_READ: do_read(seq, p, n); break;
-    case T_WRITE: do_write(seq, p, n); break;
-    case T_DEL: case T_MKDIR: do_path(seq, type, p, n); break;
-    case T_LIST: do_list(seq, p, n); break;
-    case T_CRC: do_crc(seq, p, n); break;
-    case T_SHOT: do_shot(seq, p, n); break;
-    case T_SHOTREAD: do_shotread(seq, p, n); break;
-    case T_KEYS: do_keys(seq, p, n); break;
-    case T_MOUSE: do_mouse(seq, p, n); break;
-    case T_LOG: do_log(seq, p, n); break;
-    case T_REBOOT: do_reboot(seq, p, n); break;
-    case T_WATCHDOG: do_watchdog(seq, p, n); break;
+    case T_HELLO: hello(); break;
+    case T_RUN: do_run(p, n); break;
+    case T_WAIT: do_wait(p, n); break;
+    case T_READ: do_read(p, n); break;
+    case T_WRITE: do_write(p, n); break;
+    case T_DEL: case T_MKDIR: do_path(p, n); break;
+    case T_LIST: do_list(p, n); break;
+    case T_CRC: do_crc(p, n); break;
+    case T_SHOT: do_shot(p, n); break;
+    case T_SHOTREAD: do_shotread(p, n); break;
+    case T_KEYS: do_keys(p, n); break;
+    case T_MOUSE: do_mouse(p, n); break;
+    case T_LOG: do_log(p, n); break;
+    case T_REBOOT: do_reboot(p, n); break;
+    case T_WATCHDOG: do_watchdog(p, n); break;
     case T_QUIT:
         if (wd_s)
             watchdog(0);
-        reply(T_QUIT | 0x80, seq, 0);
+        reply(0);
         drain();
         return 1;
-    default: fail(seq, ERROR_INVALID_FUNCTION); break;
+    default: fail(ERROR_INVALID_FUNCTION); break;
     }
     return 0;
 }
