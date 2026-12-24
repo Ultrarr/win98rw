@@ -2,7 +2,7 @@
  * D3DXOF.DLL (stage DX-9): the interfaces, frames (positions relative to
  * other frames, orientation, rotation, velocity, move callbacks, LookAt,
  * Tick), mesh builders built by hand and loaded from a .X file in memory,
- * frames loaded from a .X file, and pixels rendered by D3DIM through a
+ * meshes and those made from mesh builders, frames loaded from a .X file, and pixels rendered by D3DIM through a
  * device on a system memory surface: the scene background, a lit face
  * (directional and ambient light), a textured face, the depth test, a
  * cube with two materials seen from two sides, a light's enable frame and
@@ -235,6 +235,100 @@ static void t_xfile(void)
     IDirect3DRMFrameArray_Release(kids);
     IDirect3DRMFrame3_Release(scene);
     note(".X files: ok");
+}
+
+/* ---------------------------------------------------------------- meshes */
+
+/* the group g of a mesh: its counts, colour and face data */
+static void group_is(IDirect3DRMMesh *mesh, int g, unsigned nv, unsigned nf, unsigned per_face, unsigned color,
+                     const unsigned *data, unsigned size, const char *what)
+{
+    unsigned v = 0, f = 0, p = 99, d[32], c;
+    DWORD n = 32;
+    HR(IDirect3DRMMesh_GetGroup(mesh, g, &v, &f, &p, &n, d), D3DRM_OK);
+    CHECK(v == nv && f == nf && p == per_face && n == size, "%s: %d vertices, %d faces of %d, data %d", what, v, f, p,
+          (int)n);
+    for (unsigned i = 0; i < size; i++)
+        CHECK(d[i] == data[i], "%s: face data %d is %d", what, i, d[i]);
+    c = IDirect3DRMMesh_GetGroupColor(mesh, g);
+    CHECK(c == color, "%s: colour %x", what, c);
+}
+
+static IDirect3DRMMesh *mesh_of(IDirect3DRMMeshBuilder3 *mb, unsigned groups)
+{
+    IDirect3DRMMesh *mesh = NULL;
+    HR(IDirect3DRMMeshBuilder3_CreateMesh(mb, &mesh), D3DRM_OK);
+    CHECK(IDirect3DRMMesh_GetGroupCount(mesh) == groups, "groups: %d", (int)IDirect3DRMMesh_GetGroupCount(mesh));
+    return mesh;
+}
+
+/* groups added by hand and the meshes made from mesh builders: the answers
+ * are those of Windows 98 SE */
+static void t_meshes(void)
+{
+    IDirect3DRMMesh *mesh = NULL;
+    IDirect3DRMMeshBuilder3 *mb = NULL;
+    D3DRMGROUPINDEX id = -1;
+    D3DRMVERTEX v[8];
+    unsigned d[13];
+    DWORD n;
+
+    /* faces of different sizes: each starts with its number of vertices */
+    unsigned mixed[] = { 3, 0, 1, 2, 4, 0, 2, 4, 3, 3, 3, 4, 5 }, tris[] = { 0, 1, 2, 2, 1, 3 };
+    HR(IDirect3DRM3_CreateMesh(rm3, &mesh), D3DRM_OK);
+    HR(IDirect3DRMMesh_AddGroup(mesh, 6, 3, 0, mixed, &id), D3DRM_OK);
+    CHECK(id == 0, "first group: %d", (int)id);
+    group_is(mesh, 0, 6, 3, 0, 0xffffffff, mixed, 13, "mixed faces");
+    HR(IDirect3DRMMesh_AddGroup(mesh, 4, 2, 3, tris, &id), D3DRM_OK);
+    group_is(mesh, 1, 4, 2, 3, 0xffffffff, tris, 6, "triangles");
+    HR(IDirect3DRMMesh_AddGroup(mesh, 2, 0, 3, tris, &id), D3DRMERR_BADVALUE);
+    CHECK(IDirect3DRMMesh_GetGroupCount(mesh) == 2, "a group without faces");
+    n = 12;
+    HR(IDirect3DRMMesh_GetGroup(mesh, 0, NULL, NULL, NULL, &n, d), E_INVALIDARG);
+    CHECK(n == 0, "size after a small buffer: %d", (int)n);
+    HR(IDirect3DRMMesh_GetGroup(mesh, 0, NULL, NULL, NULL, NULL, d), E_INVALIDARG);
+    CHECK(IDirect3DRMMesh_GetGroupQuality(mesh, 0) == D3DRMRENDER_GOURAUD && !IDirect3DRMMesh_GetGroupMapping(mesh, 0),
+          "a new group's quality and mapping");
+    HR(IDirect3DRMMesh_SetGroupQuality(mesh, 1, D3DRMRENDER_FLAT), D3DRM_OK);
+    HR(IDirect3DRMMesh_SetGroupMapping(mesh, 1, D3DRMMAP_WRAPU), D3DRM_OK);
+    CHECK(IDirect3DRMMesh_GetGroupQuality(mesh, 1) == D3DRMRENDER_FLAT
+          && IDirect3DRMMesh_GetGroupMapping(mesh, 1) == D3DRMMAP_WRAPU, "a group's quality and mapping");
+    IDirect3DRMMesh_Release(mesh);
+
+    HR(IDirect3DRM3_CreateMeshBuilder(rm3, &mb), D3DRM_OK);
+    IDirect3DRMMesh_Release(mesh_of(mb, 0));
+
+    /* a quad, a triangle with another normal and one that mixes both:
+     * vertices are numbered as the faces first use them, one for each pair
+     * of position and normal */
+    D3DVECTOR p[6] = { vec(-1, -1, 2), vec(-1, 1, 2), vec(1, 1, 2), vec(1, -1, 2), vec(9, 9, 9), vec(3, 1, 2) };
+    D3DVECTOR nm[2] = { vec(0, 0, -1), vec(0, 1, 0) };
+    DWORD faces[] = { 4, 0, 0, 1, 0, 2, 0, 3, 0, 3, 3, 1, 2, 1, 5, 1, 3, 3, 0, 2, 1, 5, 0, 0 };
+    unsigned want[] = { 4, 0, 1, 2, 3, 3, 4, 5, 6, 3, 3, 5, 7 };
+    HR(IDirect3DRMMeshBuilder3_AddFaces(mb, 6, p, 2, nm, faces, NULL), D3DRM_OK);
+    HR(IDirect3DRMMeshBuilder3_SetTextureCoordinates(mb, 2, 0.25f, 0.5f), D3DRM_OK);
+    mesh = mesh_of(mb, 1);
+    group_is(mesh, 0, 8, 3, 0, 0xffffffff, want, 13, "without materials");
+    HR(IDirect3DRMMesh_GetVertices(mesh, 0, 0, 8, v), D3DRM_OK);
+    VEC_IS(v[5].position, 1, 1, 2, "a mesh's vertex");
+    VEC_IS(v[5].normal, 0, 1, 0, "a mesh's normal");
+    VEC_IS(v[7].position, 3, 1, 2, "a mesh's last vertex");
+    CHECK(close_to(v[5].tu, 0.25f) && close_to(v[5].tv, 0.5f) && close_to(v[0].tu, 0), "a mesh's texture coordinates");
+    CHECK(v[5].color == 0xffffffff, "a mesh's vertex colour: %x", (int)v[5].color);
+    IDirect3DRMMesh_Release(mesh);
+    IDirect3DRMMeshBuilder3_Release(mb);
+
+    /* a group for each material, the last one first */
+    unsigned green[] = { 0, 1, 2, 3, 3, 2, 4, 5, 6, 7, 1, 0, 4, 2, 1, 7, 3, 5, 6, 0 }, red[] = { 0, 1, 2, 3 };
+    mb = load_cube();
+    mesh = mesh_of(mb, 2);
+    group_is(mesh, 0, 8, 5, 4, 0xff00ff00, green, 20, "the green faces");
+    group_is(mesh, 1, 4, 1, 4, 0xffff0000, red, 4, "the red face");
+    HR(IDirect3DRMMesh_GetVertices(mesh, 0, 0, 1, v), D3DRM_OK);
+    VEC_IS(v[0].position, 1, -1, 1, "the green faces' first vertex");
+    IDirect3DRMMesh_Release(mesh);
+    IDirect3DRMMeshBuilder3_Release(mb);
+    note("meshes: ok");
 }
 
 /* ------------------------------------------------------------ animations */
@@ -832,6 +926,19 @@ static void t_pictures(void)
     HR(IDirect3DRMFrame3_SetOrientation(obj, scene, 1, 0, 0, 0, 1, 0), D3DRM_OK);
     draw();
     PX_IS(64, 64, 0, 255, 0, 16, "cube side");
+    /* the mesh made of it looks the same */
+    IDirect3DRMMesh *cube_mesh = mesh_of(cube, 2);
+    hide(cube);
+    HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)cube_mesh), D3DRM_OK);
+    draw();
+    PX_IS(64, 64, 0, 255, 0, 16, "side of the cube's mesh");
+    HR(IDirect3DRMFrame3_SetOrientation(obj, scene, 0, 0, 1, 0, 1, 0), D3DRM_OK);
+    draw();
+    PX_IS(64, 64, 255, 0, 0, 16, "front of the cube's mesh");
+    HR(IDirect3DRMFrame3_SetOrientation(obj, scene, 1, 0, 0, 0, 1, 0), D3DRM_OK);
+    HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)cube_mesh), D3DRM_OK);
+    IDirect3DRMMesh_Release(cube_mesh);
+    show(cube);
     /* and as a child of another frame */
     hide(cube);
     HR(IDirect3DRM3_CreateFrame(rm3, obj, &back), D3DRM_OK);
@@ -987,6 +1094,7 @@ void __stdcall start(void)
     t_interfaces();
     t_frames();
     t_xfile();
+    t_meshes();
     t_animation();
     t_pictures();
     t_window(test_mode ? 0 : 5);

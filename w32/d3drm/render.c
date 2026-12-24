@@ -386,23 +386,25 @@ void d3drm_mesh_builder_free_cache(struct d3drm_mesh_builder *mb)
     mb->cache = NULL;
 }
 
-/* the faces of the material k (-1: all) as an indexed triangle list in b,
- * which is empty; a vertex is shared by the faces that use it with the
- * same normal */
-static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k)
+/* the faces of the material k (-1: all) with vertices of their own: a
+ * vertex for each pair of position and normal, in the order the faces
+ * first use them, as on Windows 98 SE. The caller frees v and data, after
+ * a failure too. */
+BOOL d3drm_mesh_builder_faces(const struct d3drm_mesh_builder *mb, int k, struct rm_faces *f)
 {
     const DWORD *p = mb->pFaceData, *end = p + mb->face_data_size;
-    DWORD *slot, *slot_n, nf, i, j;
-    SIZE_T vsize = 0, isize = 0;
+    struct { DWORD normal, next; } *made = NULL;    /* of each vertex made: the next one at its position */
+    SIZE_T vsize = 0, dsize = 0, msize = 0;
+    DWORD *first, nf, i, j;
+    BOOL ok = FALSE;
 
-    if (!(slot = malloc((mb->nb_vertices + 1) * 2 * sizeof(DWORD))))
+    memset(f, 0, sizeof(*f));
+    if (!(first = malloc((mb->nb_vertices + 1) * sizeof(*first))))
         return FALSE;
-    slot_n = slot + mb->nb_vertices + 1;
-    for (i = 0; i < mb->nb_vertices; ++i)
-        slot[i] = ~0u;
+    memset(first, 0xff, mb->nb_vertices * sizeof(*first));
     for (nf = 0; p && p < end && *p; ++nf)
     {
-        DWORD n = *p++, first = 0, prev = 0;
+        DWORD n = *p++;
         if (p + 2 * n > end)
             break;
         if (k >= 0 && nf < mb->nb_faces && (int)mb->material_indices[nf] != k)
@@ -410,60 +412,69 @@ static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k
             p += 2 * n;
             continue;
         }
+        if (!RM_RESERVE(f->data, dsize, f->size + n + 1))
+            goto done;
+        f->data[f->size++] = n;
+        f->per_face = !f->count++ || f->per_face == n ? n : 0;
         for (j = 0; j < n; ++j, p += 2)
         {
-            DWORD vi = p[0], ni = p[1], out;
-            if (vi >= mb->nb_vertices)
-                vi = 0;
-            if (slot[vi] != ~0u && slot_n[vi] == ni)
-                out = slot[vi];
-            else
+            DWORD vi = p[0] < mb->nb_vertices ? p[0] : 0, ni = p[1];
+            for (i = first[vi]; i != ~0u && made[i].normal != ni; i = made[i].next)
+                ;
+            if (i == ~0u)
             {
                 D3DVERTEX *v;
-                if (!RM_RESERVE(b->v, vsize, b->nv + 1) || b->nv >= 0xffff)
-                    goto fail;
-                v = &b->v[b->nv];
-                v->x = mb->vertices[vi].x;
-                v->y = mb->vertices[vi].y;
-                v->z = mb->vertices[vi].z;
+                i = f->nv;
+                if (!RM_RESERVE(f->v, vsize, i + 1) || !RM_RESERVE(made, msize, i + 1))
+                    goto done;
+                made[i].normal = ni;
+                made[i].next = first[vi];
+                first[vi] = f->nv++;
+                v = &f->v[i];
+                memset(v, 0, sizeof(*v));
+                memcpy(&v->x, &mb->vertices[vi], sizeof(D3DVECTOR));
                 if (ni < mb->nb_normals)
-                {
-                    v->nx = mb->normals[ni].x;
-                    v->ny = mb->normals[ni].y;
-                    v->nz = mb->normals[ni].z;
-                }
-                else
-                    v->nx = v->ny = v->nz = 0.0f;
+                    memcpy(&v->nx, &mb->normals[ni], sizeof(D3DVECTOR));
                 if (vi < mb->nb_coords2d)
-                {
-                    const float *uv = (const float *)mb->pCoords2d + vi * 2;
-                    v->tu = uv[0];
-                    v->tv = uv[1];
-                }
-                else
-                    v->tu = v->tv = 0.0f;
-                out = slot[vi] = b->nv++;
-                slot_n[vi] = ni;
+                    memcpy(&v->tu, (const float *)mb->pCoords2d + vi * 2, 2 * sizeof(float));
             }
-            if (j == 0)
-                first = out;
-            else if (j >= 2)
-            {
-                if (!RM_RESERVE(b->idx, isize, b->ni + 3))
-                    goto fail;
-                b->idx[b->ni++] = (WORD)first;
-                b->idx[b->ni++] = (WORD)prev;
-                b->idx[b->ni++] = (WORD)out;
-            }
-            prev = out;
+            f->data[f->size++] = i;
         }
     }
-    free(slot);
-    return TRUE;
-fail:
-    free(slot);
-    batch_free(b);
-    return FALSE;
+    ok = TRUE;
+done:
+    free(first);
+    free(made);
+    return ok;
+}
+
+/* those faces as an indexed triangle list in b, which is empty */
+static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k)
+{
+    struct rm_faces f;
+    const unsigned *p, *end;
+    SIZE_T isize = 0;
+    DWORD i, n;
+    BOOL ok = d3drm_mesh_builder_faces(mb, k, &f) && f.nv <= 0xffff;
+
+    for (p = f.data, end = p + f.size; ok && p < end; p += n)
+    {
+        n = *p++;
+        if (n > 2 && !(ok = RM_RESERVE(b->idx, isize, b->ni + 3 * (n - 2))))
+            break;
+        for (i = 2; i < n; ++i)
+        {
+            b->idx[b->ni++] = (WORD)p[0];
+            b->idx[b->ni++] = (WORD)p[i - 1];
+            b->idx[b->ni++] = (WORD)p[i];
+        }
+    }
+    free(f.data);
+    b->v = f.v;
+    b->nv = f.nv;
+    if (!ok)
+        batch_free(b);
+    return ok;
 }
 
 static struct rm_cache *builder_cache(struct d3drm_mesh_builder *mb)
@@ -648,7 +659,7 @@ static void draw_mesh(const struct rm_ctx *ctx, struct d3drm_mesh *mesh)
     SIZE_T g;
     for (g = 0; g < mesh->nb_groups; ++g)
         if (group_batch(ctx->dev, &mesh->groups[g], &b))
-            draw_batch(ctx, D3DRMRENDER_GOURAUD, &b, FALSE);
+            draw_batch(ctx, mesh->groups[g].quality, &b, (mesh->groups[g].mapping & D3DRMMAP_PERSPCORRECT) != 0);
 }
 
 static void draw_frame(struct rm_ctx ctx, struct d3drm_frame *frame, const struct d3drm_matrix *parent_world);

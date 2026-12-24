@@ -1,7 +1,8 @@
 /* A small stand-in for Wine's wine/debug.h, so that the Wine sources of
- * D3DRM.DLL and D3DXOF.DLL build in win98rw with few changes. Messages go to
- * the debug console when W98RW_D3DRMTRACE is set: 1 for
- * FIXME/ERR/WARN, 2 for TRACE as well.
+ * D3DRM.DLL and D3DXOF.DLL build in win98rw with few changes. The messages
+ * are half of both DLLs' code, so only `make RMTRACE=1` (W98RW_RMTRACE) keeps
+ * them; there they go to the debug console when W98RW_D3DRMTRACE is set: 1
+ * for FIXME/ERR/WARN, 2 for TRACE as well.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef W98RW_WINE_DEBUG_H
 #define W98RW_WINE_DEBUG_H
@@ -11,7 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef W98RW_RMTRACE
 extern int w98rw_rm_trace;              /* 0, 1 or 2; set by DllMain */
+#else
+#define w98rw_rm_trace 0                /* the compiler drops every message */
+#endif
 void w98rw_rm_log(const char *cls, const char *func, const char *fmt, ...);
 const char *w98rw_rm_dbgstr_guid(const GUID *id);
 const char *w98rw_rm_dbgstr_an(const char *s, int n);

@@ -249,6 +249,8 @@ struct mesh_group
     DWORD face_data_size;
     unsigned* face_data;
     D3DCOLOR color;
+    D3DRMRENDERQUALITY quality;
+    D3DRMMAPPING mapping;
     IDirect3DRMMaterial2* material;
     IDirect3DRMTexture3* texture;
 };
@@ -424,6 +426,14 @@ HRESULT d3drm_device_update(struct d3drm_device *device);
 void d3drm_viewport_gone(struct d3drm_viewport *viewport);
 void d3drm_texture_release_surface(struct d3drm_texture *texture);
 void d3drm_mesh_builder_free_cache(struct d3drm_mesh_builder *mesh_builder);
+struct rm_faces             /* faces of a mesh builder with vertices of their own */
+{
+    D3DVERTEX *v;
+    unsigned *data;         /* for each face the number of its vertices, then the vertices */
+    DWORD nv, size, count;
+    unsigned per_face;      /* the number of vertices when all faces have the same, else 0 */
+};
+BOOL d3drm_mesh_builder_faces(const struct d3drm_mesh_builder *mb, int k, struct rm_faces *f);
 HRESULT d3drm_viewport_transform(struct d3drm_viewport *viewport, D3DRMVECTOR4D *d, D3DVECTOR *s);
 HRESULT d3drm_viewport_inverse_transform(struct d3drm_viewport *viewport, D3DVECTOR *d, D3DRMVECTOR4D *s);
 /* d3drm.c: the devices of a Direct3DRM object, for Tick */

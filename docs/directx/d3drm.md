@@ -138,6 +138,16 @@ Compared with probes on Windows 98 SE (RMTEST holds the results):
   enable frame is. The light must be in the scene to shine at all.
 - `GetBufferCount` starts at 1, `SetBufferCount(0)` is
   `D3DRMERR_BADVALUE`; other counts are only kept.
+- `CreateMesh` of a mesh builder gives one group with the builder's colour,
+  material, texture and quality, or one for each material that has faces,
+  the last material first. A group has vertices of its own, one for each
+  pair of position and normal, numbered as its faces first use them.
+  `GetGroup`'s face data starts each face with its number of vertices
+  only when the faces differ in size. (Wine leaves the vertices at zero
+  and makes no group without materials.)
+- A new mesh builder and a new group are white; a group without faces is
+  `D3DRMERR_BADVALUE`; `GetGroup` with too small a buffer is
+  `E_INVALIDARG` and sets the size to 0.
 - `FindPreferredTextureFormat` picks the smallest depth asked for that the
   device has (depths 0: any), and of one depth the format without alpha
   unless alpha is asked for. Unknown depth bits and contradicting flags
@@ -169,5 +179,12 @@ with the other Direct3D tests. It runs on
 Windows 98 too, writing `RMTEST.LOG`. Without `/T` it shows a turning
 cube in a window for five seconds.
 
-`SET W98RW_D3DRMTRACE=1` prints Wine's FIXME, WARN and ERR messages of
-both DLLs on the debug console; `2` adds every TRACE line (very many).
+Wine's debug messages would be half of the code of both DLLs, so a normal
+build leaves them out. To see which missing call a program makes, build the
+two DLLs with them into a directory of their own and copy them over the
+system's:
+
+    make CPU=pmmx B=build/rmtrace RMTRACE=1 build/rmtrace/D3DRM.DLL build/rmtrace/D3DXOF.DLL
+
+There `SET W98RW_D3DRMTRACE=1` prints the FIXME, WARN and ERR messages on
+the debug console; `2` adds every TRACE line (very many).

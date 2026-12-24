@@ -347,7 +347,6 @@ const struct cpl_opt cpl_opts[] = {
     CH(W16TRACE, ADV, 0, "0|1", 0),
     CH(DDTRACE, ADV, 0, "0|1", 0),
     CH(D3DTRACE, ADV, 0, "0|1", 0),
-    CH(D3DRMTRACE, ADV, 0, "0|1|2", 0),
     CH(NTKTRACE, ADV, 1, "0|1|2", 0),
     CH(REGTRACE, ADV, 1, "0|1", 0),
     CH(VMMTRACE, ADV, 1, "0|1", 0),
