@@ -151,11 +151,9 @@ struct dmo {
     s32 work[2 * FX_BLOCK];
 };
 
-#define FROM(p, f) ((struct dmo *)((char *)(p) - __builtin_offsetof(struct dmo, f)))
+#define FROM(p, f) OBJ(struct dmo, f, p)
 /* in a method: the object's lock is held from here to the return */
-static inline void left(CRITICAL_SECTION **cs) { LeaveCriticalSection(*cs); }
-static inline CRITICAL_SECTION *entered(CRITICAL_SECTION *cs) { EnterCriticalSection(cs); return cs; }
-#define LOCK(o) __attribute__((cleanup(left), unused)) CRITICAL_SECTION *locked_ = entered(&(o)->cs)
+#define LOCK(o) HOLD(&(o)->cs)
 
 static const void *const unk_vt[], *const mo_vt[], *const ip_vt[], *const mp_vt[], *const mpi_vt[], *const fx_vt[],
                          *const fxr_vt[];

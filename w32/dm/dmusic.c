@@ -12,35 +12,16 @@ DEFINE_GUID(GUID_W98RW_SysClock, 0x77393872, 0x6d64, 0x4c6b, 0x8b, 0x31, 0x36, 0
 
 static struct dmusic *dm_of(IDirectMusic8 *t) { return (struct dmusic *)t; }
 
-static HRESULT WINAPI d_qi(IDirectMusic8 *t, REFIID r, void **o)
+static const struct com_if d_ifs[] = {
+    { &IID_IDirectMusic, 0 }, { &IID_IDirectMusic2, 0 }, { &IID_IDirectMusic8, 0 }, { NULL, 0 },
+};
+static void d_end(struct dmusic *d)
 {
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusic) || same_guid(r, &IID_IDirectMusic2) ||
-        same_guid(r, &IID_IDirectMusic8)) {
-        InterlockedIncrement(&dm_of(t)->ref);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
+    com_drop(d->ds);
+    com_drop(d->master);
+    DeleteCriticalSection(&d->cs);
 }
-static ULONG WINAPI d_addref(IDirectMusic8 *t) { return (ULONG)InterlockedIncrement(&dm_of(t)->ref); }
-static ULONG WINAPI d_release(IDirectMusic8 *t)
-{
-    struct dmusic *d = dm_of(t);
-    LONG r = InterlockedDecrement(&d->ref);
-    if (!r) {
-        if (d->ds)
-            IDirectSound_Release(d->ds);
-        if (d->master)
-            IReferenceClock_Release(d->master);
-        DeleteCriticalSection(&d->cs);
-        dm_free(d);
-        dm_obj_del();
-    }
-    return (ULONG)r;
-}
+COM_OBJECT(d, IDirectMusic8, struct dmusic)
 
 static HRESULT WINAPI d_enumport(IDirectMusic8 *t, DWORD i, LPDMUS_PORTCAPS c)
 {
@@ -112,14 +93,10 @@ static HRESULT WINAPI d_enumclock(IDirectMusic8 *t, DWORD i, LPDMUS_CLOCKINFO ci
 
 static HRESULT WINAPI d_getclock(IDirectMusic8 *t, LPGUID g, IReferenceClock **c)
 {
-    struct dmusic *d = dm_of(t);
     if (g)
         *g = GUID_W98RW_SysClock;
-    if (c) {
-        *c = d->master;
-        if (d->master)
-            IReferenceClock_AddRef(d->master);
-    }
+    if (c)
+        *c = com_ref(dm_of(t)->master);
     return S_OK;
 }
 
@@ -137,10 +114,9 @@ static HRESULT WINAPI d_activate(IDirectMusic8 *t, BOOL on)
     if (!on == !d->active)
         return S_FALSE;
     d->active = (u8)!!on;
-    EnterCriticalSection(&d->cs);
+    HOLD(&d->cs);
     for (struct port *p = d->ports; p; p = port_next(p))
         port_activate(p, on);
-    LeaveCriticalSection(&d->cs);
     return S_OK;
 }
 
@@ -204,19 +180,11 @@ static HRESULT WINAPI d_getdefault(IDirectMusic8 *t, LPGUID g)
 static HRESULT WINAPI d_setds(IDirectMusic8 *t, LPDIRECTSOUND ds, HWND h)
 {
     struct dmusic *d = dm_of(t);
-    EnterCriticalSection(&d->cs);
-    if (d->ds && d->ports && ds != d->ds) {
-        LeaveCriticalSection(&d->cs);
+    HOLD(&d->cs);
+    if (d->ds && d->ports && ds != d->ds)
         return DMUS_E_DSOUND_ALREADY_SET;
-    }
-    if (ds)
-        IDirectSound_AddRef(ds);
-    if (d->ds)
-        IDirectSound_Release(d->ds);
-    d->ds = ds;
-    d->own_ds = 0;
+    com_set(&d->ds, ds);
     d->hwnd = h;
-    LeaveCriticalSection(&d->cs);
     return S_OK;
 }
 
@@ -227,10 +195,7 @@ static HRESULT WINAPI d_extclock(IDirectMusic8 *t, IReferenceClock *c)
         return E_POINTER;
     if (d->ports)
         return DMUS_E_PORTS_OPEN;
-    IReferenceClock_AddRef(c);
-    if (d->master)
-        IReferenceClock_Release(d->master);
-    d->master = c;
+    com_set(&d->master, c);
     return S_OK;
 }
 
@@ -244,52 +209,32 @@ static const IDirectMusic8Vtbl dm_vt = {
  * does when SetDirectSound was not called or was given NULL). */
 IDirectSound *dmusic_dsound(struct dmusic *d)
 {
-    EnterCriticalSection(&d->cs);
-    if (!d->ds) {
-        HMODULE m = LoadLibraryA("DSOUND.DLL");
-        HRESULT (WINAPI *create)(LPCGUID, LPDIRECTSOUND *, LPUNKNOWN) =
-            m ? (void *)GetProcAddress(m, "DirectSoundCreate") : NULL;
-        IDirectSound *ds = NULL;
-        if (create && create(NULL, &ds, NULL) == DS_OK) {
-            HWND w = d->hwnd;
-            if (!w) {
-                HMODULE u = GetModuleHandleA("USER32.DLL");
-                HWND (WINAPI *desk)(void) = u ? (void *)GetProcAddress(u, "GetDesktopWindow") : NULL;
-                w = desk ? desk() : NULL;
-            }
-            IDirectSound_SetCooperativeLevel(ds, w, DSSCL_PRIORITY);
-            d->ds = ds;
-            d->own_ds = 1;
-        }
-    }
-    IDirectSound *r = d->ds;
-    if (r)
-        IDirectSound_AddRef(r);
-    LeaveCriticalSection(&d->cs);
-    return r;
+    HOLD(&d->cs);
+    if (!d->ds)
+        d->ds = dm_new_dsound(d->hwnd);
+    return com_ref(d->ds);
 }
 
 void dmusic_port_gone(struct dmusic *d, struct port *p)
 {
-    EnterCriticalSection(&d->cs);
+    HOLD(&d->cs);
     for (struct port **q = &d->ports; *q; q = port_link(*q))
         if (*q == p) {
             *q = port_next(p);
             break;
         }
-    LeaveCriticalSection(&d->cs);
 }
 
 static HRESULT dmusic_create(REFIID r, void **o)
 {
-    struct dmusic *d = dm_alloc(sizeof *d);
+    struct dmusic *d = mem_alloc(sizeof *d);
     if (!d)
         return E_OUTOFMEMORY;
     d->iface.lpVtbl = (IDirectMusic8Vtbl *)&dm_vt;
     d->ref = 1;
     InitializeCriticalSection(&d->cs);
     d->master = dm_new_sysclock();
-    dm_obj_add();
+    com_add();
     HRESULT hr = d_qi(&d->iface, r, o);
     d_release(&d->iface);
     return hr;
@@ -306,31 +251,9 @@ struct mbuf {
 };
 
 static struct mbuf *mb_of(IDirectMusicBuffer *t) { return (struct mbuf *)t; }
-
-static HRESULT WINAPI b_qi(IDirectMusicBuffer *t, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicBuffer)) {
-        InterlockedIncrement(&mb_of(t)->ref);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI b_addref(IDirectMusicBuffer *t) { return (ULONG)InterlockedIncrement(&mb_of(t)->ref); }
-static ULONG WINAPI b_release(IDirectMusicBuffer *t)
-{
-    struct mbuf *b = mb_of(t);
-    LONG r = InterlockedDecrement(&b->ref);
-    if (!r) {
-        dm_free(b->data);
-        dm_free(b);
-        dm_obj_del();
-    }
-    return (ULONG)r;
-}
+static const struct com_if b_ifs[] = { { &IID_IDirectMusicBuffer, 0 }, { NULL, 0 } };
+static void b_end(struct mbuf *b) { mem_free(b->data); }
+COM_OBJECT(b, IDirectMusicBuffer, struct mbuf)
 static HRESULT WINAPI b_flush(IDirectMusicBuffer *t)
 {
     struct mbuf *b = mb_of(t);
@@ -411,7 +334,7 @@ static HRESULT WINAPI b_next(IDirectMusicBuffer *t, LPREFERENCE_TIME rt, LPDWORD
     b->read += DMUS_EVENT_SIZE(h->cbEvent);
     return S_OK;
 }
-static HRESULT WINAPI b_raw(IDirectMusicBuffer *t, LPBYTE *d) { if (!d) return E_POINTER; *d = mb_of(t)->data; return S_OK; }
+COM_GET(b_raw, IDirectMusicBuffer, LPBYTE, mb_of(t)->data)
 static HRESULT WINAPI b_start(IDirectMusicBuffer *t, LPREFERENCE_TIME rt)
 {
     if (!rt)
@@ -421,15 +344,9 @@ static HRESULT WINAPI b_start(IDirectMusicBuffer *t, LPREFERENCE_TIME rt)
     *rt = mb_of(t)->start;
     return S_OK;
 }
-static HRESULT WINAPI b_used(IDirectMusicBuffer *t, LPDWORD n) { if (!n) return E_POINTER; *n = mb_of(t)->used; return S_OK; }
-static HRESULT WINAPI b_max(IDirectMusicBuffer *t, LPDWORD n) { if (!n) return E_POINTER; *n = mb_of(t)->max; return S_OK; }
-static HRESULT WINAPI b_format(IDirectMusicBuffer *t, LPGUID g)
-{
-    if (!g)
-        return E_POINTER;
-    *g = KSDATAFORMAT_SUBTYPE_DIRECTMUSIC;
-    return S_OK;
-}
+COM_GET(b_used, IDirectMusicBuffer, DWORD, mb_of(t)->used)
+COM_GET(b_max, IDirectMusicBuffer, DWORD, mb_of(t)->max)
+COM_GET(b_format, IDirectMusicBuffer, GUID, KSDATAFORMAT_SUBTYPE_DIRECTMUSIC)
 static HRESULT WINAPI b_setstart(IDirectMusicBuffer *t, REFERENCE_TIME rt) { mb_of(t)->start = rt; return S_OK; }
 static HRESULT WINAPI b_setused(IDirectMusicBuffer *t, DWORD n)
 {
@@ -450,28 +367,28 @@ HRESULT mbuf_create(DWORD size, IDirectMusicBuffer **out)
     *out = NULL;
     if (size < 32)
         size = 32;
-    struct mbuf *b = dm_alloc(sizeof *b);
+    struct mbuf *b = mem_alloc(sizeof *b);
     if (!b)
         return E_OUTOFMEMORY;
-    b->data = dm_alloc(size);
+    b->data = mem_alloc(size);
     if (!b->data) {
-        dm_free(b);
+        mem_free(b);
         return E_OUTOFMEMORY;
     }
     b->iface.lpVtbl = (IDirectMusicBufferVtbl *)&buf_vt;
     b->ref = 1;
     b->max = size;
-    dm_obj_add();
+    com_add();
     *out = &b->iface;
     return S_OK;
 }
 
 /* ========================================================= the DLL */
 
-const struct dm_class dm_classes[] = {
-    { &CLSID_DirectMusic, dmusic_create },
-    { &CLSID_DirectMusicCollection, collection_create },
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_DirectMusic, dmusic_create),
+    COM_CLASS(&CLSID_DirectMusicCollection, collection_create),
 };
-const unsigned dm_nclasses = 2;
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

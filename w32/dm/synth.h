@@ -121,6 +121,9 @@ HRESULT syn_download(struct syn *s, void *data, HANDLE *h);
 HRESULT syn_unload(struct syn *s, HANDLE h);
 
 /* syngm.c: the built-in instruments */
+extern const struct sart art_default;   /* no articulation given (syneng.c) */
+void wave_free(struct swave *w);
+void inst_free(struct sinst *i);
 void gm_make_waves(struct syn *s);
 void gm_free_waves(struct syn *s);
 /* fills a region and its articulation for a note of the built-in set;

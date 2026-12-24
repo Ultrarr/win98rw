@@ -1,6 +1,7 @@
 /* Shared by our DirectMusic DLLs (DMUSIC, DMSYNTH, DMLOADER, DMIME,
- * DMBAND): COM boilerplate, object creation, RIFF chunks in memory,
- * wide strings, the system clock. Each DLL links its own copy of dmcom.c.
+ * DMBAND): object creation, RIFF chunks in memory, wide strings, the
+ * system clock, what all loadable objects have (w32/lib/com.h: the rest
+ * of COM). Each DLL links its own copy of dmcom.c.
  * See docs/directx/dmusic.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DM_H
@@ -10,13 +11,14 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <objbase.h>
+#include <dsound.h>
 #include <dmusici.h>
 #include <dmusicf.h>
 #include <dmusics.h>
 #include <dmplugin.h>
 #include <dmksctrl.h>
 #include <stddef.h>
-#include "../lib/mini.h"
+#include "../lib/com.h"
 
 #ifndef IKsControl_KsProperty
 #define IKsControl_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
@@ -29,35 +31,25 @@ typedef signed int s32;
 
 /* ------------------------------------------------------------ COM */
 
-/* objects alive and server locks: DllCanUnloadNow */
-extern LONG dm_objects;
-static inline void dm_obj_add(void) { InterlockedIncrement(&dm_objects); }
-static inline void dm_obj_del(void) { InterlockedDecrement(&dm_objects); }
-
-static inline int same_guid(REFGUID a, REFGUID b) { return !memcmp(a, b, sizeof(GUID)); }
 static inline int null_guid(REFGUID a) { static const GUID z; return same_guid(a, &z); }
-int is_unknown(REFIID r);               /* IID_IUnknown */
-
-/* the classes a DLL serves (dm_classes in each DLL's main file) */
-struct dm_class {
-    const GUID *clsid;
-    HRESULT (*create)(REFIID r, void **out);
-};
-extern const struct dm_class dm_classes[];
-extern const unsigned dm_nclasses;
 
 /* CoCreateInstance, and when OLE32 does not know the class (no registry
  * entry), the DLL of ours that serves it, loaded directly */
 HRESULT dm_create(REFCLSID c, REFIID r, void **out);
 
-void *dm_alloc(u32 n);                  /* zeroed */
-void *dm_realloc(void *p, u32 n);       /* grows, new bytes zeroed */
-void dm_free(void *p);
+void *mem_grow(void *p, u32 n);         /* a larger mem_alloc block, new bytes zeroed */
 
 /* ------------------------------------------------------------ time */
 
 REFERENCE_TIME dm_sysclock(void);       /* 100 ns units since boot */
+REFERENCE_TIME dm_now(IReferenceClock *c);      /* the clock's time, NULL: the system clock */
 IReferenceClock *dm_new_sysclock(void); /* a reference clock on it */
+
+/* KsProperty of an object, DMUS_E_UNKNOWN_PROPERTY when it has no IKsControl */
+HRESULT dm_property(IUnknown *u, KSPROPERTY *p, ULONG plen, void *data, ULONG n, ULONG *ret);
+/* a DirectSound of our own with the priority level, for the window (NULL:
+ * the desktop's); NULL: there is none */
+IDirectSound *dm_new_dsound(HWND hwnd);
 
 /* ------------------------------------------------------------ strings */
 
@@ -96,13 +88,35 @@ void chunk_get(const struct chunk *c, void *d, u32 n);
  * loader, if any, is what IDirectMusicGetLoader gives */
 HRESULT stream_new(IDirectMusicLoader *l, const char *path, const u8 *mem, u64 size, IStream **out);
 
-/* reads what is left of a stream into memory (dm_free it) */
+/* reads what is left of a stream into memory (mem_free it) */
 HRESULT stream_read_all(IStream *s, u8 **mem, u32 *size);
 
 /* the object descriptor parts of a RIFF form: guid, version, name ...
  * (DMUS_FOURCC_GUID_CHUNK, _VERSION_, UNFO/UNAM, _CATEGORY_), into d */
+/* the INAM name (ANSI) of a DLS file's INFO list, 0: none */
+int info_name(const struct chunk *info, WCHAR *name, unsigned max);
 void desc_from_riff(const struct chunk *form, DMUS_OBJECTDESC *d);
 void desc_copy(DMUS_OBJECTDESC *d, const DMUS_OBJECTDESC *s);   /* only the valid fields */
 
-/* reads an object reference list (DMRF): the loader loads it */
+/* The IDirectMusicObject and IPersistStream faces of an object that is
+ * loaded from a file, a field of the object. */
+struct dmobj_kind {
+    const GUID *clsid;
+    HRESULT unreadable;                 /* ParseDescriptor when the stream cannot be read, 0: its error */
+    HRESULT (*parse)(const u8 *mem, u32 size, DMUS_OBJECTDESC *d);  /* the descriptor of a file; d is empty */
+    /* the object from a file (*mem = NULL: it keeps the memory) */
+    HRESULT (*load)(void *of, u8 **mem, u32 size, IStream *src);
+};
+struct dmobj {
+    IDirectMusicObject obj;
+    IPersistStream ps;
+    void *of;                           /* the object */
+    const struct dmobj_kind *kind;
+    DMUS_OBJECTDESC desc;
+};
+void dmobj_init(struct dmobj *o, void *of, const struct dmobj_kind *kind);
+void desc_init(DMUS_OBJECTDESC *d, const GUID *clsid);  /* empty but for the class (NULL: that too) */
+/* what those faces add to an object's list of interfaces */
+#define DMOBJ_IFS(type, field) { &IID_IDirectMusicObject, offsetof(type, field.obj) }, \
+    { &IID_IPersistStream, offsetof(type, field.ps) }, { &IID_IPersist, offsetof(type, field.ps) }
 #endif

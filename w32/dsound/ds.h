@@ -39,9 +39,6 @@ DEFINE_GUID(TYPE_AUDIO, 0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00
 DEFINE_GUID(FORMAT_WAVE, 0x05589F81, 0xC356, 0x11CE, 0xBF, 0x01, 0x00, 0xAA, 0x00, 0x55, 0x59, 0x5A);
 #define WAVE_FORMAT_FLOAT_ 3            /* WAVE_FORMAT_IEEE_FLOAT */
 
-/* the object an interface pointer belongs to: its field in the structure */
-#define OBJ(type, field, p) ((type *)((char *)(p) - __builtin_offsetof(type, field)))
-
 struct dsdata {                         /* buffer memory, shared by duplicates */
     LONG ref;
     u8 *mem;
@@ -130,9 +127,8 @@ extern struct dscard card;
 extern CRITICAL_SECTION ds_cs;
 static inline void ds_lock(void) { EnterCriticalSection(&ds_cs); }
 static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
-static inline void ds_left(int *p) { ds_unlock(); }
 /* in a method: the lock is held from here to the return */
-#define LOCKED __attribute__((cleanup(ds_left), unused)) int locked_ = (ds_lock(), 0)
+#define LOCKED HOLD(&ds_cs)
 
 /* ds.c */
 HRESULT format_out(const WAVEFORMATEX *src, DWORD n, LPWAVEFORMATEX f, DWORD size, LPDWORD written);

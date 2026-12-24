@@ -27,7 +27,7 @@ static const u16 harm[W_NOISE][12] = {
 
 static void make(struct swave *w, u32 len, u32 rate)
 {
-    w->data = dm_alloc((len + 1) * sizeof(s16));
+    w->data = mem_alloc((len + 1) * sizeof(s16));
     w->len = w->data ? len : 0;
     w->rate = rate;
     w->users = 1;                       /* never freed while the synth lives */
@@ -70,27 +70,35 @@ void gm_make_waves(struct syn *s)
 void gm_free_waves(struct syn *s)
 {
     for (u32 k = 0; k < W_COUNT; k++) {
-        dm_free(s->builtin[k].data);
+        mem_free(s->builtin[k].data);
         s->builtin[k].data = NULL;
         s->builtin[k].len = 0;
     }
 }
 
-/* milliseconds to timecents (0: a time of zero) */
-static s32 ms_tc(u32 ms)
+/* the cents of a ratio (Q16) between two bounds */
+static s32 cents(u64 ratio, s32 lo, s32 hi)
 {
-    if (!ms)
-        return TC_ZERO;
-    u64 want = ((u64)ms << 16) / 1000;  /* seconds, Q16 */
-    s32 lo = -20000, hi = 12000;
     while (lo < hi) {
         s32 mid = (lo + hi) >> 1;
-        if (pow2c(mid) < want)
+        if (pow2c(mid) < ratio)
             lo = mid + 1;
         else
             hi = mid;
     }
     return lo;
+}
+
+/* milliseconds to timecents (0: a time of zero) */
+static s32 ms_tc(u32 ms)
+{
+    return ms ? cents(((u64)ms << 16) / 1000, -20000, 12000) : TC_ZERO;
+}
+
+/* cents from middle C to f Hz, for the fixed pitches of the drums */
+static s32 cents_of(u32 hz)
+{
+    return cents(((u64)hz << 16) / 262, -6000, 6000);
 }
 
 struct fam { u8 wave; u16 attack, decay, sustain, release; };   /* ms, per cent */
@@ -113,53 +121,41 @@ static const struct fam fams[16] = {
     { W_NOISE, 50, 1000, 0, 300 },      /* sound effects */
 };
 
+/* the drums: a sine at hz, swept down by a pitch envelope, or noise */
 enum { D_KICK = 1, D_SNARE, D_STICK, D_HAT, D_OPENHAT, D_TOM, D_CRASH, D_RIDE, D_BELL, D_SHORT };
-static u8 drum_kind(int key)
-{
-    switch (key) {
-    case 35: case 36: return D_KICK;
-    case 38: case 40: case 39: return D_SNARE;
-    case 37: case 75: case 76: case 77: return D_STICK;
-    case 42: case 44: return D_HAT;
-    case 46: return D_OPENHAT;
-    case 41: case 43: case 45: case 47: case 48: case 50: return D_TOM;
-    case 49: case 52: case 55: case 57: return D_CRASH;
-    case 51: case 53: case 59: return D_RIDE;
-    case 56: case 80: case 81: return D_BELL;
-    default: return key >= 27 && key <= 87 ? D_SHORT : 0;
-    }
-}
+static const struct drum { u16 hz, sweep, sweep_ms; s16 fine; u16 decay; u8 atten, group; } drum_tab[] = {
+    [D_KICK] = { 55, 2400, 40, 0, 350, 0, 0 },
+    [D_TOM] = { 80, 500, 120, 0, 500, 0, 0 },
+    [D_BELL] = { 800, 0, 0, 0, 250, 0, 0 },
+    [D_SNARE] = { 0, 0, 0, -900, 200, 20, 0 },
+    [D_STICK] = { 0, 0, 0, 0, 40, 0, 0 },
+    [D_HAT] = { 0, 0, 0, 1200, 60, 60, 1 },
+    [D_OPENHAT] = { 0, 0, 0, 1200, 500, 60, 1 },
+    [D_CRASH] = { 0, 0, 0, 600, 1600, 50, 0 },
+    [D_RIDE] = { 0, 0, 0, 900, 900, 70, 0 },
+    [D_SHORT] = { 0, 0, 0, 300, 120, 40, 0 },
+};
+#define DRUM_LO 27
+#define DRUM_HI 87
+static const u8 drum_kind[DRUM_HI + 1 - DRUM_LO] = {    /* the others: D_SHORT */
+#define K(n) [n - DRUM_LO]
+    K(35) = D_KICK, K(36) = D_KICK, K(37) = D_STICK, K(38) = D_SNARE, K(39) = D_SNARE,
+    K(40) = D_SNARE, K(41) = D_TOM, K(42) = D_HAT, K(43) = D_TOM, K(44) = D_HAT, K(45) = D_TOM,
+    K(46) = D_OPENHAT, K(47) = D_TOM, K(48) = D_TOM, K(49) = D_CRASH, K(50) = D_TOM,
+    K(51) = D_RIDE, K(52) = D_CRASH, K(53) = D_RIDE, K(55) = D_CRASH, K(56) = D_BELL,
+    K(57) = D_CRASH, K(59) = D_RIDE, K(75) = D_STICK, K(76) = D_STICK, K(77) = D_STICK,
+    K(80) = D_BELL, K(81) = D_BELL,
+#undef K
+};
 
 static void base(struct sregion *r, struct swave *w)
 {
     memset(r, 0, sizeof *r);
     r->khi = r->vhi = 127;
     r->wave = w;
-    r->loop_start = 0;
     r->loop_len = w->len;
     r->has_art = 1;
-    struct sart *a = &r->art;
-    a->lfo_freq = -851;
-    a->lfo_delay = TC_ZERO;
-    a->eg1_delay = a->eg1_attack = a->eg1_hold = a->eg1_decay = a->eg1_release = TC_ZERO;
-    a->eg2_delay = a->eg2_attack = a->eg2_hold = a->eg2_decay = a->eg2_release = TC_ZERO;
-    a->eg1_sustain = a->eg2_sustain = 1000;
-    a->key2pitch = 100;
-}
-
-/* cents from middle C to f Hz, for the fixed pitches of the drums */
-static s32 cents_of(u32 hz)
-{
-    u64 want = ((u64)hz << 16) / 262;
-    s32 lo = -6000, hi = 6000;
-    while (lo < hi) {
-        s32 mid = (lo + hi) >> 1;
-        if (pow2c(mid) < want)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo;
+    r->art = art_default;
 }
 
 int gm_region(struct syn *s, u32 patch, int drums, int note, struct sregion *r)
@@ -175,81 +171,35 @@ int gm_region(struct syn *s, u32 patch, int drums, int note, struct sregion *r)
         base(r, w);
         r->unity = 60;
         r->art.eg1_attack = ms_tc(f->attack);
-        r->art.eg1_decay = f->decay ? ms_tc(f->decay) : TC_ZERO;
+        r->art.eg1_decay = ms_tc(f->decay);
         r->art.eg1_sustain = f->sustain * 10;
         r->art.eg1_release = ms_tc(f->release);
         if (f->wave == W_NOISE)
             r->atten = 60;
         return 1;
     }
-    u8 k = drum_kind(note);
-    if (!k)
+    if (note < DRUM_LO || note > DRUM_HI)
         return 0;
-    int sine = k == D_KICK || k == D_TOM || k == D_BELL;
-    struct swave *w = &s->builtin[sine ? W_SINE : W_NOISE];
+    u32 k = drum_kind[note - DRUM_LO];
+    const struct drum *d = &drum_tab[k ? k : D_SHORT];
+    struct swave *w = &s->builtin[d->hz ? W_SINE : W_NOISE];
     if (!w->len)
         return 0;
     base(r, w);
     r->unity = note;                    /* the drums do not follow the key */
+    r->fine = d->hz ? cents_of(d->hz) : d->fine;
+    if (k == D_TOM)
+        r->fine += (note - 41) * 110;
+    r->atten = d->atten;
+    r->keygroup = d->group;
     struct sart *a = &r->art;
+    a->eg1_decay = ms_tc(note == 39 ? 140 : d->decay);  /* 39: the hand clap */
     a->eg1_sustain = 0;
     a->eg1_release = ms_tc(30);
-    switch (k) {
-    case D_KICK:
-        r->fine = cents_of(55);
-        a->eg2_decay = ms_tc(40);
+    if (d->sweep) {
+        a->eg2_pitch = d->sweep;
+        a->eg2_decay = ms_tc(d->sweep_ms);
         a->eg2_sustain = 0;
-        a->eg2_pitch = 2400;
-        a->eg2_attack = TC_ZERO;
-        a->eg1_decay = ms_tc(350);
-        break;
-    case D_TOM:
-        r->fine = cents_of(80) + (note - 41) * 110;
-        a->eg2_decay = ms_tc(120);
-        a->eg2_sustain = 0;
-        a->eg2_pitch = 500;
-        a->eg1_decay = ms_tc(500);
-        break;
-    case D_BELL:
-        r->fine = cents_of(800);
-        a->eg1_decay = ms_tc(250);
-        break;
-    case D_SNARE:
-        r->fine = -900;
-        a->eg1_decay = ms_tc(note == 39 ? 140 : 200);
-        r->atten = 20;
-        break;
-    case D_STICK:
-        r->fine = 0;
-        a->eg1_decay = ms_tc(40);
-        break;
-    case D_HAT:
-        r->fine = 1200;
-        a->eg1_decay = ms_tc(60);
-        r->keygroup = 1;
-        r->atten = 60;
-        break;
-    case D_OPENHAT:
-        r->fine = 1200;
-        a->eg1_decay = ms_tc(500);
-        r->keygroup = 1;
-        r->atten = 60;
-        break;
-    case D_CRASH:
-        r->fine = 600;
-        a->eg1_decay = ms_tc(1600);
-        r->atten = 50;
-        break;
-    case D_RIDE:
-        r->fine = 900;
-        a->eg1_decay = ms_tc(900);
-        r->atten = 70;
-        break;
-    default:
-        r->fine = 300;
-        a->eg1_decay = ms_tc(120);
-        r->atten = 40;
-        break;
     }
     return 1;
 }

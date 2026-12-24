@@ -55,9 +55,6 @@ struct port *port_next(struct port *p) { return p->next; }
 struct port **port_link(struct port *p) { return &p->next; }
 
 static struct port *po(IDirectMusicPort *t) { return (struct port *)t; }
-static struct port *po_dl(IDirectMusicPortDownload *t) { return (struct port *)((u8 *)t - offsetof(struct port, pdl)); }
-static struct port *po_ks(IKsControl *t) { return (struct port *)((u8 *)t - offsetof(struct port, ks)); }
-static struct port *po_thru(IDirectMusicThru *t) { return (struct port *)((u8 *)t - offsetof(struct port, thru)); }
 
 /* ------------------------------------------------------- port caps */
 
@@ -130,12 +127,10 @@ int midi_port_find(int fm)
 
 /* ------------------------------------------------- the MIDI thread */
 
-static REFERENCE_TIME master_now(struct port *p)
+static void ev_free(struct mev *e)
 {
-    REFERENCE_TIME t;
-    if (!p->dm->master || IReferenceClock_GetTime(p->dm->master, &t) != S_OK)
-        t = dm_sysclock();
-    return t;
+    mem_free(e->big);
+    mem_free(e);
 }
 
 static void midi_send(struct port *p, const struct mev *e)
@@ -168,7 +163,7 @@ static DWORD WINAPI midi_thread(LPVOID arg)
         for (;;) {
             EnterCriticalSection(&p->cs);
             struct mev *e = p->q;
-            REFERENCE_TIME now = master_now(p);
+            REFERENCE_TIME now = dm_now(p->dm->master);
             if (!e || e->at > now + 5000) {     /* due within half a millisecond */
                 LONGLONG d = e ? (e->at - now) / 10000 : 20;
                 wait = d < 1 ? 1 : d > 20 ? 20 : (DWORD)d;
@@ -178,8 +173,7 @@ static DWORD WINAPI midi_thread(LPVOID arg)
             p->q = e->next;
             LeaveCriticalSection(&p->cs);
             midi_send(p, e);
-            dm_free(e->big);
-            dm_free(e);
+            ev_free(e);
         }
     }
     return 0;
@@ -187,14 +181,12 @@ static DWORD WINAPI midi_thread(LPVOID arg)
 
 static void midi_flush(struct port *p)
 {
-    EnterCriticalSection(&p->cs);
+    HOLD(&p->cs);
     while (p->q) {
         struct mev *e = p->q;
         p->q = e->next;
-        dm_free(e->big);
-        dm_free(e);
+        ev_free(e);
     }
-    LeaveCriticalSection(&p->cs);
 }
 
 static HRESULT midi_activate(struct port *p, BOOL on)
@@ -229,27 +221,23 @@ static HRESULT midi_activate(struct port *p, BOOL on)
 
 /* -------------------------------------------------------- the port */
 
-static HRESULT WINAPI p_qi(IDirectMusicPort *t, REFIID r, void **o)
+/* the synthesizer's port takes or gives back a download: 0 and the
+ * handle, the buffer kept in *keep when the synthesizer uses it in place */
+static HRESULT synth_load(struct port *p, HANDLE *h, void *buf, void **keep)
 {
-    struct port *p = po(t);
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicPort))
-        *o = &p->iface;
-    else if (same_guid(r, &IID_IDirectMusicPortDownload) && p->synth)
-        *o = &p->pdl;
-    else if (same_guid(r, &IID_IKsControl))
-        *o = &p->ks;
-    else if (same_guid(r, &IID_IDirectMusicThru))
-        *o = &p->thru;
-    else {
-        *o = NULL;
-        return E_NOINTERFACE;
-    }
-    InterlockedIncrement(&p->ref);
-    return S_OK;
+    BOOL free = TRUE;
+    HRESULT hr = IDirectMusicSynth8_Download(p->synth, h, buf, &free);
+    if (hr == S_OK && !free)
+        *keep = buf;
+    else
+        mem_free(buf);
+    return hr;
 }
-static ULONG WINAPI p_addref(IDirectMusicPort *t) { return (ULONG)InterlockedIncrement(&po(t)->ref); }
+static void synth_unload(struct port *p, HANDLE h)
+{
+    if (p->synth && h)
+        IDirectMusicSynth8_Unload(p->synth, h, NULL, NULL);
+}
 
 static void wave_release(struct port *p, struct pwave *w)
 {
@@ -260,38 +248,46 @@ static void wave_release(struct port *p, struct pwave *w)
             *q = w->next;
             break;
         }
-    if (p->synth && w->h)
-        IDirectMusicSynth8_Unload(p->synth, w->h, NULL, NULL);
-    dm_free(w->keep);
-    coll_release(w->c);
-    dm_free(w);
+    synth_unload(p, w->h);
+    mem_free(w->keep);
+    com_drop(w->c);
+    mem_free(w);
 }
 
-static ULONG WINAPI p_release(IDirectMusicPort *t)
+static void p_end(struct port *p)
 {
-    struct port *p = po(t);
-    LONG r = InterlockedDecrement(&p->ref);
-    if (!r) {
-        if (p->active)
-            port_activate(p, FALSE);
-        dmusic_port_gone(p->dm, p);
-        while (p->waves) {
-            p->waves->refs = 1;
-            wave_release(p, p->waves);
-        }
-        if (p->synth) {
-            IDirectMusicSynth8_Close(p->synth);
-            IDirectMusicSynth8_SetSynthSink(p->synth, NULL);
-            IDirectMusicSynth8_Release(p->synth);
-        }
-        if (p->sink)
-            IDirectMusicSynthSink_Release(p->sink);
-        IDirectMusic8_Release(&p->dm->iface);
-        DeleteCriticalSection(&p->cs);
-        dm_free(p);
-        dm_obj_del();
+    if (p->active)
+        port_activate(p, FALSE);
+    dmusic_port_gone(p->dm, p);
+    while (p->waves) {
+        p->waves->refs = 1;
+        wave_release(p, p->waves);
     }
-    return (ULONG)r;
+    if (p->synth) {
+        IDirectMusicSynth8_Close(p->synth);
+        IDirectMusicSynth8_SetSynthSink(p->synth, NULL);
+        IDirectMusicSynth8_Release(p->synth);
+    }
+    com_drop(p->sink);
+    IDirectMusic8_Release(&p->dm->iface);
+    DeleteCriticalSection(&p->cs);
+}
+COM_COUNT(p, IDirectMusicPort, struct port)
+
+static const struct com_if p_ifs[] = {
+    { &IID_IDirectMusicPort, 0 },
+    { &IID_IKsControl, offsetof(struct port, ks) },
+    { &IID_IDirectMusicThru, offsetof(struct port, thru) },
+    { &IID_IDirectMusicPortDownload, offsetof(struct port, pdl) },
+    { NULL, 0 },
+};
+static HRESULT WINAPI p_qi(IDirectMusicPort *t, REFIID r, void **o)
+{
+    if (!po(t)->synth && o && same_guid(r, &IID_IDirectMusicPortDownload)) {
+        *o = NULL;                      /* a MIDI port takes no downloads */
+        return E_NOINTERFACE;
+    }
+    return com_query(t, &po(t)->ref, p_ifs, r, o);
 }
 
 static HRESULT WINAPI p_play(IDirectMusicPort *t, LPDIRECTMUSICBUFFER b)
@@ -318,7 +314,7 @@ static HRESULT WINAPI p_play(IDirectMusicPort *t, LPDIRECTMUSICBUFFER b)
         pos += DMUS_EVENT_SIZE(n);
         if (!n || pos > used || h->dwChannelGroup > 1)
             continue;                   /* one channel group: 1 (0 is all) */
-        struct mev *e = dm_alloc(sizeof *e);
+        struct mev *e = mem_alloc(sizeof *e);
         if (!e)
             break;
         e->at = start + h->rtDelta;
@@ -327,20 +323,19 @@ static HRESULT WINAPI p_play(IDirectMusicPort *t, LPDIRECTMUSICBUFFER b)
         if (n <= 3 && d[0] != 0xF0)
             memcpy(e->m, d, n);
         else {
-            e->big = dm_alloc(n);
+            e->big = mem_alloc(n);
             if (!e->big) {
-                dm_free(e);
+                mem_free(e);
                 continue;
             }
             memcpy(e->big, d, n);
         }
-        EnterCriticalSection(&p->cs);
+        HOLD(&p->cs);
         struct mev **q = &p->q;
         while (*q && (*q)->at <= e->at)
             q = &(*q)->next;
         e->next = *q;
         *q = e;
-        LeaveCriticalSection(&p->cs);
     }
     if (p->wake)
         SetEvent(p->wake);
@@ -362,48 +357,30 @@ struct dlinst {
     u8 loaded;
 };
 
-static HRESULT WINAPI di_qi(IDirectMusicDownloadedInstrument *t, REFIID r, void **o)
-{
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicDownloadedInstrument)) {
-        InterlockedIncrement(&((struct dlinst *)t)->ref);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI di_addref(IDirectMusicDownloadedInstrument *t) { return (ULONG)InterlockedIncrement(&((struct dlinst *)t)->ref); }
-
 static void dl_unload(struct dlinst *d)
 {
     if (!d->loaded)
         return;
     struct port *p = d->p;
     EnterCriticalSection(&p->cs);
-    if (d->h && p->synth)
-        IDirectMusicSynth8_Unload(p->synth, d->h, NULL, NULL);
+    synth_unload(p, d->h);
     for (u32 i = 0; i < d->nw; i++)
         wave_release(p, d->w[i]);
     LeaveCriticalSection(&p->cs);
-    dm_free(d->keep);
+    mem_free(d->keep);
     d->keep = NULL;
     d->h = NULL;
     d->nw = 0;
     d->loaded = 0;
 }
 
-static ULONG WINAPI di_release(IDirectMusicDownloadedInstrument *t)
+static const struct com_if di_ifs[] = { { &IID_IDirectMusicDownloadedInstrument, 0 }, { NULL, 0 } };
+static void di_end(struct dlinst *d)
 {
-    struct dlinst *d = (struct dlinst *)t;
-    LONG r = InterlockedDecrement(&d->ref);
-    if (!r) {
-        dl_unload(d);
-        p_release(&d->p->iface);
-        dm_free(d);
-        dm_obj_del();
-    }
-    return (ULONG)r;
+    dl_unload(d);
+    p_release(&d->p->iface);
 }
+COM_OBJECT(di, IDirectMusicDownloadedInstrument, struct dlinst)
 static const IDirectMusicDownloadedInstrumentVtbl dlinst_vt = { di_qi, di_addref, di_release };
 
 static u32 wave_dlid(void *ctx, u32 wave)
@@ -413,6 +390,49 @@ static u32 wave_dlid(void *ctx, u32 wave)
         if (d->w[i]->index == wave)
             return d->w[i]->dlid;
     return 0xFFFFFFFF;
+}
+
+/* the wave of a collection on this port, loaded on its first use */
+static struct pwave *wave_get(struct port *p, struct coll *c, u32 index, u32 append)
+{
+    struct pwave *w = p->waves;
+    while (w && !(w->c == c && w->index == index))
+        w = w->next;
+    if (!w) {
+        if (!(w = mem_alloc(sizeof *w)))
+            return NULL;
+        w->index = index;
+        w->dlid = (u32)InterlockedIncrement(&p->dlid);
+        void *buf = dls_wave_buffer(c, index, w->dlid, append);
+        if (!buf || synth_load(p, &w->h, buf, &w->keep) != S_OK) {
+            mem_free(w);
+            return NULL;
+        }
+        w->c = com_ref(c);
+        w->next = p->waves;
+        p->waves = w;
+    }
+    w->refs++;
+    return w;
+}
+
+static HRESULT load_inst(struct dlinst *d, struct instr *i, DMUS_NOTERANGE *r, DWORD nr)
+{
+    struct port *p = d->p;
+    DWORD append = 1;
+    IDirectMusicSynth8_GetAppend(p->synth, &append);
+    u32 idx[128];
+    u32 n = dls_inst_waves(i->c, i->index, r, nr, idx, 128);
+    HOLD(&p->cs);
+    for (u32 k = 0; k < n; k++) {
+        struct pwave *w = wave_get(p, i->c, idx[k], append);
+        if (!w)
+            return DMUS_E_BADWAVE;
+        d->w[d->nw++] = w;
+    }
+    u32 id = (u32)InterlockedIncrement(&p->dlid);
+    void *buf = dls_inst_buffer(i->c, i->index, i->patch, id, r, nr, wave_dlid, d);
+    return buf ? synth_load(p, &d->h, buf, &d->keep) : DMUS_E_BADINSTRUMENT;
 }
 
 static HRESULT WINAPI p_download(IDirectMusicPort *t, IDirectMusicInstrument *in, IDirectMusicDownloadedInstrument **out,
@@ -427,7 +447,7 @@ static HRESULT WINAPI p_download(IDirectMusicPort *t, IDirectMusicInstrument *in
     struct instr *i = instr_from(in);
     if (!i)
         return E_INVALIDARG;
-    struct dlinst *d = dm_alloc(sizeof *d);
+    struct dlinst *d = mem_alloc(sizeof *d);
     if (!d)
         return E_OUTOFMEMORY;
     d->iface.lpVtbl = (IDirectMusicDownloadedInstrumentVtbl *)&dlinst_vt;
@@ -435,63 +455,9 @@ static HRESULT WINAPI p_download(IDirectMusicPort *t, IDirectMusicInstrument *in
     d->p = p;
     d->loaded = 1;
     p_addref(t);
-    dm_obj_add();
-    HRESULT hr = S_OK;
-    if (i->c->builtin || i->index == ~0u) {
-        /* the built-in GM set: the synthesizer has these already */
-        *out = &d->iface;
-        return S_OK;
-    }
-    DWORD append = 1;
-    IDirectMusicSynth8_GetAppend(p->synth, &append);
-    u32 idx[128];
-    u32 n = dls_inst_waves(i->c, i->index, r, nr, idx, 128);
-    EnterCriticalSection(&p->cs);
-    for (u32 k = 0; k < n && hr == S_OK; k++) {
-        struct pwave *w = p->waves;
-        while (w && !(w->c == i->c && w->index == idx[k]))
-            w = w->next;
-        if (!w) {
-            w = dm_alloc(sizeof *w);
-            void *buf = NULL;
-            if (w) {
-                w->c = i->c;
-                w->index = idx[k];
-                w->dlid = (u32)InterlockedIncrement(&p->dlid);
-                buf = dls_wave_buffer(i->c, idx[k], w->dlid, append);
-            }
-            BOOL free = TRUE;
-            if (!buf || IDirectMusicSynth8_Download(p->synth, &w->h, buf, &free) != S_OK) {
-                dm_free(buf);
-                dm_free(w);
-                hr = DMUS_E_BADWAVE;
-                break;
-            }
-            if (free)
-                dm_free(buf);
-            else
-                w->keep = buf;
-            coll_addref(i->c);
-            w->next = p->waves;
-            p->waves = w;
-        }
-        w->refs++;
-        d->w[d->nw++] = w;
-    }
-    if (hr == S_OK) {
-        u32 id = (u32)InterlockedIncrement(&p->dlid);
-        void *buf = dls_inst_buffer(i->c, i->index, i->patch, id, r, nr, wave_dlid, d);
-        BOOL free = TRUE;
-        if (!buf)
-            hr = DMUS_E_BADINSTRUMENT;
-        else if ((hr = IDirectMusicSynth8_Download(p->synth, &d->h, buf, &free)) != S_OK)
-            dm_free(buf);
-        else if (free)
-            dm_free(buf);
-        else
-            d->keep = buf;
-    }
-    LeaveCriticalSection(&p->cs);
+    com_add();
+    /* the built-in GM set: the synthesizer has these already */
+    HRESULT hr = i->c->builtin || i->index == ~0u ? S_OK : load_inst(d, i, r, nr);
     if (hr != S_OK) {
         di_release(&d->iface);
         return hr;
@@ -520,8 +486,7 @@ static HRESULT WINAPI p_latclock(IDirectMusicPort *t, IReferenceClock **c)
         return E_POINTER;
     if (p->synth)
         return IDirectMusicSynth8_GetLatencyClock(p->synth, c);
-    *c = p->dm->master;
-    IReferenceClock_AddRef(*c);
+    *c = com_ref(p->dm->master);
     return S_OK;
 }
 
@@ -566,13 +531,7 @@ static HRESULT WINAPI p_setgroups(IDirectMusicPort *t, DWORD n)
     return hr;
 }
 
-static HRESULT WINAPI p_getgroups(IDirectMusicPort *t, LPDWORD n)
-{
-    if (!n)
-        return E_POINTER;
-    *n = po(t)->synth ? po(t)->params.dwChannelGroups : 1;
-    return S_OK;
-}
+COM_GET(p_getgroups, IDirectMusicPort, DWORD, po(t)->synth ? po(t)->params.dwChannelGroups : 1)
 
 HRESULT port_activate(struct port *p, BOOL on)
 {
@@ -647,35 +606,15 @@ static const IDirectMusicPortVtbl port_vt = {
 struct dlbuf {
     IDirectMusicDownload iface;
     LONG ref;
-    struct dlbuf *next;
     u8 *mem;
-    u32 size, dlid;
+    u32 size;
     HANDLE h;
     u8 loaded;
 };
 
-static HRESULT WINAPI db_qi(IDirectMusicDownload *t, REFIID r, void **o)
-{
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicDownload)) {
-        InterlockedIncrement(&((struct dlbuf *)t)->ref);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI db_addref(IDirectMusicDownload *t) { return (ULONG)InterlockedIncrement(&((struct dlbuf *)t)->ref); }
-static ULONG WINAPI db_release(IDirectMusicDownload *t)
-{
-    struct dlbuf *b = (struct dlbuf *)t;
-    LONG r = InterlockedDecrement(&b->ref);
-    if (!r) {
-        dm_free(b->mem);
-        dm_free(b);
-        dm_obj_del();
-    }
-    return (ULONG)r;
-}
+static const struct com_if db_ifs[] = { { &IID_IDirectMusicDownload, 0 }, { NULL, 0 } };
+static void db_end(struct dlbuf *b) { mem_free(b->mem); }
+COM_OBJECT(db, IDirectMusicDownload, struct dlbuf)
 static HRESULT WINAPI db_get(IDirectMusicDownload *t, void **p, DWORD *n)
 {
     struct dlbuf *b = (struct dlbuf *)t;
@@ -687,9 +626,7 @@ static HRESULT WINAPI db_get(IDirectMusicDownload *t, void **p, DWORD *n)
 }
 static const IDirectMusicDownloadVtbl dlbuf_vt = { db_qi, db_addref, db_release, db_get };
 
-static HRESULT WINAPI pd_qi(IDirectMusicPortDownload *t, REFIID r, void **o) { return p_qi(&po_dl(t)->iface, r, o); }
-static ULONG WINAPI pd_addref(IDirectMusicPortDownload *t) { return p_addref(&po_dl(t)->iface); }
-static ULONG WINAPI pd_release(IDirectMusicPortDownload *t) { return p_release(&po_dl(t)->iface); }
+COM_FACE(pd, IDirectMusicPortDownload, p, struct port, pdl)
 static HRESULT WINAPI pd_getbuf(IDirectMusicPortDownload *t, DWORD id, IDirectMusicDownload **o)
 {
     if (!o)
@@ -704,38 +641,37 @@ static HRESULT WINAPI pd_alloc(IDirectMusicPortDownload *t, DWORD size, IDirectM
     *o = NULL;
     if (!size)
         return E_INVALIDARG;
-    struct dlbuf *b = dm_alloc(sizeof *b);
-    if (!b || !(b->mem = dm_alloc(size))) {
-        dm_free(b);
+    struct dlbuf *b = mem_alloc(sizeof *b);
+    if (!b || !(b->mem = mem_alloc(size))) {
+        mem_free(b);
         return E_OUTOFMEMORY;
     }
     b->iface.lpVtbl = (IDirectMusicDownloadVtbl *)&dlbuf_vt;
     b->ref = 1;
     b->size = size;
-    dm_obj_add();
+    com_add();
     *o = &b->iface;
     return S_OK;
 }
 static HRESULT WINAPI pd_dlid(IDirectMusicPortDownload *t, DWORD *start, DWORD n)
 {
-    struct port *p = po_dl(t);
+    struct port *p = OBJ(struct port, pdl, t);
     if (!start)
         return E_POINTER;
     if (!n)
         return E_INVALIDARG;
-    EnterCriticalSection(&p->cs);
+    HOLD(&p->cs);
     *start = (DWORD)p->dlid + 1;
     p->dlid += (LONG)n;
-    LeaveCriticalSection(&p->cs);
     return S_OK;
 }
 static HRESULT WINAPI pd_append(IDirectMusicPortDownload *t, DWORD *a)
 {
-    return IDirectMusicSynth8_GetAppend(po_dl(t)->synth, a);
+    return IDirectMusicSynth8_GetAppend(OBJ(struct port, pdl, t)->synth, a);
 }
 static HRESULT WINAPI pd_download(IDirectMusicPortDownload *t, IDirectMusicDownload *d)
 {
-    struct port *p = po_dl(t);
+    struct port *p = OBJ(struct port, pdl, t);
     if (!d)
         return E_POINTER;
     if (d->lpVtbl != (IDirectMusicDownloadVtbl *)&dlbuf_vt)
@@ -753,7 +689,7 @@ static HRESULT WINAPI pd_download(IDirectMusicPortDownload *t, IDirectMusicDownl
 }
 static HRESULT WINAPI pd_unload(IDirectMusicPortDownload *t, IDirectMusicDownload *d)
 {
-    struct port *p = po_dl(t);
+    struct port *p = OBJ(struct port, pdl, t);
     if (!d)
         return E_POINTER;
     if (d->lpVtbl != (IDirectMusicDownloadVtbl *)&dlbuf_vt || !((struct dlbuf *)d)->loaded)
@@ -770,22 +706,14 @@ static const IDirectMusicPortDownloadVtbl pdl_vt = {
 
 /* --------------------------------------------------------- IKsControl */
 
-static HRESULT WINAPI pk_qi(IKsControl *t, REFIID r, void **o) { return p_qi(&po_ks(t)->iface, r, o); }
-static ULONG WINAPI pk_addref(IKsControl *t) { return p_addref(&po_ks(t)->iface); }
-static ULONG WINAPI pk_release(IKsControl *t) { return p_release(&po_ks(t)->iface); }
+COM_FACE(pk, IKsControl, p, struct port, ks)
 static HRESULT WINAPI pk_prop(IKsControl *t, PKSPROPERTY pr, ULONG pl, LPVOID d, ULONG n, ULONG *ret)
 {
-    struct port *p = po_ks(t);
+    struct port *p = OBJ(struct port, ks, t);
     if (!pr || pl < sizeof *pr)
         return E_INVALIDARG;
-    if (p->synth) {
-        IKsControl *k;
-        if (IDirectMusicSynth8_QueryInterface(p->synth, &IID_IKsControl, (void **)&k) != S_OK)
-            return DMUS_E_UNKNOWN_PROPERTY;
-        HRESULT hr = IKsControl_KsProperty(k, pr, pl, d, n, ret);
-        IKsControl_Release(k);
-        return hr;
-    }
+    if (p->synth)
+        return dm_property((IUnknown *)p->synth, pr, pl, d, n, ret);
     if (same_guid(&pr->Set, &GUID_DMUS_PROP_GM_Hardware) && (pr->Flags & KSPROPERTY_TYPE_GET)) {
         if (n < sizeof(DWORD))
             return E_INVALIDARG;
@@ -801,9 +729,7 @@ static HRESULT WINAPI pk_event(IKsControl *t, PKSEVENT e, ULONG el, LPVOID d, UL
 static const IKsControlVtbl pks_vt = { pk_qi, pk_addref, pk_release, pk_prop, pk_method, pk_event };
 
 /* MIDI thru needs an input port; we have none */
-static HRESULT WINAPI pt_qi(IDirectMusicThru *t, REFIID r, void **o) { return p_qi(&po_thru(t)->iface, r, o); }
-static ULONG WINAPI pt_addref(IDirectMusicThru *t) { return p_addref(&po_thru(t)->iface); }
-static ULONG WINAPI pt_release(IDirectMusicThru *t) { return p_release(&po_thru(t)->iface); }
+COM_FACE(pt, IDirectMusicThru, p, struct port, thru)
 static HRESULT WINAPI pt_thru(IDirectMusicThru *t, DWORD sg, DWORD sc, DWORD dg, DWORD dc, LPDIRECTMUSICPORT d)
 {
     return DMUS_E_PORT_NOT_CAPTURE;
@@ -818,7 +744,7 @@ HRESULT port_create(struct dmusic *d, REFCLSID g, DMUS_PORTPARAMS8 *pp, IDirectM
     int midi = midi_port_index(g);
     if (midi < 0 && !same_guid(g, &CLSID_DirectMusicSynth))
         return E_NOINTERFACE;
-    struct port *p = dm_alloc(sizeof *p);
+    struct port *p = mem_alloc(sizeof *p);
     if (!p)
         return E_OUTOFMEMORY;
     p->iface.lpVtbl = (IDirectMusicPortVtbl *)&port_vt;
@@ -830,7 +756,7 @@ HRESULT port_create(struct dmusic *d, REFCLSID g, DMUS_PORTPARAMS8 *pp, IDirectM
     p->dm = d;
     IDirectMusic8_AddRef(&d->iface);
     InitializeCriticalSection(&p->cs);
-    dm_obj_add();
+    com_add();
     p->caps.dwSize = sizeof p->caps;
     HRESULT hr = S_OK;
     if (midi >= 0) {
@@ -841,16 +767,17 @@ HRESULT port_create(struct dmusic *d, REFCLSID g, DMUS_PORTPARAMS8 *pp, IDirectM
             pp->dwChannelGroups = 1;
             hr = S_FALSE;
         }
-        if ((v & DMUS_PORTPARAMS_AUDIOCHANNELS) || (v & DMUS_PORTPARAMS_SAMPLERATE) || (v & DMUS_PORTPARAMS_VOICES))
+        if (v & (DMUS_PORTPARAMS_AUDIOCHANNELS | DMUS_PORTPARAMS_SAMPLERATE | DMUS_PORTPARAMS_VOICES))
             hr = S_FALSE;
         p->params.dwChannelGroups = 1;
     } else {
         synth_port_caps(&p->caps);
-        HRESULT h1 = dm_create(&CLSID_DirectMusicSynth, &IID_IDirectMusicSynth8, (void **)&p->synth);
-        HRESULT h2 = h1 == S_OK ? dm_create(&CLSID_DirectMusicSynthSink, &IID_IDirectMusicSynthSink, (void **)&p->sink) : h1;
-        if (h1 != S_OK || h2 != S_OK) {
+        hr = dm_create(&CLSID_DirectMusicSynth, &IID_IDirectMusicSynth8, (void **)&p->synth);
+        if (hr == S_OK)
+            hr = dm_create(&CLSID_DirectMusicSynthSink, &IID_IDirectMusicSynthSink, (void **)&p->sink);
+        if (hr != S_OK) {
             p_release(&p->iface);
-            return h1 != S_OK ? h1 : h2;
+            return hr;
         }
         DMUS_PORTPARAMS8 q;
         memset(&q, 0, sizeof q);
@@ -870,10 +797,9 @@ HRESULT port_create(struct dmusic *d, REFCLSID g, DMUS_PORTPARAMS8 *pp, IDirectM
         IDirectMusicSynth8_SetMasterClock(p->synth, d->master);
         IDirectMusicSynth8_SetSynthSink(p->synth, p->sink);
     }
-    EnterCriticalSection(&d->cs);
+    HOLD(&d->cs);
     p->next = d->ports;
     d->ports = p;
-    LeaveCriticalSection(&d->cs);
     *out = &p->iface;
     return hr;
 }

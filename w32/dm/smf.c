@@ -16,7 +16,7 @@ static void *grow_add(struct grow *g)
 {
     if (g->n == g->cap) {
         u32 c = g->cap ? g->cap * 2 : 64;
-        void *p = dm_realloc(g->p, c * g->sz);
+        void *p = mem_grow(g->p, c * g->sz);
         if (!p)
             return NULL;
         g->p = p;
@@ -49,7 +49,7 @@ static int ev_cmp(const struct sevt *a, const struct sevt *b)
 /* a stable merge sort: events at one time keep their file order */
 static void ev_sort(struct sevt *a, u32 n)
 {
-    struct sevt *t = dm_alloc(n * sizeof *t);
+    struct sevt *t = mem_alloc(n * sizeof *t);
     if (!t)
         return;
     for (u32 w = 1; w < n; w *= 2)
@@ -63,7 +63,7 @@ static void ev_sort(struct sevt *a, u32 n)
                 t[k++] = a[j++];
             memcpy(a + lo, t, k * sizeof *t);
         }
-    dm_free(t);
+    mem_free(t);
 }
 
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
@@ -92,7 +92,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
         u32 clen = be32(mem + pos + 4);
         const u8 *p = mem + pos + 8, *end = p + (clen < size - pos - 8 ? clen : size - pos - 8);
         int isTrk = !memcmp(mem + pos, "MTrk", 4);
-        pos += 8 + clen;
+        pos = (u32)(end - mem);
         if (!isTrk) {
             t--;
             continue;
@@ -152,7 +152,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
                 if (e) {
                     e->mt = mt;
                     e->len = n + (st == 0xF0);
-                    e->data = dm_alloc(e->len);
+                    e->data = mem_alloc(e->len);
                     if (e->data) {
                         u8 *d = e->data;
                         if (st == 0xF0)
@@ -217,7 +217,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
         if (tend > len)
             len = tend;
     }
-    dm_free(lk.p);
+    mem_free(lk.p);
     /* a channel playing notes before any program change starts on
      * program 0 */
     struct sevt *e = ev.p;
@@ -243,25 +243,10 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
             ((struct sevt *)ev.p)[i].dur = 1;
     if (ev.n)
         ev_sort(ev.p, ev.n);
-    out->ev = ev.p;
-    out->nev = ev.n;
-    out->tempo = tp.p;
-    out->ntempo = tp.n;
-    out->sig = ts.p;
-    out->nsig = ts.n;
-    out->sx = sx.p;
-    out->nsx = sx.n;
+    out->l[TK_SEQ] = (struct list){ ev.p, ev.n };
+    out->l[TK_TEMPO] = (struct list){ tp.p, tp.n };
+    out->l[TK_SIG] = (struct list){ ts.p, ts.n };
+    out->l[TK_SYSEX] = (struct list){ sx.p, sx.n };
     out->length = len;
     return S_OK;
-}
-
-void smf_free(struct smf *s)
-{
-    for (u32 i = 0; i < s->nsx; i++)
-        dm_free(s->sx[i].data);
-    dm_free(s->ev);
-    dm_free(s->tempo);
-    dm_free(s->sig);
-    dm_free(s->sx);
-    memset(s, 0, sizeof *s);
 }

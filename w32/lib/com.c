@@ -9,6 +9,44 @@ static const GUID iid_unknown = { 0x00000000, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x
 const GUID com_iid_factory = { 0x00000001, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
 int is_unknown(const GUID *iid) { return same_guid(iid, &iid_unknown); }
 
+HRESULT com_query(void *obj, LONG *ref, const struct com_if *ifs, const GUID *iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    unsigned at = 0;
+    if (!is_unknown(iid)) {
+        while (ifs->iid && !same_guid(iid, ifs->iid))
+            ifs++;
+        if (!ifs->iid)
+            return E_NOINTERFACE;
+        at = ifs->at;
+    }
+    InterlockedIncrement(ref);
+    *out = (char *)obj + at;
+    return S_OK;
+}
+
+void *com_ref(void *p)
+{
+    if (p)
+        ((IUnknown *)p)->lpVtbl->AddRef(p);
+    return p;
+}
+void com_drop(void *p)
+{
+    if (p)
+        ((IUnknown *)p)->lpVtbl->Release(p);
+}
+void com_set(void *slot, void *p)
+{
+    void *old;
+    memcpy(&old, slot, sizeof old);
+    com_ref(p);
+    memcpy(slot, &p, sizeof p);
+    com_drop(old);
+}
+
 static HRESULT WINAPI f_qi(void *self, REFIID iid, void **out)
 {
     if (!out)

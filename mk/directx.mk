@@ -48,7 +48,7 @@ DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/dsound/fx.c w32/lib/com.c w32/
 $(eval $(call pe_objects,DSMIX,w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c,$(GUIFLAGS)))
 $(B)/obj/DSMIX/w32/dsound/mix.o: private PE_EXTRA := -fno-math-errno
 $(B)/obj/DSMIX/w32/dsound/mixmmx.o: private PE_EXTRA := -mmmx
-$(eval $(call pe_objects,DSOUND,$(DSSRC),$(GUIFLAGS) -Os -fno-math-errno))
+$(eval $(call pe_objects,DSOUND,$(DSSRC),$(GUIFLAGS) -Os -ffunction-sections -fno-math-errno))
 $(B)/DSOUND.DLL: $(DSOUND_OBJS) $(DSMIX_OBJS) w32/dsound/dsound.def $(B)/obj/ver-DSOUND.o
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,--gc-sections -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSOUND_OBJS) $(DSMIX_OBJS) $(B)/obj/ver-DSOUND.o w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
 
@@ -57,7 +57,7 @@ $(B)/DSOUND.DLL: $(DSOUND_OBJS) $(DSMIX_OBJS) w32/dsound/dsound.def $(B)/obj/ver
 # side is built for size, the sound processing (fx.c) for speed.
 
 $(eval $(call pe_objects,DSFX,w32/dsdmo/fx.c,$(GUIFLAGS) -fno-math-errno))
-$(eval $(call pe_objects,DSDMO,w32/dsdmo/dmo.c w32/lib/com.c w32/lib/mini.c,$(GUIFLAGS) -Os -fno-math-errno))
+$(eval $(call pe_objects,DSDMO,w32/dsdmo/dmo.c w32/lib/com.c w32/lib/mini.c,$(GUIFLAGS) -Os -ffunction-sections -fno-math-errno))
 $(B)/DSDMO.DLL: $(DSDMO_OBJS) $(DSFX_OBJS) w32/dsdmo/dsdmo.def $(B)/obj/ver-DSDMO.o
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B400000 -Wl,--gc-sections -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSDMO_OBJS) $(DSFX_OBJS) $(B)/obj/ver-DSDMO.o w32/dsdmo/dsdmo.def -lkernel32 -lgcc
 
@@ -80,7 +80,7 @@ $(B)/DINPUT8.DLL: $(DINPUT8_OBJS) w32/dinput/dinput8.def
 # software synthesizer; its engine syneng.c built for speed), DMIME (the
 # performance, segments, tracks), DMLOADER. Each links dmcom.c.
 DMFLAGS = $(GUIFLAGS) -Os -fdata-sections -ffunction-sections -Wl,--gc-sections -Wl,-e,_DllMain@12
-DMCOMMON := w32/dm/dmcom.c w32/lib/mini.c
+DMCOMMON := w32/dm/dmcom.c w32/lib/com.c w32/lib/mini.c
 
 $(eval $(call pe_objects,DMUSIC,w32/dm/dmusic.c w32/dm/port.c w32/dm/dls.c $(DMCOMMON),$(DMFLAGS)))
 $(B)/DMUSIC.DLL: $(DMUSIC_OBJS)
