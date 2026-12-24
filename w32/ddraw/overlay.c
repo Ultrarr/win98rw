@@ -230,6 +230,12 @@ static void set_hidden(struct surface *s)
         ddrv->caps.dwCurrVisibleOverlays--;
 }
 
+/* Windows 98 SE lets no part of a driver's overlay leave the screen. */
+static int on_primary(const struct surface *d, const RECT *r)
+{
+    return r->left >= 0 && r->top >= 0 && r->right <= (LONG)d->desc.dwWidth && r->bottom <= (LONG)d->desc.dwHeight;
+}
+
 HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const RECT *dr, DWORD flags,
                    const DDOVERLAYFX *fx)
 {
@@ -266,7 +272,8 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
     if (dr)
         b = *dr;
     if (a.left < 0 || a.top < 0 || a.right > (LONG)s->desc.dwWidth || a.bottom > (LONG)s->desc.dwHeight ||
-        a.left >= a.right || a.top >= a.bottom || b.left >= b.right || b.top >= b.bottom)
+        a.left >= a.right || a.top >= a.bottom || b.left >= b.right || b.top >= b.bottom ||
+        (native_overlays() && !on_primary(d, &b)))
         return DDERR_INVALIDRECT;
     const DDCORECAPS *c = &ddrv->caps;
     DWORD sx = (DWORD)(b.right - b.left) * 1000 / (DWORD)(a.right - a.left);
@@ -327,6 +334,10 @@ HRESULT ovl_set_position(struct surface *s, LONG x, LONG y)
     RECT old = *r;
     LONG w = r->right - r->left, h = r->bottom - r->top;
     r->left = x; r->top = y; r->right = x + w; r->bottom = y + h;
+    if (native_overlays() && !on_primary(s->ovl_dest, r)) {
+        *r = old;
+        return DDERR_INVALIDPOSITION;
+    }
     DDHAL_SETOVERLAYPOSITIONDATA p = { &dd_gbl, &s->lcl, &s->ovl_dest->lcl, x, y, DD_OK, NULL };
     if (ddrv->surf.SetOverlayPosition)
         ddrv->surf.SetOverlayPosition(&p);

@@ -273,7 +273,7 @@ static void t_hal_planar(IDirectDraw *dd, IDirectDrawSurface *p)
     CHECK(hal_free(dd) == free0, "planar overlays leaked");
     d.dwWidth = 68;                      /* the driver's block is short */
     d.ddpfPixelFormat.dwFourCC = yv12;
-    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOOVERLAYHW);
     d.dwWidth = 64;
     d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
     d.ddpfPixelFormat.dwFourCC = yvu9;   /* the driver's own refusal */
@@ -493,6 +493,13 @@ static void t_hal_alloc(IDirectDraw *dd, HMODULE th)
     CHECK(got.dwCaps == (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY) &&
           hal_free(dd) == free0 - (128 * 32 + 64), "default placement after driver failure");
     IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(a);
+
+    /* Another format than the screen's needs the driver's word. */
+    a = mk_surface(dd, 67, 32, 16, DDSCAPS_OFFSCREENPLAIN);
+    HR(IDirectDrawSurface_GetCaps(a, &got), DD_OK);
+    CHECK(got.dwCaps == (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY) && hal_free(dd) == free0,
+          "other format in %x", (unsigned)got.dwCaps);
     IDirectDrawSurface_Release(a);
 
     /* The driver returns 128 bytes even for 65 16-bit pixels. Reject

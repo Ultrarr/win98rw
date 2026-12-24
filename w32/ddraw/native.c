@@ -128,6 +128,63 @@ static int claim_rows(struct surface *owner, struct surface *s)
            claim(owner, s, size);
 }
 
+/* The driver chose the pitch and asks for dwBlockSizeX bytes in each of
+ * dwBlockSizeY rows (S3MM.DRV, for an overlay). The memory is ours to
+ * free, DestroySurface still tells the driver. */
+static HRESULT place_block(struct surface *s)
+{
+    LONG row = (LONG)s->gbl.dwBlockSizeX, pitch = s->gbl.lPitch;
+    DWORD rows = s->gbl.dwBlockSizeY;
+    DWORD size = pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat)
+                 ? surface_bytes(s->desc.dwWidth, s->desc.dwHeight, pitch, &s->desc.ddpfPixelFormat) : 0;
+    if (!size || row <= 0 || !rows || rows > 0x7fffffffu / (DWORD)row)
+        return DDERR_INVALIDPIXELFORMAT;
+    LONG heap = row;
+    DWORD off = vram_surface(&heap, rows, s->desc.ddsCaps.dwCaps, 0);
+    if (!off)
+        return DDERR_OUTOFVIDEOMEMORY;
+    /* full rows of the heap are one piece, narrower ones want its pitch */
+    int fits = (heap == row && size <= (DWORD)row * rows) ||
+               (heap == pitch && row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat) <= (DWORD)row &&
+                s->desc.dwHeight <= rows && !yuv_planar_shift(&s->desc.ddpfPixelFormat));
+    if (!fits) {
+        vram_free(off);
+        return DDERR_INVALIDPIXELFORMAT;
+    }
+    s->gbl.fpVidMem = (FLATPTR)disp.fb + off;
+    s->desc.lPitch = pitch;
+    s->hal_seen = 1;
+    return DD_OK;
+}
+
+/* The members of an overlay chain in rectangular heaps. */
+static HRESULT place_members(struct surface *root)
+{
+    struct surface *s = root;
+    do {
+        HRESULT hr = DDERR_INVALIDPIXELFORMAT;
+        s->hal_seen = 0;
+        if (s->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE)
+            hr = place_block(s);
+        if (FAILED(hr)) {
+            for (struct surface *u = root; u != s; u = u->chain) {
+                DWORD off = (DWORD)u->gbl.fpVidMem - (DWORD)disp.fb;
+                native_forget(u);
+                vram_free(off);
+                clear_placement(u);
+            }
+            do {
+                clear_placement(s);
+                s = s->chain;
+            } while (s != root);
+            return hr;
+        }
+        s = s->chain;
+    } while (s != root);
+    calls++;
+    return DD_OK;
+}
+
 /* One CreateSurface for the whole ring. The driver already owns
  * the desktop page in a primary chain. Only the backs need memory. */
 HRESULT native_chain(struct surface *root)
@@ -136,7 +193,8 @@ HRESULT native_chain(struct surface *root)
     if (primary && (!(native.caps.ddsCaps.dwCaps & DDSCAPS_FLIP) || !VSURF(Flip, SURFCB32_FLIP)))
         return DDERR_NOFLIPHW;
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
-    if ((!make && !primary) || !can_make())
+    int members = !primary && !can_make() && dd_gbl.vmiData.dwNumHeaps;
+    if ((!make && !primary) || !(can_make() || members))
         return primary ? DDERR_NOFLIPHW : DDERR_NOOVERLAYHW;
     DDSURFACEDESC desc = { 0 };
     desc.dwSize = sizeof desc;
@@ -150,7 +208,8 @@ HRESULT native_chain(struct surface *root)
     desc.dwBackBufferCount = root->desc.dwBackBufferCount;
     desc.ddsCaps.dwCaps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM | DDSCAPS_VISIBLE);
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
-    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, !primary, DD_OK, NULL };
+    BOOL different = !primary && !screen_format(&root->desc.ddpfPixelFormat);
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
     if (can && can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
         return c.ddRVal;
     /* A driver that flips but has no CreateSurface (CIRRUSMM.DRV on the
@@ -177,6 +236,8 @@ HRESULT native_chain(struct surface *root)
     native_client = root;
     DWORD r = make(&d);
     native_client = prev;
+    if (members && SUCCEEDED(d.ddRVal))
+        return place_members(root);
     if (r != DDHAL_DRIVER_HANDLED || FAILED(d.ddRVal)) {
         vram_discard(root);
         /* Some drivers supply the display pitch and leave every
@@ -402,11 +463,20 @@ HRESULT native_place(struct surface *s)
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
     int alpha = pf->dwFlags == DDPF_ALPHA;
     int yuv = (pf->dwFlags & DDPF_FOURCC) && native_overlays();
+    /* another RGB format than the screen's needs the driver's word */
+    int other = active && (pf->dwFlags & DDPF_RGB) && !screen_format(pf) &&
+                !(type & (DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER));
     HRESULT declined = yuv ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
+    if (!type)
+        type = DDSCAPS_OFFSCREENPLAIN;
     if (alpha)
         declined = type == DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
-    if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY &&
-                  type != DDSCAPS_ZBUFFER && type != DDSCAPS_TEXTURE) || !can_make())
+    /* A driver with rectangular heaps places nothing itself, but only it
+     * knows how large a YUV overlay is. */
+    int place = make && (type == DDSCAPS_OFFSCREENPLAIN || type == DDSCAPS_OVERLAY ||
+                         type == DDSCAPS_ZBUFFER || type == DDSCAPS_TEXTURE) &&
+                (can_make() || (yuv && type == DDSCAPS_OVERLAY && dd_gbl.vmiData.dwNumHeaps));
+    if (!place && !other)
         return declined;
 
     BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
@@ -430,6 +500,10 @@ HRESULT native_place(struct surface *s)
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
     DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
     int checked = can && can(&c) == DDHAL_DRIVER_HANDLED;
+    if (other && (!checked || FAILED(c.ddRVal)))
+        return DDERR_INVALIDPIXELFORMAT;
+    if (!place)
+        return S_FALSE;
     if (checked) {
         if (FAILED(c.ddRVal))
             return c.ddRVal == DDERR_UNSUPPORTED && !alpha && type != DDSCAPS_TEXTURE ? declined : c.ddRVal;
@@ -452,6 +526,15 @@ HRESULT native_place(struct surface *s)
     DWORD r = make(&d);
     native_client = prev;
     HRESULT hr = yuv ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
+    if (SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem == DDHAL_PLEASEALLOC_BLOCKSIZE) {
+        hr = place_block(s);
+        if (SUCCEEDED(hr)) {
+            calls++;
+            return hr;
+        }
+        r = DDHAL_DRIVER_NOTHANDLED;    /* nothing to give back but the note */
+        s->gbl.fpVidMem = 0;
+    }
     if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
         if (claim_rows(s, s)) {
             s->native_mem = 1;

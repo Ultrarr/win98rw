@@ -157,6 +157,8 @@ static IDirectDrawSurface *mk_surface(IDirectDraw *dd, int w, int h, int bpp, DW
     d.dwWidth = (DWORD)w;
     d.dwHeight = (DWORD)h;
     if (bpp) {
+        if (!(caps & ~(DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)))
+            d.ddsCaps.dwCaps |= DDSCAPS_OFFSCREENPLAIN;     /* without a kind only the screen's format is taken */
         d.dwFlags |= DDSD_PIXELFORMAT;
         d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
         d.ddpfPixelFormat.dwFlags = DDPF_RGB | (bpp == 8 ? DDPF_PALETTEINDEXED8 : 0);

@@ -470,8 +470,26 @@ and before the pixel format, a missing nonlocal heap or the free memory count:
 
 Heights have no such limit. `driver_takes` in `surface.c` does this. The HEL and our
 own chip drivers have all of these caps. The [software HAL](d3d.md) keeps textures and
-depth buffers "in video memory". D3D8 and D3D9 ask for system memory by name when the back
-buffer of a window is wider than the screen.
+depth buffers "in video memory". D3D8, D3D9 and the Direct3D Retained Mode windows ask for
+targets in system memory by name, as our renderer reads what it drew.
+
+### What no driver changes
+
+Refused with any driver and in any location, before the width: `TEXTURE` with `OFFSCREENPLAIN`
+(`DDERR_INVALIDCAPS`) and `MIPMAP` with a side that is not a power of two (`DDERR_INVALIDPARAMS`).
+
+### Kinds and formats
+
+Also from `VMPROBE /C` on the S3 and the GD5429 ([results](../testing/s3.md#kinds-and-formats-of-surfaces-overlays)):
+
+- An RGB format other than the screen's needs the driver's word in video memory: `CanCreateSurface` with
+  `bIsDifferentPixelFormat`. S3MM.DRV refuses, CIRRUSMM.DRV has no such function, and both
+  give `DDERR_INVALIDPIXELFORMAT`. Without a location the surface goes to system memory. Textures and depth
+  buffers have their own checks.
+- `3DDEVICE` alone and a request without a kind take only the screen's format, in system memory too.
+- Plain surfaces, `3DDEVICE` ones and those without a kind try video memory first when no location is
+  given. The caps of a surface without a kind stay without one.
+- An overlay without `DDCAPS_OVERLAY` in the driver's caps is `DDERR_NOOVERLAYHW` in any location, after the width.
 
 ## Video memory heap
 
@@ -901,7 +919,8 @@ and `SetOverlayPosition` calls.
 - `GetFourCCCodes` lists supported formats in driver order. A hosted
   [display HAL](../cleanroom/ati-base.md#planar-yuv-overlays) gives
   every code of its list, as on Windows 98, without duplicates; the
-  built-in drivers give YUY2 and UYVY. FourCC widths must be even.
+  built-in drivers give YUY2 and UYVY. FourCC widths must be even there;
+  a display HAL decides itself (S3MM.DRV takes odd ones).
   DirectDraw knows these layouts and stores their bit count: YUY2 and
   UYVY (16, two bytes per pixel), YV12 and IYUV (12) and YVU9 and IF09
   (9). The planar ones are a Y plane of `lPitch` bytes per row, then
@@ -917,9 +936,11 @@ and `SetOverlayPosition` calls.
   allocates complete rows for all planes in local video memory, for
   a known layout only. The driver must still place an overlay itself.
 - Overlays live in video memory. A system-memory request gives
-  `DDERR_NOOVERLAYHW` on the hosted path and `DDERR_INVALIDCAPS`
-  on the built-in path. Only the built-in path accepts flipping
-  chains. The front gets `DDSCAPS_FRONTBUFFER`.
+  `DDERR_NOOVERLAYHW`. The front of a flipping chain gets
+  `DDSCAPS_FRONTBUFFER`. A hosted driver may take RGB overlays too.
+  Without a location a format the driver refuses is `DDERR_NOOVERLAYHW`.
+- On the hosted path the destination must lie on the screen: `UpdateOverlay`
+  gives `DDERR_INVALIDRECT`, `SetOverlayPosition` `DDERR_INVALIDPOSITION`.
 - `UpdateOverlay` shows over the visible primary only
   (`DDERR_INVALIDSURFACETYPE` otherwise), within the driver's stretch
   limits (`dwMinOverlayStretch`, `dwMaxOverlayStretch`, 1000 = 1:1;
