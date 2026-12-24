@@ -2004,7 +2004,7 @@ sheet's first messages.
 
 ### Dialogs and menus
 
-GUITEST checks 220 (dialogs), 293 (groups of controls), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
+GUITEST checks 220 (dialogs), 296 (groups of controls), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
 write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
 visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
 one that Windows 98 SE gave. The few exceptions are named at the top of the file.

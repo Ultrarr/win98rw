@@ -1119,7 +1119,7 @@ static void groups(void)
             put(b);
         }
         DestroyWindow(d);
-        is(293, t[k].dlg, t[k].want);
+        is(296, t[k].dlg, t[k].want);
     }
 }
 
