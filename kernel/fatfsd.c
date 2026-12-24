@@ -294,18 +294,27 @@ static int new_name(struct vol *v, u32 dir, const u8 *pp, const u16 *keep, int l
 
 /* ------------------------------------------------------ handle functions */
 
-struct fil { struct fvol *f; void *node; struct dpos pos; };
+struct fil { struct fvol *f; void *node; struct dpos pos; u32 mode; int counted; };
 struct srch {
     struct fvol *f;
     u32 dir, idx, attr, label_done;
     u16 pat[262];
 };
 
+/* Somebody else's locked bytes in a transfer: E_LOCK, else 0. VxDs are not
+ * kept out, as on the kernel's own drives. */
+static int locked(const struct ioreq *ir, const struct fil *f, int write)
+{
+    return f->counted ? kfs_fsd_range(f->node, ir->fh, ir->pid, ir->pos, ir->length, write) : 0;
+}
+
 static int f_read(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
     u32 done = 0;
-    int k = kfs_fsd_read(f->node, ir->pos, (void *)ir->data, ir->length, &done);
+    int k = locked(ir, f, 0);
+    if (!k)
+        k = kfs_fsd_read(f->node, ir->pos, (void *)ir->data, ir->length, &done);
     if (k)
         return fsd_fail(ir, k == E_GEN ? 0x1E : k);
     ir->length = done;
@@ -314,15 +323,17 @@ static int f_read(struct ioreq *ir)
 }
 
 /* the node behind handle fh of the FSD whose read function is fn, if it is this one */
-struct fnode *fatfsd_node(u32 fn, u32 fh) { return fn == (u32)f_read ? ((struct fil *)fh)->node : NULL; }
+void *fatfsd_node(u32 fn, u32 fh) { return fn == (u32)f_read ? ((struct fil *)fh)->node : NULL; }
 
 static int f_write(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
     u32 done = 0;
-    int k;
+    int k = locked(ir, f, 1);
+    if (k)
+        return fsd_fail(ir, k);
     if (!ir->length) {              /* the end of the file at pos */
-        k = kfs_node_size(f->node) == ir->pos ? 0 : kfs_fsd_trunc(f->node, ir->pos);
+        k = kfs_fsd_trunc(f->node, ir->pos);
     } else
         k = kfs_fsd_write(f->node, ir->pos, (const void *)ir->data, ir->length, &done);
     if (k && !done)
@@ -342,8 +353,13 @@ static int f_seek(struct ioreq *ir)
 
 static int f_close(struct ioreq *ir)
 {
+    struct fil *f = (struct fil *)ir->fh;
+    if (ir->flags == CLOSE_FOR_PROCESS)
+        kfs_fsd_unlock_all(f->node, ir->fh, ir->pid);
     if (ir->flags == CLOSE_FINAL) {
-        struct fil *f = (struct fil *)ir->fh;
+        kfs_fsd_unlock_all(f->node, ir->fh, 0);
+        if (f->counted)
+            kfs_fsd_count(f->node, f->mode, -1);
         kfs_fsd_put(f->node);
         heap_free(f);
     }
@@ -354,6 +370,14 @@ static int f_commit(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
     return kfs_fsd_commit(f->node) ? fsd_fail(ir, 0x1D) : 0;
+}
+
+static int f_lock(struct ioreq *ir)
+{
+    struct fil *f = (struct fil *)ir->fh;
+    int k = ir->flags == UNLOCK_REGION ? kfs_fsd_unlock(f->node, ir->fh, ir->pid, ir->pos, ir->aux2)
+                                       : kfs_fsd_lock(f->node, ir->fh, ir->pid, ir->pos, ir->aux2, ir->options);
+    return k ? fsd_fail(ir, k) : 0;
 }
 
 static int f_times(struct ioreq *ir)
@@ -399,11 +423,12 @@ static int f_enum(struct ioreq *ir)
 
 static const struct hndlmisc file_misc = {
     IFS_VERSION, IFS_REVISION, 8,
-    { (u32)f_seek, (u32)f_close, (u32)f_commit, (u32)fsd_ok, (u32)f_times, 0, 0, (u32)f_enum },
+    { (u32)f_seek, (u32)f_close, (u32)f_commit, (u32)f_lock, (u32)f_times, 0, 0, (u32)f_enum },
 };
 
-static void fill_find(struct w32find *fd, struct vol *v, const struct dirent *e, const struct dpos *pos)
+static void fill_find(struct w32find *fd, struct vol *v, struct dirent *e, const struct dpos *pos)
 {
+    kfs_fsd_entry((u32)(v - vols), pos, e);     /* the size and time it has now */
     static struct lname ln;
     memset(fd, 0, sizeof *fd);
     fd->attr = e->attr;
@@ -480,6 +505,7 @@ static int v_open(struct ioreq *ir)
     struct vol *v = V(f);
     const u8 *pp = (const u8 *)ir->ppath;
     u32 act = ir->options & 0xFF, taken = 1;
+    int who = ifs_who(ir->sfn);
     if (*(const u16 *)pp <= 4)
         return fsd_fail(ir, E_ACC);
     struct hit h;
@@ -508,34 +534,30 @@ static int v_open(struct ioreq *ir)
             heap_free(fl);
             return fsd_fail(ir, k == E_FULL ? 0x70 : k);
         }
+        /* the new file: an open by whoever may, of what cannot be refused */
+        if (!(fl->node = kfs_fsd_node(f->vi, &h.pos, &h.e))) {
+            heap_free(fl);
+            return fsd_fail(ir, E_MANY);
+        }
         taken = 2;                  /* ACTION_CREATED */
+        if (who != IFS_R0)
+            kfs_fsd_count(fl->node, ir->flags, 1);
     } else if (k)
         return fsd_fail(ir, k);
     else {
-        if (h.e.attr & (A_DIR | A_VOL))
-            return fsd_fail(ir, E_ACC);
-        if (!(act & 0x0F))
-            return fsd_fail(ir, E_EXISTS);
-        if (((ir->flags & 3) || (act & 0x0F) == 2) && (h.e.attr & A_RO))
-            return fsd_fail(ir, E_ACC);
-    }
-    if (!fl && !(fl = heap_alloc(sizeof *fl, 1)))
-        return fsd_fail(ir, E_MEM);
-    fl->f = f;
-    fl->pos = h.pos;
-    if (!(fl->node = kfs_fsd_node(f->vi, &h.pos, &h.e))) {
-        heap_free(fl);
-        return fsd_fail(ir, E_MANY);
-    }
-    if (taken == 1 && (act & 0x0F) == 2) {      /* replace: empty again */
-        if ((k = kfs_fsd_trunc(fl->node, 0)) != 0) {
-            kfs_fsd_put(fl->node);
+        if (!(fl = heap_alloc(sizeof *fl, 1)))
+            return fsd_fail(ir, E_MEM);
+        /* ir_options answers as *taken does: 1 opened, 3 replaced */
+        k = kfs_fsd_open(f->vi, &h.pos, &h.e, ir->flags, act, (u8)ir->length, who, &fl->node, &taken);
+        if (k) {
             heap_free(fl);
             return fsd_fail(ir, k);
         }
-        kfs_fsd_set_attr(f->vi, &h.pos, (u8)((ir->length & (A_RO | A_HID | A_SYS)) | A_ARC));
-        taken = 3;                  /* ACTION_REPLACED */
     }
+    fl->f = f;
+    fl->pos = h.pos;
+    fl->mode = ir->flags;
+    fl->counted = who != IFS_R0;
     u32 size, dt;
     u8 attr;
     kfs_fsd_info(fl->node, &size, &attr, &dt);
@@ -681,7 +703,7 @@ static int v_delete(struct ioreq *ir)
     if (h.root || (h.e.attr & (A_DIR | A_VOL | A_RO)))
         return fsd_fail(ir, E_ACC);
     if (kfs_fsd_open_at(f->vi, &h.pos))
-        return fsd_fail(ir, E_SHARE);
+        return fsd_fail(ir, E_ACC);     /* open: as SE's VFAT */
     return (k = fat_unlink(v, &h.pos, 1)) != 0 ? fsd_fail(ir, k) : 0;
 }
 
@@ -699,7 +721,7 @@ static int v_rename(struct ioreq *ir)
     if (s.root || (s.e.attr & A_VOL) || s.e.name[0] == '.')
         return fsd_fail(ir, E_ACC);
     if (kfs_fsd_open_at(f->vi, &s.pos))
-        return fsd_fail(ir, E_SHARE);
+        return fsd_fail(ir, E_ACC);
     k = lookup(v, p2, 0xFFFF, &d);
     if (k && k != E_FNF)
         return fsd_fail(ir, k);

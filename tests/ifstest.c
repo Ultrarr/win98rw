@@ -18,6 +18,9 @@
  * "F=nn S=nn\r\n", the files (not itself) and searches open on the FSD,
  * so that programs can see what their ends released.
  *
+ * Locked byte ranges and share modes are kept with IFSMgr's services
+ * (IFSMgr_LockFile and the others), as a real FSD does.
+ *
  * The FSD reads and writes its sectors with IOS_SendCommand on the
  * volume's VRP, as a real FSD does; name matching is IFSMgr_MetaMatch's.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -85,6 +88,16 @@ void *ifs_get_heap(u32 n);
 void ifs_ret_heap(void *p);
 u64 ifs_dos_to_win32(u32 dt);
 u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem);
+struct PK fmode { u32 uid, cookie0, cookie1; u16 mode, attr; };
+typedef u32 rlist;                  /* a file's locked ranges: the list is IFSMgr's */
+u32 ifs_conflict(u32 hard, const struct fmode *want, int (*next)(struct fmode *, u32), u32 cookie);
+u32 ifs_lock(rlist *l, u32 lo, u32 n, u32 owner, u32 inst, u32 how);
+u32 ifs_unlock(rlist *l, u32 lo, u32 n, u32 owner, u32 inst, u32 how);
+u32 ifs_remove_locks(rlist *l, u32 owner, u32 inst);
+u32 ifs_check_locks(rlist l, u32 lo, u32 n, u32 owner, u32 inst, u32 op);
+u32 ifs_count_locks(rlist l, u32 inst);
+u32 ifs_reassign_locks(rlist l, u32 was, u32 now);
+u32 ifs_unassign_locks(rlist l);
 void ifs_get_version(struct rr *r);
 void ifs_ring0_io(struct rr *r);
 void ifs_dos_time(struct rr *r);
@@ -107,6 +120,7 @@ void vc_discard(void);
 #define E_ACC 5
 #define E_NOMORE 18
 #define E_SHARE 0x20
+#define E_LOCK 0x21
 #define E_EXISTS 0x50
 #define E_FULL 0x70
 #define VOL_SECTORS (2048 - 63)
@@ -154,6 +168,7 @@ static struct vol {
 } vol;
 static u32 open_files, open_finds;  /* what IFSSTAT.TXT tells */
 static u8 nopen[MAX_ENT];           /* each entry's open files */
+static rlist ranges[MAX_ENT];       /* each entry's locked ranges */
 static int mounted;
 static u8 *iop;                     /* one request packet: VRP_max_req_size bytes */
 
@@ -356,12 +371,16 @@ static int make_entry(const u8 *pp, const u16 *uname, u8 attr, u32 datetime, int
 
 /* ------------------------------------------------------- handle functions */
 
-struct fil { u32 ent; };
+struct fil { u32 ent; u16 mode; struct fil *next; };
+static struct fil *fils;            /* the open files, but IFSSTAT.TXT */
 struct srch { u32 dir, next, attr; u16 pat[64]; };
 
 static int fail(struct ioreq *ir, int e) { ir->error = (short)e; return e; }
 
 #define STAT_LEN 11
+#define LOCKF_WR 0
+#define LOCKF_RD 1
+#define LOCKF_NW 2
 
 static int f_read(struct ioreq *ir)
 {
@@ -385,6 +404,8 @@ static int f_read(struct ioreq *ir)
         n = 0;
     else if (n > e->size - pos)
         n = e->size - pos;
+    if (n && ifs_check_locks(ranges[f->ent], pos, n, ir->pid, ir->fh, LOCKF_RD))
+        return fail(ir, E_LOCK);
     while (done < n) {
         u32 s = (pos + done) / 512, o = (pos + done) % 512, k = 512 - o;
         if (k > n - done)
@@ -406,6 +427,9 @@ static int f_write(struct ioreq *ir)
         return fail(ir, E_ACC);
     struct dent *e = &vol.e[f->ent];
     u32 pos = ir->pos, n = ir->length, done = 0, room = cap_of(e) * 512;
+    u32 lo = n || pos < e->size ? pos : e->size, len = n ? n : pos < e->size ? e->size - pos : pos - e->size;
+    if (ifs_check_locks(ranges[f->ent], lo, len, ir->pid, ir->fh, LOCKF_WR))
+        return fail(ir, E_LOCK);
     if (!n) {                       /* the end of the file at pos */
         if (pos > room)
             return fail(ir, E_FULL);
@@ -449,13 +473,29 @@ static int f_seek(struct ioreq *ir)
     return 0;
 }
 
+static int f_lock(struct ioreq *ir)
+{
+    struct fil *f = (struct fil *)ir->fh;
+    if (f->ent == STAT_ENT)
+        return fail(ir, 1);
+    return fail(ir, (int)(ir->flags ? ifs_unlock : ifs_lock)(&ranges[f->ent], ir->pos, ir->aux2, ir->pid, ir->fh, ir->options));
+}
+
 static int f_close(struct ioreq *ir)
 {
+    struct fil *f = (struct fil *)ir->fh;
+    if (ir->flags == 1 && f->ent != STAT_ENT)   /* CLOSE_FOR_PROCESS */
+        ifs_remove_locks(&ranges[f->ent], ir->pid, ir->fh);
     if (ir->flags == 2) {           /* CLOSE_FINAL */
-        struct fil *f = (struct fil *)ir->fh;
         if (f->ent != STAT_ENT && open_files) {
             open_files--;
             nopen[f->ent]--;
+            ifs_remove_locks(&ranges[f->ent], 0, ir->fh);
+            for (struct fil **p = &fils; *p; p = &(*p)->next)
+                if (*p == f) {
+                    *p = f->next;
+                    break;
+                }
         }
         ifs_ret_heap(f);
     }
@@ -517,7 +557,7 @@ static int f_enum(struct ioreq *ir)
 
 static const struct hndlmisc file_misc = {
     IFS_VERSION, IFS_REVISION, 8,
-    { (u32)f_seek, (u32)f_close, (u32)f_ok, (u32)f_ok, (u32)f_times, 0, 0, (u32)f_enum },
+    { (u32)f_seek, (u32)f_close, (u32)f_ok, (u32)f_lock, (u32)f_times, 0, 0, (u32)f_enum },
 };
 
 static int attr_ok(u32 want, u32 have)
@@ -582,6 +622,21 @@ static const struct hndlmisc find_misc = {
 
 /* ------------------------------------------------------- volume functions */
 
+/* the opens of a file, one after the other, for IFSMgr_CheckAccessConflict */
+struct walk { u32 ent; struct fil *at; };
+static int next_mode(struct fmode *m, u32 cookie)
+{
+    struct walk *w = (struct walk *)cookie;
+    while (w->at && w->at->ent != w->ent)
+        w->at = w->at->next;
+    if (!w->at)
+        return 0;
+    m->mode = w->at->mode;
+    m->attr = vol.e[w->ent].attr;
+    w->at = w->at->next;
+    return 1;
+}
+
 static int v_open(struct ioreq *ir)
 {
     const u8 *pp = (const u8 *)ir->ppath;
@@ -622,6 +677,10 @@ static int v_open(struct ioreq *ir)
             return fail(ir, E_EXISTS);
         if ((ir->flags & 3) && (vol.e[k - 1].attr & 0x01))
             return fail(ir, E_ACC);     /* read-only */
+        struct fmode want = { 0, 0, 0, ir->flags, vol.e[k - 1].attr };
+        struct walk w = { (u32)k - 1, fils };
+        if (ifs_conflict(0, &want, next_mode, (u32)&w))
+            return fail(ir, E_SHARE);
         if ((act & 0x0F) == 2) {        /* replace: empty again */
             vol.e[k - 1].size = 0;
             if (dir_flush())
@@ -634,6 +693,9 @@ static int v_open(struct ioreq *ir)
         return fail(ir, 8);
     struct dent *e = &vol.e[k - 1];
     f->ent = (u32)k - 1;
+    f->mode = ir->flags;
+    f->next = fils;
+    fils = f;
     h->read = (u32)f_read;
     h->write = (u32)f_write;
     h->misc = (u32)&file_misc;
@@ -1099,6 +1161,148 @@ static void r0_write_checks(void)
     check(open_files == f0 && open_finds == s0, "IFSTEST: FAIL 62 all released ", open_files << 8 | open_finds);
 }
 
+/* the lock services themselves, on lists of our own */
+static struct fmode modes[3];
+static u32 nmodes, asked;
+static int next_of(struct fmode *m, u32 cookie)
+{
+    check(cookie == 0x55AA, "IFSTEST: FAIL 70 the enumeration's cookie ", cookie);
+    if (asked >= nmodes)
+        return 0;
+    *m = modes[asked++];
+    return 1;
+}
+
+static u32 clash(u16 want, u16 a, u16 b)
+{
+    struct fmode w = { 0, 0, 0, want, 0x20 };
+    memset(modes, 0, sizeof modes);
+    modes[0].mode = a;
+    modes[1].mode = b;
+    nmodes = 2;
+    asked = 0;
+    return ifs_conflict(0, &w, next_of, 0x55AA);
+}
+
+static void lock_checks(void)
+{
+    rlist l = 0;
+    u32 k;
+    /* DOS's locks: owner 1 has two opens, 0x100 and 0x200 */
+    check(!ifs_lock(&l, 100, 50, 1, 0x100, 0) && l, "IFSTEST: FAIL 71 IFSMgr_LockFile ", l);
+    k = ifs_lock(&l, 149, 1, 2, 0x300, 0);
+    check(k == E_LOCK, "IFSTEST: FAIL 72 lock a locked byte ", k);
+    k = ifs_lock(&l, 100, 50, 1, 0x100, 0);
+    check(k == E_LOCK, "IFSTEST: FAIL 73 lock one's own again ", k);
+    k = ifs_lock(&l, 150, 10, 2, 0x300, 0);
+    check(!k, "IFSTEST: FAIL 74 the bytes after it ", k);
+    check(!ifs_check_locks(l, 100, 50, 1, 0x100, LOCKF_WR), "IFSTEST: FAIL 75 the owner writes ", 0);
+    check(ifs_check_locks(l, 100, 1, 1, 0x200, LOCKF_WR) == E_LOCK, "IFSTEST: FAIL 76 through another open ", 0);
+    check(ifs_check_locks(l, 0, 101, 2, 0x300, LOCKF_RD) == E_LOCK, "IFSTEST: FAIL 77 another reads ", 0);
+    check(!ifs_check_locks(l, 0, 100, 2, 0x300, LOCKF_RD), "IFSTEST: FAIL 78 the bytes before it ", 0);
+    check(!ifs_check_locks(l, 100, 0, 2, 0x300, LOCKF_WR), "IFSTEST: FAIL 79 a transfer of nothing ", 0);
+    check(ifs_count_locks(l, 0x100) == 1 && ifs_count_locks(l, 0x200) == 0, "IFSTEST: FAIL 80 IFSMgr_CountLocks ",
+          ifs_count_locks(l, 0x100));
+    k = ifs_unlock(&l, 100, 49, 1, 0x100, 0);
+    check(k == E_LOCK, "IFSTEST: FAIL 81 unlock a part ", k);
+    k = ifs_unlock(&l, 100, 50, 2, 0x300, 0);
+    check(k == E_LOCK, "IFSTEST: FAIL 82 unlock another's ", k);
+
+    /* a volume lock: the ranges are marked, and keep others out as before;
+     * the opens of the files opened again have new records */
+    ifs_unassign_locks(l);
+    check(ifs_check_locks(l, 100, 1, 2, 0x300, LOCKF_WR) == E_LOCK && ifs_count_locks(l, 0x100) == 1,
+          "IFSTEST: FAIL 83 IFSMgr_UnassignLockList ", 0);
+    ifs_reassign_locks(l, 0x100, 0x110);
+    check(ifs_check_locks(l, 100, 1, 1, 0x100, LOCKF_WR) == E_LOCK && !ifs_check_locks(l, 100, 1, 1, 0x110, LOCKF_WR) &&
+          ifs_check_locks(l, 150, 1, 1, 0x110, LOCKF_WR) == E_LOCK, "IFSTEST: FAIL 84 IFSMgr_ReassignLockFileInst ", 0);
+    ifs_reassign_locks(l, 0x110, 0x120);
+    check(ifs_count_locks(l, 0x110) == 1, "IFSTEST: FAIL 84 a second IFSMgr_ReassignLockFileInst ", 0);
+    ifs_reassign_locks(l, 0x300, 0x310);
+    k = ifs_unlock(&l, 100, 50, 1, 0x110, 0);
+    check(!k, "IFSTEST: FAIL 85 IFSMgr_UnlockFile ", k);
+    ifs_remove_locks(&l, 1, 0x310);
+    check(ifs_count_locks(l, 0x310) == 1, "IFSTEST: FAIL 86 IFSMgr_RemoveLocks of another ", 0);
+    ifs_remove_locks(&l, 2, 0x310);
+    check(!l, "IFSTEST: FAIL 87 IFSMgr_RemoveLocks ", l);
+
+    /* NetWare's: read locks may overlap, and keep the others from writing;
+     * a lock of just the same bytes changes one's own; unlocking names the kind */
+    check(!ifs_lock(&l, 0, 10, 1, 0x100, LOCKF_NW | LOCKF_RD) && !ifs_lock(&l, 5, 10, 2, 0x200, LOCKF_NW | LOCKF_RD),
+          "IFSTEST: FAIL 88 two read locks ", 0);
+    check(!ifs_check_locks(l, 0, 15, 3, 0x300, LOCKF_RD) && ifs_check_locks(l, 0, 1, 2, 0x200, LOCKF_WR) == E_LOCK &&
+          !ifs_check_locks(l, 0, 5, 1, 0x100, LOCKF_WR), "IFSTEST: FAIL 89 read, written by the owner ", 0);
+    k = ifs_lock(&l, 0, 10, 1, 0x100, LOCKF_NW);
+    check(k == E_LOCK, "IFSTEST: FAIL 90 a write lock over another's ", k);
+    ifs_remove_locks(&l, 0, 0x200);
+    k = ifs_lock(&l, 0, 10, 1, 0x100, LOCKF_NW);
+    check(!k && ifs_count_locks(l, 0x100) == 1 && !ifs_check_locks(l, 0, 1, 1, 0x100, LOCKF_WR) &&
+          ifs_check_locks(l, 0, 1, 3, 0x300, LOCKF_RD) == E_LOCK, "IFSTEST: FAIL 91 the read lock made a write lock ", k);
+    check(!ifs_lock(&l, 5, 10, 1, 0x100, LOCKF_NW) && ifs_lock(&l, 5, 10, 1, 0x100, 0) == E_LOCK &&
+          ifs_unlock(&l, 5, 10, 1, 0x100, 0) == E_LOCK && ifs_unlock(&l, 5, 10, 1, 0x100, LOCKF_NW | LOCKF_RD) == E_LOCK &&
+          !ifs_unlock(&l, 5, 10, 1, 0x100, LOCKF_NW), "IFSTEST: FAIL 91 the kinds of locks ", 0);
+    ifs_remove_locks(&l, 0, 0);
+    check(!l, "IFSTEST: FAIL 92 every lock removed ", l);
+
+    /* access and share modes: 10h nobody, 20h deny write, 30h deny read, 40h deny none */
+    check(!clash(0x40, 0x42, 0x40), "IFSTEST: FAIL 93 two readers ", 0);
+    check(clash(0x42, 0x40, 0x20) == E_SHARE, "IFSTEST: FAIL 94 a writer, the second open denies it ", 0);
+    check(clash(0x20, 0x42, 0x40) == E_SHARE, "IFSTEST: FAIL 95 there is a writer ", 0);
+    check(clash(0x40, 0x10, 0x40) == E_SHARE && asked == 1, "IFSTEST: FAIL 96 the first open denies all ", asked);
+    check(!clash(0x02, 0x02, 0x40) && clash(0x02, 0x41, 0x40) == E_SHARE && !clash(0x40, 0x02, 0x02),
+          "IFSTEST: FAIL 97 compatibility mode ", 0);
+}
+
+/* R0_FILELOCKS on drive d: */
+static void r0_lock_checks(char d, u32 no)
+{
+    char f[] = "X:\\R0LOCK.TMP";
+    f[0] = d;
+    int e = 0;
+    struct rr r = { 0xD501, 0x42, 0x20, 0x12, (u32)f, 0, 0 }, r2;
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL R0_OPENCREAT_IN_CONTEXT R0LOCK.TMP ", no);
+    if (r.cf)
+        return;
+    r2 = (struct rr){ 0xD501, 0x42, 0x20, 0x01, (u32)f, 0, 0 };
+    ifs_ring0_io(&r2);
+    check(!r2.cf, "IFSTEST: FAIL a second open of R0LOCK.TMP ", no);
+    u32 h = r.eax, h2 = r2.eax;
+    r = (struct rr){ 0x5C00, h, 7, 10, 20, 0, 0 };          /* process 7, 20 bytes at 10 */
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL R0_FILELOCKS lock ", no);
+    r = (struct rr){ 0x5C00, h2, 8, 29, 1, 0, 0 };
+    ifs_ring0_io(&r);
+    check(r.cf && (r.eax & 0xFFFF) == E_LOCK, "IFSTEST: FAIL R0_FILELOCKS lock a locked byte ", no);
+    r = (struct rr){ 0x5C01, h, 8, 10, 20, 0, 0 };
+    ifs_ring0_io(&r);
+    check(r.cf && (r.eax & 0xFFFF) == E_LOCK, "IFSTEST: FAIL R0_FILELOCKS unlock another's ", no);
+    r = (struct rr){ 0x5C01, h, 7, 10, 20, 0, 0 };
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL R0_FILELOCKS unlock ", no);
+    r = (struct rr){ 0x5C00, h, 7, 0, 5, 0, 0 };
+    ifs_ring0_io(&r);
+    r0(0xD700, h, 0, 0, 0, &e);     /* the close gives it back */
+    r = (struct rr){ 0x5C00, h2, 8, 0, 5, 0, 0 };
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL R0_FILELOCKS after the other's close ", no);
+    r0(0xD700, h2, 0, 0, 0, &e);
+    char g[] = "X:\\R0LOCK2.TMP";
+    g[0] = d;
+    r = (struct rr){ 0x4301, 0, 0x22, 0, (u32)f, 0, 0 };
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL R0_FILEATTRIBUTES set R0LOCK.TMP ", r.eax);
+    r0(0x5600, 0, 0, (u32)g, f, &e);
+    check(!e, "IFSTEST: FAIL R0_RENAMEFILE R0LOCK.TMP ", (u32)e);
+    r = (struct rr){ 0x4300, 0, 0, 0, (u32)g, 0, 0 };
+    ifs_ring0_io(&r);
+    check(!r.cf && (r.ecx & 0xFF) == 0x22, "IFSTEST: FAIL R0_FILEATTRIBUTES R0LOCK2.TMP ", r.cf ? r.eax : r.ecx);
+    r0(0x4100, 0, 0, 0, g, &e);
+    check(e == E_FNF, "IFSTEST: FAIL R0_DELETEFILE of a hidden file, CX 0 ", (u32)e);
+    r0(0x4100, 0, 2, 0, g, &e);
+    check(!e, "IFSTEST: FAIL R0_DELETEFILE R0LOCK2.TMP ", (u32)e);
+}
+
 static void vcache_checks(void)
 {
     struct rr r = { 0 };
@@ -1140,6 +1344,9 @@ void ifst_vm_init(void)
     vfat_checks();
     r0_checks();
     r0_write_checks();
+    lock_checks();
+    r0_lock_checks((char)drive_letter(), 1);
+    r0_lock_checks('C', 2);
     vcache_checks();
     if (!fails)
         dbg("IFSTEST: PASS\r\n");

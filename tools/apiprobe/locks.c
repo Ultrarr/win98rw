@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "probe.h"
 
-#define F "C:\\APILOCK.TMP"
+#define F path_on("C:\\APILOCK.TMP")
 #define GO "C:\\APILOCK.GO"
 #define BAD INVALID_HANDLE_VALUE
 #define RW (GENERIC_READ | GENERIC_WRITE)
@@ -81,7 +81,7 @@ static HANDLE start_kid(const char *me, const char *how, BOOL inherit)
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
-    wsprintfA(line, "%s /LOCKKID=%s", me, how);
+    wsprintfA(line, "%s /D:%c /LOCKKID=%s", me, drive, how);
     if (!CreateProcessA(0, line, 0, 0, inherit, 0, 0, 0, &si, &pi))
         return 0;
     CloseHandle(pi.hThread);
@@ -192,7 +192,7 @@ static void dos(const char *how)
     DeleteFileA("C:\\APIPROBD.OUT");
     HANDLE g = CreateFileA(GO, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
     CloseHandle(g);
-    wsprintfA(line, "APIPROBD.COM %s", how);
+    wsprintfA(line, "APIPROBD.COM %s%c", how, drive);
     HANDLE f = file(RW, 3);
     lock(f, 100, 50, how);
     if (!CreateProcessA(0, line, 0, 0, FALSE, 0, 0, 0, &si, &pi)) {
@@ -443,10 +443,10 @@ static void transfers(void)
         e = err();
         say("API locks big write: %d %s count %lu position %lu", r, e, k, SetFilePointer(c, 0, 0, FILE_CURRENT));
         CLR;
-        r = CopyFileA(F, "C:\\APILOCK2.TMP", FALSE);
+        r = CopyFileA(F, path_on("C:\\APILOCK2.TMP"), FALSE);
         e = err();
-        say("API locks CopyFile: %d %s there %d", r, e, GetFileAttributesA("C:\\APILOCK2.TMP") != ~0u);
-        DeleteFileA("C:\\APILOCK2.TMP");
+        say("API locks CopyFile: %d %s there %d", r, e, GetFileAttributesA(path_on("C:\\APILOCK2.TMP")) != ~0u);
+        DeleteFileA(path_on("C:\\APILOCK2.TMP"));
         OVERLAPPED o;
         memset(&o, 0, sizeof o);
         o.Offset = 150000;
@@ -649,10 +649,11 @@ void lockbox(void)
     DeleteFileA(F);
 }
 
-/* a file on a CD (D:), when there is one */
+/* a file on a CD (D:, or the drive after the one /D: names), when there is one */
 static void cd(void)
 {
-    static const char *const n[] = { "D:\\AUTORUN.INF", "D:\\README.TXT" };
+    static char n[2][16] = { "D:\\AUTORUN.INF", "D:\\README.TXT" };
+    n[0][0] = n[1][0] = (char)(drive + 1);
     for (int i = 0; i < 2; i++) {
         HANDLE a = CreateFileA(n[i], GENERIC_READ, 3, 0, OPEN_EXISTING, 0, 0), c = CreateFileA(n[i], GENERIC_READ, 3, 0, OPEN_EXISTING, 0, 0);
         if (a == BAD)

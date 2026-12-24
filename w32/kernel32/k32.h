@@ -268,6 +268,7 @@ u32 kio_drives(int fresh);          /* file.c: the drives the kernel serves itse
 u32 kio_open_ro(const char *dos_name);      /* the loader's reads: a kernel handle, 0 if DOS is to open it */
 #define KIO_SHARED 0xFFFFFFFFu
 int kio_writable(HANDLE file);
+u32 kio_reader(u32 kh);             /* who reads a kernel handle's file: a CD-ROM drive, a VxD's FSD */
 u32 kio_read(u32 kh, void *dst, u32 n);
 int kio_seek(u32 kh, u32 pos);
 int kio_stat(u32 kh, u32 *size, u32 *datetime);

@@ -4,6 +4,7 @@
 #include "kfs.h"
 #include "kfsint.h"
 #include "ifs.h"
+#include "ios.h"
 #include "../common/vendor/files.h"
 #include "../common/mask.h"
 
@@ -22,8 +23,8 @@
  *        EDX is the total size hint, cleared if the cache drained.
  *  425h  EBX handle, ECX distance, EDX origin (0 start, 1 here, 2 end)
  *        -> ECX the new position
- *  426h  EBX handle, ESI -> struct kinfo; EDX = the open mode (a file on
- *        a drive of our own, else EDX stays)
+ *  426h  EBX handle, ESI -> struct kinfo; EDX = the open mode, bit 8 set on
+ *        a CD-ROM drive
  *  427h  EBX handle, ECX date << 16 | time: the time stamp
  *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
  *        time), 1 set attributes ECX, 2 delete, 3 make directory,
@@ -237,7 +238,7 @@ static const struct lname *ulname(u32 base, u32 p, int *bad)
 /* the last reference to h went */
 static void kh_gone(struct kh *h)
 {
-    range_drop(&nodes[h->node], (u32)(h - kh) + 1, RANGE_ALL);
+    range_drop(&nodes[h->node].ranges, (u32)(h - kh) + 1, RANGE_ALL);
     share_count(&nodes[h->node], h->mode, -1);
     node_put(&nodes[h->node]);
 }
@@ -347,18 +348,14 @@ static int ifs_vendor(struct regs *r, u32 base)
             k = KFS_DOS;
             break;
         }
-        k = ifs_open(a, r->ebx, r->ecx, r->edx & 0xFF, 1, &h, &r->ecx);
-        if (!k) {
-            ifs_owner(h, IFS_W32);
+        k = ifs_open(a, r->ebx, r->ecx, r->edx & 0xFF, IFS_W32, &h, &r->ecx);
+        if (!k)
             r->ebx = h;
-        }
         break;
-    case W98RW_FS_CLOSE: {
-        struct fnode *f = ifs_node(h);
+    case W98RW_FS_CLOSE:
         k = ifs_close(h);
-        r->ecx = f && ifs_node(h) && f->ranges;
+        r->ecx = (u32)ifs_has_locks(h);
         break;
-    }
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
         int wr = r->eax == W98RW_FS_WRITE;
@@ -406,6 +403,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         ki->drive = st.drive;
         ki->serial = st.serial;
         ki->index = st.index;
+        r->edx = (st.mode & 0xFF) | (ios_drive_cd(st.drive) ? W98RW_INFO_CD : ifs_foreign(h) ? W98RW_INFO_FSD : 0);
         break;
     }
     case W98RW_FS_SET_TIME: k = ifs_set_time(h, r->ecx); break;

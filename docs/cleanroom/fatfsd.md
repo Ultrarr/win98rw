@@ -48,6 +48,13 @@ The ordinary DOS redirector, INT 21h AX=71xxh and Win32 all reach the
 same files through IFSMgr. The Win32 caller and DOS do not need to
 know which FSD mounted D:.
 
+The nodes also carry the share modes, the [locked byte
+ranges](disk.md#locked-byte-ranges) and the pages of views and programs, so
+these follow the rules of the kernel's own drives: a file that is open
+cannot be deleted or renamed (error 5), and a search shows an open file's
+size, time and attributes as they are now. The opens of VxDs are not
+counted and not kept from locked ranges, as there.
+
 ## Repeat the FAT16 test
 
 Run `TEST_GROUPS=main PROFILES=pentium make CPU=pmmx test` for the
@@ -80,7 +87,9 @@ and exit status zero. Mtools 4.0.47 read the names and data.
 [`scripts/fatvol.sh`](../../scripts/fatvol.sh) makes a blank second disk,
 boots twice and runs `fsck.fat -n` after each boot. The first boot runs
 `FATDOS /T`, `FATW32 /T`, `FATDOS /T F` and `FATVOL /T D: W`, the second
-`FATDOS /T R`, `FATW32 /T R` and `FATVOL /T D: R`. The disks are 12 MiB of
+`FATDOS /T R`, `FATW32 /T R` and `FATVOL /T D: R`, then
+[APIPROBE](../testing/win32.md#less-common-exports) with `/D:D` for share modes,
+attributes, views, search patterns and locked ranges. The disks are 12 MiB of
 FAT12 (3007 clusters of 4 KiB), 64 MiB of FAT16 and 40 MiB of FAT32
 (80297 clusters of 512 bytes). CI runs FAT12 and FAT32 with the kernel's
 own file system and with the FSD (`fatvol-*` in the main and system

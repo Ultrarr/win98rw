@@ -28,7 +28,7 @@ struct fnode {
     /* its opens by DOS and Win32 programs: with read and with write access,
      * and those that keep others from reading and from writing it */
     u16 rd, wr, nord, nowr;
-    u8 created;                     /* the attributes of a file that Win32 has created again: 80h | them (op_open) */
+    u8 created;                     /* the attributes of a file that Win32 has created again: 80h | them (node_open) */
     u32 first, size;
     u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
     struct frange *ranges;          /* locked by programs (kfsrange.c) */
@@ -64,6 +64,7 @@ extern int nodes_dirty;                     /* a node may have F_DIRTY: kfs_time
 extern u32 nodes_top;                       /* no node at or past it has been used */
 struct fnode *node_find(u32 vi, const struct dpos *p);
 void share_count(struct fnode *f, u32 mode, int by);
+int share_clash(u32 a, u32 b);              /* opens with the modes a and b do not go together */
 int node_hold(struct fnode *f);
 int node_sync(struct fnode *f);
 void node_put(struct fnode *f);
@@ -73,6 +74,8 @@ int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done);
 #define OPEN_SHARED 0x10000
 #define OPEN_W32 0x20000
 int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname *ln, struct fnode **out, u32 *taken);
+int node_open(u32 vi, const struct dpos *pos, const struct dirent *e, u32 mode, u32 action, u8 attr,
+              struct fnode **out, u32 *taken);
 int op_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);
 void write_ahead(struct fnode *f, u32 pos, u32 n);
 int write_cached(struct fnode *f, u32 pos, u32 n);
@@ -120,24 +123,22 @@ extern u32 kfs_on;                          /* the kernel serves drives */
 extern u32 cds_lin;                         /* DOS's current directory structures, linear, */
 extern u32 ncds;                            /* and how many there are */
 
-/* kfsrange.c: locked byte ranges. file is the open of the file, who the
- * program; the checks give E_LOCK or 0 */
-#define RANGE_DOS 0x80000000u               /* who: a DOS VM */
+/* kfsrange.c: locked byte ranges, a file's list of them. file is the open
+ * of the file, who the program (kfs.h: range_win32, range_dos); the checks
+ * give E_LOCK or 0 */
 #define RANGE_ALL 0xFFFFFFFFu
-u32 range_win32(void);                      /* the running Win32 process */
-u32 range_dos(void);                        /* the running DOS VM */
-int range_there(const struct fnode *f, u32 lo, u32 n);
-int range_lock(struct fnode *f, u32 file, u32 who, u32 lo, u32 n);
-int range_unlock(struct fnode *f, u32 file, u32 who, u32 lo, u32 n);
-void range_drop(struct fnode *f, u32 file, u32 who);
+int range_there(const struct frange *l, u32 lo, u32 n);
+int range_lock(struct frange **l, u32 file, u32 who, u32 lo, u32 n, u32 how);
+int range_unlock(struct frange **l, u32 file, u32 who, u32 lo, u32 n, u32 how);
+void range_drop(struct frange **l, u32 file, u32 who);
 void range_who_gone(u32 who);               /* kfs.c: a program's, in every file */
 
-int range_check(const struct fnode *f, u32 file, u32 who, u32 pos, u32 n, int write);
+int range_check(const struct frange *l, u32 size, u32 file, u32 who, u32 pos, u32 n, int write);
 
 /* May n bytes at pos be read or written? E_LOCK or 0 */
 static inline int range_no(const struct fnode *f, u32 file, u32 who, u32 pos, u32 n, int write)
 {
-    return f->ranges ? range_check(f, file, who, pos, n, write) : 0;
+    return f->ranges ? range_check(f->ranges, f->size, file, who, pos, n, write) : 0;
 }
 
 /* kfsw32.c */

@@ -40,6 +40,7 @@ static void one(const char *mask)
     int n = 0;
 
     lstrcpyA(pat, DIR "\\");
+    pat[0] = drive;
     lstrcatA(pat, mask);
     CLR;
     HANDLE h = FindFirstFileA(pat, &fd);
@@ -63,10 +64,11 @@ void masks_group(void)
 {
     char n[MAX_PATH];
 
-    if (!CreateDirectoryA(DIR, 0))
+    if (!CreateDirectoryA(path_on(DIR), 0))
         say("API masks no directory");
     for (unsigned i = 0; i < NAMES; i++) {
         wsprintfA(n, DIR "\\%s", names[i]);
+        n[0] = drive;
         HANDLE h = CreateFileA(n, GENERIC_WRITE, 0, 0, CREATE_NEW, 0, 0);
         if (h == INVALID_HANDLE_VALUE)
             say("API masks no file [%s]: %s", names[i], err());
@@ -77,7 +79,8 @@ void masks_group(void)
         one(masks[i]);
     for (unsigned i = 0; i < NAMES; i++) {
         wsprintfA(n, DIR "\\%s", names[i]);
+        n[0] = drive;
         DeleteFileA(n);
     }
-    RemoveDirectoryA(DIR);
+    RemoveDirectoryA(path_on(DIR));
 }

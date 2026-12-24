@@ -53,6 +53,7 @@ struct event { u32 handle, flags, func, vm; };
 #define HM_SEEK 0
 #define HM_CLOSE 1
 #define HM_COMMIT 2
+#define HM_FILELOCKS 3
 #define HM_FILETIMES 4
 #define HM_ENUMHANDLE 7
 
@@ -62,6 +63,7 @@ struct event { u32 handle, flags, func, vm; };
 #define IFSFN_SEEK 10
 #define IFSFN_CLOSE 11
 #define IFSFN_COMMIT 12
+#define IFSFN_FILELOCKS 13
 #define IFSFN_FILETIMES 14
 #define IFSFN_ENUMHANDLE 17
 #define IFSFN_FINDCLOSE 18
@@ -92,7 +94,14 @@ struct event { u32 handle, flags, func, vm; };
 #define FILE_FLAG_KEEP_CASE 0x10000000u
 #define FILE_FLAG_HAS_DOT 0x08000000u
 #define FILE_FLAG_IS_LFN 0x04000000u
+#define CLOSE_FOR_PROCESS 1
 #define CLOSE_FINAL 2
+#define LOCK_REGION 0
+#define UNLOCK_REGION 1
+#define LOCKF_DOS 0                 /* no lock meets another */
+#define LOCKF_RD 1                  /* a read lock (NetWare's only) */
+#define LOCKF_NW 2
+#define LOCKF_INACTIVE 0x80         /* while the volume is locked (kfsrange.c) */
 #define FILE_BEGIN 0
 #define FILE_END 2
 #define ENUMH_GETFILEINFO 0

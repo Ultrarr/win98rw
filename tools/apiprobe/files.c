@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "probe.h"
 
-#define F "C:\\APISHARE.TMP"
-#define G "C:\\APISHAR2.TMP"
+#define F path_on("C:\\APISHARE.TMP")
+#define G path_on("C:\\APISHAR2.TMP")
 #define BAD INVALID_HANDLE_VALUE
 
 static HANDLE at(const char *n, DWORD access, DWORD share, DWORD disp, DWORD flags)
@@ -219,21 +219,21 @@ void shares(const char *me)
     say("API share DLL freed: %c", mark_of(at(G, GENERIC_WRITE, 0, OPEN_EXISTING, 0)));
     /* files of different names do not meet */
     h = at(F, GENERIC_READ, 0, OPEN_EXISTING, 0);
-    say("API share case: %c", mark_of(at("c:\\apishare.tmp", GENERIC_READ, 3, OPEN_EXISTING, 0)));
+    say("API share case: %c", mark_of(at(path_on("c:\\apishare.tmp"), GENERIC_READ, 3, OPEN_EXISTING, 0)));
     say("API share new file: %c", mark_of(at(G, GENERIC_WRITE, 0, CREATE_ALWAYS, 0)));
     CloseHandle(h);
     DeleteFileA(G);
     /* a directory's files while one is open */
-    CreateDirectoryA("C:\\APIDIR.TMP", NULL);
-    h = at("C:\\APIDIR.TMP\\A.TMP", GENERIC_WRITE, 3, CREATE_ALWAYS, 0);
+    CreateDirectoryA(path_on("C:\\APIDIR.TMP"), NULL);
+    h = at(path_on("C:\\APIDIR.TMP\\A.TMP"), GENERIC_WRITE, 3, CREATE_ALWAYS, 0);
     BOOL r;
-    CLR; r = MoveFileA("C:\\APIDIR.TMP", "C:\\APIDIR2.TMP");
+    CLR; r = MoveFileA(path_on("C:\\APIDIR.TMP"), path_on("C:\\APIDIR2.TMP"));
     say("API share folder of an open file: MoveFile %d %s", r != 0, err());
     if (r)
-        MoveFileA("C:\\APIDIR2.TMP", "C:\\APIDIR.TMP");
+        MoveFileA(path_on("C:\\APIDIR2.TMP"), path_on("C:\\APIDIR.TMP"));
     CloseHandle(h);
-    DeleteFileA("C:\\APIDIR.TMP\\A.TMP");
-    RemoveDirectoryA("C:\\APIDIR.TMP");
+    DeleteFileA(path_on("C:\\APIDIR.TMP\\A.TMP"));
+    RemoveDirectoryA(path_on("C:\\APIDIR.TMP"));
     DeleteFileA(F);
 }
 

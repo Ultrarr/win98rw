@@ -141,7 +141,9 @@ Every call builds an IOREQ in IFSMgr's memory:
   one), `HAS_DOT`, and `KEEP_CASE` for long name calls (Win32, ring 0).
   On DOS's 8.3 calls a `*` fills the rest of its part with `?`, as an
   FCB does.
-- `ir_pid` is the VM's number + 1 (our choice), `ir_sfn` IFSMgr's handle
+- `ir_pid` says whose call it is (our choice of numbers): the VM's number + 1
+  for DOS programs and VxDs, 10000h + the address space for a Win32
+  process, 20000h when a page of a view is read. `ir_sfn` is IFSMgr's handle
   number, `ir_user` 0.
 - Calls go through the file system API hooks (section 7) with the
   function's `IFSFN_*` number, the drive (1 = A:), `IFSFH_RES_LOCAL` and
@@ -157,7 +159,16 @@ Every call builds an IOREQ in IFSMgr's memory:
 - Read and write: `ir_data`, `ir_length`, `ir_pos`; the count done comes
   back in `ir_length`. A write of 0 bytes sets the end of the file.
   Seek (`HM_SEEK`) with `FILE_END` and 0 gives the size. Close
-  (`HM_CLOSE`) is `CLOSE_FINAL` when the last reference goes.
+  (`HM_CLOSE`) is `CLOSE_FINAL` when the last reference goes, and
+  `CLOSE_FOR_PROCESS` with its `ir_pid` when a Win32 process that locked
+  ranges has no handle to the open any more and others have.
+- After a Win32 `TRUNCATE_EXISTING` the FSD gets a write of 0 bytes at 0 too:
+  the stock VFAT sets the archive bit then and not for the action alone,
+  and on SE the bit is set.
+- Lock (`HM_FILELOCKS`): `ir_flags` `LOCK_REGION` 0 or `UNLOCK_REGION` 1,
+  `ir_pos` the first byte, `ir_locklen` how many, `ir_options`
+  `LOCKF_DOS`. An FSD without the function refuses the lock, but a CD's
+  files take it.
 - Searches use `VFN_FINDOPEN` with `ir_attr` the search attributes (the
   must-match ones in bits 8 to 15) and `ir_data` a Unicode
   `_WIN32_FIND_DATA`; the handle's read is the next match and its
@@ -191,10 +202,13 @@ Every call builds an IOREQ in IFSMgr's memory:
   `R0_READFILE`/`WRITEFILE` (D600h-D603h), `R0_CLOSEFILE` (D700h),
   `R0_GETFILESIZE` (D800h), `R0_FINDFIRSTFILE`/`NEXT`/`CLOSE` (4E00h,
   4F00h, DC00h), `R0_FILEATTRIBUTES` (4300h/4301h), `R0_RENAMEFILE`
-  (5600h), `R0_DELETEFILE` (4100h), `R0_GETDISKFREESPACE` (3600h). On
-  the kernel's FAT drives the open, read, write, size and close go to
-  the kernel's file system (our choice: that is where those files are).
-  Errors set the carry with the code in EAX.
+  (5600h), `R0_DELETEFILE` (4100h), `R0_GETDISKFREESPACE` (3600h),
+  `R0_FILELOCKS` (5C00h/5C01h: EBX the handle, ECX the process, EDX the first
+  byte, ESI how many). On the kernel's FAT drives all but the searches and
+  the free space go to the kernel's file system (our choice: that is
+  where those files are). Deleting takes the attributes in CX as
+  INT 21h AX=7141h does: without its bit a hidden or system file is not
+  found (error 2, as on SE). Errors set the carry with the code in EAX.
 - Release. Each handle remembers the VM that opened it and whether DOS,
   KERNEL32 or a VxD holds it. When KERNEL32 ends (its DPMI client goes),
   its files and searches on FSD drives are closed whatever their
@@ -215,6 +229,7 @@ Every call builds an IOREQ in IFSMgr's memory:
   out wherever it is in the chain. Up to 16 hooks (our choice).
 - Memory: `IFSMgr_GetHeap` and `IFSMgr_RetHeap` on the kernel heap;
   `RegisterHeap`, `CheckHeap`, `FillHeapSpare` succeed and do nothing.
+- Locks and share modes: 52h to 59h, [below](#locked-byte-ranges-and-share-modes).
 - Blocking: `IFSMgr_Block(key)` waits until `IFSMgr_Wakeup(key)`, with
   interrupts on, polling IOS and, unless `BlockNoEvents`, running due
   events. What is due runs before the processor halts for the next
@@ -255,6 +270,37 @@ Every call builds an IOREQ in IFSMgr's memory:
 - `IFSMgr_ParseOneElement` gives an element's path flags, -1 for a
   separator; `IFSMgr_FSDParsePath` parses `ir_data` into `ir_ppath`
   (allocated when it holds 0FFFFFBBBh) and returns the flags.
+
+### Locked byte ranges and share modes
+
+The services 52h to 59h (`kernel/kfsrange.c`) keep an FSD's lock lists; the
+arguments are the DDK's. The FSD holds the head of a list for each file and
+asks before each transfer. What the DDK leaves open was measured on Windows 98
+SE with a VxD that calls the services on lists of its own; IFSTEST checks it.
+
+- A range belongs to an open (`pOpenFileInstance`) and an owner; both must be
+  equal for it to be one's own. A length of 0, or an end past 4 GiB, is
+  refused (error 21h).
+- **DOS locks** (`LOCKF_NW` clear) meet no other range, one's own neither.
+- **NetWare locks** may overlap one's own NetWare locks, and read locks
+  (`LOCKF_RD`) anybody's read locks. Locking just the same bytes again turns
+  one's own lock into the new kind, if no other range is in the way.
+- **Unlocking** takes exactly a locked range; a NetWare lock must be named by
+  the kind it is now.
+- `IFSMgr_CheckLocks`: a range keeps everybody but its owner out; a read lock
+  lets the others read. A length of 0 never meets a range, so an FSD that cuts
+  or extends a file asks for the bytes between the old and the new end.
+- `IFSMgr_RemoveLocks`: owner 0 is every owner, open 0 every open.
+- `IFSMgr_UnassignLockList` only marks the ranges: they still count and
+  still keep others out. `IFSMgr_ReassignLockFileInst` gives the marked ranges of
+  the old open to the new one and clears the mark; others stay as they are.
+- `IFSMgr_CheckAccessConflict` asks the FSD for one open after another and
+  stops at the first clash (error 20h). The rules are
+  [those of the share modes](disk.md#5-dos-programs-the-redirector-kfsdosc). Two
+  opens in compatibility mode never clash. Against another mode, such
+  an open counts as one that denies writing, for reading, or for reading
+  and writing if it has write access. With the "hard" flag it clashes with
+  every other mode.
 
 ## 8. VCACHE
 
@@ -390,10 +436,12 @@ device versions. IOSTEST checks a BlockDev list and callback registers.
 (`scripts/test-qemu.sh`, group "system"): `IFSTEST.VXD`, an FSD of our
 own, registers with IFSMgr and mounts the type 7Fh partition, reading its
 sectors with `IOS_SendCommand` on the VRP; at `Sys_VM_Init` it checks the
-ring-0 file calls on its drive and on C:, and VCACHE. `IFSDOS.COM` reads
+ring-0 file calls on its drive and on C:, the lock services and VCACHE. Its files
+have share modes and locked ranges, kept with those services. `IFSDOS.COM` reads
 its files, lists its root and changes into a directory through DOS;
 `IFSW32.EXE` through KERNEL32 (long names, aliases, patterns, a write in
-place, seeks, duplicated handles, attributes, free space).
+place, seeks, duplicated handles, attributes, free space, share modes, locked
+ranges, a view with a locked page).
 `W98RW_IFSLOG=1` logs FSD results. Use 2 for the arguments before each call too.
 
 The FSD also creates, grows, cuts, deletes and renames files and makes
