@@ -14,6 +14,7 @@ struct be {
     IDirect3DDevice7 *dev;
     IDirectDrawSurface7 *front, *back, *zbuf;
     IDirectDrawSurface7 *page;          /* the chain's back buffer when back is ours, in another 16-bit format */
+    int page_sys;                       /* page is not on the card: a flip copies it */
     IDirectDrawClipper *clip;
     IDirectDrawSurface7 *rt, *rt_z;     /* the current target and the depth buffer we attached to it */
     struct be_params p;
@@ -337,6 +338,7 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
             if (!own)
                 return map_hr(hr);
             b->page = b->back;
+            b->page_sys = (d.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) != 0;
             b->back = own;
         }
     }
@@ -983,38 +985,82 @@ static HRESULT to_window(struct be *b, IDirectDrawSurface7 *s, const RECT *src, 
     return hr == DDERR_SURFACELOST ? DC_DEVICELOST : DC_OK;
 }
 
-/* b->back in the other 16-bit format into b->page, two pixels at a time */
-static HRESULT convert_page(struct be *b)
+#ifdef __MMX__
+#include <mmintrin.h>
+typedef __m64 m64u __attribute__((aligned(1), may_alias));
+#endif
+
+/* n pixels from one 16-bit format to the other. The 486 build takes two
+ * at a time, the others four. To 5-5-5 green loses its low bit, to 5-6-5 its low
+ * bit repeats the high one. Bit 15 of X1R5G5B5 may be set. */
+static void to_555(WORD *d, const WORD *s, DWORD n)
+{
+#ifdef __MMX__
+    const __m64 high = _mm_set1_pi16(0x7FE0), blue = _mm_set1_pi16(0x001F);
+    for (; n >= 8; n -= 8, s += 8, d += 8) {
+        __m64 a = *(const m64u *)s, b = *(const m64u *)(s + 4);
+        *(m64u *)d = _mm_or_si64(_mm_and_si64(_mm_srli_pi16(a, 1), high), _mm_and_si64(a, blue));
+        *(m64u *)(d + 4) = _mm_or_si64(_mm_and_si64(_mm_srli_pi16(b, 1), high), _mm_and_si64(b, blue));
+    }
+#else
+    for (; n >= 8; n -= 8, s += 8, d += 8) {
+        const DWORD *from = (const DWORD *)s;
+        DWORD *to = (DWORD *)d;
+#define PAIR(i) to[i] = (from[i] >> 1 & 0x7FE07FE0) | (from[i] & 0x001F001F)
+        PAIR(0); PAIR(1); PAIR(2); PAIR(3);
+#undef PAIR
+    }
+#endif
+    for (; n; n--, s++)
+        *d++ = (WORD)((*s >> 1 & 0x7FE0) | (*s & 0x1F));
+}
+
+static void to_565(WORD *d, const WORD *s, DWORD n)
+{
+#ifdef __MMX__
+    const __m64 high = _mm_set1_pi16(0x7FE0), low = _mm_set1_pi16(0x7FFF), green = _mm_set1_pi16(0x0020);
+    for (; n >= 8; n -= 8, s += 8, d += 8) {
+        /* the high fields twice: one bit to the left */
+        __m64 a = *(const m64u *)s, b = *(const m64u *)(s + 4);
+        *(m64u *)d = _mm_or_si64(_mm_add_pi16(_mm_and_si64(a, low), _mm_and_si64(a, high)),
+                                 _mm_and_si64(_mm_srli_pi16(a, 4), green));
+        *(m64u *)(d + 4) = _mm_or_si64(_mm_add_pi16(_mm_and_si64(b, low), _mm_and_si64(b, high)),
+                                       _mm_and_si64(_mm_srli_pi16(b, 4), green));
+    }
+#else
+    for (; n >= 8; n -= 8, s += 8, d += 8) {
+        const DWORD *from = (const DWORD *)s;
+        DWORD *to = (DWORD *)d;
+#define PAIR(i) to[i] = ((from[i] & 0x7FFF7FFF) + (from[i] & 0x7FE07FE0)) | (from[i] >> 4 & 0x00200020)
+        PAIR(0); PAIR(1); PAIR(2); PAIR(3);
+#undef PAIR
+    }
+#endif
+    for (; n; n--, s++)
+        *d++ = (WORD)(((*s & 0x7FFF) + (*s & 0x7FE0)) | (*s >> 4 & 0x20));
+}
+
+/* b->back in the other 16-bit format into the chain's surface to */
+static HRESULT convert_page(struct be *b, IDirectDrawSurface7 *to)
 {
     BYTE *s, *d;
     int sp, dp;
-    HRESULT hr = be_lock(b->page, NULL, 0, (void **)&d, &dp);
+    HRESULT hr = be_lock(to, NULL, 0, (void **)&d, &dp);
     if (FAILED(hr))
         return hr;
     hr = be_lock(b->back, NULL, 1, (void **)&s, &sp);
     if (FAILED(hr)) {
-        be_unlock(b->page);
+        be_unlock(to);
         return hr;
     }
-    int to555 = b->p.fmt == FMT_R5G6B5;
-    for (DWORD y = 0; y < b->p.h; y++, s += sp, d += dp) {
-        const DWORD *from = (const DWORD *)s;
-        DWORD *to = (DWORD *)d, n = b->p.w / 2;
-        if (to555) {
-            for (; n; n--, from++)
-                *to++ = (*from >> 1 & 0x7FE07FE0) | (*from & 0x001F001F);
-        } else {                        /* green's low bit repeats its high one */
-            for (; n; n--, from++)
-                *to++ = (*from & 0x7FE07FE0) << 1 | (*from & 0x001F001F) | (*from >> 4 & 0x00200020);
-        }
-        if (b->p.w & 1) {
-            DWORD v = *(const WORD *)from;
-            *(WORD *)to = (WORD)(to555 ? (v >> 1 & 0x7FE0) | (v & 0x1F)
-                                       : (v & 0x7FE0) << 1 | (v & 0x1F) | (v >> 4 & 0x20));
-        }
-    }
+    void (*row)(WORD *, const WORD *, DWORD) = b->p.fmt == FMT_R5G6B5 ? to_555 : to_565;
+    for (DWORD y = 0; y < b->p.h; y++, s += sp, d += dp)
+        row((WORD *)d, (const WORD *)s, b->p.w);
+#ifdef __MMX__
+    _mm_empty();
+#endif
     be_unlock(b->back);
-    be_unlock(b->page);
+    be_unlock(to);
     return DC_OK;
 }
 
@@ -1025,7 +1071,13 @@ HRESULT be_present(struct be *b, const RECT *src, const RECT *dst, HWND over)
     if (b->p.windowed)
         return to_window(b, b->back, src, dst, over);
     HRESULT hr;
-    if (b->page && FAILED(hr = convert_page(b)))
+    if (b->page && !src && !dst && (b->p.copy || b->page_sys)) {
+        /* the whole frame would be copied to the screen: convert it there */
+        if (!b->p.copy && !b->p.novsync)
+            IDirectDraw7_WaitForVerticalBlank(b->dd, DDWAITVB_BLOCKBEGIN, NULL);
+        return convert_page(b, b->front);
+    }
+    if (b->page && FAILED(hr = convert_page(b, b->page)))
         return hr;
     if (b->p.copy || src || dst)
         hr = IDirectDrawSurface7_Blt(b->front, (RECT *)dst, b->page ? b->page : b->back, (RECT *)src, DDBLT_WAIT, NULL);

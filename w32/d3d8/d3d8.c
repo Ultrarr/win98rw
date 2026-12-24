@@ -100,7 +100,7 @@ static HRESULT WINAPI d_CheckDeviceFormat(IDirect3D8 *This, UINT a, D3DDEVTYPE t
 {
     if (a)
         return D3DERR_INVALIDCALL;
-    if (t != D3DDEVTYPE_HAL || !display_fmt(disp))
+    if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp))
         return D3DERR_NOTAVAILABLE;
     const struct fmt_info *f = fmt_find(fmt);
     if (!f)
@@ -137,7 +137,7 @@ static HRESULT WINAPI d_CheckDepthStencilMatch(IDirect3D8 *This, UINT a, D3DDEVT
     if (a)
         return D3DERR_INVALIDCALL;
     const struct fmt_info *r = fmt_find(rt);
-    if (t != D3DDEVTYPE_HAL || !r || !(r->flags & FI_TARGET) || !depth_ok(ds))
+    if (t != D3DDEVTYPE_HAL || !adapter_fmt(disp) || !r || !(r->flags & FI_TARGET) || !depth_ok(ds))
         return D3DERR_NOTAVAILABLE;
     return D3D_OK;
 }
