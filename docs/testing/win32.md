@@ -114,6 +114,8 @@ incomplete source group must leave its destination word unchanged.
 Finally move an unscaled rectangle down one row through a split
 clip and check all the words again.
 
+GUITEST /T check 286 stretches [a bitmap of 8 bits onto itself](../cleanroom/ati-base.md#the-same-at-8-and-24-bits):
+larger, with SRCINVERT, smaller in both combining modes and mirrored.
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
 XOR around a hole, then compare equal and unequal negative widths.

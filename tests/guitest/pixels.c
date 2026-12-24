@@ -209,6 +209,45 @@ void test_rounded_shapes(HDC screen)
     DeleteDC(dc);
 }
 
+/* A bitmap of 8 bits stretched onto itself, as on Windows 98 SE: sampled
+ * like one of 16 bits, from the pixels as they were, a mirrored one too. A
+ * pixel is its column and row, 16 * y + x. */
+void test_stretch8(HDC screen)
+{
+    static const BYTE wide[] = { 0, 0, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7 }, tall[] = { 0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    BYTE *d;
+    HDC dc = CreateCompatibleDC(screen);
+    for (int i = 0; i < 256; i++)
+        bi.c[i] = (RGBQUAD){ (BYTE)i, (BYTE)(i * 7), (BYTE)(i / 2), 0 };    /* 0 and 1 to 255 differ in blue */
+    HBITMAP bm = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bm);
+    if (!dc || !bm || !old)
+        fail(286, "8-bit stretch setup");
+    for (int k = 0; k < 5; k++) {
+        for (int p = 0; p < 256; p++) d[p] = (BYTE)p;
+        SetStretchBltMode(dc, k == 2 ? BLACKONWHITE : k == 3 ? WHITEONBLACK : COLORONCOLOR);
+        DWORD rop = k == 1 ? SRCINVERT : SRCCOPY;
+        if (!(k == 4 ? StretchBlt(dc, 15, 0, -16, 16, dc, 0, 0, 16, 16, rop) :
+              k >= 2 ? StretchBlt(dc, 3, 2, 6, 6, dc, 0, 0, 12, 12, rop) : StretchBlt(dc, 1, 2, 12, 12, dc, 0, 0, 8, 8, rop)))
+            fail(286, "8-bit stretch");
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16 - (k == 4 ? 0 : k >= 2 ? 3 : 1), y = p / 16 - (k == 4 ? 0 : 2), size = k == 4 ? 16 : k >= 2 ? 6 : 12, want = p;
+            if (x >= 0 && x < size && y >= 0 && y < size)
+                want = k == 4 ? 16 * y + 15 - x : k == 3 ? 16 * (2 * y + 1) + 2 * x + 1 : k == 2 ? 32 * y + 2 * x :
+                       (16 * tall[y] + wide[x]) ^ (k ? p : 0);
+            if (d[p] != want) {
+                char msg[96];
+                wsprintfA(msg, "8-bit stretch %d at %d,%d got %x want %x", k, p % 16, p / 16, d[p], want);
+                fail(286, msg);
+            }
+        }
+    }
+    SelectObject(dc, old);
+    DeleteObject(bm);
+    DeleteDC(dc);
+}
+
 /* Windows 98 SE, 16-bit DIBs. A pixel encodes its source column and
  * row in adjacent nibbles. Check all words, including the clipped area. */
 void test_stretch16(HDC screen)

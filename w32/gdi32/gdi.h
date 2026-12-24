@@ -89,7 +89,8 @@ int drv_can_shape(int kind);
 int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2);
 int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code);   /* 0: draw it yourself */
 int drv_tile(const RECT *r, const u32 px[64], u32 code);    /* px[y & 7][x & 7] of the screen */
-void drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h);
+int drv_can_copy(u32 code);     /* ask it for a ROP3 of a surface's pixels and others of the same surface? */
+int drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h, u32 code);   /* 0: draw it yourself */
 /* bitmaps in video memory (drvbmp.c) */
 struct devbmp;
 int drv_can_src(u32 code);        /* ask it for a ROP3 of the source and the screen? */
@@ -336,6 +337,7 @@ int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in fo
 u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
 const u8 *pal_cells(const struct dc *d);
 u32 pal_table_index(const struct dc *d, COLORREF c);    /* the same for a colour of a colour table */
+int pal_stays(const struct dc *d, u32 *map);         /* what a stretch of such a bitmap onto itself makes of its indexes; 0: nothing */
 void pal_view(const struct dc *d, RGBQUAD *q);        /* the 256 colours of a bitmap like the 8-bit screen in d */
 int pal_colors(const struct dc *d, RGBQUAD *q, int most);     /* how many entries its palette has; into q if there are not more */
 void pal_words(const struct dc *d, const RGBQUAD *q, int n, int screen, WORD *w);      /* GetDIBits' table with DIB_PAL_COLORS */

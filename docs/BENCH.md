@@ -4684,7 +4684,9 @@ Main `08f535ea`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
   for a run of equal steps. A copy through a region goes straight to the rectangle. A DC without a region no longer keeps the
   rectangles of its last one, which `SaveDC` copied each time.
 - **Slower:** the picture through a region alone, 191 → 226, since it now stops; curves and ellipses by 1 to 2%.
-- **Still behind SE** alone: wide pens on arcs, fills of regions, mirrored stretches. The longest gap of these calls is 40 ms, SE's up to 141.
+- **Still behind SE** alone: wide pens on arcs, fills of regions, mirrored stretches. The last are done since ([#693](https://github.com/Ultrarr/win98rw/pull/693), 8 and 16 bits here): mirrored 128 ms (SE 123),
+  mirrored with `SRCINVERT` at 16 bits 154 (SE 219). With [SE's pixels](testing/gd5429.md#the-screen-onto-itself) the larger one takes 49 ms (SE 80) and the smaller one 91 (SE 90);
+  no gap grew. The longest gap of these calls is 40 ms, SE's up to 141.
   `CreateDIBSection` for 600×400 has a gap of 105 to 124 ms (SE 5 to 7), before and after: it clears its memory in one go.
 - **Pixels.** The sums of DRAWSUM (601 lines) and PAINTTEST (now 22 kinds of shapes) are main's, alone, next to busy threads and with forced switches.
   [CURVTIME](testing/win32.md#speed-of-lists-and-curves): wide strokes 12% faster, the other rows within 5%, but for monochrome bitmaps stretched to twice and three times their size (−4 to +11%).
