@@ -1,4 +1,4 @@
-/* APPTEST, checks 70-75: the Open and Save As dialogs of COMDLG32 with a
+/* APPTEST, checks 70-76: the Open and Save As dialogs of COMDLG32 with a
  * program's hook procedure and template, in the style of Windows 3.1 (what
  * InstallShield's "Browse" button uses) and in the Explorer style.
  * Expected values are those of Windows 98 SE (docs/cleanroom/file-dialogs.md).
@@ -14,6 +14,8 @@
 #include "filedlg.h"
 
 #define DIR "C:\\APPDLG$"
+#define MANY 1100                       /* files in one folder */
+#define OLD(check) ((check) < 73 || (check) == 76)     /* the style of Windows 3.1 */
 #define WM_WORK (WM_APP + 1)
 
 static OPENFILENAMEA ofn;
@@ -61,6 +63,18 @@ static void type(HWND d, const char *name)
 {
     SetDlgItemTextA(d, edt1, name);
     SendMessageA(d, WM_COMMAND, IDOK, (LPARAM)GetDlgItem(d, IDOK));
+}
+
+/* a folder with many files; SE fills the list by posted messages */
+static void work_many(HWND d)
+{
+    if (step++ < 8 && count(d, lst1, LB_GETCOUNT) < MANY) {
+        PostMessageA(d, WM_WORK, 0, 0);
+        return;
+    }
+    T(76, count(d, lst1, LB_GETCOUNT) == MANY, "all files of a large folder", count(d, lst1, LB_GETCOUNT));
+    T(76, line_is(d, lst1, 0, "f0000.txt") && line_is(d, lst1, MANY - 1, "f1099.txt"), "sorted by name", 0);
+    EndDialog(d, 0);
 }
 
 /* the old style with the template: folders, drives, types, names */
@@ -199,8 +213,10 @@ static UINT_PTR CALLBACK hook(HWND d, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_WORK) {
         if (bad.check)
-            EndDialog(which < 73 ? d : GetParent(d), 0);
-        else if (which < 73)
+            EndDialog(OLD(which) ? d : GetParent(d), 0);
+        else if (which == 76)
+            work_many(d);
+        else if (OLD(which))
             work_old(d);
         else
             work_new(d);
@@ -259,7 +275,7 @@ static BOOL show(int check, int save, DWORD flags, int tpl)
     ofn.nMaxFile = 300;
     ofn.lpstrFileTitle = title;
     ofn.nMaxFileTitle = sizeof title;
-    ofn.lpstrInitialDir = DIR;
+    ofn.lpstrInitialDir = check == 76 ? DIR "\\Many" : DIR;
     ofn.lpstrDefExt = "txt";
     ofn.Flags = flags;
     ofn.lCustData = 0x1234;
@@ -290,6 +306,23 @@ static void make(const char *name)
     HANDLE h = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
+}
+
+/* the large folder: made, or removed again */
+static void many_files(int there)
+{
+    if (there)
+        CreateDirectoryA(DIR "\\Many", NULL);
+    for (int i = 0; i < MANY; i++) {
+        char t[MAX_PATH];
+        wsprintfA(t, DIR "\\Many\\f%04d.txt", MANY - 1 - i);
+        if (there)
+            make(t);
+        else
+            DeleteFileA(t);
+    }
+    if (!there)
+        RemoveDirectoryA(DIR "\\Many");
 }
 
 const struct file_dialog_failure *file_dialogs(void)
@@ -333,6 +366,10 @@ const struct file_dialog_failure *file_dialogs(void)
     T(74, r, "the dialog with a template", r);
     r = show(75, 1, OFN_EXPLORER | OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_HIDEREADONLY, 202);
     T(75, r, "the dialog with stc32", r);
+    many_files(1);
+    show(76, 0, OFN_ENABLEHOOK, 0);
+    SetCurrentDirectoryA(DIR);
+    many_files(0);
 
     DestroyWindow(owner);
     SetCurrentDirectoryA(was);

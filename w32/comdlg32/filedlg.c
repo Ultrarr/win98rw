@@ -106,34 +106,45 @@ static void sort(char **v, int n)
     }
 }
 
+/* a copy of s at the end of the list v with n of *cap names */
+static void name_add(char ***v, int *n, int *cap, const char *s)
+{
+    if (*n == *cap) {
+        int c = *cap ? *cap * 2 : 128;
+        char **t = mem_alloc_raw((unsigned)c * sizeof *t);
+        if (!t)
+            return;
+        memcpy(t, *v, (unsigned)*n * sizeof *t);
+        mem_free(*v);
+        *v = t, *cap = c;
+    }
+    unsigned len = strlen(s) + 1;
+    if (((*v)[*n] = mem_alloc_raw(len)))
+        memcpy((*v)[(*n)++], s, len);
+}
+
 /* the folders and the files of f->dir that match f->pat, each sorted */
 int fd_scan(struct fd *f, char ***pdirs, int *pnd, char ***pfiles, int *pnf)
 {
-    enum { MAXN = 1024 };
     char pat[MAX_PATH];
     path_join(pat, sizeof pat, f->dir, "*.*");
-    char **dirs = mem_alloc(MAXN * sizeof(char *)), **files = mem_alloc(MAXN * sizeof(char *));
-    int nd = 0, nf = 0;
+    char **dirs = NULL, **files = NULL;
+    int nd = 0, nf = 0, dcap = 0, fcap = 0;
     int shorts = f->old && (f->ofn->Flags & OFN_ALLOWMULTISELECT);
     WIN32_FIND_DATAA fd;
-    HANDLE h = dirs && files ? FindFirstFileA(pat, &fd) : INVALID_HANDLE_VALUE;
+    HANDLE h = FindFirstFileA(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (fd.cFileName[0] == '.')
                 continue;
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN)
                 continue;
-            unsigned n = strlen(fd.cFileName) + 1;
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                if (nd < MAXN && (dirs[nd] = mem_alloc(n)))
-                    strncpy_(dirs[nd++], fd.cFileName, n);
+                name_add(&dirs, &nd, &dcap, fd.cFileName);
             } else if (matches(f->pat, fd.cFileName)) {
                 /* names separated by spaces: a name with a space is short */
-                const char *s = shorts && strchr_(fd.cFileName, ' ') && fd.cAlternateFileName[0]
-                    ? fd.cAlternateFileName : fd.cFileName;
-                n = strlen(s) + 1;
-                if (nf < MAXN && (files[nf] = mem_alloc(n)))
-                    strncpy_(files[nf++], s, n);
+                name_add(&files, &nf, &fcap, shorts && strchr_(fd.cFileName, ' ') && fd.cAlternateFileName[0]
+                                                 ? fd.cAlternateFileName : fd.cFileName);
             }
         } while (FindNextFileA(h, &fd));
         FindClose(h);
