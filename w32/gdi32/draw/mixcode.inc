@@ -11,10 +11,11 @@
  * i486 instructions. ESI = the source, EDI = the surface, ECX = the table
  * of colours (fourth bytes 0), EBX = 0 for the index, [ESP + 4] = how often the
  * loop runs. It does MIX_LOOP pixels, and can be entered at each unit of
- * them, so that it ends where the row does. */
+ * them, so that it ends where the brush's period does. The units after that have code
+ * of their own, the last one first, which is entered at the row's last one. */
 
 #define MIX_LOOP 16                     /* pixels: two periods of a brush */
-static u8 mix_code[0x2000] __attribute__((aligned(4096)));     /* no data that changes on these pages, as row_code */
+static u8 mix_code[0x3000] __attribute__((aligned(4096)));     /* no data that changes on these pages, as row_code */
 
 enum { R_EAX, R_ECX, R_EDX, R_EBX, R_ESP, R_EBP };
 enum { DO_OR = 0x0B, DO_AND = 0x23, DO_XOR = 0x33, DO_MOV = 0x8B };
@@ -104,44 +105,51 @@ static u8 *put_shrd(u8 *c, int reg, int from, int bits)
     return put3(c, 0xAC, 0xC0 | from << 3 | reg, bits);
 }
 
-/* The loop for m at c; at: where its units start */
-static u8 *mix_loop(u8 *c, struct mix *m, int bypp)
+/* The unit u of the loop for m */
+static u8 *put_unit(u8 *c, const struct mix *m, int u, int bypp)
+{
+    int p = u * mix_unit(bypp), q = p * bypp;
+    if (bypp == 4) {
+        c = put_index(c, p);
+        return put_mix(c, m, u, R_EAX, 1, q);
+    }
+    if (bypp == 2) {
+        c = put_index(c, p + 1);
+        c = put_pixel(c, DO_MOV, R_EAX);
+        c = put_index(c, p);
+        c = put3(c, 0xC1, 0xE0, 16);            /* shl eax, 16 */
+        c = put_pixel(c, DO_OR, R_EAX);
+        return put_mix(c, m, u, R_EAX, 0, q);
+    }
+    c = put_index(c, p);                        /* as wide_24 */
+    c = put_pixel(c, DO_MOV, R_EAX);
+    c = put_index(c, p + 1);
+    c = put_shl8(c, R_EAX);
+    c = put_pixel(c, DO_MOV, R_EDX);
+    c = put_index(c, p + 2);
+    c = put_shrd(c, R_EAX, R_EDX, 8);
+    c = put_mix(c, m, 3 * u, R_EAX, 0, q);
+    c = put_pixel(c, DO_MOV, R_EAX);
+    c = put_index(c, p + 3);
+    c = put_shl8(c, R_EDX);
+    c = put_shrd(c, R_EDX, R_EAX, 16);
+    c = put_mix(c, m, 3 * u + 1, R_EDX, 0, q + 4);
+    c = put_pixel(c, DO_MOV, R_EDX);
+    c = put_shl8(c, R_EAX);
+    c = put_shrd(c, R_EAX, R_EDX, 24);
+    return put_mix(c, m, 3 * u + 2, R_EAX, 0, q + 8);
+}
+
+/* The code for m at c; at: where the loop's units start and, last, where it
+ * returns; last[k]: where the k units after it start */
+static void mix_loop(u8 *c, struct mix *m, int bypp)
 {
     const u8 *start = c;
-    const int unit = mix_unit(bypp);
+    const int units = MIX_LOOP / mix_unit(bypp);
     m->code = c;
-    for (int u = 0; u < MIX_LOOP / unit; u++) {
-        int p = u * unit, q = p * bypp;
+    for (int u = 0; u < units; u++) {
         m->at[u] = (u16)(c - start);
-        if (bypp == 4) {
-            c = put_index(c, p);
-            c = put_mix(c, m, u, R_EAX, 1, q);
-        } else if (bypp == 2) {
-            c = put_index(c, p + 1);
-            c = put_pixel(c, DO_MOV, R_EAX);
-            c = put_index(c, p);
-            c = put3(c, 0xC1, 0xE0, 16);        /* shl eax, 16 */
-            c = put_pixel(c, DO_OR, R_EAX);
-            c = put_mix(c, m, u, R_EAX, 0, q);
-        } else {                                /* as wide_24 */
-            c = put_index(c, p);
-            c = put_pixel(c, DO_MOV, R_EAX);
-            c = put_index(c, p + 1);
-            c = put_shl8(c, R_EAX);
-            c = put_pixel(c, DO_MOV, R_EDX);
-            c = put_index(c, p + 2);
-            c = put_shrd(c, R_EAX, R_EDX, 8);
-            c = put_mix(c, m, 3 * u, R_EAX, 0, q);
-            c = put_pixel(c, DO_MOV, R_EAX);
-            c = put_index(c, p + 3);
-            c = put_shl8(c, R_EDX);
-            c = put_shrd(c, R_EDX, R_EAX, 16);
-            c = put_mix(c, m, 3 * u + 1, R_EDX, 0, q + 4);
-            c = put_pixel(c, DO_MOV, R_EDX);
-            c = put_shl8(c, R_EAX);
-            c = put_shrd(c, R_EAX, R_EDX, 24);
-            c = put_mix(c, m, 3 * u + 2, R_EAX, 0, q + 8);
-        }
+        c = put_unit(c, m, u, bypp);
     }
     c = put3(c, 0x83, 0xC6, MIX_LOOP);          /* add esi, ..; add edi, .. */
     c = put3(c, 0x83, 0xC7, MIX_LOOP * bypp);
@@ -150,12 +158,18 @@ static u8 *mix_loop(u8 *c, struct mix *m, int bypp)
     c = put2(c, 0x0F, 0x85);                    /* jne start */
     *(dword_ *)c = (u32)(start - (c + 4));
     c += 4;
+    m->at[units] = (u16)(c - start);
     *c++ = 0xC3;
-    return c;
+    for (int u = units / 2; u-- > 0; ) {
+        m->last[u + 1] = (u16)(c - start);
+        c = put_unit(c, m, u, bypp);
+    }
+    m->last[0] = (u16)(c - start);
+    *c = 0xC3;
 }
 /* put_mix's longest: 3 + 6 + 6 + 3 + 3 + 6 + 2 + 6 + 3 = 38 bytes; with what makes its source 50
- * a dword at most, so 16 of them and the loop's end: */
-#define MIX_CODE_MOST 840
+ * a dword at most, so 24 of them, the loop's end and a return: */
+#define MIX_CODE_MOST 1240
 _Static_assert(8 * MIX_CODE_MOST <= sizeof mix_code, "a brush has 8 rows");
 
 /* Is there code for m, of which n more pixels are to be drawn? It is made
@@ -169,7 +183,17 @@ static int mix_ready(const struct mix *line, int bypp, int n)
     if ((m->asked += n) < MIX_PAYS)
         return 0;
     mix_loop(mix_code + (m - mixed.line) * MIX_CODE_MOST, m, bypp);
+    mixed.coded |= (u8)(1 << (m - mixed.line));
     return 1;
+}
+
+/* the same for all of h rows from y on under a pattern: is there code for them already? */
+static inline int mix_all_ready(int y, int h)
+{
+    if (h >= 8)
+        return mixed.coded == 0xFF;
+    const u32 rows = ((1u << h) - 1) << (y & 7);
+    return !((rows | rows >> 8) & 0xFF & ~(u32)mixed.coded);
 }
 
 /* its rows start at a dword, so that x tells where one is */
@@ -191,39 +215,142 @@ static inline __attribute__((always_inline)) void mix_pixel(u8 *q, u32 s, const 
 #undef PART
 }
 
-/* h rows of n pixels from x on, dp and sp bytes from one to the next, by the
- * code of m: q = its operation on map's pixels for the bytes at p and on q. x is counted
- * from where the brush's period starts, a dword of the surface. */
-static __attribute__((noinline)) void mix_rows_map(u8 *q, int dp, const u8 *p, int sp, int x, int n, int h, int bypp, const u32 *map,
-                                                   const struct mix *m)
+/* The pixels from to to - 1 of the four of 24 bits at q, a dword of the surface:
+ * whole dwords, of which the others' bytes keep what they have */
+static inline __attribute__((always_inline)) void mix_part24(u8 *q, const u8 *p, const u8 *k, const u32 *map, const int from, const int to)
+{
+    u32 s[3] = { 0, 0, 0 }, mask[3] = { 0, 0, 0 };
+#define HAS(I) (from <= I && I < to)
+    if (HAS(0))
+        s[0] = map[p[0]], mask[0] = 0xFFFFFF;
+    if (HAS(1)) {
+        u32 v = map[p[1]];
+        s[0] |= v << 24, s[1] = v >> 8;
+        mask[0] |= 0xFF000000, mask[1] = 0xFFFF;
+    }
+    if (HAS(2)) {
+        u32 v = map[p[2]];
+        s[1] |= v << 16, s[2] = v >> 16;
+        mask[1] |= 0xFFFF0000, mask[2] = 0xFF;
+    }
+    if (HAS(3))
+        s[2] |= map[p[3]] << 8, mask[2] |= 0xFFFFFF00;
+#undef HAS
+#pragma GCC unroll 3
+    for (int i = 0; i < 3; i++) {
+        const u32 *c = (const u32 *)k + i;
+        u32 *w = (u32 *)q + i;
+        if (mask[i] == ~0u)
+            *w = mix_few(*w, s[i], c[0], c[MIX_WORDS], c[2 * MIX_WORDS], c[3 * MIX_WORDS]);
+        else if (mask[i])
+            *w ^= (mix_few(*w, s[i], c[0], c[MIX_WORDS], c[2 * MIX_WORDS], c[3 * MIX_WORDS]) ^ *w) & mask[i];
+    }
+}
+
+static inline __attribute__((always_inline)) void mix_run_loop(const u8 *code, u8 *q, const u8 *p, int times, const u32 *map)
+{
+    u32 a, b, d, s, t;
+    __asm__ volatile("pushl %%ebp\n\t"
+                     "pushl %%edx\n\t"
+                     "call *%%eax\n\t"
+                     "popl %%edx\n\t"
+                     "popl %%ebp"
+                     : "=a"(a), "=b"(b), "=d"(d), "=S"(s), "=D"(t)
+                     : "0"(code), "1"(0), "2"(times), "3"(p), "4"(q), "c"(map)
+                     : "cc", "memory");
+}
+
+/* h rows of n pixels from (x, y) on, dp and sp bytes from one to the next, by the
+ * code of the brush's rows, m the first one's: q = its operation on map's pixels for
+ * the bytes at p and on q. x and y are counted from where the brush's period starts,
+ * x = 0 at a dword of the surface. */
+static __attribute__((noinline)) void mix_rows_map(u8 *q, int dp, const u8 *p, int sp, int x, int y, int n, int h, int bypp,
+                                                   const u32 *map, const struct mix *m)
 {
     const int unit = mix_unit(bypp);
-    /* Our choice: short rows of 24 bits, whose single pixels take longest, go
-     * over the dwords' edges under a brush of one colour. */
-    int head = bypp == 3 && m->plain && n < 48 ? 0 : imin(-x & (unit - 1), n), most = m->plain ? (n - head) & -unit : ((x + n) & -8) - x - head;
-    if (most < 0)
-        most = 0;
-    const int into = -most & (MIX_LOOP - 1), times = (most + into) / MIX_LOOP, tail = n - head - most;
-    const u8 *code = m->code + m->at[into / unit], *k = (const u8 *)m->one;
-    for (; h > 0; h--, q += dp, p += sp) {
+    /* Our choice: short rows of 24 bits under a brush of one colour go over the
+     * dwords' edges. */
+    const int crossing = bypp == 3 && m->plain && n < 48;
+    int head = crossing ? 0 : imin(-x & (unit - 1), n), most = m->plain ? (n - head) & -unit : ((x + n) & -8) - x - head;
+    if (!m->plain && (x + n) >> 3 == x >> 3 && (x & 7)) {   /* no code starts and ends inside a period */
+        for (; h > 0; h--, y++, q += dp, p += sp) {
+            const u8 *k = (const u8 *)mixed.line[y & 7].one + (x & 7) * bypp;
+            for (int i = 0; i < n; i++)
+                mix_pixel(q + i * bypp, map[p[i]], k + i * bypp, bypp);
+        }
+        return;
+    }
+    const int into = -most & (MIX_LOOP - 1), times = (most + into) / MIX_LOOP, after = (n - head - most) & -unit;
+    const int tail = n - head - most - after, entry = times ? into / unit : MIX_LOOP / unit, ending = after / unit;
+    if (m->plain && !(head | tail)) {
+        const u8 *code = m->code + m->at[entry];
+        if (times)
+            for (q -= into * bypp, p -= into; h > 0; h--, q += dp, p += sp)
+                mix_run_loop(code, q, p, times, map);
+        return;
+    }
+    for (; h > 0; h--, y++, q += dp, p += sp) {
+        if (!m->plain)
+            m = &mixed.line[y & 7];
+        const u8 *k = (const u8 *)m->one, *from = p;
         u8 *to = q;
-        const u8 *from = p;
-        for (int i = 0; i < head; i++, to += bypp)
-            mix_pixel(to, map[*from++], k + ((x + i) & 7) * bypp, bypp);
-        if (times) {
-            u32 a, b, d, s, t;
-            __asm__ volatile("pushl %%ebp\n\t"
-                             "pushl %%edx\n\t"
-                             "call *%%eax\n\t"
-                             "popl %%edx\n\t"
-                             "popl %%ebp"
-                             : "=a"(a), "=b"(b), "=d"(d), "=S"(s), "=D"(t)
-                             : "0"(code), "1"(0), "2"(times), "3"(from - into), "4"(to - into * bypp), "c"(map)
-                             : "cc", "memory");
+        if (head) {
+            const int in = x & 7;
+            if (bypp == 2) {
+                mix_pixel(to, map[*from], k + in * 2, 2);
+            } else {                    /* 24 bits, up to the unit's end or the row's */
+                const int a = in & 3;
+                u8 *at = to - a * 3;
+                const u8 *pa = from - a, *ka = k + (in - a) * 3;
+                if (a + head < 4)
+                    for (int i = 0; i < head; i++)
+                        mix_pixel(to + 3 * i, map[from[i]], k + (in + i) * 3, 3);
+                else if (a == 1)
+                    mix_part24(at, pa, ka, map, 1, 4);
+                else if (a == 2)
+                    mix_part24(at, pa, ka, map, 2, 4);
+                else
+                    mix_part24(at, pa, ka, map, 3, 4);
+            }
+            from += head;
+            to += head * bypp;
+        }
+        if (!ending) {
+            if (times)
+                mix_run_loop(m->code + m->at[entry], to - into * bypp, from - into, times, map);
             from += most;
             to += most * bypp;
+        } else {                        /* the loop, or its end if there is nothing for it, and then the units after it */
+            u32 a, b, d, s, t;
+            const struct { const u8 *last; int times; } go = { m->code + m->last[ending], times };
+            __asm__ volatile("pushl %%ebp\n\t"
+                             "pushl (%%edx)\n\t"
+                             "pushl 4(%%edx)\n\t"
+                             "call *%%eax\n\t"
+                             "popl %%eax\n\t"
+                             "call *(%%esp)\n\t"
+                             "popl %%eax\n\t"
+                             "popl %%ebp"
+                             : "=a"(a), "=b"(b), "=d"(d), "=S"(s), "=D"(t)
+                             : "0"(m->code + m->at[entry]), "1"(0), "2"(&go), "3"(from - into), "4"(to - into * bypp), "c"(map)
+                             : "cc", "memory");
+            from += most + after;
+            to += (most + after) * bypp;
         }
-        for (int i = 0; i < tail; i++, to += bypp)
-            mix_pixel(to, map[*from++], k + ((x + head + most + i) & 7) * bypp, bypp);
+        if (!tail)
+            continue;
+        const u8 *kt = k + ((x + n - tail) & 7) * bypp;
+        if (bypp == 2) {
+            mix_pixel(to, map[*from], kt, 2);
+        } else if (crossing) {
+            for (int i = 0; i < tail; i++)
+                mix_pixel(to + 3 * i, map[from[i]], kt, 3);
+        } else if (tail == 1) {
+            mix_part24(to, from, kt, map, 0, 1);
+        } else if (tail == 2) {
+            mix_part24(to, from, kt, map, 0, 2);
+        } else {
+            mix_part24(to, from, kt, map, 0, 3);
+        }
     }
 }

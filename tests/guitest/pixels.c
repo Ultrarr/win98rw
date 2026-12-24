@@ -1411,14 +1411,14 @@ void test_small_mixes(HDC screen)
             want[n] = to[n] = i == 3 && (n & 3) == 3 ? 0 : (BYTE)(n * 13);
         int ox = 0, oy = 0;
         COLORREF ink[2] = { 0 };                /* of the pattern's bits 0 and 1, or the brush */
-        for (int k = 0; k < 16 * 40; k++) {
-            int part = k / 40, solid = part & 1;
+        for (int k = 0; k < 16 * 60; k++) {
+            int part = k / 60, solid = part & 1, first = k % 30 < 9;    /* large ones first: machine code is made for each row of the brush */
             DWORD code = rop[part >> 1];
-            if (k % 20 == 0) {                  /* channels of 0 and 255: every surface has them */
-                ox = k / 20 % 8;
-                oy = k / 20 % 5;
-                ink[0] = RGB(k / 20 & 1 ? 255 : 0, 255, k / 40 & 1 ? 255 : 0);
-                ink[1] = RGB(255, 0, k / 20 & 1 ? 0 : 255);
+            if (k % 30 == 0) {                  /* channels of 0 and 255: every surface has them */
+                ox = k / 30 % 8;
+                oy = k / 30 % 5;
+                ink[0] = RGB(k / 30 & 1 ? 255 : 0, 255, k / 60 & 1 ? 255 : 0);
+                ink[1] = RGB(255, 0, k / 30 & 1 ? 0 : 255);
                 SetTextColor(dst, ink[0]);
                 SetBkColor(dst, ink[1]);
                 SetBrushOrgEx(dst, ox, oy, NULL);
@@ -1431,7 +1431,7 @@ void test_small_mixes(HDC screen)
                 SetDIBColorTable(src, (UINT)c, 1, &table[c]);
             }
             seed = seed * 1103515245u + 12345u;
-            int w = 1 + (int)(seed >> 8 & 0xFF) % (k % 5 ? 20 : 60), h = 1 + (int)(seed >> 16 & 0xFF) % 16;
+            int w = first ? MW : 1 + (int)(seed >> 8 & 0xFF) % (k % 5 < 2 ? 5 : k % 5 < 4 ? 20 : 60), h = first ? 16 : 1 + (int)(seed >> 16 & 0xFF) % 16;
             int x = (int)(seed >> 11 & 0xFFF) % (MW + 1 - w), y = (int)(seed >> 20) % (MH + 1 - h), sx = k % (MW + 1 - w), sy = k % (MH + 1 - h);
             for (int r = y; r < y + h; r++)
                 for (int n = x; n < x + w; n++) {
@@ -1747,4 +1747,119 @@ void test_dib_rows(HDC screen)
         DeleteObject(b);
     }
     DeleteDC(dc);
+}
+
+/* Rectangles under brushes that repeat after 8 pixels: each has the pixels
+ * that the brush has at that place, whatever was drawn just before. Two
+ * brushes take turns, and are replaced, moved and given other colours. */
+void test_brush_fills(HDC screen)
+{
+    enum { MW = 48, MH = 24 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    static const BYTE depth[4] = { 8, 16, 24, 32 };
+    static const COLORREF full[8] = { 0, 0xFF, 0xFF00, 0xFFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF };  /* every surface has them */
+    static COLORREF want[MW * MH], tile[2][64];
+    char msg[120];
+    DWORD seed = 7, *seen = NULL;
+    HDC eye = CreateCompatibleDC(screen);       /* a copy of 32 bits, to be read */
+    bi.h.biBitCount = 32;
+    HBITMAP copy = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&seen, NULL, 0);
+    HGDIOBJ eye_old = SelectObject(eye, copy);
+    if (!copy)
+        fail(298, "brush fill setup");
+    for (int i = 0; i < 8; i++)
+        bi.c[i] = (RGBQUAD){ GetBValue(full[i]), GetGValue(full[i]), GetRValue(full[i]), 0 };
+    for (int i = 0; i < 4; i++) {
+        void *px = NULL;
+        bi.h.biBitCount = depth[i];
+        HDC dst = CreateCompatibleDC(screen), one = CreateCompatibleDC(dst);
+        HBITMAP bmp = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &px, NULL, 0), back = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &px, NULL, 0);
+        if (!dst || !one || !bmp || !back) {
+            fail(298, "brush fill setup");
+            break;
+        }
+        HGDIOBJ dst_old = SelectObject(dst, bmp), one_old = SelectObject(one, back);
+        PatBlt(dst, 0, 0, MW, MH, BLACKNESS);
+        memset(want, 0, sizeof want);
+        HBRUSH br[2] = { NULL, NULL };
+        int mono[2] = { 0 }, ox = 0, oy = 0;
+        COLORREF ink[2] = { 0, 0xFFFFFF };      /* the text and background colours */
+        for (int k = 0; k < 400; k++) {
+            int b = k & 1;
+            seed = seed * 1103515245u + 12345u;
+            if (k % 40 < 2) {
+                WORD bits[8];
+                mono[b] = (k / 40 + b) & 1;
+                for (int t = 0; t < 64; t++) {
+                    seed = seed * 1103515245u + 12345u;
+                    tile[b][t] = full[mono[b] ? seed >> 16 & 1 : seed >> 16 & 7];
+                    if (!(t & 7))
+                        bits[t >> 3] = 0;
+                    if (mono[b])
+                        bits[t >> 3] |= (WORD)((seed >> 16 & 1) << (7 - (t & 7)));
+                    else
+                        SetPixel(one, t & 7, t >> 3, tile[b][t]);
+                }
+                HBITMAP m = mono[b] ? CreateBitmap(8, 8, 1, 1, bits) : CreateCompatibleBitmap(one, 8, 8);
+                if (!mono[b]) {
+                    HDC t = CreateCompatibleDC(one);
+                    HGDIOBJ old = SelectObject(t, m);
+                    BitBlt(t, 0, 0, 8, 8, one, 0, 0, SRCCOPY);
+                    SelectObject(t, old);
+                    DeleteDC(t);
+                }
+                if (br[b])
+                    DeleteObject(br[b]);
+                br[b] = CreatePatternBrush(m);
+                DeleteObject(m);
+            }
+            if (k % 14 == 9) {
+                ink[0] = full[seed >> 16 & 7];
+                ink[1] = full[seed >> 20 & 7];
+                SetTextColor(dst, ink[0]);
+                SetBkColor(dst, ink[1]);
+            }
+            if (k % 22 == 13) {
+                ox = (int)(seed >> 16 & 7);
+                oy = (int)(seed >> 20 & 7);
+                SetBrushOrgEx(dst, ox, oy, NULL);
+            }
+            int w = 1 + (int)(seed >> 8 & 0xFF) % (k % 3 ? 10 : MW), h = 1 + (int)(seed >> 16 & 0xFF) % MH;
+            int x = (int)(seed >> 11 & 0xFFF) % (MW + 1 - w), y = (int)(seed >> 20) % (MH + 1 - h), flips = k % 5 == 4;
+            for (int r = y; r < y + h; r++)
+                for (int n = x; n < x + w; n++) {
+                    COLORREF p = tile[b][((r - oy) & 7) * 8 + ((n - ox) & 7)];
+                    if (mono[b])
+                        p = ink[p != 0];
+                    want[r * MW + n] = flips ? want[r * MW + n] ^ p : p;
+                }
+            HGDIOBJ old = SelectObject(dst, br[b]);
+            PatBlt(dst, x, y, w, h, flips && depth[i] > 8 ? PATINVERT : PATCOPY);
+            SelectObject(dst, old);
+            if (flips && depth[i] == 8)         /* it flips the numbers of colours there: bring back what is counted here */
+                for (int r = y; r < y + h; r++)
+                    for (int n = x; n < x + w; n++)
+                        SetPixel(dst, n, r, want[r * MW + n]);
+            BitBlt(eye, 0, 0, MW, MH, dst, 0, 0, SRCCOPY);
+            GdiFlush();
+            for (int n = 0; n < MW * MH; n++) {
+                COLORREF got = RGB(seen[n] >> 16, seen[n] >> 8, seen[n]);
+                if (got != want[n]) {
+                    wsprintfA(msg, "brush fill, %d bits, call %d, %dx%d at %d,%d: (%d,%d) is %06lX, not %06lX", depth[i], k, w, h, x, y, n % MW, n / MW, got, want[n]);
+                    fail(298, msg);
+                }
+            }
+        }
+        DeleteObject(br[0]);
+        DeleteObject(br[1]);
+        SelectObject(dst, dst_old);
+        SelectObject(one, one_old);
+        DeleteDC(dst);
+        DeleteDC(one);
+        DeleteObject(bmp);
+        DeleteObject(back);
+    }
+    SelectObject(eye, eye_old);
+    DeleteDC(eye);
+    DeleteObject(copy);
 }

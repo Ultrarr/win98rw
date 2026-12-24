@@ -130,6 +130,8 @@ Check 290 stretches pictures whole and through clip regions of one row: the firs
 [code made for the row](gd5429.md#stretches-with-code-made-for-the-row), the others through the loops, and both must have the same pixels.
 Check 291 draws 8-bit pictures of every width up to 70 onto 16, 24 and 32 bits, at every place in a dword, and works the
 colours out itself ([how they are drawn](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces)).
+Check 292 draws small 8-bit pictures under raster operations with single colours and patterns, and works the bits out itself ([how they are drawn](../BENCH.md#small-pictures-under-pattern-brushes)).
+Check 298 fills rectangles in DIB sections of 8 to 32 bits under two pattern brushes in turn, which are replaced, moved and given other colours, and works the pixels out itself.
 Check 293 writes text at 24 and 32 bits, in four fonts, cut by a region and with the program's own distances, and copies between the two; the pixels must be the same.
 Check 294 copies and stretches between 16 and 24 or 32 bits ([how fast they are](gd5429.md#copies-between-16-and-32-bits-a-pixel)) and compares them with single pixels.
 

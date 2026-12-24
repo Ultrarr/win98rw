@@ -135,6 +135,7 @@ void test_small_mixes(HDC screen);
 void test_text24(HDC screen);
 void test_rows16(HDC screen);
 void test_dib_rows(HDC screen);
+void test_brush_fills(HDC screen);
 void test_pixel_colours(HDC screen);
 void test_inverting(HDC screen);
 void test_other_colours(HDC screen);

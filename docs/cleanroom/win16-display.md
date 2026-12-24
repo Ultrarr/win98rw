@@ -1023,7 +1023,10 @@ operations would set the byte that GDI32 keeps 0. The rules:
   from a pattern of that value.
 - **A pattern** is a BS_PATTERN LOGBRUSH whose BITMAP has 8×8 pixels of the
   screen's depth, already turned to the place on the screen that they
-  cover. The brush origin given to the driver is 0, 0.
+  cover. The brush origin given to the driver is 0, 0. Once in a mode GDI32 compares what the driver makes of three patterns, with
+  64, two and one pixel values. Where the brushes differ in the 64 pixels at offset 78 alone, as with CIRRUSMM.DRV,
+  it writes the pixels of all others there itself; otherwise the driver makes each one, and the log says `the display driver makes each pattern itself`.
+  The brushes of the last eight patterns are kept until the mode or the palette changes.
 - **Greys and colours at 24 bpp.** A chip that fills bytes (GD5429) can fill a pixel of three equal bytes only,
   and its driver gives the DIB engine the others. GDI32 counts the engine's draws for the two kinds separately.
 - **What the chip does** is not in the GDIINFO. A driver passes the rest to
