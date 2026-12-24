@@ -26,6 +26,7 @@
 struct w98tt_turn {
     int size;                   /* W98TT_SIZE */
     int xx, xy, yx, yy;
+    int wide, high;             /* not 0: the pixels an em across and up in 16.16, instead of size */
 };
 
 /* a glyph as the monochrome rasterizer made it; bits stay valid until

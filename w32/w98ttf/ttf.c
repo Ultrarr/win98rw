@@ -307,9 +307,17 @@ EXPORT void WINAPI W98TT_Ahead(void *face, int flags, const unsigned short *code
 }
 
 /* the glyph's outline in the slot, scaled to ppem and changed as flags say */
-static FT_GlyphSlot load(struct ttface *t, int ppem, int flags, unsigned code, unsigned *idx)
+static FT_GlyphSlot load(struct ttface *t, int ppem, const struct w98tt_turn *m, int flags, unsigned code, unsigned *idx)
 {
-    if (t->ppem != ppem) {
+    if (m && m->wide) {
+        FT_Long em = t->face->units_per_EM;
+        FT_Size_RequestRec r = { FT_SIZE_REQUEST_TYPE_SCALES, FT_MulDiv(m->wide, 64, em), FT_MulDiv(m->high, 64, em), 0, 0 };
+        t->ppem = 0;                    /* no whole size */
+        if (FT_Request_Size(t->face, &r))
+            return NULL;
+    } else if (t->ppem != (m ? m->size : ppem)) {
+        ppem = m ? m->size : ppem;
+        t->ppem = 0;
         if (FT_Set_Pixel_Sizes(t->face, (FT_UInt)ppem >> 16, (FT_UInt)ppem & 0xFFFF))
             return NULL;
         t->ppem = ppem;
@@ -410,7 +418,7 @@ EXPORT int WINAPI W98TT_Glyph(void *face, int ppem, int flags, unsigned code, st
 {
     struct ttface *t = face;
     unsigned idx;
-    FT_GlyphSlot s = t ? load(t, ppem, flags & ~W98TT_BOLD, code, &idx) : NULL;
+    FT_GlyphSlot s = t ? load(t, ppem, NULL, flags & ~W98TT_BOLD, code, &idx) : NULL;
     int ok = s && bitmap_of(s, idx, flags & W98TT_BOLD, g);
     file_done(t);
     return ok;
@@ -420,7 +428,7 @@ EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, 
 {
     struct ttface *t = face;
     unsigned idx;
-    FT_GlyphSlot s = t ? load(t, ppem, flags, code, &idx) : NULL;
+    FT_GlyphSlot s = t ? load(t, ppem, NULL, flags, code, &idx) : NULL;
     file_done(t);
     if (!s)
         return 0;
@@ -428,10 +436,20 @@ EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, 
     return 1;
 }
 
+static FT_Pos by(FT_Pos v, int m) { return (FT_Pos)(((long long)v * m + 0x8000) >> 16); }
+
+/* As on Windows 98 SE (docs/cleanroom/glyph-outlines.md) a half goes up,
+ * and a glyph whose baseline or stems lie at exactly 45 degrees is 1/64 of
+ * a pixel further right */
 static void turn(FT_Outline *o, const struct w98tt_turn *m)
 {
-    FT_Matrix x = { m->xx, m->xy, m->yx, m->yy };
-    FT_Outline_Transform(o, &x);
+    const int nudge = m->xx == m->yx || m->xx == -m->yx || m->xy == m->yy || m->xy == -m->yy;
+    for (int k = 0; k < o->n_points; k++) {
+        FT_Vector *p = &o->points[k];
+        FT_Pos x = by(p->x, m->xx) + by(p->y, m->xy) + nudge;
+        p->y = by(p->x, m->yx) + by(p->y, m->yy);
+        p->x = x;
+    }
 }
 
 /* The points are scan converted with 1/64 of a pixel in more detail than
@@ -441,7 +459,7 @@ EXPORT int WINAPI W98TT_Turned(void *face, const struct w98tt_turn *m, int flags
 {
     struct ttface *t = face;
     unsigned idx;
-    FT_GlyphSlot s = t ? load(t, m->size, g ? flags & ~W98TT_BOLD : flags, code, &idx) : NULL;
+    FT_GlyphSlot s = t ? load(t, 0, m, g ? flags & ~W98TT_BOLD : flags, code, &idx) : NULL;
     int ok = s != NULL;
     if (ok) {
         turn(&s->outline, m);
@@ -463,7 +481,7 @@ EXPORT int WINAPI W98TT_Shape(void *face, int size, const struct w98tt_turn *m, 
 {
     struct ttface *t = face;
     unsigned idx;
-    FT_GlyphSlot s = t ? load(t, m ? m->size : size, flags & ~W98TT_BOLD, code, &idx) : NULL;
+    FT_GlyphSlot s = t ? load(t, size, m, flags & ~W98TT_BOLD, code, &idx) : NULL;
     file_done(t);
     if (!s)
         return 0;
@@ -475,6 +493,8 @@ EXPORT int WINAPI W98TT_Shape(void *face, int size, const struct w98tt_turn *m, 
     t->slopes = m && m->xx && m->yx;
     ft_glyphslot_preset_bitmap(s, FT_RENDER_MODE_MONO, NULL);  /* it fails past 32767 pixels, with the size set */
     sizes_of(s, idx, t->bold, g);
+    if (!s->outline.n_points)           /* a space, as in bitmap_of */
+        g->left = g->top = g->w = g->h = 0;
     if (g->w && g->h)
         g->w += t->bold;
     return 1;

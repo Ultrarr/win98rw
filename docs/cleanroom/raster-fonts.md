@@ -114,9 +114,7 @@ For a cell of h rows, ascent a and internal leading i:
 ## Text of any font
 
 - The raster operation of `SetROP2` is not applied to text.
-- `SetTextJustification`: after k spaces the text has moved by k ×
-  extra / breaks, rounded, a half down. Spaces after the last break get
-  their share too.
+- `SetTextJustification` has [a page of its own](justification.md).
 - `GetTextExtentExPoint` with a place for the count does not write the
   extents of the characters that do not fit.
 - A negative `SetTextCharacterExtra` is left out after the last character

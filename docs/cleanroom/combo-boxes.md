@@ -27,9 +27,19 @@ item heights and fonts, with and without borders, at 8 and 16 bits a pixel, with
   is drawn twice and the client area is the whole window.
 - `CBS_SIMPLE`: what the list leaves free at the bottom, because it shows whole items only, is not painted. The parent shows there.
 
+## Frames and narrow ones
+
+- **`WS_EX_STATICEDGE` and `WS_EX_DLGMODALFRAME` stay**, and make the client area smaller. The parts are still placed by the size of the window, from the
+  corner of the client area. So the right and bottom ends lie on the frame, and are drawn there: the class has `CS_PARENTDC`.
+- The line of `WS_EX_DLGMODALFRAME` on a child window is `COLOR_WINDOWFRAME`.
+- **The button keeps its width** when the combo box is narrower: its left part is cut off, sign and all.
+- The field is drawn after the button. In a narrow `CBS_DROPDOWN` one, where its right end lies left of its start, what is between them is filled; in a
+  `CBS_DROPDOWNLIST` one it stays 2 pixels wide with its ring, over the button.
+
 ## What differs on win98rw
 
-- A combo box narrower than about 22 pixels, where the button has no room, looks different.
-- `WS_EX_STATICEDGE` and `WS_EX_DLGMODALFRAME`: SE places the parts by the size of the window, win98rw by the client area.
+- A combo box exactly 18 pixels wide, whose button would start at the left edge, has none on SE.
+- 2 pixels wide the corners of the border differ, and in a `CBS_DROPDOWNLIST` one without room the focus leaves other traces.
+- With both `WS_EX_STATICEDGE` and `WS_EX_DLGMODALFRAME` a press of the button paints another part of the frame.
 - `CB_SETITEMHEIGHT` for the items of a `CBS_SIMPLE` one makes its list shorter on SE, so that whole items fit again.
 - SE paints some parts more than once when the list opens, and may leave a trace of the caret.
