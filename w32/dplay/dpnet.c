@@ -29,7 +29,7 @@ static ULONG WINAPI o_release(void *t)
     LONG n = InterlockedDecrement(&o->ref);
     if (!n) {
         HeapFree(GetProcessHeap(), 0, o);
-        InterlockedDecrement(&objects);
+        com_del();
     }
     return n;
 }
@@ -185,7 +185,7 @@ static HRESULT create(const void *const *vt, REFIID r, void **out)
         return E_OUTOFMEMORY;
     o->vt = vt;
     o->ref = 1;
-    InterlockedIncrement(&objects);
+    com_add();
     HRESULT hr = o_qi(o, r, out);
     o_release(o);
     return hr;
@@ -212,19 +212,9 @@ EXPORT HRESULT WINAPI DirectPlay8Create(const GUID *iid, void **out, IUnknown *o
 static HRESULT make_client(REFIID r, void **out) { return create(client_vt, r, out); }
 static HRESULT make_server(REFIID r, void **out) { return create(server_vt, r, out); }
 static HRESULT make_peer(REFIID r, void **out) { return create(peer_vt, r, out); }
-static struct factory fac_client = { fac_vt, make_client }, fac_server = { fac_vt, make_server },
-                      fac_peer = { fac_vt, make_peer };
-
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (IsEqualGUID(c, &CLSID_DirectPlay8Client))
-        return f_qi(&fac_client, r, out);
-    if (IsEqualGUID(c, &CLSID_DirectPlay8Server))
-        return f_qi(&fac_server, r, out);
-    if (IsEqualGUID(c, &CLSID_DirectPlay8Peer))
-        return f_qi(&fac_peer, r, out);
-    return CLASS_E_CLASSNOTAVAILABLE;
-}
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_DirectPlay8Client, make_client),
+    COM_CLASS(&CLSID_DirectPlay8Server, make_server),
+    COM_CLASS(&CLSID_DirectPlay8Peer, make_peer),
+};
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];

@@ -2396,7 +2396,7 @@ void ifs_services(void)
         if (l && l[0] == '2' && !l[1])
             ifs_log = 2;
     }
-    vmm_builtin(&ifs_ddb, ifs_tab, NSVC, s, sizeof s / sizeof s[0]);
+    vmm_builtin(&ifs_ddb, ifs_tab, NSVC, s, NELEM(s));
     ifs_ddb.init_order = 0x10100000;    /* after IOS */
     ifs_ddb.major = 4;
     ifs_ddb.minor = 10;

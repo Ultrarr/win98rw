@@ -82,9 +82,7 @@ static w98tt_index_t ft_index;
 static w98tt_ahead_t ft_ahead;
 static w98tt_read_t read_ahead;
 
-static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
 static s16 bes16(const u8 *p) { return (s16)be16(p); }
-static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 
 /* --------------------------------------------------------- settings */
 

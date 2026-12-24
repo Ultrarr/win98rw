@@ -19,13 +19,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "avi.h"
+#include "../lib/bytes.h"
 #include "../lib/grow.h"
 #include "../lib/guidstr.h"
 
 DEFINE_GUID(IID_IPersistFile_, 0x0000010b, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46);
 
-static u32 le16(const u8 *p) { return p[0] | (u32)p[1] << 8; }
-static u32 le32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
@@ -347,7 +346,7 @@ static void *dup(const u8 *p, u32 n)
  * bytes at d (no more than there are) */
 #define EACH_CHUNK(p, n, id, d, sz)                                                             \
     const u8 *d;                                                                                \
-    for (u32 o = 0, id, sz; o + 8 <= (n) && (d = (p) + o + 8, id = le32(d - 8), sz = le32(d - 4), \
+    for (u32 o = 0, id, sz; o + 8 <= (n) && (d = (p) + o + 8, id = rd32(d - 8), sz = rd32(d - 4), \
                                              sz = sz > (n) - o - 8 ? (n) - o - 8 : sz, 1);       \
          o += 8 + sz + (sz & 1))
 
@@ -365,24 +364,24 @@ static void parse_strl(struct afile *f, const u8 *p, u32 n)
     EACH_CHUNK(p, n, id, d, sz) {
         if (id == FCC('s', 't', 'r', 'h') && sz >= 48) {
             AVISTREAMINFOW *si = &s->info;
-            si->fccType = le32(d);
-            si->fccHandler = le32(d + 4);
-            si->dwFlags = le32(d + 8);
-            si->wPriority = (WORD)le16(d + 12);
-            si->wLanguage = (WORD)le16(d + 14);
-            si->dwInitialFrames = le32(d + 16);
-            si->dwScale = le32(d + 20);
-            si->dwRate = le32(d + 24);
-            si->dwStart = le32(d + 28);
-            si->dwLength = le32(d + 32);
-            si->dwSuggestedBufferSize = le32(d + 36);
-            si->dwQuality = le32(d + 40);
-            si->dwSampleSize = le32(d + 44);
+            si->fccType = rd32(d);
+            si->fccHandler = rd32(d + 4);
+            si->dwFlags = rd32(d + 8);
+            si->wPriority = (WORD)rd16(d + 12);
+            si->wLanguage = (WORD)rd16(d + 14);
+            si->dwInitialFrames = rd32(d + 16);
+            si->dwScale = rd32(d + 20);
+            si->dwRate = rd32(d + 24);
+            si->dwStart = rd32(d + 28);
+            si->dwLength = rd32(d + 32);
+            si->dwSuggestedBufferSize = rd32(d + 36);
+            si->dwQuality = rd32(d + 40);
+            si->dwSampleSize = rd32(d + 44);
             if (sz >= 56) {
-                si->rcFrame.left = (s16)le16(d + 48);
-                si->rcFrame.top = (s16)le16(d + 50);
-                si->rcFrame.right = (s16)le16(d + 52);
-                si->rcFrame.bottom = (s16)le16(d + 54);
+                si->rcFrame.left = (s16)rd16(d + 48);
+                si->rcFrame.top = (s16)rd16(d + 50);
+                si->rcFrame.right = (s16)rd16(d + 52);
+                si->rcFrame.bottom = (s16)rd16(d + 54);
             }
             si->dwCaps = AVIFILECAPS_CANREAD;
             if (!si->dwScale)
@@ -417,17 +416,17 @@ static void parse_hdrl(struct afile *f, const u8 *p, u32 n)
 {
     EACH_CHUNK(p, n, id, d, sz) {
         if (id == FCC('a', 'v', 'i', 'h') && sz >= 40) {
-            f->info.dwScale = le32(d);          /* microseconds per frame */
+            f->info.dwScale = rd32(d);          /* microseconds per frame */
             f->info.dwRate = 1000000;
-            f->info.dwMaxBytesPerSec = le32(d + 4);
-            f->info.dwFlags = le32(d + 12) & (AVIFILEINFO_HASINDEX | AVIFILEINFO_MUSTUSEINDEX |
+            f->info.dwMaxBytesPerSec = rd32(d + 4);
+            f->info.dwFlags = rd32(d + 12) & (AVIFILEINFO_HASINDEX | AVIFILEINFO_MUSTUSEINDEX |
                                               AVIFILEINFO_ISINTERLEAVED | AVIFILEINFO_TRUSTCKTYPE |
                                               AVIFILEINFO_WASCAPTUREFILE | AVIFILEINFO_COPYRIGHTED);
-            f->info.dwLength = le32(d + 16);
-            f->info.dwSuggestedBufferSize = le32(d + 28);
-            f->info.dwWidth = le32(d + 32);
-            f->info.dwHeight = le32(d + 36);
-        } else if (id == FCC('L', 'I', 'S', 'T') && sz >= 4 && le32(d) == FCC('s', 't', 'r', 'l'))
+            f->info.dwLength = rd32(d + 16);
+            f->info.dwSuggestedBufferSize = rd32(d + 28);
+            f->info.dwWidth = rd32(d + 32);
+            f->info.dwHeight = rd32(d + 36);
+        } else if (id == FCC('L', 'I', 'S', 'T') && sz >= 4 && rd32(d) == FCC('s', 't', 'r', 'l'))
             parse_strl(f, d + 4, sz - 4);
     }
 }
@@ -449,21 +448,21 @@ static void read_idx1(struct afile *f, const u8 *p, u32 n, u32 movi)
 {
     u32 base = movi;
     for (u32 o = 0; o + 16 <= n; o += 16) {      /* which base do offsets count from? */
-        u32 id = le32(p + o), fl = le32(p + o + 4), off = le32(p + o + 8);
+        u32 id = rd32(p + o), fl = rd32(p + o + 4), off = rd32(p + o + 8);
         if (fl & AVIIF_LIST || id == FCC('r', 'e', 'c', ' '))
             continue;
         u8 b[4];
-        if (avi_read(f, movi + off, b, 4) && le32(b) == id)
+        if (avi_read(f, movi + off, b, 4) && rd32(b) == id)
             base = movi;
-        else if (avi_read(f, off, b, 4) && le32(b) == id)
+        else if (avi_read(f, off, b, 4) && rd32(b) == id)
             base = 0;
         break;
     }
     for (u32 o = 0; o + 16 <= n; o += 16) {
-        u32 id = le32(p + o), fl = le32(p + o + 4);
+        u32 id = rd32(p + o), fl = rd32(p + o + 4);
         if (fl & AVIIF_LIST || id == FCC('r', 'e', 'c', ' '))
             continue;
-        add_chunk(f, id, base + le32(p + o + 8) + 8, le32(p + o + 12), fl);
+        add_chunk(f, id, base + rd32(p + o + 8) + 8, rd32(p + o + 12), fl);
     }
 }
 
@@ -473,7 +472,7 @@ static void walk_movi(struct afile *f, u32 p, u32 end)
         u8 h[12];
         if (!avi_read(f, p, h, 12) && !avi_read(f, p, h, 8))
             return;
-        u32 id = le32(h), sz = le32(h + 4);
+        u32 id = rd32(h), sz = rd32(h + 4);
         if (id == FCC('L', 'I', 'S', 'T')) {
             p += 12;                            /* 'rec ': its chunks follow */
             continue;
@@ -510,21 +509,21 @@ static HRESULT open_file(const char *name, struct afile **out)
     InitializeCriticalSection(&f->cs);
     u8 hd[12];
     u32 fsize = GetFileSize(h, NULL);
-    if (!avi_read(f, 0, hd, 12) || le32(hd) != FCC('R', 'I', 'F', 'F') || le32(hd + 8) != FCC('A', 'V', 'I', ' ')) {
+    if (!avi_read(f, 0, hd, 12) || rd32(hd) != FCC('R', 'I', 'F', 'F') || rd32(hd + 8) != FCC('A', 'V', 'I', ' ')) {
         f_release((IAVIFile *)f);
         return AVIERR_BADFORMAT;
     }
-    u32 end = 8 + le32(hd + 4), movi = 0, movi_end = 0, idx_off = 0, idx_size = 0;
+    u32 end = 8 + rd32(hd + 4), movi = 0, movi_end = 0, idx_off = 0, idx_size = 0;
     if (end > fsize || end < 12)
         end = fsize;
     for (u32 p = 12; p + 8 <= end;) {
         if (!avi_read(f, p, hd, 12) && !avi_read(f, p, hd, 8))
             break;
-        u32 id = le32(hd), sz = le32(hd + 4);
+        u32 id = rd32(hd), sz = rd32(hd + 4);
         if (sz > end - p - 8)
             sz = end - p - 8;
         if (id == FCC('L', 'I', 'S', 'T') && sz >= 4) {
-            u32 type = le32(hd + 8);
+            u32 type = rd32(hd + 8);
             if (type == FCC('h', 'd', 'r', 'l') && sz < (1u << 20)) {
                 u8 *b = mem_alloc_raw(sz);
                 if (b && avi_read(f, p + 12, b, sz - 4))

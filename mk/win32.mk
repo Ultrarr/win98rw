@@ -54,7 +54,7 @@ $(eval $(call system_dll,CRTDLL.DLL,0x78100000,w32/crtdll/crtdll.c,,w32/crtdll/c
 # memory instead and is no longer shared.
 
 VIDEO_CHIPS := $(addprefix w32/gdi32/,cirrus.c ct.c mach64.c neomagic.c radeon.c)
-GDISRC := $(filter-out $(VIDEO_CHIPS),$(wildcard w32/gdi32/*.c)) w32/lib/mini.c w32/lib/vendor.c
+GDISRC := $(filter-out $(VIDEO_CHIPS),$(wildcard w32/gdi32/*.c)) w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
 
 $(eval $(call system_dll,GDI32.DLL,0xBF800000,$(GDISRC),,,-O2))
 
@@ -84,7 +84,7 @@ $(eval $(call pe_objects,TTF,w32/w98ttf/ttf.c,$(FTFLAGS) -Wall -Wextra -Werror -
 $(TTF_OBJS): $(FTSRC)/include/ft2build.h
 $(eval $(call system_dll,W98TTF.DLL,0xBF000000,w32/w98ttf/ttlibc.c w32/lib/mini.c,,$(TTF_OBJS) $(FTOBJ)))
 
-USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c w32/lib/vendor.c
+USERSRC := $(wildcard w32/user32/*.c) w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
 $(eval $(call resource,user32,w32/user32/user32.rc $(ICONS)))
 
 $(eval $(call system_dll,USER32.DLL,0xBF900000,$(USERSRC),gdi32,$(B)/user32.res.o))
@@ -92,7 +92,7 @@ $(eval $(call system_dll,USER32.DLL,0xBF900000,$(USERSRC),gdi32,$(B)/user32.res.
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
 SOUND_CHIPS := $(addprefix w32/winmm/,ac97.c wss.c sb.c spk.c fm.c)
-WINMMSRC := $(filter-out $(SOUND_CHIPS),$(wildcard w32/winmm/*.c)) w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c common/isasound.c
+WINMMSRC := $(filter-out $(SOUND_CHIPS),$(wildcard w32/winmm/*.c)) w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c common/isasound.c
 
 $(eval $(call system_dll,WINMM.DLL,0xBF600000,$(WINMMSRC),,,-D_WINMM_))
 
@@ -162,7 +162,7 @@ $(eval $(call system_dll,WINSPOOL.DRV,0xBF3D0000,w32/winspool/winspool.c w32/lib
 # SHELL32.DLL (w32/shell32): ShellExecute, drag and drop, special
 # folders, item ID lists, SHGetFileInfo, SHFileOperation, the folder
 # browser, Shell_NotifyIcon; shared at 0BF400000h
-SHELLSRC := $(wildcard w32/shell32/*.c) w32/lib/mini.c
+SHELLSRC := $(wildcard w32/shell32/*.c) w32/lib/com.c w32/lib/mini.c
 $(eval $(call resource,shell32,w32/shell32/shell32.rc w32/shell32/shell.h $(ICONS)))
 
 $(eval $(call system_dll,SHELL32.DLL,0xBF400000,$(SHELLSRC),advapi32 comctl32 user32 gdi32,$(B)/shell32.res.o w32/shell32/shell32.def))

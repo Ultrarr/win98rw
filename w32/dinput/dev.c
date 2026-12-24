@@ -90,7 +90,7 @@ static struct didev *dev_new(int is8)
     d->is8 = is8;
     d->coop = DISCL_NONEXCLUSIVE | DISCL_BACKGROUND;
     InitializeCriticalSection(&d->cs);
-    InterlockedIncrement(&di_objects);
+    com_add();
     return d;
 }
 
@@ -134,7 +134,9 @@ static HRESULT WINAPI v_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (same_guid(iid, &IID_IUnknown_))
+    if (!iid)
+        return E_NOINTERFACE;
+    if (is_unknown(iid))
         *out = self;
     else if (d->is8 ? same_guid(iid, &IID_IDirectInputDevice8A)
                     : same_guid(iid, &IID_IDirectInputDeviceA) || same_guid(iid, &IID_IDirectInputDevice2A) ||
@@ -173,7 +175,7 @@ static ULONG WINAPI v_release(void *self)
     if (d->di)
         di_release(d->di);
     mem_free(d);
-    InterlockedDecrement(&di_objects);
+    com_del();
     return 0;
 }
 
@@ -795,8 +797,8 @@ static HRESULT get_prop(const struct didev *d, UINT_PTR p, int i, DIPROPHEADER *
         ((DIPROPGUIDANDPATH *)h)->guidClass = *k->guid;
         ((DIPROPGUIDANDPATH *)h)->wszPath[0] = 0;
         break;
-    case PROP(DIPROP_INSTANCENAME): case PROP(DIPROP_PRODUCTNAME): wide_from(str, k->name, MAX_PATH); break;
-    case PROP(DIPROP_KEYNAME): wide_from(str, obj->name, MAX_PATH); break;
+    case PROP(DIPROP_INSTANCENAME): case PROP(DIPROP_PRODUCTNAME): wide_ascii(str, k->name, MAX_PATH); break;
+    case PROP(DIPROP_KEYNAME): wide_ascii(str, obj->name, MAX_PATH); break;
     case PROP(DIPROP_SCANCODE): *out = obj->scan; break;
     case PROP(DIPROP_USERNAME):
         str[0] = 0;

@@ -30,6 +30,7 @@
 #define COBJMACROS
 #define _OLE32_
 #include "../lib/mini.h"
+#include "../lib/bytes.h"
 #include <objbase.h>
 
 #define FREESECT 0xFFFFFFFFu
@@ -60,8 +61,6 @@ static int regrow(void *pp, u32 used, u32 n)
     return 1;
 }
 
-static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
-static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
 static void wr32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 static void wr16(u8 *p, u16 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 

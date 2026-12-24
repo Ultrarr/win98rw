@@ -19,6 +19,7 @@
 #include <dmksctrl.h>
 #include <stddef.h>
 #include "../lib/com.h"
+#include "../lib/bytes.h"
 
 #ifndef IKsControl_KsProperty
 #define IKsControl_QueryInterface(p, a, b) (p)->lpVtbl->QueryInterface(p, a, b)
@@ -76,10 +77,6 @@ int riff_next(const struct chunk *parent, u32 *pos, struct chunk *c);
 int riff_find(const struct chunk *parent, u32 id, u32 type, struct chunk *c);
 /* the whole memory as one chunk: a RIFF form when it is one */
 int riff_open(const u8 *mem, u32 size, struct chunk *c);
-static inline u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
-static inline u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
-static inline u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
-static inline u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
 /* copies a fixed structure out of a chunk that may be shorter or longer
  * (later DirectX versions grew several of them) */
 void chunk_get(const struct chunk *c, void *d, u32 n);

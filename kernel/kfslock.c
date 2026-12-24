@@ -478,7 +478,7 @@ static void abs_ret(struct regs *r, u32 ax, int err)
     u32 st = LIN(r->ss, r->esp);
     r->eip = peek16(V(st));
     r->cs = peek16(V(st + 2));
-    r->esp = (r->esp & 0xFFFF0000u) | (u16)(r->esp + 4);
+    SET16(r->esp, r->esp + 4);
     SET16(r->eax, ax);
     if (err)
         r->eflags |= EFL_CF;

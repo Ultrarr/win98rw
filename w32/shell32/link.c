@@ -14,21 +14,17 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
+#include "../lib/bytes.h"
+#include "../lib/com.h"
 #include <stddef.h>
 
 #define G(n, a) static const GUID n = { a, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } }
-G(g_unknown, 0x00000000);
-G(g_factory, 0x00000001);
 G(g_persist_file, 0x0000010b);
 G(g_persist, 0x0000010c);
 G(g_shelllink, 0x00021401);
 G(g_link_a, 0x000214ee);
 G(g_link_w, 0x000214f9);
 #undef G
-
-static int same(REFIID a, const GUID *b) { return !memcmp(a, b, sizeof *b); }
-
-static LONG objects;
 
 struct link {
     IShellLinkA a;
@@ -84,11 +80,11 @@ static HRESULT qi(struct link *l, REFIID r, void **o)
 {
     if (!o)
         return E_POINTER;
-    if (same(r, &g_unknown) || same(r, &g_link_a))
+    if (is_unknown(r) || same_guid(r, &g_link_a))
         *o = &l->a;
-    else if (same(r, &g_link_w))
+    else if (same_guid(r, &g_link_w))
         *o = &l->w;
-    else if (same(r, &g_persist_file) || same(r, &g_persist))
+    else if (same_guid(r, &g_persist_file) || same_guid(r, &g_persist))
         *o = &l->pf;
     else {
         *o = NULL;
@@ -103,7 +99,7 @@ static ULONG release(struct link *l)
     LONG n = InterlockedDecrement(&l->refs);
     if (!n) {
         mem_free(l);
-        InterlockedDecrement(&objects);
+        com_del();
     }
     return (ULONG)n;
 }
@@ -264,8 +260,6 @@ static const struct { u32 flag; unsigned off; } strs[] = {
 
 static void put32(u8 *p, u32 v) { memcpy(p, &v, 4); }
 static void put16(u8 *p, u16 v) { memcpy(p, &v, 2); }
-static u32 get32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
-static u16 get16(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
 
 /* the file image of l in buf; its size */
 static unsigned lnk_build(const struct link *l, u8 *buf)
@@ -331,23 +325,23 @@ static unsigned lnk_build(const struct link *l, u8 *buf)
 /* fill l from the file image buf of n bytes; 0 if it is not a link */
 static int lnk_parse(struct link *l, const u8 *buf, unsigned n)
 {
-    if (n < 0x4C || get32(buf) != 0x4C || memcmp(buf + 4, &g_shelllink, 16))
+    if (n < 0x4C || rd32(buf) != 0x4C || memcmp(buf + 4, &g_shelllink, 16))
         return 0;
-    u32 flags = get32(buf + 0x14);
-    l->i.icon_idx = (int)get32(buf + 0x38);
-    l->i.show = (int)get32(buf + 0x3C);
-    l->i.hotkey = get16(buf + 0x40);
+    u32 flags = rd32(buf + 0x14);
+    l->i.icon_idx = (int)rd32(buf + 0x38);
+    l->i.show = (int)rd32(buf + 0x3C);
+    l->i.hotkey = rd16(buf + 0x40);
     unsigned o = 0x4C;
     if (flags & HAS_IDLIST) {
         if (o + 2 > n)
             return 0;
-        o += 2 + get16(buf + o);
+        o += 2 + rd16(buf + o);
     }
     if (flags & HAS_LINKINFO) {
         if (o + 0x1C > n)
             return 0;
-        u32 size = get32(buf + o), lif = get32(buf + o + 8);
-        u32 base = get32(buf + o + 16), suf = get32(buf + o + 24);
+        u32 size = rd32(buf + o), lif = rd32(buf + o + 8);
+        u32 base = rd32(buf + o + 16), suf = rd32(buf + o + 24);
         if (o + size > n || size < 0x1C)
             return 0;
         if ((lif & 1) && base < size) {
@@ -362,7 +356,7 @@ static int lnk_parse(struct link *l, const u8 *buf, unsigned n)
             continue;
         if (o + 2 > n)
             return 0;
-        unsigned k = get16(buf + o);
+        unsigned k = rd16(buf + o);
         o += 2;
         char *d = (char *)l + strs[i].off;
         if (flags & IS_UNICODE) {
@@ -499,27 +493,10 @@ static IPersistFileVtbl p_vt = {
     p_qi, p_addref, p_release, p_classid, p_dirty, p_load, p_save, p_completed, p_curfile,
 };
 
-/* -------------------------------------------------------- class factory */
+/* --------------------------------------------------------------- class */
 
-static HRESULT WINAPI f_qi(IClassFactory *s, REFIID r, void **o)
+static HRESULT link_new(REFIID r, void **o)
 {
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (!same(r, &g_unknown) && !same(r, &g_factory))
-        return E_NOINTERFACE;
-    *o = s;
-    return S_OK;
-}
-static ULONG WINAPI f_addref(IClassFactory *s) { return 2; }
-static ULONG WINAPI f_release(IClassFactory *s) { return 1; }
-static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
     struct link *l = mem_alloc(sizeof *l);
     if (!l)
         return E_OUTOFMEMORY;
@@ -528,30 +505,11 @@ static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID r, void
     l->pf.lpVtbl = &p_vt;
     l->refs = 1;
     l->i.show = SW_SHOWNORMAL;
-    InterlockedIncrement(&objects);
+    com_add();
     HRESULT hr = qi(l, r, o);
     release(l);
     return hr;
 }
-static HRESULT WINAPI f_lock(IClassFactory *s, BOOL lock)
-{
-    if (lock)
-        InterlockedIncrement(&objects);
-    else
-        InterlockedDecrement(&objects);
-    return S_OK;
-}
-static IClassFactoryVtbl f_vt = { f_qi, f_addref, f_release, f_create, f_lock };
-static IClassFactory factory = { &f_vt };
 
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (!same(c, &g_shelllink))
-        return CLASS_E_CLASSNOTAVAILABLE;
-    return f_qi(&factory, r, o);
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects ? S_FALSE : S_OK; }
+const struct com_class com_classes[] = { COM_CLASS(&g_shelllink, link_new) };
+const unsigned com_nclasses = 1;

@@ -43,10 +43,13 @@ endef
 # $(call system_dll,FILE,base address,sources,libraries,objects and .def
 # file,flags): one of our DLLs without a C runtime, from DllMain. Built for
 # size, unless the flags say -O2. KERNEL32 and libgcc are always linked.
+# Without what nothing uses, except in the DLLs that keep some of their
+# functions together (PROCESS_END in w32/lib/mini.h).
+dll_gc = $(if $(filter GDI32.DLL USER32.DLL WINMM.DLL,$1),,$(GC))
 define system_dll
-$(call pe_objects,$(basename $1),$3,$(GUIFLAGS) -Os $6)
+$(call pe_objects,$(basename $1),$3,$(GUIFLAGS) -Os $(dll_gc) $6)
 $(B)/$1: $$($(basename $1)_OBJS) $5
-	$(MINGW) $(GUIFLAGS) -Os $6 -Wl,--image-base,$2 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup \
+	$(MINGW) $(GUIFLAGS) -Os $(dll_gc) $6 -Wl,--image-base,$2 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup \
 		-o $$@ $$(filter %.o %.def,$$^) $(addprefix -l,$4) -lkernel32 -lgcc
 endef
 

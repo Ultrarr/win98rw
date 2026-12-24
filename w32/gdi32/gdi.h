@@ -3,7 +3,8 @@
 #ifndef GDI_H
 #define GDI_H
 #define _GDI32_
-#include "../lib/mini.h"
+#include "../lib/advreg.h"
+#include "../lib/bytes.h"
 #include "../../common/vendor/bankwin.h"
 #include "../lib/w98disp.h"
 #include "../lib/w98text.h"
@@ -14,22 +15,8 @@ int path_join(char *out, unsigned n, const char *dir, const char *file);    /* 0
 int path_own(char *dir);                    /* GDI32.DLL's directory (MAX_PATH bytes); 0: not known */
 int path_ends(const char *path, const char *ext);
 HANDLE file_open(const char *path);         /* to read; others may write it */
-/* The registry. GDI32 does not import ADVAPI32, and its data is every
- * process's: the functions are looked up for each use. */
-struct reg {
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD);
-    LONG (WINAPI *key)(HKEY, DWORD, LPSTR, DWORD);
-    LONG (WINAPI *value)(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-    LONG (WINAPI *close)(HKEY);
-};
-int reg_find(struct reg *r);                /* 0: no registry */
-int reg_text(const struct reg *r, HKEY root, const char *key, const char *name, char *out, DWORD n);    /* a string; 0: none */
-
-/* files have their numbers with the low byte first */
-static inline u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
-static inline u32 rd32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+/* The registry (advreg.h): GDI32's data is every process's, so the
+ * functions are looked up for each use. */
 
 #define pe_quad(e) ((RGBQUAD){ (e).peBlue, (e).peGreen, (e).peRed, 0 })
 /* the bytes of a row of a DIB */

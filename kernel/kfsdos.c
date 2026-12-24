@@ -166,7 +166,7 @@ static void ret_cf(struct regs *r, int err)
          * DOS program */
         if (err == E_FULL || err == E_DIRFULL || err == 0x70)
             err = E_ACC;
-        r->eax = (r->eax & 0xFFFF0000u) | (u16)err;
+        SET16(r->eax, err);
     } else
         f &= (u16)~1;
     poke16(V(st + 4), f);

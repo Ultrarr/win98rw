@@ -21,6 +21,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
+#include "../lib/bytes.h"
 
 struct bi8 { BITMAPINFOHEADER h; RGBQUAD pal[256]; };
 
@@ -46,7 +47,6 @@ struct an {
     int dead;                   /* the window is gone: the thread frees all */
 };
 
-static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 static int is(const u8 *p, const char *s) { return !memcmp(p, s, 4); }
 
 static void an_close(struct an *a)
