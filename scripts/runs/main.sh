@@ -120,7 +120,7 @@ main_run() { # NAME
     rm -f "$mon" "$hd" "$part"
     tones "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 1400:400 1650:600
 }
-group main && for m in $(machines 486:20 pentium,mmx=on:32 pentium3:64); do
+for m in "${main_machines[@]}"; do      # test-qemu.sh: those selected, none without "main"
     use "$m"
     passed=0
     for ((run = 1; run <= repeat; run++)); do
