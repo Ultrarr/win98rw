@@ -129,6 +129,7 @@ Check 290 stretches pictures whole and through clip regions of one row: the firs
 [code made for the row](gd5429.md#stretches-with-code-made-for-the-row), the others through the loops, and both must have the same pixels.
 Check 291 draws 8-bit pictures of every width up to 70 onto 16, 24 and 32 bits, at every place in a dword, and works the
 colours out itself ([how they are drawn](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces)).
+Check 293 writes text at 24 and 32 bits, in four fonts, cut by a region and with the program's own distances, and copies between the two; the pixels must be the same.
 
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and

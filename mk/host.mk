@@ -65,7 +65,11 @@ $(B)/host/banktest: tests/host/banktest.c w32/gdi32/bank.h
 # 32-bit like GDI32, for its assembly, and like it without a frame pointer,
 # which the ELF compiler keeps by default: the loops need all seven
 # registers. No C library.
-$(B)/host/walktest: tests/host/walktest.c w32/gdi32/walk.h w32/gdi32/bankwin.h common/vendor/bankwin.h
+$(B)/host/walktest: tests/host/walktest.c w32/gdi32/walk.h w32/gdi32/pix24.h w32/gdi32/bankwin.h common/vendor/bankwin.h
+	@mkdir -p $(B)/host
+	$(CC) -m32 -march=i486 -O2 -fomit-frame-pointer -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -static -nostdlib -Wl,--build-id=none -o $@ $<
+
+$(B)/host/pix24test: tests/host/pix24test.c w32/gdi32/pix24.h
 	@mkdir -p $(B)/host
 	$(CC) -m32 -march=i486 -O2 -fomit-frame-pointer -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -static -nostdlib -Wl,--build-id=none -o $@ $<
 
@@ -121,9 +125,10 @@ check-kernel: $(B)/host/vflattest $(B)/host/vbanktest $(B)/host/settingtest $(B)
 	$(B)/host/writeyield-1
 	$(B)/host/writeyield-default
 
-check-gdi32: $(B)/host/banktest $(B)/host/chiptest $(B)/host/walktest
+check-gdi32: $(B)/host/banktest $(B)/host/chiptest $(B)/host/walktest $(B)/host/pix24test
 	$(B)/host/banktest
 	$(B)/host/walktest
+	$(B)/host/pix24test
 	$(B)/host/chiptest
 
 check-ddraw: $(B)/host/recttest

@@ -65,14 +65,14 @@ static u32 tile_px[64];
 /* Whether the chip does an operation is not in the GDIINFO: a driver
  * hands what it cannot do to the DIB engine, which is slower than GDI32's
  * own loops. W16HOST counts what the engine draws on the screen. By the
- * kind of brush, plain or 8 x 8, and by the operation (its ROP2 - 1), or of
+ * kind of brush, plain (drv_plain) or 8 x 8, and by the operation (its ROP2 - 1), or of
  * a copy of the screen onto itself (the low digit of its code). */
 #define FROM_ITSELF 2
 static volatile u32 *engine_draws;
 static struct handed {
     u8 engine;                      /* how many times in a row the engine did it */
     u8 narrow;                      /* up to this width it always does (CIRRUSMM.DRV: 8 pixels) */
-} handed[3][16];
+} handed[4][16];
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
 
@@ -324,7 +324,7 @@ static u32 wide_for(u32 v)
 /* A rectangle of the surface under one pixel value; 0: draw it yourself */
 int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code)
 {
-    struct handed *h = handed_for(r, code, 0);
+    struct handed *h = handed_for(r, code, drv_plain(v));
     u32 b = !h ? 0 : screen.bpp == 8 ? brush16[v & 0xFF] ? brush16[v & 0xFF] : brush_for(v) : wide_for(v);
     return b && brush_blt(s, r, code, 0, b, h);
 }
