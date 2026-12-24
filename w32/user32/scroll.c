@@ -132,13 +132,32 @@ void fill_dither(HDC dc, const RECT *r)
     DeleteDC(mem);
 }
 
-/* the track, unless the scroll bar has a colour of its own */
-static void fill_track(HDC dc, const RECT *r)
+/* the track on one side of the thumb; its colours are inverted while it is pressed */
+static void fill_track(HDC dc, const RECT *r, int pressed)
 {
-    if (GetSysColor(COLOR_SCROLLBAR) != GetSysColor(COLOR_BTNFACE))
+    if (rc_empty(r))
+        return;
+    if (syscolor(COLOR_SCROLLBAR) == syscolor(COLOR_BTNHIGHLIGHT))
         FillRect(dc, r, sysbrush(COLOR_SCROLLBAR));
     else
         fill_dither(dc, r);
+    if (pressed)
+        InvertRect(dc, r);
+}
+
+/* an arrow button: flat while it is pressed, unlike DrawFrameControl's */
+static void arrow_button(HDC dc, const RECT *r, int dir, int enabled, int pressed)
+{
+    if (rc_empty(r))
+        return;
+    if (pressed) {
+        RECT in = *r;
+        FrameRect(dc, r, sysbrush(COLOR_BTNSHADOW));
+        InflateRect(&in, -1, -1);
+        FillRect(dc, &in, sysbrush(COLOR_BTNFACE));
+    } else
+        draw_button_face(dc, r, 0, 0);
+    sb_arrow(dc, r, dir, enabled, pressed);
 }
 
 static int held = -1;               /* the part the mouse was pressed on, while its loop runs */
@@ -164,7 +183,6 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     rc_off(&a1, -ox, -oy); rc_off(&a2, -ox, -oy); rc_off(&tr, -ox, -oy); rc_off(&th, -ox, -oy);
     int f = flags_of(w, bar);
     int pp = (pressed_w == w && pressed_bar == bar) ? pressed_part : -1;
-    int arrows = !moved;
     if (moved) {
         if (g->vert)
             tr.top = imax(tr.top, moved[0] - oy), tr.bottom = imin(tr.bottom, moved[1] - oy);
@@ -175,18 +193,14 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     RECT part = tr;
     if (g->thumb) {
         if (g->vert) part.bottom = imin(part.bottom, th.top); else part.right = imin(part.right, th.left);
-        fill_track(dc, &part);
+        fill_track(dc, &part, pp == SB_PAGEUP);
         part = tr;
         if (g->vert) part.top = imax(part.top, th.bottom); else part.left = imax(part.left, th.right);
     }
-    fill_track(dc, &part);
-    if (arrows && !rc_empty(&a1)) {
-        draw_button_face(dc, &a1, pp == SB_LINEUP, 0);
-        sb_arrow(dc, &a1, g->vert ? 0 : 2, !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
-    }
-    if (arrows && !rc_empty(&a2)) {
-        draw_button_face(dc, &a2, pp == SB_LINEDOWN, 0);
-        sb_arrow(dc, &a2, g->vert ? 1 : 3, !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
+    fill_track(dc, &part, g->thumb && pp == SB_PAGEDOWN);
+    if (!moved) {
+        arrow_button(dc, &a1, g->vert ? 0 : 2, !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
+        arrow_button(dc, &a2, g->vert ? 1 : 3, !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
     }
     if (g->thumb)
         draw_button_face(dc, &th, 0, 0);
