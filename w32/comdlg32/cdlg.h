@@ -3,19 +3,12 @@
 #ifndef CDLG_H
 #define CDLG_H
 #define _COMDLG32_
-#include "../lib/mini.h"
+#include "../lib/path.h"
 #include <commdlg.h>
 #include <cderr.h>
 #include <dlgs.h>
 
 extern HINSTANCE cd_inst;
-static inline const char *strchr_(const char *s, int c)
-{
-    for (; *s; s++)
-        if (*s == (char)c)
-            return s;
-    return NULL;
-}
 void cd_error(DWORD e);                 /* for CommDlgExtendedError */
 
 /* dialogs (comdlg32.rc). The controls of the file dialogs carry the
@@ -84,6 +77,8 @@ void fd_start(HWND d, struct fd *f);
 int fd_finish(HWND d, struct fd *f);
 void fd_setup(HWND d, struct fd *f);
 void fd_no_drive(HWND d, const char *drive);
+void fd_mark_drive(HWND d, struct fd *f);
+void fd_help(HWND d, struct fd *f);
 /* olddlg.c */
 INT_PTR CALLBACK old_proc(HWND d, UINT m, WPARAM wp, LPARAM lp);
 void old_fill(HWND d, struct fd *f);

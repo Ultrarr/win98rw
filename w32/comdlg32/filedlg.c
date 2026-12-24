@@ -28,30 +28,19 @@ UINT cd_lbsel, cd_fileok, cd_help;
 /* a message to the dialog itself: tell the hook about a selection */
 #define WM_FD_SELCHANGE (WM_APP + 0x3F00)
 
-static void join(char *d, unsigned n, const char *dir, const char *name)
-{
-    unsigned l = strlen(dir);
-    snprintf_(d, n, (l && dir[l - 1] == '\\') ? "%s%s" : "%s\\%s", dir, name);
-}
-
-static int has_wild(const char *s)
-{
-    for (; *s; s++)
-        if (*s == '*' || *s == '?')
-            return 1;
-    return 0;
-}
-
-static int is_dir(const char *p)
-{
-    DWORD a = GetFileAttributesA(p);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 static void load_str(int id, char *b, int n, const char *def)
 {
     if (!LoadStringA(cd_inst, (UINT)id, b, n))
         strncpy_(b, def, (unsigned)n);
+}
+
+/* a message box with the text id, in which arg is put */
+static int say(HWND d, int id, const char *def, const char *arg, const char *title, UINT flags)
+{
+    char msg[MAX_PATH + 128], fmt[128];
+    load_str(id, fmt, sizeof fmt, def);
+    snprintf_(msg, sizeof msg, fmt, arg);
+    return MessageBoxA(d, msg, title, flags | MB_ICONEXCLAMATION);
 }
 
 /* does name match one of the ';'-separated patterns? */
@@ -100,18 +89,20 @@ static int matches(const char *pats, const char *name)
 
 /* ------------------------------------------------------------ the list */
 
-static int cmp_names(const void *a, const void *b) { return stricmp_(*(char *const *)a, *(char *const *)b); }
-
 static void sort(char **v, int n)
 {
-    for (int i = 1; i < n; i++) {           /* insertion sort: lists are short */
+    for (int i = 1; i < n; i++) {
         char *x = v[i];
-        int j = i - 1;
-        while (j >= 0 && cmp_names(&v[j], &x) > 0) {
-            v[j + 1] = v[j];
-            j--;
+        int lo = 0, hi = i;             /* after the last one that is not greater */
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (stricmp_(v[mid], x) > 0)
+                hi = mid;
+            else
+                lo = mid + 1;
         }
-        v[j + 1] = x;
+        memmove(v + lo + 1, v + lo, (unsigned)(i - lo) * sizeof *v);
+        v[lo] = x;
     }
 }
 
@@ -120,7 +111,7 @@ int fd_scan(struct fd *f, char ***pdirs, int *pnd, char ***pfiles, int *pnf)
 {
     enum { MAXN = 1024 };
     char pat[MAX_PATH];
-    join(pat, sizeof pat, f->dir, "*.*");
+    path_join(pat, sizeof pat, f->dir, "*.*");
     char **dirs = mem_alloc(MAXN * sizeof(char *)), **files = mem_alloc(MAXN * sizeof(char *));
     int nd = 0, nf = 0;
     int shorts = f->old && (f->ofn->Flags & OFN_ALLOWMULTISELECT);
@@ -163,6 +154,19 @@ void fd_scan_free(char **dirs, int nd, char **files, int nf)
     mem_free(files);
 }
 
+/* cmb2 shows the drive of f->dir */
+void fd_mark_drive(HWND d, struct fd *f)
+{
+    HWND c = GetDlgItem(d, cmb2);
+    int n = (int)SendMessageA(c, CB_GETCOUNT, 0, 0);
+    for (int i = 0; i < n; i++) {
+        char t[MAX_PATH] = "";
+        SendMessageA(c, CB_GETLBTEXT, (WPARAM)i, (LPARAM)t);
+        if ((t[0] | 0x20) == (f->dir[0] | 0x20))
+            SendMessageA(c, CB_SETCURSEL, (WPARAM)i, 0);
+    }
+}
+
 static void fill(HWND d, struct fd *f)
 {
     if (f->old) {
@@ -188,14 +192,7 @@ static void fill(HWND d, struct fd *f)
     SendMessageA(l, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(l, NULL, TRUE);
     SetDlgItemTextA(d, stc1, f->dir);
-    HWND c = GetDlgItem(d, cmb2);
-    int cnt = (int)SendMessageA(c, CB_GETCOUNT, 0, 0);
-    for (int i = 0; i < cnt; i++) {
-        char t[8];
-        SendMessageA(c, CB_GETLBTEXT, (WPARAM)i, (LPARAM)t);
-        if ((t[0] | 0x20) == (f->dir[0] | 0x20))
-            SendMessageA(c, CB_SETCURSEL, (WPARAM)i, 0);
-    }
+    fd_mark_drive(d, f);
 }
 
 /* the patterns of filter pair i (0-based) */
@@ -230,30 +227,33 @@ static LRESULT notify(HWND d, struct fd *f, UINT code)
     return SendMessageA(f->child, WM_NOTIFY, 0, (LPARAM)&n);
 }
 
+/* s as typed, seen from f->dir, as a whole path */
+static void whole(struct fd *f, const char *s, char *out)
+{
+    if (s[0] && s[1] == ':')
+        strncpy_(out, s, MAX_PATH);
+    else if (s[0] == '\\')
+        snprintf_(out, MAX_PATH, "%c:%s", f->dir[0], s);
+    else
+        path_join(out, MAX_PATH, f->dir, s);
+}
+
 int fd_go(HWND d, struct fd *f, const char *to)
 {
     char nd[MAX_PATH];
     if (!strcmp_(to, "..")) {
         strncpy_(nd, f->dir, sizeof nd);
-        char *b = (char *)path_base(nd);
-        if (b > nd + 3)
-            b[-1] = 0;
-        else
-            nd[3] = 0;
+        path_up(nd);
     } else if (to[0] && to[1] == ':' && (!to[2] || (to[2] == '\\' && !to[3]))) {
         snprintf_(nd, sizeof nd, "%c:\\", to[0]);
-    } else if (to[0] && to[1] == ':') {
-        strncpy_(nd, to, sizeof nd);
-    } else if (to[0] == '\\') {
-        snprintf_(nd, sizeof nd, "%c:%s", f->dir[0], to);
     } else {
-        join(nd, sizeof nd, f->dir, to);
+        whole(f, to, nd);
     }
     unsigned l = strlen(nd);
     if (l > 3 && nd[l - 1] == '\\')
         nd[l - 1] = 0;
     char probe[MAX_PATH];
-    join(probe, sizeof probe, nd, "*.*");
+    path_join(probe, sizeof probe, nd, "*.*");
     WIN32_FIND_DATAA fd;
     HANDLE h = FindFirstFileA(probe, &fd);
     if (h == INVALID_HANDLE_VALUE && !is_dir(nd))
@@ -293,10 +293,7 @@ static int store_one(HWND d, struct fd *f, const char *full)
     }
     strncpy_(o->lpstrFile, full, o->nMaxFile);
     o->nFileOffset = (WORD)(path_base(full) - full);
-    const char *e = NULL;
-    for (const char *p = full + o->nFileOffset; *p; p++)
-        if (*p == '.')
-            e = p;
+    const char *e = path_ext(full);
     o->nFileExtension = (WORD)(e ? (unsigned)(e - full) + 1 : n);
     set_title(f, full + o->nFileOffset);
     return 0;
@@ -396,12 +393,7 @@ int fd_finish(HWND d, struct fd *f)
     }
     /* a folder or drive: go there */
     char full[MAX_PATH];
-    if (s[0] && s[1] == ':')
-        strncpy_(full, s, sizeof full);
-    else if (s[0] == '\\')
-        snprintf_(full, sizeof full, "%c:%s", f->dir[0], s);
-    else
-        join(full, sizeof full, f->dir, s);
+    whole(f, s, full);
     if (!strcmp_(s, "..") || (s[0] && s[1] == ':' && !s[2]) || is_dir(full)) {
         if (fd_go(d, f, s))
             SetDlgItemTextA(d, edt1, f->old && o->lpstrFilter ? f->pat : "");
@@ -413,30 +405,22 @@ int fd_finish(HWND d, struct fd *f)
         unsigned n = strlen(full);
         snprintf_(full + n, sizeof full - n, ".%s", defext);
     }
-    char msg[MAX_PATH + 128], fmt[128];
     DWORD a = GetFileAttributesA(full);
-    if ((o->Flags & OFN_PATHMUSTEXIST) || (o->Flags & OFN_FILEMUSTEXIST)) {
+    if (o->Flags & (OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST)) {
         char dir[MAX_PATH];
         strncpy_(dir, full, (unsigned)(path_base(full) - full) + 1);
         if (dir[0] && !is_dir(dir) && strlen(dir) > 3) {
-            load_str(IDS_BADNAME, fmt, sizeof fmt, "%s\nThe path does not exist.");
-            snprintf_(msg, sizeof msg, fmt, full);
-            MessageBoxA(d, msg, NULL, MB_OK | MB_ICONEXCLAMATION);
+            say(d, IDS_BADNAME, "%s\nThe path does not exist.", full, NULL, MB_OK);
             return 0;
         }
     }
     if ((o->Flags & OFN_FILEMUSTEXIST) && a == INVALID_FILE_ATTRIBUTES) {
-        load_str(IDS_NOTFOUND, fmt, sizeof fmt, "%s\nFile not found.\nCheck the file name and try again.");
-        snprintf_(msg, sizeof msg, fmt, full);
-        MessageBoxA(d, msg, NULL, MB_OK | MB_ICONEXCLAMATION);
+        say(d, IDS_NOTFOUND, "%s\nFile not found.\nCheck the file name and try again.", full, NULL, MB_OK);
         return 0;
     }
-    if (f->save && (o->Flags & OFN_OVERWRITEPROMPT) && a != INVALID_FILE_ATTRIBUTES) {
-        load_str(IDS_REPLACE, fmt, sizeof fmt, "%s already exists.\nDo you want to replace it?");
-        snprintf_(msg, sizeof msg, fmt, full);
-        if (MessageBoxA(d, msg, o->lpstrTitle ? o->lpstrTitle : "", MB_YESNO | MB_ICONEXCLAMATION) != IDYES)
-            return 0;
-    }
+    if (f->save && (o->Flags & OFN_OVERWRITEPROMPT) && a != INVALID_FILE_ATTRIBUTES &&
+        say(d, IDS_REPLACE, "%s already exists.\nDo you want to replace it?", full, o->lpstrTitle ? o->lpstrTitle : "", MB_YESNO) != IDYES)
+        return 0;
     if (store_one(d, f, full))
         return 1;
     if (o->lpstrFile[0] && (o->Flags & OFN_ALLOWMULTISELECT) && (o->Flags & OFN_EXPLORER)) {
@@ -494,18 +478,21 @@ void fd_start(HWND d, struct fd *f)
 
 void fd_no_drive(HWND d, const char *drive)
 {
-    char msg[64], fmt[64];
-    load_str(IDS_NODRIVE, fmt, sizeof fmt, "Drive %s is not ready.");
-    snprintf_(msg, sizeof msg, fmt, drive);
-    MessageBoxA(d, msg, NULL, MB_OK | MB_ICONEXCLAMATION);
+    say(d, IDS_NODRIVE, "Drive %s is not ready.", drive, NULL, MB_OK);
 }
 
 /* the button pshHelp: the hook and the owner are told */
-static void help(HWND d, struct fd *f)
+void fd_help(HWND d, struct fd *f)
 {
     notify(d, f, CDN_HELP);
     if (f->ofn->hwndOwner)
         SendMessageA(f->ofn->hwndOwner, cd_help, (WPARAM)d, (LPARAM)f->ofn);
+}
+
+static void hide(HWND w)
+{
+    ShowWindow(w, SW_HIDE);
+    EnableWindow(w, FALSE);
 }
 
 /* the title, the check box and the help button */
@@ -521,15 +508,11 @@ static void frame(HWND d, struct fd *f)
     }
     CheckDlgButton(d, chx1, (o->Flags & OFN_READONLY) ? BST_CHECKED : BST_UNCHECKED);
     HWND w = GetDlgItem(d, chx1);
-    if (w && (o->Flags & OFN_HIDEREADONLY)) {
-        ShowWindow(w, SW_HIDE);
-        EnableWindow(w, FALSE);
-    }
+    if (w && (o->Flags & OFN_HIDEREADONLY))
+        hide(w);
     w = GetDlgItem(d, pshHelp);
-    if (w && !(o->Flags & OFN_SHOWHELP)) {
-        ShowWindow(w, SW_HIDE);
-        EnableWindow(w, FALSE);
-    }
+    if (w && !(o->Flags & OFN_SHOWHELP))
+        hide(w);
     SendDlgItemMessageA(d, edt1, EM_LIMITTEXT, MAX_PATH - 1, 0);
 }
 
@@ -573,8 +556,9 @@ static void make_child(HWND d, struct fd *f)
         sh = r.top + 3;
     }
     int nw = sw, nh = sh;
-    if (f->tpl || ((o->Flags & OFN_ENABLEHOOK) && o->lpfnHook)) {
-        DLGPROC p = (o->Flags & OFN_ENABLEHOOK) && o->lpfnHook ? (DLGPROC)o->lpfnHook : no_hook;
+    int hook = (o->Flags & OFN_ENABLEHOOK) && o->lpfnHook;
+    if (f->tpl || hook) {
+        DLGPROC p = hook ? (DLGPROC)o->lpfnHook : no_hook;
         HWND own[32];                           /* the dialog's controls */
         int n = 0;
         for (HWND w = GetWindow(d, GW_CHILD); w && n < 32; w = GetWindow(w, GW_HWNDNEXT))
@@ -692,7 +676,7 @@ static int cdm(HWND d, struct fd *f, UINT m, WPARAM wp, LPARAM lp)
             s = f->dir;
         } else if (m == CDM_GETFILEPATH && s[1] != ':' && s[0] != '\\') {
             char dir[MAX_PATH + 2];
-            join(dir, sizeof dir, f->dir, "");
+            path_join(dir, sizeof dir, f->dir, "");
             unsigned n = strlen(dir);
             s -= n;
             memcpy(s, dir, n);
@@ -815,7 +799,7 @@ static INT_PTR CALLBACK fd_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
             }
             return TRUE;
         case pshHelp:
-            help(d, f);
+            fd_help(d, f);
             return TRUE;
         case IDOK: {
             /* Enter on a folder in the list goes into it */

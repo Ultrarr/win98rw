@@ -26,63 +26,39 @@ HINSTANCE shell_inst;
 
 /* --------------------------------------------------------- helpers */
 
-static int ieq(const char *a, const char *b) { return !stricmp_(a, b); }
-
-static void scat(char *d, const char *s, unsigned n)
-{
-    unsigned l = strlen(d);
-    if (l < n)
-        strncpy_(d + l, s, n - l);
-}
-
-static const char *ext_of(const char *p)
-{
-    const char *e = NULL;
-    for (; *p; p++)
-        if (*p == '.')
-            e = p;
-        else if (*p == '\\' || *p == '/' || *p == ':')
-            e = NULL;
-    return e;
-}
-
-static int is_dir(const char *p)
-{
-    DWORD a = GetFileAttributesA(p);
-    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 static int is_program(const char *p)
 {
-    const char *e = ext_of(p);
+    const char *e = path_ext(p);
     return e && (ieq(e, ".exe") || ieq(e, ".com") || ieq(e, ".bat") || ieq(e, ".pif"));
 }
 
 /* ------------------------------------------------------ associations */
 
+int class_value(const char *key, char *out, unsigned n)
+{
+    LONG len = (LONG)n;
+    return RegQueryValueA(HKEY_CLASSES_ROOT, key, out, &len) == ERROR_SUCCESS && out[0];
+}
+
 /* the command for verb on file: from the registry; 0 if none */
 static int assoc_command(const char *file, const char *verb, char *cmd, unsigned n)
 {
-    const char *e = ext_of(file);
-    char cls[128], key[256];
-    LONG len = sizeof cls;
-    if (!e || RegQueryValueA(HKEY_CLASSES_ROOT, e, cls, &len) != ERROR_SUCCESS || !cls[0])
+    const char *e = path_ext(file);
+    char cls[128], key[256], def[64];
+    if (!e || !class_value(e, cls, sizeof cls))
         return 0;
-    snprintf_(key, sizeof key, "%s\\shell\\%s\\command", cls, verb && *verb ? verb : "open");
-    len = (LONG)n;
-    if (RegQueryValueA(HKEY_CLASSES_ROOT, key, cmd, &len) == ERROR_SUCCESS && cmd[0])
-        return 1;
-    if (verb && *verb)
-        return 0;
-    /* no "open": the class's default verb */
-    snprintf_(key, sizeof key, "%s\\shell", cls);
-    char def[64];
-    len = sizeof def;
-    if (RegQueryValueA(HKEY_CLASSES_ROOT, key, def, &len) != ERROR_SUCCESS || !def[0])
-        return 0;
-    snprintf_(key, sizeof key, "%s\\shell\\%s\\command", cls, def);
-    len = (LONG)n;
-    return RegQueryValueA(HKEY_CLASSES_ROOT, key, cmd, &len) == ERROR_SUCCESS && cmd[0];
+    if (!verb || !*verb) {
+        snprintf_(key, sizeof key, "%s\\shell\\open\\command", cls);
+        if (class_value(key, cmd, n))
+            return 1;
+        /* no "open": the class's default verb */
+        snprintf_(key, sizeof key, "%s\\shell", cls);
+        if (!class_value(key, def, sizeof def))
+            return 0;
+        verb = def;
+    }
+    snprintf_(key, sizeof key, "%s\\shell\\%s\\command", cls, verb);
+    return class_value(key, cmd, n);
 }
 
 /* cmd with %1 (and %L) replaced by file, %* by params */
@@ -167,7 +143,7 @@ static int shell_exec(HWND h, const char *verb, const char *file, const char *pa
         verb = NULL;
     if (!locate(file, dir, path, sizeof path)) {
         /* "notepad" without an extension */
-        if (!ext_of(file)) {
+        if (!path_ext(file)) {
             char f2[MAX_PATH];
             snprintf_(f2, sizeof f2, "%s.exe", file);
             if (locate(f2, dir, path, sizeof path))
@@ -176,15 +152,15 @@ static int shell_exec(HWND h, const char *verb, const char *file, const char *pa
         return SE_ERR_FNF;
     }
 found:
-    if (ext_of(path) && ieq(ext_of(path), ".lnk") && (!verb || ieq(verb, "open"))) {
+    if (path_is_link(path) && (!verb || ieq(verb, "open"))) {
         /* a shell link (link.c): its target, with its arguments and folder */
-        static char t[MAX_PATH], a[MAX_PATH], d[MAX_PATH];
-        int s;
-        if (!lnk_read(path, t, a, d, &s))
-            return SE_ERR_FNF;
-        if (params && *params)
-            strncpy_(a, params, sizeof a);
-        return shell_exec(h, NULL, t, a, d[0] ? d : dir, show == SW_SHOWNORMAL && s ? s : show, proc);
+        struct lnk_info *l = mem_alloc(sizeof *l);
+        int r = SE_ERR_FNF;
+        if (l && lnk_get(path, l) && l->path[0])
+            r = shell_exec(h, NULL, l->path, params && *params ? params : l->args, l->dir[0] ? l->dir : dir,
+                           show == SW_SHOWNORMAL && l->show ? l->show : show, proc);
+        mem_free(l);
+        return r;
     }
     if (is_dir(path)) {
         snprintf_(line, sizeof line, "FM.EXE \"%s\"", path);
@@ -299,34 +275,26 @@ EXPORT UINT WINAPI DragQueryFileA(HDROP hd, UINT i, LPSTR buf, UINT n)
     if (!d)
         return 0;
     UINT r = 0, k = 0;
+    char a[MAX_PATH];
+    const char *p = (const char *)d + d->pFiles, *name = NULL;
     if (d->fWide) {
-        const WCHAR *p = (const WCHAR *)((u8 *)d + d->pFiles);
-        for (; *p; k++) {
-            UINT len = 0;
-            while (p[len]) len++;
-            if (k == i) {
-                char a[MAX_PATH];
-                WideCharToMultiByte(CP_ACP, 0, p, -1, a, sizeof a, NULL, NULL);
-                r = strlen(a);
-                if (buf && n) { strncpy_(buf, a, n); r = strlen(buf); }
-                break;
-            }
-            p += len + 1;
+        const WCHAR *w = (const WCHAR *)p;
+        for (; *w && k != i; k++)
+            w += wlen(w) + 1;
+        if (*w) {
+            WideCharToMultiByte(CP_ACP, 0, w, -1, a, sizeof a, NULL, NULL);
+            name = a;
         }
     } else {
-        const char *p = (const char *)d + d->pFiles;
-        for (; *p; k++) {
-            UINT len = strlen(p);
-            if (k == i) {
-                r = len;
-                if (buf && n) { strncpy_(buf, p, n); r = strlen(buf); }
-                break;
-            }
-            p += len + 1;
-        }
+        for (; *p && k != i; k++)
+            p += strlen(p) + 1;
+        if (*p)
+            name = p;
     }
     if (i == 0xFFFFFFFF)
         r = k;
+    else if (name)
+        r = strlen(buf && n ? strncpy_(buf, name, n) : name);
     GlobalUnlock(hd);
     return r;
 }
@@ -357,52 +325,40 @@ static void windir(char *d, unsigned n)
 
 static int folder_path(int csidl, char *out, unsigned n, int create)
 {
+    static const struct { u8 id; const char *sub; } in_windows[] = {
+        { CSIDL_DESKTOP, "Desktop" }, { CSIDL_DESKTOPDIRECTORY, "Desktop" },
+        { CSIDL_PROGRAMS, "Start Menu\\Programs" }, { CSIDL_STARTMENU, "Start Menu" },
+        { CSIDL_STARTUP, "Start Menu\\Programs\\StartUp" }, { CSIDL_RECENT, "Recent" },
+        { CSIDL_SENDTO, "SendTo" }, { CSIDL_FAVORITES, "Favorites" }, { CSIDL_FONTS, "Fonts" },
+        { CSIDL_TEMPLATES, "ShellNew" }, { CSIDL_APPDATA, "Application Data" }, { CSIDL_NETHOOD, "NetHood" },
+        { CSIDL_PRINTHOOD, "PrintHood" }, { CSIDL_INTERNET_CACHE, "Temporary Internet Files" },
+        { CSIDL_COOKIES, "Cookies" }, { CSIDL_HISTORY, "History" },
+        { CSIDL_LOCAL_APPDATA, "Local Settings\\Application Data" },
+        { CSIDL_COMMON_APPDATA, "All Users\\Application Data" },
+        { CSIDL_COMMON_DESKTOPDIRECTORY, "All Users\\Desktop" },
+        { CSIDL_COMMON_PROGRAMS, "All Users\\Start Menu\\Programs" },
+        { CSIDL_COMMON_STARTMENU, "All Users\\Start Menu" },
+        { CSIDL_COMMON_STARTUP, "All Users\\Start Menu\\Programs\\StartUp" },
+    };
     char w[MAX_PATH];
     windir(w, sizeof w);
-    const char *sub = NULL;
     switch (csidl & 0xFF) {
-    case CSIDL_DESKTOP: case CSIDL_DESKTOPDIRECTORY: sub = "Desktop"; break;
-    case CSIDL_PROGRAMS: sub = "Start Menu\\Programs"; break;
-    case CSIDL_STARTMENU: sub = "Start Menu"; break;
-    case CSIDL_STARTUP: sub = "Start Menu\\Programs\\StartUp"; break;
-    case CSIDL_RECENT: sub = "Recent"; break;
-    case CSIDL_SENDTO: sub = "SendTo"; break;
-    case CSIDL_FAVORITES: sub = "Favorites"; break;
-    case CSIDL_FONTS: sub = "Fonts"; break;
-    case CSIDL_TEMPLATES: sub = "ShellNew"; break;
-    case CSIDL_APPDATA: sub = "Application Data"; break;
-    case CSIDL_NETHOOD: sub = "NetHood"; break;
-    case CSIDL_PRINTHOOD: sub = "PrintHood"; break;
-    case CSIDL_INTERNET_CACHE: sub = "Temporary Internet Files"; break;
-    case CSIDL_COOKIES: sub = "Cookies"; break;
-    case CSIDL_HISTORY: sub = "History"; break;
-    case CSIDL_LOCAL_APPDATA: sub = "Local Settings\\Application Data"; break;
-    case CSIDL_COMMON_APPDATA: sub = "All Users\\Application Data"; break;
-    case CSIDL_COMMON_DESKTOPDIRECTORY: sub = "All Users\\Desktop"; break;
-    case CSIDL_COMMON_PROGRAMS: sub = "All Users\\Start Menu\\Programs"; break;
-    case CSIDL_COMMON_STARTMENU: sub = "All Users\\Start Menu"; break;
-    case CSIDL_COMMON_STARTUP: sub = "All Users\\Start Menu\\Programs\\StartUp"; break;
     case CSIDL_WINDOWS: strncpy_(out, w, n); return 1;
     case CSIDL_SYSTEM: snprintf_(out, n, "%s\\SYSTEM", w); return 1;
     case CSIDL_PERSONAL: snprintf_(out, n, "%c:\\My Documents", w[0]); break;
     case CSIDL_PROGRAM_FILES: snprintf_(out, n, "%c:\\Program Files", w[0]); break;
     case CSIDL_PROGRAM_FILES_COMMON: snprintf_(out, n, "%c:\\Program Files\\Common Files", w[0]); break;
-    default: return 0;
+    default: {
+        unsigned i = 0;
+        while (i < ARRAYSIZE(in_windows) && in_windows[i].id != (csidl & 0xFF))
+            i++;
+        if (i == ARRAYSIZE(in_windows))
+            return 0;
+        path_join(out, n, w, in_windows[i].sub);
     }
-    if (sub)
-        snprintf_(out, n, "%s\\%s", w, sub);
-    if (create || (csidl & CSIDL_FLAG_CREATE)) {
-        /* each level in turn */
-        char t[MAX_PATH];
-        strncpy_(t, out, sizeof t);
-        for (char *p = t + 3; *p; p++)
-            if (*p == '\\') {
-                *p = 0;
-                CreateDirectoryA(t, NULL);
-                *p = '\\';
-            }
-        CreateDirectoryA(t, NULL);
     }
+    if (create || (csidl & CSIDL_FLAG_CREATE))
+        make_dirs(out);
     return 1;
 }
 
@@ -448,11 +404,8 @@ int pidl_path(LPCITEMIDLIST l, const char *base, char *out)
             out[0] = 0;
         else if (!out[0] || (name[0] && name[1] == ':') || (name[0] == '\\' && name[1] == '\\'))
             strncpy_(out, name, MAX_PATH);
-        else {
-            if (out[strlen(out) - 1] != '\\')
-                scat(out, "\\", MAX_PATH);
-            scat(out, name, MAX_PATH);
-        }
+        else
+            path_add(out, name);
     }
     return n;
 }
@@ -499,7 +452,7 @@ DWORD drive_attrs(const char *p)
            SFGAO_HASPROPSHEET | SFGAO_CANLINK | (t == DRIVE_REMOVABLE || t == DRIVE_CDROM ? SFGAO_REMOVABLE : 0);
 }
 
-static UINT pidl_size(LPCITEMIDLIST l)
+EXPORT UINT WINAPI ILGetSize(LPCITEMIDLIST l)
 {
     if (!l)
         return 0;
@@ -513,10 +466,9 @@ static UINT pidl_size(LPCITEMIDLIST l)
 EXPORT LPVOID WINAPI SHAlloc(SIZE_T n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1); }
 EXPORT void WINAPI SHFree(LPVOID p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 EXPORT void WINAPI ILFree(LPITEMIDLIST l) { SHFree(l); }
-EXPORT UINT WINAPI ILGetSize(LPCITEMIDLIST l) { return pidl_size(l); }
 EXPORT LPITEMIDLIST WINAPI ILClone(LPCITEMIDLIST l)
 {
-    UINT n = pidl_size(l);
+    UINT n = ILGetSize(l);
     if (!n)
         return NULL;
     void *p = SHAlloc(n);
@@ -535,10 +487,7 @@ EXPORT LPITEMIDLIST WINAPI ILCombine(LPCITEMIDLIST a, LPCITEMIDLIST b)
         return ILClone(b);          /* in My Computer: a drive */
     if (!SHGetPathFromIDListA(a, pa) || !SHGetPathFromIDListA(b, pb))
         return NULL;
-    unsigned l = strlen(pa);
-    if (l && pa[l - 1] != '\\')
-        scat(pa, "\\", sizeof pa);
-    scat(pa, pb, sizeof pa);
+    path_add(pa, pb);
     return pidl_of_path(pa);
 }
 EXPORT LPITEMIDLIST WINAPI ILFindLastID(LPCITEMIDLIST l)
@@ -605,15 +554,13 @@ EXPORT HRESULT WINAPI SHGetSpecialFolderLocation(HWND h, int csidl, LPITEMIDLIST
     *out = NULL;
     if ((csidl & 0xFF) == CSIDL_DESKTOP) {      /* the empty list */
         *out = SHAlloc(2);
-        return *out ? S_OK : E_OUTOFMEMORY;
-    }
-    if ((csidl & 0xFF) == CSIDL_DRIVES) {
+    } else if ((csidl & 0xFF) == CSIDL_DRIVES) {
         *out = pidl_of_path(MYCOMP_ITEM);
-        return *out ? S_OK : E_OUTOFMEMORY;
+    } else {
+        if (!folder_path(csidl, p, sizeof p, 0))
+            return E_INVALIDARG;
+        *out = pidl_of_path(p);
     }
-    if (!folder_path(csidl, p, sizeof p, 0))
-        return E_INVALIDARG;
-    *out = pidl_of_path(p);
     return *out ? S_OK : E_OUTOFMEMORY;
 }
 EXPORT HRESULT WINAPI SHGetFolderLocation(HWND h, int csidl, HANDLE t, DWORD r, LPITEMIDLIST *out)

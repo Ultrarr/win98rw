@@ -40,17 +40,23 @@ static void cell(const RECT *r, int cols, int rows, int i, RECT *out)
     out->bottom = out->top + h - 4;
 }
 
+/* a sunken field of one colour; *r becomes what is inside its edge */
+static void field(HDC dc, RECT *r, COLORREF c)
+{
+    DrawEdge(dc, r, EDGE_SUNKEN, BF_RECT);
+    InflateRect(r, -2, -2);
+    HBRUSH b = CreateSolidBrush(c);
+    FillRect(dc, r, b);
+    DeleteObject(b);
+}
+
 static void swatches(HDC dc, const RECT *r, const COLORREF *c, int n, int cols, COLORREF cur)
 {
     int rows = (n + cols - 1) / cols;
     for (int i = 0; i < n; i++) {
         RECT s;
         cell(r, cols, rows, i, &s);
-        DrawEdge(dc, &s, EDGE_SUNKEN, BF_RECT);
-        InflateRect(&s, -2, -2);
-        HBRUSH b = CreateSolidBrush(c[i]);
-        FillRect(dc, &s, b);
-        DeleteObject(b);
+        field(dc, &s, c[i]);
         if (c[i] == cur) {
             InflateRect(&s, 3, 3);
             DrawFocusRect(dc, &s);
@@ -58,17 +64,19 @@ static void swatches(HDC dc, const RECT *r, const COLORREF *c, int n, int cols, 
     }
 }
 
+static int busy;                        /* the fields are being set, not typed in */
+
 static void cc_show(HWND d, struct cc *c)
 {
+    busy = 1;
     SetDlgItemInt(d, IDC_CC_R, GetRValue(c->cur), FALSE);
     SetDlgItemInt(d, IDC_CC_G, GetGValue(c->cur), FALSE);
     SetDlgItemInt(d, IDC_CC_B, GetBValue(c->cur), FALSE);
+    busy = 0;
     InvalidateRect(GetDlgItem(d, IDC_CC_GRID), NULL, FALSE);
     InvalidateRect(GetDlgItem(d, IDC_CC_CUSTOM), NULL, FALSE);
     InvalidateRect(GetDlgItem(d, IDC_CC_SAMPLE), NULL, FALSE);
 }
-
-static int busy;
 
 static INT_PTR CALLBACK cc_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -77,9 +85,7 @@ static INT_PTR CALLBACK cc_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
     case WM_INITDIALOG:
         c = (struct cc *)lp;
         SetWindowLongA(d, DWL_USER, (LONG)c);
-        busy = 1;
         cc_show(d, c);
-        busy = 0;
         return TRUE;
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT *di = (DRAWITEMSTRUCT *)lp;
@@ -89,13 +95,8 @@ static INT_PTR CALLBACK cc_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
             swatches(di->hDC, &r, basic, 48, 8, c->cur);
         else if (wp == IDC_CC_CUSTOM)
             swatches(di->hDC, &r, c->c->lpCustColors, 16, 8, c->cur);
-        else if (wp == IDC_CC_SAMPLE) {
-            DrawEdge(di->hDC, &r, EDGE_SUNKEN, BF_RECT);
-            InflateRect(&r, -2, -2);
-            HBRUSH b = CreateSolidBrush(c->cur);
-            FillRect(di->hDC, &r, b);
-            DeleteObject(b);
-        }
+        else if (wp == IDC_CC_SAMPLE)
+            field(di->hDC, &r, c->cur);
         return TRUE;
     }
     case WM_COMMAND:
@@ -117,9 +118,7 @@ static INT_PTR CALLBACK cc_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
                     c->cur = LOWORD(wp) == IDC_CC_GRID ? basic[i] : c->c->lpCustColors[i];
                     if (LOWORD(wp) == IDC_CC_CUSTOM)
                         c->next_custom = i;
-                    busy = 1;
                     cc_show(d, c);
-                    busy = 0;
                     if (HIWORD(wp) == STN_DBLCLK)
                         SendMessageA(d, WM_COMMAND, IDOK, 0);
                     break;

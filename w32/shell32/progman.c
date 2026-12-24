@@ -27,29 +27,6 @@ static DWORD dde_inst, dde_pid;
 static HSZ hs_progman, hs_folders, hs_shell, hs_appprops, hs_groups;
 static char active[MAX_PATH];           /* the active group's folder; empty: none yet */
 
-static int ieq(const char *a, const char *b) { return !stricmp_(a, b); }
-
-static void scat(char *d, const char *s, unsigned n)
-{
-    unsigned l = strlen(d);
-    if (l < n)
-        strncpy_(d + l, s, n - l);
-}
-
-static int num(const char *s)
-{
-    int v = 0, neg = 0;
-    while (*s == ' ')
-        s++;
-    if (*s == '-') {
-        neg = 1;
-        s++;
-    }
-    for (; *s >= '0' && *s <= '9'; s++)
-        v = v * 10 + (*s - '0');
-    return neg ? -v : v;
-}
-
 /* --------------------------------------------------- groups as folders */
 
 static int programs(char *out)
@@ -80,47 +57,8 @@ static int group_dir(const char *name, char *out)
     clean(part, sizeof part, name);
     if (!part[0] || !programs(out))
         return 0;
-    scat(out, "\\", MAX_PATH);
-    scat(out, part, MAX_PATH);
+    path_add(out, part);
     return 1;
-}
-
-static int make_dirs(const char *dir)
-{
-    char t[MAX_PATH];
-    strncpy_(t, dir, sizeof t);
-    for (char *p = t + 3; *p; p++)
-        if (*p == '\\') {
-            *p = 0;
-            CreateDirectoryA(t, NULL);
-            *p = '\\';
-        }
-    CreateDirectoryA(t, NULL);
-    return is_dir_(t);
-}
-
-static void remove_tree(const char *dir, int depth)
-{
-    char pat[MAX_PATH], f[MAX_PATH];
-    WIN32_FIND_DATAA fd;
-    snprintf_(pat, sizeof pat, "%s\\*", dir);
-    HANDLE h = FindFirstFileA(pat, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (ieq(fd.cFileName, ".") || ieq(fd.cFileName, ".."))
-                continue;
-            snprintf_(f, sizeof f, "%s\\%s", dir, fd.cFileName);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                if (depth < 8)
-                    remove_tree(f, depth + 1);
-            } else {
-                SetFileAttributesA(f, FILE_ATTRIBUTE_NORMAL);
-                DeleteFileA(f);
-            }
-        } while (FindNextFileA(h, &fd));
-        FindClose(h);
-    }
-    RemoveDirectoryA(dir);
 }
 
 /* the link file of item name in the active group (Programs itself when
@@ -169,15 +107,6 @@ static int has_path(const char *s)
     return strchr_(s, '\\') || strchr_(s, '/') || strchr_(s, ':');
 }
 
-/* the last part of path p has an extension */
-static int has_ext(const char *p)
-{
-    int dot = 0;
-    for (; *p; p++)
-        dot = *p == '.' ? 1 : *p == '\\' || *p == '/' ? 0 : dot;
-    return dot;
-}
-
 /* A command line as Program Manager takes it: the program, then its
  * arguments. A path with spaces should be in quotes; one that is not is
  * found by trying each space in turn as the end of the path. A program
@@ -217,7 +146,7 @@ static int split_command(const char *cmd, char *path, char *args)
         strncpy_(t, cmd, k + 1 < sizeof t ? k + 1 : sizeof t);
         if (program(t, path))
             end = e;
-        else if (!guess && has_path(t) && has_ext(t))
+        else if (!guess && has_path(t) && path_ext(t))
             guess = e;
         if (!*e)
             break;
@@ -233,6 +162,13 @@ static int split_command(const char *cmd, char *path, char *args)
         end++;
     strncpy_(args, end, MAX_PATH);
     return 1;
+}
+
+static void cut_ext(char *file)
+{
+    char *dot = (char *)path_ext(file);
+    if (dot)
+        *dot = 0;
 }
 
 static int add_item(int argc, char **argv)
@@ -251,17 +187,8 @@ static int add_item(int argc, char **argv)
     if (argc > 1 && argv[1][0]) {
         strncpy_(name, argv[1], sizeof name);
     } else {
-        const char *b = li->path;
-        for (const char *p = li->path; *p; p++)
-            if (*p == '\\' || *p == '/' || *p == ':')
-                b = p + 1;
-        strncpy_(name, b, sizeof name);
-        char *dot = NULL;
-        for (char *p = name; *p; p++)
-            if (*p == '.')
-                dot = p;
-        if (dot)
-            *dot = 0;
+        strncpy_(name, path_base(li->path), sizeof name);
+        cut_ext(name);
     }
     strncpy_(li->desc, name, MAX_PATH);
     if (argc > 2 && argv[2][0]) {
@@ -404,19 +331,19 @@ static int run_command(struct cmd *c)
         return 1;
     }
     if (ieq(c->name, "ShowGroup")) {    /* the show state must be there, though no window takes it */
-        if (c->argc < 2 || !group_dir(a0, dir) || !is_dir_(dir))
+        if (c->argc < 2 || !group_dir(a0, dir) || !is_dir(dir))
             return 0;
         strncpy_(active, dir, sizeof active);
         return 1;
     }
     if (ieq(c->name, "DeleteGroup")) {
-        if (!group_dir(a0, dir) || !is_dir_(dir))
+        if (!group_dir(a0, dir) || !is_dir(dir))
             return 0;
-        remove_tree(dir, 0);
+        del_tree(dir);
         if (ieq(active, dir))
             active[0] = 0;
         SHChangeNotify(SHCNE_RMDIR, SHCNF_PATHA, dir, NULL);
-        return !is_dir_(dir);
+        return !is_dir(dir);
     }
     if (ieq(c->name, "AddItem"))
         return add_item(c->argc, c->argv);
@@ -425,7 +352,7 @@ static int run_command(struct cmd *c)
     if (ieq(c->name, "Reload") || ieq(c->name, "ExitProgman"))
         return 1;                       /* no group files to read again, and the shell stays */
     if (ieq(c->name, "ViewFolder") || ieq(c->name, "ExploreFolder")) {
-        if (!is_dir_(a0))
+        if (!is_dir(a0))
             return 0;
         open_folder(a0);
         return 1;
@@ -498,7 +425,7 @@ static int list_group(struct text *t, const char *name)
 {
     char dir[MAX_PATH], pat[MAX_PATH], f[MAX_PATH], line[MAX_PATH * 5];
     WIN32_FIND_DATAA fd;
-    if (!group_dir(name, dir) || !is_dir_(dir))
+    if (!group_dir(name, dir) || !is_dir(dir))
         return 0;
     struct text items = { 0, 0, 0 };
     struct lnk_info *li = mem_alloc(sizeof *li);
@@ -511,12 +438,7 @@ static int list_group(struct text *t, const char *name)
             memset(li, 0, sizeof *li);
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !lnk_get(f, li))
                 continue;
-            char *dot = NULL;
-            for (char *p = fd.cFileName; *p; p++)
-                if (*p == '.')
-                    dot = p;
-            if (dot)
-                *dot = 0;
+            cut_ext(fd.cFileName);
             snprintf_(line, sizeof line, "\"%s\",\"%s%s%s\",%s,%s,%d,%d,%d,%d,%d\r\n", fd.cFileName, li->path,
                       li->args[0] ? " " : "", li->args, li->dir, li->icon[0] ? li->icon : li->path, count % 6 * 75,
                       count / 6 * 75, li->icon_idx, li->hotkey, li->show == SW_SHOWMINNOACTIVE);
