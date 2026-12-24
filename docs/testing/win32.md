@@ -2436,14 +2436,16 @@ ranges and pages. It compares what `GetScrollBarInfo` says, the pixels along the
 Windows 98 SE. It also drags the thumb: past the four borders where it goes back, while the program sets the position, the range or
 the page, cancels, lets the mouse go or destroys the window, and in list boxes, EDIT, a list view, a tree view and a combo box's list.
 And it holds the arrows and the track while the mouse leaves the part and comes back, over each border, with other buttons, and with the thumb in between.
-All 819 records in 9 groups are the same there. One group
+Last it reads every pixel of 466 bars in eight sets of colours: arrows, thumb and track at rest, disabled, pressed and with the mouse away.
+All 1285 records in 10 groups are the same there. One group
 has two other sizes of the system's bars. [The rules](../cleanroom/scroll-bars.md) and [what differs](../cleanroom/scroll-bars.md#what-differs-on-win98rw)
 have a page of their own. `make build/SCROLBAR.EXE` builds it alone; it is used like CCTEST.
 
 Before, the arrows of a control were as long as it is thick (on SE always `SM_CYVSCROLL`), the thumb without a page too. A thumb
 was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down. A dragged thumb
 stayed at the end of the track however far the mouse went, and the program heard of the press only when the thumb moved.
-A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture.
+A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture. A pressed arrow was a sunken
+button instead of a flat one, a pressed track looked like any other, and with a `COLOR_SCROLLBAR` of its own the track was solid.
 
 #### Month calendar
 
