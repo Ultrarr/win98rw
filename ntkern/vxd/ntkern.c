@@ -244,6 +244,13 @@ static int map_image(struct ntk_module *m, u32 file, u32 len)
 
 static int bind_imports(struct ntk_module *m);
 
+/* the import table, which ends with a nameless entry; NULL without one */
+static struct pe_imp *imports_of(struct ntk_module *m)
+{
+    struct pe_opt *o = opt_of(m->base);
+    return o->ndirs > DIR_IMPORT && o->dir[DIR_IMPORT].rva ? (struct pe_imp *)(m->base + o->dir[DIR_IMPORT].rva) : NULL;
+}
+
 static void drop(struct ntk_module *m)
 {
     if (m->base)
@@ -259,10 +266,7 @@ static void undo_load(struct ntk_module *m)
 {
     struct ntk_module *rest = m->next, *x, *next;
     for (x = modules; x != rest; x = x->next) {
-        struct pe_opt *o = opt_of(x->base);
-        if (o->ndirs <= DIR_IMPORT || !o->dir[DIR_IMPORT].rva)
-            continue;
-        for (struct pe_imp *d = (struct pe_imp *)(x->base + o->dir[DIR_IMPORT].rva); d->name; d++) {
+        for (struct pe_imp *d = imports_of(x); d && d->name; d++) {
             struct ntk_module *t = ntk_find_module((const char *)(x->base + d->name));
             if (t)
                 t->refs--;
@@ -273,6 +277,25 @@ static void undo_load(struct ntk_module *m)
         k->log("ntkern: %s unloaded: %s did not load\n", x->name, m->name);
         drop(x);
     }
+}
+
+/* struct ntk_loader's unload */
+static void ntk_unload(struct ntk_module *m, int (*may_go)(struct ntk_module *))
+{
+    if ((m->refs && --m->refs) || !may_go(m))
+        return;
+    for (struct ntk_module **p = &modules; *p; p = &(*p)->next)
+        if (*p == m) {
+            *p = m->next;
+            break;
+        }
+    for (struct pe_imp *d = imports_of(m); d && d->name; d++) {
+        struct ntk_module *t = ntk_find_module((const char *)(m->base + d->name));
+        if (t)
+            ntk_unload(t, may_go);
+    }
+    k->log("ntkern: %s unloaded\n", m->name);
+    drop(m);
 }
 
 /* Loads a module and what it imports (once; a second load counts). */
@@ -316,11 +339,8 @@ struct ntk_module *ntk_load(const char *name)
 
 static int bind_imports(struct ntk_module *m)
 {
-    struct pe_opt *o = opt_of(m->base);
-    if (o->ndirs <= DIR_IMPORT || !o->dir[DIR_IMPORT].rva)
-        return 1;
     int ok = 1;
-    for (struct pe_imp *d = (struct pe_imp *)(m->base + o->dir[DIR_IMPORT].rva); d->name; d++) {
+    for (struct pe_imp *d = imports_of(m); d && d->name; d++) {
         const char *dll = (const char *)(m->base + d->name);
         struct ntk_module *t = ntk_load(dll);
         if (!t) {
@@ -502,6 +522,7 @@ static const struct ntk_loader loader = {
     .find = ntk_find_module,
     .at = ntk_module_at,
     .first = ntk_modules,
+    .unload = ntk_unload,
     .export = ntk_export,
 };
 

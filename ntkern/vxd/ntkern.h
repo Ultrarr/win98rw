@@ -20,6 +20,9 @@ struct ntk_loader {
     struct ntk_module *(*at)(uint32_t addr);               /* the module holding addr */
     struct ntk_module *(*first)(void);
     uint32_t (*export)(struct ntk_module *m, const char *name);   /* name < 65536: ordinal */
+    /* gives back a load. A module that nobody needs any more goes if
+     * may_go says so, and gives back its imports the same way. */
+    void (*unload)(struct ntk_module *m, int (*may_go)(struct ntk_module *m));
 };
 
 #endif

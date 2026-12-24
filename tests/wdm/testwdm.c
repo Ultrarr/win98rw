@@ -525,6 +525,30 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
     else
         fail(TW_FAILLOAD, "a driver without its import");
 
+    /* TWNO.SYS's DriverEntry fails: it goes, so the second load is fresh.
+     * As TWLEFT it leaves a timer and stays, goes on the next failure once
+     * the timer is over, and is fresh again after that */
+    RtlInitUnicodeString(&a, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWNO");
+    RtlInitUnicodeString(&b, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWLEFT");
+    NTSTATUS r[5];
+    r[0] = ZwLoadDriver(&a);
+    r[1] = ZwLoadDriver(&a);
+    r[2] = ZwLoadDriver(&b);
+    LARGE_INTEGER wait;
+    wait.QuadPart = -100 * 10000;       /* 100 ms */
+    KeDelayExecutionThread(KernelMode, FALSE, &wait);
+    r[3] = ZwLoadDriver(&b);
+    r[4] = ZwLoadDriver(&a);
+    int good = 1;
+    for (int i = 0; i < 5; i++)
+        good &= r[i] == (i == 3 ? STATUS_DATA_ERROR : STATUS_NO_SUCH_DEVICE);
+    if (good) {
+        pass(TW_REFUSE, "a driver that fails to start");
+    } else {
+        fail(TW_REFUSE, "a driver that fails to start");
+        DbgPrint("TESTWDM: %x %x %x %x %x\n", r[0], r[1], r[2], r[3], r[4]);
+    }
+
     for (int i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         drv->MajorFunction[i] = dispatch_pass;
     drv->MajorFunction[IRP_MJ_CREATE] = dispatch_create;

@@ -731,6 +731,8 @@ does for pictures. Not started:
   [GetDeviceID](../directx/dsound.md#capture), MCI's codes for files it
   cannot read, WDM drivers with a missing import, CD reads into planar
   video memory
+- [x] Done (#PRNUM): a WDM driver whose `DriverEntry` fails leaves the
+  memory ([WDM.md](../WDM.md#only-when-a-driver-needs-it))
 - [x] Done (#769): `LockFile`, `UnlockFile` and INT 21h AH=5Ch keep
   other handles and programs out of a range, as on SE
   ([locked byte ranges](../testing/win32.md#locked-byte-ranges))

@@ -342,7 +342,10 @@ $(B)/TWFAIL.SYS: tests/wdm/twfail.c $(B)/libtwdep.a
 	$(MINGW) $(NATIVEFLAGS) -o $@ $^ -lgcc
 $(B)/TWDEP.SYS: tests/wdm/twfail.c
 	@mkdir -p $(B)
-	$(MINGW) $(NATIVEFLAGS) -DTWDEP -o $@ $< -lgcc
+	$(MINGW) $(NATIVEFLAGS) -DTWDEP -Wl,--kill-at -o $@ $< -lgcc
+# a driver whose DriverEntry fails
+$(B)/TWNO.SYS: tests/wdm/twno.c $(B)/libtwdep.a
+	$(MINGW) $(NATIVEFLAGS) -I$(DDKINC) -o $@ $^ -lntoskrnl -lgcc
 $(eval $(call console,KSTEST,tests/kstest.c,,setupapi ksuser))
 # when a render pin's writes complete, and its position (docs/WDM.md)
 $(eval $(call console,KSPOS,tests/kspos.c,,setupapi ksuser))

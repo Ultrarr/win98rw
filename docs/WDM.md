@@ -29,6 +29,12 @@ and no boot time. On a 486 with 20 MB of RAM that matters.
    missing goes again, with the modules that were loaded only for it.
 4. `NTOSKRNL.EXE` calls the driver's `DriverEntry` and `AddDevice`, then
    sends `IRP_MN_START_DEVICE` with the device's resources.
+   A driver whose `DriverEntry` answers with an error leaves the memory.
+   An export driver that was loaded only for it goes when it has a
+   `DllUnload` and that returns success. The failed driver stays if it
+   left a device, an interrupt, a timer, a DPC, a thread or a work item
+   behind; the log names what it was. A driver whose `AddDevice` or start
+   fails stays loaded.
 
 Files are read through DOS, and DOS can only be called while the system
 starts, so every driver loads at boot.
@@ -254,7 +260,10 @@ The driver checks for itself:
 - bus-master DMA both ways through a common buffer;
 - a timer, a system thread and a work item;
 - `ZwLoadDriver` of `TWFAIL.SYS` (`tests/wdm/twfail.c`), which imports a
-  function that `TWDEP.SYS` does not have, twice: neither stays loaded.
+  function that `TWDEP.SYS` does not have, twice: neither stays loaded;
+- `ZwLoadDriver` of `TWNO.SYS` (`tests/wdm/twno.c`), whose `DriverEntry`
+  fails: each load finds fresh data, also in `TWDEP.SYS`. When it leaves
+  a timer running, it stays until a failure after the timer is over.
 
 `WDMTEST.EXE` then sends it buffered, direct and neither requests, reads
 and writes, and checks create and close.

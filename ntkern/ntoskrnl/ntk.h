@@ -83,6 +83,8 @@ NTSTATUS ke_create_thread(PKSTART_ROUTINE start, PVOID ctx, struct _KTHREAD **ou
 void ke_fast(int on);                   /* ask for a 1 ms timer interrupt (counted) */
 void ke_queue_work(void (*fn)(PVOID), PVOID ctx);   /* runs in the worker thread */
 
+const char *ke_uses(ULONG base, ULONG size);    /* what may still call into that memory, NULL: nothing */
+
 /* ------------------------------------------------------------ ob.c */
 
 /* Objects with a header in front: devices, drivers, files, events made by
