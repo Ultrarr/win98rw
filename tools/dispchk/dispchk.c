@@ -2,7 +2,9 @@
  * win98rw. Log in C:\DISPCHK.LOG, or the emulator debug console with /T.
  * Request 640x480x16 by default, 8 bpp with /8 or 32 bpp with /32.
  * /I reads back the initial desktop without requesting a mode change.
- * /D checks a live DirectDraw object across the GDI changes. /G checks
+ * /D checks a live DirectDraw object across the GDI changes. It follows
+ * them, or keeps its first mode if the driver has no DirectDraw HAL, as
+ * on Windows 98 SE with boxv9x. /G checks
  * drivers with an 8-bit-per-channel gamma ramp only at 16 bpp.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -16,7 +18,7 @@ static HANDLE log_file;
 static DEVMODEA original, requested;
 static char line[320];
 static BOOL (WINAPI *disp_info)(struct w98rw_disp *);
-static int require_driver, check_gamma;
+static int require_driver, check_gamma, no_hal;
 
 static void note(const char *s)
 {
@@ -103,8 +105,10 @@ static int observe(const char *label, DEVMODEA *expect, LPDIRECTDRAW dd)
         wsprintfA(line, "DISPCHK: GetDisplayMode %08lx %lux%lux%lu pitch %ld",
                   (DWORD)hr, d.dwWidth, d.dwHeight, d.ddpfPixelFormat.dwRGBBitCount, d.lPitch);
         note(line);
-        if (hr != DD_OK || d.dwWidth != (DWORD)w || d.dwHeight != (DWORD)h ||
-            d.ddpfPixelFormat.dwRGBBitCount != (DWORD)bpp)
+        int kept = no_hal && expect;
+        if (hr != DD_OK || d.dwWidth != (kept ? original.dmPelsWidth : (DWORD)w) ||
+            d.dwHeight != (kept ? original.dmPelsHeight : (DWORD)h) ||
+            d.ddpfPixelFormat.dwRGBBitCount != (kept ? original.dmBitsPerPel : (DWORD)bpp))
             return 0;
     }
     if (disp_info) {
@@ -225,6 +229,9 @@ static int check_with_ddraw(int depth)
                 ok = 0;
             }
         }
+        DDCAPS caps = { 0 };
+        caps.dwSize = sizeof caps;
+        no_hal = IDirectDraw_GetCaps(dd, &caps, NULL) == DD_OK && (caps.dwCaps & DDCAPS_NOHARDWARE);
         if (ok)
             ok = check(depth, dd);
         IDirectDraw_Release(dd);

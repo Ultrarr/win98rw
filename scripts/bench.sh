@@ -19,7 +19,8 @@
 # QEMU=path picks the emulator,
 # BENCH_OUT=dir the output folder (default B/bench), BENCH_PREV=file
 # the results to compare with, BENCH_STRICT=1 fails on a regression (a
-# probe that hangs or does not finish counts as one), BENCH_TIMEOUT the
+# probe that hangs or does not finish counts as one; a program that crashes
+# fails it always), BENCH_TIMEOUT the
 # seconds a profile may take (default 600; the Pentium III profile at
 # 2^1 ns per instruction takes 130 to 360 s on GitHub's runners).
 # Output: BENCH_OUT/{PROFILE.log,results.json,report.md}.
@@ -72,6 +73,10 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 
         sleep 1
     done
     kill $pid 2>/dev/null; wait $pid 2>/dev/null
+    # without the shell or the measured program the numbers mean nothing
+    if grep -a 'the program ends' "$log"; then
+        echo "FAIL $name: a program crashed"; fail=1
+    fi
     echo "ran $name in $(( $(date +%s) - start )) s"
     names+=("$name:$shift:$ram:$log")
 done

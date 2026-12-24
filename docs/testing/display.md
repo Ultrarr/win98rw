@@ -206,8 +206,9 @@ five mode tests issuing CDS_TEST.
 Use `DISPCHK /D /32` on an 8 bpp desktop to request 640×480×32 and
 return to the starting mode. With `/D` the program keeps a DirectDraw
 object open and compares GetDisplayMode with a fresh screen DC at all
-four stages. The main QEMU test includes `DISPCHK /T /D /32` with
-W16RECT. Expect a pitch of 2560 in the active mode and 640 after
+four stages. If the driver has no DirectDraw HAL, the object must keep its
+first mode instead, as on Windows 98 SE with boxv9x. The main QEMU
+test includes `DISPCHK /T /D /32` with W16RECT. Expect a pitch of 2560 in the active mode and 640 after
 restoration. HALTEST writes the bottom right pixel through GDI and
 reads it through DirectDraw, then repeats in the other direction.
 See the [BASE comparison](../cleanroom/ati-base.md#the-32-bpp-desktop).
@@ -375,6 +376,22 @@ Windows 98 SE (QuickInstall with `CIRRUSMM.DRV` in QEMU `-vga cirrus`)
 and win98rw now give the same results except for the client area's
 height (173 lines on SE, 174 on win98rw: the caption). See
 [ddraw.md](../directx/ddraw.md#clippers-and-windowed-programs).
+
+### A driver without a DirectDraw HAL
+
+`NOHAL.EXE` (`tools/nohal`, `make images`) asks DirectDraw what it offers
+when the installed display driver has no HAL: caps, surfaces of each kind
+and memory, flips, mode changes, lost surfaces, and which second objects
+may be opened. It repeats this for a default, an emulation-only and a
+hardware-only object, writes `C:\NOHAL.LOG` (with `/T` only the debug
+console) and runs on both systems. Compare the three parts with each
+other and the logs of the two systems by `diff`. Results:
+[a display driver without a HAL](../directx/ddraw.md#a-display-driver-without-a-hal).
+
+The regression test is `HALTEST /T` with `W98RW_DDHAL=0` on a hosted
+driver. It sees `DDCAPS_NOHARDWARE` and checks SE's answers instead of
+the HAL. Expect `HALTEST: no HAL of the display driver, ... PASS`. The
+same program passes on Windows 98 SE with boxv9x.
 
 ### Leaving and regaining full screen
 

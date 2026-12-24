@@ -127,6 +127,8 @@ GUITEST /T check 289 compares 14 raster operations under four brushes at 8 to 32
 truth tables, bit by bit, and `GetDIBits` from 8 bits to 16, 24 and 32 with the colour table.
 Check 290 stretches pictures whole and through clip regions of one row: the first go through
 [code made for the row](gd5429.md#stretches-with-code-made-for-the-row), the others through the loops, and both must have the same pixels.
+Check 291 draws 8-bit pictures of every width up to 70 onto 16, 24 and 32 bits, at every place in a dword, and works the
+colours out itself ([how they are drawn](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces)).
 
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
@@ -1485,8 +1487,10 @@ load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
 every return from `SendMessage`. Require `test-user32` to pass with it.
 
 GUITEST checks 276–278 ([turns.c](../../tests/guitest/turns.c)) do the same for windows and drawing. Loops
-of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`) have to let a
-computing thread run. Then two threads at once make, move, show and destroy windows, and each round's messages
+of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`, `GetKeyState`,
+`SetCursorPos` with `PeekMessage`) have to let a computing thread run. The last two read the BIOS's flags in the page at 0,
+which the kernel opens for one stepped instruction: a quantum may end there, and the step must not end the program at
+the scheduler's next breakpoint. Then two threads at once make, move, show and destroy windows, and each round's messages
 must be those of a thread alone, as must the pixels of a picture of USER32's drawing calls.
 `PROBE=TURNTEST scripts/wndgap.sh` runs these checks alone (`make build/TURNTEST.EXE`), and so does StartUp on
 Windows 98 SE, which prints the same line of messages. Require `TURNTEST done`.
@@ -1523,13 +1527,26 @@ Not copied: under a parent with children that lie on each other SE leaves old pi
 `SWP_NOCOPYBITS`, win98rw draws it all. A region of more than 96 rectangles gets coarser here, so that
 more is painted than on SE, 18 of 100 children that moved a little. [Results](../BENCH.md#pixels-that-go-along).
 
+### Sharing the processor
+
+`make CPU=486 B=build images build/CPUSHARE.EXE`, then `PROBE=CPUSHARE scripts/wndgap.sh`, about 25 s.
+[CPUSHARE](../../tools/diskbg/cpushare.c) works (computes, draws, sends messages) next to one or two copies of itself, which compute
+or make one short system call after another, and next to a thread that sleeps and wakes. For each case it prints what each
+got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, and how
+late the sleeping thread was. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
+third thread computes too). It also runs from `run=` on Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#sharing-the-processor).
+
+W32TEST check 157 is the worst case in short: a computing thread next to one that calls `GetSystemTime` in a loop must
+get at least a quarter of the time. It is left out on a CPU without CPUID's DE bit, as 86Box shows itself without
+[`cpu_debug_regs_486`](../../86box/README.md): breakpoints do nothing there.
+
 ### Pauses in drawing
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
-[GDIGAP](../../tools/diskbg/gdigap.c) does with 61 GDI32 operations what WNDGAP does with
+[GDIGAP](../../tools/diskbg/gdigap.c) does with 64 GDI32 operations what WNDGAP does with
 windows: blits, DIBs, pixels, lines, shapes, curves, paths, text, objects, DCs and regions.
-Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), [regions and wide pens](../BENCH.md#regions-wide-pens-and-large-dib-sections), [raster operations](../BENCH.md#raster-operations-with-a-brush-and-getdibits).
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), [regions and wide pens](../BENCH.md#regions-wide-pens-and-large-dib-sections), [raster operations](../BENCH.md#raster-operations-with-a-brush-and-getdibits), [8-bit pictures on deeper surfaces](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
