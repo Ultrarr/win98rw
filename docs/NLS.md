@@ -194,7 +194,7 @@ With the switch off GDI32 still loads the DLL to know the fonts (about
 ## Keyboard layout
 
 `w32/user32/kbd.c`. Keys come from the kernel's queue of scan codes
-(`w32/user32/msg.c`), and USER32 gives them the US layout's characters;
+(`w32/user32/keys.c`), and USER32 gives them the US layout's characters;
 while the Russian layout is active, the JCUKEN table supplies the
 characters in code page 1251. The virtual key codes stay the same, as
 in Windows.

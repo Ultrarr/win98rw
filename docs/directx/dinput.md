@@ -33,7 +33,7 @@ choice" in the code and listed below.
    keys from port 60h as the focused VM gets them (VKD's trap)
    PS/2 mouse: the kernel's own driver on IRQ 12, when no DOS driver has it
    game port: the timing read of port 201h
- USER32: exclusive keyboard/mouse, cursor, INT 33h for a DOS mouse driver  w32/user32/msg.c
+ USER32: exclusive keyboard/mouse, cursor, INT 33h for a DOS mouse driver  w32/user32/mouse.c
 ```
 
 ### The kernel's input queue (`kernel/input.c`)
@@ -41,7 +41,7 @@ choice" in the code and listed below.
 DirectInput must see key releases and raw mouse movement, which INT 16h
 does not give, so the kernel keeps its own queue. USER32 reads the same
 queue for its window messages and `GetAsyncKeyState` (see `kin_key` in
-`w32/user32/msg.c`); the hint page (31Ch) holds the queue's next event
+`w32/user32/keys.c`); the hint page (31Ch) holds the queue's next event
 number, so a reader that is up to date needs no call:
 
 - **Keys.** Every byte the keyboard controller hands to the focused VM

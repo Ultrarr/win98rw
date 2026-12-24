@@ -7,7 +7,7 @@ same with three parts:
 | Part | Where | What it does |
 |---|---|---|
 | The kernel's PS/2 driver | `kernel/input.c` | IRQ 12, the PS/2 auxiliary port, the IntelliMouse wheel; each packet becomes an event in the input queue (vendor API 410h–413h) |
-| The desktop's mouse | `w32/user32/msg.c` | USER32 reads a DOS driver (INT 33h) when one is loaded, else the kernel's queue; it moves the cursor and makes the mouse messages |
+| The desktop's mouse | `w32/user32/mouse.c` | USER32 reads a DOS driver (INT 33h) when one is loaded, else the kernel's queue; it moves the cursor and makes the mouse messages |
 | The mouse of a DOS window | `kernel/vmouse.c`, `apps/dosprmpt/` | INT 33h for the programs in DOS windows, fed by the window or, full screen, by the kernel's driver; marking, copying and pasting text in the window |
 
 ## The desktop
