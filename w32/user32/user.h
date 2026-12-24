@@ -316,6 +316,8 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
+void sb_cancel(struct wnd *w);          /* WM_CANCELMODE */
+void sb_forget(struct wnd *w);          /* the window is destroyed */
 void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 up 1 down 2 left 3 right */
 void fill_dither(HDC dc, const RECT *r);
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);

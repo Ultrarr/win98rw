@@ -684,8 +684,14 @@ void mf_text(struct dc *d, HDC h, int x, int y, UINT opt, const RECT *rc, const 
     TEXTMETRICA tm;
     GetTextMetricsA(h, &tm);
     RECT box;
-    rc_set(&box, x, y - tm.tmHeight, x + total, y + tm.tmHeight);
-    bound_rect(d, box.left, box.top, box.right, box.bottom);
+    /* the cell of upright text, also for a font at an angle, as Windows 98 */
+    const int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
+    const int down = (d->align & TA_BASELINE) == TA_BASELINE ? tm.tmAscent : d->align & TA_BOTTOM ? tm.tmHeight : 0;
+    int left = d->align & TA_UPDATECP ? d->cur.x : x, top = d->align & TA_UPDATECP ? d->cur.y : y;
+    left -= side == TA_RIGHT ? total : side == TA_CENTER ? total / 2 : 0;
+    top -= (d->wey ^ d->vey) < 0 ? -down : down;
+    rc_set(&box, left, top, left + total, top + ((d->wey ^ d->vey) < 0 ? -tm.tmHeight : tm.tmHeight));
+    bound_rect(d, box.left, box.top, box.right - 1, box.bottom - ((d->wey ^ d->vey) < 0 ? -1 : 1));
     if (rc && (opt & (ETO_OPAQUE | ETO_CLIPPED)))
         bound_rect(d, rc->left, rc->top, rc->right, rc->bottom);
     if (m->wmf) {

@@ -4,10 +4,10 @@
  * the one W98RW_DISPLAY=CIRRUSMM.DRV names by hand, is any 16-bit display
  * minidriver, loaded with W16HOST.DLL. GDI32 enables it instead of
  * setting a VESA mode: the driver sets the mode, and GDI32 hands it
- * screen to screen copies and fills: solid, dithered and patterned, with
- * the raster operations that have no source, solid lines one pixel wide,
+ * screen to screen copies with any raster operation and fills: solid,
+ * dithered and patterned, in all operations too, solid lines one pixel wide,
  * and rectangles and ellipses under such a pen. What the driver only passes on to the DIB engine GDI32 stops
- * asking for (drv_can, drv_can_line, drv_can_shape). What comes from a
+ * asking for (drv_can, drv_can_copy, drv_can_line, drv_can_shape). What comes from a
  * bitmap goes through video memory (drvbmp.c). W98RW_DISPLAY=OFF: no driver.
  * Everything else, text too, GDI32 draws into the frame buffer itself,
  * after the driver's BeginAccess has waited for the accelerator.
@@ -65,12 +65,14 @@ static u32 tile_px[64];
 /* Whether the chip does an operation is not in the GDIINFO: a driver
  * hands what it cannot do to the DIB engine, which is slower than GDI32's
  * own loops. W16HOST counts what the engine draws on the screen. By the
- * kind of brush, plain or 8 x 8, and by the operation (its ROP2 - 1). */
+ * kind of brush, plain or 8 x 8, and by the operation (its ROP2 - 1), or of
+ * a copy of the screen onto itself (the low digit of its code). */
+#define FROM_ITSELF 2
 static volatile u32 *engine_draws;
 static struct handed {
     u8 engine;                      /* how many times in a row the engine did it */
     u8 narrow;                      /* up to this width it always does (CIRRUSMM.DRV: 8 pixels) */
-} handed[2][16];
+} handed[3][16];
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
 
@@ -153,10 +155,27 @@ int drv_can(u32 code, int tile)
     return drv_on && !screen_away && (screen.bpp != 32 || code == 0xF0) && handed[tile][rop_no(code)].engine < ENGINE_MAX;
 }
 
+HOT struct handed *wide_enough(struct handed *h, int w)
+{
+    return w > (busy ? h->narrow : imax(h->narrow, NARROW_MIN)) ? h : NULL;
+}
+
 HOT struct handed *handed_for(const RECT *r, u32 code, int tile)
 {
-    struct handed *h = &handed[tile][rop_no(code)];
-    return r->right - r->left > (busy ? h->narrow : imax(h->narrow, NARROW_MIN)) ? h : NULL;
+    return wide_enough(&handed[tile][rop_no(code)], r->right - r->left);
+}
+
+/* after a call w pixels wide: did the chip do it? before: *engine_draws then.
+ * 1: the engine did it once too often, just now */
+HOT int note_engine(struct handed *h, int w, int ok, u32 before)
+{
+    if (ok && (!engine_draws || *engine_draws == before))
+        h->engine = 0;
+    else if (w <= NARROW_MAX)
+        h->narrow = (u8)w;
+    else
+        return ++h->engine == ENGINE_MAX;
+    return 0;
 }
 
 HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
@@ -164,11 +183,7 @@ HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 b
     u32 before = engine_draws ? *engine_draws : 0;
     int w = r->right - r->left;
     int ok = bitblt(drv_dev16(s), r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush);
-    if (ok && (!engine_draws || *engine_draws == before))
-        h->engine = 0;
-    else if (w <= NARROW_MAX)
-        h->narrow = (u8)w;
-    else if (++h->engine == ENGINE_MAX && (code == 0xF0 || code == 0x55))
+    if (note_engine(h, w, ok, before) && (code == 0xF0 || code == 0x55))
         dbgout("gdi: rop %x with %s brush at %d bpp: not by the chip\n", code, tile ? "a pattern" : "a plain", screen.bpp);
     return ok;
 }
@@ -548,10 +563,31 @@ int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const
     return 0;
 }
 
-void drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h)
+/* Is the driver to be asked to combine a surface's pixels with others of the
+ * same one (a ROP3 code without a brush)? At 32 bits a pixel an operation that
+ * makes ones of two zeros would set the byte that GDI32 keeps 0. */
+int drv_can_copy(u32 code)
 {
-    u32 dev = drv_dev16(s);
-    bitblt(dev, dx, dy, dev, sx, sy, w, h, 0x00CC0020, 0);
+    return drv_on && !screen_away && (code == 0xCC || (src_rops[code & 15] && (code & 15) == code >> 4 &&
+           (screen.bpp != 32 || !(code & 1)) && handed[FROM_ITSELF][code & 15].engine < ENGINE_MAX));
+}
+
+/* A copy on one surface, in the driver's order if the two parts overlap; 0:
+ * draw it yourself (never for SRCCOPY) */
+int drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h, u32 code)
+{
+    u32 dev = drv_dev16(s), before = engine_draws ? *engine_draws : 0;
+    if (code == 0xCC) {
+        bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[0xC], 0);
+        return 1;
+    }
+    struct handed *k = wide_enough(&handed[FROM_ITSELF][code & 15], w);
+    if (!k)
+        return 0;
+    int ok = bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[code & 15], 0);
+    if (note_engine(k, w, ok, before) && code == 0x66)
+        dbgout("gdi: SRCINVERT of the screen onto itself at %d bpp: not by the chip\n", screen.bpp);
+    return ok;
 }
 
 /* --------------------------------------- bitmaps in video memory (drvbmp.c) */

@@ -281,6 +281,7 @@ static void free_window(struct wnd *w)
     kill_timers(w->h);
     if (focus_w == w) focus_w = NULL;
     if (capture_w == w) capture_w = NULL;
+    sb_forget(w);
     if (active_w == w) active_w = NULL;
     if (shell_w == w) shell_w = NULL;
     if (w->owns)                    /* those that outlive it have no owner */

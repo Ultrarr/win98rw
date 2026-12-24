@@ -42,6 +42,7 @@ specification together with its code.
 | [cleanroom/pens.md](pens.md) | GDI pens as Windows 98 draws them: one-pixel lines and dash styles, wide pens and their nib, wide rectangles, ellipses and rounded rectangles, the polygon fill rule, wide pens in paths, `CreatePen`/`ExtCreatePen`/`GetObject` (`w32/gdi32/pen.c`, `draw.c`, `curve.c`, `obj.c`) |
 | [cleanroom/hatches.md](hatches.md) | Hatched brushes: the six patterns, their colours, the background mode, and the brush origin of every patterned brush (`w32/gdi32/draw.c`, `obj.c`) |
 | [cleanroom/raster-fonts.md](raster-fonts.md) | Raster fonts: which size is taken and how it is enlarged, made up bold and italic, metrics, widths, underlines, justification (`w32/gdi32/font.c`, `enlarge.c`, `draw/text.inc`) |
+| [cleanroom/rotated-text.md](rotated-text.md) | Rotated text: which fonts turn, the matrix, places, background, lines, alignment, `TA_UPDATECP`, mapping modes (`w32/gdi32/ttf.c`, `draw/text.inc`) |
 | [cleanroom/paths.md](paths.md) | GDI paths and widened pens, text in a path, regions, clipping, the visible area of memory and metafile DCs, what the brush functions take, the pixels of a stretched monochrome bitmap (`w32/gdi32/path.c`, `widen.c`, `region.c`, `obj.c`, `draw/blit.inc`) |
 | [cleanroom/fot.md](fot.md) | `.FOT` files: the module `CreateScalableFontResource` writes and `AddFontResource` reads (`w32/gdi32/fot.c`) |
 | [cleanroom/inverting.md](inverting.md) | The dots and colours of `DrawFocusRect`, frames one unit wide, empty or mirrored, the colours in which controls draw it (`w32/gdi32/draw.c`, `draw/shapes.inc`, `w32/user32/draw.c`) |
@@ -50,5 +51,5 @@ specification together with its code.
 | [cleanroom/propsheet.md](propsheet.md) | property sheets and wizards: the notifications and their order, focus and default button, keys, places, wizard 97 (`w32/comctl32/propsheet.c`) |
 | [cleanroom/tabs.md](tabs.md) | the tab control: sizes, rows, scrolling, focus, drawing (`w32/comctl32/tab.c`) |
 | [cleanroom/frame-controls.md](frame-controls.md) | `DrawFrameControl`: frames, title, scroll and menu signs, check boxes, radio buttons, the size grip (`w32/user32/frames.c`, `signs.h`) |
-| [cleanroom/scroll-bars.md](scroll-bars.md) | Scroll bars: the lengths of arrows and thumb, their places, what the mouse finds, the states of `GetScrollBarInfo` (`w32/user32/scroll.c`) |
+| [cleanroom/scroll-bars.md](scroll-bars.md) | Scroll bars: the lengths of arrows and thumb, their places, what the mouse finds, dragging the thumb, the states of `GetScrollBarInfo` (`w32/user32/scroll.c`) |
 | [cleanroom/imagelist-stream.md](imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |
