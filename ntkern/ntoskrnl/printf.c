@@ -30,17 +30,11 @@ static void pad(struct out *o, int n, unsigned c)
         put(o, c);
 }
 
-static size_t wlen(const WCHAR *w, size_t max)
+/* the length of a (or of w), at most max characters */
+static size_t slen(const char *a, const WCHAR *w, size_t max)
 {
     size_t n = 0;
-    while (n < max && w[n]) n++;
-    return n;
-}
-
-static size_t alen(const char *a, size_t max)
-{
-    size_t n = 0;
-    while (n < max && a[n]) n++;
+    while (n < max && (a ? a[n] : w[n])) n++;
     return n;
 }
 
@@ -126,8 +120,10 @@ static size_t format(struct out *o, const void *fmtv, int wide, va_list ap)
             int w = wch >= 0 ? wch : (c == 's') ? wide : !wide;
             void *p = va_arg(ap, void *);
             if (!p) { s = "(null)"; len = 6; }
-            else if (w) { ws = p; len = wlen(ws, prec >= 0 ? (size_t)prec : (size_t)-1); }
-            else { s = p; len = alen(s, prec >= 0 ? (size_t)prec : (size_t)-1); }
+            else {
+                if (w) ws = p; else s = p;
+                len = slen(s, ws, (size_t)prec);    /* no precision: -1, no limit */
+            }
             prec = -1;
             break;
         }
@@ -191,8 +187,7 @@ static size_t format(struct out *o, const void *fmtv, int wide, va_list ap)
             int nd = (int)(e - b);
             if (prec >= 0) zero = 0;
             while (nd < prec) { *--b = '0'; nd++; }
-            if (alt && base == 16 && e - b && c != 'X') prefix = "0x";
-            else if (alt && base == 16 && e - b) prefix = "0X";
+            if (alt && base == 16 && e - b) prefix = c == 'x' ? "0x" : "0X";
             else if (alt && base == 8 && (b == e || *b != '0')) { *--b = '0'; }
             if (b == e && prec != 0) *--b = '0';
             s = b;
@@ -208,7 +203,7 @@ static size_t format(struct out *o, const void *fmtv, int wide, va_list ap)
             put(o, c);
             continue;
         }
-        int extra = (sign ? 1 : 0) + (int)alen(prefix, 2);
+        int extra = (sign ? 1 : 0) + (int)strlen(prefix);
         int fill = width - (int)len - extra;
         if (!left && !zero) pad(o, fill, ' ');
         if (sign) put(o, (unsigned char)sign);
@@ -275,36 +270,39 @@ int __cdecl sprintf(char *buf, const char *fmt, ...)
     return r;
 }
 
-int __cdecl swprintf(WCHAR *buf, const WCHAR *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    struct out o = { NULL, buf, (size_t)-1 / 4, 0 };
-    int r = (int)format(&o, fmt, 1, ap);
-    va_end(ap);
-    return r;
-}
-
-int __cdecl _swprintf(WCHAR *buf, const WCHAR *fmt, ...)
-{
-    va_list ap;
-    va_start(ap, fmt);
-    struct out o = { NULL, buf, (size_t)-1 / 4, 0 };
-    int r = (int)format(&o, fmt, 1, ap);
-    va_end(ap);
-    return r;
-}
-
 int __cdecl vswprintf(WCHAR *buf, const WCHAR *fmt, va_list ap)
 {
     struct out o = { NULL, buf, (size_t)-1 / 4, 0 };
     return (int)format(&o, fmt, 1, ap);
 }
 
+int __cdecl swprintf(WCHAR *buf, const WCHAR *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vswprintf(buf, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+int __cdecl _swprintf(WCHAR *buf, const WCHAR *fmt, ...) __attribute__((alias("swprintf")));
+
 int __cdecl _vscprintf(const char *fmt, va_list ap)
 {
     struct out o = { NULL, NULL, 0, 0 };
     return (int)format(&o, fmt, 0, ap);
+}
+
+ULONG ntk_fmt(char *d, ULONG cap, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    struct out o = { d, NULL, cap - 1, 0 };
+    ULONG n = format(&o, fmt, 0, ap);
+    va_end(ap);
+    n = n < cap ? n : cap - 1;
+    d[n] = 0;
+    return n;
 }
 
 /* the kernel log: one line at a time through kapi->log */

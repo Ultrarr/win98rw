@@ -9,77 +9,60 @@
  * DDK documentation of these functions. */
 #include "ntk.h"
 
-/* the kernel's tree (common/reg.h) */
-
 struct key_obj { struct k_rkey *k; };
-
 
 void reg_name_a(const UNICODE_STRING *u, char *out, ULONG cap)
 {
-    ULONG n = u ? u->Length / 2 : 0, i = 0;
-    for (; i < n && i + 1 < cap; i++) {
-        WCHAR c = u->Buffer[i];
-        out[i] = c < 256 ? (char)c : '?';
-    }
-    out[i] = 0;
+    ULONG n = 0;
+    if (u)
+        RtlUnicodeToMultiByteN(out, cap - 1, &n, u->Buffer, u->Length);
+    out[n] = 0;
 }
 
-void ntk_a2w(const char *a, WCHAR *w, ULONG cap)
-{
-    ULONG i = 0;
-    for (; a[i] && i + 1 < cap; i++)
-        w[i] = (unsigned char)a[i];
-    w[i] = 0;
-}
+int reg_is_text(ULONG type) { return type == REG_SZ || type == REG_EXPAND_SZ || type == REG_MULTI_SZ; }
 
-static ULONG alen(const char *s) { ULONG n = 0; while (s[n]) n++; return n; }
+void *reg_open_hklm(const char *path, int create) { return kapi->reg_open(kapi->reg_predef(HKLM), path, create); }
 
-static int prefix(const char *s, const char *p, const char **rest)
+/* the rest of the path s below the key p, or NULL */
+static const char *below(const char *s, const char *p)
 {
-    while (*p) {
-        char a = *s >= 'a' && *s <= 'z' ? *s - 32 : *s, b = *p >= 'a' && *p <= 'z' ? *p - 32 : *p;
-        if (a != b)
-            return 0;
-        s++, p++;
-    }
-    if (*s && *s != '\\')
-        return 0;
-    *rest = *s ? s + 1 : s;
-    return 1;
-}
-
-static void *open_a(void *root, const char *path, int create)
-{
-    return kapi->reg_open(root, path, create);
+    size_t n = strlen(p);
+    if (_strnicmp(s, p, n) || (s[n] && s[n] != '\\'))
+        return NULL;
+    return s[n] ? s + n + 1 : s + n;
 }
 
 /* an absolute NT path (\Registry\Machine\...) */
+static void *from_path_a(const char *a, int create)
+{
+    const char *rest = below(a, "\\Registry\\Machine");
+    if (rest)
+        return reg_open_hklm(rest, create);
+    rest = below(a, "\\Registry\\User");
+    return rest ? kapi->reg_open(kapi->reg_predef(HKU), rest, create) : NULL;
+}
+
 void *reg_from_path(const UNICODE_STRING *path, int create)
 {
     char a[260];
-    const char *rest;
     reg_name_a(path, a, sizeof a);
-    if (prefix(a, "\\REGISTRY\\MACHINE", &rest))
-        return open_a(kapi->reg_predef(HKLM), rest, create);
-    if (prefix(a, "\\REGISTRY\\USER", &rest))
-        return open_a(kapi->reg_predef(HKU), rest, create);
-    return NULL;
+    return from_path_a(a, create);
 }
 
-static void release_key(void *o) { (void)o; }
-
-HANDLE reg_handle(void *rkey)
+NTSTATUS reg_give(void *rkey, PHANDLE h)
 {
-    struct key_obj *o = ob_create(OBT_KEY, sizeof *o, release_key);
+    if (!rkey)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    struct key_obj *o = ob_create(OBT_KEY, sizeof *o, NULL);
     if (!o)
-        return NULL;
+        return STATUS_INSUFFICIENT_RESOURCES;
     o->k = rkey;
-    HANDLE h = ob_handle(o, OBT_KEY);
+    *h = ob_handle(o, OBT_KEY);
     ObfDereferenceObject(o);
-    return h;
+    return *h ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
-void *reg_hkey(HANDLE h)
+static void *reg_hkey(HANDLE h)
 {
     struct key_obj *o = ob_from_handle(h, OBT_KEY);
     if (!o)
@@ -99,7 +82,7 @@ static void *key_of_attr(POBJECT_ATTRIBUTES attr, int create)
             return NULL;
         char a[260];
         reg_name_a(attr->ObjectName, a, sizeof a);
-        return open_a(root, a, create);
+        return kapi->reg_open(root, a, create);
     }
     return reg_from_path(attr->ObjectName, create);
 }
@@ -113,10 +96,7 @@ NTSTATUS NTAPI ZwOpenKey(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES attr)
         reg_name_a(attr ? attr->ObjectName : NULL, n, sizeof n);
         ntk_log("ntoskrnl: ZwOpenKey %s: %s\n", n, k ? "found" : "not found");
     }
-    if (!k)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    *h = reg_handle(k);
-    return *h ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    return reg_give(k, h);
 }
 
 NTSTATUS NTAPI ZwOpenKeyEx(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES attr, ULONG opt)
@@ -134,10 +114,7 @@ NTSTATUS NTAPI ZwCreateKey(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES attr, UL
         *disp = k ? REG_OPENED_EXISTING_KEY : REG_CREATED_NEW_KEY;
     if (!k)
         k = key_of_attr(attr, 1);
-    if (!k)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    *h = reg_handle(k);
-    return *h ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    return reg_give(k, h);
 }
 
 NTSTATUS NTAPI ZwDeleteKey(HANDLE h)
@@ -153,79 +130,78 @@ NTSTATUS NTAPI ZwFlushKey(HANDLE h) { (void)h; return STATUS_SUCCESS; }
 /* data of a value as the NT calls give it: strings in UTF-16 */
 static ULONG data_len(const struct k_rval *v)
 {
-    if (v->type == REG_SZ || v->type == REG_EXPAND_SZ || v->type == REG_MULTI_SZ)
-        return v->len * 2;
-    return v->len;
+    return reg_is_text(v->type) ? v->len * 2 : v->len;
 }
 
 static void data_copy(const struct k_rval *v, void *out, ULONG cap)
 {
-    if (v->type == REG_SZ || v->type == REG_EXPAND_SZ || v->type == REG_MULTI_SZ) {
-        WCHAR *w = out;
-        for (ULONG i = 0; i < v->len && (i + 1) * 2 <= cap; i++)
-            w[i] = v->data[i];
-    } else {
+    if (reg_is_text(v->type))
+        RtlMultiByteToUnicodeN(out, cap, NULL, (char *)v->data, v->len);
+    else
         memcpy(out, v->data, v->len < cap ? v->len : cap);
-    }
+}
+
+/* What a query answers with: all that is needed goes to *ret (may be NULL);
+ * with room for the fixed part (up to the name or data) that part is
+ * filled in, and the rest needs room for everything. */
+static NTSTATUS room(ULONG len, ULONG fixed, ULONG need, PULONG ret)
+{
+    if (ret)
+        *ret = need;
+    return len < fixed ? STATUS_BUFFER_TOO_SMALL : len < need ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
 }
 
 static NTSTATUS value_info(const struct k_rval *v, KEY_VALUE_INFORMATION_CLASS cls, PVOID buf, ULONG len,
                            PULONG ret)
 {
-    ULONG nlen = alen(v->name) * 2, dlen = data_len(v), need, fixed;
+    ULONG nlen = strlen(v->name) * 2, dlen = data_len(v), fixed;
+    NTSTATUS st;
     switch (cls) {
     case KeyValueBasicInformation: {
         PKEY_VALUE_BASIC_INFORMATION b = buf;
         fixed = FIELD_OFFSET(KEY_VALUE_BASIC_INFORMATION, Name);
-        need = fixed + nlen;
-        *ret = need;
-        if (len < fixed)
-            return STATUS_BUFFER_TOO_SMALL;
+        st = room(len, fixed, fixed + nlen, ret);
+        if (st == STATUS_BUFFER_TOO_SMALL)
+            return st;
         b->TitleIndex = 0;
         b->Type = v->type;
         b->NameLength = nlen;
-        if (len < need)
-            return STATUS_BUFFER_OVERFLOW;
-        for (ULONG i = 0; i < nlen / 2; i++)
-            b->Name[i] = (unsigned char)v->name[i];
-        return STATUS_SUCCESS;
+        if (!st)
+            RtlMultiByteToUnicodeN(b->Name, nlen, NULL, v->name, nlen / 2);
+        return st;
     }
     case KeyValueFullInformation:
     case KeyValueFullInformationAlign64: {
         PKEY_VALUE_FULL_INFORMATION f = buf;
         fixed = FIELD_OFFSET(KEY_VALUE_FULL_INFORMATION, Name);
         ULONG doff = (fixed + nlen + 3) & ~3u;
-        need = doff + dlen;
-        *ret = need;
-        if (len < fixed)
-            return STATUS_BUFFER_TOO_SMALL;
+        st = room(len, fixed, doff + dlen, ret);
+        if (st == STATUS_BUFFER_TOO_SMALL)
+            return st;
         f->TitleIndex = 0;
         f->Type = v->type;
         f->DataOffset = doff;
         f->DataLength = dlen;
         f->NameLength = nlen;
-        if (len < need)
-            return STATUS_BUFFER_OVERFLOW;
-        for (ULONG i = 0; i < nlen / 2; i++)
-            f->Name[i] = (unsigned char)v->name[i];
-        data_copy(v, (char *)buf + doff, dlen);
-        return STATUS_SUCCESS;
+        if (!st) {
+            RtlMultiByteToUnicodeN(f->Name, nlen, NULL, v->name, nlen / 2);
+            data_copy(v, (char *)buf + doff, dlen);
+        }
+        return st;
     }
     case KeyValuePartialInformation:
     case KeyValuePartialInformationAlign64: {
         PKEY_VALUE_PARTIAL_INFORMATION p = buf;
         fixed = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
-        need = fixed + dlen;
-        *ret = need;
-        if (len < fixed)
-            return STATUS_BUFFER_TOO_SMALL;
+        st = room(len, fixed, fixed + dlen, ret);
+        if (st == STATUS_BUFFER_TOO_SMALL)
+            return st;
         p->TitleIndex = 0;
         p->Type = v->type;
         p->DataLength = dlen;
-        if (len < need)
-            return STATUS_BUFFER_OVERFLOW;
-        data_copy(v, p->Data, dlen);
-        return STATUS_SUCCESS;
+        if (!st)
+            data_copy(v, p->Data, dlen);
+        return st;
     }
     default:
         return STATUS_INVALID_PARAMETER;
@@ -245,11 +221,7 @@ NTSTATUS NTAPI ZwQueryValueKey(HANDLE h, PUNICODE_STRING name, KEY_VALUE_INFORMA
         ntk_log("ntoskrnl: ZwQueryValueKey %s: %s\n", a, v ? "found" : "not found");
     if (!v)
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    ULONG r;
-    NTSTATUS st = value_info(v, cls, buf, len, &r);
-    if (ret)
-        *ret = r;
-    return st;
+    return value_info(v, cls, buf, len, ret);
 }
 
 NTSTATUS NTAPI ZwEnumerateValueKey(HANDLE h, ULONG i, KEY_VALUE_INFORMATION_CLASS cls, PVOID buf, ULONG len,
@@ -261,11 +233,25 @@ NTSTATUS NTAPI ZwEnumerateValueKey(HANDLE h, ULONG i, KEY_VALUE_INFORMATION_CLAS
     struct k_rval *v = kapi->reg_value_at(k, i);
     if (!v)
         return STATUS_NO_MORE_ENTRIES;
-    ULONG r;
-    NTSTATUS st = value_info(v, cls, buf, len, &r);
-    if (ret)
-        *ret = r;
-    return st;
+    return value_info(v, cls, buf, len, ret);
+}
+
+static NTSTATUS set_value(void *k, const char *a, ULONG type, PVOID data, ULONG len)
+{
+    int r;
+    if (reg_is_text(type)) {
+        ULONG n = len / 2;
+        char *s = pool_alloc(n + 1);
+        if (!s)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        RtlUnicodeToMultiByteN(s, n, NULL, data, len);
+        s[n] = 0;
+        r = kapi->reg_set(k, a, type, s, n);
+        pool_free(s);
+    } else {
+        r = kapi->reg_set(k, a, type, data, len);
+    }
+    return r == 0 ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
 NTSTATUS NTAPI ZwSetValueKey(HANDLE h, PUNICODE_STRING name, ULONG title, ULONG type, PVOID data, ULONG len)
@@ -276,22 +262,7 @@ NTSTATUS NTAPI ZwSetValueKey(HANDLE h, PUNICODE_STRING name, ULONG title, ULONG 
         return STATUS_INVALID_HANDLE;
     char a[256];
     reg_name_a(name, a, sizeof a);
-    int r;
-    if (type == REG_SZ || type == REG_EXPAND_SZ || type == REG_MULTI_SZ) {
-        ULONG n = len / 2;
-        char *s = pool_alloc(n + 1);
-        if (!s)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        const WCHAR *w = data;
-        for (ULONG i = 0; i < n; i++)
-            s[i] = w[i] < 256 ? (char)w[i] : '?';
-        s[n] = 0;
-        r = kapi->reg_set(k, a, type, s, n);
-        pool_free(s);
-    } else {
-        r = kapi->reg_set(k, a, type, data, len);
-    }
-    return r == 0 ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    return set_value(k, a, type, data, len);
 }
 
 NTSTATUS NTAPI ZwDeleteValueKey(HANDLE h, PUNICODE_STRING name)
@@ -306,53 +277,48 @@ NTSTATUS NTAPI ZwDeleteValueKey(HANDLE h, PUNICODE_STRING name)
 
 static NTSTATUS key_info(struct k_rkey *k, KEY_INFORMATION_CLASS cls, PVOID buf, ULONG len, PULONG ret)
 {
-    ULONG nlen = k->name ? alen(k->name) * 2 : 0, need;
+    ULONG nlen = k->name ? strlen(k->name) * 2 : 0, need;
     switch (cls) {
     case KeyBasicInformation: {
         PKEY_BASIC_INFORMATION b = buf;
         need = FIELD_OFFSET(KEY_BASIC_INFORMATION, Name) + nlen;
-        *ret = need;
-        if (len < need)
+        if (room(len, need, need, ret))
             return STATUS_BUFFER_TOO_SMALL;
         b->LastWriteTime.QuadPart = 0;
         b->TitleIndex = 0;
         b->NameLength = nlen;
-        for (ULONG i = 0; i < nlen / 2; i++)
-            b->Name[i] = (unsigned char)k->name[i];
+        RtlMultiByteToUnicodeN(b->Name, nlen, NULL, k->name, nlen / 2);
         return STATUS_SUCCESS;
     }
     case KeyNodeInformation: {
         PKEY_NODE_INFORMATION nd = buf;
         need = FIELD_OFFSET(KEY_NODE_INFORMATION, Name) + nlen;
-        *ret = need;
-        if (len < need)
+        if (room(len, need, need, ret))
             return STATUS_BUFFER_TOO_SMALL;
         nd->LastWriteTime.QuadPart = 0;
         nd->TitleIndex = 0;
         nd->ClassOffset = 0xFFFFFFFF;
         nd->ClassLength = 0;
         nd->NameLength = nlen;
-        for (ULONG i = 0; i < nlen / 2; i++)
-            nd->Name[i] = (unsigned char)k->name[i];
+        RtlMultiByteToUnicodeN(nd->Name, nlen, NULL, k->name, nlen / 2);
         return STATUS_SUCCESS;
     }
     case KeyFullInformation: {
         PKEY_FULL_INFORMATION f = buf;
         need = FIELD_OFFSET(KEY_FULL_INFORMATION, Class);
-        *ret = need;
-        if (len < need)
+        if (room(len, need, need, ret))
             return STATUS_BUFFER_TOO_SMALL;
         memset(f, 0, need);
         f->ClassOffset = 0xFFFFFFFF;
         for (struct k_rkey *c = k->child; c; c = c->next) {
             f->SubKeys++;
-            if (alen(c->name) * 2 > f->MaxNameLen)
-                f->MaxNameLen = alen(c->name) * 2;
+            if (strlen(c->name) * 2 > f->MaxNameLen)
+                f->MaxNameLen = strlen(c->name) * 2;
         }
         for (struct k_rval *v = k->vals; v; v = v->next) {
             f->Values++;
-            if (alen(v->name) * 2 > f->MaxValueNameLen)
-                f->MaxValueNameLen = alen(v->name) * 2;
+            if (strlen(v->name) * 2 > f->MaxValueNameLen)
+                f->MaxValueNameLen = strlen(v->name) * 2;
             if (data_len(v) > f->MaxValueDataLen)
                 f->MaxValueDataLen = data_len(v);
         }
@@ -368,11 +334,7 @@ NTSTATUS NTAPI ZwQueryKey(HANDLE h, KEY_INFORMATION_CLASS cls, PVOID buf, ULONG 
     void *k = reg_hkey(h);
     if (!k)
         return STATUS_INVALID_HANDLE;
-    ULONG r;
-    NTSTATUS st = key_info(k, cls, buf, len, &r);
-    if (ret)
-        *ret = r;
-    return st;
+    return key_info(k, cls, buf, len, ret);
 }
 
 NTSTATUS NTAPI ZwEnumerateKey(HANDLE h, ULONG i, KEY_INFORMATION_CLASS cls, PVOID buf, ULONG len, PULONG ret)
@@ -383,11 +345,7 @@ NTSTATUS NTAPI ZwEnumerateKey(HANDLE h, ULONG i, KEY_INFORMATION_CLASS cls, PVOI
     struct k_rkey *c = kapi->reg_subkey(k, i);
     if (!c)
         return STATUS_NO_MORE_ENTRIES;
-    ULONG r;
-    NTSTATUS st = key_info(c, cls, buf, len, &r);
-    if (ret)
-        *ret = r;
-    return st;
+    return key_info(c, cls, buf, len, ret);
 }
 
 /* ------------------------------------------------- RtlQueryRegistryValues */
@@ -401,6 +359,13 @@ static const char *const rel_paths[] = {
     "\\Registry\\User\\.Default",
 };
 
+static void name_a(PCWSTR w, char a[256])
+{
+    UNICODE_STRING u;
+    RtlInitUnicodeString(&u, w);
+    reg_name_a(&u, a, 256);
+}
+
 static void *rel_key(ULONG rel, PCWSTR path, int create)
 {
     if (rel & RTL_REGISTRY_HANDLE)
@@ -409,24 +374,9 @@ static void *rel_key(ULONG rel, PCWSTR path, int create)
     if (rel > RTL_REGISTRY_USER)
         return NULL;
     char a[300], p[256];
-    ULONG n = 0;
-    for (const char *s = rel_paths[rel]; *s && n < sizeof a - 2; s++)
-        a[n++] = *s;
-    if (rel != RTL_REGISTRY_ABSOLUTE && path && *path)
-        a[n++] = '\\';
-    a[n] = 0;
-    ULONG i = 0;
-    for (; path && path[i] && i + 1 < sizeof p; i++)
-        p[i] = path[i] < 256 ? (char)path[i] : '?';
-    p[i] = 0;
-    for (i = 0; p[i] && n + 1 < sizeof a; i++)
-        a[n++] = p[i];
-    a[n] = 0;
-    WCHAR w[300];
-    ntk_a2w(a, w, 300);
-    UNICODE_STRING u;
-    RtlInitUnicodeString(&u, w);
-    return reg_from_path(&u, create);
+    name_a(path, p);
+    ntk_fmt(a, sizeof a, "%s%s%s", rel_paths[rel], rel != RTL_REGISTRY_ABSOLUTE && *p ? "\\" : "", p);
+    return from_path_a(a, create);
 }
 
 /* one value to an entry: its routine, or straight into EntryContext */
@@ -435,7 +385,7 @@ static NTSTATUS give(PRTL_QUERY_REGISTRY_TABLE q, PCWSTR name, ULONG type, PVOID
 {
     if (!(q->Flags & RTL_QUERY_REGISTRY_DIRECT))
         return q->QueryRoutine((PWSTR)name, type, data, len, ctx, ectx);
-    if (type == REG_SZ || type == REG_EXPAND_SZ || type == REG_MULTI_SZ) {
+    if (reg_is_text(type)) {
         PUNICODE_STRING u = ectx;
         if (!u->Buffer) {
             u->Buffer = ExAllocatePoolWithTag(PagedPool, len, 0);
@@ -468,9 +418,7 @@ static NTSTATUS give(PRTL_QUERY_REGISTRY_TABLE q, PCWSTR name, ULONG type, PVOID
 static NTSTATUS query_value(void *k, PRTL_QUERY_REGISTRY_TABLE q, PVOID ctx, PVOID ectx)
 {
     char a[256];
-    UNICODE_STRING un;
-    RtlInitUnicodeString(&un, q->Name);
-    reg_name_a(&un, a, sizeof a);
+    name_a(q->Name, a);
     struct k_rval *v = k ? kapi->reg_value(k, a) : NULL;
     if (!v) {
         if (q->Flags & RTL_QUERY_REGISTRY_REQUIRED)
@@ -515,9 +463,7 @@ NTSTATUS NTAPI RtlQueryRegistryValues(ULONG rel, PCWSTR path, PRTL_QUERY_REGISTR
             k = top;
         if (q->Flags & RTL_QUERY_REGISTRY_SUBKEY) {
             char a[256];
-            UNICODE_STRING un;
-            RtlInitUnicodeString(&un, q->Name);
-            reg_name_a(&un, a, sizeof a);
+            name_a(q->Name, a);
             k = kapi->reg_open(top, a, 0);
             if (!k && (q->Flags & RTL_QUERY_REGISTRY_REQUIRED))
                 return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -531,7 +477,7 @@ NTSTATUS NTAPI RtlQueryRegistryValues(ULONG rel, PCWSTR path, PRTL_QUERY_REGISTR
                 struct k_rval *v;
                 for (ULONG i = 0; !st && k && (v = kapi->reg_value_at(k, i)); i++) {
                     WCHAR wn[256];
-                    ntk_a2w(v->name, wn, 256);
+                    wn[mbstowcs(wn, v->name, 255)] = 0;
                     ULONG dl = data_len(v);
                     void *d = pool_alloc(dl + 2);
                     if (!d)
@@ -555,12 +501,9 @@ NTSTATUS NTAPI RtlWriteRegistryValue(ULONG rel, PCWSTR path, PCWSTR name, ULONG 
     void *k = rel_key(rel, path, 1);
     if (!k)
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    HANDLE h = reg_handle(k);
-    UNICODE_STRING un;
-    RtlInitUnicodeString(&un, name);
-    NTSTATUS st = ZwSetValueKey(h, &un, 0, type, data, len);
-    ZwClose(h);
-    return st;
+    char a[256];
+    name_a(name, a);
+    return set_value(k, a, type, data, len);
 }
 
 NTSTATUS NTAPI RtlDeleteRegistryValue(ULONG rel, PCWSTR path, PCWSTR name)
@@ -569,25 +512,9 @@ NTSTATUS NTAPI RtlDeleteRegistryValue(ULONG rel, PCWSTR path, PCWSTR name)
     if (!k)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     char a[256];
-    UNICODE_STRING un;
-    RtlInitUnicodeString(&un, name);
-    reg_name_a(&un, a, sizeof a);
+    name_a(name, a);
     return kapi->reg_delete_value(k, a) == 0 ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 NTSTATUS NTAPI RtlCheckRegistryKey(ULONG rel, PWSTR path) { return rel_key(rel, path, 0) ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND; }
 NTSTATUS NTAPI RtlCreateRegistryKey(ULONG rel, PWSTR path) { return rel_key(rel, path, 1) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED; }
-
-/* compares n characters of w with the ASCII string a, ignoring case: 0 if the same */
-int ntk_wcsnicmp_a(const WCHAR *w, ULONG n, const char *a)
-{
-    for (ULONG i = 0; i < n; i++) {
-        WCHAR x = w[i] >= 'a' && w[i] <= 'z' ? w[i] - 32 : w[i];
-        char y = a[i] >= 'a' && a[i] <= 'z' ? a[i] - 32 : a[i];
-        if (x != (UCHAR)y)
-            return x < (UCHAR)y ? -1 : 1;
-        if (!y)
-            return 0;
-    }
-    return 0;
-}

@@ -26,24 +26,7 @@ typedef unsigned int u32;
 const struct ntk_kapi *k;
 uint32_t ntkern_result;
 
-void *memset(void *d, int c, size_t n)
-{
-    u8 *p = d;
-    while (n--)
-        *p++ = (u8)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    u8 *p = d;
-    const u8 *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
+#include "../../w32/lib/memfn.h"        /* memcpy, memset, memmove, strlen */
 
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
@@ -56,7 +39,7 @@ static int ieq(const char *a, const char *b)
 
 static void cat(char *d, u32 cap, const char *s)
 {
-    u32 n = slen(d);
+    u32 n = strlen(d);
     while (*s && n + 1 < cap)
         d[n++] = *s++;
     d[n] = 0;
@@ -166,17 +149,11 @@ uint32_t ntk_export(struct ntk_module *m, const char *name)
         mod[i] = 0;
         if (f[i] != '.')
             return 0;
+        static const char *const exts[] = { ".DLL", ".SYS", ".EXE" };
         struct ntk_module *t = NULL;
-        cat(mod, sizeof mod, ".DLL");
-        t = ntk_find_module(mod);
-        if (!t) {
+        for (u32 x = 0; x < 3 && !t; x++) {
             mod[i] = 0;
-            cat(mod, sizeof mod, ".SYS");
-            t = ntk_find_module(mod);
-        }
-        if (!t) {
-            mod[i] = 0;
-            cat(mod, sizeof mod, ".EXE");
+            cat(mod, sizeof mod, exts[x]);
             t = ntk_find_module(mod);
         }
         return t && t != m ? ntk_export(t, f + i + 1) : 0;
@@ -267,6 +244,13 @@ static int map_image(struct ntk_module *m, u32 file, u32 len)
 
 static int bind_imports(struct ntk_module *m);
 
+static void drop(struct ntk_module *m)
+{
+    if (m->base)
+        k->pages_free(m->base, m->size / 4096);
+    k->free(m);
+}
+
 /* Loads a module and what it imports (once; a second load counts). */
 struct ntk_module *ntk_load(const char *name)
 {
@@ -293,17 +277,14 @@ struct ntk_module *ntk_load(const char *name)
     k->pages_free(file, (len + 4095) / 4096);
     if (!ok) {
         k->log("ntkern: %s is not a 32-bit PE image\n", name);
-        if (m->base)
-            k->pages_free(m->base, m->size / 4096);
-        k->free(m);
+        drop(m);
         return NULL;
     }
     m->next = modules;          /* first: a module importing it back finds it */
     modules = m;
     if (!bind_imports(m)) {
         modules = m->next;
-        k->pages_free(m->base, m->size / 4096);
-        k->free(m);
+        drop(m);
         return NULL;
     }
     k->log("ntkern: %s at %p, %u KiB\n", m->name, m->base, m->size / 1024);
