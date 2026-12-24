@@ -144,6 +144,7 @@ static void fill_track(HDC dc, const RECT *r)
 static int pressed_part = -1;       /* while tracking: which part looks pressed */
 static struct wnd *pressed_w;
 static int pressed_bar;
+static int thumb_at = -1;           /* a dragged thumb: how far from the start of the bar it is, -1 not moved yet */
 
 /* moved: only the thumb has, from t[0] to t[1] along the bar (screen
  * coordinates), and what it does not uncover is drawn already; else NULL */
@@ -198,7 +199,12 @@ static void paint_bar(struct wnd *w, int bar, int only)
     if (!visible_chain(w) || !bar_rect(w, bar, &g.r) || rc_empty(&g.r))
         return;
     SCROLLINFO *s = info(w, bar);
-    geometry(w, bar, &g, pressed_w == w && pressed_bar == bar && pressed_part == SB_THUMBTRACK ? s->nTrackPos : s->nPos);
+    geometry(w, bar, &g, s->nPos);
+    if (thumb_at >= 0 && pressed_w == w && pressed_bar == bar && g.thumb) {     /* where the mouse has it */
+        int th = g.t1 - g.t0;
+        g.t0 = imin(g.a0 + thumb_at, g.a1 - g.arrow - th);
+        g.t1 = g.t0 + th;
+    }
     int client = bar == SB_CTL, was[2], moved = 0;
     if (!client) {
         int v = bar == SB_VERT, seen = 1 + (flags_of(w, bar) & 3) + (g.thumb ? 0x80 : 0);
@@ -247,6 +253,121 @@ static int part_at(struct geo *g, int x, int y)
     return SB_THUMBTRACK;
 }
 
+static LONG object(int bar)
+{
+    return bar == SB_CTL ? OBJID_CLIENT : bar == SB_VERT ? OBJID_VSCROLL : OBJID_HSCROLL;
+}
+
+/* The drag is over: the mouse is given back, then the program hears of the
+ * last position, and the thumb goes to the position the program has set. */
+static void thumb_end(struct wnd *w, int bar, int pos)
+{
+    HWND h = w->h;
+    pressed_part = -1;                  /* ends the loop of thumb_track */
+    thumb_at = -1;
+    if (capture_w == w)
+        ReleaseCapture();
+    if (W(h) == w)
+        notify(w, bar, SB_THUMBPOSITION, pos);
+    if (W(h) == w)
+        sb_paint(w, bar);
+    if (W(h) == w)
+        notify(w, bar, SB_ENDSCROLL, 0);
+    if (pressed_w == w)
+        pressed_w = NULL;               /* until here SIF_TRACKPOS gives the last place */
+    if (W(h) == w)
+        ev(EVENT_SYSTEM_SCROLLINGEND, h, object(bar), 0);
+}
+
+/* WM_CANCELMODE (DefWindowProc): a drag of the window's thumb ends where it began */
+void sb_cancel(struct wnd *w)
+{
+    if (pressed_w == w && pressed_part == SB_THUMBTRACK)
+        thumb_end(w, pressed_bar, info(w, pressed_bar)->nPos);
+}
+
+/* the window goes, perhaps with its program in the middle of a drag */
+void sb_forget(struct wnd *w)
+{
+    if (pressed_w == w) {
+        pressed_w = NULL;
+        pressed_part = thumb_at = -1;
+    }
+}
+
+/* A press on the thumb, as Windows 98 has it (docs/cleanroom/scroll-bars.md,
+ * "Dragging the thumb"). The loop reads the thread's messages while the
+ * window has the capture. Taken away, the drag ends without a word. */
+static void thumb_track(struct wnd *w, int bar, const struct geo *at, int x, int y)
+{
+    HWND h = w->h;
+    int start = at->t0 - at->a0, place = start, grab = (at->vert ? y : x) - start;
+    int along = 2 * GetSystemMetrics(at->vert ? SM_CYVSCROLL : SM_CXHSCROLL);
+    RECT reach = at->r;                 /* outside, the thumb is back at its start */
+    if (at->vert)
+        InflateRect(&reach, 2 * (at->r.right - at->r.left), along);
+    else
+        InflateRect(&reach, along, 2 * (at->r.bottom - at->r.top));
+    SetCapture(h);
+    if (W(h) != w || capture_w != w)
+        return;
+    pressed_w = w; pressed_bar = bar; pressed_part = SB_THUMBTRACK;
+    thumb_at = -1;
+    info(w, bar)->nTrackPos = info(w, bar)->nPos;
+    notify(w, bar, SB_THUMBTRACK, info(w, bar)->nPos);
+#define DRAGGED() (W(h) == w && pressed_w == w && pressed_part == SB_THUMBTRACK)
+    if (DRAGGED()) {
+        SetCapture(h);                  /* again, whatever the program did */
+        ev(EVENT_SYSTEM_SCROLLINGSTART, h, object(bar), 0);
+    }
+    while (DRAGGED() && capture_w == w) {
+        MSG m;
+        /* a program that sent the press itself holds no button: let go */
+        if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE) && !(mouse_buttons_down() & 1)) {
+            if (DRAGGED() && capture_w == w)
+                thumb_end(w, bar, info(w, bar)->nTrackPos);
+            return;
+        }
+        if (!GetMessageA(&m, NULL, 0, 0)) {
+            PostQuitMessage((int)m.wParam);
+            if (DRAGGED())
+                sb_cancel(w);
+            return;
+        }
+        if (CallMsgFilterA(&m, MSGF_SCROLLBAR) || (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST))
+            continue;
+        if (m.hwnd != h || m.message < WM_MOUSEFIRST || m.message > WM_MOUSELAST) {
+            DispatchMessageA(&m);
+            continue;
+        }
+        if (m.message > WM_MBUTTONDBLCLK || !DRAGGED())
+            continue;
+        POINT p = { (short)LOWORD(m.lParam), (short)HIWORD(m.lParam) };
+        ClientToScreen(h, &p);
+        SCROLLINFO *s = info(w, bar);
+        struct geo g = *at;
+        geometry(w, bar, &g, s->nPos);  /* the program may have set another range or page */
+        int room = g.len - 2 * g.arrow - (g.t1 - g.t0), to = start;
+        if (PtInRect(&reach, p))
+            to = g.arrow + imax(imin((at->vert ? p.y : p.x) - grab - g.arrow, room), 0);
+        if (to != place) {
+            thumb_at = place = to;
+            int pos = room > 0 && range(s) > 0 ? s->nMin + scale(to - g.arrow, range(s), room) : s->nPos;
+            if (pos != s->nTrackPos) {
+                s->nTrackPos = pos;
+                notify(w, bar, SB_THUMBTRACK, pos);
+            }
+            if (DRAGGED())
+                sb_paint(w, bar);
+        }
+        if (m.message == WM_LBUTTONUP && DRAGGED() && capture_w == w)
+            thumb_end(w, bar, info(w, bar)->nTrackPos);
+    }
+    if (pressed_part == SB_THUMBTRACK)
+        sb_forget(w);
+#undef DRAGGED
+}
+
 void sb_track(struct wnd *w, int bar, int x, int y)
 {
     struct geo g;
@@ -258,12 +379,14 @@ void sb_track(struct wnd *w, int bar, int x, int y)
     int part = part_at(&g, x, y), f = flags_of(w, bar);
     if (part < 0 || (part == SB_LINEUP && (f & ESB_DISABLE_LTUP)) || (part == SB_LINEDOWN && (f & ESB_DISABLE_RTDN)))
         return;
+    if (part == SB_THUMBTRACK) {
+        thumb_track(w, bar, &g, x, y);
+        return;
+    }
     pressed_w = w; pressed_bar = bar; pressed_part = part;
-    int grab = (g.vert ? y : x) - g.t0;
     s->nTrackPos = s->nPos;
     sb_paint(w, bar);
-    if (part != SB_THUMBTRACK)
-        notify(w, bar, part, 0);
+    notify(w, bar, part, 0);
     DWORD next = GetTickCount() + 400;
     for (;;) {
         int b = mouse_hold(&x, &y);
@@ -271,16 +394,7 @@ void sb_track(struct wnd *w, int bar, int x, int y)
             break;
         if (!(b & 1))
             break;
-        if (part == SB_THUMBTRACK) {
-            int track = g.len - 2 * g.arrow - (g.t1 - g.t0);
-            int v = (g.vert ? y : x) - grab - (g.a0 + g.arrow);
-            int pos = track > 0 ? s->nMin + scale(imax(imin(v, track), 0), range(s), track) : s->nPos;
-            if (pos != s->nTrackPos) {
-                s->nTrackPos = pos;
-                notify(w, bar, SB_THUMBTRACK, pos);
-                sb_paint(w, bar);
-            }
-        } else if ((int)(GetTickCount() - next) >= 0) {
+        if ((int)(GetTickCount() - next) >= 0) {
             geometry(w, bar, &g, s->nPos);
             int now = part_at(&g, x, y);
             if (now == part)
@@ -293,8 +407,6 @@ void sb_track(struct wnd *w, int bar, int x, int y)
     pressed_w = NULL; pressed_part = -1;
     if (!W(h))
         return;
-    if (part == SB_THUMBTRACK)
-        notify(w, bar, SB_THUMBPOSITION, s->nTrackPos);
     notify(w, bar, SB_ENDSCROLL, 0);
     sb_paint(w, bar);
 }
@@ -415,8 +527,7 @@ static BOOL bar_info(struct wnd *w, int bar, PSCROLLBARINFO p)
     }
     if (bar == SB_CTL && !(w->style & WS_VISIBLE))
         shown = 0;
-    SCROLLINFO *s = info(w, bar);
-    geometry(w, bar, &g, pressed_w == w && pressed_bar == bar && pressed_part == SB_THUMBTRACK ? s->nTrackPos : s->nPos);
+    geometry(w, bar, &g, info(w, bar)->nPos);      /* also while the thumb is dragged */
     p->rcScrollBar = g.r;
     p->dxyLineButton = g.arrow;
     p->xyThumbTop = g.t0 - g.a0;

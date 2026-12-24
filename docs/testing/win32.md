@@ -2373,12 +2373,15 @@ In tenths of a microsecond for one call, in QEMU without KVM (compare within a r
 
 GUITEST check 284 ([scrollbar.c](../../tests/guitest/scrollbar.c)) makes SCROLLBAR controls and windows with bars of many thicknesses, lengths,
 ranges and pages. It compares what `GetScrollBarInfo` says, the pixels along the bar and what a press at each place sends with
-Windows 98 SE: 684 records in 5 groups, all the same there. One group
+Windows 98 SE. It also drags the thumb: past the four borders where it goes back, while the program sets the position, the range or
+the page, cancels, lets the mouse go or destroys the window, and in list boxes, EDIT, a list view, a tree view and a combo box's list.
+All 777 records in 8 groups are the same there. One group
 has two other sizes of the system's bars. [The rules](../cleanroom/scroll-bars.md) and [what differs](../cleanroom/scroll-bars.md#what-differs-on-win98rw)
 have a page of their own. `make build/SCROLBAR.EXE` builds it alone; it is used like CCTEST.
 
 Before, the arrows of a control were as long as it is thick (on SE always `SM_CYVSCROLL`), the thumb without a page too. A thumb
-was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down.
+was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down. A dragged thumb
+stayed at the end of the track however far the mouse went, and the program heard of the press only when the thumb moved.
 
 #### Month calendar
 

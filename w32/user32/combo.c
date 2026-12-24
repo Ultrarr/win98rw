@@ -27,6 +27,7 @@ struct cb {
     int drop_w;                     /* CB_SETDROPPEDWIDTH */
     int dropped, focus, ext_ui;
     int opening;                    /* the button press that dropped the list is down */
+    int scrolling;                  /* the list's scroll bar has the mouse */
     int tracked;                    /* the item selected before the mouse moved over others, or NOT_TRACKED */
     int inner;                      /* the focus goes from the EDIT to the EDIT */
     int quiet;                      /* our own text change: no CBN_EDIT* */
@@ -456,9 +457,18 @@ int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res
                 track(w, l, x, y, 1);
         } else if (in_rect(&l->wr, sx, sy)) {
             HWND h = l->h;
+            HWND ch = w->h;
+            c->scrolling = 1;           /* the bar gives the mouse back when it is let go */
             sb_track(l, SB_VERT, sx, sy);
-            if (W(h) && c->dropped && GetCapture() != h)
-                SetCapture(h);
+            if (W(ch) != w || C(w) != c)
+                return 1;
+            c->scrolling = 0;
+            if (W(h) && c->dropped) {
+                if (!GetCapture())
+                    SetCapture(h);
+                else if (GetCapture() != h)     /* another window took it */
+                    close_up(w, 0);
+            }
         } else {                        /* the button (or the field that is one) closes, elsewhere cancels */
             RECT b;
             button_rect(w, &b);
@@ -475,7 +485,7 @@ int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res
         }
         return 1;
     case WM_CAPTURECHANGED:
-        if (c->dropped && (HWND)lp != l->h && (HWND)lp != w->h)
+        if (c->dropped && !c->scrolling && (HWND)lp != l->h && (HWND)lp != w->h)
             close_up(w, 0);
         return 1;
     }
