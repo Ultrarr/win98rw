@@ -882,12 +882,13 @@ static void run_command(void)
 
 static int overwrite;   /* 0 ask, 1 all, 2 skip existing */
 
-/* dst may be written over or is not there. A file's attributes go, so that
- * it can be; 0: it stays, or the user gave up (cancel). */
-static int may_write(const char *dst, DWORD attr)
+/* What became of a file or a folder; a folder has the worst of what is in it */
+enum { DONE, SKIPPED, NOT_REMOVED /* copied, but the source is still there */, FAILED };
+static DWORD remove_error;      /* why, for NOT_REMOVED */
+
+/* May the file dst be replaced? 0: it stays, or the user gave up (cancel) */
+static int may_replace(const char *dst)
 {
-    if (attr == 0xFFFFFFFF)
-        return 1;
     if (!overwrite) {
         char b[MAX_PATH + 512];
         wsprintfA(b, str(IDS_EXISTS), dst);
@@ -897,106 +898,274 @@ static int may_write(const char *dst, DWORD attr)
         default: cancel = 1; return 0;
         }
     }
-    if (overwrite == 2)
-        return 0;
-    SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
-    return 1;
+    return overwrite == 1;
 }
 
-static int copy_file(const char *src, const char *dst)
+/* A new empty file in the folder of path, for its new or its old contents */
+static int temp_beside(char *out, const char *path)
+{
+    char dir[MAX_PATH];
+    lcopy(dir, path, MAX_PATH);
+    *(char *)base_name(dir) = 0;
+    return GetTempFileNameA(dir, "FM", 0, out) != 0;
+}
+
+/* Renames from, a file on the same drive, to dst. A file dst steps aside
+ * first and goes only when the new one is in its place, else it comes back
+ * as it was. */
+static int put_file(const char *from, const char *dst)
+{
+    char old[MAX_PATH], name[MAX_PATH];
+    WIN32_FIND_DATAA fd;
+    DWORD e;
+    HANDLE h = FindFirstFileA(dst, &fd);
+
+    if (h == INVALID_HANDLE_VALUE)
+        return MoveFileA(from, dst);
+    FindClose(h);
+    /* its own long name, also when dst has the short one */
+    lcopy(name, dst, MAX_PATH);
+    *(char *)base_name(name) = 0;
+    if (lstrlenA(name) + lstrlenA(fd.cFileName) >= MAX_PATH) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    lstrcatA(name, fd.cFileName);
+    if (!temp_beside(old, dst) || !DeleteFileA(old) || !MoveFileA(name, old))
+        return 0;
+    if (MoveFileA(from, name)) {
+        SetFileAttributesA(old, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(old);
+        return 1;
+    }
+    e = GetLastError();
+    if (!MoveFileA(old, name))
+        error_box(IDS_ERR_RENAME, old);     /* so that the user finds it */
+    SetLastError(e);
+    return 0;
+}
+
+/* Deletes a file or an empty folder; one that stays keeps its attributes */
+static int remove_entry(const char *path, DWORD attr)
+{
+    int dir = attr & FILE_ATTRIBUTE_DIRECTORY;
+    int guarded = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+    DWORD e;
+
+    if (guarded)
+        SetFileAttributesA(path, dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL);
+    if (dir ? RemoveDirectoryA(path) : DeleteFileA(path))
+        return 1;
+    e = GetLastError();
+    if (guarded)
+        SetFileAttributesA(path, attr);
+    SetLastError(e);
+    return 0;
+}
+
+/* The sources a move between drives has copied, one path after another, a
+ * folder after what was in it. They go in the end, after one flush: a flush
+ * for each file would make a folder of small ones take many times as long. */
+static char *moved_list;
+static DWORD moved_len, moved_size;
+
+static int copied(const char *path, int move)
+{
+    DWORD n = (DWORD)lstrlenA(path) + 1;
+    if (!move)
+        return DONE;
+    if (moved_len + n > moved_size) {
+        char *p = xrealloc(moved_list, moved_size * 2 + 4096);
+        if (!p) {
+            remove_error = ERROR_NOT_ENOUGH_MEMORY;
+            return NOT_REMOVED;
+        }
+        moved_list = p;
+        moved_size = moved_size * 2 + 4096;
+    }
+    lstrcpyA(moved_list + moved_len, path);
+    moved_len += n;
+    return DONE;
+}
+
+/* Deletes them; result is what became of the copy to dst. All stay if the
+ * user stopped it or the copies did not reach the disk. */
+static int remove_moved(const char *dst, int result)
+{
+    char temp[MAX_PATH];
+    const char *p = moved_list;
+    HANDLE h;
+    DWORD e, copy_error = GetLastError();
+    int ok;
+
+    if (cancel || !moved_len)
+        return result;
+    /* the kernel flushes the whole disk with any file on it */
+    if (!temp_beside(temp, dst))
+        return FAILED;
+    h = CreateFileA(temp, GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
+    ok = h != INVALID_HANDLE_VALUE && FlushFileBuffers(h);
+    e = GetLastError();
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    DeleteFileA(temp);
+    if (!ok) {
+        SetLastError(e);
+        return FAILED;
+    }
+    for (; p < moved_list + moved_len && !cancel; p += lstrlenA(p) + 1) {
+        progress(str(IDS_DELETING), p);
+        if (!cancel && !remove_entry(p, GetFileAttributesA(p)) && result < NOT_REMOVED) {
+            remove_error = GetLastError();
+            result = NOT_REMOVED;
+        }
+    }
+    SetLastError(copy_error);
+    return result;
+}
+
+/* The whole of in to out, 0 with the error if not or if the user stops it */
+static int copy_data(HANDLE in, HANDLE out, const char *src)
 {
     static char *buf;
-    HANDLE in, out;
-    DWORD n, w, attr;
+    DWORD n, w;
     FILETIME c, a, m;
-    int ok = 1;
 
     if (!buf && !(buf = VirtualAlloc(0, 65536, MEM_COMMIT, PAGE_READWRITE)))
         return 0;
-    if (!may_write(dst, GetFileAttributesA(dst)))
-        return !cancel;
+    for (;;) {
+        if (!ReadFile(in, buf, 65536, &n, 0))
+            return 0;
+        if (!n)
+            break;
+        if (!WriteFile(out, buf, n, &w, 0))
+            return 0;
+        if (w != n) {
+            SetLastError(ERROR_DISK_FULL);
+            return 0;
+        }
+        if (n == 65536)
+            progress(str(IDS_COPYING), src);
+        if (cancel)
+            return 0;
+    }
+    if (GetFileTime(in, &c, &a, &m))
+        SetFileTime(out, &c, &a, &m);
+    return 1;
+}
+
+/* A file that exists is replaced only by a complete copy, made next to it */
+static int copy_file(const char *src, const char *dst, int move)
+{
+    char temp[MAX_PATH];
+    const char *target = dst;
+    HANDLE in, out;
+    DWORD e, attr = GetFileAttributesA(dst);
+    int ok, exists = attr != 0xFFFFFFFF;
+
+    if (exists && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_ALREADY_EXISTS);
+        return FAILED;
+    }
+    if (exists && !may_replace(dst))
+        return cancel ? FAILED : SKIPPED;
     progress(str(IDS_COPYING), src);
     in = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
                      FILE_FLAG_SEQUENTIAL_SCAN, 0);
     if (in == INVALID_HANDLE_VALUE)
-        return 0;
-    out = CreateFileA(dst, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
-                      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, 0);
-    if (out == INVALID_HANDLE_VALUE) {
-        CloseHandle(in);
-        return 0;
+        return FAILED;
+    if (exists) {
+        /* refused if a program uses dst, or if it is src by another path */
+        out = CreateFileA(dst, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
+        if (out != INVALID_HANDLE_VALUE) {
+            CloseHandle(out);
+            out = INVALID_HANDLE_VALUE;
+            if (temp_beside(temp, dst)) {
+                target = temp;
+                out = CreateFileA(temp, GENERIC_WRITE, 0, 0, CREATE_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, 0);
+            }
+        }
+    } else
+        out = CreateFileA(dst, GENERIC_WRITE, 0, 0, CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, 0);
+    ok = out != INVALID_HANDLE_VALUE && copy_data(in, out, src);
+    e = GetLastError();
+    if (out != INVALID_HANDLE_VALUE && !CloseHandle(out) && ok) {
+        ok = 0;
+        e = GetLastError();
     }
-    for (;;) {
-        if (!ReadFile(in, buf, 65536, &n, 0)) {
-            ok = 0;
-            break;
-        }
-        if (!n)
-            break;
-        if (!WriteFile(out, buf, n, &w, 0) || w != n) {
-            ok = 0;
-            break;
-        }
-        if (n == 65536)
-            progress(str(IDS_COPYING), src);
-        if (cancel) {
-            ok = 0;
-            break;
-        }
+    if (ok && exists && !put_file(temp, dst)) {
+        ok = 0;
+        e = GetLastError();
     }
-    if (ok && GetFileTime(in, &c, &a, &m))
-        SetFileTime(out, &c, &a, &m);
     CloseHandle(in);
-    CloseHandle(out);
     if (!ok) {
-        DWORD e = GetLastError();
-        DeleteFileA(dst);
+        /* ours: the temporary file, or dst if we made it */
+        if (target == temp || out != INVALID_HANDLE_VALUE)
+            DeleteFileA(target);
         SetLastError(e);
-        return 0;
+        return FAILED;
     }
     attr = GetFileAttributesA(src);
     if (attr != 0xFFFFFFFF)
-        SetFileAttributesA(dst, attr & ~FILE_ATTRIBUTE_DIRECTORY);
-    return 1;
+        SetFileAttributesA(dst, attr);
+    return copied(src, move);
 }
 
-static int copy_tree(const char *src, const char *dst)
+/* Copies a file or a folder. For a move it notes each source file that has
+ * its copy and each folder with nothing else in it: not what was skipped,
+ * failed or not seen, nor a folder above that. */
+static int copy_tree(const char *src, const char *dst, int move)
 {
     char mask[MAX_PATH], s[MAX_PATH], d[MAX_PATH];
     WIN32_FIND_DATAA fd;
     HANDLE h;
-    DWORD attr = GetFileAttributesA(src);
-    int ok = 1;
+    DWORD e, there, attr = GetFileAttributesA(src);
+    int result = DONE;
 
     if (attr == 0xFFFFFFFF)
-        return 0;
+        return FAILED;
     if (!(attr & FILE_ATTRIBUTE_DIRECTORY))
-        return copy_file(src, dst);
+        return copy_file(src, dst, move);
     progress(str(IDS_COPYING), src);
-    if (!CreateDirectoryA(dst, 0) && GetFileAttributesA(dst) == 0xFFFFFFFF)
-        return 0;
+    if (!CreateDirectoryA(dst, 0)) {
+        e = GetLastError();
+        there = GetFileAttributesA(dst);
+        if (there == 0xFFFFFFFF || !(there & FILE_ATTRIBUTE_DIRECTORY)) {
+            SetLastError(e);
+            return FAILED;
+        }
+    }
     if (!join(mask, src, "*.*"))
-        return 0;
+        return FAILED;
     h = FindFirstFileA(mask, &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return 1;
-    do {
-        if (is_dots(fd.cFileName))
-            continue;
-        if (!join(s, src, fd.cFileName) || !join(d, dst, fd.cFileName)) {
-            ok = 0;
-            break;
-        }
-        if (!copy_tree(s, d)) {
-            if (!cancel)
-                error_box(IDS_ERR_COPY, s);
-            ok = 0;
-        }
-    } while (!cancel && FindNextFileA(h, &fd));
-    FindClose(h);
-    if (ok)
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            int r = FAILED;
+            if (is_dots(fd.cFileName))
+                continue;
+            if (join(s, src, fd.cFileName) && join(d, dst, fd.cFileName)) {
+                r = copy_tree(s, d, move);
+                if (r == FAILED && !cancel)
+                    error_box(IDS_ERR_COPY, s);
+            }
+            if (r > result)
+                result = r;
+        } while (!cancel && FindNextFileA(h, &fd));
+        e = GetLastError();
+        FindClose(h);
+    } else
+        e = GetLastError() == ERROR_FILE_NOT_FOUND ? ERROR_NO_MORE_FILES : GetLastError();
+    if (cancel)
+        return FAILED;
+    if (e != ERROR_NO_MORE_FILES) {     /* the rest of the folder was not read */
+        SetLastError(e);
+        return FAILED;
+    }
+    if (result != FAILED)
         SetFileAttributesA(dst, attr);
-    return ok && !cancel;
+    return result == DONE ? copied(src, move) : result;
 }
 
 static int delete_tree(const char *path)
@@ -1010,11 +1179,8 @@ static int delete_tree(const char *path)
     if (attr == 0xFFFFFFFF)
         return 0;
     progress(str(IDS_DELETING), path);
-    if (attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
-        SetFileAttributesA(path, attr & FILE_ATTRIBUTE_DIRECTORY ? FILE_ATTRIBUTE_DIRECTORY
-                                                                   : FILE_ATTRIBUTE_NORMAL);
     if (!(attr & FILE_ATTRIBUTE_DIRECTORY))
-        return DeleteFileA(path);
+        return remove_entry(path, attr);
     if (!join(mask, path, "*.*"))
         return 0;
     h = FindFirstFileA(mask, &fd);
@@ -1029,7 +1195,7 @@ static int delete_tree(const char *path)
         } while (!cancel && FindNextFileA(h, &fd));
         FindClose(h);
     }
-    return ok && !cancel && RemoveDirectoryA(path);
+    return ok && !cancel && remove_entry(path, attr);
 }
 
 /* Is b inside a (or a itself)? */
@@ -1067,6 +1233,7 @@ static void begin_op(void)
     busy = 1;
     cancel = 0;
     overwrite = 0;
+    remove_error = 0;
 }
 
 static void end_op(void)
@@ -1104,7 +1271,7 @@ static void copy_move_list(int move, const int *list, int n)
     begin_op();
     for (i = 0; i < n && !cancel; i++) {
         ENTRY *e = &p->e[list[i]];
-        int ok;
+        int r;
         if (!join(s, p->path, NAME(p, list[i])))
             continue;
         if (!into)
@@ -1119,21 +1286,30 @@ static void copy_move_list(int move, const int *list, int n)
             continue;
         }
         if (move) {
+            int other_drive = lupper(s[0]) != lupper(d[0]);
             DWORD ta = GetFileAttributesA(d);
             progress(str(IDS_MOVING), s);
-            if (ta != 0xFFFFFFFF && !((ta | e->attr) & FILE_ATTRIBUTE_DIRECTORY)) {
-                if (!may_write(d, ta))
+            if (!other_drive && ta != 0xFFFFFFFF && !((ta | e->attr) & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (!may_replace(d))
                     continue;
-                DeleteFileA(d);
-            }
-            ok = MoveFileA(s, d);
-            if (!ok && lupper(s[0]) != lupper(d[0]))
-                ok = copy_tree(s, d) && delete_tree(s);
+                r = put_file(s, d) ? DONE : FAILED;
+            } else if (MoveFileA(s, d))
+                r = DONE;
+            else if (other_drive) {
+                moved_len = 0;
+                r = copy_tree(s, d, 1);
+                r = remove_moved(d, r);
+            } else
+                r = FAILED;
         } else
-            ok = copy_tree(s, d);
-        if (ok)
+            r = copy_tree(s, d, 0);
+        if (r == DONE)
             e->mark = 0;
-        else if (!cancel)
+        else if (r == NOT_REMOVED) {
+            SetLastError(remove_error);
+            error_box(IDS_ERR_DELETE, s);
+            remove_error = 0;
+        } else if (r == FAILED && !cancel)
             error_box(move ? IDS_ERR_MOVE : IDS_ERR_COPY, s);
     }
     end_op();

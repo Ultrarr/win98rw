@@ -395,7 +395,7 @@ static void do_crc(u8 seq, const u8 __far *p, u16 n)
 {
     char path[80];
     int h;
-    unsigned got;
+    unsigned got, e;
     u32 c = 0, size = 0, s2;
     u16 d, t;
     if (!str_at(p, n, 0, path, sizeof path))
@@ -403,10 +403,15 @@ static void do_crc(u8 seq, const u8 __far *p, u16 n)
     upper(path);
     if (_dos_open(path, 0, &h))
         { fail(seq, 2); return; }
-    while (!_dos_read(h, fbuf, 16384, &got) && got) {
+    do {
+        e = _dos_read(h, fbuf, 16384, &got);
+        if (e) {
+            _dos_close(h);
+            { fail(seq, e); return; }    /* not the CRC of the part before it */
+        }
         c = crc32(c, fbuf, got);
         size += got;
-    }
+    } while (got);
     _dos_close(h);
     if (strlen(path) < sizeof ents[0].path && stamp(path, &s2, &d, &t))
         put_ent(path, size, c, d, t);

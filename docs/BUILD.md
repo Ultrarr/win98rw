@@ -52,7 +52,7 @@ Use `make check-NAME` with any of the following names.
 |---|---|---|
 | System | `kernel`, `registry`, `drivers` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration and driver installation |
 | Graphics and media | `gdi32`, `ddraw`, `sound`, `input`, `mpeg` | Banks, pixel loops, chip models, rectangular video heaps, audio mixing, joysticks and decoders |
-| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls` | Benchmark and VxD logs, CI summaries, [Control Panel options](SETTINGS.md#adding-a-switch), VxD services and code page tables |
+| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls`, `link` | Benchmark and VxD logs, CI summaries, [Control Panel options](SETTINGS.md#adding-a-switch), VxD services, code page tables and the [serial link's file transfers](W98LINK.md#tests) |
 
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
@@ -97,10 +97,11 @@ Success requires the expected markers and emulator exit status.
 | `test-shell` | Driver setup, CONTROL, SHELL, APPTEST and [Device Manager across five boots](testing/drivers.md#h06-driver-update-and-reboot) |
 | `test-serial` | SERTEST, W98AGENT and SERDOS with a host peer, plus the restart and sync tests on Pentium III |
 | `test-wininit` | [WININIT.INI](cleanroom/wininit.md#tests): files replaced and deleted before the kernel starts |
+| `test-fm` | FMTEST: [FM's copy and move](testing/shell.md#fm-copy-and-move-failures) between two disks, with failures; nothing may be lost |
 | `test-setup` | the [setup medium](SETUP.md#tests) on small disks, from CD and USB, up to the desktop |
 
-`test-wininit` is available locally and runs in the `main` group. It has
-no separate entry in the Focused workflow or in `make help`.
+`test-wininit` and `test-fm` are available locally and run in the `main`
+group. They have no separate entry in the Focused workflow.
 Select another suite and CPU in **Actions → Focused → Run workflow** for a
 [single CI run](STRUCTURE.md#ci). The suite `main` there is the integration
 runner's main group instead, with **repeat** boots of each profile and
