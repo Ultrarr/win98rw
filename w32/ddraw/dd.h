@@ -109,6 +109,7 @@ extern struct dd_driver hel;
  * in what its hardware does and leaves the rest to the HEL's callbacks. */
 extern struct dd_driver *ddrv;
 extern DWORD dd_creation;               /* shared DDCREATE_* selection, zero for both */
+void dd_no_hardware(void);              /* the HEL alone where the installed driver has no HAL */
 extern DDHALMODEINFO dd_mode;           /* mode reported to the current session */
 extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
 extern struct w98rw_disp disp;          /* the mode on the screen */
@@ -143,6 +144,7 @@ DWORD agp_total(void);
 DWORD agp_free_bytes(void);
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
 int native_active(void);                /* the driver's heap is on screen */
+int native_connected(void);             /* the display driver has a HAL, usable in this mode or not */
 int native_overlays(void);              /* driver owns overlay storage and callbacks */
 void native_resume(void);
 void hal_init(void);                    /* hal.c: the chip driver, if GDI32 has an accelerator */
