@@ -63,29 +63,15 @@ static void file_name(char *s)
  * program, the whole line if it is a file, else up to the first blank */
 static void split_cmd(const char *cmd, char *prog, char *args)
 {
-    prog[0] = args[0] = 0;
     while (*cmd == ' ')
         cmd++;
-    if (*cmd == '"') {
-        const char *e = strchr(cmd + 1, '"');
-        unsigned n = e ? (unsigned)(e - cmd - 1) : strlen(cmd + 1);
-        if (n >= MAX_PATH)
-            n = MAX_PATH - 1;
-        memcpy(prog, cmd + 1, n);
-        prog[n] = 0;
-        cmd = e ? e + 1 : cmd + 1 + n;
-    } else if (GetFileAttributesA(cmd) != INVALID_FILE_ATTRIBUTES) {
-        lstrcpynA(prog, cmd, MAX_PATH);
-        cmd += strlen(cmd);
-    } else {
-        const char *e = strchr(cmd, ' ');
-        unsigned n = e ? (unsigned)(e - cmd) : strlen(cmd);
-        if (n >= MAX_PATH)
-            n = MAX_PATH - 1;
-        memcpy(prog, cmd, n);
-        prog[n] = 0;
-        cmd += n;
-    }
+    char end = *cmd == '"' ? '"' : GetFileAttributesA(cmd) != INVALID_FILE_ATTRIBUTES ? 0 : ' ';
+    cmd += end == '"';
+    const char *e = strchr(cmd, end);
+    unsigned n = e ? (unsigned)(e - cmd) : strlen(cmd);
+    lstrcpynA(prog, cmd, n < MAX_PATH ? (int)n + 1 : MAX_PATH);
+    cmd += n;
+    cmd += end == '"' && e;
     while (*cmd == ' ')
         cmd++;
     lstrcpynA(args, cmd, MAX_PATH);

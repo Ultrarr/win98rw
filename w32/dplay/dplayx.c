@@ -11,8 +11,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #define COBJMACROS
-#include "../lib/mini.h"
-#include <objbase.h>
+#include "dpcom.h"
 #include <dplay.h>
 #include <dplobby.h>
 #include <stddef.h>
@@ -32,16 +31,6 @@ struct dpobj {
     LONG ref;
 };
 
-static LONG objects;
-
-#define A0 void *t
-#define A1 A0, DWORD a
-#define A2 A1, DWORD b
-#define A3 A2, DWORD c
-#define A4 A3, DWORD d
-#define A5 A4, DWORD e
-#define A6 A5, DWORD f
-#define A9 A6, DWORD g, DWORD h, DWORD i
 #define RET(name, args, hr) static HRESULT WINAPI name(args) { return hr; }
 
 RET(uninit1, A1, DPERR_UNINITIALIZED)
@@ -302,46 +291,25 @@ EXPORT HRESULT WINAPI DirectPlayLobbyCreateW(LPGUID sp, LPDIRECTPLAYLOBBY *out, 
 
 /* ------------------------------------------------------------------ COM */
 
-struct factory {
-    const void *const *vt;
-    int lobby;                  /* what it makes */
-};
-
-static HRESULT WINAPI f_qi(void *t, REFIID r, void **out)
+static HRESULT make_dp(REFIID r, void **out)
 {
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IClassFactory)) {
-        *out = t;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static LONG locks;
-static ULONG WINAPI f_addref(void *t) { return 2; }
-static ULONG WINAPI f_release(void *t) { return 1; }
-static HRESULT WINAPI f_create(void *t, IUnknown *outer, REFIID r, void **out)
-{
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
-    int lobby = ((struct factory *)t)->lobby;
-    struct dpobj *o = lobby ? new_obj(lob_vt, NULL) : new_obj(dp1_vt, dp_vt);
+    struct dpobj *o = new_obj(dp1_vt, dp_vt);
     if (!o)
         return E_OUTOFMEMORY;
-    HRESULT hr = lobby ? lob_qi(&o->face1, r, out) : dp_query(o, r, out);
+    HRESULT hr = dp_query(o, r, out);
     release(o);
     return hr;
 }
-static HRESULT WINAPI f_lock(void *t, BOOL l)
+static HRESULT make_lobby(REFIID r, void **out)
 {
-    if (l)
-        InterlockedIncrement(&locks);
-    else
-        InterlockedDecrement(&locks);
-    return S_OK;
+    struct dpobj *o = new_obj(lob_vt, NULL);
+    if (!o)
+        return E_OUTOFMEMORY;
+    HRESULT hr = lob_qi(&o->face1, r, out);
+    release(o);
+    return hr;
 }
-static const void *const fac_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
-static struct factory fac_dp = { fac_vt, 0 }, fac_lobby = { fac_vt, 1 };
+static struct factory fac_dp = { fac_vt, make_dp }, fac_lobby = { fac_vt, make_lobby };
 
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *out)
 {
@@ -354,7 +322,3 @@ EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *out)
         return f_qi(&fac_lobby, r, out);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects || locks ? S_FALSE : S_OK; }
-
-BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

@@ -65,6 +65,8 @@ struct app {
     int requests;                   /* a recipient of dialing requests */
 };
 enum { LINE, PHONE };
+/* the same error of a line or a phone */
+#define ERR(name) ((LONG)(kind == LINE ? LINEERR_##name : PHONEERR_##name))
 static struct app *apps[2];
 static CRITICAL_SECTION lock;
 
@@ -82,7 +84,7 @@ static LONG app_new(int kind, HANDLE *out, HANDLE event)
 {
     struct app *a = mem_alloc(sizeof *a);
     if (!a)
-        return (LONG)(kind == LINE ? LINEERR_NOMEM : PHONEERR_NOMEM);
+        return ERR(NOMEM);
     a->event = event;
     EnterCriticalSection(&lock);
     a->next = apps[kind];
@@ -100,7 +102,7 @@ static LONG phone_error(DWORD e) { return (LONG)(apps[PHONE] ? e : PHONEERR_UNIN
 static LONG app_error(int kind, HANDLE h, DWORD e)
 {
     if (!app_find(kind, h))
-        e = kind == LINE ? LINEERR_INVALAPPHANDLE : PHONEERR_INVALAPPHANDLE;
+        e = (DWORD)ERR(INVALAPPHANDLE);
     return kind == LINE ? line_error(e) : phone_error(e);
 }
 
@@ -108,9 +110,9 @@ static LONG initialize(int kind, HANDLE *out, HINSTANCE inst, void *cb, DWORD *n
 {
     char name[MAX_PATH];
     if (!cb)
-        return (LONG)(kind == LINE ? LINEERR_INVALPOINTER : PHONEERR_INVALPOINTER);
+        return ERR(INVALPOINTER);
     if (inst && !GetModuleFileNameA(inst, name, sizeof name))
-        return (LONG)(kind == LINE ? LINEERR_INVALPARAM : PHONEERR_INVALPARAM);
+        return ERR(INVALPARAM);
     LONG r = app_new(kind, out, NULL);
     if (!r && n)
         *n = 0;
@@ -120,19 +122,18 @@ static LONG initialize(int kind, HANDLE *out, HINSTANCE inst, void *cb, DWORD *n
 /* Version 2.0 is what Windows 98 SE speaks: anything newer gets that */
 static LONG initialize_ex(int kind, HANDLE *out, HINSTANCE inst, void *cb, DWORD *n, DWORD *ver, struct init_ex *p)
 {
-    int line = kind == LINE;
     if (ver && *ver < 0x20000)
-        return (LONG)(line ? LINEERR_INCOMPATIBLEAPIVERSION : PHONEERR_INCOMPATIBLEAPIVERSION);
+        return ERR(INCOMPATIBLEAPIVERSION);
     if (p && p->total < sizeof *p)
-        return (LONG)(line ? LINEERR_STRUCTURETOOSMALL : PHONEERR_STRUCTURETOOSMALL);
+        return ERR(STRUCTURETOOSMALL);
     DWORD how = p ? p->options & 3 : OPT_WINDOW;
     if (how == OPT_PORT)            /* no completion ports on Windows 98 */
-        return (LONG)(line ? LINEERR_INVALFEATURE : PHONEERR_OPERATIONUNAVAIL);
+        return (LONG)(kind == LINE ? LINEERR_INVALFEATURE : PHONEERR_OPERATIONUNAVAIL);
     HANDLE event = NULL;
     LONG r;
     if (how == OPT_EVENT) {
         if (!(event = CreateEventA(NULL, TRUE, FALSE, NULL)))
-            return (LONG)(line ? LINEERR_NOMEM : PHONEERR_NOMEM);
+            return ERR(NOMEM);
         r = app_new(kind, out, event);
         if (r)
             CloseHandle(event);
@@ -180,8 +181,8 @@ static LONG get_message(int kind, HANDLE h, DWORD ms)
         WaitForSingleObject(a->event, ms);
     a = app_find(kind, h);
     if (!a || !a->event)
-        return (LONG)(kind == LINE ? LINEERR_INVALAPPHANDLE : PHONEERR_INVALAPPHANDLE);
-    return (LONG)(kind == LINE ? LINEERR_OPERATIONFAILED : PHONEERR_OPERATIONFAILED);
+        return ERR(INVALAPPHANDLE);
+    return ERR(OPERATIONFAILED);
 }
 
 EXPORT LONG WINAPI lineInitialize(HANDLE *a, HINSTANCE i, void *cb, LPCSTR name, DWORD *n) { return initialize(LINE, a, i, cb, n); }
