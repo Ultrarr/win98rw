@@ -5061,7 +5061,7 @@ At 8 bits that stretch takes 114 µs (main 136, SE 126). Milliseconds for 600×4
 
 ### Small pictures under pattern brushes
 
-What the section above left: 8-bit pictures of 16×16 under a raster operation and a brush that repeats after 8 pixels ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)).
+What the section above left: 8-bit pictures of 16×16 under a raster operation and a brush that repeats after 8 pixels ([#767](https://github.com/Ultrarr/win98rw/pull/767)).
 Same machine and probe (`OUT8 DEPTH o`), 24 December 2026, main `7617b46` and the change, [all numbers](bench/pattern-fills.json). Microseconds for one call into a DIB section:
 
 | 16×16 | 16 bits, main | Now | SE | 24 bits, main | Now | SE | 32 bits, main | Now | SE |
