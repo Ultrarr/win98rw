@@ -24,6 +24,8 @@
 #define EXPORT __declspec(dllexport)
 typedef unsigned int u32;
 
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
 /* ------------------------------------------------- the kernel's API */
 
 /* the registry calls of the vendor API (kernel/regapi.c):
@@ -43,9 +45,6 @@ static LONG kcall(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6
 
 /* ------------------------------------------------------ saving hives */
 
-static void copy(char *d, const char *s) { while ((*d++ = *s++)) ; }
-static unsigned slen(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
-
 static BOOL write_file(const char *path, const void *buf, DWORD n)
 {
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -60,26 +59,22 @@ static BOOL write_file(const char *path, const void *buf, DWORD n)
 
 static void plain(const char *path)  /* Windows 98 marks its hives read-only */
 {
-    static BOOL (WINAPI *set_attr)(LPCSTR, DWORD);
-    static int looked;
-    if (!looked) {
-        looked = 1;
-        set_attr = (BOOL (WINAPI *)(LPCSTR, DWORD))(void *)GetProcAddress(GetModuleHandleA("KERNEL32"), "SetFileAttributesA");
-    }
-    if (set_attr)
-        set_attr(path, FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);
+}
+
+/* a file in the registry's directory (at most 127 characters) */
+static char *hive_file(char *p, const char *dir, const char *name, const char *ext)
+{
+    return lstrcatA(lstrcatA(lstrcpyA(p, dir), name), ext);
 }
 
 static LONG save_hive(const char *dir, u32 hive)
 {
-    static const char *const base[2] = { "SYSTEM", "USER" };
+    const char *name = hive ? "USER" : "SYSTEM";
     char tmp[160], dat[160], old[160];
-    unsigned n = slen(dir);
-    if (n + 12 > sizeof tmp)
-        return ERROR_BADDB;
-    copy(tmp, dir); copy(tmp + n, base[hive]); copy(tmp + n + slen(base[hive]), ".$$$");
-    copy(dat, dir); copy(dat + n, base[hive]); copy(dat + n + slen(base[hive]), ".DAT");
-    copy(old, dir); copy(old + n, base[hive]); copy(old + n + slen(base[hive]), ".DA0");
+    hive_file(tmp, dir, name, ".$$$");
+    hive_file(dat, dir, name, ".DAT");
+    hive_file(old, dir, name, ".DA0");
     DWORD len = 0;
     LONG r = K(W98RW_REG_HIVE_IMAGE, hive, 0, &len);
     if (r)
@@ -127,12 +122,7 @@ static LONG save_changed(void)
                 r2 = e;
             else if (h == 0) {      /* SYSTEM.REG was imported into the hive */
                 char p[160];
-                unsigned n = slen(dir);
-                if (n + 11 < sizeof p) {
-                    copy(p, dir);
-                    copy(p + n, "SYSTEM.REG");
-                    DeleteFileA(p);
-                }
+                DeleteFileA(hive_file(p, dir, "SYSTEM", ".REG"));
             }
         }
     return r2;
@@ -147,21 +137,26 @@ static LONG save_changed(void)
 static int changed, saving, failed;
 static DWORD changed_at, first_at, failed_at;   /* the last change, the first one not written */
 
+static LONG save(void)
+{
+    changed = 0;
+    LONG r = save_changed();
+    failed = r != ERROR_SUCCESS;
+    if (failed) {
+        failed_at = GetTickCount();
+        if (!changed)
+            first_at = changed_at = failed_at;
+        changed = 1;
+    }
+    return r;
+}
+
 static void save_now(void)
 {
     if (saving)
         return;
     saving = 1;
-    changed = 0;
-    if (save_changed()) {
-        if (!changed)
-            first_at = changed_at = GetTickCount();
-        changed = 1;
-        failed = 1;
-        failed_at = GetTickCount();
-    } else {
-        failed = 0;
-    }
+    save();
     saving = 0;
 }
 
@@ -198,7 +193,6 @@ static void WINAPI idle_save(void)
 /* KERNEL32 calls this in every shared DLL when a process ends */
 EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
 {
-    (void)pid;
     if (changed)
         save_now();
 }
@@ -239,7 +233,6 @@ EXPORT LONG WINAPI RegOpenKeyA(HKEY k, LPCSTR sub, PHKEY out)
 
 EXPORT LONG WINAPI RegOpenKeyExA(HKEY k, LPCSTR sub, DWORD opt, REGSAM sam, PHKEY out)
 {
-    (void)opt; (void)sam;
     return RegOpenKeyA(k, sub, out);
 }
 
@@ -254,7 +247,6 @@ EXPORT LONG WINAPI RegCreateKeyA(HKEY k, LPCSTR sub, PHKEY out)
 EXPORT LONG WINAPI RegCreateKeyExA(HKEY k, LPCSTR sub, DWORD res, LPSTR cls, DWORD opt, REGSAM sam,
                                     LPSECURITY_ATTRIBUTES sa, PHKEY out, LPDWORD disp)
 {
-    (void)res; (void)cls; (void)opt; (void)sam; (void)sa;
     if (!out)
         return ERROR_INVALID_PARAMETER;
     LONG r = RegOpenKeyA(k, sub, out);
@@ -292,12 +284,11 @@ EXPORT LONG WINAPI RegEnumKeyA(HKEY k, DWORD i, LPSTR name, DWORD cch)
 EXPORT LONG WINAPI RegEnumKeyExA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWORD res, LPSTR cls,
                                   LPDWORD ccls, PFILETIME ft)
 {
-    (void)res;
     if (!name || !cch)
         return ERROR_INVALID_PARAMETER;
     LONG r = K(VMM_REG_ENUM_KEY, k, i, name, *cch);
     if (r == ERROR_SUCCESS)
-        *cch = slen(name);
+        *cch = (DWORD)lstrlenA(name);
     if (cls && ccls && *ccls)
         cls[0] = 0;
     if (ccls)
@@ -310,7 +301,6 @@ EXPORT LONG WINAPI RegEnumKeyExA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWO
 EXPORT LONG WINAPI RegEnumValueA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWORD res, LPDWORD type,
                                   LPBYTE data, LPDWORD cb)
 {
-    (void)res;
     if (!name || !cch || (data && !cb))
         return ERROR_INVALID_PARAMETER;
     return K(VMM_REG_ENUM_VALUE, k, i, name, cch, 0, type, data, cb);
@@ -323,7 +313,6 @@ EXPORT LONG WINAPI RegQueryValueA(HKEY k, LPCSTR sub, LPSTR data, PLONG cb)
 
 EXPORT LONG WINAPI RegQueryValueExA(HKEY k, LPCSTR name, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb)
 {
-    (void)res;
     if (data && !cb)
         return ERROR_INVALID_PARAMETER;
     return K(VMM_REG_QUERY_VALUE_EX, k, name ? name : "", 0, type, data, cb);
@@ -338,7 +327,6 @@ EXPORT LONG WINAPI RegSetValueA(HKEY k, LPCSTR sub, DWORD type, LPCSTR data, DWO
 
 EXPORT LONG WINAPI RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb)
 {
-    (void)res;
     if (cb && !data)
         return ERROR_INVALID_PARAMETER;
     return wrote(K(VMM_REG_SET_VALUE_EX, k, name ? name : "", 0, type, data, cb));
@@ -348,27 +336,17 @@ EXPORT LONG WINAPI RegQueryInfoKeyA(HKEY k, LPSTR cls, LPDWORD ccls, LPDWORD res
                                      LPDWORD maxsub, LPDWORD maxcls, LPDWORD values, LPDWORD maxvname,
                                      LPDWORD maxvdata, LPDWORD secdesc, PFILETIME ft)
 {
-    (void)res;
     return K(VMM_REG_QUERY_INFO_KEY, k, cls, ccls, 0, subkeys, maxsub, maxcls, values, maxvname, maxvdata, secdesc, ft);
 }
 
 EXPORT LONG WINAPI RegFlushKey(HKEY k)
 {
     LONG r = K(VMM_REG_FLUSH_KEY, k);
-    if (r)
-        return r;
-    changed = 0;
-    r = save_changed();
-    if (r)
-        changed = 1, first_at = changed_at = GetTickCount();
-    else
-        failed = 0;
-    return r;
+    return r ? r : save();
 }
 
 EXPORT LONG WINAPI RegNotifyChangeKeyValue(HKEY k, BOOL sub, DWORD filter, HANDLE ev, BOOL async)
 {
-    (void)k; (void)sub; (void)filter; (void)ev; (void)async;
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
@@ -381,8 +359,6 @@ EXPORT LONG WINAPI RegConnectRegistryA(LPCSTR machine, HKEY k, PHKEY out)
 
 /* Unicode registry: not on Windows 98 */
 #define NOT_ON_9X(name, ...) EXPORT LONG WINAPI name(__VA_ARGS__) { return ERROR_CALL_NOT_IMPLEMENTED; }
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-parameter"
 NOT_ON_9X(RegOpenKeyW, HKEY k, LPCWSTR s, PHKEY o)
 NOT_ON_9X(RegOpenKeyExW, HKEY k, LPCWSTR s, DWORD a, REGSAM b, PHKEY o)
 NOT_ON_9X(RegCreateKeyW, HKEY k, LPCWSTR s, PHKEY o)
@@ -397,9 +373,14 @@ NOT_ON_9X(RegQueryValueExW, HKEY k, LPCWSTR n, LPDWORD r, LPDWORD t, LPBYTE d, L
 NOT_ON_9X(RegSetValueW, HKEY k, LPCWSTR s, DWORD t, LPCWSTR d, DWORD c)
 NOT_ON_9X(RegSetValueExW, HKEY k, LPCWSTR n, DWORD r, DWORD t, const BYTE *d, DWORD c)
 NOT_ON_9X(RegQueryInfoKeyW, HKEY k, LPWSTR c, LPDWORD a, LPDWORD r, LPDWORD b, LPDWORD d, LPDWORD e, LPDWORD f, LPDWORD g, LPDWORD h, LPDWORD i, PFILETIME j)
-#pragma GCC diagnostic pop
 
 /* ------------------------------------------------------------- other */
+
+static BOOL fail(DWORD e)
+{
+    SetLastError(e);
+    return FALSE;
+}
 
 EXPORT BOOL WINAPI GetUserNameA(LPSTR buf, LPDWORD n)
 {
@@ -409,18 +390,17 @@ EXPORT BOOL WINAPI GetUserNameA(LPSTR buf, LPDWORD n)
     if (RegOpenKeyA(HKEY_LOCAL_MACHINE, "Network\\Logon", &k) == ERROR_SUCCESS) {
         if (RegQueryValueExA(k, "username", NULL, &type, (BYTE *)name, &len) != ERROR_SUCCESS ||
             type != REG_SZ || !name[0])
-            copy(name, "User");
+            lstrcpyA(name, "User");
         RegCloseKey(k);
     }
     name[sizeof name - 1] = 0;
-    DWORD need = slen(name) + 1;
+    DWORD need = (DWORD)lstrlenA(name) + 1;
     if (!buf || !n || *n < need) {
         if (n)
             *n = need;
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
+        return fail(ERROR_INSUFFICIENT_BUFFER);
     }
-    copy(buf, name);
+    lstrcpyA(buf, name);
     *n = need;
     return TRUE;
 }
@@ -430,10 +410,8 @@ EXPORT BOOL WINAPI GetUserNameA(LPSTR buf, LPDWORD n)
  * builds one for its uninstaller log and gives up if it cannot. */
 EXPORT BOOL WINAPI InitializeSecurityDescriptor(PSECURITY_DESCRIPTOR d, DWORD rev)
 {
-    if (!d || rev != SECURITY_DESCRIPTOR_REVISION) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!d || rev != SECURITY_DESCRIPTOR_REVISION)
+        return fail(ERROR_INVALID_PARAMETER);
     SECURITY_DESCRIPTOR z = { .Revision = SECURITY_DESCRIPTOR_REVISION };
     *(SECURITY_DESCRIPTOR *)d = z;
     return TRUE;
@@ -447,12 +425,8 @@ EXPORT BOOL WINAPI IsValidSecurityDescriptor(PSECURITY_DESCRIPTOR d)
 static SECURITY_DESCRIPTOR *sd_abs(PSECURITY_DESCRIPTOR d)
 {
     SECURITY_DESCRIPTOR *s = d;
-    if (!IsValidSecurityDescriptor(d)) {
-        SetLastError(ERROR_INVALID_SECURITY_DESCR);
-        return NULL;
-    }
-    if (s->Control & SE_SELF_RELATIVE) {
-        SetLastError(ERROR_INVALID_SECURITY_DESCR);
+    if (!IsValidSecurityDescriptor(d) || (s->Control & SE_SELF_RELATIVE)) {
+        fail(ERROR_INVALID_SECURITY_DESCR);
         return NULL;
     }
     return s;
@@ -470,30 +444,22 @@ EXPORT BOOL WINAPI SetSecurityDescriptorDacl(PSECURITY_DESCRIPTOR d, BOOL presen
     return TRUE;
 }
 
-EXPORT BOOL WINAPI SetSecurityDescriptorOwner(PSECURITY_DESCRIPTOR d, PSID o, BOOL def)
-{
-    SECURITY_DESCRIPTOR *s = sd_abs(d);
-    if (!s)
-        return FALSE;
-    s->Owner = o;
-    s->Control = (s->Control & ~SE_OWNER_DEFAULTED) | (def ? SE_OWNER_DEFAULTED : 0);
-    return TRUE;
-}
-
-EXPORT BOOL WINAPI SetSecurityDescriptorGroup(PSECURITY_DESCRIPTOR d, PSID g, BOOL def)
-{
-    SECURITY_DESCRIPTOR *s = sd_abs(d);
-    if (!s)
-        return FALSE;
-    s->Group = g;
-    s->Control = (s->Control & ~SE_GROUP_DEFAULTED) | (def ? SE_GROUP_DEFAULTED : 0);
-    return TRUE;
-}
+#define SD_SID(name, field, defaulted)                                    \
+    EXPORT BOOL WINAPI name(PSECURITY_DESCRIPTOR d, PSID sid, BOOL def)    \
+    {                                                                      \
+        SECURITY_DESCRIPTOR *s = sd_abs(d);                                \
+        if (!s)                                                            \
+            return FALSE;                                                  \
+        s->field = sid;                                                    \
+        s->Control = (s->Control & ~defaulted) | (def ? defaulted : 0);    \
+        return TRUE;                                                       \
+    }
+SD_SID(SetSecurityDescriptorOwner, Owner, SE_OWNER_DEFAULTED)
+SD_SID(SetSecurityDescriptorGroup, Group, SE_GROUP_DEFAULTED)
 
 /* NT security: not on Windows 98 */
-#define NT_ONLY(name, ...) EXPORT BOOL WINAPI name(__VA_ARGS__) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-parameter"
+#define ABSENT(ret, name, ...) EXPORT ret WINAPI name(__VA_ARGS__) { return (ret)fail(ERROR_CALL_NOT_IMPLEMENTED); }
+#define NT_ONLY(name, ...) ABSENT(BOOL, name, __VA_ARGS__)
 NT_ONLY(OpenProcessToken, HANDLE p, DWORD a, PHANDLE t)
 NT_ONLY(OpenThreadToken, HANDLE p, DWORD a, BOOL s, PHANDLE t)
 NT_ONLY(LookupPrivilegeValueA, LPCSTR s, LPCSTR n, PLUID l)
@@ -523,43 +489,27 @@ NT_ONLY(SetFileSecurityA, LPCSTR f, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR
 NT_ONLY(SetFileSecurityW, LPCWSTR f, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d)
 NT_ONLY(LookupAccountNameA, LPCSTR s, LPCSTR n, PSID sid, LPDWORD sn, LPSTR d, LPDWORD dn, PSID_NAME_USE u)
 NT_ONLY(LookupAccountSidW, LPCWSTR s, PSID sid, LPWSTR n, LPDWORD nn, LPWSTR d, LPDWORD dn, PSID_NAME_USE u)
-#pragma GCC diagnostic pop
 
-EXPORT PVOID WINAPI FreeSid(PSID s) { (void)s; return NULL; }
-EXPORT DWORD WINAPI GetLengthSid(PSID s) { (void)s; SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
-EXPORT DWORD WINAPI GetSidLengthRequired(UCHAR n) { (void)n; SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
-EXPORT PUCHAR WINAPI GetSidSubAuthorityCount(PSID s) { (void)s; SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return NULL; }
-EXPORT DWORD WINAPI GetSecurityDescriptorLength(PSECURITY_DESCRIPTOR d) { (void)d; return 0; }
-EXPORT SERVICE_STATUS_HANDLE WINAPI RegisterServiceCtrlHandlerA(LPCSTR n, LPHANDLER_FUNCTION f)
-{
-    (void)n; (void)f;
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
-}
-EXPORT LONG WINAPI RegGetKeySecurity(HKEY k, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d, LPDWORD n)
-{
-    (void)k; (void)i; (void)d; (void)n;
-    return ERROR_CALL_NOT_IMPLEMENTED;
-}
-EXPORT LONG WINAPI RegSetKeySecurity(HKEY k, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d)
-{
-    (void)k; (void)i; (void)d;
-    return ERROR_CALL_NOT_IMPLEMENTED;
-}
+EXPORT PVOID WINAPI FreeSid(PSID s) { return NULL; }
+ABSENT(DWORD, GetLengthSid, PSID s)
+ABSENT(DWORD, GetSidLengthRequired, UCHAR n)
+ABSENT(PUCHAR, GetSidSubAuthorityCount, PSID s)
+EXPORT DWORD WINAPI GetSecurityDescriptorLength(PSECURITY_DESCRIPTOR d) { return 0; }
+ABSENT(SERVICE_STATUS_HANDLE, RegisterServiceCtrlHandlerA, LPCSTR n, LPHANDLER_FUNCTION f)
+NOT_ON_9X(RegGetKeySecurity, HKEY k, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d, LPDWORD n)
+NOT_ON_9X(RegSetKeySecurity, HKEY k, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d)
 
 /* event log: there is none; reports succeed and go nowhere */
-EXPORT HANDLE WINAPI RegisterEventSourceA(LPCSTR server, LPCSTR source) { (void)server; (void)source; return (HANDLE)1; }
-EXPORT BOOL WINAPI DeregisterEventSource(HANDLE h) { (void)h; return TRUE; }
+EXPORT HANDLE WINAPI RegisterEventSourceA(LPCSTR server, LPCSTR source) { return (HANDLE)1; }
+EXPORT BOOL WINAPI DeregisterEventSource(HANDLE h) { return TRUE; }
 EXPORT BOOL WINAPI ReportEventA(HANDLE h, WORD type, WORD cat, DWORD id, PSID sid, WORD n, DWORD size,
                                  LPCSTR *strings, LPVOID data)
 {
-    (void)h; (void)type; (void)cat; (void)id; (void)sid; (void)n; (void)size; (void)strings; (void)data;
     return TRUE;
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
 {
-    (void)h; (void)res;
     if (why == DLL_PROCESS_DETACH && vendor_have()) {
         save_changed();
         K(W98RW_REG_CLOSE_ALL, 0);
@@ -569,23 +519,20 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
 
 /* the service control manager: Windows 98 has none, these calls fail
  * with ERROR_CALL_NOT_IMPLEMENTED as they do there */
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#define SC_STUB(ret, name, args) \
-    EXPORT ret WINAPI name args { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
-SC_STUB(SC_HANDLE, OpenSCManagerA, (LPCSTR m, LPCSTR db, DWORD acc))
-SC_STUB(SC_HANDLE, OpenServiceA, (SC_HANDLE m, LPCSTR name, DWORD acc))
-SC_STUB(SC_HANDLE, CreateServiceA, (SC_HANDLE m, LPCSTR name, LPCSTR disp, DWORD acc, DWORD type, DWORD start,
+ABSENT(SC_HANDLE, OpenSCManagerA, LPCSTR m, LPCSTR db, DWORD acc)
+ABSENT(SC_HANDLE, OpenServiceA, SC_HANDLE m, LPCSTR name, DWORD acc)
+ABSENT(SC_HANDLE, CreateServiceA, SC_HANDLE m, LPCSTR name, LPCSTR disp, DWORD acc, DWORD type, DWORD start,
                                     DWORD err, LPCSTR path, LPCSTR grp, LPDWORD tag, LPCSTR deps, LPCSTR user,
-                                    LPCSTR pw))
-SC_STUB(BOOL, StartServiceA, (SC_HANDLE s, DWORD n, LPCSTR *args))
-SC_STUB(BOOL, ControlService, (SC_HANDLE s, DWORD c, LPSERVICE_STATUS st))
-SC_STUB(BOOL, DeleteService, (SC_HANDLE s))
-SC_STUB(BOOL, CloseServiceHandle, (SC_HANDLE s))
-SC_STUB(BOOL, QueryServiceStatus, (SC_HANDLE h, LPSERVICE_STATUS s))
-SC_STUB(BOOL, QueryServiceConfigA, (SC_HANDLE h, LPQUERY_SERVICE_CONFIGA c, DWORD n, LPDWORD r))
-SC_STUB(BOOL, ChangeServiceConfigA, (SC_HANDLE h, DWORD t, DWORD st, DWORD e, LPCSTR p, LPCSTR g, LPDWORD tag,
-        LPCSTR dep, LPCSTR u, LPCSTR pw, LPCSTR d))
-SC_STUB(BOOL, EnumDependentServicesA, (SC_HANDLE h, DWORD st, LPENUM_SERVICE_STATUSA s, DWORD n, LPDWORD r, LPDWORD c))
-SC_STUB(BOOL, GetServiceDisplayNameA, (SC_HANDLE h, LPCSTR k, LPSTR d, LPDWORD n))
-SC_STUB(BOOL, SetServiceStatus, (SERVICE_STATUS_HANDLE h, LPSERVICE_STATUS s))
-SC_STUB(BOOL, StartServiceCtrlDispatcherA, (const SERVICE_TABLE_ENTRYA *t))
+                                    LPCSTR pw)
+ABSENT(BOOL, StartServiceA, SC_HANDLE s, DWORD n, LPCSTR *args)
+ABSENT(BOOL, ControlService, SC_HANDLE s, DWORD c, LPSERVICE_STATUS st)
+ABSENT(BOOL, DeleteService, SC_HANDLE s)
+ABSENT(BOOL, CloseServiceHandle, SC_HANDLE s)
+ABSENT(BOOL, QueryServiceStatus, SC_HANDLE h, LPSERVICE_STATUS s)
+ABSENT(BOOL, QueryServiceConfigA, SC_HANDLE h, LPQUERY_SERVICE_CONFIGA c, DWORD n, LPDWORD r)
+ABSENT(BOOL, ChangeServiceConfigA, SC_HANDLE h, DWORD t, DWORD st, DWORD e, LPCSTR p, LPCSTR g, LPDWORD tag,
+        LPCSTR dep, LPCSTR u, LPCSTR pw, LPCSTR d)
+ABSENT(BOOL, EnumDependentServicesA, SC_HANDLE h, DWORD st, LPENUM_SERVICE_STATUSA s, DWORD n, LPDWORD r, LPDWORD c)
+ABSENT(BOOL, GetServiceDisplayNameA, SC_HANDLE h, LPCSTR k, LPSTR d, LPDWORD n)
+ABSENT(BOOL, SetServiceStatus, SERVICE_STATUS_HANDLE h, LPSERVICE_STATUS s)
+ABSENT(BOOL, StartServiceCtrlDispatcherA, const SERVICE_TABLE_ENTRYA *t)

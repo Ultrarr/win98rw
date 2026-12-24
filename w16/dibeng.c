@@ -6,9 +6,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
 
-#define A(f, o) arg_w(f, o)
-#define D(f, o) arg_d(f, o)
-
 #define TYPE_DIBENG 0x5250          /* 'RP' */
 #define TYPE_DIB 0x4449             /* 'ID': a DIB in memory */
 #define DE_SELECTEDDIB 4
@@ -84,7 +81,8 @@ struct surf {
 
 static segptr screen_pdev;          /* the last enabled display PDEVICE */
 static u16 pal_xlat[256];
-static int have_xlat;
+
+static int depth_ok(int bpp) { return bpp == 1 || bpp == 4 || bpp == 8 || bpp == 16 || bpp == 24 || bpp == 32; }
 
 static int get_surf(segptr pdev, struct surf *s)
 {
@@ -117,16 +115,26 @@ static int get_surf(segptr pdev, struct surf *s)
     } else {
         return 0;
     }
-    return s->bits != 0 && s->bpp && (s->bpp == 1 || s->bpp == 4 || s->bpp == 8 ||
-           s->bpp == 15 || s->bpp == 16 || s->bpp == 24 || s->bpp == 32);
+    return s->bits != 0 && (s->bpp == 15 || depth_ok(s->bpp));
 }
+
+/* a surface of d's format on other memory */
+static struct surf surf_at(const struct surf *d, u8 *bits, s32 pitch)
+{
+    struct surf s = *d;
+    s.bits = bits;
+    s.pitch = pitch;
+    return s;
+}
+
+#define DIB_PITCH(w, bpp) ((((w) * (bpp) + 31) / 32) * 4)
 
 static u8 *row(const struct surf *s, int y) { return s->bits + (s32)y * s->pitch; }
 
-static u32 getpx(const struct surf *s, int x, int y)
+/* pixel x of the line at r */
+static u32 px_at(const u8 *r, int bpp, int x)
 {
-    const u8 *r = row(s, y);
-    switch (s->bpp) {
+    switch (bpp) {
     case 1: return (r[x >> 3] >> (7 - (x & 7))) & 1;
     case 4: return (r[x >> 1] >> ((x & 1) ? 0 : 4)) & 15;
     case 8: return r[x];
@@ -135,6 +143,8 @@ static u32 getpx(const struct surf *s, int x, int y)
     default: return ((const u32 *)r)[x];
     }
 }
+
+static u32 getpx(const struct surf *s, int x, int y) { return px_at(row(s, y), s->bpp, x); }
 
 static void putpx(const struct surf *s, int x, int y, u32 v)
 {
@@ -160,12 +170,22 @@ static u32 pxmask(int bpp) { return bpp >= 32 ? 0xFFFFFFFFu : (1u << (bpp == 15 
 
 /* --------------------------------------------------------------- colours */
 
-static const u8 vga16[16][3] = {    /* the 16 VGA colours: R, G, B */
-    { 0, 0, 0 }, { 128, 0, 0 }, { 0, 128, 0 }, { 128, 128, 0 }, { 0, 0, 128 },
-    { 128, 0, 128 }, { 0, 128, 128 }, { 192, 192, 192 }, { 128, 128, 128 },
-    { 255, 0, 0 }, { 0, 255, 0 }, { 255, 255, 0 }, { 0, 0, 255 }, { 255, 0, 255 },
-    { 0, 255, 255 }, { 255, 255, 255 },
+static const u32 vga16[16] = {      /* the 16 VGA colours, 00BBGGRR */
+    0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0,
+    0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF,
 };
+
+/* the colour of index i of a surface of 1, 4 or 8 bpp */
+static u32 index_rgb(const struct surf *s, u32 i)
+{
+    if (s->pal && (int)i < s->ncolors) {
+        const u8 *e = s->pal + i * 4;       /* RGBQUAD */
+        return e[2] | (u32)e[1] << 8 | (u32)e[0] << 16;
+    }
+    return s->bpp == 1 ? (i ? 0xFFFFFF : 0) : vga16[i & 15];
+}
+
+static int is_565(const struct surf *s) { return s->bpp == 16 && s->is565; }
 
 /* RGB (COLORREF 00BBGGRR) -> physical colour of surface s */
 static u32 rgb_to_phys(const struct surf *s, u32 c)
@@ -174,30 +194,18 @@ static u32 rgb_to_phys(const struct surf *s, u32 c)
     if ((c >> 24) == 1 && s->bpp <= 8)      /* PALETTEINDEX */
         return c & 0xFF;
     switch (s->bpp) {
-    case 15: return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
-    case 16:
-        if (s->is565)
+    case 15: case 16:
+        if (is_565(s))
             return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
         return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
     case 24: case 32: return r << 16 | g << 8 | b;
     }
     /* palette devices: the nearest entry */
-    int n = s->ncolors, best = 0;
+    int n = s->pal ? s->ncolors : s->bpp == 1 ? 2 : 16, best = 0;
     u32 bestd = 0xFFFFFFFFu;
-    for (int i = 0; i < n || (!s->pal && i < 16 && i < (1 << s->bpp)); i++) {
-        int pr, pg, pb;
-        if (s->pal) {
-            pb = s->pal[i * 4];
-            pg = s->pal[i * 4 + 1];
-            pr = s->pal[i * 4 + 2];
-        } else if (s->bpp == 1) {
-            pr = pg = pb = i ? 255 : 0;
-        } else {
-            pr = vga16[i][0];
-            pg = vga16[i][1];
-            pb = vga16[i][2];
-        }
-        int dr = pr - (int)r, dg = pg - (int)g, db = pb - (int)b;
+    for (int i = 0; i < n; i++) {
+        u32 e = index_rgb(s, (u32)i);
+        int dr = (int)(e & 0xFF) - (int)r, dg = (int)(e >> 8 & 0xFF) - (int)g, db = (int)(e >> 16) - (int)b;
         u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
         if (d < bestd) {
             bestd = d;
@@ -211,24 +219,16 @@ static u32 rgb_to_phys(const struct surf *s, u32 c)
 
 static u32 phys_to_rgb(const struct surf *s, u32 p)
 {
-    u32 r, g, b;
     switch (s->bpp) {
-    case 15: r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31; return (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16;
-    case 16:
-        if (s->is565) {
-            r = (p >> 11) & 31; g = (p >> 5) & 63; b = p & 31;
-            return (r << 3 | r >> 2) | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2) << 16;
-        }
-        r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31;
-        return (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16;
+    case 15: case 16: {
+        int six = is_565(s);
+        u32 b = p & 31, g = six ? (p >> 5) & 63 : ((p >> 5) & 31) << 1, r = (p >> (six ? 11 : 10)) & 31;
+        g = six ? g << 2 | g >> 4 : g << 2 | g >> 3;
+        return (r << 3 | r >> 2) | g << 8 | (b << 3 | b >> 2) << 16;
+    }
     case 24: case 32: return ((p >> 16) & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16;
     }
-    p &= pxmask(s->bpp);
-    if (s->pal && (int)p < s->ncolors)
-        return s->pal[p * 4 + 2] | (u32)s->pal[p * 4 + 1] << 8 | (u32)s->pal[p * 4] << 16;
-    if (s->bpp == 1)
-        return p ? 0xFFFFFF : 0;
-    return vga16[p & 15][0] | (u32)vga16[p & 15][1] << 8 | (u32)vga16[p & 15][2] << 16;
+    return index_rgb(s, p & pxmask(s->bpp));
 }
 
 /* ----------------------------------------------------------- raster ops */
@@ -273,6 +273,9 @@ static u8 rop2to3(int r2)
 static int uses_src(u8 rop) { return ((rop >> 2) & 0x33) != (rop & 0x33); }
 static int uses_pat(u8 rop) { return ((rop >> 4) & 0x0F) != (rop & 0x0F); }
 
+/* bytes in a line of a brush's 8x8 pixels */
+static int brush_pitch(int bpp) { return bpp == 24 ? 24 : bpp == 1 || bpp == 4 ? 4 : bpp == 15 ? 16 : bpp; }
+
 /* the brush's pixel at (x, y) of the destination */
 static u32 brush_px(const struct physbrush *b, int bpp, int x, int y)
 {
@@ -280,16 +283,7 @@ static u32 brush_px(const struct physbrush *b, int bpp, int x, int y)
         return 0;
     if (b->flags & BR_SOLID)
         return b->fg;
-    const u8 *r = b->bits + (y & 7) * (bpp == 24 ? 24 : bpp == 1 || bpp == 4 ? 4 : bpp);
-    x &= 7;
-    switch (bpp) {
-    case 1: return (r[0] >> (7 - x)) & 1;
-    case 4: return (r[x >> 1] >> ((x & 1) ? 0 : 4)) & 15;
-    case 8: return r[x];
-    case 15: case 16: return ((const u16 *)r)[x];
-    case 24: return r[x * 3] | (u32)r[x * 3 + 1] << 8 | (u32)r[x * 3 + 2] << 16;
-    default: return ((const u32 *)r)[x];
-    }
+    return px_at(b->bits + (y & 7) * brush_pitch(bpp), bpp, x & 7);
 }
 
 static void cur_exclude(const struct surf *d, int l, int t, int r, int b);
@@ -303,14 +297,14 @@ static void begin_access(const struct surf *s, int l, int t, int r, int b)
     cur_exclude(s, l, t, r, b);
     if (!s->de || !s->de->begin_access || !(s->de->flags & DE_MINIDRIVER))
         return;
-    u16 a[7] = { (u16)(s->pdev >> 16), (u16)s->pdev, (u16)l, (u16)t, (u16)r, (u16)b, 0x0001 };
+    u16 a[7] = { DW(s->pdev), (u16)l, (u16)t, (u16)r, (u16)b, 0x0001 };
     w16_call(s->de->begin_access, 0, a, 7);
 }
 
 static void end_access(const struct surf *s)
 {
     if (s->de && s->de->end_access && (s->de->flags & DE_MINIDRIVER)) {
-        u16 a[3] = { (u16)(s->pdev >> 16), (u16)s->pdev, 0x0001 };
+        u16 a[3] = { DW(s->pdev), 0x0001 };
         w16_call(s->de->end_access, 0, a, 3);
     }
     cur_unexclude(s);
@@ -322,6 +316,22 @@ static void clip_to(int *x, int *y, int *w, int *h, int *sx, int *sy, int W, int
     if (*y < 0) { *h += *y; if (sy) *sy -= *y; *y = 0; }
     if (*x + *w > W) *w = W - *x;
     if (*y + *h > H) *h = H - *y;
+}
+
+/* r within the clip rectangle (or 0) and the surface; 0 if nothing is left */
+static int clip_rect(const struct surf *d, const s16 *clip, int *r)
+{
+    if (clip) {
+        if (clip[0] > r[0]) r[0] = clip[0];
+        if (clip[1] > r[1]) r[1] = clip[1];
+        if (clip[2] < r[2]) r[2] = clip[2];
+        if (clip[3] < r[3]) r[3] = clip[3];
+    }
+    if (r[0] < 0) r[0] = 0;
+    if (r[1] < 0) r[1] = 0;
+    if (r[2] > d->w) r[2] = d->w;
+    if (r[3] > d->h) r[3] = d->h;
+    return r[0] < r[2] && r[1] < r[3];
 }
 
 /* fill a rectangle with brush/rop (no source) */
@@ -341,14 +351,33 @@ static void fill(const struct surf *d, int x, int y, int w, int h, u8 rop, const
     }
 }
 
+/* a source pixel in the destination's format: DIB colour tables (or the
+ * caller's translate table) for DIBs, the DRAWMODE's colours for mono to
+ * colour as in BitBlt */
+static u32 src_to_dst(const struct surf *d, const struct surf *s, u32 v, const struct drawmode *mode)
+{
+    if (s->xlat && s->bpp <= 8)
+        return s->xlat[v & 0xFF] & pxmask(d->bpp);
+    if (s->dib) {
+        return rgb_to_phys(d, s->bpp <= 8 && (int)v >= s->ncolors ? 0 : phys_to_rgb(s, v));
+    }
+    if (s->bpp == d->bpp)
+        return v;
+    if (s->bpp == 1)
+        return v ? (mode ? mode->bkcolor : pxmask(d->bpp)) : (mode ? mode->textcolor : 0);
+    if (d->bpp == 1)
+        return v == (mode ? mode->bkcolor : 0) ? 1 : 0;
+    return rgb_to_phys(d, phys_to_rgb(s, v));
+}
+
 static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, int h,
                u8 rop, segptr brush, segptr dm)
 {
     struct surf d, s;
     if (!get_surf(dst, &d))
         return 0;
-    const struct physbrush *b = brush ? w16_lin(brush) : 0;
-    const struct drawmode *mode = dm ? w16_lin(dm) : 0;
+    const struct physbrush *b = w16_lin(brush);
+    const struct drawmode *mode = w16_lin(dm);
     int need_src = uses_src(rop);
     if (need_src && !get_surf(src, &s))
         return 0;
@@ -375,8 +404,6 @@ static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, in
     if (!same)
         begin_access(&s, sx, sy, sx + w, sy + h);
     u32 m = pxmask(d.bpp);
-    /* mono <-> colour: 1 = background colour, 0 = text colour */
-    u32 mono_bg = mode ? mode->bkcolor : m, mono_fg = mode ? mode->textcolor : 0;
     int convert = s.bpp != d.bpp;
     int ystep = 1, y0 = 0, y1 = h, xrev = 0;
     if (same && (dy > sy || (dy == sy && dx > sx))) {
@@ -392,14 +419,8 @@ static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, in
         for (int k = 0; k < w; k++) {
             int i = xrev ? w - 1 - k : k;
             u32 sv = getpx(&s, sx + i, sy + j);
-            if (convert) {
-                if (s.bpp == 1)
-                    sv = sv ? mono_bg : mono_fg;
-                else if (d.bpp == 1)
-                    sv = sv == (mode ? mode->bkcolor : 0) ? 1 : 0;
-                else
-                    sv = rgb_to_phys(&d, phys_to_rgb(&s, sv));
-            }
+            if (convert)
+                sv = src_to_dst(&d, &s, sv, mode);
             u32 pv = uses_pat(rop) ? brush_px(b, d.bpp, dx + i, dy + j) : 0;
             putpx(&d, dx + i, dy + j, rop3(rop, pv, sv, getpx(&d, dx + i, dy + j)) & m);
         }
@@ -428,8 +449,8 @@ static u32 dib_bitblt(struct w16frame *f)
 {
     u32 rop = D(f, 8);
     count_draw(D(f, 28));
-    return blt(D(f, 28), (s16)A(f, 26), (s16)A(f, 24), D(f, 20), (s16)A(f, 18), (s16)A(f, 16),
-               (s16)A(f, 14), (s16)A(f, 12), (u8)(rop >> 16), D(f, 4), D(f, 0));
+    return blt(D(f, 28), S(f, 26), S(f, 24), D(f, 20), S(f, 18), S(f, 16),
+               S(f, 14), S(f, 12), (u8)(rop >> 16), D(f, 4), D(f, 0));
 }
 
 static u32 colorinfo(segptr dev, u32 color, segptr out)
@@ -445,12 +466,6 @@ static u32 colorinfo(segptr dev, u32 color, segptr out)
 }
 
 static u32 dib_colorinfo(struct w16frame *f) { return colorinfo(D(f, 8), D(f, 4), D(f, 0)); }
-
-static u32 dib_control(struct w16frame *f)
-{
-    (void)f;
-    return 0;                       /* no escapes of its own */
-}
 
 /* DIB_Enable starts with the same GDIINFO at every desktop depth.
  * The minidriver supplies the actual mode after this call. See the
@@ -539,11 +554,8 @@ static u32 realize(segptr dev, s16 style, segptr in, segptr out)
         b->hatch = *(const u16 *)(lb + 6);
         b->fg = rgb_to_phys(&s, *(const u32 *)(lb + 2));
         b->bg = rgb_to_phys(&s, *(const u32 *)(lb + 8));
-        int bpr = s.bpp == 24 ? 24 : s.bpp == 1 || s.bpp == 4 ? 4 : (s.bpp == 15 ? 16 : s.bpp);
-        struct surf bs = s;         /* writes the 8x8 bits with putpx */
-        bs.bits = b->bits;
-        bs.pitch = bpr;
-        u8 hatch[8];
+        int bpr = brush_pitch(s.bpp);
+        struct surf bs = surf_at(&s, b->bits, bpr);     /* writes the 8x8 bits with putpx */
         static const u8 hatches[6][8] = {
             { 0, 0, 0, 0xFF, 0, 0, 0, 0 },
             { 8, 8, 8, 8, 8, 8, 8, 8 },
@@ -559,15 +571,15 @@ static u32 realize(segptr dev, s16 style, segptr in, segptr out)
                 for (int x = 0; x < 8; x++)
                     putpx(&bs, x, y, b->fg);
             break;
-        case BS_HATCHED:
-            memcpy(hatch, hatches[b->hatch < 6 ? b->hatch : 0], 8);
+        case BS_HATCHED: {
+            const u8 *hatch = hatches[b->hatch < 6 ? b->hatch : 0];
             for (int y = 0; y < 8; y++) {
-                b->mono[y * 4] = hatch[y];
-                b->mask[y * 4] = hatch[y];
+                b->mono[y * 4] = b->mask[y * 4] = hatch[y];
                 for (int x = 0; x < 8; x++)
-                    putpx(&bs, x, y, (hatch[y] >> (7 - x)) & 1 ? b->fg : b->bg);
+                    putpx(&bs, x, y, px_at(hatch + y, 1, x) ? b->fg : b->bg);
             }
             break;
+        }
         case BS_PATTERN: {          /* lbColor: a 16:16 pointer to a PBITMAP/DIBENGINE */
             struct surf ps;
             if (!get_surf(*(const u32 *)(lb + 2), &ps))
@@ -596,8 +608,8 @@ static u32 realize(segptr dev, s16 style, segptr in, segptr out)
     return 0;                       /* fonts: GDI's own realization */
 }
 
-static u32 dib_realize(struct w16frame *f) { return realize(D(f, 14), (s16)A(f, 12), D(f, 8), D(f, 4)); }
-static u32 dib_realize_ext(struct w16frame *f) { return realize(D(f, 18), (s16)A(f, 16), D(f, 12), D(f, 8)); }
+static u32 dib_realize(struct w16frame *f) { return realize(D(f, 14), S(f, 12), D(f, 8), D(f, 4)); }
+static u32 dib_realize_ext(struct w16frame *f) { return realize(D(f, 18), S(f, 16), D(f, 12), D(f, 8)); }
 
 static void hline(const struct surf *d, int x0, int x1, int y, u8 rop, const struct physbrush *b,
                   const s16 *clip)
@@ -633,10 +645,10 @@ static u32 dib_output(struct w16frame *f)
     segptr dev = D(f, 24);
     u16 style = A(f, 22), n = A(f, 20);
     const s16 *pt = w16_lin(D(f, 16));
-    const struct physpen *pen = D(f, 12) ? w16_lin(D(f, 12)) : 0;
-    const struct physbrush *br = D(f, 8) ? w16_lin(D(f, 8)) : 0;
-    const struct drawmode *dm = D(f, 4) ? w16_lin(D(f, 4)) : 0;
-    const s16 *clip = D(f, 0) ? w16_lin(D(f, 0)) : 0;
+    const struct physpen *pen = w16_lin(D(f, 12));
+    const struct physbrush *br = w16_lin(D(f, 8));
+    const struct drawmode *dm = w16_lin(D(f, 4));
+    const s16 *clip = w16_lin(D(f, 0));
     struct surf d;
     if (style == 80 || style == 81)  /* OS_BEGINNSCAN, OS_ENDNSCAN */
         return 1;
@@ -649,7 +661,7 @@ static u32 dib_output(struct w16frame *f)
     switch (style) {
     case 4:                         /* OS_SCANLINES: y, then x pairs */
         if (br && br->style != BS_HOLLOW)
-            for (int i = 1; i + 1 < n + 1 && i < n; i++)
+            for (int i = 1; i < n; i++)
                 hline(&d, pt[2 * i], pt[2 * i + 1], pt[1], rop, br, clip);
         break;
     case 6: {                       /* OS_RECTANGLE */
@@ -681,7 +693,7 @@ static u32 dib_output(struct w16frame *f)
 static u32 dib_pixel(struct w16frame *f)
 {
     struct surf d;
-    int x = (s16)A(f, 10), y = (s16)A(f, 8);
+    int x = S(f, 10), y = S(f, 8);
     if (!get_surf(D(f, 12), &d) || x < 0 || y < 0 || x >= d.w || y >= d.h)
         return 0x80000000u;
     u32 old = getpx(&d, x, y);
@@ -692,52 +704,56 @@ static u32 dib_pixel(struct w16frame *f)
     return old;
 }
 
+/* a DIB (BITMAPINFO at bi) as a surface whose line 0 is the first in
+ * memory; 0 for formats the engine leaves to GDI (RLE, unknown depths),
+ * else 1 for a bottom-up DIB and -1 for a top-down one */
+static int dib_info(struct surf *s, const u8 *bi, const u8 *bits)
+{
+    s32 w = *(const s32 *)(bi + 4), h = *(const s32 *)(bi + 8);
+    int bpp = *(const u16 *)(bi + 14);
+    u32 comp = *(const u32 *)(bi + 16), hsize = *(const u32 *)bi;
+    memset(s, 0, sizeof *s);
+    if (w <= 0 || !h || !depth_ok(bpp) || (comp != 0 && (comp != 3 || (bpp != 16 && bpp != 32))))
+        return 0;
+    s->bits = (u8 *)bits;
+    s->pitch = DIB_PITCH(w, bpp);
+    s->w = w;
+    s->h = h < 0 ? -h : h;
+    s->bpp = bpp;
+    s->dib = 1;
+    if (bpp <= 8) {
+        u32 used = hsize >= 36 ? *(const u32 *)(bi + 32) : 0;
+        s->ncolors = used && used < (1u << bpp) ? (int)used : 1 << bpp;
+        s->pal = bi + hsize;
+    } else if (bpp == 16 && comp == 3) {
+        s->is565 = *(const u32 *)(bi + hsize) == 0xF800;
+    }
+    return h < 0 ? -1 : 1;
+}
+
+/* DIB_DibToDevice(lpDestDev, X, Y, iScan, cScans, lpClipRect, lpDrawMode,
+ * lpDIBits, lpBitmapInfo, lpTranslate): scans count from the DIB's first
+ * line in memory */
 static u32 dib_dibtodevice(struct w16frame *f)
 {
-    /* (dev, x, y, iScan, cScans, clip, dm, bits, info, translate) */
-    struct surf d;
-    if (!get_surf(D(f, 28), &d))
+    struct surf d, s;
+    const u8 *bi = w16_lin(D(f, 4)), *bits = w16_lin(D(f, 8));
+    if (!get_surf(D(f, 28), &d) || !bi || !bits)
         return 0;
-    const u8 *bi = w16_lin(D(f, 4));
-    const u8 *bits = w16_lin(D(f, 8));
-    if (!bi || !bits)
-        return 0;
-    s32 w = *(const s32 *)(bi + 4), h = *(const s32 *)(bi + 8);
-    int bpp = *(const u16 *)(bi + 14), topdown = h < 0;
-    if (topdown)
-        h = -h;
-    int x0 = (s16)A(f, 26), y0 = (s16)A(f, 24), first = A(f, 22), cnt = A(f, 20);
-    const s16 *clip = D(f, 16) ? w16_lin(D(f, 16)) : 0;
-    struct surf s;
-    memset(&s, 0, sizeof s);
-    s.bpp = bpp;
-    s.w = w;
-    s.h = h;
-    s.pitch = ((w * bpp + 31) / 32) * 4;
-    s.pal = bi + *(const u32 *)bi;
-    s.ncolors = bpp <= 8 ? 1 << bpp : 0;
-    if (bpp > 8)
-        s.pal = 0;
-    s.bits = (u8 *)bits;
+    int order = dib_info(&s, bi, bits);
+    if (!order)
+        return (u32)-1;
+    int x0 = S(f, 26), first = A(f, 22), cnt = A(f, 20);
+    int y0 = S(f, 24) + (order > 0 ? s.h - 1 : 0);
+    int r[4] = { x0, 0, x0 + s.w, d.h };
+    if (!clip_rect(&d, w16_lin(D(f, 16)), r))
+        return (u32)cnt;
     begin_access(&d, 0, 0, d.w, d.h);
     for (int k = 0; k < cnt; k++) {
-        int sy = first + k;                     /* scan number counted from the bottom */
-        int dy = y0 + (h - 1 - sy);
-        if (topdown)
-            dy = y0 + sy;
-        if (dy < 0 || dy >= d.h || (clip && (dy < clip[1] || dy >= clip[3])))
-            continue;
-        for (int i = 0; i < w; i++) {
-            int dx = x0 + i;
-            if (dx < 0 || dx >= d.w || (clip && (dx < clip[0] || dx >= clip[2])))
-                continue;
-            u32 v = getpx(&s, i, k);
-            if (bpp <= 8)
-                v = s.pal ? rgb_to_phys(&d, s.pal[v * 4 + 2] | (u32)s.pal[v * 4 + 1] << 8 | (u32)s.pal[v * 4] << 16) : v;
-            else
-                v = rgb_to_phys(&d, phys_to_rgb(&s, v));
-            putpx(&d, dx, dy, v);
-        }
+        int dy = y0 - order * (first + k);
+        if (dy >= r[1] && dy < r[3])
+            for (int dx = r[0]; dx < r[2]; dx++)
+                putpx(&d, dx, dy, src_to_dst(&d, &s, getpx(&s, dx - x0, k), 0));
     }
     end_access(&d);
     return (u32)cnt;
@@ -750,32 +766,24 @@ static u32 dib_dibtodevice(struct w16frame *f)
 #define SBM_AND 1
 #define SBM_OR 2
 
-/* a source pixel in the destination's format: DIB colour tables (or the
- * caller's translate table) for DIBs, the DRAWMODE's colours for mono to
- * colour as in BitBlt */
-static u32 src_to_dst(const struct surf *d, const struct surf *s, u32 v, const struct drawmode *mode)
-{
-    if (s->xlat && s->bpp <= 8)
-        return s->xlat[v & 0xFF] & pxmask(d->bpp);
-    if (s->dib) {
-        u32 rgb;
-        if (s->bpp <= 8)
-            rgb = (int)v < s->ncolors ? s->pal[v * 4 + 2] | (u32)s->pal[v * 4 + 1] << 8 | (u32)s->pal[v * 4] << 16 : 0;
-        else
-            rgb = phys_to_rgb(s, v);
-        return rgb_to_phys(d, rgb);
-    }
-    if (s->bpp == d->bpp)
-        return v;
-    if (s->bpp == 1)
-        return v ? (mode ? mode->bkcolor : pxmask(d->bpp)) : (mode ? mode->textcolor : 0);
-    if (d->bpp == 1)
-        return v == (mode ? mode->bkcolor : 0) ? 1 : 0;
-    return rgb_to_phys(d, phys_to_rgb(s, v));
-}
-
 /* the source index of destination index i of n, for a source of sn */
 static int map_px(int i, int n, int sn) { return (2 * i + 1) * sn / (2 * n); }
+
+/* the same for ANDed or ORed pixels: all that fall on it, *first to the
+ * one before *end */
+static void map_span(int i, int n, int sn, int combine, int *first, int *end)
+{
+    int all = combine && sn > n;
+    *first = all ? i * sn / n : map_px(i, n, sn);
+    *end = all ? (i + 1) * sn / n : 0;
+    if (*end <= *first)
+        *end = *first + 1;
+}
+
+static u32 px_or_0(const struct surf *s, int x, int y)
+{
+    return x >= 0 && y >= 0 && x < s->w && y < s->h ? getpx(s, x, y) : 0;
+}
 
 /* StretchBlt and StretchDIBits on surfaces: destination (dx, dy, dw, dh),
  * source (sx, sy, sw, sh), negative extents mirror; clip in destination
@@ -794,17 +802,7 @@ static int stretch(const struct surf *d, int dx, int dy, int dw, int dh, const s
     if (sw < 0) { sx += sw; sw = -sw; }
     if (sh < 0) { sy += sh; sh = -sh; }
     int r[4] = { dx, dy, dx + dw, dy + dh };
-    if (clip) {
-        if (clip[0] > r[0]) r[0] = clip[0];
-        if (clip[1] > r[1]) r[1] = clip[1];
-        if (clip[2] < r[2]) r[2] = clip[2];
-        if (clip[3] < r[3]) r[3] = clip[3];
-    }
-    if (r[0] < 0) r[0] = 0;
-    if (r[1] < 0) r[1] = 0;
-    if (r[2] > d->w) r[2] = d->w;
-    if (r[3] > d->h) r[3] = d->h;
-    if (r[0] >= r[2] || r[1] >= r[3])
+    if (!clip_rect(d, clip, r))
         return 1;
     int need_src = uses_src(rop), need_pat = uses_pat(rop);
     int smode = mode ? *(const s16 *)((const u8 *)mode + DM_STRETCHMODE) : 0;
@@ -812,7 +810,7 @@ static int stretch(const struct surf *d, int dx, int dy, int dw, int dh, const s
     u32 m = pxmask(d->bpp);
     static int xs[4096];            /* source column of each destination column */
     int cols = r[2] - r[0];
-    if (cols > (int)(sizeof xs / sizeof xs[0]))
+    if (cols > (int)COUNT(xs))
         return 0;
     for (int i = 0; i < cols; i++) {
         int k = r[0] + i - dx;
@@ -826,37 +824,28 @@ static int stretch(const struct surf *d, int dx, int dy, int dw, int dh, const s
     if (need_src && !same)
         begin_access(s, sx, sy, sx + sw, sy + sh);
     for (int j = r[1]; j < r[3]; j++) {
-        int k = j - dy;
-        if (flipy)
-            k = dh - 1 - k;
-        int ys = sy + map_px(k, dh, sh), ye = ys + 1;
-        if (combine && sh > dh) {
-            ys = sy + k * sh / dh;
-            ye = sy + (k + 1) * sh / dh;
-            if (ye <= ys)
-                ye = ys + 1;
-        }
+        int k = j - dy, ys, ye;
+        map_span(flipy ? dh - 1 - k : k, dh, sh, combine, &ys, &ye);
+        ys += sy;
+        ye += sy;
         for (int i = 0; i < cols; i++) {
             int x = r[0] + i;
             u32 sv = 0;
             if (need_src) {
                 int xa = xs[i], xe = xa + 1;
-                if (combine && sw > dw) {
+                if (combine) {
                     int kk = x - dx;
-                    if (flipx)
-                        kk = dw - 1 - kk;
-                    xa = sx + kk * sw / dw;
-                    xe = sx + (kk + 1) * sw / dw;
-                    if (xe <= xa)
-                        xe = xa + 1;
+                    map_span(flipx ? dw - 1 - kk : kk, dw, sw, 1, &xa, &xe);
+                    xa += sx;
+                    xe += sx;
                 }
                 if (xe - xa == 1 && ye - ys == 1) {
-                    sv = (xa >= 0 && ys >= 0 && xa < s->w && ys < s->h) ? getpx(s, xa, ys) : 0;
+                    sv = px_or_0(s, xa, ys);
                 } else {
                     sv = smode == SBM_AND ? 0xFFFFFFFFu : 0;
                     for (int yy = ys; yy < ye; yy++)
                         for (int xx = xa; xx < xe; xx++) {
-                            u32 v = (xx >= 0 && yy >= 0 && xx < s->w && yy < s->h) ? getpx(s, xx, yy) : 0;
+                            u32 v = px_or_0(s, xx, yy);
                             sv = smode == SBM_AND ? sv & v : sv | v;
                         }
                     sv &= pxmask(s->bpp);
@@ -886,43 +875,10 @@ static u32 dib_stretchblt(struct w16frame *f)
         return 0;
     if (!uses_src(rop))
         memset(&s, 0, sizeof s);
-    return (u32)stretch(&d, (s16)A(f, 34), (s16)A(f, 32), (s16)A(f, 30), (s16)A(f, 28), &s,
-                        (s16)A(f, 22), (s16)A(f, 20), (s16)A(f, 18), (s16)A(f, 16), rop,
-                        D(f, 8) ? w16_lin(D(f, 8)) : 0, D(f, 4) ? w16_lin(D(f, 4)) : 0,
-                        D(f, 0) ? w16_lin(D(f, 0)) : 0);
-}
-
-/* a packed DIB (BITMAPINFO + bits) as a source surface, top line first;
- * 0 for formats the engine leaves to GDI (RLE, unknown depths) */
-static int dib_surf(struct surf *s, const u8 *bi, const u8 *bits, const u16 *xlat)
-{
-    memset(s, 0, sizeof *s);
-    s32 w = *(const s32 *)(bi + 4), h = *(const s32 *)(bi + 8);
-    int bpp = *(const u16 *)(bi + 14);
-    u32 comp = *(const u32 *)(bi + 16), hsize = *(const u32 *)bi;
-    if (w <= 0 || !h || (comp != 0 && comp != 3) || (comp == 3 && bpp != 16 && bpp != 32))
-        return 0;
-    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
-        return 0;
-    s->bpp = bpp;
-    s->w = w;
-    s->h = h < 0 ? -h : h;
-    s->pitch = ((w * bpp + 31) / 32) * 4;
-    s->bits = (u8 *)bits;
-    if (h > 0) {                    /* bottom-up */
-        s->bits += (s32)(s->h - 1) * s->pitch;
-        s->pitch = -s->pitch;
-    }
-    s->dib = 1;
-    if (bpp <= 8) {
-        u32 used = hsize >= 36 ? *(const u32 *)(bi + 32) : 0;
-        s->ncolors = used && used < (1u << bpp) ? (int)used : 1 << bpp;
-        s->pal = bi + hsize;
-        s->xlat = xlat;
-    } else if (bpp == 16 && comp == 3) {
-        s->is565 = *(const u32 *)(bi + hsize) == 0xF800;
-    }
-    return 1;
+    return (u32)stretch(&d, S(f, 34), S(f, 32), S(f, 30), S(f, 28), &s,
+                        S(f, 22), S(f, 20), S(f, 18), S(f, 16), rop,
+                        w16_lin(D(f, 8)), w16_lin(D(f, 4)),
+                        w16_lin(D(f, 0)));
 }
 
 /* DIB_StretchDIBits(lpDestDev, fGet, wDestX, wDestY, wDestWidth,
@@ -938,16 +894,21 @@ static u32 dib_stretchdibits(struct w16frame *f)
         return (u32)-1;
     if (!get_surf(D(f, 46), &d))
         return 0;
-    const u8 *bi = D(f, 20) ? w16_lin(D(f, 20)) : 0, *bits = D(f, 24) ? w16_lin(D(f, 24)) : 0;
+    const u8 *bi = w16_lin(D(f, 20)), *bits = w16_lin(D(f, 24));
     u8 rop = (u8)(D(f, 12) >> 16);
-    if (!bi || !bits || !dib_surf(&s, bi, bits, D(f, 16) ? w16_lin(D(f, 16)) : 0))
+    int order = bi && bits ? dib_info(&s, bi, bits) : 0;
+    if (!order)
         return (u32)-1;
-    int sx = (s16)A(f, 34), sy = (s16)A(f, 32), sw = (s16)A(f, 30), sh = (s16)A(f, 28);
-    if (*(const s32 *)(bi + 8) > 0) /* bottom-up: from the bottom line */
+    s.xlat = w16_lin(D(f, 16));
+    int sx = S(f, 34), sy = S(f, 32), sw = S(f, 30), sh = S(f, 28);
+    if (order > 0) {                /* bottom-up: from the bottom line */
+        s.bits = row(&s, s.h - 1);
+        s.pitch = -s.pitch;
         sy = s.h - sy - sh;
-    return (u32)stretch(&d, (s16)A(f, 42), (s16)A(f, 40), (s16)A(f, 38), (s16)A(f, 36), &s,
-                        sx, sy, sw, sh, rop, D(f, 8) ? w16_lin(D(f, 8)) : 0,
-                        D(f, 4) ? w16_lin(D(f, 4)) : 0, D(f, 0) ? w16_lin(D(f, 0)) : 0);
+    }
+    return (u32)stretch(&d, S(f, 42), S(f, 40), S(f, 38), S(f, 36), &s,
+                        sx, sy, sw, sh, rop, w16_lin(D(f, 8)),
+                        w16_lin(D(f, 4)), w16_lin(D(f, 0)));
 }
 
 /* ---------------------------------------------------- bits and scanning */
@@ -962,7 +923,7 @@ static u32 dib_stretchdibits(struct w16frame *f)
 static u32 dib_scanlr(struct w16frame *f)
 {
     struct surf d;
-    int x = (s16)A(f, 8), y = (s16)A(f, 6), style = A(f, 0);
+    int x = S(f, 8), y = S(f, 6), style = A(f, 0);
     if (!get_surf(D(f, 10), &d) || x < 0 || y < 0 || x >= d.w || y >= d.h)
         return 0x8000;
     u32 m = pxmask(d.bpp), c = D(f, 2) & m;
@@ -982,6 +943,11 @@ static u32 dib_scanlr(struct w16frame *f)
 #define DBB_GET 2
 #define DBB_COPY 4
 
+static u32 line_bytes(const struct surf *s)
+{
+    return s->de ? s->de->widthbytes : (u32)(s->pitch < 0 ? -s->pitch : s->pitch);
+}
+
 /* DIB_BitmapBits(lpDevice, fFlags, dwCount, lpBits): a memory bitmap's
  * bits as GDI's GetBitmapBits/SetBitmapBits see them (top line first,
  * lines of the bitmap's width in bytes): DBB_SET from lpBits, DBB_GET
@@ -993,16 +959,13 @@ static u32 dib_bitmapbits(struct w16frame *f)
     u32 flags = D(f, 8), count = D(f, 4);
     if (!get_surf(D(f, 12), &d) || !D(f, 0))
         return 0;
-    u32 wb = (u32)(d.pitch < 0 ? -d.pitch : d.pitch);
-    if (d.de)
-        wb = d.de->widthbytes;
-    u32 total = wb * (u32)d.h;
+    u32 wb = line_bytes(&d), total = wb * (u32)d.h;
     if (count > total)
         count = total;
     if (flags & DBB_COPY) {
         if (!get_surf(D(f, 0), &s) || s.bpp != d.bpp)
             return 0;
-        u32 swb = s.de ? s.de->widthbytes : (u32)(s.pitch < 0 ? -s.pitch : s.pitch);
+        u32 swb = line_bytes(&s);
         int h = s.h < d.h ? s.h : d.h;
         u32 n = swb < wb ? swb : wb, done = 0;
         begin_access(&s, 0, 0, s.w, h);
@@ -1052,53 +1015,32 @@ static u32 dibblt(segptr dev, int get, int start, int cnt, segptr bitsp, segptr 
     struct surf d, s;
     if (!get_surf(dev, &d))
         return 0;
-    u8 *bi = bip ? w16_lin(bip) : 0;
+    u8 *bi = w16_lin(bip);
     if (!bi)
         return 0;
-    s32 w = *(s32 *)(bi + 4), h = *(s32 *)(bi + 8);
-    int bpp = *(u16 *)(bi + 14), topdown = h < 0;
-    u32 comp = *(u32 *)(bi + 16), hsize = *(u32 *)bi;
-    if (*(u16 *)(bi + 12) != 1 || (comp != 0 && comp != 3) || w <= 0 || !h)
+    u8 *bits = w16_lin(bitsp);
+    int order = *(u16 *)(bi + 12) == 1 ? dib_info(&s, bi, bits) : 0;
+    if (!order)
         return (u32)-1;
-    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
-        return (u32)-1;
-    if (topdown)
-        h = -h;
-    u32 pitch = (u32)((w * bpp + 31) / 32) * 4;
+    int bpp = s.bpp, h = s.h;
+    u32 hsize = *(u32 *)bi, pitch = (u32)s.pitch;
     if (!bitsp) {
         if (hsize >= 24)
             *(u32 *)(bi + 20) = pitch * (u32)h;
         return (u32)cnt;
     }
-    u8 *bits = w16_lin(bitsp);
-    if (!bits)
-        return 0;
-    if (start >= h)
+    if (!bits || start >= h)
         return 0;
     if (start + cnt > h)
         cnt = h - start;
-    const struct drawmode *dm = dmp ? w16_lin(dmp) : 0;
-    memset(&s, 0, sizeof s);
-    s.bpp = bpp;
-    s.w = w;
-    s.h = cnt;
-    s.pitch = (s32)pitch;
-    s.bits = bits;
-    s.dib = 1;
-    u8 *pal = bi + hsize;
-    if (bpp <= 8) {
-        u32 used = hsize >= 36 ? *(u32 *)(bi + 32) : 0;
-        s.ncolors = used && used < (1u << bpp) ? (int)used : 1 << bpp;
-        s.pal = pal;
-        s.xlat = !get && xlatp ? w16_lin(xlatp) : 0;
-    } else if (bpp == 16 && comp == 3) {
-        s.is565 = *(u32 *)pal == 0xF800;
-    }
+    const struct drawmode *dm = w16_lin(dmp);
+    if (!get)
+        s.xlat = w16_lin(xlatp);
     if (get && bpp <= 8 && bpp != d.bpp && bpp != 1)
         return (u32)-1;
     if (get && bpp <= 8) {          /* the colour table the indices mean */
-        int n = 1 << bpp;
-        for (int i = 0; i < n; i++) {
+        u8 *pal = bi + hsize;
+        for (int i = 0; i < 1 << bpp; i++) {
             u32 rgb = bpp == 1 && d.bpp != 1 ? (i ? 0xFFFFFF : 0) : phys_to_rgb(&d, (u32)i);
             pal[i * 4] = (u8)(rgb >> 16);
             pal[i * 4 + 1] = (u8)(rgb >> 8);
@@ -1108,11 +1050,11 @@ static u32 dibblt(segptr dev, int get, int start, int cnt, segptr bitsp, segptr 
         if (hsize >= 36)
             *(u32 *)(bi + 32) = 0;
     }
-    int ww = w < d.w ? w : d.w;
+    int ww = s.w < d.w ? s.w : d.w;
     u32 m = pxmask(d.bpp);
     begin_access(&d, 0, 0, d.w, d.h);
     for (int k = 0; k < cnt; k++) {
-        int scan = start + k, y = topdown ? scan : h - 1 - scan;
+        int scan = start + k, y = order < 0 ? scan : h - 1 - scan;
         if (y < 0 || y >= d.h)
             continue;
         if (get)
@@ -1125,12 +1067,8 @@ static u32 dibblt(segptr dev, int get, int start, int cnt, segptr bitsp, segptr 
             u32 v = getpx(&d, x, y);
             if (bpp == 1 && d.bpp != 1)
                 v = v == (dm ? dm->bkcolor & m : m) ? 1 : 0;
-            else if (bpp > 8) {
-                u32 rgb = phys_to_rgb(&d, v);
-                struct surf t = s;
-                t.dib = 0;
-                v = rgb_to_phys(&t, rgb);
-            }
+            else if (bpp > 8)
+                v = rgb_to_phys(&s, phys_to_rgb(&d, v));
             putpx(&s, x, k, v);
         }
     }
@@ -1180,9 +1118,7 @@ static void cur_erase(const struct surf *d)
 {
     if (!cur->drawn)
         return;
-    struct surf sv = *d;
-    sv.bits = cur->save;
-    sv.pitch = CUR_MAX * 4;
+    struct surf sv = surf_at(d, cur->save, CUR_MAX * 4);
     for (int j = 0; j < cur->rh; j++)
         for (int i = 0; i < cur->rw; i++)
             putpx(d, cur->rx + i, cur->ry + j, getpx(&sv, i, j));
@@ -1198,27 +1134,20 @@ static void cur_draw(const struct surf *d)
     int r = x0 + cur->w > d->w ? d->w : x0 + cur->w, b = y0 + cur->h > d->h ? d->h : y0 + cur->h;
     if (l >= r || t >= b)
         return;
-    struct surf sv = *d;
-    sv.bits = cur->save;
-    sv.pitch = CUR_MAX * 4;
+    struct surf sv = surf_at(d, cur->save, CUR_MAX * 4);
     u32 m = pxmask(d->bpp), black = rgb_to_phys(d, 0), white = rgb_to_phys(d, 0xFFFFFF);
     u32 inv = d->bpp == 32 ? 0xFFFFFF : m;      /* inverting leaves 32 bpp's top byte */
-    struct surf xs = *d;            /* the colour XOR mask, in the screen's format */
-    xs.bits = cur->xor_;
-    xs.pitch = cur->xor_wb;
     for (int j = t; j < b; j++)
         for (int i = l; i < r; i++) {
             int cx = i - x0, cy = j - y0;
             u32 old = getpx(d, i, j), v;
             putpx(&sv, i - l, j - t, old);
-            int a = (cur->and_[cy * cur->and_wb + (cx >> 3)] >> (7 - (cx & 7))) & 1;
-            if (cur->bpp == 1) {
-                int xb = (cur->xor_[cy * cur->xor_wb + (cx >> 3)] >> (7 - (cx & 7))) & 1;
-                v = a ? (xb ? old ^ inv : old) : (xb ? white : black);
-            } else {
-                u32 xv = getpx(&xs, cx, cy);
+            u32 a = px_at(cur->and_ + cy * cur->and_wb, 1, cx);
+            u32 xv = px_at(cur->xor_ + cy * cur->xor_wb, cur->bpp, cx);
+            if (cur->bpp == 1)
+                v = a ? (xv ? old ^ inv : old) : (xv ? white : black);
+            else                    /* the XOR mask is in the screen's format */
                 v = a ? old ^ xv : xv;
-            }
             putpx(d, i, j, v & m);
         }
     cur->rx = l;
@@ -1264,7 +1193,7 @@ static u32 dib_setcursor(struct w16frame *f)
     }
     cur_erase(&d);
     cur->pdev = d.pdev;
-    const u8 *cs = D(f, 4) ? w16_lin(D(f, 4)) : 0;
+    const u8 *cs = w16_lin(D(f, 4));
     cur->set = 0;
     if (!cs)
         return 0;
@@ -1294,8 +1223,8 @@ static u32 dib_movecursor(struct w16frame *f)
     struct surf d;
     if (!cur || !get_surf(D(f, 0), &d) || cur->pdev != d.pdev)
         return 0;
-    cur->x = (s16)A(f, 6);
-    cur->y = (s16)A(f, 4);
+    cur->x = S(f, 6);
+    cur->y = S(f, 4);
     if (cur->excl)                  /* drawn again at the last end of access */
         return 0;
     cur_erase(&d);
@@ -1320,7 +1249,7 @@ static u32 dib_beginaccess(struct w16frame *f)
 {
     struct surf d;
     if ((A(f, 0) & CURSOREXCLUDE) && get_surf(D(f, 10), &d))
-        cur_exclude(&d, (s16)A(f, 8), (s16)A(f, 6), (s16)A(f, 4), (s16)A(f, 2));
+        cur_exclude(&d, S(f, 8), S(f, 6), S(f, 4), S(f, 2));
     return 0;
 }
 
@@ -1377,18 +1306,14 @@ static u32 dib_getpal_ext(struct w16frame *f) { return setpal(A(f, 10), A(f, 8),
 
 static u32 xlat(segptr p, int get)
 {
-    u16 *t = p ? w16_lin(p) : 0;
+    u16 *t = w16_lin(p);
     if (!t) {                       /* NULL: identity */
         for (int i = 0; i < 256; i++)
             pal_xlat[i] = (u16)i;
-        have_xlat = 0;
-        return 0;
-    }
-    if (get)
+    } else if (get) {
         memcpy(t, pal_xlat, sizeof pal_xlat);
-    else {
+    } else {
         memcpy(pal_xlat, t, sizeof pal_xlat);
-        have_xlat = 1;
     }
     return 0;
 }
@@ -1408,7 +1333,7 @@ static u32 dib_getxlat_ext(struct w16frame *f) { return xlat(D(f, 4), 1); }
 
 static u32 dib_inquire(struct w16frame *f)
 {
-    u16 *ci = D(f, 0) ? w16_lin(D(f, 0)) : 0;   /* CURSORINFO: x and y rates */
+    u16 *ci = w16_lin(D(f, 0));   /* CURSORINFO: x and y rates */
     if (ci) {
         ci[0] = 1;
         ci[1] = 1;
@@ -1431,7 +1356,7 @@ static u32 dib_create_pdev(struct w16frame *f)
     de->type = TYPE_DIBENG;
     de->width = (u16)w;
     de->height = (u16)(h < 0 ? -h : h);
-    de->widthbytes = (u16)(((w * bpp + 31) / 32) * 4);
+    de->widthbytes = (u16)DIB_PITCH(w, bpp);
     de->planes = 1;
     de->bpp = (u8)bpp;
     de->delta = de->widthbytes;
@@ -1475,8 +1400,6 @@ static u32 dib_create_pdev(struct w16frame *f)
 #define ETO_OPAQUE_ 0x0002
 #define TEXT_TRANSPARENT 0x0001     /* the string bitmap callback's flags */
 
-struct rect16 { s16 left, top, right, bottom; } __attribute__((packed));
-
 static u8 *mono_buf;                /* the laid out string, for the driver */
 static segptr mono_ptr;
 #define MONO_SIZE 0x8000
@@ -1489,12 +1412,29 @@ struct text {
     int width;                      /* the bitmap's width in pixels */
 };
 
+/* the character's entry in the font's table (the default character's for
+ * one the font lacks), or 0 */
+static const u8 *glyph(const u8 *fi, u32 c)
+{
+    if (c < fi[FI_FIRST] || c > fi[FI_LAST])
+        c = (u32)fi[FI_DEFAULT] + fi[FI_FIRST];
+    return c >= fi[FI_FIRST] && c <= fi[FI_LAST] ? fi + FI_TABLE + (c - fi[FI_FIRST]) * 6 : 0;
+}
+
+static int glyph_width(const u8 *e) { return e ? *(const u16 *)e : 0; }
+
+/* from character i, w pixels wide, to the next */
+static int advance(const struct text *t, int i, int w)
+{
+    return t->widths ? t->widths[i] : w + t->extra + (t->s[i] == t->brk ? t->brk_extra : 0);
+}
+
 static int text_init(struct text *t, segptr font, segptr str, int n, segptr widths, const struct drawmode *dm)
 {
     memset(t, 0, sizeof *t);
     t->fi = w16_lin(font);
     t->s = w16_lin(str);
-    t->widths = widths ? w16_lin(widths) : 0;
+    t->widths = w16_lin(widths);
     if (!t->fi || (n && !t->s) || (*(const u16 *)t->fi & 1))
         return 0;
     t->n = n;
@@ -1504,15 +1444,10 @@ static int text_init(struct text *t, segptr font, segptr str, int n, segptr widt
     t->brk = t->fi[FI_BREAK] + t->fi[FI_FIRST];
     int x = 0, right = 0;
     for (int i = 0; i < n; i++) {
-        int w = 0;
-        u32 c = t->s[i];
-        if (c < t->fi[FI_FIRST] || c > t->fi[FI_LAST])
-            c = (u32)t->fi[FI_DEFAULT] + t->fi[FI_FIRST];
-        if (c >= t->fi[FI_FIRST] && c <= t->fi[FI_LAST])
-            w = *(const u16 *)(t->fi + FI_TABLE + (c - t->fi[FI_FIRST]) * 6);
+        int w = glyph_width(glyph(t->fi, t->s[i]));
         if (x + w > right)
             right = x + w;
-        x += t->widths ? t->widths[i] : w + t->extra + (t->s[i] == t->brk ? t->brk_extra : 0);
+        x += advance(t, i, w);
         if (x > right)
             right = x;
     }
@@ -1528,13 +1463,9 @@ static void text_layout(const struct text *t, u8 *out, int wb, int start)
     memset(out, 0, (u32)(wb * t->h));
     int x = start, h = t->h, end = wb * 8;
     for (int i = 0; i < t->n && x < end; i++) {
-        u32 c = t->s[i];
-        if (c < t->fi[FI_FIRST] || c > t->fi[FI_LAST])
-            c = (u32)t->fi[FI_DEFAULT] + t->fi[FI_FIRST];
-        int w = 0;
-        if (c >= t->fi[FI_FIRST] && c <= t->fi[FI_LAST]) {
-            const u8 *e = t->fi + FI_TABLE + (c - t->fi[FI_FIRST]) * 6;
-            w = *(const u16 *)e;
+        const u8 *e = glyph(t->fi, t->s[i]);
+        int w = glyph_width(e);
+        if (e) {
             const u8 *g = t->fi + *(const u32 *)(e + 2);
             for (int c0 = 0; c0 < w; c0 += 8, g += h) {
                 int px = x + c0, cw = w - c0 < 8 ? w - c0 : 8;
@@ -1557,25 +1488,8 @@ static void text_layout(const struct text *t, u8 *out, int wb, int start)
                 }
             }
         }
-        x += t->widths ? t->widths[i] : w + t->extra + (t->s[i] == t->brk ? t->brk_extra : 0);
+        x += advance(t, i, w);
     }
-}
-
-/* the visible part of the string's box: clip, opaque rectangle and surface */
-static int text_clip(const struct surf *d, int x, int y, int w, int h, const struct rect16 *clip, int *r)
-{
-    r[0] = x; r[1] = y; r[2] = x + w; r[3] = y + h;
-    if (clip) {
-        if (clip->left > r[0]) r[0] = clip->left;
-        if (clip->top > r[1]) r[1] = clip->top;
-        if (clip->right < r[2]) r[2] = clip->right;
-        if (clip->bottom < r[3]) r[3] = clip->bottom;
-    }
-    if (r[0] < 0) r[0] = 0;
-    if (r[1] < 0) r[1] = 0;
-    if (r[2] > d->w) r[2] = d->w;
-    if (r[3] > d->h) r[3] = d->h;
-    return r[0] < r[2] && r[1] < r[3];
 }
 
 /* the driver's callbacks run with the data segment it called us with */
@@ -1592,8 +1506,8 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
                      segptr cb_text, segptr cb_opaque)
 {
     struct w16regs cr_regs;
-    const struct drawmode *dm = dmp ? w16_lin(dmp) : 0;
-    const struct rect16 *clip = clipp ? w16_lin(clipp) : 0;
+    const struct drawmode *dm = w16_lin(dmp);
+    const s16 *clip = w16_lin(clipp);
     struct text t;
     int n = count < 0 ? -count : count;
     if (!text_init(&t, font, str, n, widths, dm))
@@ -1601,7 +1515,7 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
     u32 extent = (u32)(u16)t.h << 16 | (u16)t.width;
     if (w16_trace)
         w16_log("text at %d,%d n=%d %dx%d opt=%x clip=%d,%d-%d,%d cb=%x,%x", x, y, count, t.width, t.h, options,
-                clip ? clip->left : -1, clip ? clip->top : -1, clip ? clip->right : -1, clip ? clip->bottom : -1,
+                clip ? clip[0] : -1, clip ? clip[1] : -1, clip ? clip[2] : -1, clip ? clip[3] : -1,
                 cb_text, cb_opaque);
     if (count < 0)
         return extent;
@@ -1610,17 +1524,16 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
         return 0;
     u32 m = pxmask(d.bpp);
     u32 fg = dm ? dm->textcolor & m : 0, bg = dm ? dm->bkcolor & m : m;
-    int r[4];
-    if (opaque && (options & ETO_OPAQUE_)) {
-        const struct rect16 *op = w16_lin(opaque);
-        if (op && text_clip(&d, op->left, op->top, op->right - op->left, op->bottom - op->top, clip, r)) {
+    const s16 *op = options & ETO_OPAQUE_ ? w16_lin(opaque) : 0;
+    if (op) {
+        int r[4] = { op[0], op[1], op[2], op[3] };
+        if (clip_rect(&d, clip, r)) {
             if (cb_opaque) {
-                u16 a[8] = { SELOF(dev), OFFOF(dev), (u16)(bg >> 16), (u16)bg,
+                u16 a[8] = { DW(dev), DW(bg),
                              (u16)r[0], (u16)r[1], (u16)(r[2] - r[0]), (u16)(r[3] - r[1]) };
                 w16_call(cb_opaque, cb_regs(&cr_regs, f), a, 8);
             } else {
                 struct physbrush b;
-                memset(&b, 0, sizeof b);
                 b.flags = BR_SOLID;
                 b.fg = bg;
                 begin_access(&d, r[0], r[1], r[2], r[3]);
@@ -1629,7 +1542,8 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
             }
         }
     }
-    if (!n || !t.width || !text_clip(&d, x, y, t.width, t.h, clip, r))
+    int r[4] = { x, y, x + t.width, y + t.h };
+    if (!n || !t.width || !clip_rect(&d, clip, r))
         return extent;
     /* The bitmap holds the visible columns only, from r[0], whose screen
      * x & 7 is where in the first byte they start: a minidriver's colour
@@ -1645,16 +1559,17 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
     int transparent = !dm || dm->bkmode != 2;   /* OPAQUE */
     int top = r[1] - y;
     if (cb_text) {
-        static struct rect16 cr;
+        static s16 cr[4];
         static segptr crp;
         if (!crp)
-            crp = SEGPTR(w16_sel_new((u32)&cr, sizeof cr - 1, 0), 0);
-        cr.left = (s16)r[0]; cr.top = (s16)r[1]; cr.right = (s16)r[2]; cr.bottom = (s16)r[3];
+            crp = SEGPTR(w16_sel_new((u32)cr, sizeof cr - 1, 0), 0);
+        for (int i = 0; i < 4; i++)
+            cr[i] = (s16)r[i];
         segptr bm = mono_ptr + (u32)(top * wb);
-        u16 a[15] = { SELOF(dev), OFFOF(dev), SELOF(bm), OFFOF(bm),
-                      (u16)(transparent ? TEXT_TRANSPARENT : 0), (u16)(bg >> 16), (u16)bg,
-                      (u16)(fg >> 16), (u16)fg, (u16)r[0], (u16)r[1], (u16)wb, (u16)(r[3] - r[1]),
-                      SELOF(crp), OFFOF(crp) };
+        u16 a[15] = { DW(dev), DW(bm),
+                      (u16)(transparent ? TEXT_TRANSPARENT : 0), DW(bg),
+                      DW(fg), (u16)r[0], (u16)r[1], (u16)wb, (u16)(r[3] - r[1]),
+                      DW(crp) };
         w16_call(cb_text, cb_regs(&cr_regs, f), a, 15);
         return extent;
     }
@@ -1662,8 +1577,7 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
     for (int j = r[1]; j < r[3]; j++) {
         const u8 *src = mono_buf + (j - y) * wb;
         for (int i = r[0]; i < r[2]; i++) {
-            int b = i - r[0] + phase, on = (src[b >> 3] >> (7 - (b & 7))) & 1;
-            if (on)
+            if (px_at(src, 1, i - r[0] + phase))
                 putpx(&d, i, j, fg);
             else if (!transparent)
                 putpx(&d, i, j, bg);
@@ -1676,8 +1590,8 @@ static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp,
 static u32 text_out(struct w16frame *f, int ext)
 {
     int o = ext ? 8 : 0;
-    return text_draw(f, D(f, o + 36), (s16)A(f, o + 34), (s16)A(f, o + 32), D(f, o + 28), D(f, o + 24),
-                     (s16)A(f, o + 22), D(f, o + 18), D(f, o + 14), D(f, o + 6), D(f, o + 2), A(f, o),
+    return text_draw(f, D(f, o + 36), S(f, o + 34), S(f, o + 32), D(f, o + 28), D(f, o + 24),
+                     S(f, o + 22), D(f, o + 18), D(f, o + 14), D(f, o + 6), D(f, o + 2), A(f, o),
                      ext ? D(f, 4) : 0, ext ? D(f, 0) : 0);
 }
 
@@ -1686,7 +1600,7 @@ static u32 text_out(struct w16frame *f, int ext)
  * widths, opaque rectangle or options; 80000000h on failure */
 static u32 dib_strblt(struct w16frame *f)
 {
-    u32 r = text_draw(f, D(f, 26), (s16)A(f, 24), (s16)A(f, 22), D(f, 18), D(f, 14), (s16)A(f, 12),
+    u32 r = text_draw(f, D(f, 26), S(f, 24), S(f, 22), D(f, 18), D(f, 14), S(f, 12),
                       D(f, 8), D(f, 4), 0, 0, 0, 0, 0);
     return r ? r : 0x80000000u;
 }
@@ -1698,59 +1612,51 @@ static u32 dib_strblt(struct w16frame *f)
  * spacing (our choice). */
 static u32 dib_getcharwidth(struct w16frame *f)
 {
-    u16 *out = D(f, 16) ? w16_lin(D(f, 16)) : 0;
-    const u8 *fi = D(f, 8) ? w16_lin(D(f, 8)) : 0;
+    u16 *out = w16_lin(D(f, 16));
+    const u8 *fi = w16_lin(D(f, 8));
     u16 first = A(f, 14), last = A(f, 12);
     if (!out || !fi || last < first || (*(const u16 *)fi & 1))
         return 0;
-    for (u32 c = first; c <= last; c++) {
-        u32 k = c;
-        if (k < fi[FI_FIRST] || k > fi[FI_LAST])
-            k = (u32)fi[FI_DEFAULT] + fi[FI_FIRST];
-        out[c - first] = k >= fi[FI_FIRST] && k <= fi[FI_LAST] ?
-                         *(const u16 *)(fi + FI_TABLE + (k - fi[FI_FIRST]) * 6) : 0;
-    }
+    for (u32 c = first; c <= last; c++)
+        out[c - first] = (u16)glyph_width(glyph(fi, c));
     return 1;
 }
 
 static u32 dib_exttextout(struct w16frame *f) { return text_out(f, 0); }
 static u32 dib_exttextout_ext(struct w16frame *f) { return text_out(f, 1); }
 
-static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
-static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
-
 #define E(o, n, name, fn) { o, n, name, fn, 0 }
 
 static const struct w16entry dib_e[] = {
     E(1, 32, "DIB_BitBlt", dib_bitblt),
     E(2, 12, "DIB_ColorInfo", dib_colorinfo),
-    E(3, 14, "DIB_Control", dib_control),
+    E(3, 14, "DIB_Control", w16_ret0),
     E(4, 4, "DIB_Disable", dib_disable),
     E(5, 18, "DIB_Enable", dib_enable),
-    E(6, 16, "DIB_EnumDFonts", ret_one),
-    E(7, 14, "DIB_EnumObj", ret_one),
+    E(6, 16, "DIB_EnumDFonts", w16_ret1),
+    E(7, 14, "DIB_EnumObj", w16_ret1),
     E(8, 28, "DIB_Output", dib_output),
     E(9, 16, "DIB_Pixel", dib_pixel),
     E(10, 18, "DIB_RealizeObject", dib_realize),
     E(11, 30, "DIB_StrBlt", dib_strblt),
     E(12, 14, "DIB_ScanLR", dib_scanlr),
-    E(13, 12, "DIB_DeviceMode", ret_one),
+    E(13, 12, "DIB_DeviceMode", w16_ret1),
     E(14, 40, "DIB_ExtTextOut", dib_exttextout),
     E(15, 24, "DIB_GetCharWidth", dib_getcharwidth),
-    E(16, 14, "DIB_DeviceBitmap", ret_zero),
-    E(17, 28, "DIB_FastBorder", ret_zero),
-    E(18, 12, "DIB_SetAttribute", ret_zero),
+    E(16, 14, "DIB_DeviceBitmap", w16_ret0),
+    E(17, 28, "DIB_FastBorder", w16_ret0),
+    E(18, 12, "DIB_SetAttribute", w16_ret0),
     E(19, 26, "DIB_DibBlt", dib_dibblt),
-    E(20, 0, "DIB_CreateDIBitmap", ret_zero),
+    E(20, 0, "DIB_CreateDIBitmap", w16_ret0),
     E(21, 32, "DIB_DibToDevice", dib_dibtodevice),
     E(22, 8, "DIB_SetPalette", dib_setpal),
     E(23, 8, "DIB_GetPalette", dib_getpal),
     E(24, 4, "DIB_SetPaletteTranslate", dib_setxlat),
     E(25, 4, "DIB_GetPaletteTranslate", dib_getxlat),
-    E(26, 12, "DIB_UpdateColors", ret_zero),
+    E(26, 12, "DIB_UpdateColors", w16_ret0),
     E(27, 40, "DIB_StretchBlt", dib_stretchblt),
     E(28, 50, "DIB_StretchDIBits", dib_stretchdibits),
-    E(29, 16, "DIB_SelectBitmap", ret_one),
+    E(29, 16, "DIB_SelectBitmap", w16_ret1),
     E(30, 16, "DIB_BitmapBits", dib_bitmapbits),
     E(101, 4, "DIB_Inquire", dib_inquire),
     E(102, 8, "DIB_SetCursorExt", dib_setcursor),
@@ -1761,13 +1667,13 @@ static const struct w16entry dib_e[] = {
     E(300, 14, "CreateDIBPDevice", dib_create_pdev),
     E(400, 22, "DIB_RealizeObjectExt", dib_realize_ext),
     E(401, 30, "DIB_DibBltExt", dib_dibblt_ext),
-    E(402, 18, "DIB_EnumObjExt", ret_one),
+    E(402, 18, "DIB_EnumObjExt", w16_ret1),
     E(403, 48, "DIB_ExtTextOutExt", dib_exttextout_ext),
-    E(404, 16, "DIB_UpdateColorsExt", ret_zero),
+    E(404, 16, "DIB_UpdateColorsExt", w16_ret0),
     E(405, 12, "DIB_SetPaletteExt", dib_setpal_ext),
     E(406, 12, "DIB_GetPaletteExt", dib_getpal_ext),
     E(407, 8, "DIB_SetPaletteTranslateExt", dib_setxlat_ext),
     E(408, 8, "DIB_GetPaletteTranslateExt", dib_getxlat_ext),
 };
 
-const struct w16builtin w16_dibeng = { "DIBENG", dib_e, sizeof dib_e / sizeof dib_e[0] };
+const struct w16builtin w16_dibeng = BUILTIN("DIBENG", dib_e);

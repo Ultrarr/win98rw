@@ -11,15 +11,14 @@
  * reports no version information.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "../lib/mini.h"
+#include "../lib/szddfile.h"
 #include <winver.h>
 #include "../lib/ahead.h"
 
-#define malloc mem_alloc_raw
-#define free mem_free
-#include "../../tools/drvinst/szdd.c"
-#undef malloc
-#undef free
+static HANDLE open_read(const char *path)
+{
+    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+}
 
 /* a bare file name is looked for the way LoadLibrary looks (programs ask
  * for "DDRAW.DLL" to learn the DirectX version) */
@@ -30,19 +29,15 @@ struct vfile { HANDLE h; int wait; char full[MAX_PATH]; };
 static HANDLE f_open(struct vfile *v, LPCSTR path, int wait)
 {
     file_ahead(wait, path, 0, 1024);
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    int bare = path != NULL;
-    for (const char *p = path; bare && *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            bare = 0;
-    if (h == INVALID_HANDLE_VALUE && bare && SearchPathA(NULL, path, NULL, sizeof v->full, v->full, NULL))
-        h = CreateFileA(v->full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    else
-        v->full[0] = 0;
+    v->h = open_read(path);
+    v->full[0] = 0;
+    if (v->h == INVALID_HANDLE_VALUE && path && path_base(path) == path &&
+        SearchPathA(NULL, path, NULL, sizeof v->full, v->full, NULL))
+        v->h = open_read(v->full);
     if (!v->full[0] && path)
         lstrcpynA(v->full, path, sizeof v->full);
     v->wait = wait && v->full[0];
-    return v->h = h;
+    return v->h;
 }
 
 static int f_read(struct vfile *v, u32 pos, void *d, u32 n)
@@ -115,42 +110,42 @@ static int find_version(struct vfile *h, u32 *off, u32 *size)
     return 0;
 }
 
+/* path's version resource: the open file, where it is and how long */
+static BOOL open_version(struct vfile *v, LPCSTR path, int wait, u32 *off, u32 *size)
+{
+    if (f_open(v, path, wait) == INVALID_HANDLE_VALUE)
+        return FALSE;
+    if (find_version(v, off, size))
+        return TRUE;
+    CloseHandle(v->h);
+    SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
+    return FALSE;
+}
+
 EXPORT DWORD WINAPI GetFileVersionInfoSizeA(LPCSTR path, LPDWORD handle)
 {
-    int wait = DLL_WAITS();
+    struct vfile v;
+    u32 off, size;
     if (handle)
         *handle = 0;
-    struct vfile v;
-    HANDLE h = f_open(&v, path, wait);
-    if (h == INVALID_HANDLE_VALUE)
+    if (!open_version(&v, path, DLL_WAITS(), &off, &size))
         return 0;
-    u32 off, size;
-    int ok = find_version(&v, &off, &size);
-    CloseHandle(h);
-    if (!ok) {
-        SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
-        return 0;
-    }
+    CloseHandle(v.h);
     return size * 2 + 16;
 }
 
 EXPORT BOOL WINAPI GetFileVersionInfoA(LPCSTR path, DWORD handle, DWORD len, LPVOID data)
 {
-    int wait = DLL_WAITS();
     struct vfile v;
-    HANDLE h = f_open(&v, path, wait);
-    if (h == INVALID_HANDLE_VALUE)
-        return FALSE;
     u32 off, size;
-    int ok = find_version(&v, &off, &size);
-    if (ok) {
-        u32 n = size < len ? size : len;
-        ok = f_read(&v, off, data, n);
-        if (ok && len > n)
-            memset((u8 *)data + n, 0, len - n);
-    }
-    CloseHandle(h);
-    if (!ok)
+    if (!open_version(&v, path, DLL_WAITS(), &off, &size))
+        return FALSE;
+    u32 n = size < len ? size : len;
+    BOOL ok = f_read(&v, off, data, n);
+    CloseHandle(v.h);
+    if (ok)
+        memset((u8 *)data + n, 0, len - n);
+    else
         SetLastError(ERROR_RESOURCE_DATA_NOT_FOUND);
     return ok;
 }
@@ -217,101 +212,70 @@ static int key_is(const WCHAR *k, const char *s, int n)
     return *k == 0;
 }
 
+/* the node that sub ("\\StringFileInfo\\040904E4\\...") names, from the block's root */
+static int find_node(const u8 *base, const char *s, struct node *n)
+{
+    if (!base || !node_at(base, base + *(const u16 *)base, n))
+        return 0;
+    for (;;) {
+        while (*s == '\\')
+            s++;
+        if (!*s)
+            return 1;
+        int len = 0;
+        while (s[len] && s[len] != '\\')
+            len++;
+        const u8 *p = n->kids, *end = n->end;
+        do {
+            if (p >= end || !node_at(p, end, n))
+                return 0;
+            p = align_node(n->p, n->end);
+        } while (!key_is(n->key, s, len));
+        s += len;
+    }
+}
+
 EXPORT BOOL WINAPI VerQueryValueA(LPCVOID block, LPCSTR sub, LPVOID *out, PUINT outlen)
 {
     const u8 *base = block;
     struct node n;
-    if (!block || !node_at(base, base + *(const u16 *)base, &n))
+    if (!find_node(base, sub ? sub : "", &n))
         return FALSE;
-    const u8 *blockend = n.end;
-    const char *s = sub ? sub : "";
-    for (;;) {
-        while (*s == '\\')
-            s++;
-        if (!*s)
-            break;
-        int len = 0;
-        while (s[len] && s[len] != '\\')
-            len++;
-        struct node c;
-        const u8 *p = n.kids;
-        int found = 0;
-        while (p < n.end && node_at(p, n.end, &c)) {
-            if (key_is(c.key, s, len)) {
-                found = 1;
-                break;
-            }
-            p = align_node(c.p, c.end);
-        }
-        if (!found)
-            return FALSE;
-        n = c;
-        s += len;
-    }
+    UINT len = n.vlen;
+    *out = (LPVOID)n.value;
     if (n.p == base) {                      /* "\": VS_FIXEDFILEINFO */
-        if (n.vlen < sizeof(VS_FIXEDFILEINFO))
+        len = sizeof(VS_FIXEDFILEINFO);
+        if (n.vlen < len)
             return FALSE;
-        *out = (LPVOID)n.value;
-        if (outlen)
-            *outlen = sizeof(VS_FIXEDFILEINFO);
-        return TRUE;
+    } else if (n.type == 1) {               /* a string, not binary (Translation) */
+        /* converted into the spare room after the block: same offset, mirrored */
+        u8 *spare = (u8 *)base + *(const u16 *)base + (n.value - base);
+        int k = WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)n.value, n.vlen ? n.vlen : 1, (LPSTR)spare,
+                                    (int)n.vlen * 2 + 2, NULL, NULL);
+        if (k <= 0 || (n.vlen && spare[k - 1])) {
+            spare[k > 0 ? k : 0] = 0;
+            k++;
+        }
+        *out = spare;
+        len = (UINT)(k > 0 ? k - 1 : 0);
     }
-    if (n.type != 1) {                      /* binary (Translation) */
-        *out = (LPVOID)n.value;
-        if (outlen)
-            *outlen = n.vlen;
-        return TRUE;
-    }
-    /* a string: convert into the spare room after the block */
-    u8 *spare = (u8 *)blockend + (n.value - base);  /* same offset, mirrored */
-    int k = WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)n.value, n.vlen ? n.vlen : 1, (LPSTR)spare,
-                                (int)n.vlen * 2 + 2, NULL, NULL);
-    if (k <= 0 || (n.vlen && spare[k - 1])) {
-        spare[k > 0 ? k : 0] = 0;
-        k++;
-    }
-    *out = spare;
     if (outlen)
-        *outlen = (UINT)(k > 0 ? k - 1 : 0);
+        *outlen = len;
     return TRUE;
 }
 
+/* the same, but strings stay UTF-16 */
 EXPORT BOOL WINAPI VerQueryValueW(LPCVOID block, LPCWSTR sub, LPVOID *out, PUINT outlen)
 {
     char a[256];
+    a[0] = 0;
     WideCharToMultiByte(CP_ACP, 0, sub, -1, a, sizeof a, NULL, NULL);
-    const u8 *base = block;
     struct node n;
-    if (!node_at(base, base + *(const u16 *)base, &n))
+    if (!find_node(block, a, &n))
         return FALSE;
-    /* the same walk, but strings stay UTF-16 */
-    const char *s = a;
-    for (;;) {
-        while (*s == '\\')
-            s++;
-        if (!*s)
-            break;
-        int len = 0;
-        while (s[len] && s[len] != '\\')
-            len++;
-        struct node c;
-        const u8 *p = n.kids;
-        int found = 0;
-        while (p < n.end && node_at(p, n.end, &c)) {
-            if (key_is(c.key, s, len)) {
-                found = 1;
-                break;
-            }
-            p = align_node(c.p, c.end);
-        }
-        if (!found)
-            return FALSE;
-        n = c;
-        s += len;
-    }
     *out = (LPVOID)n.value;
     if (outlen)
-        *outlen = n.p == base ? sizeof(VS_FIXEDFILEINFO) : n.vlen;
+        *outlen = n.p == block ? sizeof(VS_FIXEDFILEINFO) : n.vlen;
     return TRUE;
 }
 
@@ -352,17 +316,26 @@ static int ver_put(LPSTR out, PUINT len, const char *s)
     return 0;
 }
 
+static void join(char *out, const char *dir, const char *name)
+{
+    size_t n = dir ? strlen(dir) : 0;
+    if (n + strlen(name) + 2 > MAX_PATH) {
+        out[0] = 0;
+        return;
+    }
+    memcpy(out, dir, n);
+    if (n && out[n - 1] != '\\' && out[n - 1] != ':')
+        out[n++] = '\\';
+    memcpy(out + n, name, strlen(name) + 1);
+}
+
+static int exists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
+
 static int has_file(const char *dir, LPCSTR name)
 {
     char p[MAX_PATH];
-    size_t n = strlen(dir);
-    if (!n || n + strlen(name) + 2 > sizeof p)
-        return 0;
-    memcpy(p, dir, n);
-    if (p[n - 1] != '\\')
-        p[n++] = '\\';
-    memcpy(p + n, name, strlen(name) + 1);
-    DWORD a = GetFileAttributesA(p);
+    join(p, dir, name);
+    DWORD a = *dir ? GetFileAttributesA(p) : INVALID_FILE_ATTRIBUTES;
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
@@ -417,51 +390,23 @@ static int file_ver(const char *path, VS_FIXEDFILEINFO *fi, DWORD *langcp)
     return ok;
 }
 
-static void join(char *out, const char *dir, const char *name)
-{
-    size_t n = dir ? strlen(dir) : 0;
-    if (n + strlen(name) + 2 > MAX_PATH) {
-        out[0] = 0;
-        return;
-    }
-    memcpy(out, dir, n);
-    if (n && out[n - 1] != '\\' && out[n - 1] != ':')
-        out[n++] = '\\';
-    memcpy(out + n, name, strlen(name) + 1);
-}
-
 /* the source file, expanded when COMPRESS.EXE packed it, written to a new
  * temporary file in the destination directory */
 static DWORD copy_to_temp(const char *src, const char *destdir, char *tmp)
 {
-    HANDLE f = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = open_read(src);
     if (f == INVALID_HANDLE_VALUE)
         return VIF_CANNOTREADSRC;
-    DWORD hi = 0, n = GetFileSize(f, &hi), got = 0;
-    u8 *b = n != INVALID_FILE_SIZE && !hi && n < (64u << 20) ? mem_alloc_raw(n + 1) : NULL;
-    int ok = b && ReadFile(f, b, n, &got, NULL) && got == n;
+    u8 *b;
+    DWORD n, put = 0, r = 0;
+    int packed, e = read_expanded(f, 64u << 20, &b, &n, &packed);
     CloseHandle(f);
-    if (!ok) {
-        mem_free(b);
-        return b ? VIF_CANNOTREADSRC : VIF_OUTOFMEMORY;
-    }
-    if (szdd_is(b, n)) {
-        unsigned char *x;
-        unsigned long xn;
-        if (szdd_expand(b, n, &x, &xn)) {
-            mem_free(b);
-            return VIF_CANNOTREADSRC;
-        }
-        mem_free(b);
-        b = x;
-        n = (DWORD)xn;
-    }
-    DWORD r = 0;
+    if (e)
+        return e == FILE_MEMORY ? VIF_OUTOFMEMORY : VIF_CANNOTREADSRC;
     if (!GetTempFileNameA(destdir, "VER", 0, tmp))
         r = VIF_CANNOTCREATE;
     else {
         HANDLE o = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-        DWORD put = 0;
         if (o == INVALID_HANDLE_VALUE)
             r = VIF_CANNOTCREATE;
         else {
@@ -486,7 +431,7 @@ static DWORD copy_to_temp(const char *src, const char *destdir, char *tmp)
 EXPORT DWORD WINAPI VerInstallFileA(DWORD flags, LPSTR srcname, LPSTR destname, LPSTR srcdir,
                                     LPSTR destdir, LPSTR curdir, LPSTR tmpfile, PUINT tmplen)
 {
-    char src[MAX_PATH], dst[MAX_PATH], cur[MAX_PATH], tmp[MAX_PATH], tname[MAX_PATH];
+    char src[MAX_PATH], dst[MAX_PATH], cur[MAX_PATH], tmp[MAX_PATH];
     if (!srcname || !destname || !destdir || !tmplen)
         return VIF_ACCESSVIOLATION;
     join(src, srcdir, srcname);
@@ -497,15 +442,15 @@ EXPORT DWORD WINAPI VerInstallFileA(DWORD flags, LPSTR srcname, LPSTR destname, 
     DWORD r = 0;
     if (flags & VIFF_FORCEINSTALL && tmpfile && *tmpfile && *tmplen) {
         join(tmp, destdir, tmpfile);     /* the earlier call's temporary file */
-        if (GetFileAttributesA(tmp) == INVALID_FILE_ATTRIBUTES)
+        if (!exists(tmp))
             return VIF_CANNOTREADSRC;
     } else {
         r = copy_to_temp(src, destdir, tmp);
         if (r)
             return r;
     }
-    const char *old = cur[0] && GetFileAttributesA(cur) != INVALID_FILE_ATTRIBUTES ? cur
-                    : GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES ? dst : NULL;
+    const char *old = cur[0] && exists(cur) ? cur
+                    : exists(dst) ? dst : NULL;
     if (old) {
         VS_FIXEDFILEINFO a, b;
         DWORD la = 0, lb = 0;
@@ -522,33 +467,19 @@ EXPORT DWORD WINAPI VerInstallFileA(DWORD flags, LPSTR srcname, LPSTR destname, 
         if (la && lb && HIWORD(la) != HIWORD(lb))
             r |= VIF_DIFFCODEPG;
     }
-    /* the temporary file's name, without its directory */
-    const char *base = tmp;
-    for (const char *p = tmp; *p; p++)
-        if (*p == '\\' || *p == ':')
-            base = p + 1;
-    lstrcpyA(tname, base);
+    const char *tname = path_base(tmp);
     if (r && !(flags & VIFF_FORCEINSTALL)) {
         r |= VIF_TEMPFILE;
-        if (tmpfile && *tmplen > strlen(tname))
-            lstrcpyA(tmpfile, tname);
-        else {
-            if (tmpfile && *tmplen)
-                tmpfile[0] = 0;
+        if (ver_put(tmpfile, tmplen, tname))
             r |= VIF_BUFFTOOSMALL;
-        }
-        *tmplen = (UINT)strlen(tname) + 1;
         return r;
     }
     r = 0;
-    if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES) {
+    if (exists(dst)) {
         SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
         if (!DeleteFileA(dst)) {
-            r = VIF_TEMPFILE | VIF_FILEINUSE;
-            if (tmpfile && *tmplen > strlen(tname))
-                lstrcpyA(tmpfile, tname);
-            *tmplen = (UINT)strlen(tname) + 1;
-            return r;
+            ver_put(tmpfile, tmplen, tname);
+            return VIF_TEMPFILE | VIF_FILEINUSE;
         }
     }
     if (!MoveFileA(tmp, dst)) {
@@ -556,7 +487,7 @@ EXPORT DWORD WINAPI VerInstallFileA(DWORD flags, LPSTR srcname, LPSTR destname, 
         return VIF_CANNOTRENAME;
     }
     if (cur[0] && lstrcmpiA(cur, dst) && !(flags & VIFF_DONTDELETEOLD) &&
-        GetFileAttributesA(cur) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(cur))
+        exists(cur) && !DeleteFileA(cur))
         r |= VIF_CANNOTDELETE;
     if (tmpfile && *tmplen)
         tmpfile[0] = 0;

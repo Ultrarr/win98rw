@@ -59,16 +59,14 @@ void h16_drop(u32 h)
 
 /* ------------------------------------------------- 16-bit window procs */
 
-static u32 call16(segptr fn, const u16 *args, int n)
+/* a class's name in dialog16.c's table: an atom as #number */
+static const char *class_key(segptr name, char b[64])
 {
-    return w16_call(fn, NULL, args, n);
-}
-
-static ATOM class_atom(segptr name)
-{
-    if (!SELOF(name))
-        return (ATOM)OFFOF(name);
-    return 0;
+    if (SELOF(name))
+        strncpy_(b, nz(w16_lin(name)), 64);
+    else
+        snprintf_(b, 64, "#%u", OFFOF(name));
+    return b;
 }
 
 /* RegisterClass(WNDCLASS16 FAR *) */
@@ -89,7 +87,7 @@ static u32 RegisterClass16(struct w16frame *f)
     w.hbrBackground = (HBRUSH)h32(*(const u16 *)(c + 16));
     w.lpszMenuName = NULL;
     segptr nm = *(const u32 *)(c + 22);
-    w.lpszClassName = SELOF(nm) ? (const char *)w16_lin(nm) : (const char *)(u32)OFFOF(nm);
+    w.lpszClassName = w16_name(nm);
     /* a 32-bit class's procedure that GetClassInfo gave (a superclass):
      * the class keeps it, no 16-bit code in between */
     WNDPROC p32 = w16_proc32_of(proc);
@@ -100,11 +98,7 @@ static u32 RegisterClass16(struct w16frame *f)
     if (!a || p32)
         return a;
     char cn[64];
-    if (SELOF(nm))
-        strncpy_(cn, w.lpszClassName, sizeof cn);
-    else
-        snprintf_(cn, sizeof cn, "#%u", OFFOF(nm));
-    w16_class_proc(cn, a, proc);
+    w16_class_proc(class_key(nm, cn), a, proc);
     return a;
 }
 
@@ -114,7 +108,7 @@ static u32 GetClassInfo16(struct w16frame *f)
 {
     segptr nm = D(f, 4);
     u8 *o = (u8 *)P(f, 0);
-    const char *name = SELOF(nm) ? (const char *)w16_lin(nm) : (const char *)(u32)OFFOF(nm);
+    const char *name = w16_name(nm);
     if (!o || !name)
         return 0;
     WNDCLASSA w;
@@ -122,11 +116,7 @@ static u32 GetClassInfo16(struct w16frame *f)
         !U(BOOL, GetClassInfoA, (HINSTANCE, LPCSTR, LPWNDCLASSA), NULL, name, &w))
         return 0;
     char cn[64];
-    if (SELOF(nm))
-        strncpy_(cn, name, sizeof cn);
-    else
-        snprintf_(cn, sizeof cn, "#%u", OFFOF(nm));
-    segptr p = w.lpfnWndProc == w16_wp_thunk ? w16_class_proc_of(cn) : 0;
+    segptr p = w.lpfnWndProc == w16_wp_thunk ? w16_class_proc_of(class_key(nm, cn)) : 0;
     if (!p)
         p = w16_proc32_handle(w.lpfnWndProc);
     *(u16 *)o = (u16)w.style;
@@ -150,7 +140,7 @@ static int coord(int v) { return v == (s16)0x8000 ? (int)CW_USEDEFAULT : v; }
 static u32 create_window(struct w16frame *f, u32 ex)
 {
     segptr cn = D(f, 26);
-    const char *cname = SELOF(cn) ? (const char *)w16_lin(cn) : (const char *)(u32)class_atom(cn);
+    const char *cname = w16_name(cn);
     u16 menu = A(f, 6);
     LONG style = (LONG)D(f, 18);
     HWND h = U(HWND, CreateWindowExA, (DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID),
@@ -176,7 +166,7 @@ static void msg_to16(const MSG *m, u8 *o)
     *(u16 *)(o + 16) = (u16)m->pt.y;
 }
 
-static void msg_from16(const u8 *o, MSG *m)
+void w16_msg_from16(const u8 *o, MSG *m)
 {
     memset(m, 0, sizeof *m);
     m->hwnd = (HWND)(u32) * (const u16 *)o;
@@ -193,9 +183,7 @@ static u32 PeekMessage16(struct w16frame *f)
 {
     MSG m;
     u8 *o = (u8 *)P(f, 8);
-    int l = w16_lock_drop();
-    BOOL r = U(BOOL, PeekMessageA, (LPMSG, HWND, UINT, UINT, UINT), &m, HW(f, 6), A(f, 4), A(f, 2), A(f, 0));
-    w16_lock_take(l);
+    BOOL r = UNLOCKED(U(BOOL, PeekMessageA, (LPMSG, HWND, UINT, UINT, UINT), &m, HW(f, 6), A(f, 4), A(f, 2), A(f, 0)));
     if (r && o)
         msg_to16(&m, o);
     return (u32)r;
@@ -206,9 +194,7 @@ static u32 GetMessage16(struct w16frame *f)
 {
     MSG m;
     u8 *o = (u8 *)P(f, 6);
-    int l = w16_lock_drop();
-    BOOL r = U(BOOL, GetMessageA, (LPMSG, HWND, UINT, UINT), &m, HW(f, 4), A(f, 2), A(f, 0));
-    w16_lock_take(l);
+    BOOL r = UNLOCKED(U(BOOL, GetMessageA, (LPMSG, HWND, UINT, UINT), &m, HW(f, 4), A(f, 2), A(f, 0)));
     if (r != -1 && o)
         msg_to16(&m, o);
     return (u16)r;
@@ -219,7 +205,7 @@ static u32 TranslateMessage16(struct w16frame *f)
     MSG m;
     if (!P(f, 0))
         return 0;
-    msg_from16((const u8 *)P(f, 0), &m);
+    w16_msg_from16((const u8 *)P(f, 0), &m);
     return (u32)U(BOOL, TranslateMessage, (const MSG *), &m);
 }
 
@@ -228,12 +214,10 @@ static u32 DispatchMessage16(struct w16frame *f)
     MSG m;
     if (!P(f, 0))
         return 0;
-    msg_from16((const u8 *)P(f, 0), &m);
+    w16_msg_from16((const u8 *)P(f, 0), &m);
     /* a 16-bit window procedure takes the lock again (w16_call); a 32-bit
      * one may wait for another thread that needs it */
-    int l = w16_lock_drop();
-    LRESULT r = U(LRESULT, DispatchMessageA, (const MSG *), &m);
-    w16_lock_take(l);
+    LRESULT r = UNLOCKED(U(LRESULT, DispatchMessageA, (const MSG *), &m));
     return (u32)r;
 }
 
@@ -276,8 +260,8 @@ static LRESULT hook_call(int id, int code, WPARAM wp, LPARAM lp)
 {
     for (int i = 0; i < NHOOK; i++)
         if (hooks[i].h && hooks[i].id == id) {
-            u16 a[4] = { (u16)code, (u16)wp, (u16)((u32)lp >> 16), (u16)lp };
-            return (LRESULT)(s32)call16(hooks[i].proc, a, 4);
+            u16 a[4] = { (u16)code, (u16)wp, DW(lp) };
+            return (LRESULT)(s32)w16_call(hooks[i].proc, NULL, a, 4);
         }
     return 0;
 }
@@ -329,8 +313,8 @@ static void CALLBACK timer_thunk(HWND h, UINT m, UINT_PTR id, DWORD t)
 {
     for (int i = 0; i < NTIMER; i++)
         if (timers[i].proc && timers[i].h == h && timers[i].id == id) {
-            u16 a[5] = { (u16)(u32)h, (u16)m, (u16)id, (u16)(t >> 16), (u16)t };
-            call16(timers[i].proc, a, 5);
+            u16 a[5] = { (u16)(u32)h, (u16)m, (u16)id, DW(t) };
+            w16_call(timers[i].proc, NULL, a, 5);
             return;
         }
 }
@@ -367,8 +351,8 @@ struct enum16 { segptr proc; u32 lp; };
 static BOOL CALLBACK enum_thunk(HWND h, LPARAM lp)
 {
     struct enum16 *e = (struct enum16 *)lp;
-    u16 a[3] = { (u16)(u32)h, (u16)(e->lp >> 16), (u16)e->lp };
-    return (BOOL)(u16)call16(e->proc, a, 3);
+    u16 a[3] = { (u16)(u32)h, DW(e->lp) };
+    return (BOOL)(u16)w16_call(e->proc, NULL, a, 3);
 }
 
 static u32 EnumTaskWindows16(struct w16frame *f)
@@ -389,24 +373,18 @@ static u32 EnumWindows16(struct w16frame *f)      /* (proc, lParam) */
 /* SysErrorBox(text, caption, button 1, 2, 3): the button pressed, 1 to 3 */
 static u32 SysErrorBox16(struct w16frame *f)
 {
-    w16_log("SysErrorBox \"%s\": %s", P(f, 6) ? P(f, 6) : "", P(f, 10) ? P(f, 10) : "");
+    w16_log("SysErrorBox \"%s\": %s", nz(P(f, 6)), nz(P(f, 10)));
     if (w16_trace)              /* traced runs are headless test runs */
         return 1;
-    int l = w16_lock_drop();
-    u32 r = (u32)U(int, SysErrorBox, (LPCSTR, LPCSTR, UINT, UINT, UINT), P(f, 10), P(f, 6), A(f, 4), A(f, 2), A(f, 0));
-    w16_lock_take(l);
-    return r;
+    return (u32)UNLOCKED(U(int, SysErrorBox, (LPCSTR, LPCSTR, UINT, UINT, UINT), P(f, 10), P(f, 6), A(f, 4), A(f, 2), A(f, 0)));
 }
 
 static u32 MessageBox16(struct w16frame *f)
 {
-    w16_log("MessageBox \"%s\": %s", P(f, 2) ? P(f, 2) : "", P(f, 6) ? P(f, 6) : "");
+    w16_log("MessageBox \"%s\": %s", nz(P(f, 2)), nz(P(f, 6)));
     if (w16_trace)              /* traced runs are headless test runs: answer OK */
         return 1;
-    int l = w16_lock_drop();
-    u32 r = (u32)U(int, MessageBoxA, (HWND, LPCSTR, LPCSTR, UINT), HW(f, 10), P(f, 6), P(f, 2), A(f, 0));
-    w16_lock_take(l);
-    return r;
+    return (u32)UNLOCKED(U(int, MessageBoxA, (HWND, LPCSTR, LPCSTR, UINT), HW(f, 10), P(f, 6), P(f, 2), A(f, 0)));
 }
 
 static u32 SetFocus16(struct w16frame *f) { return (u16)(u32)U(HWND, SetFocus, (HWND), HW(f, 0)); }
@@ -417,34 +395,28 @@ static u32 SetActiveWindow16(struct w16frame *f) { return (u16)(u32)U(HWND, SetA
 static u32 GetDC16(struct w16frame *f) { return h16((u32)U(HDC, GetDC, (HWND), HW(f, 0))); }
 static u32 ReleaseDC16(struct w16frame *f)
 {
-    return (u32)U(int, ReleaseDC, (HWND, HDC), HW(f, 2), (HDC)h32(A(f, 0)));
+    return (u32)U(int, ReleaseDC, (HWND, HDC), HW(f, 2), HG(f, 0));
 }
-static u32 SetCursor16(struct w16frame *f) { return h16((u32)U(HCURSOR, SetCursor, (HCURSOR), (HCURSOR)h32(A(f, 0)))); }
+static u32 SetCursor16(struct w16frame *f) { return h16((u32)U(HCURSOR, SetCursor, (HCURSOR), HG(f, 0))); }
 /* Display drivers pass a WORD interval. Acknowledge the call without
  * starting a periodic cursor check. The Pascal entry must pop the word. */
-static u32 SetCheckCursorTimer16(struct w16frame *f) { (void)f; return 0; }
+#define SetCheckCursorTimer16 w16_ret0
 static u32 SetCursorPos16(struct w16frame *f) { U(BOOL, SetCursorPos, (int, int), S(f, 2), S(f, 0)); return 0; }
 static u32 ShowCursor16(struct w16frame *f) { return (u16)U(int, ShowCursor, (BOOL), A(f, 0)); }
 static u32 GetKeyState16(struct w16frame *f) { return (u16)U(SHORT, GetKeyState, (int), A(f, 0)); }
-static u32 GetDesktopWindow16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, GetDesktopWindow, (void)); }
+static u32 GetDesktopWindow16(struct w16frame *f) { return (u16)(u32)U(HWND, GetDesktopWindow, (void)); }
 
 static u32 InvalidateRect16(struct w16frame *f)
 {
     RECT r;
-    const char *p = P(f, 2);
-    if (p)
-        rect_from16(p, &r);
-    return (u32)U(BOOL, InvalidateRect, (HWND, const RECT *, BOOL), HW(f, 6), p ? &r : NULL, A(f, 0));
+    return (u32)U(BOOL, InvalidateRect, (HWND, const RECT *, BOOL), HW(f, 6), rect_arg(f, 2, &r), A(f, 0));
 }
 
 static u32 RedrawWindow16(struct w16frame *f)
 {
     RECT r;
-    const char *p = P(f, 4);
-    if (p)
-        rect_from16(p, &r);
-    return (u32)U(BOOL, RedrawWindow, (HWND, const RECT *, HRGN, UINT), HW(f, 8), p ? &r : NULL,
-                  (HRGN)h32(A(f, 2)), A(f, 0));
+    return (u32)U(BOOL, RedrawWindow, (HWND, const RECT *, HRGN, UINT), HW(f, 8), rect_arg(f, 4, &r), HG(f, 2),
+                  A(f, 0));
 }
 
 static u32 SetWindowPos16(struct w16frame *f)
@@ -490,18 +462,19 @@ static u32 SetWindowPlacement16(struct w16frame *f)
 /* LoadCursor / LoadIcon(inst, name): the system's (inst 0); a 16-bit
  * module's own cursors and icons are not loaded (our choice: the arrow
  * and the default icon) */
+static LPCSTR stock_name(struct w16frame *f, LPCSTR own)
+{
+    return A(f, 4) || SELOF(D(f, 0)) ? own : (LPCSTR)(u32)A(f, 0);
+}
+
 static u32 LoadCursor16(struct w16frame *f)
 {
-    segptr n = D(f, 0);
-    LPCSTR name = A(f, 4) || SELOF(n) ? IDC_ARROW : (LPCSTR)(u32)OFFOF(n);
-    return h16((u32)U(HCURSOR, LoadCursorA, (HINSTANCE, LPCSTR), NULL, name));
+    return h16((u32)U(HCURSOR, LoadCursorA, (HINSTANCE, LPCSTR), NULL, stock_name(f, IDC_ARROW)));
 }
 
 static u32 LoadIcon16(struct w16frame *f)
 {
-    segptr n = D(f, 0);
-    LPCSTR name = A(f, 4) || SELOF(n) ? IDI_APPLICATION : (LPCSTR)(u32)OFFOF(n);
-    return h16((u32)U(HICON, LoadIconA, (HINSTANCE, LPCSTR), NULL, name));
+    return h16((u32)U(HICON, LoadIconA, (HINSTANCE, LPCSTR), NULL, stock_name(f, IDI_APPLICATION)));
 }
 
 /* SystemParametersInfo(action, uParam, lpvParam, fWinIni): the actions
@@ -523,8 +496,6 @@ static u32 SystemParametersInfo16(struct w16frame *f)
     }
     return 1;
 }
-
-u32 LoadString16(struct w16frame *f);       /* kernel16.c */
 
 /* ------------------------------------------------------------ strings */
 
@@ -659,7 +630,7 @@ static u32 wvsprintf16(struct w16frame *f)
 static u32 lstrcmpi16(struct w16frame *f)
 {
     const char *a = P(f, 4), *b = P(f, 0);
-    return (u16)(s16)stricmp_(a ? a : "", b ? b : "");
+    return (u16)(s16)stricmp_(nz(a), nz(b));
 }
 
 /* AnsiNext / AnsiPrev: single-byte character sets only */
@@ -695,7 +666,6 @@ static u32 DefDriverProc16(struct w16frame *f)
 
 static u32 GetTickCount16(struct w16frame *f)
 {
-    (void)f;
     return GetTickCount();
 }
 
@@ -724,7 +694,6 @@ static u32 GetWindowLong16(struct w16frame *f)
 
 static u32 ExitWindows16(struct w16frame *f)
 {
-    (void)f;
     w16_log("ExitWindows from a 16-bit module: refused");
     return 0;
 }
@@ -739,26 +708,18 @@ static u32 SetDlgItemText16(struct w16frame *f) /* (hwnd, id, text) */
     return (u16)U(BOOL, SetDlgItemTextA, (HWND, int, LPCSTR), HW(f, 6), S(f, 4), P(f, 0));
 }
 
-/* WinHelp(hwnd, file, command, data): there is no help viewer */
-static u32 WinHelp16(struct w16frame *f)
-{
-    (void)f;
-    return 0;
-}
-
 static u32 lstrcmp16(struct w16frame *f)
 {
     const char *a = P(f, 4), *b = P(f, 0);
-    return (u16)(s16)strcmp_(a ? a : "", b ? b : "");
+    return (u16)(s16)strcmp_(nz(a), nz(b));
 }
 
 /* ------------------------------------------- windows, dialogs, menus */
 
-static u32 InitApp16(struct w16frame *f) { (void)f; return 1; }
 static u32 PostQuitMessage16(struct w16frame *f) { U(void *, PostQuitMessage, (int), S(f, 0)); return 0; }
-static u32 GetFocus16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, GetFocus, (void)); }
-static u32 GetActiveWindow16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, GetActiveWindow, (void)); }
-static u32 GetCapture16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, GetCapture, (void)); }
+static u32 GetFocus16(struct w16frame *f) { return (u16)(u32)U(HWND, GetFocus, (void)); }
+static u32 GetActiveWindow16(struct w16frame *f) { return (u16)(u32)U(HWND, GetActiveWindow, (void)); }
+static u32 GetCapture16(struct w16frame *f) { return (u16)(u32)U(HWND, GetCapture, (void)); }
 static u32 IsIconic16(struct w16frame *f) { return (u16)U(BOOL, IsIconic, (HWND), HW(f, 0)); }
 static u32 IsZoomed16(struct w16frame *f) { return (u16)U(BOOL, IsZoomed, (HWND), HW(f, 0)); }
 static u32 IsWindow16(struct w16frame *f) { return A(f, 0) && U(BOOL, IsWindow, (HWND), HW(f, 0)); }
@@ -773,24 +734,12 @@ static u32 GetTopWindow16(struct w16frame *f) { return (u16)(u32)U(HWND, GetTopW
 static u32 GetWindow16(struct w16frame *f) { return (u16)(u32)U(HWND, GetWindow, (HWND, UINT), HW(f, 2), A(f, 0)); }
 static u32 FlashWindow16(struct w16frame *f) { return (u16)U(BOOL, FlashWindow, (HWND, BOOL), HW(f, 2), A(f, 0)); }
 static u32 MessageBeep16(struct w16frame *f) { return (u16)U(BOOL, MessageBeep, (UINT), A(f, 0)); }
-static u32 WaitMessage16(struct w16frame *f)
-{
-    (void)f;
-    int l = w16_lock_drop();
-    u32 r = (u16)U(BOOL, WaitMessage, (void));
-    w16_lock_take(l);
-    return r;
-}
+static u32 WaitMessage16(struct w16frame *f) { return (u16)UNLOCKED(U(BOOL, WaitMessage, (void))); }
 static u32 GetSystemMetrics16(struct w16frame *f) { return (u16)U(int, GetSystemMetrics, (int), S(f, 0)); }
 static u32 GetSysColor16(struct w16frame *f) { return U(DWORD, GetSysColor, (int), A(f, 0)); }
 static u32 GetSysColorBrush16(struct w16frame *f) { return h16((u32)U(HBRUSH, GetSysColorBrush, (int), A(f, 0))); }
-static u32 GetDialogBaseUnits16(struct w16frame *f) { (void)f; return (u32)U(LONG, GetDialogBaseUnits, (void)); }
-static u32 GetMenuCheckMarkDimensions16(struct w16frame *f) { (void)f; return (u32)U(LONG, GetMenuCheckMarkDimensions, (void)); }
-static u32 SetMessageQueue16(struct w16frame *f) { (void)f; return 1; }
-static u32 EnableHardwareInput16(struct w16frame *f) { (void)f; return 1; }
-
-/* (hwnd, nCmdShow / flag) */
-static u32 GetNextWindow16(struct w16frame *f) { return (u16)(u32)U(HWND, GetWindow, (HWND, UINT), HW(f, 2), A(f, 0)); }
+static u32 GetDialogBaseUnits16(struct w16frame *f) { return (u32)U(LONG, GetDialogBaseUnits, (void)); }
+static u32 GetMenuCheckMarkDimensions16(struct w16frame *f) { return (u32)U(LONG, GetMenuCheckMarkDimensions, (void)); }
 
 static u32 GetNextDlgTabItem16(struct w16frame *f)     /* (dlg, ctl, previous) */
 {
@@ -849,21 +798,16 @@ static u32 GetClientRect16(struct w16frame *f) { return get_rect(f, 1); }
 static u32 ValidateRect16(struct w16frame *f)
 {
     RECT r;
-    void *o = P(f, 0);
-    if (o)
-        rect_from16(o, &r);
-    return (u16)U(BOOL, ValidateRect, (HWND, const RECT *), HW(f, 4), o ? &r : NULL);
+    return (u16)U(BOOL, ValidateRect, (HWND, const RECT *), HW(f, 4), rect_arg(f, 0, &r));
 }
 
 static u32 AdjustWindowRect16(struct w16frame *f)      /* (rect, style, menu) */
 {
     RECT r;
-    void *o = P(f, 6);
-    if (!o)
+    if (!rect_arg(f, 6, &r))
         return 0;
-    rect_from16(o, &r);
     BOOL ok = U(BOOL, AdjustWindowRect, (LPRECT, DWORD, BOOL), &r, D(f, 2), A(f, 0));
-    rect_to16(&r, o);
+    rect_to16(&r, P(f, 6));
     return (u16)ok;
 }
 
@@ -879,7 +823,7 @@ static u32 SetRect16(struct w16frame *f)       /* (rect, l, t, r, b) */
 static u32 PtInRect16(struct w16frame *f)      /* (rect, POINT16 as a long) */
 {
     const s16 *r = (const s16 *)P(f, 4);
-    s16 x = (s16)A(f, 0), y = (s16)A(f, 2);
+    s16 x = S(f, 0), y = S(f, 2);
     return r && x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
 }
 
@@ -975,31 +919,47 @@ static u32 EndPaint16(struct w16frame *f)
     return 1;
 }
 
-static u32 FillRect16(struct w16frame *f)      /* (hdc, rect, brush or COLOR_ + 1) */
+/* (hdc, rect, brush), FillRect's COLOR_ + 1 too */
+static u32 FillRect16(struct w16frame *f)
 {
     RECT r;
-    void *o = P(f, 2);
-    if (!o)
-        return 0;
-    rect_from16(o, &r);
-    return (u16)U(int, FillRect, (HDC, const RECT *, HBRUSH), (HDC)h32(A(f, 6)), &r, (HBRUSH)h32(A(f, 0)));
+    return rect_arg(f, 2, &r) ? (u16)U(int, FillRect, (HDC, const RECT *, HBRUSH), HG(f, 6), &r, HG(f, 0)) : 0;
+}
+static u32 FrameRect16(struct w16frame *f)
+{
+    RECT r;
+    return rect_arg(f, 2, &r) ? (u16)U(int, FrameRect, (HDC, const RECT *, HBRUSH), HG(f, 6), &r, HG(f, 0)) : 0;
+}
+
+/* (hdc, rect) */
+static u32 InvertRect16(struct w16frame *f)
+{
+    RECT r;
+    if (rect_arg(f, 0, &r))
+        U(BOOL, InvertRect, (HDC, const RECT *), HG(f, 4), &r);
+    return 0;
+}
+static u32 DrawFocusRect16(struct w16frame *f)
+{
+    RECT r;
+    if (rect_arg(f, 0, &r))
+        U(BOOL, DrawFocusRect, (HDC, const RECT *), HG(f, 4), &r);
+    return 0;
 }
 
 static u32 DrawText16(struct w16frame *f)      /* (hdc, text, count, rect, format) */
 {
     RECT r;
-    void *o = P(f, 2);
-    if (!o)
+    if (!rect_arg(f, 2, &r))
         return 0;
-    rect_from16(o, &r);
-    int n = U(int, DrawTextA, (HDC, LPCSTR, int, LPRECT, UINT), (HDC)h32(A(f, 12)), P(f, 8), S(f, 6), &r, A(f, 0));
-    rect_to16(&r, o);
+    int n = U(int, DrawTextA, (HDC, LPCSTR, int, LPRECT, UINT), HG(f, 12), P(f, 8), S(f, 6), &r, A(f, 0));
+    rect_to16(&r, P(f, 2));
     return (u16)n;
 }
 
 static u32 DrawIcon16(struct w16frame *f)      /* (hdc, x, y, icon) */
 {
-    return (u16)U(BOOL, DrawIcon, (HDC, int, int, HICON), (HDC)h32(A(f, 6)), S(f, 4), S(f, 2), (HICON)h32(A(f, 0)));
+    return (u16)U(BOOL, DrawIcon, (HDC, int, int, HICON), HG(f, 6), S(f, 4), S(f, 2), HG(f, 0));
 }
 
 /* dialog items */
@@ -1011,7 +971,7 @@ static u32 GetDlgItemText16(struct w16frame *f)    /* (dlg, id, buffer, size) */
 
 static u32 SetDlgItemInt16(struct w16frame *f)     /* (dlg, id, value, signed) */
 {
-    int v = A(f, 0) ? (int)(s16)A(f, 2) : (int)A(f, 2);
+    int v = A(f, 0) ? (int)S(f, 2) : (int)A(f, 2);
     return (u16)U(BOOL, SetDlgItemInt, (HWND, int, UINT, BOOL), HW(f, 6), S(f, 4), (UINT)v, A(f, 0));
 }
 
@@ -1064,76 +1024,69 @@ static u32 ShowScrollBar16(struct w16frame *f)     /* (hwnd, bar, show) */
 }
 
 /* menus: our HMENUs may not fit in 16 bits, so they use the handle table */
-#define HM(f, o) ((HMENU)h32(A(f, o)))
 static u32 GetMenu16(struct w16frame *f) { return h16((u32)U(HMENU, GetMenu, (HWND), HW(f, 0))); }
 static u32 GetSystemMenu16(struct w16frame *f) { return h16((u32)U(HMENU, GetSystemMenu, (HWND, BOOL), HW(f, 2), A(f, 0))); }
-static u32 GetSubMenu16(struct w16frame *f) { return h16((u32)U(HMENU, GetSubMenu, (HMENU, int), HM(f, 2), S(f, 0))); }
-static u32 GetMenuItemCount16(struct w16frame *f) { return (u16)U(int, GetMenuItemCount, (HMENU), HM(f, 0)); }
-static u32 GetMenuItemID16(struct w16frame *f) { return (u16)U(UINT, GetMenuItemID, (HMENU, int), HM(f, 2), S(f, 0)); }
+static u32 GetSubMenu16(struct w16frame *f) { return h16((u32)U(HMENU, GetSubMenu, (HMENU, int), HG(f, 2), S(f, 0))); }
+static u32 GetMenuItemCount16(struct w16frame *f) { return (u16)U(int, GetMenuItemCount, (HMENU), HG(f, 0)); }
+static u32 GetMenuItemID16(struct w16frame *f) { return (u16)U(UINT, GetMenuItemID, (HMENU, int), HG(f, 2), S(f, 0)); }
 
 static u32 DestroyMenu16(struct w16frame *f)
 {
-    HMENU m = HM(f, 0);
+    HMENU m = HG(f, 0);
     h16_drop((u32)m);
     return (u16)U(BOOL, DestroyMenu, (HMENU), m);
 }
 
 static u32 CheckMenuItem16(struct w16frame *f)     /* (menu, item, flags) */
 {
-    return (u16)U(DWORD, CheckMenuItem, (HMENU, UINT, UINT), HM(f, 4), A(f, 2), A(f, 0));
+    return (u16)U(DWORD, CheckMenuItem, (HMENU, UINT, UINT), HG(f, 4), A(f, 2), A(f, 0));
 }
 
 static u32 EnableMenuItem16(struct w16frame *f)
 {
-    return (u16)U(BOOL, EnableMenuItem, (HMENU, UINT, UINT), HM(f, 4), A(f, 2), A(f, 0));
+    return (u16)U(BOOL, EnableMenuItem, (HMENU, UINT, UINT), HG(f, 4), A(f, 2), A(f, 0));
 }
 
 static u32 DeleteMenu16(struct w16frame *f)
 {
-    return (u16)U(BOOL, DeleteMenu, (HMENU, UINT, UINT), HM(f, 4), A(f, 2), A(f, 0));
+    return (u16)U(BOOL, DeleteMenu, (HMENU, UINT, UINT), HG(f, 4), A(f, 2), A(f, 0));
 }
 
 /* the item of InsertMenu, AppendMenu, ModifyMenu: a string unless
  * MF_BITMAP (4) or MF_OWNERDRAW (100h); MF_POPUP (10h) items name a menu */
-static void menu_item(u16 flags, u16 id16, segptr item, UINT_PTR *id, LPCSTR *s)
+static LPCSTR menu_item(struct w16frame *f, UINT_PTR *id)     /* (..., flags, id, item) */
 {
-    *id = flags & MF_POPUP ? (UINT_PTR)h32(id16) : id16;
-    if (flags & MF_BITMAP)
-        *s = (LPCSTR)h32((u16)item);
-    else if (flags & MF_OWNERDRAW)
-        *s = (LPCSTR)item;
-    else
-        *s = (LPCSTR)w16_lin(item);
+    u16 flags = A(f, 6);
+    segptr item = D(f, 0);
+    *id = flags & MF_POPUP ? h32(A(f, 4)) : A(f, 4);
+    return flags & MF_BITMAP ? (LPCSTR)h32((u16)item) : flags & MF_OWNERDRAW ? (LPCSTR)item : w16_lin(item);
 }
 
 static u32 AppendMenu16(struct w16frame *f)        /* (menu, flags, id, item) */
 {
     UINT_PTR id;
-    LPCSTR s;
-    menu_item(A(f, 6), A(f, 4), D(f, 0), &id, &s);
-    return (u16)U(BOOL, AppendMenuA, (HMENU, UINT, UINT_PTR, LPCSTR), HM(f, 8), A(f, 6), id, s);
+    LPCSTR s = menu_item(f, &id);
+    return (u16)U(BOOL, AppendMenuA, (HMENU, UINT, UINT_PTR, LPCSTR), HG(f, 8), A(f, 6), id, s);
 }
 
 static u32 InsertMenu16(struct w16frame *f)        /* (menu, position, flags, id, item) */
 {
     UINT_PTR id;
-    LPCSTR s;
-    menu_item(A(f, 6), A(f, 4), D(f, 0), &id, &s);
-    return (u16)U(BOOL, InsertMenuA, (HMENU, UINT, UINT, UINT_PTR, LPCSTR), HM(f, 10), A(f, 8), A(f, 6), id, s);
+    LPCSTR s = menu_item(f, &id);
+    return (u16)U(BOOL, InsertMenuA, (HMENU, UINT, UINT, UINT_PTR, LPCSTR), HG(f, 10), A(f, 8), A(f, 6), id, s);
 }
 
 static u32 ModifyMenu16(struct w16frame *f)
 {
     UINT_PTR id;
-    LPCSTR s;
-    menu_item(A(f, 6), A(f, 4), D(f, 0), &id, &s);
-    return (u16)U(BOOL, ModifyMenuA, (HMENU, UINT, UINT, UINT_PTR, LPCSTR), HM(f, 10), A(f, 8), A(f, 6), id, s);
+    LPCSTR s = menu_item(f, &id);
+    return (u16)U(BOOL, ModifyMenuA, (HMENU, UINT, UINT, UINT_PTR, LPCSTR), HG(f, 10), A(f, 8), A(f, 6), id, s);
 }
 
 static u32 SetMenuItemBitmaps16(struct w16frame *f)    /* (menu, position, flags, unchecked, checked) */
 {
-    return (u16)U(BOOL, SetMenuItemBitmaps, (HMENU, UINT, UINT, HBITMAP, HBITMAP), HM(f, 8), A(f, 6), A(f, 4),
-                  (HBITMAP)h32(A(f, 2)), (HBITMAP)h32(A(f, 0)));
+    return (u16)U(BOOL, SetMenuItemBitmaps, (HMENU, UINT, UINT, HBITMAP, HBITMAP), HG(f, 8), A(f, 6), A(f, 4),
+                  HG(f, 2), HG(f, 0));
 }
 
 /* atoms */
@@ -1147,15 +1100,9 @@ static u32 GlobalGetAtomName16(struct w16frame *f) /* (atom, buffer, size) */
 
 static u32 UnregisterClass16(struct w16frame *f)   /* (name, instance) */
 {
-    segptr n = D(f, 2);
     char cn[64];
-    const char *name = SELOF(n) ? (const char *)w16_lin(n) : (const char *)(u32)OFFOF(n);
-    if (SELOF(n))
-        strncpy_(cn, name, sizeof cn);
-    else
-        snprintf_(cn, sizeof cn, "#%u", OFFOF(n));
-    w16_class_forget(cn);
-    return (u16)U(BOOL, UnregisterClassA, (LPCSTR, HINSTANCE), name, GetModuleHandleA(NULL));
+    w16_class_forget(class_key(D(f, 2), cn));
+    return (u16)U(BOOL, UnregisterClassA, (LPCSTR, HINSTANCE), w16_name(D(f, 2)), GetModuleHandleA(NULL));
 }
 
 /* AnsiUpper / AnsiLower(string or character): a string is changed in
@@ -1163,22 +1110,13 @@ static u32 UnregisterClass16(struct w16frame *f)   /* (name, instance) */
 static u32 ansi_case(struct w16frame *f, int upper)
 {
     segptr p = D(f, 0);
-    if (!SELOF(p)) {
-        char c[2] = { (char)OFFOF(p), 0 };
-        if (upper)
-            U(LPSTR, CharUpperA, (LPSTR), c);
-        else
-            U(LPSTR, CharLowerA, (LPSTR), c);
-        return (u8)c[0];
-    }
-    char *s = (char *)w16_lin(p);
-    if (s) {
-        if (upper)
-            U(LPSTR, CharUpperA, (LPSTR), s);
-        else
-            U(LPSTR, CharLowerA, (LPSTR), s);
-    }
-    return p;
+    char c[2] = { (char)OFFOF(p), 0 };
+    char *s = SELOF(p) ? (char *)w16_lin(p) : c;
+    if (s && upper)
+        U(LPSTR, CharUpperA, (LPSTR), s);
+    else if (s)
+        U(LPSTR, CharLowerA, (LPSTR), s);
+    return SELOF(p) ? p : (u8)c[0];
 }
 static u32 AnsiUpper16(struct w16frame *f) { return ansi_case(f, 1); }
 static u32 AnsiLower16(struct w16frame *f) { return ansi_case(f, 0); }
@@ -1191,10 +1129,8 @@ static u32 LoadBitmap16(struct w16frame *f)
     segptr nm = D(f, 0);
     if (!inst)
         return h16((u32)U(HBITMAP, LoadBitmapA, (HINSTANCE, LPCSTR), NULL,
-                          SELOF(nm) ? (LPCSTR)w16_lin(nm) : (LPCSTR)(u32)OFFOF(nm)));
-    struct w16mod *m = w16_by_handle(inst);
-    if (!m)
-        m = w16_by_sel(inst);
+                          w16_name(nm)));
+    struct w16mod *m = w16_of_inst(inst);
     u32 off, len;
     if (!m || !w16_resource(m, 2, nm, &off, &len) || len < sizeof(BITMAPINFOHEADER))
         return 0;
@@ -1211,12 +1147,11 @@ static u32 LoadBitmap16(struct w16frame *f)
 
 static u32 SelectPalette16(struct w16frame *f)     /* (hdc, palette, background) */
 {
-    return h16((u32)G(HPALETTE, SelectPalette, (HDC, HPALETTE, BOOL), (HDC)h32(A(f, 4)), (HPALETTE)h32(A(f, 2)),
+    return h16((u32)G(HPALETTE, SelectPalette, (HDC, HPALETTE, BOOL), HG(f, 4), HG(f, 2),
                       A(f, 0)));
 }
 
-static u32 RealizePalette16(struct w16frame *f) { return (u16)G(UINT, RealizePalette, (HDC), (HDC)h32(A(f, 0))); }
-
+static u32 RealizePalette16(struct w16frame *f) { return (u16)G(UINT, RealizePalette, (HDC), HG(f, 0)); }
 
 /* ------------------------------------------------------ rectangles (RECT16) */
 
@@ -1231,11 +1166,10 @@ static u32 SetRectEmpty16(struct w16frame *f)
 
 static u32 CopyRect16(struct w16frame *f)       /* (dst, src) */
 {
-    s16 *d = (s16 *)P(f, 4);
-    const s16 *r = (const s16 *)P(f, 0);
-    if (!d || !r)
+    void *d = P(f, 4), *s = P(f, 0);
+    if (!d || !s)
         return 0;
-    memcpy(d, r, 8);
+    memcpy(d, s, 8);
     return 1;
 }
 
@@ -1245,25 +1179,17 @@ static u32 IsRectEmpty16(struct w16frame *f)
     return !r || r[2] <= r[0] || r[3] <= r[1];
 }
 
-static u32 OffsetRect16(struct w16frame *f)     /* (rect, dx, dy) */
+static u32 move_edges(struct w16frame *f, int sign)   /* (rect, dx, dy) */
 {
     s16 *r = (s16 *)P(f, 4);
     if (!r)
         return 0;
-    r[0] = (s16)(r[0] + S(f, 2)); r[2] = (s16)(r[2] + S(f, 2));
-    r[1] = (s16)(r[1] + S(f, 0)); r[3] = (s16)(r[3] + S(f, 0));
+    r[0] = (s16)(r[0] + sign * S(f, 2)); r[2] = (s16)(r[2] + S(f, 2));
+    r[1] = (s16)(r[1] + sign * S(f, 0)); r[3] = (s16)(r[3] + S(f, 0));
     return 1;
 }
-
-static u32 InflateRect16(struct w16frame *f)    /* (rect, dx, dy) */
-{
-    s16 *r = (s16 *)P(f, 4);
-    if (!r)
-        return 0;
-    r[0] = (s16)(r[0] - S(f, 2)); r[2] = (s16)(r[2] + S(f, 2));
-    r[1] = (s16)(r[1] - S(f, 0)); r[3] = (s16)(r[3] + S(f, 0));
-    return 1;
-}
+static u32 OffsetRect16(struct w16frame *f) { return move_edges(f, 1); }
+static u32 InflateRect16(struct w16frame *f) { return move_edges(f, -1); }
 
 /* IntersectRect, UnionRect, SubtractRect: (dst, a, b) */
 static u32 rect_op(struct w16frame *f, int op)
@@ -1283,38 +1209,6 @@ static u32 rect_op(struct w16frame *f, int op)
 static u32 IntersectRect16(struct w16frame *f) { return rect_op(f, 0); }
 static u32 UnionRect16(struct w16frame *f) { return rect_op(f, 1); }
 static u32 SubtractRect16(struct w16frame *f) { return rect_op(f, 2); }
-
-static u32 FrameRect16(struct w16frame *f)      /* (hdc, rect, brush) */
-{
-    RECT r;
-    void *o = P(f, 2);
-    if (!o)
-        return 0;
-    rect_from16(o, &r);
-    return (u16)U(int, FrameRect, (HDC, const RECT *, HBRUSH), (HDC)h32(A(f, 6)), &r, (HBRUSH)h32(A(f, 0)));
-}
-
-static u32 InvertRect16(struct w16frame *f)     /* (hdc, rect) */
-{
-    RECT r;
-    void *o = P(f, 0);
-    if (!o)
-        return 0;
-    rect_from16(o, &r);
-    U(BOOL, InvertRect, (HDC, const RECT *), (HDC)h32(A(f, 4)), &r);
-    return 0;
-}
-
-static u32 DrawFocusRect16(struct w16frame *f)  /* (hdc, rect) */
-{
-    RECT r;
-    void *o = P(f, 0);
-    if (!o)
-        return 0;
-    rect_from16(o, &r);
-    U(BOOL, DrawFocusRect, (HDC, const RECT *), (HDC)h32(A(f, 4)), &r);
-    return 0;
-}
 
 /* MapWindowPoints(from, to, POINT16 *, count) */
 static u32 MapWindowPoints16(struct w16frame *f)
@@ -1351,41 +1245,40 @@ static u32 SetWindowWord16(struct w16frame *f)  /* (hwnd, index, value) */
     return (u16)U(WORD, SetWindowWord, (HWND, int, WORD), HW(f, 4), idx, v);
 }
 
+/* a handle's object is gone if ok: so is its slot */
+static u32 dropped(HANDLE h, BOOL ok)
+{
+    if (ok)
+        h16_drop((u32)h);
+    return (u16)ok;
+}
 static u32 DestroyIcon16(struct w16frame *f)
 {
-    HICON h = (HICON)h32(A(f, 0));
-    BOOL r = U(BOOL, DestroyIcon, (HICON), h);
-    if (r)
-        h16_drop((u32)h);
-    return (u16)r;
+    HICON h = HG(f, 0);
+    return dropped(h, U(BOOL, DestroyIcon, (HICON), h));
 }
-
 static u32 DestroyCursor16(struct w16frame *f)
 {
-    HCURSOR h = (HCURSOR)h32(A(f, 0));
-    BOOL r = U(BOOL, DestroyCursor, (HCURSOR), h);
-    if (r)
-        h16_drop((u32)h);
-    return (u16)r;
+    HCURSOR h = HG(f, 0);
+    return dropped(h, U(BOOL, DestroyCursor, (HCURSOR), h));
 }
 
 static u32 SetCapture16(struct w16frame *f) { return (u16)(u32)U(HWND, SetCapture, (HWND), HW(f, 0)); }
-static u32 ReleaseCapture16(struct w16frame *f) { (void)f; U(BOOL, ReleaseCapture, (void)); return 0; }
+static u32 ReleaseCapture16(struct w16frame *f) { U(BOOL, ReleaseCapture, (void)); return 0; }
 static u32 GetWindowDC16(struct w16frame *f) { return h16((u32)U(HDC, GetWindowDC, (HWND), HW(f, 0))); }
 
 /* properties: the name is a string or an atom (selector 0) */
-static LPCSTR prop_name(segptr p) { return SELOF(p) ? (LPCSTR)w16_lin(p) : (LPCSTR)(u32)OFFOF(p); }
 static u32 GetProp16(struct w16frame *f)        /* (hwnd, name) */
 {
-    return (u16)(u32)U(HANDLE, GetPropA, (HWND, LPCSTR), HW(f, 4), prop_name(D(f, 0)));
+    return (u16)(u32)U(HANDLE, GetPropA, (HWND, LPCSTR), HW(f, 4), w16_name(D(f, 0)));
 }
 static u32 SetProp16(struct w16frame *f)        /* (hwnd, name, handle) */
 {
-    return (u16)U(BOOL, SetPropA, (HWND, LPCSTR, HANDLE), HW(f, 6), prop_name(D(f, 2)), (HANDLE)(u32)A(f, 0));
+    return (u16)U(BOOL, SetPropA, (HWND, LPCSTR, HANDLE), HW(f, 6), w16_name(D(f, 2)), (HANDLE)(u32)A(f, 0));
 }
 static u32 RemoveProp16(struct w16frame *f)     /* (hwnd, name) */
 {
-    return (u16)(u32)U(HANDLE, RemovePropA, (HWND, LPCSTR), HW(f, 4), prop_name(D(f, 0)));
+    return (u16)(u32)U(HANDLE, RemovePropA, (HWND, LPCSTR), HW(f, 4), w16_name(D(f, 0)));
 }
 
 /* IsCharAlpha and the like: a character of the ANSI code page */
@@ -1414,27 +1307,13 @@ static u32 ExitWindowsExec16(struct w16frame *f)
     char cmd[300];
     if (!exe || !*exe)
         return 0;
-    int n = 0;
-    for (const char *s = exe; *s && n < 200; s++)
-        cmd[n++] = *s;
-    if (par && *par) {
-        cmd[n++] = ' ';
-        for (const char *s = par; *s && n < (int)sizeof cmd - 1; s++)
-            cmd[n++] = *s;
-    }
-    cmd[n] = 0;
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
+    strncpy_(cmd, exe, 201);
+    if (par && *par)
+        snprintf_(cmd + strlen(cmd), sizeof cmd - strlen(cmd), " %s", par);
     w16_log("ExitWindowsExec(%s): runs it, then the caller ends", cmd);
-    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    DWORD code;
+    if (!w16_run(NULL, cmd, &code))
         return 0;
-    int k = w16_lock_drop();
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    w16_lock_take(k);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     ExitProcess(0);
 }
 
@@ -1453,9 +1332,9 @@ static struct { struct w16mod *m; segptr proc; u32 id; } drvs[NDRV];
 
 static u32 drv_call(int i, u16 msg, u32 l1, u32 l2)
 {
-    u16 a[8] = { (u16)(drvs[i].id >> 16), (u16)drvs[i].id, HDRV16(i), msg, (u16)(l1 >> 16), (u16)l1,
-                 (u16)(l2 >> 16), (u16)l2 };
-    return call16(drvs[i].proc, a, 8);
+    u16 a[8] = { DW(drvs[i].id), HDRV16(i), msg, DW(l1),
+                 DW(l2) };
+    return w16_call(drvs[i].proc, NULL, a, 8);
 }
 
 static int drv_of(u16 h)
@@ -1527,14 +1406,20 @@ static u16 drv_open(const char *file, const char *args, u32 l2, u16 cs)
     return HDRV16(i);
 }
 
+/* what SYSTEM.INI names name, itself without an entry */
+static void drv_file(const char *sect, const char *name, char file[128])
+{
+    if (!GetPrivateProfileStringA(sect, name, "", file, 128, "system.ini"))
+        lstrcpynA(file, name, 128);
+}
+
 static u32 OpenDriver16(struct w16frame *f)     /* (name, section, lParam) */
 {
     const char *name = P(f, 8), *sect = P(f, 4);
     char file[128], *args = 0;
     if (!name)
         return 0;
-    if (!GetPrivateProfileStringA(sect && *sect ? sect : "drivers", name, "", file, sizeof file, "system.ini"))
-        lstrcpynA(file, name, sizeof file);
+    drv_file(sect && *sect ? sect : "drivers", name, file);
     for (char *p = file; *p; p++)
         if (*p == ' ') {
             *p = 0;
@@ -1549,8 +1434,7 @@ static u32 OpenDriver16(struct w16frame *f)     /* (name, section, lParam) */
 int w16_boot_driver(const char *name)
 {
     char file[128];
-    if (!GetPrivateProfileStringA("drivers", name, "", file, sizeof file, "system.ini"))
-        lstrcpynA(file, name, sizeof file);
+    drv_file("drivers", name, file);
     w16_lock();
     int first, i = drv_load(file, 0, &first);
     w16_unlock();
@@ -1618,7 +1502,7 @@ static const struct w16entry user_e[] = {
     { 252, 12, "OpenDriver", OpenDriver16, 0 },
     { 253, 10, "CloseDriver", CloseDriver16, 0 },
     { 254, 2, "GetDriverModuleHandle", GetDriverModuleHandle16, 0 },
-    { 5, 2, "InitApp", InitApp16, 0 },
+    { 5, 2, "InitApp", w16_ret1, 0 },
     { 6, 2, "PostQuitMessage", PostQuitMessage16, 0 },
     { 15, 0, "GetCurrentTime", GetTickCount16, 0 },
     { 17, 4, "GetCursorPos", GetCursorPos16, 0 },
@@ -1675,14 +1559,14 @@ static const struct w16entry user_e[] = {
     { 180, 2, "GetSysColor", GetSysColor16, 0 },
     { 228, 6, "GetNextDlgTabItem", GetNextDlgTabItem16, 0 },
     { 229, 2, "GetTopWindow", GetTopWindow16, 0 },
-    { 230, 4, "GetNextWindow", GetNextWindow16, 0 },
+    { 230, 4, "GetNextWindow", GetWindow16, 0 },
     { 236, 0, "GetCapture", GetCapture16, 0 },
     { 243, 0, "GetDialogBaseUnits", GetDialogBaseUnits16, 0 },
     { 244, 8, "EqualRect", EqualRect16, 0 },
     { 262, 4, "GetWindow", GetWindow16, 0 },
     { 263, 2, "GetMenuItemCount", GetMenuItemCount16, 0 },
     { 264, 4, "GetMenuItemID", GetMenuItemID16, 0 },
-    { 266, 2, "SetMessageQueue", SetMessageQueue16, 0 },
+    { 266, 2, "SetMessageQueue", w16_ret1, 0 },
     { 267, 6, "ShowScrollBar", ShowScrollBar16, 0 },
     { 268, 4, "GlobalAddAtom", GlobalAddAtom16, 0 },
     { 269, 2, "GlobalDeleteAtom", GlobalDeleteAtom16, 0 },
@@ -1692,7 +1576,7 @@ static const struct w16entry user_e[] = {
     { 282, 6, "SelectPalette", SelectPalette16, 0 },
     { 283, 2, "RealizePalette", RealizePalette16, 0 },
     { 287, 2, "GetLastActivePopup", GetLastActivePopup16, 0 },
-    { 331, 2, "EnableHardwareInput", EnableHardwareInput16, 0 },
+    { 331, 2, "EnableHardwareInput", w16_ret1, 0 },
     { 403, 6, "UnregisterClass", UnregisterClass16, 0 },
     { 410, 12, "InsertMenu", InsertMenu16, 0 },
     { 411, 10, "AppendMenu", AppendMenu16, 0 },
@@ -1706,7 +1590,7 @@ static const struct w16entry user_e[] = {
     { 7, 6, "ExitWindows", ExitWindows16, 0 },
     { 50, 8, "FindWindow", FindWindow16, 0 },
     { 92, 8, "SetDlgItemText", SetDlgItemText16, 0 },
-    { 171, 12, "WinHelp", WinHelp16, 0 },
+    { 171, 12, "WinHelp", w16_ret0, 0 },   /* there is no help viewer */
     { 430, 8, "lstrcmp", lstrcmp16, 0 },
     { 13, 0, "GetTickCount", GetTickCount16, 0 },
     { 87, 12, "DialogBox", DialogBox16, 0 },
@@ -1773,4 +1657,4 @@ static const struct w16entry user_e[] = {
     { 483, 10, "SystemParametersInfo", SystemParametersInfo16, 0 },
     { 602, 2, "SetCheckCursorTimer", SetCheckCursorTimer16, 0 },
 };
-const struct w16builtin w16_user = { "USER", user_e, sizeof user_e / sizeof user_e[0] };
+const struct w16builtin w16_user = BUILTIN("USER", user_e);

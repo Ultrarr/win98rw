@@ -7,10 +7,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
 
-#define A(f, o) arg_w(f, o)
-#define D(f, o) arg_d(f, o)
-#define P(f, o) ((char *)w16_lin(arg_d(f, o)))
-
 /* return codes (RETERR) */
 #define OK 0
 #define ERR_IP_INVALID_FILENAME 101
@@ -42,23 +38,19 @@
 
 static int ieq(const char *a, const char *b) { return !stricmp_(a, b); }
 
-static int strncmp_i(const char *a, const char *b, u32 n)
+/* what follows a prefix (in any case), 0 when s has another start */
+static const char *after(const char *s, const char *prefix)
 {
-    for (u32 i = 0; i < n; i++) {
-        char x = a[i] >= 'a' && a[i] <= 'z' ? a[i] - 32 : a[i];
-        char y = b[i] >= 'a' && b[i] <= 'z' ? b[i] - 32 : b[i];
-        if (x != y)
-            return x < y ? -1 : 1;
-        if (!x)
-            return 0;
-    }
-    return 0;
+    char t[16];
+    u32 n = strlen(prefix);
+    strncpy_(t, s, n + 1);
+    return ieq(t, prefix) ? s + n : 0;
 }
 
 static void trace(const char *fmt, const char *a, const char *b)
 {
     if (w16_trace)
-        w16_log(fmt, a ? a : "", b ? b : "");
+        w16_log(fmt, nz(a), nz(b));
 }
 
 /* ------------------------------------------------------------ INF files */
@@ -76,6 +68,10 @@ struct inf {
     struct isect *s;
     int ns;
 };
+
+/* the lines of a section (which may be 0) */
+#define EACH_LINE(in, s, it) \
+    for (struct iline *it = (s) ? &(in)->l[(s)->first] : 0, *end_ = (s) ? it + (s)->n : 0; it < end_; it++)
 
 #define MAXINF 16
 static struct inf infs[MAXINF];
@@ -128,34 +124,36 @@ static int split_lines(char *t, char **out, int max)
     return n;
 }
 
+static void inf_free(struct inf *in)
+{
+    mem_free(in->text);
+    mem_free(in->l);
+    mem_free(in->s);
+    memset(in, 0, sizeof *in);
+}
+
 static int inf_load(struct inf *in, const char *path)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = w16_open_read(path);
+    u32 size;
     if (h == INVALID_HANDLE_VALUE)
         return ERR_IP_INF_NOT_FOUND;
-    DWORD size = GetFileSize(h, 0), got = 0;
-    char *t = size < 0x100000 ? mem_alloc(size + 1) : 0;
-    if (!t || !ReadFile(h, t, size, &got, 0) || got != size) {
-        CloseHandle(h);
-        mem_free(t);
+    char *t = (char *)w16_read_all(h, 0xFFFFF, &size);
+    if (!t)
         return ERR_IP_ALLOC_ERR;
-    }
-    CloseHandle(h);
-    t[size] = 0;
-    for (DWORD i = 0; i < size; i++)        /* a DOS end of file */
+    for (u32 i = 0; i < size; i++)          /* a DOS end of file */
         if (t[i] == 0x1A)
             t[i] = 0;
     int max = 1;
     for (char *p = t; *p; p++)
         max += *p == '\n';
     char **lines = mem_alloc((u32)max * sizeof *lines);
+    in->text = t;
     in->l = mem_alloc((u32)max * sizeof *in->l);
     in->s = mem_alloc((u32)max * sizeof *in->s);
     if (!lines || !in->l || !in->s) {
         mem_free(lines);
-        mem_free(in->l);
-        mem_free(in->s);
-        mem_free(t);
+        inf_free(in);
         return ERR_IP_ALLOC_ERR;
     }
     int n = split_lines(t, lines, max);
@@ -192,13 +190,9 @@ static int inf_load(struct inf *in, const char *path)
         in->s[in->ns - 1].n++;
     }
     mem_free(lines);
-    in->text = t;
     strncpy_(in->path, path, sizeof in->path);
     strncpy_(in->dir, path, sizeof in->dir);
-    char *b = in->dir + strlen(in->dir);
-    while (b > in->dir && b[-1] != '\\' && b[-1] != ':')
-        b--;
-    *b = 0;
+    *(char *)path_base(in->dir) = 0;
     if (!in->dir[0]) {
         GetCurrentDirectoryA(sizeof in->dir - 1, in->dir);
         u32 dl = strlen(in->dir);
@@ -224,11 +218,9 @@ static struct isect *section(struct inf *in, const char *name)
 static struct iline *line_of(struct inf *in, const char *sect, const char *key)
 {
     struct isect *s = section(in, sect);
-    for (int i = 0; s && i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l)
         if (l->key && ieq(l->key, key))
             return l;
-    }
     return 0;
 }
 
@@ -312,25 +304,21 @@ static const char *ldd_path(u16 id)
 
 /* -------------------------------------------------------- substitution */
 
-static u32 num(const char *s)
+static u32 digits(const char *s, u32 base)      /* 0x: hexadecimal anyway */
 {
-    u32 v = 0, base = 10;
-    int neg = 0;
-    while (*s == ' ')
-        s++;
-    if (*s == '-')
-        neg = 1, s++;
+    u32 v = 0;
     if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
         base = 16, s += 2;
-    for (;; s++) {
-        u32 d;
-        if (*s >= '0' && *s <= '9') d = (u32)(*s - '0');
-        else if (base == 16 && *s >= 'a' && *s <= 'f') d = (u32)(*s - 'a' + 10);
-        else if (base == 16 && *s >= 'A' && *s <= 'F') d = (u32)(*s - 'A' + 10);
-        else break;
-        v = v * base + d;
-    }
-    return neg ? (u32)-(s32)v : v;
+    for (int d; (d = hexval(*s)) >= 0 && (u32)d < base; s++)
+        v = v * base + (u32)d;
+    return v;
+}
+
+static u32 num(const char *s)
+{
+    while (*s == ' ')
+        s++;
+    return *s == '-' ? 0u - digits(s + 1, 10) : digits(s, 10);
 }
 
 static int all_digits(const char *s, u32 n)
@@ -484,8 +472,6 @@ static void join(char *d, u32 cap, const char *dir, const char *name)
     snprintf_(d, cap, n && !is_dir_sep(dir[n - 1]) ? "%s\\%s" : "%s%s", dir, name);
 }
 
-static int file_exists(const char *p) { return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES; }
-
 /* a file's version (VS_FIXEDFILEINFO), 0 when it has none */
 static int file_version(const char *path, u32 *ms, u32 *ls)
 {
@@ -590,11 +576,8 @@ static int in_use(void)
 static int copy_later(const struct qent *q)
 {
     char dir[260], tmp[260];
-    char *b = dir;
     strncpy_(dir, q->to, sizeof dir);
-    for (char *p = dir; *p; p++)
-        if (is_dir_sep(*p))
-            b = p + 1;
+    char *b = (char *)path_base(dir);
     *b = 0;
     if (b == dir || !GetTempFileNameA(dir, "SET", 0, tmp))
         return ERR_VCP_IOFAIL;
@@ -609,7 +592,7 @@ static int copy_later(const struct qent *q)
  * a newer file, 400h only replace one that is there */
 static int do_copy(const struct qent *q)
 {
-    int there = file_exists(q->to);
+    int there = w16_exists(q->to);
     if (there && (q->flags & 0x10)) {
         trace("SETUPX: %s is there, kept%s", q->to, 0);
         return OK;
@@ -663,7 +646,7 @@ static int enqueue(int op, u16 flags, const char *from, const char *to)
     memset(&e, 0, sizeof e);
     e.op = (u8)op;
     e.flags = flags;
-    strncpy_(e.from, from ? from : "", sizeof e.from);
+    strncpy_(e.from, nz(from), sizeof e.from);
     strncpy_(e.to, to, sizeof e.to);
     if (!vcp_open)
         return do_q(&e);
@@ -697,9 +680,9 @@ static void dest_dir(struct inf *in, const char *sect, char *out, u32 cap)
         p = ldd_path(10);
     }
     if (*sub)
-        join(out, cap, p ? p : "", sub);
+        join(out, cap, nz(p), sub);
     else
-        strncpy_(out, p ? p : "", cap);
+        strncpy_(out, nz(p), cap);
 }
 
 /* where a source file is: LDID_SRCPATH if the caller set it, else next to
@@ -732,8 +715,7 @@ static int copy_section(struct inf *in, const char *sect)
         return OK;
     }
     dest_dir(in, sect, dir, sizeof dir);
-    for (int i = 0; i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l) {
         if (l->key) {               /* "dst = src" is not an INF copy line */
             snprintf_(dst, sizeof dst, "%s", l->key);
             field(in, l->val, 0, src, sizeof src);
@@ -761,8 +743,7 @@ static int del_section(struct inf *in, const char *sect)
     if (!s)
         return OK;
     dest_dir(in, sect, dir, sizeof dir);
-    for (int i = 0; i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l) {
         field(in, l->val, 0, name, sizeof name);
         if (!*name)
             continue;
@@ -780,8 +761,7 @@ static int ren_section(struct inf *in, const char *sect)
     if (!s)
         return OK;
     dest_dir(in, sect, dir, sizeof dir);
-    for (int i = 0; i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l) {
         field(in, l->val, 0, nw, sizeof nw);
         field(in, l->val, 1, old, sizeof old);
         if (!*nw || !*old)
@@ -802,33 +782,18 @@ static HKEY root_key(const char *r)
     return 0;
 }
 
-static u8 hexbyte(const char *s)
-{
-    u32 v = 0;
-    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
-        s += 2;
-    for (; *s; s++) {
-        int d = *s >= '0' && *s <= '9' ? *s - '0' : (*s | 0x20) >= 'a' && (*s | 0x20) <= 'f' ? (*s | 0x20) - 'a' + 10 : -1;
-        if (d < 0)
-            break;
-        v = v * 16 + (u32)d;
-    }
-    return (u8)v;
-}
-
 /* AddReg lines: root, subkey, value name, flags, value...; flags 1
  * binary (hexadecimal bytes), 2 keep a value that is there, 4 delete the
  * value; 10000h REG_MULTI_SZ, 20000h REG_EXPAND_SZ, 10001h REG_DWORD */
-static void addreg_section(struct inf *in, const char *sect)
+static int addreg_section(struct inf *in, const char *sect)
 {
     struct isect *s = section(in, sect);
     if (!s) {
         w16_log("SETUPX: AddReg section [%s] not found", sect);
-        return;
+        return OK;
     }
     char r[16], sub[260], name[260], fl[32], v[520];
-    for (int i = 0; i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l) {
         int nf = nfields(l->val);
         field(in, l->val, 0, r, sizeof r);
         HKEY root = root_key(r), k;
@@ -860,7 +825,7 @@ static void addreg_section(struct inf *in, const char *sect)
                 } else
                     for (int j = 4; j < nf && n < sizeof b; j++) {
                         field(in, l->val, j, v, sizeof v);
-                        b[n++] = hexbyte(v);
+                        b[n++] = (u8)digits(v, 16);
                     }
                 RegSetValueExA(k, name, 0, f == 0x10001 ? REG_DWORD : (f & 0xFFFF0001) == 0x20001 ? REG_NONE : REG_BINARY,
                                b, n);
@@ -886,6 +851,7 @@ static void addreg_section(struct inf *in, const char *sect)
         }
         RegCloseKey(k);
     }
+    return OK;
 }
 
 /* Windows 9x deletes a key with its subkeys */
@@ -902,12 +868,11 @@ static void delete_tree(HKEY root, const char *sub)
 }
 
 /* DelReg lines: root, subkey[, value name] */
-static void delreg_section(struct inf *in, const char *sect)
+static int delreg_section(struct inf *in, const char *sect)
 {
     struct isect *s = section(in, sect);
     char r[16], sub[260], name[260];
-    for (int i = 0; s && i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l) {
         field(in, l->val, 0, r, sizeof r);
         HKEY root = root_key(r), k;
         if (!root)
@@ -921,74 +886,70 @@ static void delreg_section(struct inf *in, const char *sect)
         } else if (*sub)
             delete_tree(root, sub);
     }
+    return OK;
+}
+
+/* "key=value" cut in two: line becomes the key; the value, 0 without = */
+static char *key_value(char *line)
+{
+    char *eq = line;
+    while (*eq && *eq != '=')
+        eq++;
+    if (!*eq)
+        return 0;
+    *eq = 0;
+    char *key = trim(line);
+    memmove(line, key, strlen(key) + 1);
+    return trim(eq + 1);
 }
 
 /* UpdateInis lines: file, section, old line, new line: "key=value" lines;
  * the old one is removed (a value of * matches any), the new one set */
-static void inis_section(struct inf *in, const char *sect)
+static int inis_section(struct inf *in, const char *sect)
 {
     struct isect *s = section(in, sect);
     char file[260], path[260], sec[260], old[260], nw[260], cur[260];
-    for (int i = 0; s && i < s->n; i++) {
-        struct iline *l = &in->l[s->first + i];
+    EACH_LINE(in, s, l) {
         field(in, l->val, 0, file, sizeof file);
         field(in, l->val, 1, sec, sizeof sec);
         field(in, l->val, 2, old, sizeof old);
         field(in, l->val, 3, nw, sizeof nw);
         if (!*file || !*sec)
             continue;
-        int abs = 0;
-        for (char *p = file; *p; p++)
-            abs |= *p == '\\' || *p == ':';
-        if (abs)
+        if (path_base(file) != file)
             strncpy_(path, file, sizeof path);
         else
             join(path, sizeof path, ldd_path(10) ? ldd_path(10) : "C:\\WINDOWS", file);
-        char *eq = old;
-        if (*old) {
-            while (*eq && *eq != '=')
-                eq++;
-            if (*eq) {
-                *eq++ = 0;
-                char *key = trim(old), *val = trim(eq);
-                GetPrivateProfileStringA(sec, key, "", cur, sizeof cur, path);
-                if (cur[0] && (!strcmp_(val, "*") || ieq(val, cur)))
-                    WritePrivateProfileStringA(sec, key, 0, path);
-            }
+        char *val = key_value(old);
+        if (val) {
+            GetPrivateProfileStringA(sec, old, "", cur, sizeof cur, path);
+            if (cur[0] && (!strcmp_(val, "*") || ieq(val, cur)))
+                WritePrivateProfileStringA(sec, old, 0, path);
         }
-        if (*nw) {
-            eq = nw;
-            while (*eq && *eq != '=')
-                eq++;
-            if (*eq) {
-                *eq++ = 0;
-                WritePrivateProfileStringA(sec, trim(nw), trim(eq), path);
-                trace("SETUPX: %s [%s] updated", path, sec);
-            } else
-                w16_log("SETUPX: UpdateInis line \"%s\" without a key not handled", nw);
-        }
+        val = key_value(nw);
+        if (val) {
+            WritePrivateProfileStringA(sec, nw, val, path);
+            trace("SETUPX: %s [%s] updated", path, sec);
+        } else if (*nw)
+            w16_log("SETUPX: UpdateInis line \"%s\" without a key not handled", nw);
     }
+    return OK;
 }
 
 /* each section that the install section's directive lists */
-static int each(struct inf *in, struct isect *is, const char *dir, int (*fn)(struct inf *, const char *),
-                void (*vfn)(struct inf *, const char *))
+static int each(struct inf *in, struct isect *is, const char *dir, int (*fn)(struct inf *, const char *))
 {
     char name[260];
     int rc = OK;
-    for (int i = 0; i < is->n; i++) {
-        struct iline *l = &in->l[is->first + i];
+    EACH_LINE(in, is, l) {
         if (!l->key || !ieq(l->key, dir))
             continue;
         int nf = nfields(l->val);
         for (int k = 0; k < nf; k++)
             if (field(in, l->val, k, name, sizeof name) && *name) {
-                if (fn) {
-                    int r = fn(in, name);
-                    if (r && !rc)
-                        rc = r;
-                } else
-                    vfn(in, name);
+                int r = fn(in, name);
+                if (r && !rc)
+                    rc = r;
             }
     }
     return rc;
@@ -996,8 +957,8 @@ static int each(struct inf *in, struct isect *is, const char *dir, int (*fn)(str
 
 static int has(struct isect *is, struct inf *in, const char *dir)
 {
-    for (int i = 0; i < is->n; i++)
-        if (in->l[is->first + i].key && ieq(in->l[is->first + i].key, dir))
+    EACH_LINE(in, is, l)
+        if (l->key && ieq(l->key, dir))
             return 1;
     return 0;
 }
@@ -1009,27 +970,45 @@ static int gen_install(struct inf *in, const char *sect, u16 flags)
         return ERR_IP_SECT_NOT_FOUND;
     int rc = OK;
     if (flags & GI_FILES) {
-        rc = each(in, is, "CopyFiles", copy_section, 0);
-        each(in, is, "RenFiles", ren_section, 0);
-        each(in, is, "DelFiles", del_section, 0);
+        rc = each(in, is, "CopyFiles", copy_section);
+        each(in, is, "RenFiles", ren_section);
+        each(in, is, "DelFiles", del_section);
     }
     if (flags & GI_INI)
-        each(in, is, "UpdateInis", 0, inis_section);
+        each(in, is, "UpdateInis", inis_section);
     if (flags & GI_REG) {
-        each(in, is, "DelReg", 0, delreg_section);
-        each(in, is, "AddReg", 0, addreg_section);
+        each(in, is, "DelReg", delreg_section);
+        each(in, is, "AddReg", addreg_section);
     }
     static const struct { u16 flag; const char *dir; } skipped[] = {
         { GI_INI, "UpdateIniFields" }, { GI_INI2REG, "Ini2Reg" }, { GI_CFGAUTO, "UpdateCfgSys" },
         { GI_CFGAUTO, "UpdateAutoBat" }, { GI_LOGCONFIG, "LogConfig" },
     };
-    for (u32 i = 0; i < sizeof skipped / sizeof skipped[0]; i++)
+    for (u32 i = 0; i < COUNT(skipped); i++)
         if ((flags & skipped[i].flag) && has(is, in, skipped[i].dir))
             w16_log("SETUPX: [%s] %s is not handled", sect, skipped[i].dir);
     return rc;
 }
 
 /* ----------------------------------------------------------- entries */
+
+/* a bare name that is not in the current directory: the INF directory's */
+static int inf_open(const char *name, struct inf **out)
+{
+    char path[260];
+    struct inf *in = infs;
+    while (in < infs + MAXINF && in->used)
+        in++;
+    if (in == infs + MAXINF)
+        return ERR_IP_OUT_OF_HANDLES;
+    strncpy_(path, name, sizeof path);
+    if (!w16_exists(path) && path_base(name) == name && ldd_path(17))
+        join(path, sizeof path, ldd_path(17), name);
+    int rc = inf_load(in, path);
+    in->used = !rc;
+    *out = in;
+    return rc;
+}
 
 /* IpOpen(file, LPHINF): RETERR */
 static u32 IpOpen16(struct w16frame *f)
@@ -1038,28 +1017,12 @@ static u32 IpOpen16(struct w16frame *f)
     u16 *ph = (u16 *)P(f, 0);
     if (!name || !*name || !ph)
         return ERR_IP_INVALID_FILENAME;
-    int i = 0;
-    while (i < MAXINF && infs[i].used)
-        i++;
-    if (i == MAXINF)
-        return ERR_IP_OUT_OF_HANDLES;
-    char path[260];
-    strncpy_(path, name, sizeof path);
-    if (!file_exists(path)) {          /* a bare name: the INF directory */
-        int bare = 1;
-        for (const char *p = name; *p; p++)
-            bare &= *p != '\\' && *p != ':';
-        if (bare && ldd_path(17))
-            join(path, sizeof path, ldd_path(17), name);
-    }
-    memset(&infs[i], 0, sizeof infs[i]);
-    int rc = inf_load(&infs[i], path);
-    trace("SETUPX: IpOpen %s%s", path, rc ? " failed" : "");
-    if (rc)
-        return (u32)rc;
-    infs[i].used = 1;
-    *ph = (u16)(i + 1);
-    return OK;
+    struct inf *in;
+    int rc = inf_open(name, &in);
+    trace("SETUPX: IpOpen %s%s", name, rc ? " failed" : "");
+    if (!rc)
+        *ph = (u16)(in - infs + 1);
+    return (u32)rc;
 }
 
 static u32 IpClose16(struct w16frame *f)
@@ -1067,10 +1030,7 @@ static u32 IpClose16(struct w16frame *f)
     struct inf *in = inf_of(A(f, 0));
     if (!in)
         return ERR_IP_INVALID_HINF;
-    mem_free(in->text);
-    mem_free(in->l);
-    mem_free(in->s);
-    memset(in, 0, sizeof *in);
+    inf_free(in);
     return OK;
 }
 
@@ -1141,10 +1101,10 @@ static u32 GenInstall16(struct w16frame *f)
     if (!in)
         return ERR_IP_INVALID_HINF;
     if (w16_trace)
-        w16_log("SETUPX: GenInstall [%s] %x", sect ? sect : "", A(f, 0));
+        w16_log("SETUPX: GenInstall [%s] %x", nz(sect), A(f, 0));
     int rc = gen_install(in, sect, A(f, 0));
     if (rc)
-        w16_log("SETUPX: GenInstall [%s]: %u", sect ? sect : "", rc);
+        w16_log("SETUPX: GenInstall [%s]: %u", nz(sect), rc);
     return (u32)rc;
 }
 
@@ -1168,7 +1128,6 @@ static u32 GenFormStr16(struct w16frame *f)
 /* VcpOpen(callback, lParam) */
 static u32 VcpOpen16(struct w16frame *f)
 {
-    (void)f;
     if (vcp_open)
         return ERR_VCP_BUSY;
     vcp_open = 1;
@@ -1199,14 +1158,6 @@ static u32 VcpClose16(struct w16frame *f)
         w16_log("SETUPX: VcpClose %x: %d queued, %u", fl, nq, rc);
     nq = 0;
     return (u32)rc;
-}
-
-/* vcpUICallbackProc(object, message, wParam, lParam, lParamRef): the
- * default user interface of the copy queue; we show none (VCPN_OK) */
-static u32 vcpUICallbackProc16(struct w16frame *f)
-{
-    (void)f;
-    return 0;
 }
 
 /* ------------------------------------------------- device installation */
@@ -1305,6 +1256,7 @@ static segptr blk_new(u32 size, void **lin)
     return 0;
 }
 
+/* a driver list is one block: its first node frees it all */
 static void blk_free(segptr sp)
 {
     for (int i = 0; sp && i < MAXBLK; i++)
@@ -1316,15 +1268,6 @@ static void blk_free(segptr sp)
         }
 }
 
-/* a DEVICE_INFO of ours (from DiGetClassDevs or DiCreateDeviceInfo) */
-static struct devinfo16 *di_of(segptr sp)
-{
-    for (int i = 0; sp && i < MAXBLK; i++)
-        if (blk[i].sel && blk[i].sel == (u16)(sp >> 16))
-            return (struct devinfo16 *)w16_lin(sp);
-    return (struct devinfo16 *)w16_lin(sp);     /* the caller's own */
-}
-
 static segptr di_new(const char *desc, const char *sub, const char *cls, u16 hwnd, struct devinfo16 **out)
 {
     void *lin;
@@ -1334,9 +1277,9 @@ static segptr di_new(const char *desc, const char *sub, const char *cls, u16 hwn
         return 0;
     d->cbSize = sizeof *d;
     d->hRegKey = 0x80000002;            /* HKEY_LOCAL_MACHINE */
-    strncpy_(d->szDescription, desc ? desc : "", sizeof d->szDescription);
-    strncpy_(d->szRegSubkey, sub ? sub : "", sizeof d->szRegSubkey);
-    strncpy_(d->szClassName, cls ? cls : "", sizeof d->szClassName);
+    strncpy_(d->szDescription, nz(desc), sizeof d->szDescription);
+    strncpy_(d->szRegSubkey, nz(sub), sizeof d->szRegSubkey);
+    strncpy_(d->szClassName, nz(cls), sizeof d->szClassName);
     d->hwndParent = hwnd;
     *out = d;
     return sp;
@@ -1426,8 +1369,6 @@ static u32 DiGetClassDevsEx16(struct w16frame *f)
     return get_class_devs(out, P(f, 8), P(f, 4), A(f, 2), A(f, 0));
 }
 
-static void free_nodes(segptr list);
-
 segptr w16_devinfo_new(const char *desc, const char *sub, const char *cls)
 {
     struct devinfo16 *d;
@@ -1436,19 +1377,16 @@ segptr w16_devinfo_new(const char *desc, const char *sub, const char *cls)
 
 u32 w16_devinfo_free(segptr di)
 {
-    struct devinfo16 *d = di ? w16_lin(di) : 0;
+    struct devinfo16 *d = w16_lin(di);
     if (!d)
         return 0;
     u32 fl = d->Flags;
-    free_nodes(d->lpCompatDrvList);
+    blk_free(d->lpCompatDrvList);
     if (d->lpClassDrvList != d->lpCompatDrvList)
-        free_nodes(d->lpClassDrvList);
+        blk_free(d->lpClassDrvList);
     blk_free(di);
     return fl;
 }
-
-/* SUCreatePropertySheetPage(LPCPROPSHEETPAGE): COMMCTRL's */
-static u32 SUCreatePropertySheetPage16(struct w16frame *f) { return w16_su_create_page(f); }
 
 /* SUDestroyPropertySheetPage(HPROPSHEETPAGE): COMMCTRL's */
 static u32 SUDestroyPropertySheetPage16(struct w16frame *f)
@@ -1475,17 +1413,10 @@ static u32 DiCreateDeviceInfo16(struct w16frame *f)
     return OK;
 }
 
-static void free_nodes(segptr list)
-{
-    /* a list is one block; blocks of other lists may follow by lpNextDN
-     * only within it, so freeing the first node's block frees it all */
-    blk_free(list);
-}
-
 /* DiDestroyDriverNodeList(lpdn) */
 static u32 DiDestroyDriverNodeList16(struct w16frame *f)
 {
-    free_nodes(D(f, 0));
+    blk_free(D(f, 0));
     return OK;
 }
 
@@ -1493,15 +1424,10 @@ static u32 DiDestroyDriverNodeList16(struct w16frame *f)
 static u32 DiDestroyDeviceInfoList16(struct w16frame *f)
 {
     segptr sp = D(f, 0);
-    for (int guard = 0; sp && guard < MAXBLK; guard++) {
-        struct devinfo16 *d = di_of(sp);
-        if (!d)
-            break;
+    struct devinfo16 *d;
+    for (int guard = 0; guard < MAXBLK && (d = w16_lin(sp)) != 0; guard++) {
         segptr next = d->lpNextDi;
-        free_nodes(d->lpCompatDrvList);
-        if (d->lpClassDrvList != d->lpCompatDrvList)
-            free_nodes(d->lpClassDrvList);
-        blk_free(sp);
+        w16_devinfo_free(sp);
         sp = next;
     }
     return OK;
@@ -1534,8 +1460,8 @@ static int dev_ids(struct devinfo16 *d, char ids[][80], int max)
         }
     }
     RegCloseKey(k);
-    if (!n && !strncmp_i(sub, "Enum\\", 5)) {   /* none written: from the key */
-        const char *b = sub + 5;
+    const char *b = after(sub, "Enum\\");
+    if (!n && b) {                              /* none written: from the key */
         const char *e = b + strlen(b);
         while (e > b && e[-1] != '\\')
             e--;
@@ -1545,7 +1471,7 @@ static int dev_ids(struct devinfo16 *d, char ids[][80], int max)
                 len = 79;
             memcpy(ids[n], b, len);
             ids[n][len] = 0;
-            if (!strncmp_i(ids[n], "ROOT\\", 5) && ids[n][5] == '*')
+            if (after(ids[n], "ROOT\\") && ids[n][5] == '*')
                 memmove(ids[n], ids[n] + 5, strlen(ids[n] + 5) + 1);
             n++;
         }
@@ -1601,8 +1527,7 @@ static void nl_inf(struct nodelist *l, const char *path, const char *cls)
     struct iline *pl = line_of(&in, "Version", "Provider");
     if (pl)
         field(&in, pl->val, 0, prov, sizeof prov);
-    for (int i = 0; classok && mf && i < mf->n && l->n < MAXNODES; i++) {
-        struct iline *ml = &in.l[mf->first + i];
+    EACH_LINE(&in, classok ? mf : 0, ml) {
         char mfg[128], msect[128];
         if (ml->key) {
             char t[260];
@@ -1614,8 +1539,9 @@ static void nl_inf(struct nodelist *l, const char *path, const char *cls)
             strncpy_(mfg, msect, sizeof mfg);
         }
         struct isect *ms = section(&in, msect);
-        for (int j = 0; ms && j < ms->n && l->n < MAXNODES; j++) {
-            struct iline *dl = &in.l[ms->first + j];
+        EACH_LINE(&in, ms, dl) {
+            if (l->n == MAXNODES)
+                break;
             if (!dl->key)
                 continue;
             char desc[260], t[260], sect[128], hw[128], compat[512];
@@ -1663,9 +1589,7 @@ static void nl_inf(struct nodelist *l, const char *path, const char *cls)
             l->n++;
         }
     }
-    mem_free(in.text);
-    mem_free(in.l);
-    mem_free(in.s);
+    inf_free(&in);
 }
 
 /* every INF of a directory */
@@ -1737,43 +1661,32 @@ static int build_list(struct devinfo16 *d, int compat, segptr *out)
     return OK;
 }
 
-/* DiBuildCompatDrvList(lpdi) */
-static u32 DiBuildCompatDrvList16(struct w16frame *f)
+/* the device's compatible or class list anew */
+static u32 new_list(struct devinfo16 *d, int compat)
 {
-    struct devinfo16 *d = di_of(D(f, 0));
     if (!d)
         return ERR_DI_BAD_DEV_INFO;
-    free_nodes(d->lpCompatDrvList);
-    d->lpCompatDrvList = 0;
-    int rc = build_list(d, 1, &d->lpCompatDrvList);
+    segptr *list = compat ? &d->lpCompatDrvList : &d->lpClassDrvList;
+    blk_free(*list);
+    *list = 0;
+    int rc = build_list(d, compat, list);
     if (!rc)
-        d->Flags |= DI_DIDCOMPAT;
+        d->Flags |= compat ? DI_DIDCOMPAT : DI_DIDCLASS;
     return (u32)rc;
 }
 
+/* DiBuildCompatDrvList(lpdi) */
+static u32 DiBuildCompatDrvList16(struct w16frame *f) { return new_list(w16_lin(D(f, 0)), 1); }
+
 /* DiBuildClassDrvList(lpdi) */
-static u32 DiBuildClassDrvList16(struct w16frame *f)
-{
-    struct devinfo16 *d = di_of(D(f, 0));
-    if (!d)
-        return ERR_DI_BAD_DEV_INFO;
-    free_nodes(d->lpClassDrvList);
-    d->lpClassDrvList = 0;
-    int rc = build_list(d, 0, &d->lpClassDrvList);
-    if (!rc)
-        d->Flags |= DI_DIDCLASS;
-    return (u32)rc;
-}
+static u32 DiBuildClassDrvList16(struct w16frame *f) { return new_list(w16_lin(D(f, 0)), 0); }
 
 /* the best (lowest rank) compatible driver becomes the selected one */
 static int select_best(struct devinfo16 *d)
 {
-    if (!(d->Flags & DI_DIDCOMPAT)) {
-        int rc = build_list(d, 1, &d->lpCompatDrvList);
-        if (rc)
-            return rc;
-        d->Flags |= DI_DIDCOMPAT;
-    }
+    u32 rc = d->Flags & DI_DIDCOMPAT ? OK : new_list(d, 1);
+    if (rc)
+        return (int)rc;
     segptr best = 0;
     u32 br = 0x10000;
     for (segptr sp = d->lpCompatDrvList; sp;) {
@@ -1799,25 +1712,22 @@ static int run_drvinst(const char *args)
     if (!n)
         return -1;
     snprintf_(exe + n, sizeof exe - n, "%sDRVINST.EXE", exe[n - 1] == '\\' ? "" : "\\");
-    if (GetFileAttributesA(exe) == INVALID_FILE_ATTRIBUTES && !SearchPathA(0, "DRVINST.EXE", 0, sizeof exe, exe, 0))
+    if (!w16_exists(exe) && !SearchPathA(0, "DRVINST.EXE", 0, sizeof exe, exe, 0))
         return -1;
     snprintf_(cmd, sizeof cmd, "\"%s\" %s", exe, args);
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    if (!CreateProcessA(exe, cmd, 0, 0, FALSE, 0, 0, 0, &si, &pi))
-        return -1;
-    int held = w16_lock_drop();
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    w16_lock_take(held);
     DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
+    if (!w16_run(exe, cmd, &code))
+        return -1;
     if (w16_trace)
         w16_log("SETUPX: DRVINST %s: %u", args, (u32)code);
     return (int)code;
+}
+
+/* the device's key below Enum */
+static const char *enum_key(const struct devinfo16 *d)
+{
+    const char *sub = after(d->szRegSubkey, "Enum\\");
+    return sub ? sub : d->szRegSubkey;
 }
 
 /* DiInstallDevice: the selected driver for the device's Enum key */
@@ -1832,14 +1742,12 @@ static int install_device(struct devinfo16 *d)
     char inf[260] = "", args[700];
     if (!n || !n->atInfFileName || !GlobalGetAtomNameA(n->atInfFileName, inf, sizeof inf))
         return ERR_DI_BAD_INF;
-    const char *sect = n->lpszSectionName ? (const char *)w16_lin(n->lpszSectionName) : "";
-    const char *sub = d->szRegSubkey;
-    if (!strncmp_i(sub, "Enum\\", 5))
-        sub += 5;
+    const char *sect = nz(w16_lin(n->lpszSectionName));
+    const char *sub = enum_key(d);
     if (*sub)
         snprintf_(args, sizeof args, "/Q /I \"%s\" /M \"%s\" \"%s\"", sub, sect, inf);
     else {
-        const char *hw = n->lpszHardwareID ? (const char *)w16_lin(n->lpszHardwareID) : "";
+        const char *hw = nz(w16_lin(n->lpszHardwareID));
         snprintf_(args, sizeof args, "/Q /M \"%s\" \"%s\" \"%s\"", sect, inf, hw);
     }
     int rc = run_drvinst(args);
@@ -1855,10 +1763,8 @@ static int install_device(struct devinfo16 *d)
 
 static int remove_device(struct devinfo16 *d)
 {
-    const char *sub = d->szRegSubkey;
+    const char *sub = enum_key(d);
     char args[300];
-    if (!strncmp_i(sub, "Enum\\", 5))
-        sub += 5;
     if (!*sub)
         return ERR_DI_INVALID_DEVICE_ID;
     snprintf_(args, sizeof args, "/Q /R \"%s\"", sub);
@@ -1870,7 +1776,7 @@ static int remove_device(struct devinfo16 *d)
 static u32 DiCallClassInstaller16(struct w16frame *f)
 {
     u16 fn = A(f, 4);
-    struct devinfo16 *d = di_of(D(f, 0));
+    struct devinfo16 *d = w16_lin(D(f, 0));
     if (!d)
         return ERR_DI_BAD_DEV_INFO;
     int rc = OK;
@@ -1895,19 +1801,19 @@ static u32 DiCallClassInstaller16(struct w16frame *f)
 
 static u32 DiSelectDevice16(struct w16frame *f)
 {
-    struct devinfo16 *d = di_of(D(f, 0));
+    struct devinfo16 *d = w16_lin(D(f, 0));
     return d ? (u32)select_best(d) : ERR_DI_BAD_DEV_INFO;
 }
 
 static u32 DiInstallDevice16(struct w16frame *f)
 {
-    struct devinfo16 *d = di_of(D(f, 0));
+    struct devinfo16 *d = w16_lin(D(f, 0));
     return d ? (u32)install_device(d) : ERR_DI_BAD_DEV_INFO;
 }
 
 static u32 DiRemoveDevice16(struct w16frame *f)
 {
-    struct devinfo16 *d = di_of(D(f, 0));
+    struct devinfo16 *d = w16_lin(D(f, 0));
     return d ? (u32)remove_device(d) : ERR_DI_BAD_DEV_INFO;
 }
 
@@ -1939,33 +1845,19 @@ static u32 InstallHinfSection16(struct w16frame *f)
         path[--n] = 0;
     if (!*sect || !*path)
         return 0;
-    int i = 0;
-    while (i < MAXINF && infs[i].used)
-        i++;
-    if (i == MAXINF)
-        return 0;
-    if (!file_exists(path) && ldd_path(17)) {
-        char t[260];
-        join(t, sizeof t, ldd_path(17), path);
-        strncpy_(path, t, sizeof path);
-    }
-    memset(&infs[i], 0, sizeof infs[i]);
-    if (inf_load(&infs[i], path)) {
+    struct inf *in;
+    if (inf_open(path, &in)) {
         w16_log("SETUPX: InstallHinfSection: cannot read %s", path);
         return 0;
     }
-    infs[i].used = 1;
     if (ldd_find(1) < 0) {              /* the source: the INF's directory */
         char dir[260];
-        strncpy_(dir, infs[i].dir, sizeof dir);
+        strncpy_(dir, in->dir, sizeof dir);
         ldd_set(1, dir);
     }
-    int rc = gen_install(&infs[i], sect, 0xFF);
+    int rc = gen_install(in, sect, 0xFF);
     w16_log("SETUPX: InstallHinfSection [%s] %u %s: %u", sect, fl, path, (u32)rc);
-    mem_free(infs[i].text);
-    mem_free(infs[i].l);
-    mem_free(infs[i].s);
-    memset(&infs[i], 0, sizeof infs[i]);
+    inf_free(in);
     return 0;
 }
 
@@ -1980,23 +1872,17 @@ static u32 InstallHinfSection16(struct w16frame *f)
 
 static u32 SURegCloseKey16(struct w16frame *f) { return (u32)RegCloseKey(HK(f, 0)); }
 
-static u32 SURegCreateKey16(struct w16frame *f)         /* (hkey, sub, phkey) */
+/* (hkey, sub, phkey) */
+static u32 su_key(struct w16frame *f, LONG (WINAPI *open)(HKEY, LPCSTR, PHKEY))
 {
     HKEY k = 0;
-    LONG r = RegCreateKeyA(HK(f, 8), P(f, 4), &k);
+    LONG r = open(HK(f, 8), P(f, 4), &k);
     if (!r && P(f, 0))
         *(u32 *)P(f, 0) = (u32)(UINT_PTR)k;
     return (u32)r;
 }
-
-static u32 SURegOpenKey16(struct w16frame *f)           /* (hkey, sub, phkey) */
-{
-    HKEY k = 0;
-    LONG r = RegOpenKeyA(HK(f, 8), P(f, 4), &k);
-    if (!r && P(f, 0))
-        *(u32 *)P(f, 0) = (u32)(UINT_PTR)k;
-    return (u32)r;
-}
+static u32 SURegCreateKey16(struct w16frame *f) { return su_key(f, RegCreateKeyA); }
+static u32 SURegOpenKey16(struct w16frame *f) { return su_key(f, RegOpenKeyA); }
 
 static u32 SURegDeleteKey16(struct w16frame *f) { return (u32)RegDeleteKeyA(HK(f, 4), P(f, 0)); }
 static u32 SURegDeleteValue16(struct w16frame *f) { return (u32)RegDeleteValueA(HK(f, 4), P(f, 0)); }
@@ -2010,12 +1896,6 @@ static u32 SURegEnumKey16(struct w16frame *f)           /* (hkey, index, buffer,
 static u32 SURegEnumValue16(struct w16frame *f)
 {
     return (u32)RegEnumValueA(HK(f, 28), D(f, 24), P(f, 20), LD(f, 16), 0, LD(f, 8), (BYTE *)P(f, 4), LD(f, 0));
-}
-
-static u32 SURegNothing16(struct w16frame *f)           /* SURegInit, SURegFlush */
-{
-    (void)f;
-    return 0;
 }
 
 /* (hkey, sub, buffer, LONG FAR *size) */
@@ -2052,8 +1932,8 @@ static const struct w16entry setupx_e[] = {
     { 42, 8, "SURegDeleteValue", SURegDeleteValue16, 0 },
     { 43, 16, "SURegEnumKey", SURegEnumKey16, 0 },
     { 44, 32, "SURegEnumValue", SURegEnumValue16, 0 },
-    { 45, 0, "SURegFlush", SURegNothing16, 0 },
-    { 46, 0, "SURegInit", SURegNothing16, 0 },
+    { 45, 0, "SURegFlush", w16_ret0, 0 },
+    { 46, 0, "SURegInit", w16_ret0, 0 },
     { 47, 12, "SURegOpenKey", SURegOpenKey16, 0 },
     { 48, 16, "SURegQueryValue", SURegQueryValue16, 0 },
     { 50, 24, "SURegQueryValueEx", SURegQueryValueEx16, 0 },
@@ -2065,7 +1945,7 @@ static const struct w16entry setupx_e[] = {
     { 200, 8, "VcpOpen", VcpOpen16, 0 },
     { 201, 6, "VcpClose", VcpClose16, 0 },
     { 210, 16, "IpGetProfileString", IpGetProfileString16, 0 },
-    { 213, 16, "vcpUICallbackProc", vcpUICallbackProc16, 0 },
+    { 213, 16, "vcpUICallbackProc", w16_ret0, 0 },     /* no user interface: VCPN_OK */
     { 300, 4, "DiBuildCompatDrvList", DiBuildCompatDrvList16, 0 },
     { 301, 4, "DiBuildClassDrvList", DiBuildClassDrvList16, 0 },
     { 302, 4, "DiDestroyDriverNodeList", DiDestroyDriverNodeList16, 0 },
@@ -2076,10 +1956,10 @@ static const struct w16entry setupx_e[] = {
     { 308, 6, "DiCallClassInstaller", DiCallClassInstaller16, 0 },
     { 312, 4, "DiSelectDevice", DiSelectDevice16, 0 },
     { 313, 4, "DiInstallDevice", DiInstallDevice16, 0 },
-    { 375, 4, "SUCreatePropertySheetPage", SUCreatePropertySheetPage16, 0 },
+    { 375, 4, "SUCreatePropertySheetPage", w16_su_create_page, 0 },
     { 376, 4, "SUDestroyPropertySheetPage", SUDestroyPropertySheetPage16, 0 },
     { 406, 16, "DiGetClassDevsEx", DiGetClassDevsEx16, 0 },
     { 508, 6, "CtlSetLddPath", CtlSetLddPath16, 0 },
     { 527, 10, "InstallHinfSection", InstallHinfSection16, 0 },
 };
-const struct w16builtin w16_setupx = { "SETUPX", setupx_e, sizeof setupx_e / sizeof setupx_e[0] };
+const struct w16builtin w16_setupx = BUILTIN("SETUPX", setupx_e);

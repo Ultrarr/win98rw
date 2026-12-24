@@ -12,15 +12,6 @@
 
 #define THIS __attribute__((thiscall))
 
-void *CDECL malloc(size_t);
-void CDECL free(void *);
-int CDECL strcmp(const char *, const char *);
-char *CDECL strcpy(char *, const char *);
-char *CDECL strcat(char *, const char *);
-char *CDECL strchr(const char *, int);
-char *CDECL strncpy(char *, const char *, size_t);
-void __stdcall _CxxThrowException(void *, void *);
-
 /* --------------------------------------------------------- the classes */
 
 /* exception and the classes derived from it share its layout:
@@ -349,7 +340,6 @@ int THIS crt_ti_before(type_desc *t, const type_desc *o) { return strcmp(t->name
 
 extern void (CDECL *crt_term_handler)(void);
 extern void (CDECL *crt_se_translator)(u32, void *);
-void CDECL crt_terminate(void);
 static void (CDECL *unexp_handler)(void);
 void (CDECL *crt_std_new_handler)(void);
 

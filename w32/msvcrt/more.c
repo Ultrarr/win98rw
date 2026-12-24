@@ -6,26 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "crt.h"
 
-K32 HANDLE CreateThread(void *, u32, void *, void *, u32, u32 *);
 K32 void ExitThread(u32) __attribute__((noreturn));
-K32 int CompareStringA(u32, u32, const char *, int, const char *, int);
-K32 int LCMapStringA(u32, u32, const char *, int, char *, int);
-K32 HANDLE FindFirstFileA(const char *, void *);
-K32 int FindClose(HANDLE);
-K32 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-K32 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-
-int CDECL isdigit(int);
-int CDECL isspace(int);
-char *CDECL strcpy(char *, const char *);
-char *CDECL strrchr(const char *, int);
-int CDECL _snprintf(char *, size_t, const char *, ...);
-int CDECL fputc(int, void *);
-int CDECL _stricmp(const char *, const char *);
-typedef long time_t_;
-time_t_ CDECL time(time_t_ *);
-size_t CDECL strftime(char *, size_t, const char *, const void *);
-double CDECL acos(double);
 
 /* --------------------------------------------------------- variables */
 
@@ -40,8 +21,6 @@ EXPORT int CDECL _getmbcp(void) { return 0; }
 
 /* -------------------------------------------- multibyte = byte calls */
 
-EXPORT int CDECL _ismbcdigit(unsigned c) { return c < 256 && isdigit((int)c); }
-EXPORT int CDECL _ismbcspace(unsigned c) { return c < 256 && isspace((int)c); }
 EXPORT size_t CDECL _mbclen(const unsigned char *p) { (void)p; return 1; }
 EXPORT unsigned char *CDECL _mbsinc(const unsigned char *p) { return (unsigned char *)p + 1; }
 EXPORT unsigned char *CDECL _mbsdec(const unsigned char *start, const unsigned char *p)
@@ -62,7 +41,17 @@ __asm__(".section .drectve\n\t"
         ".ascii \" -export:_mbsnbcmp=strncmp\"\n\t"
         ".ascii \" -export:_mbsnbicmp=_strnicmp\"\n\t"
         ".ascii \" -export:_mbsicmp=_stricmp\"\n\t"
-        ".ascii \" -export:_mbslen=strlen\"\n\t"
+        ".ascii \" -export:_mbslen=strlen -export:_mbstrlen=strlen -export:_mbsstr=strstr\"\n\t"
+        ".ascii \" -export:_mbscpy=strcpy -export:_mbscat=strcat -export:_mbsdup=_strdup\"\n\t"
+        ".ascii \" -export:_mbsncpy=strncpy -export:_mbsnbcpy=strncpy -export:_mbstok=strtok\"\n\t"
+        ".ascii \" -export:_mbsncmp=strncmp -export:_mbsnicmp=_strnicmp -export:_mbsset=_strset\"\n\t"
+        ".ascii \" -export:_mbsnset=_strnset -export:_mbsnbset=_strnset\"\n\t"
+        /* the C locale only: collating is comparing */
+        ".ascii \" -export:strcoll=strcmp -export:_strncoll=strncmp -export:_strcmpi=_stricmp\"\n\t"
+        ".ascii \" -export:_stricoll=_stricmp -export:_strnicoll=_strnicmp\"\n\t"
+        ".ascii \" -export:_mbscoll=strcmp -export:_mbsicoll=_stricmp\"\n\t"
+        ".ascii \" -export:_mbsncoll=strncmp -export:_mbsnbcoll=strncmp\"\n\t"
+        ".ascii \" -export:_mbsnicoll=_strnicmp -export:_mbsnbicoll=_strnicmp\"\n\t"
         ".text");
 
 /* ----------------------------------------------------------- locale */
@@ -84,9 +73,9 @@ EXPORT int CDECL __crtLCMapStringA(u32 lcid, u32 flags, const char *s, int n, ch
  * give ":Sun:Sunday:Mon:Monday..." in a malloc'd string; _Gettnames a
  * malloc'd table of pointers (abbreviated and full days and months, AM
  * and PM, short and long date and time formats) */
-static const char *const days[14] = { "Sun", "Sunday", "Mon", "Monday", "Tue", "Tuesday", "Wed", "Wednesday",
+const char *const crt_days[14] = { "Sun", "Sunday", "Mon", "Monday", "Tue", "Tuesday", "Wed", "Wednesday",
                                       "Thu", "Thursday", "Fri", "Friday", "Sat", "Saturday" };
-static const char *const months[24] = { "Jan", "January", "Feb", "February", "Mar", "March", "Apr", "April",
+const char *const crt_months[24] = { "Jan", "January", "Feb", "February", "Mar", "March", "Apr", "April",
                                         "May", "May", "Jun", "June", "Jul", "July", "Aug", "August",
                                         "Sep", "September", "Oct", "October", "Nov", "November", "Dec", "December" };
 
@@ -107,8 +96,8 @@ static char *join(const char *const *v, int n)
     return s;
 }
 
-EXPORT char *CDECL _Getdays(void) { return join(days, 14); }
-EXPORT char *CDECL _Getmonths(void) { return join(months, 24); }
+EXPORT char *CDECL _Getdays(void) { return join(crt_days, 14); }
+EXPORT char *CDECL _Getmonths(void) { return join(crt_months, 24); }
 
 EXPORT void *CDECL _Gettnames(void)
 {
@@ -116,12 +105,12 @@ EXPORT void *CDECL _Gettnames(void)
     if (!t)
         return NULL;
     for (int i = 0; i < 7; i++) {
-        t[i] = days[2 * i];
-        t[7 + i] = days[2 * i + 1];
+        t[i] = crt_days[2 * i];
+        t[7 + i] = crt_days[2 * i + 1];
     }
     for (int i = 0; i < 12; i++) {
-        t[14 + i] = months[2 * i];
-        t[26 + i] = months[2 * i + 1];
+        t[14 + i] = crt_months[2 * i];
+        t[26 + i] = crt_months[2 * i + 1];
     }
     t[38] = "AM";
     t[39] = "PM";
@@ -131,26 +120,11 @@ EXPORT void *CDECL _Gettnames(void)
     return t;
 }
 
-EXPORT size_t CDECL _Strftime(char *s, size_t max, const char *f, const void *tm, void *names)
+EXPORT size_t CDECL _Strftime(char *s, size_t max, const char *f, const struct tm_ *tm, void *names)
 {
     (void)names;
     return strftime(s, max, f, tm);
 }
-
-/* ------------------------------------------------------------- maths */
-
-/* _CI functions take and return the value on the FPU stack */
-__asm__(".text\n\t"
-        ".globl __CIacos\n"
-        "__CIacos:\n\t"
-        "subl $8, %esp\n\t"
-        "fstpl (%esp)\n\t"
-        "call _acos\n\t"
-        "addl $8, %esp\n\t"
-        "ret\n\t"
-        ".section .drectve\n\t"
-        ".ascii \" -export:_CIacos\"\n\t"
-        ".text");
 
 /* ----------------------------------------------------------- threads */
 
@@ -165,39 +139,18 @@ EXPORT void CDECL _endthreadex(u32 code) { ExitThread(code); }
 
 /* -------------------------------------------------------------- files */
 
-struct find_data {
-    u32 attr;
-    u32 ctime[2], atime[2], mtime[2];
-    u32 size_hi, size_lo, r0, r1;
-    char name[260], alt[14];
-};
-
-/* FILETIME (100 ns since 1601) to seconds since 1970 */
-static time_t_ ft_time(const u32 *ft)
+time_t_ crt_ft_secs(const u32 *ft, time_t_ none)
 {
     u64 v = ((u64)ft[1] << 32) | ft[0];
-    if (!v)
-        return 0;
-    return (time_t_)(v / 10000000u - 11644473600ull);
+    return v ? (time_t_)(v / 10000000u - 11644473600ull) : none;
 }
 
-struct stat_ {
-    u32 dev;
-    u16 ino, mode;
-    short nlink, uid, gid, pad;
-    u32 rdev;
-    long size;
-    time_t_ atime, mtime, ctime;
-};
-
-EXPORT int CDECL _stat(const char *path, struct stat_ *st)
+EXPORT int CDECL _stati64(const char *path, struct stati64_ *st)
 {
     char p[260];
     size_t n = strlen(path);
-    if (!n || n >= sizeof p) {
-        crt_errno = ENOENT;
-        return -1;
-    }
+    if (!n || n >= sizeof p)
+        return crt_err(ENOENT);
     strcpy(p, path);
     while (n > 1 && (p[n - 1] == '\\' || p[n - 1] == '/') && p[n - 2] != ':')
         p[--n] = 0;
@@ -209,12 +162,10 @@ EXPORT int CDECL _stat(const char *path, struct stat_ *st)
         st->nlink = 1;
         return 0;
     }
-    struct find_data fd;
+    struct w32find fd;
     HANDLE h = FindFirstFileA(p, &fd);
-    if (h == (HANDLE)-1) {
-        crt_errno = ENOENT;
-        return -1;
-    }
+    if (h == (HANDLE)-1)
+        return crt_err(ENOENT);
     FindClose(h);
     st->mode = (fd.attr & 0x10) ? 0040000 | 0111 : 0100000;
     st->mode |= (fd.attr & 1) ? 0444 : 0666;
@@ -223,15 +174,30 @@ EXPORT int CDECL _stat(const char *path, struct stat_ *st)
         st->mode |= 0111;
     st->nlink = 1;
     st->dev = st->rdev = drive >= 0 ? (u32)drive : 2;
-    st->size = (long)fd.size_lo;
-    st->mtime = ft_time(fd.mtime);
-    st->atime = fd.atime[0] | fd.atime[1] ? ft_time(fd.atime) : st->mtime;
-    st->ctime = fd.ctime[0] | fd.ctime[1] ? ft_time(fd.ctime) : st->mtime;
+    st->size = (s64)((u64)fd.size_hi << 32 | fd.size_lo);
+    st->mtime = crt_ft_secs(fd.mtime, 0);
+    st->atime = crt_ft_secs(fd.atime, st->mtime);
+    st->ctime = crt_ft_secs(fd.ctime, st->mtime);
     return 0;
 }
 
+/* the record with a 32-bit size; r: what the call for t returned */
+static int stat_32(int r, const struct stati64_ *t, struct stat_ *st)
+{
+    if (!r) {
+        memcpy(st, t, __builtin_offsetof(struct stat_, size));
+        st->size = (long)t->size;
+        st->atime = t->atime;
+        st->mtime = t->mtime;
+        st->ctime = t->ctime;
+    }
+    return r;
+}
+int CDECL _fstati64(int, struct stati64_ *);
+EXPORT int CDECL _stat(const char *p, struct stat_ *st) { struct stati64_ t; return stat_32(_stati64(p, &t), &t, st); }
+EXPORT int CDECL _fstat(int fd, struct stat_ *st) { struct stati64_ t; return stat_32(_fstati64(fd, &t), &t, st); }
+
 struct timeb_ { time_t_ time; u16 millitm; short timezone, dstflag; };
-struct systime { u16 y, mo, wd, d, h, mi, s, ms; };
 
 EXPORT void CDECL _ftime(struct timeb_ *t)
 {
@@ -280,7 +246,7 @@ EXPORT void CDECL _splitpath(const char *p, char *drive, char *dir, char *fname,
 
 /* ------------------------------------------------------- wide output */
 
-EXPORT u16 CDECL fputwc(u16 c, void *f)
+EXPORT wc CDECL fputwc(wc c, FILE *f)
 {
     char b[2];
     int n = WideCharToMultiByte(0, 0, &c, 1, b, 2, NULL, NULL);
@@ -388,11 +354,7 @@ int crt_wvformat(u16 *out, size_t max, const u16 *f, va_list ap)
 
 EXPORT int CDECL swprintf(u16 *out, const u16 *f, ...)
 {
-    va_list ap;
-    va_start(ap, f);
-    int r = crt_wvformat(out, 0x7FFFFFFF, f, ap);
-    va_end(ap);
-    return r;
+    VA_CALL(f, crt_wvformat(out, 0x7FFFFFFF, f, ap));
 }
 
 EXPORT int CDECL vswprintf(u16 *out, const u16 *f, va_list ap) { return crt_wvformat(out, 0x7FFFFFFF, f, ap); }

@@ -9,69 +9,43 @@
  * are not taken for file handles; the DLL is loaded into each process,
  * so the table is the process's own. Files up to 32 MiB.
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "../lib/mini.h"
+#include "../lib/szddfile.h"
 #include <lzexpand.h>
-
-#define malloc mem_alloc_raw
-#define free mem_free
-#include "../../tools/drvinst/szdd.c"
-#undef malloc
-#undef free
 
 #define NLZ 16
 #define LZBASE 0x400
-static struct { u8 *data; u32 len, pos; u8 used, packed; char last; INT fh; } lz[NLZ];
+static struct lz {
+    u8 *data;                           /* 0: free */
+    DWORD len, pos;
+    int packed;
+    INT fh;                             /* the file LZClose closes, or 0 */
+} lz[NLZ];
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
-static int slot(INT h)
+static struct lz *slot(INT h)
 {
-    return h >= LZBASE && h < LZBASE + NLZ && lz[h - LZBASE].used ? h - LZBASE : -1;
+    return h >= LZBASE && h < LZBASE + NLZ && lz[h - LZBASE].data ? &lz[h - LZBASE] : NULL;
 }
 
-/* the open file h, read whole into a slot; the file is not closed */
+static void drop(struct lz *z)
+{
+    mem_free(z->data);
+    memset(z, 0, sizeof *z);
+}
+
+/* the open file fh, read whole into a slot (its handle, or an error); the
+ * file is not closed */
 static INT take(HANDLE fh)
 {
-    DWORD hi = 0, n = GetFileSize(fh, &hi);
-    if (n == INVALID_FILE_SIZE || hi || n >= (32u << 20))
-        return LZERROR_READ;
-    u8 *b = mem_alloc_raw(n + 1);
-    DWORD got = 0;
-    if (!b)
+    static const INT err[] = { [FILE_READ] = LZERROR_READ, [FILE_MEMORY] = LZERROR_GLOBALLOC, [FILE_PACKED] = LZERROR_BADINHANDLE };
+    struct lz *z = lz;
+    while (z < lz + NLZ && z->data)
+        z++;
+    if (z == lz + NLZ)
         return LZERROR_GLOBALLOC;
-    SetFilePointer(fh, 0, NULL, FILE_BEGIN);
-    if (!ReadFile(fh, b, n, &got, NULL) || got != n) {
-        mem_free(b);
-        return LZERROR_READ;
-    }
-    int i = 0;
-    while (i < NLZ && lz[i].used)
-        i++;
-    if (i == NLZ) {
-        mem_free(b);
-        return LZERROR_GLOBALLOC;
-    }
-    lz[i].packed = 0;
-    lz[i].last = 0;
-    if (szdd_is(b, n)) {
-        unsigned char *x;
-        unsigned long xn;
-        lz[i].last = szdd_last_char(b, n);
-        if (szdd_expand(b, n, &x, &xn)) {
-            mem_free(b);
-            return LZERROR_BADINHANDLE;
-        }
-        mem_free(b);
-        b = x;
-        n = (u32)xn;
-        lz[i].packed = 1;
-    }
-    lz[i].data = b;
-    lz[i].len = n;
-    lz[i].pos = 0;
-    lz[i].used = 1;
-    lz[i].fh = 0;
-    return LZBASE + i;
+    int e = read_expanded(fh, 32u << 20, &z->data, &z->len, &z->packed);
+    return e ? err[e] : LZBASE + (INT)(z - lz);
 }
 
 EXPORT INT WINAPI LZStart(void) { return 1; }
@@ -82,18 +56,16 @@ EXPORT INT WINAPI LZInit(INT hf)
     if (hf == HFILE_ERROR || !hf)
         return LZERROR_BADINHANDLE;
     INT r = take((HANDLE)(INT_PTR)hf);
-    if (r < LZBASE)
+    struct lz *z = slot(r);
+    if (!z)
         return r;
-    int i = r - LZBASE;
-    if (!lz[i].packed) {
+    if (!z->packed) {
         /* not packed: the file's own handle, as on Windows, at its start */
-        mem_free(lz[i].data);
-        lz[i].data = NULL;
-        lz[i].used = 0;
+        drop(z);
         _llseek(hf, 0, 0);
         return hf;
     }
-    lz[i].fh = hf;     /* LZClose closes it */
+    z->fh = hf;
     return r;
 }
 
@@ -139,11 +111,9 @@ EXPORT INT WINAPI LZOpenFileA(LPSTR name, LPOFSTRUCT of, WORD style)
         if (n > 0 && n < MAX_PATH - 1) {
             lstrcpyA(alt, name);
             char *dot = NULL;
-            for (char *p = alt; *p; p++)
+            for (char *p = alt + (path_base(alt) - alt); *p; p++)
                 if (*p == '.')
                     dot = p;
-                else if (*p == '\\' || *p == '/' || *p == ':')
-                    dot = NULL;
             if (dot && strlen(dot) == 4)
                 alt[n - 1] = '_';
             else if (dot && strlen(dot) < 4)
@@ -164,65 +134,54 @@ EXPORT INT WINAPI LZOpenFileA(LPSTR name, LPOFSTRUCT of, WORD style)
 
 EXPORT INT WINAPI LZRead(INT h, LPSTR buf, INT n)
 {
-    int i = slot(h);
-    if (i < 0)
+    struct lz *z = slot(h);
+    if (!z)
         return h > 0 && h < LZBASE ? (INT)_lread(h, buf, (UINT)n) : LZERROR_BADINHANDLE;
     if (n < 0)
         return LZERROR_BADVALUE;
-    u32 left = lz[i].pos < lz[i].len ? lz[i].len - lz[i].pos : 0;
-    u32 k = (u32)n < left ? (u32)n : left;
-    memcpy(buf, lz[i].data + lz[i].pos, k);
-    lz[i].pos += k;
+    DWORD k = (DWORD)n < z->len - z->pos ? (DWORD)n : z->len - z->pos;
+    memcpy(buf, z->data + z->pos, k);
+    z->pos += k;
     return (INT)k;
 }
 
 EXPORT LONG WINAPI LZSeek(INT h, LONG off, INT origin)
 {
-    int i = slot(h);
-    if (i < 0)
+    struct lz *z = slot(h);
+    if (!z)
         return h > 0 && h < LZBASE ? _llseek(h, off, origin) : LZERROR_BADINHANDLE;
-    LONG base = origin == 0 ? 0 : origin == 1 ? (LONG)lz[i].pos : origin == 2 ? (LONG)lz[i].len : -1;
-    if (base < 0 || base + off < 0 || base + off > (LONG)lz[i].len)
+    LONG base = origin == 0 ? 0 : origin == 1 ? (LONG)z->pos : origin == 2 ? (LONG)z->len : -1;
+    if (base < 0 || base + off < 0 || base + off > (LONG)z->len)
         return LZERROR_BADVALUE;
-    lz[i].pos = (u32)(base + off);
-    return (LONG)lz[i].pos;
+    z->pos = (DWORD)(base + off);
+    return (LONG)z->pos;
 }
 
 EXPORT VOID WINAPI LZClose(INT h)
 {
-    int i = slot(h);
-    if (i < 0) {
-        if (h > 0 && h < LZBASE)
-            _lclose(h);
-        return;
-    }
-    mem_free(lz[i].data);
-    lz[i].data = NULL;
-    lz[i].used = 0;
-    if (lz[i].fh)
-        _lclose(lz[i].fh);
-    lz[i].fh = 0;
+    struct lz *z = slot(h);
+    if (z)
+        h = z->fh, drop(z);
+    if (h > 0 && (z || h < LZBASE))
+        _lclose(h);
 }
 
 /* the source (an LZ handle or a plain file) expanded into the open
  * destination file; the number of bytes written */
 EXPORT LONG WINAPI LZCopy(INT src, INT dst)
 {
-    int i = slot(src), opened = 0;
-    if (i < 0) {
+    struct lz *z = slot(src), *own = NULL;
+    if (!z) {
         /* a file handle: read it whole without taking it over */
         INT h = take((HANDLE)(INT_PTR)src);
-        if (h < 0)
+        if (!(z = own = slot(h)))
             return h;
-        i = slot(h);
-        opened = 1;
     }
-    DWORD put = 0;
-    u32 n = lz[i].len - (lz[i].pos < lz[i].len ? lz[i].pos : lz[i].len);
-    BOOL ok = WriteFile((HANDLE)(INT_PTR)dst, lz[i].data + lz[i].pos, n, &put, NULL) && put == n;
-    lz[i].pos += n;
-    if (opened)
-        LZClose(LZBASE + i);
+    DWORD put = 0, n = z->len - z->pos;
+    BOOL ok = WriteFile((HANDLE)(INT_PTR)dst, z->data + z->pos, n, &put, NULL) && put == n;
+    z->pos += n;
+    if (own)
+        drop(own);
     return ok ? (LONG)put : LZERROR_WRITE;
 }
 

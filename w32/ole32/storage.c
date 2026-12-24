@@ -47,6 +47,18 @@ static const u8 cf_sig[8] = { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 };
 
 static void *zalloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1); }
 static void zfree(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+/* the block at *pp with room for n bytes: used ones kept, the rest 0; 0: no memory, nothing changed */
+static int regrow(void *pp, u32 used, u32 n)
+{
+    void **old = pp, *p = zalloc(n);
+    if (!p)
+        return 0;
+    if (used)
+        memcpy(p, *old, used);
+    zfree(*old);
+    *old = p;
+    return 1;
+}
 
 static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
@@ -140,6 +152,13 @@ static void now(FILETIME *ft)
 
 /* ------------------------------------------------------ the file's bytes */
 
+static int dev_seek(struct cf *c, u64 off)
+{
+    LONG hi = (LONG)(off >> 32);
+    return SetFilePointer(c->file, (LONG)(u32)off, &hi, FILE_BEGIN) != INVALID_SET_FILE_POINTER ||
+           GetLastError() == NO_ERROR;
+}
+
 static int dev_read(struct cf *c, u64 off, void *buf, u32 n)
 {
     if (c->lb) {
@@ -148,11 +167,8 @@ static int dev_read(struct cf *c, u64 off, void *buf, u32 n)
         o.QuadPart = off;
         return SUCCEEDED(ILockBytes_ReadAt(c->lb, o, buf, n, &got)) && got == n;
     }
-    LONG hi = (LONG)(off >> 32);
-    if (SetFilePointer(c->file, (LONG)(u32)off, &hi, FILE_BEGIN) == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR)
-        return 0;
     DWORD got = 0;
-    return ReadFile(c->file, buf, n, &got, NULL) && got == n;
+    return dev_seek(c, off) && ReadFile(c->file, buf, n, &got, NULL) && got == n;
 }
 
 static int dev_write(struct cf *c, u64 off, const void *buf, u32 n)
@@ -163,11 +179,8 @@ static int dev_write(struct cf *c, u64 off, const void *buf, u32 n)
         o.QuadPart = off;
         return SUCCEEDED(ILockBytes_WriteAt(c->lb, o, buf, n, &put)) && put == n;
     }
-    LONG hi = (LONG)(off >> 32);
-    if (SetFilePointer(c->file, (LONG)(u32)off, &hi, FILE_BEGIN) == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR)
-        return 0;
     DWORD put = 0;
-    return WriteFile(c->file, buf, n, &put, NULL) && put == n;
+    return dev_seek(c, off) && WriteFile(c->file, buf, n, &put, NULL) && put == n;
 }
 
 static int dev_truncate(struct cf *c, u64 size)
@@ -177,10 +190,7 @@ static int dev_truncate(struct cf *c, u64 size)
         s.QuadPart = size;
         return SUCCEEDED(ILockBytes_SetSize(c->lb, s));
     }
-    LONG hi = (LONG)(size >> 32);
-    if (SetFilePointer(c->file, (LONG)(u32)size, &hi, FILE_BEGIN) == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR)
-        return 0;
-    return SetEndOfFile(c->file);
+    return dev_seek(c, size) && SetEndOfFile(c->file);
 }
 
 static u64 dev_size(struct cf *c)
@@ -210,14 +220,10 @@ static u32 *chain_of(const u32 *fat, u32 n, u32 first, u32 max, u32 *count)
             return NULL;
         }
         if (k == cap) {
-            u32 *w = zalloc(cap * 2 * 4);
-            if (!w) {
+            if (!regrow(&v, cap * 4, cap * 2 * 4)) {
                 zfree(v);
                 return NULL;
             }
-            memcpy(w, v, cap * 4);
-            zfree(v);
-            v = w;
             cap *= 2;
         }
         v[k++] = s;
@@ -289,22 +295,14 @@ static int node_load(struct cf *c, struct node *s, u32 want)
     }
     if (want > s->cap) {
         u32 cap = s->cap * 2 > want ? s->cap * 2 : want;
-        u8 *d = zalloc(cap);
-        if (!d)
+        if (!regrow(&s->data, s->size, cap))
             return 0;
-        memcpy(d, s->data, s->size);
-        zfree(s->data);
-        s->data = d;
         s->cap = cap;
     }
     return 1;
 }
 
 /* ------------------------------------------------------------- reading */
-
-/* the siblings tree of entry i, in order, as the list of dir's kids */
-static int tree_walk(struct cf *c, const u8 *dir, u32 nent, u32 i, struct node *parent, struct node ***tail,
-                     u8 *seen, u32 depth);
 
 static struct node *entry_node(struct cf *c, const u8 *e, struct node *parent)
 {
@@ -333,6 +331,7 @@ static struct node *entry_node(struct cf *c, const u8 *e, struct node *parent)
     return n;
 }
 
+/* the siblings tree of entry i, in order, as the list of dir's kids */
 static int tree_walk(struct cf *c, const u8 *dir, u32 nent, u32 i, struct node *parent, struct node ***tail,
                      u8 *seen, u32 depth)
 {
@@ -489,12 +488,8 @@ static int ent_add(struct wctx *w, struct node *n)
 {
     if (w->nent == w->cap) {
         u32 cap = w->cap ? w->cap * 2 : 32;
-        struct node **e = zalloc(cap * sizeof *e);
-        if (!e)
+        if (!regrow(&w->ent, w->nent * sizeof *w->ent, cap * sizeof *w->ent))
             return 0;
-        memcpy(e, w->ent, w->nent * sizeof *e);
-        zfree(w->ent);
-        w->ent = e;
         w->cap = cap;
     }
     w->ent[w->nent++] = n;
@@ -573,14 +568,9 @@ static int fat_grow(u32 **v, u32 *n, u32 want)
     u32 cap = *n ? *n : 128;
     while (cap < want)
         cap *= 2;
-    u32 *x = zalloc(cap * 4);
-    if (!x)
+    if (!regrow(v, *n * 4, cap * 4))
         return 0;
-    memset(x, 0xFF, cap * 4);
-    if (*v)
-        memcpy(x, *v, *n * 4);
-    zfree(*v);
-    *v = x;
+    memset(*v + *n, 0xFF, (cap - *n) * 4);
     *n = cap;
     return 1;
 }
@@ -671,12 +661,8 @@ static HRESULT cf_flush(struct cf *c)
             u32 cap = w.mcap ? w.mcap * 2 : 4096;
             while (cap < need)
                 cap *= 2;
-            u8 *m = zalloc(cap);
-            if (!m)
+            if (!regrow(&w.mini, w.msize, cap))
                 goto out;
-            memcpy(m, w.mini, w.msize);
-            zfree(w.mini);
-            w.mini = m;
             w.mcap = cap;
         }
         memcpy(w.mini + w.mnext * MINI_SIZE, n->data, n->size);
@@ -862,30 +848,21 @@ static void cf_release(struct cf *c)
 
 /* ------------------------------------------------------------- objects */
 
-struct stg {
-    IStorage i;
+/* What the COM objects start with: the table, the count */
+struct obj {
+    const void *vt;
     LONG refs;
-    struct cf *c;
-    struct node *n;
-    DWORD mode;
 };
 
-struct stm {
-    IStream i;
-    LONG refs;
+/* a storage, a stream or an enumeration (IStorage, IStream, IEnumSTATSTG) on a node */
+struct on_node {
+    struct obj o;
     struct cf *c;
-    struct node *n;
+    struct node *n;             /* an enumeration: the storage whose elements it gives */
     DWORD mode;
-    u32 pos;
+    u32 pos;                    /* a stream's position, an enumeration's next element */
 };
-
-struct enm {
-    IEnumSTATSTG i;
-    LONG refs;
-    struct cf *c;
-    struct node *dir;
-    u32 at;
-};
+#define ON(t) ((struct on_node *)(t))
 
 static const IStorageVtbl stg_vt;
 static const IStreamVtbl stm_vt;
@@ -893,35 +870,41 @@ static const IEnumSTATSTGVtbl enm_vt;
 
 static int can_write(DWORD mode) { return (mode & 3) == STGM_WRITE || (mode & 3) == STGM_READWRITE; }
 
-static HRESULT stg_new(struct cf *c, struct node *n, DWORD mode, IStorage **out)
+static int may_write(const struct on_node *s) { return can_write(s->mode) && s->c->writable; }
+
+static HRESULT obj_new(const void *vt, struct cf *c, struct node *n, DWORD mode, void *out)
 {
-    struct stg *s = zalloc(sizeof *s);
+    struct on_node *s = zalloc(sizeof *s);
     if (!s)
         return STG_E_INSUFFICIENTMEMORY;
-    s->i.lpVtbl = (IStorageVtbl *)&stg_vt;
-    s->refs = 1;
-    s->c = c;
-    s->n = n;
-    s->mode = mode;
+    *s = (struct on_node){ { vt, 1 }, c, n, mode, 0 };
     InterlockedIncrement(&c->refs);
-    *out = &s->i;
+    *(void **)out = s;
     return S_OK;
 }
 
-static HRESULT stm_new(struct cf *c, struct node *n, DWORD mode, IStream **out)
+/* QueryInterface of an object that is r's (or not) */
+static HRESULT obj_qi(void *t, int mine, void **o)
 {
-    struct stm *s = zalloc(sizeof *s);
-    if (!s)
-        return STG_E_INSUFFICIENTMEMORY;
-    s->i.lpVtbl = (IStreamVtbl *)&stm_vt;
-    s->refs = 1;
-    s->c = c;
-    s->n = n;
-    s->mode = mode;
-    InterlockedIncrement(&c->refs);
-    *out = &s->i;
+    if (!o)
+        return E_POINTER;
+    *o = mine ? t : NULL;
+    if (!mine)
+        return E_NOINTERFACE;
+    InterlockedIncrement(&((struct obj *)t)->refs);
     return S_OK;
 }
+static ULONG STDMETHODCALLTYPE obj_addref(struct obj *t) { return (ULONG)InterlockedIncrement(&t->refs); }
+static ULONG STDMETHODCALLTYPE node_release(struct on_node *s)
+{
+    LONG r = InterlockedDecrement(&s->o.refs);
+    if (!r) {
+        cf_release(s->c);
+        zfree(s);
+    }
+    return (ULONG)r;
+}
+#define NODE_REFS (void *)obj_addref, (void *)node_release
 
 static void fill_stat(struct node *n, STATSTG *st, DWORD flag, DWORD mode)
 {
@@ -944,30 +927,9 @@ static void fill_stat(struct node *n, STATSTG *st, DWORD flag, DWORD mode)
 
 /* ---- IStorage */
 
-#define STG(t) ((struct stg *)(t))
-
 static HRESULT STDMETHODCALLTYPE s_qi(IStorage *t, REFIID r, void **o)
 {
-    if (!o)
-        return E_POINTER;
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IStorage)) {
-        *o = t;
-        IStorage_AddRef(t);
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE s_addref(IStorage *t) { return (ULONG)InterlockedIncrement(&STG(t)->refs); }
-static ULONG STDMETHODCALLTYPE s_release(IStorage *t)
-{
-    struct stg *s = STG(t);
-    LONG r = InterlockedDecrement(&s->refs);
-    if (!r) {
-        cf_release(s->c);
-        zfree(s);
-    }
-    return (ULONG)r;
+    return obj_qi(t, IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IStorage), o);
 }
 
 static int valid_name(const WCHAR *n)
@@ -983,7 +945,7 @@ static int valid_name(const WCHAR *n)
     return 1;
 }
 
-static struct node *kid_new(struct stg *s, const WCHAR *name, u8 type)
+static struct node *kid_new(struct on_node *s, const WCHAR *name, u8 type)
 {
     struct node *k = zalloc(sizeof *k);
     if (!k)
@@ -1013,90 +975,91 @@ static void kid_unlink(struct node *k)
     k->next = NULL;
 }
 
-static HRESULT STDMETHODCALLTYPE s_createstream(IStorage *t, LPCOLESTR name, DWORD mode, DWORD r1, DWORD r2, IStream **out)
+/* a new element: a stream or a storage of this name */
+static HRESULT create_kid(struct on_node *s, LPCOLESTR name, u8 type, DWORD mode, void *out)
 {
-    struct stg *s = STG(t);
     if (!out)
         return STG_E_INVALIDPOINTER;
-    *out = NULL;
+    *(void **)out = NULL;
     if (!valid_name(name))
         return STG_E_INVALIDNAME;
-    if (!can_write(s->mode) || !s->c->writable)
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     struct node *k = kid_find(s->n, name);
-    if (k) {
-        if (!(mode & STGM_CREATE))
-            return STG_E_FILEALREADYEXISTS;
-        if (k->type != T_STREAM) {
+    if (k && !(mode & STGM_CREATE))
+        return STG_E_FILEALREADYEXISTS;
+    if (k && type == T_STREAM && k->type == T_STREAM) {
+        zfree(k->chain);
+        k->chain = NULL;
+        k->loaded = 1;
+        k->size = 0;
+        s->c->dirty = 1;
+    } else {
+        if (k) {
             kid_unlink(k);
             node_free(k);
-            k = NULL;
-        } else {
-            zfree(k->chain);
-            k->chain = NULL;
-            k->loaded = 1;
-            k->size = 0;
-            s->c->dirty = 1;
         }
+        if (!(k = kid_new(s, name, type)))
+            return STG_E_INSUFFICIENTMEMORY;
     }
-    if (!k && !(k = kid_new(s, name, T_STREAM)))
-        return STG_E_INSUFFICIENTMEMORY;
-    return stm_new(s->c, k, mode, out);
+    return obj_new(type == T_STREAM ? (const void *)&stm_vt : &stg_vt, s->c, k, mode, out);
 }
 
-static HRESULT STDMETHODCALLTYPE s_openstream(IStorage *t, LPCOLESTR name, void *r1, DWORD mode, DWORD r2, IStream **out)
+static HRESULT open_kid(struct on_node *s, LPCOLESTR name, u8 type, DWORD mode, void *out)
 {
-    struct stg *s = STG(t);
     if (!out)
         return STG_E_INVALIDPOINTER;
-    *out = NULL;
+    *(void **)out = NULL;
     if (!name)
         return STG_E_INVALIDNAME;
     struct node *k = kid_find(s->n, name);
-    if (!k || k->type != T_STREAM)
+    if (!k || k->type != type)
         return STG_E_FILENOTFOUND;
-    if (can_write(mode) && (!can_write(s->mode) || !s->c->writable))
+    if (can_write(mode) && !may_write(s))
         return STG_E_ACCESSDENIED;
-    return stm_new(s->c, k, mode, out);
+    return obj_new(type == T_STREAM ? (const void *)&stm_vt : &stg_vt, s->c, k, mode, out);
 }
 
+static HRESULT STDMETHODCALLTYPE s_createstream(IStorage *t, LPCOLESTR name, DWORD mode, DWORD r1, DWORD r2, IStream **out)
+{
+    return create_kid(ON(t), name, T_STREAM, mode, out);
+}
+static HRESULT STDMETHODCALLTYPE s_openstream(IStorage *t, LPCOLESTR name, void *r1, DWORD mode, DWORD r2, IStream **out)
+{
+    return open_kid(ON(t), name, T_STREAM, mode, out);
+}
 static HRESULT STDMETHODCALLTYPE s_createstorage(IStorage *t, LPCOLESTR name, DWORD mode, DWORD r1, DWORD r2, IStorage **out)
 {
-    struct stg *s = STG(t);
-    if (!out)
-        return STG_E_INVALIDPOINTER;
-    *out = NULL;
-    if (!valid_name(name))
-        return STG_E_INVALIDNAME;
-    if (!can_write(s->mode) || !s->c->writable)
-        return STG_E_ACCESSDENIED;
-    struct node *k = kid_find(s->n, name);
-    if (k) {
-        if (!(mode & STGM_CREATE))
-            return STG_E_FILEALREADYEXISTS;
-        kid_unlink(k);
-        node_free(k);
-    }
-    if (!(k = kid_new(s, name, T_STORAGE)))
-        return STG_E_INSUFFICIENTMEMORY;
-    return stg_new(s->c, k, mode, out);
+    return create_kid(ON(t), name, T_STORAGE, mode, out);
 }
-
 static HRESULT STDMETHODCALLTYPE s_openstorage(IStorage *t, LPCOLESTR name, IStorage *prio, DWORD mode, SNB x, DWORD r,
                                                IStorage **out)
 {
-    struct stg *s = STG(t);
-    if (!out)
-        return STG_E_INVALIDPOINTER;
-    *out = NULL;
-    if (!name)
-        return STG_E_INVALIDNAME;
-    struct node *k = kid_find(s->n, name);
-    if (!k || k->type != T_STORAGE)
-        return STG_E_FILENOTFOUND;
-    if (can_write(mode) && (!can_write(s->mode) || !s->c->writable))
-        return STG_E_ACCESSDENIED;
-    return stg_new(s->c, k, mode, out);
+    return open_kid(ON(t), name, T_STORAGE, mode, out);
+}
+
+static HRESULT copy_into(IStorage *src, IStorage *dst, const IID *exclude, DWORD nx, SNB snb);
+
+/* copies src's element name, a stream or a storage, into dst as nw */
+static HRESULT copy_kid(IStorage *src, LPCOLESTR name, IStorage *dst, LPCOLESTR nw, int stream)
+{
+    const DWORD rd = STGM_READ | STGM_SHARE_EXCLUSIVE, wr = STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE;
+    IUnknown *a, *b;
+    HRESULT hr = stream ? IStorage_OpenStream(src, name, NULL, rd, 0, (IStream **)&a)
+                        : IStorage_OpenStorage(src, name, NULL, rd, NULL, 0, (IStorage **)&a);
+    if (FAILED(hr))
+        return hr;
+    hr = stream ? IStorage_CreateStream(dst, nw, wr, 0, 0, (IStream **)&b)
+                : IStorage_CreateStorage(dst, nw, wr, 0, 0, (IStorage **)&b);
+    if (SUCCEEDED(hr)) {
+        ULARGE_INTEGER all;
+        all.QuadPart = ~0ull;
+        hr = stream ? IStream_CopyTo((IStream *)a, (IStream *)b, all, NULL, NULL)
+                    : copy_into((IStorage *)a, (IStorage *)b, NULL, 0, NULL);
+        IUnknown_Release(b);
+    }
+    IUnknown_Release(a);
+    return hr;
 }
 
 /* copies src's children into dst (a storage of the same or another file) */
@@ -1121,29 +1084,8 @@ static HRESULT copy_into(IStorage *src, IStorage *dst, const IID *exclude, DWORD
         int skip = 0;
         for (SNB p = snb; p && *p && !skip; p++)
             skip = !name_cmp(*p, wlen(*p), st.pwcsName, wlen(st.pwcsName));
-        if (!skip && st.type == STGTY_STREAM && !no_streams) {
-            IStream *a, *b;
-            if (SUCCEEDED(hr = IStorage_OpenStream(src, st.pwcsName, NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &a))) {
-                hr = IStorage_CreateStream(dst, st.pwcsName, STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &b);
-                if (SUCCEEDED(hr)) {
-                    ULARGE_INTEGER all;
-                    all.QuadPart = ~0ull;
-                    hr = IStream_CopyTo(a, b, all, NULL, NULL);
-                    IStream_Release(b);
-                }
-                IStream_Release(a);
-            }
-        } else if (!skip && st.type == STGTY_STORAGE && !no_storages) {
-            IStorage *a, *b;
-            if (SUCCEEDED(hr = IStorage_OpenStorage(src, st.pwcsName, NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, NULL, 0, &a))) {
-                hr = IStorage_CreateStorage(dst, st.pwcsName, STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &b);
-                if (SUCCEEDED(hr)) {
-                    hr = copy_into(a, b, NULL, 0, NULL);
-                    IStorage_Release(b);
-                }
-                IStorage_Release(a);
-            }
-        }
+        if (!skip && (st.type == STGTY_STREAM ? !no_streams : !no_storages))
+            hr = copy_kid(src, st.pwcsName, dst, st.pwcsName, st.type == STGTY_STREAM);
         CoTaskMemFree(st.pwcsName);
         if (SUCCEEDED(hr))
             hr = S_OK;
@@ -1161,36 +1103,13 @@ static HRESULT STDMETHODCALLTYPE s_copyto(IStorage *t, DWORD nx, const IID *x, S
 
 static HRESULT STDMETHODCALLTYPE s_moveelementto(IStorage *t, LPCOLESTR name, IStorage *dst, LPCOLESTR newname, DWORD flags)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     struct node *k = name ? kid_find(s->n, name) : NULL;
     if (!k)
         return STG_E_FILENOTFOUND;
     if (!dst || !newname)
         return STG_E_INVALIDPOINTER;
-    HRESULT hr;
-    if (k->type == T_STREAM) {
-        IStream *a, *b;
-        if (FAILED(hr = IStorage_OpenStream(t, name, NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &a)))
-            return hr;
-        hr = IStorage_CreateStream(dst, newname, STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &b);
-        if (SUCCEEDED(hr)) {
-            ULARGE_INTEGER all;
-            all.QuadPart = ~0ull;
-            hr = IStream_CopyTo(a, b, all, NULL, NULL);
-            IStream_Release(b);
-        }
-        IStream_Release(a);
-    } else {
-        IStorage *a, *b;
-        if (FAILED(hr = IStorage_OpenStorage(t, name, NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, NULL, 0, &a)))
-            return hr;
-        hr = IStorage_CreateStorage(dst, newname, STGM_CREATE | STGM_WRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &b);
-        if (SUCCEEDED(hr)) {
-            hr = copy_into(a, b, NULL, 0, NULL);
-            IStorage_Release(b);
-        }
-        IStorage_Release(a);
-    }
+    HRESULT hr = copy_kid(t, name, dst, newname, k->type == T_STREAM);
     if (SUCCEEDED(hr) && flags == STGMOVE_MOVE)
         hr = IStorage_DestroyElement(t, name);
     return hr;
@@ -1198,7 +1117,7 @@ static HRESULT STDMETHODCALLTYPE s_moveelementto(IStorage *t, LPCOLESTR name, IS
 
 static HRESULT STDMETHODCALLTYPE s_commit(IStorage *t, DWORD flags)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     if (s->n != s->c->root || !s->c->dirty)
         return S_OK;
     if (!s->c->writable)
@@ -1208,7 +1127,7 @@ static HRESULT STDMETHODCALLTYPE s_commit(IStorage *t, DWORD flags)
 
 static HRESULT STDMETHODCALLTYPE s_revert(IStorage *t)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     struct cf *c = s->c;
     if (s->n != c->root || !(c->mode & STGM_TRANSACTED) || !c->dirty)
         return S_OK;
@@ -1226,27 +1145,18 @@ static HRESULT STDMETHODCALLTYPE s_revert(IStorage *t)
 
 static HRESULT STDMETHODCALLTYPE s_enum(IStorage *t, DWORD r1, void *r2, DWORD r3, IEnumSTATSTG **out)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     if (!out)
         return STG_E_INVALIDPOINTER;
-    struct enm *e = zalloc(sizeof *e);
-    if (!e)
-        return STG_E_INSUFFICIENTMEMORY;
-    e->i.lpVtbl = (IEnumSTATSTGVtbl *)&enm_vt;
-    e->refs = 1;
-    e->c = s->c;
-    e->dir = s->n;
-    InterlockedIncrement(&s->c->refs);
-    *out = &e->i;
-    return S_OK;
+    return obj_new(&enm_vt, s->c, s->n, 0, out);
 }
 
 static HRESULT STDMETHODCALLTYPE s_destroy(IStorage *t, LPCOLESTR name)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     if (!name)
         return STG_E_INVALIDPOINTER;
-    if (!can_write(s->mode) || !s->c->writable)
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     struct node *k = kid_find(s->n, name);
     if (!k)
@@ -1260,12 +1170,12 @@ static HRESULT STDMETHODCALLTYPE s_destroy(IStorage *t, LPCOLESTR name)
 
 static HRESULT STDMETHODCALLTYPE s_rename(IStorage *t, LPCOLESTR old, LPCOLESTR nw)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     if (!old || !nw)
         return STG_E_INVALIDPOINTER;
     if (!valid_name(nw))
         return STG_E_INVALIDNAME;
-    if (!can_write(s->mode) || !s->c->writable)
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     struct node *k = kid_find(s->n, old);
     if (!k)
@@ -1282,7 +1192,7 @@ static HRESULT STDMETHODCALLTYPE s_rename(IStorage *t, LPCOLESTR old, LPCOLESTR 
 static HRESULT STDMETHODCALLTYPE s_settimes(IStorage *t, LPCOLESTR name, const FILETIME *c, const FILETIME *a,
                                             const FILETIME *m)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     struct node *k = name ? kid_find(s->n, name) : s->n;
     if (!k)
         return STG_E_FILENOTFOUND;
@@ -1296,8 +1206,8 @@ static HRESULT STDMETHODCALLTYPE s_settimes(IStorage *t, LPCOLESTR name, const F
 
 static HRESULT STDMETHODCALLTYPE s_setclass(IStorage *t, REFCLSID cls)
 {
-    struct stg *s = STG(t);
-    if (!can_write(s->mode) || !s->c->writable)
+    struct on_node *s = ON(t);
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     s->n->clsid = *cls;
     s->c->dirty = 1;
@@ -1306,8 +1216,8 @@ static HRESULT STDMETHODCALLTYPE s_setclass(IStorage *t, REFCLSID cls)
 
 static HRESULT STDMETHODCALLTYPE s_setstate(IStorage *t, DWORD bits, DWORD mask)
 {
-    struct stg *s = STG(t);
-    if (!can_write(s->mode) || !s->c->writable)
+    struct on_node *s = ON(t);
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     s->n->state = (s->n->state & ~mask) | (bits & mask);
     s->c->dirty = 1;
@@ -1316,7 +1226,7 @@ static HRESULT STDMETHODCALLTYPE s_setstate(IStorage *t, DWORD bits, DWORD mask)
 
 static HRESULT STDMETHODCALLTYPE s_stat(IStorage *t, STATSTG *st, DWORD flag)
 {
-    struct stg *s = STG(t);
+    struct on_node *s = ON(t);
     if (!st)
         return STG_E_INVALIDPOINTER;
     fill_stat(s->n, st, flag, s->mode);
@@ -1332,41 +1242,20 @@ static HRESULT STDMETHODCALLTYPE s_stat(IStorage *t, STATSTG *st, DWORD flag)
 }
 
 static const IStorageVtbl stg_vt = {
-    s_qi, s_addref, s_release, s_createstream, s_openstream, s_createstorage, s_openstorage, s_copyto,
+    s_qi, NODE_REFS, s_createstream, s_openstream, s_createstorage, s_openstorage, s_copyto,
     s_moveelementto, s_commit, s_revert, s_enum, s_destroy, s_rename, s_settimes, s_setclass, s_setstate, s_stat,
 };
 
 /* ---- IStream */
 
-#define STM(t) ((struct stm *)(t))
-
 static HRESULT STDMETHODCALLTYPE m_qi(IStream *t, REFIID r, void **o)
 {
-    if (!o)
-        return E_POINTER;
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IStream) || IsEqualGUID(r, &IID_ISequentialStream)) {
-        *o = t;
-        IStream_AddRef(t);
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE m_addref(IStream *t) { return (ULONG)InterlockedIncrement(&STM(t)->refs); }
-static ULONG STDMETHODCALLTYPE m_release(IStream *t)
-{
-    struct stm *s = STM(t);
-    LONG r = InterlockedDecrement(&s->refs);
-    if (!r) {
-        cf_release(s->c);
-        zfree(s);
-    }
-    return (ULONG)r;
+    return obj_qi(t, IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IStream) || IsEqualGUID(r, &IID_ISequentialStream), o);
 }
 
 static HRESULT STDMETHODCALLTYPE m_read(IStream *t, void *buf, ULONG n, ULONG *got)
 {
-    struct stm *s = STM(t);
+    struct on_node *s = ON(t);
     if (got)
         *got = 0;
     if (!buf && n)
@@ -1386,12 +1275,12 @@ static HRESULT STDMETHODCALLTYPE m_read(IStream *t, void *buf, ULONG n, ULONG *g
 
 static HRESULT STDMETHODCALLTYPE m_write(IStream *t, const void *buf, ULONG n, ULONG *put)
 {
-    struct stm *s = STM(t);
+    struct on_node *s = ON(t);
     if (put)
         *put = 0;
     if (!buf && n)
         return STG_E_INVALIDPOINTER;
-    if (!can_write(s->mode) || !s->c->writable)
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     if (!n)
         return S_OK;
@@ -1414,7 +1303,7 @@ static HRESULT STDMETHODCALLTYPE m_write(IStream *t, const void *buf, ULONG n, U
 
 static HRESULT STDMETHODCALLTYPE m_seek(IStream *t, LARGE_INTEGER d, DWORD from, ULARGE_INTEGER *np)
 {
-    struct stm *s = STM(t);
+    struct on_node *s = ON(t);
     s64 base;
     switch (from) {
     case STREAM_SEEK_SET: base = 0; break;
@@ -1435,8 +1324,8 @@ static HRESULT STDMETHODCALLTYPE m_seek(IStream *t, LARGE_INTEGER d, DWORD from,
 
 static HRESULT STDMETHODCALLTYPE m_setsize(IStream *t, ULARGE_INTEGER sz)
 {
-    struct stm *s = STM(t);
-    if (!can_write(s->mode) || !s->c->writable)
+    struct on_node *s = ON(t);
+    if (!may_write(s))
         return STG_E_ACCESSDENIED;
     if (sz.QuadPart > 0xFFFFFFFFull)
         return STG_E_MEDIUMFULL;
@@ -1490,7 +1379,7 @@ static HRESULT STDMETHODCALLTYPE m_lock(IStream *t, ULARGE_INTEGER o, ULARGE_INT
 
 static HRESULT STDMETHODCALLTYPE m_stat(IStream *t, STATSTG *st, DWORD flag)
 {
-    struct stm *s = STM(t);
+    struct on_node *s = ON(t);
     if (!st)
         return STG_E_INVALIDPOINTER;
     fill_stat(s->n, st, flag, s->mode);
@@ -1499,46 +1388,25 @@ static HRESULT STDMETHODCALLTYPE m_stat(IStream *t, STATSTG *st, DWORD flag)
 
 static HRESULT STDMETHODCALLTYPE m_clone(IStream *t, IStream **out)
 {
-    struct stm *s = STM(t);
+    struct on_node *s = ON(t);
     if (!out)
         return STG_E_INVALIDPOINTER;
-    HRESULT hr = stm_new(s->c, s->n, s->mode, out);
+    HRESULT hr = obj_new(&stm_vt, s->c, s->n, s->mode, out);
     if (SUCCEEDED(hr))
-        STM(*out)->pos = s->pos;
+        ON(*out)->pos = s->pos;
     return hr;
 }
 
 static const IStreamVtbl stm_vt = {
-    m_qi, m_addref, m_release, m_read, m_write, m_seek, m_setsize, m_copyto, m_commit, m_revert, m_lock, m_lock,
+    m_qi, NODE_REFS, m_read, m_write, m_seek, m_setsize, m_copyto, m_commit, m_revert, m_lock, m_lock,
     m_stat, m_clone,
 };
 
 /* ---- IEnumSTATSTG */
 
-#define ENM(t) ((struct enm *)(t))
-
 static HRESULT STDMETHODCALLTYPE e_qi(IEnumSTATSTG *t, REFIID r, void **o)
 {
-    if (!o)
-        return E_POINTER;
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IEnumSTATSTG)) {
-        *o = t;
-        IEnumSTATSTG_AddRef(t);
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG STDMETHODCALLTYPE e_addref(IEnumSTATSTG *t) { return (ULONG)InterlockedIncrement(&ENM(t)->refs); }
-static ULONG STDMETHODCALLTYPE e_release(IEnumSTATSTG *t)
-{
-    struct enm *e = ENM(t);
-    LONG r = InterlockedDecrement(&e->refs);
-    if (!r) {
-        cf_release(e->c);
-        zfree(e);
-    }
-    return (ULONG)r;
+    return obj_qi(t, IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IEnumSTATSTG), o);
 }
 
 static struct node *nth_kid(struct node *dir, u32 i)
@@ -1551,16 +1419,16 @@ static struct node *nth_kid(struct node *dir, u32 i)
 
 static HRESULT STDMETHODCALLTYPE e_next(IEnumSTATSTG *t, ULONG n, STATSTG *out, ULONG *got)
 {
-    struct enm *e = ENM(t);
+    struct on_node *e = ON(t);
     ULONG k = 0;
     if (!out)
         return STG_E_INVALIDPOINTER;
     while (k < n) {
-        struct node *x = nth_kid(e->dir, e->at);
+        struct node *x = nth_kid(e->n, e->pos);
         if (!x)
             break;
         fill_stat(x, &out[k++], STATFLAG_DEFAULT, 0);
-        e->at++;
+        e->pos++;
     }
     if (got)
         *got = k;
@@ -1568,29 +1436,26 @@ static HRESULT STDMETHODCALLTYPE e_next(IEnumSTATSTG *t, ULONG n, STATSTG *out, 
 }
 static HRESULT STDMETHODCALLTYPE e_skip(IEnumSTATSTG *t, ULONG n)
 {
-    struct enm *e = ENM(t);
-    while (n && nth_kid(e->dir, e->at)) {
-        e->at++;
+    struct on_node *e = ON(t);
+    while (n && nth_kid(e->n, e->pos)) {
+        e->pos++;
         n--;
     }
     return n ? S_FALSE : S_OK;
 }
-static HRESULT STDMETHODCALLTYPE e_reset(IEnumSTATSTG *t) { ENM(t)->at = 0; return S_OK; }
+static HRESULT STDMETHODCALLTYPE e_reset(IEnumSTATSTG *t) { ON(t)->pos = 0; return S_OK; }
 static HRESULT STDMETHODCALLTYPE e_clone(IEnumSTATSTG *t, IEnumSTATSTG **out)
 {
-    struct enm *e = ENM(t), *x = zalloc(sizeof *x);
+    struct on_node *e = ON(t);
     if (!out)
         return STG_E_INVALIDPOINTER;
-    if (!x)
-        return STG_E_INSUFFICIENTMEMORY;
-    *x = *e;
-    x->refs = 1;
-    InterlockedIncrement(&e->c->refs);
-    *out = &x->i;
-    return S_OK;
+    HRESULT hr = obj_new(&enm_vt, e->c, e->n, 0, out);
+    if (SUCCEEDED(hr))
+        ON(*out)->pos = e->pos;
+    return hr;
 }
 
-static const IEnumSTATSTGVtbl enm_vt = { e_qi, e_addref, e_release, e_next, e_skip, e_reset, e_clone };
+static const IEnumSTATSTGVtbl enm_vt = { e_qi, NODE_REFS, e_next, e_skip, e_reset, e_clone };
 
 /* -------------------------------------------------------- entry points */
 
@@ -1627,13 +1492,21 @@ static HRESULT empty_root(struct cf *c)
     return S_OK;
 }
 
-/* the root object over c (whose one reference it takes over) */
-static HRESULT root_object(struct cf *c, IStorage **out)
+/* What the calls that open or create return: the root object over c, whose
+ * one reference it takes over; loads c, or makes it a new, valid file */
+static HRESULT open_root(struct cf *c, int create, IStorage **out)
 {
-    HRESULT hr = stg_new(c, c->root, c->mode, out);
-    InterlockedDecrement(&c->refs);       /* stg_new took one of its own */
-    if (FAILED(hr))
-        cf_release(c);
+    HRESULT hr = create ? empty_root(c) : cf_load(c);
+    if (SUCCEEDED(hr) && create)
+        hr = cf_flush(c);
+    if (SUCCEEDED(hr)) {
+        hr = obj_new(&stg_vt, c, c->root, c->mode, out);
+        if (SUCCEEDED(hr)) {
+            InterlockedDecrement(&c->refs);     /* obj_new took one of its own */
+            return hr;
+        }
+    }
+    cf_release(c);
     return hr;
 }
 
@@ -1669,12 +1542,7 @@ EXPORT HRESULT WINAPI StgOpenStorage(const OLECHAR *name, IStorage *prio, DWORD 
         zfree(c);
         return hr;
     }
-    HRESULT hr = cf_load(c);
-    if (FAILED(hr)) {
-        cf_release(c);
-        return hr;
-    }
-    return root_object(c, out);
+    return open_root(c, 0, out);
 }
 
 EXPORT HRESULT WINAPI StgCreateDocfile(const OLECHAR *name, DWORD mode, DWORD r, IStorage **out)
@@ -1710,14 +1578,7 @@ EXPORT HRESULT WINAPI StgCreateDocfile(const OLECHAR *name, DWORD mode, DWORD r,
         zfree(c);
         return hr;
     }
-    HRESULT hr = empty_root(c);
-    if (SUCCEEDED(hr))
-        hr = cf_flush(c);       /* a valid file from the start */
-    if (FAILED(hr)) {
-        cf_release(c);
-        return hr;
-    }
-    return root_object(c, out);
+    return open_root(c, 1, out);
 }
 
 EXPORT HRESULT WINAPI StgOpenStorageOnILockBytes(ILockBytes *lb, IStorage *prio, DWORD mode, SNB x, DWORD r,
@@ -1731,12 +1592,7 @@ EXPORT HRESULT WINAPI StgOpenStorageOnILockBytes(ILockBytes *lb, IStorage *prio,
         return STG_E_INSUFFICIENTMEMORY;
     c->lb = lb;
     ILockBytes_AddRef(lb);
-    HRESULT hr = cf_load(c);
-    if (FAILED(hr)) {
-        cf_release(c);
-        return hr;
-    }
-    return root_object(c, out);
+    return open_root(c, 0, out);
 }
 
 EXPORT HRESULT WINAPI StgCreateDocfileOnILockBytes(ILockBytes *lb, DWORD mode, DWORD r, IStorage **out)
@@ -1751,14 +1607,7 @@ EXPORT HRESULT WINAPI StgCreateDocfileOnILockBytes(ILockBytes *lb, DWORD mode, D
         return STG_E_INSUFFICIENTMEMORY;
     c->lb = lb;
     ILockBytes_AddRef(lb);
-    HRESULT hr = empty_root(c);
-    if (SUCCEEDED(hr))
-        hr = cf_flush(c);
-    if (FAILED(hr)) {
-        cf_release(c);
-        return hr;
-    }
-    return root_object(c, out);
+    return open_root(c, 1, out);
 }
 
 EXPORT HRESULT WINAPI StgIsStorageFile(const OLECHAR *name)
@@ -1986,30 +1835,114 @@ EXPORT HRESULT WINAPI StgSetTimes(const OLECHAR *name, const FILETIME *c, const 
     return ok ? S_OK : STG_E_ACCESSDENIED;
 }
 
-/* ------------------------------------------- a stream on global memory */
+/* ------------------------------------------------------- global memory */
 
-struct hgs {
-    IStream i;
-    LONG refs;
+/* Bytes in a global memory block. GlobalSize can be larger (our choice:
+ * the logical size is the object's own, kept in each clone of a stream) */
+struct mem {
     HGLOBAL h;
     BOOL del;
-    u32 size, pos;
-    LONG *shared;               /* references to h, among the clones */
+    u32 size;
+};
+
+/* the block of an object being made: h, or a new one; 0: no memory */
+static int mem_init(struct mem *m, HGLOBAL h, BOOL del)
+{
+    m->h = h ? h : GlobalAlloc(GMEM_MOVEABLE | GMEM_NODISCARD | GMEM_SHARE, 0);
+    m->del = del;
+    m->size = h ? (u32)GlobalSize(h) : 0;
+    return m->h != NULL;
+}
+
+static int mem_grow(struct mem *m, u32 n)
+{
+    if (n > GlobalSize(m->h)) {
+        HGLOBAL x = GlobalReAlloc(m->h, n, GMEM_MOVEABLE);
+        if (!x)
+            return 0;
+        m->h = x;
+    }
+    return 1;
+}
+
+/* up to n bytes from pos into buf, *got of them */
+static HRESULT mem_read(struct mem *m, u32 pos, void *buf, u32 n, ULONG *got)
+{
+    u32 sz = (u32)GlobalSize(m->h);
+    if (m->size > sz)
+        m->size = sz;
+    u32 left = pos < m->size ? m->size - pos : 0;
+    if (n > left)
+        n = left;
+    if (n) {
+        u8 *p = GlobalLock(m->h);
+        if (!p)
+            return STG_E_READFAULT;
+        memcpy(buf, p + pos, n);
+        GlobalUnlock(m->h);
+    }
+    *got = n;
+    return S_OK;
+}
+
+static HRESULT mem_write(struct mem *m, u32 pos, const void *buf, u32 n, ULONG *put)
+{
+    u32 end = pos + n;
+    if (end < pos || end > 0x7FFFFFFF || !mem_grow(m, end))
+        return STG_E_MEDIUMFULL;
+    u8 *p = GlobalLock(m->h);
+    if (!p)
+        return STG_E_WRITEFAULT;
+    if (pos > m->size)
+        memset(p + m->size, 0, pos - m->size);
+    memcpy(p + pos, buf, n);
+    GlobalUnlock(m->h);
+    if (end > m->size)
+        m->size = end;
+    if (put)
+        *put = n;
+    return S_OK;
+}
+
+static HRESULT mem_setsize(struct mem *m, ULARGE_INTEGER sz)
+{
+    if (sz.QuadPart > 0x7FFFFFFF || !mem_grow(m, (u32)sz.QuadPart))
+        return STG_E_MEDIUMFULL;
+    m->size = (u32)sz.QuadPart;
+    return S_OK;
+}
+
+static HRESULT mem_stat(const struct mem *m, STATSTG *st, DWORD type)
+{
+    if (!st)
+        return STG_E_INVALIDPOINTER;
+    memset(st, 0, sizeof *st);
+    st->type = type;
+    st->cbSize.QuadPart = m->size;
+    st->grfMode = STGM_READWRITE;
+    return S_OK;
+}
+
+/* ---- a stream on it */
+
+struct hgs {
+    struct obj o;
+    struct mem m;
+    u32 pos;
+    LONG *shared;               /* references to the block, among the clones */
 };
 
 static const IStreamVtbl hgs_vt;
 #define HGS(t) ((struct hgs *)(t))
 
-static HRESULT STDMETHODCALLTYPE h_qi(IStream *t, REFIID r, void **o) { return m_qi(t, r, o); }
-static ULONG STDMETHODCALLTYPE h_addref(IStream *t) { return (ULONG)InterlockedIncrement(&HGS(t)->refs); }
 static ULONG STDMETHODCALLTYPE h_release(IStream *t)
 {
     struct hgs *s = HGS(t);
-    LONG r = InterlockedDecrement(&s->refs);
+    LONG r = InterlockedDecrement(&s->o.refs);
     if (!r) {
         if (!InterlockedDecrement(s->shared)) {
-            if (s->del)
-                GlobalFree(s->h);
+            if (s->m.del)
+                GlobalFree(s->m.h);
             zfree(s->shared);
         }
         zfree(s);
@@ -2017,38 +1950,16 @@ static ULONG STDMETHODCALLTYPE h_release(IStream *t)
     return (ULONG)r;
 }
 
-/* the size lives in the block: GlobalSize can be larger (our choice: the
- * logical size is the stream's own, kept in each clone) */
 static HRESULT STDMETHODCALLTYPE h_read(IStream *t, void *buf, ULONG n, ULONG *got)
 {
     struct hgs *s = HGS(t);
-    u32 sz = (u32)GlobalSize(s->h);
-    if (s->size > sz)
-        s->size = sz;
-    u32 left = s->pos < s->size ? s->size - s->pos : 0;
-    if (n > left)
-        n = left;
-    if (n) {
-        u8 *p = GlobalLock(s->h);
-        if (!p)
-            return STG_E_READFAULT;
-        memcpy(buf, p + s->pos, n);
-        GlobalUnlock(s->h);
-    }
-    s->pos += n;
+    ULONG k;
+    HRESULT hr = mem_read(&s->m, s->pos, buf, n, &k);
+    if (FAILED(hr))
+        return hr;
+    s->pos += k;
     if (got)
-        *got = n;
-    return S_OK;
-}
-
-static HRESULT h_grow(struct hgs *s, u32 n)
-{
-    if (n > GlobalSize(s->h)) {
-        HGLOBAL x = GlobalReAlloc(s->h, n, GMEM_MOVEABLE);
-        if (!x)
-            return E_OUTOFMEMORY;
-        s->h = x;
-    }
+        *got = k;
     return S_OK;
 }
 
@@ -2061,28 +1972,16 @@ static HRESULT STDMETHODCALLTYPE h_write(IStream *t, const void *buf, ULONG n, U
         return S_OK;
     if (!buf)
         return STG_E_INVALIDPOINTER;
-    u32 end = s->pos + n;
-    if (FAILED(h_grow(s, end)))
-        return STG_E_MEDIUMFULL;
-    u8 *p = GlobalLock(s->h);
-    if (!p)
-        return STG_E_WRITEFAULT;
-    if (s->pos > s->size)
-        memset(p + s->size, 0, s->pos - s->size);
-    memcpy(p + s->pos, buf, n);
-    GlobalUnlock(s->h);
-    s->pos = end;
-    if (end > s->size)
-        s->size = end;
-    if (put)
-        *put = n;
-    return S_OK;
+    HRESULT hr = mem_write(&s->m, s->pos, buf, n, put);
+    if (SUCCEEDED(hr))
+        s->pos += n;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE h_seek(IStream *t, LARGE_INTEGER d, DWORD from, ULARGE_INTEGER *np)
 {
     struct hgs *s = HGS(t);
-    s64 base = from == STREAM_SEEK_SET ? 0 : from == STREAM_SEEK_CUR ? (s64)s->pos : from == STREAM_SEEK_END ? (s64)s->size : -1;
+    s64 base = from == STREAM_SEEK_SET ? 0 : from == STREAM_SEEK_CUR ? (s64)s->pos : from == STREAM_SEEK_END ? (s64)s->m.size : -1;
     if (base < 0)
         return STG_E_INVALIDFUNCTION;
     s64 p = base + d.QuadPart;
@@ -2094,45 +1993,29 @@ static HRESULT STDMETHODCALLTYPE h_seek(IStream *t, LARGE_INTEGER d, DWORD from,
     return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE h_setsize(IStream *t, ULARGE_INTEGER sz)
-{
-    struct hgs *s = HGS(t);
-    if (sz.QuadPart > 0x7FFFFFFF)
-        return STG_E_MEDIUMFULL;
-    if (FAILED(h_grow(s, (u32)sz.QuadPart)))
-        return STG_E_MEDIUMFULL;
-    s->size = (u32)sz.QuadPart;
-    return S_OK;
-}
+static HRESULT STDMETHODCALLTYPE h_setsize(IStream *t, ULARGE_INTEGER sz) { return mem_setsize(&HGS(t)->m, sz); }
 
 static HRESULT STDMETHODCALLTYPE h_stat(IStream *t, STATSTG *st, DWORD flag)
 {
-    struct hgs *s = HGS(t);
-    if (!st)
-        return STG_E_INVALIDPOINTER;
-    memset(st, 0, sizeof *st);
-    st->type = STGTY_STREAM;
-    st->cbSize.QuadPart = s->size;
-    st->grfMode = STGM_READWRITE;
-    return S_OK;
+    return mem_stat(&HGS(t)->m, st, STGTY_STREAM);
 }
 
 static HRESULT STDMETHODCALLTYPE h_clone(IStream *t, IStream **out)
 {
-    struct hgs *s = HGS(t), *x = zalloc(sizeof *x);
     if (!out)
         return STG_E_INVALIDPOINTER;
+    struct hgs *s = HGS(t), *x = zalloc(sizeof *x);
     if (!x)
         return E_OUTOFMEMORY;
     *x = *s;
-    x->refs = 1;
+    x->o.refs = 1;
     InterlockedIncrement(s->shared);
-    *out = &x->i;
+    *out = (IStream *)x;
     return S_OK;
 }
 
 static const IStreamVtbl hgs_vt = {
-    h_qi, h_addref, h_release, h_read, h_write, h_seek, h_setsize, m_copyto, m_commit, m_revert, m_lock, m_lock,
+    m_qi, (void *)obj_addref, h_release, h_read, h_write, h_seek, h_setsize, m_copyto, m_commit, m_revert, m_lock, m_lock,
     h_stat, h_clone,
 };
 
@@ -2143,29 +2026,15 @@ EXPORT HRESULT WINAPI CreateStreamOnHGlobal(HGLOBAL h, BOOL del, LPSTREAM *out)
     *out = NULL;
     struct hgs *s = zalloc(sizeof *s);
     LONG *sh = zalloc(sizeof *sh);
-    if (!s || !sh) {
+    if (!s || !sh || !mem_init(&s->m, h, del)) {
         zfree(s);
         zfree(sh);
         return E_OUTOFMEMORY;
     }
-    if (!h) {
-        h = GlobalAlloc(GMEM_MOVEABLE | GMEM_NODISCARD | GMEM_SHARE, 0);
-        if (!h) {
-            zfree(s);
-            zfree(sh);
-            return E_OUTOFMEMORY;
-        }
-        s->size = 0;
-    } else {
-        s->size = (u32)GlobalSize(h);
-    }
-    s->i.lpVtbl = (IStreamVtbl *)&hgs_vt;
-    s->refs = 1;
-    s->h = h;
-    s->del = del;
+    s->o = (struct obj){ &hgs_vt, 1 };
     *sh = 1;
     s->shared = sh;
-    *out = &s->i;
+    *out = (IStream *)s;
     return S_OK;
 }
 
@@ -2177,20 +2046,17 @@ EXPORT HRESULT WINAPI GetHGlobalFromStream(LPSTREAM t, HGLOBAL *h)
         *h = NULL;
         return E_INVALIDARG;
     }
-    *h = HGS(t)->h;
+    *h = HGS(t)->m.h;
     return S_OK;
 }
 
-/* ------------------------------------------- ILockBytes on an HGLOBAL
- * What MFC's COleDocument (and so WA.EXE) builds a compound file in
- * memory on: StgCreateDocfileOnILockBytes(CreateILockBytesOnHGlobal()). */
+/* ---- ILockBytes on it: what MFC's COleDocument (and so WA.EXE) builds a
+ * compound file in memory on,
+ * StgCreateDocfileOnILockBytes(CreateILockBytesOnHGlobal()) */
 
 struct hlb {
-    ILockBytes i;
-    LONG refs;
-    HGLOBAL h;
-    BOOL del;
-    u32 size;
+    struct obj o;
+    struct mem m;
 };
 
 static const ILockBytesVtbl hlb_vt;
@@ -2198,100 +2064,47 @@ static const ILockBytesVtbl hlb_vt;
 
 static HRESULT STDMETHODCALLTYPE l_qi(ILockBytes *t, REFIID r, void **o)
 {
-    if (!o)
-        return E_POINTER;
-    if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ILockBytes)) {
-        *o = t;
-        InterlockedIncrement(&HLB(t)->refs);
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
+    return obj_qi(t, IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ILockBytes), o);
 }
-
-static ULONG STDMETHODCALLTYPE l_addref(ILockBytes *t) { return (ULONG)InterlockedIncrement(&HLB(t)->refs); }
 
 static ULONG STDMETHODCALLTYPE l_release(ILockBytes *t)
 {
     struct hlb *l = HLB(t);
-    LONG r = InterlockedDecrement(&l->refs);
+    LONG r = InterlockedDecrement(&l->o.refs);
     if (!r) {
-        if (l->del)
-            GlobalFree(l->h);
+        if (l->m.del)
+            GlobalFree(l->m.h);
         zfree(l);
     }
     return (ULONG)r;
 }
 
-static HRESULT l_grow(struct hlb *l, u32 n)
-{
-    if (n > GlobalSize(l->h)) {
-        HGLOBAL x = GlobalReAlloc(l->h, n, GMEM_MOVEABLE);
-        if (!x)
-            return E_OUTOFMEMORY;
-        l->h = x;
-    }
-    return S_OK;
-}
-
 static HRESULT STDMETHODCALLTYPE l_readat(ILockBytes *t, ULARGE_INTEGER at, void *buf, ULONG n, ULONG *got)
 {
-    struct hlb *l = HLB(t);
+    ULONG k = 0;
     if (got)
         *got = 0;
     if (!buf)
         return STG_E_INVALIDPOINTER;
-    if (at.QuadPart >= l->size)
-        return S_OK;
-    u32 o = (u32)at.QuadPart;
-    if (n > l->size - o)
-        n = l->size - o;
-    u8 *p = GlobalLock(l->h);
-    if (!p)
-        return STG_E_READFAULT;
-    memcpy(buf, p + o, n);
-    GlobalUnlock(l->h);
+    HRESULT hr = at.QuadPart > 0x7FFFFFFF ? S_OK : mem_read(&HLB(t)->m, (u32)at.QuadPart, buf, n, &k);
     if (got)
-        *got = n;
-    return S_OK;
+        *got = k;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE l_writeat(ILockBytes *t, ULARGE_INTEGER at, const void *buf, ULONG n, ULONG *put)
 {
-    struct hlb *l = HLB(t);
     if (put)
         *put = 0;
     if (!buf)
         return STG_E_INVALIDPOINTER;
-    if (at.QuadPart + n > 0x7FFFFFFF)
+    if (at.QuadPart > 0x7FFFFFFF)
         return STG_E_MEDIUMFULL;
-    u32 o = (u32)at.QuadPart, end = o + n;
-    if (FAILED(l_grow(l, end)))
-        return STG_E_MEDIUMFULL;
-    u8 *p = GlobalLock(l->h);
-    if (!p)
-        return STG_E_WRITEFAULT;
-    if (o > l->size)
-        memset(p + l->size, 0, o - l->size);
-    memcpy(p + o, buf, n);
-    GlobalUnlock(l->h);
-    if (end > l->size)
-        l->size = end;
-    if (put)
-        *put = n;
-    return S_OK;
+    return mem_write(&HLB(t)->m, (u32)at.QuadPart, buf, n, put);
 }
 
 static HRESULT STDMETHODCALLTYPE l_flush(ILockBytes *t) { return S_OK; }
-
-static HRESULT STDMETHODCALLTYPE l_setsize(ILockBytes *t, ULARGE_INTEGER sz)
-{
-    struct hlb *l = HLB(t);
-    if (sz.QuadPart > 0x7FFFFFFF || FAILED(l_grow(l, (u32)sz.QuadPart)))
-        return STG_E_MEDIUMFULL;
-    l->size = (u32)sz.QuadPart;
-    return S_OK;
-}
+static HRESULT STDMETHODCALLTYPE l_setsize(ILockBytes *t, ULARGE_INTEGER sz) { return mem_setsize(&HLB(t)->m, sz); }
 
 static HRESULT STDMETHODCALLTYPE l_lock(ILockBytes *t, ULARGE_INTEGER o, ULARGE_INTEGER n, DWORD type)
 {
@@ -2300,17 +2113,11 @@ static HRESULT STDMETHODCALLTYPE l_lock(ILockBytes *t, ULARGE_INTEGER o, ULARGE_
 
 static HRESULT STDMETHODCALLTYPE l_stat(ILockBytes *t, STATSTG *st, DWORD flag)
 {
-    if (!st)
-        return STG_E_INVALIDPOINTER;
-    memset(st, 0, sizeof *st);
-    st->type = STGTY_LOCKBYTES;
-    st->cbSize.QuadPart = HLB(t)->size;
-    st->grfMode = STGM_READWRITE;
-    return S_OK;
+    return mem_stat(&HLB(t)->m, st, STGTY_LOCKBYTES);
 }
 
 static const ILockBytesVtbl hlb_vt = {
-    l_qi, l_addref, l_release, l_readat, l_writeat, l_flush, l_setsize, l_lock, l_lock, l_stat,
+    l_qi, (void *)obj_addref, l_release, l_readat, l_writeat, l_flush, l_setsize, l_lock, l_lock, l_stat,
 };
 
 EXPORT HRESULT WINAPI CreateILockBytesOnHGlobal(HGLOBAL h, BOOL del, ILockBytes **out)
@@ -2319,18 +2126,12 @@ EXPORT HRESULT WINAPI CreateILockBytesOnHGlobal(HGLOBAL h, BOOL del, ILockBytes 
         return E_INVALIDARG;
     *out = NULL;
     struct hlb *l = zalloc(sizeof *l);
-    if (!l)
-        return E_OUTOFMEMORY;
-    if (!h && !(h = GlobalAlloc(GMEM_MOVEABLE | GMEM_NODISCARD | GMEM_SHARE, 0))) {
+    if (!l || !mem_init(&l->m, h, del)) {
         zfree(l);
         return E_OUTOFMEMORY;
     }
-    l->i.lpVtbl = (ILockBytesVtbl *)&hlb_vt;
-    l->refs = 1;
-    l->h = h;
-    l->del = del;
-    l->size = (u32)GlobalSize(h);
-    *out = &l->i;
+    l->o = (struct obj){ &hlb_vt, 1 };
+    *out = (ILockBytes *)l;
     return S_OK;
 }
 
@@ -2342,7 +2143,7 @@ EXPORT HRESULT WINAPI GetHGlobalFromILockBytes(ILockBytes *t, HGLOBAL *h)
         *h = NULL;
         return E_INVALIDARG;
     }
-    *h = HLB(t)->h;
+    *h = HLB(t)->m.h;
     return S_OK;
 }
 
@@ -2350,49 +2151,6 @@ EXPORT HRESULT WINAPI GetHGlobalFromILockBytes(ILockBytes *t, HGLOBAL *h)
  * There is one apartment per process here (com.c), so marshalling an
  * interface for another thread only passes the pointer: the stream holds
  * it with a reference of its own. */
-
-EXPORT HRESULT WINAPI CoMarshalInterThreadInterfaceInStream(REFIID riid, LPUNKNOWN unk, LPSTREAM *out)
-{
-    if (!out || !unk)
-        return E_INVALIDARG;
-    *out = NULL;
-    IUnknown *p;
-    HRESULT hr = IUnknown_QueryInterface(unk, riid, (void **)&p);
-    if (FAILED(hr))
-        return hr;
-    IStream *s;
-    if (FAILED(hr = CreateStreamOnHGlobal(NULL, TRUE, &s))) {
-        IUnknown_Release(p);
-        return hr;
-    }
-    hr = IStream_Write(s, &p, sizeof p, NULL);
-    if (FAILED(hr)) {
-        IUnknown_Release(p);
-        IStream_Release(s);
-        return hr;
-    }
-    LARGE_INTEGER z;
-    z.QuadPart = 0;
-    IStream_Seek(s, z, STREAM_SEEK_SET, NULL);
-    *out = s;
-    return S_OK;
-}
-
-EXPORT HRESULT WINAPI CoGetInterfaceAndReleaseStream(LPSTREAM s, REFIID riid, LPVOID *out)
-{
-    if (!s || !out)
-        return E_INVALIDARG;
-    *out = NULL;
-    IUnknown *p = NULL;
-    ULONG got = 0;
-    HRESULT hr = IStream_Read(s, &p, sizeof p, &got);
-    IStream_Release(s);
-    if (FAILED(hr) || got != sizeof p || !p)
-        return FAILED(hr) ? hr : E_INVALIDARG;
-    hr = IUnknown_QueryInterface(p, riid, out);
-    IUnknown_Release(p);
-    return hr;
-}
 
 EXPORT HRESULT WINAPI CoMarshalInterface(LPSTREAM s, REFIID riid, LPUNKNOWN unk, DWORD ctx, LPVOID r, DWORD flags)
 {
@@ -2408,6 +2166,25 @@ EXPORT HRESULT WINAPI CoMarshalInterface(LPSTREAM s, REFIID riid, LPUNKNOWN unk,
     return hr;
 }
 
+EXPORT HRESULT WINAPI CoMarshalInterThreadInterfaceInStream(REFIID riid, LPUNKNOWN unk, LPSTREAM *out)
+{
+    if (!out || !unk)
+        return E_INVALIDARG;
+    *out = NULL;
+    IStream *s;
+    HRESULT hr = CreateStreamOnHGlobal(NULL, TRUE, &s);
+    if (FAILED(hr))
+        return hr;
+    hr = CoMarshalInterface(s, riid, unk, MSHCTX_INPROC, NULL, MSHLFLAGS_NORMAL);
+    if (FAILED(hr)) {
+        IStream_Release(s);
+        return hr;
+    }
+    HGS(s)->pos = 0;
+    *out = s;
+    return S_OK;
+}
+
 EXPORT HRESULT WINAPI CoUnmarshalInterface(LPSTREAM s, REFIID riid, LPVOID *out)
 {
     if (!s || !out)
@@ -2421,6 +2198,15 @@ EXPORT HRESULT WINAPI CoUnmarshalInterface(LPSTREAM s, REFIID riid, LPVOID *out)
     hr = IUnknown_QueryInterface(p, riid, out);
     IUnknown_Release(p);
     return hr;
+}
+
+EXPORT HRESULT WINAPI CoGetInterfaceAndReleaseStream(LPSTREAM s, REFIID riid, LPVOID *out)
+{
+    if (!s || !out)
+        return E_INVALIDARG;
+    HRESULT hr = CoUnmarshalInterface(s, riid, out);
+    IStream_Release(s);
+    return hr == STG_E_READFAULT ? E_INVALIDARG : hr;
 }
 
 EXPORT HRESULT WINAPI CoReleaseMarshalData(LPSTREAM s)
