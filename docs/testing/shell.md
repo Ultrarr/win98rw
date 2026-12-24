@@ -62,33 +62,46 @@ The programs can also be started on their own from DOS: `W32RUN SHELL`,
 
 ### FM copy and move failures
 
-Use two disposable, writable FAT volumes. Keep the two copies of
-`folder\a.txt` different and record their contents and attributes.
-Use F6 on the **folder** on C: with D:\ as the destination, where
-`D:\folder` already exists. Repeat with a second, non-conflicting
-file and with a nested folder. Check both volumes after each run.
+`make test-fm` boots a small disk with a second one of 16 MiB as D:, by
+the kernel's file system and by the FAT file system driver, and runs
+[`FMTEST`](../../tests/fmtest.c): FM's own source with its panels and its
+input box. The test answers the questions and makes a write, a flush, a
+rename or a listing fail. The full disk, the files in use and the SUBST
+drive are real. `fsck.fat` checks both disks afterwards. The `main` group
+runs it too.
 
-| Action | Required result | Model at `d4efa3fa` with one conflicting file |
-|---|---|---|
-| F6, No (skip existing) | Keep both versions of `a.txt`. Move only non-conflicting files. | Source file and directory removed, no write to the destination |
-| F6, Cancel at the prompt | Keep both versions | Both kept |
-| F6, Yes, successful write | Destination gets the source bytes, source removed | One write, source removed |
-| F5 or F6, Yes, first write fails | Keep both versions | Source kept, previous destination lost |
+| Action | Result |
+|---|---|
+| F6 on a folder, other drive, No (skip existing) | Both versions of a file that exists stay, with the source folders above it. The rest moves. |
+| the same, Yes | The destination gets the source bytes and attributes, the source folder goes |
+| the same, Cancel or Esc | Every source file stays. Copies already complete stay too. |
+| a write or the listing of the source folder fails | Only files with a complete copy go from the source |
+| the flush before the sources are deleted fails | Every source file stays |
+| a source file is in use | Its copy is made, it stays, and one message names the item |
+| F5 or F6, Yes, with a failed or short write, a full disk, Esc or a failed rename | Both versions stay, the old one with its attributes. No temporary file is left. |
+| F6 inside a drive, Yes, source in use | Both versions stay |
+| a copy onto the same file through its short name or a SUBST drive | The file stays |
 
-These are host observations of [FM](../../apps/fm/fm.c) with in-memory
-file and dialog substitutes. The model forces `MoveFileA` to fail across
-drives, as [the kernel rename path](../../kernel/kfs.c) returns 11h for
-different devices. It runs `copy_move_list`, `copy_tree`, `copy_file` and
-`delete_tree`. A skipped file returns `!cancel`, so the caller can
-delete the entire source tree. `CREATE_ALWAYS` truncates an existing
-destination before copying. On a write error FM deletes that path.
+How [FM](../../apps/fm/fm.c) does it: an existing file is replaced by a
+copy made next to it as `FMxxxx.TMP`. The old file then takes such a name,
+the new one gets the old one's long name, and only then the old one is
+deleted. If the second rename fails, the old file gets its name back. A
+move between drives notes each file with a complete copy, flushes the
+destination once and then deletes them. A folder goes only when everything
+in it was copied. FM never empties a source folder by listing it again.
 
-For [H30 and H31](../plan/shell.md#h-desktop-tools), repeat in the guest.
-Also interrupt a large replacement with Esc after the first 64 KiB,
-fill the target volume to force a short write and check a same-drive F6
-with a source that cannot be renamed. FM can delete the old destination
-before trying the rename. Verify the old attributes as well as the bytes,
-check for leftover temporary files and repeat with a new destination.
+- Replacing a file needs room for the old and the new one at once.
+- A replaced file is not flushed before the old one goes, so a write that
+  fails later in the background can still lose it. A flush for each file
+  took the move of 200 files of 4 KiB from 0.2 to 11 s on a disk with a
+  seek of 12 ms (QEMU, 486). The one flush of a move takes 0.7 s there.
+- After a power failure between the two renames the old contents are in
+  `FMxxxx.TMP`.
+
+FM before H30 and H31, under the same checks, failed 35 to 40 of about
+230: "No" deleted the skipped files with the source folder, and each
+failed replacement lost the old destination. The same F6 with "No" was
+also done with the keyboard in FM.EXE itself, before and after.
 
 ### Desktop folders
 

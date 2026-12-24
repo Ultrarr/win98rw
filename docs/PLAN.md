@@ -39,19 +39,15 @@ bus and profile tested.
 
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
-At `d4efa3fa`, the FM failures below reproduce with file operations
-modelled in memory. H29 comes from code inspection and still needs guest
-checks.
+H29 comes from code inspection and still needs guest checks.
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [H30 · FM skipped files](plan/shell.md#h-desktop-tools) | Preserve skipped source files on a cross-drive folder move. Check a mixed folder on disposable volumes first. |
-| 2 | [H31 · FM replacement](plan/shell.md#h-desktop-tools) | Preserve the previous destination on cancellation, short write or failed rename. |
-| 3 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
-| 4 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
-| 5 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
-| 6 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
-| 7 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 1 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
+| 2 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
+| 3 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
+| 4 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
+| 5 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
