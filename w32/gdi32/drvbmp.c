@@ -51,7 +51,7 @@ static DWORD dd_pid[8];             /* the programs that use DirectDraw */
 static int dd_n;
 
 /* The operations of the source and the screen, by the code's low digit */
-static const u32 rops[16] = {
+const u32 src_rops[16] = {
     0, 0x001100A6, 0x00220326, 0x00330008, 0x00440328, 0, 0x00660046, 0x007700E6,
     0x008800C6, 0x00990066, 0, 0x00BB0226, 0x00CC0020, 0x00DD0228, 0x00EE0086, 0,
 };
@@ -160,7 +160,7 @@ int drv_can_src(u32 code)
 {
     if (no_use())
         return 0;
-    return drv_on && !screen_away && !drv_banked && !dd_owned && (code & 15) == code >> 4 && rops[code & 15] &&
+    return drv_on && !screen_away && !drv_banked && !dd_owned && (code & 15) == code >> 4 && src_rops[code & 15] &&
            refused[code & 15] < ENGINE_MAX && drv_devbits() && !ddraw_used();
 }
 
@@ -344,7 +344,7 @@ struct devbmp *drv_scratch(struct surf **v, int *w, int *h)
 static void chip_blt(struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 code)
 {
     int i = code & 15;
-    if (drv_from(d, src16, to, sx, sy, rops[i]))
+    if (drv_from(d, src16, to, sx, sy, src_rops[i]))
         refused[i] = 0;
     else if (++refused[i] == ENGINE_MAX && code == 0xCC)
         dbgout("gdi: bitmaps from video memory at %d bpp: not by the chip\n", screen.bpp);

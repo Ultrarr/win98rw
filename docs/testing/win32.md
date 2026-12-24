@@ -114,6 +114,12 @@ incomplete source group must leave its destination word unchanged.
 Finally move an unscaled rectangle down one row through a split
 clip and check all the words again.
 
+GUITEST /T check 286 stretches [a bitmap of 8 bits onto itself](../cleanroom/ati-base.md#the-same-at-8-and-24-bits):
+larger, with SRCINVERT, smaller in both combining modes and mirrored.
+
+GUITEST /T check 287 fills, inverts and blits through a region like a comb and compares the
+pixels with the same done rectangle by rectangle. A large DIB section must begin black.
+
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
 XOR around a hole, then compare equal and unequal negative widths.
@@ -187,7 +193,7 @@ the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
 `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
-`settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
+`classes`, `settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
@@ -348,6 +354,50 @@ case of `AlignRects` without the grid is one pixel off; an icon given to
 `SetSystemCursor` changes nothing; a hook in context hears of another
 program's events out of context. The pictures of icons and the letters
 are our own, so the sums of the captions differ too.
+
+## Window classes of several modules
+
+Whose a window class is when the program and its DLLs use the same name.
+Measured on Windows 98 SE on 2026-12-24 with `APIPROBE /G:classes`: 455
+answers for the program, two DLLs, USER32, a null instance and one that is no
+module's; win98rw gives the same ones but for five.
+
+- A local class is found by its name and the module that registered it, by
+  nobody else. The other modules of the process find its application global
+  class (`CS_GLOBALCLASS`) of that name, then the system's.
+- A null instance is the program in `RegisterClass`, `UnregisterClass` and
+  `CreateWindow` (and in `GWL_HINSTANCE` then). In `GetClassInfo` it is
+  nobody: only global and system classes are found.
+- An instance that is no module's (`12340000h`) registers nothing, unregisters
+  nothing and gets no window, not even of `BUTTON`. `GetClassInfo` still finds
+  global and system classes for it.
+- The same name again: a local class is refused only if the module already has
+  a local one, a global class also if the process has a global one. Otherwise
+  both exist, and the module's own local class comes first. Classes of one
+  name have one atom.
+- Any module of the process may unregister its global class. A system class
+  stays. A program's own `BUTTON` hides the system's until it is unregistered.
+  A class with a window stays.
+- `GetClassInfo` gives `hInstance` as the caller passed it and `lpszClassName`
+  as the caller's own pointer or atom. `GetClassInfoEx` answers the atom and
+  does not look at `cbSize`.
+- `RegisterClassEx` takes only `cbSize` 48. Both refuse extra bytes below 0
+  or above 40, a class without a procedure and a name longer than 255
+  characters.
+- `SetClassLong(GCL_HMODULE)` changes nothing.
+- `FreeLibrary` that unloads a DLL takes its classes away, local and global.
+  KERNEL32 tells USER32 so (`W98RW_UserModuleEnd`), and a later copy of the
+  DLL at the same address can register them again.
+
+What differs: SE leaves the last error alone in all these failures, and
+win98rw sets 87, 1407, 1410, 1411 or 1412, as later versions of Windows do.
+The background brushes of the menu, desktop and dialog classes differ, and
+there is no class `#32771` (SE's Alt+Tab window). A global class whose window
+procedure is in the shared arena (COMCTL32's) is everyone's here.
+
+`EnumDisplayDevices` with the adapter's name is measured by the same group
+([display-ids.md](display-ids.md)). So is `SetWindowsHookEx`: SE takes a hook
+for every thread with any module, even none, where NT wants one.
 
 ## DLLs of the same name
 
@@ -1471,7 +1521,7 @@ more is painted than on SE, 18 of 100 children that moved a little. [Results](..
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
 [GDIGAP](../../tools/diskbg/gdigap.c) does with 61 GDI32 operations what WNDGAP does with
 windows: blits, DIBs, pixels, lines, shapes, curves, paths, text, objects, DCs and regions.
-Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves).
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), [regions and wide pens](../BENCH.md#regions-wide-pens-and-large-dib-sections).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
@@ -2215,8 +2265,8 @@ from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from fun
 
 #### List view
 
-GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in twelve groups: styles and
-settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in thirteen groups: styles and
+settings, the places of items in all four views, the scroll bars with nine kinds of border, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
 lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
 CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
 no-break spaces.
@@ -2230,6 +2280,10 @@ What the records show, beyond the documentation:
 
 - An item of an icon view gets its position when one is first needed: the first free slot. A label covers more slots only
   once it was measured, one with `LVS_NOLABELWRAP` always. Changing between the icon views keeps the slots.
+- The room for the items, and so the page of the scroll bars, does not come from the client area. It is the window's size, less two pixels a side
+  if there is `WS_EX_CLIENTEDGE`, `WS_EX_STATICEDGE` or `WS_EX_WINDOWEDGE`, which a caption or a thick frame brings along. With `WS_BORDER` alone the page is 2
+  larger than the client area, with a static edge 2 smaller. The range of an icon view is at least the client area.
+- Scrolling an icon view by its bars keeps the range; `LVM_SCROLL` and `LVM_ENSUREVISIBLE` drop what is empty before the first item.
 - A label of the icon view shows two lines, the second with "..."; the lines that are not shown still count for the
   scroll range.
 - The first extended style leaves two empty rows of pixels under a report's header for good. `LVS_EX_GRIDLINES` draws in them.
@@ -2245,7 +2299,7 @@ What the records show, beyond the documentation:
 - `DrawEdge` with `BF_SOFT`, which the header uses, has the two light and the two dark colours the other way round. An
   edge that is raised and sunken at once is not drawn.
 
-Not copied: `LVM_SCROLL` past the last column of a list. The 11 failures of Wine's `comctl32:listview`
+Not copied: `LVM_SCROLL` past the last column of a list, and that an edge changed with `SetWindowLong` counts only after the next change of size. The 11 failures of Wine's `comctl32:listview`
 are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
 before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
 
@@ -2375,13 +2429,15 @@ GUITEST check 284 ([scrollbar.c](../../tests/guitest/scrollbar.c)) makes SCROLLB
 ranges and pages. It compares what `GetScrollBarInfo` says, the pixels along the bar and what a press at each place sends with
 Windows 98 SE. It also drags the thumb: past the four borders where it goes back, while the program sets the position, the range or
 the page, cancels, lets the mouse go or destroys the window, and in list boxes, EDIT, a list view, a tree view and a combo box's list.
-All 777 records in 8 groups are the same there. One group
+And it holds the arrows and the track while the mouse leaves the part and comes back, over each border, with other buttons, and with the thumb in between.
+All 819 records in 9 groups are the same there. One group
 has two other sizes of the system's bars. [The rules](../cleanroom/scroll-bars.md) and [what differs](../cleanroom/scroll-bars.md#what-differs-on-win98rw)
 have a page of their own. `make build/SCROLBAR.EXE` builds it alone; it is used like CCTEST.
 
 Before, the arrows of a control were as long as it is thick (on SE always `SM_CYVSCROLL`), the thumb without a page too. A thumb
 was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down. A dragged thumb
 stayed at the end of the track however far the mouse went, and the program heard of the press only when the thumb moved.
+A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture.
 
 #### Month calendar
 

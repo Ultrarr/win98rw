@@ -228,19 +228,33 @@ static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
 
 /* The one display adapter. As on Windows 98 SE, DeviceString is its
  * driver's description, DeviceID its hardware key and DeviceKey its driver
- * key, and the adapter is VGA compatible (docs/cleanroom/configmg.md).
- * With a device name the caller asks for the monitors of that adapter
- * ("\\.\DISPLAY1\Monitor0" on Windows 2000 and later). There is no
- * monitor entry to give, so that call fails rather than describe the
- * adapter a second time as its own monitor (Wine's user32 monitor test,
- * H05). */
+ * key, and the adapter is VGA compatible (docs/cleanroom/configmg.md). With the
+ * adapter's name the call describes its monitor instead: the one Windows 98
+ * SE has when none was recognised, "Default Monitor". */
+#define MONITOR_KEY "System\\CurrentControlSet\\Services\\Class\\Monitor\\0001"
+static void monitor_device(LPCSTR adapter, PDISPLAY_DEVICEA d)
+{
+    strncpy_(d->DeviceName, adapter, sizeof d->DeviceName);
+    strncpy_(d->DeviceName + strlen(d->DeviceName), "\\Monitor1", sizeof d->DeviceName - strlen(d->DeviceName));
+    strncpy_(d->DeviceString, "Default Monitor", sizeof d->DeviceString);
+    d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_VGA_COMPATIBLE;
+    if (d->cb >= sizeof *d) {
+        strncpy_(d->DeviceID, "MONITOR\\DEFAULT_MONITOR\\0001", sizeof d->DeviceID);
+        strncpy_(d->DeviceKey, MONITOR_KEY, sizeof d->DeviceKey);
+    }
+}
+
 EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA d, DWORD flags)
 {
-    if (device || i || !d || d->cb < sizeof *d - 2 * 128)
+    if (!our_display(device) || i || !d || d->cb < sizeof *d - 2 * 128)
         return FALSE;
     DWORD cb = d->cb;
-    memset(d, 0, cb);
+    memset(d, 0, cb < sizeof *d ? cb : sizeof *d);
     d->cb = cb;
+    if (device) {
+        monitor_device(device, d);
+        return TRUE;
+    }
     strncpy_(d->DeviceName, DEVICE_NAME, sizeof d->DeviceName);
     strncpy_(d->DeviceString, "VESA display", sizeof d->DeviceString);
     d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_VGA_COMPATIBLE;
@@ -402,13 +416,18 @@ EXPORT LONG WINAPI ChangeDisplaySettingsExW(LPCWSTR dev, DEVMODEW *dm, HWND hwnd
 EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR device, DWORD i, PDISPLAY_DEVICEW d, DWORD flags)
 {
     DISPLAY_DEVICEA a;
-    if (device || !d || d->cb < FIELD_OFFSET(DISPLAY_DEVICEW, DeviceID))
+    char name[32];
+    int n = 0;
+    if (!d || d->cb < FIELD_OFFSET(DISPLAY_DEVICEW, DeviceID))
         return FALSE;
+    for (; device && device[n] && n < (int)sizeof name - 1; n++)
+        name[n] = device[n] < 0x80 ? (char)device[n] : '?';
+    name[n] = 0;
     a.cb = sizeof a;
-    if (!EnumDisplayDevicesA(NULL, i, &a, flags))
+    if (!EnumDisplayDevicesA(device ? name : NULL, i, &a, flags))
         return FALSE;
     DWORD cb = d->cb;
-    memset(d, 0, cb);
+    memset(d, 0, cb < sizeof *d ? cb : sizeof *d);
     d->cb = cb;
     for (int k = 0; k < 32 && a.DeviceName[k]; k++)
         d->DeviceName[k] = (BYTE)a.DeviceName[k];

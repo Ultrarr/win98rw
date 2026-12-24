@@ -25,3 +25,4 @@ void fatal(void);
 void user(const char *me, const char *only, int pics);     /* user.c */
 void victim(int how);
 void events(const char *only);               /* events.c */
+void classes(void);                         /* classes.c */

@@ -139,7 +139,7 @@ static void font_fit(struct font *f)
 {
     f->face = font_match(&f->lf);
     f->sface = NULL;
-    f->sh = f->sw = 0;
+    f->sh = f->sw = f->sflip = 0;
 }
 
 static HFONT new_font(const LOGFONTA *lf)
@@ -1791,6 +1791,26 @@ void pal_view(const struct dc *d, RGBQUAD *q)
     for (int i = 0; i < p->n; i++)
         if (p->own[i])
             q[p->slot[i]] = (RGBQUAD){ p->e[i].peBlue, p->e[i].peGreen, p->e[i].peRed, 0 };
+}
+
+/* What a stretch of such a bitmap onto itself makes of its indexes in d:
+ * those where the DC's palette has an entry stay, the others are black for
+ * SE. 1: some change. */
+int pal_stays(const struct dc *d, u32 *map)
+{
+    struct gpal *p = (struct gpal *)dc_palette(d);
+    int plain = p == pal(stock(DEFAULT_PALETTE)), n = 0;
+    u8 stays[256] = { 0 };
+    if (!plain)
+        pal_place(p);
+    const u8 *slot = pal_behind(d, p) ? p->bg_slot : p->slot;
+    for (int i = 0; i < p->n; i++)
+        stays[plain ? i < 10 ? i : 236 + i : slot[i]] = 1;
+    for (int i = 0; i < 256; i++) {
+        map[i] = stays[i] ? (u32)i : 0;
+        n += stays[i];
+    }
+    return n < 255 + stays[0];
 }
 
 int pal_colors(const struct dc *d, RGBQUAD *q, int most)

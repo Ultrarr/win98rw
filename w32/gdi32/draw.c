@@ -741,11 +741,15 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
     struct rop rop;
     if (!copy8 && (rop2 != R2_COPYPEN || s->bpp < 16))      /* pixels that are combined or shared */
         rop_set(&rop, rop2_code(rop2));
+    int many = d->eff.n >= 8 && clip_ordered(d);
     for (; n > 0; n--, rc++)
-        for (int i = 0; i < d->eff.n; i++) {
+        for (int i = many ? area_first(&d->eff, rc->top) : 0; i < d->eff.n; i++) {
             RECT x;
-            if (!rc_and(&x, &d->eff.r[i], rc))
+            if (!rc_and(&x, &d->eff.r[i], rc)) {
+                if (many && d->eff.r[i].top >= rc->bottom)
+                    break;
                 continue;
+            }
             if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= CHIP_PIXELS)) {
                 if (drv ? drv_fill(s, &x, v, rop2_code(rop2)) : accel_fill(&x, v))
                     continue;

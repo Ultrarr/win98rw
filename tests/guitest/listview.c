@@ -642,6 +642,40 @@ static void lists_places(void)
     group("list places", in_font(0x4402F349));
 }
 
+/* The room for the items is the window's without the edge that WS_EX_*EDGE
+ * give, a WS_BORDER does not count: the page, the bars, the rows. */
+static void lists_borders(void)
+{
+    static const struct { DWORD style, ex; } b[] = {
+        { 0, 0 }, { WS_BORDER, 0 }, { 0, WS_EX_CLIENTEDGE }, { 0, WS_EX_STATICEDGE }, { WS_BORDER, WS_EX_CLIENTEDGE },
+        { WS_BORDER, WS_EX_STATICEDGE }, { WS_DLGFRAME, 0 }, { WS_THICKFRAME, 0 }, { 0, WS_EX_DLGMODALFRAME },
+    };
+    for (int v = 0; v < 4; v++)
+        for (int k = 0; k < N(b); k++)
+            for (int size = 0; size < 2; size++) {
+                new_list(views[v], 0, 260, 150);
+                SetWindowLongA(lv, GWL_STYLE, GetWindowLongA(lv, GWL_STYLE) | (LONG)b[k].style);
+                SetWindowLongA(lv, GWL_EXSTYLE, GetWindowLongA(lv, GWL_EXSTYLE) | (LONG)b[k].ex);
+                SetWindowPos(lv, NULL, 0, 0, size ? 120 : 180, size ? 80 : 90, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+                images(1);
+                if (v == 3)
+                    columns();
+                fill(8, LVIF_IMAGE);
+                pump();
+                UpdateWindow(lv);
+                P4("borders %d: %x %x %d:", v, b[k].style, b[k].ex, size);
+                RECT r;
+                GetClientRect(lv, &r);
+                put_rc(&r);
+                put_scroll();
+                P1(" page %d", L(LVM_GETCOUNTPERPAGE, 0, 0));
+                L(LVM_SCROLL, 500, 500);
+                put_scroll();
+                end_rec();
+            }
+    group("list borders", in_font(0xA9626F1C));
+}
+
 static void lists_columns(void)
 {
     new_list(LVS_REPORT, 0, 300, 100);
@@ -1597,6 +1631,7 @@ void test_listview(void)
     pump();
     lists_new();
     lists_places();
+    lists_borders();
     lists_columns();
     lists_hits();
     lists_items();

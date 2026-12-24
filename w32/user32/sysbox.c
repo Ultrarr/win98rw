@@ -163,7 +163,7 @@ EXPORT int WINAPI SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UIN
     dbgout("user32: SysErrorBox \"%s\": %s\n", caption ? caption : "", text ? text : "");
     HINSTANCE inst = GetModuleHandleA("USER32.DLL");
     if (!registered) {
-        WNDCLASSA wc = { 0, box_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
+        WNDCLASSA wc = { CS_GLOBALCLASS, box_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
                          GetStockObject(WHITE_BRUSH), NULL, BOX_CLASS };
         registered = RegisterClassA(&wc) != 0;
     }
@@ -256,7 +256,7 @@ EXPORT BOOL WINAPI EndTask(HWND target, BOOL down, BOOL force)
     DWORD pid = w->pid;
     HINSTANCE inst = GetModuleHandleA("USER32.DLL");
     if (!registered) {
-        WNDCLASSA wc = { 0, end_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
+        WNDCLASSA wc = { CS_GLOBALCLASS, end_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
                          (HBRUSH)(COLOR_BTNFACE + 1), NULL, END_CLASS };
         registered = RegisterClassA(&wc) != 0;
     }
