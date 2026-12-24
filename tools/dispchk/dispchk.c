@@ -13,26 +13,12 @@
 #include <ddraw.h>
 #include <stddef.h>
 #include "../../w32/lib/w98disp.h"
+#include "../../tests/lib/probe.h"
 
-static HANDLE log_file;
 static DEVMODEA original, requested;
 static char line[320];
 static BOOL (WINAPI *disp_info)(struct w98rw_disp *);
 static int require_driver, check_gamma, no_hal;
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    } else {
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-        __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-    }
-}
 
 static void mode(DEVMODEA *d, int w, int h, int bpp)
 {
@@ -268,9 +254,7 @@ void __stdcall start(void)
         n -= 3;
     }
     if (!debug) {
-        log_file = CreateFileA("C:\\DISPCHK.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+        if (!log_open("DISPCHK", CREATE_ALWAYS))
             ExitProcess(2);
         char name[256];
         GetPrivateProfileStringA("boot.description", "display.drv", "unknown", name, sizeof name, "SYSTEM.INI");
@@ -282,7 +266,5 @@ void __stdcall start(void)
         depth = 0;
     int ok = hold_dd ? check_with_ddraw(depth) : check(depth, NULL);
     note(ok ? "DISPCHK: PASS" : "DISPCHK: FAIL");
-    if (log_file)
-        CloseHandle(log_file);
     ExitProcess(ok ? 0 : 1);
 }

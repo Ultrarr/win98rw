@@ -3,62 +3,8 @@
  * alone, then next to a peer process that counts and a high-priority thread
  * that sleeps 10 ms at a time, as in CALLGAP. Run through scripts/wndgap.sh. */
 #include <windows.h>
-
-struct shared { volatile DWORD ready, stop, active, seen, rounds, gap, last; };
-static struct shared *s;
-static volatile DWORD quit, ticks, late;
-
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
-
-static void check(int ok, const char *what)
-{
-    if (!ok) {
-        char line[200];
-        wsprintfA(line, "WNDGAP FAIL %s error=%lu\r\n", what, GetLastError());
-        emit(line);
-        ExitProcess(1);
-    }
-}
-
-static DWORD since(DWORD now, DWORD last) { return (LONG)(now - last) > 0 ? now - last : 0; }
-
-static void peer(void)
-{
-    s->ready = 1;
-    while (!s->stop) {
-        if (!s->active) {
-            Sleep(1);
-            continue;
-        }
-        DWORD now = GetTickCount();
-        if (!s->active)
-            continue;
-        DWORD gap = since(now, s->last);
-        if (gap > s->gap)
-            s->gap = gap;
-        s->last = now;
-        ++s->rounds;
-        s->seen = 1;
-    }
-}
-
-static DWORD WINAPI ticker(void *arg)
-{
-    (void)arg;
-    while (!quit) {
-        DWORD t = GetTickCount();
-        Sleep(10);
-        DWORD dt = since(GetTickCount(), t);
-        if (dt > 10 && dt - 10 > late)
-            late = dt - 10;
-        ++ticks;
-    }
-    return 0;
-}
+#define GAP "WNDGAP"
+#include "gap.h"
 
 /* ---------------------------------------------------------- operations */
 
@@ -85,13 +31,6 @@ static BOOL CALLBACK each(HWND h, LPARAM lp)
     (void)h;
     ++*(int *)lp;
     return TRUE;
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
 }
 
 static HWND make(const char *cls, DWORD style, int x, int y, int cx, int cy, HWND p)
@@ -402,51 +341,15 @@ static DWORD alone[NOPS];
 
 static void run(int with_peer)
 {
-    for (DWORD i = 0; i < NOPS; i++) {
-        pump();
-        Sleep(30);
-        if (with_peer) {
-            s->seen = 0;
-            s->last = GetTickCount();
-            s->active = 1;
-            while (!s->seen)
-                Sleep(1);
-            s->rounds = s->gap = 0;
-            ticks = late = 0;
-        }
-        DWORD t = s->last = GetTickCount();
-        int ok = ops[i].fn();
-        DWORD now = GetTickCount();
-        s->active = 0;
-        check(ok, ops[i].name);
-        if (!with_peer) {
-            alone[i] = since(now, t);
-            continue;
-        }
-        DWORD tail = since(now, s->last), gap = s->gap, count = s->rounds;
-        Sleep(20);
-        char line[200];
-        wsprintfA(line, "WNDGAP %s alone_ms=%lu ms=%lu gap_ms=%lu late_ms=%lu peer=%lu\r\n", ops[i].name, alone[i],
-                  since(now, t), tail > gap ? tail : gap, late, count);
-        emit(line);
-    }
+    for (DWORD i = 0; i < NOPS; i++)
+        gap_op(ops[i].name, ops[i].fn, &alone[i], with_peer);
 }
 
 void WINAPI start(void)
 {
-    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "WndGap");
-    s = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 4096) : NULL;
-    check(s != NULL, "view");
-    if (lstrcmpiA(GetCommandLineA(), "WNDGAP.EXE peer") == 0) {
-        peer();
-        ExitProcess(0);
-    }
-    emit("WNDGAP start\r\n");
+    gap_init();
+    debug_out("WNDGAP start\r\n");
     inst = GetModuleHandleA(NULL);
-    HMODULE mm = LoadLibraryA("WINMM.DLL");
-    FARPROC period = mm ? GetProcAddress(mm, "timeBeginPeriod") : NULL;
-    check(period != NULL, "WINMM");
-    ((UINT (WINAPI *)(UINT))period)(1);
     text = VirtualAlloc(NULL, TEXT_N + 1, MEM_COMMIT, PAGE_READWRITE);
     buf = VirtualAlloc(NULL, BUF_N, MEM_COMMIT, PAGE_READWRITE);
     check(text && buf, "memory");
@@ -465,17 +368,9 @@ void WINAPI start(void)
     for (DWORD t = GetTickCount(); GetTickCount() - t < 2000; Sleep(10))
         pump();                     /* the desktop has settled */
     run(0);
-    STARTUPINFOA si = { .cb = sizeof si };
-    PROCESS_INFORMATION pi;
-    char cmd[] = "WNDGAP.EXE peer";
-    check(CreateProcessA("C:\\WNDGAP.EXE", cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "peer");
-    while (!s->ready)
-        Sleep(1);
-    HANDLE tick = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
-    check(tick && SetThreadPriority(tick, THREAD_PRIORITY_TIME_CRITICAL), "ticker");
+    gap_start();
     run(1);
-    s->stop = quit = 1;
-    WaitForSingleObject(pi.hProcess, 5000);
-    emit("WNDGAP done\r\n");
+    gap_stop();
+    debug_out("WNDGAP done\r\n");
     ExitProcess(0);
 }

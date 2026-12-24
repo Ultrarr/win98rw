@@ -13,26 +13,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "appytest.h"
+#define TEST "APPYTEST"
+#include "../lib/test.h"
 
-static int check_no, failed;
-
-static void out(const char *s)
-{
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "APPYTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
+static int failed;
 
 static void check(int ok, const char *what)
 {

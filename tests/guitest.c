@@ -20,28 +20,15 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "guitest/guitest.h"
 #include <commctrl.h>
+#include "../apps/app.h"
 
 static int imin_(int a, int b) { return a < b ? a : b; }
-void *memcpy(void *d, const void *s, size_t n)   /* -nostdlib: the compiler's copies come here */
-{
-    BYTE *o = d;
-    const BYTE *i = s;
-    while (n--)
-        *o++ = *i++;
-    return d;
-}
 int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
-void e9(const char *s)
-{
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
 static void finish(const char *s, int code)
 {
-    e9(s);
+    debug_out(s);
     /* the screen is in graphics mode: print to the console only at the end */
     DWORD w;
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)len(s), &w, NULL);
@@ -57,9 +44,9 @@ void fail(int n, const char *what)
 
 void note(const char *what)
 {
-    e9("GUITEST: ");                    /* a text of any length */
-    e9(what);
-    e9("\r\n");
+    debug_out("GUITEST: ");                    /* a text of any length */
+    debug_out(what);
+    debug_out("\r\n");
 }
 
 /* Local classes belong to a module (H05): one name for two modules of the

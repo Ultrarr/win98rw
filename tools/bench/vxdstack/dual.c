@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * VDTEST.EXE on a disposable boot. Each child opens its own copy of
  * controlled.asm. Only the parent can post either semaphore. */
-#include <windows.h>
+#define TAG "VD"
+#include "lab.h"
 
 enum { LIMIT_MS = 6500 };
 static struct target {
@@ -13,35 +14,6 @@ static char child_arg[] = " /VDCHILD1";
 static const char user_name[] = "VDUSER";
 static HANDLE user;
 
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD value)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("VD FAIL line=", line);
-    note("\r\n");
-    /* Never tear down a live wait on failure. */
-    for (;;)
-        Sleep(1000);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
-
 static void select_child(DWORD i)
 {
     child_arg[sizeof child_arg - 2] = '1' + i;
@@ -51,22 +23,19 @@ static void select_child(DWORD i)
 static HANDLE open_device(DWORD i)
 {
     note("O");
-    HANDLE h = CreateFileA(i ? "\\\\.\\C:\\EXITVXB.VXD" : "\\\\.\\C:\\EXITVXD.VXD",
-                           0, 0, NULL, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(h != INVALID_HANDLE_VALUE);
+    HANDLE h = open_vxd(i ? "\\\\.\\C:\\EXITVXB.VXD" : "\\\\.\\C:\\EXITVXD.VXD");
     return h;
 }
 
 static void command(HANDLE h, DWORD code)
 {
-    DWORD n;
-    REQUIRE(DeviceIoControl(h, code, NULL, 0, NULL, 0, &n, NULL));
+    REQUIRE(call_vxd(h, code, NULL, 0));
 }
 
 static DWORD WINAPI worker(void *arg)
 {
-    DWORD n, *input = arg;
-    DeviceIoControl(targets[input[0] - 1].device, 2, input, 2 * sizeof(DWORD), NULL, 0, &n, NULL);
+    DWORD *input = arg;
+    call_vxd(targets[input[0] - 1].device, 2, input, 2);
     note("X");                      /* Neither worker may return here. */
     REQUIRE(SetEvent(user));
     return 1;
@@ -80,10 +49,9 @@ static void child(DWORD i)
     targets[i].device = open_device(i);
     command(targets[i].device, 1);
     note("D");
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
     HANDLE gate = CreateEventA(NULL, FALSE, FALSE, NULL);
-    REQUIRE(open_event && gate);
+    REQUIRE(gate);
     DWORD input[2] = { i + 1, open_event(gate) }, tid;
     REQUIRE(input[1]);
     HANDLE thread = CreateThread(NULL, 0, worker, input, CREATE_SUSPENDED, &tid);
@@ -96,13 +64,6 @@ static void child(DWORD i)
     REQUIRE(SetEvent(ready));
     for (;;)
         Sleep(30000);
-}
-
-static HANDLE new_event(const char *name)
-{
-    HANDLE h = CreateEventA(NULL, TRUE, FALSE, name);
-    REQUIRE(h && GetLastError() != ERROR_ALREADY_EXISTS);
-    return h;
 }
 
 static void launch(DWORD i)
@@ -152,6 +113,7 @@ static void release(DWORD i)
 
 void WINAPI start(void)
 {
+    busy = 1;                       /* never tear down a live wait on failure */
     const char *cmd = GetCommandLineA();
     DWORD n = lstrlenA(cmd), suffix = sizeof child_arg - 1;
     for (DWORD i = 0; i < 2; i++) {

@@ -218,11 +218,11 @@ void WINAPI start(void)
                         add(((DWORD *)bits)[m]);
             }
             wsprintfA(line, "DRAWSUM %d.%d %08lx\r\n", depth[k], i, sum);
-            emit(line);
+            debug_out(line);
         }
         DeleteObject(SelectObject(dc, b));
         DeleteDC(dc);
     }
-    emit("DRAWSUM done\r\n");
+    debug_out("DRAWSUM done\r\n");
     ExitProcess(0);
 }

@@ -2,19 +2,14 @@
 /* Run on a disposable disk only. Write diagnostic records to QEMU E9. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-
-static void note(const char *s)
-{
-    while (*s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s++));
-}
+#include "../../tests/lib/guest.h"
 
 static void check(int ok)
 {
     if (!ok) {
         char s[90];
         wsprintfA(s, "FILECTRL FAIL error=%lu\r\n", GetLastError());
-        note(s);
+        debug_out(s);
         ExitProcess(1);
     }
 }
@@ -40,19 +35,19 @@ static void profile(const char *path, unsigned length)
     n=GetPrivateProfileStringA("probe","value","missing",value,sizeof value,path);
     DWORD err=GetLastError();
     wsprintfA(text,"FILECTRL read pad=%lu n=%lu value=%s err=%lu\r\n",length,n,value,err);
-    note(text);
+    debug_out(text);
     SetLastError(74565);
     BOOL ok=WritePrivateProfileStringA("probe","value","changed",path);
     err=GetLastError();
     n=GetPrivateProfileStringA("probe","value","missing",value,sizeof value,path);
     wsprintfA(text,"FILECTRL write pad=%lu ok=%u err=%lu n=%lu value=%s\r\n",length,!!ok,err,n,value);
-    note(text);
+    debug_out(text);
     SetLastError(74565);
     ok=WritePrivateProfileSectionA("probe","value=section\0",path);
     err=GetLastError();
     n=GetPrivateProfileStringA("probe","value","missing",value,sizeof value,path);
     wsprintfA(text,"FILECTRL section pad=%lu ok=%u err=%lu n=%lu value=%s\r\n",length,!!ok,err,n,value);
-    note(text);
+    debug_out(text);
 }
 
 static void run(char *cmd)
@@ -65,19 +60,19 @@ static void run(char *cmd)
     DWORD code;
     check(WaitForSingleObject(pi.hProcess,120000)==WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess,&code));
     wsprintfA(line,"FILECTRL child %s code=%lu\r\n",cmd,code);
-    note(line);
+    debug_out(line);
     check(CloseHandle(pi.hThread) && CloseHandle(pi.hProcess));
 }
 
 void WINAPI start(void)
 {
-    note("FILECTRL begin\r\n");
+    debug_out("FILECTRL begin\r\n");
     profile("C:\\H02TINY.INI",0);
     profile("C:\\H02MID.INI",32768);
     profile("C:\\H02BIG.INI",524288);
     run("C:\\WRITEC.EXE write");
     run("C:\\WRITEC.EXE verify");
     run("C:\\LOADTEST.EXE");
-    note("FILECTRL done\r\n");
+    debug_out("FILECTRL done\r\n");
     ExitProcess(0);
 }

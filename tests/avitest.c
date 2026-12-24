@@ -32,85 +32,13 @@
 #include <digitalv.h>
 #include "video/frames.h"
 #include "video/iv32.h"
-
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
-
-static int on_w98rw, test_mode;
-static HANDLE logf = INVALID_HANDLE_VALUE;
-static HWND win;
-
-static void out(const char *s)
-{
-    DWORD w;
-    if (on_w98rw)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE)
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "AVITEST: ");
-    wvsprintfA(b + 9, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
+#define TEST "AVITEST"
 static char home[MAX_PATH];             /* the directory we started in */
+#define TEST_CLEANUP if (home[0]) SetCurrentDirectoryA(home)
+#include "lib/test.h"
+#include "lib/crc.h"
 
-static void finish(int code)
-{
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    if (home[0])                        /* DOS keeps it after we exit */
-        SetCurrentDirectoryA(home);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
-}
-
-static unsigned crc_tab[256];
-static unsigned crc32(const void *p, unsigned n)
-{
-    const unsigned char *b = p;
-    unsigned c = 0xFFFFFFFFu;
-    if (!crc_tab[1])
-        for (unsigned i = 0; i < 256; i++) {
-            unsigned v = i;
-            for (int k = 0; k < 8; k++)
-                v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1;
-            crc_tab[i] = v;
-        }
-    while (n--)
-        c = crc_tab[(c ^ *b++) & 0xFF] ^ (c >> 8);
-    return ~c;
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
-}
+static HWND win;
 
 static DWORD fcc(const char *s) { return mmioFOURCC(s[0], s[1], s[2], s[3]); }
 static unsigned char *dib_bits(BITMAPINFOHEADER *b)
@@ -1081,19 +1009,8 @@ void WINAPI start(void)
         dir[dn > 3 ? dn - 1 : dn] = 0;
         SetCurrentDirectoryA(dir);
     }
-    int avi_only = 0;
-    for (const char *p = cmd; *p; p++) {
-        if (*p != '/' || (p != cmd && p[-1] != ' ' && p[-1] != '\t'))
-            continue;
-        if ((p[1] | 0x20) == 't' && (!p[2] || p[2] == ' ' || p[2] == '\t'))
-            test_mode = 1;
-        if ((p[1] | 0x20) == 'a' && (p[2] | 0x20) == 'v' && (p[3] | 0x20) == 'i' &&
-            (!p[4] || p[4] == ' ' || p[4] == '\t'))
-            avi_only = 1;
-    }
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
-    if (!on_w98rw)
-        logf = CreateFileA("AVITEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    int avi_only = has(cmd, 'a');
+    test_start();
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = DefWindowProcA;

@@ -17,33 +17,13 @@
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "DOSCYCLE"
+#include "lib/test.h"
 
 #define RUNS 10
 #define LIMIT_KB 64
 
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "DOSCYCLE: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-static void fail(int no, const char *what)
-{
-    note("FAIL %d: %s (error %lu)", no, what, GetLastError());
-    ExitProcess((UINT)no);
-}
+#define fail(no, what) fail_at(no, __FILE__, __LINE__, what)
 
 static DWORD free_kb(void)
 {

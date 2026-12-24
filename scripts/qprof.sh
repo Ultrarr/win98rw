@@ -13,8 +13,8 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
+source "$root/scripts/guest.sh"
 out=${QPROF_OUT:-$b/qprof}
-qemu=${QEMU:-qemu-system-i386}
 mkdir -p "$out/sym"
 inc=${QEMU_PLUGIN_H:-}
 if [[ -z $inc ]]; then
@@ -37,26 +37,11 @@ done
 nm -n "$b/kernel.elf" > "$out/sym/kernel.nm"
 
 p=${1:-pentium}
-case $p in
-    486) qcpu=486,tsc=on ram=20 shift=5 ;;
-    pentium) qcpu=pentium,mmx=on ram=32 shift=3 ;;
-    pentium3) qcpu=pentium3 ram=64 shift=1 ;;
-    *) echo "profile: 486, pentium or pentium3" >&2; exit 1 ;;
-esac
+read -r _ qcpu ram shift < <(bench_machines | grep "^$p ") || { echo "profile: 486, pentium or pentium3" >&2; exit 1; }
 log="$out/$p.log"
-rm -f "$log" "$out/$p.out"
-"$qemu" -cpu "$qcpu" -m "$ram" -icount "shift=$shift,sleep=off" \
-    -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
-    -nic none -monitor none -serial none -debugcon "file:$log" \
-    -drive "file=$b/bench.img,format=raw,if=ide,index=0,snapshot=on" -boot c \
-    -plugin "$out/qprof.so,out=$out/$p.out" &
-pid=$!
-start=$(date +%s)
-until grep -q 'PROBE done' "$log" 2>/dev/null; do
-    kill -0 $pid 2>/dev/null || break
-    (( $(date +%s) - start > ${BENCH_TIMEOUT:-900} )) && break
-    sleep 1
-done
-kill $pid 2>/dev/null; wait $pid 2>/dev/null || true
+rm -f "$out/$p.out"
+timed "$qcpu" "$ram" "$shift" "$log" -drive "$snap,file=$b/bench.img,index=0" -plugin "$out/qprof.so,out=$out/$p.out"
+until_line "${BENCH_TIMEOUT:-900}" 'PROBE done' || true
+stop || true
 grep -a 'IDLE\|LAUNCH\|UI ' "$log" || true
 python3 "$root/tools/qprof/qprof.py" "$out/$p.out" "$out/sym" ${2:+"$2"} ${3:+"$3"}

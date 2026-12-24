@@ -3,16 +3,14 @@
 from contextlib import redirect_stdout
 import io
 from pathlib import Path
-import runpy
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from vxdlab import load, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-with patch.object(sys, "path", [str(LAB), *sys.path]), patch.dict(sys.modules):
-    main = runpy.run_path(str(LAB / "peer_check.py"))["main"]
+main = load("peer_check")["main"]
 
 BASE = "  0xc01a7000 boot_stack_top\n  0xc022c000 _kernel_end = .\n"
 LINK = BASE + "  0xc0147498 v14_peer_enter\n  0xc01474b0 v14_peer_resume\n"
@@ -37,8 +35,8 @@ class VxdPeer(unittest.TestCase):
         self.log = Path(tmp.name) / "guest.log"
 
     def check(self, mode, log, link=LINK):
-        self.link.write_bytes(link.encode("ascii"))
-        self.log.write_bytes(log.encode("ascii"))
+        save(self.link, link)
+        save(self.log, log)
         args = ["peer_check.py", mode, str(self.link), str(self.log)]
         with patch.object(sys, "argv", args), redirect_stdout(io.StringIO()) as out:
             main()

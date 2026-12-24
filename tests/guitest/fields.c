@@ -1692,22 +1692,6 @@ void test_fields(void)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-void note(const char *what) { say("FIELDTST: "); say(what); say("\r\n"); }
-void fail(int n, const char *what)
-{
-    note("FAIL");
-    note(what);
-    ExitProcess((UINT)n);
-}
-void WINAPI start(void)
-{
-    test_fields();
-    note("done");
-    ExitProcess(0);
-}
+#include "alone.h"
+ALONE_MAIN("FIELDTST", test_fields())
 #endif

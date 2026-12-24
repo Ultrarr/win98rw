@@ -14,11 +14,11 @@ Exit 0 when the arrow is there, 1 otherwise; prints what it found.
 """
 import os
 import re
-import socket
 import struct
 import sys
 import time
-import zlib
+
+from qemulib import connect, take_ppm, write_png
 
 log, mon, png = sys.argv[1:4]
 limit = float(sys.argv[4]) if len(sys.argv) > 4 else 80
@@ -48,25 +48,6 @@ def load_arrow():
 ARROW = load_arrow()
 
 
-def connect():
-    for _ in range(100):
-        try:
-            s = socket.socket(socket.AF_UNIX)
-            s.connect(mon)
-            return s
-        except OSError:
-            time.sleep(0.1)
-    return None
-
-
-def write_png(w, h, pix, out):
-    raw = b''.join(b'\0' + pix[y * w * 3:(y + 1) * w * 3] for y in range(h))
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
-    with open(out, 'wb') as f:
-        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
-                chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
-
-
 def check(w, h, pix, cx, cy):
     bad = []
     for y in range(32):
@@ -88,7 +69,7 @@ def check(w, h, pix, cx, cy):
     return bad
 
 
-s = connect()
+s = connect(mon)
 if not s:
     print('cursorshot: no QEMU monitor')
     sys.exit(1)
@@ -113,11 +94,8 @@ for _ in range(50):
     time.sleep(0.1)
 time.sleep(0.3)
 try:
-    parts = open(ppm, 'rb').read().split(maxsplit=4)
-    assert parts[0] == b'P6' and parts[3] == b'255'
-    w, h, pix = int(parts[1]), int(parts[2]), parts[4]
-    os.remove(ppm)
-except (OSError, AssertionError, IndexError, ValueError) as e:
+    w, h, pix = take_ppm(ppm)
+except (OSError, ValueError) as e:
     print('cursorshot: no screenshot:', e)
     sys.exit(1)
 write_png(w, h, pix, png)

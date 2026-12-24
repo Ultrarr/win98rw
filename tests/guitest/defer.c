@@ -444,33 +444,13 @@ void test_defer(void)
 }
 
 #ifdef ALONE
-static void say(const char *a, const char *b)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-    if (b)
-        say(b, NULL);
-}
-int same(const char *a, const char *b) { return !lstrcmpA(a, b); }
-void note(const char *what) { say("DEFERTST: ", what); say("\r\n", NULL); }
-void fail(int n, const char *what)
-{
-    say("DEFERTST: FAIL: ", what);
-    say("\r\n", NULL);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-void WINAPI start(void)
+#include "alone.h"
+
+static void run(void)
 {
     for (DWORD t = GetTickCount(); GetTickCount() - t < 4000; Sleep(10))
         pump();                     /* the desktop has settled */
     test_defer();
-    note("PASS");
-    ExitProcess(0);
 }
+ALONE_MAIN("DEFERTST", run())
 #endif

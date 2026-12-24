@@ -1,19 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check one four-round BURSTVXD boot and optionally compare the orders to SE."""
-import argparse
-import json
-from pathlib import Path
 import re
+
+from vxdlog import STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 
 LOAD = "vxdldr: BURSTVXD (BURSTVXD) loaded, id 0"
 UNLOAD = "vxdldr: BURSTVXD unloaded"
 EXIT = ["dpmi: client exits with code 0", "ALL TESTS DONE"]
-
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
 
 
 def check_round(line, mode, number):
@@ -51,7 +45,7 @@ def check_round(line, mode, number):
         require(order == "231", why + " priority order")
         depth = int(row["depth"])
         # One page minus the 192-byte header and two 64-byte sentinels.
-        require(depth < 4096 - 320, why + " stack depth")
+        require(depth < STACK_ROOM, why + " stack depth")
         result.update(peak=3, parked=3, irq=irq, resumed=3, cancelled=cancelled,
                       held=0, pages=[3, 3], depth=depth)
     return result
@@ -84,20 +78,16 @@ def check(text, mode):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     parser.add_argument("--exact-order", action="store_true",
                         help="require identical return permutations in the SE reference")
     args = parser.parse_args(argv)
     if args.exact_order and not args.reference:
         parser.error("--exact-order requires --reference")
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode)
+    with failures("VB"):
+        result = check(read_log(args.log), args.mode)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se")
+            ref = check(read_reference(args), "se")
             # After several deferred posts SE can run the released threads
             # in different orders. The third round still verifies both
             # initial returns and the blocked first waiter before post 3.
@@ -107,9 +97,7 @@ def main(argv=None):
             result["reference"] = dict(orders=ref["orders"], exact_order_match=not differences,
                                        differences=differences)
             require(not args.exact_order or not differences, f"return orders differ from SE: {differences}")
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VB FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

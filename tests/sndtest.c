@@ -19,93 +19,10 @@
  * QEMU's trace of port 42h; its recording has the square-wave tones.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
-#include <mmsystem.h>
 #include "../common/vendor/drivers.h"
-
-static int testmode;
-static HANDLE out;
-
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void num(const char *what, long v)
-{
-    char b[64], t[16];
-    int n = 0, i = 0, neg = v < 0;
-    unsigned long u = neg ? -(unsigned long)v : (unsigned long)v;
-    do t[n++] = (char)('0' + u % 10); while (u /= 10);
-    for (const char *p = what; *p; p++) b[i++] = *p;
-    b[i++] = ' ';
-    if (neg) b[i++] = '-';
-    while (n) b[i++] = t[--n];
-    b[i++] = '\r'; b[i++] = '\n'; b[i] = 0;
-    say("SNDTEST: ");
-    say(b);
-}
-
-static void fail(int n, const char *what)
-{
-    char b[9] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10), 0 };
-    say("SNDTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-
-#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
-
-/* sine from a 64-entry quarter table, no FPU needed */
-static const short q[65] = {
-    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039,
-    11793, 12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159,
-    20787, 21403, 22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245,
-    27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571, 30852, 31113, 31356, 31580,
-    31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757, 32767 };
-
-static int sine(unsigned ph)                /* ph: 0..65535 is one period */
-{
-    unsigned i = (ph >> 8) & 255, k = i & 63;
-    int v = (i & 64) ? q[64 - k] : q[k];
-    return i & 128 ? -v : v;
-}
-
-/* n frames of a tone at hz into buf, in the given format */
-static void tone(void *buf, unsigned n, unsigned rate, unsigned hz, int bits, int ch, unsigned *ph)
-{
-    unsigned step = (unsigned)((unsigned long long)hz * 65536 / rate);
-    unsigned char *b = buf;
-    short *s = buf;
-    for (unsigned i = 0; i < n; i++, *ph += step) {
-        int v = sine(*ph & 0xFFFF) / 2;
-        for (int c = 0; c < ch; c++) {
-            if (bits == 8)
-                *b++ = (unsigned char)((v >> 8) + 128);
-            else
-                *s++ = (short)v;
-        }
-    }
-}
-
-static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
-{
-    f->wFormatTag = WAVE_FORMAT_PCM;
-    f->nChannels = (WORD)ch;
-    f->nSamplesPerSec = rate;
-    f->wBitsPerSample = (WORD)bits;
-    f->nBlockAlign = (WORD)(ch * bits / 8);
-    f->nAvgBytesPerSec = rate * f->nBlockAlign;
-    f->cbSize = 0;
-}
+#define TEST "SNDTEST"
+#include "lib/say.h"
+#include "lib/tone.h"
 
 static int spk;                             /* the wave device is the PC speaker */
 static int wdm;                             /* WINMM's WDM backend (docs/WDM.md) */
@@ -325,7 +242,6 @@ static void check_stream(UINT id);
 static void check_mci(void);
 
 /* -------------------------------------------------------- PC speaker */
-
 
 static unsigned char cmos(unsigned char r)  /* interrupts off: the kernel looks at the RTC too */
 {
@@ -857,14 +773,9 @@ static int wave_only;    /* /W: no timer checks (comparing a sound driver with W
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'w')
-            wave_only = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'm')
-            midi_card = 1;
+    testmode = has(GetCommandLineA(), 't');
+    wave_only = has(GetCommandLineA(), 'w');
+    midi_card = has(GetCommandLineA(), 'm');
     if (midi_card) {
         check_midi_card();
         ExitProcess(0);

@@ -19,84 +19,11 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <d3drm.h>
+#define TEST "RMTEST"
+#define TEST_SCREEN
+#include "lib/test.h"
 
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
-
-static int on_w98rw, test_mode;
-static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
-
-static void out(const char *s)
-{
-    if (on_w98rw)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    }
-}
-
-static char summary[1024];
-static int summary_len;
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "RMTEST: ");
-    wvsprintfA(b + 8, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-    if (b[8] == 'F' || b[8] == 'P') {  /* FAIL, PASS */
-        int n = lstrlenA(b);
-        if (summary_len + n < (int)sizeof summary) {
-            memcpy(summary + summary_len, b, (size_t)n);
-            summary_len += n;
-        }
-    }
-}
-
-static void finish(int code)
-{
-    if (on_w98rw && summary_len) {
-        DWORD w;
-        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), summary, (DWORD)summary_len, &w, NULL);
-    }
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-#define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __LINE__, #call, hr_, want); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
-}
-
-static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
-{
-    fail_at(n, line, "%s returned %x, want %x", what, (unsigned)got, (unsigned)want);
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
-}
 
 static float fabsf_(float v) { return v < 0 ? -v : v; }
 static int close_to(float a, float b) { return fabsf_(a - b) < 0.01f; }
@@ -1044,13 +971,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefW
 
 void __stdcall start(void)
 {
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
-    const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
-    if (!on_w98rw)
-        logf = CreateFileA("RMTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    test_start();
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;

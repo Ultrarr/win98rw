@@ -1,14 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check VCTEST rounds 7 and 8 with the child controller suspended."""
-import argparse
-import json
-from pathlib import Path
 import re
 
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 
 def check_round(line, mode, number):
@@ -32,7 +26,7 @@ def check_round(line, mode, number):
         match = re.search(counters, line)
         require(match, why + " counters")
         depth = int(match[1])
-        require(depth < 4096 - 320, why + " stack depth")
+        require(depth < STACK_ROOM, why + " stack depth")
         row.update(held=0, parked=1, resumed=1, forced=1, pages=[1, 1], depth=depth, suspended=1)
         if number == 8:
             row["active"] = 1
@@ -72,7 +66,7 @@ def check(text, mode, primary=False):
             mode + " guest failure or mixed tests")
     tail = "VC DONE\n"
     if mode == "rw":
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     require(body.endswith(tail), mode + " completion or exit")
     chunks = re.split(r"(?m)(?=^" + marker + ")", start + body[:-len(tail)])[1:]
     require(len(chunks) == 2, mode + " missing or duplicate rounds")
@@ -85,22 +79,16 @@ def check(text, mode, primary=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     parser.add_argument("--primary", action="store_true", help="check ordinary primary handle lifetime")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode, args.primary)
+    with failures("VC"):
+        result = check(read_log(args.log), args.mode, args.primary)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se", args.primary)
+            ref = check(read_reference(args), "se", args.primary)
             require(result["traces"] == ref["traces"], "SE event order mismatch")
             result["reference"] = dict(traces=ref["traces"], exact_order_match=True, differences=[])
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VC FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

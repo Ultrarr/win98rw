@@ -5,59 +5,14 @@
  * (docs/testing/win32.md#buttons-and-the-focus). CLICKTST.EXE (ALONE)
  * is only this, for Windows 98 too; it prints every text. */
 #include "guitest.h"
+#define WORDS_SUM
+#include "words.h"
 
 #define CHECK 13
 
-static char out[2048];
 static HWND top, btn, other;
 static WNDPROC old_button;
-static int on, bad;
-
-static void put(const char *s)
-{
-    if (len(out) + len(s) + 2 < (int)sizeof out) {
-        lstrcatA(out, s);
-        lstrcatA(out, " ");
-    }
-}
-static void num(const char *name, long v)
-{
-    char b[64];
-    wsprintfA(b, "%s=%lX", name, v);
-    put(b);
-}
-static DWORD sum;
-static void is(const char *name)
-{
-    int l = len(out);
-    if (l)
-        out[l - 1] = 0;                 /* the space after the last word */
-    for (const char *s = out; *s; s++)
-        sum = (sum << 5) + sum + (BYTE)*s;
-#ifdef ALONE
-    note(name);
-    note(out);
-#else
-    (void)name;
-#endif
-    out[0] = 0;
-}
-/* a group's texts against the ones of Windows 98 SE, by their checksum */
-static void group(const char *name, DWORD want)
-{
-    char t[80];
-    wsprintfA(t, "%s: checksum %lX", name, sum);
-#ifdef ALONE
-    (void)want;
-    note(t);
-#else
-    if (sum != want) {
-        bad = 1;
-        note(t);
-    }
-#endif
-    sum = 0;
-}
+static int on;
 
 static LRESULT WINAPI hook(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -416,31 +371,6 @@ void test_clicks(void)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-int len(const char *s) { return lstrlenA(s); }
-void note(const char *what) { say("CLICKTST: "); say(what); say("\r\n"); }
-void fail(int n, const char *what)
-{
-    note("FAIL");
-    note(what);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
-void WINAPI start(void)
-{
-    test_clicks();
-    note("done");
-    ExitProcess(0);
-}
+#include "alone.h"
+ALONE_MAIN("CLICKTST", test_clicks())
 #endif

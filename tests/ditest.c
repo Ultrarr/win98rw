@@ -25,83 +25,22 @@
 #include <mmsystem.h>
 #include <mmddk.h>
 #include "../common/joy.h"
+#define TEST "DITEST"
+#define TEST_SCREEN
+#include "lib/test.h"
 
 /* dinput.h declares these only for DIRECTINPUT_VERSION < 0x0800 */
 HRESULT WINAPI DirectInputCreateA(HINSTANCE, DWORD, LPDIRECTINPUTA *, LPUNKNOWN);
 HRESULT WINAPI DirectInputCreateEx(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN);
 
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
-
-static int on_w98rw, test_mode;
-static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win, win2;
 static HINSTANCE inst;
-
-static void out(const char *s)
-{
-    if (on_w98rw)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    }
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "DITEST: ");
-    wvsprintfA(b + 8, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-static void finish(int code)
-{
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-#define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __LINE__, #call, hr_, want); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
-}
-
-static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
-{
-    fail_at(n, line, "%s returned %x, want %x", what, (unsigned)got, (unsigned)want);
-}
 
 static ULONG refs(void *iface)
 {
     IUnknown *u = iface;
     IUnknown_AddRef(u);
     return IUnknown_Release(u);
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
 }
 
 /* the window messages of t_keys' keys */
@@ -920,12 +859,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 void __stdcall start(void)
 {
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
-    if (!on_w98rw)
-        logf = CreateFileA("DITEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    test_start();
     inst = GetModuleHandleA(NULL);
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);

@@ -16,77 +16,16 @@
 #include "fontprb.h"
 #include "rotprb.h"
 #include "fontref.h"
-#define REFS ((int)(sizeof se / sizeof se[0]))
+#define CASE_TEXT 4096
+#define CASE_NUMBERS
+#include "../../tests/lib/cases.h"
 
 #define W 400
 #define H 160
 
-static HANDLE log_file;
-static int all, check, same, known, bad, ncase;
-static char text[4096];
-static int len;
 static HDC dc;
 static DWORD *px;
 static BYTE *px8;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    char *p = d;
-    const char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static DWORD tab[256];
-static DWORD crc(DWORD c, const void *data, int n)
-{
-    const BYTE *p = data;
-    if (!tab[1])
-        for (DWORD i = 0; i < 256; i++) {
-            tab[i] = i;
-            for (int k = 0; k < 8; k++)
-                tab[i] = tab[i] >> 1 ^ (tab[i] & 1 ? 0xEDB88320 : 0);
-        }
-    while (n--)
-        c = c >> 8 ^ tab[(c ^ *p++) & 0xFF];
-    return c;
-}
-
-/* adds to the case's text */
-static void say(const char *f, ...)
-{
-    char t[512];
-    va_list a;
-    va_start(a, f);
-    wvsprintfA(t, f, a);
-    va_end(a);
-    int n = lstrlenA(t);
-    if (len + n < (int)sizeof text - 1) {
-        lstrcpyA(text + len, t);
-        len += n;
-    }
-}
 
 /* ends the case: its text and, if pic, the bitmap's w x h pixels */
 static void done(const char *name, int pic, int w, int h)
@@ -96,21 +35,8 @@ static void done(const char *name, int pic, int w, int h)
     for (int y = 0; pic && y < h; y++)
         c = px ? crc(c, px + y * W, w * 4) : crc(c, px8 + y * W, w);
     c = ~c;
-    const int i = ncase++;
-    if (check) {
-        DWORD want = i < REFS ? se[i] : ~c;
-        for (int k = 0; want != c && k < (int)(sizeof ours / sizeof ours[0]); k++)
-            if (ours[k].i == i && ours[k].crc == c) {
-                known++;
-                goto end;
-            }
-        if (want == c) {
-            same++;
-            goto end;
-        }
-        if (++bad > 40)
-            goto end;
-    }
+    if (!case_logged(c))
+        goto end;
     wsprintfA(out, "FONT %s %08lx ", name, c);
     lstrcatA(out, text);
     note(out);
@@ -498,20 +424,7 @@ static HBITMAP dib(int bpp)
 
 void __stdcall start(void)
 {
-    int port = 0;
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (*p == '/') {
-            if (p[1] == 'A') all = 1;
-            if (p[1] == 'C') check = 1;
-            if (p[1] == 'T') port = 1;
-        }
-    if (!port) {
-        log_file = CreateFileA("C:\\FONTPRB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = NULL;
-        else
-            SetFilePointer(log_file, 0, NULL, FILE_END);
-    }
+    int port = case_switches("FONTPRB", OPEN_ALWAYS);
     dc = CreateCompatibleDC(NULL);
     HBITMAP b32 = dib(32);
     HGDIOBJ old = SelectObject(dc, b32);
@@ -531,15 +444,5 @@ void __stdcall start(void)
     DeleteObject(b32);
     DeleteObject(b8);
     DeleteDC(dc);
-    if (check) {
-        if (ncase != REFS)
-            bad++;                      /* the cases are others */
-        wsprintfA(text, "FONTPRB: %d as Windows 98, %d known differences, %d changed", same, known, bad);
-        note(text);
-        note(bad ? "FONTPRB: FAIL" : "FONTPRB: PASS");
-    }
-    note("FONTPRB: done");
-    if (log_file)
-        CloseHandle(log_file);
-    ExitProcess(bad != 0);
+    cases_end("FONTPRB", ncase == (int)(sizeof se / sizeof se[0]));
 }

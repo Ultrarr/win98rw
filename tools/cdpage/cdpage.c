@@ -17,27 +17,13 @@
  * its pages, and what a page of the view is once the disc is out. The log goes to port E9h and C:\CDPAGE.LOG.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../../tests/lib/probe.h"
 
 #define PAGES 2048
 extern const unsigned char pages[];
 __asm__(".section .pages,\"dr\"\n.balign 4096\n.globl _pages\n_pages:\n.incbin \"" PAGES_BIN "\"\n.text\n");
 
 static char line[512];
-
-static void note(const char *s)
-{
-    DWORD n;
-    HANDLE f = CreateFileA("C:\\CDPAGE.LOG", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) {
-        SetFilePointer(f, 0, NULL, FILE_END);
-        WriteFile(f, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(f, "\r\n", 2, &n, NULL);
-        CloseHandle(f);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 #define NOTE(...) (wsprintfA(line, __VA_ARGS__), note(line))
 
@@ -216,6 +202,7 @@ static DWORD num(const char **s)
 void __stdcall start(void)
 {
     const char *c = GetCommandLineA(), *a = NULL;
+    log_open("CDPAGE", OPEN_ALWAYS);
     for (; *c; c++)
         if (c[0] == '/' && c[1] == '!')
             a = c + 2;

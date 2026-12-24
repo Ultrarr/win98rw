@@ -26,84 +26,14 @@
 #include <mmstream.h>
 #include <amstream.h>
 #include <ddstream.h>
-
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
-
-static int on_w98rw, test_mode;
-static HANDLE logf = INVALID_HANDLE_VALUE;
-static HWND win;
-
-static void out(const char *s)
-{
-    DWORD w;
-    if (on_w98rw)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE)
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "QZTEST: ");
-    wvsprintfA(b + 8, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
+#define TEST "QZTEST"
+#define TEST_SCREEN
 static char home[MAX_PATH];             /* the directory we started in */
+#define TEST_CLEANUP if (home[0]) SetCurrentDirectoryA(home)
+#include "lib/test.h"
+#include "lib/crc.h"
 
-static void finish(int code)
-{
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    if (home[0])                        /* DOS keeps it after we exit */
-        SetCurrentDirectoryA(home);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
-}
-
-static unsigned crc_tab[256];
-static unsigned crc32(const void *p, unsigned n)
-{
-    const unsigned char *b = p;
-    unsigned c = 0xFFFFFFFFu;
-    if (!crc_tab[1])
-        for (unsigned i = 0; i < 256; i++) {
-            unsigned v = i;
-            for (int k = 0; k < 8; k++)
-                v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1;
-            crc_tab[i] = v;
-        }
-    while (n--)
-        c = crc_tab[(c ^ *b++) & 0xFF] ^ (c >> 8);
-    return ~c;
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
-}
+static HWND win;
 
 /* frame k of CVID.AVI as DrawDib gives it in a 32-bit DIB: what the
  * graph's picture must be after a run to k */
@@ -437,14 +367,9 @@ static unsigned surface_crc(IDirectDrawSurface *s)
     d.dwSize = sizeof d;
     if (FAILED(IDirectDrawSurface_Lock(s, NULL, &d, DDLOCK_WAIT | DDLOCK_READONLY, NULL)))
         return 0;
-    unsigned c = 0xFFFFFFFFu;
-    if (!crc_tab[1])
-        crc32("", 0);
-    for (int y = 119; y >= 0; y--) {
-        const unsigned char *b = (const unsigned char *)d.lpSurface + y * d.lPitch;
-        for (int n = 0; n < 160 * 4; n++)
-            c = crc_tab[(c ^ *b++) & 0xFF] ^ (c >> 8);
-    }
+    DWORD c = ~0u;
+    for (int y = 119; y >= 0; y--)
+        c = crc(c, (const BYTE *)d.lpSurface + y * d.lPitch, 160 * 4);
     IDirectDrawSurface_Unlock(s, NULL);
     return ~c;
 }
@@ -546,7 +471,6 @@ static void test_amstream(void)
 
 void WINAPI start(void)
 {
-    const char *cmd = GetCommandLineA();
     /* the videos and DLLs are next to the program (C:\VIDEO on the test disk) */
     char dir[MAX_PATH];
     DWORD dn = GetModuleFileNameA(NULL, dir, sizeof dir);
@@ -556,12 +480,7 @@ void WINAPI start(void)
         dir[dn > 3 ? dn - 1 : dn] = 0;
         SetCurrentDirectoryA(dir);
     }
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
-    if (!on_w98rw)
-        logf = CreateFileA("QZTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    test_start();
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = DefWindowProcA;

@@ -4,6 +4,7 @@
  * replace the handle. No assumption about Windows' internal handles. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define CHUNK 32768u
 #define BLOCKS 16u
@@ -18,18 +19,12 @@ static DWORD seen;
 static int same_file, recycle, fault, output;
 static char payload[4 * CHUNK];
 
-static void emit(const char *p)
-{
-    while (*p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p++));
-}
-
 static void check(BOOL ok, const char *what)
 {
     if (!ok) {
         char line[100];
         wsprintfA(line, "INIRACE FAIL %s error=%lu\r\n", what, GetLastError());
-        emit(line);
+        debug_out(line);
         ExitProcess(1);
     }
 }
@@ -146,10 +141,10 @@ void WINAPI start(void)
     DWORD alt = fault ? INVALID_SET_FILE_POINTER : SetFilePointer(replacement, 0, NULL, FILE_CURRENT);
     wsprintfA(line, "INIRACE seen=%lu pos=%lu alt=%lu result=%s count=%lu error=%lu\r\n",
               seen, pos, alt, buf, n, err);
-    emit(line);
+    debug_out(line);
     if (output) {
         wsprintfA(line, "INIRACE output put=%lu size=%lu\r\n", put, GetFileSize(alias, NULL));
-        emit(line);
+        debug_out(line);
         check(!n && err == ERROR_INVALID_HANDLE, "write after close");
         check(pos == seen && GetFileSize(alias, NULL) == seen, "original changed");
         check(alt == (back ? seen : 0), "replacement offset");
@@ -160,7 +155,7 @@ void WINAPI start(void)
         DWORD got;
         check(ReadFile(h, buf, sizeof buf, &got, NULL) && got == sizeof wrong - 1 &&
               !lstrcmpA(buf, wrong) && CloseHandle(h), "replacement bytes");
-        emit("INIRACE done\r\n");
+        debug_out("INIRACE done\r\n");
         ExitProcess(0);
     }
     if (key || section)
@@ -170,7 +165,7 @@ void WINAPI start(void)
     if (fault) {
         check(pos == CHUNK + 511, "committed prefix");
         check(CloseHandle(alias) && CloseHandle(t), "fault cleanup");
-        emit("INIRACE done\r\n");
+        debug_out("INIRACE done\r\n");
         ExitProcess(0);
     }
     check(alt != INVALID_SET_FILE_POINTER && alt == (same_file ? pos : 0), "replacement touched");
@@ -181,6 +176,6 @@ void WINAPI start(void)
     check(GetFileSize(h, NULL) == BLOCKS * CHUNK + sizeof value - 1 && CloseHandle(h), "file size");
     n = GetPrivateProfileStringA("probe", "value", "missing", buf, sizeof buf, file);
     check(n == 2 && !lstrcmpA(buf, "ok"), "reread");
-    emit("INIRACE done\r\n");
+    debug_out("INIRACE done\r\n");
     ExitProcess(0);
 }

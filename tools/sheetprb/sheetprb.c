@@ -12,6 +12,7 @@
 #include <shlwapi.h>
 #include <prsht.h>
 #include <stdarg.h>
+#include "../../apps/app.h"
 
 #ifndef PSCB_BUTTONPRESSED
 #define PSCB_BUTTONPRESSED 3
@@ -50,8 +51,7 @@ static void say(const char *f, ...)
     va_end(a);
     t[n++] = '\r';
     t[n++] = '\n';
-    for (int i = 0; i < n; i++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(t[i]));
+    debug_out(t);
     DWORD w;
     if (logf != INVALID_HANDLE_VALUE)
         WriteFile(logf, t, (DWORD)n, &w, NULL);

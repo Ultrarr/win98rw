@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Validate a VCTEST boot and compare equal-priority returns with Windows 98 SE."""
-import argparse
-import json
-from pathlib import Path
 import re
+
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 
 LOAD = (r"(?<=O)le: EXITVXD\.VXD: 1 objects, [0-9]+ fixups, DDB at (?P<base>[0-9a-f]{8})\n"
@@ -12,11 +11,6 @@ LOAD = (r"(?<=O)le: EXITVXD\.VXD: 1 objects, [0-9]+ fixups, DDB at (?P<base>[0-9
 UNLOAD = r"(?<=U)vxdldr: EXITVXD  unloaded\n(?=K)"
 # (waiters, workers back in user code before TerminateProcess)
 ROUNDS = ((1, 1), (1, 0), (3, 0), (3, 1), (1, 0))
-
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
 
 
 def kernel_trace(line, row, why):
@@ -36,7 +30,7 @@ def kernel_trace(line, row, why):
     match = re.search(counters, line)
     require(match, why + " missing or incorrect kernel counters")
     depth = int(match[1])
-    require(depth < 4096 - 320, why + " stack depth")
+    require(depth < STACK_ROOM, why + " stack depth")
     row.update(held=0, parked=n, resumed=n, forced=forced, pages=[n, n], depth=depth)
     if number == 5:
         row["active"] = 1
@@ -100,7 +94,7 @@ def check(text, mode, late=False):
             mode + " missing or duplicate start")
     tail = "VC DONE\n"
     if mode == "rw":
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     require(body.endswith(tail), mode + " completion or exit")
     chunks = re.split(r"(?m)(?=^VC r=)", start + body[:-len(tail)])[1:]
     require(len(chunks) == count, mode + " missing or duplicate rounds")
@@ -109,17 +103,13 @@ def check(text, mode, late=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     parser.add_argument("--late", action="store_true", help="require only the delayed post in round 6")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode, args.late)
+    with failures("VC"):
+        result = check(read_log(args.log), args.mode, args.late)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se", args.late)
+            ref = check(read_reference(args), "se", args.late)
             differences = [dict(round=a["round"], observed=a["order"], reference=b["order"])
                            for a, b in zip(result["rounds"], ref["rounds"])
                            if a["order"] != b["order"]]
@@ -135,9 +125,7 @@ def main(argv=None):
             if args.late:
                 # A different clock reading does not change event order.
                 result["reference"]["ms"] = ref["rounds"][0]["ms"]
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VC FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

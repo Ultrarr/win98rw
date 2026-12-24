@@ -2,6 +2,7 @@
 /* H03a. Same WAITDLL as WAITPROB. Build the unrelated DLL with H03_PEER. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #ifdef H03_PEER
 static DWORD pid;
@@ -78,8 +79,7 @@ static void finish(DWORD rc)
         CloseHandle(file);
     }
     if (gate)
-        for (int i = 0; i < n; ++i)
-            __asm__ volatile ("outb %0, $0xe9" :: "a"(text[i]));
+        debug_out(text);
     ExitProcess(rc);
 }
 

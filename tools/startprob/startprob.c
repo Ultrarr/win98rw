@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../apps/app.h"
 
 #define OUTFILE "STRTPROB.OUT"
 
@@ -17,14 +18,6 @@ static int testing, bad;
 static char only;                       /* /1: Win16, DOS and console children alone, /2: dialogs and bad pointers */
 static char out[MAX_PATH];              /* OUTFILE with its folder */
 static char text[16384];                /* what the last child wrote */
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
 
 static void append(const char *file, const char *s)
 {
@@ -41,9 +34,7 @@ static void note(const char *s)
 {
     if (!testing)
         append("C:\\STRTPROB.LOG", s);
-    for (; *s; s++)
-        if (*s != '\r')
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+    debug_out(s);
 }
 
 /* s is somewhere in t */

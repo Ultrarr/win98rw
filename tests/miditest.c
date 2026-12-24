@@ -26,17 +26,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
+#include "lib/guest.h"
 
 static int testmode, scripted, dev, failed, first_fail;
 static HANDLE out, logf;
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
 
 static void say(const char *s)
 {
@@ -45,8 +38,7 @@ static void say(const char *s)
     WriteFile(out, s, (DWORD)n, &w, NULL);
     WriteFile(logf, s, (DWORD)n, &w, NULL);
     if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+        debug_out(s);
 }
 
 static void sayf(const char *fmt, ...)

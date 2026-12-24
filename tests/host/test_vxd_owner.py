@@ -1,17 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Caller state after a VxD wait, faults in parked calls and the cost of a stack."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
 import re
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "owner_check.py"))
+checker = load("owner_check")
 check, main = checker["check"], checker["main"]
 
 # One 20 MiB boot. <...> stands for the kernel's own longer lines.
@@ -116,11 +112,9 @@ class VxdOwner(unittest.TestCase):
     def test_reference(self):
         with TemporaryDirectory() as tmp:
             rw, ref = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(full(BOOT).replace("\n", "\r\n").encode("ascii"))
-            ref.write_bytes(se().replace("\n", "\r\n").encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(["rw", str(rw), "--reference", str(ref)])
-            result = json.loads(out.getvalue())
+            save(rw, full(BOOT), crlf=True)
+            save(ref, se(), crlf=True)
+            result = printed(main, ["rw", str(rw), "--reference", str(ref)])
             self.assertEqual([row["round"] for row in result["rounds"]], [0, 1, 2, 3, 4])
             self.assertEqual([row["exceptions"] for row in result["rounds"]], [2, 0, 3, 1, 0])
             self.assertEqual(result["rounds"][1]["depth"], 1180)
@@ -184,16 +178,14 @@ def cost_log(mode):
 
 class VxdStackCost(unittest.TestCase):
     def test_modes(self):
-        bench = runpy.run_path(str(LAB / "bench.py"))["check"]
+        bench = load("bench")["check"]
         end = "DIOCTEST: PASS\ndpmi: client exits with code 0\nALL TESTS DONE\n"
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "guest.log"
             for mode in ("control", "cost", "policy-control", "policy"):
                 with self.subTest(mode=mode):
                     path.write_text(cost_log(mode) + end, "ascii")
-                    with redirect_stdout(io.StringIO()) as out:
-                        bench(mode, path)
-                    result = json.loads(out.getvalue())
+                    result = printed(bench, mode, path)
                     self.assertEqual(result["differences"]["B-A"]["ticks"],
                                      [100] * result["paired_rounds"])
                     self.assertEqual("kept_pages_idle" in result, mode == "policy")

@@ -86,11 +86,12 @@ report() {
 }
 
 timed() {
-    local cpu=$1 ram=$2 shift=$3 log=$4
+    local cpu=$1 ram=$2 shift=$3 log=$4 none=()
     shift 4
+    [[ " $* " == *' -monitor '* ]] || none=(-monitor none)
     rm -f "$log"
     "$qemu" -cpu "$cpu" -m "$ram" ${shift:+-icount "shift=$shift,sleep=off"} -rtc base=2026-01-15T12:00:00 \
-        -vga cirrus -display none -no-reboot -nic none -monitor none -serial none -debugcon "file:$log" "$@" -boot c &
+        -vga cirrus -display none -no-reboot -nic none "${none[@]}" -serial none -debugcon "file:$log" "$@" -boot c &
     pid=$!
 }
 until_line() {

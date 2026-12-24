@@ -7,6 +7,7 @@
  * C:\SMRTPROB.LOG and the emulator debug console (port E9h).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../../tests/lib/probe.h"
 #include <stddef.h>
 
 #define GET_VERSION 0x074080
@@ -31,34 +32,14 @@ struct reply {
 
 enum { IN_SIZE = 32, OUT_SIZE = 16 };
 
-static HANDLE log_file;
 static char line[400];
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(void)
-{
-    DWORD n;
-    WriteFile(log_file, line, (DWORD)lstrlenA(line), &n, NULL);
-    WriteFile(log_file, "\r\n", 2, &n, NULL);
-    FlushFileBuffers(log_file);
-    for (const char *s = line; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 static void dump(const char *what, const BYTE *b, int n)
 {
     int at = wsprintfA(line, "SP   %s", what);
     for (int i = 0; i < n; i++)
         at += wsprintfA(line + at, " %02x", b[i]);
-    note();
+    note(line);
 }
 
 /* The driver refuses a reply whose reserved fields are not zero on entry. */
@@ -70,7 +51,7 @@ static void version(HANDLE dev, DWORD room, BYTE fill)
     SetLastError(0);
     BOOL ok = DeviceIoControl(dev, GET_VERSION, NULL, 0, v, room, &got, NULL);
     wsprintfA(line, "SP version, room %lu, filled %02x: ok %d error %lu bytes %lu", room, fill, ok, ok ? 0 : GetLastError(), got);
-    note();
+    note(line);
     dump("block", v, 28);
 }
 
@@ -106,7 +87,7 @@ static void command(HANDLE dev, const char *what, DWORD code, BYTE cmd, BYTE fea
             used = i + 1;
     wsprintfA(line, "SP %s, drive %u, room %lu: ok %d error %lu bytes %lu, data to %lu sum %lx%s", what, drive, room, ok,
               err, got, used, sum, t > 1000 ? " SLOW" : "");
-    note();
+    note(line);
     dump("header", (BYTE *)&r, OUT_SIZE);
     dump("data", r.data, 24);
 }
@@ -114,11 +95,11 @@ static void command(HANDLE dev, const char *what, DWORD code, BYTE cmd, BYTE fea
 void WINAPI start(void)
 {
     HANDLE dev;
-    log_file = CreateFileA("C:\\SMRTPROB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    log_open("SMRTPROB", CREATE_ALWAYS);
     dev = CreateFileA("\\\\.\\SMARTVSD", 0, 0, NULL, CREATE_NEW, 0, NULL);
     wsprintfA(line, "SP open: %s, error %lu", dev == INVALID_HANDLE_VALUE ? "failed" : "ok",
               dev == INVALID_HANDLE_VALUE ? GetLastError() : 0);
-    note();
+    note(line);
     if (dev != INVALID_HANDLE_VALUE) {
         version(dev, 24, 0);
         version(dev, 23, 0);
@@ -143,7 +124,6 @@ void WINAPI start(void)
         CloseHandle(dev);
     }
     wsprintfA(line, "SMRTPROB: done");
-    note();
-    CloseHandle(log_file);
+    note(line);
     ExitProcess(0);
 }

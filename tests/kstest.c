@@ -14,38 +14,9 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <setupapi.h>
-
-static int check_no;
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[300];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "KSTEST: ");
-    wvsprintfA(b + 8, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d, error %d)", check_no, __LINE__, (int)GetLastError()); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
+#define TEST "KSTEST"
+#include "lib/test.h"
+#include "lib/ks.h"
 
 #define RATE 48000
 #define FRAME (RATE * 4 / 10)           /* 100 ms */
@@ -72,16 +43,6 @@ static void tone(short *b, DWORD hz)
         phase += step;
         b[i * 2] = b[i * 2 + 1] = v;
     }
-}
-
-static BOOL set_state(HANDLE pin, KSSTATE st)
-{
-    KSPROPERTY p;
-    p.Set = KSPROPSETID_Connection;
-    p.Id = KSPROPERTY_CONNECTION_STATE;
-    p.Flags = KSPROPERTY_TYPE_SET;
-    DWORD n;
-    return DeviceIoControl(pin, IOCTL_KS_PROPERTY, &p, sizeof p, &st, sizeof st, &n, NULL);
 }
 
 static void submit(HANDLE pin, int k, DWORD hz)

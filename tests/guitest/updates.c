@@ -30,19 +30,6 @@ static const char *name_of(HWND h)
     return h ? "?" : "0";
 }
 
-static void put_rect(const RECT *r) { P4("(%d,%d,%d,%d)", r->left, r->top, r->right, r->bottom); }
-
-static void put_region(HRGN g)
-{
-    static struct { RGNDATAHEADER h; RECT r[64]; } d;
-    if (!GetRegionData(g, sizeof d, (RGNDATA *)&d)) {
-        put("(?)");
-        return;
-    }
-    for (DWORD i = 0; i < d.h.nCount; i++)
-        put_rect(&d.r[i]);
-}
-
 static void put_clip(HDC dc)
 {
     RECT r = { 9, 9, 9, 9 };

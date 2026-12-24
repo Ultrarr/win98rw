@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * VCTEST and EXITVXD on a disposable boot. Only the parent can release
  * the child's VxD waits. No timer is allowed to post a semaphore. */
-#include <windows.h>
+#define TAG "VC"
+#include "lab.h"
 
 enum { LIMIT_MS = 6500 };
 #if defined(VC_SUSPEND)
@@ -16,37 +17,6 @@ static char ready_name[] = "VCREADY1";
 static char user_name[] = "VCUSER1";
 static HANDLE device, user;
 static DWORD input[3][2];
-static int live;
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD value)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("VC FAIL line=", line);
-    note("\r\n");
-    /* Avoid unloading a driver with a pending callback or live wait. */
-    while (live)
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static void select_round(DWORD round)
 {
@@ -58,24 +28,18 @@ static void select_round(DWORD round)
 static void open_device(void)
 {
     note("O");
-    device = CreateFileA("\\\\.\\C:\\EXITVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                         FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (device == INVALID_HANDLE_VALUE)
-        field(" open_error=", GetLastError());
-    REQUIRE(device != INVALID_HANDLE_VALUE);
-    live = 1;
+    device = open_vxd("\\\\.\\C:\\EXITVXD.VXD");
+    busy = 1;
 }
 
 static void command(DWORD code)
 {
-    DWORD n;
-    REQUIRE(DeviceIoControl(device, code, NULL, 0, NULL, 0, &n, NULL));
+    REQUIRE(call_vxd(device, code, NULL, 0));
 }
 
 static DWORD WINAPI worker(void *arg)
 {
-    DWORD n;
-    BOOL ok = DeviceIoControl(device, 2, arg, sizeof input[0], NULL, 0, &n, NULL);
+    BOOL ok = call_vxd(device, 2, arg, 2);
     note("X");
     REQUIRE(ok && SetEvent(user));
     return 1;
@@ -89,9 +53,7 @@ static void child(DWORD round)
     open_device();
     command(1);
     note("D");
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
-    REQUIRE(open_event);
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
     DWORD count = round == 3 || round == 4 ? 3 : 1;
     for (DWORD i = 0; i < count; i++) {
         HANDLE gate = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -126,13 +88,6 @@ static void observe(HANDLE process, const char *label, DWORD timeout)
     field(label, state);
     field(" code=", code);
     REQUIRE(ok && code == 77 && state == (timeout ? WAIT_OBJECT_0 : WAIT_TIMEOUT));
-}
-
-static HANDLE new_event(const char *name)
-{
-    HANDLE h = CreateEventA(NULL, TRUE, FALSE, name);
-    REQUIRE(h && GetLastError() != ERROR_ALREADY_EXISTS);
-    return h;
 }
 
 static void run(DWORD round)
@@ -226,7 +181,7 @@ static void run(DWORD round)
 #endif
     note("L");
     REQUIRE(CloseHandle(device));
-    live = 0;
+    busy = 0;
     note("K\r\n");
     REQUIRE(CloseHandle(pi.hThread) && CloseHandle(pi.hProcess));
     REQUIRE(CloseHandle(ready) && CloseHandle(user));

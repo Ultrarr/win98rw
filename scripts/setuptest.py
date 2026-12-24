@@ -24,12 +24,12 @@ import concurrent.futures
 import hashlib
 import os
 import re
-import shutil
-import socket
 import struct
 import subprocess
 import sys
 import time
+
+from qemulib import connect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADS, SPT = 16, 63
@@ -116,13 +116,7 @@ class Setup:
              '-monitor', f'unix:{mon},server,nowait', '-debugcon', f'file:{self.log}', '-drive',
              drive or f'if=ide,index=0,media=disk,format=raw,file={disk.path}', *medium, *extra],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(100):
-            try:
-                self.mon = socket.socket(socket.AF_UNIX)
-                self.mon.connect(mon)
-                break
-            except OSError:
-                time.sleep(0.1)
+        self.mon = connect(mon)
         self.seen = 0
 
     def command(self, c):

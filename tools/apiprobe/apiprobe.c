@@ -12,32 +12,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 #include "probe.h"
 #include "stubs.h"
 #include "apiref.h"
 
-static HANDLE log_file;
 static int check, same, known, bad;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 void __cdecl say(const char *fmt, ...)
 {
@@ -1145,7 +1125,7 @@ static void fot(HDC dc)
     DeleteFileA("C:\\APIP3.FOT");
 }
 
-static int has(const char *cmd, const char *opt)
+static int has_text(const char *cmd, const char *opt)
 {
     for (; *cmd; cmd++) {
         int i = 0;
@@ -1162,7 +1142,7 @@ static int group(const char *cmd, const char *name)
 {
     char opt[24];
     wsprintfA(opt, " /G:%s", name);
-    return !has(cmd, " /G:") || has(cmd, opt);
+    return !has_text(cmd, " /G:") || has_text(cmd, opt);
 }
 
 static LONG WINAPI crash(EXCEPTION_POINTERS *e)
@@ -1177,28 +1157,26 @@ void WINAPI start(void)
 {
     char me[MAX_PATH];
     const char *cmd = GetCommandLineA();
-    if (has(cmd, " /WAIT")) {
+    if (has_text(cmd, " /WAIT")) {
         Sleep(20000);
         ExitProcess(0);
     }
-    if (has(cmd, " /FATAL"))
+    if (has_text(cmd, " /FATAL"))
         fatal();
     for (int i = 0; i < 3; i++) {
         char opt[12];
         wsprintfA(opt, " /VICTIM%d", i);
-        if (has(cmd, opt))
+        if (has_text(cmd, opt))
             victim(i);
     }
-    if (has(cmd, " /ICONS"))
+    if (has_text(cmd, " /ICONS"))
         icons_child();
     GetModuleFileNameA(0, me, sizeof me);
     k32 = GetModuleHandleA("KERNEL32.DLL");
     gdi = GetModuleHandleA("GDI32.DLL");
-    check = has(cmd, " /C");
-    if (!has(cmd, " /T")) {
-        log_file = CreateFileA("C:\\APIPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = 0;
+    check = has_text(cmd, " /C");
+    if (!has_text(cmd, " /T")) {
+        log_open("APIPROBE", CREATE_ALWAYS);
     }
     HDC scr = CreateDCA("DISPLAY", 0, 0, 0), mem = CreateCompatibleDC(scr);
     HBITMAP bm = CreateCompatibleBitmap(scr, 160, 160);
@@ -1248,10 +1226,10 @@ void WINAPI start(void)
         for (const char *p = cmd; *p; p++)
             if (p[0] == ':' && p[1] == 'u' && p[2] == 's' && p[3] == 'e' && p[4] == 'r' && p[5] == ':')
                 only = p + 6;
-        user(me, only, has(cmd, " /P"));
+        user(me, only, has_text(cmd, " /P"));
     }
     if (group(cmd, "events"))
-        events(has(cmd, ":ao") ? "ao" : has(cmd, ":ai") ? "ai" : has(cmd, ":rules") ? "r" : "");
+        events(has_text(cmd, ":ao") ? "ao" : has_text(cmd, ":ai") ? "ai" : has_text(cmd, ":rules") ? "r" : "");
     if (group(cmd, "classes"))
         classes();
     if (group(cmd, "settings"))

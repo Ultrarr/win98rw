@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Signal, UART and last-close paths in one isolated LIFEVXD boot."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "life_check.py"))
+checker = load("life_check")
 check, main = checker["check"], checker["main"]
 
 SE = """VL r=1 ODWGBARXMJFLCUK exit=1
@@ -69,23 +65,19 @@ class VxdLife(unittest.TestCase):
         self.assertEqual([r["init"] for r in observed], [True] * 5 + [False] * 2)
         with TemporaryDirectory() as tmp:
             log, ref = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            log.write_bytes(rw.encode("ascii"))
-            ref.write_bytes(se.encode("ascii"))
+            save(log, rw)
+            save(ref, se)
             args = ["rw", str(log), "--reference", str(ref), "--residency"]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             self.assertTrue(result["reference"]["exact_order_match"])
             self.assertEqual([r["session"] for r in result["rounds"]], [1, 1, 1, 1, 1, 2, 3])
-            log.write_bytes(residency_pair(True)[0].encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(args + ["--retry-unload"])
-            result = json.loads(out.getvalue())
+            save(log, residency_pair(True)[0])
+            result = printed(main, args + ["--retry-unload"])
             self.assertTrue(all(r["init"] and r["session"] == 1 for r in result["rounds"]))
             self.assertEqual(result["reference"]["traces"][5], "PO2DWGSETRC")
             self.assertEqual([r["round"] for r in result["reference"]["differences"]], [5, 6, 7])
-            log.write_bytes(rw.encode("ascii"))
-            ref.write_bytes(SE.encode("ascii"))
+            save(log, rw)
+            save(ref, SE)
             with self.assertRaisesRegex(SystemExit, "VL FAIL se"):
                 main(args)
 
@@ -109,23 +101,19 @@ class VxdLife(unittest.TestCase):
     def test_reference(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot().encode("ascii"))
-            se.write_bytes(SE.encode("ascii"))
+            save(rw, boot())
+            save(se, SE)
             args = ["rw", str(rw), "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             self.assertEqual(result["rounds"][2]["irq"], 4)
             self.assertEqual(result["rounds"][4]["close"], 1)
             self.assertEqual(result["rounds"][5]["child"], 42)
             self.assertTrue(result["reference"]["exact_order_match"])
             self.assertEqual(result["reference"]["differences"], [])
-            rw.write_bytes(boot(True).replace("BARXM", "BRXAM").encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(args + ["--preemptible", "--retry-unload"])
-            ref = json.loads(out.getvalue())["reference"]
+            save(rw, boot(True).replace("BARXM", "BRXAM"))
+            ref = printed(main, args + ["--preemptible", "--retry-unload"])["reference"]
             self.assertEqual([r["round"] for r in ref["differences"]], [1, 5, 6, 7])
-            rw.write_bytes(boot().encode("ascii"))
+            save(rw, boot())
             with self.assertRaisesRegex(SystemExit, "different boot"):
                 main(["rw", str(rw), "--reference", str(rw)])
             se.write_bytes(rw.read_bytes())

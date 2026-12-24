@@ -7,47 +7,15 @@
  * window that is not disabled", where each says why. DLGTEST.EXE
  * (ALONE) is only this, for Windows 98 too; it prints every text. */
 #include "guitest.h"
+#include "words.h"
 
-static char out[2048];
 static int on;
 
-static void put(const char *s)
-{
-    if (len(out) + len(s) + 2 < (int)sizeof out) {
-        lstrcatA(out, s);
-        lstrcatA(out, " ");
-    }
-}
-
-static void num(const char *name, long v)
-{
-    char b[64];
-    wsprintfA(b, "%s=%lX", name, v);
-    put(b);
-}
-
-static int bad;
 static int other_font;      /* the menu font is not the one SE's sizes were taken with */
 
 static void is(int n, const char *name, const char *want)
 {
-    int l = len(out);
-    if (l)
-        out[l - 1] = 0;                 /* the space after the last word */
-#ifdef ALONE
-    note(name);
-    note(out);
-    (void)want;
-    (void)n;
-#else
-    if (!other_font && !same(out, want)) {
-        bad = n;
-        note(name);
-        note(out);
-        note(want);
-    }
-#endif
-    out[0] = 0;
+    line_is(n, name, other_font ? out : want);
 }
 
 static const struct { UINT m; const char *s; } names[] = {
@@ -1197,28 +1165,7 @@ void test_dialogs(void)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-int len(const char *s) { return lstrlenA(s); }
-int same(const char *a, const char *b) { return !lstrcmpA(a, b); }
-void note(const char *what) { say("DLGTEST: "); say(what); say("\r\n"); }
-/* the checks go on: every text is printed */
-void fail(int n, const char *what) { say("DLGTEST: differs: "); say(what); say("\r\n"); }
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
-void WINAPI start(void)
-{
-    test_dialogs();
-    note("done");
-    ExitProcess(0);
-}
+#define ALONE_GOES_ON
+#include "alone.h"
+ALONE_MAIN("DLGTEST", test_dialogs())
 #endif

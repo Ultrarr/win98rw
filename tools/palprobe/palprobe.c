@@ -34,39 +34,12 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
-static HANDLE log_file;
 static HWND win;
 static char line[400];
 static IDirectDraw *dd;
 static IDirectDrawSurface *prim;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    OutputDebugStringA(s);
-    OutputDebugStringA("\n");
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
 
 /* DirectDraw palette entry k: a colour no other entry has */
 static COLORREF colour(int k)
@@ -165,7 +138,6 @@ static void done_primary(void)
         IDirectDrawSurface_Release(prim);
     prim = NULL;
 }
-
 
 /* /D: colour matching on the 8-bit desktop */
 static PALETTEENTRY sp_e[256];
@@ -657,11 +629,8 @@ void __stdcall start(void)
             rmode = 1;
     }
     if (!t) {
-        log_file = CreateFileA("C:\\PALPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+        if (!log_open("PALPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
         Sleep(2500);
     }
     note("PALPROBE: start");

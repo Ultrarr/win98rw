@@ -19,24 +19,10 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static char drv = 'D';
 static char line[512];
-
-static void note(const char *s)
-{
-    DWORD n;
-    HANDLE f = CreateFileA("C:\\CDSWAP.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) {
-        SetFilePointer(f, 0, NULL, FILE_END);
-        WriteFile(f, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(f, "\r\n", 2, &n, NULL);
-        CloseHandle(f);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 #define NOTE(...) (wsprintfA(line, __VA_ARGS__), note(line))
 
@@ -319,6 +305,7 @@ void __stdcall start(void)
 {
     char arg[64] = "";
     DWORD got = 0;
+    log_open("CDSWAP", OPEN_ALWAYS);
     HANDLE h = CreateFileA("C:\\CDSWAP.ARG", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (h != INVALID_HANDLE_VALUE) {
         ReadFile(h, arg, sizeof arg - 1, &got, NULL);

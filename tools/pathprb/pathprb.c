@@ -10,80 +10,23 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#define CASE_TEXT 16384
+#include "../../tests/lib/cases.h"
 
 #define N 40
 #define DEAD 0xdeadbeef
 
 #include "pathref.h"
 
-static HANDLE log_file;
-static int all, check, same, known, bad;
-static char text[16384];
-static int len;
 static HDC dc;
 static HBITMAP dib_;
 static DWORD *px;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    char *p = d;
-    const char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static DWORD crc(DWORD c, const void *data, int n)
-{
-    const BYTE *p = data;
-    while (n--) {
-        c ^= *p++;
-        for (int i = 0; i < 8; i++)
-            c = c >> 1 ^ (c & 1 ? 0xEDB88320 : 0);
-    }
-    return c;
-}
-
-/* adds to the case's text */
-static void say(const char *f, ...)
-{
-    char t[512];
-    va_list a;
-    va_start(a, f);
-    wvsprintfA(t, f, a);
-    va_end(a);
-    int n = lstrlenA(t);
-    if (len + n < (int)sizeof text - 1) {
-        lstrcpyA(text + len, t);
-        len += n;
-    }
-}
 
 /* the end of a case */
 static void end(const char *name)
 {
     static char line[sizeof text + 80];
-    DWORD c = ~crc(0xFFFFFFFF, text, len);
+    DWORD c = crc32(text, len);
     wsprintfA(line, "PATH %s %08lx", name, c);
     lstrcatA(line, text);
     note(line);
@@ -155,7 +98,7 @@ static void picture(void)
     if (!ink)
         say(" blank");
     else
-        say(" ink=%d:%08lx", ink, ~crc(0xFFFFFFFF, px, N * N * 4));
+        say(" ink=%d:%08lx", ink, crc32(px, N * N * 4));
     if (all && ink)
         for (int y = 0; y < N; y++) {
             char row[N + 2];
@@ -1104,19 +1047,8 @@ static void pies(void)
 
 void __stdcall start(void)
 {
-    int port = 0;
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (*p == '/') {
-            if (p[1] == 'A') all = 1;
-            if (p[1] == 'C') check = 1;
-            if (p[1] == 'T') port = 1;
-        }
-    if (!port) {                    /* WIN.INI's run= passes no switches */
-        all = 1;
-        log_file = CreateFileA("C:\\PATHPRB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = NULL;
-    }
+    if (!case_switches("PATHPRB", CREATE_ALWAYS))
+        all = 1;                    /* WIN.INI's run= passes no switches */
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -1138,15 +1070,5 @@ void __stdcall start(void)
     SelectObject(dc, old);
     DeleteObject(dib_);
     DeleteDC(dc);
-    if (check) {
-        if (same + known + bad != sizeof refs / sizeof refs[0])
-            bad++;                  /* cases are missing */
-        wsprintfA(text, "PATHPRB: %d as Windows 98, %d known differences, %d changed", same, known, bad);
-        note(text);
-        note(bad ? "PATHPRB: FAIL" : "PATHPRB: PASS");
-    }
-    note("PATHPRB: done");
-    if (log_file)
-        CloseHandle(log_file);
-    ExitProcess(bad != 0);
+    cases_end("PATHPRB", same + known + bad == sizeof refs / sizeof refs[0]);
 }

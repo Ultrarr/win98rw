@@ -2,11 +2,7 @@
 /* Run the same pair on SE and win98rw. No test DLL in this process. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-static void emit(const char *s)
-{
-    while (*s) __asm__ volatile ("outb %0,$0xe9"::"a"(*s++));
-}
-
+#include "../../tests/lib/guest.h"
 static DWORD child(char *cmd, const char *path)
 {
     STARTUPINFOA si = {.cb = sizeof si};
@@ -24,12 +20,12 @@ static DWORD child(char *cmd, const char *path)
     if (h != INVALID_HANDLE_VALUE) {
         while (ReadFile(h, buf, sizeof buf - 1, &n, NULL) && n) {
             buf[n] = 0;
-            emit(buf);
+            debug_out(buf);
         }
         CloseHandle(h);
     }
     wsprintfA(buf, "O9REPORT child=%lu\r\n", rc);
-    emit(buf);
+    debug_out(buf);
     return rc;
 }
 
@@ -37,12 +33,12 @@ void WINAPI start(void)
 {
     char f[] = "C:\\LDOWNER.EXE /F", c[] = "C:\\LDOWNER.EXE /C";
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
-    emit("O9REPORT forced\r\n");
+    debug_out("O9REPORT forced\r\n");
     DWORD code = child(f, "C:\\O9STOP.LOG");
     if (!code) {
-        emit("O9REPORT fresh\r\n");
+        debug_out("O9REPORT fresh\r\n");
         code = child(c, "C:\\O9CLEAN.LOG");
     }
-    emit("O9REPORT done\r\n");
+    debug_out("O9REPORT done\r\n");
     ExitProcess(code);
 }

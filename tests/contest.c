@@ -7,36 +7,10 @@
  * With /T the output also goes to the QEMU debug console (port E9h).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "CONTEST"
+#include "lib/say.h"
 
-static int testmode;
 static HANDLE out, in;
-
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
-
-static void dbgout(const char *s)
-{
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    dbgout(s);
-}
-
-static void fail(int n, const char *what)
-{
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
-    say("CONTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
 
 static int same(const char *a, const char *b, int n)
 {
@@ -101,10 +75,7 @@ void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     in = GetStdHandle(STD_INPUT_HANDLE);
-    const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
+    testmode = has(GetCommandLineA(), 't');
     say("CONTEST: Win32 console\r\n");
 
     DWORD m;
@@ -358,11 +329,11 @@ void __stdcall start(void)
             }
             row[x] = '\n';
             row[x + 1] = 0;
-            dbgout(row);
+            debug_out(row);
         }
         char sb[16] = "sent ";
         sb[5] = (char)('0' + sent / 10); sb[6] = (char)('0' + sent % 10); sb[7] = '\n'; sb[8] = 0;
-        dbgout(sb);
+        debug_out(sb);
         fail(49, "typed command in the DOS VM did not run");
     }
     if (!gone)

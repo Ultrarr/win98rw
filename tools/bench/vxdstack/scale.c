@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * G10c queue growth on a disposable 486 boot. The driver and the Win32
  * handles independently identify the waiter that consumed each token. */
-#include <windows.h>
+#define TAG "VQS"
+#include "lab.h"
 
 enum { N = 40, REFUSE = 0xFFFF, LIMIT_MS = 6500 };
 _Static_assert(N <= MAXIMUM_WAIT_OBJECTS, "one wait set");
@@ -14,49 +15,16 @@ struct waiter {
 };
 static struct waiter waiters[N];
 static HANDLE control, shared;
-static int armed;
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void number(DWORD n)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + n % 10;
-    } while ((n /= 10));
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    note("VQS FAIL line=");
-    number(line);
-    note("\r\n");
-    /* Keep the VxD loaded if a gate or a caller might still be live. */
-    while (armed)
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static void command(DWORD code)
 {
-    DWORD n;
-    REQUIRE(DeviceIoControl(control, code, NULL, 0, NULL, 0, &n, NULL) && !n);
+    REQUIRE(call_vxd(control, code, NULL, 0));
 }
 
 static void verify(DWORD joined, DWORD posts, DWORD last)
 {
     struct report r;
-    DWORD n = 0;
-    REQUIRE(DeviceIoControl(control, 4, NULL, 0, &r, sizeof r, &n, NULL) && n == sizeof r);
+    read_counts(control, 4, &r, sizeof r);
     REQUIRE(r.attempts == joined && r.joins == joined && r.gates == joined);
     REQUIRE(r.signals == posts && r.returns == posts && r.last == last);
 }
@@ -103,7 +71,7 @@ static void run(DWORD round)
     HANDLE pending[N];
     DWORD order[N], expected[N], count = 0, rejected = 0;
     command(1);
-    armed = 1;
+    busy = 1;
     verify(0, 0, 0);
     for (DWORD i = 0; i < N; i++) {
         struct waiter *w = &waiters[i];
@@ -147,7 +115,7 @@ static void run(DWORD round)
         pending[k] = pending[left - 1];
     }
     command(5);
-    armed = 0;
+    busy = 0;
     for (DWORD i = 0; i < N; i++)
         REQUIRE(CloseHandle(waiters[i].thread));
     note("VQS r="); number(round);
@@ -167,14 +135,9 @@ static void run(DWORD round)
 
 void WINAPI start(void)
 {
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
-    REQUIRE(open_event);
-    control = CreateFileA("\\\\.\\C:\\SCALEVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                          FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(control != INVALID_HANDLE_VALUE);
-    shared = CreateFileA("\\\\.\\SCALEVXD", 0, 0, NULL, OPEN_EXISTING, 0, NULL);
-    REQUIRE(shared != INVALID_HANDLE_VALUE);
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
+    control = open_vxd("\\\\.\\C:\\SCALEVXD.VXD");
+    shared = open_vxd("\\\\.\\SCALEVXD");
     for (DWORD i = 0; i < N; i++) {
         waiters[i].id = i + 1;
         waiters[i].gate = CreateEventA(NULL, FALSE, FALSE, NULL);

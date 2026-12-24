@@ -10,34 +10,13 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 /* the interface IDs, here so that the probe needs no dxguid library */
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
 static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
 
-static HANDLE log_file;
 static char line[200];
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 static void show1(const char *what, IDirectDrawSurface *s)
 {
@@ -173,15 +152,8 @@ static void run(void)
 
 void __stdcall start(void)
 {
-    log_file = CreateFileA("C:\\LOCKPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-    if (log_file == INVALID_HANDLE_VALUE)
-        log_file = NULL;
-    else
-        SetFilePointer(log_file, 0, NULL, FILE_END);
+    log_open("LOCKPROBE", OPEN_ALWAYS);
     run();
     note("LOCKPROBE: done");
-    if (log_file)
-        CloseHandle(log_file);
     ExitProcess(0);
 }

@@ -29,7 +29,6 @@ static const char *edit_text;           /* put into the edit box at LVN_BEGINLAB
 #define L(m, w, l) SendMessageA(lv, m, (WPARAM)(w), (LPARAM)(l))
 #define N(a) ((int)(sizeof a / sizeof *a))
 
-static void put_rc(const RECT *r) { P4("(%d,%d,%d,%d)", r->left, r->top, r->right, r->bottom); }
 
 static void put_lvitem(const LVITEMA *t)
 {
@@ -146,7 +145,7 @@ static LRESULT CALLBACK par_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         DRAWITEMSTRUCT *d = (DRAWITEMSTRUCT *)lp;
         P4(" <drawitem %d type%d a%x s%x", d->itemID, d->CtlType, d->itemAction, d->itemState);
         P1(" p%d", d->itemData);
-        put_rc(&d->rcItem);
+        put_rect(&d->rcItem);
         put(">");
     }
     return DefWindowProcA(h, m, wp, lp);
@@ -305,7 +304,7 @@ static void put_rects(int i)
         RECT r = { k, -9, -9, -9 };
         if (L(LVM_GETITEMRECT, i, &r)) {
             put(nm[k]);
-            put_rc(&r);
+            put_rect(&r);
         } else
             put("no");
     }
@@ -319,7 +318,7 @@ static void put_view_info(void)
     POINT p = { -99, -99 };
     UpdateWindow(lv);           /* the view's size is worked out when it is painted */
     P1(" view=%d", L(LVM_GETVIEWRECT, 0, &r));
-    put_rc(&r);
+    put_rect(&r);
     P1(" origin=%d", L(LVM_GETORIGIN, 0, &p));
     P2("(%d,%d)", p.x, p.y);
     P2(" page %d top %d", L(LVM_GETCOUNTPERPAGE, 0, 0), L(LVM_GETTOPINDEX, 0, 0));
@@ -351,7 +350,7 @@ static void put_header(void)
     GetWindowRect(hd, &r);
     MapWindowPoints(NULL, lv, (POINT *)&r, 2);
     P2(" header %x id %d", GetWindowLongA(hd, GWL_STYLE), GetDlgCtrlID(hd));
-    put_rc(&r);
+    put_rect(&r);
 }
 static const DWORD views[4] = { LVS_ICON, LVS_SMALLICON, LVS_LIST, LVS_REPORT };
 
@@ -359,7 +358,7 @@ static void put_bounds(int i)
 {
     RECT r = { LVIR_BOUNDS, 0, 0, 0 };
     L(LVM_GETITEMRECT, i, &r);
-    put_rc(&r);
+    put_rect(&r);
 }
 
 static void lists_new(void)
@@ -666,7 +665,7 @@ static void lists_borders(void)
                 P4("borders %d: %x %x %d:", v, b[k].style, b[k].ex, size);
                 RECT r;
                 GetClientRect(lv, &r);
-                put_rc(&r);
+                put_rect(&r);
                 put_scroll();
                 P1(" page %d", L(LVM_GETCOUNTPERPAGE, 0, 0));
                 L(LVM_SCROLL, 500, 500);
@@ -733,13 +732,13 @@ static void lists_columns(void)
             RECT r = { k, s, -9, -9 };
             if (k == 3 && s > 0) continue;
             P4(" sub %d.%d %d", s, k, L(LVM_GETSUBITEMRECT, 1, &r), 0);
-            put_rc(&r);
+            put_rect(&r);
         }
     end_rec();
     for (int i = -2; i < 8; i++) {
         RECT r = { 0, 1, -9, -9 };
         P2(" item %d %d", i, L(LVM_GETSUBITEMRECT, i, &r));
-        if (i >= -1) put_rc(&r);
+        if (i >= -1) put_rect(&r);
     }
     end_rec();
     P1("subitems with check boxes %d", L(LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_CHECKBOXES | LVS_EX_SUBITEMIMAGES));
@@ -747,7 +746,7 @@ static void lists_columns(void)
         for (int k = 0; k < 3; k++) {
             RECT r = { k, s, -9, -9 };
             P4(" sub %d.%d %d", s, k, L(LVM_GETSUBITEMRECT, 1, &r), 0);
-            put_rc(&r);
+            put_rect(&r);
         }
     put_rects(1);
     end_rec();
@@ -1249,7 +1248,7 @@ static void lists_labels(void)
                     MapWindowPoints(NULL, lv, (POINT *)&r, 2);
                     P4(" style %x ex %x id %d limit %d", GetWindowLongA(ed, GWL_STYLE) & ~WS_BORDER, GetWindowLongA(ed, GWL_EXSTYLE), GetDlgCtrlID(ed),
                        SendMessageA(ed, EM_GETLIMITTEXT, 0, 0));
-                    put_rc(&r);
+                    put_rect(&r);
                     P2(" sel %x first %d", SendMessageA(ed, EM_GETSEL, 0, 0), GetWindow(lv, GW_CHILD) == ed);
                     P2(" focus %d font %d", GetFocus() == ed, SendMessageA(ed, WM_GETFONT, 0, 0) == (LRESULT)font());
                     GetWindowTextA(ed, b, 60);
@@ -1288,7 +1287,7 @@ static void lists_labels(void)
                 SetWindowTextA(ed, ws[k]);
                 GetWindowRect(ed, &r);
                 MapWindowPoints(NULL, lv, (POINT *)&r, 2);
-                put_rc(&r);
+                put_rect(&r);
             }
         }
         P1(" item deleted %d", L(LVM_DELETEITEM, 2, 0));

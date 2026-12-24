@@ -42,48 +42,18 @@
 #include <ddraw.h>
 #include <dinput.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
-static HANDLE log_file;
 static HWND win;
 static IDirectDraw7 *dd;
 static int sw, sh;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 static void say(const char *what, HRESULT hr)
 {
     char s[200];
     wsprintfA(s, "SCRPROBE: %s: %08lx", what, (unsigned long)hr);
     note(s);
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
 }
 
 static void settle(int ms)
@@ -758,14 +728,6 @@ static void part_alone(void)
     }
 }
 
-static int has(const char *c, char k)
-{
-    for (; *c; c++)
-        if ((*c == '/' || *c == '-') && (c[1] | 32) == k)
-            return 1;
-    return 0;
-}
-
 void __stdcall start_(void) __asm__("_start@0");
 void __stdcall start_(void)
 {
@@ -789,9 +751,7 @@ void __stdcall start_(void)
             c = arg;
     }
     if (!has(c, 't')) {
-        log_file = CreateFileA("C:\\SCRPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = NULL;
+        log_open("SCRPROBE", CREATE_ALWAYS);
     }
     int all = !has(c, 'p') && !has(c, 'c') && !has(c, 'b') && !has(c, 's') && !has(c, 'k') && !has(c, 'd') && !has(c, 'a');
     WNDCLASSA wc = { 0 };

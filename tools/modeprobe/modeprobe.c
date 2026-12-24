@@ -14,39 +14,11 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
-static HANDLE log_file;
 static HWND win;
 static char line[320];
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
 
 /* ------------------------------------------------------------ registry */
 
@@ -289,26 +261,15 @@ static void dd_switch(IDirectDraw2 *d2)
 
 /* ---------------------------------------------------------------- start */
 
-static int has(const char *cmd, const char *sw)
-{
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == ' ' && p[1] == '/' && (p[2] | 0x20) == sw[0] && (!p[3] || p[3] == ' '))
-            return 1;
-    return 0;
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    int debug = has(cmd, "t"), gsw = has(cmd, "s"), dsw = has(cmd, "x");
+    int debug = has(cmd, 't'), gsw = has(cmd, 's'), dsw = has(cmd, 'x');
     if (!debug && !gsw && !dsw)
         gsw = dsw = 1;
     if (!debug) {
-        log_file = CreateFileA("C:\\MODEPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+        if (!log_open("MODEPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
         Sleep(2500);
     }
     note("MODEPROBE: start");

@@ -4,7 +4,8 @@
  * that is still armed while the driver is opened again, and posts that
  * come very late or never. tail_run.py slows the disk down between
  * "[slow]" and "[fast]". */
-#include <windows.h>
+#define TAG "VT"
+#include "lab.h"
 
 enum { LIMIT_MS = 15000, IO_BYTES = 65536, SLOW_MS = 100 };
 #ifndef VT_FIRST
@@ -22,37 +23,6 @@ static HANDLE device = INVALID_HANDLE_VALUE;
 static HANDLE file;
 static BYTE *view, buffer[IO_BYTES];
 static DWORD file_size;
-static int live;
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD value)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("VT FAIL line=", line);
-    field(" error=", GetLastError());
-    note("\r\n");
-    while (live)                    /* never unload a driver with a live wait */
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static const char *event_name(const char *kind, DWORD round, DWORD n)
 {
@@ -62,11 +32,9 @@ static const char *event_name(const char *kind, DWORD round, DWORD n)
     return name;
 }
 
-static HANDLE new_event(const char *kind, DWORD round, DWORD n)
+static HANDLE own_event(const char *kind, DWORD round, DWORD n)
 {
-    HANDLE h = CreateEventA(NULL, TRUE, FALSE, event_name(kind, round, n));
-    REQUIRE(h && GetLastError() != ERROR_ALREADY_EXISTS);
-    return h;
+    return new_event(event_name(kind, round, n));
 }
 
 static HANDLE open_event(const char *kind, DWORD round, DWORD n)
@@ -81,32 +49,29 @@ static HANDLE open_event(const char *kind, DWORD round, DWORD n)
 static void open_device(void)
 {
     note("O");
-    device = CreateFileA("\\\\.\\C:\\TAILVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                         FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(device != INVALID_HANDLE_VALUE);
-    live = 1;
+    device = open_vxd("\\\\.\\C:\\TAILVXD.VXD");
+    busy = 1;
 }
 
 static void close_device(void)
 {
     note("L");
     REQUIRE(CloseHandle(device));
-    live = 0;
+    busy = 0;
     note("K");
 }
 
 static void command(DWORD code, DWORD sem, DWORD ms)
 {
-    DWORD n, input[2] = { sem, ms };
-    REQUIRE(DeviceIoControl(device, code, code == 1 ? NULL : input, code == 1 ? 0 : sizeof input,
-                            NULL, 0, &n, NULL));
+    DWORD input[2] = { sem, ms };
+    REQUIRE(call_vxd(device, code, code == 1 ? NULL : input, code == 1 ? 0 : 2));
 }
 static void post(DWORD sem) { command(3, sem, 0); }
 
 static DWORD WINAPI worker(void *p)
 {
-    DWORD n, *input = p, id = input[0];
-    BOOL ok = DeviceIoControl(device, 2, input, 4 * sizeof *input, NULL, 0, &n, NULL);
+    DWORD *input = p, id = input[0];
+    BOOL ok = call_vxd(device, 2, input, 4);
     field("X", id);
     InterlockedIncrement((LONG *)&shared->returns);
     REQUIRE(ok);
@@ -118,13 +83,12 @@ static HANDLE block(DWORD id, DWORD sem, DWORD post_ms, int prio)
 {
     static DWORD input[4];
     HANDLE gate = CreateEventA(NULL, FALSE, FALSE, NULL);
-    DWORD (WINAPI *open_vxd)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
-    REQUIRE(gate && open_vxd);
+    DWORD (WINAPI *vxd_handle)(HANDLE) = event_opener();
+    REQUIRE(gate);
     open_device();
     command(1, 0, 0);
     input[0] = id;
-    input[1] = open_vxd(gate);
+    input[1] = vxd_handle(gate);
     input[2] = sem;
     input[3] = post_ms;
     REQUIRE(input[1]);
@@ -211,7 +175,7 @@ static void launch(struct target *t, DWORD round, DWORD n, DWORD code)
     STARTUPINFOA si = {0};
     PROCESS_INFORMATION pi;
     si.cb = sizeof si;
-    t->ready = new_event("R", round, n);
+    t->ready = own_event("R", round, n);
     t->code = code;
     note("Y");
     REQUIRE(CreateProcessA(path, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi));
@@ -385,7 +349,7 @@ static void run(DWORD round)
         finish(&a);
         close_device();
     } else if (round == SELF) {
-        HANDLE go = new_event("G", round, 0);
+        HANDLE go = own_event("G", round, 0);
         open_device();
         launch(&a, round, 0, 42);
         REQUIRE(SetEvent(go));
@@ -398,10 +362,10 @@ static void run(DWORD round)
         close_device();
         REQUIRE(CloseHandle(go));
     } else if (round == ORPHAN) {
-        HANDLE go = new_event("G", round, 0);
+        HANDLE go = own_event("G", round, 0);
         launch(&a, round, 0, 5);
         b.code = 77;
-        b.ready = new_event("Q", round, 0);
+        b.ready = own_event("Q", round, 0);
         b.process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION, FALSE, shared->pid);
         REQUIRE(b.process);
         REQUIRE(SetEvent(go));

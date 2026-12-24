@@ -5,22 +5,11 @@
 #
 #   scripts/fatvol.sh LOGDIR [CPU] [RAM] [CASE...]
 #
-# A CASE is FAT-DRIVER: 12, 16 or 32, and kfs (the kernel's own file
-# system) or fsd (the FAT file system driver through IFSMgr and IOS).
-# Without cases: FAT12 and FAT32 with both, up to four at once. With
-# VFAT=path/of/VFAT.VXD the fsd cases use Windows 98's driver, and with
-# IOSUBSYS="files" the disk drivers named (docs/cleanroom/fatfsd.md).
-# B is the build to test. Prints a line per case; 0 if all passed.
+# The CASEs, VFAT= and IOSUBSYS= are explained in scripts/fatcase.sh. Without
+# cases: FAT12 and FAT32 with both drivers. Prints a line per case; 0 if all passed.
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -u
-root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-source "$root/scripts/cpu.sh"
-qemu=${QEMU:-qemu-system-i386}
-logs=$1 cpu=${2:-pentium,mmx=on} ram=${3:-32}
-shift $(( $# < 3 ? $# : 3 ))
-cases=("$@")
-(( $# )) || cases=(12-kfs 12-fsd 32-kfs 32-fsd)
-mkdir -p "$logs"
+source "$(dirname -- "$0")/fatcase.sh"
 
 # one partition at sector 63: 12 MiB of FAT12, 64 of FAT16, 40 of FAT32
 mkdata() {
@@ -50,79 +39,35 @@ PY
         $(( ($(stat -c %s "$img") / 512 - 63) / 2 )) > /dev/null
 }
 
-run_case() (
-    set -e
-    fat=${1%-*} driver=${1#*-}
-    dir=$(mktemp -d "$logs/fatvol.XXXXXX")
-    trap 'rm -rf "$dir"' EXIT
-    c="$dir/boot.img" d="$dir/data.img"
-    cp "$b/usb.img" "$c"
+run_case() {
+    local fat=$1 driver=$2 d=$dir/data.img mode tests
     mkdata "$d" "$fat"
-    mcopy -o -i "$c@@32256" "$b/FATDOS.COM" "$b/FATW32.EXE" "$b/FATVOL.EXE" ::/
-    vxd=
-    if [[ $driver == fsd && -n ${VFAT:-} ]]; then
-        mcopy -o -i "$c@@32256" "$VFAT" ::/VFAT.VXD
-        vxd=' VFAT.VXD'
-    fi
-    if [[ -n ${IOSUBSYS:-} ]]; then
-        mmd -D s -i "$c@@32256" ::/SYSTEM ::/SYSTEM/IOSUBSYS < /dev/null || true
-        # shellcheck disable=SC2086
-        mcopy -o -i "$c@@32256" $IOSUBSYS ::/SYSTEM/IOSUBSYS/
-    fi
+    case_disk "$driver" "$b/FATDOS.COM" "$b/FATW32.EXE" "$b/FATVOL.EXE"
     for mode in write read; do
+        tests=('FATDOS /T' 'W32RUN FATW32 /T' 'FATDOS /T R' 'FATDOS /T F' 'W32RUN FATVOL /T D: W')
+        [[ $mode == write ]] || tests=('FATDOS /T R' 'W32RUN FATW32 /T R' 'W32RUN FATVOL /T D: R')
+        case_autoexec "${tests[@]}"
+        log=$logs/fatvol-${cpu%%,*}-$fat-$driver-$mode.log rc=0 ok=1
+        boot 150 "$cpu" "$ram" "$log" -drive "$snap,file=$c,index=0" -drive "$ide,file=$d,index=1" || rc=$?
         {
-            printf '@ECHO OFF\r\n'
-            [[ $driver == kfs ]] || printf 'SET W98RW_FATFSD=D\r\n'
-            printf 'W98RW /T%s\r\n' "$vxd"
-            if [[ $mode == write ]]; then
-                printf '%s\r\n' 'FATDOS /T' 'W32RUN FATW32 /T' 'FATDOS /T R' 'FATDOS /T F' 'W32RUN FATVOL /T D: W'
+            [[ $rc == 1 ]] || miss "QEMU ended with $rc"
+            has 'FATDOS: PASS' 'ALL TESTS DONE'
+            if [[ $driver == kfs ]]; then
+                has "kfs: D: is FAT$fat on ata1"
             else
-                printf '%s\r\n' 'FATDOS /T R' 'W32RUN FATW32 /T R' 'W32RUN FATVOL /T D: R'
+                has "kfs: D: FAT$fat on ata1 at sector 63 is left to a file system driver"
+                [[ -n $vxd ]] || has "fatfsd: D: FAT$fat through IOS"
             fi
-            printf 'DONE\r\n'
-        } > "$dir/AUTOEXEC.BAT"
-        mcopy -o -i "$c@@32256" "$dir/AUTOEXEC.BAT" ::/
-        log="$logs/fatvol-${cpu%%,*}-$fat-$driver-$mode.log"
-        rc=0
-        timeout 150 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none -monitor none \
-            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-            -drive "file=$c,format=raw,if=ide,index=0,snapshot=on" \
-            -drive "file=$d,format=raw,if=ide,index=1" -boot c || rc=$?
-        [[ $rc == 1 ]] || { echo "fatvol: QEMU ended with $rc" >> "$log"; exit 1; }
-        want=("FATDOS: PASS" "ALL TESTS DONE")
-        if [[ $driver == kfs ]]; then
-            want+=("kfs: D: is FAT$fat on ata1")
-        else
-            want+=("kfs: D: FAT$fat on ata1 at sector 63 is left to a file system driver")
-            [[ -n $vxd ]] || want+=("fatfsd: D: FAT$fat through IOS")
-        fi
-        if [[ $mode == write ]]; then
-            want+=("FATW32: PASS" "FATDOS: FULL PASS" "FATVOL: WRITE PASS")
-        else
-            want+=("FATW32: REMOUNT PASS" "FATVOL: REMOUNT PASS")
-        fi
-        for w in "${want[@]}"; do
-            grep -qF "$w" "$log" || { echo "fatvol: missing: $w" >> "$log"; exit 1; }
-        done
+            if [[ $mode == write ]]; then
+                has 'FATW32: PASS' 'FATDOS: FULL PASS' 'FATVOL: WRITE PASS'
+            else
+                has 'FATW32: REMOUNT PASS' 'FATVOL: REMOUNT PASS'
+            fi
+        } > "$dir/missing"
+        cat "$dir/missing" >> "$log"
+        (( ok )) || return 1
         dd if="$d" of="$dir/part.img" bs=512 skip=63 conv=sparse status=none
-        fsck.fat -n "$dir/part.img" >> "$log" 2>&1
+        fsck.fat -n "$dir/part.img" >> "$log" 2>&1 || return 1
     done
-)
-
-pids=() fail=0
-for i in "${!cases[@]}"; do
-    (( i < 4 )) || wait "${pids[i - 4]}" || true
-    ( run_case "${cases[i]}"; echo $? > "$logs/.fatvol-${cases[i]}" ) &
-    pids+=($!)
-done
-wait
-for t in "${cases[@]}"; do
-    if [[ $(cat "$logs/.fatvol-$t") == 0 ]]; then
-        echo "fatvol: FAT$t passed"
-    else
-        echo "fatvol: FAT$t FAILED"
-        fail=1
-    fi
-    rm -f "$logs/.fatvol-$t"
-done
-exit $fail
+}
+run_cases fatvol 12-kfs 12-fsd 32-kfs 32-fsd

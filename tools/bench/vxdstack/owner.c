@@ -3,7 +3,8 @@
  * checks the driver's view of its call and its own Win32 thread state.
  * VO_FIRST and VO_LAST select the rounds. Rounds 0 and 2 to 4 make the
  * driver fault on purpose. */
-#include <windows.h>
+#define TAG "VO"
+#include "lab.h"
 
 #ifndef VO_FIRST
 #define VO_FIRST 0
@@ -29,9 +30,6 @@ static struct call {
     HANDLE thread, gate;
 } calls[WORKERS];
 
-static void put(char c) { __asm__ volatile ("outb %0, $0xe9" :: "a"(c)); }
-static void note(const char *s) { while (*s) put(*s++); }
-
 static void hex(const char *s, DWORD v)
 {
     note(s);
@@ -39,20 +37,8 @@ static void hex(const char *s, DWORD v)
     while (n && !(v >> n))
         n -= 4;
     for (; n >= 0; n -= 4)
-        put("0123456789abcdef"[v >> n & 15]);
+        note((char[]){ "0123456789abcdef"[v >> n & 15], 0 });
 }
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    hex("\r\nVO FAIL line=", line);
-    hex(" error=", GetLastError());
-    note("\r\n");
-    for (;;)
-        Sleep(30000);           /* a live wait must not lose its driver */
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 /* ------------------------------------------- structured exceptions */
 
@@ -181,15 +167,12 @@ static DWORD WINAPI worker(void *arg)
 
 static void open_device(DWORD child)
 {
-    device = CreateFileA(child == 2 ? "\\\\.\\C:\\OWNRVXB.VXD" : "\\\\.\\C:\\OWNRVXD.VXD",
-                         0, 0, NULL, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(device != INVALID_HANDLE_VALUE);
+    device = open_vxd(child == 2 ? "\\\\.\\C:\\OWNRVXB.VXD" : "\\\\.\\C:\\OWNRVXD.VXD");
 }
 
 static void command(DWORD code)
 {
-    DWORD n;
-    REQUIRE(DeviceIoControl(device, code, NULL, 0, NULL, 0, &n, NULL));
+    REQUIRE(call_vxd(device, code, NULL, 0));
 }
 
 /* Start call `id` and return once it is blocked, or has faulted. */
@@ -198,9 +181,7 @@ static void begin(DWORD id, DWORD op, void *target)
     struct call *p = &calls[id - 1];
     p->kind = 2;
     p->gate = CreateEventA(NULL, FALSE, FALSE, NULL);
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
-    REQUIRE(p->gate && open_event);
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
     p->in[0] = id;
     p->in[1] = open_event(p->gate);
     p->in[2] = op;
@@ -245,7 +226,7 @@ static void report(DWORD id)
         hex(" in=", p->reply[2]);
         hex(" cr3=", p->reply[3]);
         hex(" fl=", p->reply[4] & 0x600);
-        put(',');
+        note(",");
         hex("", p->reply[5] & 0x600);
         REQUIRE(p->reply[0] == id && p->reply[2] == (DWORD)p->in);
     }
@@ -426,6 +407,7 @@ void WINAPI start(void)
 {
     const char *cmd = GetCommandLineA();
     DWORD n = lstrlenA(cmd), len = sizeof child_arg - 1;
+    busy = 1;                       /* a live wait must not lose its driver */
     tls = TlsAlloc();
     REQUIRE(tls != TLS_OUT_OF_INDEXES);
     for (DWORD r = VO_FIRST; r <= VO_LAST; r++)

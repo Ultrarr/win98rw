@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Disk waits, shared owners and late or missing posts at process exit."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "tail_check.py"))
+checker = load("tail_check")
 check, main = checker["check"], checker["main"]
 LOAD = """le: TAILVXD.VXD: 1 objects, 18 fixups, DDB at c07d1000
 le:   object 1 at c07d1000, 564 bytes, flags 2047
@@ -53,11 +49,9 @@ class VxdTail(unittest.TestCase):
         for lost, rounds in (False, 10), (True, 2):
             with self.subTest(lost=lost), TemporaryDirectory() as tmp:
                 rw, ref = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-                rw.write_bytes(log("rw", lost).replace("\n", "\r\n").encode("ascii"))
-                ref.write_bytes(log("se", lost).replace("\n", "\r\n").encode("ascii"))
-                with redirect_stdout(io.StringIO()) as out:
-                    main(["rw", str(rw), "--reference", str(ref)] + ["--lost"] * lost)
-                result = json.loads(out.getvalue())
+                save(rw, log("rw", lost), crlf=True)
+                save(ref, log("se", lost), crlf=True)
+                result = printed(main, ["rw", str(rw), "--reference", str(ref)] + ["--lost"] * lost)
                 self.assertEqual(len(result["rounds"]), rounds)
                 self.assertTrue(result["matches_se"])
 

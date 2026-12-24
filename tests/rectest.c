@@ -16,109 +16,13 @@
 #include <mmsystem.h>
 #include <initguid.h>              /* the dsound.h GUIDs only */
 #include <dsound.h>
+#define TEST "RECTEST"
+#include "lib/say.h"
+#include "lib/tone.h"
 
-static int testmode;
-static HANDLE out;
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void num(const char *what, long v)
-{
-    char b[80], t[16];
-    int n = 0, i = 0, neg = v < 0;
-    unsigned long u = neg ? -(unsigned long)v : (unsigned long)v;
-    do t[n++] = (char)('0' + u % 10); while (u /= 10);
-    for (const char *p = what; *p && i < 60; p++) b[i++] = *p;
-    b[i++] = ' ';
-    if (neg) b[i++] = '-';
-    while (n) b[i++] = t[--n];
-    b[i++] = '\r'; b[i++] = '\n'; b[i] = 0;
-    say("RECTEST: ");
-    say(b);
-}
-
-static void fail(int n, const char *what)
-{
-    char b[9] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10), 0 };
-    say("RECTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-
-#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
 #define OK(n, hr, what) CHECK(n, (hr) == DS_OK, what)
 
 static char big[132300];                    /* 3 s of 22 kHz 16-bit mono */
-
-/* sine from a 64-entry quarter table, no FPU needed */
-static const short q[65] = {
-    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039,
-    11793, 12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159,
-    20787, 21403, 22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245,
-    27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571, 30852, 31113, 31356, 31580,
-    31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757, 32767 };
-
-static int sine(unsigned ph)                /* ph: 0..65535 is one period */
-{
-    unsigned i = (ph >> 8) & 255, k = i & 63;
-    int v = (i & 64) ? q[64 - k] : q[k];
-    return i & 128 ? -v : v;
-}
-
-/* n bytes of a tone at hz (half amplitude) in 16-bit mono or 8-bit mono */
-static void tone(void *buf, unsigned n, unsigned rate, unsigned hz, int bits, unsigned *ph)
-{
-    unsigned step = (unsigned)((unsigned long long)hz * 65536 / rate);
-    unsigned char *b = buf;
-    short *s = buf;
-    for (unsigned i = 0; i < n / (unsigned)(bits / 8); i++, *ph += step) {
-        int v = sine(*ph & 0xFFFF) / 2;
-        if (bits == 8)
-            *b++ = (unsigned char)((v >> 8) + 128);
-        else
-            *s++ = (short)v;
-    }
-}
-
-static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
-{
-    f->wFormatTag = WAVE_FORMAT_PCM;
-    f->nChannels = (WORD)ch;
-    f->nSamplesPerSec = rate;
-    f->wBitsPerSample = (WORD)bits;
-    f->nBlockAlign = (WORD)(ch * bits / 8);
-    f->nAvgBytesPerSec = rate * f->nBlockAlign;
-    f->cbSize = 0;
-}
 
 /* Goertzel: the share of the energy of n samples at the frequency whose
  * k = 2 cos(2 pi f / rate) */
@@ -494,7 +398,7 @@ static void check_record(void)
     DWORD n1, n2;
     OK(108, IDirectSoundBuffer8_Lock(pb8, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER), "Lock");
     unsigned ph = 0;
-    tone(p1, n1, 22050, 440, 16, &ph);
+    tone(p1, n1 / 2, 22050, 440, 16, 1, &ph);
     IDirectSoundBuffer8_Unlock(pb8, p1, n1, p2, n2);
     OK(108, IDirectSoundBuffer8_Play(pb8, 0, 0, DSBPLAY_LOOPING), "Play in full duplex");
     capture(109, (LPDIRECTSOUNDCAPTUREBUFFER)cb8);
@@ -507,7 +411,6 @@ static void check_record(void)
     CHECK(115, IDirectSoundFullDuplex_Release(fd) == 0, "Release of the full duplex object");
     say("RECTEST: full duplex played and recorded\r\n");
 }
-
 
 /* /P: 3 s from the input, then played back */
 static void record_play(void)
@@ -549,15 +452,9 @@ static void record_play(void)
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    int rec = 0, play = 0;
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'r')
-            rec = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'p')
-            play = 1;
+    testmode = has(GetCommandLineA(), 't');
+    int rec = has(GetCommandLineA(), 'r');
+    int play = has(GetCommandLineA(), 'p');
     if (play)
         record_play();
     else if (rec) {

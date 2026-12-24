@@ -18,14 +18,11 @@
 #include <ddraw.h>
 #include "../w32/lib/w98d3d.h"
 
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
-
 /* HALTEST.EXE is this file built with DXTEST_HAL: only the display
  * driver's HAL checks (t_hal), on test.img; DXTEST.EXE leaves them out */
 #ifdef DXTEST_HAL
 #include "../w32/lib/w98disp.h"
-#define PROG "HALTEST"
+#define TEST "HALTEST"
 static int video_only;          /* /V: check offscreen video memory on either OS */
 static int gamma_only;          /* /G: compare the primary with the screen DC */
 static int nonlocal_only;       /* /N: W16AGP.DRV's nonlocal (AGP) heap */
@@ -34,115 +31,21 @@ static int plane_area;          /* /A with /B: a mini-VDD (TESTVXD) keeps the VG
 static int fills_only;          /* /F: only the fills and lines on the driver's screen, on either OS */
 static int from_second;         /* /2: the checks in a second program, this one starts the driver */
 #else
-#define PROG "DXTEST"
+#define TEST "DXTEST"
+#define TEST_FAILS 49
 #endif
-#define P ((int)sizeof PROG + 1)       /* the message after "PROG: " */
+#define TEST_SCREEN
+#include "lib/test.h"
 
-static int on_w98rw, test_mode;
-static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
 static IDirectDraw *watch_display;
 static DWORD notified_depth;
-
-static void out(const char *s)
-{
-    if (on_w98rw) {
-        /* in one piece: a line of another program's GDI32 in the middle of
-         * a result hides it from scripts/test-qemu.sh */
-        HANDLE me = GetCurrentThread();
-        int prio = GetThreadPriority(me);
-        SetThreadPriority(me, THREAD_PRIORITY_TIME_CRITICAL);
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-        SetThreadPriority(me, prio);
-    }
-    if (logf != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    }
-}
-
-/* the lines people need (speed, the result), shown on the console at the
- * end: during the test the screen is in graphics modes */
-static char summary[2048];
-static int summary_len;
-
-static void keep(const char *s)
-{
-    int n = lstrlenA(s);
-    if (summary_len + n < (int)sizeof summary) {
-        memcpy(summary + summary_len, s, (size_t)n);
-        summary_len += n;
-    }
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[320];   /* failure text plus its source path and line */
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, PROG ": ");
-    wvsprintfA(b + P, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-    if (b[P] == 's' || b[P] == 'F' || b[P] == 'P' || (b[P] == 'd' && b[P + 1] == 'e' && b[P + 2] == 'v'))  /* speed, FAIL, PASS, device */
-        keep(b);
-}
-
-static void finish(int code)
-{
-    if (on_w98rw && summary_len) {
-        DWORD w;
-        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), summary, (DWORD)summary_len, &w, NULL);
-    }
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-static int check_no, fails, first_fail;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __FILE__, __LINE__, __VA_ARGS__); } while (0)
-#define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __FILE__, __LINE__, #call, hr_, want); } while (0)
-
-static void fail_at(int n, const char *file, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (%s:%d): %s", n, file, line, b);
-#ifdef DXTEST_HAL
-    /* Later HAL checks need the surfaces and locks just requested. */
-    finish(n);
-#else
-    /* on Windows 98 go on: the log then records every difference from
-     * our DirectDraw and the speed lines (at most 50 differences) */
-    if (on_w98rw || ++fails >= 50)
-        finish(n);
-    if (!first_fail)
-        first_fail = n;
-#endif
-}
-
-static void fail_hr(int n, const char *file, int line, const char *what, HRESULT got, HRESULT want)
-{
-    fail_at(n, file, line, "%s returned %x, want %x", what, (unsigned)got, (unsigned)want);
-}
 
 static ULONG refs(void *iface)
 {
     IUnknown *u = iface;
     IUnknown_AddRef(u);
     return IUnknown_Release(u);
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
 }
 
 /* --------------------------------------------------------------- helpers */
@@ -494,33 +397,18 @@ static int second_program(const char *cmd)
 
 void __stdcall start(void)
 {
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
+    test_start();
     const char *cmd = GetCommandLineA();
-    int window_only = 0;
-    for (const char *p = cmd; *p; p++) {
+    int window_only = has(cmd, 'w');
 #ifdef DXTEST_HAL
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'v' && (!p[2] || p[2] == ' '))
-            video_only = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'g' && (!p[2] || p[2] == ' '))
-            gamma_only = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'n' && (!p[2] || p[2] == ' '))
-            nonlocal_only = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'b' && (!p[2] || p[2] == ' '))
-            banked_only = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'f' && (!p[2] || p[2] == ' '))
-            fills_only = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'a' && (!p[2] || p[2] == ' '))
-            plane_area = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && p[1] == '2' && (!p[2] || p[2] == ' '))
-            from_second = 1;
+    video_only = has(cmd, 'v');
+    gamma_only = has(cmd, 'g');
+    nonlocal_only = has(cmd, 'n');
+    banked_only = has(cmd, 'b');
+    fills_only = has(cmd, 'f');
+    plane_area = has(cmd, 'a');
+    from_second = has(cmd, '2');
 #endif
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
-        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] == 'W' || p[1] == 'w') && (!p[2] || p[2] == ' '))
-            window_only = 1;
-    }
-    if (!on_w98rw)
-        logf = CreateFileA(PROG ".LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;

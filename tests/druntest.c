@@ -20,32 +20,10 @@
  * its own; scripts/dosrun-measure.sh starts it from the shell).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "DRUNTEST"
+#include "lib/test.h"
 
 typedef unsigned int u32;
-
-static int check_no;
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "DRUNTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no, __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
 
 #define MEM (3u << 20)
 static u32 *mem;
@@ -148,9 +126,7 @@ static void handover(const char *mode, int want_disk)
 
 void __stdcall start(void)
 {
-    for (const char *c = GetCommandLineA(); *c; c++)
-        if (c[0] == '/' && (c[1] | 0x20) == 'm')
-            measure = 1;
+    measure = has(GetCommandLineA(), 'm');
     info = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DosRunInfo");
     CHECK(info != NULL, "no W98RW_DosRunInfo");
 
