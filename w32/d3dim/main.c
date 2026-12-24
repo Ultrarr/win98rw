@@ -68,6 +68,17 @@ float expf_(float x)
     return exp2f_(e);
 }
 
+float fog_factor(DWORD mode, float start, float end, float density, float dist)
+{
+    float f = 1;
+    switch (mode) {
+    case D3DFOG_LINEAR: f = end != start ? (end - dist) / (end - start) : 1; break;
+    case D3DFOG_EXP: f = expf_(-density * dist); break;
+    case D3DFOG_EXP2: f = expf_(-(density * dist) * (density * dist)); break;
+    }
+    return clampf(f, 0, 1);
+}
+
 void mat_identity(D3DMATRIX *m)
 {
     memset(m, 0, sizeof *m);
@@ -144,6 +155,16 @@ int mat_invert4(D3DMATRIX *out, const D3DMATRIX *in)
         for (int j = 0; j < 4; j++)
             o[i][j] = a[i][j + 4];
     return 1;
+}
+
+void *mem_grow(void *old, DWORD used, DWORD size)
+{
+    void *n = mem_alloc(size);
+    if (n && old) {
+        memcpy(n, old, used);
+        mem_free(old);
+    }
+    return n;
 }
 
 /* ----------------------------------------------------------------- CPU */
@@ -287,13 +308,15 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         }
         if (!dd)
             return FALSE;
-        dd_driver3d = (W98RW_DDDRIVER3D)(void *)GetProcAddress(dd, "W98RW_DDDriver3D");
-        dd_soft_hal = (W98RW_DDSOFTWAREHAL)(void *)GetProcAddress(dd, "W98RW_DDSoftwareHAL");
-        dd_lcl = (W98RW_DDSURFACELCL)(void *)GetProcAddress(dd, "W98RW_DDSurfaceLcl");
-        dd_stamp = (W98RW_DDSURFACESTAMP)(void *)GetProcAddress(dd, "W98RW_DDSurfaceStamp");
-        dd_palette = (W98RW_DDSURFACEPALETTE)(void *)GetProcAddress(dd, "W98RW_DDSurfacePalette");
-        dd_lost = (W98RW_DDSURFACELOST)(void *)GetProcAddress(dd, "W98RW_DDSurfaceLost");
-        dd_managed = (W98RW_DDSURFACEMANAGED)(void *)GetProcAddress(dd, "W98RW_DDSurfaceManaged");
+#define ENTRY(name) (void *)GetProcAddress(dd, "W98RW_DD" name)
+        dd_driver3d = ENTRY("Driver3D");
+        dd_soft_hal = ENTRY("SoftwareHAL");
+        dd_lcl = ENTRY("SurfaceLcl");
+        dd_stamp = ENTRY("SurfaceStamp");
+        dd_palette = ENTRY("SurfacePalette");
+        dd_lost = ENTRY("SurfaceLost");
+        dd_managed = ENTRY("SurfaceManaged");
+#undef ENTRY
         if (!dd_lcl || !dd_stamp || !dd_palette || !dd_lost || !dd_managed)
             return FALSE;           /* another DDRAW.DLL */
         cpu_detect();

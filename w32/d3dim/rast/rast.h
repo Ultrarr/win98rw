@@ -95,6 +95,33 @@ struct target {
     DWORD amask;
 };
 
+/* a colour as the target stores it */
+static inline DWORD pack_color(const struct target *t, int r, int g, int b)
+{
+    if (t->is8)
+        return pal8_index(t->pal, r, g, b);
+    return (DWORD)(r >> (8 - t->r_bits)) << t->r_sh | (DWORD)(g >> (8 - t->g_bits)) << t->g_sh |
+           (DWORD)(b >> (8 - t->b_bits)) << t->b_sh | t->amask;
+}
+
+/* the depth buffer and its stencil bits */
+struct depth {
+    BYTE *bits;
+    LONG pitch;
+    int w, h;
+    int bytes;                          /* of a depth word: 2 or 4; 0: no depth buffer in use */
+    DWORD mask, smask;                  /* the depth and the stencil bits in the word */
+    int nbits, lo, slo;                 /* depth bits; the lowest depth and stencil bit's position */
+};
+
+/* a depth (z * 2^30) at its place in the depth word */
+static inline DWORD depth_word(const struct depth *d, DWORD z30)
+{
+    if (d->nbits <= 30)
+        return (z30 >> (30 - d->nbits)) << d->lo;
+    return (z30 << (d->nbits - 30)) & d->mask;
+}
+
 struct swctx;
 
 struct span {
@@ -144,17 +171,11 @@ struct swctx {
 
     /* derived before drawing (sw.c: validate) */
     struct target t;
-    BYTE *zbits;
-    LONG zpitch;
-    int zbytes;                         /* 0 (no depth test or write), 2 or 4 */
-    DWORD zmask;
-    int zdepth, zlo;                    /* depth bits and the lowest one's position */
+    struct depth z;
     int ztest, zwrite;
     int wbuf;                           /* the depth is w (D3DZB_USEW) */
     float wnear, wfar, wscale;          /* D3DDP2OP_WINFO; wscale = 1 / (wfar - wnear) */
     int stencil;                        /* stencil test and operations */
-    DWORD smask;                        /* the stencil bits in the depth word */
-    int slo;                            /* the lowest one's position */
     RECT clip;                          /* viewport and target */
     struct swtex *tex[2];               /* the textures of stages 0 and 1 (NULL: none) */
     int texset[2];                      /* their coordinate sets */
@@ -164,11 +185,10 @@ struct swctx {
     float lodbias[2];
     int maglin[2], minlin[2];           /* the magnification and minification filters are bilinear */
     int nstages;                        /* stages before the first COLOROP DISABLE */
-    int ntex;                           /* textures to interpolate: 0, 1 or 2 */
+    int uses_tex[STAGES];               /* the stage reads its texture (stage_uses_tex) */
     int persp;
     int gouraud;
     int spec, fog, tablefog;
-    int need_color;
     int ck;                             /* colour key: discard keyed texels */
     int atest;
     DWORD aref, afunc;
@@ -200,6 +220,17 @@ void sw_evict_managed(void);
 /* one texel (point or bilinear) of a level at u, v (16.16 texels) as
  * r g b a; a is -1 for a keyed texel */
 void tex_sample(const struct swlevel *l, const DWORD *tss, int keyed, int lin, int u, int v, int out[4]);
+/* the bilinear mix of four texels, two channels at a time (0x00RR00BB and
+ * 0x00AA00GG); fx, fy: the weights of c10/c11 and c01/c11, 0..255 */
+static inline DWORD lerp4(DWORD c00, DWORD c10, DWORD c01, DWORD c11, DWORD fx, DWORD fy)
+{
+    const DWORD m = 0xFF00FF, ifx = 256 - fx, ify = 256 - fy;
+    DWORD rbt = ((c00 & m) * ifx + (c10 & m) * fx) >> 8 & m;
+    DWORD rbb = ((c01 & m) * ifx + (c11 & m) * fx) >> 8 & m;
+    DWORD agt = (((c00 >> 8) & m) * ifx + ((c10 >> 8) & m) * fx) >> 8 & m;
+    DWORD agb = (((c01 >> 8) & m) * ifx + ((c11 >> 8) & m) * fx) >> 8 & m;
+    return ((rbt * ify + rbb * fy) >> 8 & m) | ((agt * ify + agb * fy) >> 8 & m) << 8;
+}
 /* log2 of a positive float, roughly (mipmap level selection) */
 static inline float log2_approx(float f)
 {
@@ -211,9 +242,7 @@ static inline float log2_approx(float f)
 void span_generic(struct span *s);
 span_fn span_pick(struct swctx *c, int *fast);
 void span_init(void);                   /* once, before the first span */
-void pixel_write(struct swctx *c, BYTE *p, const int col[4]);
-DWORD pack_color(const struct target *t, DWORD argb);
-DWORD z_value(const struct swctx *c, DWORD z30);
+int stage_uses_tex(const DWORD *tss);
 
 /* tri.c */
 /* a vertex decoded for drawing */
