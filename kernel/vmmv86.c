@@ -239,8 +239,10 @@ void vmmv86_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(
 {
     /* What is taken in every VM: video memory, ROMs, the kernel's upper
      * memory and EMS page frame, and the HMA */
+    int unused[EMS_UPPER_END];
+    ems_pages_unused(unused);
     for (u32 p = 0; p < NPAGES; p++)
-        if (is_video(p) || p >= 0x100 || (p >= 0xC0 && !ems_page_unused(p)))
+        if (is_video(p) || p >= 0x100 || (p >= 0xC0 && !(p < EMS_UPPER_END && unused[p])))
             set_bit(global, p, 1);
     creg(0x5D, c_map_into);         /* _MapIntoV86 */
     creg(0x5E, c_phys_into);        /* _PhysIntoV86 */
