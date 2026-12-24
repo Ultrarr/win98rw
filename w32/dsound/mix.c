@@ -143,7 +143,7 @@ static void silence_ahead(u32 p)
     card.silenced = lim;
 }
 
-static u32 step_of(struct dsbuf *b)
+static u32 step_of(const struct dsbuf *b)
 {
     return (u32)((u64)b->freq * 65536 / card.pfmt.nSamplesPerSec);
 }
@@ -158,11 +158,13 @@ static void ended(struct dsbuf *b, u32 at)
     b->frac = 0;
 }
 
-/* mixes n frames of b into acc (stereo pairs); at = ring position of acc[0] */
-static void mix_one(struct dsbuf *b, s32 *acc, u32 n, u32 at)
+/* mixes n frames of b into acc (stereo pairs); at = ring position of
+ * acc[0]; heard 0: without its sound */
+static void mix_one(struct dsbuf *b, s32 *acc, u32 n, u32 at, int heard)
 {
-    s32 gl, gr;
-    side_gains(b->vol, b->pan, &gl, &gr);
+    s32 gl = 0, gr = 0;
+    if (heard)
+        side_gains(b->vol, b->pan, &gl, &gr);
     if (b->flags & DSBCAPS_CTRL3D) {
         gl = gl * b->g3l >> 15;
         gr = gr * b->g3r >> 15;
@@ -192,7 +194,8 @@ static void mix_one(struct dsbuf *b, s32 *acc, u32 n, u32 at)
     b->frac = s.frac;
 }
 
-/* the card went on without us: playing buffers move on by n frames */
+/* a playing buffer moves on by n frames that are not heard. at: where the
+ * data ended if its end is among them */
 static void skip(struct dsbuf *b, u32 n, u32 at)
 {
     u64 f = (u64)b->frac + (u64)n * step_of(b);
@@ -208,6 +211,14 @@ static void skip(struct dsbuf *b, u32 n, u32 at)
     b->pos = (u32)idx;
     if (b->nfx)
         fx_restart(b, 0);
+}
+
+/* output frames until b's data ends, at most n */
+static u32 frames_left(const struct dsbuf *b, u32 n)
+{
+    u32 step = step_of(b);
+    u64 k = (((u64)(b->frames - b->pos) << 16) - b->frac + step - 1) / step;
+    return k < n ? (u32)k : n;
 }
 
 static void put(s32 *acc, u32 n)
@@ -295,18 +306,83 @@ u32 buf_play_cursor(struct dsbuf *b)
 #define EACH_BUF(b) for (struct dsdev *d_ = card.devs; d_; d_ = d_->next) \
                         if (d_->open) for (struct dsbuf *b = d_->bufs; b; b = b->next)
 
-/* an object of the process writes the ring itself */
-static int card_writeprimary(void)
+/* The foreground window decides which buffers are heard, as on Windows 98
+ * SE (docs/directx/dsound.md "Deferred 3D settings and focus"). USER32
+ * only if the program has it: one without has no window. */
+static HWND (WINAPI *get_foreground)(void);
+static DWORD (WINAPI *get_window_thread)(HWND, DWORD *);
+static HWND (WINAPI *get_desktop)(void);
+
+static DWORD thread_of(HWND h) { return h && h != get_desktop() ? get_window_thread(h, NULL) : 0; }
+
+/* for SetCooperativeLevel, which finds the functions */
+DWORD window_thread(HWND h)
 {
-    for (struct dsdev *d = card.devs; d; d = d->next)
-        if (d->open && d->level == DSSCL_WRITEPRIMARY)
+    if (!get_desktop && GetModuleHandleA("USER32.DLL")) {
+        HMODULE u = LoadLibraryA("USER32.DLL");     /* it stays as long as we do */
+        get_foreground = (void *)GetProcAddress(u, "GetForegroundWindow");
+        get_window_thread = (void *)GetProcAddress(u, "GetWindowThreadProcessId");
+        get_desktop = (void *)GetProcAddress(u, "GetDesktopWindow");
+    }
+    return get_desktop ? thread_of(h) : 0;
+}
+
+/* the thread of the foreground window. The three functions only read
+ * USER32's tables, so the mixer's thread never waits in them. */
+static DWORD focus_thread(void) { return get_desktop ? thread_of(get_foreground()) : 0; }
+
+int focus_has(const struct dsdev *d) { return d->tid && d->tid == focus_thread(); }
+
+/* a buffer that is heard now, fg being the foreground window's thread. A
+ * sticky one goes silent when that window is another DirectSound object's. */
+static int audible(const struct dsbuf *b, DWORD fg)
+{
+    if ((b->flags & DSBCAPS_GLOBALFOCUS) || (fg && b->dev->tid == fg))
+        return 1;
+    if (!(b->flags & DSBCAPS_STICKYFOCUS))
+        return 0;
+    for (struct dsdev *d = card.devs; d && fg; d = d->next)
+        if (d->tid == fg)
+            return 0;
+    return 1;
+}
+
+/* The mixer has the ring again after a program wrote it: it goes on behind
+ * the guard, and the program's own data after it goes. */
+void mix_resume(struct dsdev *d)
+{
+    d->lost = 0;
+    if (!d->open)
+        return;
+    card.mixed = snd.played() + card.guard;
+    card.mixed = (card.mixed + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
+    card.silenced = card.mixed;
+}
+
+/* An object of the process writes the ring itself. It loses the primary
+ * buffer with the foreground, and the mixer gets the ring. */
+static int card_writeprimary(DWORD fg)
+{
+    for (struct dsdev *d = card.devs; d; d = d->next) {
+        if (!d->open || d->level != DSSCL_WRITEPRIMARY || d->lost)
+            continue;
+        if (fg && d->tid == fg)
             return 1;
+        mix_resume(d);
+        d->lost = 1;
+        if (d->primary)
+            d->primary->pplay = 0;
+        snd.pause(FALSE);
+    }
     return 0;
 }
 
 void mix_update(void)
 {
-    if (!card.users || !card.ring || card_writeprimary())
+    if (!card.users || !card.ring)
+        return;
+    DWORD fg = focus_thread();
+    if (card_writeprimary(fg))
         return;
     u32 p = snd.played(), heard = snd.heard();
     /* buffers that the hardware played out */
@@ -341,8 +417,13 @@ void mix_update(void)
             n = BLOCK;
         memset(acc, 0, n * 8);
         EACH_BUF(b)
-            if (b->playing && !b->ending && !b->primary)
-                mix_one(b, acc, n, card.mixed);
+            if (b->playing && !b->ending && !b->primary) {
+                int heard = audible(b, fg);
+                if (heard || b->nfx)    /* effects run on, as the sound does */
+                    mix_one(b, acc, n, card.mixed, heard);
+                else
+                    skip(b, n, card.mixed + frames_left(b, n) * card.hw_frame);
+            }
         put(acc, n);
     }
     silence_ahead(p);

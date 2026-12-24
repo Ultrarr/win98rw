@@ -86,8 +86,8 @@ $(addprefix test-,$(SUITES)): test-%: $(B)/MBR.BIN $(FD)/FAT16.BIN
 test-wininit: $(addprefix $(B)/,WININIT.EXE MBR.BIN W98RW.COM W98RW.SYS DONE.COM) $(FD)/FAT16.BIN
 	B=$(B) CPU=$(CPU) TEST_GROUPS=wininit bash scripts/test-qemu.sh
 
-# FM's copy and move between two disks (docs/testing/shell.md)
-test-fm: $(addprefix $(B)/,FMTEST.EXE MBR.BIN DONE.COM SYSTEM.DAT USER.DAT W98RW.COM W98RW.SYS $(WIN_FILES)) $(FD)/FAT16.BIN
+# FM's and SHFileOperation's copy and move between two disks (docs/testing/shell.md)
+test-fm: $(addprefix $(B)/,FMTEST.EXE SHFTEST.EXE MBR.BIN DONE.COM SYSTEM.DAT USER.DAT W98RW.COM W98RW.SYS $(WIN_FILES)) $(FD)/FAT16.BIN
 	B=$(B) CPU=$(CPU) TEST_GROUPS=fm bash scripts/test-qemu.sh
 
 # The setup medium installs on small disks (docs/SETUP.md)

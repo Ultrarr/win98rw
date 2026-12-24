@@ -20,6 +20,8 @@
  * interface (GetObjectInPath), plays 0.3 s of 660 Hz through them, and
  * each effect alone measures itself (W98RW_FxBench in DSDMO.DLL, no card
  * needed: 22050 Hz stereo, ms of CPU per second of sound).
+ * Deferred 3D settings and window focus, which SE's answers in DSPROBE
+ * (tools/dsprobe) gave, are looked up in the card's ring too.
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
  * /H requires the primary on a registered DirectSound VxD. Otherwise
@@ -42,6 +44,15 @@ static int require_hal;
 
 static LPDIRECTSOUND ds;
 static LPDIRECTSOUNDBUFFER prim;
+static HWND win;                            /* ours, in front: its thread's buffers are heard */
+
+static HWND window(void)
+{
+    HWND w = CreateWindowA("STATIC", "DSTEST", WS_POPUP | WS_VISIBLE, 0, 0, 80, 40, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    SetForegroundWindow(w);
+    pump();
+    return w;
+}
 
 /* a secondary buffer of the given format and size, filled with a tone */
 static LPDIRECTSOUNDBUFFER make(int n, DWORD flags, unsigned rate, int bits, DWORD bytes, unsigned hz)
@@ -114,7 +125,8 @@ static void check_create(void)
     DWORD want = spk ? DSCAPS_PRIMARY8BIT | DSCAPS_PRIMARYMONO : DSCAPS_PRIMARY16BIT;
     CHECK(5, (c.dwFlags & want) == want && !(c.dwFlags & DSCAPS_EMULDRIVER) == !emul &&
           c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags, rates, DSCAPS_EMULDRIVER only over waveOut");
-    OK(6, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "SetCooperativeLevel(PRIORITY)");
+    CHECK(6, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY) == DSERR_INVALIDPARAM, "SetCooperativeLevel without a window");
+    OK(6, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_PRIORITY), "SetCooperativeLevel(PRIORITY)");
 
     DSBUFFERDESC d;
     WAVEFORMATEX f, g;
@@ -141,7 +153,7 @@ static void check_create(void)
         caps.dwSize = sizeof caps;
         OK(8, IDirectSoundBuffer_GetCaps(prim, &caps), "primary GetCaps");
         CHECK(8, (caps.dwFlags & DSBCAPS_LOCHARDWARE) && caps.dwBufferBytes, "hardware primary");
-        OK(8, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_WRITEPRIMARY), "WRITEPRIMARY");
+        OK(8, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_WRITEPRIMARY), "WRITEPRIMARY");
         OK(8, IDirectSoundBuffer_Stop(prim), "pause primary");
         OK(8, IDirectSoundBuffer_GetCurrentPosition(prim, &a, NULL), "paused position");
         Sleep(60);
@@ -151,7 +163,7 @@ static void check_create(void)
         Sleep(60);
         OK(8, IDirectSoundBuffer_GetCurrentPosition(prim, &b, NULL), "resumed position");
         CHECK(8, a != b, "primary did not resume");
-        OK(8, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "back to PRIORITY");
+        OK(8, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_PRIORITY), "back to PRIORITY");
     }
 
     /* while DirectSound has the card, waveOut does not */
@@ -515,6 +527,221 @@ static void check_3d(void)
         IDirectSoundBuffer_Release(b);
 }
 
+/* the loudest sample on each side of what the mixer put into the card's
+ * ring and the card has not played; 0.25 s after a change that is all new */
+static void ring_sides(int n, int *left, int *right)
+{
+    typedef LPBYTE (WINAPI *ring_fn)(LPDWORD, LPDWORD);
+    ring_fn ring = (ring_fn)GetProcAddress(GetModuleHandleA("WINMM.DLL"), "W98RW_SndRing");
+    DWORD t0 = timeGetTime(), play = 0, write = 0, size = 0, guard = 0;
+    while (timeGetTime() - t0 < 250) {
+        pump();
+        Sleep(10);
+    }
+    OK(n, IDirectSoundBuffer_GetCurrentPosition(prim, &play, &write), "primary GetCurrentPosition");
+    LPBYTE r = ring(&size, &guard);
+    CHECK(n, r && size, "the card's ring");
+    int top[2] = { 0, 0 };
+    if (spk) {                          /* 8-bit mono */
+        for (DWORD o = play; o != write; o = (o + 1) % size) {
+            int v = r[o] < 0x80 ? 0x80 - r[o] : r[o] - 0x80;
+            top[0] = v > top[0] ? v : top[0];
+        }
+        top[1] = top[0];
+    } else {
+        for (DWORD o = play & ~3u; o != (write & ~3u); o = (o + 4) % size)
+            for (int c = 0; c < 2; c++) {
+                int v = *(short *)(r + o + 2 * c);
+                v = v < 0 ? -v : v;
+                top[c] = v > top[c] ? v : top[c];
+            }
+    }
+    *left = top[0];
+    *right = top[1];
+}
+
+static float x_of(LPDIRECTSOUND3DBUFFER b)
+{
+    D3DVECTOR p;
+    DS3DBUFFER a;
+    a.dwSize = sizeof a;
+    OK(100, IDirectSound3DBuffer_GetPosition(b, &p), "3D GetPosition");
+    OK(100, IDirectSound3DBuffer_GetAllParameters(b, &a), "GetAllParameters");
+    CHECK(100, a.vPosition.x == p.x, "both getters give one position");
+    return p.x;
+}
+
+/* DS3D_DEFERRED: neither the getters nor the mixer see a setting before
+ * CommitDeferredSettings, and one commit is all it takes */
+static void check_deferred(void)
+{
+    LPDIRECTSOUNDBUFFER b = make(100, DSBCAPS_CTRL3D, 22050, 16, 4410, 600), p3;
+    LPDIRECTSOUND3DBUFFER b3;
+    LPDIRECTSOUND3DLISTENER l;
+    DSBUFFERDESC d;
+    D3DVALUE v = 0;
+    int left, right;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D;
+    OK(100, IDirectSound_CreateSoundBuffer(ds, &d, &p3, NULL), "primary buffer with CTRL3D");
+    OK(100, IDirectSoundBuffer_QueryInterface(p3, &IID_IDirectSound3DListener, (void **)&l), "the listener");
+    OK(100, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3), "IDirectSound3DBuffer");
+    OK(100, IDirectSound3DListener_SetRolloffFactor(l, 1.0f, DS3D_IMMEDIATE), "rolloff");
+    OK(100, IDirectSound3DBuffer_SetPosition(b3, 2.0f, 0.0f, 0.0f, DS3D_IMMEDIATE), "right at once");
+    OK(100, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play");
+    OK(100, IDirectSound3DBuffer_SetPosition(b3, -2.0f, 0.0f, 0.0f, DS3D_DEFERRED), "left deferred");
+    CHECK(100, x_of(b3) == 2.0f, "a deferred position before the commit");
+    ring_sides(100, &left, &right);
+    CHECK(100, right > 0 && (spk || left == 0), "a deferred position is heard before the commit");
+    OK(100, IDirectSound3DListener_CommitDeferredSettings(l), "commit");
+    CHECK(100, x_of(b3) == -2.0f, "a deferred position after the commit");
+    ring_sides(100, &left, &right);
+    CHECK(100, left > 0 && (spk || right == 0), "the committed position is not heard");
+    /* at once: over a deferred one, which stays for its commit; then a
+     * commit without anything deferred */
+    OK(100, IDirectSound3DBuffer_SetPosition(b3, 5.0f, 0.0f, 0.0f, DS3D_DEFERRED), "deferred");
+    OK(100, IDirectSound3DBuffer_SetPosition(b3, 3.0f, 0.0f, 0.0f, DS3D_IMMEDIATE), "immediate");
+    OK(100, IDirectSound3DBuffer_SetMinDistance(b3, 2.0f, DS3D_IMMEDIATE), "another setting");
+    CHECK(100, x_of(b3) == 3.0f, "an immediate position over a deferred one");
+    OK(100, IDirectSound3DListener_CommitDeferredSettings(l), "commit");
+    CHECK(100, x_of(b3) == 5.0f, "the deferred position waits through an immediate one");
+    OK(100, IDirectSound3DBuffer_SetPosition(b3, 3.0f, 0.0f, 0.0f, DS3D_IMMEDIATE), "immediate");
+    OK(100, IDirectSound3DListener_CommitDeferredSettings(l), "second commit");
+    CHECK(100, x_of(b3) == 3.0f, "a second commit changed the position");
+    CHECK(100, IDirectSound3DBuffer_SetPosition(b3, 1.0f, 0.0f, 0.0f, 2) == DSERR_INVALIDPARAM, "neither apply flag");
+    /* the listener */
+    OK(100, IDirectSound3DListener_SetRolloffFactor(l, 0.0f, DS3D_DEFERRED), "deferred rolloff");
+    OK(100, IDirectSound3DListener_GetRolloffFactor(l, &v), "GetRolloffFactor");
+    CHECK(100, v == 1.0f, "a deferred rolloff before the commit");
+    int before, after;
+    ring_sides(100, &left, &before);
+    OK(100, IDirectSound3DListener_CommitDeferredSettings(l), "commit");
+    OK(100, IDirectSound3DListener_GetRolloffFactor(l, &v), "GetRolloffFactor");
+    CHECK(100, v == 0.0f, "a deferred rolloff after the commit");
+    ring_sides(100, &left, &after);
+    num("3D level before the listener's commit", before);
+    num("3D level after it", after);
+    CHECK(100, before > 0 && after > before, "the listener's deferred rolloff is heard at the commit");
+    IDirectSoundBuffer_Stop(b);
+    IDirectSound3DListener_Release(l);
+    IDirectSoundBuffer_Release(p3);
+    IDirectSound3DBuffer_Release(b3);
+    IDirectSoundBuffer_Release(b);
+    say("DSTEST: deferred 3D settings checked\r\n");
+}
+
+/* a window of another thread, which is what focus goes by */
+static HWND other;
+static volatile LONG other_ready;
+static DWORD WINAPI other_thread(LPVOID arg)
+{
+    MSG m;
+    (void)arg;
+    other = CreateWindowA("STATIC", "other", WS_POPUP | WS_VISIBLE, 100, 0, 80, 40, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    other_ready = 1;
+    while (GetMessageA(&m, NULL, 0, 0) > 0)
+        DispatchMessageA(&m);
+    DestroyWindow(other);
+    return 0;
+}
+
+static void to_front(HWND w)
+{
+    SetForegroundWindow(w);
+    pump();
+    CHECK(99, GetForegroundWindow() == w, "SetForegroundWindow");
+}
+
+/* one looping buffer made with flags: heard with our window in front, and
+ * with the other thread's only if `away`; it plays on either way */
+static void focus_one(DWORD flags, int away)
+{
+    LPDIRECTSOUNDBUFFER b = make(99, flags | DSBCAPS_CTRLPOSITIONNOTIFY | DSBCAPS_GETCURRENTPOSITION2, 22050, 16, 8820, 700);
+    LPDIRECTSOUNDNOTIFY nt;
+    DSBPOSITIONNOTIFY pn;
+    DWORD c0, c1;
+    int left, right;
+    pn.dwOffset = 4000;
+    pn.hEventNotify = CreateEventA(NULL, FALSE, FALSE, NULL);
+    OK(99, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSoundNotify, (void **)&nt), "IDirectSoundNotify");
+    OK(99, IDirectSoundNotify_SetNotificationPositions(nt, 1, &pn), "SetNotificationPositions");
+    IDirectSoundNotify_Release(nt);
+    to_front(win);
+    OK(99, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play");
+    ring_sides(99, &left, &right);
+    CHECK(99, left > 0, "a buffer is not heard with its window in front");
+    to_front(other);
+    ring_sides(99, &left, &right);
+    CHECK(99, away ? left > 0 : left == 0 && right == 0, "a buffer with another thread's window in front");
+    CHECK(99, status(b) == (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING), "status without focus");
+    ResetEvent(pn.hEventNotify);
+    IDirectSoundBuffer_GetCurrentPosition(b, &c0, NULL);
+    ring_sides(99, &left, &right);      /* 0.25 s: the buffer's 0.2 s once round */
+    IDirectSoundBuffer_GetCurrentPosition(b, &c1, NULL);
+    CHECK(99, c0 != c1, "the cursor stands without focus");
+    CHECK(99, WaitForSingleObject(pn.hEventNotify, 0) == WAIT_OBJECT_0, "no notification without focus");
+    to_front(win);
+    ring_sides(99, &left, &right);
+    CHECK(99, left > 0, "a buffer is not heard after its window came back");
+    IDirectSoundBuffer_Stop(b);
+    IDirectSoundBuffer_Release(b);
+    CloseHandle(pn.hEventNotify);
+}
+
+static void check_focus(void)
+{
+    DWORD tid, t0, t;
+    HANDLE th = CreateThread(NULL, 0, other_thread, NULL, 0, &tid);
+    CHECK(99, th != NULL, "CreateThread");
+    while (!other_ready) {
+        pump();
+        Sleep(10);
+    }
+    focus_one(0, 0);
+    focus_one(DSBCAPS_GLOBALFOCUS, 1);
+    focus_one(DSBCAPS_STICKYFOCUS, 1);
+
+    /* a one-shot that nobody hears ends in its time */
+    LPDIRECTSOUNDBUFFER o = make(99, DSBCAPS_GETCURRENTPOSITION2, 22050, 16, 13230, 700);
+    to_front(other);
+    OK(99, IDirectSoundBuffer_Play(o, 0, 0, 0), "Play once without focus");
+    t0 = timeGetTime();
+    while ((status(o) & DSBSTATUS_PLAYING) && timeGetTime() - t0 < 2000)
+        Sleep(5);
+    t = timeGetTime() - t0;
+    num("0.3 s one-shot without focus ended in ms", (long)t);
+    CHECK(99, t >= 280 && t < (spk ? 800u : 500u), "a one-shot without focus did not stop at its end");
+    IDirectSoundBuffer_Release(o);
+
+    /* a program that writes the primary loses it with the foreground */
+    void *p1, *p2;
+    DWORD n1, n2;
+    CHECK(99, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_WRITEPRIMARY) == DSERR_OTHERAPPHASPRIO, "WRITEPRIMARY without focus");
+    to_front(win);
+    OK(99, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_WRITEPRIMARY), "WRITEPRIMARY");
+    OK(99, IDirectSoundBuffer_Play(prim, 0, 0, DSBPLAY_LOOPING), "Play of the primary");
+    CHECK(99, status(prim) == (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING), "the primary plays");
+    to_front(other);
+    CHECK(99, IDirectSoundBuffer_Lock(prim, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER) == DSERR_BUFFERLOST, "Lock without focus");
+    CHECK(99, status(prim) == DSBSTATUS_BUFFERLOST, "the primary is lost without focus");
+    CHECK(99, IDirectSoundBuffer_Restore(prim) == DSERR_BUFFERLOST, "Restore without focus");
+    to_front(win);
+    CHECK(99, status(prim) == DSBSTATUS_BUFFERLOST, "the primary stays lost until Restore");
+    OK(99, IDirectSoundBuffer_Restore(prim), "Restore");
+    OK(99, IDirectSoundBuffer_Play(prim, 0, 0, DSBPLAY_LOOPING), "Play after Restore");
+    OK(99, IDirectSoundBuffer_Lock(prim, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER), "Lock after Restore");
+    memset(p1, spk ? 0x80 : 0, n1);
+    OK(99, IDirectSoundBuffer_Unlock(prim, p1, n1, p2, n2), "Unlock");
+    OK(99, IDirectSound_SetCooperativeLevel(ds, win, DSSCL_PRIORITY), "back to PRIORITY");
+    IDirectSoundBuffer_Stop(prim);
+    PostThreadMessageA(tid, WM_QUIT, 0, 0);
+    while (MsgWaitForMultipleObjects(1, &th, FALSE, 3000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        pump();
+    CloseHandle(th);
+    say("DSTEST: focus checked\r\n");
+}
+
 static void check_release(void)
 {
     IDirectSoundBuffer_Release(prim);
@@ -533,7 +760,7 @@ static void check_release(void)
     DWORD cert = 0;
     OK(63, IDirectSound8_VerifyCertification(d8, &cert), "VerifyCertification");
     /* DirectSound 8 wants a 3D buffer mono */
-    OK(63, IDirectSound8_SetCooperativeLevel(d8, NULL, DSSCL_PRIORITY), "SetCooperativeLevel of DirectSound8");
+    OK(63, IDirectSound8_SetCooperativeLevel(d8, win, DSSCL_PRIORITY), "SetCooperativeLevel of DirectSound8");
     WAVEFORMATEX sf;
     DSBUFFERDESC sd;
     LPDIRECTSOUNDBUFFER sb = NULL;
@@ -576,7 +803,7 @@ static void check_effects(void)
 {
     LPDIRECTSOUND8 d8;
     OK(75, DirectSoundCreate8(NULL, &d8, NULL), "DirectSoundCreate8 for effects");
-    OK(76, IDirectSound8_SetCooperativeLevel(d8, NULL, DSSCL_PRIORITY), "SetCooperativeLevel for effects");
+    OK(76, IDirectSound8_SetCooperativeLevel(d8, win, DSSCL_PRIORITY), "SetCooperativeLevel for effects");
     WAVEFORMATEX f;
     fmt(&f, 22050, 16, 2);
     DSBUFFERDESC d;
@@ -695,6 +922,7 @@ void __stdcall start(void)
         CHECK(2, !require_hal, "no sound card for the DirectSound VxD test");
         say("DSTEST: no sound card, DirectSound checks skipped\r\n");
     } else {
+        win = window();
         check_create();
         check_loop();
         check_silence();
@@ -702,6 +930,8 @@ void __stdcall start(void)
         check_oneshot();
         check_suspend();
         check_3d();
+        check_deferred();
+        check_focus();
         check_release();
         check_effects();
     }

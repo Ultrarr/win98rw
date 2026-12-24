@@ -2,7 +2,10 @@
  *
  * SHFileOperation takes the documented double-0-terminated lists. Copy
  * and move take wildcards and whole trees; a move on the same drive is a
- * rename. There is no Recycle Bin: FOF_ALLOWUNDO deletes for good. Unless
+ * rename. A file that is replaced goes only when the new one is complete
+ * and in its place, and the source of a copy to another drive only when
+ * the copy is on the disk (H34, docs/testing/shell.md). There is no
+ * Recycle Bin: FOF_ALLOWUNDO deletes for good. Unless
  * FOF_NOCONFIRMATION, deleting and replacing ask first (FOF_SILENT only
  * hides progress, which we never show anyway).
  *
@@ -12,6 +15,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
+#define PUT_PREFIX "SH"
+#include "../../common/putfile.h"
 
 /* ----------------------------------------------------- SHFileOperation */
 
@@ -20,7 +25,30 @@ struct op {
     FILEOP_FLAGS f;
     int yes_all, aborted;
     int mkdir_ok;                   /* the user let us make a missing folder */
+    /* What a move has copied and may delete: paths one after another, a
+     * folder after what was in it. They go when the item is done. */
+    char *moved;
+    unsigned moved_len, moved_size;
+    int flush;                      /* some went to another drive */
 };
+
+/* dir\name in MAX_PATH bytes; 0 if it does not fit: a cut path is another file */
+static int join(char *d, const char *dir, const char *name)
+{
+    if (strlen(dir) + 1 + strlen(name) >= MAX_PATH) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    path_join(d, MAX_PATH, dir, name);
+    return 1;
+}
+
+/* why FindFirstFile or FindNextFile gave no file; 0: there are no more */
+static int list_error(void)
+{
+    DWORD e = GetLastError();
+    return e == ERROR_NO_MORE_FILES || e == ERROR_FILE_NOT_FOUND ? 0 : (int)e;
+}
 
 static int ask(struct op *o, const char *fmt, const char *a)
 {
@@ -39,11 +67,8 @@ int del_tree(const char *path)
     DWORD a = GetFileAttributesA(path);
     if (a == INVALID_FILE_ATTRIBUTES)
         return ERROR_FILE_NOT_FOUND;
-    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
-        if (a & FILE_ATTRIBUTE_READONLY)
-            SetFileAttributesA(path, a & ~FILE_ATTRIBUTE_READONLY);
-        return DeleteFileA(path) ? 0 : (int)GetLastError();
-    }
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY))
+        return remove_entry(path, a) ? 0 : (int)GetLastError();
     char pat[MAX_PATH], sub[MAX_PATH];
     path_join(pat, sizeof pat, path, "*.*");
     WIN32_FIND_DATAA fd;
@@ -52,8 +77,7 @@ int del_tree(const char *path)
         do {
             if (is_dots(fd.cFileName))
                 continue;
-            path_join(sub, sizeof sub, path, fd.cFileName);
-            int e = del_tree(sub);
+            int e = join(sub, path, fd.cFileName) ? del_tree(sub) : ERROR_FILENAME_EXCED_RANGE;
             if (e) {
                 FindClose(h);
                 return e;
@@ -61,7 +85,7 @@ int del_tree(const char *path)
         } while (FindNextFileA(h, &fd));
         FindClose(h);
     }
-    return RemoveDirectoryA(path) ? 0 : (int)GetLastError();
+    return remove_entry(path, a) ? 0 : (int)GetLastError();
 }
 
 int make_dirs(const char *path)
@@ -97,7 +121,116 @@ static int make_parents(struct op *o, const char *path)
     return make_dirs(d) ? 0 : (int)GetLastError();
 }
 
-static int copy_tree(struct op *o, const char *src, const char *dst, int move)
+/* Is b the folder a or inside it, by name? */
+static int inside(const char *a, const char *b)
+{
+    unsigned n = strlen(a);
+    if (n && a[n - 1] == '\\')
+        n--;
+    return !strncmp_i(a, b, n) && (!b[n] || b[n] == '\\');
+}
+
+/* a move is done with PATH; 0 or the error */
+static int moved(struct op *o, const char *path)
+{
+    unsigned n = strlen(path) + 1;
+    if (o->moved_len + n > o->moved_size) {
+        unsigned size = o->moved_size * 2 + 4096;
+        char *p = o->moved ? HeapReAlloc(GetProcessHeap(), 0, o->moved, size) : HeapAlloc(GetProcessHeap(), 0, size);
+        if (!p)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        o->moved = p;
+        o->moved_size = size;
+    }
+    memcpy(o->moved + o->moved_len, path, n);
+    o->moved_len += n;
+    return 0;
+}
+
+/* Deletes them after one flush of the drive of dst, the target of pTo; all stay if the user
+ * stopped the operation or the copies did not reach the disk. */
+static int remove_moved(struct op *o, const char *dst)
+{
+    int e = 0;
+    if (o->moved_len && !o->aborted) {
+        if (o->flush && !flush_disk_of(dst))
+            e = (int)GetLastError();
+        else
+            for (const char *p = o->moved; p < o->moved + o->moved_len; p += strlen(p) + 1)
+                if (!remove_entry(p, GetFileAttributesA(p)) && !e)
+                    e = (int)GetLastError();
+    }
+    o->moved_len = 0;
+    o->flush = 0;
+    return e;
+}
+
+/* put_file, which tells the user if the old file is left under another name */
+static int replace(struct op *o, const char *from, const char *dst)
+{
+    char stranded[MAX_PATH], t[MAX_PATH * 2 + 64];
+    if (put_file(from, dst, stranded))
+        return 0;
+    int e = (int)GetLastError();
+    if (stranded[0] && !(o->f & FOF_NOERRORUI)) {
+        snprintf_(t, sizeof t, "Cannot replace '%s'. The old file is now '%s'.", dst, stranded);
+        MessageBoxA(o->w, t, "Error", MB_OK | MB_ICONSTOP);
+    }
+    return e;
+}
+
+/* a copy of src next to the file dst, then in its place; 0 or the error */
+static int copy_over(struct op *o, const char *src, const char *dst)
+{
+    char temp[MAX_PATH];
+    int e = 0;
+    /* refused if a program uses dst, or if it is src by another path */
+    HANDLE s = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (s == INVALID_HANDLE_VALUE)
+        return (int)GetLastError();
+    HANDLE d = CreateFileA(dst, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (d == INVALID_HANDLE_VALUE)
+        e = (int)GetLastError();
+    else
+        CloseHandle(d);
+    CloseHandle(s);
+    if (e)
+        return e;
+    if (!temp_beside(temp, dst))
+        return (int)GetLastError();
+    e = CopyFileA(src, temp, FALSE) ? replace(o, temp, dst) : (int)GetLastError();
+    if (e) {
+        SetFileAttributesA(temp, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(temp);
+    }
+    return e;
+}
+
+static int copy_file(struct op *o, const char *src, const char *dst, int move, int same_drive, int *skipped)
+{
+    DWORD there = GetFileAttributesA(dst);
+    int e, exists = there != INVALID_FILE_ATTRIBUTES;
+    if (exists) {
+        if ((o->f & FOF_RENAMEONCOLLISION) || (there & FILE_ATTRIBUTE_DIRECTORY))
+            return ERROR_ALREADY_EXISTS;
+        if (!ask(o, "This folder already contains a file named '%s'.\n\nReplace it?", path_base(dst))) {
+            *skipped = 1;
+            return o->aborted ? ERROR_CANCELLED : 0;
+        }
+    }
+    if (move && same_drive)
+        return replace(o, src, dst);
+    e = exists ? copy_over(o, src, dst) : CopyFileA(src, dst, TRUE) ? 0 : (int)GetLastError();
+    if (e || !move)
+        return e;
+    o->flush = 1;
+    return moved(o, src);
+}
+
+/* Copies or moves a file or a folder; 0 or the error. A move that is not a
+ * rename notes what may be deleted after it: a file with its copy, and a
+ * folder with nothing else in it. SKIPPED is set if something stays. */
+static int copy_tree(struct op *o, const char *src, const char *dst, int move, int *skipped)
 {
     DWORD a = GetFileAttributesA(src);
     if (a == INVALID_FILE_ATTRIBUTES)
@@ -105,52 +238,46 @@ static int copy_tree(struct op *o, const char *src, const char *dst, int move)
     int pe = make_parents(o, dst);
     if (pe)
         return pe;
-    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
-        if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES) {
-            if (o->f & FOF_RENAMEONCOLLISION)
-                return ERROR_ALREADY_EXISTS;
-            if (!ask(o, "This folder already contains a file named '%s'.\n\nReplace it?", path_base(dst)))
-                return o->aborted ? ERROR_CANCELLED : 0;
-            SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
-        }
-        if (move && (src[0] | 0x20) == (dst[0] | 0x20) && src[1] == ':' && dst[1] == ':') {
-            DeleteFileA(dst);
-            if (MoveFileA(src, dst))
-                return 0;
-        }
-        if (!CopyFileA(src, dst, FALSE))
-            return (int)GetLastError();
-        if (move)
-            DeleteFileA(src);
+    int same_drive = (src[0] | 0x20) == (dst[0] | 0x20) && src[1] == ':' && dst[1] == ':';
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY))
+        return copy_file(o, src, dst, move, same_drive, skipped);
+    if (inside(src, dst))
+        return ERROR_ACCESS_DENIED;
+    if (move && same_drive && GetFileAttributesA(dst) == INVALID_FILE_ATTRIBUTES && MoveFileA(src, dst))
         return 0;
+    if (!CreateDirectoryA(dst, NULL)) {
+        int e = (int)GetLastError();
+        if (!is_dir(dst))
+            return e;
     }
-    if (move && (src[0] | 0x20) == (dst[0] | 0x20) && GetFileAttributesA(dst) == INVALID_FILE_ATTRIBUTES &&
-        MoveFileA(src, dst))
-        return 0;
-    CreateDirectoryA(dst, NULL);
     char pat[MAX_PATH], s2[MAX_PATH], d2[MAX_PATH];
-    path_join(pat, sizeof pat, src, "*.*");
+    if (!join(pat, src, "*.*"))
+        return ERROR_FILENAME_EXCED_RANGE;
     WIN32_FIND_DATAA fd;
+    int e = 0, stays = 0;
     HANDLE h = FindFirstFileA(pat, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
+    if (h == INVALID_HANDLE_VALUE) {
+        e = list_error();
+    } else {
         do {
             if (is_dots(fd.cFileName))
                 continue;
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (o->f & FOF_FILESONLY))
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (o->f & FOF_FILESONLY)) {
+                stays = 1;
                 continue;
-            path_join(s2, sizeof s2, src, fd.cFileName);
-            path_join(d2, sizeof d2, dst, fd.cFileName);
-            int e = copy_tree(o, s2, d2, move);
-            if (e) {
-                FindClose(h);
-                return e;
             }
-        } while (FindNextFileA(h, &fd));
+            if (join(s2, src, fd.cFileName) && join(d2, dst, fd.cFileName))
+                e = copy_tree(o, s2, d2, move, &stays);
+            else
+                e = ERROR_FILENAME_EXCED_RANGE;
+        } while (!e && FindNextFileA(h, &fd));
+        if (!e)
+            e = list_error();       /* the rest of the folder was not read */
         FindClose(h);
     }
-    if (move)
-        RemoveDirectoryA(src);
-    return 0;
+    if (stays)
+        *skipped = 1;
+    return e || stays || !move ? e : moved(o, src);
 }
 
 /* one source item (perhaps a wildcard) */
@@ -170,9 +297,11 @@ static int one(struct op *o, UINT func, const char *src, const char *dst, int mu
                 continue;
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (o->f & FOF_FILESONLY))
                 continue;
+            if (strlen(dir) + strlen(fd.cFileName) >= sizeof s2 || (dst && !join(d2, dst, fd.cFileName))) {
+                e = ERROR_FILENAME_EXCED_RANGE;
+                break;
+            }
             snprintf_(s2, sizeof s2, "%s%s", dir, fd.cFileName);
-            if (dst)
-                path_join(d2, sizeof d2, dst, fd.cFileName);
             e = one(o, func, s2, dst ? d2 : NULL, 1);
         } while (!e && !o->aborted && FindNextFileA(h, &fd));
         FindClose(h);
@@ -194,11 +323,12 @@ static int one(struct op *o, UINT func, const char *src, const char *dst, int mu
     case FO_MOVE: {
         char d[MAX_PATH];
         /* into an existing folder, unless the target names each file */
-        if (!multi_dst && is_dir(dst))
-            path_join(d, sizeof d, dst, path_base(src));
-        else
+        if (multi_dst || !is_dir(dst))
             strncpy_(d, dst, sizeof d);
-        return copy_tree(o, src, d, func == FO_MOVE);
+        else if (!join(d, dst, path_base(src)))
+            return ERROR_FILENAME_EXCED_RANGE;
+        int skipped = 0;
+        return copy_tree(o, src, d, func == FO_MOVE, &skipped);
     }
     }
     return ERROR_INVALID_PARAMETER;
@@ -208,7 +338,7 @@ EXPORT int WINAPI SHFileOperationA(LPSHFILEOPSTRUCTA op)
 {
     if (!op || !op->pFrom)
         return ERROR_INVALID_PARAMETER;
-    struct op o = { op->hwnd, op->fFlags, 0, 0, 0 };
+    struct op o = { .w = op->hwnd, .f = op->fFlags };
     op->fAnyOperationsAborted = FALSE;
     /* one confirmation for many items */
     int count = 0;
@@ -225,16 +355,22 @@ EXPORT int WINAPI SHFileOperationA(LPSHFILEOPSTRUCTA op)
     }
     const char *dst = op->pTo;
     int multi = (o.f & FOF_MULTIDESTFILES) != 0;
-    if ((op->wFunc == FO_COPY || op->wFunc == FO_MOVE) && count > 1 && !multi && dst && *dst)
-        CreateDirectoryA(dst, NULL);
     int err = 0;
-    for (const char *s = op->pFrom; *s && !o.aborted; s += strlen(s) + 1) {
+    if ((op->wFunc == FO_COPY || op->wFunc == FO_MOVE) && count > 1 && !multi && dst && *dst &&
+        !CreateDirectoryA(dst, NULL) && !is_dir(dst))
+        err = ERROR_ALREADY_EXISTS;     /* a file: each source would replace the one before */
+    for (const char *s = op->pFrom; !err && *s && !o.aborted; s += strlen(s) + 1) {
         err = one(&o, op->wFunc, s, dst, multi);
+        int e = remove_moved(&o, dst);  /* also after an error: these have their copies */
+        if (!err)
+            err = e;
         if (err)
             break;
         if (multi && dst && *dst)
             dst += strlen(dst) + 1;
     }
+    if (o.moved)
+        HeapFree(GetProcessHeap(), 0, o.moved);
     if (o.aborted)
         op->fAnyOperationsAborted = TRUE;
     if (err && err != ERROR_CANCELLED && !(o.f & FOF_NOERRORUI)) {

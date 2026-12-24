@@ -9,6 +9,8 @@ $(foreach p,$(join $(notdir $(TESTCOMS)),$(TESTS:%=:%)),$(eval $(call dosbin,$(w
 # FM's copy and move, with failures (docs/testing/shell.md): FM.EXE's source
 # in a test program
 $(eval $(call window,FMTEST,tests/fmtest.c $(B)/fm.res.o))
+# The same for SHELL32's SHFileOperation
+$(eval $(call window,SHFTEST,tests/shftest.c w32/lib/mini.c))
 
 # --- Probes that also run on Windows 98 -----------------------------------
 # $(call probe,NAME,tools/ source without .c,flags,libraries,prerequisites)
@@ -60,6 +62,8 @@ $(eval $(call probe,EXITPROB,exitprobe/exitprobe))
 $(eval $(call probe,STKPROBE,stkprobe/stkprobe,-mno-stack-arg-probe))
 # A window's clipper on the shared primary (docs/TESTING.md).
 $(eval $(call probe,WCLPROBE,wclprobe/wclprobe,,ddraw))
+# Deferred 3D settings and window focus of DirectSound (docs/testing/sound.md).
+$(eval $(call probe,DSPROBE,dsprobe/dsprobe,,dsound winmm))
 # Primary gamma caps and results (docs/TESTING.md).
 $(eval $(call probe,GAMPROBE,gamprobe/gamprobe))
 

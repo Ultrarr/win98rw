@@ -24,6 +24,8 @@
 #include "fmres.h"
 #define APP_STRINGS IDS_COUNT
 #include "../app.h"
+#define PUT_PREFIX "FM"
+#include "../../common/putfile.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
@@ -901,64 +903,16 @@ static int may_replace(const char *dst)
     return overwrite == 1;
 }
 
-/* A new empty file in the folder of path, for its new or its old contents */
-static int temp_beside(char *out, const char *path)
+/* put_file, which tells the user if the old file is left under another name */
+static int replace(const char *from, const char *dst)
 {
-    char dir[MAX_PATH];
-    lcopy(dir, path, MAX_PATH);
-    *(char *)base_name(dir) = 0;
-    return GetTempFileNameA(dir, "FM", 0, out) != 0;
-}
-
-/* Renames from, a file on the same drive, to dst. A file dst steps aside
- * first and goes only when the new one is in its place, else it comes back
- * as it was. */
-static int put_file(const char *from, const char *dst)
-{
-    char old[MAX_PATH], name[MAX_PATH];
-    WIN32_FIND_DATAA fd;
+    char stranded[MAX_PATH];
     DWORD e;
-    HANDLE h = FindFirstFileA(dst, &fd);
-
-    if (h == INVALID_HANDLE_VALUE)
-        return MoveFileA(from, dst);
-    FindClose(h);
-    /* its own long name, also when dst has the short one */
-    lcopy(name, dst, MAX_PATH);
-    *(char *)base_name(name) = 0;
-    if (lstrlenA(name) + lstrlenA(fd.cFileName) >= MAX_PATH) {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return 0;
-    }
-    lstrcatA(name, fd.cFileName);
-    if (!temp_beside(old, dst) || !DeleteFileA(old) || !MoveFileA(name, old))
-        return 0;
-    if (MoveFileA(from, name)) {
-        SetFileAttributesA(old, FILE_ATTRIBUTE_NORMAL);
-        DeleteFileA(old);
-        return 1;
-    }
-    e = GetLastError();
-    if (!MoveFileA(old, name))
-        error_box(IDS_ERR_RENAME, old);     /* so that the user finds it */
-    SetLastError(e);
-    return 0;
-}
-
-/* Deletes a file or an empty folder; one that stays keeps its attributes */
-static int remove_entry(const char *path, DWORD attr)
-{
-    int dir = attr & FILE_ATTRIBUTE_DIRECTORY;
-    int guarded = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
-    DWORD e;
-
-    if (guarded)
-        SetFileAttributesA(path, dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL);
-    if (dir ? RemoveDirectoryA(path) : DeleteFileA(path))
+    if (put_file(from, dst, stranded))
         return 1;
     e = GetLastError();
-    if (guarded)
-        SetFileAttributesA(path, attr);
+    if (stranded[0])
+        error_box(IDS_ERR_RENAME, stranded);
     SetLastError(e);
     return 0;
 }
@@ -992,27 +946,13 @@ static int copied(const char *path, int move)
  * user stopped it or the copies did not reach the disk. */
 static int remove_moved(const char *dst, int result)
 {
-    char temp[MAX_PATH];
     const char *p = moved_list;
-    HANDLE h;
-    DWORD e, copy_error = GetLastError();
-    int ok;
+    DWORD copy_error = GetLastError();
 
     if (cancel || !moved_len)
         return result;
-    /* the kernel flushes the whole disk with any file on it */
-    if (!temp_beside(temp, dst))
+    if (!flush_disk_of(dst))
         return FAILED;
-    h = CreateFileA(temp, GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
-    ok = h != INVALID_HANDLE_VALUE && FlushFileBuffers(h);
-    e = GetLastError();
-    if (h != INVALID_HANDLE_VALUE)
-        CloseHandle(h);
-    DeleteFileA(temp);
-    if (!ok) {
-        SetLastError(e);
-        return FAILED;
-    }
     for (; p < moved_list + moved_len && !cancel; p += lstrlenA(p) + 1) {
         progress(str(IDS_DELETING), p);
         if (!cancel && !remove_entry(p, GetFileAttributesA(p)) && result < NOT_REMOVED) {
@@ -1095,7 +1035,7 @@ static int copy_file(const char *src, const char *dst, int move)
         ok = 0;
         e = GetLastError();
     }
-    if (ok && exists && !put_file(temp, dst)) {
+    if (ok && exists && !replace(temp, dst)) {
         ok = 0;
         e = GetLastError();
     }
@@ -1292,7 +1232,7 @@ static void copy_move_list(int move, const int *list, int n)
             if (!other_drive && ta != 0xFFFFFFFF && !((ta | e->attr) & FILE_ATTRIBUTE_DIRECTORY)) {
                 if (!may_replace(d))
                     continue;
-                r = put_file(s, d) ? DONE : FAILED;
+                r = replace(s, d) ? DONE : FAILED;
             } else if (MoveFileA(s, d))
                 r = DONE;
             else if (other_drive) {

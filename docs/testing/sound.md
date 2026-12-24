@@ -711,6 +711,57 @@ extensible PCM to ordinary 16-bit PCM) passed the five tone checks
 in `scripts/wavcheck.py` with `440:400 440+1500:300 880:300 2000:450
 1200:200`. This tests the DirectSound primary; waveOut is below.
 
+### Deferred 3D settings and focus against Windows 98 SE
+
+F07 and F08, 24 December 2026. `DSPROBE.EXE` (`tools/dsprobe/`) runs on
+both systems. `/3` makes 3D settings with both apply flags around commits,
+`/F` moves the foreground between its windows and another process, `/G`
+covers another thread, unset levels and the written primary. The log is
+`C:\DSPROBE.LOG`; `tools/dsprobe/steps.py LOG WAV HZ,...` finds the
+level of each tone in QEMU's recording for every step of it. Windows 98
+SE with DirectX 8.1 and its own SB16 driver against win98rw, both on QEMU
+8.2 with `-cpu pentium,mmx=on -device sb16`.
+
+With `/3` the return values and getters are the same in every step, and
+so is the side on which the tone is heard:
+
+| Step | Getters | Heard |
+|---|---|---|
+| position deferred | old | old |
+| then `CommitDeferredSettings` | new | new |
+| another commit after an immediate position | unchanged | unchanged |
+| position deferred, another one immediate | the immediate one | the immediate one |
+| then the commit | the deferred one | the deferred one |
+| position deferred, minimum distance immediate | old position | old position |
+| all parameters deferred, position immediate, commit | the deferred ones | the deferred ones |
+| position deferred, all parameters immediate, commit | the deferred position | the deferred position |
+| position deferred, `Stop`, `Play` | old | old |
+| duplicate of a buffer with a deferred position, commit | the duplicate keeps the old one | |
+| listener position or rolloff deferred, commit | old, then new | old, then new |
+
+The levels differ, because the [3D model](../directx/dsound.md#the-mixer)
+is ours: straight ahead at the minimum distance SE plays a tone at 57 % of
+its amplitude and win98rw at 100 %, at three times the distance 19 % and
+33 % on the near side.
+
+With `/F` and `/G` the buffers are heard in the same steps:
+
+| In front | Default | `GLOBALFOCUS` | `STICKYFOCUS` |
+|---|---|---|---|
+| the window of `SetCooperativeLevel`, or another of its thread | heard | heard | heard |
+| that window minimized, another of its thread | heard | heard | heard |
+| a window of another thread of the program | silent | heard | heard |
+| another process | silent | heard | heard |
+| another process with DirectSound at a level (SE only) | silent | heard | silent |
+| the window that a second object of the program named | silent | heard | silent |
+| any, with the desktop as the window | silent | heard | heard |
+
+In all of them the status stays 5 (playing, looping), the cursor moves and
+the notifications come. SE needs up to about 0.4 s to follow a switch,
+win98rw follows with the mixer's lead. The primary at
+`DSSCL_WRITEPRIMARY` is lost with the foreground on both and needs
+`Restore` and `Play` afterwards.
+
 ### Three more cards against Windows 98 SE
 
 CM8338, SBPCI128 (ES1371) and CS4236B with their pack drivers, in 86Box

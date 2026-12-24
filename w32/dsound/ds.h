@@ -39,6 +39,13 @@ DEFINE_GUID(TYPE_AUDIO, 0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00
 DEFINE_GUID(FORMAT_WAVE, 0x05589F81, 0xC356, 0x11CE, 0xBF, 0x01, 0x00, 0xAA, 0x00, 0x55, 0x59, 0x5A);
 #define WAVE_FORMAT_FLOAT_ 3            /* WAVE_FORMAT_IEEE_FLOAT */
 
+/* The 3D settings that wait for CommitDeferredSettings, one bit for each
+ * method that sets one (dsbuf.dset, dsdev.dset) */
+enum { D3_CONE = 1, D3_CONEOR = 2, D3_CONEVOL = 4, D3_MAX = 8, D3_MIN = 16, D3_MODE = 32, D3_POS = 64, D3_VEL = 128 };
+enum { DL_DIST = 1, DL_DOP = 2, DL_OR = 4, DL_POS = 8, DL_ROLL = 16, DL_VEL = 32 };
+#define D3_ALL 0xFFu
+#define DL_ALL 0x3Fu
+
 struct dsdata {                         /* buffer memory, shared by duplicates */
     LONG ref;
     u8 *mem;
@@ -75,7 +82,8 @@ struct dsbuf {
     u32 last_play;                      /* play cursor at the last notification check */
     DSBPOSITIONNOTIFY notify[MAX_NOTIFY];
     u32 nnotify;
-    DS3DBUFFER p3d;
+    DS3DBUFFER p3d, d3d;                /* what is heard; what CommitDeferredSettings sets of it */
+    u32 dset;                           /* which of d3d wait for it: D3_* */
     s32 g3l, g3r;                       /* 3D gains, Q15 */
     u8 acquired;                        /* DSBCAPS_LOCDEFER: given its resources (AcquireResources, Play) */
     /* DirectSound 8 effects (fx.c) */
@@ -91,11 +99,13 @@ struct dsdev {
     LONG ref, unkref;
     LONG all;                           /* both: the device goes at 0 */
     u8 is8, open, inited;               /* open: it holds the card (card.users) */
-    DWORD level, speaker;
-    HWND hwnd;
+    DWORD level, speaker;               /* level: 0 until SetCooperativeLevel */
+    DWORD tid;                          /* the thread of its window: heard while that has the foreground */
+    u8 lost;                            /* DSSCL_WRITEPRIMARY: the primary went with the foreground (until Restore) */
     struct dsdev *next;                 /* card.devs */
     struct dsbuf *bufs, *primary;
-    DS3DLISTENER lis;
+    DS3DLISTENER lis, dlis;             /* as p3d and d3d of a buffer */
+    u32 dset;                           /* DL_* */
 };
 
 /* The card and the mixer, one per process: every DirectSound object of
@@ -153,6 +163,9 @@ HRESULT duplex_new(REFIID iid, void **out);
 /* mix.c */
 void mix_init(void);
 void mix_run(int on);
+void mix_resume(struct dsdev *d);       /* the mixer has the ring again after a DSSCL_WRITEPRIMARY */
+int focus_has(const struct dsdev *d);   /* the foreground window is of the thread of d's window */
+DWORD window_thread(HWND h);            /* 0: none */
 void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
 u32 buf_play_cursor(struct dsbuf *b);   /* frames */
 void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
