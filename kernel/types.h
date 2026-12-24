@@ -11,6 +11,7 @@ typedef signed char s8;
 typedef u32 uptr;
 #define NULL ((void *)0)
 #define PACKED __attribute__((packed))
+#define NELEM(a) (sizeof(a) / sizeof(a)[0])
 #define NORETURN __attribute__((noreturn))
 
 #define KBASE 0xC0000000u
@@ -31,6 +32,11 @@ static inline void write_cr0(u32 v) { __asm__ volatile("mov %0,%%cr0" :: "r"(v))
 static inline u32 read_cr2(void) { u32 v; __asm__ volatile("mov %%cr2,%0" : "=r"(v)); return v; }
 static inline void write_cr3(u32 v) { __asm__ volatile("mov %0,%%cr3" :: "r"(v) : "memory"); }
 static inline void invlpg(uptr a) { __asm__ volatile("invlpg (%0)" :: "r"(a) : "memory"); }
+
+/* interrupts off, for a stretch that may already have them off */
+static inline u32 irq_off(void) { u32 f; __asm__ volatile("pushfl; popl %0; cli" : "=r"(f) :: "memory"); return f; }
+static inline void irq_restore(u32 f) { if (f & 0x200) __asm__ volatile("sti" ::: "memory"); }
+static inline void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
 
 /* Volatile access to physical/linear memory below the kernel (avoids the
  * compiler treating address 0, the real-mode IVT, as a null pointer). */

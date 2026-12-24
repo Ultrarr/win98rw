@@ -143,7 +143,6 @@ static void give_back(u32 irq)
 static inline u64 rdmsr(u32 m) { u32 lo, hi; __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(m)); return (u64)hi << 32 | lo; }
 static inline void wrmsr(u32 m, u64 v) { __asm__ volatile("wrmsr" :: "c"(m), "a"((u32)v), "d"((u32)(v >> 32))); }
 static inline u32 read_cr3(void) { u32 v; __asm__ volatile("mov %%cr3,%0" : "=r"(v)); return v; }
-static inline void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
 
 #define CPUID_MTRR (1u << 12)
 #define CPUID_PAT (1u << 16)
@@ -161,8 +160,7 @@ static int wc_how = -1;             /* 0 none, 1 PAT entry 1 is WC, 2 MTRRs */
  * documented sequence for MTRRs and the PAT, one processor) */
 static u32 types_begin(void)
 {
-    u32 fl;
-    __asm__ volatile("pushf; pop %0; cli" : "=r"(fl));
+    u32 fl = irq_off();
     write_cr0((read_cr0() | 0x40000000u) & ~0x20000000u);      /* CD, not NW */
     wbinvd();
     write_cr3(read_cr3());
@@ -174,8 +172,7 @@ static void types_end(u32 fl)
     wbinvd();
     write_cr3(read_cr3());
     write_cr0(read_cr0() & ~0x40000000u);
-    if (fl & EFL_IF)
-        __asm__ volatile("sti");
+    irq_restore(fl);
 }
 
 static void wc_init(void)

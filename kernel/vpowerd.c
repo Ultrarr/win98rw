@@ -223,7 +223,7 @@ void vpowerd_services(void)
 {
     static u32 pow_tab[34];
     static const struct builtin_svc s[] = { { 0x00, version } };
-    vmm_builtin(&vpowerd_ddb, pow_tab, sizeof pow_tab / 4, s, 1);
+    VMM_BUILTIN(&vpowerd_ddb, pow_tab, s);
     pow_tab[0x01] = (u32)bios_version;
     pow_tab[0x02] = (u32)get_level;
     pow_tab[0x03] = (u32)set_level;

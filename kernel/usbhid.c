@@ -16,8 +16,7 @@
  * follow the BIOS's shift flags (40h:17h). */
 #include "kernel.h"
 #include "usb.h"
-
-void input_usb_mouse(s32 dx, s32 dy, s32 dz, u8 buttons);   /* input.c */
+#include "byteq.h"
 
 #define HID_GET_REPORT_DESC 0x22
 #define SET_REPORT 0x09
@@ -45,14 +44,13 @@ int usbhid_mice(void) { return (int)nmice; }
 
 /* --------------------------------------------- the keyboard controller */
 
-static u8 kq[64];
-static u32 kq_r, kq_n;
+BYTEQ(kq, 64);
 static u8 no_kbc;
 
 static void kq_put(u8 b)
 {
-    if (kq_n < sizeof kq)
-        kq[(kq_r + kq_n++) % sizeof kq] = b;
+    if (bq_room(&kq))
+        bq_put(&kq, b);
 }
 
 /* scan codes (set 1) from the serial test agent (com.c, vendor 45Ch):
@@ -60,7 +58,7 @@ static void kq_put(u8 b)
  * has no room for all of them */
 int kbd_inject(const u8 *p, u32 n)
 {
-    if (no_kbc || n > sizeof kq - kq_n)
+    if (no_kbc || n > bq_room(&kq))
         return 0;
     for (u32 i = 0; i < n; i++)
         kq_put(p[i]);
@@ -71,7 +69,7 @@ int kbd_inject(const u8 *p, u32 n)
  * that takes it ends its IRQ 1 before the next tick */
 static void kq_drain(void)
 {
-    if (!kq_n || no_kbc)
+    if (!kq.n || no_kbc)
         return;
     u8 s = inb(0x64);
     if (s == 0xFF) {
@@ -85,9 +83,7 @@ static void kq_drain(void)
     u32 t = vtd_ms();
     while ((inb(0x64) & 2) && vtd_ms() - t < 5)
         ;
-    outb(0x60, kq[kq_r]);
-    kq_r = (kq_r + 1) % sizeof kq;
-    kq_n--;
+    outb(0x60, bq_get(&kq));
 }
 
 /* usage (07h page) -> set 1 code; 80h flag: after E0h */
@@ -205,7 +201,7 @@ static void mouse_report(struct hid *h, const u8 *r, u32 n)
     }
     u32 b = (u32)get(r, n, &h->btn) & 7;
     s32 dx = get(r, n, &h->x), dy = get(r, n, &h->y), dz = get(r, n, &h->wheel);
-    input_usb_mouse(dx, dy, dz * 120, (u8)b);
+    input_mouse(dx, dy, dz * 120, (u8)b);
 }
 
 static void report(struct usb_pipe *p, const u8 *data, u32 n)
@@ -398,7 +394,7 @@ static void gone(struct usb_dev *d, void *priv)
                 kbds[i] = NULL;
         nkbd--;
     } else {
-        input_usb_mouse(0, 0, 0, 0);
+        input_mouse(0, 0, 0, 0);
         nmice--;
     }
     usb_want_fast_tick(0);
@@ -415,14 +411,14 @@ void kbd_inject_tick(void)
 
 void usbhid_tick(void)
 {
-    if (!nkbd && !kq_n)
+    if (!nkbd && !kq.n)
         return;
     u32 now = vtd_ms();
     for (u32 i = 0; i < 4; i++) {
         struct hid *h = kbds[i];
         if (!h)
             continue;
-        if (h->held && (s32)(now - h->held_at) >= 0 && kq_n < 8) {
+        if (h->held && (s32)(now - h->held_at) >= 0 && kq.n < 8) {
             key(h->held, 1);
             h->held_at = now + 92;  /* 10.9 a second, the PS/2 default */
         }

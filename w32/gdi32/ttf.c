@@ -67,7 +67,6 @@ struct ttinst {
     struct ttinst *next;
 };
 #define NO_LEFT (-128)
-struct chunk { struct chunk *next; unsigned used, size; u8 d[]; };
 static struct ttinst *insts;
 static u32 tt_bytes, tt_clock;
 
@@ -154,6 +153,14 @@ static void name_get(const u8 *t, u32 len, int id, char *out, int size)
             out[k++] = t[o + i] < 0x80 ? (char)t[o + i] : '?';
         out[k] = 0;
     }
+}
+
+#define TTCF 0x74746366         /* 'ttcf': a collection */
+/* where the face number index of the file is */
+static u32 face_at(HANDLE h, int index)
+{
+    u8 d[12];
+    return rd(h, 0, d, 12) && be32(d) == TTCF && rd(h, 12 + (u32)index * 4, d, 4) ? be32(d) : 0;
 }
 
 /* the face at off of the file: its tables; NULL if it is none */
@@ -246,7 +253,7 @@ static int add_face(HANDLE h, const char *path, u32 off, int index)
 
 int tt_describe(const char *path, struct ttdesc *d)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = file_open(path);
     struct ttfont *t = h != INVALID_HANDLE_VALUE ? read_face(h, path, 0, 0) : NULL;
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
@@ -278,23 +285,10 @@ static int find_dll(void)
 {
     if (dll_found >= 0)
         return dll_found;
-    char p[MAX_PATH];
-    DWORD n = GetModuleFileNameA(GetModuleHandleA("GDI32.DLL"), p, sizeof p);
-    while (n && p[n - 1] != '\\' && p[n - 1] != ':')
-        n--;
-    dll_found = 0;
-    if (n && n + 11 < sizeof p) {
-        memcpy(p + n, "W98TTF.DLL", 11);
-        if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) {
-            memcpy(dll_path, p, n + 11);
-            dll_found = 1;
-        }
-    }
-    if (!dll_found) {
-        char *f;
-        if (SearchPathA(NULL, "W98TTF.DLL", NULL, sizeof dll_path, dll_path, &f))
-            dll_found = 1;
-    }
+    char dir[MAX_PATH], *f;
+    dll_found = (path_own(dir) && path_join(dll_path, sizeof dll_path, dir, "W98TTF.DLL") &&
+                 GetFileAttributesA(dll_path) != INVALID_FILE_ATTRIBUTES) ||
+                SearchPathA(NULL, "W98TTF.DLL", NULL, sizeof dll_path, dll_path, &f);
     return dll_found;
 }
 
@@ -335,21 +329,15 @@ int tt_add(const char *path)
         dbgout("gdi: no W98TTF.DLL for %s\n", path);
         return 0;
     }
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = file_open(path);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u8 hdr[12];
     int n = 0;
     if (rd(h, 0, hdr, 12)) {
-        if (be32(hdr) == 0x74746366) {          /* 'ttcf' */
-            u32 cnt = be32(hdr + 8);
-            for (u32 i = 0; i < cnt && i < 16; i++) {
-                u8 o[4];
-                if (rd(h, 12 + i * 4, o, 4))
-                    n += add_face(h, path, be32(o), (int)i);
-            }
-        } else
-            n = add_face(h, path, 0, 0);
+        int cnt = be32(hdr) == TTCF ? (int)imin((int)(be32(hdr + 8) & 0x7FFFFFFF), 16) : 1;
+        for (int i = 0; i < cnt; i++)
+            n += add_face(h, path, face_at(h, i), i);
     }
     CloseHandle(h);
     if (n)
@@ -374,49 +362,39 @@ int tt_remove(const char *path)
     return n;
 }
 
-int font_load_named(const char *name);      /* font.c */
-
 /* the fonts of the registry, else of the FONTS folder */
 void tt_init(void)
 {
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *enumv)(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPDWORD, LPBYTE, LPDWORD) =
-        a ? (void *)GetProcAddress(a, "RegEnumValueA") : NULL;
-    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    struct reg r;
     HKEY k;
     int any = 0;
-    if (open && enumv && close && !open(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Fonts", 0, KEY_READ, &k)) {
+    if (reg_find(&r) && !r.open(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Fonts", 0, KEY_READ, &k)) {
         char name[128], data[MAX_PATH];
         for (DWORD i = 0; i < 256; i++) {
             DWORD nl = sizeof name, dl = sizeof data - 1, type = 0;
-            if (enumv(k, i, name, &nl, NULL, &type, (BYTE *)data, &dl))
+            if (r.value(k, i, name, &nl, NULL, &type, (BYTE *)data, &dl))
                 break;
             if (type != REG_SZ)
                 continue;
             data[dl < sizeof data ? dl : sizeof data - 1] = 0;
-            unsigned l = strlen(data);
-            if (l > 4 && (!stricmp_(data + l - 4, ".TTF") || !stricmp_(data + l - 4, ".TTC")))
+            if (font_is_tt(data))
                 any |= font_load_named(data) > 0;
         }
-        close(k);
+        r.close(k);
     }
-    char dir[MAX_PATH], pat[MAX_PATH];
-    if (!any && GetWindowsDirectoryA(dir, sizeof dir) && strlen(dir) + 12 < sizeof dir) {
-        snprintf_(pat, sizeof pat, "%s%sFONTS\\*.TTF", dir, dir[strlen(dir) - 1] == '\\' ? "" : "\\");
-        WIN32_FIND_DATAA fd;
-        HANDLE f = FindFirstFileA(pat, &fd);
-        if (f != INVALID_HANDLE_VALUE) {
-            do {
-                if (strlen(pat) - 5 + strlen(fd.cFileName) < sizeof dir) {
-                    memcpy(dir, pat, strlen(pat) - 5);
-                    strncpy_(dir + strlen(pat) - 5, fd.cFileName, MAX_PATH - (unsigned)(strlen(pat) - 5));
-                    font_load_named(dir);
-                }
-            } while (FindNextFileA(f, &fd));
-            FindClose(f);
-        }
-    }
+    char dir[MAX_PATH], fonts[MAX_PATH], path[MAX_PATH];
+    if (any || !GetWindowsDirectoryA(dir, sizeof dir) || !path_join(fonts, sizeof fonts, dir, "FONTS") ||
+        !path_join(path, sizeof path, fonts, "*.TTF"))
+        return;
+    WIN32_FIND_DATAA fd;
+    HANDLE f = FindFirstFileA(path, &fd);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    do
+        if (path_join(path, sizeof path, fonts, fd.cFileName))
+            font_load_named(path);
+    while (FindNextFileA(f, &fd));
+    FindClose(f);
 }
 
 /* ---------------------------------------------------------- matching */
@@ -537,10 +515,19 @@ static int like_of(const char *name, const struct ttfont *t)
     return SE_NONE;
 }
 
+/* the ascent and the descent in the font's units */
+static void win_cell(const struct ttfont *t, int *asc, int *desc)
+{
+    *asc = be16(t->os2 + 74);
+    *desc = be16(t->os2 + 76);
+    if (!*asc && !*desc)
+        *asc = bes16(t->hhea + 4), *desc = -bes16(t->hhea + 6);
+}
+
 /* the ascent and the descent at ppem; outside the table they grow evenly */
 static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *asc, int *desc)
 {
-    int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
+    int up = t->upem, wa, wd;
     if (like == SE_DIALOG && ppem == DLG_PPEM) {
         *asc = DLG_ASCENT;
         *desc = DLG_DESCENT;
@@ -552,8 +539,7 @@ static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *a
         *desc = m[1];
         return;
     }
-    if (!wa && !wd)
-        wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
+    win_cell(t, &wa, &wd);
     *asc = mul_div(wa, ppem, up);
     *desc = mul_div(wd, ppem, up);
 }
@@ -597,9 +583,8 @@ static int max_width(const struct ttfont *t, int ppem, int flags)
  * its tables of sizes, and the cell grows evenly. */
 static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int flags, int like, int angle)
 {
-    int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
-    if (!wa && !wd)
-        wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
+    int up = t->upem, wa, wd;
+    win_cell(t, &wa, &wd);
     int bold = flags & W98TT_BOLD ? 1 : 0, se_bold = bold || t->weight >= FW_SEMIBOLD, desc;
     cell_of(t, ppem, angle ? SE_NONE : like, se_bold, &f->ascent, &desc);
     f->h = f->ascent + desc;
@@ -837,11 +822,7 @@ static void drop_shapes(struct ttinst *i);
 static void inst_flush(struct ttinst *i)
 {
     drop_shapes(i);
-    while (i->pool) {
-        struct chunk *c = i->pool;
-        i->pool = c->next;
-        mem_free(c);
-    }
+    pool_drop(&i->pool);
     mem_free(i->gt);
     i->gt = NULL;
     i->f.gt = NULL;
@@ -896,23 +877,12 @@ static void budget(struct ttinst *keep)
     }
 }
 
-static u8 *pool_get(struct ttinst *i, unsigned n)
+static u8 *pool_get(struct ttinst *i, unsigned n) { return pool_take(&i->pool, n, &i->bytes, &tt_bytes); }
+
+/* row y of a glyph, from the top */
+static const u8 *glyph_row(const struct w98tt_glyph *g, int y)
 {
-    struct chunk *c = i->pool;
-    if (!c || c->size - c->used < n) {
-        unsigned sz = n > 2048 ? n : 2048;
-        c = mem_alloc(sizeof *c + sz);
-        if (!c)
-            return NULL;
-        c->size = sz;
-        c->next = i->pool;
-        i->pool = c;
-        i->bytes += sizeof *c + sz;
-        tt_bytes += sizeof *c + sz;
-    }
-    u8 *p = c->d + c->used;
-    c->used += n;
-    return p;
+    return g->pitch > 0 ? g->bits + y * g->pitch : g->bits + (g->h - 1 - y) * -g->pitch;
 }
 
 /* the size for W98TTF.DLL */
@@ -948,17 +918,16 @@ static APART int opening(u32 tag)
 static APART void open_ahead(const struct ttfont *t)
 {
     u8 dir[16 * 48];
-    u32 want[OPEN_BLOCKS / 32] = { 0 }, off = 0, nt = 0;
+    u32 want[OPEN_BLOCKS / 32] = { 0 }, off, nt = 0;
     if (t->ft || t->ft_failed)
         return;
     if (!dll && find_dll())
         load_ahead(1, dll_path);
     file_ahead(1, t->path, 0, OPEN_BLOCK);
-    HANDLE h = CreateFileA(t->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = file_open(t->path);
     if (h == INVALID_HANDLE_VALUE)
         return;
-    if (rd(h, 0, dir, 12) && be32(dir) == 0x74746366)   /* ttcf: a collection */
-        off = rd(h, 12 + (u32)t->index * 4, dir, 4) ? be32(dir) : 0;
+    off = face_at(h, t->index);
     if (rd(h, off, dir, 12))
         nt = be16(dir + 4) < 48 ? be16(dir + 4) : 48;
     if (!rd(h, off + 12, dir, nt * 16))
@@ -1039,7 +1008,7 @@ static struct tglyph *turned_glyph(struct ttinst *i, int fl, unsigned code, int 
     o->w = (s16)g.w;
     o->h = (s16)g.h;
     for (int y = 0; y < g.h; y++)
-        memcpy(o->bits + y * pitch, g.pitch > 0 ? g.bits + y * g.pitch : g.bits + (g.h - 1 - y) * -g.pitch, (unsigned)pitch);
+        memcpy(o->bits + y * pitch, glyph_row(&g, y), (unsigned)pitch);
     return o;
 }
 
@@ -1096,7 +1065,7 @@ static int make(struct ttinst *i, u8 c)
         int y = i->f.ascent - g.top + r;
         if (y < 0 || y >= h)
             continue;
-        const u8 *src = g.pitch > 0 ? g.bits + r * g.pitch : g.bits + (g.h - 1 - r) * -g.pitch;
+        const u8 *src = glyph_row(&g, r);
         int ink = 0;
         for (int x = 0; x < g.w; x++)
             if (src[x >> 3] & (0x80 >> (x & 7))) {
@@ -1218,6 +1187,9 @@ void tt_metrics(const struct face *f, TEXTMETRICA *tm)
     tm->tmBreakChar = (char)0x20;
 }
 
+static const char *style_of(const struct ttfont *t) { return t->style[0] ? t->style : "Regular"; }
+static const char *full_of(const struct ttfont *t) { return t->full[0] ? t->full : t->family; }
+
 static void ntm_fill(const struct ttfont *t, const struct face *f, NEWTEXTMETRICEXA *ntm)
 {
     memset(ntm, 0, sizeof *ntm);
@@ -1265,8 +1237,6 @@ int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *
                 continue;
             if (charset != DEFAULT_CHARSET ? charset != sets[s].cs : ex ? 0 : s > 0)
                 continue;
-            if (!ex && charset == DEFAULT_CHARSET && s)
-                continue;
             struct face f;
             memset(&f, 0, sizeof f);
             int like = fam ? like_of(face, t) : SE_NONE;
@@ -1276,23 +1246,10 @@ int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *
             NEWTEXTMETRICEXA ntm;
             memset(&elf, 0, sizeof elf);
             ntm_fill(t, &f, &ntm);
-            ntm.ntmTm.tmCharSet = (BYTE)sets[s].cs;
-            LOGFONTA *lf = &elf.elfLogFont;
-            lf->lfHeight = f.h;
-            lf->lfWidth = f.avgw;
-            lf->lfWeight = t->weight;
-            lf->lfItalic = (BYTE)t->italic;
-            lf->lfCharSet = (BYTE)sets[s].cs;
-            lf->lfOutPrecision = OUT_STROKE_PRECIS;
-            lf->lfClipPrecision = CLIP_STROKE_PRECIS;
-            lf->lfQuality = DRAFT_QUALITY;
-            lf->lfPitchAndFamily = (BYTE)((t->pitchfam & 0xF0) | (t->fixed ? FIXED_PITCH : VARIABLE_PITCH));
-            strncpy_(lf->lfFaceName, fam ? face : t->family, LF_FACESIZE);
-            strncpy_((char *)elf.elfFullName, t->full[0] ? t->full : t->family, LF_FULLFACESIZE);
-            strncpy_((char *)elf.elfStyle, t->style[0] ? t->style : "Regular", LF_FACESIZE);
+            font_enum_lf((ENUMLOGFONTA *)&elf, &f, OUT_STROKE_PRECIS, fam ? face : t->family, full_of(t), style_of(t));
             if (ex)
                 strncpy_((char *)elf.elfScript, sets[s].script, LF_FACESIZE);
-            *r = fn(lf, (TEXTMETRICA *)&ntm, TRUETYPE_FONTTYPE, lp);
+            *r = fn(&elf.elfLogFont, (TEXTMETRICA *)&ntm, TRUETYPE_FONTTYPE, lp);
         }
     }
     return 1;
@@ -1444,7 +1401,7 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
         if (!g->bits)
             return whole_bitmap(i->font->ft, g, o, (int)pitch, gray ? level : 0) ? size : GDI_ERROR;
         for (int y = 0; y < g->h; y++) {
-            const u8 *src = g->pitch > 0 ? g->bits + y * g->pitch : g->bits + (g->h - 1 - y) * -g->pitch;
+            const u8 *src = glyph_row(g, y);
             if (gray) {
                 for (int x = 0; x < g->w; x++)
                     o[y * pitch + x] = (src[x >> 3] & (0x80 >> (x & 7))) ? (u8)level : 0;
@@ -1586,7 +1543,7 @@ EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m)
     if (!i)
         return 0;
     const struct ttfont *t = i->font;
-    const char *style = t->style[0] ? t->style : "Regular", *full = t->full[0] ? t->full : t->family;
+    const char *style = style_of(t), *full = full_of(t);
     UINT lf = strlen(t->family) + 1, lfa = strlen(full) + 1, ls = strlen(style) + 1;
     UINT size = sizeof *m + lf + lfa + ls + lfa;
     if (!m)
@@ -1597,7 +1554,6 @@ EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m)
     memset(&o, 0, sizeof o);
     o.otmSize = size;
     face_metrics(&i->f, NULL, &o.otmTextMetrics);
-    tt_metrics(&i->f, &o.otmTextMetrics);
     memcpy(&o.otmPanoseNumber, t->os2 + 32, 10);
     o.otmfsSelection = be16(t->os2 + 62);
     o.otmfsType = be16(t->os2 + 8);
@@ -1657,16 +1613,14 @@ EXPORT DWORD WINAPI GetFontData(HDC h, DWORD tag, DWORD off, void *buf, DWORD n)
     struct ttinst *i = cur_tt(h);
     if (!i)
         return GDI_ERROR;
-    HANDLE f = CreateFileA(i->font->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = file_open(i->font->path);
     if (f == INVALID_HANDLE_VALUE)
         return GDI_ERROR;
     u32 start = 0, len = GetFileSize(f, NULL);
     DWORD r = GDI_ERROR;
     if (tag) {
         u8 hdr[12], e[16];
-        u32 base = 0;
-        if (rd(f, 0, hdr, 12) && be32(hdr) == 0x74746366 && rd(f, 12 + (u32)i->font->index * 4, e, 4))
-            base = be32(e);
+        u32 base = face_at(f, i->font->index);
         len = 0;
         if (rd(f, base, hdr, 12)) {
             u32 want = (tag & 0xFF) << 24 | (tag & 0xFF00) << 8 | (tag >> 8 & 0xFF00) | tag >> 24;

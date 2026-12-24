@@ -198,7 +198,7 @@ void vdmad_trap(int on)
     if (on == trapped)
         return;
     trapped = on;
-    for (u32 i = 0; i < sizeof ports / sizeof ports[0]; i++)
+    for (u32 i = 0; i < NELEM(ports); i++)
         io_trap(ports[i], on);
     if (on) {                       /* we did not see VM 1 use the flip-flops */
         outb(0x0C, 0);
@@ -209,7 +209,7 @@ void vdmad_trap(int on)
 
 void vdmad_init(void)
 {
-    for (u32 i = 0; i < sizeof ports / sizeof ports[0]; i++)
+    for (u32 i = 0; i < NELEM(ports); i++)
         v86_port_hook_off(ports[i], dma_in, dma_out);
 }
 
@@ -682,7 +682,7 @@ void vdmad_services(void)
         { 0x22, s_get_virt_addr },
         { 0x23, s_set_virt_addr },
     };
-    vmm_builtin(&vdmad_ddb, vdmad_tab, sizeof vdmad_tab / sizeof vdmad_tab[0], s, sizeof s / sizeof s[0]);
+    VMM_BUILTIN(&vdmad_ddb, vdmad_tab, s);
     if (!buf_phys)
         buf_phys = frame_alloc_aligned(BUF_SIZE / 4096, BUF_SIZE / 4096, 0, 0x1000000);
     /* W98RW_VDSBDA (experiment, G09b): the BIOS data byte 40:7Bh as on

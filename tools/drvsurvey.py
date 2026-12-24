@@ -202,7 +202,8 @@ def our_vxd_services(root=None):
             add(dev, item)
 
     # The built-in VxDs: every "struct ddb X = { .req_device = N }" whose
-    # table a vmm_builtin(&X, TAB, n, ARRAY, ns) call fills. A service is
+    # table a vmm_builtin(&X, TAB, n, ARRAY, ns) or VMM_BUILTIN(&X, TAB,
+    # ARRAY) call fills. A service is
     # there when ARRAY (the builtin_svc array defined last before the
     # call) lists it, or when the file stores a handler into TAB[N]
     # directly, through a function-like macro whose body does (TAB_FN,
@@ -224,15 +225,17 @@ def our_vxd_services(root=None):
             if r:
                 ddbs[m.group(1)] = r
         tabs = {}
-        for m in re.finditer(r'\bvmm_builtin\s*\(\s*&(\w+)\s*,\s*(\w+)\s*,[^,]+,\s*(\w+)\s*,', t):
-            if m.group(1) not in ddbs:
+        for m in re.finditer(r'\b(?:vmm_builtin\s*\(\s*&(\w+)\s*,\s*(\w+)\s*,[^,]+,\s*(\w+)\s*,|'
+                             r'VMM_BUILTIN\s*\(\s*&(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\))', t):
+            ddb, tab, array = m.group(1, 2, 3) if m.group(1) else m.group(4, 5, 6)
+            if ddb not in ddbs:
                 continue
-            dm = ddbs[m.group(1)]
+            dm = ddbs[ddb]
             dev = service_number(dm.group(1), defs, location(dm, 1), errors)
             if dev is None or dev == 1:
                 continue                # VMM: reg/creg/svc_tab above
-            tabs[m.group(2)] = dev
-            add_array(dev, m.group(3), m, r'\bbuiltin_svc\s+')
+            tabs[tab] = dev
+            add_array(dev, array, m, r'\bbuiltin_svc\s+')
         if not tabs:
             continue
         tabre = '|'.join(map(re.escape, tabs))

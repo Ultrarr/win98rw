@@ -32,7 +32,7 @@ static u16 str_out(const char *v)
         if (strs[i].v == v)
             return strs[i].off;
     u32 n = strlen(v) + 1;
-    if (nstrs == sizeof strs / sizeof strs[0] || str_next + n > STR_END) {
+    if (nstrs == NELEM(strs) || str_next + n > STR_END) {
         kprintf("vmm: real-mode initialisation: no room for another profile string\n");
         return 0;
     }
@@ -57,7 +57,7 @@ static u32 number(const char *s, u32 base)
 {
     u32 v = 0;
     for (;; s++) {
-        u32 c = (u8)*s | 0x20, d = *s >= '0' && *s <= '9' ? (u32)(*s - '0') : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 99;
+        u32 d = hex_digit(*s);
         if (d >= base)
             return v;
         v = v * base + d;

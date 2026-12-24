@@ -19,6 +19,7 @@
  * so both ways programs look for an expanded memory manager find it. */
 #include "kernel.h"
 #include "bootinfo.h"
+#include "../common/reg.h"
 
 #define UPPER_FIRST 0xC0                    /* pages C0000h .. EFFFFh */
 #define UPPER_END   EMS_UPPER_END
@@ -86,8 +87,7 @@ static u32 hexnum(const char **s)
 {
     u32 n = 0;
     for (;;) {
-        char c = **s;
-        u32 d = c >= '0' && c <= '9' ? (u32)(c - '0') : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (u32)((c | 0x20) - 'a' + 10) : 99;
+        u32 d = hex_digit(**s);
         if (d > 15)
             return n;
         n = n * 16 + d;
@@ -106,10 +106,7 @@ static void find_free(int *mark)
     if (setting_is_off(e))
         return;
     /* AUTO begins with a valid hex digit, unlike OFF. */
-    if (e && (e[0] | 0x20) == 'a' && (e[1] | 0x20) == 'u' &&
-        (e[2] | 0x20) == 't' && (e[3] | 0x20) == 'o' && !e[4])
-        e = NULL;
-    if (e && ((e[0] >= '0' && e[0] <= '9') || ((e[0] | 0x20) >= 'a' && (e[0] | 0x20) <= 'f'))) {
+    if (e && cfg_stricmp(e, "AUTO") && hex_digit(*e) < 16) {
         while (*e) {
             u32 s = hexnum(&e), t = s;
             if (*e == '-') {
@@ -121,7 +118,7 @@ static void find_free(int *mark)
                     mark[p] = 1;
             while (*e == ',' || *e == ' ' || *e == ';')
                 e++;
-            if (*e && !((*e >= '0' && *e <= '9') || ((*e | 0x20) >= 'a' && (*e | 0x20) <= 'f')))
+            if (hex_digit(*e) > 15)
                 break;
         }
         return;

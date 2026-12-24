@@ -25,25 +25,6 @@ static int live;                    /* the driver of the key is to be used */
 
 static int same(const char *a, const char *b) { return !cfg_stricmp(a, b); }
 
-const char *file_base(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            b = p + 1;
-    return b;
-}
-
-static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
-
-static u32 add(char *o, u32 n, u32 cap, const char *s)
-{
-    while (*s && n + 1 < cap)
-        o[n++] = *s++;
-    o[n] = 0;
-    return n;
-}
-
 /* a file name from an INF, without spaces around it; 0 if it does not fit */
 static int name_of(char *o, u32 cap, const char *s)
 {
@@ -68,7 +49,7 @@ static int marked(void)
     if (!phys)
         return 0;
     const char *t = P2V(phys);
-    u32 n = slen(mark);
+    u32 n = strlen(mark);
     int ours = len == n;
     for (u32 i = 0; ours && i < n; i++)
         ours = t[i] == mark[i];
@@ -101,12 +82,12 @@ const char *dispdrv_begin(void)
         kprintf("display: Shift is down: %s not started\n", drv);
         return NULL;
     }
-    u32 n = add(sts, 0, sizeof sts, vmm_windir());
-    add(sts, n, sizeof sts, DISPDRV_STS);
-    n = add(mark, 0, sizeof mark, id);
-    n = add(mark, n, sizeof mark, "\r\n");
-    n = add(mark, n, sizeof mark, drv);
-    add(mark, n, sizeof mark, "\r\n");
+    u32 n = str_add(sts, 0, sizeof sts, vmm_windir());
+    str_add(sts, n, sizeof sts, DISPDRV_STS);
+    n = str_add(mark, 0, sizeof mark, id);
+    n = str_add(mark, n, sizeof mark, "\r\n");
+    n = str_add(mark, n, sizeof mark, drv);
+    str_add(mark, n, sizeof mark, "\r\n");
     if (marked()) {
         kprintf("display: the last start with %s did not finish (%s): VBE instead\n", drv, sts);
         configmg_display_failed();
@@ -115,7 +96,7 @@ const char *dispdrv_begin(void)
     live = 1;
     if (!vxd)
         return NULL;
-    if (!vmm_write_file(sts, mark, slen(mark)) || bc_flush(-1)) {
+    if (!vmm_write_file(sts, mark, strlen(mark)) || bc_flush(-1)) {
         /* without the marker a crash would repeat at every start */
         kprintf("display: cannot write %s: %s not started\n", sts, drv);
         live = 0;

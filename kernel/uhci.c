@@ -85,8 +85,6 @@ struct uhci {
     u8 slot_used[NPIPE];
 };
 
-
-
 /* a pipe slot: queue head at 64 + 128 * i, its descriptor 16 bytes on, its buffer at + 64 */
 static struct qh *slot_qh(struct uhci *u, u32 i) { return (struct qh *)(u->page + 64 + 128 * i); }
 static struct td *slot_td(struct uhci *u, u32 i) { return (struct td *)(u->page + 64 + 128 * i + 16); }
@@ -279,8 +277,11 @@ static int xfer(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u
 
 /* ------------------------------------------------------- polled pipes */
 
-static void arm(struct uhci *u, u32 i, const struct usb_dev *d, struct usb_pipe *p)
+static void arm(struct usb_hc *hc, struct usb_pipe *p)
 {
+    struct uhci *u = hc->priv;
+    const struct usb_dev *d = &usb_devs[p->dev];
+    u32 i = p->hcpriv;
     struct td *t = slot_td(u, i);
     u32 tbit = (p->ep & 15) + 16;
     t->link = LP_T;
@@ -304,7 +305,7 @@ static int pipe_open(struct usb_hc *hc, struct usb_pipe *p)
     p->hcpriv = i;
     struct qh *q = slot_qh(u, i);
     q->elem = LP_T;
-    arm(u, i, &usb_devs[p->dev], p);
+    arm(hc, p);
     /* in after the head */
     q->head = u->head->head;
     barrier();
@@ -326,44 +327,26 @@ static void pipe_close(struct usb_hc *hc, struct usb_pipe *p)
     u->slot_used[i] = 0;
 }
 
-static void poll(struct usb_hc *hc)
+static int pipe_poll(struct usb_hc *hc, struct usb_pipe *p, u8 data[64])
 {
     struct uhci *u = hc->priv;
-    for (u32 k = 0; k < USB_MAX_PIPE; k++) {
-        struct usb_pipe *p = usb_pipe_at(k);
-        if (!p)
-            continue;
-        struct usb_dev *d = &usb_devs[p->dev];
-        if (&usb_hcs[d->hc] != hc)
-            continue;
-        u32 i = p->hcpriv;
-        struct td *t = slot_td(u, i);
-        u32 cs = t->cs;
-        if (cs & TD_ACTIVE)
-            continue;
-        u32 tbit = (p->ep & 15) + 16;
-        if (cs & TD_ERRS) {
-            if (p->errors < 0xFFFF)
-                p->errors++;
-            if (cs & TD_STALL)
-                d->toggle &= ~(1u << tbit);
-            /* a device that stopped answering: try again at the scan (250 ms) */
-            if (p->errors > 3 && (p->errors & 31) != 0)
-                continue;
-            arm(u, i, d, p);
-            continue;
-        }
-        p->errors = 0;
-        u32 n = (cs + 1) & 0x7FF;
-        d->toggle ^= 1u << tbit;
-        u8 data[64];
-        memcpy(data, slot_buf(u, i), n > 64 ? 64 : n);
-        arm(u, i, d, p);
-        p->cb(p, data, n > 64 ? 64 : n);
+    struct usb_dev *d = &usb_devs[p->dev];
+    u32 cs = slot_td(u, p->hcpriv)->cs, tbit = (p->ep & 15) + 16;
+    if (cs & TD_ACTIVE)
+        return PIPE_WAIT;
+    if (cs & TD_ERRS) {
+        if (cs & TD_STALL)
+            d->toggle &= ~(1u << tbit);
+        return PIPE_FAILED;
     }
+    u32 n = (cs + 1) & 0x7FF;
+    d->toggle ^= 1u << tbit;
+    n = n > 64 ? 64 : n;
+    memcpy(data, slot_buf(u, p->hcpriv), n);
+    return (int)n;
 }
 
-static const struct usb_hc_ops ops = { "UHCI", port_status, port_reset, port_disable, xfer, pipe_open, pipe_close, poll };
+static const struct usb_hc_ops ops = { "UHCI", port_status, port_reset, port_disable, xfer, pipe_open, pipe_close, pipe_poll, arm };
 
 /* ------------------------------------------------------------- set up */
 
@@ -433,16 +416,7 @@ int uhci_attach(u32 bus, u32 dev, u32 fn)
     }
     if (nports < 2)
         nports = 2;
-    struct usb_hc *hc = &usb_hcs[usb_nhc];
-    memset(hc, 0, sizeof *hc);
-    hc->ops = &ops;
-    hc->priv = u;
-    hc->nports = nports;
-    hc->bus = (u8)bus;
-    hc->dev = (u8)dev;
-    hc->fn = (u8)fn;
-    hc->type = 0;
-    usb_nhc++;
+    usb_hc_add(&ops, u, nports, bus, dev, fn, 0);
     kprintf("usb: UHCI at %u:%u.%u, ports %x, %u root ports\n", bus, dev, fn, io, nports);
     return 1;
 }

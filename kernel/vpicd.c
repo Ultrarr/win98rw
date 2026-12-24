@@ -864,5 +864,5 @@ void vpicd_services(void)
         { 0x17, s_ok },             /* Post_Sys_Critical_Init */
         { 0x18, s_ok },             /* VM_SlavePIC_Mask_Change */
     };
-    vmm_builtin(&vpicd_ddb, vpicd_tab, sizeof vpicd_tab / sizeof vpicd_tab[0], s, sizeof s / sizeof s[0]);
+    VMM_BUILTIN(&vpicd_ddb, vpicd_tab, s);
 }

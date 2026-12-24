@@ -169,13 +169,8 @@ struct ldev {
 /* a compressed EISA id: "CTL0031" */
 static void id_text(const u8 *b, char *o)
 {
-    static const char hx[] = "0123456789ABCDEF";
-    o[0] = (char)('@' + (b[0] >> 2 & 31));
-    o[1] = (char)('@' + ((b[0] & 3) << 3 | b[1] >> 5));
-    o[2] = (char)('@' + (b[1] & 31));
-    for (u32 i = 0; i < 4; i++)
-        o[3 + i] = hx[b[2 + i / 2] >> (i & 1 ? 0 : 4) & 15];
-    o[7] = 0;
+    snprintf(o, 8, "%c%c%c%02X%02X", '@' + (b[0] >> 2 & 31), '@' + ((b[0] & 3) << 3 | b[1] >> 5), '@' + (b[1] & 31),
+             b[2], b[3]);
 }
 
 static struct want *want(struct ldev *v, u8 type, u8 func, u8 info)
@@ -361,24 +356,13 @@ static void add_want(struct logconf *l, const struct want *w, u32 now)
     } else if (w->type == ResType_IO) {
         u16 align = (u16)~((w->align ? w->align : 1) - 1);
         u32 a = set ? now : w->min, b = (set ? now : w->max) + w->len - 1;
-        struct __attribute__((packed)) {
-            u16 count, type, base, end, flags;
-            u8 alias, decode;
-            u16 align, nports, min, max, rflags;
-            u8 ralias, rdecode;
-        } d = { 1, 12, set ? (u16)now : 0, set ? (u16)b : 0, 0, 0, 0, align, (u16)w->len, (u16)a, (u16)b, 0, 0, 0 };
+        struct io_res d = { 1, 12, set ? (u16)now : 0, set ? (u16)b : 0, 0, 0, 0, align, (u16)w->len, (u16)a, (u16)b, 0, 0, 0 };
         d.alias = d.ralias = w->info & 1 ? 0 : 4;       /* 16 address bits or 10 */
         d.decode = d.rdecode = 3;
         cm_rd_add(l, w->type, &d, sizeof d);
     } else {
         u32 a = set ? now : w->min, b = (set ? now : w->max) + w->len - 1;
-        struct __attribute__((packed)) {
-            u16 count, type;
-            u32 base, end;
-            u16 flags, res;
-            u32 align, nbytes, min, max;
-            u16 rflags, rres;
-        } d = { 1, 20, set ? now : 0, set ? b : 0, 0, 0, ~(w->align - 1), w->len, a, b, 0, 0 };
+        struct mem_res d = { { 1, 20, set ? now : 0, set ? b : 0, 0, 0 }, ~(w->align - 1), w->len, a, b, 0, 0 };
         cm_rd_add(l, w->type, &d, sizeof d);
     }
 }
@@ -422,22 +406,6 @@ static u32 current_choice(const struct ldev *v)
 #define LCPRI_NORMAL 0x3000
 #define LCPRI_SUBOPTIMAL 0x5000
 
-static char *put(char *o, const char *s)
-{
-    while (*s)
-        *o++ = *s++;
-    *o = 0;
-    return o;
-}
-
-static char *put_num(char *o, u32 v, u32 base, u32 digits)
-{
-    o[digits] = 0;
-    for (u32 i = digits; i--; v /= base)
-        o[i] = "0123456789ABCDEF"[v % base];
-    return o + digits;
-}
-
 /* A device whose card was in another machine, or another card of the same
  * kind: the driver installed for one serial number serves them all. */
 static void same_card(const char *type, struct rkey *to)
@@ -459,14 +427,12 @@ static void add_node(const u8 card[9], u32 csn, u32 ldn, const u8 *id, const str
 {
     static const u8 caps[4] = { 0x14 };
     static const u16 prio[] = { LCPRI_DESIRED, LCPRI_NORMAL, LCPRI_SUBOPTIMAL };
-    char type[48], n[60], hw[60], ver[12], *o;
+    char type[48], n[60], hw[60], ver[12], text[8];
     u32 serial = card[4] | (u32)card[5] << 8 | (u32)card[6] << 16 | (u32)card[7] << 24;
 
-    o = put(type, "Enum\\ISAPNP\\");
-    id_text(card, o);
-    o = put_num(put(o + 7, "_DEV"), ldn, 10, 4);
-    o = put(n, type + 5);
-    put_num(put(o, "\\"), serial, 16, 8);
+    id_text(card, text);
+    snprintf(type, sizeof type, "Enum\\ISAPNP\\%s_DEV%04u", text, ldn);
+    snprintf(n, sizeof n, "%s\\%08X", type + 5, serial);
     struct devnode *d = cm_node_new(n);
     if (!d)
         return;
@@ -485,16 +451,12 @@ static void add_node(const u8 card[9], u32 csn, u32 ldn, const u8 *id, const str
 
     struct rkey *k = config_dev_key(n, 0, NULL, 1);
     if (k) {
-        o = put(hw, "*");
-        id_text(id, o);
-        o = put(o + 7, ",");
-        put(o, type + 5);
+        id_text(id, text);
+        snprintf(hw, sizeof hw, "*%s,%s", text, type + 5);
         reg_set_str(k, "HardwareID", hw);
         if (v->compat[0])
             reg_set_str(k, "CompatibleIDs", v->compat);
-        o = put_num(ver, v->version[0] >> 4, 10, 1);
-        o = put_num(put(o, "."), v->version[0] & 15, 10, 1);
-        put_num(put(o, "."), v->version[1], 16, 2);
+        snprintf(ver, sizeof ver, "%u.%u.%02X", v->version[0] >> 4, v->version[0] & 15, v->version[1]);
         reg_set_str(k, "HWRevision", ver);
         reg_set(k, "UniqueID", REG_DWORD, &serial, 4);
         reg_set(k, "Capabilities", REG_BINARY, caps, 4);
@@ -532,8 +494,7 @@ void isapnp_scan(void)
 {
     static u8 ids[MAX_CARDS][9];
     static struct ldev v;
-    const char *off = vmm_getenv("W98RW_ISAPNP");
-    if (off && (off[0] | 0x20) == 'o' && (off[1] | 0x20) == 'f')
+    if (setting_is_off(vmm_getenv("W98RW_ISAPNP")))
         return;
     u32 n = find_cards(ids);
     if (n)

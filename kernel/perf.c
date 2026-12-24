@@ -52,17 +52,6 @@ static struct stat *stat_of(u32 h)
     return NULL;
 }
 
-static int copy(char *d, u32 cap, const char *s)    /* 0: too long */
-{
-    u32 n = 0;
-    while (s[n] && n + 1 < cap) {
-        d[n] = s[n];
-        n++;
-    }
-    d[n] = 0;
-    return !s[n];
-}
-
 static struct rkey *enum_key(const char *path, int create)
 {
     struct rkey *k = reg_open(reg_predef(HKEY_LOCAL_MACHINE), ENUM_KEY, create);
@@ -81,7 +70,7 @@ static u32 server_register(const struct perf_server_0 *p)
     struct server *s;
     if (!p || !p->node || !*p->node || !(s = heap_alloc(sizeof *s, 1)))
         return 0;
-    if (!copy(s->node, sizeof s->node, p->node)) {
+    if (p->node[str_add(s->node, 0, sizeof s->node, p->node)]) {   /* too long */
         heap_free(s);
         return 0;
     }
@@ -109,10 +98,9 @@ static u32 add_stat(u32 h, const struct perf_stat_0 *p)
     s->func = p->func;
     s->factor = p->factor;
     if (srv) {
-        u32 n = strlen(srv->node);
-        memcpy(s->path, srv->node, n);
-        s->path[n] = '\\';
-        if (!copy(s->path + n + 1, NODE_MAX, p->node)) {
+        u32 n = str_add(s->path, 0, sizeof s->path, srv->node);
+        n = str_add(s->path, n, sizeof s->path, "\\");
+        if (p->node[str_add(s->path + n, 0, NODE_MAX, p->node)]) {
             heap_free(s);
             return 0;
         }
@@ -206,21 +194,15 @@ void perf_query(struct rkey *k, const char *name)
     }
 }
 
-static void perf_version(struct sregs *f)
-{
-    f->eax = 0x400;
-    f->eflags &= ~EFL_CF;
-}
-
 struct ddb perf_ddb = { .req_device = 0x48, .name = "PERF    " };
 
 void perf_services(void)
 {
     static u32 perf_tab[5];
-    static const struct builtin_svc perf[] = { { 0, perf_version } };
-    vmm_builtin(&perf_ddb, perf_tab, 5, perf, 1);
-    perf_tab[1] = (u32)server_register;
-    perf_tab[2] = (u32)server_deregister;
-    perf_tab[3] = (u32)add_stat;
-    perf_tab[4] = (u32)remove_stat;
+    static const struct builtin_svc perf[] = { { 0, svc_version_4 } };
+    VMM_BUILTIN(&perf_ddb, perf_tab, perf);
+    TAB_FN(perf_tab, 1, server_register);
+    TAB_FN(perf_tab, 2, server_deregister);
+    TAB_FN(perf_tab, 3, add_stat);
+    TAB_FN(perf_tab, 4, remove_stat);
 }

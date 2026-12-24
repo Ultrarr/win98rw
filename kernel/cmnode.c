@@ -62,25 +62,20 @@ static void pci_taken(u32 type, struct rlist *l, u32 *irqs)
         return;
     u32 old = inl(0xCF8);
     for (int i = 0, bus; (bus = cm_pci_bus((u32)i)) >= 0; i++)
-        for (u32 dev = 0; dev < 32; dev++) {
-            u32 nf = (pci_read((u32)bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
-            for (u32 fn = 0; fn < nf; fn++) {
-                if ((pci_read((u32)bus, dev, fn, 0) & 0xFFFF) == 0xFFFF)
-                    continue;
-                u32 irq = pci_read((u32)bus, dev, fn, 0x3C);
-                if (irqs && (irq >> 8 & 0xFF) && (irq & 0xFF) < 16)
-                    *irqs |= 1u << (irq & 0xFF);
-                if (pci_read((u32)bus, dev, fn, 0x0C) >> 16 & 0x7F)
-                    continue;               /* a bridge: no BARs of interest */
-                for (u32 b = 0; l && b < 6; b++) {
-                    u32 v = pci_read((u32)bus, dev, fn, 0x10 + 4 * b);
-                    u32 io = v & 1, a = v & (io ? ~3u : ~15u), n = a & -a;
-                    u32 cap = io ? 0x100 : 0x4000000;
-                    if (a && a + 16 > a && io == (type == ResType_IO))
-                        cm_rl_add(l, a, a + ((n > cap ? cap : n) - 1));
-                    if (!io && (v & 6) == 4)
-                        b++;
-                }
+        for (int at = -1; (at = pci_next((u32)bus, at)) >= 0;) {
+            u32 dev = (u32)at >> 3, fn = (u32)at & 7, irq = pci_read((u32)bus, dev, fn, 0x3C);
+            if (irqs && (irq >> 8 & 0xFF) && (irq & 0xFF) < 16)
+                *irqs |= 1u << (irq & 0xFF);
+            if (pci_read((u32)bus, dev, fn, 0x0C) >> 16 & 0x7F)
+                continue;                   /* a bridge: no BARs of interest */
+            for (u32 b = 0; l && b < 6; b++) {
+                u32 v = pci_read((u32)bus, dev, fn, 0x10 + 4 * b);
+                u32 io = v & 1, a = v & (io ? ~3u : ~15u), n = a & -a;
+                u32 cap = io ? 0x100 : 0x4000000;
+                if (a && a + 16 > a && io == (type == ResType_IO))
+                    cm_rl_add(l, a, a + ((n > cap ? cap : n) - 1));
+                if (!io && (v & 6) == 4)
+                    b++;
             }
         }
     outl(0xCF8, old);
@@ -97,7 +92,7 @@ static int taken(u32 type, const struct devnode *self, struct taken *t)
         if (!(t->l = cm_rl_new()))
             return 0;
         if (type == ResType_IO) {
-            for (u32 i = 0; i < sizeof sys_io / sizeof sys_io[0]; i++)
+            for (u32 i = 0; i < NELEM(sys_io); i++)
                 cm_rl_add(t->l, sys_io[i][0], sys_io[i][1]);
             for (u32 i = 0; i < 7; i++)     /* COM1-COM4, LPT1-LPT3 */
                 if (bda(2 * i))
@@ -245,8 +240,8 @@ static void copy_basic(struct devnode *d)
         if (l->flags != BASIC_LOG_CONF)
             continue;
         struct logconf *f = cm_lc_add(d, FILTERED_LOG_CONF, l->prio);
-        for (struct resdes *r = f ? l->rd : NULL; r; r = r->next)
-            cm_rd_add(f, r->type, r->data, r->len);
+        if (f)
+            cm_lc_copy(f, l);
     }
 }
 
@@ -774,9 +769,8 @@ static struct rkey *prof_key(const char *id, u32 cfg, int create)
     if (!cfg) {
         k = reg_predef(HKEY_CURRENT_CONFIG);
     } else {
-        char p[] = "Config\\0000";
-        for (u32 i = 10; i > 6; i--, cfg /= 10)
-            p[i] = (char)('0' + cfg % 10);
+        char p[12];
+        snprintf(p, sizeof p, "Config\\%04u", cfg % 10000);
         k = reg_open(reg_predef(HKEY_LOCAL_MACHINE), p, 0);
     }
     k = k ? reg_open(k, "Enum", create) : NULL;

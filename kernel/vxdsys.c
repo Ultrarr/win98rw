@@ -26,7 +26,6 @@ static void kstr(const char *what, u32 p)
         kprintf("%s%s", what, (const char *)p);
 }
 
-static void sh_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
 
 /* the current owner keeps the device */
 static void sh_contention(struct sregs *f) { f->ebx = f->eax; f->eflags &= ~EFL_CF; }
@@ -149,7 +148,6 @@ int vwin32_event_set(u32 h)
     return 1;
 }
 
-static void w32_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
 
 static void w32_set_event(struct sregs *f)
 {
@@ -230,12 +228,7 @@ static u32 wait_events(const u32 *h, u32 n, int all, u32 ms)
             kprintf("vwin32: a wait for event %x that nothing signals\n", h[0]);
             return WAIT_FAILED;
         }
-        u32 fl;
-        vm_tick_waits();
-        __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
-        vmmev_run_blocked();            /* what signals it may be an event */
-        if (fl & EFL_IF)
-            __asm__ volatile("sti");
+        vmm_wait_irq();                 /* what signals it may be an event */
     }
 }
 
@@ -381,7 +374,6 @@ static u32 vtd_tab[11];
 /* hot keys are accepted and never pressed: the desktop's keyboard is
  * ring 3's (kernel/input.c queues it for USER32) */
 static u32 vkd_keys;
-static void vkd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
 static void vkd_define(struct sregs *f) { f->eax = ++vkd_keys; f->eflags &= ~EFL_CF; }
 static void vkd_remove(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
@@ -404,7 +396,6 @@ static u32 vkd_tab[21];
  * the VM with the focus gets it, on IRQ 12. */
 #define VMD_TYPE_PS2 4
 
-static void vmd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
 
 /* VMD_Get_Mouse_Owner: EBX = the VM that gets mouse input */
 static void vmd_owner(struct sregs *f) { f->ebx = vmm_handle(vm_focus); }
@@ -494,12 +485,6 @@ static u32 ddraw_tab[4];
 
 static struct { u32 drv, flags; } ds_drivers[DS_DRIVERS];
 
-static void ds_version(struct sregs *f)
-{
-    f->eax = 0x0400;
-    f->eflags &= ~EFL_CF;
-}
-
 static u32 ds_register(u32 drv, u32 flags)
 {
     u32 r = DSERR_INVALIDPARAM;
@@ -554,7 +539,7 @@ static u32 dsound_tab[4];
 void vxdsys_services(void)
 {
     static const struct builtin_svc shell[] = {
-        { 0x00, sh_version },
+        { 0x00, svc_version_4 },
         { 0x01, sh_contention },
         { 0x03, sh_sysmodal },
         { 0x04, sh_message },
@@ -562,7 +547,7 @@ void vxdsys_services(void)
         { 0x0C, sh_ok },                /* SHELL_Update_User_Activity */
     };
     sh_msg_done_proc = vmm_thunk(0x177FFE, sh_msg_done);
-    vmm_builtin(&shell_ddb, shell_tab, sizeof shell_tab / 4, shell, sizeof shell / sizeof shell[0]);
+    VMM_BUILTIN(&shell_ddb, shell_tab, shell);
     appy_init();
     TAB_FN(shell_tab, 0x06, appy_post);         /* _SHELL_PostMessage */
     TAB_FN(shell_tab, 0x07, appy_execute);      /* _SHELL_ShellExecute */
@@ -580,7 +565,7 @@ void vxdsys_services(void)
     TAB_FN(shell_tab, 0x18, appy_call_dll);     /* _SHELL_CallDll */
 
     static const struct builtin_svc vwin32[] = {
-        { 0x00, w32_version },
+        { 0x00, svc_version_4 },
         { 0x01, w32_dioc_done },
         { 0x0D, w32_process },
         { 0x0E, w32_set_event },
@@ -590,7 +575,7 @@ void vxdsys_services(void)
         { 0x14, w32_close },
         { 0x1A, w32_error_box },
     };
-    vmm_builtin(&vwin32_ddb, vwin32_tab, sizeof vwin32_tab / 4, vwin32, sizeof vwin32 / sizeof vwin32[0]);
+    VMM_BUILTIN(&vwin32_ddb, vwin32_tab, vwin32);
     TAB_FN(vwin32_tab, 0x02, sh_void);  /* _VWIN32_QueueUserApc: no ring-3 APCs (our choice) */
 
     static const struct builtin_svc vtd[] = {
@@ -604,34 +589,34 @@ void vxdsys_services(void)
         { 0x08, vtd_date },
         { 0x0A, vtd_delay },
     };
-    vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, sizeof vtd / sizeof vtd[0]);
+    VMM_BUILTIN(&vtd_ddb, vtd_tab, vtd);
 
     static const struct builtin_svc vkd[] = {
-        { 0x00, vkd_version },
+        { 0x00, svc_version_4 },
         { 0x01, vkd_define },
         { 0x02, vkd_remove },
         { 0x03, vkd_local },            /* VKD_Local_Enable_Hot_Key */
         { 0x04, vkd_local },            /* VKD_Local_Disable_Hot_Key */
     };
-    vmm_builtin(&vkd_ddb, vkd_tab, sizeof vkd_tab / 4, vkd, sizeof vkd / sizeof vkd[0]);
+    VMM_BUILTIN(&vkd_ddb, vkd_tab, vkd);
 
     static const struct builtin_svc vmd[] = {
-        { 0x00, vmd_version },
+        { 0x00, svc_version_4 },
         { 0x02, vmd_owner },
         { 0x07, vmd_data },
     };
-    vmm_builtin(&vmd_ddb, vmd_tab, sizeof vmd_tab / 4, vmd, sizeof vmd / sizeof vmd[0]);
+    VMM_BUILTIN(&vmd_ddb, vmd_tab, vmd);
 
     static const struct builtin_svc ddraw[] = {
         { 0x00, dd_version },
     };
-    vmm_builtin(&ddraw_ddb, ddraw_tab, sizeof ddraw_tab / 4, ddraw, sizeof ddraw / sizeof ddraw[0]);
+    VMM_BUILTIN(&ddraw_ddb, ddraw_tab, ddraw);
     TAB_FN(ddraw_tab, 0x01, dd_cache_type);
 
     static const struct builtin_svc dsound[] = {
-        { 0x00, ds_version },
+        { 0x00, svc_version_4 },
     };
-    vmm_builtin(&dsound_ddb, dsound_tab, sizeof dsound_tab / 4, dsound, sizeof dsound / sizeof dsound[0]);
+    VMM_BUILTIN(&dsound_ddb, dsound_tab, dsound);
     TAB_FN(dsound_tab, 0x01, ds_register);
     TAB_FN(dsound_tab, 0x02, ds_deregister);
 }

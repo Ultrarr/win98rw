@@ -145,7 +145,7 @@ void vxdldr_services(void)
 #define VTD_GET 2
 struct ddb vtd_ddb = { .req_device = 0x05, .name = "VTD     " };
     static const struct builtin_svc vtd[] = { { 0, a }, { VTD_GET, b } };
-    vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, 2);
+    VMM_BUILTIN(&vtd_ddb, vtd_tab, vtd);
     TAB_FN (vtd_tab, 0x7, c);
     TAB_FN(vtd_tab, 0x8, vtd_unimpl);
 """)

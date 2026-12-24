@@ -22,29 +22,12 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "fmres.h"
+#define APP_STRINGS IDS_COUNT
+#include "../app.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
 #endif
-
-/* ---- no C runtime: the few helpers GCC may call ---- */
-
-void *memset(void *d, int c, unsigned n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, unsigned n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
 
 static HANDLE heap;
 
@@ -68,27 +51,6 @@ static int lupper(int c)
     return c >= 'a' && c <= 'z' ? c - 32 : c;
 }
 
-/* ---- strings from the STRINGTABLE, loaded once each ---- */
-
-static char *strs[IDS_COUNT];
-
-static const char *str(UINT id)
-{
-    char b[2048];
-    int n;
-    if (id >= IDS_COUNT)
-        return "";
-    if (strs[id])
-        return strs[id];
-    n = LoadStringA(GetModuleHandleA(0), id, b, sizeof b);
-    if (n <= 0)
-        n = wsprintfA(b, "#%u", id);    /* missing: show which one */
-    if (!(strs[id] = xalloc(n + 1)))
-        return "";
-    lstrcpyA(strs[id], b);
-    return strs[id];
-}
-
 /* d = dir + '\' + name, at most MAX_PATH */
 static int join(char *d, const char *dir, const char *name)
 {
@@ -100,15 +62,6 @@ static int join(char *d, const char *dir, const char *name)
         d[l++] = '\\', d[l] = 0;
     lstrcpyA(d + l, name);
     return 1;
-}
-
-static const char *basename(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            b = p + 1;
-    return b;
 }
 
 static const char *extension(const char *name)
@@ -232,6 +185,12 @@ static void update_free(PANEL *p)
         p->free_kb = (DWORD)(((unsigned long long)spc * bps * fc) >> 10);
 }
 
+/* "." or ".." */
+static int is_dots(const char *n)
+{
+    return n[0] == '.' && (!n[1] || (n[1] == '.' && !n[2]));
+}
+
 /* Reads p->path; puts the cursor on 'select' if given */
 static int load_dir(PANEL *p, const char *select)
 {
@@ -261,8 +220,7 @@ static int load_dir(PANEL *p, const char *select)
             return 0;
     } else {
         do {
-            if (fd.cFileName[0] == '.' &&
-                (!fd.cFileName[1] || (fd.cFileName[1] == '.' && !fd.cFileName[2])))
+            if (is_dots(fd.cFileName))
                 continue;
             if (!add_entry(p, fd.cFileName, fd.dwFileAttributes,
                            fd.nFileSizeHigh ? 0xFFFFFFFF : fd.nFileSizeLow,
@@ -346,6 +304,12 @@ static void reload(PANEL *p)
     fix_scroll(p);
 }
 
+static void reload_both(void)
+{
+    reload(&panel[0]);
+    reload(&panel[1]);
+}
+
 /* ---- drawing ---- */
 
 /* b: at least 32 bytes */
@@ -392,17 +356,39 @@ static void fmt_time(char *b, const FILETIME *t)
         fmt_systime(b, &st);
 }
 
+/* text and background for what is drawn next: COLOR_... */
+static void colors(HDC dc, int fg, int bg)
+{
+    SetTextColor(dc, GetSysColor(fg));
+    SetBkColor(dc, GetSysColor(bg));
+}
+
+/* r in the background colour */
+static void clear(HDC dc, const RECT *r)
+{
+    ExtTextOutA(dc, 0, 0, ETO_OPAQUE, r, "", 0, 0);
+}
+
 static void text(HDC dc, const RECT *r, int x, const char *s, int len)
 {
     ExtTextOutA(dc, x, r->top + 1, ETO_OPAQUE | ETO_CLIPPED, r, s, len, 0);
 }
 
-static void text_right(HDC dc, const RECT *r, const char *s)
+static void text_left(HDC dc, const RECT *r, const char *s)
+{
+    text(dc, r, r->left + cw / 2, s, lstrlenA(s));
+}
+
+static int text_width(HDC dc, const char *s)
 {
     SIZE sz;
-    int l = lstrlenA(s);
-    GetTextExtentPoint32A(dc, s, l, &sz);
-    text(dc, r, r->right - sz.cx - cw / 2, s, l);
+    GetTextExtentPoint32A(dc, s, lstrlenA(s), &sz);
+    return sz.cx;
+}
+
+static void text_right(HDC dc, const RECT *r, const char *s)
+{
+    text(dc, r, r->right - text_width(dc, s) - cw / 2, s, lstrlenA(s));
 }
 
 static void draw_row(HDC dc, PANEL *p, int i, int y, int act)
@@ -416,7 +402,7 @@ static void draw_row(HDC dc, PANEL *p, int i, int y, int act)
 
     if (i >= p->n) {
         SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-        ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &r, "", 0, 0);
+        clear(dc, &r);
         return;
     }
     if (p->e[i].mark)
@@ -432,13 +418,7 @@ static void draw_row(HDC dc, PANEL *p, int i, int y, int act)
 
     c = r;
     c.right = r.right - size_w - date_w;
-    text(dc, &c, c.left + cw / 2, NAME(p, i), lstrlenA(NAME(p, i)));
-    if (!sel && i == p->cur) {
-        /* cursor of the inactive panel: a frame only */
-        HBRUSH br = CreateSolidBrush(GetSysColor(COLOR_HIGHLIGHT));
-        FrameRect(dc, &r, br);
-        DeleteObject(br);
-    }
+    text_left(dc, &c, NAME(p, i));
     c.left = c.right;
     c.right = c.left + size_w;
     if (ISUP(p, i))
@@ -451,12 +431,9 @@ static void draw_row(HDC dc, PANEL *p, int i, int y, int act)
     c.left = c.right;
     c.right = r.right;
     fmt_time(b, &p->e[i].time);
-    text(dc, &c, c.left + cw / 2, b, lstrlenA(b));
-    if (!sel && i == p->cur) {
-        HBRUSH br = CreateSolidBrush(GetSysColor(COLOR_HIGHLIGHT));
-        FrameRect(dc, &r, br);
-        DeleteObject(br);
-    }
+    text_left(dc, &c, b);
+    if (!sel && i == p->cur)        /* cursor of the inactive panel: a frame only */
+        FrameRect(dc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
 }
 
 static void draw_list(HDC dc, PANEL *p, int act)
@@ -469,7 +446,7 @@ static void draw_list(HDC dc, PANEL *p, int act)
     rest.top = y;
     if (rest.top < rest.bottom) {
         SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-        ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &rest, "", 0, 0);
+        clear(dc, &rest);
     }
 }
 
@@ -482,9 +459,8 @@ static void draw_panel(HDC dc, int k)
     int d, x = r.left;
 
     /* drive bar */
-    SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
-    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-    ExtTextOutA(dc, 0, 0, ETO_OPAQUE, &r, "", 0, 0);
+    colors(dc, COLOR_BTNTEXT, COLOR_BTNFACE);
+    clear(dc, &r);
     for (d = 0; d < 26; d++) {
         RECT c;
         char t[2] = { (char)('A' + d), 0 };
@@ -493,29 +469,26 @@ static void draw_panel(HDC dc, int k)
         c.left = x, c.top = r.top + 1, c.right = x + cw * 3, c.bottom = r.bottom - 1;
         if (c.right > r.right)
             break;
-        if (lupper(p->path[0]) == 'A' + d || drive_mode == k) {
-            int on = lupper(p->path[0]) == 'A' + d;
-            SetBkColor(dc, GetSysColor(on ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
-            SetTextColor(dc, GetSysColor(on ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT));
-        } else {
-            SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
-            SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-        }
+        if (lupper(p->path[0]) == 'A' + d)
+            colors(dc, COLOR_HIGHLIGHTTEXT, COLOR_HIGHLIGHT);
+        else
+            colors(dc, COLOR_BTNTEXT, COLOR_BTNFACE);
         ExtTextOutA(dc, c.left + cw, c.top, ETO_OPAQUE | ETO_CLIPPED, &c, t, 1, 0);
         DrawEdge(dc, &c, drive_mode == k ? EDGE_SUNKEN : BDR_RAISEDINNER, BF_RECT);
         x += cw * 3 + 2;
     }
 
     /* folder */
-    SetBkColor(dc, GetSysColor(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
-    SetTextColor(dc, GetSysColor(act ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
-    text(dc, &p->head, p->head.left + cw / 2, p->path, lstrlenA(p->path));
+    if (act)
+        colors(dc, COLOR_CAPTIONTEXT, COLOR_ACTIVECAPTION);
+    else
+        colors(dc, COLOR_INACTIVECAPTIONTEXT, COLOR_INACTIVECAPTION);
+    text_left(dc, &p->head, p->path);
 
     draw_list(dc, p, act);
 
     /* footer: marked files or the current one, free space */
-    SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
-    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    colors(dc, COLOR_BTNTEXT, COLOR_BTNFACE);
     if (p->nmarked) {
         fmt_kb(s1, p->marked_kb);
         wsprintfA(b, str(IDS_MARKED), p->nmarked, s1);
@@ -535,7 +508,7 @@ static void draw_panel(HDC dc, int k)
             lstrcatA(b, "  |  ");
         wsprintfA(b + lstrlenA(b), s3, s1);
     }
-    text(dc, &p->foot, p->foot.left + cw / 2, b, lstrlenA(b));
+    text_left(dc, &p->foot, b);
 }
 
 static void draw_bottom(HDC dc)
@@ -544,27 +517,23 @@ static void draw_bottom(HDC dc)
     PANEL *p = &panel[active];
     int k, w = (keys_rc.right - keys_rc.left) / 10;
 
-    SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    colors(dc, COLOR_WINDOWTEXT, COLOR_WINDOW);
     if (status[0])
         lcopy(b, status, sizeof b);
     else
         wsprintfA(b, "%s>%s_", p->path, cmd);
-    text(dc, &cmd_rc, cmd_rc.left + cw / 2, b, lstrlenA(b));
+    text_left(dc, &cmd_rc, b);
 
     for (k = 0; k < 10; k++) {
         RECT c = { keys_rc.left + k * w, keys_rc.top,
                    k == 9 ? keys_rc.right : keys_rc.left + (k + 1) * w,
                    keys_rc.bottom };
-        SIZE sz;
         wsprintfA(b, "%d %s", k + 1, str(IDS_KEY1 + k));
         /* narrow screens and wide fonts (the BIOS 8x16 one) */
-        GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
-        if (sz.cx + cw > c.right - c.left)
+        if (text_width(dc, b) + cw > c.right - c.left)
             wsprintfA(b, "%d %s", k + 1, str(IDS_KEYSHORT1 + k));
-        SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
-        SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-        text(dc, &c, c.left + cw / 2, b, lstrlenA(b));
+        colors(dc, COLOR_BTNTEXT, COLOR_BTNFACE);
+        text_left(dc, &c, b);
         DrawEdge(dc, &c, BDR_RAISEDINNER, BF_RECT);
     }
 }
@@ -614,6 +583,13 @@ static void set_title(void)
     SetWindowTextA(hwnd, b);
 }
 
+/* another folder or panel */
+static void moved(void)
+{
+    set_title();
+    redraw();
+}
+
 /* Shows a status line during long operations and lets Esc cancel them */
 static void progress(const char *what, const char *name)
 {
@@ -622,7 +598,7 @@ static void progress(const char *what, const char *name)
     char f[128];
     lcopy(f, str(IDS_PROGRESS), sizeof f);
     if (lstrlenA(f) + lstrlenA(what) + lstrlenA(name) >= (int)sizeof status)
-        name = basename(name);
+        name = base_name(name);
     wsprintfA(status, f, what, name);
     dc = GetDC(hwnd);
     SelectObject(dc, font);
@@ -659,6 +635,14 @@ static LRESULT CALLBACK ib_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcA(w, msg, wp, lp);
 }
 
+static HWND ib_control(HWND w, DWORD ex, const char *cls, const char *name, DWORD style,
+                       int x, int y, int cx, int cy, int id)
+{
+    HWND c = CreateWindowExA(ex, cls, name, WS_CHILD | WS_VISIBLE | style, x, y, cx, cy, w, (HMENU)(INT_PTR)id, 0, 0);
+    SendMessageA(c, WM_SETFONT, (WPARAM)font, 0);
+    return c;
+}
+
 static int input_box(const char *title, const char *prompt, char *buf, int len)
 {
     RECT pr;
@@ -676,24 +660,11 @@ static int input_box(const char *title, const char *prompt, char *buf, int len)
     if (!w)
         return 0;
     W -= 2 * GetSystemMetrics(SM_CXDLGFRAME);
-    SendMessageA(CreateWindowA("STATIC", prompt, WS_CHILD | WS_VISIBLE,
-                               cw, lh / 2, W - 2 * cw, lh, w, 0, 0, 0),
-                 WM_SETFONT, (WPARAM)font, 0);
-    edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", buf,
-                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                           cw, lh * 2, W - 2 * cw, lh + 6, w, 0, 0, 0);
-    SendMessageA(edit, WM_SETFONT, (WPARAM)font, 0);
+    ib_control(w, 0, "STATIC", prompt, 0, cw, lh / 2, W - 2 * cw, lh, 0);
+    edit = ib_control(w, WS_EX_CLIENTEDGE, "EDIT", buf, WS_TABSTOP | ES_AUTOHSCROLL, cw, lh * 2, W - 2 * cw, lh + 6, 0);
     SendMessageA(edit, EM_LIMITTEXT, len - 1, 0);
-    SendMessageA(CreateWindowA("BUTTON", str(IDS_OK),
-                               WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                               W - 26 * cw, lh * 4, 12 * cw, lh + 8, w,
-                               (HMENU)IDOK, 0, 0),
-                 WM_SETFONT, (WPARAM)font, 0);
-    SendMessageA(CreateWindowA("BUTTON", str(IDS_CANCEL),
-                               WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                               W - 13 * cw, lh * 4, 12 * cw, lh + 8, w,
-                               (HMENU)IDCANCEL, 0, 0),
-                 WM_SETFONT, (WPARAM)font, 0);
+    ib_control(w, 0, "BUTTON", str(IDS_OK), WS_TABSTOP | BS_DEFPUSHBUTTON, W - 26 * cw, lh * 4, 12 * cw, lh + 8, IDOK);
+    ib_control(w, 0, "BUTTON", str(IDS_CANCEL), WS_TABSTOP, W - 13 * cw, lh * 4, 12 * cw, lh + 8, IDCANCEL);
     EnableWindow(hwnd, FALSE);
     ShowWindow(w, SW_SHOW);
     SetFocus(edit);
@@ -736,15 +707,11 @@ static void error_box(UINT what, const char *name)
 
 /* ---- running programs and opening files ---- */
 
-static int spawn(char *cmdline, const char *dir)
+static int run(char *cmdline, const char *dir)
 {
-    STARTUPINFOA si;
     PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof si);
-    si.cb = sizeof si;
-    if (!CreateProcessA(0, cmdline, 0, 0, FALSE, 0, 0, dir, &si, &pi))
+    if (!spawn(0, cmdline, dir, &pi))
         return 0;
-    CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return 1;
 }
@@ -780,50 +747,36 @@ static void subst(char *out, const char *tmpl, const char *file)
         wsprintfA(o, " \"%s\"", file);
 }
 
-typedef LONG (WINAPI *regopen_t)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-typedef LONG (WINAPI *regquery_t)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-typedef LONG (WINAPI *regclose_t)(HKEY);
+/* the default value of a key of HKEY_CLASSES_ROOT, if ADVAPI32 is there */
+static int class_value(const char *key, char *out, DWORD n)
+{
+    static __typeof__(&RegOpenKeyExA) open;
+    static __typeof__(&RegQueryValueExA) query;
+    static __typeof__(&RegCloseKey) close;
+    HKEY h;
+    DWORD type;
+    int ok;
+    if (!open) {
+        open = DLLFN("ADVAPI32.DLL", RegOpenKeyExA);
+        query = DLLFN("ADVAPI32.DLL", RegQueryValueExA);
+        close = DLLFN("ADVAPI32.DLL", RegCloseKey);
+    }
+    if (!open || !query || !close || open(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &h))
+        return 0;
+    ok = !query(h, 0, 0, &type, (BYTE *)out, &n) && (type == REG_SZ || type == REG_EXPAND_SZ) && out[0];
+    close(h);
+    return ok;
+}
 
-/* HKCR\.ext -> class -> class\shell\open\command, if ADVAPI32 is there */
+/* .ext -> class -> class\shell\open\command */
 static int reg_assoc(const char *ext, char *out, DWORD n)
 {
-    static HMODULE adv;
-    static regopen_t ro;
-    static regquery_t rq;
-    static regclose_t rc;
     char key[MAX_PATH], cls[MAX_PATH];
-    HKEY h;
-    DWORD len, type;
-    int ok = 0;
-
-    if (!adv) {
-        UINT old = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
-        adv = LoadLibraryA("ADVAPI32.DLL");
-        SetErrorMode(old);
-        if (!adv)
-            return 0;
-        ro = (regopen_t)GetProcAddress(adv, "RegOpenKeyExA");
-        rq = (regquery_t)GetProcAddress(adv, "RegQueryValueExA");
-        rc = (regclose_t)GetProcAddress(adv, "RegCloseKey");
-    }
-    if (!ro || !rq || !rc)
-        return 0;
     wsprintfA(key, ".%s", ext);
-    if (ro(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &h))
-        return 0;
-    len = sizeof cls;
-    if (!rq(h, 0, 0, &type, (BYTE *)cls, &len) && type == REG_SZ && cls[0])
-        ok = 1;
-    rc(h);
-    if (!ok || lstrlenA(cls) > MAX_PATH - 24)
+    if (!class_value(key, cls, sizeof cls) || lstrlenA(cls) > MAX_PATH - 24)
         return 0;
     wsprintfA(key, "%s\\shell\\open\\command", cls);
-    if (ro(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &h))
-        return 0;
-    len = n;
-    ok = !rq(h, 0, 0, &type, (BYTE *)out, &len) && (type == REG_SZ || type == REG_EXPAND_SZ) && out[0];
-    rc(h);
-    return ok;
+    return class_value(key, out, n);
 }
 
 /* how = "open", "view" or "edit" */
@@ -835,16 +788,14 @@ static void open_file(const char *dir, const char *name, const char *how)
     if (!join(path, dir, name))
         return;
     if (!lstrcmpA(how, "open")) {
-        if (!lstrcmpiA(ext, "exe") || !lstrcmpiA(ext, "com")) {
-            wsprintfA(line, "\"%s\"", path);
-            if (!spawn(line, dir))
-                error_box(IDS_ERR_RUN, path);
-            return;
-        }
-        if (!lstrcmpiA(ext, "bat") || !lstrcmpiA(ext, "pif")) {
+        int batch = !lstrcmpiA(ext, "bat") || !lstrcmpiA(ext, "pif");
+        if (batch || !lstrcmpiA(ext, "exe") || !lstrcmpiA(ext, "com")) {
             comspec(prog, MAX_PATH);
-            wsprintfA(line, "%s /C \"%s\"", prog, path);
-            if (!spawn(line, dir))
+            if (batch)
+                wsprintfA(line, "%s /C \"%s\"", prog, path);
+            else
+                wsprintfA(line, "\"%s\"", path);
+            if (!run(line, dir))
                 error_box(IDS_ERR_RUN, path);
             return;
         }
@@ -867,8 +818,21 @@ static void open_file(const char *dir, const char *name, const char *how)
             GetPrivateProfileStringA("Programs", how, "NOTEPAD.EXE", prog, MAX_PATH, ini);
         subst(line, prog, path);
     }
-    if (!spawn(line, dir))
+    if (!run(line, dir))
         error_box(IDS_ERR_START, line);
+}
+
+/* the folder or file the user typed, seen from the panel's folder */
+static int typed_path(PANEL *p, const char *s, char *out)
+{
+    if (s[0] && s[1] == ':')
+        lcopy(out, s, MAX_PATH);
+    else if (s[0] == '\\') {
+        out[0] = p->path[0], out[1] = ':';
+        lcopy(out + 2, s, MAX_PATH - 2);
+    } else
+        return join(out, p->path, s);
+    return 1;
 }
 
 static void run_command(void)
@@ -887,15 +851,10 @@ static void run_command(void)
         char *d = a[1] == ':' ? a : a + 2;
         while (*d == ' ')
             d++;
-        if (d[0] && d[1] == ':')
-            lcopy(np, d, MAX_PATH);
-        else if (d[0] == '\\') {
-            np[0] = p->path[0], np[1] = ':';
-            lcopy(np + 2, d, MAX_PATH - 2);
-        } else if (!lstrcmpA(d, "..")) {
+        if (!lstrcmpA(d, "..")) {
             lcopy(np, p->path, MAX_PATH);
-            *(char *)basename(np) = 0;
-        } else if (!join(np, p->path, d))
+            *(char *)base_name(np) = 0;
+        } else if (!typed_path(p, d, np))
             return;
         if (set_path(p, np, 0)) {
             cmd[0] = 0;
@@ -906,11 +865,11 @@ static void run_command(void)
         return;
     }
     lcopy(line, a, sizeof line);
-    if (!spawn(line, p->path)) {
+    if (!run(line, p->path)) {
         /* DOS commands and batch files: through COMMAND.COM, window stays */
         comspec(prog, MAX_PATH);
         wsprintfA(line, "%s /K %s", prog, a);
-        if (!spawn(line, p->path)) {
+        if (!run(line, p->path)) {
             error_box(IDS_ERR_RUN, a);
             return;
         }
@@ -923,6 +882,27 @@ static void run_command(void)
 
 static int overwrite;   /* 0 ask, 1 all, 2 skip existing */
 
+/* dst may be written over or is not there. A file's attributes go, so that
+ * it can be; 0: it stays, or the user gave up (cancel). */
+static int may_write(const char *dst, DWORD attr)
+{
+    if (attr == 0xFFFFFFFF)
+        return 1;
+    if (!overwrite) {
+        char b[MAX_PATH + 512];
+        wsprintfA(b, str(IDS_EXISTS), dst);
+        switch (ask(b, MB_YESNOCANCEL | MB_ICONQUESTION)) {
+        case IDYES: overwrite = 1; break;
+        case IDNO: overwrite = 2; break;
+        default: cancel = 1; return 0;
+        }
+    }
+    if (overwrite == 2)
+        return 0;
+    SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
+    return 1;
+}
+
 static int copy_file(const char *src, const char *dst)
 {
     static char *buf;
@@ -933,21 +913,8 @@ static int copy_file(const char *src, const char *dst)
 
     if (!buf && !(buf = VirtualAlloc(0, 65536, MEM_COMMIT, PAGE_READWRITE)))
         return 0;
-    attr = GetFileAttributesA(dst);
-    if (attr != 0xFFFFFFFF) {
-        if (!overwrite) {
-            char b[MAX_PATH + 512];
-            wsprintfA(b, str(IDS_EXISTS), dst);
-            switch (ask(b, MB_YESNOCANCEL | MB_ICONQUESTION)) {
-            case IDYES: overwrite = 1; break;
-            case IDNO: overwrite = 2; break;
-            default: cancel = 1; return 0;
-            }
-        }
-        if (overwrite == 2)
-            return 1;
-        SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
-    }
+    if (!may_write(dst, GetFileAttributesA(dst)))
+        return !cancel;
     progress(str(IDS_COPYING), src);
     in = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
                      FILE_FLAG_SEQUENTIAL_SCAN, 0);
@@ -993,8 +960,6 @@ static int copy_file(const char *src, const char *dst)
     return 1;
 }
 
-static int delete_tree(const char *path);
-
 static int copy_tree(const char *src, const char *dst)
 {
     char mask[MAX_PATH], s[MAX_PATH], d[MAX_PATH];
@@ -1016,8 +981,7 @@ static int copy_tree(const char *src, const char *dst)
     if (h == INVALID_HANDLE_VALUE)
         return 1;
     do {
-        if (fd.cFileName[0] == '.' &&
-            (!fd.cFileName[1] || (fd.cFileName[1] == '.' && !fd.cFileName[2])))
+        if (is_dots(fd.cFileName))
             continue;
         if (!join(s, src, fd.cFileName) || !join(d, dst, fd.cFileName)) {
             ok = 0;
@@ -1056,8 +1020,7 @@ static int delete_tree(const char *path)
     h = FindFirstFileA(mask, &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (fd.cFileName[0] == '.' &&
-                (!fd.cFileName[1] || (fd.cFileName[1] == '.' && !fd.cFileName[2])))
+            if (is_dots(fd.cFileName))
                 continue;
             if (!join(s, path, fd.cFileName) || !delete_tree(s)) {
                 ok = 0;
@@ -1080,16 +1043,23 @@ static int inside(const char *a, const char *b)
     return !lstrcmpiA(t, a) && (b[l] == 0 || b[l] == '\\' || a[l - 1] == '\\');
 }
 
-/* Indexes of the marked entries, or of the current one; returns the count */
-static int selection(PANEL *p, int *list, int max)
+/* Indexes of the marked entries, or of the current one: *n of them in a
+ * list to be freed; NULL if there are none */
+static int *selection(PANEL *p, int *n)
 {
-    int i, n = 0;
-    for (i = 0; i < p->n && n < max; i++)
+    int *list = xalloc((p->n + 1) * sizeof(int)), i;
+    *n = 0;
+    if (!list)
+        return 0;
+    for (i = 0; i < p->n; i++)
         if (p->e[i].mark)
-            list[n++] = i;
-    if (!n && p->cur < p->n && !ISUP(p, p->cur))
-        list[n++] = p->cur;
-    return n;
+            list[(*n)++] = i;
+    if (!*n && p->cur < p->n && !ISUP(p, p->cur))
+        list[(*n)++] = p->cur;
+    if (*n)
+        return list;
+    HeapFree(heap, 0, list);
+    return 0;
 }
 
 static void begin_op(void)
@@ -1103,113 +1073,78 @@ static void end_op(void)
 {
     busy = 0;
     status[0] = 0;
-    reload(&panel[0]);
-    reload(&panel[1]);
+    reload_both();
     redraw();
 }
 
-static int *sel_buf(PANEL *p)
-{
-    return xalloc((p->n + 1) * sizeof(int));
-}
-
 /* F5 / F6 */
-static void copy_move(int move)
+static void copy_move_list(int move, const int *list, int n)
 {
-    PANEL *p = &panel[active], *o = &panel[!active];
+    PANEL *p = &panel[active];
     char dest[MAX_PATH], b[MAX_PATH + 256], s[MAX_PATH], d[MAX_PATH];
-    int *list = sel_buf(p), n, i, single;
+    DWORD da;
+    int i, into;
 
-    if (!list)
-        return;
-    n = selection(p, list, p->n);
-    if (!n) {
-        HeapFree(heap, 0, list);
-        return;
-    }
-    single = n == 1;
-    if (single)
+    if (n == 1)
         wsprintfA(b, str(move ? IDS_MOVE_ONE : IDS_COPY_ONE), NAME(p, list[0]));
     else
         wsprintfA(b, str(move ? IDS_MOVE_MANY : IDS_COPY_MANY), n);
-    lcopy(dest, o->path, MAX_PATH);
-    if (!input_box(str(move ? IDS_MOVE : IDS_COPY), b, dest, MAX_PATH)) {
-        HeapFree(heap, 0, list);
+    lcopy(d, panel[!active].path, MAX_PATH);
+    if (!input_box(str(move ? IDS_MOVE : IDS_COPY), b, d, MAX_PATH) || !typed_path(p, d, dest))
         return;
-    }
-    /* relative to the panel's folder */
-    if (!(dest[0] && dest[1] == ':') && dest[0] != '\\') {
-        lcopy(d, dest, MAX_PATH);
-        if (!join(dest, p->path, d)) {
-            HeapFree(heap, 0, list);
+    da = GetFileAttributesA(dest);
+    into = da != 0xFFFFFFFF && (da & FILE_ATTRIBUTE_DIRECTORY);
+    if (!into && n > 1) {
+        if (!CreateDirectoryA(dest, 0)) {
+            error_box(IDS_ERR_MKDIR, dest);
             return;
         }
-    } else if (dest[0] == '\\') {
-        d[0] = p->path[0], d[1] = ':';
-        lcopy(d + 2, dest, MAX_PATH - 2);
-        lcopy(dest, d, MAX_PATH);
+        into = 1;
     }
-    {
-        DWORD da = GetFileAttributesA(dest);
-        int into = da != 0xFFFFFFFF && (da & FILE_ATTRIBUTE_DIRECTORY);
-        if (!into && !single) {
-            if (!CreateDirectoryA(dest, 0)) {
-                error_box(IDS_ERR_MKDIR, dest);
-                HeapFree(heap, 0, list);
-                return;
-            }
-            into = 1;
+    begin_op();
+    for (i = 0; i < n && !cancel; i++) {
+        ENTRY *e = &p->e[list[i]];
+        int ok;
+        if (!join(s, p->path, NAME(p, list[i])))
+            continue;
+        if (!into)
+            lcopy(d, dest, MAX_PATH);
+        else if (!join(d, dest, NAME(p, list[i])))
+            continue;
+        if (!lstrcmpiA(s, d))
+            continue;
+        if (inside(s, d)) {
+            wsprintfA(b, str(IDS_INTO_ITSELF), s);
+            ask(b, MB_OK | MB_ICONEXCLAMATION);
+            continue;
         }
-        begin_op();
-        for (i = 0; i < n && !cancel; i++) {
-            const char *name = NAME(p, list[i]);
-            int ok;
-            if (!join(s, p->path, name))
-                continue;
-            if (into) {
-                if (!join(d, dest, name))
+        if (move) {
+            DWORD ta = GetFileAttributesA(d);
+            progress(str(IDS_MOVING), s);
+            if (ta != 0xFFFFFFFF && !((ta | e->attr) & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (!may_write(d, ta))
                     continue;
-            } else
-                lcopy(d, dest, MAX_PATH);
-            if (!lstrcmpiA(s, d))
-                continue;
-            if (inside(s, d)) {
-                char q[MAX_PATH + 256];
-                wsprintfA(q, str(IDS_INTO_ITSELF), s);
-                ask(q, MB_OK | MB_ICONEXCLAMATION);
-                continue;
+                DeleteFileA(d);
             }
-            if (move) {
-                DWORD ta = GetFileAttributesA(d);
-                progress(str(IDS_MOVING), s);
-                if (ta != 0xFFFFFFFF && !(ta & FILE_ATTRIBUTE_DIRECTORY) &&
-                    !(p->e[list[i]].attr & FILE_ATTRIBUTE_DIRECTORY)) {
-                    if (!overwrite) {
-                        char q[MAX_PATH + 512];
-                        wsprintfA(q, str(IDS_EXISTS), d);
-                        switch (ask(q, MB_YESNOCANCEL | MB_ICONQUESTION)) {
-                        case IDYES: overwrite = 1; break;
-                        case IDNO: overwrite = 2; break;
-                        default: cancel = 1; continue;
-                        }
-                    }
-                    if (overwrite == 2)
-                        continue;
-                    SetFileAttributesA(d, FILE_ATTRIBUTE_NORMAL);
-                    DeleteFileA(d);
-                }
-                ok = MoveFileA(s, d);
-                if (!ok && lupper(s[0]) != lupper(d[0]))
-                    ok = copy_tree(s, d) && delete_tree(s);
-            } else
-                ok = copy_tree(s, d);
-            if (ok)
-                p->e[list[i]].mark = 0;
-            else if (!cancel)
-                error_box(move ? IDS_ERR_MOVE : IDS_ERR_COPY, s);
-        }
-        end_op();
+            ok = MoveFileA(s, d);
+            if (!ok && lupper(s[0]) != lupper(d[0]))
+                ok = copy_tree(s, d) && delete_tree(s);
+        } else
+            ok = copy_tree(s, d);
+        if (ok)
+            e->mark = 0;
+        else if (!cancel)
+            error_box(move ? IDS_ERR_MOVE : IDS_ERR_COPY, s);
     }
+    end_op();
+}
+
+static void copy_move(int move)
+{
+    int n, *list = selection(&panel[active], &n);
+    if (!list)
+        return;
+    copy_move_list(move, list, n);
     HeapFree(heap, 0, list);
 }
 
@@ -1218,23 +1153,20 @@ static void delete_sel(void)
 {
     PANEL *p = &panel[active];
     char b[MAX_PATH + 256], s[MAX_PATH];
-    int *list = sel_buf(p), n, i;
+    int n, i, *list = selection(p, &n);
 
     if (!list)
         return;
-    n = selection(p, list, p->n);
-    if (n) {
-        if (n == 1)
-            wsprintfA(b, str(ISDIR(p, list[0]) ? IDS_DEL_DIR : IDS_DEL_FILE), NAME(p, list[0]));
-        else
-            wsprintfA(b, str(IDS_DEL_MANY), n);
-        if (ask(b, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
-            begin_op();
-            for (i = 0; i < n && !cancel; i++)
-                if (join(s, p->path, NAME(p, list[i])) && !delete_tree(s) && !cancel)
-                    error_box(IDS_ERR_DELETE, s);
-            end_op();
-        }
+    if (n == 1)
+        wsprintfA(b, str(ISDIR(p, list[0]) ? IDS_DEL_DIR : IDS_DEL_FILE), NAME(p, list[0]));
+    else
+        wsprintfA(b, str(IDS_DEL_MANY), n);
+    if (ask(b, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
+        begin_op();
+        for (i = 0; i < n && !cancel; i++)
+            if (join(s, p->path, NAME(p, list[i])) && !delete_tree(s) && !cancel)
+                error_box(IDS_ERR_DELETE, s);
+        end_op();
     }
     HeapFree(heap, 0, list);
 }
@@ -1251,7 +1183,7 @@ static void make_dir(void)
         error_box(IDS_ERR_MKDIR, name);
         return;
     }
-    load_dir(p, basename(name));
+    load_dir(p, base_name(name));
     fix_scroll(p);
     redraw();
 }
@@ -1288,8 +1220,8 @@ static void enter(void)
         return;
     if (ISUP(p, p->cur)) {
         lcopy(np, p->path, MAX_PATH);
-        lcopy(child, basename(np), MAX_PATH);
-        *(char *)basename(np) = 0;
+        lcopy(child, base_name(np), MAX_PATH);
+        *(char *)base_name(np) = 0;
         set_path(p, np, child);
     } else if (ISDIR(p, p->cur)) {
         if (join(np, p->path, NAME(p, p->cur)) && !set_path(p, np, 0))
@@ -1297,8 +1229,7 @@ static void enter(void)
     } else
         open_file(p->path, NAME(p, p->cur), "open");
     fix_scroll(p);
-    set_title();
-    redraw();
+    moved();
 }
 
 static void go_up(void)
@@ -1327,22 +1258,19 @@ static void toggle_mark(PANEL *p, int i)
 static void change_drive(int k, int letter)
 {
     char np[4] = { (char)lupper(letter), ':', '\\', 0 };
-    char cur[MAX_PATH];
+    char cur[MAX_PATH], key[2] = { 0, 0 };
     if (np[0] < 'A' || np[0] > 'Z' || !(drives_mask & (1u << (np[0] - 'A'))))
         return;
     /* back to the folder this panel last had on that drive */
-    {
-        char key[2] = { panel[k].path[0], 0 };
-        WritePrivateProfileStringA("Drives", key, panel[k].path, ini);
-        key[0] = np[0];
-        GetPrivateProfileStringA("Drives", key, np, cur, MAX_PATH, ini);
-    }
+    key[0] = panel[k].path[0];
+    WritePrivateProfileStringA("Drives", key, panel[k].path, ini);
+    key[0] = np[0];
+    GetPrivateProfileStringA("Drives", key, np, cur, MAX_PATH, ini);
     if (!set_path(&panel[k], cur, 0) && !set_path(&panel[k], np, 0))
         error_box(IDS_ERR_DRIVE, np);
     active = k;
     fix_scroll(&panel[k]);
-    set_title();
-    redraw();
+    moved();
 }
 
 static void move_cursor(int to)
@@ -1379,26 +1307,12 @@ static void fkey(int k)
             WritePrivateProfileStringA("Open", "txt", "NOTEPAD.EXE", ini);
         GetPrivateProfileStringA("Programs", "edit", "NOTEPAD.EXE", prog, MAX_PATH, ini);
         subst(line, prog, ini);
-        if (!spawn(line, 0))
+        if (!run(line, 0))
             error_box(IDS_ERR_START, line);
         break;
     }
     case 10: DestroyWindow(hwnd); break;
     }
-}
-
-static int hit_panel(int x, int y, int *row)
-{
-    int k;
-    for (k = 0; k < 2; k++) {
-        PANEL *p = &panel[k];
-        POINT pt = { x, y };
-        if (PtInRect(&p->list, pt)) {
-            *row = p->top + (y - p->list.top) / lh;
-            return k;
-        }
-    }
-    return -1;
 }
 
 static void click(int x, int y, int dbl, int right)
@@ -1422,8 +1336,7 @@ static void click(int x, int y, int dbl, int right)
         }
         if (PtInRect(&p->head, pt) || PtInRect(&p->foot, pt)) {
             active = k;
-            set_title();
-            redraw();
+            moved();
             return;
         }
     }
@@ -1433,9 +1346,11 @@ static void click(int x, int y, int dbl, int right)
         fkey(k > 9 ? 10 : k + 1);
         return;
     }
-    k = hit_panel(x, y, &row);
-    if (k < 0)
+    for (k = 0; k < 2 && !PtInRect(&panel[k].list, pt); k++)
+        ;
+    if (k == 2)
         return;
+    row = panel[k].top + (y - panel[k].list.top) / lh;
     active = k;
     if (row < panel[k].n) {
         panel[k].cur = row;
@@ -1448,8 +1363,7 @@ static void click(int x, int y, int dbl, int right)
         }
     }
     fix_scroll(&panel[k]);
-    set_title();
-    redraw();
+    moved();
 }
 
 static void key(WPARAM vk)
@@ -1475,8 +1389,7 @@ static void key(WPARAM vk)
     case VK_END: if (!cmd[0]) move_cursor(p->n - 1); break;
     case VK_TAB:
         active = !active;
-        set_title();
-        redraw();
+        moved();
         break;
     case VK_RETURN:
         if (ctrl) {
@@ -1518,8 +1431,7 @@ static void key(WPARAM vk)
         break;
     case 'R':
         if (ctrl) {
-            reload(&panel[0]);
-            reload(&panel[1]);
+            reload_both();
             drives_mask = GetLogicalDrives();
             redraw();
         }
@@ -1652,11 +1564,8 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (LOWORD(wp) != WA_INACTIVE && !busy) {
             /* files may have changed while another program ran */
-            DWORD m = GetLogicalDrives();
-            reload(&panel[0]);
-            reload(&panel[1]);
-            if (m != drives_mask)
-                drives_mask = m;
+            reload_both();
+            drives_mask = GetLogicalDrives();
             redraw();
         }
         break;
@@ -1671,9 +1580,12 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 static void init_font(void)
 {
     HDC dc = GetDC(0);
+    static const UINT ids[] = { IDS_UP, IDS_DIR, IDS_SIZE_HUGE };
+    static const SYSTEMTIME wide = { 2000, 12, 4, 28, 22, 58, 0, 0 };
     TEXTMETRICA tm;
-    SIZE sz;
     HGDIOBJ old;
+    char b[32];
+    int k;
     font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     if (!font)
         font = (HFONT)GetStockObject(SYSTEM_FONT);
@@ -1682,27 +1594,16 @@ static void init_font(void)
     lh = tm.tmHeight + 2;
     cw = tm.tmAveCharWidth ? tm.tmAveCharWidth : 7;
     /* the size column fits the widest of its texts in this language */
-    {
-        static const UINT ids[] = { IDS_UP, IDS_DIR, IDS_SIZE_HUGE };
-        static const SYSTEMTIME wide = { 2000, 12, 4, 28, 22, 58, 0, 0 };
-        char b[32];
-        int k;
-        fmt_size(b, 0xFFFFFFFE);
-        GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
-        size_w = sz.cx;
-        GetTextExtentPoint32A(dc, "99999999", 8, &sz);
-        if (sz.cx > size_w)
-            size_w = sz.cx;
-        for (k = 0; k < 3; k++) {
-            GetTextExtentPoint32A(dc, str(ids[k]), lstrlenA(str(ids[k])), &sz);
-            if (sz.cx > size_w)
-                size_w = sz.cx;
-        }
-        size_w += cw;
-        fmt_systime(b, &wide);
-        GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
-        date_w = sz.cx + cw;
+    fmt_size(b, 0xFFFFFFFE);
+    size_w = text_width(dc, b);
+    for (k = 0; k < 4; k++) {
+        int w = text_width(dc, k < 3 ? str(ids[k]) : "99999999");
+        if (w > size_w)
+            size_w = w;
     }
+    size_w += cw;
+    fmt_systime(b, &wide);
+    date_w = text_width(dc, b) + cw;
     SelectObject(dc, old);
     ReleaseDC(0, dc);
 }
@@ -1733,15 +1634,15 @@ static void start_arg(char *out)
 
 void __stdcall start(void)
 {
-    HINSTANCE inst = GetModuleHandleA(0);
     WNDCLASSA wc;
     MSG m;
     char b[MAX_PATH], arg[MAX_PATH];
     int k, x, y, w, h;
 
+    inst = GetModuleHandleA(0);
     heap = GetProcessHeap();
     GetModuleFileNameA(0, ini, MAX_PATH);
-    *(char *)basename(ini) = 0;
+    *(char *)base_name(ini) = 0;
     lstrcatA(ini, "FM.INI");
     drives_mask = GetLogicalDrives();
     init_font();
