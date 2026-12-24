@@ -23,6 +23,8 @@ extern int ntk_trace;                   /* W98RW_NTKTRACE: log the calls of driv
 void ntk_log(const char *fmt, ...);     /* our printf (printf.c) into the kernel log */
 void ntk_stub(const char *name);        /* an API without an implementation was called (once) */
 #define STUB() ntk_stub(__func__)
+ULONG ntk_fmt(char *d, ULONG cap, const char *fmt, ...);    /* text that always ends within cap; its length */
+const char *ntk_where(const void *code);    /* "MODULE+offset" of an address, for a message */
 
 /* ------------------------------------------------------------ ke.c */
 
@@ -106,7 +108,6 @@ void *ob_from_handle(HANDLE h, int type);   /* referenced, NULL if not that type
 void ob_set_name(void *obj, const UNICODE_STRING *name);
 const UNICODE_STRING *ob_name(void *obj);
 void *ob_find(const UNICODE_STRING *name, int type);    /* referenced */
-extern POBJECT_TYPE ntk_types[];
 
 /* ------------------------------------------------------------ io.c */
 
@@ -123,6 +124,7 @@ int io_start_devices(const struct ntk_devs *devs);
 void io_vcall(struct ntk_vcall *c);
 NTSTATUS io_load_driver(const char *file, const char *svckey, DRIVER_OBJECT **out);
 NTSTATUS io_sync_irp(DEVICE_OBJECT *dev, IRP *irp);     /* call and wait for it */
+ULONG io_pci_config(ULONG bus, ULONG dev, ULONG fn, PVOID buf, ULONG off, ULONG len, int write);  /* bytes done */
 
 /* ------------------------------------------------------------ reg.c */
 
@@ -133,8 +135,9 @@ struct k_rkey { struct k_rkey *next, *child, *parent; struct k_rval *vals; char 
 #define HKU 0x80000003u
 
 void *reg_from_path(const UNICODE_STRING *path, int create);    /* NT path -> struct rkey * */
-void *reg_hkey(HANDLE h);
-HANDLE reg_handle(void *rkey);
+void *reg_open_hklm(const char *path, int create);
+NTSTATUS reg_give(void *rkey, PHANDLE h);       /* a handle of a key, or "not found" for NULL */
+int reg_is_text(ULONG type);                    /* REG_SZ and its kin: UTF-16 to a driver */
 void reg_name_a(const UNICODE_STRING *u, char *out, ULONG cap);
 
 /* ------------------------------------------------------------ mm.c */
@@ -151,6 +154,9 @@ PSLIST_ENTRY FASTCALL InterlockedPushEntrySListW98(PSLIST_HEADER h, PSLIST_ENTRY
 
 /* ------------------------------------------------------------ strings */
 
-int ntk_wcsnicmp_a(const WCHAR *w, ULONG n, const char *a);    /* compare with an ASCII string */
-void ntk_a2w(const char *a, WCHAR *w, ULONG cap);              /* Latin-1 */
+/* a UNICODE_STRING of pool memory, ended by a NUL: the text w1, the ASCII text
+ * a and len2 bytes of w2, each may be NULL */
+NTSTATUS ntk_us_make(UNICODE_STRING *u, const WCHAR *w1, const char *a, const WCHAR *w2, ULONG len2);
+void ntk_us_free(UNICODE_STRING *u);
+void ntk_guid_text(char d[39], const GUID *g);                  /* {XXXXXXXX-...}, upper case */
 #endif
