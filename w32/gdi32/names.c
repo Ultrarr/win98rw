@@ -1,5 +1,4 @@
-/* GDI32.DLL for win98rw: names of files, strings of the registry and
- * switches of the environment.
+/* GDI32.DLL for win98rw: names of files and switches of the environment.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #pragma GCC optimize("Os")        /* at the start: small rather than fast */
@@ -40,33 +39,4 @@ int path_ends(const char *path, const char *ext)
 HANDLE file_open(const char *path)
 {
     return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-}
-
-/* ADVAPI32 is there in every GUI process, for the keyboard layouts */
-int reg_find(struct reg *r)
-{
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    if (!a)
-        return 0;
-    r->open = (void *)GetProcAddress(a, "RegOpenKeyExA");
-    r->query = (void *)GetProcAddress(a, "RegQueryValueExA");
-    r->set = (void *)GetProcAddress(a, "RegSetValueExA");
-    r->key = (void *)GetProcAddress(a, "RegEnumKeyA");
-    r->value = (void *)GetProcAddress(a, "RegEnumValueA");
-    r->close = (void *)GetProcAddress(a, "RegCloseKey");
-    return r->open && r->query && r->set && r->key && r->value && r->close;
-}
-
-int reg_text(const struct reg *r, HKEY root, const char *key, const char *name, char *out, DWORD n)
-{
-    HKEY k;
-    DWORD type = 0, cb = n - 1;
-    out[0] = 0;
-    if (r->open(root, key, 0, KEY_READ, &k))
-        return 0;
-    LONG err = r->query(k, name, NULL, &type, (BYTE *)out, &cb);
-    r->close(k);
-    int ok = !err && type == REG_SZ && cb < n;
-    out[ok ? cb : 0] = 0;
-    return ok;
 }

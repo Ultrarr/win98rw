@@ -24,6 +24,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dd.h"
+#include "../lib/advreg.h"
 
 struct dd_driver chip;
 static const struct w98rw_accel *acc;
@@ -210,19 +211,10 @@ static void overlay_caps(void)
  * already loaded, while the optional software 3D HAL can load it. */
 static int registry_flag(HMODULE a, LPCSTR path, LPCSTR name)
 {
-    if (!a)
-        return 0;
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = (void *)GetProcAddress(a, "RegOpenKeyExA");
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = (void *)GetProcAddress(a, "RegQueryValueExA");
-    LONG (WINAPI *close)(HKEY) = (void *)GetProcAddress(a, "RegCloseKey");
-    HKEY k;
-    DWORD val = 0, type, n = sizeof val;
-    if (!open || !query || !close || open(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
-        return 0;
-    if (query(k, name, NULL, &type, (BYTE *)&val, &n) || type != REG_DWORD)
-        val = 0;
-    close(k);
-    return val != 0;
+    struct reg r;
+    DWORD val = 0, type;
+    return reg_from(&r, a) && reg_value(&r, HKEY_LOCAL_MACHINE, path, name, &type, &val, sizeof val) >= 0 &&
+           type == REG_DWORD && val;
 }
 
 static int emulation_only(void)

@@ -6,7 +6,7 @@
 #define DI_H
 #define DIRECTINPUT_VERSION 0x0800
 #define COBJMACROS
-#include "../lib/mini.h"
+#include "../lib/com.h"
 #include <dinput.h>
 
 /* A COM interface pointer of ours: the vtable and the object behind it,
@@ -96,10 +96,6 @@ struct didev {
 };
 
 /* main.c */
-extern const GUID IID_IUnknown_;
-extern LONG di_objects;
-void wide_from(WCHAR *d, const char *s, unsigned n);
-int same_guid(const GUID *a, const GUID *b);
 void put_name(void *d, const char *s, int wide);
 HRESULT di_check_version(DWORD version, int is8);
 ULONG di_release(struct di *d);

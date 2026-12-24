@@ -27,6 +27,14 @@ void *memcpy(void *d, const void *s, u32 n)
     return d;
 }
 
+int mem_same(const void *a, const void *b, u32 n)
+{
+    for (const u8 *p = a, *q = b; n--; p++, q++)
+        if (*p != *q)
+            return 0;
+    return 1;
+}
+
 u32 strlen(const char *s)
 {
     u32 n = 0;

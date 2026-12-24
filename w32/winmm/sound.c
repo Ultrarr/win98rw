@@ -2,6 +2,7 @@
  * I/O with RIFF chunk helpers (games read their .WAV files with it).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/advreg.h"
 #include "../lib/ahead.h"
 
 /* --------------------------------------------------------------- mmio */
@@ -457,23 +458,10 @@ static void *read_file(const char *name, u32 *n, int wait)
  * HKCU\AppEvents\Schemes\Apps\.Default\<alias>\.Current */
 static int alias_file(const char *alias, char *out, u32 n)
 {
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    if (!a)
-        return 0;
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = (void *)GetProcAddress(a, "RegOpenKeyExA");
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = (void *)GetProcAddress(a, "RegQueryValueExA");
-    LONG (WINAPI *close)(HKEY) = (void *)GetProcAddress(a, "RegCloseKey");
-    if (!open || !query || !close)
-        return 0;
+    struct reg r;
     char key[160];
     snprintf_(key, sizeof key, "AppEvents\\Schemes\\Apps\\.Default\\%s\\.Current", alias);
-    HKEY k;
-    if (open(HKEY_CURRENT_USER, key, 0, KEY_READ, &k))
-        return 0;
-    DWORD type = 0, len = n;
-    LONG r = query(k, NULL, NULL, &type, (LPBYTE)out, &len);
-    close(k);
-    return !r && type == REG_SZ && len > 1 && out[0];
+    return reg_find(&r) && reg_text(&r, HKEY_CURRENT_USER, key, NULL, out, n) && out[0];
 }
 
 static const char *alias_of_id(UINT_PTR id)

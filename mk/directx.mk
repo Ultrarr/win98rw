@@ -22,22 +22,10 @@ $(B)/obj/ver-%.o: w32/lib/dxver.rc
 # DSETUP.DLL (DirectSetup: nothing to install) and DirectPlay without a
 # network: DPLAYX.DLL, DPLAY.DLL (forwards to DPLAYX), DPNET.DLL. Private
 # DLLs at 6E000000h, 6E100000h, 6E200000h, 6E300000h.
-
-$(eval $(call pe_objects,DSETUP,w32/dsetup/dsetup.c w32/lib/mini.c,$(GUIFLAGS) -Os))
-$(B)/DSETUP.DLL: $(DSETUP_OBJS) $(B)/obj/ver-DSETUP.o
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E000000 -Wl,-e,_DllMain@12 -o $@ $(DSETUP_OBJS) $(B)/obj/ver-DSETUP.o -lkernel32 -lgcc
-
-$(eval $(call pe_objects,DPLAYX,w32/dplay/dplayx.c w32/lib/mini.c,$(GUIFLAGS) -Os))
-$(B)/DPLAYX.DLL: $(DPLAYX_OBJS) w32/dplay/dplayx.def $(B)/obj/ver-DPLAYX.o
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E100000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DPLAYX_OBJS) $(B)/obj/ver-DPLAYX.o w32/dplay/dplayx.def -lkernel32 -luuid -lgcc
-
-$(eval $(call pe_objects,DPLAY,w32/dplay/dplay.c,$(GUIFLAGS) -Os))
-$(B)/DPLAY.DLL: $(DPLAY_OBJS) w32/dplay/dplay.def $(B)/obj/ver-DPLAY.o
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E200000 -Wl,-e,_DllMain@12 -o $@ $(DPLAY_OBJS) $(B)/obj/ver-DPLAY.o w32/dplay/dplay.def -lkernel32 -lgcc
-
-$(eval $(call pe_objects,DPNET,w32/dplay/dpnet.c w32/lib/mini.c,$(GUIFLAGS) -Os))
-$(B)/DPNET.DLL: $(DPNET_OBJS) $(B)/obj/ver-DPNET.o
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E300000 -Wl,-e,_DllMain@12 -o $@ $(DPNET_OBJS) $(B)/obj/ver-DPNET.o -lkernel32 -luuid -lgcc
+$(eval $(call system_dll,DSETUP.DLL,0x6E000000,w32/dsetup/dsetup.c w32/lib/mini.c,,$(B)/obj/ver-DSETUP.o))
+$(eval $(call system_dll,DPLAYX.DLL,0x6E100000,w32/dplay/dplayx.c w32/lib/com.c w32/lib/mini.c,uuid,w32/dplay/dplayx.def $(B)/obj/ver-DPLAYX.o))
+$(eval $(call system_dll,DPLAY.DLL,0x6E200000,w32/dplay/dplay.c,,w32/dplay/dplay.def $(B)/obj/ver-DPLAY.o))
+$(eval $(call system_dll,DPNET.DLL,0x6E300000,w32/dplay/dpnet.c w32/lib/com.c w32/lib/mini.c,uuid,$(B)/obj/ver-DPNET.o))
 
 # DSOUND.DLL: DirectSound with the software mixer (w32/dsound), a private
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the
@@ -48,57 +36,35 @@ DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/dsound/fx.c w32/lib/com.c w32/
 $(eval $(call pe_objects,DSMIX,w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c,$(GUIFLAGS)))
 $(B)/obj/DSMIX/w32/dsound/mix.o: private PE_EXTRA := -fno-math-errno
 $(B)/obj/DSMIX/w32/dsound/mixmmx.o: private PE_EXTRA := -mmmx
-$(eval $(call pe_objects,DSOUND,$(DSSRC),$(GUIFLAGS) -Os $(GC) -fno-math-errno))
+$(eval $(call system_dll,DSOUND.DLL,0x6B000000,$(DSSRC),winmm,$(DSMIX_OBJS) w32/dsound/dsound.def $(B)/obj/ver-DSOUND.o,-fno-math-errno))
 $(B)/obj/DSOUND/w32/lib/com.o: private PE_EXTRA := -DCOM_NO_OUT=E_INVALIDARG
-$(B)/DSOUND.DLL: $(DSOUND_OBJS) $(DSMIX_OBJS) w32/dsound/dsound.def $(B)/obj/ver-DSOUND.o
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 $(GC) -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSOUND_OBJS) $(DSMIX_OBJS) $(B)/obj/ver-DSOUND.o w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
 
 # DSDMO.DLL: DirectSound 8's standard effects as DMOs (w32/dsdmo,
 # docs/directx/dsound.md "Effects"), a private DLL at 6B400000h. The COM
 # side is built for size, the sound processing (fx.c) for speed.
 
 $(eval $(call pe_objects,DSFX,w32/dsdmo/fx.c,$(GUIFLAGS) -fno-math-errno))
-$(eval $(call pe_objects,DSDMO,w32/dsdmo/dmo.c w32/lib/com.c w32/lib/mini.c,$(GUIFLAGS) -Os $(GC) -fno-math-errno))
-$(B)/DSDMO.DLL: $(DSDMO_OBJS) $(DSFX_OBJS) w32/dsdmo/dsdmo.def $(B)/obj/ver-DSDMO.o
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B400000 $(GC) -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSDMO_OBJS) $(DSFX_OBJS) $(B)/obj/ver-DSDMO.o w32/dsdmo/dsdmo.def -lkernel32 -lgcc
+$(eval $(call system_dll,DSDMO.DLL,0x6B400000,w32/dsdmo/dmo.c w32/lib/com.c w32/lib/mini.c,,$(DSFX_OBJS) w32/dsdmo/dsdmo.def $(B)/obj/ver-DSDMO.o,-fno-math-errno))
 
 # DirectInput (docs/directx/dinput.md, stage DX-4): DINPUT.DLL (3 to 7) and
 # DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
 # from w32/dinput (DI8BUILD makes the second); on the kernel's input queue
 # (vendor API 410h-413h, kernel/input.c). DITEST.EXE checks them.
-DISRC := $(wildcard w32/dinput/*.c) w32/lib/mini.c w32/lib/vendor.c
-
-$(eval $(call pe_objects,DINPUT,$(DISRC),$(GUIFLAGS) -Os))
-$(B)/DINPUT.DLL: $(DINPUT_OBJS) w32/dinput/dinput.def
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6D000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DINPUT_OBJS) w32/dinput/dinput.def -ladvapi32 -luser32 -lkernel32 -lgcc
-
-$(eval $(call pe_objects,DINPUT8,$(DISRC),$(GUIFLAGS) -Os -DDI8BUILD))
-$(B)/DINPUT8.DLL: $(DINPUT8_OBJS) w32/dinput/dinput8.def
-	$(MINGW) $(GUIFLAGS) -Os -DDI8BUILD -Wl,--image-base,0x6D200000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DINPUT8_OBJS) w32/dinput/dinput8.def -ladvapi32 -luser32 -lkernel32 -lgcc
+DISRC := $(wildcard w32/dinput/*.c) w32/lib/com.c w32/lib/mini.c w32/lib/vendor.c
+$(eval $(call system_dll,DINPUT.DLL,0x6D000000,$(DISRC),advapi32 user32,w32/dinput/dinput.def))
+$(eval $(call system_dll,DINPUT8.DLL,0x6D200000,$(DISRC),advapi32 user32,w32/dinput/dinput8.def,-DDI8BUILD))
 
 # DirectMusic (w32/dm, docs/directx/dmusic.md), private DLLs from
 # 71000000h up: DMUSIC (ports, buffers, DLS collections), DMSYNTH (the
 # software synthesizer; its engine syneng.c built for speed), DMIME (the
 # performance, segments, tracks), DMLOADER. Each links dmcom.c.
-DMFLAGS = $(GUIFLAGS) -Os -fdata-sections $(GC) -Wl,-e,_DllMain@12
 DMCOMMON := w32/dm/dmcom.c w32/lib/com.c w32/lib/mini.c
-
-$(eval $(call pe_objects,DMUSIC,w32/dm/dmusic.c w32/dm/port.c w32/dm/dls.c $(DMCOMMON),$(DMFLAGS)))
-$(B)/DMUSIC.DLL: $(DMUSIC_OBJS)
-	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71000000 -o $@ $(DMUSIC_OBJS) -lwinmm -ladvapi32 -lole32 -lkernel32 -lgcc
+$(eval $(call system_dll,DMUSIC.DLL,0x71000000,w32/dm/dmusic.c w32/dm/port.c w32/dm/dls.c $(DMCOMMON),winmm advapi32 ole32,,-fdata-sections))
 
 $(eval $(call pe_objects,SYNENG,w32/dm/syneng.c,$(GUIFLAGS)))
-$(eval $(call pe_objects,DMSYNTH,w32/dm/synth.c w32/dm/syngm.c w32/dm/syndl.c w32/dm/syntab.c $(DMCOMMON),$(DMFLAGS)))
-$(B)/DMSYNTH.DLL: $(DMSYNTH_OBJS) $(SYNENG_OBJS)
-	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71200000 -o $@ $(DMSYNTH_OBJS) $(SYNENG_OBJS) -lole32 -lkernel32 -lgcc
-
-$(eval $(call pe_objects,DMIME,w32/dm/perf.c w32/dm/seg.c w32/dm/track.c w32/dm/smf.c w32/dm/graph.c w32/dm/stream.c $(DMCOMMON),$(DMFLAGS)))
-$(B)/DMIME.DLL: $(DMIME_OBJS)
-	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71400000 -o $@ $(DMIME_OBJS) -lole32 -lkernel32 -lgcc
-
-$(eval $(call pe_objects,DMLOADER,w32/dm/loader.c w32/dm/stream.c $(DMCOMMON),$(DMFLAGS)))
-$(B)/DMLOADER.DLL: $(DMLOADER_OBJS)
-	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71600000 -o $@ $(DMLOADER_OBJS) -ladvapi32 -lole32 -lkernel32 -lgcc
+$(eval $(call system_dll,DMSYNTH.DLL,0x71200000,w32/dm/synth.c w32/dm/syngm.c w32/dm/syndl.c w32/dm/syntab.c $(DMCOMMON),ole32,$(SYNENG_OBJS),-fdata-sections))
+$(eval $(call system_dll,DMIME.DLL,0x71400000,w32/dm/perf.c w32/dm/seg.c w32/dm/track.c w32/dm/smf.c w32/dm/graph.c w32/dm/stream.c $(DMCOMMON),ole32,,-fdata-sections))
+$(eval $(call system_dll,DMLOADER.DLL,0x71600000,w32/dm/loader.c w32/dm/stream.c $(DMCOMMON),advapi32 ole32,,-fdata-sections))
 
 DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL
 
@@ -107,11 +73,8 @@ DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL
 # driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it. Built for
 # size except the blitters (blt.c asks for -O2): less memory for what is
 # rarely called
-DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c w32/lib/vendor.c
-
-$(eval $(call pe_objects,DDRAW,$(DDSRC),$(GUIFLAGS) -Os))
-$(B)/DDRAW.DLL: $(DDRAW_OBJS) $(B)/obj/ver-DDRAW.o
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDRAW_OBJS) $(B)/obj/ver-DDRAW.o -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/advreg.c w32/lib/mini.c w32/lib/vendor.c
+$(eval $(call system_dll,DDRAW.DLL,0x6A000000,$(DDSRC),user32 gdi32 uuid,$(B)/obj/ver-DDRAW.o))
 
 # Direct3D Immediate Mode (docs/directx/d3d.md, stage DX-6): D3DIM.DLL,
 # loaded by DDRAW.DLL when a program asks for Direct3D; private to each
@@ -120,11 +83,7 @@ $(B)/DDRAW.DLL: $(DDRAW_OBJS) $(B)/obj/ver-DDRAW.o
 D3DSRC := $(wildcard w32/d3dim/*.c) w32/lib/mini.c
 D3DRAST := $(wildcard w32/d3dim/rast/*.c)
 $(eval $(call pe_objects,RAST,$(D3DRAST),$(GUIFLAGS) -fno-math-errno))
-
-$(eval $(call pe_objects,D3DIM,$(D3DSRC),$(GUIFLAGS) -Os -fno-math-errno))
-$(B)/D3DIM.DLL: $(D3DIM_OBJS) $(RAST_OBJS) $(B)/obj/ver-D3DIM.o
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6C000000 -Wl,-e,_DllMain@12 -o $@ $(D3DIM_OBJS) $(RAST_OBJS) $(B)/obj/ver-D3DIM.o \
-		-luser32 -lkernel32 -luuid -lgcc
+$(eval $(call system_dll,D3DIM.DLL,0x6C000000,$(D3DSRC),user32 uuid,$(RAST_OBJS) $(B)/obj/ver-D3DIM.o,-fno-math-errno))
 
 # Direct3D 8 (docs/directx/d3d8.md, stage DX-8): D3D8.DLL, private to each
 # process at 06F000000h, on the core shared with D3D9 (w32/d3dc): DirectDraw 7
@@ -133,20 +92,12 @@ $(B)/D3DIM.DLL: $(D3DIM_OBJS) $(RAST_OBJS) $(B)/obj/ver-D3DIM.o
 D3DCSRC := $(wildcard w32/d3dc/*.c)
 
 D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
-
-$(eval $(call pe_objects,D3D8,$(D3D8SRC),$(GUIFLAGS) -Os -fno-math-errno))
-$(B)/D3D8.DLL: $(D3D8_OBJS)
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F000000 -Wl,-e,_DllMain@12 -o $@ $(D3D8_OBJS) \
-		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(eval $(call system_dll,D3D8.DLL,0x6F000000,$(D3D8SRC),ddraw user32 uuid,,-fno-math-errno))
 
 # Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
 # D3D9TEST.EXE checks it.
 D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
-
-$(eval $(call pe_objects,D3D9,$(D3D9SRC),$(GUIFLAGS) -Os -fno-math-errno))
-$(B)/D3D9.DLL: $(D3D9_OBJS)
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F800000 -Wl,-e,_DllMain@12 -o $@ $(D3D9_OBJS) \
-		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(eval $(call system_dll,D3D9.DLL,0x6F800000,$(D3D9SRC),ddraw user32 uuid,,-fno-math-errno))
 
 # Direct3D Retained Mode (docs/directx/d3drm.md, stage DX-9): D3DRM.DLL at
 # 072000000h and D3DXOF.DLL (the DirectX file format) at 072800000h, private

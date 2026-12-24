@@ -298,10 +298,8 @@ EXPORT UINT WINAPI GetPrivateProfileIntA(LPCSTR sec, LPCSTR key, INT def, LPCSTR
 {
     UINT r = profile_int(sec, key, def, file, K32_WAITS());
     static int on = -1;
-    if (on < 0) {
-        char t[4];
-        on = GetEnvironmentVariableA("W98RW_ESCTRACE", t, sizeof t) == 1 && t[0] == '1';
-    }
+    if (on < 0)
+        on = env_is("W98RW_ESCTRACE", "1");
     if (on)
         dbg("profile: [%s] %s in %s (default %d) -> %d\n", sec ? sec : "(null)", key ? key : "(null)",
             file ? file : "(null)", def, (int)r);

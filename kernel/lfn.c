@@ -618,7 +618,7 @@ static int via_dos(struct regs *r, u8 ah, int si, const char *path, u16 dx, u16 
     poke16(V(b + FR_SP), sp);
     poke16(V(b + FR_POST), post);
     put_str(b + FR_PATH, path, n);
-    r->esp = (r->esp & 0xFFFF0000u) | nsp;
+    SET16(r->esp, nsp);
     r->v86_ds = r->ss;
     if (si)
         SET16(r->esi, nsp + FR_PATH);
@@ -658,7 +658,7 @@ static void lfn_back(struct regs *r)
     r->v86_ds = peek16(V(b + FR_DS));
     SET16(r->esi, peek16(V(b + FR_SI)));
     SET16(r->edx, peek16(V(b + FR_DX)));
-    r->esp = (r->esp & 0xFFFF0000u) | peek16(V(b + FR_SP));
+    SET16(r->esp, peek16(V(b + FR_SP)));
 }
 
 /* ------------------------------------------------------- searches */
