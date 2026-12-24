@@ -52,7 +52,8 @@ if group main || group wininit; then
     wininit_run; result wininit-pentium3 $(( ! $? ))
 fi
 
-# FM's copy and move between C: and a second disk (tests/fmtest.c): D: by the
+# FM's and SHFileOperation's copy and move between C: and a second disk
+# (tests/fmtest.c, tests/shftest.c): D: by the
 # kernel's file system and by the FAT file system driver. A small disk of its
 # own; fsck.fat checks both afterwards.
 fm_run() ( # kfs|fsd
@@ -61,17 +62,17 @@ fm_run() ( # kfs|fsd
     log=$logs/fm-$1.log ok=1 set=()
     mkdir "$dir/disk"
     for f in W98RW.COM W98RW.SYS W32RUN.COM DONE.COM KERNEL32.DLL ADVAPI32.DLL USER32.DLL GDI32.DLL \
-        SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON SYSTEM.DAT USER.DAT FMTEST.EXE; do
+        SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON SYSTEM.DAT USER.DAT FMTEST.EXE SHFTEST.EXE; do
         cp "$b/$f" "$dir/disk/" || exit 1
     done
     [[ $1 == kfs ]] || set=('SET W98RW_FATFSD=D')
     printf '%s\r\n' 'FILES=40' 'LASTDRIVE=Z' 'SHELL=C:\COMMAND.COM C:\ /E:512 /P=C:\AUTOEXEC.BAT' > "$dir/disk/FDCONFIG.SYS"
-    printf '%s\r\n' '@ECHO OFF' "${set[@]}" 'W98RW /T' 'W32RUN FMTEST D:' DONE > "$dir/disk/AUTOEXEC.BAT"
+    printf '%s\r\n' '@ECHO OFF' "${set[@]}" 'W98RW /T' 'W32RUN FMTEST D:' 'W32RUN SHFTEST D:' DONE > "$dir/disk/AUTOEXEC.BAT"
     mkdisk_from "$dir/c.img" "$dir/disk" FMTEST && mkdisk "$dir/d.img" 16 FMDATA || exit 1
     boot 90 pentium3 64 "$log" -drive "$ide,file=$dir/c.img,index=0" -drive "$ide,file=$dir/d.img,index=1"
     rc=$?
     [[ $rc -eq 1 ]] || miss "qemu exit $rc"
-    has 'FMTEST: PASS' 'ALL TESTS DONE'
+    has 'FMTEST: PASS' 'SHFTEST: PASS' 'ALL TESTS DONE'
     [[ $1 == kfs ]] || has 'fatfsd: D: FAT16 through IOS'
     fat_clean "$dir/c.img" 63 "$dir/part.img" 'C: is clean' || miss 'fsck.fat: C: has errors'
     fat_clean "$dir/d.img" 63 "$dir/part.img" 'D: is clean' || miss 'fsck.fat: D: has errors'

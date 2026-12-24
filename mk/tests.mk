@@ -9,6 +9,8 @@ $(foreach p,$(join $(notdir $(TESTCOMS)),$(TESTS:%=:%)),$(eval $(call dosbin,$(w
 # FM's copy and move, with failures (docs/testing/shell.md): FM.EXE's source
 # in a test program
 $(eval $(call window,FMTEST,tests/fmtest.c $(B)/fm.res.o))
+# The same for SHELL32's SHFileOperation
+$(eval $(call window,SHFTEST,tests/shftest.c w32/lib/mini.c))
 
 # --- Probes that also run on Windows 98 -----------------------------------
 # $(call probe,NAME,tools/ source without .c,flags,libraries,prerequisites)
