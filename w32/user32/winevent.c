@@ -102,7 +102,7 @@ void ev_tell(DWORD event, HWND h, LONG obj, LONG child)
         last = e;
         waits++;
         if (k->mt != MET())
-            wake(k->mt);
+            wake_now(k->mt);
     }
 }
 
