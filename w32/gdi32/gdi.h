@@ -324,6 +324,7 @@ int tt_family(const char *name);        /* it is a TrueType font or stands for o
 int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);
+int tt_reach(const struct face *f, u8 ch);
 int tt_abc(const struct face *f, UINT ch, ABC *abc);
 struct gpal {
     int n;

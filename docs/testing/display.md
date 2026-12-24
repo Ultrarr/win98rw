@@ -316,6 +316,21 @@ change remake the file with
 and the remaining differences are in
 [cleanroom/raster-fonts.md](../cleanroom/raster-fonts.md).
 
+### Comparing rotated text with Windows 98
+
+`build/ROTPRB.EXE` (`make images`) runs 1290 cases of text at an angle in a
+TrueType font made for it, with every style, alignment, background, mapping
+mode and colour depth, and logs a CRC and the answers of each. Without
+switches it also writes `C:\ROTPRB.LOG` (appended), for a run from the
+Windows 98 StartUp folder; `/T` logs to port E9h only, `/A` adds the
+pictures (each row with its number and its first column). The main run
+(test.img) and `make test-gdi32` run `ROTPRB /T /C`, which checks each case
+against `tools/rotprb/rotref.h` and ends `ROTPRB: PASS`. After a deliberate
+change remake the file with
+`tools/rotprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/rotprb/rotref.h`. The rules
+and the remaining differences are in
+[cleanroom/rotated-text.md](../cleanroom/rotated-text.md).
+
 ### Comparing Flip with Windows 98
 
 Build `build/FLIPPROBE.EXE` with `make images`. On the default device

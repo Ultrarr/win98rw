@@ -560,7 +560,7 @@ static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *a
 /* The rows of the underline and the strikeout, from the font's own places
  * and strokes; the Liberation fonts say where the bottom of the line
  * under the text is, those of Windows where its top is */
-static void inst_lines(struct face *f, const struct ttfont *t, int ppem, int like)
+static void inst_lines(struct face *f, const struct ttfont *t, int ppem, int like, int lean)
 {
     if (like == SE_DIALOG) {            /* as the raster font's (text_lines) */
         f->uline = f->ascent + 1;
@@ -570,6 +570,12 @@ static void inst_lines(struct face *f, const struct ttfont *t, int ppem, int lik
     }
     int up = t->upem, up_pos = bes16(t->post + 8), up_th = bes16(t->post + 10);
     int so_th = like ? 102 : bes16(t->os2 + 26), so_pos = like ? 530 : bes16(t->os2 + 28);
+    if (lean) {                 /* made up italic: all of it is this much more (measured) */
+        up_pos = up_pos * 69 / 64;
+        up_th = up_th * 69 / 64;
+        so_pos = so_pos * 69 / 64;
+        so_th = so_th * 69 / 64;
+    }
     f->uline = f->ascent - mul_div(like ? up_pos - up_th : up_pos, ppem, up);
     f->uthick = imax(1, mul_div(up_th, ppem, up));
     f->sline = f->ascent - mul_div(so_pos, ppem, up);
@@ -589,7 +595,7 @@ static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int f
     if (f->h < 1)
         f->h = 1;
     f->ilead = imax(0, f->h - ppem);
-    inst_lines(f, t, ppem, like);
+    inst_lines(f, t, ppem, like, flags & W98TT_ITALIC);
     int gap = bes16(t->hhea + 8) - ((wa + wd) - (bes16(t->hhea + 4) - bes16(t->hhea + 6)));
     f->elead = imax(0, mul_div(gap, ppem, up));
     f->avgw = imax(1, mul_div(bes16(t->os2 + 2), ppem, up) + bold);
@@ -600,6 +606,7 @@ static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int f
         f->maxw = imax(f->avgw, mul_div(s->maxw, ppem, 2048));
     }
     f->pixw = t->fixed ? f->avgw : 0;
+    f->hang = bold;
     f->weight = bold ? FW_BOLD : t->weight;
     f->italic = t->italic || (flags & W98TT_ITALIC);
     f->pitchfam = t->pitchfam;
@@ -617,13 +624,22 @@ static int ppem_for(const struct ttfont *t, int h, int like, int bold)
     int cell = be16(t->os2 + 74) + be16(t->os2 + 76);
     if (cell <= 0)
         cell = t->upem;
-    int p = h < 0 ? -h : mul_div(h ? h : 16, t->upem, cell);
+    int p = h < 0 ? -h : mul_div(h, t->upem, cell);
     int max = 250 * t->upem / cell;
     if (like == SE_DIALOG)
         return h == DLG_ASCENT + DLG_DESCENT ? DLG_PPEM : p < 1 ? 1 : p > max ? max : p;
-    if (like && !h)
+    if (!h)
         return 16;
-    if (like && h > 0) {
+    if (h > 0 && !like) {       /* the nearest, but no higher */
+        int a, d;
+        for (p = p < 1 ? 1 : p > max ? max : p; p > 1; p--) {
+            cell_of(t, p, like, bold, &a, &d);
+            if (a + d <= h)
+                break;
+        }
+        return p;
+    }
+    if (h > 0) {
         /* Windows takes the smallest size whose cell is that high; when
          * there is none, the largest whose cell is lower */
         int below = 1, a, d;
@@ -685,7 +701,7 @@ static const struct face *instance(struct ttfont *t, int ppem, int width, int fl
     int xppem = 0, fat = flags & W98TT_BOLD;       /* 1: a pixel of each width is made up bold's */
     if (width) {
         inst_metrics(&own, t, ppem, flags, like, esc);
-        xppem = xppem_for(own.avgw - fat, ppem, width - fat);
+        xppem = xppem_for(imax(1, own.avgw - fat), ppem, width - fat);
     }
     for (struct ttinst *i = insts; i; i = i->next)
         if (i->font == t && i->ppem == ppem && i->xppem == xppem && (!xppem || i->f.avgw == width) && i->flags == flags && i->cp == cp && i->like == like &&
@@ -707,7 +723,7 @@ static const struct face *instance(struct ttfont *t, int ppem, int width, int fl
         i->f.cs = sin_of(esc + 900);
         i->f.sn = sin_of(esc);
     }
-    i->own = i->f.avgw - fat;
+    i->own = imax(1, i->f.avgw - fat);
     if (xppem) {
         i->f.maxw = imax(width, mul_div(i->f.maxw, width, i->f.avgw));
         i->f.avgw = width;
@@ -1435,23 +1451,30 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
     return r;
 }
 
+/* how far the ink of ch, made before, reaches from its origin */
+int tt_reach(const struct face *f, u8 ch)
+{
+    const struct ttinst *i = f->tt;
+    return i->ready[ch] == 1 && i->left[ch] != NO_LEFT ? i->left[ch] + i->ink[ch] : i->gt->w[ch];
+}
+
 int tt_abc(const struct face *f, UINT ch, ABC *abc)
 {
     struct ttinst *i = f->tt;
     struct w98tt_glyph g;
-    int fl;
+    int fl, fat = i->flags & W98TT_BOLD;    /* the pixel of made up bold does not count */
     if (i->ready[(u8)ch] == 1 && i->left[(u8)ch] != NO_LEFT) {
         abc->abcA = i->left[(u8)ch];
-        abc->abcB = i->ink[(u8)ch];
-        abc->abcC = i->gt->adv[(u8)ch] - abc->abcA - (int)abc->abcB;
+        abc->abcB = i->ink[(u8)ch] ? (UINT)(i->ink[(u8)ch] - fat) : 0;
+        abc->abcC = i->gt->adv[(u8)ch] - fat - abc->abcA - (int)abc->abcB;
         return 1;
     }
     unsigned code = code_of(i, (u8)ch, &fl);
     if (!font_open(i->font) || !ft_glyph(i->font->ft, size_of(i), fl, code, &g))
         return 0;
     abc->abcA = g.w ? g.left : 0;
-    abc->abcB = (UINT)(g.w ? g.w : 0);
-    abc->abcC = g.adv - abc->abcA - (int)abc->abcB;
+    abc->abcB = (UINT)(g.w ? g.w - fat : 0);
+    abc->abcC = g.adv - fat - abc->abcA - (int)abc->abcB;
     return 1;
 }
 

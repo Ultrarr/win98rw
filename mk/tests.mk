@@ -293,6 +293,17 @@ $(B)/FONTPRB.EXE: tools/fontprb/fontprb.c tools/fontprb/fontref.h $(B)/fontprb.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Turned text as on Windows 98; ROTPRB /C is the check in the main run
+# (docs/cleanroom/rotated-text.md).
+$(B)/rotprb.h: tools/rotprb/mkfont.py
+	@mkdir -p $(B)
+	python3 $< > $@
+$(B)/ROTPRB.EXE: tools/rotprb/rotprb.c tools/rotprb/rotref.h $(B)/rotprb.h $(B)/fontprb.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -I$(B) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Optional responsiveness probes. Keep them off the regular system disks.
 WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
 $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c

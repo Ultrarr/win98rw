@@ -1,0 +1,535 @@
+/* ROTPRB.EXE - turned text (lfEscapement) on Windows 98 and win98rw: the
+ * metrics, extents and pixels of a made-up TrueType font (mkfont.py) at
+ * many angles, sizes, widths and styles, with every alignment, background,
+ * line, mapping mode and colour depth, and a raster font, which does not
+ * turn. Each case logs
+ *   ROT <case> <crc32> <text>
+ * The log goes to C:\ROTPRB.LOG and to port E9h, the emulator's debug
+ * console; with /T to port E9h alone; /A adds the pictures. With /C every
+ * case is checked against rotref.h, the checksums of Windows 98 SE (and
+ * for the known differences those of win98rw), and only the changed ones
+ * are logged; it ends "ROTPRB: PASS" or "ROTPRB: FAIL"
+ * (docs/cleanroom/rotated-text.md).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <stddef.h>
+
+#include "rotprb.h"
+#include "fontprb.h"
+#include "rotref.h"
+#define REFS ((int)(sizeof se / sizeof se[0]))
+#define COUNT(a) ((int)(sizeof a / sizeof *a))
+
+#define W 320
+#define H 320
+
+static HANDLE log_file;
+static int all, check, same, known, bad, ncase;
+static char text[1024];
+static int len;
+static HDC dc;
+static BYTE *bits;
+static int stride;
+static DWORD used;              /* the bits of a dword that are colours */
+
+void *memset(void *d, int c, size_t n)
+{
+    char *p = d;
+    while (n--)
+        *p++ = (char)c;
+    return d;
+}
+
+void *memcpy(void *d, const void *s, size_t n)
+{
+    char *p = d;
+    const char *q = s;
+    while (n--)
+        *p++ = *q++;
+    return d;
+}
+
+static void note(const char *s)
+{
+    if (log_file) {
+        DWORD n;
+        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
+        WriteFile(log_file, "\r\n", 2, &n, NULL);
+    }
+    for (; *s; s++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
+}
+
+static DWORD crc(DWORD c, const void *data, int n)
+{
+    static DWORD tab[256];
+    const BYTE *p = data;
+    if (!tab[1])
+        for (DWORD i = 0; i < 256; i++) {
+            tab[i] = i;
+            for (int k = 0; k < 8; k++)
+                tab[i] = tab[i] >> 1 ^ (tab[i] & 1 ? 0xEDB88320 : 0);
+        }
+    while (n--)
+        c = c >> 8 ^ tab[(c ^ *p++) & 0xFF];
+    return c;
+}
+
+/* adds to the case's text */
+static void say(const char *f, ...)
+{
+    char t[512];
+    va_list a;
+    va_start(a, f);
+    wvsprintfA(t, f, a);
+    va_end(a);
+    int n = lstrlenA(t);
+    if (len + n < (int)sizeof text - 1) {
+        lstrcpyA(text + len, t);
+        len += n;
+    }
+}
+
+/* row y of the bitmap in 32 bits */
+static const DWORD *pixels(int y)
+{
+    static HDC to;
+    static void *p;
+    if (!to) {
+        BITMAPINFO b = { { sizeof b.bmiHeader, W, -1, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+        to = CreateCompatibleDC(NULL);
+        SelectObject(to, CreateDIBSection(NULL, &b, DIB_RGB_COLORS, &p, NULL, 0));
+    }
+    BitBlt(to, 0, 0, W, 1, dc, 0, y, SRCCOPY);
+    GdiFlush();
+    return p;
+}
+
+/* ends the case: its text and, if pic, the bitmap */
+static void done(const char *name, int pic)
+{
+    static char out[1200];
+    GdiFlush();
+    DWORD c = crc(0xFFFFFFFF, text, len);
+    for (int k = 0; pic && k < stride * H; k += 4) {
+        DWORD v = *(DWORD *)(bits + k) & used;
+        c = crc(c, &v, 4);
+    }
+    c = ~c;
+    const int i = ncase++;
+    if (check) {
+        DWORD want = i < REFS ? se[i] : ~c;
+        for (int k = 0; want != c && k < COUNT(ours); k++)
+            if (ours[k].i == i && ours[k].crc == c) {
+                known++;
+                goto end;
+            }
+        if (want == c) {
+            same++;
+            goto end;
+        }
+        if (++bad > 40)
+            goto end;
+    }
+    wsprintfA(out, "ROT %s %08lx ", name, c);
+    lstrcatA(out, text);
+    note(out);
+    if (all && pic)
+        for (int y = 0; y < H; y++) {
+            const DWORD *row = pixels(y);
+            int from = W, e = 0;
+            for (int x = 0; x < W; x++)
+                if ((row[x] & 0xFFFFFF) != 0xFFFFFF) {
+                    from = min(from, x);
+                    e = x + 1;
+                }
+            if (!e)
+                continue;
+            int n = wsprintfA(out, "%d %d ", y, from);
+            for (int x = from; x < e; x++) {
+                COLORREF v = row[x] & 0xFFFFFF;
+                out[n++] = v == 0xFFFFFF ? '.' : v == 0 ? '#' : v == 0xFF0000 ? 'r' : 'o';
+            }
+            out[n] = 0;
+            note(out);
+        }
+end:
+    len = 0;
+    text[0] = 0;
+}
+
+static void clear(void)
+{
+    PatBlt(dc, 0, 0, W, H, WHITENESS);
+}
+
+struct want { int h, w, esc, ori, wt, it, ul, so; };
+static const char *face = "Rotprb";
+
+static HFONT font(const struct want *f)
+{
+    return CreateFontA(f->h, f->w, f->esc, f->ori, f->wt ? f->wt : 400, (DWORD)f->it, (DWORD)f->ul, (DWORD)f->so, 0, 0, 0, 0, 0, face);
+}
+
+static const char str[] = "AB DEiOV";
+#define SL ((int)sizeof str - 1)
+
+static void metrics(void)
+{
+    TEXTMETRICA t;
+    SIZE s;
+    ABC a = { 0 };
+    int w[2] = { -1, -1 };
+    GetTextMetricsA(dc, &t);
+    GetTextExtentPoint32A(dc, str, SL, &s);
+    GetCharABCWidthsA(dc, 'E', 'E', &a);
+    GetCharWidthA(dc, 'A', 'B', w);
+    say("h%d a%d d%d i%d e%d av%d x%dx%d abc%d,%d,%d w%d,%d", (int)t.tmHeight, (int)t.tmAscent, (int)t.tmDescent, (int)t.tmInternalLeading,
+        (int)t.tmExternalLeading, (int)t.tmAveCharWidth, (int)s.cx, (int)s.cy, a.abcA, (int)a.abcB, a.abcC, w[0], w[1]);
+}
+
+static void where(void)
+{
+    POINT p;
+    GetCurrentPositionEx(dc, &p);
+    say(" p%d,%d", (int)p.x, (int)p.y);
+}
+
+/* a font selected, the text drawn from the middle of the bitmap */
+static void draw(const char *name, const struct want *f, int transparent)
+{
+    HFONT h = font(f), o = SelectObject(dc, h);
+    metrics();
+    clear();
+    SetBkMode(dc, transparent ? TRANSPARENT : OPAQUE);
+    SetBkColor(dc, RGB(255, 0, 0));
+    TextOutA(dc, W / 2, H / 2, str, SL);
+    SelectObject(dc, o);
+    DeleteObject(h);
+    done(name, 1);
+}
+
+static const short few[] = { 0, 450, 900, 1230, 1800, 2700, 3300 };
+
+static void angles(void)
+{
+    static const short e[] = { 1, 5, 9, 10, 15, 100, 123, 300, 450, 600, 899, 900, 901, 1100, 1350, 1799, 1800, 1801, 2000, 2250, 2566, 2700,
+                               2701, 3000, 3150, 3300, 3555, 3599, 3600, 3900, 7200, 32000, -1, -450, -900, -1234, -3599, -3601, -32000 };
+    static const short hs[] = { -9, -16, 21, -27, 40 };
+    char n[60];
+    for (int i = 0; i < COUNT(e); i++)
+        for (int k = 0; k < COUNT(hs); k++) {
+            struct want f = { hs[k], 0, e[i], e[i], 0, 0, 0, 0 };
+            wsprintfA(n, "angle%d-%d", e[i], hs[k]);
+            draw(n, &f, 1);
+        }
+    static const short eo[][2] = { { 0, 900 }, { 900, 0 }, { 450, 900 }, { 0, 300 }, { 300, 0 } };
+    for (int i = 0; i < COUNT(eo); i++) {
+        struct want f = { -20, 0, eo[i][0], eo[i][1], 0, 0, 0, 0 };
+        wsprintfA(n, "orient%d-%d", eo[i][0], eo[i][1]);
+        draw(n, &f, 0);
+    }
+    for (int h = -48; h <= 48; h += 3) {
+        struct want f = { h, 0, 310, 310, 0, 0, 0, 0 };
+        wsprintfA(n, "size%d", h);
+        draw(n, &f, 0);
+    }
+}
+
+static void styles(void)
+{
+    static const short ws[][2] = { { -20, 6 }, { -20, 14 }, { -20, 30 }, { -32, 9 }, { 24, 24 }, { -12, 12 } };
+    char n[60];
+    for (int i = 0; i < COUNT(few); i++) {
+        for (int s = 1; s < 16; s++)
+            for (int k = 0; k < 3; k++) {
+                struct want f = { k == 0 ? -13 : k == 1 ? -20 : 36, 0, few[i], few[i], s & 1 ? 700 : 400, s >> 1 & 1, s >> 2 & 1, s >> 3 & 1 };
+                wsprintfA(n, "style%d-%d-%s%s%s%s", few[i], f.h, s & 1 ? "b" : "", s & 2 ? "i" : "", s & 4 ? "u" : "", s & 8 ? "s" : "");
+                draw(n, &f, s > 3);
+            }
+        for (int k = 0; k < COUNT(ws); k++)
+            for (int s = 0; s < 4; s++) {
+                struct want f = { ws[k][0], ws[k][1], few[i], few[i], s & 1 ? 700 : 400, s >> 1, s == 0, s == 3 };
+                wsprintfA(n, "width%d-%dx%d-%d", few[i], ws[k][0], ws[k][1], s);
+                draw(n, &f, 0);
+            }
+    }
+}
+
+/* the calls that draw and measure */
+static void calls(void)
+{
+    static const INT dx[SL] = { 20, 9, 30, 12, 25, 40, 3, 31 };
+    MAT2 unit = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    static POINT pt[2000];
+    static BYTE kind[2000];
+    static BYTE buf[8192];
+    char n[60];
+    for (int i = 0; i < COUNT(few); i++)
+        for (int b = 0; b < 2; b++) {
+            struct want f = { b ? -26 : -14, 0, few[i], few[i], 0, 0, 1, 0 };
+            HFONT h = font(&f), o = SelectObject(dc, h);
+            for (int a = 0; a < 18; a++) {
+                static const UINT v[] = { TA_TOP, TA_BASELINE, TA_BOTTOM }, u[] = { TA_LEFT, TA_CENTER, TA_RIGHT };
+                clear();
+                SetBkMode(dc, OPAQUE);
+                SetBkColor(dc, RGB(255, 0, 0));
+                SetTextAlign(dc, v[a % 3] | u[a / 3 % 3] | (a >= 9 ? TA_UPDATECP : 0));
+                MoveToEx(dc, W / 2, H / 2, NULL);
+                TextOutA(dc, W / 2, H / 2, "EB", 2);
+                if (a >= 9)
+                    TextOutA(dc, 0, 0, "A", 1);
+                where();
+                SetTextAlign(dc, 0);
+                wsprintfA(n, "align%d-%d-%d", few[i], b, a);
+                done(n, 1);
+            }
+            for (int c = 0; c < 12; c++) {
+                RECT r = { 130, 140, 190, 170 };
+                SIZE s = { 0, 0 };
+                GLYPHMETRICS g = { 0 };
+                HRGN rg;
+                int fit = -1, w[SL], k;
+                clear();
+                SetBkMode(dc, OPAQUE);
+                SetBkColor(dc, RGB(255, 0, 0));
+                MoveToEx(dc, 0, 0, NULL);
+                switch (c) {
+                case 0: ExtTextOutA(dc, W / 2, H / 2, 0, NULL, str, SL, dx); break;
+                case 1: ExtTextOutA(dc, W / 2, H / 2, ETO_CLIPPED, &r, str, SL, NULL); break;
+                case 2: ExtTextOutA(dc, W / 2, H / 2, ETO_CLIPPED | ETO_OPAQUE, &r, str, SL, NULL); break;
+                case 3: SetBkMode(dc, TRANSPARENT); ExtTextOutA(dc, W / 2, H / 2, ETO_OPAQUE, &r, str, SL, NULL); break;
+                case 4: SetTextCharacterExtra(dc, 3); GetTextExtentPoint32A(dc, str, SL, &s); TextOutA(dc, W / 2, H / 2, str, SL); break;
+                case 5: SetTextCharacterExtra(dc, -2); GetTextExtentPoint32A(dc, str, SL, &s); TextOutA(dc, W / 2, H / 2, str, SL); break;
+                case 6: SetTextJustification(dc, 9, 2); GetTextExtentPoint32A(dc, "A E D", 5, &s); TextOutA(dc, W / 2, H / 2, "A E D", 5); break;
+                case 7:
+                    GetTextExtentExPointA(dc, str, SL, 40, &fit, w, &s);
+                    for (k = 0; k < fit; k++)
+                        say("%d,", w[k]);
+                    break;
+                case 8: case 9:
+                    s.cx = (LONG)GetGlyphOutlineA(dc, c == 8 ? 'E' : 'V', GGO_BITMAP, &g, sizeof buf, buf, &unit);
+                    say("g%dx%d at %d,%d inc %d,%d", (int)g.gmBlackBoxX, (int)g.gmBlackBoxY, (int)g.gmptGlyphOrigin.x, (int)g.gmptGlyphOrigin.y,
+                        g.gmCellIncX, g.gmCellIncY);
+                    if (s.cx > 0 && s.cx < (LONG)sizeof buf)
+                        say(" %08lx", crc(0, buf, s.cx));
+                    break;
+                case 10:
+                    BeginPath(dc);
+                    SetBkMode(dc, TRANSPARENT);
+                    TextOutA(dc, W / 2, H / 2, "EiD", 3);
+                    EndPath(dc);
+                    k = GetPath(dc, pt, kind, 2000);
+                    say("n%d %d,%d", k, (int)pt[0].x, (int)pt[0].y);
+                    FillPath(dc);
+                    break;
+                case 11:
+                    rg = CreateEllipticRgn(120, 120, 220, 200);
+                    SelectClipRgn(dc, rg);
+                    SetROP2(dc, R2_XORPEN);
+                    TextOutA(dc, W / 2, H / 2, str, SL);
+                    SetROP2(dc, R2_COPYPEN);
+                    SelectClipRgn(dc, NULL);
+                    DeleteObject(rg);
+                    break;
+                }
+                SetTextCharacterExtra(dc, 0);
+                SetTextJustification(dc, 0, 0);
+                say(" s%d,%d f%d", (int)s.cx, (int)s.cy, fit);
+                wsprintfA(n, "call%d-%d-%d", few[i], b, c);
+                done(n, 1);
+            }
+            /* a glyph left of its origin */
+            clear();
+            TextOutA(dc, W / 2, H / 2, "CC", 2);
+            wsprintfA(n, "left%d-%d", few[i], b);
+            done(n, 1);
+            SelectObject(dc, o);
+            DeleteObject(h);
+        }
+}
+
+/* logical units */
+static void mapped(void)
+{
+    static const short e[][4] = { { 1, 1, 2, 2 }, { 1, 1, 1, -1 }, { 1, 1, -1, 1 }, { 1, 1, -1, -1 }, { 1, 1, 2, 1 }, { 2, 2, 3, 3 } };
+    char n[60];
+    for (int m = 0; m < COUNT(e); m++)
+        for (int i = 0; i < COUNT(few); i++) {
+            struct want f = { -14, 0, few[i], few[i], 0, 0, 0, 1 };
+            clear();
+            SetMapMode(dc, MM_ANISOTROPIC);
+            SetWindowExtEx(dc, e[m][0], e[m][1], NULL);
+            SetViewportExtEx(dc, e[m][2], e[m][3], NULL);
+            SetViewportOrgEx(dc, W / 2, H / 2, NULL);
+            HFONT h = font(&f), o = SelectObject(dc, h);
+            SetBkMode(dc, OPAQUE);
+            SetBkColor(dc, RGB(255, 0, 0));
+            SetTextAlign(dc, TA_UPDATECP);
+            MoveToEx(dc, 0, 0, NULL);
+            TextOutA(dc, 0, 0, "EiA", 3);
+            where();
+            SetTextAlign(dc, 0);
+            SelectObject(dc, o);
+            DeleteObject(h);
+            SetViewportOrgEx(dc, 0, 0, NULL);
+            SetMapMode(dc, MM_TEXT);
+            wsprintfA(n, "map%d-%d", m, few[i]);
+            done(n, 1);
+        }
+}
+
+static int CALLBACK play(HDC to, HANDLETABLE *t, const ENHMETARECORD *r, int n, LPARAM lp)
+{
+    (void)lp;
+    return PlayEnhMetaFileRecord(to, t, r, (UINT)n);
+}
+
+/* recorded and played: a font keeps its angle in a metafile */
+static void recorded(void)
+{
+    char n[60];
+    for (int i = 0; i < COUNT(few); i++)
+        for (int k = 0; k < 2; k++) {
+            struct want f = { -18, 0, few[i], few[i], 0, 0, 0, 0 };
+            HFONT h = font(&f);
+            HDC m = k ? CreateMetaFileA(NULL) : CreateEnhMetaFileA(NULL, NULL, NULL, NULL);
+            SelectObject(m, h);
+            SetBkMode(m, TRANSPARENT);
+            TextOutA(m, W / 2, H / 2, "EAD", 3);
+            clear();
+            SetBkMode(dc, TRANSPARENT);
+            if (k) {
+                HMETAFILE mf = CloseMetaFile(m);
+                PlayMetaFile(dc, mf);
+                DeleteMetaFile(mf);
+            } else {
+                HENHMETAFILE mf = CloseEnhMetaFile(m);
+                ENHMETAHEADER eh;
+                GetEnhMetaFileHeader(mf, sizeof eh, &eh);
+                RECT r = { eh.rclBounds.left, eh.rclBounds.top, eh.rclBounds.right, eh.rclBounds.bottom };
+                say("%d,%d,%d,%d", (int)r.left, (int)r.top, (int)r.right, (int)r.bottom);
+                SetRect(&r, 0, 0, 100, 100);
+                EnumEnhMetaFile(dc, mf, play, NULL, &r);
+                DeleteEnhMetaFile(mf);
+            }
+            DeleteObject(h);
+            wsprintfA(n, "%s-%d", k ? "wmf" : "emf", few[i]);
+            done(n, 1);
+        }
+}
+
+/* a raster font stays upright */
+static void raster(void)
+{
+    static const char path[] = "C:\\ROTPRB.FON";
+    char n[60];
+    DWORD k;
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(h, fon[0].d, (DWORD)fon[0].n, &k, NULL);
+    CloseHandle(h);
+    AddFontResourceA(path);
+    face = "Fprb0000";
+    for (int i = 0; i < COUNT(few); i++)
+        for (int s = 0; s < 2; s++) {
+            struct want f = { 16, 0, few[i], few[i], 0, 0, s, s };
+            wsprintfA(n, "raster%d-%d", few[i], s);
+            draw(n, &f, 0);
+        }
+    face = "Rotprb";
+    RemoveFontResourceA(path);
+    DeleteFileA(path);
+}
+
+static HBITMAP dib(int bpp)
+{
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } b;
+    void *p;
+    memset(&b, 0, sizeof b);
+    b.h.biSize = sizeof b.h;
+    b.h.biWidth = W;
+    b.h.biHeight = -H;
+    b.h.biPlanes = 1;
+    b.h.biBitCount = (WORD)bpp;
+    int top = bpp < 8 ? (1 << bpp) - 1 : 255;
+    for (int i = 1; i < top; i++)
+        b.c[i].rgbBlue = (BYTE)i;
+    if (bpp > 1)
+        b.c[1].rgbBlue = 0, b.c[1].rgbRed = 255;
+    b.c[top].rgbRed = b.c[top].rgbGreen = b.c[top].rgbBlue = 255;
+    HBITMAP h = CreateDIBSection(NULL, (BITMAPINFO *)&b, DIB_RGB_COLORS, &p, NULL, 0);
+    bits = p;
+    used = bpp == 16 ? 0x7FFF7FFF : bpp == 32 ? 0xFFFFFF : 0xFFFFFFFF;
+    stride = (W * bpp + 31) / 32 * 4;
+    return h;
+}
+
+static void depths(HBITMAP b8)
+{
+    static const BYTE bpp[] = { 1, 4, 16, 24, 32 };
+    char n[60];
+    for (int k = 0; k < COUNT(bpp); k++) {
+        HBITMAP b = dib(bpp[k]);
+        SelectObject(dc, b);
+        for (int i = 0; i < COUNT(few); i++)
+            for (int s = 0; s < 2; s++) {
+                struct want f = { -22, 0, few[i], few[i], 0, 0, s, s };
+                wsprintfA(n, "bpp%d-%d-%d", bpp[k], few[i], s);
+                draw(n, &f, s);
+            }
+        SelectObject(dc, b8);
+        DeleteObject(b);
+    }
+}
+
+void __stdcall start(void)
+{
+    static const char path[] = "C:\\ROTPRB.TTF";
+    int port = 0;
+    DWORD k;
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (*p == '/') {
+            if (p[1] == 'A') all = 1;
+            if (p[1] == 'C') check = 1;
+            if (p[1] == 'T') port = 1;
+        }
+    if (!port) {
+        log_file = CreateFileA("C:\\ROTPRB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+        if (log_file == INVALID_HANDLE_VALUE)
+            log_file = NULL;
+        else
+            SetFilePointer(log_file, 0, NULL, FILE_END);
+    }
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(h, ttf, sizeof ttf, &k, NULL);
+    CloseHandle(h);
+    if (!AddFontResourceA(path))
+        note("ROTPRB: the font is not added");
+    dc = CreateCompatibleDC(NULL);
+    HBITMAP b8 = dib(8);
+    HGDIOBJ old = SelectObject(dc, b8);
+    angles();
+    styles();
+    calls();
+    mapped();
+    recorded();
+    raster();
+    depths(b8);
+    SelectObject(dc, old);
+    DeleteObject(b8);
+    DeleteDC(dc);
+    RemoveFontResourceA(path);
+    DeleteFileA(path);
+    if (check) {
+        if (ncase != REFS)
+            bad++;                      /* the cases are others */
+        wsprintfA(text, "ROTPRB: %d as Windows 98, %d known differences, %d changed", same, known, bad);
+        note(text);
+        note(bad ? "ROTPRB: FAIL" : "ROTPRB: PASS");
+    }
+    note("ROTPRB: done");
+    if (log_file)
+        CloseHandle(log_file);
+    ExitProcess(bad != 0);
+}
