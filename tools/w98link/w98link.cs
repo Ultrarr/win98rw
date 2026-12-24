@@ -23,6 +23,11 @@ class AgentException : Exception
     public AgentException(string m) : base(m) { }
 }
 
+class DiffersException : AgentException
+{
+    public DiffersException(string m) : base(m) { }
+}
+
 // ------------------------------------------------------------ the wire
 abstract class Wire : IDisposable
 {
@@ -207,6 +212,7 @@ static class Lz4
 class Agent
 {
     public const int HELLO = 1, RUN = 2, WAIT = 3, READ = 4, WRITE = 5, DEL = 6, MKDIR = 7, LIST = 8, CRC = 9,
+        REPLACE = 10,
         SHOT = 0x10, SHOTREAD = 0x11, KEYS = 0x12, MOUSE = 0x13, LOG = 0x14, REBOOT = 0x15, QUIT = 0x16,
         WATCHDOG = 0x17;
     const int MAXP = 1100, CHUNK = 1024;
@@ -217,6 +223,7 @@ class Agent
     byte[] rd = new byte[8192];
     public Action<byte[]> Raw = delegate(byte[] b) { Console.Error.Write(Encoding.GetEncoding(866).GetString(b)); };
     public int Retries;
+    uint proto;                     // the agent's, 0 before it said HELLO
 
     public Agent(Wire wire) { w = wire; }
 
@@ -283,9 +290,12 @@ class Agent
                 while ((p = Frame(out ft, out fs)) != null) {
                     if (fs != seq)
                         continue;               // an old answer
-                    if (ft == 0xFF)
+                    if (ft == 0xFF) {
+                        string left = p.Length > 4 ? Encoding.GetEncoding(1252).GetString(p, 4, p.Length - 4).TrimEnd('\0') : "";
                         throw new AgentException("the agent says: error " + BitConverter.ToUInt32(p, 0) +
-                                                 " (" + new System.ComponentModel.Win32Exception((int)BitConverter.ToUInt32(p, 0)).Message + ")");
+                                                 " (" + new System.ComponentModel.Win32Exception((int)BitConverter.ToUInt32(p, 0)).Message + ")" +
+                                                 (left != "" ? ": the old file is now " + left : ""));
+                    }
                     if (ft == (type | 0x80))
                         return p;
                 }
@@ -317,6 +327,7 @@ class Agent
     public string Hello(int timeoutMs = 0)
     {
         byte[] p = Call(HELLO, new byte[0], timeoutMs, timeoutMs > 0 ? 1 : 8);
+        proto = BitConverter.ToUInt32(p, 0);
         int e = Array.IndexOf(p, (byte)0, 12);
         return Encoding.GetEncoding(1252).GetString(p, 12, (e < 0 ? p.Length : e) - 12);
     }
@@ -379,6 +390,46 @@ class Agent
             if (o.Length >= size || p.Length == 4)
                 return o.ToArray();
         }
+    }
+
+    // Put, checked. The file there stays as it was until the new one, sent
+    // under another name next to it, is whole on the disk.
+    public void Send(byte[] data, string remote, Action<long> progress = null)
+    {
+        const string PART = "W98LINK.TMP";
+        if (proto == 0)
+            Hello();
+        if (proto < 2) {
+            Console.Error.WriteLine("w98link: the agent there is older and replaces files at once");
+            Put(data, remote, progress);
+            Check(data, remote, remote);
+            return;
+        }
+        int cut = remote.LastIndexOfAny(new[] { '\\', '/', ':' }) + 1;
+        if (remote.Substring(cut).ToUpperInvariant() == PART)
+            throw new AgentException(PART + " is the name of a file on its way");
+        string part = remote.Substring(0, cut) + PART;
+        try {
+            Put(data, part, progress);
+            Check(data, remote, part);
+            Call(REPLACE, Cat(Str(part), Str(remote)), 120000);
+        } catch (AgentException) {
+            try {                       // if the link is still there
+                Call(DEL, Str(part), 1000, 1);
+            } catch (AgentException) {
+            } catch (IOException) {
+            }
+            throw;
+        }
+    }
+
+    // the file at the path at, on its way to remote, has exactly these bytes
+    void Check(byte[] data, string remote, string at)
+    {
+        uint size, crc;
+        Crc32(at, out size, out crc);
+        if (size != data.Length || crc != Crc.Of(data, 0, data.Length))
+            throw new DiffersException("the file there is different: " + remote + ", " + size + " bytes, CRC " + crc.ToString("X8"));
     }
 
     public void Crc32(string remote, out uint size, out uint crc)
@@ -585,7 +636,8 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   hello                           the agent's line (version, memory, screen)
   run ""CMD"" [/wait SECONDS]       start a program; /wait: its exit code
                                   (w98link's own exit code: 0 if it was 0)
-  put LOCAL REMOTE                send a file (LZ4 packed, CRC checked)
+  put LOCAL REMOTE                send a file (LZ4 packed, CRC checked;
+                                  REMOTE changes only once the whole file is there)
   get REMOTE LOCAL                fetch a file (CRC checked; LOCAL changes
                                   only once the whole file is here)
   crc REMOTE                      size and CRC-32 of a file
@@ -674,12 +726,8 @@ Options: /noflow (no RTS/CTS).";
             case "put": {
                 byte[] d = File.ReadAllBytes(a[2]);
                 var sw = Stopwatch.StartNew();
-                ag.Put(d, a[3], Progress(d.Length));
-                uint size, crc;
-                ag.Crc32(a[3], out size, out crc);
+                ag.Send(d, a[3], Progress(d.Length));
                 Console.Error.WriteLine();
-                if (size != d.Length || crc != Crc.Of(d, 0, d.Length))
-                    throw new AgentException("the file there is different: " + size + " bytes, CRC " + crc.ToString("X8"));
                 Console.WriteLine("{0} bytes in {1:0.0} s, CRC ok", d.Length, sw.Elapsed.TotalSeconds);
                 return 0;
             }
@@ -818,14 +866,10 @@ Options: /noflow (no RTS/CTS).";
                 if (dirs.Add(dir))
                     ag.Path(Agent.MKDIR, dir);
             }
-            for (int t = 0; ; t++) {
-                ag.Put(d, f.Key);
-                uint size, crc;
-                ag.Crc32(f.Key, out size, out crc);
-                if (size == d.Length && crc == want)
-                    break;
-                if (t == 1)
-                    throw new AgentException(f.Key + ": the CRC does not match after two tries");
+            try {
+                ag.Send(d, f.Key);
+            } catch (DiffersException) {
+                ag.Send(d, f.Key);      // once more
             }
             sent++;
             bytes += d.Length;

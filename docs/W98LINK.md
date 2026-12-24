@@ -45,7 +45,8 @@ port it ends at once.
 w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   hello                           the agent's line (version, memory, screen)
   run "CMD" [/wait SECONDS]       start a program; /wait: its exit code
-  put LOCAL REMOTE                send a file (LZ4 packed, CRC checked)
+  put LOCAL REMOTE                send a file (LZ4 packed, CRC checked; REMOTE
+                                  changes only once the whole file is there)
   get REMOTE LOCAL                fetch a file (CRC checked; LOCAL changes
                                   only once the whole file is here)
   crc REMOTE                      size and CRC-32 of a file
@@ -111,10 +112,10 @@ kernel and the agent can be replaced too:
    file it has checked before. An entry counts only while the file still
    has the size, date and time it had then, so a file changed on the
    machine in another way is sent again.
-4. w98link sends each file whose size or CRC differs (LZ4-packed, the
-   same WRITE as the agent's), makes the folders it needs, has W98SYNC
-   compute the CRC (which puts the file on its list; a mismatch is sent
-   once more) and ends with QUIT. W98SYNC writes the list and the boot
+4. w98link makes the folders it needs and sends each file whose size or
+   CRC differs, as `put` does ([Replacing a file](#replacing-a-file)): a
+   mismatch of the CRC is sent once more, and a file that has taken its place
+   goes on W98SYNC's list. It ends with QUIT. W98SYNC writes the list and the boot
    goes on with the new files.
 
 Names must be 8.3 (others are skipped with a note). Left out unless
@@ -124,6 +125,31 @@ machine changes itself. Files on the machine that the source does not
 have are left alone. At 115200 baud the first round, with an empty
 list, takes about as long as the data (system.img, 11 MB: 10 to 20
 minutes, packed); later rounds move only what was rebuilt.
+
+If the link breaks during a sync, each file on the machine is the old or the
+new one, never a part. They may not fit each other, so repeat the sync.
+
+## Replacing a file
+
+`put` and `sync` send a file as `W98LINK.TMP` in the folder where it belongs,
+check its size and CRC-32 there and then ask with REPLACE to give it its
+name. Until then the file there stays as it was. The old file
+steps aside under a temporary name, the new one takes its place, the disk is
+flushed, and only then the old one is deleted. If a step fails, the old one
+comes back.
+
+- The disk needs room for both, and `W98LINK.TMP` is no name for a file of
+  yours. One that a broken transfer leaves is overwritten by the next `put`
+  into that folder.
+- The agent refuses a folder, a read-only file (error 5) and a file that a
+  program uses (error 32). W98SYNC replaces read-only files too, as before.
+- After a power failure between the two renames the old contents are in
+  `WLxxxx.TMP` (the agent) or `W98LINK.000` (W98SYNC, or the next free
+  number). Nothing deletes such a file.
+- An older W98AGENT or W98SYNC (protocol 1 in HELLO) does not know REPLACE.
+  The clients say so and write the file in place as before, which is how
+  the new ones get there. An older client still works with the new agent,
+  with the old risk.
 
 ## What the agent does
 
@@ -177,11 +203,12 @@ The next request has the next sequence number. Either side skips bytes
 until a frame whose CRC is right; bytes that are not part of a frame are
 text (the kernel log, a panic).
 
-An error answer's payload is a Win32 error code (u32).
+An error answer's payload is a Win32 error code (u32). After a REPLACE that
+could not give the old file its name back, the name it has now follows (0).
 
 | Type | Request | Answer |
 |---|---|---|
-| 01h HELLO | | u32 protocol (1), u32 largest payload, u32 data per frame (1024), the agent's line (text, 0) |
+| 01h HELLO | | u32 protocol (2; 1: no REPLACE, and no DEL in W98SYNC), u32 largest payload, u32 data per frame (1024), the agent's line (text, 0) |
 | 02h RUN | u32 0, command line (0) | u32 id (0-7) |
 | 03h WAIT | u32 id | u32 1 if it ended (the id is free again), u32 exit code |
 | 04h READ | u32 offset, u32 bytes (at most 1024), path (0) | u32 file size, the data |
@@ -189,6 +216,7 @@ An error answer's payload is a Win32 error code (u32).
 | 06h DEL, 07h MKDIR | path (0) | |
 | 08h LIST | u32 first entry, pattern (0) | u32 next entry (FFFFFFFFh: no more), entries: u32 attributes, u32 size, name (0) |
 | 09h CRC | path (0) | u32 size, u32 CRC-32 of the file |
+| 0Ah REPLACE | path of the file sent (0), path it gets, in the same folder (0) | |
 | 10h SHOT | u32 bits (16 or 24) | u32 width, u32 height, u32 bits, u32 bytes of the picture |
 | 11h SHOTREAD | u32 offset, u32 bytes (at most 1024) | the picture's bytes: blocks of u32 unpacked size, u32 packed size (equal: not packed), the bytes; unpacked, the bottom-up rows of a DIB, each a multiple of 4 bytes |
 | 12h KEYS | scan codes | (once the kernel has them all) |
@@ -219,13 +247,16 @@ agrees. The bytes then go to a new file next to the local one, which
 replaces it once written, with the old file's permission bits. On any
 failure the local file stays as it was and the command returns 1. A file
 that grows while it is fetched is refused. A device such as `/dev/stdout`
-is written directly. `put` checks the size and CRC there too, but the
-file on the win98rw side is replaced from the first frame on.
+is written directly.
 
 `make check-link` runs `get` and `put` against an agent in memory: whole
 files, empty ones included, a missing file, a failed read, an empty block
 too early, another size or CRC, a failed CRC command, a full disk and a
-refused rename.
+refused rename. For `put` the file on the agent's side must stay as it was
+([H38](plan/shell.md#h-desktop-tools)), also when the link breaks before any
+of the answers, and an older agent must still get its files. `sync` sends
+only what differs, and a damaged file once more. `w98link.exe` passes the
+same checks of `put` and `sync` under Mono, without the broken links.
 
 ### Windows download failures
 
@@ -252,13 +283,15 @@ all of it passed on NTFS and on FAT32, with 1 MB free for a 3 MB file.
 The `serial` group of `scripts/test-qemu.sh` (also run with `main`): on
 `serial.img`, after SERTEST, `W98AGENT /T` runs and `scripts/serpeer.py`
 drives it with `w98link.py test`: a 30 KB file there and back with its
-CRC, a listing, a delete, `SERTEST.EXE` started and its exit code, a
+CRC, the same file replaced twice after a transfer that broke off, a folder
+and the running agent's own EXE refused as targets, a listing, a delete, `SERTEST.EXE` started and its exit code, a
 missing program refused, `SERTEST /K` sees the keys K and O and a mouse
 move the agent makes, a screenshot, the kernel log, then QUIT. The
 `sync-pentium3` run boots a copy of `serial.img` with `W98SYNC /W:20000`
 in its AUTOEXEC twice: `w98link.py sync` sends three files the first
 time (a test program, a batch file that the AUTOEXEC then calls, a
 random file in a new folder) and none the second; the random file on
-the disk must match. The
+the disk must match. It replaces a read-only one, next to a `W98LINK.TMP`
+and a `W98LINK.000` of earlier syncs. The
 C# tool was checked by hand against QEMU's TCP serial port under Mono
 (`mcs -langversion:5`).

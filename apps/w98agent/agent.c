@@ -23,18 +23,20 @@
 #include "../app.h"
 #include "../../common/lz4.h"
 #include "../../common/vendor/serial.h"
+#define PUT_PREFIX "WL"
+#include "../../common/putfile.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define PROTO 1
+#define PROTO 2                     /* 2: REPLACE */
 #define MAXP 1100                   /* the largest payload */
 #define CHUNK 1024                  /* file and screenshot data per frame */
 #define MAXRUN 8
 
 enum {
-    T_HELLO = 1, T_RUN, T_WAIT, T_READ, T_WRITE, T_DEL, T_MKDIR, T_LIST, T_CRC,
+    T_HELLO = 1, T_RUN, T_WAIT, T_READ, T_WRITE, T_DEL, T_MKDIR, T_LIST, T_CRC, T_REPLACE,
     T_SHOT = 0x10, T_SHOTREAD, T_KEYS, T_MOUSE, T_LOG, T_REBOOT, T_QUIT, T_WATCHDOG,
     T_ERROR = 0xFF,
 };
@@ -151,6 +153,14 @@ static void fail(u32 err)
 {
     wr32(pay, err ? err : ERROR_GEN_FAILURE);
     send_frame(T_ERROR, 4);
+}
+
+/* the same with the name an old file was left under, if any */
+static void fail_left(u32 err, const char *stranded)
+{
+    lstrcpyA((char *)pay + 4, stranded);
+    wr32(pay, err ? err : ERROR_GEN_FAILURE);
+    send_frame(T_ERROR, stranded[0] ? 4 + (u32)lstrlenA(stranded) + 1 : 4);
 }
 
 /* a string at the payload's offset at, within n bytes: NULL if it does
@@ -281,6 +291,31 @@ static void do_path(const u8 *p, u32 n)
     BOOL ok = rq_type == T_DEL ? DeleteFileA(path) : CreateDirectoryA(path, NULL);
     if (!ok)
         return fail(GetLastError());
+    reply(0);
+}
+
+/* The end of a transfer: the file at the first path, whole and checked by
+ * the other computer, takes the place of the second in the same folder.
+ * The old one goes only when the new one is on the disk. */
+static void do_replace(const u8 *p, u32 n)
+{
+    static struct replaced put;
+    char stranded[MAX_PATH];
+    int restored;
+    const char *from = str_at(p, n, 0), *to = from ? str_at(p, n, (u32)lstrlenA(from) + 1) : NULL;
+    if (!to || !*to || lstrlenA(from) >= MAX_PATH || lstrlenA(to) >= MAX_PATH)
+        return fail(ERROR_INVALID_PARAMETER);
+    DWORD attr = GetFileAttributesA(to);
+    if (attr != INVALID_FILE_ATTRIBUTES) {
+        if (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY))
+            return fail(ERROR_ACCESS_DENIED);
+        HANDLE f = CreateFileA(to, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE)
+            return fail(GetLastError());        /* a program uses it */
+        CloseHandle(f);
+    }
+    if (!put_file(&put, from, to, 0, stranded) || !settle(&put, to, stranded, &restored))
+        return fail_left(GetLastError(), stranded);
     reply(0);
 }
 
@@ -564,6 +599,7 @@ static int handle(u8 type, u8 seq, const u8 *p, u32 n)
     case T_DEL: case T_MKDIR: do_path(p, n); break;
     case T_LIST: do_list(p, n); break;
     case T_CRC: do_crc(p, n); break;
+    case T_REPLACE: do_replace(p, n); break;
     case T_SHOT: do_shot(p, n); break;
     case T_SHOTREAD: do_shotread(p, n); break;
     case T_KEYS: do_keys(p, n); break;
