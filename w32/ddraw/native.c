@@ -791,7 +791,7 @@ static VIDMEM heaps[MAX_HEAPS];
 /* the driver's description of video memory onto ours: the primary must be
  * GDI32's frame buffer. All linear heaps count, after the visible page or
  * before it (3dfx puts the desktop at the end of the memory), and the
- * rectangles spanning whole scanlines, with whole rows per surface. */
+ * rectangles spanning whole scanlines (rectheap.c). */
 static int take_vmi(int require_heap)
 {
     if ((BYTE *)hal.vmiData.fpPrimary != disp.fb || hal.vmiData.dwDisplayWidth != (DWORD)disp.w ||
@@ -813,7 +813,7 @@ static int take_vmi(int require_heap)
             end = v->fpEnd;
         else if ((v->dwFlags & VIDMEM_ISRECTANGULAR) && disp.pitch > 0 &&
                  hal.vmiData.lDisplayPitch == disp.pitch && v->dwWidth == (DWORD)disp.pitch &&
-                 !(v->dwWidth & 63) && !(off % v->dwWidth) && v->dwHeight &&
+                 !(v->dwWidth & 7) && !(off % v->dwWidth) && v->dwHeight &&
                  v->dwHeight <= (~(DWORD)v->fpStart) / v->dwWidth)
             end = v->fpStart + v->dwWidth * v->dwHeight - 1;
         else

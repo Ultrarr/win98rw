@@ -6,7 +6,7 @@
 ; 512 KiB of "video memory" after it as the HAL's heap; the drawing
 ; functions jump straight to DIBENG, Enable and Control are its own.
 ; The 32-bit half of the HAL is W16THAL.DLL.
-; W16RECT.DRV advertises source keys and 800 complete rows in two heaps. With the HAL
+; W16RECT.DRV advertises source keys and 800 rows in two rectangular heaps. With the HAL
 ; released, the same allocation also fits a 16 or 32 bpp desktop.
 ; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen,
 ; described as the drivers of real cards do: the PDEVICE comes from

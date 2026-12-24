@@ -6,6 +6,19 @@
  * surfaces, Restore and the counts across display mode changes.
  * Exclusive mode at 640x480x8. The log goes to C:\VMPROBE.LOG (appended)
  * and the emulator debug console, or the console alone with /T.
+ *
+ * /R instead tries a rectangular heap (S3MM.DRV) in the desktop's mode:
+ * one line for each surface made (width and height, caps, column in bytes
+ * and row counted from the primary, pitch, free bytes) or released,
+ * hand-made cases first, then long random sequences. /Rn takes other
+ * random sequences, /R /D does the same at 640x480x16.
+ * tests/host/recttest.c replays such a log with our heap.
+ *
+ * /N fills 60 surfaces of odd sizes, which lie side by side in such a
+ * heap, and logs a checksum of the pixels of all of them after each kind
+ * of access: fills, copies, colour keys, Lock, GetDC, a flip chain, a mode
+ * change with Restore. A write into a neighbour changes it. At 640x480x8,
+ * with /D at 16 bpp.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -302,6 +315,407 @@ static void modes(void)
     counts("restored display mode");
 }
 
+/* ------------------------------------------------ a rectangular heap, /R */
+
+#define SLOTS 400
+static IDirectDrawSurface *slot[SLOTS];
+static char out[32768];
+static DWORD nout;
+
+static void flush_out(void)
+{
+    DWORD n;
+    if (log_file) {
+        WriteFile(log_file, out, nout, &n, NULL);
+        FlushFileBuffers(log_file);
+    }
+    for (DWORD i = 0; i < nout; i++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(out[i]));
+    nout = 0;
+}
+
+static void put(void)
+{
+    int n = lstrlenA(line);
+    if (nout + (DWORD)n > sizeof out)
+        flush_out();
+    for (int i = 0; i < n; i++)
+        out[nout++] = line[i];
+}
+
+static DWORD row;                       /* bytes from a row to the next */
+
+static int rmake_caps(int i, DWORD w, DWORD h, DWORD caps)
+{
+    HRESULT hr = make(w, h, caps, &slot[i]);
+    if (hr) {
+        wsprintfA(line, "c %d %lu %lu %lx fail %lx %lu\r\n", i, w, h, caps, hr, vfree(NULL));
+        put();
+        return 0;
+    }
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    IDirectDrawSurface_Lock(slot[i], NULL, &d, DDLOCK_WAIT, NULL);
+    IDirectDrawSurface_Unlock(slot[i], NULL);
+    DWORD off = (DWORD)((BYTE *)d.lpSurface - base);
+    DDSCAPS c;
+    IDirectDrawSurface_GetCaps(slot[i], &c);
+    if (c.dwCaps & DDSCAPS_SYSTEMMEMORY)
+        wsprintfA(line, "c %d %lu %lu %lx sys %ld %lu\r\n", i, w, h, caps, d.lPitch, vfree(NULL));
+    else
+        wsprintfA(line, "c %d %lu %lu %lx %lu %lu %ld %lu\r\n", i, w, h, caps, off % row, off / row, d.lPitch, vfree(NULL));
+    put();
+    return 1;
+}
+
+static int rmake(int i, DWORD w, DWORD h) { return rmake_caps(i, w, h, VID); }
+
+static void rfree(int i)
+{
+    if (!slot[i])
+        return;
+    IDirectDrawSurface_Release(slot[i]);
+    slot[i] = NULL;
+    wsprintfA(line, "r %d %lu\r\n", i, vfree(NULL));
+    put();
+}
+
+static void rtitle(const char *t)
+{
+    for (int i = 0; i < SLOTS; i++)
+        if (slot[i]) {
+            IDirectDrawSurface_Release(slot[i]);
+            slot[i] = NULL;
+        }
+    wsprintfA(line, "== %s: free %lu\r\n", t, vfree(NULL));
+    put();
+}
+
+static DWORD seed = 1;
+static DWORD rnd(DWORD n)
+{
+    seed = seed * 1103515245 + 12345;
+    return (seed >> 16) % n;
+}
+
+static void random_heap(const char *name, DWORD start, int steps, DWORD wmax, DWORD hmax, DWORD keep)
+{
+    rtitle(name);
+    seed = start;
+    for (int k = 0; k < steps; k++) {
+        int i = (int)rnd(keep);
+        if (slot[i])
+            rfree(i);
+        else {
+            DWORD h = 1 + rnd(hmax), w = 1 + rnd(wmax);
+            rmake(i, w, h);
+        }
+    }
+}
+
+static void rects(DWORD run)
+{
+    static const DWORD ws[] = { 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 63, 65 };
+    HDC dc = GetDC(NULL);
+    wsprintfA(line, "VMPROBE: rectangles, desktop %dx%dx%d\r\n", GetDeviceCaps(dc, HORZRES), GetDeviceCaps(dc, VERTRES),
+              GetDeviceCaps(dc, BITSPIXEL));
+    ReleaseDC(NULL, dc);
+    put();
+    IDirectDrawSurface *p = prim();
+    if (!p)
+        return;
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    IDirectDrawSurface_GetSurfaceDesc(p, &d);
+    row = (DWORD)d.lPitch;
+    wsprintfA(line, "pitch %lu\r\n", row);
+    put();
+    DWORD full = d.dwWidth;
+    rtitle("widths");
+    for (int i = 0; i < 15; i++)
+        rmake(i, ws[i], 10);
+    rtitle("order");                    /* where the second and the next go, and what is left over */
+    for (int i = 0; i < 24; i++)
+        rmake(i, 100, 30);
+    rtitle("taller and lower neighbours");
+    rmake(0, 200, 50); rmake(1, 200, 20); rmake(2, 200, 80); rmake(3, 200, 10); rmake(4, 40, 40); rmake(5, 440, 10);
+    rtitle("holes");
+    for (int i = 0; i < 18; i++)
+        rmake(i, full / 6, 40);
+    rfree(1); rfree(7); rmake(20, full / 6, 80); rfree(20); rmake(21, full / 6, 40); rfree(21);
+    rfree(9); rfree(10); rmake(22, full / 3, 40); rfree(8); rmake(23, full / 2, 40); rmake(24, full / 6, 20);
+    rfree(4); rmake(25, 20, 20); rmake(26, full / 6, 30);
+    for (int i = 0; i < 27; i++)
+        rfree(i);
+    rtitle("whole rows");
+    rmake(0, full, 10); rmake(1, full - 1, 10); rmake(2, full - 8, 10); rmake(3, full - 40, 10); rmake(4, 32, 10);
+    rmake(5, full + 1, 10); rmake(6, full + 64, 10); rmake(7, full, 1); rmake(8, full / 2, 1); rmake(9, full / 2, 1);
+    rtitle("small heap");
+    for (int i = 0; i < 12; i++)
+        rmake(i, 60, 12);
+    rtitle("kinds");
+    rmake_caps(0, 64, 64, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY);
+    rmake_caps(1, 100, 64, DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY);
+    rmake_caps(2, 100, 64, DDSCAPS_OFFSCREENPLAIN);
+    rmake_caps(3, 100, 64, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    rmake_caps(4, 100, 64, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_VIDEOMEMORY);
+    DWORD ncodes = 0, codes[32];
+    IDirectDraw2_GetFourCCCodes(dd, &ncodes, NULL);
+    if (ncodes > 32)
+        ncodes = 32;
+    IDirectDraw2_GetFourCCCodes(dd, &ncodes, codes);
+    for (DWORD i = 0; i < ncodes && i < 32; i++) {
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        d.dwWidth = 100;
+        d.dwHeight = 64;
+        d.ddsCaps.dwCaps = VID;
+        memset(&d.ddpfPixelFormat, 0, sizeof d.ddpfPixelFormat);
+        d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+        d.ddpfPixelFormat.dwFlags = DDPF_FOURCC;
+        d.ddpfPixelFormat.dwFourCC = codes[i];
+        HRESULT hr = IDirectDraw2_CreateSurface(dd, &d, &slot[5 + i], NULL);
+        wsprintfA(line, "code %08lx: %lx", codes[i], hr);
+        put();
+        if (!hr) {
+            d.dwSize = sizeof d;
+            IDirectDrawSurface_Lock(slot[5 + i], NULL, &d, DDLOCK_WAIT, NULL);
+            IDirectDrawSurface_Unlock(slot[5 + i], NULL);
+            DWORD off = (DWORD)((BYTE *)d.lpSurface - base);
+            wsprintfA(line, " at %lu %lu pitch %ld", off % row, off / row, d.lPitch);
+            put();
+        }
+        wsprintfA(line, " free %lu\r\n", vfree(NULL));
+        put();
+    }
+    static const DWORD fw[] = { 64, 320, 100, 33 }, fh[] = { 64, 240, 30, 33 };
+    for (int k = 0; k < 4; k++) {
+        rtitle("fill");
+        static IDirectDrawSurface *f[MAXS];
+        DWORD n = 0;
+        while (n < MAXS && !make(fw[k], fh[k], VID, &f[n]))
+            n++;
+        wsprintfA(line, "fill %lux%lu: %lu, free %lu\r\n", fw[k], fh[k], n, vfree(NULL));
+        put();
+        while (n) {
+            n--;
+            IDirectDrawSurface_Release(f[n]);
+        }
+    }
+    random_heap("random large", 10 * run + 1, 300, full / 2, 200, 40);
+    random_heap("random middle", 10 * run + 2, 600, 200, 100, 120);
+    random_heap("random small", 10 * run + 3, 800, 64, 64, SLOTS);
+    random_heap("random wide", 10 * run + 4, 300, full, 60, 60);
+    random_heap("random low", 10 * run + 5, 600, 300, 12, 200);
+    rtitle("end");
+    IDirectDrawSurface_Release(p);
+    flush_out();
+}
+
+/* ------------------------------------------------ neighbours, /N */
+
+#define NEARS 60
+static DWORD nw[NEARS], nh[NEARS], nbytes;
+
+/* its own pattern into every surface; the bytes between the rows belong to others */
+static void paint(void)
+{
+    for (int i = 0; i < NEARS; i++) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        if (!slot[i] || IDirectDrawSurface_Lock(slot[i], NULL, &d, DDLOCK_WAIT, NULL))
+            continue;
+        for (DWORD y = 0; y < nh[i]; y++)
+            for (DWORD x = 0; x < nw[i] * nbytes; x++)
+                ((BYTE *)d.lpSurface)[(LONG)y * d.lPitch + (LONG)x] = (BYTE)((x / nbytes + y) % 5 ? i * 3 + x + y * 7 : 9);
+        IDirectDrawSurface_Unlock(slot[i], NULL);
+    }
+}
+
+/* the checksum of what all surfaces show, then the patterns again */
+static void look(const char *what, HRESULT hr)
+{
+    DWORD sum = 2166136261u;
+    for (int i = 0; i < NEARS; i++) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        if (!slot[i] || IDirectDrawSurface_Lock(slot[i], NULL, &d, DDLOCK_WAIT, NULL)) {
+            sum++;
+            continue;
+        }
+        for (DWORD y = 0; y < nh[i]; y++)
+            for (DWORD x = 0; x < nw[i] * nbytes; x++)
+                sum = (sum ^ ((BYTE *)d.lpSurface)[(LONG)y * d.lPitch + (LONG)x]) * 16777619u;
+        IDirectDrawSurface_Unlock(slot[i], NULL);
+    }
+    wsprintfA(line, "VMPROBE: %s: %08lx, pixels %08lx", what, hr, sum);
+    note(line);
+    paint();
+}
+
+static void neighbours(DWORD bpp)
+{
+    nbytes = bpp / 8;
+    seed = 5;
+    IDirectDrawSurface *p = prim();
+    for (int i = 0; i < NEARS; i++) {
+        nh[i] = 20 + rnd(4) * 8;
+        nw[i] = 21 + rnd(90);
+        make(nw[i], nh[i], VID, &slot[i]);
+        char at[48] = "-";
+        if (slot[i] && i % 7 == 0) {
+            where(slot[i], at);
+            wsprintfA(line, "VMPROBE: %d %lux%lu %s", i, nw[i], nh[i], at);
+            note(line);
+        }
+    }
+    IDirectDrawSurface *sys;
+    make(64, 40, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY, &sys);
+    paint();
+    look("as made", 0);
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwFillColor = 0x5A5A;
+    HRESULT hr = 0;
+    for (int i = 0; i < NEARS; i += 3)
+        hr |= IDirectDrawSurface_Blt(slot[i], NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    look("fill", hr);
+    RECT r = { 3, 2, 18, 17 }, q = { 1, 1, 20, 19 }, o = { 4, 3, 19, 18 };
+    for (int i = hr = 0; i < NEARS; i += 3)
+        hr |= IDirectDrawSurface_Blt(slot[i], &r, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    look("fill inside", hr);
+    for (int i = hr = 0; i + 1 < NEARS; i += 2)
+        hr |= IDirectDrawSurface_Blt(slot[i], &r, slot[i + 1], &o, DDBLT_WAIT, NULL);
+    look("copy", hr);
+    for (int i = hr = 0; i + 1 < NEARS; i += 2) {        /* to the last column and row */
+        DWORD w = nw[i] < nw[i + 1] ? nw[i] : nw[i + 1], h = nh[i] < nh[i + 1] ? nh[i] : nh[i + 1];
+        RECT a = { (LONG)(nw[i] - w), (LONG)(nh[i] - h), (LONG)nw[i], (LONG)nh[i] };
+        RECT b = { (LONG)(nw[i + 1] - w), (LONG)(nh[i + 1] - h), (LONG)nw[i + 1], (LONG)nh[i + 1] };
+        hr |= IDirectDrawSurface_Blt(slot[i], &a, slot[i + 1], &b, DDBLT_WAIT, NULL);
+    }
+    look("copy to the edge", hr);
+    for (int i = hr = 0; i < NEARS; i++)
+        hr |= IDirectDrawSurface_Blt(slot[i], &r, slot[i], &o, DDBLT_WAIT, NULL);
+    look("copy onto itself", hr);
+    for (int i = hr = 0; i + 1 < NEARS; i += 2)
+        hr |= IDirectDrawSurface_BltFast(slot[i], 2, 1, slot[i + 1], &q, DDBLTFAST_WAIT);
+    look("BltFast", hr);
+    DDCOLORKEY key = { nbytes == 1 ? 9 : 0x0909, nbytes == 1 ? 9 : 0x0909 };
+    for (int i = hr = 0; i < NEARS; i++)
+        hr |= IDirectDrawSurface_SetColorKey(slot[i], DDCKEY_SRCBLT, &key);
+    for (int i = 0; i + 1 < NEARS; i += 2)
+        hr |= IDirectDrawSurface_Blt(slot[i], &r, slot[i + 1], &o, DDBLT_KEYSRC | DDBLT_WAIT, NULL);
+    look("copy with a colour key", hr);
+    for (int i = hr = 0; i + 1 < NEARS; i += 2)
+        hr |= IDirectDrawSurface_BltFast(slot[i], 1, 2, slot[i + 1], &q, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT);
+    look("BltFast with a colour key", hr);
+    for (int i = hr = 0; i + 1 < NEARS; i += 2) {
+        RECT all = { 0, 0, 20, 20 }, part = { 0, 0, 10, 10 };
+        hr |= IDirectDrawSurface_Blt(slot[i], &all, slot[i + 1], &part, DDBLT_WAIT, NULL);
+    }
+    look("twice as large", hr);
+    if (sys) {
+        RECT all = { 0, 0, 20, 20 };
+        hr = IDirectDrawSurface_Blt(sys, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+        hr |= IDirectDrawSurface_Blt(sys, &r, slot[1], &r, DDBLT_WAIT, NULL);
+        for (int i = 0; i < NEARS; i += 2)
+            hr |= IDirectDrawSurface_Blt(slot[i], &all, sys, &all, DDBLT_WAIT, NULL);
+        look("through system memory", hr);
+        IDirectDrawSurface_SetColorKey(sys, DDCKEY_SRCBLT, &key);
+        for (int i = hr = 0; i < NEARS; i += 2)
+            hr |= IDirectDrawSurface_Blt(slot[i], &all, sys, &all, DDBLT_KEYSRC | DDBLT_WAIT, NULL);
+        look("from system memory with a colour key", hr);
+    }
+    for (int i = hr = 0; i < NEARS; i += 3) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        hr |= IDirectDrawSurface_Lock(slot[i], &o, &d, DDLOCK_WAIT, NULL);
+        for (int y = 0; y < 15; y++)
+            for (int x = 0; x < 15 * (int)nbytes; x++)
+                ((BYTE *)d.lpSurface)[y * d.lPitch + x] ^= 0xA5;
+        hr |= IDirectDrawSurface_Unlock(slot[i], NULL);
+    }
+    look("Lock of a rectangle", hr);
+    for (int i = hr = 0; i < NEARS; i += 3) {
+        HDC dc;
+        HRESULT h = IDirectDrawSurface_GetDC(slot[i], &dc);
+        hr |= h;
+        if (h)
+            continue;
+        PatBlt(dc, -5, 5, 1000, 3, BLACKNESS);
+        PatBlt(dc, 5, 0, 2, 1000, WHITENESS);
+        PatBlt(dc, (int)nw[i] - 4, 9, 50, 50, DSTINVERT);
+        BitBlt(dc, 0, 10, 12, 6, dc, 4, 1, SRCCOPY);
+        IDirectDrawSurface_ReleaseDC(slot[i], dc);
+    }
+    look("GetDC", hr);
+    /* a chain whose pages lie among the others */
+    DDSURFACEDESC c = { 0 };
+    c.dwSize = sizeof c;
+    c.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_BACKBUFFERCOUNT;
+    c.dwWidth = 90;
+    c.dwHeight = 24;
+    c.dwBackBufferCount = 1;
+    c.ddsCaps.dwCaps = VID | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+    IDirectDrawSurface *front = NULL, *back = NULL;
+    hr = IDirectDraw2_CreateSurface(dd, &c, &front, NULL);
+    look("chain made", hr);
+    if (!hr) {
+        char at[48];
+        DDSCAPS bc = { DDSCAPS_BACKBUFFER };
+        if (IDirectDrawSurface_GetAttachedSurface(front, &bc, &back)) {
+            bc.dwCaps = DDSCAPS_FLIP;
+            IDirectDrawSurface_GetAttachedSurface(front, &bc, &back);
+        }
+        for (int k = 0; k < 2; k++) {
+            where(front, at);
+            wsprintfA(line, "VMPROBE: front %s", at);
+            note(line);
+            if (back) {
+                where(back, at);
+                wsprintfA(line, "VMPROBE: back %s", at);
+                note(line);
+                fx.dwFillColor = 0x3333;
+                hr = IDirectDrawSurface_Blt(back, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+                hr |= IDirectDrawSurface_Flip(front, NULL, DDFLIP_WAIT);
+            }
+            look("flip", hr);
+        }
+        if (back)
+            IDirectDrawSurface_Release(back);
+        IDirectDrawSurface_Release(front);
+    }
+    look("chain released", 0);
+    mode(800, 600, bpp);
+    for (int i = hr = 0; i < NEARS; i++)
+        hr |= IDirectDrawSurface_IsLost(slot[i]);
+    look("lost", hr);
+    mode(640, 480, bpp);
+    for (int i = NEARS - 1; i >= 0; i--) {       /* another order: other places */
+        HRESULT h = IDirectDrawSurface_Restore(slot[i]);
+        char at[48] = "-";
+        hr = i == NEARS - 1 ? h : hr | h;
+        if (!h && i % 7 == 0) {
+            where(slot[i], at);
+            wsprintfA(line, "VMPROBE: %d restored %s", i, at);
+            note(line);
+        }
+    }
+    paint();
+    look("restored", hr);
+    for (int i = hr = 0; i + 1 < NEARS; i += 2)
+        hr |= IDirectDrawSurface_Blt(slot[i], &r, slot[i + 1], &o, DDBLT_KEYSRC | DDBLT_WAIT, NULL);
+    look("copy with a colour key after Restore", hr);
+    for (int i = 0; i < NEARS; i++)
+        if (slot[i])
+            IDirectDrawSurface_Release(slot[i]);
+    if (sys)
+        IDirectDrawSurface_Release(sys);
+    if (p)
+        IDirectDrawSurface_Release(p);
+    counts("neighbours released");
+}
+
 static int has(const char *cmd, const char *sw)
 {
     for (const char *p = cmd; *p; p++)
@@ -336,9 +750,44 @@ void __stdcall start(void)
         ExitProcess(1);
     }
     IDirectDraw_Release(d1);
+    if (has(cmd, "r")) {
+        IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
+        if (has(cmd, "d")) {
+            DEVMODEA m = { 0 };
+            m.dmSize = sizeof m;
+            m.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
+            m.dmPelsWidth = 640;
+            m.dmPelsHeight = 480;
+            m.dmBitsPerPel = 16;
+            ChangeDisplaySettingsA(&m, 0);
+            Sleep(3000);
+            pump();
+        }
+        DWORD run = 0;
+        const char *c = cmd;
+        while (*c && !(*c == '/' && (c[1] | 32) == 'r'))
+            c++;
+        for (c += *c ? 2 : 0; *c >= '0' && *c <= '9'; c++)
+            run = run * 10 + (DWORD)(*c - '0');
+        rects(run);
+        IDirectDraw2_Release(dd);
+        note("VMPROBE: done");
+        ExitProcess(0);
+    }
     HRESULT hr = IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     wsprintfA(line, "VMPROBE: exclusive %08lx", hr);
     note(line);
+    if (has(cmd, "n")) {
+        DWORD bpp = has(cmd, "d") ? 16 : 8;
+        mode(640, 480, bpp);
+        neighbours(bpp);
+        IDirectDraw2_RestoreDisplayMode(dd);
+        IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
+        IDirectDraw2_Release(dd);
+        pump();
+        note("VMPROBE: done");
+        ExitProcess(0);
+    }
     mode(640, 480, 8);
     counts("start");
     IDirectDrawSurface *p = prim();
