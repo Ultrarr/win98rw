@@ -2,7 +2,9 @@
 /* GD5429 backend of VFlatD (docs/cleanroom/vdd.md). Keep two independent
  * 32 KiB windows so a word can straddle a bank boundary. The graphics
  * controller index belongs to the interrupted code. GR0B bit 0 enables
- * dual banking; bit 5 selects 16 KiB steps instead of 4 KiB. */
+ * dual banking; bit 5 selects 16 KiB steps instead of 4 KiB, which reach
+ * 1 MiB only (GR9 and GR0A have 8 bits). */
+#define VFLAT_FINE 0x100000u
 #define VFLAT_WINDOW 0x8000u
 #define NOWHERE 0xffffffffu
 struct vflat {
@@ -146,14 +148,16 @@ static int vflat_map(uptr lin)
         u8 idx = inb(0x3ce);
         outb(0x3ce, 0x0b);
         u8 mode = inb(0x3cf);
-        if (!(mode & 1))
-            outb(0x3cf, mode | 1);
+        u8 want = mode | 1 | (vflat.size > VFLAT_FINE ? 0x20 : 0);
+        if (mode != want)
+            outb(0x3cf, want);
+        mode = want;
         u32 shift = mode & 0x20 ? 14 : 12;
         outw(0x3ce, (u16)((9 + slot) | (at >> shift) << 8));
         if (both)
             outw(0x3ce, (u16)((9 + (slot ^ 1)) | (other >> shift) << 8));
         outb(0x3ce, idx);
-        sched_hint.bank.mode = mode | 1;
+        sched_hint.bank.mode = mode;
         sched_hint.bank.size = vflat.size;
         sched_hint.bank.base = vflat.base;
     }
