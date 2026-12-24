@@ -23,7 +23,7 @@
 # recording and native sound drivers, "video" the Cirrus and ATI chip
 # drivers and the WDM layer on QEMU's edu device, "system" the system disk
 # and a file system driver through IFSMgr, "usb" the USB stack. Parts of
-# these alone: "serial" and "wininit" (of "main"), "setup" (of "system"),
+# these alone: "serial", "wininit" and "fm" (of "main"), "setup" (of "system"),
 # "sound-native" and "sound-ac97". CI runs the groups in parallel jobs.
 set -uo pipefail
 repeat=${REPEAT:-1}

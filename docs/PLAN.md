@@ -39,14 +39,13 @@ bus and profile tested.
 
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
-At `d4efa3fa`, the FM failures below reproduce with file operations
-modelled in memory. The Python download failure reproduces on a temporary
+The FM failures (H30, H31) are fixed. The Python download failure reproduces on a temporary
 file. H28 and H29 come from code inspection and still need guest checks.
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [H30 · FM skipped files](plan/shell.md#h-desktop-tools) | Preserve skipped source files on a cross-drive folder move. Check a mixed folder on disposable volumes first. |
-| 2 | [H31 · FM replacement](plan/shell.md#h-desktop-tools) | Preserve the previous destination on cancellation, short write or failed rename. |
+| 1 | [H30 · FM skipped files](plan/shell.md#h-desktop-tools) | Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)). A cross-drive folder move keeps skipped source files. `make test-fm` is the control. |
+| 2 | [H31 · FM replacement](plan/shell.md#h-desktop-tools) | Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)). The previous destination survives cancellation, a short write and a failed rename. |
 | 3 | [H33 · Python file transfers](plan/shell.md#h-desktop-tools) | Keep the previous local file on a failed download. Check the whole file and use [H32](W98LINK.md#read-errors-during-a-file-crc) to distinguish read errors from EOF. |
 | 4 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
 | 5 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
