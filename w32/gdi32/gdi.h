@@ -614,9 +614,8 @@ struct stroke {
     const RECT *r;              /* the visible rectangle the last line was in */
     int nn;                     /* the nib (wide pens) */
     POINT nib[16];
-    POINT *pts;                 /* wide: the segments' hulls */
-    INT *cnt;
-    int np, nc, cap_p;
+    POINT *pts;                 /* wide: the segments' ends, two each */
+    int np, cap_p;
 };
 int pen_width(struct dc *d, const struct pen *p);
 int stroke_begin(struct dc *d, struct stroke *s);   /* 0: nothing to draw */

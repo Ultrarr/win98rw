@@ -1037,6 +1037,23 @@ static int area_banded(struct area *a, const struct area *from)
     return ok;
 }
 
+/* n rows of len bytes from p to q, dp and sp bytes apart, in the order in
+ * which none reads what another one wrote */
+static void copy_rows(u8 *q, int dp, const u8 *p, int sp, int n, unsigned len)
+{
+#define COLUMN(T) for (; n > 0; n--, p += sp, q += dp) *(T *)q = *(const T *)p
+    if (len == 1)
+        COLUMN(u8);
+    else if (len == 2)
+        COLUMN(u16);
+    else if (len == 4)
+        COLUMN(dword_);
+    else
+        for (; n > 0; n--, p += sp, q += dp)
+            memmove(q, p, len);
+#undef COLUMN
+}
+
 /* A copy on one surface through a region of several rectangles: they go
  * one at a time, each before the ones that are written over what it still
  * has to read. all is in bands from top to bottom, each from left to
@@ -1126,12 +1143,7 @@ static int blit_direct(struct dc *d, const RECT *x, int off_x, int off_y, int up
     const u8 *p = row(s, y) + from.left * bytes;
     u8 *q = row(s, y - off_y) + (from.left - off_x) * bytes;
     unsigned len = (unsigned)((from.right - from.left) * bytes);
-    if (len == 1)
-        for (; n > 0; n--, p += by, q += by)
-            *q = *p;
-    else
-        for (; n > 0; n--, p += by, q += by)
-            memmove(q, p, len);
+    copy_rows(q, by, p, by, n, len);
     return 1;
 }
 
@@ -1353,6 +1365,103 @@ static int same_table(const struct surf *a, const struct surf *b)
            (a->bpp == 8 && (a == b || (a->npal == b->npal && !memcmp(a->pal, b->pal, (unsigned)a->npal * 4))));
 }
 
+/* n pixels of row sy from sx as the surface's own, packed from q on */
+static void gather_row(const struct blit_conv *c, u8 *q, int sy, int sx, int n)
+{
+    const struct surf *ds = c->dd->s;
+    int bypp = ds->bpp / 8;
+    const u8 *p = row(c->src, sy);
+    if (!c->map && conv_direct(c, q, p + sx * (c->src->bpp / 8), n))
+        return;
+    if (c->map && c->src->bpp == 8 && bypp == 1) {
+        map_row(q, p + sx, n, c->map);
+        return;
+    }
+    u32 v[ROW_CHUNK];
+    for (int i = 0, k; i < n; i += k) {
+        k = imin(n - i, ROW_CHUNK);
+        conv_row(c, sy, sx + i, k, v);
+        if (bypp == 4)
+            for (int j = 0; j < k; j++)
+                v[j] &= 0xFFFFFF;
+        pack_row(q, ds->bpp, i, k, v);
+    }
+}
+
+/* Many rectangles in a row: its pixels are made for all of them at once,
+ * and each takes its part. The bytes at and len are in the row. */
+struct piece { u16 at, len; };
+#define PIECES 128
+static inline __attribute__((always_inline)) void pieces_put(u8 *q, const u8 *s, const struct piece *p, const struct piece *e, u32 mask,
+                                                             const u32 code)
+{
+    for (; p < e; p++) {
+        u32 at = p->at, len = p->len;
+        if (len == 1) {
+            u8 v = s[at];
+            q[at] = code == 0xCC ? v : code == 0x88 ? q[at] & v : code == 0x66 ? q[at] ^ v : q[at] | v;
+        } else if (len == 2 && code == 0xCC) {
+            *(u16 *)(q + at) = *(const u16 *)(s + at);
+        } else if (len == 4 && code == 0xCC) {
+            *(dword_ *)(q + at) = *(const dword_ *)(s + at);
+        } else if (code == 0xCC) {
+            memcpy(q + at, s + at, len);
+        } else {
+            same_row(q + at, s + at, (int)len, code, mask);
+        }
+    }
+}
+
+/* Of an unscaled blit at (dx, dy) from (sx, sy), dh rows high (fy: upside
+ * down), what is in the visible rectangles from r on up to e that have
+ * the same rows, clipped to x: how many of them it drew. 0: too few of them, or too
+ * far apart. The operations are blit_row's; the surfaces are two. */
+static int blit_pieces(const struct blit_conv *c, const RECT *r, const RECT *e, const RECT *x, int dx, int dy, int dh, int fy, int sx, int sy,
+                       u32 code)
+{
+    struct surf *ds = c->dd->s, *src = c->src;
+    int bypp = ds->bpp / 8, k = 0, left = imax(x->left, dx - sx), right = imin(x->right, dx - sx + src->w), pixels = 0;
+    const int band = r->top;
+    struct piece p[PIECES];
+    const RECT *q = r;
+    if (e - r < 4 || r[3].top != band || c->mono)
+        return 0;
+    for (; q < e && q->top == band && q->right <= left; q++)
+        ;
+    int from = q < e ? imax(q->left, left) : left, to = from;
+    for (; q < e && q->top == band && k < PIECES; q++) {
+        int a = imax(q->left, from), b = imin(q->right, right);
+        if (a >= b)
+            break;
+        if ((b - from) * bypp > (int)sizeof stretch_line)
+            return 0;
+        p[k].at = (u16)((a - from) * bypp);
+        p[k++].len = (u16)((b - a) * bypp);
+        pixels += b - a;
+        to = b;
+    }
+    /* our choice: a piece of its own costs as much as some 16 pixels */
+    if (k < 4 || (!c->raw && to - from - pixels > 16 * k))
+        return 0;
+    for (int y = imax(r->top, x->top); y < imin(r->bottom, x->bottom); y++) {
+        int sr = sy + (fy ? dh - 1 - (y - dy) : y - dy);
+        if (sr < 0 || sr >= src->h)
+            continue;
+        const u8 *s = c->raw ? row(src, sr) + (sx + from - dx) * bypp : (u8 *)stretch_line;
+        u8 *d = row(ds, y) + from * bypp;
+        u32 mask = bypp == 4 ? 0xFFFFFF : ~0u;
+        if (!c->raw)
+            gather_row(c, (u8 *)stretch_line, sr, sx + from - dx, to - from);
+        switch (code) {
+        case 0xCC: pieces_put(d, s, p, p + k, mask, 0xCC); break;
+        case 0x88: pieces_put(d, s, p, p + k, mask, 0x88); break;
+        case 0x66: pieces_put(d, s, p, p + k, mask, 0x66); break;
+        default: pieces_put(d, s, p, p + k, mask, 0xEE); break;
+        }
+    }
+    return (int)(q - r);
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -1493,6 +1602,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         else
             lo = hi;
         int ordered = clip_ordered(dd);
+        int many = rows && !copy && (code == 0xCC || quick) && ordered && dd->eff.n >= 4 && src != ds && !blit_shared(ds, src);
         for (int i = clip_first(dd, top); i < dd->eff.n; i++) {
             RECT x, full;
             if (ordered && dd->eff.r[i].top >= bottom)
@@ -1500,6 +1610,13 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
             rc_set(&full, dx, top, dx + dw, bottom);
             if (!rc_and(&x, &dd->eff.r[i], &full))
                 continue;
+            if (many) {
+                int k = blit_pieces(&conv, &dd->eff.r[i], &dd->eff.r[dd->eff.n], &full, dx, dy, dh, fy, sx, sy, code);
+                if (k) {
+                    i += k - 1;
+                    continue;
+                }
+            }
             if (rows) {
                 int a = x.left, b = x.right, sa = sx + (a - dx);
                 if (sa < 0) { a -= sa; sa = 0; }
@@ -1511,9 +1628,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                     int y = back_y ? n - 1 : 0, dp = back_y ? -ds->pitch : ds->pitch, sp = back_y ? -src->pitch : src->pitch;
                     u8 *q = row(ds, x.top + y) + a * bytes;
                     const u8 *p = row(src, st + y) + sa * bytes;
-                    unsigned len = (unsigned)((b - a) * bytes);
-                    for (; n > 0; n--, q += dp, p += sp)
-                        memmove(q, p, len);
+                    copy_rows(q, dp, p, sp, n, (unsigned)((b - a) * bytes));
                     continue;
                 }
                 for (int yi = 0; yi < x.bottom - x.top; yi++) {

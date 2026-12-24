@@ -116,6 +116,10 @@ clip and check all the words again.
 
 GUITEST /T check 286 stretches [a bitmap of 8 bits onto itself](../cleanroom/ati-base.md#the-same-at-8-and-24-bits):
 larger, with SRCINVERT, smaller in both combining modes and mirrored.
+
+GUITEST /T check 287 fills, inverts and blits through a region like a comb and compares the
+pixels with the same done rectangle by rectangle. A large DIB section must begin black.
+
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
 XOR around a hole, then compare equal and unequal negative widths.
@@ -1473,7 +1477,7 @@ more is painted than on SE, 18 of 100 children that moved a little. [Results](..
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
 [GDIGAP](../../tools/diskbg/gdigap.c) does with 61 GDI32 operations what WNDGAP does with
 windows: blits, DIBs, pixels, lines, shapes, curves, paths, text, objects, DCs and regions.
-Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves).
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), [regions and wide pens](../BENCH.md#regions-wide-pens-and-large-dib-sections).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
