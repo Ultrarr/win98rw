@@ -49,7 +49,7 @@ file. H28 comes from code inspection and still needs guest checks.
 | 2 | [H31 · FM replacement](plan/shell.md#h-desktop-tools) | Preserve the previous destination on cancellation, short write or failed rename. |
 | 3 | [H33 · Python file transfers](plan/shell.md#h-desktop-tools) | Keep the previous local file on a failed download. Check the whole file and use [H32](W98LINK.md#read-errors-during-a-file-crc) to distinguish read errors from EOF. |
 | 4 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
-| 5 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Done ([#NNN](https://github.com/Ultrarr/win98rw/pull/NNN)): both close orders, the end of the child and the parent closing first give SE's answers. |
+| 5 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Done ([#776](https://github.com/Ultrarr/win98rw/pull/776)): both close orders, the end of the child and the parent closing first give SE's answers. |
 | 6 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
 | 7 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
 | 8 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
