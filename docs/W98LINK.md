@@ -46,7 +46,8 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   hello                           the agent's line (version, memory, screen)
   run "CMD" [/wait SECONDS]       start a program; /wait: its exit code
   put LOCAL REMOTE                send a file (LZ4 packed, CRC checked)
-  get REMOTE LOCAL                fetch a file (CRC checked)
+  get REMOTE LOCAL                fetch a file (CRC checked; LOCAL changes
+                                  only once the whole file is here)
   crc REMOTE                      size and CRC-32 of a file
   ls PATTERN                      list (C:\*.*)
   del REMOTE | mkdir REMOTE
@@ -87,8 +88,9 @@ DTR-DSR wires. The FTDI-compatible cables from the shop were clean at
 115200, which the link's CRC and retries absorb.
 
 On Linux, [w98link.py](../scripts/w98link.py) uses pyserial for a serial
-device or `unix:PATH` for QEMU's `-chardev socket`. A failed `get`
-[leaves the local file as it was](#python-download-failures).
+device or `unix:PATH` for QEMU's `-chardev socket`. With either client a
+failed `get` leaves the local file as it was ([w98link.exe](#windows-download-failures),
+[w98link.py](#python-download-failures)).
 
 ## Updating the disk
 
@@ -223,9 +225,26 @@ file on the win98rw side is replaced from the first frame on.
 `make check-link` runs `get` and `put` against an agent in memory: whole
 files, empty ones included, a missing file, a failed read, an empty block
 too early, another size or CRC, a failed CRC command, a full disk and a
-refused rename. The [C# client](../tools/w98link/w98link.cs) checks the
-size and CRC before it opens the local file, but then writes over it in
-place: a full disk on that side can still damage the old copy.
+refused rename.
+
+### Windows download failures
+
+[H35](plan/shell.md#h-desktop-tools): `w98link.exe` checks the size and
+CRC of a file it gets, writes the bytes to a new file `.w98link-*` next to
+the local one, flushes it and only then puts it in the old file's place
+(`File.Replace`, which keeps the attributes and access rights). `shot`
+writes its picture the same way. When the disk is full, or the local file
+is read-only or open in another program, the old file stays as it was,
+the new one is removed and the command returns 3. So the disk needs room
+for both copies, and the folder must allow new files.
+
+`make check-link` builds the client and checks this against the same
+agent in memory where Mono (`mcs`, `mono`) is installed, with a file size
+limit in place of the full disk; the toolchain image has no Mono, so CI
+skips it. On Windows run
+`python -m unittest test_w98link_cs` in `tests\host`; with `W98LINK_FULL`
+set to a folder on a disk with less than 3 MB free it also tries a real
+full disk. WINRESULT
 
 ### Serial integration
 
