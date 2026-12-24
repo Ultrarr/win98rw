@@ -36,7 +36,9 @@ struct vmcb {
 };
 
 u32 vxd_call(u32 proc, struct cregs *c);
-extern char regsvc_common[], regsvc_common4[];
+extern char regsvc_common[], regsvc_common4[], csvc_common[];
+void k_localize_stack(void);
+extern char _kernel_end[];
 
 /* A VM handle is the linear address of the VM's control block. On Windows
  * 98 SE it is 74h into a page, and EAPCI.VXD's interrupt handler relies on
@@ -192,9 +194,9 @@ static u8 *thunk_mem;
 static u32 thunk_used, thunk_room;
 
 /* push id ; push handler ; jmp common */
-static u32 thunk_to(u32 id, void (*h)(struct sregs *), const char *common)
+static u8 *thunk_room_for(u32 n)
 {
-    if (thunk_used + 15 > thunk_room) {
+    if (thunk_used + n > thunk_room) {
         thunk_mem = heap_alloc(4096 - 16, 0);
         if (!thunk_mem)
             panic("vmm: out of memory for thunks");
@@ -202,15 +204,38 @@ static u32 thunk_to(u32 id, void (*h)(struct sregs *), const char *common)
         thunk_room = 4096 - 16;
     }
     u8 *t = thunk_mem + thunk_used;
-    thunk_used += 15;
+    thunk_used += n;
+    return t;
+}
+
+/* push v at t; jmp to at t: what follows it */
+static u8 *put_push(u8 *t, u32 v)
+{
     t[0] = 0x68;
-    memcpy(t + 1, &id, 4);
-    t[5] = 0x68;
-    u32 a = (u32)h;
-    memcpy(t + 6, &a, 4);
-    t[10] = 0xE9;
-    u32 rel = (u32)common - (u32)(t + 15);
-    memcpy(t + 11, &rel, 4);
+    memcpy(t + 1, &v, 4);
+    return t + 5;
+}
+
+static void put_jmp(u8 *t, const char *to)
+{
+    u32 rel = (u32)to - (u32)(t + 5);
+    t[0] = 0xE9;
+    memcpy(t + 1, &rel, 4);
+}
+
+static u32 thunk_to(u32 id, void (*h)(struct sregs *), const char *common)
+{
+    u8 *t = thunk_room_for(15);
+    put_jmp(put_push(put_push(t, id), (u32)h), common);
+    return (u32)t;
+}
+
+/* A C function of the kernel's as VxDs may call it: with interrupts on
+ * (csvc_common in vxdcall.asm) */
+u32 vmm_centry(u32 fn)
+{
+    u8 *t = thunk_room_for(10);
+    put_jmp(put_push(t, fn), csvc_common);
     return (u32)t;
 }
 
@@ -1309,8 +1334,7 @@ struct ddb *vmm_dev_by_name(const char *name)
     return d ? d : find_named(builtins, NELEM(builtins), n);
 }
 
-/* Address of the dword holding device service `id`'s entry point. */
-static u32 *service_slot(u32 id)
+static u32 *slot_of(u32 id)
 {
     u32 dev = id >> 16, n = id & 0x7FFF;
     if (dev == 1 && n < NSVC)
@@ -1329,6 +1353,17 @@ static u32 *service_slot(u32 id)
     s->next = slots;
     slots = s;
     return &s->addr;
+}
+
+/* Address of the dword holding device service `id`'s entry point, for a
+ * VxD: a C function of the kernel's there gets its thunk now. The one
+ * that leaves its text on the caller's stack stays as it is. */
+static u32 *service_slot(u32 id)
+{
+    u32 *slot = slot_of(id);
+    if (*slot >= KBASE && *slot < (u32)_kernel_end && *slot != (u32)k_localize_stack)
+        *slot = vmm_centry(*slot);
+    return slot;
 }
 
 /* INT 20h from ring 0: patch it into CALL/JMP [slot] and run that. */
@@ -1442,7 +1477,7 @@ u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)
         }
     }
     u32 r = ((u32 (*)(u32, u32, u32, u32, u32, u32))proc)(a, b, c, d, e, f);
-    __asm__ volatile("cld");
+    __asm__ volatile("cli; cld");
     if (mini)
         guard = g.outer;
     return r;
@@ -3353,7 +3388,6 @@ static u32 c_localize_sprintf(char *buf, const struct msg_table *t, u32 n, ...)
 /* _LocalizeStackSprintf's text (k_localize_stack in vxdcall.asm puts it on
  * the caller's stack) */
 char localize_buf[512];
-void k_localize_stack(void);
 u32 localize_text(const struct msg_table *t, u32 n, va_list ap);
 u32 __attribute__((used)) localize_text(const struct msg_table *t, u32 n, va_list ap)
 {

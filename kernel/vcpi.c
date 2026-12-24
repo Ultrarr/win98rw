@@ -242,7 +242,7 @@ static void kbc_watch(void)
     if (now - kbc_since < KBC_STUCK_MS)
         return;
     kbc_since = 0;
-    vm_irq_kernel(st & 0x20 ? 12 : 1);
+    vm_irq_kernel(st & 0x20 ? 12 : 1, 0);
 }
 
 /* the client's protected mode -> V86 (DE0Ch by far call): from
@@ -254,7 +254,7 @@ NORETURN void vcpi_back(void)
     pic_bases(IRQ_BASE, IRQ_BASE + 8);
     for (u32 i = 0; i < 16; i++)
         if (came >> i & 1)
-            vm_irq_kernel(i);
+            vm_irq_kernel(i, 0);
     kbc_watch();
     u64 d = gdt_get(SEL_TSS) & ~(2ull << 40);      /* our TSS, not busy */
     gdt_set(SEL_TSS >> 3, d);

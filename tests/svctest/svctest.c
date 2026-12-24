@@ -16,6 +16,7 @@ R(Hook_Invalid_Page_Fault) R(Unhook_Invalid_Page_Fault)
 R(Get_Time_Slice_Priority) R(Set_Time_Slice_Priority) R(Get_Time_Slice_Info) R(Adjust_Execution_Time)
 R(Release_Time_Slice) R(Wake_Up_VM) R(Call_When_Idle) R(Cancel_Call_When_Idle)
 R(Hook_V86_Page) R(Unhook_V86_Page) R(Get_Cur_VM_Handle) R(Get_Sys_VM_Handle) R(Get_Cur_Thread_Handle)
+R(Set_Async_Time_Out) R(Set_VM_Time_Out) R(Schedule_Global_Event) R(VTD_Get_Real_Time)
 R(Suspend_VM) R(Resume_VM) R(Set_Global_Time_Out) R(OpenFile) R(Build_Int_Stack_Frame)
 R(Begin_Nest_V86_Exec) R(Resume_Exec) R(End_Nest_Exec)
 void _EnterMustComplete(void);
@@ -35,7 +36,8 @@ u32 _PageCommit(u32 page, u32 n, u32 hpd, u32 data, u32 flags);
 u32 _CopyPageTable(u32 page, u32 n, u32 *buf, u32 flags);
 
 extern char io_a[], io_b[], ipf_one[], ipf_two[], nmi_event[], idle_one[], idle_two[], page_hook[],
-    resume_later[], ud_one[], ud_two[], v86_ud[], v86_gp[], pm_ud[], plain[], nmi_handler[], ud_addr[];
+    resume_later[], sti_async[], sti_global[], sti_vm[], sti_event[],
+    ud_one[], ud_two[], v86_ud[], v86_gp[], pm_ud[], plain[], nmi_handler[], ud_addr[];
 extern u32 ud_one_prev, ud_two_prev, v86_ud_prev, v86_gp_prev, nmi_old;
 u32 try_ud(void);
 void raise_nmi(void);
@@ -373,6 +375,52 @@ static void find_page(void)
         page_assign();
 }
 
+/* ------------------------------------------------------ interrupts on */
+
+/* A VxD that works with interrupts on: what of the VMM's may come in
+ * between, and what its services make of the flag */
+enum { S_ASYNC, S_GLOBAL, S_VM, S_EVENT };
+static volatile u32 sti_ran[4];
+u32 c_sti_async(struct regs *r) { (void)r; sti_ran[S_ASYNC]++; return 0; }
+u32 c_sti_global(struct regs *r) { (void)r; sti_ran[S_GLOBAL]++; return 0; }
+u32 c_sti_vm(struct regs *r) { (void)r; sti_ran[S_VM]++; return 0; }
+u32 c_sti_event(struct regs *r) { (void)r; sti_ran[S_EVENT]++; return 0; }
+
+static u32 int_flag(void)
+{
+    u32 fl;
+    __asm__ volatile("pushfl; popl %0" : "=r"(fl));
+    return fl >> 9 & 1;
+}
+
+static u32 counts(void) { struct regs r = {0}; VTD_Get_Real_Time(&r); return r.eax; }
+
+static void sti_tests(void)
+{
+    struct regs a = { .eax = 20, .esi = (u32)sti_async }, g = { .eax = 20, .esi = (u32)sti_global };
+    struct regs v = { .eax = 20, .ebx = sys_vm(), .esi = (u32)sti_vm }, e = { .esi = (u32)sti_event };
+    u32 fl, pte = 0, on_c = 1, on_r = 1, t0;
+    __asm__ volatile("pushfl; popl %0; cli" : "=r"(fl));
+    Set_Async_Time_Out(&a);
+    Set_Global_Time_Out(&g);
+    Set_VM_Time_Out(&v);
+    Schedule_Global_Event(&e);
+    __asm__ volatile("sti");
+    for (t0 = counts(); counts() - t0 < 1193182 / 5;) {     /* 200 ms */
+        on_r &= int_flag();
+        _CopyPageTable((u32)sti_tests >> 12, 1, &pte, 0);
+        on_c &= int_flag();
+    }
+    __asm__ volatile("cli");
+    line("200 ms with interrupts on: asynchronous, global, VM time-outs, event", 4, sti_ran[S_ASYNC],
+         sti_ran[S_GLOBAL], sti_ran[S_VM], sti_ran[S_EVENT]);
+    line("IF after a register service, a C one; its result", 3, on_r, on_c, pte & 1);
+    WANT(sti_ran[S_ASYNC] == 1 && !sti_ran[S_GLOBAL] && !sti_ran[S_VM] && !sti_ran[S_EVENT]);
+    WANT(on_r && on_c && (pte & 1));
+    if (fl & 0x200)
+        __asm__ volatile("sti");
+}
+
 /* -------------------------------------------------------------- others */
 
 static u32 nmi_events, nmi_order;
@@ -439,6 +487,7 @@ void device_init(void)
     _CopyPageTable(dev >> 12, 1, &dpte, 0);
     line("_MapPhysToLinear: system arena, its page's present, write, user bits", 2, dev >= 0xC0000000, dpte & 7);
     WANT(dev >= 0xC0000000 && (dpte & 7) == 7);
+    sti_tests();
     _EnterMustComplete();
     u32 st = _GetThreadTerminationStatus(cur_thread());
     _LeaveMustComplete();
@@ -527,6 +576,8 @@ void api(u32 *c, u32 vm)
         c[C_EBX] = free_page << 8;
         break;
     case 1:                         /* BX = AL of the three ports, CX:DX = the page's first dword */
+        line("time-outs and event later", 4, sti_ran[S_ASYNC], sti_ran[S_GLOBAL], sti_ran[S_VM], sti_ran[S_EVENT]);
+        WANT(sti_ran[S_ASYNC] == 1 && sti_ran[S_GLOBAL] == 1 && sti_ran[S_VM] == 1 && sti_ran[S_EVENT] == 1);
         line("ports 2C0h, 2C1h, 2C3h: read", 3, c[C_EBX] & 0xFF, c[C_EBX] >> 8 & 0xFF, c[C_ECX] >> 8 & 0xFF);
         line("handlers' calls", 1, io_calls);
         WANT((c[C_EBX] & 0xFFFF) == 0xB150 && (c[C_ECX] >> 8 & 0xFF) == 0x53 && io_calls == 0x103);

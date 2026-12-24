@@ -233,7 +233,7 @@ Every call builds an IOREQ in IFSMgr's memory:
 - Blocking: `IFSMgr_Block(key)` waits until `IFSMgr_Wakeup(key)`, with
   interrupts on, polling IOS and, unless `BlockNoEvents`, running due
   events. What is due runs before the processor halts for the next
-  interrupt. A wakeup that comes first is remembered (16 keys). After 30 s
+  interrupt. A wakeup that comes first is remembered (the last 16 keys). After 30 s
   the wait gives up with a log line (our choice). `IFSMgr_Yield` polls
   IOS.
 - Events: `IFSMgr_SchedEvent(pev, ms)`, `QueueEvent(pev)` (no delay),

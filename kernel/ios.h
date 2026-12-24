@@ -431,4 +431,5 @@ int ios_vrp_flush(struct vrp *v);
 int ios_drive_atapi(u32 d);          /* drive d's atapi[] index, if the kernel's driver serves it, else -1 */
 int ios_drive_cd(u32 d);             /* drive d (0 = A:) is a CD-ROM drive */
 void ios_poll(void);                /* time-outs and timer events of the drivers, now */
+void ios_poll_async(void);          /* the time-outs only, inside a VxD */
 #endif
