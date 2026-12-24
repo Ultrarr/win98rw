@@ -6,6 +6,20 @@
 /* one axis of a scaled DC is turned over */
 static inline int flipped(struct dc *d) { return scaled(d) && ((d->wex ^ d->vex) ^ (d->wey ^ d->vey)) < 0; }
 
+/* While a metafile plays into another shape, a font without a width of its
+ * own is squeezed with the picture: *w gets the average width of its size h
+ * (device units) then. 0: it stays as it is. */
+static __attribute__((noinline)) int squeezed(struct dc *d, const struct font *f, int h, int *w)
+{
+    LOGFONTA lf = f->lf;
+    lf.lfHeight = h;
+    const struct face *o = font_match(&lf);
+    if (!o || !o->tt)
+        return 0;
+    *w = imax(1 + o->hang, (int)((o->avgw - o->hang) * d->squeeze + 0.5));
+    return *w != o->avgw;
+}
+
 static struct font *cur_font(struct dc *d)
 {
     struct gobj *o = obj_get(d->font, O_FONT);
@@ -27,6 +41,8 @@ static struct font *cur_font(struct dc *d)
     if (f->lf.lfHeight < 0)
         h = -h;
     int w = f->lf.lfWidth ? imax(1, iabs(lwx(d, f->lf.lfWidth))) : 0;
+    if (d->squeeze && !w && f->face->tt && !squeezed(d, f, h, &w))
+        w = 0;
     if (!f->sface || f->sh != h || f->sw != w || f->sflip != flip) {
         LOGFONTA lf = f->lf;
         lf.lfHeight = h;
@@ -327,23 +343,27 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
          * than eight columns goes through glyph_rows */
         struct t8 t = { sf->bits + y * sf->pitch, gt, sf->pitch, extra, e->left, e->right, sf->w - 8, r0, r1,
                         fast ? (u8)fg * 0x01010101u : fg };
-        for (int i = 0; i < n && x < e->right; i++) {
+        for (int i = 0; i < n && x - fc->under < e->right; i++) {
             i += fast ? text8(&t, (const u8 *)s + i, n - i, &x) : textw(&t, sf->bpp, (const u8 *)s + i, n - i, &x);
             if (i >= n)
                 break;
             u8 c = (u8)s[i];
-            int w = gt->w[c], a = imax(r0, gt->top[c]), b = imin(r1, gt->bot[c]);
-            if (a < b && x + w > e->left && x < e->right)
-                glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, fast);
+            int w = gt->w[c], a = imax(r0, gt->top[c]), b = imin(r1, gt->bot[c]), lead = 0;
+            if (w == W_ASK && fc->tt)
+                w = tt_cols(fc, c, &lead);
+            if (a < b && x - lead + w > e->left && x - lead < e->right)
+                glyph_rows(d, gt->bits[c], w, h, x - lead, y, a, b, e, fg, fast);
             x += gt->adv[c] + extra;
         }
     } else
-        for (int i = 0; i < n && x < e->right; i++) {
+        for (int i = 0; i < n && x - fc->under < e->right; i++) {
             u8 c = (u8)s[i];
             const u8 *g;
-            int w = glyph(fc, c, &g);
-            if (g && r0 < r1 && x + w > e->left)
-                glyph_rows(d, g, w, h, x, y, r0, r1, e, fg, fast);
+            int w = glyph(fc, c, &g), lead = 0;
+            if (w == W_ASK && fc->tt)
+                w = tt_cols(fc, c, &lead);
+            if (g && r0 < r1 && x - lead + w > e->left)
+                glyph_rows(d, g, w, h, x - lead, y, r0, r1, e, fg, fast);
             int go = step(d, fc, c, dx, i);
             x += go;
             back += go - (dx ? dx[i] : char_w(fc, c) + extra);
@@ -365,8 +385,9 @@ static int text_right(struct dc *d, const struct face *fc, int x, const char *s,
         if (fc->over)
             for (int i = 0, x1 = x; i < n; i++) {
                 u8 c = (u8)s[i];
-                if (x1 + gt->w[c] + fc->hang > right)
-                    right = x1 + gt->w[c] + fc->hang;
+                int reach = x1 + fc->hang + (gt->w[c] == W_ASK && fc->tt ? tt_reach(fc, c) : gt->w[c]);
+                if (reach > right)
+                    right = reach;
                 x1 += gt->adv[c] + d->extra;
             }
     } else if (dx || d->extra < 0 || fc->tt || fc->over) {   /* a glyph may reach past the next one's start */
@@ -374,7 +395,7 @@ static int text_right(struct dc *d, const struct face *fc, int x, const char *s,
         if (!fc->tt)
             right = x;
         for (int i = 0; i < n; i++) {
-            int gw = gt && fc->tt ? tt_reach(fc, (u8)s[i]) + fc->hang : char_ink(fc, (u8)s[i]);
+            int gw = gt && fc->tt ? tt_reach(fc, (u8)s[i]) + (dx ? 0 : fc->hang) : char_ink(fc, (u8)s[i]);
             right = imax(right, x1 + gw);
             x1 += step(d, fc, (u8)s[i], dx, i);
             if (!fc->tt)
@@ -382,6 +403,23 @@ static int text_right(struct dc *d, const struct face *fc, int x, const char *s,
         }
     }
     return right;
+}
+
+/* and where its bits start, at x or left of it */
+static int text_left(struct dc *d, const struct face *fc, int x, const char *s, int n, const INT *dx)
+{
+    int left = x;
+    if (fc->under)
+        for (int i = 0; i < n; i++) {
+            u8 c = (u8)s[i];
+            if (fc->gt->w[c] == W_ASK) {
+                int lead;
+                tt_cols(fc, c, &lead);
+                left = imin(left, x - lead);
+            }
+            x += step(d, fc, c, dx, i);
+        }
+    return left;
 }
 
 /* The string (w: its width; right: text_right's answer, 0 for not asked) is drawn once for each rectangle of the
@@ -411,7 +449,7 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
         }
         right = imax(right, x + w + (fc->tt ? fc->hang : fc->hang - fc->over));
     }
-    rc_set(&box, x, y, right, y + h);
+    rc_set(&box, text_left(d, fc, x, s, n, dx), y, right, y + h);
     if (!clip)
         gdi_over(d, &box);
     else if (rc_and(&e, &box, clip))
@@ -784,11 +822,16 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     MF(d, mf_text(d, h, x, y, opt, rc, s, n, dx));
     struct font *f = cur_font(d);
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
-    INT sdx[512];
-    if (dx && scaled(d) && n <= 512) {    /* the spacing is logical too */
-        for (UINT i = 0; i < n; i++)
-            sdx[i] = lwx(d, dx[i]);
-        dx = sdx;
+    INT sdx[512], *more = NULL;
+    if (dx && scaled(d)) {              /* the spacing is logical too: it is its sum that is scaled */
+        INT *to = n <= 512 ? sdx : (more = mem_alloc_raw(n * sizeof *more));
+        int sum = 0, at = 0, from;
+        for (UINT i = 0; to && i < n; i++) {
+            from = at;
+            to[i] = (at = lwx(d, sum += dx[i])) - from;
+        }
+        if (to)
+            dx = to;
     }
     if (!dx && d->jbreaks && n <= 512 && justify(d, f->face, s, (int)n, sdx))
         dx = sdx;
@@ -814,8 +857,10 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
             back[2].y = back[3].y = cl.bottom;
         } else
             text_corners(fc, at, w, back);
-        if (!text_path(d, fc, at, s, (int)n, dx, rect || (d->bkmode == OPAQUE && n && !(opt & ETO_OPAQUE)) ? back : NULL))
+        if (!text_path(d, fc, at, s, (int)n, dx, rect || (d->bkmode == OPAQUE && n && !(opt & ETO_OPAQUE)) ? back : NULL)) {
+            mem_free(more);
             return FALSE;
+        }
         goto moved;
     }
     if (rc && (opt & ETO_OPAQUE))
@@ -830,10 +875,13 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
         draw_turned(d, f, at, s, (int)n, dx, w, clip);
         goto moved;
     }
-    /* TrueType: the background as far as the characters' bits */
+    /* TrueType: the background as far as the characters' bits, on both sides */
     int right = 0;
-    if (fc->tt && n)
+    if (fc->tt && n) {
         box.right = right = text_right(d, fc, at.x, s, (int)n, dx, w);
+        /* the pixel of made up bold is not in it on the left */
+        box.left = imin(at.x, text_left(d, fc, at.x, s, (int)n, dx) + fc->hang);
+    }
     /* also with ETO_OPAQUE, where the text reaches out of the rectangle */
     if (d->bkmode == OPAQUE && !(rc && (opt & ETO_OPAQUE) &&
                                  (clip || (box.left >= cl.left && box.top >= cl.top && box.right <= cl.right && box.bottom <= cl.bottom)))) {
@@ -846,10 +894,11 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     }
     draw_text(d, f, at.x, at.y, s, (int)n, dx, w, right, clip);
 moved:
+    mem_free(more);
     if (d->align & TA_UPDATECP && side != TA_CENTER) {
         /* the width in logical units, at the angle asked for, whatever
          * the axes do to it */
-        w = iabs(dwx(d, side == TA_RIGHT ? -w : w)) * (side == TA_RIGHT ? -1 : 1);
+        w = iabs(twx(d, w)) * (side == TA_RIGHT ? -1 : 1);
         if (turned(fc)) {
             d->cur.x += turn_mul(w, fc->cs);
             d->cur.y += turn_mul(w, flipped(d) ? fc->sn : -fc->sn);
@@ -871,6 +920,34 @@ EXPORT_TURN BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
     return text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, turn_);
 }
 
+/* For the metafile recorder (mf_text): the box in device units of text at
+ * X, Y, and the steps from character to character in to, in logical ones.
+ * What is rounded is the length of the rest of the text, as on Windows 98. */
+void text_steps(struct dc *d, int X, int Y, const char *s, UINT n, const INT *dx, INT *to, RECT *box)
+{
+    const struct face *fc = cur_font(d)->face;
+    const int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
+    int w = 0, sum = 0;
+    face_prep(fc, s, (int)n);
+    for (UINT i = 0; i < n; i++) {
+        if (dx) {
+            sum += to[i] = dx[i];
+            w = lwx(d, sum);
+        } else {
+            w += to[i] = char_w(fc, (u8)s[i]) + d->extra;
+        }
+    }
+    if (!dx)
+        for (int i = (int)n, rest = 0, now; i-- > 0; rest = now) {     /* from the end on */
+            now = dwx(d, sum += to[i]);
+            to[i] = now - rest;
+        }
+    /* the cell of upright text, also for a font at an angle */
+    X = lpx(d, X) - (side == TA_RIGHT ? w : side == TA_CENTER ? w / 2 : 0);
+    Y = lpy(d, Y) - ((d->align & TA_BASELINE) == TA_BASELINE ? fc->ascent : d->align & TA_BOTTOM ? fc->h : 0);
+    rc_set(box, X, Y, X + w - 1, Y + fc->h - 1);
+}
+
 static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
 {
     struct dc *d = dc_get(h);
@@ -878,8 +955,9 @@ static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
         return FALSE;
     INT jdx[512];
     const INT *dx = d->jbreaks && n <= 512 && justify(d, cur_font(d)->face, s, n, jdx) ? jdx : NULL;
-    sz->cx = iabs(dwx(d, text_width(d, cur_font(d)->face, s, n, dx)));
-    sz->cy = iabs(dwy(d, cur_font(d)->face->h));
+    int w = text_width(d, cur_font(d)->face, s, n, dx);
+    sz->cx = w < 0 ? -iabs(dwx(d, w)) : iabs(dwx(d, w));    /* less than 0: a negative SetTextCharacterExtra */
+    sz->cy = n ? iabs(dwy(d, cur_font(d)->face->h)) : 0;
     return TRUE;
 }
 EXPORT_TURN BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz) { GDI_TURN; return text_extent(h, s, n, sz, turn_); }
@@ -896,7 +974,7 @@ EXPORT_TURN BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, i
     for (int i = 0; i < n; i++) {
         x += char_w(fc, (u8)s[i]) + d->extra;
         int lxw = iabs(dwx(d, x + fc->hang));
-        if (fit && lxw > max)
+        if (fit && (lxw > max || x + fc->hang < 0))
             break;
         k = i + 1;
         if (dx)
@@ -942,14 +1020,12 @@ EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
     struct font *f = cur_font(d);
     face_metrics(f->face, f, tm);
     if (scaled(d)) {                /* in logical units */
-        tm->tmHeight = iabs(dwy(d, tm->tmHeight));
-        tm->tmAscent = iabs(dwy(d, tm->tmAscent));
-        tm->tmDescent = iabs(dwy(d, tm->tmDescent));
-        tm->tmInternalLeading = iabs(dwy(d, tm->tmInternalLeading));
-        tm->tmExternalLeading = iabs(dwy(d, tm->tmExternalLeading));
-        tm->tmAveCharWidth = iabs(dwx(d, tm->tmAveCharWidth));
-        tm->tmMaxCharWidth = iabs(dwx(d, tm->tmMaxCharWidth));
-        tm->tmOverhang = iabs(dwx(d, tm->tmOverhang));
+        LONG *const down[] = { &tm->tmHeight, &tm->tmAscent, &tm->tmDescent, &tm->tmInternalLeading, &tm->tmExternalLeading };
+        LONG *const across[] = { &tm->tmAveCharWidth, &tm->tmMaxCharWidth, &tm->tmOverhang };
+        for (int i = 0; i < 5; i++)
+            *down[i] = iabs(twy(d, (int)*down[i]));
+        for (int i = 0; i < 3; i++)
+            *across[i] = iabs(twx(d, (int)*across[i]));
     }
     return TRUE;
 }
@@ -964,7 +1040,7 @@ EXPORT BOOL WINAPI GetCharWidthA(HDC h, UINT a, UINT b, INT *w)
         all[i - a] = (char)i;
     face_prep(cur_font(d)->face, all, (int)imin((int)(b - a + 1), 256));
     for (UINT i = a; i <= b; i++)
-        w[i - a] = iabs(dwx(d, char_wide(cur_font(d)->face, (u8)i)));
+        w[i - a] = iabs(twx(d, char_wide(cur_font(d)->face, (u8)i)));
     return TRUE;
 }
 EXPORT BOOL WINAPI GetCharWidth32A(HDC h, UINT a, UINT b, INT *w) { return GetCharWidthA(h, a, b, w); }
@@ -977,9 +1053,14 @@ EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
     if (!fc->tt)                /* a raster font has none, as on Windows 98 */
         return FALSE;
     for (UINT i = a; i <= b; i++) {
-        if (tt_abc(fc, i, &w[i - a]))
-            continue;
-        w[i - a].abcA = 0; w[i - a].abcB = (UINT)char_w(fc, (u8)i); w[i - a].abcC = 0;
+        ABC *o = &w[i - a];
+        if (!tt_abc(fc, i, o)) {
+            o->abcA = o->abcC = 0;
+            o->abcB = (UINT)char_w(fc, (u8)i);
+        }
+        o->abcA = twx(d, o->abcA);
+        o->abcB = (UINT)iabs(twx(d, (int)o->abcB));
+        o->abcC = twx(d, o->abcC);
     }
     return TRUE;
 }

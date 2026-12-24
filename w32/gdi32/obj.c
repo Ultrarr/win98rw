@@ -1168,40 +1168,42 @@ int mdiv(int a, int n, int dn)
     return (int)(((a < 0) ^ (n < 0) ^ (dn < 0)) ? -q : q);
 }
 
-/* The mapping modes: the metric and English ones put one logical unit at
- * a fixed size by the device's HORZSIZE/VERTSIZE (millimetres) with y
- * growing upwards; the isotropic and anisotropic ones keep the extents
- * the program sets (starting from the previous mode's). */
+/* The mapping modes: the metric and English ones have y growing upwards.
+ * On the screen, in its bitmaps and in metafiles an inch is 96 pixels. In a
+ * DC with a DIB section it is not: Windows 98 has the numbers of its DIB
+ * engine there, 208 by 156 millimetres for 640 by 480 pixels, at every
+ * screen size. The mode keeps its extents when another bitmap is selected.
+ * MM_ISOTROPIC starts as MM_LOMETRIC each time it is set, MM_ANISOTROPIC
+ * with the extents there are. */
 EXPORT int WINAPI SetMapMode(HDC h, int m)
 {
+    static const struct { int inch; short dib[4]; } modes[] = {     /* from MM_LOMETRIC on */
+        { 254, { 2080, 1560, 640, -480 } }, { 2540, { 20800, 15600, 640, -480 } },
+        { 100, { 325, 325, 254, -254 } }, { 1000, { 1625, 1625, 127, -127 } }, { 1440, { 2340, 2340, 127, -127 } },
+    };
     DC_OR(0);
     if (m < MM_TEXT || m > MM_ANISOTROPIC)
         return 0;
     MF1(d, MFO_SETMAPMODE, m);
     int o = d->mapmode;
     d->mapmode = m;
-    if (m == MM_ISOTROPIC || m == MM_ANISOTROPIC)
+    if (m == MM_ANISOTROPIC)
         return o;
-    int hr = GetDeviceCaps(h, HORZRES), vr = GetDeviceCaps(h, VERTRES);
-    int hs = GetDeviceCaps(h, HORZSIZE), vs = GetDeviceCaps(h, VERTSIZE);
-    if (hs <= 0) hs = 1;
-    if (vs <= 0) vs = 1;
-    int k = 0, dk = 1;              /* logical units per millimetre = k / dk */
-    switch (m) {
-    case MM_LOMETRIC: k = 10; break;
-    case MM_HIMETRIC: k = 100; break;
-    case MM_LOENGLISH: k = 1000; dk = 254; break;
-    case MM_HIENGLISH: k = 10000; dk = 254; break;
-    case MM_TWIPS: k = 14400; dk = 254; break;
-    }
-    if (!k) {
+    if (m == MM_TEXT) {
         d->wex = d->wey = d->vex = d->vey = 1;
         return o;
     }
-    d->wex = mdiv(hs, k, dk);
-    d->wey = mdiv(vs, k, dk);
-    d->vex = hr;
-    d->vey = -vr;
+    int k = m == MM_ISOTROPIC ? 0 : m - MM_LOMETRIC;
+    if (d->s->is_dib) {
+        d->wex = modes[k].dib[0];
+        d->wey = modes[k].dib[1];
+        d->vex = modes[k].dib[2];
+        d->vey = modes[k].dib[3];
+    } else {
+        d->wex = modes[k].inch;
+        d->wey = -modes[k].inch;
+        d->vex = d->vey = 96;
+    }
     return o;
 }
 EXPORT int WINAPI GetMapMode(HDC h) { DC_OR(0); return d->mapmode; }

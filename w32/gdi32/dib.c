@@ -771,11 +771,12 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         rgb332_bytes(b, part2.cut);
     if (grey && b->bpp == 16)
         grey_bytes(b, part2.grey);
-    u32 map[256], v[ROW_CHUNK];
+    u32 map[256], up[256], v[ROW_CHUNK];
     for (int i = 0; b->bpp <= 8 && i < 1 << b->bpp; i++) {
         COLORREF c = RGB(own[i].rgbRed, own[i].rgbGreen, own[i].rgbBlue);
         map[i] = same ? (u32)i : how == CUT_332 ? (i ? 255 : 0) :
                  how == BLACK_WHITE && b->pal_is_screen ? 2 * GetRValue(c) + 5 * GetGValue(c) + GetBValue(c) >= 1020 : px_color(&t, c);
+        up[i] = map[i] << 8;
     }
     struct part part = { 0 };
     for (int y = 0; y < (int)lines; y++) {
@@ -800,6 +801,8 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             memcpy(q, p, (unsigned)t.w);
         else if (b->bpp == 8 && t.bpp < 8)
             pack_row(q, t.bpp, p, t.w, map);
+        else if (b->bpp == 8 && t.bpp > 8)
+            map_row_wide(q, t.bpp, p, t.w, map, up);
         else if (b->bpp <= 8 || !direct_row(&t, q, b, p, t.w))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);

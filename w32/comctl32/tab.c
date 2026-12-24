@@ -64,15 +64,16 @@ static LRESULT tnotify(HWND h, UINT code, NMHDR *nm)
     return GetParent(h) ? cc_notify(h, code, nm) : 0;
 }
 
+/* the width of a label as it is drawn: without the ampersands along the top
+ * and the bottom, with them at the sides */
 static int text_w(HWND h, struct tab *t, const char *s)
 {
     if (!s || !*s)
         return 0;
     HDC dc = GetDC(h);
     HGDIOBJ o = SelectObject(dc, t->font ? t->font : cc_font());
-    /* without the ampersands, as it is drawn */
     RECT sz = { 0, 0, 0, 0 };
-    DrawTextA(dc, s, -1, &sz, DT_CALCRECT | DT_SINGLELINE);
+    DrawTextA(dc, s, -1, &sz, DT_CALCRECT | DT_SINGLELINE | (GetWindowLongA(h, GWL_STYLE) & TCS_VERTICAL ? DT_NOPREFIX : 0));
     SelectObject(dc, o);
     ReleaseDC(h, dc);
     return sz.right;
@@ -419,11 +420,32 @@ static void tab_edges(HDC dc, const RECT *r, int s)
         line(dc, r->right - 2, r->bottom - 2, r->right - 1, r->bottom - 1, COLOR_3DDKSHADOW);
 }
 
-/* The text of a tab at the side, turned to run upwards at the left and
- * downwards at the right: drawn on a small bitmap first, as only outlines
- * could be turned by the font. (x, y) is where its start goes, and the
- * window's font is in dc. */
-static void turned_text(HDC dc, int s, int x, int y, int w, int high, const char *text, const RECT *clip, COLORREF color)
+/* the font of dc turned to run upwards at the left and downwards at the
+ * right, or NULL: one that has only bitmaps stays upright */
+static HFONT turned_font(HDC dc, int s)
+{
+    LOGFONTA lf;
+    if (!GetObjectA(GetCurrentObject(dc, OBJ_FONT), sizeof lf, &lf))
+        return NULL;
+    lf.lfEscapement = lf.lfOrientation = s == SIDE_LEFT ? 900 : 2700;
+    HFONT f = CreateFontIndirectA(&lf);
+    if (!f)
+        return NULL;
+    static const MAT2 one = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    GLYPHMETRICS g;
+    HGDIOBJ o = SelectObject(dc, f);
+    int turns = GetGlyphOutlineA(dc, 'x', GGO_METRICS, &g, 0, NULL, &one) != GDI_ERROR && g.gmCellIncY;
+    SelectObject(dc, o);
+    if (turns)
+        return f;
+    DeleteObject(f);
+    return NULL;
+}
+
+/* The same with a font that does not turn: the text is drawn upright on a
+ * small bitmap first. (x, y) is where its start goes, and the window's font
+ * is in dc. */
+static void turned_picture(HDC dc, int s, int x, int y, int w, int high, const char *text, const RECT *clip)
 {
     struct { BITMAPINFOHEADER h; RGBQUAD c[2]; } bi;
     unsigned char *bits = NULL;
@@ -439,10 +461,11 @@ static void turned_text(HDC dc, int s, int x, int y, int w, int high, const char
         HGDIOBJ old = SelectObject(mem, bm), of = SelectObject(mem, GetCurrentObject(dc, OBJ_FONT));
         RECT r = { 0, 0, w, high };
         int line = (w + 31) / 32 * 4;
+        COLORREF color = GetTextColor(dc);
         PatBlt(mem, 0, 0, w, high, WHITENESS);
         SetTextColor(mem, RGB(0, 0, 0));
         SetBkMode(mem, TRANSPARENT);
-        DrawTextA(mem, text, -1, &r, DT_LEFT | DT_SINGLELINE);
+        ExtTextOutA(mem, 0, 0, ETO_CLIPPED, &r, text, lstrlenA(text), NULL);
         GdiFlush();
         for (int j = 0; j < high; j++)
             for (int i = 0; i < w; i++) {
@@ -458,6 +481,19 @@ static void turned_text(HDC dc, int s, int x, int y, int w, int high, const char
     }
     if (mem)
         DeleteDC(mem);
+}
+
+/* How far from the outer edge r of a tab at the side something of this size
+ * goes. Not quite in the middle: one pixel nearer to the page in a tab,
+ * nearer to the edge in a button if the room left is even, and a pressed
+ * button moves it away from the edge at either side (r has moved to the
+ * right by one). */
+static int side_off(const RECT *r, int size, DWORD st, int sel)
+{
+    int room = r->right - r->left - size;
+    if (!(st & TCS_BUTTONS))
+        return room / 2 + 1;
+    return (room >= 6 ? (room - 1) / 2 : room >> 1) + (sel && side(st) == SIDE_RIGHT ? 2 : 0);
 }
 
 static void draw_item(HWND h, HDC dc, struct tab *t, int i, DWORD st)
@@ -534,19 +570,26 @@ static void draw_item(HWND h, HDC dc, struct tab *t, int i, DWORD st)
         int cx, cy, x, y;
         ImageList_GetIconSize(t->il, &cx, &cy);
         if (UPRIGHT(s)) {
-            x = (r.left + r.right - cx) / 2;
+            x = side_off(&r, cx, st, sel);
+            x = s == SIDE_LEFT ? r.left + x : r.right - x - cx;
             y = s == SIDE_LEFT ? base - pic - cy : r.top + pic;
         } else
             x = r.left + pic, y = (r.top + r.bottom - cy) / 2;
         ImageList_Draw(t->il, it->image, dc, x, y, ILD_TRANSPARENT);
     }
     if (it->text && UPRIGHT(s)) {
-        int ave, high = font_h(h, t, &ave), off = (r.right - r.left - high) / 2;
+        int ave, high = font_h(h, t, &ave), off = side_off(&r, high, st, sel);
         int x = s == SIDE_LEFT ? r.left + off : r.right - off, y = s == SIDE_LEFT ? base - text : r.top + text;
-        int d = !IsWindowEnabled(h);
-        if (d)
-            turned_text(dc, s, x + 1, y + 1, tw, high, it->text, &r, GetSysColor(COLOR_3DHILIGHT));
-        turned_text(dc, s, x, y, tw, high, it->text, &r, d ? GetSysColor(COLOR_GRAYTEXT) : GetTextColor(dc));
+        HFONT f = turned_font(dc, s);
+        if (f) {
+            HGDIOBJ o = SelectObject(dc, f);
+            int bk = SetBkMode(dc, TRANSPARENT);
+            ExtTextOutA(dc, x, y, ETO_CLIPPED, &r, it->text, lstrlenA(it->text), NULL);
+            SetBkMode(dc, bk);
+            SelectObject(dc, o);
+            DeleteObject(f);
+        } else
+            turned_picture(dc, s, x, y, tw, high, it->text, &r);
     } else if (it->text) {
         r.left += text;
         cc_text(dc, it->text, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE, !IsWindowEnabled(h));

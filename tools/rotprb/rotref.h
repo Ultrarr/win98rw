@@ -152,16 +152,54 @@ static const DWORD se[] = {
     0xab3b99bc, 0x386f12ad, 0x5cacf8ad, 0x29298072, 0x13d8e8e1, 0xc0d7e54c, 0x13d8e8e1, 0x9bd6809f,
     0x13d8e8e1, 0xf8e1e316, 0x13d8e8e1, 0x2d72aabb, 0x393bfed8, 0x6ab4643c, 0x0d20776a, 0x1ad4b618,
     0x0d20776a, 0x1ad4b618, 0x0d20776a, 0x1ad4b618, 0x0d20776a, 0x1ad4b618, 0x0d20776a, 0x1ad4b618,
-    0x0d20776a, 0x1ad4b618, 0x0d20776a, 0x1ad4b618, 0x6d25bdb0, 0x23b0bf2c, 0xc7872735, 0xdd4841ad,
-    0xcb5ca2ea, 0x07432341, 0xf2aba605, 0x335e6ca5, 0x6abc817f, 0xb3f1b849, 0xb2e76337, 0x8b70ed0e,
-    0xe9b56aaa, 0xb12c55b5, 0x2dab3d47, 0x6354fc01, 0x2af8f18e, 0xabc8efd9, 0xf9f6789a, 0xe8075b16,
-    0x45ae4285, 0xd0171862, 0x8bacff9e, 0x412bd8ca, 0x2aa19ccd, 0x7b2a0761, 0x3a01c011, 0xa9e4f9f9,
-    0x6c978d46, 0x2495757b, 0xa0a67c1b, 0xa4f4dce4, 0x76a5c6b7, 0x17abaff0, 0x9a3d60fd, 0xc6d020a2,
-    0x5224bb5f, 0xd171734f, 0x522f172d, 0xd85318ca, 0x1f07a6f9, 0xc2e8bac5, 0xa85ef492, 0xfe985c5e,
-    0x0a6165e9, 0x4cbfe3f7, 0xb576d30b, 0xfacfaa75, 0x110cfefb, 0xd03b7a95, 0xc7668583, 0xafd20a53,
-    0x0dd0d6b4, 0xecb271fd, 0x6a134685, 0x471ecb95, 0x38e6d703, 0x9146e0a6, 0xd1d50dcc, 0x5f58b248,
-    0xf2fd19d6, 0x98f88d64, 0x2fdd2ce8, 0x8f9facdb, 0xd0fdadcf, 0x3d7431b2, 0x8fab96f3, 0xb82f2ba1,
-    0x1324dfcf, 0x44f44a5e,
+    0x0d20776a, 0x1ad4b618, 0x0d20776a, 0x1ad4b618, 0x511f1961, 0x5b245581, 0x558260e6, 0x8a7a90c3,
+    0x996e0fe1, 0xeb463fb5, 0x75b50134, 0xd9e78230, 0x55f7eeb1, 0xa59f587b, 0x6c389325, 0x6cf279ca,
+    0x0640ff1e, 0xf476800d, 0x1904fc0d, 0x58928a14, 0x4dfe497c, 0xa0c0a43a, 0xd586ffb7, 0xae8baf00,
+    0x812aaae6, 0x77095a46, 0xe8caa039, 0x07c13835, 0xba34c15b, 0xfc388966, 0x8cc08a73, 0x567e9a2d,
+    0xcb6fd9cf, 0x7ab75941, 0x1ec5e485, 0x42734cea, 0x639d18ae, 0x6f6a8253, 0x8af0d819, 0x210276c0,
+    0x9a63fa65, 0xf2707b13, 0x4f60d7a8, 0x443d53d8, 0x297fce5d, 0x645b7c07, 0x30ee8f21, 0x6246c076,
+    0x25959140, 0x52a15d2c, 0x33974ed8, 0x12d2d6dd, 0x1b158d69, 0x1e8b2bd2, 0xb5c0e6a6, 0x811cc38c,
+    0xb4f5d8f5, 0x4ac09f1a, 0x58a87056, 0xd1049159, 0xf0dfb988, 0x6143955d, 0x6d66dd04, 0x13200919,
+    0xd0bb0c06, 0x14f6b256, 0xb1138789, 0x26acb2de, 0x54b90797, 0x4dbff8a4, 0xb9175362, 0x135e1454,
+    0xb50f690e, 0x1c2819d3, 0x60ab1e72, 0x38dd4845, 0xf247420f, 0x26da5b8b, 0x409943d3, 0xe674f1e3,
+    0x44f87fc2, 0x9b70fa10, 0x8cd2043c, 0xc60fd5c9, 0xab624927, 0xa7e2882d, 0x832061e4, 0xe8ba5e1b,
+    0xf247420f, 0x26da5b8b, 0x409943d3, 0xe674f1e3, 0x44f87fc2, 0x9b70fa10, 0x8cd2043c, 0xc60fd5c9,
+    0xab624927, 0xa7e2882d, 0x832061e4, 0xe8ba5e1b, 0x7171b87f, 0xbfbff214, 0x787e890f, 0x7e72a27c,
+    0x5e81fc50, 0x2606a295, 0xc6f18912, 0x4dd1cb81, 0xa855b750, 0x8cca0a64, 0x3c9619d7, 0x3ff74651,
+    0x09e434cd, 0x3c440e72, 0x141e85a1, 0x1b43070c, 0xf63eff3c, 0x914acae0, 0xe344379d, 0x01177183,
+    0xd801b657, 0xf8fcf738, 0x3a25ea14, 0x34c2e308, 0x22c76097, 0xe8848de7, 0x24072f26, 0x01acdba3,
+    0x6b7dfd8b, 0xa5a4e944, 0xc02f7d2d, 0x6a6c348b, 0xbe767224, 0xb1e23a11, 0x8e2902c2, 0xef94426c,
+    0x97fa4a6c, 0x0fcaf5bf, 0xff0099da, 0xb5fa42b9, 0x1e895bbc, 0xb76b17cc, 0xfce269d1, 0x9b251d96,
+    0x50889bb9, 0x0d42774c, 0x7ccf0cfc, 0x53996d3b, 0x018d2b71, 0x597f68e5, 0xbe5038c5, 0x3d446f3a,
+    0x6ae78d9c, 0x553e9dd7, 0x89c224fa, 0xfd313229, 0x63559b92, 0xe6c408cf, 0xd1fa76c0, 0x471ad774,
+    0x5e5a7a96, 0x014fc435, 0x602c9601, 0xc3ac6407, 0xe27cdd98, 0x5562b86c, 0x61071797, 0x2ee09532,
+    0x71f6b90d, 0x763c63af, 0x20c01089, 0x2a948e7b, 0xd945667a, 0x4a7baff8, 0x62835c3d, 0x91bdc907,
+    0x5254e49a, 0xbb3248a6, 0x65ae9959, 0x5b3e114a, 0xd43ead67, 0x0d42774c, 0xcccb9f62, 0xa0e6d186,
+    0x018d2b71, 0xb1644e3d, 0x4a5a58b8, 0xbea8961e, 0x90a4280a, 0x61bd6210, 0x155a4251, 0xe0e926ea,
+    0xc140bded, 0xe5487eed, 0xc500ed0f, 0x8bd6d2c0, 0x9562a9c5, 0x9d6cbd50, 0xacc08be5, 0x3e81e9d0,
+    0x27142dca, 0xc9afbc4b, 0x13bf207d, 0x4c68622d, 0xd0cf7635, 0xb2a9fb9b, 0x2d3e10ee, 0x9fa80f10,
+    0xda07a18e, 0xa9876753, 0x985b021b, 0x43118668, 0x363b691c, 0xe1fba4ac, 0x65ae9959, 0xec8c55b4,
+    0x677a0e00, 0x0d42774c, 0xe1509253, 0x4ba063ed, 0xd1f4d86c, 0x458f83f4, 0xe15e6bd2, 0xbea8961e,
+    0x7ef5ecb8, 0xb2cab772, 0x0fb4ac4b, 0x1986832a, 0x7d62deca, 0x80aed69c, 0xdb65ab41, 0x984b6647,
+    0x65ae9959, 0x18ee7c55, 0xa50cfe17, 0x0d42774c, 0xb29b6e05, 0x7a67f076, 0xd1f4d86c, 0x710cd97e,
+    0xbe5038c5, 0xbea8961e, 0x9f2ea818, 0xef94426c, 0x97fa4a6c, 0x2dd7ffba, 0xcdacc72e, 0xc6b28dec,
+    0x75368ba4, 0x5ab2b104, 0x05fc04c6, 0x233ef1b3, 0x14466e61, 0xcdca1d61, 0x048f6c6d, 0x6baf68ef,
+    0x018d2b71, 0x351663b2, 0xe0dd5c7b, 0x1b6d92d4, 0x9f2ea818, 0xef94426c, 0x97fa4a6c, 0x2dd7ffba,
+    0xcdacc72e, 0xc6b28dec, 0x75368ba4, 0x5ab2b104, 0x05fc04c6, 0x233ef1b3, 0x14466e61, 0xcdca1d61,
+    0x048f6c6d, 0x6baf68ef, 0x018d2b71, 0x351663b2, 0xe0dd5c7b, 0x1b6d92d4, 0xe7758ba2, 0xb70bb38a,
+    0x44145cb2, 0x0b14187e, 0x00dd433d, 0x4ab98cef, 0x51124e63, 0x45e6c47d, 0x4e20686c, 0x6eb8433a,
+    0xad2a886f, 0x294f62fa, 0xeb8c7d11, 0xb32b2ede, 0xd1c2d191, 0x7714cf91, 0x28340644, 0x2ba72049,
+    0xdb89cbce, 0x8133e198, 0xc2543770, 0xe3fb2a34, 0x95b1f4d3, 0x567e4983, 0x5761f003, 0x59055a60,
+    0xb6507c8d, 0xbc9ccbb0, 0x2bd96f74, 0xeb1be9cb, 0x8afa433a, 0x9ebfcb2e, 0xd78b8c13, 0x95de88e6,
+    0xf325e7ba, 0xc0b5422f, 0x6d25bdb0, 0x23b0bf2c, 0xc7872735, 0xdd4841ad, 0xcb5ca2ea, 0x07432341,
+    0xf2aba605, 0x335e6ca5, 0x6abc817f, 0xb3f1b849, 0xb2e76337, 0x8b70ed0e, 0xe9b56aaa, 0xb12c55b5,
+    0x2dab3d47, 0x6354fc01, 0x2af8f18e, 0xabc8efd9, 0xf9f6789a, 0xe8075b16, 0x45ae4285, 0xd0171862,
+    0x8bacff9e, 0x412bd8ca, 0x2aa19ccd, 0x7b2a0761, 0x3a01c011, 0xa9e4f9f9, 0x6c978d46, 0x2495757b,
+    0xa0a67c1b, 0xa4f4dce4, 0x76a5c6b7, 0x17abaff0, 0x9a3d60fd, 0xc6d020a2, 0x5224bb5f, 0xd171734f,
+    0x522f172d, 0xd85318ca, 0x1f07a6f9, 0xc2e8bac5, 0xa85ef492, 0xfe985c5e, 0x0a6165e9, 0x4cbfe3f7,
+    0xb576d30b, 0xfacfaa75, 0x110cfefb, 0xd03b7a95, 0xc7668583, 0xafd20a53, 0x0dd0d6b4, 0xecb271fd,
+    0x6a134685, 0x471ecb95, 0x38e6d703, 0x9146e0a6, 0xd1d50dcc, 0x5f58b248, 0xf2fd19d6, 0x98f88d64,
+    0x2fdd2ce8, 0x8f9facdb, 0xd0fdadcf, 0x3d7431b2, 0x8fab96f3, 0xb82f2ba1, 0x1324dfcf, 0x44f44a5e,
 };
 /* and those of win98rw where it still differs */
 static const struct { int i; DWORD crc; } ours[] = {
@@ -280,9 +318,8 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 291, 0x78cefd01 },  /* width0--32x9-1 */
     { 292, 0xc966847c },  /* width0--32x9-2 */
     { 293, 0xb5cc728b },  /* width0--32x9-3 */
-    { 295, 0xee7b3a79 },  /* width0-24x24-1 */
     { 296, 0x486b460c },  /* width0-24x24-2 */
-    { 297, 0xdc8f98fb },  /* width0-24x24-3 */
+    { 297, 0xff708c09 },  /* width0-24x24-3 */
     { 302, 0x8131c391 },  /* style450--13-b */
     { 303, 0x5e5531a4 },  /* style450--20-b */
     { 304, 0x4c4151f3 },  /* style450-36-b */
@@ -325,9 +362,9 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 361, 0x9c8822f7 },  /* width450--32x9-2 */
     { 362, 0x32231cf1 },  /* width450--32x9-3 */
     { 363, 0x852cd13b },  /* width450-24x24-0 */
-    { 364, 0x97f4fc48 },  /* width450-24x24-1 */
+    { 364, 0x1d15c469 },  /* width450-24x24-1 */
     { 365, 0xd0fae736 },  /* width450-24x24-2 */
-    { 366, 0x058f22b2 },  /* width450-24x24-3 */
+    { 366, 0xed2191c2 },  /* width450-24x24-3 */
     { 367, 0xe594a1c5 },  /* width450--12x12-0 */
     { 368, 0xc69d5b8b },  /* width450--12x12-1 */
     { 369, 0x1f9c03b5 },  /* width450--12x12-2 */
@@ -355,9 +392,9 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 430, 0x69d37d8e },  /* width900--32x9-2 */
     { 431, 0xe8b05585 },  /* width900--32x9-3 */
     { 432, 0x91d40ed4 },  /* width900-24x24-0 */
-    { 433, 0x6f4e50a8 },  /* width900-24x24-1 */
+    { 433, 0x86344cb7 },  /* width900-24x24-1 */
     { 434, 0x3848cd02 },  /* width900-24x24-2 */
-    { 435, 0x4786ff67 },  /* width900-24x24-3 */
+    { 435, 0x13835856 },  /* width900-24x24-3 */
     { 437, 0x67e4f536 },  /* width900--12x12-1 */
     { 439, 0x1f9cf70d },  /* width900--12x12-3 */
     { 440, 0xdbd323bf },  /* style1230--13-b */
@@ -380,8 +417,8 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 496, 0x5d8a02f5 },  /* width1230--20x30-3 */
     { 498, 0x59f2cae6 },  /* width1230--32x9-1 */
     { 500, 0xcb3b51c5 },  /* width1230--32x9-3 */
-    { 502, 0xace63631 },  /* width1230-24x24-1 */
-    { 504, 0x1237574f },  /* width1230-24x24-3 */
+    { 502, 0x037b07f9 },  /* width1230-24x24-1 */
+    { 504, 0xb788a28b },  /* width1230-24x24-3 */
     { 506, 0xcb91623e },  /* width1230--12x12-1 */
     { 508, 0xb7a988fe },  /* width1230--12x12-3 */
     { 511, 0xebe336cc },  /* style1800-36-b */
@@ -394,8 +431,6 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 556, 0x665008b0 },  /* width1800--20x6-2 */
     { 565, 0xe8aa8e16 },  /* width1800--20x30-3 */
     { 570, 0x77809bfc },  /* width1800-24x24-0 */
-    { 571, 0x647d481a },  /* width1800-24x24-1 */
-    { 573, 0x4c5a4649 },  /* width1800-24x24-3 */
     { 578, 0xc258e16f },  /* style2700--13-b */
     { 579, 0x69e82128 },  /* style2700--20-b */
     { 580, 0x41577ae1 },  /* style2700-36-b */
@@ -416,8 +451,8 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 636, 0x760aaeee },  /* width2700--32x9-1 */
     { 638, 0x811bb3e2 },  /* width2700--32x9-3 */
     { 639, 0x02254726 },  /* width2700-24x24-0 */
-    { 640, 0x896ed817 },  /* width2700-24x24-1 */
-    { 642, 0xc22602cd },  /* width2700-24x24-3 */
+    { 640, 0xc3df99b3 },  /* width2700-24x24-1 */
+    { 642, 0x36af586a },  /* width2700-24x24-3 */
     { 644, 0x5be26447 },  /* width2700--12x12-1 */
     { 646, 0xc9cc1d23 },  /* width2700--12x12-3 */
     { 647, 0x6fc77182 },  /* style3300--13-b */
@@ -455,18 +490,16 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 703, 0x529b1902 },  /* width3300--20x30-3 */
     { 705, 0xffa0d492 },  /* width3300--32x9-1 */
     { 707, 0x90da0f02 },  /* width3300--32x9-3 */
-    { 709, 0xd0ab8688 },  /* width3300-24x24-1 */
-    { 711, 0xb1d9b028 },  /* width3300-24x24-3 */
+    { 709, 0xc1fccab0 },  /* width3300-24x24-1 */
+    { 711, 0x2ad5c276 },  /* width3300-24x24-3 */
     { 712, 0x7f38e9b1 },  /* width3300--12x12-0 */
     { 713, 0x61460d96 },  /* width3300--12x12-1 */
     { 714, 0x484d6967 },  /* width3300--12x12-2 */
     { 715, 0x7a2e8539 },  /* width3300--12x12-3 */
-    { 746, 0x31bb87dc },  /* left0-0 */
     { 765, 0x75200500 },  /* call0-1-0 */
     { 768, 0x7c01f6a1 },  /* call0-1-3 */
     { 769, 0x2099d017 },  /* call0-1-4 */
     { 770, 0xe10d375b },  /* call0-1-5 */
-    { 777, 0xa3ac2f98 },  /* left0-1 */
     { 796, 0xc3cea2ad },  /* call450-0-0 */
     { 797, 0x261c1b90 },  /* call450-0-1 */
     { 798, 0xb21a708c },  /* call450-0-2 */
@@ -491,23 +524,49 @@ static const struct { int i; DWORD crc; } ours[] = {
     { 1078, 0x27370f97 },  /* call2700-1-3 */
     { 1079, 0xfd2a9f60 },  /* call2700-1-4 */
     { 1080, 0xc0b3a0b6 },  /* call2700-1-5 */
-    { 1185, 0x6d0ad6d7 },  /* map5-0 */
-    { 1187, 0xb3e0741c },  /* map5-900 */
-    { 1188, 0xd7336870 },  /* map5-1230 */
-    { 1189, 0x387945b9 },  /* map5-1800 */
-    { 1190, 0x32423dda },  /* map5-2700 */
-    { 1191, 0x9fd8b060 },  /* map5-3300 */
-    { 1192, 0x6fadfe75 },  /* emf-0 */
-    { 1194, 0x7ad6e819 },  /* emf-450 */
-    { 1204, 0x3b059061 },  /* emf-3300 */
     { 1205, 0x0a7aa1d8 },  /* wmf-3300 */
-    { 1227, 0x26d38a69 },  /* bpp1-1230-1 */
-    { 1240, 0x712bac99 },  /* bpp4-1230-0 */
-    { 1241, 0x20d0e497 },  /* bpp4-1230-1 */
-    { 1254, 0x678f705f },  /* bpp16-1230-0 */
-    { 1255, 0x2f31ecd4 },  /* bpp16-1230-1 */
-    { 1268, 0x79472e9f },  /* bpp24-1230-0 */
-    { 1269, 0x7585505c },  /* bpp24-1230-1 */
-    { 1282, 0xa9c82de7 },  /* bpp32-1230-0 */
-    { 1283, 0x692c0f08 },  /* bpp32-1230-1 */
+    { 1226, 0xd2641f3e },  /* scale0--10-2 */
+    { 1228, 0x81b75dde },  /* scale0-31-2 */
+    { 1238, 0x63be9453 },  /* scale1--10-2 */
+    { 1240, 0x556a1989 },  /* scale1-31-2 */
+    { 1250, 0xb914fa8f },  /* scale2--10-2 */
+    { 1252, 0xb7ddabc1 },  /* scale2-31-2 */
+    { 1262, 0x973f912b },  /* scale3--10-2 */
+    { 1264, 0xf1d5222f },  /* scale3-31-2 */
+    { 1274, 0xff796e5c },  /* scale4--10-2 */
+    { 1276, 0x249f0ae7 },  /* scale4-31-2 */
+    { 1286, 0x1ec64d68 },  /* scale5--10-2 */
+    { 1288, 0x614fda61 },  /* scale5-31-2 */
+    { 1298, 0x2b031a36 },  /* scale6--10-2 */
+    { 1300, 0x7f22fa48 },  /* scale6-31-2 */
+    { 1310, 0x2b031a36 },  /* scale7--10-2 */
+    { 1312, 0x7f22fa48 },  /* scale7-31-2 */
+    { 1324, 0x6a3b061f },  /* scale8-31-2 */
+    { 1334, 0xac2812a4 },  /* scale9--10-2 */
+    { 1335, 0x7f295767 },  /* scale9--23-2 */
+    { 1336, 0x1a6f0718 },  /* scale9-31-2 */
+    { 1338, 0xb80bf7da },  /* scale9--23-3 */
+    { 1387, 0xb2cab772 },  /* replay2-0-1 */
+    { 1390, 0x7d62deca },  /* replay2-1-1 */
+    { 1393, 0xe7c96ecb },  /* replay2-2-1 */
+    { 1396, 0xa50cfe17 },  /* replay2-3-1 */
+    { 1399, 0x7a67f076 },  /* replay2-4-1 */
+    { 1402, 0xbe5038c5 },  /* replay2-5-1 */
+    { 1405, 0x363e1233 },  /* replay3-0-1 */
+    { 1409, 0x27a2f29b },  /* replay3-1-2 */
+    { 1411, 0x71d792fb },  /* replay3-2-1 */
+    { 1412, 0x30ad0639 },  /* replay3-2-2 */
+    { 1414, 0x2b42a89b },  /* replay3-3-1 */
+    { 1417, 0xf232934d },  /* replay3-4-1 */
+    { 1424, 0xde8352f4 },  /* replay4-0-2 */
+    { 1427, 0x91bdc907 },  /* replay4-1-2 */
+    { 1537, 0x26d38a69 },  /* bpp1-1230-1 */
+    { 1550, 0x712bac99 },  /* bpp4-1230-0 */
+    { 1551, 0x20d0e497 },  /* bpp4-1230-1 */
+    { 1564, 0x678f705f },  /* bpp16-1230-0 */
+    { 1565, 0x2f31ecd4 },  /* bpp16-1230-1 */
+    { 1578, 0x79472e9f },  /* bpp24-1230-0 */
+    { 1579, 0x7585505c },  /* bpp24-1230-1 */
+    { 1592, 0xa9c82de7 },  /* bpp32-1230-0 */
+    { 1593, 0x692c0f08 },  /* bpp32-1230-1 */
 };
