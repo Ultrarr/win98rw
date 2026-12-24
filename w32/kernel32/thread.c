@@ -1677,9 +1677,9 @@ void k32_files_changed(const char *path)
 
 EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)
 {
-    (void)acc; (void)inh;
-    struct proc *to = proc_of_h(tp);
-    if (!to || !proc_of_h(sp))
+    (void)acc;
+    struct proc *to = proc_of_h(tp), *from = proc_of_h(sp);
+    if (!to || !from)
         return FALSE;
     HANDLE n;
     if (src == PSEUDO_THREAD) {         /* a real handle for the pseudo one */
@@ -1695,10 +1695,11 @@ EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE ds
         n = h_dup(src, to);
     if (!n || n == INVALID_HANDLE_VALUE)
         return fail(ERROR_INVALID_HANDLE);
+    h_at(n)->inherit = inh != 0;
     if (dst)
         *dst = n;
     if (opt & DUPLICATE_CLOSE_SOURCE)
-        CloseHandle(src);
+        handle_close_by(from, src);
     return TRUE;
 }
 

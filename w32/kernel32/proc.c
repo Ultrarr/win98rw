@@ -806,7 +806,7 @@ EXPORT BOOL WINAPI W98RW_StartUse(DWORD flag, DWORD v[2])
     return TRUE;
 }
 
-struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, const STARTUPINFOA *si)
+struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, const STARTUPINFOA *si, BOOL inherit)
 {
     if (!have_vendor)
         return fail_null(ERROR_NOT_SUPPORTED);
@@ -883,12 +883,13 @@ struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, con
         n = sizeof p->cmdline - 1;
     memcpy(p->cmdline, cmd, n);
     p->cmdline[n] = 0;
-    struct thread *t = thread_new(p);
+    struct thread *t = !inherit || heirs_new(p) ? thread_new(p) : NULL;
     u32 *sp = p->kstack + sizeof p->kstack / 4;
     *--sp = 0;                          /* child_boot's return address */
     if (!t || !thread_start(t, child_boot, sp, as)) {
         if (t)
             thread_drop(t);
+        heirs_end(p);
         k32_vcall1(W98RW_AS_FREE, as);
         spawn_free(p);
         p->state = P_FREE;
