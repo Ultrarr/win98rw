@@ -66,9 +66,9 @@ void ifs_owner(u32 h, int who);
 u64 isodisk_sectors(u32 i);
 int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write);
 int isodisk_probe(u32 i, u32 lba, u32 n);   /* kio.c's probe: 1 if a slot has them, else noted */
-int isodisk_held(u32 i, u32 s, u32 n, u8 *buf);     /* kfs.c: 1 if the cache has these sectors; into buf, or NULL */
-int isodisk_fetch(u32 i, u32 s, u32 more);  /* kfs.c: sector s into the cache, with up to more after it: 0 or -1 */
-void isodisk_gone(u32 i);           /* kfs.c: the cache forgets it */
+int isodisk_held(u32 i, u32 s, u32 n, u8 *buf);     /* kfsvol.c: 1 if the cache has these sectors; into buf, or NULL */
+int isodisk_fetch(u32 i, u32 s, u32 more);  /* kfsvol.c: sector s into the cache, with up to more after it: 0 or -1 */
+void isodisk_gone(u32 i);           /* kfsvol.c: the cache forgets it */
 int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size);       /* where file fh's data are: 0 or -1 */
 void *ifs_cd_file(u32 h, u32 *dev, u32 *lba, u32 *size);    /* where handle h's file is: its volume, held; or NULL */
 void ifs_vol_put(void *v);

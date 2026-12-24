@@ -54,7 +54,7 @@ static int rd(int drive, u32 lba)
     if (!dos(&r))
         return 1;
     /* a drive the kernel serves is a redirected drive to DOS, which does
-     * not read its sectors: INT 25h does, from the kernel's cache (kfs.c) */
+     * not read its sectors: INT 25h does, from the kernel's cache (kfslock.c) */
     if (!(kio_drives(0) >> drive & 1))
         return 0;
     struct rm a = { 0 };

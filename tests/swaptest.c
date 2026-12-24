@@ -6,7 +6,7 @@
  *     into every page and reads it all back, twice;
  *   - a file is written from memory that was paged out and read back into
  *     memory that was paged out (the kernel's disk transfers into a
- *     program's buffer: kfs.c disk_rw);
+ *     program's buffer: kfsvol.c disk_rw);
  *   - more than the swap file holds is committed: the file grows (the
  *     setting SWAPGROW, on by default) and every page is right, the new
  *     part of the file too;

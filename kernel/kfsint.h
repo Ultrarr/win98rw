@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Shared by the parts of the kernel's own disks: kfs.c (nodes, file data,
+ * operations), kfsvol.c, kfsdos.c, kfslock.c, kfsw32.c. */
+#pragma once
+#include "kernel.h"
+#include "kfs.h"
+#include "bootinfo.h"
+
+#define LIN(seg, off) (((u32)(u16)(seg) << 4) + (u16)(off))
+static inline uptr V(u32 a) { LAUNDER(a); return a; }   /* V86 memory of the running VM */
+
+/* One node for each open file, whoever opened it: DOS (an SFT entry points
+ * to it) or Win32 (a kernel handle does). */
+#define MAX_NODES 128
+#define NODE_RUNS 6                 /* runs of consecutive clusters a node remembers */
+#define F_DIRTY 1                   /* the directory entry must be written */
+#define F_STAMP 2                   /* date and time set by the program */
+#define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
+#define F_IMAGE 8                   /* a program's image is paged from it (fmap.c): not written while it is */
+#define F_MAPPED 16                 /* pages come from it (fmap.c): a change is told */
+#define F_WROTE 64                  /* changed since it was opened (removable disks: written out at the last close) */
+#define F_HELD 32                   /* its directory sector is held in the cache (node_hold) */
+struct fnode {
+    u8 used, vol, attr, flags;
+    u16 refs;
+    u16 date, time;
+    struct dpos pos;
+    /* its opens by DOS and Win32 programs: with read and with write access,
+     * and those that keep others from reading and from writing it */
+    u16 rd, wr, nord, nowr;
+    u8 created;                     /* the attributes of a file that Win32 has created again: 80h | them (op_open) */
+    u32 first, size;
+    u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
+    u32 nrun;                       /* runs of the chain seen so far (node_clus) */
+    struct crun { u32 k, c, n; } run[NODE_RUNS];   /* clusters k..k+n-1 are c..c+n-1 */
+};
+
+struct target {
+    struct vol *v;
+    u32 vi, dir;                    /* the directory the last component is in */
+    struct path p;
+    const u8 *name;                 /* the last component (NULL: the root) */
+    int root;                       /* the directory of a SUBST drive: a root all the same */
+};
+
+#define SDA_DTA 0x0C
+#define SDA_FN1 0x9E
+#define SDA_FN2 0x11E
+#define SDA_SDB 0x19E
+#define SDA_DIRENT 0x1B3
+#define SDA_SATTR 0x24D
+#define SDA_EXT_ACTION 0x2DD
+#define SDA_EXT_ATTR 0x2DF
+#define SDA_EXT_MODE 0x2E1
+#define SFT_MAGIC 0x464B            /* "KF" at SFT+09h: the node index is at +07h */
+#define SDB_MAGIC 0x4B46
+
+static inline u32 sda(void) { return LIN(boot.sda_seg, boot.sda_off); }
+
+/* kfs.c */
+extern struct fnode nodes[MAX_NODES];
+extern int nodes_dirty;                     /* a node may have F_DIRTY: kfs_timer looks */
+extern u32 nodes_top;                       /* no node at or past it has been used */
+struct fnode *node_find(u32 vi, const struct dpos *p);
+void share_count(struct fnode *f, u32 mode, int by);
+int node_hold(struct fnode *f);
+int node_sync(struct fnode *f);
+void node_put(struct fnode *f);
+u32 sync_all(void);
+u32 flush_all(void);
+int write_paced(u32 n);
+int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done);
+#define OPEN_SHARED 0x10000
+#define OPEN_W32 0x20000
+int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname *ln, struct fnode **out, u32 *taken);
+int op_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);
+void write_ahead(struct fnode *f, u32 pos, u32 n);
+int write_cached(struct fnode *f, u32 pos, u32 n);
+int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done);
+int node_truncate(struct fnode *f, u32 size);
+int vol_open_files(u32 i);                  /* a file of volume i is open */
+int resolve(const char *full, struct target *t, int wild);
+int path_device(const char *full);
+void probe_path(const char *full, int wild, u8 attr);
+void probe_next(struct vol *v, u32 dir, u32 idx, const u8 *pat, u8 attr);
+void probe_read(struct fnode *f, u32 pos, u32 n);
+int op_getattr(const char *full, struct dirent *e);
+int op_setattr(const char *full, u8 attr);
+int op_delete(const char *full);
+int op_mkdir(const char *full, int make, const struct lname *ln);
+int op_isdir(const char *full);
+int op_rename(const char *from, const char *to, const struct lname *ln, int w32);
+void op_space(struct vol *v, u32 *spc, u32 *total, u32 *freec);
+
+/* kfsvol.c */
+extern u8 drv_vol[26];                      /* drive -> vols index + 1 */
+u32 disk_bios(u32 dev);
+extern u32 kfs_on;                          /* the kernel serves drives */
+extern u32 cds_lin;                         /* DOS's current directory structures, linear, */
+extern u32 ncds;                            /* and how many there are */
+
+/* mscdex.c */
+int mscdex(struct regs *r);
+
+/* kfslock.c */
+extern u32 remounts;                        /* volumes waiting for DOS to let go */
+u32 dget(u32 lin, u32 n);                   /* n bytes of DOS's memory, the HMA included */
+u32 lol(void);                              /* DOS's list of lists, linear */
+void kfs_disk_hooks(void);                  /* INT 13h, 25h and 26h: ours first */
