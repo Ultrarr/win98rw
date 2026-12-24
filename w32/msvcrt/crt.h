@@ -355,6 +355,8 @@ char *CDECL _strdate(char *);
 char *CDECL _strtime(char *);
 char *CDECL setlocale(int, const char *);
 char *CDECL getenv(const char *);
+void CDECL _tzset(void);
+extern char *_tzname[2];
 int CDECL _putenv(const char *);
 extern char **_environ;
 extern char *_acmdln, *_pgmptr;

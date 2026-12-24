@@ -1224,31 +1224,35 @@ static HRESULT WINAPI d3drm_frame1_InverseTransform(IDirect3DRMFrame *iface, D3D
     return d3drm_frame3_InverseTransform(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, d, s);
 }
 
-static HRESULT WINAPI d3drm_frame3_Load(IDirect3DRMFrame3 *iface, void *filename,
-        void *name, D3DRMLOADOPTIONS flags, D3DRMLOADTEXTURE3CALLBACK cb, void *ctx)
+static HRESULT frame_load(struct d3drm_frame *frame, void *filename, D3DRMLOADOPTIONS flags,
+        D3DRMLOADTEXTURECALLBACK cb, void *ctx, BOOL perspective)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
     IDirect3DRM3 *d3drm3;
     HRESULT hr;
     if (FAILED(hr = IDirect3DRM_QueryInterface(frame->d3drm, &IID_IDirect3DRM3, (void **)&d3drm3)))
         return hr;
-    hr = IDirect3DRM3_Load(d3drm3, filename, name, NULL, 0, flags, NULL, NULL, (D3DRMLOADTEXTURECALLBACK)cb, ctx, iface);
+    hr = d3drm_load(d3drm3, filename, NULL, 0, flags, NULL, NULL, cb, ctx, &frame->IDirect3DRMFrame3_iface,
+            perspective);
     IDirect3DRM3_Release(d3drm3);
     return hr;
+}
+
+static HRESULT WINAPI d3drm_frame3_Load(IDirect3DRMFrame3 *iface, void *filename,
+        void *name, D3DRMLOADOPTIONS flags, D3DRMLOADTEXTURE3CALLBACK cb, void *ctx)
+{
+    return frame_load(impl_from_IDirect3DRMFrame3(iface), filename, flags, (D3DRMLOADTEXTURECALLBACK)cb, ctx, TRUE);
 }
 
 static HRESULT WINAPI d3drm_frame2_Load(IDirect3DRMFrame2 *iface, void *filename, void *name, D3DRMLOADOPTIONS flags,
         D3DRMLOADTEXTURECALLBACK cb, void *ctx)
 {
-    return d3drm_frame3_Load(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, filename, name, flags,
-            (D3DRMLOADTEXTURE3CALLBACK)cb, ctx);
+    return frame_load(impl_from_IDirect3DRMFrame2(iface), filename, flags, cb, ctx, FALSE);
 }
 
 static HRESULT WINAPI d3drm_frame1_Load(IDirect3DRMFrame *iface, void *filename, void *name, D3DRMLOADOPTIONS flags,
         D3DRMLOADTEXTURECALLBACK cb, void *ctx)
 {
-    return d3drm_frame3_Load(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, filename, name, flags,
-            (D3DRMLOADTEXTURE3CALLBACK)cb, ctx);
+    return frame_load(impl_from_IDirect3DRMFrame(iface), filename, flags, cb, ctx, FALSE);
 }
 
 static HRESULT WINAPI d3drm_frame3_LookAt(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 *target,

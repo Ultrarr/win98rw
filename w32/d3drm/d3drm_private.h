@@ -440,6 +440,9 @@ HRESULT d3drm_viewport_inverse_transform(struct d3drm_viewport *viewport, D3DVEC
 void d3drm_add_device(IDirect3DRM *d3drm, struct d3drm_device *device);
 void d3drm_remove_device(IDirect3DRM *d3drm, struct d3drm_device *device);
 HRESULT d3drm_tick(IDirect3DRM *d3drm, D3DVALUE delta);
+HRESULT d3drm_load(IDirect3DRM3 *iface, void *source, IID **iids, DWORD iid_count, D3DRMLOADOPTIONS flags,
+        D3DRMLOADCALLBACK load_cb, void *load_ctx, D3DRMLOADTEXTURECALLBACK load_tex_cb, void *load_tex_ctx,
+        IDirect3DRMFrame3 *parent_frame, BOOL perspective);
 /* win98rw: pick.c */
 IDirect3DRMFrameArray *d3drm_frame_array_new(unsigned int count, IDirect3DRMFrame3 **frames);
 HRESULT d3drm_viewport_pick(struct d3drm_viewport *viewport, LONG x, LONG y, IDirect3DRMPickedArray **visuals);

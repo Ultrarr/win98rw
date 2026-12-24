@@ -326,8 +326,9 @@ AH=11h and the CDS):
   INT 2Fh with AH=11h for every file operation on that drive, in every
   VM; the kernel answers them in its INT 2Fh hook.
 - Functions served: 01h rmdir, 03h mkdir, 05h chdir (does it exist),
-  06h close, 07h commit, 08h read, 09h write, 0Ah/0Bh lock and unlock
-  (accepted: our choice, there are no range locks), 0Ch free
+  06h close, 07h commit, 08h read, 09h write, 0Ah lock and unlock bytes
+  (BL = 0 or 1, DS:DX -> offset and length;
+  [Locked byte ranges](#locked-byte-ranges)), 0Ch free
   space, 0Eh set attributes, 0Fh get attributes, 11h rename, 13h delete,
   16h open, 17h create, 1Bh find first, 1Ch find next, 20h flush all
   (INT 21h AH=0Dh), 21h seek from the end, 2Eh extended open (FreeDOS
@@ -386,6 +387,37 @@ AH=11h and the CDS):
   CX=0866h and 6900h (serial number, label, type), 6901h (refused),
   7303h (free space with the real clusters of FAT32), 32h
   (the DPB DOS keeps), and the volume locks (section 7).
+
+### Locked byte ranges
+
+`LockFile` and INT 21h AH=5Ch (`kfsrange.c`). SE's rules, measured with
+APIPROBE's group `locks`, are in
+[win32.md](../testing/win32.md#locked-byte-ranges). Our choices:
+
+- The file's node has the list of its ranges, so Win32 programs, DOS
+  programs and views of the file meet there. Without ranges a read or a
+  write only tests that the list is empty.
+- A range belongs to an open and a program. The open is the kernel's or
+  IFSMgr's handle, or the linear address of DOS's SFT entry; the program
+  is a Win32 process's address space or a DOS VM. A process that inherited
+  the handle is therefore another program for the ranges.
+- They go with the last handle to the open, with the last handle one
+  process has to it (KERNEL32 looks when the close says that ranges are
+  left), with the process and with the DOS VM.
+- KERNEL32 asks once about the whole of a transfer over 32 KiB before its
+  first part, so that a refused one moves nothing.
+- `fmap.c` does not read a page that has a locked byte: the program gets
+  an in-page error, as on SE.
+- When DOS is refused, the redirector writes the extended error into DOS's
+  data area (offset 3 the locus, 4 the code, 6 the action, 7 the class);
+  FreeDOS keeps a code it finds there.
+- FAT drives that IOS serves ([fatfsd.md](fatfsd.md)) have the same nodes
+  and ranges. A CD takes every lock and refuses nothing, as on SE. So does
+  a drive of any other FSD: IFSMgr's lock services and the FSD's own lock
+  function are not called.
+- KERNEL32 has one table of handles for all processes. A process that
+  closes a file handle it inherited loses its ranges; its parent's handle
+  stays open.
 
 ## 6. Sectors: INT 13h, 25h and 26h
 
@@ -454,7 +486,7 @@ the collision when its installer removed a file before copying a new one.
 |---|---|
 | 420h | EBX = the drives served (bit 0 = A:), ECX = those with a removable medium |
 | 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes, EDI -> a long name or 0; EBX = handle, ECX = 1 opened, 2 created, 3 truncated. With a long name (a word count, then up to 255 UCS-2 characters) the action must create, the last component of ESI is the basis of the 8.3 name, and the file is created under the long name |
-| 422h | close EBX |
+| 422h | close EBX; ECX = 1 if others have the handle still and its file has locked ranges |
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
 | 424h | write the same way; ECX = 0 sets the end of the file at the position. With KIO_MAYWAIT the call may wait for room in the cache first (section 10), EDI = 0 at the first call |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
@@ -468,6 +500,7 @@ the collision when its installer removed a file before copying a new one.
 | 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). With KIO_MAYWAIT the caller waits outside the kernel (section 10): ECX = 0 at the first call, the kernel keeps its place there. A failed FLUSH CACHE counts as a transfer failure. KERNEL32 propagates the error to FlushFileBuffers. |
 | 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |
 | 42Fh | EBX handle: one more reference (DuplicateHandle; the position is shared, as with INT 21h AH=45h) |
+| 481h | [locked byte ranges](#locked-byte-ranges): EBX handle, ECX 0 lock or 1 unlock EDI bytes from ESI on, 2 or 3 may EDI bytes be read or written at the handle's position, 4 the process with the address space ESI has closed its last handle to it, 5 that process ended (no handle). Error 21h: locked, or not a range one has |
 
 - A failed extension can have an accepted prefix. KFS retains its
   length for the directory update and releases clusters reserved past

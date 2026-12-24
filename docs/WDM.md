@@ -25,7 +25,8 @@ and no boot time. On a 486 with 20 MB of RAM that matters.
 3. `NTKERN.VXD` is a loader of PE images for ring 0. It maps
    `NTOSKRNL.EXE` and `HAL.DLL`, then each device's driver (`NTMPDriver`
    in the driver key), with relocations and imports. Then it calls
-   `W98NtkInit` in `NTOSKRNL.EXE`.
+   `W98NtkInit` in `NTOSKRNL.EXE`. A driver with an import that is
+   missing goes again, with the modules that were loaded only for it.
 4. `NTOSKRNL.EXE` calls the driver's `DriverEntry` and `AddDevice`, then
    sends `IRP_MN_START_DEVICE` with the device's resources.
 
@@ -251,7 +252,9 @@ The driver checks for itself:
 - resources, registers and the device's factorial;
 - the device's interrupt with its DPC;
 - bus-master DMA both ways through a common buffer;
-- a timer, a system thread and a work item.
+- a timer, a system thread and a work item;
+- `ZwLoadDriver` of `TWFAIL.SYS` (`tests/wdm/twfail.c`), which imports a
+  function that `TWDEP.SYS` does not have, twice: neither stays loaded.
 
 `WDMTEST.EXE` then sends it buffered, direct and neither requests, reads
 and writes, and checks create and close.

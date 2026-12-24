@@ -9,8 +9,10 @@
 ;             pixel 160, 50 and this program checks INT 33h's 320, 50
 ;   mode 12h  the VGA's write modes 0 (set/reset, XOR), 1 (latch copy)
 ;             and 2, read mode 1 (colour compare) and plane reads, a file
-;             read by DOS straight into video memory (one plane, then all four), the BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
-;             checks the picture survived, then copies a block of it
+;             read by DOS straight into video memory (one plane, then all four;
+;             from a CD too when the drive has cd.iso), the BIOS; DOSPRMPT takes
+;             it full screen and back (Alt+Enter) and checks the picture
+;             survived, then copies a block of it
 ;   mode X    chain-4 turned off: planar 256 colours
 ; Then text mode 3 again: the vertical retrace bit of 3DAh follows the
 ; clock, MOV EAX,CR0 works in V86 mode, the VBE window function keeps
@@ -293,25 +295,8 @@ start:
         test    al, al
         mov     al, 13
         jne     gfail
-        ; the same read with all four planes on, over planes that differ:
-        ; plane 0 already holds the file's bytes and plane 1 FFh, so every
-        ; byte must still reach plane 1 (Dangerous Dave 2 loads its levels
-        ; into video memory this way)
-        mov     dx, 3C4h
-        mov     ax, 0102h
-        out     dx, ax
-        mov     si, fbuf
-        mov     di, 410 * 80
-        mov     cx, [fcount]
-        rep     movsb
-        mov     ax, 0202h
-        out     dx, ax
-        mov     di, 410 * 80
-        mov     cx, [fcount]
-        mov     al, 0FFh
-        rep     stosb
-        mov     ax, 0F02h
-        out     dx, ax
+        ; the same read with all four planes on, over planes that differ
+        ; (Dangerous Dave 2 loads its levels into video memory this way)
         mov     ax, 3D00h
         mov     dx, hd_name
         int     21h
@@ -323,38 +308,55 @@ start:
         mov     al, 19                  ; (not before the jump: AX is the handle)
         jmp     gfail
 .opened2:
-        mov     bx, ax
-        push    ds
-        push    es
-        pop     ds
-        mov     dx, 410 * 80
-        mov     cx, 16
-        mov     ah, 3Fh
-        int     21h
-        pop     ds
-        mov     ah, 3Eh
-        int     21h
-        mov     dx, 3CEh
-        mov     ax, 0104h               ; read plane 1
-        out     dx, ax
-        mov     si, fbuf
-        mov     di, 410 * 80
+        mov     [handle], ax
         mov     cx, [fcount]
-        jcxz    .f2done
-.f2cmp: mov     al, [es:di]
-        cmp     al, [si]
+        mov     bp, rd_file
+        call    planes4
         mov     al, 19
         jne     gfail
-        inc     si
-        inc     di
-        loop    .f2cmp
-.f2done:
-        mov     ax, 0004h
-        out     dx, ax
-        mov     di, 410 * 80            ; the row is empty again
-        mov     cx, 16
-        xor     al, al
-        rep     stosb
+        mov     bx, [handle]
+        mov     ah, 3Eh
+        int     21h
+        ; and from a CD, if there is one: a file (the redirector) and a
+        ; sector (MSCDEX)
+.cd:    mov     ax, 3D00h
+        mov     dx, cd_name
+        int     21h
+        jnc     .cdopen
+        inc     byte [cd_name]
+        cmp     byte [cd_name], 'I'
+        jb      .cd
+        jmp     .nofile
+.cdopen:
+        mov     [handle], ax
+        mov     bx, ax
+        mov     dx, fbuf
+        mov     cx, 2048
+        mov     ah, 3Fh
+        int     21h
+        mov     cx, ax
+        mov     bp, rd_file
+        call    planes4
+        mov     al, 21
+        jne     gfail
+        mov     bx, [handle]
+        mov     ah, 3Eh
+        int     21h
+        push    es
+        push    ds
+        pop     es
+        mov     bx, fbuf
+        call    rd_sector
+        pop     es
+        mov     al, 22
+        jc      gfail
+        mov     bp, rd_sector
+        mov     cx, 2048
+        call    planes4
+        mov     al, 22
+        jne     gfail
+        mov     si, msg_cd
+        call    e9
 .nofile:
         mov     dx, 3C4h
         mov     ax, 0F02h
@@ -522,6 +524,83 @@ gfail:
         mov     si, [fails + si]
         jmp     fail
 
+; CX bytes read by BP to ES:BX with all planes on, where plane 0 already
+; holds them (they are in fbuf) and plane 1 FFh: every byte must still
+; reach plane 1. ZF: they did. The rows are empty again.
+planes4:
+        mov     [count], cx
+        mov     dx, 3C4h
+        mov     ax, 0102h
+        out     dx, ax
+        mov     si, fbuf
+        mov     di, 410 * 80
+        rep     movsb
+        mov     ax, 0202h
+        out     dx, ax
+        mov     di, 410 * 80
+        mov     cx, [count]
+        mov     al, 0FFh
+        rep     stosb
+        mov     ax, 0F02h
+        out     dx, ax
+        mov     bx, 410 * 80
+        mov     cx, [count]
+        call    bp
+        mov     dx, 3CEh
+        mov     ax, 0104h               ; read plane 1
+        out     dx, ax
+        mov     si, fbuf
+        mov     di, 410 * 80
+        mov     cx, [count]
+        jcxz    .same
+.cmp:   mov     al, [es:di]             ; (CMPSB there takes the VM full screen)
+        cmp     al, [si]
+        jne     .diff
+        inc     si
+        inc     di
+        loop    .cmp
+.same:  cmp     al, al
+.diff:  pushf
+        mov     ax, 0004h
+        out     dx, ax
+        mov     di, 410 * 80
+        mov     cx, [count]
+        xor     al, al
+        rep     stosb
+        popf
+        ret
+
+; the start of the file [handle], CX bytes, to ES:BX
+rd_file:
+        push    cx
+        push    bx
+        mov     bx, [handle]
+        mov     ax, 4200h
+        xor     cx, cx
+        xor     dx, dx
+        int     21h
+        pop     dx
+        pop     cx
+        push    ds
+        push    es
+        mov     bx, [handle]
+        pop     ds
+        mov     ah, 3Fh
+        int     21h
+        pop     ds
+        ret
+
+; the CD's volume descriptor, sector 16, to ES:BX (MSCDEX); CF on an error
+rd_sector:
+        mov     ax, 1508h
+        movzx   cx, byte [cd_name]
+        sub     cx, 'A'
+        xor     si, si
+        mov     di, 16
+        mov     dx, 1
+        int     2Fh
+        ret
+
 ; a key (DOSPRMPT types one when it has checked the picture)
 getkey:
         xor     ax, ax
@@ -540,7 +619,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -561,16 +640,24 @@ f17     db      "GFXTEST: FAIL 17: the VBE window function turned interrupts off
 f18     db      "GFXTEST: FAIL 18: VGA registers do not read back in text mode", 13, 10, 0
 f19     db      "GFXTEST: FAIL 19: file read into four planes", 13, 10, 0
 f20     db      "GFXTEST: FAIL 20: text display page 1", 13, 10, 0
+f21     db      "GFXTEST: FAIL 21: file on a CD read into four planes", 13, 10, 0
+f22     db      "GFXTEST: FAIL 22: CD sector read into four planes", 13, 10, 0
 winfunc     dd  0
 vbuf        times 256 db 0
 hd_name     db  "C:\HDTEST.TXT", 0
 own_name    db  "GFXTEST.COM", 0
+cd_name     db  "D:\CDTEST.TXT", 0
 fcount      dw  0
-fbuf        times 16 db 0
+count       dw  0
+handle      dw  0
 
 msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
+msg_cd      db  "GFXTEST: a CD's file and sector read into four planes", 13, 10, 0
 msg_ready4  db  "GFXTEST: mode 4 READY", 13, 10, 0
 msg_ready13 db  "GFXTEST: mode 13h READY", 13, 10, 0
 msg_ready12 db  "GFXTEST: mode 12h READY", 13, 10, 0
 msg_readyx  db  "GFXTEST: mode X READY", 13, 10, 0
 msg_pass    db  "GFXTEST: PASS", 13, 10, 0
+
+        section .bss
+fbuf    resb    2048

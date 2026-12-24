@@ -226,6 +226,10 @@ static void check_capture(void)
     GUID g;
     OK(91, GetDeviceID(&DSDEVID_DefaultCapture, &g), "GetDeviceID of the default capture device");
     CHECK(91, same_guid(&g, &cguid), "GetDeviceID gives the listed capture device");
+    /* as Windows 98 SE: NULL is an error, GUID_NULL no device */
+    static const GUID none;
+    CHECK(91, GetDeviceID(NULL, &g) == DSERR_INVALIDPARAM && GetDeviceID(&none, &g) == DSERR_NODRIVER &&
+              same_guid(&g, &cguid), "GetDeviceID of no device");
     LPDIRECTSOUNDCAPTURE c = NULL;
     OK(92, DirectSoundCaptureCreate(NULL, &c, NULL), "DirectSoundCaptureCreate");
     DSCCAPS cc;

@@ -140,7 +140,7 @@ static int icon_index(const char *path, DWORD attr)
 static void type_name(const char *path, DWORD attr, char *out, unsigned n)
 {
     if (attr & FILE_ATTRIBUTE_DIRECTORY) {
-        strncpy_(out, path[0] && path[1] == ':' && (!path[2] || !path[3]) ? "Local Disk" : "File Folder", n);
+        strncpy_(out, path_is_drive(path) ? "Local Disk" : "File Folder", n);
         return;
     }
     const char *e = path_ext(path);

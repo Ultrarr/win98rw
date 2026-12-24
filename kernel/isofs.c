@@ -1045,8 +1045,10 @@ int isofs_read(u32 d, u32 lba, u32 n, uptr buf)
         const u8 *b = block(v, lba + i);
         if (!b)
             return -1;
-        for (u32 k = 0; k < BLK; k++)
-            poke8(buf + i * BLK + k, b[k]);
+        if (vvga_planar(buf + i * BLK, BLK))    /* as read_dta (kfsdos.c) */
+            vvga_kwrite(buf + i * BLK, b, BLK);
+        else
+            memcpy((void *)(buf + i * BLK), b, BLK);
     }
     return 0;
 }

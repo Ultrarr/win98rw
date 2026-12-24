@@ -516,6 +516,15 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
     else
         fail(TW_ENTRY, "DriverEntry");
 
+    /* TWFAIL.SYS imports TWDEP.SYS, which lacks one of the functions: both
+     * go again (the log says so), so a second try loads both anew */
+    RtlInitUnicodeString(&a, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\TWFAIL");
+    s = ZwLoadDriver(&a);
+    if (s == STATUS_DRIVER_UNABLE_TO_LOAD && ZwLoadDriver(&a) == s)
+        pass(TW_FAILLOAD, "a driver without its import");
+    else
+        fail(TW_FAILLOAD, "a driver without its import");
+
     for (int i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         drv->MajorFunction[i] = dispatch_pass;
     drv->MajorFunction[IRP_MJ_CREATE] = dispatch_create;

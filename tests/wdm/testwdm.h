@@ -24,7 +24,8 @@
 #define TW_WORK 0x0080          /* a work item */
 #define TW_DMA 0x0100           /* a common buffer, read and written by the device */
 #define TW_PCR 0x0200           /* FS selects the processor control region: fs:[0], fs:[124h] */
-#define TW_ALL 0x03FF
+#define TW_FAILLOAD 0x0400      /* ZwLoadDriver of a driver whose import is missing */
+#define TW_ALL 0x07FF
 
 struct tw_results {
     unsigned long passed, failed;   /* TW_* */

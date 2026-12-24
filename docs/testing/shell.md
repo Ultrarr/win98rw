@@ -134,6 +134,9 @@ dragging, the kept places, renaming, moving into a folder and deleting,
 A label in capitals keeps only the first one. A floppy drive is listed, comes first and is not read
 for it. `GetVolumeInformation` fails for a floppy drive without a disk.
 
+The type of `C:` and `C:\` is "Local Disk". `C:x` is a folder in the current one of drive C:, so a
+"File Folder" (APPTEST 41).
+
 SE's My Computer also lists Control Panel and Printers. `SHGetFileInfo` with `SHGFI_ICONLOCATION`
 gives no file here.
 

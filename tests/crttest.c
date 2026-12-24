@@ -357,6 +357,22 @@ int main(int argc, char **argv)
     struct tm *tm = localtime(&t);
     if (!tm || tm->tm_year < 80)
         fail_str(22, "time", NULL);
+    /* strftime as Windows 98 SE's (the zone aside, which has no name here) */
+    static const struct { struct tm t; const char *fmt, *want; } tf[] = {
+        { { 7, 5, 3, 24, 11, 126, 4, 357, 0 }, "%a %A %b %B %I %p %j %U %W %w %y %Y %%",
+          "Thu Thursday Dec December 03 AM 358 51 51 4 26 2026 %" },
+        { { 7, 5, 3, 24, 11, 126, 4, 357, 0 }, "%c|%x|%X", "12/24/26 03:05:07|12/24/26|03:05:07" },
+        { { 59, 59, 12, 1, 0, 99, 5, 0, 0 }, "%#c|%#x|%#d %#m %#j %#I %p %U", "Friday, January 01, 1999 12:59:59|Friday, January 01, 1999|1 1 1 12 PM 00" },
+        { { 0, 0, 0, 3, 0, 100, 1, 2, 0 }, "%I %p %U %#W %#y %Qa%", "12 AM 01 1 0 a" },
+    };
+    char tb[80];
+    for (unsigned i = 0; i < sizeof tf / sizeof *tf; i++) {
+        size_t n = strftime(tb, sizeof tb, tf[i].fmt, &tf[i].t);
+        if (strcmp(tb, tf[i].want) || n != strlen(tb))
+            fail_str(22, "strftime", tb);
+    }
+    if (strftime(tb, 10, "ab%Y%mcd", &tf[0].t) != 0 || strftime(tb, 11, "ab%Y%mcd", &tf[0].t) != 10)
+        fail_str(22, "strftime at the end of the buffer", tb);
     if (!getenv("PATH") && !getenv("BLASTER"))
         fail_str(23, "getenv", NULL);
 
