@@ -1,98 +1,14 @@
-/* Shared parts of our DirectMusic DLLs (see dm.h): the class factory,
- * DllGetClassObject/DllCanUnloadNow, creating objects of the other DLLs,
- * RIFF chunks, object descriptors, the system clock.
+/* Shared parts of our DirectMusic DLLs (see dm.h): creating objects
+ * of the other DLLs, RIFF chunks, object descriptors, the system clock.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dm.h"
 
-LONG dm_objects;
-
-static const GUID iid_unknown = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-static const GUID iid_classfactory = { 0x00000001, 0x0000, 0x0000, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-int is_unknown(REFIID r) { return same_guid(r, &iid_unknown); }
-
-void *dm_alloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1); }
-void *dm_realloc(void *p, u32 n)
+void *mem_grow(void *p, u32 n)
 {
     if (!p)
-        return dm_alloc(n);
-    return HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, p, n ? n : 1);
+        return mem_alloc(n);
+    return HeapReAlloc(mem_heap(), HEAP_ZERO_MEMORY, p, n ? n : 1);
 }
-void dm_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
-
-/* ------------------------------------------------------ class factory */
-
-struct factory {
-    IClassFactory iface;
-    LONG ref;
-    const struct dm_class *cls;
-};
-
-static HRESULT WINAPI cf_qi(IClassFactory *t, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &iid_classfactory)) {
-        IClassFactory_AddRef(t);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI cf_addref(IClassFactory *t) { return (ULONG)InterlockedIncrement(&((struct factory *)t)->ref); }
-static ULONG WINAPI cf_release(IClassFactory *t)
-{
-    struct factory *f = (struct factory *)t;
-    LONG r = InterlockedDecrement(&f->ref);
-    if (!r) {
-        dm_free(f);
-        dm_obj_del();
-    }
-    return (ULONG)r;
-}
-static HRESULT WINAPI cf_create(IClassFactory *t, IUnknown *outer, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
-    return ((struct factory *)t)->cls->create(r, o);
-}
-static HRESULT WINAPI cf_lock(IClassFactory *t, BOOL l)
-{
-    if (l)
-        dm_obj_add();
-    else
-        dm_obj_del();
-    return S_OK;
-}
-static const IClassFactoryVtbl cf_vt = { cf_qi, cf_addref, cf_release, cf_create, cf_lock };
-
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    for (unsigned i = 0; i < dm_nclasses; i++)
-        if (same_guid(c, dm_classes[i].clsid)) {
-            if (!is_unknown(r) && !same_guid(r, &iid_classfactory))
-                return E_NOINTERFACE;
-            struct factory *f = dm_alloc(sizeof *f);
-            if (!f)
-                return E_OUTOFMEMORY;
-            f->iface.lpVtbl = (IClassFactoryVtbl *)&cf_vt;
-            f->ref = 1;
-            f->cls = &dm_classes[i];
-            dm_obj_add();
-            *o = f;
-            return S_OK;
-        }
-    return CLASS_E_CLASSNOTAVAILABLE;
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return dm_objects ? S_FALSE : S_OK; }
-
 /* --------------------------------------------- objects of other DLLs */
 
 /* Which of our DLLs serves a class: used when OLE32 cannot find it in the
@@ -125,9 +41,9 @@ static const struct { const GUID *c; const char *dll; } where[] = {
 HRESULT dm_create(REFCLSID c, REFIID r, void **out)
 {
     *out = NULL;
-    for (unsigned i = 0; i < dm_nclasses; i++)       /* one of ours */
-        if (same_guid(c, dm_classes[i].clsid))
-            return dm_classes[i].create(r, out);
+    for (unsigned i = 0; i < com_nclasses; i++)       /* one of ours */
+        if (same_guid(c, com_classes[i].clsid))
+            return com_classes[i].create(r, out);
     HRESULT hr = CoCreateInstance(c, NULL, CLSCTX_INPROC_SERVER, r, out);
     if (hr != REGDB_E_CLASSNOTREG && hr != CLASS_E_CLASSNOTAVAILABLE)
         return hr;
@@ -138,7 +54,7 @@ HRESULT dm_create(REFCLSID c, REFIID r, void **out)
                 return hr;
             HRESULT (WINAPI *get)(REFCLSID, REFIID, void **) = (void *)GetProcAddress(m, "DllGetClassObject");
             IClassFactory *f;
-            if (!get || get(c, &iid_classfactory, (void **)&f) != S_OK)
+            if (!get || get(c, &com_iid_factory, (void **)&f) != S_OK)
                 return hr;
             hr = IClassFactory_CreateInstance(f, NULL, r, out);
             IClassFactory_Release(f);
@@ -158,6 +74,12 @@ REFERENCE_TIME dm_sysclock(void)
     return (REFERENCE_TIME)((n / hz) * 10000000 + (n % hz) * 10000000 / hz);
 }
 
+REFERENCE_TIME dm_now(IReferenceClock *c)
+{
+    REFERENCE_TIME t = 0;
+    return c && IReferenceClock_GetTime(c, &t) == S_OK ? t : dm_sysclock();
+}
+
 /* IReferenceClock on the system clock; AdviseTime and AdvisePeriodic
  * are answered by a thread of the clock's own */
 struct sysclock {
@@ -165,34 +87,10 @@ struct sysclock {
     LONG ref;
 };
 
-static HRESULT WINAPI ck_qi(IReferenceClock *t, REFIID r, void **o)
-{
-    if (is_unknown(r) || same_guid(r, &IID_IReferenceClock)) {
-        IReferenceClock_AddRef(t);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI ck_addref(IReferenceClock *t) { return (ULONG)InterlockedIncrement(&((struct sysclock *)t)->ref); }
-static ULONG WINAPI ck_release(IReferenceClock *t)
-{
-    struct sysclock *c = (struct sysclock *)t;
-    LONG r = InterlockedDecrement(&c->ref);
-    if (!r) {
-        dm_free(c);
-        dm_obj_del();
-    }
-    return (ULONG)r;
-}
-static HRESULT WINAPI ck_time(IReferenceClock *t, REFERENCE_TIME *p)
-{
-    if (!p)
-        return E_POINTER;
-    *p = dm_sysclock();
-    return S_OK;
-}
+static const struct com_if ck_ifs[] = { { &IID_IReferenceClock, 0 }, { NULL, 0 } };
+static void ck_end(struct sysclock *c) { }
+COM_OBJECT(ck, IReferenceClock, struct sysclock)
+COM_GET(ck_time, IReferenceClock, REFERENCE_TIME, dm_sysclock())
 static HRESULT WINAPI ck_advise(IReferenceClock *t, REFERENCE_TIME b, REFERENCE_TIME s, HANDLE h, DWORD *c)
 {
     return E_NOTIMPL;
@@ -208,13 +106,40 @@ static const IReferenceClockVtbl ck_vt = { ck_qi, ck_addref, ck_release, ck_time
 
 IReferenceClock *dm_new_sysclock(void)
 {
-    struct sysclock *c = dm_alloc(sizeof *c);
+    struct sysclock *c = mem_alloc(sizeof *c);
     if (!c)
         return NULL;
     c->iface.lpVtbl = (IReferenceClockVtbl *)&ck_vt;
     c->ref = 1;
-    dm_obj_add();
+    com_add();
     return &c->iface;
+}
+
+HRESULT dm_property(IUnknown *u, KSPROPERTY *p, ULONG plen, void *data, ULONG n, ULONG *ret)
+{
+    IKsControl *k;
+    if (IUnknown_QueryInterface(u, &IID_IKsControl, (void **)&k) != S_OK)
+        return DMUS_E_UNKNOWN_PROPERTY;
+    HRESULT hr = IKsControl_KsProperty(k, p, plen, data, n, ret);
+    IKsControl_Release(k);
+    return hr;
+}
+
+IDirectSound *dm_new_dsound(HWND hwnd)
+{
+    HMODULE m = LoadLibraryA("DSOUND.DLL");
+    HRESULT (WINAPI *create)(LPCGUID, IDirectSound **, IUnknown *) =
+        m ? (void *)GetProcAddress(m, "DirectSoundCreate") : NULL;
+    IDirectSound *ds = NULL;
+    if (!create || FAILED(create(NULL, &ds, NULL)))
+        return NULL;
+    if (!hwnd) {                        /* USER32 only if the program has it */
+        HMODULE u = GetModuleHandleA("USER32.DLL");
+        HWND (WINAPI *desk)(void) = u ? (void *)GetProcAddress(u, "GetDesktopWindow") : NULL;
+        hwnd = desk ? desk() : NULL;
+    }
+    IDirectSound_SetCooperativeLevel(ds, hwnd, DSSCL_PRIORITY);
+    return ds;
 }
 
 /* ---------------------------------------------------------- strings */
@@ -320,7 +245,7 @@ HRESULT stream_read_all(IStream *s, u8 **mem, u32 *size)
         if (end.QuadPart < here.QuadPart || end.QuadPart - here.QuadPart > 0x7FFFFFFF)
             return E_FAIL;
         n = (u32)(end.QuadPart - here.QuadPart);
-        u8 *m = dm_alloc(n + 2);
+        u8 *m = mem_alloc(n + 2);
         if (!m)
             return E_OUTOFMEMORY;
         ULONG got = 0;
@@ -335,7 +260,7 @@ HRESULT stream_read_all(IStream *s, u8 **mem, u32 *size)
     if (IStream_Read(s, h, 8, &got) != S_OK || got != 8)
         return E_FAIL;
     n = rd32(h + 4) + 8;
-    u8 *m = dm_alloc(n + 2);
+    u8 *m = mem_alloc(n + 2);
     if (!m)
         return E_OUTOFMEMORY;
     memcpy(m, h, 8);
@@ -363,6 +288,19 @@ static void unfo(const struct chunk *list, DMUS_OBJECTDESC *d)
     }
 }
 
+int info_name(const struct chunk *info, WCHAR *name, unsigned max)
+{
+    struct chunk c;
+    if (!riff_find(info, FCC('I', 'N', 'A', 'M'), 0, &c))
+        return 0;
+    char a[DMUS_MAX_NAME];
+    unsigned n = c.size < max - 1 ? c.size : max - 1;
+    memcpy(a, c.data, n);
+    a[n] = 0;
+    atow(name, a, max);
+    return 1;
+}
+
 void desc_from_riff(const struct chunk *form, DMUS_OBJECTDESC *d)
 {
     struct chunk c;
@@ -381,15 +319,8 @@ void desc_from_riff(const struct chunk *form, DMUS_OBJECTDESC *d)
         } else if (c.id == ID_LIST && c.type == DMUS_FOURCC_UNFO_LIST) {
             unfo(&c, d);
         } else if (c.id == ID_LIST && c.type == FCC('I', 'N', 'F', 'O') && !(d->dwValidData & DMUS_OBJ_NAME)) {
-            struct chunk n;             /* DLS files: INFO/INAM, ANSI */
-            if (riff_find(&c, FCC('I', 'N', 'A', 'M'), 0, &n)) {
-                char a[DMUS_MAX_NAME];
-                unsigned k = n.size < DMUS_MAX_NAME - 1 ? n.size : DMUS_MAX_NAME - 1;
-                memcpy(a, n.data, k);
-                a[k] = 0;
-                atow(d->wszName, a, DMUS_MAX_NAME);
+            if (info_name(&c, d->wszName, DMUS_MAX_NAME))
                 d->dwValidData |= DMUS_OBJ_NAME;
-            }
         }
     }
 }
@@ -418,5 +349,85 @@ void desc_copy(DMUS_OBJECTDESC *d, const DMUS_OBJECTDESC *s)
     if (v & DMUS_OBJ_STREAM)
         d->pStream = s->pStream;
     d->dwValidData |= v;
+}
+
+void desc_init(DMUS_OBJECTDESC *d, const GUID *clsid)
+{
+    memset(d, 0, sizeof *d);
+    d->dwSize = sizeof *d;
+    if (clsid) {
+        d->guidClass = *clsid;
+        d->dwValidData = DMUS_OBJ_CLASS;
+    }
+}
+
+/* ---------------------------- IDirectMusicObject and IPersistStream */
+
+static IUnknown *of_obj(IDirectMusicObject *t) { return OBJ(struct dmobj, obj, t)->of; }
+static HRESULT WINAPI o_qi(IDirectMusicObject *t, REFIID r, void **out) { return IUnknown_QueryInterface(of_obj(t), r, out); }
+static ULONG WINAPI o_addref(IDirectMusicObject *t) { return IUnknown_AddRef(of_obj(t)); }
+static ULONG WINAPI o_release(IDirectMusicObject *t) { return IUnknown_Release(of_obj(t)); }
+COM_GET(o_getdesc, IDirectMusicObject, DMUS_OBJECTDESC, OBJ(struct dmobj, obj, t)->desc)
+static HRESULT WINAPI o_setdesc(IDirectMusicObject *t, DMUS_OBJECTDESC *d)
+{
+    struct dmobj *o = OBJ(struct dmobj, obj, t);
+    if (!d)
+        return E_POINTER;
+    desc_copy(&o->desc, d);
+    o->desc.dwValidData &= ~(DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM);
+    return S_OK;
+}
+static HRESULT WINAPI o_parse(IDirectMusicObject *t, IStream *s, DMUS_OBJECTDESC *d)
+{
+    const struct dmobj_kind *k = OBJ(struct dmobj, obj, t)->kind;
+    u8 *mem;
+    u32 size;
+    if (!s || !d)
+        return E_POINTER;
+    HRESULT hr = stream_read_all(s, &mem, &size);
+    if (FAILED(hr))
+        return k->unreadable ? k->unreadable : hr;
+    desc_init(d, NULL);
+    hr = k->parse(mem, size, d);
+    if (SUCCEEDED(hr)) {
+        d->guidClass = *k->clsid;
+        d->dwValidData |= DMUS_OBJ_CLASS;
+    }
+    mem_free(mem);
+    return hr;
+}
+static const IDirectMusicObjectVtbl obj_vt = { o_qi, o_addref, o_release, o_getdesc, o_setdesc, o_parse };
+
+static IUnknown *of_ps(IPersistStream *t) { return OBJ(struct dmobj, ps, t)->of; }
+static HRESULT WINAPI ps_qi(IPersistStream *t, REFIID r, void **out) { return IUnknown_QueryInterface(of_ps(t), r, out); }
+static ULONG WINAPI ps_addref(IPersistStream *t) { return IUnknown_AddRef(of_ps(t)); }
+static ULONG WINAPI ps_release(IPersistStream *t) { return IUnknown_Release(of_ps(t)); }
+COM_GET(ps_class, IPersistStream, CLSID, *OBJ(struct dmobj, ps, t)->kind->clsid)
+static HRESULT WINAPI ps_dirty(IPersistStream *t) { return S_FALSE; }
+static HRESULT WINAPI ps_load(IPersistStream *t, IStream *s)
+{
+    struct dmobj *o = OBJ(struct dmobj, ps, t);
+    u8 *mem;
+    u32 size;
+    if (!s)
+        return E_POINTER;
+    HRESULT hr = stream_read_all(s, &mem, &size);
+    if (FAILED(hr))
+        return hr;
+    hr = o->kind->load(o->of, &mem, size, s);
+    mem_free(mem);
+    return hr;
+}
+static HRESULT WINAPI ps_save(IPersistStream *t, IStream *s, BOOL clear) { return E_NOTIMPL; }
+static HRESULT WINAPI ps_size(IPersistStream *t, ULARGE_INTEGER *n) { return E_NOTIMPL; }
+static const IPersistStreamVtbl ps_vt = { ps_qi, ps_addref, ps_release, ps_class, ps_dirty, ps_load, ps_save, ps_size };
+
+void dmobj_init(struct dmobj *o, void *of, const struct dmobj_kind *kind)
+{
+    o->obj.lpVtbl = (IDirectMusicObjectVtbl *)&obj_vt;
+    o->ps.lpVtbl = (IPersistStreamVtbl *)&ps_vt;
+    o->of = of;
+    o->kind = kind;
+    desc_init(&o->desc, kind->clsid);
 }
 

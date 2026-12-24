@@ -2,8 +2,7 @@
  * serving IMediaObject (streaming: ProcessInput/ProcessOutput),
  * IMediaObjectInPlace (what DirectSound uses), IMediaParams and
  * IMediaParamInfo (the parameters by index, with envelopes), and the
- * effect's IDirectSoundFX* interface; objects can be aggregated. The
- * class factory makes them for CoCreateInstance and for DSOUND.DLL.
+ * effect's IDirectSoundFX* interface; objects can be aggregated.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "dsdmo.h"
@@ -14,19 +13,13 @@
 #ifndef DMO_INPUT_STREAMF_WHOLE_SAMPLES     /* dmo.h's stream flags, not in every MinGW */
 #define DMO_INPUT_STREAMF_WHOLE_SAMPLES 0x1
 #define DMO_INPUT_STREAMF_FIXED_SAMPLE_SIZE 0x4
-#define DMO_OUTPUT_STREAMF_WHOLE_SAMPLES 0x1
-#define DMO_OUTPUT_STREAMF_FIXED_SAMPLE_SIZE 0x4
 #endif
 
-DEFINE_GUID(IID_IUnknown_, 0x00000000, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_IClassFactory_, 0x00000001, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
 DEFINE_GUID(MEDIATYPE_Audio_, 0x73647561, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
 DEFINE_GUID(MEDIASUBTYPE_PCM_, 0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
 DEFINE_GUID(MEDIASUBTYPE_IEEE_FLOAT_, 0x00000003, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
 DEFINE_GUID(FORMAT_WaveFormatEx_, 0x05589F81, 0xC356, 0x11CE, 0xBF, 0x01, 0x00, 0xAA, 0x00, 0x55, 0x59, 0x5A);
 DEFINE_GUID(GUID_TIME_REFERENCE_, 0x93AD712B, 0xDAA0, 0x4FFE, 0xBC, 0x81, 0xB0, 0xCE, 0x50, 0x0F, 0xCD, 0xD9);
-
-static int same(const GUID *a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
 
 /* ============================================================ the effects */
 
@@ -85,23 +78,23 @@ static const struct param p_waves[] = {
     F(0.001f, 0.999f, 0.001f, L"", L"HighFreqRTRatio"),
 };
 
-struct fxclass {
-    const GUID *clsid, *iid;
+struct fxclass {                        /* the CLSIDs: com_classes at the end */
+    const GUID *iid;
     const struct param *p;
     u32 np;
     u8 no8;                             /* takes no 8-bit sound (the Waves reverb) */
 };
-#define CLS(c, i, p, n8) { &c, &i, p, sizeof p / sizeof p[0], n8 }
+#define CLS(i, p, n8) { &i, p, sizeof p / sizeof p[0], n8 }
 static const struct fxclass classes[FX_COUNT] = {
-    [FX_GARGLE] = CLS(GUID_DSFX_STANDARD_GARGLE, IID_IDirectSoundFXGargle, p_gargle, 0),
-    [FX_CHORUS] = CLS(GUID_DSFX_STANDARD_CHORUS, IID_IDirectSoundFXChorus, p_chorus, 0),
-    [FX_FLANGER] = CLS(GUID_DSFX_STANDARD_FLANGER, IID_IDirectSoundFXFlanger, p_flanger, 0),
-    [FX_ECHO] = CLS(GUID_DSFX_STANDARD_ECHO, IID_IDirectSoundFXEcho, p_echo, 0),
-    [FX_DISTORTION] = CLS(GUID_DSFX_STANDARD_DISTORTION, IID_IDirectSoundFXDistortion, p_dist, 0),
-    [FX_COMPRESSOR] = CLS(GUID_DSFX_STANDARD_COMPRESSOR, IID_IDirectSoundFXCompressor, p_comp, 0),
-    [FX_PARAMEQ] = CLS(GUID_DSFX_STANDARD_PARAMEQ, IID_IDirectSoundFXParamEq, p_peq, 0),
-    [FX_I3DL2] = CLS(GUID_DSFX_STANDARD_I3DL2REVERB, IID_IDirectSoundFXI3DL2Reverb, p_i3dl2, 0),
-    [FX_WAVES] = CLS(GUID_DSFX_WAVES_REVERB, IID_IDirectSoundFXWavesReverb, p_waves, 1),
+    [FX_GARGLE] = CLS(IID_IDirectSoundFXGargle, p_gargle, 0),
+    [FX_CHORUS] = CLS(IID_IDirectSoundFXChorus, p_chorus, 0),
+    [FX_FLANGER] = CLS(IID_IDirectSoundFXFlanger, p_flanger, 0),
+    [FX_ECHO] = CLS(IID_IDirectSoundFXEcho, p_echo, 0),
+    [FX_DISTORTION] = CLS(IID_IDirectSoundFXDistortion, p_dist, 0),
+    [FX_COMPRESSOR] = CLS(IID_IDirectSoundFXCompressor, p_comp, 0),
+    [FX_PARAMEQ] = CLS(IID_IDirectSoundFXParamEq, p_peq, 0),
+    [FX_I3DL2] = CLS(IID_IDirectSoundFXI3DL2Reverb, p_i3dl2, 0),
+    [FX_WAVES] = CLS(IID_IDirectSoundFXWavesReverb, p_waves, 1),
 };
 
 /* the I3DL2 environment presets (the I3DL2 guideline's values, as
@@ -158,13 +151,12 @@ struct dmo {
     s32 work[2 * FX_BLOCK];
 };
 
-#define OF(f) __builtin_offsetof(struct dmo, f)
-#define FROM(p, f) ((struct dmo *)((char *)(p) - OF(f)))
+#define FROM(p, f) OBJ(struct dmo, f, p)
+/* in a method: the object's lock is held from here to the return */
+#define LOCK(o) HOLD(&(o)->cs)
 
 static const void *const unk_vt[], *const mo_vt[], *const ip_vt[], *const mp_vt[], *const mpi_vt[], *const fx_vt[],
                          *const fxr_vt[];
-
-static LONG objects;                    /* for DllCanUnloadNow */
 
 static void defaults(struct dmo *o)
 {
@@ -191,7 +183,7 @@ static struct dmo *dmo_new(int kind, IUnknown *outer)
     o->fx.kind = kind;
     InitializeCriticalSection(&o->cs);
     defaults(o);
-    InterlockedIncrement(&objects);
+    com_add();
     return o;
 }
 
@@ -204,7 +196,7 @@ static void dmo_free(struct dmo *o)
         mem_free(o->env[i].seg);
     DeleteCriticalSection(&o->cs);
     mem_free(o);
-    InterlockedDecrement(&objects);
+    com_del();
 }
 
 /* ------------------------------------------------- the inner IUnknown */
@@ -215,17 +207,17 @@ static HRESULT WINAPI u_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (same(iid, &IID_IUnknown_))
+    if (is_unknown(iid))
         *out = &o->vt_unk;
-    else if (same(iid, &IID_IMediaObject))
+    else if (same_guid(iid, &IID_IMediaObject))
         *out = &o->vt_mo;
-    else if (same(iid, &IID_IMediaObjectInPlace))
+    else if (same_guid(iid, &IID_IMediaObjectInPlace))
         *out = &o->vt_ip;
-    else if (same(iid, &IID_IMediaParams))
+    else if (same_guid(iid, &IID_IMediaParams))
         *out = &o->vt_mp;
-    else if (same(iid, &IID_IMediaParamInfo))
+    else if (same_guid(iid, &IID_IMediaParamInfo))
         *out = &o->vt_mpi;
-    else if (same(iid, o->cls->iid))
+    else if (same_guid(iid, o->cls->iid))
         *out = &o->vt_fx;
     else
         return E_NOINTERFACE;
@@ -259,11 +251,11 @@ DELEGATE(fx, vt_fx)
 /* the format of a media type both streams can have, or NULL */
 static const WAVEFORMATEX *type_format(struct dmo *o, const DMO_MEDIA_TYPE *mt)
 {
-    if (!same(&mt->majortype, &MEDIATYPE_Audio_) || !same(&mt->formattype, &FORMAT_WaveFormatEx_) ||
+    if (!same_guid(&mt->majortype, &MEDIATYPE_Audio_) || !same_guid(&mt->formattype, &FORMAT_WaveFormatEx_) ||
         mt->cbFormat < 16 || !mt->pbFormat)
         return NULL;
-    int fl = same(&mt->subtype, &MEDIASUBTYPE_IEEE_FLOAT_);
-    if (!fl && !same(&mt->subtype, &MEDIASUBTYPE_PCM_))
+    int fl = same_guid(&mt->subtype, &MEDIASUBTYPE_IEEE_FLOAT_);
+    if (!fl && !same_guid(&mt->subtype, &MEDIASUBTYPE_PCM_))
         return NULL;
     const WAVEFORMATEX *f = (const WAVEFORMATEX *)mt->pbFormat;
     if (f->nChannels < 1 || f->nChannels > 2 || f->nSamplesPerSec < 1000 || f->nSamplesPerSec > 200000 ||
@@ -304,11 +296,13 @@ static HRESULT ready(struct dmo *o)
     return fx_alloc(&o->fx) ? S_OK : E_OUTOFMEMORY;
 }
 
-static void *(WINAPI *task_alloc)(SIZE_T);
-static void ole_load(void)
+/* memory the caller frees with CoTaskMemFree */
+static void *task_alloc(u32 n)
 {
-    if (!task_alloc)
-        task_alloc = (void *)GetProcAddress(LoadLibraryA("OLE32.DLL"), "CoTaskMemAlloc");
+    static void *(WINAPI *alloc)(SIZE_T);
+    if (!alloc)
+        alloc = (void *)GetProcAddress(LoadLibraryA("OLE32.DLL"), "CoTaskMemAlloc");
+    return alloc ? alloc(n) : NULL;
 }
 
 /* a type to give back: the format, if any, in CoTaskMemAlloc memory */
@@ -322,8 +316,7 @@ static HRESULT give_type(DMO_MEDIA_TYPE *mt, const WAVEFORMATEX *f, int fl)
         return S_OK;
     mt->formattype = FORMAT_WaveFormatEx_;
     mt->lSampleSize = f->nBlockAlign;
-    ole_load();
-    mt->pbFormat = task_alloc ? task_alloc(sizeof(WAVEFORMATEX)) : NULL;
+    mt->pbFormat = task_alloc(sizeof(WAVEFORMATEX));
     if (!mt->pbFormat)
         return E_OUTOFMEMORY;
     memcpy(mt->pbFormat, f, sizeof(WAVEFORMATEX));
@@ -333,8 +326,6 @@ static HRESULT give_type(DMO_MEDIA_TYPE *mt, const WAVEFORMATEX *f, int fl)
 }
 
 /* ---------------------------------------------------- processing */
-
-static inline s32 clip16(s32 v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
 
 /* a time as the envelopes see it: the stream time given, else ours */
 static void apply_env(struct dmo *o, LONGLONG t);
@@ -371,14 +362,14 @@ static void process(struct dmo *o, BYTE *data, DWORD bytes, LONGLONG t, int zero
         if (o->fx.f.isfloat) {
             float *d = (float *)data;
             for (u32 i = 0; i < k; i++)
-                d[i] = (float)clip16(w[i]) * (1.0f / 32768);
+                d[i] = (float)sat16(w[i]) * (1.0f / 32768);
         } else if (o->fx.f.bits == 16) {
             s16 *d = (s16 *)data;
             for (u32 i = 0; i < k; i++)
-                d[i] = (s16)clip16(w[i]);
+                d[i] = (s16)sat16(w[i]);
         } else
             for (u32 i = 0; i < k; i++)
-                data[i] = (BYTE)((clip16(w[i]) >> 8) + 128);
+                data[i] = (BYTE)((sat16(w[i]) >> 8) + 128);
         data += n * frame;
         frames -= n;
         t += (LONGLONG)n * 10000000 / rate;
@@ -397,22 +388,14 @@ static HRESULT WINAPI mo_streams(void *s, DWORD *in, DWORD *out)
     *in = *out = 1;
     return S_OK;
 }
-static HRESULT WINAPI mo_instreaminfo(void *s, DWORD i, DWORD *f)
+/* the input's and the output's: whole samples of one size */
+static HRESULT WINAPI mo_streaminfo(void *s, DWORD i, DWORD *f)
 {
     if (i)
         return DMO_E_INVALIDSTREAMINDEX;
     if (!f)
         return E_POINTER;
     *f = DMO_INPUT_STREAMF_WHOLE_SAMPLES | DMO_INPUT_STREAMF_FIXED_SAMPLE_SIZE;
-    return S_OK;
-}
-static HRESULT WINAPI mo_outstreaminfo(void *s, DWORD i, DWORD *f)
-{
-    if (i)
-        return DMO_E_INVALIDSTREAMINDEX;
-    if (!f)
-        return E_POINTER;
-    *f = DMO_OUTPUT_STREAMF_WHOLE_SAMPLES | DMO_OUTPUT_STREAMF_FIXED_SAMPLE_SIZE;
     return S_OK;
 }
 /* the types we take, in order: PCM, float (no format: any rate and size) */
@@ -441,10 +424,9 @@ static HRESULT WINAPI mo_setin(void *s, DWORD i, const DMO_MEDIA_TYPE *mt, DWORD
     if (i)
         return DMO_E_INVALIDSTREAMINDEX;
     if (fl & DMO_SET_TYPEF_CLEAR) {
-        EnterCriticalSection(&o->cs);
+        LOCK(o);
         o->have_in = 0;
         fx_free(&o->fx);
-        LeaveCriticalSection(&o->cs);
         return S_OK;
     }
     if (!mt)
@@ -454,7 +436,7 @@ static HRESULT WINAPI mo_setin(void *s, DWORD i, const DMO_MEDIA_TYPE *mt, DWORD
         return DMO_E_TYPE_NOT_ACCEPTED;
     if (fl & DMO_SET_TYPEF_TEST_ONLY)
         return S_OK;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     if (!o->have_in || !fmt_same(&o->in, f))
         fx_free(&o->fx);
     memcpy(&o->in, f, 16);
@@ -462,7 +444,6 @@ static HRESULT WINAPI mo_setin(void *s, DWORD i, const DMO_MEDIA_TYPE *mt, DWORD
     o->have_in = 1;
     if (o->have_out && !fmt_same(&o->in, &o->out))
         o->have_out = 0;
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI mo_setout(void *s, DWORD i, const DMO_MEDIA_TYPE *mt, DWORD fl)
@@ -488,24 +469,16 @@ static HRESULT WINAPI mo_setout(void *s, DWORD i, const DMO_MEDIA_TYPE *mt, DWOR
     o->have_out = 1;
     return S_OK;
 }
-static HRESULT WINAPI mo_curin(void *s, DWORD i, DMO_MEDIA_TYPE *mt)
+static HRESULT current(DWORD i, int have, const WAVEFORMATEX *f, DMO_MEDIA_TYPE *mt)
 {
-    struct dmo *o = MO(s);
     if (i)
         return DMO_E_INVALIDSTREAMINDEX;
-    if (!o->have_in)
+    if (!have)
         return DMO_E_TYPE_NOT_SET;
-    return mt ? give_type(mt, &o->in, o->in.wFormatTag == 3) : E_POINTER;
+    return mt ? give_type(mt, f, f->wFormatTag == 3) : E_POINTER;
 }
-static HRESULT WINAPI mo_curout(void *s, DWORD i, DMO_MEDIA_TYPE *mt)
-{
-    struct dmo *o = MO(s);
-    if (i)
-        return DMO_E_INVALIDSTREAMINDEX;
-    if (!o->have_out)
-        return DMO_E_TYPE_NOT_SET;
-    return mt ? give_type(mt, &o->out, o->out.wFormatTag == 3) : E_POINTER;
-}
+static HRESULT WINAPI mo_curin(void *s, DWORD i, DMO_MEDIA_TYPE *mt) { return current(i, MO(s)->have_in, &MO(s)->in, mt); }
+static HRESULT WINAPI mo_curout(void *s, DWORD i, DMO_MEDIA_TYPE *mt) { return current(i, MO(s)->have_out, &MO(s)->out, mt); }
 static HRESULT WINAPI mo_insize(void *s, DWORD i, DWORD *size, DWORD *ahead, DWORD *align)
 {
     struct dmo *o = MO(s);
@@ -545,11 +518,10 @@ static void drop_input(struct dmo *o)
 static HRESULT WINAPI mo_flush(void *s)
 {
     struct dmo *o = MO(s);
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     drop_input(o);
     fx_reset(&o->fx);
     o->clock = 0;
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 /* a break in the stream: what follows does not go on from what came
@@ -561,26 +533,22 @@ static HRESULT WINAPI mo_discont(void *s, DWORD i)
         return DMO_E_INVALIDSTREAMINDEX;
     if (!o->have_in || !o->have_out)
         return DMO_E_TYPE_NOT_SET;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     fx_reset(&o->fx);
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI mo_alloc(void *s)
 {
     struct dmo *o = MO(s);
-    EnterCriticalSection(&o->cs);
-    HRESULT r = ready(o);
-    LeaveCriticalSection(&o->cs);
-    return r;
+    LOCK(o);
+    return ready(o);
 }
 static HRESULT WINAPI mo_free(void *s)
 {
     struct dmo *o = MO(s);
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     drop_input(o);
     fx_free(&o->fx);
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI mo_instatus(void *s, DWORD i, DWORD *f)
@@ -599,7 +567,7 @@ static HRESULT WINAPI mo_input(void *s, DWORD i, IMediaBuffer *b, DWORD fl, REFE
         return DMO_E_INVALIDSTREAMINDEX;
     if (!b)
         return E_POINTER;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     HRESULT r = ready(o);
     if (r == S_OK && o->inbuf)
         r = DMO_E_NOTACCEPTING;
@@ -617,7 +585,6 @@ static HRESULT WINAPI mo_input(void *s, DWORD i, IMediaBuffer *b, DWORD fl, REFE
         if (!o->inlen)                  /* nothing in it: it is done at once */
             drop_input(o);
     }
-    LeaveCriticalSection(&o->cs);
     return r;
 }
 static HRESULT WINAPI mo_output(void *s, DWORD fl, DWORD count, DMO_OUTPUT_DATA_BUFFER *bufs, DWORD *status)
@@ -629,23 +596,21 @@ static HRESULT WINAPI mo_output(void *s, DWORD fl, DWORD count, DMO_OUTPUT_DATA_
         return E_INVALIDARG;
     *status = 0;
     bufs[0].dwStatus = 0;
-    EnterCriticalSection(&o->cs);
-    HRESULT r = S_OK;
-    if (!o->inbuf) {
-        r = S_FALSE;
-        goto out;
-    }
+    LOCK(o);
+    if (!o->inbuf)
+        return S_FALSE;
     if (!bufs[0].pBuffer) {             /* the caller drops this output */
         if (fl & DMO_PROCESS_OUTPUT_DISCARD_WHEN_NO_BUFFER)
             drop_input(o);
-        goto out;
+        return S_OK;
     }
     IMediaBuffer *ob = bufs[0].pBuffer;
     BYTE *d;
     DWORD have, max;
+    HRESULT r;
     if ((r = ob->lpVtbl->GetBufferAndLength(ob, &d, &have)) != S_OK ||
         (r = ob->lpVtbl->GetMaxLength(ob, &max)) != S_OK)
-        goto out;
+        return r;
     DWORD room = (max - have) / o->in.nBlockAlign * o->in.nBlockAlign, n = o->inlen < room ? o->inlen : room;
     LONGLONG t = o->inflags ? o->intime : o->clock;
     memcpy(d + have, o->indata, n);
@@ -662,9 +627,7 @@ static HRESULT WINAPI mo_output(void *s, DWORD fl, DWORD count, DMO_OUTPUT_DATA_
         bufs[0].dwStatus |= DMO_OUTPUT_DATA_BUFFERF_INCOMPLETE;
     else
         drop_input(o);
-out:
-    LeaveCriticalSection(&o->cs);
-    return r;
+    return S_OK;
 }
 static HRESULT WINAPI mo_lock(void *s, LONG l)
 {
@@ -676,7 +639,7 @@ static HRESULT WINAPI mo_lock(void *s, LONG l)
     return S_OK;
 }
 static const void *const mo_vt[] = {
-    mo_qi, mo_addref, mo_release, mo_streams, mo_instreaminfo, mo_outstreaminfo, mo_intype, mo_outtype,
+    mo_qi, mo_addref, mo_release, mo_streams, mo_streaminfo, mo_streaminfo, mo_intype, mo_outtype,
     mo_setin, mo_setout, mo_curin, mo_curout, mo_insize, mo_outsize, mo_getlat, mo_setlat, mo_flush,
     mo_discont, mo_alloc, mo_free, mo_instatus, mo_input, mo_output, mo_lock,
 };
@@ -690,11 +653,10 @@ static HRESULT WINAPI ip_process(void *s, ULONG size, BYTE *data, REFERENCE_TIME
     struct dmo *o = IP(s);
     if (!data && size)
         return E_POINTER;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     HRESULT r = ready(o);
     if (r == S_OK)
         process(o, data, size, t ? t : o->clock, (fl & DMO_INPLACE_ZERO) != 0);
-    LeaveCriticalSection(&o->cs);
     return r;
 }
 static HRESULT WINAPI ip_clone(void *s, IMediaObjectInPlace **out)
@@ -706,7 +668,7 @@ static HRESULT WINAPI ip_clone(void *s, IMediaObjectInPlace **out)
     struct dmo *c = dmo_new(o->fx.kind, NULL);
     if (!c)
         return E_OUTOFMEMORY;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     memcpy(c->fx.p, o->fx.p, sizeof c->fx.p);
     c->fx.quality = o->fx.quality;
     c->preset = o->preset;
@@ -714,7 +676,6 @@ static HRESULT WINAPI ip_clone(void *s, IMediaObjectInPlace **out)
     c->out = o->out;
     c->have_in = o->have_in;
     c->have_out = o->have_out;
-    LeaveCriticalSection(&o->cs);
     *out = (IMediaObjectInPlace *)&c->vt_ip;
     return S_OK;
 }
@@ -785,16 +746,13 @@ static HRESULT WINAPI mp_addenv(void *s, DWORD i, DWORD n, MP_ENVELOPE_SEGMENT *
         if (!value_ok(&o->cls->p[i], seg[k].valStart) || !value_ok(&o->cls->p[i], seg[k].valEnd) ||
             seg[k].rtEnd < seg[k].rtStart)
             return E_INVALIDARG;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     struct env *e = &o->env[i];
-    HRESULT r = S_OK;
     if (e->n + n > e->cap) {
         u32 cap = (e->n + n) * 2;
         MP_ENVELOPE_SEGMENT *ns = mem_alloc(cap * sizeof *ns);
-        if (!ns) {
-            r = E_OUTOFMEMORY;
-            goto out;
-        }
+        if (!ns)
+            return E_OUTOFMEMORY;
         if (e->n)
             memcpy(ns, e->seg, e->n * sizeof *ns);
         mem_free(e->seg);
@@ -810,9 +768,7 @@ static HRESULT WINAPI mp_addenv(void *s, DWORD i, DWORD n, MP_ENVELOPE_SEGMENT *
         e->n++;
     }
     o->has_env = 1;
-out:
-    LeaveCriticalSection(&o->cs);
-    return r;
+    return S_OK;
 }
 static HRESULT WINAPI mp_flushenv(void *s, DWORD i, REFERENCE_TIME a, REFERENCE_TIME b)
 {
@@ -822,7 +778,7 @@ static HRESULT WINAPI mp_flushenv(void *s, DWORD i, REFERENCE_TIME a, REFERENCE_
         from = 0, to = o->cls->np;
     else if (i >= o->cls->np)
         return E_INVALIDARG;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     for (u32 p = from; p < to; p++) {
         struct env *e = &o->env[p];
         u32 k = 0;
@@ -831,7 +787,6 @@ static HRESULT WINAPI mp_flushenv(void *s, DWORD i, REFERENCE_TIME a, REFERENCE_
                 e->seg[k++] = e->seg[j];
         e->n = k;
     }
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI mp_get(void *s, DWORD i, MP_DATA *v)
@@ -849,15 +804,14 @@ static HRESULT WINAPI mp_set(void *s, DWORD i, MP_DATA v)
     struct dmo *o = MP(s);
     if (i >= o->cls->np || !value_ok(&o->cls->p[i], v))
         return E_INVALIDARG;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     o->fx.p[i] = v;
     o->fx.dirty = 1;
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI mp_timefmt(void *s, GUID g, MP_TIMEDATA d)
 {
-    return same(&g, &GUID_TIME_REFERENCE_) ? S_OK : E_INVALIDARG;
+    return same_guid(&g, &GUID_TIME_REFERENCE_) ? S_OK : E_INVALIDARG;
 }
 static const void *const mp_vt[] = { mp_qi, mp_addref, mp_release, mp_addenv, mp_flushenv, mp_get, mp_set, mp_timefmt };
 
@@ -906,26 +860,18 @@ static HRESULT WINAPI mpi_text(void *s, DWORD i, WCHAR **out)
     if (i >= o->cls->np)
         return E_INVALIDARG;
     const struct param *p = &o->cls->p[i];
-    u32 n = wlen(p->label) + 1 + wlen(p->unit) + 1 + 1, e = 0;
+    u32 nl = wlen(p->label) + 1, nu = wlen(p->unit) + 1, e = 0;
     if (p->enums)
         while (p->enums[e])
             e += wlen(p->enums + e) + 1;
-    n += e;
-    ole_load();
-    WCHAR *t = task_alloc ? task_alloc(n * sizeof(WCHAR)) : NULL;
+    WCHAR *t = task_alloc((nl + nu + e + 1) * sizeof(WCHAR));
     if (!t)
         return E_OUTOFMEMORY;
-    u32 k = 0;
-    for (const WCHAR *x = p->label; *x; x++)
-        t[k++] = *x;
-    t[k++] = 0;
-    for (const WCHAR *x = p->unit; *x; x++)
-        t[k++] = *x;
-    t[k++] = 0;
-    for (u32 j = 0; j < e; j++)
-        t[k++] = p->enums[j];
-    t[k] = 0;
     *out = t;
+    memcpy(t, p->label, nl * sizeof(WCHAR));
+    memcpy(t + nl, p->unit, nu * sizeof(WCHAR));
+    memcpy(t + nl + nu, p->enums, e * sizeof(WCHAR));
+    t[nl + nu + e] = 0;
     return S_OK;
 }
 static HRESULT WINAPI mpi_ntime(void *s, DWORD *n)
@@ -976,10 +922,9 @@ static HRESULT WINAPI fx_setall(void *s, const void *v)
         if (!value_ok(p, nv[i]))
             return E_INVALIDARG;
     }
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     memcpy(o->fx.p, nv, o->cls->np * sizeof(float));
     o->fx.dirty = 1;
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI fx_getall(void *s, void *v)
@@ -1020,10 +965,9 @@ static HRESULT WINAPI fx_setquality(void *s, LONG q)
     struct dmo *o = FXO(s);
     if (q < DSFX_I3DL2REVERB_QUALITY_MIN || q > DSFX_I3DL2REVERB_QUALITY_MAX)
         return E_INVALIDARG;
-    EnterCriticalSection(&o->cs);
+    LOCK(o);
     o->fx.quality = q;
     o->fx.dirty = 1;
-    LeaveCriticalSection(&o->cs);
     return S_OK;
 }
 static HRESULT WINAPI fx_getquality(void *s, LONG *q)
@@ -1037,63 +981,33 @@ static const void *const fx_vt[] = { fx_qi, fx_addref, fx_release, fx_setall, fx
 static const void *const fxr_vt[] = { fx_qi, fx_addref, fx_release, fx_setall, fx_getall,
                                       fx_setpreset, fx_getpreset, fx_setquality, fx_getquality };
 
-/* ======================================================= class factory */
+/* ===================================================== the COM classes */
 
-struct factory { const void *const *vt; int kind; };
-
-static HRESULT WINAPI f_qi(void *self, REFIID iid, void **out)
+static HRESULT create(const struct com_class *c, IUnknown *outer, REFIID iid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (same(iid, &IID_IUnknown_) || same(iid, &IID_IClassFactory_)) {
-        *out = self;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI f_addref(void *self) { return 2; }
-static ULONG WINAPI f_release(void *self) { return 1; }
-static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (outer && !same(iid, &IID_IUnknown_))   /* an aggregate asks for the inner IUnknown */
+    if (outer && !is_unknown(iid))      /* an aggregate asks for the inner IUnknown */
         return E_NOINTERFACE;
-    struct dmo *o = dmo_new(((struct factory *)self)->kind, outer);
+    struct dmo *o = dmo_new(c - com_classes, outer);
     if (!o)
         return E_OUTOFMEMORY;
     HRESULT r = u_qi(&o->vt_unk, iid, out);
     u_release(&o->vt_unk);
     return r;
 }
-static HRESULT WINAPI f_lock(void *self, BOOL l)
-{
-    if (l)
-        InterlockedIncrement(&objects);
-    else
-        InterlockedDecrement(&objects);
-    return S_OK;
-}
-static const void *const fac_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
-static struct factory factories[FX_COUNT];
 
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID iid, LPVOID *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    for (int k = 0; k < FX_COUNT; k++)
-        if (same(c, classes[k].clsid)) {
-            factories[k].vt = fac_vt;
-            factories[k].kind = k;
-            return f_qi(&factories[k], iid, out);
-        }
-    return CLASS_E_CLASSNOTAVAILABLE;
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects ? S_FALSE : S_OK; }
+#define EFFECT(id) COM_CLASS(&id, NULL, .create_in = create)
+const struct com_class com_classes[] = {
+    [FX_GARGLE] = EFFECT(GUID_DSFX_STANDARD_GARGLE),
+    [FX_CHORUS] = EFFECT(GUID_DSFX_STANDARD_CHORUS),
+    [FX_FLANGER] = EFFECT(GUID_DSFX_STANDARD_FLANGER),
+    [FX_ECHO] = EFFECT(GUID_DSFX_STANDARD_ECHO),
+    [FX_DISTORTION] = EFFECT(GUID_DSFX_STANDARD_DISTORTION),
+    [FX_COMPRESSOR] = EFFECT(GUID_DSFX_STANDARD_COMPRESSOR),
+    [FX_PARAMEQ] = EFFECT(GUID_DSFX_STANDARD_PARAMEQ),
+    [FX_I3DL2] = EFFECT(GUID_DSFX_STANDARD_I3DL2REVERB),
+    [FX_WAVES] = EFFECT(GUID_DSFX_WAVES_REVERB),
+};
+const unsigned com_nclasses = FX_COUNT;
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 

@@ -12,11 +12,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dmime.h"
 
-enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX };
-static const GUID *const tk_class[] = {
-    &CLSID_DirectMusicSeqTrack, &CLSID_DirectMusicTempoTrack, &CLSID_DirectMusicTimeSigTrack,
-    &CLSID_DirectMusicSysExTrack,
+static const u32 item_size[TK_KINDS] = {
+    sizeof(struct sevt), sizeof(DMUS_IO_TEMPO_ITEM), sizeof(DMUS_IO_TIMESIGNATURE_ITEM), sizeof(struct sysx),
 };
+#define CURVE_SIZE ((u32)sizeof(DMUS_IO_CURVE_ITEM))
 
 struct dl {                             /* an instrument downloaded for a program */
     struct dl *next;
@@ -28,19 +27,11 @@ struct dl {                             /* an instrument downloaded for a progra
 
 struct track {
     IDirectMusicTrack8 iface;
-    IPersistStream ps;
     LONG ref;
+    struct dmobj o;                     /* IPersistStream only */
     u32 kind;
-    struct sevt *ev;
-    u32 nev;
-    DMUS_IO_CURVE_ITEM *cv;
-    u32 ncv;
-    DMUS_IO_TEMPO_ITEM *tp;
-    u32 ntp;
-    DMUS_IO_TIMESIGNATURE_ITEM *ts;
-    u32 nts;
-    struct sysx *sx;
-    u32 nsx;
+    struct list a;                      /* the items of its kind */
+    struct list cv;                     /* a sequence's curves, DMUS_IO_CURVE_ITEM */
     u8 off;                             /* GUID_DisableTempo / _DisableTimeSig */
     u8 patches;                         /* the sequence has program changes with banks */
     u8 autodl;                          /* GUID_Enable_Auto_Download */
@@ -53,65 +44,43 @@ struct tstate {
 };
 
 static struct track *tk(IDirectMusicTrack8 *t) { return (struct track *)t; }
-static struct track *tk_ps(IPersistStream *t) { return (struct track *)((u8 *)t - offsetof(struct track, ps)); }
 
 static void unload(struct track *t, struct perf *p);
 
-static HRESULT WINAPI t_qi(IDirectMusicTrack8 *t, REFIID r, void **o)
+static const struct com_if t_ifs[] = {
+    { &IID_IDirectMusicTrack, 0 }, { &IID_IDirectMusicTrack8, 0 },
+    { &IID_IPersistStream, offsetof(struct track, o.ps) }, { &IID_IPersist, offsetof(struct track, o.ps) },
+    { NULL, 0 },
+};
+void list_free(u32 kind, struct list *l)
 {
-    struct track *k = tk(t);
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicTrack) || same_guid(r, &IID_IDirectMusicTrack8))
-        *o = &k->iface;
-    else if (same_guid(r, &IID_IPersistStream) || same_guid(r, &IID_IPersist))
-        *o = &k->ps;
-    else {
-        *o = NULL;
-        return E_NOINTERFACE;
-    }
-    InterlockedIncrement(&k->ref);
-    return S_OK;
+    if (kind == TK_SYSEX)
+        for (u32 i = 0; i < l->n; i++)
+            mem_free(((struct sysx *)l->p)[i].data);
+    mem_free(l->p);
+    l->p = NULL;
+    l->n = 0;
 }
-static ULONG WINAPI t_addref(IDirectMusicTrack8 *t) { return (ULONG)InterlockedIncrement(&tk(t)->ref); }
 static void t_clear(struct track *k)
 {
-    for (u32 i = 0; i < k->nsx; i++)
-        dm_free(k->sx[i].data);
-    dm_free(k->ev);
-    dm_free(k->cv);
-    dm_free(k->tp);
-    dm_free(k->ts);
-    dm_free(k->sx);
-    k->ev = NULL;
-    k->cv = NULL;
-    k->tp = NULL;
-    k->ts = NULL;
-    k->sx = NULL;
-    k->nev = k->ncv = k->ntp = k->nts = k->nsx = 0;
+    list_free(k->kind, &k->a);
+    list_free(TK_SEQ, &k->cv);
     k->patches = 0;
 }
-static ULONG WINAPI t_release(IDirectMusicTrack8 *t)
+static void t_end(struct track *k)
 {
-    struct track *k = tk(t);
-    LONG r = InterlockedDecrement(&k->ref);
-    if (!r) {
-        unload(k, NULL);
-        if (k->coll)
-            IDirectMusicCollection_Release(k->coll);
-        t_clear(k);
-        dm_free(k);
-        dm_obj_del();
-    }
-    return (ULONG)r;
+    unload(k, NULL);
+    com_drop(k->coll);
+    t_clear(k);
 }
+COM_OBJECT(t, IDirectMusicTrack8, struct track)
 
 static HRESULT WINAPI t_init(IDirectMusicTrack8 *t, IDirectMusicSegment *s) { return S_OK; }
 static HRESULT download(struct track *t, IUnknown *to);
 static HRESULT WINAPI t_initplay(IDirectMusicTrack8 *t, IDirectMusicSegmentState *ss, IDirectMusicPerformance *p,
                                  void **data, DWORD vid, DWORD flags)
 {
-    struct tstate *s = dm_alloc(sizeof *s);
+    struct tstate *s = mem_alloc(sizeof *s);
     if (!s)
         return E_OUTOFMEMORY;
     s->vid = vid;
@@ -122,7 +91,7 @@ static HRESULT WINAPI t_initplay(IDirectMusicTrack8 *t, IDirectMusicSegmentState
 }
 static HRESULT WINAPI t_endplay(IDirectMusicTrack8 *t, void *data)
 {
-    dm_free(data);
+    mem_free(data);
     return S_OK;
 }
 
@@ -148,14 +117,15 @@ static void *alloc(IDirectMusicPerformance *p, u32 n)
     return SUCCEEDED(IDirectMusicPerformance_AllocPMsg(p, n, &m)) ? m : NULL;
 }
 
-/* the first index with a time at or after mt, items of sz bytes whose
- * time is their first field */
-static u32 first_at(const void *a, u32 n, u32 sz, MUSIC_TIME mt)
+static MUSIC_TIME *item_time(const struct list *l, u32 sz, u32 i) { return (MUSIC_TIME *)((u8 *)l->p + i * sz); }
+
+/* the first index with a time at or after mt */
+static u32 first_at(const struct list *l, u32 sz, MUSIC_TIME mt)
 {
-    u32 lo = 0, hi = n;
+    u32 lo = 0, hi = l->n;
     while (lo < hi) {
         u32 mid = (lo + hi) / 2;
-        if (*(const MUSIC_TIME *)((const u8 *)a + mid * sz) < mt)
+        if (*item_time(l, sz, mid) < mt)
             lo = mid + 1;
         else
             hi = mid;
@@ -166,8 +136,9 @@ static u32 first_at(const void *a, u32 n, u32 sz, MUSIC_TIME mt)
 static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGraph *g, MUSIC_TIME a, MUSIC_TIME b,
                      MUSIC_TIME o, DWORD vid)
 {
-    for (u32 i = first_at(t->ev, t->nev, sizeof *t->ev, a); i < t->nev && t->ev[i].mt < b; i++) {
-        const struct sevt *e = &t->ev[i];
+    const struct sevt *ev = t->a.p;
+    for (u32 i = first_at(&t->a, sizeof *ev, a); i < t->a.n && ev[i].mt < b; i++) {
+        const struct sevt *e = &ev[i];
         MUSIC_TIME at = e->mt + e->off + o;
         u8 kind = e->st & 0xF0;
         if (e->patch) {
@@ -200,8 +171,9 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_MIDI);
         }
     }
-    for (u32 i = first_at(t->cv, t->ncv, sizeof *t->cv, a); i < t->ncv && t->cv[i].mtStart < b; i++) {
-        const DMUS_IO_CURVE_ITEM *c = &t->cv[i];
+    const DMUS_IO_CURVE_ITEM *cv = t->cv.p;
+    for (u32 i = first_at(&t->cv, CURVE_SIZE, a); i < t->cv.n && cv[i].mtStart < b; i++) {
+        const DMUS_IO_CURVE_ITEM *c = &cv[i];
         DMUS_CURVE_PMSG *m = alloc(p, sizeof *m);
         if (!m)
             return;
@@ -221,25 +193,34 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
     }
 }
 
-static void tempo_msg(IDirectMusicPerformance *p, IDirectMusicGraph *g, const DMUS_IO_TEMPO_ITEM *e, MUSIC_TIME at,
+/* the i-th tempo, time signature or system exclusive message at time at */
+static void play_item(const struct track *t, u32 i, IDirectMusicPerformance *p, IDirectMusicGraph *g, MUSIC_TIME at,
                       DWORD vid)
 {
-    DMUS_TEMPO_PMSG *m = alloc(p, sizeof *m);
-    if (!m)
-        return;
-    m->dblTempo = e->dblTempo;
-    tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
-}
-static void sig_msg(IDirectMusicPerformance *p, IDirectMusicGraph *g, const DMUS_IO_TIMESIGNATURE_ITEM *e,
-                    MUSIC_TIME at, DWORD vid)
-{
-    DMUS_TIMESIG_PMSG *m = alloc(p, sizeof *m);
-    if (!m)
-        return;
-    m->bBeatsPerMeasure = e->bBeatsPerMeasure;
-    m->bBeat = e->bBeat;
-    m->wGridsPerBeat = e->wGridsPerBeat;
-    tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TIMESIG);
+    if (t->kind == TK_TEMPO) {
+        DMUS_TEMPO_PMSG *m = alloc(p, sizeof *m);
+        if (!m)
+            return;
+        m->dblTempo = ((DMUS_IO_TEMPO_ITEM *)t->a.p)[i].dblTempo;
+        tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
+    } else if (t->kind == TK_SIG) {
+        const DMUS_IO_TIMESIGNATURE_ITEM *e = (DMUS_IO_TIMESIGNATURE_ITEM *)t->a.p + i;
+        DMUS_TIMESIG_PMSG *m = alloc(p, sizeof *m);
+        if (!m)
+            return;
+        m->bBeatsPerMeasure = e->bBeatsPerMeasure;
+        m->bBeat = e->bBeat;
+        m->wGridsPerBeat = e->wGridsPerBeat;
+        tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TIMESIG);
+    } else {
+        const struct sysx *e = (struct sysx *)t->a.p + i;
+        DMUS_SYSEX_PMSG *m = alloc(p, offsetof(DMUS_SYSEX_PMSG, abData) + e->len);
+        if (!m)
+            return;
+        m->dwLen = e->len;
+        memcpy(m->abData, e->data, e->len);
+        tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_SYSEX);
+    }
 }
 
 static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MUSIC_TIME b, MUSIC_TIME o, DWORD flags,
@@ -252,41 +233,16 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
         return S_OK;
     IDirectMusicGraph *g = NULL;
     IDirectMusicPerformance_QueryInterface(p, &IID_IDirectMusicGraph, (void **)&g);
-    int restart = (flags & (DMUS_TRACKF_START | DMUS_TRACKF_SEEK | DMUS_TRACKF_LOOP | DMUS_TRACKF_FLUSH)) != 0;
-    u32 i;
-    switch (k->kind) {
-    case TK_SEQ:
+    if (k->kind == TK_SEQ)
         play_seq(k, p, g, a, b, o, vid);
-        break;
-    case TK_TEMPO:
-        if (k->off)
-            break;
-        i = first_at(k->tp, k->ntp, sizeof *k->tp, a);
-        /* starting part way: the tempo in force there */
-        if (restart && i > 0 && (i == k->ntp || k->tp[i].lTime > a))
-            tempo_msg(p, g, &k->tp[i - 1], a + o, vid);
-        for (; i < k->ntp && k->tp[i].lTime < b; i++)
-            tempo_msg(p, g, &k->tp[i], k->tp[i].lTime + o, vid);
-        break;
-    case TK_SIG:
-        if (k->off)
-            break;
-        i = first_at(k->ts, k->nts, sizeof *k->ts, a);
-        if (restart && i > 0 && (i == k->nts || k->ts[i].lTime > a))
-            sig_msg(p, g, &k->ts[i - 1], a + o, vid);
-        for (; i < k->nts && k->ts[i].lTime < b; i++)
-            sig_msg(p, g, &k->ts[i], k->ts[i].lTime + o, vid);
-        break;
-    case TK_SYSEX:
-        for (i = first_at(k->sx, k->nsx, sizeof *k->sx, a); i < k->nsx && k->sx[i].mt < b; i++) {
-            DMUS_SYSEX_PMSG *m = alloc(p, offsetof(DMUS_SYSEX_PMSG, abData) + k->sx[i].len);
-            if (!m)
-                break;
-            m->dwLen = k->sx[i].len;
-            memcpy(m->abData, k->sx[i].data, k->sx[i].len);
-            tk_send(p, g, (DMUS_PMSG *)m, k->sx[i].mt + o, k->sx[i].pch, vid, DMUS_PMSGT_SYSEX);
-        }
-        break;
+    else if (!k->off) {
+        u32 sz = item_size[k->kind], i = first_at(&k->a, sz, a);
+        /* starting part way: the tempo or time signature in force there */
+        if ((flags & (DMUS_TRACKF_START | DMUS_TRACKF_SEEK | DMUS_TRACKF_LOOP | DMUS_TRACKF_FLUSH)) &&
+            k->kind != TK_SYSEX && i > 0 && (i == k->a.n || *item_time(&k->a, sz, i) > a))
+            play_item(k, i - 1, p, g, a + o, vid);
+        for (; i < k->a.n && *item_time(&k->a, sz, i) < b; i++)
+            play_item(k, i, p, g, *item_time(&k->a, sz, i) + o, vid);
     }
     if (g)
         IDirectMusicGraph_Release(g);
@@ -295,7 +251,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
 
 /* ------------------------------------------------------------ parameters */
 
-static int dl_param(REFGUID g)
+int dl_param(REFGUID g)
 {
     return same_guid(g, &GUID_Download) || same_guid(g, &GUID_Unload) || same_guid(g, &GUID_DownloadToAudioPath) ||
            same_guid(g, &GUID_UnloadFromAudioPath) || same_guid(g, &GUID_ConnectToDLSCollection) ||
@@ -327,31 +283,29 @@ static HRESULT WINAPI t_getparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
     struct track *k = tk(t);
     if (!g || !v)
         return E_POINTER;
-    if (k->kind == TK_TEMPO && same_guid(g, &GUID_TempoParam)) {
-        u32 i = first_at(k->tp, k->ntp, sizeof *k->tp, mt + 1);
-        if (next)
-            *next = i < k->ntp ? k->tp[i].lTime - mt : 0;
-        if (!i)
-            return DMUS_E_NOT_FOUND;
+    if (!(k->kind == TK_TEMPO && same_guid(g, &GUID_TempoParam)) &&
+        !(k->kind == TK_SIG && same_guid(g, &GUID_TimeSignature)))
+        return DMUS_E_GET_UNSUPPORTED;
+    /* the item in force at mt; times are from there */
+    u32 sz = item_size[k->kind], i = first_at(&k->a, sz, mt + 1);
+    if (next)
+        *next = i < k->a.n ? *item_time(&k->a, sz, i) - mt : 0;
+    if (!i--)
+        return DMUS_E_NOT_FOUND;
+    if (k->kind == TK_TEMPO) {
+        const DMUS_IO_TEMPO_ITEM *e = (DMUS_IO_TEMPO_ITEM *)k->a.p + i;
         DMUS_TEMPO_PARAM *r = v;
-        r->mtTime = k->tp[i - 1].lTime - mt;
-        r->dblTempo = k->tp[i - 1].dblTempo;
-        return S_OK;
-    }
-    if (k->kind == TK_SIG && same_guid(g, &GUID_TimeSignature)) {
-        u32 i = first_at(k->ts, k->nts, sizeof *k->ts, mt + 1);
-        if (next)
-            *next = i < k->nts ? k->ts[i].lTime - mt : 0;
-        if (!i)
-            return DMUS_E_NOT_FOUND;
+        r->mtTime = e->lTime - mt;
+        r->dblTempo = e->dblTempo;
+    } else {
+        const DMUS_IO_TIMESIGNATURE_ITEM *e = (DMUS_IO_TIMESIGNATURE_ITEM *)k->a.p + i;
         DMUS_TIMESIGNATURE *r = v;
-        r->mtTime = k->ts[i - 1].lTime - mt;
-        r->bBeatsPerMeasure = k->ts[i - 1].bBeatsPerMeasure;
-        r->bBeat = k->ts[i - 1].bBeat;
-        r->wGridsPerBeat = k->ts[i - 1].wGridsPerBeat;
-        return S_OK;
+        r->mtTime = e->lTime - mt;
+        r->bBeatsPerMeasure = e->bBeatsPerMeasure;
+        r->bBeat = e->bBeat;
+        r->wGridsPerBeat = e->wGridsPerBeat;
     }
-    return DMUS_E_GET_UNSUPPORTED;
+    return S_OK;
 }
 
 static HRESULT WINAPI t_setparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt, void *v)
@@ -373,9 +327,7 @@ static HRESULT WINAPI t_setparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
             return E_INVALIDARG;
         unload(k, p);
     } else if (same_guid(g, &GUID_ConnectToDLSCollection)) {
-        if (k->coll)
-            IDirectMusicCollection_Release(k->coll);
-        k->coll = NULL;
+        com_set(&k->coll, NULL);
         if (v)
             IUnknown_QueryInterface((IUnknown *)v, &IID_IDirectMusicCollection, (void **)&k->coll);
     } else if (same_guid(g, &GUID_Enable_Auto_Download))
@@ -388,6 +340,21 @@ static HRESULT WINAPI t_setparam(IDirectMusicTrack8 *t, REFGUID g, MUSIC_TIME mt
 static HRESULT WINAPI t_addnote(IDirectMusicTrack8 *t, REFGUID g) { return E_NOTIMPL; }
 static HRESULT WINAPI t_remnote(IDirectMusicTrack8 *t, REFGUID g) { return E_NOTIMPL; }
 
+/* the items from a to b, their times from a */
+static void list_part(struct list *to, const struct list *from, u32 sz, MUSIC_TIME a, MUSIC_TIME b)
+{
+    if (!from->n || !(to->p = mem_alloc(from->n * sz)))
+        return;
+    for (u32 i = 0; i < from->n; i++) {
+        MUSIC_TIME *mt = item_time(from, sz, i);
+        if (*mt >= a && *mt < b) {
+            MUSIC_TIME *n = item_time(to, sz, to->n++);
+            memcpy(n, mt, sz);
+            *n -= a;
+        }
+    }
+}
+
 static struct track *track_new(u32 kind);
 static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b, IDirectMusicTrack **out)
 {
@@ -398,31 +365,18 @@ static HRESULT WINAPI t_clone(IDirectMusicTrack8 *t, MUSIC_TIME a, MUSIC_TIME b,
         b = MT_MAX;
     if (!(n = track_new(k->kind)))
         return E_OUTOFMEMORY;
-    u32 i, j;
-#define CLONE(arr, cnt, tm)                                                 \
-    if (k->cnt) {                                                           \
-        n->arr = dm_alloc(k->cnt * sizeof *k->arr);                         \
-        for (i = j = 0; n->arr && i < k->cnt; i++)                          \
-            if (k->arr[i].tm >= a && k->arr[i].tm < b) {                    \
-                n->arr[j] = k->arr[i];                                      \
-                n->arr[j++].tm -= a;                                        \
-            }                                                               \
-        n->cnt = n->arr ? j : 0;                                            \
-    }
-    CLONE(ev, nev, mt)
-    CLONE(cv, ncv, mtStart)
-    CLONE(tp, ntp, lTime)
-    CLONE(ts, nts, lTime)
-    CLONE(sx, nsx, mt)
-#undef CLONE
-    for (i = 0; i < n->nsx; i++) {
-        u8 *d = dm_alloc(n->sx[i].len);
-        if (d)
-            memcpy(d, n->sx[i].data, n->sx[i].len);
-        else
-            n->sx[i].len = 0;
-        n->sx[i].data = d;
-    }
+    list_part(&n->a, &k->a, item_size[k->kind], a, b);
+    list_part(&n->cv, &k->cv, CURVE_SIZE, a, b);
+    if (k->kind == TK_SYSEX)
+        for (u32 i = 0; i < n->a.n; i++) {
+            struct sysx *e = (struct sysx *)n->a.p + i;
+            u8 *d = mem_alloc(e->len);
+            if (d)
+                memcpy(d, e->data, e->len);
+            else
+                e->len = 0;
+            e->data = d;
+        }
     n->patches = k->patches;
     n->off = k->off;
     *out = (IDirectMusicTrack *)&n->iface;
@@ -472,10 +426,8 @@ static IDirectMusicCollection *gm_collection(void)
     if (FAILED(dm_create(&CLSID_DirectMusicLoader, &IID_IDirectMusicLoader8, (void **)&l)))
         return NULL;
     DMUS_OBJECTDESC d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
-    d.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_OBJECT;
-    d.guidClass = CLSID_DirectMusicCollection;
+    desc_init(&d, &CLSID_DirectMusicCollection);
+    d.dwValidData |= DMUS_OBJ_OBJECT;
     d.guidObject = GUID_DefaultGMCollection;
     IDirectMusicLoader8_GetObject(l, &d, &IID_IDirectMusicCollection, (void **)&c);
     IDirectMusicLoader8_Release(l);
@@ -488,14 +440,12 @@ static HRESULT download(struct track *t, IUnknown *to)
     if (!p)
         return E_INVALIDARG;
     IDirectMusicPerformance8 *pi = perf_iface(p);
-    IDirectMusicCollection *c = t->coll;
-    if (c)
-        IDirectMusicCollection_AddRef(c);
-    else if (!(c = gm_collection()))
+    IDirectMusicCollection *c = com_ref(t->coll);
+    if (!c && !(c = gm_collection()))
         return DMUS_E_NOT_FOUND;
     HRESULT res = S_OK;
-    for (u32 i = 0; i < t->nev; i++) {
-        const struct sevt *e = &t->ev[i];
+    for (u32 i = 0; i < t->a.n; i++) {
+        const struct sevt *e = (struct sevt *)t->a.p + i;
         if (!e->patch)
             continue;
         u32 patch = (u32)e->msb << 16 | (u32)e->lsb << 8 | e->b1;
@@ -512,20 +462,19 @@ static HRESULT download(struct track *t, IUnknown *to)
         IDirectMusicInstrument *ins = NULL;
         if (!d && FAILED(IDirectMusicCollection_GetInstrument(c, patch, &ins)) && (patch & 0xFFFF00))
             IDirectMusicCollection_GetInstrument(c, patch & 0x800000FFu, &ins);   /* the GM one */
-        if (!d && ins && (d = dm_alloc(sizeof *d))) {
+        if (!d && ins && (d = mem_alloc(sizeof *d))) {
             IDirectMusicPort *pp = NULL;
             HRESULT hr = IDirectMusicPerformance8_DownloadInstrument(pi, ins, e->pch, &d->di, NULL, 0, &pp, &grp, &mch);
             if (pp)
                 IDirectMusicPort_Release(pp);
             if (SUCCEEDED(hr)) {
                 d->p = p;
-                d->port = port;
-                IDirectMusicPort_AddRef(port);
+                d->port = com_ref(port);
                 d->patch = patch;
                 d->next = t->dls;
                 t->dls = d;
             } else {
-                dm_free(d);
+                mem_free(d);
                 res = S_FALSE;
             }
         }
@@ -550,151 +499,127 @@ static void unload(struct track *t, struct perf *p)
         IDirectMusicPort_UnloadInstrument(d->port, d->di);
         IDirectMusicDownloadedInstrument_Release(d->di);
         IDirectMusicPort_Release(d->port);
-        dm_free(d);
+        mem_free(d);
     }
 }
 
 /* ------------------------------------------------------------ IPersistStream */
 
-static HRESULT WINAPI tp_qi(IPersistStream *t, REFIID r, void **o) { return t_qi(&tk_ps(t)->iface, r, o); }
-static ULONG WINAPI tp_addref(IPersistStream *t) { return t_addref(&tk_ps(t)->iface); }
-static ULONG WINAPI tp_release(IPersistStream *t) { return t_release(&tk_ps(t)->iface); }
-static HRESULT WINAPI tp_class(IPersistStream *t, CLSID *c)
+/* a list of fixed items after their size, copied into items of sz bytes */
+static void items(struct list *l, const struct chunk *c, u32 sz)
 {
-    if (!c)
-        return E_POINTER;
-    *c = *tk_class[tk_ps(t)->kind];
+    l->p = NULL;
+    l->n = 0;
+    if (c->size < 4)
+        return;
+    u32 isz = rd32(c->data);
+    if (!isz || isz > 1024)
+        return;
+    u32 n = (c->size - 4) / isz;
+    if (!n || !(l->p = mem_alloc(n * sz)))
+        return;
+    for (u32 i = 0; i < n; i++)
+        memcpy((u8 *)l->p + i * sz, c->data + 4 + i * isz, isz < sz ? isz : sz);
+    l->n = n;
+}
+
+static void load_seq(struct track *t, const struct chunk *c)
+{
+    struct list l;
+    items(&l, c, sizeof(DMUS_IO_SEQ_ITEM));
+    const DMUS_IO_SEQ_ITEM *a = l.p;
+    struct sevt *e = l.n ? mem_alloc(l.n * sizeof *e) : NULL;
+    if (e) {
+        t->a.p = e;
+        t->a.n = l.n;
+    }
+    for (u32 i = 0; i < t->a.n; i++, a++, e++) {
+        e->mt = a->mtTime;
+        e->dur = a->mtDuration;
+        e->pch = a->dwPChannel;
+        e->off = a->nOffset;
+        e->st = a->bStatus;
+        e->b1 = a->bByte1;
+        e->b2 = a->bByte2;
+    }
+    mem_free(l.p);
+}
+
+static void load_sysex(struct track *t, const struct chunk *c)
+{
+    u32 cap = 0;
+    for (u32 pos = 0; pos + 12 <= c->size;) {
+        u32 len = rd32(c->data + pos + 8);
+        if (len > c->size - pos - 12)
+            break;
+        if (t->a.n == cap) {
+            cap = cap ? cap * 2 : 16;
+            void *n = mem_grow(t->a.p, cap * sizeof(struct sysx));
+            if (!n)
+                break;
+            t->a.p = n;
+        }
+        struct sysx *e = (struct sysx *)t->a.p + t->a.n;
+        e->mt = (MUSIC_TIME)rd32(c->data + pos);
+        e->pch = rd32(c->data + pos + 4);
+        e->len = len;
+        e->data = mem_alloc(len);
+        if (!e->data)
+            break;
+        memcpy(e->data, c->data + pos + 12, len);
+        t->a.n++;
+        pos += 12 + len;
+    }
+}
+
+static HRESULT load(void *of, u8 **mem, u32 size, IStream *src)
+{
+    static const u32 id[TK_KINDS] = {
+        DMUS_FOURCC_SEQ_TRACK, DMUS_FOURCC_TEMPO_TRACK, DMUS_FOURCC_TIMESIG_CHUNK, DMUS_FOURCC_SYSEX_TRACK,
+    };
+    struct track *t = of;
+    struct chunk c, s;
+    t_clear(t);
+    if (size < 8)
+        return DMUS_E_INVALIDFILE;
+    riff_open(*mem, size, &c);
+    if (t->kind == TK_SIG && c.id == ID_LIST && c.type == DMUS_FOURCC_TIMESIGTRACK_LIST) {
+        if (!riff_find(&c, DMUS_FOURCC_TIMESIG_CHUNK, 0, &s))
+            return S_OK;
+        c = s;
+    }
+    if (c.id != id[t->kind])
+        return DMUS_E_INVALIDFILE;
+    if (t->kind == TK_SYSEX)
+        load_sysex(t, &c);
+    else if (t->kind != TK_SEQ)
+        items(&t->a, &c, item_size[t->kind]);
+    else {
+        if (riff_find(&c, DMUS_FOURCC_SEQ_LIST, 0, &s))
+            load_seq(t, &s);
+        if (riff_find(&c, DMUS_FOURCC_CURVE_LIST, 0, &s))
+            items(&t->cv, &s, CURVE_SIZE);
+    }
     return S_OK;
 }
-static HRESULT WINAPI tp_dirty(IPersistStream *t) { return S_FALSE; }
 
-/* a list of fixed items after their size, copied into items of sz bytes */
-static void *items(const u8 *p, u32 n, u32 sz, u32 *count)
-{
-    *count = 0;
-    if (n < 4)
-        return NULL;
-    u32 isz = rd32(p);
-    if (!isz || isz > 1024)
-        return NULL;
-    u32 k = (n - 4) / isz;
-    u8 *a = k ? dm_alloc(k * sz) : NULL;
-    if (!a)
-        return NULL;
-    for (u32 i = 0; i < k; i++)
-        memcpy(a + i * sz, p + 4 + i * isz, isz < sz ? isz : sz);
-    *count = k;
-    return a;
-}
-
-static HRESULT load(struct track *t, const struct chunk *c)
-{
-    struct chunk s;
-    switch (t->kind) {
-    case TK_SEQ: {
-        if (c->id != DMUS_FOURCC_SEQ_TRACK)
-            return DMUS_E_INVALIDFILE;
-        if (riff_find(c, DMUS_FOURCC_SEQ_LIST, 0, &s)) {
-            u32 n;
-            DMUS_IO_SEQ_ITEM *a = items(s.data, s.size, sizeof *a, &n);
-            t->ev = n ? dm_alloc(n * sizeof *t->ev) : NULL;
-            for (u32 i = 0; t->ev && i < n; i++) {
-                struct sevt *e = &t->ev[i];
-                e->mt = a[i].mtTime;
-                e->dur = a[i].mtDuration;
-                e->pch = a[i].dwPChannel;
-                e->off = a[i].nOffset;
-                e->st = a[i].bStatus;
-                e->b1 = a[i].bByte1;
-                e->b2 = a[i].bByte2;
-            }
-            t->nev = t->ev ? n : 0;
-            dm_free(a);
-        }
-        if (riff_find(c, DMUS_FOURCC_CURVE_LIST, 0, &s))
-            t->cv = items(s.data, s.size, sizeof *t->cv, &t->ncv);
-        return S_OK;
-    }
-    case TK_TEMPO:
-        if (c->id != DMUS_FOURCC_TEMPO_TRACK)
-            return DMUS_E_INVALIDFILE;
-        t->tp = items(c->data, c->size, sizeof *t->tp, &t->ntp);
-        return S_OK;
-    case TK_SIG:
-        if (c->id == ID_LIST && c->type == DMUS_FOURCC_TIMESIGTRACK_LIST) {
-            if (!riff_find(c, DMUS_FOURCC_TIMESIG_CHUNK, 0, &s))
-                return S_OK;
-            c = &s;
-        }
-        if (c->id != DMUS_FOURCC_TIMESIG_CHUNK)
-            return DMUS_E_INVALIDFILE;
-        t->ts = items(c->data, c->size, sizeof *t->ts, &t->nts);
-        return S_OK;
-    case TK_SYSEX: {
-        if (c->id != DMUS_FOURCC_SYSEX_TRACK)
-            return DMUS_E_INVALIDFILE;
-        u32 cap = 0;
-        for (u32 pos = 0; pos + 12 <= c->size;) {
-            u32 len = rd32(c->data + pos + 8);
-            if (len > c->size - pos - 12)
-                break;
-            if (t->nsx == cap) {
-                cap = cap ? cap * 2 : 16;
-                struct sysx *n = dm_realloc(t->sx, cap * sizeof *n);
-                if (!n)
-                    break;
-                t->sx = n;
-            }
-            struct sysx *e = &t->sx[t->nsx];
-            e->mt = (MUSIC_TIME)rd32(c->data + pos);
-            e->pch = rd32(c->data + pos + 4);
-            e->len = len;
-            e->data = dm_alloc(len);
-            if (!e->data)
-                break;
-            memcpy(e->data, c->data + pos + 12, len);
-            t->nsx++;
-            pos += 12 + len;
-        }
-        return S_OK;
-    }
-    }
-    return E_FAIL;
-}
-
-static HRESULT WINAPI tp_load(IPersistStream *t, IStream *s)
-{
-    struct track *k = tk_ps(t);
-    u8 *mem;
-    u32 size;
-    struct chunk c;
-    if (!s)
-        return E_POINTER;
-    HRESULT hr = stream_read_all(s, &mem, &size);
-    if (FAILED(hr))
-        return hr;
-    t_clear(k);
-    riff_open(mem, size, &c);
-    hr = size >= 8 ? load(k, &c) : DMUS_E_INVALIDFILE;
-    dm_free(mem);
-    return hr;
-}
-static HRESULT WINAPI tp_save(IPersistStream *t, IStream *s, BOOL c) { return E_NOTIMPL; }
-static HRESULT WINAPI tp_size(IPersistStream *t, ULARGE_INTEGER *n) { return E_NOTIMPL; }
-static const IPersistStreamVtbl tps_vt = { tp_qi, tp_addref, tp_release, tp_class, tp_dirty, tp_load, tp_save, tp_size };
+static const struct dmobj_kind track_kind[TK_KINDS] = {
+    { &CLSID_DirectMusicSeqTrack, 0, NULL, load }, { &CLSID_DirectMusicTempoTrack, 0, NULL, load },
+    { &CLSID_DirectMusicTimeSigTrack, 0, NULL, load }, { &CLSID_DirectMusicSysExTrack, 0, NULL, load },
+};
 
 /* ------------------------------------------------------------ creation */
 
 static struct track *track_new(u32 kind)
 {
-    struct track *t = dm_alloc(sizeof *t);
+    struct track *t = mem_alloc(sizeof *t);
     if (!t)
         return NULL;
     t->iface.lpVtbl = (IDirectMusicTrack8Vtbl *)&track_vt;
-    t->ps.lpVtbl = (IPersistStreamVtbl *)&tps_vt;
+    dmobj_init(&t->o, t, &track_kind[kind]);
     t->ref = 1;
     t->kind = kind;
-    dm_obj_add();
+    com_add();
     return t;
 }
 static HRESULT create(u32 kind, REFIID r, void **out)
@@ -711,49 +636,17 @@ HRESULT tempotrack_create(REFIID r, void **out) { return create(TK_TEMPO, r, out
 HRESULT timesigtrack_create(REFIID r, void **out) { return create(TK_SIG, r, out); }
 HRESULT sysextrack_create(REFIID r, void **out) { return create(TK_SYSEX, r, out); }
 
-IDirectMusicTrack *seqtrack_from_smf(struct smf *s)
+IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s)
 {
+    struct list *l = &s->l[kind];
     struct track *t;
-    if (!s->nev || !(t = track_new(TK_SEQ)))
+    if (!l->n || !(t = track_new(kind)))
         return NULL;
-    t->ev = s->ev;
-    t->nev = s->nev;
-    s->ev = NULL;
-    s->nev = 0;
-    for (u32 i = 0; i < t->nev && !t->patches; i++)
-        t->patches = t->ev[i].patch;
-    return (IDirectMusicTrack *)&t->iface;
-}
-IDirectMusicTrack *tempotrack_from_smf(struct smf *s)
-{
-    struct track *t;
-    if (!s->ntempo || !(t = track_new(TK_TEMPO)))
-        return NULL;
-    t->tp = s->tempo;
-    t->ntp = s->ntempo;
-    s->tempo = NULL;
-    s->ntempo = 0;
-    return (IDirectMusicTrack *)&t->iface;
-}
-IDirectMusicTrack *timesigtrack_from_smf(struct smf *s)
-{
-    struct track *t;
-    if (!s->nsig || !(t = track_new(TK_SIG)))
-        return NULL;
-    t->ts = s->sig;
-    t->nts = s->nsig;
-    s->sig = NULL;
-    s->nsig = 0;
-    return (IDirectMusicTrack *)&t->iface;
-}
-IDirectMusicTrack *sysextrack_from_smf(struct smf *s)
-{
-    struct track *t;
-    if (!s->nsx || !(t = track_new(TK_SYSEX)))
-        return NULL;
-    t->sx = s->sx;
-    t->nsx = s->nsx;
-    s->sx = NULL;
-    s->nsx = 0;
+    t->a = *l;
+    l->p = NULL;
+    l->n = 0;
+    if (kind == TK_SEQ)
+        for (u32 i = 0; i < t->a.n && !t->patches; i++)
+            t->patches = ((struct sevt *)t->a.p)[i].patch;
     return (IDirectMusicTrack *)&t->iface;
 }

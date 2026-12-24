@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "synth.h"
 
-static const struct sart art_default = {
+const struct sart art_default = {
     .lfo_freq = -851, .lfo_delay = TC_ZERO,
     .eg1_delay = TC_ZERO, .eg1_attack = TC_ZERO, .eg1_hold = TC_ZERO, .eg1_decay = TC_ZERO,
     .eg1_sustain = 1000, .eg1_release = TC_ZERO,
@@ -57,21 +57,22 @@ static void chan_reset(struct schan *c, int drums)
 
 static void chans_init(struct schan *c, u32 from, u32 to)
 {
-    for (u32 i = from; i < to; i++) {
-        memset(&c[i], 0, sizeof c[i]);
+    memset(&c[from], 0, (to - from) * sizeof *c);
+    for (u32 i = from; i < to; i++)
         chan_reset(&c[i], (i & 15) == 9);
-    }
 }
+
+static u32 clamp(u32 v, u32 most) { return !v ? 1 : v > most ? most : v; }
 
 int syn_init(struct syn *s, u32 rate, u32 chans, u32 groups, u32 voices)
 {
     memset(s, 0, sizeof *s);
     s->rate = rate;
     s->chans = chans;
-    s->ngroups = groups ? (groups > SYN_MAX_GROUPS ? SYN_MAX_GROUPS : groups) : 1;
-    s->nvoices = voices ? (voices > SYN_MAX_VOICES ? SYN_MAX_VOICES : voices) : 32;
-    s->ch = dm_alloc(SYN_MAX_GROUPS * 16 * sizeof(struct schan));
-    s->acc = dm_alloc(SYN_BLOCK * 2 * sizeof(s32));
+    s->ngroups = clamp(groups, SYN_MAX_GROUPS);
+    s->nvoices = clamp(voices ? voices : 32, SYN_MAX_VOICES);
+    s->ch = mem_alloc(SYN_MAX_GROUPS * 16 * sizeof(struct schan));
+    s->acc = mem_alloc(SYN_BLOCK * 2 * sizeof(s32));
     if (!s->ch || !s->acc)
         return 0;
     chans_init(s->ch, 0, SYN_MAX_GROUPS * 16);
@@ -81,71 +82,36 @@ int syn_init(struct syn *s, u32 rate, u32 chans, u32 groups, u32 voices)
     return 1;
 }
 
-static void wave_put(struct swave *w);
-
-void syn_done(struct syn *s)
-{
-    for (u32 i = 0; i < SYN_MAX_VOICES; i++)
-        if (s->v[i].on) {
-            s->v[i].on = 0;
-            wave_put(s->v[i].wave);
-        }
-    while (s->insts) {
-        struct sinst *n = s->insts->next;
-        dm_free(s->insts->reg);
-        dm_free(s->insts);
-        s->insts = n;
-    }
-    for (u32 i = 0; i < 64; i++)
-        while (s->waves[i]) {
-            struct swave *n = s->waves[i]->next;
-            dm_free(s->waves[i]->data);
-            dm_free(s->waves[i]);
-            s->waves[i] = n;
-        }
-    gm_free_waves(s);
-    dm_free(s->ch);
-    dm_free(s->acc);
-    s->ch = NULL;
-    s->acc = NULL;
-}
-
-void syn_groups(struct syn *s, u32 groups)
-{
-    if (!groups)
-        groups = 1;
-    if (groups > SYN_MAX_GROUPS)
-        groups = SYN_MAX_GROUPS;
-    if (groups > s->ngroups)
-        chans_init(s->ch, s->ngroups * 16, groups * 16);
-    s->ngroups = groups;
-}
-
-void syn_reset(struct syn *s)
-{
-    for (u32 i = 0; i < SYN_MAX_VOICES; i++)
-        if (s->v[i].on) {
-            s->v[i].on = 0;
-            wave_put(s->v[i].wave);
-        }
-    s->voices_on = 0;
-    for (u32 i = 0; i < SYN_MAX_GROUPS * 16; i++) {
-        s->ch[i].prog = s->ch[i].msb = s->ch[i].lsb = 0;
-        chan_reset(&s->ch[i], (i & 15) == 9);
-    }
-    s->master = 0;
-}
-
 /* ---------------------------------------------------------- waves */
 
-static void wave_put(struct swave *w)
+void wave_free(struct swave *w)
 {
-    if (!w || !w->users)
+    mem_free(w->data);
+    mem_free(w);
+}
+
+void inst_free(struct sinst *i)
+{
+    mem_free(i->reg);
+    mem_free(i);
+}
+
+static void voice_off(struct syn *s, struct svoice *v)
+{
+    if (!v->on)
         return;
-    if (!--w->users && w->dead) {
-        dm_free(w->data);
-        dm_free(w);
-    }
+    v->on = 0;
+    struct swave *w = v->wave;
+    v->wave = NULL;
+    if (w && w->users && !--w->users && w->dead)
+        wave_free(w);
+    s->voices_on--;
+}
+
+static void voices_off(struct syn *s)
+{
+    for (u32 i = 0; i < SYN_MAX_VOICES; i++)
+        voice_off(s, &s->v[i]);
 }
 
 static struct swave *wave_find(struct syn *s, u32 id)
@@ -154,6 +120,42 @@ static struct swave *wave_find(struct syn *s, u32 id)
         if (w->id == id)
             return w;
     return NULL;
+}
+
+void syn_done(struct syn *s)
+{
+    voices_off(s);
+    while (s->insts) {
+        struct sinst *n = s->insts->next;
+        inst_free(s->insts);
+        s->insts = n;
+    }
+    for (u32 i = 0; i < 64; i++)
+        while (s->waves[i]) {
+            struct swave *n = s->waves[i]->next;
+            wave_free(s->waves[i]);
+            s->waves[i] = n;
+        }
+    gm_free_waves(s);
+    mem_free(s->ch);
+    mem_free(s->acc);
+    s->ch = NULL;
+    s->acc = NULL;
+}
+
+void syn_groups(struct syn *s, u32 groups)
+{
+    groups = clamp(groups, SYN_MAX_GROUPS);
+    if (groups > s->ngroups)
+        chans_init(s->ch, s->ngroups * 16, groups * 16);
+    s->ngroups = groups;
+}
+
+void syn_reset(struct syn *s)
+{
+    voices_off(s);
+    chans_init(s->ch, 0, SYN_MAX_GROUPS * 16);
+    s->master = 0;
 }
 
 /* -------------------------------------------------- instruments */
@@ -196,7 +198,7 @@ static u32 blocks(const struct syn *s, s32 tc)
 
 static s32 per_block(s32 range, u32 n) { return n ? (range / (s32)n ? range / (s32)n : 1) : range; }
 
-static void eg_start(const struct syn *s, struct seg *e, int vol, s32 delay, s32 attack, s32 hold, s32 decay,
+static void eg_start(const struct syn *s, struct seg *e, int vol, s32 delay, s32 attack, s32 decay,
                      s32 sustain, s32 release)
 {
     if (sustain < 0)
@@ -217,7 +219,6 @@ static void eg_start(const struct syn *s, struct seg *e, int vol, s32 delay, s32
         e->sustain = sustain * 65536 / 1000;
         e->release = per_block(65536, rel);
     }
-    (void)hold;
 }
 
 /* the hold time is read from the voice's articulation when attack ends */
@@ -323,8 +324,8 @@ static s32 lfo_value(struct svoice *v)
     return t < 65536 ? t - 32768 : 98303 - t;
 }
 
-/* gains and pitch for the next n samples */
-static void control(struct syn *s, struct svoice *v, u32 n, s32 *tl, s32 *tr)
+/* gains and pitch at the end of this block */
+static void control(struct syn *s, struct svoice *v, s32 *tl, s32 *tr)
 {
     const struct sart *a = &v->art;
     struct schan *c = &s->ch[v->chan];
@@ -366,17 +367,6 @@ static void control(struct syn *s, struct svoice *v, u32 n, s32 *tl, s32 *tr)
     u32 i = (u32)(p + 500) * 128 / 1000;
     *tl = (s32)(amp * pan_sin[128 - i] >> 15);
     *tr = (s32)(amp * pan_sin[i] >> 15);
-    (void)n;
-}
-
-static void voice_off(struct syn *s, struct svoice *v)
-{
-    if (!v->on)
-        return;
-    v->on = 0;
-    wave_put(v->wave);
-    v->wave = NULL;
-    s->voices_on--;
 }
 
 static void voice_release(struct svoice *v)
@@ -487,6 +477,11 @@ static int render(struct syn *s, struct svoice *v, s32 *acc, u32 n, s32 dgl, s32
     return 1;
 }
 
+/* the voices sounding on a channel */
+#define CHAN_VOICES(v, s, c) \
+    for (struct svoice *v = (s)->v; v < (s)->v + (s)->nvoices; v++) \
+        if (v->on && v->chan == (c))
+
 static struct svoice *voice_alloc(struct syn *s, u32 chan)
 {
     struct svoice *best = NULL;
@@ -507,51 +502,39 @@ static struct svoice *voice_alloc(struct syn *s, u32 chan)
     return best;
 }
 
+/* a time scaled by a key or velocity (x of 128); no time stays none */
+static s32 tc_add(s32 tc, s32 x) { return tc <= -32768 ? tc : tc + x / 128; }
+
 static void note_on(struct syn *s, u32 chan, int note, int vel)
 {
     struct schan *c = &s->ch[chan];
     struct sinst *ins = chan_inst(s, c);
     u32 patch = (u32)c->msb << 16 | (u32)c->lsb << 8 | c->prog;
     struct sregion tmp;
-    const struct sregion *list = NULL;
-    u32 nreg = 0;
-    if (ins) {
-        list = ins->reg;
-        nreg = ins->nreg;
-    } else {
-        if (!gm_region(s, patch, c->drums, note, &tmp))
-            return;
-        list = &tmp;
-        nreg = 1;
-    }
+    struct sregion *list = ins ? ins->reg : &tmp;
+    u32 nreg = ins ? ins->nreg : 1;
+    if (!ins && !gm_region(s, patch, c->drums, note, &tmp))
+        return;
     /* the same note again on this channel: the old one is released */
-    for (u32 i = 0; i < s->nvoices; i++) {
-        struct svoice *v = &s->v[i];
-        if (v->on && v->chan == chan && v->chan_note == note && !v->released)
+    CHAN_VOICES(v, s, chan)
+        if (v->chan_note == note && !v->released)
             voice_release(v);
-    }
     for (u32 r = 0; r < nreg; r++) {
-        const struct sregion *rg = &list[r];
+        struct sregion *rg = &list[r];
         if (note < rg->klo || note > rg->khi || vel < rg->vlo || vel > rg->vhi)
             continue;
+        if (!rg->wave && ins)
+            rg->wave = wave_find(s, rg->wave_id);
         struct swave *w = rg->wave;
-        if (!w && ins) {
-            w = wave_find(s, rg->wave_id);
-            ((struct sregion *)rg)->wave = w;
-        }
         if (!w || w->dead || !w->len)
             continue;
         if (rg->keygroup)
-            for (u32 i = 0; i < s->nvoices; i++) {
-                struct svoice *v = &s->v[i];
-                if (v->on && v->chan == chan && v->keygroup == rg->keygroup)
+            CHAN_VOICES(v, s, chan)
+                if (v->keygroup == rg->keygroup)
                     voice_release(v);
-            }
         /* the region's articulation, else the instrument's; the
          * built-in regions always have their own */
-        const struct sart *a = rg->has_art ? &rg->art : ins && ins->has_art ? &ins->art : &art_default;
-        if (!ins)
-            a = &tmp.art;
+        const struct sart *a = rg->has_art ? &rg->art : ins->has_art ? &ins->art : &art_default;
         struct svoice *v = voice_alloc(s, chan);
         memset(v, 0, sizeof *v);
         v->on = 1;
@@ -577,15 +560,10 @@ static void note_on(struct syn *s, u32 chan, int note, int vel)
         v->pitch = (note - rg->unity) * a->key2pitch + rg->fine;
         v->atten = curve_cb[vel] + rg->atten + a->gain + HEADROOM;
         v->pan = a->pan;
-        s32 vel_atk = a->eg1_vel2atk * vel / 128, key_dec = a->eg1_key2dec * note / 128;
-        eg_start(s, &v->eg1, 1, a->eg1_delay, a->eg1_attack <= -32768 ? a->eg1_attack : a->eg1_attack + vel_atk,
-                 a->eg1_hold, a->eg1_decay <= -32768 ? a->eg1_decay : a->eg1_decay + key_dec, a->eg1_sustain,
-                 a->eg1_release);
-        vel_atk = a->eg2_vel2atk * vel / 128;
-        key_dec = a->eg2_key2dec * note / 128;
-        eg_start(s, &v->eg2, 0, a->eg2_delay, a->eg2_attack <= -32768 ? a->eg2_attack : a->eg2_attack + vel_atk,
-                 a->eg2_hold, a->eg2_decay <= -32768 ? a->eg2_decay : a->eg2_decay + key_dec, a->eg2_sustain,
-                 a->eg2_release);
+        eg_start(s, &v->eg1, 1, a->eg1_delay, tc_add(a->eg1_attack, a->eg1_vel2atk * vel),
+                 tc_add(a->eg1_decay, a->eg1_key2dec * note), a->eg1_sustain, a->eg1_release);
+        eg_start(s, &v->eg2, 0, a->eg2_delay, tc_add(a->eg2_attack, a->eg2_vel2atk * vel),
+                 tc_add(a->eg2_decay, a->eg2_key2dec * note), a->eg2_sustain, a->eg2_release);
         if (a->lfo_pitch || a->lfo_vol || a->mw_pitch || a->mw_vol) {
             v->lfo_delay = blocks(s, a->lfo_delay);
             v->lfo_phase = 0x40000000;
@@ -598,28 +576,22 @@ static void note_on(struct syn *s, u32 chan, int note, int vel)
 
 static void note_off(struct syn *s, u32 chan, int note)
 {
-    struct schan *c = &s->ch[chan];
-    for (u32 i = 0; i < s->nvoices; i++) {
-        struct svoice *v = &s->v[i];
-        if (v->on && v->chan == chan && v->chan_note == note && !v->released) {
-            if (c->sustain)
+    CHAN_VOICES(v, s, chan)
+        if (v->chan_note == note && !v->released) {
+            if (s->ch[chan].sustain)
                 v->sust_held = 1;
             else
                 voice_release(v);
         }
-    }
 }
 
 static void chan_notes_off(struct syn *s, u32 chan, int now)
 {
-    for (u32 i = 0; i < s->nvoices; i++) {
-        struct svoice *v = &s->v[i];
-        if (v->on && v->chan == chan) {
-            if (now)
-                voice_off(s, v);
-            else if (!v->released)
-                voice_release(v);
-        }
+    CHAN_VOICES(v, s, chan) {
+        if (now)
+            voice_off(s, v);
+        else if (!v->released)
+            voice_release(v);
     }
 }
 
@@ -636,13 +608,11 @@ static void controller(struct syn *s, u32 chan, int cc, int val)
     case 64:
         c->sustain = val >= 64;
         if (!c->sustain)
-            for (u32 i = 0; i < s->nvoices; i++) {
-                struct svoice *v = &s->v[i];
-                if (v->on && v->chan == chan && v->sust_held) {
+            CHAN_VOICES(v, s, chan)
+                if (v->sust_held) {
                     v->sust_held = 0;
                     voice_release(v);
                 }
-            }
         break;
     case 101: c->rpn = (u16)((c->rpn & 0x7F) | val << 7); break;
     case 100: c->rpn = (u16)((c->rpn & 0x3F80) | val); break;
@@ -720,7 +690,7 @@ void syn_render(struct syn *s, s16 *out, u32 frames)
             s32 tl, tr;
             u32 left = SYN_BLOCK - s->phase;
             if (!s->phase || v->fresh) {
-                control(s, v, left, &tl, &tr);
+                control(s, v, &tl, &tr);
                 if (v->fresh) {
                     v->gl = v->gr = 0;
                     v->fresh = 0;
@@ -736,16 +706,9 @@ void syn_render(struct syn *s, s16 *out, u32 frames)
             if (!render(s, v, acc, n, v->dgl, v->dgr))
                 voice_off(s, v);
         }
-        if (ch == 2) {
-            for (u32 i = 0; i < n * 2; i++) {
-                s32 x = acc[i];
-                out[i] = (s16)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
-            }
-        } else {
-            for (u32 i = 0; i < n; i++) {
-                s32 x = acc[i];
-                out[i] = (s16)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
-            }
+        for (u32 i = 0; i < n * ch; i++) {
+            s32 x = acc[i];
+            out[i] = (s16)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
         }
         out += n * ch;
         frames -= n;

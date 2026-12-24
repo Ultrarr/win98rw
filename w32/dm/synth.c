@@ -9,7 +9,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "synth.h"
-#include <dsound.h>
 
 /* ============================================================ synth */
 
@@ -41,65 +40,45 @@ struct synth {
 };
 
 static struct synth *syn_of(IDirectMusicSynth8 *t) { return (struct synth *)t; }
-static struct synth *syn_ks(IKsControl *t) { return (struct synth *)((u8 *)t - offsetof(struct synth, ks)); }
+static const struct com_if s_ifs[] = {
+    { &IID_IDirectMusicSynth, 0 }, { &IID_IDirectMusicSynth8, 0 }, { &IID_IKsControl, offsetof(struct synth, ks) },
+    { NULL, 0 },
+};
 
-static HRESULT WINAPI s_qi(IDirectMusicSynth8 *t, REFIID r, void **o)
+/* an event done: its structure is kept for the next */
+static void ev_done(struct synth *s, struct ev *e)
 {
-    struct synth *s = syn_of(t);
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicSynth) || same_guid(r, &IID_IDirectMusicSynth8))
-        *o = &s->iface;
-    else if (same_guid(r, &IID_IKsControl))
-        *o = &s->ks;
-    else {
-        *o = NULL;
-        return E_NOINTERFACE;
-    }
-    InterlockedIncrement(&s->ref);
-    return S_OK;
+    mem_free(e->big);
+    e->big = NULL;
+    e->next = s->spare;
+    s->spare = e;
 }
-static ULONG WINAPI s_addref(IDirectMusicSynth8 *t) { return (ULONG)InterlockedIncrement(&syn_of(t)->ref); }
-
 static void ev_free_all(struct synth *s)
 {
-    struct ev *e = s->events;
-    while (e) {
-        struct ev *n = e->next;
-        dm_free(e->big);
-        e->big = NULL;
-        e->next = s->spare;
-        s->spare = e;
-        e = n;
+    while (s->events) {
+        struct ev *e = s->events;
+        s->events = e->next;
+        ev_done(s, e);
     }
-    s->events = NULL;
 }
 
 static HRESULT WINAPI s_close(IDirectMusicSynth8 *t);
 
-static ULONG WINAPI s_release(IDirectMusicSynth8 *t)
+static void s_end(struct synth *s)
 {
-    struct synth *s = syn_of(t);
-    LONG r = InterlockedDecrement(&s->ref);
-    if (!r) {
-        if (s->open)
-            s_close(t);
-        if (s->sink)
-            IDirectMusicSynthSink_Release(s->sink);
-        if (s->master)
-            IReferenceClock_Release(s->master);
-        ev_free_all(s);
-        while (s->spare) {
-            struct ev *n = s->spare->next;
-            dm_free(s->spare);
-            s->spare = n;
-        }
-        DeleteCriticalSection(&s->cs);
-        dm_free(s);
-        dm_obj_del();
+    if (s->open)
+        s_close(&s->iface);
+    com_drop(s->sink);
+    com_drop(s->master);
+    ev_free_all(s);
+    while (s->spare) {
+        struct ev *n = s->spare->next;
+        mem_free(s->spare);
+        s->spare = n;
     }
-    return (ULONG)r;
+    DeleteCriticalSection(&s->cs);
 }
+COM_OBJECT(s, IDirectMusicSynth8, struct synth)
 
 static void apply_volume(struct synth *s)
 {
@@ -180,11 +159,10 @@ static HRESULT WINAPI s_close(IDirectMusicSynth8 *t)
     if (s->active && s->sink)
         IDirectMusicSynthSink_Activate(s->sink, FALSE);
     s->active = 0;
-    EnterCriticalSection(&s->cs);
+    HOLD(&s->cs);
     ev_free_all(s);
     syn_done(&s->eng);
     s->open = 0;
-    LeaveCriticalSection(&s->cs);
     return S_OK;
 }
 
@@ -195,10 +173,9 @@ static HRESULT WINAPI s_groups(IDirectMusicSynth8 *t, DWORD n)
         return DMUS_E_SYNTHNOTCONFIGURED;
     if (!n)
         return E_INVALIDARG;
-    EnterCriticalSection(&s->cs);
+    HOLD(&s->cs);
     syn_groups(&s->eng, n);
     s->params.dwChannelGroups = s->eng.ngroups;
-    LeaveCriticalSection(&s->cs);
     return n > SYN_MAX_GROUPS ? S_FALSE : S_OK;
 }
 
@@ -209,11 +186,9 @@ static HRESULT WINAPI s_download(IDirectMusicSynth8 *t, LPHANDLE h, LPVOID data,
         return E_POINTER;
     if (!s->open)
         return DMUS_E_SYNTHNOTCONFIGURED;
-    EnterCriticalSection(&s->cs);
-    HRESULT hr = syn_download(&s->eng, data, h);
-    LeaveCriticalSection(&s->cs);
     *free = TRUE;                       /* we keep copies */
-    return hr;
+    HOLD(&s->cs);
+    return syn_download(&s->eng, data, h);
 }
 
 static HRESULT WINAPI s_unload(IDirectMusicSynth8 *t, HANDLE h, HRESULT (CALLBACK *done)(HANDLE, HANDLE), HANDLE user)
@@ -221,12 +196,9 @@ static HRESULT WINAPI s_unload(IDirectMusicSynth8 *t, HANDLE h, HRESULT (CALLBAC
     struct synth *s = syn_of(t);
     if (!s->open)
         return DMUS_E_SYNTHNOTCONFIGURED;
-    EnterCriticalSection(&s->cs);
-    HRESULT hr = syn_unload(&s->eng, h);
-    LeaveCriticalSection(&s->cs);
-    (void)done;                         /* the buffers were ours to copy: nothing to give back */
-    (void)user;
-    return hr;
+    /* done is not called: the buffers were ours to copy, nothing to give back */
+    HOLD(&s->cs);
+    return syn_unload(&s->eng, h);
 }
 
 static struct ev *ev_new(struct synth *s)
@@ -236,7 +208,7 @@ static struct ev *ev_new(struct synth *s)
         s->spare = e->next;
         return e;
     }
-    return dm_alloc(sizeof *e);
+    return mem_alloc(sizeof *e);
 }
 
 static HRESULT WINAPI s_play(IDirectMusicSynth8 *t, REFERENCE_TIME rt, LPBYTE buf, DWORD cb)
@@ -270,7 +242,7 @@ static HRESULT WINAPI s_play(IDirectMusicSynth8 *t, REFERENCE_TIME rt, LPBYTE bu
             memcpy(e->m, d, len);
             e->n = len;
         } else {
-            e->big = dm_alloc(len);
+            e->big = mem_alloc(len);
             if (e->big)
                 memcpy(e->big, d, len);
             e->n = e->big ? len : 0;
@@ -280,7 +252,7 @@ static HRESULT WINAPI s_play(IDirectMusicSynth8 *t, REFERENCE_TIME rt, LPBYTE bu
         pos = next;
     }
     /* into our queue, sorted by time, after equal times (order kept) */
-    EnterCriticalSection(&s->cs);
+    HOLD(&s->cs);
     while (list) {
         struct ev *e = list;
         list = e->next;
@@ -290,7 +262,6 @@ static HRESULT WINAPI s_play(IDirectMusicSynth8 *t, REFERENCE_TIME rt, LPBYTE bu
         e->next = *p;
         *p = e;
     }
-    LeaveCriticalSection(&s->cs);
     return S_OK;
 }
 
@@ -351,10 +322,7 @@ static HRESULT WINAPI s_setclock(IDirectMusicSynth8 *t, IReferenceClock *c)
     struct synth *s = syn_of(t);
     if (!c)
         return E_POINTER;
-    IReferenceClock_AddRef(c);
-    if (s->master)
-        IReferenceClock_Release(s->master);
-    s->master = c;
+    com_set(&s->master, c);
     if (s->sink)
         IDirectMusicSynthSink_SetMasterClock(s->sink, c);
     return S_OK;
@@ -393,11 +361,7 @@ static HRESULT WINAPI s_setsink(IDirectMusicSynth8 *t, IDirectMusicSynthSink *k)
     struct synth *s = syn_of(t);
     if (s->active)
         return DMUS_E_SYNTHACTIVE;
-    if (k)
-        IDirectMusicSynthSink_AddRef(k);
-    if (s->sink)
-        IDirectMusicSynthSink_Release(s->sink);
-    s->sink = k;
+    com_set(&s->sink, k);
     if (!k)
         return S_OK;
     HRESULT hr = IDirectMusicSynthSink_Init(k, (IDirectMusicSynth *)&s->iface);
@@ -413,9 +377,8 @@ static HRESULT WINAPI s_render(IDirectMusicSynth8 *t, short *buf, DWORD frames, 
         return E_POINTER;
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
-    EnterCriticalSection(&s->cs);
+    HOLD(&s->cs);
     if (!s->open) {
-        LeaveCriticalSection(&s->cs);
         memset(buf, 0, frames * (s->params.dwAudioChannels ? s->params.dwAudioChannels : 2) * 2);
         return DMUS_E_SYNTHNOTCONFIGURED;
     }
@@ -434,44 +397,43 @@ static HRESULT WINAPI s_render(IDirectMusicSynth8 *t, short *buf, DWORD frames, 
         while ((e = s->events) && e->at <= pos) {
             s->events = e->next;
             syn_midi(&s->eng, e->group, e->big ? e->big : e->m, e->n);
-            dm_free(e->big);
-            e->big = NULL;
-            e->next = s->spare;
-            s->spare = e;
+            ev_done(s, e);
         }
     }
     s->next = end;
     QueryPerformanceCounter(&t1);
     s->cpu_ticks += (u64)(t1.QuadPart - t0.QuadPart);
     s->audio_frames += frames;
-    LeaveCriticalSection(&s->cs);
     return S_OK;
 }
 
+static HRESULT channel(struct synth *s, DWORD g, DWORD c, struct schan **ch)
+{
+    if (!s->open)
+        return DMUS_E_SYNTHNOTCONFIGURED;
+    if (!g || g > s->eng.ngroups || c > 15)
+        return E_INVALIDARG;
+    *ch = &s->eng.ch[(g - 1) * 16 + c];
+    return S_OK;
+}
 static HRESULT WINAPI s_setprio(IDirectMusicSynth8 *t, DWORD g, DWORD c, DWORD p)
 {
-    struct synth *s = syn_of(t);
-    if (!s->open)
-        return DMUS_E_SYNTHNOTCONFIGURED;
-    if (!g || g > s->eng.ngroups || c > 15)
-        return E_INVALIDARG;
-    s->eng.ch[(g - 1) * 16 + c].priority = p;
-    return S_OK;
+    struct schan *ch;
+    HRESULT hr = channel(syn_of(t), g, c, &ch);
+    if (hr == S_OK)
+        ch->priority = p;
+    return hr;
 }
-
 static HRESULT WINAPI s_getprio(IDirectMusicSynth8 *t, DWORD g, DWORD c, LPDWORD p)
 {
-    struct synth *s = syn_of(t);
+    struct schan *ch;
     if (!p)
         return E_POINTER;
-    if (!s->open)
-        return DMUS_E_SYNTHNOTCONFIGURED;
-    if (!g || g > s->eng.ngroups || c > 15)
-        return E_INVALIDARG;
-    *p = s->eng.ch[(g - 1) * 16 + c].priority;
-    if (!*p)
-        *p = DAUD_STANDARD_VOICE_PRIORITY | (c == 9 ? DAUD_CHAN10_VOICE_PRIORITY_OFFSET : 15 - c - (c > 9));
-    return S_OK;
+    HRESULT hr = channel(syn_of(t), g, c, &ch);
+    if (hr == S_OK)
+        *p = ch->priority ? ch->priority
+             : DAUD_STANDARD_VOICE_PRIORITY | (c == 9 ? DAUD_CHAN10_VOICE_PRIORITY_OFFSET : 15 - c - (c > 9));
+    return hr;
 }
 
 static HRESULT WINAPI s_format(IDirectMusicSynth8 *t, LPWAVEFORMATEX f, LPDWORD size)
@@ -499,13 +461,7 @@ static HRESULT WINAPI s_format(IDirectMusicSynth8 *t, LPWAVEFORMATEX f, LPDWORD 
     return S_OK;
 }
 
-static HRESULT WINAPI s_append(IDirectMusicSynth8 *t, DWORD *a)
-{
-    if (!a)
-        return E_POINTER;
-    *a = 1;                             /* one guard sample after each wave */
-    return S_OK;
-}
+COM_GET(s_append, IDirectMusicSynth8, DWORD, 1)      /* one guard sample after each wave */
 
 /* DirectX 8 wave voices (streamed waves on the synth): not here yet */
 static HRESULT WINAPI s_playvoice(IDirectMusicSynth8 *t, REFERENCE_TIME rt, DWORD id, DWORD g, DWORD c, DWORD dl,
@@ -529,9 +485,16 @@ static const IDirectMusicSynth8Vtbl synth_vt = {
 
 /* ----------------------------------------------------- IKsControl */
 
-static HRESULT WINAPI ks_qi(IKsControl *t, REFIID r, void **o) { return s_qi(&syn_ks(t)->iface, r, o); }
-static ULONG WINAPI ks_addref(IKsControl *t) { return s_addref(&syn_ks(t)->iface); }
-static ULONG WINAPI ks_release(IKsControl *t) { return s_release(&syn_ks(t)->iface); }
+COM_FACE(ks, IKsControl, s, struct synth, ks)
+
+/* the properties that only give a value */
+static const struct { const GUID *set; DWORD v; } fixed[] = {
+    { &GUID_DMUS_PROP_GM_Hardware, FALSE }, { &GUID_DMUS_PROP_GS_Hardware, FALSE },
+    { &GUID_DMUS_PROP_XG_Hardware, FALSE }, { &GUID_DMUS_PROP_GS_Capable, FALSE },
+    { &GUID_DMUS_PROP_XG_Capable, FALSE }, { &GUID_DMUS_PROP_SynthSink_WAVE, FALSE },
+    { &GUID_DMUS_PROP_DLS1, TRUE }, { &GUID_DMUS_PROP_DLS2, TRUE }, { &GUID_DMUS_PROP_INSTRUMENT2, TRUE },
+    { &GUID_DMUS_PROP_SynthSink_DSOUND, TRUE }, { &GUID_DMUS_PROP_MemorySize, 16u << 20 },
+};
 
 static HRESULT put_dword(void *data, ULONG n, ULONG *ret, DWORD v)
 {
@@ -545,7 +508,7 @@ static HRESULT put_dword(void *data, ULONG n, ULONG *ret, DWORD v)
 
 static HRESULT WINAPI ks_prop(IKsControl *t, PKSPROPERTY p, ULONG plen, LPVOID data, ULONG n, ULONG *ret)
 {
-    struct synth *s = syn_ks(t);
+    struct synth *s = OBJ(struct synth, ks, t);
     if (!p || plen < sizeof *p)
         return E_INVALIDARG;
     if (ret)
@@ -554,64 +517,34 @@ static HRESULT WINAPI ks_prop(IKsControl *t, PKSPROPERTY p, ULONG plen, LPVOID d
     if (p->Flags & KSPROPERTY_TYPE_BASICSUPPORT)
         return DMUS_E_UNKNOWN_PROPERTY;
     const GUID *g = &p->Set;
-    if (same_guid(g, &GUID_DMUS_PROP_GM_Hardware) || same_guid(g, &GUID_DMUS_PROP_GS_Hardware) ||
-        same_guid(g, &GUID_DMUS_PROP_XG_Hardware) || same_guid(g, &GUID_DMUS_PROP_GS_Capable) ||
-        same_guid(g, &GUID_DMUS_PROP_XG_Capable)) {
-        if (!get)
-            return DMUS_E_SET_UNSUPPORTED;
-        return put_dword(data, n, ret, FALSE);
-    }
-    if (same_guid(g, &GUID_DMUS_PROP_DLS1) || same_guid(g, &GUID_DMUS_PROP_DLS2) ||
-        same_guid(g, &GUID_DMUS_PROP_INSTRUMENT2) || same_guid(g, &GUID_DMUS_PROP_SynthSink_DSOUND)) {
-        if (!get)
-            return DMUS_E_SET_UNSUPPORTED;
-        return put_dword(data, n, ret, TRUE);
-    }
-    if (same_guid(g, &GUID_DMUS_PROP_SynthSink_WAVE)) {
-        if (!get)
-            return DMUS_E_SET_UNSUPPORTED;
-        return put_dword(data, n, ret, FALSE);
-    }
+    for (u32 i = 0; i < sizeof fixed / sizeof fixed[0]; i++)
+        if (same_guid(g, fixed[i].set))
+            return get ? put_dword(data, n, ret, fixed[i].v) : DMUS_E_SET_UNSUPPORTED;
+    if (same_guid(g, &GUID_DMUS_PROP_SamplePlaybackRate))
+        return get ? put_dword(data, n, ret, s->params.dwSampleRate) : DMUS_E_SET_UNSUPPORTED;
     if (same_guid(g, &GUID_DMUS_PROP_Effects)) {
-        if (set) {
-            if (n < sizeof(DWORD))
-                return E_INVALIDARG;
-            s->effects = *(DWORD *)data & DMUS_EFFECT_REVERB;
-            return S_OK;
-        }
-        return put_dword(data, n, ret, s->effects);
+        if (!set)
+            return put_dword(data, n, ret, s->effects);
+        if (n < sizeof(DWORD))
+            return E_INVALIDARG;
+        s->effects = *(DWORD *)data & DMUS_EFFECT_REVERB;
+        return S_OK;
     }
     if (same_guid(g, &GUID_DMUS_PROP_Volume)) {
-        if (set) {
-            if (n < sizeof(LONG))
-                return E_INVALIDARG;
-            LONG v = *(LONG *)data;
-            s->volume = v < DMUS_VOLUME_MIN ? DMUS_VOLUME_MIN : v > DMUS_VOLUME_MAX ? DMUS_VOLUME_MAX : v;
-            if (s->open)
-                apply_volume(s);
-            return S_OK;
-        }
-        return put_dword(data, n, ret, (DWORD)s->volume);
-    }
-    if (same_guid(g, &GUID_DMUS_PROP_SamplePlaybackRate)) {
-        if (!get)
-            return DMUS_E_SET_UNSUPPORTED;
-        return put_dword(data, n, ret, s->params.dwSampleRate);
-    }
-    if (same_guid(g, &GUID_DMUS_PROP_MemorySize)) {
-        if (!get)
-            return DMUS_E_SET_UNSUPPORTED;
-        return put_dword(data, n, ret, 16u << 20);
+        if (!set)
+            return put_dword(data, n, ret, (DWORD)s->volume);
+        if (n < sizeof(LONG))
+            return E_INVALIDARG;
+        LONG v = *(LONG *)data;
+        s->volume = v < DMUS_VOLUME_MIN ? DMUS_VOLUME_MIN : v > DMUS_VOLUME_MAX ? DMUS_VOLUME_MAX : v;
+        if (s->open)
+            apply_volume(s);
+        return S_OK;
     }
     if (same_guid(g, &GUID_DMUS_PROP_WriteLatency) || same_guid(g, &GUID_DMUS_PROP_WritePeriod)) {
         if (!s->sink)
             return DMUS_E_NOSYNTHSINK;
-        IKsControl *k;
-        if (IDirectMusicSynthSink_QueryInterface(s->sink, &IID_IKsControl, (void **)&k) != S_OK)
-            return DMUS_E_UNKNOWN_PROPERTY;
-        HRESULT hr = IKsControl_KsProperty(k, p, plen, data, n, ret);
-        IKsControl_Release(k);
-        return hr;
+        return dm_property((IUnknown *)s->sink, p, plen, data, n, ret);
     }
     return DMUS_E_UNKNOWN_PROPERTY;
 }
@@ -621,7 +554,7 @@ static const IKsControlVtbl synth_ks_vt = { ks_qi, ks_addref, ks_release, ks_pro
 
 static HRESULT synth_create(REFIID r, void **o)
 {
-    struct synth *s = dm_alloc(sizeof *s);
+    struct synth *s = mem_alloc(sizeof *s);
     if (!s)
         return E_OUTOFMEMORY;
     s->iface.lpVtbl = (IDirectMusicSynth8Vtbl *)&synth_vt;
@@ -629,7 +562,7 @@ static HRESULT synth_create(REFIID r, void **o)
     s->ref = 1;
     s->effects = DMUS_EFFECT_REVERB;
     InitializeCriticalSection(&s->cs);
-    dm_obj_add();
+    com_add();
     HRESULT hr = s_qi(&s->iface, r, o);
     s_release(&s->iface);
     return hr;
@@ -658,46 +591,22 @@ struct sink {
 };
 
 static struct sink *sk_of(IDirectMusicSynthSink *t) { return (struct sink *)t; }
-static struct sink *sk_ks(IKsControl *t) { return (struct sink *)((u8 *)t - offsetof(struct sink, ks)); }
-static struct sink *sk_clock(IReferenceClock *t) { return (struct sink *)((u8 *)t - offsetof(struct sink, clock)); }
+static struct sink *sk_clock(IReferenceClock *t) { return OBJ(struct sink, clock, t); }
 
-static HRESULT WINAPI k_qi(IDirectMusicSynthSink *t, REFIID r, void **o)
-{
-    struct sink *k = sk_of(t);
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicSynthSink))
-        *o = &k->iface;
-    else if (same_guid(r, &IID_IKsControl))
-        *o = &k->ks;
-    else {
-        *o = NULL;
-        return E_NOINTERFACE;
-    }
-    InterlockedIncrement(&k->ref);
-    return S_OK;
-}
-static ULONG WINAPI k_addref(IDirectMusicSynthSink *t) { return (ULONG)InterlockedIncrement(&sk_of(t)->ref); }
 static HRESULT WINAPI k_activate(IDirectMusicSynthSink *t, BOOL on);
-static ULONG WINAPI k_release(IDirectMusicSynthSink *t)
+static const struct com_if k_ifs[] = {
+    { &IID_IDirectMusicSynthSink, 0 }, { &IID_IKsControl, offsetof(struct sink, ks) }, { NULL, 0 },
+};
+static void k_end(struct sink *k)
 {
-    struct sink *k = sk_of(t);
-    LONG r = InterlockedDecrement(&k->ref);
-    if (!r) {
-        if (k->active)
-            k_activate(t, FALSE);
-        if (k->buf)
-            IDirectSoundBuffer_Release(k->buf);
-        if (k->ds)
-            IDirectSound_Release(k->ds);
-        if (k->master)
-            IReferenceClock_Release(k->master);
-        DeleteCriticalSection(&k->cs);
-        dm_free(k);
-        dm_obj_del();
-    }
-    return (ULONG)r;
+    if (k->active)
+        k_activate(&k->iface, FALSE);
+    com_drop(k->buf);
+    com_drop(k->ds);
+    com_drop(k->master);
+    DeleteCriticalSection(&k->cs);
 }
+COM_OBJECT(k, IDirectMusicSynthSink, struct sink)
 
 static HRESULT WINAPI k_init(IDirectMusicSynthSink *t, IDirectMusicSynth *s)
 {
@@ -724,10 +633,7 @@ static HRESULT WINAPI k_setclock(IDirectMusicSynthSink *t, IReferenceClock *c)
     struct sink *k = sk_of(t);
     if (!c)
         return E_POINTER;
-    IReferenceClock_AddRef(c);
-    if (k->master)
-        IReferenceClock_Release(k->master);
-    k->master = c;
+    com_set(&k->master, c);
     return S_OK;
 }
 
@@ -741,23 +647,15 @@ static HRESULT WINAPI k_latclock(IDirectMusicSynthSink *t, IReferenceClock **c)
     return S_OK;
 }
 
-static REFERENCE_TIME now(struct sink *k)
-{
-    REFERENCE_TIME t = 0;
-    if (!k->master || IReferenceClock_GetTime(k->master, &t) != S_OK)
-        t = dm_sysclock();
-    return t;
-}
+static u32 sink_rate(const struct sink *k) { return k->fmt.nSamplesPerSec ? k->fmt.nSamplesPerSec : 22050; }
 
 static HRESULT WINAPI k_s2r(IDirectMusicSynthSink *t, LONGLONG s, REFERENCE_TIME *rt)
 {
     struct sink *k = sk_of(t);
     if (!rt)
         return E_POINTER;
-    u32 rate = k->fmt.nSamplesPerSec ? k->fmt.nSamplesPerSec : 22050;
-    EnterCriticalSection(&k->cs);
-    *rt = k->rt0 + s * 10000000 / rate;
-    LeaveCriticalSection(&k->cs);
+    HOLD(&k->cs);
+    *rt = k->rt0 + s * 10000000 / sink_rate(k);
     return S_OK;
 }
 
@@ -766,11 +664,9 @@ static HRESULT WINAPI k_r2s(IDirectMusicSynthSink *t, REFERENCE_TIME rt, LONGLON
     struct sink *k = sk_of(t);
     if (!s)
         return E_POINTER;
-    u32 rate = k->fmt.nSamplesPerSec ? k->fmt.nSamplesPerSec : 22050;
-    EnterCriticalSection(&k->cs);
+    HOLD(&k->cs);
     LONGLONG d = rt - k->rt0;
-    *s = d <= 0 ? 0 : d * rate / 10000000;
-    LeaveCriticalSection(&k->cs);
+    *s = d <= 0 ? 0 : d * sink_rate(k) / 10000000;
     return S_OK;
 }
 
@@ -806,7 +702,7 @@ static void fill(struct sink *k, u32 n)
 
 static void pump(struct sink *k)
 {
-    EnterCriticalSection(&k->cs);
+    HOLD(&k->cs);
     DWORD play = 0, wr = 0;
     if (k->buf && IDirectSoundBuffer_GetCurrentPosition(k->buf, &play, &wr) == DS_OK) {
         u32 rate = k->fmt.nSamplesPerSec;
@@ -815,7 +711,7 @@ static void pump(struct sink *k)
         k->played += d / k->frame;
         /* keep the clock mapping on the card's pace: the sample playing
          * now is at the master clock's now */
-        REFERENCE_TIME t = now(k), want = k->rt0 + k->played * 10000000 / rate;
+        REFERENCE_TIME t = dm_now(k->master), want = k->rt0 + k->played * 10000000 / rate;
         LONGLONG drift = t - want;
         if (drift > 300000 || drift < -300000)          /* 30 ms */
             k->rt0 += drift;
@@ -830,7 +726,6 @@ static void pump(struct sink *k)
         if (target > k->written)
             fill(k, (u32)(target - k->written));
     }
-    LeaveCriticalSection(&k->cs);
 }
 
 static DWORD WINAPI sink_thread(LPVOID p)
@@ -852,7 +747,7 @@ static HRESULT WINAPI k_activate(IDirectMusicSynthSink *t, BOOL on)
         CloseHandle(k->thread);
         CloseHandle(k->stop);
         k->thread = k->stop = NULL;
-        EnterCriticalSection(&k->cs);
+        HOLD(&k->cs);
         if (k->buf) {
             IDirectSoundBuffer_Stop(k->buf);
             if (k->own_buf) {
@@ -862,7 +757,6 @@ static HRESULT WINAPI k_activate(IDirectMusicSynthSink *t, BOOL on)
             }
         }
         k->active = 0;
-        LeaveCriticalSection(&k->cs);
         return S_OK;
     }
     if (!k->synth)
@@ -899,7 +793,7 @@ static HRESULT WINAPI k_activate(IDirectMusicSynthSink *t, BOOL on)
     k->written = k->played = 0;
     k->last_play = 0;
     IDirectSoundBuffer_SetCurrentPosition(k->buf, 0);
-    k->rt0 = now(k);
+    k->rt0 = dm_now(k->master);
     fill(k, (u32)((u64)k->fmt.nSamplesPerSec * k->latency_ms / 1000));
     IDirectSoundBuffer_Play(k->buf, 0, 0, DSBPLAY_LOOPING);
     k->active = 1;
@@ -917,44 +811,21 @@ static HRESULT WINAPI k_setds(IDirectMusicSynthSink *t, LPDIRECTSOUND ds, LPDIRE
     struct sink *k = sk_of(t);
     if (k->active)
         return DMUS_E_SYNTHACTIVE;
-    if (ds)
-        IDirectSound_AddRef(ds);
-    if (k->ds)
-        IDirectSound_Release(k->ds);
-    k->ds = ds;
-    if (b)
-        IDirectSoundBuffer_AddRef(b);
-    if (k->buf)
-        IDirectSoundBuffer_Release(k->buf);
-    k->buf = b;
+    com_set(&k->ds, ds);
+    com_set(&k->buf, b);
     k->own_buf = 0;
     return S_OK;
 }
 
-static HRESULT WINAPI k_bufsize(IDirectMusicSynthSink *t, LPDWORD n)
-{
-    struct sink *k = sk_of(t);
-    if (!n)
-        return E_POINTER;
-    *n = (k->fmt.nSamplesPerSec ? k->fmt.nSamplesPerSec : 22050) / 2;
-    return S_OK;
-}
+COM_GET(k_bufsize, IDirectMusicSynthSink, DWORD, sink_rate(sk_of(t)) / 2)
 
 static const IDirectMusicSynthSinkVtbl sink_vt = {
     k_qi, k_addref, k_release, k_init, k_setclock, k_latclock, k_activate, k_s2r, k_r2s, k_setds, k_bufsize,
 };
 
 /* the latency clock: the time of the next sample the synth will render */
-static HRESULT WINAPI lc_qi(IReferenceClock *t, REFIID r, void **o)
-{
-    if (is_unknown(r) || same_guid(r, &IID_IReferenceClock)) {
-        IReferenceClock_AddRef(t);
-        *o = t;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
+static const struct com_if lc_ifs[] = { { &IID_IReferenceClock, 0 }, { NULL, 0 } };
+static HRESULT WINAPI lc_qi(IReferenceClock *t, REFIID r, void **o) { return com_query(t, &sk_clock(t)->ref, lc_ifs, r, o); }
 static ULONG WINAPI lc_addref(IReferenceClock *t) { return k_addref(&sk_clock(t)->iface); }
 static ULONG WINAPI lc_release(IReferenceClock *t) { return k_release(&sk_clock(t)->iface); }
 static HRESULT WINAPI lc_time(IReferenceClock *t, REFERENCE_TIME *p)
@@ -963,14 +834,14 @@ static HRESULT WINAPI lc_time(IReferenceClock *t, REFERENCE_TIME *p)
     if (!p)
         return E_POINTER;
     if (!k->active) {
-        *p = now(k) + (REFERENCE_TIME)k->latency_ms * 10000;
+        *p = dm_now(k->master) + (REFERENCE_TIME)k->latency_ms * 10000;
         return S_OK;
     }
     EnterCriticalSection(&k->cs);
     LONGLONG w = k->written;
     LeaveCriticalSection(&k->cs);
     k_s2r(&k->iface, w, p);
-    REFERENCE_TIME n = now(k);
+    REFERENCE_TIME n = dm_now(k->master);
     if (*p < n)
         *p = n;
     return S_OK;
@@ -981,12 +852,10 @@ static HRESULT WINAPI lc_unadvise(IReferenceClock *t, DWORD c) { return S_FALSE;
 /* (void *): see ck_vt in dmcom.c */
 static const IReferenceClockVtbl latclock_vt = { lc_qi, lc_addref, lc_release, lc_time, (void *)lc_advise, (void *)lc_periodic, lc_unadvise };
 
-static HRESULT WINAPI kks_qi(IKsControl *t, REFIID r, void **o) { return k_qi(&sk_ks(t)->iface, r, o); }
-static ULONG WINAPI kks_addref(IKsControl *t) { return k_addref(&sk_ks(t)->iface); }
-static ULONG WINAPI kks_release(IKsControl *t) { return k_release(&sk_ks(t)->iface); }
+COM_FACE(kks, IKsControl, k, struct sink, ks)
 static HRESULT WINAPI kks_prop(IKsControl *t, PKSPROPERTY p, ULONG plen, LPVOID data, ULONG n, ULONG *ret)
 {
-    struct sink *k = sk_ks(t);
+    struct sink *k = OBJ(struct sink, ks, t);
     if (!p || plen < sizeof *p)
         return E_INVALIDARG;
     int set = (p->Flags & KSPROPERTY_TYPE_SET) != 0;
@@ -1005,10 +874,7 @@ static HRESULT WINAPI kks_prop(IKsControl *t, PKSPROPERTY p, ULONG plen, LPVOID 
         *field = v;
         return S_OK;
     }
-    *(DWORD *)data = *field;
-    if (ret)
-        *ret = sizeof(DWORD);
-    return S_OK;
+    return put_dword(data, n, ret, *field);
 }
 static const IKsControlVtbl sink_ks_vt = { kks_qi, kks_addref, kks_release, kks_prop, ks_method, ks_event };
 
@@ -1026,7 +892,7 @@ static u32 env_ms(const char *name, u32 def, u32 lo, u32 hi)
 
 static HRESULT sink_create(REFIID r, void **o)
 {
-    struct sink *k = dm_alloc(sizeof *k);
+    struct sink *k = mem_alloc(sizeof *k);
     if (!k)
         return E_OUTOFMEMORY;
     k->iface.lpVtbl = (IDirectMusicSynthSinkVtbl *)&sink_vt;
@@ -1037,7 +903,7 @@ static HRESULT sink_create(REFIID r, void **o)
     k->latency_ms = env_ms("W98RW_DMLATENCY", 80, 20, 400);
     k->period_ms = 10;
     InitializeCriticalSection(&k->cs);
-    dm_obj_add();
+    com_add();
     HRESULT hr = k_qi(&k->iface, r, o);
     k_release(&k->iface);
     return hr;
@@ -1045,10 +911,10 @@ static HRESULT sink_create(REFIID r, void **o)
 
 /* ========================================================= the DLL */
 
-const struct dm_class dm_classes[] = {
-    { &CLSID_DirectMusicSynth, synth_create },
-    { &CLSID_DirectMusicSynthSink, sink_create },
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_DirectMusicSynth, synth_create),
+    COM_CLASS(&CLSID_DirectMusicSynthSink, sink_create),
 };
-const unsigned dm_nclasses = 2;
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

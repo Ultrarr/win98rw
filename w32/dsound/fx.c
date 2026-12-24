@@ -7,35 +7,14 @@
  * the effects processed in place, a little ahead of where it mixes.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "ds.h"
-#include <mediaobj.h>
 #include <mediaerr.h>
 
-static const GUID mt_audio = { 0x73647561, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
-static const GUID mt_pcm = { 0x00000001, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
-static const GUID mt_float = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
-static const GUID fmt_wfx = { 0x05589F81, 0xC356, 0x11CE, { 0xBF, 0x01, 0x00, 0xAA, 0x00, 0x55, 0x59, 0x5A } };
-static const GUID iid_mo = { 0xD8AD0F58, 0x5494, 0x4102, { 0x97, 0xC5, 0xEC, 0x79, 0x8E, 0x59, 0xBC, 0xF4 } };
-static const GUID iid_ip = { 0x651B9AD0, 0x0FC7, 0x4AA9, { 0x95, 0x38, 0xD8, 0x99, 0x31, 0x01, 0x07, 0x41 } };
-static const GUID iid_cf = { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-static const GUID iid_mbuf = { 0x59EFF8B9, 0x938C, 0x4A26, { 0x82, 0xF2, 0x95, 0xCB, 0x84, 0xCD, 0xC8, 0x37 } };
-static const GUID iid_unk = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-/* GUID_All_Objects (dsound.h) */
-static const GUID all_objects = { 0xAA114DE5, 0xC262, 0x4169, { 0xA1, 0xC8, 0x23, 0xD6, 0x98, 0xCC, 0x73, 0xB5 } };
-/* the standard effects' classes start with these: DSDMO.DLL serves them
- * even where COM is not initialized (GUID_DSFX_*) */
-static const GUID std_fx[] = {
-    { 0xDAFD8210, 0x5711, 0x4B91, { 0x9F, 0xE3, 0xF7, 0x5B, 0x7A, 0xE2, 0x79, 0xBF } },
-    { 0xEFE6629C, 0x81F7, 0x4281, { 0xBD, 0x91, 0xC9, 0xD6, 0x04, 0xA9, 0x5A, 0xF6 } },
-    { 0xEFCA3D92, 0xDFD8, 0x4672, { 0xA6, 0x03, 0x74, 0x20, 0x89, 0x4B, 0xAD, 0x98 } },
-    { 0xEF3E932C, 0xD40B, 0x4F51, { 0x8C, 0xCF, 0x3F, 0x98, 0xF1, 0xB2, 0x9D, 0x5D } },
-    { 0xEF114C90, 0xCD1D, 0x484E, { 0x96, 0xE5, 0x09, 0xCF, 0xAF, 0x91, 0x2A, 0x21 } },
-    { 0xEF011F79, 0x4000, 0x406D, { 0x87, 0xAF, 0xBF, 0xFB, 0x3F, 0xC3, 0x9D, 0x57 } },
-    { 0x120CED89, 0x3BF4, 0x4173, { 0xA1, 0x32, 0x3C, 0xB4, 0x06, 0xCF, 0x32, 0x31 } },
-    { 0xEF985E71, 0xD5C7, 0x42D4, { 0xBA, 0x4D, 0x2D, 0x07, 0x3E, 0x2E, 0x96, 0xF4 } },
-    { 0x87FC0268, 0x9A55, 0x4360, { 0x95, 0xAA, 0x00, 0x4A, 0x1D, 0x9D, 0xE2, 0x6C } },
+/* DSDMO.DLL serves the standard effects even where COM is not initialized */
+static const GUID *const std_fx[] = {
+    &GUID_DSFX_STANDARD_GARGLE, &GUID_DSFX_STANDARD_CHORUS, &GUID_DSFX_STANDARD_FLANGER,
+    &GUID_DSFX_STANDARD_ECHO, &GUID_DSFX_STANDARD_DISTORTION, &GUID_DSFX_STANDARD_COMPRESSOR,
+    &GUID_DSFX_STANDARD_PARAMEQ, &GUID_DSFX_STANDARD_I3DL2REVERB, &GUID_DSFX_WAVES_REVERB,
 };
-
-static int same(const GUID *a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
 
 struct dsfx {
     GUID clsid;
@@ -56,10 +35,10 @@ static HRESULT from_dsdmo(const GUID *c, IMediaObject **out)
     if (!get)
         return REGDB_E_CLASSNOTREG;
     IClassFactory *cf;
-    HRESULT r = get(c, &iid_cf, (void **)&cf);
+    HRESULT r = get(c, &com_iid_factory, (void **)&cf);
     if (r != S_OK)
         return REGDB_E_CLASSNOTREG;
-    r = cf->lpVtbl->CreateInstance(cf, NULL, &iid_mo, (void **)out);
+    r = cf->lpVtbl->CreateInstance(cf, NULL, &IID_IMediaObject, (void **)out);
     cf->lpVtbl->Release(cf);
     return r;
 }
@@ -73,11 +52,11 @@ static HRESULT make_dmo(const GUID *c, IMediaObject **out)
         HMODULE m = LoadLibraryA("OLE32.DLL");
         co_create = m ? (void *)GetProcAddress(m, "CoCreateInstance") : NULL;
     }
-    HRESULT r = co_create ? co_create(c, NULL, CLSCTX_INPROC_SERVER, &iid_mo, (void **)out) : REGDB_E_CLASSNOTREG;
+    HRESULT r = co_create ? co_create(c, NULL, CLSCTX_INPROC_SERVER, &IID_IMediaObject, (void **)out) : REGDB_E_CLASSNOTREG;
     if (r == S_OK)
         return r;
     for (u32 i = 0; i < sizeof std_fx / sizeof std_fx[0]; i++)
-        if (same(c, &std_fx[i]))
+        if (same_guid(c, std_fx[i]))
             return from_dsdmo(c, out);
     return r;
 }
@@ -86,14 +65,14 @@ static HRESULT make_dmo(const GUID *c, IMediaObject **out)
 static void media_type(struct dsbuf *b, DMO_MEDIA_TYPE *mt, WAVEFORMATEX *f)
 {
     *f = b->fmt;
-    f->wFormatTag = b->isfloat ? 3 : WAVE_FORMAT_PCM;
+    f->wFormatTag = b->isfloat ? WAVE_FORMAT_FLOAT_ : WAVE_FORMAT_PCM;
     f->cbSize = 0;
     memset(mt, 0, sizeof *mt);
-    mt->majortype = mt_audio;
-    mt->subtype = b->isfloat ? mt_float : mt_pcm;
+    mt->majortype = TYPE_AUDIO;
+    mt->subtype = b->isfloat ? SUBTYPE_FLOAT : SUBTYPE_PCM;
     mt->bFixedSizeSamples = TRUE;
     mt->lSampleSize = f->nBlockAlign;
-    mt->formattype = fmt_wfx;
+    mt->formattype = FORMAT_WAVE;
     mt->cbFormat = sizeof(WAVEFORMATEX);
     mt->pbFormat = (BYTE *)f;
 }
@@ -110,11 +89,10 @@ static void release_one(struct dsfx *x)
 
 void fx_release(struct dsbuf *b)
 {
-    struct dsfx *fx = b->fx;
     for (u32 i = 0; i < b->nfx; i++)
-        release_one(&fx[i]);
-    zfree_(b->fx);
-    zfree_(b->fxmem);
+        release_one(&b->fx[i]);
+    mem_free(b->fx);
+    mem_free(b->fxmem);
     b->fx = NULL;
     b->fxmem = NULL;
     b->nfx = 0;
@@ -143,14 +121,13 @@ HRESULT fx_set(struct dsbuf *b, DWORD n, LPDSEFFECTDESC d, LPDWORD res)
     fx_release(b);
     if (!n)
         return DS_OK;
-    struct dsfx *fx = zalloc_(n * sizeof *fx);
-    b->fxmem = zalloc_(b->data->size);
+    struct dsfx *fx = b->fx = mem_alloc(n * sizeof *fx);
+    b->fxmem = mem_alloc(b->data->size);
     if (!fx || !b->fxmem) {
-        zfree_(fx);
-        zfree_(b->fxmem);
-        b->fxmem = NULL;
+        fx_release(b);
         return DSERR_OUTOFMEMORY;
     }
+    b->nfx = n;
     HRESULT err = DS_OK;
     DMO_MEDIA_TYPE mt;
     WAVEFORMATEX f;
@@ -164,7 +141,7 @@ HRESULT fx_set(struct dsbuf *b, DWORD n, LPDSEFFECTDESC d, LPDWORD res)
         else if ((r = make_dmo(&x->clsid, &x->mo)) == S_OK &&
                  (r = x->mo->lpVtbl->SetInputType(x->mo, 0, &mt, 0)) == S_OK &&
                  (r = x->mo->lpVtbl->SetOutputType(x->mo, 0, &mt, 0)) == S_OK) {
-            if (x->mo->lpVtbl->QueryInterface(x->mo, &iid_ip, (void **)&x->ip) != S_OK)
+            if (x->mo->lpVtbl->QueryInterface(x->mo, &IID_IMediaObjectInPlace, (void **)&x->ip) != S_OK)
                 x->ip = NULL;
         }
         if (r != S_OK) {
@@ -176,18 +153,12 @@ HRESULT fx_set(struct dsbuf *b, DWORD n, LPDSEFFECTDESC d, LPDWORD res)
             res[i] = r != S_OK ? (r == DSERR_FXUNAVAILABLE ? DSFXR_FAILED : DSFXR_UNKNOWN) : DSFXR_LOCSOFTWARE;
     }
     if (err != DS_OK) {                 /* all or none: the ones that worked are let go */
-        for (u32 i = 0; i < n; i++) {
+        for (u32 i = 0; i < n; i++)
             if (res && fx[i].mo)
                 res[i] = DSFXR_PRESENT;
-            release_one(&fx[i]);
-        }
-        zfree_(fx);
-        zfree_(b->fxmem);
-        b->fxmem = NULL;
+        fx_release(b);
         return err;
     }
-    b->fx = fx;
-    b->nfx = n;
     b->fx_next = b->pos;
     return DS_OK;
 }
@@ -198,9 +169,9 @@ HRESULT fx_getobj(struct dsbuf *b, REFGUID g, DWORD idx, REFGUID iid, LPVOID *ou
         return DSERR_INVALIDPARAM;
     if (b->primary || !(b->flags & DSBCAPS_CTRLFX))
         return DSERR_CONTROLUNAVAIL;
-    struct dsfx *fx = b->fx;
+    const struct dsfx *fx = b->fx;
     for (u32 i = 0, k = 0; i < b->nfx; i++) {
-        if (!same(g, &all_objects) && !same(g, &fx[i].clsid))
+        if (!same_guid(g, &GUID_All_Objects) && !same_guid(g, &fx[i].clsid))
             continue;
         if (k++ == idx)
             return fx[i].mo->lpVtbl->QueryInterface(fx[i].mo, iid, out);
@@ -210,9 +181,7 @@ HRESULT fx_getobj(struct dsbuf *b, REFGUID g, DWORD idx, REFGUID iid, LPVOID *ou
 
 HRESULT fx_acquire(struct dsbuf *b, DWORD flags, DWORD n, LPDWORD res)
 {
-    if (b->primary || !(b->flags & DSBCAPS_LOCDEFER))
-        return DSERR_INVALIDCALL;
-    if (b->playing)
+    if (b->primary || !(b->flags & DSBCAPS_LOCDEFER) || b->playing)
         return DSERR_INVALIDCALL;
     if (n && (!res || n != b->nfx))
         return DSERR_INVALIDPARAM;
@@ -232,7 +201,7 @@ struct mbuf {
 };
 static HRESULT WINAPI mb_qi(void *s, REFIID iid, void **o)
 {
-    if (same(iid, &iid_unk) || same(iid, &iid_mbuf)) {
+    if (is_unknown(iid) || same_guid(iid, &IID_IMediaBuffer)) {
         *o = s;
         return S_OK;
     }
@@ -296,7 +265,7 @@ static void run_piece(struct dsbuf *b, u32 frame0, u32 frames)
     u32 off = frame0 * b->frame, bytes = frames * b->frame;
     BYTE *p = b->fxmem + off;
     memcpy(p, b->data->mem + off, bytes);
-    struct dsfx *fx = b->fx;
+    const struct dsfx *fx = b->fx;
     for (u32 i = 0; i < b->nfx; i++) {
         if (fx[i].ip)
             fx[i].ip->lpVtbl->Process(fx[i].ip, bytes, p, 0, DMO_INPLACE_NORMAL);
@@ -329,7 +298,7 @@ void fx_restart(struct dsbuf *b, int play)
     b->fx_next = b->pos;
     if (!play)
         return;
-    struct dsfx *fx = b->fx;
+    const struct dsfx *fx = b->fx;
     for (u32 i = 0; i < b->nfx; i++)
         fx[i].mo->lpVtbl->Discontinuity(fx[i].mo, 0);
 }

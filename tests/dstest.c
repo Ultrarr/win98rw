@@ -572,6 +572,15 @@ static void check_3d(void)
     OK(45, IDirectSoundBuffer_QueryInterface(prim, &IID_IKsPropertySet, (void **)&ks), "IKsPropertySet of the 3D primary buffer");
     if (ks)
         IKsPropertySet_Release(ks);
+    /* no place for the object: DSOUND's class factory has an answer of its own */
+    HRESULT (WINAPI *get_class)(REFCLSID, REFIID, void **) =
+        (void *)GetProcAddress(GetModuleHandleA("DSOUND.DLL"), "DllGetClassObject");
+    static const GUID iid_factory = { 0x00000001, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
+    IClassFactory *cf;
+    CHECK(45, get_class(&CLSID_DirectSound, &iid_factory, NULL) == DSERR_INVALIDPARAM, "DllGetClassObject to NULL");
+    OK(45, get_class(&CLSID_DirectSound, &iid_factory, (void **)&cf), "DllGetClassObject");
+    CHECK(45, cf->lpVtbl->CreateInstance(cf, NULL, &IID_IDirectSound, NULL) == DSERR_INVALIDPARAM, "CreateInstance to NULL");
+    cf->lpVtbl->Release(cf);
     OK(58, IDirectSoundBuffer_Stop(b), "Stop of the 3D buffer");
     CHECK(58, status(b) == 0, "3D buffer stopped");
     IDirectSound3DListener_Release(l);

@@ -14,14 +14,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "ds.h"
 
-/* the capture device: W98RW_DSDEV with the last byte 2 */
-static const GUID W98RW_DSCDEV = { 0x77393872, 0x7773, 0x4453, { 0x8B, 0x31, 0x36, 0x00, 0x00, 0x00, 0x00, 0x02 } };
-static const GUID IID_IUnknown__ = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-
-static int same(REFGUID a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
-static void *zalloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
-static void zfree(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
-
 #define MAX_SLICES 64
 
 struct capbuf;
@@ -54,30 +46,14 @@ struct capbuf {
     u32 nnotify;
 };
 
-static CRITICAL_SECTION cap_cs;
-static int cap_cs_ready;
-static void lock(void)
-{
-    if (!cap_cs_ready) {
-        InitializeCriticalSection(&cap_cs);
-        cap_cs_ready = 1;
-    }
-    EnterCriticalSection(&cap_cs);
-}
+CRITICAL_SECTION cap_cs;                /* made by DllMain */
+static void lock(void) { EnterCriticalSection(&cap_cs); }
 static void unlock(void) { LeaveCriticalSection(&cap_cs); }
-
-static BOOL set_event(HANDLE h)
-{
-    static BOOL (WINAPI *set)(HANDLE);
-    if (!set)
-        set = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "SetEvent");
-    return set && h ? set(h) : FALSE;
-}
 
 /* ------------------------------------------------------ the buffer */
 
 #define CB(p) ((struct capbuf *)(p))
-#define CBNOT(p) ((struct capbuf *)((char *)(p) - __builtin_offsetof(struct capbuf, vtnot)))
+#define CBNOT(p) OBJ(struct capbuf, vtnot, p)
 
 /* read cursor: the end of the data in the memory */
 static u32 read_pos(struct capbuf *b)
@@ -100,16 +76,16 @@ static void check_notify(struct capbuf *b)
         if (o == (DWORD)DSBPN_OFFSETSTOP)
             continue;
         u32 d = (o + b->size - start) % b->size;   /* bytes from start to the offset */
-        if (d < span || span >= b->size)
-            set_event(b->notify[i].hEventNotify);
+        if ((d < span || span >= b->size) && b->notify[i].hEventNotify)
+            SetEvent(b->notify[i].hEventNotify);
     }
 }
 
 static void signal_stop(struct capbuf *b)
 {
     for (u32 i = 0; i < b->nnotify; i++)
-        if (b->notify[i].dwOffset == (DWORD)DSBPN_OFFSETSTOP)
-            set_event(b->notify[i].hEventNotify);
+        if (b->notify[i].dwOffset == (DWORD)DSBPN_OFFSETSTOP && b->notify[i].hEventNotify)
+            SetEvent(b->notify[i].hEventNotify);
 }
 
 /* WINMM's WIM_DATA: a slice is full; while looping it goes back in the queue */
@@ -141,6 +117,12 @@ static void CALLBACK on_data(HWAVEIN h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, 
     unlock();
 }
 
+/* AddRef: an interface's own count and the object's */
+static ULONG hold(LONG *count, LONG *all)
+{
+    InterlockedIncrement(all);
+    return (ULONG)InterlockedIncrement(count);
+}
 static ULONG dev_drop(struct capdev *d, LONG *count);
 
 static HRESULT WINAPI cb_qi(void *self, REFIID iid, void **out)
@@ -149,23 +131,18 @@ static HRESULT WINAPI cb_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (same(iid, &IID_IUnknown__) || same(iid, &IID_IDirectSoundCaptureBuffer) ||
-        (same(iid, &IID_IDirectSoundCaptureBuffer8) && b->dev->is8))
+    if (is_unknown(iid) || same_guid(iid, &IID_IDirectSoundCaptureBuffer) ||
+        (same_guid(iid, &IID_IDirectSoundCaptureBuffer8) && b->dev->is8))
         *out = &b->vt;
-    else if (same(iid, &IID_IDirectSoundNotify))
+    else if (same_guid(iid, &IID_IDirectSoundNotify))
         *out = &b->vtnot;
     if (!*out)
         return E_NOINTERFACE;
-    InterlockedIncrement(*out == &b->vtnot ? &b->notref : &b->ref);
-    InterlockedIncrement(&b->all);
+    hold(*out == &b->vtnot ? &b->notref : &b->ref, &b->all);
     return S_OK;
 }
 
-static ULONG WINAPI cb_addref(void *self)
-{
-    InterlockedIncrement(&CB(self)->all);
-    return (ULONG)InterlockedIncrement(&CB(self)->ref);
-}
+static ULONG WINAPI cb_addref(void *self) { return hold(&CB(self)->ref, &CB(self)->all); }
 
 /* Stop gives back the full headers and the one being filled through
  * on_data, still counted; Reset then the empty rest */
@@ -205,8 +182,8 @@ static ULONG buf_drop(struct capbuf *b, LONG *count)
     if (d->buf == b)
         d->buf = NULL;
     unlock();
-    zfree(b->mem);
-    zfree(b);
+    mem_free(b->mem);
+    mem_free(b);
     dev_drop(d, NULL);                  /* the buffer held its device */
     return 0;
 }
@@ -252,19 +229,7 @@ static HRESULT WINAPI cb_getpos(void *self, LPDWORD cap, LPDWORD rd)
 
 static HRESULT WINAPI cb_getformat(void *self, LPWAVEFORMATEX f, DWORD size, LPDWORD written)
 {
-    struct capbuf *b = CB(self);
-    DWORD n = sizeof(WAVEFORMATEX);
-    if (!f && !written)
-        return DSERR_INVALIDPARAM;
-    if (f) {
-        if (size < 16)
-            return DSERR_INVALIDPARAM;
-        memcpy(f, &b->fmt, size < n ? size : n);
-        n = size < n ? size : n;
-    }
-    if (written)
-        *written = n;
-    return DS_OK;
+    return format_out(&CB(self)->fmt, sizeof CB(self)->fmt, f, size, written);
 }
 
 static HRESULT WINAPI cb_getstatus(void *self, LPDWORD s)
@@ -272,9 +237,7 @@ static HRESULT WINAPI cb_getstatus(void *self, LPDWORD s)
     struct capbuf *b = CB(self);
     if (!s)
         return DSERR_INVALIDPARAM;
-    lock();
     *s = b->capturing ? DSCBSTATUS_CAPTURING | (b->looping ? DSCBSTATUS_LOOPING : 0) : 0;
-    unlock();
     return DS_OK;
 }
 
@@ -298,38 +261,31 @@ static HRESULT WINAPI cb_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWOR
         *p2 = n > a ? b->mem : NULL;
     if (n2)
         *n2 = n > a ? n - a : 0;
-    if (n > a && !p2)
-        *n1 = a;
     return DS_OK;
 }
 
 static HRESULT WINAPI cb_start(void *self, DWORD flags)
 {
     struct capbuf *b = CB(self);
+    MMRESULT r = MMSYSERR_NOERROR;
     lock();
-    if (b->capturing) {
-        b->looping = (flags & DSCBSTART_LOOPING) != 0;
-        unlock();
-        return DS_OK;
-    }
     b->looping = (flags & DSCBSTART_LOOPING) != 0;
-    b->done = b->next = b->last_read = 0;
-    for (u32 i = 0; i < b->nslices; i++)
-        if (waveInAddBuffer(b->wi, &b->hdr[i], sizeof b->hdr[i])) {
-            unlock();
-            waveInReset(b->wi);
-            return DSERR_GENERIC;
+    if (!b->capturing) {
+        b->done = b->next = b->last_read = 0;
+        for (u32 i = 0; i < b->nslices && !r; i++)
+            r = waveInAddBuffer(b->wi, &b->hdr[i], sizeof b->hdr[i]);
+        if (!r) {
+            b->capturing = 1;
+            r = waveInStart(b->wi);
+            if (r)
+                b->capturing = 0;
         }
-    b->capturing = 1;
-    MMRESULT r = waveInStart(b->wi);
-    if (r) {
-        b->capturing = 0;
-        unlock();
-        waveInReset(b->wi);
-        return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_GENERIC;
     }
     unlock();
-    return DS_OK;
+    if (!r)
+        return DS_OK;
+    waveInReset(b->wi);
+    return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_GENERIC;
 }
 
 static HRESULT WINAPI cb_stop(void *self)
@@ -357,20 +313,13 @@ static const void *const cbuf_vt[] = {
 };
 
 static HRESULT WINAPI cn_qi(void *self, REFIID iid, void **out) { return cb_qi(CBNOT(self), iid, out); }
-static ULONG WINAPI cn_addref(void *self)
-{
-    InterlockedIncrement(&CBNOT(self)->all);
-    return (ULONG)InterlockedIncrement(&CBNOT(self)->notref);
-}
+static ULONG WINAPI cn_addref(void *self) { return hold(&CBNOT(self)->notref, &CBNOT(self)->all); }
 static ULONG WINAPI cn_release(void *self) { return buf_drop(CBNOT(self), &CBNOT(self)->notref); }
 static HRESULT WINAPI cn_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
 {
     struct capbuf *b = CBNOT(self);
-    if (n > MAX_NOTIFY || (n && !p))
+    if (!notify_ok(n, p, b->size))
         return DSERR_INVALIDPARAM;
-    for (u32 i = 0; i < n; i++)
-        if (p[i].dwOffset != (DWORD)DSBPN_OFFSETSTOP && p[i].dwOffset >= b->size)
-            return DSERR_INVALIDPARAM;
     lock();
     if (b->capturing) {
         unlock();
@@ -386,7 +335,7 @@ static const void *const cnot_vt[] = { cn_qi, cn_addref, cn_release, cn_set };
 /* ------------------------------------------------------ the device */
 
 #define CD(p) ((struct capdev *)(p))
-#define CDUNK(p) ((struct capdev *)((char *)(p) - __builtin_offsetof(struct capdev, vtunk)))
+#define CDUNK(p) OBJ(struct capdev, vtunk, p)
 
 static ULONG dev_drop(struct capdev *d, LONG *count)
 {
@@ -396,8 +345,10 @@ static ULONG dev_drop(struct capdev *d, LONG *count)
             return 0;
         r = InterlockedDecrement(count);
     }
-    if (!InterlockedDecrement(&d->all))
-        zfree(d);
+    if (!InterlockedDecrement(&d->all)) {
+        mem_free(d);
+        com_del();
+    }
     return (ULONG)r;
 }
 
@@ -407,31 +358,22 @@ static HRESULT WINAPI cd_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (same(iid, &IID_IUnknown__)) {
+    if (is_unknown(iid)) {
         *out = &d->vtunk;
-        InterlockedIncrement(&d->unkref);
-    } else if (same(iid, &IID_IDirectSoundCapture)) {
+        hold(&d->unkref, &d->all);
+    } else if (same_guid(iid, &IID_IDirectSoundCapture)) {
         *out = self;
-        InterlockedIncrement(&d->ref);
+        hold(&d->ref, &d->all);
     } else
         return E_NOINTERFACE;
-    InterlockedIncrement(&d->all);
     return S_OK;
 }
 
-static ULONG WINAPI cd_addref(void *self)
-{
-    InterlockedIncrement(&CD(self)->all);
-    return (ULONG)InterlockedIncrement(&CD(self)->ref);
-}
+static ULONG WINAPI cd_addref(void *self) { return hold(&CD(self)->ref, &CD(self)->all); }
 static ULONG WINAPI cd_release(void *self) { return dev_drop(CD(self), &CD(self)->ref); }
 
 static HRESULT WINAPI cu_qi(void *self, REFIID iid, void **out) { return cd_qi(CDUNK(self), iid, out); }
-static ULONG WINAPI cu_addref(void *self)
-{
-    InterlockedIncrement(&CDUNK(self)->all);
-    return (ULONG)InterlockedIncrement(&CDUNK(self)->unkref);
-}
+static ULONG WINAPI cu_addref(void *self) { return hold(&CDUNK(self)->unkref, &CDUNK(self)->all); }
 static ULONG WINAPI cu_release(void *self) { return dev_drop(CDUNK(self), &CDUNK(self)->unkref); }
 static const void *const cunk_vt[] = { cu_qi, cu_addref, cu_release };
 
@@ -464,10 +406,10 @@ static HRESULT WINAPI cd_create(void *self, LPCDSCBUFFERDESC desc, LPDIRECTSOUND
     u32 size = desc->dwBufferBytes / f->nBlockAlign * f->nBlockAlign;
     if (!size)
         return DSERR_INVALIDPARAM;
-    struct capbuf *b = zalloc(sizeof *b);
-    u8 *mem = b ? zalloc(size) : NULL;
+    struct capbuf *b = mem_alloc(sizeof *b);
+    u8 *mem = b ? mem_alloc(size) : NULL;
     if (!mem) {
-        zfree(b);
+        mem_free(b);
         return DSERR_OUTOFMEMORY;
     }
     b->vt = cbuf_vt;
@@ -491,8 +433,8 @@ static HRESULT WINAPI cd_create(void *self, LPCDSCBUFFERDESC desc, LPDIRECTSOUND
     b->nslices = (size + slice - 1) / slice;
     MMRESULT r = waveInOpen(&b->wi, WAVE_MAPPER, &b->fmt, (DWORD_PTR)on_data, (DWORD_PTR)b, CALLBACK_FUNCTION);
     if (r) {
-        zfree(mem);
-        zfree(b);
+        mem_free(mem);
+        mem_free(b);
         return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : r == WAVERR_BADFORMAT ? DSERR_BADFORMAT : DSERR_NODRIVER;
     }
     for (u32 i = 0; i < b->nslices; i++) {
@@ -521,11 +463,11 @@ static HRESULT WINAPI cd_getcaps(void *self, LPDSCCAPS c)
     return DS_OK;
 }
 
-static int cap_guid(LPCGUID g)
+int cap_guid(LPCGUID g)
 {
     static const GUID null_guid;
-    return !g || same(g, &null_guid) || same(g, &DSDEVID_DefaultCapture) || same(g, &DSDEVID_DefaultVoiceCapture) ||
-           same(g, &W98RW_DSCDEV);
+    return !g || same_guid(g, &null_guid) || same_guid(g, &DSDEVID_DefaultCapture) || same_guid(g, &DSDEVID_DefaultVoiceCapture) ||
+           same_guid(g, &W98RW_DSCDEV);
 }
 
 static HRESULT WINAPI cd_init(void *self, LPCGUID g)
@@ -543,13 +485,14 @@ static const void *const cdev_vt[] = { cd_qi, cd_addref, cd_release, cd_create, 
 
 static struct capdev *new_cap(int is8)
 {
-    struct capdev *d = zalloc(sizeof *d);
+    struct capdev *d = mem_alloc(sizeof *d);
     if (d) {
         d->vt = cdev_vt;
         d->vtunk = cunk_vt;
         d->ref = 1;
         d->all = 1;
         d->is8 = (u8)is8;
+        com_add();
     }
     return d;
 }
@@ -566,7 +509,7 @@ static HRESULT cap_create(LPCGUID g, void **out, LPUNKNOWN outer, int is8)
         return DSERR_OUTOFMEMORY;
     HRESULT r = cd_init(d, g);
     if (r) {
-        zfree(d);
+        cd_release(d);
         return r;
     }
     *out = d;
@@ -607,18 +550,18 @@ EXPORT HRESULT WINAPI DirectSoundCaptureEnumerateW(LPDSENUMCALLBACKW cb, LPVOID 
     return DS_OK;
 }
 
-/* for GetDeviceID and the class factory in ds.c */
-int cap_guid_ours(LPCGUID g) { return cap_guid(g) && g; }
-const GUID *cap_device_guid(void) { return &W98RW_DSCDEV; }
-HRESULT cap_new(REFIID iid, void **out, int is8)
+/* for the COM classes: the program calls Initialize */
+static HRESULT cap_make(int is8, REFIID iid, void **out)
 {
-    struct capdev *d = new_cap(is8);    /* the program calls Initialize */
+    struct capdev *d = new_cap(is8);
     if (!d)
         return E_OUTOFMEMORY;
     HRESULT r = cd_qi(d, iid, out);
     cd_release(d);
     return r;
 }
+HRESULT cap_new(REFIID iid, void **out) { return cap_make(0, iid, out); }
+HRESULT cap_new8(REFIID iid, void **out) { return cap_make(1, iid, out); }
 
 /* ------------------------------------------------------ full duplex */
 
@@ -634,24 +577,31 @@ static HRESULT WINAPI fd_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (!same(iid, &IID_IUnknown__) && !same(iid, &IID_IDirectSoundFullDuplex))
+    if (!is_unknown(iid) && !same_guid(iid, &IID_IDirectSoundFullDuplex))
         return E_NOINTERFACE;
     *out = self;
     InterlockedIncrement(&((struct duplex *)self)->ref);
     return S_OK;
 }
 static ULONG WINAPI fd_addref(void *self) { return (ULONG)InterlockedIncrement(&((struct duplex *)self)->ref); }
+/* releases the interface at *p, if any, and forgets it */
+static void let_go(void *p)
+{
+    IUnknown *u = *(IUnknown **)p;
+    if (u)
+        u->lpVtbl->Release(u);
+    *(IUnknown **)p = NULL;
+}
 static ULONG WINAPI fd_release(void *self)
 {
     struct duplex *x = self;
     LONG r = InterlockedDecrement(&x->ref);
     if (r)
         return (ULONG)r;
-    if (x->dsc)
-        IDirectSoundCapture_Release(x->dsc);
-    if (x->ds)
-        IDirectSound8_Release(x->ds);
-    zfree(x);
+    let_go(&x->dsc);
+    let_go(&x->ds);
+    mem_free(x);
+    com_del();
     return 0;
 }
 
@@ -680,23 +630,13 @@ static HRESULT WINAPI fd_init(void *self, LPCGUID cg, LPCGUID rg, LPCDSCBUFFERDE
         r = IDirectSoundCapture_CreateCaptureBuffer(x->dsc, cdesc, &c, NULL);
     if (!r)
         r = IDirectSoundCaptureBuffer_QueryInterface(c, &IID_IDirectSoundCaptureBuffer8, (void **)cbuf);
-    if (b)
-        IDirectSoundBuffer_Release(b);
-    if (c)
-        IDirectSoundCaptureBuffer_Release(c);
+    let_go(&b);
+    let_go(&c);
     if (r) {
-        if (*rbuf)
-            IDirectSoundBuffer8_Release(*rbuf);
-        if (*cbuf)
-            IDirectSoundCaptureBuffer8_Release(*cbuf);
-        *cbuf = NULL;
-        *rbuf = NULL;
-        if (x->dsc)
-            IDirectSoundCapture_Release(x->dsc);
-        if (x->ds)
-            IDirectSound8_Release(x->ds);
-        x->dsc = NULL;
-        x->ds = NULL;
+        let_go(rbuf);
+        let_go(cbuf);
+        let_go(&x->dsc);
+        let_go(&x->ds);
     }
     return r;
 }
@@ -705,10 +645,11 @@ static const void *const fd_vt[] = { fd_qi, fd_addref, fd_release, fd_init };
 
 static struct duplex *new_duplex(void)
 {
-    struct duplex *x = zalloc(sizeof *x);
+    struct duplex *x = mem_alloc(sizeof *x);
     if (x) {
         x->vt = fd_vt;
         x->ref = 1;
+        com_add();
     }
     return x;
 }

@@ -6,28 +6,47 @@
 #ifndef DMIME_INT_H
 #define DMIME_INT_H
 #include "dm.h"
-#include <dsound.h>
 
 #define REFT_PER_MIN 600000000.0        /* 100 ns units in a minute */
+
+#define TOOL_FLAGS (DMUS_PMSGF_TOOL_IMMEDIATE | DMUS_PMSGF_TOOL_QUEUE | DMUS_PMSGF_TOOL_ATTIME)
+
+/* a set of notification types */
+struct gset {
+    u32 n;
+    GUID g[8];
+};
+int gset_has(const struct gset *s, REFGUID g);
+HRESULT gset_add(struct gset *s, REFGUID g);            /* S_FALSE: it was there */
+int gset_del(struct gset *s, REFGUID g);                /* 0: it was not there */
 
 /* ------------------------------------------------------------ graphs */
 
 struct graph;
 struct graph *graph_from(IDirectMusicGraph *g);         /* NULL: not one of ours */
 HRESULT graph_create(REFIID r, void **out);
-/* the first tool of g at or after index i that takes this message; its
- * index in *at. NULL: none */
-IDirectMusicTool *graph_tool(struct graph *g, u32 i, const DMUS_PMSG *m, u32 *at);
+/* the first tool of g at or after index i that takes this message, NULL: none */
+IDirectMusicTool *graph_tool(struct graph *g, u32 i, const DMUS_PMSG *m);
 int graph_index(struct graph *g, IDirectMusicTool *t);  /* -1: not in g */
 
 /* ------------------------------------------------------------ tracks */
+
+/* What a track plays: items that start with their music time, in order. A
+ * sequence (struct sevt), tempos (DMUS_IO_TEMPO_ITEM), time signatures
+ * (DMUS_IO_TIMESIGNATURE_ITEM), system exclusive messages (struct sysx). */
+enum { TK_SEQ, TK_TEMPO, TK_SIG, TK_SYSEX, TK_KINDS };
+struct list {
+    void *p;
+    u32 n;
+};
+void list_free(u32 kind, struct list *l);
 
 HRESULT seqtrack_create(REFIID r, void **out);
 HRESULT tempotrack_create(REFIID r, void **out);
 HRESULT timesigtrack_create(REFIID r, void **out);
 HRESULT sysextrack_create(REFIID r, void **out);
+int dl_param(REFGUID g);                 /* a parameter about downloading instruments? */
 
-/* what a standard MIDI file holds, for track.c to take over */
 struct sevt {                           /* a sequence track event */
     MUSIC_TIME mt, dur;
     u32 pch;
@@ -41,45 +60,31 @@ struct sysx {
     u32 pch, len;
     u8 *data;
 };
-struct smf {
-    struct sevt *ev;
-    u32 nev;
-    DMUS_IO_TEMPO_ITEM *tempo;
-    u32 ntempo;
-    DMUS_IO_TIMESIGNATURE_ITEM *sig;
-    u32 nsig;
-    struct sysx *sx;
-    u32 nsx;
+struct smf {                            /* what a standard MIDI file holds */
+    struct list l[TK_KINDS];
     MUSIC_TIME length;
 };
 HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out);
-void smf_free(struct smf *s);
-/* tracks made from one, which take its arrays (NULL when it has none) */
-IDirectMusicTrack *seqtrack_from_smf(struct smf *s);
-IDirectMusicTrack *tempotrack_from_smf(struct smf *s);
-IDirectMusicTrack *timesigtrack_from_smf(struct smf *s);
-IDirectMusicTrack *sysextrack_from_smf(struct smf *s);
+/* the track of one kind, which takes its list (NULL when that is empty) */
+IDirectMusicTrack *track_from_smf(u32 kind, struct smf *s);
 
 /* ------------------------------------------------------------ segments */
 
 #define SEG_MAX_TRACKS 32
 struct seg {
     IDirectMusicSegment8 iface;
-    IDirectMusicObject obj;
-    IPersistStream ps;
     LONG ref;
-    DMUS_OBJECTDESC desc;
+    struct dmobj o;
     MUSIC_TIME length, start, loop_start, loop_end;
     DWORD repeats, resolution;
-    struct {
+    struct segtrack {
         IDirectMusicTrack *t;
         GUID clsid;
         DWORD group, flags;
     } tr[SEG_MAX_TRACKS];
     u32 ntr;
     IDirectMusicGraph *graph;
-    GUID ntype[8];                      /* notification types */
-    u32 nntype;
+    struct gset notes;                  /* notification types */
 };
 struct seg *seg_from(IDirectMusicSegment *s);           /* NULL: not one of ours */
 HRESULT seg_create(REFIID r, void **out);
@@ -96,7 +101,6 @@ struct segstate {
     struct {
         IDirectMusicTrack *t;
         void *data;
-        DWORD group;
     } tr[SEG_MAX_TRACKS];
     u32 ntr;
     MUSIC_TIME start;                   /* performance time it starts at */
@@ -106,7 +110,7 @@ struct segstate {
     MUSIC_TIME end;                     /* performance time it ended at, once done */
     DWORD repeats;                      /* left */
     DWORD flags;                        /* DMUS_SEGF_ */
-    u8 primary, done, first, aborted, almost;
+    u8 primary, done, first;
 };
 HRESULT segstate_new(struct seg *s, struct perf *p, DWORD flags, struct segstate **out);
 void segstate_endplay(struct segstate *ss);             /* tracks' EndPlay */

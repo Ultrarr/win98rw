@@ -16,39 +16,19 @@ struct stream {
 };
 
 static struct stream *st(IStream *t) { return (struct stream *)t; }
-static struct stream *st_gl(IDirectMusicGetLoader *t) { return (struct stream *)((u8 *)t - offsetof(struct stream, gl)); }
 
-static HRESULT WINAPI s_qi(IStream *t, REFIID r, void **o)
+static const struct com_if s_ifs[] = {
+    { &IID_IStream, 0 }, { &IID_ISequentialStream, 0 }, { &IID_IDirectMusicGetLoader, offsetof(struct stream, gl) },
+    { NULL, 0 },
+};
+static void s_end(struct stream *s)
 {
-    struct stream *s = st(t);
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IStream) || same_guid(r, &IID_ISequentialStream))
-        *o = &s->iface;
-    else if (same_guid(r, &IID_IDirectMusicGetLoader))
-        *o = &s->gl;
-    else {
-        *o = NULL;
-        return E_NOINTERFACE;
-    }
-    InterlockedIncrement(&s->ref);
-    return S_OK;
+    if (s->file != INVALID_HANDLE_VALUE)
+        CloseHandle(s->file);
+    com_drop(s->loader);
 }
-static ULONG WINAPI s_addref(IStream *t) { return (ULONG)InterlockedIncrement(&st(t)->ref); }
-static ULONG WINAPI s_release(IStream *t)
-{
-    struct stream *s = st(t);
-    LONG r = InterlockedDecrement(&s->ref);
-    if (!r) {
-        if (s->file != INVALID_HANDLE_VALUE && s->file)
-            CloseHandle(s->file);
-        if (s->loader)
-            IDirectMusicLoader_Release(s->loader);
-        dm_free(s);
-        dm_obj_del();
-    }
-    return (ULONG)r;
-}
+COM_OBJECT(s, IStream, struct stream)
+
 static HRESULT WINAPI s_read(IStream *t, void *d, ULONG n, ULONG *got)
 {
     struct stream *s = st(t);
@@ -124,26 +104,20 @@ static const IStreamVtbl stream_vt = {
     s_unlock, s_stat, s_clone,
 };
 
-static HRESULT WINAPI g_qi(IDirectMusicGetLoader *t, REFIID r, void **o) { return s_qi(&st_gl(t)->iface, r, o); }
-static ULONG WINAPI g_addref(IDirectMusicGetLoader *t) { return s_addref(&st_gl(t)->iface); }
-static ULONG WINAPI g_release(IDirectMusicGetLoader *t) { return s_release(&st_gl(t)->iface); }
+COM_FACE(g, IDirectMusicGetLoader, s, struct stream, gl)
 static HRESULT WINAPI g_get(IDirectMusicGetLoader *t, IDirectMusicLoader **l)
 {
-    struct stream *s = st_gl(t);
     if (!l)
         return E_POINTER;
-    *l = s->loader;
-    if (!*l)
-        return E_NOINTERFACE;
-    IDirectMusicLoader_AddRef(*l);
-    return S_OK;
+    *l = com_ref(OBJ(struct stream, gl, t)->loader);
+    return *l ? S_OK : E_NOINTERFACE;
 }
 static const IDirectMusicGetLoaderVtbl getloader_vt = { g_qi, g_addref, g_release, g_get };
 
 HRESULT stream_new(IDirectMusicLoader *l, const char *path, const u8 *mem, u64 size, IStream **out)
 {
     *out = NULL;
-    struct stream *s = dm_alloc(sizeof *s);
+    struct stream *s = mem_alloc(sizeof *s);
     if (!s)
         return E_OUTOFMEMORY;
     s->iface.lpVtbl = (IStreamVtbl *)&stream_vt;
@@ -153,7 +127,7 @@ HRESULT stream_new(IDirectMusicLoader *l, const char *path, const u8 *mem, u64 s
     if (path) {
         s->file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (s->file == INVALID_HANDLE_VALUE) {
-            dm_free(s);
+            mem_free(s);
             return DMUS_E_LOADER_FAILEDOPEN;
         }
         DWORD n = GetFileSize(s->file, NULL);
@@ -163,10 +137,8 @@ HRESULT stream_new(IDirectMusicLoader *l, const char *path, const u8 *mem, u64 s
         s->mem = mem;
         s->size = size;
     }
-    s->loader = l;
-    if (l)
-        IDirectMusicLoader_AddRef(l);
-    dm_obj_add();
+    s->loader = com_ref(l);
+    com_add();
     *out = &s->iface;
     return S_OK;
 }

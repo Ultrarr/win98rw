@@ -9,6 +9,9 @@
 #define INITGUID
 #include "dm.h"
 
+#define OBJ_FILE (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH)
+#define OBJ_DATA (DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM)    /* where it is now: not kept */
+
 /* ============================================================ loader */
 
 struct entry {
@@ -36,36 +39,29 @@ struct loader {
 
 static struct loader *ld(IDirectMusicLoader8 *t) { return (struct loader *)t; }
 
-static HRESULT WINAPI l_qi(IDirectMusicLoader8 *t, REFIID r, void **o)
+static const struct com_if l_ifs[] = { { &IID_IDirectMusicLoader, 0 }, { &IID_IDirectMusicLoader8, 0 }, { NULL, 0 } };
+static void l_end(struct loader *l)
 {
-    if (!o)
-        return E_POINTER;
-    if (is_unknown(r) || same_guid(r, &IID_IDirectMusicLoader) || same_guid(r, &IID_IDirectMusicLoader8)) {
-        InterlockedIncrement(&ld(t)->ref);
-        *o = t;
-        return S_OK;
+    while (l->list) {
+        struct entry *e = l->list;
+        l->list = e->next;
+        com_drop(e->obj);
+        mem_free(e);
     }
-    *o = NULL;
-    return E_NOINTERFACE;
+    DeleteCriticalSection(&l->cs);
 }
-static ULONG WINAPI l_addref(IDirectMusicLoader8 *t) { return (ULONG)InterlockedIncrement(&ld(t)->ref); }
-static ULONG WINAPI l_release(IDirectMusicLoader8 *t)
+COM_OBJECT(l, IDirectMusicLoader8, struct loader)
+
+/* is an object of class c one of those asked for? */
+static int in_class(REFGUID asked, REFGUID c)
 {
-    struct loader *l = ld(t);
-    LONG r = InterlockedDecrement(&l->ref);
-    if (!r) {
-        while (l->list) {
-            struct entry *e = l->list;
-            l->list = e->next;
-            if (e->obj)
-                IDirectMusicObject_Release(e->obj);
-            dm_free(e);
-        }
-        DeleteCriticalSection(&l->cs);
-        dm_free(l);
-        dm_obj_del();
-    }
-    return (ULONG)r;
+    return same_guid(asked, &GUID_DirectMusicAllTypes) || same_guid(c, asked);
+}
+
+static void forget(struct entry *e)     /* the cached object; what is known of it stays */
+{
+    com_set(&e->obj, NULL);
+    e->d.dwValidData &= ~DMUS_OBJ_LOADED;
 }
 
 static int caching(struct loader *l, REFGUID c)
@@ -115,8 +111,8 @@ static int match(const DMUS_OBJECTDESC *e, const DMUS_OBJECTDESC *d)
         return 0;
     if (d->dwValidData & DMUS_OBJ_OBJECT)
         return (e->dwValidData & DMUS_OBJ_OBJECT) && same_guid(&d->guidObject, &e->guidObject);
-    if (d->dwValidData & (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH))
-        return (e->dwValidData & (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH)) && wieq(d->wszFileName, e->wszFileName);
+    if (d->dwValidData & OBJ_FILE)
+        return (e->dwValidData & OBJ_FILE) && wieq(d->wszFileName, e->wszFileName);
     if (d->dwValidData & DMUS_OBJ_NAME) {
         if (!(e->dwValidData & DMUS_OBJ_NAME) || !wieq(d->wszName, e->wszName))
             return 0;
@@ -138,10 +134,10 @@ static struct entry *find(struct loader *l, const DMUS_OBJECTDESC *d)
 
 static struct entry *entry_add(struct loader *l, const DMUS_OBJECTDESC *d)
 {
-    struct entry *e = dm_alloc(sizeof *e);
+    struct entry *e = mem_alloc(sizeof *e);
     if (!e)
         return NULL;
-    e->d.dwSize = sizeof e->d;
+    desc_init(&e->d, NULL);
     desc_copy(&e->d, d);
     e->d.dwValidData &= ~(DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM | DMUS_OBJ_LOADED);
     e->next = l->list;
@@ -202,11 +198,10 @@ static HRESULT load_from(struct loader *l, DMUS_OBJECTDESC *d, IStream *s, IDire
     }
     /* the object's own descriptor, with what we were told on top */
     DMUS_OBJECTDESC od;
-    memset(&od, 0, sizeof od);
-    od.dwSize = sizeof od;
+    desc_init(&od, NULL);
     IDirectMusicObject_GetDescriptor(obj, &od);
     DMUS_OBJECTDESC give = *d;
-    give.dwValidData &= ~(DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM);
+    give.dwValidData &= ~OBJ_DATA;
     if (od.dwValidData & DMUS_OBJ_OBJECT)
         give.dwValidData &= ~DMUS_OBJ_OBJECT;   /* the file's GUID wins */
     IDirectMusicObject_SetDescriptor(obj, &give);
@@ -217,6 +212,34 @@ static HRESULT load_from(struct loader *l, DMUS_OBJECTDESC *d, IStream *s, IDire
     return S_OK;
 }
 
+/* where to load it from: the stream or memory given, else a file (named,
+ * or known from SetObject/ScanDirectory). No stream for the default GM
+ * collection without its file: a fresh collection is our built-in set. */
+static HRESULT source(struct loader *l, const DMUS_OBJECTDESC *d, const struct entry *e, IStream **s)
+{
+    IDirectMusicLoader *us = (IDirectMusicLoader *)&l->iface;
+    char path[MAX_PATH];
+    *s = NULL;
+    if (d->dwValidData & DMUS_OBJ_STREAM) {
+        *s = com_ref(d->pStream);
+        return S_OK;
+    }
+    if (d->dwValidData & DMUS_OBJ_MEMORY)
+        return stream_new(us, NULL, d->pbMemData, (u64)d->llMemLength, s);
+    DMUS_OBJECTDESC f = *d;
+    if (!(f.dwValidData & OBJ_FILE) && e && (e->d.dwValidData & OBJ_FILE)) {
+        wcopy(f.wszFileName, e->d.wszFileName, DMUS_MAX_FILENAME);
+        f.dwValidData |= e->d.dwValidData & OBJ_FILE;
+    }
+    if (f.dwValidData & OBJ_FILE)
+        full_name(l, &f, path);
+    else if (!(d->dwValidData & DMUS_OBJ_OBJECT) || !same_guid(&d->guidObject, &GUID_DefaultGMCollection))
+        return DMUS_E_LOADER_NOFILENAME;
+    else if (!gm_path(path))
+        return S_OK;
+    return stream_new(us, path, NULL, 0, s);
+}
+
 static HRESULT WINAPI l_get(IDirectMusicLoader8 *t, LPDMUS_OBJECTDESC dd, REFIID r, LPVOID *o)
 {
     struct loader *l = ld(t);
@@ -224,64 +247,32 @@ static HRESULT WINAPI l_get(IDirectMusicLoader8 *t, LPDMUS_OBJECTDESC dd, REFIID
         return E_POINTER;
     *o = NULL;
     DMUS_OBJECTDESC d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    desc_init(&d, NULL);
     desc_copy(&d, dd);
     if (!(d.dwValidData & DMUS_OBJ_CLASS))
         return DMUS_E_LOADER_NOCLASSID;
-    EnterCriticalSection(&l->cs);
-    struct entry *e = (d.dwValidData & (DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM)) && !(d.dwValidData & DMUS_OBJ_OBJECT)
-                          ? NULL : find(l, &d);
-    if (e && e->obj) {
-        HRESULT hr = IDirectMusicObject_QueryInterface(e->obj, r, o);
-        LeaveCriticalSection(&l->cs);
-        return hr;
+    struct entry *e = NULL;
+    IStream *s;
+    {
+        HOLD(&l->cs);
+        if (!(d.dwValidData & OBJ_DATA) || (d.dwValidData & DMUS_OBJ_OBJECT))
+            e = find(l, &d);
+        if (e && e->obj)
+            return IDirectMusicObject_QueryInterface(e->obj, r, o);
+        HRESULT hr = source(l, &d, e, &s);
+        if (hr != S_OK)
+            return hr;
     }
-    /* where to load it from: the stream or memory given, else a file
-     * (named, or known from SetObject/ScanDirectory) */
-    IStream *s = NULL;
-    HRESULT hr = S_OK;
-    if (d.dwValidData & DMUS_OBJ_STREAM) {
-        s = d.pStream;
-        if (s)
-            IStream_AddRef(s);
-    } else if (d.dwValidData & DMUS_OBJ_MEMORY) {
-        hr = stream_new((IDirectMusicLoader *)&l->iface, NULL, d.pbMemData, (u64)d.llMemLength, &s);
-    } else {
-        DMUS_OBJECTDESC f = d;
-        if (!(f.dwValidData & (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH)) && e &&
-            (e->d.dwValidData & (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH))) {
-            wcopy(f.wszFileName, e->d.wszFileName, DMUS_MAX_FILENAME);
-            f.dwValidData |= e->d.dwValidData & (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH);
-        }
-        char path[MAX_PATH];
-        if (f.dwValidData & (DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH)) {
-            full_name(l, &f, path);
-            hr = stream_new((IDirectMusicLoader *)&l->iface, path, NULL, 0, &s);
-        } else if ((d.dwValidData & DMUS_OBJ_OBJECT) && same_guid(&d.guidObject, &GUID_DefaultGMCollection)) {
-            if (gm_path(path))
-                hr = stream_new((IDirectMusicLoader *)&l->iface, path, NULL, 0, &s);
-            /* else no stream: a fresh collection is our built-in set */
-        } else
-            hr = DMUS_E_LOADER_NOFILENAME;
-    }
-    if (hr != S_OK) {
-        LeaveCriticalSection(&l->cs);
-        return hr;
-    }
-    IDirectMusicObject *obj;
-    LeaveCriticalSection(&l->cs);       /* objects load what they refer to through us */
-    hr = load_from(l, &d, s, &obj);
-    if (s)
-        IStream_Release(s);
+    IDirectMusicObject *obj;            /* not locked: objects load what they refer to through us */
+    HRESULT hr = load_from(l, &d, s, &obj);
+    com_drop(s);
     if (hr != S_OK)
         return hr;
     if ((d.dwValidData & DMUS_OBJ_OBJECT) && same_guid(&d.guidClass, &CLSID_DirectMusicCollection) &&
         same_guid(&dd->guidObject, &GUID_DefaultGMCollection) && (dd->dwValidData & DMUS_OBJ_OBJECT)) {
         d.guidObject = GUID_DefaultGMCollection;    /* it answers to that GUID from now on */
         DMUS_OBJECTDESC g;
-        memset(&g, 0, sizeof g);
-        g.dwSize = sizeof g;
+        desc_init(&g, NULL);
         g.dwValidData = DMUS_OBJ_OBJECT;
         g.guidObject = GUID_DefaultGMCollection;
         IDirectMusicObject_SetDescriptor(obj, &g);
@@ -294,10 +285,9 @@ static HRESULT WINAPI l_get(IDirectMusicLoader8 *t, LPDMUS_OBJECTDESC dd, REFIID
         else
             desc_copy(&c->d, &d);
         if (c) {
-            c->d.dwValidData &= ~(DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM);
+            c->d.dwValidData &= ~OBJ_DATA;
             c->d.dwValidData |= DMUS_OBJ_LOADED;
-            c->obj = obj;
-            IDirectMusicObject_AddRef(obj);
+            c->obj = com_ref(obj);
         }
     }
     LeaveCriticalSection(&l->cs);
@@ -311,13 +301,12 @@ static HRESULT WINAPI l_set(IDirectMusicLoader8 *t, LPDMUS_OBJECTDESC d)
     struct loader *l = ld(t);
     if (!d)
         return E_POINTER;
-    EnterCriticalSection(&l->cs);
+    HOLD(&l->cs);
     struct entry *e = find(l, d);
     if (e)
         desc_copy(&e->d, d);
     else
         e = entry_add(l, d);
-    LeaveCriticalSection(&l->cs);
     return e ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -331,14 +320,14 @@ static HRESULT WINAPI l_setdir(IDirectMusicLoader8 *t, REFGUID c, WCHAR *path, B
         GetCurrentDirectoryA(sizeof p, p);
     if (GetFileAttributesA(p) == 0xFFFFFFFF)
         return DMUS_E_LOADER_BADPATH;
-    EnterCriticalSection(&l->cs);
+    HOLD(&l->cs);
     if (clear) {
         /* forget what was known of files of the class (not loaded objects) */
         for (struct entry **q = &l->list; *q;) {
             struct entry *e = *q;
-            if (!e->obj && (same_guid(c, &GUID_DirectMusicAllTypes) || same_guid(&e->d.guidClass, c))) {
+            if (!e->obj && in_class(c, &e->d.guidClass)) {
                 *q = e->next;
-                dm_free(e);
+                mem_free(e);
             } else
                 q = &e->next;
         }
@@ -347,8 +336,10 @@ static HRESULT WINAPI l_setdir(IDirectMusicLoader8 *t, REFGUID c, WCHAR *path, B
     for (u32 i = 0; i < l->ndirs; i++)
         if (same_guid(&l->dirs[i].cls, c))
             d = &l->dirs[i];
-    if (same_guid(c, &GUID_DirectMusicAllTypes))
-        l->ndirs = 0, d = NULL;          /* one directory for all classes */
+    if (same_guid(c, &GUID_DirectMusicAllTypes)) {      /* one directory for all classes */
+        l->ndirs = 0;
+        d = NULL;
+    }
     if (!d && l->ndirs < sizeof l->dirs / sizeof l->dirs[0])
         d = &l->dirs[l->ndirs++];
     HRESULT hr = S_OK;
@@ -358,7 +349,6 @@ static HRESULT WINAPI l_setdir(IDirectMusicLoader8 *t, REFGUID c, WCHAR *path, B
         d->cls = *c;
         strncpy_(d->path, p, sizeof d->path);
     }
-    LeaveCriticalSection(&l->cs);
     return hr;
 }
 
@@ -394,8 +384,7 @@ static HRESULT WINAPI l_scan(IDirectMusicLoader8 *t, REFGUID c, WCHAR *ext, WCHA
         if (stream_new((IDirectMusicLoader *)&l->iface, path, NULL, 0, &s) != S_OK)
             continue;
         DMUS_OBJECTDESC d;
-        memset(&d, 0, sizeof d);
-        d.dwSize = sizeof d;
+        desc_init(&d, NULL);
         if (IDirectMusicObject_ParseDescriptor(probe, s, &d) == S_OK) {
             d.guidClass = *c;
             d.dwValidData |= DMUS_OBJ_CLASS | DMUS_OBJ_FILENAME;
@@ -422,27 +411,16 @@ static HRESULT WINAPI l_cache(IDirectMusicLoader8 *t, IDirectMusicObject *o)
     if (!o)
         return E_POINTER;
     DMUS_OBJECTDESC d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    desc_init(&d, NULL);
     IDirectMusicObject_GetDescriptor(o, &d);
-    EnterCriticalSection(&l->cs);
+    HOLD(&l->cs);
     struct entry *e = find(l, &d);
-    HRESULT hr = S_OK;
     if (e && e->obj == o)
-        hr = S_FALSE;
-    else {
-        if (!e)
-            e = entry_add(l, &d);
-        if (e) {
-            if (e->obj)
-                IDirectMusicObject_Release(e->obj);
-            e->obj = o;
-            IDirectMusicObject_AddRef(o);
-        } else
-            hr = E_OUTOFMEMORY;
-    }
-    LeaveCriticalSection(&l->cs);
-    return hr;
+        return S_FALSE;
+    if (!e && !(e = entry_add(l, &d)))
+        return E_OUTOFMEMORY;
+    com_set(&e->obj, o);
+    return S_OK;
 }
 
 static HRESULT WINAPI l_release_obj(IDirectMusicLoader8 *t, IDirectMusicObject *o)
@@ -450,31 +428,22 @@ static HRESULT WINAPI l_release_obj(IDirectMusicLoader8 *t, IDirectMusicObject *
     struct loader *l = ld(t);
     if (!o)
         return E_POINTER;
-    EnterCriticalSection(&l->cs);
-    HRESULT hr = S_FALSE;
+    HOLD(&l->cs);
     for (struct entry *e = l->list; e; e = e->next)
         if (e->obj == o) {
-            IDirectMusicObject_Release(o);
-            e->obj = NULL;
-            e->d.dwValidData &= ~DMUS_OBJ_LOADED;
-            hr = S_OK;
-            break;
+            forget(e);
+            return S_OK;
         }
-    LeaveCriticalSection(&l->cs);
-    return hr;
+    return S_FALSE;
 }
 
 static HRESULT WINAPI l_clear(IDirectMusicLoader8 *t, REFGUID c)
 {
     struct loader *l = ld(t);
-    EnterCriticalSection(&l->cs);
+    HOLD(&l->cs);
     for (struct entry *e = l->list; e; e = e->next)
-        if (e->obj && (same_guid(c, &GUID_DirectMusicAllTypes) || same_guid(&e->d.guidClass, c))) {
-            IDirectMusicObject_Release(e->obj);
-            e->obj = NULL;
-            e->d.dwValidData &= ~DMUS_OBJ_LOADED;
-        }
-    LeaveCriticalSection(&l->cs);
+        if (e->obj && in_class(c, &e->d.guidClass))
+            forget(e);
     return S_OK;
 }
 
@@ -503,21 +472,16 @@ static HRESULT WINAPI l_enum(IDirectMusicLoader8 *t, REFGUID c, DWORD i, LPDMUS_
     struct loader *l = ld(t);
     if (!d)
         return E_POINTER;
-    EnterCriticalSection(&l->cs);
-    HRESULT hr = S_FALSE;
+    HOLD(&l->cs);
     for (struct entry *e = l->list; e; e = e->next)
-        if (same_guid(c, &GUID_DirectMusicAllTypes) || same_guid(&e->d.guidClass, c)) {
-            if (!i--) {
-                DWORD size = d->dwSize;
-                memset(d, 0, size < sizeof *d ? size : sizeof *d);
-                d->dwSize = size;
-                desc_copy(d, &e->d);
-                hr = S_OK;
-                break;
-            }
+        if (in_class(c, &e->d.guidClass) && !i--) {
+            DWORD size = d->dwSize;
+            memset(d, 0, size < sizeof *d ? size : sizeof *d);
+            d->dwSize = size;
+            desc_copy(d, &e->d);
+            return S_OK;
         }
-    LeaveCriticalSection(&l->cs);
-    return hr;
+    return S_FALSE;
 }
 
 static void WINAPI l_garbage(IDirectMusicLoader8 *t) { }
@@ -539,8 +503,7 @@ static HRESULT WINAPI l_fromfile(IDirectMusicLoader8 *t, REFGUID c, REFIID r, WC
     if (!path || !o)
         return E_POINTER;
     DMUS_OBJECTDESC d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
+    desc_init(&d, NULL);
     d.guidClass = *c;
     wcopy(d.wszFileName, path, DMUS_MAX_FILENAME);
     char a[MAX_PATH];
@@ -556,13 +519,13 @@ static const IDirectMusicLoader8Vtbl loader_vt = {
 
 static HRESULT loader_create(REFIID r, void **o)
 {
-    struct loader *l = dm_alloc(sizeof *l);
+    struct loader *l = mem_alloc(sizeof *l);
     if (!l)
         return E_OUTOFMEMORY;
     l->iface.lpVtbl = (IDirectMusicLoader8Vtbl *)&loader_vt;
     l->ref = 1;
     InitializeCriticalSection(&l->cs);
-    dm_obj_add();
+    com_add();
     HRESULT hr = l_qi(&l->iface, r, o);
     l_release(&l->iface);
     return hr;
@@ -570,9 +533,9 @@ static HRESULT loader_create(REFIID r, void **o)
 
 /* ========================================================= the DLL */
 
-const struct dm_class dm_classes[] = {
-    { &CLSID_DirectMusicLoader, loader_create },
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_DirectMusicLoader, loader_create),
 };
-const unsigned dm_nclasses = 1;
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

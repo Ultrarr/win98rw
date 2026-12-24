@@ -27,20 +27,9 @@ static const void *item(const struct dl *d, ULONG idx, u32 need)
 static s32 un(LONG v) { return v >> 16; }   /* DLS units without the fraction */
 static s32 tc(LONG v) { return v == (LONG)0x80000000 ? TC_ZERO : v >> 16; }
 
-static void art_defaults(struct sart *a)
-{
-    memset(a, 0, sizeof *a);
-    a->lfo_freq = -851;
-    a->lfo_delay = TC_ZERO;
-    a->eg1_delay = a->eg1_attack = a->eg1_hold = a->eg1_decay = a->eg1_release = TC_ZERO;
-    a->eg2_delay = a->eg2_attack = a->eg2_hold = a->eg2_decay = a->eg2_release = TC_ZERO;
-    a->eg1_sustain = a->eg2_sustain = 1000;
-    a->key2pitch = 100;
-}
-
 static void art_params(struct sart *a, const DMUS_ARTICPARAMS *p)
 {
-    art_defaults(a);
+    *a = art_default;
     a->lfo_freq = un(p->LFO.pcFrequency);
     a->lfo_delay = tc(p->LFO.tcDelay);
     a->lfo_vol = un(p->LFO.gcVolumeScale);
@@ -127,7 +116,7 @@ static int art_load(const struct dl *d, ULONG idx, int v2, struct sart *a)
         art_params(a, p);
         return 1;
     }
-    art_defaults(a);
+    *a = art_default;
     int any = 0;
     for (u32 guard = 0; idx && guard < 16; guard++) {
         const DMUS_ARTICULATION2 *ar = item(d, idx, sizeof *ar);
@@ -142,12 +131,6 @@ static int art_load(const struct dl *d, ULONG idx, int v2, struct sart *a)
         idx = ar->ulNextArtIdx;
     }
     return any;
-}
-
-static void wave_add(struct syn *s, struct swave *w)
-{
-    w->next = s->waves[w->id & 63];
-    s->waves[w->id & 63] = w;
 }
 
 static HRESULT load_wave(struct syn *s, const DMUS_DOWNLOADINFO *info, const struct dl *d, HANDLE *h)
@@ -166,12 +149,12 @@ static HRESULT load_wave(struct syn *s, const DMUS_DOWNLOADINFO *info, const str
         bytes = have;
     u32 frame = f->nChannels * f->wBitsPerSample / 8;
     u32 n = bytes / frame;
-    struct swave *w = dm_alloc(sizeof *w);
+    struct swave *w = mem_alloc(sizeof *w);
     if (!w)
         return E_OUTOFMEMORY;
-    w->data = dm_alloc((n + 1) * sizeof(s16));
+    w->data = mem_alloc((n + 1) * sizeof(s16));
     if (!w->data) {
-        dm_free(w);
+        wave_free(w);
         return E_OUTOFMEMORY;
     }
     const u8 *p = wd->byData;
@@ -180,13 +163,14 @@ static HRESULT load_wave(struct syn *s, const DMUS_DOWNLOADINFO *info, const str
     w->len = n;
     w->rate = f->nSamplesPerSec;
     w->id = info->dwDLId;
-    wave_add(s, w);
+    w->next = s->waves[w->id & 63];
+    s->waves[w->id & 63] = w;
     s->gen++;
     *h = (HANDLE)w;
     return S_OK;
 }
 
-static HRESULT load_inst(struct syn *s, const DMUS_DOWNLOADINFO *info, const struct dl *d, int v2, HANDLE *h)
+static HRESULT load_inst(struct syn *s, const struct dl *d, int v2, HANDLE *h)
 {
     const DMUS_INSTRUMENT *in = item(d, 0, sizeof *in);
     if (!in)
@@ -198,12 +182,12 @@ static HRESULT load_inst(struct syn *s, const DMUS_DOWNLOADINFO *info, const str
             break;
         r = rg->ulNextRegionIdx;
     }
-    struct sinst *ins = dm_alloc(sizeof *ins);
+    struct sinst *ins = mem_alloc(sizeof *ins);
     if (!ins)
         return E_OUTOFMEMORY;
-    ins->reg = dm_alloc((n ? n : 1) * sizeof(struct sregion));
+    ins->reg = mem_alloc((n ? n : 1) * sizeof(struct sregion));
     if (!ins->reg) {
-        dm_free(ins);
+        inst_free(ins);
         return E_OUTOFMEMORY;
     }
     ins->patch = in->ulPatch;
@@ -238,7 +222,6 @@ static HRESULT load_inst(struct syn *s, const DMUS_DOWNLOADINFO *info, const str
     s->insts = ins;
     s->gen++;
     *h = (HANDLE)ins;
-    (void)info;
     return S_OK;
 }
 
@@ -258,9 +241,9 @@ HRESULT syn_download(struct syn *s, void *data, HANDLE *h)
     case DMUS_DOWNLOADINFO_WAVE:
         return load_wave(s, info, &d, h);
     case DMUS_DOWNLOADINFO_INSTRUMENT:
-        return load_inst(s, info, &d, 0, h);
+        return load_inst(s, &d, 0, h);
     case DMUS_DOWNLOADINFO_INSTRUMENT2:
-        return load_inst(s, info, &d, 1, h);
+        return load_inst(s, &d, 1, h);
     }
     return DMUS_E_UNKNOWNDOWNLOAD;
 }
@@ -272,8 +255,7 @@ HRESULT syn_unload(struct syn *s, HANDLE h)
             struct sinst *i = *p;
             *p = i->next;
             s->gen++;                   /* voices keep copies: nothing playing points at i */
-            dm_free(i->reg);
-            dm_free(i);
+            inst_free(i);
             return S_OK;
         }
     for (u32 b = 0; b < 64; b++)
@@ -282,17 +264,15 @@ HRESULT syn_unload(struct syn *s, HANDLE h)
                 struct swave *w = *p;
                 *p = w->next;
                 s->gen++;
-                if (w->users) {
-                    w->dead = 1;        /* freed by the last voice */
-                } else {
-                    dm_free(w->data);
-                    dm_free(w);
-                }
                 /* regions that looked it up must look again */
                 for (struct sinst *i = s->insts; i; i = i->next)
                     for (u32 k = 0; k < i->nreg; k++)
                         if (i->reg[k].wave == w)
                             i->reg[k].wave = NULL;
+                if (w->users)
+                    w->dead = 1;        /* freed by the last voice */
+                else
+                    wave_free(w);
                 return S_OK;
             }
     return E_INVALIDARG;

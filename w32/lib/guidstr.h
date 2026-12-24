@@ -4,11 +4,13 @@
 #ifndef W98RW_GUIDSTR_H
 #define W98RW_GUIDSTR_H
 
-/* "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" in capitals: 38 characters and the NUL */
+#define GUID_TEXT 39                    /* characters of "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" and the NUL */
+
+/* in capitals */
 static inline void guid_str(const GUID *g, char *s)
 {
     const BYTE *d = g->Data4;
-    snprintf_(s, 39, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2, g->Data3,
+    snprintf_(s, GUID_TEXT, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2, g->Data3,
               d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
 }
 

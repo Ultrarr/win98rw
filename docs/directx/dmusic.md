@@ -11,8 +11,9 @@ in each process:
 | `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature and system exclusive tracks, standard MIDI files | `perf.c`, `seg.c`, `track.c`, `smf.c`, `graph.c` |
 | `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
 
-Every DLL links `dmcom.c` (class factory, `DllGetClassObject`, RIFF
-chunks in memory, wide strings, object descriptors). The bases 71800000h
+Every DLL links `w32/lib/com.c` (class factory, `DllGetClassObject`) and
+`dmcom.c` (RIFF chunks in memory, wide strings, object descriptors, the
+`IDirectMusicObject` and `IPersistStream` of every object). The bases 71800000h
 (DMBAND), 71A00000h (DMSTYLE), 71C00000h (DSWAVE) and 71E00000h
 (DMCOMPOS) are kept for the DLLs still to come.
 

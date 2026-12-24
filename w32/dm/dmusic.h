@@ -4,7 +4,6 @@
 #ifndef DMUSIC_INT_H
 #define DMUSIC_INT_H
 #include "dm.h"
-#include <dsound.h>
 
 struct port;
 
@@ -15,7 +14,7 @@ struct dmusic {
     IReferenceClock *master;
     IDirectSound *ds;
     HWND hwnd;
-    u8 own_ds, active;
+    u8 active;
     struct port *ports;                 /* created by this object, not counted */
 };
 
@@ -49,10 +48,8 @@ struct cinst {                          /* an instrument of a collection */
 };
 struct coll {
     IDirectMusicCollection iface;
-    IDirectMusicObject obj;
-    IPersistStream ps;
     LONG ref;
-    DMUS_OBJECTDESC desc;
+    struct dmobj o;
     u8 *mem;                            /* the DLS file */
     u32 size;
     u32 ninst, nwave;
@@ -68,9 +65,7 @@ struct instr {                          /* IDirectMusicInstrument */
     u32 patch;                          /* SetPatch may change it */
 };
 struct instr *instr_from(IDirectMusicInstrument *i);    /* NULL: not one of ours */
-void coll_addref(struct coll *c);
-void coll_release(struct coll *c);
-/* builds the download buffer of wave w of c (dm_free it) */
+/* builds the download buffer of wave w of c (mem_free it) */
 void *dls_wave_buffer(struct coll *c, u32 w, u32 dlid, u32 append);
 /* the download buffer of an instrument; waves[i] is the download id of
  * the instrument's i-th distinct wave, wave_index[] its index in c */

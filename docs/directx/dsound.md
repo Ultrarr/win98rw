@@ -21,7 +21,7 @@ new format on the VxD again.
 
 | File | What it holds |
 |---|---|
-| `ds.c` | the COM objects: device, primary and secondary buffers, 3D buffer and listener, notifications, `IKsPropertySet`, the class factory |
+| `ds.c` | the COM objects: device, primary and secondary buffers, 3D buffer and listener, notifications, `IKsPropertySet`, the table of classes (the class factory is `w32/lib/com.c`) |
 | `capture.c` | capture: `IDirectSoundCapture`/`8`, capture buffers with notifications, `IDirectSoundFullDuplex`, on WINMM's `waveIn` |
 | `mix.c` | the mixer around the kernels: gains, positions, the lead ahead of the card, 3D gains, notifications; kernel choice; `W98RW_DsMixBench` |
 | `mixk.h`, `mixk.c` | the integer kernels: one buffer into the accumulator, the accumulator into the ring |
