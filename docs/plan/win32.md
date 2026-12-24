@@ -27,7 +27,7 @@ Done:
   driver (stage 6).
 - What programs of the period import on top: COMCTL32, COMDLG32 (file dialogs
   with [hooks and templates](../cleanroom/file-dialogs.md), #722; the same
-  for [colours and fonts](../cleanroom/color-font-dialogs.md), #PRNUM), SHELL32,
+  for [colours and fonts](../cleanroom/color-font-dialogs.md), #765), SHELL32,
   OLE32, OLEAUT32, VERSION, CFGMGR32, SETUPAPI, WSOCK32 (no network),
   WINSPOOL (no printers) (#65, #77, #125), and the WebBrowser control
   as a stub with an empty page (SHDOCVW, #136, for Winamp's Minibrowser).
