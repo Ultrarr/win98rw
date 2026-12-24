@@ -291,7 +291,7 @@ desktop is in VGA mode 13h, 320×200×8.
 | The desktop at 800×600×16 | right | not run |
 | `DOSPRMPT /T` | pass | not run |
 | `HALTEST /T` (#705) | pass, 121 checks; 240 fills as in memory | pass |
-| Lines on the screen (#724, [below](#lines-of-the-impression-plus)) | SE's pixels | 27 of HALTEST's 40 line pictures differ from memory, by the chip's rounding |
+| Lines on the screen (#725, [below](#lines-of-the-impression-plus)) | SE's pixels | 27 of HALTEST's 40 line pictures differ from memory, by the chip's rounding |
 | `CreateSurface` in video memory | 88760233h, no DirectDraw hardware (8876017Ch before #705) | 88760233h |
 | Caps without a HAL (`GetCaps`), caps of the primary | hardware caps 0A000000h; 8A00h, in system memory (the HEL's caps and C200h before #705) | hardware caps 0A000000h; 8A00h |
 
@@ -307,7 +307,7 @@ runs above are with a fix of that, in win98helpers, `templates/cloud86box/packgf
 
 #### Lines of the Impression Plus
 
-Until #724 the chip drew every solid line one pixel wide in black, and none at all in XOR: 28 of HALTEST's 40 line pictures
+Until #725 the chip drew every solid line one pixel wide in black, and none at all in XOR: 28 of HALTEST's 40 line pictures
 differed from memory, by up to 3873 pixels. The driver keeps [a copy of the pen's colour](../cleanroom/win16-display.md#lines-through-the-driver) behind the
 engine's 12 bytes, and GDI32 changed the engine's colour only. That also applied to outlines that the chip draws.
 
