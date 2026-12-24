@@ -110,6 +110,24 @@ static ULONG WINAPI dd_AddRef(void *This)
  * activated again its mode is set again before the program's own
  * procedure hears of it, so that it can Restore its surfaces there, as
  * the DirectX documentation describes. */
+/* Exclusive mode sets SPI_SETSCREENSAVERRUNNING, which keeps Alt+Tab and
+ * Ctrl+Esc from the user. Their release reaches dd_wndproc, which then has
+ * USER32 do what was asked. A program that eats Tab in a keyboard hook, as
+ * Need for Speed II SE does, cannot be left (Windows 98 SE, SCRPROBE /D). */
+static void hold_keys(int on)
+{
+    SystemParametersInfoA(SPI_SETSCREENSAVERRUNNING, on, NULL, 0);
+}
+
+static void switch_key(int vk)
+{
+    static void (WINAPI *go)(int);
+    if (!go)
+        go = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserSwitchKey");
+    if (go)
+        go(vk);
+}
+
 #define MAX_HOOKS 8
 static struct hook { HWND h; WNDPROC old; struct ddraw *dd; } hooks[MAX_HOOKS];
 
@@ -130,27 +148,32 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             TRACE("deactivated: the desktop comes back\n");
             dd->away_mode = dd->set_mode && disp_owned ? dd_gbl.dwModeIndex : HEL_MODE_DESKTOP;
             dd->away = 1;
-            surf_lose_primary(dd);
+            hold_keys(0);           /* another window came up by itself; SE keeps them from it too */
+            surf_lose_vram(dd);
+            minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);     /* in the desktop's own mode too (FSPROBE) */
             if (dd->away_mode != HEL_MODE_DESKTOP) {
                 dd_restore_mode(dd);
-                minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);
             } else {
                 gamma_suspend(dd);
                 hel_gdi_dac();      /* the desktop shows in its own colours */
             }
         } else if (wp && dd->away) {
+            int shown = 1;
             dd->away = 0;
             if (excl_owner == dd && dd->away_mode != HEL_MODE_DESKTOP) {
                 TRACE("activated again: mode %u\n", (unsigned)dd->away_mode);
                 DDHAL_SETMODEDATA sm = { &dd_gbl, dd->away_mode, DD_OK, NULL, TRUE, FALSE };
                 ddrv->cb.SetMode(&sm);
-                if (SUCCEEDED(sm.ddRVal)) {
+                shown = SUCCEEDED(sm.ddRVal);
+                if (shown)
                     dd->set_mode = 1;
-                    if (!(dd->coop & DDSCL_NOWINDOWCHANGES)) {
-                        if (IsIconic(h))
-                            ShowWindow(h, SW_RESTORE);
-                        SetWindowPos(h, HWND_TOPMOST, 0, 0, disp.w, disp.h, SWP_NOACTIVATE);
-                    }
+            }
+            if (excl_owner == dd) {
+                hold_keys(1);
+                if (shown && !(dd->coop & DDSCL_NOWINDOWCHANGES)) {
+                    if (IsIconic(h))
+                        ShowWindow(h, SW_RESTORE);
+                    SetWindowPos(h, HWND_TOPMOST, 0, 0, disp.w, disp.h, SWP_NOACTIVATE);
                 }
             }
             gamma_resume(dd);
@@ -163,10 +186,17 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return r;
     }
+    if ((m == WM_KEYUP || m == WM_SYSKEYUP) && (wp == VK_TAB || wp == VK_ESCAPE) && dd && excl_owner == dd) {
+        LRESULT r = CallWindowProcA(old, h, m, wp, lp);
+        switch_key((int)wp);
+        return r;
+    }
     if (m == WM_NCDESTROY) {            /* the window goes: so does the hook */
         k->h = NULL;
         if (dd) {
             DD_LOCK();
+            if (excl_owner == dd)
+                hold_keys(0);
             gamma_suspend(dd);
             dd->hwnd = NULL;
         }
@@ -174,28 +204,29 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return CallWindowProcA(old, h, m, wp, lp);
 }
 
-static void dd_hook(struct ddraw *dd, HWND h)
+static int dd_hook(struct ddraw *dd, HWND h)
 {
     /* only our own windows: a hook on another process's window (the
      * desktop's, say) would call into this DLL after the process ends */
     DWORD pid = 0;
     if (!GetWindowThreadProcessId(h, &pid) || pid != GetCurrentProcessId())
-        return;
+        return 0;
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].h == h) {
             hooks[i].dd = dd;
-            return;
+            return 1;
         }
     for (int i = 0; i < MAX_HOOKS; i++)
         if (!hooks[i].h) {
             hooks[i].old = (WNDPROC)GetWindowLongA(h, GWL_WNDPROC);
             if (!hooks[i].old)
-                return;
+                return 0;
             hooks[i].h = h;
             hooks[i].dd = dd;
             SetWindowLongA(h, GWL_WNDPROC, (LONG)dd_wndproc);
-            return;
+            return 1;
         }
+    return 0;
 }
 
 /* the object leaves exclusive mode or goes; a program that put its own
@@ -230,8 +261,11 @@ static void dd_destroy(struct ddraw *dd)
 {
     TRACE("DirectDraw object %p goes\n", dd);
     dd_unhook(dd);
-    if (excl_owner == dd)
+    if (excl_owner == dd) {
         excl_owner = NULL;
+        if (!dd_detaching)              /* USER32 does it when the process ends */
+            hold_keys(0);
+    }
     if (dd->d3d && d3d_hooks())
         d3d_hooks()->ddraw_gone(dd->d3d);
     dd_restore_mode(dd);
@@ -420,7 +454,7 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
 static void leave_display(struct ddraw *dd, int restore)
 {
     for (struct surface *s = dd->surfaces; s; s = s->next)
-        if (s->hal_flip)
+        if (s->is_primary && s->chain)
             surf_gdi_page(s);
     gamma_suspend(dd);
     if (!restore && dd->set_mode)
@@ -433,7 +467,7 @@ static void leave_display(struct ddraw *dd, int restore)
     dd->set_mode = 0;
     if (!disp_owned)
         return;
-    int old_w = disp.w, old_h = disp.h;
+    int old_w = disp.w, old_h = disp.h, kept = hel_desktop_kept() && !dd_detaching;
     DDHAL_SETMODEDATA m = { &dd_gbl, HEL_MODE_DESKTOP, DD_OK, NULL, FALSE, FALSE };
     ddrv->cb.SetMode(&m);
     hel_desktop_palette();
@@ -443,6 +477,10 @@ static void leave_display(struct ddraw *dd, int restore)
     if (dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES) && (old_w != disp.w || old_h != disp.h) &&
         GetWindowRect(dd->hwnd, &r) && !r.left && !r.top && r.right == old_w && r.bottom == old_h)
         SetWindowPos(dd->hwnd, NULL, 0, 0, disp.w, disp.h, SWP_NOZORDER | SWP_NOACTIVATE);
+    /* the primary stays valid: the program finds its window's background
+     * in it as soon as the call returns (SE, SCRPROBE) */
+    if (kept && dd->hwnd && GetWindowThreadProcessId(dd->hwnd, NULL) == GetCurrentThreadId())
+        RedrawWindow(dd->hwnd, NULL, NULL, RDW_ERASENOW);
     TRACE("display mode restored\n");
 }
 
@@ -512,7 +550,10 @@ static HRESULT WINAPI dd_RestoreDisplayMode(void *This)
     CHECK_INIT(dd);
     if (excl_owner && excl_owner != dd)
         return DDERR_NOEXCLUSIVEMODE;
-    dd_restore_mode(dd);
+    /* exclusive in the desktop's own mode there is none to restore: the
+     * display stays the program's and every surface valid (SE, SCRPROBE) */
+    if (excl_owner != dd || !hel_desktop_kept())
+        dd_restore_mode(dd);
     gamma_resume(dd);
     return DD_OK;
 }
@@ -568,22 +609,24 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         if (excl_owner == dd && dd->hwnd != hwnd)
             return DDERR_HWNDALREADYSET;
         if (excl_owner != dd)
-            surf_lose_primary(dd);
+            surf_lose_vram(dd);
         excl_owner = dd;
         dd->coop_ver = ver;
         dd->hwnd = hwnd;
-        dd_hook(dd, hwnd);
+        if (dd_hook(dd, hwnd) && !dd->away)
+            hold_keys(1);
         gamma_resume(dd);
     } else if (flags & DDSCL_NORMAL) {
         if (excl_owner == dd) {
             excl_owner = NULL;
+            hold_keys(0);
             /* SE takes the window out of the topmost band (FSPROBE) */
             if (dd->hwnd && IsWindow(dd->hwnd) && !(dd->coop & DDSCL_NOWINDOWCHANGES))
                 SetWindowPos(dd->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             /* On Windows 98, an IDirectDraw (v1) cooperative level
              * transition leaves the mode for RestoreDisplayMode or
              * final Release. SetDisplayMode's interface is immaterial. */
-            leave_display(dd, dd->coop_ver != DD1 && ver != DD1);
+            leave_display(dd, (dd->coop_ver != DD1 && ver != DD1) || hel_desktop_kept());
             dd_unhook(dd);
         }
         dd->hwnd = hwnd;

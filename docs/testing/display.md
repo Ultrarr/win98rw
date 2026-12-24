@@ -442,6 +442,61 @@ the sizes of the heaps (4 and 16 MiB cards) and the
 [known differences](../directx/ddraw.md#threads-alt-tab-and-lost-surfaces);
 what SE does is listed there.
 
+### Who has the screen
+
+Build `build/SCRPROBE.EXE` (`tools/scrprobe/scrprobe.c`) with `make images`.
+Its switches choose the parts:
+
+- `/P`: a flip chain and an offscreen surface leave exclusive mode in the
+  desktop's own mode and enter it again, with and without
+  `SetDisplayMode`; `IsLost`, `Restore`, `Flip` and the bytes after each step;
+- `/C`: the mouse pointer in the primary read back with `Lock`, `Blt`,
+  `BltFast` and `GetPixel`, and what it leaves when it moves away from
+  what the program drew;
+- `/B` and `/S`: when the [taskbar](shell.md#the-taskbar-and-full-screen-windows)
+  goes behind a window that covers the screen;
+- `/K`: what keeps Alt+Tab, Ctrl+Esc and Alt+Esc from the user:
+  `SPI_SETSCREENSAVERRUNNING`, keyboard hooks, hot keys, DirectInput devices;
+- `/D`: the same keys in DirectDraw's exclusive mode;
+- `/A`: four presses of Alt+Tab when the program's window is the only one.
+
+Without a switch it runs the first four. `/K`, `/D` and `/A` ask for keys:
+`tools/scrprobe/keys.py MONITOR_SOCKET DEBUGCON_LOG` presses them in QEMU.
+On win98rw run it from the `Probe=` entry of `SHELL.INI`; on Windows 98
+set `run=C:\SCRPROBE.EXE` in `WIN.INI` and put the switches in
+`C:\SCRPROBE.ARG`. The log goes to port E9h and `C:\SCRPROBE.LOG`.
+
+Compared on 23 December with Windows 98 SE (QuickInstall, 640×480×8,
+Cirrus driver, also with `SwCursor=1`; win98rw on `-vga std`, where the
+pointer is drawn by software). `/P` and `/C` give the same lines; before,
+leaving exclusive mode lost every surface and 179 pixels of the pointer
+were in each picture read back. `/D` differs in Alt+Esc only. `/K` shows:
+
+| | SE | win98rw |
+|---|---|---|
+| `SPI_SETSCREENSAVERRUNNING` set, by any process | Alt+Tab, Ctrl+Esc and Alt+Esc do nothing, the program gets the key's release | the same |
+| its old value in `pvParam` | yes | yes |
+| `SPI_GETSCREENSAVERRUNNING` | always 0 | always 0 |
+| the process that set it ended | still set | cleared |
+| a `WH_KEYBOARD` hook that eats every key, `RegisterHotKey` | the keys work, the hook does not see Tab or Esc | the same |
+| exclusive DirectInput devices | the parameter is not set | the same |
+| Alt+Esc | the next window | goes to the program |
+
+`/A` shows where Alt+Tab goes without another window to go to:
+
+| The only window | SE | win98rw |
+|---|---|---|
+| plain, or a popup over the whole screen | stays | stays |
+| in exclusive mode, the desktop's or its own | is minimized, `Progman` comes to the front; the next Alt+Tab brings it back | the same; before 24 December it stayed |
+| the first Alt+Tab after it came back | does nothing, the second leaves | leaves |
+
+On SE a window that stays also gets Tab's `WM_SYSKEYUP`; on win98rw it
+gets that only in exclusive mode.
+
+A `WH_KEYBOARD` hook for every thread acts on all threads of the program
+that set it, not only on the one that called `SetWindowsHookEx`
+(GUITEST 285). It does not reach other processes.
+
 ### Surface descriptors from Lock and GetSurfaceDesc
 
 Build `build/LOCKPROBE.EXE` with `make images`. On the desktop, with

@@ -186,6 +186,14 @@ $(B)/FSPROBE.EXE: tools/fsprobe/fsprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# The primary after exclusive mode, the pointer in what is read from the
+# screen and the taskbar behind full-screen windows (docs/testing/display.md).
+$(B)/SCRPROBE.EXE: tools/scrprobe/scrprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ldinput -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc
+
 # The foreground lock and the taskbar's buttons on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/TASKPROB.EXE: tools/taskprobe/taskprobe.c
 	@mkdir -p $(B)
@@ -467,6 +475,11 @@ $(B)/TABSIZES.EXE: tests/guitest/tabsizes.c tests/guitest/guitest.h tests/guites
 $(B)/FRAMECTL.EXE: tests/guitest/framectl.c tests/guitest/guitest.h tests/guitest/records.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DFRAMECTL_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's checks of the parts of scroll bars alone, for Windows 98 too
+$(B)/SCROLBAR.EXE: tests/guitest/scrollbar.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSCROLBAR_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # GUITEST's checks of the system's settings alone, for Windows 98 too
 $(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/records.h

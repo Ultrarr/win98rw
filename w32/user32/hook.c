@@ -9,7 +9,8 @@
  * with HIWORD(wParam) = 1, unless the command is a disabled item of the
  * window's menu.
  *
- * Hooks are kept per thread: WH_KEYBOARD and WH_GETMESSAGE are called from
+ * Hooks are kept per thread; one for every thread acts on all threads of
+ * its process, not on other processes. WH_KEYBOARD and WH_GETMESSAGE are called from
  * the message queue (msg.c), WH_CALLWNDPROC from SendMessage before the
  * window procedure runs in the sending thread, WH_MSGFILTER from
  * CallMsgFilter, WH_CBT when a window is created (HCBT_CREATEWND, before
@@ -188,6 +189,7 @@ static struct hook {
     int id;
     HOOKPROC fn;
     DWORD tid, pid;
+    int all;                    /* for every thread (tid 0), here of its process */
     DWORD seq;                  /* when it was set: the newest is called first */
 } hooks[MAX_HOOKS];
 static DWORD hook_seq;
@@ -213,7 +215,8 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
         if (!hooks[i].fn) {
             hooks[i].id = id;
             hooks[i].fn = fn;
-            hooks[i].tid = tid ? tid : MET();   /* a system-wide hook acts on the caller's thread */
+            hooks[i].tid = tid ? tid : MET();   /* a hook for every thread goes with the one that set it */
+            hooks[i].all = !tid;
             hooks[i].pid = ME();
             hooks[i].seq = ++hook_seq;
             callwnd_hooks += id == WH_CALLWNDPROC;
@@ -256,13 +259,14 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
 }
 
 /* the hook after `after` (index, -1: from the start) for id on this
- * thread: the chain runs from the newest hook to the oldest */
+ * thread or for every thread: the chain runs from the newest hook to the oldest */
 static int hook_next(int id, int after)
 {
-    DWORD me = MET(), below = after >= 0 ? hooks[after].seq : 0xFFFFFFFFu;
+    DWORD me = MET(), pid = ME(), below = after >= 0 ? hooks[after].seq : 0xFFFFFFFFu;
     int best = -1;
     for (int i = 0; i < MAX_HOOKS; i++)
-        if (hooks[i].fn && hooks[i].id == id && hooks[i].tid == me && hooks[i].seq < below &&
+        if (hooks[i].fn && hooks[i].id == id && (hooks[i].tid == me || (hooks[i].all && hooks[i].pid == pid)) &&
+            hooks[i].seq < below &&
             (best < 0 || hooks[i].seq > hooks[best].seq))
             best = i;
     return best;

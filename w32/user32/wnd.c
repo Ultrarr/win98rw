@@ -282,6 +282,8 @@ PROCESS_END static void end_windows(DWORD pid, DWORD tid)
 PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 {
     input_process_end(pid);         /* ShowCursor can precede the first window */
+    if (keys_locked == pid)
+        keys_locked = 0;
     clip_end(pid, 0);
     if (!desktop)
         return;

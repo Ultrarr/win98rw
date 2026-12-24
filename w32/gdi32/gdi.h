@@ -51,6 +51,7 @@ void disp_exit(void);
 void disp_set_pal(int first, int n, const RGBQUAD *e);
 int screen_index(COLORREF c);   /* nearest hardware palette entry */
 void cursor_hide(void);         /* before drawing on the screen */
+void cursor_process_end(DWORD pid);
 void cursor_update(void);       /* DirectDraw took the display or gave it back */
 
 /* a Windows 98 display driver as the screen (drv.c) */
@@ -202,6 +203,7 @@ void accel_vlb_leave(void);
 void accel_vlb_banked(void);
 u32 accel_vlb_vram(u8 *fb, u32 size);
 void accel_vlb_mode(const struct w98rw_mode *m, u8 *fb);
+extern const struct w98rw_mode *desk_mode;  /* disp.c: the desktop's VBE mode */
 u8 *vbe_map(const struct w98rw_mode *m);
 int vbe_mapped_span(u32 phys, u8 *fb, u32 size);
 u32 vbe_phys(const struct w98rw_mode *m);

@@ -215,6 +215,7 @@ void pointer_recheck(void);                     /* msg.c: windows under the poin
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
 /* the system's settings (params.c) */
 extern int mouse_params[3];                 /* SPI_GETMOUSE / SPI_SETMOUSE */
+extern DWORD keys_locked;                   /* msg.c: SPI_SETSCREENSAVERRUNNING */
 int mouse_speed(void);                      /* SPI_SETMOUSESPEED: 1 to 20 */
 int mouse_swapped(void);                    /* SwapMouseButton */
 int menu_delay(void);                       /* ms before a submenu opens under the pointer */
@@ -235,6 +236,10 @@ int drag_full_windows(void);                    /* sizemove.c: SPI_GETDRAGFULLWI
 void set_drag_full_windows(int on);
 void kill_timers(HWND h);
 void shell_notify(int code, HWND h);
+/* our own shell hook codes: a top-level window grew to the whole screen, or
+ * no longer covers it (shell/shell.c has them too) */
+#define W98RW_HSHELL_FULLSCREEN 0x7F01
+#define W98RW_HSHELL_WINDOWED 0x7F02
 void process_paints(void);
 int mouse_hold(int *x, int *y);
 void mouse_release(void);

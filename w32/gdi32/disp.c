@@ -30,7 +30,7 @@ u8 font16[256 * 16], font8[256 * 8];
 static int mode_set;
 static BOOL (WINAPI *display_depth)(DWORD);
 static BOOL (WINAPI *display_mode)(DWORD, DWORD, DWORD);
-static const struct w98rw_mode *desk_mode;  /* the desktop's VBE mode; NULL: 13h or none */
+const struct w98rw_mode *desk_mode;  /* the desktop's VBE mode; NULL: 13h or none */
 int dac_vga = 1;
 
 int (WINAPI *rm_int)(int, void *);
@@ -746,6 +746,7 @@ int disp_follow(const struct w98rw_mode *k)
         if (!by_driver && k->bpp != 8 && k->bpp != 16)
             return 0;
         const struct surf *desk = drv_away ? &drv_desk : drv_on ? &screen : &native_desk;
+        int stays = drv_on && !drv_away;
         cursor_hide();
         drv_sync();
         drv_dev_reset();
@@ -756,6 +757,10 @@ int disp_follow(const struct w98rw_mode *k)
                 return 0;
             if (drv_away && !driver_back())
                 return 0;
+            if (stays) {                /* the desktop's own mode: the picture stays */
+                clip_screen_dcs();
+                return 1;
+            }
         } else if (by_driver) {
             /* Windows 98 sets the modes of the driver's list through
              * the driver, as ChangeDisplaySettings does. */
@@ -783,6 +788,12 @@ int disp_follow(const struct w98rw_mode *k)
     if (k->flags & (W98RW_MODE_X | W98RW_MODE_13H) || (k->bpp != 8 && k->bpp != 16 && k->bpp != 24 && k->bpp != 32))
         return 0;
     const struct w98rw_mode *old = desk_mode;
+    if (k == old && !follow_desk && !screen_away) {
+        /* The desktop's own mode: no mode set, the picture and the video
+         * memory stay as they are (SE, SCRPROBE). */
+        clip_screen_dcs();
+        return 1;
+    }
     cursor_hide();
     drv_sync();
     if (!vbe_mode(k)) {
@@ -974,10 +985,28 @@ void cursor_hide(void)
         }
 }
 
+/* DirectDraw reads or writes the screen by itself: the pointer our
+ * software draws is off that part meanwhile, as Windows 98 takes its
+ * software pointer off (SCRPROBE). Otherwise a program gets the pointer in
+ * what it reads, and the pointer puts old pixels back over what the
+ * program drew. A Lock holds it for as long as it lasts. */
+static int hold_n, hold_redraw;             /* how many hold it; it was or would be drawn */
+static RECT hold_rc;                        /* all of theirs together */
+static DWORD hold_pid;                      /* the last of them */
+
+static int cursor_held(int x, int y)
+{
+    return hold_n && x < hold_rc.right && x + 32 > hold_rc.left && y < hold_rc.bottom && y + 32 > hold_rc.top;
+}
+
 static void cursor_draw(void)
 {
     if (cur_drawn || !cur_on || !screen.is_screen)
         return;
+    if (cursor_held(cur_x - cur_hx, cur_y - cur_hy)) {
+        hold_redraw = 1;
+        return;
+    }
     drv_sync();
     cur_drawn = 1;
     if (desk_mode && (desk_mode->flags & W98RW_MODE_BANK))
@@ -999,6 +1028,43 @@ static void cursor_draw(void)
             u32 old = cur_save[y][x] = px_get(&screen, sx, sy);
             px_put(&screen, sx, sy, a ? old ^ cur_inv : xr ? cur_white : cur_black);
         }
+}
+
+/* DDRAW.DLL, before and after it touches r (NULL: all) of the screen */
+EXPORT void WINAPI W98RW_DispPointerOff(const RECT *r)
+{
+    RECT all = { 0, 0, screen.w, screen.h };
+    if (!r)
+        r = &all;
+    if (!hold_n++)
+        hold_rc = *r;
+    else {
+        hold_rc.left = imin(hold_rc.left, r->left);
+        hold_rc.top = imin(hold_rc.top, r->top);
+        hold_rc.right = imax(hold_rc.right, r->right);
+        hold_rc.bottom = imax(hold_rc.bottom, r->bottom);
+    }
+    hold_pid = GetCurrentProcessId();
+    if (cur_drawn && cursor_held(cur_sx, cur_sy)) {
+        cursor_hide();
+        hold_redraw = 1;
+    }
+}
+
+EXPORT void WINAPI W98RW_DispPointerOn(void)
+{
+    if (!hold_n || --hold_n || !hold_redraw)
+        return;
+    hold_redraw = 0;
+    if (!cur_hw)
+        cursor_draw();
+}
+
+/* a process that ended with the screen locked holds nothing any more */
+void cursor_process_end(DWORD pid)
+{
+    if (hold_n && hold_pid == pid)
+        hold_n = hold_redraw = 0;
 }
 
 /* USER32's SetCursor: the shape (and[128], xor[128]) and its hotspot;
