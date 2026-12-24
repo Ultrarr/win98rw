@@ -5054,10 +5054,35 @@ At 8 bits that stretch takes 114 µs (main 136, SE 126). Milliseconds for 600×4
   GUITEST check 292 compares small pictures with bits it works out itself.
 - **Others wait no longer.** GDIGAP, three runs each: gaps of 10 to 23 ms in both, except the known longer ones through regions and paths. Its operations take as long as on main within 3%;
   the only stretch of 8 bits, drawn once, takes 13 to 16 ms (12 to 13), the code's first load. Repeated it is 1% faster.
-- **Still behind SE:** 16×16 with a pattern brush, up to twice SE's time (main four times), where each of the 8 rows has its own constants. `NOTSRCCOPY` onto a 24-bit
+- **Still behind SE:** 16×16 with a pattern brush, up to twice SE's time (main four times), where each of the 8 rows has its own constants ([done since](#small-pictures-under-pattern-brushes)). `NOTSRCCOPY` onto a 24-bit
   screen takes 5% longer. Reductions at equal depths, up to 3%. QEMU counts instructions, not the time of memory: a real 486 was not measured.
 - **Compatibility.** `test-gdi32`, `test-user32`, `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. Not run: a display driver of Windows 98, a physical 486.
 - **Cost.** GDI32.DLL grew by 18.5 KiB, 8 KiB of it room for the code.
+
+### Small pictures under pattern brushes
+
+What the section above left: 8-bit pictures of 16×16 under a raster operation and a brush that repeats after 8 pixels ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)).
+Same machine and probe (`OUT8 DEPTH o`), 24 December 2026, main `7617b46` and the change, [all numbers](bench/pattern-fills.json). Microseconds for one call into a DIB section:
+
+| 16×16 | 16 bits, main | Now | SE | 24 bits, main | Now | SE | 32 bits, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `PSDPxax`, one-bit pattern | 258 | 128 | 146 | 335 | 163 | 182 | 220 | 116 | 165 |
+| `PSDPxax`, hatch | 290 | 140 | 129 | 362 | 172 | 162 | 263 | 134 | 149 |
+| `PSDPxax`, pattern of colours | 754 | 141 | 129 | 746 | 178 | 162 | 698 | 136 | 150 |
+| `MERGECOPY`, one-bit pattern | 248 | 119 | 130 | 324 | 150 | 158 | 210 | 104 | 138 |
+| `MERGECOPY`, hatch | 283 | 127 | 114 | 352 | 160 | 137 | 251 | 111 | 121 |
+| `MERGECOPY`, pattern of colours | 750 | 131 | 114 | 739 | 159 | 137 | 682 | 118 | 121 |
+| `NOTSRCCOPY`, no brush | 96 | 88 | 98 | 84 | 75 | 113 | 75 | 66 | 101 |
+
+- **The brush** was prepared anew for each call, 64 pixels of it for a hatch and a pattern of colours, whose constants were then worked out again too. Now every repeating brush has a number that stands for how it looks
+  ([gdi.h](../w32/gdi32/gdi.h), `look`), and what was made for the number is used again: the rows of the brush, the constants, the code.
+- **The rows** each have their own code. It is entered once a row with all that does not change between them worked out before, and ends at the row's last pixel but for a part of a dword; before, the pixels after the last whole period went through a loop of single ones.
+- **Pixels** are main's: 157,500 random calls at 16, 24 and 32 bits (`OUT8 DEPTH r`) and 22,000 others at 8 to 32. GUITEST check 292 now draws
+  often enough under each brush to reach the code made for its rows, with pictures from one pixel wide.
+- **Still behind SE:** hatches and patterns of colours take up to 17% longer at 16 and 24 bits. QEMU counts instructions, not the time of memory.
+- **Others wait no longer.** GDIGAP's `fill-dither`, `fill-pattern` and `fillrect-pattern`, which run in one go, take 4 ms (were 10 to 11), `rect-pattern` 10 (16), `path-pattern` 143 (153).
+  `region-fill`, hundreds of scraps one row high, takes 91 ms (86). The rest and all other gaps are main's within 3% and a few ms.
+- **Cost.** GDI32.DLL grew by 5 KiB, 4 KiB of it room for the code.
 
 ### Whole DIBs of 4 and 16 bits
 

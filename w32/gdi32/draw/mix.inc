@@ -14,7 +14,7 @@ struct mix {
     /* for sources of 8 bits (mixcode.inc) */
     const u8 *code;                 /* NULL: none yet */
     int asked;                      /* so many pixels were drawn without it */
-    u16 at[MIX_WORDS];
+    u16 at[MIX_WORDS + 1], last[MIX_WORDS / 2 + 1];
 };
 enum mix_kind {
     MIX_FLIP,                       /* q ^ one */
@@ -30,11 +30,11 @@ enum mix_kind {
     MIX_ALL,
 };
 /* The last operation's. No turn is given while a row is drawn, and a brush
- * is known by its number after one (brush_fill.mixes). */
+ * is known by its number after one (brush_fill.look). */
 static struct {
     u32 code, brush, solid;         /* brush 0: one colour, solid */
     int bypp;
-    u8 made;                        /* bit k: line[k] */
+    u8 made, coded;                 /* bit k: line[k], and there is code for it */
     struct mix line[8];
 } mixed;
 
@@ -104,14 +104,15 @@ static const struct mix *mix_line(struct dc *d, const struct brush_fill *f, cons
     struct brush_fill *b = (struct brush_fill *)f;
     int plain = !f || (!f->pattern && !f->dither), k = plain ? 0 : y & 7;
     u32 solid = f && plain ? f->solid : 0;
-    if (!plain && !b->mixes)
-        b->mixes = brush_number();
-    if (mixed.code != rop->code || mixed.bypp != bypp || mixed.brush != (plain ? 0 : f->mixes) || mixed.solid != solid) {
+    static u32 passing = 1u << 31;      /* a brush without a number gets one for this call */
+    if (!plain && !b->look)
+        b->look = passing = (passing + 1) | 1u << 31;
+    if (mixed.code != rop->code || mixed.bypp != bypp || mixed.brush != (plain ? 0 : f->look) || mixed.solid != solid) {
         mixed.code = rop->code;
         mixed.bypp = bypp;
-        mixed.brush = plain ? 0 : f->mixes;
+        mixed.brush = plain ? 0 : f->look;
         mixed.solid = solid;
-        mixed.made = 0;
+        mixed.made = mixed.coded = 0;
     }
     if (mixed.made >> k & 1)
         return &mixed.line[k];
@@ -224,8 +225,6 @@ static inline __attribute__((always_inline)) u32 mix_few(u32 q, u32 s, u32 one, 
 {
     return (((s & sq) ^ q1) & q) ^ (s & s1) ^ one;
 }
-
-typedef u16 __attribute__((may_alias, aligned(1))) half_;
 
 /* n pixels from x on: q = the operation of m on q and s (NULL: it has no
  * source). s and q do not overlap. */
