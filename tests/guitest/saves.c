@@ -3,10 +3,10 @@
  * back as the window goes, and what the windows below are told to paint
  * when it is not. Every case makes a record. GUITEST compares a checksum of
  * the records of a group with the one of Windows 98 SE. SAVETEST.EXE
- * (SAVES_MAIN) is only this, for Windows 98 too, where GUITEST does not
+ * (ALONE) is only this, for Windows 98 too, where GUITEST does not
  * load, and prints the records. */
 #include "guitest.h"
-#ifdef SAVES_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 109
@@ -99,7 +99,7 @@ static HWND make(int i, const char *cls, DWORD style, DWORD ex, int x, int y, in
  * under S, too. */
 static void settle(void)
 {
-#ifdef SAVES_MAIN
+#ifdef ALONE
     for (int i = 0; i < 3; i++) {
         pump();
         Sleep(20);
@@ -465,7 +465,7 @@ void test_saves(void)
         group("what happens meanwhile", i ? 0x38DEC804 : 0x5E4B3508);
         ways(i);
         group("coming and going", i ? 0xACA720DF : 0x0E9B1B2F);
-#ifdef SAVES_MAIN
+#ifdef ALONE
         for (int k = COMPARED; k < WHILES; k++)
             one(k);
         one(P_CAPTION);
@@ -485,6 +485,6 @@ void test_saves(void)
     pump();
 }
 
-#ifdef SAVES_MAIN
+#ifdef ALONE
 RECORDS_MAIN("SAVETEST", test_saves)
 #endif

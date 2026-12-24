@@ -2,7 +2,7 @@
  * BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos: when the windows
  * move, the order of the messages, what is erased and painted, windows
  * inside the ones that move, wrong and destroyed windows. The expected
- * lines are what Windows 98 SE gives. DEFERTST.EXE (DEFER_MAIN) is only
+ * lines are what Windows 98 SE gives. DEFERTST.EXE (ALONE) is only
  * these, for Windows 98 too, where GUITEST does not load. */
 #include "guitest.h"
 
@@ -47,7 +47,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         break;
     case WM_WINDOWPOSCHANGED:
         /* mode 5: the activation raises the window with SWP_NOACTIVATE here, without it on SE */
-        wsprintfA(b, "d%X", ((WINDOWPOS *)lp)->flags & (mode == 5 ? ~SWP_NOACTIVATE : ~0U));
+        wsprintfA(b, "d%X", ((WINDOWPOS *)lp)->flags & (mode == 5 ? ~(UINT)SWP_NOACTIVATE : ~0U));
         ev(h, b);
         if (mode == 3 && h == kid[1])
             DestroyWindow(kid[2]);
@@ -152,7 +152,7 @@ static void look(const char *what)
             n++;
         }
     ReleaseDC(NULL, dc);
-#ifndef DEFER_MAIN
+#ifndef ALONE
     if (n < 100)
         fail(218, "defer: the window is covered");
 #endif
@@ -164,7 +164,7 @@ static void done(const char *what, const char *want)
     wsprintfA(b, "defer %s:%s", what, seq);
     if (!same(seq, want))
         fail(217, b);
-#ifdef DEFER_MAIN
+#ifdef ALONE
     note(b);
 #endif
     mode = 0;
@@ -443,7 +443,7 @@ void test_defer(void)
     UnregisterClassA("GuiDefer", wc.hInstance);
 }
 
-#ifdef DEFER_MAIN
+#ifdef ALONE
 static void say(const char *a, const char *b)
 {
     for (; *a; a++)

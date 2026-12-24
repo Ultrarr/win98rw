@@ -3,10 +3,10 @@
  * and what is left after each call: places, order, styles, titles, the
  * frame's menu bar, the window menu and the scroll bars. Every step makes a
  * record. GUITEST compares a checksum of the records of a group with the one
- * of Windows 98 SE. MDITEST.EXE (MDI_MAIN) is only this, for Windows 98 too,
+ * of Windows 98 SE. MDITEST.EXE (ALONE) is only this, for Windows 98 too,
  * where GUITEST does not load, and prints the records. */
 #include "guitest.h"
-#ifdef MDI_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 273
@@ -401,6 +401,6 @@ void test_mdi(void)
     UnregisterClassA(KID, wc.hInstance);
 }
 
-#ifdef MDI_MAIN
+#ifdef ALONE
 RECORDS_MAIN("MDITEST", test_mdi)
 #endif

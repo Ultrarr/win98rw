@@ -2,7 +2,7 @@
  * SendMessage while other threads take the CPU whenever they may (H08c):
  * the order of nested sends and their results, windows destroyed inside a
  * send, handles used again, sends between threads and their timeouts.
- * SENDTEST.EXE (SENDS_MAIN) is only these, for Windows 98 too, where
+ * SENDTEST.EXE (ALONE) is only these, for Windows 98 too, where
  * GUITEST does not load. */
 #include "guitest.h"
 
@@ -207,7 +207,7 @@ void test_sends(void)
     UnregisterClassA("GuiTestSend", wc.hInstance);
 }
 
-#ifdef SENDS_MAIN
+#ifdef ALONE
 static void say(const char *a, const char *b)
 {
     for (; *a; a++)

@@ -3,12 +3,12 @@
  * click causes, for which item, and where they come among the
  * notifications. Every case makes a record. GUITEST compares a checksum
  * of the records of a group with the one of Windows 98 SE. CCEVENT.EXE
- * (CCEVENTS_MAIN) is only this, for Windows 98 too, where GUITEST does not
+ * (ALONE) is only this, for Windows 98 too, where GUITEST does not
  * load, and prints the records:
  *   <notification>, {scroll message}, (command), [event window child /items then] */
 #include "guitest.h"
 #include <commctrl.h>
-#ifdef CCEVENTS_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 280
@@ -810,6 +810,6 @@ void test_ccevents(void)
     DestroyWindow(par);
 }
 
-#ifdef CCEVENTS_MAIN
+#ifdef ALONE
 RECORDS_MAIN("CCEVENT", test_ccevents)
 #endif

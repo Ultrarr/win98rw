@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Drawing while other threads take the CPU whenever they may (H08d): a
  * loop of drawing calls, pictures drawn in parts, DCs, bitmaps and windows
- * that go while they are drawn on. PAINTTEST.EXE (PAINTS_MAIN) is only
+ * that go while they are drawn on. PAINTTEST.EXE (ALONE) is only
  * these, for Windows 98 too, where GUITEST does not load. */
 #include "guitest.h"
 
@@ -178,7 +178,7 @@ static void test_colours(HDC screen)
     }
 }
 
-#ifndef PAINTS_MAIN                     /* SE takes other entries for some colours */
+#ifndef ALONE                     /* SE takes other entries for some colours */
 static int squared(int v) { return v * v; }
 
 /* where SE takes a pixel from: a change by one at most is a plain copy */
@@ -383,7 +383,7 @@ static void draw_shapes(HDC screen, int bpp, HRGN clip, DWORD out[SHAPES])
             PatBlt(dc, 0, 0, W, H, WHITENESS);
         SelectClipRgn(dc, clip);
         seed = (DWORD)k + 1;
-#ifdef PAINTS_MAIN                      /* a flood fill there is a page fault in Windows 98 SE */
+#ifdef ALONE                      /* a flood fill there is a page fault in Windows 98 SE */
         if ((k == 9 || k == 10) && bpp == 32 && clip) {
             out[k] = 0;
             continue;
@@ -832,7 +832,7 @@ void test_paints(void)
     }
     test_colours(screen);
     test_self(screen);
-#ifndef PAINTS_MAIN
+#ifndef ALONE
     test_scaled(screen);
 #endif
     static const int depths[] = { 8, 16, 24, 32, 1, 4 };
@@ -847,7 +847,7 @@ void test_paints(void)
         wsprintfA(b, "paints: the shapes' sum %lx at %d bits a pixel%s", sum(0, shapes[i], sizeof shapes[i]), depths[i / 2],
                   i & 1 ? ", clipped" : "");
         note(b);
-#ifdef PAINTS_MAIN
+#ifdef ALONE
         for (int k = 0; k < SHAPES; k++) {
             wsprintfA(b, "shape %d: %lx", k, shapes[i][k]);
             note(b);
@@ -910,7 +910,7 @@ void test_paints(void)
     test_windows(screen);
     HPEN p = CreatePen(PS_SOLID, 1, 1);
     DeleteObject(p);
-#ifndef PAINTS_MAIN                     /* our handles: the lowest free one comes first */
+#ifndef ALONE                     /* our handles: the lowest free one comes first */
     if (p != first) {
         wsprintfA(b, "GDI objects are left (%lx, before %lx)", (DWORD)p, (DWORD)first);
         fail(248, b);
@@ -936,7 +936,7 @@ void test_paints(void)
     UnregisterClassA("GuiTestPaint", wc.hInstance);
 }
 
-#ifdef PAINTS_MAIN
+#ifdef ALONE
 static void say(const char *a, const char *b)
 {
     for (; *a; a++)

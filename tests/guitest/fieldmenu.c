@@ -3,7 +3,7 @@
  * its items and which of them can be chosen, where it stands, what the
  * control and its parent hear, and what each item does. The checksums are
  * of what Windows 98 SE gave (docs/testing/win32.md#the-menu-of-an-edit-control).
- * FLDMENU.EXE (FLDMENU_MAIN) is only this, for Windows 98 too; it prints
+ * FLDMENU.EXE (ALONE) is only this, for Windows 98 too; it prints
  * every text. */
 #include "guitest.h"
 
@@ -42,7 +42,7 @@ static void is(const char *name)
         out[l - 1] = 0;                 /* the space after the last word */
     for (const char *s = out; *s; s++)
         sum = (sum << 5) + sum + (BYTE)*s;
-#ifdef FLDMENU_MAIN
+#ifdef ALONE
     note(name);
     note(out);
 #else
@@ -55,7 +55,7 @@ static void group(const char *name, DWORD want)
 {
     char t[80];
     wsprintfA(t, "%s: checksum %lX", name, sum);
-#ifdef FLDMENU_MAIN
+#ifdef ALONE
     (void)want;
     note(t);
 #else
@@ -690,7 +690,7 @@ void test_field_menu(void)
     group("others", 0xDD8F89CA);
     ended();
     group("ended", 0xEAE4326A);
-#ifdef FLDMENU_MAIN
+#ifdef ALONE
     make(0, "hello", 1, 3);
     SetFocus(ed);
     on = raw = 1;
@@ -706,7 +706,7 @@ void test_field_menu(void)
         fail(CHECK, "the menu of an EDIT control");
 }
 
-#ifdef FLDMENU_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

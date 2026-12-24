@@ -1042,7 +1042,7 @@ void __stdcall start(void)
         W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), cv, 7, 0);
         LONG dv = *(const LONG *)(dev + 14), dm = *(const LONG *)(de + 14);
         u32 ov = *(const u32 *)(dev + 22), om = *(const u32 *)(de + 22);
-        if (dv != 64 || dm != -64 || ov != (u16)pbits || om != (u16)pbits + 7 * 64)
+        if (dv != 64 || dm != -64 || ov != (u16)pbits || om != (u16)pbits + 7u * 64)
             fail(120, "CreateDIBPDevice: VRAM top-down, memory DIB bottom-up (deltas)", (u32)dv << 16 | (u16)dm);
     }
     /* DIB_SetPaletteExt takes red, green, blue, flags (as GDI hands a

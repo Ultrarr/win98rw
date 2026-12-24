@@ -3,7 +3,7 @@
  * soft line breaks, limits, scrolling, the answers and the notifications.
  * Sizes are in cells of the fixed font. GUITEST compares a checksum of the
  * records of a group with the one of Windows 98 SE. FIELDTST.EXE
- * (FIELDS_MAIN) is only this, for Windows 98 too, where GUITEST does not
+ * (ALONE) is only this, for Windows 98 too, where GUITEST does not
  * load, and prints the records. */
 #include "guitest.h"
 
@@ -70,7 +70,7 @@ static void end_rec(void)
 {
     for (int i = 0; i < nrec; i++)
         sum = (sum << 5) + sum + (BYTE)rec[i];
-#ifdef FIELDS_MAIN
+#ifdef ALONE
     note(rec);
 #endif
     nrec = 0;
@@ -80,7 +80,7 @@ static void group(const char *name, DWORD want)
 {
     char t[100];
     wsprintfA(t, "EDIT %s: checksum %lX", name, sum);
-#ifdef FIELDS_MAIN
+#ifdef ALONE
     (void)want;
     note(t);
 #else
@@ -1570,7 +1570,7 @@ static void own_words(void)
     group("own words", 0xBFD275A0);
 }
 
-#ifdef FIELDS_MAIN
+#ifdef ALONE
 /* margins from the font: raw numbers, the fonts differ between systems */
 static void font_margins(void)
 {
@@ -1655,7 +1655,7 @@ void test_fields(void)
     cw = tm.tmAveCharWidth;
     lh = tm.tmHeight;
     outline = (tm.tmPitchAndFamily & TMPF_TRUETYPE) != 0;
-#ifdef FIELDS_MAIN
+#ifdef ALONE
     char t[60];
     wsprintfA(t, "cell %d x %d", cw, lh);
     note(t);
@@ -1683,7 +1683,7 @@ void test_fields(void)
     breaks_and_caret();
     words();
     own_words();
-#ifdef FIELDS_MAIN
+#ifdef ALONE
     font_margins();
 #endif
     DestroyWindow(top);
@@ -1691,7 +1691,7 @@ void test_fields(void)
     UnregisterClassA("FIELDTOP", wc.hInstance);
 }
 
-#ifdef FIELDS_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

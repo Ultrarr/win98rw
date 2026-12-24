@@ -51,10 +51,15 @@ KERNEL_FLAGS := -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-fno-delete-null-pointer-checks
 CFLAGS := -m32 $(ARCH) $(KERNEL_FLAGS)
 
+# Every program and DLL is a Windows 4.0 file.
+OSVER := -Wl,--major-os-version,4 -Wl,--minor-os-version,0
+
 # Use the toolchain's i486 baseline for probes even with another compiler
 # on PATH. A test driver must not inherit the system's CPU selection.
 TESTARCH := -march=i486 -mtune=pentium
-TESTFLAGS := -Os $(TESTARCH) -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall
+TESTFLAGS := -Os $(TESTARCH) -std=gnu11 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables \
+	-Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type
+TESTLINK := $(OSVER) -Wl,--disable-dynamicbase -Wl,--no-insert-timestamp
 TESTVXD_FLAGS := -m32 $(TESTARCH) $(KERNEL_FLAGS)
 
 MINGW ?= i686-w64-mingw32-gcc
@@ -66,7 +71,7 @@ WINDRES ?= $(patsubst %gcc,%windres,$(MINGW))
 GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
-	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
+	-Wl,--no-insert-timestamp $(OSVER) -s
 
 # Emit dependencies alongside the object, including nested .inc files.
 DEPFLAGS = -MMD -MP -MF $(basename $@).d -MT $@

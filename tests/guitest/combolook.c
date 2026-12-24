@@ -4,12 +4,12 @@
  * focus, dropped, and while the button is pressed and the mouse goes away
  * and comes back. The items have no text, so no font matters. GUITEST
  * compares a checksum of the records of a group with the one of Windows 98
- * SE. COMBOLK.EXE (COMBOLOOK_MAIN) is only this, for Windows 98 too, where
+ * SE. COMBOLK.EXE (ALONE) is only this, for Windows 98 too, where
  * GUITEST does not load, and prints the records.
  * docs/cleanroom/combo-boxes.md has the rules. */
 #define WINVER 0x0400                   /* the NONCLIENTMETRICS of Windows 98 */
 #include "guitest.h"
-#ifdef COMBOLOOK_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 294
@@ -221,6 +221,6 @@ void test_combolook(void)
     pump();
 }
 
-#ifdef COMBOLOOK_MAIN
+#ifdef ALONE
 RECORDS_MAIN("COMBOLK", test_combolook)
 #endif

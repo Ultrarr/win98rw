@@ -2,11 +2,11 @@
  * The system's settings: what SystemParametersInfo answers, what it keeps
  * in the registry, whom it tells, and the system metrics that follow.
  * Every case makes a record. GUITEST compares a checksum of the records of
- * a group with the one of Windows 98 SE. PARTEST.EXE (PARAMS_MAIN) is only
+ * a group with the one of Windows 98 SE. PARTEST.EXE (ALONE) is only
  * this, for Windows 98 too, where GUITEST does not load, and prints the
  * records. It changes the settings and puts them back at the end. */
 #include "guitest.h"
-#ifdef PARAMS_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 267
@@ -482,6 +482,6 @@ void test_params(void)
     pump();
 }
 
-#ifdef PARAMS_MAIN
+#ifdef ALONE
 RECORDS_MAIN("PARTEST", test_params)
 #endif

@@ -162,7 +162,11 @@ with these packages, GNU Make 4.3 or later for grouped targets, and the
 compilers in `PATH`.
 
 The [Makefile](../Makefile) includes [mk/toolchain.mk](../mk/toolchain.mk)
-for CPU selection, flags and object rules. The subsystem rules live in
+for CPU selection, flags and object rules, and [mk/rules.mk](../mk/rules.mk)
+for the rule templates: `window`, `console`, `dll`, `crt`, `vxd`, `dosbin`,
+`dosc` and `ow` for one program or driver each, `system_dll` for our DLLs.
+Add a file with one template line and use a rule of its own only when none
+fits. Make's built-in rules are off. The subsystem rules live in
 `mk/kernel.mk`, `mk/win16.mk`, `mk/win32.mk`, `mk/directx.mk`, `mk/media.mk`,
 `mk/drivers.mk`, `mk/wdm.mk` and `mk/apps.mk`. Guest probes, host checks
 and disk dependencies are in `mk/tests.mk`, `mk/host.mk` and `mk/images.mk`.
@@ -245,14 +249,18 @@ files separately.
 
 Follow these steps to add an integration test.
 
-1. In `mk/images.mk`, add the program to `image-files` if both the system
+1. Add the program to `mk/tests.mk` with one line of a template from
+   `mk/rules.mk`, such as `$(eval $(call console,MYTEST,tests/mytest.c))`.
+   Name the headers only for a program with several sources; the compiler
+   records the rest.
+2. In `mk/images.mk`, add the program to `image-files` if both the system
    and test disks need it, or to `images` for test disks alone.
    Put it in `set_files` in `scripts/mkimages.sh` or copy
    it into `$tmp/add` just before the relevant `disk` call.
-2. Add the command to that disk's `AUTOEXEC.BAT` in the `disk` call.
-3. Check its PASS line in the corresponding run in `scripts/test-qemu.sh`.
+3. Add the command to that disk's `AUTOEXEC.BAT` in the `disk` call.
+4. Check its PASS line in the corresponding run in `scripts/test-qemu.sh`.
    A new disk also needs a run in one of the groups.
-4. If it is useful on a laptop too, add it to `tests` in
+5. If it is useful on a laptop too, add it to `tests` in
    `scripts/mksystem.sh` (`C:\TESTS` on the system disk).
 
 Useful when debugging:

@@ -3,13 +3,13 @@
  * notifications say, where the parts of an item are, which pixels are
  * drawn. Every case makes a record. GUITEST compares a checksum of the
  * records of a group with the one of Windows 98 SE. CCTEST.EXE
- * (COMMCTL_MAIN) is only this, for Windows 98 too, where GUITEST does not
+ * (ALONE) is only this, for Windows 98 too, where GUITEST does not
  * load, and prints the records. */
 #define COBJMACROS
 #include "guitest.h"
 #include <commctrl.h>
 
-#ifdef COMMCTL_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 265
@@ -2160,13 +2160,13 @@ void test_commctl(void)
     tree_items();
     tree_input();
     tree_labels();
-#ifndef COMMCTL_MAIN
+#ifndef ALONE
     /* do not wait long for a typed word to end */
     UINT dbl = GetDoubleClickTime();
     SetDoubleClickTime(50);
 #endif
     tree_deeper();
-#ifndef COMMCTL_MAIN
+#ifndef ALONE
     SetDoubleClickTime(dbl);
 #endif
     tree_drawn();
@@ -2176,7 +2176,7 @@ void test_commctl(void)
     FreeLibrary(cc);
 }
 
-#ifdef COMMCTL_MAIN
+#ifdef ALONE
 /* CCTEST 16: with the desktop at that many bits a pixel */
 RECORDS_MAIN("CCTEST", test_commctl)
 #endif

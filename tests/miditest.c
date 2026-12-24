@@ -222,7 +222,7 @@ void __stdcall start(void)
     }
     UINT n = midiInGetNumDevs();
     sayf("%u MIDI input devices, source %s", n, scripted ? "the bench script" : "the driver");
-    check(1, n > dev, "no MIDI input device");
+    check(1, (int)n > dev, "no MIDI input device");
     if (n <= (UINT)dev) {
         ExitProcess(1);
     }
