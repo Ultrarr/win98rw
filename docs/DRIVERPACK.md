@@ -401,8 +401,7 @@ The first runs found two faults on the display path, now fixed: the
 display node gave `CM_Get_First_Log_Conf(ALLOC_LOG_CONF)` nothing, so
 BOXV9X's LibMain found no frame buffer ([configmg.md](cleanroom/configmg.md#2-the-protected-mode-api-int-2fh-ax1684h-bx33h)),
 and DIBENG's `CreateDIBPDevice` made its screen bottom-up
-([win16-display.md](cleanroom/win16-display.md)). The sound results are
-open issues of [G07](plan/vxd.md#other-open-issues).
+([win16-display.md](cleanroom/win16-display.md)).
 
 ### Sound checks with individual packages
 

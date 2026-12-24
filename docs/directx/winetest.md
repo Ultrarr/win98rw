@@ -25,7 +25,7 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   `build/wine/tree`, checked against its commit. A new release means new
   sums, a new commit and new records.
 - **build** compiles one program per DLL with MinGW, as Wine builds its
-  tests: `DDRAW_T.EXE`, `DSOUND_T.EXE`, `D3D8_T.EXE`, `D3D9_T.EXE`, each
+  tests: `DDRAW_T.EXE`, `DSOUND_T.EXE`, `DSDMO_T.EXE`, `D3D8_T.EXE`, `D3D9_T.EXE`, each
   with all the test files of its DLL and a generated test list. MinGW's
   headers stand in for Wine's: `tests/wine/compat.h` (forced in before
   every file) adds what they lack, `tests/wine/include/d3d9on12.h` the
@@ -237,7 +237,7 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
-| ddraw | `refcount` (16), `visual` (0) | `d3d` (now that Direct3D devices are made it goes further, to a viewport that does not answer `QueryInterface` for `IDirect3DViewport2` and `3`; the test then uses the null pointer), `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
+| ddraw | `d3d` (44), `dsurface` (53), `refcount` (1), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7`, `ddrawmodes` | |
 | dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (0), `dsound8` (0), `duplex` (0), `propset` (0); `test_implicit_mta` of `dsound` and `dsound8` is left out (it checks `CoGetApartmentType`, a Windows 7 call) | | |
 | dsdmo | `dsdmo` (0) | | |
 | d3d8 | `stateblock` (20: world matrices above 3 are not kept, vertex shader handles in state blocks), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | `device` (no cube textures, not even in the scratch pool; the test then uses the null pointer at `device.c:5481`) | |
@@ -268,8 +268,8 @@ written against later Windows versions.
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 148 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 7 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 570 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99477 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 419 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 (Windows 98 fails at the same lines; three come from a handle the test never set), `volume` 96 / 124 |
 | user32 | `broadcast` 10 / 10, `class` 129 / crash, `clipboard` 427 / timeout, `combo` 35 / 57, `cursoricon` 1236 / timeout, `dce` 1 / 11, `dde` 28 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 80 / 110, `msg` 1055 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 3 / 0, `win` 2029 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
-| gdi32 | `bitmap` 347945 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1133 / crash, `dib` 3516 / timeout, `font` 285 / 1530, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 9 / 9 (the mapping modes have Windows 98's extents since #701), `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
-| comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 70 / 72 (three of them print a rectangle that was never set: `GetWindowRect(NULL)` fails, as there), `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 17 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 12 / 37, `misc` 98 / timeout, `monthcal` 7 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 60 / 0, `taskdialog` 3 / 3, `toolbar` 30 / 31, `tooltips` 21 / 30, `trackbar` 6 / 3, `treeview` 10 / 11, `updown` 9 / 3 |
+| gdi32 | `bitmap` 347945 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1133 / crash, `dib` 3516 / timeout, `font` 285 / crash, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 9 / 9 (the mapping modes have Windows 98's extents since #701), `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
+| comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 70 / 72 (three of them print a rectangle that was never set: `GetWindowRect(NULL)` fails, as there), `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 17 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 11 / 37, `misc` 98 / timeout, `monthcal` 7 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 60 / 0, `taskdialog` 3 / 3, `toolbar` 30 / 31, `tooltips` 21 / 30, `trackbar` 6 / 3, `treeview` 10 / 11, `updown` 9 / 3 |
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
 
@@ -278,7 +278,7 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   [MDI windows](../testing/win32.md#mdi-windows). Dialogs and menus follow SE since H15
   ([rules](../testing/win32.md#dialogs-and-menus)), the EDIT control since H12
   ([rules](../testing/win32.md#messages-of-an-edit-control)),
-  [list boxes and combo boxes](../testing/win32.md#list-boxes-and-combo-boxes) ,
+  [list boxes and combo boxes](../testing/win32.md#list-boxes-and-combo-boxes),
   [the states of a window](../testing/win32.md#the-states-of-a-window) and
   [the system parameters](../testing/win32.md#system-parameters) since H16. One failure of `static` and one of `process`
   come from following SE: a bitmap control without a bitmap has no size and paints nothing, and
@@ -339,5 +339,3 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   `DBGTEST` checks the API ([cleanroom/debug-api.md](../cleanroom/debug-api.md)).
   What is left are three `UnhandledExceptionFilter` checks of Windows NT's
   `EXCEPTION_NESTED_CALL`.
-- DSOUND: DirectSound 8 effects (`SetFX`, the DMOs), two DirectSound
-  objects on one device.

@@ -289,8 +289,8 @@ primitives become DrawPrimitives2 commands.
   changes. Blending and the "read the target" paths take the entry's
   RGB. The 8-bit specialised loops are the same macro with a palette
   write.
-- No code generation at run time (Crusoe), no SSE (the kernel saves only
-  the x87 state). We do not touch the FPU control word (our choice):
+- No code generation at run time (Crusoe) and no SSE code (our choice).
+  We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
 
 ## Texture memory

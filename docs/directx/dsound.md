@@ -140,14 +140,14 @@ When a process opens the card, `mix_run` in `mix.c` starts a DirectSound
 thread at `THREAD_PRIORITY_TIME_CRITICAL`. It sleeps 10 ms between
 mixing attempts. The program's DirectSound calls also mix under the same
 lock. If thread creation fails, only those calls drive the mixer.
-Nothing else does: until 16 December 2026 WINMM's pump mixed for
-DirectSound on whichever thread of the program entered WINMM
+Nothing else does. In particular WINMM's pump does not mix for
+DirectSound on whichever thread of the program enters WINMM
 (`timeGetTime`, the idle hook). A program may suspend its main thread
 from a timer callback and then call DirectSound from the callback. The
-Miles Sound System of MechWarrior 2 does this every 5 ms. When the main
-thread was suspended in the middle of mixing, it held DirectSound's
-lock, so the callback waited for ever and the main thread stayed
-suspended: the game's menu stopped with a Sound Blaster 16. The mixer's
+Miles Sound System of MechWarrior 2 does this every 5 ms. If the main
+thread is suspended in the middle of mixing, it holds DirectSound's
+lock, so the callback waits for ever and the main thread stays
+suspended: that stopped the game's menu with a Sound Blaster 16. The mixer's
 thread only tries the lock and comes back 10 ms later when a program's
 thread holds it. While the card is open DSOUND asks for a 10 ms timer
 period (`timeBeginPeriod`), so that the thread wakes on time. DSTEST
@@ -315,7 +315,8 @@ records.
 `IKsPropertySet` is on every secondary buffer: a program asks it for EAX
 or I3DL2 and gets `E_PROP_ID_UNSUPPORTED` from `QuerySupport`, `Get` and
 `Set`, as on a card whose driver has no property sets, and goes on
-without them. The primary buffer does not have it.
+without them. A primary buffer has it only with `DSBCAPS_CTRL3D`, and so
+does its listener.
 
 ## Tests
 

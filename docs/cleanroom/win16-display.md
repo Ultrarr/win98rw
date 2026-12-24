@@ -142,7 +142,7 @@ selector), DS = its data segment, CX = heap size, ES:SI = command line
 (we pass 0:0). AX = 0 on return means the library refuses to load.
 
 Imported modules are looked up among the loaded ones, then our built-in
-modules (KERNEL, DIBENG, USER; later GDI as needed), then `name.DLL` and
+modules (KERNEL, DIBENG, USER, GDI and others), then `name.DLL` and
 `name.DRV` next to the importing module. `GetModuleHandle` of a built-in
 module's name finds it even when no module imports it: USER and KERNEL
 are always loaded in Windows, and drivers look them up by name.
@@ -264,9 +264,8 @@ USER (built in, ordinals as Windows exports them):
 AllocSelector, AllocCStoDSAlias and AllocDStoCSAlias keep the 32-bit (D)
 bit of the source selector.
 
-Still missing and to add when a driver asks: `C16ThkSL01` (631, the 16-bit
-side of 16 -> 32 flat thunks), `Get/SetSelectorBase` on selectors of
-other processes.
+Still missing and to add when a driver asks: `Get/SetSelectorBase` on
+selectors of other processes.
 
 ### NE segment allocation
 
@@ -684,8 +683,8 @@ VGA and the high resolution mode, register save/restore, virtualisation
 of the CRTC, sequencer, graphics controller and DAC ports, `GET_CHIP_ID`,
 `GET_TOTAL_VRAM_SIZE`, `CHECK_SCREEN_SWITCH_OK`, ...; numbers 0 to 48 in
 `minivdd.h`). The VxD services of VDD that a mini-VDD links to, their
-order and registers, and VFLATD's services go into a separate
-specification, `vdd.md`, written before the VDD code.
+order and registers, and VFLATD's services are in
+[vdd.md](vdd.md).
 
 ## 8. Observed behaviour
 
@@ -1186,7 +1185,7 @@ Use XRGB8888 with at least four bytes per pixel per row. On
 [Rage Pro PCI and AGP](ati-base.md#the-32-bpp-desktop) a check for a
 matching BIOS mode rejected the request before ReEnable. The driver
 itself accepted it. On a hosted desktop win98rw checks that ReEnable
-exists and the requested depth is supported by GDI32 (8, 16 or 32).
+exists and the requested depth is supported by GDI32 (8, 16, 24 or 32).
 CDS_TEST does not change the VDD setting or probe the driver by
 switching modes. A driver can still refuse the actual change. In that
 case restore the old depth and call ReEnable again.
@@ -1713,8 +1712,8 @@ With that test loader, the [LDT view](vdd.md#display-access-to-the-ldt)
 let W16TEST /D pass the descriptor read on PCI and AGP. The next
 fault on both was a read at C024B000h, the value in ESI from a
 different registration call (ECX = 4). The test loader is local
-to the experiment. Active BASE object creation with the full
-package remains open.
+to the experiment. With the full
+package the desktop and its objects [work on both buses](../testing/rage-pro.md#ati-base-with-the-default-settings).
 
 On a [2D test disk](../testing/rage-pro.md#ati-base-2d-control) with the
 ordinary loader, only the name of ATI3DRAE.DLL changed. On both

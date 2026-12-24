@@ -473,8 +473,7 @@ DirectX Media too (`QZTEST.LOG`).
 - The wave mapper for waveIn (recording into ADPCM), and MCI `waveaudio`
   with ADPCM files (it takes PCM only).
 - In AMSTREAM, audio media streams (`IAudioMediaStream`) and write
-  streams; in QUARTZ, filters a program can see and connect, WAV files (WINMM has no
-  `waveaudio` MCI device yet), and the `IFilterGraph2` and `IVideoFrameStep`
+  streams; in QUARTZ, filters a program can see and connect, WAV files, and the `IFilterGraph2` and `IVideoFrameStep`
   interfaces.
 - MPEG audio Layer I and III, MPEG-2. Indeo is out (no free decoder); a
   user's own Indeo codec works through `[drivers32]`.

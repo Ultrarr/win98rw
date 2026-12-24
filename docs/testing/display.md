@@ -41,8 +41,7 @@ Windows 98 packages have them:
 
 Checked in emulators: the Cirrus 5446 in QEMU works (the same
 `CIRRUSMM.DRV` as for the 7548). On [Rage Pro in 86Box](rage-pro.md)
-the Windows 98 SE driver passes a fixed-depth GDI check with two
-experimental settings. ATI's `ATI2DRAE.DRV` still fails to enable.
+the Windows 98 SE driver and ATI's `ATI2DRAE.DRV` both work.
 There is no emulation of the C&T, NeoMagic or Rage Mobility
 chips (the NeoMagic driver loads in QEMU, its mini-VDD wants the chip's
 BIOS).
