@@ -2346,7 +2346,28 @@ Wine's `comctl32:tab` had 1927 failures, for three reasons:
 average letter is 8 pixels wide. "System" and "Courier New" are that wide here and narrower on SE. With a font of
 that width SE answers 54 too (the group "sizes" of the check).
 
-`DrawFrameControl` draws the arrows of `DFC_SCROLL`; before, up-down controls were blank.
+#### Frame controls
+
+GUITEST check 283 ([framectl.c](../../tests/guitest/framectl.c)) draws every kind of `DrawFrameControl` in 16 states and at many sizes into a
+bitmap and compares every pixel with Windows 98 SE: 2837 records in 9 groups, all the same there.
+[The rules](../cleanroom/frame-controls.md) and [what differs](../cleanroom/frame-controls.md#what-differs-on-win98rw) are described
+with the function. `make build/FRAMECTL.EXE` builds it alone; it is used like CCTEST.
+
+Before, the size grip and the signs of `DFC_CAPTION`, `DFC_MENU` and `DFC_POPUPMENU` were missing, and radio buttons, flat, mono, hot
+and checked buttons were wrong. Title buttons had shapes of their own at sizes other than the usual one. Now title bars have the
+same buttons as on SE at captions of 13 to 30 pixels.
+
+In tenths of a microsecond for one call, in QEMU without KVM (compare within a row only):
+
+| Call | Before | Now | SE |
+|---|---|---|---|
+| close button, 16 pixels | 246, without a sign | 362 | 619 |
+| scroll button, up | 289 | 277 | 626 |
+| size grip, 16 pixels | 242, without the lines | 153 | 343 |
+| check box, checked | 358 | 266 | 655 |
+| radio button | 240, a square | 518 | 670 |
+| radio button, 24 pixels | 240, a square | 1278 | 662 |
+| push button, 24 pixels | 257 | 244 | 535 |
 
 #### Month calendar
 

@@ -70,6 +70,7 @@ void test_listview(void);
 void test_ccevents(void);
 void test_toolkeys(void);
 void test_tabsizes(void);
+void test_framectl(void);
 
 /* params.c */
 void test_params(void);

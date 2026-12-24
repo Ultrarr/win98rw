@@ -199,32 +199,6 @@ static void group_title(struct wnd *w, HDC dc, RECT *t)
     rc_set(t, 8, 0, 8 + s.cx + 4, tm.tmHeight);
 }
 
-static void radio_glyph(HDC dc, int x, int y, int checked, int disabled)
-{
-    /* a 12x12 circle: shadow upper-left, highlight lower-right, white inside */
-    static const char *rows[12] = {
-        "    SSSS    ", "  SSKKKKSS  ", " SKKWWWWKKH ", " SKWWWWWWLH ", "SKWWWWWWWWLH", "SKWWWWWWWWLH",
-        "SKWWWWWWWWLH", "SKWWWWWWWWLH", " SKWWWWWWLH ", " SLLWWWWLLH ", "  HHLLLLHH  ", "    HHHH    ",
-    };
-    COLORREF s = syscolor(COLOR_BTNSHADOW), k = syscolor(COLOR_3DDKSHADOW), wcol = syscolor(disabled ? COLOR_BTNFACE : COLOR_WINDOW),
-             l = syscolor(COLOR_3DLIGHT), hcol = syscolor(COLOR_BTNHIGHLIGHT);
-    for (int j = 0; j < 12; j++)
-        for (int i = 0; i < 12; i++) {
-            char c = rows[j][i];
-            if (c == ' ') continue;
-            SetPixel(dc, x + i, y + j, c == 'S' ? s : c == 'K' ? k : c == 'W' ? wcol : c == 'L' ? l : hcol);
-        }
-    if (checked) {
-        RECT d;
-        rc_set(&d, x + 4, y + 4, x + 8, y + 8);
-        FillRect(dc, &d, sysbrush(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
-        rc_set(&d, x + 5, y + 3, x + 7, y + 9);
-        FillRect(dc, &d, sysbrush(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
-        rc_set(&d, x + 3, y + 5, x + 9, y + 7);
-        FillRect(dc, &d, sysbrush(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
-    }
-}
-
 /* The parent is asked for the colours of every kind: check boxes, radio
  * buttons and groups by WM_CTLCOLORSTATIC, the others by WM_CTLCOLORBTN,
  * whose answer a push button does not use. A BS_USERBUTTON tells the
@@ -267,14 +241,11 @@ static void btn_paint(struct wnd *w, HDC dc, int code)
     case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: {
         FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORSTATIC));
         int y = r.top + (r.bottom - r.top - 13) / 2;
-        if (t == BS_RADIOBUTTON || t == BS_AUTORADIOBUTTON)
-            radio_glyph(dc, r.left, y, b->check == 1, dis || b->pushed);
-        else {
-            RECT box;
-            rc_set(&box, r.left, y, r.left + 13, y + 13);
-            UINT st = DFCS_BUTTONCHECK | (b->check ? DFCS_CHECKED : 0) | (dis || b->pushed || b->check == 2 ? DFCS_INACTIVE : 0);
-            DrawFrameControl(dc, &box, DFC_BUTTON, st);
-        }
+        RECT box;
+        rc_set(&box, r.left, y, r.left + 13, y + 13);
+        DrawFrameControl(dc, &box, DFC_BUTTON,
+                         (t == BS_RADIOBUTTON || t == BS_AUTORADIOBUTTON ? DFCS_BUTTONRADIO : b->check == 2 ? DFCS_BUTTON3STATE : DFCS_BUTTONCHECK)
+                         | (b->check ? DFCS_CHECKED : 0) | (dis ? DFCS_INACTIVE : 0) | (b->pushed ? DFCS_PUSHED : 0));
         RECT tr = r;
         tr.left += 17;
         UINT al = (w->style & BS_CENTER) == BS_CENTER ? DT_CENTER : (w->style & BS_RIGHT) ? DT_RIGHT : DT_LEFT;
