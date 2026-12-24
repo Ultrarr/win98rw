@@ -38,6 +38,8 @@ static void tell(HWND d, struct fd *f, int id, int i, int what)
 
 /* ----------------------------------------------------------- the lists */
 
+static int takes_several(HWND list) { return (GetWindowLongA(list, GWL_STYLE) & (LBS_EXTENDEDSEL | LBS_MULTIPLESEL)) != 0; }
+
 void old_fill(HWND d, struct fd *f)
 {
     HWND ld = GetDlgItem(d, lst2), lf = GetDlgItem(d, lst1);
@@ -70,7 +72,7 @@ void old_fill(HWND d, struct fd *f)
         SendMessageA(lf, LB_INSERTSTRING, (WPARAM)-1, (LPARAM)files[i]);
     fd_scan_free(dirs, nd, files, nf);
     SendMessageA(ld, LB_SETCURSEL, (WPARAM)(f->depth - 1), 0);
-    if (!(GetWindowLongA(lf, GWL_STYLE) & (LBS_EXTENDEDSEL | LBS_MULTIPLESEL)))
+    if (!takes_several(lf))
         SendMessageA(lf, LB_SETCURSEL, (WPARAM)-1, 0);
     SendMessageA(ld, WM_SETREDRAW, TRUE, 0);
     SendMessageA(lf, WM_SETREDRAW, TRUE, 0);
@@ -79,14 +81,7 @@ void old_fill(HWND d, struct fd *f)
     if (lf)
         InvalidateRect(lf, NULL, TRUE);
     SetDlgItemTextA(d, stc1, f->dir);
-    HWND c = GetDlgItem(d, cmb2);
-    int n = (int)SendMessageA(c, CB_GETCOUNT, 0, 0);
-    for (int i = 0; i < n; i++) {
-        t[0] = 0;
-        SendMessageA(c, CB_GETLBTEXT, (WPARAM)i, (LPARAM)t);
-        if ((t[0] | 0x20) == (f->dir[0] | 0x20))
-            SendMessageA(c, CB_SETCURSEL, (WPARAM)i, 0);
-    }
+    fd_mark_drive(d, f);
 }
 
 static void drives(HWND d)
@@ -142,12 +137,10 @@ static void open_drive(HWND d, struct fd *f)
         return;
     snprintf_(drive, sizeof drive, "%c:", t[0]);
     /* the drive's own current folder */
-    if (!GetFullPathNameA(drive, sizeof cur, cur, &part) || !fd_go(d, f, cur)) {
-        if (!fd_go(d, f, drive)) {
-            fd_no_drive(d, drive);
-            old_fill(d, f);
-            return;
-        }
+    if (!(GetFullPathNameA(drive, sizeof cur, cur, &part) && fd_go(d, f, cur)) && !fd_go(d, f, drive)) {
+        fd_no_drive(d, drive);
+        old_fill(d, f);
+        return;
     }
     tell(d, f, cmb2, (int)SendMessageA(c, CB_GETCURSEL, 0, 0), CD_LBSELCHANGE);
 }
@@ -157,7 +150,7 @@ static void chosen(HWND d, struct fd *f)
 {
     HWND l = GetDlgItem(d, lst1);
     char t[MAX_PATH];
-    if (!(GetWindowLongA(l, GWL_STYLE) & (LBS_EXTENDEDSEL | LBS_MULTIPLESEL))) {
+    if (!takes_several(l)) {
         int i = (int)SendMessageA(l, LB_GETCURSEL, 0, 0);
         if (i < 0 || SendMessageA(l, LB_GETTEXT, (WPARAM)i, (LPARAM)t) < 0)
             return;
@@ -327,8 +320,7 @@ static BOOL command(HWND d, struct fd *f, int id, int code)
             open_drive(d, f);
         return TRUE;
     case pshHelp:
-        if (f->ofn->hwndOwner)
-            SendMessageA(f->ofn->hwndOwner, cd_help, (WPARAM)d, (LPARAM)f->ofn);
+        fd_help(d, f);
         return TRUE;
     case IDOK: {
         /* Enter on a folder just picked in the list goes there */

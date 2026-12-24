@@ -4,7 +4,7 @@
  * The shell's icons are SHELL32's resources (shell32.rc, pictures in
  * icons/), 32x32 and 16x16: folders, drives and file types by extension.
  * SHGFI_SYSICONINDEX hands out a COMCTL32 image list holding them, in the
- * order of the SI_* numbers; COMCTL32 is loaded only then.
+ * order of the SI_* numbers.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
@@ -32,6 +32,12 @@ HICON shell_icon(int which, int small)
 static HICON file_icon(const char *path, int n, int px, int *count, int wait);
 static int ext_is(const char *path, const char *ext);
 
+/* icon n of a program or DLL, or the .ICO file, that a link or a disc names */
+static HICON named_icon(const char *file, int n, int px, int wait)
+{
+    return ext_is(file, "ico") ? LoadImageA(NULL, file, IMAGE_ICON, px, px, LR_LOADFROMFILE) : file_icon(file, n, px, NULL, wait);
+}
+
 /* ------------------------------------------------- system image list */
 
 static HIMAGELIST sys_list[2];
@@ -40,17 +46,10 @@ static HIMAGELIST system_list(int small)
 {
     if (sys_list[small])
         return sys_list[small];
-    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
-    if (!cc)
-        return NULL;
-    HIMAGELIST (WINAPI *create)(int, int, UINT, int, int) = (void *)GetProcAddress(cc, "ImageList_Create");
-    int (WINAPI *replace)(HIMAGELIST, int, HICON) = (void *)GetProcAddress(cc, "ImageList_ReplaceIcon");
-    if (!create || !replace)
-        return NULL;
     int s = small ? 16 : 32;
-    HIMAGELIST l = create(s, s, ILC_COLORDDB | ILC_MASK, SI_N, 8);
+    HIMAGELIST l = ImageList_Create(s, s, ILC_COLORDDB | ILC_MASK, SI_N, 8);
     for (int i = 0; l && i < SI_N; i++)
-        replace(l, -1, shell_icon(i, small));
+        ImageList_ReplaceIcon(l, -1, shell_icon(i, small));
     sys_list[small] = l;
     return l;
 }
@@ -77,23 +76,17 @@ static int disc_icon(char letter, int wait)
     char *c = (char *)strchr_(v, ',');
     if (c) {
         *c++ = 0;
-        int neg = *c == '-';
-        for (c += neg; *c >= '0' && *c <= '9'; c++)
-            n = n * 10 + *c - '0';
-        n = neg ? -n : n;
+        n = num(c);
     }
     if (v[0] == '\\')
         root[2] = 0;
     snprintf_(file, sizeof file, "%s%s", v[0] && v[1] == ':' ? "" : root, v);
-    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
-    int (WINAPI *add)(HIMAGELIST, int, HICON) = cc ? (void *)GetProcAddress(cc, "ImageList_ReplaceIcon") : NULL;
     HICON h[2];
     for (int s = 0; s < 2; s++)
-        h[s] = ext_is(file, "ico") ? LoadImageA(NULL, file, IMAGE_ICON, s ? 16 : 32, s ? 16 : 32, LR_LOADFROMFILE)
-                                        : file_icon(file, n, s ? 16 : 32, NULL, wait);
-    if (add && h[0] && h[1] && system_list(0) && system_list(1)) {
-        seen[d].at = add(system_list(0), -1, h[0]);
-        add(system_list(1), -1, h[1]);
+        h[s] = named_icon(file, n, s ? 16 : 32, wait);
+    if (h[0] && h[1] && system_list(0) && system_list(1)) {
+        seen[d].at = ImageList_ReplaceIcon(system_list(0), -1, h[0]);
+        ImageList_ReplaceIcon(system_list(1), -1, h[1]);
     }
     for (int s = 0; s < 2; s++)
         if (h[s])
@@ -125,7 +118,7 @@ static const struct { const char *ext; u8 si; } ext_icons[] = {
 static int icon_index(const char *path, DWORD attr)
 {
     if (attr & FILE_ATTRIBUTE_DIRECTORY) {
-        if (path[0] && path[1] == ':' && (!path[2] || (path[2] == '\\' && !path[3]))) {
+        if (path_is_drive(path)) {
             char root[4] = { path[0], ':', '\\', 0 };
             switch (GetDriveTypeA(root)) {
             case DRIVE_CDROM: return SI_CDROM;
@@ -136,10 +129,7 @@ static int icon_index(const char *path, DWORD attr)
         }
         return SI_FOLDER;
     }
-    const char *e = NULL;
-    for (const char *p = path; *p; p++)
-        if (*p == '.') e = p;
-        else if (*p == '\\') e = NULL;
+    const char *e = path_ext(path);
     if (e)
         for (unsigned i = 0; i < sizeof ext_icons / sizeof *ext_icons; i++)
             if (!stricmp_(e + 1, ext_icons[i].ext))
@@ -153,17 +143,10 @@ static void type_name(const char *path, DWORD attr, char *out, unsigned n)
         strncpy_(out, path[0] && path[1] == ':' && (!path[2] || !path[3]) ? "Local Disk" : "File Folder", n);
         return;
     }
-    const char *e = NULL;
-    for (const char *p = path; *p; p++)
-        if (*p == '.') e = p;
-        else if (*p == '\\') e = NULL;
+    const char *e = path_ext(path);
     char cls[128];
-    LONG len = sizeof cls;
-    if (e && RegQueryValueA(HKEY_CLASSES_ROOT, e, cls, &len) == ERROR_SUCCESS && cls[0]) {
-        len = (LONG)n;
-        if (RegQueryValueA(HKEY_CLASSES_ROOT, cls, out, &len) == ERROR_SUCCESS && out[0])
-            return;
-    }
+    if (e && class_value(e, cls, sizeof cls) && class_value(cls, out, n))
+        return;
     if (e && (!stricmp_(e, ".exe") || !stricmp_(e, ".com"))) {
         strncpy_(out, "Application", n);
         return;
@@ -182,10 +165,7 @@ static void type_name(const char *path, DWORD attr, char *out, unsigned n)
 
 static int ext_is(const char *path, const char *ext)
 {
-    const char *e = NULL;
-    for (const char *p = path; *p; p++)
-        if (*p == '.') e = p;
-        else if (*p == '\\') e = NULL;
+    const char *e = path_ext(path);
     return e && !stricmp_(e + 1, ext);
 }
 
@@ -203,10 +183,8 @@ static HICON link_icon(const char *path, int small, int wait)
     if (l && lnk_get(path, l)) {
         int px = small ? 16 : 32;
         char file[MAX_PATH];
-        if (l->icon[0] && ExpandEnvironmentStringsA(l->icon, file, sizeof file)) {
-            h = ext_is(file, "ico") ? LoadImageA(NULL, file, IMAGE_ICON, px, px, LR_LOADFROMFILE)
-                                    : file_icon(file, l->icon_idx, px, NULL, wait);
-        }
+        if (l->icon[0] && ExpandEnvironmentStringsA(l->icon, file, sizeof file))
+            h = named_icon(file, l->icon_idx, px, wait);
         /* the target is gone: the icon of its type */
         UINT f = SHGFI_ICON | (small ? SHGFI_SMALLICON : 0) |
                  (GetFileAttributesA(l->path) == INVALID_FILE_ATTRIBUTES ? SHGFI_USEFILEATTRIBUTES : 0);
@@ -293,13 +271,9 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
             file_ahead(wait, path, 0, path_is_link(path) ? 1024 : 0);
         DWORD a = path_is_drive(path) ? FILE_ATTRIBUTE_DIRECTORY : GetFileAttributesA(path);
         if (a == INVALID_FILE_ATTRIBUTES) {
-            /* "C:\" style roots answer FILE_ATTRIBUTE_DIRECTORY */
-            if (path[0] && path[1] == ':' && (!path[2] || (path[2] == '\\' && !path[3])))
-                a = FILE_ATTRIBUTE_DIRECTORY;
-            else if (f & (SHGFI_DISPLAYNAME | SHGFI_TYPENAME | SHGFI_ATTRIBUTES | SHGFI_ICON | SHGFI_SYSICONINDEX))
+            if (f & (SHGFI_DISPLAYNAME | SHGFI_TYPENAME | SHGFI_ATTRIBUTES | SHGFI_ICON | SHGFI_SYSICONINDEX))
                 return 0;
-            else
-                a = 0;
+            a = 0;
         }
         attr = a;
     }
@@ -310,9 +284,7 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     if (idx == SI_CDROM && !(f & SHGFI_USEFILEATTRIBUTES) && (f & (SHGFI_ICON | SHGFI_SYSICONINDEX)))
         idx = disc_icon(path[0], wait);
     if (idx >= SI_N && fi && cb >= sizeof *fi && (f & SHGFI_ICON)) {
-        HICON (WINAPI *get)(HIMAGELIST, int, UINT) =
-            (void *)GetProcAddress(GetModuleHandleA("COMCTL32.DLL"), "ImageList_GetIcon");
-        fi->hIcon = get ? get(system_list(small), idx, ILD_NORMAL) : NULL;
+        fi->hIcon = ImageList_GetIcon(system_list(small), idx, ILD_NORMAL);
         own = fi->hIcon != NULL;
     }
     if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
@@ -340,13 +312,10 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
                                                                   : SFGAO_FILESYSTEM | SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANRENAME | SFGAO_CANDELETE |
                                                                     (path_is_link(path) ? SFGAO_LINK : 0);
         if (f & SHGFI_DISPLAYNAME) {
-            const char *b = path;
-            for (const char *q = path; *q; q++)
-                if ((*q == '\\' || *q == '/') && q[1])
-                    b = q + 1;
-            strncpy_(fi->szDisplayName, b, sizeof fi->szDisplayName);
             if (path_is_drive(path))
                 drive_name(path, fi->szDisplayName, sizeof fi->szDisplayName);
+            else
+                strncpy_(fi->szDisplayName, path_leaf(path), sizeof fi->szDisplayName);
         }
         if (f & SHGFI_TYPENAME)
             type_name(path, attr, fi->szTypeName, sizeof fi->szTypeName);
@@ -393,7 +362,7 @@ static DWORD res_entry(const struct rsrc *r, DWORD dir, int id, int nth)
     int n = res_entries(r, dir, &e);
     for (int i = 0; i < n; i++)
         if (id ? !(e[2 * i] & RES_DIR) && (int)(e[2 * i] & 0xFFFF) == id : i == nth)
-            return e[2 * i + 1] ? e[2 * i + 1] : 0;
+            return e[2 * i + 1];
     return 0;
 }
 

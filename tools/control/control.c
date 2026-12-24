@@ -18,11 +18,9 @@
  *   CONTROL /T:H1 ... /T:H5   Device Manager on the shell suite's reboot disk
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
- * Functions a minimal USER32 may lack (EnumDisplaySettings, ChangeDisplay-
- * Settings, SystemParametersInfo, SwapMouseButton, SetDoubleClickTime) are
- * looked up at run time. Standard controls (BUTTON, STATIC, EDIT,
- * LISTBOX) are used, and COMCTL32's tree view and property sheets (loaded
- * at run time); the strings are resources in English and Russian
+ * The other DLLs (COMCTL32's tree view and property sheets, COMDLG32,
+ * WINMM, CFGMGR32) are loaded when a page needs them (DLLFN), so the
+ * window opens sooner. The strings are resources in English and Russian
  * (control.rc), picked by the user's language. The test does not look at
  * the strings, so it works in either.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -34,6 +32,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <cfgmgr32.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,10 +90,20 @@ static struct cpl_lang lang;
 
 /* ---------------------------------------------------------------- helpers */
 
-static FARPROC user_fn(const char *name)
+/* A function of a DLL loaded when it is first needed, NULL if it is not
+ * there: DLLFN("WINMM.DLL", PlaySoundA) has PlaySoundA's own type. */
+#define DLLFN(dll, fn) ((__typeof__(&fn))(void *)dll_fn(dll, #fn))
+static FARPROC dll_fn(const char *dll, const char *name)
 {
-    HMODULE u = GetModuleHandleA("USER32.DLL");
-    return u ? GetProcAddress(u, name) : NULL;
+    HMODULE m = LoadLibraryA(dll);
+    return m ? GetProcAddress(m, name) : NULL;
+}
+
+/* the QEMU debug console */
+static void debug_out(const char *s)
+{
+    for (; *s; s++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
 }
 
 /* a string of control.rc; the last few stay valid */
@@ -130,22 +139,54 @@ static HWND label(const char *text, int x, int y, int w)
     return add("STATIC", text, SS_LEFT, x, y, w, 18, -1);
 }
 
+/* a push button, 26 high, and a radio button or check box, 18 high; text
+ * is a string's id */
+static void button(UINT text, int x, int y, int w, int id)
+{
+    add("BUTTON", T(text), BS_PUSHBUTTON, x, y, w, 26, id);
+}
+
+static void choice(UINT text, DWORD style, int x, int y, int w, int id)
+{
+    add("BUTTON", T(text), style, x, y, w, 18, id);
+}
+
+static void listbox(int x, int y, int w, int h, int id)
+{
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, x, y, w, h, id);
+}
+
 static HWND item(int id) { return GetDlgItem(mainwnd, id); }
+static void set_text(int id, const char *s) { SetWindowTextA(item(id), s); }
+static void check(int id, int on) { SendMessageA(item(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
+static int checked(int id) { return SendMessageA(item(id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
 
 static void say(const char *s) { SetWindowTextA(status, s); }
+
+/* a string with its values in the status line */
+static void sayf(UINT id, ...)
+{
+    char b[400];
+    va_list ap;
+    va_start(ap, id);
+    vsnprintf(b, sizeof b, T(id), ap);
+    va_end(ap);
+    say(b);
+}
 
 static void lb_add(int id, const char *s) { SendMessageA(item(id), LB_ADDSTRING, 0, (LPARAM)s); }
 static int lb_sel(int id) { return (int)SendMessageA(item(id), LB_GETCURSEL, 0, 0); }
 static void lb_set(int id, int i) { SendMessageA(item(id), LB_SETCURSEL, (WPARAM)i, 0); }
 static void lb_clear(int id) { SendMessageA(item(id), LB_RESETCONTENT, 0, 0); }
 
+static const char *dev_name(const struct cpl_dev *d) { return d->desc[0] ? d->desc : d->id; }
+
 /* The registry is read again before each change, so changes DRVINST or
  * another program made in between are kept. */
-static int reg_begin(void)
+static void reg_begin(void)
 {
     if (cpl_load(windir) < 0)
         say(T(S_REG_PARTLY));
-    return 1;
 }
 
 static int reg_end(void)
@@ -159,13 +200,28 @@ static int reg_end(void)
 
 /* ---------------------------------------------------------------- display */
 
-static void add_mode(int w, int h, int bpp)
+/* the index of a mode in the list, -1 if it is not there */
+static int find_mode(const struct cpl_display *m)
 {
     for (int i = 0; i < nmodes; i++)
-        if (modes[i].w == w && modes[i].h == h && modes[i].bpp == bpp)
-            return;
-    if (nmodes < (int)(sizeof modes / sizeof modes[0]) && bpp >= 4)
-        modes[nmodes++] = (struct cpl_display){ w, h, bpp };
+        if (!memcmp(&modes[i], m, sizeof *m))
+            return i;
+    return -1;
+}
+
+static void add_mode(int w, int h, int bpp)
+{
+    struct cpl_display m = { w, h, bpp };
+    if (find_mode(&m) < 0 && nmodes < (int)(sizeof modes / sizeof modes[0]) && bpp >= 4)
+        modes[nmodes++] = m;
+}
+
+/* mode i of the display driver (ENUM_CURRENT_SETTINGS: the one on the screen) */
+static int enum_mode(DWORD i, DEVMODEA *dm)
+{
+    memset(dm, 0, sizeof *dm);
+    dm->dmSize = sizeof *dm;
+    return EnumDisplaySettingsA(NULL, i, dm);
 }
 
 /* The Display page is also the desktop's Properties (SHELL.EXE's
@@ -175,12 +231,18 @@ static void add_mode(int w, int h, int bpp)
  * in use; Browse adds another. Apply writes the registry and tells the
  * shell with SPI_SETDESKWALLPAPER and SetSysColors; the mode changes only
  * when another one is selected. */
-static void wp_add(const char *path)
+/* the list's index of a picture, 0 for none */
+static int wp_find(const char *path)
 {
     for (int i = 1; i < nwp; i++)
         if (!_stricmp(wp_path[i], path))
-            return;
-    if (nwp >= MAXWP)
+            return i;
+    return 0;
+}
+
+static void wp_add(const char *path)
+{
+    if (wp_find(path) || nwp >= MAXWP)
         return;
     snprintf(wp_path[nwp], sizeof wp_path[0], "%s", path);
     const char *n = path;
@@ -190,46 +252,27 @@ static void wp_add(const char *path)
     nwp++;
 }
 
-static int wp_find(const char *path)
-{
-    for (int i = 1; i < nwp; i++)
-        if (!_stricmp(wp_path[i], path))
-            return i;
-    return 0;
-}
-
 static void wp_style_show(void)
 {
-    static const int id[3] = { ID_WP_CENTER, ID_WP_TILE, ID_WP_STRETCH };
-    for (int i = 0; i < 3; i++)
-        SendMessageA(item(id[i]), BM_SETCHECK, desk.style == i ? BST_CHECKED : BST_UNCHECKED, 0);
+    check(ID_WP_CENTER, desk.style == CPL_WP_CENTER);
+    check(ID_WP_TILE, desk.style == CPL_WP_TILE);
+    check(ID_WP_STRETCH, desk.style == CPL_WP_STRETCH);
 }
 
 static void display_page(void)
 {
-    struct cpl_display cur;
     reg_begin();
-    cpl_get_display(&cur);
+    cpl_get_display(&cur_mode);
     cpl_get_desktop(&desk);
     nmodes = 0;
-    BOOL (WINAPI *enumds)(LPCSTR, DWORD, DEVMODEA *) =
-        (BOOL (WINAPI *)(LPCSTR, DWORD, DEVMODEA *))(void *)user_fn("EnumDisplaySettingsA");
     DEVMODEA dm;
-    memset(&dm, 0, sizeof dm);
-    dm.dmSize = sizeof dm;
-    if (enumds && enumds(NULL, ENUM_CURRENT_SETTINGS, &dm) && dm.dmPelsWidth && dm.dmBitsPerPel) {
-        cur.w = (int)dm.dmPelsWidth;    /* the mode on the screen, not only the registry's */
-        cur.h = (int)dm.dmPelsHeight;
-        cur.bpp = (int)dm.dmBitsPerPel;
+    if (enum_mode(ENUM_CURRENT_SETTINGS, &dm) && dm.dmPelsWidth && dm.dmBitsPerPel) {
+        cur_mode.w = (int)dm.dmPelsWidth;   /* the mode on the screen, not only the registry's */
+        cur_mode.h = (int)dm.dmPelsHeight;
+        cur_mode.bpp = (int)dm.dmBitsPerPel;
     }
-    cur_mode = cur;
-    for (DWORD i = 0; enumds && i < 200; i++) {
-        memset(&dm, 0, sizeof dm);
-        dm.dmSize = sizeof dm;
-        if (!enumds(NULL, i, &dm))
-            break;
+    for (DWORD i = 0; i < 200 && enum_mode(i, &dm); i++)
         add_mode((int)dm.dmPelsWidth, (int)dm.dmPelsHeight, (int)dm.dmBitsPerPel);
-    }
     if (!nmodes) {              /* the VESA modes every target laptop has */
         static const int wh[3][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
         static const int bpp[3] = { 8, 16, 24 };
@@ -238,23 +281,20 @@ static void display_page(void)
                 add_mode(wh[i][0], wh[i][1], bpp[k]);
     }
     label(T(S_DSP_LABEL), X0, 12, 380);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 32, 240, 100, ID_LIST);
+    listbox(X0, 32, 240, 100, ID_LIST);
     char b[MAX_PATH + 8];
-    int sel = -1;
     for (int i = 0; i < nmodes; i++) {
         snprintf(b, sizeof b, T(S_DSP_MODE), modes[i].w, modes[i].h, modes[i].bpp);
         lb_add(ID_LIST, b);
-        if (modes[i].w == cur.w && modes[i].h == cur.h && modes[i].bpp == cur.bpp)
-            sel = i;
     }
-    lb_set(ID_LIST, sel);
-    snprintf(b, sizeof b, T(S_DSP_NOW), cur.w, cur.h, cur.bpp);
+    lb_set(ID_LIST, find_mode(&cur_mode));
+    snprintf(b, sizeof b, T(S_DSP_NOW), cur_mode.w, cur_mode.h, cur_mode.bpp);
     label(b, X0, 134, 300);
-    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 32, 140, 26, ID_APPLY);
-    add("BUTTON", T(S_WP_COLOR), BS_PUSHBUTTON, X0 + 260, 66, 140, 26, ID_WP_COLOR);
+    button(S_APPLY, X0 + 260, 32, 140, ID_APPLY);
+    button(S_WP_COLOR, X0 + 260, 66, 140, ID_WP_COLOR);
 
     label(T(S_WP_LABEL), X0, 158, 240);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 178, 240, 112, ID_WP_LIST);
+    listbox(X0, 178, 240, 112, ID_WP_LIST);
     nwp = 1;
     wp_path[0][0] = 0;
     lb_add(ID_WP_LIST, T(S_WP_NONE));
@@ -273,18 +313,17 @@ static void display_page(void)
     if (desk.wallpaper[0])
         wp_add(desk.wallpaper);
     lb_set(ID_WP_LIST, wp_find(desk.wallpaper));
-    add("BUTTON", T(S_WP_BROWSE), BS_PUSHBUTTON, X0 + 260, 178, 140, 26, ID_BROWSE);
+    button(S_WP_BROWSE, X0 + 260, 178, 140, ID_BROWSE);
     label(T(S_WP_HOW), X0 + 260, 212, 140);
-    add("BUTTON", T(S_WP_CENTER), BS_RADIOBUTTON | WS_GROUP, X0 + 260, 230, 140, 18, ID_WP_CENTER);
-    add("BUTTON", T(S_WP_TILE), BS_RADIOBUTTON, X0 + 260, 250, 140, 18, ID_WP_TILE);
-    add("BUTTON", T(S_WP_STRETCH), BS_RADIOBUTTON, X0 + 260, 270, 140, 18, ID_WP_STRETCH);
+    choice(S_WP_CENTER, BS_RADIOBUTTON | WS_GROUP, X0 + 260, 230, 140, ID_WP_CENTER);
+    choice(S_WP_TILE, BS_RADIOBUTTON, X0 + 260, 250, 140, ID_WP_TILE);
+    choice(S_WP_STRETCH, BS_RADIOBUTTON, X0 + 260, 270, 140, ID_WP_STRETCH);
     wp_style_show();
 }
 
 static void wp_browse(void)
 {
-    HMODULE m = LoadLibraryA("COMDLG32.DLL");
-    BOOL (WINAPI *open)(LPOPENFILENAMEA) = m ? (BOOL (WINAPI *)(LPOPENFILENAMEA))(void *)GetProcAddress(m, "GetOpenFileNameA") : NULL;
+    __typeof__(&GetOpenFileNameA) open = DLLFN("COMDLG32.DLL", GetOpenFileNameA);
     if (!open)
         return;
     char filter[128], file[MAX_PATH] = "";
@@ -309,8 +348,7 @@ static void wp_browse(void)
 
 static void wp_color(void)
 {
-    HMODULE m = LoadLibraryA("COMDLG32.DLL");
-    BOOL (WINAPI *choose)(LPCHOOSECOLORA) = m ? (BOOL (WINAPI *)(LPCHOOSECOLORA))(void *)GetProcAddress(m, "ChooseColorA") : NULL;
+    __typeof__(&ChooseColorA) choose = DLLFN("COMDLG32.DLL", ChooseColorA);
     static COLORREF custom[16];
     if (!choose)
         return;
@@ -328,8 +366,7 @@ static void wp_color(void)
 static void display_apply(void)
 {
     int i = lb_sel(ID_LIST), w = lb_sel(ID_WP_LIST);
-    int mode = i >= 0 && i < nmodes &&
-               (modes[i].w != cur_mode.w || modes[i].h != cur_mode.h || modes[i].bpp != cur_mode.bpp);
+    int mode = i >= 0 && i < nmodes && i != find_mode(&cur_mode);
     snprintf(desk.wallpaper, sizeof desk.wallpaper, "%s", w > 0 && w < nwp ? wp_path[w] : "");
     reg_begin();
     if (mode)
@@ -338,22 +375,15 @@ static void display_apply(void)
     if (!reg_end())
         return;
     /* the shell takes the colour and the picture at once */
-    BOOL (WINAPI *setcol)(int, const INT *, const COLORREF *) =
-        (BOOL (WINAPI *)(int, const INT *, const COLORREF *))(void *)user_fn("SetSysColors");
-    BOOL (WINAPI *spi)(UINT, UINT, PVOID, UINT) =
-        (BOOL (WINAPI *)(UINT, UINT, PVOID, UINT))(void *)user_fn("SystemParametersInfoA");
     INT idx = COLOR_BACKGROUND;
     COLORREF rgb = (COLORREF)desk.color;
-    if (setcol && GetSysColor(COLOR_BACKGROUND) != rgb)
-        setcol(1, &idx, &rgb);
-    if (spi)
-        spi(SPI_SETDESKWALLPAPER, 0, desk.wallpaper, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    if (GetSysColor(COLOR_BACKGROUND) != rgb)
+        SetSysColors(1, &idx, &rgb);
+    SystemParametersInfoA(SPI_SETDESKWALLPAPER, 0, desk.wallpaper, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     if (!mode) {
         say(T(S_WP_SAVED));
         return;
     }
-    LONG (WINAPI *change)(DEVMODEA *, DWORD) =
-        (LONG (WINAPI *)(DEVMODEA *, DWORD))(void *)user_fn("ChangeDisplaySettingsA");
     DEVMODEA dm;
     memset(&dm, 0, sizeof dm);
     dm.dmSize = sizeof dm;
@@ -361,7 +391,8 @@ static void display_apply(void)
     dm.dmPelsHeight = (DWORD)modes[i].h;
     dm.dmBitsPerPel = (DWORD)modes[i].bpp;
     dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-    if (change && change(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL && change(&dm, 0) == DISP_CHANGE_SUCCESSFUL) {
+    if (ChangeDisplaySettingsA(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL &&
+        ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL) {
         cur_mode = modes[i];
         say(T(S_DSP_CHANGED));
     } else
@@ -377,10 +408,10 @@ static void sound_page(void)
     char pref[96], b[200];
     cpl_get_sound(pref, sizeof pref);
     label(T(S_SND_LABEL), X0, 16, 390);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 38, 370, 140, ID_LIST);
+    listbox(X0, 38, 370, 140, ID_LIST);
     int sel = ndevs ? 0 : -1;
     for (int i = 0; i < ndevs; i++) {
-        snprintf(b, sizeof b, "%s (%s)", devs[i].desc[0] ? devs[i].desc : devs[i].id, devs[i].file);
+        snprintf(b, sizeof b, "%s (%s)", dev_name(&devs[i]), devs[i].file);
         lb_add(ID_LIST, b);
         if (pref[0] && !strcmp(pref, devs[i].desc))
             sel = i;
@@ -388,8 +419,8 @@ static void sound_page(void)
     if (!ndevs)
         lb_add(ID_LIST, T(S_SND_NONE));
     lb_set(ID_LIST, sel);
-    add("BUTTON", T(S_SND_USE), BS_PUSHBUTTON, X0, 188, 140, 26, ID_APPLY);
-    add("BUTTON", T(S_SND_TEST), BS_PUSHBUTTON, X0 + 150, 188, 110, 26, ID_TEST);
+    button(S_SND_USE, X0, 188, 140, ID_APPLY);
+    button(S_SND_TEST, X0 + 150, 188, 110, ID_TEST);
     const char *bl = getenv("BLASTER");
     snprintf(b, sizeof b, "BLASTER=%s", bl ? bl : T(S_SND_NOBLASTER));
     label(b, X0, 226, 390);
@@ -410,10 +441,8 @@ static void sound_apply(void)
 
 static void sound_test(void)
 {
-    HMODULE mm = LoadLibraryA("WINMM.DLL");
-    BOOL (WINAPI *play)(LPCSTR, HMODULE, DWORD) =
-        mm ? (BOOL (WINAPI *)(LPCSTR, HMODULE, DWORD))(void *)GetProcAddress(mm, "PlaySoundA") : NULL;
-    if (play && play("SystemDefault", NULL, 0x10000 /* SND_ALIAS */ | 1 /* SND_ASYNC */))
+    __typeof__(&PlaySoundA) play = DLLFN("WINMM.DLL", PlaySoundA);
+    if (play && play("SystemDefault", NULL, SND_ALIAS | SND_ASYNC))
         say(T(S_SND_PLAYING));
     else {
         MessageBeep(0);
@@ -425,7 +454,7 @@ static void sound_test(void)
 
 static void mouse_swap_text(void)
 {
-    SetWindowTextA(item(ID_SWAP), T(mouse.swap ? S_MOU_LEFT : S_MOU_RIGHT));
+    set_text(ID_SWAP, T(mouse.swap ? S_MOU_LEFT : S_MOU_RIGHT));
 }
 
 static void mouse_page(void)
@@ -444,7 +473,7 @@ static void mouse_page(void)
     add("EDIT", b, WS_BORDER | ES_AUTOHSCROLL, X0, 134, 80, 22, ID_EDIT);
     add("BUTTON", "", BS_PUSHBUTTON, X0, 172, 180, 26, ID_SWAP);
     mouse_swap_text();
-    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 38, 100, 26, ID_APPLY);
+    button(S_APPLY, X0 + 260, 38, 100, ID_APPLY);
 }
 
 static void mouse_apply(void)
@@ -463,21 +492,14 @@ static void mouse_apply(void)
     cpl_set_mouse(&mouse);
     if (!reg_end())
         return;
-    /* at once, where USER32 can */
-    BOOL (WINAPI *swap)(BOOL) = (BOOL (WINAPI *)(BOOL))(void *)user_fn("SwapMouseButton");
-    BOOL (WINAPI *dct)(UINT) = (BOOL (WINAPI *)(UINT))(void *)user_fn("SetDoubleClickTime");
-    BOOL (WINAPI *spi)(UINT, UINT, PVOID, UINT) =
-        (BOOL (WINAPI *)(UINT, UINT, PVOID, UINT))(void *)user_fn("SystemParametersInfoA");
-    if (swap)
-        swap(mouse.swap);
-    if (dct)
-        dct((UINT)dc);
-    if (spi) {
-        static const int acc[3][3] = { { 0, 0, 0 }, { 6, 10, 1 }, { 4, 12, 2 } };
-        int a[3] = { acc[mouse.speed][0], acc[mouse.speed][1], acc[mouse.speed][2] };
-        spi(SPI_SETMOUSE, 0, a, 0);
-    }
-    say(T(swap && dct ? S_MOU_APPLIED : S_SAVED));
+    /* at once */
+    SwapMouseButton(mouse.swap);
+    SetDoubleClickTime((UINT)dc);
+    static const int acc[3][3] = { { 0, 0, 0 }, { 6, 10, 1 }, { 4, 12, 2 } };
+    int a[3];
+    memcpy(a, acc[mouse.speed], sizeof a);
+    SystemParametersInfoA(SPI_SETMOUSE, 0, a, 0);
+    say(T(S_MOU_APPLIED));
 }
 
 /* ---------------------------------------------------------------- drivers */
@@ -505,13 +527,27 @@ static void drivers_page(void)
     add("BUTTON", T(S_DRV_PROPS), BS_PUSHBUTTON, X0 + 290, 132, 100, 22, ID_PROPS);
     label(T(S_DRV_INF), X0, 140, 380);
     add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 280, 22, ID_EDIT);
-    add("BUTTON", T(S_DRV_READ), BS_PUSHBUTTON, X0 + 290, 158, 100, 26, ID_BROWSE);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 190, 390, 64, ID_LIST2);
-    add("BUTTON", T(S_DRV_FIND), BS_PUSHBUTTON, X0, 262, 160, 26, ID_FIND);
-    add("BUTTON", T(S_DRV_INSTALL), BS_PUSHBUTTON, X0 + 290, 262, 100, 26, ID_INSTALL);
+    button(S_DRV_READ, X0 + 290, 158, 100, ID_BROWSE);
+    listbox(X0, 190, 390, 64, ID_LIST2);
+    button(S_DRV_FIND, X0, 262, 160, ID_FIND);
+    button(S_DRV_INSTALL, X0 + 290, 262, 100, ID_INSTALL);
 }
 
-static void drop_inf(void);
+static void drop_inf(void)
+{
+    free(models);
+    models = NULL;
+    nmodels = 0;
+    inf_free(cur_inf);
+    cur_inf = NULL;
+}
+
+static void drv_begin(struct drv_ctx *c)
+{
+    memset(c, 0, sizeof *c);
+    c->windir = windir;
+    c->quiet = 1;
+}
 
 /* The driver pack (docs/DRIVERPACK.md): C:\DRIVERS on the Windows drive */
 static void drivers_find(void)
@@ -530,8 +566,7 @@ static void drivers_find(void)
     hw_read_drivers(hwd, nhwd);
     if (drvpack_match(packdir, hwd, nhwd) < 0) {
         nhwd = 0;
-        snprintf(b, sizeof b, T(S_DRV_NOPACK), packdir);
-        say(b);
+        sayf(S_DRV_NOPACK, packdir);
         return;
     }
     int found = 0;
@@ -542,17 +577,7 @@ static void drivers_find(void)
                  d->driver[0] ? " (" : "", d->driver[0] ? T(S_DRV_HAS) : "", d->driver[0] ? ")" : "");
         lb_add(ID_LIST2, b);
     }
-    snprintf(b, sizeof b, T(S_DRV_FOUND), packdir, found, nhwd);
-    say(b);
-}
-
-static void drop_inf(void)
-{
-    free(models);
-    models = NULL;
-    nmodels = 0;
-    inf_free(cur_inf);
-    cur_inf = NULL;
+    sayf(S_DRV_FOUND, packdir, found, nhwd);
 }
 
 static void drivers_read(void)
@@ -561,10 +586,7 @@ static void drivers_read(void)
     GetWindowTextA(item(ID_EDIT), path, sizeof path);
     drop_inf();
     lb_clear(ID_LIST2);
-    memset(&dctx, 0, sizeof dctx);
-    dctx.windir = windir;
-    dctx.quiet = 1;
-    dctx.sep = '\\';
+    drv_begin(&dctx);
     if (!path[0] || !(cur_inf = drv_open(&dctx, path))) {
         say(T(S_DRV_CANNOT_READ));
         return;
@@ -577,45 +599,30 @@ static void drivers_read(void)
         lb_add(ID_LIST2, b);
     }
     lb_set(ID_LIST2, nmodels == 1 ? 0 : -1);
-    snprintf(b, sizeof b, T(S_DRV_MODELS), nmodels);
-    say(nmodels ? b : T(S_DRV_NOMODELS));
+    sayf(nmodels ? S_DRV_MODELS : S_DRV_NOMODELS, nmodels);
 }
 
 static void drivers_install(void)
 {
     int i = lb_sel(ID_LIST2);
-    char key[100], b[300];
-    if (findmode) {
-        if (i < 0 || i >= nhwd || !hwd[i].ncand) {
-            say(T(S_DRV_CHOOSE));
-            return;
-        }
-        memset(&dctx, 0, sizeof dctx);
-        dctx.windir = windir;
-        dctx.quiet = 1;
-        dctx.sep = '\\';
-        const char *err = drvpack_install(&dctx, packdir, &hwd[i], 0, key, sizeof key);
-        installed = !err;
-        if (err)
-            snprintf(b, sizeof b, T(S_DRV_FAILED), err);
-        else
-            snprintf(b, sizeof b, T(S_DRV_DONE), key, dctx.copied, dctx.missing ? T(S_DRV_MISSING) : "");
-        say(b);
-        fill_devices();
-        return;
-    }
-    if (!cur_inf || i < 0 || i >= nmodels) {
+    char key[100];
+    const char *err;
+    if (i < 0 || (findmode ? i >= nhwd || !hwd[i].ncand : !cur_inf || i >= nmodels)) {
         say(T(S_DRV_CHOOSE));
         return;
     }
-    dctx.missing = dctx.copied = 0;
-    const char *err = drv_install(&dctx, &models[i], NULL, key, sizeof key);
+    if (findmode) {
+        drv_begin(&dctx);
+        err = drvpack_install(&dctx, packdir, &hwd[i], 0, key, sizeof key);
+    } else {
+        dctx.missing = dctx.copied = 0;
+        err = drv_install(&dctx, &models[i], NULL, key, sizeof key);
+    }
     installed = !err;
     if (err)
-        snprintf(b, sizeof b, T(S_DRV_FAILED), err);
+        sayf(S_DRV_FAILED, err);
     else
-        snprintf(b, sizeof b, T(S_DRV_DONE), key, dctx.copied, dctx.missing ? T(S_DRV_MISSING) : "");
-    say(b);
+        sayf(S_DRV_DONE, key, dctx.copied, dctx.missing ? T(S_DRV_MISSING) : "");
     fill_devices();
 }
 
@@ -652,9 +659,7 @@ static void choose_update(HWND h)
     int count = 0;
     GetDlgItemTextA(h, 102, path, sizeof path);
     drop_update();
-    update_ctx.windir = windir;
-    update_ctx.sep = '\\';
-    update_ctx.quiet = 1;
+    drv_begin(&update_ctx);
     update_ctx.require_files = 1;
     update_ctx.instance = gen_id;
     if (!*path || !drv_open(&update_ctx, path)) {
@@ -766,31 +771,23 @@ static const DLGTEMPLATE *page_template(WORD *buf, size_t size, int tab)
 }
 
 /* CFGMGR32 (loaded at run time) */
-typedef CONFIGRET (WINAPI *cm_locate_fn)(PDEVINST, DEVINSTID_A, ULONG);
-typedef CONFIGRET (WINAPI *cm_status_fn)(PULONG, PULONG, DEVINST, ULONG);
-typedef CONFIGRET (WINAPI *cm_first_lc_fn)(PLOG_CONF, DEVINST, ULONG);
-typedef CONFIGRET (WINAPI *cm_next_rd_fn)(PRES_DES, RES_DES, RESOURCEID, PRESOURCEID, ULONG);
-typedef CONFIGRET (WINAPI *cm_rd_data_fn)(RES_DES, PVOID, ULONG, ULONG);
 static struct {
-    cm_locate_fn locate;
-    cm_status_fn status;
-    cm_first_lc_fn first_lc;
-    cm_next_rd_fn next_rd;
-    cm_rd_data_fn rd_data;
+    __typeof__(&CM_Locate_DevNodeA) locate;
+    __typeof__(&CM_Get_DevNode_Status) status;
+    __typeof__(&CM_Get_First_Log_Conf) first_lc;
+    __typeof__(&CM_Get_Next_Res_Des) next_rd;
+    __typeof__(&CM_Get_Res_Des_Data) rd_data;
 } cm;
 
 static int cm_load(void)
 {
-    if (cm.locate)
-        return 1;
-    HMODULE m = LoadLibraryA("CFGMGR32.DLL");
-    if (!m)
-        return 0;
-    cm.status = (cm_status_fn)(void *)GetProcAddress(m, "CM_Get_DevNode_Status");
-    cm.first_lc = (cm_first_lc_fn)(void *)GetProcAddress(m, "CM_Get_First_Log_Conf");
-    cm.next_rd = (cm_next_rd_fn)(void *)GetProcAddress(m, "CM_Get_Next_Res_Des");
-    cm.rd_data = (cm_rd_data_fn)(void *)GetProcAddress(m, "CM_Get_Res_Des_Data");
-    cm.locate = (cm_locate_fn)(void *)GetProcAddress(m, "CM_Locate_DevNodeA");
+    if (!cm.locate) {
+        cm.status = DLLFN("CFGMGR32.DLL", CM_Get_DevNode_Status);
+        cm.first_lc = DLLFN("CFGMGR32.DLL", CM_Get_First_Log_Conf);
+        cm.next_rd = DLLFN("CFGMGR32.DLL", CM_Get_Next_Res_Des);
+        cm.rd_data = DLLFN("CFGMGR32.DLL", CM_Get_Res_Des_Data);
+        cm.locate = DLLFN("CFGMGR32.DLL", CM_Locate_DevNodeA);
+    }
     return cm.locate && cm.status && cm.first_lc && cm.next_rd && cm.rd_data;
 }
 
@@ -825,17 +822,11 @@ static void dev_resources(const struct cpl_dev *d, char *out, int cap)
 {
     DEVINST dn = dev_node(d->id);
     LOG_CONF lc = 0;
-    int n = 0;
-    out[0] = 0;
-    if (!dn) {
-        snprintf(out, (size_t)cap, "%s", T(S_DM_RES_NONODE));
+    if (!dn || cm.first_lc(&lc, dn, ALLOC_LOG_CONF) != CR_SUCCESS) {
+        snprintf(out, (size_t)cap, "%s", T(dn ? S_DM_RES_NONE : S_DM_RES_NONODE));
         return;
     }
-    if (cm.first_lc(&lc, dn, ALLOC_LOG_CONF) != CR_SUCCESS) {
-        snprintf(out, (size_t)cap, "%s", T(S_DM_RES_NONE));
-        return;
-    }
-    n = snprintf(out, (size_t)cap, "%s\r\n\r\n", T(S_DM_RES_HEAD));
+    int n = snprintf(out, (size_t)cap, "%s\r\n\r\n", T(S_DM_RES_HEAD));
     RES_DES rd = 0, cur = lc;
     RESOURCEID t = 0;
     union { MEM_DES m; IO_DES io; DMA_DES dma; IRQ_DES irq; char b[64]; } u;
@@ -844,20 +835,20 @@ static void dev_resources(const struct cpl_dev *d, char *out, int cap)
         memset(&u, 0, sizeof u);
         if (cm.rd_data(rd, &u, sizeof u, 0) != CR_SUCCESS)
             continue;
+        char *o = out + n;
+        size_t left = (size_t)(cap - n);
         switch (t) {
         case ResType_Mem:
-            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_MEM), (unsigned long)u.m.MD_Alloc_Base,
-                          (unsigned long)u.m.MD_Alloc_End);
+            n += snprintf(o, left, T(S_DM_RES_MEM), (unsigned long)u.m.MD_Alloc_Base, (unsigned long)u.m.MD_Alloc_End);
             break;
         case ResType_IO:
-            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_IO), (unsigned)u.io.IOD_Alloc_Base,
-                          (unsigned)u.io.IOD_Alloc_End);
+            n += snprintf(o, left, T(S_DM_RES_IO), (unsigned)u.io.IOD_Alloc_Base, (unsigned)u.io.IOD_Alloc_End);
             break;
         case ResType_DMA:
-            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_DMA), (unsigned)u.dma.DD_Alloc_Chan);
+            n += snprintf(o, left, T(S_DM_RES_DMA), (unsigned)u.dma.DD_Alloc_Chan);
             break;
         case ResType_IRQ:
-            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_IRQ), (unsigned)u.irq.IRQD_Alloc_Num);
+            n += snprintf(o, left, T(S_DM_RES_IRQ), (unsigned)u.irq.IRQD_Alloc_Num);
             break;
         }
     }
@@ -882,9 +873,6 @@ static void dev_driver(const struct cpl_dev *d, char *out, int cap)
     snprintf(out, (size_t)cap, T(S_DM_DRV_TEXT), v[0], v[1], v[2], d->key, v[3], v[4], v[5], files[0] ? files : "-");
 }
 
-typedef HPROPSHEETPAGE (WINAPI *cpsp_fn)(LPCPROPSHEETPAGEA);
-typedef BOOL (WINAPI *dpsp_fn)(HPROPSHEETPAGE);
-typedef INT_PTR (WINAPI *ps_fn)(LPCPROPSHEETHEADERA);
 typedef DWORD (WINAPI *dinew_fn)(const char *, const char *, const char *, void **);
 typedef int (WINAPI *enum16_fn)(const char *, DWORD, void **, int);
 typedef DWORD (WINAPI *done16_fn)(DWORD);
@@ -934,7 +922,7 @@ struct pagelist {
     int n;
     HMODULE mods[MAXMODS];                  /* 32-bit providers, loaded until the sheet closes */
     int nmods;
-    dpsp_fn destroy;
+    __typeof__(&DestroyPropertySheetPage) destroy;
 };
 
 /* LPFNADDPROPSHEETPAGE for a 32-bit provider */
@@ -1003,10 +991,9 @@ static int show_props(int i, int autoclose)
     if (i < 0 || i >= ndevs)
         return -1;
     const struct cpl_dev *d = &devs[i];
-    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
-    cpsp_fn cpsp = cc ? (cpsp_fn)(void *)GetProcAddress(cc, "CreatePropertySheetPageA") : NULL;
-    dpsp_fn dpsp = cc ? (dpsp_fn)(void *)GetProcAddress(cc, "DestroyPropertySheetPage") : NULL;
-    ps_fn ps = cc ? (ps_fn)(void *)GetProcAddress(cc, "PropertySheetA") : NULL;
+    __typeof__(&CreatePropertySheetPageA) cpsp = DLLFN("COMCTL32.DLL", CreatePropertySheetPageA);
+    __typeof__(&DestroyPropertySheetPage) dpsp = DLLFN("COMCTL32.DLL", DestroyPropertySheetPage);
+    __typeof__(&PropertySheetA) ps = DLLFN("COMCTL32.DLL", PropertySheetA);
     if (!cpsp || !dpsp || !ps)
         return -1;
     /* the providers, the class's first (Windows 98: the class key's
@@ -1060,10 +1047,9 @@ static int show_props(int i, int autoclose)
     DWORD cookie = 0;
     done16_fn done = NULL;
     if (nprov) {
-        HMODULE w16 = LoadLibraryA("W16HOST.DLL");
-        dinew_fn dinew = w16 ? (dinew_fn)(void *)GetProcAddress(w16, "W16_DevInfoNew") : NULL;
-        enum16_fn en = w16 ? (enum16_fn)(void *)GetProcAddress(w16, "W16_EnumPropPagesDi") : NULL;
-        done = w16 ? (done16_fn)(void *)GetProcAddress(w16, "W16_PropPagesDone") : NULL;
+        dinew_fn dinew = (dinew_fn)(void *)dll_fn("W16HOST.DLL", "W16_DevInfoNew");
+        enum16_fn en = (enum16_fn)(void *)dll_fn("W16HOST.DLL", "W16_EnumPropPagesDi");
+        done = (done16_fn)(void *)dll_fn("W16HOST.DLL", "W16_PropPagesDone");
         void *info = NULL;
         cookie = dinew ? dinew(d->id, d->cls, d->desc, &info) : 0;
         for (int k = 0; k < nprov && info; k++) {
@@ -1084,7 +1070,7 @@ static int show_props(int i, int autoclose)
     hd.dwFlags = PSH_NOAPPLYNOW | PSH_USECALLBACK;
     hd.hwndParent = mainwnd;
     hd.hInstance = inst;
-    hd.pszCaption = d->desc[0] ? d->desc : d->id;
+    hd.pszCaption = dev_name(d);
     hd.nPages = (UINT)l.n;
     hd.phpage = l.pages;
     hd.pfnCallback = sheet_cb;
@@ -1108,9 +1094,7 @@ static int show_props(int i, int autoclose)
         else
             fill_devices();
         if (err) {
-            char msg[300];
-            snprintf(msg, sizeof msg, T(S_DRV_FAILED), err);
-            say(msg);
+            sayf(S_DRV_FAILED, err);
             drop_update();
             return -1;
         }
@@ -1120,9 +1104,7 @@ static int show_props(int i, int autoclose)
     if (result < 0)
         return -1;
     props_flags = fl;
-    char b[300];
-    snprintf(b, sizeof b, T(S_DRV_PROPS_SHOWN), d->desc[0] ? d->desc : d->id, drv);
-    say(fl & 0x180 ? T(S_DRV_RESTART) : b);      /* DI_NEEDRESTART, DI_NEEDREBOOT */
+    sayf(fl & 0x180 ? S_DRV_RESTART : S_DRV_PROPS_SHOWN, dev_name(d), drv);      /* DI_NEEDRESTART, DI_NEEDREBOOT */
     return drv;
 }
 
@@ -1173,13 +1155,12 @@ static void fill_tree(void)
             const char *desc = d->cls[0] ? cpl_class_value(d->cls, "") : T(S_DM_OTHER);
             cnode = tv_add(TVI_ROOT, desc && *desc ? desc : d->cls, -1);
         }
-        snprintf(b, sizeof b, "%s%s", d->desc[0] ? d->desc : d->id, d->key[0] ? "" : T(S_DM_NODRIVER));
+        snprintf(b, sizeof b, "%s%s", dev_name(d), d->key[0] ? "" : T(S_DM_NODRIVER));
         dm_item[order[k]] = tv_add(cnode, b, order[k]);
     }
     for (HTREEITEM h = (HTREEITEM)tv(TVM_GETNEXTITEM, TVGN_ROOT, 0); h; h = (HTREEITEM)tv(TVM_GETNEXTITEM, TVGN_NEXT, (LPARAM)h))
         tv(TVM_EXPAND, TVE_EXPAND, (LPARAM)h);
-    snprintf(b, sizeof b, T(S_DM_COUNT), ndevs);
-    say(b);
+    sayf(S_DM_COUNT, ndevs);
 }
 
 /* the device of the tree's selection, -1 for none or a class */
@@ -1196,16 +1177,15 @@ static int dm_sel(void)
 
 static void devmgr_page(void)
 {
-    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
-    void (WINAPI *icc)(void) = cc ? (void (WINAPI *)(void))(void *)GetProcAddress(cc, "InitCommonControls") : NULL;
+    __typeof__(&InitCommonControls) icc = DLLFN("COMCTL32.DLL", InitCommonControls);
     if (icc)
         icc();
     label(T(S_DM_LABEL), X0, 10, 380);
     add(WC_TREEVIEWA, "", WS_BORDER | WS_TABSTOP | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
         X0, 30, 390, 222, ID_TREE);
-    add("BUTTON", T(S_DM_REFRESH), BS_PUSHBUTTON, X0, 260, 100, 26, ID_APPLY);
-    add("BUTTON", T(S_DM_REMOVE), BS_PUSHBUTTON, X0 + 145, 260, 100, 26, ID_REMOVE);
-    add("BUTTON", T(S_DRV_PROPS), BS_PUSHBUTTON, X0 + 290, 260, 100, 26, ID_PROPS);
+    button(S_DM_REFRESH, X0, 260, 100, ID_APPLY);
+    button(S_DM_REMOVE, X0 + 145, 260, 100, ID_REMOVE);
+    button(S_DRV_PROPS, X0 + 290, 260, 100, ID_PROPS);
     fill_tree();
 }
 
@@ -1222,15 +1202,12 @@ static int devmgr_remove(int i, int ask)
     }
     const struct cpl_dev *d = &devs[i];
     snprintf(id, sizeof id, "%s", d->id);
-    snprintf(b, sizeof b, T(S_DM_CONFIRM), d->desc[0] ? d->desc : d->id);
+    snprintf(b, sizeof b, T(S_DM_CONFIRM), dev_name(d));
     if (ask && MessageBoxA(mainwnd, b, T(S_TITLE), MB_YESNO | MB_ICONQUESTION) != IDYES)
         return 0;
     const char *err = NULL;
     if (d->key[0]) {
-        memset(&dctx, 0, sizeof dctx);
-        dctx.windir = windir;
-        dctx.quiet = 1;
-        dctx.sep = '\\';
+        drv_begin(&dctx);
         err = drv_remove(&dctx, id);
     }
     if (!err) {
@@ -1240,8 +1217,7 @@ static int devmgr_remove(int i, int ask)
             err = T(S_REG_WRITE);
     }
     fill_tree();
-    snprintf(b, sizeof b, err ? T(S_DM_REMOVE_FAILED) : T(S_DM_REMOVED), err ? err : id);
-    say(b);
+    sayf(err ? S_DM_REMOVE_FAILED : S_DM_REMOVED, err ? err : id);
     return !err;
 }
 
@@ -1255,9 +1231,6 @@ static void devmgr_props(void)
 }
 
 /* ---------------------------------------------------------------- language */
-
-static void check(int id, int on) { SendMessageA(item(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
-static int checked(int id) { return SendMessageA(item(id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
 
 static void lang_show(void)
 {
@@ -1275,13 +1248,13 @@ static void lang_page(void)
     reg_begin();
     cpl_get_lang(&lang);
     label(T(S_LNG_UI), X0, 12, 250);
-    add("BUTTON", T(S_LNG_ENGLISH), BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 32, 200, 18, ID_LANG_EN);
-    add("BUTTON", T(S_LNG_RUSSIAN), BS_AUTORADIOBUTTON, X0 + 10, 52, 200, 18, ID_LANG_RU);
+    choice(S_LNG_ENGLISH, BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 32, 200, ID_LANG_EN);
+    choice(S_LNG_RUSSIAN, BS_AUTORADIOBUTTON, X0 + 10, 52, 200, ID_LANG_RU);
     add("STATIC", T(S_LNG_SWITCH), SS_LEFT | WS_GROUP, X0, 84, 250, 18, -1);
-    add("BUTTON", T(S_LNG_ALTSHIFT), BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 104, 200, 18, ID_KEY_ALT);
-    add("BUTTON", T(S_LNG_CTRLSHIFT), BS_AUTORADIOBUTTON, X0 + 10, 124, 200, 18, ID_KEY_CTRL);
-    add("BUTTON", T(S_LNG_NOKEY), BS_AUTORADIOBUTTON, X0 + 10, 144, 200, 18, ID_KEY_NONE);
-    add("BUTTON", T(S_LNG_LAYOUT), BS_AUTOCHECKBOX | WS_GROUP, X0, 176, 390, 18, ID_LAYOUT_RU);
+    choice(S_LNG_ALTSHIFT, BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 104, 200, ID_KEY_ALT);
+    choice(S_LNG_CTRLSHIFT, BS_AUTORADIOBUTTON, X0 + 10, 124, 200, ID_KEY_CTRL);
+    choice(S_LNG_NOKEY, BS_AUTORADIOBUTTON, X0 + 10, 144, 200, ID_KEY_NONE);
+    choice(S_LNG_LAYOUT, BS_AUTOCHECKBOX | WS_GROUP, X0, 176, 390, ID_LAYOUT_RU);
     snprintf(b, sizeof b, T(S_LNG_CODEPAGES), lang.acp, lang.oemcp);
     label(b, X0, 208, 390);
     add("STATIC", T(S_LNG_NOTE), SS_LEFT, X0, 234, 390, 32, -1);
@@ -1304,20 +1277,11 @@ static void lang_apply(void)
 
 /* joystick 1 of WINMM (looked up at run time: WINMM reads the registry
  * again after joyConfigChanged) */
-static MMRESULT (WINAPI *j_pos)(UINT, LPJOYINFOEX);
-static MMRESULT (WINAPI *j_changed)(DWORD);
+static __typeof__(&joyGetPosEx) j_pos;
+static __typeof__(&joyConfigChanged) j_changed;
 static struct joy_hwconfig joycfg;
 static int joycal;                      /* calibration step: 0 none, 1 center, 2 limits */
 static DWORD cal_min[4], cal_max[4], cal_center[4];
-
-static void joy_winmm(void)
-{
-    HMODULE m = LoadLibraryA("WINMM.DLL");
-    if (m) {
-        j_pos = (MMRESULT (WINAPI *)(UINT, LPJOYINFOEX))(void *)GetProcAddress(m, "joyGetPosEx");
-        j_changed = (MMRESULT (WINAPI *)(DWORD))(void *)GetProcAddress(m, "joyConfigChanged");
-    }
-}
 
 static int joy_read(JOYINFOEX *e, DWORD flags)
 {
@@ -1330,12 +1294,12 @@ static int joy_read(JOYINFOEX *e, DWORD flags)
 static void joy_page(void)
 {
     reg_begin();
-    if (!cpl_get_joy(1, &joycfg))
-        memset(&joycfg, 0, sizeof joycfg);
+    cpl_get_joy(1, &joycfg);
     joycal = 0;
-    joy_winmm();
+    j_pos = DLLFN("WINMM.DLL", joyGetPosEx);
+    j_changed = DLLFN("WINMM.DLL", joyConfigChanged);
     label(T(S_JOY_LABEL), X0, 12, 250);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 32, 250, 132, ID_LIST);
+    listbox(X0, 32, 250, 132, ID_LIST);
     lb_add(ID_LIST, T(S_JOY_NONE));
     for (int t = JOY_HW_2A_2B_GENERIC; t <= JOY_HW_4B_FLIGHTYOKETHROTTLE; t++)
         lb_add(ID_LIST, T(S_JOY_TYPE + t - JOY_HW_2A_2B_GENERIC));
@@ -1344,21 +1308,30 @@ static void joy_page(void)
         joycfg.type <= JOY_HW_4B_FLIGHTYOKETHROTTLE)
         sel = (int)joycfg.type - JOY_HW_2A_2B_GENERIC + 1;
     lb_set(ID_LIST, sel);
-    add("BUTTON", T(S_JOY_RUDDER), BS_AUTOCHECKBOX, X0, 172, 250, 18, ID_RUDDER);
+    choice(S_JOY_RUDDER, BS_AUTOCHECKBOX, X0, 172, 250, ID_RUDDER);
     check(ID_RUDDER, (joycfg.usage & JOY_US_HASRUDDER) != 0);
-    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 270, 32, 120, 26, ID_APPLY);
-    add("BUTTON", T(S_JOY_CAL), BS_PUSHBUTTON, X0 + 270, 66, 120, 26, ID_JOYCAL);
+    button(S_APPLY, X0 + 270, 32, 120, ID_APPLY);
+    button(S_JOY_CAL, X0 + 270, 66, 120, ID_JOYCAL);
     add("STATIC", "", SS_LEFT, X0, 200, 390, 18, ID_JOYSTATE);
     add("STATIC", "", SS_LEFT, X0, 224, 390, 34, ID_TEST);
     SetTimer(mainwnd, TIMER_JOY, 100, NULL);
+}
+
+/* writes the registry and tells WINMM */
+static int joy_saved(void)
+{
+    if (!reg_end())
+        return 0;
+    if (j_changed)
+        j_changed(0);
+    return 1;
 }
 
 static void joy_apply(void)
 {
     int s = lb_sel(ID_LIST);
     reg_begin();
-    if (!cpl_get_joy(1, &joycfg))
-        memset(&joycfg, 0, sizeof joycfg);
+    cpl_get_joy(1, &joycfg);
     if (s <= 0) {
         cpl_set_joy(1, NULL);
         memset(&joycfg, 0, sizeof joycfg);
@@ -1369,11 +1342,8 @@ static void joy_apply(void)
             joycfg.calflags = 0;        /* another stick: calibrate again */
         cpl_set_joy(1, &joycfg);
     }
-    if (!reg_end())
-        return;
-    if (j_changed)
-        j_changed(0);
-    say(T(s <= 0 ? S_SAVED : S_JOY_SAVED));
+    if (joy_saved())
+        say(T(s <= 0 ? S_SAVED : S_JOY_SAVED));
 }
 
 /* the calibration button: start, then Next for each step */
@@ -1387,21 +1357,21 @@ static void joy_calibrate(void)
     if (!joy_read(&e, JOY_RETURNALL | JOY_RETURNRAWDATA)) {
         say(T(S_JOY_UNPLUGGED));
         joycal = 0;
-        SetWindowTextA(item(ID_JOYCAL), T(S_JOY_CAL));
+        set_text(ID_JOYCAL, T(S_JOY_CAL));
         return;
     }
     const DWORD *raw = &e.dwXpos;
     if (joycal == 0) {
         joycal = 1;
-        SetWindowTextA(item(ID_TEST), T(S_JOY_CENTER));
-        SetWindowTextA(item(ID_JOYCAL), T(S_JOY_NEXT));
+        set_text(ID_TEST, T(S_JOY_CENTER));
+        set_text(ID_JOYCAL, T(S_JOY_NEXT));
         return;
     }
     if (joycal == 1) {
         for (int i = 0; i < 4; i++)
             cal_center[i] = cal_min[i] = cal_max[i] = raw[i];
         joycal = 2;
-        SetWindowTextA(item(ID_TEST), T(S_JOY_MOVE));
+        set_text(ID_TEST, T(S_JOY_MOVE));
         return;
     }
     /* the limits seen (the timer widened them) */
@@ -1416,13 +1386,10 @@ static void joy_calibrate(void)
     joycfg.calflags = JOY_ISCAL_XY | ((joycfg.flags & JOY_HWS_HASZ) ? JOY_ISCAL_Z : 0) |
                       ((joycfg.usage & JOY_US_HASRUDDER) || (joycfg.flags & JOY_HWS_HASR) ? JOY_ISCAL_R : 0);
     cpl_set_joy(1, &joycfg);
-    SetWindowTextA(item(ID_TEST), "");
-    SetWindowTextA(item(ID_JOYCAL), T(S_JOY_CAL));
-    if (!reg_end())
-        return;
-    if (j_changed)
-        j_changed(0);
-    say(T(S_JOY_DONE));
+    set_text(ID_TEST, "");
+    set_text(ID_JOYCAL, T(S_JOY_CAL));
+    if (joy_saved())
+        say(T(S_JOY_DONE));
 }
 
 /* the live reading, every 100 ms while the page is shown */
@@ -1431,11 +1398,11 @@ static void joy_tick(void)
     JOYINFOEX e;
     char b[160], bt[40];
     if (!(joycfg.usage & JOY_US_PRESENT)) {
-        SetWindowTextA(item(ID_JOYSTATE), "");
+        set_text(ID_JOYSTATE, "");
         return;
     }
     if (!joy_read(&e, JOY_RETURNALL | (joycal ? JOY_RETURNRAWDATA : 0))) {
-        SetWindowTextA(item(ID_JOYSTATE), T(S_JOY_UNPLUGGED));
+        set_text(ID_JOYSTATE, T(S_JOY_UNPLUGGED));
         return;
     }
     if (joycal == 2) {
@@ -1454,7 +1421,7 @@ static void joy_tick(void)
             n += snprintf(bt + n, sizeof bt - (size_t)n, "%d ", i + 1);
     snprintf(b, sizeof b, T(S_JOY_STATE), (unsigned)e.dwXpos, (unsigned)e.dwYpos, (unsigned)e.dwZpos,
              (unsigned)e.dwRpos, n ? bt : T(S_JOY_NOBUTTON));
-    SetWindowTextA(item(ID_JOYSTATE), b);
+    set_text(ID_JOYSTATE, b);
 }
 
 /* ------------------------------------------------------- win98rw settings */
@@ -1470,15 +1437,7 @@ static const struct cpl_opt *opt_cur(void)
 /* label i of a '|'-separated resource string */
 static void opt_label(const struct cpl_opt *o, int i, char *out, int cap)
 {
-    const char *p = T((UINT)o->str + 2);
-    while (p && i-- > 0) {
-        p = strchr(p, '|');
-        p = p ? p + 1 : NULL;
-    }
-    const char *e = p ? strchr(p, '|') : NULL;
-    if (p)
-        snprintf(out, (size_t)cap, "%.*s", (int)(e ? e - p : (int)strlen(p)), p);
-    else
+    if (!cpl_list_item(T((UINT)o->str + 2), i, out, cap))
         cpl_opt_value(o, i, out, cap);
 }
 
@@ -1537,7 +1496,7 @@ static void opt_show(void)
     char v[128], l[120];
     if (!o)
         return;
-    SetWindowTextA(item(ID_HELP), T((UINT)o->str + 1));
+    set_text(ID_HELP, T((UINT)o->str + 1));
     int set = cpl_get_opt(o->name, v, sizeof v);
     int choice = o->kind == OPT_CHOICE;
     ShowWindow(item(ID_LIST2), choice ? SW_SHOW : SW_HIDE);
@@ -1555,12 +1514,11 @@ static void opt_show(void)
         }
         lb_set(ID_LIST2, cpl_opt_choice(o, set ? v : NULL));
     } else
-        SetWindowTextA(item(ID_EDIT), set ? v : "");
+        set_text(ID_EDIT, set ? v : "");
     const char *env = opt_env(o->name);
-    if (env) {
-        snprintf(l, sizeof l, T(S_SET_ENV), o->name, env);
-        say(l);
-    } else
+    if (env)
+        sayf(S_SET_ENV, o->name, env);
+    else
         say("");
 }
 
@@ -1569,13 +1527,13 @@ static void settings_page(void)
     add("BUTTON", T(S_SET_GENERAL), BS_AUTORADIOBUTTON, X0, 8, 130, 20, ID_GRP_GEN);
     add("BUTTON", T(S_SET_ADVANCED), BS_AUTORADIOBUTTON, X0 + 140, 8, 260, 20, ID_GRP_ADV);
     check(opt_group == OPT_GENERAL ? ID_GRP_GEN : ID_GRP_ADV, 1);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 32, 400, 134, ID_LIST);
+    listbox(X0, 32, 400, 134, ID_LIST);
     add("STATIC", "", SS_LEFT, X0, 170, 400, 32, ID_HELP);
     label(T(S_SET_VALUE), X0, 206, 200);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 226, 260, 72, ID_LIST2);
+    listbox(X0, 226, 260, 72, ID_LIST2);
     add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 226, 260, 22, ID_EDIT);
-    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 280, 226, 120, 26, ID_APPLY);
-    add("BUTTON", T(S_SET_DEFAULT), BS_PUSHBUTTON, X0 + 280, 260, 120, 26, ID_DEFAULT);
+    button(S_APPLY, X0 + 280, 226, 120, ID_APPLY);
+    button(S_SET_DEFAULT, X0 + 280, 260, 120, ID_DEFAULT);
     opt_fill();
     opt_show();
 }
@@ -1600,11 +1558,11 @@ static void opt_store(const struct cpl_opt *o, const char *value)
         return;
     opt_fill();
     opt_show();
-    char b[200];
     const char *env = opt_env(o->name);
     if (env)
-        snprintf(b, sizeof b, T(S_SET_ENV), o->name, env);
-    say(env ? b : T(o->boot ? S_SET_BOOT : S_SET_PROG));
+        sayf(S_SET_ENV, o->name, env);
+    else
+        say(T(o->boot ? S_SET_BOOT : S_SET_PROG));
 }
 
 static void opt_apply(void)
@@ -1635,9 +1593,7 @@ static void opt_apply(void)
         char *end;
         long n = strtol(s, &end, 10);
         if (*end || n < o->lo || n > o->hi) {
-            char b[160];
-            snprintf(b, sizeof b, T(S_SET_RANGE), o->lo, o->hi, o->def);
-            say(b);
+            sayf(S_SET_RANGE, o->lo, o->hi, o->def);
             return;
         }
         snprintf(v, sizeof v, "%ld", n);
@@ -1662,8 +1618,7 @@ static void test_end(int n, const char *what)
         snprintf(b, sizeof b, "CONTROL: FAIL %d: %s\r\n", n, what);
     else
         snprintf(b, sizeof b, "CONTROL: PASS\r\n");
-    for (const char *p = b; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    debug_out(b);
     PostQuitMessage(n);
 }
 
@@ -1676,15 +1631,26 @@ static void command(int id);
  * No BLASTER override: compare CONFIGMG's allocations with the saved INF. */
 static int hardware_step;
 
+#define SB_DEV "ROOT\\*PNPB003\\0000"
+#define DEL_DEV "ROOT\\W98RWDEL\\0000"
+
+/* the index of the device whose Enum key starts with id, -1 for none */
+static int find_dev(const char *id)
+{
+    for (int i = 0; i < ndevs; i++)
+        if (!_strnicmp(devs[i].id, id, strlen(id)))
+            return i;
+    return -1;
+}
+
 static int select_sound(void)
 {
     fill_tree();
-    for (int i = 0; i < ndevs; i++)
-        if (!_stricmp(devs[i].id, "ROOT\\*PNPB003\\0000")) {
-            tv(TVM_SELECTITEM, TVGN_CARET, (LPARAM)dm_item[i]);
-            return dm_sel();
-        }
-    return -1;
+    int i = find_dev(SB_DEV);
+    if (i < 0)
+        return -1;
+    tv(TVM_SELECTITEM, TVGN_CARET, (LPARAM)dm_item[i]);
+    return dm_sel();
 }
 
 static int sound_binding(int i, int updated)
@@ -1716,16 +1682,14 @@ static void test_hardware(void)
     char summary[300];
     snprintf(summary, sizeof summary, "H06 boot %d profile %s %s %s %s problem %lu\r\n",
              step, cpl_profile(), d->id, d->key, d->file, problem);
-    for (const char *p = summary; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    debug_out(summary);
     if (step == 4) {
         /* CM_PROB_DISABLED keeps the binding but releases the allocation. */
         if (strcmp(res_text, T(S_DM_RES_NONE)))
             return test_end(40, res_text);
         return test_end(0, "");
     }
-    for (const char *p = res_text; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    debug_out(res_text);
     char irq[80], dma[80], high[80];
     snprintf(irq, sizeof irq, T(S_DM_RES_IRQ), 5u);
     snprintf(dma, sizeof dma, T(S_DM_RES_DMA), 1u);
@@ -1791,7 +1755,7 @@ static void test_tick(void)
         show_page(PG_MOUSE);
         struct cpl_mouse was = mouse;
         lb_set(ID_LIST, 2);
-        SetWindowTextA(item(ID_EDIT), "400");
+        set_text(ID_EDIT, "400");
         command(ID_SWAP);
         command(ID_APPLY);
         cpl_load(windir);
@@ -1802,14 +1766,14 @@ static void test_tick(void)
          * swapped buttons would stay for whatever runs next */
         lb_set(ID_LIST, was.speed);
         snprintf(b, sizeof b, "%d", was.dblclick);
-        SetWindowTextA(item(ID_EDIT), b);
+        set_text(ID_EDIT, b);
         command(ID_SWAP);
         command(ID_APPLY);
         break;
     }
     case 3:
         show_page(PG_DRIVERS);
-        SetWindowTextA(item(ID_EDIT), "TESTDRV.INF");
+        set_text(ID_EDIT, "TESTDRV.INF");
         command(ID_BROWSE);
         if (nmodels != 2 || lb_count(ID_LIST2) != 2)
             return test_end(4, "models of TESTDRV.INF");
@@ -1864,9 +1828,7 @@ static void test_tick(void)
     case 7:                     /* and back */
         reg_begin();
         cpl_set_joy(1, test_had_joy ? &test_joy : NULL);
-        reg_end();
-        if (j_changed)
-            j_changed(0);
+        joy_saved();
         cpl_load(windir);
         {
             struct joy_hwconfig c;
@@ -1889,11 +1851,11 @@ static void test_tick(void)
                 return test_end(13, "win98rw settings list");
             lb_set(ID_LIST, row);
             command(ID_LIST);
-            SetWindowTextA(item(ID_EDIT), "9999");
+            set_text(ID_EDIT, "9999");
             command(ID_APPLY);
             if (cpl_load(windir) >= 0 && cpl_get_opt("DMLATENCY", v, sizeof v))
                 return test_end(14, "a number out of range was saved");
-            SetWindowTextA(item(ID_EDIT), "120");
+            set_text(ID_EDIT, "120");
             command(ID_APPLY);
             cpl_load(windir);
             if (!cpl_get_opt("DMLATENCY", v, sizeof v) || strcmp(v, "120"))
@@ -1938,12 +1900,9 @@ static void test_tick(void)
                                    device (installed by step 3) with W32PROP.DLL's 32-bit page */
         show_page(PG_DEVMGR);
         {
-            int t = -1;
+            int t = find_dev("ROOT\\W98RW0001\\");
             if (ndevs < 2 || (int)tv(TVM_GETCOUNT, 0, 0) < ndevs + 1)
                 return test_end(22, "device manager tree");
-            for (int i = 0; i < ndevs; i++)
-                if (!_strnicmp(devs[i].id, "ROOT\\W98RW0001\\", 15))
-                    t = i;
             if (t < 0)
                 return test_end(23, "the installed test device in the tree");
             tv(TVM_SELECTITEM, TVGN_CARET, (LPARAM)dm_item[t]);
@@ -1958,10 +1917,7 @@ static void test_tick(void)
         break;
     case 11:                    /* the Resources page's text for the Sound Blaster node (BLASTER=A220 I5 D1) */
         {
-            int t = -1;
-            for (int i = 0; i < ndevs; i++)
-                if (!_stricmp(devs[i].id, "ROOT\\*PNPB003\\0000"))
-                    t = i;
+            int t = find_dev(SB_DEV);
             if (t < 0)
                 return test_end(26, "the Sound Blaster in the device manager");
             char st[200];
@@ -1977,21 +1933,18 @@ static void test_tick(void)
         break;
     case 12:                    /* disable a device on its General page (a device of our own, no driver) */
         reg_begin();
-        cpl_new_device("ROOT\\W98RWDEL\\0000", "win98rw test device to remove");
+        cpl_new_device(DEL_DEV, "win98rw test device to remove");
         reg_end();
         fill_tree();
         {
-            int t = -1;
-            for (int i = 0; i < ndevs; i++)
-                if (!_stricmp(devs[i].id, "ROOT\\W98RWDEL\\0000"))
-                    t = i;
+            int t = find_dev(DEL_DEV);
             if (t < 0)
                 return test_end(30, "a new device in the device manager");
             props_tick_disable = 1;
             show_props(t, 2);
             props_tick_disable = 0;
             cpl_load(windir);
-            if (!cpl_dev_disabled("ROOT\\W98RWDEL\\0000") || !(props_flags & 0x80))
+            if (!cpl_dev_disabled(DEL_DEV) || !(props_flags & 0x80))
                 return test_end(31, "Disable on the General page not saved");
             char st[200];
             if (strcmp(dev_status(&devs[t], st, sizeof st), T(S_DM_ST_DISABLED)))
@@ -2000,17 +1953,13 @@ static void test_tick(void)
         break;
     case 13:                    /* and remove it */
         {
-            int t = -1;
-            for (int i = 0; i < ndevs; i++)
-                if (!_stricmp(devs[i].id, "ROOT\\W98RWDEL\\0000"))
-                    t = i;
+            int t = find_dev(DEL_DEV);
             if (t < 0 || !devmgr_remove(t, 0))
                 return test_end(33, "Remove");
-            for (int i = 0; i < ndevs; i++)
-                if (!_stricmp(devs[i].id, "ROOT\\W98RWDEL\\0000"))
-                    return test_end(34, "a removed device still in the tree");
+            if (find_dev(DEL_DEV) >= 0)
+                return test_end(34, "a removed device still in the tree");
             cpl_load(windir);
-            if (cpl_dev_disabled("ROOT\\W98RWDEL\\0000"))
+            if (cpl_dev_disabled(DEL_DEV))
                 return test_end(35, "a removed device's flags left");
         }
         break;
@@ -2023,6 +1972,8 @@ static void test_tick(void)
 
 static void show_page(int p)
 {
+    static void (*const show[NPAGES])(void) = { display_page, sound_page, mouse_page, drivers_page,
+                                                lang_page, joy_page, settings_page, devmgr_page };
     if (p == page)
         return;
     for (int i = 0; i < nctl; i++)
@@ -2036,16 +1987,7 @@ static void show_page(int p)
         InvalidateRect(nav[old], NULL, FALSE);
     InvalidateRect(nav[p], NULL, FALSE);
     say("");
-    switch (p) {
-    case PG_DISPLAY: display_page(); break;
-    case PG_SOUND: sound_page(); break;
-    case PG_MOUSE: mouse_page(); break;
-    case PG_DRIVERS: drivers_page(); break;
-    case PG_LANG: lang_page(); break;
-    case PG_JOY: joy_page(); break;
-    case PG_SET: settings_page(); break;
-    case PG_DEVMGR: devmgr_page(); break;
-    }
+    show[p]();
     char t[100];
     snprintf(t, sizeof t, T(S_TITLE_PAGE), T(S_PAGE + p));
     SetWindowTextA(mainwnd, t);
@@ -2071,11 +2013,11 @@ static void command(int id)
     case PG_DRIVERS * 1000 + ID_BROWSE: drivers_read(); break;
     case PG_DRIVERS * 1000 + ID_INSTALL: drivers_install(); break;
     case PG_DRIVERS * 1000 + ID_FIND: drivers_find(); break;
-    case PG_DRIVERS * 1000 + ID_PROPS: show_props(lb_sel(ID_LIST), 0); break;
     case PG_DRIVERS * 1000 + ID_LIST:
-        if (note == LBN_DBLCLK)
-            show_props(lb_sel(ID_LIST), 0);
-        break;
+        if (note != LBN_DBLCLK)
+            break;
+        /* fall through */
+    case PG_DRIVERS * 1000 + ID_PROPS: show_props(lb_sel(ID_LIST), 0); break;
     case PG_LANG * 1000 + ID_APPLY: lang_apply(); break;
     case PG_JOY * 1000 + ID_APPLY: joy_apply(); break;
     case PG_JOY * 1000 + ID_JOYCAL: joy_calibrate(); break;

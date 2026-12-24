@@ -130,6 +130,8 @@ void cpl_set_opt(const char *name, const char *value);
 /* The index of value among the choices ('|'-separated, any case), -1 if
  * it is none of them; value 0 or "" gives the default. */
 int cpl_opt_choice(const struct cpl_opt *o, const char *value);
+/* Item i of a '|'-separated list, copied to out; 0 if there is none. */
+int cpl_list_item(const char *list, int i, char *out, int cap);
 /* Choice i's value, copied to out (cap bytes); "" if there is none. */
 void cpl_opt_value(const struct cpl_opt *o, int i, char *out, int cap);
 

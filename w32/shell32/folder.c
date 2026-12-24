@@ -45,14 +45,6 @@ struct idenum {
 static const IShellFolderVtbl folder_vt;
 static const IEnumIDListVtbl enum_vt;
 
-static void pcat(char *d, const char *s)
-{
-    unsigned l = strlen(d);
-    if (l && d[l - 1] != '\\' && l < MAX_PATH - 1)
-        d[l++] = '\\';
-    strncpy_(d + l, s, MAX_PATH - l);
-}
-
 /* the path a list relative to folder f starts from */
 static const char *base_of(const struct folder *f)
 {
@@ -148,7 +140,7 @@ static int e_one(struct idenum *e, char *name)
         if (e->find == INVALID_HANDLE_VALUE) {
             char pat[MAX_PATH];
             strncpy_(pat, e->path, sizeof pat);
-            pcat(pat, "*.*");
+            path_add(pat, "*.*");
             e->find = FindFirstFileA(pat, &fd);
             if (e->find == INVALID_HANDLE_VALUE) {
                 e->find = NULL;
@@ -159,7 +151,7 @@ static int e_one(struct idenum *e, char *name)
             e->done = 1;
             return 0;
         }
-        if (!strcmp_(fd.cFileName, ".") || !strcmp_(fd.cFileName, ".."))
+        if (is_dots(fd.cFileName))
             continue;
         if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) && !(e->flags & SHCONTF_INCLUDEHIDDEN))
             continue;
@@ -168,7 +160,7 @@ static int e_one(struct idenum *e, char *name)
             continue;
         if (e->desktop) {
             strncpy_(name, e->path, MAX_PATH);
-            pcat(name, fd.cFileName);
+            path_add(name, fd.cFileName);
         } else
             strncpy_(name, fd.cFileName, MAX_PATH);
         return 1;
@@ -269,17 +261,13 @@ static HRESULT STDMETHODCALLTYPE f_parse(IShellFolder *t, HWND h, LPBC bc, LPOLE
         strncpy_(p, a, sizeof p);
     else {
         strncpy_(p, F(t)->path, sizeof p);
-        pcat(p, a);
+        path_add(p, a);
     }
     if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES)
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     *out = pidl_of_path(p);
-    if (eaten) {
-        unsigned n = 0;
-        while (name[n])
-            n++;
-        *eaten = n;
-    }
+    if (eaten)
+        *eaten = wlen(name);
     if (attr && *attr) {
         DWORD fa = GetFileAttributesA(p);
         DWORD g = SFGAO_FILESYSTEM | SFGAO_CANCOPY | SFGAO_CANMOVE;
@@ -321,7 +309,7 @@ static HRESULT STDMETHODCALLTYPE f_bind(IShellFolder *t, LPCITEMIDLIST l, LPBC b
     *out = NULL;
     if (is_mycomp(F(t), l))
         return folder_new(MYCOMP_ITEM, r, out);
-    if (!rel_path(F(t), l, p) || !is_dir_(p))
+    if (!rel_path(F(t), l, p) || !is_dir(p))
         return E_INVALIDARG;
     return folder_new(p, r, out);
 }
@@ -338,8 +326,8 @@ static HRESULT STDMETHODCALLTYPE f_compare(IShellFolder *t, LPARAM lp, LPCITEMID
     char pa[MAX_PATH], pb[MAX_PATH];
     if (!pidl_path(a, base_of(F(t)), pa) || !pidl_path(b, base_of(F(t)), pb))
         return E_INVALIDARG;
-    int c, da = !pa[0] || path_is_drive(pa) || is_dir_(pa),    /* a drive also without a disk */
-        db = !pb[0] || path_is_drive(pb) || is_dir_(pb);
+    int c, da = !pa[0] || path_is_drive(pa) || is_dir(pa),    /* a drive also without a disk */
+        db = !pb[0] || path_is_drive(pb) || is_dir(pb);
     if (da != db)
         c = da ? -1 : 1;
     else {
@@ -363,9 +351,10 @@ static HRESULT STDMETHODCALLTYPE f_attrs(IShellFolder *t, UINT n, LPCITEMIDLIST 
     for (UINT i = 0; i < n; i++) {
         char p[MAX_PATH];
         DWORD g = 0;
-        if (rel_path(F(t), l[i], p) && path_is_drive(p))
+        int file = rel_path(F(t), l[i], p);
+        if (file && path_is_drive(p))
             g = drive_attrs(p);
-        else if (rel_path(F(t), l[i], p)) {
+        else if (file) {
             DWORD fa = GetFileAttributesA(p);
             if (fa != INVALID_FILE_ATTRIBUTES) {
                 g = SFGAO_FILESYSTEM | SFGAO_CANCOPY;
@@ -410,22 +399,10 @@ static HRESULT STDMETHODCALLTYPE f_name(IShellFolder *t, LPCITEMIDLIST l, DWORD 
             SHGetPathFromIDListA(l, p);
         else
             strncpy_(p, "Desktop", sizeof p);
-    } else if (!(flags & SHGDN_FORPARSING)) {
-        if (path_is_drive(p)) {
-            char d = p[0];
-            drive_name(&d, p, sizeof p);
-        } else {
-            const char *s = p, *n = p;
-            for (; *s; s++)
-                if (*s == '\\' && s[1])
-                    n = s + 1;
-            memmove(p, n, strlen(n) + 1);
-        }
-    } else if (flags & SHGDN_INFOLDER) {
-        const char *s = p, *n = p;
-        for (; *s; s++)
-            if (*s == '\\' && s[1])
-                n = s + 1;
+    } else if (!(flags & SHGDN_FORPARSING) && path_is_drive(p)) {
+        drive_name(p, p, sizeof p);
+    } else if (!(flags & SHGDN_FORPARSING) || (flags & SHGDN_INFOLDER)) {
+        const char *n = path_leaf(p);
         memmove(p, n, strlen(n) + 1);
     }
     out->uType = STRRET_CSTR;

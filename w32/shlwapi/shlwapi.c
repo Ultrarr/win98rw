@@ -14,12 +14,25 @@
 
 #define SEP(c) ((c) == '\\' || (c) == '/')
 
-static char up(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
-static WCHAR upw(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 32) : c; }
-/* ---------------------------------------------------------------- paths */
+static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
-EXPORT BOOL WINAPI PathIsUNCA(LPCSTR p) { return p && p[0] == '\\' && p[1] == '\\'; }
-EXPORT BOOL WINAPI PathIsUNCW(LPCWSTR p) { return p && p[0] == '\\' && p[1] == '\\'; }
+/* the functions that are the same for both kinds of string */
+#define T char
+#define U u8
+#define LEN strlen
+#define FN(name) name##A
+#include "aw.h"
+#undef T
+#undef U
+#undef LEN
+#undef FN
+#define T WCHAR
+#define U WCHAR
+#define LEN wlen
+#define FN(name) name##W
+#include "aw.h"
+
+/* ---------------------------------------------------------------- paths */
 
 EXPORT BOOL WINAPI PathIsUNCServerA(LPCSTR p)
 {
@@ -29,51 +42,6 @@ EXPORT BOOL WINAPI PathIsUNCServerA(LPCSTR p)
         if (*p == '\\')
             return FALSE;
     return TRUE;
-}
-
-EXPORT LPSTR WINAPI PathFindFileNameA(LPCSTR p)
-{
-    LPCSTR f = p;
-    for (; p && *p; p++)
-        if ((SEP(*p) || *p == ':') && p[1] && !SEP(p[1]))
-            f = p + 1;
-    return (LPSTR)f;
-}
-
-EXPORT LPWSTR WINAPI PathFindFileNameW(LPCWSTR p)
-{
-    LPCWSTR f = p;
-    for (; p && *p; p++)
-        if ((SEP(*p) || *p == ':') && p[1] && !SEP(p[1]))
-            f = p + 1;
-    return (LPWSTR)f;
-}
-
-/* the last '.' of the last component, or the terminating 0 */
-EXPORT LPSTR WINAPI PathFindExtensionA(LPCSTR p)
-{
-    LPCSTR e = NULL;
-    if (!p)
-        return NULL;
-    for (; *p; p++)
-        if (SEP(*p) || *p == ' ')
-            e = NULL;
-        else if (*p == '.')
-            e = p;
-    return (LPSTR)(e ? e : p);
-}
-
-EXPORT LPWSTR WINAPI PathFindExtensionW(LPCWSTR p)
-{
-    LPCWSTR e = NULL;
-    if (!p)
-        return NULL;
-    for (; *p; p++)
-        if (SEP(*p) || *p == ' ')
-            e = NULL;
-        else if (*p == '.')
-            e = p;
-    return (LPWSTR)(e ? e : p);
 }
 
 EXPORT BOOL WINAPI PathIsRootA(LPCSTR p)
@@ -94,40 +62,6 @@ EXPORT BOOL WINAPI PathIsRootA(LPCSTR p)
     return FALSE;
 }
 
-EXPORT BOOL WINAPI PathIsRelativeA(LPCSTR p)
-{
-    return !p || !*p || !(SEP(p[0]) || p[1] == ':');
-}
-
-EXPORT BOOL WINAPI PathIsRelativeW(LPCWSTR p)
-{
-    return !p || !*p || !(SEP(p[0]) || p[1] == ':');
-}
-
-EXPORT LPSTR WINAPI PathAddBackslashA(LPSTR p)
-{
-    unsigned n = strlen(p);
-    if (n >= MAX_PATH - 1)
-        return NULL;
-    if (n && !SEP(p[n - 1])) {
-        p[n++] = '\\';
-        p[n] = 0;
-    }
-    return p + n;
-}
-
-EXPORT LPWSTR WINAPI PathAddBackslashW(LPWSTR p)
-{
-    unsigned n = wlen(p);
-    if (n >= MAX_PATH - 1)
-        return NULL;
-    if (n && !SEP(p[n - 1])) {
-        p[n++] = '\\';
-        p[n] = 0;
-    }
-    return p + n;
-}
-
 EXPORT LPSTR WINAPI PathRemoveBackslashA(LPSTR p)
 {
     unsigned n = p ? strlen(p) : 0;
@@ -136,57 +70,6 @@ EXPORT LPSTR WINAPI PathRemoveBackslashA(LPSTR p)
     if (SEP(p[n - 1]) && !PathIsRootA(p))
         p[--n] = 0;
     return p + (n ? n - 1 : 0);
-}
-
-/* cut the last component (and its separator, unless that is the root's) */
-EXPORT BOOL WINAPI PathRemoveFileSpecA(LPSTR p)
-{
-    char *cut = NULL, *s = p;
-    if (!p || !*p)
-        return FALSE;
-    if (p[0] && p[1] == ':')
-        s = p + 2;
-    else if (PathIsUNCA(p))
-        s = p + 2;
-    for (char *q = s; *q; q++)
-        if (SEP(*q))
-            cut = q;
-    if (!cut) {
-        if (*s) {
-            *s = 0;
-            return TRUE;
-        }
-        return FALSE;
-    }
-    if (cut == s || (cut == p + 1 && SEP(p[0])))        /* "\x", "C:\x" */
-        cut[1] = 0;
-    else
-        *cut = 0;
-    return TRUE;
-}
-
-EXPORT BOOL WINAPI PathRemoveFileSpecW(LPWSTR p)
-{
-    WCHAR *cut = NULL, *s = p;
-    if (!p || !*p)
-        return FALSE;
-    if (p[1] == ':' || (p[0] == '\\' && p[1] == '\\'))
-        s = p + 2;
-    for (WCHAR *q = s; *q; q++)
-        if (SEP(*q))
-            cut = q;
-    if (!cut) {
-        if (*s) {
-            *s = 0;
-            return TRUE;
-        }
-        return FALSE;
-    }
-    if (cut == s)
-        cut[1] = 0;
-    else
-        *cut = 0;
-    return TRUE;
 }
 
 EXPORT void WINAPI PathStripPathA(LPSTR p)
@@ -450,14 +333,6 @@ EXPORT BOOL WINAPI PathCompactPathExA(LPSTR out, LPCSTR p, UINT max, DWORD flags
 
 /* -------------------------------------------------------------- strings */
 
-EXPORT LPSTR WINAPI StrChrA(LPCSTR s, WORD c)
-{
-    for (; s && *s; s++)
-        if ((u8)*s == (c & 0xFF))
-            return (LPSTR)s;
-    return NULL;
-}
-
 EXPORT LPSTR WINAPI StrChrIA(LPCSTR s, WORD c)
 {
     for (; s && *s; s++)
@@ -466,53 +341,11 @@ EXPORT LPSTR WINAPI StrChrIA(LPCSTR s, WORD c)
     return NULL;
 }
 
-EXPORT LPWSTR WINAPI StrChrW(LPCWSTR s, WCHAR c)
-{
-    for (; s && *s; s++)
-        if (*s == c)
-            return (LPWSTR)s;
-    return NULL;
-}
-
-EXPORT LPSTR WINAPI StrRChrA(LPCSTR s, LPCSTR end, WORD c)
-{
-    LPCSTR r = NULL;
-    for (; s && *s && (!end || s < end); s++)
-        if ((u8)*s == (c & 0xFF))
-            r = s;
-    return (LPSTR)r;
-}
-
-EXPORT LPWSTR WINAPI StrRChrW(LPCWSTR s, LPCWSTR end, WCHAR c)
-{
-    LPCWSTR r = NULL;
-    for (; s && *s && (!end || s < end); s++)
-        if (*s == c)
-            r = s;
-    return (LPWSTR)r;
-}
-
 EXPORT int WINAPI StrCmpNA(LPCSTR a, LPCSTR b, int n)
 {
     for (; n > 0; n--, a++, b++)
         if (*a != *b || !*a)
             return (u8)*a - (u8)*b;
-    return 0;
-}
-
-EXPORT int WINAPI StrCmpNIA(LPCSTR a, LPCSTR b, int n)
-{
-    for (; n > 0; n--, a++, b++)
-        if (up(*a) != up(*b) || !*a)
-            return (u8)up(*a) - (u8)up(*b);
-    return 0;
-}
-
-EXPORT int WINAPI StrCmpNIW(LPCWSTR a, LPCWSTR b, int n)
-{
-    for (; n > 0; n--, a++, b++)
-        if (upw(*a) != upw(*b) || !*a)
-            return upw(*a) - upw(*b);
     return 0;
 }
 
@@ -531,24 +364,6 @@ EXPORT LPSTR WINAPI StrStrA(LPCSTR s, LPCSTR f)
     for (; s && *s; s++)
         if (!StrCmpNA(s, f, (int)n))
             return (LPSTR)s;
-    return NULL;
-}
-
-EXPORT LPSTR WINAPI StrStrIA(LPCSTR s, LPCSTR f)
-{
-    unsigned n = f ? strlen(f) : 0;
-    for (; s && *s; s++)
-        if (!StrCmpNIA(s, f, (int)n))
-            return (LPSTR)s;
-    return NULL;
-}
-
-EXPORT LPWSTR WINAPI StrStrIW(LPCWSTR s, LPCWSTR f)
-{
-    unsigned n = f ? wlen(f) : 0;
-    for (; s && *s; s++)
-        if (!StrCmpNIW(s, f, (int)n))
-            return (LPWSTR)s;
     return NULL;
 }
 
@@ -571,32 +386,6 @@ EXPORT LPWSTR WINAPI StrCatW(LPWSTR d, LPCWSTR s)
     return d;
 }
 
-EXPORT LPSTR WINAPI StrDupA(LPCSTR s)
-{
-    unsigned n = s ? strlen(s) + 1 : 1;
-    LPSTR d = (LPSTR)LocalAlloc(LMEM_FIXED, n);
-    if (d) {
-        if (s)
-            memcpy(d, s, n);
-        else
-            d[0] = 0;
-    }
-    return d;
-}
-
-EXPORT LPWSTR WINAPI StrDupW(LPCWSTR s)
-{
-    unsigned n = s ? wlen(s) + 1 : 1;
-    LPWSTR d = (LPWSTR)LocalAlloc(LMEM_FIXED, n * 2);
-    if (d) {
-        if (s)
-            memcpy(d, s, n * 2);
-        else
-            d[0] = 0;
-    }
-    return d;
-}
-
 /* decimal, or hex after "0x" with STIF_SUPPORT_HEX (1) */
 EXPORT BOOL WINAPI StrToIntExA(LPCSTR s, DWORD flags, int *out)
 {
@@ -608,15 +397,8 @@ EXPORT BOOL WINAPI StrToIntExA(LPCSTR s, DWORD flags, int *out)
     if (*s == '-' || *s == '+')
         neg = *s++ == '-';
     if ((flags & 1) && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-        for (s += 2;; s++, any = 1) {
-            char c = up(*s);
-            if (c >= '0' && c <= '9')
-                v = v * 16 + c - '0';
-            else if (c >= 'A' && c <= 'F')
-                v = v * 16 + c - 'A' + 10;
-            else
-                break;
-        }
+        for (s += 2; hexval(*s) >= 0; s++, any = 1)
+            v = v * 16 + hexval(*s);
     } else
         for (; *s >= '0' && *s <= '9'; s++, any = 1)
             v = v * 10 + *s - '0';

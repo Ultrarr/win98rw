@@ -15,6 +15,31 @@ int inf_ieq(const char *a, const char *b)
     return !*a && !*b;
 }
 
+int inf_ieqn(const char *a, const char *b, size_t n)
+{
+    for (; n; a++, b++, n--) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+            return 0;
+        if (!*a)
+            break;
+    }
+    return 1;
+}
+
+void inf_upper(char *s)
+{
+    for (; *s; s++)
+        *s = (char)toupper((unsigned char)*s);
+}
+
+size_t inf_dir_len(const char *path)
+{
+    size_t n = strlen(path);
+    while (n && path[n - 1] != '\\' && path[n - 1] != '/')
+        n--;
+    return !n && path[0] && path[1] == ':' ? 2 : n;
+}
+
 static char *dupn(const char *s, size_t n)
 {
     char *p = malloc(n + 1);
@@ -90,13 +115,8 @@ struct strtab { int n; char **k, **v; };
 static const char *lookup(struct strtab *t, const char *k, size_t kn)
 {
     for (int i = 0; i < t->n; i++)
-        if (strlen(t->k[i]) == kn) {
-            size_t j = 0;
-            while (j < kn && tolower((unsigned char)t->k[i][j]) == tolower((unsigned char)k[j]))
-                j++;
-            if (j == kn)
-                return t->v[i];
-        }
+        if (strlen(t->k[i]) == kn && inf_ieqn(t->k[i], k, kn))
+            return t->v[i];
     return 0;
 }
 
@@ -108,12 +128,11 @@ static char *subst(const char *s, struct strtab *t, inf_dirid_fn dirid, void *ct
     char *o = malloc(cap);
     int q = 0;
     while (*s) {
-        const char *add = 0;
-        size_t an = 0;
-        char c[1];
+        const char *add = s;            /* what goes out, the character itself */
+        size_t an = 1;
         if (*s == '"') {
             if (q && s[1] == '"') {
-                c[0] = '"'; add = c; an = 1; s += 2;
+                s += 2;
             } else {
                 q ^= 1; s++;
                 continue;
@@ -121,29 +140,25 @@ static char *subst(const char *s, struct strtab *t, inf_dirid_fn dirid, void *ct
         } else if (*s == '%') {
             const char *e = strchr(s + 1, '%');
             if (e == s + 1) {
-                c[0] = '%'; add = c; an = 1; s += 2;
+                s += 2;
             } else if (e) {
                 size_t kn = (size_t)(e - s - 1);
                 int digits = 1;
                 for (size_t i = 0; i < kn; i++)
                     if (!isdigit((unsigned char)s[1 + i]))
                         digits = 0;
-                if (digits && dirid) {
-                    add = dirid(atoi(s + 1), ctx);
-                } else
-                    add = lookup(t, s + 1, kn);
-                if (add) {
+                add = digits && dirid ? dirid(atoi(s + 1), ctx) : lookup(t, s + 1, kn);
+                if (add)
                     an = strlen(add);
-                    s = e + 1;
-                } else {        /* unknown: keep the text */
-                    add = s; an = kn + 2; s = e + 1;
+                else {                  /* unknown: keep the text */
+                    add = s;
+                    an = kn + 2;
                 }
-            } else {
-                add = s; an = 1; s++;
-            }
-        } else {
-            add = s; an = 1; s++;
-        }
+                s = e + 1;
+            } else
+                s++;
+        } else
+            s++;
         if (n + an + 1 > cap) {
             cap = (n + an + 1) * 2;
             o = realloc(o, cap);
@@ -155,12 +170,12 @@ static char *subst(const char *s, struct strtab *t, inf_dirid_fn dirid, void *ct
     return o;
 }
 
-static char *read_all(const char *path, size_t *len)
+char *drv_read_file(const char *path, unsigned long *len)
 {
     FILE *f = fopen(path, "rb");
     if (!f)
         return 0;
-    size_t cap = 4096, n = 0;
+    unsigned long cap = 4096, n = 0;
     char *b = malloc(cap + 1);
     for (;;) {
         if (n == cap) {
@@ -180,8 +195,8 @@ static char *read_all(const char *path, size_t *len)
 
 struct inf *inf_load(const char *path, inf_dirid_fn dirid, void *ctx)
 {
-    size_t len;
-    char *text = read_all(path, &len);
+    unsigned long len;
+    char *text = drv_read_file(path, &len);
     if (!text)
         return 0;
     struct rawsect *rs = 0;
@@ -278,12 +293,7 @@ struct inf *inf_load(const char *path, inf_dirid_fn dirid, void *ctx)
     inf->n = nrs;
     inf->s = calloc((size_t)(nrs ? nrs : 1), sizeof *inf->s);
     inf->path = strdup(path);
-    const char *sl = strrchr(path, '\\'), *sl2 = strrchr(path, '/');
-    if (sl2 > sl)
-        sl = sl2;
-    if (!sl && path[0] && path[1] == ':')
-        sl = path + 1;
-    inf->dir = sl ? dupn(path, (size_t)(sl - path + 1)) : strdup("");
+    inf->dir = dupn(path, inf_dir_len(path));
     for (int j = 0; j < nrs; j++) {
         struct inf_sect *s = &inf->s[j];
         s->name = rs[j].name;

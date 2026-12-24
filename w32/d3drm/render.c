@@ -21,13 +21,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "d3drm_private.h"
 
+/* an indexed triangle list and what it looks like */
 struct rm_batch
 {
     D3DVERTEX *v;
     WORD *idx;
     DWORD nv, ni;
     D3DCOLOR color;
-    IDirect3DRMMaterial2 *material;     /* no references: the builder holds them */
+    IDirect3DRMMaterial2 *material;     /* no references: the visual holds them */
     IDirect3DRMTexture3 *texture;
 };
 
@@ -77,14 +78,7 @@ struct rm_light
 static void scene_states(struct d3drm_device *dev, const struct rm_scene *b);
 static void frame_lights(const struct rm_scene *b, const struct d3drm_frame *frame);
 
-static const struct d3drm_matrix ident =
-{
-    1.0f, 0.0f, 0.0f, 0.0f,
-    0.0f, 1.0f, 0.0f, 0.0f,
-    0.0f, 0.0f, 1.0f, 0.0f,
-    0.0f, 0.0f, 0.0f, 1.0f,
-};
-
+/* any two 4x4 matrices; those of frames: d3drm_matrix_multiply_affine */
 static void mat_mul(struct d3drm_matrix *d, const struct d3drm_matrix *a, const struct d3drm_matrix *b)
 {
     const float *x = &a->_11, *y = &b->_11;
@@ -104,16 +98,18 @@ static void colorvalue(D3DCOLORVALUE *d, D3DCOLOR c)
     d->a = RGBA_GETALPHA(c) / 255.0f;
 }
 
+static void rgbvalue(D3DCOLORVALUE *d, const struct color_rgb *c)
+{
+    d->r = c->r;
+    d->g = c->g;
+    d->b = c->b;
+}
+
 static DWORD f2dw(float f)
 {
     union { float f; DWORD d; } u;
     u.f = f;
     return u.d;
-}
-
-static BOOL grow(void **p, SIZE_T *size, SIZE_T n, SIZE_T elem)
-{
-    return d3drm_array_reserve(p, size, n, elem);
 }
 
 /* ---------------------------------------------------------- the device */
@@ -222,124 +218,136 @@ void d3drm_texture_release_surface(struct d3drm_texture *texture)
     texture->rdev = NULL;
 }
 
-static int mask_shift(ULONG m)
+/* one colour of the pixels of an RGB image: value[(v & mask) >> shift]
+ * is its 8 bits in the pixel v */
+struct channel
 {
-    int s = 0;
-    if (!m)
-        return 0;
-    while (!(m & 1))
-    {
-        m >>= 1;
-        s++;
-    }
-    return s;
-}
+    ULONG mask;
+    int shift;
+    BYTE value[256];
+};
 
-static BYTE mask_get(ULONG v, ULONG m)
+static void channel_init(struct channel *c, ULONG mask)
 {
-    int s = mask_shift(m), bits = 0;
-    ULONG t;
-    if (!m)
-        return 0;
-    for (t = m >> s; t & 1; t >>= 1)
+    int bits = 0, i;
+    ULONG m = mask;
+
+    memset(c, 0, sizeof(*c));
+    if (!mask)
+        return;
+    for (; !(m & 1); m >>= 1)
+        c->shift++;
+    for (; m & 1; m >>= 1)
         bits++;
-    v = (v & m) >> s;
-    return bits >= 8 ? (BYTE)(v >> (bits - 8)) : (BYTE)(v * 255 / ((1u << bits) - 1));
+    if (bits > 8)
+        c->shift += bits - 8, bits = 8;
+    c->mask = ((1u << bits) - 1) << c->shift;
+    for (i = 0; i < 1 << bits; ++i)
+        c->value[i] = i * 255 / ((1 << bits) - 1);
 }
 
-/* the texel of an image at x, y as 0x00RRGGBB */
-static DWORD image_texel(const D3DRMIMAGE *im, int x, int y)
+/* the pixel x of a row of an image: a colour or a palette index */
+static ULONG image_pixel(const BYTE *row, int x, int depth)
 {
-    const BYTE *row = (const BYTE *)im->buffer1 + y * im->bytes_per_line;
-    ULONG v;
+    switch (depth)
+    {
+        case 1: return row[x >> 3] >> (7 - (x & 7)) & 1;
+        case 2: return row[x >> 2] >> (6 - 2 * (x & 3)) & 3;
+        case 4: return row[x >> 1] >> (x & 1 ? 0 : 4) & 15;
+        case 8: return row[x];
+        case 16: return ((const WORD *)row)[x];
+        case 24: return row[x * 3] | row[x * 3 + 1] << 8 | row[x * 3 + 2] << 16;
+        default: return ((const DWORD *)row)[x];
+    }
+}
+
+/* the image as 0x00RRGGBB at bits */
+static void image_convert(const D3DRMIMAGE *im, BYTE *bits, LONG pitch)
+{
+    const BYTE *row = im->buffer1;
+    struct channel r, g, b;
+    int x, y;
+
     if (im->rgb)
     {
-        switch (im->depth)
-        {
-            case 8: v = row[x]; break;
-            case 16: v = ((const WORD *)row)[x]; break;
-            case 24: v = row[x * 3] | row[x * 3 + 1] << 8 | row[x * 3 + 2] << 16; break;
-            default: v = ((const DWORD *)row)[x]; break;
-        }
-        return (DWORD)mask_get(v, im->red_mask) << 16 | (DWORD)mask_get(v, im->green_mask) << 8
-                | mask_get(v, im->blue_mask);
+        channel_init(&r, im->red_mask);
+        channel_init(&g, im->green_mask);
+        channel_init(&b, im->blue_mask);
     }
-    switch (im->depth)
+    for (y = 0; y < im->height; ++y, row += im->bytes_per_line, bits += pitch)
     {
-        case 1: v = row[x >> 3] >> (7 - (x & 7)) & 1; break;
-        case 2: v = row[x >> 2] >> (6 - 2 * (x & 3)) & 3; break;
-        case 4: v = row[x >> 1] >> (x & 1 ? 0 : 4) & 15; break;
-        case 16: v = ((const WORD *)row)[x]; break;
-        default: v = row[x]; break;
+        DWORD *d = (DWORD *)bits;
+        for (x = 0; x < im->width; ++x)
+        {
+            ULONG v = image_pixel(row, x, im->depth);
+            if (im->rgb)
+                d[x] = r.value[(v & r.mask) >> r.shift] << 16 | g.value[(v & g.mask) >> g.shift] << 8
+                        | b.value[(v & b.mask) >> b.shift];
+            else if (im->palette && (int)v < im->palette_size)
+                d[x] = im->palette[v].red << 16 | im->palette[v].green << 8 | im->palette[v].blue;
+            else
+                d[x] = 0;
+        }
     }
-    if (!im->palette || (int)v >= im->palette_size)
-        return 0;
-    return (DWORD)im->palette[v].red << 16 | (DWORD)im->palette[v].green << 8 | im->palette[v].blue;
 }
 
-/* a texture surface in the device's DirectDraw, made from the image
- * (32-bit X888 in system memory: the rasterizer converts every format to
- * 32 bits anyway, so this keeps all the colour the image has) */
-static D3DTEXTUREHANDLE texture_handle(struct d3drm_device *dev, IDirect3DRMTexture3 *iface)
+/* a texture surface with the picture of an image: 32-bit X888 in system
+ * memory (the rasterizer converts every format to 32 bits anyway, so this
+ * keeps all the colour the image has) */
+static IDirectDrawSurface *image_surface(struct d3drm_device *dev, const struct d3drm_texture *tex)
 {
-    struct d3drm_texture *tex = d3drm_texture_from((IUnknown *)iface);
-    IDirect3DTexture2 *t2;
-    IDirectDrawSurface *surf = NULL;
+    const D3DRMIMAGE *im = tex->image;
+    IDirectDrawSurface *surf;
     DDSURFACEDESC sd;
+
+    if (!im || !im->buffer1 || im->width <= 0 || im->height <= 0)
+        return NULL;
+    memset(&sd, 0, sizeof(sd));
+    sd.dwSize = sizeof(sd);
+    sd.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    sd.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
+    sd.dwWidth = im->width;
+    sd.dwHeight = im->height;
+    sd.ddpfPixelFormat.dwSize = sizeof(sd.ddpfPixelFormat);
+    sd.ddpfPixelFormat.dwFlags = DDPF_RGB;
+    sd.ddpfPixelFormat.dwRGBBitCount = 32;
+    sd.ddpfPixelFormat.dwRBitMask = 0xff0000;
+    sd.ddpfPixelFormat.dwGBitMask = 0x00ff00;
+    sd.ddpfPixelFormat.dwBBitMask = 0x0000ff;
+    if (FAILED(IDirectDraw_CreateSurface(dev->ddraw, &sd, &surf, NULL)))
+        return NULL;
+    memset(&sd, 0, sizeof(sd));
+    sd.dwSize = sizeof(sd);
+    if (FAILED(IDirectDrawSurface_Lock(surf, NULL, &sd, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL)))
+    {
+        IDirectDrawSurface_Release(surf);
+        return NULL;
+    }
+    image_convert(im, sd.lpSurface, sd.lPitch);
+    IDirectDrawSurface_Unlock(surf, NULL);
+    if (tex->transparency)
+    {
+        DDCOLORKEY key;
+        key.dwColorSpaceLowValue = key.dwColorSpaceHighValue = tex->transparent_color & 0xffffff;
+        IDirectDrawSurface_SetColorKey(surf, DDCKEY_SRCBLT, &key);
+    }
+    return surf;
+}
+
+/* the texture's handle on the device, its surface made when needed */
+static D3DTEXTUREHANDLE texture_handle(struct d3drm_device *dev, struct d3drm_texture *tex)
+{
+    IDirect3DTexture2 *t2;
+    IDirectDrawSurface *surf;
     D3DTEXTUREHANDLE h = 0;
 
-    if (!tex)
-        return 0;
     if (tex->rdev == dev && tex->rhandle)
         return tex->rhandle;
     d3drm_texture_release_surface(tex);
 
-    if (tex->surface)
-    {
-        /* made from a surface: use it as it is */
-        surf = tex->surface;
+    if ((surf = tex->surface))          /* made from a surface: use it as it is */
         IDirectDrawSurface_AddRef(surf);
-    }
-    else if (tex->image && tex->image->buffer1 && tex->image->width > 0 && tex->image->height > 0)
-    {
-        const D3DRMIMAGE *im = tex->image;
-        int x, y;
-        memset(&sd, 0, sizeof(sd));
-        sd.dwSize = sizeof(sd);
-        sd.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
-        sd.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
-        sd.dwWidth = im->width;
-        sd.dwHeight = im->height;
-        sd.ddpfPixelFormat.dwSize = sizeof(sd.ddpfPixelFormat);
-        sd.ddpfPixelFormat.dwFlags = DDPF_RGB;
-        sd.ddpfPixelFormat.dwRGBBitCount = 32;
-        sd.ddpfPixelFormat.dwRBitMask = 0xff0000;
-        sd.ddpfPixelFormat.dwGBitMask = 0x00ff00;
-        sd.ddpfPixelFormat.dwBBitMask = 0x0000ff;
-        if (FAILED(IDirectDraw_CreateSurface(dev->ddraw, &sd, &surf, NULL)))
-            return 0;
-        memset(&sd, 0, sizeof(sd));
-        sd.dwSize = sizeof(sd);
-        if (FAILED(IDirectDrawSurface_Lock(surf, NULL, &sd, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL)))
-        {
-            IDirectDrawSurface_Release(surf);
-            return 0;
-        }
-        for (y = 0; y < im->height; ++y)
-        {
-            DWORD *d = (DWORD *)((BYTE *)sd.lpSurface + y * sd.lPitch);
-            for (x = 0; x < im->width; ++x)
-                d[x] = image_texel(im, x, y);
-        }
-        IDirectDrawSurface_Unlock(surf, NULL);
-        if (tex->transparency)
-        {
-            DDCOLORKEY key;
-            key.dwColorSpaceLowValue = key.dwColorSpaceHighValue = tex->transparent_color & 0xffffff;
-            IDirectDrawSurface_SetColorKey(surf, DDCKEY_SRCBLT, &key);
-        }
-    }
-    if (!surf)
+    else if (!(surf = image_surface(dev, tex)))
         return 0;
     if (SUCCEEDED(IDirectDrawSurface_QueryInterface(surf, &IID_IDirect3DTexture2, (void **)&t2)))
     {
@@ -360,27 +368,31 @@ static D3DTEXTUREHANDLE texture_handle(struct d3drm_device *dev, IDirect3DRMText
 
 /* ------------------------------------------------------------ batches */
 
+static void batch_free(struct rm_batch *b)
+{
+    free(b->v);
+    free(b->idx);
+}
+
 void d3drm_mesh_builder_free_cache(struct d3drm_mesh_builder *mb)
 {
     unsigned i;
     if (!mb->cache)
         return;
     for (i = 0; i < mb->cache->nb; ++i)
-    {
-        free(mb->cache->b[i].v);
-        free(mb->cache->b[i].idx);
-    }
+        batch_free(&mb->cache->b[i]);
     free(mb->cache->b);
     free(mb->cache);
     mb->cache = NULL;
 }
 
-/* the faces of one material as an indexed triangle list; a vertex is
- * shared by the faces that use it with the same normal */
+/* the faces of the material k (-1: all) as an indexed triangle list in b,
+ * which is empty; a vertex is shared by the faces that use it with the
+ * same normal */
 static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k)
 {
     const DWORD *p = mb->pFaceData, *end = p + mb->face_data_size;
-    DWORD *slot, *slot_n, nf, i, j, maxv = 0, maxi = 0;
+    DWORD *slot, *slot_n, nf, i, j;
     SIZE_T vsize = 0, isize = 0;
 
     if (!(slot = malloc((mb->nb_vertices + 1) * 2 * sizeof(DWORD))))
@@ -388,15 +400,12 @@ static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k
     slot_n = slot + mb->nb_vertices + 1;
     for (i = 0; i < mb->nb_vertices; ++i)
         slot[i] = ~0u;
-    b->v = NULL;
-    b->idx = NULL;
-    b->nv = b->ni = 0;
     for (nf = 0; p && p < end && *p; ++nf)
     {
         DWORD n = *p++, first = 0, prev = 0;
         if (p + 2 * n > end)
             break;
-        if (k >= 0 && mb->material_indices && nf < mb->nb_faces && (int)mb->material_indices[nf] != k)
+        if (k >= 0 && nf < mb->nb_faces && (int)mb->material_indices[nf] != k)
         {
             p += 2 * n;
             continue;
@@ -411,7 +420,7 @@ static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k
             else
             {
                 D3DVERTEX *v;
-                if (!grow((void **)&b->v, &vsize, b->nv + 1, sizeof(*b->v)) || b->nv >= 0xffff)
+                if (!RM_RESERVE(b->v, vsize, b->nv + 1) || b->nv >= 0xffff)
                     goto fail;
                 v = &b->v[b->nv];
                 v->x = mb->vertices[vi].x;
@@ -440,7 +449,7 @@ static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k
                 first = out;
             else if (j >= 2)
             {
-                if (!grow((void **)&b->idx, &isize, b->ni + 3, sizeof(*b->idx)))
+                if (!RM_RESERVE(b->idx, isize, b->ni + 3))
                     goto fail;
                 b->idx[b->ni++] = (WORD)first;
                 b->idx[b->ni++] = (WORD)prev;
@@ -449,31 +458,25 @@ static BOOL batch_build(struct d3drm_mesh_builder *mb, struct rm_batch *b, int k
             prev = out;
         }
     }
-    (void)maxv;
-    (void)maxi;
     free(slot);
     return TRUE;
 fail:
     free(slot);
-    free(b->v);
-    free(b->idx);
-    b->v = NULL;
-    b->idx = NULL;
-    b->nv = b->ni = 0;
+    batch_free(b);
     return FALSE;
 }
 
 static struct rm_cache *builder_cache(struct d3drm_mesh_builder *mb)
 {
+    BOOL by_material = mb->nb_materials && mb->material_indices;
+    unsigned i, n = by_material ? mb->nb_materials : 1;
     struct rm_cache *c;
-    unsigned i, n;
 
     if (mb->cache && mb->cache->version == mb->version)
         return mb->cache;
     d3drm_mesh_builder_free_cache(mb);
     if (!(c = calloc(1, sizeof(*c))))
         return NULL;
-    n = mb->nb_materials && mb->material_indices ? mb->nb_materials : 1;
     if (!(c->b = calloc(n, sizeof(*c->b))))
     {
         free(c);
@@ -481,33 +484,61 @@ static struct rm_cache *builder_cache(struct d3drm_mesh_builder *mb)
     }
     for (i = 0; i < n; ++i)
     {
-        struct rm_batch *b = &c->b[c->nb];
-        int k = n > 1 || (mb->nb_materials && mb->material_indices) ? (int)i : -1;
-        if (!batch_build(mb, b, k))
-            continue;
-        if (!b->ni)
+        struct rm_batch b = { NULL, NULL, 0, 0, mb->color, mb->material, mb->texture };
+        if (by_material)
         {
-            free(b->v);
-            free(b->idx);
+            b.color = mb->materials[i].color;
+            b.material = mb->materials[i].material;
+            b.texture = mb->materials[i].texture;
+        }
+        if (!batch_build(mb, &b, by_material ? (int)i : -1))
             continue;
-        }
-        if (k >= 0)
-        {
-            b->color = mb->materials[i].color;
-            b->material = mb->materials[i].material;
-            b->texture = mb->materials[i].texture;
-        }
+        if (b.ni)
+            c->b[c->nb++] = b;
         else
-        {
-            b->color = mb->color;
-            b->material = mb->material;
-            b->texture = mb->texture;
-        }
-        c->nb++;
+            batch_free(&b);
     }
     c->version = mb->version;
     mb->cache = c;
     return c;
+}
+
+/* a group of a mesh as a batch in the device's buffers; FALSE when it has
+ * nothing to draw */
+static BOOL group_batch(struct d3drm_device *dev, const struct mesh_group *grp, struct rm_batch *b)
+{
+    const unsigned *f = grp->face_data, *end = f + grp->face_data_size;
+    DWORD ni = 0, i, n;
+
+    if (!grp->nb_vertices || !grp->vertices || !f || !RM_RESERVE(dev->vbuf, dev->vbuf_size, grp->nb_vertices))
+        return FALSE;
+    /* a D3DRMVERTEX is a D3DVERTEX with a colour after it */
+    for (i = 0; i < grp->nb_vertices; ++i)
+        memcpy(&dev->vbuf[i], &grp->vertices[i], sizeof(*dev->vbuf));
+    for (; f < end; f += n)
+    {
+        n = grp->vertex_per_face ? grp->vertex_per_face : *f++;
+        if (!n || f + n > end)
+            break;
+        if (!RM_RESERVE(dev->ibuf, dev->ibuf_size, ni + 3 * n))
+            return FALSE;
+        for (i = 2; i < n; ++i)
+        {
+            if (f[0] >= grp->nb_vertices || f[i - 1] >= grp->nb_vertices || f[i] >= grp->nb_vertices)
+                continue;
+            dev->ibuf[ni++] = (WORD)f[0];
+            dev->ibuf[ni++] = (WORD)f[i - 1];
+            dev->ibuf[ni++] = (WORD)f[i];
+        }
+    }
+    b->v = dev->vbuf;
+    b->idx = dev->ibuf;
+    b->nv = grp->nb_vertices;
+    b->ni = ni;
+    b->color = grp->color;
+    b->material = grp->material;
+    b->texture = grp->texture;
+    return ni != 0;
 }
 
 /* ------------------------------------------------------------ drawing */
@@ -525,39 +556,33 @@ static DWORD quality_min(DWORD a, DWORD b)
     return shade | light | fill;
 }
 
-static void draw_batch(const struct rm_ctx *ctx, DWORD quality, const D3DVERTEX *v, DWORD nv, const WORD *idx,
-        DWORD ni, D3DCOLOR color, IDirect3DRMMaterial2 *material, IDirect3DRMTexture3 *texture,
-        const D3DCOLOR *vcolors, BOOL perspective)
+static void draw_batch(const struct rm_ctx *ctx, DWORD quality, const struct rm_batch *b, BOOL perspective)
 {
     struct d3drm_device *dev = ctx->dev;
-    struct d3drm_material *m;
-    struct d3drm_texture *tex;
-    D3DTEXTUREHANDLE th = 0;
+    struct d3drm_material *m = d3drm_material_from((IUnknown *)b->material);
+    struct d3drm_texture *tex = d3drm_texture_from((IUnknown *)b->texture), *over;
+    D3DTEXTUREHANDLE th;
+    D3DCOLOR color = b->color;
     D3DMATERIAL mat;
-    BOOL lit, alpha;
-    DWORD fill;
+    BOOL alpha;
+    DWORD fill, i;
 
-    if (!nv || !ni)
-        return;
     if (ctx->mode == D3DRMMATERIAL_FROMFRAME)
     {
         color = ctx->color;
-        material = ctx->material;
-        if (ctx->texture)
-            texture = ctx->texture;
+        m = d3drm_material_from((IUnknown *)ctx->material);
+        if ((over = d3drm_texture_from((IUnknown *)ctx->texture)))
+            tex = over;
     }
     quality = quality_min(quality, ctx->quality);
-    lit = (quality & D3DRMLIGHT_MASK) == D3DRMLIGHT_ON;
     fill = quality & D3DRMFILL_MASK;
 
     set_rs(dev, D3DRENDERSTATE_SHADEMODE, (quality & D3DRMSHADE_MASK) == D3DRMSHADE_FLAT ? D3DSHADE_FLAT : D3DSHADE_GOURAUD);
     set_rs(dev, D3DRENDERSTATE_FILLMODE, fill == D3DRMFILL_POINTS ? D3DFILL_POINT
             : fill == D3DRMFILL_WIREFRAME ? D3DFILL_WIREFRAME : D3DFILL_SOLID);
-    if (texture)
-        th = texture_handle(dev, texture);
+    th = tex ? texture_handle(dev, tex) : 0;
     set_rs(dev, D3DRENDERSTATE_TEXTUREHANDLE, th);
-    tex = th ? d3drm_texture_from((IUnknown *)texture) : NULL;
-    set_rs(dev, D3DRENDERSTATE_COLORKEYENABLE, tex && tex->transparency);
+    set_rs(dev, D3DRENDERSTATE_COLORKEYENABLE, th && tex->transparency);
     set_rs(dev, D3DRENDERSTATE_TEXTUREPERSPECTIVE, perspective);
     alpha = RGBA_GETALPHA(color) < 255;
     set_rs(dev, D3DRENDERSTATE_ALPHABLENDENABLE, alpha);
@@ -567,261 +592,181 @@ static void draw_batch(const struct rm_ctx *ctx, DWORD quality, const D3DVERTEX 
         set_rs(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_INVSRCALPHA);
     }
 
-    if (lit && !vcolors)
+    if ((quality & D3DRMLIGHT_MASK) == D3DRMLIGHT_ON)
     {
         memset(&mat, 0, sizeof(mat));
         mat.dwSize = sizeof(mat);
         colorvalue(&mat.diffuse, color);
         mat.ambient = mat.diffuse;
-        if ((m = d3drm_material_from((IUnknown *)material)))
+        if (m)
         {
-            mat.specular.r = m->specular.r;
-            mat.specular.g = m->specular.g;
-            mat.specular.b = m->specular.b;
+            rgbvalue(&mat.specular, &m->specular);
+            rgbvalue(&mat.emissive, &m->emissive);
             mat.power = m->power;
-            mat.emissive.r = m->emissive.r;
-            mat.emissive.g = m->emissive.g;
-            mat.emissive.b = m->emissive.b;
         }
         IDirect3DMaterial2_SetMaterial(dev->mat, &mat);
         IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_MATERIAL, dev->hmat);
         set_rs(dev, D3DRENDERSTATE_SPECULARENABLE, m && m->power > 0.0f);
-        IDirect3DDevice2_DrawIndexedPrimitive(dev->dev2, D3DPT_TRIANGLELIST, D3DVT_VERTEX, (void *)v, nv,
-                (WORD *)idx, ni, D3DDP_WAIT);
+        IDirect3DDevice2_DrawIndexedPrimitive(dev->dev2, D3DPT_TRIANGLELIST, D3DVT_VERTEX, b->v, b->nv,
+                b->idx, b->ni, D3DDP_WAIT);
     }
     else
     {
-        /* unlit (or coloured by vertex): the colour as it is */
-        DWORD i;
-        if (!grow((void **)&dev->lvbuf, &dev->lvbuf_size, nv, sizeof(*dev->lvbuf)))
+        /* unlit: the colour as it is */
+        if (!RM_RESERVE(dev->lvbuf, dev->lvbuf_size, b->nv))
             return;
-        for (i = 0; i < nv; ++i)
+        for (i = 0; i < b->nv; ++i)
         {
             D3DLVERTEX *l = &dev->lvbuf[i];
-            l->x = v[i].x;
-            l->y = v[i].y;
-            l->z = v[i].z;
+            l->x = b->v[i].x;
+            l->y = b->v[i].y;
+            l->z = b->v[i].z;
             l->dwReserved = 0;
-            l->color = vcolors ? vcolors[i] : color;
+            l->color = color;
             l->specular = 0;
-            l->tu = v[i].tu;
-            l->tv = v[i].tv;
+            l->tu = b->v[i].tu;
+            l->tv = b->v[i].tv;
         }
         set_rs(dev, D3DRENDERSTATE_SPECULARENABLE, FALSE);
-        IDirect3DDevice2_DrawIndexedPrimitive(dev->dev2, D3DPT_TRIANGLELIST, D3DVT_LVERTEX, dev->lvbuf, nv,
-                (WORD *)idx, ni, D3DDP_WAIT);
+        IDirect3DDevice2_DrawIndexedPrimitive(dev->dev2, D3DPT_TRIANGLELIST, D3DVT_LVERTEX, dev->lvbuf, b->nv,
+                b->idx, b->ni, D3DDP_WAIT);
     }
-    dev->triangles += ni / 3;
+    dev->triangles += b->ni / 3;
 }
 
 static void draw_builder(const struct rm_ctx *ctx, struct d3drm_mesh_builder *mb)
 {
     struct rm_cache *c = builder_cache(mb);
     unsigned i;
-    if (!c)
-        return;
-    for (i = 0; i < c->nb; ++i)
-        draw_batch(ctx, mb->quality, c->b[i].v, c->b[i].nv, c->b[i].idx, c->b[i].ni, c->b[i].color,
-                c->b[i].material, c->b[i].texture, NULL, mb->perspective);
+    for (i = 0; c && i < c->nb; ++i)
+        draw_batch(ctx, mb->quality, &c->b[i], mb->perspective);
 }
 
 static void draw_mesh(const struct rm_ctx *ctx, struct d3drm_mesh *mesh)
 {
-    struct d3drm_device *dev = ctx->dev;
+    struct rm_batch b;
     SIZE_T g;
     for (g = 0; g < mesh->nb_groups; ++g)
-    {
-        const struct mesh_group *grp = &mesh->groups[g];
-        const unsigned *f = grp->face_data, *end = f + grp->face_data_size;
-        DWORD ni = 0, i, n;
-        if (!grp->nb_vertices || !grp->vertices || !f)
-            continue;
-        if (!grow((void **)&dev->vbuf, &dev->vbuf_size, grp->nb_vertices, sizeof(*dev->vbuf)))
-            return;
-        for (i = 0; i < grp->nb_vertices; ++i)
-        {
-            const D3DRMVERTEX *s = &grp->vertices[i];
-            D3DVERTEX *d = &dev->vbuf[i];
-            d->x = s->position.x; d->y = s->position.y; d->z = s->position.z;
-            d->nx = s->normal.x; d->ny = s->normal.y; d->nz = s->normal.z;
-            d->tu = s->tu; d->tv = s->tv;
-        }
-        while (f < end)
-        {
-            n = grp->vertex_per_face ? grp->vertex_per_face : *f++;
-            if (!n || f + n > end)
-                break;
-            if (!grow((void **)&dev->ibuf, &dev->ibuf_size, ni + 3 * (n - 2), sizeof(*dev->ibuf)))
-                return;
-            for (i = 2; i < n; ++i)
-            {
-                if (f[0] >= grp->nb_vertices || f[i - 1] >= grp->nb_vertices || f[i] >= grp->nb_vertices)
-                    continue;
-                dev->ibuf[ni++] = (WORD)f[0];
-                dev->ibuf[ni++] = (WORD)f[i - 1];
-                dev->ibuf[ni++] = (WORD)f[i];
-            }
-            f += n;
-        }
-        draw_batch(ctx, D3DRMRENDER_GOURAUD, dev->vbuf, grp->nb_vertices, dev->ibuf, ni, grp->color,
-                grp->material, grp->texture, NULL, FALSE);
-    }
+        if (group_batch(ctx->dev, &mesh->groups[g], &b))
+            draw_batch(ctx, D3DRMRENDER_GOURAUD, &b, FALSE);
 }
 
 static void draw_frame(struct rm_ctx ctx, struct d3drm_frame *frame, const struct d3drm_matrix *parent_world);
 
 /* ---------------------------------------------------------- shadows */
 
-/* the world matrix of the frame that holds this light */
-static BOOL light_world(struct d3drm_frame *f, IDirect3DRMLight *light, const struct d3drm_matrix *parent_world,
-        struct d3drm_matrix *out, int depth)
+/* the frame at or below f that holds this light */
+static struct d3drm_frame *light_frame(struct d3drm_frame *f, IDirect3DRMLight *light, int depth)
 {
-    struct d3drm_matrix world;
+    struct d3drm_frame *r;
     SIZE_T i;
     if (!f || depth > 64)
-        return FALSE;
-    mat_mul(&world, &f->transform, parent_world);
+        return NULL;
     for (i = 0; i < f->nb_lights; ++i)
         if (f->lights[i] == light)
-        {
-            *out = world;
-            return TRUE;
-        }
+            return f;
     for (i = 0; i < f->nb_children; ++i)
-        if (light_world(unsafe_impl_from_IDirect3DRMFrame3(f->children[i]), light, &world, out, depth + 1))
-            return TRUE;
-    return FALSE;
+        if ((r = light_frame(unsafe_impl_from_IDirect3DRMFrame3(f->children[i]), light, depth + 1)))
+            return r;
+    return NULL;
 }
 
-/* the faces of the shadowed visual moved onto the plane along the
- * light's rays (in world coordinates), then drawn unlit in black */
+/* a plane and a light, for shadows: a position x falls on the plane at
+ * dot * x - light (plane . x) */
+struct projection
+{
+    float light[4], plane[4], dot;
+};
+
+/* a batch moved onto the plane along the light's rays, in world
+ * coordinates, then drawn unlit; b->v may be the device's buffer */
+static void draw_projected(const struct rm_ctx *ctx, const struct projection *p, struct rm_batch b,
+        const struct d3drm_matrix *world)
+{
+    /* lifted a little off the plane towards the light, against the
+     * plane's own pixels */
+    float dot = p->dot, eps = dot > 0.0f ? 0.002f : -0.002f;
+    const float *L = p->light, *P = p->plane;
+    struct d3drm_device *dev = ctx->dev;
+    DWORD i;
+
+    if (!RM_RESERVE(dev->vbuf, dev->vbuf_size, b.nv))
+        return;
+    for (i = 0; i < b.nv; ++i)
+    {
+        D3DVERTEX *v = &dev->vbuf[i];
+        D3DVECTOR x;
+        float px, w;
+        d3drm_vector_transform_affine(&x, (const D3DVECTOR *)&b.v[i], world);
+        px = P[0] * x.x + P[1] * x.y + P[2] * x.z + P[3];
+        w = dot - L[3] * px;
+        if (w > -1e-6f && w < 1e-6f)
+            w = w < 0.0f ? -1e-6f : 1e-6f;
+        memset(v, 0, sizeof(*v));
+        v->x = (dot * x.x - L[0] * px) / w + P[0] * eps;
+        v->y = (dot * x.y - L[1] * px) / w + P[1] * eps;
+        v->z = (dot * x.z - L[2] * px) / w + P[2] * eps;
+    }
+    b.v = dev->vbuf;
+    draw_batch(ctx, D3DRMSHADE_FLAT | D3DRMLIGHT_OFF | D3DRMFILL_SOLID, &b, FALSE);
+}
+
+/* the faces of the shadowed visual moved onto the plane, in black */
 static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const struct d3drm_matrix *world)
 {
     struct d3drm_device *dev = ctx->dev;
     struct d3drm_light *l = d3drm_light_from((IUnknown *)sh->light);
     struct d3drm_mesh_builder *mb = d3drm_mesh_builder_from(sh->visual);
-    struct d3drm_mesh *mesh = mb ? NULL : d3drm_mesh_from(sh->visual);
+    struct d3drm_mesh *mesh = d3drm_mesh_from(sh->visual);
+    struct d3drm_frame *holder;
     struct d3drm_matrix lw;
+    struct projection p;
+    struct rm_cache *c;
+    struct rm_batch b;
     struct rm_ctx sub;
-    float L[4], P[4], dot, eps;
-    D3DCOLOR black;
-    unsigned b;
-    SIZE_T g;
+    SIZE_T i;
 
-    if (!l || (!mb && !mesh) || l->type == D3DRMLIGHT_AMBIENT || !ctx->scene
-            || !light_world(ctx->scene, sh->light, &ident, &lw, 0))
+    if (!l || (!mb && !mesh) || l->type == D3DRMLIGHT_AMBIENT || !(holder = light_frame(ctx->scene, sh->light, 0)))
         return;
+    d3drm_frame_world(holder, &lw);
     if (l->type == D3DRMLIGHT_DIRECTIONAL)
     {
         /* a light at infinity, against its direction */
-        L[0] = -lw._31; L[1] = -lw._32; L[2] = -lw._33; L[3] = 0.0f;
+        p.light[0] = -lw._31; p.light[1] = -lw._32; p.light[2] = -lw._33; p.light[3] = 0.0f;
     }
     else
     {
-        L[0] = lw._41; L[1] = lw._42; L[2] = lw._43; L[3] = 1.0f;
+        p.light[0] = lw._41; p.light[1] = lw._42; p.light[2] = lw._43; p.light[3] = 1.0f;
     }
-    P[0] = sh->normal.x;
-    P[1] = sh->normal.y;
-    P[2] = sh->normal.z;
-    P[3] = -(sh->normal.x * sh->point.x + sh->normal.y * sh->point.y + sh->normal.z * sh->point.z);
-    dot = P[0] * L[0] + P[1] * L[1] + P[2] * L[2] + P[3] * L[3];
-    if (dot > -1e-6f && dot < 1e-6f)
+    p.plane[0] = sh->normal.x;
+    p.plane[1] = sh->normal.y;
+    p.plane[2] = sh->normal.z;
+    p.plane[3] = -D3DRMVectorDotProduct(&sh->normal, &sh->point);
+    p.dot = p.plane[0] * p.light[0] + p.plane[1] * p.light[1] + p.plane[2] * p.light[2] + p.plane[3] * p.light[3];
+    if (p.dot > -1e-6f && p.dot < 1e-6f)
         return;
-    /* lifted a little off the plane towards the light, against the
-     * plane's own pixels */
-    eps = dot > 0.0f ? 0.002f : -0.002f;
 
     sub = *ctx;
     sub.mode = D3DRMMATERIAL_FROMFRAME;
-    black = (sh->options & D3DRMSHADOW_TRUEALPHA) ? RGBA_MAKE(0, 0, 0, 128) : RGBA_MAKE(0, 0, 0, 255);
-    sub.color = black;
+    sub.color = RGBA_MAKE(0, 0, 0, sh->options & D3DRMSHADOW_TRUEALPHA ? 128 : 255);
     sub.material = NULL;
     sub.texture = NULL;
-    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)&ident);
+    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)&d3drm_identity);
     set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
 
-    for (b = 0, g = 0;; ++b, ++g)
-    {
-        const D3DVERTEX *src;
-        const WORD *idx;
-        DWORD nv, ni, i;
-        D3DVERTEX *v;
-        if (mb)
+    if (mb && (c = builder_cache(mb)))
+        for (i = 0; i < c->nb; ++i)
         {
-            struct rm_cache *c = builder_cache(mb);
-            if (!c || b >= c->nb)
-                break;
-            src = c->b[b].v;
-            nv = c->b[b].nv;
-            idx = c->b[b].idx;
-            ni = c->b[b].ni;
+            b = c->b[i];
+            b.texture = NULL;
+            draw_projected(&sub, &p, b, world);
         }
-        else
+    for (i = 0; mesh && i < mesh->nb_groups; ++i)
+        if (group_batch(dev, &mesh->groups[i], &b))
         {
-            const struct mesh_group *grp;
-            const unsigned *f, *end;
-            D3DVERTEX *dv;
-            if (g >= mesh->nb_groups)
-                break;
-            grp = &mesh->groups[g];
-            f = grp->face_data;
-            end = f + grp->face_data_size;
-            if (!grp->nb_vertices || !grp->vertices || !f)
-                continue;
-            if (!(dv = malloc(grp->nb_vertices * sizeof(*dv))))
-                break;
-            for (i = 0; i < grp->nb_vertices; ++i)
-            {
-                dv[i].x = grp->vertices[i].position.x;
-                dv[i].y = grp->vertices[i].position.y;
-                dv[i].z = grp->vertices[i].position.z;
-            }
-            ni = 0;
-            while (f < end)
-            {
-                DWORD n = grp->vertex_per_face ? grp->vertex_per_face : *f++, k;
-                if (!n || f + n > end)
-                    break;
-                if (!grow((void **)&dev->ibuf, &dev->ibuf_size, ni + 3 * (n - 2), sizeof(*dev->ibuf)))
-                    break;
-                for (k = 2; k < n; ++k)
-                    if (f[0] < grp->nb_vertices && f[k - 1] < grp->nb_vertices && f[k] < grp->nb_vertices)
-                    {
-                        dev->ibuf[ni++] = (WORD)f[0];
-                        dev->ibuf[ni++] = (WORD)f[k - 1];
-                        dev->ibuf[ni++] = (WORD)f[k];
-                    }
-                f += n;
-            }
-            src = dv;
-            nv = grp->nb_vertices;
-            idx = dev->ibuf;
+            b.texture = NULL;
+            draw_projected(&sub, &p, b, world);
         }
-        if ((v = malloc(nv * sizeof(*v))))
-        {
-            for (i = 0; i < nv; ++i)
-            {
-                /* world position x, then x' = dot * x - L (P . x) */
-                float x = src[i].x * world->_11 + src[i].y * world->_21 + src[i].z * world->_31 + world->_41;
-                float y = src[i].x * world->_12 + src[i].y * world->_22 + src[i].z * world->_32 + world->_42;
-                float z = src[i].x * world->_13 + src[i].y * world->_23 + src[i].z * world->_33 + world->_43;
-                float px = P[0] * x + P[1] * y + P[2] * z + P[3];
-                float w = dot - L[3] * px;
-                if (w > -1e-6f && w < 1e-6f)
-                    w = w < 0.0f ? -1e-6f : 1e-6f;
-                v[i].x = (dot * x - L[0] * px) / w + P[0] * eps;
-                v[i].y = (dot * y - L[1] * px) / w + P[1] * eps;
-                v[i].z = (dot * z - L[2] * px) / w + P[2] * eps;
-                v[i].nx = v[i].ny = v[i].nz = 0.0f;
-                v[i].tu = v[i].tv = 0.0f;
-            }
-            draw_batch(&sub, D3DRMSHADE_FLAT | D3DRMLIGHT_OFF | D3DRMFILL_SOLID, v, nv, idx, ni, black,
-                    NULL, NULL, NULL, FALSE);
-            free(v);
-        }
-        if (!mb)
-            free((void *)src);
-    }
     set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_CCW);
     IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)world);
 }
@@ -850,7 +795,6 @@ static void draw_visual(const struct rm_ctx *ctx, IDirect3DRMVisual *visual, con
     struct d3drm_mesh_builder *mb;
     struct d3drm_mesh *mesh;
     struct d3drm_frame *f;
-
     struct d3drm_shadow *sh;
     struct d3drm_user_visual *uv;
 
@@ -879,7 +823,7 @@ static void draw_frame(struct rm_ctx ctx, struct d3drm_frame *frame, const struc
 
     if (!(frame->traversal_options & D3DRMFRAME_RENDERENABLE))
         return;
-    mat_mul(&world, &frame->transform, parent_world);
+    d3drm_matrix_multiply_affine(&world, &frame->transform, parent_world);
     if (frame->material_mode == D3DRMMATERIAL_FROMFRAME)
     {
         ctx.mode = D3DRMMATERIAL_FROMFRAME;
@@ -919,7 +863,7 @@ static void add_enabled(struct light_walk *w, struct d3drm_frame *enable, IDirec
 {
     struct rm_light *r;
 
-    if (!grow((void **)&w->vp->enabled, &w->vp->enabled_size, w->enabled + 1, sizeof(*r)))
+    if (!RM_RESERVE(w->vp->enabled, w->vp->enabled_size, w->enabled + 1))
         return;
     r = &w->vp->enabled[w->enabled++];
     r->light = light;
@@ -954,13 +898,12 @@ static void frame_lights(const struct rm_scene *b, const struct d3drm_frame *fra
 static IDirect3DLight *viewport_light(struct d3drm_viewport *vp, SIZE_T i)
 {
     IDirect3DLight *l;
-    IDirect3D2 *d3d2 = vp->device->d3d2;
     SIZE_T size = vp->nb_d3d_lights;
     if (i < vp->nb_d3d_lights)
         return vp->d3d_lights[i];
-    if (!grow((void **)&vp->d3d_lights, &size, i + 1, sizeof(*vp->d3d_lights)))
+    if (!RM_RESERVE(vp->d3d_lights, size, i + 1))
         return NULL;
-    if (FAILED(IDirect3D2_CreateLight(d3d2, &l, NULL)))
+    if (FAILED(IDirect3D2_CreateLight(vp->device->d3d2, &l, NULL)))
         return NULL;
     if (FAILED(IDirect3DViewport_AddLight(vp->d3d_viewport, l)))
     {
@@ -976,7 +919,7 @@ static void collect_lights(struct light_walk *w, struct d3drm_frame *frame, cons
     struct d3drm_matrix world;
     SIZE_T i;
 
-    mat_mul(&world, &frame->transform, parent_world);
+    d3drm_matrix_multiply_affine(&world, &frame->transform, parent_world);
     for (i = 0; i < frame->nb_lights; ++i)
     {
         struct d3drm_light *l = d3drm_light_from((IUnknown *)frame->lights[i]);
@@ -1052,20 +995,15 @@ static void viewport_matrices(struct d3drm_viewport *vp, struct d3drm_matrix *vi
     float f = c->front, b = c->back, w = c->right - c->left, h = c->top - c->bottom, scale;
     BOOL ortho = vp->projection == D3DRMPROJECT_ORTHOGRAPHIC || vp->projection == D3DRMPROJECT_RIGHTHANDORTHOGRAPHIC;
 
-    if (cam)
-    {
-        d3drm_frame_world(cam, view);
-        d3drm_matrix_invert_affine(view, view);
-    }
-    else
-        *view = ident;
+    d3drm_frame_world(cam, view);
+    d3drm_matrix_invert_affine(view, view);
     if (w == 0.0f)
         w = 1.0f;
     if (h == 0.0f)
         h = 1.0f;
     if (b <= f)
         b = f + 1.0f;
-    *proj = ident;
+    *proj = d3drm_identity;
     if (ortho)
     {
         proj->_11 = 2.0f / w;
@@ -1117,16 +1055,10 @@ static void viewport_matrices(struct d3drm_viewport *vp, struct d3drm_matrix *vi
     d3dvp->dvMaxZ = 1.0f;
 }
 
-static struct d3drm_frame *scene_of(struct d3drm_frame *f)
-{
-    while (f->parent)
-        f = f->parent;
-    return f;
-}
-
 static void scene_states(struct d3drm_device *dev, const struct rm_scene *b)
 {
     const struct d3drm_frame *scene = b->scene;
+    DWORD filter = dev->texture_quality == D3DRMTEXTURE_NEAREST ? D3DFILTER_NEAREST : D3DFILTER_LINEAR;
 
     IDirect3DDevice2_SetCurrentViewport(dev->dev2, b->vp2);
     IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_VIEW, (D3DMATRIX *)&b->view);
@@ -1137,19 +1069,18 @@ static void scene_states(struct d3drm_device *dev, const struct rm_scene *b)
     set_rs(dev, D3DRENDERSTATE_FOGENABLE, scene->fog_enable);
     if (scene->fog_enable)
     {
-        float s = scene->fog_start, e = scene->fog_end, d = scene->fog_density;
         set_rs(dev, D3DRENDERSTATE_FOGCOLOR, scene->fog_color);
         IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGMODE, scene->fog_mode == D3DRMFOG_EXPONENTIAL
                 ? D3DFOG_EXP : scene->fog_mode == D3DRMFOG_EXPONENTIALSQUARED ? D3DFOG_EXP2 : D3DFOG_LINEAR);
-        IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGSTART, f2dw(s));
-        IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGEND, f2dw(e));
-        IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGDENSITY, f2dw(d));
+        IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGSTART, f2dw(scene->fog_start));
+        IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGEND, f2dw(scene->fog_end));
+        IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_FOGDENSITY, f2dw(scene->fog_density));
     }
 
     set_rs(dev, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_MODULATE);
     set_rs(dev, D3DRENDERSTATE_TEXTUREADDRESS, D3DTADDRESS_WRAP);
-    set_rs(dev, D3DRENDERSTATE_TEXTUREMAG, dev->texture_quality == D3DRMTEXTURE_NEAREST ? D3DFILTER_NEAREST : D3DFILTER_LINEAR);
-    set_rs(dev, D3DRENDERSTATE_TEXTUREMIN, dev->texture_quality == D3DRMTEXTURE_NEAREST ? D3DFILTER_NEAREST : D3DFILTER_LINEAR);
+    set_rs(dev, D3DRENDERSTATE_TEXTUREMAG, filter);
+    set_rs(dev, D3DRENDERSTATE_TEXTUREMIN, filter);
     set_rs(dev, D3DRENDERSTATE_DITHERENABLE, dev->dither);
     set_rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
     set_rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
@@ -1188,10 +1119,10 @@ HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *fra
     }
 
     /* lights of the whole scene, in world coordinates */
-    scene = scene_of(frame);
+    scene = d3drm_frame_scene(frame);
     memset(&lw, 0, sizeof(lw));
     lw.vp = vp;
-    collect_lights(&lw, scene, &ident);
+    collect_lights(&lw, scene, &d3drm_identity);
     for (i = lw.used; i < vp->nb_d3d_lights; ++i)
     {
         D3DLIGHT2 off;
@@ -1215,10 +1146,7 @@ HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *fra
     ctx.zbuffer = SUCCEEDED(IDirectDrawSurface_GetAttachedSurface(dev->render_target, &caps, &zs));
     if (ctx.zbuffer)
         IDirectDrawSurface_Release(zs);
-    if (frame->parent)
-        d3drm_frame_world(frame->parent, &parent);
-    else
-        parent = ident;
+    d3drm_frame_world(frame->parent, &parent);
     draw_frame(ctx, frame, &parent);
 
     IDirect3DDevice2_EndScene(dev->dev2);
@@ -1258,112 +1186,103 @@ HRESULT d3drm_viewport_inverse_transform(struct d3drm_viewport *vp, D3DVECTOR *d
 {
     struct d3drm_matrix view, proj, m;
     D3DVIEWPORT v;
-    float x, y, z, w, r[4];
-    int i;
+    float a[4][5], w, t;
+    int i, j, k;
     if (!d || !s)
         return D3DRMERR_BADVALUE;
     viewport_matrices(vp, &view, &proj, &v);
     mat_mul(&m, &view, &proj);
     w = s->w != 0.0f ? s->w : 1.0f;
-    x = (s->x / w - v.dwX - v.dwWidth / 2.0f) / v.dvScaleX * w;
-    y = -(s->y / w - v.dwY - v.dwHeight / 2.0f) / v.dvScaleY * w;
-    z = s->z;
-    /* undo the projection and the view: solve [x y z w] = p * m for p
-     * with p.w = 1, using the inverse of the full 4x4 matrix */
-    {
-        float a[4][8];
-        const float *mm = &m._11;
-        int j, k;
-        for (i = 0; i < 4; ++i)
-            for (j = 0; j < 8; ++j)
-                a[i][j] = j < 4 ? mm[i * 4 + j] : (j - 4 == i);
-        for (i = 0; i < 4; ++i)
-        {
-            int piv = i;
-            float t;
-            for (k = i + 1; k < 4; ++k)
-                if (fabs(a[k][i]) > fabs(a[piv][i]))
-                    piv = k;
-            if (a[piv][i] == 0.0f)
-                return D3DRMERR_BADVALUE;
-            for (j = 0; j < 8; ++j)
-            {
-                t = a[i][j]; a[i][j] = a[piv][j]; a[piv][j] = t;
-            }
-            t = a[i][i];
-            for (j = 0; j < 8; ++j)
-                a[i][j] /= t;
-            for (k = 0; k < 4; ++k)
-                if (k != i && a[k][i] != 0.0f)
-                {
-                    t = a[k][i];
-                    for (j = 0; j < 8; ++j)
-                        a[k][j] -= t * a[i][j];
-                }
-        }
-        /* p = [x y z w] * inverse */
+    /* undo the projection and the view: solve [x y z w] = r * m for r, one
+     * equation for each column of m, by elimination */
+    a[0][4] = (s->x / w - v.dwX - v.dwWidth / 2.0f) / v.dvScaleX * w;
+    a[1][4] = -(s->y / w - v.dwY - v.dwHeight / 2.0f) / v.dvScaleY * w;
+    a[2][4] = s->z;
+    a[3][4] = w;
+    for (i = 0; i < 4; ++i)
         for (j = 0; j < 4; ++j)
-            r[j] = x * a[0][4 + j] + y * a[1][4 + j] + z * a[2][4 + j] + w * a[3][4 + j];
+            a[i][j] = (&m._11)[j * 4 + i];
+    for (i = 0; i < 4; ++i)
+    {
+        int piv = i;
+        for (k = i + 1; k < 4; ++k)
+            if (fabs(a[k][i]) > fabs(a[piv][i]))
+                piv = k;
+        if (a[piv][i] == 0.0f)
+            return D3DRMERR_BADVALUE;
+        for (j = i; j < 5; ++j)
+        {
+            t = a[i][j]; a[i][j] = a[piv][j]; a[piv][j] = t;
+        }
+        for (k = 0; k < 4; ++k)
+            if (k != i)
+            {
+                t = a[k][i] / a[i][i];
+                for (j = i; j < 5; ++j)
+                    a[k][j] -= t * a[i][j];
+            }
     }
-    if (r[3] == 0.0f)
-        r[3] = 1.0f;
-    d->x = r[0] / r[3];
-    d->y = r[1] / r[3];
-    d->z = r[2] / r[3];
+    w = a[3][4] / a[3][3];
+    if (w == 0.0f)
+        w = 1.0f;
+    d->x = a[0][4] / a[0][0] / w;
+    d->y = a[1][4] / a[1][1] / w;
+    d->z = a[2][4] / a[2][2] / w;
     return D3DRM_OK;
 }
 
 /* ------------------------------------------------------- Update */
+
+/* the render target of a device made from a clipper to its window */
+static void copy_to_window(struct d3drm_device *dev)
+{
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi;
+    DDSURFACEDESC sd;
+    POINT p = { 0, 0 };
+    HWND wnd;
+    RECT r;
+    HDC dc;
+
+    if (FAILED(IDirectDrawClipper_GetHWnd(dev->clipper, &wnd)) || !wnd || !GetClientRect(wnd, &r))
+        return;
+    memset(&sd, 0, sizeof(sd));
+    sd.dwSize = sizeof(sd);
+    IDirectDrawSurface_GetSurfaceDesc(dev->primary_surface, &sd);
+    if (sd.ddpfPixelFormat.dwRGBBitCount >= 16)
+    {
+        ClientToScreen(wnd, &p);
+        OffsetRect(&r, p.x, p.y);
+        IDirectDrawSurface_Blt(dev->primary_surface, &r, dev->render_target, NULL, DDBLT_WAIT, NULL);
+        return;
+    }
+    /* a palettized desktop: GDI converts the 16-bit picture */
+    memset(&sd, 0, sizeof(sd));
+    sd.dwSize = sizeof(sd);
+    if (FAILED(IDirectDrawSurface_Lock(dev->render_target, NULL, &sd, DDLOCK_WAIT | DDLOCK_READONLY, NULL)))
+        return;
+    memset(&bi, 0, sizeof(bi));
+    bi.h.biSize = sizeof(bi.h);
+    bi.h.biWidth = sd.lPitch / (sd.ddpfPixelFormat.dwRGBBitCount / 8);
+    bi.h.biHeight = -(LONG)sd.dwHeight;
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = (WORD)sd.ddpfPixelFormat.dwRGBBitCount;
+    bi.h.biCompression = BI_BITFIELDS;
+    bi.masks[0] = sd.ddpfPixelFormat.dwRBitMask;
+    bi.masks[1] = sd.ddpfPixelFormat.dwGBitMask;
+    bi.masks[2] = sd.ddpfPixelFormat.dwBBitMask;
+    dc = GetDC(wnd);
+    StretchDIBits(dc, 0, 0, r.right, r.bottom, 0, 0, sd.dwWidth, sd.dwHeight, sd.lpSurface,
+            (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+    ReleaseDC(wnd, dc);
+    IDirectDrawSurface_Unlock(dev->render_target, NULL);
+}
 
 HRESULT d3drm_device_update(struct d3drm_device *dev)
 {
     SIZE_T i;
 
     if (dev->primary_surface && dev->clipper)
-    {
-        HWND wnd;
-        RECT r;
-        POINT p = { 0, 0 };
-        DDSURFACEDESC pd;
-        if (SUCCEEDED(IDirectDrawClipper_GetHWnd(dev->clipper, &wnd)) && wnd && GetClientRect(wnd, &r))
-        {
-            memset(&pd, 0, sizeof(pd));
-            pd.dwSize = sizeof(pd);
-            IDirectDrawSurface_GetSurfaceDesc(dev->primary_surface, &pd);
-            if (pd.ddpfPixelFormat.dwRGBBitCount >= 16)
-            {
-                ClientToScreen(wnd, &p);
-                OffsetRect(&r, p.x, p.y);
-                IDirectDrawSurface_Blt(dev->primary_surface, &r, dev->render_target, NULL, DDBLT_WAIT, NULL);
-            }
-            else
-            {
-                /* a palettized desktop: GDI converts the 16-bit picture */
-                DDSURFACEDESC sd;
-                memset(&sd, 0, sizeof(sd));
-                sd.dwSize = sizeof(sd);
-                if (SUCCEEDED(IDirectDrawSurface_Lock(dev->render_target, NULL, &sd, DDLOCK_WAIT | DDLOCK_READONLY, NULL)))
-                {
-                    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi;
-                    HDC dc = GetDC(wnd);
-                    memset(&bi, 0, sizeof(bi));
-                    bi.h.biSize = sizeof(bi.h);
-                    bi.h.biWidth = sd.lPitch / (sd.ddpfPixelFormat.dwRGBBitCount / 8);
-                    bi.h.biHeight = -(LONG)sd.dwHeight;
-                    bi.h.biPlanes = 1;
-                    bi.h.biBitCount = (WORD)sd.ddpfPixelFormat.dwRGBBitCount;
-                    bi.h.biCompression = BI_BITFIELDS;
-                    bi.masks[0] = sd.ddpfPixelFormat.dwRBitMask;
-                    bi.masks[1] = sd.ddpfPixelFormat.dwGBitMask;
-                    bi.masks[2] = sd.ddpfPixelFormat.dwBBitMask;
-                    StretchDIBits(dc, 0, 0, r.right, r.bottom, 0, 0, sd.dwWidth, sd.dwHeight, sd.lpSurface,
-                            (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
-                    ReleaseDC(wnd, dc);
-                    IDirectDrawSurface_Unlock(dev->render_target, NULL);
-                }
-            }
-        }
-    }
+        copy_to_window(dev);
     for (i = 0; i < dev->nb_update_cbs; ++i)
     {
         D3DRECT rect = { { 0 }, { 0 }, { dev->width }, { dev->height } };

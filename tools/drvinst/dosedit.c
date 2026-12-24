@@ -75,9 +75,7 @@ static void lines_read(struct lines *t, const char *path)
             if (n && buf[n - 1] == '\r')
                 n--;
             buf[n] = 0;
-            if (c != EOF && c != 0x1A)
-                lines_add(t, -1, buf);
-            else if (n)
+            if (n || c == '\n')
                 lines_add(t, -1, buf);
             n = 0;
             if (c != '\n')
@@ -96,17 +94,6 @@ static int lines_write(struct lines *t, const char *path)
     for (int i = 0; i < t->n; i++)
         fprintf(f, "%s\r\n", t->l[i]);
     return fclose(f);
-}
-
-static int ieqn(const char *a, const char *b, size_t n)
-{
-    for (size_t i = 0; i < n; i++) {
-        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
-            return 0;
-        if (!a[i])
-            return 1;
-    }
-    return 1;
 }
 
 static const char *skipws(const char *s)
@@ -199,7 +186,7 @@ int dos_ini_fields(const char *path, const char *sec, const char *key, const cha
         const char *s = skipws(t.l[i]);
         if (*s == '[') {
             const char *e = strchr(s, ']');
-            in = e && (size_t)(e - s - 1) == strlen(sec) && ieqn(s + 1, sec, strlen(sec));
+            in = e && (size_t)(e - s - 1) == strlen(sec) && inf_ieqn(s + 1, sec, strlen(sec));
             if (in)
                 secline = i;
             continue;
@@ -214,7 +201,7 @@ int dos_ini_fields(const char *path, const char *sec, const char *key, const cha
         size_t kl = (size_t)(eq - s);
         while (kl && (s[kl - 1] == ' ' || s[kl - 1] == '\t'))
             kl--;
-        if (kl != strlen(key) || !ieqn(s, key, kl))
+        if (kl != strlen(key) || !inf_ieqn(s, key, kl))
             continue;
         char *val = fields_edit(skipws(eq + 1), old, nw, flags);
         char *nl = malloc(kl + strlen(val) + 2);
@@ -244,6 +231,22 @@ int dos_ini_fields(const char *path, const char *sec, const char *key, const cha
 
 /* ------------------------------------------------------------ commands */
 
+/* the file name of a path of n characters */
+static const char *base_of(const char *s, size_t n)
+{
+    const char *b = s;
+    for (const char *p = s; p < s + n; p++)
+        if (*p == '\\' || *p == ':')
+            b = p + 1;
+    return b;
+}
+
+/* "a", or "a" and "b" with sep between them when b is given */
+static void join2(char *out, size_t cap, const char *a, const char *sep, const char *b)
+{
+    snprintf(out, cap, "%s%s%s", a, b && *b ? sep : "", b ? b : "");
+}
+
 /* The program a line runs: "@C:\DOS\FOO.EXE /x" and "LH FOO" -> "FOO";
  * buf gets it, without path and extension. */
 static const char *cmd_of(const char *line, char *buf, size_t cap)
@@ -253,14 +256,11 @@ static const char *cmd_of(const char *line, char *buf, size_t cap)
         s = skipws(s + 1);
     for (int pass = 0; pass < 2; pass++) {
         size_t n = strcspn(s, " \t/");
-        if ((n == 2 && ieqn(s, "LH", 2)) || (n == 8 && ieqn(s, "LOADHIGH", 8)))
+        if ((n == 2 && inf_ieqn(s, "LH", 2)) || (n == 8 && inf_ieqn(s, "LOADHIGH", 8)))
             s = skipws(s + n);
     }
     size_t n = strcspn(s, " \t/,");
-    const char *b = s;
-    for (const char *p = s; p < s + n; p++)
-        if (*p == '\\' || *p == ':')
-            b = p + 1;
+    const char *b = base_of(s, n);
     n -= (size_t)(b - s);
     const char *dot = memchr(b, '.', n);
     if (dot)
@@ -286,11 +286,11 @@ static int is_set(const char *line, const char *var)
     const char *s = skipws(line);
     if (*s == '@')
         s = skipws(s + 1);
-    if (!ieqn(s, "SET", 3) || (s[3] != ' ' && s[3] != '\t'))
+    if (!inf_ieqn(s, "SET", 3) || (s[3] != ' ' && s[3] != '\t'))
         return 0;
     s = skipws(s + 3);
     size_t n = strlen(var);
-    return ieqn(s, var, n) && (skipws(s + n)[0] == '=');
+    return inf_ieqn(s, var, n) && (skipws(s + n)[0] == '=');
 }
 
 /* The PATH line: "PATH a;b" or "SET PATH=a;b"; *val gets where the list
@@ -304,7 +304,7 @@ static int path_line(const char *line, const char **val)
         *val = skipws(strchr(s, '=') + 1);
         return 1;
     }
-    if (ieqn(s, "PATH", 4) && (s[4] == ' ' || s[4] == '\t' || s[4] == '=')) {
+    if (inf_ieqn(s, "PATH", 4) && (s[4] == ' ' || s[4] == '\t' || s[4] == '=')) {
         s = skipws(s + 4);
         if (*s == '=')
             s = skipws(s + 1);
@@ -384,17 +384,14 @@ int dos_autobat(const char *path, const struct dos_entry *e, int n)
             for (int j = 0; j < t.n; j++)
                 if (is_set(t.l[j], a))
                     lines_del(&t, j--);
-        } else if (inf_ieq(k, "PrefixPath")) {
-            path_edit(&t, a, 1);
+        } else if (inf_ieq(k, "PrefixPath") || inf_ieq(k, "RemOldPath")) {
+            int add = inf_ieq(k, "PrefixPath");
+            path_edit(&t, a, add);
             if (e[i].b && *e[i].b)
-                path_edit(&t, e[i].b, 1);
-        } else if (inf_ieq(k, "RemOldPath")) {
-            path_edit(&t, a, 0);
-            if (e[i].b && *e[i].b)
-                path_edit(&t, e[i].b, 0);
+                path_edit(&t, e[i].b, add);
         } else if (inf_ieq(k, "TmpDir")) {
             char d[300], nl[320];
-            snprintf(d, sizeof d, "%s%s%s", a, e[i].b && *e[i].b ? "\\" : "", e[i].b ? e[i].b : "");
+            join2(d, sizeof d, a, "\\", e[i].b);
             for (int j = 0; j < t.n; j++)
                 if (is_set(t.l[j], "TEMP") || is_set(t.l[j], "TMP"))
                     lines_del(&t, j--);
@@ -409,7 +406,7 @@ int dos_autobat(const char *path, const struct dos_entry *e, int n)
         if (!inf_ieq(e[i].key, "CmdAdd") || !e[i].a || !*e[i].a)
             continue;
         char nl[400];
-        snprintf(nl, sizeof nl, "%s%s%s", e[i].a, e[i].b && *e[i].b ? " " : "", e[i].b ? e[i].b : "");
+        join2(nl, sizeof nl, e[i].a, " ", e[i].b);
         int have = 0;
         /* our choice: a command already there with the same arguments is
          * not added twice ("SET X=1" is matched as a whole line) */
@@ -435,7 +432,7 @@ static size_t dev_line(const char *line, const char **drv)
     const char *s = skipws(line);
     for (unsigned i = 0; i < sizeof kw / sizeof *kw; i++) {
         size_t n = strlen(kw[i]);
-        if (ieqn(s, kw[i], n)) {
+        if (inf_ieqn(s, kw[i], n)) {
             const char *p = skipws(s + n);
             if (*p != '=')
                 continue;
@@ -459,10 +456,7 @@ static int same_driver(const char *line, const char *name)
         return 0;
     char a[80], b[80];
     size_t n = strcspn(d, " \t");
-    const char *base = d;
-    for (const char *p = d; p < d + n; p++)
-        if (*p == '\\' || *p == ':')
-            base = p + 1;
+    const char *base = base_of(d, n);
     snprintf(a, sizeof a, "%.*s", (int)(d + n - base), base);
     const char *nb = strrchr(name, '\\');
     snprintf(b, sizeof b, "%s", nb ? nb + 1 : name);
@@ -475,7 +469,7 @@ static long cfg_num(struct lines *t, const char *key, int *at)
     size_t n = strlen(key);
     for (int i = 0; i < t->n; i++) {
         const char *s = skipws(t->l[i]);
-        if (ieqn(s, key, n) && skipws(s + n)[0] == '=') {
+        if (inf_ieqn(s, key, n) && skipws(s + n)[0] == '=') {
             *at = i;
             return strtol(skipws(skipws(s + n) + 1), 0, 10);
         }
@@ -497,10 +491,7 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
             if (!same_driver(t.l[k], e[i].a) || !dev_line(t.l[k], &d))
                 continue;
             size_t dn = strcspn(d, " \t");
-            const char *base = d;
-            for (const char *p = d; p < d + dn; p++)
-                if (*p == '\\' || *p == ':')
-                    base = p + 1;
+            const char *base = base_of(d, dn);
             char nl[400];
             snprintf(nl, sizeof nl, "%.*s%s%s", (int)(base - t.l[k]), t.l[k], e[i].b, d + dn);
             lines_set(&t, k, nl);
@@ -530,8 +521,7 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
             const char *kw = e[i].b && *e[i].b ? e[i].b : "device";
             char KW[20];
             snprintf(KW, sizeof KW, "%s", kw);
-            for (char *p = KW; *p; p++)
-                *p = (char)toupper((unsigned char)*p);
+            inf_upper(KW);
             snprintf(nl, sizeof nl, "%s=%s%s%s", KW, drv, e[i].d && *e[i].d ? " " : "", e[i].d ? e[i].d : "");
             int front = e[i].c && atoi(e[i].c) == 1;
             lines_add(&t, front ? 0 : -1, nl);
@@ -544,8 +534,7 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
              * "n,size" and is set as given */
             char nl[100], KW[20];
             snprintf(KW, sizeof KW, "%s", k);
-            for (char *p = KW; *p; p++)
-                *p = (char)toupper((unsigned char)*p);
+            inf_upper(KW);
             snprintf(nl, sizeof nl, "%s=%s%s%s", KW, e[i].a, e[i].b ? "," : "", e[i].b ? e[i].b : "");
             if (at < 0)
                 lines_add(&t, -1, nl);
@@ -556,7 +545,7 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
             size_t kn = 9;
             for (int j = 0; j < t.n; j++) {
                 const char *s = skipws(t.l[j]);
-                if (ieqn(s, "LASTDRIVE", kn) && skipws(s + kn)[0] == '=')
+                if (inf_ieqn(s, "LASTDRIVE", kn) && skipws(s + kn)[0] == '=')
                     at = j;
             }
             char want = (char)toupper((unsigned char)e[i].a[0]), nl[20];

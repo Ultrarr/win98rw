@@ -15,7 +15,7 @@
  * transform is set relative to its parent.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
@@ -96,13 +96,9 @@ static D3DRMQUATERNION anim_rotation(const struct d3drm_animation_keys *k, float
 {
     float u;
     SIZE_T i = anim_find(k, t, &u);
-    D3DRMQUATERNION q = k->keys[i].u.rotate, a, b;
+    D3DRMQUATERNION q = k->keys[i].u.rotate;
     if (i + 1 < k->count && u > 0.0f)
-    {
-        a = k->keys[i].u.rotate;
-        b = k->keys[i + 1].u.rotate;
-        D3DRMQuaternionSlerp(&q, &a, &b, u);
-    }
+        D3DRMQuaternionSlerp(&q, &k->keys[i].u.rotate, &k->keys[i + 1].u.rotate, u);
     return q;
 }
 
@@ -115,7 +111,7 @@ HRESULT d3drm_animation_set_time(struct d3drm_animation *a, D3DVALUE time)
     BOOL spline = !!(a->options & D3DRMANIMATION_SPLINEPOSITION);
     BOOL set_pos = !(a->options & D3DRMANIMATION_SCALEANDROTATION);
     BOOL set_rot = !(a->options & D3DRMANIMATION_POSITION);
-    int i;
+    int i, j;
 
     TRACE("animation %p, time %.8e.\n", a, time);
 
@@ -138,39 +134,30 @@ HRESULT d3drm_animation_set_time(struct d3drm_animation *a, D3DVALUE time)
     {
         D3DRMMATRIX4D rm;
         D3DVECTOR s = { { 1.0f }, { 1.0f }, { 1.0f } };
-        D3DRMQUATERNION q;
-        float sc[3];
         if (a->rotate.count)
         {
-            q = anim_rotation(&a->rotate, time);
+            D3DRMQUATERNION q = anim_rotation(&a->rotate, time);
             D3DRMMatrixFromQuaternion(rm, &q);
         }
         else
         {
             /* scale only: keep the frame's rotation, without its scale */
-            float *row = &m->_11;
+            memcpy(rm, m, sizeof(rm));
             for (i = 0; i < 3; ++i)
             {
-                float l = sqrtf(row[i * 4] * row[i * 4] + row[i * 4 + 1] * row[i * 4 + 1]
-                        + row[i * 4 + 2] * row[i * 4 + 2]);
-                if (l == 0.0f)
-                    l = 1.0f;
-                rm[i][0] = row[i * 4] / l;
-                rm[i][1] = row[i * 4 + 1] / l;
-                rm[i][2] = row[i * 4 + 2] / l;
+                float l = sqrtf(rm[i][0] * rm[i][0] + rm[i][1] * rm[i][1] + rm[i][2] * rm[i][2]);
+                for (j = 0; j < 3 && l != 0.0f; ++j)
+                    rm[i][j] /= l;
             }
         }
         if (a->scale.count)
             s = anim_vector(&a->scale, time, FALSE, closed);
-        sc[0] = s.x;
-        sc[1] = s.y;
-        sc[2] = s.z;
         for (i = 0; i < 3; ++i)
         {
-            (&m->_11)[i * 4] = rm[i][0] * sc[i];
-            (&m->_11)[i * 4 + 1] = rm[i][1] * sc[i];
-            (&m->_11)[i * 4 + 2] = rm[i][2] * sc[i];
-            (&m->_11)[i * 4 + 3] = 0.0f;
+            float *row = &m->_11 + i * 4;
+            for (j = 0; j < 3; ++j)
+                row[j] = rm[i][j] * (&s.x)[i];
+            row[3] = 0.0f;
         }
     }
     if (set_pos && a->position.count)
@@ -194,42 +181,29 @@ struct d3drm_animation_array
     IDirect3DRMAnimation2 **items;
 };
 
-static inline struct d3drm_animation_array *impl_from_IDirect3DRMAnimationArray(IDirect3DRMAnimationArray *iface)
+RM_IMPL(IDirect3DRMAnimationArray, d3drm_animation_array)
+
+static void *anim_array_query(struct d3drm_animation_array *a, REFIID riid)
 {
-    return CONTAINING_RECORD(iface, struct d3drm_animation_array, IDirect3DRMAnimationArray_iface);
+    return IsEqualGUID(riid, &IID_IDirect3DRMAnimationArray) || IsEqualGUID(riid, &IID_IUnknown)
+            ? &a->IDirect3DRMAnimationArray_iface : NULL;
 }
 
-static HRESULT WINAPI anim_array_QueryInterface(IDirect3DRMAnimationArray *iface, REFIID riid, void **out)
+static void release_animations(IDirect3DRMAnimation2 **anims, SIZE_T n)
 {
-    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationArray) || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMAnimationArray_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    SIZE_T i;
+    for (i = 0; i < n; ++i)
+        IDirect3DRMAnimation2_Release(anims[i]);
+    free(anims);
 }
 
-static ULONG WINAPI anim_array_AddRef(IDirect3DRMAnimationArray *iface)
+static void anim_array_destroy(struct d3drm_animation_array *a)
 {
-    return InterlockedIncrement(&impl_from_IDirect3DRMAnimationArray(iface)->ref);
+    release_animations(a->items, a->size);
+    free(a);
 }
 
-static ULONG WINAPI anim_array_Release(IDirect3DRMAnimationArray *iface)
-{
-    struct d3drm_animation_array *a = impl_from_IDirect3DRMAnimationArray(iface);
-    ULONG ref = InterlockedDecrement(&a->ref);
-    DWORD i;
-    if (!ref)
-    {
-        for (i = 0; i < a->size; ++i)
-            IDirect3DRMAnimation2_Release(a->items[i]);
-        free(a->items);
-        free(a);
-    }
-    return ref;
-}
+RM_UNKNOWN(anim_array, IDirect3DRMAnimationArray, ref, E_NOINTERFACE, anim_array_query, anim_array_destroy)
 
 static DWORD WINAPI anim_array_GetSize(IDirect3DRMAnimationArray *iface)
 {
@@ -254,11 +228,7 @@ static HRESULT WINAPI anim_array_GetElement(IDirect3DRMAnimationArray *iface, DW
 
 static const struct IDirect3DRMAnimationArrayVtbl anim_array_vtbl =
 {
-    anim_array_QueryInterface,
-    anim_array_AddRef,
-    anim_array_Release,
-    anim_array_GetSize,
-    anim_array_GetElement,
+    RM_UNKNOWN_VTBL(anim_array), anim_array_GetSize, anim_array_GetElement,
 };
 
 /* -------------------------------------------------- animation sets */
@@ -273,117 +243,50 @@ struct d3drm_animation_set
     IDirect3DRMAnimation2 **anims;
 };
 
-static const struct IDirect3DRMAnimationSetVtbl set1_vtbl;
-static const struct IDirect3DRMAnimationSet2Vtbl set2_vtbl;
+RM_IMPL(IDirect3DRMAnimationSet, d3drm_animation_set)
+RM_IMPL(IDirect3DRMAnimationSet2, d3drm_animation_set)
 
-static inline struct d3drm_animation_set *impl_from_IDirect3DRMAnimationSet(IDirect3DRMAnimationSet *iface)
+static void *set_query(struct d3drm_animation_set *s, REFIID riid)
 {
-    return CONTAINING_RECORD(iface, struct d3drm_animation_set, IDirect3DRMAnimationSet_iface);
-}
-
-static inline struct d3drm_animation_set *impl_from_IDirect3DRMAnimationSet2(IDirect3DRMAnimationSet2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_animation_set, IDirect3DRMAnimationSet2_iface);
-}
-
-static HRESULT WINAPI set2_QueryInterface(IDirect3DRMAnimationSet2 *iface, REFIID riid, void **out)
-{
-    struct d3drm_animation_set *s = impl_from_IDirect3DRMAnimationSet2(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationSet)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
+    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationSet) || IsEqualGUID(riid, &IID_IDirect3DRMObject)
             || IsEqualGUID(riid, &IID_IUnknown))
-        *out = &s->IDirect3DRMAnimationSet_iface;
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationSet2))
-        *out = &s->IDirect3DRMAnimationSet2_iface;
-    else
-    {
-        *out = NULL;
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
+        return &s->IDirect3DRMAnimationSet_iface;
+    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationSet2))
+        return &s->IDirect3DRMAnimationSet2_iface;
+    return NULL;
 }
 
-static ULONG WINAPI set2_AddRef(IDirect3DRMAnimationSet2 *iface)
+static void set_destroy(struct d3drm_animation_set *s)
 {
-    return InterlockedIncrement(&impl_from_IDirect3DRMAnimationSet2(iface)->obj.ref);
+    d3drm_object_cleanup((IDirect3DRMObject *)&s->IDirect3DRMAnimationSet_iface, &s->obj);
+    release_animations(s->anims, s->count);
+    IDirect3DRM_Release(s->d3drm);
+    free(s);
 }
 
-static ULONG WINAPI set2_Release(IDirect3DRMAnimationSet2 *iface)
+RM_OBJECT(set1, IDirect3DRMAnimationSet, CLASS_E_CLASSNOTAVAILABLE, set_query, set_destroy)
+RM_OBJECT(set2, IDirect3DRMAnimationSet2, CLASS_E_CLASSNOTAVAILABLE, set_query, set_destroy)
+
+/* where animation is in the set; its count: not there */
+static SIZE_T set_find(const struct d3drm_animation_set *s, IDirect3DRMAnimation2 *animation)
 {
-    struct d3drm_animation_set *s = impl_from_IDirect3DRMAnimationSet2(iface);
-    ULONG ref = InterlockedDecrement(&s->obj.ref);
     SIZE_T i;
-    if (!ref)
-    {
-        d3drm_object_cleanup((IDirect3DRMObject *)&s->IDirect3DRMAnimationSet_iface, &s->obj);
-        for (i = 0; i < s->count; ++i)
-            IDirect3DRMAnimation2_Release(s->anims[i]);
-        free(s->anims);
-        IDirect3DRM_Release(s->d3drm);
-        free(s);
-    }
-    return ref;
-}
-
-static HRESULT WINAPI set2_Clone(IDirect3DRMAnimationSet2 *iface, IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI set2_AddDestroyCallback(IDirect3DRMAnimationSet2 *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return d3drm_object_add_destroy_callback(&impl_from_IDirect3DRMAnimationSet2(iface)->obj, cb, ctx);
-}
-
-static HRESULT WINAPI set2_DeleteDestroyCallback(IDirect3DRMAnimationSet2 *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return d3drm_object_delete_destroy_callback(&impl_from_IDirect3DRMAnimationSet2(iface)->obj, cb, ctx);
-}
-
-static HRESULT WINAPI set2_SetAppData(IDirect3DRMAnimationSet2 *iface, DWORD data)
-{
-    impl_from_IDirect3DRMAnimationSet2(iface)->obj.appdata = data;
-    return D3DRM_OK;
-}
-
-static DWORD WINAPI set2_GetAppData(IDirect3DRMAnimationSet2 *iface)
-{
-    return impl_from_IDirect3DRMAnimationSet2(iface)->obj.appdata;
-}
-
-static HRESULT WINAPI set2_SetName(IDirect3DRMAnimationSet2 *iface, const char *name)
-{
-    return d3drm_object_set_name(&impl_from_IDirect3DRMAnimationSet2(iface)->obj, name);
-}
-
-static HRESULT WINAPI set2_GetName(IDirect3DRMAnimationSet2 *iface, DWORD *size, char *name)
-{
-    return d3drm_object_get_name(&impl_from_IDirect3DRMAnimationSet2(iface)->obj, size, name);
-}
-
-static HRESULT WINAPI set2_GetClassName(IDirect3DRMAnimationSet2 *iface, DWORD *size, char *name)
-{
-    return d3drm_object_get_class_name(&impl_from_IDirect3DRMAnimationSet2(iface)->obj, size, name);
+    for (i = 0; i < s->count && s->anims[i] != animation; ++i)
+        ;
+    return i;
 }
 
 static HRESULT WINAPI set2_AddAnimation(IDirect3DRMAnimationSet2 *iface, IDirect3DRMAnimation2 *animation)
 {
     struct d3drm_animation_set *s = impl_from_IDirect3DRMAnimationSet2(iface);
-    SIZE_T i;
 
     TRACE("iface %p, animation %p.\n", iface, animation);
 
     if (!animation)
         return D3DRMERR_BADOBJECT;
-    for (i = 0; i < s->count; ++i)
-        if (s->anims[i] == animation)
-            return D3DRM_OK;
-    if (!d3drm_array_reserve((void **)&s->anims, &s->size, s->count + 1, sizeof(*s->anims)))
+    if (set_find(s, animation) < s->count)
+        return D3DRM_OK;
+    if (!RM_RESERVE(s->anims, s->size, s->count + 1))
         return E_OUTOFMEMORY;
     IDirect3DRMAnimation2_AddRef(animation);
     s->anims[s->count++] = animation;
@@ -393,19 +296,16 @@ static HRESULT WINAPI set2_AddAnimation(IDirect3DRMAnimationSet2 *iface, IDirect
 static HRESULT WINAPI set2_DeleteAnimation(IDirect3DRMAnimationSet2 *iface, IDirect3DRMAnimation2 *animation)
 {
     struct d3drm_animation_set *s = impl_from_IDirect3DRMAnimationSet2(iface);
-    SIZE_T i;
+    SIZE_T i = set_find(s, animation);
 
     TRACE("iface %p, animation %p.\n", iface, animation);
 
-    for (i = 0; i < s->count; ++i)
-        if (s->anims[i] == animation)
-        {
-            memmove(&s->anims[i], &s->anims[i + 1], (s->count - i - 1) * sizeof(*s->anims));
-            s->count--;
-            IDirect3DRMAnimation2_Release(animation);
-            return D3DRM_OK;
-        }
-    return D3DRMERR_NOTFOUND;
+    if (i == s->count)
+        return D3DRMERR_NOTFOUND;
+    s->count--;
+    memmove(&s->anims[i], &s->anims[i + 1], (s->count - i) * sizeof(*s->anims));
+    IDirect3DRMAnimation2_Release(animation);
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI set2_SetTime(IDirect3DRMAnimationSet2 *iface, D3DVALUE time)
@@ -448,6 +348,25 @@ static HRESULT WINAPI set2_GetAnimations(IDirect3DRMAnimationSet2 *iface, IDirec
 }
 
 /* ---------------------------------------------- loading from .X */
+
+/* the name of an object of the file */
+static BOOL data_name(IDirectXFileData *data, char *name, DWORD size)
+{
+    return SUCCEEDED(IDirectXFileData_GetName(data, name, &size)) && name[0];
+}
+
+static BOOL data_is(IDirectXFileData *data, const GUID *type)
+{
+    const GUID *guid;
+    return SUCCEEDED(IDirectXFileData_GetType(data, &guid)) && IsEqualGUID(guid, type);
+}
+
+/* the data object behind a child (not a reference), or NULL */
+static IDirectXFileData *child_data(IDirectXFileObject *child)
+{
+    IDirectXFileData *data;
+    return SUCCEEDED(IDirectXFileObject_QueryInterface(child, &IID_IDirectXFileData, (void **)&data)) ? data : NULL;
+}
 
 /* a frame below root (or root) with this name */
 static struct d3drm_frame *find_frame(struct d3drm_frame *f, const char *name, int depth)
@@ -517,34 +436,37 @@ static struct d3drm_frame *animation_frame(IDirectXFileObject *child, IDirect3DR
 {
     IDirectXFileDataReference *ref;
     IDirectXFileData *data = NULL;
-    const GUID *guid;
     char name[128];
-    DWORD len = sizeof(name);
     struct d3drm_frame *f = NULL;
+    DWORD i;
 
     if (SUCCEEDED(IDirectXFileObject_QueryInterface(child, &IID_IDirectXFileDataReference, (void **)&ref)))
     {
         IDirectXFileDataReference_Resolve(ref, &data);
         IDirectXFileDataReference_Release(ref);
     }
-    else if (SUCCEEDED(IDirectXFileObject_QueryInterface(child, &IID_IDirectXFileData, (void **)&data)))
+    else if ((data = child_data(child)) && !data_is(data, &TID_D3DRMFrame))
     {
-        if (FAILED(IDirectXFileData_GetType(data, &guid)) || !IsEqualGUID(guid, &TID_D3DRMFrame))
-        {
-            IDirectXFileData_Release(data);
-            return NULL;
-        }
+        IDirectXFileData_Release(data);
+        return NULL;
     }
     if (!data)
         return NULL;
-    if (SUCCEEDED(IDirectXFileData_GetName(data, name, &len)) && name[0])
-    {
-        DWORD i;
+    if (data_name(data, name, sizeof(name)))
         for (i = 0; !f && i < nroots; ++i)
             f = find_frame(unsafe_impl_from_IDirect3DRMFrame3(roots[i]), name, 0);
-    }
     IDirectXFileData_Release(data);
     return f;
+}
+
+/* AnimationOptions: openclosed: 0 closed, 1 open; positionquality: 0
+ * spline, 1 linear */
+static void load_options(IDirect3DRMAnimation2 *anim, IDirectXFileData *data)
+{
+    DWORD size, *o;
+    if (SUCCEEDED(IDirectXFileData_GetData(data, NULL, &size, (void **)&o)) && size >= 8)
+        IDirect3DRMAnimation2_SetOptions(anim, (o[0] ? D3DRMANIMATION_OPEN : D3DRMANIMATION_CLOSED)
+                | (o[1] ? D3DRMANIMATION_LINEARPOSITION : D3DRMANIMATION_SPLINEPOSITION));
 }
 
 static HRESULT load_animation(struct d3drm_animation_set *s, IDirectXFileData *data,
@@ -554,7 +476,6 @@ static HRESULT load_animation(struct d3drm_animation_set *s, IDirectXFileData *d
     IDirect3DRMAnimation2 *anim;
     IDirectXFileObject *child;
     IDirectXFileData *cd;
-    const GUID *guid;
     HRESULT hr;
 
     if (FAILED(hr = d3drm_animation_create(&object, s->d3drm)))
@@ -565,25 +486,12 @@ static HRESULT load_animation(struct d3drm_animation_set *s, IDirectXFileData *d
         struct d3drm_frame *f;
         if ((f = animation_frame(child, roots, nroots)))
             IDirect3DRMAnimation2_SetFrame(anim, &f->IDirect3DRMFrame3_iface);
-        else if (SUCCEEDED(IDirectXFileObject_QueryInterface(child, &IID_IDirectXFileData, (void **)&cd)))
+        else if ((cd = child_data(child)))
         {
-            if (SUCCEEDED(IDirectXFileData_GetType(cd, &guid)))
-            {
-                if (IsEqualGUID(guid, &TID_D3DRMAnimationKey))
-                    load_key_data(anim, cd);
-                else if (IsEqualGUID(guid, &TID_D3DRMAnimationOptions))
-                {
-                    DWORD size, *o;
-                    if (SUCCEEDED(IDirectXFileData_GetData(cd, NULL, &size, (void **)&o)) && size >= 8)
-                    {
-                        /* openclosed: 0 closed, 1 open; positionquality:
-                         * 0 spline, 1 linear */
-                        D3DRMANIMATIONOPTIONS opt = (o[0] ? D3DRMANIMATION_OPEN : D3DRMANIMATION_CLOSED)
-                                | (o[1] ? D3DRMANIMATION_LINEARPOSITION : D3DRMANIMATION_SPLINEPOSITION);
-                        IDirect3DRMAnimation2_SetOptions(anim, opt);
-                    }
-                }
-            }
+            if (data_is(cd, &TID_D3DRMAnimationKey))
+                load_key_data(anim, cd);
+            else if (data_is(cd, &TID_D3DRMAnimationOptions))
+                load_options(anim, cd);
             IDirectXFileData_Release(cd);
         }
         IDirectXFileObject_Release(child);
@@ -601,17 +509,15 @@ HRESULT d3drm_animation_set_load_data(IDirect3DRMAnimationSet2 *iface, IDirectXF
     struct d3drm_animation_set *s = impl_from_IDirect3DRMAnimationSet2(iface);
     IDirectXFileObject *child;
     IDirectXFileData *cd;
-    const GUID *guid;
     char name[128];
-    DWORD len = sizeof(name);
 
-    if (SUCCEEDED(IDirectXFileData_GetName(data, name, &len)) && name[0] && !s->obj.name)
+    if (data_name(data, name, sizeof(name)) && !s->obj.name)
         d3drm_object_set_name(&s->obj, name);
     while (SUCCEEDED(IDirectXFileData_GetNextObject(data, &child)))
     {
-        if (SUCCEEDED(IDirectXFileObject_QueryInterface(child, &IID_IDirectXFileData, (void **)&cd)))
+        if ((cd = child_data(child)))
         {
-            if (SUCCEEDED(IDirectXFileData_GetType(cd, &guid)) && IsEqualGUID(guid, &TID_D3DRMAnimation))
+            if (data_is(cd, &TID_D3DRMAnimation))
                 load_animation(s, cd, roots, nroots);
             IDirectXFileData_Release(cd);
         }
@@ -633,7 +539,7 @@ static HRESULT WINAPI set2_Load(IDirect3DRMAnimationSet2 *iface, void *source, v
     IDirectXFileEnumObject *e = NULL;
     IDirectXFileData *data;
     DXFILELOADOPTIONS lo;
-    const GUID *guid;
+    char name[128];
     HRESULT hr, ret = D3DRMERR_NOTFOUND;
     BOOL found = FALSE;
 
@@ -672,16 +578,12 @@ static HRESULT WINAPI set2_Load(IDirect3DRMAnimationSet2 *iface, void *source, v
     }
     while (!found && SUCCEEDED(IDirectXFileEnumObject_GetNextDataObject(e, &data)))
     {
-        if (SUCCEEDED(IDirectXFileData_GetType(data, &guid)) && IsEqualGUID(guid, &TID_D3DRMAnimationSet))
+        if (data_is(data, &TID_D3DRMAnimationSet) && (!object_id
+                || ((flags & D3DRMLOAD_BYNAME) && data_name(data, name, sizeof(name)) && !strcmp(name, object_id))
+                || !(flags & (D3DRMLOAD_BYNAME | D3DRMLOAD_BYGUID | D3DRMLOAD_BYPOSITION))))
         {
-            char name[128];
-            DWORD len = sizeof(name);
-            if (!object_id || ((flags & D3DRMLOAD_BYNAME) && SUCCEEDED(IDirectXFileData_GetName(data, name, &len))
-                    && !strcmp(name, object_id)) || !(flags & (D3DRMLOAD_BYNAME | D3DRMLOAD_BYGUID | D3DRMLOAD_BYPOSITION)))
-            {
-                ret = d3drm_animation_set_load_data(iface, data, &parent, parent ? 1 : 0);
-                found = TRUE;
-            }
+            ret = d3drm_animation_set_load_data(iface, data, &parent, parent ? 1 : 0);
+            found = TRUE;
         }
         IDirectXFileData_Release(data);
     }
@@ -692,17 +594,7 @@ static HRESULT WINAPI set2_Load(IDirect3DRMAnimationSet2 *iface, void *source, v
 
 static const struct IDirect3DRMAnimationSet2Vtbl set2_vtbl =
 {
-    set2_QueryInterface,
-    set2_AddRef,
-    set2_Release,
-    set2_Clone,
-    set2_AddDestroyCallback,
-    set2_DeleteDestroyCallback,
-    set2_SetAppData,
-    set2_GetAppData,
-    set2_SetName,
-    set2_GetName,
-    set2_GetClassName,
+    RM_OBJECT_VTBL(set2),
     set2_AddAnimation,
     set2_Load,
     set2_DeleteAnimation,
@@ -713,52 +605,9 @@ static const struct IDirect3DRMAnimationSet2Vtbl set2_vtbl =
 /* version 1: the same methods on the older interfaces */
 #define S1(i) (&impl_from_IDirect3DRMAnimationSet(i)->IDirect3DRMAnimationSet2_iface)
 
-static HRESULT WINAPI set1_QueryInterface(IDirect3DRMAnimationSet *iface, REFIID riid, void **out)
-{
-    return set2_QueryInterface(S1(iface), riid, out);
-}
-
-static ULONG WINAPI set1_AddRef(IDirect3DRMAnimationSet *iface) { return set2_AddRef(S1(iface)); }
-static ULONG WINAPI set1_Release(IDirect3DRMAnimationSet *iface) { return set2_Release(S1(iface)); }
-
-static HRESULT WINAPI set1_Clone(IDirect3DRMAnimationSet *iface, IUnknown *outer, REFIID iid, void **out)
-{
-    return set2_Clone(S1(iface), outer, iid, out);
-}
-
-static HRESULT WINAPI set1_AddDestroyCallback(IDirect3DRMAnimationSet *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return set2_AddDestroyCallback(S1(iface), cb, ctx);
-}
-
-static HRESULT WINAPI set1_DeleteDestroyCallback(IDirect3DRMAnimationSet *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    return set2_DeleteDestroyCallback(S1(iface), cb, ctx);
-}
-
-static HRESULT WINAPI set1_SetAppData(IDirect3DRMAnimationSet *iface, DWORD data)
-{
-    return set2_SetAppData(S1(iface), data);
-}
-
-static DWORD WINAPI set1_GetAppData(IDirect3DRMAnimationSet *iface) { return set2_GetAppData(S1(iface)); }
-
-static HRESULT WINAPI set1_SetName(IDirect3DRMAnimationSet *iface, const char *name)
-{
-    return set2_SetName(S1(iface), name);
-}
-
-static HRESULT WINAPI set1_GetName(IDirect3DRMAnimationSet *iface, DWORD *size, char *name)
-{
-    return set2_GetName(S1(iface), size, name);
-}
-
-static HRESULT WINAPI set1_GetClassName(IDirect3DRMAnimationSet *iface, DWORD *size, char *name)
-{
-    return set2_GetClassName(S1(iface), size, name);
-}
-
-static HRESULT WINAPI set1_AddAnimation(IDirect3DRMAnimationSet *iface, IDirect3DRMAnimation *animation)
+/* set2_AddAnimation or set2_DeleteAnimation with an older animation */
+static HRESULT with_animation2(HRESULT (WINAPI *call)(IDirect3DRMAnimationSet2 *, IDirect3DRMAnimation2 *),
+        IDirect3DRMAnimationSet *iface, IDirect3DRMAnimation *animation)
 {
     IDirect3DRMAnimation2 *a2;
     HRESULT hr;
@@ -766,9 +615,19 @@ static HRESULT WINAPI set1_AddAnimation(IDirect3DRMAnimationSet *iface, IDirect3
         return D3DRMERR_BADOBJECT;
     if (FAILED(hr = IDirect3DRMAnimation_QueryInterface(animation, &IID_IDirect3DRMAnimation2, (void **)&a2)))
         return hr;
-    hr = set2_AddAnimation(S1(iface), a2);
+    hr = call(S1(iface), a2);
     IDirect3DRMAnimation2_Release(a2);
     return hr;
+}
+
+static HRESULT WINAPI set1_AddAnimation(IDirect3DRMAnimationSet *iface, IDirect3DRMAnimation *animation)
+{
+    return with_animation2(set2_AddAnimation, iface, animation);
+}
+
+static HRESULT WINAPI set1_DeleteAnimation(IDirect3DRMAnimationSet *iface, IDirect3DRMAnimation *animation)
+{
+    return with_animation2(set2_DeleteAnimation, iface, animation);
 }
 
 static HRESULT WINAPI set1_Load(IDirect3DRMAnimationSet *iface, void *source, void *object_id,
@@ -784,19 +643,6 @@ static HRESULT WINAPI set1_Load(IDirect3DRMAnimationSet *iface, void *source, vo
     return hr;
 }
 
-static HRESULT WINAPI set1_DeleteAnimation(IDirect3DRMAnimationSet *iface, IDirect3DRMAnimation *animation)
-{
-    IDirect3DRMAnimation2 *a2;
-    HRESULT hr;
-    if (!animation)
-        return D3DRMERR_BADOBJECT;
-    if (FAILED(hr = IDirect3DRMAnimation_QueryInterface(animation, &IID_IDirect3DRMAnimation2, (void **)&a2)))
-        return hr;
-    hr = set2_DeleteAnimation(S1(iface), a2);
-    IDirect3DRMAnimation2_Release(a2);
-    return hr;
-}
-
 static HRESULT WINAPI set1_SetTime(IDirect3DRMAnimationSet *iface, D3DVALUE time)
 {
     return set2_SetTime(S1(iface), time);
@@ -804,17 +650,7 @@ static HRESULT WINAPI set1_SetTime(IDirect3DRMAnimationSet *iface, D3DVALUE time
 
 static const struct IDirect3DRMAnimationSetVtbl set1_vtbl =
 {
-    set1_QueryInterface,
-    set1_AddRef,
-    set1_Release,
-    set1_Clone,
-    set1_AddDestroyCallback,
-    set1_DeleteDestroyCallback,
-    set1_SetAppData,
-    set1_GetAppData,
-    set1_SetName,
-    set1_GetName,
-    set1_GetClassName,
+    RM_OBJECT_VTBL(set1),
     set1_AddAnimation,
     set1_Load,
     set1_DeleteAnimation,

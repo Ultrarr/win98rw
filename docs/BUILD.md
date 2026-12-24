@@ -84,7 +84,7 @@ Success requires the expected markers and emulator exit status.
 | `test-start` | STRTPROB: [the environment and STARTUPINFO](testing/win32.md#what-a-started-program-gets) that Win32, Win16, DOS and console programs get from the program that starts them, and what their first window does with it |
 | `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
 | `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return, a second program that changes the mode (`/2`) and gamma |
-| `test-d3d` | D3DTEST, D3D8TEST and D3D9TEST on the VBE desktop, then on W16H555, whose screen has [another 16-bit format than its mode list](directx/d3d8.md#the-two-16-bit-formats) and no mode of 32 bits |
+| `test-d3d` | D3DTEST, D3D8TEST, D3D9TEST and RMTEST on the VBE desktop, then the first three on W16H555, whose screen has [another 16-bit format than its mode list](directx/d3d8.md#the-two-16-bit-formats) and no mode of 32 bits |
 | `test-input` | DITEST: DINPUT and DINPUT8 with [typed keys and a moved mouse](directx/dinput.md) |
 | `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL and opening W16MID through W16DLG |
 | `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |
