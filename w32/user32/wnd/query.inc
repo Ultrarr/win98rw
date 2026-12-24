@@ -629,17 +629,8 @@ EXPORT BOOL WINAPI SetPropA(HWND h, LPCSTR name, HANDLE v)
         return FALSE;
     struct prop *p = prop_find(w, a);
     if (!p) {
-        if (w->nprops == w->cprops) {
-            int c = w->cprops ? w->cprops * 2 : 8;
-            struct prop *n = mem_alloc(c * sizeof *n);
-            if (!n)
-                return FALSE;
-            if (w->nprops)
-                memcpy(n, w->props, w->nprops * sizeof *n);
-            mem_free(w->props);
-            w->props = n;
-            w->cprops = c;
-        }
+        if (w->nprops == w->cprops && !more_room(&w->props, w->nprops, &w->cprops, 8, sizeof *p))
+            return FALSE;
         p = &w->props[w->nprops++];
         p->a = a;
     }

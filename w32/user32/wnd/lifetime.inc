@@ -262,15 +262,10 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 static char no_text[1];
 void wnd_set_text(struct wnd *w, const char *s)
 {
-    unsigned n = s ? strlen(s) : 0;
-    char *t = no_text;
-    if (n) {
-        t = mem_alloc(n + 1);
-        memcpy(t, s, n + 1);
-    }
+    char *t = s && *s ? str_dup(s) : NULL;
     if (w->text && w->text != no_text)
         mem_free(w->text);
-    w->text = t;
+    w->text = t ? t : no_text;
 }
 
 /* the window is gone: nothing knows its handle any more */

@@ -6,6 +6,28 @@
 
 /* ------------------------------------------- what the controls share (user.h) */
 
+char *str_dup(const char *s)
+{
+    unsigned n = strlen(s) + 1;
+    char *d = mem_alloc_raw(n);
+    return d ? memcpy(d, s, n) : NULL;
+}
+
+int more_room(void *array, int n, int *cap, int want, unsigned size)
+{
+    void *__attribute__((may_alias)) *p = array;
+    want = imax(want, *cap * 2);
+    void *now = mem_alloc((unsigned)want * size);
+    if (!now)
+        return 0;
+    if (*p)
+        memcpy(now, *p, (unsigned)n * size);
+    mem_free(*p);
+    *p = now;
+    *cap = want;
+    return 1;
+}
+
 struct wnd *ctl_parent(struct wnd *w) { return w->parent != desktop ? w->parent : NULL; }
 struct wnd *ctl_owner(struct wnd *w) { return ctl_parent(w) ? w->parent : w->owner; }
 

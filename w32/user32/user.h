@@ -158,6 +158,14 @@ struct wnd *window_at(int x, int y);
 struct wnd *window_hit(int x, int y, int foreign, int *hit);
 extern struct wnd *active_w, *focus_w, *capture_w;
 
+LPCSTR res_name(LPCWSTR name, char *b, int size);       /* res.c: a resource's name in ANSI */
+/* A string of our own, freed with mem_free */
+char *str_dup(const char *s);
+/* An array that grows: room for want entries of size bytes and for twice as
+ * many as there were. array: where its address is; the first n entries stay,
+ * the others are zero. 0: no memory, nothing changed. */
+int more_room(void *array, int n, int *cap, int want, unsigned size);
+
 /* a window with its frame and its children, all of it painted anew */
 #define RDW_WHOLE (RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN)
 

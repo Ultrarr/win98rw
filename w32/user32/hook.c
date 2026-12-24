@@ -37,18 +37,24 @@ static struct accel *acc_of(HACCEL h)
     return t && t->magic == ACC_MAGIC ? t : NULL;
 }
 
+static struct accel *acc_new(int n)
+{
+    struct accel *t = mem_alloc(sizeof *t + (unsigned)n * sizeof(ACCEL));
+    if (t) {
+        t->magic = ACC_MAGIC;
+        t->n = n;
+    }
+    return t;
+}
+
 EXPORT HACCEL WINAPI CreateAcceleratorTableA(LPACCEL a, int n)
 {
     if (!a || n <= 0) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    struct accel *t = mem_alloc(sizeof *t + (unsigned)n * sizeof(ACCEL));
-    if (!t)
-        return NULL;
-    t->magic = ACC_MAGIC;
-    t->n = n;
-    for (int i = 0; i < n; i++) {
+    struct accel *t = acc_new(n);
+    for (int i = 0; t && i < n; i++) {
         t->a[i] = a[i];
         t->a[i].fVirt &= 0x7F;
     }
@@ -71,12 +77,8 @@ EXPORT HACCEL WINAPI LoadAcceleratorsA(HINSTANCE inst, LPCSTR name)
         if (p[(n - 1) * 8] & 0x80)
             break;
     }
-    struct accel *t = mem_alloc(sizeof *t + (unsigned)n * sizeof(ACCEL));
-    if (!t)
-        return NULL;
-    t->magic = ACC_MAGIC;
-    t->n = n;
-    for (int i = 0; i < n; i++) {
+    struct accel *t = acc_new(n);
+    for (int i = 0; t && i < n; i++) {
         const u16 *e = (const u16 *)(p + i * 8);
         t->a[i].fVirt = (BYTE)(e[0] & 0x7F);
         t->a[i].key = e[1];
@@ -87,14 +89,8 @@ EXPORT HACCEL WINAPI LoadAcceleratorsA(HINSTANCE inst, LPCSTR name)
 
 EXPORT HACCEL WINAPI LoadAcceleratorsW(HINSTANCE inst, LPCWSTR name)
 {
-    if (IS_INTRESOURCE(name))
-        return LoadAcceleratorsA(inst, (LPCSTR)name);
     char a[64];
-    int i = 0;
-    for (; name[i] && i < 63; i++)
-        a[i] = (char)name[i];
-    a[i] = 0;
-    return LoadAcceleratorsA(inst, a);
+    return LoadAcceleratorsA(inst, res_name(name, a, sizeof a));
 }
 
 EXPORT int WINAPI CopyAcceleratorTableA(HACCEL h, LPACCEL out, int n)
@@ -181,7 +177,6 @@ EXPORT int WINAPI TranslateAcceleratorA(HWND h, HACCEL ha, LPMSG msg)
 }
 EXPORT int WINAPI TranslateAcceleratorW(HWND h, HACCEL ha, LPMSG msg) { return TranslateAcceleratorA(h, ha, msg); }
 
-
 /* -------------------------------------------------------------- hooks */
 
 #define MAX_HOOKS 32
@@ -199,6 +194,14 @@ int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
 static int queue_hooks;         /* WH_KEYBOARD and WH_GETMESSAGE hooks set */
 static int cbt_hooks;           /* WH_CBT hooks set */
 #define QUEUE_HOOK(id) ((id) == WH_KEYBOARD || (id) == WH_GETMESSAGE)
+
+static inline __attribute__((always_inline)) void hook_off(u32 i)
+{
+    callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
+    queue_hooks -= QUEUE_HOOK(hooks[i].id);
+    cbt_hooks -= hooks[i].id == WH_CBT;
+    hooks[i].fn = NULL;
+}
 
 EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
 {
@@ -238,10 +241,7 @@ EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
         SetLastError(ERROR_INVALID_HOOK_HANDLE);
         return FALSE;
     }
-    callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
-    queue_hooks -= QUEUE_HOOK(hooks[i].id);
-    cbt_hooks -= hooks[i].id == WH_CBT;
-    hooks[i].fn = NULL;
+    hook_off(i);
     return TRUE;
 }
 
@@ -249,10 +249,7 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
 {
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn == fn && hooks[i].id == id && hooks[i].tid == MET()) {
-            callwnd_hooks -= id == WH_CALLWNDPROC;
-            queue_hooks -= QUEUE_HOOK(id);
-            cbt_hooks -= id == WH_CBT;
-            hooks[i].fn = NULL;
+            hook_off(i);
             return TRUE;
         }
     return FALSE;
@@ -339,12 +336,9 @@ void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 PROCESS_END void hooks_thread_end(DWORD pid, DWORD tid)
 {
-    for (int i = 0; i < MAX_HOOKS; i++)
+    for (u32 i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn && (tid ? hooks[i].tid == tid : hooks[i].pid == pid)) {
-            callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
-            queue_hooks -= QUEUE_HOOK(hooks[i].id);
-            cbt_hooks -= hooks[i].id == WH_CBT;
-            hooks[i].fn = NULL;
+            hook_off(i);
         }
 }
 
@@ -364,24 +358,34 @@ LRESULT hooks_cbt(int code, WPARAM wp, LPARAM lp)
 #define MAX_RGNS 32
 static struct { HWND h; HRGN r; } rgns[MAX_RGNS];
 
+/* the slot of window h's region (NULL: a free one), -1: none */
+static int rgn_slot(HWND h)
+{
+    for (int i = 0; i < MAX_RGNS; i++)
+        if (rgns[i].h == h)
+            return i;
+    return -1;
+}
+
+void rgn_window_gone(HWND h)
+{
+    int i = rgn_slot(h);
+    if (i >= 0) {
+        DeleteObject(rgns[i].r);
+        rgns[i].h = NULL;
+    }
+}
+
 EXPORT int WINAPI SetWindowRgn(HWND h, HRGN r, BOOL redraw)
 {
     struct wnd *w = W(h);
     if (!w)
         return 0;
-    int free_i = -1;
-    for (int i = 0; i < MAX_RGNS; i++) {
-        if (rgns[i].h == h) {
-            DeleteObject(rgns[i].r);
-            rgns[i].h = NULL;
-            rgns[i].r = NULL;
-        }
-        if (!rgns[i].h && free_i < 0)
-            free_i = i;
-    }
-    if (r && free_i >= 0) {
-        rgns[free_i].h = h;
-        rgns[free_i].r = r;
+    rgn_window_gone(h);
+    int i = r ? rgn_slot(NULL) : -1;
+    if (i >= 0) {
+        rgns[i].h = h;
+        rgns[i].r = r;
     }
     if (redraw && ISVIS(w))
         expose(&w->wr);
@@ -390,29 +394,15 @@ EXPORT int WINAPI SetWindowRgn(HWND h, HRGN r, BOOL redraw)
 
 EXPORT int WINAPI GetWindowRgn(HWND h, HRGN out)
 {
-    for (int i = 0; i < MAX_RGNS; i++)
-        if (rgns[i].h == h && rgns[i].r)
-            return CombineRgn(out, rgns[i].r, NULL, RGN_COPY);
-    return ERROR;
+    int i = h ? rgn_slot(h) : -1;
+    return i >= 0 ? CombineRgn(out, rgns[i].r, NULL, RGN_COPY) : ERROR;
 }
 
 /* is screen point x, y outside w's window region? */
 int rgn_excludes(struct wnd *w, int x, int y)
 {
-    for (int i = 0; i < MAX_RGNS; i++)
-        if (rgns[i].h == w->h && rgns[i].r)
-            return !PtInRegion(rgns[i].r, x - w->wr.left, y - w->wr.top);
-    return 0;
-}
-
-void rgn_window_gone(HWND h)
-{
-    for (int i = 0; i < MAX_RGNS; i++)
-        if (rgns[i].h == h) {
-            DeleteObject(rgns[i].r);
-            rgns[i].h = NULL;
-            rgns[i].r = NULL;
-        }
+    int i = rgn_slot(w->h);
+    return i >= 0 && !PtInRegion(rgns[i].r, x - w->wr.left, y - w->wr.top);
 }
 
 /* ------------------------------------------------ mouse-leave tracking */
@@ -555,7 +545,6 @@ EXPORT_TURN BOOL WINAPI DrawStateA(HDC dc, HBRUSH br, DRAWSTATEPROC fn, LPARAM l
 EXPORT BOOL WINAPI RegisterHotKey(HWND h, int id, UINT mods, UINT vk) { return TRUE; }
 EXPORT BOOL WINAPI UnregisterHotKey(HWND h, int id) { return TRUE; }
 
-/* one monitor: the screen */
 #define THE_MONITOR ((HMONITOR)0x12340042)
 /* One monitor, the screen: a point or rectangle off it has none unless
  * the flags ask for the nearest or the primary one (MONITOR_DEFAULTTONULL
@@ -650,8 +639,6 @@ EXPORT int WINAPI EnumPropsA(HWND h, PROPENUMPROCA fn)
 {
     return EnumPropsExA(h, enum_props_cb, (LPARAM)fn);
 }
-
-
 
 EXPORT BOOL WINAPI AnimateWindow(HWND h, DWORD t, DWORD f)
 {

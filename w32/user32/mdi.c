@@ -165,10 +165,7 @@ static void show_title(HWND frame, struct mdi *m)
 
 static void keep_title(struct mdi *m, const char *s)
 {
-    int n = (int)strlen(s);
-    char *t = mem_alloc((unsigned)n + 1);
-    if (t)
-        memcpy(t, s, (unsigned)n + 1);
+    char *t = str_dup(s);
     mem_free(m->title);
     m->title = t;
 }
@@ -220,8 +217,8 @@ static void child_maxed(HWND client, struct mdi *m, HWND h)
         char *t = mem_alloc((unsigned)n + 1);
         if (t) {
             GetWindowTextA(frame, t, n + 1);
-            keep_title(m, t);
-            mem_free(t);
+            mem_free(m->title);
+            m->title = t;
         }
     }
     if (M(client) != m)
@@ -364,17 +361,8 @@ static HWND create_child(HWND client, struct mdi *m, const MDICREATESTRUCTA *cs,
     } else
         style = (style & ~WS_POPUP) | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     style |= WS_CHILD | WS_CLIPSIBLINGS;
-    if (m->n == m->cap) {
-        int cap = m->cap ? m->cap * 2 : 16;
-        HWND *k = mem_alloc((unsigned)cap * sizeof *k);
-        if (!k)
-            return NULL;
-        if (m->kids)
-            memcpy(k, m->kids, (unsigned)m->n * sizeof *k);
-        mem_free(m->kids);
-        m->kids = k;
-        m->cap = cap;
-    }
+    if (m->n == m->cap && !more_room(&m->kids, m->n, &m->cap, 16, sizeof *m->kids))
+        return NULL;
     /* a new visible child ends the maximized state of the active one */
     if ((style & WS_VISIBLE) && IsWindow(m->maxed)) {
         HWND old = m->maxed;
@@ -487,7 +475,7 @@ static void ask_scroll(HWND client, struct mdi *m)
 /* The bars come when a child reaches out of the client area and go when
  * none does, or one is maximized. Their range is all of the children and
  * the client area, which is at 0. */
-static void calc_scroll(HWND client, struct mdi *m)
+static void calc_scroll(HWND client)
 {
     struct wnd *w = W(client);
     RECT all, r;
@@ -521,7 +509,6 @@ static void calc_scroll(HWND client, struct mdi *m)
     h.nMax = imax((all.right + UNIT - 1) / UNIT, (int)h.nPage - 1);
     v.nMax = imax((all.bottom + UNIT - 1) / UNIT, (int)v.nPage - 1);
     sb_set_both(client, horz ? &h : NULL, vert ? &v : NULL);
-    (void)m;
 }
 
 /* WM_HSCROLL, WM_VSCROLL: a line is three steps, a page one step less than
@@ -541,7 +528,7 @@ static void scroll(HWND client, struct mdi *m, int bar, WPARAM wp)
     case SB_THUMBPOSITION: to = (short)HIWORD(wp); break;
     case SB_TOP: to = s.nMin; break;
     case SB_BOTTOM: to = s.nMax; break;
-    case SB_ENDSCROLL: calc_scroll(client, m); return;
+    case SB_ENDSCROLL: calc_scroll(client); return;
     default: return;
     }
     to = imax(imin(to, s.nMax - (int)s.nPage + 1), s.nMin);
@@ -558,10 +545,9 @@ static void scroll(HWND client, struct mdi *m, int bar, WPARAM wp)
 
 EXPORT void WINAPI CalcChildScroll(HWND client, UINT bar)
 {
-    struct mdi *m = M(client);
     (void)bar;
-    if (m)
-        calc_scroll(client, m);
+    if (M(client))
+        calc_scroll(client);
 }
 
 /* ------------------------------------------------------- "More Windows..." */
@@ -718,7 +704,7 @@ static LRESULT CALLBACK client_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         m->calc = 1;                    /* the WM_SIZE for a bar asks for nothing new */
-        calc_scroll(h, m);
+        calc_scroll(h);
         if ((m = M(h)) != NULL)
             m->calc = 0;
         return 0;
@@ -767,9 +753,9 @@ void mdi_register(void)
 EXPORT HWND WINAPI CreateMDIWindowA(LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
                                     HWND client, HINSTANCE inst, LPARAM lp)
 {
-    MDICREATESTRUCTA cs = {cls, title, inst, x, y, cx, cy, style, lp};
-    struct mdi *m = M(client);
-    return m ? create_child(client, m, &cs, 0) : NULL;
+    HWND h = NULL;
+    mdi_create_ex(0, cls, title, style, x, y, cx, cy, client, inst, (LPVOID)lp, &h);
+    return h;
 }
 
 EXPORT LRESULT WINAPI DefFrameProcA(HWND h, HWND client, UINT msg, WPARAM wp, LPARAM lp)

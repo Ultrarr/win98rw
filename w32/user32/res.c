@@ -467,7 +467,7 @@ EXPORT HICON WINAPI LoadIconA(HINSTANCE h, LPCSTR name)
 }
 
 /* a resource's name in the ANSI code page: a number as it is, else b */
-static LPCSTR name_a(LPCWSTR name, char *b, int size)
+LPCSTR res_name(LPCWSTR name, char *b, int size)
 {
     if (IS_INTRESOURCE(name))
         return (LPCSTR)name;
@@ -478,7 +478,7 @@ static LPCSTR name_a(LPCWSTR name, char *b, int size)
 EXPORT HICON WINAPI LoadIconW(HINSTANCE h, LPCWSTR name)
 {
     char a[64];
-    return LoadIconA(h, name_a(name, a, sizeof a));
+    return LoadIconA(h, res_name(name, a, sizeof a));
 }
 
 /* a .ICO file: like a group, with file offsets instead of ids */
@@ -548,7 +548,7 @@ EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int
 EXPORT HANDLE WINAPI LoadImageW(HINSTANCE h, LPCWSTR name, UINT type, int cx, int cy, UINT f)
 {
     char a[260];
-    return LoadImageA(h, name_a(name, a, sizeof a), type, cx, cy, f);
+    return LoadImageA(h, res_name(name, a, sizeof a), type, cx, cy, f);
 }
 
 /* a copy of part of a bitmap in the screen format */
@@ -816,7 +816,7 @@ EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)
 EXPORT HCURSOR WINAPI LoadCursorW(HINSTANCE h, LPCWSTR name)
 {
     char a[64];
-    return LoadCursorA(h, name_a(name, a, sizeof a));
+    return LoadCursorA(h, res_name(name, a, sizeof a));
 }
 
 /* a cursor from the bytes of a .CUR file (or a .ICO one: hot spot 0, 0) */

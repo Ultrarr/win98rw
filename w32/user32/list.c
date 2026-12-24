@@ -750,17 +750,7 @@ static int sorted_pos(struct wnd *w, const char *s)
 
 static int room(struct lb *l, int cap)
 {
-    if (cap <= l->cap)
-        return 1;
-    struct item *n = mem_alloc((unsigned)cap * sizeof *n);
-    if (!n)
-        return 0;
-    if (l->it)
-        memcpy(n, l->it, (unsigned)l->n * sizeof *n);
-    mem_free(l->it);
-    l->it = n;
-    l->cap = cap;
-    return 1;
+    return cap <= l->cap || more_room(&l->it, l->n, &l->cap, cap, sizeof *l->it);
 }
 
 /* WM_MEASUREITEM for item i of LBS_OWNERDRAWVARIABLE */
@@ -778,17 +768,15 @@ static void measure(struct wnd *w, int i, ULONG_PTR data)
 static int insert(struct wnd *w, int at, const char *s)
 {
     struct lb *l = L(w);
-    if (l->n == l->cap && !room(l, l->cap ? l->cap * 2 : 32))
+    if (l->n == l->cap && !room(l, imax(l->cap * 2, 32)))
         return LB_ERRSPACE;
     char *copy = NULL;
     if (l->strings) {
         if (!s)
             s = "";
-        unsigned len = strlen(s);
-        copy = mem_alloc(len + 1);
+        copy = str_dup(s);
         if (!copy)
             return LB_ERRSPACE;
-        memcpy(copy, s, len);
     }
     int last = at == l->n;
     memmove(&l->it[at + 1], &l->it[at], (unsigned)(l->n - at) * sizeof *l->it);

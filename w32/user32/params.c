@@ -28,8 +28,8 @@
 #define GUI_FONT(weight) { -11, 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, 0, 0, "MS Sans Serif" }
 
 static struct {
-    int border, scroll_w, scroll_h, cap_w, cap_h, smcap_w, smcap_h, menu_w, menu_h;
-    LOGFONTA cap_font, smcap_font, menu_font, status_font, message_font, icon_font;
+    NONCLIENTMETRICSA nc;               /* the sizes and fonts of what is around a window */
+    LOGFONTA icon_font;
     int icon_x, icon_y, icon_wrap;
     MINIMIZEDMETRICS min;
     int animate;
@@ -41,8 +41,9 @@ static struct {
     int fg_lock, track_ms, flashes;
     int drag_full;                      /* -1: not in the registry */
 } par = {
-    1, 16, 16, 18, 18, 13, 15, 18, 18,
-    GUI_FONT(FW_BOLD), GUI_FONT(FW_NORMAL), GUI_FONT(FW_NORMAL), GUI_FONT(FW_NORMAL), GUI_FONT(FW_NORMAL), GUI_FONT(FW_NORMAL),
+    { NCM_SIZE, 1, 16, 16, 18, 18, GUI_FONT(FW_BOLD), 13, 15, GUI_FONT(FW_NORMAL), 18, 18, GUI_FONT(FW_NORMAL),
+      GUI_FONT(FW_NORMAL), GUI_FONT(FW_NORMAL), 0 },
+    GUI_FONT(FW_NORMAL),
     75, 75, 1,
     { sizeof(MINIMIZEDMETRICS), 154, 0, 0, ARW_HIDE },
     .beep = 1, .key_speed = 31, .key_delay = 1,
@@ -142,15 +143,11 @@ static void reg_bits(const char *name, void *v)
 static HFONT fonts[FONTS + 1];          /* 3: the message font */
 static struct { int height, lead, ave; } fsize[FONTS];     /* height 0: not measured yet */
 
-static const LOGFONTA *font_of(int i)
-{
-    return i == 0 ? &par.cap_font : i == 1 ? &par.smcap_font : i == 2 ? &par.menu_font : &par.message_font;
-}
-
 static HFONT font(int i)
 {
     if (!fonts[i])
-        fonts[i] = CreateFontIndirectA(font_of(i));
+        fonts[i] = CreateFontIndirectA(i == 0 ? &par.nc.lfCaptionFont : i == 1 ? &par.nc.lfSmCaptionFont :
+                                       i == 2 ? &par.nc.lfMenuFont : &par.nc.lfMessageFont);
     return fonts[i] ? fonts[i] : GetStockObject(DEFAULT_GUI_FONT);
 }
 HFONT caption_font(int small) { return font(small != 0); }
@@ -203,15 +200,15 @@ static void sizes_fit(void)
 {
     for (int i = 0; i < FONTS; i++)
         font_measure(i);
-    par.border = imin(imax(par.border, 1), 50);
-    par.scroll_w = imax(par.scroll_w, 8);
-    par.scroll_h = imax(par.scroll_h, 8);
-    par.cap_w = imax(par.cap_w, 8);
-    par.smcap_w = imax(par.smcap_w, 8);
-    par.menu_w = imax(par.menu_w, 8);
-    par.cap_h = imax(par.cap_h, fsize[0].height + 2);
-    par.smcap_h = imax(par.smcap_h, fsize[1].height + 2);
-    par.menu_h = imax(par.menu_h, fsize[2].height + fsize[2].lead + 2);
+    par.nc.iBorderWidth = imin(imax(par.nc.iBorderWidth, 1), 50);
+    par.nc.iScrollWidth = imax(par.nc.iScrollWidth, 8);
+    par.nc.iScrollHeight = imax(par.nc.iScrollHeight, 8);
+    par.nc.iCaptionWidth = imax(par.nc.iCaptionWidth, 8);
+    par.nc.iSmCaptionWidth = imax(par.nc.iSmCaptionWidth, 8);
+    par.nc.iMenuWidth = imax(par.nc.iMenuWidth, 8);
+    par.nc.iCaptionHeight = imax(par.nc.iCaptionHeight, fsize[0].height + 2);
+    par.nc.iSmCaptionHeight = imax(par.nc.iSmCaptionHeight, fsize[1].height + 2);
+    par.nc.iMenuHeight = imax(par.nc.iMenuHeight, fsize[2].height + fsize[2].lead + 2);
 }
 
 static void min_fit(void)
@@ -225,6 +222,23 @@ static void min_fit(void)
 
 /* ------------------------------------------------------------ the values */
 
+/* where par.nc is in the registry */
+#define NC(name, field) { name, __builtin_offsetof(NONCLIENTMETRICSA, field) }
+static const struct { const char *name; int at; } nc_sizes[] = {
+    NC("BorderWidth", iBorderWidth), NC("ScrollWidth", iScrollWidth), NC("ScrollHeight", iScrollHeight),
+    NC("CaptionWidth", iCaptionWidth), NC("CaptionHeight", iCaptionHeight), NC("SmCaptionWidth", iSmCaptionWidth),
+    NC("SmCaptionHeight", iSmCaptionHeight), NC("MenuWidth", iMenuWidth), NC("MenuHeight", iMenuHeight),
+}, nc_fonts[] = {
+    NC("CaptionFont", lfCaptionFont), NC("SmCaptionFont", lfSmCaptionFont), NC("MenuFont", lfMenuFont),
+    NC("StatusFont", lfStatusFont), NC("MessageFont", lfMessageFont),
+};
+#define NC_SIZES (int)(sizeof nc_sizes / sizeof *nc_sizes)
+#define NC_FONTS (int)(sizeof nc_fonts / sizeof *nc_fonts)
+static int *nc_size(int i) { return (int *)((char *)&par.nc + nc_sizes[i].at); }
+static LOGFONTA *nc_font(int i) { return (LOGFONTA *)((char *)&par.nc + nc_fonts[i].at); }
+
+static const char *const mouse_names[3] = { "MouseThreshold1", "MouseThreshold2", "MouseSpeed" };
+
 /* settings that are a number: the actions that read and change it (0: no
  * such action), what is kept of it, and its value in the registry */
 enum { AS_IS, CLICK_MS, WORD16, SHORT16, BIT, LOW5, LOW2 };
@@ -233,7 +247,7 @@ static const struct simple {
     int *v;
     const char *key, *name;
 } simples[] = {
-    { SPI_GETBORDER, 0, AS_IS, &par.border, NULL, NULL },
+    { SPI_GETBORDER, 0, AS_IS, &par.nc.iBorderWidth, NULL, NULL },
     { SPI_GETKEYBOARDSPEED, SPI_SETKEYBOARDSPEED, LOW5, &par.key_speed, KEYBOARD_KEY, "KeyboardSpeed" },
     { SPI_GETKEYBOARDDELAY, SPI_SETKEYBOARDDELAY, LOW2, &par.key_delay, KEYBOARD_KEY, "KeyboardDelay" },
     { SPI_GETICONTITLEWRAP, SPI_SETICONTITLEWRAP, BIT, &par.icon_wrap, METRICS_KEY, "IconTitleWrap" },
@@ -271,24 +285,21 @@ static void par_read(void)
     reader = GetCurrentThreadId();
     HMODULE a = done ? NULL : reg_begin();
     if (a) {
-        LOGFONTA *all[] = { &par.cap_font, &par.smcap_font, &par.menu_font, &par.status_font, &par.message_font, &par.icon_font };
         LOGFONTA gui;
         /* the characters of the system's code page (Cyrillic) */
         if (GetObjectA(GetStockObject(DEFAULT_GUI_FONT), sizeof gui, &gui))
-            for (int i = 0; i < 6; i++)
-                all[i]->lfCharSet = gui.lfCharSet;
-        title = par.cap_font;
+            for (int i = 0; i <= NC_FONTS; i++)
+                (i < NC_FONTS ? nc_font(i) : &par.icon_font)->lfCharSet = gui.lfCharSet;
+        title = par.nc.lfCaptionFont;
         char b[8];
-        int beep_no = reg_text(SOUND_KEY, "Beep", b, sizeof b) && (b[0] == 'N' || b[0] == 'n');
-        par.beep = !beep_no;
+        par.beep = !(reg_text(SOUND_KEY, "Beep", b, sizeof b) && (b[0] | 32) == 'n');
         for (int i = 0; i < SIMPLES; i++)
             if (simples[i].name) {
                 reg_int(simples[i].key, simples[i].name, simples[i].v);
                 *simples[i].v = kept(simples[i].keep, *simples[i].v);
             }
-        reg_int(MOUSE_KEY, "MouseThreshold1", &mouse_params[0]);
-        reg_int(MOUSE_KEY, "MouseThreshold2", &mouse_params[1]);
-        reg_int(MOUSE_KEY, "MouseSpeed", &mouse_params[2]);
+        for (int i = 0; i < 3; i++)
+            reg_int(MOUSE_KEY, mouse_names[i], &mouse_params[i]);
         reg_int(MOUSE_KEY, "MouseSensitivity", &par.mouse_speed);
         par.mouse_speed = imin(imax(par.mouse_speed, 1), 20);
         int on = 0;
@@ -312,28 +323,15 @@ static void par_read(void)
         reg_size("MinVertGap", &par.min.iVertGap);
         reg_int(METRICS_KEY, "MinArrange", &par.min.iArrange);
         min_fit();
-        int was[9];
-        memcpy(was, &par.border, sizeof was);
-        reg_size("BorderWidth", &par.border);
-        reg_size("ScrollWidth", &par.scroll_w);
-        reg_size("ScrollHeight", &par.scroll_h);
-        reg_size("CaptionWidth", &par.cap_w);
-        reg_size("CaptionHeight", &par.cap_h);
-        reg_size("SmCaptionWidth", &par.smcap_w);
-        reg_size("SmCaptionHeight", &par.smcap_h);
-        reg_size("MenuWidth", &par.menu_w);
-        reg_size("MenuHeight", &par.menu_h);
-        LOGFONTA f = par.cap_font, s = par.smcap_font, m = par.menu_font;
-        reg_font("CaptionFont", &par.cap_font);
-        reg_font("SmCaptionFont", &par.smcap_font);
-        reg_font("MenuFont", &par.menu_font);
-        reg_font("StatusFont", &par.status_font);
-        reg_font("MessageFont", &par.message_font);
+        NONCLIENTMETRICSA was = par.nc;
+        for (int i = 0; i < NC_SIZES; i++)
+            reg_size(nc_sizes[i].name, nc_size(i));
+        for (int i = 0; i < NC_FONTS; i++)
+            reg_font(nc_fonts[i].name, nc_font(i));
         /* the standard sizes and fonts fit: nothing to measure at the start */
-        if (memcmp(was, &par.border, sizeof was) || memcmp(&f, &par.cap_font, sizeof f) ||
-            memcmp(&s, &par.smcap_font, sizeof s) || memcmp(&m, &par.menu_font, sizeof m))
+        if (memcmp(&was, &par.nc, __builtin_offsetof(NONCLIENTMETRICSA, lfStatusFont)))
             sizes_fit();
-        FreeLibrary(a);
+        reg_end(a);
     }
     done = 1;
     reader = 0;
@@ -366,7 +364,7 @@ EXPORT int WINAPI GetSystemMetrics(int i)
 {
     RECT a;
     par_read();
-    int frame = 3 + par.border;
+    int frame = 3 + par.nc.iBorderWidth;
     if (i == SM_CXMAXTRACK || i == SM_CYMAXTRACK || i == SM_CXMAXIMIZED || i == SM_CYMAXIMIZED ||
         i == SM_CXFULLSCREEN || i == SM_CYFULLSCREEN) {
         wnd_init();
@@ -377,33 +375,33 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_CXSCREEN: case SM_CXVIRTUALSCREEN: wnd_init(); return scr_w;
     case SM_CYSCREEN: case SM_CYVIRTUALSCREEN: wnd_init(); return scr_h;
     case SM_XVIRTUALSCREEN: case SM_YVIRTUALSCREEN: return 0;
-    case SM_CXVSCROLL: case SM_CYHSCROLL: return par.scroll_w;
-    case SM_CYVSCROLL: case SM_CXHSCROLL: case SM_CYVTHUMB: case SM_CXHTHUMB: return par.scroll_h;
-    case SM_CYCAPTION: return par.cap_h + 1;        /* the title and the line under it */
-    case SM_CYSMCAPTION: return par.smcap_h + 1;
+    case SM_CXVSCROLL: case SM_CYHSCROLL: return par.nc.iScrollWidth;
+    case SM_CYVSCROLL: case SM_CXHSCROLL: case SM_CYVTHUMB: case SM_CXHTHUMB: return par.nc.iScrollHeight;
+    case SM_CYCAPTION: return par.nc.iCaptionHeight + 1;        /* the title and the line under it */
+    case SM_CYSMCAPTION: return par.nc.iSmCaptionHeight + 1;
     case SM_CXBORDER: case SM_CYBORDER: return 1;
     case SM_CXDLGFRAME: case SM_CYDLGFRAME: return 3;
     case SM_CXFRAME: case SM_CYFRAME: return frame;
     case SM_CXEDGE: case SM_CYEDGE: return 2;
     case SM_CXICON: case SM_CYICON: case SM_CXCURSOR: case SM_CYCURSOR: return 32;
-    case SM_CXSMICON: case SM_CYSMICON: return (imin(par.cap_w, par.cap_h) - 2) & ~1;
-    case SM_CYMENU: return par.menu_h + 1;          /* the bar and the line under it */
-    case SM_CXSIZE: return par.cap_w;
-    case SM_CYSIZE: return par.cap_h;
-    case SM_CXSMSIZE: return par.smcap_w;
-    case SM_CYSMSIZE: return par.smcap_h;
-    case SM_CXMENUSIZE: return par.menu_w;
-    case SM_CYMENUSIZE: return par.menu_h;
+    case SM_CXSMICON: case SM_CYSMICON: return (imin(par.nc.iCaptionWidth, par.nc.iCaptionHeight) - 2) & ~1;
+    case SM_CYMENU: return par.nc.iMenuHeight + 1;          /* the bar and the line under it */
+    case SM_CXSIZE: return par.nc.iCaptionWidth;
+    case SM_CYSIZE: return par.nc.iCaptionHeight;
+    case SM_CXSMSIZE: return par.nc.iSmCaptionWidth;
+    case SM_CYSMSIZE: return par.nc.iSmCaptionHeight;
+    case SM_CXMENUSIZE: return par.nc.iMenuWidth;
+    case SM_CYMENUSIZE: return par.nc.iMenuHeight;
     case SM_CXMIN: case SM_CXMINTRACK:  /* three buttons, the icon and four letters */
         font_measure(0);
-        return 3 * par.cap_w + par.cap_h + 4 * fsize[0].ave + 2 * frame + 4;
-    case SM_CYMIN: case SM_CYMINTRACK: return par.cap_h + 1 + 2 * frame;
+        return 3 * par.nc.iCaptionWidth + par.nc.iCaptionHeight + 4 * fsize[0].ave + 2 * frame + 4;
+    case SM_CYMIN: case SM_CYMINTRACK: return par.nc.iCaptionHeight + 1 + 2 * frame;
     case SM_CXMAXTRACK: return scr_w + 4 + 2 * frame;
     case SM_CYMAXTRACK: return scr_h + 4 + 2 * frame;
     case SM_CXMAXIMIZED: return a.right - a.left + 2 * frame;
     case SM_CYMAXIMIZED: return a.bottom - a.top + 2 * frame;
     case SM_CXFULLSCREEN: return a.right - a.left;
-    case SM_CYFULLSCREEN: return a.bottom - a.top - par.cap_h - 1;
+    case SM_CYFULLSCREEN: return a.bottom - a.top - par.nc.iCaptionHeight - 1;
     case SM_CXDOUBLECLK: return par.dbl_w;
     case SM_CYDOUBLECLK: return par.dbl_h;
     case SM_CXDRAG: return par.drag_w;
@@ -411,9 +409,9 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_CXICONSPACING: return par.icon_x;
     case SM_CYICONSPACING: return par.icon_y;
     case SM_CXMINSPACING: return par.min.iWidth + 6 + par.min.iHorzGap;
-    case SM_CYMINSPACING: return par.cap_h + 6 + par.min.iVertGap;
+    case SM_CYMINSPACING: return par.nc.iCaptionHeight + 6 + par.min.iVertGap;
     case SM_CXMINIMIZED: return par.min.iWidth + 6;
-    case SM_CYMINIMIZED: return par.cap_h + 6;
+    case SM_CYMINIMIZED: return par.nc.iCaptionHeight + 6;
     case SM_CXMENUCHECK: case SM_CYMENUCHECK:
         font_measure(2);
         return ((fsize[2].height + fsize[2].lead + 1) & ~1) - 1;
@@ -469,6 +467,14 @@ static void tell(UINT a, UINT wi, const char *section)
     DWORD_PTR r;
     if ((wi & 3) == (SPIF_UPDATEINIFILE | SPIF_SENDCHANGE))
         SendMessageTimeoutA(HWND_BROADCAST, WM_SETTINGCHANGE, a, (LPARAM)section, SMTO_ABORTIFHUNG, 2000, &r);
+}
+
+/* the same for what all windows show: they are painted again */
+static BOOL changed(UINT a, UINT wi, const char *section)
+{
+    tell(a, wi, section);
+    InvalidateRect(NULL, NULL, TRUE);
+    return TRUE;
 }
 
 static int with_frame(const struct wnd *w)
@@ -530,7 +536,7 @@ static void wallpaper_load(void)
     if (a) {
         if (!reg_text(DESKTOP_KEY, "Wallpaper", b, sizeof b))
             b[0] = 0;
-        FreeLibrary(a);
+        reg_end(a);
     }
     wallpaper_set(b);
 }
@@ -561,20 +567,7 @@ static BOOL get_ncm(NONCLIENTMETRICSA *m)
 {
     if (!m || m->cbSize != NCM_SIZE)
         return FALSE;
-    m->iBorderWidth = par.border;
-    m->iScrollWidth = par.scroll_w;
-    m->iScrollHeight = par.scroll_h;
-    m->iCaptionWidth = par.cap_w;
-    m->iCaptionHeight = par.cap_h;
-    m->lfCaptionFont = par.cap_font;
-    m->iSmCaptionWidth = par.smcap_w;
-    m->iSmCaptionHeight = par.smcap_h;
-    m->lfSmCaptionFont = par.smcap_font;
-    m->iMenuWidth = par.menu_w;
-    m->iMenuHeight = par.menu_h;
-    m->lfMenuFont = par.menu_font;
-    m->lfStatusFont = par.status_font;
-    m->lfMessageFont = par.message_font;
+    memcpy(m, &par.nc, NCM_SIZE);       /* a later Windows has a field more */
     return TRUE;
 }
 
@@ -582,42 +575,17 @@ static BOOL set_ncm(const NONCLIENTMETRICSA *m, UINT wi)
 {
     if (!m || m->cbSize != NCM_SIZE)
         return FALSE;
-    par.border = m->iBorderWidth;
-    par.scroll_w = m->iScrollWidth;
-    par.scroll_h = m->iScrollHeight;
-    par.cap_w = m->iCaptionWidth;
-    par.cap_h = m->iCaptionHeight;
-    par.cap_font = m->lfCaptionFont;
-    par.smcap_w = m->iSmCaptionWidth;
-    par.smcap_h = m->iSmCaptionHeight;
-    par.smcap_font = m->lfSmCaptionFont;
-    par.menu_w = m->iMenuWidth;
-    par.menu_h = m->iMenuHeight;
-    par.menu_font = m->lfMenuFont;
-    par.status_font = m->lfStatusFont;
-    par.message_font = m->lfMessageFont;
+    memcpy(&par.nc, m, NCM_SIZE);
     fonts_drop();
     sizes_fit();
     if (wi & SPIF_UPDATEINIFILE) {
-        put_size("BorderWidth", par.border);
-        put_size("ScrollWidth", par.scroll_w);
-        put_size("ScrollHeight", par.scroll_h);
-        put_size("CaptionWidth", par.cap_w);
-        put_size("CaptionHeight", par.cap_h);
-        put_size("SmCaptionWidth", par.smcap_w);
-        put_size("SmCaptionHeight", par.smcap_h);
-        put_size("MenuWidth", par.menu_w);
-        put_size("MenuHeight", par.menu_h);
-        put_font("CaptionFont", &par.cap_font);
-        put_font("SmCaptionFont", &par.smcap_font);
-        put_font("MenuFont", &par.menu_font);
-        put_font("StatusFont", &par.status_font);
-        put_font("MessageFont", &par.message_font);
+        for (int i = 0; i < NC_SIZES; i++)
+            put_size(nc_sizes[i].name, *nc_size(i));
+        for (int i = 0; i < NC_FONTS; i++)
+            put_font(nc_fonts[i].name, nc_font(i));
     }
     frames_again();
-    tell(SPI_SETNONCLIENTMETRICS, wi, "Windows");
-    InvalidateRect(NULL, NULL, TRUE);
-    return TRUE;
+    return changed(SPI_SETNONCLIENTMETRICS, wi, "Windows");
 }
 
 static BOOL set_icons(const ICONMETRICSA *m, UINT wi)
@@ -632,9 +600,7 @@ static BOOL set_icons(const ICONMETRICSA *m, UINT wi)
         put_font("IconFont", &par.icon_font);
         put_int(METRICS_KEY, "IconTitleWrap", par.icon_wrap);
     }
-    tell(SPI_SETICONMETRICS, wi, "Windows");
-    InvalidateRect(NULL, NULL, TRUE);
-    return TRUE;
+    return changed(SPI_SETICONMETRICS, wi, "Windows");
 }
 
 static BOOL set_minimized(const MINIMIZEDMETRICS *m, UINT wi)
@@ -649,9 +615,7 @@ static BOOL set_minimized(const MINIMIZEDMETRICS *m, UINT wi)
         put_size("MinVertGap", par.min.iVertGap);
         put_int(METRICS_KEY, "MinArrange", par.min.iArrange);
     }
-    tell(SPI_SETMINIMIZEDMETRICS, wi, "Windows");
-    InvalidateRect(NULL, NULL, TRUE);
-    return TRUE;
+    return changed(SPI_SETMINIMIZEDMETRICS, wi, "Windows");
 }
 
 /* it has to be a part of the screen */
@@ -745,19 +709,14 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
          * while it has the mouse and gets none */
         for (int i = 0; i < 3; i++)
             mouse_params[i] = (s16)((int *)pv)[i];
-        if (save) {
-            put_int(MOUSE_KEY, "MouseThreshold1", mouse_params[0]);
-            put_int(MOUSE_KEY, "MouseThreshold2", mouse_params[1]);
-            put_int(MOUSE_KEY, "MouseSpeed", mouse_params[2]);
-        }
+        for (int i = 0; save && i < 3; i++)
+            put_int(MOUSE_KEY, mouse_names[i], mouse_params[i]);
         break;
     case SPI_SETBORDER:
-        par.border = imin(imax((int)ui, 1), 50);
+        par.nc.iBorderWidth = imin(imax((int)ui, 1), 50);
         if (save) put_int(METRICS_KEY, "BorderWidth", (int)ui);
         frames_again();
-        tell(a, wi, "Windows");
-        InvalidateRect(NULL, NULL, TRUE);
-        return TRUE;
+        return changed(a, wi, "Windows");
     case SPI_ICONHORIZONTALSPACING: case SPI_ICONVERTICALSPACING: {
         int *v = a == SPI_ICONHORIZONTALSPACING ? &par.icon_x : &par.icon_y;
         if (pv) {
@@ -797,9 +756,7 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
     case SPI_SETDESKPATTERN:            /* none here: only taking it away works */
         if (ui || pv)
             return FALSE;
-        tell(a, wi, "Desktop");
-        InvalidateRect(NULL, NULL, TRUE);
-        return TRUE;
+        return changed(a, wi, "Desktop");
     case SPI_GETICONTITLELOGFONT:
         if (pv) *(LOGFONTA *)pv = par.icon_font;
         return TRUE;
