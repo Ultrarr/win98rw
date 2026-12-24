@@ -122,6 +122,7 @@ void test_rounded_shapes(HDC screen);
 void test_stretch16(HDC screen);
 void test_stretch8(HDC screen);
 void test_comb(HDC screen);
+void test_mixes(HDC screen);
 void test_pixel_colours(HDC screen);
 void test_inverting(HDC screen);
 void test_other_colours(HDC screen);

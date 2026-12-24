@@ -549,6 +549,7 @@ void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);   
 void pal_map(struct surf *dst, struct surf *src, u32 *map);     /* dib.c: src's colour table as pixels of dst */
 int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n);   /* scale.inc */
 void map_row(u8 *q, const u8 *p, int n, const u32 *map);
+void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map, const u32 *up);  /* 16, 24 or 32 bits */
 int pal_row(const struct dc *d, u8 *q, const struct surf *src, const u8 *p, int n);
 void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n);       /* the same for pixel values */
 void vga_row(u8 *q, const struct surf *src, const u8 *p, int n);       /* to 4 bits, the 16 VGA colours in their usual order */
@@ -604,6 +605,8 @@ struct brush_fill {
     int x, y;                   /* the brush's origin in the DC */
     u32 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
     u8 made, line[8][32];       /* brush_line: bit k, the brush in the surface's rows that are k mod 8 */
+    u32 ink[2];                 /* a one-bit pattern's colours, when made is not 0 */
+    u32 mixes;                  /* its number in mix_line, 0: none yet */
 };
 const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y);   /* the visible rectangle with the pixel, r if it still is */
 void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */

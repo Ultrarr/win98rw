@@ -558,6 +558,7 @@ does for pictures. Not started:
   a DIB through a region 3 times, mirrored stretches onto the same surface 3.5 to 5.6 times (691 ms, SE 123).
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [mirrored stretches 128 ms](../testing/gd5429.md#the-screen-onto-itself), with SE's pixels at 8 and 24 bits too.
   Done ([#695](https://github.com/Ultrarr/win98rw/pull/695)): [regions, wide pens and `CreateDIBSection`](../BENCH.md#regions-wide-pens-and-large-dib-sections): `FillRgn` 86 ms (was 641, SE 378), arcs 19 (161, SE 87), a DIB through a region 224 (830, SE 277), the section 1 (78, SE 5).
+  Done ([#703](https://github.com/Ultrarr/win98rw/pull/703)): [raster operations with a brush and `GetDIBits`](../BENCH.md#raster-operations-with-a-brush-and-getdibits): an ellipse with `R2_XORPEN` 20 ms (was 53, SE 22), `BitBlt` with `PSDPxax` 16 (80, SE 17), `GetDIBits` 45 (160, SE 49).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
