@@ -27,15 +27,20 @@ static u32 days_of(u32 y, u32 m, u32 d)
 /* days since 1 January 1980 and seconds of the day as a DOS date and time */
 static u32 dos_datetime(u32 days, u32 sec)
 {
-    u32 y = 1980, m = 12;
+    static u32 last;                /* the day asked for last, mostly today, and its date: days << 16 | date */
+    u32 y = 1980, m = 12, day = days, time = sec / 3600 << 11 | sec / 60 % 60 << 5 | sec % 60 / 2;
+    if (last && last >> 16 == days)
+        return last << 16 | time;
     for (; days >= 365 + leap(y); y++)
         days -= 365 + leap(y);
     if (y > 2107)
         y = 2107;                   /* the last year DOS has */
     while (m > 1 && days < before(y, m))
         m--;
-    days -= before(y, m);
-    return ((y - 1980) << 9 | m << 5 | (days + 1)) << 16 | sec / 3600 << 11 | sec / 60 % 60 << 5 | sec % 60 / 2;
+    u32 date = (y - 1980) << 9 | m << 5 | (days - before(y, m) + 1);
+    if (day < 0x10000)
+        last = day << 16 | date;
+    return date << 16 | time;
 }
 
 static u32 bcd(u8 v, int binary) { return binary ? v : (v >> 4) * 10 + (v & 15); }

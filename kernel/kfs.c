@@ -268,16 +268,6 @@ void kfs_timer(void)
     }
 }
 
-/* after a program wrote n bytes: once as much waits to be written as may (bc_mark),
- * the writer pays for its share of the writing, and the cache never fills
- * up with changes (which would make one long write of all of them) */
-int write_paced(u32 n)
-{
-    if (!bc_over(0))
-        return 0;
-    return bc_drain(n / 512 + 8, ~0u) != 0;
-}
-
 /* ------------------------------------------------------------ file data */
 
 static u32 cshift(const struct vol *v) { return 9 + v->shift; }
@@ -724,7 +714,7 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
             f->size = pos + *done;
     }
     node_changed(f);
-    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
+    node_dirty(f, 0);
     return 0;
 
 failed:
@@ -732,8 +722,7 @@ failed:
      * in-memory length. Publish those even if the next transfer fails. */
     if (*done) {
         node_changed(f);
-        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
-        nodes_dirty = 1;
+        node_dirty(f, 0);
     }
     /* The first node_grow may have allocated the whole request. Only
      * trim an extension. Keep everything up to the greater of the old
@@ -778,7 +767,7 @@ int node_truncate(struct fnode *f, u32 size)
     f->ck = f->cc = 0;
     f->nrun = 0;
     node_changed(f);
-    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
+    node_dirty(f, 0);
     return 0;
 }
 
@@ -874,8 +863,7 @@ int kfs_fsd_set_time(void *n, u32 datetime)
         return E_GEN;
     f->date = (u16)(datetime >> 16);
     f->time = (u16)datetime;
-    f->flags |= F_DIRTY | F_STAMP;
-    nodes_dirty = 1;
+    node_dirty(f, 1);
     return 0;
 }
 
@@ -914,8 +902,9 @@ int kfs_fsd_flush(u32 vi)
 int kfs_none_err(const struct vol *v) { return v->none == VOL_NOMEDIA ? E_NOTREADY : E_GEN; }
 
 /* "X:\A\B" (DOS's form of a full path) into the volume, the directory of
- * the last component and that component */
-int resolve(const char *full, struct target *t, int wild)
+ * the last component and that component; bad: the error if a name is not
+ * an 8.3 one */
+int resolve(const char *full, struct target *t, int wild, int bad)
 {
     char on[SUBST_PATH];
     full = subst_path(full, on, &t->root);
@@ -932,7 +921,7 @@ int resolve(const char *full, struct target *t, int wild)
     t->vi = (u32)(t->v - vols);
     int k = fat_parse(full[2] ? full + 3 : "", &t->p, wild);
     if (k)
-        return k;
+        return k == E_NAME ? bad : k;
     if (!t->p.n) {
         t->name = NULL;
         t->dir = 0;
@@ -980,7 +969,7 @@ int path_device(const char *full)
 void probe_path(const char *full, int wild, u8 attr)
 {
     struct target t;
-    if (resolve(full, &t, wild))
+    if (resolve(full, &t, wild, E_NAME))
         return;
     struct dirent e;
     struct dpos pos;
@@ -1029,9 +1018,9 @@ int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname 
             struct fnode **out, u32 *taken)
 {
     struct target t;
-    int k = resolve(full, &t, 0);
+    int k = resolve(full, &t, 0, E_FNF);
     if (k)
-        return k == E_NAME ? E_FNF : k;
+        return k;
     if (!t.name)
         return E_ACC;
     struct dirent e;
@@ -1104,9 +1093,9 @@ int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname 
 int op_getattr(const char *full, struct dirent *e)
 {
     struct target t;
-    int k = resolve(full, &t, 0);
+    int k = resolve(full, &t, 0, E_FNF);
     if (k)
-        return k == E_NAME ? E_FNF : k;
+        return k;
     if (!t.name) {
         memset(e, 0, sizeof *e);
         e->attr = A_DIR;
@@ -1118,9 +1107,7 @@ int op_getattr(const char *full, struct dirent *e)
         return k == E_FNF && t.root ? E_PNF : k;
     struct fnode *f = node_find(t.vi, &pos);
     if (f) {
-        e->size = f->size;
-        e->date = f->date;
-        e->time = f->time;
+        node_entry(f, e);
         e->attr = f->attr;
     }
     return 0;
@@ -1129,9 +1116,9 @@ int op_getattr(const char *full, struct dirent *e)
 int op_setattr(const char *full, u8 attr)
 {
     struct target t;
-    int k = resolve(full, &t, 0);
+    int k = resolve(full, &t, 0, E_FNF);
     if (k)
-        return k == E_NAME ? E_FNF : k;
+        return k;
     if (!t.name || t.root || (attr & (A_VOL | 0xC0)))
         return E_ACC;
     struct dirent e;
@@ -1154,9 +1141,9 @@ int op_setattr(const char *full, u8 attr)
 int op_delete(const char *full)
 {
     struct target t;
-    int k = resolve(full, &t, 1);
+    int k = resolve(full, &t, 1, E_FNF);
     if (k)
-        return k == E_NAME ? E_FNF : k;
+        return k;
     if (!t.name || t.root)
         return E_ACC;
     u32 idx = 0, n = 0, denied = 0;
@@ -1188,9 +1175,9 @@ int op_delete(const char *full)
 int op_mkdir(const char *full, int make, const struct lname *ln)
 {
     struct target t;
-    int k = resolve(full, &t, 0);
+    int k = resolve(full, &t, 0, E_PNF);
     if (k)
-        return k == E_NAME ? E_PNF : k;
+        return k;
     if (!t.name || t.root)
         return E_ACC;
     if (is_device(t.name))
@@ -1202,9 +1189,9 @@ int op_mkdir(const char *full, int make, const struct lname *ln)
 int op_isdir(const char *full)
 {
     struct target t;
-    int k = resolve(full, &t, 0);
+    int k = resolve(full, &t, 0, E_PNF);
     if (k)
-        return k == E_NAME ? E_PNF : k;
+        return k;
     if (!t.name)
         return 0;
     struct dirent e;
@@ -1220,11 +1207,11 @@ int op_isdir(const char *full)
 int op_rename(const char *from, const char *to, const struct lname *ln, int w32)
 {
     struct target a, b;
-    int k = resolve(from, &a, 0);
+    int k = resolve(from, &a, 0, E_FNF);
     if (k)
-        return k == E_NAME ? E_FNF : k;
-    if ((k = resolve(to, &b, 0)) != 0)
-        return k == E_NAME ? E_ACC : k;
+        return k;
+    if ((k = resolve(to, &b, 0, E_ACC)) != 0)
+        return k;
     if (a.v != b.v)
         return 0x11;                /* not the same device */
     if (!a.name || !b.name || a.root || b.root || is_device(b.name))
@@ -1421,7 +1408,7 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
     else if (f->size < bytes && !(k = node_hold(f)) && !(k = node_grow(f, ncl - 1))) {
         f->size = bytes;
         f->attr |= A_ARC;
-        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
+        node_dirty(f, 0);
     }
     if (n)                          /* a part's changes go in the background */
         flush_all();
@@ -1457,7 +1444,7 @@ void kfs_swapfile_ahead(const char *full, u32 bytes)
     struct target t;
     struct dirent e;
     struct dpos pos;
-    if (resolve(full, &t, 0) || !t.name)
+    if (resolve(full, &t, 0, E_NAME) || !t.name)
         return;
     struct vol *v = t.v;
     int there = !fat_lookup(v, t.dir, t.name, &e, &pos);
@@ -1534,7 +1521,7 @@ int kfs_lfn_dir(const char *full, u32 *clus)
     struct target t;
     struct dirent e;
     struct dpos pos;
-    int k = resolve(root, &t, 0);
+    int k = resolve(root, &t, 0, E_NAME);
     *clus = 0;
     if (k || !t.name)
         return k;
@@ -1581,9 +1568,9 @@ int kfs_lfn_create(const char *full, u8 attr, const struct lname *ln, u8 *name83
 int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms)
 {
     struct target t;
-    int k = resolve(full, &t, 0);
+    int k = resolve(full, &t, 0, E_FNF);
     if (k)
-        return k == E_NAME ? E_FNF : k;
+        return k;
     if (!t.name)
         return E_ACC;
     struct dirent e;

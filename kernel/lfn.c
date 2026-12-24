@@ -215,14 +215,13 @@ static void upper83(const char *s, u8 *fcb)
     }
 }
 
-/* a long name for the kernel's FAT code */
-static int make_lname(const char *s, struct lname *ln)
+/* the FCB form of name s: 1 if DOS can take s as it is, else only the
+ * basis of an alias */
+static int fcb_of(const char *s, u8 *fcb)
 {
-    u32 n = strlen(s);
-    if (!n || n > 255)
-        return 0;
-    ln->n = (u16)to_u(s, n, ln->c);
-    return 1;
+    int k = is_83(s);
+    (k ? upper83 : basis)(s, fcb);
+    return k;
 }
 
 /* ------------------------------------------------------------- paths */
@@ -398,12 +397,11 @@ static const char *ent_long(const struct ent *x) { return x->lname[0] ? x->lname
 /* a name in directory dir of a FAT volume */
 static int fat_find(struct vol *v, u32 dir, const char *name, struct ent *x, struct dpos *pos)
 {
-    static const u8 any[12] = "???????????";
     u16 u[255];
     u32 n = to_u(name, strlen(name), u), idx = 0;
     struct dirent e;
     for (;;) {
-        int k = fat_dir_next(v, dir, &idx, any, A_HID | A_SYS | A_DIR, &e, pos);
+        int k = fat_dir_next(v, dir, &idx, fat_any, A_HID | A_SYS | A_DIR, &e, pos);
         if (k)
             return k == E_NOMORE ? E_FNF : k;
         if (e.name[0] == '.')
@@ -506,27 +504,49 @@ static int walk(const char *full, struct walk *w, int look)
     return 0;
 }
 
-/* the last part's full path: 8.3 names, long names */
-static int short_of(const struct walk *w, char *out)
+/* the full path of the last part, called name, in directory dir ("X:\\"
+ * for the root): 8.3 names, long names, or as the drive's own code takes
+ * a path of a file that is there */
+static int part_of(const struct walk *w, char *out, const char *dir, const char *name)
 {
-    if (!w->last[0]) {
-        scpy(out, w->sp, PMAX);
-        out[2] = '\\';
-        out[3] = 0;
-        return 1;
-    }
-    return join(out, PMAX, w->sp, w->x.sname);
+    return join(out, PMAX, dir, w->last[0] ? name : "");
 }
 
+static int short_of(const struct walk *w, char *out) { return part_of(w, out, w->sp, w->x.sname); }
 static int long_of(const struct walk *w, char *out)
 {
-    if (!w->last[0]) {
-        scpy(out, w->lp, PMAX);
-        out[2] = '\\';
-        out[3] = 0;
-        return 1;
+    return part_of(w, out, w->lp, w->found ? ent_long(&w->x) : w->last);
+}
+
+static int path_of(const struct walk *w, char *out) { return w->kind == 1 ? short_of(w, out) : long_of(w, out); }
+
+/* the 8.3 path of a new last part; *ln its long name if it needs one
+ * (then the 8.3 name is only a basis), else NULL. 0 or E_PNF */
+static int new_path(const struct walk *w, char *out, const struct lname **ln)
+{
+    static struct lname l;
+    u8 fcb[11];
+    char nm[13];
+    *ln = NULL;
+    if (!fcb_of(w->last, fcb)) {
+        l.n = (u16)to_u(w->last, strlen(w->last), l.c);
+        *ln = &l;
     }
-    return join(out, PMAX, w->lp, w->found ? ent_long(&w->x) : w->last);
+    name83(fcb, nm);
+    return join(out, PMAX, w->sp, nm) ? 0 : E_PNF;
+}
+
+/* a file with a long name is made on a FAT drive, p (as new_path gave it)
+ * becomes its 8.3 path: 0 or an error */
+static int make_long(const struct walk *w, char *p, const struct lname *ln, u8 attr)
+{
+    u8 fcb[11];
+    char nm[13];
+    int k = kfs_lfn_create(p, attr, ln, fcb);
+    if (k)
+        return k;
+    name83(fcb, nm);
+    return join(p, PMAX, w->sp, nm) ? 0 : E_PNF;
 }
 
 /* ------------------------------------------------------ the results */
@@ -545,6 +565,8 @@ static int fail(struct regs *r, u32 e)
     SET16(r->eax, e);
     return 1;
 }
+
+static int done(struct regs *r, int k) { return k ? fail(r, (u32)k) : ok(r); }
 
 static u64 ft_of(u16 date, u16 time, u32 cms)
 {
@@ -658,8 +680,6 @@ static struct find {
 } finds[NFIND];
 static u32 find_seq;
 
-static u16 cur_psp(void) { return vm_psp(); }
-
 static void find_free(struct find *s)
 {
     if (s->ih)
@@ -731,13 +751,12 @@ static int find_step(struct find *s, struct ent *x)
 {
     if (s->kind == 1) {
         struct vol *v = kfs_vol(s->drive);
-        static const u8 any[12] = "???????????";
         struct dirent e;
         struct dpos pos;
         if (!v || v->none || v->gen != s->gen)
             return E_NOMORE;            /* another disk in the drive */
         for (;;) {
-            if (fat_dir_next(v, s->dir, &s->idx, any, s->label ? A_VOL : A_HID | A_SYS | A_DIR, &e, &pos))
+            if (fat_dir_next(v, s->dir, &s->idx, fat_any, s->label ? A_VOL : A_HID | A_SYS | A_DIR, &e, &pos))
                 return E_NOMORE;
             if (s->label) {
                 memset(x, 0, sizeof *x);
@@ -804,6 +823,35 @@ static u32 find_fill(u32 lin, const struct ent *x, u32 fmt)
 
 /* ------------------------------------------------------ the functions */
 
+/* a search in the directory of w for its last part begins: 0 or an error,
+ * and s is not used */
+static int find_begin(struct find *s, const struct walk *w, u32 sattr, u32 mattr)
+{
+    memset(s, 0, sizeof *s);
+    s->kind = (u8)w->kind;
+    s->drive = (u8)w->drive;
+    s->sattr = (u8)sattr;
+    s->mattr = (u8)mattr;
+    s->label = s->sattr == A_VOL && s->mattr == A_VOL;
+    s->dir = w->dir;
+    s->gen = w->v ? w->v->gen : 0;
+    s->patn = to_u(w->last, strlen(w->last), s->pat);
+    s->pat[s->patn] = 0;
+    if (w->kind == 2) {
+        char p[PMAX];
+        if (!join(p, sizeof p, w->lp, "*"))
+            return E_PNF;
+        int k = ifs_find_first(p, s->label ? A_VOL : 0x37, &s->ih, &s->f);
+        if (k) {
+            s->ih = 0;
+            return k == E_PNF ? E_PNF : E_FNF;
+        }
+        s->pending = 1;
+    }
+    s->used = 1;
+    return 0;
+}
+
 /* 714Eh */
 static int find_first(struct regs *r, const char *full)
 {
@@ -816,34 +864,11 @@ static int find_first(struct regs *r, const char *full)
     if ((r->ecx & 0xFFFF) == A_VOL * 0x101 && subst_dir((u32)(full[0] - 'A')))
         return fail(r, E_NOMORE);
     struct find *s = find_new();
-    memset(s, 0, sizeof *s);
-    s->used = 1;
-    s->kind = (u8)w.kind;
-    s->drive = (u8)w.drive;
-    s->sattr = (u8)r->ecx;
-    s->mattr = (u8)(r->ecx >> 8);
-    s->label = s->sattr == A_VOL && s->mattr == A_VOL;
+    if ((k = find_begin(s, &w, r->ecx & 0xFF, r->ecx >> 8 & 0xFF)) != 0)
+        return fail(r, k);
     s->vm = vm_cur;
-    s->psp = cur_psp();
+    s->psp = vm_psp();
     s->seq = ++find_seq;
-    s->dir = w.dir;
-    s->gen = w.v ? w.v->gen : 0;
-    s->patn = to_u(w.last, strlen(w.last), s->pat);
-    s->pat[s->patn] = 0;
-    if (w.kind == 2) {
-        char p[PMAX];
-        if (!join(p, sizeof p, w.lp, "*")) {
-            s->used = 0;
-            return fail(r, E_PNF);
-        }
-        k = ifs_find_first(p, s->label ? A_VOL : 0x37, &s->ih, &s->f);
-        if (k) {
-            s->ih = 0;
-            s->used = 0;
-            return fail(r, k == E_PNF ? E_PNF : E_FNF);
-        }
-        s->pending = 1;
-    }
     static struct ent x;
     if (find_step(s, &x)) {
         find_free(s);
@@ -871,32 +896,14 @@ static int del(struct regs *r, const char *full)
             return fail(r, E_FNF);
         if (w.x.attr & (A_DIR | A_VOL))
             return fail(r, E_ACC);
-        if (w.kind == 1)
-            k = short_of(&w, p) ? kfs_lfn_delete(p) : E_PNF;
-        else
-            k = long_of(&w, p) ? ifs_delete(p, 1) : E_PNF;
-        return k ? fail(r, k) : ok(r);
+        if (!path_of(&w, p))
+            return fail(r, E_PNF);
+        k = w.kind == 1 ? kfs_lfn_delete(p) : ifs_delete(p, 1);
+        return done(r, k);
     }
     static struct find s;
-    memset(&s, 0, sizeof s);
-    s.used = 1;
-    s.kind = (u8)w.kind;
-    s.drive = (u8)w.drive;
-    s.sattr = (u8)((r->ecx & (A_HID | A_SYS)) & 0xFF);
-    s.mattr = (u8)((r->ecx >> 8) & 0xFF & ~A_DIR);
-    s.dir = w.dir;
-    s.gen = w.v ? w.v->gen : 0;
-    s.patn = to_u(w.last, strlen(w.last), s.pat);
-    s.pat[s.patn] = 0;
-    if (w.kind == 2) {
-        if (!join(p, sizeof p, w.lp, "*"))
-            return fail(r, E_PNF);
-        if (ifs_find_first(p, 0x37, &s.ih, &s.f)) {
-            s.ih = 0;
-            return fail(r, E_FNF);
-        }
-        s.pending = 1;
-    }
+    if ((k = find_begin(&s, &w, r->ecx & (A_HID | A_SYS), r->ecx >> 8 & 0xFF & ~A_DIR)) != 0)
+        return fail(r, k);
     u32 n = 0, denied = 0;
     static struct ent x;
     while (!find_step(&s, &x)) {
@@ -931,31 +938,21 @@ static int dir_op(struct regs *r, const char *full, int make)
     if (!make) {
         if (!w.found || !(w.x.attr & A_DIR))
             return fail(r, E_PNF);
-        if (w.kind == 1)
-            k = short_of(&w, p) ? kfs_lfn_mkdir(p, 0, NULL) : E_PNF;
-        else
-            k = long_of(&w, p) ? ifs_dir(p, 1, 1) : E_PNF;
-        return k ? fail(r, k) : ok(r);
+        if (!path_of(&w, p))
+            return fail(r, E_PNF);
+        k = w.kind == 1 ? kfs_lfn_mkdir(p, 0, NULL) : ifs_dir(p, 1, 1);
+        return done(r, k);
     }
     if (w.found)
         return fail(r, E_ACC);
     if (w.kind == 2)
         k = long_of(&w, p) ? ifs_dir(p, 0, 1) : E_PNF;
     else {
-        u8 fcb[11];
-        char nm[13];
-        struct lname ln;
-        int lng = !is_83(w.last);
-        if (lng) {
-            basis(w.last, fcb);
-            if (!make_lname(w.last, &ln))
-                return fail(r, E_PNF);
-        } else
-            upper83(w.last, fcb);
-        name83(fcb, nm);
-        k = join(p, sizeof p, w.sp, nm) ? kfs_lfn_mkdir(p, 1, lng ? &ln : NULL) : E_PNF;
+        const struct lname *ln;
+        if (!(k = new_path(&w, p, &ln)))
+            k = kfs_lfn_mkdir(p, 1, ln);
     }
-    return k ? fail(r, k) : ok(r);
+    return done(r, k);
 }
 
 /* 7143h */
@@ -969,7 +966,7 @@ static int attr_op(struct regs *r, const char *full)
         return fail(r, E_FNF);
     u32 bl = r->ebx & 0xFF;
     char p[PMAX];
-    if (w.kind == 1 ? !short_of(&w, p) : !long_of(&w, p))
+    if (!path_of(&w, p))
         return fail(r, E_PNF);
     if (!w.last[0] && bl != 0 && bl != 4 && bl != 6 && bl != 8)
         return fail(r, E_ACC);
@@ -982,7 +979,7 @@ static int attr_op(struct regs *r, const char *full)
         if ((r->ecx & 0xFFFF) & ~(u32)(A_RO | A_HID | A_SYS | A_ARC))
             return fail(r, E_ACC);
         k = w.kind == 1 ? kfs_lfn_setattr(p, (u8)r->ecx) : ifs_setattr(p, r->ecx & 0xFF);
-        return k ? fail(r, k) : ok(r);
+        return done(r, k);
     case 2:
         SET16(r->eax, x->size);
         SET16(r->edx, x->size >> 16);
@@ -991,7 +988,7 @@ static int attr_op(struct regs *r, const char *full)
         if (w.kind != 1)
             return fail(r, E_ACC);
         k = kfs_lfn_settime(p, bl, (u16)r->edi, (u16)r->ecx, bl == 7 ? (r->esi & 0xFFFF) : 0);
-        return k ? fail(r, k) : ok(r);
+        return done(r, k);
     case 4:
         SET16(r->ecx, x->time);
         SET16(r->edi, x->date);
@@ -1035,28 +1032,17 @@ static int ren(struct regs *r, const char *from)
         if (!long_of(&a, pa) || !join(pb, sizeof pb, w.lp, w.last))
             return fail(r, E_PNF);
         k = ifs_rename(pa, pb, 1);
-        return k ? fail(r, k) : ok(r);
+        return done(r, k);
     }
     int same = w.found && w.dir == a.dir && w.pos.idx == a.pos.idx;
     if (w.found && !same)
         return fail(r, E_ACC);
-    int lng = !is_83(w.last);
-    if (same && !lng)
+    if (same && is_83(w.last))
         return ok(r);                   /* only the case changes: 8.3 names are upper case */
-    u8 fcb[11];
-    char nm[13];
-    struct lname ln;
-    if (lng) {
-        basis(w.last, fcb);
-        if (!make_lname(w.last, &ln))
-            return fail(r, E_ACC);
-    } else
-        upper83(w.last, fcb);
-    name83(fcb, nm);
-    if (!short_of(&a, pa) || !join(pb, sizeof pb, w.sp, nm))
+    const struct lname *ln;
+    if (!short_of(&a, pa) || new_path(&w, pb, &ln))
         return fail(r, E_PNF);
-    k = kfs_lfn_rename(pa, pb, lng ? &ln : NULL);
-    return k ? fail(r, k) : ok(r);
+    return done(r, kfs_lfn_rename(pa, pb, ln));
 }
 
 /* 716Ch, 71A9h */
@@ -1083,26 +1069,14 @@ static int open_op(struct regs *r, const char *full)
     if ((act & 0xF0) != 0x10)
         return fail(r, E_FNF);
     SET16(r->ebx, r->ebx & 0x60FF);
-    char nm[13];
-    if (is_83(w.last)) {                /* DOS makes it */
-        u8 fcb[11];
-        upper83(w.last, fcb);
-        name83(fcb, nm);
-        return join(p, sizeof p, w.sp, nm) ? via_dos(r, 0x6C, 1, p, (u16)act, 0) : fail(r, E_PNF);
-    }
+    const struct lname *ln;
+    int bad = new_path(&w, p, &ln);
+    if (!ln)                            /* DOS makes it */
+        return bad ? fail(r, E_PNF) : via_dos(r, 0x6C, 1, p, (u16)act, 0);
     u8 attr = (u8)(r->ecx & (A_RO | A_HID | A_SYS | A_ARC));
     if (w.kind == 1) {
-        u8 fcb[11];
-        struct lname ln;
-        basis(w.last, fcb);
-        name83(fcb, nm);
-        if (!make_lname(w.last, &ln) || !join(p, sizeof p, w.sp, nm))
-            return fail(r, E_PNF);
-        if ((k = kfs_lfn_create(p, attr, &ln, fcb)) != 0)
-            return fail(r, k);
-        name83(fcb, nm);
-        if (!join(p, sizeof p, w.sp, nm))
-            return fail(r, E_PNF);
+        if (bad || (k = make_long(&w, p, ln, attr)) != 0)
+            return fail(r, bad ? bad : k);
         return via_dos(r, 0x6C, 1, p, 0x01, POST_CREATED_FAT);
     }
     /* an FSD's drive: made with its long name, then opened by its alias */
@@ -1266,10 +1240,7 @@ static int shortname(struct regs *r)
     if (!get_str(LIN(r->v86_ds, r->esi), l, sizeof l))
         return fail(r, E_FNF);
     u8 fcb[11];
-    if (is_83(l))
-        upper83(l, fcb);
-    else
-        basis(l, fcb);
+    fcb_of(l, fcb);
     u32 out = LIN(r->v86_es, r->edi);
     if (((r->edx >> 8) & 0xFF) == 0) {
         for (u32 i = 0; i < 11; i++)
@@ -1336,10 +1307,10 @@ static int subst_op(struct regs *r)
     switch (r->ebx >> 8 & 0xFF) {
     case 0:
         k = get_str(p, b, sizeof b) ? lfn_subst(d, b, 0) : E_PNF;
-        return k ? fail(r, k) : ok(r);
+        return done(r, k);
     case 1:
         k = subst_remove(d);
-        return k ? fail(r, k) : ok(r);
+        return done(r, k);
     case 2:
         if (!(show = subst_of(d, NULL)))
             return fail(r, E_DRIVE);
@@ -1569,25 +1540,17 @@ int lfn_kernel_short(const char *path, char *out, u32 size, u8 attr, int make)
         return k;
     if (w.kind != 1 || !w.last[0])
         return E_ACC;
-    char nm[13], p[PMAX];
-    if (!w.found && !make)
-        return E_FNF;
+    char p[PMAX];
     if (!w.found) {
-        u8 fcb[11];
-        struct lname ln;
-        if (is_83(w.last)) {
-            upper83(w.last, fcb);
-            name83(fcb, nm);
-            return join(out, size, w.sp, nm) ? 0 : E_PNF;    /* kfs makes it */
-        }
-        basis(w.last, fcb);
-        name83(fcb, nm);
-        if (!make_lname(w.last, &ln) || !join(p, sizeof p, w.sp, nm))
-            return E_PNF;
-        if ((k = kfs_lfn_create(p, attr, &ln, fcb)) != 0)
+        const struct lname *ln;
+        if (!make)
+            return E_FNF;
+        if ((k = new_path(&w, p, &ln)) != 0 || (ln && (k = make_long(&w, p, ln, attr)) != 0))
             return k;
-        name83(fcb, nm);
-        return join(out, size, w.sp, nm) ? 0 : E_PNF;
+        if (strlen(p) >= size)      /* without a long name kfs makes it */
+            return E_PNF;
+        scpy(out, p, size);
+        return 0;
     }
     if (w.x.attr & A_DIR)
         return E_ACC;

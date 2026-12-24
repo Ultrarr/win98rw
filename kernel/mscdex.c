@@ -76,8 +76,18 @@ static u32 cd_toc(u32 d)
     return n > 100 ? 100 : n;
 }
 
+/* the TOC's entry of a track (AAh: the lead-out), -1 if it has none; *n: how many entries */
+static int toc_find(u32 d, u32 track, u32 *n)
+{
+    *n = cd_toc(d);
+    for (u32 k = 0; k < *n; k++)
+        if (toc[4 + k * 8 + 2] == track)
+            return (int)k;
+    return -1;
+}
+
 /* entry k of the TOC as MSCDEX gives an address: frame, second, minute, 0 */
-static u32 toc_msf(u32 k)
+static u32 toc_msf(int k)
 {
     const u8 *e = &toc[4 + k * 8];
     return (u32)e[5] << 16 | (u32)e[6] << 8 | e[7];
@@ -91,9 +101,12 @@ static struct {
     u32 start, end;                 /* blocks (LBA) of the last play: [start, end) */
 } cda;
 
-static u32 lba_of(u32 rb)           /* Red Book frame, second, minute -> block */
+/* Red Book frame, second, minute: frames from 00:00:00 */
+static u32 frames(u32 rb) { return ((rb >> 16 & 0xFF) * 60 + (rb >> 8 & 0xFF)) * 75 + (rb & 0xFF); }
+
+static u32 lba_of(u32 rb)           /* the block there; the lead-in counts as block 0 */
 {
-    u32 f = ((rb >> 16 & 0xFF) * 60 + (rb >> 8 & 0xFF)) * 75 + (rb & 0xFF);
+    u32 f = frames(rb);
     return f >= 150 ? f - 150 : 0;
 }
 
@@ -117,18 +130,26 @@ static int cd_subq(u32 d)
     return subq[1];
 }
 
-static u8 to_bcd(u32 v) { return (u8)(v / 10 << 4 | v % 10); }
+/* a play is on, not paused: the drive says so */
+static int cd_plays(u32 d) { return cda.playing && !cda.paused && cd_subq(d) == 0x11; }
 
-/* a request header at hb for CD-ROM drive d: its status word */
-static u16 cd_request(u32 d, u32 hb);
-static u16 cd_request_busy(u32 d, u32 hb)
+/* the block a read long request (header at hb) starts at */
+static u32 read_at(u32 hb)
 {
-    u16 st = cd_request(d, hb);
-    if (cda.playing && !cda.paused && cd_subq(d) == 0x11)
-        st |= 0x0200;               /* busy: audio is playing */
-    return st;
+    u32 at = peek32(V(hb + 0x14));
+    return peek8(V(hb + 0x0D)) == 1 ? frames(at) - 150 : at;
 }
 
+static u8 nibbles(u8 x) { return (u8)(x << 4 | x >> 4); }   /* ADR/control as MSCDEX gives them */
+static u8 to_bcd(u32 v) { return (u8)(v / 10 << 4 | v % 10); }
+
+/* a request's status word */
+#define DONE 0x0100
+#define DONE_BUSY 0x0300            /* audio is playing */
+#define FAIL(e) (0x8100 | (e))
+enum { NO_UNIT = 1, NOT_READY = 2, BAD_COMMAND = 3, NO_SECTOR = 8, GENERAL = 0x0C };
+
+/* a request header at hb for CD-ROM drive d: its status word */
 static u16 cd_request(u32 d, u32 hb)
 {
     u8 cmd = peek8(V(hb + 2));
@@ -139,7 +160,7 @@ static u16 cd_request(u32 d, u32 hb)
     case 3: {                       /* IOCTL input: the control block's first byte says what */
         u8 code = peek8(V(xa));
         if (!disc && (code == 8 || code == 10 || code == 11 || code == 15))
-            return 0x8100 | 0x0C;       /* no disc: general failure */
+            return FAIL(GENERAL);       /* no disc: general failure */
         switch (code) {
         case 0:                     /* the device header's address */
             poke32(V(xa + 1), cd_header());
@@ -160,51 +181,35 @@ static u16 cd_request(u32 d, u32 hb)
                                      * locked, cooked reads, data and audio, prefetching,
                                      * channel control, HSG and Red Book; with no disc
                                      * also bits 0-2, 10 and 11; bit 14: playing */
-            poke32(V(xa + 1), !disc ? 0x0F97u : 0x0390u | (cda.playing && !cda.paused && cd_subq(d) == 0x11 ? 0x4000u : 0));
+            poke32(V(xa + 1), !disc ? 0x0F97u : 0x0390u | (cd_plays(d) ? 0x4000u : 0));
             break;
         case 7:                     /* sector size: cooked 2048, raw 2352 */
             poke16(V(xa + 2), peek8(V(xa + 1)) ? 2352 : 2048);
             break;
         case 8: {                   /* the volume's size: where the lead-out starts, from 00:00:00 */
-            u32 n = cd_toc(d), end = blocks + 150;
-            for (u32 k = 0; k < n; k++)
-                if (toc[4 + k * 8 + 2] == 0xAA)
-                    end = lba_of(toc_msf(k)) + 150;
-            poke32(V(xa + 1), end);
+            u32 n;
+            int k = toc_find(d, 0xAA, &n);
+            poke32(V(xa + 1), (k < 0 ? blocks : lba_of(toc_msf(k))) + 150);
             break;
         }
         case 9:                     /* media changed: FFh yes, told once; 1 no */
             poke8(V(xa + 1), ifs_disc_new(d) ? 0xFF : 1);
             break;
         case 10: {                  /* audio disc: first and last track, the lead-out */
-            u32 n = cd_toc(d);
-            for (u32 k = 0; k < n; k++)
-                if (toc[4 + k * 8 + 2] == 0xAA) {
-                    poke8(V(xa + 1), toc[2]);
-                    poke8(V(xa + 2), toc[3]);
-                    poke32(V(xa + 3), toc_msf(k));
-                    goto toc_done;
-                }
-            poke8(V(xa + 1), 1);    /* the drive did not say: track 1 (data) */
-            poke8(V(xa + 2), 1);
-            poke32(V(xa + 3), msf(blocks));
-        toc_done:
+            u32 n;
+            int k = toc_find(d, 0xAA, &n);
+            poke8(V(xa + 1), k < 0 ? 1 : toc[2]);   /* the drive did not say: track 1 (data) */
+            poke8(V(xa + 2), k < 0 ? 1 : toc[3]);
+            poke32(V(xa + 3), k < 0 ? msf(blocks) : toc_msf(k));
             break;
         }
         case 11: {                  /* a track: its start and control/ADR (41h data) */
-            u32 t = peek8(V(xa + 1)), n = cd_toc(d);
-            for (u32 k = 0; k < n; k++)
-                if (toc[4 + k * 8 + 2] == t && t != 0xAA) {
-                    u8 ca = toc[4 + k * 8 + 1];     /* ADR high nibble, control low */
-                    poke32(V(xa + 2), toc_msf(k));
-                    poke8(V(xa + 6), (u8)(ca << 4 | ca >> 4));
-                    goto track_done;
-                }
-            if (n || t != 1)
-                return 0x8100 | 0x02;       /* no such track */
-            poke32(V(xa + 2), msf(0));
-            poke8(V(xa + 6), 0x41);
-        track_done:
+            u32 t = peek8(V(xa + 1)), n;
+            int k = toc_find(d, t, &n);
+            if (t == 0xAA || (k < 0 && (n || t != 1)))
+                return FAIL(NOT_READY);     /* no such track */
+            poke32(V(xa + 2), k < 0 ? msf(0) : toc_msf(k));
+            poke8(V(xa + 6), k < 0 ? 0x41 : nibbles(toc[4 + k * 8 + 1]));
             break;
         }
         case 12:                    /* Q channel: control/ADR, track and index (BCD),
@@ -217,7 +222,7 @@ static u16 cd_request(u32 d, u32 hb)
                 poke8(V(xa + 3), 1);
                 break;
             }
-            poke8(V(xa + 1), (u8)(subq[5] << 4 | subq[5] >> 4));
+            poke8(V(xa + 1), nibbles(subq[5]));
             poke8(V(xa + 2), to_bcd(subq[6]));
             poke8(V(xa + 3), to_bcd(subq[7]));
             poke8(V(xa + 4), subq[13]);     /* relative: minute, second, frame */
@@ -235,9 +240,9 @@ static u16 cd_request(u32 d, u32 hb)
             poke32(V(xa + 7), msf(cda.end ? cda.end - 1 : 0));
             break;
         default:
-            return 0x8100 | 0x03;   /* unknown command */
+            return FAIL(BAD_COMMAND);   /* unknown command */
         }
-        return 0x0100;
+        return DONE;
     }
     case 12: {                      /* IOCTL output: eject, (un)lock, close the tray; others (reset, ...): done */
         u8 code = peek8(V(xa));
@@ -246,72 +251,79 @@ static u16 cd_request(u32 d, u32 hb)
             lock[4] = peek8(V(xa + 1)) & 1;
         if (code == 0 || code == 1)
             cd_cmd(d, lock, NULL, 0);
-        if (code == 0 || code == 5)
-            cda.playing = cda.paused = 0;
         if (code == 0 || code == 5) {
+            cda.playing = cda.paused = 0;
             u32 e = cd_cmd(d, door, NULL, 0);
             ifs_door(d);
             if (e)
-                return 0x8100 | 0x0C;
+                return FAIL(GENERAL);
         }
-        return 0x0100;
+        return DONE;
     }
     case 13: case 14:               /* open, close */
     case 131:                       /* seek */
-        return 0x0100;
+        return DONE;
     case 132: {                     /* play audio from a block, so many blocks */
         u32 at = peek32(V(hb + 0x0E)), n = peek32(V(hb + 0x12));
         if (peek8(V(hb + 0x0D)) == 1)
             at = lba_of(at);
         if (!n)
-            return 0x0100;
+            return DONE;
         u32 a = msf(at), b = msf(at + n - 1);   /* SE's drives get the last block to play */
         u8 c[12] = { 0x47, 0, 0, (u8)(a >> 16), (u8)(a >> 8), (u8)a, (u8)(b >> 16), (u8)(b >> 8), (u8)b };
         if (cd_cmd(d, c, NULL, 0))
-            return 0x8100 | 0x0C;   /* general failure: no audio there, or no drive */
+            return FAIL(GENERAL);   /* general failure: no audio there, or no drive */
         cda.playing = 1;
         cda.paused = 0;
         cda.start = at;
         cda.end = at + n;
-        return 0x0300;              /* done, busy: playing */
+        return DONE_BUSY;
     }
     case 133: {                     /* stop audio: a play pauses, a paused one is reset */
-        if (cda.playing && !cda.paused && cd_subq(d) == 0x11) {
+        if (cd_plays(d)) {
             u8 c[12] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 0 };
             cda.start = lba_of((u32)subq[9] << 16 | (u32)subq[10] << 8 | subq[11]);
             cd_cmd(d, c, NULL, 0);
             cda.paused = 1;         /* the resume starts here */
-            return 0x0100;
+            return DONE;
         }
         u8 c[12] = { 0x4E };
         if (cda.playing)
             cd_cmd(d, c, NULL, 0);
         cda.playing = cda.paused = 0;
-        return 0x0100;
+        return DONE;
     }
     case 136: {                     /* resume a paused play */
         if (!cda.playing || !cda.paused)
-            return 0x8100 | 0x02;
+            return FAIL(NOT_READY);
         u8 c[12] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 1 };
         if (cd_cmd(d, c, NULL, 0))
-            return 0x8100 | 0x0C;
+            return FAIL(GENERAL);
         cda.paused = 0;
-        return 0x0300;
+        return DONE_BUSY;
     }
     case 128: case 130: {           /* read long (130: prefetch) */
-        u32 n = peek16(V(hb + 0x12)), at = peek32(V(hb + 0x14));
-        if (peek8(V(hb + 0x0D)) == 1)        /* Red Book: minute, second, frame */
-            at = ((at >> 16 & 0xFF) * 60 + (at >> 8 & 0xFF)) * 75 + (at & 0xFF) - 150;
+        u32 n = peek16(V(hb + 0x12));
         if (peek8(V(hb + 0x18)))
-            return 0x8100 | 0x03;   /* raw reads: no */
+            return FAIL(BAD_COMMAND);   /* raw reads: no */
         if (cmd == 130 || !n)
-            return 0x0100;
+            return DONE;
         if (!blocks)
-            return 0x8100 | 0x02;   /* not ready */
-        return isofs_read(d, at, n, V(xa)) ? (0x8100 | 0x08) : 0x0100;  /* sector not found */
+            return FAIL(NOT_READY);   /* not ready */
+        return isofs_read(d, read_at(hb), n, V(xa)) ? FAIL(NO_SECTOR) : DONE;  /* sector not found */
     }
     }
-    return 0x8100 | 0x03;
+    return FAIL(BAD_COMMAND);
+}
+
+/* the CD-ROM drives MSCDEX answers for, bit 0 = A: */
+static u32 cd_drives(void)
+{
+    u32 m = ifs_drive_mask(), c = 0;
+    for (u32 d = 0; d < 26; d++)
+        if ((m >> d & 1) && ios_drive_cd(d))
+            c |= 1u << d;
+    return c;
 }
 
 /* MSCDEX's INT 2Fh calls for the CD-ROM drives IOS knows, as Windows 98
@@ -322,68 +334,55 @@ static u16 cd_request(u32 d, u32 hb)
  * requests (1510h). Others go on to DOS. */
 int mscdex(struct regs *r)
 {
-    u32 n = 0, first = 0, fn = r->eax & 0xFF;
-    for (u32 d = 0; d < 26; d++)
-        if (ios_drive_cd(d) && ifs_drive_mask() >> d & 1) {
-            if (!n++)
-                first = d;
-        }
-    if (!n)
+    u32 cds = cd_drives(), fn = r->eax & 0xFF, d = r->ecx & 0xFFFF, bx = LIN(r->v86_es, r->ebx);
+    if (!cds)
         return 0;
+    int ours = d < 26 && (cds >> d & 1);
     switch (fn) {
-    case 0x00:
-        r->ebx = (r->ebx & ~0xFFFFu) | n;
-        r->ecx = (r->ecx & ~0xFFFFu) | first;
-        return 1;
-    case 0x0B: {
-        u32 d = r->ecx & 0xFFFF;
-        r->eax = (r->eax & ~0xFFFFu) | (d < 26 && ios_drive_cd(d) && (ifs_drive_mask() >> d & 1) ? 0x5AD8 : 0);
-        r->ebx = (r->ebx & ~0xFFFFu) | 0xADAD;
+    case 0x00: {                    /* how many, the first */
+        u32 n = 0;
+        SET16(r->ecx, __builtin_ctz(cds));
+        for (; cds; cds &= cds - 1)
+            n++;
+        SET16(r->ebx, n);
         return 1;
     }
+    case 0x0B:
+        SET16(r->eax, ours ? 0x5AD8 : 0);
+        SET16(r->ebx, 0xADAD);
+        return 1;
     case 0x0C:
-        r->ebx = (r->ebx & ~0xFFFFu) | 0x0215;      /* 2.21 */
+        SET16(r->ebx, 0x0215);      /* 2.21 */
         return 1;
-    case 0x0D: {
-        u32 at = LIN(r->v86_es, r->ebx);
-        for (u32 d = 0; d < 26; d++)
-            if (ios_drive_cd(d) && ifs_drive_mask() >> d & 1)
-                poke8(V(at++), (u8)d);
+    case 0x0D:
+        for (; cds; cds &= cds - 1)
+            poke8(V(bx++), (u8)__builtin_ctz(cds));
         return 1;
-    }
     case 0x01: {                    /* subunit and device header of each drive */
-        u32 at = LIN(r->v86_es, r->ebx), h = cd_header(), i = 0;
-        for (u32 d = 0; d < 26; d++)
-            if (ios_drive_cd(d) && ifs_drive_mask() >> d & 1) {
-                poke8(V(at), (u8)i++);
-                poke32(V(at + 1), h);
-                at += 5;
-            }
+        u32 h = cd_header();
+        for (u32 i = 0; cds; cds &= cds - 1, i++) {
+            poke8(V(bx + i * 5), (u8)i);
+            poke32(V(bx + i * 5 + 1), h);
+        }
         return 1;
     }
-    }
-    /* calls for one drive (CX): error 15 if it is not one of ours. The
-     * driver's own interrupt entry (cd_header) passes FFFFh: the drive
-     * is the request's subunit, counted as in 1501h. */
-    u32 d = r->ecx & 0xFFFF;
-    if (fn == 0x10 && d == 0xFFFF) {
-        u32 sub = peek8(V(LIN(r->v86_es, r->ebx) + 1)), i = 0;
-        for (u32 k = 0; k < 26; k++)
-            if (ios_drive_cd(k) && ifs_drive_mask() >> k & 1 && i++ == sub) {
-                d = k;
-                break;
-            }
-        if (d == 0xFFFF) {
-            poke16(V(LIN(r->v86_es, r->ebx) + 3), 0x8100 | 0x01);  /* unknown unit */
-            return 1;
-        }
-    }
-    int ours = d < 26 && ios_drive_cd(d) && (ifs_drive_mask() >> d & 1);
-    switch (fn) {
     case 0x05: case 0x08: case 0x10:
         break;
     default:
         return 0;
+    }
+    /* calls for one drive (CX): error 15 if it is not one of ours. The
+     * driver's own interrupt entry (cd_header) passes FFFFh: the drive
+     * is the request's subunit, counted as in 1501h. */
+    if (fn == 0x10 && d == 0xFFFF) {
+        for (u32 sub = peek8(V(bx + 1)); sub && cds; sub--)
+            cds &= cds - 1;
+        if (!cds) {
+            poke16(V(bx + 3), FAIL(NO_UNIT));
+            return 1;
+        }
+        d = (u32)__builtin_ctz(cds);
+        ours = 1;
     }
     if (!ours) {
         if (fn == 0x10)
@@ -393,38 +392,25 @@ int mscdex(struct regs *r)
         return 1;
     }
     r->eflags &= ~EFL_CF;
-    switch (fn) {
-    case 0x05: {                    /* volume descriptor DX into ES:BX: AX 1, or FFh at the end */
-        u32 i = r->edx & 0xFFFF;
-        if (isofs_read(d, 16 + i, 1, V(LIN(r->v86_es, r->ebx)))) {
-            SET16(r->eax, 21);      /* not ready */
-            r->eflags |= EFL_CF;
-            return 1;
-        }
-        u8 t = peek8(V(LIN(r->v86_es, r->ebx)));
-        SET16(r->eax, t == 0xFF ? 0xFF : t == 1 ? 1 : 0);
+    if (fn == 0x10) {               /* a device request at ES:BX */
+        if (peek8(V(bx + 2)) == 128 && !peek8(V(bx + 0x18)))    /* read long (cd_request) */
+            KIO_GATE(r, isofs_probe_blocks(d, read_at(bx), peek16(V(bx + 0x12))), return 2);
+        u16 st = cd_request(d, bx);
+        poke16(V(bx + 3), cd_plays(d) ? st | 0x0200 : st);
         return 1;
     }
-    case 0x08: {                    /* DX sectors from SI:DI into ES:BX */
-        u32 at = (r->esi & 0xFFFF) << 16 | (r->edi & 0xFFFF);
-        KIO_GATE(r, isofs_probe_blocks(d, at, r->edx & 0xFFFF), return 2);
-        if (isofs_read(d, at, r->edx & 0xFFFF, V(LIN(r->v86_es, r->ebx)))) {
-            SET16(r->eax, 21);
-            r->eflags |= EFL_CF;
-        }
-        return 1;
+    /* 1505h: volume descriptor DX into ES:BX, AX 1, or FFh at the end;
+     * 1508h: DX sectors from SI:DI into ES:BX */
+    u32 at = fn == 0x05 ? 16 + (r->edx & 0xFFFF) : (r->esi & 0xFFFF) << 16 | (r->edi & 0xFFFF);
+    u32 n = fn == 0x05 ? 1 : r->edx & 0xFFFF;
+    if (fn == 0x08)
+        KIO_GATE(r, isofs_probe_blocks(d, at, n), return 2);
+    if (isofs_read(d, at, n, V(bx))) {
+        SET16(r->eax, 21);          /* not ready */
+        r->eflags |= EFL_CF;
+    } else if (fn == 0x05) {
+        u8 t = peek8(V(bx));
+        SET16(r->eax, t == 0xFF ? 0xFF : t == 1);
     }
-    case 0x10: {                    /* a device request at ES:BX */
-        u32 hb = LIN(r->v86_es, r->ebx);
-        if (peek8(V(hb + 2)) == 128 && !peek8(V(hb + 0x18))) {     /* read long (cd_request) */
-            u32 n = peek16(V(hb + 0x12)), at = peek32(V(hb + 0x14));
-            if (peek8(V(hb + 0x0D)) == 1)
-                at = ((at >> 16 & 0xFF) * 60 + (at >> 8 & 0xFF)) * 75 + (at & 0xFF) - 150;
-            KIO_GATE(r, isofs_probe_blocks(d, at, n), return 2);
-        }
-        poke16(V(hb + 3), cd_request_busy(d, hb));
-        return 1;
-    }
-    }
-    return 0;
+    return 1;
 }

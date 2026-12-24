@@ -8,6 +8,7 @@ def nodes():
     for name, start, stop in [
         ("kfsint.h", "#define MAX_NODES ", "struct target {"),
         ("kfs.c", "struct fnode nodes[", "struct fnode *node_find("),
+        ("kfsint.h", "static inline void node_dirty(", "/* the entry e of the open file"),
         ("kfs.c", "int node_hold(", "/* a file of volume i is open */"),
         ("kfs.c", "static u32 cshift(", "int node_read("),
         ("kfs.c", "static int node_grow(", "/* ------------------------------------------ the FAT code for an FSD"),
