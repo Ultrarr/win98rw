@@ -13,13 +13,13 @@ order of size), and the measurements below.
 
 ## How it was measured
 
-`tools/fontprb/fontprb.c` (FONTPRB.EXE) runs 2349 cases on memory bitmaps
-of 32 and 8 bits per pixel: heights from −110 to 140, widths, qualities,
+`tools/fontprb/fontprb.c` (FONTPRB.EXE) runs 2598 cases on memory bitmaps
+of 32 and 8 bits per pixel: heights from −1200 to 1200, widths, qualities,
 precisions, weights, styles, the calls that draw and measure, and mapping
 modes. Its fonts are made up (`tools/fontprb/mkfont.py`: characters 20h to
 4Fh of noise), so both systems have the same ones: one size of 16 rows,
 three sizes of 10, 13 and 20, a fixed one of 12 and 20, a normal and a bold
-one, an OEM one and an italic one. Each case logs a CRC of the answers and the pixels. It ran on
+one, an OEM one, an italic one and three high ones of 36, 130 and 300 rows. Each case logs a CRC of the answers and the pixels. It ran on
 Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md))
 in QEMU; `tools/fontprb/fontref.h` keeps the CRCs, and win98rw's own for
 the [differences](#limits).
@@ -58,18 +58,19 @@ The size with the lowest sum is taken, the larger of two equal ones:
 |---|---|
 | each pixel of height missing or too many | 150 |
 | higher than wanted | 600 once |
-| each pixel of average width missing or too many (with `lfWidth` 0: from `sy` times the average width) | 50 |
+| each pixel of average width missing or too many | 50 |
+| each step that `sx` is less than `sy` with `lfWidth` 0 (above 5) | 300 |
 | enlarged | 50, and 20 × (`sx` + `sy`) |
 | `sx` and `sy` differ | 400 × the larger / the smaller (whole number); 75 more when `sy` is the larger |
 | weight | 3/10 of the difference; a made up bold counts as 120 heavier than its font |
 
 Heights are those of the enlarged font. These numbers give Windows 98's
-choice in all but three of the 2349 cases; the 150, 600, 50 and the order
+choice in all but three of the 2598 cases; the 150, 600, 50 and the order
 of the rest are the documented ones, the others were fitted.
 
-Our choice: how the character set, the pitch and the italic weigh, what
-the font does that has not the name asked for, and when TrueType takes
-over. With TrueType there, a request without a known name goes to it
+Our choice: how the character set, the pitch and the italic weigh, and what
+the font does that has not the name asked for. When the best sum of a font with the
+name is above 10000, a TrueType font [takes over](large-text.md#raster-fonts) as on Windows 98. With TrueType there, a request without a known name goes to it
 rather than to an enlarged raster font.
 
 ## Metrics
@@ -131,6 +132,6 @@ win98rw still answers these otherwise (FONTPRB's known differences):
   pixel narrower on Windows 98 (`call7`, eight cases).
 
 Not copied: the preference for enlarged fonts already in memory. Our own
-limits: an enlarged character is at most 255 pixels wide and high, and the
-characters of all enlarged, bold and italic raster fonts together keep at
-most 128 KiB; those used longest ago are made again when needed.
+limit: the characters of all enlarged, bold and italic raster fonts together keep at
+most 128 KiB; those used longest ago are made again when needed. Characters above 255 pixels
+are [not kept at all](large-text.md#how-win98rw-draws-it).

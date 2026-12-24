@@ -240,6 +240,7 @@ struct face {
     int hang;                   /* tmOverhang: what a string and a character's width have on top of the advances */
     int aspx, aspy;             /* tmDigitizedAspectX and Y */
     int uline, uthick, sline, sthick;   /* TrueType: the first row of the underline and the strikeout, and their rows */
+    int large;                  /* its characters do not fit struct gtab: they are drawn in parts (struct shape) */
     int cs, sn;                 /* text at an angle (docs/cleanroom/rotated-text.md): its cosine and sine by 10000; both 0: upright */
     u8 *file_data;              /* what to free when its file goes */
 };
@@ -258,9 +259,15 @@ struct gtab {
  * rows from the top, (w + 7) / 8 bytes each; its top left corner lies left
  * pixels right of the origin on the baseline and top above it. */
 struct tglyph { s16 left, top, w, h; u8 bits[]; };
+/* A character of a large face: its place as in struct tglyph, and its
+ * bitmap in the same rows if that is kept. If not (NULL), shape_rows makes
+ * the part that is drawn. */
+struct shape { int adv, left, top, w, h; const u8 *bits; };
 static inline int turned(const struct face *f) { return f->cs | f->sn; }
 static inline int turn_mul(int v, int t)        /* v pixels by a sine or cosine; a half rounds away from 0 */
 {
+    if (iabs(v) > 0x7FFFFFFF / 10000 - 1)
+        return (int)(((s64)v * t + ((v < 0) != (t < 0) ? -5000 : 5000)) / 10000);
     v *= t;
     return (v < 0 ? v - 5000 : v + 5000) / 10000;
 }
@@ -269,7 +276,7 @@ struct font { LOGFONTA lf; const struct face *face;
 void font_init(void);
 const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
-const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width over 255): ask glyph() */
+const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width or height over 255): ask glyph() */
 void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
 int glyph_adv(const struct face *f, u8 c);              /* the advance of byte c */
 
@@ -277,6 +284,8 @@ int glyph_adv(const struct face *f, u8 c);              /* the advance of byte c
 const struct face *big_face(const struct face *base, int sx, int sy, int bold, int italic);
 const struct gtab *big_table(const struct face *f);     /* face_glyphs of such a face: no bits before big_prep */
 void big_prep(const struct face *f, const u8 *s, int n);
+int big_adv(const struct face *f, u8 c);                /* the advance in a large one */
+void big_rows(const struct face *f, u8 c, int x, int y, int n, int pitch, u8 *to);      /* a part of its bitmap, as tt_shape_rows */
 const struct face *big_base(const struct face *f);      /* the font as it is in its file */
 void big_drop(const struct face *base);
 
@@ -331,6 +340,9 @@ int tt_family(const char *name);        /* it is a TrueType font or stands for o
 int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);
+const struct shape *tt_shape(const struct face *f, u8 ch);       /* a character of a large face, valid until the next */
+const u8 *tt_shape_bits(const struct face *f, u8 ch);   /* its whole bitmap, NULL if it is too large to keep */
+int tt_shape_rows(const struct face *f, u8 ch, int x, int y, int n, int pitch, u8 *to);  /* else the part of it there; to is all 0 */
 int tt_reach(const struct face *f, u8 ch);
 int tt_cols(const struct face *f, u8 ch, int *lead);     /* the columns of a glyph made before, *lead of them left of the origin */
 int tt_abc(const struct face *f, UINT ch, ABC *abc);

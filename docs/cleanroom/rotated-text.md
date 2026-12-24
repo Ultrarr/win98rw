@@ -12,8 +12,8 @@ the scan converter's rules), and the measurements below.
 
 ## How it was measured
 
-`tools/rotprb/rotprb.c` (ROTPRB.EXE) runs 1600 cases on memory bitmaps: 39
-angles, sizes from −48 to 48, bold, italic, underlined and struck out
+`tools/rotprb/rotprb.c` (ROTPRB.EXE) runs 1743 cases on memory bitmaps: 39
+angles, sizes from −48 to 48 and [up to 1000](large-text.md), bold, italic, underlined and struck out
 text, `lfWidth`, every alignment, backgrounds, clipping, spacing, paths,
 glyph outlines, mapping modes, metafiles (also [played into another size](text-mapping.md)), a raster font and all colour depths.
 The TrueType font is made up and has no instructions (`mkfont.py`), so both
@@ -103,8 +103,8 @@ are those of the font without it.
 
 ## Limits
 
-1234 of ROTPRB's cases have every pixel and answer of Windows 98 SE. In the
-others the answers are the same too, but for two sizes of a stretched font,
+1307 of ROTPRB's cases have every pixel and answer of Windows 98 SE. 70 of the
+others are [large text](large-text.md#what-differs-on-win98rw). In the rest the answers are the same too, but for two sizes of a stretched font,
 whose `tmMaxCharWidth` is one more. The pixels differ so:
 
 | What | Cases | How much |
