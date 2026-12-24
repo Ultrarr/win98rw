@@ -556,6 +556,27 @@ static IDirect3DRMMeshBuilder3 *square(float s, float z, float r, float g, float
     return mb;
 }
 
+/* the same as a mesh of one group */
+static IDirect3DRMMesh *square_mesh(float s, float z, float r, float g, float b)
+{
+    IDirect3DRMMesh *mesh = NULL;
+    D3DRMGROUPINDEX id = -1;
+    unsigned face[] = { 0, 1, 2, 3 };
+    D3DRMVERTEX v[4];
+    memset(v, 0, sizeof v);
+    for (int i = 0; i < 4; i++) {
+        v[i].position = vec(i < 2 ? -s : s, i == 1 || i == 2 ? s : -s, z);
+        v[i].normal = vec(0, 0, -1);
+        v[i].tu = i >= 2;
+        v[i].tv = i == 0 || i == 3;
+    }
+    HR(IDirect3DRM3_CreateMesh(rm3, &mesh), D3DRM_OK);
+    HR(IDirect3DRMMesh_AddGroup(mesh, 4, 1, 4, face, &id), D3DRM_OK);
+    HR(IDirect3DRMMesh_SetVertices(mesh, id, 0, 4, v), D3DRM_OK);
+    HR(IDirect3DRMMesh_SetGroupColorRGB(mesh, id, r, g, b), D3DRM_OK);
+    return mesh;
+}
+
 static void show(IDirect3DRMMeshBuilder3 *mb) { HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)mb), D3DRM_OK); }
 static void hide(IDirect3DRMMeshBuilder3 *mb) { HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)mb), D3DRM_OK); }
 
@@ -666,6 +687,40 @@ static void t_scene(IDirect3DRMLight *sun, IDirect3DRMLight *amb)
     IDirect3DRMFrame3_Release(kid);
     IDirect3DRMFrame3_Release(other);
     IDirect3DRMMeshBuilder3_Release(m);
+}
+
+/* the red square as a mesh, not a builder, and picks by bounding boxes */
+static void ray_picks(IDirect3DRMMeshBuilder3 *red, IDirect3DRMMeshBuilder3 *green)
+{
+    static const DWORD all = D3DRMRAYPICK_INTERPOLATENORMAL | D3DRMRAYPICK_INTERPOLATEUV | D3DRMRAYPICK_INTERPOLATECOLOR;
+    IDirect3DRMPicked2Array *picks = NULL;
+    IDirect3DRMVisual *pv = NULL;
+    IDirect3DRMMesh *mesh = square_mesh(1, 0, 1, 0, 0);
+    D3DRMPICKDESC2 pd;
+    D3DRMRAY ray;
+
+    hide(red);
+    HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)mesh), D3DRM_OK);
+    ray.dvPos = vec(0.5f, 0.5f, -10);
+    ray.dvDir = vec(0, 0, 1);
+    for (int boxes = 0; boxes < 2; boxes++) {
+        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, all | (boxes ? D3DRMRAYPICK_ONLYBOUNDINGBOXES : 0), &picks), D3DRM_OK);
+        CHECK(IDirect3DRMPicked2Array_GetSize(picks) == 2, "picks with a mesh: %d", (int)IDirect3DRMPicked2Array_GetSize(picks));
+        HR(IDirect3DRMPicked2Array_GetPick(picks, 0, &pv, NULL, &pd), D3DRM_OK);
+        CHECK((void *)pv == (void *)mesh && pd.lGroupIdx == 0 && pd.ulFaceIdx == 0, "the mesh first: group %d", (int)pd.lGroupIdx);
+        CHECK((pd.dcColor & 0xFFFFFF) == 0xFF0000, "colour of the mesh: %x", (unsigned)pd.dcColor);
+        VEC_IS(pd.vPosition, 0.5f, 0.5f, 0, "mesh pick position");
+        VEC_IS(pd.dvNormal, 0, 0, boxes ? 0 : -1, "mesh pick normal");
+        CHECK(close_to(pd.tu, boxes ? 0 : 0.75f) && close_to(pd.tv, boxes ? 0 : 0.25f), "mesh pick uv %d %d", k(pd.tu), k(pd.tv));
+        IUnknown_Release((IUnknown *)pv);
+        HR(IDirect3DRMPicked2Array_GetPick(picks, 1, &pv, NULL, &pd), D3DRM_OK);
+        CHECK((void *)pv == (void *)green && pd.lGroupIdx == -1 && close_to(pd.vPosition.z, 1), "then the green square");
+        IUnknown_Release((IUnknown *)pv);
+        IDirect3DRMPicked2Array_Release(picks);
+    }
+    HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)mesh), D3DRM_OK);
+    IDirect3DRMMesh_Release(mesh);
+    show(red);
 }
 
 static void t_pictures(void)
@@ -797,6 +852,7 @@ static void t_pictures(void)
         CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 1, "ray beside the red square: %d",
               (int)IDirect3DRMPicked2Array_GetSize(picks2));
         IDirect3DRMPicked2Array_Release(picks2);
+        ray_picks(red, green);
         ray.dvPos = vec(0, 0, 10);
         HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, 0, &picks2), D3DRM_OK);
         CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 0, "ray pointing away: %d",
@@ -900,6 +956,17 @@ static void t_pictures(void)
         PX_IS(85, 64, 127, 127, 127, 24, "half transparent shadow");
         HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)sh), D3DRM_OK);
         IDirect3DRMShadow2_Release(sh);
+        /* the shadow of a mesh */
+        IDirect3DRMMesh *mesh = square_mesh(0.3f, 0, 1, 0, 0);
+        sh = NULL;
+        HR(IDirect3DRM3_CreateShadow(rm3, (IUnknown *)mesh, sun, 0, 0, 1, 0, 0, -1, &sh), D3DRM_OK);
+        HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)sh), D3DRM_OK);
+        draw();
+        PX_IS(85, 64, 0, 0, 0, 16, "shadow of a mesh");
+        PX_IS(64 + 34, 64, 255, 255, 255, 16, "wall beside the mesh's shadow");
+        HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)sh), D3DRM_OK);
+        IDirect3DRMShadow2_Release(sh);
+        IDirect3DRMMesh_Release(mesh);
         HR(IDirect3DRM_CreateShadow(rm, (IDirect3DRMVisual *)small, sun, 0, 0, 1, 0, 0, -1, &sh1), D3DRM_OK);
         IUnknown_Release((IUnknown *)sh1);
         hide(small);

@@ -120,8 +120,15 @@ struct d3drm_frame
     D3DVECTOR axes_dir, axes_up;
 };
 
-/* frame.c (win98rw): the frame's matrix to world coordinates */
+/* frame.c (win98rw): the frame's matrix to world coordinates (NULL: those
+ * themselves), the root above it, and what else works with matrices */
 void d3drm_frame_world(struct d3drm_frame *frame, struct d3drm_matrix *m);
+struct d3drm_frame *d3drm_frame_scene(struct d3drm_frame *frame);
+extern const struct d3drm_matrix d3drm_identity;
+void d3drm_matrix_multiply_affine(struct d3drm_matrix *dst, const struct d3drm_matrix *src1,
+        const struct d3drm_matrix *src2);
+void d3drm_vector_transform_affine(D3DVECTOR *dst, const D3DVECTOR *v, const struct d3drm_matrix *m);
+void d3drm_vector_rotate(D3DVECTOR *d, const D3DVECTOR *v, const struct d3drm_matrix *m);    /* without the translation */
 void d3drm_matrix_invert_affine(struct d3drm_matrix *d, const struct d3drm_matrix *m);
 
 struct d3drm_box
@@ -393,6 +400,8 @@ static inline void d3drm_set_color(D3DCOLOR *color, float r, float g, float b, f
 }
 
 BOOL d3drm_array_reserve(void **elements, SIZE_T *capacity, SIZE_T element_count, SIZE_T element_size);
+/* win98rw: room for n elements in the array p of size elements */
+#define RM_RESERVE(p, size, n) d3drm_array_reserve((void **)&(p), &(size), (n), sizeof(*(p)))
 
 /* win98rw: objects behind interfaces of any version (NULL if not ours) */
 struct d3drm_mesh_builder *d3drm_mesh_builder_from(IUnknown *iface);
@@ -400,8 +409,6 @@ struct d3drm_mesh *d3drm_mesh_from(IUnknown *iface);
 struct d3drm_texture *d3drm_texture_from(IUnknown *iface);
 struct d3drm_light *d3drm_light_from(IUnknown *iface);
 struct d3drm_material *d3drm_material_from(IUnknown *iface);
-struct d3drm_viewport *d3drm_viewport_from(IUnknown *iface);
-struct d3drm_device *d3drm_device_from(IUnknown *iface);
 
 /* win98rw: render.c */
 struct mesh_material
