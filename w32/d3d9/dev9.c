@@ -2,99 +2,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "d3d9i.h"
 
-#define DEV(i) ((struct dev9 *)(i))
+#include "../d3dc/device.h"
 
-typedef struct dev9 DeviceImpl;
-typedef IDirect3DDevice9 DeviceIface;
-typedef D3DVIEWPORT9 DeviceViewport;
-typedef D3DMATERIAL9 DeviceMaterial;
-typedef D3DLIGHT9 DeviceLight;
-typedef D3DCLIPSTATUS9 DeviceClipStatus;
-#include "../d3dc/device_state.h"
-
-/* ------------------------------------------------------------ core glue */
-
-static struct dc_res *res_of9(void *o) { return &((struct obj9 *)o)->r; }
-static void addref9(void *o) { obj9_bind((struct obj9 *)o); }
-static void release9(void *o) { obj9_unbind((struct obj9 *)o); }
-const struct dc_ops ops9 = { res_of9, addref9, release9 };
-
-/* ---------------------------------------------------------------- IUnknown */
-
-static HRESULT WINAPI QueryInterface(IDirect3DDevice9 *This, REFIID riid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IDirect3DDevice9)) {
-        *out = This;
-        IDirect3DDevice9_AddRef(This);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static void set_targets(struct dev9 *d, struct surf9 *rt, struct surf9 *ds);
-
-static ULONG WINAPI AddRef(IDirect3DDevice9 *This) { return (ULONG)InterlockedIncrement(&DEV(This)->ref); }
-
-static ULONG WINAPI Release(IDirect3DDevice9 *This)
-{
-    struct dev9 *d = DEV(This);
-    LONG r = InterlockedDecrement(&d->ref);
-    if (r)
-        return (ULONG)r;
-    d->ref = 1;                         /* objects freed below may touch the device */
-    dc_release_all(&d->dc);
-    set_targets(d, NULL, NULL);
-    while (d->dc.blocks) {
-        struct dc_block *b = d->dc.blocks;
-        d->dc.blocks = b->next;
-        dc_block_free(&d->dc, b);
-    }
-    dc_free(&d->dc);
-    mem_free(d->back);
-    mem_free(d->depth);
-    mem_free(d->swap);
-    IDirect3D9_Release(&d->d3d->iface);
-    mem_free(d);
-    return 0;
-}
-
-/* ------------------------------------------------------------- the device */
-
-static HRESULT WINAPI TestCooperativeLevel(IDirect3DDevice9 *This) { return be_coop(DEV(This)->dc.be); }
-static UINT WINAPI GetAvailableTextureMem(IDirect3DDevice9 *This) { return be_vidmem(DEV(This)->dc.be); }
 static HRESULT WINAPI EvictManagedResources(IDirect3DDevice9 *This) { return D3D_OK; }
-
-static HRESULT WINAPI GetDirect3D(IDirect3DDevice9 *This, IDirect3D9 **out)
-{
-    if (!out)
-        return D3DERR_INVALIDCALL;
-    *out = &DEV(This)->d3d->iface;
-    IDirect3D9_AddRef(*out);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI GetDeviceCaps_(IDirect3DDevice9 *This, D3DCAPS9 *c)
-{
-    if (!c)
-        return D3DERR_INVALIDCALL;
-    return caps9(c) ? D3D_OK : D3DERR_NOTAVAILABLE;
-}
-
-static HRESULT WINAPI GetCreationParameters(IDirect3DDevice9 *This, D3DDEVICE_CREATION_PARAMETERS *p)
-{
-    if (!p)
-        return D3DERR_INVALIDCALL;
-    *p = DEV(This)->cp;
-    return D3D_OK;
-}
 
 /* the cursor: drawn by us on Present (D3DCURSORCAPS are 0) */
 static HRESULT WINAPI SetCursorProperties(IDirect3DDevice9 *This, UINT x, UINT y, IDirect3DSurface9 *s)
 {
-    return dc_set_cursor(&DEV(This)->dc, x, y, s ? &surf9_from(s)->o.r : NULL);
+    return dc_set_cursor(&DEV(This)->dc, x, y, s ? &surf_from(s)->o.r : NULL);
 }
 
 static void WINAPI SetCursorPosition(IDirect3DDevice9 *This, int x, int y, DWORD f)
@@ -102,20 +17,10 @@ static void WINAPI SetCursorPosition(IDirect3DDevice9 *This, int x, int y, DWORD
     dc_move_cursor(&DEV(This)->dc, (int)x, (int)y);
 }
 
-static WINBOOL WINAPI ShowCursor_(IDirect3DDevice9 *This, WINBOOL show)
-{
-    return dc_show_cursor(&DEV(This)->dc, show);
-}
-
 static HRESULT WINAPI CreateAdditionalSwapChain(IDirect3DDevice9 *This, D3DPRESENT_PARAMETERS *pp,
                                                 IDirect3DSwapChain9 **out)
 {
-    if (!out)
-        return D3DERR_INVALIDCALL;
-    struct swap9 *s = NULL;
-    HRESULT hr = swap9_create(DEV(This), pp, 0, &s);
-    *out = s ? &s->iface : NULL;
-    return hr;
+    return swap_create(DEV(This), pp, 0, (struct swap **)out);
 }
 
 static HRESULT WINAPI GetSwapChain(IDirect3DDevice9 *This, UINT i, IDirect3DSwapChain9 **out)
@@ -125,102 +30,13 @@ static HRESULT WINAPI GetSwapChain(IDirect3DDevice9 *This, UINT i, IDirect3DSwap
     *out = NULL;
     if (i)
         return D3DERR_INVALIDCALL;
-    *out = &DEV(This)->swap->iface;
-    IDirect3DSwapChain9_AddRef(*out);
+    *out = held(DEV(This)->swap);
     return D3D_OK;
 }
+
+#define DEV_CHAIN(i) ((IDirect3DSwapChain9 *)DEV(i)->swap)
 
 static UINT WINAPI GetNumberOfSwapChains(IDirect3DDevice9 *This) { return 1; }
-
-static void bind_surf(struct surf9 *s, int on)
-{
-    if (!s || s->implicit)
-        return;
-    struct obj9 *o = s->container ? s->container : &s->o;
-    if (on)
-        obj9_bind(o);
-    else
-        obj9_unbind(o);
-}
-
-static void set_targets(struct dev9 *d, struct surf9 *rt, struct surf9 *ds)
-{
-    bind_surf(rt, 1);
-    bind_surf(ds, 1);
-    bind_surf(d->rt, 0);
-    bind_surf(d->ds, 0);
-    d->rt = rt;
-    d->ds = ds;
-}
-
-static void full_viewport(struct dev9 *d, struct surf9 *rt)
-{
-    DWORD vp[6] = { 0, 0, rt->o.r.w, rt->o.r.h, 0, 0x3F800000 };
-    DWORD sc[4] = { 0, 0, rt->o.r.w, rt->o.r.h };
-    dc_set_viewport(&d->dc, vp);
-    dc_set_scissor(&d->dc, sc);
-}
-
-/* the implicit surfaces after CreateDevice or Reset */
-static HRESULT implicit_surfaces(struct dev9 *d)
-{
-    if (!d->back)
-        d->back = surf9_new(d, NULL, 0, 0, 0, 0, 0, 1);
-    if (!d->back)
-        return E_OUTOFMEMORY;
-    d->back->swap = d->swap;
-    d->back->o.r.surf = be_backbuffer(d->dc.be);
-    d->back->o.r.w = d->pp.BackBufferWidth;
-    d->back->o.r.h = d->pp.BackBufferHeight;
-    d->back->o.r.fmt = d->pp.BackBufferFormat;
-    d->back->o.r.usage = D3DUSAGE_RENDERTARGET;
-    d->back->o.r.pool = D3DPOOL_DEFAULT;
-    if (be_depth(d->dc.be)) {
-        if (!d->depth)
-            d->depth = surf9_new(d, NULL, 0, 0, 0, 0, 0, 1);
-        if (!d->depth)
-            return E_OUTOFMEMORY;
-        d->depth->o.r.surf = be_depth(d->dc.be);
-        d->depth->o.r.w = d->pp.BackBufferWidth;
-        d->depth->o.r.h = d->pp.BackBufferHeight;
-        d->depth->o.r.fmt = d->pp.AutoDepthStencilFormat;
-        d->depth->o.r.usage = D3DUSAGE_DEPTHSTENCIL;
-        d->depth->o.r.pool = D3DPOOL_DEFAULT;
-    }
-    d->swap->back = d->back;
-    d->swap->pp = d->pp;
-    set_targets(d, d->back, be_depth(d->dc.be) ? d->depth : NULL);
-    full_viewport(d, d->back);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI Reset(IDirect3DDevice9 *This, D3DPRESENT_PARAMETERS *pp)
-{
-    struct dev9 *d = DEV(This);
-    if (!pp)
-        return D3DERR_INVALIDCALL;
-    D3DPRESENT_PARAMETERS np = *pp;
-    struct be_params p;
-    HRESULT hr = pp9_to_params(&np, d->cp.hFocusWindow, d->cp.BehaviorFlags, &p);
-    if (FAILED(hr))
-        return hr;
-    set_targets(d, NULL, NULL);
-    dc_release_all(&d->dc);
-    hr = be_reset(d->dc.be, &p);
-    if (FAILED(hr))
-        return D3DERR_DEVICELOST;
-    d->dc.params = p;
-    d->pp = np;
-    *pp = np;
-    d->dc.in_scene = 0;
-    dc_defaults(&d->dc);
-    return implicit_surfaces(d);
-}
-
-static HRESULT WINAPI Present(IDirect3DDevice9 *This, const RECT *src, const RECT *dst, HWND w, const RGNDATA *dirty)
-{
-    return dc_hr(dc_present(&DEV(This)->dc, src, dst, w));
-}
 
 static HRESULT WINAPI GetBackBuffer(IDirect3DDevice9 *This, UINT sc, UINT i, D3DBACKBUFFER_TYPE t,
                                     IDirect3DSurface9 **out)
@@ -230,21 +46,17 @@ static HRESULT WINAPI GetBackBuffer(IDirect3DDevice9 *This, UINT sc, UINT i, D3D
     *out = NULL;
     if (sc)
         return D3DERR_INVALIDCALL;
-    return IDirect3DSwapChain9_GetBackBuffer(&DEV(This)->swap->iface, i, t, out);
+    return IDirect3DSwapChain9_GetBackBuffer(DEV_CHAIN(This), i, t, out);
 }
 
 static HRESULT WINAPI GetRasterStatus(IDirect3DDevice9 *This, UINT sc, D3DRASTER_STATUS *r)
 {
-    if (sc)
-        return D3DERR_INVALIDCALL;
-    return IDirect3DSwapChain9_GetRasterStatus(&DEV(This)->swap->iface, r);
+    return sc ? D3DERR_INVALIDCALL : raster_status(DEV(This), r);
 }
 
 static HRESULT WINAPI GetDisplayMode(IDirect3DDevice9 *This, UINT sc, D3DDISPLAYMODE *m)
 {
-    if (sc)
-        return D3DERR_INVALIDCALL;
-    return IDirect3DSwapChain9_GetDisplayMode(&DEV(This)->swap->iface, m);
+    return sc ? D3DERR_INVALIDCALL : display_mode(DEV(This), &DEV(This)->swap->pp, m);
 }
 
 static HRESULT WINAPI SetDialogBoxMode(IDirect3DDevice9 *This, WINBOOL on) { return D3D_OK; }
@@ -255,19 +67,14 @@ static void WINAPI SetGammaRamp(IDirect3DDevice9 *This, UINT sc, DWORD f, const 
         be_gamma(DEV(This)->dc.be, (const WORD *)r);
 }
 
-static void WINAPI GetGammaRamp(IDirect3DDevice9 *This, UINT sc, D3DGAMMARAMP *r)
-{
-    if (r && !be_get_gamma(DEV(This)->dc.be, (WORD *)r))
-        for (int i = 0; i < 256; i++)
-            r->red[i] = r->green[i] = r->blue[i] = (WORD)(i * 257);
-}
+static void WINAPI GetGammaRamp(IDirect3DDevice9 *This, UINT sc, D3DGAMMARAMP *r) { gamma_ramp(DEV(This), r); }
 
 static HRESULT WINAPI CreateTexture(IDirect3DDevice9 *This, UINT w, UINT h, UINT l, DWORD u, D3DFORMAT f, D3DPOOL p,
                                     IDirect3DTexture9 **out, HANDLE *shared)
 {
     if (shared)
         return D3DERR_INVALIDCALL;
-    return dc_hr(tex9_create(DEV(This), w, h, l, u, f, p, out));
+    return dc_hr(tex_create(DEV(This), w, h, l, u, f, p, out));
 }
 
 static HRESULT WINAPI CreateVolumeTexture(IDirect3DDevice9 *This, UINT w, UINT h, UINT dp, UINT l, DWORD u,
@@ -291,7 +98,7 @@ static HRESULT WINAPI CreateVertexBuffer(IDirect3DDevice9 *This, UINT n, DWORD u
 {
     if (shared)
         return D3DERR_INVALIDCALL;
-    return dc_hr(buf9_create(DEV(This), 0, n, u, fvf, p, (void **)out));
+    return dc_hr(buf_create(DEV(This), 0, n, u, fvf, p, (void **)out));
 }
 
 static HRESULT WINAPI CreateIndexBuffer(IDirect3DDevice9 *This, UINT n, DWORD u, D3DFORMAT f, D3DPOOL p,
@@ -299,7 +106,7 @@ static HRESULT WINAPI CreateIndexBuffer(IDirect3DDevice9 *This, UINT n, DWORD u,
 {
     if (shared)
         return D3DERR_INVALIDCALL;
-    return dc_hr(buf9_create(DEV(This), 1, n, u, f, p, (void **)out));
+    return dc_hr(buf_create(DEV(This), 1, n, u, f, p, (void **)out));
 }
 
 static HRESULT WINAPI CreateRenderTarget(IDirect3DDevice9 *This, UINT w, UINT h, D3DFORMAT f, D3DMULTISAMPLE_TYPE ms,
@@ -307,16 +114,16 @@ static HRESULT WINAPI CreateRenderTarget(IDirect3DDevice9 *This, UINT w, UINT h,
 {
     if (ms != D3DMULTISAMPLE_NONE || shared)
         return D3DERR_INVALIDCALL;
-    return dc_hr(surf9_create(DEV(This), w, h, f, BE_TARGET, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, out));
+    return dc_hr(surf_create(DEV(This), w, h, f, BE_TARGET, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, out));
 }
 
 static HRESULT WINAPI CreateDepthStencilSurface(IDirect3DDevice9 *This, UINT w, UINT h, D3DFORMAT f,
                                                 D3DMULTISAMPLE_TYPE ms, DWORD q, WINBOOL discard,
                                                 IDirect3DSurface9 **out, HANDLE *shared)
 {
-    if (ms != D3DMULTISAMPLE_NONE || shared || !depth9_ok(f))
+    if (ms != D3DMULTISAMPLE_NONE || shared || !depth_ok(f))
         return D3DERR_INVALIDCALL;
-    return dc_hr(surf9_create(DEV(This), w, h, f, BE_DEPTH, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, out));
+    return dc_hr(surf_create(DEV(This), w, h, f, BE_DEPTH, D3DUSAGE_DEPTHSTENCIL, D3DPOOL_DEFAULT, out));
 }
 
 static HRESULT WINAPI CreateOffscreenPlainSurface(IDirect3DDevice9 *This, UINT w, UINT h, D3DFORMAT f, D3DPOOL p,
@@ -324,7 +131,7 @@ static HRESULT WINAPI CreateOffscreenPlainSurface(IDirect3DDevice9 *This, UINT w
 {
     if (shared || p == D3DPOOL_MANAGED)
         return D3DERR_INVALIDCALL;
-    return dc_hr(surf9_create(DEV(This), w, h, f, BE_PLAIN, 0, p, out));
+    return dc_hr(surf_create(DEV(This), w, h, f, BE_PLAIN, 0, p, out));
 }
 
 static HRESULT WINAPI UpdateSurface(IDirect3DDevice9 *This, IDirect3DSurface9 *src, const RECT *sr,
@@ -332,7 +139,7 @@ static HRESULT WINAPI UpdateSurface(IDirect3DDevice9 *This, IDirect3DSurface9 *s
 {
     if (!src || !dst || src == dst)
         return D3DERR_INVALIDCALL;
-    struct surf9 *s = surf9_from(src), *t = surf9_from(dst);
+    struct surf *s = surf_from(src), *t = surf_from(dst);
     if (s->o.r.fmt != t->o.r.fmt || s->o.r.pool != D3DPOOL_SYSTEMMEM || t->o.r.pool != D3DPOOL_DEFAULT)
         return D3DERR_INVALIDCALL;
     RECT r = { 0, 0, (LONG)s->o.r.w, (LONG)s->o.r.h };
@@ -348,7 +155,7 @@ static HRESULT WINAPI UpdateTexture(IDirect3DDevice9 *This, IDirect3DBaseTexture
 {
     if (!src || !dst)
         return D3DERR_INVALIDCALL;
-    struct tex9 *s = (struct tex9 *)src, *t = (struct tex9 *)dst;
+    struct tex *s = (struct tex *)src, *t = (struct tex *)dst;
     if (s->o.r.type != RES_TEXTURE || t->o.r.type != RES_TEXTURE || s->o.r.fmt != t->o.r.fmt ||
         s->o.r.pool != D3DPOOL_SYSTEMMEM || t->o.r.pool != D3DPOOL_DEFAULT)
         return D3DERR_INVALIDCALL;
@@ -363,7 +170,7 @@ static HRESULT WINAPI UpdateTexture(IDirect3DDevice9 *This, IDirect3DBaseTexture
         if (FAILED(hr))
             return dc_hr(hr);
     }
-    tex9_autogen(t);
+    tex_autogen(t);
     return D3D_OK;
 }
 
@@ -371,7 +178,7 @@ static HRESULT WINAPI GetRenderTargetData(IDirect3DDevice9 *This, IDirect3DSurfa
 {
     if (!rt || !dst)
         return D3DERR_INVALIDCALL;
-    struct surf9 *s = surf9_from(rt), *t = surf9_from(dst);
+    struct surf *s = surf_from(rt), *t = surf_from(dst);
     if (s->o.r.fmt != t->o.r.fmt || s->o.r.w != t->o.r.w || s->o.r.h != t->o.r.h ||
         t->o.r.pool != D3DPOOL_SYSTEMMEM)
         return D3DERR_INVALIDCALL;
@@ -382,7 +189,7 @@ static HRESULT WINAPI GetFrontBufferData(IDirect3DDevice9 *This, UINT sc, IDirec
 {
     if (sc)
         return D3DERR_INVALIDCALL;
-    return IDirect3DSwapChain9_GetFrontBufferData(&DEV(This)->swap->iface, dst);
+    return IDirect3DSwapChain9_GetFrontBufferData(DEV_CHAIN(This), dst);
 }
 
 static HRESULT WINAPI StretchRect(IDirect3DDevice9 *This, IDirect3DSurface9 *src, const RECT *sr,
@@ -390,7 +197,7 @@ static HRESULT WINAPI StretchRect(IDirect3DDevice9 *This, IDirect3DSurface9 *src
 {
     if (!src || !dst || src == dst)
         return D3DERR_INVALIDCALL;
-    struct surf9 *s = surf9_from(src), *t = surf9_from(dst);
+    struct surf *s = surf_from(src), *t = surf_from(dst);
     if (s->o.r.pool != D3DPOOL_DEFAULT || t->o.r.pool != D3DPOOL_DEFAULT || f > D3DTEXF_LINEAR)
         return D3DERR_INVALIDCALL;
     const struct fmt_info *fs = fmt_find(s->o.r.fmt), *ft = fmt_find(t->o.r.fmt);
@@ -403,7 +210,7 @@ static HRESULT WINAPI ColorFill(IDirect3DDevice9 *This, IDirect3DSurface9 *dst, 
 {
     if (!dst)
         return D3DERR_INVALIDCALL;
-    struct surf9 *t = surf9_from(dst);
+    struct surf *t = surf_from(dst);
     const struct fmt_info *f = fmt_find(t->o.r.fmt);
     if (t->o.r.pool != D3DPOOL_DEFAULT || !f || (f->flags & FI_DEPTH))
         return D3DERR_INVALIDCALL;
@@ -412,12 +219,12 @@ static HRESULT WINAPI ColorFill(IDirect3DDevice9 *This, IDirect3DSurface9 *dst, 
 
 static HRESULT WINAPI SetRenderTarget(IDirect3DDevice9 *This, DWORD i, IDirect3DSurface9 *rt)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     if (i)
         return D3DERR_INVALIDCALL;      /* NumSimultaneousRTs is 1 */
     if (!rt)
         return D3DERR_INVALIDCALL;
-    struct surf9 *r = surf9_from(rt);
+    struct surf *r = surf_from(rt);
     if (!(r->o.r.usage & D3DUSAGE_RENDERTARGET))
         return D3DERR_INVALIDCALL;
     HRESULT hr = be_target(d->dc.be, r->o.r.surf, d->ds ? d->ds->o.r.surf : NULL);
@@ -430,20 +237,13 @@ static HRESULT WINAPI SetRenderTarget(IDirect3DDevice9 *This, DWORD i, IDirect3D
 
 static HRESULT WINAPI GetRenderTarget(IDirect3DDevice9 *This, DWORD i, IDirect3DSurface9 **out)
 {
-    struct dev9 *d = DEV(This);
-    if (!out || i)
-        return D3DERR_INVALIDCALL;
-    *out = (IDirect3DSurface9 *)d->rt;
-    if (!d->rt)
-        return D3DERR_NOTFOUND;
-    IDirect3DSurface9_AddRef(*out);
-    return D3D_OK;
+    return i ? D3DERR_INVALIDCALL : give_surface(DEV(This)->rt, out);
 }
 
 static HRESULT WINAPI SetDepthStencilSurface(IDirect3DDevice9 *This, IDirect3DSurface9 *ds)
 {
-    struct dev9 *d = DEV(This);
-    struct surf9 *z = ds ? surf9_from(ds) : NULL;
+    struct dev *d = DEV(This);
+    struct surf *z = ds ? surf_from(ds) : NULL;
     if (z && !(z->o.r.usage & D3DUSAGE_DEPTHSTENCIL))
         return D3DERR_INVALIDCALL;
     HRESULT hr = be_target(d->dc.be, d->rt->o.r.surf, z ? z->o.r.surf : NULL);
@@ -453,21 +253,9 @@ static HRESULT WINAPI SetDepthStencilSurface(IDirect3DDevice9 *This, IDirect3DSu
     return D3D_OK;
 }
 
-static HRESULT WINAPI GetDepthStencilSurface(IDirect3DDevice9 *This, IDirect3DSurface9 **out)
-{
-    struct dev9 *d = DEV(This);
-    if (!out)
-        return D3DERR_INVALIDCALL;
-    *out = (IDirect3DSurface9 *)d->ds;
-    if (!d->ds)
-        return D3DERR_NOTFOUND;
-    IDirect3DSurface9_AddRef(*out);
-    return D3D_OK;
-}
-
 static HRESULT WINAPI CreateStateBlock(IDirect3DDevice9 *This, D3DSTATEBLOCKTYPE t, IDirect3DStateBlock9 **out)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     if (!out)
         return D3DERR_INVALIDCALL;
     *out = NULL;
@@ -483,7 +271,7 @@ static HRESULT WINAPI BeginStateBlock(IDirect3DDevice9 *This) { return dc_hr(dc_
 
 static HRESULT WINAPI EndStateBlock(IDirect3DDevice9 *This, IDirect3DStateBlock9 **out)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     if (!out)
         return D3DERR_INVALIDCALL;
     *out = NULL;
@@ -505,9 +293,7 @@ static HRESULT WINAPI GetTexture(IDirect3DDevice9 *This, DWORD st, IDirect3DBase
         return D3D_OK;
     if (st >= DC_STAGES)
         return D3DERR_INVALIDCALL;
-    *out = DEV(This)->dc.st.tex[st];
-    if (*out)
-        IDirect3DBaseTexture9_AddRef(*out);
+    *out = held(DEV(This)->dc.st.tex[st]);
     return D3D_OK;
 }
 
@@ -608,7 +394,7 @@ static HRESULT WINAPI ProcessVertices(IDirect3DDevice9 *This, UINT s, UINT di, U
 {
     if (!dst)
         return D3DERR_INVALIDCALL;
-    struct obj9 *o = (struct obj9 *)dst;
+    struct obj *o = (struct obj *)dst;
     DWORD fvf = o->r.fvf;
     if (decl)
         fvf = decl9_core(decl)->fvf;
@@ -625,7 +411,7 @@ static HRESULT WINAPI CreateVertexDeclaration(IDirect3DDevice9 *This, const D3DV
 
 static HRESULT WINAPI SetVertexDeclaration(IDirect3DDevice9 *This, IDirect3DVertexDeclaration9 *decl)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     dc_set_decl(&d->dc, decl9_core(decl));
     dc_set_fvf(&d->dc, 0);
     return D3D_OK;
@@ -641,7 +427,7 @@ static HRESULT WINAPI GetVertexDeclaration(IDirect3DDevice9 *This, IDirect3DVert
 
 static HRESULT WINAPI SetFVF(IDirect3DDevice9 *This, DWORD fvf)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     dc_set_decl(&d->dc, NULL);
     dc_set_fvf(&d->dc, fvf);
     return D3D_OK;
@@ -649,7 +435,7 @@ static HRESULT WINAPI SetFVF(IDirect3DDevice9 *This, DWORD fvf)
 
 static HRESULT WINAPI GetFVF(IDirect3DDevice9 *This, DWORD *fvf)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     if (!fvf)
         return D3DERR_INVALIDCALL;
     *fvf = d->dc.st.decl ? d->dc.st.decl->fvf : d->dc.st.fvf;
@@ -675,47 +461,18 @@ static HRESULT WINAPI GetVertexShader(IDirect3DDevice9 *This, IDirect3DVertexSha
     return D3D_OK;
 }
 
-static HRESULT WINAPI SetVertexShaderConstantF(IDirect3DDevice9 *This, UINT r, const float *v, UINT n)
-{
-    if (!v && n)
-        return D3DERR_INVALIDCALL;
-    return dc_hr(dc_set_vsc(&DEV(This)->dc, 0, r, v, n));
-}
-
-static HRESULT WINAPI GetVertexShaderConstantF(IDirect3DDevice9 *This, UINT r, float *v, UINT n)
-{
-    if (!v && n)
-        return D3DERR_INVALIDCALL;
-    return dc_hr(dc_get_vsc(&DEV(This)->dc, 0, r, v, n));
-}
-
-static HRESULT WINAPI SetVertexShaderConstantI(IDirect3DDevice9 *This, UINT r, const int *v, UINT n)
-{
-    if (!v && n)
-        return D3DERR_INVALIDCALL;
-    return dc_hr(dc_set_vsc(&DEV(This)->dc, 1, r, v, n));
-}
-
-static HRESULT WINAPI GetVertexShaderConstantI(IDirect3DDevice9 *This, UINT r, int *v, UINT n)
-{
-    if (!v && n)
-        return D3DERR_INVALIDCALL;
-    return dc_hr(dc_get_vsc(&DEV(This)->dc, 1, r, v, n));
-}
-
-static HRESULT WINAPI SetVertexShaderConstantB(IDirect3DDevice9 *This, UINT r, const WINBOOL *v, UINT n)
-{
-    if (!v && n)
-        return D3DERR_INVALIDCALL;
-    return dc_hr(dc_set_vsc(&DEV(This)->dc, 2, r, v, n));
-}
-
-static HRESULT WINAPI GetVertexShaderConstantB(IDirect3DDevice9 *This, UINT r, WINBOOL *v, UINT n)
-{
-    if (!v && n)
-        return D3DERR_INVALIDCALL;
-    return dc_hr(dc_get_vsc(&DEV(This)->dc, 2, r, v, n));
-}
+#define VS_CONSTANTS(suffix, type, kind) \
+    static HRESULT WINAPI SetVertexShaderConstant##suffix(IDirect3DDevice9 *This, UINT r, const type *v, UINT n) \
+    { \
+        return !v && n ? D3DERR_INVALIDCALL : dc_hr(dc_set_vsc(&DEV(This)->dc, kind, r, v, n)); \
+    } \
+    static HRESULT WINAPI GetVertexShaderConstant##suffix(IDirect3DDevice9 *This, UINT r, type *v, UINT n) \
+    { \
+        return !v && n ? D3DERR_INVALIDCALL : dc_hr(dc_get_vsc(&DEV(This)->dc, kind, r, v, n)); \
+    }
+VS_CONSTANTS(F, float, 0)
+VS_CONSTANTS(I, int, 1)
+VS_CONSTANTS(B, WINBOOL, 2)
 
 static HRESULT WINAPI SetStreamSource(IDirect3DDevice9 *This, UINT n, IDirect3DVertexBuffer9 *vb, UINT off, UINT stride)
 {
@@ -728,14 +485,12 @@ static HRESULT WINAPI SetStreamSource(IDirect3DDevice9 *This, UINT n, IDirect3DV
 static HRESULT WINAPI GetStreamSource(IDirect3DDevice9 *This, UINT n, IDirect3DVertexBuffer9 **vb, UINT *off,
                                       UINT *stride)
 {
-    struct dev9 *d = DEV(This);
+    struct dev *d = DEV(This);
     if (n >= DC_STREAMS || !vb || !off || !stride)
         return D3DERR_INVALIDCALL;
-    *vb = d->dc.st.vb[n];
+    *vb = held(d->dc.st.vb[n]);
     *off = d->dc.st.soffset[n];
     *stride = d->dc.st.stride[n];
-    if (*vb)
-        IDirect3DVertexBuffer9_AddRef(*vb);
     return D3D_OK;
 }
 
@@ -766,9 +521,7 @@ static HRESULT WINAPI GetIndices(IDirect3DDevice9 *This, IDirect3DIndexBuffer9 *
 {
     if (!ib)
         return D3DERR_INVALIDCALL;
-    *ib = DEV(This)->dc.st.ib;
-    if (*ib)
-        IDirect3DIndexBuffer9_AddRef(*ib);
+    *ib = held(DEV(This)->dc.st.ib);
     return D3D_OK;
 }
 
@@ -795,48 +548,35 @@ static HRESULT WINAPI GetPixelShader(IDirect3DDevice9 *This, IDirect3DPixelShade
 }
 
 /* pixel shader constants are kept for Get, as programs set them anyway */
-static HRESULT ps_const(void *dst, const void *src, UINT r, UINT n, UINT max, UINT size)
+#define PS_CONSTANTS(suffix, type, file) \
+    static HRESULT WINAPI SetPixelShaderConstant##suffix(IDirect3DDevice9 *This, UINT r, const type *v, UINT n) \
+    { \
+        return ps_const(DEV(This)->file, sizeof DEV(This)->file, sizeof *DEV(This)->file, r, n, v, NULL); \
+    } \
+    static HRESULT WINAPI GetPixelShaderConstant##suffix(IDirect3DDevice9 *This, UINT r, type *v, UINT n) \
+    { \
+        return ps_const(DEV(This)->file, sizeof DEV(This)->file, sizeof *DEV(This)->file, r, n, NULL, v); \
+    }
+
+/* n registers from r between the file and the program */
+static HRESULT ps_const(void *file, UINT size, UINT reg, UINT r, UINT n, const void *in, void *out)
 {
-    if ((!src && n) || r >= max || n > max - r)
+    UINT max = size / reg;
+    if (r >= max || n > max - r)
         return D3DERR_INVALIDCALL;
-    memcpy(dst, src, n * size);
+    BYTE *at = (BYTE *)file + r * reg;
+    if (in)
+        memcpy(at, in, n * reg);
+    else if (out)
+        memcpy(out, at, n * reg);
+    else if (n)
+        return D3DERR_INVALIDCALL;
     return D3D_OK;
 }
 
-static HRESULT WINAPI SetPixelShaderConstantF(IDirect3DDevice9 *This, UINT r, const float *v, UINT n)
-{
-    return r < 224 ? ps_const(DEV(This)->psf[r], v, r, n, 224, 16) : D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI GetPixelShaderConstantF(IDirect3DDevice9 *This, UINT r, float *v, UINT n)
-{
-    return r < 224 ? ps_const(v, DEV(This)->psf[r], r, n, 224, 16) : D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI SetPixelShaderConstantI(IDirect3DDevice9 *This, UINT r, const int *v, UINT n)
-{
-    return r < 16 ? ps_const(DEV(This)->psi[r], v, r, n, 16, 16) : D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI GetPixelShaderConstantI(IDirect3DDevice9 *This, UINT r, int *v, UINT n)
-{
-    return r < 16 ? ps_const(v, DEV(This)->psi[r], r, n, 16, 16) : D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI SetPixelShaderConstantB(IDirect3DDevice9 *This, UINT r, const WINBOOL *v, UINT n)
-{
-    return r < 16 ? ps_const(&DEV(This)->psb[r], v, r, n, 16, 4) : D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI GetPixelShaderConstantB(IDirect3DDevice9 *This, UINT r, WINBOOL *v, UINT n)
-{
-    return r < 16 ? ps_const(v, &DEV(This)->psb[r], r, n, 16, 4) : D3DERR_INVALIDCALL;
-}
-
-static HRESULT WINAPI DrawRectPatch(IDirect3DDevice9 *This, UINT h, const float *s, const D3DRECTPATCH_INFO *i)
-{
-    return D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI DrawTriPatch(IDirect3DDevice9 *This, UINT h, const float *s, const D3DTRIPATCH_INFO *i)
-{
-    return D3DERR_INVALIDCALL;
-}
-static HRESULT WINAPI DeletePatch(IDirect3DDevice9 *This, UINT h) { return D3DERR_INVALIDCALL; }
+PS_CONSTANTS(F, float, psf)
+PS_CONSTANTS(I, int, psi)
+PS_CONSTANTS(B, WINBOOL, psb)
 
 static HRESULT WINAPI CreateQuery(IDirect3DDevice9 *This, D3DQUERYTYPE t, IDirect3DQuery9 **out)
 {
@@ -845,10 +585,10 @@ static HRESULT WINAPI CreateQuery(IDirect3DDevice9 *This, D3DQUERYTYPE t, IDirec
     return query9_create(DEV(This), t, out);
 }
 
-const IDirect3DDevice9Vtbl dev9_vt = {
+const IDirect3DDevice9Vtbl dev_vt = {
     .QueryInterface = QueryInterface, .AddRef = AddRef, .Release = Release,
     .TestCooperativeLevel = TestCooperativeLevel, .GetAvailableTextureMem = GetAvailableTextureMem,
-    .EvictManagedResources = EvictManagedResources, .GetDirect3D = GetDirect3D, .GetDeviceCaps = GetDeviceCaps_,
+    .EvictManagedResources = EvictManagedResources, .GetDirect3D = GetDirect3D, .GetDeviceCaps = Dev_GetDeviceCaps,
     .GetDisplayMode = GetDisplayMode, .GetCreationParameters = GetCreationParameters,
     .SetCursorProperties = SetCursorProperties, .SetCursorPosition = SetCursorPosition, .ShowCursor = ShowCursor_,
     .CreateAdditionalSwapChain = CreateAdditionalSwapChain, .GetSwapChain = GetSwapChain,
@@ -895,43 +635,3 @@ const IDirect3DDevice9Vtbl dev9_vt = {
     .DrawRectPatch = DrawRectPatch, .DrawTriPatch = DrawTriPatch, .DeletePatch = DeletePatch,
     .CreateQuery = CreateQuery,
 };
-
-HRESULT dev9_create(struct d3d9 *d3d, HWND focus, DWORD flags, D3DPRESENT_PARAMETERS *pp, IDirect3DDevice9 **out)
-{
-    D3DPRESENT_PARAMETERS np = *pp;
-    struct be_params p;
-    HRESULT hr = pp9_to_params(&np, focus, flags, &p);
-    if (FAILED(hr))
-        return hr;
-    struct dev9 *d = mem_alloc(sizeof *d);
-    if (!d)
-        return E_OUTOFMEMORY;
-    d->iface.lpVtbl = (IDirect3DDevice9Vtbl *)&dev9_vt;
-    d->ref = 1;
-    d->d3d = d3d;
-    d->swvp = 1;
-    hr = dc_init(&d->dc, &p, 9, &ops9);
-    if (FAILED(hr)) {
-        DCTRACE("CreateDevice: back end %x\n", (unsigned)hr);
-        mem_free(d);
-        return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : hr == DC_OUTOFVIDEOMEMORY ? D3DERR_OUTOFVIDEOMEMORY
-                                                                               : D3DERR_NOTAVAILABLE;
-    }
-    d->dc.swvp = 1;
-    IDirect3D9_AddRef(&d3d->iface);
-    d->cp.AdapterOrdinal = 0;
-    d->cp.DeviceType = D3DDEVTYPE_HAL;
-    d->cp.hFocusWindow = focus;
-    d->cp.BehaviorFlags = flags;
-    d->pp = np;
-    *pp = np;
-    hr = swap9_create(d, &np, 1, &d->swap);
-    if (SUCCEEDED(hr))
-        hr = implicit_surfaces(d);
-    if (FAILED(hr)) {
-        Release(&d->iface);
-        return hr;
-    }
-    *out = &d->iface;
-    return D3D_OK;
-}

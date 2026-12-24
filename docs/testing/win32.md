@@ -148,6 +148,8 @@ SRCINVERT for 7×8 to 8×7. Pass the destination bits as input to
 a reflection, a copy around a hole and a packed reduction. Check
 the words on either side of a pair boundary. Keep a separate
 SetDIBitsToDevice check for the top-down scan-line origin.
+Check 297 draws parts, first lines and bands of a DIB in both storage orders with `SetDIBitsToDevice`, directly and through a
+metafile, and with `SetDIBits`, and compares rows and answers with [those of Windows 98 SE](../cleanroom/dib-rows.md).
 
 GUITEST /T checks 198–201 cover [RGB555 and RGB565 conversions](../cleanroom/ati-base.md#converting-rgb555-and-rgb565).
 Check white and an odd green level after BitBlt. Compare a one-pixel

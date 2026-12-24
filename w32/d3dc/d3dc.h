@@ -32,10 +32,6 @@
 #define DC_DEVICELOST DC_HR(2152)
 #define DC_DEVICENOTRESET DC_HR(2153)
 #define DC_WASSTILLDRAWING DC_HR(540)
-#define DC_CONFLICTINGRENDERSTATE DC_HR(2081)
-#define DC_UNSUPPORTEDTEXTUREFILTER DC_HR(2082)
-#define DC_TOOMANYOPERATIONS DC_HR(2077)
-#define DC_DRIVERINTERNALERROR DC_HR(2087)
 #define DC_NOTFOUND DC_HR(2150)
 #define DC_MOREDATA DC_HR(2151)
 #define DC_OUTOFMEMORY ((HRESULT)0x8007000Eu)
@@ -43,6 +39,7 @@
 extern int dc_trace;
 HRESULT dc_result(const char *method, HRESULT hr);
 HRESULT dc_draw_result(const char *method, HRESULT hr);
+HRESULT dc_create_result(HRESULT hr);               /* of a surface or the back end that did not get made */
 #define dc_hr(h) dc_result(__func__, h)
 #define DCTRACE(...) do { if (dc_trace) dbgout("d3d8/9: " __VA_ARGS__); } while (0)
 
@@ -81,16 +78,13 @@ struct be_mode { DWORD w, h, fmt, refresh; };
 int be_modes(struct be_mode *out, int max);         /* full screen modes; count */
 int be_desktop(struct be_mode *m);                  /* the desktop's mode; 0 if unknown */
 
-/* the D3DDEVICEDESC7 of the device D3D8/9 use, in the order of its fields */
+/* what the front ends need of the D3DDEVICEDESC7 of the device D3D8/9 use */
 struct be_caps {
     DWORD dev_caps;
-    DWORD line_misc, line_raster, line_zcmp, line_src, line_dst, line_acmp, line_shade, line_tex, line_filter,
-          line_blend, line_addr, line_stip_w, line_stip_h;
-    DWORD misc, raster, zcmp, src, dst, acmp, shade, tex, filter, blend, addr, stip_w, stip_h;
-    DWORD render_depth, z_depth;
-    DWORD min_tex_w, min_tex_h, max_tex_w, max_tex_h, max_repeat, max_aspect, max_aniso;
+    DWORD misc, raster, zcmp, src, dst, acmp, shade, tex, filter, addr;     /* of triangles */
+    DWORD max_tex_w, max_tex_h, max_repeat, max_aspect, max_aniso;
     float guard_l, guard_t, guard_r, guard_b, extents_adjust;
-    DWORD stencil_caps, fvf_caps, texop_caps;
+    DWORD stencil_caps, texop_caps;
     WORD max_stages, max_textures;
     DWORD max_lights, vp_caps;
     WORD max_clip_planes, max_blend_mats;
@@ -128,7 +122,6 @@ int be_scanline(struct be *b, DWORD *line, int *vblank);
 #define BE_TEXTURE 3
 #define BE_TEXTURE_RT 4         /* a texture that is also a render target */
 be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int levels, HRESULT *hr);
-void be_surf_addref(be_surf *s);
 void be_surf_release(be_surf *s);
 be_surf *be_next_mip(be_surf *s);                  /* borrowed from the root surface */
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch);
@@ -158,14 +151,8 @@ HRESULT be_validate(struct be *b, DWORD *passes);
 
 /* drawing; pt is a D3DPRIMITIVETYPE, vertices in the FVF layout with the
  * given stride, at most 65535 of them; indices 16-bit */
-struct be_strided {
-    const BYTE *pos, *normal, *diffuse, *specular, *tex[8];
-    DWORD pos_s, normal_s, diffuse_s, specular_s, tex_s[8];
-};
 HRESULT be_draw(struct be *b, DWORD pt, DWORD fvf, const void *v, DWORD stride, DWORD nv,
                 const WORD *idx, DWORD ni);
-HRESULT be_draw_strided(struct be *b, DWORD pt, DWORD fvf, const struct be_strided *s, DWORD nv,
-                        const WORD *idx, DWORD ni);
 /* fixed function ProcessVertices: n vertices of fvf to XYZRHW ones */
 HRESULT be_process(struct be *b, DWORD fvf, const void *v, DWORD stride, DWORD n, DWORD out_fvf, void *out,
                    DWORD out_stride, int lighting);
@@ -176,6 +163,12 @@ HRESULT be_present_surface(struct be *b, be_surf *s, const RECT *src, const RECT
 
 /* ------------------------------------------------------- FVF and vertices */
 
+struct fvf_layout {             /* offsets of the components in a vertex */
+    DWORD normal, diffuse, specular;
+    DWORD tex[9];               /* tex[ntex] is the size of the vertex */
+    int ntex;
+};
+void fvf_layout(DWORD fvf, struct fvf_layout *l);
 DWORD fvf_stride(DWORD fvf);
 
 /* a vertex element (D3DVERTEXELEMENT9 with the D3D8 register) */
@@ -213,7 +206,7 @@ void decl_read(const struct dc_elem *e, const BYTE *p, float *out);
 #define VS_TEMPS 32
 #define VS_INPUTS 16
 #define VS_CONSTS 256
-#define VS_OUTS 12               /* oPos, oFog, oPts, oD0, oD1, oT0..7 */
+#define VS_OUTS 13               /* oPos, oFog, oPts, oD0, oD1, oT0..7 */
 enum { O_POS, O_FOG, O_PTS, O_D0, O_D1, O_T0 };
 
 struct vs_ins;
@@ -265,7 +258,6 @@ struct dc_res {                 /* a resource: surface, texture or buffer */
     BYTE *mem;                  /* buffers */
     int lock_count;
     DWORD lod, priority;
-    PALETTEENTRY *pal;          /* unused for now */
 };
 enum { RES_SURFACE = 1, RES_VOLUME, RES_TEXTURE, RES_VOLUMETEXTURE, RES_CUBETEXTURE, RES_VB, RES_IB };
 
@@ -342,7 +334,6 @@ struct dc_dev {
     struct dc_block *recording, *blocks;
     DWORD next_block;
     int in_scene, swvp;
-    struct be_caps caps;
     /* what the back end has, to send only changes */
     be_surf *be_tex[DC_STAGES];
     struct dc_decl fvf_decl;    /* the declaration of st.fvf */
@@ -351,8 +342,10 @@ struct dc_dev {
     DWORD vout_max;
     BYTE *tl;
     DWORD tl_max;
-    WORD *idx;
+    WORD *idx;                  /* the indices of the draw, 16-bit */
     DWORD idx_max;
+    WORD *tlidx;                /* those of the clipped primitives */
+    DWORD tlidx_max;
     BYTE *conv;                 /* converted vertices for the fixed function path */
     DWORD conv_max;
     struct dc_cursor cursor;
@@ -396,6 +389,11 @@ HRESULT dc_get_palette_entries(const struct dc_dev *d, UINT n, PALETTEENTRY *ent
 HRESULT dc_set_palette(struct dc_dev *d, UINT n);
 void dc_vs_unref(struct dc_vs *v);
 
+/* QueryInterface of an object that has one interface: iids lists it and
+ * those it derives from, up to a NULL */
+HRESULT com_query(void *This, REFIID riid, void **out, const GUID *const *iids);
+#define QUERY(...) com_query(This, riid, out, (const GUID *const[]){ &IID_IUnknown, __VA_ARGS__, NULL })
+
 /* private data of a resource (SetPrivateData), the same in D3D8 and D3D9 */
 struct priv {
     GUID g;
@@ -423,5 +421,4 @@ HRESULT dc_draw_up(struct dc_dev *d, DWORD pt, DWORD count, const void *v, DWORD
 HRESULT dc_draw_indexed_up(struct dc_dev *d, DWORD pt, DWORD minv, DWORD nv, DWORD count, const void *idx,
                            int idx32, const void *v, DWORD stride);
 HRESULT dc_process(struct dc_dev *d, DWORD src_start, DWORD dst_index, DWORD n, struct dc_res *dst, DWORD dst_fvf);
-DWORD dc_prim_vertices(DWORD pt, DWORD count);
 #endif
