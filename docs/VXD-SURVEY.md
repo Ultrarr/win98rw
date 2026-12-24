@@ -12,6 +12,9 @@ global V86 data area grew to 16 KiB.
 Files: the VxDs of the reference Windows 98 SE install (QuickInstall
 "micro", 98lite; `docs/BENCH.md`), `WINDOWS\SYSTEM`, `WINDOWS\SYSTEM\VMM32`
 and `WINDOWS\SYSTEM\IOSUBSYS`. Never commit those files.
+The kernel has gained devices since the last full run: a VxD named in the
+tables below may be [built in](structure/kernel.md) now (`VMCPD`, `VPOWERD`,
+`PCI`, `DDRAW`, `DSOUND`).
 `VMM32.VXD` itself is not tried: it is the packed bundle of the core
 devices (VWIN32, VKD, VCD, PAGESWAP, PERF and the others), which the
 kernel provides itself.
@@ -67,7 +70,7 @@ on the system disk.
 | `VRTWD.386` | runs its init, stops at run time | since G06 its global V86 blocks (1024 and 4096 bytes) are given and it initialises (`1 VxD(s) running`); once DOS runs it calls kernel function 0EBh by `INT 2Eh`, which is not identified ([vxd-services.md](cleanroom/vxd-services.md) section 16.1), and the kernel stops there |
 | `NWLINK`, `VDHCP.386`, `VREDIR`, `WSOCK`, `WSOCK2`, `FILESEC` | fail init | network devices (NDIS 28h, 480h and up) that are not there; networking is out of scope |
 | `MSANALOG`, `MSGAME` | refuse `Sys_Dynamic_Device_Init` | joystick minidrivers, loaded through VJOYD for a device; nothing missing in the log |
-| `PCI` | refuses `Sys_Dynamic_Device_Init` | nothing missing in the log; the kernel enumerates PCI itself |
+| `PCI` | refuses `Sys_Dynamic_Device_Init` | nothing missing in the log; the kernel enumerates PCI itself and has had its own PCI device (43h) since |
 | `VFD` | fails init | VFBACKUP (36h), a device of the `VMM32.VXD` bundle |
 | `VFAT` | hung in the original survey | [Second volumes with FAT12, FAT16 and FAT32](cleanroom/fatfsd.md#fat12-and-fat32) give programs the answers of Windows 98 SE, including full disks, on the kernel's port driver and through DISKTSD. |
 
