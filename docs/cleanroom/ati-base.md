@@ -1868,7 +1868,43 @@ depends on the surface:
   one: the source's colour is looked up, the nearest of the default colours is taken.
 
 This comes after AND and OR and before the raster operation. Copies
-without scaling keep every index.
+without scaling keep every index. The 0 is that of the default palette:
+with another one it is [the slot of its first entry](#between-two-surfaces-at-8-24-and-32-bits).
+
+#### Between two surfaces at 8, 24 and 32 bits
+
+Measured on SE in QEMU with random stretches of noise
+([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM),
+[counts and times](../testing/gd5429.md#pictures-stretched-onto-the-screen)).
+The [columns and rows](#stretchblt-sampling-at-16-bpp) are those of 16 bits,
+between surfaces of any two depths, from 4-bit DIBs and raw 1-bit DIBs too,
+and at 32 bits [within one bitmap](#stretchblt-within-one-bitmap). What depends on the depth:
+
+- **SRCCOPY that takes endpoints** (with the rows' rule for the first column of a
+  reduction) needs one format on both sides, or 8 bits onto 16, no mirroring and
+  a mode other than HALFTONE. At 24 bits the mode must be COLORONCOLOR: BLACKONWHITE and
+  WHITEONBLACK join groups in SRCCOPY too. From 8 to 8 bits every
+  raster operation takes this path, so none joins groups.
+- **The word emitted twice at odd X** is seen with 16-bit destinations only.
+- **A DIB on one side**, a section or raw, and the screen or a compatible bitmap on the
+  other: a change of one pixel is a stretch like others, not a copy with a repeated
+  edge. Endpoints are taken only when all four extents are positive. Negative
+  extents include their starting pixel at equal sizes too.
+- **Colour tables** (4 and 8 bits): groups are joined on the indexes, the result is
+  converted.
+- **8-bit screen and bitmaps like it**, where groups can be joined (mirrored, HALFTONE, onto
+  itself): an index without an entry in the DC's palette becomes that of the palette's
+  first entry, which is 0 for the default palette.
+
+Not copied:
+
+- the fourth byte at 32 bits, which SE fills with colours and nobody sees (0 here);
+- a raw DIB with mirrored rows whose rectangle reaches a row beyond the bitmap, where SE
+  reads outside it;
+- at 24 bits, wrong pixels of SE at the left or right edge of unscaled copies with
+  NOTSRCCOPY, SRCAND, SRCPAINT and 00B8074Ah;
+- with the Cirrus driver, a single column or row that StretchDIBits draws for a
+  destination that is clipped away. ATI BASE draws none.
 
 ### Mirrored StretchBlt at 16 bpp
 
