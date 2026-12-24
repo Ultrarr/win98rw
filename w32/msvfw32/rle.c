@@ -20,23 +20,13 @@ static int accepts(const BITMAPINFOHEADER *in)
 static int native_bpp(const BITMAPINFOHEADER *in) { return 8; }
 static u32 outputs(const BITMAPINFOHEADER *in) { return OUTF_ALL; }
 
-static void put(u8 *p, int bpp, int x, u32 v)
-{
-    switch (bpp) {
-    case 8: p[x] = (u8)v; break;
-    case 16: ((u16 *)p)[x] = (u16)v; break;
-    case 24: p += x * 3; p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); break;
-    default: ((u32 *)p)[x] = v;
-    }
-}
-
 static LRESULT decode(struct cinst *ci, const u8 *s, u32 n, u8 *bits, int key)
 {
     const struct vout *o = &ci->o;
     const u8 *end = s + n;
     int four = ci->in.biBitCount == 4, x = 0, y = 0;   /* y counts rows from the bottom */
     u8 *row = vrow(o, bits, o->h - 1);
-#define PIX(c) do { if (x < o->w) put(row, o->bpp, x, o->pal[(c) & 0xFF]); x++; } while (0)
+#define PIX(c) do { if (x < o->w) vput(row, o->bpp, x, o->pal[(c) & 0xFF]); x++; } while (0)
     while (end - s >= 2 && y < o->h) {
         u32 a = s[0], b = s[1];
         s += 2;

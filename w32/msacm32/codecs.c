@@ -109,37 +109,29 @@ static const int rates[4] = { 8000, 11025, 22050, 44100 };
 
 static int block_for(int rate, int ch) { return (rate <= 11025 ? 256 : rate <= 22050 ? 512 : 1024) * ch; }
 
-void ima_fill(WAVEFORMATEX *w, int rate, int ch)
+/* the fields IMA and Microsoft ADPCM have in common; their
+ * wSamplesPerBlock is at the same place */
+static void adpcm_fill(WAVEFORMATEX *w, WORD tag, int rate, int ch, int extra)
 {
-    IMAADPCMWAVEFORMAT *a = (IMAADPCMWAVEFORMAT *)w;
-    w->wFormatTag = WAVE_FORMAT_IMA_ADPCM;
+    w->wFormatTag = tag;
     w->nChannels = (WORD)ch;
     w->nSamplesPerSec = (DWORD)rate;
     w->wBitsPerSample = 4;
     w->nBlockAlign = (WORD)block_for(rate, ch);
-    w->cbSize = 2;
-    a->wSamplesPerBlock = (WORD)ima_spb(w);
-    w->nAvgBytesPerSec = (DWORD)((u64)rate * w->nBlockAlign / a->wSamplesPerBlock);
+    w->cbSize = (WORD)extra;
+    int spb = tag == WAVE_FORMAT_ADPCM ? ms_spb(w) : ima_spb(w);
+    ((ADPCMWAVEFORMAT *)w)->wSamplesPerBlock = (WORD)spb;
+    w->nAvgBytesPerSec = (DWORD)((u64)rate * w->nBlockAlign / spb);
 }
 
 static const short ms_coef[7][2] = { { 256, 0 }, { 512, -256 }, { 0, 0 }, { 192, 64 }, { 240, 0 }, { 460, -208 }, { 392, -232 } };
 
-void msadpcm_fill(WAVEFORMATEX *w, int rate, int ch)
+static void ms_fill(WAVEFORMATEX *w, int rate, int ch)
 {
     ADPCMWAVEFORMAT *a = (ADPCMWAVEFORMAT *)w;
-    w->wFormatTag = WAVE_FORMAT_ADPCM;
-    w->nChannels = (WORD)ch;
-    w->nSamplesPerSec = (DWORD)rate;
-    w->wBitsPerSample = 4;
-    w->nBlockAlign = (WORD)block_for(rate, ch);
-    w->cbSize = 32;
-    a->wSamplesPerBlock = (WORD)ms_spb(w);
+    adpcm_fill(w, WAVE_FORMAT_ADPCM, rate, ch, 32);
     a->wNumCoef = 7;
-    for (int i = 0; i < 7; i++) {
-        a->aCoef[i].iCoef1 = ms_coef[i][0];
-        a->aCoef[i].iCoef2 = ms_coef[i][1];
-    }
-    w->nAvgBytesPerSec = (DWORD)((u64)rate * w->nBlockAlign / a->wSamplesPerBlock);
+    memcpy(a->aCoef, ms_coef, sizeof ms_coef);
 }
 
 int fmt_count(WORD tag)
@@ -160,9 +152,9 @@ int fmt_make(WORD tag, int i, WAVEFORMATEX *w)
     if (tag == WAVE_FORMAT_PCM)
         pcm_fill(w, rates[i / 4], i & 2 ? 16 : 8, (i & 1) + 1);
     else if (tag == WAVE_FORMAT_IMA_ADPCM)
-        ima_fill(w, rates[i / 2], (i & 1) + 1);
+        adpcm_fill(w, tag, rates[i / 2], (i & 1) + 1, 2);
     else
-        msadpcm_fill(w, rates[i / 2], (i & 1) + 1);
+        ms_fill(w, rates[i / 2], (i & 1) + 1);
     return 1;
 }
 
@@ -182,6 +174,7 @@ static const u16 ima_step[89] = {
     27086, 29794, 32767 };
 static const s16 ms_adapt[16] = { 230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230 };
 
+static s16 le16(const u8 *p) { return (s16)(p[0] | p[1] << 8); }
 static int clip16(int v) { return v < -32768 ? -32768 : v > 32767 ? 32767 : v; }
 
 static void put(u8 **o, int v, int bits)
@@ -214,7 +207,7 @@ static int ima_block(const WAVEFORMATEX *w, const u8 *b, u32 n, u8 *o, int bits)
     int ch = w->nChannels;
     struct ima c[2];
     for (int k = 0; k < ch; k++) {
-        c[k].pred = (s16)(b[4 * k] | b[4 * k + 1] << 8);
+        c[k].pred = le16(b + 4 * k);
         c[k].idx = b[4 * k + 2] > 88 ? 88 : b[4 * k + 2];
         put(&o, c[k].pred, bits);
     }
@@ -261,9 +254,9 @@ static int ms_block(const WAVEFORMATEX *w, const u8 *b, u32 n, u8 *o, int bits)
         c[k].c2 = a->aCoef[i].iCoef2;
     }
     p += ch;
-    for (int k = 0; k < ch; k++, p += 2) c[k].delta = (s16)(p[0] | p[1] << 8);
-    for (int k = 0; k < ch; k++, p += 2) c[k].s1 = (s16)(p[0] | p[1] << 8);
-    for (int k = 0; k < ch; k++, p += 2) c[k].s2 = (s16)(p[0] | p[1] << 8);
+    for (int k = 0; k < ch; k++, p += 2) c[k].delta = le16(p);
+    for (int k = 0; k < ch; k++, p += 2) c[k].s1 = le16(p);
+    for (int k = 0; k < ch; k++, p += 2) c[k].s2 = le16(p);
     for (int k = 0; k < ch; k++) put(&o, c[k].s2, bits);
     for (int k = 0; k < ch; k++) put(&o, c[k].s1, bits);
     int frames = 2, spb = a->wSamplesPerBlock ? a->wSamplesPerBlock : ms_spb(w);
@@ -273,6 +266,11 @@ static int ms_block(const WAVEFORMATEX *w, const u8 *b, u32 n, u8 *o, int bits)
         frames += ch == 1 ? 2 : 1;
     }
     return frames;
+}
+
+static int adpcm_block(const WAVEFORMATEX *w, const u8 *b, u32 n, u8 *o, int bits)
+{
+    return w->wFormatTag == WAVE_FORMAT_IMA_ADPCM ? ima_block(w, b, n, o, bits) : ms_block(w, b, n, o, bits);
 }
 
 static int spb_of(const WAVEFORMATEX *w)
@@ -294,7 +292,7 @@ void conv_start(struct astream *s)
 static void read_frame(const WAVEFORMATEX *w, const u8 *p, s32 *f)
 {
     for (int k = 0; k < w->nChannels; k++)
-        f[k] = w->wBitsPerSample == 16 ? (s16)(p[2 * k] | p[2 * k + 1] << 8) : (p[k] - 128) << 8;
+        f[k] = w->wBitsPerSample == 16 ? le16(p + 2 * k) : (p[k] - 128) << 8;
     if (w->nChannels == 1)
         f[1] = f[0];
 }
@@ -316,19 +314,13 @@ void conv_run(struct astream *s, const u8 *src, u32 sn, u8 *dst, u32 dn, DWORD f
     u32 u = 0, m = 0;
     if (s->d != &drv_pcm) {                     /* ADPCM: whole blocks */
         u32 ba = si->nBlockAlign, fb = di->nBlockAlign, out = (u32)spb_of(si) * fb;
-        while (sn - u >= ba && dn - m >= out) {
-            int fr = si->wFormatTag == WAVE_FORMAT_IMA_ADPCM ? ima_block(si, src + u, ba, dst + m, di->wBitsPerSample)
-                                                             : ms_block(si, src + u, ba, dst + m, di->wBitsPerSample);
-            u += ba;
-            m += (u32)fr * fb;
-        }
         /* the end of the stream may stop in the middle of a block */
         u32 hdr = (si->wFormatTag == WAVE_FORMAT_IMA_ADPCM ? 4u : 7u) * si->nChannels;
-        if (flags & ACM_STREAMCONVERTF_END && sn - u >= hdr && sn - u < ba && dn - m >= out) {
-            int fr = si->wFormatTag == WAVE_FORMAT_IMA_ADPCM ? ima_block(si, src + u, sn - u, dst + m, di->wBitsPerSample)
-                                                             : ms_block(si, src + u, sn - u, dst + m, di->wBitsPerSample);
-            m += (u32)fr * fb;
-            u = sn;
+        u32 least = flags & ACM_STREAMCONVERTF_END ? hdr : ba;
+        while (sn - u >= least && dn - m >= out) {
+            u32 n = sn - u < ba ? sn - u : ba;
+            m += (u32)adpcm_block(si, src + u, n, dst + m, di->wBitsPerSample) * fb;
+            u += n;
         }
         *used = u;
         *made = m;

@@ -9,9 +9,9 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <vfw.h>
-#include "../lib/mini.h"
+#include "../lib/com.h"
+#include "../lib/dib.h"
 
-#define FCC(a, b, c, d) ((DWORD)(u8)(a) | (DWORD)(u8)(b) << 8 | (DWORD)(u8)(c) << 16 | (DWORD)(u8)(d) << 24)
 /* the C calls of the interfaces (vfw.h has no COBJMACROS for them) */
 #define IAVIFile_AddRef(p) (p)->lpVtbl->AddRef(p)
 #define IAVIFile_Release(p) (p)->lpVtbl->Release(p)

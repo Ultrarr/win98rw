@@ -21,6 +21,8 @@
 #include "../lib/mini.h"
 #endif
 
+#include "../lib/grow.h"
+
 /* ---------------------------------------------------------- bits */
 
 /* a big-endian bit reader over a buffer with at least 8 zero bytes after

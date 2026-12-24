@@ -51,10 +51,9 @@ static DWORD vtype(DWORD t)
 struct ic *ic_get(HIC h)
 {
     struct ic *ic;
-    EnterCriticalSection(&lock);
+    HOLD(&lock);
     for (ic = open_list; ic && ic != (struct ic *)h; ic = ic->next)
         ;
-    LeaveCriticalSection(&lock);
     return ic;
 }
 
@@ -113,10 +112,9 @@ static HIC ic_start(DWORD type, DWORD handler, UINT mode, DRIVERPROC proc, HMODU
         mem_free(ic);
         return NULL;
     }
-    EnterCriticalSection(&lock);
+    HOLD(&lock);
     ic->next = open_list;
     open_list = ic;
-    LeaveCriticalSection(&lock);
     return (HIC)ic;
 }
 
@@ -190,14 +188,6 @@ EXPORT LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
     return ic ? ic->proc(ic->id, (HDRVR)ic, msg, (LPARAM)a, (LPARAM)b) : ICERR_BADHANDLE;
 }
 
-static void wcopy(WCHAR *d, const char *s, int n)
-{
-    int i = 0;
-    for (; s[i] && i < n - 1; i++)
-        d[i] = (WCHAR)(u8)s[i];
-    d[i] = 0;
-}
-
 /* the index-th compressor of a type (type 0: any type): installed by the
  * program, built in, then the "vidc.xxxx" and other entries of SYSTEM.INI */
 static BOOL nth(DWORD type, DWORD index, ICINFO *ii)
@@ -211,7 +201,7 @@ static BOOL nth(DWORD type, DWORD index, ICINFO *ii)
         if ((!type || i->type == type) && n++ == index) {
             ii->fccType = i->type;
             ii->fccHandler = i->handler;
-            wcopy(ii->szDriver, i->driver, 128);
+            wide_ascii(ii->szDriver, i->driver, 128);
             LeaveCriticalSection(&lock);
             return TRUE;
         }
@@ -246,7 +236,7 @@ static BOOL nth(DWORD type, DWORD index, ICINFO *ii)
             ii->fccType = t;
             ii->fccHandler = hd;
             if (GetPrivateProfileStringA("drivers32", k, "", dll, sizeof dll, "system.ini"))
-                wcopy(ii->szDriver, dll, 128);
+                wide_ascii(ii->szDriver, dll, 128);
             return TRUE;
         }
         if (k[strlen(k) + 1] == 0)
@@ -299,10 +289,9 @@ EXPORT BOOL WINAPI ICInstall(DWORD type, DWORD handler, LPARAM p, LPSTR desc, UI
         mem_free(i);
         return FALSE;
     }
-    EnterCriticalSection(&lock);
+    HOLD(&lock);
     i->next = installs;
     installs = i;
-    LeaveCriticalSection(&lock);
     return TRUE;
 }
 
@@ -310,7 +299,7 @@ EXPORT BOOL WINAPI ICRemove(DWORD type, DWORD handler, UINT flags)
 {
     BOOL ok = FALSE;
     type = vtype(type);
-    EnterCriticalSection(&lock);
+    HOLD(&lock);
     for (struct installed **p = &installs; *p; p = &(*p)->next)
         if ((*p)->type == type && fcc_lower((*p)->handler) == fcc_lower(handler)) {
             struct installed *i = *p;
@@ -319,7 +308,6 @@ EXPORT BOOL WINAPI ICRemove(DWORD type, DWORD handler, UINT flags)
             ok = TRUE;
             break;
         }
-    LeaveCriticalSection(&lock);
     return ok;
 }
 
@@ -348,9 +336,7 @@ EXPORT HIC WINAPI ICLocate(DWORD type, DWORD handler, LPBITMAPINFOHEADER in, LPB
     type = vtype(type);
     if (handler && (h = try_open(type, handler, in, out, flags)))
         return h;
-    if (in && in->biCompression > BI_BITFIELDS && (h = try_open(type, in->biCompression, in, out, flags)))
-        return h;
-    if (in && (in->biCompression == BI_RLE8 || in->biCompression == BI_RLE4) &&
+    if (in && in->biCompression != BI_RGB && in->biCompression != BI_BITFIELDS &&
         (h = try_open(type, in->biCompression, in, out, flags)))
         return h;
     ICINFO ii;
@@ -362,13 +348,7 @@ EXPORT HIC WINAPI ICLocate(DWORD type, DWORD handler, LPBITMAPINFOHEADER in, LPB
 
 EXPORT DWORD WINAPIV ICDecompress(HIC h, DWORD flags, LPBITMAPINFOHEADER fmt, LPVOID data, LPBITMAPINFOHEADER bi, LPVOID bits)
 {
-    ICDECOMPRESS d;
-    memset(&d, 0, sizeof d);
-    d.dwFlags = flags;
-    d.lpbiInput = fmt;
-    d.lpInput = data;
-    d.lpbiOutput = bi;
-    d.lpOutput = bits;
+    ICDECOMPRESS d = { .dwFlags = flags, .lpbiInput = fmt, .lpInput = data, .lpbiOutput = bi, .lpOutput = bits };
     return (DWORD)ICSendMessage(h, ICM_DECOMPRESS, (DWORD_PTR)&d, sizeof d);
 }
 
@@ -376,48 +356,28 @@ EXPORT DWORD WINAPIV ICCompress(HIC h, DWORD flags, LPBITMAPINFOHEADER outfmt, L
                                 LPVOID in, LPDWORD ckid, LPDWORD outflags, LONG frame, DWORD size, DWORD quality,
                                 LPBITMAPINFOHEADER prevfmt, LPVOID prev)
 {
-    ICCOMPRESS c;
-    memset(&c, 0, sizeof c);
-    c.dwFlags = flags;
-    c.lpbiOutput = outfmt;
-    c.lpOutput = out;
-    c.lpbiInput = infmt;
-    c.lpInput = in;
-    c.lpckid = ckid;
-    c.lpdwFlags = outflags;
-    c.lFrameNum = frame;
-    c.dwFrameSize = size;
-    c.dwQuality = quality;
-    c.lpbiPrev = prevfmt;
-    c.lpPrev = prev;
+    ICCOMPRESS c = {
+        .dwFlags = flags, .lpbiOutput = outfmt, .lpOutput = out, .lpbiInput = infmt, .lpInput = in,
+        .lpckid = ckid, .lpdwFlags = outflags, .lFrameNum = frame, .dwFrameSize = size, .dwQuality = quality,
+        .lpbiPrev = prevfmt, .lpPrev = prev,
+    };
     return (DWORD)ICSendMessage(h, ICM_COMPRESS, (DWORD_PTR)&c, sizeof c);
 }
 
 EXPORT DWORD WINAPIV ICDrawBegin(HIC h, DWORD flags, HPALETTE pal, HWND w, HDC dc, int xd, int yd, int dxd, int dyd,
                                  LPBITMAPINFOHEADER bi, int xs, int ys, int dxs, int dys, DWORD rate, DWORD scale)
 {
-    ICDRAWBEGIN d;
-    memset(&d, 0, sizeof d);
-    d.dwFlags = flags; d.hpal = pal; d.hwnd = w; d.hdc = dc;
-    d.xDst = xd; d.yDst = yd; d.dxDst = dxd; d.dyDst = dyd;
-    d.lpbi = bi; d.xSrc = xs; d.ySrc = ys; d.dxSrc = dxs; d.dySrc = dys;
-    d.dwRate = rate; d.dwScale = scale;
+    ICDRAWBEGIN d = {
+        .dwFlags = flags, .hpal = pal, .hwnd = w, .hdc = dc, .xDst = xd, .yDst = yd, .dxDst = dxd, .dyDst = dyd,
+        .lpbi = bi, .xSrc = xs, .ySrc = ys, .dxSrc = dxs, .dySrc = dys, .dwRate = rate, .dwScale = scale,
+    };
     return (DWORD)ICSendMessage(h, ICM_DRAW_BEGIN, (DWORD_PTR)&d, sizeof d);
 }
 
 EXPORT DWORD WINAPIV ICDraw(HIC h, DWORD flags, LPVOID fmt, LPVOID data, DWORD n, LONG t)
 {
-    ICDRAW d;
-    d.dwFlags = flags; d.lpFormat = fmt; d.lpData = data; d.cbData = n; d.lTime = t;
+    ICDRAW d = { .dwFlags = flags, .lpFormat = fmt, .lpData = data, .cbData = n, .lTime = t };
     return (DWORD)ICSendMessage(h, ICM_DRAW, (DWORD_PTR)&d, sizeof d);
-}
-
-static int screen_bpp(void)
-{
-    HDC dc = GetDC(NULL);
-    int b = GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES);
-    ReleaseDC(NULL, dc);
-    return b;
 }
 
 EXPORT HIC WINAPI ICGetDisplayFormat(HIC h, LPBITMAPINFOHEADER in, LPBITMAPINFOHEADER out, int depth, int dx, int dy)
@@ -431,31 +391,22 @@ EXPORT HIC WINAPI ICGetDisplayFormat(HIC h, LPBITMAPINFOHEADER in, LPBITMAPINFOH
         opened = 1;
     }
     if (depth <= 0)
-        depth = screen_bpp();
+        depth = screen_bpp(NULL);
     static const int tries[] = { 0, 16, 24, 32, 8 };
     for (unsigned t = 0; t < sizeof tries / sizeof *tries; t++) {
         int b = t ? tries[t] : depth;
         if (b != 8 && b != 16 && b != 24 && b != 32)
             continue;
-        memset(out, 0, sizeof *out);
-        out->biSize = sizeof *out;
-        out->biWidth = in->biWidth;
-        out->biHeight = in->biHeight < 0 ? -in->biHeight : in->biHeight;
-        out->biPlanes = 1;
-        out->biBitCount = (WORD)b;
-        out->biCompression = BI_RGB;
-        out->biSizeImage = (DWORD)(((out->biWidth * b + 31) / 32) * 4 * out->biHeight);
+        dib_header(out, in, b);
         if (b == 8) {
-            if (ICSendMessage(h, ICM_DECOMPRESS_GET_PALETTE, (DWORD_PTR)in, (DWORD_PTR)out) != ICERR_OK) {
-                /* the decompressor's own 8-bit format, palette and all */
-                if (ICSendMessage(h, ICM_DECOMPRESS_GET_FORMAT, (DWORD_PTR)in, (DWORD_PTR)out) != ICERR_OK ||
-                    out->biBitCount != 8)
-                    continue;
-            }
+            /* the palette, or the decompressor's own 8-bit format, palette and all */
+            if (ICDecompressGetPalette(h, in, out) != ICERR_OK &&
+                (ICDecompressGetFormat(h, in, out) != ICERR_OK || out->biBitCount != 8))
+                continue;
             if (!out->biClrUsed)
                 out->biClrUsed = 256;
         }
-        if (ICSendMessage(h, ICM_DECOMPRESS_QUERY, (DWORD_PTR)in, (DWORD_PTR)out) == ICERR_OK)
+        if (ICDecompressQuery(h, in, out) == ICERR_OK)
             return h;
     }
     if (opened)
@@ -483,10 +434,7 @@ EXPORT HANDLE WINAPI ICImageDecompress(HIC h, UINT flags, LPBITMAPINFO in, LPVOI
             memcpy(fmt, outfmt, outfmt->bmiHeader.biSize + (outfmt->bmiHeader.biBitCount <= 8 ? 256 * 4 : 12));
         else if (ICDecompressGetFormat(h, &in->bmiHeader, fmt) != ICERR_OK)
             goto out;
-        DWORD pal = fmt->biBitCount <= 8 ? (fmt->biClrUsed ? fmt->biClrUsed : 1u << fmt->biBitCount) * 4
-                  : fmt->biCompression == BI_BITFIELDS ? 12 : 0;
-        DWORD img = (DWORD)(((fmt->biWidth * fmt->biBitCount + 31) / 32) * 4) *
-                    (DWORD)(fmt->biHeight < 0 ? -fmt->biHeight : fmt->biHeight);
+        DWORD pal = dib_colours(fmt) * 4, img = dib_size(fmt);
         fmt->biSizeImage = img;
         r = GlobalAlloc(GHND, fmt->biSize + pal + img);
         u8 *p = r ? GlobalLock(r) : NULL;

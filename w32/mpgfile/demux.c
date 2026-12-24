@@ -54,20 +54,9 @@ static int add_piece(struct es *e, u32 file, u32 size)
         e->size += size;
         return 1;
     }
-    if (e->n == e->cap) {
-        u32 nc = e->cap ? e->cap * 2 : 64;
-        struct piece *p = mem_alloc(nc * sizeof *p);
-        if (!p)
-            return 0;
-        if (e->pc)
-            memcpy(p, e->pc, e->n * sizeof *p), mem_free(e->pc);
-        e->pc = p;
-        e->cap = nc;
-    }
-    e->pc[e->n].file = file;
-    e->pc[e->n].es = e->size;
-    e->pc[e->n].size = size;
-    e->n++;
+    if (!mem_room(&e->pc, e->n, &e->cap, sizeof *e->pc, 64))
+        return 0;
+    e->pc[e->n++] = (struct piece){ .file = file, .es = e->size, .size = size };
     e->size += size;
     return 1;
 }

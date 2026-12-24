@@ -14,6 +14,8 @@ typedef signed char s8;
 
 #define MAX_WFX 64               /* the largest format we keep: MS ADPCM with 7 coefficients is 50 */
 
+union wfx { WAVEFORMATEX w; u8 b[MAX_WFX]; };
+
 struct astream;
 struct acmdrv {
     const char *shortname, *longname;
@@ -31,7 +33,7 @@ struct acmdrv {
 struct astream {
     DWORD magic;
     const struct acmdrv *d;
-    union { WAVEFORMATEX w; u8 b[MAX_WFX]; } src, dst;
+    union wfx src, dst;
     DWORD flags;                 /* ACM_STREAMOPENF_* */
     DWORD_PTR cb, inst;
     DWORD cbtype;                /* CALLBACK_* */
@@ -45,6 +47,10 @@ struct astream {
 extern const struct acmdrv drv_pcm, drv_ima, drv_msadpcm;
 extern const struct acmdrv *const drivers[];
 extern const int ndrivers;
+/* every driver d, or just `only` if that is not NULL */
+#define EACH_DRIVER(d, only)                                                                       \
+    for (const struct acmdrv *const *dp_ = drivers, *d; dp_ < drivers + ndrivers && (d = *dp_, 1); dp_++) \
+        if (!(only) || d == (only))
 
 /* conversion (codecs.c): consume from src, produce into dst; returns the
  * bytes used and made */
@@ -56,7 +62,5 @@ u32 conv_size(const struct astream *s, u32 n, int from_dst);
 int fmt_count(WORD tag);
 int fmt_make(WORD tag, int index, WAVEFORMATEX *w);
 int fmt_size(WORD tag);
-void ima_fill(WAVEFORMATEX *w, int rate, int ch);
-void msadpcm_fill(WAVEFORMATEX *w, int rate, int ch);
 u32 wfx_size(const WAVEFORMATEX *w);
 #endif

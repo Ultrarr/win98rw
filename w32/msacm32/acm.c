@@ -9,6 +9,7 @@
  * installable ACM drivers (SYSTEM.INI "msacm.xxx") are not loaded.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "acm.h"
+#include <stddef.h>
 
 #define AD_MAGIC 0x31444341u    /* 'ACD1' */
 struct adrv {
@@ -20,19 +21,25 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
 static const struct acmdrv *drv_of_id(HACMDRIVERID id)
 {
-    for (int i = 0; i < ndrivers; i++)
-        if ((HACMDRIVERID)drivers[i] == id)
-            return drivers[i];
+    EACH_DRIVER(d, NULL)
+        if ((HACMDRIVERID)d == id)
+            return d;
     return NULL;
 }
 
+/* an open driver; the ID of one is taken too */
 static const struct acmdrv *drv_of(HACMDRIVER h)
 {
     struct adrv *a = (struct adrv *)h;
-    for (int i = 0; i < ndrivers; i++)
-        if ((HACMDRIVER)drivers[i] == h)
-            return drivers[i];
-    return a && a->magic == AD_MAGIC ? a->d : NULL;
+    const struct acmdrv *d = drv_of_id((HACMDRIVERID)h);
+    return d ? d : a && a->magic == AD_MAGIC ? a->d : NULL;
+}
+
+/* the driver a call is limited to, NULL for none (h 0); 0: h is bad */
+static int drv_arg(HACMDRIVER h, const struct acmdrv **only)
+{
+    *only = h ? drv_of(h) : NULL;
+    return !h || *only;
 }
 
 static struct astream *stream_of(HACMSTREAM h)
@@ -41,13 +48,16 @@ static struct astream *stream_of(HACMSTREAM h)
     return s && s->magic == AS_MAGIC ? s : NULL;
 }
 
-static void a2w(WCHAR *d, const char *s, int n)
+/* the first bytes of a details structure to a caller whose own is that short */
+static MMRESULT give(void *out, DWORD size, void *details, DWORD n)
 {
-    int i = 0;
-    for (; s[i] && i < n - 1; i++)
-        d[i] = (WCHAR)(u8)s[i];
-    d[i] = 0;
+    if (size < n)
+        *(DWORD *)details = n = size;           /* cbStruct */
+    memcpy(out, details, n);
+    return 0;
 }
+/* what the A and W structures have in common: everything before the first string */
+#define HEAD(d, s, a, first) memcpy(d, s, offsetof(a, first))
 
 EXPORT DWORD WINAPI acmGetVersion(void) { return 0x04000000; }   /* 4.00, as Windows 95 and 98 */
 
@@ -70,12 +80,11 @@ EXPORT MMRESULT WINAPI acmMetrics(HACMOBJ o, UINT m, LPVOID out)
     case ACM_METRIC_HARDWARE_WAVE_INPUT: case ACM_METRIC_HARDWARE_WAVE_OUTPUT:
         *d = WAVE_MAPPER; return ACMERR_NOTPOSSIBLE;
     case ACM_METRIC_MAX_SIZE_FORMAT: {
-        const struct acmdrv *dv = o ? (drv_of((HACMDRIVER)o) ? drv_of((HACMDRIVER)o) : drv_of_id((HACMDRIVERID)o)) : NULL;
+        const struct acmdrv *only = o ? drv_of((HACMDRIVER)o) : NULL;
         int mx = 0;
-        for (int i = 0; i < ndrivers; i++)
-            if (!dv || drivers[i] == dv)
-                for (int t = 0; t < drivers[i]->ntags; t++)
-                    mx = imax(mx, fmt_size(drivers[i]->tags[t]));
+        EACH_DRIVER(dv, only)
+            for (int t = 0; t < dv->ntags; t++)
+                mx = imax(mx, fmt_size(dv->tags[t]));
         *d = (DWORD)mx;
         return 0;
     }
@@ -97,8 +106,8 @@ EXPORT MMRESULT WINAPI acmDriverEnum(ACMDRIVERENUMCB cb, DWORD_PTR inst, DWORD f
 {
     if (!cb)
         return MMSYSERR_INVALPARAM;
-    for (int i = 0; i < ndrivers; i++)
-        if (!cb((HACMDRIVERID)drivers[i], inst, drivers[i]->support))
+    EACH_DRIVER(d, NULL)
+        if (!cb((HACMDRIVERID)d, inst, d->support))
             break;
     return 0;
 }
@@ -109,9 +118,7 @@ EXPORT MMRESULT WINAPI acmDriverID(HACMOBJ o, LPHACMDRIVERID out, DWORD flags)
         return MMSYSERR_INVALPARAM;
     const struct acmdrv *d = drv_of((HACMDRIVER)o);
     struct astream *s = stream_of((HACMSTREAM)o);
-    if (!d && s)
-        d = s->d;
-    if (!d && !(d = drv_of_id((HACMDRIVERID)o)))
+    if (!d && !(d = s ? s->d : NULL))
         return MMSYSERR_INVALHANDLE;
     *out = (HACMDRIVERID)d;
     return 0;
@@ -142,10 +149,7 @@ EXPORT MMRESULT WINAPI acmDriverDetailsA(HACMDRIVERID id, LPACMDRIVERDETAILSA ou
         return MMSYSERR_INVALPARAM;
     ACMDRIVERDETAILSA a;
     details(d, &a);
-    DWORD n = out->cbStruct < sizeof a ? out->cbStruct : sizeof a;
-    memcpy(out, &a, n);
-    out->cbStruct = n;
-    return 0;
+    return give(out, out->cbStruct, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI acmDriverDetailsW(HACMDRIVERID id, LPACMDRIVERDETAILSW out, DWORD flags)
@@ -159,15 +163,12 @@ EXPORT MMRESULT WINAPI acmDriverDetailsW(HACMDRIVERID id, LPACMDRIVERDETAILSW ou
     ACMDRIVERDETAILSW w;
     details(d, &a);
     memset(&w, 0, sizeof w);
-    memcpy(&w, &a, (unsigned)((u8 *)&a.szShortName - (u8 *)&a));
+    HEAD(&w, &a, ACMDRIVERDETAILSA, szShortName);
     w.cbStruct = sizeof w;
-    a2w(w.szShortName, a.szShortName, ACMDRIVERDETAILS_SHORTNAME_CHARS);
-    a2w(w.szLongName, a.szLongName, ACMDRIVERDETAILS_LONGNAME_CHARS);
-    a2w(w.szCopyright, a.szCopyright, ACMDRIVERDETAILS_COPYRIGHT_CHARS);
-    DWORD n = out->cbStruct < sizeof w ? out->cbStruct : sizeof w;
-    memcpy(out, &w, n);
-    out->cbStruct = n;
-    return 0;
+    wide_ascii(w.szShortName, a.szShortName, ACMDRIVERDETAILS_SHORTNAME_CHARS);
+    wide_ascii(w.szLongName, a.szLongName, ACMDRIVERDETAILS_LONGNAME_CHARS);
+    wide_ascii(w.szCopyright, a.szCopyright, ACMDRIVERDETAILS_COPYRIGHT_CHARS);
+    return give(out, out->cbStruct, &w, sizeof w);
 }
 
 EXPORT MMRESULT WINAPI acmDriverOpen(LPHACMDRIVER out, HACMDRIVERID id, DWORD flags)
@@ -231,8 +232,8 @@ EXPORT MMRESULT WINAPI acmFormatTagDetailsA(HACMDRIVER h, LPACMFORMATTAGDETAILSA
 {
     if (!t || t->cbStruct < sizeof *t)
         return MMSYSERR_INVALPARAM;
-    const struct acmdrv *only = h ? drv_of(h) : NULL;
-    if (h && !only)
+    const struct acmdrv *only;
+    if (!drv_arg(h, &only))
         return MMSYSERR_INVALHANDLE;
     switch (flags & ACM_FORMATTAGDETAILSF_QUERYMASK) {
     case ACM_FORMATTAGDETAILSF_INDEX:
@@ -244,29 +245,16 @@ EXPORT MMRESULT WINAPI acmFormatTagDetailsA(HACMDRIVER h, LPACMFORMATTAGDETAILSA
         return 0;
     case ACM_FORMATTAGDETAILSF_FORMATTAG:
     case ACM_FORMATTAGDETAILSF_LARGESTSIZE: {
-        int best = -1;
+        /* the first, or the largest, format of the tag (of any tag: unknown) */
+        int best = 0, large = (flags & ACM_FORMATTAGDETAILSF_QUERYMASK) == ACM_FORMATTAGDETAILSF_LARGESTSIZE;
         const struct acmdrv *bd = NULL;
-        int large = (flags & ACM_FORMATTAGDETAILSF_QUERYMASK) == ACM_FORMATTAGDETAILSF_LARGESTSIZE;
-        for (int k = 0; k < ndrivers; k++) {
-            const struct acmdrv *d = drivers[k];
-            if (only && d != only)
-                continue;
-            for (int i = 0; i < d->ntags; i++) {
-                WORD tag = d->tags[i];
-                if (!large && tag != t->dwFormatTag)
-                    continue;
-                if (large && t->dwFormatTag != WAVE_FORMAT_UNKNOWN && tag != t->dwFormatTag)
-                    continue;
-                if (!bd || fmt_size(tag) > fmt_size(bd->tags[best])) {
+        EACH_DRIVER(d, only)
+            for (int i = 0; i < d->ntags; i++)
+                if ((d->tags[i] == t->dwFormatTag || (large && t->dwFormatTag == WAVE_FORMAT_UNKNOWN)) &&
+                    (!bd || fmt_size(d->tags[i]) > fmt_size(bd->tags[best]))) {
                     bd = d;
                     best = i;
                 }
-                if (!large)
-                    break;
-            }
-            if (bd && !large)
-                break;
-        }
         if (!bd)
             return ACMERR_NOTPOSSIBLE;
         tag_details(bd, best, t);
@@ -276,34 +264,35 @@ EXPORT MMRESULT WINAPI acmFormatTagDetailsA(HACMDRIVER h, LPACMFORMATTAGDETAILSA
     return MMSYSERR_INVALFLAG;
 }
 
+static void tag_wide(ACMFORMATTAGDETAILSW *w, const ACMFORMATTAGDETAILSA *a)
+{
+    HEAD(w, a, ACMFORMATTAGDETAILSA, szFormatTag);
+    w->cbStruct = sizeof *w;
+    wide_ascii(w->szFormatTag, a->szFormatTag, ACMFORMATTAGDETAILS_FORMATTAG_CHARS);
+}
+
 EXPORT MMRESULT WINAPI acmFormatTagDetailsW(HACMDRIVER h, LPACMFORMATTAGDETAILSW t, DWORD flags)
 {
     if (!t || t->cbStruct < sizeof *t)
         return MMSYSERR_INVALPARAM;
     ACMFORMATTAGDETAILSA a;
-    memcpy(&a, t, (unsigned)((u8 *)&a.szFormatTag - (u8 *)&a));
+    HEAD(&a, t, ACMFORMATTAGDETAILSA, szFormatTag);
     a.cbStruct = sizeof a;
     MMRESULT r = acmFormatTagDetailsA(h, &a, flags);
-    if (r)
-        return r;
-    memcpy(t, &a, (unsigned)((u8 *)&a.szFormatTag - (u8 *)&a));
-    t->cbStruct = sizeof *t;
-    a2w(t->szFormatTag, a.szFormatTag, ACMFORMATTAGDETAILS_FORMATTAG_CHARS);
-    return 0;
+    if (!r)
+        tag_wide(t, &a);
+    return r;
 }
 
 EXPORT MMRESULT WINAPI acmFormatTagEnumA(HACMDRIVER h, LPACMFORMATTAGDETAILSA t, ACMFORMATTAGENUMCBA cb, DWORD_PTR inst, DWORD flags)
 {
     if (!t || !cb || t->cbStruct < sizeof *t)
         return MMSYSERR_INVALPARAM;
-    const struct acmdrv *only = h ? drv_of(h) : NULL;
-    if (h && !only)
+    const struct acmdrv *only;
+    if (!drv_arg(h, &only))
         return MMSYSERR_INVALHANDLE;
     int pcm_done = 0;
-    for (int k = 0; k < ndrivers; k++) {
-        const struct acmdrv *d = drivers[k];
-        if (only && d != only)
-            continue;
+    EACH_DRIVER(d, only) {
         for (int i = 0; i < d->ntags; i++) {
             if (!only && d->tags[i] == WAVE_FORMAT_PCM) {   /* PCM once, from all drivers */
                 if (pcm_done)
@@ -322,9 +311,7 @@ struct tagw { ACMFORMATTAGENUMCBW cb; DWORD_PTR inst; ACMFORMATTAGDETAILSW *t; }
 static BOOL CALLBACK tag_a2w(HACMDRIVERID id, LPACMFORMATTAGDETAILSA a, DWORD_PTR p, DWORD sup)
 {
     struct tagw *x = (struct tagw *)p;
-    memcpy(x->t, a, (unsigned)((u8 *)&a->szFormatTag - (u8 *)a));
-    x->t->cbStruct = sizeof *x->t;
-    a2w(x->t->szFormatTag, a->szFormatTag, ACMFORMATTAGDETAILS_FORMATTAG_CHARS);
+    tag_wide(x->t, a);
     return x->cb(id, x->t, x->inst, sup);
 }
 
@@ -344,10 +331,7 @@ EXPORT MMRESULT WINAPI acmFormatTagEnumW(HACMDRIVER h, LPACMFORMATTAGDETAILSW t,
 static void fmt_text(const WAVEFORMATEX *w, char *s, unsigned n)
 {
     unsigned r = w->nSamplesPerSec;
-    if (w->wFormatTag == WAVE_FORMAT_PCM)
-        snprintf_(s, n, "%u.%03u kHz, %u Bit, %s", r / 1000, r % 1000, w->wBitsPerSample, w->nChannels == 1 ? "Mono" : "Stereo");
-    else
-        snprintf_(s, n, "%u.%03u kHz, %u Bit, %s", r / 1000, r % 1000, w->wBitsPerSample, w->nChannels == 1 ? "Mono" : "Stereo");
+    snprintf_(s, n, "%u.%03u kHz, %u Bit, %s", r / 1000, r % 1000, w->wBitsPerSample, w->nChannels == 1 ? "Mono" : "Stereo");
 }
 
 static int tag_of_driver(const struct acmdrv *d, WORD tag)
@@ -362,15 +346,15 @@ EXPORT MMRESULT WINAPI acmFormatDetailsA(HACMDRIVER h, LPACMFORMATDETAILSA f, DW
 {
     if (!f || f->cbStruct < sizeof *f || !f->pwfx)
         return MMSYSERR_INVALPARAM;
-    const struct acmdrv *only = h ? drv_of(h) : NULL;
-    if (h && !only)
+    const struct acmdrv *only;
+    if (!drv_arg(h, &only))
         return MMSYSERR_INVALHANDLE;
     WORD tag = (WORD)f->dwFormatTag;
     if (only && !tag_of_driver(only, tag))
         return ACMERR_NOTPOSSIBLE;
     switch (flags & ACM_FORMATDETAILSF_QUERYMASK) {
     case ACM_FORMATDETAILSF_INDEX: {
-        union { WAVEFORMATEX w; u8 b[MAX_WFX]; } t;
+        union wfx t;
         if (!fmt_make(tag, (int)f->dwFormatIndex, &t.w))
             return ACMERR_NOTPOSSIBLE;
         u32 n = wfx_size(&t.w);
@@ -391,20 +375,24 @@ EXPORT MMRESULT WINAPI acmFormatDetailsA(HACMDRIVER h, LPACMFORMATDETAILSA f, DW
     return 0;
 }
 
+static void fmt_wide(ACMFORMATDETAILSW *w, const ACMFORMATDETAILSA *a)
+{
+    HEAD(w, a, ACMFORMATDETAILSA, szFormat);
+    w->cbStruct = sizeof *w;
+    wide_ascii(w->szFormat, a->szFormat, ACMFORMATDETAILS_FORMAT_CHARS);
+}
+
 EXPORT MMRESULT WINAPI acmFormatDetailsW(HACMDRIVER h, LPACMFORMATDETAILSW f, DWORD flags)
 {
     if (!f || f->cbStruct < sizeof *f)
         return MMSYSERR_INVALPARAM;
     ACMFORMATDETAILSA a;
-    memcpy(&a, f, (unsigned)((u8 *)&a.szFormat - (u8 *)&a));
+    HEAD(&a, f, ACMFORMATDETAILSA, szFormat);
     a.cbStruct = sizeof a;
     MMRESULT r = acmFormatDetailsA(h, &a, flags);
-    if (r)
-        return r;
-    memcpy(f, &a, (unsigned)((u8 *)&a.szFormat - (u8 *)&a));
-    f->cbStruct = sizeof *f;
-    a2w(f->szFormat, a.szFormat, ACMFORMATDETAILS_FORMAT_CHARS);
-    return 0;
+    if (!r)
+        fmt_wide(f, &a);
+    return r;
 }
 
 /* a standard format passes the enumeration's filter: the fields the
@@ -422,16 +410,13 @@ EXPORT MMRESULT WINAPI acmFormatEnumA(HACMDRIVER h, LPACMFORMATDETAILSA f, ACMFO
 {
     if (!f || !cb || f->cbStruct < sizeof *f || !f->pwfx)
         return MMSYSERR_INVALPARAM;
-    const struct acmdrv *only = h ? drv_of(h) : NULL;
-    if (h && !only)
+    const struct acmdrv *only;
+    if (!drv_arg(h, &only))
         return MMSYSERR_INVALHANDLE;
-    union { WAVEFORMATEX w; u8 b[MAX_WFX]; } tpl, t;
+    union wfx tpl, t;
     memcpy(&tpl, f->pwfx, f->cbwfx < MAX_WFX ? f->cbwfx : MAX_WFX);
     int pcm_done = 0;
-    for (int k = 0; k < ndrivers; k++) {
-        const struct acmdrv *d = drivers[k];
-        if (only && d != only)
-            continue;
+    EACH_DRIVER(d, only) {
         for (int ti = 0; ti < d->ntags; ti++) {
             WORD tag = d->tags[ti];
             if (!only && tag == WAVE_FORMAT_PCM && !(flags & (ACM_FORMATENUMF_CONVERT | ACM_FORMATENUMF_SUGGEST))) {
@@ -465,10 +450,7 @@ struct fmtw { ACMFORMATENUMCBW cb; DWORD_PTR inst; ACMFORMATDETAILSW *f; };
 static BOOL CALLBACK fmt_a2w(HACMDRIVERID id, LPACMFORMATDETAILSA a, DWORD_PTR p, DWORD sup)
 {
     struct fmtw *x = (struct fmtw *)p;
-    x->f->dwFormatIndex = a->dwFormatIndex;
-    x->f->dwFormatTag = a->dwFormatTag;
-    x->f->fdwSupport = a->fdwSupport;
-    a2w(x->f->szFormat, a->szFormat, ACMFORMATDETAILS_FORMAT_CHARS);
+    fmt_wide(x->f, a);
     return x->cb(id, x->f, x->inst, sup);
 }
 
@@ -477,7 +459,7 @@ EXPORT MMRESULT WINAPI acmFormatEnumW(HACMDRIVER h, LPACMFORMATDETAILSW f, ACMFO
     if (!f || !cb || f->cbStruct < sizeof *f)
         return MMSYSERR_INVALPARAM;
     ACMFORMATDETAILSA a;
-    memcpy(&a, f, (unsigned)((u8 *)&a.szFormat - (u8 *)&a));
+    HEAD(&a, f, ACMFORMATDETAILSA, szFormat);
     a.cbStruct = sizeof a;
     struct fmtw x = { cb, inst, f };
     return acmFormatEnumA(h, &a, fmt_a2w, (DWORD_PTR)&x, flags);
@@ -487,14 +469,11 @@ EXPORT MMRESULT WINAPI acmFormatSuggest(HACMDRIVER h, LPWAVEFORMATEX src, LPWAVE
 {
     if (!src || !dst || n < sizeof(PCMWAVEFORMAT))
         return MMSYSERR_INVALPARAM;
-    const struct acmdrv *only = h ? drv_of(h) : NULL;
-    if (h && !only)
+    const struct acmdrv *only;
+    if (!drv_arg(h, &only))
         return MMSYSERR_INVALHANDLE;
-    for (int k = 0; k < ndrivers; k++) {
-        const struct acmdrv *d = drivers[k];
-        union { WAVEFORMATEX w; u8 b[MAX_WFX]; } t;
-        if (only && d != only)
-            continue;
+    EACH_DRIVER(d, only) {
+        union wfx t;
         memcpy(&t, dst, n < MAX_WFX ? n : MAX_WFX);
         if (d->suggest(src, &t.w, flags)) {
             u32 sz = wfx_size(&t.w);
@@ -550,12 +529,12 @@ EXPORT MMRESULT WINAPI acmStreamOpen(LPHACMSTREAM out, HACMDRIVER h, LPWAVEFORMA
         return ACMERR_NOTPOSSIBLE;
     if (wfx_size(src) > MAX_WFX || wfx_size(dst) > MAX_WFX)
         return ACMERR_NOTPOSSIBLE;
-    const struct acmdrv *only = h ? drv_of(h) : NULL, *d = NULL;
-    if (h && !only)
+    const struct acmdrv *only, *d = NULL;
+    if (!drv_arg(h, &only))
         return MMSYSERR_INVALHANDLE;
-    for (int k = 0; k < ndrivers && !d; k++)
-        if ((!only || drivers[k] == only) && drivers[k]->can(src, dst))
-            d = drivers[k];
+    EACH_DRIVER(k, only)
+        if (!d && k->can(src, dst))
+            d = k;
     if (!d)
         return ACMERR_NOTPOSSIBLE;
     if (flags & ACM_STREAMOPENF_QUERY)

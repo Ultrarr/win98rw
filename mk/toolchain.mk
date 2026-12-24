@@ -72,6 +72,8 @@ GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
 	-Wl,--no-insert-timestamp $(OSVER) -s
+# for a DLL: the functions and data nothing uses are left out
+GC := -ffunction-sections -Wl,--gc-sections
 
 # Emit dependencies alongside the object, including nested .inc files.
 DEPFLAGS = -MMD -MP -MF $(basename $@).d -MT $@

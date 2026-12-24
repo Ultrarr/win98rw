@@ -170,9 +170,11 @@ The video stream also answers `IGetFrame` (24 or 32 bits).
   anchors and the B picture. Reading in order decodes each picture once;
   a seek decodes the anchors from the I picture before it. B pictures
   right after the first I picture of an open GOP are dropped (they need a
-  picture before the file's start). BT.601 to RGB.
+  picture before the file's start). BT.601 to RGB, the chroma part once
+  for each two pixels; prediction averages four pixels at a time.
 - `audio.c` (ISO 11172-3): Layer II, all four allocation tables, mono,
-  stereo and joint stereo, grouped samples; float synthesis filter. A
+  stereo and joint stereo, grouped samples; float synthesis filter whose
+  32 bands go through half the cosines (the table is symmetric). A
   seek decodes the frame before as well, so the filter's state is right.
 - `handler.c`: IAVIFile, IPersistFile, IAVIStream, IGetFrame, the class
   factory and registration.

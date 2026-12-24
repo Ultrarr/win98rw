@@ -31,21 +31,13 @@ static struct dd *dd_get(HDRAWDIB h)
     return d && d->magic == DD_MAGIC ? d : NULL;
 }
 
-static int screen_bpp(HDC dc)
+int screen_bpp(HDC dc)
 {
     HDC s = dc ? dc : GetDC(NULL);
     int b = GetDeviceCaps(s, BITSPIXEL) * GetDeviceCaps(s, PLANES);
     if (!dc)
         ReleaseDC(NULL, s);
     return b;
-}
-
-static DWORD colours(const BITMAPINFOHEADER *h)
-{
-    if (h->biBitCount > 8)
-        return h->biCompression == BI_BITFIELDS ? 3 : 0;
-    DWORD n = h->biClrUsed ? h->biClrUsed : 1u << h->biBitCount;
-    return n > 256 ? 256 : n;
 }
 
 EXPORT BOOL WINAPI DrawDibInit(void) { return TRUE; }
@@ -96,7 +88,7 @@ static void make_palette(struct dd *d)
     if (d->out.h.biBitCount != 8)
         return;
     struct { WORD v, n; PALETTEENTRY e[256]; } lp;
-    DWORD n = colours(&d->out.h);
+    DWORD n = dib_colours(&d->out.h);
     lp.v = 0x300;
     lp.n = (WORD)n;
     for (DWORD i = 0; i < n; i++) {
@@ -131,7 +123,7 @@ static int choose_output(struct dd *d, int sbpp)
             if (b == 8 && ICDecompressGetPalette(d->hic, &d->src.h, o) != ICERR_OK)
                 continue;
         }
-        o->biSizeImage = (DWORD)(((o->biWidth * b + 31) / 32) * 4) * (DWORD)(o->biHeight < 0 ? -o->biHeight : o->biHeight);
+        o->biSizeImage = dib_size(o);
         if (ICDecompressQuery(d->hic, &d->src.h, o) == ICERR_OK)
             return 1;
     }
@@ -147,7 +139,7 @@ EXPORT BOOL WINAPI DrawDibBegin(HDRAWDIB h, HDC dc, int dxd, int dyd, LPBITMAPIN
     memset(&d->src, 0, sizeof d->src);
     memcpy(&d->src.h, bi, sizeof d->src.h);
     d->src.h.biSize = sizeof d->src.h;
-    memcpy(d->src.pal, (const u8 *)bi + bi->biSize, colours(bi) * 4);
+    memcpy(d->src.pal, (const u8 *)bi + bi->biSize, dib_colours(bi) * 4);
     d->dxd = dxd; d->dyd = dyd; d->dxs = dxs; d->dys = dys;
     d->flags = flags;
     d->drawn = 0;
@@ -155,11 +147,8 @@ EXPORT BOOL WINAPI DrawDibBegin(HDRAWDIB h, HDC dc, int dxd, int dyd, LPBITMAPIN
         d->out = d->src;
     } else {
         d->hic = ICLocate(FCC_VIDC, 0, &d->src.h, NULL, ICMODE_FASTDECOMPRESS);
-        if (!d->hic || !choose_output(d, screen_bpp(dc))) {
-            DrawDibEnd(h);
-            return FALSE;
-        }
-        if (ICDecompressBegin(d->hic, &d->src.h, &d->out.h) != ICERR_OK ||
+        if (!d->hic || !choose_output(d, screen_bpp(dc)) ||
+            ICDecompressBegin(d->hic, &d->src.h, &d->out.h) != ICERR_OK ||
             !(d->buf = mem_alloc(d->out.h.biSizeImage))) {
             DrawDibEnd(h);
             return FALSE;
@@ -200,7 +189,7 @@ EXPORT BOOL WINAPI DrawDibDraw(HDRAWDIB h, HDC dc, int xd, int yd, int dxd, int 
         return FALSE;
     if (!same(d, bi) && !DrawDibBegin(h, dc, dxd, dyd, bi, dxs, dys, flags))
         return FALSE;
-    int w = d->src.h.biWidth, ht = d->src.h.biHeight < 0 ? -d->src.h.biHeight : d->src.h.biHeight;
+    int w = d->src.h.biWidth, ht = iabs(d->src.h.biHeight);
     if (dxs < 0) dxs = w;
     if (dys < 0) dys = ht;
     if (dxd < 0) dxd = dxs;
@@ -274,10 +263,10 @@ EXPORT BOOL WINAPI DrawDibChangePalette(HDRAWDIB h, int start, int n, LPPALETTEE
     for (int i = 0; i < n; i++) {
         RGBQUAD q = { e[i].peBlue, e[i].peGreen, e[i].peRed, 0 };
         d->src.pal[start + i] = q;
-        if (d->out.h.biBitCount <= 8 && (!d->hic || colours(&d->src.h)))
+        if (d->out.h.biBitCount <= 8 && (!d->hic || dib_colours(&d->src.h)))
             d->out.pal[start + i] = q;
     }
-    if (d->hic && colours(&d->src.h))           /* the decompressor maps the colours itself */
+    if (d->hic && dib_colours(&d->src.h))           /* the decompressor maps the colours itself */
         ICDecompressBegin(d->hic, &d->src.h, &d->out.h);
     make_palette(d);
     return TRUE;
@@ -306,7 +295,7 @@ EXPORT void WINAPI StretchDIB(LPBITMAPINFOHEADER bd, LPVOID dst, int xd, int yd,
     if (!bd || !bs || !dst || !src || bd->biBitCount != bs->biBitCount || bd->biBitCount < 8 || dxd <= 0 || dyd <= 0)
         return;
     int px = bd->biBitCount / 8;
-    int pd = ((bd->biWidth * bd->biBitCount + 31) / 32) * 4, ps = ((bs->biWidth * bs->biBitCount + 31) / 32) * 4;
+    int pd = dib_pitch(bd->biWidth, bd->biBitCount), ps = dib_pitch(bs->biWidth, bs->biBitCount);
     for (int y = 0; y < dyd; y++) {
         u8 *o = (u8 *)dst + (yd + y) * pd + xd * px;
         const u8 *i = (const u8 *)src + (ys + y * dys / dyd) * ps + xs * px;

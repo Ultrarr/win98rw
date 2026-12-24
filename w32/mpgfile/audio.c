@@ -46,7 +46,7 @@ static const u16 cls_c0[16] = { 0, 3, 5, 9, 15, 31, 63, 127, 255, 511, 1023, 204
 static const u16 cls_c1[8] = { 0, 3, 5, 9, 15, 31, 63, 127 };
 
 static float window[512];               /* D[i] */
-static float ncos[64][32];              /* cos((16 + i)(2k + 1) pi / 64) */
+static float ncos[32][16];              /* cos(m(2k + 1) pi / 64), m = 16..31, 49..64 (synth) */
 static float scf[64];                   /* 2 * 2^(-i/3) */
 static LONG made;
 
@@ -78,9 +78,9 @@ static void make_tables(void)
         window[i] = (float)dwin[i] / 65536.0f;
     for (int i = 1; i < 256; i++)
         window[512 - i] = (i & 63) ? -window[i] : window[i];
-    for (int i = 0; i < 64; i++)
-        for (int k = 0; k < 32; k++)
-            ncos[i][k] = (float)cosine((16 + i) * (2 * k + 1) * 3.141592653589793 / 64);
+    for (int i = 0; i < 32; i++)
+        for (int k = 0; k < 16; k++)
+            ncos[i][k] = (float)cosine((i < 16 ? 16 + i : 33 + i) * (2 * k + 1) * 3.141592653589793 / 64);
     double s = 2.0;
     for (int i = 0; i < 63; i++, s *= 0.79370052598409973738)
         scf[i] = (float)s;
@@ -135,16 +135,8 @@ int audio_index(struct mfile *f)
             off += (u32)h.size;         /* a frame that does not fit the stream */
             continue;
         }
-        if (a->frames == a->capat) {
-            u32 nc = a->capat ? a->capat * 2 : 256;
-            u32 *p = mem_alloc(nc * sizeof *p);
-            if (!p)
-                return 0;
-            if (a->at)
-                memcpy(p, a->at, a->frames * sizeof *p), mem_free(a->at);
-            a->at = p;
-            a->capat = nc;
-        }
+        if (!mem_room(&a->at, a->frames, &a->capat, sizeof *a->at, 256))
+            return 0;
         a->at[a->frames++] = off;
         off += (u32)h.size;
     }
@@ -159,12 +151,27 @@ static void synth(struct audio *a, int ch, const float *s, s16 *out, int step)
 {
     float *v = a->v[ch];
     int o = a->voff[ch] = (a->voff[ch] - 64) & 1023;
-    for (int i = 0; i < 64; i++) {
+    /* v[i] = the sum of s[k] cos((16 + i)(2k + 1) pi / 64), i = 0..63. The
+     * cosines of k and 31 - k are equal for even i and opposite for odd i;
+     * v[16] = 0, v[32 - i] = -v[i] and v[96 - i] = v[i]. */
+    float even[16], odd[16];
+    for (int k = 0; k < 16; k++) {
+        even[k] = s[k] + s[31 - k];
+        odd[k] = s[k] - s[31 - k];
+    }
+    float *t = v + o;                   /* o is a multiple of 64 */
+    t[16] = 0;
+    for (int r = 0; r < 32; r++) {
+        int i = r < 16 ? r : 17 + r;
+        const float *n = ncos[r], *in = i & 1 ? odd : even;
         float sum = 0;
-        const float *n = ncos[i];
-        for (int k = 0; k < 32; k++)
-            sum += n[k] * s[k];
-        v[(o + i) & 1023] = sum;
+        for (int k = 0; k < 16; k++)
+            sum += n[k] * in[k];
+        t[i] = sum;
+        if (i < 16)
+            t[32 - i] = -sum;
+        else if (i > 32 && i < 48)
+            t[96 - i] = sum;
     }
     for (int j = 0; j < 32; j++) {
         float sum = 0;

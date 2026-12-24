@@ -5,8 +5,6 @@
 
 #define DS(n, a) const GUID n = { a, 0x0ad4, 0x11ce, { 0xb0, 0x3a, 0x00, 0x20, 0xaf, 0x0b, 0xa7, 0x70 } }
 #define OLE(n, a) const GUID n = { a, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } }
-OLE(IID_IUnknown, 0x00000000);
-OLE(IID_IClassFactory, 0x00000001);
 OLE(IID_IPersist, 0x0000010c);
 DS(IID_IGraphBuilder, 0x56a868a9);
 DS(IID_IFilterGraph, 0x56a8689f);
