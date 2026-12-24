@@ -26,7 +26,8 @@
 #define TW_PCR 0x0200           /* FS selects the processor control region: fs:[0], fs:[124h] */
 #define TW_FAILLOAD 0x0400      /* ZwLoadDriver of a driver whose import is missing */
 #define TW_REFUSE 0x0800        /* ZwLoadDriver of a driver whose DriverEntry fails */
-#define TW_ALL 0x0FFF
+#define TW_LATEWORK 0x1000      /* ... and leaves a work item, waiting or running */
+#define TW_ALL 0x1FFF
 
 struct tw_results {
     unsigned long passed, failed;   /* TW_* */

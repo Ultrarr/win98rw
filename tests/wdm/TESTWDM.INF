@@ -33,10 +33,18 @@ HKR,,NTMPDriver,,testwdm.sys
 HKR,,TestValue,0x10001,1234
 ; a driver whose import is missing (TESTWDM.SYS loads it)
 HKLM,System\CurrentControlSet\Services\TWFAIL,ErrorControl,0x10001,0
-; a driver whose DriverEntry fails, under two names
+; a driver whose DriverEntry fails, under several names (twno.c)
 HKLM,System\CurrentControlSet\Services\TWNO,ErrorControl,0x10001,0
 HKLM,System\CurrentControlSet\Services\TWLEFT,ErrorControl,0x10001,0
 HKLM,System\CurrentControlSet\Services\TWLEFT,ImagePath,,TWNO.SYS
+HKLM,System\CurrentControlSet\Services\TWIOQ,ErrorControl,0x10001,0
+HKLM,System\CurrentControlSet\Services\TWIOQ,ImagePath,,TWNO.SYS
+HKLM,System\CurrentControlSet\Services\TWIOR,ErrorControl,0x10001,0
+HKLM,System\CurrentControlSet\Services\TWIOR,ImagePath,,TWNO.SYS
+HKLM,System\CurrentControlSet\Services\TWEXQ,ErrorControl,0x10001,0
+HKLM,System\CurrentControlSet\Services\TWEXQ,ImagePath,,TWNO.SYS
+HKLM,System\CurrentControlSet\Services\TWEXR,ErrorControl,0x10001,0
+HKLM,System\CurrentControlSet\Services\TWEXR,ImagePath,,TWNO.SYS
 
 [Strings]
 W98RW="win98rw"
