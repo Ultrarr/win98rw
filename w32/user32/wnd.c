@@ -46,8 +46,20 @@ BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 BOOL (WINAPI *gdi_focus)(HDC, const RECT *);
 int scr_w = 640, scr_h = 480;
 
+/* SetWindowPos flags that the SDK's header does not name */
+#define SWP_NOCLIENTSIZE 0x0800u
+#define SWP_NOCLIENTMOVE 0x1000u
+#define SWP_STATECHANGED 0x8000u        /* minimized, maximized or restored */
+#define SAME_CLIENT (SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE)
+
 #define H2I(h) ((((u32)(h)) - 0x4000) >> 2)
 #define I2H(i) ((HWND)(0x4000 + ((u32)(i) << 2)))
+
+int fail(DWORD error)
+{
+    SetLastError(error);
+    return FALSE;
+}
 
 struct wnd *W(HWND h)
 {
@@ -57,6 +69,32 @@ struct wnd *W(HWND h)
     if ((i & 3) || (i >>= 2) >= wn_tab.cap || !(w = wins[i]) || w->destroying > 1)
         return NULL;
     return w;
+}
+
+struct wnd *root_of(struct wnd *w)
+{
+    while (w && ISCHILD(w))
+        w = w->parent;
+    return w;
+}
+
+/* w's rectangle in the coordinates of its parent */
+static RECT in_parent(const struct wnd *w)
+{
+    RECT r = w->wr;
+    rc_off(&r, -w->parent->cr.left, -w->parent->cr.top);
+    return r;
+}
+
+/* WM_SIZE and WM_MOVE, as w is now */
+static void send_size(struct wnd *w)
+{
+    SendMessageA(w->h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                 w->iconic ? 0 : MAKELPARAM(rc_w(&w->cr), rc_h(&w->cr)));
+}
+static void send_place(struct wnd *w)
+{
+    SendMessageA(w->h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
 }
 
 /* These operations share the private window table and visibility generation. */
@@ -236,8 +274,7 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
     if (w->proc && w->tid && w->tid != MET()) {
         if (xsend_async(w, m, wp, lp, cb, d))
             return TRUE;
-        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
-        return FALSE;
+        return fail(ERROR_NOT_ENOUGH_QUOTA);
     }
     LRESULT r = 0;
     wsend_x(w, m, wp, lp, 0, INFINITE, &r);

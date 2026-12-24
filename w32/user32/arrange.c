@@ -49,7 +49,7 @@ void icon_slot(const RECT *area, int k, POINT *p)
     int width, hgap, vgap, how;
     icon_metrics(&width, &hgap, &vgap, &how);
     int w = GetSystemMetrics(SM_CXMINIMIZED), h = GetSystemMetrics(SM_CYMINIMIZED);
-    int cols = (area->right - area->left) / (w + hgap), rows = (area->bottom - area->top) / (h + vgap);
+    int cols = rc_w(area) / (w + hgap), rows = rc_h(area) / (h + vgap);
     int col, row;
     if (how & ARW_UP) {                 /* ARW_DOWN: the same bit */
         rows = imax(rows, 1);
@@ -120,7 +120,7 @@ WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *k
     /* columns, filled from the top; the last ones have one more. The square
      * root of the number, cut, is the number of columns, or without
      * MDITILE_HORIZONTAL of the rows. */
-    int root = 1, w = a.right - a.left, h = a.bottom - a.top;
+    int root = 1, w = rc_w(&a), h = rc_h(&a);
     while ((root + 1) * (root + 1) <= k)
         root++;
     int cols = how & MDITILE_HORIZONTAL ? root : k / root;

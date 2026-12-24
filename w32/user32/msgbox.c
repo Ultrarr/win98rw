@@ -110,11 +110,11 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     ReleaseDC(NULL, dc);
     int bw = 75, bh = 23, gap = 6, mg = 11;
     int buttons_w = b.n * bw + (b.n - 1) * gap;
-    int th = *b.text ? tr.bottom - tr.top : 0;
+    int th = *b.text ? rc_h(&tr) : 0;
     int sh = MB_PIXELS(MB_UNITS_UP(th) + 1);        /* the text's window */
     int area = imax(sh, iw ? 34 : 0);
     int ty = iw && th < 32 ? MB_PIXELS(MB_UNITS(mg + (32 - th) / 2)) : mg;
-    int cw = imax(iw + tr.right - tr.left, buttons_w) + 2 + 2 * mg - 1;
+    int cw = imax(iw + rc_w(&tr), buttons_w) + 2 + 2 * mg - 1;
     int ch = mg + area + 15 + bh + mg;
     RECT wr;
     rc_set(&wr, 0, 0, cw, ch);
@@ -123,7 +123,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     DWORD exstyle = WS_EX_CONTROLPARENT | WS_EX_WINDOWEDGE | (sysmodal ? 0 : WS_EX_DLGMODALFRAME) |
                     (sysmodal || (type & MB_TOPMOST) ? WS_EX_TOPMOST : 0);
     AdjustWindowRectEx(&wr, style, FALSE, exstyle);
-    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    int ww = rc_w(&wr), wh = rc_h(&wr);
     if (!caption)
         caption = ui_text(UI_ERROR, lang);
     int locked = dlg_lock_owner(owner);

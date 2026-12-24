@@ -3,6 +3,9 @@
 
 /* --------------------------------------------------------------- z-order */
 
+/* a place in the Z order that is no window: HWND_TOP and the like */
+static int z_name(HWND after) { return after == HWND_TOP || after == HWND_BOTTOM || after == HWND_TOPMOST || after == HWND_NOTOPMOST; }
+
 static void unlink_w(struct wnd *w)
 {
     if (!w->parent)
@@ -205,9 +208,7 @@ static struct wnd *z_move(struct wnd *w, HWND after, UINT f)
     struct wnd *a = NULL;
     int bottom = after == HWND_BOTTOM, topmost = TOPMOST(w), like_owner = 0;
     int alone = (f & SWP_NOOWNERZORDER) != 0;
-    if (after != HWND_TOP && after != HWND_TOPMOST && after != HWND_NOTOPMOST && !bottom && (a = W(after)) == NULL)
-        return NULL;
-    if (a && a->parent != w->parent)
+    if (!z_name(after) && ((a = W(after)) == NULL || a->parent != w->parent))
         return NULL;
     if (w->parent == desktop) {
         int set = -1;
@@ -338,12 +339,17 @@ void minmax_default(struct wnd *w, MINMAXINFO *mm)
     memset(mm, 0, sizeof *mm);
     mm->ptMaxPosition.x = a.left - b;
     mm->ptMaxPosition.y = a.top - b;
-    mm->ptMaxSize.x = a.right - a.left + 2 * b;
-    mm->ptMaxSize.y = a.bottom - a.top + 2 * b;
+    mm->ptMaxSize.x = rc_w(&a) + 2 * b;
+    mm->ptMaxSize.y = rc_h(&a) + 2 * b;
     mm->ptMinTrackSize.x = w->style & WS_CAPTION ? GetSystemMetrics(SM_CXMINTRACK) : 2 * b;
     mm->ptMinTrackSize.y = w->style & WS_CAPTION ? GetSystemMetrics(SM_CYMINTRACK) : 2 * b;
     mm->ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK);
     mm->ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
+}
+static void minmax_ask(struct wnd *w, MINMAXINFO *mm)
+{
+    minmax_default(w, mm);
+    SendMessageA(w->h, WM_GETMINMAXINFO, 0, (LPARAM)mm);
 }
 /* Windows 98 lets a window be bigger than the default tracking limit
  * (the screen plus the frame): only a limit the window set itself holds */
@@ -441,7 +447,7 @@ static void place_ask(struct place *p)
     int px = p->px = w->parent->cr.left, py = p->py = w->parent->cr.top;
     /* WM_WINDOWPOSCHANGING had the caller's numbers; what is kept is the window's */
     if (f & SWP_NOMOVE) { wp->x = w->wr.left - px; wp->y = w->wr.top - py; }
-    if (f & SWP_NOSIZE) { wp->cx = w->wr.right - w->wr.left; wp->cy = w->wr.bottom - w->wr.top; }
+    if (f & SWP_NOSIZE) { wp->cx = rc_w(&w->wr); wp->cy = rc_h(&w->wr); }
     /* nothing to draw: the parent is hidden, or the window is and stays so */
     p->hidden_pos = (w->parent != desktop && !visible_chain(w->parent)) ||
                     (!(w->style & WS_VISIBLE) && !(f & SWP_SHOWWINDOW));
@@ -454,7 +460,7 @@ static void place_ask(struct place *p)
     if (wp->cy < 0) wp->cy = 0;
     RECT old = w->wr, oc = w->cr, cr = oc;
     p->moved = asked || wp->x != old.left - px || wp->y != old.top - py;
-    p->sized = wp->cx != old.right - old.left || wp->cy != old.bottom - old.top;
+    p->sized = wp->cx != rc_w(&old) || wp->cy != rc_h(&old);
     RECT wr;
     rc_set(&wr, px + wp->x, py + wp->y, px + wp->x + wp->cx, py + wp->y + wp->cy);
     if (p->sized || (f & SWP_FRAMECHANGED)) {
@@ -465,8 +471,8 @@ static void place_ask(struct place *p)
         p->from = old;                  /* and the frame */
         p->to = wr;
     }
-    p->client = (cr.right - cr.left == oc.right - oc.left && cr.bottom - cr.top == oc.bottom - oc.top ? 0x800 : 0) |
-                (cr.left == oc.left && cr.top == oc.top && !asked ? 0x1000 : 0);
+    p->client = (rc_w(&cr) == rc_w(&oc) && rc_h(&cr) == rc_h(&oc) ? SWP_NOCLIENTSIZE : 0) |
+                (cr.left == oc.left && cr.top == oc.top && !asked ? SWP_NOCLIENTMOVE : 0);
     p->wr = wr;
     p->cr = cr;
     p->f = f;
@@ -706,7 +712,7 @@ static void place_move(struct place *p, int draw)
         w->has_min = 1;
         w->minpos.x = w->wr.left - w->parent->cr.left;
         w->minpos.y = w->wr.top - w->parent->cr.top;
-    } else if ((w->style & WS_MAXIMIZE) && !(f & 0x8000) && (p->moved || p->sized)) {
+    } else if ((w->style & WS_MAXIMIZE) && !(f & SWP_STATECHANGED) && (p->moved || p->sized)) {
         RECT wa;
         SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
         w->has_max = ISCHILD(w) || !EqualRect(&w->wr, &wa);
@@ -758,7 +764,7 @@ static void place_activate(struct place *p, int *done)
     UINT f = p->f;
     if (ev_hooks && w) {
         HWND up = w->parent->h;
-        if (w->parts == 3 || (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != (0x800 | 0x1000)))))
+        if (w->parts == 3 || (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != SAME_CLIENT))))
             ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
         if (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
             ev(f & SWP_SHOWWINDOW ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
@@ -846,10 +852,9 @@ static void tell_size(HWND h)
     if (!in_show || !w || !w->need_size)
         return;
     w->need_size = 0;
-    SendMessageA(h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
-                 w->iconic ? 0 : MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+    send_size(w);
     if ((w = W(h)) != NULL)
-        SendMessageA(h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
+        send_place(w);
 }
 
 static void place_tell(struct place *p)
@@ -859,11 +864,11 @@ static void place_tell(struct place *p)
     UINT f = p->f;
     if (!w)
         return;
-    p->wp.flags = (f & ~(0x800u | 0x1000)) | (p->moved ? 0 : SWP_NOMOVE) | (p->sized ? 0 : SWP_NOSIZE) | (p->zchanged ? 0 : SWP_NOZORDER) |
+    p->wp.flags = (f & ~SAME_CLIENT) | (p->moved ? 0 : SWP_NOMOVE) | (p->sized ? 0 : SWP_NOSIZE) | (p->zchanged ? 0 : SWP_NOZORDER) |
                   (p->hidden_pos ? SWP_NOREDRAW : 0) | p->client;
     /* nothing changed: no WM_WINDOWPOSCHANGED */
     if (p->moved || p->sized || p->zchanged || (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) ||
-        p->client != (0x800 | 0x1000)) {
+        p->client != SAME_CLIENT) {
         SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&p->wp);
         if (p->moved || p->sized || (f & SWP_FRAMECHANGED))
             ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
@@ -957,7 +962,7 @@ static HWND place_below(struct wnd *w, HWND after, UINT f)
     if (after == HWND_BOTTOM) {
         for (struct wnd *x = desktop->child; x && x != shell_w; x = x->next)
             s = in_family(x, root) ? s : x;
-    } else if (after != HWND_TOP && after != HWND_TOPMOST && after != HWND_NOTOPMOST)
+    } else if (!z_name(after))
         return after;
     else if (after == HWND_NOTOPMOST || (after == HWND_TOP && !TOPMOST(w)))
         s = last_topmost(root);
@@ -980,7 +985,7 @@ static void place_set(struct place *p, HWND h, HWND after, int x, int y, int cx,
 static BOOL place_group(struct wnd *w, HWND after, int x, int y, int cx, int cy, UINT f)
 {
     HWND h = w->h, own[GROUP_MAX], prev;
-    struct wnd *at, *a = after == HWND_TOP || after == HWND_BOTTOM || after == HWND_TOPMOST || after == HWND_NOTOPMOST ? NULL : W(after);
+    struct wnd *at, *a = z_name(after) ? NULL : W(after);
     int n = 0, me = 0, top[GROUP_MAX];
     /* topmost ones stay where they are when one that is not goes */
     int all = TOPMOST(w) || after == HWND_TOPMOST || (a && TOPMOST(a));
@@ -1008,7 +1013,7 @@ static BOOL place_group(struct wnd *w, HWND after, int x, int y, int cx, int cy,
         if (i != me) {
             p[i].f |= SWP_NOMOVE | SWP_NOSIZE;
             p[i].moved = p[i].sized = p[i].zchanged = 0;
-            p[i].client = 0x800 | 0x1000;
+            p[i].client = SAME_CLIENT;
         }
         p[i].draw = p[i].copy = p[i].kept.n = p[i].old.n = p[i].now.n = 0;
     }
@@ -1047,10 +1052,8 @@ static int place_after(struct wnd *w, HWND after, UINT f)
     if (after == HWND_TOPMOST || after == HWND_NOTOPMOST)
         return w->parent != desktop ? -1 : 1;
     struct wnd *a = W(after);
-    if (!a || a == desktop) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
+    if (!a || a == desktop)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     return a->parent == w->parent ? 1 : -1;
 }
 
@@ -1058,10 +1061,8 @@ EXPORT_TURN BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, i
 {
     USER_TURN;
     struct wnd *w = W(h);
-    if (!w || w == desktop) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w || w == desktop)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     int ok = place_after(w, after, f);
     if (ok <= 0)
         return ok < 0;
@@ -1094,7 +1095,8 @@ EXPORT_TURN BOOL WINAPI BringWindowToTop(HWND h)
 struct batch {
     struct batch *next;
     DWORD pid;
-    int busy, n, cap;                   /* busy: EndDeferWindowPos is at it */
+    int busy;                           /* EndDeferWindowPos is at it */
+    int n, cap, guess;                  /* guess: how many the program said */
     struct place *p;
 };
 static struct batch *batches;
@@ -1114,8 +1116,7 @@ PROCESS_END static void batch_free(struct batch *b)
             *pp = b->next;
             break;
         }
-    if (b->p)
-        mem_free(b->p);
+    mem_free(b->p);
     mem_free(b);
 }
 
@@ -1135,7 +1136,7 @@ EXPORT HDWP WINAPI BeginDeferWindowPos(int n)
     if (!b)
         return NULL;
     b->pid = ME();
-    b->cap = n < 1 ? 1 : n > 64 ? 64 : n;       /* grows: the number is a guess */
+    b->guess = imin(imax(n, 1), 64);
     b->next = batches;
     batches = b;
     return (HDWP)b;
@@ -1152,19 +1153,9 @@ EXPORT HDWP WINAPI DeferWindowPos(HDWP d, HWND h, HWND a, int x, int y, int cx, 
         batch_free(b);
         return NULL;
     }
-    if (!b->p || b->n == b->cap) {
-        int cap = b->p ? b->cap * 2 : b->cap;
-        struct place *p = mem_alloc_raw((unsigned)cap * sizeof *p);
-        if (!p) {
-            batch_free(b);
-            return NULL;
-        }
-        if (b->p) {
-            memcpy(p, b->p, (unsigned)b->n * sizeof *p);
-            mem_free(b->p);
-        }
-        b->p = p;
-        b->cap = cap;
+    if (b->n == b->cap && !more_room(&b->p, b->n, &b->cap, b->guess, sizeof *b->p)) {
+        batch_free(b);
+        return NULL;
     }
     place_set(&b->p[b->n++], h, a, x, y, cx, cy, f);
     return d;

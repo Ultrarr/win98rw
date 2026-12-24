@@ -556,10 +556,8 @@ static int dir_list(HWND dlg, LPSTR path, int id, int idstatic, UINT attr, int c
         for (const char *p = file; *p; p++)
             wild |= *p == '*' || *p == '?';
         if (!wild && *file) {               /* must be a directory */
-            if (!SetCurrentDirectoryA(path)) {
-                SetLastError(ERROR_NO_WILDCARD_CHARACTERS);
-                return FALSE;
-            }
+            if (!SetCurrentDirectoryA(path))
+                return fail(ERROR_NO_WILDCARD_CHARACTERS);
             file = "";
         } else if (last) {
             char dir[MAX_PATH];

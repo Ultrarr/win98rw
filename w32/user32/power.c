@@ -75,10 +75,8 @@ static BOOL go_to_sleep(BOOL suspend, BOOL force, int request)
     }
     broadcast(suspend ? PBT_APMSUSPEND : PBT_APMSTANDBY, 0);
     b = suspend ? 2 : 1;
-    if (vendor(W98RW_APM_SET_STATE, &b, NULL, NULL, 0)) {
-        SetLastError(ERROR_GEN_FAILURE);
-        return FALSE;
-    }
+    if (vendor(W98RW_APM_SET_STATE, &b, NULL, NULL, 0))
+        return fail(ERROR_GEN_FAILURE);
     return TRUE;                    /* PBT_APMRESUME* come from the power thread */
 }
 

@@ -283,8 +283,8 @@ EXPORT BOOL WINAPI EndTask(HWND target, BOOL down, BOOL force)
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU, ex = WS_EX_TOPMOST | WS_EX_DLGMODALFRAME;
     RECT r = { 0, 0, cw, ch };
     AdjustWindowRectEx(&r, style, FALSE, ex);
-    cw = r.right - r.left;
-    ch = r.bottom - r.top;
+    cw = rc_w(&r);
+    ch = rc_h(&r);
     HWND h = CreateWindowExA(ex, END_CLASS, title, style, (scr_w - cw) / 2, (scr_h - ch) / 2, cw, ch, NULL, NULL, NULL, NULL);
     if (!h)
         return FALSE;

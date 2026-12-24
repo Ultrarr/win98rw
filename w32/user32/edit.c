@@ -306,7 +306,7 @@ static int line_x(struct edit *e, int start, int end)
 {
     if (!e->side)
         return 0;
-    int room = e->fmt.right - e->fmt.left - text_w(e, start, end, 0);
+    int room = rc_w(&e->fmt) - text_w(e, start, end, 0);
     return imax(e->side == ES_RIGHT ? room - 1 : room / 2, 0);
 }
 /* x of a position in its line, in pixels; at the '\n' of a line end that
@@ -364,7 +364,7 @@ static int widest(struct edit *e)
 /* the lines are broken at the width of the rectangle */
 static void set_width(struct edit *e)
 {
-    int n = e->fmt.right - e->fmt.left;
+    int n = rc_w(&e->fmt);
     if (n > 0 && n != e->width) {
         e->width = n;
         if (e->wrap)
@@ -379,10 +379,10 @@ static void set_format(struct wnd *w, RECT r, int from_client)
 {
     struct edit *e = E(w);
     int b = e->border ? 2 : (w->exstyle & WS_EX_CLIENTEDGE) ? 1 : 0;
-    int cy = r.bottom - r.top, high = cy >= e->lh + 2 * b;
+    int cy = rc_h(&r), high = cy >= e->lh + 2 * b;
     if (r.right <= r.left || cy <= 0)
         return;
-    if (from_client && r.right - r.left > e->ml + e->mr) {
+    if (from_client && rc_w(&r) > e->ml + e->mr) {
         r.left += e->ml;
         r.right -= e->mr;
     }
@@ -393,7 +393,7 @@ static void set_format(struct wnd *w, RECT r, int from_client)
     if (!multi(w)) {
         r.bottom = r.top + imin(e->lh, cy);
     } else {
-        if (cy < e->lh || r.right - r.left < e->cw)
+        if (cy < e->lh || rc_w(&r) < e->cw)
             return;
         r.bottom = r.top + (cy - (high ? 2 * b : 0)) / e->lh * e->lh;
     }
@@ -407,8 +407,8 @@ static void format_client(struct wnd *w)
     set_format(w, r, 1);
 }
 
-static int visible_lines(struct edit *e) { return imax((e->fmt.bottom - e->fmt.top) / e->lh, 1); }
-static int visible_cols(struct edit *e) { return imax(e->fmt.right - e->fmt.left, 1); }
+static int visible_lines(struct edit *e) { return imax(rc_h(&e->fmt) / e->lh, 1); }
+static int visible_cols(struct edit *e) { return imax(rc_w(&e->fmt), 1); }
 
 /* EM_SETMARGINS, and WM_SETFONT with the margins of the font: what the
  * characters of an outline font reach out of their cells. Those are only
@@ -436,7 +436,7 @@ static void set_margins(struct wnd *w, int what, int l, int r)
         if (r == EC_USEFONTINFO) r = fr;
         for (int i = 0; i < 26; i++)
             letters += e->wid['a' + i] + e->wid['A' + i];
-        if (e->fmt.right - e->fmt.left + e->ml + e->mr - l - r < 2 * ((letters / 26 + 1) / 2))
+        if (rc_w(&e->fmt) + e->ml + e->mr - l - r < 2 * ((letters / 26 + 1) / 2))
             return;
     }
     e->fmt.left += l - e->ml;

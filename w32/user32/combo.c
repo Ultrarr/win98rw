@@ -46,14 +46,14 @@ static int cur(struct cb *c) { return (int)lb(c, LB_GETCURSEL, 0, 0); }
 /* the field without the button; the button; client coordinates */
 static void item_rect(struct wnd *w, RECT *r)
 {
-    int right = w->cr.right - w->cr.left - 3;
+    int right = rc_w(&w->cr) - 3;
     if (kind(w) != CBS_SIMPLE)
         right -= GetSystemMetrics(SM_CXVSCROLL);
     rc_set(r, 3, 3, imax(right, 3), 3 + C(w)->fh);
 }
 static void button_rect(struct wnd *w, RECT *r)
 {
-    int right = w->cr.right - w->cr.left - 2;
+    int right = rc_w(&w->cr) - 2;
     rc_set(r, imax(right - GetSystemMetrics(SM_CXVSCROLL), 2), 2, right, 4 + C(w)->fh);
 }
 
@@ -160,7 +160,7 @@ static void paint(struct wnd *w, HDC dc)
 {
     struct cb *c = C(w);
     RECT r, t;
-    rc_set(&r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    rc_set(&r, 0, 0, rc_w(&w->cr), rc_h(&w->cr));
     HBRUSH bg = colours(w, dc);
     r.bottom = imin(r.bottom, c->fh + 6);       /* what the list leaves free under it stays the parent's */
     draw_edge(dc, &r, EDGE_SUNKEN, BF_RECT);
@@ -168,10 +168,10 @@ static void paint(struct wnd *w, HDC dc)
     InflateRect(&t, 1, 1);
     if (kind(w) == CBS_DROPDOWNLIST) {      /* the field covers the rest */
         HBRUSH o = SelectObject(dc, bg);
-        PatBlt(dc, t.left, t.top, t.right - t.left, 1, PATCOPY);
-        PatBlt(dc, t.left, t.bottom - 1, t.right - t.left, 1, PATCOPY);
-        PatBlt(dc, t.left, t.top, 1, t.bottom - t.top, PATCOPY);
-        PatBlt(dc, t.right - 1, t.top, 1, t.bottom - t.top, PATCOPY);
+        PatBlt(dc, t.left, t.top, rc_w(&t), 1, PATCOPY);
+        PatBlt(dc, t.left, t.bottom - 1, rc_w(&t), 1, PATCOPY);
+        PatBlt(dc, t.left, t.top, 1, rc_h(&t), PATCOPY);
+        PatBlt(dc, t.right - 1, t.top, 1, rc_h(&t), PATCOPY);
         SelectObject(dc, o);
         if (ownerdraw(w)) {
             InflateRect(&t, -1, -1);
@@ -200,7 +200,7 @@ static void show_item(struct wnd *w)
 
 /* ---------------------------------------------------------------- sizes */
 
-static int list_width(struct wnd *w) { return imax(C(w)->drop_w, w->wr.right - w->wr.left); }
+static int list_width(struct wnd *w) { return imax(C(w)->drop_w, rc_w(&w->wr)); }
 
 static void size_list(struct wnd *w, int h)
 {
@@ -214,26 +214,26 @@ static void layout(struct wnd *w)
     item_rect(w, &r);
     if (c->edit) {
         ev_quiet += !w->created;            /* it is made in this place on Windows 98 */
-        MoveWindow(c->edit, r.left, r.top, r.right - r.left, r.bottom - r.top, TRUE);
+        MoveWindow(c->edit, r.left, r.top, rc_w(&r), rc_h(&r), TRUE);
         ev_quiet -= !w->created;
     }
     if (c->list && kind(w) == CBS_SIMPLE)
-        MoveWindow(c->list, 0, c->fh + 6, w->cr.right - w->cr.left, imax(w->cr.bottom - w->cr.top - c->fh - 6, 0), TRUE);
+        MoveWindow(c->list, 0, c->fh + 6, rc_w(&w->cr), imax(rc_h(&w->cr) - c->fh - 6, 0), TRUE);
 }
 
 /* The window of a drop-down kind is as high as the field; the height that
  * a program gives it is for the field and the list together. */
 static void set_height(struct wnd *w, int h)
 {
-    if (w->wr.bottom - w->wr.top != h)
-        set_size(w->h, w->wr.right - w->wr.left, h);
+    if (rc_h(&w->wr) != h)
+        set_size(w->h, rc_w(&w->wr), h);
     else
         layout(w);
 }
 static void sized(struct wnd *w)
 {
     struct cb *c = C(w);
-    int cy = w->wr.bottom - w->wr.top;
+    int cy = rc_h(&w->wr);
     if (kind(w) == CBS_SIMPLE)
         c->fh = c->base;
     else if (cy != c->fh + 6) {
@@ -302,7 +302,7 @@ static void drop(struct wnd *w)
     ev_quiet++;
     size_list(w, height);
     ev_quiet--;
-    height = imax(l->wr.bottom - l->wr.top, 2);
+    height = imax(rc_h(&l->wr), 2);
     int x = w->wr.left, y = w->wr.bottom;
     if (y + height > scr_h && w->wr.top - height >= 0)
         y = w->wr.top - height;
@@ -953,7 +953,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return CB_ERR;
         if (kind(w) == CBS_SIMPLE) {
             struct wnd *l = W(c->list);
-            set_height(w, (int)lp + 6 + (int)(l->wr.bottom - l->wr.top));
+            set_height(w, (int)lp + 6 + (int)(rc_h(&l->wr)));
         } else {
             c->fh = (int)lp;
             set_height(w, c->fh + 6);
@@ -1015,14 +1015,10 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 EXPORT BOOL WINAPI GetComboBoxInfo(HWND h, PCOMBOBOXINFO ci)
 {
     struct wnd *w = W(h);
-    if (!w || !w->cls || w->cls->wc.lpfnWndProc != combo_proc || !C(w)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    if (!ci || ci->cbSize != sizeof *ci) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!w || !w->cls || w->cls->wc.lpfnWndProc != combo_proc || !C(w))
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
+    if (!ci || ci->cbSize != sizeof *ci)
+        return fail(ERROR_INVALID_PARAMETER);
     struct cb *c = C(w);
     item_rect(w, &ci->rcItem);
     if (kind(w) == CBS_SIMPLE) {

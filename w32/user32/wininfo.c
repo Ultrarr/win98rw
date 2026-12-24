@@ -31,10 +31,8 @@ EXPORT UINT WINAPI RealGetWindowClass(HWND h, LPSTR out, UINT n) { return RealGe
 EXPORT UINT WINAPI GetWindowModuleFileNameA(HWND h, LPSTR out, UINT n)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     /* only the caller's own modules can be named (as Windows 98) */
     if (w->pid != GetCurrentProcessId())
         return 0;
@@ -52,10 +50,8 @@ EXPORT BOOL WINAPI AnyPopup(void)
 EXPORT BOOL WINAPI GetWindowInfo(HWND h, PWINDOWINFO wi)
 {
     struct wnd *w = W(h);
-    if (!w || !wi) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w || !wi)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     wi->rcWindow = w->wr;
     wi->rcClient = w->cr;
     wi->dwStyle = w->style;
@@ -71,10 +67,8 @@ EXPORT BOOL WINAPI GetWindowInfo(HWND h, PWINDOWINFO wi)
 EXPORT BOOL WINAPI GetTitleBarInfo(HWND h, PTITLEBARINFO ti)
 {
     struct wnd *w = W(h);
-    if (!w || !ti || ti->cbSize != sizeof *ti) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!w || !ti || ti->cbSize != sizeof *ti)
+        return fail(ERROR_INVALID_PARAMETER);
     memset(ti->rgstate, 0, sizeof ti->rgstate);
     ti->rcTitleBar = w->wr;
     if ((w->style & WS_CAPTION) != WS_CAPTION) {
@@ -101,10 +95,8 @@ EXPORT BOOL WINAPI GetTitleBarInfo(HWND h, PTITLEBARINFO ti)
 
 EXPORT BOOL WINAPI GetGUIThreadInfo(DWORD tid, LPGUITHREADINFO gi)
 {
-    if (!gi || gi->cbSize != sizeof *gi) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!gi || gi->cbSize != sizeof *gi)
+        return fail(ERROR_INVALID_PARAMETER);
     memset(&gi->flags, 0, sizeof *gi - sizeof gi->cbSize);
     HWND fg = GetForegroundWindow();
     if (tid && fg && GetWindowThreadProcessId(fg, NULL) != tid && tid != GetCurrentThreadId())
@@ -127,10 +119,8 @@ EXPORT BOOL WINAPI GetGUIThreadInfo(DWORD tid, LPGUITHREADINFO gi)
 EXPORT DWORD WINAPI GetListBoxInfo(HWND h)
 {
     struct wnd *w = W(h);
-    if (!w || !w->cls || w->cls->wc.lpfnWndProc != listbox_proc) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
+    if (!w || !w->cls || w->cls->wc.lpfnWndProc != listbox_proc)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     return (DWORD)list_rows(w);
 }
 
@@ -147,10 +137,8 @@ EXPORT BOOL WINAPI GetAltTabInfo(HWND h, int i, PALTTABINFO a, LPSTR t, UINT n) 
 
 EXPORT BOOL WINAPI FlashWindowEx(PFLASHWINFO f)
 {
-    if (!f || f->cbSize != sizeof *f) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!f || f->cbSize != sizeof *f)
+        return fail(ERROR_INVALID_PARAMETER);
     return FlashWindow(f->hwnd, f->dwFlags != FLASHW_STOP);    /* once */
 }
 

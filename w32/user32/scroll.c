@@ -371,9 +371,9 @@ static void thumb_track(struct wnd *w, int bar, const struct geo *at, int x, int
     int along = 2 * GetSystemMetrics(at->vert ? SM_CYVSCROLL : SM_CXHSCROLL);
     RECT reach = at->r;                 /* outside, the thumb is back at its start */
     if (at->vert)
-        InflateRect(&reach, 2 * (at->r.right - at->r.left), along);
+        InflateRect(&reach, 2 * rc_w(&at->r), along);
     else
-        InflateRect(&reach, along, 2 * (at->r.bottom - at->r.top));
+        InflateRect(&reach, along, 2 * rc_h(&at->r));
     SetCapture(h);
     if (W(h) != w || capture_w != w)
         return;

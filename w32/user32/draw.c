@@ -143,7 +143,7 @@ EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
     if (gdi_fill)
         return gdi_fill(dc, r, b);
     HBRUSH o = SelectObject(dc, b);
-    PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, PATCOPY);
+    PatBlt(dc, r->left, r->top, rc_w(r), rc_h(r), PATCOPY);
     SelectObject(dc, o);
     return 1;
 }
@@ -166,7 +166,7 @@ EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 EXPORT_TURN BOOL WINAPI InvertRect(HDC dc, const RECT *r)
 {
     USER_TURN;
-    return PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, DSTINVERT);
+    return PatBlt(dc, r->left, r->top, rc_w(r), rc_h(r), DSTINVERT);
 }
 
 HBRUSH chess_brush(int first)
@@ -186,7 +186,7 @@ EXPORT_TURN BOOL WINAPI DrawFocusRect(HDC dc, const RECT *r)
      * origin, so frames side by side agree, as on Windows 98 */
     if (gdi_focus && gdi_focus(dc, r))
         return TRUE;
-    int w = r->right - r->left, h = r->bottom - r->top;
+    int w = rc_w(r), h = rc_h(r);
     if (w < 0 || h <= 0)
         return TRUE;
     HBRUSH p = chess_brush(0);

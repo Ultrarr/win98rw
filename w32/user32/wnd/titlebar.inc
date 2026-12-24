@@ -78,13 +78,6 @@ void help_send(HWND h, int type, int id, HANDLE item)
     SendMessageA(h, WM_HELP, 0, (LPARAM)&hi);
 }
 
-static struct wnd *root_of(struct wnd *w)
-{
-    while (ISCHILD(w))
-        w = w->parent;
-    return w;
-}
-
 /* The click that ends the help mode. On a control it asks that for help; a
  * disabled one's parent is asked about it. Anywhere else, controls the mouse
  * goes through (static text, group boxes) among it, it is a usual click. */
@@ -134,7 +127,7 @@ static void help_mode(struct wnd *w)
         ClientToScreen(h, &p);
         if (m.message == WM_MOUSEMOVE) {
             HWND under = WindowFromPoint(p);
-            track_cursor = under && root_of(W(under)) == root_of(w) ? help : arrow;
+            track_cursor = root_of(W(under)) == root_of(w) ? help : arrow;
             SetCursor(track_cursor);
             SendMessageA(h, WM_MOUSEMOVE, m.wParam, MAKELPARAM(p.x, p.y));
         } else if (m.message != WM_LBUTTONUP && m.message != WM_RBUTTONUP && m.message != WM_MBUTTONUP) {

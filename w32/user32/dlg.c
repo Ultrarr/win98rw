@@ -142,7 +142,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         ws |= WS_CLIPSIBLINGS, wex |= WS_EX_CONTROLPARENT;
     RECT r = { 0, 0, dlu_x(cx), dlu_y(cy) };
     AdjustWindowRectEx(&r, ws, hm != NULL, wex);
-    int ww = r.right - r.left, wh = r.bottom - r.top;
+    int ww = rc_w(&r), wh = rc_h(&r);
     POINT at = { dlu_x(x), dlu_y(y) };
     if (child)
         ;                               /* in the parent's client area */

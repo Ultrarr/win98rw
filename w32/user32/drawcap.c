@@ -8,7 +8,7 @@
 /* from one colour to another, column by column */
 static void slide(HDC dc, const RECT *r, COLORREF a, COLORREF b)
 {
-    int n = r->right - r->left;
+    int n = rc_w(r);
     for (int x = 0; x < n; x++) {
         COLORREF c = 0;
         for (int s = 0; s < 24; s += 8) {
@@ -31,7 +31,7 @@ static BOOL draw(HDC dc, const RECT *rc, HFONT font, HICON ic, LPCSTR text, int 
     if (!(f & (DC_ICON | DC_TEXT)))
         return TRUE;                    /* nothing asked for */
     RECT r = *rc, side;                 /* side: the square of the icon, there or not */
-    int h = r.bottom - r.top;
+    int h = rc_h(&r);
     side = r;
     side.right = r.left + (small || bare ? 0 : h);
     RECT ground = r;

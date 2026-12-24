@@ -398,10 +398,10 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_CYMIN: case SM_CYMINTRACK: return par.nc.iCaptionHeight + 1 + 2 * frame;
     case SM_CXMAXTRACK: return scr_w + 4 + 2 * frame;
     case SM_CYMAXTRACK: return scr_h + 4 + 2 * frame;
-    case SM_CXMAXIMIZED: return a.right - a.left + 2 * frame;
-    case SM_CYMAXIMIZED: return a.bottom - a.top + 2 * frame;
-    case SM_CXFULLSCREEN: return a.right - a.left;
-    case SM_CYFULLSCREEN: return a.bottom - a.top - par.nc.iCaptionHeight - 1;
+    case SM_CXMAXIMIZED: return rc_w(&a) + 2 * frame;
+    case SM_CYMAXIMIZED: return rc_h(&a) + 2 * frame;
+    case SM_CXFULLSCREEN: return rc_w(&a);
+    case SM_CYFULLSCREEN: return rc_h(&a) - par.nc.iCaptionHeight - 1;
     case SM_CXDOUBLECLK: return par.dbl_w;
     case SM_CYDOUBLECLK: return par.dbl_h;
     case SM_CXDRAG: return par.drag_w;

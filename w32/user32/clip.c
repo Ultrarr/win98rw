@@ -50,10 +50,8 @@ static int clip_find(UINT f)
 
 EXPORT BOOL WINAPI OpenClipboard(HWND h)
 {
-    if (clip_open && clip_tid != GetCurrentThreadId()) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (clip_open && clip_tid != GetCurrentThreadId())
+        return fail(ERROR_ACCESS_DENIED);
     clip_open = 1;
     clip_tid = GetCurrentThreadId();
     clip_pid = GetCurrentProcessId();
@@ -70,10 +68,8 @@ PROCESS_END void clip_end(DWORD pid, DWORD tid)
 
 EXPORT BOOL WINAPI CloseClipboard(void)
 {
-    if (!clip_open || clip_tid != GetCurrentThreadId()) {
-        SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
-        return FALSE;
-    }
+    if (!clip_open || clip_tid != GetCurrentThreadId())
+        return fail(ERROR_CLIPBOARD_NOT_OPEN);
     clip_open = 0;
     clip_tid = 0;
     if (clip_changed) {
@@ -86,10 +82,8 @@ EXPORT BOOL WINAPI CloseClipboard(void)
 
 EXPORT BOOL WINAPI EmptyClipboard(void)
 {
-    if (!clip_open || clip_tid != GetCurrentThreadId()) {
-        SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
-        return FALSE;
-    }
+    if (!clip_open || clip_tid != GetCurrentThreadId())
+        return fail(ERROR_CLIPBOARD_NOT_OPEN);
     if (clip_owner && IsWindow(clip_owner))
         SendMessageA(clip_owner, WM_DESTROYCLIPBOARD, 0, 0);
     for (int i = 0; i < NCLIP; i++)
@@ -218,18 +212,15 @@ EXPORT BOOL WINAPI IsClipboardFormatAvailable(UINT f)
 EXPORT int WINAPI CountClipboardFormats(void) { int n = 0; for (int i = 0; i < NCLIP; i++) n += clip[i].fmt != 0; return n; }
 EXPORT UINT WINAPI EnumClipboardFormats(UINT f)
 {
-    if (!clip_open || clip_tid != GetCurrentThreadId()) {
-        SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
-        return 0;
-    }
+    if (!clip_open || clip_tid != GetCurrentThreadId())
+        return fail(ERROR_CLIPBOARD_NOT_OPEN);
     int found = f == 0;
     for (int i = 0; i < NCLIP; i++) {
         if (!clip[i].fmt) continue;
         if (found) return clip[i].fmt;
         if (clip[i].fmt == f) found = 1;
     }
-    SetLastError(ERROR_SUCCESS);
-    return 0;
+    return fail(ERROR_SUCCESS);
 }
 EXPORT int WINAPI GetPriorityClipboardFormat(UINT *list, int n)
 {
@@ -247,10 +238,8 @@ EXPORT DWORD WINAPI GetClipboardSequenceNumber(void) { return clip_seq; }
 EXPORT int WINAPI GetClipboardFormatNameA(UINT f, LPSTR out, int n)
 {
     const char *s = f >= 0xC000 ? regmsg_name(f) : NULL;
-    if (!s || !out || n <= 0) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!s || !out || n <= 0)
+        return fail(ERROR_INVALID_PARAMETER);
     lstrcpynA(out, s, n);
     return lstrlenA(out);
 }

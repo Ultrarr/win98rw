@@ -840,7 +840,7 @@ static void bar_rect(struct wnd *w, RECT *r)
     int b, cap;
     frame_metrics(w, &b, &cap);
     int top = w->wr.top + b + cap;
-    rc_set(r, w->wr.left + b, top, w->wr.right - b, top + menu_bar_height(w, w->wr.right - w->wr.left - 2 * b));
+    rc_set(r, w->wr.left + b, top, w->wr.right - b, top + menu_bar_height(w, rc_w(&w->wr) - 2 * b));
 }
 
 static void draw_item_text(HDC dc, struct mitem *it, RECT *r, int sel, int bar)
@@ -886,7 +886,7 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *br)
     if (!m)
         return;
     RECT r = *br;
-    int all = bar_layout(m, r.right - r.left);
+    int all = bar_layout(m, rc_w(&r));
     if (temp_h)
         r.bottom = r.top + all;
     FillRect(dc, &r, sysbrush(COLOR_MENU));
@@ -924,7 +924,7 @@ EXPORT int WINAPI DrawMenuBarTemp(HWND h, HDC dc, LPRECT r, HMENU hm, HFONT font
     HGDIOBJ of = font ? SelectObject(mdc(), font) : NULL;
     int bk = GetBkMode(dc);
     COLORREF fg = GetTextColor(dc);
-    temp_h = r->bottom - r->top;
+    temp_h = rc_h(r);
     temp_font = font;
     measure(M(hm), h);
     w->menu = hm;
@@ -937,7 +937,7 @@ EXPORT int WINAPI DrawMenuBarTemp(HWND h, HDC dc, LPRECT r, HMENU hm, HFONT font
         SelectObject(mdc(), of);
     SetBkMode(dc, bk);
     SetTextColor(dc, fg);
-    return r->bottom - r->top;
+    return rc_h(r);
 }
 
 static void bar_repaint(struct wnd *w)
@@ -1012,8 +1012,8 @@ static void item_bitmap(HDC dc, struct mitem *it, HBITMAP pic, const RECT *r, in
         return;
     HDC m = CreateCompatibleDC(dc);
     HGDIOBJ o = SelectObject(m, pic);
-    int w = imin(bm.bmWidth, 16), h = imin(bm.bmHeight, r->bottom - r->top);
-    BitBlt(dc, b.left, b.top + (b.bottom - b.top - h) / 2, w, h, m, 0, 0, SRCCOPY);
+    int w = imin(bm.bmWidth, 16), h = imin(bm.bmHeight, rc_h(r));
+    BitBlt(dc, b.left, b.top + (rc_h(&b) - h) / 2, w, h, m, 0, 0, SRCCOPY);
     SelectObject(m, o);
     DeleteDC(m);
 }
@@ -1159,7 +1159,7 @@ static void item_screen(int lv, int i, RECT *r)
         return;
     }
     if (tk->bar && lv == 0) {
-        bar_layout(m, l->rc.right - l->rc.left);
+        bar_layout(m, rc_w(&l->rc));
         *r = m->it[i].r;
         rc_off(r, l->rc.left, l->rc.top);
         return;
@@ -1293,7 +1293,7 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y, UINT f)
     GetWindowRect(h, &now);
     l->rc = now;
     int moved = now.left != last.left || now.top != last.top,
-        sized = now.right - now.left != last.right - last.left || now.bottom - now.top != last.bottom - last.top;
+        sized = rc_w(&now) != rc_w(&last) || rc_h(&now) != rc_h(&last);
     if (kept) {
         last = now;
         ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
@@ -1890,10 +1890,8 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
 EXPORT BOOL WINAPI TrackPopupMenuEx(HMENU h, UINT f, int x, int y, HWND hw, LPTPMPARAMS p)
 {
     struct wnd *w = W(hw);
-    if (!w || !M(h)) {
-        SetLastError(w ? ERROR_INVALID_MENU_HANDLE : ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w || !M(h))
+        return fail(w ? ERROR_INVALID_MENU_HANDLE : ERROR_INVALID_WINDOW_HANDLE);
     if (tk)
         return FALSE;
     UINT id = track(w, h, 0, -1, 0, 0, x, y, f);
@@ -2012,7 +2010,7 @@ EXPORT BOOL WINAPI GetMenuItemRect(HWND h, HMENU hm, UINT i, RECT *r)
     if (w && w->menu == hm && has_bar(w)) {
         RECT br;
         bar_rect(w, &br);
-        bar_layout(m, br.right - br.left);
+        bar_layout(m, rc_w(&br));
         *r = m->it[i].r;
         rc_off(r, br.left, br.top);
         return TRUE;
@@ -2031,14 +2029,10 @@ EXPORT BOOL WINAPI GetMenuItemRect(HWND h, HMENU hm, UINT i, RECT *r)
 EXPORT BOOL WINAPI GetMenuBarInfo(HWND h, LONG obj, LONG item, PMENUBARINFO bi)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    if (!bi || bi->cbSize != sizeof *bi) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
+    if (!bi || bi->cbSize != sizeof *bi)
+        return fail(ERROR_INVALID_PARAMETER);
     HMENU hm = NULL;
     int lv = -1, focus = 0;             /* the level that shows it, if one does */
     if (obj == OBJID_MENU) {
@@ -2159,8 +2153,7 @@ void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp)
             PostMessageA(h, WM_SYSCOMMAND, id, 0);
         return;
     }
-    while (ISCHILD(w))
-        w = w->parent;
+    w = root_of(w);
     if ((wp & 0xFFF0) == SC_MOUSEMENU) {
         if (!has_bar(w))
             return;

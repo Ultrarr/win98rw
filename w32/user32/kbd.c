@@ -228,10 +228,8 @@ EXPORT DWORD WINAPI OemKeyScan(WORD oem)
 
 EXPORT UINT WINAPI SendInput(UINT n, LPINPUT in, int size)
 {
-    if (!in || size != (int)sizeof(INPUT)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!in || size != (int)sizeof(INPUT))
+        return fail(ERROR_INVALID_PARAMETER);
     for (UINT i = 0; i < n; i++) {
         if (in[i].type == INPUT_KEYBOARD) {
             const KEYBDINPUT *k = &in[i].ki;

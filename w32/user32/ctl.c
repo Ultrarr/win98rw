@@ -102,10 +102,10 @@ static void btn_text(struct wnd *w, HDC dc, RECT *r, UINT f, int focus)
     if (focus && w->text[0]) {
         RECT c = *r;
         DrawTextA(dc, w->text, -1, &c, (f & ~(DT_VCENTER)) | DT_CALCRECT);
-        int cw = c.right - c.left, ch = c.bottom - c.top;
-        if (f & DT_CENTER) c.left = r->left + (r->right - r->left - cw) / 2;
+        int cw = rc_w(&c), ch = rc_h(&c);
+        if (f & DT_CENTER) c.left = r->left + (rc_w(r) - cw) / 2;
         else c.left = r->left;
-        c.top = (f & DT_SINGLELINE) ? r->top + (r->bottom - r->top - ch) / 2 : r->top;
+        c.top = (f & DT_SINGLELINE) ? r->top + (rc_h(r) - ch) / 2 : r->top;
         c.right = c.left + cw; c.bottom = c.top + ch;
         InflateRect(&c, 1, 1);
         DrawFocusRect(dc, &c);
@@ -163,7 +163,7 @@ static void btn_paint(struct wnd *w, HDC dc, int code)
     case BS_CHECKBOX: case BS_AUTOCHECKBOX: case BS_3STATE: case BS_AUTO3STATE:
     case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: {
         FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORSTATIC));
-        int y = r.top + (r.bottom - r.top - 13) / 2;
+        int y = r.top + (rc_h(&r) - 13) / 2;
         RECT box;
         rc_set(&box, r.left, y, r.left + 13, y + 13);
         DrawFrameControl(dc, &box, DFC_BUTTON,
@@ -480,8 +480,8 @@ static void stat_fit(struct wnd *w, struct stat *s)
     else if (s->image && GetObjectA(s->image, sizeof bm, &bm))
         cx = bm.bmWidth, cy = bm.bmHeight;
     if (s->image) {
-        cx += w->wr.right - w->wr.left - (w->cr.right - w->cr.left);
-        cy += w->wr.bottom - w->wr.top - (w->cr.bottom - w->cr.top);
+        cx += rc_w(&w->wr) - rc_w(&w->cr);
+        cy += rc_h(&w->wr) - rc_h(&w->cr);
     }
     set_size(w->h, cx, cy);
 }

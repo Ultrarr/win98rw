@@ -237,10 +237,8 @@ EXPORT HHOOK WINAPI SetWindowsHookA(int id, HOOKPROC fn) { return SetWindowsHook
 EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
 {
     u32 i = (u32)h - 0x6800;
-    if (i >= MAX_HOOKS || !hooks[i].fn) {
-        SetLastError(ERROR_INVALID_HOOK_HANDLE);
-        return FALSE;
-    }
+    if (i >= MAX_HOOKS || !hooks[i].fn)
+        return fail(ERROR_INVALID_HOOK_HANDLE);
     hook_off(i);
     return TRUE;
 }

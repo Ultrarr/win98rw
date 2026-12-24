@@ -492,7 +492,7 @@ static void calc_scroll(HWND client)
         all.right = imax(all.right, r.right);
         all.bottom = imax(all.bottom, r.bottom);
     }
-    int cx = w->cr.right - w->cr.left, cy = w->cr.bottom - w->cr.top;
+    int cx = rc_w(&w->cr), cy = rc_h(&w->cr);
     int bx = GetSystemMetrics(SM_CXVSCROLL), by = GetSystemMetrics(SM_CYHSCROLL);
     if (w->style & WS_VSCROLL)
         cx += bx;
@@ -714,7 +714,7 @@ static LRESULT CALLBACK client_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (IsWindow(m->maxed)) {       /* a maximized child keeps filling the client */
             RECT r;
             max_place(h, m->maxed, &r);
-            SetWindowPos(m->maxed, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(m->maxed, NULL, r.left, r.top, rc_w(&r), rc_h(&r), SWP_NOZORDER | SWP_NOACTIVATE);
         }
         ask_scroll(h, M(h));
         break;
@@ -859,8 +859,8 @@ EXPORT LRESULT WINAPI DefMDIChildProcA(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         max_place(client, h, &r);
         mm->ptMaxPosition.x = r.left;
         mm->ptMaxPosition.y = r.top;
-        mm->ptMaxSize.x = r.right - r.left;
-        mm->ptMaxSize.y = r.bottom - r.top;
+        mm->ptMaxSize.x = rc_w(&r);
+        mm->ptMaxSize.y = rc_h(&r);
         return res;
     }
     case WM_SIZE:

@@ -51,8 +51,8 @@ static void notify(struct wnd *w, int code)
 
 /* ---------------------------------------------------------------- places */
 
-static int width(struct wnd *w) { return w->cr.right - w->cr.left; }
-static int height(struct wnd *w) { return w->cr.bottom - w->cr.top; }
+static int width(struct wnd *w) { return rc_w(&w->cr); }
+static int height(struct wnd *w) { return rc_h(&w->cr); }
 static int rows(struct wnd *w) { return imax(height(w) / L(w)->lh, 1); }        /* of a column */
 static int cols(struct wnd *w) { return imax(width(w) / L(w)->colw, 1); }       /* whole ones seen */
 static int all_cols(struct wnd *w) { return (L(w)->n + rows(w) - 1) / rows(w); }
@@ -402,7 +402,7 @@ static void whole_items(struct wnd *w)
         return;
     int over = (height(w) + (w->style & WS_HSCROLL ? GetSystemMetrics(SM_CYHSCROLL) : 0)) % l->lh;
     if (over)
-        set_size(w->h, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top - over);
+        set_size(w->h, rc_w(&w->wr), rc_h(&w->wr) - over);
 }
 
 static void scroll(struct wnd *w, int bar, int code, int pos)

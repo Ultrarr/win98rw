@@ -103,6 +103,8 @@ struct wnd {
  * is no tool window, or any with WS_EX_APPWINDOW (Windows 98 SE, TASKPROBE) */
 #define SHELL_TOP(w) ((w)->parent == desktop && (((w)->exstyle & WS_EX_APPWINDOW) || \
                       (!(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))))
+static inline int rc_w(const RECT *r) { return r->right - r->left; }
+static inline int rc_h(const RECT *r) { return r->bottom - r->top; }
 extern struct wnd *desktop;
 struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
@@ -158,6 +160,8 @@ struct wnd *window_at(int x, int y);
 struct wnd *window_hit(int x, int y, int foreign, int *hit);
 extern struct wnd *active_w, *focus_w, *capture_w;
 
+/* SetLastError, and FALSE for the caller to return */
+int fail(DWORD error);
 LPCSTR res_name(LPCWSTR name, char *b, int size);       /* res.c: a resource's name in ANSI */
 /* A string of our own, freed with mem_free */
 char *str_dup(const char *s);
@@ -376,6 +380,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* combo.c */
 /* what the controls share (ctl.c) */
+struct wnd *root_of(struct wnd *w);             /* the top-level window it is in, or itself; NULL: NULL */
 struct wnd *ctl_parent(struct wnd *w);          /* NULL: none but the desktop */
 struct wnd *ctl_owner(struct wnd *w);           /* who hears of it: the parent, or a pop-up's owner */
 LRESULT ctl_send(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);  /* to that one; 0 if there is none */

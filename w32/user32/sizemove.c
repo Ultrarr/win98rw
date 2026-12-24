@@ -60,7 +60,7 @@ static void outline(const RECT *r, int b)
 {
     HDC dc = GetDC(NULL);
     HGDIOBJ o = SelectObject(dc, halftone());
-    int cx = r->right - r->left, cy = r->bottom - r->top;
+    int cx = rc_w(r), cy = rc_h(r);
     b = imin(b, imin(cx, cy) / 2);
     PatBlt(dc, r->left, r->top, cx, b, PATINVERT);
     PatBlt(dc, r->left, r->bottom - b, cx, b, PATINVERT);
@@ -245,7 +245,7 @@ void size_move(struct wnd *w, WPARAM wp, LPARAM lp)
             continue;
         if (full) {
             if (!EqualRect(&r, &w->wr)) {
-                SetWindowPos(h, NULL, r.left - pr.left, r.top - pr.top, r.right - r.left, r.bottom - r.top,
+                SetWindowPos(h, NULL, r.left - pr.left, r.top - pr.top, rc_w(&r), rc_h(&r),
                              SWP_NOZORDER | SWP_NOACTIVATE | (sizing ? 0 : SWP_NOSIZE));
                 process_paints();
             }
@@ -264,7 +264,7 @@ void size_move(struct wnd *w, WPARAM wp, LPARAM lp)
     if (W(h)) {
         RECT to = cancel ? start : (drawn ? shown : w->wr);
         if (!EqualRect(&to, &w->wr))
-            SetWindowPos(h, NULL, to.left - pr.left, to.top - pr.top, to.right - to.left, to.bottom - to.top,
+            SetWindowPos(h, NULL, to.left - pr.left, to.top - pr.top, rc_w(&to), rc_h(&to),
                          SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (capture_w == w)
