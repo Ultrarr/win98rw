@@ -11,6 +11,7 @@
 #define _OLEAUT32_
 #include "../lib/mini.h"
 #include <oleauto.h>
+#include "../lib/guidstr.h"
 
 typedef int s32;
 
@@ -38,49 +39,38 @@ struct tinfo {
     int index;
 };
 
-static int rd(const struct tlib *l, u32 off, s32 *v)
-{
-    if (off > l->len || l->len - off < 4)
-        return 0;
-    memcpy(v, l->data + off, 4);
-    return 1;
-}
+static u32 le32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static u32 le16(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8; }
 
+/* the 32-bit value at off; -1: past the end */
 static s32 rdi(const struct tlib *l, u32 off)
 {
-    s32 v = -1;
-    rd(l, off, &v);
-    return v;
+    return off > l->len || l->len - off < 4 ? -1 : (s32)le32(l->data + off);
+}
+
+/* n characters of the file at p, if they end by end */
+static BSTR chars_at(const u8 *p, u32 n, const u8 *end)
+{
+    if ((u32)(end - p) < n)
+        return NULL;
+    BSTR b = SysAllocStringLen(NULL, n);
+    if (b)
+        b[MultiByteToWideChar(CP_ACP, 0, (const char *)p, (int)n, b, (int)n)] = 0;
+    return b;
 }
 
 /* a name from the name table: an 8-bit length at +8, the characters at +12 */
 static BSTR name_at(const struct tlib *l, s32 off)
 {
-    if (off < 0 || (u32)off + 12 > l->name_len)
-        return NULL;
-    const u8 *p = l->data + l->name_tab + off;
-    u32 n = p[8];
-    if ((u32)off + 12 + n > l->name_len)
-        return NULL;
-    BSTR b = SysAllocStringLen(NULL, n);
-    if (b)
-        b[MultiByteToWideChar(CP_ACP, 0, (const char *)p + 12, (int)n, b, (int)n)] = 0;
-    return b;
+    const u8 *t = l->data + l->name_tab, *p = t + off;
+    return off < 0 || (u32)off + 12 > l->name_len ? NULL : chars_at(p + 12, p[8], t + l->name_len);
 }
 
 /* a string from the string table: a 16-bit length, the characters */
 static BSTR string_at(const struct tlib *l, s32 off)
 {
-    if (off < 0 || (u32)off + 2 > l->str_len)
-        return NULL;
-    const u8 *p = l->data + l->str_tab + off;
-    u32 n = (u32)p[0] | (u32)p[1] << 8;
-    if ((u32)off + 2 + n > l->str_len)
-        return NULL;
-    BSTR b = SysAllocStringLen(NULL, n);
-    if (b)
-        b[MultiByteToWideChar(CP_ACP, 0, (const char *)p + 2, (int)n, b, (int)n)] = 0;
-    return b;
+    const u8 *t = l->data + l->str_tab, *p = t + off;
+    return off < 0 || (u32)off + 2 > l->str_len ? NULL : chars_at(p + 2, le16(p), t + l->str_len);
 }
 
 static int guid_at(const struct tlib *l, s32 off, GUID *g)
@@ -133,18 +123,19 @@ static int parse(struct tlib *l)
 
 #define TINFO(p) ((struct tinfo *)(p))
 
-static HRESULT WINAPI ti_qi(ITypeInfo *t, REFIID iid, void **out)
+/* QueryInterface of an object that is IUnknown and {n-0000-0000-C000-000000000046} */
+static HRESULT qi(IUnknown *t, u32 n, REFIID iid, void **out)
 {
     static const GUID unk = { 0, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-    static const GUID iti = { 0x00020401, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-    if (!memcmp(iid, &unk, 16) || !memcmp(iid, &iti, 16)) {
-        *out = t;
-        t->lpVtbl->AddRef(t);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    int mine = (iid->Data1 == 0 || iid->Data1 == n) && !memcmp(&iid->Data2, &unk.Data2, 12);
+    *out = mine ? t : NULL;
+    if (!mine)
+        return E_NOINTERFACE;
+    t->lpVtbl->AddRef(t);
+    return S_OK;
 }
+
+static HRESULT WINAPI ti_qi(ITypeInfo *t, REFIID iid, void **out) { return qi((IUnknown *)t, 0x00020401, iid, out); }
 
 static ULONG WINAPI ti_addref(ITypeInfo *t) { return (ULONG)InterlockedIncrement(&TINFO(t)->ref); }
 
@@ -188,7 +179,7 @@ static HRESULT WINAPI ti_typeattr(ITypeInfo *t, TYPEATTR **out)
     return S_OK;
 }
 
-static void WINAPI ti_reltypeattr(ITypeInfo *t, TYPEATTR *a) { (void)t; HeapFree(heap(), 0, a); }
+static void WINAPI ti_reltypeattr(ITypeInfo *t, TYPEATTR *a) { HeapFree(heap(), 0, a); }
 
 static HRESULT WINAPI tl_doc(ITypeLib *t, INT index, BSTR *name, BSTR *doc, DWORD *ctx, BSTR *file);
 
@@ -241,18 +232,7 @@ static ITypeInfoVtbl ti_vtbl = {
 
 #define TLIB(p) ((struct tlib *)(p))
 
-static HRESULT WINAPI tl_qi(ITypeLib *t, REFIID iid, void **out)
-{
-    static const GUID unk = { 0, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-    static const GUID itl = { 0x00020402, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-    if (!memcmp(iid, &unk, 16) || !memcmp(iid, &itl, 16)) {
-        *out = t;
-        t->lpVtbl->AddRef(t);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
+static HRESULT WINAPI tl_qi(ITypeLib *t, REFIID iid, void **out) { return qi((IUnknown *)t, 0x00020402, iid, out); }
 
 static ULONG WINAPI tl_addref(ITypeLib *t) { return (ULONG)InterlockedIncrement(&TLIB(t)->ref); }
 
@@ -343,7 +323,7 @@ static HRESULT WINAPI tl_libattr(ITypeLib *t, TLIBATTR **out)
     return S_OK;
 }
 
-static void WINAPI tl_rellibattr(ITypeLib *t, TLIBATTR *a) { (void)t; HeapFree(heap(), 0, a); }
+static void WINAPI tl_rellibattr(ITypeLib *t, TLIBATTR *a) { HeapFree(heap(), 0, a); }
 
 /* index -1: the library itself */
 static HRESULT WINAPI tl_doc(ITypeLib *t, INT index, BSTR *name, BSTR *doc, DWORD *ctx, BSTR *file)
@@ -396,8 +376,6 @@ static u8 *read_all(const char *path, u32 *len)
     return p;
 }
 
-static u32 le32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
-static u32 le16(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8; }
 
 /* the TYPELIB resource number idx of a PE file's bytes: its offset and
  * size in the file, 0 if there is none */
@@ -486,6 +464,21 @@ static int wtoa(LPCOLESTR w, char *a, int n)
     return r > 0;
 }
 
+/* of "file\n", resource number n of file, only the file is left: n; -1: no such path */
+static int cut_number(char *path)
+{
+    char *b = path + strlen(path), *e = b;
+    while (b > path && b[-1] >= '0' && b[-1] <= '9')
+        b--;
+    if (b <= path + 1 || b[-1] != '\\' || b == e)
+        return -1;
+    u32 v = 0;
+    for (char *q = b; *q; q++)
+        v = v * 10 + (u32)(*q - '0');
+    b[-1] = 0;
+    return (int)(v & 0x7FFFFFFF);
+}
+
 static HRESULT load(LPCOLESTR file, ITypeLib **out, char *full, int fullcap)
 {
     char path[MAX_PATH], found[MAX_PATH];
@@ -496,17 +489,9 @@ static HRESULT load(LPCOLESTR file, ITypeLib **out, char *full, int fullcap)
     if (!file || !wtoa(file, path, sizeof path))
         return E_INVALIDARG;
     if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
-        /* "file\n": resource number n */
-        char *b = path + strlen(path);
-        while (b > path && b[-1] >= '0' && b[-1] <= '9')
-            b--;
-        if (b > path + 1 && b[-1] == '\\' && *b) {
-            u32 v = 0;
-            for (char *q = b; *q; q++)
-                v = v * 10 + (u32)(*q - '0');
-            idx = v;
-            b[-1] = 0;
-        }
+        int n = cut_number(path);
+        if (n >= 0)
+            idx = (u32)n;
     }
     char *fp;
     if (!SearchPathA(NULL, path, NULL, sizeof found, found, &fp)) {
@@ -560,17 +545,11 @@ EXPORT HRESULT WINAPI LoadTypeLib(LPCOLESTR file, ITypeLib **out) { return LoadT
 
 /* ------------------------------------------------------- registry */
 
-static void guid_str(const GUID *g, char *s)
-{
-    snprintf_(s, 39, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2,
-              g->Data3, g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6],
-              g->Data4[7]);
-}
-
-static LONG set_sz(HKEY root, const char *sub, const char *name, const char *v)
+/* a string value of a key under HKEY_CLASSES_ROOT */
+static LONG set_sz(const char *sub, const char *name, const char *v)
 {
     HKEY k;
-    LONG r = RegCreateKeyExA(root, sub, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &k, NULL);
+    LONG r = RegCreateKeyExA(HKEY_CLASSES_ROOT, sub, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &k, NULL);
     if (r)
         return r;
     r = RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)v, strlen(v) + 1);
@@ -578,11 +557,11 @@ static LONG set_sz(HKEY root, const char *sub, const char *name, const char *v)
     return r;
 }
 
-static void set_w(HKEY root, const char *sub, const char *name, LPCOLESTR w)
+static void set_w(const char *sub, LPCOLESTR w)
 {
     char a[MAX_PATH * 2];
     if (w && wtoa(w, a, sizeof a))
-        set_sz(root, sub, name, a);
+        set_sz(sub, NULL, a);
 }
 
 /* Windows 9x's RegDeleteKey takes the subkeys too; ours may not */
@@ -601,12 +580,26 @@ static void delete_tree(HKEY root, const char *sub)
 static const char ps_dispatch[] = "{00020420-0000-0000-C000-000000000046}";
 static const char ps_oainterface[] = "{00020424-0000-0000-C000-000000000046}";
 
-/* the interfaces of the library that are registered: dispinterfaces
- * (dual ones too) and [oleautomation] interfaces */
-static int registered_kind(const TYPEATTR *a)
+/* Type i of the library, if it is an interface that is registered: a
+ * dispinterface (dual ones too) or an [oleautomation] interface. Its GUID
+ * as text; the proxy/stub class; NULL: it is not */
+static const char *registered(ITypeLib *t, UINT i, char *guid)
 {
-    return a->typekind == TKIND_DISPATCH ||
-           (a->typekind == TKIND_INTERFACE && (a->wTypeFlags & TYPEFLAG_FOLEAUTOMATION));
+    ITypeInfo *ti;
+    TYPEATTR *a;
+    const char *ps = NULL;
+    if (FAILED(t->lpVtbl->GetTypeInfo(t, i, &ti)))
+        return NULL;
+    if (SUCCEEDED(ti->lpVtbl->GetTypeAttr(ti, &a))) {
+        if (a->typekind == TKIND_DISPATCH)
+            ps = a->wTypeFlags & TYPEFLAG_FDUAL ? ps_oainterface : ps_dispatch;
+        else if (a->typekind == TKIND_INTERFACE && (a->wTypeFlags & TYPEFLAG_FOLEAUTOMATION))
+            ps = ps_oainterface;
+        guid_str(&a->guid, guid);
+        ti->lpVtbl->ReleaseTypeAttr(ti, a);
+    }
+    ti->lpVtbl->Release(ti);
+    return ps;
 }
 
 EXPORT HRESULT WINAPI RegisterTypeLib(ITypeLib *t, LPCOLESTR path, LPCOLESTR helpdir)
@@ -623,17 +616,17 @@ EXPORT HRESULT WINAPI RegisterTypeLib(ITypeLib *t, LPCOLESTR path, LPCOLESTR hel
     BSTR name = NULL, doc = NULL;
     t->lpVtbl->GetDocumentation(t, -1, &name, &doc, NULL, NULL);
     if (doc || name)
-        set_w(HKEY_CLASSES_ROOT, key, NULL, doc ? doc : name);
+        set_w(key, doc ? doc : name);
     SysFreeString(name);
     SysFreeString(doc);
     snprintf_(sub, sizeof sub, "%s\\%lx\\%s", key, (unsigned long)la->lcid,
               la->syskind == SYS_WIN16 ? "win16" : "win32");
-    if (!wtoa(path, v, sizeof v) || set_sz(HKEY_CLASSES_ROOT, sub, NULL, v))
+    if (!wtoa(path, v, sizeof v) || set_sz(sub, NULL, v))
         hr = E_FAIL;
     snprintf_(sub, sizeof sub, "%s\\FLAGS", key);
     char num[16];
     snprintf_(num, sizeof num, "%u", la->wLibFlags);
-    if (set_sz(HKEY_CLASSES_ROOT, sub, NULL, num))
+    if (set_sz(sub, NULL, num))
         hr = E_FAIL;
     /* HELPDIR: as given, else (a new key) the library's directory */
     snprintf_(sub, sizeof sub, "%s\\HELPDIR", key);
@@ -646,12 +639,9 @@ EXPORT HRESULT WINAPI RegisterTypeLib(ITypeLib *t, LPCOLESTR path, LPCOLESTR hel
             have = wtoa(helpdir, hd, sizeof hd);
         else if (disp == REG_CREATED_NEW_KEY) {
             strncpy_(hd, v, sizeof hd);
+            if (GetFileAttributesA(hd) == INVALID_FILE_ATTRIBUTES)
+                cut_number(hd);
             char *b = hd + strlen(hd);
-            while (b > hd && b[-1] >= '0' && b[-1] <= '9')
-                b--;
-            if (b > hd && b[-1] == '\\' && *b && GetFileAttributesA(hd) == INVALID_FILE_ATTRIBUTES)
-                b[-1] = 0;                          /* "file\n" */
-            b = hd + strlen(hd);
             while (b > hd && b[-1] != '\\')
                 b--;
             if (b > hd)
@@ -665,35 +655,24 @@ EXPORT HRESULT WINAPI RegisterTypeLib(ITypeLib *t, LPCOLESTR path, LPCOLESTR hel
         hr = E_FAIL;
 
     UINT n = t->lpVtbl->GetTypeInfoCount(t);
+    snprintf_(num, sizeof num, "%x.%x", la->wMajorVerNum, la->wMinorVerNum);
     for (UINT i = 0; i < n; i++) {
-        ITypeInfo *ti;
-        TYPEATTR *a;
-        if (FAILED(t->lpVtbl->GetTypeInfo(t, i, &ti)))
+        char ig[40], ik[64];
+        const char *ps = registered(t, i, ig);
+        if (!ps)
             continue;
-        if (SUCCEEDED(ti->lpVtbl->GetTypeAttr(ti, &a))) {
-            if (registered_kind(a)) {
-                char ig[40], ik[64];
-                guid_str(&a->guid, ig);
-                snprintf_(ik, sizeof ik, "Interface\\%s", ig);
-                BSTR in = NULL;
-                t->lpVtbl->GetDocumentation(t, (INT)i, &in, NULL, NULL, NULL);
-                if (in)
-                    set_w(HKEY_CLASSES_ROOT, ik, NULL, in);
-                SysFreeString(in);
-                const char *ps = a->typekind == TKIND_INTERFACE || (a->wTypeFlags & TYPEFLAG_FDUAL) ? ps_oainterface
-                                                                                                  : ps_dispatch;
-                snprintf_(sub, sizeof sub, "%s\\ProxyStubClsid", ik);
-                set_sz(HKEY_CLASSES_ROOT, sub, NULL, ps);
-                snprintf_(sub, sizeof sub, "%s\\ProxyStubClsid32", ik);
-                set_sz(HKEY_CLASSES_ROOT, sub, NULL, ps);
-                snprintf_(sub, sizeof sub, "%s\\TypeLib", ik);
-                set_sz(HKEY_CLASSES_ROOT, sub, NULL, g);
-                snprintf_(num, sizeof num, "%x.%x", la->wMajorVerNum, la->wMinorVerNum);
-                set_sz(HKEY_CLASSES_ROOT, sub, "Version", num);
-            }
-            ti->lpVtbl->ReleaseTypeAttr(ti, a);
-        }
-        ti->lpVtbl->Release(ti);
+        snprintf_(ik, sizeof ik, "Interface\\%s", ig);
+        BSTR in = NULL;
+        t->lpVtbl->GetDocumentation(t, (INT)i, &in, NULL, NULL, NULL);
+        set_w(ik, in);
+        SysFreeString(in);
+        snprintf_(sub, sizeof sub, "%s\\ProxyStubClsid", ik);
+        set_sz(sub, NULL, ps);
+        snprintf_(sub, sizeof sub, "%s\\ProxyStubClsid32", ik);
+        set_sz(sub, NULL, ps);
+        snprintf_(sub, sizeof sub, "%s\\TypeLib", ik);
+        set_sz(sub, NULL, g);
+        set_sz(sub, "Version", num);
     }
     t->lpVtbl->ReleaseTLibAttr(t, la);
     return hr;
@@ -728,12 +707,12 @@ static int find_version(const char *g, WORD maj, WORD min, char *key, int cap)
     for (DWORD i = 0; !RegEnumKeyA(k, i, n, sizeof n); i++) {
         u32 a = 0, b = 0;
         char *p = n;
-        for (; *p && *p != '.'; p++)
-            a = a * 16 + (u32)(*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10);
-        if (*p != '.')
+        for (; hexval(*p) >= 0; p++)
+            a = a * 16 + (u32)hexval(*p);
+        if (*p++ != '.')
             continue;
-        for (p++; *p; p++)
-            b = b * 16 + (u32)(*p <= '9' ? *p - '0' : (*p | 0x20) - 'a' + 10);
+        for (; hexval(*p) >= 0; p++)
+            b = b * 16 + (u32)hexval(*p);
         if (a == maj && b >= min && (int)b > best)
             best = (int)b;
     }
@@ -797,24 +776,15 @@ EXPORT HRESULT WINAPI UnRegisterTypeLib(REFGUID guid, WORD maj, WORD min, LCID l
     if (SUCCEEDED(LoadRegTypeLib(guid, maj, min, lcid, &t))) {
         UINT n = t->lpVtbl->GetTypeInfoCount(t);
         for (UINT i = 0; i < n; i++) {
-            ITypeInfo *ti;
-            TYPEATTR *a;
-            if (FAILED(t->lpVtbl->GetTypeInfo(t, i, &ti)))
+            char ig[40], ik[160], lib[64];
+            LONG ln = sizeof lib;
+            if (!registered(t, i, ig))
                 continue;
-            if (SUCCEEDED(ti->lpVtbl->GetTypeAttr(ti, &a))) {
-                if (registered_kind(a)) {
-                    char ig[40], ik[160], lib[64];
-                    LONG ln = sizeof lib;
-                    guid_str(&a->guid, ig);
-                    snprintf_(ik, sizeof ik, "Interface\\%s\\TypeLib", ig);
-                    if (!RegQueryValueA(HKEY_CLASSES_ROOT, ik, lib, &ln) && !stricmp_(lib, g)) {
-                        snprintf_(ik, sizeof ik, "Interface\\%s", ig);
-                        delete_tree(HKEY_CLASSES_ROOT, ik);
-                    }
-                }
-                ti->lpVtbl->ReleaseTypeAttr(ti, a);
+            snprintf_(ik, sizeof ik, "Interface\\%s\\TypeLib", ig);
+            if (!RegQueryValueA(HKEY_CLASSES_ROOT, ik, lib, &ln) && !stricmp_(lib, g)) {
+                snprintf_(ik, sizeof ik, "Interface\\%s", ig);
+                delete_tree(HKEY_CLASSES_ROOT, ik);
             }
-            ti->lpVtbl->Release(ti);
         }
         t->lpVtbl->Release(t);
     }

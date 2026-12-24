@@ -7148,6 +7148,21 @@ MSVCRT.DLL and takes the shortest of eight calls, QEMU `-cpu pentium,mmx=on
 
 Only `memset` of 8 bytes is slower, by six instructions.
 
+### Streams of MSVCRT
+
+24 December 2026. `fread`, `fwrite` and `fputs` called `fgetc` or `fputc`
+for each character; now what fits into the stream's buffer is copied with
+one `memcpy`. The calls of the system are the same. Same method as above,
+the shortest of four runs over a file of 64 KB (`fputs`: 1,000 lines of 61
+characters, a stream in text mode); milliseconds:
+
+| Bytes per call | fwrite | fread | fputs |
+|---|---|---|---|
+| 4 | 132 → 87 | 114 → 69 | |
+| 64 | 113 → 8.1 | 94 → 6.7 | 140 → 47 |
+| 1,000 | 111 → 3.2 | 92 → 2.9 | |
+| 65,536 | 112 → 2.9 | 92 → 2.6 | |
+
 ## Games
 
 How fast games run against Windows 98 and plain FreeDOS, measured by

@@ -374,7 +374,7 @@ def our_w16():
                     continue          # declared but not implemented: missing
                 ents[int(e.group(1))] = (e.group(2), e.group(3) in ('ret_zero', 'ret_one'))
             arrays[m.group(1)] = ents
-        for m in re.finditer(r'const struct w16builtin \w+\s*=\s*\{\s*"(\w+)"\s*,\s*(\w+)', t):
+        for m in re.finditer(r'const struct w16builtin \w+\s*=\s*BUILTIN\(\s*"(\w+)"\s*,\s*(\w+)', t):
             mods[m.group(1).upper()] = arrays.get(m.group(2), {})
             if W16_DECLARED:
                 W16_UNIMPL.setdefault(m.group(1).upper(), {}).update(W16_DECLARED)

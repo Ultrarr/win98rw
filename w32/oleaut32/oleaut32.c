@@ -63,6 +63,13 @@ EXPORT INT WINAPI SysReAllocString(BSTR *old, LPCOLESTR s)
     return SysReAllocStringLen(old, s, s ? wlen(s) : 0);
 }
 
+/* a copy of s (which may be NULL) into *out */
+static HRESULT bstr_copy(BSTR s, BSTR *out)
+{
+    *out = s ? bstr_new(s, SysStringByteLen(s)) : NULL;
+    return s && !*out ? E_OUTOFMEMORY : S_OK;
+}
+
 /* ---------------------------------------------------------- VARIANT */
 
 EXPORT void WINAPI VariantInit(VARIANTARG *v) { V_VT(v) = VT_EMPTY; }
@@ -99,7 +106,7 @@ EXPORT HRESULT WINAPI VariantCopy(VARIANTARG *d, VARIANTARG *s)
         return V_ARRAY(s) ? SafeArrayCopy(V_ARRAY(s), &V_ARRAY(d)) : S_OK;
     switch (V_VT(s)) {
     case VT_BSTR:
-        if (V_BSTR(s) && !(V_BSTR(d) = SysAllocStringByteLen((LPCSTR)V_BSTR(s), SysStringByteLen(V_BSTR(s)))))
+        if (FAILED(bstr_copy(V_BSTR(s), &V_BSTR(d))))
             return V_VT(d) = VT_EMPTY, E_OUTOFMEMORY;
         break;
     case VT_UNKNOWN: case VT_DISPATCH:
@@ -415,11 +422,10 @@ EXPORT HRESULT WINAPI VariantChangeTypeEx(VARIANTARG *d, VARIANTARG *s, LCID lci
                 goto fail;
         }
     } else if (!num_of(&src, &n)) {
-        hr = V_VT(&src) == VT_NULL && vt != VT_NULL ? DISP_E_TYPEMISMATCH : DISP_E_BADVARTYPE;
-        if (vt == VT_EMPTY)
-            hr = S_OK;
-        if (FAILED(hr))
+        if (vt != VT_EMPTY) {
+            hr = V_VT(&src) == VT_NULL && vt != VT_NULL ? DISP_E_TYPEMISMATCH : DISP_E_BADVARTYPE;
             goto fail;
+        }
     }
     switch (vt) {
     case VT_EMPTY: break;
@@ -656,25 +662,28 @@ EXPORT HRESULT WINAPI SafeArrayPtrOfIndex(SAFEARRAY *a, LONG *idx, void **out)
     return S_OK;
 }
 
+/* a copy of the element at e in to, whose old bytes mean nothing */
+static HRESULT copy_element(const SAFEARRAY *a, void *to, void *e)
+{
+    if (a->fFeatures & FADF_BSTR)
+        return bstr_copy(*(BSTR *)e, to);
+    if (a->fFeatures & FADF_VARIANT) {
+        VariantInit(to);
+        return VariantCopy(to, e);
+    }
+    memcpy(to, e, a->cbElements);
+    if ((a->fFeatures & (FADF_UNKNOWN | FADF_DISPATCH)) && *(IUnknown **)to)
+        IUnknown_AddRef(*(IUnknown **)to);
+    return S_OK;
+}
+
 EXPORT HRESULT WINAPI SafeArrayGetElement(SAFEARRAY *a, LONG *idx, void *out)
 {
     void *e;
     HRESULT hr = SafeArrayPtrOfIndex(a, idx, &e);
     if (FAILED(hr))
         return hr;
-    if (a->fFeatures & FADF_BSTR) {
-        BSTR s = *(BSTR *)e;
-        *(BSTR *)out = s ? SysAllocStringByteLen((LPCSTR)s, SysStringByteLen(s)) : NULL;
-        return !s || *(BSTR *)out ? S_OK : E_OUTOFMEMORY;
-    }
-    if (a->fFeatures & FADF_VARIANT) {
-        VariantInit(out);
-        return VariantCopy(out, e);
-    }
-    memcpy(out, e, a->cbElements);
-    if ((a->fFeatures & (FADF_UNKNOWN | FADF_DISPATCH)) && *(IUnknown **)out)
-        (*(IUnknown **)out)->lpVtbl->AddRef(*(IUnknown **)out);
-    return S_OK;
+    return copy_element(a, out, e);
 }
 
 EXPORT HRESULT WINAPI SafeArrayPutElement(SAFEARRAY *a, LONG *idx, void *in)
@@ -684,10 +693,9 @@ EXPORT HRESULT WINAPI SafeArrayPutElement(SAFEARRAY *a, LONG *idx, void *in)
     if (FAILED(hr))
         return hr;
     if (a->fFeatures & FADF_BSTR) {
-        BSTR s = in;
-        BSTR c = s ? SysAllocStringByteLen((LPCSTR)s, SysStringByteLen(s)) : NULL;
-        if (s && !c)
-            return E_OUTOFMEMORY;
+        BSTR c;
+        if (FAILED(hr = bstr_copy(in, &c)))
+            return hr;
         SysFreeString(*(BSTR *)e);
         *(BSTR *)e = c;
         return S_OK;
@@ -726,19 +734,8 @@ EXPORT HRESULT WINAPI SafeArrayCopy(SAFEARRAY *s, SAFEARRAY **out)
         return hr;
     }
     ULONG n = count(s);
-    for (ULONG i = 0; i < n; i++) {
-        char *se = (char *)s->pvData + i * s->cbElements, *de = (char *)a->pvData + i * a->cbElements;
-        if (s->fFeatures & FADF_BSTR) {
-            BSTR b = *(BSTR *)se;
-            *(BSTR *)de = b ? SysAllocStringByteLen((LPCSTR)b, SysStringByteLen(b)) : NULL;
-        } else if (s->fFeatures & FADF_VARIANT)
-            VariantCopy((VARIANT *)de, (VARIANT *)se);
-        else {
-            memcpy(de, se, s->cbElements);
-            if ((s->fFeatures & (FADF_UNKNOWN | FADF_DISPATCH)) && *(IUnknown **)de)
-                (*(IUnknown **)de)->lpVtbl->AddRef(*(IUnknown **)de);
-        }
-    }
+    for (ULONG i = 0; i < n; i++)
+        copy_element(s, (char *)a->pvData + i * a->cbElements, (char *)s->pvData + i * s->cbElements);
     *out = a;
     return S_OK;
 }
@@ -872,7 +869,6 @@ EXPORT HRESULT WINAPI DispInvoke(void *obj, ITypeInfo *t, DISPID id, WORD flags,
 /* nothing registers a running object: there is no RegisterActiveObject */
 EXPORT HRESULT WINAPI GetActiveObject(REFCLSID c, void *reserved, IUnknown **out)
 {
-    (void)c; (void)reserved;
     if (!out)
         return E_INVALIDARG;
     *out = NULL;
@@ -1275,8 +1271,10 @@ static HRESULT err_get(struct errinfo *x, int i, BSTR *out)
     return x->text[i] && !*out ? E_OUTOFMEMORY : S_OK;
 }
 
+static ULONG err_addref(struct errinfo *x) { return (ULONG)InterlockedIncrement(&x->refs); }
+
 static HRESULT WINAPI c_qi(ICreateErrorInfo *p, REFIID r, void **o) { return err_qi(of_c(p), r, o); }
-static ULONG WINAPI c_addref(ICreateErrorInfo *p) { return (ULONG)InterlockedIncrement(&of_c(p)->refs); }
+static ULONG WINAPI c_addref(ICreateErrorInfo *p) { return err_addref(of_c(p)); }
 static ULONG WINAPI c_release(ICreateErrorInfo *p) { return err_release(of_c(p)); }
 static HRESULT WINAPI c_guid(ICreateErrorInfo *p, REFGUID g) { of_c(p)->guid = *g; return S_OK; }
 static HRESULT WINAPI c_source(ICreateErrorInfo *p, LPOLESTR s) { return err_set(of_c(p), 0, s); }
@@ -1288,7 +1286,7 @@ static ICreateErrorInfoVtbl c_vtbl = {
 };
 
 static HRESULT WINAPI e_qi(IErrorInfo *p, REFIID r, void **o) { return err_qi(of_e(p), r, o); }
-static ULONG WINAPI e_addref(IErrorInfo *p) { return (ULONG)InterlockedIncrement(&of_e(p)->refs); }
+static ULONG WINAPI e_addref(IErrorInfo *p) { return err_addref(of_e(p)); }
 static ULONG WINAPI e_release(IErrorInfo *p) { return err_release(of_e(p)); }
 static HRESULT WINAPI e_guid(IErrorInfo *p, GUID *g) { return g ? *g = of_e(p)->guid, S_OK : E_INVALIDARG; }
 static HRESULT WINAPI e_source(IErrorInfo *p, BSTR *s) { return err_get(of_e(p), 0, s); }
@@ -1376,25 +1374,18 @@ EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
  * No OLE font or picture objects: their creation fails, as on a system
  * without them, and MFC falls back to plain GDI fonts. */
 
-EXPORT HRESULT WINAPI OleCreateFontIndirect(LPVOID desc, REFIID riid, LPVOID *out)
+static HRESULT not_made(LPVOID *out)
 {
     if (out)
         *out = NULL;
     return E_NOTIMPL;
 }
 
-EXPORT HRESULT WINAPI OleCreatePictureIndirect(LPVOID desc, REFIID riid, BOOL own, LPVOID *out)
-{
-    if (out)
-        *out = NULL;
-    return E_NOTIMPL;
-}
-
+EXPORT HRESULT WINAPI OleCreateFontIndirect(LPVOID desc, REFIID riid, LPVOID *out) { return not_made(out); }
+EXPORT HRESULT WINAPI OleCreatePictureIndirect(LPVOID desc, REFIID riid, BOOL own, LPVOID *out) { return not_made(out); }
 EXPORT HRESULT WINAPI OleLoadPicture(LPSTREAM s, LONG size, BOOL runmode, REFIID riid, LPVOID *out)
 {
-    if (out)
-        *out = NULL;
-    return E_NOTIMPL;
+    return not_made(out);
 }
 
 /* OLE_COLOR: an RGB, a system colour (0x80000000 | index) or a palette
@@ -1403,9 +1394,6 @@ EXPORT HRESULT WINAPI OleTranslateColor(DWORD c, HPALETTE pal, COLORREF *out)
 {
     COLORREF r;
     switch (c >> 24) {
-    case 0x00:
-        r = c;
-        break;
     case 0x01:
         if (pal) {
             PALETTEENTRY e;
@@ -1414,7 +1402,7 @@ EXPORT HRESULT WINAPI OleTranslateColor(DWORD c, HPALETTE pal, COLORREF *out)
         }
         r = c;
         break;
-    case 0x02:
+    case 0x00: case 0x02:
         r = c;
         break;
     case 0x80:

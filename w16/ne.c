@@ -35,12 +35,17 @@ static void put16_(u8 *p, u16 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 static const u8 *hdr(struct w16mod *m, u32 off) { return m->image + m->ne + off; }
 static u16 h16(struct w16mod *m, u32 off) { return rd16(hdr(m, off)); }
 
+void upcase(char *s)
+{
+    for (; *s; s++)
+        if (*s >= 'a' && *s <= 'z')
+            *s = (char)(*s - 32);
+}
+
 static void upname(char *d, const u8 *s, int n, int max)
 {
-    int i;
-    for (i = 0; i < n && i < max - 1; i++)
-        d[i] = (char)(s[i] >= 'a' && s[i] <= 'z' ? s[i] - 32 : s[i]);
-    d[i] = 0;
+    strncpy_(d, (const char *)s, (unsigned)(n < max ? n + 1 : max));
+    upcase(d);
 }
 
 /* a module by name; the calling process's own program first, since two
@@ -59,14 +64,9 @@ struct w16mod *w16_find(const char *name)
 /* the module loaded from a file of this name, with its extension */
 struct w16mod *w16_find_file(const char *file)
 {
-    for (int i = 0; i < W16_MAXMOD; i++) {
-        const char *b = w16_mods[i].path;
-        for (const char *p = b; *p; p++)
-            if (*p == '\\' || *p == '/' || *p == ':')
-                b = p + 1;
-        if (w16_mods[i].name[0] && *b && !stricmp_(b, file))
+    for (int i = 0; i < W16_MAXMOD; i++)
+        if (w16_mods[i].name[0] && !stricmp_(path_base(w16_mods[i].path), file) && *file)
             return &w16_mods[i];
-    }
     return 0;
 }
 
@@ -75,8 +75,7 @@ struct w16mod *w16_by_handle(u16 h)
     if (!h)
         return 0;
     for (int i = 0; i < W16_MAXMOD; i++)
-        if (w16_mods[i].name[0] && (w16_mods[i].hmod == h ||
-            (w16_mods[i].autods && w16_mods[i].seg[w16_mods[i].autods - 1].sel == h)))
+        if (w16_mods[i].name[0] && (w16_mods[i].hmod == h || w16_ds_of(&w16_mods[i]) == h))
             return &w16_mods[i];
     return 0;
 }
@@ -92,6 +91,12 @@ struct w16mod *w16_by_sel(u16 sel)
     return 0;
 }
 
+struct w16mod *w16_of_inst(u16 h)
+{
+    struct w16mod *m = w16_by_handle(h);
+    return m ? m : w16_by_sel(h);
+}
+
 static struct w16mod *slot(void)
 {
     for (int i = 0; i < W16_MAXMOD; i++)
@@ -101,6 +106,7 @@ static struct w16mod *slot(void)
     return 0;
 }
 
+/* a loaded module of that name, or one of ours */
 static struct w16mod *builtin_mod(const char *name)
 {
     struct w16mod *m = w16_find(name);
@@ -301,10 +307,8 @@ static int reloc_segment(struct w16mod *m, int s)
          * (same section). ATIR3.DRV has one, importing DIBENG.8. */
         if (kind == 9)
             continue;
-        if (kind == 11)
-            kind = 3;
-        else if (kind == 13)
-            kind = 5;
+        if (kind == 11 || kind == 13)
+            kind -= 8;
         /* The chain itself needs a word, even at a byte fixup. */
         u32 width = 2;
         if (kind == 3)
@@ -316,21 +320,18 @@ static int reloc_segment(struct w16mod *m, int s)
             if ((u32)off + width > sg->size)
                 break;
             u16 next = (ftype & 4) ? 0xFFFF : rd16(mem + off);
-            u32 v;
+            u32 v = (ftype & 4) ? rd16(mem + off) : 0;
             switch (kind) {
             case 0:                 /* low byte */
-                mem[off] = (u8)(((ftype & 4) ? mem[off] : 0) + OFFOF(target));
+                mem[off] = (u8)(v + OFFOF(target));
                 break;
             case 2:                 /* selector */
                 put16_(mem + off, SELOF(target) ? SELOF(target) : OFFOF(target));
                 break;
             case 3:                 /* 16:16 pointer */
-                v = (ftype & 4) ? rd16(mem + off) : 0;
-                put16_(mem + off, (u16)(OFFOF(target) + v));
                 put16_(mem + off + 2, SELOF(target));
-                break;
+                /* fall through */
             case 5:                 /* offset */
-                v = (ftype & 4) ? rd16(mem + off) : 0;
                 put16_(mem + off, (u16)(OFFOF(target) + v));
                 break;
             default:
@@ -348,9 +349,9 @@ static int reloc_segment(struct w16mod *m, int s)
  * PUSH DS / POP AX / NOP get MOV AX,<automatic data segment> */
 static void patch_prologues(struct w16mod *m)
 {
-    if (!m->autods)
+    u16 ds = w16_ds_of(m);
+    if (!ds)
         return;
-    u16 ds = m->seg[m->autods - 1].sel;
     for (u16 ord = 1; ord < 0x1000; ord++) {
         u16 segno, off;
         u8 fl;
@@ -376,25 +377,16 @@ static void patch_prologues(struct w16mod *m)
 
 static int seq(const u8 *p, const char *s)
 {
-    int n = p[0];
-    if ((int)strlen(s) != n)
-        return 0;
-    for (int i = 0; i < n; i++) {
-        char a = (char)p[1 + i], b = s[i];
-        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
-        if (b >= 'a' && b <= 'z') b = (char)(b - 32);
-        if (a != b)
-            return 0;
-    }
-    return 1;
+    char t[256];
+    strncpy_(t, (const char *)p + 1, p[0] + 1u);
+    return !stricmp_(t, s);
 }
 
 /* type and name: an integer id (selector 0) or a string ("#n" too) */
-static int rmatch(struct w16mod *m, const u8 *tab, u16 id, segptr want)
+static int rmatch(const u8 *tab, u16 id, segptr want)
 {
-    if (!SELOF(want)) {
+    if (!SELOF(want))
         return id == (0x8000 | OFFOF(want));
-    }
     const char *s = w16_lin(want);
     if (s[0] == '#') {
         u16 v = 0;
@@ -402,10 +394,7 @@ static int rmatch(struct w16mod *m, const u8 *tab, u16 id, segptr want)
             v = (u16)(v * 10 + (*s - '0'));
         return id == (0x8000 | v);
     }
-    if (id & 0x8000)
-        return 0;
-    (void)m;
-    return seq(tab + id, s);
+    return !(id & 0x8000) && seq(tab + id, s);
 }
 
 int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len)
@@ -418,9 +407,9 @@ int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len)
     while (rd16(p)) {
         u16 tid = rd16(p), cnt = rd16(p + 2);
         const u8 *e = p + 8;
-        if (rmatch(m, tab, tid, type))
+        if (rmatch(tab, tid, type))
             for (u16 i = 0; i < cnt; i++, e += 12)
-                if (rmatch(m, tab, rd16(e + 6), name)) {
+                if (rmatch(tab, rd16(e + 6), name)) {
                     *off = (u32)rd16(e) << shift;
                     *len = (u32)rd16(e + 2) << shift;
                     return 1;
@@ -432,21 +421,25 @@ int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len)
 
 /* ---------------------------------------------------------------- load */
 
-static u8 *read_file(const char *path, u32 *len)
+HANDLE w16_open_read(const char *path)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+}
+
+u8 *w16_read_all(HANDLE h, u32 max, u32 *len)
+{
     if (h == INVALID_HANDLE_VALUE)
         return 0;
-    u32 n = GetFileSize(h, 0);
-    u8 *b = n <= 0xFFFFFFFFu - 16 ? mem_alloc(n + 16) : 0;
+    u32 n = *len = GetFileSize(h, 0);
+    u8 *b = n <= max ? mem_alloc_raw(n + 16) : 0;
     DWORD got = 0;
-    if (!b || !ReadFile(h, b, n, &got, 0) || got != n) {
+    if (b && (!ReadFile(h, b, n, &got, 0) || got != n)) {
         mem_free(b);
-        CloseHandle(h);
-        return 0;
+        b = 0;
     }
+    if (b)
+        memset(b + n, 0, 16);
     CloseHandle(h);
-    *len = n;
     return b;
 }
 
@@ -454,11 +447,7 @@ static u8 *read_file(const char *path, u32 *len)
 static void dirof(char *d, const char *path, int max)
 {
     strncpy_(d, path, (unsigned)max);
-    int cut = 0;
-    for (int i = 0; d[i]; i++)
-        if (d[i] == '\\' || d[i] == '/' || d[i] == ':')
-            cut = i + 1;
-    d[cut] = 0;
+    *(char *)path_base(d) = 0;
 }
 
 /* Last lookup for a bare DLL name, shared with KERNEL.LoadLibrary. */
@@ -478,22 +467,19 @@ struct w16mod *w16_load_system(const char *name)
 
 static struct w16mod *load_import(const char *name, const char *dir)
 {
-    struct w16mod *m = w16_find(name);
+    struct w16mod *m = builtin_mod(name);     /* loaded or ours */
     if (m)
         return m;
-    if (w16_builtin(name))
-        return builtin_mod(name);
     char path[160];
-    snprintf_(path, sizeof path, "%s%s.DLL", dir, name);
-    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
-        return w16_load(path);
-    snprintf_(path, sizeof path, "%s%s.DRV", dir, name);
-    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
-        return w16_load(path);
+    static const char *const ext[] = { "DLL", "DRV" };
+    for (int i = 0; i < 2; i++) {
+        snprintf_(path, sizeof path, "%s%s.%s", dir, name, ext[i]);
+        if (w16_exists(path))
+            return w16_load(path);
+    }
     /* The NE module table supplies a name without an extension. */
-    for (const char *p = name; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            return 0;
+    if (path_base(name) != name)
+        return 0;
     snprintf_(path, sizeof path, "%s.DLL", name);
     return w16_load_system(path);
 }
@@ -505,10 +491,8 @@ struct w16mod *w16_open(const char *path)
     for (const char *p = path; *p; p++)
         if (*p == '.' || *p == '\\' || *p == '/' || *p == ':')
             return w16_load(path);
-    struct w16mod *m = w16_find(path);
-    if (m)
-        return m;
-    return w16_builtin(path) ? builtin_mod(path) : w16_load(path);
+    struct w16mod *m = builtin_mod(path);
+    return m ? m : w16_load(path);
 }
 
 static void release(struct w16mod *m)
@@ -545,7 +529,7 @@ static void dll_entry(struct w16mod *m, u16 reason)
         return;
     struct w16regs r;
     memset(&r, 0, sizeof r);
-    r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+    r.ds = w16_ds_of(m);
     u16 inst = r.ds ? r.ds : m->hmod;
     u16 a[8] = { 0, reason, inst, r.ds, h16(m, NE_HEAP), 0, 0, 0 };
     w16_call(dep, &r, a, 8);
@@ -562,7 +546,7 @@ void w16_unload_dll(struct w16mod *m)
     if (wep) {
         struct w16regs r;
         memset(&r, 0, sizeof r);
-        r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+        r.ds = w16_ds_of(m);
         u16 a[1] = { 0 };
         w16_call(wep, &r, a, 1);
     }
@@ -582,7 +566,7 @@ struct w16mod *w16_load_task(const char *path) { return load(path, 1); }
 static struct w16mod *load(const char *path, int task)
 {
     u32 len = 0;
-    u8 *img = read_file(path, &len);
+    u8 *img = w16_read_all(w16_open_read(path), 0x7FFFFFFF, &len);
     if (!img || len < 0x40 || img[0] != 'M' || img[1] != 'Z') {
         w16_log("%s: not found or not an executable", path);
         mem_free(img);
@@ -714,7 +698,7 @@ static struct w16mod *load(const char *path, int task)
     if ((m->flags & NEF_DLL) && cs && cs <= m->nseg) {
         struct w16regs r;
         memset(&r, 0, sizeof r);
-        r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+        r.ds = w16_ds_of(m);
         r.edi = r.ds ? r.ds : m->hmod;
         r.ecx = h16(m, NE_HEAP);
         static const char nocmd[4];
