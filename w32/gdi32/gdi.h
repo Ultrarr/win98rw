@@ -31,6 +31,16 @@ int reg_text(const struct reg *r, HKEY root, const char *key, const char *name, 
 static inline u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
 static inline u32 rd32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 
+/* takes e out of a list */
+#define LIST_DROP(head, e) do { __typeof__(&(head)) p_ = &(head); \
+        while (*p_ && *p_ != (e)) p_ = &(*p_)->next; \
+        if (*p_) *p_ = (e)->next; } while (0)
+/* the corners of r in order */
+static inline void rc_order(RECT *r)
+{
+    rc_set(r, imin(r->left, r->right), imin(r->top, r->bottom), imax(r->left, r->right), imax(r->top, r->bottom));
+}
+
 /* a surface: the screen, a bitmap or a DIB. Pixels are bpp 1, 4, 8, 16
  * (5-5-5, or 5-6-5 with masks), 24 or 32. pal holds the colours of 1/4/8
  * bpp surfaces; the screen and screen-compatible bitmaps share the
