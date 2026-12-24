@@ -1,6 +1,6 @@
 /* DirectInput objects: DirectInputCreateA/W/Ex (DINPUT.DLL),
  * DirectInput8Create (DINPUT8.DLL), IDirectInput 1/2/7 and 8 in ANSI and
- * Unicode, device enumeration, the class factory and COM registration.
+ * Unicode, device enumeration, the classes and their registration.
  * Semantics follow the DirectX SDK documentation (DirectInput reference)
  * and Wine's dinput tests; the version rules are documented in
  * docs/directx/dinput.md. Both DLLs are built from these sources; DI8BUILD
@@ -8,13 +8,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "di.h"
-
-DEFINE_GUID(IID_IUnknown_, 0x00000000, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-DEFINE_GUID(IID_IClassFactory_, 0x00000001, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
-
-LONG di_objects;
-
-int same_guid(const GUID *a, const GUID *b) { return a && b && !memcmp(a, b, sizeof(GUID)); }
+#include "../lib/guidstr.h"
 
 void wide_from(WCHAR *d, const char *s, unsigned n)
 {
@@ -58,12 +52,14 @@ static HRESULT WINAPI d_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
+    if (!iid)
+        return E_NOINTERFACE;
     if (d->is8) {
-        if (same_guid(iid, &IID_IUnknown_) || same_guid(iid, &IID_IDirectInput8A))
+        if (is_unknown(iid) || same_guid(iid, &IID_IDirectInput8A))
             *out = &d->ia;
         else if (same_guid(iid, &IID_IDirectInput8W))
             *out = &d->iw;
-    } else if (same_guid(iid, &IID_IUnknown_)) {
+    } else if (is_unknown(iid)) {
         *out = self;
     } else if (same_guid(iid, &IID_IDirectInputA) || same_guid(iid, &IID_IDirectInput2A) ||
                same_guid(iid, &IID_IDirectInput7A)) {
@@ -86,7 +82,7 @@ static ULONG WINAPI d_release(void *self)
     LONG r = InterlockedDecrement(&d->ref);
     if (!r) {
         mem_free(d);
-        InterlockedDecrement(&di_objects);
+        com_del();
     }
     return (ULONG)r;
 }
@@ -103,7 +99,7 @@ static struct di *di_new(int is8)
     d->iw.vt = is8 ? di8_vtW : di_vtW;
     d->ia.obj = d->iw.obj = d;
     d->ref = 1;
-    InterlockedIncrement(&di_objects);
+    com_add();
     return d;
 }
 
@@ -322,7 +318,7 @@ EXPORT HRESULT WINAPI DirectInput8Create(HINSTANCE h, DWORD v, REFIID iid, LPVOI
 }
 #endif
 
-/* ======================================================= class factory */
+/* ======================================================= classes */
 
 #ifdef DI8BUILD
 #define CLS_DI CLSID_DirectInput8
@@ -334,36 +330,10 @@ EXPORT HRESULT WINAPI DirectInput8Create(HINSTANCE h, DWORD v, REFIID iid, LPVOI
 #define IS8 0
 #endif
 
-struct factory { const void *vt; int dev; };
-
-static HRESULT WINAPI f_qi(void *self, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    if (same_guid(iid, &IID_IUnknown_) || same_guid(iid, &IID_IClassFactory_)) {
-        *out = self;
-        InterlockedIncrement(&di_objects);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI f_addref(void *self) { InterlockedIncrement(&di_objects); return 2; }
-static ULONG WINAPI f_release(void *self) { InterlockedDecrement(&di_objects); return 1; }
-
 /* An object made through COM is not initialized: IDirectInput::Initialize
  * (and IDirectInputDevice::Initialize) does that. */
-static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **out)
+static HRESULT make_di(REFIID iid, void **out)
 {
-    struct factory *f = self;
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
-    if (f->dev)
-        return dev_create_uninit(IS8, iid, out);
     struct di *d = di_new(IS8);
     if (!d)
         return E_OUTOFMEMORY;
@@ -371,44 +341,15 @@ static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **o
     d_release(&d->ia);
     return r;
 }
+static HRESULT make_dev(REFIID iid, void **out) { return dev_create_uninit(IS8, iid, out); }
 
-static HRESULT WINAPI f_lock(void *self, BOOL lock)
-{
-    if (lock)
-        InterlockedIncrement(&di_objects);
-    else
-        InterlockedDecrement(&di_objects);
-    return S_OK;
-}
-
-static const void *const factory_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
-static struct factory fac_di = { factory_vt, 0 }, fac_dev = { factory_vt, 1 };
-
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID cls, REFIID iid, LPVOID *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    struct factory *f = same_guid(cls, &CLS_DI) ? &fac_di : same_guid(cls, &CLS_DEV) ? &fac_dev : NULL;
-    if (!f)
-        return CLASS_E_CLASSNOTAVAILABLE;
-    return f_qi(f, iid, out);
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return di_objects ? S_FALSE : S_OK; }
-
-/* HKCR\CLSID\{...}\InprocServer32 for our two classes */
-static void guid_text(char *b, const GUID *g)
-{
-    snprintf_(b, 40, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2,
-              g->Data3, g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6],
-              g->Data4[7]);
-}
+const struct com_class com_classes[] = { COM_CLASS(&CLS_DI, make_di), COM_CLASS(&CLS_DEV, make_dev) };
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 
 static HRESULT reg_class(const GUID *g, const char *desc, int on)
 {
-    char id[40], key[96], sub[96];
-    guid_text(id, g);
+    char id[GUID_TEXT], key[96], sub[96];
+    guid_str(g, id);
     snprintf_(key, sizeof key, "CLSID\\%s", id);
     snprintf_(sub, sizeof sub, "%s\\InprocServer32", key);
     if (!on) {

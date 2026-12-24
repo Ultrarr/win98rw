@@ -59,7 +59,7 @@ static ULONG release(struct dpobj *o)
     LONG n = InterlockedDecrement(&o->ref);
     if (!n) {
         HeapFree(GetProcessHeap(), 0, o);
-        InterlockedDecrement(&objects);
+        com_del();
     }
     return n;
 }
@@ -190,7 +190,7 @@ static struct dpobj *new_obj(const void *const *face1, const void *const *face2)
     o->face1 = face1;
     o->face2 = face2;
     o->ref = 1;
-    InterlockedIncrement(&objects);
+    com_add();
     return o;
 }
 
@@ -309,16 +309,8 @@ static HRESULT make_lobby(REFIID r, void **out)
     release(o);
     return hr;
 }
-static struct factory fac_dp = { fac_vt, make_dp }, fac_lobby = { fac_vt, make_lobby };
-
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (IsEqualGUID(c, &CLSID_DirectPlay))
-        return f_qi(&fac_dp, r, out);
-    if (IsEqualGUID(c, &CLSID_DirectPlayLobby))
-        return f_qi(&fac_lobby, r, out);
-    return CLASS_E_CLASSNOTAVAILABLE;
-}
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_DirectPlay, make_dp),
+    COM_CLASS(&CLSID_DirectPlayLobby, make_lobby),
+};
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];

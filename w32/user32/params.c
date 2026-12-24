@@ -55,7 +55,7 @@ static struct {
 
 static HKEY key_root(const char *key) { return key[0] == 'D' ? HKEY_CURRENT_CONFIG : HKEY_CURRENT_USER; }
 
-static int reg_text(const char *key, const char *name, char *b, int cap)
+static int setting_text(const char *key, const char *name, char *b, int cap)
 {
     return reg_str(key_root(key), key, name, b, (DWORD)cap) && b[0];
 }
@@ -71,7 +71,7 @@ static int number(const char *s)
 static void reg_int(const char *key, const char *name, int *v)
 {
     char b[32];
-    if (reg_text(key, name, b, sizeof b))
+    if (setting_text(key, name, b, sizeof b))
         *v = number(b);
 }
 
@@ -292,7 +292,7 @@ static void par_read(void)
                 (i < NC_FONTS ? nc_font(i) : &par.icon_font)->lfCharSet = gui.lfCharSet;
         title = par.nc.lfCaptionFont;
         char b[8];
-        par.beep = !(reg_text(SOUND_KEY, "Beep", b, sizeof b) && (b[0] | 32) == 'n');
+        par.beep = !(setting_text(SOUND_KEY, "Beep", b, sizeof b) && (b[0] | 32) == 'n');
         for (int i = 0; i < SIMPLES; i++)
             if (simples[i].name) {
                 reg_int(simples[i].key, simples[i].name, simples[i].v);
@@ -534,7 +534,7 @@ static void wallpaper_load(void)
     char b[MAX_PATH] = "";
     HMODULE a = reg_begin();
     if (a) {
-        if (!reg_text(DESKTOP_KEY, "Wallpaper", b, sizeof b))
+        if (!setting_text(DESKTOP_KEY, "Wallpaper", b, sizeof b))
             b[0] = 0;
         reg_end(a);
     }

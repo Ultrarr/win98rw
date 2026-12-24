@@ -16,6 +16,7 @@
  * are the same for every process; a capture belongs to one process.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/advreg.h"
 #include <mmddk.h>
 #include "../../common/joy.h"
 #include "../../common/vendor/drivers.h"
@@ -52,34 +53,13 @@ static void unlock(void) { InterlockedExchange(&jlock, 0); }
 
 /* ------------------------------------------------------- the registry */
 
-static LONG (WINAPI *r_open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-static LONG (WINAPI *r_query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-static LONG (WINAPI *r_close)(HKEY);
-
-static int reg_fns(void)
-{
-    /* per process: the DLL's handle and addresses may differ (they do
-     * not today, ADVAPI32 is at its base in every process) */
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    if (!a)
-        return 0;
-    r_open = (void *)GetProcAddress(a, "RegOpenKeyExA");
-    r_query = (void *)GetProcAddress(a, "RegQueryValueExA");
-    r_close = (void *)GetProcAddress(a, "RegCloseKey");
-    return r_open && r_query && r_close;
-}
+static struct reg reg;              /* found for each reading: a process may have it elsewhere */
 
 static int reg_get(const char *key, const char *val, void *out, DWORD n, DWORD want)
 {
-    HKEY k;
-    if (r_open(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &k))
-        return -1;                  /* no key */
-    DWORD type = 0, len = n;
-    LONG r = r_query(k, val, NULL, &type, out, &len);
-    r_close(k);
-    if (r)
-        return -1;                  /* no value */
-    return type == want || (want == REG_BINARY && type == REG_DWORD) ? (int)len : 0;
+    DWORD type = 0;
+    int len = reg_value(&reg, HKEY_LOCAL_MACHINE, key, val, &type, out, n);
+    return len < 0 || type == want || (want == REG_BINARY && type == REG_DWORD) ? len : 0;
 }
 
 static unsigned read_port(unsigned mask, u16 t[4], u8 *buttons);
@@ -89,7 +69,7 @@ static void load(void)
 {
     if (jd[0].loaded)
         return;
-    int regok = reg_fns();
+    int regok = reg_find(&reg);
     for (int id = 0; id < 2; id++) {
         struct jdev *j = &jd[id];
         memset(&j->c, 0, sizeof j->c);

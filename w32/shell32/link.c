@@ -14,21 +14,16 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
+#include "../lib/com.h"
 #include <stddef.h>
 
 #define G(n, a) static const GUID n = { a, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } }
-G(g_unknown, 0x00000000);
-G(g_factory, 0x00000001);
 G(g_persist_file, 0x0000010b);
 G(g_persist, 0x0000010c);
 G(g_shelllink, 0x00021401);
 G(g_link_a, 0x000214ee);
 G(g_link_w, 0x000214f9);
 #undef G
-
-static int same(REFIID a, const GUID *b) { return !memcmp(a, b, sizeof *b); }
-
-static LONG objects;
 
 struct link {
     IShellLinkA a;
@@ -84,11 +79,11 @@ static HRESULT qi(struct link *l, REFIID r, void **o)
 {
     if (!o)
         return E_POINTER;
-    if (same(r, &g_unknown) || same(r, &g_link_a))
+    if (is_unknown(r) || same_guid(r, &g_link_a))
         *o = &l->a;
-    else if (same(r, &g_link_w))
+    else if (same_guid(r, &g_link_w))
         *o = &l->w;
-    else if (same(r, &g_persist_file) || same(r, &g_persist))
+    else if (same_guid(r, &g_persist_file) || same_guid(r, &g_persist))
         *o = &l->pf;
     else {
         *o = NULL;
@@ -103,7 +98,7 @@ static ULONG release(struct link *l)
     LONG n = InterlockedDecrement(&l->refs);
     if (!n) {
         mem_free(l);
-        InterlockedDecrement(&objects);
+        com_del();
     }
     return (ULONG)n;
 }
@@ -499,27 +494,10 @@ static IPersistFileVtbl p_vt = {
     p_qi, p_addref, p_release, p_classid, p_dirty, p_load, p_save, p_completed, p_curfile,
 };
 
-/* -------------------------------------------------------- class factory */
+/* --------------------------------------------------------------- class */
 
-static HRESULT WINAPI f_qi(IClassFactory *s, REFIID r, void **o)
+static HRESULT link_new(REFIID r, void **o)
 {
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (!same(r, &g_unknown) && !same(r, &g_factory))
-        return E_NOINTERFACE;
-    *o = s;
-    return S_OK;
-}
-static ULONG WINAPI f_addref(IClassFactory *s) { return 2; }
-static ULONG WINAPI f_release(IClassFactory *s) { return 1; }
-static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
     struct link *l = mem_alloc(sizeof *l);
     if (!l)
         return E_OUTOFMEMORY;
@@ -528,30 +506,11 @@ static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID r, void
     l->pf.lpVtbl = &p_vt;
     l->refs = 1;
     l->i.show = SW_SHOWNORMAL;
-    InterlockedIncrement(&objects);
+    com_add();
     HRESULT hr = qi(l, r, o);
     release(l);
     return hr;
 }
-static HRESULT WINAPI f_lock(IClassFactory *s, BOOL lock)
-{
-    if (lock)
-        InterlockedIncrement(&objects);
-    else
-        InterlockedDecrement(&objects);
-    return S_OK;
-}
-static IClassFactoryVtbl f_vt = { f_qi, f_addref, f_release, f_create, f_lock };
-static IClassFactory factory = { &f_vt };
 
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (!same(c, &g_shelllink))
-        return CLASS_E_CLASSNOTAVAILABLE;
-    return f_qi(&factory, r, o);
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects ? S_FALSE : S_OK; }
+const struct com_class com_classes[] = { COM_CLASS(&g_shelllink, link_new) };
+const unsigned com_nclasses = 1;

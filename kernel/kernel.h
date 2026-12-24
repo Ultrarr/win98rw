@@ -19,6 +19,7 @@ void registry_client_gone(void);
 /* lib.c */
 void *memset(void *d, int c, u32 n);
 void *memcpy(void *d, const void *s, u32 n);
+int mem_same(const void *a, const void *b, u32 n);
 u32 strlen(const char *s);
 int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap);
 int snprintf(char *buf, u32 size, const char *fmt, ...);

@@ -159,14 +159,6 @@ static int identify(u32 ch, u32 sl, u16 *id)
 static u32 *prd;                    /* bus master DMA: the region table, a page of its own */
 static u32 prd_phys;
 
-static int same(const u8 *a, const u8 *b, u32 n)
-{
-    while (n--)
-        if (*a++ != *b++)
-            return 0;
-    return 1;
-}
-
 /* The bus master registers of the PCI IDE controller that decodes the
  * legacy channels (class 01h, subclass 01h, programming interface bit 7
  * "bus master", bits 0 and 2 clear: both channels in compatibility mode).
@@ -237,7 +229,7 @@ static void dma_init(void)
         if (ata_rw(i, 0, n, a, 0))  /* d->dma is 0 here: by PIO */
             continue;
         d->dma = 1;
-        if (ata_rw(i, 0, n, b, 0) || !d->dma || !same(a, b, n * 512)) {
+        if (ata_rw(i, 0, n, b, 0) || !d->dma || !mem_same(a, b, n * 512)) {
             kprintf("ata%u: a DMA read does not match: PIO\n", i);
             d->dma = 0;
         }
@@ -281,7 +273,7 @@ static int io32_check(struct ata_dev *d, const u16 *id)
         delay400(d->ctl);
         for (u32 i = 0; i < 256 && (inb(d->io + 7) & ST_DRQ); i++)
             inw(d->io);             /* what a 16-bit bus left in the drive */
-        if (!same((const u8 *)again, (const u8 *)id, sizeof again))
+        if (!mem_same((const u8 *)again, (const u8 *)id, sizeof again))
             return 0;
     }
     return 1;

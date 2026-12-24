@@ -42,6 +42,7 @@
  * program.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/advreg.h"
 #include "../lib/ahead.h"
 #include "../../common/vendor/devices.h"
 #include "../../common/vendor/drivers.h"
@@ -173,46 +174,14 @@ static struct side *side_of(const struct stream *s) { return s->in ? &in : &out;
 
 /* ------------------------------------------------------------ registry */
 
-static LONG (WINAPI *r_open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-static LONG (WINAPI *r_enum)(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPSTR, LPDWORD, PFILETIME);
-static LONG (WINAPI *r_query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-static LONG (WINAPI *r_close)(HKEY);
-
-static int reg_init(void)
-{
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    if (!a)
-        return 0;
-    r_open = (void *)GetProcAddress(a, "RegOpenKeyExA");
-    r_enum = (void *)GetProcAddress(a, "RegEnumKeyExA");
-    r_query = (void *)GetProcAddress(a, "RegQueryValueExA");
-    r_close = (void *)GetProcAddress(a, "RegCloseKey");
-    return r_open && r_enum && r_query && r_close;
-}
+static struct reg reg;
 
 static int reg_str(HKEY root, const char *key, const char *name, char *out, u32 len)
 {
-    HKEY k;
-    if (r_open(root, key, 0, KEY_READ, &k))
-        return 0;
-    DWORD type = 0, l = len - 1;
-    LONG r = r_query(k, name, NULL, &type, (LPBYTE)out, &l);
-    r_close(k);
-    if (r || type != REG_SZ)
-        return 0;
-    out[l < len ? l : len - 1] = 0;
-    return out[0] != 0;
+    return reg_text(&reg, root, key, name, out, len) && out[0];
 }
 
-static int sub(HKEY root, const char *key, DWORD i, char *out, DWORD len)
-{
-    HKEY k;
-    if (r_open(root, key, 0, KEY_READ, &k))
-        return 0;
-    LONG r = r_enum(k, i, out, &len, NULL, NULL, NULL, NULL);
-    r_close(k);
-    return r == 0;
-}
+static int sub(HKEY root, const char *key, DWORD i, char *out, DWORD len) { return reg_key(&reg, root, key, i, out, len); }
 
 /* the device node of the HKLM\Enum key (bus\device\instance) whose
  * Driver is drv and that the kernel has a node for (DRVINST's key for a
@@ -456,7 +425,7 @@ static void more_setup(void);
 void drv16_files_ahead(void)
 {
     char file[80], path[MAX_PATH];
-    if (!reg_init() || (!env_get("W98RW_DRV16", file, sizeof file) && !find_driver()))
+    if (!reg_find(&reg) || (!env_get("W98RW_DRV16", file, sizeof file) && !find_driver()))
         return;
     if (!file[0])
         strncpy_(file, n.file, sizeof file);
@@ -469,7 +438,7 @@ void drv16_files_ahead(void)
 static int drv16_probe(void)
 {
     char want[80];
-    if (!reg_init())
+    if (!reg_find(&reg))
         return 0;
     if (env_get("W98RW_DRV16", want, sizeof want)) {
         strncpy_(n.file, want, sizeof n.file);
@@ -1453,7 +1422,7 @@ static int midi_hosted(void)
         if (env_get("W98RW_SOUND", want, sizeof want) && stricmp_(want, "auto") && stricmp_(want, "native"))
             return 0;
         card.probing = 1;               /* the driver may call WINMM */
-        if (reg_init())
+        if (reg_find(&reg))
             more_setup();
         card.probing = 0;
     }

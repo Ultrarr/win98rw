@@ -2099,7 +2099,6 @@ static void s_send(struct sregs *f) { send_command((struct ior *)f->esi, f->edi)
 /* IOS_BD_Command_Complete: the request goes back up its callbacks */
 static void s_bd_complete(struct sregs *f) { complete(iop_of((struct ior *)f->esi)); }
 static void s_cf(struct sregs *f) { f->eflags |= EFL_CF; }
-static void s_nc(struct sregs *f) { f->eflags &= ~EFL_CF; }
 static void s_nop(struct sregs *f) { (void)f; }
 /* IOS_Send_Next_Command: EDI = the DCB (or its DCB_bdd) */
 static void s_send_next(struct sregs *f)
@@ -2169,7 +2168,7 @@ void ios_services(void)
         { 0x04, s_send },
         { 0x05, s_bd_complete },
         { 0x06, s_cf },             /* Synchronous_Command: "not supported, do not call" */
-        { 0x09, s_nc },             /* Exclusive_Access */
+        { 0x09, svc_ok },             /* Exclusive_Access */
         { 0x0A, s_send_next },
         { 0x0B, s_async_timeout },
         { 0x0C, s_signal },
@@ -2179,7 +2178,7 @@ void ios_services(void)
         { 0x10, s_nop },            /* PrintLog */
     };
     ios_log = vmm_flag("W98RW_IOSLOG");
-    vmm_builtin(&ios_ddb, ios_tab, NSVC, s, sizeof s / sizeof s[0]);
+    vmm_builtin(&ios_ddb, ios_tab, NSVC, s, NELEM(s));
     ios_tab[0x07] = (u32)c_register;
     ios_tab[0x08] = (u32)c_requestor;
     ios_tab[0x11] = (u32)c_deregister;

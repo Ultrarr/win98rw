@@ -33,7 +33,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
-#include "../lib/mini.h"
+#include "../lib/com.h"
 #include <ole2.h>
 #include <olectl.h>
 #include <ocidl.h>
@@ -43,8 +43,6 @@
 /* the interface and class IDs (the documented values), here instead of
  * the large uuid library */
 #define OLE(n, a) const GUID n = { a, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } }
-OLE(IID_IUnknown, 0x00000000);
-OLE(IID_IClassFactory, 0x00000001);
 OLE(IID_IPersist, 0x0000010c);
 OLE(IID_IOleObject, 0x00000112);
 OLE(IID_IOleInPlaceObject, 0x00000113);
@@ -67,12 +65,9 @@ const GUID IID_IPropertyNotifySink = { 0x9bfbbc02, 0xeff1, 0x101a, { 0x84, 0xed,
 const GUID IID_IPersistStreamInit = { 0x7fd52380, 0x4e07, 0x101b, { 0xae, 0x2d, 0x08, 0x00, 0x2b, 0x2e, 0xc7, 0x13 } };
 
 static HINSTANCE module;
-static LONG objects;                    /* live objects and factory locks */
 static const char wnd_class[] = "Shell Embedding";
 static int class_done;
 #define WM_W98RW_DONE (WM_USER + 0x101) /* our choice: the deferred events */
-
-static int same(REFIID a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
 
 /* --------------------------------------------------------------- object */
 
@@ -114,20 +109,20 @@ static HRESULT wb_qi(struct wb *w, REFIID riid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (same(riid, &IID_IUnknown) || same(riid, &IID_IDispatch) || same(riid, &IID_IWebBrowser) ||
-        same(riid, &IID_IWebBrowserApp) || same(riid, &IID_IWebBrowser2))
+    if (is_unknown(riid) || same_guid(riid, &IID_IDispatch) || same_guid(riid, &IID_IWebBrowser) ||
+        same_guid(riid, &IID_IWebBrowserApp) || same_guid(riid, &IID_IWebBrowser2))
         *out = &w->vt;
-    else if (same(riid, &IID_IOleObject))
+    else if (same_guid(riid, &IID_IOleObject))
         *out = &w->ovt;
-    else if (same(riid, &IID_IOleWindow) || same(riid, &IID_IOleInPlaceObject))
+    else if (same_guid(riid, &IID_IOleWindow) || same_guid(riid, &IID_IOleInPlaceObject))
         *out = &w->ipvt;
-    else if (same(riid, &IID_IOleInPlaceActiveObject))
+    else if (same_guid(riid, &IID_IOleInPlaceActiveObject))
         *out = &w->avt;
-    else if (same(riid, &IID_IOleControl))
+    else if (same_guid(riid, &IID_IOleControl))
         *out = &w->cvt;
-    else if (same(riid, &IID_IPersist) || same(riid, &IID_IPersistStreamInit))
+    else if (same_guid(riid, &IID_IPersist) || same_guid(riid, &IID_IPersistStreamInit))
         *out = &w->pvt;
-    else if (same(riid, &IID_IConnectionPointContainer))
+    else if (same_guid(riid, &IID_IConnectionPointContainer))
         *out = &w->cpvt;
     else
         return E_NOINTERFACE;
@@ -154,7 +149,7 @@ static ULONG wb_release(struct wb *w)
                 IUnknown_Release(w->pt[i].sink[j]);
     mem_free(w->url);
     mem_free(w);
-    InterlockedDecrement(&objects);
+    com_del();
     return 0;
 }
 
@@ -811,7 +806,7 @@ static HRESULT WINAPI cp_qi(IConnectionPoint *s, REFIID r, void **o)
     if (!o)
         return E_POINTER;
     *o = NULL;
-    if (!same(r, &IID_IUnknown) && !same(r, &IID_IConnectionPoint))
+    if (!is_unknown(r) && !same_guid(r, &IID_IConnectionPoint))
         return E_NOINTERFACE;
     *o = s;
     IConnectionPoint_AddRef(s);
@@ -889,7 +884,7 @@ static HRESULT WINAPI cc_find(IConnectionPointContainer *s, REFIID r, IConnectio
         return E_POINTER;
     *out = NULL;
     for (int i = 0; i < 3; i++)
-        if (same(r, point_iids[i])) {
+        if (same_guid(r, point_iids[i])) {
             *out = (IConnectionPoint *)&w->pt[i];
             wb_addref(w);
             return S_OK;
@@ -899,13 +894,10 @@ static HRESULT WINAPI cc_find(IConnectionPointContainer *s, REFIID r, IConnectio
 
 static IConnectionPointContainerVtbl cc_vtbl = { cc_qi, cc_addref, cc_release, cc_enum, cc_find };
 
-/* ---------------------------------------------------------- class factory */
+/* ---------------------------------------------------------------- classes */
 
-static HRESULT create(REFCLSID clsid, IUnknown *outer, REFIID riid, void **out)
+static HRESULT create(const struct com_class *c, IUnknown *outer, REFIID riid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
     if (outer)
         return CLASS_E_NOAGGREGATION;
     struct wb *w = mem_alloc(sizeof *w);
@@ -919,7 +911,7 @@ static HRESULT create(REFCLSID clsid, IUnknown *outer, REFIID riid, void **out)
     w->pvt = &p_vtbl;
     w->cpvt = &cc_vtbl;
     w->ref = 1;
-    w->clsid = *clsid;
+    w->clsid = *c->clsid;
     w->extent.cx = w->extent.cy = 2540 * 4;   /* our choice: 4 inches until the host sets it */
     w->sbar = w->mbar = w->tbar = w->abar = w->resize = w->regd = VARIANT_TRUE;
     for (int i = 0; i < 3; i++) {
@@ -927,56 +919,17 @@ static HRESULT create(REFCLSID clsid, IUnknown *outer, REFIID riid, void **out)
         w->pt[i].wb = w;
         w->pt[i].iid = point_iids[i];
     }
-    InterlockedIncrement(&objects);
+    com_add();
     HRESULT hr = wb_qi(w, riid, out);
     wb_release(w);
     return hr;
 }
 
-struct factory {
-    IClassFactoryVtbl *vt;
-    const CLSID *clsid;
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_WebBrowser, NULL, .create_in = create),
+    COM_CLASS(&CLSID_WebBrowser_V1, NULL, .create_in = create),
 };
-
-static HRESULT WINAPI f_qi(IClassFactory *s, REFIID r, void **o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    if (!same(r, &IID_IUnknown) && !same(r, &IID_IClassFactory))
-        return E_NOINTERFACE;
-    *o = s;
-    return S_OK;
-}
-static ULONG WINAPI f_addref(IClassFactory *s) { return 2; }
-static ULONG WINAPI f_release(IClassFactory *s) { return 1; }
-static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID r, void **o)
-{
-    return create(((struct factory *)s)->clsid, outer, r, o);
-}
-static HRESULT WINAPI f_lock(IClassFactory *s, BOOL lock)
-{
-    if (lock)
-        InterlockedIncrement(&objects);
-    else
-        InterlockedDecrement(&objects);
-    return S_OK;
-}
-static IClassFactoryVtbl f_vtbl = { f_qi, f_addref, f_release, f_create, f_lock };
-static struct factory factories[2] = { { &f_vtbl, &CLSID_WebBrowser }, { &f_vtbl, &CLSID_WebBrowser_V1 } };
-
-HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *o)
-{
-    if (!o)
-        return E_POINTER;
-    *o = NULL;
-    for (int i = 0; i < 2; i++)
-        if (same(c, factories[i].clsid))
-            return f_qi((IClassFactory *)&factories[i], r, o);
-    return CLASS_E_CLASSNOTAVAILABLE;
-}
-
-HRESULT WINAPI DllCanUnloadNow(void) { return objects ? S_FALSE : S_OK; }
+const unsigned com_nclasses = sizeof com_classes / sizeof com_classes[0];
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {

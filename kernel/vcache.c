@@ -368,7 +368,6 @@ static void s_swap_buffers(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-static void s_nc(struct sregs *f) { f->eflags &= ~EFL_CF; }
 static void s_zr(struct sregs *f) { f->eflags |= EFL_ZF; }
 static void s_nop(struct sregs *f) { (void)f; }
 static void s_zero(struct sregs *f) { f->eax = 0; }
@@ -438,19 +437,11 @@ static u32 c_delete_lookup(const char *name)
     return 0;
 }
 
-static int same(const u8 *a, const u8 *b, u32 n)
-{
-    while (n--)
-        if (*a++ != *b++)
-            return 0;
-    return 1;
-}
-
 static struct lent *lc_find(struct lcache *c, u32 klen, const void *key)
 {
     for (u32 i = 0; i < c->max; i++) {
         struct lent *e = &c->e[i];
-        if (e->used && e->klen == klen && same(e->key, key, klen))
+        if (e->used && e->klen == klen && mem_same(e->key, key, klen))
             return e;
     }
     return NULL;
@@ -506,10 +497,10 @@ void vcache_services(void)
         { 0, s_get_version }, { 1, s_register }, { 2, s_get_size }, { 3, s_check_avail },
         { 4, s_find_block }, { 5, s_free_block }, { 6, s_make_mru }, { 7, s_hold }, { 8, s_unhold },
         { 9, s_enum }, { 10, s_nop }, { 11, s_zr }, { 12, s_nop }, { 13, s_test_hold },
-        { 14, s_get_stats }, { 15, s_deregister }, { 16, s_nc }, { 17, s_swap_buffers },
+        { 14, s_get_stats }, { 15, s_deregister }, { 16, svc_ok }, { 17, s_swap_buffers },
         { 18, s_zero }, { 19, s_nop }, { 25, s_make_lru }, { 26, s_remove_lru }, { 27, s_make_median },
     };
-    vmm_builtin(&vcache_ddb, vc_tab, NSVC, s, sizeof s / sizeof s[0]);
+    vmm_builtin(&vcache_ddb, vc_tab, NSVC, s, NELEM(s));
     vc_tab[20] = (u32)c_create_lookup;
     vc_tab[21] = (u32)c_close_lookup;
     vc_tab[22] = (u32)c_delete_lookup;
