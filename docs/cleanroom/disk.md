@@ -415,10 +415,14 @@ APIPROBE's group `locks`, are in
   and ranges. A CD takes every lock and refuses nothing, as on SE. So does
   a drive of any other FSD: IFSMgr's lock services and the FSD's own lock
   function are not called.
-- KERNEL32 shares one handle table across processes. Closing an inherited
-  file handle leaves the parent's handle open. The child's ranges are
-  dropped even when the child keeps a duplicate of that open. See the
-  [combined check](../testing/win32.md#inherited-handle-and-duplicate).
+- KERNEL32 shares one handle table across processes, so an inherited file
+  handle is the parent's entry. A list says which processes inherited which
+  entries (`CreateProcess` with `bInheritHandles`; the handle made to be
+  inherited, or a standard one) and have not closed them. A child's close
+  takes it off the list. When the entry's owner closes it or ends, a
+  process on the list becomes the owner. The ranges go when a process has
+  neither an entry nor a place on the list for that open
+  ([check](../testing/win32.md#inherited-handle-and-duplicate)).
 
 ## 6. Sectors: INT 13h, 25h and 26h
 

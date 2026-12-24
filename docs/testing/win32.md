@@ -365,24 +365,26 @@ with a locked range (error 33) rather than its page.
 
 ### Inherited handle and duplicate
 
-[H29](../plan/win32.md#driver-and-file-lifetimes) combines two cases that
-[APIPROBE](../../tools/apiprobe/locks.c) checks separately. In
-[api.c](../../w32/kernel32/api.c), `kio_left` looks for another handle with
-the same owner and kernel open. The inherited branch of `CloseHandle`
-sends `W98RW_RANGE_LEAVE` immediately. [kfsrange.c](../../kernel/kfsrange.c)
-then removes all ranges of the child on that open, even if it still
-has a duplicate.
+Group `locks`, the lines `heir`: a program inherits a file handle, makes a
+duplicate of it, locks ten bytes at offset 700 and closes the two one after
+the other. After every step the program that started it reads those bytes
+through a separate open. On Windows 98 SE (QEMU), and in win98rw since
+[H29](../plan/win32.md#driver-and-file-lifetimes):
 
-1. On a writable FAT volume, let the child inherit the parent's handle,
-   duplicate it into the child and lock ten bytes at offset 700.
-2. Close the inherited handle. Keep the child alive while the parent
-   tries to read those bytes through a separate open. Under the
-   last-handle rule this gives error 33, zero bytes and no position change.
-3. Close the duplicate and retry the read. It should succeed. Repeat with
-   the two closes reversed, then with child exit in place of the last
-   close. Verify the parent's original handle after each run.
-4. Record the first difference from SE on the same QEMU profile.
-   The combined case has no recorded SE result yet.
+- The range stays (error 33, 0 bytes read, position unchanged) until the
+  last of the two is closed, whichever goes first and whichever of them
+  locked it. If the program ends with one of them open, it goes then.
+- The parent's own handle works afterwards and can lock the same bytes.
+- When the parent closes its handle first, the child's stays good, and so
+  does its range.
+- A second `CloseHandle` of the inherited handle fails.
+- A duplicate that the parent puts into a process that inherits nothing is
+  that process's only handle: the range goes when it is closed.
+- Handles from `_lopen` are not inherited.
+
+Ours still differs: a process can go on using the value of an inherited
+handle that it has closed while another process has it open. The same is
+true of a handle that it did not inherit.
 
 ## Less common exports of USER32
 

@@ -275,7 +275,7 @@ static struct proc *dos_window(const char *prog, const char *args, const STARTUP
         line[13 + pl] = ' ';
         strcpy_(line + 14 + pl, args);
     }
-    return proc_spawn(dp, line, procs[0].env, si);
+    return proc_spawn(dp, line, procs[0].env, si, FALSE);
 }
 
 /* INT 21h AX=4B00h, all it needs in the transfer buffer. env: the block
@@ -547,7 +547,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
             spawn_std[2] = si->hStdError;
             spawn_std_set = 1;
         }
-        child = proc_spawn(path, line, env, si);
+        child = proc_spawn(path, line, env, si, inherit);
         if (child && si->lpTitle && ((flags & CREATE_NEW_CONSOLE) || cur_is_gui()))
             child->con_title = 1;
         klog("CreateProcess: %s -> %s\n", line, child ? "started" : "failed");
@@ -589,7 +589,7 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
             strcpy_(line + strlen(line), path);
             strcpy_(line + strlen(line), tail[0] ? "\" " : "\"");
             strcpy_(line + strlen(line), tail);
-            child = proc_spawn(run, line, env, si);
+            child = proc_spawn(run, line, env, si, inherit);
             ok = child != NULL;
         }
     } else {
