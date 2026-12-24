@@ -297,6 +297,14 @@ static void t_meshes(void)
 
     HR(IDirect3DRM3_CreateMeshBuilder(rm3, &mb), D3DRM_OK);
     IDirect3DRMMesh_Release(mesh_of(mb, 0));
+    /* perspective correct textures: on, but off in the older versions */
+    {
+        IDirect3DRMMeshBuilder *old = NULL;
+        CHECK(IDirect3DRMMeshBuilder3_GetPerspective(mb) == TRUE, "perspective of a new builder");
+        HR(IDirect3DRM_CreateMeshBuilder(rm, &old), D3DRM_OK);
+        CHECK(IDirect3DRMMeshBuilder_GetPerspective(old) == FALSE, "perspective of a new version 1 builder");
+        IDirect3DRMMeshBuilder_Release(old);
+    }
 
     /* a quad, a triangle with another normal and one that mixes both:
      * vertices are numbered as the faces first use them, one for each pair
@@ -590,6 +598,7 @@ static IDirect3DRMMesh *square_mesh(float s, float z, float r, float g, float b)
         v[i].normal = vec(0, 0, -1);
         v[i].tu = i >= 2;
         v[i].tv = i == 0 || i == 3;
+        v[i].color = 0x102030;
     }
     HR(IDirect3DRM3_CreateMesh(rm3, &mesh), D3DRM_OK);
     HR(IDirect3DRMMesh_AddGroup(mesh, 4, 1, 4, face, &id), D3DRM_OK);
@@ -710,38 +719,156 @@ static void t_scene(IDirect3DRMLight *sun, IDirect3DRMLight *amb)
     IDirect3DRMMeshBuilder3_Release(m);
 }
 
-/* the red square as a mesh, not a builder, and picks by bounding boxes */
+/* one object behind both interfaces? */
+static BOOL same(void *a, void *b)
+{
+    IUnknown *ua = NULL, *ub = NULL;
+    if (!a || !b || FAILED(IUnknown_QueryInterface((IUnknown *)a, &IID_IUnknown, (void **)&ua))
+        || FAILED(IUnknown_QueryInterface((IUnknown *)b, &IID_IUnknown, (void **)&ub)))
+        return FALSE;
+    IUnknown_Release(ua);
+    IUnknown_Release(ub);
+    return ua == ub;
+}
+
+/* one entry of what a ray found: which visual, face and group, and how far
+ * along z */
+static void ray_hit(IDirect3DRMPicked2Array *a, DWORD i, void *visual, int face, int group, float z, const char *what)
+{
+    IDirect3DRMVisual *v = NULL;
+    D3DRMPICKDESC2 d;
+    memset(&d, 0, sizeof d);
+    HR(IDirect3DRMPicked2Array_GetPick(a, i, &v, NULL, &d), D3DRM_OK);
+    CHECK(same(v, visual), "%s: visual %d", what, (int)i);
+    CHECK((int)d.ulFaceIdx == face && d.lGroupIdx == group && close_to(d.vPosition.z, z), "%s %d: face %d group %d z %d",
+          what, (int)i, (int)d.ulFaceIdx, (int)d.lGroupIdx, k(d.vPosition.z));
+    if (v)
+        IUnknown_Release((IUnknown *)v);
+}
+
+static IDirect3DRMPicked2Array *ray_from(IDirect3DRMFrame3 *ref, D3DVECTOR from, float dz, DWORD flags, int hits,
+                                         const char *what)
+{
+    IDirect3DRMPicked2Array *a = NULL;
+    D3DRMRAY ray;
+    ray.dvPos = from;
+    ray.dvDir = vec(0, 0, dz);
+    HR(IDirect3DRMFrame3_RayPick(scene, ref, &ray, flags, &a), D3DRM_OK);
+    CHECK((int)IDirect3DRMPicked2Array_GetSize(a) == hits, "%s: %d hits, not %d", what,
+          (int)IDirect3DRMPicked2Array_GetSize(a), hits);
+    return a;
+}
+
+/* rays through the red square at z 0 and the green one at z 1. (The texture
+ * coordinates and normals are read in the left upper half of the squares:
+ * Windows 98 SE gives wrong ones in the other triangle.) */
 static void ray_picks(IDirect3DRMMeshBuilder3 *red, IDirect3DRMMeshBuilder3 *green)
 {
     static const DWORD all = D3DRMRAYPICK_INTERPOLATENORMAL | D3DRMRAYPICK_INTERPOLATEUV | D3DRMRAYPICK_INTERPOLATECOLOR;
-    IDirect3DRMPicked2Array *picks = NULL;
-    IDirect3DRMVisual *pv = NULL;
+    IDirect3DRMPicked2Array *a;
+    IDirect3DRMFrame3 *ref = NULL;
+    IDirect3DRMMeshBuilder3 *four = NULL;
     IDirect3DRMMesh *mesh = square_mesh(1, 0, 1, 0, 0);
+    D3DVECTOR from = vec(-0.5f, 0.25f, -10);
     D3DRMPICKDESC2 pd;
     D3DRMRAY ray;
 
+    a = ray_from(NULL, from, 1, all, 2, "ray");
+    ray_hit(a, 0, red, 0, 0, 0, "ray");
+    ray_hit(a, 1, green, 0, 0, 1, "ray");
+    HR(IDirect3DRMPicked2Array_GetPick(a, 0, NULL, NULL, &pd), D3DRM_OK);
+    VEC_IS(pd.vPosition, -0.5f, 0.25f, 0, "ray pick position");
+    VEC_IS(pd.dvNormal, 0, 0, -1, "ray pick normal");
+    CHECK(close_to(pd.tu, 0.25f) && close_to(pd.tv, 0.375f), "ray pick uv %d %d", k(pd.tu), k(pd.tv));
+    /* the colour of the vertices, not of the builder */
+    CHECK(pd.dcColor == 0xFFFFFFFF, "ray pick colour %x", (unsigned)pd.dcColor);
+    IDirect3DRMPicked2Array_Release(a);
+    a = ray_from(NULL, from, 1, D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES, 2, "nearest only");
+    IDirect3DRMPicked2Array_Release(a);
+    a = ray_from(NULL, vec(-1.5f, 0, -10), 1, 0, 1, "ray beside the red square");
+    ray_hit(a, 0, green, 0, 0, 1, "ray beside the red square");
+    IDirect3DRMPicked2Array_Release(a);
+    a = ray_from(NULL, vec(-0.5f, 0.25f, 0.5f), 1, 0, 1, "ray from between");
+    IDirect3DRMPicked2Array_Release(a);
+    a = ray_from(NULL, vec(0, 0, 10), 1, 0, 0, "ray pointing away");
+    IDirect3DRMPicked2Array_Release(a);
+    a = ray_from(NULL, vec(-0.5f, 0.25f, 10), -1, 0, 0, "ray at the backs");
+    IDirect3DRMPicked2Array_Release(a);
+    /* boxes: only the distance, in z */
+    a = ray_from(NULL, from, 1, all | D3DRMRAYPICK_ONLYBOUNDINGBOXES, 2, "boxes");
+    ray_hit(a, 0, red, 0, 0, 10, "boxes");
+    ray_hit(a, 1, green, 0, 0, 11, "boxes");
+    HR(IDirect3DRMPicked2Array_GetPick(a, 0, NULL, NULL, &pd), D3DRM_OK);
+    CHECK(pd.vPosition.x == 0 && pd.vPosition.y == 0 && pd.dvNormal.z == 0 && pd.dcColor == 0, "nothing else of a box");
+    IDirect3DRMPicked2Array_Release(a);
+    /* a ray given in a frame half a unit up starts half a unit lower; after
+     * drawing, since Windows 98 SE may use the frame's last place until then */
+    HR(IDirect3DRM3_CreateFrame(rm3, scene, &ref), D3DRM_OK);
+    HR(IDirect3DRMFrame3_SetPosition(ref, scene, 0, 0.5f, 4), D3DRM_OK);
+    draw();
+    a = ray_from(ref, from, 1, 0, 2, "ray in a frame");
+    HR(IDirect3DRMPicked2Array_GetPick(a, 0, NULL, NULL, &pd), D3DRM_OK);
+    VEC_IS(pd.vPosition, -0.5f, -0.25f, 0, "position of a ray in a frame");
+    IDirect3DRMPicked2Array_Release(a);
+    HR(IDirect3DRMFrame3_DeleteChild(scene, ref), D3DRM_OK);
+    IDirect3DRMFrame3_Release(ref);
+    ray.dvPos = from;
+    ray.dvDir = vec(0, 0, 1);
+    HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, 0, NULL), E_INVALIDARG);
+
+    /* the red square as a mesh: the colour of its vertices */
     hide(red);
     HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)mesh), D3DRM_OK);
-    ray.dvPos = vec(0.5f, 0.5f, -10);
-    ray.dvDir = vec(0, 0, 1);
-    for (int boxes = 0; boxes < 2; boxes++) {
-        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, all | (boxes ? D3DRMRAYPICK_ONLYBOUNDINGBOXES : 0), &picks), D3DRM_OK);
-        CHECK(IDirect3DRMPicked2Array_GetSize(picks) == 2, "picks with a mesh: %d", (int)IDirect3DRMPicked2Array_GetSize(picks));
-        HR(IDirect3DRMPicked2Array_GetPick(picks, 0, &pv, NULL, &pd), D3DRM_OK);
-        CHECK((void *)pv == (void *)mesh && pd.lGroupIdx == 0 && pd.ulFaceIdx == 0, "the mesh first: group %d", (int)pd.lGroupIdx);
-        CHECK((pd.dcColor & 0xFFFFFF) == 0xFF0000, "colour of the mesh: %x", (unsigned)pd.dcColor);
-        VEC_IS(pd.vPosition, 0.5f, 0.5f, 0, "mesh pick position");
-        VEC_IS(pd.dvNormal, 0, 0, boxes ? 0 : -1, "mesh pick normal");
-        CHECK(close_to(pd.tu, boxes ? 0 : 0.75f) && close_to(pd.tv, boxes ? 0 : 0.25f), "mesh pick uv %d %d", k(pd.tu), k(pd.tv));
-        IUnknown_Release((IUnknown *)pv);
-        HR(IDirect3DRMPicked2Array_GetPick(picks, 1, &pv, NULL, &pd), D3DRM_OK);
-        CHECK((void *)pv == (void *)green && pd.lGroupIdx == -1 && close_to(pd.vPosition.z, 1), "then the green square");
-        IUnknown_Release((IUnknown *)pv);
-        IDirect3DRMPicked2Array_Release(picks);
-    }
+    a = ray_from(NULL, from, 1, all, 2, "ray at a mesh");
+    ray_hit(a, 0, mesh, 0, 0, 0, "ray at a mesh");
+    ray_hit(a, 1, green, 0, 0, 1, "ray at a mesh");
+    HR(IDirect3DRMPicked2Array_GetPick(a, 0, NULL, NULL, &pd), D3DRM_OK);
+    CHECK(close_to(pd.tu, 0.25f) && close_to(pd.tv, 0.375f), "mesh pick uv %d %d", k(pd.tu), k(pd.tv));
+    CHECK(((pd.dcColor + 0x020202) & 0xF8F8F8) == 0x102030, "mesh pick colour %x", (unsigned)pd.dcColor);
+    IDirect3DRMPicked2Array_Release(a);
     HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)mesh), D3DRM_OK);
     IDirect3DRMMesh_Release(mesh);
+
+    /* a builder of two faces towards the camera and one away: an entry for
+     * each face hit, the nearest first; its normals become unit ones */
+    {
+        D3DVECTOR v[12], n[2] = { vec(0, 0, -3), vec(0, 0, 3) }, g;
+        DWORD f[] = { 4, 0, 0, 1, 0, 2, 0, 3, 0, 4, 4, 0, 5, 0, 6, 0, 7, 0, 4, 11, 1, 10, 1, 9, 1, 8, 1, 0 };
+        for (int i = 0; i < 12; i++)
+            v[i] = vec(i % 4 < 2 ? -1 : 1, i % 4 == 1 || i % 4 == 2 ? 1 : -1, (float)(i < 4 ? 1 : i < 8 ? 0 : -1));
+        HR(IDirect3DRM3_CreateMeshBuilder(rm3, &four), D3DRM_OK);
+        HR(IDirect3DRMMeshBuilder3_AddFaces(four, 12, v, 2, n, f, NULL), D3DRM_OK);
+        HR(IDirect3DRMMeshBuilder3_GetNormal(four, 0, &g), D3DRM_OK);
+        VEC_IS(g, 0, 0, -1, "a normal from AddFaces");
+        hide(green);
+        show(four);
+        a = ray_from(NULL, from, 1, 0, 2, "ray through faces");
+        ray_hit(a, 0, four, 1, 0, 0, "ray through faces");
+        ray_hit(a, 1, four, 0, 0, 1, "ray through faces");
+        IDirect3DRMPicked2Array_Release(a);
+        a = ray_from(NULL, vec(-0.5f, 0.25f, 10), -1, 0, 1, "ray from behind");
+        ray_hit(a, 0, four, 2, 0, -1, "ray from behind");
+        IDirect3DRMPicked2Array_Release(a);
+        hide(four);
+        IDirect3DRMMeshBuilder3_Release(four);
+        show(green);
+    }
     show(red);
+}
+
+/* a pixel of a shadow on the white wall: how light it is left */
+static void shadow_is(IUnknown *visual, IDirect3DRMLight *light, float normal, DWORD options, int left, const char *what)
+{
+    IDirect3DRMShadow2 *sh = NULL;
+    HR(IDirect3DRM3_CreateShadow(rm3, visual, light, 0, 0, 1, 0, 0, normal, &sh), D3DRM_OK);
+    HR(IDirect3DRMShadow2_SetOptions(sh, options), D3DRM_OK);
+    HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)sh), D3DRM_OK);
+    draw();
+    PX_IS(85, 64, left, left, left, 24, what);
+    PX_IS(64 + 34, 64, 255, 255, 255, 16, "wall beside the shadow");
+    PX_IS(43, 64, 255, 255, 255, 16, "wall on the other side");
+    HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)sh), D3DRM_OK);
+    IDirect3DRMShadow2_Release(sh);
 }
 
 static void t_pictures(void)
@@ -755,7 +882,7 @@ static void t_pictures(void)
     HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     target = mk_target();
-    HR(IDirect3DRM3_CreateDeviceFromSurface(rm3, NULL, dd, target, 0, &dev), D3DRM_OK);
+    HR(IDirect3DRM3_CreateDeviceFromSurface(rm3, (GUID *)&IID_IDirect3DRGBDevice, dd, target, 0, &dev), D3DRM_OK);
     CHECK(IDirect3DRMDevice3_GetWidth(dev) == W && IDirect3DRMDevice3_GetHeight(dev) == H, "device size");
 
     HR(IDirect3DRM3_CreateFrame(rm3, NULL, &scene), D3DRM_OK);
@@ -809,24 +936,21 @@ static void t_pictures(void)
      * green one at the side; nothing in the corner */
     {
         IDirect3DRMPickedArray *picks = NULL;
-        IDirect3DRMPicked2Array *picks2 = NULL;
         IDirect3DRMVisual *pv = NULL;
         IDirect3DRMFrameArray *path = NULL;
         IDirect3DRMFrame *pf = NULL;
         IDirect3DRMFrame3 *pf3 = NULL;
         D3DRMPICKDESC pd;
-        D3DRMPICKDESC2 pd2;
-        D3DRMRAY ray;
 
         HR(IDirect3DRMViewport2_Pick(vp, 64, 64, &picks), D3DRM_OK);
         CHECK(IDirect3DRMPickedArray_GetSize(picks) == 2, "picked at the centre: %d",
               (int)IDirect3DRMPickedArray_GetSize(picks));
         HR(IDirect3DRMPickedArray_GetPick(picks, 0, &pv, &path, &pd), D3DRM_OK);
-        CHECK((void *)pv == (void *)red, "nearest pick is the red square");
-        CHECK(pd.lGroupIdx == -1 && pd.ulFaceIdx == 0, "pick face %d group %d", (int)pd.ulFaceIdx,
+        CHECK(same(pv, red), "nearest pick is the red square");
+        CHECK(pd.lGroupIdx == 0 && pd.ulFaceIdx == 0, "pick face %d group %d", (int)pd.ulFaceIdx,
               (int)pd.lGroupIdx);
-        /* the pixel's centre: half a pixel (0.02 units) right and down */
-        CHECK(fabsf_(pd.vPosition.x) < 0.05f && fabsf_(pd.vPosition.y) < 0.05f && close_to(pd.vPosition.z, 0),
+        /* the pixel asked for and the depth on the screen */
+        CHECK(close_to(pd.vPosition.x, 64) && close_to(pd.vPosition.y, 64) && fabsf_(pd.vPosition.z - 0.808f) < 0.01f,
               "pick position %d %d %d",
               k(pd.vPosition.x), k(pd.vPosition.y), k(pd.vPosition.z));
         CHECK(IDirect3DRMFrameArray_GetSize(path) == 2, "pick path: %d", (int)IDirect3DRMFrameArray_GetSize(path));
@@ -838,7 +962,7 @@ static void t_pictures(void)
         IDirect3DRMFrameArray_Release(path);
         IUnknown_Release((IUnknown *)pv);
         HR(IDirect3DRMPickedArray_GetPick(picks, 1, &pv, NULL, &pd), D3DRM_OK);
-        CHECK((void *)pv == (void *)green && close_to(pd.vPosition.z, 1), "second pick is the green square");
+        CHECK(same(pv, green) && fabsf_(pd.vPosition.z - 0.842f) < 0.01f, "second pick is the green square");
         IUnknown_Release((IUnknown *)pv);
         IDirect3DRMPickedArray_Release(picks);
         HR(IDirect3DRMViewport2_Pick(vp, 30, 64, &picks), D3DRM_OK);
@@ -850,35 +974,7 @@ static void t_pictures(void)
               (int)IDirect3DRMPickedArray_GetSize(picks));
         IDirect3DRMPickedArray_Release(picks);
 
-        /* a ray from the camera's side along +z, in world coordinates */
-        ray.dvPos = vec(0.5f, 0.5f, -10);
-        ray.dvDir = vec(0, 0, 1);
-        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, D3DRMRAYPICK_INTERPOLATENORMAL | D3DRMRAYPICK_INTERPOLATEUV,
-                &picks2), D3DRM_OK);
-        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 2, "ray picks: %d",
-              (int)IDirect3DRMPicked2Array_GetSize(picks2));
-        HR(IDirect3DRMPicked2Array_GetPick(picks2, 0, &pv, NULL, &pd2), D3DRM_OK);
-        CHECK((void *)pv == (void *)red, "ray hits the red square first");
-        VEC_IS(pd2.vPosition, 0.5f, 0.5f, 0, "ray pick position");
-        VEC_IS(pd2.dvNormal, 0, 0, -1, "ray pick normal");
-        CHECK(close_to(pd2.tu, 0.75f) && close_to(pd2.tv, 0.25f), "ray pick uv %d %d", k(pd2.tu), k(pd2.tv));
-        IUnknown_Release((IUnknown *)pv);
-        IDirect3DRMPicked2Array_Release(picks2);
-        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES, &picks2), D3DRM_OK);
-        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 1, "nearest ray pick only: %d",
-              (int)IDirect3DRMPicked2Array_GetSize(picks2));
-        IDirect3DRMPicked2Array_Release(picks2);
-        ray.dvPos = vec(1.5f, 0, -10);
-        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, 0, &picks2), D3DRM_OK);
-        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 1, "ray beside the red square: %d",
-              (int)IDirect3DRMPicked2Array_GetSize(picks2));
-        IDirect3DRMPicked2Array_Release(picks2);
         ray_picks(red, green);
-        ray.dvPos = vec(0, 0, 10);
-        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, 0, &picks2), D3DRM_OK);
-        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 0, "ray pointing away: %d",
-              (int)IDirect3DRMPicked2Array_GetSize(picks2));
-        IDirect3DRMPicked2Array_Release(picks2);
     }
     hide(green);
     hide(red);
@@ -979,28 +1075,25 @@ static void t_pictures(void)
         show(small);
         draw();
         PX_IS(85, 64, 255, 255, 255, 16, "wall without a shadow");
-        HR(IDirect3DRM3_CreateShadow(rm3, (IUnknown *)small, sun, 0, 0, 1, 0, 0, -1, &sh), D3DRM_OK);
-        HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)sh), D3DRM_OK);
-        draw();
-        PX_IS(85, 64, 0, 0, 0, 16, "shadow on the wall");
-        PX_IS(64 + 34, 64, 255, 255, 255, 16, "wall beside the shadow");
-        PX_IS(43, 64, 255, 255, 255, 16, "wall on the other side");
-        HR(IDirect3DRMShadow2_SetOptions(sh, D3DRMSHADOW_TRUEALPHA), D3DRM_OK);
-        draw();
-        PX_IS(85, 64, 127, 127, 127, 24, "half transparent shadow");
-        HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)sh), D3DRM_OK);
-        IDirect3DRMShadow2_Release(sh);
-        /* the shadow of a mesh */
+        /* half transparent; with TRUEALPHA a directional light must shine
+         * along the plane's normal */
+        shadow_is((IUnknown *)small, sun, -1, 0, 127, "shadow on the wall");
+        shadow_is((IUnknown *)small, sun, 1, 0, 127, "shadow, the normal turned");
+        shadow_is((IUnknown *)small, sun, 1, D3DRMSHADOW_TRUEALPHA, 127, "shadow with true alpha");
+        shadow_is((IUnknown *)small, sun, -1, D3DRMSHADOW_TRUEALPHA, 255, "no shadow with true alpha");
+        /* two faces on one another darken twice, or with TRUEALPHA once */
+        {
+            D3DVECTOR v[4] = { vec(-0.3f, -0.3f, 0), vec(-0.3f, 0.3f, 0), vec(0.3f, 0.3f, 0), vec(0.3f, -0.3f, 0) };
+            D3DVECTOR n[1] = { vec(0, 0, -1) };
+            DWORD f[] = { 4, 0, 0, 1, 0, 2, 0, 3, 0, 0 };
+            HR(IDirect3DRMMeshBuilder3_AddFaces(small, 4, v, 1, n, f, NULL), D3DRM_OK);
+            shadow_is((IUnknown *)small, sun, 1, 0, 63, "shadow of two faces");
+            shadow_is((IUnknown *)small, sun, 1, D3DRMSHADOW_TRUEALPHA, 127, "true alpha shadow of two faces");
+        }
         IDirect3DRMMesh *mesh = square_mesh(0.3f, 0, 1, 0, 0);
-        sh = NULL;
-        HR(IDirect3DRM3_CreateShadow(rm3, (IUnknown *)mesh, sun, 0, 0, 1, 0, 0, -1, &sh), D3DRM_OK);
-        HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)sh), D3DRM_OK);
-        draw();
-        PX_IS(85, 64, 0, 0, 0, 16, "shadow of a mesh");
-        PX_IS(64 + 34, 64, 255, 255, 255, 16, "wall beside the mesh's shadow");
-        HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)sh), D3DRM_OK);
-        IDirect3DRMShadow2_Release(sh);
+        shadow_is((IUnknown *)mesh, sun, -1, 0, 127, "shadow of a mesh");
         IDirect3DRMMesh_Release(mesh);
+        HR(IDirect3DRM3_CreateShadow(rm3, NULL, sun, 0, 0, 1, 0, 0, -1, &sh), E_INVALIDARG);
         HR(IDirect3DRM_CreateShadow(rm, (IDirect3DRMVisual *)small, sun, 0, 0, 1, 0, 0, -1, &sh1), D3DRM_OK);
         IUnknown_Release((IUnknown *)sh1);
         hide(small);

@@ -687,16 +687,46 @@ static struct d3drm_frame *light_frame(struct d3drm_frame *f, IDirect3DRMLight *
 struct projection
 {
     float light[4], plane[4], dot;
+    float lift;                 /* a little off the plane towards the light, against the plane's own pixels */
+    float step, end;            /* D3DRMSHADOW_TRUEALPHA: what each triangle adds to lift, until end */
 };
+
+/* the triangles of a flat batch one behind the other, so that with
+ * D3DCMP_LESS each pixel is drawn once (Windows 98 SE) */
+static void draw_once(const struct rm_ctx *ctx, struct projection *p, const struct rm_batch *b)
+{
+    D3DVERTEX v[3 * 32];
+    WORD idx[3 * 32];
+    struct rm_batch part = *b;
+    DWORD i, n = 0;
+
+    part.v = v;
+    part.idx = idx;
+    for (i = 0; i < b->ni; ++i)
+    {
+        v[n] = b->v[b->idx[i]];
+        v[n].x += p->plane[0] * p->lift;
+        v[n].y += p->plane[1] * p->lift;
+        v[n].z += p->plane[2] * p->lift;
+        idx[n] = (WORD)n;
+        ++n;
+        if (i % 3 == 2 && p->lift != p->end)
+            p->lift = fabsf(p->end - p->lift) <= fabsf(p->step) ? p->end : p->lift + p->step;
+        if (n == ARRAY_SIZE(v) || i + 1 == b->ni)
+        {
+            part.nv = part.ni = n;
+            draw_batch(ctx, D3DRMSHADE_FLAT | D3DRMLIGHT_OFF | D3DRMFILL_SOLID, &part, FALSE);
+            n = 0;
+        }
+    }
+}
 
 /* a batch moved onto the plane along the light's rays, in world
  * coordinates, then drawn unlit; b->v may be the device's buffer */
-static void draw_projected(const struct rm_ctx *ctx, const struct projection *p, struct rm_batch b,
+static void draw_projected(const struct rm_ctx *ctx, struct projection *p, struct rm_batch b,
         const struct d3drm_matrix *world)
 {
-    /* lifted a little off the plane towards the light, against the
-     * plane's own pixels */
-    float dot = p->dot, eps = dot > 0.0f ? 0.002f : -0.002f;
+    float dot = p->dot, lift = p->step != 0.0f ? 0.0f : p->lift;
     const float *L = p->light, *P = p->plane;
     struct d3drm_device *dev = ctx->dev;
     DWORD i;
@@ -714,15 +744,23 @@ static void draw_projected(const struct rm_ctx *ctx, const struct projection *p,
         if (w > -1e-6f && w < 1e-6f)
             w = w < 0.0f ? -1e-6f : 1e-6f;
         memset(v, 0, sizeof(*v));
-        v->x = (dot * x.x - L[0] * px) / w + P[0] * eps;
-        v->y = (dot * x.y - L[1] * px) / w + P[1] * eps;
-        v->z = (dot * x.z - L[2] * px) / w + P[2] * eps;
+        v->x = (dot * x.x - L[0] * px) / w + P[0] * lift;
+        v->y = (dot * x.y - L[1] * px) / w + P[1] * lift;
+        v->z = (dot * x.z - L[2] * px) / w + P[2] * lift;
     }
     b.v = dev->vbuf;
-    draw_batch(ctx, D3DRMSHADE_FLAT | D3DRMLIGHT_OFF | D3DRMFILL_SOLID, &b, FALSE);
+    if (p->step != 0.0f)
+        draw_once(ctx, p, &b);
+    else
+        draw_batch(ctx, D3DRMSHADE_FLAT | D3DRMLIGHT_OFF | D3DRMFILL_SOLID, &b, FALSE);
 }
 
-/* the faces of the shadowed visual moved onto the plane, in black */
+/* The faces of the shadowed visual moved onto the plane, in half
+ * transparent black. As on Windows 98 SE: only what still faces the camera
+ * there is drawn; faces that fall on one another darken twice, with
+ * D3DRMSHADOW_TRUEALPHA once; a point or spot light must be on the side the
+ * plane's normal points to, and with D3DRMSHADOW_TRUEALPHA a directional
+ * light must shine along the normal. */
 static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const struct d3drm_matrix *world)
 {
     struct d3drm_device *dev = ctx->dev;
@@ -730,8 +768,10 @@ static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const
     struct d3drm_mesh_builder *mb = d3drm_mesh_builder_from(sh->visual);
     struct d3drm_mesh *mesh = d3drm_mesh_from(sh->visual);
     struct d3drm_frame *holder;
-    struct d3drm_matrix lw;
+    struct d3drm_matrix lw, cam;
     struct projection p;
+    float len, side;
+    BOOL once;
     struct rm_cache *c;
     struct rm_batch b;
     struct rm_ctx sub;
@@ -749,21 +789,40 @@ static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const
     {
         p.light[0] = lw._41; p.light[1] = lw._42; p.light[2] = lw._43; p.light[3] = 1.0f;
     }
-    p.plane[0] = sh->normal.x;
-    p.plane[1] = sh->normal.y;
-    p.plane[2] = sh->normal.z;
-    p.plane[3] = -D3DRMVectorDotProduct(&sh->normal, &sh->point);
+    len = sqrtf(D3DRMVectorDotProduct(&sh->normal, &sh->normal));
+    if (len == 0.0f)
+        return;
+    p.plane[0] = sh->normal.x / len;
+    p.plane[1] = sh->normal.y / len;
+    p.plane[2] = sh->normal.z / len;
+    p.plane[3] = -D3DRMVectorDotProduct(&sh->normal, &sh->point) / len;
     p.dot = p.plane[0] * p.light[0] + p.plane[1] * p.light[1] + p.plane[2] * p.light[2] + p.plane[3] * p.light[3];
     if (p.dot > -1e-6f && p.dot < 1e-6f)
         return;
+    once = sh->options & D3DRMSHADOW_TRUEALPHA;
+    if (p.light[3] != 0.0f ? p.dot < 0.0f : once && p.dot > 0.0f)
+        return;
+    p.lift = p.end = p.dot > 0.0f ? 0.002f : -0.002f;
+    p.step = 0.0f;
+    if (once)
+    {
+        /* the first triangle is the nearest to the camera */
+        d3drm_frame_world(unsafe_impl_from_IDirect3DRMFrame(ctx->base->vp->camera), &cam);
+        side = p.plane[0] * cam._41 + p.plane[1] * cam._42 + p.plane[2] * cam._43 + p.plane[3];
+        if (side * p.lift > 0.0f)
+            p.lift *= 2.0f;
+        else
+            p.end *= 2.0f;
+        p.step = (p.end - p.lift) / 128.0f;
+        set_rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS);
+    }
 
     sub = *ctx;
     sub.mode = D3DRMMATERIAL_FROMFRAME;
-    sub.color = RGBA_MAKE(0, 0, 0, sh->options & D3DRMSHADOW_TRUEALPHA ? 128 : 255);
+    sub.color = RGBA_MAKE(0, 0, 0, 128);
     sub.material = NULL;
     sub.texture = NULL;
     IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)&d3drm_identity);
-    set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
 
     if (mb && (c = builder_cache(mb)))
         for (i = 0; i < c->nb; ++i)
@@ -778,7 +837,8 @@ static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const
             b.texture = NULL;
             draw_projected(&sub, &p, b, world);
         }
-    set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_CCW);
+    if (once)
+        set_rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
     IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)world);
 }
 

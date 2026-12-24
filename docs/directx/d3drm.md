@@ -123,18 +123,11 @@ as stubs. Ours, written from the DirectX documentation:
   `.X` animations find their frames by name: below the parent frame given
   to `AnimationSet::Load`, or among the top level frames that the same
   `IDirect3DRM::Load` call made. Frames loaded from `.X` keep their names.
-- **Picking:** faces are hit from either side. `Pick` searches the scene
-  of the viewport's camera between the front and back clipping planes;
-  each visual is listed once with its nearest hit, nearest first; the
-  frame array runs from the scene root down to the visual's frame (last).
-  `Pick` gives positions in world coordinates, `RayPick` in the
-  reference frame's (NULL: world). The group index of a mesh builder face
-  is -1. With `D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES` only the nearest
-  visual is returned.
-- **Shadows:** the plane is in world coordinates, and the shadowed visual
-  takes the transform of the frame the shadow is in (normally the frame
-  of the visual itself). Mesh builders and meshes cast shadows. A shadow
-  is black, or half transparent with `D3DRMSHADOW_TRUEALPHA`.
+- **Picking:** the texture coordinates and normal of a hit are right all
+  over a face with four or more vertices. Windows 98 SE mixes up the
+  vertices in every triangle after the first. A reference frame that has
+  just moved counts at once; SE may use its last place once more. Fields
+  that were not asked for are 0; SE leaves what was in memory.
 
 ## As on Windows 98 SE
 
@@ -155,6 +148,32 @@ Compared with probes on Windows 98 SE (RMTEST holds the results):
 - A new mesh builder and a new group are white; a group without faces is
   `D3DRMERR_BADVALUE`; `GetGroup` with too small a buffer is
   `E_INVALIDARG` and sets the size to 0.
+- **Picking:** only faces turned towards the viewer or the start of the ray
+  are hit, and each one is an entry of its own, the nearest first. Faces
+  are numbered in their builder (group 0) or in their group of the mesh.
+  `Pick` looks between the front and back clipping planes and gives the
+  position on the screen: the pixel asked for and the depth. Outside the
+  viewport it finds nothing. `RayPick` gives positions in the scene and
+  normals in the visual's own coordinates, and orders by the distance
+  there too (it matters only in scaled frames). A reference frame moves
+  the ray the opposite way, by the inverse of its transform.
+  `D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES` changes nothing.
+  `D3DRMRAYPICK_ONLYBOUNDINGBOXES` gives one entry for each visual, with
+  only the distance in `vPosition.z`. The colour is that of the vertices:
+  white in a builder.
+- **Shadows:** the plane is in world coordinates, and the shadowed visual
+  takes the transform of the frame the shadow is in (normally the frame
+  of the visual itself). Mesh builders and meshes cast shadows. A shadow
+  is black at half strength. Faces that fall on one another darken twice,
+  with `D3DRMSHADOW_TRUEALPHA` once. A point or spot light must be on the
+  side the normal of the plane points to; with `D3DRMSHADOW_TRUEALPHA` a
+  directional light must shine along the normal. (A device made without a
+  GUID is a Ramp device on SE and draws a checkerboard instead of the half
+  strength; ours is an RGB device.)
+- **Perspective correct textures** are on in a new mesh builder made or
+  loaded through the version 3 interfaces, off through versions 1 and 2.
+- `AddFaces` makes the normals it is given unit ones, `AddNormal` and
+  `SetNormal` keep theirs.
 - `FindPreferredTextureFormat` picks the smallest depth asked for that the
   device has (depths 0: any), and of one depth the format without alpha
   unless alpha is asked for. Unknown depth bits and contradicting flags
@@ -178,8 +197,9 @@ rotations, animation sets, both ways of loading them from `.X`), pixels
 rendered on a 16-bit surface (scene background, a lit face, ambient
 light only, a texture, the depth test, a cube with two materials from
 both sides and through a child frame), `Pick` and `RayPick` on that
-scene (mesh builders, meshes, bounding boxes), the shadow of a builder
-(opaque and half transparent) and of a mesh on a wall, a light's enable
+scene (mesh builders, meshes, several faces, bounding boxes, a reference
+frame), the shadow of a builder (also of faces on one another) and of a
+mesh on a wall, a light's enable
 frame, a user visual, the texture format choice, `Tick`, and a
 device on a window. It prints `RMTEST: PASS`; `make test-d3d` runs it
 with the other Direct3D tests. It runs on

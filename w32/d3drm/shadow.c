@@ -2,13 +2,12 @@
  *
  * A shadow is a visual: added to a frame, it draws the faces of another
  * visual (a mesh builder or a mesh) flattened onto a plane along the
- * rays of a light, in black. render.c draws it; this file holds the
- * object.
+ * rays of a light, in half transparent black. render.c draws it; this
+ * file holds the object.
  *
- * Our choices: the plane is in world coordinates; the shadowed visual
- * takes the transform of the frame the shadow is in (normally the frame
- * of the visual itself). The shadow is opaque, or half transparent with
- * D3DRMSHADOW_TRUEALPHA.
+ * The plane is in world coordinates; the shadowed visual takes the
+ * transform of the frame the shadow is in (normally the frame of the
+ * visual itself).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "objects.h"
@@ -69,32 +68,26 @@ static HRESULT WINAPI shadow2_SetPlane(IDirect3DRMShadow2 *iface, D3DVALUE px, D
         D3DVALUE nx, D3DVALUE ny, D3DVALUE nz, DWORD flags)
 {
     struct d3drm_shadow *s = impl_from_IDirect3DRMShadow2(iface);
-    float len = sqrtf(nx * nx + ny * ny + nz * nz);
 
     TRACE("iface %p, flags %#lx.\n", iface, flags);
 
-    if (len == 0.0f)
-        return D3DRMERR_BADVALUE;
     s->point.x = px;
     s->point.y = py;
     s->point.z = pz;
-    s->normal.x = nx / len;
-    s->normal.y = ny / len;
-    s->normal.z = nz / len;
+    s->normal.x = nx;
+    s->normal.y = ny;
+    s->normal.z = nz;
     return D3DRM_OK;
 }
 
 static HRESULT WINAPI shadow2_Init(IDirect3DRMShadow2 *iface, IUnknown *object, IDirect3DRMLight *light,
         D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz)
 {
-    HRESULT hr;
-
     TRACE("iface %p, object %p, light %p.\n", iface, object, light);
 
-    if (!object || !light)
-        return D3DRMERR_BADVALUE;
-    if (FAILED(hr = shadow2_SetPlane(iface, px, py, pz, nx, ny, nz, 0)))
-        return hr;
+    if (!object)
+        return E_INVALIDARG;
+    shadow2_SetPlane(iface, px, py, pz, nx, ny, nz, 0);
     shadow2_SetVisual(iface, object, 0);
     shadow2_SetLight(iface, light, 0);
     return D3DRM_OK;
@@ -150,6 +143,8 @@ static HRESULT WINAPI shadow2_SetOptions(IDirect3DRMShadow2 *iface, DWORD flags)
 {
     TRACE("iface %p, flags %#lx.\n", iface, flags);
 
+    if (flags & ~D3DRMSHADOW_TRUEALPHA)
+        return D3DRMERR_BADVALUE;
     impl_from_IDirect3DRMShadow2(iface)->options = flags;
     return D3DRM_OK;
 }

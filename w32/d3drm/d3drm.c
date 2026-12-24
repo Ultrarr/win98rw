@@ -266,9 +266,25 @@ static ULONG WINAPI d3drm1_Release(IDirect3DRM *iface)
     return refcount;
 }
 
+/* win98rw: mesh builders made through version 1 and 2 interfaces start
+ * without perspective correction, version 3 ones with it (Windows 98 SE) */
+static HRESULT create_old_object(struct d3drm *d3drm, REFCLSID clsid, IUnknown *outer, REFIID iid, void **out)
+{
+    HRESULT hr = IDirect3DRM3_CreateObject(&d3drm->IDirect3DRM3_iface, clsid, outer, iid, out);
+    IDirect3DRMMeshBuilder3 *builder;
+
+    if (SUCCEEDED(hr) && SUCCEEDED(IUnknown_QueryInterface((IUnknown *)*out, &IID_IDirect3DRMMeshBuilder3,
+            (void **)&builder)))
+    {
+        IDirect3DRMMeshBuilder3_SetPerspective(builder, FALSE);
+        IDirect3DRMMeshBuilder3_Release(builder);
+    }
+    return hr;
+}
+
 static HRESULT WINAPI d3drm1_CreateObject(IDirect3DRM *iface, REFCLSID clsid, IUnknown *outer, REFIID iid, void **out)
 {
-    return IDirect3DRM3_CreateObject(&impl_from_IDirect3DRM(iface)->IDirect3DRM3_iface, clsid, outer, iid, out);
+    return create_old_object(impl_from_IDirect3DRM(iface), clsid, outer, iid, out);
 }
 
 static HRESULT WINAPI d3drm1_CreateFrame(IDirect3DRM *iface,
@@ -534,7 +550,7 @@ static HRESULT create_shadow(IDirect3DRM *d3drm, IUnknown *object, IDirect3DRMLi
     struct d3drm_shadow *shadow;
     HRESULT hr;
 
-    if (!object || !light || !out)
+    if (!out)
         return D3DRMERR_BADVALUE;
     if (FAILED(hr = d3drm_shadow_create(&shadow, d3drm)))
         return hr;
@@ -721,8 +737,8 @@ static HRESULT WINAPI d3drm1_Load(IDirect3DRM *iface, void *source, void *object
     if (parent_frame)
         hr = IDirect3DRMFrame_QueryInterface(parent_frame, &IID_IDirect3DRMFrame3, (void **)&parent_frame3);
     if (SUCCEEDED(hr))
-        hr = IDirect3DRM3_Load(&d3drm->IDirect3DRM3_iface, source, object_id, iids, iid_count,
-                flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame3);
+        hr = d3drm_load(&d3drm->IDirect3DRM3_iface, source, iids, iid_count,
+                flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame3, FALSE);
     if (parent_frame3)
         IDirect3DRMFrame3_Release(parent_frame3);
 
@@ -807,7 +823,7 @@ static ULONG WINAPI d3drm2_Release(IDirect3DRM2 *iface)
 static HRESULT WINAPI d3drm2_CreateObject(IDirect3DRM2 *iface, REFCLSID clsid, IUnknown *outer, REFIID iid,
         void **out)
 {
-    return IDirect3DRM3_CreateObject(&impl_from_IDirect3DRM2(iface)->IDirect3DRM3_iface, clsid, outer, iid, out);
+    return create_old_object(impl_from_IDirect3DRM2(iface), clsid, outer, iid, out);
 }
 
 static HRESULT WINAPI d3drm2_CreateFrame(IDirect3DRM2 *iface,
@@ -843,6 +859,7 @@ static HRESULT WINAPI d3drm2_CreateMeshBuilder(IDirect3DRM2 *iface, IDirect3DRMM
     if (FAILED(hr = d3drm_mesh_builder_create(&object, &d3drm->IDirect3DRM_iface)))
         return hr;
 
+    object->perspective = FALSE;
     *mesh_builder = &object->IDirect3DRMMeshBuilder2_iface;
 
     return S_OK;
@@ -1163,8 +1180,8 @@ static HRESULT WINAPI d3drm2_Load(IDirect3DRM2 *iface, void *source, void *objec
     if (parent_frame)
         hr = IDirect3DRMFrame_QueryInterface(parent_frame, &IID_IDirect3DRMFrame3, (void **)&parent_frame3);
     if (SUCCEEDED(hr))
-        hr = IDirect3DRM3_Load(&d3drm->IDirect3DRM3_iface, source, object_id, iids, iid_count,
-                flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame3);
+        hr = d3drm_load(&d3drm->IDirect3DRM3_iface, source, iids, iid_count,
+                flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame3, FALSE);
     if (parent_frame3)
         IDirect3DRMFrame3_Release(parent_frame3);
 
@@ -1795,7 +1812,7 @@ static IDirect3DRMFrame3 *load_roots[LOAD_ROOTS_MAX];
 static DWORD load_root_count;
 
 static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID **GUIDs, DWORD nb_GUIDs, D3DRMLOADCALLBACK LoadProc,
-                         void *ArgLP, D3DRMLOADTEXTURECALLBACK LoadTextureProc, void *ArgLTP, IDirect3DRMFrame3 *parent_frame)
+                         void *ArgLP, D3DRMLOADTEXTURECALLBACK LoadTextureProc, void *ArgLTP, IDirect3DRMFrame3 *parent_frame, BOOL perspective)
 {
     HRESULT ret = D3DRMERR_BADOBJECT;
     HRESULT hr;
@@ -1833,6 +1850,7 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
             hr = IDirect3DRM3_CreateMeshBuilder(iface, &meshbuilder);
             if (SUCCEEDED(hr))
             {
+                IDirect3DRMMeshBuilder3_SetPerspective(meshbuilder, perspective);
                 hr = load_mesh_data(meshbuilder, data_object, LoadTextureProc, ArgLTP);
                 if (SUCCEEDED(hr))
                 {
@@ -1912,7 +1930,8 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
                             &IID_IDirectXFileData, (void **)&data)))
                     {
                         TRACE("Found Data Object\n");
-                        hr = load_data(iface, data, GUIDs, nb_GUIDs, LoadProc, ArgLP, LoadTextureProc, ArgLTP, frame);
+                        hr = load_data(iface, data, GUIDs, nb_GUIDs, LoadProc, ArgLP, LoadTextureProc, ArgLTP, frame,
+                                perspective);
                         IDirectXFileData_Release(data);
                     }
                     else if (SUCCEEDED(IDirectXFileObject_QueryInterface(child,
@@ -1920,7 +1939,8 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
                     {
                         TRACE("Found Data Object Reference\n");
                         IDirectXFileDataReference_Resolve(reference, &data);
-                        hr = load_data(iface, data, GUIDs, nb_GUIDs, LoadProc, ArgLP, LoadTextureProc, ArgLTP, frame);
+                        hr = load_data(iface, data, GUIDs, nb_GUIDs, LoadProc, ArgLP, LoadTextureProc, ArgLTP, frame,
+                                perspective);
                         IDirectXFileData_Release(data);
                         IDirectXFileDataReference_Release(reference);
                     }
@@ -2028,9 +2048,10 @@ end:
     return ret;
 }
 
-static HRESULT WINAPI d3drm3_Load(IDirect3DRM3 *iface, void *source, void *object_id, IID **iids,
-        DWORD iid_count, D3DRMLOADOPTIONS flags, D3DRMLOADCALLBACK load_cb, void *load_ctx,
-        D3DRMLOADTEXTURECALLBACK load_tex_cb, void *load_tex_ctx, IDirect3DRMFrame3 *parent_frame)
+/* win98rw: Load of every version; perspective is for its mesh builders */
+HRESULT d3drm_load(IDirect3DRM3 *iface, void *source, IID **iids, DWORD iid_count, D3DRMLOADOPTIONS flags,
+        D3DRMLOADCALLBACK load_cb, void *load_ctx, D3DRMLOADTEXTURECALLBACK load_tex_cb, void *load_tex_ctx,
+        IDirect3DRMFrame3 *parent_frame, BOOL perspective)
 {
     DXFILELOADOPTIONS load_options;
     IDirectXFile *file = NULL;
@@ -2042,11 +2063,6 @@ static HRESULT WINAPI d3drm3_Load(IDirect3DRM3 *iface, void *source, void *objec
     struct d3drm_file_header *header;
     HRESULT ret = D3DRMERR_BADOBJECT;
     DWORD i;
-
-    TRACE("iface %p, source %p, object_id %p, iids %p, iid_count %lu, flags %#lx, "
-            "load_cb %p, load_ctx %p, load_tex_cb %p, load_tex_ctx %p, parent_frame %p.\n",
-            iface, source, object_id, iids, iid_count, flags,
-            load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame);
 
     TRACE("Looking for GUIDs:\n");
     for (i = 0; i < iid_count; ++i)
@@ -2127,7 +2143,8 @@ static HRESULT WINAPI d3drm3_Load(IDirect3DRM3 *iface, void *source, void *objec
             goto end;
         }
 
-        ret = load_data(iface, data, iids, iid_count, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame);
+        ret = load_data(iface, data, iids, iid_count, load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame,
+                perspective);
         if (ret != D3DRM_OK)
             goto end;
 
@@ -2151,6 +2168,19 @@ end:
         IDirectXFile_Release(file);
 
     return ret;
+}
+
+static HRESULT WINAPI d3drm3_Load(IDirect3DRM3 *iface, void *source, void *object_id, IID **iids,
+        DWORD iid_count, D3DRMLOADOPTIONS flags, D3DRMLOADCALLBACK load_cb, void *load_ctx,
+        D3DRMLOADTEXTURECALLBACK load_tex_cb, void *load_tex_ctx, IDirect3DRMFrame3 *parent_frame)
+{
+    TRACE("iface %p, source %p, object_id %p, iids %p, iid_count %lu, flags %#lx, "
+            "load_cb %p, load_ctx %p, load_tex_cb %p, load_tex_ctx %p, parent_frame %p.\n",
+            iface, source, object_id, iids, iid_count, flags,
+            load_cb, load_ctx, load_tex_cb, load_tex_ctx, parent_frame);
+
+    return d3drm_load(iface, source, iids, iid_count, flags, load_cb, load_ctx, load_tex_cb, load_tex_ctx,
+            parent_frame, TRUE);
 }
 
 static HRESULT WINAPI d3drm3_Tick(IDirect3DRM3 *iface, D3DVALUE tick)
