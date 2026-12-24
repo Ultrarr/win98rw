@@ -141,9 +141,12 @@ static int is_default(u32 vec);
 /* The running host's watchpoints into the debug registers (only when
  * some host has had one: DR7 stays as it is otherwise). */
 static u32 dr7_now;
+static void ret_drop(void);
+static void ct_rm_over(struct regs *r);
 static void wp_load(void)
 {
     u32 d7 = 0;
+    ret_drop();                     /* the scheduler's own ones (threads.inc) go first */
     for (u32 i = 0; i < 4; i++)
         if (H->wp_used[i]) {
             u32 a = H->wp_addr[i];

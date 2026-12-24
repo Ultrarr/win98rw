@@ -47,8 +47,10 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    once in a shared area with a shared heap. Each Win32 thread is a
    thread of the DPMI host with its own registers, FPU state and TEB.
    Threads are preempted on the timer (20 ms quantum), but only in
-   program code: the system DLLs need no locks. A quantum that ends inside a DLL
-   is made up for when `SendMessage` or a drawing call of GDI32 returns to the program
+   program code: the system DLLs need no locks. When a quantum ends inside a DLL, the kernel
+   puts breakpoints (DR0–DR3) on the return addresses to the program that it finds on the thread's stack, so the others
+   run as soon as the call is over (`ret_arm` in `kernel/dpmi/threads.inc`). Without debug registers (86Box by default) or
+   with a program's own watchpoints it is made up for only when `SendMessage` or a drawing call of GDI32 returns to the program
    (vendor API 327h, `take_turn` in `w32/user32/msg.c`, `GDI_TURN` in `w32/gdi32/gdi.h`), when a call of USER32 that makes, changes or
    draws something does (`USER_TURN` in `w32/user32/user.h`), when
    `SetEvent`, `ReleaseMutex` or `ReleaseSemaphore` returns (`K32_TURN` in `w32/kernel32/k32.h`), and
@@ -56,6 +58,8 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    of `MultiByteToWideChar` and `WideCharToMultiByte` when a program calls
    them, which reads constant tables and touches the program's memory only
    (vendor API 325h, `ct_open` in `kernel/dpmi/threads.inc`).
+   A thread interrupted by one of a higher priority gets the rest of its quantum afterwards if it has run less than
+   the next of its own priority (`ct_next_wait`), so threads of one priority get [equal parts](BENCH.md#sharing-the-processor).
    A thread that waits for a message or a kernel object (an event, a
    mutex, a semaphore, a thread or process) sleeps in the kernel; the
    thread that runs next is the ready one of the highest priority, and a

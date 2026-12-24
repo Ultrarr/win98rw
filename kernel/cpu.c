@@ -221,6 +221,8 @@ static void dispatch(struct regs *r)
     if (r->vec == 14 && vmm_invalid_page(r, read_cr2()))
         return;                     /* a VxD's Hook_Invalid_Page_Fault */
 
+    if (r->vec == 1 && dpmi_ret_trap(r))
+        return;                     /* a system DLL's call is over, and the thread's quantum was */
     if (r->vec == 1 && dpmi_debug_trap(r))
         return;                     /* a DPMI watchpoint the kernel touched */
     if (r->vec == 0x20 && !from_v86 && !from_client) {

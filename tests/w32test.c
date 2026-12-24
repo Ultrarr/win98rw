@@ -1862,6 +1862,28 @@ static DWORD WINAPI turn_thread(void *arg)
     return 0;
 }
 
+/* CPUID's DE bit: 86Box leaves it out when breakpoints do nothing there
+ * (86box/README.md), and check 157 needs them */
+static int debug_regs(void)
+{
+    DWORD a, b, c, d;
+    __asm__ volatile("pushfl; popl %0; movl %0, %1; xorl $0x200000, %0; pushl %0; popfl; pushfl; popl %0; pushl %1; popfl"
+                     : "=&r"(a), "=&r"(b));
+    if (!((a ^ b) & 0x200000))
+        return 0;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "0"(1));
+    return d >> 2 & 1;
+}
+
+static DWORD WINAPI call_thread(void *arg)
+{
+    SYSTEMTIME now;
+    (void)arg;
+    while (!stop)
+        GetSystemTime(&now);
+    return 0;
+}
+
 /* Age of Empires: its setup sets an event in a loop until the thread that
  * waits for it has gone on, and the game decommits parts of a mapped file
  * and reads them again. */
@@ -1890,6 +1912,27 @@ static void turn_and_view_test(void)
         fail(154, "VirtualAlloc on a view");
     UnmapViewOfFile(v);
     CloseHandle(m);
+
+    /* a program that makes one system call after another next to one that
+     * computes: the timer mostly finds it in a system DLL or in DOS, and it
+     * kept all of the CPU (CPUSHARE). Half each, a quarter is enough here. */
+    stop = 0;
+    spins = 0;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    HANDLE busy = CreateThread(NULL, 0, th_busy, NULL, 0, NULL);
+    Sleep(200);
+    LONG alone = spins;
+    HANDLE calls = CreateThread(NULL, 0, call_thread, NULL, 0, NULL);
+    Sleep(400);
+    LONG both = spins - alone;
+    stop = 1;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    WaitForSingleObject(busy, INFINITE);
+    WaitForSingleObject(calls, INFINITE);
+    CloseHandle(busy);
+    CloseHandle(calls);
+    if (debug_regs() && both / 2 < alone / 4)
+        fail(157, "a thread that calls the system in a loop takes the others' time");
 
     char s[4] = "abc";
     if (!IsBadCodePtr(NULL) || IsBadCodePtr((FARPROC)turn_thread) || !IsBadCodePtr((FARPROC)0xA0000000))

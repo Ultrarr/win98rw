@@ -1515,6 +1515,19 @@ Not copied: under a parent with children that lie on each other SE leaves old pi
 `SWP_NOCOPYBITS`, win98rw draws it all. A region of more than 96 rectangles gets coarser here, so that
 more is painted than on SE, 18 of 100 children that moved a little. [Results](../BENCH.md#pixels-that-go-along).
 
+### Sharing the processor
+
+`make CPU=486 B=build images build/CPUSHARE.EXE`, then `PROBE=CPUSHARE scripts/wndgap.sh`, about 25 s.
+[CPUSHARE](../../tools/diskbg/cpushare.c) works (computes, draws, sends messages) next to one or two copies of itself, which compute
+or make one short system call after another, and next to a thread that sleeps and wakes. For each case it prints what each
+got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, and how
+late the sleeping thread was. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
+third thread computes too). It also runs from `run=` on Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#sharing-the-processor).
+
+W32TEST check 157 is the worst case in short: a computing thread next to one that calls `GetSystemTime` in a loop must
+get at least a quarter of the time. It is left out on a CPU without CPUID's DE bit, as 86Box shows itself without
+[`cpu_debug_regs_486`](../../86box/README.md): breakpoints do nothing there.
+
 ### Pauses in drawing
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then

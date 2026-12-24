@@ -483,6 +483,7 @@ when enabling each new operation.
 | H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
 | H08c | Done ([#572](https://github.com/Ultrarr/win98rw/pull/572)) | [SendMessage](../BENCH.md#h08c-sendmessage): a program that fills a list or an edit control held every other one up until it was done, 1.8 s for 1000 strings on the 486. Others now run when the call returns to the program, with gaps of 23 ms (SE 113). No USER32 state is open there, so no window needs a reference or a lock. The other operations keep the exclusion ([left](#left-from-h08c)). Original check: Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
 | H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. The [GD5429 on 86Box](../testing/gd5429.md#drawing-through-the-driver-h08d) followed: pixels, objects, mode changes, full-screen DOS and speed against the version before and SE, with six bugs fixed. [Long lines, polygons, fills and blits onto themselves](../BENCH.md#long-drawing-calls) followed in [#585](https://github.com/Ultrarr/win98rw/pull/585): 1.4–3.5 s became 0.07–0.3 s, with gaps of 11–14 ms. A few calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
+| H08e | Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)) | [Sharing the processor](../BENCH.md#sharing-the-processor): next to a program that calls the system in a loop, another one of the same priority got 1 to 48% of the CPU, on SE half. The thread now gives the CPU away where its call returns to the program, and one interrupted by a higher priority keeps the rest of its quantum. Check with [CPUSHARE](../testing/win32.md#sharing-the-processor). |
 
 #### Left from H08b
 
@@ -502,7 +503,9 @@ be entered only from the program's own code, and pass
 - Not started: **HeapAlloc** with zeroing (22 ms for 1 MiB) and `RtlMoveMemory` (8 ms) stay
   near the 20 ms quantum. The heap holds shared state.
 - A program that only calls such functions in a loop still lets others run
-  only when a tick falls into its own code.
+  only when a tick falls into its own code. Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)):
+  they run [when the call returns](../BENCH.md#sharing-the-processor).
+- Not started: a thread that slept, of the same priority as two busy ones, runs up to 70 ms late (SE 6 to 24).
 
 #### Left from H08c
 
@@ -608,7 +611,7 @@ does for pictures. Not started:
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
   what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
   32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
-  Left: SE's cache also keeps more of what was read; a thread that only calls `GetTickCount` can hold up another one's disk wait;
+  Left: SE's cache also keeps more of what was read; a thread that only calls `GetTickCount` can hold up another one's disk wait (done with [H08e](../BENCH.md#sharing-the-processor));
   a physical disk.
 - **Memory right after a big write.** Done as a control ([#606](https://github.com/Ultrarr/win98rw/pull/606)): a program that writes 5 MB and at once wants most
   of the memory waits 1.5 to 3.3 s longer on the emulated 20CT, [on Windows 98 SE 2.8 to 4.4 s](../BENCH.md#memory-right-after-a-big-write), so the

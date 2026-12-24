@@ -56,6 +56,16 @@ static int ct_open(u32 eip)
            (eip - H->open_lin < H->open_len && !(null_step && null_step_ct == H->ct_cur));
 }
 
+/* Breakpoints on the return addresses of a system DLL's call (ret_arm) */
+static u32 ret_set;                 /* how many are in the debug registers */
+static void ret_drop(void)
+{
+    if (ret_set) {
+        ret_set = 0;
+        __asm__ volatile("mov %0, %%dr7" :: "r"(0));
+    }
+}
+
 /* The hint page's turn when nobody waits for the thread to leave the
  * system DLL. TURN_ALWAYS, a diagnostic build (H08c): every place that
  * asks gives the CPU away, as if a quantum ended there each time. */
@@ -75,6 +85,11 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
      * V86 segment registers are not part of their interrupt frame. */
     enum { bytes = __builtin_offsetof(struct regs, v86_es) };
     _Static_assert(bytes % 4 == 0, "protected-mode frame in dwords");
+    ret_drop();
+    o->held = o->fresh = t->fresh = 0;
+    u32 now = vtd_ms_seen();
+    o->cpu_ms += now - H->ct_from;
+    H->ct_from = now;
     copy_dwords(&o->regs, r, bytes / 4);
     vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
     as_switch(t->as);
@@ -84,11 +99,29 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
     return t;
 }
 
-/* the same, and thread n gets a quantum of its own */
+/* the same, and thread n gets a quantum of its own, or the rest of the one
+ * that a thread of a higher priority interrupted */
 static void ct_switch(struct regs *r, u32 n)
 {
     struct ct *t = ct_handoff(r, n);
     H->ct_since = t->ran_ms = vtd_ms_seen();
+    if (t->held)
+        H->ct_since -= t->used;
+    t->held = 0;
+}
+
+/* Thread n, which ct_turn found, takes the CPU from the running one. If it
+ * did so before the quantum ended, the rest of it is still the running
+ * thread's (ct_next_wait). */
+static void ct_preempt(struct regs *r, u32 n)
+{
+    struct ct *o = &H->cts[H->ct_cur];
+    u32 used = vtd_ms_seen() - H->ct_since;
+    ct_switch(r, n);
+    if (used < CT_QUANTUM && H->cts[n].prio > o->prio) {
+        o->held = 1;
+        o->used = (u8)used;
+    }
 }
 
 /* A thread waiting for messages (318h) does not run until it is woken
@@ -112,6 +145,7 @@ static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now
     if (t->state == CT_RUN)
         return 1;
     if (t->state == CT_IOWAIT && t->io_gen != kio_gen) {
+        t->fresh = 1;
         t->state = CT_RUN;          /* its call is made again */
         return 1;
     }
@@ -134,6 +168,7 @@ static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now
         return 0;
 wake:
     t->state = CT_RUN;
+    t->fresh = 1;
     t->woke = 2;
     t->regs.eax = 2;                /* what its 318h returns when it runs again */
     return 1;
@@ -199,13 +234,18 @@ static int ct_next_prio(u32 now)
  * time-critical thread that waits for its next tick handed the CPU back
  * to the busy thread it had just interrupted, and a waiting thread of the
  * same priority as that one never got its turn (Need for Speed II's
- * timer thread, behind its spinning main thread). */
+ * timer thread, behind its spinning main thread). The interrupted thread
+ * does go on, though, for the rest of its quantum, if it has run less than
+ * the one that has waited for its turn: otherwise two busy threads get
+ * unequal parts when a third one wakes every 30 ms, always in the quantum
+ * of the same one. A thread whose own wait has just ended still goes first. */
 static int ct_next_wait(u32 now)
 {
     u32 seen = now == NO_DUE ? vtd_ms_seen() : now;
     struct ct *base = H->cts, *end = base + H->ct_top, *cur = base + H->ct_cur;
     struct ct *best = NULL;
     int best_p = -1;
+    struct ct *held = NULL;
     u32 best_age = 0;
     /* Walk the array in round-robin order. Only the winner needs an index. */
     for (struct ct *t = cur + 1; ; t++) {
@@ -217,11 +257,23 @@ static int ct_next_wait(u32 now)
             continue;
         u32 age = seen - t->ran_ms;
         int p = (int)age >= CT_STARVED ? 32 : t->prio;
+        if (t->held)
+            held = t;
         if (p > best_p || (p == best_p && age > best_age)) {
             best = t;
             best_p = p;
             best_age = age;
         }
+    }
+    if (held && best_p == held->prio && !best->fresh && best != held) {
+        /* what they ran before they met does not count */
+        s32 more = (s32)(held->cpu_ms - best->cpu_ms);
+        if (more > CT_QUANTUM)
+            held->cpu_ms = best->cpu_ms + CT_QUANTUM;
+        else if (more < -CT_QUANTUM)
+            held->cpu_ms = best->cpu_ms - CT_QUANTUM;
+        if (more < -CT_QUANTUM / 4)     /* a few ms would only make the turns longer */
+            best = held;
     }
     return best ? (int)(best - base) : -1;
 }
@@ -231,6 +283,7 @@ static void ct_wake(struct dpmi_host *h, u32 i)
     struct ct *t = &h->cts[i];
     if (t->state == CT_WAIT) {
         t->state = CT_RUN;
+        t->fresh = 1;
         t->woke = 0;
         if (i != h->ct_cur)
             t->regs.eax = 0;
@@ -534,7 +587,123 @@ static void ct_take_turn(struct regs *r)
     int n = ct_turn(vtd_ms_seen());
 #endif
     if (n >= 0)
-        ct_switch(r, (u32)n);
+        ct_preempt(r, (u32)n);
+}
+
+/* A quantum that ended in a system DLL, where the timer switches nobody.
+ * Most such calls are short, and a program that makes one after another is
+ * hardly ever found in its own code: it kept two thirds of the CPU next to
+ * a program that computes, or all of it. So the CPU stops the thread where
+ * the call returns to the program: the first addresses on its stack that
+ * follow a call instruction in the program's own code get a breakpoint
+ * each. One of them is the call's. Another may be left over from an earlier
+ * call, which does no harm: it is in the program's own code too, where the
+ * timer could switch as well. Nothing in memory changes. A program that
+ * has watchpoints of its own (INT 31h AX=0B00h) keeps them, one that is
+ * stepped through is left alone, and a CPU that
+ * ignores breakpoints (86Box by default) leaves it at the timer and 327h. */
+#define RET_SCAN 384                /* dwords of the stack */
+static int after_call(u32 at)
+{
+    if (at < CLIENT_LIN_BASE + 7 || at >= SHARED_LIN_BASE || !there(at - 7, 7))
+        return 0;
+    const u8 *p = (const u8 *)(uptr)at;
+    if (p[-5] == 0xE8)
+        return 1;                                       /* CALL rel32 */
+    for (u32 n = 2; n <= 7; n++)                        /* CALL r/m32 */
+        if (p[-(int)n] == 0xFF && (p[1 - (int)n] >> 3 & 7) == 2) {
+            u32 mod = p[1 - (int)n] >> 6, rm = p[1 - (int)n] & 7, len = 2;
+            if (mod != 3 && rm == 4)
+                len++;
+            if (mod == 2 || (mod == 0 && (rm == 5 || (rm == 4 && (p[2 - (int)n] & 7) == 5))))
+                len += 4;
+            else if (mod == 1)
+                len++;
+            if (len == n)
+                return 1;
+        }
+    return 0;
+}
+
+/* whether a thread would run now if the current one could be switched */
+static int ct_wanted(u32 now)
+{
+    u32 cp = H->cts[H->ct_cur].prio;
+    if (!ct_owes(now))
+        return 0;
+    for (u32 i = 0; i < H->ct_top; i++) {
+        const struct ct *t = &H->cts[i];
+        if (i != H->ct_cur && (t->prio >= cp || now - t->ran_ms >= CT_STARVED) &&
+            (t->state == CT_RUN || (t->state == CT_IOWAIT && t->io_gen != kio_gen) ||
+             (t->state == CT_WAIT && ((t->wake_ms != NO_DUE && (int)(now - t->wake_ms) >= 0) ||
+                                      (t->wake_input && t->wake_irqs != irq_events)))))
+            return 1;
+    }
+    return 0;
+}
+
+static void ret_arm(const struct regs *r, u32 now)
+{
+    u32 at[4], n = 0, sp = r->esp;
+    if (ret_set || dr7_now || (r->eflags & EFL_TF) || (sp & 3) || sel_base((u16)r->ss) || !sel_big((u16)r->ss) || !ct_wanted(now))
+        return;
+    for (u32 k = 0; k < RET_SCAN && n < 4; k++, sp += 4) {
+        if ((!k || !(sp & 0xFFF)) && !there(sp, 4))
+            break;
+        u32 v = *(const u32 *)(uptr)sp, i = 0;
+        if (v < CLIENT_LIN_BASE || v >= SHARED_LIN_BASE)
+            continue;
+        while (i < n && at[i] != v)
+            i++;
+        if (i == n && after_call(v))
+            at[n++] = v;
+    }
+    if (!n)
+        return;
+    ret_set = n;
+    __asm__ volatile("mov %0, %%dr6" :: "r"(0));      /* no old step in it (dpmi_ret_trap) */
+    __asm__ volatile("mov %0, %%dr0" :: "r"(at[0]));
+    if (n > 1) __asm__ volatile("mov %0, %%dr1" :: "r"(at[1]));
+    if (n > 2) __asm__ volatile("mov %0, %%dr2" :: "r"(at[2]));
+    if (n > 3) __asm__ volatile("mov %0, %%dr3" :: "r"(at[3]));
+    __asm__ volatile("mov %0, %%dr7" :: "r"(0x55u & ((1u << n * 2) - 1)));  /* L0-L3, execute */
+}
+
+/* cpu.c: a debug exception. 1: one of ret_arm's, and the quantum ends. */
+int dpmi_ret_trap(struct regs *r)
+{
+    u32 d6;
+    if (!ret_set)
+        return 0;
+    __asm__ volatile("mov %%dr6, %0" : "=r"(d6));
+    if (!(d6 & ((1u << ret_set) - 1)))
+        return 0;                   /* a single step */
+    ret_drop();
+    __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0xFu));
+    if (d6 & 0x4000)
+        return 0;                   /* BS: the program steps too, and sees the step */
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF) || !ct_open(r->eip))
+        return 1;
+    int n = ct_turn(vtd_ms_seen());
+    if (n >= 0)
+        ct_preempt(r, (u32)n);
+    return 1;
+}
+
+/* v86.inc: a call into DOS or the BIOS is over. A quantum that ended there
+ * met no tick that could note it. */
+static void ct_rm_over(struct regs *r)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF))
+        return;
+    u32 now = vtd_ms_seen();
+    if (now - H->ct_since < CT_QUANTUM)
+        return;
+    if (sched_hint.turn != H->ct_cur + 1)
+        sched_hint.turn = H->ct_cur + 1;
+    ret_arm(r, now);
 }
 
 /* the timer, while the client's VM runs: another thread, of any process,
@@ -579,12 +748,13 @@ void dpmi_preempt(struct regs *r, u32 now)
     if (!ct_open(eip)) {
         if (sched_hint.turn != H->ct_cur + 1 && ct_owes(now))
             sched_hint.turn = H->ct_cur + 1;
+        ret_arm(r, now);
         return;
     }
     int n = ct_turn(now);
     if (n >= 0) {
         open_trace(r->eip, "tick");
-        ct_switch(r, (u32)n);
+        ct_preempt(r, (u32)n);
     }
 }
 
@@ -634,7 +804,7 @@ void dpmi_fault_turn(struct regs *r)
         return;
     int n = ct_turn(now);
     if (n >= 0)
-        ct_switch(r, (u32)n);
+        ct_preempt(r, (u32)n);
 }
 
 /* ------------------------------------------------- client exceptions */
