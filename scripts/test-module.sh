@@ -94,7 +94,9 @@ case $suite in
                 'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: from a second program: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
                 'HALTEST: driver planar YUV: PASS' 'HALTEST: no HAL of the display driver, [0-9]+ checks: PASS') ;;
     d3d)
-        run=('W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
+        # W16H555 lists a 5-6-5 mode and shows 5-5-5, as CIRRUSMM.DRV on the GD5429
+        run=('W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T' 'SET W98RW_DISPLAY=W16H555.DRV'
+             'W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
         expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS') ;;
     w16)
         run=("${install_drivers[@]}" 'W32RUN W16TEST /T')

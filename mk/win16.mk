@@ -102,6 +102,9 @@ $(B)/W16BANK.DRV: tests/w16disp.asm
 $(B)/W16HIGH.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -DRECT_HEAP -DHIGH_COLOR -o $@ $<
+$(B)/W16H555.DRV: tests/w16disp.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -DRECT_HEAP -DHIGH_COLOR -DRGB555 -o $@ $<
 $(B)/W16CRASH.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -DCRASH -o $@ $<

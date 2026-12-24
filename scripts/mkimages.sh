@@ -198,7 +198,7 @@ stage_windows
 # directories, which each VM must still have of its own (VMTEST)
 mkdir -p "$tmp/add/SYSTEM/IOSUBSYS"
 cp "$b/IOSTEST.VXD" "$tmp/add/SYSTEM/IOSUBSYS/"
-cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/PENPROBE.EXE" "$b/CLRPROBE.EXE" "$b/HATCHPRB.EXE" "$b/PATHPRB.EXE" "$b/FONTPRB.EXE" "$b/ROTPRB.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM" "$b/SUBST.COM" \
+cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/W16H555.DRV" "$b/PENPROBE.EXE" "$b/CLRPROBE.EXE" "$b/HATCHPRB.EXE" "$b/PATHPRB.EXE" "$b/FONTPRB.EXE" "$b/ROTPRB.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM" "$b/SUBST.COM" \
     "$b/DLLPROB.EXE" "$b/DLLPRBS.EXE" "$b/DLLPRBA.DLL" "$b/DLLPRBB.DLL" "$tmp/add/"
 # W16MODE.DRV's mode list in its software key, on test.img only
 cp -r "$win" "$tmp/modewin"
@@ -226,6 +226,7 @@ disk test.img 96 -- "${vxd_boot[@]}" \
     'SET W98RW_DISPLAY=' 'W32RUN D3DTEST /T' \
     'SET W98RW_D3DSPAN=generic' 'SET W98RW_D3DHAL=1' 'W32RUN D3DTEST /T' 'SET W98RW_D3DHAL=' 'SET W98RW_D3DSPAN=' \
     'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T' \
+    'SET W98RW_DISPLAY=W16H555.DRV' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T' 'SET W98RW_DISPLAY=' \
     'W32RUN RMTEST /T' 'W32RUN C:\VIDEO\AVITEST /T' 'W32RUN C:\VIDEO\QZTEST /T' 'DONE'
 fdconfig='FILES=40'
 cp "$fd/boot.img" "$b/floppy.img"
