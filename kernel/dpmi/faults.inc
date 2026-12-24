@@ -84,7 +84,7 @@ static int irq16_push(struct regs *r, u8 vec)
 {
     int v86 = (r->eflags & EFL_VM) != 0;
     u16 hs = (u16)H->pmvec_sel[vec];
-    if (DOSHOST || !sel_host16 || sel_big(hs) || H->ni16 == sizeof H->i16 / sizeof H->i16[0])
+    if (DOSHOST || !sel_host16 || sel_big(hs) || H->ni16 == NELEM(H->i16))
         return 0;
     u16 ss;
     u32 sp;

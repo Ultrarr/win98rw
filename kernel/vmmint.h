@@ -39,6 +39,9 @@ int vmm_v86_callback(u32 proc, u32 ref, u32 *addr);  /* Allocate_V86_Call_Back: 
 /* Built-in devices: DDB with a service table of thunks. */
 struct builtin_svc { u32 n; void (*h)(struct sregs *); };
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns);
+#define VMM_BUILTIN(d, tab, svcs) vmm_builtin(d, tab, NELEM(tab), svcs, NELEM(svcs))
+void svc_version_4(struct sregs *f);        /* Get_Version: 4.00, our choice where a device's own is not known */
+void vmm_wait_irq(void);                    /* sleep until an interrupt came and its events ran; keeps IF */
 
 /* System_Control message to one device; EAX it returned in *eax. */
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
@@ -109,7 +112,6 @@ u32 configmg_node_info(u32 dn, u32 *status, u32 *problem, void *cmconfig);  /* v
 u32 configmg_display_node(char *driver, u32 cap);
 struct rkey *configmg_display_key(char *id, u32 cap);   /* its driver's DEFAULT key and device id, or NULL */
 void configmg_display_failed(void);         /* the node's problem: its driver did not start */
-const char *file_base(const char *p);       /* dispdrv.c: a path's file name */
 const char *dispdrv_begin(void);            /* dispdrv.c: the installed driver's mini-VDD to load, or NULL */
 void dispdrv_end(const char *const *files, u32 n);
 int vmm_write_file(const char *path, const char *data, u32 len);    /* small files, at boot */

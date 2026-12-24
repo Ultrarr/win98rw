@@ -149,10 +149,10 @@ static void aim(u32 at)
  * of 5 ms or less serves the time-outs itself. */
 void vtd_arm(void)
 {
-    u32 due, at = base_next, fl;
+    u32 due, at = base_next;
     if (vtd_hold)
         return;
-    __asm__ volatile("pushfl; popl %0; cli" : "=r"(fl) :: "memory");
+    u32 fl = irq_off();
     if (base_period > TO_STEP_COUNTS && vmmev_next(&due)) {
         if ((int)(due - clock_ms) <= 0)
             due = clock_ms + 1;     /* also one that could not run at this tick */
@@ -166,8 +166,7 @@ void vtd_arm(void)
         }
     }
     aim(at);
-    if (fl & EFL_IF)
-        __asm__ volatile("sti" ::: "memory");
+    irq_restore(fl);
 }
 
 /* the count left in vtd_real_period, 1 to vtd_real_period (mode 2 counts

@@ -39,12 +39,10 @@
  * Programs use the link through the vendor API (458h-45Dh, below). */
 #include "kernel.h"
 #include "bootinfo.h"
+#include "byteq.h"
 #include "../common/vendor/serial.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
-
-#define TXN 8192
-#define RXN 16384
 
 static const struct { u16 base; u8 irq; } std[4] = {
     { 0x3F8, 4 }, { 0x2F8, 3 }, { 0x3E8, 4 }, { 0x2E8, 3 },
@@ -57,8 +55,8 @@ static u8 irq, num;                 /* num: 1-4 */
 static u8 by_irq, fifo, flow, cts_seen, given, in_panic, log_on;
 static u8 mcr;
 static u32 baud;
-static u8 tx[TXN], rx[RXN];
-static u32 tx_r, tx_n, rx_r, rx_n;
+BYTEQ(tx, 8192);
+BYTEQ(rx, 16384);
 static u32 log_pos, crlf;
 static u32 n_irqs, n_errs, n_lost, n_sent, n_got;
 static u8 break_on;
@@ -124,14 +122,13 @@ static void got_break(void)
 
 static void rx_put(u8 c)
 {
-    if (rx_n == RXN) {              /* full: the oldest byte goes */
-        rx_r = (rx_r + 1) % RXN;
-        rx_n--;
+    if (!bq_room(&rx)) {            /* full: the oldest byte goes */
+        bq_get(&rx);
         n_lost++;
     }
-    rx[(rx_r + rx_n++) % RXN] = c;
+    bq_put(&rx, c);
     n_got++;
-    if (rx_n >= RXN * 3 / 4 && (mcr & 2) && flow != FLOW_OFF)
+    if (rx.n >= rx.size * 3 / 4 && (mcr & 2) && flow != FLOW_OFF)
         outb(base + 4, mcr &= (u8)~2u);     /* RTS down: the far end waits */
 }
 
@@ -139,7 +136,7 @@ static void rx_put(u8 c)
 static void ier_update(void)
 {
     if (by_irq)
-        outb(base + 1, (u8)(0x09 | (tx_n ? 0x02 : 0)));   /* received data, modem status, (THR empty) */
+        outb(base + 1, (u8)(0x09 | (tx.n ? 0x02 : 0)));   /* received data, modem status, (THR empty) */
 }
 
 /* Everything the UART has: received bytes, line errors, CTS; the
@@ -164,12 +161,10 @@ static void service(void)
         }
         if (lsr & 0x0E)
             n_errs++;
-        if ((lsr & 0x20) && tx_n && cts_ok()) {
+        if ((lsr & 0x20) && tx.n && cts_ok()) {
             u32 n = fifo ? 16 : 1;
-            while (n-- && tx_n) {
-                outb(base + 0, tx[tx_r]);
-                tx_r = (tx_r + 1) % TXN;
-                tx_n--;
+            while (n-- && tx.n) {
+                outb(base + 0, bq_get(&tx));
                 n_sent++;
             }
             ier_update();
@@ -183,8 +178,8 @@ static void service(void)
 
 static void tx_put(const u8 *p, u32 n)
 {
-    for (u32 i = 0; i < n && tx_n < TXN; i++)
-        tx[(tx_r + tx_n++) % TXN] = p[i];
+    for (u32 i = 0; i < n && bq_room(&tx); i++)
+        bq_put(&tx, p[i]);
 }
 
 /* ------------------------------------------------------ a DOS program */
@@ -215,7 +210,7 @@ static void give(void)
         vpicd_kernel_line(irq, 0);
     }
     hooks(0);
-    tx_n = 0;
+    tx.n = 0;
 }
 
 static u32 port_in(u16 port, int size)
@@ -278,7 +273,7 @@ void com_init(void)
     if (!baud || baud > 115200 || 115200 % baud)
         baud = 115200;
     const char *f = vmm_getenv("W98RW_COMFLOW");
-    flow = setting_is_off(f) ? FLOW_OFF : f && (f[0] | 0x20) == 'o' && (f[1] | 0x20) == 'n' ? FLOW_ON : FLOW_AUTO;
+    flow = setting_is_off(f) ? FLOW_OFF : setting_is_on(f) ? FLOW_ON : FLOW_AUTO;
     log_on = !setting_is_off(vmm_getenv("W98RW_COMLOG"));
     break_on = !setting_is_off(vmm_getenv("W98RW_COMBREAK"));
     line_setup();
@@ -311,7 +306,7 @@ int com_irq(u32 line)
 static void feed_log(void)
 {
     char buf[256];
-    while (TXN - tx_n >= 2 * sizeof buf) {
+    while (bq_room(&tx) >= 2 * sizeof buf) {
         u32 n = con_ring_copy(&log_pos, buf, sizeof buf);
         if (!n)
             break;
@@ -336,7 +331,7 @@ void com_tick(void)
     if (log_on)
         feed_log();
     service();
-    if (tx_n)
+    if (tx.n)
         ier_update();
 }
 
@@ -368,10 +363,8 @@ void com_panic(void)
         return;
     outb(base + 1, 0);
     outb(base + 4, mcr | 0x03);
-    while (tx_n) {
-        poll_out(tx[tx_r]);
-        tx_r = (tx_r + 1) % TXN;
-        tx_n--;
+    while (tx.n) {
+        poll_out(bq_get(&tx));
     }
     if (!log_on)
         return;
@@ -413,7 +406,6 @@ void com_panic(void)
  *   45Dh  the mouse moves: EBX = dx, ECX = dy, EDX = buttons (1 left,
  *         2 right, 4 middle), ESI = wheel, as from a mouse
  * Error 21 (not ready): no port (458h-45Ah). */
-static int umem(uptr p, u32 n, int w) { return mm_user_ok(p, n, w); }
 
 void com_vendor_call(struct regs *r)
 {
@@ -422,23 +414,23 @@ void com_vendor_call(struct regs *r)
     switch (r->eax) {
     case W98RW_COM_STATUS:
         r->ebx = up ? base : 0;
-        r->ecx = up ? rx_n : 0;
+        r->ecx = up ? rx.n : 0;
         r->edx = up ? (u32)(log_on ? 1 : 0) | (inb(base + 6) & 0x10 ? 2 : 0) | (by_irq ? 4 : 0) | (fifo ? 8 : 0) : 0;
         r->esi = up ? baud : 0;
-        r->edi = up ? TXN - tx_n : 0;
+        r->edi = up ? bq_room(&tx) : 0;
         r->eax = 0;
         return;
     case W98RW_COM_WRITE: {
         u32 n = r->ecx;
-        if (!umem(buf, n, 0))
+        if (!mm_user_ok(buf, n, 0))
             break;
         if (!up) {
             r->ecx = 0;
             r->eax = 21;
             return;
         }
-        if (n > TXN - tx_n)
-            n = TXN - tx_n;
+        if (n > bq_room(&tx))
+            n = bq_room(&tx);
         tx_put((const u8 *)buf, n);
         service();
         ier_update();
@@ -448,7 +440,7 @@ void com_vendor_call(struct regs *r)
     }
     case W98RW_COM_READ: {
         u32 n = r->ecx;
-        if (!umem(buf, n, 1))
+        if (!mm_user_ok(buf, n, 1))
             break;
         if (!up) {
             r->ecx = 0;
@@ -456,15 +448,9 @@ void com_vendor_call(struct regs *r)
             return;
         }
         service();
-        u32 k = 0;
-        while (k < n && rx_n) {
-            ((u8 *)buf)[k++] = rx[rx_r];
-            rx_r = (rx_r + 1) % RXN;
-            rx_n--;
-        }
-        if (rx_n < RXN / 2 && !(mcr & 2))
+        r->ecx = bq_read(&rx, (u8 *)buf, n);
+        if (rx.n < rx.size / 2 && !(mcr & 2))
             outb(base + 4, mcr |= 2);   /* room again: RTS up */
-        r->ecx = k;
         r->eax = 0;
         return;
     }
@@ -490,7 +476,7 @@ void com_vendor_call(struct regs *r)
         } else if (r->ebx == 6 && boot.testmode) {
             panic("test panic (vendor 45Bh EBX=6, W98RW /T only)");
         } else if (r->ebx == 4) {
-            if (!umem(buf, r->ecx, 1))
+            if (!mm_user_ok(buf, r->ecx, 1))
                 break;
             u32 pos = r->edx;
             r->ecx = con_ring_copy(&pos, (char *)buf, r->ecx);
@@ -504,14 +490,14 @@ void com_vendor_call(struct regs *r)
     case W98RW_COM_KEYS: {
         u32 n = r->ecx;
         u8 k[32];
-        if (n > sizeof k || !umem(buf, n, 0))
+        if (n > sizeof k || !mm_user_ok(buf, n, 0))
             break;
         memcpy(k, (const void *)buf, n);
         r->eax = kbd_inject(k, n) ? 0 : 8;
         return;
     }
     case W98RW_COM_MOUSE:
-        input_usb_mouse((s32)r->ebx, (s32)r->ecx, (s32)r->esi, (u8)(r->edx & 7));
+        input_mouse((s32)r->ebx, (s32)r->ecx, (s32)r->esi, (u8)(r->edx & 7));
         r->eax = 0;
         return;
     }

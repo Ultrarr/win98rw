@@ -26,7 +26,7 @@
 #include "../common/reg.h"
 #include <stddef.h>
 
-#define NSVC (sizeof vmm_svc_name / sizeof vmm_svc_name[0])
+#define NSVC (NELEM(vmm_svc_name))
 #define CB_SIZE 4096u
 #define HIGH_LIN_BASE 0xB0000000u
 #define VMCB_ID 0x62634D56u         /* 'VMcb' */
@@ -1263,7 +1263,7 @@ static struct ddb *const builtins[] = {
 
 int vmm_is_builtin(const struct ddb *d)
 {
-    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+    for (u32 i = 0; i < NELEM(builtins); i++)
         if (builtins[i] == d)
             return 1;
     return 0;
@@ -1271,10 +1271,16 @@ int vmm_is_builtin(const struct ddb *d)
 
 static int builtin_id(u32 id)
 {
-    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+    for (u32 i = 0; i < NELEM(builtins); i++)
         if (builtins[i]->req_device == id)
             return 1;
     return 0;
+}
+
+void svc_version_4(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->eflags &= ~EFL_CF;
 }
 
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns)
@@ -1296,7 +1302,7 @@ static struct ddb *dev_by_id(u32 id)
     for (u32 i = 0; i < ndevs; i++)
         if (devs[i]->req_device == id)
             return devs[i];
-    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+    for (u32 i = 0; i < NELEM(builtins); i++)
         if (builtins[i]->req_device == id && builtins[i]->svc_table)
             return builtins[i];
     return NULL;
@@ -1324,7 +1330,7 @@ struct ddb *vmm_dev_by_name(const char *name)
         if (j == 8)
             return devs[i];
     }
-    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
+    for (u32 i = 0; i < NELEM(builtins); i++) {
         u32 j = 0;
         while (j < 8 && builtins[i]->name[j] == n[j])
             j++;
@@ -1414,7 +1420,7 @@ void vmm_int2e(struct regs *r)
     u32 n = r->eax & 0x7FFFFFFFu;
     const u32 *sp = &r->esp;        /* ring 0: the stack goes on where the frame ends */
     const struct nt_fn *f = NULL;
-    for (u32 i = 0; i < sizeof nt_fns / sizeof nt_fns[0] && !f; i++)
+    for (u32 i = 0; i < NELEM(nt_fns) && !f; i++)
         if (nt_fns[i].n == n)
             f = &nt_fns[i];
     if (!f) {
@@ -2376,15 +2382,20 @@ static u32 c_context_switch(u32 ctx) { (void)ctx; return (u32)&the_context; }
  * _BlockOnID waits for the next interrupt and returns, and the caller
  * checks its condition again, as callers of _BlockOnID must anyway
  * (our choice). */
-static u32 c_block_on_id(u32 id, u32 flags)
+void vmm_wait_irq(void)
 {
-    (void)id; (void)flags;
     u32 fl;
     vm_tick_waits();
     __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
-    vmmev_run_blocked();            /* what would signal it may be an event */
+    vmmev_run_blocked();            /* what is waited for may be done by an event */
     if (fl & EFL_IF)
         __asm__ volatile("sti");
+}
+
+static u32 c_block_on_id(u32 id, u32 flags)
+{
+    (void)id; (void)flags;
+    vmm_wait_irq();
     return 0;
 }
 static u32 c_signal_id(u32 id) { (void)id; return 0; }
@@ -2805,7 +2816,7 @@ static int ddb_listed;
 static void link_ddbs(void)
 {
     struct ddb *last = &vmm_ddb;
-    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+    for (u32 i = 0; i < NELEM(builtins); i++)
         if (builtins[i] != &vmm_ddb && builtins[i]->svc_table) {
             last->next = (u32)builtins[i];
             last = builtins[i];
@@ -3551,21 +3562,12 @@ static int name_eq(const char *a, const char *b)
     return !*a && !*b;
 }
 
-static const char *base_name(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == ':' || *p == '/')
-            b = p + 1;
-    return b;
-}
-
 /* Reads a VxD file: as given, then in the kernel's directory and its
  * SYSTEM, IOSUBSYS and SYSTEM\IOSUBSYS subdirectories. */
 static u32 find_file(const char *name, char *path, u32 cap, u32 *len)
 {
     static const char *const sub[] = { "", "SYSTEM\\", "IOSUBSYS\\", "SYSTEM\\IOSUBSYS\\" };
-    const char *bn = base_name(name);
+    const char *bn = file_base(name);
     u32 phys = 0;
     for (u32 k = 0; k <= 4 && !phys; k++) {
         u32 n = 0;
@@ -3621,7 +3623,7 @@ static void register_more(void)
 {
     static u32 pageswap_tab[7];
     static const struct builtin_svc pageswap[] = { { 0, s_device_version }, { 6, s_io_valid } };
-    vmm_builtin(&pageswap_ddb, pageswap_tab, 7, pageswap, 2);
+    VMM_BUILTIN(&pageswap_ddb, pageswap_tab, pageswap);
     perf_services();
     vmcpd_services();
     vpowerd_services();
@@ -3766,7 +3768,7 @@ struct vxdsrc { u32 phys, size; char name[13]; u8 is_static; };
 
 static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
 {
-    const char *bn = base_name(v);
+    const char *bn = file_base(v);
     if (n >= MAX_VXDS)
         return n;
     for (u32 i = 0; i < n; i++)

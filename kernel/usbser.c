@@ -13,11 +13,11 @@
 #include "kernel.h"
 #include "vmmint.h"
 #include "usb.h"
+#include "byteq.h"
 #include "../common/vendor/serial.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
 
-#define RX 1024
 struct ser {
     struct usb_dev *d;
     struct usb_pipe *pipe;
@@ -26,21 +26,9 @@ struct ser {
     u32 dead_at;
 };
 static struct ser *ports[2];
-static u8 rx[RX];
-static u32 rx_r, rx_n;
+BYTEQ(rx, 1024);
 static u32 log_pos, log_on = 1, log_started;
 static int in_panic;
-
-static void rx_put(const u8 *p, u32 n)
-{
-    for (u32 i = 0; i < n; i++) {
-        if (rx_n == RX) {           /* full: the oldest byte goes */
-            rx_r = (rx_r + 1) % RX;
-            rx_n--;
-        }
-        rx[(rx_r + rx_n++) % RX] = p[i];
-    }
-}
 
 static void got(struct usb_pipe *p, const u8 *data, u32 n)
 {
@@ -53,7 +41,11 @@ static void got(struct usb_pipe *p, const u8 *data, u32 n)
         data += 2;
         n -= 2;
     }
-    rx_put(data, n);
+    for (u32 i = 0; i < n; i++) {
+        if (!bq_room(&rx))
+            bq_get(&rx);            /* full: the oldest byte goes */
+        bq_put(&rx, data[i]);
+    }
 }
 
 static int ser_write(struct ser *s, const void *buf, u32 n, u32 ms)
@@ -62,7 +54,26 @@ static int ser_write(struct ser *s, const void *buf, u32 n, u32 ms)
     return r < 0 ? 0 : r;
 }
 
-static void attach(struct ser *s)
+/* An adapter with the bulk endpoints of an interface (its descriptor at
+ * p), NULL if it has not both. */
+static struct ser *ser_new(struct usb_dev *d, u8 iface, const u8 *p, const u8 *end)
+{
+    struct ser *s = heap_alloc(sizeof *s, 1);
+    if (!s)
+        return NULL;
+    s->d = d;
+    s->iface = iface;
+    while ((p = usb_next_desc(p, end, DT_ENDPOINT)))
+        if ((p[3] & 3) == 2)
+            *(p[2] & 0x80 ? &s->ep_in : &s->ep_out) = p[2];
+    if (s->ep_in && s->ep_out)
+        return s;
+    heap_free(s);
+    return NULL;
+}
+
+/* The line is set up: data can come and go. */
+static int attach(struct ser *s, const char *kind, void **priv)
 {
     if (!ports[0])
         ports[0] = s;
@@ -75,6 +86,9 @@ static void attach(struct ser *s)
         log_started = 1;
         log_pos = 0;                /* the whole ring that is left */
     }
+    kprintf("usbser: %s%s\n", kind, s == ports[0] ? ", the kernel log goes out of it" : "");
+    *priv = s;
+    return 1;
 }
 
 /* ------------------------------------------------------------- CDC-ACM */
@@ -92,25 +106,13 @@ static int acm_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **pri
         }
     if (!data)
         return 0;
-    struct ser *s = heap_alloc(sizeof *s, 1);
+    struct ser *s = ser_new(d, ifd[2], data, end);
     if (!s)
         return 0;
-    s->d = d;
-    s->iface = ifd[2];
-    for (const u8 *ep = usb_next_desc(data, end, DT_ENDPOINT); ep; ep = usb_next_desc(ep, end, DT_ENDPOINT))
-        if ((ep[3] & 3) == 2)
-            *(ep[2] & 0x80 ? &s->ep_in : &s->ep_out) = ep[2];
-    if (!s->ep_in || !s->ep_out) {
-        heap_free(s);
-        return 0;
-    }
     static const u8 line[7] = { 0x00, 0xC2, 0x01, 0x00, 0, 0, 8 };  /* 115200 8N1 */
     usb_control(d, RT_CLASS | RT_IFACE, 0x20, 0, s->iface, 7, (void *)line);   /* SET_LINE_CODING */
     usb_control(d, RT_CLASS | RT_IFACE, 0x22, 3, s->iface, 0, NULL);           /* SET_CONTROL_LINE_STATE: DTR, RTS */
-    attach(s);
-    kprintf("usbser: CDC-ACM serial port%s\n", s == ports[0] ? ", the kernel log goes out of it" : "");
-    *priv = s;
-    return 1;
+    return attach(s, "CDC-ACM serial port", priv);
 }
 
 /* ---------------------------------------------------------------- FTDI */
@@ -120,19 +122,10 @@ static int ftdi_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **pr
     if (d->vid != 0x0403 || (d->pid != 0x6001 && d->pid != 0x6015 && d->pid != 0x6010 && d->pid != 0x6011 &&
                              d->pid != 0x6014) || ifd[2] != 0)
         return 0;
-    struct ser *s = heap_alloc(sizeof *s, 1);
+    struct ser *s = ser_new(d, ifd[2], ifd, end);
     if (!s)
         return 0;
-    s->d = d;
     s->ftdi = 1;
-    s->iface = ifd[2];
-    for (const u8 *ep = usb_next_desc(ifd, end, DT_ENDPOINT); ep; ep = usb_next_desc(ep, end, DT_ENDPOINT))
-        if ((ep[3] & 3) == 2)
-            *(ep[2] & 0x80 ? &s->ep_in : &s->ep_out) = ep[2];
-    if (!s->ep_in || !s->ep_out) {
-        heap_free(s);
-        return 0;
-    }
     u16 port = 1;                   /* the first (only) port of the chip */
     usb_control(d, RT_VENDOR, 0, 0, port, 0, NULL);             /* reset */
     usb_control(d, RT_VENDOR, 3, 26, port, 0, NULL);            /* baud: 3 MHz / 26 = 115384 */
@@ -140,10 +133,7 @@ static int ftdi_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **pr
     usb_control(d, RT_VENDOR, 2, 0, port, 0, NULL);             /* no flow control */
     usb_control(d, RT_VENDOR, 1, 0x0303, port, 0, NULL);        /* DTR and RTS on */
     usb_control(d, RT_VENDOR, 9, 2, port, 0, NULL);             /* latency timer 2 ms */
-    attach(s);
-    kprintf("usbser: FTDI serial port%s\n", s == ports[0] ? ", the kernel log goes out of it" : "");
-    *priv = s;
-    return 1;
+    return attach(s, "FTDI serial port", priv);
 }
 
 /* ------------------------------------------------------- WCH CH340/CH341
@@ -163,18 +153,9 @@ static int ch34x_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **p
 {
     if (d->vid != 0x1A86 || (d->pid != 0x7523 && d->pid != 0x5523 && d->pid != 0x7522) || ifd[2] != 0)
         return 0;
-    struct ser *s = heap_alloc(sizeof *s, 1);
+    struct ser *s = ser_new(d, ifd[2], ifd, end);
     if (!s)
         return 0;
-    s->d = d;
-    s->iface = ifd[2];
-    for (const u8 *ep = usb_next_desc(ifd, end, DT_ENDPOINT); ep; ep = usb_next_desc(ep, end, DT_ENDPOINT))
-        if ((ep[3] & 3) == 2)
-            *(ep[2] & 0x80 ? &s->ep_in : &s->ep_out) = ep[2];
-    if (!s->ep_in || !s->ep_out) {
-        heap_free(s);
-        return 0;
-    }
     u8 ver[2] = { 0, 0 };
     usb_control(d, RT_IN | RT_VENDOR, 0x5F, 0, 0, 2, ver);
     usb_control(d, RT_VENDOR, 0xA1, 0, 0, 0, NULL);                         /* serial engine on */
@@ -182,10 +163,9 @@ static int ch34x_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **p
     usb_control(d, RT_VENDOR, 0x9A, 0x1312, baud, 0, NULL);                 /* 115200 */
     usb_control(d, RT_VENDOR, 0x9A, 0x2518, 0xC3, 0, NULL);                 /* 8N1, RX and TX on */
     usb_control(d, RT_VENDOR, 0xA4, (u16)~0x60u, 0, 0, NULL);               /* DTR and RTS on */
-    attach(s);
-    kprintf("usbser: CH34x serial port (version %x)%s\n", ver[0], s == ports[0] ? ", the kernel log goes out of it" : "");
-    *priv = s;
-    return 1;
+    char kind[40];
+    snprintf(kind, sizeof kind, "CH34x serial port (version %x)", ver[0]);
+    return attach(s, kind, priv);
 }
 
 static void gone(struct usb_dev *d, void *priv)
@@ -197,7 +177,7 @@ static void gone(struct usb_dev *d, void *priv)
     if (ports[0] == s) {
         ports[0] = ports[1];
         ports[1] = NULL;
-        rx_n = 0;
+        rx.n = 0;
     } else if (ports[1] == s)
         ports[1] = NULL;
     heap_free(s);
@@ -250,7 +230,6 @@ void usbser_panic(const char *msg)
  *   453h  write: ESI = data, ECX = bytes (at most 4096) -> ECX = written
  *   454h  read: ESI = buffer, ECX = room -> ECX = bytes read (no wait)
  *   455h  EBX = 0: the kernel log stops going out, 1: it goes again */
-static int umem(uptr p, u32 n) { return mm_user_ok(p, n, 1); }
 
 void usbser_vendor_call(struct regs *r)
 {
@@ -259,13 +238,13 @@ void usbser_vendor_call(struct regs *r)
     switch (r->eax) {
     case W98RW_USBSER_STATUS:
         r->ebx = (u32)(ports[0] != NULL) + (ports[1] != NULL);
-        r->ecx = rx_n;
+        r->ecx = rx.n;
         r->edx = s && log_on;
         r->eax = 0;
         return;
     case W98RW_USBSER_WRITE: {
         u32 n = r->ecx;
-        if (n > 4096 || !umem(buf, n))
+        if (n > 4096 || !mm_user_ok(buf, n, 1))
             break;
         if (!s) {
             r->ecx = 0;
@@ -280,15 +259,9 @@ void usbser_vendor_call(struct regs *r)
     }
     case W98RW_USBSER_READ: {
         u32 n = r->ecx;
-        if (!umem(buf, n))
+        if (!mm_user_ok(buf, n, 1))
             break;
-        u32 k = 0;
-        while (k < n && rx_n) {
-            ((u8 *)buf)[k++] = rx[rx_r];
-            rx_r = (rx_r + 1) % RX;
-            rx_n--;
-        }
-        r->ecx = k;
+        r->ecx = bq_read(&rx, (u8 *)buf, n);
         r->eax = 0;
         return;
     }

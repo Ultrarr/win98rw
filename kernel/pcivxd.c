@@ -39,7 +39,7 @@ static u32 c_write(u32 bus, u32 devfn, u32 off, u32 v)
 void pcivxd_services(void)
 {
     static const struct builtin_svc s[] = { { 0x00, s_version } };
-    vmm_builtin(&pci_ddb, pci_tab, sizeof pci_tab / 4, s, 1);
+    VMM_BUILTIN(&pci_ddb, pci_tab, s);
     TAB_FN(pci_tab, 0x01, c_read);
     TAB_FN(pci_tab, 0x02, c_write);
 }

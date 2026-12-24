@@ -57,8 +57,11 @@ struct usb_hc_ops {
     int (*xfer)(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u8 *buf, u32 len, u32 ms);
     int (*pipe_open)(struct usb_hc *hc, struct usb_pipe *p);
     void (*pipe_close)(struct usb_hc *hc, struct usb_pipe *p);
-    void (*poll)(struct usb_hc *hc);                   /* completed pipe transfers: their callbacks */
+    int (*pipe_poll)(struct usb_hc *hc, struct usb_pipe *p, u8 data[64]);  /* bytes that came, or PIPE_* */
+    void (*pipe_arm)(struct usb_hc *hc, struct usb_pipe *p);               /* ask the device again */
 };
+#define PIPE_WAIT (-1)              /* nothing yet */
+#define PIPE_FAILED (-2)
 #define PS_CONNECT 1
 #define PS_ENABLE 2
 #define PS_LOW 4
@@ -125,13 +128,15 @@ int usb_clear_halt(struct usb_dev *d, u8 ep);
 struct usb_pipe *usb_pipe_open(struct usb_dev *d, u8 ep, u8 maxp,
                                void (*cb)(struct usb_pipe *, const u8 *, u32), void *ctx);
 void usb_pipe_close(struct usb_pipe *p);
-struct usb_pipe *usb_pipe_at(u32 i);  /* the i-th open pipe slot, NULL if free */
 const u8 *usb_next_desc(const u8 *p, const u8 *end, u8 type);   /* the next descriptor of a type, before the next interface */
 void usb_want_fast_tick(int on);    /* the timer at 8 ms while input devices are there */
 extern u32 usb_period;              /* PIT counts the stack wants (vtd.c), 0: none */
 void *usb_dma_page(u32 *phys);       /* a zeroed page below 4 GiB for a controller */
 #define USB_BOUNCE 16384
 u8 *usb_bounce(u32 *phys);          /* the 16 KiB all transfers' data goes through (one at a time) */
+
+/* a controller that runs is added to usb_hcs */
+void usb_hc_add(const struct usb_hc_ops *ops, void *priv, u32 nports, u32 bus, u32 dev, u32 fn, u32 type);
 
 /* uhci.c, ohci.c: 1 if the controller is set up and added to usb_hcs */
 int uhci_attach(u32 bus, u32 dev, u32 fn);

@@ -324,8 +324,10 @@ static int xfer(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u
 
 /* ------------------------------------------------------- polled pipes */
 
-static void arm(struct ohci *o, u32 i, struct usb_pipe *p)
+static void arm(struct usb_hc *hc, struct usb_pipe *p)
 {
+    struct ohci *o = hc->priv;
+    u32 i = p->hcpriv;
     struct ed *e = slot_ed(o, i);
     struct td *t = slot_td(o, i, 0), *dummy = slot_td(o, i, 1);
     t->ctl = TD_DP_IN | TD_DI_NONE | TD_R | TD_CC_NA;  /* toggle from the ED */
@@ -353,7 +355,7 @@ static int pipe_open(struct usb_hc *hc, struct usb_pipe *p)
     struct ed *e = slot_ed(o, i);
     e->ctl = d->addr | (p->ep & 15) << 7 | 2u << 11 | (d->low ? ED_S : 0) | (u32)p->maxp << 16;
     e->head = (d->toggle >> ((p->ep & 15) + 16) & 1) ? 2 : 0;
-    arm(o, i, p);
+    arm(hc, p);
     e->next = o->ihead->next;
     barrier();
     o->ihead->next = phys_of(e);
@@ -375,44 +377,25 @@ static void pipe_close(struct usb_hc *hc, struct usb_pipe *p)
     o->slot_used[i] = 0;
 }
 
-static void poll(struct usb_hc *hc)
+static int pipe_poll(struct usb_hc *hc, struct usb_pipe *p, u8 data[64])
 {
     struct ohci *o = hc->priv;
+    u32 i = p->hcpriv, cc = CC(slot_td(o, i, 0)->ctl), cbp = slot_td(o, i, 0)->cbp;
+    if (cc == 15 || cc == 14)
+        return PIPE_WAIT;
     wr(o, HcInterruptStatus, 2);    /* WDH: the done queue is not used */
-    for (u32 k = 0; k < USB_MAX_PIPE; k++) {
-        struct usb_pipe *p = usb_pipe_at(k);
-        if (!p)
-            continue;
-        struct usb_dev *d = &usb_devs[p->dev];
-        if (&usb_hcs[d->hc] != hc)
-            continue;
-        u32 i = p->hcpriv;
-        struct ed *e = slot_ed(o, i);
-        struct td *t = slot_td(o, i, 0);
-        u32 cc = CC(t->ctl);
-        if (cc == 15 || cc == 14)
-            continue;               /* still waiting */
-        if (cc) {
-            if (p->errors < 0xFFFF)
-                p->errors++;
-            if (cc == 4)
-                e->head &= ~2u;     /* a stall: toggle back to DATA0 */
-            if (p->errors > 3 && (p->errors & 31) != 0)
-                continue;
-            arm(o, i, p);
-            continue;
-        }
-        p->errors = 0;
-        u32 start = phys_of(slot_buf(o, i));
-        u32 n = t->cbp ? t->cbp - start : p->maxp;
-        u8 data[64];
-        memcpy(data, slot_buf(o, i), n > 64 ? 64 : n);
-        arm(o, i, p);
-        p->cb(p, data, n > 64 ? 64 : n);
+    if (cc) {
+        if (cc == 4)
+            slot_ed(o, i)->head &= ~2u;     /* a stall: toggle back to DATA0 */
+        return PIPE_FAILED;
     }
+    u32 n = cbp ? cbp - phys_of(slot_buf(o, i)) : p->maxp;
+    n = n > 64 ? 64 : n;
+    memcpy(data, slot_buf(o, i), n);
+    return (int)n;
 }
 
-static const struct usb_hc_ops ops = { "OHCI", port_status, port_reset, port_disable, xfer, pipe_open, pipe_close, poll };
+static const struct usb_hc_ops ops = { "OHCI", port_status, port_reset, port_disable, xfer, pipe_open, pipe_close, pipe_poll, arm };
 
 /* ------------------------------------------------------------- set up */
 
@@ -496,16 +479,7 @@ int ohci_attach(u32 bus, u32 dev, u32 fn)
     for (u32 i = 0; i < nports; i++)
         wr(o, HcRhPortStatus + i * 4, RH_PPS);
     usb_delay((da >> 24) * 2 + 20);
-    struct usb_hc *hc = &usb_hcs[usb_nhc];
-    memset(hc, 0, sizeof *hc);
-    hc->ops = &ops;
-    hc->priv = o;
-    hc->nports = nports;
-    hc->bus = (u8)bus;
-    hc->dev = (u8)dev;
-    hc->fn = (u8)fn;
-    hc->type = 1;
-    usb_nhc++;
+    usb_hc_add(&ops, o, nports, bus, dev, fn, 1);
     kprintf("usb: OHCI at %u:%u.%u, revision %x, %u root ports\n", bus, dev, fn, rd(o, 0) & 0xFF, nports);
     return 1;
 }

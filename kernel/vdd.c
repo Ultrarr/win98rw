@@ -81,12 +81,6 @@ static int mini_call(u32 fn, struct cregs *c, u32 *eflags)
 
 /* ------------------------------------------------------------- services */
 
-static void s_version(struct sregs *f)
-{
-    f->eax = 0x0400;
-    f->eflags &= ~EFL_CF;
-}
-
 static void s_mini_table(struct sregs *f)
 {
     f->edi = (u32)mini;
@@ -433,7 +427,7 @@ static u32 vdd_tab[0x18];
 void vdd_services(void)
 {
     static const struct builtin_svc s[] = {
-        { 0x00, s_version },
+        { 0x00, svc_version_4 },
         { 0x01, s_ok }, { 0x03, s_ok }, { 0x04, s_ok }, { 0x06, s_ok },
         { 0x0E, s_mini_table },
         { 0x0F, s_virtual_port },
@@ -445,7 +439,7 @@ void vdd_services(void)
         { 0x15, s_physical_io },
         { 0x16, s_ok },
     };
-    vmm_builtin(&vdd_ddb, vdd_tab, sizeof vdd_tab / sizeof vdd_tab[0], s, sizeof s / sizeof s[0]);
+    VMM_BUILTIN(&vdd_ddb, vdd_tab, s);
     vdd_handler = vmm_thunk(0x0AFFFE, vdd_handler_run);
     vdd_ddb.pm_api = 1;             /* served by vdd_pm_api, not VxD code */
     vdd_tab[0x17] = (u32)c_enable_device;

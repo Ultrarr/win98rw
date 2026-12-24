@@ -978,11 +978,6 @@ int vm_fpu_present(void)
     return fpu_present;
 }
 
-int vm_fpu_sse(void)
-{
-    return fpu_sse;
-}
-
 int vm_nm(struct regs *r)
 {
     (void)r;

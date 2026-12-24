@@ -72,8 +72,6 @@ static u32 mcall(u32 fn, u32 n, const u32 *a)
     return r;
 }
 
-static inline void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
-
 static struct gres *find(u32 lin)
 {
     for (u32 i = 0; i < nres; i++)
@@ -190,25 +188,17 @@ static void agp_enable(void)
     kprintf("gart: AGP command %x (bridge), %x (adapter %u:%u)\n", cmd, rq << 24 | cmd, mb, md);
 }
 
-static void hex4(char *d, u32 v)
-{
-    for (int i = 3; i >= 0; i--, v >>= 4)
-        d[i] = "0123456789ABCDEF"[v & 15];
-}
-
 void gart_boot(void)
 {
     const char *opt = vmm_getenv("W98RW_GART");     /* AUTO (default), ON, OFF */
-    int force = opt && (((opt[0] | 0x20) == 'o' && (opt[1] | 0x20) == 'n' && !opt[2]) || (opt[0] == '1' && !opt[1]));
+    int force = opt && ((setting_is_on(opt) && !opt[2]) || (opt[0] == '1' && !opt[1]));
     if (setting_off_or_zero(opt))
         return;
     u32 id = pci_read(0, 0, 0, 0);
     if ((id & 0xFFFF) == 0xFFFF || (pci_read(0, 0, 0, 8) >> 16) != 0x0600)
         return;
     char name[9];
-    hex4(name, id >> 16);
-    hex4(name + 4, id & 0xFFFF);
-    name[8] = 0;
+    snprintf(name, sizeof name, "%04X%04X", id >> 16, id & 0xFFFF);
     struct rkey *k = reg_open(reg_open(reg_predef(HKEY_LOCAL_MACHINE), miniports, 0), name, 0);
     const char *path = reg_str(k, "Path");
     if (!path || !*path)
@@ -223,10 +213,7 @@ void gart_boot(void)
         for (u32 i = 0; i < iv->len && i < 4; i++)
             instance |= (u32)iv->data[i] << (8 * i);
     char file[64];
-    u32 j = 0;
-    for (; path[j] && j < sizeof file - 1; j++)
-        file[j] = path[j];
-    file[j] = 0;
+    str_add(file, 0, sizeof file, path);
     mp.path = file;
     if (!ntk_gart(&mp) || !mp.init || !mp.reset || !mp.reserve || !mp.map || !mp.unmap || !mp.free_) {
         kprintf("gart: the miniport %s did not load\n", file);
@@ -258,8 +245,6 @@ void gart_boot(void)
             reg_str(k, "Name") ? reg_str(k, "Name") : "?", file, name, instance, features,
             pci_read(0, 0, 0, 0x10) & ~0xFu);
 }
-
-int gart_ready(void) { return ready; }
 
 /* --------------------------------------------------------- services */
 

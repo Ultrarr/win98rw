@@ -69,5 +69,5 @@ void vmcpd_services(void)
         { 0x00, version }, { 0x01, get_virt }, { 0x02, set_virt }, { 0x03, get_cr0 },
         { 0x04, set_cr0 }, { 0x05, get_state }, { 0x06, set_state },
     };
-    vmm_builtin(&vmcpd_ddb, vmcpd_tab, sizeof vmcpd_tab / 4, s, sizeof s / sizeof s[0]);
+    VMM_BUILTIN(&vmcpd_ddb, vmcpd_tab, s);
 }
