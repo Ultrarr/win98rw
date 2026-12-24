@@ -439,7 +439,12 @@ our choice). What it does so far:
   right way up on Windows 98 SE (QuickInstall installs it for QEMU's
   `-vga std`); W16TEST check 120. Returns the header size (30h) in DX:AX and EAX.
 - `DIB_Enable` with InquireInfo supplies the [initial GDIINFO](#initial-gdiinfo)
-  and returns 6Eh in AX. With EnableDevice it records the screen PDEVICE.
+  and returns 6Eh in AX. With EnableDevice it records the screen PDEVICE and makes its header that of
+  a DIB in memory of one 24-bit pixel: type 4449h, width and height 1, width bytes and delta 4, flags 4, version 400h, with a
+  BITMAPINFOHEADER of the engine's. The driver then sets the fields of its screen.
+- `DIB_SetPaletteTranslate` returns with ES = the selector of the screen PDEVICE, `DIB_Enable` with that of its lpDevice (seen
+  on Windows 98 SE in a log of the registers around the calls of Matrox's `MGA.DRV`). `MGA.DRV` writes its PDEVICE through that ES. With
+  the caller's ES kept, it wrote into its own data, and the PDEVICE stayed that of one pixel. `W16DISP.DRV` checks both.
 - `DIB_RealizeObject` for pens and brushes (solid, hatched, pattern;
   the DDK brush layout), `DIB_ColorInfo` (RGB <-> physical colour for
   every depth; palettized modes by nearest entry of the colour table),

@@ -699,6 +699,26 @@ fix_cdp equ $ - 4
         jne     .out
         mov     word [es:di + 4], 500   ; more rows than the mode shows
 %else
+        ; As Matrox's MGA.DRV does: DIB_Enable makes the PDEVICE a DIB of
+        ; one pixel, and DIB_SetPaletteTranslate returns with ES = its selector
+        push    es                      ; DIB_Enable(lpDevice, 0, NULL, NULL, NULL)
+        push    di
+        times 7 push word 0
+        call    0:0FFFFh
+fix_denable equ $ - 4
+        push    ds                      ; not the PDEVICE's
+        pop     es
+        push    dword 0                 ; DIB_SetPaletteTranslate(NULL)
+        call    0:0FFFFh
+fix_xlat equ $ - 4
+        mov     cx, es
+        xor     ax, ax
+        cmp     cx, [bp + 22]
+        jne     .out
+        cmp     word [es:di + 0], 4449h
+        jne     .out
+        cmp     dword [es:di + 2], 10001h ; width and height
+        jne     .out
         mov     word [es:di + 0], 5250h ; 'RP'
         mov     word [es:di + 2], 640
         mov     word [es:di + 4], 480
@@ -708,8 +728,10 @@ fix_cdp equ $ - 4
         mov     word [es:di + 14], PITCH ; deDeltaScan
         mov     [es:di + 18], di        ; delpPDevice
         mov     [es:di + 20], es
+        mov     word [es:di + 22], 0    ; deBitsOffset: DIB_Enable left its own there
+        mov     word [es:di + 24], 0
         mov     ax, [fbsel]
-        mov     [es:di + 26], ax        ; deBitsSelector (offset 0)
+        mov     [es:di + 26], ax        ; deBitsSelector
         mov     word [es:di + 28], FLAGS
         mov     word [es:di + 30], 400h
 %endif
@@ -1000,6 +1022,11 @@ code_end:
 %ifdef HIGH_COLOR
         db      3, 1
         dw      fix_cdp, 2, 300         ; DIBENG.300 CreateDIBPDevice
+%else
+        db      3, 1
+        dw      fix_denable, 2, 5       ; DIBENG.5 DIB_Enable
+        db      3, 1
+        dw      fix_xlat, 2, 24         ; DIBENG.24 DIB_SetPaletteTranslate
 %endif
 %ifdef RECT_HEAP
         db      3, 1
