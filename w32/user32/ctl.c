@@ -1310,8 +1310,8 @@ EXPORT BOOL WINAPI MapDialogRect(HWND h, RECT *r)
 
 struct mbox {
     LPCSTR text;
-    UINT type;
-    int ids[3], n;
+    const u8 *ids;                      /* the buttons */
+    int n;
     HWND *held;                         /* the windows an MB_TASKMODAL box disabled */
     int nheld;
 };
@@ -1340,8 +1340,7 @@ static void task_release(struct mbox *b)
     b->nheld = 0;
     for (int i = 0; i < n; i++)
         EnableWindow(held[i], TRUE);
-    if (held)
-        mem_free(held);
+    mem_free(held);
 }
 
 static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1363,48 +1362,35 @@ static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-static const char *btn_name(int id, WORD lang);
-const char *box_word(int id) { return btn_name(id, 0); }     /* sysbox.c */
-static const char *btn_name(int id, WORD lang)
+const char *box_word(int id, WORD lang)
 {
-    switch (id) {
-    case IDOK: return ui_text(UI_OK, lang);
-    case IDCANCEL: return ui_text(UI_CANCEL, lang);
-    case IDABORT: return ui_text(UI_ABORT, lang);
-    case IDRETRY: return ui_text(UI_RETRY, lang);
-    case IDIGNORE: return ui_text(UI_IGNORE, lang);
-    case IDYES: return ui_text(UI_YES, lang);
-    case IDNO: return ui_text(UI_NO, lang);
-    case IDCLOSE: return ui_text(UI_CLOSE_BUTTON, lang);
-    }
-    return "";
+    static const u8 words[] = {
+        [IDOK] = UI_OK, [IDCANCEL] = UI_CANCEL, [IDABORT] = UI_ABORT, [IDRETRY] = UI_RETRY, [IDIGNORE] = UI_IGNORE,
+        [IDYES] = UI_YES, [IDNO] = UI_NO, [IDCLOSE] = UI_CLOSE_BUTTON,
+    };
+    return ui_text(words[id], lang);
 }
-
-static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang);
 
 EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT type, WORD lang)
 {
+    static const struct { u8 n, ids[3]; } kinds[] = {
+        [MB_OK] = { 1, { IDOK } }, [MB_OKCANCEL] = { 2, { IDOK, IDCANCEL } },
+        [MB_ABORTRETRYIGNORE] = { 3, { IDABORT, IDRETRY, IDIGNORE } }, [MB_YESNOCANCEL] = { 3, { IDYES, IDNO, IDCANCEL } },
+        [MB_YESNO] = { 2, { IDYES, IDNO } }, [MB_RETRYCANCEL] = { 2, { IDRETRY, IDCANCEL } },
+    };
     wnd_init();
-    struct mbox b = { text ? text : "", type, .n = 0 };
+    struct mbox b = { .text = text ? text : "" };
     /* on the debug console too: a box behind a full-screen game is
      * otherwise invisible */
     dbgout("user32: MessageBox \"%s\": %s\n", caption ? caption : "", b.text);
-    switch (type & MB_TYPEMASK) {
-    case MB_OKCANCEL: b.ids[0] = IDOK; b.ids[1] = IDCANCEL; b.n = 2; break;
-    case MB_ABORTRETRYIGNORE: b.ids[0] = IDABORT; b.ids[1] = IDRETRY; b.ids[2] = IDIGNORE; b.n = 3; break;
-    case MB_YESNOCANCEL: b.ids[0] = IDYES; b.ids[1] = IDNO; b.ids[2] = IDCANCEL; b.n = 3; break;
-    case MB_YESNO: b.ids[0] = IDYES; b.ids[1] = IDNO; b.n = 2; break;
-    case MB_RETRYCANCEL: b.ids[0] = IDRETRY; b.ids[1] = IDCANCEL; b.n = 2; break;
-    default: b.ids[0] = IDOK; b.n = 1; break;
-    }
+    UINT kind = type & MB_TYPEMASK;
+    if (kind > MB_RETRYCANCEL)
+        kind = MB_OK;
+    b.n = kinds[kind].n;
+    b.ids = kinds[kind].ids;
     int def = (int)((type & MB_DEFMASK) >> 8);
-    return box_run(owner, b, caption, def < b.n ? def : 0, lang);
-}
-
-/* The box itself: button def is the default one; returns the id pressed. */
-static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang)
-{
-    UINT type = b.type;
+    if (def >= b.n)
+        def = 0;
     /* measure the text */
     HDC dc = GetDC(NULL);
     HFONT font = message_font();
@@ -1453,20 +1439,15 @@ static int box_run(HWND owner, struct mbox b, LPCSTR caption, int def, WORD lang
         cancel |= b.ids[i] == IDCANCEL;
     if (!cancel)
         DeleteMenu(GetSystemMenu(dlg, FALSE), SC_CLOSE, MF_BYCOMMAND);
-    if (iw) {
-        HWND ic = CreateWindowExA(0, "Static", "", WS_CHILD | WS_VISIBLE | SS_ICON, mg, mg, 32, 32, dlg, (HMENU)20, NULL, NULL);
-        SendMessageA(ic, STM_SETICON, (WPARAM)LoadIconA(NULL, icon_ids[ik - 1]), 0);
-    }
-    HWND st = CreateWindowExA(0, "Static", b.text, WS_CHILD | WS_VISIBLE | WS_GROUP | SS_LEFT | SS_NOPREFIX,
-                              mg + iw, ty, cw - 2 * mg + 1 - iw, sh, dlg, (HMENU)0xFFFF, NULL, NULL);
-    SendMessageA(st, WM_SETFONT, (WPARAM)font, FALSE);
+    if (iw)
+        own_icon(dlg, mg, mg, icon_ids[ik - 1], 20);
+    own_child(dlg, 0, "Static", b.text, WS_GROUP | SS_LEFT | SS_NOPREFIX, mg + iw, ty, cw - 2 * mg + 1 - iw, sh, 0xFFFF, font);
     int x = (cw - buttons_w) / 2, y = ch - mg - bh;
     HWND defb = NULL;
     for (int i = 0; i < b.n; i++) {
-        HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i], lang),
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | (i == 0 ? WS_GROUP : 0) | (i == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
-                                 x + i * (bw + gap), y, bw, bh, dlg, (HMENU)(u32)b.ids[i], NULL, NULL);
-        SendMessageA(c, WM_SETFONT, (WPARAM)font, FALSE);
+        HWND c = own_child(dlg, 0, "Button", box_word(b.ids[i], lang),
+                           WS_TABSTOP | (i == 0 ? WS_GROUP : 0) | (i == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
+                           x + i * (bw + gap), y, bw, bh, b.ids[i], font);
         if (i == def)
             defb = c;
     }

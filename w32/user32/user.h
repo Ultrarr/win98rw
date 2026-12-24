@@ -147,10 +147,23 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
 int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d);
 #define HUNG_MS 5000                /* a thread that took no messages this long is "not responding" */
 int thread_hung(DWORD tid);
+/* USER32's own boxes (sysbox.c): a class of theirs, registered at first
+ * use; a visible child window with a font; an icon in a static control */
+void own_class(const char *name, WNDPROC p, HBRUSH bg);
+HWND own_child(HWND parent, DWORD ex, const char *cls, const char *text, DWORD style, int x, int y, int cx, int cy,
+               int id, HGDIOBJ font);
+void own_icon(HWND parent, int x, int y, LPCSTR icon, int id);
 ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
 struct wnd *window_at(int x, int y);
 struct wnd *window_hit(int x, int y, int foreign, int *hit);
 extern struct wnd *active_w, *focus_w, *capture_w;
+
+/* a window with its frame and its children, all of it painted anew */
+#define RDW_WHOLE (RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN)
+
+/* this DLL's own module */
+extern IMAGE_DOS_HEADER __ImageBase;
+#define USER_INST ((HINSTANCE)&__ImageBase)
 
 /* a function that another system DLL has beside the Windows ones; NULL: none */
 void *sys_proc(const char *dll, const char *name);
@@ -338,7 +351,7 @@ void fill_dither(HDC dc, const RECT *r);
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 
-const char *box_word(int id);           /* ctl.c: a message box's button, by its ID* */
+const char *box_word(int id, WORD lang);        /* a message box's button */
 enum { END_TEXT, END_BUTTON, END_CANCEL };
 const char *end_word(int k);            /* taskman.c: the words of EndTask's question */
 
@@ -395,6 +408,7 @@ enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,
        UI_UNDO, UI_CUT, UI_COPY, UI_PASTE, UI_DELETE, UI_SELECT_ALL,
        UI_MORE_WINDOWS, UI_SELECT_WINDOW, UI_N };
 const char *ui_text(int id, WORD lang);
+const char *ui_word(const char *eng, const char *rus_utf8, char *b, int size);  /* one of the two, by the user's language; b: room for the Russian */
 const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
 void clip_end(DWORD pid, DWORD tid);    /* draw.c: the clipboard is closed for a process or thread that ended */
 void clip_window_gone(HWND w);      /* draw.c: the clipboard forgets a destroyed window */

@@ -266,7 +266,7 @@ static void inv_window(HWND h, struct wnd *w, const RECT *r, HRGN rgn, int f)
 EXPORT BOOL WINAPI InvalidateRect(HWND h, const RECT *r, BOOL erase)
 {
     if (!h)                             /* all of the screen, whatever r says, and it is erased at once */
-        return RedrawWindow(NULL, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASENOW);
+        return RedrawWindow(NULL, NULL, NULL, RDW_WHOLE | RDW_ERASENOW);
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
@@ -668,7 +668,7 @@ EXPORT BOOL WINAPI LockWindowUpdate(HWND h)
     HWND was = locked_wnd;
     locked_wnd = NULL;
     if (was)
-        RedrawWindow(was, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        RedrawWindow(was, NULL, NULL, RDW_WHOLE);
     return TRUE;
 }
 

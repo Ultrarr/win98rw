@@ -295,7 +295,7 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
         pending = old;
     display_change(w, h, bpp, 1, !reset && (flags & CDS_FULLSCREEN));
     mouse_restore();
-    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_WHOLE);
     return r;
 }
 

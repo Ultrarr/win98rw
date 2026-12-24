@@ -319,7 +319,7 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
         return;
     int (WINAPI *pal_end)(DWORD) = GDI_PROC("GdiPaletteProcessEnd");
     if (pal_end && pal_end(pid))
-        RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        RedrawWindow(desktop->h, NULL, NULL, RDW_WHOLE);
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are
@@ -344,7 +344,7 @@ EXPORT void WINAPI W98RW_UserScreenRestored(void)
     if (restore)
         restore();
     mouse_restore();
-    RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    RedrawWindow(desktop->h, NULL, NULL, RDW_WHOLE);
 }
 
 /* ------------------------------------------- MFC 4.2's other imports */

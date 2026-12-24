@@ -37,26 +37,20 @@ static const char *const ru_utf8[T_N] = {
               "Отмена: оставить её как есть.\r\n\r\n"
               "Снять задачу: закрыть её сейчас, несохранённые данные пропадут.",
 };
-static char words[T_N][200];
+static const char *words[T_N];
 
 static void load_words(void)
 {
-    WORD lang = GetUserDefaultLangID();
-    int ru = PRIMARYLANGID(lang) == LANG_RUSSIAN && GetACP() == 1251;
-    for (int i = 0; i < T_N; i++) {
-        WCHAR w[200];
-        int n;
-        if (!ru || (n = MultiByteToWideChar(CP_UTF8, 0, ru_utf8[i], -1, w, 200)) <= 0 ||
-            !WideCharToMultiByte(CP_ACP, 0, w, n, words[i], sizeof words[i], NULL, NULL))
-            lstrcpynA(words[i], en[i], sizeof words[i]);
-    }
+    static char ru[T_N][200];
+    for (int i = 0; i < T_N; i++)
+        words[i] = ui_word(en[i], ru_utf8[i], ru[i], sizeof ru[i]);
 }
 
 /* the words of EndTask's question (sysbox.c) */
 const char *end_word(int k)
 {
     static const u8 at[] = { [END_TEXT] = T_ASK, [END_BUTTON] = T_END, [END_CANCEL] = T_CANCEL };
-    if (!words[0][0])
+    if (!words[0])
         load_words();
     return words[at[k]];
 }
@@ -159,36 +153,24 @@ static LRESULT CALLBACK cp_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 static void open_window(void)
 {
-    static int registered;
-    HINSTANCE inst = GetModuleHandleA("USER32.DLL");
-    if (!registered) {
-        WNDCLASSA wc = { CS_GLOBALCLASS, cp_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
-                         (HBRUSH)(COLOR_BTNFACE + 1), NULL, CLASS };
-        registered = RegisterClassA(&wc) != 0;
+    own_class(CLASS, cp_proc, (HBRUSH)(COLOR_BTNFACE + 1));
+    if (!words[0])
         load_words();
-    }
     int cw = 320, ch = 230;
     dlg = CreateWindowExA(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, CLASS, words[T_TITLE],
                           WS_POPUP | WS_CAPTION | WS_SYSMENU, (scr_w - cw) / 2, (scr_h - ch) / 2, cw, ch,
-                          NULL, NULL, inst, NULL);
+                          NULL, NULL, NULL, NULL);
     if (!dlg)
         return;
     RECT cr;
     GetClientRect(dlg, &cr);
     int bw = (cr.right - 40) / 3, by = cr.bottom - 33;
-    list = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", NULL,
-                           WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                           10, 10, cr.right - 20, by - 20, dlg, (HMENU)ID_LIST, inst, NULL);
-    HWND b1 = CreateWindowExA(0, "BUTTON", words[T_END], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                              10, by, bw, 23, dlg, (HMENU)ID_END, inst, NULL);
-    HWND b2 = CreateWindowExA(0, "BUTTON", words[T_DOWN], WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                              20 + bw, by, bw, 23, dlg, (HMENU)ID_DOWN, inst, NULL);
-    HWND b3 = CreateWindowExA(0, "BUTTON", words[T_CANCEL], WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                              30 + 2 * bw, by, bw, 23, dlg, (HMENU)IDCANCEL, inst, NULL);
     HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
-    HWND parts[] = { list, b1, b2, b3 };
-    for (int i = 0; i < 4; i++)
-        SendMessageA(parts[i], WM_SETFONT, (WPARAM)font, 0);
+    list = own_child(dlg, WS_EX_CLIENTEDGE, "LISTBOX", NULL,
+                     WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 10, 10, cr.right - 20, by - 20, ID_LIST, font);
+    own_child(dlg, 0, "BUTTON", words[T_END], WS_TABSTOP | BS_DEFPUSHBUTTON, 10, by, bw, 23, ID_END, font);
+    own_child(dlg, 0, "BUTTON", words[T_DOWN], WS_TABSTOP, 20 + bw, by, bw, 23, ID_DOWN, font);
+    own_child(dlg, 0, "BUTTON", words[T_CANCEL], WS_TABSTOP, 30 + 2 * bw, by, bw, 23, IDCANCEL, font);
     fill();
     SetTimer(dlg, 1, 1000, NULL);
     ShowWindow(dlg, SW_SHOW);

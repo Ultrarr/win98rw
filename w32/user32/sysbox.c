@@ -6,6 +6,40 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
+void own_class(const char *name, WNDPROC p, HBRUSH bg)
+{
+    if (!cls_find(name))
+        register_builtin(name, p, 0, 0, bg);
+}
+
+HWND own_child(HWND parent, DWORD ex, const char *cls, const char *text, DWORD style, int x, int y, int cx, int cy,
+               int id, HGDIOBJ font)
+{
+    HWND h = CreateWindowExA(ex, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, cx, cy, parent, (HMENU)(UINT_PTR)id,
+                             NULL, NULL);
+    if (font)
+        SendMessageA(h, WM_SETFONT, (WPARAM)font, FALSE);
+    return h;
+}
+
+void own_icon(HWND parent, int x, int y, LPCSTR icon, int id)
+{
+    HWND h = own_child(parent, 0, "STATIC", "", SS_ICON, x, y, 32, 32, id, NULL);
+    SendMessageA(h, STM_SETICON, (WPARAM)LoadIconA(NULL, icon), 0);
+}
+
+/* the end of box h's own message loop, whose last message was m: a
+ * WM_QUIT goes on to the program */
+static void box_end(HWND h, int answer, const MSG *m)
+{
+    if (!answer && m->message == WM_QUIT)
+        PostQuitMessage((int)m->wParam);
+    if (W(h)) {
+        SetWindowLongA(h, GWL_USERDATA, 0);
+        DestroyWindow(h);
+    }
+}
+
 /* ------------------------------------------------------- SysErrorBox */
 
 #define BOX_CLASS "W98RWSysErrorBox"
@@ -46,7 +80,7 @@ static void paint(struct box *b, HWND h, HDC dc)
         draw_edge(dc, &r, in ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT | BF_SOFT);
         if (in)
             rc_off(&r, 1, 1);
-        DrawTextA(dc, box_word(b->b[i].id), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextA(dc, box_word(b->b[i].id, 0), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         if (b->focus == i) {
             r = b->b[i].r;
             InflateRect(&r, -2, -2);
@@ -91,7 +125,7 @@ static void key(struct box *b, int vk)
         return;
     }
     for (int i = 0; i < 3; i++)         /* the letter that is underlined */
-        for (const char *s = b->b[i].id ? box_word(b->b[i].id) : ""; *s; s++)
+        for (const char *s = b->b[i].id ? box_word(b->b[i].id, 0) : ""; *s; s++)
             if (*s == '&' && s[1] && (VkKeyScanA(s[1]) & 0xFF) == vk) {
                 b->answer = i + 1;
                 break;
@@ -151,7 +185,6 @@ static LRESULT CALLBACK box_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 EXPORT int WINAPI SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UINT b3)
 {
     static const u8 ids[] = { 0, IDOK, IDCANCEL, IDYES, IDNO, IDRETRY, IDABORT, IDIGNORE, IDCLOSE };
-    static int registered;
     UINT s[3] = { b1, b2, b3 };
     struct box b;
     int any = 0;
@@ -161,12 +194,7 @@ EXPORT int WINAPI SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UIN
     b.caption = caption;
     b.focus = b.down = -1;
     dbgout("user32: SysErrorBox \"%s\": %s\n", caption ? caption : "", text ? text : "");
-    HINSTANCE inst = GetModuleHandleA("USER32.DLL");
-    if (!registered) {
-        WNDCLASSA wc = { CS_GLOBALCLASS, box_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
-                         GetStockObject(WHITE_BRUSH), NULL, BOX_CLASS };
-        registered = RegisterClassA(&wc) != 0;
-    }
+    own_class(BOX_CLASS, box_proc, GetStockObject(WHITE_BRUSH));
     int wide = BOX_W;
     HDC dc = GetDC(NULL);
     HGDIOBJ of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
@@ -196,14 +224,14 @@ EXPORT int WINAPI SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UIN
         ReleaseCapture();
     HWND was = GetActiveWindow();
     HWND h = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME, BOX_CLASS, caption, WS_POPUP,
-                             imax((scr_w - wide) / 2, 0), (scr_h - BOX_H) / 2, wide, BOX_H, NULL, NULL, inst, NULL);
+                             imax((scr_w - wide) / 2, 0), (scr_h - BOX_H) / 2, wide, BOX_H, NULL, NULL, NULL, NULL);
     if (!h)
         return 0;
     SetWindowLongA(h, GWL_USERDATA, (LONG)&b);
     ShowWindow(h, SW_SHOWNA);
     activate(W(h), ACT_USER);
     SetFocus(h);
-    MSG m;
+    MSG m = { 0 };
     while (!b.answer && W(h) && GetMessageA(&m, NULL, 0, 0)) {
         /* the program's own windows hear neither keys nor the mouse meanwhile */
         if (m.hwnd != h && ((m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) ||
@@ -212,12 +240,7 @@ EXPORT int WINAPI SysErrorBox(LPCSTR text, LPCSTR caption, UINT b1, UINT b2, UIN
             continue;
         DispatchMessageA(&m);
     }
-    if (!b.answer && m.message == WM_QUIT)
-        PostQuitMessage((int)m.wParam);
-    if (W(h)) {
-        SetWindowLongA(h, GWL_USERDATA, 0);
-        DestroyWindow(h);
-    }
+    box_end(h, b.answer, &m);
     if (W(was))
         activate(W(was), ACT_USER);
     return b.answer;
@@ -247,19 +270,13 @@ static LRESULT CALLBACK end_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * responds or not (Windows 98 SE). 2: the user would rather not; 3: ended. */
 EXPORT BOOL WINAPI EndTask(HWND target, BOOL down, BOOL force)
 {
-    static int registered;
     struct wnd *w = W(target);
     (void)down;
     (void)force;
     if (!w || w == desktop)
         return FALSE;
     DWORD pid = w->pid;
-    HINSTANCE inst = GetModuleHandleA("USER32.DLL");
-    if (!registered) {
-        WNDCLASSA wc = { CS_GLOBALCLASS, end_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
-                         (HBRUSH)(COLOR_BTNFACE + 1), NULL, END_CLASS };
-        registered = RegisterClassA(&wc) != 0;
-    }
+    own_class(END_CLASS, end_proc, (HBRUSH)(COLOR_BTNFACE + 1));
     int cw = 360, ch = 158, answer = 0;
     char title[128];
     lstrcpynA(title, w->text, sizeof title);
@@ -268,25 +285,19 @@ EXPORT BOOL WINAPI EndTask(HWND target, BOOL down, BOOL force)
     AdjustWindowRectEx(&r, style, FALSE, ex);
     cw = r.right - r.left;
     ch = r.bottom - r.top;
-    HWND h = CreateWindowExA(ex, END_CLASS, title, style, (scr_w - cw) / 2, (scr_h - ch) / 2, cw, ch, NULL, NULL, inst, NULL);
+    HWND h = CreateWindowExA(ex, END_CLASS, title, style, (scr_w - cw) / 2, (scr_h - ch) / 2, cw, ch, NULL, NULL, NULL, NULL);
     if (!h)
         return FALSE;
     SetWindowLongA(h, GWL_USERDATA, (LONG)&answer);
-    HWND ic = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_ICON, 14, 14, 32, 32, h, NULL, inst, NULL);
-    SendMessageA(ic, STM_SETICON, (WPARAM)LoadIconA(NULL, (LPCSTR)IDI_EXCLAMATION), 0);
-    HWND t = CreateWindowExA(0, "STATIC", end_word(END_TEXT), WS_CHILD | WS_VISIBLE | SS_NOPREFIX, 60, 14, 286, 94, h, NULL, inst, NULL);
-    HWND b1 = CreateWindowExA(0, "BUTTON", end_word(END_BUTTON), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-                              132, 122, 105, 23, h, (HMENU)ID_END, inst, NULL);
-    HWND b2 = CreateWindowExA(0, "BUTTON", end_word(END_CANCEL), WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                              245, 122, 101, 23, h, (HMENU)IDCANCEL, inst, NULL);
     HGDIOBJ font = GetStockObject(DEFAULT_GUI_FONT);
-    HWND parts[] = { t, b1, b2 };
-    for (int i = 0; i < 3; i++)
-        SendMessageA(parts[i], WM_SETFONT, (WPARAM)font, 0);
+    own_icon(h, 14, 14, (LPCSTR)IDI_EXCLAMATION, 0);
+    own_child(h, 0, "STATIC", end_word(END_TEXT), SS_NOPREFIX, 60, 14, 286, 94, 0, font);
+    HWND b1 = own_child(h, 0, "BUTTON", end_word(END_BUTTON), WS_TABSTOP | BS_DEFPUSHBUTTON, 132, 122, 105, 23, ID_END, font);
+    HWND b2 = own_child(h, 0, "BUTTON", end_word(END_CANCEL), WS_TABSTOP, 245, 122, 101, 23, IDCANCEL, font);
     ShowWindow(h, SW_SHOWNA);
     activate(W(h), ACT_USER);
     SetFocus(b1);
-    MSG m;
+    MSG m = { 0 };
     while (!answer && W(h) && GetMessageA(&m, NULL, 0, 0)) {
         if (m.message == WM_KEYDOWN && (m.hwnd == h || IsChild(h, m.hwnd))) {
             HWND f = GetFocus();
@@ -302,12 +313,7 @@ EXPORT BOOL WINAPI EndTask(HWND target, BOOL down, BOOL force)
         TranslateMessage(&m);
         DispatchMessageA(&m);
     }
-    if (!answer && m.message == WM_QUIT)
-        PostQuitMessage((int)m.wParam);
-    if (W(h)) {
-        SetWindowLongA(h, GWL_USERDATA, 0);
-        DestroyWindow(h);
-    }
+    box_end(h, answer, &m);
     SetLastError(ERROR_SUCCESS);
     if (answer != ID_END)
         return 2;
