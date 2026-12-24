@@ -1,7 +1,5 @@
-/* WINMM core: the DLL, the pump, callbacks,
- * multimedia timers (timeGetTime, timeSetEvent ...), error texts and the
- * stubs for the parts we do not have (aux, MIDI input,
- * installable drivers).
+/* WINMM core: the DLL, the pump, callbacks, multimedia timers
+ * (timeGetTime, timeSetEvent ...) and error texts.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "../../common/vendor/process.h"
@@ -24,6 +22,14 @@ FARPROC user32(const char *fn)
 FARPROC kernel32(const char *fn)
 {
     return GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), fn);
+}
+
+BOOL post_message(HWND w, UINT m, WPARAM a, LPARAM b)
+{
+    static BOOL (WINAPI *post)(HWND, UINT, WPARAM, LPARAM);
+    if (!post)
+        post = (void *)user32("PostMessageA");
+    return post && w && post(w, m, a, b);
 }
 
 void wide_from(WCHAR *d, const char *s, unsigned n)
@@ -73,7 +79,6 @@ void pump(void)
     stream_pump();
     midiin_pump();
     /* timers last: their callbacks see the wave state up to date */
-    extern void timer_pump(void);
     timer_pump();
     in_pump[slot] = 0;
 }
@@ -87,7 +92,6 @@ static void WINAPI idle_hook(void)
 /* ------------------------------------------------ the callback thread */
 
 static u32 timer_next(DWORD pid);
-void timer_pump(void);
 static int timer_fire(DWORD pid);
 
 /* CALLBACK_FUNCTION callbacks run on a thread of WINMM's own in the
@@ -311,26 +315,16 @@ static void call_queued(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR
             Sleep(1);
 }
 
-static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
-{
-    call_queued(cb, h, msg, inst, p1, p2, 0);
-}
-
 void notify(DWORD flags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg, DWORD_PTR p1, DWORD_PTR p2)
 {
     switch (flags & CALLBACK_TYPEMASK) {
     case CALLBACK_FUNCTION:
         if (cb)
-            call_function((mmcb_t)cb, h, msg, inst, p1, p2);
+            call_queued((mmcb_t)cb, h, msg, inst, p1, p2, 0);
         break;
-    case CALLBACK_WINDOW: {
-        static BOOL (WINAPI *post)(HWND, UINT, WPARAM, LPARAM);
-        if (!post)
-            post = (void *)user32("PostMessageA");
-        if (post && cb)
-            post((HWND)cb, msg, (WPARAM)h, (LPARAM)p1);
+    case CALLBACK_WINDOW:
+        post_message((HWND)cb, msg, (WPARAM)h, (LPARAM)p1);
         break;
-    }
     case CALLBACK_THREAD: {
         static BOOL (WINAPI *post)(DWORD, UINT, WPARAM, LPARAM);
         if (!post)
@@ -339,14 +333,10 @@ void notify(DWORD flags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg, DWORD
             post((DWORD)cb, msg, (WPARAM)h, (LPARAM)p1);
         break;
     }
-    case CALLBACK_EVENT: {
-        static BOOL (WINAPI *set)(HANDLE);
-        if (!set)
-            set = (void *)kernel32("SetEvent");
-        if (set && cb)
-            set((HANDLE)cb);
+    case CALLBACK_EVENT:
+        if (cb)
+            SetEvent((HANDLE)cb);
         break;
-    }
     }
 }
 
@@ -467,7 +457,6 @@ int timers_busy(void)
 
 EXPORT MMRESULT WINAPI timeSetEvent(UINT delay, UINT res, LPTIMECALLBACK fn, DWORD_PTR user, UINT flags)
 {
-    (void)res;
     if (!fn || delay < 1 || delay > 1000000)
         return 0;
     for (u32 i = 0; i < MAX_TIMERS; i++)
@@ -517,9 +506,6 @@ PROCESS_END void timers_process_end(DWORD pid)
         if (periods[i].pid == pid)
             periods[i].pid = 0;
     res_update();
-    extern void midi_process_end(DWORD pid);
-    extern void mci_process_end(DWORD pid);
-    extern void driver_process_end(DWORD pid);
     mci_process_end(pid);
     driver_process_end(pid);
     streams_process_end(pid);
@@ -594,13 +580,11 @@ static int timer_fire(DWORD pid)
             }
             switch (t->flags & 0x30) {
             case TIME_CALLBACK_EVENT_SET:
-            case TIME_CALLBACK_EVENT_PULSE: {
-                BOOL (WINAPI *ev)(HANDLE) = (void *)kernel32(
-                    (t->flags & 0x30) == TIME_CALLBACK_EVENT_SET ? "SetEvent" : "PulseEvent");
-                if (ev)
-                    ev((HANDLE)t->fn);
+                SetEvent((HANDLE)t->fn);
                 break;
-            }
+            case TIME_CALLBACK_EVENT_PULSE:
+                PulseEvent((HANDLE)t->fn);
+                break;
             default:
                 /* on WINMM's callback thread, as Windows 98 runs them on a
                  * timer thread of its own: the Miles Sound System's timer
@@ -672,17 +656,8 @@ EXPORT MMRESULT WINAPI midiOutGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { retu
 EXPORT MMRESULT WINAPI midiInGetErrorTextA(MMRESULT e, LPSTR b, UINT n) { return err_text(e, b, n, 0); }
 EXPORT MMRESULT WINAPI midiInGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { return err_textw(e, b, n, 0); }
 
-/* MIDI input: midiin.c */
-
 EXPORT MMRESULT WINAPI midiConnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MMSYSERR_NOTSUPPORTED; }
 EXPORT MMRESULT WINAPI midiDisconnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MMSYSERR_NOTSUPPORTED; }
-
-/* ------------------------------------------- auxiliary devices: none */
-
-
-/* joysticks: joy.c */
-
-/* ------------------------------------- MCI: the sequencer is mciseq.c */
 
 EXPORT HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id) { return NULL; }
 

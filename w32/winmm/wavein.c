@@ -15,28 +15,11 @@
 
 #define WIN_MAGIC 0x4E494957u           /* "WIIN" */
 
-struct win {
-    u32 magic;
-    DWORD pid;
-    struct pcm app, hw;
-    u32 app_frame, hw_frame;
-    DWORD cbflags;
-    DWORD_PTR cb, inst;
-    WAVEHDR *head, *tail;               /* queued, in the program's memory */
-    u8 running;
-    u32 read;                           /* rec.got up to which we took the data */
-    u32 run_start;                      /* rec.got when this run started */
-    u32 pos_before;                     /* app frames of the runs before (since open or reset) */
-    u32 lost;                           /* ring bytes the program did not take in time */
-    u32 step, ph;                       /* card frames per app frame, 16.16; phase */
-    int prev[2];
-};
+static struct wave *open_i;
 
-static struct win *open_i;
-
-static struct win *wi(HWAVEIN h)
+static struct wave *wi(HWAVEIN h)
 {
-    struct win *w = (struct win *)h;
+    struct wave *w = (struct wave *)h;
     if (!w || w != open_i || w->magic != WIN_MAGIC)
         return NULL;
     return w;
@@ -46,7 +29,7 @@ int wavein_busy(void) { return open_i && open_i->pid == me() && open_i->running;
 
 /* ------------------------------------------------------------ copying */
 
-static void put(struct win *w, u8 **dst, int a, int b)
+static void put(struct wave *w, u8 **dst, int a, int b)
 {
     if (w->app.ch == 1)
         a = (a + b) / 2;
@@ -65,7 +48,7 @@ static void put(struct win *w, u8 **dst, int a, int b)
  * card frames taken, *made the app frames written. With another rate the
  * app frames lie between the last card frame taken (prev) and the next
  * one, at ph (16.16); a card frame is taken once ph passes it. */
-static u32 take(struct win *w, const u8 *src, u32 n, u8 *dst, u32 room, u32 *made)
+static u32 take(struct wave *w, const u8 *src, u32 n, u8 *dst, u32 room, u32 *made)
 {
     *made = 0;
     if (w->step == 0x10000 && w->app.bits == w->hw.bits && w->app.ch == w->hw.ch) {
@@ -103,10 +86,8 @@ static u32 take(struct win *w, const u8 *src, u32 n, u8 *dst, u32 room, u32 *mad
     return used;
 }
 
-#define MAX_DONE 64
-
 /* the recorded data into the headers; full ones onto done */
-static u32 fill(struct win *w, WAVEHDR **done)
+static u32 fill(struct wave *w, WAVEHDR **done)
 {
     u32 n = 0;
     rec_update();
@@ -117,7 +98,7 @@ static u32 fill(struct win *w, WAVEHDR **done)
         w->lost += drop;
         avail -= drop;
     }
-    while (avail >= w->hw_frame && n < MAX_DONE) {
+    while (avail >= w->hw_frame && n < WAVE_DONE) {
         WAVEHDR *h = w->head;
         if (!h) {                       /* nowhere to put it */
             u32 k = avail / w->hw_frame * w->hw_frame;
@@ -136,36 +117,24 @@ static u32 fill(struct win *w, WAVEHDR **done)
             room -= made;
         }
         if (!room) {                    /* full: on to the next header */
-            w->head = h->lpNext;
-            if (!w->head)
-                w->tail = NULL;
-            h->dwFlags = (h->dwFlags & ~WHDR_INQUEUE) | WHDR_DONE;
-            done[n++] = h;
+            done[n++] = wave_pop(w);
         }
     }
     return n;
 }
 
-static void deliver(struct win *w, WAVEHDR **done, u32 n)
-{
-    DWORD fl = w->cbflags;
-    DWORD_PTR cb = w->cb, inst = w->inst;
-    for (u32 i = 0; i < n; i++)
-        notify(fl, cb, inst, (HANDLE)w, WIM_DATA, (DWORD_PTR)done[i], 0);
-}
-
 void wavein_pump(void)
 {
-    struct win *w = open_i;
+    struct wave *w = open_i;
     if (!w || w->pid != me() || !w->running)
         return;
-    WAVEHDR *done[MAX_DONE];
+    WAVEHDR *done[WAVE_DONE];
     u32 n = fill(w, done);
-    deliver(w, done, n);
+    wave_deliver(w, WIM_DATA, done, n);
 }
 
 /* app frames recorded by the chip in this run */
-static u32 run_frames(struct win *w)
+static u32 run_frames(struct wave *w)
 {
     if (!w->running)
         return 0;
@@ -183,34 +152,6 @@ EXPORT UINT WINAPI waveInGetNumDevs(void)
     return card_probe() && card.drv->rec_start ? 1 : 0;
 }
 
-static void caps(WAVEINCAPSA *c, UINT id)
-{
-    memset(c, 0, sizeof *c);
-    c->wMid = card.mid;
-    c->wPid = card.pid_wave;
-    c->vDriverVersion = 0x0400;
-    if (id == WAVE_MAPPER)
-        strncpy_(c->szPname, "Sound Mapper", sizeof c->szPname);
-    else if (card.in_name[0])
-        strncpy_(c->szPname, card.in_name, sizeof c->szPname);
-    else
-        snprintf_(c->szPname, sizeof c->szPname, "%s Wave In", card.name);
-    static const struct { DWORD f; u32 rate; u16 bits, ch; } fm[] = {
-        { WAVE_FORMAT_1M08, 11025, 8, 1 }, { WAVE_FORMAT_1S08, 11025, 8, 2 },
-        { WAVE_FORMAT_1M16, 11025, 16, 1 }, { WAVE_FORMAT_1S16, 11025, 16, 2 },
-        { WAVE_FORMAT_2M08, 22050, 8, 1 }, { WAVE_FORMAT_2S08, 22050, 8, 2 },
-        { WAVE_FORMAT_2M16, 22050, 16, 1 }, { WAVE_FORMAT_2S16, 22050, 16, 2 },
-        { WAVE_FORMAT_4M08, 44100, 8, 1 }, { WAVE_FORMAT_4S08, 44100, 8, 2 },
-        { WAVE_FORMAT_4M16, 44100, 16, 1 }, { WAVE_FORMAT_4S16, 44100, 16, 2 },
-    };
-    for (u32 i = 0; i < sizeof fm / sizeof fm[0]; i++) {
-        struct pcm p = { fm[i].rate, fm[i].bits, fm[i].ch }, hw;
-        if (pick_format(&p, &hw, rec_card_supports))
-            c->dwFormats |= fm[i].f;
-    }
-    c->wChannels = 2;
-}
-
 EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA c, UINT n)
 {
     CARD_AHEAD();
@@ -220,10 +161,10 @@ EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA c, UINT n)
         id = 0;
     if (!dev_ok((UINT)id))
         return MMSYSERR_BADDEVICEID;
-    WAVEINCAPSA a;
-    caps(&a, (UINT)id);
-    memcpy(c, &a, n < sizeof a ? n : sizeof a);
-    return MMSYSERR_NOERROR;
+    WAVEOUTCAPSA a;
+    wave_caps(&a, (UINT)id, card.in_name, "In", rec_card_supports);
+    a.wChannels = 2;
+    return caps_copy(c, n, &a, sizeof(WAVEINCAPSA));
 }
 
 EXPORT MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW c, UINT n)
@@ -232,19 +173,7 @@ EXPORT MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW c, UINT n)
     if (!c)
         return MMSYSERR_INVALPARAM;
     WAVEINCAPSA a;
-    MMRESULT r = waveInGetDevCapsA(id, &a, sizeof a);
-    if (r)
-        return r;
-    WAVEINCAPSW wc;
-    wc.wMid = a.wMid;
-    wc.wPid = a.wPid;
-    wc.vDriverVersion = a.vDriverVersion;
-    wide_from(wc.szPname, a.szPname, MAXPNAMELEN);
-    wc.dwFormats = a.dwFormats;
-    wc.wChannels = a.wChannels;
-    wc.wReserved1 = 0;
-    memcpy(c, &wc, n < sizeof wc ? n : sizeof wc);
-    return MMSYSERR_NOERROR;
+    return caps_wide(waveInGetDevCapsA(id, &a, sizeof a), c, n, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI waveInOpen(LPHWAVEIN ph, UINT id, LPCWAVEFORMATEX f, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
@@ -261,7 +190,7 @@ EXPORT MMRESULT WINAPI waveInOpen(LPHWAVEIN ph, UINT id, LPCWAVEFORMATEX f, DWOR
         return MMSYSERR_NOERROR;
     if (!ph)
         return MMSYSERR_INVALPARAM;
-    struct win *w = mem_alloc(sizeof *w);
+    struct wave *w = mem_alloc(sizeof *w);
     if (!w)
         return MMSYSERR_NOMEM;
     MMRESULT r = rec_claim();
@@ -269,24 +198,15 @@ EXPORT MMRESULT WINAPI waveInOpen(LPHWAVEIN ph, UINT id, LPCWAVEFORMATEX f, DWOR
         mem_free(w);
         return r;
     }
-    memset(w, 0, sizeof *w);
-    w->magic = WIN_MAGIC;
-    w->pid = me();
-    w->app = app;
-    w->hw = hw;
-    w->app_frame = pcm_frame(&app);
-    w->hw_frame = pcm_frame(&hw);
+    wave_init(w, WIN_MAGIC, &app, &hw, cb, inst, flags);
     w->step = (u32)((u64)hw.rate * 0x10000 / app.rate);
-    w->cbflags = flags;
-    w->cb = cb;
-    w->inst = inst;
     open_i = w;
     *ph = (HWAVEIN)w;
     notify(flags, cb, inst, (HANDLE)w, WIM_OPEN, 0, 0);
     return MMSYSERR_NOERROR;
 }
 
-static void drop(struct win *w)
+static void drop(struct wave *w)
 {
     rec_release();
     open_i = NULL;
@@ -302,7 +222,7 @@ PROCESS_END void wavein_process_end(DWORD pid)
 
 EXPORT MMRESULT WINAPI waveInClose(HWAVEIN h)
 {
-    struct win *w = wi(h);
+    struct wave *w = wi(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
     if (w->head)
@@ -316,54 +236,31 @@ EXPORT MMRESULT WINAPI waveInClose(HWAVEIN h)
 
 EXPORT MMRESULT WINAPI waveInPrepareHeader(HWAVEIN h, LPWAVEHDR p, UINT n)
 {
-    if (!wi(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!p || n < sizeof(WAVEHDR) || !p->lpData)
-        return MMSYSERR_INVALPARAM;
-    if (p->dwFlags & WHDR_INQUEUE)
-        return WAVERR_STILLPLAYING;
-    p->dwFlags |= WHDR_PREPARED;
-    return MMSYSERR_NOERROR;
+    return wi(h) ? wave_prepare(p, n, 1) : MMSYSERR_INVALHANDLE;
 }
 
 EXPORT MMRESULT WINAPI waveInUnprepareHeader(HWAVEIN h, LPWAVEHDR p, UINT n)
 {
-    if (!wi(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!p || n < sizeof(WAVEHDR))
-        return MMSYSERR_INVALPARAM;
-    if (p->dwFlags & WHDR_INQUEUE)
-        return WAVERR_STILLPLAYING;
-    p->dwFlags &= ~WHDR_PREPARED;
-    return MMSYSERR_NOERROR;
+    return wi(h) ? wave_prepare(p, n, 0) : MMSYSERR_INVALHANDLE;
 }
 
 EXPORT MMRESULT WINAPI waveInAddBuffer(HWAVEIN h, LPWAVEHDR p, UINT n)
 {
-    struct win *w = wi(h);
+    struct wave *w = wi(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
-    if (!p || n < sizeof(WAVEHDR) || !p->lpData)
-        return MMSYSERR_INVALPARAM;
-    if (!(p->dwFlags & WHDR_PREPARED))
-        return WAVERR_UNPREPARED;
-    if (p->dwFlags & WHDR_INQUEUE)
-        return WAVERR_STILLPLAYING;
-    p->dwFlags = (p->dwFlags & ~WHDR_DONE) | WHDR_INQUEUE;
+    MMRESULT r = wave_check(p, n);
+    if (r)
+        return r;
     p->dwBytesRecorded = 0;
-    p->lpNext = NULL;
-    if (w->tail)
-        w->tail->lpNext = p;
-    else
-        w->head = p;
-    w->tail = p;
+    wave_queue(w, p);
     pump_soon();                        /* not from here: a WIM_DATA callback may be adding it */
     return MMSYSERR_NOERROR;
 }
 
 EXPORT MMRESULT WINAPI waveInStart(HWAVEIN h)
 {
-    struct win *w = wi(h);
+    struct wave *w = wi(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
     if (w->running)
@@ -380,7 +277,7 @@ EXPORT MMRESULT WINAPI waveInStart(HWAVEIN h)
 }
 
 /* the chip stops; what is recorded goes into the headers first */
-static void halt(struct win *w, WAVEHDR **done, u32 *n)
+static void halt(struct wave *w, WAVEHDR **done, u32 *n)
 {
     *n = 0;
     if (!w->running)
@@ -393,45 +290,30 @@ static void halt(struct win *w, WAVEHDR **done, u32 *n)
 
 EXPORT MMRESULT WINAPI waveInStop(HWAVEIN h)
 {
-    struct win *w = wi(h);
+    struct wave *w = wi(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
-    WAVEHDR *done[MAX_DONE + 1];
+    WAVEHDR *done[WAVE_DONE + 1];
     u32 n;
     halt(w, done, &n);
     /* the header being filled comes back with what it has */
-    if (w->head && w->head->dwBytesRecorded) {
-        WAVEHDR *p = w->head;
-        w->head = p->lpNext;
-        if (!w->head)
-            w->tail = NULL;
-        p->dwFlags = (p->dwFlags & ~WHDR_INQUEUE) | WHDR_DONE;
-        done[n++] = p;
-    }
-    deliver(w, done, n);
+    if (w->head && w->head->dwBytesRecorded)
+        done[n++] = wave_pop(w);
+    wave_deliver(w, WIM_DATA, done, n);
     return MMSYSERR_NOERROR;
 }
 
 static MMRESULT waveInReset_now(HWAVEIN h)
 {
-    struct win *w = wi(h);
+    struct wave *w = wi(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
-    WAVEHDR *done[MAX_DONE];
+    WAVEHDR *done[WAVE_DONE];
     u32 n;
     halt(w, done, &n);
-    deliver(w, done, n);
-    n = 0;
-    while (w->head) {
-        WAVEHDR *p = w->head;
-        w->head = p->lpNext;
-        p->dwFlags = (p->dwFlags & ~WHDR_INQUEUE) | WHDR_DONE;
-        if (n < MAX_DONE)
-            done[n++] = p;
-    }
-    w->tail = NULL;
+    wave_deliver(w, WIM_DATA, done, n);
     w->pos_before = 0;
-    deliver(w, done, n);
+    wave_return_all(w, WIM_DATA);
     return MMSYSERR_NOERROR;
 }
 
@@ -446,7 +328,7 @@ EXPORT MMRESULT WINAPI waveInReset(HWAVEIN h)
 
 EXPORT MMRESULT WINAPI waveInGetPosition(HWAVEIN h, LPMMTIME t, UINT n)
 {
-    struct win *w = wi(h);
+    struct wave *w = wi(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
     if (!t || n < sizeof(MMTIME))
@@ -454,29 +336,10 @@ EXPORT MMRESULT WINAPI waveInGetPosition(HWAVEIN h, LPMMTIME t, UINT n)
     wavein_pump();                      /* a program that polls the position gets its headers */
     rec_update();
     u32 frames = w->pos_before + run_frames(w);
-    switch (t->wType) {
-    case TIME_SAMPLES:
-        t->u.sample = frames;
-        break;
-    case TIME_MS:
-        t->u.ms = (u32)((u64)frames * 1000 / w->app.rate);
-        break;
-    default:
-        t->wType = TIME_BYTES;
-        t->u.cb = frames * w->app_frame;
-    }
-    return MMSYSERR_NOERROR;
+    return wave_position(w, frames, t);
 }
 
-EXPORT MMRESULT WINAPI waveInGetID(HWAVEIN h, LPUINT id)
-{
-    if (!wi(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!id)
-        return MMSYSERR_INVALPARAM;
-    *id = 0;
-    return MMSYSERR_NOERROR;
-}
+EXPORT MMRESULT WINAPI waveInGetID(HWAVEIN h, LPUINT id) { return id_answer(wi(h) != NULL, id, 0); }
 
 EXPORT MMRESULT WINAPI waveInMessage(HWAVEIN h, UINT m, DWORD_PTR a, DWORD_PTR b)
 {

@@ -5,21 +5,8 @@
 #include "mciavi.h"
 #include "../winmm/mcistr.h"
 
-static int is(const char *a, const char *b) { return a && !stricmp_(a, b); }
-
-static int num(const char *s, DWORD *v)
-{
-    u32 r = 0;
-    if (!s || !*s)
-        return 0;
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9')
-            return 0;
-        r = r * 10 + (u32)(*s - '0');
-    }
-    *v = r;
-    return 1;
-}
+#define is mci_is
+#define num mci_number
 
 /* "at x y w h" from t[i]: the rectangle as MCI keeps it (right and bottom
  * are the width and height) */
@@ -36,19 +23,6 @@ static int at_rect(char **t, u32 n, u32 i, RECT *rc)
     rc->right = (LONG)v[2];
     rc->bottom = (LONG)v[3];
     return 1;
-}
-
-static const char *mode_name(DWORD m)
-{
-    switch (m) {
-    case MCI_MODE_PLAY: return "playing";
-    case MCI_MODE_PAUSE: return "paused";
-    case MCI_MODE_SEEK: return "seeking";
-    case MCI_MODE_RECORD: return "recording";
-    case MCI_MODE_OPEN: return "open";
-    case MCI_MODE_NOT_READY: return "not ready";
-    default: return "stopped";
-    }
 }
 
 /* t[0] the command, t[1] the device, then the arguments ("wait" and
@@ -113,12 +87,8 @@ static MCIERROR parse(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 o
         MCI_DGV_SET_PARMS p = { (DWORD_PTR)cbw, 0, 0, 0, 0 };
         if (is(a, "time") && is(b, "format") && n > 4) {
             f |= MCI_SET_TIME_FORMAT;
-            if (is(t[4], "ms") || is(t[4], "milliseconds"))
-                p.dwTimeFormat = MCI_FORMAT_MILLISECONDS;
-            else if (is(t[4], "frames"))
-                p.dwTimeFormat = MCI_FORMAT_FRAMES;
-            else
-                return MCIERR_BAD_TIME_FORMAT;
+            if ((r = mci_format(t, n, &p.dwTimeFormat)))
+                return r;
         } else if (is(a, "audio")) {
             const char *v = n > 4 ? t[4] : b;
             f |= MCI_SET_AUDIO;
@@ -147,69 +117,36 @@ static MCIERROR parse(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 o
     }
     if (is(c, "status")) {
         MCI_DGV_STATUS_PARMSA p = { (DWORD_PTR)cbw, 0, 0, 0, NULL, 0 };
-        int kind = 0;                   /* 0 number, 1 mode, 2 bool, 3 time format */
-        f |= MCI_STATUS_ITEM;
-        if (is(a, "mode"))
-            p.dwItem = MCI_STATUS_MODE, kind = 1;
-        else if (is(a, "length"))
-            p.dwItem = MCI_STATUS_LENGTH;
-        else if (is(a, "position")) {
-            p.dwItem = MCI_STATUS_POSITION;
-            if (is(b, "start"))
-                f |= MCI_STATUS_START;
-        } else if (is(a, "start") && is(b, "position"))
-            p.dwItem = MCI_STATUS_POSITION, f |= MCI_STATUS_START;
-        else if (is(a, "ready"))
-            p.dwItem = MCI_STATUS_READY, kind = 2;
-        else if (is(a, "media") && is(b, "present"))
-            p.dwItem = MCI_STATUS_MEDIA_PRESENT, kind = 2;
-        else if (is(a, "time") && is(b, "format"))
-            p.dwItem = MCI_STATUS_TIME_FORMAT, kind = 3;
-        else if (is(a, "number") && n > 4 && is(t[4], "tracks"))
-            p.dwItem = MCI_STATUS_NUMBER_OF_TRACKS;
-        else if (is(a, "current") && is(b, "track"))
-            p.dwItem = MCI_STATUS_CURRENT_TRACK;
-        else if (is(a, "window") && is(b, "handle"))
-            p.dwItem = MCI_DGV_STATUS_HWND;
-        else if (is(a, "frame") && is(b, "rate"))
-            p.dwItem = MCI_DGV_STATUS_FRAME_RATE;
-        else if (is(a, "speed"))
-            p.dwItem = MCI_DGV_STATUS_SPEED;
-        else if (is(a, "audio"))
-            p.dwItem = MCI_DGV_STATUS_AUDIO, kind = 2;
-        else if (is(a, "video"))
-            p.dwItem = MCI_DGV_STATUS_VIDEO, kind = 2;
-        else
-            return MCIERR_UNSUPPORTED_FUNCTION;
-        r = mciSendCommandA(id, MCI_STATUS, f, (DWORD_PTR)&p);
-        if (!r) {
-            if (kind == 1)
-                strncpy_(out, mode_name(p.dwReturn), on);
-            else if (kind == 2)
-                strncpy_(out, p.dwReturn == MCI_ON || p.dwReturn == TRUE ? "true" : "false", on);
-            else if (kind == 3)
-                strncpy_(out, p.dwReturn == MCI_FORMAT_FRAMES ? "frames" : "milliseconds", on);
+        int kind = mci_status_item(t, n, &f, &p.dwItem);
+        if (kind < 0) {
+            kind = MCIS_NUMBER;
+            if (is(a, "window") && is(b, "handle"))
+                p.dwItem = MCI_DGV_STATUS_HWND;
+            else if (is(a, "frame") && is(b, "rate"))
+                p.dwItem = MCI_DGV_STATUS_FRAME_RATE;
+            else if (is(a, "speed"))
+                p.dwItem = MCI_DGV_STATUS_SPEED;
+            else if (is(a, "audio"))
+                p.dwItem = MCI_DGV_STATUS_AUDIO, kind = MCIS_BOOL;
+            else if (is(a, "video"))
+                p.dwItem = MCI_DGV_STATUS_VIDEO, kind = MCIS_BOOL;
             else
-                snprintf_(out, on, "%u", (u32)p.dwReturn);
+                return MCIERR_UNSUPPORTED_FUNCTION;
         }
+        r = mciSendCommandA(id, MCI_STATUS, f, (DWORD_PTR)&p);
+        if (!r)
+            mci_status_text(kind, p.dwReturn == MCI_OFF ? 0 : p.dwReturn, out, on);
         return r;
     }
     if (is(c, "capability")) {
-        MCI_GETDEVCAPS_PARMS p = { (DWORD_PTR)cbw, 0, 0 };
-        int kind = 2;
-        p.dwItem = is(a, "device") && is(b, "type") ? (kind = 4, MCI_GETDEVCAPS_DEVICE_TYPE)
-                 : is(a, "can") ? (is(b, "play") ? MCI_GETDEVCAPS_CAN_PLAY : is(b, "record") ? MCI_GETDEVCAPS_CAN_RECORD
-                                   : is(b, "eject") ? MCI_GETDEVCAPS_CAN_EJECT : is(b, "save") ? MCI_GETDEVCAPS_CAN_SAVE
-                                   : is(b, "stretch") ? MCI_DGV_GETDEVCAPS_CAN_STRETCH
-                                   : is(b, "reverse") ? MCI_DGV_GETDEVCAPS_CAN_REVERSE : 0)
-                 : is(a, "has") ? (is(b, "audio") ? MCI_GETDEVCAPS_HAS_AUDIO : is(b, "video") ? MCI_GETDEVCAPS_HAS_VIDEO : 0)
-                 : is(a, "uses") ? MCI_GETDEVCAPS_USES_FILES
-                 : is(a, "compound") ? MCI_GETDEVCAPS_COMPOUND_DEVICE : 0;
+        MCI_GETDEVCAPS_PARMS p = { (DWORD_PTR)cbw, 0, mci_caps_item(a, b) };
+        if (is(a, "can") && !p.dwItem)
+            p.dwItem = is(b, "stretch") ? MCI_DGV_GETDEVCAPS_CAN_STRETCH : is(b, "reverse") ? MCI_DGV_GETDEVCAPS_CAN_REVERSE : 0;
         if (!p.dwItem)
             return MCIERR_UNSUPPORTED_FUNCTION;
         r = mciSendCommandA(id, MCI_GETDEVCAPS, f | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&p);
         if (!r)
-            strncpy_(out, kind == 4 ? (p.dwReturn == MCI_DEVTYPE_DIGITAL_VIDEO ? "digitalvideo" : "other") : p.dwReturn ? "true" : "false", on);
+            strncpy_(out, p.dwItem == MCI_GETDEVCAPS_DEVICE_TYPE ? "digitalvideo" : p.dwReturn ? "true" : "false", on);
         return r;
     }
     if (is(c, "info")) {
