@@ -20,6 +20,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/portio.h"
 #include "../../common/vidmode.h"
 
 struct surf screen;
@@ -44,7 +45,7 @@ static const u8 static20[20][3] = {
     {255, 255, 0}, {0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
 };
 
-static void default_pal_in(RGBQUAD *pal)
+void disp_static_pal(RGBQUAD *pal)
 {
     for (int i = 0; i < 10; i++) {
         pal[i].rgbRed = static20[i][0];
@@ -64,14 +65,11 @@ static void default_pal_in(RGBQUAD *pal)
     }
 }
 
-static void default_pal(void) { default_pal_in(screen_pal); }
-void disp_static_pal(RGBQUAD *q) { default_pal_in(q); }
-
 /* Restore the desktop colours after a program with its own palette. */
 void disp_default_pal(void)
 {
     RGBQUAD q[256];
-    default_pal_in(q);
+    disp_static_pal(q);
     disp_set_pal(0, 256, q);
 }
 
@@ -161,18 +159,16 @@ void dac_load(int first, int n, const RGBQUAD *pal)
         }
         struct rm r = { 0 };
         r.eax = 0x4F09; r.ebx = 0; r.ecx = (u32)n; r.edx = (u32)first; r.es = seg; r.edi = (u32)(xb - (u8 *)((u32)seg << 4));
-        if (!rm_int(0x10, &r) && (r.eax & 0xFFFF) == 0x004F)
+        if (vbe_call(&r))
             return;
         dac_vga = 1;
         dbgout("gdi: VBE 4F09 failed (%x), using the VGA DAC ports\n", r.eax & 0xFFFF);
     }
-    {
-        __asm__ volatile("outb %b0, %w1" :: "a"((u8)first), "d"(0x3C8));
-        for (int i = 0; i < n; i++) {
-            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(pal[i].rgbRed >> 2)), "d"(0x3C9));
-            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(pal[i].rgbGreen >> 2)), "d"(0x3C9));
-            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(pal[i].rgbBlue >> 2)), "d"(0x3C9));
-        }
+    outb(0x3C8, (u8)first);
+    for (int i = 0; i < n; i++) {
+        outb(0x3C9, pal[i].rgbRed >> 2);
+        outb(0x3C9, pal[i].rgbGreen >> 2);
+        outb(0x3C9, pal[i].rgbBlue >> 2);
     }
 }
 
@@ -189,24 +185,11 @@ void disp_set_pal(int first, int n, const RGBQUAD *e)
     dac_write(first, n);
 }
 
-/* a string of HKLM\Config\0001\Display\Settings, through ADVAPI32 (loaded
- * by every GUI process anyway, for the keyboard layouts) */
+#define REG_SETTINGS "Config\\0001\\Display\\Settings"
 static int reg_display(const char *name, char *out, DWORD n)
 {
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
-    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
-    HKEY k;
-    if (!open || !query || !close || open(HKEY_LOCAL_MACHINE, "Config\\0001\\Display\\Settings", 0, KEY_READ, &k))
-        return 0;
-    DWORD type = 0, cb = n - 1;
-    LONG r = query(k, name, NULL, &type, (BYTE *)out, &cb);
-    close(k);
-    if (r || type != REG_SZ)
-        return 0;
-    out[cb < n ? cb : n - 1] = 0;
-    return 1;
+    struct reg r;
+    return reg_find(&r) && reg_text(&r, HKEY_LOCAL_MACHINE, REG_SETTINGS, name, out, n);
 }
 
 /* Some drivers take the mode from the registry alone, not from
@@ -219,17 +202,14 @@ static int mode_kept;
 
 static int reg_display_put(const char *res, const char *bits)
 {
-    HMODULE a = GetModuleHandleA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD) = a ? (void *)GetProcAddress(a, "RegSetValueExA") : NULL;
-    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    struct reg r;
     HKEY k;
-    if (!open || !set || !close || open(HKEY_LOCAL_MACHINE, "Config\\0001\\Display\\Settings", 0, KEY_ALL_ACCESS, &k))
+    if (!reg_find(&r) || r.open(HKEY_LOCAL_MACHINE, REG_SETTINGS, 0, KEY_ALL_ACCESS, &k))
         return 0;
-    LONG r = set(k, "Resolution", 0, REG_SZ, (const BYTE *)res, (DWORD)strlen(res) + 1);
-    r |= set(k, "BitsPerPixel", 0, REG_SZ, (const BYTE *)bits, (DWORD)strlen(bits) + 1);
-    close(k);
-    return !r;
+    LONG err = r.set(k, "Resolution", 0, REG_SZ, (const BYTE *)res, (DWORD)strlen(res) + 1);
+    err |= r.set(k, "BitsPerPixel", 0, REG_SZ, (const BYTE *)bits, (DWORD)strlen(bits) + 1);
+    r.close(k);
+    return !err;
 }
 
 static char *dec_text(char *p, int v)
@@ -274,15 +254,6 @@ void disp_reg_mode(int on)
 static struct w98rw_mode reg_modes[96];
 static int nreg_modes = -1, reg_found;
 
-static const char *base_name(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            b = p + 1;
-    return b;
-}
-
 static int dec(const char **p)
 {
     int v = 0, n = 0;
@@ -291,51 +262,38 @@ static int dec(const char **p)
     return n ? v : -1;
 }
 
-static int reg_mode_cmp(const struct w98rw_mode *a, const struct w98rw_mode *b)
-{
-    if (a->bpp != b->bpp)
-        return a->bpp < b->bpp ? -1 : 1;
-    if (a->w != b->w)
-        return a->w < b->w ? -1 : 1;
-    return a->h < b->h ? -1 : a->h > b->h;
-}
-
 static void add_reg_mode(int w, int h, int bpp, int other)
 {
-    if (nreg_modes >= (int)(sizeof reg_modes / sizeof reg_modes[0]))
-        return;
     struct w98rw_mode m;
     memset(&m, 0, sizeof m);
     m.w = (WORD)w; m.h = (WORD)h; m.bpp = (WORD)bpp;
     m.pitch = (DWORD)(w * ((bpp + 7) / 8));
-    if (bpp == 16) {                    /* the drivers' usual choice; the PDEVICE says on setting */
-        m.rmask = 0xF800; m.gmask = 0x07E0; m.bmask = 0x001F;
-    } else if (bpp >= 24) {
-        m.rmask = 0xFF0000; m.gmask = 0x00FF00; m.bmask = 0x0000FF;
-    }
+    SET_MASKS(&m, bpp);                 /* the drivers' usual choice; the PDEVICE says on setting */
     m.flags = W98RW_MODE_DRIVER | (other ? W98RW_MODE_OTHERDRV : 0);
-    int i = nreg_modes;
-    for (int k = 0; k < nreg_modes; k++)
-        if (!reg_mode_cmp(&reg_modes[k], &m))
-            return;
-    while (i > 0 && reg_mode_cmp(&reg_modes[i - 1], &m) > 0) {
-        reg_modes[i] = reg_modes[i - 1];
-        i--;
-    }
-    reg_modes[i] = m;
-    nreg_modes++;
+    mode_add(reg_modes, &nreg_modes, sizeof reg_modes / sizeof reg_modes[0], &m);
 }
 
-static void join_key(char *out, unsigned n, const char *a, const char *b)
+/* the modes of one depth, bpp\<width>,<height> below key m */
+static void scan_depth(const struct reg *r, HKEY m, const char *bpp, const char *drv)
 {
-    unsigned i = 0;
-    for (; *a && i + 1 < n; a++)
-        out[i++] = *a;
-    if (i + 1 < n)
-        out[i++] = '\\';
-    for (; *b && i + 1 < n; b++)
-        out[i++] = *b;
-    out[i] = 0;
+    char v[64], res[32];
+    const char *p = bpp;
+    int depth = dec(&p);
+    HKEY k;
+    if (depth <= 0 || *p || r->open(m, bpp, 0, KEY_READ, &k))
+        return;
+    for (DWORD j = 0; !r->key(k, j, res, sizeof res); j++) {
+        p = res;
+        int w = dec(&p), h = *p == ',' ? (p++, dec(&p)) : -1;
+        if (w < 320 || h < 200 || *p)
+            continue;
+        /* a mode served by another driver (VGA.DRV at 4 bpp) */
+        if (reg_text(r, k, res, "drv", v, sizeof v) && v[0] && stricmp_(path_base(v), drv))
+            add_reg_mode(w, h, depth, 1);
+        else if (screen_depth(depth) && drv_validate(w, h, depth) <= 0)     /* yes, or no ValidateMode to ask */
+            add_reg_mode(w, h, depth, 0);
+    }
+    r->close(k);
 }
 
 static void scan_reg_modes(void)
@@ -343,71 +301,26 @@ static void scan_reg_modes(void)
     if (nreg_modes >= 0)
         return;
     nreg_modes = 0;
-    char v[64], inst[16], sub[96], bpp[16], res[32];
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
-    LONG (WINAPI *enumk)(HKEY, DWORD, LPSTR, DWORD) = a ? (void *)GetProcAddress(a, "RegEnumKeyA") : NULL;
-    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
-    HKEY c, k;
-    if (!drv_name[0] || !open || !query || !enumk || !close ||
-        open(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\Display", 0, KEY_READ, &c))
+    char v[64], inst[16], sub[96], bpp[16];
+    struct reg r;
+    HKEY c, m;
+    if (!drv_name[0] || !reg_find(&r) ||
+        r.open(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\Display", 0, KEY_READ, &c))
         return;
-    const char *drv = base_name(drv_name);
-    int found = 0;
-    for (DWORD i = 0; !found && !enumk(c, i, inst, sizeof inst); i++) {
-        DWORD t = 0, cb = sizeof v - 1;
-        join_key(sub, sizeof sub, inst, "DEFAULT");
-        if (open(c, sub, 0, KEY_READ, &k))
+    const char *drv = path_base(drv_name);
+    for (DWORD i = 0; !reg_found && !r.key(c, i, inst, sizeof inst); i++) {
+        path_join(sub, sizeof sub, inst, "DEFAULT");
+        if (!reg_text(&r, c, sub, "drv", v, sizeof v) || stricmp_(path_base(v), drv))
             continue;
-        LONG r = query(k, "drv", NULL, &t, (BYTE *)v, &cb);
-        close(k);
-        if (r || t != REG_SZ)
-            continue;
-        v[cb < sizeof v ? cb : sizeof v - 1] = 0;
-        if (stricmp_(base_name(v), drv))
-            continue;
-        found = reg_found = 1;
-        join_key(sub, sizeof sub, inst, "MODES");
-        HKEY m;
-        if (open(c, sub, 0, KEY_READ, &m))
+        reg_found = 1;
+        path_join(sub, sizeof sub, inst, "MODES");
+        if (r.open(c, sub, 0, KEY_READ, &m))
             break;
-        for (DWORD b = 0; !enumk(m, b, bpp, sizeof bpp); b++) {
-            const char *p = bpp;
-            int depth = dec(&p);
-            HKEY bk;
-            if (depth <= 0 || *p || open(m, bpp, 0, KEY_READ, &bk))
-                continue;
-            for (DWORD j = 0; !enumk(bk, j, res, sizeof res); j++) {
-                p = res;
-                int w = dec(&p), h = *p == ',' ? (p++, dec(&p)) : -1;
-                if (w < 320 || h < 200 || *p)
-                    continue;
-                /* a mode served by another driver (VGA.DRV at 4 bpp) */
-                int other = 0;
-                if (!open(bk, res, 0, KEY_READ, &k)) {
-                    cb = sizeof v - 1;
-                    if (!query(k, "drv", NULL, &t, (BYTE *)v, &cb) && t == REG_SZ && cb) {
-                        v[cb < sizeof v ? cb : sizeof v - 1] = 0;
-                        other = v[0] && stricmp_(base_name(v), drv);
-                    }
-                    close(k);
-                }
-                if (other) {
-                    add_reg_mode(w, h, depth, 1);
-                    continue;
-                }
-                if (depth != 8 && depth != 16 && depth != 24 && depth != 32)
-                    continue;
-                int ok = drv_validate(w, h, depth);
-                if (ok <= 0)            /* yes, or no ValidateMode to ask */
-                    add_reg_mode(w, h, depth, 0);
-            }
-            close(bk);
-        }
-        close(m);
+        for (DWORD b = 0; !r.key(m, b, bpp, sizeof bpp); b++)
+            scan_depth(&r, m, bpp, drv);
+        r.close(m);
     }
-    close(c);
+    r.close(c);
     dbgout("gdi: %d desktop modes of display driver %s\n", nreg_modes, drv);
 }
 
@@ -466,9 +379,10 @@ static int start_mode(int *w, int *h, int *bpp)
     if (reg_display("Resolution", v, sizeof v))
         parse_mode(v, w, h, NULL);
     if (reg_display("BitsPerPixel", v, sizeof v)) {
-        int b = 0;
-        for (char *p = v; *p >= '0' && *p <= '9'; p++) b = b * 10 + *p - '0';
-        if (b == 8 || b == 16 || b == 24 || b == 32) *bpp = b;
+        const char *p = v;
+        int b = dec(&p);
+        if (screen_depth(b))
+            *bpp = b;
     }
     return 1;
 }
@@ -552,6 +466,8 @@ static int vdd_mode(int w, int h, int bpp)
     return display_depth && display_depth((DWORD)bpp);
 }
 
+static void clear_screen(void) { memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h)); }
+
 void disp_init(void)
 {
     if (screen_ready)
@@ -570,7 +486,7 @@ void disp_init(void)
     const volatile struct w98rw_bankwin *(WINAPI *windows)(void) = (void *)GetProcAddress(k, "W98RW_BankWindows");
     if (windows)
         gdi_windows = windows();
-    default_pal();
+    disp_static_pal(screen_pal);
     screen.bpp = 8;
     screen.is_screen = screen.pal_is_screen = 1;
     screen.npal = 256;
@@ -596,9 +512,7 @@ void disp_init(void)
         /* (a card without 8-bit VBE modes, like QEMU's ATI: 16 bits) */
         mode_set = 1;
     } else if (on && rm_int) {
-        struct rm r = { 0 };
-        r.eax = 0x0013;
-        rm_int(0x10, &r);
+        bios_mode(0x13);
         screen.w = 320; screen.h = 200; screen.pitch = 320; screen.bits = (u8 *)0xA0000;
         mode_set = 1;
         dac_vga = 1;
@@ -612,7 +526,7 @@ void disp_init(void)
     }
     memcpy(screen.pal, screen_pal, sizeof screen_pal);
     dac_write(0, 256);
-    memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    clear_screen();
     display_owner(1);
 }
 
@@ -624,9 +538,7 @@ void disp_exit(void)
     mode_set = 0;
     accel_vlb_leave();
     drv_exit();
-    struct rm r = { 0 };
-    r.eax = 0x0003;
-    rm_int(0x10, &r);
+    bios_mode(3);
 }
 
 static void cursor_forget(void);
@@ -687,9 +599,7 @@ EXPORT void WINAPI W98RW_GdiRestoreMode(void)
         if (vbe_set(desk_mode))
             accel_vlb_mode(desk_mode, vbe_map(desk_mode));
     } else {
-        struct rm r = { 0 };
-        r.eax = 0x0013;
-        rm_int(0x10, &r);
+        bios_mode(0x13);
     }
     dac_write(0, 256);
     cursor_forget();
@@ -745,7 +655,7 @@ int disp_follow(const struct w98rw_mode *k)
 {
     if (!mode_set || !rm_int || !map_phys || !screen.is_screen)
         return 0;
-    if (drv_on || native_desk.bits) {
+    if (disp_hosted()) {
         if ((k->flags & (W98RW_MODE_X | W98RW_MODE_13H)) || !drv_can_resume())
             return 0;
         int by_driver = (k->flags & W98RW_MODE_DRIVER) != 0;
@@ -791,7 +701,7 @@ int disp_follow(const struct w98rw_mode *k)
     }
     if (!desk_mode)
         return 0;
-    if (k->flags & (W98RW_MODE_X | W98RW_MODE_13H) || (k->bpp != 8 && k->bpp != 16 && k->bpp != 24 && k->bpp != 32))
+    if (k->flags & (W98RW_MODE_X | W98RW_MODE_13H) || !screen_depth(k->bpp))
         return 0;
     const struct w98rw_mode *old = desk_mode;
     if (k == old && !follow_desk && !screen_away) {
@@ -811,7 +721,7 @@ int disp_follow(const struct w98rw_mode *k)
     desk_mode = follow_desk;            /* GdiRestoreMode and GdiSetMode mean the desktop's */
 ready:
     cursor_forget();
-    memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    clear_screen();
     clip_screen_dcs();
     return 1;
 }
@@ -864,7 +774,7 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
             return -2;
         if (other_driver_mode(w, h, bpp))
             return 1;                   /* DISP_CHANGE_RESTART */
-        if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+        if (!screen_depth(bpp))
             return -2;
         int v = drv_validate(w, h, bpp);
         if (v > 0 || (v < 0 && ((w != screen.w || h != screen.h) || bpp == 24)))
@@ -897,7 +807,7 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
     }
     cursor_forget();
     dac_write(0, 256);
-    memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    clear_screen();
     clip_screen_dcs();
     display_owner(1);
     /* USER32 will send WM_DISPLAYCHANGE after we return. A window
@@ -1044,12 +954,8 @@ EXPORT void WINAPI W98RW_DispPointerOff(const RECT *r)
         r = &all;
     if (!hold_n++)
         hold_rc = *r;
-    else {
-        hold_rc.left = imin(hold_rc.left, r->left);
-        hold_rc.top = imin(hold_rc.top, r->top);
-        hold_rc.right = imax(hold_rc.right, r->right);
-        hold_rc.bottom = imax(hold_rc.bottom, r->bottom);
-    }
+    else
+        rc_union(&hold_rc, &hold_rc, r);
     hold_pid = GetCurrentProcessId();
     if (cur_drawn && cursor_held(cur_sx, cur_sy)) {
         cursor_hide();

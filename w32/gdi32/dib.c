@@ -56,8 +56,7 @@ static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npa
         mem_free(s);
         return NULL;
     }
-    if (bpp == 16) { s->rmask = 0x7C00; s->gmask = 0x3E0; s->bmask = 0x1F; }
-    if (bpp == 32 || bpp == 24) { s->rmask = 0xFF0000; s->gmask = 0xFF00; s->bmask = 0xFF; }
+    SET_MASKS(s, bpp == 16 ? 15 : bpp);
     if (bpp <= 8) {
         if (pal) {
             s->npal = npal;
@@ -142,13 +141,11 @@ int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT 
             } else
                 s->pal[i] = ((const RGBQUAD *)ct)[i];
         }
-    } else if (s->bpp == 16) {
-        s->rmask = 0x7C00; s->gmask = 0x3E0; s->bmask = 0x1F;
-        if (h->biCompression == BI_BITFIELDS) {
+    } else {
+        SET_MASKS(s, s->bpp == 16 ? 15 : s->bpp);
+        if (s->bpp == 16 && h->biCompression == BI_BITFIELDS) {
             s->rmask = ((const u32 *)ct)[0]; s->gmask = ((const u32 *)ct)[1]; s->bmask = ((const u32 *)ct)[2];
         }
-    } else {
-        s->rmask = 0xFF0000; s->gmask = 0xFF00; s->bmask = 0xFF;
     }
     return 1;
 }

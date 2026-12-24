@@ -70,8 +70,6 @@ static u8 *dup_bits(const void *b, u32 n)
     return c;
 }
 
-static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
-static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
 static int rs16(const u8 *p) { return (short)rd16(p); }
 
 /* ------------------------------------------------------------- recorder */

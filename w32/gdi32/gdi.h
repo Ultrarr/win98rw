@@ -8,6 +8,29 @@
 #include "../lib/w98disp.h"
 #include "../lib/w98text.h"
 
+/* names and settings (names.c) */
+int env_is(const char *name, char c);       /* the variable's value starts with c */
+int path_join(char *out, unsigned n, const char *dir, const char *file);    /* 0: more than n bytes */
+int path_own(char *dir);                    /* GDI32.DLL's directory (MAX_PATH bytes); 0: not known */
+int path_ends(const char *path, const char *ext);
+HANDLE file_open(const char *path);         /* to read; others may write it */
+/* The registry. GDI32 does not import ADVAPI32, and its data is every
+ * process's: the functions are looked up for each use. */
+struct reg {
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
+    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD);
+    LONG (WINAPI *key)(HKEY, DWORD, LPSTR, DWORD);
+    LONG (WINAPI *value)(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+    LONG (WINAPI *close)(HKEY);
+};
+int reg_find(struct reg *r);                /* 0: no registry */
+int reg_text(const struct reg *r, HKEY root, const char *key, const char *name, char *out, DWORD n);    /* a string; 0: none */
+
+/* files have their numbers with the low byte first */
+static inline u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+static inline u32 rd32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+
 /* a surface: the screen, a bitmap or a DIB. Pixels are bpp 1, 4, 8, 16
  * (5-5-5, or 5-6-5 with masks), 24 or 32. pal holds the colours of 1/4/8
  * bpp surfaces; the screen and screen-compatible bitmaps share the
@@ -39,6 +62,14 @@ struct surf {
                              * pitch are of them there; 0: in our memory. Never the screen's */
     int gain;               /* what they would have saved there of late (drv_weigh) */
 };
+
+/* the usual colour masks of a depth: x, a surface or a video mode */
+#define SET_MASKS(x, bpp) do { const int b_ = (bpp); \
+        (x)->rmask = b_ >= 24 ? 0xFF0000 : b_ == 16 ? 0xF800 : b_ == 15 ? 0x7C00 : 0; \
+        (x)->gmask = b_ >= 24 ? 0x00FF00 : b_ == 16 ? 0x07E0 : b_ == 15 ? 0x03E0 : 0; \
+        (x)->bmask = b_ >= 24 ? 0x0000FF : b_ >= 15 ? 0x001F : 0; } while (0)
+/* a depth the screen can have */
+static inline int screen_depth(int bpp) { return bpp == 8 || bpp == 16 || bpp == 24 || bpp == 32; }
 
 /* the display (disp.c) */
 extern struct surf screen;
@@ -192,6 +223,8 @@ struct rm {
     u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
 } __attribute__((packed));
 extern int (WINAPI *rm_int)(int, void *);
+int vbe_call(struct rm *r);     /* ddi.c: a function of the VESA BIOS; 0: it failed */
+void bios_mode(u32 mode);       /* INT 10h, AH 0 */
 extern void *(WINAPI *xfer)(WORD *, DWORD *);
 extern void *(WINAPI *map_phys)(DWORD, DWORD);
 
@@ -204,6 +237,8 @@ int disp_follow(const struct w98rw_mode *k);    /* disp.c: GDI takes DirectDraw'
 void disp_unfollow(void);                       /* disp.c: back to the desktop's mode (not set yet) */
 extern int dd_owned;            /* DirectDraw has the display: GDI draws into a shadow */
 void vbe_scan(void);
+void mode_add(struct w98rw_mode *l, int *n, int most, const struct w98rw_mode *m);  /* into a sorted list, unless it is there */
+u32 card_vram(u32 least);       /* the card's memory as far as it can be mapped, but at least so much */
 int vbe_set(const struct w98rw_mode *m);
 extern int bank_dirty;
 void bank_flush(void);
@@ -283,6 +318,9 @@ static inline int turn_mul(int v, int t)        /* v pixels by a sine or cosine;
 struct font { LOGFONTA lf; const struct face *face;
               int sh, sw, sflip; const struct face *sface; };      /* the face for device height sh and width sw (mapping modes) */
 void font_init(void);
+int font_load_named(const char *name);  /* the fonts added from a file: in the usual folders if name has no path */
+int font_is_tt(const char *path);       /* .TTF and .TTC */
+void font_enum_lf(ENUMLOGFONTA *e, const struct face *f, int precision, const char *name, const char *full, const char *style);
 const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
 const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width or height over 255): ask glyph() */
@@ -297,6 +335,11 @@ int big_adv(const struct face *f, u8 c);                /* the advance in a larg
 void big_rows(const struct face *f, u8 c, int x, int y, int n, int pitch, u8 *to);      /* a part of its bitmap, as tt_shape_rows */
 const struct face *big_base(const struct face *f);      /* the font as it is in its file */
 void big_drop(const struct face *base);
+/* Memory for the characters of one face: taken bit by bit, given back all
+ * at once. *bytes counts it for the face, *total for all of its kind. */
+struct chunk { struct chunk *next; unsigned used, size; u8 d[]; };
+u8 *pool_take(struct chunk **pool, unsigned n, u32 *bytes, u32 *total);
+void pool_drop(struct chunk **pool);
 
 /* TrueType fonts (ttf.c) */
 void tt_init(void);                                     /* font_init: the Fonts key, W98TTF.DLL */

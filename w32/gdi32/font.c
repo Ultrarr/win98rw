@@ -28,9 +28,6 @@ static struct gtab none;        /* gt of a face with a width or height over 255 
 
 /* ------------------------------------------------------- font files */
 
-static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
-static u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
-
 /* one font resource of len bytes; 1 if it is a raster font we can use */
 static int add_fnt(const u8 *f, u32 len, u32 file)
 {
@@ -179,17 +176,20 @@ static int file_slot(void)
     return nfiles < 32 ? nfiles++ : -1;
 }
 
-static int is_tt(const char *path)
+/* path in files, with the font's file ttf if it brought that */
+static void note_file(const char *path, u32 id, const char *ttf)
 {
-    unsigned l = strlen(path);
-    return l > 4 && (!stricmp_(path + l - 4, ".TTF") || !stricmp_(path + l - 4, ".TTC"));
+    int k = file_slot();
+    if (k < 0)
+        return;
+    strncpy_(files[k].path, path, MAX_PATH);
+    files[k].id = id;
+    files[k].ttf = ttf ? mem_alloc(strlen(ttf) + 1) : NULL;
+    if (files[k].ttf)
+        strncpy_(files[k].ttf, ttf, MAX_PATH);
 }
 
-static int is_fot(const char *path)
-{
-    unsigned l = strlen(path);
-    return l > 4 && !stricmp_(path + l - 4, ".FOT");
-}
+int font_is_tt(const char *path) { return path_ends(path, ".TTF") || path_ends(path, ".TTC"); }
 
 /* a .FOT file for the font in ttf. A font that is there already (the FONTS
  * folder's) is not added again and stays when the .FOT file is removed. */
@@ -202,14 +202,7 @@ static int load_fot(const char *path, const char *ttf)
         old = tt_has(ttf);
     if (!old && !tt_add(ttf))
         return 0;
-    int k = file_slot();
-    if (k >= 0) {
-        strncpy_(files[k].path, path, MAX_PATH);
-        files[k].id = 0;
-        files[k].ttf = old ? NULL : mem_alloc(strlen(ttf) + 1);
-        if (files[k].ttf)
-            strncpy_(files[k].ttf, ttf, MAX_PATH);
-    }
+    note_file(path, 0, old ? NULL : ttf);
     return 1;
 }
 
@@ -217,18 +210,15 @@ static int load_path(const char *path)
 {
     for (int i = 0; i < nfiles; i++)
         if (!stricmp_(files[i].path, path))
-            return is_fot(path);
-    if (is_tt(path)) {
-        int n = tt_add(path), k = n ? file_slot() : -1;
-        if (k >= 0) {
-            strncpy_(files[k].path, path, MAX_PATH);
-            files[k].id = 0;
-            files[k].ttf = NULL;
-        }
+            return path_ends(path, ".FOT");
+    if (font_is_tt(path)) {
+        int n = tt_add(path);
+        if (n)
+            note_file(path, 0, NULL);
         return n;
     }
     sweep();
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = file_open(path);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     DWORD size = GetFileSize(h, NULL), got = 0;
@@ -247,61 +237,32 @@ static int load_path(const char *path)
         return fot ? load_fot(path, ttf) : 0;
     }
     if (n) {
-        int k = file_slot();
-        if (k >= 0) {
-            strncpy_(files[k].path, path, MAX_PATH);
-            files[k].id = file_ids;
-            files[k].ttf = NULL;
-        }
+        note_file(path, file_ids, NULL);
         dbgout("gdi: %d fonts from %s\n", n, path);
     } else if (d)
         mem_free(d);
     return n;
 }
 
-static int join(char *out, const char *dir, const char *sub, const char *name)
+static int load_from(const char *dir, const char *name)
 {
-    unsigned l = strlen(dir);
-    if (!l || l + strlen(sub) + strlen(name) + 3 >= MAX_PATH)
-        return 0;
-    memcpy(out, dir, l);
-    if (out[l - 1] != '\\')
-        out[l++] = '\\';
-    unsigned s = strlen(sub);
-    if (s) {
-        memcpy(out + l, sub, s);
-        l += s;
-        out[l++] = '\\';
-    }
-    strncpy_(out + l, name, MAX_PATH - l);
-    return 1;
+    char path[MAX_PATH];
+    return path_join(path, sizeof path, dir, name) && load_path(path);
 }
 
 /* a name with a path as it is, else in the usual folders */
-static int load_named(const char *name)
+int font_load_named(const char *name)
 {
-    for (const char *p = name; *p; p++)
-        if (*p == '\\' || *p == ':' || *p == '/')
-            return load_path(name);
-    char dir[MAX_PATH], path[MAX_PATH];
-    DWORD n = GetModuleFileNameA(GetModuleHandleA("GDI32.DLL"), dir, sizeof dir);
-    while (n && dir[n - 1] != '\\' && dir[n - 1] != ':')
-        n--;
-    dir[n] = 0;
-    if (n && join(path, dir, "", name) && load_path(path))
+    char dir[MAX_PATH], sub[MAX_PATH];
+    if (path_base(name) != name)
+        return load_path(name);
+    if (path_own(dir) && load_from(dir, name))
         return 1;
-    if (GetWindowsDirectoryA(dir, sizeof dir)) {
-        if (join(path, dir, "FONTS", name) && load_path(path))
-            return 1;
-        if (join(path, dir, "", name) && load_path(path))
-            return 1;
-    }
-    if (GetSystemDirectoryA(dir, sizeof dir) && join(path, dir, "", name) && load_path(path))
+    if (GetWindowsDirectoryA(dir, sizeof dir) &&
+        ((path_join(sub, sizeof sub, dir, "FONTS") && load_from(sub, name)) || load_from(dir, name)))
         return 1;
-    return 0;
+    return GetSystemDirectoryA(dir, sizeof dir) && load_from(dir, name);
 }
-
-int font_load_named(const char *name) { return load_named(name); }
 
 /* the BIOS character sets, when there are no font files */
 static void add_bios(const u8 *bits, int h, int charset)
@@ -335,19 +296,19 @@ void font_init(void)
     int any_ansi = 0, any_oem = 0;
     for (int i = 0; i < 3; i++) {
         if (GetPrivateProfileStringA("boot", keys[i], "", v, sizeof v, "SYSTEM.INI") && v[0]) {
-            int n = load_named(v);
+            int n = font_load_named(v);
             if (i < 2) any_ansi |= n; else any_oem |= n;
         }
     }
     if (!any_ansi) {
         snprintf_(v, sizeof v, "SYS%u.FON", GetACP());
-        if (!load_named(v) && !load_named("SYS1252.FON"))
-            load_named("SYS1251.FON");      /* a disk with the Cyrillic set only */
+        if (!font_load_named(v) && !font_load_named("SYS1252.FON"))
+            font_load_named("SYS1251.FON");      /* a disk with the Cyrillic set only */
     }
     if (!any_oem) {
         snprintf_(v, sizeof v, "OEM%u.FON", GetOEMCP());
-        if (!load_named(v) && !load_named("OEM437.FON"))
-            load_named("OEM866.FON");
+        if (!font_load_named(v) && !font_load_named("OEM437.FON"))
+            font_load_named("OEM866.FON");
     }
     tt_init();
     int ansi = 0, oem = 0;
@@ -585,23 +546,16 @@ EXPORT int WINAPI AddFontResourceA(LPCSTR name)
 {
     disp_init();
     font_init();
-    return name ? load_named(name) : 0;
+    return name ? font_load_named(name) : 0;
 }
 
 EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR name)
 {
     if (!name)
         return FALSE;
-    const char *base = name;
-    for (const char *p = name; *p; p++)
-        if (*p == '\\' || *p == ':' || *p == '/')
-            base = p + 1;
-    for (int i = 0; i < nfiles; i++) {
-        const char *b = files[i].path;
-        for (const char *p = b; *p; p++)
-            if (*p == '\\' || *p == ':')
-                b = p + 1;
-        if (!stricmp_(files[i].path, name) || !stricmp_(b, base)) {
+    const char *base = path_base(name);
+    for (int i = 0; i < nfiles; i++)
+        if (!stricmp_(path_base(files[i].path), base)) {
             for (int k = 0; k < nfaces; k++)
                 if (faces[k].file == files[i].id)
                     faces[k].removed = 1;
@@ -612,7 +566,6 @@ EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR name)
             files[i].path[0] = 0;
             return TRUE;
         }
-    }
     return FALSE;
 }
 
@@ -643,6 +596,24 @@ void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm)
         tm->tmDigitizedAspectX = tm->tmDigitizedAspectY = 96;
         tt_metrics(f, tm);
     }
+}
+
+/* what EnumFontFamilies says of f; e is all 0 */
+void font_enum_lf(ENUMLOGFONTA *e, const struct face *f, int precision, const char *name, const char *full, const char *style)
+{
+    LOGFONTA *lf = &e->elfLogFont;
+    lf->lfHeight = f->h;
+    lf->lfWidth = f->avgw;
+    lf->lfWeight = f->weight;
+    lf->lfItalic = (BYTE)f->italic;
+    lf->lfCharSet = (BYTE)f->charset;
+    lf->lfOutPrecision = (BYTE)precision;
+    lf->lfClipPrecision = CLIP_STROKE_PRECIS;
+    lf->lfQuality = DRAFT_QUALITY;
+    lf->lfPitchAndFamily = (BYTE)((f->pitchfam & 0xF0) | (f->pitchfam & 1 ? VARIABLE_PITCH : FIXED_PITCH));
+    strncpy_(lf->lfFaceName, name, LF_FACESIZE);
+    strncpy_((char *)e->elfFullName, full, LF_FULLFACESIZE);
+    strncpy_((char *)e->elfStyle, style, LF_FACESIZE);
 }
 
 /* EnumFonts and EnumFontFamilies: with a face name its sizes, without one
@@ -676,20 +647,9 @@ static int enum_fonts(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM
         memset(&elf, 0, sizeof elf);
         memset(&tm, 0, sizeof tm);
         face_metrics(f, NULL, (TEXTMETRICA *)&tm);
-        LOGFONTA *lf = &elf.elfLogFont;
-        lf->lfHeight = f->h;
-        lf->lfWidth = f->avgw;
-        lf->lfWeight = f->weight;
-        lf->lfItalic = f->italic;
-        lf->lfCharSet = (BYTE)f->charset;
-        lf->lfOutPrecision = OUT_STRING_PRECIS;
-        lf->lfClipPrecision = CLIP_STROKE_PRECIS;
-        lf->lfQuality = DRAFT_QUALITY;
-        lf->lfPitchAndFamily = (BYTE)((f->pitchfam & 0xF0) | ((f->pitchfam & 1) ? VARIABLE_PITCH : FIXED_PITCH));
-        strncpy_(lf->lfFaceName, own != face ? face : f->name, LF_FACESIZE);
-        strncpy_((char *)elf.elfFullName, own != face ? face : f->name, LF_FULLFACESIZE);
-        strncpy_((char *)elf.elfStyle, f->weight >= FW_BOLD ? "Bold" : "Regular", LF_FACESIZE);
-        r = fn(lf, (TEXTMETRICA *)&tm, RASTER_FONTTYPE, lp);
+        const char *name = own != face ? face : f->name;
+        font_enum_lf(&elf, f, OUT_STRING_PRECIS, name, name, f->weight >= FW_BOLD ? "Bold" : "Regular");
+        r = fn(&elf.elfLogFont, (TEXTMETRICA *)&tm, RASTER_FONTTYPE, lp);
     }
     if (r)
         tt_enum(face, charset, ex, fn, lp, &r);

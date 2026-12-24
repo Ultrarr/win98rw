@@ -13,8 +13,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
-struct chunk { struct chunk *next; u32 used, size; u8 d[]; };
-
 struct big {
     struct face f;              /* first: f.big points here */
     struct big *next;
@@ -26,6 +24,35 @@ struct big {
     u8 ready[256];
 };
 
+#define CHUNK 2048              /* our choice */
+
+u8 *pool_take(struct chunk **pool, unsigned n, u32 *bytes, u32 *total)
+{
+    struct chunk *c = *pool;
+    if (!c || c->size - c->used < n) {
+        const unsigned size = n > CHUNK ? n : CHUNK;
+        c = mem_alloc(sizeof *c + size);
+        if (!c)
+            return NULL;
+        c->size = size;
+        c->next = *pool;
+        *pool = c;
+        *bytes += sizeof *c + size;
+        *total += sizeof *c + size;
+    }
+    c->used += n;
+    return c->d + c->used - n;
+}
+
+void pool_drop(struct chunk **pool)
+{
+    for (struct chunk *c = *pool, *next; c; c = next) {
+        next = c->next;
+        mem_free(c);
+    }
+    *pool = NULL;
+}
+
 static struct big *bigs;
 static u32 clock_, total;
 
@@ -33,11 +60,7 @@ static u32 clock_, total;
 
 static void flush(struct big *b)
 {
-    while (b->pool) {
-        struct chunk *c = b->pool;
-        b->pool = c->next;
-        mem_free(c);
-    }
+    pool_drop(&b->pool);
     mem_free(b->gt);
     b->gt = b->f.gt = NULL;
     total -= b->bytes;
@@ -117,33 +140,13 @@ const struct gtab *big_table(const struct face *f)
     return t;
 }
 
-static u8 *room(struct big *b, u32 n)
-{
-    struct chunk *c = b->pool;
-    if (!c || c->size - c->used < n) {
-        u32 size = imax((int)n, 2000);
-        c = mem_alloc(sizeof *c + size);
-        if (!c)
-            return NULL;
-        c->size = size;
-        c->used = 0;
-        c->next = b->pool;
-        b->pool = c;
-        b->bytes += sizeof *c + size;
-        total += sizeof *c + size;
-    }
-    u8 *p = c->d + c->used;
-    c->used += n;
-    return p;
-}
-
 static void make(struct big *b, struct gtab *t, u8 c)
 {
     const struct gtab *from = face_glyphs(b->base);
     int top = from->top[c], bot = from->bot[c], h = b->f.h, h0 = b->base->h, w0 = from->w[c];
     int cols = (t->w[c] + 7) / 8;
     b->ready[c] = 1;
-    u8 *o = top < bot ? room(b, (u32)(cols * h)) : NULL;
+    u8 *o = top < bot ? pool_take(&b->pool, (u32)(cols * h), &b->bytes, &total) : NULL;
     if (!o)
         return;                 /* no ink: top and bot are 0 */
     memset(o, 0, (u32)(cols * h));

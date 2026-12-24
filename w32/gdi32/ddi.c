@@ -45,20 +45,28 @@ static int mode_cmp(const struct w98rw_mode *a, const struct w98rw_mode *b)
     return (int)(a->rmask > b->rmask) - (int)(a->rmask < b->rmask);
 }
 
-static void add_mode(const struct w98rw_mode *m)
+void mode_add(struct w98rw_mode *l, int *n, int most, const struct w98rw_mode *m)
 {
-    for (int i = 0; i < vbe_nmodes; i++)
-        if (vbe_modes[i].w == m->w && vbe_modes[i].h == m->h && vbe_modes[i].bpp == m->bpp &&
-            vbe_modes[i].rmask == m->rmask)
+    int i = *n;
+    for (int k = 0; k < *n; k++)
+        if (!mode_cmp(&l[k], m))
             return;                     /* the same mode under another number */
-    if (vbe_nmodes >= MAX_MODES)
+    if (i >= most)
         return;
-    int i = vbe_nmodes++;
-    while (i > 0 && mode_cmp(&vbe_modes[i - 1], m) > 0) {
-        vbe_modes[i] = vbe_modes[i - 1];
-        i--;
-    }
-    vbe_modes[i] = *m;
+    for (; i > 0 && mode_cmp(&l[i - 1], m) > 0; i--)
+        l[i] = l[i - 1];
+    l[i] = *m;
+    ++*n;
+}
+static void add_mode(const struct w98rw_mode *m) { mode_add(vbe_modes, &vbe_nmodes, MAX_MODES, m); }
+
+int vbe_call(struct rm *r) { return !rm_int(0x10, r) && (r->eax & 0xFFFF) == 0x004F; }
+
+void bios_mode(u32 mode)
+{
+    struct rm r = { 0 };
+    r.eax = mode;
+    rm_int(0x10, &r);
 }
 
 static u32 field_mask(int size, int pos)
@@ -84,12 +92,10 @@ void vbe_scan(void)
     struct rm r = { 0 };
     r.eax = 0x4F00; r.es = seg; r.edi = xoff;
     int have13 = 0;
-    if (!rm_int(0x10, &r) && (r.eax & 0xFFFF) == 0x004F && !memcmp(xb, "VESA", 4)) {
+    if (vbe_call(&r) && !memcmp(xb, "VESA", 4)) {
         vbe_ver = *(u16 *)(xb + 4);
         /* W98RW_VBEBANK=1: the bank window of VBE 1.2 on any card (tests) */
-        char bk[4];
-        DWORD len = GetEnvironmentVariableA("W98RW_VBEBANK", bk, sizeof bk);
-        if (len && len < sizeof bk && bk[0] == '1')
+        if (env_is("W98RW_VBEBANK", '1'))
             vbe_ver = 0x102;
         vram_bytes = (u32)*(u16 *)(xb + 18) << 16;
         u32 fp = *(u32 *)(xb + 14);
@@ -102,7 +108,7 @@ void vbe_scan(void)
             memset(xb, 0, 256);
             struct rm q = { 0 };
             q.eax = 0x4F01; q.ecx = nums[i]; q.es = seg; q.edi = xoff;
-            if (rm_int(0x10, &q) || (q.eax & 0xFFFF) != 0x004F)
+            if (!vbe_call(&q))
                 continue;
             u16 attr = *(u16 *)xb;
             int bpp = xb[25], model = xb[27];
@@ -118,15 +124,12 @@ void vbe_scan(void)
                 m.flags |= W98RW_MODE_NOVGA;
             if (bpp == 8 && model == 4) {
                 m.bpp = 8;
-            } else if ((model == 6 || model == 4) && (bpp == 15 || bpp == 16 || bpp == 24 || bpp == 32)) {
+            } else if ((model == 6 || model == 4) && (bpp == 15 || (bpp != 8 && screen_depth(bpp)))) {
                 m.rmask = field_mask(xb[31], xb[32]);
                 m.gmask = field_mask(xb[33], xb[34]);
                 m.bmask = field_mask(xb[35], xb[36]);
-                if (!m.rmask || !m.gmask || !m.bmask) {     /* VBE 1.2 without masks */
-                    if (bpp == 15) { m.rmask = 0x7C00; m.gmask = 0x3E0; m.bmask = 0x1F; }
-                    else if (bpp == 16) { m.rmask = 0xF800; m.gmask = 0x7E0; m.bmask = 0x1F; }
-                    else { m.rmask = 0xFF0000; m.gmask = 0xFF00; m.bmask = 0xFF; }
-                }
+                if (!m.rmask || !m.gmask || !m.bmask)       /* VBE 1.2 without masks */
+                    SET_MASKS(&m, bpp);
                 m.bpp = bpp == 15 ? 16 : (WORD)bpp;
             } else
                 continue;
@@ -157,9 +160,7 @@ void vbe_scan(void)
     }
     /* Mode X: the unchained VGA modes, where the card has no VESA mode of
      * that size (W98RW_MODEX=1: always, in place of the VESA one) */
-    char mx[4];
-    DWORD n = GetEnvironmentVariableA("W98RW_MODEX", mx, sizeof mx);
-    int force = n && n < sizeof mx && mx[0] == '1';
+    int force = env_is("W98RW_MODEX", '1');
     static const WORD xm[4][2] = { { 320, 240 }, { 320, 400 }, { 360, 240 }, { 360, 480 } };
     for (int k = 0; k < 4; k++) {
         int have = 0;
@@ -182,6 +183,12 @@ void vbe_scan(void)
     accel_init();                   /* our chip driver, if we have one for the card */
 }
 
+u32 card_vram(u32 least)
+{
+    u32 n = vram_bytes > least ? vram_bytes : least;
+    return n < VBE_MAP_MAX ? n : VBE_MAP_MAX;
+}
+
 /* the card's memory, mapped once for all processes */
 u8 *vbe_map(const struct w98rw_mode *m)
 {
@@ -195,11 +202,7 @@ u8 *vbe_map(const struct w98rw_mode *m)
     for (int i = 0; i < 2; i++)
         if (maps[i].lin && maps[i].phys == m->phys)
             return maps[i].lin;
-    u32 size = vram_bytes;
-    if (size < m->pitch * m->h)
-        size = m->pitch * m->h;
-    if (size > VBE_MAP_MAX)
-        size = VBE_MAP_MAX;
+    u32 size = card_vram(m->pitch * m->h);
     for (int i = 0; i < 2; i++)
         if (!maps[i].lin) {
             maps[i].lin = map_phys ? map_phys(m->phys, size) : NULL;
@@ -230,10 +233,7 @@ static u32 vram_of(const struct w98rw_mode *m)
         return (u32)m->w * m->h;                /* the shadow: no room for more */
     if (m->flags & W98RW_MODE_13H)
         return 65536;
-    u32 v = vram_bytes;
-    if (v < m->pitch * m->h)
-        v = m->pitch * m->h;
-    return v > 64u << 20 ? 64u << 20 : v;
+    return card_vram(m->pitch * m->h);
 }
 
 /* ---------------------------------------------------------------- Mode X
@@ -250,9 +250,7 @@ static void crtc(u8 i, u8 v) { outb(0x3D4, i); outb(0x3D5, v); }
 
 static void modex_set(const struct w98rw_mode *m)
 {
-    struct rm r = { 0 };
-    r.eax = 0x0013;
-    rm_int(0x10, &r);
+    bios_mode(0x13);
     outb(0x3C4, 4); outb(0x3C5, 0x06);        /* chain-4 and odd/even off */
     outb(0x3D4, 0x11); outb(0x3D5, inb(0x3D5) & 0x7F);  /* unlock CRTC 0-7 */
     crtc(0x14, 0x00);                           /* no doubleword addressing */
@@ -277,6 +275,12 @@ static void modex_set(const struct w98rw_mode *m)
     outb(0x3C4, 2); outb(0x3C5, 0x0F);        /* all planes: clear the memory */
     memset((void *)0xA0000, 0, 65536);
     mx_w = m->w; mx_h = m->h;
+}
+
+static void modex_drop(void)
+{
+    mem_free(mx_shadow);
+    mx_shadow = NULL;
 }
 
 static void modex_update(const RECT *rc)
@@ -309,9 +313,7 @@ static u8 *bank_select(unsigned pos)
 {
     struct rm r = { 0 };
     r.eax = 0x4F05; r.edx = pos;
-    if (rm_int(0x10, &r) || (r.eax & 0xFFFF) != 0x004F)
-        return NULL;
-    return (u8 *)0xA0000;
+    return vbe_call(&r) ? (u8 *)0xA0000 : NULL;
 }
 
 int vbe_set(const struct w98rw_mode *m)
@@ -324,14 +326,13 @@ int vbe_set(const struct w98rw_mode *m)
      * bytes across a mode change (LOSTPROBE). Clearing all of a 16 MiB
      * card through the BIOS also cost time on every mode change. */
     s.eax = 0x4F02; s.ebx = (u32)m->num | (banked ? 0 : 0xC000);
-    if (rm_int(0x10, &s) || (s.eax & 0xFFFF) != 0x004F)
+    if (!vbe_call(&s))
         return 0;
     if (!banked) {
         u8 *fb = vbe_map(m);
         if (fb)
             memset(fb, 0, m->pitch * m->h);
-    }
-    if (banked) {
+    } else {
         u32 last = (m->pitch * m->h - 1) >> 16;
         if ((last && !bank_select(last * bank_step)) || !bank_select(0))
             return 0;
@@ -422,8 +423,7 @@ static const struct w98rw_mode *driver_mode_for(const struct w98rw_mode *m)
     static struct w98rw_mode k;
     const struct w98rw_mode *l;
     int nd = disp_driver_modes(&l);
-    if (nd < 0 || (m->flags & (W98RW_MODE_13H | W98RW_MODE_X)) ||
-        (m->bpp != 8 && m->bpp != 16 && m->bpp != 24 && m->bpp != 32))
+    if (nd < 0 || (m->flags & (W98RW_MODE_13H | W98RW_MODE_X)) || !screen_depth(m->bpp))
         return NULL;
     int v = drv_validate(m->w, m->h, m->bpp), listed = 0;
     for (int i = 0; i < nd; i++)
@@ -453,7 +453,7 @@ EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
     d->fb = screen.bits;
     if (drv_on)
         d->flags |= W98RW_DISP_DRIVER | (drv_banked ? W98RW_DISP_BANKED : 0);
-    if (bank_fb && screen.bits == bank_fb)
+    if (bank_desktop())
         d->flags |= W98RW_DISP_SHADOW;
     d->vram_size = (u32)(screen.pitch * screen.h);
     for (int i = 0; i < vbe_nmodes; i++)
@@ -490,35 +490,89 @@ static void unfollow_palette(void)
     disp_set_pal(0, 256, follow_pal);
 }
 
+static void stop_following(void)
+{
+    disp_unfollow();
+    dd_follow = dd_owned = 0;
+    unfollow_palette();
+}
+
+/* GDI draws into memory of the desktop's size from here; 0: there is none */
+static int shadow_on(void)
+{
+    desk_bits = screen.bits;
+    if (!screen.is_screen)
+        return 1;
+    cursor_hide();
+    drv_sync();
+    shadow = mem_alloc((unsigned)(screen.pitch * screen.h));
+    if (!shadow)
+        return 0;
+    screen.bits = shadow;
+    return 1;
+}
+
+/* mode k, which GDI cannot draw in, with the frame buffer fb: the memory
+ * for DirectDraw's primary surface, or NULL */
+static u8 *own_mode(const struct w98rw_mode *k, u8 *fb)
+{
+    if (dd_follow)
+        stop_following();
+    if (!dd_owned) {
+        if (!shadow_on())
+            return NULL;
+        dd_owned = 1;
+        cursor_update();            /* the chip's cursor goes */
+    }
+    accel_vlb_leave();
+    if (k->flags & W98RW_MODE_X) {
+        if (!mx_shadow || mx_w * mx_h != k->w * k->h) {
+            mem_free(mx_shadow);
+            mx_shadow = mem_alloc((unsigned)(k->w * k->h));
+            if (!mx_shadow)
+                return NULL;
+        }
+        memset(mx_shadow, 0, (unsigned)(k->w * k->h));
+        modex_set(k);
+        fb = mx_shadow;
+    } else {
+        modex_drop();
+        if (k->flags & W98RW_MODE_13H) {
+            bios_mode(0x13);
+        } else if (!vbe_set(k)) {
+            dbgout("gdi: DirectDraw mode %x failed\n", k->num);
+            return NULL;
+        }
+    }
+    dac_vga = !(k->flags & W98RW_MODE_NOVGA);
+    accel_vlb_mode(k, fb);
+    return fb;
+}
+
 /* DirectDraw takes the display and sets mode m, or gives it back (m NULL) */
 EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_disp *d)
 {
     disp_init();
     vbe_scan();
-    if (!m) {
+    if (!m) {                       /* USER32's W98RW_UserScreenRestored sets GDI's mode */
         if (!dd_owned)
             return TRUE;
         accel_vlb_leave();
+        cur_mode = NULL;
         if (dd_follow) {
-            disp_unfollow();
-            dd_follow = 0;
-            dd_owned = 0;
-            unfollow_palette();
-            cur_mode = NULL;
+            stop_following();
             /* the desktop's own mode may stay without a mode set */
             if (desk_mode && !drv_on)
                 accel_vlb_mode(desk_mode, screen.bits);
             cursor_update();
-            return TRUE;            /* USER32's W98RW_UserScreenRestored sets GDI's mode */
+            return TRUE;
         }
         screen.bits = desk_bits;
         mem_free(shadow);
         shadow = NULL;
-        mem_free(mx_shadow);
-        mx_shadow = NULL;
+        modex_drop();
         dd_owned = 0;
-        cur_mode = NULL;
-        return TRUE;                /* USER32's W98RW_UserScreenRestored sets GDI's mode */
+        return TRUE;
     }
     const struct w98rw_mode *k = NULL;
     for (int i = 0; i < vbe_nmodes; i++)
@@ -526,80 +580,29 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
             (!m->rmask || vbe_modes[i].rmask == m->rmask))
             k = &vbe_modes[i];
     /* the driver's own mode first, VBE when the driver refuses it */
-    const struct w98rw_mode *kd = (!dd_owned || dd_follow) ? driver_mode_for(m) : NULL;
-    u8 *fb;
-    if (kd && disp_follow(kd)) {
-        dd_owned = dd_follow = 1;
-        follow_palette();
-        cursor_update();
-        mem_free(mx_shadow);
-        mx_shadow = NULL;
-        fb = screen.bits;
+    const int gdi = !dd_owned || dd_follow;
+    const struct w98rw_mode *kd = gdi ? driver_mode_for(m) : NULL;
+    int follows = kd && disp_follow(kd);
+    u8 *fb = NULL;
+    if (follows) {
         k = kd;
-        goto mode_is_set;
+    } else {
+        fb = k && rm_int ? vbe_map(k) : NULL;
+        if (!fb)
+            return FALSE;
+        follows = gdi && disp_follow(k);
     }
-    if (!k || !rm_int)
-        return FALSE;
-    fb = vbe_map(k);
-    if (!fb)
-        return FALSE;
-    if ((!dd_owned || dd_follow) && disp_follow(k)) {
+    if (follows) {
         dd_owned = dd_follow = 1;
         follow_palette();
         cursor_update();
-        mem_free(mx_shadow);
-        mx_shadow = NULL;
+        modex_drop();
         fb = screen.bits;
-        goto mode_is_set;
-    }
-    if (dd_follow) {                    /* one GDI cannot draw in: a shadow from here */
-        disp_unfollow();
-        dd_follow = 0;
-        dd_owned = 0;
-        unfollow_palette();
-    }
-    if (!dd_owned) {
-        if (screen.is_screen) {
-            cursor_hide();
-            drv_sync();
-            shadow = mem_alloc((unsigned)(screen.pitch * screen.h));
-            if (!shadow)
-                return FALSE;
-            desk_bits = screen.bits;
-            screen.bits = shadow;
-        } else
-            desk_bits = screen.bits;
-        dd_owned = 1;
-        cursor_update();            /* the chip's cursor goes */
-    }
-    accel_vlb_leave();
-    struct rm r = { 0 };
-    if (k->flags & W98RW_MODE_X) {
-        if (!mx_shadow || mx_w * mx_h != k->w * k->h) {
-            mem_free(mx_shadow);
-            mx_shadow = mem_alloc((unsigned)(k->w * k->h));
-            if (!mx_shadow)
-                return FALSE;
-        }
-        memset(mx_shadow, 0, (unsigned)(k->w * k->h));
-        modex_set(k);
-        fb = mx_shadow;
-    } else if (k->flags & W98RW_MODE_13H) {
-        mem_free(mx_shadow);
-        mx_shadow = NULL;
-        r.eax = 0x0013;
-        rm_int(0x10, &r);
     } else {
-        mem_free(mx_shadow);
-        mx_shadow = NULL;
-        if (!vbe_set(k)) {
-            dbgout("gdi: DirectDraw mode %x failed\n", k->num);
+        fb = own_mode(k, fb);
+        if (!fb)
             return FALSE;
-        }
     }
-    dac_vga = !(k->flags & W98RW_MODE_NOVGA);
-    accel_vlb_mode(k, fb);
-mode_is_set:
     cur_mode = k;
     memset(&cur, 0, sizeof cur);
     cur.w = k->w; cur.h = k->h; cur.bpp = k->bpp; cur.pitch = (int)k->pitch;
@@ -610,10 +613,7 @@ mode_is_set:
         cur.rmask = screen.rmask; cur.gmask = screen.gmask; cur.bmask = screen.bmask;
         /* the card's memory, not just the screen: DirectDraw's heap
          * lies behind it when the driver gives no table of its own */
-        cur.vram_size = (DWORD)(screen.pitch * screen.h);
-        if (vram_bytes > cur.vram_size)
-            cur.vram_size = vram_bytes > 64u << 20 ? 64u << 20 : vram_bytes;
-        cur.vram_size = accel_vlb_vram(fb, cur.vram_size);
+        cur.vram_size = accel_vlb_vram(fb, card_vram((u32)(screen.pitch * screen.h)));
     } else
         cur.vram_size = accel_vlb_vram(fb, vram_of(k));
     cur.flags = W98RW_DISP_DD;
@@ -643,16 +643,8 @@ EXPORT BOOL WINAPI W98RW_GdiDeath(BOOL dead)
     if (dead) {
         if (dd_owned)
             return TRUE;
-        if (screen.is_screen) {
-            cursor_hide();
-            drv_sync();
-            shadow = mem_alloc((unsigned)(screen.pitch * screen.h));
-            if (!shadow)
-                return FALSE;
-            desk_bits = screen.bits;
-            screen.bits = shadow;
-        } else
-            desk_bits = screen.bits;
+        if (!shadow_on())
+            return FALSE;
         accel_vlb_leave();
         dd_owned = 1;
         cur_mode = NULL;
@@ -670,7 +662,13 @@ EXPORT BOOL WINAPI W98RW_GdiDeath(BOOL dead)
     return TRUE;
 }
 
-/* the display start, offset bytes into the frame buffer (page flipping) */
+/* The display start, offset bytes into the frame buffer (page flipping).
+ * cur.fb stays at page zero for DirectDraw, and so does GDI: as on
+ * Windows 98 SE, a screen DC draws on and reads the GDI surface (the
+ * original page) whichever page a flip shows. A window painted
+ * behind a flipping program does not reach the screen until the
+ * program flips back to it (FlipToGDISurface). FSPROBE: a fill and
+ * an erase of the full-screen window after a Flip stay invisible. */
 EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
 {
     if (!dd_owned || !cur_mode || !(cur.flags & W98RW_DISP_PAN) || !can_pan)
@@ -678,26 +676,19 @@ EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
     if (offset > cur.vram_size || (DWORD)(cur.pitch * cur.h) > cur.vram_size - offset)
         return FALSE;
     if (accel_set_start(offset))
-        goto shown;
+        return TRUE;
     u32 bpp = (cur_mode->bpp + 7) / 8;
     struct rm r = { 0 };
     r.eax = 0x4F07; r.ebx = 0;
     r.edx = offset / cur_mode->pitch;
     r.ecx = (offset % cur_mode->pitch) / bpp;
-    if (rm_int(0x10, &r) || (r.eax & 0xFFFF) != 0x004F) {
+    if (!vbe_call(&r)) {
         dbgout("gdi: VBE 4F07 failed (%x), DirectDraw flips by copying\n", r.eax & 0xFFFF);
         can_pan = 0;
         cur.flags &= ~W98RW_DISP_PAN;
         return FALSE;
     }
     can_pan = 1;
-shown:
-    /* cur.fb stays at page zero for DirectDraw, and so does GDI: as on
-     * Windows 98 SE, a screen DC draws on and reads the GDI surface (the
-     * original page) whichever page a flip shows. A window painted
-     * behind a flipping program does not reach the screen until the
-     * program flips back to it (FlipToGDISurface). FSPROBE: a fill and
-     * an erase of the full-screen window after a Flip stay invisible. */
     return TRUE;
 }
 

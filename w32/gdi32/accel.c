@@ -104,14 +104,17 @@ static int fits(DWORD off, DWORD pitch, int wbytes, int h)
 static int vlb_active, pci_video;
 static int tested;                  /* selftest done */
 static void selftest(void);
+static void selftest_locked(void)
+{
+    lock();
+    selftest();
+    unlock();
+}
 
 static BOOL WINAPI a_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color)
 {
-    if (!tested) {
-        lock();
-        selftest();
-        unlock();
-    }
+    if (!tested)
+        selftest_locked();
     if (bypp < 1 || bypp > 4 || !(acc.fill_bpp & (1u << bypp)) || !fits(off, pitch, w * bypp, h))
         return FALSE;
     lock();
@@ -126,11 +129,8 @@ static BOOL WINAPI a_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD 
 static BOOL WINAPI a_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h,
                           DWORD flags, DWORD key)
 {
-    if (!tested) {
-        lock();
-        selftest();
-        unlock();
-    }
+    if (!tested)
+        selftest_locked();
     DWORD can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
     if (bypp < 1 || bypp > 4 || !(can & (1u << bypp)) || !fits(doff, dpitch, w * bypp, h) ||
         !fits(soff, spitch, w * bypp, h))
@@ -167,8 +167,7 @@ static BOOL WINAPI a_overlay(const struct w98rw_ovl *o)
             (!(o->flags & W98RW_OVL_KEY) && !acc.ovl_nokey))
             return FALSE;
         u64 end = (u64)o->off + (u64)(o->sh - 1) * o->pitch + (u64)o->sw * 2;
-        u32 mem = vbe_vram_bytes() < VBE_MAP_MAX ? vbe_vram_bytes() : VBE_MAP_MAX;
-        if (end > mem)
+        if (end > card_vram(0))
             return FALSE;
     }
     lock();
@@ -272,9 +271,7 @@ static void report_accel(u32 phys)
 static void publish_pci(u32 phys)
 {
     set_callbacks(&acc);
-    char v[8];
-    if (ops.ovl_set && acc.ovl_nfourcc && acc.ovl_max_w &&
-        !(GetEnvironmentVariableA("W98RW_OVERLAY", v, sizeof v) && v[0] == '0'))
+    if (ops.ovl_set && acc.ovl_nfourcc && acc.ovl_max_w && !env_is("W98RW_OVERLAY", '0'))
         acc.overlay = a_overlay;
     accel_on = 1;
     report_accel(phys);
@@ -293,17 +290,10 @@ void accel_vlb_leave(void)
     unlock();
 }
 
-static int env_disabled(const char *name)
-{
-    char v[16];
-    DWORD n = GetEnvironmentVariableA(name, v, sizeof v);
-    return n && n < sizeof v && v[0] == '0';
-}
-
 static int vlb_allowed(void)
 {
     return !pci_video && !drv_on && !drv_by_hand() &&
-           !env_disabled("W98RW_ACCEL") && !env_disabled("W98RW_ACCEL_VLB");
+           !env_is("W98RW_ACCEL", '0') && !env_is("W98RW_ACCEL_VLB", '0');
 }
 
 static int try_chip(const char *file, struct video_probe *p)
@@ -392,8 +382,7 @@ static void probe(void)
     if (probed)
         return;
     probed = 1;
-    char v[8];
-    if (GetEnvironmentVariableA("W98RW_ACCEL", v, sizeof v) && v[0] == '0')
+    if (env_is("W98RW_ACCEL", '0'))
         return;
     if (vbe_ver && vbe_ver < 0x200)
         return;                     /* GDI draws to a system-memory shadow */
@@ -422,9 +411,7 @@ static void probe(void)
     }
     if (ops.ready)
         ops.ready(acc.vram);
-    u32 mapped = vbe_vram_bytes() < VBE_MAP_MAX ? vbe_vram_bytes() : VBE_MAP_MAX;
-    if (ops.cur_load && ((GetEnvironmentVariableA("W98RW_HWCURSOR", v, sizeof v) && v[0] == '0') ||
-                         ops.cur_off < 65536 || ops.cur_off + 1024 > mapped))
+    if (ops.cur_load && (env_is("W98RW_HWCURSOR", '0') || ops.cur_off < 65536 || ops.cur_off + 1024 > card_vram(0)))
         ops.cur_load = NULL;        /* not wanted, or not where we can write it */
     if (ops.cur_load) {
         if (acc.vram_size > ops.cur_off)
@@ -454,9 +441,7 @@ EXPORT const struct w98rw_accel *WINAPI W98RW_DispAccel(void)
     accel_init();
     if (!accel_on || drv_on)
         return NULL;
-    lock();
-    selftest();
-    unlock();
+    selftest_locked();
     return &acc;
 }
 
@@ -507,9 +492,7 @@ int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show)
         show = 0, sx = sy = 0;
     lock();
     if (!cur_loaded || sx != cur_sx || sy != cur_sy) {
-        for (int n = 0; n < 10000000 && pending && ops.busy(); n++)
-            ;                       /* the CPU writes the card's memory */
-        pending = 0;
+        sync_locked();              /* the CPU writes the card's memory */
         u8 a[128], b[128];
         shifted(a, andm, sx, sy, 1);
         shifted(b, xorm, sx, sy, 0);

@@ -18,17 +18,6 @@
 
 static void w16(u8 *p, unsigned v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 static void w32(u8 *p, u32 v) { w16(p, v & 0xFFFF); w16(p + 2, v >> 16); }
-static unsigned r16(const u8 *p) { return p[0] | p[1] << 8; }
-
-static const char *file_part(const char *s)
-{
-    const char *b = s;
-    for (; *s; s++)
-        if (*s == '\\' || *s == ':' || *s == '/')
-            b = s + 1;
-    return b;
-}
-
 /* a name with its length before it; what follows it */
 static u8 *put_name(u8 *p, const char *s)
 {
@@ -50,7 +39,7 @@ static u32 build(u8 *d, const struct ttdesc *t, const char *ttf, int hidden)
     static const u8 leave[] = { 0xB8, 0x01, 0x4C, 0xCD, 0x21 };     /* MOV AX,4C01h; INT 21h */
     u8 *ne = d + NE, *rt = ne + TABLES, *p;
     char file[64], mod[64];
-    strncpy_(file, file_part(ttf), sizeof file - 12);
+    strncpy_(file, path_base(ttf), sizeof file - 12);
     for (char *q = file; *q; q++)
         if (*q >= 'a' && *q <= 'z')
             *q -= 'a' - 'A';
@@ -152,16 +141,10 @@ EXPORT BOOL WINAPI CreateScalableFontResourceA(DWORD hidden, LPCSTR fot, LPCSTR 
         SetLastError(0);
         return FALSE;
     }
-    unsigned n = path ? strlen(path) : 0;
-    if (n + strlen(ttf) + 2 > sizeof full || strlen(ttf) >= TTF_ROOM) {
+    if (strlen(ttf) >= TTF_ROOM || !path_join(full, sizeof full, path ? path : "", ttf)) {
         SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return FALSE;
     }
-    if (n)
-        memcpy(full, path, n);
-    if (n && full[n - 1] != '\\')
-        full[n++] = '\\';
-    strncpy_(full + n, ttf, sizeof full - n);
     if (GetFileAttributesA(full) == INVALID_FILE_ATTRIBUTES)
         return FALSE;                       /* the file's error */
     SetLastError(0);
@@ -177,13 +160,9 @@ EXPORT BOOL WINAPI CreateScalableFontResourceA(DWORD hidden, LPCSTR fot, LPCSTR 
     return ok;
 }
 
-static int file_there(char *out, const char *dir, unsigned n, const char *name)
+static int file_there(char *out, const char *dir, const char *name)
 {
-    if (n + strlen(name) + 1 > MAX_PATH)
-        return 0;
-    memcpy(out, dir, n);
-    strncpy_(out + n, name, MAX_PATH - n);
-    return GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES;
+    return path_join(out, MAX_PATH, dir, name) && GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES;
 }
 
 /* the .TTF file that the module d (of the .FOT file path) names, into out:
@@ -193,17 +172,17 @@ int fot_font(const char *path, const u8 *d, u32 len, char *out)
 {
     if (len < 0x40 || d[0] != 'M' || d[1] != 'Z')
         return 0;
-    u32 ne = r16(d + 0x3C) | (u32)r16(d + 0x3E) << 16;
+    u32 ne = rd32(d + 0x3C);
     if (ne > len || len - ne < 0x40 || d[ne] != 'N' || d[ne + 1] != 'E')
         return 0;
-    u32 rt = ne + r16(d + ne + 0x24);
-    if (rt + 2 > len || r16(d + rt) > 16)
+    u32 rt = ne + rd16(d + ne + 0x24);
+    if (rt + 2 > len || rd16(d + rt) > 16)
         return 0;
-    unsigned shift = r16(d + rt);
+    unsigned shift = rd16(d + rt);
     char name[MAX_PATH] = "";
-    for (u32 p = rt + 2; p + 20 <= len && r16(d + p); p += 8 + 12 * r16(d + p + 2))
-        if (r16(d + p) == 0x80CC) {
-            u32 off = (u32)r16(d + p + 8) << shift, n = 0;
+    for (u32 p = rt + 2; p + 20 <= len && rd16(d + p); p += 8 + 12 * rd16(d + p + 2))
+        if (rd16(d + p) == 0x80CC) {
+            u32 off = (u32)rd16(d + p + 8) << shift, n = 0;
             while (off + n < len && n < sizeof name - 1 && d[off + n])
                 n++;
             if (off < len)
@@ -212,17 +191,16 @@ int fot_font(const char *path, const u8 *d, u32 len, char *out)
         }
     if (!name[0])
         return 0;
-    if (file_there(out, "", 0, name))
+    if (file_there(out, "", name))
         return 1;
-    const char *base = file_part(name);
-    char dir[MAX_PATH];
-    if (file_there(out, path, (unsigned)(file_part(path) - path), base))
+    const char *base = path_base(name);
+    char dir[MAX_PATH], fonts[MAX_PATH];
+    unsigned at = (unsigned)(path_base(path) - path);
+    strncpy_(out, path, MAX_PATH);
+    strncpy_(out + at, base, MAX_PATH - at);
+    if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES)
         return 1;
-    GetWindowsDirectoryA(dir, sizeof dir - 8);
-    lstrcatA(dir, "\\FONTS\\");
-    if (file_there(out, dir, strlen(dir), base))
+    if (GetWindowsDirectoryA(dir, sizeof dir) && path_join(fonts, sizeof fonts, dir, "FONTS") && file_there(out, fonts, base))
         return 1;
-    GetSystemDirectoryA(dir, sizeof dir - 1);
-    lstrcatA(dir, "\\");
-    return file_there(out, dir, strlen(dir), base);
+    return GetSystemDirectoryA(dir, sizeof dir) && file_there(out, dir, base);
 }
