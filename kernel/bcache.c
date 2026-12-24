@@ -1453,11 +1453,11 @@ struct bcb *bc_new(u32 dev, u32 lba)
 struct bcb *bc_find(u32 dev, u32 lba)
 {
     busy++;
-    struct bcb *b = find(dev, lba);
-    if (b) {
+    struct bcb *b = find_hot(dev, lba);
+    if (!b && (b = find(dev, lba)))
         touch(b);
+    if (b)
         pin(b);
-    }
     busy--;
     return b;
 }
