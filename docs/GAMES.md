@@ -245,7 +245,7 @@ Setup no longer warns that the swap file needs 100 MB: programs now see
 Setup leaves its temporary files to the `[rename]` section of
 `WININIT.INI`. The restart carries it out since [#677](https://github.com/Ultrarr/win98rw/pull/677)
 ([rules](cleanroom/wininit.md)): run again on b99a042, all nine files were
-gone. It leaves their empty folders to `WINSTART.BAT`, which runs since #PRNUM.
+gone. It leaves their empty folders to `WINSTART.BAT`, which runs since [#719](https://github.com/Ultrarr/win98rw/pull/719).
 In that run "Browse" in the setup opened a "Save As" box and did not change
 the folder.
 
