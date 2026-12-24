@@ -31,6 +31,7 @@ COMPONENTS = {
     "D3D9TEST": ("Direct3D 9", "tests/d3d9test.c", "d3d"),
     "REGTEST": ("Registry", "tests/regtest.c", "registry"),
     "APPTEST": ("Shell", "tests/apptest.c", "shell"),
+    "FMTEST": ("File manager", "tests/fmtest.c", ""),
     "DBGTEST": ("KERNEL32", "tests/dbgtest.c", "kernel32"),
     "EXITPROB": ("KERNEL32 / USER32", "tools/exitprobe/exitprobe.c", "exit"),
     "STKPROBE": ("KERNEL32", "tools/stkprobe/stkprobe.c", "exit"),
