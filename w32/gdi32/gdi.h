@@ -353,6 +353,7 @@ const struct shape *tt_shape(const struct face *f, u8 ch);       /* a character 
 const u8 *tt_shape_bits(const struct face *f, u8 ch);   /* its whole bitmap, NULL if it is too large to keep */
 int tt_shape_rows(const struct face *f, u8 ch, int x, int y, int n, int pitch, u8 *to);  /* else the part of it there; to is all 0 */
 int tt_reach(const struct face *f, u8 ch);
+int tt_left(const struct face *f, u8 ch);     /* where the ink of a glyph made before starts, not of a large font */
 int tt_cols(const struct face *f, u8 ch, int *lead);     /* the columns of a glyph made before, *lead of them left of the origin */
 int tt_abc(const struct face *f, UINT ch, ABC *abc);
 struct gpal {

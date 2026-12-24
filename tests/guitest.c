@@ -1773,6 +1773,7 @@ void __stdcall start(void)
     test_tabsizes();
     test_framectl();
     test_scrolbar();
+    test_combolook();
     test_params();
     test_updates();
     test_moves();

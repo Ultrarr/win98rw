@@ -8,7 +8,8 @@
  * it has the mouse (combo_list_message). The CB_ messages mostly become
  * LB_ messages, and the keys that move the selection go to the list too.
  * What a program sees of all this is as on Windows 98 SE
- * (docs/testing/win32.md, "List boxes and combo boxes").
+ * (docs/testing/win32.md, "List boxes and combo boxes"), and what the user
+ * sees too (docs/cleanroom/combo-boxes.md).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
@@ -27,6 +28,7 @@ struct cb {
     int drop_w;                     /* CB_SETDROPPEDWIDTH */
     int dropped, focus, ext_ui;
     int opening;                    /* the button press that dropped the list is down */
+    int pushed;                     /* and the mouse is on the button, which looks pressed */
     int scrolling;                  /* the list's scroll bar has the mouse */
     int tracked;                    /* the item selected before the mouse moved over others, or NOT_TRACKED */
     int inner;                      /* the focus goes from the EDIT to the EDIT */
@@ -92,7 +94,7 @@ static BOOL edit_text(struct cb *c, const char *s)
 static HBRUSH colours(struct wnd *w, HDC dc)
 {
     struct wnd *p = parent(w);
-    UINT m = kind(w) == CBS_DROPDOWNLIST ? WM_CTLCOLORLISTBOX : WM_CTLCOLOREDIT;
+    UINT m = w->style & WS_DISABLED ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT;
     HBRUSH bg = (HBRUSH)SendMessageA(p ? p->h : w->h, m, (WPARAM)dc, (LPARAM)w->h);
     return bg ? bg : (HBRUSH)DefWindowProcA(w->h, m, (WPARAM)dc, (LPARAM)w->h);
 }
@@ -151,18 +153,22 @@ static void draw_button(struct wnd *w, HDC dc)
     struct cb *c = C(w);
     RECT b;
     button_rect(w, &b);
-    draw_button_face(dc, &b, c->opening, 0);
-    sb_arrow(dc, &b, 1, !(w->style & WS_DISABLED), c->opening);
+    arrow_button(dc, &b, 1, !(w->style & WS_DISABLED), c->pushed);
 }
-static void button_up(struct wnd *w)
+static void push(struct wnd *w, int on)
 {
     struct cb *c = C(w);
     RECT b;
-    if (!c->opening)
+    if (c->pushed == on)
         return;
-    c->opening = 0;
+    c->pushed = on;
     button_rect(w, &b);
     InvalidateRect(w->h, &b, FALSE);
+}
+static void button_up(struct wnd *w)
+{
+    C(w)->opening = 0;
+    push(w, 0);
 }
 
 static void paint(struct wnd *w, HDC dc)
@@ -171,12 +177,7 @@ static void paint(struct wnd *w, HDC dc)
     RECT r, t;
     rc_set(&r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
     HBRUSH bg = colours(w, dc);
-    if (r.bottom > c->fh + 6) {
-        t = r;
-        t.top = c->fh + 6;
-        FillRect(dc, &t, sysbrush(COLOR_BTNFACE));
-        r.bottom = t.top;
-    }
+    r.bottom = imin(r.bottom, c->fh + 6);       /* what the list leaves free under it stays the parent's */
     draw_edge(dc, &r, EDGE_SUNKEN, BF_RECT);
     item_rect(w, &t);
     InflateRect(&t, 1, 1);
@@ -796,7 +797,8 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             w->style |= CBS_SIMPLE;
         if (!ownerdraw(w))
             w->style |= CBS_HASSTRINGS;
-        w->style &= ~(WS_VSCROLL | WS_HSCROLL);    /* they are the list's */
+        w->style &= ~(WS_VSCROLL | WS_HSCROLL | WS_BORDER);    /* the bars are the list's, the border our own */
+        w->exstyle &= ~(DWORD)(WS_EX_CLIENTEDGE | WS_EX_WINDOWEDGE);
         break;
     case WM_CREATE:
         return make(w, (const CREATESTRUCTA *)lp) ? 0 : -1;
@@ -892,17 +894,21 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (W(h) && c->dropped) {
             c->opening = 1;
             SetCapture(h);
-            InvalidateRect(h, &b, FALSE);
+            push(w, 1);
         }
         return 1;
     }
-    case WM_MOUSEMOVE: {                /* from the button into the list */
+    case WM_MOUSEMOVE: {                /* off the button and back, or into the list */
         struct wnd *l = W(c->list);
         int x = (short)LOWORD(lp) + w->cr.left, y = (short)HIWORD(lp) + w->cr.top;
         if (c->dropped && c->opening && l && in_rect(&l->cr, x, y)) {
             SetCapture(c->list);
             button_up(w);
             track(w, l, x - l->cr.left, y - l->cr.top, 1);
+        } else if (c->opening) {
+            RECT b;
+            button_rect(w, &b);
+            push(w, in_rect(&b, (short)LOWORD(lp), (short)HIWORD(lp)));
         }
         return 0;
     }
@@ -1064,7 +1070,7 @@ EXPORT BOOL WINAPI GetComboBoxInfo(HWND h, PCOMBOBOXINFO ci)
         ci->stateButton = STATE_SYSTEM_INVISIBLE;
     } else {
         button_rect(w, &ci->rcButton);
-        ci->stateButton = c->opening ? STATE_SYSTEM_PRESSED : 0;
+        ci->stateButton = c->pushed ? STATE_SYSTEM_PRESSED : 0;
     }
     ci->hwndCombo = h;
     ci->hwndItem = c->edit;

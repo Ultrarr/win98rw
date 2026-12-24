@@ -12,7 +12,7 @@ the scan converter's rules), and the measurements below.
 
 ## How it was measured
 
-`tools/rotprb/rotprb.c` (ROTPRB.EXE) runs 1743 cases on memory bitmaps: 39
+`tools/rotprb/rotprb.c` (ROTPRB.EXE) runs 2599 cases on memory bitmaps: 39
 angles, sizes from −48 to 48 and [up to 1000](large-text.md), bold, italic, underlined and struck out
 text, `lfWidth`, every alignment, backgrounds, clipping, spacing, paths,
 glyph outlines, mapping modes, metafiles (also [played into another size](text-mapping.md)), a raster font and all colour depths.
@@ -61,7 +61,7 @@ the Liberation fonts.
   s the sum of the whole upright advances before it, with `SetTextCharacterExtra`,
   justification and `lpDx`. An advance that spacing makes negative counts as 0 here, though the
   text's extent has the negative one. The same is true of upright TrueType text.
-- `TA_RIGHT`, `TA_CENTER`: −w or −⌊w/2⌋ along the text; `TA_BASELINE`,
+- `TA_RIGHT`, `TA_CENTER`: −|w| or −⌊|w|/2⌋ along the text, w its extent, which spacing can make negative; `TA_BASELINE`,
   `TA_BOTTOM`: −ascent or −height down from it. Each product is rounded on its own.
 - `TA_UPDATECP`: with L the text's width in logical units the position moves by
   (mul(L, cos), −mul(L, sin)), at the angle the program asked for, also
@@ -95,15 +95,38 @@ These hold for upright TrueType text too:
 - A cell height takes the size nearest to it if its cell is just that high; otherwise the
   largest size whose cell is not higher. That is so for all fonts without a table of sizes.
 
+## Characters pushed together
+
+`SetTextCharacterExtra` with a negative value, or `lpDx` with negative steps, can put the end of the text
+at or before its start. Here the last step counts with its sign: the *end* is the sum of the steps before the last character, where a negative one of
+`SetTextCharacterExtra` counts as 0, plus the last advance with its spacing. The background is not simply left out then:
+
+- **Turned text:** the background goes from the start to the end, also when that lies behind the start.
+- **Large text** (above 255 pixels) has none when the end is not after the start.
+- **Other TrueType text** whose end is not after the start is seen only from the first pixels of its first character on, background and characters. The background of
+  made up bold starts one pixel before that.
+- **The cut on the right:** without a rectangle, text with a negative `SetTextCharacterExtra` is seen only up to
+  (n + 1) · (`tmMaxCharWidth` + extra) pixels from its start, when that is above 0, n the number of characters. A single E of a narrow spacing loses its right part so.
+  Raster fonts have the same cut. Made up bold and large text do not.
+- A space reaches as far as its own width, for the background too.
+- **The extent of a raster font's text** with negative spacing is where the character ends that ends last, never less than the first one's width.
+  Its characters do go back. TrueType extents can be negative.
+
+What is not copied:
+
+- Negative `SetTextJustification`.
+- On an 8-bit DIB section, SE mixes the colours where turned or large text stands on its own opaque background: the pixel gets the two colour numbers combined with OR.
+  With black text on white, or red, nothing of that is seen.
+
 ## `GetGlyphOutline`
 
-Bitmaps and outlines are turned. `gmCellIncX/Y` is the hinted advance
+The points of an outline are described in [glyph-outlines.md](glyph-outlines.md). Bitmaps and outlines are turned. `gmCellIncX/Y` is the hinted advance
 transformed and rounded. Made up bold is left out: the bitmap and the box
 are those of the font without it.
 
 ## Limits
 
-1307 of ROTPRB's cases have every pixel and answer of Windows 98 SE. 70 of the
+2037 of ROTPRB's 2599 cases have every pixel and answer of Windows 98 SE. 66 of the
 others are [large text](large-text.md#what-differs-on-win98rw). In the rest the answers are the same too, but for two sizes of a stretched font,
 whose `tmMaxCharWidth` is one more. The pixels differ so:
 
@@ -111,5 +134,6 @@ whose `tmMaxCharWidth` is one more. The pixels differ so:
 |---|---|---|
 | Characters with curves or slopes | about 290 | 1 to 10 pixels of a text, one here and there on an edge: FreeType decides ties otherwise |
 | Made up bold, its background at an angle | about 40 | 12 to 36 pixels at the edge where the text starts; the rule of SE is not known |
+| Text pushed together, turned by 225°, a raster font made bold or with `lpDx` | about 120 | edges as above; the extent of the bold raster font is 2 pixels less |
 | Made up italic with `lpDx`, scaled | about 20 | 1 to 4 pixels of the background |
 | [Metafiles played](text-mapping.md) with metric units or fonts of another width | 14 | the place or the width of the text, by a pixel |
