@@ -1217,6 +1217,8 @@ void WINAPI start(void)
         locks(me);
     if (has_text(cmd, " /G:lockbox"))
         lockbox();
+    if (group(cmd, "masks"))
+        masks_group();
     if (group(cmd, "attr"))
         attrs();
     if (group(cmd, "view"))

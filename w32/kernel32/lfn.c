@@ -129,7 +129,7 @@ static u32 next_clus(int d, const struct vol *v, u32 c)
     return ok && n >= 2 && n < v->nclus + 2 ? n : 0;
 }
 
-static u16 fold(u16 c)
+u16 lfn_fold(u16 c)
 {
     if ((c >= 'a' && c <= 'z') || (c >= 0x430 && c <= 0x44F) || (c >= 0xE0 && c <= 0xFE && c != 0xF7))
         return (u16)(c - 0x20);
@@ -206,7 +206,7 @@ static int entry(struct look *l, const u8 *e)
     int match = 0;
     if (lfn) {
         u32 i = 0;
-        while (i < l->wlen && l->lfn[i] && l->lfn[i] != 0xFFFF && fold(l->lfn[i]) == fold(l->want[i]))
+        while (i < l->wlen && l->lfn[i] && l->lfn[i] != 0xFFFF && lfn_fold(l->lfn[i]) == lfn_fold(l->want[i]))
             i++;
         match = i == l->wlen && (i == 259 || !l->lfn[i] || l->lfn[i] == 0xFFFF);
     }
@@ -287,7 +287,7 @@ static u8 up83(u8 ch)
     char o, a;
     if (MultiByteToWideChar(CP_ACP, 0, (LPCSTR)&ch, 1, (LPWSTR)&w, 1) != 1)
         return ch;
-    w = fold(w);
+    w = lfn_fold(w);
     if (WideCharToMultiByte(CP_OEMCP, WC_NO_BEST_FIT_CHARS, (LPCWSTR)&w, 1, &o, 1, NULL, NULL) != 1 ||
         MultiByteToWideChar(CP_OEMCP, 0, &o, 1, (LPWSTR)&back, 1) != 1 || back != w)
         return 0;
@@ -537,7 +537,7 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
     if (is_83(s, n)) {
         int w = MultiByteToWideChar(CP_ACP, 0, s, (int)n, ln->c, 255);
         for (int i = 0; i < w; i++) {
-            if (fold(ln->c[i]) != ln->c[i] && strlen(in) < size) {
+            if (lfn_fold(ln->c[i]) != ln->c[i] && strlen(in) < size) {
                 ln->n = (u16)w;
                 strcpy_(out, in);
                 return 1;
@@ -583,7 +583,7 @@ int lfn_last(const char *in, struct k32_lname *ln)
         return 0;
     ln->n = (u16)w;
     for (int i = 0; i < w && plain; i++)
-        plain = fold(ln->c[i]) == ln->c[i];
+        plain = lfn_fold(ln->c[i]) == ln->c[i];
     return !plain;
 }
 

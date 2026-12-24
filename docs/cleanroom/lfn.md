@@ -141,11 +141,29 @@ size low dword, +24h 8 reserved bytes, +2Ch the name, 260 bytes ASCIZ,
 
 ## Wildcards
 
-- `*` matches any run of characters, `?` one character; `*.*` matches
-  every name, also one without a period; a pattern that ends in a period
-  matches names without one.
-- A pattern is matched against the long name and against the 8.3 alias;
-  an entry matches if either does (so `*1` finds `LONGFI~1`).
+Win32 searches (`FindFirstFile`), INT 21h AX=714Eh and 7141h and
+`IFSMgr_MetaMatch` share these rules ([mask.h](../../common/mask.h)). They
+come from what Windows 98 SE finds with 183 masks among 21 files
+([group `masks`](../testing/win32.md#less-common-exports) of APIPROBE);
+DIR and DEL in a DOS window of SE agree for `*.`, `noext?` and
+`long?name.txt`.
+
+- `*` matches any run of characters, also none, and `?` exactly one, a
+  period and a space included: `Long?name.txt` finds `Long name.txt` and
+  `Long_name.txt`, `page?.html` does not find `page.html`.
+- `*.*` matches every name.
+- A name without a period also matches as if one followed it: `noext.*`
+  and `noext?` find `NOEXT`, `noext.?` and `noext??` do not.
+- A mask whose only period is its last character matches only names
+  without one, and "." and "..": `*.`, `long*.`. With another period in
+  the mask it is an ordinary character: `*.txt.` finds nothing.
+- Spaces at the end of a mask do not count, nor do all but one of the
+  periods there.
+- A mask is matched against the long name and against the 8.3 alias;
+  an entry matches if either does. So `*1` finds `LONGFI~1`, and `*.htm`
+  finds `page.html` by its alias `PAGE~1.HTM`, but `page.htm*` finds it by
+  the long name.
+- The old search of DOS (AH=4Eh) sees 8.3 names only.
 - The attribute rule: an entry is returned if its hidden, system and
   directory bits are all in CL, and all bits of CH are set in it. CL=CH=08h
   returns the volume label.

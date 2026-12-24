@@ -101,6 +101,7 @@ u16 ifs_upcase(u16 c);
 u64 ifs_dos_to_ft(u32 datetime);    /* clock.c: date << 16 | time -> FILETIME */
 u32 ifs_ft_to_dos(u32 lo, u32 hi);  /* -> date << 16 | time */
 int ifs_bad83(u16 c);               /* in no 8.3 name (long names take + , ; = [ ]) */
+u32 ifs_fcb_uni(const u8 *fcb, u16 *out);   /* "NAME.EXT" of an 8.3 entry, its length */
 u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem);
 #define IFS_HANDLE0 0x8000          /* ifs handles are IFS_HANDLE0 + n, apart from the kernel's 1..256 */
 #endif

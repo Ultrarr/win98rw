@@ -120,6 +120,31 @@ start:
         int     21h
         jc      bad
 
+        ; "*." is a name without an extension: the directory itself, not the file
+        mov     ax, 714Eh
+        mov     dx, pat_noext
+        mov     cx, 10h
+        mov     si, 1
+        mov     di, fd
+        stc
+        int     21h
+        jc      bad
+        mov     [handle], ax
+.dots:  cmp     byte [fd + 2Ch], '.'
+        jne     bad
+        mov     ax, 714Fh
+        mov     bx, [handle]
+        mov     si, 1
+        mov     di, fd
+        stc
+        int     21h
+        jnc     .dots
+        mov     ax, 71A1h
+        mov     bx, [handle]
+        stc
+        int     21h
+        jc      bad
+
         ; ---- 5: the 8.3 and the long form of the path ----
         step    5
         mov     ax, 7160h
@@ -462,6 +487,7 @@ path_short  db 'C:\LFNTES~1\ALONGF~1.TXT', 0
 rel_upper   db 'C:A LONG FILE NAME.TXT', 0    ; C:'s current directory
 file_new    db 'C:\LFN Test Dir\Renamed file.data', 0
 pat_txt     db 'C:\LFN Test Dir\*.txt', 0
+pat_noext   db 'C:\LFN Test Dir\*.', 0
 pat_data    db 'C:\LFN Test Dir\*.data', 0
 name_long   db 'A long file name.txt', 0
 name_short  db 'ALONGF~1.TXT', 0

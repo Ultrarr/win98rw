@@ -29,6 +29,7 @@
 #include "cptab.h"
 #include "ifsfsd.h"
 #include "../common/vendor/registry.h"
+#include "../common/mask.h"
 
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
 
@@ -1696,29 +1697,7 @@ static u32 c_bcs_to_bcs0(u8 *d, const u8 *s, u32 dc, u32 sc, u32 m) { return c_b
 static u32 c_bcs_to_bcs1(u8 *d, const u8 *s, u32 dc, u32 sc, u32 m) { return c_bcs_to_bcs(d, s, dc, sc, m, 1); }
 
 /* name matching (IFSMgr_MetaMatch): UFLG_DOS compares 11-character FCB
- * forms, the others a regular expression of "*" and "?" with the DOS
- * exceptions "*.*" (anything) and a trailing "." (no extension) */
-
-static int star_match(const u16 *p, int pn, const u16 *s, int sn)
-{
-    int pi = 0, si = 0, sp = -1, ss = 0;
-    while (si < sn) {
-        if (pi < pn && (p[pi] == '?' || upc(p[pi]) == upc(s[si]))) {
-            pi++, si++;
-        } else if (pi < pn && p[pi] == '*') {
-            sp = pi++;
-            ss = si;
-        } else if (sp >= 0) {
-            pi = sp + 1;
-            si = ++ss;
-        } else
-            return 0;
-    }
-    while (pi < pn && (p[pi] == '*' || (p[pi] == '.' && pi == pn - 1) || p[pi] == '?'))
-        pi++;
-    return pi == pn;
-}
-
+ * forms, the others a mask with "*" and "?" (common/mask.h) */
 static u32 c_meta_match(const u16 *pat, const u16 *name, u32 sem)
 {
     if (!(sem & (UFLG_NT | UFLG_NT_DOS))) {
@@ -1727,16 +1706,7 @@ static u32 c_meta_match(const u16 *pat, const u16 *name, u32 sem)
                 return 0;
         return 1;
     }
-    int pn = ulen(pat), sn = ulen(name);
-    if (pn == 3 && pat[0] == '*' && pat[1] == '.' && pat[2] == '*')
-        return 1;
-    if (pn >= 1 && pat[pn - 1] == '.' && (sem & UFLG_NT_DOS || pn >= 2)) {
-        for (int i = 0; i < sn; i++)
-            if (name[i] == '.')
-                return 0;
-        return (u32)star_match(pat, pn - 1, name, sn);
-    }
-    return (u32)star_match(pat, pn, name, sn);
+    return (u32)mask_match(pat, ulen(pat), name, ulen(name), upc);
 }
 
 static u32 c_parse_one(const u16 *e)

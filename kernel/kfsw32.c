@@ -5,6 +5,7 @@
 #include "kfsint.h"
 #include "ifs.h"
 #include "../common/vendor/files.h"
+#include "../common/mask.h"
 
 /* ----------------------------------------------------- Win32: vendor API */
 
@@ -33,7 +34,10 @@
  *        is made; not on an FSD's drive)
  *  429h  ESI old path, EDI new path: rename or move
  *  42Ah  ESI path with wildcards, ECX attributes, EDI -> struct kfind:
- *        the first match
+ *        the first match. On the kernel's own drives the last part is
+ *        compared as kfind's mask has it, if it is not empty: with the
+ *        long names and the 8.3 ones. kfind's magic is 0 at the first call:
+ *        after a wait for the disk the call goes on where it was
  *  42Bh  EDI -> struct kfind: the next
  *  42Ch  EBX drive -> EBX sectors per cluster, ECX bytes per sector,
  *        EDX free clusters, ESI clusters
@@ -62,19 +66,33 @@ struct kfind {
     u32 size, datetime, cdatetime, adate;
     u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks (our drives only) */
     char lname[260];                /* the long name (DOS code page), "" if none */
+    u16 mask[256];                  /* KERNEL32's: the last part of a path with wildcards, else "" */
 };
 #define KFIND_MAGIC 0x444E4946
 
-/* FindFirst (full: the pattern, attr: kf starts again) or FindNext (kf:
- * the search so far): 0 found (e, pos, *vp), E_NOMORE at the end, else an
- * error. Its own probe (KIO_TRY): kf's place moves on only once the
- * directory was read (a new search's fields are written again anyway). */
+/* does an entry match the first n characters of mask, by its 8.3 name or
+ * its long one? */
+static int mask_ok(struct vol *v, const u16 *mask, int n, const struct dirent *e, const struct dpos *pos)
+{
+    static struct lname ln;
+    u16 s[14];
+    if (mask_match(mask, n, s, (int)ifs_fcb_uni(e->name, s), ifs_upcase))
+        return 1;
+    return pos->lfn != pos->idx && !fat_long_name(v, pos, e, &ln) && mask_match(mask, n, ln.c, ln.n, ifs_upcase);
+}
+
+/* FindFirst (full: the pattern, attr; made again after a miss it goes on
+ * with kf) or FindNext (kf: the search so far): 0 found (e, pos, *vp),
+ * E_NOMORE at the end, else an error. Its own probe (KIO_TRY): kf's place
+ * moves on only past entries that were read and are not in the mask. */
 static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **vp, struct dirent *e,
                      struct dpos *pos)
 {
-    if (full) {
+    if (full && kf->magic != KFIND_MAGIC) {
         struct target t;
         int k = resolve(full, &t, 1, E_FNF);
+        if (kio_probing && kio_missing.n)
+            return E_GEN;
         if (k)
             return k;
         kf->magic = KFIND_MAGIC;
@@ -89,7 +107,18 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
     if (kf->magic != KFIND_MAGIC || !v || v->none || kf->gen != v->gen)
         return E_NOMORE;
     u32 idx = kf->idx;
-    int k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, e, pos);
+    int k, n = 0;
+    while (n < 256 && kf->mask[n])
+        n++;
+    int all = !n || mask_all(kf->mask, n);
+    for (;;) {
+        k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, e, pos);
+        if (k || all || mask_ok(v, kf->mask, n, e, pos))
+            break;
+        if (kio_probing && kio_missing.n)
+            return E_GEN;           /* the long name is not there yet */
+        kf->idx = idx;
+    }
     if (kio_point())
         return E_GEN;               /* a miss: nothing changed */
     kf->idx = idx;
@@ -509,10 +538,8 @@ static void wait_report(void)
  * component longer than 8.3 here therefore missed lookup. DOS would
  * truncate it, possibly opening or deleting a different file. Keep
  * that behaviour for DOS callers and for search masks only. */
-static int vendor_path(u32 p, char *buf, u32 size, int find)
+static int vendor_names(const char *buf, int find)
 {
-    if (!ustr(p, buf, size))
-        return E_PNF;
     const char *s = buf;
     if (s[0] && s[1] == ':')
         s += 2;
@@ -532,6 +559,32 @@ static int vendor_path(u32 p, char *buf, u32 size, int find)
             s++;
     }
     return 0;
+}
+
+static int vendor_path(u32 p, char *buf, u32 size)
+{
+    return ustr(p, buf, size) ? vendor_names(buf, 0) : E_PNF;
+}
+
+/* a search's path. Its last part, which may be long, gives way to "*.*"
+ * when the kfind has it as a mask. */
+static int find_path(u32 p, char *buf, u32 size, int masked)
+{
+    static char full[260];
+    if (!ustr(p, full, sizeof full))
+        return E_PNF;
+    u32 n = 0, last = 0;
+    for (; full[n]; n++)
+        if (full[n] == '\\' || full[n] == '/')
+            last = n + 1;
+    if (masked && last) {
+        memcpy(full + last, "*.*", 4);
+        n = last + 3;
+    }
+    if (n >= size)
+        return E_PNF;
+    memcpy(buf, full, n + 1);
+    return vendor_names(buf, 1);
 }
 
 #ifdef KFS_WAIT_TRACE
@@ -611,7 +664,7 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_OPEN: {
-        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
+        if ((k = vendor_path(base + r->esi, a, sizeof a)) != 0)
             break;
         if (path_device(a)) {
             k = KFS_DOS;
@@ -751,7 +804,7 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_PATH: {
-        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
+        if ((k = vendor_path(base + r->esi, a, sizeof a)) != 0)
             break;
         if ((r->ebx <= 1 || r->ebx == 6) && path_device(a)) {
             k = KFS_DOS;
@@ -794,8 +847,8 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_RENAME:
-        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0 ||
-            (k = vendor_path(base + r->edi, b, sizeof b, 0)) != 0)
+        if ((k = vendor_path(base + r->esi, a, sizeof a)) != 0 ||
+            (k = vendor_path(base + r->edi, b, sizeof b)) != 0)
             break;
         ln = ulname(base, r->edx, &k);
         if (!k)
@@ -808,7 +861,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        if (r->eax == W98RW_FS_FIND_FIRST && (k = vendor_path(base + r->esi, a, sizeof a, 1)) != 0)
+        if (r->eax == W98RW_FS_FIND_FIRST && (k = find_path(base + r->esi, a, sizeof a, kf->mask[0] != 0)) != 0)
             break;
         struct dirent e;
         struct dpos pos;

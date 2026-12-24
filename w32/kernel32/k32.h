@@ -62,6 +62,7 @@ void nls_name_from_dos(char *s);
 int lfn_short(const char *in, char *out, u32 size);
 void lfn_changed(void);                     /* a DOS call changed files */
 void lfn_changed_at(const char *path, const char *path2);   /* only these did (file.c's full paths; path2 may be NULL) */
+u16 lfn_fold(u16 c);                     /* a character without its case */
 void lfn_find_dir(const char *pat, char *key, u32 size);
 void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */

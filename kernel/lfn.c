@@ -237,8 +237,8 @@ static int bad_long(u8 c, int wild)
 
 /* The program's path into "X:\A\B" ("X:" for the root): the current
  * directory in front of a relative one, "." and ".." resolved, trailing
- * spaces and periods of each name dropped. wild: the last part may hold
- * wildcards. 0, E_PNF or E_FNF (a bad name); *drive. */
+ * spaces and periods of each name dropped (a mask such as "*." keeps one).
+ * wild: the last part may hold wildcards. 0, E_PNF or E_FNF (a bad name); *drive. */
 static int above;                       /* the last full_path had a ".." in the root */
 
 static int full_path(const char *in, char *out, u32 *drive, int wild)
@@ -298,7 +298,10 @@ static int full_path(const char *in, char *out, u32 *drive, int wild)
                     len--;
             }
         } else {
-            while (cn && (s[cn - 1] == ' ' || s[cn - 1] == '.'))
+            u32 mask = 0;
+            for (u32 i = 0; wild && last && i < cn; i++)
+                mask |= s[i] == '*' || s[i] == '?';
+            while (cn && (s[cn - 1] == ' ' || (s[cn - 1] == '.' && !(mask && s[cn - 2] != '.'))))
                 cn--;
             if (!cn || cn > 255)
                 return last ? E_FNF : E_PNF;
