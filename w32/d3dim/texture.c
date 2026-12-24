@@ -94,6 +94,7 @@ void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
     if (tex_lcl(h) != lcl)
         return;
     legacy_surface_gone(lcl);
+    dev_surface_gone(lcl);
     DDHAL_DESTROYSURFACEDATA d = { NULL, lcl, DD_OK, NULL };
     sw_rgb.DestroySurface(&d);
     release_handle(lcl, h);
