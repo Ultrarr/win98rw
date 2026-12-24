@@ -4762,7 +4762,7 @@ The three calls that [the change before](#regions-wide-pens-and-large-dib-sectio
 | `PATINVERT`, pattern | 8 | 11 | 13 | 22 | 18 | 31 | 37 | 40 |
 | `Ellipse`, `R2_XORPEN`, pattern | 20 | 21 | 23 | 32 | 29 | 60 | 42 | 70 |
 
-- **Still behind SE** there: `GetDIBits` of a noisy picture to 24 bits (48 ms, SE 39 to 40; a plain one 29, SE 39) and any to 16 or 32 (40, SE 34),
+- **Still behind SE** there: `GetDIBits` of a noisy picture to 24 bits (48 ms, SE 39 to 40; a plain one 29, SE 39) and any to 16 or 32 (40, SE 34; [done since](#pictures-of-8-bits-on-deeper-surfaces)),
   some operations at 8 bits by up to 18%, ellipses of 30×30 in a pattern with `R2_XORPEN` (1.3 to 1.7 ms, SE 0.9 to 1.0). QEMU counts instructions, not the time of memory: a real 486 was not measured.
 - **Cost.** GDI32.DLL grew by 9.5 KiB; 8 KiB more memory at the desktop. Nothing else in GDIGAP is more than 3 ms slower, LOADGAP's first file manager window has a gap of 64 ms (main 67).
 
@@ -4800,6 +4800,38 @@ Main `25be163`, the change and Windows 98 SE, 486 with 20 MiB, 24 December 2026,
   `scripts/bench.sh` on the 486: within 1.6%, the same memory, the kernel image 2 KiB larger.
 - **Left.** A sleeping thread of the same priority as two busy ones is up to 70 ms late (SE 6 to 24). A program that has
   watchpoints of its own, and 86Box without its debug register setting, get main's behaviour for calls in a loop.
+
+### Pictures of 8 bits on deeper surfaces
+
+`BitBlt`, `SetDIBitsToDevice` and `StretchDIBits` of an 8-bit picture at its own size onto 16, 24 or 32 bits looked
+each pixel up into a buffer and packed the buffer. Now a row goes straight to the surface in whole dwords.
+Same machine as [above](#raster-operations-with-a-brush-and-getdibits), one kernel for both builds, 24 December 2026,
+[all numbers](bench/from8.json). Milliseconds for one call on the screen at that depth, a noisy picture.
+
+| | 16 bits, main | Now | SE | 24 bits, main | Now | SE | 32 bits, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `BitBlt` 600×400 | 139 | 28 | 33 | 149 | 37 | 39 | 141 | 28 | 33 |
+| `SetDIBitsToDevice` 600×400 | 138 | 28 | 33 | 149 | 37 | 39 | 139 | 29 | 33 |
+| `BitBlt` through a round region | 111 | 24 | 84 | 121 | 31 | 45 | 113 | 23 | 39 |
+| `BitBlt` 32×32 | 1.15 | 0.23 | 0.36 | 1.23 | 0.30 | 0.23 | 1.11 | 0.22 | 0.21 |
+| `BitBlt` 16×16 | 0.61 | 0.13 | 0.26 | 0.63 | 0.14 | 0.11 | 0.58 | 0.11 | 0.10 |
+| `SRCAND` 600×400 | 128 | 40 | 43 | 309 | 55 | 57 | 148 | 67 | 51 |
+| `SRCINVERT` 600×400 | 129 | 40 | 41 | 315 | 54 | 50 | 146 | 69 | 48 |
+| `PSDPxax` 600×400 | 244 | 54 | 55 | 309 | 73 | 69 | 307 | 84 | 69 |
+
+- **How.** `map_rows_wide` in [blit.inc](../w32/gdi32/draw/blit.inc): 3 instructions a pixel at 16 and 32 bits, 4.25 at 24, where
+  runs of one colour repeat their dwords. i486 instructions for all builds, no MMX. Nothing is read from the surface, which may be video memory.
+  `GetDIBits` from 8 bits, `SetDIBits` and `CreateDIBitmap` go through it too. Two surfaces that share memory go the old way.
+- **Small pictures** spent most of their time on comparing colour tables a byte at a time: `memcmp` of the system DLLs compares dwords now.
+- **`GetDIBits`** of 600×400 from 8 bits is now ahead of SE too: a noisy picture to 24 bits 39 ms (main 49, SE 39 to 40), to 16 and 32 bits 30 (41 to 46, SE 34).
+  A plain one to 24 bits takes 34 (29, SE 39).
+- **Pixels** are main's: 44,000 random calls (OUT8, win98helpers `templates/qemu/out8`) with clip regions and raster operations onto the screen,
+  bitmaps and DIB sections at all depths, and DRAWSUM, PAINTTEST and MIXPRB. GUITEST check 291 compares with colours it works out itself.
+- **Others wait no longer.** GDIGAP's new `from8-16`, `from8-24` and `from8-32`: 143, 156 and 142 ms before, now 29, 38 and 28, with gaps of 11 to 12 ms (11 to 16).
+  Other operations are within 3% of main, and their gaps within 2 ms. One of ten runs of the change had `path-wide` at 780 ms instead of 524; it did not come back.
+- **Still behind SE:** small pictures into DIB sections (16×16: 0.11 to 0.14 ms, SE 0.08 to 0.09) and on 24-bit screens, raster operations at 32 bits, where
+  GDI32 keeps the fourth byte 0. QEMU counts instructions, not the time of memory: a real 486 was not measured.
+- **Cost.** GDI32.DLL grew by 2.5 KiB.
 
 ### Lines of an EDIT control
 

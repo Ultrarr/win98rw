@@ -386,6 +386,53 @@ static void t_side_by_side(IDirectDraw *dd, DWORD all)
     note("surfaces side by side: PASS");
 }
 
+/* A display driver without a DirectDraw HAL (W98RW_DDHAL=0 with a hosted
+ * test driver, boxv9x, MGA.DRV on the Impression Plus). Windows 98 SE
+ * (NOHAL.EXE, 24.12): the default device has no hardware, video memory
+ * is refused, the primary counts as system memory, and a flip copies. */
+static void t_no_hal(IDirectDraw *dd, const DDCAPS *hw)
+{
+    CHECK(!(hw->dwCaps & ~(DDCAPS_NOHARDWARE | DDCAPS_BANKSWITCHED)) && !hw->dwVidMemTotal && !hw->dwVidMemFree,
+          "caps without a HAL: %x, %u bytes", (unsigned)hw->dwCaps, (unsigned)hw->dwVidMemTotal);
+    IDirectDraw *other = NULL;
+    HR(DirectDrawCreate((GUID *)DDCREATE_EMULATIONONLY, &other, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(other, win, DDSCL_NORMAL), DD_OK);
+    IDirectDraw_Release(other);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    d.dwWidth = d.dwHeight = 64;
+    IDirectDrawSurface *s = NULL, *back = NULL;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NODIRECTDRAWHW);
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetSurfaceDesc(s, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)) == DDSCAPS_SYSTEMMEMORY,
+          "surface caps without a HAL: %x", (unsigned)d.ddsCaps.dwCaps);
+    IDirectDrawSurface_Release(s);
+    IDirectDrawSurface *p = mk_primary(dd, 2);
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(p, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)) == DDSCAPS_SYSTEMMEMORY,
+          "primary caps without a HAL: %x", (unsigned)d.ddsCaps.dwCaps);
+    DDSCAPS want = { DDSCAPS_BACKBUFFER };
+    HR(IDirectDrawSurface_GetAttachedSurface(p, &want, &back), DD_OK);
+    int bpp = (int)d.ddpfPixelFormat.dwRGBBitCount / 8;
+    for (DWORD v = 1; v < 4; v++) {     /* the first back buffer is shown each time */
+        fill(back, NULL, v * 0x11);
+        HR(IDirectDrawSurface_Flip(p, NULL, 0), DD_OK);
+        CHECK((px(p, 5, 5, bpp) & 0xFF) == v * 0x11, "flip %u shows %x", (unsigned)v, (unsigned)px(p, 5, 5, bpp));
+        CHECK((px(back, 5, 5, bpp) & 0xFF) == v * 0x11, "flip %u turned the back buffers", (unsigned)v);
+    }
+    IDirectDrawSurface_Release(back);
+    IDirectDrawSurface_Release(p);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -403,6 +450,13 @@ static void t_hal(IDirectDraw *dd)
     }
     if (banked_only) {
         t_banked(dd);
+        return;
+    }
+    DDCAPS none = { 0 };
+    none.dwSize = sizeof none;
+    HR(IDirectDraw_GetCaps(dd, &none, NULL), DD_OK);
+    if (none.dwCaps & DDCAPS_NOHARDWARE) {
+        t_no_hal(dd, &none);
         return;
     }
     if (video_only) {

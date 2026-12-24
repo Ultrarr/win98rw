@@ -93,6 +93,13 @@ $(B)/VMPROBE.EXE: tools/vmprobe/vmprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# DirectDraw's answers with a display driver that has no HAL, on both systems.
+$(B)/NOHAL.EXE: tools/nohal/nohal.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+
 # DirectDraw HAL start (DriverInit) from Win32 on the active screen, both systems.
 $(B)/DIPROBE.EXE: tools/diprobe/diprobe.c
 	@mkdir -p $(B)

@@ -461,7 +461,7 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
     else if (pal)
         for (int i = 0; i < 1 << src->bpp; i++)
             map[i] = (u32)i;
-    int w = dst->w < src->w ? dst->w : src->w;
+    int w = dst->w < src->w ? dst->w : src->w, wide = src->bpp == 8 && dst->bpp >= 16 && !blit_shared(dst, src);
     for (int first = y; y < n; y++) {
         if (stop && y > first && turn_due())
             break;
@@ -479,6 +479,10 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
             else
                 for (int x = 0; x < w; x++)
                     dp[x] = (u8)map[sp[x >> 3] >> (7 - (x & 7)) & 1];
+            continue;
+        }
+        if (wide) {
+            map_row_wide(dst->bits + (dy0 + y) * dst->pitch, dst->bpp, src->bits + y * src->pitch, w, map);
             continue;
         }
         for (int x = 0; x < w; x += ROW_CHUNK) {
@@ -771,12 +775,11 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         rgb332_bytes(b, part2.cut);
     if (grey && b->bpp == 16)
         grey_bytes(b, part2.grey);
-    u32 map[256], up[256], v[ROW_CHUNK];
+    u32 map[256], v[ROW_CHUNK];
     for (int i = 0; b->bpp <= 8 && i < 1 << b->bpp; i++) {
         COLORREF c = RGB(own[i].rgbRed, own[i].rgbGreen, own[i].rgbBlue);
         map[i] = same ? (u32)i : how == CUT_332 ? (i ? 255 : 0) :
                  how == BLACK_WHITE && b->pal_is_screen ? 2 * GetRValue(c) + 5 * GetGValue(c) + GetBValue(c) >= 1020 : px_color(&t, c);
-        up[i] = map[i] << 8;
     }
     struct part part = { 0 };
     for (int y = 0; y < (int)lines; y++) {
@@ -802,7 +805,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         else if (b->bpp == 8 && t.bpp < 8)
             pack_row(q, t.bpp, p, t.w, map);
         else if (b->bpp == 8 && t.bpp > 8)
-            map_row_wide(q, t.bpp, p, t.w, map, up);
+            map_row_wide(q, t.bpp, p, t.w, map);
         else if (b->bpp <= 8 || !direct_row(&t, q, b, p, t.w))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);

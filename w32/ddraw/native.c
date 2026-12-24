@@ -49,7 +49,9 @@ static DWORD hal_caps;                  /* the driver's own DDCAPS_* */
 static int own_vram;
 static LPDDHAL_GETAVAILDRIVERMEMORY avail_memory;
 
+static struct w16_ddhal *(WINAPI *halinfo)(void);   /* set once the driver's HAL DLL runs */
 int native_active(void) { return active; }
+int native_connected(void) { return halinfo != NULL; }
 struct surface *native_client;
 
 /* ------------------------------------------------------------ wrappers */
@@ -969,7 +971,6 @@ static void tell_nonlocal_heap(void)
 
 static DD32BITDRIVERDATA dn;
 static DWORD driver_context;
-static struct w16_ddhal *(WINAPI *halinfo)(void);
 
 /* The DLL and callback entry points belong to the driver. Its
  * DDHALINFO, including the heap, belongs to one desktop mode. */

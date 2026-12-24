@@ -101,6 +101,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         # W16RECT runs check the return to the desktop
         (( $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") >= 3 )) || ok=0
         grep -q 'HALTEST: DirectDraw desktop return: PASS' "$log" || ok=0
+        grep -q 'HALTEST: no HAL of the display driver, [0-9]* checks: PASS' "$log" || ok=0
         grep -q 'HALTEST: from a second program: PASS' "$log" || ok=0
         grep -q 'HALTEST: FAIL' "$log" && ok=0
         # the scheduler's breakpoints (threads.inc) must not reach a program

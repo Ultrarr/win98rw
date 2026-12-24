@@ -275,74 +275,156 @@ void map_row(u8 *q, const u8 *p, int n, const u32 *map)
         *q++ = (u8)map[*p++];
 }
 
-/* the upper 32 - n bits of lo and the lower n of hi: SHRD */
-static inline __attribute__((always_inline)) u32 join(u32 lo, u32 hi, const int n)
+/* The loops of map_rows_wide. i486 instructions, 3 a pixel for 16 and 32
+ * bits and 4.25 for 24: a byte into AL looks its pixel up (*i is below 256
+ * and stays so). Between the two mostly stands another instruction, as a 486
+ * waits for an index that it has just loaded. q is at a dword. */
+#define PIXEL_AT(I) "movb " #I "+%c[from](%[p]), %%al\n\t"
+#define PIXEL_TO(R) "movl (%[map],%[i],4), %" #R "\n\t"
+#define PIXEL_PUT(R, AT) "movl %" #R ", " #AT "+%c[to](%[q])\n\t"
+
+/* two pixels: the ones from p + 2 * two on */
+static inline __attribute__((always_inline)) void wide_32(u8 *q, const u8 *p, const u32 *map, u32 *i, const int two)
 {
-    __asm__("shrdl %2, %1, %0" : "+r"(lo) : "r"(hi), "I"(n) : "cc");
-    return lo;
+    u32 v;
+    __asm__ volatile(
+        PIXEL_AT(0) PIXEL_TO([v]) PIXEL_AT(1) PIXEL_PUT([v], 0) PIXEL_TO([v]) PIXEL_PUT([v], 4)
+        : [i] "+a"(*i), [v] "=&r"(v)
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(8 * two) : "cc", "memory");
 }
 
-/* the same to 16, 24 or 32 bits: pixels of map, whose upper bytes are 0;
- * up: map[i] << 8, for 24 bits. p and q are at dwords, as a DIB's rows. */
-void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map, const u32 *up)
+static inline __attribute__((always_inline)) void wide_16(u8 *q, const u8 *p, const u32 *map, u32 *i, const int two)
 {
-    dword_ *o = (dword_ *)q;
-    const u8 *end = p + (n & ~3);
-    if (bpp == 32) {
-        for (; p < end; p += 4, o += 4) {
-            u32 v = *(const dword_ *)p;
-            o[0] = map[(u8)v];
-            o[1] = map[(u8)(v >> 8)];
-            v >>= 16;
-            o[2] = map[(u8)v];
-            o[3] = map[v >> 8];
-        }
-    } else if (bpp == 16) {
-        for (; p < end; p += 4, o += 2) {
-            u32 v = *(const dword_ *)p;
-            o[0] = map[(u8)v] | map[(u8)(v >> 8)] << 16;
-            v >>= 16;
-            o[1] = map[(u8)v] | map[v >> 8] << 16;
-        }
-    } else {
-        /* Sixteen pixels are twelve dwords. Where all are as the four before
-         * them, as in the plain parts of a picture, so are the dwords. */
-#define FOUR(P, O) do { \
-        u32 v = *(const dword_ *)(P), w = (u8)v, x = (u8)(v >> 8); \
-        v >>= 16; \
-        (O)[0] = join(up[w], map[x], 8); \
-        w = (u8)v; \
-        v >>= 8; \
-        (O)[1] = join(up[x], map[w], 16); \
-        (O)[2] = join(up[w], map[v], 24); \
-    } while (0)
-        if (n >= 4) {
-            FOUR(p, o);
-            p += 4, o += 3;
-        }
-        for (; end - p >= 16; p += 16, o += 12) {
-            u32 was = *(const dword_ *)(p - 4);
-            if (*(const dword_ *)p == was && *(const dword_ *)(p + 4) == was &&
-                *(const dword_ *)(p + 8) == was && *(const dword_ *)(p + 12) == was) {
-                u32 a = o[-3], b = o[-2], c = o[-1];
+    u32 v;
+    __asm__ volatile(
+        PIXEL_AT(1) PIXEL_TO([v]) PIXEL_AT(0) "shll $16, %[v]\n\t" "orl (%[map],%[i],4), %[v]\n\t" PIXEL_PUT([v], 0)
+        : [i] "+a"(*i), [v] "=&r"(v)
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(4 * two) : "cc", "memory");
+}
+
+/* four pixels, three dwords: the ones from p + 4 * four on */
+static inline __attribute__((always_inline)) void wide_24(u8 *q, const u8 *p, const u32 *map, u32 *i, const int four)
+{
+    u32 v, w;
+    __asm__ volatile(
+        PIXEL_AT(0)
+        PIXEL_TO([v]) PIXEL_AT(1) "shll $8, %[v]\n\t"
+        PIXEL_TO([w]) PIXEL_AT(2) "shrdl $8, %[w], %[v]\n\t" PIXEL_PUT([v], 0)
+        PIXEL_TO([v]) PIXEL_AT(3) "shll $8, %[w]\n\t" "shrdl $16, %[v], %[w]\n\t" PIXEL_PUT([w], 4)
+        PIXEL_TO([w]) "shll $8, %[v]\n\t" "shrdl $24, %[w], %[v]\n\t" PIXEL_PUT([v], 8)
+        : [i] "+a"(*i), [v] "=&r"(v), [w] "=&r"(w)
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(4 * four), [to] "i"(12 * four) : "cc", "memory");
+}
+#undef PIXEL_AT
+#undef PIXEL_TO
+#undef PIXEL_PUT
+
+/* the 16 bytes at p are the same four over and over */
+static inline __attribute__((always_inline)) int same_16(const u8 *p)
+{
+    const dword_ *d = (const dword_ *)p;
+    u32 v = d[0];
+    return v == d[1] && v == d[2] && v == d[3];
+}
+
+/* one row of n pixels, more than none */
+static inline __attribute__((always_inline)) void row_32(u8 *q, const u8 *p, int n, const u32 *map)
+{
+    u32 i = 0;
+    for (; n >= 8; n -= 8, p += 8, q += 32)
+#pragma GCC unroll 4
+        for (int k = 0; k < 4; k++)
+            wide_32(q, p, map, &i, k);
+    if (n & 4) {
+        wide_32(q, p, map, &i, 0);
+        wide_32(q, p, map, &i, 1);
+        p += 4, q += 16;
+    }
+    if (n & 2) {
+        wide_32(q, p, map, &i, 0);
+        p += 2, q += 8;
+    }
+    if (n & 1)
+        *(dword_ *)q = map[*p];
+}
+
+static inline __attribute__((always_inline)) void row_16(u8 *q, const u8 *p, int n, const u32 *map)
+{
+    u32 i = 0;
+    if ((u32)q & 2) {
+        *(u16 *)q = (u16)map[*p++];
+        q += 2, n--;
+    }
+    for (; n >= 8; n -= 8, p += 8, q += 16)
+#pragma GCC unroll 4
+        for (int k = 0; k < 4; k++)
+            wide_16(q, p, map, &i, k);
+    if (n & 4) {
+        wide_16(q, p, map, &i, 0);
+        wide_16(q, p, map, &i, 1);
+        p += 4, q += 8;
+    }
+    if (n & 2) {
+        wide_16(q, p, map, &i, 0);
+        p += 2, q += 4;
+    }
+    if (n & 1)
+        *(u16 *)q = (u16)map[*p];
+}
+
+static inline __attribute__((always_inline)) void row_24(u8 *q, const u8 *p, int n, const u32 *map)
+{
+    const u8 *end = p + n;
+    u32 i = 0;
+    for (; p < end && ((u32)q & 3); q += 3)
+        pack_put(q, 0, 3, map[*p++]);
+    while (end - p >= 32) {
+        if (same_16(p)) {               /* as in the plain parts of a picture: the dwords repeat too */
+            const u32 v = *(const dword_ *)p;
+            u32 t[3];
+            wide_24((u8 *)t, p, map, &i, 0);
+            const u32 a = t[0], b = t[1], c = t[2];
+            do {
+                dword_ *o = (dword_ *)q;
                 o[0] = a, o[1] = b, o[2] = c;
                 o[3] = a, o[4] = b, o[5] = c;
                 o[6] = a, o[7] = b, o[8] = c;
                 o[9] = a, o[10] = b, o[11] = c;
-                continue;
-            }
-            FOUR(p, o);
-            FOUR(p + 4, o + 3);
-            FOUR(p + 8, o + 6);
-            FOUR(p + 12, o + 9);
+                p += 16, q += 48;
+            } while (end - p >= 16 && *(const dword_ *)p == v && same_16(p));
+            continue;
         }
-        for (; p < end; p += 4, o += 3)
-            FOUR(p, o);
-#undef FOUR
+#pragma GCC unroll 8
+        for (int k = 0; k < 8; k++)
+            wide_24(q, p, map, &i, k);
+        p += 32, q += 96;
     }
-    q = (u8 *)o;
-    for (n &= 3; n > 0; n--, q += bpp >> 3)
-        pack_put(q, 0, bpp >> 3, map[*p++]);
+    for (; end - p >= 4; p += 4, q += 12)
+        wide_24(q, p, map, &i, 0);
+    for (; p < end; q += 3)
+        pack_put(q, 0, 3, map[*p++]);
+}
+
+/* The same to 16, 24 or 32 bits, h rows, dp and sp bytes from one to the next:
+ * pixels of map, whose upper bytes are 0. q may be video memory: whole dwords
+ * there, and nothing is read. */
+void map_rows_wide(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map)
+{
+    if (n <= 0)
+        return;
+    if (bpp == 32)
+        for (; h > 0; h--, q += dp, p += sp)
+            row_32(q, p, n, map);
+    else if (bpp == 16)
+        for (; h > 0; h--, q += dp, p += sp)
+            row_16(q, p, n, map);
+    else
+        for (; h > 0; h--, q += dp, p += sp)
+            row_24(q, p, n, map);
+}
+void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map)
+{
+    map_rows_wide(q, 0, bpp, p, 0, n, 1, map);
 }
 
 /* how a blit makes a source pixel one of the surface it draws on */
@@ -354,6 +436,7 @@ struct blit_conv {
     int raw, own;               /* the same pixels; the DC's own palette */
     u32 raw_mask;
     COLORREF bk;                /* the source's background: white in a 1-bit surface */
+    int wide;                   /* rows of 8 bits go by map_rows_wide: the two have no memory in common */
 };
 /* n pixel values of c's source, more than 8 bits each, converted */
 static void conv_values(const struct blit_conv *c, u32 *v, int n)
@@ -490,14 +573,45 @@ static void same_row(u8 *q, const u8 *s, int bytes, u32 code, u32 mask)
 #define RUN(OP)                                                                         \
     for (; bytes >= 32 && ((u32)q & 3); bytes--, q++, s++) *q = *q OP *s;                 \
     if (mask == ~0u)                                                                    \
+        _Pragma("GCC unroll 8")                                                         \
         for (; bytes >= 4; bytes -= 4, q += 4, s += 4) *(dword_ *)q = *(dword_ *)q OP *(const dword_ *)s; \
     else                                                                                \
+        _Pragma("GCC unroll 8")                                                         \
         for (; bytes >= 4; bytes -= 4, q += 4, s += 4) *(dword_ *)q = (*(dword_ *)q OP *(const dword_ *)s) & mask; \
     for (; bytes > 0; bytes--, q++, s++) *q = *q OP *s;
     if (code == 0x88) { RUN(&) }
     else if (code == 0x66) { RUN(^) }
     else { RUN(|) }
 #undef RUN
+}
+
+/* one row of a picture, stretched or converted, packed as it goes to the surface (no turn
+ * is given while it is in use) */
+static u32 stretch_line[8192 / 4 + 2];
+#define STRETCH_BYTES 8192              /* the two more are for what 24 bits write behind */
+
+/* n pixels of an 8-bit row at p as the surface's, in stretch_line: at the same
+ * place in a dword as q, where they are to be combined */
+static const u8 *map_line(const struct blit_conv *c, const u8 *q, const u8 *p, int n)
+{
+    u8 *line = (u8 *)stretch_line + ((u32)q & 3);
+    map_row_wide(line, c->dd->s->bpp, p, n, c->map);
+    return line;
+}
+
+/* blit_row where c->wide; 0: the row is too long. Apart, so that blit_row stays
+ * short for icons' masks. */
+static __attribute__((noinline)) int blit_row_wide(u8 *q, const u8 *p, int n, const struct blit_conv *c, u32 code)
+{
+    int bpp = c->dd->s->bpp;
+    if (code == 0xCC) {
+        map_row_wide(q, bpp, p, n, c->map);
+        return 1;
+    }
+    if (n * (bpp / 8) > STRETCH_BYTES)
+        return 0;
+    same_row(q, map_line(c, q, p, n), n * (bpp / 8), code, bpp == 32 ? 0xFFFFFF : ~0u);
+    return 1;
 }
 
 static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int sx, u32 code, int back)
@@ -523,6 +637,8 @@ static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int
         map_row(row(ds, y) + x, row(c->src, sy) + sx, n, c->map);
         return;
     }
+    if (c->wide && blit_row_wide(row(ds, y) + x * bypp, row(c->src, sy) + sx, n, c, code))
+        return;
     u32 v[ROW_CHUNK];
     u8 *d = row(ds, y);
     /* a copy within one row to the right goes from the right end */
@@ -565,6 +681,19 @@ static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy,
     int bypp = ds->bpp / 8, most = imin(PACKED / bypp, ROW_CHUNK);
     u32 v[ROW_CHUNK], from[PACKED / 4], brush[PACKED / 4];
     const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
+    const u8 *line = NULL;              /* all of them converted */
+    if (c->wide && n * bypp <= STRETCH_BYTES) {
+        u8 *q = row(ds, y) + x * bypp;
+        line = map_line(c, q, row(src, sy) + sx, n);
+        if (!f && fast_rop(rop->code)) {        /* 24 bits: not blit_row's */
+            same_row(q, line, n * bypp, rop->code, ~0u);
+            return;
+        }
+        if (m) {
+            mix_row(q, line, x, n, bypp, m);
+            return;
+        }
+    }
     if (m && c->raw) {
         u8 *q = row(ds, y) + x * bypp;
         const u8 *s = row(src, sy) + sx * bypp;
@@ -577,7 +706,9 @@ static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy,
     for (; off >= 0 && off < n; off += back ? -most : most) {
         int k = imin(n - off, most);
         const u8 *s = (u8 *)from;
-        if (!c->raw) {
+        if (line) {
+            s = line + off * bypp;
+        } else if (!c->raw) {
             conv_row(c, sy, sx + off, k, v);
             for (int i = 0; i < k; i++)
                 pack_put((u8 *)from, i, bypp, v[i]);
@@ -638,7 +769,7 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
             }
         }
     }
-    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? map : NULL, NULL, raw, own, ~0u, back };
+    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? map : NULL, NULL, raw, own, ~0u, back, 0 };
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -659,6 +790,17 @@ static void conv_run(const struct blit_conv *c, u8 *q, const u8 *p, int k)
     if (!c->map && conv_direct(c, q, p, k))
         return;
     int bpp = imax(src->bpp, 8), from = bpp / 8, to = ds->bpp / 8;
+    if (from >= 3 && to >= 3 && from != to) {   /* the same colours */
+        const u8 *last = p + (k - 1) * from;
+        _Pragma("GCC unroll 4")
+        for (; p < last; p += from, q += to)
+            *(dword_ *)q = to == 4 ? *(const dword_ *)p & 0xFFFFFF : *(const dword_ *)p;
+        *(u16 *)q = *(const u16 *)p;
+        q[2] = p[2];
+        if (to == 4)
+            q[3] = 0;
+        return;
+    }
     if (to == 4 && (c->map || from >= 3)) {     /* what is read is what goes there */
         read_pixels(p, bpp, 0, k, c->map, (u32 *)q);
         return;
@@ -756,7 +898,8 @@ static u32 combine16(struct surf *src, int x, int y, int w, int h, int mode)
 enum {
     MIRROR_X = 1, MIRROR_Y = 2,
     COPY_EDGES = 4, PACKED_COPY = 8,
-    SHARED_DIB = 16, LOWER_CLIPS_FIRST = 32
+    SHARED_DIB = 16, LOWER_CLIPS_FIRST = 32,
+    APART = 64                  /* source and destination have no memory in common */
 };
 
 /* A group ends at the sampled pixel, except that reflection makes
@@ -826,10 +969,8 @@ static u32 convert16(struct surf *src, struct surf *dst, u32 value, int simple)
     return ((value & 0x7FE0) << 1) | (value & 31) | (simple ? 0 : value & 32);
 }
 
-/* one row of a stretched picture, packed as it goes to the surface (no turn
- * is given while it is in use) */
-static u32 stretch_line[8192 / 4];
-/* the source pixels of a row that is made larger, converted */
+/* the source pixels of a row that is made larger, converted, or the rows
+ * that a reduction joins, or a row that was converted last */
 static u32 stretch_from[8192 / 4 + 2];
 
 /* n packed pixels of a scaled row, converted (convert16, or as c says) */
@@ -851,56 +992,6 @@ static void convert_run16(const struct blit_conv *c, struct surf *src, struct su
     }
 }
 
-/* n pixels of a stretched row into stretch_line: lead times the column
- * first, then those from u's next one on */
-static void whole_row16(const struct blit_conv *c, struct surf *src, struct surf *dst, const u8 *s, int n, int first, int lead,
-                        struct blit_axis u, int sw, int dw, int mirror, int convert, int simple, u32 mask)
-{
-    int from = src->bpp / 8, bypp = dst->bpp / 8;
-    u8 *q = (u8 *)stretch_line;
-    lead = imin(lead, n);
-    if (lead == 1 && first == u.pos)
-        lead = 0;                       /* the first pixel is like the others */
-    else
-        blit_advance(&u, (u32)dw);
-    if (mirror) {
-        first = sw - 1 - first;
-        u = axis_mirror(&u, sw - 1, (u32)dw);
-    }
-    n -= lead;
-    if (convert && sw <= dw) {
-        int last = n ? axis_at(&u, n - 1, (u32)dw) : first, next = n ? u.pos : first;
-        int low = imin(first, imin(next, last)), high = imax(first, imax(next, last));
-        convert_run16(c, src, dst, (u8 *)stretch_from, s + low * from, high + 1 - low, simple);
-        s = (const u8 *)stretch_from - low * bypp;
-        from = bypp;
-        convert = 0;
-        mask = ~0u;
-    }
-    struct ramp r = ramp_of(&u, (u32)dw);
-    if (!convert) {
-        for (; lead; lead--, q += bypp)
-            memcpy(q, s + first * from, (unsigned)from);
-        scale_row(q, s, n, bypp, &r);
-        if (mask == 0x7FFF)
-            for (u32 *p = stretch_line; (u8 *)p < q + n * bypp; p++)
-                *p &= 0x7FFF7FFF;
-        return;
-    }
-    u32 some[ROW_CHUNK];
-    for (int k; lead || n > 0; q += k * bypp) {
-        u8 *o = (u8 *)some;
-        k = 0;
-        for (; lead; lead--, k++, o += from)
-            memcpy(o, s + first * from, (unsigned)from);
-        int m = imin(n, ROW_CHUNK - k);
-        scale_row(o, s, m, from, &r);
-        n -= m;
-        k += m;
-        convert_run16(c, src, dst, q, (const u8 *)some, k, simple);
-    }
-}
-
 /* The source columns lo..hi that the groups of n reduced pixels take, u the
  * first one's: each group starts where the last one ended. 0: one reaches
  * over the edge, or they are too many */
@@ -919,21 +1010,22 @@ static inline __attribute__((always_inline)) u32 group_load(const u8 *p, const i
 }
 
 /* Reduced pixels, k of them: each one the bits that all pixels of its group
- * have. at: the group's last pixel, first: its first one, both in
+ * have (flip: 0) or any (~0): the others are those that all lack. at: the group's last pixel, first: its first one, both in
  * stretch_from, which has room for the byte read behind a pixel of 24 bits. */
 struct groups { const u8 *at, *first; struct ramp r; };
-static __attribute__((noinline)) void group_pixels(struct groups *o, u8 *q, int k, const int by)
+static __attribute__((noinline)) void group_pixels(struct groups *o, u8 *q, int k, const int by, u32 flip)
 {
     const u8 *end = o->at, *p = o->first;
     u32 f = o->r.frac;
     const int step = o->r.step * by;
 #define GROUPS(by, bypp, put)                           \
     do {                                                \
-        u32 v = group_load(end, bypp);                  \
+        u32 v = group_load(end, bypp) ^ flip;           \
         while (p != end) {                              \
-            v &= group_load(p, bypp);                   \
+            v &= group_load(p, bypp) ^ flip;            \
             p += by;                                    \
         }                                               \
+        v ^= flip;                                      \
         put;                                            \
         q += bypp;                                      \
         p += by;                                        \
@@ -959,65 +1051,198 @@ static __attribute__((noinline)) void group_pixels(struct groups *o, u8 *q, int 
     o->r.frac = f;
 }
 
-/* n pixels into stretch_line, each from a group of columns and the h rows
- * down to yy; lo..hi: group_span16's */
-static void group_row16(const struct blit_conv *c, struct surf *src, struct surf *dst, int yy, int h, int lo, int hi, int n, struct blit_axis u,
-                        int sx, int sw, int dw, int mirror, int convert, u32 mask, int mode)
+/* The rows of src down to yy, h of them, joined into stretch_from: the
+ * columns lo..hi */
+static void join_rows(struct surf *src, int yy, int h, int lo, int hi, int join)
 {
-    int from = src->bpp / 8, bypp = dst->bpp / 8, bytes = (hi - lo) * from, dwords = (bytes + 3) / 4;
-    u8 *q = (u8 *)stretch_line;
-    memcpy(stretch_from, row(src, yy) + lo * from, (unsigned)bytes);
-    for (int y = imax(0, yy - h + 1); y < yy; y++) {
+    int from = src->bpp / 8, bytes = (hi - lo) * from, whole = bytes / 4, y = imax(0, yy - h + 1);
+    const dword_ *a = (const dword_ *)(row(src, yy) + lo * from);
+    if (y == yy) {
+        memcpy(stretch_from, a, (unsigned)bytes);
+        return;
+    }
+    for (; y < yy; y++, a = (const dword_ *)stretch_from) {
+        const dword_ *b = (const dword_ *)(row(src, y) + lo * from);
         /* the last dword by bytes: the row may be the bitmap's last one */
-        const dword_ *p = (const dword_ *)(row(src, y) + lo * from);
-        u32 end = 0;
-        memcpy(&end, p + dwords - 1, (unsigned)(bytes - (dwords - 1) * 4));
-        if (mode == BLACKONWHITE) {
-            for (int i = 0; i < dwords - 1; i++)
-                stretch_from[i] &= p[i];
-            stretch_from[dwords - 1] &= end;
+        u32 u = 0, v = 0;
+        memcpy(&u, a + whole, (unsigned)(bytes & 3));
+        memcpy(&v, b + whole, (unsigned)(bytes & 3));
+        if (join == JOIN_AND) {
+            _Pragma("GCC unroll 4")
+            for (int i = 0; i < whole; i++)
+                stretch_from[i] = a[i] & b[i];
+            stretch_from[whole] = u & v;
         } else {
-            for (int i = 0; i < dwords - 1; i++)
-                stretch_from[i] |= p[i];
-            stretch_from[dwords - 1] |= end;
+            _Pragma("GCC unroll 4")
+            for (int i = 0; i < whole; i++)
+                stretch_from[i] = a[i] | b[i];
+            stretch_from[whole] = u | v;
         }
     }
-    /* the bits that any pixel has: those not all lack */
-    u32 some[ROW_CHUNK], flip = mode == BLACKONWHITE ? 0 : ~0u;
-    for (int i = 0; flip && i < dwords; i++)
-        stretch_from[i] ^= flip;
-    const u8 *p = (const u8 *)stretch_from + (sx - lo) * from, *last = p + (mirror ? sw - 1 : 0) * from;
-    int by = mirror ? -from : from;
-    struct groups g = { last + u.pos * by, last + (u.pos - sample_count(&u) + 1) * by, ramp_of(&u, (u32)dw) };
-    if (mirror)
-        u = axis_mirror(&u, sw - 1, (u32)dw);
-    struct ramp r = ramp_of(&u, (u32)dw);       /* where the groups are one column each */
-    for (int k; n > 0; n -= k, q += k * bypp) {
-        u8 *o = convert ? (u8 *)some : q;
-        k = imin(n, ROW_CHUNK);
-        if (sw > dw)
-            group_pixels(&g, o, k, by);
-        else
-            scale_row(o, p, k, from, &r);
-        for (u32 *a = (u32 *)o; flip && (u8 *)a < o + k * from; a++)
-            *a ^= flip;
-        if (convert)
-            convert_run16(c, src, dst, q, o, k, 0);
-    }
-    if (!convert && mask == 0x7FFF)
-        for (u32 *a = stretch_line; (u8 *)a < q; a++)
-            *a &= 0x7FFF7FFF;
 }
 
-/* stretch_line's n pixels to (x, y) */
-static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *rop, const struct brush_fill *f)
+/* How the rows of one picture are made, all in the same way: pixels are
+ * taken (spec) by code or by loops and converted, before that where the
+ * picture gets larger, after it or by the code itself where it gets smaller. */
+struct stretch_rows {
+    struct row_spec spec;
+    const u8 *code;             /* NULL: loops */
+    const struct blit_conv *c;  /* convert_run16's */
+    const u32 *table;           /* by the index of an 8-bit source, NULL: none */
+    int before, after;          /* when they are converted, if not by the code */
+    int low, count;             /* before: these columns of the source */
+    int base;                   /* the bytes from the source's row to column 0 of spec */
+    int lo, hi;                 /* join_rows's */
+    u32 mask;
+};
+
+static void stretch_convert(const struct stretch_rows *w, struct surf *src, struct surf *dst, u32 *to, const u8 *p, int n, int simple)
+{
+    u8 *q = (u8 *)to;
+    if (!w->table) {
+        convert_run16(w->c, src, dst, q, p, n, simple);
+    } else if (dst->bpp == 8) {
+        map_row(q, p, n, w->table);
+    } else if (dst->bpp != 24) {
+        map_row_wide(q, dst->bpp, p, n, w->table);
+    } else {
+        _Pragma("GCC unroll 4")
+        for (int i = 0; i < n; i++, q += 3)
+            *(dword_ *)q = w->table[p[i]];
+    }
+}
+
+/* n pixels to q (align: of its address), from u's column on, of about so
+ * many rows. lead times the column first comes before those. convert: they
+ * are not dst's yet. join: groups of columns are joined where there are fewer. */
+static void stretch_plan(struct stretch_rows *w, struct surf *src, struct surf *dst, int n, int first, int lead, struct blit_axis u,
+                         int sx, int sw, int dw, int mirror, int join, int convert, int align, int rows)
+{
+    int from = src->bpp / 8, bypp = dst->bpp / 8;
+    struct row_spec *s = &w->spec;
+    memset(s, 0, sizeof *s);
+    w->before = w->after = 0;
+    w->base = (sx - (join ? w->lo : 0)) * from;
+    s->by = from;
+    if (join && sw > dw) {
+        s->join = join;
+        s->begin = u.pos - sample_count(&u) + 1;
+        if (mirror) {
+            s->by = -from;
+            w->base += (sw - 1) * from;
+        }
+        lead = 0;
+    } else {
+        lead = imin(lead, n);
+        if (join || (lead == 1 && first == u.pos))
+            lead = 0;                   /* the first pixel is like the others */
+        else
+            blit_advance(&u, (u32)dw);
+        if (mirror) {
+            first = sw - 1 - first;
+            u = axis_mirror(&u, sw - 1, (u32)dw);
+        }
+        if (convert && sw < dw) {
+            int last = n > lead ? axis_at(&u, n - lead - 1, (u32)dw) : u.pos, next = n > lead ? u.pos : first;
+            if (n == lead)
+                last = first;
+            if (!lead)
+                first = next;
+            w->low = imin(first, imin(next, last));
+            w->count = imax(first, imax(next, last)) + 1 - w->low;
+            w->before = 1;
+            s->by = from = bypp;
+        }
+    }
+    s->n = n;
+    s->lead = lead;
+    s->first = lead ? first : 0;
+    s->r = ramp_of(&u, (u32)dw);
+    s->from = from;
+    s->to = bypp;
+    s->align = align;
+    int own = !convert || w->before || w->table || (from >= 3 && bypp >= 3);
+    if (own && convert && !w->before)
+        s->table = w->table != NULL;
+    if (!own) {
+        s->to = from;
+        s->align = 0;
+    }
+    w->after = !own;
+    w->code = row_find(s, rows);
+    if (!w->code && convert && !w->before) {
+        s->to = from;
+        s->table = 0;
+        w->after = 1;
+    }
+}
+
+/* the pixels of w at p, that of column 0, to q */
+static void stretch_take(const struct stretch_rows *w, u8 *q, const u8 *p)
+{
+    const struct row_spec *s = &w->spec;
+    if (w->code) {
+        row_run(w->code, q, p, w->table);
+        return;
+    }
+    if (s->join) {
+        struct groups g = { p + s->r.pos * s->by, p + s->begin * s->by, s->r };
+        group_pixels(&g, q, s->n, s->by, s->join == JOIN_OR ? ~0u : 0);
+        return;
+    }
+    struct ramp r = s->r;
+    for (int i = 0; i < s->lead; i++, q += s->from)
+        memcpy(q, p + s->first * s->from, (unsigned)s->from);
+    scale_row(q, p, s->n - s->lead, s->from, &r);
+}
+
+/* column 0 of w's row yy (joined: with those before it, h of them) */
+static const u8 *stretch_source(const struct stretch_rows *w, struct surf *src, int yy, int joined, int h)
+{
+    if (!joined)
+        return row(src, yy) + w->base;
+    if (h == 1 && w->code && !on_chip(src))
+        return row(src, yy) + w->lo * (src->bpp / 8) + w->base;
+    join_rows(src, yy, h, w->lo, w->hi, joined);
+    return (const u8 *)stretch_from + w->base;
+}
+
+/* a row of the picture. The answer is where it is: stretch_line or
+ * stretch_from. */
+static const u32 *stretch_make(const struct stretch_rows *w, struct surf *src, struct surf *dst, int yy, int joined, int h, int simple)
+{
+    const u8 *p = stretch_source(w, src, yy, joined, h);
+    if (w->before) {
+        int from = src->bpp / 8, bypp = dst->bpp / 8;
+        p += w->low * from;
+        if (joined && p >= (const u8 *)stretch_from && p < (const u8 *)stretch_from + sizeof stretch_from)
+            p = memcpy(stretch_line, p, (unsigned)(w->count * from));   /* out of the way */
+        stretch_convert(w, src, dst, stretch_from, p, w->count, simple);
+        p = (const u8 *)stretch_from - w->low * bypp;
+    }
+    u32 *line = (u32 *)((u8 *)stretch_line + w->spec.align);    /* 0, or the code alone makes it */
+    stretch_take(w, (u8 *)line, p);
+    if (w->after)
+        stretch_convert(w, src, dst, line = stretch_from, (const u8 *)stretch_line, w->spec.n, simple);
+    if (w->mask == 0x7FFF)
+        for (int i = 0; i < (w->spec.n + 1) / 2; i++)
+            line[i] &= 0x7FFF7FFF;
+    return line;
+}
+
+/* the n pixels of line, stretch_line or stretch_from, to (x, y) */
+static void stretch_put(struct dc *dd, int x, int y, int n, const u32 *line, const struct rop *rop, const struct brush_fill *f)
 {
     int bypp = dd->s->bpp / 8, most = PACKED / bypp;
     u8 *q = row(dd->s, y) + x * bypp;
-    const u8 *s = (const u8 *)stretch_line;
+    const u8 *s = (const u8 *)line;
     u32 brush[PACKED / 4];
     if (rop->code == 0xCC) {
         memcpy(q, s, (unsigned)(n * bypp));
+        return;
+    }
+    if (!f && fast_rop(rop->code)) {
+        same_row(q, s, n * bypp, rop->code, bypp == 4 ? 0xFFFFFF : ~0u);
         return;
     }
     const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
@@ -1033,17 +1258,8 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *ro
     }
 }
 
-/* the source row and the columns that stretch_line has */
-struct made { int y, left, right; };
-
-/* n pixels of 8 bits by a table, from p down */
-static void map_row_back(u8 *q, const u8 *p, int n, const u32 *map)
-{
-    for (; n >= 4; n -= 4, p -= 4, q += 4)
-        *(dword_ *)q = map[p[0]] | map[p[-1]] << 8 | map[p[-2]] << 16 | map[p[-3]] << 24;
-    for (; n > 0; n--)
-        *q++ = (u8)map[*p--];
-}
+/* the source row and the columns that line has */
+struct made { int y, left, right; const u32 *line; };
 
 /* the first column of a packed SRCCOPY that is made smaller: by the
  * vertical rounding rule */
@@ -1067,14 +1283,124 @@ static void clip_source(RECT *clip, const struct surf *src, int dx, int dw, int 
     clip->right = to;
 }
 
+/* the same len bytes to q and the k - 1 rows after it (dp: to the next); the
+ * row behind them */
+static inline __attribute__((always_inline)) u8 *put_rows(u8 *q, int dp, const void *line, int len, int k)
+{
+    do {
+        void *a = q;
+        const void *b = line;
+        unsigned n = (unsigned)len >> 2;
+        __asm__ volatile("rep movsl" : "+D"(a), "+S"(b), "+c"(n) : : "memory");
+        if (len & 3) {
+            n = (unsigned)len & 3;
+            __asm__ volatile("rep movsb" : "+D"(a), "+S"(b), "+c"(n) : : "memory");
+        }
+        q += dp;
+    } while (--k);
+    return q;
+}
+
+/* where the rows of a stretch go: to (x, y), width pixels each, and on to y + dir */
+struct stretch_to {
+    struct dc *dd;
+    int x, y, dir, width;
+    const struct rop *rop;
+    const struct brush_fill *brush;
+    int into;                   /* a row that is there once is made there at once */
+};
+
+/* n rows, whose source rows v goes through: all of them exist */
+static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, struct surf *src, struct stretch_to *t, int n,
+                                                  int sy, struct blit_axis v, int dh, int joined, int simple)
+{
+    struct surf *dst = t->dd->s;
+    u8 *q = row(dst, t->y) + t->x * (dst->bpp / 8), *line = (u8 *)stretch_line + w->spec.align;
+    const int sp = src->pitch, step = v.step * sp, dp = t->dir * dst->pitch, into = t->into;
+    const u32 delta = v.delta;
+    const int len = t->width * (dst->bpp / 8), copy = t->rop->code == 0xCC;
+    int y = t->y;
+    if (!joined && w->code && !w->before && !w->after && w->mask != 0x7FFF) {
+        const u8 *p = row(src, sy + v.pos) + w->base, *code = w->code;
+        const u32 *table = w->table;
+        u32 rem = v.rem;
+        while (n > 0 && into && step) {     /* none is there twice */
+            row_run(code, q, p, table);
+            q += dp;
+            p += step;
+            n--;
+            if ((rem += delta) >= (u32)dh) {
+                rem -= (u32)dh;
+                p += sp;
+            }
+        }
+        while (n > 0) {
+            const u8 *now = p;
+            int k = 0;
+            do {                        /* as many rows as are alike */
+                k++;
+                p += step;
+                rem += delta;
+                if (rem >= (u32)dh) {
+                    rem -= (u32)dh;
+                    p += sp;
+                }
+            } while (p == now && k < n);
+            n -= k;
+            if (into && k == 1) {
+                row_run(code, q, now, table);
+                q += dp;
+                continue;
+            }
+            row_run(code, line, now, table);
+            if (copy) {
+                q = put_rows(q, dp, line, len, k);
+                continue;
+            }
+            for (; k > 0; k--, y += t->dir)
+                stretch_put(t->dd, t->x, y, t->width, (u32 *)line, t->rop, t->brush);
+        }
+        return;
+    }
+    for (int k; n > 0; n -= k) {
+        int yy = sy + v.pos, h = joined ? sample_count(&v) : 1;
+        k = 0;
+        do {
+            k++;
+            blit_advance(&v, (u32)dh);
+        } while (k < n && sy + v.pos == yy);
+        if (into && k == 1) {
+            row_run(w->code, q, stretch_source(w, src, yy, joined, h), w->table);
+            q += dp;
+            continue;
+        }
+        const u32 *made = stretch_make(w, src, dst, yy, joined, h, simple);
+        if (copy)
+            q = put_rows(q, dp, made, len, k);
+        else
+            for (int i = 0; i < k; i++, y += t->dir)
+                stretch_put(t->dd, t->x, y, t->width, made, t->rop, t->brush);
+    }
+}
+
 /* map: by the index of an 8-bit source, NULL: none. c: how pixels are
  * converted, NULL: as SE does between 16 bits and others (convert16) */
 static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
                       struct surf *src, int sx, int sy, int sw, int sh,
                       u32 code, const struct brush_fill *brush, int same, int flags, const u32 *map, const struct blit_conv *c, struct made *made)
 {
+    int from = src->bpp / 8;
+    if ((clip->right - clip->left) * from > STRETCH_BYTES && dd->s->bpp < src->bpp) {
+        RECT half = *clip;              /* it would not fit into stretch_from */
+        half.right = clip->left = ((clip->left + clip->right) / 2 + 1) & ~1;
+        stretch16(dd, &half, dx, dy, dw, dh, src, sx, sy, sw, sh, code, brush, same, flags, map, c, made);
+        stretch16(dd, clip, dx, dy, dw, dh, src, sx, sy, sw, sh, code, brush, same, flags, map, c, made);
+        return;
+    }
     struct rop rop;
-    rop_set(&rop, code);
+    rop.code = code;
+    if (code != 0xCC)
+        rop_set(&rop, code);
     int mirror = flags & (MIRROR_X | MIRROR_Y);
     int simple = flags & COPY_EDGES, direct = flags & PACKED_COPY;
     int combine = !simple && !direct && (sw > dw || sh > dh) &&
@@ -1107,15 +1433,45 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
      * converted once. With same the source is a copy or lies apart. */
     int bypp = dd->s->bpp / 8;
     int whole = (code == 0xCC || dd->s->bpp != 32 || src->bpp != 16) && !(flags & SHARED_DIB) && !carry &&
-                fits && (u32)dw < AXIS_MOST && (clip->right - clip->left) * bypp <= (int)sizeof stretch_line;
+                fits && (u32)dw < AXIS_MOST && (clip->right - clip->left) * bypp <= STRETCH_BYTES;
     /* not even scaled (32 bits have a spare byte to look after) */
     int plain = whole && code == 0xCC && convert && dw == sw && dh == sh && !mirror &&
                 (dd->s->bpp == 24 || (dd->s->bpp == 16 && src->bpp == 24));
-    int lo = 0, hi = 0;
+    struct stretch_rows w;
+    w.lo = w.hi = 0;
     if (whole && combine)
-        whole = group_span16(src, sx, sw, dw, &start, clip->right - clip->left, mirror & MIRROR_X, &lo, &hi);
+        whole = group_span16(src, sx, sw, dw, &start, clip->right - clip->left, mirror & MIRROR_X, &w.lo, &w.hi);
+    int into = 0;
+    int joined = !combine ? JOIN_NONE : dd->stretch == BLACKONWHITE ? JOIN_AND : JOIN_OR;
+    if (whole && !plain) {
+        int n = clip->right - clip->left;
+        w.c = c;
+        w.table = map ? map : c ? c->map : NULL;
+        w.mask = convert ? ~0u : mask;
+        /* Rows that are not drawn twice go where they belong at once, if
+         * what is read does not come from there or from video memory. */
+        into = code == 0xCC && (flags & APART) && !on_chip(src) && w.mask != 0x7FFF && bypp != 3 && !(dd->s->pitch & 3);
+#ifdef __i686__
+        into = into && bypp == 4;       /* its code writes single pixels */
+#endif
+        stretch_plan(&w, src, dd->s, n, first, 1 + repeat, start, sx, sw, dw, mirror & MIRROR_X, joined, convert || map,
+                     into ? (int)((u32)(row(dd->s, 0) + clip->left * bypp) & 3) : 0, imin(imin(sh, dh), dd->eff.box.bottom - dd->eff.box.top));
+        into = into && w.code && !w.before && !w.after;
+        if (!into)
+            w.spec.align = 0;
+    }
+    /* all rows are there */
+    if (whole && !plain && clip->top < clip->bottom) {
+        int n = clip->bottom - clip->top, last = sy + axis_at(&v, n - 1, (u32)dh);
+        int before = joined && (same || mirror) ? sample_count(&v) - 1 : 0;     /* group16 */
+        if (sy + v.pos >= before && last < src->h) {
+            struct stretch_to t = { dd, clip->left, up ? clip->bottom - 1 : clip->top, up ? -1 : 1, clip->right - clip->left, &rop, brush, into };
+            stretch_all(&w, src, &t, n, sy, v, dh, joined, simple);
+            return;
+        }
+    }
     if (made->left != clip->left || made->right != clip->right)
-        *made = (struct made){ -1, clip->left, clip->right };
+        *made = (struct made){ -1, clip->left, clip->right, NULL };
     for (int i = 0; i < clip->bottom - clip->top; i++, blit_advance(&v, dh)) {
         int y = up ? clip->bottom - 1 - i : clip->top + i;
         int yy = sy + v.pos;
@@ -1138,22 +1494,18 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
         }
         if (whole) {
             int n = clip->right - clip->left;
+            int h = combine ? sample_count(&v) : 1;
+            if (combine && (same || mirror) && yy < h - 1)
+                continue;               /* group16 */
+            if (into) {
+                row_run(w.code, d + clip->left * bypp, stretch_source(&w, src, yy, joined, h), w.table);
+                continue;
+            }
             if (made->y != yy) {
-                int h = sample_count(&v);
-                if (combine && (same || mirror) && yy < h - 1)
-                    continue;           /* group16 */
-                if (combine)
-                    group_row16(c, src, dd->s, yy, h, lo, hi, n, u, sx, sw, dw, mirror & MIRROR_X, convert, mask, dd->stretch);
-                else if (map && dw == sw && (mirror & MIRROR_X))
-                    map_row_back((u8 *)stretch_line, s + sx + sw - 1 - (clip->left - dx), n, map);
-                else
-                    whole_row16(c, src, dd->s, s + sx * (src->bpp / 8), n, first, 1 + repeat, u, sw, dw,
-                                mirror & MIRROR_X, convert, simple, mask);
-                if (map && (combine || dw != sw || !(mirror & MIRROR_X)))
-                    map_row((u8 *)stretch_line, (const u8 *)stretch_line, n, map);
+                made->line = stretch_make(&w, src, dd->s, yy, joined, h, simple);
             }
             made->y = yy;
-            stretch_put(dd, clip->left, y, n, &rop, brush);
+            stretch_put(dd, clip->left, y, n, made->line, &rop, brush);
             continue;
         }
         int paired = (flags & SHARED_DIB) && s == d;
@@ -1207,7 +1559,7 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
 #define BAND_PIXELS 1024
 
 /* whether two surfaces have memory in common */
-static int blit_shared(const struct surf *dst, const struct surf *src)
+int blit_shared(const struct surf *dst, const struct surf *src)
 {
     if (src == dst)
         return 1;
@@ -1589,6 +1941,10 @@ static void gather_row(const struct blit_conv *c, u8 *q, int sy, int sx, int n)
         map_row(q, p + sx, n, c->map);
         return;
     }
+    if (c->wide) {
+        map_row_wide(q, ds->bpp, p + sx, n, c->map);
+        return;
+    }
     u32 v[ROW_CHUNK];
     for (int i = 0, k; i < n; i += k) {
         k = imin(n - i, ROW_CHUNK);
@@ -1645,7 +2001,7 @@ static int blit_pieces(const struct blit_conv *c, const RECT *r, const RECT *e, 
         int a = imax(q->left, from), b = imin(q->right, right);
         if (a >= b)
             break;
-        if ((b - from) * bypp > (int)sizeof stretch_line)
+        if ((b - from) * bypp > STRETCH_BYTES)
             return 0;
         p[k].at = (u16)((a - from) * bypp);
         p[k++].len = (u16)((b - a) * bypp);
@@ -1730,6 +2086,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     /* the source pixel -> destination pixel table for palette sources */
     u32 map[256];
     struct blit_conv conv = conv_of(dd, src, sdc, map, raw);
+    conv.wide = conv.map && src->bpp == 8 && ds->bpp >= 16 && !blit_shared(ds, src);
     struct brush_fill f;
     int with_brush = uses_brush(code);
     if (with_brush)
@@ -1781,7 +2138,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         else if (sdc != dd || dd->eff.n != 1)
             part = NULL;
     }
-    int lines = !rows && ds->bpp >= 8 && dd->s->w * (ds->bpp / 8) <= (int)sizeof stretch_line && (src == ds || !blit_shared(ds, src));
+    int lines = !rows && ds->bpp >= 8 && dd->s->w * (ds->bpp / 8) <= STRETCH_BYTES && (src == ds || !blit_shared(ds, src));
     int made_for = -1, made_y = 0, made_n = 0, made_skip = 0;
     while (lo < hi) {
         int top = lo, bottom = hi;
@@ -1819,6 +2176,10 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                     copy_rows(q, dp, p, sp, n, (unsigned)((b - a) * bytes));
                     continue;
                 }
+                if (conv.wide && code == 0xCC && !fy && st >= 0 && n <= src->h - st) {
+                    map_rows_wide(row(ds, x.top) + a * bytes, ds->pitch, ds->bpp, row(src, st) + sa, src->pitch, b - a, n, map);
+                    continue;
+                }
                 for (int yi = 0; yi < x.bottom - x.top; yi++) {
                     int y = back_y ? x.bottom - 1 - yi : x.top + yi;
                     int syy = sy + (fy ? dh - 1 - (y - dy) : y - dy);
@@ -1852,7 +2213,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                         made_for = i;
                         made_y = syy;
                     }
-                    stretch_put(dd, x.left + made_skip, y, made_n, &r3, with_brush ? &f : NULL);
+                    stretch_put(dd, x.left + made_skip, y, made_n, stretch_line, &r3, with_brush ? &f : NULL);
                     continue;
                 }
                 struct blit_axis u = first_x;
@@ -2023,12 +2384,17 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
         part = part_of(part, d->s, src);
     if (part)
         top = band_first(d, dy, dh, part, &end);
-    struct made made = { -1, 0, 0 };
+    if (!blit_shared(d->s, src))
+        flags |= APART;
+    struct made made = { -1, 0, 0, NULL };
     /* whole rows without groups are as quick as stretch_row's */
     int quick = !(flags & SHARED_DIB) && (d->stretch == COLORONCOLOR || d->stretch == HALFTONE || (flags & (COPY_EDGES | PACKED_COPY))) &&
-                (src->bpp != 16 || d->s->bpp != 32) && (d->s->bpp != 16 || (sx >= 0 && sx + sw <= src->w)) && d->s->w * (d->s->bpp / 8) <= (int)sizeof stretch_line;
+                (src->bpp != 16 || d->s->bpp != 32) && (d->s->bpp != 16 || (sx >= 0 && sx + sw <= src->w)) && d->s->w * (d->s->bpp / 8) <= STRETCH_BYTES;
+    /* the code for a row looks the pixels up and joins them as it goes */
+    int light = conv.dd ? conv.raw || conv.map : src->gmask == d->s->gmask;
+    int band = quick ? light ? 4 * BAND_LINES : BAND_LINES : light && code == 0xCC && !(flags & SHARED_DIB) ? 3 * BAND_PIXELS : BAND_PIXELS;
     for (; top < end; top = bottom) {
-        bottom = part || t.on ? band_next(top, end, dw, stretch_band(quick ? BAND_LINES : BAND_PIXELS, dw, dh, sw, sh)) : end;
+        bottom = part || t.on ? band_next(top, end, dw, stretch_band(band, dw, dh, sw, sh)) : end;
         to.top = top;
         to.bottom = bottom;
         for (int i = 0; i < d->eff.n; i++) {
