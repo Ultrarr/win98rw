@@ -24,7 +24,7 @@ u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none *
 int isofs_read(u32 d, u32 lba, u32 n, uptr buf);  /* n blocks into buf: 0 or -1 */
 u32 iso_serial(struct vrp *v);       /* the serial number of the ISO 9660 disc behind a VRP */
 int isofs_is(const void *vf);        /* the FSD of a volume is ours */
-struct fnode *fatfsd_node(u32 fn, u32 fh);  /* fatfsd.c: a file's node, fn the FSD's read function */
+void *fatfsd_node(u32 fn, u32 fh);   /* fatfsd.c: a file's node, fn the FSD's read function */
 int isofs_reads(u32 fn);             /* fn is the FSD's read function (kio.c's probes) */
 int isofs_peek(u32 rh, const u8 *pp, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);   /* a load's reads, ahead */
 void isofs_probe(u32 fh, u32 pos, u32 n);   /* what a read of file fh would read (kio.c) */
@@ -43,10 +43,22 @@ struct ifs_found {
     u8 pad;
     char lname[260];                /* the long name, DOS code page; "" if it is the 8.3 one */
 };
-struct ifs_stat { u32 attr, size, datetime, drive, serial, index; };
+struct ifs_stat { u32 attr, size, datetime, drive, serial, index, mode; };
 
+/* who holds a handle: DOS's redirector, KERNEL32 or a VxD */
+#define IFS_DOS 0
+#define IFS_W32 1
+#define IFS_R0 2
+#define IFS_DOSLFN 3                /* ifs_open: DOS's, by a long name */
 /* lfn: long name semantics (Win32, ring 0); 0 for DOS's 8.3 calls */
-int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, u32 *taken);
+int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int who, u32 *h, u32 *taken);
+int ifs_foreign(u32 h);             /* a file of an FSD that is not the kernel's own FAT driver */
+int ifs_who(u32 sfn);               /* whose is the open file ir_sfn */
+/* locked byte ranges (kfsrange.c) */
+int ifs_lock(u32 h, int un, u32 pid, u32 lo, u32 n);         /* LockFile, UnlockFile */
+int ifs_locked(u32 h, u32 pos, u32 n, int write);   /* a transfer that comes in parts: E_LOCK, 0, W98RW_RANGE_WHOLE */
+int ifs_has_locks(u32 h);           /* h is an open file with ranges */
+void ifs_unlock_all(u32 h, u32 who);        /* program who's; h 0: of every file */
 int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done);   /* n 0, write: end of file at pos */
 int ifs_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);
 void ifs_probe_rw(u32 h, u32 pos, u32 n);   /* kio.c's probe of a read */
@@ -56,11 +68,7 @@ int ifs_set_time(u32 h, u32 datetime);  /* date << 16 | time */
 int ifs_commit(u32 h);
 int ifs_ref(u32 h);                 /* one more reference (DuplicateHandle) */
 int ifs_close(u32 h);               /* a file or a search; the last reference closes it */
-/* who holds a handle: DOS's redirector (the default), KERNEL32 or a VxD */
-#define IFS_DOS 0
-#define IFS_W32 1
-#define IFS_R0 2
-void ifs_owner(u32 h, int who);
+void ifs_owner(u32 h, int who);     /* of a search, which is DOS's else */
 /* fmap.c: pages of a file on a CD-ROM. The volumes of isofs.c as disks of the
  * cache (kfs.h, DISK_CD0 + i). */
 #define CDDISK_MAX 8
@@ -72,13 +80,16 @@ int isodisk_fetch(u32 i, u32 s, u32 more);  /* kfsvol.c: sector s into the cache
 void isodisk_gone(u32 i);           /* kfsvol.c: the cache forgets it */
 int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size);       /* where file fh's data are: 0 or -1 */
 void *ifs_cd_file(u32 h, u32 *dev, u32 *lba, u32 *size);    /* where handle h's file is: its volume, held; or NULL */
+void *ifs_fat_file(u32 h, void **vol);      /* fmap.c: h's node on a volume of fatfsd.c, both held; or NULL */
+int ifs_page_file(u32 h);           /* fmap.c: pages of h's file come through its FSD: 1, h is held, or 0 */
+void ifs_page_put(u32 h);
+int ifs_page_read(u32 h, u32 pos, void *buf, u32 n);        /* 0 or -1 */
 void ifs_vol_put(void *v);
 int ifs_vol_out(void *v);           /* its disc is not in the drive (a read has just failed) */
 void ifs_vol_refused(void *v, int no);  /* the user cancelled: not asked for again until it is back */
 void ifs_vol_name(void *v, u32 *drive, u32 *serial, char label[12]);
 const u16 *isofs_label(u32 rh);     /* a volume's label */
 u32 ifs_release(int who, u32 vm);   /* closes KERNEL32's (who IFS_W32) or VM vm's (who -1, vm its number + 1) */
-struct fnode *ifs_node(u32 h);      /* a file's node, when its FSD is ours for FAT; else NULL */
 u32 *ifs_pos(u32 h);                /* Win32's file position, NULL if not a file */
 int ifs_getattr(const char *full, u32 *attr, u32 *size, u32 *datetime);
 int ifs_setattr(const char *full, u32 attr);

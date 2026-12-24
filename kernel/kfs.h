@@ -357,6 +357,7 @@ int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
 u32 kfs_r0_size(void *h);
 /* kfs.c for fmap.c: the files pages come from */
 void *kfs_handle_node(u32 h);               /* the client's handle's node, with a reference; NULL if none */
+void kfs_node_ref(void *n);
 void kfs_node_release(void *n);
 void kfs_node_flags(void *n, int image, int mapped);
 u32 kfs_node_size(void *n);
@@ -364,8 +365,12 @@ int kfs_node_readable(void *n);
 struct fnode;                       /* a file, kfsint.h */
 int kfs_node_range(void *n, u32 pos, u32 len);  /* locked bytes among these */
 void kfs_range_call(struct regs *r);
-int kfs_range_no(struct fnode *f, u32 h, int win32, u32 pos, u32 n, int write);  /* ifsmgr.c's transfer: E_LOCK or 0 */
-void kfs_range_closed(struct fnode *f, u32 h);
+/* the program that locks ranges of files, IFSMgr's ir_pid: a DOS VM (its
+ * number + 1) or a Win32 process (its address space) */
+#define RANGE_W32 0x10000
+u32 range_win32(void);                      /* the running Win32 process */
+u32 range_dos(void);                        /* the running DOS VM */
+void range_services(u32 *tab);              /* IFSMgr's services for the ranges of an FSD's files */
 int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev);
 void fmap_file_changed(void *n);            /* fmap.c: a file pages come from was written */
 int bc_busy(void);                          /* bcache.c: inside a call of the cache */
@@ -377,6 +382,16 @@ int kfs_node_available(void);                /* before creating a new file */
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e);   /* with a reference */
 int kfs_fsd_open_at(u32 vi, const struct dpos *p);
 void kfs_fsd_put(void *n);
+/* an open of what is at p (node_open): 0 and the node. A program's is counted;
+ * who: ifs.h */
+int kfs_fsd_open(u32 vi, const struct dpos *p, const struct dirent *e, u32 mode, u32 action, u8 attr, int who,
+                 void **n, u32 *taken);
+void kfs_fsd_count(void *n, u32 mode, int by);      /* a program opened (1) or closed (-1) it */
+void kfs_fsd_entry(u32 vi, const struct dpos *p, struct dirent *e);     /* e as the open file has it now */
+int kfs_fsd_lock(void *n, u32 file, u32 who, u32 lo, u32 len, u32 how);
+int kfs_fsd_unlock(void *n, u32 file, u32 who, u32 lo, u32 len);
+void kfs_fsd_unlock_all(void *n, u32 file, u32 who);
+int kfs_fsd_range(void *n, u32 file, u32 who, u32 pos, u32 len, int write);     /* a transfer: E_LOCK or 0 */
 int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done);
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done);
 int kfs_fsd_trunc(void *n, u32 size);

@@ -9,6 +9,9 @@ void __cdecl say(const char *fmt, ...);     /* a line of the log, checked with /
 /* the last error after a call, "-" when it was not set. Never next to a call
  * in the arguments of one say(): their order is the compiler's */
 const char *err(void);
+/* path, a file on C:, on the drive of /D:x. Good until four more calls */
+const char *path_on(const char *path);
+extern char drive;
 #define CLR SetLastError(0x5A5A)
 
 void drives(void);                          /* drives.c */

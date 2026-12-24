@@ -363,8 +363,10 @@ static void dlocks(int own24)
     if (own24) {
         __asm__ volatile("movw %0, %%dx\n\tmovw $0x2524, %%ax\n\tint $0x21" : : "g"(OFF(crit)) : "ax", "dx");
     }
+    static char name[] = "C:\\APILOCK.TMP";
+    name[0] = (char)('A' - 1 + drv);
     for (int i = 0; i < 2; i++) {
-        dos(0x3D42, 0, 0, OFF("C:\\APILOCK.TMP"));
+        dos(0x3D42, 0, 0, OFF(name));
         lh[i] = rg.ax;
         result("open");
         end();

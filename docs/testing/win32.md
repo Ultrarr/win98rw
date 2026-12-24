@@ -210,7 +210,8 @@ the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
 `locks`, `lockbox`, `masks`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
-`classes`, `settings`, `fibers`) run only those. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
+`classes`, `settings`, `fibers`) run only those. `/D:x` lets `share`, `attr`,
+`view`, `mfile`, `locks` and `masks` work on drive x instead of C:. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
@@ -330,7 +331,8 @@ and win98rw with it. CRTTEST 22 and COMTEST 27 and 29 check it.
 ## Locked byte ranges
 
 `LockFile`, `UnlockFile` and INT 21h AH=5Ch as Windows 98 SE has them
-(QEMU, APIPROBE's group `locks`), and win98rw with them on its FAT drives.
+(QEMU, APIPROBE's group `locks`), and win98rw with them on its FAT drives, through
+IOS as well and with SE's own VFAT.VXD.
 How ours works: [disk.md](../cleanroom/disk.md#locked-byte-ranges).
 
 - **Lock.** A range that shares a byte with another, also one of the same
@@ -363,8 +365,7 @@ How ours works: [disk.md](../cleanroom/disk.md#locked-byte-ranges).
 
 Ours still differs: `ReadFile` takes an `OVERLAPPED` on any handle; AH=5Ch
 with AL above 1 gives 21h (SE: 1); AH=59h after a bad handle keeps the
-class of the error before. FAT drives that IOS serves fail to map a file
-with a locked range (error 33) rather than its page.
+class of the error before.
 
 ### Inherited handle and duplicate
 

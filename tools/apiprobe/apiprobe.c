@@ -43,6 +43,18 @@ void __cdecl say(const char *fmt, ...)
     note("APIPROBE: the line above differs from Windows 98");
 }
 
+char drive = 'C';                    /* /D:x: the drive the groups of files.c, locks.c and masks.c work on */
+
+const char *path_on(const char *path)
+{
+    static char b[4][32];
+    static int k;
+    char *p = b[k++ & 3];
+    lstrcpynA(p, path, sizeof b[0]);
+    p[0] = drive;
+    return p;
+}
+
 const char *err(void)
 {
     static char b[4][16];
@@ -1171,6 +1183,9 @@ void WINAPI start(void)
     }
     if (has_text(cmd, " /ICONS"))
         icons_child();
+    for (const char *p = cmd; *p; p++)
+        if (p[0] == ' ' && p[1] == '/' && p[2] == 'D' && p[3] == ':' && p[4])
+            drive = p[4];
     if (has_text(cmd, " /LOCKKID="))
         lock_kid(cmd);
     GetModuleFileNameA(0, me, sizeof me);

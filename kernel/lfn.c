@@ -1086,7 +1086,7 @@ static int open_op(struct regs *r, const char *full)
     u32 h, taken;
     if (!long_of(&w, p))
         return fail(r, E_PNF);
-    if ((k = ifs_open(p, 2, 0x10, attr, 1, &h, &taken)) != 0)
+    if ((k = ifs_open(p, 2, 0x10, attr, IFS_DOSLFN, &h, &taken)) != 0)
         return fail(r, k);
     ifs_close(h);
     static struct ent x;
@@ -1519,7 +1519,7 @@ int lfn_kread(const char *full, u32 pos, void *buf, u32 n)
         kfs_r0_close(f);
     } else if (kind == 2) {
         u32 h;
-        if (ifs_open(full, 0, 0x01, 0, 0, &h, &taken))
+        if (ifs_open(full, 0, 0x01, 0, IFS_R0, &h, &taken))
             return -1;
         e = ifs_rw(h, pos, buf, n, 0, &done);
         ifs_close(h);

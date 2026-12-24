@@ -14,6 +14,10 @@
  *     fails; it is moved; a directory with a file in it refuses to go; a
  *     full file takes a short write, then ERROR_DISK_FULL; a read-only
  *     file refuses to open for writing,
+ *   - share modes and LockFile through the FSD: another open is kept from
+ *     the locked bytes, a transfer that meets them does nothing at all;
+ *     a view of the file lacks the locked page only; a child's end gives
+ *     its ranges back,
  *   - release: IFSSTAT.TXT (the FSD's open files and searches) reads
  *     F=00 S=00 at the start, after the writes and after a child process
  *     (IFSW32 /C) that ends with a file and a search open. This process
@@ -76,6 +80,50 @@ static void read_all(int n, const char *p, const char *want)
     CloseHandle(h);
 }
 
+/* locked ranges, share modes and a view with locked bytes; Locks.dat stays
+ * for the child, which locks and does not unlock */
+static void locks(void)
+{
+    static char big[8000], back[8000];
+    DWORD put = 0, got = 0;
+    for (unsigned i = 0; i < sizeof big; i++)
+        big[i] = (char)(i * 7 + 1);
+    const DWORD rw = GENERIC_READ | GENERIC_WRITE, all = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    HANDLE a = CreateFileA(on("Locks.dat"), rw, all, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(60, a != INVALID_HANDLE_VALUE && WriteFile(a, big, sizeof big, &put, NULL) && put == sizeof big, "Locks.dat", put);
+    HANDLE b = CreateFileA(on("Locks.dat"), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(61, b == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION, "a writer denied", GetLastError());
+    b = CreateFileA(on("Locks.dat"), rw, all, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(62, b != INVALID_HANDLE_VALUE, "a second open", GetLastError());
+    CHECK(63, LockFile(a, 5000, 0, 100, 0), "LockFile", GetLastError());
+    CHECK(64, !LockFile(b, 5099, 0, 1, 0) && GetLastError() == ERROR_LOCK_VIOLATION, "LockFile over it", GetLastError());
+    SetFilePointer(a, 0, NULL, FILE_BEGIN);
+    CHECK(65, ReadFile(a, back, sizeof back, &got, NULL) && got == sizeof back && !memcmp(back, big, got), "the owner reads", got);
+    got = 1;
+    CHECK(66, !ReadFile(b, back, sizeof back, &got, NULL) && GetLastError() == ERROR_LOCK_VIOLATION && !got,
+          "another open reads", GetLastError());
+    memset(back, 0x55, sizeof back);
+    put = 1;
+    CHECK(67, !WriteFile(b, back, 6000, &put, NULL) && GetLastError() == ERROR_LOCK_VIOLATION && !put,
+          "another open writes", GetLastError());
+    SetFilePointer(b, 100, NULL, FILE_BEGIN);
+    CHECK(68, !SetEndOfFile(b) && GetLastError() == ERROR_LOCK_VIOLATION, "SetEndOfFile before it", GetLastError());
+    SetFilePointer(b, 0, NULL, FILE_BEGIN);
+    CHECK(69, ReadFile(b, back, 5000, &got, NULL) && got == 5000 && !memcmp(back, big, got), "the bytes before it", got);
+
+    HANDLE m = CreateFileMappingA(b, NULL, PAGE_READONLY, 0, 0, NULL);
+    const char *v = m ? MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0) : NULL;
+    CHECK(70, v != NULL, "a view of a file with locked bytes", GetLastError());
+    CHECK(71, !IsBadReadPtr(v, 4096) && !memcmp(v, big, 4096), "the page without them", 0);
+    CHECK(72, IsBadReadPtr(v + 4096, 1), "the page with them", 0);
+    CHECK(73, UnlockFile(a, 5000, 0, 100, 0), "UnlockFile", GetLastError());
+    CHECK(74, !IsBadReadPtr(v + 4096, sizeof big - 4096) && !memcmp(v, big, sizeof big), "the page after UnlockFile", 0);
+    UnmapViewOfFile(v);
+    CloseHandle(m);
+    CHECK(75, LockFile(a, 0, 0, 10, 0) && CloseHandle(a) && LockFile(b, 0, 0, 10, 0), "a close gives the range back", GetLastError());
+    CloseHandle(b);
+}
+
 /* writes, errors and release (G02) */
 static void writes(void)
 {
@@ -131,6 +179,7 @@ static void writes(void)
     CHECK(52, h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "a read-only file for writing", GetLastError());
     CHECK(53, !DeleteFileA(on("README.TXT")) && GetLastError() == ERROR_ACCESS_DENIED, "delete a read-only file", GetLastError());
     CHECK(54, SetFileAttributesA(on("README.TXT"), FILE_ATTRIBUTE_ARCHIVE), "SetFileAttributes back", 0);
+    locks();
     stat_zero(55);
 
     /* a child process that ends with a file and a search open */
@@ -149,12 +198,21 @@ static void writes(void)
     CloseHandle(pi.hProcess);
     CHECK(57, code == 0, "the child", code);
     stat_zero(58);
+    HANDLE l = CreateFileA(on("Locks.dat"), GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    char c;
+    CHECK(76, l != INVALID_HANDLE_VALUE && ReadFile(l, &c, 1, &got, NULL) && got == 1, "after the child's end", GetLastError());
+    CloseHandle(l);
+    CHECK(77, DeleteFileA(on("Locks.dat")), "delete Locks.dat", GetLastError());
 }
 
-/* /C: open README.TXT and search, then end without closing either */
+/* /C: open README.TXT and search, lock bytes of Locks.dat, then end
+ * without closing anything */
 static int child(void)
 {
     WIN32_FIND_DATAA fd;
+    HANDLE h = CreateFileA(on("Locks.dat"), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !LockFile(h, 0, 0, 100, 0))
+        return 4;
     if (CreateFileA(on("README.TXT"), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE)
         return 2;
     if (FindFirstFileA(on("*"), &fd) == INVALID_HANDLE_VALUE)

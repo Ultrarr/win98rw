@@ -209,7 +209,7 @@ void kfs_vm_gone(struct vm *v)
 {
     dfind_end(v, 1, 0);
     lfn_vm_gone(v);
-    range_who_gone(RANGE_DOS | (u32)(v - vms));
+    range_who_gone((u32)(v - vms) + 1);
     ifs_release(-1, (u32)(v - vms) + 1);
 }
 
@@ -470,11 +470,11 @@ static int redirector(struct regs *r)
         if (path_device(full))
             return 0;               /* a device name: DOS's own */
         if (fsd) {
-            k = ifs_open(full, mode & 0x7F, action, attr, 0, &h, &taken);
+            k = ifs_open(full, mode & 0x7F, action, attr, IFS_DOS, &h, &taken);
             /* MSCDEX opens a CD's file for writing too, and writes fail (DOS
              * installers open their CD files read/write) */
             if (k == E_ACC && (mode & 3) && action == 0x01 && ios_drive_cd((u32)(full[0] - 'A')))
-                k = ifs_open(full, mode & 0x7C, action, attr, 0, &h, &taken);
+                k = ifs_open(full, mode & 0x7C, action, attr, IFS_DOS, &h, &taken);
         } else
             k = op_open(full, mode | OPEN_SHARED, action, attr, NULL, &f, &taken);
         if (k)
@@ -527,7 +527,7 @@ static int redirector(struct regs *r)
         } else if (n)
             node_sync(f);
         else {
-            range_drop(f, esdi, range_dos());
+            range_drop(&f->ranges, esdi, range_dos());
             share_count(f, peek16(V(esdi + 0x19)), -1);
             node_put(f);
         }
@@ -571,9 +571,9 @@ static int redirector(struct regs *r)
     case 0x0A: case 0x0B: {         /* lock, unlock (BL = 1, or 0Bh): DS:DX -> the first byte, how many */
         u32 p = LIN(r->v86_ds, r->edx), at = peek32(V(p)), n = peek32(V(p + 4));
         int un = fn == 0x0B || (r->ebx & 0xFF);
-        struct fnode *l = fsd ? ifs_node(h) : f;
-        if (l)                      /* a CD takes every lock */
-            k = (un ? range_unlock : range_lock)(l, fsd ? h : esdi, range_dos(), at, n);
+        k = fsd ? ifs_lock(h, un, 0, at, n) :
+            un ? range_unlock(&f->ranges, esdi, range_dos(), at, n, 0) :
+            range_lock(&f->ranges, esdi, range_dos(), at, n, 0);
         if (k == E_LOCK)
             k = refused(0);
         break;

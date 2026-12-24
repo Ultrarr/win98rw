@@ -971,8 +971,6 @@ static u32 sect_len(const IMAGE_SECTION_HEADER *x)
     return x->Misc.VirtualSize && x->SizeOfRawData > x->Misc.VirtualSize ? x->Misc.VirtualSize : x->SizeOfRawData;
 }
 
-static int on_cd(const struct src *f) { return f->h - KH >= 0x8000; }   /* IFSMgr's handles (kernel/ifsmgr.c) */
-
 static int touch(u32 a, u32 n)
 {
     for (u32 p = a & ~0xFFFu; p < a + n; p += 4096)
@@ -1005,7 +1003,8 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
     for (u32 i = 0; i < n; i++)
         if ((s[i].VirtualAddress & 0xFFF) || s[i].VirtualAddress < hsize || s[i].VirtualAddress >= size)
             return 0;
-    int cd = on_cd(f);
+    u32 h = (u32)f->h - KH, by = kio_reader(h);
+    int cd = (by & W98RW_INFO_CD) != 0;
     if (cd) {
         u32 big = 0;
         for (u32 i = 0; i < n; i++)
@@ -1013,7 +1012,7 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
         if (!big || base != nt->OptionalHeader.ImageBase)
             return 0;                       /* relocation touches every page */
     }
-    u32 h = ((u32)f->h - KH) | 0x80000000u;
+    h |= 0x80000000u;
     for (u32 i = 0; i <= n; i++) {
         u32 va, len, pos, end = size;
         if (!i) {
@@ -1038,6 +1037,10 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
         u32 b = base + va, c = (len + 4095) / 4096, d = h, si = pos, di = len;
         if (k32_vcall(W98RW_FMAP_MAP, &b, &c, &d, &si, &di))
             return 0;                       /* the pages handed over so far stay the file's */
+        /* A VxD's file system reads all of it now: at a later touch it may
+         * be at work itself. The pages still hold the file, as others do. */
+        if ((by & W98RW_INFO_FSD) && !touch(base + va, len))
+            return 0;
     }
     return cd ? 2 : 1;                      /* 2: load_file reads the headers and the small sections */
 }

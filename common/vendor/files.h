@@ -11,6 +11,8 @@
 #define W98RW_FS_WRITE                 0x424
 #define W98RW_FS_SEEK                  0x425
 #define W98RW_FS_INFO                  0x426
+#define W98RW_INFO_CD                  0x100    /* EDX, beside the open mode: a CD-ROM drive's */
+#define W98RW_INFO_FSD                 0x200    /* or a file that a VxD file system driver reads */
 #define W98RW_FS_SET_TIME              0x427
 #define W98RW_FS_PATH                  0x428
 #define W98RW_FS_RENAME                0x429
@@ -33,6 +35,9 @@
 #define W98RW_RANGE_UNLOCK 1
 #define W98RW_RANGE_READ   2            /* may EDI bytes be read at the handle's position? */
 #define W98RW_RANGE_WRITE  3
+/* EAX of W98RW_RANGE_READ, _WRITE: only the drive's own driver knows, at
+ * the transfer: it has to be one call */
+#define W98RW_RANGE_WHOLE  0xFFFF
 #define W98RW_RANGE_GONE   5            /* the process with the address space ESI ended (no handle) */
 #define W98RW_RANGE_LEAVE  4            /* the process with the address space ESI closed its last handle to it */
 

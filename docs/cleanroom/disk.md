@@ -412,9 +412,11 @@ APIPROBE's group `locks`, are in
   data area (offset 3 the locus, 4 the code, 6 the action, 7 the class);
   FreeDOS keeps a code it finds there.
 - FAT drives that IOS serves ([fatfsd.md](fatfsd.md)) have the same nodes
-  and ranges. A CD takes every lock and refuses nothing, as on SE. So does
-  a drive of any other FSD: IFSMgr's lock services and the FSD's own lock
-  function are not called.
+  and ranges, and the same share modes. On a drive of another FSD the FSD
+  keeps them, with [IFSMgr's lock services](ifsmgr.md#locked-byte-ranges-and-share-modes):
+  a transfer over 32 KiB goes to it in one call while a file of its volume
+  has ranges, so that a refused one moves nothing there either. A CD takes
+  every lock and refuses nothing, as on SE.
 - KERNEL32 shares one handle table across processes, so an inherited file
   handle is the parent's entry. A list says which processes inherited which
   entries (`CreateProcess` with `bInheritHandles`; the handle made to be
@@ -495,7 +497,7 @@ the collision when its installer removed a file before copying a new one.
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
 | 424h | write the same way; ECX = 0 sets the end of the file at the position. With KIO_MAYWAIT the call may wait for room in the cache first (section 10), EDI = 0 at the first call |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
-| 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index; EDX = the open mode (unchanged on an FSD's drive) |
+| 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index; EDX = the open mode, with bit 8 set for a file on a CD and bit 9 for one that a VxD's file system driver reads |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
 | 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. EDX bit 1 is set for a file on a CD. 6 makes no handle and is refused on an FSD's drive, except a CD of our ISO 9660 driver on the kernel's ATAPI driver |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
