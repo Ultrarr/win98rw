@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Rows of 16-bit pixels that become 24 or 32 bits or come from there. A
+/* Rows of 16-bit pixels that become 24 or 32 bits or come from there, or
+ * go from RGB555 to RGB565 or back. A
  * pixel is widened by two tables, one for each of its bytes: a channel's
  * new bits all come from one of its old ones, so the two parts of green can
  * be looked up apart. Two pixels of 16 bits are read and written together,
@@ -137,6 +138,42 @@ static __attribute__((noinline, unused)) void row_16_rgb(u8 *q, int bpp, const u
         row_16_wide(q, p, n, t, 11, 3);
     else
         row_16_wide(q, p, n, t, 10, 3);
+}
+
+/* One or two pixels of RGB555 or (six) RGB565 as RGB555 */
+static inline __attribute__((always_inline)) u32 cells_16(u32 v, const int six)
+{
+    return six ? (v >> 1 & 0x7FE07FE0) | (v & 0x1F001F) : v & 0x7FFF7FFF;
+}
+/* one or two of RGB555 as RGB565. again: green's lowest bit twice, else 0 behind it */
+static inline __attribute__((always_inline)) u32 wide_green(u32 v, const int again)
+{
+    return (v & 0x7FE07FE0) << 1 | (v & (again ? 0x3F003F : 0x1F001F));
+}
+/* n pixels at p, of one of the two, to the other: RGB565 (six) or RGB555 */
+static inline __attribute__((always_inline)) void row_16_other(u8 *q, const u8 *p, int n, const int six, const int again)
+{
+#define OTHER(V) (six ? wide_green(V, again) : cells_16(V, 1))
+    if (n > 0 && (u32)q & 2) {
+        *(pair_half *)q = (u16)OTHER(*(const pair_half *)p);
+        q += 2, p += 2, n--;
+    }
+    for (; n >= 2; n -= 2, p += 4, q += 4) {
+        u32 v = *(const pair *)p;
+        *(pair *)q = OTHER(v);
+    }
+    if (n > 0)
+        *(pair_half *)q = (u16)OTHER(*(const pair_half *)p);
+#undef OTHER
+}
+static __attribute__((noinline, unused)) void row_16_16(u8 *q, const u8 *p, int n, int six, int again)
+{
+    if (!six)
+        row_16_other(q, p, n, 0, 0);
+    else if (again)
+        row_16_other(q, p, n, 1, 1);
+    else
+        row_16_other(q, p, n, 1, 0);
 }
 
 /* One pixel of 24 or 32 bits. six: RGB565. spare: bit 24 goes to bit 15 of RGB555. */

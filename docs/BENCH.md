@@ -5019,6 +5019,29 @@ At 8 bits that stretch takes 114 µs (main 136, SE 126). Milliseconds for 600×4
 - **Compatibility.** `test-gdi32`, `test-user32`, `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. Not run: a display driver of Windows 98, a physical 486.
 - **Cost.** GDI32.DLL grew by 18.5 KiB, 8 KiB of it room for the code.
 
+### Whole DIBs of 4 and 16 bits
+
+`SetDIBitsToDevice` with all of a 640×480 DIB, and 1,000 times with a 16×16 one, onto the screen. QEMU, `-icount shift=5`, 24 December 2026, main `76cf6d0` and the
+change. Milliseconds; SE's from the same probe in [#728](https://github.com/Ultrarr/win98rw/pull/728).
+
+| DIB, screen | Whole, main | Now | SE | 1,000 small, main | Now |
+|---|---:|---:|---:|---:|---:|
+| 4 bits, 8 | 231 | 45 | 18 to 32 | 404 | 174 |
+| 4 bits, 16 | 238 | 42 | 18 to 32 | 396 | 169 |
+| 4 bits, 24 | 253 | 72 | 18 to 32 | 423 | 197 |
+| 4 bits, 32 | 236 | 72 | 18 to 32 | 357 | 197 |
+| 16 bits, 8 | 806 | 100 | 56 | 971 | 248 |
+| RGB555, RGB565 | 222 | 54 | - | 452 | 224 |
+| 8 bits, 8 | 57 | 56 | - | 264 | 204 |
+
+The other pairs take as long as before, within 2%. Each of the three went pixel by pixel through 32-bit values. Now:
+
+- **4 bits:** a table has both pixels of a byte as they go to the surface (`pair_table` in [blit.inc](../w32/gdi32/draw/blit.inc)). It is kept for the next row.
+- **16 to 8 bits:** by the pixel's upper five bits a channel, as from 24 bits ([scale.inc](../w32/gdi32/draw/scale.inc)). `GetDIBits` to 16 colours reads the same table.
+- **RGB555 and RGB565:** two pixels at a time (`row_16_16` in [pix16.h](../w32/gdi32/pix16.h), compared with single pixels by `pix16test`).
+- **Pixels** are main's: 380,000 random calls (blits, stretches, DIB calls, shapes, text, regions on bitmaps of all depths) and 56,000 of the two DIB calls,
+  screens of 8, 16, 24 and 32 bits.
+
 ### Lines of an EDIT control
 
 A multi-line EDIT control broke its whole text into lines again after every

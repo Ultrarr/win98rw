@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* GDI32's rows between 16 bits and 24 or 32 (w32/gdi32/pix16.h) against
- * single pixels: every 16-bit pixel, both formats, every place in a dword
- * and length, and nothing beside them. 32-bit, without a C library, as
- * walktest.c. The exit status is the line that failed. */
+/* GDI32's rows between 16 bits and 24 or 32, or the two kinds of 16
+ * (w32/gdi32/pix16.h), against single pixels: every 16-bit pixel, both formats,
+ * every place in a dword and length, and nothing beside them. 32-bit, without
+ * a C library, as walktest.c. The exit status is the line that failed. */
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned u32;
@@ -87,6 +87,16 @@ static void all(int at, int to, int n)
                 for (int i = 0; i < n; i++)
                     store(w + (3 + k) * i, 3 + k, wide(load(p + 2 * i, 2), six, share));
                 row_16_rgb(q, k ? 32 : 24, p, n, three[six], six);
+                same();
+            }
+            if (!((at | to) & 1)) {     /* six: from RGB555, k: green's lowest bit twice */
+                noise();
+                for (int i = 0; i < n; i++) {
+                    u32 v = load(p + 2 * i, 2);
+                    store(w + 2 * i, 2, six ? (v >> 10 & 31) << 11 | (v >> 5 & 31) << 6 | (k ? v & 32 : 0) | (v & 31)
+                                            : (v >> 11) << 10 | (v >> 6 & 31) << 5 | (v & 31));
+                }
+                row_16_16(q, p, n, six, k);
                 same();
             }
             if (!(to & 1)) {
