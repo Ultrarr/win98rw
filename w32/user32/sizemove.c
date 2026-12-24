@@ -51,12 +51,8 @@ void set_drag_full_windows(int on) { drag_full = on != 0; }
 static HBRUSH halftone(void)
 {
     static HBRUSH br;
-    if (!br) {
-        static const WORD bits[8] = { 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55 };
-        HBITMAP bm = CreateBitmap(8, 8, 1, 1, bits);
-        br = CreatePatternBrush(bm);
-        DeleteObject(bm);
-    }
+    if (!br)
+        br = chess_brush(1);
     return br;
 }
 

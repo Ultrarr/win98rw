@@ -248,6 +248,7 @@ void help_send(HWND h, int type, int id, HANDLE item);   /* wnd/titlebar.inc: WM
 COLORREF syscolor(int i);
 HBRUSH sysbrush(int i);
 void draw_edge(HDC dc, RECT *r, UINT edge, UINT flags);
+HBRUSH chess_brush(int first);          /* every other pixel; first: is the top left one set. DeleteObject */
 void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
 
 /* rare98.c */

@@ -21,16 +21,6 @@ static void slide(HDC dc, const RECT *r, COLORREF a, COLORREF b)
     }
 }
 
-/* the pressed look of an active button on the taskbar: every other pixel */
-static HBRUSH dither(void)
-{
-    static const WORD bits[8] = { 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA };
-    HBITMAP m = CreateBitmap(8, 8, 1, 1, bits);
-    HBRUSH b = CreatePatternBrush(m);
-    DeleteObject(m);
-    return b;
-}
-
 static BOOL draw(HDC dc, const RECT *rc, HFONT font, HICON ic, LPCSTR text, int bare, UINT f)
 {
     if (!dc || !rc)
@@ -52,7 +42,7 @@ static BOOL draw(HDC dc, const RECT *rc, HFONT font, HICON ic, LPCSTR text, int 
     int obk = GetBkMode(dc);
     COLORREF ob = GetBkColor(dc), of = GetTextColor(dc);
     if ((f & DC_INBUTTON) && act) {
-        HBRUSH b = dither();
+        HBRUSH b = chess_brush(0);      /* the pressed look on the taskbar: every other pixel */
         SetTextColor(dc, syscolor(COLOR_BTNFACE));
         SetBkColor(dc, syscolor(COLOR_BTNHIGHLIGHT));
         FillRect(dc, &ground, b);

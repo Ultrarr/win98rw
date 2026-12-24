@@ -170,20 +170,27 @@ EXPORT_TURN BOOL WINAPI InvertRect(HDC dc, const RECT *r)
     return PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, DSTINVERT);
 }
 
+HBRUSH chess_brush(int first)
+{
+    static const WORD rows[9] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55 };
+    HBITMAP m = CreateBitmap(8, 8, 1, 1, rows + first);
+    HBRUSH b = CreatePatternBrush(m);
+    DeleteObject(m);
+    return b;
+}
+
 EXPORT_TURN BOOL WINAPI DrawFocusRect(HDC dc, const RECT *r)
 {
     USER_TURN;
     /* PATINVERT with a grey brush in the DC's two colours, which are black
      * and white for every other pixel to be inverted, at the DC's brush
      * origin, so frames side by side agree, as on Windows 98 */
-    static const WORD grey[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
     if (gdi_focus && gdi_focus(dc, r))
         return TRUE;
     int w = r->right - r->left, h = r->bottom - r->top;
     if (w < 0 || h <= 0)
         return TRUE;
-    HBITMAP b = CreateBitmap(8, 8, 1, 1, grey);
-    HBRUSH p = CreatePatternBrush(b);
+    HBRUSH p = chess_brush(0);
     HGDIOBJ o = SelectObject(dc, p);
     PatBlt(dc, r->left, r->top, w, 1, PATINVERT);
     PatBlt(dc, r->left, r->bottom - 1, w, 1, PATINVERT);
@@ -191,7 +198,6 @@ EXPORT_TURN BOOL WINAPI DrawFocusRect(HDC dc, const RECT *r)
     PatBlt(dc, r->right - 1, r->top + 1, 1, h - 2, PATINVERT);
     SelectObject(dc, o);
     DeleteObject(p);
-    DeleteObject(b);
     return TRUE;
 }
 
@@ -295,7 +301,6 @@ static int tab_w(HDC dc)
 EXPORT_TURN BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM lp, int n, int x, int y, int w, int h)
 {
     USER_TURN;
-    static const WORD chess[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };    /* 1: taken away */
     if (!n)
         n = (int)strlen((LPCSTR)lp);
     if (!w || !h) {
@@ -311,14 +316,12 @@ EXPORT_TURN BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM 
     PatBlt(m, 0, 0, w, h, WHITENESS);
     BOOL ok = fn ? fn(m, lp, n) : TextOutA(m, 0, 0, (LPCSTR)lp, n);
     if (ok || n != -1) {            /* -1 and FALSE: shown, not grayed */
-        HBITMAP cb = CreateBitmap(8, 8, 1, 1, chess);
-        HBRUSH cbr = CreatePatternBrush(cb), o = SelectObject(m, cbr);
+        HBRUSH cbr = chess_brush(0), o = SelectObject(m, cbr);
         SetTextColor(m, RGB(0, 0, 0));
         SetBkColor(m, RGB(255, 255, 255));
         PatBlt(m, 0, 0, w, h, 0x00FA0089);      /* DPo */
         SelectObject(m, o);
         DeleteObject(cbr);
-        DeleteObject(cb);
     }
     COLORREF tc = SetTextColor(dc, RGB(0, 0, 0)), bk = SetBkColor(dc, RGB(255, 255, 255));
     HGDIOBJ ob = b ? SelectObject(dc, b) : NULL;
