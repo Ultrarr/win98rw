@@ -33,6 +33,9 @@ static inline const char *strchr_(const char *s, int c)
 LPITEMIDLIST pidl_of_path(const char *path);
 int pidl_path(LPCITEMIDLIST l, const char *base, char *out);
 void mycomp_name(char *out, unsigned n);
+int path_is_drive(const char *p);
+void drive_name(const char *p, char *out, unsigned n);
+DWORD drive_attrs(const char *p);
 int is_dir_(const char *p);
 int lnk_read(const char *file, char *path, char *args, char *dir, int *show);
 int path_is_link(const char *path);
@@ -64,5 +67,6 @@ HICON shell_icon(int which, int small);
 #define IDS_MYCOMP      110
 #define IDS_RESTART     111
 #define IDS_RESTARTCAP  112
+#define IDS_FLOPPY      113
 #define IDI_LINK        30      /* the arrow of a shortcut (SHGFI_LINKOVERLAY), by Windows' number */
 #endif

@@ -31,7 +31,7 @@ setup program where it has one.
 | System Shock 2 | Typical install and launcher exit | InstallShield broadcast, Toolhelp module list | the game itself is not run: its [SafeDisc 1 loader](#other-startup-failures) reads the interrupt table, and Windows 98 SE rejects the disc image too (B12) |
 | Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 |
 | StarCraft 1.00, Brood War 1.05 and 1.16.1 | [setup of both, custom games, a campaign briefing, save, load, exit and restart](#starcraft-and-brood-war), compared with Windows 98 SE | the character directory made with a trailing `\`, background palettes, `TAPI32.DLL`, the installer's colours, text and directory tree (B15) | multiplayer is not checked |
-| Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu), [save, load and restart](#diablo-restart-on-qemu) | #197, shared mapping lifetime (B10) | SE comparison |
+| Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu), [save, load and restart](#diablo-restart-on-qemu) | #197, shared mapping lifetime (B10), [menu, pointer and drives](#diablo-against-windows-98-se) (#721) | multiplayer not tried |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game; menu and play again on the 86Box S3 Trio64V2/DX and GD5429 with their Windows 98 drivers after the [surface changes](testing/s3.md#kinds-and-formats-of-surfaces-overlays) | #201 | |
@@ -336,6 +336,32 @@ With the rebuilt KERNEL32, the save changed, the walk changed the view
 and loading restored it. After five seconds on the desktop a second
 launch started a child, set 640x480x8 and displayed the main menu.
 Escape returned to the desktop. Both launch attempts returned 0.
+
+#### Diablo against Windows 98 SE
+
+On 24 December the same CD went through the same steps on win98rw (PMMX
+build) and Windows 98 SE: QEMU 8.2, Pentium MMX, 64 MiB, Cirrus, Sound
+Blaster 16, a desktop of 800x600 in 16 bits. The steps: setup from the
+CD, the films, the menus, a new Warrior, the character sheet, Tab in town
+("No automap available in town"), save, walk, load, quit, a second start,
+the hero list, "Save File Exists", dungeon level 1 with its automap, save
+and quit.
+
+A save made on SE loads on win98rw. In the same place the two pictures
+differ only where torches burn and the hero moves. The recorded music and
+effects have the same levels.
+
+Three things differed and are fixed:
+
+- Up on the first item of the main menu did not go round to Exit Diablo.
+  The game asks `GetNextDlgGroupItem`, see
+  [Dialogs and menus](testing/win32.md#dialogs-and-menus).
+- The pointer stayed where the desktop had it when the game set 640x480.
+  See [the pointer and mode changes](testing/win32.md#the-pointer-and-mode-changes).
+- The setup's folder list had no floppy drive, no drive labels and not the
+  disc's own icon. See [Drives](testing/shell.md#drives).
+
+Not tried: multiplayer, levels below the first.
 A first attempt skipped past the menu during intro skips. The repeat
 sampled the menu every 120 ms and spaced out Space presses by at least
 2.5 seconds, with a 28-second menu limit. SE remains to be compared.

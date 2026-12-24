@@ -112,10 +112,10 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   (`DRVINST.EXE`).
 - [Jazz Jackrabbit 2](GAMES.md#level-transition-and-restart) проходит
   смену уровня, выход и повторный запуск в одной сессии на QEMU и
-  Rage Pro PCI. [Diablo 1.08](GAMES.md#diablo-restart-on-qemu) в QEMU
-  сохраняет и загружает игру, выходит и снова запускается до меню без
-  перезагрузки. Для [B10](plan/games.md#b-games) осталось сравнить ту же
-  установку игры с SE.
+  Rage Pro PCI. [Diablo 1.08](GAMES.md#diablo-against-windows-98-se) в QEMU
+  проходит тот же сценарий, что и на SE: установка, ролики, новый герой,
+  сохранение, загрузка, выход, второй запуск и первый уровень подземелья.
+  Картинка и громкость звука совпадают, сохранение с SE загружается.
 - На 486 и Pentium ядро эмулирует часть инструкций Pentium Pro (CMOV,
   FCMOV, FCOMI). Это помогает программам, собранным под i686.
 

@@ -2004,7 +2004,7 @@ sheet's first messages.
 
 ### Dialogs and menus
 
-GUITEST checks 220 (dialogs), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
+GUITEST checks 220 (dialogs), 296 (groups of controls), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
 write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
 visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
 one that Windows 98 SE gave. The few exceptions are named at the top of the file.
@@ -2039,6 +2039,9 @@ What the texts show, beyond the documentation:
   windows with `WS_EX_CONTROLPARENT` unless these are disabled or hidden. A top-level window counts as no control, a
   child of another window gives `NULL`. The same control is in `wParam` of `WM_INITDIALOG` and gets the first focus. If it
   is disabled the focus stays where it was. SE hangs or fails in two such cases, which the check leaves out.
+- `GetNextDlgGroupItem` treats the controls as a ring. A group goes from a control with `WS_GROUP` to the one before
+  the next `WS_GROUP`, over the dialog's end too, so controls in front of the first `WS_GROUP` belong to the last
+  group. Hidden and disabled controls are skipped. When no other is left it gives the control it was asked from.
 - Enter presses the focused button only if that is drawn as the default one, else the
   button of `DM_GETDEFID`. A letter presses a push button without moving the focus.
 - A single-line EDIT sends `EN_UPDATE` and `EN_CHANGE` for the text it is made with, before `WM_INITDIALOG`.
@@ -2053,6 +2056,20 @@ What the texts show, beyond the documentation:
 
 Not copied: SE sends `WM_SETCURSOR` when the program takes the mouse message, win98rw when the button moves;
 `WM_MEASUREITEM` comes with an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
+
+### The pointer and mode changes
+
+GUITEST checks 294 and 295 ([pointers.c](../../tests/guitest/pointers.c)) hold what SE does on the Cirrus driver:
+
+- When a program sets its own mode, with DirectDraw's `SetDisplayMode` or `CDS_FULLSCREEN`, the pointer goes to the
+  middle of the new screen, also when only the depth changes. When the mode is already set, it stays.
+- On the way back to the desktop (`RestoreDisplayMode`, `ChangeDisplaySettings(NULL, 0)`) and for a change without
+  `CDS_FULLSCREEN` it stays, or moves to the edge when the screen got smaller.
+- `ClipCursor` moves the pointer into the rectangle at once. `SetCursorPos`, the mouse and `mouse_event` keep it there, also
+  where the rectangle reaches past the screen; without one they keep it on the screen. In an empty
+  rectangle the right and bottom edges win. A real mode change ends the clip, the same mode again keeps it.
+
+`ClipCursor` returns 1. SE returns another nonzero number.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
 

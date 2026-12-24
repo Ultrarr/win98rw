@@ -1135,6 +1135,7 @@ static void shell_bits(void)
     hr = IShellFolder_BindToObject(desk, mc, NULL, &IID_IShellFolder, (void **)&mf);
     CHECK(31, hr == S_OK && mf, "bind to My Computer", hr);
     if (mf) {
+        LPITEMIDLIST last = NULL;
         found_c = 0;
         hr = IShellFolder_EnumObjects(mf, NULL, SHCONTF_FOLDERS, &en);
         CHECK(31, hr == S_OK && en, "EnumObjects of My Computer", hr);
@@ -1143,10 +1144,26 @@ static void shell_bits(void)
             memcpy(two, mc, mc->mkid.cb);
             memcpy(two + mc->mkid.cb, id, id->mkid.cb);
             memset(two + mc->mkid.cb + id->mkid.cb, 0, 2);
-            if (SHGetPathFromIDListA((LPCITEMIDLIST)two, buf) && !lstrcmpiA(buf, "C:\\"))
+            if (SHGetPathFromIDListA((LPCITEMIDLIST)two, buf) && !lstrcmpiA(buf, "C:\\")) {
+                /* the drive's label and letter, " (C:)" without a label */
+                STRRET sr;
+                SHFILEINFOA fi;
                 found_c = 1;
-            CoTaskMemFree(id);
+                at = ~(SFGAOF)0;
+                hr = IShellFolder_GetAttributesOf(mf, 1, (LPCITEMIDLIST *)&id, &at);
+                CHECK(31, hr == S_OK && at == 0xF0000144, "attributes of C:", at);
+                hr = IShellFolder_GetDisplayNameOf(mf, id, SHGDN_NORMAL, &sr);
+                CHECK(31, hr == S_OK && sr.uType == STRRET_CSTR && lstrlenA(sr.cStr) >= 5 &&
+                          !strcmp(sr.cStr + lstrlenA(sr.cStr) - 5, " (C:)"), "name of C:", hr);
+                CHECK(31, SHGetFileInfoA("C:\\", 0, &fi, sizeof fi, SHGFI_DISPLAYNAME | SHGFI_ATTRIBUTES) &&
+                          !strcmp(fi.szDisplayName, sr.cStr) && fi.dwAttributes == at, "SHGetFileInfo of C:", fi.dwAttributes);
+            }
+            /* by letter, a drive without a disk too */
+            CHECK(31, !last || (short)IShellFolder_CompareIDs(mf, 0, last, id) < 0, "drives in order", 0);
+            CoTaskMemFree(last);
+            last = id;
         }
+        CoTaskMemFree(last);
         CHECK(31, found_c, "My Computer lists C:\\", 0);
         IEnumIDList_Release(en);
         IShellFolder_Release(mf);

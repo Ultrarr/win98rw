@@ -121,6 +121,22 @@ starts the thumbnails with the shortcut's arguments.
 dragging, the kept places, renaming, moving into a folder and deleting,
 `APPTEST` check 68 the arrow (both in `make test-shell`).
 
+### Drives
+
+`SHGetFileInfo` and My Computer's `IShellFolder` name and describe the drives as Windows 98 SE does (COMTEST 31):
+
+| Drive | Name | Attributes |
+|---|---|---|
+| floppy | `3½ Floppy (A:)`, in Russian `Диск 3,5 (A:)` | F2000144h |
+| hard disk | label and letter, ` (C:)` without a label | F0000144h |
+| CD | `Diablo (D:)`, the icon that `icon=` in `AUTORUN.INF` names | F0000144h, here F2000144h |
+
+A label in capitals keeps only the first one. A floppy drive is listed, comes first and is not read
+for it. `GetVolumeInformation` fails for a floppy drive without a disk.
+
+SE's My Computer also lists Control Panel and Printers. `SHGetFileInfo` with `SHGFI_ICONLOCATION`
+gives no file here.
+
 ### Foreground and taskbar buttons
 
 `TASKPROB.EXE` (`tools/taskprobe/taskprobe.c`, built by `make images`)

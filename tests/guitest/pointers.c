@@ -82,9 +82,79 @@ static void test_mouse_params(void)
         fail(213, "relative motion at both thresholds");
 }
 
+static int pointer_at(int x, int y)
+{
+    POINT p;
+    GetCursorPos(&p);
+    return p.x == x && p.y == y;
+}
+
+/* ClipCursor moves the pointer into the rectangle at once, SetCursorPos
+ * keeps it there; the last row and column win in an empty one */
+static void test_clip(void)
+{
+    static const RECT box = { 10, 10, 60, 60 }, none = { 300, 300, 200, 200 };
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN), ok;
+    POINT was;
+    GetCursorPos(&was);
+    SetCursorPos(100, 100);
+    ClipCursor(&box);
+    ok = pointer_at(59, 59);
+    SetCursorPos(100, 40);
+    ok = ok && pointer_at(59, 40);
+    SetCursorPos(0, 0);
+    ok = ok && pointer_at(10, 10);
+    mouse_event(MOUSEEVENTF_MOVE, 3000, 3000, 0, 0);
+    ok = ok && pointer_at(59, 59);
+    ClipCursor(&none);
+    ok = ok && pointer_at(199, 199);
+    ClipCursor(NULL);
+    if (!ok)
+        fail(294, "the pointer in ClipCursor's rectangle");
+    SetCursorPos(-7, h + 9000);
+    ok = pointer_at(0, h - 1);
+    SetCursorPos(w + 5, 3);
+    ok = ok && pointer_at(w - 1, 3);
+    mouse_event(MOUSEEVENTF_MOVE, 3000, 3000, 0, 0);
+    if (!ok || !pointer_at(w - 1, h - 1))
+        fail(294, "the pointer past the screen");
+    SetCursorPos(was.x, was.y);
+}
+
+/* A program's own mode puts the pointer in the middle and ends the clip;
+ * the same mode once more and the way back leave it. From a desktop that
+ * is not 16 bits deep. */
+void test_mode_pointer(void)
+{
+    static const RECT box = { 10, 10, 60, 60 };
+    DEVMODEA dm;
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    POINT was;
+    GetCursorPos(&was);
+    dm.dmSize = sizeof dm;
+    dm.dmDriverExtra = 0;
+    dm.dmFields = DM_BITSPERPEL;
+    dm.dmBitsPerPel = 16;
+    ClipCursor(&box);
+    if (ChangeDisplaySettingsA(&dm, CDS_FULLSCREEN) != DISP_CHANGE_SUCCESSFUL || !pointer_at(w / 2, h / 2))
+        fail(295, "the pointer in a program's own mode");
+    SetCursorPos(100, 90);
+    if (!pointer_at(100, 90))
+        fail(295, "the clip after a mode change");
+    ChangeDisplaySettingsA(&dm, CDS_FULLSCREEN);
+    if (!pointer_at(100, 90))
+        fail(295, "the pointer in the same mode again");
+    ChangeDisplaySettingsA(NULL, 0);
+    if (!pointer_at(100, 90))
+        fail(295, "the pointer back on the desktop");
+    SetCursorPos(was.x, was.y);
+    pump();
+}
+
 void test_cursors(void)
 {
     test_mouse_params();
+    test_clip();
     HCURSOR wait = LoadCursorA(NULL, (LPCSTR)IDC_WAIT), arrow = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     ICONINFO ii;
     if (!wait || !arrow || wait == arrow || !GetIconInfo(wait, &ii) || ii.fIcon)

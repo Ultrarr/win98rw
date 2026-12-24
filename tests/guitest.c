@@ -520,6 +520,7 @@ static void test_depths(HWND w, int testmode)
     DEVMODEA dm;
     int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
     char b[96];
+    test_mode_pointer();
     for (int k = 0; k < 3; k++) {
         int found = 0;
         for (DWORD i = 0; i < 200; i++) {
