@@ -51,6 +51,7 @@ specification together with its code.
 | [cleanroom/colours.md](colours.md) | Which pixel a colour becomes at 16 bits: rounding of pens, text, colour tables and pixels, one-bit bitmaps, what differs between display drivers (`w32/gdi32/draw.c`, `dib.c`, `draw/blit.inc`) |
 | [cleanroom/palette-colours.md](palette-colours.md) | Colours on the 8-bit screen: which static colour an RGB colour takes, `PALETTEINDEX`/`PALETTERGB`, the 8×8 dither of solid brushes, where DirectDraw's palette goes (`w32/gdi32/draw.c`, `obj.c`, `w32/ddraw/hel.c`) |
 | [cleanroom/propsheet.md](propsheet.md) | property sheets and wizards: the notifications and their order, focus and default button, keys, places, wizard 97 (`w32/comctl32/propsheet.c`) |
+| [cleanroom/file-dialogs.md](file-dialogs.md) | the Open and Save As dialogs with a hook procedure or a template, in the style of Windows 3.1 and in the Explorer style (`w32/comdlg32/filedlg.c`, `olddlg.c`) |
 | [cleanroom/tabs.md](tabs.md) | the tab control: sizes, rows, scrolling, focus, drawing (`w32/comctl32/tab.c`) |
 | [cleanroom/frame-controls.md](frame-controls.md) | `DrawFrameControl`: frames, title, scroll and menu signs, check boxes, radio buttons, the size grip (`w32/user32/frames.c`, `signs.h`) |
 | [cleanroom/scroll-bars.md](scroll-bars.md) | Scroll bars: the lengths of arrows and thumb, their places, what the mouse finds, dragging the thumb, holding an arrow or the track, the states of `GetScrollBarInfo` (`w32/user32/scroll.c`) |

@@ -257,6 +257,8 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
         attr = a;
     }
     int idx = icon_index(path, attr);
+    if (idx == SI_FOLDER && (f & SHGFI_OPENICON))
+        idx = SI_FOLDER_OPEN;
     int small = (f & SHGFI_SMALLICON) != 0, own = 0;
     if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
         !(f & SHGFI_USEFILEATTRIBUTES) && path_is_link(path)) {

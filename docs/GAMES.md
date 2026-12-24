@@ -238,6 +238,11 @@ What the game needed:
   [filter mapper](directx/video.md) now.
 - The shortcuts setup puts on the desktop
   [did not show](testing/shell.md#shell-and-programs).
+- Setup's "Browse" opened an ordinary Save As dialog, and the folder did not
+  change: COMDLG32 ignored [the hook and the template](cleanroom/file-dialogs.md)
+  of InstallShield (#722). Checked on QEMU with the setup programs of Dungeon
+  Keeper and Carmageddon (InstallShield 3, on Windows 98 SE too), Quake II and
+  X-COM (InstallShield 5); Rock Raiders' own setup was not run again.
 
 Setup no longer warns that the swap file needs 100 MB: programs now see
 [the size it may grow to](SWAP.md#what-programs-see), as on Windows 98 SE.

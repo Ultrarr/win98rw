@@ -6,6 +6,7 @@
 #include "../lib/mini.h"
 #include <commdlg.h>
 #include <cderr.h>
+#include <dlgs.h>
 
 extern HINSTANCE cd_inst;
 static inline const char *strchr_(const char *s, int c)
@@ -17,14 +18,13 @@ static inline const char *strchr_(const char *s, int c)
 }
 void cd_error(DWORD e);                 /* for CommDlgExtendedError */
 
-/* dialogs (comdlg32.rc) */
-#define IDD_OPEN        100
-#define IDC_FD_DIR      101
-#define IDC_FD_LIST     102
-#define IDC_FD_NAME     103
-#define IDC_FD_TYPE     104
-#define IDC_FD_DRIVES   105
-#define IDC_FD_RO       106
+/* dialogs (comdlg32.rc). The controls of the file dialogs carry the
+ * numbers of the SDK's dlgs.h, which templates and hook procedures use:
+ * edt1 the name, cmb1 the type, cmb2 the drive, lst1 the files, lst2 the
+ * folders (old style only), stc1 the folder shown, chx1, pshHelp */
+#define IDD_OPEN        100             /* the Explorer style */
+#define IDD_OLDOPEN     101             /* the style of Windows 3.1 */
+#define IDD_NOTEMPLATE  102             /* a hook's window without a template */
 
 #define IDD_COLOR       200
 #define IDC_CC_GRID     201
@@ -51,4 +51,40 @@ void cd_error(DWORD e);                 /* for CommDlgExtendedError */
 #define IDS_BADNAME     1004
 #define IDS_NODRIVE     1005
 #define IDS_ALLFILES    1006
+
+/* one Open or Save As dialog (filedlg.c, olddlg.c) */
+struct fd {
+    OPENFILENAMEA *ofn;
+    int save;
+    char dir[MAX_PATH];
+    char pat[128];          /* the current type's patterns: "*.mp3;*.mp2" */
+    /* the Explorer style */
+    HWND child;             /* the program's window (hook or template) */
+    const void *tpl;        /* its template, or the whole dialog's */
+    char defext[64];        /* set by CDM_SETDEFEXT */
+    int defext_set;
+    int ready;              /* CDN_INITDONE was sent */
+    /* the old style */
+    int old;
+    int depth;              /* lines of lst2 that are the path */
+    int picked;             /* a line of lst2 was chosen since the lists were filled */
+    HICON icons[5];
+};
+
+extern UINT cd_lbsel, cd_fileok, cd_help;       /* registered messages */
+extern DWORD cd_tls;                            /* the dialog being made */
+
+/* filedlg.c, used by both styles */
+int fd_scan(struct fd *f, char ***dirs, int *nd, char ***files, int *nf);
+void fd_scan_free(char **dirs, int nd, char **files, int nf);
+void fd_types(HWND d, struct fd *f);
+void fd_type_pattern(struct fd *f, int i);
+int fd_go(HWND d, struct fd *f, const char *to);
+void fd_start(HWND d, struct fd *f);
+int fd_finish(HWND d, struct fd *f);
+void fd_setup(HWND d, struct fd *f);
+void fd_no_drive(HWND d, const char *drive);
+/* olddlg.c */
+INT_PTR CALLBACK old_proc(HWND d, UINT m, WPARAM wp, LPARAM lp);
+void old_fill(HWND d, struct fd *f);
 #endif
