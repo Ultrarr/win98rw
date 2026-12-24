@@ -480,7 +480,7 @@ gets that only in exclusive mode.
 
 A `WH_KEYBOARD` hook for every thread acts on all threads of the program
 that set it, not only on the one that called `SetWindowsHookEx`
-(GUITEST 284). It does not reach other processes.
+(GUITEST 285). It does not reach other processes.
 
 ### Surface descriptors from Lock and GetSurfaceDesc
 

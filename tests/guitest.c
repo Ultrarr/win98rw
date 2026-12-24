@@ -1637,7 +1637,7 @@ void __stdcall start(void)
     for (int i = 0; i < 3; i++) {
         BOOL was = 7;
         if (!SystemParametersInfoA(SPI_SETSCREENSAVERRUNNING, i < 2, &was, 0) || was != (i > 0))
-            fail(283, locks[i]);
+            fail(284, locks[i]);
     }
     /* a keyboard hook for every thread, set by another one, eats this thread's keys (Need for Speed II SE) */
     HANDLE ends = CreateEventA(NULL, FALSE, FALSE, NULL), set = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -1645,12 +1645,12 @@ void __stdcall start(void)
     DWORD hooker_id;
     HANDLE hooker = CreateThread(NULL, 0, hook_thread, both, 0, &hooker_id);
     if (WaitForSingleObject(set, 5000))
-        fail(284, "the hook's thread");
+        fail(285, "the hook's thread");
     keybd_event('H', 0x23, 0, 0);
     keybd_event('H', 0x23, KEYEVENTF_KEYUP, 0);
     pump();
     if (hook_keys < 2)
-        fail(284, "a keyboard hook of another thread");
+        fail(285, "a keyboard hook of another thread");
     SetEvent(ends);
     WaitForSingleObject(hooker, 5000);
     CloseHandle(hooker);
