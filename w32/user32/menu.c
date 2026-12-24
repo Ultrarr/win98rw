@@ -1,8 +1,7 @@
 /* USER32.DLL for win98rw: menus. Menu bars drawn in a window's frame,
  * popup menus as topmost "#32768" windows, the system menu, and one
  * modal tracking loop for the mouse and the keyboard (F10, Alt+letter,
- * Alt+Space, arrows, Enter, Esc, mnemonics). LoadMenuIndirectA reads
- * menu templates; LoadMenuA waits for resources.
+ * Alt+Space, arrows, Enter, Esc, mnemonics).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 #include "../lib/vendor.h"
@@ -87,7 +86,7 @@ EXPORT BOOL WINAPI DestroyMenu(HMENU h)
 
 /* the menu holding an item, and its index; by position, or by command ID
  * searched through the submenus too, as Windows does */
-static struct menu *find(HMENU h, UINT what, UINT flags, int *idx, HMENU *owner)
+static struct menu *find(HMENU h, UINT what, UINT flags, int *idx)
 {
     struct menu *m = M(h);
     if (!m)
@@ -96,13 +95,12 @@ static struct menu *find(HMENU h, UINT what, UINT flags, int *idx, HMENU *owner)
         if (what >= (UINT)m->n)
             return NULL;
         *idx = (int)what;
-        if (owner) *owner = h;
         return m;
     }
     int popup = -1;
     for (int i = 0; i < m->n; i++) {
         if (m->it[i].sub) {
-            struct menu *s = find(m->it[i].sub, what, flags, idx, owner);
+            struct menu *s = find(m->it[i].sub, what, flags, idx);
             if (s)
                 return s;
         }
@@ -110,7 +108,6 @@ static struct menu *find(HMENU h, UINT what, UINT flags, int *idx, HMENU *owner)
             continue;
         if (!m->it[i].sub) {
             *idx = i;
-            if (owner) *owner = h;
             return m;
         }
         popup = i;              /* only if no item has the ID */
@@ -118,22 +115,16 @@ static struct menu *find(HMENU h, UINT what, UINT flags, int *idx, HMENU *owner)
     if (popup < 0)
         return NULL;
     *idx = popup;
-    if (owner) *owner = h;
     return m;
 }
-
-static char *dup(const char *s)
+static struct mitem *item(HMENU h, UINT what, UINT flags)
 {
-    unsigned n = strlen(s);
-    char *d = mem_alloc(n + 1);
-    if (d)
-        memcpy(d, s, n);
-    return d;
+    int i;
+    struct menu *m = find(h, what, flags, &i);
+    return m ? &m->it[i] : NULL;
 }
 
 #define OFF (MFS_GRAYED | MFS_DISABLED)
-
-static BOOL set_from_info(struct mitem *it, LPCMENUITEMINFOA mi);
 
 /* hbmpItem came with Windows 98: a Windows 95 program's structure ends
  * before it */
@@ -163,7 +154,7 @@ static void set_from_flags(struct mitem *it, UINT f, UINT_PTR id, LPCSTR s)
         if ((UINT_PTR)s < 12)
             it->type &= ~MFT_BITMAP;    /* one of the system's own */
     } else if (!(f & MF_SEPARATOR) && s)
-        it->text = dup(s);
+        it->text = str_dup(s);
     else {
         it->type |= MFT_SEPARATOR;
         it->state |= OFF;
@@ -172,17 +163,8 @@ static void set_from_flags(struct mitem *it, UINT f, UINT_PTR id, LPCSTR s)
 
 static struct mitem *insert_at(struct menu *m, int at)
 {
-    if (m->n == m->cap) {
-        int cap = m->cap ? m->cap * 2 : 8;
-        struct mitem *n = mem_alloc((unsigned)cap * sizeof *n);
-        if (!n)
-            return NULL;
-        if (m->it)
-            memcpy(n, m->it, (unsigned)m->n * sizeof *n);
-        mem_free(m->it);
-        m->it = n;
-        m->cap = cap;
-    }
+    if (m->n == m->cap && !more_room(&m->it, m->n, &m->cap, 8, sizeof *m->it))
+        return NULL;
     if (at < 0 || at > m->n)
         at = m->n;
     /* the buttons a maximized MDI child has in the menu bar stay its last
@@ -203,8 +185,7 @@ EXPORT BOOL WINAPI InsertMenuA(HMENU h, UINT pos, UINT f, UINT_PTR id, LPCSTR s)
         return FALSE;
     int at = -1;
     if (pos != (UINT)-1) {
-        HMENU owner;
-        struct menu *o = find(h, pos, f, &at, &owner);
+        struct menu *o = find(h, pos, f, &at);
         if (o) m = o;
         else at = -1;
     }
@@ -226,22 +207,21 @@ static BOOL no_item(HMENU h, UINT what, int bypos) { return M(h) && !bypos && wh
 
 EXPORT BOOL WINAPI ModifyMenuA(HMENU h, UINT pos, UINT f, UINT_PTR id, LPCSTR s)
 {
-    int i;
-    struct menu *m = find(h, pos, f, &i, NULL);
-    if (!m)
+    struct mitem *it = item(h, pos, f);
+    if (!it)
         return no_item(h, pos, (f & MF_BYPOSITION) != 0);
     if ((f & MF_POPUP) && !M((HMENU)id))
         return FALSE;
-    if (m->it[i].sub && (HMENU)id != m->it[i].sub)
-        DestroyMenu(m->it[i].sub);
-    set_from_flags(&m->it[i], f, id, s);
+    if (it->sub && (HMENU)id != it->sub)
+        DestroyMenu(it->sub);
+    set_from_flags(it, f, id, s);
     return TRUE;
 }
 
 static BOOL remove_item(HMENU h, UINT pos, UINT f, int destroy)
 {
     int i;
-    struct menu *m = find(h, pos, f, &i, NULL);
+    struct menu *m = find(h, pos, f, &i);
     if (!m)
         return FALSE;
     if (destroy && m->it[i].sub)
@@ -272,11 +252,10 @@ EXPORT HMENU WINAPI GetSubMenu(HMENU h, int pos)
 
 EXPORT int WINAPI GetMenuStringA(HMENU h, UINT pos, LPSTR s, int n, UINT f)
 {
-    int i;
-    struct menu *m = find(h, pos, f, &i, NULL);
-    if (!m)
+    struct mitem *it = item(h, pos, f);
+    if (!it)
         return 0;
-    const char *t = m->it[i].text ? m->it[i].text : "";
+    const char *t = it->text ? it->text : "";
     if (!s || n <= 0)
         return (int)strlen(t);
     strncpy_(s, t, (unsigned)n);
@@ -285,11 +264,9 @@ EXPORT int WINAPI GetMenuStringA(HMENU h, UINT pos, LPSTR s, int n, UINT f)
 
 EXPORT UINT WINAPI GetMenuState(HMENU h, UINT pos, UINT f)
 {
-    int i;
-    struct menu *m = find(h, pos, f, &i, NULL);
-    if (!m)
+    struct mitem *it = item(h, pos, f);
+    if (!it)
         return (UINT)-1;
-    struct mitem *it = &m->it[i];
     UINT r = it->type | it->state | (it->bmp && !it->text ? MF_BITMAP : 0);
     if (it->sub) {
         struct menu *s = M(it->sub);
@@ -300,27 +277,25 @@ EXPORT UINT WINAPI GetMenuState(HMENU h, UINT pos, UINT f)
 
 EXPORT DWORD WINAPI CheckMenuItem(HMENU h, UINT pos, UINT f)
 {
-    int i;
-    struct menu *m = find(h, pos, f, &i, NULL);
-    if (!m)
+    struct mitem *it = item(h, pos, f);
+    if (!it)
         return (DWORD)-1;
-    DWORD old = m->it[i].state & MF_CHECKED;
-    m->it[i].state = (m->it[i].state & ~MF_CHECKED) | (f & MF_CHECKED);
+    DWORD old = it->state & MF_CHECKED;
+    it->state = (it->state & ~MF_CHECKED) | (f & MF_CHECKED);
     return old;
 }
 
 EXPORT BOOL WINAPI EnableMenuItem(HMENU h, UINT pos, UINT f)
 {
-    int i;
-    struct menu *m = find(h, pos, f, &i, NULL);
-    if (!m)
+    struct mitem *it = item(h, pos, f);
+    if (!it)
         return (BOOL)-1;
-    UINT old = m->it[i].state & OFF;
+    UINT old = it->state & OFF;
     /* gray and disabled add up; MF_ENABLED takes both away */
     if (f & OFF)
-        m->it[i].state |= f & OFF;
+        it->state |= f & OFF;
     else
-        m->it[i].state &= ~OFF;
+        it->state &= ~OFF;
     return (BOOL)old;
 }
 
@@ -332,7 +307,7 @@ EXPORT BOOL WINAPI CheckMenuRadioItem(HMENU h, UINT first, UINT last, UINT check
     struct menu *of = NULL;
     for (UINT k = first; k <= last; k++) {
         int i;
-        struct menu *m = find(h, k, f, &i, NULL);
+        struct menu *m = find(h, k, f, &i);
         if (m && !of)
             of = m;
         if (m && m == of && !(m->it[i].type & MFT_SEPARATOR)) {
@@ -351,12 +326,11 @@ EXPORT BOOL WINAPI CheckMenuRadioItem(HMENU h, UINT first, UINT last, UINT check
 
 EXPORT BOOL WINAPI HiliteMenuItem(HWND w, HMENU h, UINT pos, UINT f)
 {
-    int i;
     if (!W(w) || !M(h))
         return FALSE;
-    struct menu *m = find(h, pos, f, &i, NULL);
-    if (m)
-        m->it[i].state = (m->it[i].state & ~MFS_HILITE) | (f & MF_HILITE);
+    struct mitem *it = item(h, pos, f);
+    if (it)
+        it->state = (it->state & ~MFS_HILITE) | (f & MF_HILITE);
     return TRUE;
 }
 
@@ -397,11 +371,9 @@ EXPORT UINT WINAPI GetMenuDefaultItem(HMENU h, UINT bypos, UINT f)
 
 EXPORT BOOL WINAPI GetMenuItemInfoA(HMENU h, UINT what, BOOL bypos, LPMENUITEMINFOA mi)
 {
-    int i;
-    struct menu *m = find(h, what, bypos ? MF_BYPOSITION : 0, &i, NULL);
-    if (!m || !mi)
+    struct mitem *it = item(h, what, bypos ? MF_BYPOSITION : 0);
+    if (!it || !mi)
         return FALSE;
-    struct mitem *it = &m->it[i];
     if (mi->fMask & (MIIM_TYPE | MIIM_FTYPE)) mi->fType = it->type;
     if (mi->fMask & MIIM_STATE) mi->fState = it->state;
     if (mi->fMask & MIIM_ID) mi->wID = it->id;
@@ -428,15 +400,6 @@ EXPORT BOOL WINAPI GetMenuItemInfoA(HMENU h, UINT what, BOOL bypos, LPMENUITEMIN
     return TRUE;
 }
 
-EXPORT BOOL WINAPI SetMenuItemInfoA(HMENU h, UINT what, BOOL bypos, LPCMENUITEMINFOA mi)
-{
-    int i;
-    struct menu *m = find(h, what, bypos ? MF_BYPOSITION : 0, &i, NULL);
-    if (!mi)
-        return FALSE;
-    return m ? set_from_info(&m->it[i], mi) : no_item(h, what, bypos);
-}
-
 static BOOL set_from_info(struct mitem *it, LPCMENUITEMINFOA mi)
 {
     if ((mi->fMask & MIIM_SUBMENU) && mi->hSubMenu != it->sub) {
@@ -460,7 +423,7 @@ static BOOL set_from_info(struct mitem *it, LPCMENUITEMINFOA mi)
     }
     if ((mi->fMask & MIIM_STRING) || ((mi->fMask & MIIM_TYPE) && !(mi->fType & (MFT_BITMAP | MFT_SEPARATOR | MFT_OWNERDRAW)))) {
         mem_free(it->text);
-        it->text = mi->dwTypeData ? dup(mi->dwTypeData) : NULL;
+        it->text = mi->dwTypeData ? str_dup(mi->dwTypeData) : NULL;
     }
     if ((mi->fMask & (MIIM_TYPE | MIIM_FTYPE | MIIM_STRING | MIIM_BITMAP)) && !it->text && !it->bmp && !(it->type & MFT_OWNERDRAW))
         it->type |= MFT_SEPARATOR;
@@ -469,13 +432,21 @@ static BOOL set_from_info(struct mitem *it, LPCMENUITEMINFOA mi)
     return TRUE;
 }
 
+EXPORT BOOL WINAPI SetMenuItemInfoA(HMENU h, UINT what, BOOL bypos, LPCMENUITEMINFOA mi)
+{
+    struct mitem *it = item(h, what, bypos ? MF_BYPOSITION : 0);
+    if (!mi)
+        return FALSE;
+    return it ? set_from_info(it, mi) : no_item(h, what, bypos);
+}
+
 EXPORT BOOL WINAPI InsertMenuItemA(HMENU h, UINT what, BOOL bypos, LPCMENUITEMINFOA mi)
 {
     struct menu *m = M(h);
     if (!m || !mi || ((mi->fMask & MIIM_SUBMENU) && mi->hSubMenu && !M(mi->hSubMenu)))
         return FALSE;
     int at = -1;
-    struct menu *o = find(h, what, bypos ? MF_BYPOSITION : 0, &at, NULL);
+    struct menu *o = find(h, what, bypos ? MF_BYPOSITION : 0, &at);
     if (o) m = o;
     else at = -1;
     struct mitem *it = insert_at(m, at);
@@ -514,33 +485,24 @@ EXPORT BOOL WINAPI SetMenuContextHelpId(HMENU h, DWORD id) { struct menu *m = M(
 EXPORT LONG WINAPI GetMenuCheckMarkDimensions(void) { return MAKELONG(13, 13); }
 EXPORT BOOL WINAPI SetMenuItemBitmaps(HMENU h, UINT p, UINT f, HBITMAP u, HBITMAP c)
 {
-    int i;
-    struct menu *m = find(h, p, f, &i, NULL);
-    if (!m)
+    struct mitem *it = item(h, p, f);
+    if (!it)
         return FALSE;
-    m->it[i].unchecked = u;
-    m->it[i].checked = c;
+    it->unchecked = u;
+    it->checked = c;
     return TRUE;
 }
 
 /* menu templates (MENUITEMTEMPLATE, version 0; MENUEX_TEMPLATE, version 1) */
-static int wcslen_(const WCHAR *s)
-{
-    int n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
 
-/* the text of an item, Unicode in the template, in the ANSI code page */
-static int item_text(const WCHAR *ws, char *s, int cb)
+/* the text of an item, Unicode in the template, in the ANSI code page;
+ * *p goes past it. The length */
+static int item_text(const BYTE **p, char *s, int cb)
 {
-    int n = wcslen_(ws) ? WideCharToMultiByte(CP_ACP, 0, ws, -1, s, cb, NULL, NULL) : 0;
-    if (n <= 0) {
-        s[0] = 0;
-        return 0;
-    }
-    s[cb - 1] = 0;
+    const WCHAR *ws = (const WCHAR *)*p;
+    int n = *ws ? WideCharToMultiByte(CP_ACP, 0, ws, -1, s, cb, NULL, NULL) : 0;
+    *p = (const BYTE *)(ws + lstrlenW(ws) + 1);
+    s[n > 0 ? cb - 1 : 0] = 0;
     return (int)strlen(s);
 }
 
@@ -551,10 +513,9 @@ static const BYTE *parse(HMENU h, const BYTE *p, int ex)
             p = (const BYTE *)(((u32)p + 3) & ~3u);
             DWORD type = *(const DWORD *)p, state = *(const DWORD *)(p + 4), id = *(const DWORD *)(p + 8);
             WORD res = *(const WORD *)(p + 12);
-            const WCHAR *ws = (const WCHAR *)(p + 14);
+            p += 14;
             char s[256];
-            int n = item_text(ws, s, sizeof s);
-            p = (const BYTE *)(ws + wcslen_(ws) + 1);
+            int n = item_text(&p, s, sizeof s);
             HMENU sub = NULL;
             if (res & 1) {
                 p = (const BYTE *)(((u32)p + 3) & ~3u) + 4;     /* dwHelpId */
@@ -574,10 +535,8 @@ static const BYTE *parse(HMENU h, const BYTE *p, int ex)
                 id = *(const WORD *)p;
                 p += 2;
             }
-            const WCHAR *ws = (const WCHAR *)p;
             char s[256];
-            int n = item_text(ws, s, sizeof s);
-            p = (const BYTE *)(ws + wcslen_(ws) + 1);
+            int n = item_text(&p, s, sizeof s);
             if (f & MF_POPUP) {
                 HMENU sub = CreatePopupMenu();
                 p = parse(sub, p, 0);
@@ -594,12 +553,8 @@ EXPORT HMENU WINAPI LoadMenuIndirectA(const MENUTEMPLATEA *t)
 {
     const WORD *w = (const WORD *)t;
     HMENU h = CreateMenu();
-    if (!h)
-        return NULL;
-    if (w[0] == 1)
-        parse(h, (const BYTE *)(w + 2) + w[1], 1);
-    else
-        parse(h, (const BYTE *)(w + 2) + w[1], 0);
+    if (h)
+        parse(h, (const BYTE *)(w + 2) + w[1], w[0] == 1);
     return h;
 }
 EXPORT HMENU WINAPI LoadMenuIndirectW(const MENUTEMPLATEW *t) { return LoadMenuIndirectA((const MENUTEMPLATEA *)t); }
@@ -674,10 +629,8 @@ static int tab_at(const char *s)
 static int two_avec(void)
 {
     static int w;
-    SIZE sz;
     if (!w)
-        w = GetTextExtentPoint32A(mdc(), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 52, &sz) ?
-            (sz.cx / 26 + 1) / 2 * 2 : 12;
+        w = letter_width(mdc()) * 2;
     return w;
 }
 
@@ -749,7 +702,6 @@ static void popup_layout(struct menu *m, int *cx, int *cy)
     *cy = imax(bottom, 4);
 }
 
-/* menu bar items: rectangles relative to the bar's top left, wrapping */
 /* what a maximized MDI child has in the frame's bar: its icon, the buttons */
 static int mdi_item(const struct mitem *it)
 {
@@ -782,6 +734,8 @@ static void draw_mdi_item(HDC dc, const struct mitem *it, const RECT *r, int pre
 
 static int temp_h;                      /* DrawMenuBarTemp: how high a row is */
 static HFONT temp_font;
+
+/* menu bar items: rectangles relative to the bar's top left, wrapping */
 static int bar_layout(struct menu *m, int width)
 {
     int row = temp_h ? temp_h : BAR_H, x = 0, y = 0, h = row;
@@ -862,6 +816,14 @@ HWND menu_owner(DWORD tid, DWORD *flags)
     return held;
 }
 
+/* no thread runs the loop */
+static inline __attribute__((always_inline)) void loop_free(void)
+{
+    in_loop = NULL;
+    held = NULL;
+    loop_pid = loop_tid = 0;
+}
+
 /* a process (tid 0) or a thread ended, perhaps in the middle of a menu:
  * its popups go with its windows, and the others can open menus again */
 PROCESS_END void menu_end(DWORD pid, DWORD tid)
@@ -869,9 +831,7 @@ PROCESS_END void menu_end(DWORD pid, DWORD tid)
     if (tid ? loop_tid != tid : loop_pid != pid)
         return;
     tk = NULL;
-    in_loop = NULL;
-    held = NULL;
-    loop_pid = loop_tid = 0;
+    loop_free();
 }
 
 /* the bar of w in screen coordinates (its bottom line included) */
@@ -880,7 +840,7 @@ static void bar_rect(struct wnd *w, RECT *r)
     int b, cap;
     frame_metrics(w, &b, &cap);
     int top = w->wr.top + b + cap;
-    rc_set(r, w->wr.left + b, top, w->wr.right - b, top + menu_bar_height(w, w->wr.right - w->wr.left - 2 * b));
+    rc_set(r, w->wr.left + b, top, w->wr.right - b, top + menu_bar_height(w, rc_w(&w->wr) - 2 * b));
 }
 
 static void draw_item_text(HDC dc, struct mitem *it, RECT *r, int sel, int bar)
@@ -926,7 +886,7 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *br)
     if (!m)
         return;
     RECT r = *br;
-    int all = bar_layout(m, r.right - r.left);
+    int all = bar_layout(m, rc_w(&r));
     if (temp_h)
         r.bottom = r.top + all;
     FillRect(dc, &r, sysbrush(COLOR_MENU));
@@ -964,7 +924,7 @@ EXPORT int WINAPI DrawMenuBarTemp(HWND h, HDC dc, LPRECT r, HMENU hm, HFONT font
     HGDIOBJ of = font ? SelectObject(mdc(), font) : NULL;
     int bk = GetBkMode(dc);
     COLORREF fg = GetTextColor(dc);
-    temp_h = r->bottom - r->top;
+    temp_h = rc_h(r);
     temp_font = font;
     measure(M(hm), h);
     w->menu = hm;
@@ -977,7 +937,7 @@ EXPORT int WINAPI DrawMenuBarTemp(HWND h, HDC dc, LPRECT r, HMENU hm, HFONT font
         SelectObject(mdc(), of);
     SetBkMode(dc, bk);
     SetTextColor(dc, fg);
-    return r->bottom - r->top;
+    return rc_h(r);
 }
 
 static void bar_repaint(struct wnd *w)
@@ -1052,8 +1012,8 @@ static void item_bitmap(HDC dc, struct mitem *it, HBITMAP pic, const RECT *r, in
         return;
     HDC m = CreateCompatibleDC(dc);
     HGDIOBJ o = SelectObject(m, pic);
-    int w = imin(bm.bmWidth, 16), h = imin(bm.bmHeight, r->bottom - r->top);
-    BitBlt(dc, b.left, b.top + (b.bottom - b.top - h) / 2, w, h, m, 0, 0, SRCCOPY);
+    int w = imin(bm.bmWidth, 16), h = imin(bm.bmHeight, rc_h(r));
+    BitBlt(dc, b.left, b.top + (rc_h(&b) - h) / 2, w, h, m, 0, 0, SRCCOPY);
     SelectObject(m, o);
     DeleteDC(m);
 }
@@ -1199,7 +1159,7 @@ static void item_screen(int lv, int i, RECT *r)
         return;
     }
     if (tk->bar && lv == 0) {
-        bar_layout(m, l->rc.right - l->rc.left);
+        bar_layout(m, rc_w(&l->rc));
         *r = m->it[i].r;
         rc_off(r, l->rc.left, l->rc.top);
         return;
@@ -1333,7 +1293,7 @@ static void open_popup(HMENU hm, int x, int y, int alt_x, int alt_y, UINT f)
     GetWindowRect(h, &now);
     l->rc = now;
     int moved = now.left != last.left || now.top != last.top,
-        sized = now.right - now.left != last.right - last.left || now.bottom - now.top != last.bottom - last.top;
+        sized = rc_w(&now) != rc_w(&last) || rc_h(&now) != rc_h(&last);
     if (kept) {
         last = now;
         ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
@@ -1381,21 +1341,22 @@ static void open_sub(int lv, int select_first)
         sub_shown(1);
         return;
     }
-    if (!m || l->sel < 0 || !sub_of(&m->it[l->sel]) || (m->it[l->sel].state & MFS_GRAYED))
+    struct mitem *it = m && l->sel >= 0 ? &m->it[l->sel] : NULL;
+    if (!it || !sub_of(it) || (it->state & MFS_GRAYED))
         return;
     close_from(lv + 1);
     RECT r;
     item_screen(lv, l->sel, &r);
-    struct wnd *kid = m->it[l->sel].bmp == HBMMENU_SYSTEM ? W((HWND)m->it[l->sel].data) : NULL;
+    it = &m->it[l->sel];                /* close_from asked the owner, who may have changed the menu */
+    struct wnd *kid = it->bmp == HBMMENU_SYSTEM ? W((HWND)it->data) : NULL;
     if (kid)                            /* the system menu of a maximized MDI child */
-        sys_states(kid, m->it[l->sel].sub);
-    if (tk->bar && lv == 0)
-        open_popup(m->it[l->sel].sub, GetSystemMetrics(SM_MENUDROPALIGNMENT) ? r.right : r.left, r.bottom, scr_w, r.top,
-                   GetSystemMetrics(SM_MENUDROPALIGNMENT) ? TPM_RIGHTALIGN : 0);
-    else
-        open_popup(m->it[l->sel].sub, l->rc.right - 3, r.top - 3, l->rc.left + 3, r.bottom + 3, 0);
-    if (tk->bar && lv == 0)
+        sys_states(kid, it->sub);
+    if (tk->bar && lv == 0) {
+        int right = GetSystemMetrics(SM_MENUDROPALIGNMENT);
+        open_popup(it->sub, right ? r.right : r.left, r.bottom, scr_w, r.top, right ? TPM_RIGHTALIGN : 0);
         bar_repaint(tk->owner);
+    } else
+        open_popup(it->sub, l->rc.right - 3, r.top - 3, l->rc.left + 3, r.bottom + 3, 0);
     if (select_first && tk->n == lv + 2)
         select_in(lv + 1, 0);
     sub_shown(lv + 1);
@@ -1498,6 +1459,13 @@ static int hit(int x, int y, int *item)
     return -1;
 }
 
+/* the menu is to end and nothing was chosen */
+static void cancel(void)
+{
+    tk->done = 1;
+    tk->result = 0;
+}
+
 static void on_mouse(UINT msg, int x, int y)
 {
     if (msg == WM_MOUSEMOVE && x == tk->at.x && y == tk->at.y)
@@ -1508,10 +1476,9 @@ static void on_mouse(UINT msg, int x, int y)
     int down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
     int up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
     if (lv < 0) {
-        if (down) {
-            tk->done = 1;
-            tk->result = 0;
-        } else if (tk->n > 0 && !(tk->bar && tk->n == 1)) {
+        if (down)
+            cancel();
+        else if (tk->n > 0 && !(tk->bar && tk->n == 1)) {
             struct level *t = &tk->l[tk->n - 1];
             struct menu *m = M(t->m);
             if (t->sel >= 0 && m && !sub_of(&m->it[t->sel]))
@@ -1525,8 +1492,7 @@ static void on_mouse(UINT msg, int x, int y)
         if (item < 0)
             return;
         if (down && tk->l[0].sel == item && tk->n > 1) {
-            tk->done = 1;                   /* a click on the open item closes */
-            tk->result = 0;
+            cancel();                   /* a click on the open item closes */
             return;
         }
         if (tk->l[0].sel != item || tk->sys || (down && tk->n == 1)) {
@@ -1578,8 +1544,6 @@ static int mnemonic(struct menu *m, int c)
     return -1;
 }
 
-static void open_sub(int lv, int select_first);
-
 /* a letter in the menu of level lv: an item has it, or the owner says what
  * it is for (WM_MENUCHAR). 0: neither */
 static int letter(int lv, int c)
@@ -1593,8 +1557,7 @@ static int letter(int lv, int c)
         DWORD a = W(tk->owner->h) ? (DWORD)SendMessageA(tk->owner->h, WM_MENUCHAR,
             MAKEWPARAM(c, (tk->bar && lv == 0 ? 0 : MF_POPUP) | (tk->sys ? MF_SYSMENU : 0)), (LPARAM)(l->m ? l->m : tk->sysm)) : 0;
         if (HIWORD(a) == MNC_CLOSE) {
-            tk->done = 1;
-            tk->result = 0;
+            cancel();
             return 1;
         }
         m = M(l->m);
@@ -1624,8 +1587,7 @@ static void on_key(UINT msg, int k)
     struct menu *m = M(l->m);
     int on_bar = tk->bar && top == 0;
     if (!m && !(on_bar && tk->sys)) {   /* destroyed while it is shown */
-        tk->done = 1;
-        tk->result = 0;
+        cancel();
         return;
     }
     if (msg == WM_CHAR || msg == WM_SYSCHAR) {
@@ -1643,10 +1605,9 @@ static void on_key(UINT msg, int k)
             help_send(tk->owner->h, HELPINFO_MENUITEM, (int)GetMenuItemID(l->m, l->sel), l->m);
         return;
     case VK_ESCAPE:
-        if (on_bar || (!tk->bar && tk->n == 1)) {
-            tk->done = 1;
-            tk->result = 0;
-        } else {
+        if (on_bar || (!tk->bar && tk->n == 1))
+            cancel();
+        else {
             close_from(top);
             notify_select(top - 1);
             if (tk->bar && tk->n == 1) {
@@ -1657,8 +1618,7 @@ static void on_key(UINT msg, int k)
         return;
     case VK_MENU: case VK_F10:
         alt_alone = alt_released = f10_down = 0;    /* and letting it go opens nothing */
-        tk->done = 1;
-        tk->result = 0;
+        cancel();
         return;
     case VK_UP: case VK_DOWN:
         if (on_bar) {
@@ -1753,9 +1713,7 @@ static void finish(void)
         if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
             SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
     }
-    in_loop = NULL;
-    held = NULL;
-    loop_pid = loop_tid = 0;
+    loop_free();
 }
 
 /* the loop, with a popup at x, y, or with the bar: start is the item, SYS
@@ -1809,12 +1767,10 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     if (!W(oh)) {                       /* a popup opened now could get its handle */
         capture_w = NULL;
         holds = 0;
-        held = NULL;
         if (W(t.first))
             DestroyWindow(t.first);
         tk = NULL;
-        in_loop = NULL;
-        loop_pid = loop_tid = 0;
+        loop_free();
         return 0;
     }
     if (t.done) {
@@ -1934,10 +1890,8 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
 EXPORT BOOL WINAPI TrackPopupMenuEx(HMENU h, UINT f, int x, int y, HWND hw, LPTPMPARAMS p)
 {
     struct wnd *w = W(hw);
-    if (!w || !M(h)) {
-        SetLastError(w ? ERROR_INVALID_MENU_HANDLE : ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w || !M(h))
+        return fail(w ? ERROR_INVALID_MENU_HANDLE : ERROR_INVALID_WINDOW_HANDLE);
     if (tk)
         return FALSE;
     UINT id = track(w, h, 0, -1, 0, 0, x, y, f);
@@ -1955,8 +1909,7 @@ EXPORT BOOL WINAPI TrackPopupMenu(HMENU h, UINT f, int x, int y, int r, HWND hw,
 EXPORT BOOL WINAPI EndMenu(void)
 {
     if (tk) {
-        tk->done = 1;
-        tk->result = 0;
+        cancel();
         if (tk->idle && loop_tid == GetCurrentThreadId())
             finish();
     }
@@ -1985,7 +1938,7 @@ EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m)
         return FALSE;
     w->menu = m;
     w->parts = 2;
-    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    set_state(h, SWP_FRAMECHANGED);
     return TRUE;
 }
 
@@ -2044,7 +1997,7 @@ EXPORT BOOL WINAPI DrawMenuBar(HWND h)
         return FALSE;
     if (ISCHILD(w))                 /* no menu bar there */
         return TRUE;
-    SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    set_state(h, SWP_FRAMECHANGED);
     return TRUE;
 }
 
@@ -2057,7 +2010,7 @@ EXPORT BOOL WINAPI GetMenuItemRect(HWND h, HMENU hm, UINT i, RECT *r)
     if (w && w->menu == hm && has_bar(w)) {
         RECT br;
         bar_rect(w, &br);
-        bar_layout(m, br.right - br.left);
+        bar_layout(m, rc_w(&br));
         *r = m->it[i].r;
         rc_off(r, br.left, br.top);
         return TRUE;
@@ -2076,14 +2029,10 @@ EXPORT BOOL WINAPI GetMenuItemRect(HWND h, HMENU hm, UINT i, RECT *r)
 EXPORT BOOL WINAPI GetMenuBarInfo(HWND h, LONG obj, LONG item, PMENUBARINFO bi)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    if (!bi || bi->cbSize != sizeof *bi) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
+    if (!bi || bi->cbSize != sizeof *bi)
+        return fail(ERROR_INVALID_PARAMETER);
     HMENU hm = NULL;
     int lv = -1, focus = 0;             /* the level that shows it, if one does */
     if (obj == OBJID_MENU) {
@@ -2132,7 +2081,6 @@ EXPORT int WINAPI MenuItemFromPoint(HWND h, HMENU hm, POINT p)
     return -1;
 }
 
-/* the system menu: one per window, made on first use */
 /* the window's own system menu has no Close, or a greyed one: its close
  * box is greyed and does nothing */
 int sysmenu_no_close(HWND h)
@@ -2141,6 +2089,7 @@ int sysmenu_no_close(HWND h)
     return w && w->sysmenu && (GetMenuState(w->sysmenu, SC_CLOSE, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) != 0;
 }
 
+/* the system menu: one per window, made on first use */
 EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
 {
     struct wnd *w = W(h);
@@ -2204,8 +2153,7 @@ void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp)
             PostMessageA(h, WM_SYSCOMMAND, id, 0);
         return;
     }
-    while (ISCHILD(w))
-        w = w->parent;
+    w = root_of(w);
     if ((wp & 0xFFF0) == SC_MOUSEMENU) {
         if (!has_bar(w))
             return;
@@ -2255,4 +2203,18 @@ EXPORT BOOL WINAPI ExitWindowsEx(UINT f, DWORD reserved)
     }
     ExitProcess(0);
     return TRUE;
+}
+
+/* ------------------------------------------- ChangeMenu (Windows 3.0) */
+EXPORT BOOL WINAPI ChangeMenuA(HMENU m, UINT cmd, LPCSTR item, UINT cmdins, UINT f)
+{
+    if (f & MF_APPEND)
+        return AppendMenuA(m, f & ~MF_APPEND, cmdins, item);
+    if (f & MF_DELETE)
+        return DeleteMenu(m, cmd, f & ~MF_DELETE);
+    if (f & MF_CHANGE)
+        return ModifyMenuA(m, cmd, f & ~MF_CHANGE, cmdins, item);
+    if (f & MF_REMOVE)
+        return RemoveMenu(m, f & MF_BYPOSITION ? cmd : cmdins, f & ~MF_REMOVE);
+    return InsertMenuA(m, cmd, f, cmdins, item);
 }

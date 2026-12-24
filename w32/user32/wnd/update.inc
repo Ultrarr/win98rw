@@ -83,10 +83,10 @@ void upd_window_gone(struct wnd *w)
 static int rl_covers(const struct rl *l, const RECT *all)
 {
     RECT x;
-    int left = (all->right - all->left) * (all->bottom - all->top);
+    int left = rc_w(all) * rc_h(all);
     for (int i = 0; i < l->n; i++)
         if (rc_and(&x, all, &l->r[i]))
-            left -= (x.right - x.left) * (x.bottom - x.top);
+            left -= rc_w(&x) * rc_h(&x);
     return left <= 0;
 }
 
@@ -115,10 +115,10 @@ static void __attribute__((noinline)) upd_loosen(const struct wnd *w, struct rl 
             int gap, size;
             if (a->top == b->top && a->bottom == b->bottom) {
                 gap = a->left < b->left ? b->left - a->right : a->left - b->right;
-                size = a->right - a->left < b->right - b->left ? a->right - a->left : b->right - b->left;
+                size = rc_w(a) < rc_w(b) ? rc_w(a) : rc_w(b);
             } else if (a->left == b->left && a->right == b->right) {
                 gap = a->top < b->top ? b->top - a->bottom : a->top - b->bottom;
-                size = a->bottom - a->top < b->bottom - b->top ? a->bottom - a->top : b->bottom - b->top;
+                size = rc_h(a) < rc_h(b) ? rc_h(a) : rc_h(b);
             } else
                 continue;
             if (gap >= size)

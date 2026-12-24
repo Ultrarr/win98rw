@@ -1548,6 +1548,18 @@ get at least a quarter of the time. It is left out on a CPU without CPUID's DE b
 Check 158: a thread that sleeps 10 ms ten times next to two computing ones needs at most 350 ms, 200 as a rule. Before
 [threads that slept went first](../BENCH.md#sleeping-next-to-busy-programs) it was 400.
 
+### Answers to signals
+
+`make CPU=486 B=build images build/SIGNALS.EXE`, then `PROBE=SIGNALS scripts/wndgap.sh`, about 25 s.
+In [SIGNALS](../../tools/diskbg/signals.c) a busy thread computes and signals now and then: events, semaphores, mutexes, messages, `ResumeThread`,
+critical sections, APCs. Each line gives a kind of signal, the priority of the waiting thread against the busy one and its process (`same`, `other`), then
+the time until it ran in tenths of a ms (`avg`, `min`, `max`), how many of the 12 answers came before the signalling call returned
+(`before`) and how many did not come in 2 s (`lost`). `burn` is how long the waiting thread computes after each signal, in ms. The `share` lines
+divide the CPU between the two, `flood` posts 300 messages, `order` lets four threads A to D wait for one object. Require `done`, `lost=0` for priorities from 0 up,
+`before=12` or nearly, and `ABCD` for four signals to equal threads. It also runs from StartUp on Windows 98 SE. [Results](../BENCH.md#answering-a-busy-program).
+
+W32TEST check 159 is the short form: of ten signals of a busy thread the waiting one must answer at least seven within 5 ms. Main answered about a quarter.
+
 ### Pauses in drawing
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
@@ -1892,7 +1904,7 @@ Speed: `make CPU=486 B=build images build/SAVETIME.EXE`, then `PROBE=SAVETIME sc
 GUITEST check 273 ([mdi.c](../../tests/guitest/mdi.c), alone `make build/MDITEST.EXE`) makes, activates, maximizes, arranges,
 scrolls and destroys the children of an MDI client. After each step it records the messages of frame, client and children and what
 is left: places, order, styles, IDs, titles, the menu bar, the window menu and the scroll bars. Its seven checksums are of
-Windows 98 SE. The code is `mdi.c`, with the menu bar's part in `menu.c` and the arranging in `misc98.c`.
+Windows 98 SE. The code is `mdi.c`, with the menu bar's part in `menu.c` and the arranging in `arrange.c`.
 
 A new child:
 

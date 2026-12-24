@@ -22,24 +22,17 @@ static DWORD fail(DWORD e)
 
 /* A drive letter ("C:", "c:\...") is local: not connected. Anything
  * else (a UNC name, a device) would need a network. */
-static DWORD local_or_none(const char *dev)
+static DWORD drive_or_none(int letter, int colon)
 {
-    if (dev && ((dev[0] | 0x20) >= 'a' && (dev[0] | 0x20) <= 'z') && dev[1] == ':')
-        return fail(ERROR_NOT_CONNECTED);
-    return fail(ERROR_NO_NETWORK);
+    letter |= 0x20;
+    return fail(letter >= 'a' && letter <= 'z' && colon == ':' ? ERROR_NOT_CONNECTED : ERROR_NO_NETWORK);
 }
+#define LOCAL_OR_NONE(dev) ((dev) && *(dev) ? drive_or_none((dev)[0], (dev)[1]) : fail(ERROR_NO_NETWORK))
 
-static DWORD local_or_none_w(const WCHAR *dev)
-{
-    if (dev && ((dev[0] | 0x20) >= 'a' && (dev[0] | 0x20) <= 'z') && dev[1] == ':')
-        return fail(ERROR_NOT_CONNECTED);
-    return fail(ERROR_NO_NETWORK);
-}
-
-EXPORT DWORD WINAPI WNetGetConnectionA(LPCSTR dev, LPSTR name, LPDWORD len) { return local_or_none(dev); }
-EXPORT DWORD WINAPI WNetGetConnectionW(LPCWSTR dev, LPWSTR name, LPDWORD len) { return local_or_none_w(dev); }
-EXPORT DWORD WINAPI WNetGetUniversalNameA(LPCSTR path, DWORD level, LPVOID buf, LPDWORD len) { return local_or_none(path); }
-EXPORT DWORD WINAPI WNetGetUniversalNameW(LPCWSTR path, DWORD level, LPVOID buf, LPDWORD len) { return local_or_none_w(path); }
+EXPORT DWORD WINAPI WNetGetConnectionA(LPCSTR dev, LPSTR name, LPDWORD len) { return LOCAL_OR_NONE(dev); }
+EXPORT DWORD WINAPI WNetGetConnectionW(LPCWSTR dev, LPWSTR name, LPDWORD len) { return LOCAL_OR_NONE(dev); }
+EXPORT DWORD WINAPI WNetGetUniversalNameA(LPCSTR path, DWORD level, LPVOID buf, LPDWORD len) { return LOCAL_OR_NONE(path); }
+EXPORT DWORD WINAPI WNetGetUniversalNameW(LPCWSTR path, DWORD level, LPVOID buf, LPDWORD len) { return LOCAL_OR_NONE(path); }
 
 EXPORT DWORD WINAPI WNetOpenEnumA(DWORD scope, DWORD type, DWORD usage, LPNETRESOURCEA nr, LPHANDLE h)
 {
@@ -62,8 +55,8 @@ EXPORT DWORD WINAPI WNetAddConnection2A(LPNETRESOURCEA nr, LPCSTR pw, LPCSTR use
 EXPORT DWORD WINAPI WNetAddConnection3A(HWND w, LPNETRESOURCEA nr, LPCSTR pw, LPCSTR user, DWORD flags) { return fail(ERROR_NO_NETWORK); }
 EXPORT DWORD WINAPI WNetUseConnectionA(HWND w, LPNETRESOURCEA nr, LPCSTR pw, LPCSTR user, DWORD flags,
                                        LPSTR acc, LPDWORD len, LPDWORD res) { return fail(ERROR_NO_NETWORK); }
-EXPORT DWORD WINAPI WNetCancelConnectionA(LPCSTR name, BOOL force) { return local_or_none(name); }
-EXPORT DWORD WINAPI WNetCancelConnection2A(LPCSTR name, DWORD flags, BOOL force) { return local_or_none(name); }
+EXPORT DWORD WINAPI WNetCancelConnectionA(LPCSTR name, BOOL force) { return LOCAL_OR_NONE(name); }
+EXPORT DWORD WINAPI WNetCancelConnection2A(LPCSTR name, DWORD flags, BOOL force) { return LOCAL_OR_NONE(name); }
 EXPORT DWORD WINAPI WNetConnectionDialog(HWND w, DWORD type) { return fail(ERROR_NO_NETWORK); }
 EXPORT DWORD WINAPI WNetDisconnectDialog(HWND w, DWORD type) { return fail(ERROR_NO_NETWORK); }
 EXPORT DWORD WINAPI WNetConnectionDialog1A(LPCONNECTDLGSTRUCTA s) { return fail(ERROR_NO_NETWORK); }

@@ -22,10 +22,7 @@
  * MMSYSTEM is built in and the kernel does the power management */
 static int built_in(const char *file)
 {
-    const char *base = file;
-    for (const char *p = file; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            base = p + 1;
+    const char *base = path_base(file);
     return !lstrcmpiA(base, "mmsystem.dll") || !lstrcmpiA(base, "power.drv");
 }
 
@@ -119,7 +116,6 @@ static u32 serve(u32 op, struct msgsrv_req *q, u32 *lin)
 /* serves until the desktop ends; 1 if it cannot (another one does) */
 EXPORT int WINAPI W16_MessageServer(void)
 {
-    extern int w16_host_init(void);
     static struct msgsrv_req q;
     HMODULE k32 = GetModuleHandleA("KERNEL32.DLL");
     DWORD (WINAPI *wait)(DWORD) = (DWORD (WINAPI *)(DWORD))(void *)GetProcAddress(k32, "W98RW_WaitMsgSrv");

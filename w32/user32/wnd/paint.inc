@@ -202,8 +202,7 @@ static BOOL WINAPI in_foreground(HWND h)
     struct wnd *w = W(h);
     if (!w || !active_w)
         return TRUE;
-    while (ISCHILD(w) && w->parent)
-        w = w->parent;
+    w = root_of(w);
     return w == active_w || w == desktop;
 }
 
@@ -256,59 +255,41 @@ struct wnd *paint_pending(struct wnd *from)
     return pending_in(from ? from : desktop, MET());
 }
 
-static void inv_window(HWND h, struct wnd *w, const RECT *r, HRGN rgn, int f)
+static BOOL inv_window(HWND h, const RECT *r, HRGN rgn, int f)
 {
+    struct wnd *w = W(h);
     struct rl l;
-    if (visible_chain(w) && inv_region(w, r, rgn, 0, &l))
+    if (w && visible_chain(w) && inv_region(w, r, rgn, 0, &l))
         inv_in(w, &l, f);
+    return w != NULL;
 }
 
 EXPORT BOOL WINAPI InvalidateRect(HWND h, const RECT *r, BOOL erase)
 {
     if (!h)                             /* all of the screen, whatever r says, and it is erased at once */
-        return RedrawWindow(NULL, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASENOW);
-    struct wnd *w = W(h);
-    if (!w)
-        return FALSE;
-    inv_window(h, w, r, NULL, erase ? INV_ERASE : 0);
-    return TRUE;
+        return RedrawWindow(NULL, NULL, NULL, RDW_WHOLE | RDW_ERASENOW);
+    return inv_window(h, r, NULL, erase ? INV_ERASE : 0);
 }
 
 EXPORT BOOL WINAPI InvalidateRgn(HWND h, HRGN rgn, BOOL erase)
 {
-    struct wnd *w = W(h);
-    if (!w)
-        return FALSE;
-    inv_window(h, w, NULL, rgn, erase ? INV_ERASE : 0);
-    return TRUE;
+    return inv_window(h, NULL, rgn, erase ? INV_ERASE : 0);
 }
 
-static void val_window(struct wnd *w, const RECT *r, HRGN rgn, int f)
+static BOOL val_window(struct wnd *w, const RECT *r, HRGN rgn, int f)
 {
     struct rl l;
+    if (!w)
+        return FALSE;
     if (!r && !rgn)
         validate(w, NULL, f, 1);
     else if (inv_region(w, r, rgn, 0, &l))
         validate(w, &l, f, 1);
-}
-
-EXPORT BOOL WINAPI ValidateRect(HWND h, const RECT *r)
-{
-    struct wnd *w = W(h);
-    if (!w)
-        return FALSE;
-    val_window(w, r, NULL, 0);
     return TRUE;
 }
 
-EXPORT BOOL WINAPI ValidateRgn(HWND h, HRGN rgn)
-{
-    struct wnd *w = W(h);
-    if (!w)
-        return FALSE;
-    val_window(w, NULL, rgn, 0);
-    return TRUE;
-}
+EXPORT BOOL WINAPI ValidateRect(HWND h, const RECT *r) { return val_window(W(h), r, NULL, 0); }
+EXPORT BOOL WINAPI ValidateRgn(HWND h, HRGN rgn) { return val_window(W(h), NULL, rgn, 0); }
 
 static void erase_now(struct wnd *w, int all);
 
@@ -408,7 +389,7 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
     RECT all;
-    rc_set(&all, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    rc_set(&all, 0, 0, rc_w(&w->cr), rc_h(&w->cr));
     if (GetClipBox(dc, &ps->rcPaint) == NULLREGION || !rc_and(&ps->rcPaint, &ps->rcPaint, &all))
         rc_set(&ps->rcPaint, 0, 0, 0, 0);
     else if (erase)
@@ -641,7 +622,7 @@ static void move_pixels(const struct rl *to, int dx, int dy, struct wnd *w)
     HDC dc = gdi_screen_dc(desktop->h);
     gdi_set_vis(dc, 0, 0, to->r, to->n);
     gdi_cursor(mouse_x, mouse_y, 0);
-    BitBlt(dc, b.left, b.top, b.right - b.left, b.bottom - b.top, dc, b.left - dx, b.top - dy, SRCCOPY);
+    BitBlt(dc, b.left, b.top, rc_w(&b), rc_h(&b), dc, b.left - dx, b.top - dy, SRCCOPY);
     DeleteDC(dc);
     if (caret)
         caret_back();
@@ -668,7 +649,7 @@ EXPORT BOOL WINAPI LockWindowUpdate(HWND h)
     HWND was = locked_wnd;
     locked_wnd = NULL;
     if (was)
-        RedrawWindow(was, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        RedrawWindow(was, NULL, NULL, RDW_WHOLE);
     return TRUE;
 }
 
@@ -682,10 +663,21 @@ static void children_moved(struct wnd *w, const RECT *from, int dx, int dy)
         next = c->next ? c->next->h : NULL;
         rc_off(&r, -dx, -dy);
         if (!from || rc_meet(&r, from))
-            SendMessageA(c->h, WM_MOVE, 0, MAKELPARAM(c->cr.left - w->cr.left, c->cr.top - w->cr.top));
+            send_place(c);
         if (W(h) != w)
             return;
     }
+}
+
+/* r stays inside by, which has w's client coordinates (NULL: no limit) */
+static void cut_to(RECT *r, const RECT *by, const struct wnd *w)
+{
+    if (!by)
+        return;
+    RECT x = *by;
+    rc_off(&x, w->cr.left, w->cr.top);
+    if (!rc_and(r, r, &x))
+        rc_set(r, 0, 0, 0, 0);
 }
 
 /* The rules of ScrollDC below with the window's region: what gets no
@@ -697,20 +689,10 @@ EXPORT_TURN int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll
     struct wnd *w = W(h);
     if (!w)
         return ERROR;
-    RECT from = w->cr, lim = w->cr, to, x;
-    if (clip) {
-        x = *clip;
-        rc_off(&x, w->cr.left, w->cr.top);
-        if (!rc_and(&lim, &lim, &x))
-            rc_set(&lim, 0, 0, 0, 0);
-    }
+    RECT from, lim = w->cr, to;
+    cut_to(&lim, clip, w);
     from = lim;
-    if (scroll) {
-        x = *scroll;
-        rc_off(&x, w->cr.left, w->cr.top);
-        if (!rc_and(&from, &from, &x))
-            rc_set(&from, 0, 0, 0, 0);
-    }
+    cut_to(&from, scroll, w);
     to = from;
     rc_off(&to, dx, dy);
     if (!rc_and(&to, &to, &lim))
@@ -854,7 +836,7 @@ EXPORT_TURN BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *r, const RE
         int saved = kind == SIMPLEREGION ? 0 : SaveDC(dc);
         if (saved)
             ExtSelectClipRgn(dc, got, RGN_AND);
-        BitBlt(dc, to.left, to.top, to.right - to.left, to.bottom - to.top, dc, to.left - dx, to.top - dy, SRCCOPY);
+        BitBlt(dc, to.left, to.top, rc_w(&to), rc_h(&to), dc, to.left - dx, to.top - dy, SRCCOPY);
         if (saved)
             RestoreDC(dc, saved);
     }

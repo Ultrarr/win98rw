@@ -23,6 +23,7 @@
 #define _OLE32_
 #include "../lib/mini.h"
 #include <objbase.h>
+#include "../lib/guidstr.h"
 #include "../lib/ahead.h"
 
 typedef HRESULT (WINAPI *getco_t)(REFCLSID, REFIID, void **);
@@ -108,6 +109,13 @@ EXPORT HRESULT WINAPI OleInitialize(LPVOID r) { return CoInitializeEx(r, COINIT_
 
 static void free_unused(int all);
 
+static void revoke(struct reg *r)
+{
+    IUnknown *o = r->obj;
+    r->obj = NULL;
+    IUnknown_Release(o);
+}
+
 EXPORT void WINAPI CoUninitialize(void)
 {
     DWORD tid = GetCurrentThreadId(), pid = GetCurrentProcessId();
@@ -117,11 +125,8 @@ EXPORT void WINAPI CoUninitialize(void)
     a->tid = a->pid = 0;
     /* the class objects this thread registered are revoked */
     for (int i = 0; i < MAX_REGS; i++)
-        if (regs[i].obj && regs[i].pid == pid && regs[i].tid == tid) {
-            IUnknown *o = regs[i].obj;
-            regs[i].obj = NULL;
-            IUnknown_Release(o);
-        }
+        if (regs[i].obj && regs[i].pid == pid && regs[i].tid == tid)
+            revoke(&regs[i]);
     /* Our choice: when the last thread leaves COM, only the servers that
      * say they can be unloaded are freed. Windows 98 frees all of them,
      * which breaks programs that still hold an object. */
@@ -135,11 +140,8 @@ EXPORT void WINAPI OleUninitialize(void) { CoUninitialize(); }
 
 static void guid_key(char *out, const char *pre, REFGUID g, const char *post)
 {
-    WCHAR w[40];
-    StringFromGUID2(g, w, 40);
-    char s[40];
-    for (int i = 0; i < 39; i++)
-        s[i] = (char)w[i];
+    char s[39];
+    guid_str(g, s);
     snprintf_(out, 200, "%s%s%s", pre, s, post);
 }
 
@@ -159,6 +161,20 @@ static LONG read_default(const char *sub, char *out, DWORD size)
         return ERROR_INVALID_DATA;
     out[n < size ? n : size - 1] = 0;
     return out[0] ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+
+/* the class whose string is the default value of HKCR\\sub */
+static HRESULT read_clsid(const char *sub, CLSID *c)
+{
+    char s[64];
+    WCHAR w[64];
+    if (read_default(sub, s, sizeof s) != ERROR_SUCCESS)
+        return REGDB_E_CLASSNOTREG;
+    int i = 0;
+    do
+        w[i] = (u8)s[i];
+    while (s[i++]);
+    return CLSIDFromString(w, c);
 }
 
 static struct dll *dll_of(HMODULE h, DWORD pid)
@@ -259,10 +275,8 @@ EXPORT HRESULT WINAPI CoGetClassObject(REFCLSID c, DWORD ctx, LPVOID info, REFII
     if (r) {
         IUnknown *o = r->obj;
         IUnknown_AddRef(o);
-        if (r->flags == REGCLS_SINGLEUSE) {     /* used once, then gone */
-            r->obj = NULL;
-            IUnknown_Release(o);
-        }
+        if (r->flags == REGCLS_SINGLEUSE)       /* used once, then gone */
+            revoke(r);
         HRESULT hr = IUnknown_QueryInterface(o, riid, out);
         IUnknown_Release(o);
         return hr;
@@ -290,17 +304,10 @@ EXPORT HRESULT WINAPI CoGetTreatAsClass(REFCLSID c, LPCLSID out)
     if (!c || !out)
         return E_INVALIDARG;
     *out = *c;
-    char key[200], s[64];
+    char key[200];
     guid_key(key, "CLSID\\", c, "\\TreatAs");
-    if (read_default(key, s, sizeof s) != ERROR_SUCCESS)
-        return S_FALSE;
-    WCHAR w[64];
-    int i = 0;
-    for (; s[i] && i < 63; i++)
-        w[i] = (u8)s[i];
-    w[i] = 0;
     CLSID t;
-    if (FAILED(CLSIDFromString(w, &t)))
+    if (FAILED(read_clsid(key, &t)))
         return S_FALSE;
     *out = t;
     return S_OK;
@@ -315,7 +322,7 @@ EXPORT HRESULT WINAPI CoTreatAsClass(REFCLSID old, REFCLSID nw)
         return REGDB_E_CLASSNOTREG;
     LONG e;
     if (!nw || IsEqualGUID(old, nw) || IsEqualGUID(nw, &CLSID_NULL)) {
-        e = RegDeleteKeyA(k, "TreatAs");
+        RegDeleteKeyA(k, "TreatAs");
         e = ERROR_SUCCESS;
     } else {
         char s[200];
@@ -415,9 +422,7 @@ EXPORT HRESULT WINAPI CoRevokeClassObject(DWORD cookie)
     DWORD pid = GetCurrentProcessId();
     for (int i = 0; i < MAX_REGS; i++)
         if (regs[i].obj && regs[i].pid == pid && regs[i].cookie == cookie) {
-            IUnknown *o = regs[i].obj;
-            regs[i].obj = NULL;
-            IUnknown_Release(o);
+            revoke(&regs[i]);
             return S_OK;
         }
     return CO_E_OBJNOTREG;
@@ -478,18 +483,11 @@ EXPORT HRESULT WINAPI CLSIDFromProgID(LPCOLESTR prog, LPCLSID c)
     if (!prog || !c)
         return E_INVALIDARG;
     *c = CLSID_NULL;
-    char a[300], key[320], s[64];
+    char a[300], key[320];
     if (!WideCharToMultiByte(CP_ACP, 0, prog, -1, a, 256, NULL, NULL))
         return CO_E_CLASSSTRING;
     snprintf_(key, sizeof key, "%s\\CLSID", a);
-    if (read_default(key, s, sizeof s) != ERROR_SUCCESS)
-        return CO_E_CLASSSTRING;
-    WCHAR w[64];
-    int i = 0;
-    for (; s[i] && i < 63; i++)
-        w[i] = (u8)s[i];
-    w[i] = 0;
-    return CLSIDFromString(w, c) == S_OK ? S_OK : CO_E_CLASSSTRING;
+    return read_clsid(key, c) == S_OK ? S_OK : CO_E_CLASSSTRING;
 }
 
 EXPORT HRESULT WINAPI CLSIDFromProgIDEx(LPCOLESTR prog, LPCLSID c) { return CLSIDFromProgID(prog, c); }

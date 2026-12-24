@@ -16,7 +16,7 @@ static void caption_buttons(struct wnd *w, struct caps *c)
 {
     int b = border_w(w), small = (w->exstyle & WS_EX_TOOLWINDOW) != 0;
     int bw = GetSystemMetrics(small ? SM_CXSMSIZE : SM_CXSIZE) - 2, bh = GetSystemMetrics(small ? SM_CYSMSIZE : SM_CYSIZE) - 4;
-    int right = w->wr.right - w->wr.left - b - 2, top = b + 2;
+    int right = rc_w(&w->wr) - b - 2, top = b + 2;
     rc_set(&c->close, right - bw, top, right, top + bh);
     rc_set(&c->max, 0, 0, 0, 0);
     c->min = c->help = c->max;
@@ -76,7 +76,7 @@ void title_button(HDC dc, const RECT *r, int kind, int works, int down)
     RECT f = *r;
     if (down) {
         FillRect(dc, &f, sysbrush(COLOR_BTNFACE));
-        int W_ = f.right - f.left, H_ = f.bottom - f.top;
+        int W_ = rc_w(&f), H_ = rc_h(&f);
         dot(dc, f.left, f.bottom - 1, W_, 1, sysbrush(COLOR_BTNHIGHLIGHT));
         dot(dc, f.right - 1, f.top, 1, H_, sysbrush(COLOR_BTNHIGHLIGHT));
         dot(dc, f.left, f.top, W_ - 1, 1, sysbrush(COLOR_3DDKSHADOW));
@@ -91,7 +91,7 @@ void title_button(HDC dc, const RECT *r, int kind, int works, int down)
     }
     /* one on the other: five calls of GDI32, not the nine of a face and its
      * edges; a window has up to four of these buttons */
-    int cx = f.right - f.left, cy = f.bottom - f.top;
+    int cx = rc_w(&f), cy = rc_h(&f);
     dot(dc, f.left, f.top, cx, cy, sysbrush(COLOR_3DDKSHADOW));
     dot(dc, f.left, f.top, cx - 1, cy - 1, sysbrush(COLOR_BTNHIGHLIGHT));
     dot(dc, f.left + 1, f.top + 1, cx - 2, cy - 2, sysbrush(COLOR_BTNSHADOW));
@@ -132,7 +132,7 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
     rc_off(&c, -w->wr.left, -w->wr.top);
     ExcludeClipRect(dc, c.left, c.top, c.right, c.bottom);
     RECT r;
-    rc_set(&r, 0, 0, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top);
+    rc_set(&r, 0, 0, rc_w(&w->wr), rc_h(&w->wr));
     int b = border_w(w);
     int raised = w->iconic || (w->exstyle & WS_EX_WINDOWEDGE);
     int whole = as == CAP_AS_IS;
@@ -166,12 +166,12 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
             FillRect(dc, &cap, ground);
         } else {                        /* around the buttons: they stay as they are */
             int left = buttons_left(&bt);
-            dot(dc, cap.left, cap.top, left - cap.left, cap.bottom - cap.top, ground);
+            dot(dc, cap.left, cap.top, left - cap.left, rc_h(&cap), ground);
             dot(dc, left, cap.top, cap.right - left, cl.top - cap.top, ground);
             dot(dc, left, cl.bottom, cap.right - left, cap.bottom - cl.bottom, ground);
-            dot(dc, cl.right, cl.top, cap.right - cl.right, cl.bottom - cl.top, ground);
+            dot(dc, cl.right, cl.top, cap.right - cl.right, rc_h(&cl), ground);
             if (left < cl.left)
-                dot(dc, cl.left - 2, cl.top, 2, cl.bottom - cl.top, ground);
+                dot(dc, cl.left - 2, cl.top, 2, rc_h(&cl), ground);
         }
         if (whole) {
             RECT line = cap;
@@ -187,7 +187,7 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
         if (ic) {
             RECT ir;
             caption_icon_rect(w, &ir);
-            DrawIconEx(dc, ir.left, ir.top, ic, ir.right - ir.left, ir.bottom - ir.top, 0, NULL, DI_NORMAL);
+            DrawIconEx(dc, ir.left, ir.top, ic, rc_w(&ir), rc_h(&ir), 0, NULL, DI_NORMAL);
             tr.left = ir.right + 2;
         }
         tr.right = (w->style & WS_SYSMENU) ? buttons_left(&bt) - 2 : cap.right;
@@ -208,12 +208,12 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
         DeleteDC(dc);
         return;
     }
-    int mh = menu_bar_height(w, r.right - r.left);
+    int mh = menu_bar_height(w, rc_w(&r));
     if (mh) {
         RECT mb = r;
         mb.bottom = mb.top + mh - 1;
         menu_bar_draw(w, dc, &mb);
-        dot(dc, mb.left, mb.bottom, mb.right - mb.left, 1, sysbrush(COLOR_BTNFACE));    /* the line below it */
+        dot(dc, mb.left, mb.bottom, rc_w(&mb), 1, sysbrush(COLOR_BTNFACE));    /* the line below it */
         r.top += mh;
     }
     if (w->exstyle & WS_EX_CLIENTEDGE) {
@@ -270,7 +270,7 @@ int hit_test(struct wnd *w, int x, int y)
     if (PtInRect(&w->cr, p))
         return HTCLIENT;
     int lx = x - w->wr.left, ly = y - w->wr.top, b = border_w(w);
-    int W_ = w->wr.right - w->wr.left, H_ = w->wr.bottom - w->wr.top;
+    int W_ = rc_w(&w->wr), H_ = rc_h(&w->wr);
     if ((w->style & WS_THICKFRAME) && !(w->style & WS_MAXIMIZE) && !w->iconic) {
         int l = lx < b, r = lx >= W_ - b, t = ly < b, bt = ly >= H_ - b;
         int cl = lx < 16, cr = lx >= W_ - 16, ct = ly < 16, cb = ly >= H_ - 16;

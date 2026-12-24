@@ -103,6 +103,8 @@ struct wnd {
  * is no tool window, or any with WS_EX_APPWINDOW (Windows 98 SE, TASKPROBE) */
 #define SHELL_TOP(w) ((w)->parent == desktop && (((w)->exstyle & WS_EX_APPWINDOW) || \
                       (!(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))))
+static inline int rc_w(const RECT *r) { return r->right - r->left; }
+static inline int rc_h(const RECT *r) { return r->bottom - r->top; }
 extern struct wnd *desktop;
 struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
@@ -128,7 +130,7 @@ void activate_next(struct wnd *closing);
 extern HWND prev_active;                /* what was active before active_w */
 void minmax_default(struct wnd *w, MINMAXINFO *mm);      /* WM_GETMINMAXINFO starts from it */
 DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from the others */
-void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */
+void icon_slot(const RECT *area, int k, POINT *p);      /* arrange.c: the k-th place for a minimized window */
 void icon_metrics(int *width, int *hgap, int *vgap, int *arrange);      /* params.c: SPI_GETMINIMIZEDMETRICS */
 void calc_client(struct wnd *w);     /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);         /* the whole frame, now */
@@ -147,10 +149,48 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
 int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d);
 #define HUNG_MS 5000                /* a thread that took no messages this long is "not responding" */
 int thread_hung(DWORD tid);
+/* USER32's own boxes (sysbox.c): a class of theirs, registered at first
+ * use; a visible child window with a font; an icon in a static control */
+void own_class(const char *name, WNDPROC p, HBRUSH bg);
+HWND own_child(HWND parent, DWORD ex, const char *cls, const char *text, DWORD style, int x, int y, int cx, int cy,
+               int id, HGDIOBJ font);
+void own_icon(HWND parent, int x, int y, LPCSTR icon, int id);
 ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
 struct wnd *window_at(int x, int y);
 struct wnd *window_hit(int x, int y, int foreign, int *hit);
 extern struct wnd *active_w, *focus_w, *capture_w;
+
+/* SetLastError, and FALSE for the caller to return */
+int fail(DWORD error);
+LPCSTR res_name(LPCWSTR name, char *b, int size);       /* res.c: a resource's name in ANSI */
+/* A string of our own, freed with mem_free */
+char *str_dup(const char *s);
+/* An array that grows: room for want entries of size bytes and for twice as
+ * many as there were. array: where its address is; the first n entries stay,
+ * the others are zero. 0: no memory, nothing changed. */
+int more_room(void *array, int n, int *cap, int want, unsigned size);
+
+/* a window with its frame and its children, all of it painted anew */
+#define RDW_WHOLE (RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN)
+
+/* this DLL's own module */
+extern IMAGE_DOS_HEADER __ImageBase;
+#define USER_INST ((HINSTANCE)&__ImageBase)
+
+/* a function that another system DLL has beside the Windows ones; NULL: none */
+void *sys_proc(const char *dll, const char *name);
+#define GDI_PROC(name) sys_proc("GDI32.DLL", "W98RW_" name)
+#define K32_PROC(name) sys_proc("KERNEL32.DLL", "W98RW_" name)
+
+/* the registry (reg.c). The calls that read need ADVAPI32 loaded: between
+ * reg_begin (NULL: there is none) and reg_end. */
+HMODULE reg_begin(void);
+void reg_end(HMODULE a);
+int reg_get(HKEY root, const char *key, const char *name, DWORD *type, void *b, DWORD cb);  /* the value's size, -1: none */
+int reg_str(HKEY root, const char *key, const char *name, char *b, DWORD cap);  /* a string's: 0 if there is none */
+int reg_subkey(HKEY root, const char *key, DWORD i, char *b, DWORD cap);        /* the name of key's i-th key */
+int reg_put(HKEY root, const char *key, const char *name, DWORD type, const void *b, DWORD cb);
+int reg_put_str(HKEY root, const char *key, const char *name, const char *s);
 
 /* GDI32's private calls (gdi32: GetProcAddress) */
 extern HDC (WINAPI *gdi_screen_dc)(HWND);
@@ -208,6 +248,7 @@ static inline __attribute__((always_inline)) void user_turn_end(const int *progr
 #define EXPORT_TURN __attribute__((noinline)) EXPORT
 BOOL k32_start_use(DWORD flag, DWORD v[2]);  /* W98RW_StartUse: a part of the STARTUPINFO, for the first window that can use it */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
+void wake_now(DWORD tid);               /* msg.c: a message came for it */
 void input_poll(void);
 void queue_window_gone(HWND h);          /* msg.c: forget what is posted to a window */
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
@@ -248,6 +289,7 @@ void help_send(HWND h, int type, int id, HANDLE item);   /* wnd/titlebar.inc: WM
 COLORREF syscolor(int i);
 HBRUSH sysbrush(int i);
 void draw_edge(HDC dc, RECT *r, UINT edge, UINT flags);
+HBRUSH chess_brush(int first);          /* every other pixel; first: is the top left one set. DeleteObject */
 void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
 
 /* rare98.c */
@@ -273,7 +315,7 @@ void ev_capture(HWND from, HWND to);    /* the mouse capture went on */
 void ev_end(DWORD pid, DWORD tid);
 int has_queue(int make);                /* msg.c: this thread has looked for messages (make: does now) */
 
-/* hooks, window regions, mouse tracking (hook.c) */
+/* hooks, window regions, mouse tracking (hook.c), accelerators (accel.c) */
 int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
 extern int callwnd_hooks;
@@ -304,7 +346,7 @@ int sysmenu_no_close(HWND h);
 void menu_window_gone(struct wnd *w);
 void menu_register(void);
 void mdi_register(void);                /* mdi.c: MDICLIENT */
-WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids, int tile);  /* misc98.c */
+WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids, int tile);  /* arrange.c */
 int arrange_step(void);
 int mdi_create_ex(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND client,
                   HINSTANCE inst, LPVOID param, HWND *made);
@@ -322,11 +364,11 @@ void fill_dither(HDC dc, const RECT *r);
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 
-const char *box_word(int id);           /* ctl.c: a message box's button, by its ID* */
+const char *box_word(int id, WORD lang);        /* a message box's button */
 enum { END_TEXT, END_BUTTON, END_CANCEL };
 const char *end_word(int k);            /* taskman.c: the words of EndTask's question */
 
-/* caret (ctl.c) */
+/* caret.c */
 int caret_away(struct wnd *w);          /* from the pixels of w; says if caret_back() has to follow */
 void caret_back(void);
 void caret_hide_for_paint(struct wnd *w);
@@ -336,10 +378,24 @@ void caret_show_after_paint(struct wnd *w);
 void ctl_register(void);
 LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* combo.c */
-void notify_parent(struct wnd *w, int code);   /* WM_COMMAND to the parent */
-HFONT ctl_font(HFONT f);
-/* dialogs: private words in the extra bytes after DWL_USER */
+/* what the controls share (ctl.c) */
+struct wnd *root_of(struct wnd *w);             /* the top-level window it is in, or itself; NULL: NULL */
+struct wnd *ctl_parent(struct wnd *w);          /* NULL: none but the desktop */
+struct wnd *ctl_owner(struct wnd *w);           /* who hears of it: the parent, or a pop-up's owner */
+LRESULT ctl_send(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);  /* to that one; 0 if there is none */
+void ctl_notify(struct wnd *w, int code);       /* WM_COMMAND to it */
+HBRUSH ctl_colours(struct wnd *w, struct wnd *asked, HDC dc, UINT msg);     /* WM_CTLCOLOR* to asked (NULL: w itself) */
+HFONT ctl_font(HFONT f);                        /* f or the system font */
+extern const char letters[53];
+int letter_width(HDC dc);                       /* the average of a letter, as Windows counts it (not tmAveCharWidth) */
+int font_size(HFONT f, int *width);             /* its height; width (or NULL): of a letter */
+void set_size(HWND h, int cx, int cy);          /* SetWindowPos, and nothing but its size */
+void set_state(HWND h, UINT f);                 /* SetWindowPos for its flags alone: SWP_FRAMECHANGED, SWP_HIDEWINDOW */
+#define BM_SETDONTCLICK_ 0x00F8         /* the name and number of later Windows */
+char *narrow(LPCWSTR w);            /* wide.c: the ANSI copy of w, freed with mem_free */
+/* dialogs (dlgproc.c): private words in the extra bytes after DWL_USER */
 #define DWL_RESULT_ 12
 #define DWL_FONT_ 16                /* DS_SETFONT template font, or NULL */
 #define DWL_DEFID_ 20
@@ -347,6 +403,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA: */
 #define DLG_ENDED 1                 /* EndDialog was called */
 #define DLG_MODAL 2                 /* DialogBox's loop runs */
+static inline int dlg_ended(HWND d) { return GetWindowWord(d, DWL_ENDED_) & DLG_ENDED; }
 int dlg_lock_owner(HWND owner);
 int is_groupbox(struct wnd *w);     /* ctl.c */
 INT_PTR modal_loop(HWND dlg, HWND owner, int idle);
@@ -361,16 +418,17 @@ void display_change(int w, int h, int bpp, int send, int centre);
 void cursors_back(void);              /* res.c: the system's own shapes again */
 void icons_end(DWORD pid);           /* res.c: a process ended */
 HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */
-void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
+void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */
 /* USER's own words in the user's language (lang.c); lang 0: the user's */
 enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR, UI_CLOSE_BUTTON,
        UI_RESTORE, UI_MOVE, UI_SIZE, UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE,
        UI_UNDO, UI_CUT, UI_COPY, UI_PASTE, UI_DELETE, UI_SELECT_ALL,
        UI_MORE_WINDOWS, UI_SELECT_WINDOW, UI_N };
 const char *ui_text(int id, WORD lang);
+const char *ui_word(const char *eng, const char *rus_utf8, char *b, int size);  /* one of the two, by the user's language; b: room for the Russian */
 const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
-void clip_end(DWORD pid, DWORD tid);    /* draw.c: the clipboard is closed for a process or thread that ended */
-void clip_window_gone(HWND w);      /* draw.c: the clipboard forgets a destroyed window */
+void clip_end(DWORD pid, DWORD tid);    /* clip.c: the clipboard is closed for a process or thread that ended */
+void clip_window_gone(HWND w);      /* clip.c: the clipboard forgets a destroyed window */
 /* list.c for the list of a combo box, and what combo.c does with its messages */
 int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res);
 int list_item_at(struct wnd *w, int x, int y);      /* client point; -1: none */
@@ -380,6 +438,6 @@ void list_point(struct wnd *w, int i);
 int list_dragged(struct wnd *w);
 void list_drag(struct wnd *w, int down, int x, int y);
 void list_drag_timer(struct wnd *w);
-LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
-LPARAM msg_extra_info(void);        /* misc98.c: SetMessageExtraInfo's value */
+LRESULT dir_fill(HWND h, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
+LPARAM msg_extra_info(void);        /* rare98.c: SetMessageExtraInfo's value */
 #endif

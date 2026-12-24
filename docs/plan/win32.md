@@ -507,8 +507,8 @@ be entered only from the program's own code, and pass
   only when a tick falls into its own code. Done ([#702](https://github.com/Ultrarr/win98rw/pull/702)):
   they run [when the call returns](../BENCH.md#sharing-the-processor).
 - A thread that slept, of the same priority as two busy ones, ran up to 70 ms late (SE 6 to 25). Done ([#714](https://github.com/Ultrarr/win98rw/pull/714)):
-  [up to 20, on average 10](../BENCH.md#sleeping-next-to-busy-programs). Not started: a thread that waits for an event of a busy one runs when that one's
-  quantum ends, 20 ms later, on SE at once.
+  [up to 20, on average 10](../BENCH.md#sleeping-next-to-busy-programs). A thread that waits for an event of a busy one ran when that one's
+  quantum ended, up to 20 ms later, on SE at once. Done ([#729](https://github.com/Ultrarr/win98rw/pull/729)): [it runs before the signalling call returns](../BENCH.md#answering-a-busy-program).
 
 #### Left from H08c
 

@@ -29,20 +29,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "crt.h"
 
-K32 void RaiseException(u32, u32, u32, const u32 *);
-K32 void RtlUnwind(void *, void *, void *, void *);
-int CDECL strcmp(const char *, const char *);
-char *CDECL strcpy(char *, const char *);
-
 #define CXX_CODE 0xE06D7363u
-#define UNWINDING 6
-
-typedef struct {
-    u32 code, flags;
-    void *rec, *addr;
-    u32 nparams;
-    u32 info[15];
-} xrecord;
 
 typedef struct { void *vft, *spare; char name[1]; } type_desc;
 typedef struct { int mdisp, pdisp, vdisp; } pmd;
@@ -64,21 +51,6 @@ typedef struct cxx_frame {
     void *handler;
     int state;
 } cxx_frame;
-
-/* call fn with EBP = ebp; fn returns in EAX (a destructor action or a
- * catch block) */
-static u32 __attribute__((noinline)) call_ebp(void *fn, u32 ebp)
-{
-    u32 r;
-    __asm__ volatile("pushl %%ebp\n\t"
-                     "movl %2, %%ebp\n\t"
-                     "call *%1\n\t"
-                     "popl %%ebp"
-                     : "=a"(r)
-                     : "r"(fn), "r"(ebp)
-                     : "ebx", "ecx", "edx", "esi", "edi", "memory", "cc");
-    return r;
-}
 
 static void __attribute__((noinline)) call_this(void *fn, void *self)
 {
@@ -106,7 +78,7 @@ static void unwind_to(cxx_frame *f, const func_info *fi, int to)
         const unwind_entry *e = &fi->unwind[s];
         f->state = e->to;
         if (e->action)
-            call_ebp(e->action, frame_ebp(f));
+            crt_call_ebp(e->action, frame_ebp(f));
         s = e->to;
     }
     f->state = to;
@@ -186,7 +158,7 @@ static void __attribute__((noreturn)) do_catch(xrecord *rec, cxx_frame *f, const
     throw_info *save_info = cur_info;
     cur_obj = obj;
     cur_info = ti;
-    u32 cont = call_ebp(h->handler, frame_ebp(f));
+    u32 cont = crt_call_ebp(h->handler, frame_ebp(f));
     if (obj && ti && ti->dtor)
         call_this(ti->dtor, obj);
     cur_obj = save_obj;
@@ -300,34 +272,27 @@ int CDECL setjmp3_rest(u32 *jb, int n, ...)
     return 0;
 }
 
+/* JB_EBP to JB_REG of the jmp_buf at 4(%esp), its address in EDX */
+#define SAVE_REGS                                                           \
+        "movl 4(%esp), %edx\n\t"                                            \
+        "movl %ebp, 0(%edx)\n\t"                                            \
+        "movl %ebx, 4(%edx)\n\t"                                            \
+        "movl %edi, 8(%edx)\n\t"                                            \
+        "movl %esi, 12(%edx)\n\t"                                           \
+        "leal 4(%esp), %eax\n\t"                                            \
+        "movl %eax, 16(%edx)\n\t"                                           \
+        "movl (%esp), %eax\n\t"                                             \
+        "movl %eax, 20(%edx)\n\t"                                           \
+        "movl %fs:0, %eax\n\t"                                              \
+        "movl %eax, 24(%edx)\n\t"
 __asm__(".text\n\t"
         ".globl __setjmp3\n"
         "__setjmp3:\n\t"
-        "movl 4(%esp), %edx\n\t"
-        "movl %ebp, 0(%edx)\n\t"
-        "movl %ebx, 4(%edx)\n\t"
-        "movl %edi, 8(%edx)\n\t"
-        "movl %esi, 12(%edx)\n\t"
-        "leal 4(%esp), %eax\n\t"
-        "movl %eax, 16(%edx)\n\t"
-        "movl (%esp), %eax\n\t"
-        "movl %eax, 20(%edx)\n\t"
-        "movl %fs:0, %eax\n\t"
-        "movl %eax, 24(%edx)\n\t"
+        SAVE_REGS
         "jmp _setjmp3_rest\n\t"
         ".globl __setjmp\n"
         "__setjmp:\n\t"
-        "movl 4(%esp), %edx\n\t"
-        "movl %ebp, 0(%edx)\n\t"
-        "movl %ebx, 4(%edx)\n\t"
-        "movl %edi, 8(%edx)\n\t"
-        "movl %esi, 12(%edx)\n\t"
-        "leal 4(%esp), %eax\n\t"
-        "movl %eax, 16(%edx)\n\t"
-        "movl (%esp), %eax\n\t"
-        "movl %eax, 20(%edx)\n\t"
-        "movl %fs:0, %eax\n\t"
-        "movl %eax, 24(%edx)\n\t"
+        SAVE_REGS
         "movl $-1, 28(%edx)\n\t"
         "movl $0, 32(%edx)\n\t"
         "xorl %eax, %eax\n\t"
@@ -345,7 +310,6 @@ void __stdcall __CxxLongjmpUnwind(u32 *jb)
 
 /* a __try frame's part (_except_handler3 frames): run the __finally
  * blocks above the try level the setjmp saw */
-void CDECL _local_unwind2(void *, int);
 void __stdcall crt_seh_longjmp_unwind(u32 *jb)
 {
     if (jb[JB_REG])
@@ -422,9 +386,6 @@ EXPORT void *CDECL __RTCastToVoid(void *obj)
 
 /* { vftable, what, the string is ours to free } */
 typedef struct { const void *vft; const char *what; int owned; } exception_;
-
-void *CDECL malloc(size_t);
-void CDECL free(void *);
 
 static void __attribute__((thiscall)) exc_dtor(exception_ *e)
 {

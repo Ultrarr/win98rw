@@ -36,18 +36,7 @@ static const char *const ru_utf8[F_N] = {
                "Если диск уже в дисководе, возможно, его нужно протереть.",
 };
 
-/* string i in the user's language, in the ANSI code page */
-static const char *word(int i, char *buf, int size)
-{
-    WORD lang = GetUserDefaultLangID();
-    if (PRIMARYLANGID(lang) != LANG_RUSSIAN || GetACP() != 1251)
-        return en[i];
-    WCHAR w[256];
-    int n = MultiByteToWideChar(CP_UTF8, 0, ru_utf8[i], -1, w, 256);
-    if (n <= 0 || !WideCharToMultiByte(CP_ACP, 0, w, n, buf, size, NULL, NULL))
-        return en[i];
-    return buf;
-}
+static const char *word(int i, char *b, int size) { return ui_word(en[i], ru_utf8[i], b, size); }
 
 /* exe and module: names; code and info: from the EXCEPTION_RECORD */
 EXPORT void WINAPI W98RW_UserFaultBox(LPCSTR exe, LPCSTR module, DWORD code, DWORD info1, WORD cs, DWORD eip)

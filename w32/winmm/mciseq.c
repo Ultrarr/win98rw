@@ -21,6 +21,7 @@
 #include "winmm.h"
 #include <digitalv.h>
 #include "mci.h"
+#include "mcistr.h"
 
 #define MAX_MCI 8
 enum { E_SHORT, E_TEMPO, E_SYSEX };
@@ -55,6 +56,7 @@ static struct seq {
     WAVEHDR wh;
 } seq[MAX_MCI];
 
+/* from the process's heap, not WINMM's shared one: it goes with the process */
 static void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), 0, n); }
 static void release(void *p)
 {
@@ -70,33 +72,18 @@ static struct seq *dev(MCIDEVICEID id)
     return NULL;
 }
 
-static void post(HWND w, UINT flag, MCIDEVICEID id)
-{
-    static BOOL (WINAPI *pm)(HWND, UINT, WPARAM, LPARAM);
-    if (!pm)
-        pm = (void *)user32("PostMessageA");
-    if (pm && w)
-        pm(w, MM_MCINOTIFY, flag, id);
-}
-
 /* a new command that notifies supersedes the old notification; stop,
  * seek and close abort it */
 static void owe(struct seq *s, DWORD flags, DWORD_PTR cb, UINT old_gets)
 {
     if (s->owed && (flags & MCI_NOTIFY || old_gets == MCI_NOTIFY_ABORTED))
-        post(s->wnd, flags & MCI_NOTIFY ? MCI_NOTIFY_SUPERSEDED : old_gets, s->id);
+        mciDriverNotify(s->wnd, s->id, flags & MCI_NOTIFY ? MCI_NOTIFY_SUPERSEDED : old_gets);
     if (flags & MCI_NOTIFY || old_gets == MCI_NOTIFY_ABORTED)
         s->owed = 0;
     if (flags & MCI_NOTIFY) {
         s->wnd = (HWND)cb;
         s->owed = 1;
     }
-}
-
-static void done_now(struct seq *s, DWORD flags, DWORD_PTR cb)
-{
-    if (flags & MCI_NOTIFY)
-        post((HWND)cb, MCI_NOTIFY_SUCCESSFUL, s->id);
 }
 
 /* ------------------------------------------------------------ the file */
@@ -435,7 +422,7 @@ static void ended(struct seq *s)
     close_stream(s);
     if (s->owed) {
         s->owed = 0;
-        post(s->wnd, MCI_NOTIFY_SUCCESSFUL, s->id);
+        mciDriverNotify(s->wnd, s->id, MCI_NOTIFY_SUCCESSFUL);
     }
     if (s->autoclose) {
         unload(s);
@@ -591,52 +578,8 @@ PROCESS_END void mci_process_end(DWORD pid)
 
 /* ------------------------------------------------------- the commands */
 
-static int is_midi_name(const char *f)
+static MCIERROR do_open(DWORD f, MCI_OPEN_PARMSA *o, int wave)
 {
-    const char *x = NULL;
-    for (const char *p = f; *p; p++)
-        if (*p == '.')
-            x = p;
-    return x && (!stricmp_(x, ".mid") || !stricmp_(x, ".midi") || !stricmp_(x, ".rmi") || !stricmp_(x, ".kar"));
-}
-
-static int is_wave_name(const char *f)
-{
-    const char *x = NULL;
-    for (const char *p = f; *p; p++)
-        if (*p == '.')
-            x = p;
-    return x && !stricmp_(x, ".wav");
-}
-
-static MCIERROR do_open(DWORD f, MCI_OPEN_PARMSA *o)
-{
-    if (!o)
-        return MCIERR_NULL_PARAMETER_BLOCK;
-    int wave;
-    if (f & MCI_OPEN_TYPE) {
-        int ok;
-        if (f & MCI_OPEN_TYPE_ID) {
-            WORD t = LOWORD((DWORD_PTR)o->lpstrDeviceType);
-            ok = t == MCI_DEVTYPE_SEQUENCER || t == MCI_DEVTYPE_WAVEFORM_AUDIO;
-            wave = t == MCI_DEVTYPE_WAVEFORM_AUDIO;
-        } else {
-            wave = o->lpstrDeviceType && !stricmp_(o->lpstrDeviceType, "waveaudio");
-            ok = wave || (o->lpstrDeviceType && !stricmp_(o->lpstrDeviceType, "sequencer"));
-        }
-        if (!ok)
-            return MCIERR_DEVICE_NOT_INSTALLED;
-    } else if (f & MCI_OPEN_ELEMENT && o->lpstrElementName && is_midi_name(o->lpstrElementName)) {
-        wave = 0;
-    } else if (f & MCI_OPEN_ELEMENT && o->lpstrElementName && is_wave_name(o->lpstrElementName)) {
-        wave = 1;
-    } else {
-        return MCIERR_DEVICE_NOT_INSTALLED;
-    }
-    if (f & MCI_OPEN_ALIAS && o->lpstrAlias)
-        for (int i = 0; i < MAX_MCI; i++)
-            if (seq[i].id && seq[i].pid == me() && !stricmp_(seq[i].alias, o->lpstrAlias))
-                return MCIERR_DUPLICATE_ALIAS;
     struct seq *s = NULL;
     for (int i = 0; i < MAX_MCI && !s; i++)
         if (!seq[i].id)
@@ -662,15 +605,14 @@ static MCIERROR do_open(DWORD f, MCI_OPEN_PARMSA *o)
         return MCIERR_OUT_OF_MEMORY;
     }
     o->wDeviceID = s->id;
-    done_now(s, f, o->dwCallback);
-    return 0;
+    return mci_done(s->id, f, (DWORD_PTR)o);
 }
 
-static MCIERROR do_close(struct seq *s, DWORD f, DWORD_PTR cb)
+static MCIERROR do_close(struct seq *s, DWORD f, DWORD_PTR p)
 {
     stop(s);
     owe(s, 0, 0, MCI_NOTIFY_ABORTED);
-    done_now(s, f, cb);
+    mci_done(s->id, f, p);
     unload(s);
     mci_id_free(s->id);
     s->id = 0;
@@ -692,7 +634,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         if (f & MCI_OPEN_ALIAS && o->lpstrAlias && by_name(o->lpstrAlias))
             return MCIERR_DUPLICATE_ALIAS;
         if (!stricmp_(type, "sequencer") || !stricmp_(type, "waveaudio"))
-            return do_open(f, o);
+            return do_open(f, o, !stricmp_(type, "waveaudio"));
         if (!stricmp_(type, "cdaudio"))
             return mcicda_open(f, o);
         return mcidrv_open(f, o, type);
@@ -719,7 +661,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         return MCIERR_NULL_PARAMETER_BLOCK;
     switch (m) {
     case MCI_CLOSE:
-        return do_close(s, f, cb);
+        return do_close(s, f, p);
     case MCI_PLAY: {
         if (!s->data)
             return MCIERR_UNSUPPORTED_FUNCTION;
@@ -748,22 +690,19 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
     case MCI_STOP:
         stop(s);
         owe(s, 0, 0, MCI_NOTIFY_ABORTED);
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     case MCI_PAUSE:
         if (s->mode == MCI_MODE_PLAY) {
             pause_(s);
             s->mode = MCI_MODE_PAUSE;
         }
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     case MCI_RESUME:
         if (s->mode == MCI_MODE_PAUSE) {
             s->mode = MCI_MODE_PLAY;
             restart(s);
         }
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     case MCI_SEEK: {
         MCI_SEEK_PARMS *sp = (MCI_SEEK_PARMS *)p;
         u32 t = f & MCI_SEEK_TO_START ? 0 : f & MCI_SEEK_TO_END ? s->len : sp && f & MCI_TO ? to_ticks(s, sp->dwTo) : ~0u;
@@ -774,8 +713,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         stop(s);
         owe(s, 0, 0, MCI_NOTIFY_ABORTED);
         s->pos = t;
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     }
     case MCI_SET: {
         MCI_SET_PARMS *sp = (MCI_SET_PARMS *)p;
@@ -790,8 +728,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         } else if (f & ~(MCI_NOTIFY | MCI_WAIT)) {
             return MCIERR_UNSUPPORTED_FUNCTION;
         }
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     }
     case MCI_STATUS: {
         MCI_STATUS_PARMS *sp = (MCI_STATUS_PARMS *)p;
@@ -808,8 +745,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
                            : i == MCI_WAVE_STATUS_SAMPLESPERSEC ? w->nSamplesPerSec
                            : i == MCI_WAVE_STATUS_AVGBYTESPERSEC ? w->nAvgBytesPerSec
                            : i == MCI_WAVE_STATUS_BLOCKALIGN ? w->nBlockAlign : w->wBitsPerSample;
-            done_now(s, f, cb);
-            return 0;
+            return mci_done(id, f, p);
         }
         switch (i) {
         case MCI_STATUS_LENGTH: sp->dwReturn = from_ticks(s, s->len); break;
@@ -833,27 +769,13 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         default:
             return MCIERR_UNSUPPORTED_FUNCTION;
         }
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     }
     case MCI_GETDEVCAPS: {
-        MCI_GETDEVCAPS_PARMS *gp = (MCI_GETDEVCAPS_PARMS *)p;
-        if (!gp)
-            return MCIERR_NULL_PARAMETER_BLOCK;
-        switch (gp->dwItem) {
-        case MCI_GETDEVCAPS_DEVICE_TYPE: gp->dwReturn = s->wave ? MCI_DEVTYPE_WAVEFORM_AUDIO : MCI_DEVTYPE_SEQUENCER; break;
-        case MCI_GETDEVCAPS_HAS_AUDIO:
-        case MCI_GETDEVCAPS_USES_FILES:
-        case MCI_GETDEVCAPS_COMPOUND_DEVICE:
-        case MCI_GETDEVCAPS_CAN_PLAY: gp->dwReturn = TRUE; break;
-        case MCI_GETDEVCAPS_CAN_RECORD:
-        case MCI_GETDEVCAPS_HAS_VIDEO:
-        case MCI_GETDEVCAPS_CAN_EJECT:
-        case MCI_GETDEVCAPS_CAN_SAVE: gp->dwReturn = FALSE; break;
-        default: return MCIERR_UNSUPPORTED_FUNCTION;
-        }
-        done_now(s, f, cb);
-        return 0;
+        MCIERROR r = mci_devcaps((MCI_GETDEVCAPS_PARMS *)p, s->wave ? MCI_DEVTYPE_WAVEFORM_AUDIO : MCI_DEVTYPE_SEQUENCER,
+                                 1 << MCI_GETDEVCAPS_HAS_AUDIO | 1 << MCI_GETDEVCAPS_USES_FILES |
+                                 1 << MCI_GETDEVCAPS_COMPOUND_DEVICE | 1 << MCI_GETDEVCAPS_CAN_PLAY);
+        return r ? r : mci_done(id, f, p);
     }
     case MCI_INFO: {
         MCI_INFO_PARMSA *ip = (MCI_INFO_PARMSA *)p;
@@ -865,8 +787,7 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
             strncpy_(ip->lpstrReturn, s->file, ip->dwRetSize);
         else
             return MCIERR_MISSING_PARAMETER;
-        done_now(s, f, cb);
-        return 0;
+        return mci_done(id, f, p);
     }
     }
     return MCIERR_UNSUPPORTED_FUNCTION;
@@ -914,16 +835,6 @@ EXPORT MCIERROR WINAPI mciSendCommandW(MCIDEVICEID id, UINT m, DWORD_PTR f, DWOR
 
 /* ------------------------------------------------- the command strings */
 
-static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-
-static int eq(const char *a, const char *b)
-{
-    for (; *a && *b; a++, b++)
-        if (lower(*a) != lower(*b))
-            return 0;
-    return !*a && !*b;
-}
-
 static u32 tokens(char *s, char **t, u32 max)
 {
     u32 n = 0;
@@ -955,24 +866,10 @@ static int dot(const char *s)
     return 0;
 }
 
-static int number(const char *s, DWORD *v)
-{
-    u32 r = 0;
-    if (!*s)
-        return 0;
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9')
-            return 0;
-        r = r * 10 + (u32)(*s - '0');
-    }
-    *v = r;
-    return 1;
-}
-
 static MCIDEVICEID by_name(const char *n)
 {
     for (int i = 0; i < MAX_MCI; i++)
-        if (seq[i].id && seq[i].pid == me() && (eq(seq[i].alias, n) || eq(seq[i].file, n)))
+        if (seq[i].id && seq[i].pid == me() && (mci_is(seq[i].alias, n) || mci_is(seq[i].file, n)))
             return seq[i].id;
     MCIDEVICEID id = mcidrv_by_name(n);
     return id ? id : mcicda_by_name(n);
@@ -982,7 +879,7 @@ EXPORT MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR n)
 {
     if (!n)
         return 0;
-    return eq(n, "all") ? MCI_ALL_DEVICE_ID : by_name(n);
+    return mci_is(n, "all") ? MCI_ALL_DEVICE_ID : by_name(n);
 }
 
 EXPORT MCIDEVICEID WINAPI mciGetDeviceIDW(LPCWSTR n)
@@ -992,16 +889,6 @@ EXPORT MCIDEVICEID WINAPI mciGetDeviceIDW(LPCWSTR n)
         return 0;
     ansi_from(a, n, sizeof a);
     return mciGetDeviceIDA(a);
-}
-
-static const char *mode_name(DWORD m)
-{
-    switch (m) {
-    case MCI_MODE_PLAY: return "playing";
-    case MCI_MODE_PAUSE: return "paused";
-    case MCI_MODE_NOT_READY: return "not ready";
-    default: return "stopped";
-    }
 }
 
 static MCIERROR command(MCIDEVICEID id, char **t, u32 n, DWORD f, HWND cbw, char *out, u32 on);
@@ -1020,13 +907,13 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
     DWORD f = 0;
     char out[MAX_PATH] = "";
     for (u32 i = 2; i < n; i++) {       /* wait and notify go anywhere */
-        if (eq(t[i], "wait"))
+        if (mci_is(t[i], "wait"))
             f |= MCI_WAIT, t[i] = "";
-        else if (eq(t[i], "notify"))
+        else if (mci_is(t[i], "notify"))
             f |= MCI_NOTIFY, t[i] = "";
     }
     MCIERROR r;
-    if (eq(t[0], "open")) {
+    if (mci_is(t[0], "open")) {
         MCI_DGV_OPEN_PARMSA o = { (DWORD_PTR)cbw, 0, NULL, NULL, NULL, 0, NULL };
         char *bang = NULL;
         for (char *p = t[1]; *p; p++)
@@ -1045,19 +932,19 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
             f |= MCI_OPEN_ELEMENT;
         }
         for (u32 i = 2; i + 1 < n; i++) {
-            if (eq(t[i], "type"))
+            if (mci_is(t[i], "type"))
                 o.lpstrDeviceType = t[++i], f |= MCI_OPEN_TYPE;
-            else if (eq(t[i], "alias"))
+            else if (mci_is(t[i], "alias"))
                 o.lpstrAlias = t[++i], f |= MCI_OPEN_ALIAS;
-            else if (eq(t[i], "style")) {
+            else if (mci_is(t[i], "style")) {
                 DWORD v;
                 const char *w = t[++i];
-                o.dwStyle = eq(w, "child") ? WS_CHILD : eq(w, "popup") ? WS_POPUP : eq(w, "overlapped") ? WS_OVERLAPPEDWINDOW
-                          : number(w, &v) ? v : 0;
+                o.dwStyle = mci_is(w, "child") ? WS_CHILD : mci_is(w, "popup") ? WS_POPUP : mci_is(w, "overlapped") ? WS_OVERLAPPEDWINDOW
+                          : mci_number(w, &v) ? v : 0;
                 f |= MCI_DGV_OPEN_WS;
-            } else if (eq(t[i], "parent")) {
+            } else if (mci_is(t[i], "parent")) {
                 DWORD v;
-                if (number(t[++i], &v))
+                if (mci_number(t[++i], &v))
                     o.hWndParent = (HWND)(DWORD_PTR)v, f |= MCI_DGV_OPEN_PARENT;
             }
         }
@@ -1065,9 +952,10 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
         if (!r)
             snprintf_(out, sizeof out, "%u", o.wDeviceID);
     } else {
-        MCIDEVICEID id = eq(t[1], "all") ? MCI_ALL_DEVICE_ID : by_name(t[1]);
+        MCIDEVICEID id = mci_is(t[1], "all") ? MCI_ALL_DEVICE_ID : by_name(t[1]);
         struct seq *auto_s = NULL;
-        if (!id && (is_midi_name(t[1]) || is_wave_name(t[1])) && !eq(t[0], "close")) {
+        const char *type = mci_file_type(t[1]);
+        if (!id && type && (mci_is(type, "sequencer") || mci_is(type, "waveaudio")) && !mci_is(t[0], "close")) {
             /* a file nobody opened: open it for this command */
             MCI_OPEN_PARMSA o = { 0, 0, NULL, t[1], NULL };
             r = cmd(0, MCI_OPEN, MCI_OPEN_ELEMENT, (DWORD_PTR)&o);
@@ -1091,131 +979,106 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
     return r;
 }
 
+/* a time of a play or a seek: a CD's may have colons */
+static int time_arg(MCIDEVICEID id, const char *s, DWORD *v)
+{
+    return mcicda_owns(id) ? mcicda_time_arg(id, s, v) : mci_number(s, v);
+}
+
+static MCIERROR status(MCIDEVICEID id, char **t, u32 n, DWORD f, HWND cbw, char *out, u32 on)
+{
+    MCI_STATUS_PARMS p = { (DWORD_PTR)cbw, 0, 0, 0 };
+    int cda = mcicda_owns(id), kind = mci_status_item(t, n, &f, &p.dwItem);
+    if (kind < 0 && n > 2 && mci_is(t[2], cda ? "type" : "tempo"))
+        p.dwItem = cda ? MCI_CDA_STATUS_TYPE_TRACK : MCI_SEQ_STATUS_TEMPO;
+    else if (kind < 0)
+        return MCIERR_UNSUPPORTED_FUNCTION;
+    for (u32 i = 2; cda && i + 1 < n; i++)
+        if (mci_is(t[i], "track") && t[i + 1][0]) {
+            mci_number(t[i + 1], &p.dwTrack);
+            f |= MCI_TRACK;
+        }
+    MCIERROR r = cmd(id, MCI_STATUS, f, (DWORD_PTR)&p);
+    if (r)
+        return r;
+    if (cda && (kind == MCIS_POINT || kind == MCIS_SPAN))
+        mcicda_time_text(id, p.dwReturn, kind == MCIS_SPAN, out, on);
+    else if (p.dwItem == MCI_CDA_STATUS_TYPE_TRACK)
+        strncpy_(out, p.dwReturn == MCI_CDA_TRACK_AUDIO ? "audio" : "other", on);
+    else
+        mci_status_text(kind, p.dwReturn, out, on);
+    return 0;
+}
+
 /* a command string on an open device */
 static MCIERROR command(MCIDEVICEID id, char **t, u32 n, DWORD f, HWND cbw, char *out, u32 on)
 {
-    MCIERROR r;
-    {
-        const char *c = t[0];
-        if (mcidrv_owns(id)) {
-            r = mcidrv_string(id, t, n, f, out, on, cbw);
-        } else if (mcicda_owns(id)) {
-            r = mcicda_string(id, t, n, f, out, on, cbw);
-        } else if (eq(c, "close")) {
-            MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
-            r = cmd(id, MCI_CLOSE, f, (DWORD_PTR)&g);
-        } else if (id == MCI_ALL_DEVICE_ID) {
-            return MCIERR_CANNOT_USE_ALL;
-        } else if (eq(c, "play")) {
-            MCI_PLAY_PARMS pp = { (DWORD_PTR)cbw, 0, 0 };
-            for (u32 i = 2; i + 1 < n; i++) {
-                if (eq(t[i], "from") && number(t[i + 1], &pp.dwFrom))
-                    f |= MCI_FROM, i++;
-                else if (eq(t[i], "to") && number(t[i + 1], &pp.dwTo))
-                    f |= MCI_TO, i++;
-            }
-            r = cmd(id, MCI_PLAY, f, (DWORD_PTR)&pp);
-        } else if (eq(c, "stop") || eq(c, "pause") || eq(c, "resume")) {
-            MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
-            r = cmd(id, eq(c, "stop") ? MCI_STOP : eq(c, "pause") ? MCI_PAUSE : MCI_RESUME, f, (DWORD_PTR)&g);
-        } else if (eq(c, "seek")) {
-            MCI_SEEK_PARMS sp = { (DWORD_PTR)cbw, 0 };
-            if (n > 3 && eq(t[2], "to") && eq(t[3], "start"))
-                f |= MCI_SEEK_TO_START;
-            else if (n > 3 && eq(t[2], "to") && eq(t[3], "end"))
-                f |= MCI_SEEK_TO_END;
-            else if (n > 3 && eq(t[2], "to") && number(t[3], &sp.dwTo))
-                f |= MCI_TO;
-            r = cmd(id, MCI_SEEK, f, (DWORD_PTR)&sp);
-        } else if (eq(c, "set")) {
-            MCI_SET_PARMS sp = { (DWORD_PTR)cbw, 0, 0 };
-            if (n > 4 && eq(t[2], "time") && eq(t[3], "format")) {
-                f |= MCI_SET_TIME_FORMAT;
-                if (eq(t[4], "ms") || eq(t[4], "milliseconds"))
-                    sp.dwTimeFormat = MCI_FORMAT_MILLISECONDS;
-                else if (eq(t[4], "songpointer") || (n > 5 && eq(t[4], "song") && eq(t[5], "pointer")))
-                    sp.dwTimeFormat = MCI_SEQ_FORMAT_SONGPTR;
-                else if (eq(t[4], "bytes"))
-                    sp.dwTimeFormat = MCI_FORMAT_BYTES;
-                else if (eq(t[4], "samples"))
-                    sp.dwTimeFormat = MCI_FORMAT_SAMPLES;
-                else
-                    return MCIERR_BAD_TIME_FORMAT;
-            } else {
-                return MCIERR_UNSUPPORTED_FUNCTION;
-            }
-            r = cmd(id, MCI_SET, f, (DWORD_PTR)&sp);
-        } else if (eq(c, "status")) {
-            MCI_STATUS_PARMS sp = { (DWORD_PTR)cbw, 0, 0, 0 };
-            const char *a = n > 2 ? t[2] : "", *b = n > 3 ? t[3] : "";
-            f |= MCI_STATUS_ITEM;
-            int kind = 0;               /* 0 number, 1 mode, 2 bool, 3 time format */
-            if (eq(a, "mode"))
-                sp.dwItem = MCI_STATUS_MODE, kind = 1;
-            else if (eq(a, "length"))
-                sp.dwItem = MCI_STATUS_LENGTH;
-            else if (eq(a, "position")) {
-                sp.dwItem = MCI_STATUS_POSITION;
-                if (eq(b, "start"))
-                    f |= MCI_STATUS_START;
-            } else if (eq(a, "ready"))
-                sp.dwItem = MCI_STATUS_READY, kind = 2;
-            else if (eq(a, "media") && eq(b, "present"))
-                sp.dwItem = MCI_STATUS_MEDIA_PRESENT, kind = 2;
-            else if (eq(a, "time") && eq(b, "format"))
-                sp.dwItem = MCI_STATUS_TIME_FORMAT, kind = 3;
-            else if (eq(a, "number") && n > 4 && eq(t[4], "tracks"))
-                sp.dwItem = MCI_STATUS_NUMBER_OF_TRACKS;
-            else if (eq(a, "current") && eq(b, "track"))
-                sp.dwItem = MCI_STATUS_CURRENT_TRACK;
-            else if (eq(a, "tempo"))
-                sp.dwItem = MCI_SEQ_STATUS_TEMPO;
-            else
-                return MCIERR_UNSUPPORTED_FUNCTION;
-            r = cmd(id, MCI_STATUS, f, (DWORD_PTR)&sp);
-            if (!r) {
-                if (kind == 1)
-                    strncpy_(out, mode_name(sp.dwReturn), on);
-                else if (kind == 2)
-                    strncpy_(out, sp.dwReturn ? "true" : "false", on);
-                else if (kind == 3)
-                    strncpy_(out, sp.dwReturn == MCI_SEQ_FORMAT_SONGPTR ? "song pointer" : sp.dwReturn == MCI_FORMAT_BYTES ? "bytes"
-                                  : sp.dwReturn == MCI_FORMAT_SAMPLES ? "samples" : "milliseconds", on);
-                else
-                    snprintf_(out, on, "%u", (u32)sp.dwReturn);
-            }
-        } else if (eq(c, "capability")) {
-            MCI_GETDEVCAPS_PARMS gp = { (DWORD_PTR)cbw, 0, 0 };
-            const char *a = n > 2 ? t[2] : "", *b = n > 3 ? t[3] : "";
-            if (eq(a, "device") && eq(b, "type")) {
-                r = 0;
-                struct seq *d = dev(id);
-                strncpy_(out, d && d->wave ? "waveaudio" : "sequencer", on);
-            } else {
-                gp.dwItem = eq(a, "can") ? (eq(b, "play") ? MCI_GETDEVCAPS_CAN_PLAY : eq(b, "record") ? MCI_GETDEVCAPS_CAN_RECORD
-                                            : eq(b, "eject") ? MCI_GETDEVCAPS_CAN_EJECT : eq(b, "save") ? MCI_GETDEVCAPS_CAN_SAVE : 0)
-                          : eq(a, "has") ? (eq(b, "audio") ? MCI_GETDEVCAPS_HAS_AUDIO : eq(b, "video") ? MCI_GETDEVCAPS_HAS_VIDEO : 0)
-                          : eq(a, "uses") ? MCI_GETDEVCAPS_USES_FILES
-                          : eq(a, "compound") ? MCI_GETDEVCAPS_COMPOUND_DEVICE : 0;
-                if (!gp.dwItem)
-                    return MCIERR_UNSUPPORTED_FUNCTION;
-                r = cmd(id, MCI_GETDEVCAPS, f | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&gp);
-                if (!r)
-                    strncpy_(out, gp.dwReturn ? "true" : "false", on);
-            }
-        } else if (eq(c, "info")) {
-            char b[MAX_PATH];
-            MCI_INFO_PARMSA ip = { (DWORD_PTR)cbw, b, sizeof b };
-            const char *a = n > 2 ? t[2] : "";
-            f |= eq(a, "product") ? MCI_INFO_PRODUCT : eq(a, "file") ? MCI_INFO_FILE : 0;
-            r = cmd(id, MCI_INFO, f, (DWORD_PTR)&ip);
-            if (!r)
-                strncpy_(out, b, on);
-        } else {
-            return MCIERR_UNRECOGNIZED_COMMAND;
+    const char *c = t[0], *a = n > 2 ? t[2] : "", *b = n > 3 ? t[3] : "";
+    MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
+    if (mcidrv_owns(id))
+        return mcidrv_string(id, t, n, f, out, on, cbw);
+    if (mci_is(c, "close"))
+        return cmd(id, MCI_CLOSE, f, (DWORD_PTR)&g);
+    if (id == MCI_ALL_DEVICE_ID)
+        return MCIERR_CANNOT_USE_ALL;
+    int cda = mcicda_owns(id);
+    if (mci_is(c, "stop"))
+        return cmd(id, MCI_STOP, f, (DWORD_PTR)&g);
+    if (mci_is(c, "pause"))
+        return cmd(id, MCI_PAUSE, f, (DWORD_PTR)&g);
+    if (mci_is(c, "resume"))
+        return cmd(id, MCI_RESUME, f, (DWORD_PTR)&g);
+    if (mci_is(c, "play")) {
+        MCI_PLAY_PARMS p = { (DWORD_PTR)cbw, 0, 0 };
+        for (u32 i = 2; i + 1 < n; i++) {
+            if (mci_is(t[i], "from") && time_arg(id, t[i + 1], &p.dwFrom))
+                f |= MCI_FROM, i++;
+            else if (mci_is(t[i], "to") && time_arg(id, t[i + 1], &p.dwTo))
+                f |= MCI_TO, i++;
         }
+        return cmd(id, MCI_PLAY, f, (DWORD_PTR)&p);
     }
-    return r;
+    if (mci_is(c, "seek")) {
+        MCI_SEEK_PARMS p = { (DWORD_PTR)cbw, 0 };
+        if (mci_is(a, "to"))
+            f |= mci_is(b, "start") ? MCI_SEEK_TO_START : mci_is(b, "end") ? MCI_SEEK_TO_END
+                 : time_arg(id, b, &p.dwTo) ? MCI_TO : 0;
+        return cmd(id, MCI_SEEK, f, (DWORD_PTR)&p);
+    }
+    if (mci_is(c, "set")) {
+        MCI_SET_PARMS p = { (DWORD_PTR)cbw, 0, 0 };
+        if (mci_is(a, "time") && mci_is(b, "format") && n > 4) {
+            MCIERROR r = mci_format(t, n, &p.dwTimeFormat);
+            if (r)
+                return r;
+            f |= MCI_SET_TIME_FORMAT;
+        } else if (cda && mci_is(a, "door")) {
+            f |= mci_is(b, "open") ? MCI_SET_DOOR_OPEN : MCI_SET_DOOR_CLOSED;
+        } else if (cda && mci_is(a, "audio")) {
+            f |= MCI_SET_AUDIO;
+        } else {
+            return MCIERR_UNSUPPORTED_FUNCTION;
+        }
+        return cmd(id, MCI_SET, f, (DWORD_PTR)&p);
+    }
+    if (mci_is(c, "status"))
+        return status(id, t, n, f, cbw, out, on);
+    if (mci_is(c, "capability")) {
+        MCI_GETDEVCAPS_PARMS p = { (DWORD_PTR)cbw, 0, mci_caps_item(a, b) };
+        MCIERROR r = p.dwItem ? cmd(id, MCI_GETDEVCAPS, f | MCI_GETDEVCAPS_ITEM, (DWORD_PTR)&p) : MCIERR_UNSUPPORTED_FUNCTION;
+        if (!r)
+            strncpy_(out, p.dwItem == MCI_GETDEVCAPS_DEVICE_TYPE ? mci_type_name(p.dwReturn) : p.dwReturn ? "true" : "false", on);
+        return r;
+    }
+    if (mci_is(c, "info")) {
+        MCI_INFO_PARMSA p = { (DWORD_PTR)cbw, out, on };
+        if (cda)
+            f |= mci_is(a, "identity") ? MCI_INFO_MEDIA_IDENTITY : MCI_INFO_PRODUCT;
+        else
+            f |= mci_is(a, "product") ? MCI_INFO_PRODUCT : mci_is(a, "file") ? MCI_INFO_FILE : 0;
+        return cmd(id, MCI_INFO, f, (DWORD_PTR)&p);
+    }
+    return MCIERR_UNRECOGNIZED_COMMAND;
 }
 
 EXPORT MCIERROR WINAPI mciSendStringW(LPCWSTR c, LPWSTR ret, UINT n, HWND cb)

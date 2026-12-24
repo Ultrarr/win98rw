@@ -94,6 +94,45 @@ const char *mci_type_name(UINT type)
     return "other";
 }
 
+static const char *extension(const char *file)
+{
+    const char *x = NULL;
+    for (const char *p = path_base(file); *p; p++)
+        if (*p == '.')
+            x = p + 1;
+    return x;
+}
+
+static const char *type_of_extension(const char *x)
+{
+    static const struct { const char *ext, *type; } known[] = {
+        { "avi", "avivideo" }, { "mpg", "mpegvideo" }, { "mpeg", "mpegvideo" }, { "mpe", "mpegvideo" },
+        { "m1v", "mpegvideo" }, { "mpa", "mpegvideo" }, { "mp2", "mpegvideo" }, { "mid", "sequencer" },
+        { "midi", "sequencer" }, { "rmi", "sequencer" }, { "kar", "sequencer" }, { "wav", "waveaudio" },
+    };
+    for (u32 i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (!stricmp_(x, known[i].ext))
+            return known[i].type;
+    return NULL;
+}
+
+const char *mci_file_type(const char *file)
+{
+    const char *x = extension(file);
+    return x ? type_of_extension(x) : NULL;
+}
+
+/* MCI_GETDEVCAPS of a built-in device: bit n of yes for item n, 1 to 9 */
+MCIERROR mci_devcaps(MCI_GETDEVCAPS_PARMS *p, UINT type, u32 yes)
+{
+    if (!p)
+        return MCIERR_NULL_PARAMETER_BLOCK;
+    if (p->dwItem < MCI_GETDEVCAPS_CAN_RECORD || p->dwItem > MCI_GETDEVCAPS_CAN_SAVE)
+        return MCIERR_UNSUPPORTED_FUNCTION;
+    p->dwReturn = p->dwItem == MCI_GETDEVCAPS_DEVICE_TYPE ? type : yes >> p->dwItem & 1;
+    return 0;
+}
+
 /* the device type an open asks for: a name, from the type, its ID or the
  * file's extension; "" if none */
 void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n)
@@ -110,25 +149,9 @@ void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n)
     }
     if (!(f & MCI_OPEN_ELEMENT) || !o->lpstrElementName)
         return;
-    const char *x = NULL;
-    for (const char *p = o->lpstrElementName; *p; p++)
-        if (*p == '.')
-            x = p + 1;
-        else if (*p == '\\' || *p == '/')
-            x = NULL;
-    if (!x)
-        return;
-    if (GetProfileStringA("mci extensions", x, "", type, n))
-        return;
-    if (!stricmp_(x, "avi"))
-        strncpy_(type, "avivideo", n);
-    else if (!stricmp_(x, "mpg") || !stricmp_(x, "mpeg") || !stricmp_(x, "mpe") || !stricmp_(x, "m1v") ||
-             !stricmp_(x, "mpa") || !stricmp_(x, "mp2"))
-        strncpy_(type, "mpegvideo", n);
-    else if (!stricmp_(x, "mid") || !stricmp_(x, "midi") || !stricmp_(x, "rmi") || !stricmp_(x, "kar"))
-        strncpy_(type, "sequencer", n);
-    else if (!stricmp_(x, "wav"))
-        strncpy_(type, "waveaudio", n);
+    const char *x = extension(o->lpstrElementName), *t = x ? type_of_extension(x) : NULL;
+    if (x && !GetProfileStringA("mci extensions", x, "", type, n) && t)
+        strncpy_(type, t, n);
 }
 
 MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
@@ -233,9 +256,7 @@ MCIERROR mcidrv_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p, int wide)
         } else {
             return MCIERR_MISSING_PARAMETER;
         }
-        if (f & MCI_NOTIFY && b)
-            mciDriverNotify((HANDLE)b->dwCallback, id, MCI_NOTIFY_SUCCESSFUL);
-        return 0;
+        return mci_done(id, f, p);
     }
     if (!wide && p && m == MCI_INFO) {
         MCI_DGV_INFO_PARMSA *a = (MCI_DGV_INFO_PARMSA *)p;
@@ -278,10 +299,15 @@ EXPORT DWORD_PTR WINAPI mciGetDriverData(MCIDEVICEID id)
 
 EXPORT BOOL WINAPI mciDriverNotify(HANDLE wnd, MCIDEVICEID id, UINT status)
 {
-    static BOOL (WINAPI *pm)(HWND, UINT, WPARAM, LPARAM);
-    if (!pm)
-        pm = (void *)user32("PostMessageA");
-    return wnd && pm && pm((HWND)wnd, MM_MCINOTIFY, status, id);
+    return post_message((HWND)wnd, MM_MCINOTIFY, status, id);
+}
+
+/* a command that is done when it returns: its notification, and success */
+MCIERROR mci_done(MCIDEVICEID id, DWORD f, DWORD_PTR p)
+{
+    if (f & MCI_NOTIFY && p)
+        mciDriverNotify((HANDLE)((MCI_GENERIC_PARMS *)p)->dwCallback, id, MCI_NOTIFY_SUCCESSFUL);
+    return 0;
 }
 
 /* a driver in a wait asks whether to go on: nonzero ends the wait */
@@ -316,20 +342,6 @@ EXPORT BOOL WINAPI mciFreeCommandResource(UINT table) { return TRUE; }
 
 /* ------------------------------------------------ command strings */
 
-static int dec(const char *s, int *v)
-{
-    int r = 0;
-    if (!*s)
-        return 0;
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9' || r > 0xFFFF)
-            return 0;
-        r = r * 10 + (*s - '0');
-    }
-    *v = r;
-    return 1;
-}
-
 /* A command string for a driver's device: "close" here (the driver may be
  * unloaded by it), the rest goes to the driver as MCI_DRV_STRING (mcistr.h).
  * A driver that does not know the message leaves handled at 0. */
@@ -344,14 +356,14 @@ MCIERROR mcidrv_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 
     }
     if (!stricmp_(t[0], "break")) {     /* "break dev on 27", "break dev off" */
         MCI_BREAK_PARMS b = { (DWORD_PTR)cbw, 0, NULL };
-        DWORD bf = f;
+        DWORD bf = f, key;
         for (u32 i = 2; i < n; i++) {
             if (!t[i][0])
                 continue;
             if (!stricmp_(t[i], "off"))
                 bf |= MCI_BREAK_OFF;
-            else if (!stricmp_(t[i], "on") && i + 1 < n && dec(t[i + 1], &b.nVirtKey))
-                bf |= MCI_BREAK_KEY, i++;
+            else if (!stricmp_(t[i], "on") && i + 1 < n && mci_number(t[i + 1], &key) && key <= 0xFFFF)
+                bf |= MCI_BREAK_KEY, b.nVirtKey = (int)key, i++;
             else
                 return MCIERR_BAD_CONSTANT;
         }

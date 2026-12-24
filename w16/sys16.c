@@ -15,9 +15,6 @@
 
 /* ------------------------------------------------------------ COMMCTRL */
 
-/* InitCommonControls(): the 32-bit controls are always registered here. */
-static u32 InitCommonControls16(struct w16frame *f) { (void)f; return 0; }
-
 /* Property sheet pages (Windows 95 COMMCTRL, as device property page
  * providers use them): CreatePropertySheetPage copies the caller's
  * PROPSHEETPAGE (16-bit layout, api16.h PSP16_*) into a block of its own
@@ -27,7 +24,13 @@ static u32 InitCommonControls16(struct w16frame *f) { (void)f; return 0; }
 #define MAXPSP 32
 static struct { u16 sel; u8 *p; } psps[MAXPSP];
 
-static u32 CreatePropertySheetPage16(struct w16frame *f)       /* (LPCPROPSHEETPAGE) */
+/* the reference count of a page's parent, 0 none */
+static u16 *psp_ref(const u8 *p)
+{
+    return *(const u32 *)(p + PSP16_FLAGS) & PSP_USEREFPARENT ? w16_lin(*(const u32 *)(p + PSP16_REFPARENT)) : 0;
+}
+
+u32 w16_su_create_page(struct w16frame *f)      /* (LPCPROPSHEETPAGE) */
 {
     const u8 *src = (const u8 *)P(f, 0);
     if (!src)
@@ -40,17 +43,14 @@ static u32 CreatePropertySheetPage16(struct w16frame *f)       /* (LPCPROPSHEETP
     for (int i = 0; i < MAXPSP; i++)
         if (!psps[i].sel) {
             u32 n = size < PSP16_SIZE ? PSP16_SIZE : size;
-            u8 *p = mem_alloc(n);
+            u8 *p = mem_alloc(n);           /* zeroed: an old structure has no parent */
             u16 sel = p ? w16_sel_new((u32)p, n - 1, 0) : 0;
             if (!sel) {
                 mem_free(p);
                 return 0;
             }
             memcpy(p, src, size);
-            if (size < PSP16_SIZE)
-                *(u32 *)(p + PSP16_REFPARENT) = 0;
-            u32 fl = *(const u32 *)(p + PSP16_FLAGS);
-            u16 *ref = (fl & PSP_USEREFPARENT) ? (u16 *)w16_lin(*(const u32 *)(p + PSP16_REFPARENT)) : 0;
+            u16 *ref = psp_ref(p);
             if (ref)
                 (*ref)++;
             psps[i].sel = sel;
@@ -67,10 +67,10 @@ void w16_psp_destroy(segptr psp)
             u8 *p = psps[i].p;
             u32 fl = *(const u32 *)(p + PSP16_FLAGS), cb = *(const u32 *)(p + PSP16_CALLBACK);
             if ((fl & PSP_USECALLBACK) && cb) {     /* PSPCB_RELEASE */
-                u16 a[4] = { 0, 1, (u16)(psp >> 16), (u16)psp };
+                u16 a[4] = { 0, 1, DW(psp) };
                 w16_call(cb, 0, a, 4);
             }
-            u16 *ref = (fl & PSP_USEREFPARENT) ? (u16 *)w16_lin(*(const u32 *)(p + PSP16_REFPARENT)) : 0;
+            u16 *ref = psp_ref(p);
             if (ref && *ref)
                 (*ref)--;
             w16_sel_free(psps[i].sel);
@@ -104,15 +104,12 @@ static u32 AddPropSheetPage16(struct w16frame *f)              /* (hpage, lParam
 }
 
 static const struct w16entry commctrl_e[] = {
-    { 17, 0, "InitCommonControls", InitCommonControls16, 0 },
-    { 160, 4, "CreatePropertySheetPage", CreatePropertySheetPage16, 0 },
+    { 17, 0, "InitCommonControls", w16_ret0, 0 },  /* the 32-bit ones are always registered */
+    { 160, 4, "CreatePropertySheetPage", w16_su_create_page, 0 },
     { 161, 4, "DestroyPropertySheetPage", DestroyPropertySheetPage16, 0 },
     { ORD_ADDPAGE, 8, "W98RW_AddPropSheetPage", AddPropSheetPage16, 0 },
 };
-const struct w16builtin w16_commctrl = { "COMMCTRL", commctrl_e, sizeof commctrl_e / sizeof commctrl_e[0] };
-
-/* SETUPX's SUCreatePropertySheetPage: the same */
-u32 w16_su_create_page(struct w16frame *f) { return CreatePropertySheetPage16(f); }
+const struct w16builtin w16_commctrl = BUILTIN("COMMCTRL", commctrl_e);
 
 /* W16_EnumPropPages(provider "file,function", the device's key below
  * HKLM\Enum, class, description, pages, max, cookie): loads the 16-bit
@@ -127,26 +124,20 @@ EXPORT u16 WINAPI W16_LoadModule(const char *path);
 
 static int find_file(const char *name, char *out, u32 cap)
 {
+    strncpy_(out, name, cap);
+    if (w16_exists(out))                /* with a path, or in the current directory */
+        return 1;
+    if (path_base(name) != name)
+        return 0;
     char win[260];
     UINT n = GetWindowsDirectoryA(win, sizeof win);
     if (n && win[n - 1] == '\\')
-        win[--n] = 0;
-    for (const char *p = name; *p; p++)
-        if (*p == '\\' || *p == ':') {
-            strncpy_(out, name, cap);
-            return GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES;
-        }
-    if (GetFileAttributesA(name) != INVALID_FILE_ATTRIBUTES) {     /* the current directory */
-        strncpy_(out, name, cap);
+        win[n - 1] = 0;
+    snprintf_(out, cap, "%s\\SYSTEM\\%s", win, name);
+    if (w16_exists(out))
         return 1;
-    }
-    static const char *const sub[] = { "\\SYSTEM\\", "\\" };
-    for (int i = 0; i < 2; i++) {
-        snprintf_(out, cap, "%s%s%s", win, sub[i], name);
-        if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES)
-            return 1;
-    }
-    return 0;
+    snprintf_(out, cap, "%s\\%s", win, name);
+    return w16_exists(out);
 }
 
 /* W16_DevInfoNew(the device's key below HKLM\Enum, class, description,
@@ -162,7 +153,7 @@ EXPORT u32 WINAPI W16_DevInfoNew(const char *enumkey, const char *cls, const cha
         *flat = 0;
     if (W16_Init(0))
         return 0;
-    snprintf_(sub, sizeof sub, "Enum\\%s", enumkey ? enumkey : "");
+    snprintf_(sub, sizeof sub, "Enum\\%s", nz(enumkey));
     segptr di = w16_devinfo_new(desc, sub, cls);
     if (di && flat)
         *flat = w16_lin(di);
@@ -199,9 +190,8 @@ EXPORT int WINAPI W16_EnumPropPagesDi(const char *provider, u32 cookie, void **p
         w16_log("W16_EnumPropPages: %s %s not found", path, func);
         return -1;
     }
-    segptr di = cookie;
     nadded = 0;
-    u16 a[6] = { (u16)(di >> 16), (u16)di, (u16)(add >> 16), (u16)add, 0, 0 };
+    u16 a[6] = { DW(cookie), DW(add), 0, 0 };
     u32 ok = w16_call(fn, 0, a, 6) & 0xFFFF;
     int got = 0;
     for (int i = 0; i < nadded; i++) {
@@ -246,31 +236,27 @@ EXPORT u32 WINAPI W16_PropPagesDone(u32 cookie)
  * key "VS_VERSION_INFO" at offset 4 (ANSI) or 6 (UTF-16). */
 static u8 *read_whole(const char *path, u32 *len)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = w16_open_read(path);
     char full[MAX_PATH];
     if (h == INVALID_HANDLE_VALUE && SearchPathA(NULL, path, NULL, sizeof full, full, NULL))
-        h = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
-    if (h == INVALID_HANDLE_VALUE)
+        h = w16_open_read(full);
+    return w16_read_all(h, 16u << 20, len);
+}
+
+/* the new header of an MZ file with that signature, 0 none */
+static u32 new_header(const u8 *b, u32 n, char s0, char s1)
+{
+    if (n < 0x40 || b[0] != 'M' || b[1] != 'Z')
         return 0;
-    u32 n = GetFileSize(h, 0);
-    u8 *b = n < (16u << 20) ? mem_alloc_raw(n + 1) : 0;
-    DWORD got = 0;
-    if (b && (!ReadFile(h, b, n, &got, 0) || got != n)) {
-        mem_free(b);
-        b = 0;
-    }
-    CloseHandle(h);
-    *len = n;
-    return b;
+    u32 e = *(const u32 *)(b + 0x3C);
+    return e < n && n - e >= 4 && b[e] == s0 && b[e + 1] == s1 ? e : 0;
 }
 
 /* the RT_VERSION (16) resource of an NE file: offset and size in it */
 static int ne_version(const u8 *b, u32 n, u32 *off, u32 *size)
 {
-    if (n < 0x40 || b[0] != 'M' || b[1] != 'Z')
-        return 0;
-    u32 ne = *(const u32 *)(b + 0x3C);
-    if (ne + 0x40 > n || b[ne] != 'N' || b[ne + 1] != 'E')
+    u32 ne = new_header(b, n, 'N', 'E');
+    if (!ne || n - ne < 0x40)
         return 0;
     u32 rt = ne + *(const u16 *)(b + ne + 0x24), rn = ne + *(const u16 *)(b + ne + 0x26);
     if (rt == rn || rt + 2 > n)
@@ -288,14 +274,6 @@ static int ne_version(const u8 *b, u32 n, u32 *off, u32 *size)
     return 0;
 }
 
-static int is_pe(const u8 *b, u32 n)
-{
-    if (n < 0x40 || b[0] != 'M' || b[1] != 'Z')
-        return 0;
-    u32 e = *(const u32 *)(b + 0x3C);
-    return e + 4 <= n && b[e] == 'P' && b[e + 1] == 'E';
-}
-
 /* GetFileVersionInfoSize(file, LPDWORD handle) */
 static u32 GetFileVersionInfoSize16(struct w16frame *f)
 {
@@ -310,7 +288,7 @@ static u32 GetFileVersionInfoSize16(struct w16frame *f)
     u32 r = 0;
     if (ne_version(b, n, &off, &size))
         r = *(const u16 *)(b + off);
-    else if (is_pe(b, n))
+    else if (new_header(b, n, 'P', 'E'))
         r = CALL("VERSION.DLL", DWORD, GetFileVersionInfoSizeA, (LPCSTR, LPDWORD), path, NULL);
     mem_free(b);
     if (w16_trace)
@@ -337,7 +315,7 @@ static u32 GetFileVersionInfo16(struct w16frame *f)
             c = size;
         memcpy(out, b + off, c < len ? c : len);
         r = 1;
-    } else if (is_pe(b, n)) {
+    } else if (new_header(b, n, 'P', 'E')) {
         r = CALL("VERSION.DLL", BOOL, GetFileVersionInfoA, (LPCSTR, DWORD, DWORD, LPVOID), path, 0, len, out);
     }
     mem_free(b);
@@ -444,7 +422,7 @@ static const struct w16entry ver_e[] = {
     { 10, 8, "VerLanguageName", VerLanguageName16, 0 },
     { 11, 16, "VerQueryValue", VerQueryValue16, 0 },
 };
-const struct w16builtin w16_ver = { "VER", ver_e, sizeof ver_e / sizeof ver_e[0] };
+const struct w16builtin w16_ver = BUILTIN("VER", ver_e);
 
 /* ------------------------------------------------------------ LZEXPAND */
 
@@ -469,15 +447,10 @@ static int lz_take(HANDLE fh)
     u32 n = GetFileSize(fh, 0);
     u8 *b = n < (32u << 20) ? mem_alloc_raw(n + 1) : 0;
     DWORD got = 0;
-    if (!b || !ReadFile(fh, b, n, &got, 0) || got != n) {
-        if (b)
-            mem_free(b);
-        return -1;
-    }
     int i = 0;
     while (i < NLZ && lz[i].used)
         i++;
-    if (i == NLZ) {
+    if (i == NLZ || !b || !ReadFile(fh, b, n, &got, 0) || got != n) {
         mem_free(b);
         return -1;
     }
@@ -507,7 +480,7 @@ static u32 LZOpenFile16(struct w16frame *f)
                                style & 0x1000 ? CREATE_ALWAYS : OPEN_EXISTING, 0, 0);
         return h == INVALID_HANDLE_VALUE ? (u16)-1 : w16_file_new(h);
     }
-    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = w16_open_read(name);
     if (h == INVALID_HANDLE_VALUE)
         return (u16)-2;                 /* LZERROR_BADINHANDLE */
     int i = lz_take(h);
@@ -557,15 +530,19 @@ static u32 LZSeek16(struct w16frame *f)    /* (h, offset, origin) */
     return lz[i].pos;
 }
 
+static void lz_close(int i)
+{
+    mem_free(lz[i].data);
+    lz[i].used = 0;
+}
+
 static u32 LZClose16(struct w16frame *f)
 {
     int i = lz_slot(A(f, 0));
-    if (i < 0) {
+    if (i < 0)
         w16_file_close(A(f, 0));
-        return 0;
-    }
-    mem_free(lz[i].data);
-    lz[i].used = 0;
+    else
+        lz_close(i);
     return 0;
 }
 
@@ -585,10 +562,8 @@ static u32 LZCopy16(struct w16frame *f)
     DWORD put = 0;
     BOOL ok = WriteFile(dst, lz[i].data, lz[i].len, &put, 0) && put == lz[i].len;
     u32 r = ok ? lz[i].len : (u32)-3;  /* LZERROR_WRITE */
-    if (own) {
-        mem_free(lz[i].data);
-        lz[i].used = 0;
-    }
+    if (own)
+        lz_close(i);
     return r;
 }
 
@@ -600,7 +575,7 @@ static u32 GetExpandedName16(struct w16frame *f)
     if (!src || !out)
         return (u16)-1;
     strncpy_(out, src, 128);
-    HANDLE h = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
+    HANDLE h = w16_open_read(src);
     if (h == INVALID_HANDLE_VALUE)
         return 1;
     unsigned char hd[14];
@@ -614,8 +589,6 @@ static u32 GetExpandedName16(struct w16frame *f)
     return 1;
 }
 
-static u32 lz_none(struct w16frame *f) { (void)f; return 1; }
-
 static const struct w16entry lzexpand_e[] = {
     { 1, 4, "LZCopy", LZCopy16, 0 },
     { 2, 10, "LZOpenFile", LZOpenFile16, 0 },
@@ -623,31 +596,14 @@ static const struct w16entry lzexpand_e[] = {
     { 4, 8, "LZSeek", LZSeek16, 0 },
     { 5, 8, "LZRead", LZRead16, 0 },
     { 6, 2, "LZClose", LZClose16, 0 },
-    { 7, 0, "LZStart", lz_none, 0 },
+    { 7, 0, "LZStart", w16_ret1, 0 },
     { 8, 4, "CopyLZFile", LZCopy16, 0 },
-    { 9, 0, "LZDone", lz_none, 0 },
+    { 9, 0, "LZDone", w16_ret1, 0 },
     { 10, 8, "GetExpandedName", GetExpandedName16, 0 },
 };
-const struct w16builtin w16_lzexpand = { "LZEXPAND", lzexpand_e, sizeof lzexpand_e / sizeof lzexpand_e[0] };
+const struct w16builtin w16_lzexpand = BUILTIN("LZEXPAND", lzexpand_e);
 
 /* --------------------------------------------------------------- SHELL */
-
-/* SHELL's registry entries are KERNEL's (the same arguments): taken from
- * KERNEL's table by ordinal */
-static u32 kernel_fn(u16 ord, struct w16frame *f)
-{
-    for (int i = 0; i < w16_kernel.n; i++)
-        if (w16_kernel.e[i].ord == ord && w16_kernel.e[i].fn)
-            return w16_kernel.e[i].fn(f);
-    return 0;
-}
-static u32 ShRegOpenKey16(struct w16frame *f) { return kernel_fn(217, f); }
-static u32 ShRegCreateKey16(struct w16frame *f) { return kernel_fn(218, f); }
-static u32 ShRegCloseKey16(struct w16frame *f) { return kernel_fn(220, f); }
-static u32 ShRegDeleteKey16(struct w16frame *f) { return kernel_fn(219, f); }
-static u32 ShRegSetValue16(struct w16frame *f) { return kernel_fn(221, f); }
-static u32 ShRegQueryValue16(struct w16frame *f) { return kernel_fn(224, f); }
-static u32 ShRegEnumKey16(struct w16frame *f) { return kernel_fn(216, f); }
 
 /* ShellExecute(hwnd, verb, file, parameters, directory, show): the
  * instance it returns is above 32 on success */
@@ -658,24 +614,24 @@ static u32 ShellExecute16(struct w16frame *f)
     return r > 32 ? 33 : (u16)r;
 }
 
-static const struct w16entry shell_e[] = {
-    { 1, 12, "RegOpenKey", ShRegOpenKey16, 0 },
-    { 2, 12, "RegCreateKey", ShRegCreateKey16, 0 },
-    { 3, 4, "RegCloseKey", ShRegCloseKey16, 0 },
-    { 4, 8, "RegDeleteKey", ShRegDeleteKey16, 0 },
-    { 5, 20, "RegSetValue", ShRegSetValue16, 0 },
-    { 6, 16, "RegQueryValue", ShRegQueryValue16, 0 },
-    { 7, 16, "RegEnumKey", ShRegEnumKey16, 0 },
+static const struct w16entry shell_e[] = {      /* the registry ones are KERNEL's */
+    { 1, 12, "RegOpenKey", RegOpenKey16, 0 },
+    { 2, 12, "RegCreateKey", RegCreateKey16, 0 },
+    { 3, 4, "RegCloseKey", RegCloseKey16, 0 },
+    { 4, 8, "RegDeleteKey", RegDeleteKey16, 0 },
+    { 5, 20, "RegSetValue", RegSetValue16, 0 },
+    { 6, 16, "RegQueryValue", RegQueryValue16, 0 },
+    { 7, 16, "RegEnumKey", RegEnumKey16, 0 },
     { 20, 20, "ShellExecute", ShellExecute16, 0 },
 };
-const struct w16builtin w16_shell = { "SHELL", shell_e, sizeof shell_e / sizeof shell_e[0] };
+const struct w16builtin w16_shell = BUILTIN("SHELL", shell_e);
 
 /* ------------------------------------------------------------- OLE2NLS */
 
-static u32 GetUserDefaultLCID16(struct w16frame *f) { (void)f; return K32(LCID, GetUserDefaultLCID, (void)); }
-static u32 GetSystemDefaultLCID16(struct w16frame *f) { (void)f; return K32(LCID, GetSystemDefaultLCID, (void)); }
-static u32 GetUserDefaultLangID16(struct w16frame *f) { (void)f; return K32(LANGID, GetUserDefaultLangID, (void)); }
-static u32 GetSystemDefaultLangID16(struct w16frame *f) { (void)f; return K32(LANGID, GetSystemDefaultLangID, (void)); }
+static u32 GetUserDefaultLCID16(struct w16frame *f) { return K32(LCID, GetUserDefaultLCID, (void)); }
+static u32 GetSystemDefaultLCID16(struct w16frame *f) { return K32(LCID, GetSystemDefaultLCID, (void)); }
+static u32 GetUserDefaultLangID16(struct w16frame *f) { return K32(LANGID, GetUserDefaultLangID, (void)); }
+static u32 GetSystemDefaultLangID16(struct w16frame *f) { return K32(LANGID, GetSystemDefaultLangID, (void)); }
 
 static u32 GetLocaleInfo16(struct w16frame *f)     /* (lcid, type, buffer, size) */
 {
@@ -689,7 +645,7 @@ static const struct w16entry ole2nls_e[] = {
     { 4, 0, "GetSystemDefaultLangID", GetSystemDefaultLangID16, 0 },
     { 5, 14, "GetLocaleInfoA", GetLocaleInfo16, 0 },
 };
-const struct w16builtin w16_ole2nls = { "OLE2NLS", ole2nls_e, sizeof ole2nls_e / sizeof ole2nls_e[0] };
+const struct w16builtin w16_ole2nls = BUILTIN("OLE2NLS", ole2nls_e);
 
 /* ------------------------------------------------------------ KEYBOARD */
 
@@ -721,20 +677,17 @@ static u32 ToAscii16(struct w16frame *f)
 
 static u32 VkKeyScan16(struct w16frame *f) { return (u16)U(SHORT, VkKeyScanA, (CHAR), (CHAR)A(f, 0)); }
 static u32 OemKeyScan16(struct w16frame *f) { return U(DWORD, OemKeyScan, (WORD), A(f, 0)); }
-static u32 GetKBCodePage16(struct w16frame *f) { (void)f; return (u16)GetOEMCP(); }
+static u32 GetKBCodePage16(struct w16frame *f) { return (u16)GetOEMCP(); }
 
 static u32 MapVirtualKey16(struct w16frame *f) { return (u16)U(UINT, MapVirtualKeyA, (UINT, UINT), A(f, 2), A(f, 0)); }
 
 static u32 GetKeyboardType16(struct w16frame *f) { return (u16)U(int, GetKeyboardType, (int), S(f, 0)); }
 
-/* ScreenSwitchEnable(enable): a display driver tells the keyboard driver
- * whether a switch to a DOS box may happen now; the kernel decides that
- * here, so there is nothing to keep */
-static u32 ScreenSwitchEnable16(struct w16frame *f) { (void)f; return 0; }
-
 static const struct w16entry keyboard_e[] = {
     { 130, 2, "GetKeyboardType", GetKeyboardType16, 0 },
-    { 100, 2, "ScreenSwitchEnable", ScreenSwitchEnable16, 0 },
+    /* a display driver tells whether a switch to a DOS box may happen now;
+     * the kernel decides that here */
+    { 100, 2, "ScreenSwitchEnable", w16_ret0, 0 },
     { 4, 14, "ToAscii", ToAscii16, 0 },
     { 5, 8, "AnsiToOem", AnsiToOem16, 0 },
     { 6, 8, "OemToAnsi", OemToAnsi16, 0 },
@@ -743,7 +696,7 @@ static const struct w16entry keyboard_e[] = {
     { 131, 4, "MapVirtualKey", MapVirtualKey16, 0 },
     { 132, 0, "GetKBCodePage", GetKBCodePage16, 0 },
 };
-const struct w16builtin w16_keyboard = { "KEYBOARD", keyboard_e, sizeof keyboard_e / sizeof keyboard_e[0] };
+const struct w16builtin w16_keyboard = BUILTIN("KEYBOARD", keyboard_e);
 
 /* ------------------------------------------------------------- COMMDLG */
 
@@ -796,4 +749,4 @@ static const struct w16entry commdlg_e[] = {
     { 2, 4, "GetSaveFileName", GetSaveFileName16, 0 },
     { 27, 10, "GetFileTitle", GetFileTitle16, 0 },
 };
-const struct w16builtin w16_commdlg = { "COMMDLG", commdlg_e, sizeof commdlg_e / sizeof commdlg_e[0] };
+const struct w16builtin w16_commdlg = BUILTIN("COMMDLG", commdlg_e);

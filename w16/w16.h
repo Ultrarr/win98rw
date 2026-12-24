@@ -67,8 +67,9 @@ extern u32 w16_stack_lin;
 extern int w16_trace;
 void w16_log(const char *fmt, ...);
 u16 w16_sel_new(u32 base, u32 limit, int code);
-u16 w16_sel_tiles(u32 base, u32 size, u32 n);
 void w16_sel_free(u16 sel);
+u16 w16_sels_new(const void *p, u32 size, u16 *n);  /* over any size: *n selectors 8 apart */
+void w16_sels_free(u16 sel, u32 n);
 int w16_dos_free(u16 sel);          /* GlobalDOSFree: DPMI 0101h, counted as a free */
 u32 w16_sel_base(u16 sel);
 u32 w16_sel_limit(u16 sel);
@@ -101,6 +102,12 @@ struct w16mod *w16_find(const char *name);
 struct w16mod *w16_find_file(const char *file);
 struct w16mod *w16_by_handle(u16 h);
 struct w16mod *w16_by_sel(u16 sel);            /* the module owning a segment selector */
+struct w16mod *w16_of_inst(u16 h);             /* either */
+/* its automatic data segment, 0 none */
+static inline u16 w16_ds_of(const struct w16mod *m) { return m->autods ? m->seg[m->autods - 1].sel : 0; }
+static inline int w16_exists(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
+HANDLE w16_open_read(const char *path);
+u8 *w16_read_all(HANDLE h, u32 max, u32 *len);  /* a file of up to max bytes and zeros after it (mem_free); h closed */
 /* kernel16.c: LoadLibrary's search (as given, next to the caller, the
  * system directory) and the handle it returns */
 struct w16mod *w16_load_lib(const char *name, u16 caller_cs);
@@ -152,7 +159,8 @@ u16 w16_unimpl(const char *mod, const struct w16known *k);
 segptr w16_devinfo_new(const char *desc, const char *sub, const char *cls);
 u32 w16_devinfo_free(segptr di);        /* its Flags */
 u32 w16_su_create_page(struct w16frame *f);
-void w16_psp_destroy(segptr psp);
+void w16_psp_destroy(segptr psp);       /* sys16.c: DestroyPropertySheetPage */
+int w16_host_init(void);
 void w16_lock(void);
 void w16_unlock(void);
 int w16_lock_drop(void);         /* while a built-in entry waits */
@@ -168,6 +176,20 @@ extern int w16_carry;               /* >= 0: what the caller finds in the carry 
 /* Pascal argument helpers: argument i of n, counted from the first */
 static inline u16 arg_w(struct w16frame *f, int off) { return *(u16 *)(f->args + off); }
 static inline u32 arg_d(struct w16frame *f, int off) { return *(u32 *)(f->args + off); }
+#define A(f, o) arg_w(f, o)
+#define S(f, o) ((int)(s16)arg_w(f, o))
+#define D(f, o) arg_d(f, o)
+#define P(f, o) ((char *)w16_lin(arg_d(f, o)))
+/* a class, resource or property name: a string, or a number (selector 0) */
+static inline const char *w16_name(segptr p) { return SELOF(p) ? w16_lin(p) : (const char *)(u32)OFFOF(p); }
+/* a string for the trace */
+static inline const char *nz(const char *s) { return s ? s : ""; }
+/* a dword as two words of an argument list, the first pushed first */
+#define DW(v) (u16)((u32)(v) >> 16), (u16)(u32)(v)
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define BUILTIN(name, table) { name, table, COUNT(table) }
+/* a call that waits, without the Win16 lock (w16_lock_drop) */
+#define UNLOCKED(call) ({ int l_ = w16_lock_drop(); __typeof__(call) r_ = (call); w16_lock_take(l_); r_; })
 
 /* dos16.c: INT 21h of 16-bit code; CF out */
 int w16_int21(struct w16frame *f);
@@ -185,6 +207,11 @@ void w16_gfree(u16 h);
 int w16_is_dde(u32 m);
 u32 w16_dde_to32(HWND to, u16 m, u16 from, u32 lp16, int posted);
 u32 w16_dde_to16(HWND to, u32 m, u32 from, u32 lp);
-void w16_kernel_init(void);
+/* entries that only answer: 0, 1 */
+u32 w16_ret0(struct w16frame *f), w16_ret1(struct w16frame *f);
+u32 LoadString16(struct w16frame *f);           /* USER's, over the resources of ne.c */
+void upcase(char *s);
+/* runs a program (exe 0: named by the command line) to its end; 0: it did not start */
+int w16_run(const char *exe, char *cmd, DWORD *code);
 
 #endif

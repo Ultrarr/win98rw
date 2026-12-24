@@ -77,7 +77,8 @@ static struct item *new_item(const void *data, DWORD size)
     struct item *it = Alloc(sizeof *it + size);
     if (it) {
         it->size = size;
-        memcpy(it->data, data, size);
+        if (data)
+            memcpy(it->data, data, size);
     }
     return it;
 }
@@ -98,10 +99,9 @@ static void load(struct mru *m)
         DWORD size = 0;
         if (RegQueryValueExA(m->key, name, NULL, &type, NULL, &size) || !size)
             continue;
-        struct item *it = Alloc(sizeof *it + size);
+        struct item *it = new_item(NULL, size);
         if (!it)
             break;
-        it->size = size;
         if (RegQueryValueExA(m->key, name, NULL, &type, it->data, &size)) {
             Free(it);
             continue;
@@ -130,7 +130,7 @@ static HANDLE create(UINT max, UINT flags, HKEY parent, LPCSTR sub, void *cmp, i
     }
     load(m);
     SetLastError(0);
-    return (HANDLE)m;
+    return m;
 }
 
 static HANDLE create_a(const MRUINFOA_ *info, int exact)
@@ -168,7 +168,7 @@ EXPORT HANDLE WINAPI CreateMRUListLazyW(const MRUINFOW_ *info, DWORD a, DWORD b,
 
 EXPORT void WINAPI FreeMRUList(HANDLE h)
 {
-    struct mru *m = (struct mru *)h;
+    struct mru *m = h;
     if (!m)
         return;
     if (m->dirty)
@@ -243,7 +243,7 @@ static int add(struct mru *m, const void *data, DWORD size)
 
 EXPORT INT WINAPI AddMRUStringA(HANDLE h, LPCSTR s)
 {
-    struct mru *m = (struct mru *)h;
+    struct mru *m = h;
     if (!m)
         return -1;
     if (!s)
@@ -265,7 +265,7 @@ EXPORT INT WINAPI AddMRUStringW(HANDLE h, LPCWSTR s)
 
 EXPORT INT WINAPI AddMRUData(HANDLE h, LPCVOID data, DWORD size)
 {
-    struct mru *m = (struct mru *)h;
+    struct mru *m = h;
     if (!m || !data)
         return -1;
     return add(m, data, size);
@@ -273,7 +273,7 @@ EXPORT INT WINAPI AddMRUData(HANDLE h, LPCVOID data, DWORD size)
 
 EXPORT INT WINAPI FindMRUStringA(HANDLE h, LPCSTR s, LPINT letter)
 {
-    struct mru *m = (struct mru *)h;
+    struct mru *m = h;
     if (!m || !s)
         return -1;
     return find(m, s, lstrlenA(s) + 1, letter);
@@ -289,7 +289,7 @@ EXPORT INT WINAPI FindMRUStringW(HANDLE h, LPCWSTR s, LPINT letter)
 
 EXPORT INT WINAPI FindMRUData(HANDLE h, LPCVOID data, DWORD size, LPINT letter)
 {
-    struct mru *m = (struct mru *)h;
+    struct mru *m = h;
     if (!m || !data)
         return -1;
     return find(m, data, size, letter);
@@ -297,7 +297,7 @@ EXPORT INT WINAPI FindMRUData(HANDLE h, LPCVOID data, DWORD size, LPINT letter)
 
 EXPORT BOOL WINAPI DelMRUString(HANDLE h, INT pos)
 {
-    struct mru *m = (struct mru *)h;
+    struct mru *m = h;
     if (!m || pos < 0 || pos >= lstrlenA(m->order))
         return FALSE;
     int k = m->order[pos] - 'a';
@@ -310,21 +310,24 @@ EXPORT BOOL WINAPI DelMRUString(HANDLE h, INT pos)
     return TRUE;
 }
 
+/* The item at a position; NULL with *answer when there is none, or the
+ * number of items was asked for (no buffer, or a position below 0). */
+static struct item *item_at(struct mru *m, INT pos, const void *buf, INT *answer)
+{
+    int n = m ? lstrlenA(m->order) : 0;
+    *answer = m && (pos < 0 || !buf) ? n : -1;
+    return *answer < 0 && pos < n ? m->it[m->order[pos] - 'a'] : NULL;
+}
+
 /* the item at a position: strings are cut to the buffer and the full
  * length returned; data is copied as far as it fits and its size returned */
 EXPORT INT WINAPI EnumMRUListA(HANDLE h, INT pos, LPVOID buf, DWORD size)
 {
-    struct mru *m = (struct mru *)h;
-    if (!m)
-        return -1;
-    int n = lstrlenA(m->order);
-    if (pos < 0 || !buf)
-        return n;
-    if (pos >= n)
-        return -1;
-    struct item *it = m->it[m->order[pos] - 'a'];
+    struct mru *m = h;
+    INT answer;
+    struct item *it = item_at(m, pos, buf, &answer);
     if (!it)
-        return -1;
+        return answer;
     if (m->flags & MRU_BINARY) {
         memcpy(buf, it->data, imin((int)size, (int)it->size));
         return (int)it->size;
@@ -340,17 +343,11 @@ EXPORT INT WINAPI EnumMRUListA(HANDLE h, INT pos, LPVOID buf, DWORD size)
 
 EXPORT INT WINAPI EnumMRUListW(HANDLE h, INT pos, LPVOID buf, DWORD size)
 {
-    struct mru *m = (struct mru *)h;
-    if (!m)
-        return -1;
-    int n = lstrlenA(m->order);
-    if (pos < 0 || !buf)
-        return n;
-    if (pos >= n)
-        return -1;
-    struct item *it = m->it[m->order[pos] - 'a'];
+    struct mru *m = h;
+    INT answer;
+    struct item *it = item_at(m, pos, buf, &answer);
     if (!it)
-        return -1;
+        return answer;
     if (m->flags & MRU_BINARY)
         return EnumMRUListA(h, pos, buf, size);
     int len = MultiByteToWideChar(CP_ACP, 0, (LPCSTR)it->data, -1, NULL, 0) - 1;

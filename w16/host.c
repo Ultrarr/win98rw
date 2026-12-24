@@ -39,7 +39,7 @@ static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &
                                                      &w16_mmsystem, &w16_toolhelp, &w16_win87em, &w16_setupx,
                                                      &w16_commctrl, &w16_ver, &w16_lzexpand, &w16_shell,
                                                      &w16_ole2nls, &w16_keyboard, &w16_commdlg, &w16_ddeml };
-#define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
+#define NBUILTIN (int)COUNT(builtins)
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
 
 /* The Win16 lock (Windows 98's Win16Mutex, our way): one 16-bit stack
@@ -281,40 +281,51 @@ int w16_sel_set(u16 sel, u32 base, u32 limit)
     return dpmi(0x0008, &s, &hi, &lo);
 }
 
-/* a new selector: code bit 0 = execute/read, else read/write data;
- * bit 1 = a USE32 segment (D/B bit set), else 16-bit */
-u16 w16_sel_new(u32 base, u32 limit, int code)
-{
-    u32 ax, cx = 1, bx;
-    __asm__ volatile("int $0x31\n jnc 1f\n xorl %%eax, %%eax\n1:"
-                     : "=a"(ax), "+c"(cx) : "a"(0) : "memory", "cc", "edx");
-    u16 sel = (u16)ax;
-    if (!sel)
-        return 0;
-    bx = sel;
-    cx = (code & 1 ? 0xFA : 0xF2) | (code & 2 ? 0x4000 : 0); /* present, DPL 3; CH: D/B bit */
-    dpmi(0x0009, &bx, &cx, 0);
-    w16_sel_set(sel, base, limit);
-    return sel;
-}
-
-/* A huge block: n consecutive selectors __AHINCR (8) apart, tile i at
- * base + 64 KiB * i up to the end of the block, as Windows gives a global
- * block over 64 KiB (16-bit code steps through it with huge pointers) */
-u16 w16_sel_tiles(u32 base, u32 size, u32 n)
+static u16 sel_alloc(u32 n)
 {
     u32 ax, cx = n;
     __asm__ volatile("int $0x31\n jnc 1f\n xorl %%eax, %%eax\n1:"
                      : "=a"(ax), "+c"(cx) : "a"(0) : "memory", "cc", "edx");
-    u16 sel = (u16)ax;
-    if (!sel)
-        return 0;
-    for (u32 i = 0; i < n; i++) {
-        u32 bx = sel + 8 * i, c = 0xF2;
-        dpmi(0x0009, &bx, &c, 0);
-        w16_sel_set((u16)(sel + 8 * i), base + (i << 16), size - (i << 16) - 1);
-    }
+    return (u16)ax;
+}
+
+static void sel_init(u16 sel, u32 base, u32 limit, int code)
+{
+    u32 bx = sel, cx = (code & 1 ? 0xFA : 0xF2) | (code & 2 ? 0x4000 : 0); /* present, DPL 3; CH: D/B bit */
+    dpmi(0x0009, &bx, &cx, 0);
+    w16_sel_set(sel, base, limit);
+}
+
+/* a new selector: code bit 0 = execute/read, else read/write data;
+ * bit 1 = a USE32 segment (D/B bit set), else 16-bit */
+u16 w16_sel_new(u32 base, u32 limit, int code)
+{
+    u16 sel = sel_alloc(1);
+    if (sel)
+        sel_init(sel, base, limit, code);
     return sel;
+}
+
+/* Memory of any size: consecutive selectors __AHINCR (8) apart, tile i at
+ * p + 64 KiB * i up to the end of the block, as Windows gives a global
+ * block over 64 KiB (16-bit code steps through it with huge pointers).
+ * *n: how many. */
+u16 w16_sels_new(const void *p, u32 size, u16 *n)
+{
+    u32 k = size ? (size + 0xFFFF) >> 16 : 1;
+    u16 sel = sel_alloc(k);
+    if (!size)
+        size = 1;
+    for (u32 i = 0; sel && i < k; i++)
+        sel_init((u16)(sel + 8 * i), (u32)p + (i << 16), size - (i << 16) - 1, 0);
+    *n = (u16)k;
+    return sel;
+}
+
+void w16_sels_free(u16 sel, u32 n)
+{
+    for (u32 i = 0; i < n; i++)
+        w16_sel_free((u16)(sel + 8 * i));
 }
 
 static u32 sel_frees;
@@ -382,6 +393,38 @@ void *w16_lin(segptr p)
 static void put16(u8 *p, u16 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 static void put32(u8 *p, u32 v) { put16(p, (u16)v); put16(p + 2, (u16)(v >> 16)); }
 
+/* JMP FAR to flat 32-bit code, from 16-bit code */
+static void put_jmp(u8 *p, void (*to)(void))
+{
+    p[0] = 0x66; p[1] = 0xEA;
+    put32(p + 2, (u32)to);
+    put16(p + 6, w16_flat_cs);
+}
+
+/* n bytes of the thunk segment: their offset, 0 when it is full */
+static u16 thunk_take(u32 n)
+{
+    if (thunk_next + n > THUNK_SIZE)
+        return 0;
+    thunk_next += n;
+    return (u16)(thunk_next - n);
+}
+
+/* PUSH DWORD id; JMP FAR w16_entry32; RETF pop */
+static u16 entry_stub(u32 id, u16 pop)
+{
+    u16 at = thunk_take(STUBLEN);
+    if (at) {
+        u8 *p = thunk + at;
+        p[0] = 0x66; p[1] = 0x68;
+        put32(p + 2, id);
+        put_jmp(p + 6, w16_entry32);
+        p[14] = 0xCA;
+        put16(p + 15, pop);
+    }
+    return at;
+}
+
 static int init(void);
 int w16_host_init(void)
 {
@@ -414,18 +457,10 @@ static int init(void)
     sp_top = STACK_SIZE - 16;
     cur_ss = w16_stack_sel;
     cur_lin = w16_stack_lin;
-    /* return stub: JMP FAR w16_ret32 (32-bit offset in 16-bit code) */
-    thunk[RETSTUB] = 0x66;
-    thunk[RETSTUB + 1] = 0xEA;
-    put32(thunk + RETSTUB + 2, (u32)w16_ret32);
-    put16(thunk + RETSTUB + 6, w16_flat_cs);
-    thunk[QUICKSTUB] = 0x66;
-    thunk[QUICKSTUB + 1] = 0xEA;
-    put32(thunk + QUICKSTUB + 2, (u32)w16_quick_ret);
-    put16(thunk + QUICKSTUB + 6, w16_flat_cs);
+    put_jmp(thunk + RETSTUB, w16_ret32);
+    put_jmp(thunk + QUICKSTUB, w16_quick_ret);
     for (int i = 0; i < NBUILTIN; i++)
         stubs[i] = mem_alloc((u32)(builtins[i]->n ? builtins[i]->n : 1) * 2);
-    w16_kernel_init();
     int21_hook();
     inited = 1;
     if (w16_trace)
@@ -433,25 +468,17 @@ static int init(void)
     return 0;
 }
 
-/* INT 21h of our 16-bit code comes to a stub like the entries' (PUSH
- * DWORD INT21_ID; JMP FAR w16_entry32) that returns with IRETD: the
- * kernel pushes 32-bit interrupt frames for the desktop. dos16.c serves
- * the call. */
+/* INT 21h of our 16-bit code comes to a stub like the entries' that returns
+ * with IRETD: the kernel pushes 32-bit interrupt frames for the desktop.
+ * dos16.c serves the call. */
 static void int21_hook(void)
 {
-    u8 *p = thunk + thunk_next;
-    p[0] = 0x66; p[1] = 0x68;
-    put32(p + 2, INT21_ID);
-    p[6] = 0x66; p[7] = 0xEA;
-    put32(p + 8, (u32)w16_entry32);
-    put16(p + 12, w16_flat_cs);
+    int21_stub = entry_stub(INT21_ID, 0);
+    u8 *p = thunk + int21_stub;
     p[14] = 0x66; p[15] = 0xCF;                     /* IRETD */
-    int21_stub = (u16)thunk_next;
-    thunk_next += STUBLEN;
-    p = thunk + thunk_next;
+    mux_stub = thunk_take(4);
+    p = thunk + mux_stub;
     p[0] = 0xCD; p[1] = 0x2F; p[2] = 0xCB;          /* INT 2Fh; RETF (W16_ScreenSwitch) */
-    mux_stub = (u16)thunk_next;
-    thunk_next += 4;
     int21_register();
 }
 
@@ -481,20 +508,8 @@ u16 w16_stub(const struct w16builtin *b, int idx)
         m++;
     if (m == NBUILTIN || idx < 0 || idx >= b->n)
         return 0;
-    if (stubs[m][idx])
-        return stubs[m][idx];
-    if (thunk_next + STUBLEN > THUNK_SIZE)
-        return 0;
-    u8 *p = thunk + thunk_next;
-    p[0] = 0x66; p[1] = 0x68;                       /* PUSH DWORD id */
-    put32(p + 2, ((u32)m << 16) | (u32)idx);
-    p[6] = 0x66; p[7] = 0xEA;                       /* JMP FAR w16_entry32 */
-    put32(p + 8, (u32)w16_entry32);
-    put16(p + 12, w16_flat_cs);
-    p[14] = 0xCA;                                   /* RETF n */
-    put16(p + 15, b->e[idx].argbytes);
-    stubs[m][idx] = (u16)thunk_next;
-    thunk_next += STUBLEN;
+    if (!stubs[m][idx])
+        stubs[m][idx] = entry_stub(((u32)m << 16) | (u32)idx, b->e[idx].argbytes);
     return stubs[m][idx];
 }
 
@@ -513,42 +528,47 @@ u16 w16_unimpl(const char *mod, const struct w16known *k)
     for (int i = 0; i < nunimpl; i++)
         if (unimpl[i].k == k)
             return unimpl[i].stub;
-    if (nunimpl == NUNIMPL || thunk_next + STUBLEN > THUNK_SIZE)
-        return 0;
-    u8 *p = thunk + thunk_next;
-    p[0] = 0x66; p[1] = 0x68;
-    put32(p + 2, (UNIMPL_HI << 16) | (u32)nunimpl);
-    p[6] = 0x66; p[7] = 0xEA;
-    put32(p + 8, (u32)w16_entry32);
-    put16(p + 12, w16_flat_cs);
-    p[14] = 0xCA;                                   /* RETF n; n not known: 0 */
-    put16(p + 15, k->argbytes == 0xFF ? 0 : k->argbytes);
-    unimpl[nunimpl].mod = mod;
-    unimpl[nunimpl].k = k;
-    unimpl[nunimpl].stub = (u16)thunk_next;
-    thunk_next += STUBLEN;
-    return unimpl[nunimpl++].stub;
+    u16 st = nunimpl < NUNIMPL ? entry_stub((UNIMPL_HI << 16) | (u32)nunimpl, k->argbytes == 0xFF ? 0 : k->argbytes) : 0;
+    if (st) {                                       /* argbytes not known: 0 */
+        unimpl[nunimpl].mod = mod;
+        unimpl[nunimpl].k = k;
+        unimpl[nunimpl++].stub = st;
+    }
+    return st;
 }
 
-const struct w16known *w16_known_ord(const char *mod, u16 ord)
+/* the entry of that name, or without one of that ordinal */
+static const struct w16known *known(const char *mod, const char *name, u16 ord)
 {
     for (int i = 0; i < w16_nknown; i++)
         if (!stricmp_(w16_known[i].name, mod))
-            for (int j = 0; j < w16_known[i].n; j++)
-                if (w16_known[i].e[j].ord == ord)
-                    return &w16_known[i].e[j];
+            for (int j = 0; j < w16_known[i].n; j++) {
+                const struct w16known *k = &w16_known[i].e[j];
+                if (name ? !stricmp_(k->name, name) : k->ord == ord)
+                    return k;
+            }
     return 0;
 }
 
-const struct w16known *w16_known_name(const char *mod, const char *name)
+const struct w16known *w16_known_ord(const char *mod, u16 ord) { return known(mod, 0, ord); }
+const struct w16known *w16_known_name(const char *mod, const char *name) { return known(mod, name, 0); }
+
+/* a built-in module by name; the other system modules (SYSTEM, SOUND):
+ * every entry a stub */
+const struct w16builtin *w16_builtin(const char *name)
 {
-    for (int i = 0; i < w16_nknown; i++)
-        if (!stricmp_(w16_known[i].name, mod))
-            for (int j = 0; j < w16_known[i].n; j++)
-                if (!stricmp_(w16_known[i].e[j].name, name))
-                    return &w16_known[i].e[j];
+    static struct w16builtin empty[16];
+    for (int i = 0; i < NBUILTIN; i++)
+        if (!stricmp_(name, builtins[i]->name))
+            return builtins[i];
+    for (int i = 0; i < w16_nknown && i < (int)COUNT(empty); i++)
+        if (!stricmp_(name, w16_known[i].name)) {
+            empty[i].name = w16_known[i].name;
+            return &empty[i];
+        }
     return 0;
 }
+
 
 /* RETF n for entries that pop a count only known when called
  * (CallProc32W): the handler sets w16_pop */
@@ -559,14 +579,10 @@ static u16 retf_stub(u16 n)
 {
     if (n & 1 || n / 2 >= 256)
         return 0;
-    if (!retf_at[n / 2]) {
-        if (thunk_next + 4 > THUNK_SIZE)
-            return 0;
-        u8 *p = thunk + thunk_next;
+    if (!retf_at[n / 2] && (retf_at[n / 2] = thunk_take(4)) != 0) {
+        u8 *p = thunk + retf_at[n / 2];
         p[0] = 0xCA;
         put16(p + 1, n);
-        retf_at[n / 2] = (u16)thunk_next;
-        thunk_next += 4;
     }
     return retf_at[n / 2];
 }
@@ -577,14 +593,10 @@ int w16_carry = -1;
 static u16 carry_stub(int cf)
 {
     static u16 at[2];
-    if (!at[cf]) {
-        if (thunk_next + 4 > THUNK_SIZE)
-            return 0;
-        u8 *p = thunk + thunk_next;
+    if (!at[cf] && (at[cf] = thunk_take(4)) != 0) {
+        u8 *p = thunk + at[cf];
         p[0] = cf ? 0xF9 : 0xF8;
         p[1] = 0xCB;
-        at[cf] = (u16)thunk_next;
-        thunk_next += 4;
     }
     return at[cf];
 }
@@ -597,23 +609,17 @@ static u16 carry_stub(int cf)
 u16 w16_sl01_code(u16 to)
 {
     static u16 at;
-    if (!at) {
-        if (thunk_next + 0x40 > THUNK_SIZE)
-            return 0;
+    if (!at && (at = thunk_take(0x40)) != 0) {
         static const u8 direct[] = { 0x66, 0x8B, 0xD0,          /* mov edx, eax */
                                      0x66, 0x83, 0xC8, 0xFF };  /* or eax, -1 */
-        u8 *p = thunk + thunk_next;
-        u16 rel;
+        const u32 second = 0x35 + sizeof direct;
+        u8 *p = thunk + at;
         memset(p, 0x90, 0x40);
         p[0] = 0xE9;                                            /* jmp near to */
-        rel = (u16)(to - (thunk_next + 3));
-        memcpy(p + 1, &rel, 2);
+        put16(p + 1, (u16)(to - (at + 3)));
         memcpy(p + 0x35, direct, sizeof direct);
-        p[0x35 + sizeof direct] = 0xE9;
-        rel = (u16)(to - (thunk_next + 0x35 + sizeof direct + 3));
-        memcpy(p + 0x36 + sizeof direct, &rel, 2);
-        at = (u16)thunk_next;
-        thunk_next += 0x40;
+        p[second] = 0xE9;
+        put16(p + second + 1, (u16)(to - (at + second + 3)));
     }
     return at;
 }
@@ -637,7 +643,8 @@ void w16_dispatch(u32 sp, u32 ss)
     struct w16frame *f = (struct w16frame *)(base + (sp & 0xFFFF));
     u32 saved = sp_top, saved_lin = cur_lin;
     u32 before = sel_frees;
-    u16 saved_ss = cur_ss;
+    u16 saved_ss = cur_ss, hi = (u16)(f->id >> 16), lo = (u16)f->id;
+    u32 ret;                        /* what the thunk goes on with */
     /* calls we make back into 16-bit code go on below the caller, on the
      * stack it is on: a driver's interrupt callback runs on the kernel's
      * while the code it interrupted may be deep in w16_stack, and sp_top
@@ -645,55 +652,71 @@ void w16_dispatch(u32 sp, u32 ss)
     sp_top = (sp & 0xFFFF) - 8;
     cur_ss = (u16)ss;
     cur_lin = base;
-#define sp_top_restore() (sp_top = saved, cur_ss = saved_ss, cur_lin = saved_lin)
     if (f->id == INT21_ID) {        /* after the id: EIP, CS, EFLAGS of the INT */
         u32 *fl = (u32 *)(f->args + 4);
         if (w16_int21(f))
             *fl |= 1;
         else
             *fl &= ~1u;
-        check_segments(f, before);
-        sp_top_restore();
-        w16_jret[0] = (u32)int21_stub + 14;
-        w16_jret[1] = thunk_sel;
-        return;
-    }
-    if (f->id >> 16 == UNIMPL_HI) {
-        u32 i = f->id & 0xFFFF;
-        if (!unimpl[i].said || w16_trace)
-            w16_log("%s.%u %s: not implemented, returns 0 (from %x:%x)", unimpl[i].mod, unimpl[i].k->ord,
-                    unimpl[i].k->name, f->cs, f->ip);
-        unimpl[i].said = 1;
+        ret = int21_stub + 14u;
+    } else if (hi == UNIMPL_HI) {
+        if (!unimpl[lo].said || w16_trace)
+            w16_log("%s.%u %s: not implemented, returns 0 (from %x:%x)", unimpl[lo].mod, unimpl[lo].k->ord,
+                    unimpl[lo].k->name, f->cs, f->ip);
+        unimpl[lo].said = 1;
         f->eax &= 0xFFFF0000u;
         f->edx &= 0xFFFF0000u;
-        sp_top_restore();
-        w16_jret[0] = unimpl[i].stub + 14u;
-        w16_jret[1] = thunk_sel;
-        return;
+        ret = unimpl[lo].stub + 14u;
+    } else {
+        const struct w16builtin *b = builtins[hi];
+        const struct w16entry *e = &b->e[lo];
+        if (w16_trace)
+            w16_log("%s.%u %s from %x:%x", b->name, e->ord, e->name, f->cs, f->ip);
+        u32 r = e->fn ? e->fn(f) : 0;
+        f->eax = (f->eax & 0xFFFF0000u) | (r & 0xFFFF);
+        f->edx = (f->edx & 0xFFFF0000u) | (r >> 16);
+        ret = stubs[hi][lo] + 14u;
+        if (w16_pop >= 0) {         /* a variable argument count */
+            u16 r2 = retf_stub((u16)w16_pop);
+            if (r2)
+                ret = r2;
+            w16_pop = -1;
+        }
+        if (w16_carry >= 0) {
+            u16 r2 = carry_stub(w16_carry);
+            if (r2)
+                ret = r2;
+            w16_carry = -1;
+        }
     }
-    const struct w16builtin *b = builtins[f->id >> 16];
-    const struct w16entry *e = &b->e[f->id & 0xFFFF];
-    if (w16_trace)
-        w16_log("%s.%u %s from %x:%x", b->name, e->ord, e->name, f->cs, f->ip);
-    u32 r = e->fn ? e->fn(f) : 0;
     check_segments(f, before);
-    f->eax = (f->eax & 0xFFFF0000u) | (r & 0xFFFF);
-    f->edx = (f->edx & 0xFFFF0000u) | (r >> 16);
-    sp_top_restore();
-    w16_jret[0] = stubs[f->id >> 16][f->id & 0xFFFF] + 14;
+    sp_top = saved;
+    cur_ss = saved_ss;
+    cur_lin = saved_lin;
+    w16_jret[0] = ret;
     w16_jret[1] = thunk_sel;
-    if (w16_pop >= 0) {             /* a variable argument count */
-        u16 r2 = retf_stub((u16)w16_pop);
-        if (r2)
-            w16_jret[0] = r2;
-        w16_pop = -1;
-    }
-    if (w16_carry >= 0) {
-        u16 r2 = carry_stub(w16_carry);
-        if (r2)
-            w16_jret[0] = r2;
-        w16_carry = -1;
-    }
+}
+
+/* room for the return address and n bytes of arguments on the 16-bit
+ * stack: its offset, 0 (logged) when there is none */
+static u32 stack_take(u32 n)
+{
+    u32 sp = (sp_top - 4 - n) & ~1u;
+    if (sp >= (cur_ss == w16_stack_sel ? 0x800u : 0x100u) && sp <= sp_top)
+        return sp;
+    w16_log("16-bit stack exhausted");
+    return 0;
+}
+
+/* calls fn with the arguments that lie above sp + 4; SP when it returned */
+static u32 run16(segptr fn, u32 sp, struct w16regs *r)
+{
+    u32 saved = sp_top;
+    *(u32 *)(cur_lin + sp) = SEGPTR(thunk_sel, RETSTUB);
+    sp_top = sp;
+    u32 end = w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
+    sp_top = saved;
+    return end;
 }
 
 u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
@@ -706,21 +729,15 @@ u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
     if (!r->ds)
         r->ds = w16_stack_sel;
     w16_lock();
-    u32 sp = (sp_top - 4 - 2 * (u32)n) & ~1u;
-    if (sp < (cur_ss == w16_stack_sel ? 0x800u : 0x100u) || sp > sp_top) {
+    u32 sp = stack_take(2 * (u32)n);
+    if (!sp) {
         w16_unlock();
-        w16_log("16-bit stack exhausted");
         return 0;
     }
-    u16 *st = (u16 *)(cur_lin + sp);
-    st[0] = RETSTUB;
-    st[1] = thunk_sel;
+    u16 *st = (u16 *)(cur_lin + sp + 4);
     for (int i = 0; i < n; i++)
-        st[2 + (n - 1 - i)] = args[i];
-    u32 saved = sp_top;
-    sp_top = sp;
-    w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
-    sp_top = saved;
+        st[n - 1 - i] = args[i];
+    run16(fn, sp, r);
     w16_unlock();
     return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
 }
@@ -731,18 +748,12 @@ u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
 u32 w16_start_task(segptr fn, struct w16regs *r, u16 ss, u16 sp)
 {
     w16_lock();
-    u32 saved = sp_top, saved_lin = cur_lin;
+    u32 saved_lin = cur_lin;
     u16 saved_ss = cur_ss;
     w16_task_ss = ss;
     cur_ss = ss;
     cur_lin = w16_sel_base(ss);
-    sp = (u16)((sp - 4) & ~1u);
-    u16 *st = (u16 *)(cur_lin + sp);
-    st[0] = RETSTUB;
-    st[1] = thunk_sel;
-    sp_top = sp;
-    w16_call16_asm(OFFOF(fn), SELOF(fn), ss, sp, r);
-    sp_top = saved;
+    run16(fn, (sp - 4u) & 0xFFFE, r);
     cur_ss = saved_ss;
     cur_lin = saved_lin;
     w16_unlock();
@@ -949,15 +960,12 @@ static u32 call_bytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r, u
         r->ds = w16_stack_sel;
     n &= ~1u;
     w16_lock();
-    u32 sp = (sp_top - 4 - n) & ~1u;
-    if (sp < (cur_ss == w16_stack_sel ? 0x800u : 0x100u) || sp > sp_top || n > 0x400) {
+    u32 sp = n > 0x400 ? 0 : stack_take(n);
+    if (!sp) {
         w16_unlock();
-        w16_log("16-bit stack exhausted");
         return 0;
     }
     u8 *st = (u8 *)(cur_lin + sp);
-    ((u16 *)st)[0] = RETSTUB;
-    ((u16 *)st)[1] = thunk_sel;
     memcpy(st + 4, bytes, n);
     for (u32 i = 0; i < 32 && 4 * i + 4 <= n; i++)
         if (map & (1u << i)) {
@@ -965,10 +973,7 @@ static u32 call_bytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r, u
             if (p >= (u32)bytes && p < (u32)bytes + n)
                 *(u32 *)(st + 4 + 4 * i) = SEGPTR(cur_ss, sp + 4 + (p - (u32)bytes));
         }
-    u32 saved = sp_top;
-    sp_top = sp;
-    u32 end = w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
-    sp_top = saved;
+    u32 end = run16(fn, sp, r);
     if (popped && end - (sp + 4) <= n)
         *popped = end - (sp + 4);
     memcpy(bytes, st + 4, n);
@@ -994,15 +999,13 @@ EXPORT u32 WINAPI W16_CallQT(segptr fn, u8 *bytes, u32 n, u32 *popped)
 EXPORT u16 WINAPI W16_ModuleDS(u16 hmod)
 {
     struct w16mod *m = w16_by_handle(hmod);
-    return m && m->autods ? m->seg[m->autods - 1].sel : 0;
+    return m ? w16_ds_of(m) : 0;
 }
 
 /* a 16:16 alias of flat memory (as KERNEL32's MapLS), and back */
 EXPORT segptr WINAPI W16_MapLS(const void *p, u32 len)
 {
-    if (!p)
-        return 0;
-    if (init())
+    if (!p || init())
         return 0;
     u16 sel = w16_sel_new((u32)p, len ? len - 1 : 0xFFFF, 0);
     if (sel)
@@ -1016,7 +1019,6 @@ EXPORT void *WINAPI W16_MapSL(segptr p) { return w16_lin(p); }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
-    (void)h; (void)why; (void)r;
     return TRUE;
 }
 

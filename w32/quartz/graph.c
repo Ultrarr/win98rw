@@ -151,17 +151,21 @@ static DWORD position(struct graph *g) { return g->done ? g->stop_ms : status(g,
 void graph_event(struct graph *g, long code, LONG_PTR p1, LONG_PTR p2)
 {
     EnterCriticalSection(&g->cs);
-    if (code == EC_COMPLETE || code == EC_USERABORT || code == EC_ERRORABORT)
-        SetEvent(g->complete);
-    if (!(g->notify_flags & AM_MEDIAEVENT_NONOTIFY) && g->nev < MAX_EVENTS) {
+    int queued = !(g->notify_flags & AM_MEDIAEVENT_NONOTIFY) && g->nev < MAX_EVENTS;
+    if (queued) {
         g->ev[g->nev].code = code;
         g->ev[g->nev].p1 = p1;
         g->ev[g->nev].p2 = p2;
         g->nev++;
-        SetEvent(g->ev_handle);
         if (g->notify_wnd)
             PostMessageA(g->notify_wnd, (UINT)g->notify_msg, 0, g->notify_data);
     }
+    /* last: a thread that waits for one of these runs at once, and must find
+     * the event and the message */
+    if (queued)
+        SetEvent(g->ev_handle);
+    if (code == EC_COMPLETE || code == EC_USERABORT || code == EC_ERRORABORT)
+        SetEvent(g->complete);
     LeaveCriticalSection(&g->cs);
 }
 

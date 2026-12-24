@@ -53,10 +53,14 @@ struct dikind {
     int joy;                        /* joystick number + 1 */
 };
 
-/* an object's axis settings (DIPROP_RANGE, DEADZONE, SATURATION) */
-struct axis {
-    LONG lmin, lmax;
-    DWORD dead, sat;
+/* what a device knows of one of its objects */
+struct objstate {
+    int ofs;                        /* offset in the program's data, or -1 */
+    UINT_PTR appdata;               /* DI8 action map data */
+    LONG val;                       /* buttons 0 or 80h, axes their value */
+    LONG acc;                       /* relative axes: the movement since the last GetDeviceState */
+    LONG lmin, lmax;                /* axes: DIPROP_RANGE */
+    DWORD dead, sat;                /* axes: DIPROP_DEADZONE, DIPROP_SATURATION */
 };
 
 /* a device (IDirectInputDevice 1/2/7 A and W, or 8 A and W) */
@@ -71,13 +75,8 @@ struct didev {
     /* the program's data format */
     int fmt_set;
     DWORD dsize;
-    int *ofs;                       /* per object: offset in the program's data, or -1 */
-    UINT_PTR *appdata;              /* per object: DI8 action map data */
     int absaxis;                    /* DIPROP_AXISMODE */
-    /* the state, per object: buttons 0 or 80h, axes their value; for
-     * relative axes acc is the movement since the last GetDeviceState */
-    LONG *val, *acc;
-    struct axis *ax;
+    struct objstate *o;             /* one for each of k->obj */
     /* the buffer (DIPROP_BUFFERSIZE) */
     DIDEVICEOBJECTDATA *buf;
     DWORD bufsize, head, count;
@@ -92,7 +91,6 @@ struct didev {
     u32 kseq;                       /* the kernel queue: next sequence number */
     LONG msum[3];                   /* mouse: running sums already taken */
     DWORD mbtn;
-    int msrc;                       /* mouse: 1 kernel, 2 INT 33h (USER32), 0 none */
     DWORD jraw[8];                  /* joystick: last values from WINMM */
     int dropped;                    /* the device stopped answering: lose it */
 };
@@ -100,21 +98,24 @@ struct didev {
 /* main.c */
 extern const GUID IID_IUnknown_;
 extern LONG di_objects;
-extern HINSTANCE di_module;
 void wide_from(WCHAR *d, const char *s, unsigned n);
-void ansi_from(char *d, const WCHAR *s, unsigned n);
 int same_guid(const GUID *a, const GUID *b);
+void put_name(void *d, const char *s, int wide);
 HRESULT di_check_version(DWORD version, int is8);
 ULONG di_release(struct di *d);
 
+/* the callbacks of the ANSI and the Unicode methods differ only in what
+ * their first parameter points to */
+typedef BOOL (CALLBACK *enum_cb)(const void *item, void *ref);
+typedef BOOL (CALLBACK *semantics_cb)(const void *inst, void *dev, DWORD flags, DWORD left, void *ref);
+
 /* dev.c */
-HRESULT dev_create(struct di *di, REFGUID guid, int wide, void **out, int iface8);
+HRESULT dev_create(struct di *di, REFGUID guid, int wide, void **out);
 HRESULT dev_create_uninit(int is8, REFIID iid, void **out);
 const struct dikind *dev_kind(REFGUID guid);
 int dev_kinds(const struct dikind **list, int max);
 void di_input(struct didev *d, int obj, LONG value, DWORD ms, DWORD seq);   /* buttons: 0/80h, rel axes: delta */
 void di_instance(const struct dikind *k, void *out, int wide, int is8, DWORD size);
-extern const void *const dev_vtA[], *const dev_vtW[];
 HRESULT dev_set_format(struct didev *d, const DIDATAFORMAT *f);
 HRESULT dev_set_prop(struct didev *d, REFGUID g, const DIPROPHEADER *h);
 ULONG dev_release(void *iface);
@@ -127,11 +128,10 @@ void kbm_init(void);
 
 /* joy.c: the game port joysticks (through WINMM) */
 int joy_kinds(const struct dikind **list, int max);
-const struct dikind *joy_by_guid(REFGUID guid);
 
 /* action.c: DirectInput 8 action maps */
-HRESULT dev_build_action_map(struct didev *d, void *af, const void *user, DWORD flags, int wide);
-HRESULT dev_set_action_map(struct didev *d, void *af, const void *user, DWORD flags, int wide);
-HRESULT di_enum_semantics(struct di *di, const void *user, void *af, void *cb, void *ref, DWORD flags, int wide);
+HRESULT dev_build_action_map(struct didev *d, DIACTIONFORMATA *af, DWORD flags);
+HRESULT dev_set_action_map(struct didev *d, const DIACTIONFORMATA *af, DWORD flags);
+HRESULT di_enum_semantics(struct di *di, DIACTIONFORMATA *af, void *cb, void *ref, DWORD flags, int wide);
 
 #endif

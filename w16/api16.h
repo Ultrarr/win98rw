@@ -1,6 +1,6 @@
 /* Shared by the built-in Win16 USER, GDI, MMSYSTEM and the smaller
- * modules (user16.c, gdi16.c, dialog16.c, sys16.c): argument access,
- * calls into our 32-bit DLLs by name, and the 16-bit handles of 32-bit
+ * modules (user16.c, gdi16.c, dialog16.c, sys16.c): calls into our
+ * 32-bit DLLs by name, and the 16-bit handles of 32-bit
  * objects. Specification: docs/cleanroom/win16-thunks.md, section 7.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef API16_H
@@ -8,10 +8,7 @@
 
 #include "w16.h"
 
-#define A(f, o) arg_w(f, o)
-#define S(f, o) ((int)(s16)arg_w(f, o))
-#define D(f, o) arg_d(f, o)
-#define P(f, o) ((char *)w16_lin(arg_d(f, o)))
+typedef u32 w16fn(struct w16frame *f);
 
 /* USER32, GDI32 and WINMM by name: W16HOST does not import them, as GDI32
  * itself loads W16HOST for display drivers */
@@ -45,6 +42,16 @@ static inline void rect_to16(const RECT *r, void *p)
     s[0] = (s16)r->left; s[1] = (s16)r->top; s[2] = (s16)r->right; s[3] = (s16)r->bottom;
 }
 
+/* the RECT16 argument at o, in *r; NULL for a null pointer */
+static inline RECT *rect_arg(struct w16frame *f, int o, RECT *r)
+{
+    const void *p = P(f, o);
+    if (p)
+        rect_from16(p, r);
+    return p ? r : NULL;
+}
+void w16_msg_from16(const u8 *o, MSG *m);       /* user16.c: MSG16 */
+
 /* dialog16.c: messages between 16-bit window/dialog procedures and USER32 */
 u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *handled);
 LRESULT w16_send16(HWND h, u16 m, u16 wp, u32 lp, int post);
@@ -57,7 +64,8 @@ void w16_class_proc(const char *name, ATOM a, segptr proc);
 void w16_class_forget(const char *name);
 segptr w16_proc32_handle(WNDPROC p);
 WNDPROC w16_proc32_of(segptr p);
-u32 DialogBox16(struct w16frame *f), DialogBoxParam16(struct w16frame *f), CreateDialog16(struct w16frame *f), CreateDialogParam16(struct w16frame *f), DialogBoxIndirect16(struct w16frame *f), DialogBoxIndirectParam16(struct w16frame *f), CreateDialogIndirect16(struct w16frame *f), CreateDialogIndirectParam16(struct w16frame *f), IsDialogMessage16(struct w16frame *f), CallWindowProc16(struct w16frame *f), DefDlgProc16(struct w16frame *f);
+w16fn DialogBox16, DialogBoxParam16, CreateDialog16, CreateDialogParam16, DialogBoxIndirect16, DialogBoxIndirectParam16,
+    CreateDialogIndirect16, CreateDialogIndirectParam16, IsDialogMessage16, CallWindowProc16, DefDlgProc16;
 
 /* 16-bit PROPSHEETPAGE (COMMCTRL): byte offsets of its fields */
 #define PSP16_FLAGS 4
@@ -71,6 +79,8 @@ u32 DialogBox16(struct w16frame *f), DialogBoxParam16(struct w16frame *f), Creat
 #define PSP16_REFPARENT 34
 #define PSP16_SIZE 38
 void *w16_page32(segptr psp);           /* dialog16.c: a COMCTL32 page for it */
-void w16_psp_destroy(segptr psp);       /* sys16.c: DestroyPropertySheetPage */
+
+/* KERNEL's registry entries, SHELL's too (kernel16.c) */
+w16fn RegOpenKey16, RegCreateKey16, RegCloseKey16, RegDeleteKey16, RegSetValue16, RegQueryValue16, RegEnumKey16;
 
 #endif

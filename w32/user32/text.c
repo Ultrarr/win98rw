@@ -420,7 +420,7 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
     int lh = t.gdi.height + (f & DT_EXTERNALLEADING ? t.gdi.lead : 0), calc = f & DT_CALCRECT;
     t.dc = dc;
     t.f = f;
-    t.width = r->right - r->left - margins;
+    t.width = rc_w(r) - margins;
     t.tab = (tabs < 0 ? 8 : tabs) * imax(t.gdi.ave, 1);
     if ((f & DT_WORDBREAK) && !(f & DT_SINGLELINE) && t.width <= 0)
         return 1;
@@ -439,7 +439,7 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
     if (f & DT_SINGLELINE) {
         UINT v = f & (DT_VCENTER | DT_BOTTOM);
         if (v == DT_VCENTER)
-            top += (r->bottom - r->top - lh) / 2;
+            top += (rc_h(r) - lh) / 2;
         else if (v == DT_BOTTOM)
             top = r->bottom - lh;
     }
