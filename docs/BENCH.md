@@ -4981,7 +4981,7 @@ What a thread that computes all the time gets of the CPU, in percent of what bot
 - **New threads** start 1.3 ms after `CreateThread` on average, 3.5 at most (main 8.7 and 19, SE 4 to 6 and 16): as a thread whose time has come, once its maker had the CPU for 5 ms.
   One of a lower priority after 9 (main not within 0.5 s, SE 23 to 31).
 - **Unchanged:** the shares of 67 CPUSHARE cases, the gaps and times of WNDGAP and GDIGAP, and `scripts/bench.sh` on the 486 (within 3%, the same memory).
-- **Left.** One level below, a thread that computes gets 22% where SE gives 36: a third thread that wakes ends its turn early. Next to two busy threads that wait for each other it gets more than on SE.
+- **Left.** One level below, a thread that computes gets 22% where SE gives 36: a third thread that wakes ends its turn early. Next to two busy threads that wait for each other it gets more than on SE. Open as [H08f](plan/win32.md#system-dll-preemption).
 
 ### Pictures of 8 bits on deeper surfaces
 
