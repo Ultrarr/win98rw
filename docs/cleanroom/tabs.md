@@ -93,5 +93,5 @@ A tab added while none is selected becomes the selected one.
 
 - Adding a button that does not fit to a row with `TCS_FIXEDWIDTH` and `TCS_BUTTONS` brings up no arrows on SE until something else changes.
   Here they come at once.
-- SE turns the text at the side with the font, a TrueType one if the control's font has bitmaps only. GDI32 here cannot turn text, so the control
-  draws it and turns the picture. The measures of SE's turned font may differ by a pixel or two, and SE counts the ampersands there.
+- SE turns the text at the side with the font, a TrueType one if the control's font has bitmaps only. Here the control
+  draws it upright and turns the picture, also for a font that [GDI32 could turn](rotated-text.md). The measures of SE's turned font may differ by a pixel or two, and SE counts the ampersands there.

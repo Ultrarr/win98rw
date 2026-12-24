@@ -85,18 +85,22 @@ $(B)/GDI32.DLL: $(GDI32_OBJS)
 # monochrome rasterizer. In the shared arena below GDI32, like it one copy
 # for all processes.
 FTSRC := build/freetype-src
-FTFILES := base/ftbase.c base/ftinit.c base/ftdebug.c base/ftbitmap.c truetype/truetype.c sfnt/sfnt.c raster/raster.c
+FTFILES := base/ftbase.c base/ftinit.c base/ftdebug.c base/ftbitmap.c truetype/truetype.c sfnt/sfnt.c
 FTFLAGS := -Os $(ARCH) -std=gnu11 -w -ffreestanding -fno-asynchronous-unwind-tables -DFT2_BUILD_LIBRARY \
 	-DFT_CONFIG_OPTIONS_H='<w98ftopt.h>' -DFT_CONFIG_MODULES_H='<w98ftmod.h>' \
 	-DFT_CONFIG_STANDARD_LIBRARY_H='<w98ftlib.h>' -Iw32/w98ttf -I$(FTSRC)/include
 $(FTSRC)/include/ft2build.h: scripts/freetype.env scripts/freetype.sh
 	bash scripts/freetype.sh
 	@touch $@
-FTOBJ := $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o))
+# its rasterizer goes through w32/w98ttf/raster.c
+FTOBJ := $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) $(B)/obj/ft/raster.o
 DEPFILES += $(FTOBJ:.o=.d)
 $(B)/obj/ft/%.o: $(FTSRC)/include/ft2build.h mk/win32.mk mk/toolchain.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(FTFLAGS) $(DEPFLAGS) -c -o $@ $(FTSRC)/src/$*.c
+$(B)/obj/ft/raster.o: w32/w98ttf/raster.c $(FTSRC)/include/ft2build.h mk/win32.mk mk/toolchain.mk
+	@mkdir -p $(@D)
+	$(MINGW) $(FTFLAGS) -I$(FTSRC)/src/raster $(DEPFLAGS) -c -o $@ $<
 $(eval $(call pe_objects,TTF,w32/w98ttf/ttf.c,$(FTFLAGS) -Wall -Wextra -Werror -Wno-unused-parameter))
 $(TTF_OBJS): $(FTSRC)/include/ft2build.h
 $(eval $(call pe_objects,W98TTF,w32/w98ttf/ttlibc.c w32/lib/mini.c,$(GUIFLAGS) -Os))

@@ -177,7 +177,9 @@ The source of the FreeDOS kernel, FreeCOM, FreeType and ReactOS binaries
 in the images is at the pinned commits and release above. FreeType is
 built as it is, with our option, module and C library headers
 (`w32/w98ttf/w98ftopt.h`, `w98ftmod.h`, `w98ftlib.h`) and its memory and
-file functions in `w32/w98ttf/ttf.c` in place of its `ftsystem.c`. The ReactOS drivers
+file functions in `w32/w98ttf/ttf.c` in place of its `ftsystem.c`.
+`w32/w98ttf/raster.c` includes its rasterizer unchanged and puts two span
+functions of ours in place of its own. The ReactOS drivers
 are built from those sources with changes of ours in
 `ntkern/reactos/patches/` (GPL-2.0 like the files they change): PortCls's
 WaveCyclic render pin copies data ahead of the hardware position, its
