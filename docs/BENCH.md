@@ -4904,7 +4904,44 @@ Windows 98 SE, the machine and probe of [the section above](#sharing-the-process
 - **Answers to messages.** A thread in `SendMessage` looks up every 100 ms. When the answer came at that very moment, the CPU did not go to it but by
   turns, and the new order let the other thread go on first (Wine's user32:win saw a window that `DestroyWindow` had not freed yet, 6 runs of 11).
   The answer now hands the CPU over in that case too: 15 runs of 15 as on main.
-- **Left.** The running thread keeps its quantum, so an event is answered at its end; SE lets the woken thread in at once.
+- **Left.** The running thread keeps its quantum, so an event is answered at its end; SE lets the woken thread in at once. Done since, see the next section.
+
+### Answering a busy program
+
+A thread that waited for an event, a message or another signal of a busy one ran when that one's quantum ended: 9 ms later on average, 20 at most.
+Windows 98 SE mostly runs it before the signalling call returns. Main `4a389e7`, the change and SE, 486 with 20 MiB, 24 December 2026,
+[all numbers](bench/signals.json), [method](testing/win32.md#answers-to-signals). The busy thread computes, 12 signals each, ms until the waiting thread
+ran, average (and longest). Before the return: how many of the 12 were answered by the time the call returned.
+
+| Signal | Main | Now | SE | Before the return, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| `SetEvent` | 9.9 (20) | 0 (0.1) | 0.5 (6) | 0 | 12 | 10–11 |
+| `ReleaseSemaphore` | 9.1 (19) | 0 (0.1) | 0.2 (3) | 0 | 12 | 11 |
+| `ReleaseMutex` | 9.7 (20) | 0 (0.1) | 1.2 (8) | 0 | 12 | 8–9 |
+| all of several events | 9.0 (19) | 0.1 (0.2) | 0.6 (6) | 0 | 12 | 9–10 |
+| `PostMessage` | 8.9 (19) | 0 (0.4) | 3.6 (15) | 0 | 12 | 4–5 |
+| `PostThreadMessage` | 8.8 (19) | 0 (0) | 1.5 (5) | 0 | 12 | 6 |
+| `ResumeThread` | 8.9 (19) | 0 (0) | 0.5 (6) | 0 | 12 | 10 |
+| `LeaveCriticalSection` | 9.2 (19) | 0 (0) | 0.7 (6) | 0 | 12 | 8–10 |
+| `SetEvent`, the waiting thread has a higher priority | 8.9 (19) | 0 (0) | 0 (0.1) | 0 | 12 | 12 |
+| `Sleep(10)`, how late | 9.9 (10) | 0.1 (1) | 1.2 (7) | | | |
+
+- **The rule.** A signal lets the waiting thread run when the call returns to the program. One of a higher priority always. One of the same priority
+  if it has not had more than its part of the time, at most once in 5 ms: SE too answers a program that signals every 2 ms only every 5 to 6 ms. A thread whose time-out is over may
+  also go first once the running one has had 5 ms. The interrupted thread keeps the rest of its quantum and goes on next, so computing programs
+  do not switch more often between each other.
+- **Order.** Threads that wait for one object get it by priority, then in the order in which they began to wait, as on SE (ABCD; main mostly DCBA).
+  A signal wakes only the threads whose wait it ends. Before, each one looked and most went back to sleep.
+- **Critical sections.** A thread that finds one taken waits for it. Before, it tried again at each of its turns.
+- **Shares** stay: the programs of 67 CPUSHARE cases differ by 2.1 to 2.2 points on average and 10 at most (main 1.7 to 2.0 and 10, SE 3.8 and 38). The thread that waits for an
+  event of a busy one next to two others is 0 ms late (main 19, SE 1). One that computes after each wake-up gets a third next to one busy program, as they do (main 26%, SE 27 to 43%).
+- **Cost.** Threads that sleep 5 to 20 ms now interrupt the running one. Next to three of them a program computes 2.4% less than on main and blits 5% less; SE computes 1% less than that.
+- **The taskbar** gets its messages about windows at its turn as before. Let in at once, it made creating, painting and closing a window
+  take 5.1 ms instead of 3.4. With that, `scripts/bench.sh` on the 486 differs from main by 5% at most in rows that vary by as much, the rest by 2%.
+- **Other pauses.** The gaps of WNDGAP and GDIGAP are 22 ms in the median (main 15 and 14) and at most 195 and 41 as before: a thread that
+  a timer interrupts goes on with its quantum, where main gave the CPU to the next one. Timers there are 2 to 3 ms late (main 1 to 2).
+  80 boots without a crash; Wine's user32 and kernel32 thread tests as on main.
+- **Left.** A thread of a lower priority next to a busy one still waits for up to 2 s; on SE it runs within 30 ms. A new thread starts after 9 ms on average, on SE after 4.
 
 ### Pictures of 8 bits on deeper surfaces
 

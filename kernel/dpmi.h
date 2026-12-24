@@ -91,9 +91,12 @@ struct ct {
     };
     u16 fs;                         /* its TEB, for the exception dispatcher */
     u8 prio;                        /* 1-31, CT_PRIO_NORMAL by default */
-    u8 held;                        /* a thread of a higher priority took the CPU: used ms of the quantum are gone */
-    u8 used;
+    u32 held;                       /* another thread took the CPU before its quantum ended (ct_early): H->nheld then, else 0 */
+    u8 used;                        /* ms of its next quantum that are gone: used before that, or run too long */
     u8 fresh;                       /* its wait ended and it has not run since */
+    u8 ask;                         /* the same, by a signal of a thread or by its time: it need not wait for a quantum's end */
+    u32 let_ms;                     /* when it was last let in before one by a signal (ct_early) */
+    u32 wake_no;                    /* signalled: how many were before it (H->nsignals), 0: its time came */
     u32 io_gen;                     /* CT_IOWAIT: kio_gen when it began to wait for the disk */
     u32 cpu_ms;                     /* all it has run so far; only differences count */
     u32 ahead_ms;                   /* what it has run, less its share of the time since (ct_ahead) */
@@ -151,6 +154,9 @@ struct dpmi_host {
     u32 ct_cap;
     u32 ct_cur;
     u32 ct_top;                     /* threads above this one are all free */
+    u8 ct_idle;                     /* the running thread waits as nobody else can run (318h gave 1) */
+    u32 nheld;                      /* threads interrupted before the end of their quantum so far (ct_preempt) */
+    u32 nsignals;                   /* threads woken by a signal so far (ct_signal) */
     u32 ct_since;                   /* vtd_ms() when the running thread's quantum began */
     u32 ct_from;                    /* vtd_ms() of the last switch, handed over or not */
     u32 vcalls;                     /* vendor calls 300h-31Fh so far (the watchdog) */
