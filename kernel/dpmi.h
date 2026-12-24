@@ -91,7 +91,11 @@ struct ct {
     };
     u16 fs;                         /* its TEB, for the exception dispatcher */
     u8 prio;                        /* 1-31, CT_PRIO_NORMAL by default */
+    u8 held;                        /* a thread of a higher priority took the CPU: used ms of the quantum are gone */
+    u8 used;
+    u8 fresh;                       /* its wait ended and it has not run since */
     u32 io_gen;                     /* CT_IOWAIT: kio_gen when it began to wait for the disk */
+    u32 cpu_ms;                     /* all it has run so far; only differences count */
     u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
     u32 as;
     struct regs regs;
@@ -145,7 +149,8 @@ struct dpmi_host {
     u32 ct_cap;
     u32 ct_cur;
     u32 ct_top;                     /* threads above this one are all free */
-    u32 ct_since;                   /* vtd_ms() of the last switch */
+    u32 ct_since;                   /* vtd_ms() when the running thread's quantum began */
+    u32 ct_from;                    /* vtd_ms() of the last switch, handed over or not */
     u32 vcalls;                     /* vendor calls 300h-31Fh so far (the watchdog) */
     u32 exc_eip;                    /* KERNEL32's exception dispatcher (316h) */
     u16 exc_cs, exc_ds;             /* and its selectors */

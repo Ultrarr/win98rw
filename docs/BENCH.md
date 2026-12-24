@@ -11,7 +11,8 @@ behind Windows 98 (❌) is listed in a red box and raises an error
 annotation ("Behind Windows 98"), and a metric that got worse than on
 `main` by more than its threshold is marked ⚠️, listed in a yellow box and
 raises a warning. Both show on the run's page and in a pull request's
-checks; the run stays green (`BENCH_STRICT=1` fails it on a regression).
+checks; the run stays green (`BENCH_STRICT=1` fails it on a regression). It fails when a
+program crashes on the way: the shell once did, and only its window row told.
 
     make bench                      # the build's own profile, build/bench/report.md
     PROFILES="486 pentium3" make bench   # these profiles
@@ -4725,6 +4726,7 @@ Main `a1418f54`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
 - **[CURVTIME](testing/win32.md#speed-of-lists-and-curves):** within 3%, but for monochrome bitmaps stretched to three times their size.
   Those vary from run to run on main too: +6% on the screen, −6% in a bitmap.
 - **Busy neighbours.** Next to a busy thread many operations take 3 times as long as alone in this run, not twice: the neighbour gets two thirds of the CPU.
+  Done since: [Sharing the processor](#sharing-the-processor).
   Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change. Not solved.
 - **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. LOADGAP: the first file manager window has a gap of 72 ms (main 70).
 - **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50): [done since](#raster-operations-with-a-brush-and-getdibits).
@@ -4763,6 +4765,41 @@ The three calls that [the change before](#regions-wide-pens-and-large-dib-sectio
 - **Still behind SE** there: `GetDIBits` of a noisy picture to 24 bits (48 ms, SE 39 to 40; a plain one 29, SE 39) and any to 16 or 32 (40, SE 34; [done since](#pictures-of-8-bits-on-deeper-surfaces)),
   some operations at 8 bits by up to 18%, ellipses of 30×30 in a pattern with `R2_XORPEN` (1.3 to 1.7 ms, SE 0.9 to 1.0). QEMU counts instructions, not the time of memory: a real 486 was not measured.
 - **Cost.** GDI32.DLL grew by 9.5 KiB; 8 KiB more memory at the desktop. Nothing else in GDIGAP is more than 3 ms slower, LOADGAP's first file manager window has a gap of 64 ms (main 67).
+
+### Sharing the processor
+
+Two programs of one priority should get half of the CPU each. Next to a program that calls the system in a loop, the other one got 1 to 48%.
+Main `25be163`, the change and Windows 98 SE, 486 with 20 MiB, 24 December 2026, one run each, [all numbers](bench/cpushare.json),
+[method](testing/win32.md#sharing-the-processor). Work done by a program next to a busy one, in percent of what it does alone:
+
+| Work | Next to | Third thread | Main | Now | SE |
+|---|---|---|---:|---:|---:|
+| computes | a computing one | none | 50 | 50 | 51 |
+| computes | a computing one | wakes every 30 ms | 68 | 51 | 50 |
+| computes | `GetTickCount` | none | 40 | 50 | 49 |
+| small blits | `timeGetTime` | wakes every 10 ms | 33 | 50 | 50 |
+| small blits | `QueryPerformanceCounter` | wakes every 10 ms | 15 | 50 | 50 |
+| small blits | `GetAsyncKeyState` | wakes every 10 ms | 24 | 49 | 49 |
+| small blits | critical sections | wakes every 10 ms | 35 | 51 | 49 |
+| small blits | `HeapAlloc` and `HeapFree` | wakes every 10 ms | 20 | 50 | 48 |
+| computes | `GetSystemTime` | none | 3 | 51 | 35 |
+| small blits | `GetSystemTime` | wakes every 10 ms | 1 | 50 | 36 |
+
+- **Calls in a loop.** The timer switches threads in the program's own code only. A program that mostly is in short system calls was seldom
+  found there when its 20 ms were over, and went on until it was. GDIGAP's busy neighbour asks `GetTickCount` in a loop: that is
+  why drawing got a third. A time-critical thread waited as well, up to 916 ms. Now the CPU's breakpoints stop the thread where its call returns to
+  the program. Nothing in memory changes, and the thread is in its own code then, where the timer could switch it too.
+- **A third thread that wakes** took the rest of the quantum it interrupted away from that thread. Waking every 30 ms, it always
+  hit the same one. That thread now goes on first if it has run less than the other one.
+- **GDIGAP** next to its busy neighbour: 48 operations of 40 ms and more take 1.90 times as long as alone (median; main 2.72, SE 2.07).
+  A 10 ms timer is 1 ms late (median; main 27, SE 0). The neighbour's longest gap is 14 ms (median; main 12, SE 90) and at most
+  40 as before: a thread that is owed time may now keep its whole quantum.
+- **Other pauses.** FLUSHGAP and LOADGAP show gaps and times as before, with timers mostly 1 to 2 ms late (main 3 to 7). In WNDGAP the loops keep
+  gaps of 11 to 23 ms. Single long calls differ in both directions with the place where the quantum ends inside them: painting or
+  shifting 100 controls 101 to 107 ms (main 80 to 97), `CharToOemBuff` 195 (386), 2000 posted messages 15 (46).
+  `scripts/bench.sh` on the 486: within 1.6%, the same memory, the kernel image 2 KiB larger.
+- **Left.** A sleeping thread of the same priority as two busy ones is up to 70 ms late (SE 6 to 24). A program that has
+  watchpoints of its own, and 86Box without its debug register setting, get main's behaviour for calls in a loop.
 
 ### Pictures of 8 bits on deeper surfaces
 
