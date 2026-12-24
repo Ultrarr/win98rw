@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,7 @@ class LocalFileTest(unittest.TestCase):
                     sock = server.accept()[0]
                     with sock:
                         Agent(sock, files, hook).start()
-                        self.out = p.communicate(timeout=120)[0].decode(errors="replace")
+                        self.out = p.communicate(timeout=30)[0].decode(errors="replace")
                 finally:
                     p.kill()
         return p.returncode
