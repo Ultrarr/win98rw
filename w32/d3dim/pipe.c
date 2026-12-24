@@ -125,10 +125,8 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
     dp.dwFlags = D3DHALDP2_USERMEMVERTICES;
     dp.dwVertexType = fvf;
     dp.lpDDCommands = &d->cmd_lcl;
-    dp.dwCommandOffset = 0;
     dp.dwCommandLength = d->cmd_len;
     dp.lpVertices = (void *)verts;
-    dp.dwVertexOffset = 0;
     dp.dwVertexLength = nverts;
     dp.lpdwRStates = d->drs;
     dp.dwVertexSize = fvf ? fvf_size(fvf) : 0;
@@ -190,30 +188,25 @@ HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWO
 
 /* ------------------------------------------------------------- vertices */
 
+/* the position with its rhw or blending weights */
+static DWORD pos_size(DWORD fvf)
+{
+    DWORD p = fvf & D3DFVF_POSITION_MASK;
+    return p == D3DFVF_XYZ ? 12 : p == D3DFVF_XYZRHW ? 16 : p ? 16 + (p - D3DFVF_XYZB1) * 2 : 0;
+}
+
 DWORD fvf_size(DWORD fvf)
 {
-    DWORD s;
-    switch (fvf & D3DFVF_POSITION_MASK) {
-    case D3DFVF_XYZ: s = 12; break;
-    case D3DFVF_XYZRHW: s = 16; break;
-    case D3DFVF_XYZB1: s = 16; break;
-    case D3DFVF_XYZB2: s = 20; break;
-    case D3DFVF_XYZB3: s = 24; break;
-    case D3DFVF_XYZB4: s = 28; break;
-    case D3DFVF_XYZB5: s = 32; break;
-    default: return 0;
-    }
+    DWORD s = pos_size(fvf);
+    int nt = fvf_tex_count(fvf);
+    if (!s || nt > 8)
+        return 0;
     if (fvf & D3DFVF_NORMAL) s += 12;
     if (fvf & D3DFVF_RESERVED1) s += 4;
     if (fvf & D3DFVF_DIFFUSE) s += 4;
     if (fvf & D3DFVF_SPECULAR) s += 4;
-    int nt = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
-    if (nt > 8)
-        return 0;
-    for (int i = 0; i < nt; i++) {
-        DWORD f = (fvf >> (16 + i * 2)) & 3;
-        s += f == D3DFVF_TEXTUREFORMAT1 ? 4 : f == D3DFVF_TEXTUREFORMAT3 ? 12 : f == D3DFVF_TEXTUREFORMAT4 ? 16 : 8;
-    }
+    for (int i = 0; i < nt; i++)
+        s += (DWORD)fvf_tex_dim(fvf, i) * 4;
     return s;
 }
 
@@ -239,23 +232,17 @@ int vsrc_from_fvf(struct vsrc *s, DWORD fvf, const void *v, DWORD stride)
     const BYTE *p = v;
     s->pos = p;
     s->pos_s = stride;
-    switch (fvf & D3DFVF_POSITION_MASK) {
-    case D3DFVF_XYZRHW: p += 16; break;
-    case D3DFVF_XYZ: p += 12; break;
-    default: p += 12 + 4 * (((fvf & D3DFVF_POSITION_MASK) - D3DFVF_XYZB1) / 2 + 1); break;
-    }
+    p += pos_size(fvf);
     if (fvf & D3DFVF_NORMAL) { s->normal = p; s->normal_s = stride; p += 12; }
     if (fvf & D3DFVF_RESERVED1) p += 4;
     if (fvf & D3DFVF_DIFFUSE) { s->diffuse = p; s->diffuse_s = stride; p += 4; }
     if (fvf & D3DFVF_SPECULAR) { s->specular = p; s->specular_s = stride; p += 4; }
-    s->ntex = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
+    s->ntex = fvf_tex_count(fvf);
     for (int i = 0; i < s->ntex; i++) {
-        DWORD f = (fvf >> (16 + i * 2)) & 3;
-        int dim = f == D3DFVF_TEXTUREFORMAT1 ? 1 : f == D3DFVF_TEXTUREFORMAT3 ? 3 : f == D3DFVF_TEXTUREFORMAT4 ? 4 : 2;
         s->tex[i] = p;
         s->tex_s[i] = stride;
-        s->tex_dim[i] = dim;
-        p += dim * 4;
+        s->tex_dim[i] = fvf_tex_dim(fvf, i);
+        p += s->tex_dim[i] * 4;
     }
     return 1;
 }
@@ -270,12 +257,11 @@ int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDA
     if (fvf & D3DFVF_NORMAL) { s->normal = sd->normal.lpvData; s->normal_s = sd->normal.dwStride; }
     if (fvf & D3DFVF_DIFFUSE) { s->diffuse = sd->diffuse.lpvData; s->diffuse_s = sd->diffuse.dwStride; }
     if (fvf & D3DFVF_SPECULAR) { s->specular = sd->specular.lpvData; s->specular_s = sd->specular.dwStride; }
-    s->ntex = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
+    s->ntex = fvf_tex_count(fvf);
     for (int i = 0; i < s->ntex; i++) {
-        DWORD f = (fvf >> (16 + i * 2)) & 3;
         s->tex[i] = sd->textureCoords[i].lpvData;
         s->tex_s[i] = sd->textureCoords[i].dwStride;
-        s->tex_dim[i] = f == D3DFVF_TEXTUREFORMAT1 ? 1 : f == D3DFVF_TEXTUREFORMAT3 ? 3 : f == D3DFVF_TEXTUREFORMAT4 ? 4 : 2;
+        s->tex_dim[i] = fvf_tex_dim(fvf, i);
     }
     if ((fvf & D3DFVF_NORMAL && !s->normal) || (fvf & D3DFVF_DIFFUSE && !s->diffuse) ||
         (fvf & D3DFVF_SPECULAR && !s->specular))
@@ -303,20 +289,13 @@ int pipe_tl_reserve(struct device *d, DWORD n)
     if (n <= d->tl_max)
         return 1;
     DWORD m = n + 1024;
-    struct tlv *t = mem_alloc(m * sizeof *t);
-    WORD *c = mem_alloc(m * sizeof *c);
-    if (!t || !c) {
-        mem_free(t);
-        mem_free(c);
+    struct tlv *t = mem_grow(d->tl, d->tl_max * sizeof *t, m * sizeof *t);
+    if (!t)
         return 0;
-    }
-    if (d->tl) {
-        memcpy(t, d->tl, d->tl_max * sizeof *t);
-        memcpy(c, d->clipc, d->tl_max * sizeof *c);
-        mem_free(d->tl);
-        mem_free(d->clipc);
-    }
     d->tl = t;
+    WORD *c = mem_grow(d->clipc, d->tl_max * sizeof *c, m * sizeof *c);
+    if (!c)
+        return 0;
     d->clipc = c;
     d->tl_max = m;
     return 1;
@@ -327,44 +306,12 @@ static int grow_idx(struct device *d, DWORD n)
     if (n <= d->idx_max)
         return 1;
     DWORD m = n + 1024;
-    WORD *w = mem_alloc(m * 2);
+    WORD *w = mem_grow(d->idx, d->idx_max * 2, m * 2);
     if (!w)
         return 0;
-    if (d->idx) {
-        memcpy(w, d->idx, d->idx_max * 2);
-        mem_free(d->idx);
-    }
     d->idx = w;
     d->idx_max = m;
     return 1;
-}
-
-/* the vertices of triangle t, flat-shading vertex first, the winding of a
- * list (odd strip triangles are turned round) */
-void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD t, DWORD v[3])
-{
-    DWORD a, b, c;
-    switch (pt) {
-    case D3DPT_TRIANGLESTRIP:
-        a = t; b = t + 1; c = t + 2;
-        if (t & 1) { DWORD x = b; b = c; c = x; }
-        break;
-    case D3DPT_TRIANGLEFAN:
-        a = t + 1; b = t + 2; c = 0;
-        break;
-    default:
-        a = t * 3; b = a + 1; c = a + 2;
-        break;
-    }
-    if (idx) { a = idx[a]; b = idx[b]; c = idx[c]; }
-    v[0] = a; v[1] = b; v[2] = c;
-}
-
-void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD v[2])
-{
-    DWORD a = pt == D3DPT_LINESTRIP ? l : l * 2, b = a + 1;
-    if (idx) { a = idx[a]; b = idx[b]; }
-    v[0] = a; v[1] = b;
 }
 
 /* Every batch must carry the same vertices. The implicit flush in
@@ -624,6 +571,8 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
     }
 }
 
+int targets_lost(struct device *d) { return dd_lost(d->rt) || (d->zb && dd_lost(d->zb)); }
+
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags)
 {
@@ -631,7 +580,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
         return DDERR_INVALIDPARAMS;
     if (nv > 65535)
         return DDERR_INVALIDPARAMS;
-    if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
+    if (targets_lost(d))
         return DDERR_SURFACELOST;
     before_draw(d);
     d->stats.dwVerticesProcessed += nv;
@@ -645,10 +594,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
                 memcpy(t, s->pos + i * s->pos_s, 16);
                 t->diffuse = s->diffuse ? *(const DWORD *)(s->diffuse + i * s->diffuse_s) : 0xFFFFFFFF;
                 t->specular = s->specular ? *(const DWORD *)(s->specular + i * s->specular_s) : 0xFF000000;
-                const float *a = s->ntex > 0 ? (const float *)(s->tex[0] + i * s->tex_s[0]) : NULL;
-                const float *b = s->ntex > 1 ? (const float *)(s->tex[1] + i * s->tex_s[1]) : NULL;
-                t->u0 = a ? a[0] : 0; t->v0 = a && s->tex_dim[0] > 1 ? a[1] : 0;
-                t->u1 = b ? b[0] : 0; t->v1 = b && s->tex_dim[1] > 1 ? b[1] : 0;
+                plain_uv(t, s, i);
                 d->clipc[i] = 0;
             }
             struct vsrc t;
@@ -680,7 +626,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
 
 HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni)
 {
-    if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
+    if (targets_lost(d))
         return DDERR_SURFACELOST;
     before_draw(d);
     return draw_tlv(d, pt, nv, idx, ni);

@@ -57,19 +57,35 @@ static inline float fixscale(int k)
     return k == AZ ? Z_ONE : 65536.0f;
 }
 
+static inline float rs_float(const struct swctx *c, int state)
+{
+    union { DWORD u; float f; } x = { c->rs[state] };
+    return x.f;
+}
+
 /* table fog for one vertex (per vertex, then interpolated: our choice) */
 static float table_fog(const struct swctx *c, const struct rv *v, int use_w)
 {
-    float d = use_w ? 1.0f / v->w : v->z;
-    union { DWORD u; float f; } st = { c->rs[D3DRENDERSTATE_FOGTABLESTART] }, en = { c->rs[D3DRENDERSTATE_FOGTABLEEND] },
-                               de = { c->rs[D3DRENDERSTATE_FOGTABLEDENSITY] };
-    float f;
-    switch (c->rs[D3DRENDERSTATE_FOGTABLEMODE]) {
-    case D3DFOG_EXP: f = expf_(-de.f * d); break;
-    case D3DFOG_EXP2: f = expf_(-(de.f * d) * (de.f * d)); break;
-    default: f = en.f != st.f ? (en.f - d) / (en.f - st.f) : 1.0f; break;
+    return 255.0f * fog_factor(c->rs[D3DRENDERSTATE_FOGTABLEMODE], rs_float(c, D3DRENDERSTATE_FOGTABLESTART),
+                               rs_float(c, D3DRENDERSTATE_FOGTABLEEND), rs_float(c, D3DRENDERSTATE_FOGTABLEDENSITY),
+                               use_w ? 1.0f / v->w : v->z);
+}
+
+/* texture coordinates (texels * 65536) in fixed point, kept in range */
+static inline int uv_fix(float x) { return f2i(clampf(x, -UV_MAX * 65536.0f, UV_MAX * 65536.0f)); }
+
+/* a span without specular, fog or textures */
+static void span_plain(struct span *s, struct swctx *c)
+{
+    s->c = c;
+    s->sr = s->sg = s->sb = s->dsr = s->dsg = s->dsb = 0;
+    s->f = 255 << 16;
+    s->df = 0;
+    for (int st = 0; st < 2; st++) {
+        s->u[st] = s->v[st] = s->du[st] = s->dv[st] = 0;
+        s->lv[st] = s->lv2[st] = NULL;
+        s->mipf[st] = s->lin[st] = 0;
     }
-    return clampf(f, 0, 1) * 255.0f;
 }
 
 /* the attributes of one vertex as the planes use them; uv: its texture
@@ -119,19 +135,17 @@ static void wrap_coords(const struct swctx *c, const struct rv *v[3], float uv[3
 }
 
 /* what the three vertices need: attributes, loop, perspective */
-static int prepare(struct swctx *c, struct setup *S, const struct rv *v[3], const struct rv *flat)
+static void prepare(struct swctx *c, struct setup *S, const struct rv *v[3], const struct rv *flat)
 {
     unsigned m = 1u << AR | 1u << AG | 1u << AB | 1u << AA;
-    if (c->zbytes)
+    if (c->z.bytes)
         m |= 1u << AZ;
-    int use_spec = 0, use_fog = 0;
-    for (int i = 0; i < 3; i++) {
+    int use_spec = 0, use_fog = c->fog;
+    for (int i = 0; c->spec && i < 3; i++) {
         const struct rv *cv = flat ? flat : v[i];
-        if (c->spec && (cv->spc[0] > 0 || cv->spc[1] > 0 || cv->spc[2] > 0))
+        if (cv->spc[0] > 0 || cv->spc[1] > 0 || cv->spc[2] > 0)
             use_spec = 1;
     }
-    if (c->fog)
-        use_fog = 1;
     if (use_spec)
         m |= 1u << ASR | 1u << ASG | 1u << ASB;
     if (use_fog)
@@ -181,7 +195,6 @@ static int prepare(struct swctx *c, struct setup *S, const struct rv *v[3], cons
         if (white)
             S->fn = c->span_white;
     }
-    return 1;
 }
 
 static inline int clamp_attr(int k, float *lo, float *hi)
@@ -210,7 +223,8 @@ static inline void span_attr(const struct setup *S, int k, float fx, float fy, i
         if (fix)
             *step = n > 1 ? f2i((ve - vs) / (float)(n - 1)) : 0;
     } else {
-        vs = clampf(vs, -UV_MAX * 65536.0f, UV_MAX * 65536.0f);
+        *val = uv_fix(vs);
+        return;
     }
     *val = f2i(vs);
 }
@@ -267,13 +281,16 @@ static inline DWORD wdepth(const struct swctx *c, float q)
     return (DWORD)f2i(clampf(z * Z_ONE, Z_LO, Z_HI));
 }
 
+/* a step of a piece; most have PERSP_STEP pixels: no division */
+static inline int per_pixel(int d, int len) { return len == PERSP_STEP ? d / PERSP_STEP : d / len; }
+
 static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int n)
 {
     struct span s;
-    s.c = c;
+    span_plain(&s, c);
     s.n = n;
     s.dst = c->t.bits + y * c->t.pitch + xs * c->t.bpp;
-    s.zp = c->zbits ? c->zbits + y * c->zpitch + xs * c->zbytes : NULL;
+    s.zp = c->z.bits ? c->z.bits + y * c->z.pitch + xs * c->z.bytes : NULL;
     float fx = (float)xs - S->x0, fy = (float)y - S->y0;
     unsigned m = S->mask;
     int z = 0;
@@ -289,22 +306,17 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
         span_attr(S, ASR, fx, fy, n, &s.sr, &s.dsr);
         span_attr(S, ASG, fx, fy, n, &s.sg, &s.dsg);
         span_attr(S, ASB, fx, fy, n, &s.sb, &s.dsb);
-    } else {
-        s.sr = s.sg = s.sb = s.dsr = s.dsg = s.dsb = 0;
     }
     if (m & (1u << AF))
         span_attr(S, AF, fx, fy, n, &s.f, &s.df);
-    else
-        s.f = 255 << 16, s.df = 0;
-    s.u[0] = s.v[0] = s.u[1] = s.v[1] = s.du[0] = s.dv[0] = s.du[1] = s.dv[1] = 0;
-    s.lv[0] = s.lv[1] = s.lv2[0] = s.lv2[1] = NULL;
-    s.mipf[0] = s.mipf[1] = s.lin[0] = s.lin[1] = 0;
     int ntex = 0;
     for (int st = 0; st < 2; st++)
         if (m & (1u << (AU0 + st * 2)))
             ntex = st + 1;
     if (!S->pieces) {
         for (int st = 0; st < ntex; st++) {
+            if (!c->tex[st])                    /* only stage 1 has one */
+                continue;
             int k = pick_level(c, st, S->lod[st], &s);
             span_attr(S, AU0 + st * 2, fx, fy, n, &s.u[st], &s.du[st]);
             span_attr(S, AV0 + st * 2, fx, fy, n, &s.v[st], &s.dv[st]);
@@ -324,7 +336,7 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
     float iq = tq > 1e-20f ? 65536.0f / tq : 0;
     int cur[4], nk = ntex * 2;
     for (int k = 0; k < nk; k++)
-        cur[k] = f2i(clampf(uq[k] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
+        cur[k] = uv_fix(uq[k] * iq);
     for (int k = nk; k < 4; k++)
         cur[k] = 0;
     DWORD zs = S->wbuf ? wdepth(c, q) : 0;
@@ -334,7 +346,7 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
     for (int st = 0; st < ntex; st++) {
         if (S->lod_need[st] && S->persp)
             vary = 1;
-        else
+        else if (c->tex[st])
             lk[st] = pick_level(c, st, S->lod[st], &s);
     }
     while (n > 0) {
@@ -358,35 +370,23 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
             if (S->persp)
                 tq = q;
             iq = tq > 1e-20f ? 65536.0f / tq : 0;
-            uq[0] += duq[0] * fl;
-            uq[1] += duq[1] * fl;
-            nxt[0] = f2i(clampf(uq[0] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-            nxt[1] = f2i(clampf(uq[1] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-            if (ntex > 1) {
-                uq[2] += duq[2] * fl;
-                uq[3] += duq[3] * fl;
-                nxt[2] = f2i(clampf(uq[2] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-                nxt[3] = f2i(clampf(uq[3] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
+            for (int k = 0; k < nk; k++) {
+                uq[k] += duq[k] * fl;
+                nxt[k] = uv_fix(uq[k] * iq);
             }
         }
         s.n = len;
-        if (len == PERSP_STEP) {                    /* a constant: no division */
-            s.du[0] = (nxt[0] - cur[0]) / PERSP_STEP; s.dv[0] = (nxt[1] - cur[1]) / PERSP_STEP;
-            s.du[1] = (nxt[2] - cur[2]) / PERSP_STEP; s.dv[1] = (nxt[3] - cur[3]) / PERSP_STEP;
-        } else {
-            s.du[0] = (nxt[0] - cur[0]) / len; s.dv[0] = (nxt[1] - cur[1]) / len;
-            s.du[1] = (nxt[2] - cur[2]) / len; s.dv[1] = (nxt[3] - cur[3]) / len;
+        for (int st = 0; st < ntex; st++) {
+            int *cu = &cur[st * 2], *nx = &nxt[st * 2], k = lk[st];
+            s.u[st] = cu[0] >> k;
+            s.v[st] = cu[1] >> k;
+            s.du[st] = per_pixel(nx[0] - cu[0], len) >> k;
+            s.dv[st] = per_pixel(nx[1] - cu[1], len) >> k;
         }
-        s.u[0] = cur[0]; s.v[0] = cur[1]; s.u[1] = cur[2]; s.v[1] = cur[3];
-        if (lk[0] | lk[1])
-            for (int st = 0; st < ntex; st++) {
-                int k = lk[st];
-                s.u[st] >>= k; s.v[st] >>= k; s.du[st] >>= k; s.dv[st] >>= k;
-            }
         if (S->wbuf) {
             DWORD ze = wdepth(c, q);
             s.z = zs;
-            s.dz = len == PERSP_STEP ? ((int)ze - (int)zs) / PERSP_STEP : ((int)ze - (int)zs) / len;
+            s.dz = per_pixel((int)ze - (int)zs, len);
             zs = ze;
         }
         S->fn(&s);
@@ -396,7 +396,7 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
         /* the rest of the span goes on from here */
         s.dst += len * c->t.bpp;
         if (s.zp)
-            s.zp += len * c->zbytes;
+            s.zp += len * c->z.bytes;
         s.z += (DWORD)(s.dz * len);
         s.r += s.dr * len; s.g += s.dg * len; s.b += s.db * len; s.a += s.da * len;
         s.sr += s.dsr * len; s.sg += s.dsg * len; s.sb += s.dsb * len; s.f += s.df * len;
@@ -497,20 +497,16 @@ static int step_setup(struct swctx *c, struct setup *S, struct span *s, int lk[2
             if (fabsf_(S->a[i][k]) > STEP_UV)
                 return 0;
     }
-    s->c = c;
+    span_plain(s, c);
     s->z = 0;
     s->dz = S->fdx[AZ];
     s->dr = S->fdx[AR]; s->dg = S->fdx[AG]; s->db = S->fdx[AB]; s->da = S->fdx[AA];
     /* planes left the steps of unused attributes unset */
-    s->sr = s->sg = s->sb = s->dsr = s->dsg = s->dsb = 0;
     if (m & (1u << ASR)) {
         s->dsr = S->fdx[ASR]; s->dsg = S->fdx[ASG]; s->dsb = S->fdx[ASB];
     }
-    s->f = 255 << 16;
-    s->df = (m & (1u << AF)) ? S->fdx[AF] : 0;
-    s->u[0] = s->v[0] = s->u[1] = s->v[1] = s->du[0] = s->dv[0] = s->du[1] = s->dv[1] = 0;
-    s->lv[0] = s->lv[1] = s->lv2[0] = s->lv2[1] = NULL;
-    s->mipf[0] = s->mipf[1] = s->lin[0] = s->lin[1] = 0;
+    if (m & (1u << AF))
+        s->df = S->fdx[AF];
     lk[0] = lk[1] = 0;
     for (int st = 0; st < 2; st++)
         if (m & (1u << (AU0 + st * 2))) {
@@ -579,6 +575,8 @@ static inline __attribute__((always_inline)) void step_rows(struct rows *R, stru
                                                             struct fedge *r, int n, int ext)
 {
     int lx = l->x, rx = r->x;
+#define AT(k) ((int)(R->base[k] + (DWORD)(a * R->fdx[k])))
+#define NEXT(k) (R->base[k] += (DWORD)R->fdy[k])
     for (; n > 0; n--) {
         int a = (lx + 0xFFFF) >> 16, e = (rx + 0xFFFF) >> 16;   /* ceil */
         if (a < R->cl) a = R->cl;
@@ -587,27 +585,27 @@ static inline __attribute__((always_inline)) void step_rows(struct rows *R, stru
             s->n = e - a;
             s->dst = R->row + a * R->bpp;
             s->zp = R->zrow + a * R->zb;
-            s->z = R->base[AZ] + (DWORD)(a * R->fdx[AZ]);
-            s->r = (int)(R->base[AR] + (DWORD)(a * R->fdx[AR]));
-            s->g = (int)(R->base[AG] + (DWORD)(a * R->fdx[AG]));
-            s->b = (int)(R->base[AB] + (DWORD)(a * R->fdx[AB]));
-            s->a = (int)(R->base[AA] + (DWORD)(a * R->fdx[AA]));
+            s->z = (DWORD)AT(AZ);
+            s->r = AT(AR);
+            s->g = AT(AG);
+            s->b = AT(AB);
+            s->a = AT(AA);
             if (ext) {
                 unsigned am = R->ext;
                 if (am & (1u << ASR)) {
-                    s->sr = (int)(R->base[ASR] + (DWORD)(a * R->fdx[ASR]));
-                    s->sg = (int)(R->base[ASG] + (DWORD)(a * R->fdx[ASG]));
-                    s->sb = (int)(R->base[ASB] + (DWORD)(a * R->fdx[ASB]));
+                    s->sr = AT(ASR);
+                    s->sg = AT(ASG);
+                    s->sb = AT(ASB);
                 }
                 if (am & (1u << AF))
-                    s->f = (int)(R->base[AF] + (DWORD)(a * R->fdx[AF]));
+                    s->f = AT(AF);
                 if (am & (1u << AU0)) {
-                    s->u[0] = (int)(R->base[AU0] + (DWORD)(a * R->fdx[AU0])) >> R->lk[0];
-                    s->v[0] = (int)(R->base[AV0] + (DWORD)(a * R->fdx[AV0])) >> R->lk[0];
+                    s->u[0] = AT(AU0) >> R->lk[0];
+                    s->v[0] = AT(AV0) >> R->lk[0];
                 }
                 if (am & (1u << AU1)) {
-                    s->u[1] = (int)(R->base[AU1] + (DWORD)(a * R->fdx[AU1])) >> R->lk[1];
-                    s->v[1] = (int)(R->base[AV1] + (DWORD)(a * R->fdx[AV1])) >> R->lk[1];
+                    s->u[1] = AT(AU1) >> R->lk[1];
+                    s->v[1] = AT(AV1) >> R->lk[1];
                 }
             }
             R->fn(s);
@@ -616,17 +614,13 @@ static inline __attribute__((always_inline)) void step_rows(struct rows *R, stru
         rx += r->dx;
         R->row += R->pitch;
         R->zrow += R->zpitch;
-        R->base[AZ] += (DWORD)R->fdy[AZ];
-        R->base[AR] += (DWORD)R->fdy[AR];
-        R->base[AG] += (DWORD)R->fdy[AG];
-        R->base[AB] += (DWORD)R->fdy[AB];
-        R->base[AA] += (DWORD)R->fdy[AA];
+        NEXT(AZ); NEXT(AR); NEXT(AG); NEXT(AB); NEXT(AA);
         if (ext)
-            for (unsigned mm = R->ext; mm; mm &= mm - 1) {
-                int k = __builtin_ctz(mm);
-                R->base[k] += (DWORD)R->fdy[k];
-            }
+            for (unsigned mm = R->ext; mm; mm &= mm - 1)
+                NEXT(__builtin_ctz(mm));
     }
+#undef AT
+#undef NEXT
     l->x = lx;
     r->x = rx;
 }
@@ -665,15 +659,10 @@ static void rows_init(struct swctx *c, const struct setup *S, struct rows *R, co
     R->pitch = c->t.pitch;
     R->bpp = c->t.bpp;
     R->row = c->t.bits + y0 * R->pitch;
-    if (c->zbits) {
-        R->zpitch = c->zpitch;
-        R->zb = c->zbytes;
-        R->zrow = c->zbits + y0 * R->zpitch;
-    } else {
-        R->zpitch = 0;
-        R->zb = 0;
-        R->zrow = NULL;
-    }
+    /* all 0 without a depth buffer */
+    R->zpitch = c->z.pitch;
+    R->zb = c->z.bytes;
+    R->zrow = c->z.bits + y0 * R->zpitch;
     R->cl = c->clip.left;
     R->cr = c->clip.right;
     R->lk[0] = lk[0];
@@ -731,8 +720,8 @@ static void gtri_fill(struct gtri *g, const struct swctx *c, const struct tedges
     g->lx2 = l2->x; g->ldx2 = l2->dx; g->rx2 = r2->x; g->rdx2 = r2->dx; g->n2 = E->y2 - y1;
     g->pitch = c->t.pitch;
     g->row = c->t.bits + y0 * g->pitch;
-    g->zoff = (c->zbits + y0 * c->zpitch) - g->row;
-    g->dzoff = c->zpitch - g->pitch;
+    g->zoff = (c->z.bits + y0 * c->z.pitch) - g->row;
+    g->dzoff = c->z.pitch - g->pitch;
     g->cl = c->clip.left;
     g->cr = c->clip.right;
     g->bz = base[0] << 2; g->br = base[1] << 8; g->bg = base[2] << 8; g->bb = base[3] << 8;
@@ -824,11 +813,10 @@ static void fill_tri(struct swctx *c, struct setup *S, const struct rv *v[3])
     if (!tri_edges(c, v, &E))
         return;
     int y0 = E.y0, y1 = E.y1, y2 = E.y2, long_left = E.long_left;
-    struct edge el = E.el, et = E.et, eb = E.eb;
     struct span s;
     int lk[2];
     struct fedge fl, ft, fb;
-    if (step_setup(c, S, &s, lk) && fedge_init(&fl, &el, y0) && fedge_init(&ft, &et, y0) && fedge_init(&fb, &eb, y1)) {
+    if (step_setup(c, S, &s, lk) && fedge_init(&fl, &E.el, y0) && fedge_init(&ft, &E.et, y0) && fedge_init(&fb, &E.eb, y1)) {
         struct rows R;
         rows_init(c, S, &R, &fl, y0, lk);
         if (c->gtri && S->fn == c->span && !R.ext) {
@@ -848,8 +836,8 @@ static void fill_tri(struct swctx *c, struct setup *S, const struct rv *v[3])
     int cl = c->clip.left, cr = c->clip.right;
     for (int y = y0; y < y2; y++) {
         float fy = (float)y;
-        const struct edge *se = y < y1 ? &et : &eb;
-        int a = edge_x(long_left ? &el : se, fy), e = edge_x(long_left ? se : &el, fy);
+        const struct edge *se = y < y1 ? &E.et : &E.eb;
+        int a = edge_x(long_left ? &E.el : se, fy), e = edge_x(long_left ? se : &E.el, fy);
         if (a < cl) a = cl;
         if (e > cr) e = cr;
         if (e > a)
@@ -910,7 +898,7 @@ static void line_pixel(struct swctx *c, struct setup *S, int x, int y, float t)
     s.c = c;
     s.n = 1;
     s.dst = c->t.bits + y * c->t.pitch + x * c->t.bpp;
-    s.zp = c->zbits ? c->zbits + y * c->zpitch + x * c->zbytes : NULL;
+    s.zp = c->z.bits ? c->z.bits + y * c->z.pitch + x * c->z.bytes : NULL;
     s.z = S->wbuf ? wdepth(c, val[AQ]) : (DWORD)f2i(clampf(val[AZ] * Z_ONE, Z_LO, Z_HI));
     int *col[] = { &s.r, &s.g, &s.b, &s.a, &s.sr, &s.sg, &s.sb, &s.f };
     for (int k = AR; k <= AF; k++)
@@ -922,8 +910,8 @@ static void line_pixel(struct swctx *c, struct setup *S, int x, int y, float t)
         if (!c->tex[st])
             continue;
         int k = pick_level(c, st, 0, &s);
-        s.u[st] = f2i(clampf(val[AU0 + st * 2] * iq, -UV_MAX, UV_MAX) * 65536.0f) >> k;
-        s.v[st] = f2i(clampf(val[AV0 + st * 2] * iq, -UV_MAX, UV_MAX) * 65536.0f) >> k;
+        s.u[st] = uv_fix(val[AU0 + st * 2] * iq * 65536.0f) >> k;
+        s.v[st] = uv_fix(val[AV0 + st * 2] * iq * 65536.0f) >> k;
     }
     S->fn(&s);
 }
