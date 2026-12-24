@@ -272,7 +272,7 @@ $(eval $(call console,VOLSWAP,tools/volswap/volswap.c))
 $(eval $(call crt,CDW32,tests/cdw32.c,,winmm))
 # the calls Winamp 2 and IrfanView need, on all the new DLLs
 $(eval $(call resource,apptest,tests/apptest.rc))
-$(eval $(call crt,APPTEST,tests/apptest.c tests/apptest/filedlg.c tests/apptest/filedlg.h $(B)/apptest.res.o,-Wno-cast-function-type,\
+$(eval $(call crt,APPTEST,tests/apptest.c tests/apptest/filedlg.c tests/apptest/colorfont.c tests/apptest/filedlg.h $(B)/apptest.res.o,-Wno-cast-function-type,\
 	comctl32 comdlg32 shell32 ole32 uuid version wsock32 winspool user32 gdi32))
 # COM activation in OLE32, with COMTDLL.DLL as the server
 $(eval $(call dll,COMTDLL.DLL,tests/comtdll.c,-Wl$(comma)--kill-at,advapi32 uuid))

@@ -23,25 +23,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cdlg.h"
 
-UINT cd_lbsel, cd_fileok, cd_help;
-
 /* a message to the dialog itself: tell the hook about a selection */
 #define WM_FD_SELCHANGE (WM_APP + 0x3F00)
-
-static void load_str(int id, char *b, int n, const char *def)
-{
-    if (!LoadStringA(cd_inst, (UINT)id, b, n))
-        strncpy_(b, def, (unsigned)n);
-}
-
-/* a message box with the text id, in which arg is put */
-static int say(HWND d, int id, const char *def, const char *arg, const char *title, UINT flags)
-{
-    char msg[MAX_PATH + 128], fmt[128];
-    load_str(id, fmt, sizeof fmt, def);
-    snprintf_(msg, sizeof msg, fmt, arg);
-    return MessageBoxA(d, msg, title, flags | MB_ICONEXCLAMATION);
-}
 
 /* does name match one of the ';'-separated patterns? */
 static int wild1(const char *p, const char *s)
@@ -421,16 +404,16 @@ int fd_finish(HWND d, struct fd *f)
         char dir[MAX_PATH];
         strncpy_(dir, full, (unsigned)(path_base(full) - full) + 1);
         if (dir[0] && !is_dir(dir) && strlen(dir) > 3) {
-            say(d, IDS_BADNAME, "%s\nThe path does not exist.", full, NULL, MB_OK);
+            cd_say(d, IDS_BADNAME, "%s\nThe path does not exist.", full, NULL, MB_OK | MB_ICONEXCLAMATION);
             return 0;
         }
     }
     if ((o->Flags & OFN_FILEMUSTEXIST) && a == INVALID_FILE_ATTRIBUTES) {
-        say(d, IDS_NOTFOUND, "%s\nFile not found.\nCheck the file name and try again.", full, NULL, MB_OK);
+        cd_say(d, IDS_NOTFOUND, "%s\nFile not found.\nCheck the file name and try again.", full, NULL, MB_OK | MB_ICONEXCLAMATION);
         return 0;
     }
     if (f->save && (o->Flags & OFN_OVERWRITEPROMPT) && a != INVALID_FILE_ATTRIBUTES &&
-        say(d, IDS_REPLACE, "%s already exists.\nDo you want to replace it?", full, o->lpstrTitle ? o->lpstrTitle : "", MB_YESNO) != IDYES)
+        cd_say(d, IDS_REPLACE, "%s already exists.\nDo you want to replace it?", full, o->lpstrTitle ? o->lpstrTitle : "", MB_YESNO | MB_ICONEXCLAMATION) != IDYES)
         return 0;
     if (store_one(d, f, full))
         return 1;
@@ -489,7 +472,7 @@ void fd_start(HWND d, struct fd *f)
 
 void fd_no_drive(HWND d, const char *drive)
 {
-    say(d, IDS_NODRIVE, "Drive %s is not ready.", drive, NULL, MB_OK);
+    cd_say(d, IDS_NODRIVE, "Drive %s is not ready.", drive, NULL, MB_OK | MB_ICONEXCLAMATION);
 }
 
 /* the button pshHelp: the hook and the owner are told */
@@ -514,7 +497,7 @@ static void frame(HWND d, struct fd *f)
     if (o->lpstrTitle) {
         SetWindowTextA(d, o->lpstrTitle);
     } else if (!f->tpl || !f->old) {    /* a template keeps its own title */
-        load_str(f->save ? IDS_SAVE : IDS_OPEN, t, sizeof t, f->save ? "Save As" : "Open");
+        cd_str(f->save ? IDS_SAVE : IDS_OPEN, t, sizeof t, f->save ? "Save As" : "Open");
         SetWindowTextA(d, t);
     }
     CheckDlgButton(d, chx1, (o->Flags & OFN_READONLY) ? BST_CHECKED : BST_UNCHECKED);
@@ -734,7 +717,7 @@ static INT_PTR CALLBACK fd_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
         HWND ty = GetDlgItem(d, cmb1);
         if (!SendMessageA(ty, CB_GETCOUNT, 0, 0)) {
             char t[64];
-            load_str(IDS_ALLFILES, t, sizeof t, "All files (*.*)");
+            cd_str(IDS_ALLFILES, t, sizeof t, "All files (*.*)");
             SendMessageA(ty, CB_ADDSTRING, 0, (LPARAM)t);
             SendMessageA(ty, CB_SETCURSEL, 0, 0);
         }
@@ -837,26 +820,6 @@ static INT_PTR CALLBACK fd_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-/* the program's template, when it has one: 0 or the error */
-static DWORD find_template(OPENFILENAMEA *o, const void **t)
-{
-    if (o->Flags & OFN_ENABLETEMPLATEHANDLE) {
-        *t = o->hInstance ? LockResource((HGLOBAL)o->hInstance) : NULL;
-        return *t ? 0 : CDERR_LOADRESFAILURE;
-    }
-    if (o->Flags & OFN_ENABLETEMPLATE) {
-        if (!o->lpTemplateName)
-            return CDERR_NOTEMPLATE;
-        HRSRC r = FindResourceA(o->hInstance, o->lpTemplateName, (LPCSTR)RT_DIALOG);
-        if (!r)
-            return CDERR_FINDRESFAILURE;
-        HGLOBAL g = LoadResource(o->hInstance, r);
-        *t = g ? LockResource(g) : NULL;
-        return *t ? 0 : CDERR_LOADRESFAILURE;
-    }
-    return 0;
-}
-
 static BOOL run(OPENFILENAMEA *o, int save)
 {
     cd_error(0);
@@ -870,27 +833,22 @@ static BOOL run(OPENFILENAMEA *o, int save)
     f.save = save;
     f.old = !(o->Flags & OFN_EXPLORER) &&
         (o->Flags & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE | OFN_ALLOWMULTISELECT));
-    DWORD e = find_template(o, &f.tpl);
+    int how = o->Flags & OFN_ENABLETEMPLATEHANDLE ? CD_BYHANDLE : o->Flags & OFN_ENABLETEMPLATE ? CD_BYNAME : CD_NOTEMPLATE;
+    DWORD e = cd_template(how, o->hInstance, o->lpTemplateName, &f.tpl);
     if (!e && f.old && (o->Flags & OFN_ENABLEHOOK) && !o->lpfnHook)
         e = CDERR_NOHOOK;
     if (e) {
         cd_error(e);
         return FALSE;
     }
-    if (!cd_help) {
-        cd_lbsel = RegisterWindowMessageA(LBSELCHSTRINGA);
-        cd_fileok = RegisterWindowMessageA(FILEOKSTRINGA);
-        cd_help = RegisterWindowMessageA(HELPMSGSTRINGA);
-    }
+    cd_register();
     char cwd[MAX_PATH];
     GetCurrentDirectoryA(sizeof cwd, cwd);
     INT_PTR r;
     if (f.old) {
         void *outer = TlsGetValue(cd_tls);
         TlsSetValue(cd_tls, &f);
-        r = f.tpl ? DialogBoxIndirectParamA(o->hInstance && !(o->Flags & OFN_ENABLETEMPLATEHANDLE) ? o->hInstance : cd_inst,
-                                            f.tpl, o->hwndOwner, old_proc, (LPARAM)&f)
-                  : DialogBoxParamA(cd_inst, MAKEINTRESOURCEA(IDD_OLDOPEN), o->hwndOwner, old_proc, (LPARAM)&f);
+        r = cd_dialog(how, o->hInstance, f.tpl, IDD_OLDOPEN, o->hwndOwner, old_proc, (LPARAM)&f);
         TlsSetValue(cd_tls, outer);
         o->Flags |= OFN_LONGNAMES;
     } else {
