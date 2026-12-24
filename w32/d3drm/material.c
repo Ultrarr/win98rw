@@ -18,44 +18,19 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
-static inline struct d3drm_material *impl_from_IDirect3DRMMaterial2(IDirect3DRMMaterial2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_material, IDirect3DRMMaterial2_iface);
-}
+RM_IMPL(IDirect3DRMMaterial2, d3drm_material)
 
-static HRESULT WINAPI d3drm_material_QueryInterface(IDirect3DRMMaterial2 *iface, REFIID riid, void **out)
-{
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
+RM_QUERY(d3drm_material, IDirect3DRMMaterial2, E_NOINTERFACE,
+        RM_IID(d3drm_material, IDirect3DRMMaterial2, IDirect3DRMMaterial2),
+        RM_IID(d3drm_material, IDirect3DRMMaterial, IDirect3DRMMaterial2),
+        RM_IID(d3drm_material, IDirect3DRMObject, IDirect3DRMMaterial2),
+        RM_IID(d3drm_material, IUnknown, IDirect3DRMMaterial2))
 
-    if (IsEqualGUID(riid, &IID_IDirect3DRMMaterial2)
-            || IsEqualGUID(riid, &IID_IDirect3DRMMaterial)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMMaterial2_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI d3drm_material_AddRef(IDirect3DRMMaterial2 *iface)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-    ULONG refcount = InterlockedIncrement(&material->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_material, IDirect3DRMMaterial2, ref)
 
 static ULONG WINAPI d3drm_material_Release(IDirect3DRMMaterial2 *iface)
 {
@@ -74,80 +49,7 @@ static ULONG WINAPI d3drm_material_Release(IDirect3DRMMaterial2 *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm_material_Clone(IDirect3DRMMaterial2 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_material_AddDestroyCallback(IDirect3DRMMaterial2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&material->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_material_DeleteDestroyCallback(IDirect3DRMMaterial2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&material->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_material_SetAppData(IDirect3DRMMaterial2 *iface, DWORD data)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    material->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static DWORD WINAPI d3drm_material_GetAppData(IDirect3DRMMaterial2 *iface)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return material->obj.appdata;
-}
-
-static HRESULT WINAPI d3drm_material_SetName(IDirect3DRMMaterial2 *iface, const char *name)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&material->obj, name);
-}
-
-static HRESULT WINAPI d3drm_material_GetName(IDirect3DRMMaterial2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&material->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_material_GetClassName(IDirect3DRMMaterial2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_material *material = impl_from_IDirect3DRMMaterial2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&material->obj, size, name);
-}
+RM_OBJECT_METHODS(d3drm_material, IDirect3DRMMaterial2)
 
 static HRESULT WINAPI d3drm_material_SetPower(IDirect3DRMMaterial2 *iface, D3DVALUE power)
 {
@@ -255,17 +157,7 @@ static HRESULT WINAPI d3drm_material_SetAmbient(IDirect3DRMMaterial2 *iface,
 
 static const struct IDirect3DRMMaterial2Vtbl d3drm_material_vtbl =
 {
-    d3drm_material_QueryInterface,
-    d3drm_material_AddRef,
-    d3drm_material_Release,
-    d3drm_material_Clone,
-    d3drm_material_AddDestroyCallback,
-    d3drm_material_DeleteDestroyCallback,
-    d3drm_material_SetAppData,
-    d3drm_material_GetAppData,
-    d3drm_material_SetName,
-    d3drm_material_GetName,
-    d3drm_material_GetClassName,
+    RM_OBJECT_VTBL(d3drm_material),
     d3drm_material_SetPower,
     d3drm_material_SetSpecular,
     d3drm_material_SetEmissive,

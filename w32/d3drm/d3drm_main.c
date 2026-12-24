@@ -18,7 +18,7 @@
  */
 
 #include "initguid.h"
-#include "d3drm_private.h"
+#include "objects.h"
 
 void d3drm_object_init(struct d3drm_object *object, const char *classname)
 {
@@ -147,4 +147,19 @@ void d3drm_object_cleanup(IDirect3DRMObject *iface, struct d3drm_object *object)
 
     free(object->name);
     object->name = NULL;
+}
+
+/* win98rw: QueryInterface of every object (RM_QUERY) */
+HRESULT d3drm_query(void *object, const struct rm_iid *iids, unsigned count, HRESULT none, REFIID riid, void **out)
+{
+    for (; count; --count, ++iids)
+        if (IsEqualGUID(riid, iids->iid))
+        {
+            *out = (char *)object + iids->at;
+            IUnknown_AddRef((IUnknown *)*out);
+            return S_OK;
+        }
+    WARN("%s not implemented.\n", debugstr_guid(riid));
+    *out = NULL;
+    return none;
 }

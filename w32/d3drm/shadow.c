@@ -18,16 +18,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 RM_IMPL(IDirect3DRMShadow, d3drm_shadow)
 RM_IMPL(IDirect3DRMShadow2, d3drm_shadow)
 
-static void *shadow_query(struct d3drm_shadow *s, REFIID riid)
-{
-    if (IsEqualGUID(riid, &IID_IDirect3DRMShadow2))
-        return &s->IDirect3DRMShadow2_iface;
-    if (IsEqualGUID(riid, &IID_IDirect3DRMShadow) || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject) || IsEqualGUID(riid, &IID_IUnknown))
-        return &s->IDirect3DRMShadow_iface;
-    return NULL;
-}
-
 static void shadow_destroy(struct d3drm_shadow *s)
 {
     d3drm_object_cleanup((IDirect3DRMObject *)&s->IDirect3DRMShadow_iface, &s->obj);
@@ -39,8 +29,13 @@ static void shadow_destroy(struct d3drm_shadow *s)
     free(s);
 }
 
-RM_OBJECT(shadow1, IDirect3DRMShadow, E_NOINTERFACE, shadow_query, shadow_destroy)
-RM_OBJECT(shadow2, IDirect3DRMShadow2, E_NOINTERFACE, shadow_query, shadow_destroy)
+#define SHADOW_IIDS RM_IID(d3drm_shadow, IDirect3DRMShadow2, IDirect3DRMShadow2), \
+        RM_IID(d3drm_shadow, IDirect3DRMShadow, IDirect3DRMShadow), \
+        RM_IID(d3drm_shadow, IDirect3DRMVisual, IDirect3DRMShadow), \
+        RM_IID(d3drm_shadow, IDirect3DRMObject, IDirect3DRMShadow), \
+        RM_IID(d3drm_shadow, IUnknown, IDirect3DRMShadow)
+RM_OBJECT(shadow1, IDirect3DRMShadow, shadow_destroy, E_NOINTERFACE, SHADOW_IIDS)
+RM_OBJECT(shadow2, IDirect3DRMShadow2, shadow_destroy, E_NOINTERFACE, SHADOW_IIDS)
 
 static HRESULT WINAPI shadow2_SetVisual(IDirect3DRMShadow2 *iface, IUnknown *visual, DWORD flags)
 {

@@ -16,14 +16,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
 RM_IMPL(IDirect3DRMUserVisual, d3drm_user_visual)
 
-static void *uv_query(struct d3drm_user_visual *uv, REFIID riid)
-{
-    if (IsEqualGUID(riid, &IID_IDirect3DRMUserVisual) || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject) || IsEqualGUID(riid, &IID_IUnknown))
-        return &uv->IDirect3DRMUserVisual_iface;
-    return NULL;
-}
-
 static void uv_destroy(struct d3drm_user_visual *uv)
 {
     d3drm_object_cleanup((IDirect3DRMObject *)&uv->IDirect3DRMUserVisual_iface, &uv->obj);
@@ -31,7 +23,11 @@ static void uv_destroy(struct d3drm_user_visual *uv)
     free(uv);
 }
 
-RM_OBJECT(uv, IDirect3DRMUserVisual, E_NOINTERFACE, uv_query, uv_destroy)
+RM_OBJECT(uv, IDirect3DRMUserVisual, uv_destroy, E_NOINTERFACE,
+        RM_IID(d3drm_user_visual, IDirect3DRMUserVisual, IDirect3DRMUserVisual),
+        RM_IID(d3drm_user_visual, IDirect3DRMVisual, IDirect3DRMUserVisual),
+        RM_IID(d3drm_user_visual, IDirect3DRMObject, IDirect3DRMUserVisual),
+        RM_IID(d3drm_user_visual, IUnknown, IDirect3DRMUserVisual))
 
 static HRESULT WINAPI uv_Init(IDirect3DRMUserVisual *iface, D3DRMUSERVISUALCALLBACK cb, void *ctx)
 {

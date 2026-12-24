@@ -18,43 +18,18 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
-static inline struct d3drm_light *impl_from_IDirect3DRMLight(IDirect3DRMLight *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_light, IDirect3DRMLight_iface);
-}
+RM_IMPL(IDirect3DRMLight, d3drm_light)
 
-static HRESULT WINAPI d3drm_light_QueryInterface(IDirect3DRMLight *iface, REFIID riid, void **out)
-{
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
+RM_QUERY(d3drm_light, IDirect3DRMLight, E_NOINTERFACE,
+        RM_IID(d3drm_light, IDirect3DRMLight, IDirect3DRMLight),
+        RM_IID(d3drm_light, IDirect3DRMObject, IDirect3DRMLight),
+        RM_IID(d3drm_light, IUnknown, IDirect3DRMLight))
 
-    if (IsEqualGUID(riid, &IID_IDirect3DRMLight)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMLight_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI d3drm_light_AddRef(IDirect3DRMLight *iface)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-    ULONG refcount = InterlockedIncrement(&light->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_light, IDirect3DRMLight, ref)
 
 static void set_enable_frame(struct d3drm_light *light, struct d3drm_frame *frame);
 
@@ -76,80 +51,7 @@ static ULONG WINAPI d3drm_light_Release(IDirect3DRMLight *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm_light_Clone(IDirect3DRMLight *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_light_AddDestroyCallback(IDirect3DRMLight *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&light->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_light_DeleteDestroyCallback(IDirect3DRMLight *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&light->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_light_SetAppData(IDirect3DRMLight *iface, DWORD data)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    light->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static DWORD WINAPI d3drm_light_GetAppData(IDirect3DRMLight *iface)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return light->obj.appdata;
-}
-
-static HRESULT WINAPI d3drm_light_SetName(IDirect3DRMLight *iface, const char *name)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&light->obj, name);
-}
-
-static HRESULT WINAPI d3drm_light_GetName(IDirect3DRMLight *iface, DWORD *size, char *name)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&light->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_light_GetClassName(IDirect3DRMLight *iface, DWORD *size, char *name)
-{
-    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&light->obj, size, name);
-}
+RM_OBJECT_METHODS(d3drm_light, IDirect3DRMLight)
 
 static HRESULT WINAPI d3drm_light_SetType(IDirect3DRMLight *iface, D3DRMLIGHTTYPE type)
 {
@@ -364,17 +266,7 @@ static HRESULT WINAPI d3drm_light_GetEnableFrame(IDirect3DRMLight *iface, IDirec
 
 static const struct IDirect3DRMLightVtbl d3drm_light_vtbl =
 {
-    d3drm_light_QueryInterface,
-    d3drm_light_AddRef,
-    d3drm_light_Release,
-    d3drm_light_Clone,
-    d3drm_light_AddDestroyCallback,
-    d3drm_light_DeleteDestroyCallback,
-    d3drm_light_SetAppData,
-    d3drm_light_GetAppData,
-    d3drm_light_SetName,
-    d3drm_light_GetName,
-    d3drm_light_GetClassName,
+    RM_OBJECT_VTBL(d3drm_light),
     d3drm_light_SetType,
     d3drm_light_SetColor,
     d3drm_light_SetColorRGB,

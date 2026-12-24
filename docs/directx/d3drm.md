@@ -29,6 +29,13 @@ copyright notices kept in each file):
   names and destroy callbacks, `.X` loading of meshes and frames,
   `math.c` (vectors, quaternions, colours).
 
+Wine writes out every method of every interface version. Here the ones
+that are the same everywhere come from the macros of `objects.h`
+(`RM_QUERY`, `RM_ADDREF`, `RM_OBJECT_METHODS`, `RM_ARRAY`), a method that
+is not there yet is one `RM_STUB` line, and a method that only passes the
+call to the newest interface is one `return`. A fix from a newer Wine is
+therefore carried over by hand.
+
 Wine has no drawing and leaves much of the frame and device behaviour
 as stubs. Ours, written from the DirectX documentation:
 
