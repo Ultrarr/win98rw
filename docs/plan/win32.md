@@ -240,7 +240,7 @@ shared with the kernel.
 
 | ID | State | Completion check |
 |---|---|---|
-| H28 | Open · [WDM work items](../WDM.md#work-items-after-a-failed-driverentry) | Extend TWNO with a queued and a running `IoQueueWorkItem` callback. Verify that the driver and its imports stay available through the last callback, then repeat the clean unload and reload controls. Run `make CPU=486 test TEST_GROUPS=video` and check the WDM log. |
+| H28 | Done ([#773](https://github.com/Ultrarr/win98rw/pull/773)) | A driver whose `DriverEntry` fails stays loaded with its imports until its last [work item](../WDM.md#work-items-after-a-failed-driverentry) returns, queued with `IoQueueWorkItem` or `ExQueueWorkItem`. Before, an `IoQueueWorkItem` routine ran in released memory (kernel panic). TESTWDM checks waiting and running items, the unload after them and a fresh load (`wdm.img`, video group, 486 and Pentium III). |
 | H29 | Done ([#776](https://github.com/Ultrarr/win98rw/pull/776)) | A process keeps the ranges it locked through [an inherited handle](../testing/win32.md#inherited-handle-and-duplicate) until it has closed that handle and its duplicates, in either order, as on Windows 98 SE; before, the first close dropped them. An inherited file also stays open when the parent closes its handle or ends first. APIPROBE's group `locks` keeps it (65 lines, one differs: a handle's value works on after it is closed). |
 
 ### Disk and loader waits
@@ -763,8 +763,8 @@ does for pictures. Not started:
   cannot read, WDM drivers with a missing import, CD reads into planar
   video memory
 - [x] Done (#770). [TWNO and TWLEFT](../WDM.md#tests) cover a failed
-  `DriverEntry` with and without a pending timer. See [H28](#driver-and-file-lifetimes)
-  for work items.
+  `DriverEntry` with and without a pending timer. Work items: Done
+  ([H28](#driver-and-file-lifetimes), #773).
 - [x] Done (#769). [Locked byte ranges](../testing/win32.md#locked-byte-ranges)
   cover `LockFile`, `UnlockFile` and INT 21h AH=5Ch on the tested FAT paths.
   [H29](#driver-and-file-lifetimes) adds inherited handles with duplicates.

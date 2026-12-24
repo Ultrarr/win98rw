@@ -746,7 +746,7 @@ BOOLEAN NTAPI PsGetVersion(PULONG maj, PULONG min, PULONG build, PUNICODE_STRING
 }
 
 /* the worker thread of work items (IoQueueWorkItem, ExQueueWorkItem) */
-struct work { struct work *next; void (*fn)(PVOID); PVOID ctx; };
+struct work { struct work *next; void (*fn)(PVOID); PVOID ctx, code; };   /* code: the driver's routine that fn runs */
 static struct work *work_head, *work_tail, *work_now;     /* waiting, and the one that runs */
 static KEVENT work_event;
 static int worker_up;
@@ -773,7 +773,7 @@ static VOID NTAPI worker(PVOID unused)
     }
 }
 
-void ke_queue_work(void (*fn)(PVOID), PVOID ctx)
+void ke_queue_work(void (*fn)(PVOID), PVOID ctx, PVOID code)
 {
     struct work *w = pool_alloc(sizeof *w);
     if (!w) {
@@ -783,6 +783,7 @@ void ke_queue_work(void (*fn)(PVOID), PVOID ctx)
     w->next = NULL;
     w->fn = fn;
     w->ctx = ctx;
+    w->code = code;
     if (work_tail)
         work_tail->next = w;
     else
@@ -798,7 +799,7 @@ void ke_queue_work(void (*fn)(PVOID), PVOID ctx)
 VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type)
 {
     (void)type;
-    ke_queue_work((void (*)(PVOID))item->WorkerRoutine, item->Parameter);
+    ke_queue_work((void (*)(PVOID))item->WorkerRoutine, item->Parameter, item->WorkerRoutine);
 }
 
 /* ------------------------------------------------------- interrupts */
@@ -945,10 +946,10 @@ const char *ke_uses(ULONG base, ULONG size)
     for (struct _KTHREAD *t = threads; t; t = t->next)
         if (t->state != TH_DONE && INSIDE(t->start))
             return "a thread";
-    if (work_now && INSIDE(work_now->fn))
+    if (work_now && INSIDE(work_now->code))
         return "a work item";
     for (struct work *w = work_head; w; w = w->next)
-        if (INSIDE(w->fn))
+        if (INSIDE(w->code))
             return "a work item";
     return NULL;
 #undef INSIDE

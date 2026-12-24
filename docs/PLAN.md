@@ -39,12 +39,10 @@ bus and profile tested.
 
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
-H28 comes from code inspection and still needs guest checks.
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
-| 2 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 1 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
