@@ -10,8 +10,9 @@ device (/dev/ttyUSB0; needs pyserial), optionally ",BAUD" (115200).
 Commands:
   hello                      the agent's line
   run "CMD" [--wait S]       start a program; with --wait its exit code
-  put LOCAL REMOTE           send a file (LZ4-packed chunks)
-  get REMOTE LOCAL           fetch a file
+  put LOCAL REMOTE           send a file (LZ4-packed chunks, CRC checked)
+  get REMOTE LOCAL           fetch a file (CRC checked; LOCAL changes only
+                             once the whole file is here)
   crc REMOTE                 size and CRC-32 of a file
   ls PATTERN                 list a directory (C:\\*.*)
   del REMOTE / mkdir REMOTE
@@ -34,9 +35,11 @@ SPDX-License-Identifier: GPL-2.0-or-later
 """
 import os
 import random
+import shutil
 import socket
 import struct
 import sys
+import tempfile
 import time
 import zlib
 
@@ -197,17 +200,45 @@ class Link:
                 return
 
     def get(self, remote):
+        """every byte of a file, or AgentError"""
         rp = remote.encode('latin-1') + b'\0'
         out = b''
         while True:
             p = self.call(T['READ'], struct.pack('<II', len(out), CHUNK) + rp)
+            if len(p) < 4:
+                raise AgentError('%s: a damaged answer' % remote)
             size = struct.unpack_from('<I', p)[0]
             out += p[4:]
-            if len(out) >= size or len(p) == 4:
+            if len(out) == size:
                 return out
+            if len(p) == 4 or len(out) > size:
+                raise AgentError('%s: %d bytes came, the file has %d' % (remote, len(out), size))
 
     def crc(self, remote):
-        return struct.unpack('<II', self.call(T['CRC'], remote.encode('latin-1') + b'\0'))
+        # a large file takes the other side a while: the request is repeated
+        # every second and carried out once
+        p = self.call(T['CRC'], remote.encode('latin-1') + b'\0', tries=120)
+        if len(p) != 8:
+            raise AgentError('%s: a damaged answer' % remote)
+        return struct.unpack('<II', p)
+
+    def check(self, data, remote):
+        """AgentError unless the file there has exactly these bytes"""
+        size, crc = self.crc(remote)
+        if (size, crc) != (len(data), zlib.crc32(data)):
+            raise AgentError('%s differs: %d bytes, CRC-32 %08x there, %d bytes, %08x here'
+                             % (remote, size, crc, len(data), zlib.crc32(data)))
+
+    def send(self, data, remote):
+        """put, checked"""
+        self.put(data, remote)
+        self.check(data, remote)
+
+    def fetch(self, remote):
+        """get, checked"""
+        data = self.get(remote)
+        self.check(data, remote)
+        return data
 
     def ls(self, pat):
         out, i = [], 0
@@ -244,6 +275,32 @@ class Link:
     def log(self, pos=0):
         p = self.call(T['LOG'], struct.pack('<I', pos))
         return struct.unpack_from('<I', p)[0], p[4:]
+
+
+def save(path, data):
+    """data in place of the local file path, which stays as it was if the
+    write fails"""
+    path = os.path.realpath(path)       # a link stays a link
+    if os.path.exists(path) and not os.path.isfile(path):
+        with open(path, 'wb') as f:     # a device or a pipe: nothing to keep
+            f.write(data)
+        return
+    fd, part = tempfile.mkstemp(prefix='.w98link-', dir=os.path.dirname(path))
+    try:
+        with open(fd, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(path):
+            shutil.copymode(path, part)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            os.chmod(part, 0o666 & ~mask)
+        os.replace(part, path)
+    except BaseException:
+        os.unlink(part)
+        raise
 
 
 # ------------------------------------------------------------------- LZ4 blocks
@@ -446,10 +503,10 @@ def selftest(link, out):
                 raise
     data = bytes(random.getrandbits(8) for _ in range(6000)) + b'win98rw ' * 3000
     t0 = time.time()
-    link.put(data, 'C:\\LINK.DAT')
+    link.send(data, 'C:\\LINK.DAT')
     size, crc = link.crc('C:\\LINK.DAT')
     assert (size, crc) == (len(data), zlib.crc32(data)), 'crc %d %x' % (size, crc)
-    back = link.get('C:\\LINK.DAT')
+    back = link.fetch('C:\\LINK.DAT')
     assert back == data, 'the file came back different'
     say('file of %d bytes there and back, CRC ok, %.1f s' % (len(data), time.time() - t0))
     names = [e[2].upper() for e in link.ls('C:\\*.*')]
@@ -503,9 +560,11 @@ def main():
                 print('exit code', code)
                 return 0 if code == 0 else 1
         elif cmd == 'put':
-            link.put(open(a[0], 'rb').read(), a[1])
+            with open(a[0], 'rb') as f:
+                data = f.read()
+            link.send(data, a[1])
         elif cmd == 'get':
-            open(a[1], 'wb').write(link.get(a[0]))
+            save(a[1], link.fetch(a[0]))
         elif cmd == 'crc':
             print('%d bytes, CRC-32 %08x' % link.crc(a[0]))
         elif cmd == 'ls':
@@ -549,7 +608,7 @@ def main():
         else:
             print(__doc__)
             return 2
-    except (AgentError, AssertionError) as e:
+    except (AgentError, AssertionError, OSError) as e:
         print('w98link: FAIL', e, flush=True)
         return 1
     return 0

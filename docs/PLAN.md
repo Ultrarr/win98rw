@@ -39,20 +39,16 @@ bus and profile tested.
 
 A reproducible kernel panic, hang or data loss takes priority. For heap
 damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d9-stateblock).
-The FM failures (H30, H31) are fixed. The Python download failure reproduces on a temporary
-file. H28 and H29 come from code inspection and still need guest checks.
+H28 and H29 come from code inspection and still need guest checks.
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [H30 · FM skipped files](plan/shell.md#h-desktop-tools) | Done ([#774](https://github.com/Ultrarr/win98rw/pull/774)). A cross-drive folder move keeps skipped source files. `make test-fm` is the control. |
-| 2 | [H31 · FM replacement](plan/shell.md#h-desktop-tools) | Done ([#774](https://github.com/Ultrarr/win98rw/pull/774)). The previous destination survives cancellation, a short write and a failed rename. |
-| 3 | [H33 · Python file transfers](plan/shell.md#h-desktop-tools) | Keep the previous local file on a failed download. Check the whole file and use [H32](W98LINK.md#read-errors-during-a-file-crc) to distinguish read errors from EOF. |
-| 4 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
-| 5 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
-| 6 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
-| 7 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
-| 8 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
-| 9 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 1 | [H28 · WDM driver lifetime](plan/win32.md#driver-and-file-lifetimes) | Check that a failed driver stays loaded until its last work item returns. Run both cases on `wdm.img` in the video group. |
+| 2 | [H29 · inherited file handles](plan/win32.md#driver-and-file-lifetimes) | Compare both close orders of an inherited handle and its duplicate with SE. Check the lock from a separate open after each close. |
+| 3 | [Main profile selection](plan/bench.md#main-profile-selection) | Prevent a successful auxiliary boot from concealing zero requested main boots. Check the actual profile count before accepting a result. |
+| 4 | [Benchmark reports](plan/bench.md#report-checks) | Correct the comparison of equal free memory and verify report output under a non-UTF-8 default. These checks need no guest. |
+| 5 | [F07–F08 · DirectSound](plan/directx.md#f-sound) | Compare deferred 3D changes and focus handling independently of a game's own pause logic. |
+| 6 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE
@@ -92,7 +88,7 @@ stall, record the control and move on without changing that path.
 | [A · 2D and GDI](plan/games.md#a-directdraw-and-gdi) · [B · games](plan/games.md#b-games) | Keep the paired graphics checks as controls. Follow real calls through a scene, a mode or focus change, exit and restart. |
 | [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Keep the Stage C results as controls. D04 needs an RV100 command processor. Apply the D08 package and subsystem checks before testing Mobility cards. |
 | [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
-| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Check [FM and W98AGENT](plan/shell.md#h-desktop-tools) alongside application, driver and installer failures. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
+| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Check [FM](plan/shell.md#h-desktop-tools) alongside application, driver and installer failures. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
 | [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | Keep the Rage Pro PCI result as an emulator control. Extend driver coverage after laptop validation. |
 
@@ -144,7 +140,7 @@ Open a stage number for completed work and remaining tasks.
 | <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second [FAT12, FAT16 or FAT32 volume](cleanroom/fatfsd.md#fat12-and-fat32). The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU and its [CDFS](cleanroom/isofs.md#windows-98s-cdfsvxd) mounts discs. The [real-mode part](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs runs |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and [tested games](GAMES.md) run on the listed profiles, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
-| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM and serial transfers](plan/shell.md#h-desktop-tools) have open data-loss and error-reporting cases |
+| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM](plan/shell.md#h-desktop-tools) has open data-loss cases |
 | <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | Software rendering and sound work. The [Rage Pro HAL](directx/d3d.md#display-driver-hal) also draws through the installed driver on a tested 86Box profile. Cirrus, S3 and ATI results are profile-specific. See the [display matrix](plan/display.md), [games](plan/games.md) and [sound checks](plan/directx.md#f-sound) |
 | <a id="stage-7-real-hardware-and-speed"></a>[7](plan/hardware.md) | Real hardware and speed | [Creating, painting and closing a window](plan/hardware.md#i-performance) takes less time than on Windows 98 SE on all three QEMU profiles. CF/SD images, logging, APM and a serial link are available. Laptop validation remains open |
 

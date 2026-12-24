@@ -52,7 +52,7 @@ Use `make check-NAME` with any of the following names.
 |---|---|---|
 | System | `kernel`, `registry`, `drivers` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration and driver installation |
 | Graphics and media | `gdi32`, `ddraw`, `sound`, `input`, `mpeg` | Banks, pixel loops, chip models, rectangular video heaps, audio mixing, joysticks and decoders |
-| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls` | Benchmark and VxD logs, CI summaries, [Control Panel options](SETTINGS.md#adding-a-switch), VxD services and code page tables |
+| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls`, `link` | Benchmark and VxD logs, CI summaries, [Control Panel options](SETTINGS.md#adding-a-switch), VxD services, code page tables and the [serial link's file transfers](W98LINK.md#tests) |
 
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
