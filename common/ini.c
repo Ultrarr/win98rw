@@ -57,28 +57,41 @@ static int key_is(const char *s, uint32_t n, const char *key, uint32_t *val)
     return 1;
 }
 
+/* One line of a text or of a prepared file (ini_prepare). */
+struct line {
+    const char *p;
+    uint32_t n;                 /* its length without the end of the line */
+    uint32_t s;                 /* where its first character that is not blank is; n: none */
+    uint32_t full;              /* the length with the end */
+};
+
+static struct line line_at(const char *p, uint32_t len, char end)
+{
+    struct line l = { p, 0, 0, 0 };
+    while (l.n < len && p[l.n] != end) l.n++;
+    l.full = l.n < len ? l.n + 1 : l.n;
+    if (end == '\n' && l.n && p[l.n - 1] == '\r') l.n--;
+    while (l.s < l.n && blank(p[l.s])) l.s++;
+    return l;
+}
+
+static int starts(const struct line *l, char c) { return l->s < l->n && l->p[l->s] == c; }
+static int opens(const struct line *l, const char *sec) { return is_section(l->p + l->s, l->n - l->s, sec); }
+
 const char *ini_get(const char *buf, uint32_t len, const char *sec, const char *key, const char *after)
 {
     int in = 0, past = !after;
-    for (uint32_t i = 0; i < len;) {
-        const char *l = buf + i;
-        uint32_t n = 0;
-        while (i + n < len && l[n])
-            n++;
-        uint32_t s = 0;
-        while (s < n && blank(l[s])) s++;
-        if (l[s] == '[')
-            in = is_section(l + s, n - s, sec);
-        else if (in && l[s] != ';') {
-            uint32_t v;
-            if (key_is(l, n, key, &v)) {
-                if (past)
-                    return l + v;
-                if (l + v == after)
-                    past = 1;
-            }
+    struct line l;
+    for (uint32_t i = 0, v; i < len; i += l.full) {
+        l = line_at(buf + i, len - i, 0);
+        if (starts(&l, '[')) {
+            in = opens(&l, sec);
+        } else if (in && !starts(&l, ';') && key_is(l.p, l.n, key, &v)) {
+            if (past)
+                return l.p + v;
+            if (l.p + v == after)
+                past = 1;
         }
-        i += n + 1;
     }
     return 0;
 }
@@ -90,19 +103,14 @@ const char *ini_next(const char *buf, uint32_t len, const char *key, const char 
     uint32_t i = (uint32_t)(after - buf);
     while (i < len && buf[i])          /* to the end of that line */
         i++;
-    for (i++; i < len;) {
-        const char *l = buf + i;
-        uint32_t n = 0;
-        while (i + n < len && l[n])
-            n++;
-        uint32_t s = 0;
-        while (s < n && blank(l[s])) s++;
-        if (l[s] == '[')
-            return 0;
+    struct line l;
+    for (i++; i < len; i += l.full) {
         uint32_t v;
-        if (l[s] != ';' && key_is(l, n, key, &v))
-            return l + v;
-        i += n + 1;
+        l = line_at(buf + i, len - i, 0);
+        if (starts(&l, '['))
+            return 0;
+        if (!starts(&l, ';') && key_is(l.p, l.n, key, &v))
+            return l.p + v;
     }
     return 0;
 }
@@ -134,6 +142,19 @@ static void add(struct buf *b, const char *s, uint32_t n)
 }
 
 static void addz(struct buf *b, const char *s) { add(b, s, cfg_strlen(s)); }
+static void add_line(struct buf *b, const char *s) { addz(b, s); addz(b, "\r\n"); }
+static void add_section(struct buf *b, const char *sec) { addz(b, "["); addz(b, sec); add_line(b, "]"); }
+
+/* the text, or 0 when there was no memory for it */
+static char *buf_done(struct buf *b, uint32_t *outlen)
+{
+    if (b->bad) {
+        cfg_free(b->p);
+        return 0;
+    }
+    *outlen = b->n;
+    return b->p;
+}
 
 /* Does the line match the entry "key=value" ("key=*": any value), or the
  * whole entry when it has no '='? */
@@ -181,68 +202,53 @@ char *ini_update(const char *text, uint32_t len, const char *sec, const char *ol
     int have = 0;
     if (!old && newe) {         /* is the line there already? */
         int in2 = 0;
-        for (uint32_t j = 0; j < len;) {
-            uint32_t n = 0;
-            while (j + n < len && text[j + n] != '\n') n++;
-            uint32_t m = n;
-            if (m && text[j + m - 1] == '\r') m--;
-            uint32_t s = 0;
-            while (s < m && blank(text[j + s])) s++;
-            if (s < m && text[j + s] == '[')
-                in2 = is_section(text + j + s, m - s, sec);
-            else if (in2 && matches(text + j, m, newe))
+        struct line l;
+        for (uint32_t j = 0; j < len; j += l.full) {
+            l = line_at(text + j, len - j, '\n');
+            if (starts(&l, '['))
+                in2 = opens(&l, sec);
+            else if (in2 && matches(l.p, l.n, newe))
                 have = 1;
-            j += n + 1;
         }
         if (have)
             done = 1;
     }
     uint32_t pend = 0;          /* blank lines held back at a section's end */
-    while (i < len) {
-        uint32_t n = 0;
-        while (i + n < len && text[i + n] != '\n') n++;
-        uint32_t full = i + n < len ? n + 1 : n;
-        uint32_t m = n;
-        if (m && text[i + m - 1] == '\r') m--;
-        const char *l = text + i;
-        uint32_t s = 0;
-        while (s < m && blank(l[s])) s++;
-        if (s < m && l[s] == '[') {
+    struct line l;
+    for (; i < len; i += l.full) {
+        l = line_at(text + i, len - i, '\n');
+        if (starts(&l, '[')) {
             if (in && !done) {
-                addz(&b, newe);
-                addz(&b, "\r\n");
+                add_line(&b, newe);
                 done = 1;
             }
             if (pend) {
                 add(&b, text + i - pend, pend);
                 pend = 0;
             }
-            in = is_section(l + s, m - s, sec);
+            in = opens(&l, sec);
             found_sec |= in;
-            add(&b, l, full);
-        } else if (in && s == m) {
-            pend += full;       /* keep blank lines after the new entry */
+            add(&b, l.p, l.full);
+        } else if (in && l.s == l.n) {
+            pend += l.full;       /* keep blank lines after the new entry */
         } else {
             if (pend) {
                 add(&b, text + i - pend, pend);
                 pend = 0;
             }
-            if (in && old && s < m && l[s] != ';' && matches(l, m, old)) {
+            if (in && old && l.s < l.n && !starts(&l, ';') && matches(l.p, l.n, old)) {
                 if (newe && !done) {
-                    addz(&b, newe);
-                    addz(&b, "\r\n");
+                    add_line(&b, newe);
                     done = 1;
                 }
             } else
-                add(&b, l, full);
+                add(&b, l.p, l.full);
         }
-        i += full;
     }
     if (in && !done) {
         if (b.n && b.p[b.n - 1] != '\n')
             addz(&b, "\r\n");
-        addz(&b, newe);
-        addz(&b, "\r\n");
+        add_line(&b, newe);
         done = 1;
     }
     if (pend)
@@ -250,20 +256,12 @@ char *ini_update(const char *text, uint32_t len, const char *sec, const char *ol
     if (!found_sec && !done) {
         if (b.n && b.p[b.n - 1] != '\n')
             addz(&b, "\r\n");
-        addz(&b, "[");
-        addz(&b, sec);
-        addz(&b, "]\r\n");
-        addz(&b, newe);
-        addz(&b, "\r\n");
+        add_section(&b, sec);
+        add_line(&b, newe);
     }
     if (!b.p && !b.bad)
         add(&b, "", 0);
-    if (b.bad) {
-        cfg_free(b.p);
-        return 0;
-    }
-    *outlen = b.n;
-    return b.p;
+    return buf_done(&b, outlen);
 }
 
 char *ini_set(const char *text, uint32_t len, const char *sec, const char *key, const char *val,
@@ -272,47 +270,42 @@ char *ini_set(const char *text, uint32_t len, const char *sec, const char *key, 
     struct buf b = { 0, 0, 0, 0 };
     int in = 0, found_sec = 0, found = 0;
     uint32_t end = 0;           /* after the last line that is not blank: of the section or the file */
-    uint32_t i = 0, m = 0, full = 0;
-    for (; i < len; i += full) {
-        const char *l = text + i;
-        uint32_t n = 0, s = 0, v;
-        while (i + n < len && l[n] != '\n') n++;
-        full = i + n < len ? n + 1 : n;
-        m = n;
-        if (m && l[m - 1] == '\r') m--;
-        while (s < m && blank(l[s])) s++;
-        if (s == m)
+    uint32_t i = 0;
+    struct line l = { text, 0, 0, 0 };
+    for (; i < len; i += l.full) {
+        uint32_t v;
+        l = line_at(text + i, len - i, '\n');
+        if (l.s == l.n)
             continue;
-        if (l[s] == '[') {
+        if (starts(&l, '[')) {
             if (in)
                 break;
-            in = found_sec = is_section(l + s, m - s, sec);
-        } else if (in && l[s] != ';' && key_is(l, m, key, &v)) {
+            in = found_sec = opens(&l, sec);
+        } else if (in && !starts(&l, ';') && key_is(l.p, l.n, key, &v)) {
             found = 1;
             break;
         }
-        end = i + full;
+        end = i + l.full;
     }
     int open = end && text[end - 1] != '\n';     /* the last line has no end */
     if (found) {
-        uint32_t s = 0, k = 0;
         if (val) {
-            while (blank(text[i + s])) s++;
-            while (text[i + k] != '=') k++;
-            while (k > s && blank(text[i + k - 1])) k--;
+            uint32_t k = l.s;
+            while (l.p[k] != '=') k++;
+            while (k > l.s && blank(l.p[k - 1])) k--;
             add(&b, text, i);
-            add(&b, text + i + s, k - s);
+            add(&b, l.p + l.s, k - l.s);
             addz(&b, "=");
             addz(&b, val);
-            add(&b, text + i + m, len - i - m);
+            add(&b, l.p + l.n, len - i - l.n);
         } else {
             uint32_t to = i;
-            if (text[i + full - 1] != '\n') {   /* the last line: the one before is open then */
+            if (l.p[l.full - 1] != '\n') {   /* the last line: the one before is open then */
                 if (to && text[to - 1] == '\n') to--;
                 if (to && text[to - 1] == '\r') to--;
             }
             add(&b, text, to);
-            add(&b, text + i + full, len - i - full);
+            add(&b, l.p + l.full, len - i - l.full);
         }
     } else if (!val)
         add(&b, text, len);
@@ -323,9 +316,7 @@ char *ini_set(const char *text, uint32_t len, const char *sec, const char *key, 
         if (!found_sec) {
             if (end)
                 addz(&b, "\r\n");
-            addz(&b, "[");
-            addz(&b, sec);
-            addz(&b, "]\r\n");
+            add_section(&b, sec);
         }
         addz(&b, key);
         addz(&b, "=");
@@ -334,10 +325,5 @@ char *ini_set(const char *text, uint32_t len, const char *sec, const char *key, 
             addz(&b, "\r\n");
         add(&b, text + end, len - end);
     }
-    if (b.bad) {
-        cfg_free(b.p);
-        return 0;
-    }
-    *outlen = b.n;
-    return b.p;
+    return buf_done(&b, outlen);
 }

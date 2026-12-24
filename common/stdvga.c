@@ -5,97 +5,50 @@
 
 #define CLASS_DISPLAY "System\\CurrentControlSet\\Services\\Class\\Display"
 
-static char *put(char *o, char *end, const char *s)
+struct pci_id { uint32_t id, sub, rev, c; };
+
+/* t with the function's numbers in hex: $v vendor, $d device, $s subsystem,
+ * $r revision, $h revision in 3 digits, $C class code, $c its first two
+ * bytes. Every list below fits. */
+static void set_ids(struct rkey *ek, const char *name, const char *t, const struct pci_id *p)
 {
-    while (*s && o < end)
-        *o++ = *s++;
-    return o;
+    char b[400];
+    uint32_t n = 0;
+    if (reg_str(ek, name))
+        return;
+    for (; *t && n < sizeof b - 9; t++) {
+        uint32_t v = 0;
+        int digits = 0;
+        if (*t != '$') {
+            b[n++] = *t;
+            continue;
+        }
+        switch (*++t) {
+        case 'v': v = p->id; digits = 4; break;
+        case 'd': v = p->id >> 16; digits = 4; break;
+        case 's': v = p->sub; digits = 8; break;
+        case 'r': v = p->rev; digits = 2; break;
+        case 'h': v = p->rev; digits = 3; break;
+        case 'C': v = p->c; digits = 6; break;
+        case 'c': v = p->c >> 8; digits = 4; break;
+        }
+        while (digits--)
+            b[n++] = "0123456789ABCDEF"[v >> (4 * digits) & 15];
+    }
+    b[n] = 0;
+    reg_set_str(ek, name, b);
 }
 
-static char *hex(char *o, char *end, uint32_t v, int digits)
-{
-    for (int i = digits - 1; i >= 0; i--)
-        if (o + i < end)
-            o[i] = "0123456789ABCDEF"[(v >> (4 * (digits - 1 - i))) & 15];
-    return o + digits <= end ? o + digits : end;
-}
-
-/* PCI\VEN_vvvv&DEV_dddd */
-static char *vendev(char *o, char *end, uint32_t id)
-{
-    o = put(o, end, "PCI\\VEN_");
-    o = hex(o, end, id & 0xFFFF, 4);
-    o = put(o, end, "&DEV_");
-    return hex(o, end, id >> 16, 4);
-}
-
-static char *rev2(char *o, char *end, uint32_t rev)
-{
-    o = put(o, end, "&REV_");
-    return hex(o, end, rev & 0xFF, 2);
-}
-
-static char *cc(char *o, char *end, uint32_t c, int full)
-{
-    o = put(o, end, "CC_");
-    return full ? hex(o, end, c & 0xFFFFFF, 6) : hex(o, end, (c >> 8) & 0xFFFF, 4);
-}
+#define DEV "PCI\\VEN_$v&DEV_$d"
 
 void stdvga_ids(struct rkey *ek, uint32_t id, uint32_t sub, uint32_t rev, uint32_t c)
 {
-    char b[400], *o, *end = b + sizeof b - 1;
+    struct pci_id p = { id, sub, rev, c };
     if (!ek)
         return;
-    if (!reg_str(ek, "HardwareID")) {
-        o = vendev(b, end, id);
-        o = put(o, end, "&SUBSYS_");
-        o = hex(o, end, sub, 8);
-        o = rev2(o, end, rev);
-        o = put(o, end, ",");
-        o = vendev(o, end, id);
-        o = put(o, end, "&SUBSYS_");
-        o = hex(o, end, sub, 8);
-        o = put(o, end, ",");
-        o = vendev(o, end, id);
-        o = rev2(o, end, rev);
-        o = put(o, end, "&");
-        o = cc(o, end, c, 0);
-        o = put(o, end, ",");
-        o = vendev(o, end, id);
-        o = put(o, end, "&");
-        o = cc(o, end, c, 1);
-        o = put(o, end, ",");
-        o = vendev(o, end, id);
-        o = put(o, end, "&");
-        o = cc(o, end, c, 0);
-        *o = 0;
-        reg_set_str(ek, "HardwareID", b);
-    }
-    if (!reg_str(ek, "CompatibleIDs")) {
-        o = vendev(b, end, id);
-        o = rev2(o, end, rev);
-        o = put(o, end, ",");
-        o = vendev(o, end, id);
-        for (int full = 1; full >= 0; full--) {
-            o = put(o, end, ",PCI\\VEN_");
-            o = hex(o, end, id & 0xFFFF, 4);
-            o = put(o, end, "&");
-            o = cc(o, end, c, full);
-        }
-        o = put(o, end, ",PCI\\VEN_");
-        o = hex(o, end, id & 0xFFFF, 4);
-        for (int full = 1; full >= 0; full--) {
-            o = put(o, end, ",PCI\\");
-            o = cc(o, end, c, full);
-        }
-        *o = 0;
-        reg_set_str(ek, "CompatibleIDs", b);
-    }
-    if (!reg_str(ek, "HWRevision")) {
-        o = hex(b, end, rev & 0xFFF, 3);
-        *o = 0;
-        reg_set_str(ek, "HWRevision", b);
-    }
+    set_ids(ek, "HardwareID", DEV "&SUBSYS_$s&REV_$r," DEV "&SUBSYS_$s," DEV "&REV_$r&CC_$c," DEV "&CC_$C," DEV "&CC_$c", &p);
+    set_ids(ek, "CompatibleIDs", DEV "&REV_$r," DEV ",PCI\\VEN_$v&CC_$C,PCI\\VEN_$v&CC_$c,PCI\\VEN_$v,PCI\\CC_$C,PCI\\CC_$c", &p);
+    set_ids(ek, "HWRevision", "$h", &p);
 }
 
 static struct rkey *class_key(int create)
