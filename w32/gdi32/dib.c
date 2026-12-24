@@ -342,6 +342,69 @@ EXPORT_TURN int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx,
     return sh;
 }
 
+/* What SetDIBitsToDevice draws of a DIB, as Windows 98 SE
+ * (docs/cleanroom/dib-rows.md). Scan lines count from the bottom of the
+ * picture, of a top-down DIB too. */
+struct dib_part {
+    int n;                      /* rows, not more than 0: none */
+    int y;                      /* the first one's place below the call's y */
+    int top;                    /* the first one in the DIB, from the top, whose memory starts at bits */
+};
+#define SCANS_MAX 0x1FFFFFFF    /* sums of three stay in an int */
+
+static inline int scans(DWORD n) { return n > SCANS_MAX ? SCANS_MAX : (int)n; }
+
+static inline struct dib_part dib_part(int full, int sy, DWORD ht, UINT start, UINT lines)
+{
+    struct dib_part p = { 0 };
+    if ((ht | start | lines) > SCANS_MAX) {
+        ht = (DWORD)scans(ht);
+        start = (UINT)scans(start);
+        lines = (UINT)scans(lines);
+    }
+    if ((u32)sy + SCANS_MAX > 2 * SCANS_MAX)
+        return p;
+    if (start && (int)start > sy) {     /* a band: its place is that in the whole picture */
+        p.n = imin((int)lines, (int)ht);
+        p.top = full - p.n;
+        p.y = p.top - (int)start;
+    } else {
+        p.n = imin((int)ht, (int)(start + lines) - sy);
+        p.top = full - sy - p.n + (int)start;
+    }
+    return p;
+}
+
+/* Of a top-down DIB these rows can lie behind the lines given. Windows 98 SE
+ * reads them there too, and draws nothing if it cannot. */
+static inline int dib_part_readable(const struct surf *s, const struct dib_part *p, UINT lines, const void *bits)
+{
+    if (s->pitch < 0 || (UINT)(p->top + p->n) <= lines)
+        return 1;
+    int from = imax(p->top, scans(lines)), to = imin(p->top + p->n, s->h);
+    return from >= to || !IsBadReadPtr((const u8 *)bits + from * s->pitch, (UINT)((to - from) * s->pitch));
+}
+
+/* The answer is the rows of the part. For a bottom-up DIB on the screen it
+ * is the height of the DIB, or 0 if the last visible rectangle of the part
+ * has nothing of it. */
+static int dib_part_answer(struct dc *d, int x, int y, int w, int sx, const struct surf *s, const struct dib_part *p)
+{
+    int n = p->n;
+    if (!d->s->is_screen || s->pitch > 0)
+        return n;
+    const RECT *v = d->eff.r;
+    if (d->eff.n == 1 && x >= v->left && y >= v->top && x < v->right && y < v->bottom && (u32)sx < (u32)s->w && (u32)p->top < (u32)s->h && w > 0)
+        return s->h;                    /* the first pixel is seen */
+    RECT part, dib, r;
+    rc_set(&part, x, y, x + w, y + n);
+    rc_set(&dib, x - sx, y - p->top, x - sx + s->w, y - p->top + s->h);
+    for (int i = 0; i < d->eff.n; i++)
+        if (rc_and(&r, &d->eff.r[i], &part))
+            n = rc_and(&r, &r, &dib) ? s->h : 0;
+    return n;
+}
+
 EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int sx, int sy, UINT start, UINT lines,
                                          const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
@@ -349,16 +412,24 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
     struct dc *md = dc_get(h);
     if (md && md->mf && bmi && bits && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) &&
         bmi->bmiHeader.biSize <= sizeof(BITMAPV5HEADER) && !rle_is(bmi)) {
-        /* recorded as a StretchDIBits of the band: a DIB of the lines given */
+        /* recorded as a StretchDIBits of the rows that are drawn: a DIB of these */
         struct { BITMAPV5HEADER h; RGBQUAD c[259]; } b;
         const BITMAPINFOHEADER *bh = &bmi->bmiHeader;
         u32 hs = bh->biSize, nc = bh->biClrUsed ? bh->biClrUsed : bh->biBitCount <= 8 ? 1u << bh->biBitCount : 0;
         u32 tail = (nc > 256 ? 256 : nc) * (usage == DIB_PAL_COLORS ? 2 : 4) + (bh->biCompression == BI_BITFIELDS ? 12 : 0);
-        memcpy(&b, bmi, hs);
-        memcpy((u8 *)&b + hs, (const u8 *)bmi + hs, tail);
-        b.h.bV5Height = bmi->bmiHeader.biHeight < 0 ? -(LONG)lines : (LONG)lines;
-        b.h.bV5SizeImage = 0;
-        mf_stretchdib(md, x, y, (int)w, (int)ht, sx, sy - (int)start, (int)w, (int)ht, bits, (BITMAPINFO *)&b, usage, SRCCOPY);
+        struct surf s;
+        if (!surf_from_bmi(&s, bmi, bits, usage, md))
+            return 0;
+        struct dib_part p = dib_part(s.h, sy, ht, start, lines);
+        int top = imax(p.top, 0), n = imin(p.top + p.n, s.h) - top;
+        if (n > 0 && dib_part_readable(&s, &p, lines, bits)) {
+            memcpy(&b, bmi, hs);
+            memcpy((u8 *)&b + hs, (const u8 *)bmi + hs, tail);
+            b.h.bV5Height = s.pitch < 0 ? n : -n;
+            b.h.bV5SizeImage = 0;
+            mf_stretchdib(md, x, y + p.y + top - p.top, (int)w, n, sx, 0, (int)w, n,
+                          s.bits + (s.pitch < 0 ? top + n - 1 : top) * s.pitch, (BITMAPINFO *)&b, usage, SRCCOPY);
+        }
         return MF_QUIET(md, int, SetDIBitsToDevice(h, x, y, w, ht, sx, sy, start, lines, bits, bmi, usage));
     }
     if (rle_is(bmi)) {
@@ -368,34 +439,23 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
         return n;
     }
     struct part part = { 0 };
-again:;
-    struct dc *d = dc_get(h);
-    struct surf s;
-    if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
-        return 0;
-    /* only scan lines start..start+lines are in bits, and only the DIB's own */
-    int full = s.h;
-    if (start >= (UINT)full)
-        return 0;
-    if (lines > (UINT)full - start)
-        lines = (UINT)full - start;
-    s.even_green = 1;
-    if (bmi->bmiHeader.biHeight > 0) {
-        int pitch = -s.pitch;
-        s.h = (int)lines;
-        s.bits = (u8 *)bits + (s.h - 1) * pitch;
-        int top = full - sy - (int)ht;                      /* in the full DIB, from the top */
-        int first = full - (int)start - (int)lines;         /* top row present in bits */
-        blit(d, lx(d, x), ly(d, y), (int)w, (int)ht, &s, NULL, sx, top - first, (int)w, (int)ht, SRCCOPY,
-             turn_ ? &part : NULL);
-    } else {
-        s.h = (int)lines;
-        blit(d, lx(d, x), ly(d, y), (int)w, (int)ht, &s, NULL, sx, sy - (int)start, (int)w, (int)ht, SRCCOPY,
-             turn_ ? &part : NULL);
-    }
-    if (part.more && part_turn(&part, h, NULL, NULL))
-        goto again;
-    return (int)lines;
+    int answer;
+    do {
+        struct dc *d = dc_get(h);
+        struct surf s;
+        if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
+            return 0;
+        struct dib_part p = dib_part(s.h, sy, ht, start, lines);
+        if (p.n <= 0)
+            return p.n;
+        if (!dib_part_readable(&s, &p, lines, bits))
+            return 0;
+        s.even_green = 1;
+        int X = lx(d, x), Y = ly(d, y) + p.y;
+        answer = dib_part_answer(d, X, Y, (int)w, sx, &s, &p);
+        blit(d, X, Y, (int)w, p.n, &s, NULL, sx, p.top, (int)w, p.n, SRCCOPY, turn_ ? &part : NULL);
+    } while (part.more && part_turn(&part, h, NULL, NULL));
+    return answer;
 }
 
 /* A palette source's colours in dst's. The last two tables are kept: a
@@ -503,7 +563,7 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
             continue;
         if (!pal && own && pal_row(d, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
             continue;
-        if (!pal && !same && !own && dib_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
+        if (!pal && !same && !own && dib_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w, 0))
             continue;
         if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
             const u8 *sp = src->bits + y * src->pitch;
@@ -533,12 +593,13 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
 }
 
 /* wait: the program's own code called, so others may run in between. The
- * bitmap is looked up again then; it may have been deleted. */
-static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage, int wait)
+ * bitmap is looked up again then; it may have been deleted.
+ * from_top: the first line of a top-down DIB is the bitmap's first row. */
+static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage, int wait, int from_top)
 {
     if (rle_is(bmi)) {
         struct rle_dib r;
-        int n = rle_expand(&r, bmi, bits, usage) ? set_dibits(h, hb, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage, 0) : 0;
+        int n = rle_expand(&r, bmi, bits, usage) ? set_dibits(h, hb, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage, 0, from_top) : 0;
         rle_free(&r);
         return n;
     }
@@ -555,14 +616,12 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
         cursor_hide();
     drv_weigh(b, -DRV_BYTES * (int)lines * imin(s.w, b->w) * (b->bpp / 8), 0);
     drv_sync();
-    int to = (int)start;
+    /* start counts from the bottom, of a top-down DIB too (docs/cleanroom/dib-rows.md) */
+    int to = from_top && s.pitch > 0 ? (int)start : full - (int)start - (int)lines;
     s.h = (int)lines;
     s.even_green = 1;
-    if (bmi->bmiHeader.biHeight > 0) {
-        /* bottom-up: bits hold rows full-start-lines .. full-start-1 */
+    if (s.pitch < 0)
         s.bits = (u8 *)bits + (s.h - 1) * (-s.pitch);
-        to = full - (int)start - (int)lines;
-    }
     if (b->is_screen)
         wait = 0;
     struct part part = { 0 };
@@ -577,10 +636,27 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
     return (int)lines;
 }
 
+/* Windows 98 SE's SetDIBits fails for a bitmap lower than the DIB, and for
+ * one of another width, unless their rows have as many bytes; it counts
+ * those of the bitmap up to a word (docs/cleanroom/dib-rows.md). */
+static int dib_fits(const struct surf *b, const BITMAPINFO *bmi)
+{
+    const BITMAPINFOHEADER *h = &bmi->bmiHeader;
+    int core = h->biSize == sizeof(BITMAPCOREHEADER);
+    const BITMAPCOREHEADER *c = (const void *)h;
+    int w = core ? c->bcWidth : h->biWidth, ht = core ? c->bcHeight : h->biHeight, bpp = core ? c->bcBitCount : h->biBitCount;
+    return b->h >= (ht < 0 ? -ht : ht) && (b->w == w || (b->w * b->bpp + 15) / 16 * 2 == (w * bpp + 31) / 32 * 4);
+}
+
 EXPORT_TURN int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
     GDI_TURN;
-    return set_dibits(h, hb, start, lines, bits, bmi, usage, turn_);
+    struct surf *b = bmp(hb);
+    if (b && bits && bmi && !dib_fits(b, bmi)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return set_dibits(h, hb, start, lines, bits, bmi, usage, turn_, 0);
 }
 
 /* What GetDIBits makes of a bitmap of more than 8 bits when it is asked for
@@ -840,7 +916,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             pack_row(q, t.bpp, p, t.w, map);
         else if (b->bpp == 8 && t.bpp > 8)
             map_row_wide(q, t.bpp, p, t.w, map);
-        else if (b->bpp <= 8 || !dib_row(&t, q, b, p, t.w))
+        else if (b->bpp <= 8 || !dib_row(&t, q, b, p, t.w, 1))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);
                 src_pixels(b, from + y, x, k, map, v);
@@ -873,7 +949,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWO
         b = bmp_handle(s);
     }
     if (b && init_bits)
-        set_dibits(h, b, 0, (UINT)ht, bits, bmi, usage, turn_);
+        set_dibits(h, b, 0, (UINT)ht, bits, bmi, usage, turn_, 1);
     return b;
 }
 

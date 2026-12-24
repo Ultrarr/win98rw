@@ -619,6 +619,9 @@ does for pictures. Not started:
   Done ([#723](https://github.com/Ultrarr/win98rw/pull/723)): [the screen into 32 bits 524 ms (was 2678, SE 1331), back 449 (1639, SE 688)](../testing/gd5429.md#copies-between-16-and-32-bits-a-pixel), the same pixels.
   Left: at 8 bits rectangles of a colour outside the palette take twice SE's time.
   Left: `SetDIBitsToDevice` with a part of a top-down DIB, and some `SetDIBits` of a few rows of one, leave other pixels than on SE at 16 bits.
+  Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [SE's rules for rows, places and answers](../cleanroom/dib-rows.md), at all depths.
+  Left: in QEMU `SetDIBitsToDevice` of a whole 640×480 picture takes longer than on SE from 4 bits (225 to 247 ms, SE 18 to 32), from 16 to 8 bits
+  (782 ms, SE 56) and from RGB555 to an RGB565 screen (220 ms; SE's screen was RGB555 there, 6 ms).
   Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [the call takes 43 µs for 300×300 (was 51 ms, SE 38)](../testing/gd5429.md#the-screen-onto-itself), and stretches of the screen onto itself have SE's pixels.
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.
