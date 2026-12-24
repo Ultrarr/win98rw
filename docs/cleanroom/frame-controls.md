@@ -93,6 +93,5 @@ it is held, `DFCS_BUTTON3STATE` for the third state. The buttons of title bars a
 - Rectangles of up to 4 pixels: Windows 98 answers 0 for buttons with a frame and leaves out parts of the frame. win98rw draws the
   frame and answers 1.
 - A BUTTON control that is disabled and pushed by `BM_SETSTATE` at once shows no mark on Windows 98. win98rw shows it.
-- Scroll bars: the arrow buttons of a scroll bar control are `SM_CXHSCROLL` long on Windows 98 however thick it is, on win98rw as long as it is
-  thick. And with a white `COLOR_BTNHIGHLIGHT` its track has the checked ground even when `COLOR_SCROLLBAR` differs from
-  the face; win98rw takes `COLOR_SCROLLBAR` then.
+- Scroll bars (their [parts and sizes](scroll-bars.md)): with a white `COLOR_BTNHIGHLIGHT` the track has the checked ground on Windows 98
+  even when `COLOR_SCROLLBAR` differs from the face; win98rw takes `COLOR_SCROLLBAR` then.

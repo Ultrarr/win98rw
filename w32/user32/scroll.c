@@ -27,7 +27,13 @@ static SCROLLINFO *info(struct wnd *w, int bar)
     return s;
 }
 
-static int flags_of(struct wnd *w, int bar) { return w->sbflags[bar == SB_VERT]; }
+/* ESB_DISABLE_*; a control's window that is disabled counts as both */
+static int flags_of(struct wnd *w, int bar)
+{
+    if (bar == SB_CTL && (w->style & WS_DISABLED))
+        return ESB_DISABLE_BOTH;
+    return w->sbflags[bar == SB_VERT];
+}
 
 static int vertical(struct wnd *w, int bar)
 {
@@ -54,14 +60,23 @@ static int bar_rect(struct wnd *w, int bar, RECT *r)
 }
 
 /* along the bar's axis: arrow size, thumb start and end (absolute screen
- * coordinates); thumb start == end when there is nothing to scroll */
-struct geo { RECT r; int vert, a0, a1, len, arrow, t0, t1; };
+ * coordinates, also those of a thumb that is not drawn: thumb is 0 then) */
+struct geo { RECT r; int vert, a0, a1, len, arrow, t0, t1, thumb; };
 
-static int range(const SCROLLINFO *s)
+static s64 range(const SCROLLINFO *s)
 {
-    return s->nMax - s->nMin - imax((int)s->nPage - 1, 0);
+    return (s64)s->nMax - s->nMin - imax((int)s->nPage - 1, 0);
 }
 
+/* a * b / c to the nearest, halves up; c > 0 */
+static int scale(s64 a, s64 b, s64 c)
+{
+    s64 n = 2 * a * b + c, q = n / (2 * c);
+    return (int)(n < 0 && q * 2 * c != n ? q - 1 : q);
+}
+
+/* docs/cleanroom/scroll-bars.md: the arrows and the thumb of a bar without
+ * a page have the sizes of the system's bars, whatever the thickness */
 static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
 {
     SCROLLINFO *s = info(w, bar);
@@ -69,22 +84,18 @@ static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
     g->a0 = g->vert ? g->r.top : g->r.left;
     g->a1 = g->vert ? g->r.bottom : g->r.right;
     g->len = g->a1 - g->a0;
-    int thick = g->vert ? g->r.right - g->r.left : g->r.bottom - g->r.top;
-    g->arrow = imin(thick, g->len / 2);
-    int track = g->len - 2 * g->arrow;
-    int rg = range(s);
-    if (bar == SB_CTL && s->nMin == s->nMax && !s->nPage)
-        rg = 1;                         /* a control without a range has its thumb all the same */
-    if (rg <= 0 || track < 8 || (w->style & WS_DISABLED) || flags_of(w, bar) == ESB_DISABLE_BOTH) {
-        g->t0 = g->t1 = g->a0 + g->arrow;
-        return;
+    g->arrow = imin(GetSystemMetrics(g->vert ? SM_CYVSCROLL : SM_CXHSCROLL), g->len / 2);
+    int track = g->len - 2 * g->arrow, th = GetSystemMetrics(g->vert ? SM_CYVTHUMB : SM_CXHTHUMB);
+    s64 rg = range(s);
+    if (s->nPage)
+        th = imax(scale(track, s->nPage, (s64)s->nMax - s->nMin + 1), th / 2);
+    g->t0 = g->a0 + g->arrow;
+    if (rg > 0) {
+        s64 p = (s64)pos - s->nMin;
+        g->t0 += scale(track - th, p < 0 ? 0 : p > rg ? rg : p, rg);
     }
-    int th = s->nPage ? (int)((u64)track * s->nPage / (u32)(s->nMax - s->nMin + 1)) : thick;
-    th = imax(th, 8);
-    th = imin(th, track);
-    int p = imax(imin(pos, s->nMin + rg), s->nMin) - s->nMin;
-    g->t0 = g->a0 + g->arrow + (int)((u64)(track - th) * (u32)p / (u32)rg);
     g->t1 = g->t0 + th;
+    g->thumb = th <= track && flags_of(w, bar) != ESB_DISABLE_BOTH;
 }
 
 /* face and highlight in turn, pixel by pixel */
@@ -149,7 +160,7 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
         th.left = g->t0; th.right = g->t1;
     }
     rc_off(&a1, -ox, -oy); rc_off(&a2, -ox, -oy); rc_off(&tr, -ox, -oy); rc_off(&th, -ox, -oy);
-    int en = g->t1 > g->t0, f = flags_of(w, bar);
+    int f = flags_of(w, bar);
     int pp = (pressed_w == w && pressed_bar == bar) ? pressed_part : -1;
     int arrows = !moved;
     if (moved) {
@@ -160,7 +171,7 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     }
     /* the thumb covers its part: not drawn twice */
     RECT part = tr;
-    if (en) {
+    if (g->thumb) {
         if (g->vert) part.bottom = imin(part.bottom, th.top); else part.right = imin(part.right, th.left);
         fill_track(dc, &part);
         part = tr;
@@ -169,13 +180,13 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     fill_track(dc, &part);
     if (arrows && !rc_empty(&a1)) {
         draw_button_face(dc, &a1, pp == SB_LINEUP, 0);
-        sb_arrow(dc, &a1, g->vert ? 0 : 2, en && !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
+        sb_arrow(dc, &a1, g->vert ? 0 : 2, !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
     }
     if (arrows && !rc_empty(&a2)) {
         draw_button_face(dc, &a2, pp == SB_LINEDOWN, 0);
-        sb_arrow(dc, &a2, g->vert ? 1 : 3, en && !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
+        sb_arrow(dc, &a2, g->vert ? 1 : 3, !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
     }
-    if (en)
+    if (g->thumb)
         draw_button_face(dc, &th, 0, 0);
 }
 
@@ -190,10 +201,10 @@ static void paint_bar(struct wnd *w, int bar, int only)
     geometry(w, bar, &g, pressed_w == w && pressed_bar == bar && pressed_part == SB_THUMBTRACK ? s->nTrackPos : s->nPos);
     int client = bar == SB_CTL, was[2], moved = 0;
     if (!client) {
-        int v = bar == SB_VERT, seen = 1 + (flags_of(w, bar) & 3) + (g.t1 > g.t0 ? 0x80 : 0);
+        int v = bar == SB_VERT, seen = 1 + (flags_of(w, bar) & 3) + (g.thumb ? 0x80 : 0);
         short t0 = (short)(g.t0 - g.a0), t1 = (short)(g.t1 - g.a0);
         if (only && pressed_w != w && seen == w->sbseen[v]) {
-            if (t0 == w->sbthumb[v][0] && t1 == w->sbthumb[v][1])
+            if (!g.thumb || (t0 == w->sbthumb[v][0] && t1 == w->sbthumb[v][1]))
                 return;
             moved = 1;
             was[0] = g.a0 + w->sbthumb[v][0];
@@ -229,7 +240,8 @@ static int part_at(struct geo *g, int x, int y)
     int v = g->vert ? y : x;
     if (v < g->a0 + g->arrow) return SB_LINEUP;
     if (v >= g->a1 - g->arrow) return SB_LINEDOWN;
-    if (g->t1 <= g->t0) return -1;
+    if (!g->thumb || g->t1 - g->t0 == g->len - 2 * g->arrow)
+        return -1;                      /* no thumb, or one that cannot move */
     if (v < g->t0) return SB_PAGEUP;
     if (v >= g->t1) return SB_PAGEDOWN;
     return SB_THUMBTRACK;
@@ -262,8 +274,7 @@ void sb_track(struct wnd *w, int bar, int x, int y)
         if (part == SB_THUMBTRACK) {
             int track = g.len - 2 * g.arrow - (g.t1 - g.t0);
             int v = (g.vert ? y : x) - grab - (g.a0 + g.arrow);
-            int rg = range(s);
-            int pos = track > 0 ? s->nMin + (int)((s64)imax(imin(v, track), 0) * rg / track) : s->nPos;
+            int pos = track > 0 ? s->nMin + scale(imax(imin(v, track), 0), range(s), track) : s->nPos;
             if (pos != s->nTrackPos) {
                 s->nTrackPos = pos;
                 notify(w, bar, SB_THUMBTRACK, pos);
@@ -308,9 +319,10 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
     if (m & SIF_RANGE) { s->nMin = si->nMin; s->nMax = si->nMax; }
     if (m & SIF_PAGE) s->nPage = si->nPage;
     if (m & SIF_POS) s->nPos = si->nPos;
-    if ((int)s->nPage > s->nMax - s->nMin + 1) s->nPage = (UINT)imax(s->nMax - s->nMin + 1, 0);
-    int rg = range(s);
-    if (s->nPos > s->nMin + imax(rg, 0)) s->nPos = s->nMin + imax(rg, 0);
+    s64 most = (s64)s->nMax - s->nMin + 1;
+    if ((int)s->nPage > most) s->nPage = most > 0 ? (UINT)most : 0;
+    s64 rg = range(s);
+    if (s->nPos > s->nMin + (rg > 0 ? rg : 0)) s->nPos = s->nMin + (int)(rg > 0 ? rg : 0);
     if (s->nPos < s->nMin) s->nPos = s->nMin;
     int ret = m & SIF_RETPREV ? old : s->nPos;
     /* nothing to scroll: a window's bar goes away, or with
@@ -412,16 +424,19 @@ static BOOL bar_info(struct wnd *w, int bar, PSCROLLBARINFO p)
     p->reserved = 0;
     memset(p->rgstate, 0, sizeof p->rgstate);
     int f = flags_of(w, bar);
+    /* the bar (which follows its first arrow), an arrow, the track, the
+     * thumb, the track, an arrow */
     if (!shown)
         p->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
-    if (f == ESB_DISABLE_BOTH || (w->style & WS_DISABLED))
-        p->rgstate[0] |= STATE_SYSTEM_UNAVAILABLE;
     if (f & ESB_DISABLE_LTUP)
-        p->rgstate[1] |= STATE_SYSTEM_UNAVAILABLE;
+        for (int i = 0; i < 3; i++)
+            p->rgstate[i] |= STATE_SYSTEM_UNAVAILABLE;
     if (f & ESB_DISABLE_RTDN)
-        p->rgstate[5] |= STATE_SYSTEM_UNAVAILABLE;
-    if (g.t1 <= g.t0)
-        p->rgstate[2] |= STATE_SYSTEM_INVISIBLE, p->rgstate[3] |= STATE_SYSTEM_INVISIBLE, p->rgstate[4] |= STATE_SYSTEM_INVISIBLE;
+        p->rgstate[4] |= STATE_SYSTEM_UNAVAILABLE, p->rgstate[5] |= STATE_SYSTEM_UNAVAILABLE;
+    if (g.t0 == g.a0 + g.arrow)         /* no track on that side of the thumb */
+        p->rgstate[2] |= STATE_SYSTEM_INVISIBLE;
+    if (g.t1 == g.a1 - g.arrow)
+        p->rgstate[4] |= STATE_SYSTEM_INVISIBLE;
     if (pressed_w == w && pressed_bar == bar) {
         static const unsigned char idx[] = { [SB_LINEUP] = 1, [SB_LINEDOWN] = 5, [SB_PAGEUP] = 2, [SB_PAGEDOWN] = 4, [SB_THUMBTRACK] = 3 };
         if (pressed_part >= 0 && pressed_part <= SB_THUMBTRACK && idx[pressed_part])
