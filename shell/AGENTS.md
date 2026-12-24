@@ -1,6 +1,7 @@
 # Desktop shell
 
-`shell.c` runs the desktop, taskbar and Start menu. Pair resource IDs
+`shell.c` runs the desktop, taskbar and Start menu; `selftest.h`, included
+by it, is `SHELL /T`; `../apps/app.h` stands in for a C runtime. Pair resource IDs
 in `shellres.h` with the English and Russian strings in `shell.rc`.
 See `SHELL.INI` for startup configuration. Check `w32/shell32/` for the
 DLL side of shell APIs and `tools/control/` for settings.
