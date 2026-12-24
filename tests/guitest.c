@@ -1718,6 +1718,7 @@ void __stdcall start(void)
     test_toolkeys();
     test_tabsizes();
     test_framectl();
+    test_scrolbar();
     test_params();
     test_updates();
     test_moves();

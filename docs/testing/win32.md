@@ -2369,6 +2369,17 @@ In tenths of a microsecond for one call, in QEMU without KVM (compare within a r
 | radio button, 24 pixels | 240, a square | 1278 | 662 |
 | push button, 24 pixels | 257 | 244 | 535 |
 
+#### Scroll bars
+
+GUITEST check 284 ([scrollbar.c](../../tests/guitest/scrollbar.c)) makes SCROLLBAR controls and windows with bars of many thicknesses, lengths,
+ranges and pages. It compares what `GetScrollBarInfo` says, the pixels along the bar and what a press at each place sends with
+Windows 98 SE: 684 records in 5 groups, all the same there. One group
+has two other sizes of the system's bars. [The rules](../cleanroom/scroll-bars.md) and [what differs](../cleanroom/scroll-bars.md#what-differs-on-win98rw)
+have a page of their own. `make build/SCROLBAR.EXE` builds it alone; it is used like CCTEST.
+
+Before, the arrows of a control were as long as it is thick (on SE always `SM_CYVSCROLL`), the thumb without a page too. A thumb
+was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down.
+
 #### Month calendar
 
 Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL` and `MCM_SETTODAY` paint at once. Of the 7
