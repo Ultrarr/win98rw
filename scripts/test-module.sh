@@ -49,7 +49,7 @@ case $suite in
         expect=('VMTEST: PASS' 'VXDTEST: PASS' 'SVCTEST: PASS' 'DEVTEST: PASS') ;;
     dpmi)
         run=('DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K')
-        expect=('DPMITEST: PASS' 'DPMITEST: a watchpoint \(0B00h\) triggered on a write' 'dpmi: bad client memory at c0100ff4 \(to be written') ;;
+        expect=('DPMITEST: PASS' 'DPMITEST: a watchpoint (0B00h) triggered on a write' 'dpmi: bad client memory at c0100ff4 (to be written') ;;
     kernel32)
         run=('W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN DBGTEST /T')
         expect=('W32TEST: PASS' 'CONTEST: PASS' 'DBGTEST: PASS') ;;
@@ -81,7 +81,7 @@ case $suite in
     ddraw)
         run=('W32RUN DXTEST /T' 'SET W98RW_VIDEO=640x480x16' 'W32RUN DXTEST /T /W'
              'SET W98RW_VIDEO=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T')
-        expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'HALTEST: HAL of the display driver, [0-9]+ checks: PASS') ;;
+        expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS') ;;
     ddraw-hal)
         # main_boot loads TESTVXD, which reserves a VGA bank after the screen.
         run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'
@@ -89,10 +89,10 @@ case $suite in
              'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /T /2'
              'SET W98RW_DDHAL=0' 'W32RUN HALTEST /T' 'SET W98RW_DDHAL='
              'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
-        expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS' 'HALTEST: surfaces side by side: PASS'
-                'HALTEST: banked display driver, [0-9]+ checks: PASS' 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS'
-                'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: from a second program: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
-                'HALTEST: driver planar YUV: PASS' 'HALTEST: no HAL of the display driver, [0-9]+ checks: PASS') ;;
+        expect=('HALTEST: offscreen video memory, [0-9]* checks: PASS' 'HALTEST: rectangular heap: PASS' 'HALTEST: surfaces side by side: PASS'
+                'HALTEST: banked display driver, [0-9]* checks: PASS' 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS'
+                'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: from a second program: PASS' 'HALTEST: primary gamma, [0-9]* checks: PASS'
+                'HALTEST: driver planar YUV: PASS' 'HALTEST: no HAL of the display driver, [0-9]* checks: PASS') ;;
     d3d)
         # W16H555 lists a 5-6-5 mode and shows 5-5-5, as CIRRUSMM.DRV on the GD5429
         "$b/host/drvinst" /Q /D "$set" "$root/tests/drivers/H555TEST.INF" 'ROOT\W98RW0004'
@@ -131,44 +131,29 @@ esac
 [[ $suite == dosloop && $build_cpu == 486 ]] && ram=8
 disk module.img 32 -- "${main_boot[@]}" "${run[@]}" DONE
 
-log="$logs/test-$suite.log"
+source "$root/scripts/guest.sh"
+log="$logs/test-$suite.log" ok=1
 : > "$log"
 rc=0
 # DITEST's keys and mouse and SHELL /T's Ctrl+Esc come through the monitor (qemu-input.py)
 mon="$tmp/qemu.mon"
 python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
 input=$!
-timeout 180 "${QEMU:-qemu-system-i386}" -cpu "$cpu" -m "$ram" -display none -no-reboot \
-    -nic none -monitor "unix:$mon,server,nowait" -serial none \
-    -audiodev none,id=snd -device sb16,audiodev=snd \
-    -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-    -drive "file=$tmp/module.img,format=raw,if=ide" -boot c || rc=$?
+sb16=(-audiodev none,id=snd -device sb16,audiodev=snd)
+boot 180 "$cpu" "$ram" "$log" -monitor "unix:$mon,server,nowait" "${sb16[@]}" -drive "$ide,file=$tmp/module.img" || rc=$?
 wait "$input"
 
 # isa-debug-exit returns 1 for guest success. DONE alone also prints its
 # marker when DOS could not start a program, so check every expected result.
-ok=1
-for marker in "${expect[@]}" 'ALL TESTS DONE'; do
-    if ! grep -Eq "$marker" "$log"; then
-        echo "Missing: $marker" >&2
-        ok=0
-    fi
-done
-if [[ $suite == dpmi && $(grep -c 'dpmi: bad client memory' "$log") -lt 2 ]]; then
-    echo "Missing DPMITEST /B or /K fault" >&2
-    ok=0
-fi
-if [[ $suite == w16 && $(grep -c '^w16: W16FAIL: LibMain failed' "$log") != 2 ]]; then
-    echo "Missing: two failed LibMain calls for W16FAIL.DLL" >&2
-    ok=0
-fi
-if [[ $suite == ddraw-hal && $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") != 3 ]]; then
-    echo "Missing HALTEST /T on W16DISP or W16RECT, or /T /2" >&2
-    ok=0
-fi
-if grep -Eq '^[A-Z0-9]+: FAIL' "$log"; then
-    ok=0
-fi
+{
+    has "${expect[@]}" 'ALL TESTS DONE'
+    never '^[A-Z0-9]*: FAIL'
+    case $suite in
+        dpmi) times 2+ 'dpmi: bad client memory' ;;                 # DPMITEST /B and /K
+        w16) times 2 '^w16: W16FAIL: LibMain failed' ;;             # W16FAIL.DLL twice
+        ddraw-hal) times 3 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' ;;     # /T on W16DISP, W16RECT, and /T /2
+    esac
+} >&2
 if ((rc != 1 || !ok)); then
     echo "FAIL $suite (QEMU exit $rc, see $log)" >&2
     tail -n 30 "$log" >&2
@@ -205,10 +190,7 @@ if [[ $suite == shell ]]; then
         mcopy -o -i "$tmp/devices.img@@32256" "$tmp/AUTOEXEC.BAT" ::/
         log="$logs/test-shell-h06-$step.log"
         rc=0
-        timeout 90 "${QEMU:-qemu-system-i386}" -cpu "$cpu" -m "$ram" -display none -no-reboot \
-            -nic none -monitor none -serial none -audiodev none,id=snd -device sb16,audiodev=snd \
-            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-            -drive "file=$tmp/devices.img,format=raw,if=ide" -boot c || rc=$?
+        boot 90 "$cpu" "$ram" "$log" "${sb16[@]}" -drive "$ide,file=$tmp/devices.img" || rc=$?
         case $step in
             1) marker='started by testvxd.vxd: CR 0' ;;
             4) marker='disabled in the device manager, sbupdate.vxd not started' ;;

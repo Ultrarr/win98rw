@@ -4,10 +4,10 @@
  * regions after the call and the pixels, some of them old ones, before and
  * after the painting. Every case makes a record. GUITEST compares a
  * checksum of the records of a group with the one of Windows 98 SE.
- * MOVETEST.EXE (MOVES_MAIN) is only this, for Windows 98 too, where GUITEST
+ * MOVETEST.EXE (ALONE) is only this, for Windows 98 too, where GUITEST
  * does not load, and prints the records. */
 #include "guitest.h"
-#ifdef MOVES_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 220
@@ -409,6 +409,6 @@ void test_moves(void)
     UnregisterClassA("MOVEDRAW", wc.hInstance);
 }
 
-#ifdef MOVES_MAIN
+#ifdef ALONE
 RECORDS_MAIN("MOVETEST", test_moves)
 #endif

@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * LISTBOX and COMBOBOX: what a program sees of them. The wanted texts are
  * what Windows 98 SE gave (docs/testing/win32.md#list-boxes-and-combo-boxes).
- * LISTTEST.EXE (LISTS_MAIN) is only this, for Windows 98 too; it prints
+ * LISTTEST.EXE (ALONE) is only this, for Windows 98 too; it prints
  * every text. */
 #include "guitest.h"
-#ifndef LISTS_MAIN
+#ifndef ALONE
 #include "lists-se.h"
 #endif
 
@@ -31,7 +31,7 @@ static void is(int n, const char *name)
     int l = len(out);
     if (l)
         out[l - 1] = 0;                 /* the space after the last word */
-#ifdef LISTS_MAIN
+#ifdef ALONE
     note(name);
     note(out);
     (void)n;
@@ -1164,7 +1164,7 @@ void test_lists(void)
         fail(bad, "list boxes and combo boxes");
 }
 
-#ifdef LISTS_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

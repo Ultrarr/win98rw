@@ -2,7 +2,7 @@
  * Buttons and the focus: what BM_CLICK does besides the click, what a radio
  * button does with the focus, and the control WM_INITDIALOG names. The
  * checksums are of what Windows 98 SE gave
- * (docs/testing/win32.md#buttons-and-the-focus). CLICKTST.EXE (CLICKS_MAIN)
+ * (docs/testing/win32.md#buttons-and-the-focus). CLICKTST.EXE (ALONE)
  * is only this, for Windows 98 too; it prints every text. */
 #include "guitest.h"
 
@@ -34,7 +34,7 @@ static void is(const char *name)
         out[l - 1] = 0;                 /* the space after the last word */
     for (const char *s = out; *s; s++)
         sum = (sum << 5) + sum + (BYTE)*s;
-#ifdef CLICKS_MAIN
+#ifdef ALONE
     note(name);
     note(out);
 #else
@@ -47,7 +47,7 @@ static void group(const char *name, DWORD want)
 {
     char t[80];
     wsprintfA(t, "%s: checksum %lX", name, sum);
-#ifdef CLICKS_MAIN
+#ifdef ALONE
     (void)want;
     note(t);
 #else
@@ -415,7 +415,7 @@ void test_clicks(void)
         fail(CHECK, "buttons and the focus");
 }
 
-#ifdef CLICKS_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

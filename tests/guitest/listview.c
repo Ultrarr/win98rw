@@ -2,11 +2,11 @@
  * COMCTL32's list view: what the messages return, what the notifications
  * say, where the parts of an item are, which pixels are drawn. Every case
  * makes a record. GUITEST compares a checksum of the records of a group
- * with the one of Windows 98 SE. LVTEST.EXE (LISTVIEW_MAIN) is only this, for
+ * with the one of Windows 98 SE. LVTEST.EXE (ALONE) is only this, for
  * Windows 98 too, where GUITEST does not load, and prints the records. */
 #include "guitest.h"
 #include <commctrl.h>
-#ifdef LISTVIEW_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 266
@@ -1647,6 +1647,6 @@ void test_listview(void)
         il_destroy(pic[i]);
 }
 
-#ifdef LISTVIEW_MAIN
+#ifdef ALONE
 RECORDS_MAIN("LVTEST", test_listview)
 #endif

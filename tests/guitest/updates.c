@@ -3,11 +3,11 @@
  * WM_ERASEBKGND and WM_PAINT after the calls that invalidate, scroll, move
  * and show windows, what a DC is clipped to, and the mouse capture.
  * Every case makes a record. GUITEST compares a checksum of the records of
- * a group with the one of Windows 98 SE. UPDTEST.EXE (UPDATES_MAIN) is only
+ * a group with the one of Windows 98 SE. UPDTEST.EXE (ALONE) is only
  * this, for Windows 98 too, where GUITEST does not load, and prints the
  * records. */
 #include "guitest.h"
-#ifdef UPDATES_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 272
@@ -448,6 +448,6 @@ void test_updates(void)
     pump();
 }
 
-#ifdef UPDATES_MAIN
+#ifdef ALONE
 RECORDS_MAIN("UPDTEST", test_updates)
 #endif

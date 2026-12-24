@@ -3,13 +3,13 @@
  * display area and the answers of its messages for each style, with and
  * without pictures, text, a padding, a size and a smallest width.
  * Every case makes a record. GUITEST compares a checksum of the records of
- * a group with the one of Windows 98 SE. TABSIZES.EXE (TABSIZES_MAIN) is
+ * a group with the one of Windows 98 SE. TABSIZES.EXE (ALONE) is
  * only this, for Windows 98 too, where GUITEST does not load, and prints
  * the records:
  *   <case>: =<answer> n<tabs> r<rows> s<selected> f<focus> [<left top right bottom>...] a<display area> u<arrows> v<whether they show> */
 #include "guitest.h"
 #include <commctrl.h>
-#ifdef TABSIZES_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 282
@@ -590,6 +590,6 @@ void test_tabsizes(void)
     drop(big);
 }
 
-#ifdef TABSIZES_MAIN
+#ifdef ALONE
 RECORDS_MAIN("TABSIZES", test_tabsizes)
 #endif

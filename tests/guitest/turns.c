@@ -3,7 +3,7 @@
  * they may (H08c, H08d): loops of one short call let the others run, the
  * messages of a window's life come in their order also when two threads
  * make windows at once, and the pixels are those drawn alone.
- * TURNTEST.EXE (TURNS_MAIN) is only these, for Windows 98 too, where
+ * TURNTEST.EXE (ALONE) is only these, for Windows 98 too, where
  * GUITEST does not load. */
 #include "guitest.h"
 
@@ -252,7 +252,7 @@ void test_turns(void)
     note(b);
 }
 
-#ifdef TURNS_MAIN
+#ifdef ALONE
 static void say(const char *a, const char *b)
 {
     for (; *a; a++)

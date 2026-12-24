@@ -2,13 +2,13 @@
  * What DrawFrameControl draws: each kind with each state at many sizes,
  * pixel by pixel, a letter for each system colour. Every picture makes a
  * record. GUITEST compares a checksum of the records of a group with the
- * one of Windows 98 SE. FRAMECTL.EXE (FRAMECTL_MAIN) is only this, for Windows
+ * one of Windows 98 SE. FRAMECTL.EXE (ALONE) is only this, for Windows
  * 98 too, where GUITEST does not load, and prints the records:
  *   <type> <state> <width>x<height>: =<answer> [<rectangle after it>] <rows, with the number of equal pixels>
  * The sizes left out are those where the shapes differ a little from
  * Windows 98's: docs/cleanroom/frame-controls.md. */
 #include "guitest.h"
-#ifdef FRAMECTL_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 283
@@ -148,6 +148,6 @@ void test_framectl(void)
     DeleteDC(mem);
 }
 
-#ifdef FRAMECTL_MAIN
+#ifdef ALONE
 RECORDS_MAIN("FRAMECTL", test_framectl)
 #endif
