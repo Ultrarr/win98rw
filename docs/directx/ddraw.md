@@ -319,7 +319,19 @@ posted to others). Alt+Tab (and the BIOS scan code A5h for Alt+Tab) walks
 the top-level windows in Z order and restores a minimized one.
 
 Entering `DDSCL_EXCLUSIVE` subclasses the window and loses any existing
-primary chain. Repeating the same request keeps the chain valid.
+primary chain and every surface in video memory. Repeating the same
+request keeps them valid.
+
+Entering exclusive mode, and every repeated request for it, also sets
+`SPI_SETSCREENSAVERRUNNING`, as SE does with and without
+`DDSCL_ALLOWREBOOT`. Alt+Tab and Ctrl+Esc then only send the key's
+release to the program. When the release of Tab or Esc reaches the
+subclassed window, DDRAW clears the parameter and has USER32 switch or
+open Start (`W98RW_UserSwitchKey`). Until the next request for exclusive
+mode USER32 answers the keys at once. So a program keeps the user in when
+its keyboard hook eats Tab ([Need for Speed II SE](../GAMES.md#alttab-in-games))
+or a child window has the focus. Ctrl+Alt+Del works all the time.
+
 On `WM_ACTIVATEAPP FALSE` the primary chain becomes lost even when
 the application kept the desktop mode. `TestCooperativeLevel` answers
 `DDERR_NOEXCLUSIVEMODE` while away. If DirectDraw changed modes, it
@@ -351,6 +363,20 @@ shows it on the Cirrus driver, in the desktop's mode and in a larger one:
   chain brings that page back too, with our HEL as with a driver's flip, so
   the next primary surface is the page on the screen.
 
+[SCRPROBE](../testing/display.md#who-has-the-screen) adds what happens in
+the desktop's own mode:
+
+- Leaving exclusive mode there loses nothing, and neither does
+  `SetDisplayMode` to the mode that is set: no mode is set and nothing is
+  cleared. GDI's page comes back to the front, also of a chain that was
+  flipped, and after a `SetDisplayMode` the window's background is painted
+  before the call returns. `Flip` then answers `DDERR_NOEXCLUSIVEMODE`.
+- `RestoreDisplayMode` in exclusive mode changes nothing there.
+- The mouse pointer is never in what a program reads with `Lock`, `Blt`,
+  `BltFast` or `GetDC` and leaves nothing in what it draws. A pointer
+  that software draws is taken off the area for as long as the call, the
+  lock or the DC lasts (`W98RW_DispPointerOff`, `W98RW_DispPointerOn`).
+
 [LOSTPROBE](../testing/display.md#lost-surfaces-and-restore) adds what
 happens to the surfaces themselves (Cirrus driver, 4 MiB, SE against
 win98rw on VBE):
@@ -380,15 +406,15 @@ win98rw on VBE):
 Known differences: the focus and active window are global in win98rw,
 not per thread. SE parks a minimized window at 3000,3000 and leaves it
 topmost; win98rw keeps its rectangle and drops the topmost style. SE
-keeps the primary valid when a program leaves exclusive mode in the
-desktop's own mode; win98rw loses it, because the exclusive program
-had taken the display. The taskbar checks for a window that covers
-the screen when activation changes and once a minute; SE also reacts
-when an active window grows to the screen size. SE sends the game's
-window `WM_ACTIVATEAPP FALSE` twice on Alt+Tab away, win98rw once; a
-window of a process that ends gets one from win98rw and none on SE.
-win98rw's software mouse pointer leaves its pixels in a primary read
-back after a mode change; SE's Cirrus pointer is in hardware.
+sends the game's window `WM_ACTIVATEAPP FALSE` twice on Alt+Tab away,
+win98rw once; a window of a process that ends gets one from win98rw and
+none on SE. After Alt+Tab away in the desktop's own mode the lost
+surfaces keep their video memory until `Restore` or `Release` here; SE
+frees it at once. When another program's window comes to the front by
+itself, SE goes on holding Alt+Tab and Ctrl+Esc; win98rw lets them go,
+also when the process that held them ends. Alt+Esc does nothing here and
+goes to the next window on SE. The taskbar's differences are in
+[the shell's tests](../testing/shell.md#the-taskbar-and-full-screen-windows).
 
 ## Surfaces and memory
 

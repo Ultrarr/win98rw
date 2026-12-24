@@ -25,8 +25,8 @@ static W98RW_DISPSETPALETTE disp_setpal;
 static W98RW_DISPSETDAC disp_setdac;
 static W98RW_DISPUPDATE disp_update;
 static W98RW_DISPGAMMA disp_gamma;
-static void (WINAPI *disp_pointer_off)(const RECT *);
-static void (WINAPI *disp_pointer_on)(void);
+static W98RW_DISPPOINTEROFF disp_pointer_off;
+static W98RW_DISPPOINTERON disp_pointer_on;
 
 void hel_pointer(const RECT *r) { if (disp_pointer_off) disp_pointer_off(r); }
 void hel_pointer_back(void) { if (disp_pointer_on) disp_pointer_on(); }
@@ -967,8 +967,8 @@ static int init_display(void)
     disp_setdac = (W98RW_DISPSETDAC)(void *)GetProcAddress(g, "W98RW_DispSetDac");
     disp_update = (W98RW_DISPUPDATE)(void *)GetProcAddress(g, "W98RW_DispUpdate");
     disp_gamma = (W98RW_DISPGAMMA)(void *)GetProcAddress(g, "W98RW_DispGamma");
-    disp_pointer_off = (void *)GetProcAddress(g, "W98RW_DispPointerOff");
-    disp_pointer_on = (void *)GetProcAddress(g, "W98RW_DispPointerOn");
+    disp_pointer_off = (W98RW_DISPPOINTEROFF)(void *)GetProcAddress(g, "W98RW_DispPointerOff");
+    disp_pointer_on = (W98RW_DISPPOINTERON)(void *)GetProcAddress(g, "W98RW_DispPointerOn");
     W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");
     if (!disp_modes || !disp_setmode || !disp_setstart || !info) {
         dbgout("ddraw: GDI32 has no display driver interface\n");

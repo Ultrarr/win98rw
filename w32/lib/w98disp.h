@@ -70,6 +70,10 @@ typedef void (WINAPI *W98RW_DISPSETDAC)(int, int, const PALETTEENTRY *);
 typedef void (WINAPI *W98RW_DISPUPDATE)(const RECT *);
 /* A NULL ramp on a read tests support in the current driver mode. */
 typedef BOOL (WINAPI *W98RW_DISPGAMMA)(BOOL set, void *ramp);
+/* around what DirectDraw reads or draws by itself: the software pointer is
+ * off the rectangle (NULL: the screen) until each call Off has its On */
+typedef void (WINAPI *W98RW_DISPPOINTEROFF)(const RECT *);
+typedef void (WINAPI *W98RW_DISPPOINTERON)(void);
 
 /* The chip's 2D accelerator (DX-5, w32/gdi32/accel.c): GDI32 drives it for
  * its own drawing, and DDRAW.DLL's chip driver (w32/ddraw/hal.c) for Blt.

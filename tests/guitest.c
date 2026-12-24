@@ -1269,6 +1269,27 @@ static void test_splash(HINSTANCE inst)
     DestroyWindow(bar);
 }
 
+static HHOOK all_hook;
+static volatile int hook_keys;
+
+static LRESULT CALLBACK count_keys(int code, WPARAM wp, LPARAM lp)
+{
+    if (code < 0)
+        return CallNextHookEx(all_hook, code, wp, lp);
+    hook_keys++;
+    return 1;
+}
+
+static DWORD WINAPI hook_thread(void *events)
+{
+    HANDLE *e = events;
+    all_hook = SetWindowsHookExA(WH_KEYBOARD, count_keys, NULL, 0);
+    SetEvent(e[0]);
+    WaitForSingleObject(e[1], 20000);
+    UnhookWindowsHookEx(all_hook);
+    return 0;
+}
+
 void __stdcall start(void)
 {
     for (const char *c = GetCommandLineA(); *c; c++)
@@ -1618,6 +1639,23 @@ void __stdcall start(void)
         if (!SystemParametersInfoA(SPI_SETSCREENSAVERRUNNING, i < 2, &was, 0) || was != (i > 0))
             fail(283, locks[i]);
     }
+    /* a keyboard hook for every thread, set by another one, eats this thread's keys (Need for Speed II SE) */
+    HANDLE ends = CreateEventA(NULL, FALSE, FALSE, NULL), set = CreateEventA(NULL, FALSE, FALSE, NULL);
+    HANDLE both[2] = { set, ends };
+    DWORD hooker_id;
+    HANDLE hooker = CreateThread(NULL, 0, hook_thread, both, 0, &hooker_id);
+    if (WaitForSingleObject(set, 5000))
+        fail(284, "the hook's thread");
+    keybd_event('H', 0x23, 0, 0);
+    keybd_event('H', 0x23, KEYEVENTF_KEYUP, 0);
+    pump();
+    if (hook_keys < 2)
+        fail(284, "a keyboard hook of another thread");
+    SetEvent(ends);
+    WaitForSingleObject(hooker, 5000);
+    CloseHandle(hooker);
+    CloseHandle(set);
+    CloseHandle(ends);
     /* a popup: Enter on the grayed item ends the menu with nothing; then Exit */
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
