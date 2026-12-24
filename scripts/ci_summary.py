@@ -32,6 +32,7 @@ COMPONENTS = {
     "REGTEST": ("Registry", "tests/regtest.c", "registry"),
     "APPTEST": ("Shell", "tests/apptest.c", "shell"),
     "FMTEST": ("File manager", "tests/fmtest.c", ""),
+    "SHFTEST": ("SHFileOperation", "tests/shftest.c", ""),
     "DBGTEST": ("KERNEL32", "tests/dbgtest.c", "kernel32"),
     "EXITPROB": ("KERNEL32 / USER32", "tools/exitprobe/exitprobe.c", "exit"),
     "STKPROBE": ("KERNEL32", "tools/stkprobe/stkprobe.c", "exit"),
