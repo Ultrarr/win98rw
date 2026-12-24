@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Suspending a sleeping or busy controller must not require a parent resume."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "suspend_check.py"))
+checker = load("suspend_check")
 check, main = checker["check"], checker["main"]
 
 SE = """VC r=7 OIYODW1G1! suspend=0Z term=1 wait=258 code=77PR1C check=0 final=0 code=77 tcode=4294967295LCUK
@@ -40,12 +36,10 @@ class VxdSuspend(unittest.TestCase):
     def test_reference(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot().encode("ascii"))
-            se.write_bytes(SE.replace("\n", "\r\n").encode("ascii"))
+            save(rw, boot())
+            save(se, SE, crlf=True)
             args = ["rw", str(rw), "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             self.assertTrue(result["reference"]["exact_order_match"])
             self.assertEqual(result["traces"], result["reference"]["traces"])
             sleeping, busy = result["rounds"]
@@ -58,7 +52,7 @@ class VxdSuspend(unittest.TestCase):
                 self.assertEqual((row["pages"], row["forced"]), ([1, 1], 1))
             with self.assertRaisesRegex(SystemExit, "VC FAIL reference"):
                 main(["se", str(se), "--reference", str(se)])
-            se.write_bytes(SE.replace("check=0", "check=258 resume=1").encode("ascii"))
+            save(se, SE.replace("check=0", "check=258 resume=1"))
             with self.assertRaisesRegex(SystemExit, "VC FAIL se"):
                 main(args)
 

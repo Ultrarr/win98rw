@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check a QUEUEVXD or SCALEVXD boot, optionally comparing QUEUEVXD to SE."""
-import argparse
-import json
-from pathlib import Path
 import re
+
+from vxdlog import arguments, failures, read_log, read_reference, report, require
 
 
 ROUNDS = (("NNN", "NNN"), ("LHN", "LHN"), ("LHN", "NLH"))
@@ -20,11 +19,6 @@ KERNEL = (rf"\nVQK peak=3 parked=3 resumed=3 held=0 {PAGES} "
           r"picks=(?P<picks>[123]{3}) prio=(?P<prio>[0-9]+,[0-9]+,[0-9]+)"
           rf"(?:{DEPTH})?\n")
 EXIT = ["dpmi: client exits with code 0", "ALL TESTS DONE"]
-
-
-def require(ok, reason):
-    if not ok:
-        raise ValueError(reason)
 
 
 def stack_stats(match, count, pages_per_stack, why):
@@ -131,25 +125,19 @@ def check(text, mode, pages_per_stack=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw", "scale"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__, ["se", "rw", "scale"])
     parser.add_argument("--pages-per-stack", type=int, choices=STACK_PAGES,
                         help="require this stack size and a depth measurement on every round")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode, args.pages_per_stack)
+    with failures("VQ"):
+        result = check(read_log(args.log), args.mode, args.pages_per_stack)
         if args.reference:
             require(args.mode != "scale", "scale has no SE reference")
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se")
+            ref = check(read_reference(args), "se")
             require(result["orders"] == ref["orders"],
                     f"return orders {result['orders']} differ from SE {ref['orders']}")
             result["reference"] = dict(version=ref["version"], orders=ref["orders"], match=True)
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VQ FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

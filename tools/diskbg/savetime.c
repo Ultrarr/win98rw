@@ -10,13 +10,6 @@
 static HWND below;
 static const char *cls;
 
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (m == WM_PAINT) {
@@ -116,7 +109,7 @@ void WINAPI start(void)
             QueryPerformanceCounter(&b);
             wsprintfA(line, "SAVETIME %s %s us=%lu%s\r\n", k ? "plain" : "saved", ops[i].name,
                       (DWORD)MulDiv((int)(b.QuadPart - a.QuadPart), 1000000, (int)f.QuadPart), ok ? "" : " FAIL");
-            emit(line);
+            debug_out(line);
         }
         DWORD m0 = avail(), m1;
         HWND s = make(580, 420);
@@ -126,8 +119,8 @@ void WINAPI start(void)
         DestroyWindow(s);
         pump();
         wsprintfA(line, "SAVETIME %s memory KiB free=%lu shown=%lu gone=%lu\r\n", k ? "plain" : "saved", m0, m1, avail());
-        emit(line);
+        debug_out(line);
     }
-    emit("SAVETIME done\r\n");
+    debug_out("SAVETIME done\r\n");
     ExitProcess(0);
 }

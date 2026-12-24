@@ -28,32 +28,11 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
-static HANDLE log_file;
 static char line[320];
 static IDirectDraw2 *dd;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 /* GARTAddress and GARTPhysAddress of each ATI driver instance */
 static void gart_values(const char *when)
@@ -451,11 +430,7 @@ static void save_ds(const char *when)
 
 void WINAPI start(void)
 {
-    log_file = CreateFileA("C:\\NLPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-    if (log_file == INVALID_HANDLE_VALUE)
-        log_file = NULL;
-    else
-        SetFilePointer(log_file, 0, NULL, FILE_END);
+    log_open("NLPROBE", OPEN_ALWAYS);
     const char *cmd = GetCommandLineA();
     int regs = 0, pci = 0, esc = 0, ds = 0, blt = 0;
     for (const char *c = cmd; *c; c++)

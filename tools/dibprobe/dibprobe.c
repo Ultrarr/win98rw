@@ -41,14 +41,7 @@ static BYTE probe[] = {
 };
 static HFILE log_file = HFILE_ERROR;
 static char line[200];
-
-static void note(void)
-{
-    if (log_file != HFILE_ERROR) {
-        _lwrite(log_file, line, lstrlen(line));
-        _lwrite(log_file, "\r\n", 2);
-    }
-}
+#include "../../tests/lib/note16.h"
 
 static void dump(const char *what, const BYTE FAR *p, int n)
 {

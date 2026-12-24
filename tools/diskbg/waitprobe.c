@@ -2,6 +2,7 @@
 /* H02/H03: measure a ready peer and a periodic thread during synchronous
  * writes and loads. Run on a disposable disk in QEMU with debugcon. */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 struct shared {
 #ifdef WAIT_TSC
@@ -16,18 +17,12 @@ static unsigned char buf[32768];
 static const char path[] = "C:\\WAITPROB.TMP";
 static const char dll[] = "C:\\WAITDLL.DLL";
 
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
-
 static void check(int ok)
 {
     if (!ok) {
         char line[80];
         wsprintfA(line, "WAITPROBE FAIL error=%lu\r\n", GetLastError());
-        emit(line);
+        debug_out(line);
         ExitProcess(1);
     }
 }
@@ -157,7 +152,7 @@ static void end(const char *label, DWORD start, DWORD units)
     wsprintfA(line, "WAITPROBE %s ms=%lu units=%lu peer=%lu gap_ms=%lu ticks=%lu late_ms=%lu\r\n",
               label, since(now, start), units, count, tail > gap ? tail : gap, ticks, late);
 #endif
-    emit(line);
+    debug_out(line);
 }
 
 static void writes(DWORD blocks, const char *label)
@@ -211,7 +206,7 @@ static void profile(void)
     check(FlushFileBuffers(h));
     CloseHandle(h);
     check(DeleteFileA(path));
-    emit("WAITPROBE displaced bytes=2097152\r\n");
+    debug_out("WAITPROBE displaced bytes=2097152\r\n");
 #endif
     char value[16];
     DWORD t = begin();
@@ -248,7 +243,7 @@ void WINAPI start(void)
         peer();
         ExitProcess(0);
     }
-    emit("WAITPROBE start\r\n");
+    debug_out("WAITPROBE start\r\n");
 #ifdef WAIT_TSC
     {
         check(cpu_has_tsc());
@@ -263,7 +258,7 @@ void WINAPI start(void)
         check(s->scale > 0);
         char line[80];
         wsprintfA(line, "WAITCLOCK tsc_per_ms=%lu\r\n", s->scale);
-        emit(line);
+        debug_out(line);
     }
 #endif
     STARTUPINFOA si = { .cb = sizeof si };
@@ -304,7 +299,7 @@ void WINAPI start(void)
     char memory[120];
     wsprintfA(memory, "WAITPROBE memory before_kb=%lu loaded_min_kb=%lu after_kb=%lu\r\n",
               before, low, free_kb());
-    emit(memory);
+    debug_out(memory);
     ready = CreateEventA(NULL, FALSE, FALSE, NULL);
     attach = CreateEventA(NULL, TRUE, FALSE, "WaitAttach");
     check(attach && SetEnvironmentVariableA("WAIT_HOLD", "1"));
@@ -318,7 +313,7 @@ void WINAPI start(void)
     char line[80];
     check(FreeLibrary(held));
     wsprintfA(line, "WAITPROBE contender ms=%lu\r\n", contender_ms);
-    emit(line);
+    debug_out(line);
     s->stop = quit = 1;
     check(WaitForSingleObject(tick, 5000) == WAIT_OBJECT_0);
     check(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0);
@@ -330,6 +325,6 @@ void WINAPI start(void)
     CloseHandle(c);
     UnmapViewOfFile(s);
     CloseHandle(map);
-    emit("WAITPROBE done\r\n");
+    debug_out("WAITPROBE done\r\n");
     ExitProcess(0);
 }

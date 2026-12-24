@@ -1,55 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * LIFEVXD on a disposable boot. A controller and a waiter share the
  * only open device handle. The process-exit round runs in a child. */
-#include <windows.h>
+#define TAG "VL"
+#include "lab.h"
 
 enum { LIMIT_MS = 6500 };
 static HANDLE device;
 static DWORD input[2];
-static int live;
 static const char child_arg[] = " /VLCHILD";
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD value)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("VL FAIL line=", line);
-    note("\r\n");
-    /* Leave a pending callback resident until the host ends the boot. */
-    while (live)
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static BOOL command(DWORD code)
 {
-    DWORD n;
-    return DeviceIoControl(device, code, NULL, 0, NULL, 0, &n, NULL);
+    return call_vxd(device, code, NULL, 0);
 }
 
 static DWORD WINAPI worker(void *arg)
 {
     (void)arg;
-    DWORD n;
-    BOOL ok = DeviceIoControl(device, 2, input, sizeof input, NULL, 0, &n, NULL);
+    BOOL ok = call_vxd(device, 2, input, 2);
     note("X");
     return !!ok;
 }
@@ -87,17 +55,14 @@ static void run(DWORD round)
         note(" ");
     }
     note("O");
-    device = CreateFileA("\\\\.\\C:\\LIFEVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                         FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(device != INVALID_HANDLE_VALUE);
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
+    device = open_vxd("\\\\.\\C:\\LIFEVXD.VXD");
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
     HANDLE gate = CreateEventA(NULL, FALSE, FALSE, NULL);
-    REQUIRE(gate && open_event);
+    REQUIRE(gate);
     input[0] = 1;
     input[1] = open_event(gate);
     REQUIRE(input[1] && command(1));
-    live = 1;
+    busy = 1;
     note("D");
     DWORD tid, irq_error = 0;
     int level = round == 2 ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_HIGHEST;
@@ -140,7 +105,7 @@ static void run(DWORD round)
         REQUIRE(command(5));
         close_device();
     }
-    live = 0;
+    busy = 0;
     field(" exit=", result);
     if (round == 3 || round == 4)
         field(" irq=", irq_error);

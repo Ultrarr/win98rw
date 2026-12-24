@@ -19,9 +19,11 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <d3d.h>
+#define TEST "D3DTEST"
+#define TEST_SCREEN
+#define TEST_FAILS 399
+#include "lib/test.h"
 
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
 int memcmp(const void *a, const void *b, size_t n)
 {
     const unsigned char *p = a, *q = b;
@@ -31,82 +33,8 @@ int memcmp(const void *a, const void *b, size_t n)
     return 0;
 }
 
-static int on_w98rw, test_mode, debugcon, speed_only, nfail;
-static HANDLE logf = INVALID_HANDLE_VALUE;
+static int speed_only;
 static HWND win;
-
-static void out(const char *s)
-{
-    if (on_w98rw || debugcon)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    }
-}
-
-static char summary[2048];
-static int summary_len;
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "D3DTEST: ");
-    wvsprintfA(b + 9, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-    if (b[9] == 's' || b[9] == 'F' || b[9] == 'P') {    /* speed, FAIL, PASS */
-        int n = lstrlenA(b);
-        if (summary_len + n < (int)sizeof summary) {
-            memcpy(summary + summary_len, b, (size_t)n);
-            summary_len += n;
-        }
-    }
-}
-
-static void finish(int code)
-{
-    if (on_w98rw && summary_len) {
-        DWORD w;
-        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), summary, (DWORD)summary_len, &w, NULL);
-    }
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-#define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __LINE__, #call, hr_, want); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    /* on Windows: log up to 400 differences and go on, so the speed lines come too */
-    if (on_w98rw || ++nfail >= 400)
-        finish(n);
-}
-
-static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
-{
-    fail_at(n, line, "%s returned %x, want %x", what, (unsigned)got, (unsigned)want);
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
-}
 
 static int iabs(int v) { return v < 0 ? -v : v; }
 
@@ -2142,22 +2070,11 @@ done:
 
 void __stdcall start(void)
 {
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
-    int hardware = 0;
+    test_start();
     const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
-        else if (p[0] == '/' && (p[1] == 'H' || p[1] == 'h'))
-            hardware = 1;
-        else if (p[0] == '/' && (p[1] == 'S' || p[1] == 's'))
-            speed_only = 1;                     /* the measurements alone */
-        else if (p[0] == '/' && (p[1] == 'Q' || p[1] == 'q'))
-            qtsc = 1;
-    if (!on_w98rw)
-        logf = CreateFileA("D3DTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    /* Windows 98 in QEMU: also to the debug console, as W32PROBE does */
-    debugcon = !on_w98rw && GetFileAttributesA("C:\\PROBE.DBG") != 0xFFFFFFFF;
+    int hardware = has(cmd, 'h');
+    speed_only = has(cmd, 's');         /* the measurements alone */
+    qtsc = has(cmd, 'q');
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;
@@ -2173,8 +2090,8 @@ void __stdcall start(void)
     if (hardware) {
         t_hardware();
         DestroyWindow(win);
-        note(nfail ? "FAIL hardware" : "PASS hardware");
-        finish(nfail ? 1 : 0);
+        note(fails ? "FAIL hardware" : "PASS hardware");
+        finish(fails ? 1 : 0);
     }
     if (!speed_only) {
         t_dx7();
@@ -2191,11 +2108,11 @@ void __stdcall start(void)
     note("%d checks", check_no);
     char sp[16];
     DWORD n = GetEnvironmentVariableA("W98RW_D3DSPAN", sp, sizeof sp);
-    if (nfail)
-        note("%d differences", nfail);
+    if (fails)
+        note("%d differences", fails);
     else if (n && n < sizeof sp)
         note("pixel loops forced by W98RW_D3DSPAN=%s: PASS", sp);
     else
         note("PASS");
-    finish(nfail ? 1 : 0);
+    finish(fails ? 1 : 0);
 }

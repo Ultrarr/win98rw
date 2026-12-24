@@ -3,6 +3,7 @@
  * a time, and the parent observes the child's final detach after exit. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 static HANDLE log_file, counter[4];
 static int trace, delay;
@@ -16,8 +17,7 @@ static void emit(const char *line)
 {
     DWORD len = lstrlenA(line), done;
     if (trace)
-        for (DWORD i = 0; i < len; i++)
-            __asm__ volatile ("outb %0, $0xe9" :: "a"(line[i]));
+        debug_out(line);
     if (!WriteFile(log_file, line, len, &done, NULL) || done != len)
         ExitProcess(98);
 }

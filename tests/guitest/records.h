@@ -13,12 +13,7 @@ static void __attribute__((unused)) zero(void *p, size_t n)
         *b++ = 0;
 }
 #ifdef RECORDS_ALONE
-void *memset(void *p, int c, size_t n)
-{
-    for (volatile BYTE *b = p; n--;)
-        *b++ = (BYTE)c;
-    return p;
-}
+#include "alone.h"
 #endif
 
 static char rec[8000];
@@ -41,6 +36,20 @@ static void put_d(const char *fmt, int a, int b, int c, int d)
 #define P1(f, a) put_d(f, (int)(a), 0, 0, 0)
 #define P2(f, a, b) do { int a_ = (int)(a), b_ = (int)(b); put_d(f, a_, b_, 0, 0); } while (0)
 #define P4(f, a, b, c, d) do { int a_ = (int)(a), b_ = (int)(b), c_ = (int)(c), d_ = (int)(d); put_d(f, a_, b_, c_, d_); } while (0)
+static void __attribute__((unused)) put_rect(const RECT *r)
+{
+    P4("(%d,%d,%d,%d)", r->left, r->top, r->right, r->bottom);
+}
+static void __attribute__((unused)) put_region(HRGN g)
+{
+    static struct { RGNDATAHEADER h; RECT r[64]; } d;
+    if (!GetRegionData(g, sizeof d, (RGNDATA *)&d)) {
+        put("(?)");
+        return;
+    }
+    for (DWORD i = 0; i < d.h.nCount; i++)
+        put_rect(&d.r[i]);
+}
 static void end_rec(void)
 {
     for (int i = 0; i < nrec; i++)
@@ -87,31 +96,10 @@ static void group(const char *name, DWORD want)
     sum = 0;
 }
 
-/* A program that is only these checks: note() and the rest of guitest.c
- * they need, and start(). "NAME 16" runs with the desktop at that many
- * bits a pixel. */
+/* A program that is only these checks. "NAME 16" runs with the desktop at
+ * that many bits a pixel. */
 #define RECORDS_MAIN(name, test) \
-static void say(const char *a) \
-{ \
-    for (; *a; a++) \
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a)); \
-} \
-void note(const char *what) { say(name ": "); say(what); say("\r\n"); } \
-void fail(int n, const char *what) \
-{ \
-    note("FAIL"); \
-    note(what); \
-    ExitProcess((UINT)n); \
-} \
-void pump(void) \
-{ \
-    MSG m; \
-    for (int i = 0; i < 1000 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++) { \
-        TranslateMessage(&m); \
-        DispatchMessageA(&m); \
-    } \
-} \
-void WINAPI start(void) \
+static void run(void) \
 { \
     const char *c = GetCommandLineA(); \
     int bpp = 0; \
@@ -133,8 +121,7 @@ void WINAPI start(void) \
     note(rec); \
     nrec = 0; \
     test(); \
-    note("done"); \
-    ExitProcess(0); \
-}
+} \
+ALONE_MAIN(name, run())
 
 #endif

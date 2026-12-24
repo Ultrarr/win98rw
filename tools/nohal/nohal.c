@@ -14,45 +14,17 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
 static const GUID iid_dd4 = { 0x9c59509a, 0x39bd, 0x11d1, { 0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5 } };
 static const GUID iid_gamma = { 0x69C11C3E, 0xB46B, 0x11D1, { 0xAD, 0x7A, 0x00, 0xC0, 0x4F, 0xC2, 0x9B, 0x4E } };
-static HANDLE log_file;
 static HWND win;
 static char line[400];
 static IDirectDraw2 *dd;
 static const char *dev;
 
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void put(void)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, line, (DWORD)lstrlenA(line), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (const char *s = line; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-#define SAY(...) do { int n_ = wsprintfA(line, "NOHAL: %s: ", dev); wsprintfA(line + n_, __VA_ARGS__); put(); } while (0)
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
+#define SAY(...) do { int n_ = wsprintfA(line, "NOHAL: %s: ", dev); wsprintfA(line + n_, __VA_ARGS__); note(line); } while (0)
 
 static void caps(const char *who, const DDCAPS *c)
 {
@@ -450,22 +422,12 @@ static void depth(DWORD bpp)
     SAY("desktop to %lu bits: %ld, GetDisplayMode %08lx %lux%lux%lu", bpp, r, hr, d.dwWidth, d.dwHeight, d.ddpfPixelFormat.dwRGBBitCount);
 }
 
-static int has(const char *s, char c)
-{
-    for (; *s; s++)
-        if (*s == '/' && (s[1] | 32) == c)
-            return 1;
-    return 0;
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
     if (!has(cmd, 't')) {
-        log_file = CreateFileA("C:\\NOHAL.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+        if (!log_open("NOHAL", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
     }
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);

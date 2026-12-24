@@ -3,7 +3,8 @@
  * lower priority than both callers and never sleeps while one is
  * blocked, so a released caller always runs before the next step.
  * /T adds the round that needs the queue lab's kernel. */
-#include <windows.h>
+#define TAG "VR"
+#include "lab.h"
 
 enum { N = 2, LIMIT_MS = 6500, QUIET_MS = 120, REPEATS = 64 };
 enum { PLAIN, POST, COM1, EVENT, COM2, OPEN, NEST, INJECT_CHECK, INJECT_LINKED };
@@ -13,50 +14,16 @@ struct report {
 static HANDLE control, device;
 static HANDLE threads[N];
 static DWORD input[N][2], started, returns;
-static int armed;
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD n)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + n % 10;
-    } while ((n /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("\r\nVR FAIL line=", line);
-    field(" error=", GetLastError());
-    note("\r\n");
-    /* A caller may still be inside the driver. Keep it loaded. */
-    while (armed)
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static void command(DWORD code)
 {
-    DWORD n;
-    REQUIRE(DeviceIoControl(control, code, NULL, 0, NULL, 0, &n, NULL));
+    REQUIRE(call_vxd(control, code, NULL, 0));
 }
 
 static struct report read_report(void)
 {
     struct report r = {0};
-    DWORD n = 0;
-    REQUIRE(DeviceIoControl(control, 4, NULL, 0, &r, sizeof r, &n, NULL) && n == sizeof r);
+    read_counts(control, 4, &r, sizeof r);
     return r;
 }
 
@@ -89,8 +56,7 @@ static void settle(DWORD count)
 
 static DWORD WINAPI wait_one(void *arg)
 {
-    DWORD n;
-    return DeviceIoControl(device, 2, arg, sizeof input[0], NULL, 0, &n, NULL) ? 1 : 0;
+    return call_vxd(device, 2, arg, 2) ? 1 : 0;
 }
 
 /* The operations that bring their own post, one after the other. */
@@ -135,7 +101,7 @@ static void begin(DWORD round)
     started = returns = 0;
     REQUIRE(DeviceIoControl(control, 1, NULL, 0, &handle, sizeof handle, &n, NULL));
     REQUIRE(handle && n == sizeof handle);
-    armed = 1;
+    busy = 1;
 }
 
 static void end(void)
@@ -151,7 +117,7 @@ static void end(void)
     }
     struct report r = read_report();
     command(5);
-    armed = 0;
+    busy = 0;
     field(" joins=", r.joins);
     field(" posts=", r.posts);
     field(" returns=", r.returns);
@@ -196,11 +162,8 @@ void WINAPI start(void)
     int lab = 0;
     for (; *line; line++)
         lab |= line[0] == '/' && line[1] == 'T';
-    control = CreateFileA("\\\\.\\C:\\RACEVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                          FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(control != INVALID_HANDLE_VALUE);
-    device = CreateFileA("\\\\.\\RACEVXD", 0, 0, NULL, OPEN_EXISTING, 0, NULL);
-    REQUIRE(device != INVALID_HANDLE_VALUE);
+    control = open_vxd("\\\\.\\C:\\RACEVXD.VXD");
+    device = open_vxd("\\\\.\\RACEVXD");
     REQUIRE(SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST));
 
     /* 1. A post with nobody waiting is kept for one call. */

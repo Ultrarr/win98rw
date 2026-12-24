@@ -14,59 +14,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "../common/vendor/drivers.h"
+#define TEST "KDRVTEST"
+#include "lib/test.h"
+#include "lib/vendor.h"
 
 typedef unsigned int u32;
-
-static int check_no;
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "KDRVTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no, __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
-
-/* the kernel's vendor entry ("W98RW", INT 2Fh AX=168Ah) */
-static struct { u32 off; unsigned short sel; } __attribute__((packed)) ventry;
-
-static int vendor_init(void)
-{
-    u32 eax = 0x168A, edi = 0;
-    unsigned short es = 0;
-    __asm__ volatile("push %%es\n\tint $0x2f\n\tmovw %%es, %w1\n\tpop %%es"
-                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
-    if ((eax & 0xFF) || !es)
-        return 0;
-    ventry.sel = es;
-    ventry.off = edi;
-    return 1;
-}
-
-static u32 vendor(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 esi)
-{
-    u32 a = fn, b = ebx ? *ebx : 0, c = ecx ? *ecx : 0, d = edx ? *edx : 0, s = esi;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s)
-                     : [ep] "m"(ventry) : "memory", "cc", "edi");
-    if (ebx) *ebx = b;
-    if (ecx) *ecx = c;
-    if (edx) *edx = d;
-    return a;
-}
 
 static inline void outl_(unsigned short p, u32 v) { __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"(p)); }
 static inline u32 inl_(unsigned short p) { u32 v; __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
@@ -220,7 +172,7 @@ static void edu(void)
 
 void __stdcall start(void)
 {
-    CHECK(vendor_init(), "no W98RW vendor entry");
+    CHECK(vendor_have(), "no W98RW vendor entry");
     u32 b = 0;
     CHECK(vendor(W98RW_KDRV_VERSION, &b, NULL, NULL, 0) == 0 && b >= 1, "400h");
     frame_buffer();

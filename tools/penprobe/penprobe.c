@@ -12,41 +12,31 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/cases.h"
 
 #define W 40
 #define H 40
 #define RED RGB(255, 0, 0)
 #define BLUE RGB(0, 0, 255)
 
-static HANDLE log_file;
 static int all;
 static char line[400];
 static HDC dc;
 static DWORD *bits;
 static char extra[160];
-static int check, same, known, bad;
 
 #include "penref.h"
-
-static void note(const char *s);
-
-static int eq(const char *a, const char *b)
-{
-    while (*a && *a == *b)
-        a++, b++;
-    return *a == *b;
-}
 
 /* a PEN line's case against the reference: as Windows 98, as win98rw
  * drew it before (a known difference), or changed */
 static void compare(const char *name, DWORD c)
 {
     for (unsigned i = 0; i < sizeof refs / sizeof refs[0]; i++) {
-        if (!eq(refs[i].name, name))
+        if (lstrcmpA(refs[i].name, name))
             continue;
-        if (c == refs[i].w98 && eq(extra, refs[i].extra)) {
+        if (c == refs[i].w98 && !lstrcmpA(extra, refs[i].extra)) {
             same++;
-        } else if (c == refs[i].ours && eq(extra, refs[i].extra)) {
+        } else if (c == refs[i].ours && !lstrcmpA(extra, refs[i].extra)) {
             known++;
         } else {
             bad++;
@@ -63,7 +53,7 @@ static void compare(const char *name, DWORD c)
 static void compare_api(const char *l)
 {
     static unsigned next;
-    if (next < sizeof api_refs / sizeof api_refs[0] && eq(l, api_refs[next])) {
+    if (next < sizeof api_refs / sizeof api_refs[0] && !lstrcmpA(l, api_refs[next])) {
         same++;
     } else {
         bad++;
@@ -71,35 +61,6 @@ static void compare_api(const char *l)
         note(next < sizeof api_refs / sizeof api_refs[0] ? api_refs[next] : "(none)");
     }
     next++;
-}
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static DWORD crc_tab[256];
-static DWORD crc(const char *p, int n)
-{
-    DWORD c = 0xFFFFFFFF;
-    while (n--)
-        c = crc_tab[(c ^ (BYTE)*p++) & 0xFF] ^ (c >> 8);
-    return ~c;
 }
 
 static void add(const char *fmt, DWORD a, DWORD b)
@@ -136,7 +97,7 @@ static void report(const char *name)
         }
         *a++ = '|';
     }
-    DWORD c = crc(art, (int)(a - art));
+    DWORD c = crc32(art, (int)(a - art));
     wsprintfA(line, "PEN %s %08lx%s", name, c, extra);
     note(line);
     if (check)
@@ -753,17 +714,8 @@ void __stdcall start(void)
     }
     if (!debug) {
         all = 1;
-        log_file = CreateFileA("C:\\PENPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+        if (!log_open("PENPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
-    }
-    for (DWORD i = 0; i < 256; i++) {
-        DWORD c = i;
-        for (int k = 0; k < 8; k++)
-            c = c & 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
-        crc_tab[i] = c;
     }
     BITMAPINFO bi;
     memset(&bi, 0, sizeof bi);
@@ -793,14 +745,5 @@ void __stdcall start(void)
     clips();
     api();
     indexes();
-    note("PENPROBE: done");
-    if (check) {
-        wsprintfA(line, "PENPROBE: %d results as Windows 98, %d known differences, %d changed: %s",
-                  same, known, bad, bad ? "FAIL" : "PASS");
-        note(line);
-        note(bad ? "PENPROBE: FAIL" : "PENPROBE: PASS");
-    }
-    if (log_file)
-        CloseHandle(log_file);
-    ExitProcess(0);
+    cases_end("PENPROBE", 1);
 }

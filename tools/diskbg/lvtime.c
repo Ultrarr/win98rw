@@ -13,13 +13,6 @@
 static HWND top, list;
 static int sideways;                    /* the list view scrolls by columns */
 
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-
 static void step(int code)
 {
     SendMessageA(list, sideways ? WM_HSCROLL : WM_VSCROLL, code, 0);
@@ -141,16 +134,16 @@ void WINAPI start(void)
             QueryPerformanceCounter(&b);
             DWORD us = (DWORD)MulDiv((int)(b.QuadPart - a.QuadPart), 1000000, (int)f.QuadPart);
             wsprintfA(line, "LVTIME %s %s us=%lu%s\r\n", view[v].name, ops[i].name, us, ok ? "" : " FAIL");
-            emit(line);
+            debug_out(line);
             if (ops[i].fn == again)
                 SendMessageA(list, sideways ? WM_HSCROLL : WM_VSCROLL, SB_TOP, 0);
             if (ops[i].fn != fill)              /* or that would be the first painting */
                 pump();
         }
         wsprintfA(line, "LVTIME %s bpp=%d\r\n", view[v].name, GetDeviceCaps(GetDC(NULL), BITSPIXEL));
-        emit(line);
+        debug_out(line);
         DestroyWindow(list);
     }
-    emit("LVTIME done\r\n");
+    debug_out("LVTIME done\r\n");
     ExitProcess(0);
 }

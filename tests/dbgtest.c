@@ -18,42 +18,12 @@
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "DBGTEST"
+#include "lib/test.h"
 
 typedef unsigned int u32;
 
-static int check_no;
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[300];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "DBGTEST: ");
-    wvsprintfA(b + 9, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no, __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
-
 static char self[MAX_PATH];
-
-/* no C library: what the compiler calls for zeroing */
-void *memset(void *d, int c, unsigned n)
-{
-    for (unsigned i = 0; i < n; i++)
-        ((volatile char *)d)[i] = (char)c;
-    return d;
-}
 
 /* ------------------------------------------------------------ the child */
 

@@ -35,6 +35,8 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <setupapi.h>
+#include "lib/guest.h"
+#include "lib/ks.h"
 
 #define RATE 48000u
 #define PIECE (RATE / 50 * 4)           /* 20 ms in bytes */
@@ -45,14 +47,6 @@ static int check_no, checking, loop;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static char logb[24000];
 static DWORD logn;
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
 
 int memcmp(const void *a, const void *b, size_t n)
 {
@@ -84,8 +78,7 @@ static void finish(int code)
 {
     DWORD w;
     if (checking)
-        for (DWORD i = 0; i < logn; i++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(logb[i]));
+        debug_out(logb);
     if (logf != INVALID_HANDLE_VALUE) {
         WriteFile(logf, logb, logn, &w, NULL);
         CloseHandle(logf);
@@ -115,16 +108,6 @@ static KSSTREAM_HEADER hdr[NQ];
 static OVERLAPPED ov[NQ];
 static DWORD sent, done, frame_no, label, run_at, last_play;
 static int bad_order, went_back, early;
-
-static BOOL set_state(KSSTATE st)
-{
-    KSPROPERTY p;
-    p.Set = KSPROPSETID_Connection;
-    p.Id = KSPROPERTY_CONNECTION_STATE;
-    p.Flags = KSPROPERTY_TYPE_SET;
-    DWORD n;
-    return DeviceIoControl(pin, IOCTL_KS_PROPERTY, &p, sizeof p, &st, sizeof st, &n, NULL);
-}
 
 static DWORD position(DWORD *wr)
 {
@@ -332,7 +315,7 @@ void __stdcall start(void)
     }
 
     DWORD p, w;
-    NEED(set_state(KSSTATE_ACQUIRE) && set_state(KSSTATE_PAUSE), "ACQUIRE and PAUSE");
+    NEED(set_state(pin, KSSTATE_ACQUIRE) && set_state(pin, KSSTATE_PAUSE), "ACQUIRE and PAUSE");
     run_at = now();
     watch('A', 100, NQ, 50, 0);
     p = position(&w);
@@ -341,7 +324,7 @@ void __stdcall start(void)
     CHECK(done == 0, "%u writes ended before RUN", (unsigned)done);
 
     run_at = now();
-    NEED(set_state(KSSTATE_RUN), "RUN");
+    NEED(set_state(pin, KSSTATE_RUN), "RUN");
     watch('B', 1500, 25, 10, 1);
     DWORD t = now() - run_at;
     note("B: 25 writes of 20 ms ended after %u.%u ms", (unsigned)(t / 10), (unsigned)(t % 10));
@@ -362,7 +345,7 @@ void __stdcall start(void)
 
     watch('D', 100, 34, 20, 0);
     watch('D', 1, 38, 1, 0);
-    NEED(set_state(KSSTATE_PAUSE), "PAUSE");
+    NEED(set_state(pin, KSSTATE_PAUSE), "PAUSE");
     DWORD p0 = position(&w), d0;
     collect('D');
     d0 = done;
@@ -371,7 +354,7 @@ void __stdcall start(void)
     note("D: 200 ms of PAUSE: play %u to %u, %u writes ended meanwhile", (unsigned)p0, (unsigned)p, (unsigned)(done - d0));
     CHECK(p == p0, "PlayOffset moved from %u to %u in PAUSE", (unsigned)p0, (unsigned)p);
     CHECK(done == d0, "%u writes ended in PAUSE", (unsigned)(done - d0));
-    NEED(set_state(KSSTATE_RUN), "RUN after PAUSE");
+    NEED(set_state(pin, KSSTATE_RUN), "RUN after PAUSE");
     watch('D', 1000, sent, 20, 1);
     note("D: after the PAUSE %u of %u writes ended", (unsigned)done, (unsigned)sent);
     CHECK(done == sent, "%u of %u writes ended", (unsigned)done, (unsigned)sent);
@@ -382,9 +365,9 @@ void __stdcall start(void)
     while (sent - done < NQ)
         submit();
     watch('E', 10, sent, 10, 0);
-    set_state(KSSTATE_PAUSE);
-    set_state(KSSTATE_ACQUIRE);
-    set_state(KSSTATE_STOP);
+    set_state(pin, KSSTATE_PAUSE);
+    set_state(pin, KSSTATE_ACQUIRE);
+    set_state(pin, KSSTATE_STOP);
     watch('E', 50, sent, 100, 1);
     p = position(&w);
     note("E: stopped with writes queued: %u of %u ended, play %u write %u", (unsigned)done, (unsigned)sent, (unsigned)p,
@@ -394,26 +377,26 @@ void __stdcall start(void)
 
     /* again from the start, on the same pin */
     sent = done = label = last_play = 0;
-    NEED(set_state(KSSTATE_ACQUIRE) && set_state(KSSTATE_PAUSE), "ACQUIRE and PAUSE again");
+    NEED(set_state(pin, KSSTATE_ACQUIRE) && set_state(pin, KSSTATE_PAUSE), "ACQUIRE and PAUSE again");
     while (sent < NQ)
         submit();
     run_at = now();
-    NEED(set_state(KSSTATE_RUN), "RUN again");
+    NEED(set_state(pin, KSSTATE_RUN), "RUN again");
     watch('F', 1000, 10, 20, 1);
     t = now() - run_at;
     note("F: 10 writes ended after %u.%u ms", (unsigned)(t / 10), (unsigned)(t % 10));
     CHECK(done == 10, "%u of 10 writes ended", (unsigned)done);
     CHECK(t > 1300 && t < 3500, "200 ms took %u.%u ms", (unsigned)(t / 10), (unsigned)(t % 10));
     watch('F', 100, sent, 50, 0);
-    NEED(set_state(KSSTATE_PAUSE) && set_state(KSSTATE_ACQUIRE) && set_state(KSSTATE_STOP), "STOP");
+    NEED(set_state(pin, KSSTATE_PAUSE) && set_state(pin, KSSTATE_ACQUIRE) && set_state(pin, KSSTATE_STOP), "STOP");
 
     sent = done = label = last_play = 0;
     piece = PIECES * PIECE;
-    NEED(set_state(KSSTATE_ACQUIRE) && set_state(KSSTATE_PAUSE), "ACQUIRE and PAUSE a third time");
+    NEED(set_state(pin, KSSTATE_ACQUIRE) && set_state(pin, KSSTATE_PAUSE), "ACQUIRE and PAUSE a third time");
     while (sent < NQ)
         submit();
     run_at = now();
-    NEED(set_state(KSSTATE_RUN), "RUN a third time");
+    NEED(set_state(pin, KSSTATE_RUN), "RUN a third time");
     watch('G', 1500, 6, 50, 1);
     t = now() - run_at;
     note("G: 6 writes of 100 ms ended after %u.%u ms", (unsigned)(t / 10), (unsigned)(t % 10));

@@ -13,18 +13,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/guest.h"
 
 #define TOP "C:\\DLLPRB\\"
 #undef OUT
 #define OUT TOP "OUT.TXT"
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
 
 static void append(const char *file, const char *s)
 {
@@ -143,9 +136,7 @@ static void note(const char *s)
 {
     if (!testing)
         append("C:\\DLLPROB.LOG", s);
-    for (; *s; s++)
-        if (*s != '\r')
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+    debug_out(s);
 }
 
 /* ----------------------------------------------------- the child: calls */

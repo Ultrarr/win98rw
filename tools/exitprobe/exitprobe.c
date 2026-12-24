@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 struct seen {
     LONG ending;                        /* messages count from now on */
@@ -22,34 +23,9 @@ struct seen {
     UINT first[12];
 };
 static struct seen *sh;
-static int which, no_file, endless, nested;
+static int which, endless, nested;
 static LONG depth;
 static HWND frame;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (!no_file) {
-        HANDLE f = CreateFileA("C:\\EXITPROB.LOG", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
-        if (f != INVALID_HANDLE_VALUE) {
-            DWORD n;
-            SetFilePointer(f, 0, NULL, FILE_END);
-            WriteFile(f, s, (DWORD)lstrlenA(s), &n, NULL);
-            WriteFile(f, "\r\n", 2, &n, NULL);
-            CloseHandle(f);
-        }
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 /* uses up the stack */
 static int __attribute__((noinline)) dive(volatile int *up)
@@ -226,11 +202,11 @@ static int run(int n, HWND mine)
 void __stdcall start(void)
 {
     int only = 0, ok = 1;
+    if (!has(GetCommandLineA(), 't'))
+        log_open("EXITPROB", OPEN_ALWAYS);
     for (const char *c = GetCommandLineA(); *c; c++)
         if (*c == '/') {
-            if (c[1] == 'T')
-                no_file = 1;
-            else if (c[1] == 'O')
+            if (c[1] == 'O')
                 only = c[2] - '0';
             else if (c[1] >= '1' && c[1] <= '9')
                 which = c[1] - '0';

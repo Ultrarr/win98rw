@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "lib/guest.h"
 
 #define DIR "D:\\Long Folder\\"
 #define REPORT DIR "Shared report.txt"
@@ -10,18 +11,12 @@
 #define BIG DIR "Several clusters.bin"
 #define SIZE 70000
 
-static void log_line(const char *s)
-{
-    while (*s)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s++));
-}
-
 static void check(int ok, const char *what)
 {
     if (!ok) {
-        log_line("FATW32: FAIL ");
-        log_line(what);
-        log_line("\r\n");
+        debug_out("FATW32: FAIL ");
+        debug_out(what);
+        debug_out("\r\n");
         ExitProcess(1);
     }
 }
@@ -86,6 +81,6 @@ void __stdcall start(void)
     read_file("D:\\LONGFO~1\\SHARED~1.TXT", "DOS\r\nWin32\r\n", 12);
     read_file(SECOND, "DOS\r\nWin32\r\n", 12);
     read_file(BIG, big, SIZE);
-    log_line(again ? "FATW32: REMOUNT PASS\r\n" : "FATW32: PASS\r\n");
+    debug_out(again ? "FATW32: REMOUNT PASS\r\n" : "FATW32: PASS\r\n");
     ExitProcess(0);
 }

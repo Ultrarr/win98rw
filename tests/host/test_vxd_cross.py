@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Nested calls across close and deferred external process termination."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "cross_check.py"))
+checker = load("cross_check")
 check, main = checker["check"], checker["main"]
 
 SE = """VX r=1 OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1
@@ -44,12 +40,10 @@ class VxdCross(unittest.TestCase):
     def test_reference(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot().encode("ascii"))
-            se.write_bytes(SE.encode("ascii"))
+            save(rw, boot())
+            save(se, SE)
             args = ["rw", str(rw), "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             self.assertTrue(result["reference"]["exact_order_match"])
             self.assertEqual(result["reference"]["traces"], result["traces"])
             rows = result["rounds"]

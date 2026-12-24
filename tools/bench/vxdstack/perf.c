@@ -3,26 +3,9 @@
  * Measure the complete successful Win32 calls, including result checks.
  * base is an adjacent QPC pair per round, not a per-call deduction.
  */
-#include <windows.h>
+#include "lab.h"
 
 enum { ROUNDS = 9, BLOCK = 128, WARM = 3, REVERSE = 1, COUNTS = 2 };
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *name, DWORD value)
-{
-    char digits[11], *p = digits + sizeof digits;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(name);
-    note(p);
-}
 
 static int request(HANDLE h, unsigned op)
 {

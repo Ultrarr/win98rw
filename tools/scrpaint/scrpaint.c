@@ -22,6 +22,7 @@
  * wrong ones to C:\SCRBAD.BIN. With /S the program
  * waits at some places for a picture that the host takes ("@SHOT name"). */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define W 400
 #define H 240
@@ -34,19 +35,12 @@ static struct shared *s;
 static HANDLE logf;
 static int errors;
 
-void *memset(void *p, int c, size_t n)  /* what the compiler makes of ZeroMemory */
-{
-    for (BYTE *b = p; n--; b++)
-        *(volatile BYTE *)b = (BYTE)c;
-    return p;
-}
 static void emit(const char *p)
 {
     DWORD n;
     if (logf)
         WriteFile(logf, p, lstrlenA(p), &n, NULL);
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
+    debug_out(p);
 }
 static void say(const char *fmt, ...)
 {
@@ -68,12 +62,6 @@ static DWORD sum(DWORD v, const BYTE *p, DWORD n)
     for (; n--; p++)
         v = (v << 5 | v >> 27) ^ *p;
     return v;
-}
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
 }
 static void settle(DWORD ms)
 {

@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Validate VRTEST: posts before and during a wait, nested waits, unrelated IRQs."""
-import argparse
-import json
-from pathlib import Path
 import re
 
-# One page less the header and the two sentinels.
-STACK_ROOM = 4096 - 192 - 2 * 64
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, report, require
+
 REPEATS = 64
 NEST = "N1N2N3Dn3n2n1"
 
@@ -53,11 +50,6 @@ EARLY = {**dict.fromkeys((1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14), 1), 18: REPEA
 NESTED = {17: 3}
 
 
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
-
-
 def check_round(number, body, mode):
     why = f"{mode} round {number}"
     trace = SE_TRACE.get(number, TRACE[number]) if mode == "se" else TRACE[number]
@@ -95,7 +87,7 @@ def check(text, mode):
         body, lines = re.subn(r"vpicd: IRQ [34] (?:virtualized|physically (?:un)?masked|"
                               r"back to default behaviour)[^\n]*\n", "", body)
         require(lines == 8 * ROUNDS[mode], "rw interrupt lines were not all released")
-        end = "vxdldr: RACEVXD  unloaded\n" + end + "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        end = "vxdldr: RACEVXD  unloaded\n" + end + RW_END
     require(body.endswith(end), mode + " unload, completion or exit")
     chunks = re.split(r"(?m)^VR r=(\d+) ", start + body[:-len(end)])[1:]
     require([int(n) for n in chunks[::2]] == list(range(1, ROUNDS[mode] + 1)),
@@ -105,22 +97,17 @@ def check(text, mode):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=list(ROUNDS))
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log",
-                        help="compare rounds 1-18 with a boot on Windows 98 SE")
+    parser = arguments(__doc__, ROUNDS,
+                       reference="compare rounds 1-18 with a boot on Windows 98 SE")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode)
+    with failures("VR"):
+        result = check(read_log(args.log), args.mode)
         if args.reference:
             require(args.mode == "rw", "only rw has a reference")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se")
+            ref = check(read_log(args.reference), "se")
             result["differs_from_se"] = [a["round"] for a, b in zip(result["rounds"], ref["rounds"])
                                          if a["trace"] != b["trace"]]
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VR FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

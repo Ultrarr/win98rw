@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <commctrl.h>
+#include "../../tests/lib/guest.h"
 
 #define SW 200
 #define SH 120
@@ -16,18 +17,6 @@ static void *pv;
 static int depth;
 static HANDLE file = INVALID_HANDLE_VALUE;
 static DWORD (WINAPI *ticks)(void);
-
-static void emit(const char *s)
-{
-    while (*s)
-        __asm__ volatile("outb %0, $0xe9" :: "a"((unsigned char)*s++));
-}
-static void pump(void)
-{
-    MSG q;
-    while (PeekMessageA(&q, 0, 0, 0, PM_REMOVE))
-        DispatchMessageA(&q);
-}
 
 /* ---------------------------------------------------------------- times */
 
@@ -80,7 +69,7 @@ static void times(void)
         }
         SelectObject(to, old);
         wsprintfA(b, "INVPROBE time %d %s ms=%lu n=%d us=%lu\r\n", depth, o->name, best, o->n, best * 1000 / o->n);
-        emit(b);
+        debug_out(b);
     }
     DeleteObject(g);
     DeleteObject(dot);
@@ -198,7 +187,7 @@ static void scene(int mem, int kind, int k, int n)
     DeleteObject(a);
     DeleteObject(c);
     wsprintfA(b, "INVPROBE picture %d %d %s %s %s sum=%08lX ret=%08X\r\n", depth, n, mem ? "memory" : "screen", what[kind], how[k], s, rets);
-    emit(b);
+    debug_out(b);
 }
 
 /* controls with the focus: where and in which colours they draw it */
@@ -264,7 +253,7 @@ static void controls(int n)
             DWORD s = take(t);
             ReleaseDC(top, t);
             wsprintfA(b, "INVPROBE picture %d %d control %s %d %d sum=%08lX\r\n", depth, n++, c[i].class, i, sel, s);
-            emit(b);
+            debug_out(b);
         }
         DestroyWindow(h);
     }
@@ -308,7 +297,7 @@ static void large(int mem, int n)
             }
         wsprintfA(b, "INVPROBE picture %d %d %s large focus %s sum=%08lX\r\n", depth, n + k, mem ? "memory" : "screen",
                   k == 0 ? "plain" : k == 1 ? "region" : "colours", s);
-        emit(b);
+        debug_out(b);
     }
     DeleteObject(a);
     DeleteObject(c);
@@ -368,7 +357,7 @@ void WINAPI start(void)
             dm.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
             LONG r = ChangeDisplaySettingsA(&dm, 0);
             wsprintfA(b, "INVPROBE mode %d: %ld\r\n", list[i], r);
-            emit(b);
+            debug_out(b);
             if (r)
                 continue;
             Sleep(1000);
@@ -404,6 +393,6 @@ void WINAPI start(void)
     }
     if (nlist)
         ChangeDisplaySettingsA(NULL, 0);
-    emit("INVPROBE done\r\n");
+    debug_out("INVPROBE done\r\n");
     ExitProcess(0);
 }

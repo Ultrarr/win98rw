@@ -21,14 +21,7 @@ static unsigned long in_esi = 0x12345678UL; /* ESI for the next call */
 static unsigned char buf[256];
 static HFILE log_file = HFILE_ERROR;
 static char line[200];
-
-static void note(void)
-{
-    if (log_file != HFILE_ERROR) {
-        _lwrite(log_file, line, lstrlen(line));
-        _lwrite(log_file, "\r\n", 2);
-    }
-}
+#include "../../tests/lib/note16.h"
 
 /* the entry point of the VDD (device 000Ah); 0 if none */
 static unsigned long vdd_entry(void)

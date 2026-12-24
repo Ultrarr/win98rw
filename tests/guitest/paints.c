@@ -4,32 +4,16 @@
  * that go while they are drawn on. PAINTTEST.EXE (ALONE) is only
  * these, for Windows 98 too, where GUITEST does not load. */
 #include "guitest.h"
+#include "busy.h"
 
 #define W 200                           /* what is drawn on */
 #define H 120
 #define PW 260                          /* the picture */
 #define PH 150
 
-static volatile LONG spun, stop;
 static DWORD photo[PW * PH];            /* 32 bits a pixel, bottom up */
 static BYTE photo24[(PW * 3 + 3) / 4 * 4 * PH], photo8[(PW + 3) / 4 * 4 * PH];
 static struct dib { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi32, bi24, bi8;
-
-static DWORD WINAPI spinner(void *arg)
-{
-    (void)arg;
-    while (!stop)
-        if (!(++spun & 0xFFF))
-            Sleep(0);
-    return 0;
-}
-static DWORD WINAPI waker(void *arg)
-{
-    (void)arg;
-    while (!stop)
-        Sleep(1);
-    return 0;
-}
 
 static void header(BITMAPINFOHEADER *h, int bpp)
 {
@@ -937,26 +921,7 @@ void test_paints(void)
 }
 
 #ifdef ALONE
-static void say(const char *a, const char *b)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-    if (b)
-        say(b, NULL);
-}
-void note(const char *what) { say("PAINTTEST ", what); say("\r\n", NULL); }
-void fail(int n, const char *what)
-{
-    say("PAINTTEST FAIL: ", what);
-    say("\r\n", NULL);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
+#include "alone.h"
 
 static DWORD dice;
 static int roll(int n)                  /* 0 to n - 1 */
@@ -1058,11 +1023,10 @@ static void scales(void)
     }
 }
 
-void WINAPI start(void)
+static void run(void)
 {
     test_paints();
     scales();
-    note("done");
-    ExitProcess(0);
 }
+ALONE_MAIN("PAINTTEST", run())
 #endif

@@ -205,7 +205,7 @@ void test_fault(void)
         !same_prefix(t, ru ? "\xCF\xF0\xEE\xE3\xF0\xE0\xEC\xEC\xE0 " : "This program has performed an illegal operation") ||
         !contains(t, ru ? " GUITEST.EXE " : "GUITEST.EXE caused an invalid page fault in") ||
         !contains(t, ru ? "GUITEST.EXE \xEF\xEE \xE0\xE4\xF0\xE5\xF1\xF3 " : "module GUITEST.EXE at ")) {
-        e9(t);
+        note(t);
         fail(83, "the failure box and its words");
     }
     if (WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT)

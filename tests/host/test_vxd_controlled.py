@@ -1,17 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """EXITVXD returns before and after a parent's termination request."""
-from contextlib import redirect_stdout
-import io
 from itertools import permutations
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "controlled_check.py"))
+checker = load("controlled_check")
 check, main = checker["check"], checker["main"]
 
 SE = """VC r=1 OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK
@@ -57,19 +53,17 @@ class VxdControlled(unittest.TestCase):
     def test_late_reference(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(late_boot().encode("ascii"))
-            se.write_bytes(LATE.encode("ascii"))
+            save(rw, late_boot())
+            save(se, LATE)
             args = ["rw", str(rw), "--late", "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             row, = result["rounds"]
             self.assertEqual((row["round"], row["ms"], row["late"], row["forced"]), (6, 31999, 258, 1))
             self.assertNotIn("active", row)
             self.assertEqual(result["reference"]["ms"], 31500)
             self.assertTrue(result["reference"]["exact_order_match"])
             self.assertEqual(result["reference"]["differences"], [])
-            se.write_bytes(SE.encode("ascii"))
+            save(se, SE)
             with self.assertRaisesRegex(SystemExit, "VC FAIL se"):
                 main(args)
 
@@ -100,12 +94,10 @@ class VxdControlled(unittest.TestCase):
     def test_reference(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot().encode("ascii"))
-            se.write_bytes(SE.replace("\n", "\r\n").encode("ascii"))
+            save(rw, boot())
+            save(se, SE, crlf=True)
             args = ["rw", str(rw), "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             ref = result["reference"]
             self.assertFalse(ref["exact_order_match"])
             self.assertTrue(ref["return_order_match"])
@@ -119,14 +111,10 @@ class VxdControlled(unittest.TestCase):
             self.assertEqual([r["mid"] for r in rows[2:4]], [258, 258])
             self.assertEqual(rows[4]["active"], 1)
             self.assertEqual(rows[4]["depth"], 1024)
-            se.write_bytes(SE.replace("Z term=1C", "ZC term=1").encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            self.assertTrue(json.loads(out.getvalue())["reference"]["exact_order_match"])
-            se.write_bytes(SE.replace("PR1PR2 mid", "PR2PR1 mid").encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            ref = json.loads(out.getvalue())["reference"]
+            save(se, SE.replace("Z term=1C", "ZC term=1"))
+            self.assertTrue(printed(main, args)["reference"]["exact_order_match"])
+            save(se, SE.replace("PR1PR2 mid", "PR2PR1 mid"))
+            ref = printed(main, args)["reference"]
             self.assertFalse(ref["return_order_match"])
             self.assertEqual(ref["differences"][-1], dict(round=3, observed="123", reference="213"))
             with self.assertRaisesRegex(SystemExit, "different boot"):

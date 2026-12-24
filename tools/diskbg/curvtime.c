@@ -103,7 +103,7 @@ static void run(const char *where)
         }
         /* for one call */
         wsprintfA(line, "CURVTIME %s %s us=%lu%s\r\n", where, ops[i].name, MulDiv(best, 1000000 / ops[i].n, (int)f.QuadPart), ok ? "" : " FAIL");
-        emit(line);
+        debug_out(line);
     }
 }
 
@@ -146,6 +146,6 @@ void WINAPI start(void)
         SelectObject(dc, GetStockObject(LTGRAY_BRUSH));
         run(k ? "dib32" : "screen");
     }
-    emit("CURVTIME done\r\n");
+    debug_out("CURVTIME done\r\n");
     ExitProcess(0);
 }

@@ -26,9 +26,9 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#define PROBE_THREADS
+#include "../../tests/lib/probe.h"
 
-static HANDLE log_file;
-static CRITICAL_SECTION log_cs;
 static HWND win_a, win_b;
 static DWORD tid_b;
 /* IID_IDirectDraw7, here so that the probe needs no dxguid library */
@@ -40,38 +40,6 @@ static PALETTEENTRY ents[256];
 static int mode_w = 640, mode_h = 480;
 static volatile LONG act_a, act_b;      /* WM_ACTIVATEAPP counts: TRUE in the low word, FALSE in the high */
 static volatile LONG keys_a, keys_b;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    EnterCriticalSection(&log_cs);
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-    LeaveCriticalSection(&log_cs);
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
 
 static void settle(int ms)
 {
@@ -472,14 +440,6 @@ out:
     shot("released");
 }
 
-static int has(const char *cmd, const char *sw)
-{
-    for (const char *p = cmd; *p; p++)
-        if ((*p == '/' || *p == '-') && (p[1] | 32) == *sw)
-            return 1;
-    return 0;
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
@@ -492,15 +452,12 @@ void __stdcall start(void)
         cmd = arg;
     }
     InitializeCriticalSection(&log_cs);
-    if (!has(cmd, "t")) {
-        log_file = CreateFileA("C:\\FSPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+    if (!has(cmd, 't')) {
+        if (!log_open("FSPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
         Sleep(2500);
     }
-    if (has(cmd, "b")) {
+    if (has(cmd, 'b')) {
         mode_w = 800;
         mode_h = 600;
     }

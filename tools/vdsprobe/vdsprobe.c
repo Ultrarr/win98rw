@@ -17,16 +17,9 @@ static unsigned short res;
 static unsigned char buf[2][32];
 static HFILE log_file = HFILE_ERROR;
 static char line[200];
+#include "../../tests/lib/note16.h"
 extern unsigned short _near _0040H;
 #pragma aux _0040H "__0040H"
-
-static void note(void)
-{
-    if (log_file != HFILE_ERROR) {
-        _lwrite(log_file, line, lstrlen(line));
-        _lwrite(log_file, "\r\n", 2);
-    }
-}
 
 static void vds(unsigned long a, int ptrs)
 {

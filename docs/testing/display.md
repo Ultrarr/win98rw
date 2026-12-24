@@ -343,7 +343,7 @@ port E9h only, `/A` adds the pictures. The main run (test.img) and
 `make test-gdi32` run `FONTPRB /T /C`, which checks each case against
 `tools/fontprb/fontref.h` and ends `FONTPRB: PASS`. After a deliberate
 change remake the file with
-`tools/fontprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/fontprb/fontref.h`. The rules
+`tools/fontprb/mkref.py FONTPRB WIN98.LOG WIN98RW.LOG > tools/fontprb/fontref.h`. The rules
 and the remaining differences are in
 [cleanroom/raster-fonts.md](../cleanroom/raster-fonts.md).
 
@@ -358,7 +358,7 @@ pictures (each row with its number and its first column). The main run
 (test.img) and `make test-gdi32` run `ROTPRB /T /C`, which checks each case
 against `tools/rotprb/rotref.h` and ends `ROTPRB: PASS`. After a deliberate
 change remake the file with
-`tools/rotprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/rotprb/rotref.h`. The rules
+`tools/fontprb/mkref.py ROTPRB WIN98.LOG WIN98RW.LOG > tools/rotprb/rotref.h`. The rules
 and the remaining differences are in
 [cleanroom/rotated-text.md](../cleanroom/rotated-text.md).
 

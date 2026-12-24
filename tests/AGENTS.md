@@ -12,3 +12,13 @@
   prerequisites in `mk/images.mk`. Follow the [integration test steps](../docs/STRUCTURE.md#test-disks).
   For a [focused run](../docs/BUILD.md#focused-builds-and-tests), update
   `scripts/modules.mk` and `scripts/test-module.sh` as well.
+- Start a guest program from the headers in `lib/`; each says in its first
+  lines what it needs. `test.h` is output and numbered checks of a Win32
+  test, `say.h` the same without USER32, `crt.h` with the C library.
+  `probe.h` is the log of a probe that also runs on Windows 98, `cases.h`
+  a drawing probe's cases with their references. `guest.h` holds what they
+  all share; `crc.h`, `tone.h`, `d3d.h`, `ks.h`, `vendor.h` and `note16.h`
+  hold the rest. Put a helper there when a second program needs it.
+- A group of GUITEST that also builds as a program of its own ends with
+  `guitest/alone.h`; `words.h` and `records.h` compare what a group writes
+  down with Windows 98.

@@ -1497,7 +1497,7 @@ which the kernel opens for one stepped instruction: a quantum may end there, and
 the scheduler's next breakpoint. Then two threads at once make, move, show and destroy windows, and each round's messages
 must be those of a thread alone, as must the pixels of a picture of USER32's drawing calls.
 `PROBE=TURNTEST scripts/wndgap.sh` runs these checks alone (`make build/TURNTEST.EXE`), and so does StartUp on
-Windows 98 SE, which prints the same line of messages. Require `TURNTEST done`.
+Windows 98 SE, which prints the same line of messages. Require `TURNTEST: done`.
 
 ### Windows placed in a batch
 
@@ -1510,7 +1510,7 @@ inside a child's `WM_SIZE`, top-level windows, children of two parents, and wron
 and used handles. After each case the pixels show the children where they are and
 nothing where they were. A hundred children in one batch may erase their parent once.
 `make build/DEFERTST.EXE` builds these checks alone. On SE run it from StartUp
-or `run=` and require `DEFERTST: PASS`. [Results](../BENCH.md#enddeferwindowpos).
+or `run=` and require `DEFERTST: done`. [Results](../BENCH.md#enddeferwindowpos).
 
 GUITEST check 220 ([moves.c](../../tests/guitest/moves.c), alone `make build/MOVETEST.EXE`) records which pixels of a
 moved window go along: the messages with their regions, the update regions after the call, and the pixels before and

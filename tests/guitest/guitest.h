@@ -8,7 +8,6 @@
 /* guitest.c */
 int len(const char *s);
 int same(const char *a, const char *b);
-void e9(const char *s);
 void fail(int n, const char *what);
 void note(const char *what);
 void check_pixel(int n, HDC dc, int x, int y, COLORREF want, const char *what);

@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "lib/guest.h"
 
 #define MANY 300
 #define ROOTMAX 600
@@ -25,8 +26,7 @@ static void out(const char *s)
     DWORD w;
     WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
     if (port)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+        debug_out(s);
 }
 
 static void __cdecl say(const char *f, ...)

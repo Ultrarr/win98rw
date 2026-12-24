@@ -13,18 +13,12 @@ import socket
 import sys
 import time
 
+from qemulib import connect
+
 
 def main():
     path, log = sys.argv[1], sys.argv[2]
-    s = None
-    for _ in range(600):
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(path)
-            break
-        except OSError:
-            s = None
-            time.sleep(0.05)
+    s = connect(path, 30)
     if not s:
         return 1
     s.settimeout(0.2)

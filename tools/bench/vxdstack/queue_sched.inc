@@ -108,7 +108,7 @@ static void vq_switch(struct regs *r, u32 next)
     sched_hint.alone = 0;
     ct_switch(r, next);
     if (H->ct_cur != next || to->state != CT_RUN || H->cur_as != from->as ||
-        H->ct_since != to->ran_ms)
+        (s32)(to->ran_ms - H->ct_since) < 0)    /* earlier: the rest of a quantum */
         panic("VQ switch state");
     for (u32 i = 0; i < VQ_PM; ++i)
         if (((const u8 *)&from->regs)[i] != outgoing[i] || ((const u8 *)r)[i] != incoming[i])

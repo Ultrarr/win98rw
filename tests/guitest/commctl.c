@@ -1139,7 +1139,7 @@ static void fill(UINT mask)
     add('A', '*', mask); add('B', 'A', mask); add('C', 'B', mask); add('D', 'B', mask);
     add('E', 'A', mask); add('F', '*', mask); add('G', 'F', mask); add('H', '*', mask);
 }
-static void put_rect(char c, int text)
+static void put_tree_rect(char c, int text)
 {
     RECT r;
     r.left = (LONG)by_name(c);
@@ -1228,8 +1228,8 @@ static void tree_places(void)
             T(TVM_EXPAND, TVE_EXPAND, by_name('A'));
             T(TVM_EXPAND, TVE_EXPAND, by_name('B'));
             for (const char *c = "ABCEFGH"; *c; c++) {
-                put_rect(*c, 1);
-                if (*c < 'C') put_rect(*c, 0);
+                put_tree_rect(*c, 1);
+                if (*c < 'C') put_tree_rect(*c, 0);
             }
             end_rec();
             P2("hits %x images %d:", st[s], im);
@@ -1268,7 +1268,7 @@ static void tree_places(void)
     for (int i = 0; i < 11; i++) {
         P2(" %d->%d", in[i], T(TVM_SETINDENT, in[i], 0));
         P1("=%d", T(TVM_GETINDENT, 0, 0));
-        put_rect('A', 1);
+        put_tree_rect('A', 1);
     }
     end_rec();
     /* the images give the height, but not over one set; a list with bigger ones; taken away */
@@ -1666,8 +1666,8 @@ static void tree_input(void)
             P2("first %c %d", *c, T(TVM_SELECTITEM, TVGN_FIRSTVISIBLE, by_name(*c)));
             put_sel();
             put_scroll();
-            put_rect('A', 1);
-            put_rect('L', 1);
+            put_tree_rect('A', 1);
+            put_tree_rect('L', 1);
             end_rec();
         }
         TVITEMA it;
@@ -1678,7 +1678,7 @@ static void tree_input(void)
         T(TVM_SETITEMA, 0, &it);
         put("wide:");
         put_scroll();
-        put_rect('H', 1);
+        put_tree_rect('H', 1);
         end_rec();
         MoveWindow(tree, 0, 0, 400, 400, FALSE);
         put("window grown:");
@@ -1695,18 +1695,18 @@ static void tree_input(void)
             P1("across %x", hb[k]);
             P1(" %d", T(WM_HSCROLL, hb[k], 0));
             put_scroll();
-            put_rect('H', 1);
-            put_rect('H', 0);
+            put_tree_rect('H', 1);
+            put_tree_rect('H', 0);
             end_rec();
         }
         T(TVM_ENSUREVISIBLE, 0, by_name('H'));
         put("in view:");
-        put_rect('H', 1);
+        put_tree_rect('H', 1);
         T(WM_HSCROLL, SB_RIGHT, 0);
         T(TVM_ENSUREVISIBLE, 0, by_name('A'));
-        put_rect('A', 1);
+        put_tree_rect('A', 1);
         T(TVM_SELECTITEM, TVGN_CARET, by_name('B'));
-        put_rect('B', 1);
+        put_tree_rect('B', 1);
         T(TVM_DELETEITEM, 0, by_name('H'));
         put(" wide one gone:");
         put_scroll();
@@ -1938,7 +1938,7 @@ static void tree_deeper(void)
             GetWindowRect(e, &r);
             MapWindowPoints(NULL, tree, (POINT *)&r, 2);
             P4(" edit %d,%d to %d,%d", r.left, r.top, r.right, r.bottom);
-            put_rect('F', 1);
+            put_tree_rect('F', 1);
             T(TVM_ENDEDITLABELNOW, TRUE, 0);
         }
         end_rec();

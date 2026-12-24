@@ -5,102 +5,23 @@
  * reopen or end the caller meanwhile. "FLUSHGAP verify" reads the files
  * after a restart. Run through scripts/flushgap.sh on a disposable disk. */
 #include <windows.h>
+#define GAP "FLUSHGAP"
+#include "gap.h"
 
-struct shared { volatile DWORD ready, stop, active, seen, rounds, gap, last; };
-static struct shared *s;
-static volatile DWORD quit, ticks, late;
 static BYTE data[1024 * 1024], back[65536];
-
-void *memset(void *p, int c, size_t n)
-{
-    void *d = p;
-    __asm__ volatile ("cld; rep stosb" : "+D"(d), "+c"(n) : "a"(c) : "memory");
-    return p;
-}
-
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
-
-static void check(int ok, const char *what)
-{
-    if (!ok) {
-        char line[160];
-        wsprintfA(line, "FLUSHGAP FAIL %s error=%lu\r\n", what, GetLastError());
-        emit(line);
-        ExitProcess(1);
-    }
-}
-
-static DWORD since(DWORD now, DWORD last) { return (LONG)(now - last) > 0 ? now - last : 0; }
-
-static void peer(void)
-{
-    s->ready = 1;
-    while (!s->stop) {
-        if (!s->active) {
-            Sleep(1);
-            continue;
-        }
-        DWORD now = GetTickCount();
-        if (!s->active)
-            continue;
-        DWORD gap = since(now, s->last);
-        if (gap > s->gap)
-            s->gap = gap;
-        s->last = now;
-        ++s->rounds;
-        s->seen = 1;
-    }
-}
-
-static DWORD WINAPI ticker(void *arg)
-{
-    (void)arg;
-    while (!quit) {
-        DWORD t = GetTickCount();
-        Sleep(10);
-        DWORD dt = since(GetTickCount(), t);
-        if (dt > 10 && dt - 10 > late)
-            late = dt - 10;
-        ++ticks;
-    }
-    return 0;
-}
 
 static int alone;                   /* no peer: how long the calls take by themselves */
 
-static DWORD begin(void)
-{
-    if (!alone) {
-        s->seen = 0;
-        s->last = GetTickCount();
-        s->active = 1;
-        while (!s->seen)
-            Sleep(1);
-        s->rounds = s->gap = 0;
-    }
-    ticks = late = 0;
-    return s->last = GetTickCount();
-}
+static DWORD start_timing(void) { return alone ? GetTickCount() : begin(); }
 
-static DWORD end(const char *label, DWORD start)
+static DWORD timed(const char *label, DWORD start)
 {
-    DWORD now = GetTickCount(), ms = since(now, start);
+    if (!alone)
+        return end(label, start);
+    DWORD ms = since(GetTickCount(), start);
     char line[160];
-    if (alone) {
-        wsprintfA(line, "FLUSHGAP alone %s ms=%lu\r\n", label, ms);
-        emit(line);
-        return ms;
-    }
-    s->active = 0;
-    DWORD tail = since(now, s->last), gap = s->gap, count = s->rounds;
-    Sleep(20);                  /* the ticker reports its last wake */
-    wsprintfA(line, "FLUSHGAP %s ms=%lu gap_ms=%lu late_ms=%lu peer=%lu\r\n", label, ms,
-              tail > gap ? tail : gap, late, count);
-    emit(line);
+    wsprintfA(line, "FLUSHGAP alone %s ms=%lu\r\n", label, ms);
+    debug_out(line);
     return ms;
 }
 
@@ -149,28 +70,28 @@ static void pair(const char *name, const char *label, DWORD seed, DWORD bytes, D
     fill(seed);
     HANDLE h = file(name, CREATE_ALWAYS);
     wsprintfA(what, "%s-write", label);
-    DWORD t = begin();
+    DWORD t = start_timing();
     put(h, bytes, part);
-    DWORD a = end(what, t);
+    DWORD a = timed(what, t);
     wsprintfA(what, "%s-flush", label);
-    t = begin();
+    t = start_timing();
     check(FlushFileBuffers(h), "flush");
-    DWORD b = end(what, t);
+    DWORD b = timed(what, t);
     CloseHandle(h);
     wsprintfA(what, "FLUSHGAP %s%s-sum ms=%lu\r\n", alone ? "alone " : "", label, a + b);
-    emit(what);
+    debug_out(what);
 }
 
 static void small(void)
 {
     HANDLE h = file("C:\\FGSMALL.DAT", CREATE_ALWAYS);
     fill(9);
-    DWORD t = begin();
+    DWORD t = start_timing();
     for (int i = 0; i < 20; i++) {
         put(h, 512, 512);
         check(FlushFileBuffers(h), "flush");
     }
-    end("small-commits", t);
+    timed("small-commits", t);
     CloseHandle(h);
 }
 
@@ -223,7 +144,7 @@ static void told(const char *what, DWORD during, const struct job *j)
 {
     char line[120];
     wsprintfA(line, "FLUSHGAP %s during=%lu ok=%lu error=%lu\r\n", what, during, j->ok, j->err);
-    emit(line);
+    debug_out(line);
 }
 
 static void others(void)
@@ -281,7 +202,7 @@ static void others(void)
     }
     char line[100];
     wsprintfA(line, "FLUSHGAP reused=%lu of 6 ok=%lu error=%lu\r\n", hit, j.ok, j.err);
-    emit(line);
+    debug_out(line);
 
     /* the file written on during the flush */
     fill(3);
@@ -327,7 +248,7 @@ static void last(void)
     HANDLE h = file("C:\\FGLAST.DAT", CREATE_ALWAYS);
     put(h, 262144, 32768);
     check(FlushFileBuffers(h), "flush");
-    emit("FLUSHGAP done\r\n");
+    debug_out("FLUSHGAP done\r\n");
 }
 
 static void verify(void)
@@ -338,17 +259,7 @@ static void verify(void)
     same("C:\\FGEND.DAT", 4, 262144);
     same("C:\\FGLAST.DAT", 5, 262144);
     same("C:\\FGPAST.DAT", 6, 1048576);
-    emit("FLUSHGAP verify done\r\n");
-}
-
-static int option(const char *w)
-{
-    const char *c = GetCommandLineA();
-    int n = lstrlenA(w);
-    for (; *c; c++)
-        if (c[0] == ' ' && CompareStringA(LOCALE_SYSTEM_DEFAULT, NORM_IGNORECASE, c + 1, n, w, n) == 2)
-            return 1;
-    return 0;
+    debug_out("FLUSHGAP verify done\r\n");
 }
 
 static void timings(void)
@@ -362,44 +273,23 @@ static void timings(void)
 
 void WINAPI start(void)
 {
-    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "FlushGap");
-    s = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 4096) : NULL;
-    check(s != NULL, "view");
-    if (option("peer")) {
-        peer();
-        ExitProcess(0);
-    }
+    gap_init();
     if (option("verify")) {
         verify();
         ExitProcess(0);
     }
-    emit("FLUSHGAP start\r\n");
-    char self[MAX_PATH], cmd[MAX_PATH + 8];
-    GetModuleFileNameA(NULL, self, sizeof self);
-    wsprintfA(cmd, "%s peer", self);
-    HMODULE mm = LoadLibraryA("WINMM.DLL");
-    FARPROC period = mm ? GetProcAddress(mm, "timeBeginPeriod") : NULL;
-    check(period != NULL, "WINMM");
-    ((UINT (WINAPI *)(UINT))period)(1);
+    debug_out("FLUSHGAP start\r\n");
     fill(0);
     Sleep(3000);                /* the desktop has settled */
     alone = 1;
     timings();
     alone = 0;
-    STARTUPINFOA si = { .cb = sizeof si };
-    PROCESS_INFORMATION pi;
-    check(CreateProcessA(self, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "peer");
-    while (!s->ready)
-        Sleep(1);
-    HANDLE tick = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
-    check(tick && SetThreadPriority(tick, THREAD_PRIORITY_TIME_CRITICAL), "ticker");
-    DWORD t = begin();
+    gap_start();
+    DWORD t = start_timing();
     Sleep(250);
-    end("idle", t);
+    timed("idle", t);
     timings();
-    s->stop = quit = 1;
-    WaitForSingleObject(pi.hProcess, 5000);
-    WaitForSingleObject(tick, 5000);
+    gap_stop();
     others();
     last();
     ExitProcess(0);

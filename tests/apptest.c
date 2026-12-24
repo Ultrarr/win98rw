@@ -20,29 +20,9 @@
 #include <objbase.h>
 #include <winsock.h>
 #include <winspool.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-
-static int testmode;
-
-static void dbgcon(const char *s)
-{
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void fail(int n, const char *what, long got)
-{
-    char b[200];
-    snprintf(b, sizeof b, "APPTEST: FAIL %d: %s (got %ld)\r\n", n, what, got);
-    fputs(b, stdout);
-    dbgcon(b);
-    exit(n);
-}
-
-#define CHECK(n, cond, what, got) do { if (!(cond)) fail(n, what, (long)(got)); } while (0)
+#define TEST "APPTEST"
+#include "lib/crt.h"
 
 static void pump(void)
 {

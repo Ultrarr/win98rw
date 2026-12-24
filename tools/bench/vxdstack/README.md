@@ -19,6 +19,7 @@ Use Bash and the project [toolchain](../../../docs/BUILD.md). Start
 with a clean `build/vxdstack` directory. Each generator checks its source
 anchors and refuses stale copies in the mode's `src` directory. The
 ordinary kernel needs neither generator nor the extra make fragment.
+The guest programs share `lab.h` and the log checkers `vxdlog.py`.
 
 ```sh
 set -e

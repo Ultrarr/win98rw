@@ -9,34 +9,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 #define DCICOMMAND 3075
 #define DDGET32BITDRIVERNAME 11
 #define DDVERSIONINFO 13
 
-static HANDLE log_file;
 static char line[400];
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 struct dcicmd { DWORD command, param1, param2, version, reserved; };
 struct drvdata { char name[260]; char entry[64]; DWORD context; };
@@ -103,12 +82,7 @@ void WINAPI start(void)
     for (const char *p = cl; *p; p++)
         if (p[0] == '/' && p[1] == '2')
             twice = 1;
-    log_file = CreateFileA("C:\\DIPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-    if (log_file != INVALID_HANDLE_VALUE)
-        SetFilePointer(log_file, 0, NULL, FILE_END);
-    else
-        log_file = NULL;
+    log_open("DIPROBE", OPEN_ALWAYS);
     OSVERSIONINFOA vi;
     memset(&vi, 0, sizeof vi);
     vi.dwOSVersionInfoSize = sizeof vi;
@@ -119,7 +93,5 @@ void WINAPI start(void)
     if (twice)
         run(2);
     note("DIPROBE: END");
-    if (log_file)
-        CloseHandle(log_file);
     ExitProcess(0);
 }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * BURSTVXD on a disposable SE or win98rw boot. One client per boot. */
-#include <windows.h>
+#define TAG "VB"
+#include "lab.h"
 
 enum { N = 3, LIMIT_MS = 6500 };
 struct report {
@@ -13,49 +14,16 @@ struct waiter {
 static struct waiter waiters[N];
 static volatile DWORD returned[N];
 static HANDLE control;
-static int armed;
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD n)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + n % 10;
-    } while ((n /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("VB FAIL line=", line);
-    note("\r\n");
-    /* Keep the driver resident if a timer or a caller might still run. */
-    while (armed)
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static void command(DWORD code)
 {
-    DWORD n;
-    REQUIRE(DeviceIoControl(control, code, NULL, 0, NULL, 0, &n, NULL));
+    REQUIRE(call_vxd(control, code, NULL, 0));
 }
 
 static struct report read_report(void)
 {
     struct report r = {0};
-    DWORD n = 0;
-    REQUIRE(DeviceIoControl(control, 4, NULL, 0, &r, sizeof r, &n, NULL) && n == sizeof r);
+    read_counts(control, 4, &r, sizeof r);
     return r;
 }
 
@@ -83,8 +51,8 @@ static void show(struct report r, DWORD round)
 static DWORD WINAPI wait_one(void *arg)
 {
     const struct waiter *w = arg;
-    DWORD in[2] = {w->id, w->event}, n;
-    if (!DeviceIoControl(w->device, 2, in, sizeof in, NULL, 0, &n, NULL))
+    DWORD in[2] = {w->id, w->event};
+    if (!call_vxd(w->device, 2, in, 2))
         return 0;
     returned[w->id - 1] = 1;
     return w->id;
@@ -111,7 +79,7 @@ static void run(DWORD round)
     field("VB r=", round);
     note(" ");
     command(1);
-    armed = 1;
+    busy = 1;
     for (DWORD i = 0; i < N; i++) {
         struct waiter *w = &waiters[i];
         returned[i] = 0;
@@ -171,7 +139,7 @@ static void run(DWORD round)
         REQUIRE(0);
     }
     command(5);
-    armed = 0;
+    busy = 0;
     show(r, round);
     for (DWORD i = 0; i < N; i++) {
         DWORD code;
@@ -196,16 +164,11 @@ static void run(DWORD round)
 
 void WINAPI start(void)
 {
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
-    REQUIRE(open_event);
-    control = CreateFileA("\\\\.\\C:\\BURSTVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                          FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    REQUIRE(control != INVALID_HANDLE_VALUE);
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
+    control = open_vxd("\\\\.\\C:\\BURSTVXD.VXD");
     for (DWORD i = 0; i < N; i++) {
         struct waiter *w = &waiters[i];
-        w->device = CreateFileA("\\\\.\\BURSTVXD", 0, 0, NULL, OPEN_EXISTING, 0, NULL);
-        REQUIRE(w->device != INVALID_HANDLE_VALUE);
+        w->device = open_vxd("\\\\.\\BURSTVXD");
         w->id = i + 1;
         w->gate = CreateEventA(NULL, FALSE, FALSE, NULL);
         REQUIRE(w->gate && (w->event = open_event(w->gate)));

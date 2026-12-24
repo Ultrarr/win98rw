@@ -1,18 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Validate VDTEST with two live VxD waits, optionally leaving the first held."""
-import argparse
-import json
-from pathlib import Path
 import re
 
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
-
-
-# One page less the header and the two sentinels.
-STACK_ROOM = 4096 - 192 - 2 * 64
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 
 def kernel_trace(body, children):
@@ -65,7 +55,7 @@ def check(text, mode, lost=False):
     # unload or guest exit after HELD invalidates the observation.
     tail = "\nVD HELD\n" if lost else "\nVD DONE\n"
     if mode == "rw" and not lost:
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     require(body.endswith(tail), mode + " completion or exit")
     trace = body[:-len(tail)]
     events = ("OIYODW1G1!OIYODW2G2!Z1 term=1Z2 term=1 wait1=258 code=77 wait2=258 code=78"
@@ -82,26 +72,20 @@ def check(text, mode, lost=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     parser.add_argument("--lost", action="store_true", help="require the held first child and no guest exit")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode, args.lost)
+    with failures("VD"):
+        result = check(read_log(args.log), args.mode, args.lost)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se", args.lost)
+            ref = check(read_reference(args), "se", args.lost)
             # Compare every event. The lost interval is the only variable field.
             actual, expected = (r["traces"][0].split(" ms=")[0] for r in (result, ref))
             require(actual == expected, "SE event order mismatch")
             result["reference"] = dict(traces=ref["traces"], exact_order_match=True, differences=[])
             if args.lost:
                 result["reference"]["ms"] = ref["ms"]
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VD FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-/* The checksums ROTPRB logs on Windows 98 SE (tools/rotprb/mkref.py) */
+/* The checksums ROTPRB logs on Windows 98 SE (tools/fontprb/mkref.py) */
 static const DWORD se[] = {
     0xbfb18b8c, 0x6494e157, 0x14fa1441, 0x89ef93b3, 0x66056a2d, 0xbfb18b8c, 0x6494e157, 0x7c422dfa,
     0xd13cbad5, 0xd463b866, 0xbfb18b8c, 0xb9288645, 0x6e5bd0f7, 0x8ce0d697, 0x5aa6b9e2, 0xba1f3f33,

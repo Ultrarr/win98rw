@@ -7,34 +7,11 @@
  * /T the output also goes to the QEMU debug console (port E9h).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "NLSTEST"
+#include "lib/say.h"
 
-static int testmode;
-static HANDLE out;
-
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 static int wsame(const WCHAR *a, const WCHAR *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void fail(int n, const char *what)
-{
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
-    say("NLSTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
 
 /* "Пуск" in UTF-16, code page 1251 and code page 866 */
 static const WCHAR w_pusk[] = { 0x41F, 0x443, 0x441, 0x43A, 0 };
@@ -43,10 +20,7 @@ static const char o_pusk[] = "\x8F\xE3\xE1\xAA";
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
+    testmode = has(GetCommandLineA(), 't');
 
     /* code pages from the registry */
     CHECK(1, GetACP() == 1251 && GetOEMCP() == 866, "code pages 1251/866");

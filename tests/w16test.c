@@ -21,6 +21,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <prsht.h>
+#include "lib/guest.h"
 
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -75,7 +76,7 @@ static HDDEDATA CALLBACK dde_cb(UINT type, UINT fmt, HCONV conv, HSZ s1, HSZ s2,
     return NULL;
 }
 
-static void pump(DWORD ms)
+static void pump_for(DWORD ms)
 {
     MSG m;
     MsgWaitForMultipleObjects(0, NULL, FALSE, ms, QS_ALLINPUT);
@@ -97,8 +98,7 @@ static void say(const char *s)
     for (const char *q = s; *q && nsaid < (int)sizeof said; q++)
         said[nsaid++] = *q;
     if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+        debug_out(s);
 }
 
 static void hex(u32 v)
@@ -1812,7 +1812,7 @@ void __stdcall start(void)
     /* its client half: a request, a poke and an execute by messages, then
      * the same through DDEML */
     while (dde_execs < 2 && GetTickCount() - t0 < 30000 && code == STILL_ACTIVE) {
-        pump(50);
+        pump_for(50);
         GetExitCodeProcess(pi.hProcess, &code);
     }
     if (dde_execs != 2 || dde_pokes != 2 || dde_reqs != 2 || dde_bad)
@@ -1823,7 +1823,7 @@ void __stdcall start(void)
     HSZ hraw = DdeCreateStringHandleA(dde_inst, "W16Raw", CP_WINANSI);
     HCONV cv = NULL;
     while (!cv && GetTickCount() - t0 < 40000) {
-        pump(100);
+        pump_for(100);
         cv = DdeConnect(dde_inst, h16, ht, NULL);
     }
     if (!cv)
@@ -1844,7 +1844,7 @@ void __stdcall start(void)
         fail(112, "an execute to the 16-bit window that answers WM_DDE_* itself", DdeGetLastError(dde_inst));
     DdeDisconnect(cv);
     while (GetTickCount() - t0 < 60000) {
-        pump(50);
+        pump_for(50);
         GetExitCodeProcess(pi.hProcess, &code);
         if (code != STILL_ACTIVE)
             break;

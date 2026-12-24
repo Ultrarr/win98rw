@@ -1,20 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Validate one LIFEVXD boot and report differences from an independent SE boot."""
-import argparse
-import json
-from pathlib import Path
 import re
+
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 
 LOAD = (r"(?<=O)le: LIFEVXD\.VXD: 1 objects, [0-9]+ fixups, DDB at (?P<base>[0-9a-f]{8})\n"
         r"le:   object 1 at (?P=base), (?P<size>[1-9][0-9]*) bytes, flags 2047\n"
         r"vxdldr: LIFEVXD  \(LIFEVXD\) loaded, id 0\n")
 UNLOAD = r"(?<=U)vxdldr: LIFEVXD  unloaded\n"
-
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
 
 
 def strip_record(pattern, text, why):
@@ -67,7 +61,7 @@ def kernel_trace(line, row, why, retry_unload):
     match = re.search(record, line)
     require(match, why + " missing or incorrect kernel counters")
     depth = int(match[1])
-    require(depth < 4096 - 320, why + " stack depth")
+    require(depth < STACK_ROOM, why + " stack depth")
     row.update(irq=irq, immediate=immediate, process=process, close=close,
                pages=[pages, pages], depth=depth)
     return line[:match.start()] + line[match.end():]
@@ -127,7 +121,7 @@ def check(text, mode, preemptible=False, residency=False, retry_unload=False):
             mode + " missing or duplicate start")
     tail = "VL DONE\n"
     if mode == "rw":
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     require(body.endswith(tail), mode + " completion or exit")
     chunks = re.split(r"(?m)(?=^VL r=)", start + body[:-len(tail)])[1:]
     require(len(chunks) == 7, mode + " missing or duplicate rounds")
@@ -137,10 +131,7 @@ def check(text, mode, preemptible=False, residency=False, retry_unload=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     parser.add_argument("--preemptible", action="store_true",
                         help="require a high-priority handoff inside Signal_Semaphore")
     parser.add_argument("--residency", action="store_true",
@@ -148,20 +139,17 @@ def main(argv=None):
     parser.add_argument("--retry-unload", action="store_true",
                         help="require the rw variant that retries the refused unload")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode, args.preemptible,
+    with failures("VL"):
+        result = check(read_log(args.log), args.mode, args.preemptible,
                        args.residency, args.retry_unload)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se", residency=args.residency)
+            ref = check(read_reference(args), "se", residency=args.residency)
             differences = [dict(round=i, observed=a, reference=b)
                            for i, (a, b) in enumerate(zip(result["traces"], ref["traces"]), 1)
                            if a != b]
             result["reference"] = dict(traces=ref["traces"], exact_order_match=not differences,
                                        differences=differences)
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VL FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

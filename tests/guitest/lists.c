@@ -4,48 +4,26 @@
  * LISTTEST.EXE (ALONE) is only this, for Windows 98 too; it prints
  * every text. */
 #include "guitest.h"
+#include "words.h"
 #ifndef ALONE
 #include "lists-se.h"
 #endif
 
-static char out[4096];
-
-static void put(const char *s)
-{
-    if (len(out) + len(s) + 2 < (int)sizeof out) {
-        lstrcatA(out, s);
-        lstrcatA(out, " ");
-    }
-}
-
-static void num(const char *name, long v)
+static void number(const char *name, long v)
 {
     char b[64];
     wsprintfA(b, "%s=%ld", name, v);
     put(b);
 }
 
-static int bad;
 static void is(int n, const char *name)
 {
-    int l = len(out);
-    if (l)
-        out[l - 1] = 0;                 /* the space after the last word */
 #ifdef ALONE
-    note(name);
-    note(out);
-    (void)n;
+    line_is(n, name, NULL);
 #else
     static int k;
-    if (!same(out, wants_se[k])) {
-        bad = n;
-        note(name);
-        note(out);
-        note(wants_se[k]);
-    }
-    k++;
+    line_is(n, name, wants_se[k++]);
 #endif
-    out[0] = 0;
 }
 
 /* ---------------------------------------------------------------- the parent */
@@ -150,7 +128,7 @@ static HWND list(DWORD style, int cx, int cy) { return make("LISTBOX", 0, LBS_NO
 static HWND combo(DWORD style, int cy) { return make("COMBOBOX", 0, style, 100, cy, 2); }
 
 static LRESULT s(UINT m, WPARAM wp, LPARAM lp) { return SendMessageA(box, m, wp, lp); }
-static void r(const char *name, UINT m, WPARAM wp, LPARAM lp) { num(name, SendMessageA(box, m, wp, lp)); }
+static void r(const char *name, UINT m, WPARAM wp, LPARAM lp) { number(name, SendMessageA(box, m, wp, lp)); }
 
 /* "c0" "c1"...: n items */
 static void fill(UINT add, int n)
@@ -264,13 +242,13 @@ static void mice(int k)
     click("both4", 5, 68, MK_CONTROL | MK_SHIFT); st();
     click("ctrl4", 5, 68, MK_CONTROL); st();
     put("drag"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 4)); st();
-    num("cap", GetCapture() == box);
+    number("cap", GetCapture() == box);
     s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(5, 36)); st();
     s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(5, 20)); st();
     s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(5, 90)); st();
     s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(300, 20)); st();
     s(WM_LBUTTONUP, 0, MAKELPARAM(5, 20)); st();
-    num("cap", GetCapture() == box);
+    number("cap", GetCapture() == box);
     put("dbl"); s(WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(5, 20)); put("/"); s(WM_LBUTTONUP, 0, MAKELPARAM(5, 20)); st();
     put("far"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 4)); s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(5, 300)); st();
     s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(5, 301)); st(); s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(5, -50)); st();
@@ -278,7 +256,7 @@ static void mice(int k)
     put("dbl"); s(WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(5, 52)); put("/"); s(WM_LBUTTONUP, 0, MAKELPARAM(5, 52)); st();
     put("lost"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 36)); ReleaseCapture(); st();
     s(WM_LBUTTONUP, 0, MAKELPARAM(5, 36)); st();
-    put("focus"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 20)); SetFocus(dad); num("cap", GetCapture() == box); st();
+    put("focus"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 20)); SetFocus(dad); number("cap", GetCapture() == box); st();
     s(WM_LBUTTONUP, 0, MAKELPARAM(5, 20));
     is(11, modes[k].name);
     end();
@@ -329,7 +307,7 @@ static void keys(int k)
     hold(VK_SHIFT, 1); key("shift-f8", VK_F8); hold(VK_SHIFT, 0); key("down", VK_DOWN); st(); key("space", VK_SPACE); st(); key("down", VK_DOWN); st();
     hold(VK_SHIFT, 1); key("shift-f8", VK_F8); hold(VK_SHIFT, 0); key("down", VK_DOWN); st();
     chr('f'); st(); chr('f'); st(); chr('A'); st(); chr('~'); st(); chr('1'); st();
-    num("code", s(WM_GETDLGCODE, 0, 0));
+    number("code", s(WM_GETDLGCODE, 0, 0));
     is(11, modes[k].name);
     end();
 }
@@ -365,7 +343,7 @@ static void wants(void)
             key("down", VK_DOWN); st();
             chr('g'); st();
             key("return", VK_RETURN); st();
-            num("code", s(WM_GETDLGCODE, 0, 0));
+            number("code", s(WM_GETDLGCODE, 0, 0));
             is(14, o ? "wants keys, owner-drawn" : "wants keys");
             end();
         }
@@ -439,7 +417,7 @@ static void deletes(void)
 }
 
 static void at(int x, int y) { char b[32]; wsprintfA(b, "at(%d,%d)=%lX", x, y, s(LB_ITEMFROMPOINT, 0, MAKELPARAM(x, y))); put(b); }
-static void item(int i) { RECT q = { 7, 7, 7, 7 }; num("rect", s(LB_GETITEMRECT, (WPARAM)i, (LPARAM)&q)); rects("", &q); }
+static void item(int i) { RECT q = { 7, 7, 7, 7 }; number("rect", s(LB_GETITEMRECT, (WPARAM)i, (LPARAM)&q)); rects("", &q); }
 
 /* where the list scrolls to, and its bars */
 static void scrolls(void)
@@ -572,7 +550,7 @@ static void heights(void)
     for (int k = 0; k < 6; k++) {
         on = 1;
         list(t[k].style, 100, 90);
-        r("height", LB_GETITEMHEIGHT, 0, 0); place("w", box); num("style", GetWindowLongA(box, GWL_STYLE) & 0xFFFF);
+        r("height", LB_GETITEMHEIGHT, 0, 0); place("w", box); number("style", GetWindowLongA(box, GWL_STYLE) & 0xFFFF);
         LPARAM a = t[k].style & LBS_HASSTRINGS || !k-3 ? (LPARAM)"one" : 5, b = a == 5 ? 2 : (LPARAM)"two", c = a == 5 ? 9 : (LPARAM)"six";
         if (k == 3) { a = (LPARAM)"one"; b = (LPARAM)"two"; c = (LPARAM)"six"; }
         r("add", LB_ADDSTRING, 0, a); r("add", LB_ADDSTRING, 0, b); r("add", LB_ADDSTRING, 0, c);
@@ -728,7 +706,7 @@ static void finds(void)
     char b[80];
     list(LBS_SORT, 100, 80);
     for (int i = 0; i < 18; i++)
-        num("", s(LB_ADDSTRING, 0, (LPARAM)w[i]));
+        number("", s(LB_ADDSTRING, 0, (LPARAM)w[i]));
     for (int i = 0; i < 18; i++) {
         s(LB_GETTEXT, (WPARAM)i, (LPARAM)b);
         put(b); put("|");
@@ -745,8 +723,8 @@ static void finds(void)
     end();
     list(0, 100, 80);
     r("extent", LB_SETHORIZONTALEXTENT, 300, 0); bar(SB_HORZ); r("extent", LB_GETHORIZONTALEXTENT, 0, 0); place("w", box);
-    r("storage", LB_INITSTORAGE, 100, 5000); r("storage", LB_INITSTORAGE, 0, 0); num("locale", s(LB_GETLOCALE, 0, 0) == (long)GetUserDefaultLCID());
-    num("locale", s(LB_SETLOCALE, 0x409, 0) == (long)GetUserDefaultLCID()); r("locale", LB_GETLOCALE, 0, 0); r("locale", LB_SETLOCALE, 0x7777, 0);
+    r("storage", LB_INITSTORAGE, 100, 5000); r("storage", LB_INITSTORAGE, 0, 0); number("locale", s(LB_GETLOCALE, 0, 0) == (long)GetUserDefaultLCID());
+    number("locale", s(LB_SETLOCALE, 0x409, 0) == (long)GetUserDefaultLCID()); r("locale", LB_GETLOCALE, 0, 0); r("locale", LB_SETLOCALE, 0x7777, 0);
     is(24, "no horizontal bar");
     end();
     list(WS_HSCROLL | WS_VSCROLL, 100, 80);
@@ -775,13 +753,13 @@ static void windows(void)
         SetWindowPos(box, NULL, 0, 0, 100, 75, SWP_NOMOVE | SWP_NOZORDER); place("", box);
         s(WM_SETFONT, (WPARAM)GetStockObject(ANSI_VAR_FONT), 0); place("", box); r("h", LB_GETITEMHEIGHT, 0, 0);
         SetWindowPos(box, NULL, 0, 0, 100, 75, SWP_NOMOVE | SWP_NOZORDER); place("", box);
-        num("style", GetWindowLongA(box, GWL_STYLE) >> 16); num("ex", GetWindowLongA(box, GWL_EXSTYLE));
+        number("style", GetWindowLongA(box, GWL_STYLE) >> 16); number("ex", GetWindowLongA(box, GWL_EXSTYLE));
         r("text", WM_GETTEXTLENGTH, 0, 0);
         end();
     }
     is(25, "sizes");
-    put("bits"); num("", GetClassLongA(make("LISTBOX", 0, 0, 50, 50, 1), GCL_STYLE)); num("", GetClassLongA(box, GCL_CBWNDEXTRA)); end();
-    num("", GetClassLongA(make("COMBOBOX", 0, 0, 50, 50, 1), GCL_STYLE)); num("", GetClassLongA(box, GCL_CBWNDEXTRA)); end();
+    put("bits"); number("", GetClassLongA(make("LISTBOX", 0, 0, 50, 50, 1), GCL_STYLE)); number("", GetClassLongA(box, GCL_CBWNDEXTRA)); end();
+    number("", GetClassLongA(make("COMBOBOX", 0, 0, 50, 50, 1), GCL_STYLE)); number("", GetClassLongA(box, GCL_CBWNDEXTRA)); end();
     is(25, "class");
 }
 
@@ -799,8 +777,8 @@ static void parts(void)
         c_edit = i.hwndItem;
         rects("item", &i.rcItem);
         rects("button", &i.rcButton);
-        num("state", (long)i.stateButton);
-        num("own", i.hwndItem == box ? 1 : !i.hwndItem ? 0 : i.hwndItem == i.hwndList ? 2 : IsWindow(i.hwndItem) ? 3 : 4);
+        number("state", (long)i.stateButton);
+        number("own", i.hwndItem == box ? 1 : !i.hwndItem ? 0 : i.hwndItem == i.hwndList ? 2 : IsWindow(i.hwndItem) ? 3 : 4);
         if (!IsWindow(c_edit)) c_edit = NULL;
     }
 }
@@ -816,8 +794,8 @@ static void window(const char *name, HWND h)
         return;
     GetClassNameA(h, b, sizeof b);
     put(b);
-    num("extra", GetClassLongA(h, GCL_CBWNDEXTRA)); num("class", GetClassLongA(h, GCL_STYLE));
-    num("top", FindWindowExA(NULL, NULL, b, NULL) == h);
+    number("extra", GetClassLongA(h, GCL_CBWNDEXTRA)); number("class", GetClassLongA(h, GCL_STYLE));
+    number("top", FindWindowExA(NULL, NULL, b, NULL) == h);
 }
 static void cst(void)
 {
@@ -838,7 +816,7 @@ static void combo_windows(void)
 {
     for (int k = 0; k < 3; k++) {
         combo(kinds[k].style, 100);
-        place("w", box); num("style", GetWindowLongA(box, GWL_STYLE)); num("ex", GetWindowLongA(box, GWL_EXSTYLE));
+        place("w", box); number("style", GetWindowLongA(box, GWL_STYLE)); number("ex", GetWindowLongA(box, GWL_EXSTYLE));
         parts(); window("edit", c_edit); window("list", c_list);
         RECT q;
         s(CB_GETDROPPEDCONTROLRECT, 0, (LPARAM)&q); MapWindowPoints(NULL, dad, (POINT *)&q, 2); rects("dropped", &q);
@@ -850,14 +828,14 @@ static void combo_windows(void)
         r("h", CB_GETITEMHEIGHT, (WPARAM)-1, 0); r("h", CB_GETITEMHEIGHT, 0, 0);
         SetWindowPos(box, NULL, 0, 0, 150, 60, SWP_NOMOVE | SWP_NOZORDER); place("w", box); if (c_edit && c_edit != box) place("edit", c_edit); place("list", c_list);
         s(CB_GETDROPPEDCONTROLRECT, 0, (LPARAM)&q); MapWindowPoints(NULL, dad, (POINT *)&q, 2); rects("dropped", &q);
-        fill(CB_ADDSTRING, 3); r("show", CB_SHOWDROPDOWN, TRUE, 0); window("list", c_list); num("visible", IsWindowVisible(c_list));
+        fill(CB_ADDSTRING, 3); r("show", CB_SHOWDROPDOWN, TRUE, 0); window("list", c_list); number("visible", IsWindowVisible(c_list));
         r("show", CB_SHOWDROPDOWN, FALSE, 0); fill(CB_ADDSTRING, 30); s(CB_SHOWDROPDOWN, TRUE, 0); window("list", c_list);
         SCROLLINFO si = { sizeof si, SIF_ALL, 0, 0, 0, 0, 0 };
-        GetScrollInfo(c_list, SB_VERT, &si); num("max", si.nMax); num("page", (long)si.nPage);
+        GetScrollInfo(c_list, SB_VERT, &si); number("max", si.nMax); number("page", (long)si.nPage);
         s(CB_SHOWDROPDOWN, FALSE, 0); r("width", CB_SETDROPPEDWIDTH, 222, 0); s(CB_SHOWDROPDOWN, TRUE, 0); place("list", c_list);
         r("setw", CB_SETITEMHEIGHT, 0, 11); place("list", c_list);
         s(CB_SHOWDROPDOWN, FALSE, 0);
-        r("code", WM_GETDLGCODE, 0, 0); if (c_edit && c_edit != box) num("code", SendMessageA(c_edit, WM_GETDLGCODE, 0, 0));
+        r("code", WM_GETDLGCODE, 0, 0); if (c_edit && c_edit != box) number("code", SendMessageA(c_edit, WM_GETDLGCODE, 0, 0));
         is(58, kinds[k].name);
         end();
     }
@@ -897,21 +875,21 @@ static void combo_mice(int k)
     on = 1;
     cst();
     HWND e = c_edit;
-    put("button"); num("", s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(92, 10))); cst();
-    num("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : GetCapture() ? 3 : 0);
-    put("/"); num("", s(WM_LBUTTONUP, 0, MAKELPARAM(92, 10))); cst();
-    num("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : GetCapture() ? 3 : 0);
-    put("move"); SendMessageA(c_list, WM_MOUSEMOVE, 0, MAKELPARAM(5, 20)); cst(); num("lb", SendMessageA(c_list, LB_GETCURSEL, 0, 0));
+    put("button"); number("", s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(92, 10))); cst();
+    number("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : GetCapture() ? 3 : 0);
+    put("/"); number("", s(WM_LBUTTONUP, 0, MAKELPARAM(92, 10))); cst();
+    number("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : GetCapture() ? 3 : 0);
+    put("move"); SendMessageA(c_list, WM_MOUSEMOVE, 0, MAKELPARAM(5, 20)); cst(); number("lb", SendMessageA(c_list, LB_GETCURSEL, 0, 0));
     put("press"); SendMessageA(c_list, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 20)); cst();
     put("/"); SendMessageA(c_list, WM_LBUTTONUP, 0, MAKELPARAM(5, 20)); cst();
-    num("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : GetCapture() ? 3 : 0);
+    number("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : GetCapture() ? 3 : 0);
     put("again"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(92, 10)); s(WM_LBUTTONUP, 0, MAKELPARAM(92, 10)); cst();
     put("same"); SendMessageA(c_list, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, 20)); SendMessageA(c_list, WM_LBUTTONUP, 0, MAKELPARAM(5, 20)); cst();
     put("again"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(92, 10)); s(WM_LBUTTONUP, 0, MAKELPARAM(92, 10)); cst();
     put("outside"); SendMessageA(c_list, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(5, -90)); put("/"); SendMessageA(c_list, WM_LBUTTONUP, 0, MAKELPARAM(5, -90)); cst();
     s(CB_SHOWDROPDOWN, FALSE, 0); cst();
     put("drag"); s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(92, 10)); s(WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(20, 60)); cst();
-    num("lb", SendMessageA(c_list, LB_GETCURSEL, 0, 0)); num("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : 0);
+    number("lb", SendMessageA(c_list, LB_GETCURSEL, 0, 0)); number("cap", GetCapture() == box ? 1 : GetCapture() == c_list ? 2 : 0);
     if (GetCapture() == c_list) SendMessageA(c_list, WM_LBUTTONUP, 0, MAKELPARAM(20, 40));
     else s(WM_LBUTTONUP, 0, MAKELPARAM(20, 60));
     cst();
@@ -954,7 +932,7 @@ static void combo_keys(int k)
         SetFocus(box); cst();
         ckey("down", VK_DOWN); ckey("down", VK_DOWN); ckey("up", VK_UP); ckey("up", VK_UP); ckey("right", VK_RIGHT); ckey("left", VK_LEFT);
         ckey("next", VK_NEXT); ckey("prior", VK_PRIOR); ckey("end", VK_END); ckey("home", VK_HOME); ckey("return", VK_RETURN); ckey("escape", VK_ESCAPE);
-        ckey("f4", VK_F4); num("code", SendMessageA(GetFocus(), WM_GETDLGCODE, 0, 0)); ckey("down", VK_DOWN); ckey("next", VK_NEXT); ckey("return", VK_RETURN);
+        ckey("f4", VK_F4); number("code", SendMessageA(GetFocus(), WM_GETDLGCODE, 0, 0)); ckey("down", VK_DOWN); ckey("next", VK_NEXT); ckey("return", VK_RETURN);
         s(CB_SHOWDROPDOWN, FALSE, 0);
         ckey("f4", VK_F4); ckey("down", VK_DOWN); ckey("escape", VK_ESCAPE);
         s(CB_SHOWDROPDOWN, FALSE, 0);
@@ -993,7 +971,7 @@ static void combo_messages(int k)
     r("data", CB_SETITEMDATA, 0, 5); r("data", CB_GETITEMDATA, 0, 0); r("data", CB_GETITEMDATA, 99, 0); r("data", CB_SETITEMDATA, 99, 5);
     r("top", CB_SETTOPINDEX, 1, 0); r("top", CB_GETTOPINDEX, 0, 0); r("top", CB_SETTOPINDEX, 99, 0);
     r("limit", CB_LIMITTEXT, 5, 0); r("storage", CB_INITSTORAGE, 10, 100); r("extent", CB_SETHORIZONTALEXTENT, 200, 0); r("extent", CB_GETHORIZONTALEXTENT, 0, 0);
-    num("locale", s(CB_GETLOCALE, 0, 0) == (long)GetUserDefaultLCID()); r("locale", CB_SETLOCALE, 0x7777, 0); r("width", CB_SETDROPPEDWIDTH, 50, 0);
+    number("locale", s(CB_GETLOCALE, 0, 0) == (long)GetUserDefaultLCID()); r("locale", CB_SETLOCALE, 0x7777, 0); r("width", CB_SETDROPPEDWIDTH, 50, 0);
     r("h", CB_SETITEMHEIGHT, (WPARAM)-1, 0); r("h", CB_SETITEMHEIGHT, 0, 0); r("h", CB_SETITEMHEIGHT, 0, 300); r("h", CB_SETITEMHEIGHT, (WPARAM)-1, 300); r("h", CB_GETITEMHEIGHT, 0, 0);
     r("del", CB_DELETESTRING, 0, 0); cst(); r("del", CB_DELETESTRING, 99, 0); r("cur", CB_SETCURSEL, 1, 0); r("del", CB_DELETESTRING, 2, 0); cst();
     r("count", CB_GETCOUNT, 0, 0); r("reset", CB_RESETCONTENT, 0, 0); cst(); r("gettext", WM_GETTEXT, 2, (LPARAM)b); r("gettext", WM_GETTEXTLENGTH, 0, 0);
@@ -1017,7 +995,7 @@ static void combo_rest(void)
         for (int i = 0; i < 4; i++) {
             put("hover");
             s(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(92, 10)); s(WM_LBUTTONUP, 0, MAKELPARAM(92, 10));
-            num("top", SendMessageA(c_list, LB_GETTOPINDEX, 0, 0));
+            number("top", SendMessageA(c_list, LB_GETTOPINDEX, 0, 0));
             SendMessageA(c_list, WM_MOUSEMOVE, 0, MAKELPARAM(5, 40)); cst();
             if (i == 0) { put("hide"); s(CB_SHOWDROPDOWN, FALSE, 0); }
             if (i == 1) { put("f4"); SendMessageA(GetFocus(), WM_KEYDOWN, VK_F4, 1); }
@@ -1025,8 +1003,8 @@ static void combo_rest(void)
             if (i == 3) { put("dad"); SetFocus(dad); }
             cst();
         }
-        SetFocus(box); s(CB_SETCURSEL, 7, 0); s(CB_SHOWDROPDOWN, TRUE, 0); num("top", SendMessageA(c_list, LB_GETTOPINDEX, 0, 0));
-        s(CB_SHOWDROPDOWN, FALSE, 0); s(CB_SETCURSEL, 3, 0); cst(); s(CB_SHOWDROPDOWN, TRUE, 0); num("top", SendMessageA(c_list, LB_GETTOPINDEX, 0, 0));
+        SetFocus(box); s(CB_SETCURSEL, 7, 0); s(CB_SHOWDROPDOWN, TRUE, 0); number("top", SendMessageA(c_list, LB_GETTOPINDEX, 0, 0));
+        s(CB_SHOWDROPDOWN, FALSE, 0); s(CB_SETCURSEL, 3, 0); cst(); s(CB_SHOWDROPDOWN, TRUE, 0); number("top", SendMessageA(c_list, LB_GETTOPINDEX, 0, 0));
         s(CB_SETCURSEL, 5, 0); cst();
         s(CB_SHOWDROPDOWN, FALSE, 0);
         is(59, kinds[k].name);
@@ -1116,7 +1094,7 @@ static void ranges(void)
             char b[16];
             SendMessageA(h, LB_SETSEL, k > 1, -1);
             wsprintfA(b, "%d,%d", t[i][0], t[i][1]);
-            num(b, (long)SendMessageA(h, LB_SELITEMRANGEEX, (WPARAM)t[i][0], t[i][1]));
+            number(b, (long)SendMessageA(h, LB_SELITEMRANGEEX, (WPARAM)t[i][0], t[i][1]));
             for (int j = 0; j < 12; j++)
                 b[j] = SendMessageA(h, LB_GETSEL, (WPARAM)j, 0) > 0 ? '#' : '.';
             b[12] = 0;
@@ -1165,27 +1143,7 @@ void test_lists(void)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-int len(const char *a) { return lstrlenA(a); }
-int same(const char *a, const char *b) { return !lstrcmpA(a, b); }
-void note(const char *what) { say("LISTTEST: "); say(what); say("\r\n"); }
-void fail(int n, const char *what) { (void)n; say("LISTTEST: differs: "); say(what); say("\r\n"); }
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
-void WINAPI start(void)
-{
-    test_lists();
-    note("done");
-    ExitProcess(0);
-}
+#define ALONE_GOES_ON
+#include "alone.h"
+ALONE_MAIN("LISTTEST", test_lists())
 #endif

@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Validate VOTEST: caller state after a wait and page faults in parked calls."""
-import argparse
-import json
-from pathlib import Path
 import re
 
-# One page less the header and the two sentinels.
-STACK_ROOM = 4096 - 192 - 2 * 64
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, report, require
+
 MODES = {"rw": range(5), "control": range(1), "se": range(1, 2)}
 
 # What the guest and the driver print, in order. {ok N} is a call that
@@ -32,11 +29,6 @@ TRACE = {
 }
 DRIVERS = {0: ["OWNRVXD"], 1: ["OWNRVXD", "OWNRVXB"], 2: ["OWNRVXD"], 3: ["OWNRVXD"], 4: ["OWNRVXD"]}
 FAULTS = {0: 2, 1: 0, 2: 3, 3: 1, 4: 0}     # exceptions given to a client
-
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
 
 
 def expected(item, mode):
@@ -110,7 +102,7 @@ def check(text, mode):
             mode + " guest failure or mixed tests")
     tail = "VO DONE\n"
     if mode != "se":
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     require(body.endswith(tail), mode + " completion or exit")
     chunks = re.split(r"(?m)^VO r=(\d)\n", start + body[:-len(tail)])[1:]
     require([int(n) for n in chunks[::2]] == list(rounds), mode + " missing or duplicate rounds")
@@ -118,22 +110,17 @@ def check(text, mode):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=list(MODES))
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log",
-                        help="compare round 1 with a boot of se/VOTEST.EXE on Windows 98 SE")
+    parser = arguments(__doc__, MODES,
+                       reference="compare round 1 with a boot of se/VOTEST.EXE on Windows 98 SE")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode)
+    with failures("VO"):
+        result = check(read_log(args.log), args.mode)
         if args.reference:
             require(args.mode == "rw", "only rw has a reference")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se")
+            ref = check(read_log(args.reference), "se")
             require(result["rounds"][1]["trace"] == ref["rounds"][0]["trace"], "SE event order mismatch")
             result["reference"] = "exact order match"
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VO FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

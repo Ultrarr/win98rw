@@ -5,8 +5,8 @@
  * SENDTEST.EXE (ALONE) is only these, for Windows 98 too, where
  * GUITEST does not load. */
 #include "guitest.h"
+#include "busy.h"
 
-static volatile LONG spun, stop;
 static char seq[400];
 static int nseq;
 static HWND win_a, win_b, win_t;
@@ -17,24 +17,6 @@ static void put(char c)
     if (nseq < (int)sizeof seq - 1)
         seq[nseq++] = c;
     seq[nseq] = 0;
-}
-
-/* two that want the CPU: one computes (the diagnostic kernel that switches
- * at every send would wait a quantum of it each time), one wakes every millisecond */
-static DWORD WINAPI spinner(void *arg)
-{
-    (void)arg;
-    while (!stop)
-        if (!(++spun & 0xFFF))
-            Sleep(0);
-    return 0;
-}
-static DWORD WINAPI waker(void *arg)
-{
-    (void)arg;
-    while (!stop)
-        Sleep(1);
-    return 0;
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -208,31 +190,6 @@ void test_sends(void)
 }
 
 #ifdef ALONE
-static void say(const char *a, const char *b)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-    if (b)
-        say(b, NULL);
-}
-int same(const char *a, const char *b) { return !lstrcmpA(a, b); }
-void note(const char *what) { say("SENDTEST: ", what); say("\r\n", NULL); }
-void fail(int n, const char *what)
-{
-    say("SENDTEST: FAIL: ", what);
-    say("\r\n", NULL);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-void WINAPI start(void)
-{
-    test_sends();
-    note("PASS");
-    ExitProcess(0);
-}
+#include "alone.h"
+ALONE_MAIN("SENDTEST", test_sends())
 #endif

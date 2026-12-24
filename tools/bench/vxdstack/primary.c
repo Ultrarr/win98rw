@@ -1,52 +1,19 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * VCTEST.EXE, standalone CreateProcess primary-thread handle probe.
  * The first hThread stays open across a second child launch. */
-#include <windows.h>
+#define TAG "VC"
+#include "lab.h"
 
 enum { LIMIT = 6500, FIRST = 37, SECOND = 58 };
 static char child_arg[] = " /PRIMARY1";
 static char ready_name[] = "VCPREADY1";
 static char gate_name[] = "VCPGATE1";
 
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD value)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (!ok) {
-        field("VC FAIL line=", line);
-        note("\r\n");
-        ExitProcess(1);
-    }
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
-
 static void select_child(DWORD n)
 {
     child_arg[sizeof child_arg - 2] = '0' + n;
     ready_name[sizeof ready_name - 2] = '0' + n;
     gate_name[sizeof gate_name - 2] = '0' + n;
-}
-
-static HANDLE new_event(const char *name)
-{
-    HANDLE h = CreateEventA(NULL, TRUE, FALSE, name);
-    REQUIRE(h && GetLastError() != ERROR_ALREADY_EXISTS);
-    return h;
 }
 
 /* Confirm the reported TID against the live child, without assuming any

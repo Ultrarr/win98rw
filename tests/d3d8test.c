@@ -17,92 +17,14 @@
 #define INITGUID
 #include <windows.h>
 #include <d3d8.h>
-
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
-
-static int on_w98rw, test_mode;
-static HANDLE logf = INVALID_HANDLE_VALUE;
-static HWND win;
-
-static void out(const char *s)
-{
-    if (on_w98rw)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    }
-}
-
-static char summary[2048];
-static int summary_len;
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "D3D8TEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-    if (b[10] == 's' || b[10] == 'F' || b[10] == 'P') {
-        int n = lstrlenA(b);
-        if (summary_len + n < (int)sizeof summary) {
-            memcpy(summary + summary_len, b, (size_t)n);
-            summary_len += n;
-        }
-    }
-}
-
+#define TEST "D3D8TEST"
+#define TEST_SCREEN
 static IDirect3DDevice8 *gdev;
+#define TEST_CLEANUP if (gdev) IDirect3DDevice8_Release(gdev)
+#include "lib/test.h"
+#include "lib/d3d.h"
 
-static void finish(int code)
-{
-    if (gdev) {
-        IDirect3DDevice8_Release(gdev);     /* gives the desktop back */
-        gdev = NULL;
-    }
-    if (on_w98rw && summary_len) {
-        DWORD w;
-        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), summary, (DWORD)summary_len, &w, NULL);
-    }
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-#define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __LINE__, #call, hr_, want); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
-}
-
-static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
-{
-    fail_at(n, line, "%s returned %x, want %x", what, (unsigned)got, (unsigned)want);
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
-}
-
-static int iabs(int v) { return v < 0 ? -v : v; }
+static HWND win;
 
 /* ------------------------------------------------------------- matrices */
 
@@ -110,18 +32,6 @@ static void mat_id(D3DMATRIX *m)
 {
     memset(m, 0, sizeof *m);
     m->_11 = m->_22 = m->_33 = m->_44 = 1;
-}
-
-/* the projection of all tests: 90 degrees vertical, 4:3, near 1, far 100 */
-static void mat_proj(D3DMATRIX *m)
-{
-    memset(m, 0, sizeof *m);
-    float q = 100.0f / 99.0f;
-    m->_11 = 0.75f;
-    m->_22 = 1.0f;
-    m->_33 = q;
-    m->_34 = 1.0f;
-    m->_43 = -q;
 }
 
 /* ----------------------------------------------------------- the device */
@@ -158,12 +68,6 @@ static DWORD px(int x, int y)
     return c;
 }
 
-static int near_col(DWORD a, DWORD b, int tol)
-{
-    return iabs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)) <= tol &&
-           iabs((int)(a >> 8 & 255) - (int)(b >> 8 & 255)) <= tol && iabs((int)(a & 255) - (int)(b & 255)) <= tol;
-}
-
 #define PX(x, y, want, tol) do { DWORD c_ = px(x, y); CHECK(near_col(c_, want, tol), "pixel %d,%d is %x, want %x", x, y, (unsigned)c_, (unsigned)(want)); } while (0)
 
 static void clear(DWORD c)
@@ -179,7 +83,6 @@ static void scene(int begin)
         HR(IDirect3DDevice8_EndScene(dev), D3D_OK);
 }
 
-struct tlv { float x, y, z, rhw; DWORD c; };
 #define TLV_FVF (D3DFVF_XYZRHW | D3DFVF_DIFFUSE)
 struct cv { float x, y, z; DWORD c; };
 #define CV_FVF (D3DFVF_XYZ | D3DFVF_DIFFUSE)
@@ -187,13 +90,6 @@ struct nv { float x, y, z, nx, ny, nz; };
 #define NV_FVF (D3DFVF_XYZ | D3DFVF_NORMAL)
 struct tv { float x, y, z; DWORD c; float u, v; };
 #define TV_FVF (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1)
-
-static void tl_quad(struct tlv *v, float x0, float y0, float x1, float y1, float z, DWORD c)
-{
-    struct tlv q[6] = { { x0, y0, z, 1, c }, { x1, y0, z, 1, c }, { x0, y1, z, 1, c },
-                        { x1, y0, z, 1, c }, { x1, y1, z, 1, c }, { x0, y1, z, 1, c } };
-    memcpy(v, q, sizeof q);
-}
 
 /* ------------------------------------------------------ adapter checks */
 
@@ -922,13 +818,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefW
 
 void __stdcall start(void)
 {
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
-    const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
-    if (!on_w98rw)
-        logf = CreateFileA("D3D8TEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    test_start();
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;

@@ -29,32 +29,12 @@
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "SWAPTEST"
+#include "lib/test.h"
 
 typedef unsigned int u32;
 
-static int check_no, child;
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "SWAPTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no + (child ? 50 : 0), __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no + (child ? 50 : 0)); } } while (0)
+static int child;
 
 #define BLOCK (1u << 20)
 #define MAX_BLOCKS 512
@@ -249,13 +229,10 @@ static DWORD run_child(void)
 
 void __stdcall start(void)
 {
-    int usb = 0;
-    for (const char *c = GetCommandLineA(); *c; c++) {
-        if (c[0] == '/' && (c[1] | 0x20) == 'c')
-            child = 1;
-        if (c[0] == '/' && (c[1] | 0x20) == 'u')
-            usb = 1;
-    }
+    int usb = has(GetCommandLineA(), 'u');
+    child = has(GetCommandLineA(), 'c');
+    if (child)
+        check_no = 50;                  /* its failures are apart from the first program's */
     struct info i0;
     mem_info(&i0);
     if (usb) {

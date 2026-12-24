@@ -7,6 +7,8 @@
  * of long ones, threads and a program end inside them, and a source faults
  * or comes from the disk. Run through PROBE=CALLGAP scripts/wndgap.sh. */
 #include <windows.h>
+#define GAP "CALLGAP"
+#include "gap.h"
 
 /* KERNEL32's own, not the compiler's */
 #undef RtlMoveMemory
@@ -15,86 +17,6 @@ __declspec(dllimport) void WINAPI RtlMoveMemory(void *, const void *, SIZE_T);
 __declspec(dllimport) void WINAPI RtlZeroMemory(void *, SIZE_T);
 
 #define N (1024 * 1024)
-
-struct shared { volatile DWORD ready, stop, active, seen, rounds, gap, last; };
-static struct shared *s;
-static volatile DWORD quit, ticks, late;
-
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
-
-static void check(int ok, const char *what)
-{
-    if (!ok) {
-        char line[240];
-        wsprintfA(line, "CALLGAP FAIL %s error=%lu\r\n", what, GetLastError());
-        emit(line);
-        ExitProcess(1);
-    }
-}
-
-static DWORD since(DWORD now, DWORD last) { return (LONG)(now - last) > 0 ? now - last : 0; }
-
-static void peer(void)
-{
-    s->ready = 1;
-    while (!s->stop) {
-        if (!s->active) {
-            Sleep(1);
-            continue;
-        }
-        DWORD now = GetTickCount();
-        if (!s->active)
-            continue;
-        DWORD gap = since(now, s->last);
-        if (gap > s->gap)
-            s->gap = gap;
-        s->last = now;
-        ++s->rounds;
-        s->seen = 1;
-    }
-}
-
-static DWORD WINAPI ticker(void *arg)
-{
-    (void)arg;
-    while (!quit) {
-        DWORD t = GetTickCount();
-        Sleep(10);
-        DWORD dt = since(GetTickCount(), t);
-        if (dt > 10 && dt - 10 > late)
-            late = dt - 10;
-        ++ticks;
-    }
-    return 0;
-}
-
-static DWORD begin(void)
-{
-    s->seen = 0;
-    s->last = GetTickCount();
-    s->active = 1;
-    while (!s->seen)
-        Sleep(1);
-    s->rounds = s->gap = 0;
-    ticks = late = 0;
-    return s->last = GetTickCount();
-}
-
-static void end(const char *label, DWORD start)
-{
-    DWORD now = GetTickCount();
-    s->active = 0;
-    DWORD tail = since(now, s->last), gap = s->gap, count = s->rounds;
-    Sleep(20);                  /* the ticker reports its last wake */
-    char line[160];
-    wsprintfA(line, "CALLGAP %s ms=%lu gap_ms=%lu late_ms=%lu ticks=%lu peer=%lu\r\n", label,
-              since(now, start), tail > gap ? tail : gap, late, ticks, count);
-    emit(line);
-}
 
 /* text of bytes that code page 1252 and UTF-16 hold alike, and its UTF-8 */
 static BYTE *a, *b;
@@ -402,7 +324,7 @@ static void result(const char *what, DWORD x, DWORD y)
     char line[160];
     check(!wrong, what);
     wsprintfA(line, "CALLGAP %s ok %lu %lu\r\n", what, x, y);
-    emit(line);
+    debug_out(line);
 }
 
 static void interleave(void)
@@ -540,7 +462,7 @@ static void alone(const char *label, DWORD t)
 {
     char line[80];
     wsprintfA(line, "CALLGAP alone %s ms=%lu\r\n", label, since(GetTickCount(), t));
-    emit(line);
+    debug_out(line);
 }
 
 /* the calls' own time, nobody else running */
@@ -632,16 +554,10 @@ static void measure(void)
 
 void WINAPI start(void)
 {
-    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "CallGap");
-    s = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 4096) : NULL;
-    check(s != NULL, "view");
-    if (lstrcmpiA(GetCommandLineA(), "CALLGAP.EXE peer") == 0) {
-        peer();
-        ExitProcess(0);
-    }
+    gap_init();
     if (lstrcmpiA(GetCommandLineA(), "CALLGAP.EXE busy") == 0)
         busy();
-    emit("CALLGAP start\r\n");
+    debug_out("CALLGAP start\r\n");
     a = VirtualAlloc(NULL, N, MEM_COMMIT, PAGE_READWRITE);
     b = VirtualAlloc(NULL, 2 * N, MEM_COMMIT, PAGE_READWRITE);
     w = VirtualAlloc(NULL, 2 * N, MEM_COMMIT, PAGE_READWRITE);
@@ -649,25 +565,13 @@ void WINAPI start(void)
     fill();
     RtlZeroMemory(b, 2 * N);
     RtlZeroMemory(w, 2 * N);
-    HMODULE mm = LoadLibraryA("WINMM.DLL");
-    FARPROC period = mm ? GetProcAddress(mm, "timeBeginPeriod") : NULL;
-    check(period != NULL, "WINMM");
-    ((UINT (WINAPI *)(UINT))period)(1);
     Sleep(2000);                /* the desktop has settled */
     cost();
-    STARTUPINFOA si = { .cb = sizeof si };
-    PROCESS_INFORMATION pi;
-    char cmd[] = "CALLGAP.EXE peer";
-    check(CreateProcessA("C:\\CALLGAP.EXE", cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "peer");
-    while (!s->ready)
-        Sleep(1);
-    HANDLE tick = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
-    check(tick && SetThreadPriority(tick, THREAD_PRIORITY_TIME_CRITICAL), "ticker");
+    gap_start();
     measure();
     from_file();
     interleave();
-    s->stop = quit = 1;
-    WaitForSingleObject(pi.hProcess, 5000);
-    emit("CALLGAP done\r\n");
+    gap_stop();
+    debug_out("CALLGAP done\r\n");
     ExitProcess(0);
 }

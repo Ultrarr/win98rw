@@ -21,31 +21,11 @@
  * sends the result line to the QEMU debug console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#define TEST "FSTEST"
+#include "lib/crt.h"
 
-static int testmode;
 static char dir[MAX_PATH];          /* where FSLOCK.COM is: this program's directory */
-
-static void dbgcon(const char *s)
-{
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void fail(int n, const char *what, long got)
-{
-    char b[200];
-    snprintf(b, sizeof b, "FSTEST: FAIL %d: %s (got %ld, error %lu)\r\n", n, what, got, GetLastError());
-    fputs(b, stdout);
-    dbgcon(b);
-    exit(n);
-}
-
-#define CHECK(n, cond, what, got) do { if (!(cond)) fail(n, what, (long)(got)); } while (0)
 
 static unsigned char pat(DWORD i) { return (unsigned char)(i * 7 + (i >> 9) * 13 + 1); }
 

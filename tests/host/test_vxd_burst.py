@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Driver and kernel traces for the one-page BURSTVXD lab."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr
 import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "burst_check.py"))
+checker = load("burst_check")
 check, main = checker["check"], checker["main"]
 
 
@@ -100,12 +98,10 @@ class VxdBurst(unittest.TestCase):
     def test_reference_cli(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot(True).encode("ascii"))
-            se.write_bytes(boot(False).encode("ascii"))
+            save(rw, boot(True))
+            save(se, boot(False))
             args = ["rw", str(rw), "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args + ["--exact-order"])
-            ref = json.loads(out.getvalue())["reference"]
+            ref = printed(main, args + ["--exact-order"])["reference"]
             self.assertTrue(ref["exact_order_match"])
             self.assertEqual(ref["differences"], [])
             with self.assertRaisesRegex(SystemExit, "different boot"):
@@ -117,14 +113,12 @@ class VxdBurst(unittest.TestCase):
     def test_reference_permutations(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot(True).encode("ascii"))
+            save(rw, boot(True))
             args = ["rw", str(rw), "--reference", str(se)]
             orders = ["213", "231", "321", "231"]
             observed = boot(False, orders)
-            se.write_bytes(observed.encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            ref = json.loads(out.getvalue())["reference"]
+            save(se, observed)
+            ref = printed(main, args)["reference"]
             self.assertEqual(ref["orders"], orders)
             self.assertFalse(ref["exact_order_match"])
             self.assertEqual(ref["differences"], [
@@ -134,7 +128,7 @@ class VxdBurst(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "differ from SE"):
                 main(args + ["--exact-order"])
             for field in ("mask=5", "first=258", "wait=258", "victim=0"):
-                se.write_bytes(observed.replace(field, "bad").encode("ascii"))
+                save(se, observed.replace(field, "bad"))
                 with self.subTest(field=field), self.assertRaisesRegex(SystemExit, "VB FAIL se round 3"):
                     main(args)
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

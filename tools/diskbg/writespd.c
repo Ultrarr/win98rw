@@ -10,6 +10,7 @@
  * ten sixteenths of the memory and keeps it, writes 5 MB, and draws into a
  * bitmap that is not in memory any more, alone and next to a busy thread. */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define PICTURE 288000              /* 400x240 pixels of 24 bits */
 #define PICTURES 18
@@ -19,20 +20,11 @@ static BYTE data[1024 * 1024 + 4096], back[65536];
 static char text[8192];
 static DWORD used, loops_ms;
 
-void *memset(void *p, int c, size_t n)
-{
-    void *d = p;
-    __asm__ volatile ("cld; rep stosb" : "+D"(d), "+c"(n) : "a"(c) : "memory");
-    return p;
-}
-
 static void emit(const char *p)
 {
-    for (; *p; ++p) {
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-        if (used < sizeof text - 1)
-            text[used++] = *p;
-    }
+    debug_out(p);
+    while (*p && used < sizeof text - 1)
+        text[used++] = *p++;
 }
 
 static void check(int ok, const char *what)

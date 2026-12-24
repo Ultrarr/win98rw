@@ -11,33 +11,8 @@
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
-
-static int check_no;
-static HANDLE plog = INVALID_HANDLE_VALUE;   /* DIOCTEST /P's log */
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-    if (plog != INVALID_HANDLE_VALUE)
-        WriteFile(plog, s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "DIOCTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d, error %d)", check_no, __LINE__, (int)GetLastError()); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
+#define TEST "DIOCTEST"
+#include "lib/test.h"
 
 static int same(const char *a, const char *b, int n)
 {
@@ -66,7 +41,7 @@ static HANDLE open_vxd(const char *name, DWORD flags)
  * program or in C:\. */
 static void probe_ddraw(void)
 {
-    plog = CreateFileA("C:\\DIOCTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    test_log = CreateFileA("C:\\DIOCTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     HANDLE h = open_vxd("\\\\.\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
     if (h == INVALID_HANDLE_VALUE)
         h = open_vxd("\\\\.\\C:\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);

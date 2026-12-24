@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 struct ev { DWORD code, flags, npar, i0, i1, esp, eip, here, low; };
 struct map { DWORD at, size, state, prot; };
@@ -24,32 +25,7 @@ struct seen {
     struct map m[2][NMAP];              /* the stack before and after the first overflow */
 };
 static struct seen *sh;
-static int which, no_file, go_on, nest;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (!no_file) {
-        HANDLE f = CreateFileA("C:\\STKPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
-        if (f != INVALID_HANDLE_VALUE) {
-            DWORD n;
-            SetFilePointer(f, 0, NULL, FILE_END);
-            WriteFile(f, s, (DWORD)lstrlenA(s), &n, NULL);
-            WriteFile(f, "\r\n", 2, &n, NULL);
-            CloseHandle(f);
-        }
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
+static int which, go_on, nest;
 
 /* uses up the stack, about 300 bytes at a time */
 static int __attribute__((noinline)) dive(volatile int *up)
@@ -303,11 +279,11 @@ static int run(int n)
 void __stdcall start(void)
 {
     int only = 0, ok = 1;
+    if (!has(GetCommandLineA(), 't'))
+        log_open("STKPROBE", OPEN_ALWAYS);
     for (const char *c = GetCommandLineA(); *c; c++)
         if (*c == '/') {
-            if (c[1] == 'T')
-                no_file = 1;
-            else if (c[1] == 'O')
+            if (c[1] == 'O')
                 only = c[2];
             else if (c[1] >= 'A' && c[1] < 'A' + CASES)
                 which = c[1];

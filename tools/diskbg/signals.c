@@ -8,6 +8,7 @@
  * a thread that computes after each signal, several waiting threads (who is
  * first), waits with a time. Run through PROBE=SIGNALS scripts/wndgap.sh. */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define ROUNDS 12
 #define NQ 4                            /* threads of the order cases */
@@ -32,16 +33,11 @@ static CRITICAL_SECTION cs;
 static volatile LONG owns;              /* the busy thread's turn to hold the mutex or section */
 static DWORD unit;                      /* loops of a ms */
 
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
 static void fail(const char *what)
 {
     char line[120];
     wsprintfA(line, "SIGNALS FAIL %s error=%lu\r\n", what, GetLastError());
-    emit(line);
+    debug_out(line);
     ExitProcess(1);
 }
 static LONGLONG now(void) { LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart; }
@@ -200,7 +196,7 @@ static void one(LONG k, int prio, const char *where, DWORD burn)
     if (lost == ROUNDS) least = 0;
     wsprintfA(line, "SIGNALS %s prio=%d %s burn=%lu avg=%ld min=%ld max=%ld before=%ld lost=%ld busy_gap=%ld\r\n", kinds[k], prio, where, burn,
               lost < ROUNDS ? sum / (ROUNDS - lost) : -1, least, most, s->before, lost, gap);
-    emit(line);
+    debug_out(line);
 }
 
 /* who is first of several that wait for one object */
@@ -247,7 +243,7 @@ static void orders(const char *name, int kind, const int *prio)
     order[qn] = 0;
     wsprintfA(line, "SIGNALS order %s prio=%d,%d,%d,%d order=%s by_return=%ld next_to_busy=%ld\r\n", name, prio[0], prio[1], prio[2], prio[3],
               (char *)order, at_once, n);
-    emit(line);
+    debug_out(line);
     for (int i = 0; i < NQ; i++) CloseHandle(t[i]);
     CloseHandle(qobj);
 }
@@ -277,7 +273,7 @@ static void share(DWORD every, DWORD burn)
     LONG d = tenths(n - t);
     wsprintfA(line, "SIGNALS share every=%lu burn=%lu busy=%lu waiter=%ld signals=%ld runs=%ld\r\n", every, burn,
               mine * 100 / (DWORD)d, (s->woke - was) * (LONG)burn * 1000 / d, sent, s->woke - was);
-    emit(line);
+    debug_out(line);
     Sleep(50);
 }
 
@@ -318,7 +314,7 @@ static void contend(int kind, int prio)
     WaitForSingleObject(t, 3000);
     CloseHandle(t);
     wsprintfA(line, "SIGNALS lock %s prio=%d laps=%ld,%ld hands=%ld\r\n", kind ? "CriticalSection" : "Mutex", prio, x, y, h);
-    emit(line);
+    debug_out(line);
 }
 
 /* how soon a new thread begins */
@@ -346,7 +342,7 @@ static void create(void)
         CloseHandle(h);
     }
     wsprintfA(line, "SIGNALS CreateThread avg=%ld max=%ld before=%ld\r\n", sum / ROUNDS, most, before);
-    emit(line);
+    debug_out(line);
 }
 
 /* many messages in a row to a thread that waits for them */
@@ -367,7 +363,7 @@ static void flood(DWORD tid)
     LONG d = tenths(now() - t), n = s->woke - was;
     while (s->woke - was < 300 && now() - t < 1193182 * 2) loops(unit / 10);
     wsprintfA(line, "SIGNALS flood posts=300 time=%ld handled_by_then=%ld all_after=%ld lost=%ld\r\n", d, n, tenths(now() - t), 300 - (s->woke - was));
-    emit(line);
+    debug_out(line);
 }
 
 static BOOL objects(void)
@@ -400,7 +396,7 @@ void WINAPI start(void)
         waiter(NULL);
         ExitProcess(0);
     }
-    emit("SIGNALS start\r\n");
+    debug_out("SIGNALS start\r\n");
     ((UINT (WINAPI *)(UINT))period)(1);
     MSG m;
     for (DWORD t = GetTickCount(); GetTickCount() - t < 2000; Sleep(10))
@@ -464,6 +460,6 @@ void WINAPI start(void)
     next_kind(EVENT);
     s->quit = 1;
     SetEvent(ev);
-    emit("SIGNALS done\r\n");
+    debug_out("SIGNALS done\r\n");
     ExitProcess(0);
 }
