@@ -4030,6 +4030,39 @@ The kernel takes one page more. A boot issued the same ATA commands
 apart from one more read of the larger kernel file. boot_ms varied from 3.3 to
 6.7 s on both and shows no difference.
 
+### H02b drive caches behind USB and IFSMgr
+
+What a drive keeps in its own cache, 2026-12-23, QEMU 8.2.2, ordinary builds of
+main `c07c962` and of [#678](https://github.com/Ultrarr/win98rw/pull/678).
+
+- **Windows 98 SE** (QuickInstall micro, `ESDI_506.PDR`, commands traced with
+  `ide_bus_exec_cmd`, one run): FlushFileBuffers, closing a written file, a write with
+  FILE_FLAG_WRITE_THROUGH and the shutdown sent no FLUSH CACHE. It has no
+  USB mass storage driver of its own.
+- **Faults.** With `PARTS="usb usbfsd"` of [diskfault.sh](testing/win32.md#disk-faults) main
+  reported success for a failed drive flush on both routes. The change reports
+  an error and the next flush succeeds. All six parts passed, the two
+  through IFSMgr also with SE's DISKTSD and VOLTRACK.
+  [volswap.sh](cleanroom/fatfsd.md#removable-disks) passed with the own file system, the
+  FSD and SE's VFAT.
+- **Mounted again.** A trial kernel mounted the fixed D: again every 300 ms
+  during `PARTS=fsd`. With the FSD of main FAULTCHK ended with error 31 and lost a
+  file. With the change it passed and the volume stayed the same.
+
+Times on an emulated USB stick (UHCI, plain 486, 20 MiB), in ms, three rounds
+in each of two boots. QEMU's stick answers at once, so this is the cost of the command only:
+
+| | main | Command after every close | Now |
+|---|---:|---:|---:|
+| 100 files of 4 KiB, removable | 1599–1648 | 1815–1871 | 1587–1647 |
+| 5 MiB and a flush, removable | 4387–4438 | 4388–4415 | 4397–4436 |
+| 5 MiB and a flush, fixed | 4395–4409 | 4393–4430 | 4396–4407 |
+| Commands in all three rounds, removable | 0 | 303 | 6 |
+
+IDE is as before: in two pairs of [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed), taken with
+the second variant, flushes differed by at most 11 ms of about 800, in either direction. No real USB
+drive was measured.
+
 ### H02b flush in the background
 
 `FlushFileBuffers` wrote everything inside the kernel, so nobody else ran until the
@@ -5173,12 +5206,80 @@ change, three runs each, Windows 98 SE one run on the same virtual drive.
 - **Cached.** The [bench](#results) with -icount: writing 256 KiB in 4 KiB calls 9.78 and 10.36 ms (+6%, Windows 98 10.68),
   a small file 921 and 936 µs (+1.7%), reading 7.69 and 7.77 ms, the rest within 0.3%. That is the look at the FAT before each write.
   The kernel takes 4 KB more.
-- **What is left.** The first sound since the start loads the driver DLLs for the card. With 8 MiB a write of 1 MiB
+- **What was left**, [since done](#the-pauses-left-after-internal-reads). The first sound since the start loads the driver DLLs for the card. With 8 MiB a write of 1 MiB
   in one call and the copy go past the cache, 32 KiB at a time, and one of three runs had a gap of 182 ms, as main had one of 255. The first
   window of FM.EXE. Calls that the system DLLs make for each other do not wait.
 - **Files.** The [host test](testing/win32.md#pauses-while-dlls-load) of the FAT code runs 6000 random writes, truncations and deletions and requires that nothing
   changes during the look, that the operation then reads no FAT or directory sector, and that both copies of
   the FAT agree. [diskfault.sh](testing/win32.md#disk-faults) and [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) passed. Not run: a physical drive.
+
+### The pauses left after internal reads
+
+The same probe on main `a4627b7` and on the change ([#676](https://github.com/Ultrarr/win98rw/pull/676)), three runs each, three machines at a time.
+[All samples](bench/remaining-pauses.json). Longest gap of the busy peer, median (worst), ms.
+
+| | Main, 20 MiB | Now | Main, 8 MiB | Now |
+|---|---:|---:|---:|---:|
+| PlaySound, the first since the start | 103 (105) | 8 (9) | 151 (153) | 17 (17) |
+| FM.EXE's first window (SE 24) | 69 (69) | 20 (22) | | |
+| A program's start | 17 (17) | 5 (6) | | |
+| 6 MiB in 64 KiB calls | 9 (9) | 7 (11) | 268 (278) | 3 (3) |
+| 6 MiB in 1 MiB calls | 9 (11) | 9 (22) | 3 (5) | 3 (6) |
+| The same over a file that is there | 10 (22) | 11 (12) | 3 (4) | 29 (30) |
+| CopyFile, 2 MiB | 19 (21) | 19 (20) | 93 (95) | 100 (132) |
+
+- **The first sound.** WINMM looked for the sound card with one driver DLL after the other, all inside one call. Their files are now
+  read while others run, and others run between two cards.
+- **The first window.** CreateProcess read the program's headers, and USER32 the outlines of the title's letters. Liberation's Cyrillic
+  letters are composites of Latin ones, whose outlines were not asked for ahead. After main was merged (#668 to #674) the pause was back at 51 to
+  57 ms in nine runs: USER32 had grown, and one function of the title's painting was now alone on a page that nobody had used. The first
+  window with a caption therefore brings in that code itself (`frame_ahead`). Six runs of the merged build: 15 to 19 ms.
+- **Big writes with 8 MiB.** It was not the write. The program's `VirtualAlloc` for its data made the swap file and waited until the disk cache had written
+  out the memory it had borrowed. Which row shows it depends on which allocation comes at the wrong time: 1 MiB calls in the
+  table above, 64 KiB here. Both now happen [in the background](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others).
+- **The work takes as long.** 6 MiB in 64 KiB calls: 1941 and 1860 ms, with 8 MiB 7682 and 7497. The first sound takes 11 ms more, with 8 MiB 46,
+  next to a busy peer, which now runs during it. The time to make the swap file moved from the first write to the row before it.
+- **Cached.** The [bench](#results) with -icount: writing 256 KiB 10.32 and 10.31 ms, reading 7.77 and 7.75, a small file 937.5 and 936.8 µs.
+  A program's start and end takes 6.17 ms instead of 5.90 (+4.7%, SE 23.7), FM.EXE 49.8 instead of 48.4 (+2.9%, SE 55.2): that is the look ahead.
+- [Explicit flushes](testing/win32.md#pauses-while-files-are-flushed) take as long as before. With [all memory in use](testing/win32.md#writing-files) (`WRITESPD tight`, five runs) the medians
+  of the gaps while lines are drawn are 235 and 239 ms. Two runs of the change had 332 and 583, main's worst was 264. The cache has nothing borrowed
+  then, so the new waits do not apply. Why these two were longer was not looked for.
+- **What is left.**
+  - A swap file that grows does so in one piece, at least 8 MiB at a time. So does a heap that grows inside a small `HeapAlloc`
+    while the cache has borrowed memory. To wait there, the allocation would have to be undone half way.
+  - With 8 MiB a copy still goes past the cache, 32 KiB at a time. A write over an existing file may read the FAT again after
+    the swap file has pushed it out of the cache (29 ms). The cache would have to be larger than this memory allows.
+  - When the PC speaker driver ends, the clock may step forward by 0.2 to 0.4 s. Every program sees that as a gap, though none was
+    stopped: main has it too. The probe stops the sound and waits 200 ms before it copies.
+- [diskfault.sh](testing/win32.md#disk-faults) and [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) passed with 20 and 8 MiB. Not run: a physical drive.
+
+### First starts: PATH, fonts and CDs
+
+What was left of [H03](plan/win32.md#disk-and-loader-waits). `STARTS=1` [loadgap.sh](testing/win32.md#pauses-while-dlls-load) on main `5b0bfa6` and the
+change ([#683](https://github.com/Ultrarr/win98rw/pull/683)), three runs each, and three of Windows 98 SE on the same virtual drives: QEMU 8.2.2, plain 486, 20 MiB,
+disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samples](bench/first-starts.json). Median, ms; the longest gap of a busy peer and the time the call took.
+
+| | Gap, main | Gap, now | Gap, SE | Time, main | Time, now | Time, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| CreateProcess of a program in PATH's last folder | 36 | 4 | 17 | 36 | 39 | 383 |
+| First text in Courier New Bold | 182 | 3 | 12 | 190 | 157 | 641 |
+| First text in Times New Roman | 177 | 5 | 10 | 188 | 164 | 825 |
+| A DLL of 200 KB from the CD | 1013 | 17 | 19 | 1023 | 182 | 343 |
+| Another at the same base, relocated | 1137 | 3 | 24 | 1148 | 280 | 507 |
+| A program with its own DLL from the CD | 1012 | 5 | 18 | 1404 | 292 | 852 |
+| The same again | 1014 | 4 | 23 | 1404 | 14 | 111 |
+
+- **The causes.** The look ahead of CreateProcess left PATH out. Opening a font read its tables one after the other inside GDI32. The
+  loader's reads ahead were refused on every drive with an FSD, and its reads of a CD were not cached, so each piece cost a seek.
+- **The CD** is faster because a whole command's worth of blocks is read at a time and a second start finds them in the cache.
+- **8 MiB**, one run each: the same, except that a DLL of 200 KB is more than three quarters of the 256 KiB cache. The rest is read
+  the old way, one pause of 131 ms instead of 1003.
+- **The other rows** of the probe, first loads and starts from the disk and [the system's own reads](#reads-and-writes-inside-the-system), did not change beyond their spread.
+  Nor did the [bench](#results) with -icount: 486, one run each before #677 to #679 were merged, no row but the boot time and the idle load changed by more than 0.6%. The kernel takes 3 KB more.
+- **What is left.** The first text drawn into a monochrome bitmap may read a page of GDI32's code, 31 ms. Whether the disk cache
+  has it by chance depends on where the files lie. [Other FSD drives](plan/win32.md#disk-and-loader-waits) are not read ahead.
+- **Checks.** test-qemu.sh on the 486 build: main, sound, video and usb pass. In system `system-tests-pentium3-64m` fails GUITEST check
+  282 with the same sum as main `5b0bfa6`, the other 20 runs pass. [cdpage.sh](testing/win32.md#programs-on-a-cd) with changed, missing and unreadable discs passes. Not run: a physical drive.
 
 ### Programs on a CD
 
@@ -5639,6 +5740,24 @@ driver and free it when the call ends. Keep no spare stack.
 
 This leaves G10b closed in the lab. Production builds keep the
 synchronous wait. Physical 486 timing was not measured.
+
+### G10a after G10c and G10d
+
+On 23 December 2026 the G10a event probe ran again on the kernel of
+#672 with the change of #680 (QEMU 8.2.2, `-cpu 486`, 20 MiB, three fresh boots each):
+
+| Kernel | Order, peer | Order, contexts |
+|---|---|---|
+| Peer lab (`peer.py`) | WGPR 3/3 | WGPR 3/3 |
+| Ordinary build | WGTRP 3/3 | |
+
+W is the wait, G the gate callback, P the peer, R the return and T the
+fallback. The lab gives SE's order, the ordinary build the recorded one,
+and every run passed `peer_check.py`. The anchors of `queue.py` had
+drifted from `kernel/cpu.c` and were updated. QUEUEVXD (orders 123, 231
+and 312) and SCALEVXD (40 waiters on 8 and 20 MiB) then passed as in
+G10c. RACEVXD was not repeated: it needs the lab KERNEL32 of
+`queue_k32.py`, whose anchors are those of #544.
 
 ### G10c three waiters on one semaphore
 

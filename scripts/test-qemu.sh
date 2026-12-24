@@ -835,6 +835,54 @@ if want main || want serial; then
         syncrun "sync-$1" "$1" "$2"
     done
 fi
+# WININIT.EXE from FDCONFIG.SYS (docs/cleanroom/wininit.md): a small disk
+# whose WININIT.INI replaces, deletes and leaves files, started once; then
+# the files are looked at from outside. It ends itself after the message
+# about what could not be done has waited 10 s for a key.
+wininitrun() ( # name cpu ram
+    name=$1 cpu=$2 ram=$3 dir=$(mktemp -d "$logs/wininit.XXXXXX")
+    trap 'rm -rf "$dir"' EXIT
+    t="$dir/disk/T" img="$dir/disk.img" log="$logs/$1.log" ok=1
+    mkdir -p "$dir/disk/WINDOWS" "$t/DIR" "$t/GONE/SUB"
+    cp "$b/WININIT.EXE" "$b/W98RW.COM" "$b/W98RW.SYS" "$dir/disk/WINDOWS/"
+    cp "$b/DONE.COM" "$dir/disk/"
+    for f in A B C D E F G H I J K L; do echo "old $f" > "$t/$f.OLD"; echo "new $f" > "$t/$f.NEW"; done
+    echo x > "$t/DIR/KEEP.TXT"; echo x > "$t/GONE/RO.TXT"; echo x > "$t/GONE/SUB/Long file name.txt"
+    printf '%s\r\n' '; comment' '[other]' 'NUL=C:\T\L.OLD' '[ReName]' \
+        'C:\T\A.OLD=C:\T\A.NEW' 'NUL=C:\T\B.OLD' 'NUL=C:\T\B.NEW' 'nul=c:\t\none.txt' \
+        'C:\T\C.OLD=C:\T\MISSING.NEW' 'C:\T\DIR\D.TXT = C:\T\D.NEW' 'C:\T\E.OLD=C:\T\E.NEW' \
+        'NUL=C:\T\F.OLD' 'C:\T\F.OLD=C:\T\F.NEW' 'NUL=C:\T\DIR' 'DIRNUL=C:\T\GONE' \
+        'C:\T\NODIR\X.TXT=C:\T\G.NEW' 'C:\T\H.OLD=D:\H.NEW' ';NUL=C:\T\H.OLD' \
+        'NUL=C:\T\LongFileName.txt' '' 'NUL=C:\T\I.OLD' '[rename]' 'NUL=C:\T\J.OLD' > "$dir/disk/WINDOWS/WININIT.INI"
+    echo long > "$t/LongFileName.txt"
+    echo old > "$dir/disk/WINDOWS/WININIT.BAK"
+    printf 'FILES=20\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\WININIT.EXE\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P=C:\\AUTOEXEC.BAT\r\n' > "$dir/disk/FDCONFIG.SYS"
+    printf 'C:\\DONE\r\n' > "$dir/disk/AUTOEXEC.BAT"
+    source "$root/scripts/disk.sh"
+    mkdisk_from "$img" "$dir/disk" WININIT >/dev/null || exit 1
+    i="$img@@32256"
+    mattrib +r +h +s -i "$i" ::/T/E.OLD ::/T/GONE/RO.TXT
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$img,format=raw,if=ide" -boot c 2>/dev/null
+    rc=$?
+    [[ $rc -eq 1 ]] || { ok=0; echo "    qemu exit $rc"; }
+    is() { [[ $(mtype -i "$i" "::/$1" 2>/dev/null) == "$2" ]] || { ok=0; echo "    $1 is not '$2'"; }; }
+    gone() { for f; do mdir -b -i "$i" "::/$f" >/dev/null 2>&1 && { ok=0; echo "    $f is still there"; }; done; }
+    is T/A.OLD 'new A'; is T/C.OLD 'old C'; is T/DIR/D.TXT 'new D'; is T/E.OLD 'new E'; is T/F.OLD 'new F'
+    is T/G.NEW 'new G'; is T/H.OLD 'old H'; is T/J.OLD 'old J'; is T/L.OLD 'old L'; is T/DIR/KEEP.TXT x
+    is T/LongFileName.txt long
+    gone T/A.NEW T/B.OLD T/B.NEW T/D.NEW T/E.NEW T/F.NEW T/I.OLD T/GONE WINDOWS/WININIT.INI
+    mtype -i "$i" ::/WINDOWS/WININIT.BAK | cmp -s - "$dir/disk/WINDOWS/WININIT.INI" || { ok=0; echo "    WININIT.BAK is not the file"; }
+    (( ok ))
+)
+if want main || want wininit; then
+    if wininitrun "wininit-pentium3" pentium3 64; then
+        echo "PASS wininit-pentium3"; summary+="wininit 1/1  "
+    else
+        echo "FAIL wininit-pentium3"; fail=1; summary+="wininit 0/1  "
+    fi
+fi
 # A second FAT16 disk. C: must stay on kfs even when requested.
 fatfsd_run() (
     set -e

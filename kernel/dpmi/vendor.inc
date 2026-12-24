@@ -492,16 +492,25 @@ static void as_vendor_call(struct regs *r)
         /* ECX bytes are to be committed. If the disk cache has lent itself
          * the memory, a part of it comes back; if there is not enough even
          * then, a part of the swap file is made. ECX 1: call again for
-         * more, after others have run. */
-        u32 need = r->ecx / 4096 + KERNEL_SPARE;
+         * more, after others have run. With KIO_MAYWAIT others run while
+         * the disk takes what is in that memory; EBX (0 at first) counts
+         * the rounds: others may fill the cache as fast. */
+        u32 need = r->ecx / 4096 + KERNEL_SPARE, t0 = vtd_ms();
+        while (kio_ctx.kind == KIO_THREAD && r->ebx < MEM_ROOM_TRIES && need > mm_commit_frames() &&
+               bc_room(need - mm_commit_frames())) {
+            r->ebx++;
+            int w = kio_wait_write(r, vtd_ms() - t0 < 4);
+            if (w == KIO_SWITCHED)
+                return;
+            if (w == KIO_GO)
+                break;
+        }
+        int more = 0;
+        if (need > mm_commit_frames() && (!bc_borrowed() || bc_reclaim(1)) &&   /* else not now */
+            need > mm_commit_frames() && !(more = bc_borrowed() != 0) && (more = swap_prepare_part(r)) < 0)
+            return;                 /* r is someone else now */
         r->eax = 0;
-        r->ecx = 0;
-        if (need <= mm_commit_frames())
-            return;
-        if (bc_borrowed() && !bc_reclaim(1))
-            return;                 /* not now */
-        if (need > mm_commit_frames())
-            r->ecx = bc_borrowed() || swap_prepare_part();
+        r->ecx = (u32)more;
         return;
     }
     case W98RW_MEM_STATUS: {

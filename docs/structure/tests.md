@@ -49,6 +49,7 @@
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT; the rest of Windows 98's exports by name: finding files, spawn and `system`, number conversions, wide strings and streams, the C++ classes (`bad_cast`, `type_info`), `__unDName` |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, the calls on bytes against the ones on UTF-16, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
 | `TTTEST` | `tests/tttest.c` | TrueType fonts: mapping, metrics, Latin and Cyrillic text, bold and italic, outlines, enumeration, system text on and off ([NLS.md](../NLS.md#truetype)) |
+| WININIT | `scripts/test-qemu.sh`, `wininitrun` (`make test-wininit`) | [WININIT.INI](../cleanroom/wininit.md#tests): files replaced, deleted and left before the kernel starts |
 | SETUP | `tools/setup/`, `scripts/setuptest.py` (`make test-setup`) | [the setup medium](../SETUP.md#tests): installing from CD and USB on FAT16 and FAT32, over DOS and over win98rw, refused partitions, no room, a write error |
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
 | `DRVINST /T /F /A C:\PACK` | `tools/drvinst/`, `tests/drivers/pack/` | finding drivers in a pack for QEMU's PCI devices: the index made on the machine, the ranking, installing, a compressed (SZDD) file ([DRIVERPACK.md](../DRIVERPACK.md)) |
@@ -182,6 +183,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 |---|---|---|
 | `shortwrite` (host) | `tests/host/shortwrite.c`, `tests/host/shortwrite.py` | Failed extensions and overwrites, accepted bytes, size on last close, both FAT16 copies, a directory or FAT sector that cannot be read; random writes, truncations and fragmented chains on FAT16 and FAT32 |
 | `cachetest` (host) | `tests/host/cachetest.c` | Direct writes, held sectors, partial transfers, synchronous retry, delayed ATA completion, failed drive flushes, sectors held for a directory entry and pressure on two memory disks. Built again as `borrowtest` with a small cache: borrowed memory taken, given back and reclaimed, with failures and commits meanwhile |
+| `msdtest` (host) | `tests/host/msdtest.c` | `usbmsd.c` flushing USB disks that know SYNCHRONIZE CACHE, refuse it, break off, say nothing, report a reset, another medium or a medium error |
 | `vflattest`, `settingtest`, `banktest`, `walktest` (host) | `tests/host/` | VFlatD mappings, kernel settings, banked display memory, and GDI32's solid lines, in raster operations too, in memory and through a GD5429's windows |
 | `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, [device disable flags](../cleanroom/configmg.md#3-disabled-devices) and CREG files, the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
 | `make check-survey` | [test_drvsurvey.py](../../tests/host/test_drvsurvey.py) | [VxD service inventory](../DRIVERPACK-SURVEY.md#what-is-read) on synthetic and real kernel sources, including source lines for errors. No driver pack required. |

@@ -332,14 +332,15 @@ static int node_sync(struct fnode *f)
 }
 
 /* A removable disk may leave the drive at any time: what a finished
- * operation changed goes out at once. */
+ * operation changed goes out at once, and out of the drive's own cache a
+ * moment later (bc_usb_idle), so that many small files do not each wait. */
 static int rm_sync(u32 vi)
 {
     struct vol *v = &vols[vi];
     if (!v->rm || v->dead || v->none)
         return 0;
     int k = fat_flush_info(v);
-    return bc_flush((int)v->dev) || k ? E_GEN : 0;
+    return bc_write_out(v->dev) || k ? E_GEN : 0;
 }
 
 static void node_put(struct fnode *f)
@@ -415,6 +416,8 @@ void kfs_timer(void)
     kio_timer();
     ata_watch();
     bc_give_back();
+    bc_usb_idle();
+    swap_timer();
     if (bc_dirty_age() >= 1000) {
         sync_all();
         if (!bc_held() && !bc_pump())   /* in the background, by the disk's interrupt */
@@ -3494,6 +3497,17 @@ static int ifs_vendor(struct regs *r, u32 base)
         case 3: k = ifs_dir(a, 0, 1); break;
         case 4: k = ifs_dir(a, 1, 1); break;
         case 5: k = ifs_dir(a, 2, 1); if (k == E_FNF) k = E_PNF; break;
+        case 6: {
+            u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
+            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+                k = E_ACC;
+                break;
+            }
+            KIO_TRY(r, (miss = bc_misses, k = ifs_peek(a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return 1);
+            r->ecx = done;
+            r->edx = 2 | (bc_misses != miss);   /* 2: a CD */
+            break;
+        }
         default: k = 1;
         }
         break;
@@ -4166,7 +4180,8 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
         f->attr |= A_ARC;
         f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     }
-    flush_all();
+    if (n)                          /* a part's changes go in the background */
+        flush_all();
     if (k) {
         node_put(f);
         return k;
@@ -4206,6 +4221,50 @@ kept:
     *dev = v->dev;
     *vol = f->vol;
     return 0;
+}
+
+/* A probe (kio.c) of kfs_swapfile: the directory and the FAT, as far as
+ * the clusters the file has and those it gets are in it */
+void kfs_swapfile_ahead(const char *full, u32 bytes)
+{
+    static struct { u32 first, c, k; } at;  /* a probe goes on where the last one stopped */
+    struct target t;
+    struct dirent e;
+    struct dpos pos;
+    if (resolve(full, &t, 0) || !t.name)
+        return;
+    struct vol *v = t.v;
+    int there = !fat_lookup(v, t.dir, t.name, &e, &pos);
+    u32 cs = cshift(v), ncl = (bytes + (1u << cs) - 1) >> cs;
+    if (kio_missing.n)
+        return;
+    struct fnode *f = there ? node_find(t.vi, &pos) : NULL;
+    if (f && f->size < bytes) {
+        write_ahead(f, bytes - 1, 1);
+        return;
+    }
+    u32 c = there ? dent_clus(&e, v) : 0;
+    if (c < 2) {
+        fat_alloc_ahead(v, 0, ncl);
+        return;
+    }
+    if (at.first != c || at.k >= ncl) {
+        at.first = at.c = c;
+        at.k = 0;
+    }
+    while (at.k < ncl) {
+        c = fat_get(v, at.c);
+        if (kio_missing.n)
+            return;
+        at.k++;
+        if (c < 2 || fat_is_eoc(v, c)) {
+            fat_alloc_ahead(v, at.c, ncl - at.k);
+            break;
+        }
+        at.c = c;
+    }
+    if (!kio_missing.n)
+        at.first = 0;
 }
 
 /* the volume is the kernel's now (not locked by a DOS program) */
@@ -4400,6 +4459,26 @@ u64 disk_sectors(u32 dev)
 
 void isodisk_gone(u32 i) { bc_drop(DISK_CD0 + i); }
 
+int isodisk_held(u32 i, u32 s, u32 n, u8 *buf)
+{
+    for (u32 k = 0; k < n; k++) {
+        struct bcb *b = bc_find(DISK_CD0 + i, s + k);
+        if (!b)
+            return 0;
+        if (buf)
+            memcpy(buf + k * 512, b->data, 512);
+        bc_put(b);
+    }
+    return 1;
+}
+
+int isodisk_fetch(u32 i, u32 s, u32 more)
+{
+    struct bcb *b = bc_get(DISK_CD0 + i, s, more);
+    bc_put(b);
+    return b ? 0 : -1;
+}
+
 int cddisk_probe(u32 dev, u32 lba, u32 n) { return isodisk_probe(dev - DISK_CD0, lba, n) ? 0 : -1; }
 
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
@@ -4417,6 +4496,15 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     if (dev >= DISK_IOS0)
         return iosdisk_rw(dev, lba, n, buf, write);
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);
+}
+
+int disk_flush(u32 dev)
+{
+    if (dev < ATA_MAX)
+        return ata_flush(dev);
+    if (dev >= DISK_NONE)
+        return 0;
+    return dev >= DISK_IOS0 ? iosdisk_flush(dev) : usbmsd_flush(dev - DISK_USB0);
 }
 
 static int kfs_booted;              /* later disks are the kernel's file system's */

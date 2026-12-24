@@ -307,32 +307,67 @@ static u64 grow_limit(u64 room, u32 have)
 }
 
 /* The same a part at a time (32Ah): making the file takes 0.2 s on a 486
- * with an old disk, more on a big one, and nobody else runs meanwhile. 1:
- * call again for the next part. A part that fails is left to swap_prepare,
- * which tells. */
+ * with an old disk, more on a big one, and nobody else runs meanwhile. A
+ * caller that may wait (kio.c) lets the others run while the disk brings
+ * what a part reads, and at the end while it takes the FAT's changes; r's
+ * EBX counts those rounds. 1: call again for the next part, -1: r is
+ * someone else now. A part that fails is left to swap_prepare, which tells. */
 #define PART_MS 15                  /* our choice: of counting free clusters */
 #define PART_PAGES 1024             /* our choice: the file grows by 4 MiB */
 #define PARTS 1000                  /* programs that change the FAT all the time start the count again */
-int swap_prepare_part(void)
+#define PART_WAITS 64               /* our choice */
+int swap_prepare_part(struct regs *r)
 {
     static u32 parts;
     u32 drive = (u32)((path[0] | 0x20) - 'a');
     if (opened || failed || !want_pages || busy || ata_sync_busy() || !kfs_ata_drive(drive))
         return 0;
-    int more = 0;
-    busy = 1;
-    if (parts++ < PARTS && !(more = kfs_count_free(drive, PART_MS))) {
+    if (parts++ < PARTS) {
+        int more;
+        KIO_TRY(r, more = kfs_count_free(drive, PART_MS), return -1);
+        if (more)
+            return 1;
         u64 room;
-        u32 have, pages = file_pages(drive, &room, &have), d, v;
-        char sp[128];
-        if (pages >= 256 && have + PART_PAGES < pages &&
-            !lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 1))
-            more = !kfs_swapfile(sp, (have + PART_PAGES) * 4096, &d, &v, NULL, 0, NULL);
+        u32 have, d, v;
+        static char sp[128];
+        KIO_GATE(r, file_pages(drive, &room, &have), return -1);
+        u32 pages = file_pages(drive, &room, &have), size = have + PART_PAGES < pages ? have + PART_PAGES : pages;
+        if (pages >= 256 && have < pages) {
+            busy = 1;
+            more = !lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 1);
+            busy = 0;
+            if (more)
+                KIO_GATE(r, kfs_swapfile_ahead(sp, size * 4096), return -1);
+            busy = 1;
+            more = more && !kfs_swapfile(sp, size * 4096, &d, &v, NULL, 0, NULL);
+            busy = 0;
+            if (more)
+                return 1;
+        } else if (pages >= 256 && !lfn_kernel_short(path, sp, sizeof sp, 0, 0))
+            KIO_GATE(r, kfs_swapfile_ahead(sp, pages * 4096), return -1);
+        /* swap_open writes out what is changed and waits for it */
+        while (kio_ctx.kind == KIO_THREAD && bc_dirty_count() && r->ebx < PART_WAITS && bc_pump()) {
+            r->ebx++;
+            int w = kio_wait_write(r, 0);
+            if (w == KIO_SWITCHED)
+                return -1;
+            if (w == KIO_GO)
+                break;
+        }
     }
-    busy = 0;
-    if (!more)
-        swap_prepare();
-    return more;
+    swap_prepare();
+    return 0;
+}
+
+/* Every tick: KERNEL32 calls 32Ah for every block, however small, while
+ * the memory is nearly promised and the file is not made (sched_hint.lent) */
+#define SHORT_FRAMES 128u           /* our choice: 512 KiB */
+void swap_timer(void)
+{
+    if (want_pages && !failed && !opened && mm_commit_frames() < SHORT_FRAMES)
+        sched_hint.lent |= HINT_SHORT;
+    else
+        sched_hint.lent &= ~HINT_SHORT;
 }
 
 /* The pages the file may have in the end (GlobalMemoryStatus, 32Ch): its

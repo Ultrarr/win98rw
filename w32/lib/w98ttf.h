@@ -14,6 +14,10 @@
 #define W98TT_INDEX     8       /* code is a glyph index, not a character */
 #define W98TT_SYMBOL    16      /* a byte of the symbol character set (F000h + code) */
 
+/* The ppem of every call: pixels an em, and above them those across where
+ * they are others (0: the same) */
+#define W98TT_SIZE(ppem, xppem) ((ppem) | (xppem) << 16)
+
 /* a glyph as the monochrome rasterizer made it; bits stay valid until
  * the next call */
 struct w98tt_glyph {

@@ -459,8 +459,21 @@ int mm_fault(uptr lin, int user)
         else if (v & PTE_FILE)
             KIO_GATE(kio_ctx.r, fmap_probe(v >> 12, lin), return 1);
     }
-    /* few frames left: pages go to the swap file first (nothing happens
-     * without one) */
+    /* few frames left: the disk cache gives back what it borrowed, while
+     * others run if the thread may wait */
+    if (nfree <= SWAP_LOW && bc_borrowed() && kio_ctx.kind && kio_ctx.r) {
+        static u8 rounds;           /* others may fill the cache as fast */
+        while (nfree <= SWAP_LOW && rounds < 64 && bc_room(SWAP_LOW + 16)) {
+            rounds++;
+            int w = kio_wait_write(kio_ctx.r, 0);
+            if (w == KIO_SWITCHED)
+                return 1;
+            if (w == KIO_GO)
+                break;
+        }
+        rounds = 0;
+    }
+    /* then pages go to the swap file (nothing happens without one) */
     if (nfree <= SWAP_LOW && bc_borrowed())
         bc_reclaim(SWAP_LOW + 16);
     if (nfree <= SWAP_LOW)

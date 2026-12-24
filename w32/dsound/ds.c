@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "ds.h"
+#include "../lib/ahead.h"
 
 struct dscard card;
 struct sndapi snd;
@@ -42,9 +43,21 @@ int snd_load(void)
     snd.format = (void *)GetProcAddress(m, "W98RW_SndFormat");
     snd.unlock = (void *)GetProcAddress(m, "W98RW_SndUnlock");
     snd.lock = snd.unlock ? (void *)GetProcAddress(m, "W98RW_SndLock") : NULL;
+    snd.ahead = (void *)GetProcAddress(m, "W98RW_SndAhead");
     if (!snd.supports || !snd.name || !snd.close || !snd.played || !snd.ring || !snd.pause)
         snd.open = NULL;
     return snd.open != NULL;
+}
+
+/* First in a call that will look for the card, wait: made by the program's
+ * own code (DLL_WAITS), and nothing is held or changed yet */
+static void snd_ahead(int wait)
+{
+    if (!wait || card.devs)
+        return;
+    load_ahead(wait, "WINMM.DLL");
+    if (snd_load() && snd.ahead)
+        snd.ahead();
 }
 
 static void *zalloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
@@ -1311,6 +1324,7 @@ static int our_guid(LPCGUID g)
 
 static HRESULT WINAPI d_init(void *self, LPCGUID g)
 {
+    snd_ahead(DLL_WAITS());
     struct dsdev *d = DEV(self);
     if (d->inited)
         return DSERR_ALREADYINITIALIZED;
@@ -1380,16 +1394,19 @@ static HRESULT create(LPCGUID g, void **out, int is8)
 
 EXPORT HRESULT WINAPI DirectSoundCreate(LPCGUID g, LPDIRECTSOUND *out, LPUNKNOWN outer)
 {
+    snd_ahead(DLL_WAITS());
     return outer ? DSERR_NOAGGREGATION : create(g, (void **)out, 0);
 }
 
 EXPORT HRESULT WINAPI DirectSoundCreate8(LPCGUID g, LPDIRECTSOUND8 *out, LPUNKNOWN outer)
 {
+    snd_ahead(DLL_WAITS());
     return outer ? DSERR_NOAGGREGATION : create(g, (void **)out, 1);
 }
 
 EXPORT HRESULT WINAPI DirectSoundEnumerateA(LPDSENUMCALLBACKA cb, LPVOID ctx)
 {
+    snd_ahead(DLL_WAITS());
     if (!cb)
         return DSERR_INVALIDPARAM;
     if (!snd_load() || !snd.name())
@@ -1401,6 +1418,7 @@ EXPORT HRESULT WINAPI DirectSoundEnumerateA(LPDSENUMCALLBACKA cb, LPVOID ctx)
 
 EXPORT HRESULT WINAPI DirectSoundEnumerateW(LPDSENUMCALLBACKW cb, LPVOID ctx)
 {
+    snd_ahead(DLL_WAITS());
     if (!cb)
         return DSERR_INVALIDPARAM;
     if (!snd_load() || !snd.name())

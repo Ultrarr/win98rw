@@ -242,7 +242,7 @@ ramp](../directx/ddraw.md#gamma-control).
 
 ### Comparing pens with Windows 98
 
-`build/PENPROBE.EXE` (`make images`) draws 218 cases of styled and wide
+`build/PENPROBE.EXE` (`make images`) draws 277 cases of styled and wide
 pens on a 40×40 DIB section and logs a CRC per case, with `/A` the
 pictures as text, and what `ExtCreatePen`, `CreatePen` and `GetObject`
 answer. Without switches it writes `C:\PENPROBE.LOG` (appended) with the

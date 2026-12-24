@@ -6,6 +6,9 @@
  * LOADGAP reads: the same for what the system reads and writes for itself
  * in a call, each of files nobody has used since the boot.
  *
+ * LOADGAP starts: a program found along PATH, the first text in fonts nobody
+ * has used, and first loads from the CD in D:, if there is one.
+ *
  * -DLG_DLL: a DLL with 128 KiB of pointers, so loading it anywhere but at
  * its base touches every page. -DLG_EXE: a program that imports one. */
 #include <windows.h>
@@ -282,6 +285,8 @@ static void reads(void)
     TIMED("wave", != 2, play("C:\\LGREADS\\SOUND.WAV", NULL, 0x20003));
     play(NULL, NULL, 0);
     TIMED("wave2", != 2, play("C:\\LGREADS\\SOUND2.WAV", NULL, 0x20003));
+    play(NULL, NULL, 0);                /* the clock may step when the PC speaker's samples end */
+    Sleep(200);
     TIMED("copy", != 0, CopyFileA("C:\\LGREADS\\BIG.BIN", "C:\\LGREADS\\COPY.BIN", FALSE));
     TIMED("create", != 0, small_files());
     TIMED("delete", != 0, small_delete());
@@ -291,6 +296,47 @@ static void reads(void)
     Sleep(4000);
     TIMED("write-over", != 0, fill("C:\\LGREADS\\W1.BIN", 6 << 20, 65536));
     TIMED("delete-big", != 0, DeleteFileA("C:\\LGREADS\\W2.BIN"));
+}
+
+/* a line of text in a font that no program has used since the boot */
+static BOOL first_text(HDC dc, const char *face, int weight)
+{
+    static const char text[] = "The first text \x8f\x90\x91 0123456789";
+    HFONT f = CreateFontA(-16, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, face);
+    HGDIOBJ was = SelectObject(dc, f);
+    BOOL ok = TextOutA(dc, 0, 0, text, sizeof text - 1);
+    SelectObject(dc, was);
+    DeleteObject(f);
+    return ok;
+}
+
+static void starts(void)
+{
+    char cmd[] = "LGPATH.EXE";
+    STARTUPINFOA si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi;
+    DWORD code = 0;
+    /* CreateProcess alone: the start itself is timed by run() */
+    TIMED("path", != 0, CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi));
+    WaitForSingleObject(pi.hProcess, 20000);
+    check(GetExitCodeProcess(pi.hProcess, &code) && code == 77, "LGPATH.EXE");
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bm = CreateBitmap(400, 40, 1, 1, NULL);
+    check(dc && bm && SelectObject(dc, bm), "bitmap");
+    TIMED("text", != 0, TextOutA(dc, 0, 0, "The desktop's own font", 22));
+    TIMED("font", != 0, first_text(dc, "Courier New", FW_BOLD));
+    TIMED("font2", != 0, first_text(dc, "Times New Roman", FW_NORMAL));
+    TIMED("font2-again", != 0, first_text(dc, "Times New Roman", FW_NORMAL));
+    if (GetFileAttributesA("D:\\LGCD.ID") == 0xFFFFFFFFu)
+        return;
+    Sleep(1000);
+    HMODULE h = load("cd-dll", "D:\\DLLS\\LGONE.DLL");
+    right(h);
+    HMODULE m = load("cd-moved", "D:\\DLLS\\LGTWO.DLL");
+    right(m);
+    check(FreeLibrary(m) && FreeLibrary(h), "free");
+    run("cd-start", "D:\\PROGRAM\\LGEXE.EXE", 77);
+    run("cd-start2", "D:\\PROGRAM\\LGEXE.EXE", 77);
 }
 
 void WINAPI start(void)
@@ -320,8 +366,17 @@ void WINAPI start(void)
     Sleep(250);
     end("idle", t);
     const char *cl = GetCommandLineA();
-    if (cl[lstrlenA(cl) - 1] == 's') {  /* LOADGAP reads */
-        reads();
+    int last = cl[lstrlenA(cl) - 1] == 's' ? cl[lstrlenA(cl) - 2] : 0;
+    if (!last) {                /* WIN.INI's run= gives no arguments */
+        char arg[16] = "";
+        HANDLE h = CreateFileA("C:\\LOADGAP.ARG", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD got = 0;
+        if (h != INVALID_HANDLE_VALUE && ReadFile(h, arg, sizeof arg - 1, &got, NULL) && got > 1)
+            last = arg[got - 2];
+        CloseHandle(h);
+    }
+    if (last) {                 /* LOADGAP reads, LOADGAP starts */
+        (last == 'd' ? reads : starts)();
         s->stop = quit = 1;
         WaitForSingleObject(pi.hProcess, 5000);
         emit("LOADGAP done\r\n");

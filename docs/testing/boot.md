@@ -50,7 +50,9 @@ disk that has to stay in its computer or keep other files there is the
 [setup medium](../SETUP.md). FreeDOS
 starts `W98RW` from `FDCONFIG.SYS` (`INSTALL=`, before the shell, so
 `COMMAND.COM` finds XMS and swaps itself out while a program runs:
-about 570 KiB stay free in a DOS window), then `AUTOEXEC.BAT` starts
+about 570 KiB stay free in a DOS window), after
+[WININIT](../cleanroom/wininit.md) has replaced the files a setup program
+found in use, then `AUTOEXEC.BAT` starts
 the desktop shell. Its
 `Shut Down` returns to the DOS prompt, with our kernel still running
 under it.
@@ -60,7 +62,7 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | Path | Contents |
 |---|---|
 | `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
-| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `DOSMOUSE.COM`, `START.COM`, [`SUBST.COM`](../cleanroom/subst.md), the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, `GRPCONV`, `W16RUN`, `W98AGENT`, `W98SYNC`, the fonts, `SYSTEM.INI`, `WIN.INI` and the registry (Russian); the folders installers look for: `Desktop`, `Start Menu\Programs` (shown under Start → Programs), `StartUp`, and `C:\My Documents` |
+| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `DOSMOUSE.COM`, `START.COM`, [`SUBST.COM`](../cleanroom/subst.md), the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, `GRPCONV`, `W16RUN`, `W98AGENT`, `W98SYNC`, [`WININIT`](../cleanroom/wininit.md), the fonts, `SYSTEM.INI`, `WIN.INI` and the registry (Russian); the folders installers look for: `Desktop`, `Start Menu\Programs` (shown under Start → Programs), `StartUp`, and `C:\My Documents` |
 | `C:\WINDOWS\DRIVERS` | [Optional display and sound modules](../BUILD.md#optional-device-modules). Omitted with `MODULES=minimal`. |
 | `C:\WINDOWS\SYSTEM32\DRIVERS` | `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` for [WDM sound](../WDM.md#sound) |
 | `C:\WINDOWS\SYSTEM` | `REGSVR32.EXE`, `NTKERN.VXD`, `NTOSKRNL.EXE`, `HAL.DLL`, `PCI.DLL`, `KSUSER.DLL` and DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |

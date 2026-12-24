@@ -113,10 +113,13 @@ straight into its new frame.
   the free frames and the file's free slots together; the file is made
   when a commit first needs it. Counting the drive's free clusters and
   taking those of the file held every program up for 0.23 s on a 486 with a
-  21 MiB file. A program that asks for 256 KiB or more therefore makes it in parts
+  21 MiB file. A program's own request for 64 KiB or more therefore makes it in parts
   (`swap_prepare_part`, vendor API 32Ah: 15 ms of counting, 4 MiB of the
-  file), and KERNEL32 lets the others run in between. Smaller requests, the system's
-  own ones and a file that grows still do it in one piece.
+  file), and the others run in between. They also run while the disk brings the FAT's sectors for a part and while it takes the
+  changes at the end: the caller waits [outside the kernel](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others).
+  With less than 512 KiB left to promise and no file yet, every request of the program does so, however
+  small (`swap_timer`, a bit on the hint page), since any of them may be the one that needs the file. The system's
+  own requests and a file that grows still do it in one piece.
 - **A page fault** (the first touch of a promised page, a page of the file
   touched) that finds 48 frames or fewer free pages out first, until 64
   are free. The timer cannot switch threads while the kernel does that, so a

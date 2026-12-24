@@ -2,7 +2,7 @@
  * USB mass storage: flash drives, card readers, USB hard disks (Mass
  * Storage Class, Bulk-Only Transport 1.0, with the SCSI commands of SBC:
  * INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10),
- * WRITE(10)). Each logical unit with a medium of 512-byte sectors becomes
+ * WRITE(10), SYNCHRONIZE CACHE(10)). Each logical unit with a medium of 512-byte sectors becomes
  * one of the kernel's disks (kfs.h, numbers DISK_USB0 on): the disk cache
  * and the FAT driver serve it as they serve the ATA disks, and its FAT
  * volumes get the first free drive letters (kfs_disk_added). A unit whose
@@ -26,6 +26,9 @@ struct udisk {
     u8 used, lun, gone;
     u8 rmb;                         /* removable medium */
     u8 changed;                     /* another medium, or none, since usbmsd_ready last said so */
+    u8 synced;                      /* SYNCHRONIZE CACHE went well once */
+    u8 nosync;                      /* the device does not know it: not sent again */
+    u32 wrote;                      /* vtd_ms of the last WRITE */
     u32 seen;                       /* vtd_ms of the last command that went well */
     u64 sectors;                    /* 0: no medium */
     char name[25];
@@ -43,8 +46,9 @@ static void reset_recovery(struct msd *m)
     usb_clear_halt(m->d, m->ep_out);
 }
 
-/* one command: 0 passed, 1 failed (sense data waits), -1 the transport broke */
-static int bot(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32 len, int in)
+/* one command, whose status comes within ms: 0 passed, 1 failed (sense
+ * data waits), -1 the transport broke */
+static int bot_ms(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32 len, int in, u32 ms)
 {
     struct usb_dev *d = m->d;
     u8 cbw[31] = { 'U', 'S', 'B', 'C' };
@@ -73,10 +77,10 @@ static int bot(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32
         }
     }
     u8 csw[13];
-    r = usb_bulk(d, m->ep_in, csw, 13, 5000);
+    r = usb_bulk(d, m->ep_in, csw, 13, ms);
     if (r == USB_STALL) {
         usb_clear_halt(d, m->ep_in);
-        r = usb_bulk(d, m->ep_in, csw, 13, 5000);
+        r = usb_bulk(d, m->ep_in, csw, 13, ms);
     }
     u32 ctag;
     memcpy(&ctag, csw + 4, 4);
@@ -86,6 +90,11 @@ static int bot(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32
         return -1;
     }
     return csw[12];
+}
+
+static int bot(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32 len, int in)
+{
+    return bot_ms(m, lun, cdb, cdblen, data, len, in, 5000);
 }
 
 static int sense(struct msd *m, u8 lun, u8 *key, u8 *asc)
@@ -147,6 +156,8 @@ int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write)
         put_be32(cdb + 2, (u32)lba);
         cdb[7] = (u8)(k >> 8);
         cdb[8] = (u8)k;
+        if (write)
+            u->wrote = vtd_ms();
         if (cmd(u->m, u, u->lun, cdb, 10, p, k * 512, !write)) {
             kprintf("usbmsd: %s: %s of %u sectors at %u failed\n", u->name, write ? "write" : "read", k, (u32)lba);
             return -1;
@@ -157,6 +168,53 @@ int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write)
     }
     return 0;
 }
+
+/* What the drive keeps in its own cache goes to the medium: 0, or -1 if
+ * that failed. Many sticks and bridges do not know the command. One that
+ * refuses it as illegal, or breaks off or gives no reason the first time
+ * it is asked, counts as a device without it and is not asked again (our
+ * choice), or every flush would fail or wait on it. An error of the
+ * medium or the hardware is always one, and after a success any is. */
+int usbmsd_flush(u32 i)
+{
+    if (i >= USBD_MAX || !udisks[i].used || udisks[i].nosync)
+        return 0;
+    struct udisk *u = &udisks[i];
+    if (u->gone || u->changed)
+        return -1;
+    for (u32 t = 0; t < 3; t++) {
+        u8 cdb[10] = { 0x35 }, key = 0, asc = 0;    /* from block 0 on, all */
+        int r = bot_ms(u->m, u->lun, cdb, 10, NULL, 0, 0, u->synced ? 20000 : 5000);
+        if (!r) {
+            u->synced = 1;
+            u->seen = vtd_ms();
+            return 0;
+        }
+        if (u->m->d->gone)
+            return -1;
+        if (r == 1 && !sense(u->m, u->lun, &key, &asc)) {
+            if ((key == 6 && asc == 0x28) || (key == 2 && asc == 0x3A)) {
+                u->changed = 1;
+                if (key == 2)
+                    u->sectors = 0;
+                return -1;
+            }
+            if (key == 6 || key == 2)
+                continue;           /* a reset, or "becoming ready" */
+            if (key && key != 5)
+                break;
+        }
+        if (key == 5 || !u->synced) {
+            u->nosync = 1;
+            kprintf("usbmsd: %s: no SYNCHRONIZE CACHE (sense %x/%x)\n", u->name, key, asc);
+            return 0;
+        }
+    }
+    kprintf("usbmsd: %s: SYNCHRONIZE CACHE failed\n", u->name);
+    return -1;
+}
+
+u32 usbmsd_quiet(u32 i) { return i < USBD_MAX && udisks[i].used ? vtd_ms() - udisks[i].wrote : ~0u; }
 
 u64 usbmsd_sectors(u32 i)
 {

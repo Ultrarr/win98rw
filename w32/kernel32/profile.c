@@ -373,13 +373,14 @@ EXPORT DWORD WINAPI GetProfileSectionA(LPCSTR sec, LPSTR out, DWORD size)
 }
 
 /* Replaces the lines of [sec] with the "key=value\0...\0\0" list; a
- * NULL list removes the section. A missing section is appended. */
+ * NULL list removes the section. A missing section is appended. Of two
+ * sections with that name only the first counts, as on Windows 98. */
 EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR file)
 {
     u32 wait = K32_WAITS();
     char path[MAX_PATH];
     u32 len = 0, add = 0;
-    int own = 0, in = 0, put = 0;
+    int own = 0, in = 0, put = 0, seen = 0;
     if (!sec || !file) {
         ini_changed();
         return TRUE;
@@ -404,10 +405,13 @@ EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR 
             n++;
         u32 full = i + n < len ? n + 1 : n;
         int h = sec_line(b + i, n, sec);
+        if (h == 1 && seen)
+            h = 0;
         if (h >= 0)
             in = h;
         if (h == 1) {
-            if (lines && !put) {
+            seen = 1;
+            if (lines) {
                 memcpy(t + o, b + i, n);
                 o += n;
                 if (!n || b[i + n - 1] != '\r')
@@ -464,7 +468,7 @@ EXPORT BOOL WINAPI WriteProfileSectionA(LPCSTR sec, LPCSTR lines)
 EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val, LPCSTR file)
 {
     u32 wait = K32_WAITS();
-    char path[MAX_PATH], old[300], nw[600];
+    char path[MAX_PATH];
     u32 len = 0, outlen = 0;
     if (!sec && !key && !val) {
         ini_changed();          /* the flush request */
@@ -488,14 +492,7 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
     char *b = load(file, &len, 0, &own, wait);
     if (own < 0)
         return FALSE;
-    strcpy_(old, key);
-    strcpy_(old + strlen(old), "=*");
-    if (val) {
-        strcpy_(nw, key);
-        strcpy_(nw + strlen(nw), "=");
-        strcpy_(nw + strlen(nw), val);
-    }
-    char *t = ini_update(b ? b : "", len, sec, old, val ? nw : 0, &outlen);
+    char *t = ini_set(b ? b : "", len, sec, key, val, &outlen);
     if (own)
         cfg_free(b);
     if (!t) {

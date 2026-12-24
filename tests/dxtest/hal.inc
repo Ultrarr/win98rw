@@ -265,6 +265,52 @@ static void t_nonlocal(IDirectDraw *dd)
     note("nonlocal heap at %x, card address %x", (unsigned)lin, (unsigned)st[4]);
 }
 
+/* W16RECT.DRV describes 786 rows and then the 14 before them, like
+ * S3MM.DRV its memory around the VDD's area (E02). As on Windows 98 SE a
+ * surface goes to the first heap that has room, and fewer than four rows
+ * left over stay with the surface above them. */
+static void t_two_heaps(IDirectDraw *dd, DWORD all)
+{
+    IDirectDrawSurface *s[8];
+    DWORD at[8];
+    static const WORD rows[8] = { 700, 78, 8, 8, 1, 1, 1, 1 };
+    static const WORD left[8] = { 100, 22, 14, 6, 5, 4, 0, 0 };
+    DDCAPS hw = { 0 };
+    int n = 0;
+    for (; n < 8; n++) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+        d.dwWidth = 640;
+        d.dwHeight = rows[n];
+        d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+        HRESULT hr = IDirectDraw_CreateSurface(dd, &d, &s[n], NULL);
+        if (hr) {
+            CHECK(n == 7 && hr == DDERR_OUTOFVIDEOMEMORY, "surface %d in two heaps: %x", n, (unsigned)hr);
+            break;
+        }
+        fill(s[n], NULL, 0x30 + n);
+        HR(IDirectDrawSurface_Lock(s[n], NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
+        at[n] = (DWORD)d.lpSurface;
+        IDirectDrawSurface_Unlock(s[n], NULL);
+        hw.dwSize = sizeof hw;
+        HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+        CHECK(hw.dwVidMemTotal == all && hw.dwVidMemFree == left[n] * 640u, "surface %d leaves %u of %u bytes", n,
+              (unsigned)hw.dwVidMemFree, (unsigned)hw.dwVidMemTotal);
+    }
+    CHECK(n == 7 && at[1] == at[0] + 700 * 640 && at[2] == at[1] + 78 * 640 && at[3] == at[0] - 14 * 640 &&
+          at[4] == at[3] + 8 * 640 && at[6] == at[4] + 2 * 640, "places in two heaps: %x %x %x %x",
+          (unsigned)at[0], (unsigned)at[2], (unsigned)at[3], (unsigned)at[4]);
+    for (int i = 0; i < n; i++)
+        CHECK(px(s[i], 0, 0, 1) == 0x30u + i && px(s[i], 639, rows[i] - 1, 1) == 0x30u + i, "pixels of surface %d", i);
+    for (int k = 1; k >= 0; k--)        /* the free blocks join within a heap */
+        for (int i = k; i < n; i += 2)
+            IDirectDrawSurface_Release(s[i]);
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(hw.dwVidMemFree == all, "two heaps released: %u of %u bytes", (unsigned)hw.dwVidMemFree, (unsigned)all);
+    note("two heaps of the driver: PASS");
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -532,6 +578,7 @@ static void t_hal(IDirectDraw *dd)
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
     if (rect_heap) {
+        t_two_heaps(dd, heap_bytes);
         t_hal_return(dd, ddcalls);
         note("rectangular heap: PASS");
     } else {

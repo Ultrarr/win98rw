@@ -1301,7 +1301,7 @@ each boot with `fsck.fat -nv`.
 ### Disk faults
 
 `make CPU=486 B=build build/FAULTCHK.EXE build/FAULTDOS.COM`, then
-`scripts/diskfault.sh`, about two minutes. It boots a copy of `usb.img` with a new FAT16 disk
+`scripts/diskfault.sh`, about three minutes. It boots a copy of `usb.img` with a new FAT16 disk
 as D:, served by [faultdisk.py](../../scripts/faultdisk.py) over NBD.
 The probes write a command into `D:\FAULT.CMD`, and the server fails the next
 writes or FLUSH CACHE commands, or reads of the sector with a given
@@ -1313,7 +1313,9 @@ while two threads flush and a third must go on running. A build from before the
 [flush in the background](../BENCH.md#h02b-flush-in-the-background) fails that part.
 `PARTS=silent` has one read and one write that the drive answers only after 20 s, longer than
 the kernel waits. The kernel has to [reset the channel](../cleanroom/disk.md#2-ata-disks-atac) and send them again. A build
-without that fails the write. Require `diskfault: PASS`. `B=` picks the build under
+without that fails the write. `PARTS=usb` is a USB disk of the kernel's and `PARTS=usbfsd`
+a removable one through IFSMgr: a build that sends no [SYNCHRONIZE CACHE](../USB.md#mass-storage) reports success for the failed drive flush.
+Require `diskfault: PASS`. `B=` picks the build under
 test and `FAULTCHK=` the directory with the probes, so that an older build
 can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
 
@@ -1366,8 +1368,14 @@ time. [Results](../BENCH.md#h03-reads-before-the-loader-lock).
 
 `READS=1` times what the system reads and writes for a program instead, about 30 s: an INI file, a
 picture, an icon, a version, a COM server, two sounds, a copy, and writes and deletes of
-6 MiB ([loadgap-files.py](../../scripts/loadgap-files.py) makes the files in `C:\LGREADS`). Require `LOADGAP done` and
+6 MiB ([loadgap-files.py](../../scripts/loadgap-files.py) makes the files in `C:\LGREADS`). It stops the sound 200 ms before the copy: when
+the PC speaker driver ends, the clock can step forward and every program sees a gap that none had. Require `LOADGAP done` and
 no `FAIL`. For Windows 98 SE start `LOADGAP.EXE reads` with the same directory. [Results](../BENCH.md#reads-and-writes-inside-the-system).
+
+`STARTS=1`, about 20 s, times first starts: a program that CreateProcess finds in PATH's last folder, the first text in two fonts, and loads
+and a program from a CD, whose drive takes `CDSEEK=` ms (120) and `CDKIBPS=` (1200). Require `LOADGAP done` and no `FAIL`: the relocated DLLs' pointers are checked.
+`SE=IMAGE` runs it on a copy of a disk with Windows 98 SE (its partition at sector 63), a few minutes with
+`LOADGAP_TIMEOUT=400`. [Results](../BENCH.md#first-starts-path-fonts-and-cds). For a disc that is changed or taken out run [cdpage.sh](#programs-on-a-cd) too.
 `make check-kernel` checks with random files that a write or delete reads nothing
 from the FAT after the kernel has looked at it (`probe_op` in [shortwrite.c](../../tests/host/shortwrite.c)).
 

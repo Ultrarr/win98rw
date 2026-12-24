@@ -45,8 +45,10 @@ static int is_file(const char *p)
     return prog_kind != 0;
 }
 
+typedef int (*look_fn)(const char *path);   /* 0: no such file */
+
 /* Looks for name (with .COM, .EXE, .BAT when it has no extension) in dir */
-static int try_dir(char *out, const char *dir, u32 dl, const char *name)
+static int try_dir(char *out, const char *dir, u32 dl, const char *name, look_fn look)
 {
     static const char *const exts[] = { ".COM", ".EXE", ".BAT" };
     u32 nl = strlen(name);
@@ -57,21 +59,25 @@ static int try_dir(char *out, const char *dir, u32 dl, const char *name)
         out[dl++] = '\\';
     memcpy(out + dl, name, nl + 1);
     if (has_ext(name))
-        return is_file(out);
+        return look(out);
     for (int i = 0; i < 3; i++) {
         strcpy_(out + dl + nl, exts[i]);
-        if (is_file(out))
-            return 1;
+        int k = look(out);
+        if (k)
+            return k;
     }
     return 0;
 }
 
 /* Program search as in Windows 9x: as given (current directory), the
- * directory of the calling program, then each PATH entry */
-static int find_program(char *out, const char *name)
+ * directory of the calling program, then each PATH entry. look: is_file, or
+ * pe_look_ahead for program_ahead, during which others may run: nothing
+ * static is used then */
+static int search_program(char *out, const char *name, look_fn look)
 {
-    if (try_dir(out, "", 0, name))
-        return 1;
+    int k = try_dir(out, "", 0, name, look);
+    if (k)
+        return k;
     int qualified = 0;
     for (const char *p = name; *p; p++)
         if (*p == '\\' || *p == '/' || *p == ':')
@@ -82,18 +88,18 @@ static int find_program(char *out, const char *name)
     u32 el = strlen(ep);
     while (el && ep[el - 1] != '\\' && ep[el - 1] != '/' && ep[el - 1] != ':')
         el--;
-    if (el && try_dir(out, ep, el, name))
-        return 1;
+    if (el && (k = try_dir(out, ep, el, name, look)) != 0)
+        return k;
     /* then, as CreateProcess documents, the system and the Windows folder
      * (MSIEXEC.EXE is in C:\WINDOWS\SYSTEM, which PATH does not name) */
     char sd[MAX_PATH];
     UINT sl = GetSystemDirectoryA(sd, sizeof sd);
-    if (sl && sl < sizeof sd && try_dir(out, sd, sl, name))
-        return 1;
+    if (sl && sl < sizeof sd && (k = try_dir(out, sd, sl, name, look)) != 0)
+        return k;
     sl = GetWindowsDirectoryA(sd, sizeof sd);
-    if (sl && sl < sizeof sd && try_dir(out, sd, sl, name))
-        return 1;
-    static char path[512];
+    if (sl && sl < sizeof sd && (k = try_dir(out, sd, sl, name, look)) != 0)
+        return k;
+    char path[512];
     DWORD n = GetEnvironmentVariableA("PATH", path, sizeof path);
     if (!n || n >= sizeof path)
         return 0;
@@ -101,9 +107,55 @@ static int find_program(char *out, const char *name)
         char *e = d;
         while (*e && *e != ';')
             e++;
-        if (e > d && try_dir(out, d, (u32)(e - d), name))
-            return 1;
+        if (e > d && (k = try_dir(out, d, (u32)(e - d), name, look)) != 0)
+            return k;
         d = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
+static int find_program(char *out, const char *name) { return search_program(out, name, is_file); }
+
+/* CreateProcess called from the program's own code, before anything is
+ * held or changed: the directory entry and the headers of the program come
+ * into the disk cache, others may run meanwhile (pe_ahead's rules). The
+ * search below looks at everything again. 1 if the disk was needed for the
+ * headers. */
+static __attribute__((noinline)) int program_ahead(const char *app, const char *cmd, const char *dir)
+{
+    char name[MAX_PATH], out[MAX_PATH];
+    u32 n = 0;
+    int whole = app && *app, quoted = 0;
+    const char *c = whole ? app : cmd ? cmd : "";
+    if (!whole) {
+        while (*c == ' ' || *c == '\t')
+            c++;
+        if (*c == '"') {
+            quoted = 1;
+            c++;
+        }
+    }
+    while (*c) {
+        /* as the search: a name with blanks and no quotes word by word */
+        for (; *c && (whole || (quoted ? *c != '"' : *c != ' ' && *c != '\t')); c++) {
+            if (n == MAX_PATH - 1)
+                return 0;
+            name[n++] = *c;
+        }
+        name[n] = 0;
+        if (!n)
+            return 0;
+        int k = 0;
+        if (dir && *dir && name[0] != '\\' && name[1] != ':')
+            k = try_dir(out, dir, strlen(dir), name, pe_look_ahead);
+        if (!k)
+            k = search_program(out, name, pe_look_ahead);
+        if (k || whole || quoted)
+            return k == 2;
+        while (*c == ' ' || *c == '\t')
+            c++;
+        if (*c && n < MAX_PATH - 1)
+            name[n++] = ' ';
     }
     return 0;
 }
@@ -402,12 +454,10 @@ static int pif_target(const char *pif, const char *tail, char *line, u32 linesz,
     return 1;
 }
 
-EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
-                                  LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
-                                  LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
-                                  LPPROCESS_INFORMATION pi)
+/* cold: program_ahead's answer */
+static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD flags, LPVOID env, LPCSTR dir,
+                           LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
 {
-    (void)pa; (void)ta;
     if (!si || (si->lpTitle && k32_probe_strlen(si->lpTitle, 0) < 0) ||
         (si->lpReserved2 && si->cbReserved2 && IsBadReadPtr(si->lpReserved2, si->cbReserved2))) {
         SETERR(ERROR_INVALID_PARAMETER);        /* as Windows 98 */
@@ -485,6 +535,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             tail[n] = 0;
         }
     }
+    if (cold)
+        pe_probe_cold();
     static int pif_depth;
     char pif_line[MAX_PATH + 300], pif_dir[MAX_PATH];
     int pif = 0;
@@ -595,8 +647,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
         /* the PIF's program, as if it had been named (a PIF naming a PIF
          * goes one level, no further) */
         pif_depth++;
-        BOOL r = CreateProcessA(NULL, pif_line, pa, ta, inherit, flags, env,
-                                pif_dir[0] ? pif_dir : NULL, si, pi);
+        BOOL r = create_process(0, NULL, pif_line, inherit, flags, env, pif_dir[0] ? pif_dir : NULL, si, pi);
         pif_depth--;
         return r;
     }
@@ -636,8 +687,18 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     return TRUE;
 }
 
-EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
+__attribute__((noinline)) EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
+                                                            LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
+                                                            LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
+                                                            LPPROCESS_INFORMATION pi)
 {
+    (void)pa; (void)ta;
+    return create_process(K32_WAITS() && program_ahead(app, cmd, dir), app, cmd, inherit, flags, env, dir, si, pi);
+}
+
+__attribute__((noinline)) EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
+{
+    int cold = K32_WAITS() && program_ahead(NULL, cmd, NULL);
     static char line[MAX_PATH + 260];
     u32 n = strlen(cmd);
     if (n >= sizeof line) return ERROR_FILENAME_EXCED_RANGE;
@@ -648,7 +709,7 @@ EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = (WORD)show;
     PROCESS_INFORMATION pi;
-    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    if (!create_process(cold, NULL, line, FALSE, 0, NULL, NULL, &si, &pi))
         return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -660,9 +721,10 @@ EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
  * characters, maybe a CR). As WinExec: above 31 is success. */
 struct loadparms32 { LPSTR env; LPSTR cmdline; LPWORD show; DWORD reserved; };
 
-EXPORT DWORD WINAPI LoadModule(LPCSTR name, LPVOID block)
+__attribute__((noinline)) EXPORT DWORD WINAPI LoadModule(LPCSTR name, LPVOID block)
 {
     const struct loadparms32 *lp = block;
+    int cold = K32_WAITS() && program_ahead(name, NULL, NULL);
     static char line[MAX_PATH + 260];
     u32 n = strlen(name);
     if (n + 3 >= sizeof line) return ERROR_FILENAME_EXCED_RANGE;
@@ -689,7 +751,7 @@ EXPORT DWORD WINAPI LoadModule(LPCSTR name, LPVOID block)
         si.wShowWindow = lp->show[1];
     }
     PROCESS_INFORMATION pi;
-    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, lp ? lp->env : NULL, NULL, &si, &pi))
+    if (!create_process(cold, NULL, line, FALSE, 0, lp ? lp->env : NULL, NULL, &si, &pi))
         return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

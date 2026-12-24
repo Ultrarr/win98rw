@@ -224,6 +224,16 @@ static void fonts_drop(void)
 }
 
 static LOGFONTA title;                  /* the standard title font */
+static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/* In a call the program's own code made, with nothing begun (USER_WAITS):
+ * the letters font_measure is about to ask the title font for */
+void title_font_ahead(void)
+{
+    if (!fsize[0].height)
+        gdi_text_ahead(NULL, letters, sizeof letters - 1);
+}
+
 static void font_measure(int i)
 {
     TEXTMETRICA tm;
@@ -233,10 +243,11 @@ static void font_measure(int i)
     HGDIOBJ o = SelectObject(dc, font(i));
     if (GetTextMetricsA(dc, &tm)) {
         fsize[i].lead = tm.tmExternalLeading;
-        /* of the letters, by their widths and not by the font's own word */
+        /* of the letters, by their widths and not by the font's own word;
+         * only the title's is asked for (SM_CXMIN) */
         SIZE s;
-        GetTextExtentPoint32A(dc, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 52, &s);
-        fsize[i].ave = (s.cx / 26 + 1) / 2;
+        if (!i && GetTextExtentPoint32A(dc, letters, sizeof letters - 1, &s))
+            fsize[i].ave = (s.cx / 26 + 1) / 2;
         fsize[i].height = tm.tmHeight;
     }
     SelectObject(dc, o);

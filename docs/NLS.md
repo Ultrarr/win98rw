@@ -136,6 +136,13 @@ GDI32 (0BF000000h), one copy for all processes.
   have the same widths of characters, but cells up to 3 pixels lower, and
   programs lay out their windows by them. A cell height picks the smallest
   size with just that height, or else the largest that is lower (TTTEST 40).
+- `lfWidth` other than 0 (its sign does not count) is the average width, and the glyphs are stretched or
+  squeezed to it as on Windows 98 SE: with p the pixels an em and a the average width at that size in whole pixels,
+  they are hinted for ⌊p·width/a⌋ pixels an em across, at most 250. Of 450 fonts measured on SE (Arial, Times
+  New Roman and Courier New) the average is the same in all, the width of a text in 365; the others are off by a pixel
+  in some letters, or are past the 250 pixels. SE's cells
+  are often a pixel lower for a stretched font, ours stay as without a width. The system's faces below, which
+  are raster fonts on Windows, ignore it (SE repeats their pixels a whole number of times). TTTEST 61.
 - `GetTextMetrics` (`TMPF_TRUETYPE | TMPF_VECTOR`), `GetCharWidth`,
   `GetCharABCWidths` (the real A and C), `GetTextExtentPoint32`,
   `GetGlyphOutline` (`GGO_METRICS`, `GGO_BITMAP`, `GGO_NATIVE`,

@@ -476,10 +476,9 @@ win98rw used to keep at most 64 blocks (the 64th surface took the rest
 of the heap), place first fit on 64-byte blocks, keep the 640×480 heap
 description after a driver mode change (no video memory at 800×600)
 and restore a surface of another mode into system memory. All four now
-follow SE. One difference remains: CIRRUSMM's heap starts 86 KiB
-(640×480×8) to 107 KiB (800×600×8) later on SE than on win98rw, so SE
-reports less video memory. The driver chooses that start; what it
-reserves there was not traced. DXTEST checks the heap at 640×480×8
+follow SE. CIRRUSMM's heap also starts where SE's does since the VDD
+[reserves its 4-plane area](../testing/gd5429.md#vflatd-banked-vbe-lost-surfaces-and-the-return-to-8-bpp-e05) (#513),
+and a driver's [other heaps](../cleanroom/ddhal.md#several-heaps) count too. DXTEST checks the heap at 640×480×8
 ("video memory heap"). VMPROBE logs to `C:\VMPROBE.LOG` from the
 StartUp folder, or to the debug port with `/T`.
 

@@ -206,6 +206,26 @@ void __stdcall start(void)
         SelectObject(dc, f);
         DeleteObject(sf);
     }
+    /* lfWidth: the average width, average and those of A, i, W, m as on Windows 98 SE */
+    static const struct { const char *face; int h, w, want[5]; } wide[] = {
+        { "Arial", 16, 12, { 12, 17, 6, 26, 22 } }, { "Arial", -24, 4, { 4, 5, 2, 7, 6 } },
+        { "Times New Roman", 16, -20, { 20, 32, 12, 43, 34 } }, { "Courier New", 16, 16, { 16, 16, 16, 16, 16 } },
+        { "Courier New", 16, 9, { 9, 8, 8, 8, 8 } },
+    };
+    for (unsigned i = 0; i < sizeof wide / sizeof wide[0]; i++) {
+        HFONT wf = CreateFontA(wide[i].h, wide[i].w, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, 0, 0, 0, 0, wide[i].face);
+        TEXTMETRICA s;
+        INT got[5];
+        SelectObject(dc, wf);
+        CHECK(61, GetTextMetricsA(dc, &s), "metrics of a font with a width");
+        got[0] = s.tmAveCharWidth;
+        for (int k = 0; k < 4; k++)
+            GetCharWidthA(dc, (BYTE)"AiWm"[k], (BYTE)"AiWm"[k], &got[k + 1]);
+        for (int k = 0; k < 5; k++)
+            CHECK(61, got[k] == wide[i].want[k], "the widths of fonts with an lfWidth");
+        SelectObject(dc, f);
+        DeleteObject(wf);
+    }
     SIZE a, b;
     CHECK(8, GetTextExtentPoint32A(dc, "iiii", 4, &a) && GetTextExtentPoint32A(dc, "WWWW", 4, &b) &&
           a.cx > 0 && b.cx > a.cx * 2 && a.cy == tm.tmHeight, "proportional widths");

@@ -255,15 +255,19 @@ Left from H03:
   pause](../BENCH.md#h03-the-first-window) went from 165 to 36 ms, at worst from
   255 to 48 (SE 57, at worst 64). Fonts and the free space of a disk are read
   where others may run, and the title buttons need no line drawing.
-- **CreateProcess** looks for the program and reads its headers under
-  KERNEL32's own buffers, without letting others run. With three reads, about
-  30 ms on the same disk, this is now the longest pause of a cold start.
-- **Smaller reads of a first window** that still hold the others up: the parts of
-  composite glyphs, a font file opened for the first time. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
+- **CreateProcess** and the **parts of composite glyphs**. Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)): FM.EXE's [first window](../BENCH.md#the-pauses-left-after-internal-reads)
+  stops others for 20 ms instead of 69, SE 24. CreateProcess looked for the program and read its headers without letting others run,
+  and a font's Cyrillic letters need the outlines of Latin ones.
+- **A font file opened for the first time** and **a program found along PATH**. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)): the [first text](../BENCH.md#first-starts-path-fonts-and-cds)
+  in a font stops others for 3 to 5 ms instead of 180, SE 12, and CreateProcess for 4 instead of 36, SE 17. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
 - **Files that system DLLs read for a program** and the first call of a DLL's function. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
-  [1 to 22 ms](../BENCH.md#reads-and-writes-inside-the-system) instead of 31 to 68. The first sound since the start
-  still loads the card's driver DLLs inside WINMM, 108 ms.
-- **CDs and other FSD drives** are not read ahead for the loader.
+  [1 to 22 ms](../BENCH.md#reads-and-writes-inside-the-system) instead of 31 to 68. The first sound since the start,
+  which loaded the card's driver DLLs inside WINMM: Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)), 8 ms instead of 103.
+- **CDs** were not read ahead for the loader. Done ([#683](https://github.com/Ultrarr/win98rw/pull/683)) on the kernel's own ATAPI and ISO 9660 drivers: a first load from a [slow CD](../BENCH.md#first-starts-path-fonts-and-cds)
+  stops others for 4 to 17 ms instead of a second, SE 18 to 24, and takes a quarter of the time.
+- **Other FSD drives** stay as they are, on purpose: a USB disk, a disk or CD on a Windows 98 port driver, Windows 98's CDFS.VXD, and a CD on
+  a channel shared with a disk, which DOS serves. Those drivers finish a request before they return to the kernel, so
+  reading ahead would hold the others up just as long and add a second look at the file.
 
 #### H02b write checks
 
@@ -287,14 +291,24 @@ are the history of these fixes. Not in the ordinary build, with the reason:
   goes for USB disks, IFSMgr's volumes and DOS programs, which still
   wait for a whole flush.
 - **A volume mounted again through IFSMgr** while its changes cannot be
-  written. They are dropped with a line in the log. Refusing the mount
-  hands the volume to the next provider, and nothing yet tells the same
-  medium from a [replaced one](../BENCH.md#h02b-media-replacement-model).
+  written: Done ([#678](https://github.com/Ultrarr/win98rw/pull/678)) for fixed disks, whose medium cannot change. The FAT FSD
+  answers that it has the volume already, so no other provider gets it, and
+  [the changes stay until they can be written](../BENCH.md#h02b-drive-caches-behind-usb-and-ifsmgr).
+  Decided against for a removable disk that left the drive with nothing
+  open on it: its unwritten changes are dropped with a line in the log, as on SE. When it comes back,
+  its boot sector and serial number do not tell it from a [copy](../BENCH.md#h02b-media-replacement-model)
+  or show that another machine wrote to it meanwhile, and old FAT and
+  directory sectors would damage either. What a closed file or a
+  finished operation changed is in the drive before the call returns, so this takes a
+  disk pulled out during the call or a failed write.
 - **Retained file nodes and the spare node** for failed closes. No longer
   needed: a last close reads nothing, so it does not fail.
-- **USB disks** get no SYNCHRONIZE CACHE, so a commit there ends at the
-  drive's own cache. The stock port driver's drives get no FLUSH CACHE
-  from the kernel's FAT FSD either.
+- **Drive caches of USB disks and behind IFSMgr**: Done ([#678](https://github.com/Ultrarr/win98rw/pull/678)). USB disks get
+  [SYNCHRONIZE CACHE](../USB.md#mass-storage), and a flush of the FAT FSD goes to the
+  drive through IOS. SE sends no flush to an IDE drive, not even at
+  shutdown. A disk that `ESDI_506.PDR` serves (next to a CD-ROM on
+  its channel) stays with DOS, so the FAT FSD never has one. That
+  driver answers `IOR_FLUSH_DRIVE` with "invalid command".
 
 1. **Counts and ownership.** Keep the committed offset and byte count
    across a short write or a full disk. A [fault after 511 bytes](../BENCH.md#h02b-write-experiments)

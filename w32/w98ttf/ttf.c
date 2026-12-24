@@ -215,18 +215,15 @@ static void want(DWORD *w, unsigned long from, unsigned long end)
         w[b / 32] |= 1u << b % 32;
 }
 
-/* Before a text is measured or drawn (GDI32's tt_ahead): the blocks that
- * hold the widths and outlines of its glyphs, neighbours in one read. A
- * face stays for good, and what is written here afterwards only says
- * what need not be read again. */
-EXPORT void WINAPI W98TT_Ahead(void *face, int flags, const unsigned short *codes, int n, w98tt_read_t read)
+/* the blocks that hold the widths and outlines of n glyphs, neighbours in
+ * one read */
+static void glyphs_ahead(struct ttface *t, const unsigned short *g, int n, w98tt_read_t read)
 {
-    struct ttface *t = face;
     TT_Face f = (TT_Face)t->face;
     DWORD w[AHEAD_BLOCKS / 32] = { 0 };
     for (int i = 0; i < n; i++) {
-        unsigned idx = index_of(t, flags, codes[i]), m = idx;
-        unsigned long end, at = glyph_at(f, idx, &end);
+        unsigned m = g[i];
+        unsigned long end, at = glyph_at(f, m, &end);
         if (at < end)
             want(w, f->glyf_offset + at, f->glyf_offset + end);
         if (m >= f->horizontal.number_Of_HMetrics)
@@ -247,11 +244,69 @@ EXPORT void WINAPI W98TT_Ahead(void *face, int flags, const unsigned short *code
     }
 }
 
+static int add_glyph(unsigned short *g, int n, int max, unsigned idx)
+{
+    for (int i = 0; i < n; i++)
+        if (g[i] == idx)
+            return n;
+    if (n < max)
+        g[n++] = (unsigned short)idx;
+    return n;
+}
+
+/* a composite glyph's parts (the glyf table's format) join the n of g */
+static int add_parts(struct ttface *t, unsigned idx, unsigned short *g, int n, int max)
+{
+    TT_Face f = (TT_Face)t->face;
+    FT_Byte b[128];
+    unsigned long end, at = glyph_at(f, idx, &end);
+    DWORD len = at < end ? end - at : 0, got;
+    if (len > sizeof b)
+        len = sizeof b;
+    if (len < 16 || SetFilePointer(t->h, (LONG)(f->glyf_offset + at), NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+        !ReadFile(t->h, b, len, &got, NULL) || got != len || FT_PEEK_SHORT(b) >= 0)
+        return n;               /* no outline, or one of its own */
+    unsigned fl = 0x20;         /* MORE_COMPONENTS */
+    for (unsigned p = 10; fl & 0x20 && p + 4 <= len;) {
+        fl = FT_PEEK_USHORT(b + p);
+        n = add_glyph(g, n, max, FT_PEEK_USHORT(b + p + 2));
+        p += fl & 1 ? 8 : 6;    /* its place in words or bytes, then its scale */
+        p += fl & 8 ? 2 : fl & 0x40 ? 4 : fl & 0x80 ? 8 : 0;
+    }
+    return n;
+}
+
+/* Before a text is measured or drawn (GDI32's tt_ahead): what its glyphs
+ * are read from, then the same for the parts of the composite ones: in
+ * the Liberation fonts most Cyrillic letters that look like Latin ones
+ * are made of them. read may let other threads in, so the file is not
+ * open then; a face stays for good, and what is written here afterwards
+ * only says what need not be read again. */
+#define AHEAD_GLYPHS 128
+#define AHEAD_DEPTH 3                   /* parts of parts */
+EXPORT void WINAPI W98TT_Ahead(void *face, int flags, const unsigned short *codes, int n, w98tt_read_t read)
+{
+    struct ttface *t = face;
+    unsigned short g[AHEAD_GLYPHS];
+    int have = 0;
+    for (int i = 0; i < n; i++)
+        have = add_glyph(g, have, AHEAD_GLYPHS, index_of(t, flags, codes[i]));
+    for (int from = 0, depth = 0; from < have; depth++) {
+        int to = have;
+        glyphs_ahead(t, g + from, to - from, read);
+        if (depth == AHEAD_DEPTH || !file_open(t))
+            break;
+        for (; from < to; from++)
+            have = add_parts(t, g[from], g, have, AHEAD_GLYPHS);
+        file_done(t);
+    }
+}
+
 /* the glyph's outline in the slot, scaled to ppem and changed as flags say */
 static FT_GlyphSlot load(struct ttface *t, int ppem, int flags, unsigned code, unsigned *idx)
 {
     if (t->ppem != ppem) {
-        if (FT_Set_Pixel_Sizes(t->face, 0, (FT_UInt)ppem))
+        if (FT_Set_Pixel_Sizes(t->face, (FT_UInt)ppem >> 16, (FT_UInt)ppem & 0xFFFF))
             return NULL;
         t->ppem = ppem;
     }
@@ -337,7 +392,7 @@ EXPORT int WINAPI W98TT_Kern(void *face, int ppem, unsigned left, unsigned right
     if (!t || !FT_HAS_KERNING(t->face))
         return 0;
     if (t->ppem != ppem) {
-        if (FT_Set_Pixel_Sizes(t->face, 0, (FT_UInt)ppem))
+        if (FT_Set_Pixel_Sizes(t->face, (FT_UInt)ppem >> 16, (FT_UInt)ppem & 0xFFFF))
             return 0;
         t->ppem = ppem;
     }

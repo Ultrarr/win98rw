@@ -638,6 +638,82 @@ static void curves(void)
     }
 }
 
+/* Several small figures to a picture: wide lines in every direction and in
+ * paths, wide rings whose inside is used up, ends of arcs, and arcs, pies
+ * and chords with wide and styled pens */
+static void more(void)
+{
+    static char name[64];
+    static const signed char way[12][2] = { { 12, 0 }, { 12, 4 }, { 11, 6 }, { 9, 9 }, { 5, 11 }, { 3, 13 },
+                                            { 0, 12 }, { -4, 12 }, { -7, 11 }, { -9, 8 }, { -12, 6 }, { -13, 2 } };
+    static const int ws[] = { 6, 7, 8, 12, 13, 17 };
+    static const DWORD caps[] = { PS_ENDCAP_ROUND, PS_ENDCAP_SQUARE, PS_ENDCAP_FLAT };
+    for (int i = 0; i < 6; i++)
+        for (int k = 0; k < 4; k++) {
+            clear();
+            LOGBRUSH lb = { BS_SOLID, RED, 0 };
+            use(k ? ExtCreatePen(PS_GEOMETRIC | PS_SOLID | PS_JOIN_BEVEL | caps[k - 1], ws[i], &lb, 0, NULL)
+                  : CreatePen(PS_SOLID, ws[i], RED));
+            if (k)
+                BeginPath(dc);
+            for (int j = i & 1; j < 12; j += 3) {
+                int x = j / 3 % 2 * 20 + 4 + (way[j][0] < 0 ? 12 : 0), y = j / 6 * 20 + 3;
+                seg(x, y, x + way[j][0], y + way[j][1]);
+            }
+            if (k) {
+                EndPath(dc);
+                StrokePath(dc);
+            }
+            wsprintfA(name, "ways-w%d-%d", ws[i], k);
+            report(name);
+        }
+    for (int i = 0; i < 4; i++) {           /* rings */
+        clear();
+        use(CreatePen(PS_SOLID, 3 + 2 * i, RED));
+        Ellipse(dc, 5, 5, 11 + i, 17);
+        Ellipse(dc, 21, 6, 36, 9 + i);
+        RoundRect(dc, 6, 24, 17, 35, 1 + i * 3, 1 + i * 2);
+        RoundRect(dc, 23, 24, 35, 28 + i, 9, 9);
+        wsprintfA(name, "rings-w%d", 3 + 2 * i);
+        report(name);
+    }
+    DWORD r = 1;                            /* the same numbers each time */
+    for (int kind = 0; kind < 3; kind++)
+        for (int i = 0; i < 10; i++) {
+            clear();
+            SetBkMode(dc, OPAQUE);
+            use(CreatePen(i < 4 ? PS_SOLID : i < 7 ? PS_DASH + i - 4 : PS_SOLID, i < 7 ? 1 : 2 * i - 11, RED));
+            for (int q = 0; q < 4; q++) {
+                int v[6];
+                for (int j = 0; j < 6; j++) {
+                    r = r * 1103515245 + 12345;
+                    v[j] = (int)(r >> 16 & 0x7FFF);
+                }
+                int l = q % 2 * 19 + 2, t = q / 2 * 19 + 2, w = 6 + v[0] % 11, h = 6 + v[1] % 11;
+                int x1 = l + v[2] % 24 - 4, y1 = t + v[3] % 24 - 4, x2 = l + v[4] % 24 - 4, y2 = t + v[5] % 24 - 4;
+                if (kind == 0)
+                    Arc(dc, l, t, l + w, t + h, x1, y1, x2, y2);
+                else if (kind == 1)
+                    Pie(dc, l, t, l + w, t + h, x1, y1, x2, y2);
+                else
+                    Chord(dc, l, t, l + w, t + h, x1, y1, x2, y2);
+            }
+            wsprintfA(name, "%s-%d", kind == 0 ? "arcs" : kind == 1 ? "pies" : "chords", i);
+            report(name);
+        }
+    clear();                                /* a radial through the middle pixel: refused, a dot shows an answer of 1 */
+    for (int i = 0; i < 2; i++) {
+        use(CreatePen(PS_SOLID, i ? 3 : 1, RED));
+        if (Arc(dc, 2, 2 + 18 * i, 13, 14 + 18 * i, 7, 7 + 18 * i, 20, 0))
+            SetPixel(dc, 0, i, 0);
+        if (Pie(dc, 14, 2 + 18 * i, 25, 14 + 18 * i, 30, 0, 19, 7 + 18 * i))
+            SetPixel(dc, 1, i, 0);
+        if (Chord(dc, 26, 2 + 18 * i, 37, 14 + 18 * i, 31, 8 + 18 * i, 40, 0))
+            SetPixel(dc, 2, i, 0);
+    }
+    report("middle");
+}
+
 static void mapping(void)
 {
     static char name[64];
@@ -713,6 +789,7 @@ void __stdcall start(void)
     ext();
     mapping();
     curves();
+    more();
     clips();
     api();
     indexes();

@@ -371,11 +371,12 @@ static inline int inset(const u16 *edge, int ry, int row, int last)
  * encloses (outline), or what a brush fills (brush: no right or bottom
  * edge); cw, ch: the corner ellipse of a rounded rectangle (cw < 0: the
  * whole box). Wide pens draw the ring between two of them. */
-struct ell_rows { int l, t, r, b, ry, last, brush; u16 *edge, local[128]; };
+struct ell_rows { int l, t, r, b, ry, last, brush, whole; u16 *edge, local[128]; };
 
 static int er_init(struct ell_rows *e, int l, int t, int r, int b, int brush, int cw, int ch)
 {
     e->edge = NULL;
+    e->whole = 0;
     e->l = l; e->t = t; e->r = r; e->b = b; e->brush = brush;
     u32 w = (u32)r - l, h = (u32)b - t;
     if (r - l < 2 || b - t < 2 || w > 0xFFFF || h > 0xFFFF)
@@ -406,6 +407,11 @@ static void er_free(struct ell_rows *e)
 static int er_span(const struct ell_rows *e, int y, int *x0, int *x1)
 {
     int i = y - e->t;
+    if (e->whole) {
+        *x0 = e->l;
+        *x1 = e->r;
+        return y >= e->t && y < e->b && e->l < e->r;
+    }
     if (!e->edge || i < 0 || i > e->last || (e->brush && i == e->last))
         return 0;
     int off = inset(e->edge, e->ry, i, e->last);
@@ -491,18 +497,22 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
         cw = iabs(lwx(d, cw));
         ch = iabs(lwy(d, ch));
     }
-    int a = w / 2, c = w - a, ell = cw < 0;
+    int a = w / 2, c = w - a, ell = cw < 0, less;
     struct ell_rows out, in;
     int ok;
-    if (p->style == PS_INSIDEFRAME)
-        ok = er_init(&out, q.left, q.top, q.right, q.bottom, 0, cw, ch) &&
-             er_init(&in, q.left + w, q.top + w, q.right - w, q.bottom - w, 0,
-                     ell ? -1 : imax(0, cw - 2 * w), ell ? -1 : imax(0, ch - 2 * w));
-    else
-        ok = er_init(&out, q.left - a, q.top - a, q.right + c, q.bottom + c, 1,
-                     ell ? -1 : cw + w, ell ? -1 : ch + w) &&
-             er_init(&in, q.left + c, q.top + c, q.right - a, q.bottom - a, 1,
-                     ell ? -1 : imax(0, cw - w), ell ? -1 : imax(0, ch - w));
+    /* no inner shape is left: the outer one is solid */
+    if (p->style == PS_INSIDEFRAME) {
+        less = 2 * w;
+        ok = er_init(&out, q.left, q.top, q.right, q.bottom, 0, cw, ch);
+        er_init(&in, q.left + w, q.top + w, q.right - w, q.bottom - w, 0,
+                ell ? -1 : imax(0, cw - less), ell ? -1 : imax(0, ch - less));
+    } else {
+        less = w;
+        ok = er_init(&out, q.left - a, q.top - a, q.right + c, q.bottom + c, 1, ell ? -1 : cw + w, ell ? -1 : ch + w);
+        er_init(&in, q.left + c, q.top + c, q.right - a, q.bottom - a, 1,
+                ell ? -1 : imax(0, cw - less), ell ? -1 : imax(0, ch - less));
+    }
+    in.whole = !ell && (cw < less || ch < less);    /* the corners are used up: every pixel of the box */
     if (ok) {
         struct brush_fill ink = { 0 };
         ink.solid = dc_color(d, p->color);

@@ -55,6 +55,18 @@ int iosdisk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     return 0;
 }
 
+/* The drive's own cache onto the medium: a request to the port driver,
+ * the kernel's or Windows 98's. One that does not know the request has
+ * nothing to be asked for. */
+int iosdisk_flush(u32 dev)
+{
+    u32 k = dev - DISK_IOS0;
+    if (k >= IOSDISK_MAX || !fv[k].vrp)
+        return 0;
+    int st = ios_vrp_flush(fv[k].vrp);
+    return st != IORS_SUCCESS && st != IORS_INVALID_COMMAND ? -1 : 0;
+}
+
 /* ------------------------------------------------------------- names */
 
 static u16 up16(u16 c) { return ifs_upcase(c); }
@@ -827,11 +839,13 @@ static int fat_mount_fsd(struct ioreq *ir)
     struct fvol *f = NULL;
     int rm = ios_drive(ir->aux2) == 2;
     for (u32 i = 0; i < IOSDISK_MAX; i++)
-        if (!rm && fv[i].used && (fv[i].drive == ir->aux2 || fv[i].vrp == vr)) {
-            f = &fv[i];             /* a mount again: the old volume's changes go first */
-            kfs_fsd_unmount(f->vi);
-            f->used = 0;
-            f->vrp = NULL;
+        if (!rm && fv[i].used && fv[i].drive == ir->aux2) {
+            /* A fixed disk has the medium it had: the volume goes on, with
+             * the changes that could not be written yet. This answer also
+             * keeps the FSDs after this one from taking the drive. */
+            kfs_fsd_again(fv[i].vi);
+            ir->rh = (u32)fv[i].vrp;
+            return fail(ir, ERROR_IFSVOL_EXISTS);
         }
     for (u32 i = 0; i < IOSDISK_MAX && !f; i++)
         if (!fv[i].vrp)

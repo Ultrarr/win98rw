@@ -185,7 +185,9 @@ its channel stays with the BIOS.
     contents. Other requests wait before reusing the buffer. An
     interrupt may start the next run. The timer collects a completion
     that could not be reported in the interrupt. Once the available
-    runs are complete, the drives get FLUSH CACHE. With a USB disk
+    runs are complete, the drives get FLUSH CACHE. A USB disk gets
+    [its own command](../USB.md#mass-storage) once it is not written
+    to any more. With a USB disk
     or a polled channel the timer starts writes for up to 64 sectors
     or 2 ms per tick. The same limits apply if the sorted list could
     not be allocated. One disk request may itself take longer.
@@ -203,6 +205,8 @@ its channel stays with the BIOS.
   disk directly. This too leaves a drive flush pending.
 - A FLUSH CACHE that fails stays due for that drive. An explicit flush
   asks again at once and reports the error, the timer after a second.
+- A disk number of a volume behind IOS (`DISK_IOS0` on) is flushed with
+  `IOR_FLUSH_DRIVE` ([fatfsd.md](fatfsd.md#selection-and-io)), before the disks it lies on.
 - A sector can be held (`bc_hold`): it stays in the cache until it is
   let go. Unlike a reference it does not send a direct write through the
   cache, since only directory sectors are held.
@@ -229,7 +233,8 @@ its channel stays with the BIOS.
     once they are written.
   - The pages go back a second after the last use, 32 a tick, or when
     somebody needs memory (`bc_reclaim`): clean ones at once, others
-    after their contents are written, 64 KiB at a time. Page faults,
+    after their contents are written, 64 KiB at a time, by the background
+    write-back if the caller can wait outside the kernel (`bc_room`, section 10). Page faults,
     commits, contiguous blocks, XMS and the swap file ask for them, and
     every count of free memory includes them. Only pages at the end can
     go back, since the entries go with them.
@@ -455,7 +460,7 @@ the collision when its installer removed a file before copying a new one.
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
 | 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index; EDX = the open mode (unchanged on an FSD's drive) |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
-| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. 6 makes no handle and is refused on an FSD's drive |
+| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. EDX bit 1 is set for a file on a CD. 6 makes no handle and is refused on an FSD's drive, except a CD of our ISO 9660 driver on the kernel's ATAPI driver |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record. The record holds the long name in the OEM code page; a flag says that a character of it has no place there, and KERNEL32 then reads the name from the directory |
@@ -555,6 +560,11 @@ afterwards and finds the data in the cache. Nothing of this is done
   for a name looked at within the last second: repeated loads and starts
   must not pay for it.
 
+An image on a CD is not paged like one on a disk: the loader reads its
+[sections up to 256 KiB](../SWAP.md#pages-from-a-cd-rom) at once, or all of it when none is larger or it is relocated. So
+these come into the cache too, up to three quarters of the cache's own size (our choice). What does not fit the loader
+reads as before. How the blocks get there: [isofs.md](isofs.md#reading-ahead-for-the-loader).
+
 **Before a system DLL reads a file for the program** (our choice, `w32/lib/ahead.h`).
 Some calls read a file inside a DLL: the profile functions, LoadImage with LR_LOADFROMFILE,
 ExtractIcon, SHGetFileInfo, the version functions, PlaySound. When the
@@ -587,8 +597,9 @@ own code, and ShowWindow and CreateWindowEx for a title bar that is about to be 
 first bring in the blocks of the font file with the glyphs that are not made
 yet (KERNEL32's `W98RW_FileAhead`, 428h EBX = 6). The list of blocks is on the
 thread's stack and nothing else is held. The call looks up its DC or
-window only afterwards. A font that is not open yet and the parts of composite glyphs
-are read as they come.
+window only afterwards. For a font that is not open yet W98TTF.DLL comes first, if it is not loaded, and then the tables that FreeType reads to
+open a TrueType font (all but the outlines and the layout tables), in runs of 4 KiB blocks and within the
+first 4 MiB of the file (`open_ahead`). The font is opened after that, from the cache.
 
 **Free space** (42Ch) may wait too. The count of free clusters reads the
 FAT 32 KiB at a time and goes on where the last miss stopped it.
@@ -710,12 +721,31 @@ the cache borrowed memory, and on 8 MiB after that.
 
 **Memory the cache has borrowed** (section 3). A program that wants more
 than is free waits until its changes are on the disk. `VirtualAlloc`,
-`HeapAlloc`, `GlobalAlloc` and `LocalAlloc` of 256 KiB or more, called
-from the program's own code, ask for a part of it at a time (vendor API
-32Ah: ECX bytes wanted, on return 1 if there is more to do) and let the
-others run after 40 ms. In one piece they stood still for up to 4.4 s.
-If there is not enough memory even then, the same calls
-[make the swap file](../SWAP.md#when), a part at a time.
+`HeapAlloc`, `GlobalAlloc` and `LocalAlloc`, called from the program's own code, ask for it first (vendor API
+32Ah: ECX bytes wanted, on return 1 if there is more to do). In one piece the others stood still for up to 4.4 s.
+
+- With KIO_MAYWAIT the caller is given up while the background write-back takes what is in the last
+  borrowed pages (`bc_room`). These go before the rest of its round, whose list stays as it is, since only the
+  last pages can be given back. The call is then made again. Its EBX, 0 at first, counts the rounds, because another
+  program may fill the cache as fast: after 64 the old way finishes it (our choice).
+- Without KIO_MAYWAIT, or when the write-back cannot work (a USB disk), a call writes 64 KiB and returns 1, and KERNEL32
+  lets the others run after 40 ms.
+- KERNEL32 asks for blocks of 64 KiB or more. On the kernel's hint page (31Ch) `lent` tells when it has to for smaller ones:
+  bit 0, the cache has borrowed memory (then from 4 KiB on), bit 1, the memory is nearly promised and there is no swap
+  file yet (then for any, since a heap may grow).
+- If there is not enough memory even then, the same call [makes the swap file](../SWAP.md#when), a part at a time.
+- A page fault that finds few free frames waits in the same way, if the thread may be given up.
+
+**Reads of the system DLLs** are asked for ahead (`w32/lib/ahead.h`): an exported function that the program's own code
+has called, before it holds or changes anything, names the parts of files it will need, and others run while they
+come. The function then does its work as always and finds them in the cache. So a wrong guess costs time only.
+
+- `CreateProcess`, `WinExec` and `LoadModule`: the directory entry and the headers of the program, along the search order, PATH included (`program_ahead`).
+- WINMM and DSOUND, at the first call: the driver DLL of each sound card, one after the other until one finds its card
+  (`card_ahead`). The search for the card also goes card by card, and others run between two of them.
+- `CreateWindowEx` with a caption and `SetWindowText`: the glyphs of the title font. A composite glyph's parts
+  come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones. The first
+  such window also brings in the pages of USER32 that paint the frame (`frame_ahead`).
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.

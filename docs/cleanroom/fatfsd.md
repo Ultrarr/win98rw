@@ -19,8 +19,15 @@ sector zero of that device as the boot sector. `iosdisk_rw` sends
 at most 64 sectors per synchronous request through `ios_vrp_io`.
 IOS adds the partition offset once. When the cache issues a request,
 the kernel's ATA port goes directly to the physical disk to avoid
-entering the same cache twice. The asynchronous read probe in kio
+entering the same cache twice. After the sectors a flush sends
+`IOR_FLUSH_DRIVE` on the VRP, which passes SE's DISKTSD and reaches
+that port too. "Invalid command" counts as a drive without such a cache. The asynchronous read probe in kio
 does not queue IOS devices.
+
+Asked to mount a fixed drive again, the FSD answers
+`ERROR_IFSVOL_EXISTS` with the volume it has. Its unwritten changes stay
+and no FSD after it is asked. Without open files or
+unwritten changes the volume is read afresh.
 
 ## Names and files
 
@@ -163,6 +170,8 @@ Ours answers the same. Differences:
 - SE puts up a blue screen (*Disk Write Error*, or a request to put the
   disk back). VFAT's message goes to our log and is answered.
 - The built-in FSD goes on with an open file when its disk returns.
+  With nothing open on a disk that left, what could not be written to it
+  is dropped, as on SE ([why](../plan/win32.md#h02b-write-checks)).
 - VFAT numbers a boot sector in its OEM name and leaves FAT32's free
   count behind on a disk pulled out while files are open, there and here.
 

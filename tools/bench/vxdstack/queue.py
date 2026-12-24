@@ -102,9 +102,9 @@ s32 *vq_tokens(u32 h)
 """
 
 cpu = read("cpu.c")
-anchor = "        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {"
-cpu = replace(cpu, anchor, """        extern int vq_device_irq(u32, int);
-        if (irq > 2 && vq_device_irq(irq, from_v86 || from_client)) {""")
+anchor = "            int taken = vpicd_hw_int(irq, from_v86 || from_client);"
+cpu = replace(cpu, anchor, """            extern int vq_device_irq(u32, int);
+            int taken = vq_device_irq(irq, from_v86 || from_client);""")
 # A call on a private stack recovers before the ordinary client path,
 # which knows only the frame of the trap being served on the boot stack.
 anchor = "    if (!from_v86 && !from_client && r->vec == 14 && client_armed && client_armed == vm_frame &&"
@@ -118,16 +118,16 @@ cpu = replace(cpu, anchor, """        extern int vq_active(void);
         if (vq_active())
             panic("VQ client fault with live continuation");
 """ + anchor)
-anchor = """            if (irq == 0)
-                vm_irq0(r);         /* virtual timer and scheduler */
-            else"""
-cpu = replace(cpu, anchor, """            if (irq == 0) {
-                extern void vq_irq_enter(void);
+anchor = """                vm_irq0(r);         /* virtual timer and scheduler */
+                kio_irq_wake(r);    /* a disk wait that ended where nobody could be switched */
+"""
+cpu = replace(cpu, anchor, """                extern void vq_irq_enter(void);
                 extern void vq_irq_return(void);
                 vq_irq_enter();
                 vm_irq0(r);         /* virtual timer and scheduler */
+                kio_irq_wake(r);
                 vq_irq_return();
-            } else""")
+""")
 anchor = "    vm_deliver_pending(r);\n    dpmi_null_exit(r);"
 cpu = replace(cpu, anchor, """    extern int vq_return_enabled;
     if (to_vm && vq_return_enabled) {

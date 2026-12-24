@@ -23,7 +23,9 @@ void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */
 u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none */
 int isofs_read(u32 d, u32 lba, u32 n, uptr buf);  /* n blocks into buf: 0 or -1 */
 u32 iso_serial(struct vrp *v);       /* the serial number of the ISO 9660 disc behind a VRP */
+int isofs_is(const void *vf);        /* the FSD of a volume is ours */
 int isofs_reads(u32 fn);             /* fn is the FSD's read function (kio.c's probes) */
+int isofs_peek(u32 rh, const u8 *pp, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);   /* a load's reads, ahead */
 void isofs_probe(u32 fh, u32 pos, u32 n);   /* what a read of file fh would read (kio.c) */
 void isofs_probe_blocks(u32 d, u32 lba, u32 n);    /* ... and isofs_read */
 
@@ -45,6 +47,7 @@ struct ifs_stat { u32 attr, size, datetime, drive, serial, index; };
 /* lfn: long name semantics (Win32, ring 0); 0 for DOS's 8.3 calls */
 int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, u32 *taken);
 int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done);   /* n 0, write: end of file at pos */
+int ifs_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done);
 void ifs_probe_rw(u32 h, u32 pos, u32 n);   /* kio.c's probe of a read */
 int ifs_size(u32 h, u32 *size);
 int ifs_stat(u32 h, struct ifs_stat *s);
@@ -63,6 +66,8 @@ void ifs_owner(u32 h, int who);
 u64 isodisk_sectors(u32 i);
 int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write);
 int isodisk_probe(u32 i, u32 lba, u32 n);   /* kio.c's probe: 1 if a slot has them, else noted */
+int isodisk_held(u32 i, u32 s, u32 n, u8 *buf);     /* kfs.c: 1 if the cache has these sectors; into buf, or NULL */
+int isodisk_fetch(u32 i, u32 s, u32 more);  /* kfs.c: sector s into the cache, with up to more after it: 0 or -1 */
 void isodisk_gone(u32 i);           /* kfs.c: the cache forgets it */
 int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size);       /* where file fh's data are: 0 or -1 */
 void *ifs_cd_file(u32 h, u32 *dev, u32 *lba, u32 *size);    /* where handle h's file is: its volume, held; or NULL */

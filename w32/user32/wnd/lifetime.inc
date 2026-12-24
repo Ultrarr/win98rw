@@ -7,12 +7,30 @@ static int cascade;
 static void free_window(struct wnd *w);
 static void minimize(struct wnd *w, int cmd, int show);
 
+/* The code that paints a frame, once: a page of it that is not in memory
+ * yet would stop everybody while the window is drawn. It lies in two
+ * places, wherever the linker puts them. */
+#define FRAME_PAGES 3                   /* title_button to nc_draw_all */
+static void frame_ahead(void)
+{
+    static int done;
+    if (done)
+        return;
+    code_ahead((const void *)title_button, FRAME_PAGES);
+    code_ahead((const void *)sysmenu_no_close, 1);
+    done = 1;                           /* not before: another thread may have come here meanwhile */
+}
+
 EXPORT_TURN HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
     USER_TURN;
     HWND made;
     wnd_init();
+    if (USER_WAITS() && (style & WS_CAPTION) == WS_CAPTION) {
+        frame_ahead();
+        title_font_ahead();
+    }
     if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
         gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
     if ((ex & WS_EX_MDICHILD) && !(style & WS_CHILD) && menu && !IsMenu(menu))

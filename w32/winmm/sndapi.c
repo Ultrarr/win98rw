@@ -3,6 +3,7 @@
  * of its own (docs/directx/dsound.md, "The mixer's thread").
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/ahead.h"
 
 DWORD ext_pid;                          /* the process DirectSound opened the card for */
 
@@ -14,6 +15,14 @@ static int pcm(const WAVEFORMATEX *f, struct pcm *p)
     p->bits = f->wBitsPerSample;
     p->ch = f->nChannels;
     return 1;
+}
+
+/* DSOUND, in a call the program's own code made, before it holds or
+ * changes anything: the search for the card while others may run */
+EXPORT VOID WINAPI W98RW_SndAhead(void)
+{
+    code_ahead(card_ahead, 2);
+    card_ahead();
 }
 
 EXPORT BOOL WINAPI W98RW_SndSupports(const WAVEFORMATEX *f)

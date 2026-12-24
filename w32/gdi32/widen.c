@@ -20,7 +20,7 @@ struct nib {
     int w, n, round;                        /* round: cap and join both use the nib */
     int cap, join;
     double blunt;                           /* 1 + the cosine of the sharpest corner that gets a point */
-    struct { int x, y, ix, iy, twice; } p[NIB_MAX];
+    struct { int x, y, ix, iy, sx, sy, twice; } p[NIB_MAX];
 };
 
 /* the vertices of a quarter of the small nibs, in half pixels; {0}: the end */
@@ -36,11 +36,16 @@ static const u8 small_nib[6][4][2] = {
 static int down(double v) { int i = (int)v; return i - (v < i); }
 static int near_(double v) { return down(v + 0.5); }
 
-/* a quarter circle as a Bezier curve with controls k from the ends */
-static double quarter(double t, double k)
+/* How far from the nib's middle its outline is drawn at t, in 1/16 pixel,
+ * along one axis: a quarter circle as a Bezier curve whose control points
+ * lie a little nearer than for the best circle, on whole 1/16 pixels too.
+ * back: a value half way goes out (across, in the quarters drawn towards
+ * the top and the bottom) */
+static int inner(int w, double t, int back)
 {
     double u = 1 - t;
-    return 3 * u * t * t + t * t * t + 3 * u * u * t * k;
+    int r = 8 * w, k = (int)(0.547 * r) + 1;
+    return down((3 * u * t * t + t * t * t) * r + 3 * u * u * t * k - (back ? 0.49 : 0.51));
 }
 
 /* where the larger nibs have points between the axes; how many */
@@ -60,6 +65,8 @@ static void nib_put(struct nib *b, int x, int y, int ix, int iy, int twice)
     b->p[i].y = y;
     b->p[i].ix = ix;
     b->p[i].iy = iy;
+    b->p[i].sx = x;
+    b->p[i].sy = y;
     b->p[i].twice = twice;
 }
 
@@ -92,15 +99,17 @@ static void nib_large(struct nib *b)
     for (int side = 0; side < 4; side++) {
         int left = side < 2, top = side == 0 || side == 3, back = side & 1;
         if (back)
-            nib_put(b, left ? -r : r, 0, left ? 1 - r : r - 1, 0, 1);
+            nib_put(b, left ? -r : r, 0, left ? 1 - r : r - 1, left, 1);
         else
             nib_put(b, 0, top ? -r : r, 0, top ? -r : r - 1, 0);
         for (int i = 0; i < n; i++) {
-            double tx = back ? 1 - t[i] : t[i], ty = 1 - tx;
-            int x = 8 * near_(b->w * quarter(tx, 0.5523)), y = 8 * near_(b->w * quarter(ty, 0.5523));
-            int ix = back ? down(r * quarter(tx, 0.5476) - 0.425) : down(r * quarter(tx, 0.547) - 0.475);
-            int iy = down(r * quarter(ty, 0.547) - 0.475);
-            nib_put(b, left ? -x : x, top ? -y : y, left ? -ix : ix, !top ? iy : left ? -iy : -iy - 1, 0);
+            double tx = back ? 1 - t[i] : t[i];
+            int ix = inner(b->w, tx, back), iy = inner(b->w, 1 - tx, 0);
+            int x = inner(b->w, tx, 0) + 1, y = iy + 1;     /* the vertex itself; drawn cut off to 1/16 pixel */
+            int hx = 8 * down(x / 8.0 + 0.5), hy = 8 * down(y / 8.0 + 0.5);
+            nib_put(b, left ? -hx : hx, top ? -hy : hy, left ? -ix : ix, !top ? iy : left ? -iy : -iy - 1, 0);
+            b->p[b->n - 1].sx = left ? -x : x;
+            b->p[b->n - 1].sy = top ? -y : y;
         }
     }
 }
@@ -116,8 +125,8 @@ static int nib_side(const struct nib *b, POINT d)
     int s = d.y < 0 || (!d.y && d.x < 0) ? -1 : 1, best = 0;
     double most = 0, along = 0;
     for (int i = 0; i < b->n; i++) {
-        double v = (double)d.y * b->p[i].x - (double)d.x * b->p[i].y;
-        double a = s * ((double)d.x * b->p[i].x + (double)d.y * b->p[i].y);
+        double v = (double)d.y * b->p[i].sx - (double)d.x * b->p[i].sy;
+        double a = s * ((double)d.x * b->p[i].sx + (double)d.y * b->p[i].sy);
         if (!i || v > most || (v == most && a > along)) {
             best = i;
             most = v;
@@ -128,39 +137,53 @@ static int nib_side(const struct nib *b, POINT d)
 }
 
 /* Half the pen at a right angle to d, where flat and square ends or
- * bevelled and mitred corners need it: the point where the normal meets
- * the nib's outline, in half pixels */
+ * bevelled and mitred corners need it, in whole half pixels. The nib is
+ * taken as a polygon that turns evenly: the middle of a side stands for the
+ * side's own direction, and from there to the middle of the next side the
+ * direction goes from the one to the other, each counting with its length. */
 static POINT nib_normal(const struct nib *b, POINT d)
 {
-    double q[9][2], t[7], nx = iabs(d.y), ny = iabs(d.x), x = 0, y = b->w;
-    int n = 0;
-    q[n][0] = 0;
-    q[n++][1] = b->w;
-    if (b->w <= 6) {
-        for (int i = 0; i < 4 && small_nib[b->w - 1][i][1]; i++)
-            if (small_nib[b->w - 1][i][0]) {
-                q[n][0] = small_nib[b->w - 1][i][0];
-                q[n++][1] = small_nib[b->w - 1][i][1];
-            }
-    } else {
-        int m = nib_steps(b->w, t);
-        for (int i = 0; i < m; i++) {
-            q[n][0] = b->w * quarter(t[i], 0.5523);
-            q[n++][1] = b->w * quarter(1 - t[i], 0.5523);
+    double q[12][2], nx = iabs(d.y), ny = iabs(d.x), x = 0, y = 0;
+    int n = 1;                              /* a quarter from top to right, one more point at either end */
+    if (b->w == 2) {
+        q[n][0] = 1;
+        q[n++][1] = 2;
+        q[n][0] = 2;
+        q[n++][1] = 0;
+    } else if (b->w <= 6) {
+        for (int i = 0; i < 4 && small_nib[b->w - 1][i][1]; i++) {
+            q[n][0] = small_nib[b->w - 1][i][0];
+            q[n++][1] = small_nib[b->w - 1][i][1];
         }
+    } else {
+        double t[7];
+        int m = nib_steps(b->w, t);
+        q[n][0] = 0;
+        q[n++][1] = b->w;
+        for (int i = 0; i < m; i++) {
+            q[n][0] = (inner(b->w, t[i], 0) + 1) / 8.0;
+            q[n++][1] = (inner(b->w, 1 - t[i], 0) + 1) / 8.0;
+        }
+        q[n][0] = b->w;
+        q[n++][1] = 0;
     }
-    q[n][0] = b->w;
-    q[n++][1] = 0;
-    for (int i = 0; i + 1 < n; i++) {
-        double u = q[i][1] * nx - q[i][0] * ny, v = q[i + 1][0] * ny - q[i + 1][1] * nx;
+    int top = q[1][0] == 0 ? 2 : 1, right = q[n - 1][1] == 0 ? n - 2 : n - 1;
+    q[0][0] = -q[top][0];
+    q[0][1] = q[top][1];
+    q[n][0] = q[right][0];
+    q[n][1] = -q[right][1];
+    for (int i = 1; i < n; i++) {
+        double ex = q[i][0] - q[i - 1][0], ey = q[i][1] - q[i - 1][1];
+        double fx = q[i + 1][0] - q[i][0], fy = q[i + 1][1] - q[i][1];
+        double u = ex * nx + ey * ny, v = -(fx * nx + fy * ny);
         if (u >= 0 && v >= 0 && u + v > 0) {
-            x = q[i][0] + (q[i + 1][0] - q[i][0]) * u / (u + v);
-            y = q[i][1] + (q[i + 1][1] - q[i][1]) * u / (u + v);
+            u = u / (u + v) - 0.5;          /* sides before the point (below 0) and after it */
+            x = q[i][0] + u * (u < 0 ? ex : fx);
+            y = q[i][1] + u * (u < 0 ? ey : fy);
             break;
         }
     }
-    double shorter = b->w <= 6 ? 0.2 : 0.5, longer = b->w <= 6 ? 0.8 : 0.5;
-    POINT r = { 8 * down(x + (ny >= nx ? shorter : longer)), 8 * down(y + (ny >= nx ? longer : shorter)) };
+    POINT r = { 8 * down(x + 0.4375), 8 * down(y + 0.5625) };
     if (d.y < 0)
         r.x = -r.x;
     if (d.x >= 0)
@@ -168,10 +191,10 @@ static POINT nib_normal(const struct nib *b, POINT d)
     return r;
 }
 
-/* the side of the line in direction d */
-static POINT side_of(const struct nib *b, POINT d)
+/* the side of the line in direction d, at an end or at a corner */
+static POINT side_of(const struct nib *b, POINT d, int corner)
 {
-    if (!b->round)
+    if (!b->round && !(corner && b->join == PS_JOIN_ROUND && b->cap != PS_ENDCAP_FLAT))
         return nib_normal(b, d);
     int i = nib_side(b, d);
     POINT r = { b->p[i].x, b->p[i].y };
@@ -201,13 +224,13 @@ static void outline_end(struct outline *o)
 }
 
 /* the nib's points strictly between directions u and v, counterclockwise */
-static void put_between(struct outline *o, const struct nib *b, POINT c, POINT u, POINT v)
+static void put_between(struct outline *o, const struct nib *b, POINT c, POINT u, POINT v, int twice)
 {
     double turn = cross_(u, v);
     u8 in[NIB_MAX];
     int start = 0;
     for (int i = 0; i < b->n; i++) {
-        POINT p = { b->p[i].x, b->p[i].y };
+        POINT p = { b->p[i].ix, b->p[i].iy };
         int past = cross_(u, p) < 0, before = cross_(p, v) < 0;
         in[i] = turn < 0 ? past && before : turn > 0 ? past || before : past;
     }
@@ -215,14 +238,19 @@ static void put_between(struct outline *o, const struct nib *b, POINT c, POINT u
         if (in[i] && !in[i ? i - 1 : b->n - 1])
             start = i;
     for (int i = 0; i < b->n; i++)
-        if (in[(start + i) % b->n])
-            put_nib(o, b, c, (start + i) % b->n);
+        if (in[(start + i) % b->n]) {
+            const int k = (start + i) % b->n;
+            if (twice)
+                put_nib(o, b, c, k);
+            else
+                put(o, c, b->p[k].ix, b->p[k].iy);
+        }
 }
 
 /* an end of an open figure at c, the line there in direction d */
 static void put_cap(struct outline *o, const struct nib *b, POINT c, POINT d, int start)
 {
-    POINT e = { 0, 0 }, v = side_of(b, d);
+    POINT e = { 0, 0 }, v = side_of(b, d, 0);
     if (!start)
         v = pt_neg(v);
     if (b->cap == PS_ENDCAP_SQUARE) {
@@ -243,7 +271,7 @@ static void put_cap(struct outline *o, const struct nib *b, POINT c, POINT d, in
         if (b->p[j].twice)
             put(o, c, b->p[j].ix, b->p[j].iy);
     } else if (b->cap == PS_ENDCAP_ROUND) {
-        put_between(o, b, c, v, pt_neg(v));
+        put_between(o, b, c, v, pt_neg(v), 1);
     }
     put(o, c, e.x - v.x, e.y - v.y);
 }
@@ -252,7 +280,7 @@ static void put_cap(struct outline *o, const struct nib *b, POINT c, POINT d, in
  * side passed on the way there, 1 the other one, passed on the way back */
 static void put_join(struct outline *o, const struct nib *b, POINT c, POINT d1, POINT d2, int back)
 {
-    POINT v1 = side_of(b, d1), v2 = side_of(b, d2);
+    POINT v1 = side_of(b, d1, 1), v2 = side_of(b, d2, 1);
     double turn = cross_(d1, d2);
     if (v1.x == v2.x && v1.y == v2.y) {
         put(o, c, back ? v1.x : -v1.x, back ? v1.y : -v1.y);
@@ -264,17 +292,17 @@ static void put_join(struct outline *o, const struct nib *b, POINT c, POINT d1, 
         put(o, c, 0, 0);
         if (b->join == PS_JOIN_ROUND && b->cap == PS_ENDCAP_FLAT) {
             put(o, c, v.x, v.y);
-            put_between(o, b, c, v, u);
+            put_between(o, b, c, v, u, 0);
             put(o, c, u.x, u.y);
             put(o, c, 0, 0);
         }
-    } else if (b->join == PS_JOIN_ROUND && b->round) {
+    } else if (b->join == PS_JOIN_ROUND && b->cap != PS_ENDCAP_FLAT) {
         int s1 = nib_side(b, d1), s2 = nib_side(b, d2), half = b->n / 2;
         int i = back ? s2 : (s1 + half) % b->n, j = back ? s1 : (s2 + half) % b->n;
         for (int k = (i + 1) % b->n; k != j; k = (k + 1) % b->n)
             put(o, c, b->p[k].ix, b->p[k].iy);
     } else if (b->join == PS_JOIN_ROUND) {
-        put_between(o, b, c, u, v);
+        put_between(o, b, c, u, v, 0);
     } else if (b->join == PS_JOIN_MITER && turn != 0) {
         /* where the two outer sides meet, as far away as the
          * miter limit lets it be (10: at a cosine of -0.98) */

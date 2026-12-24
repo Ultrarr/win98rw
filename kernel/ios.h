@@ -209,6 +209,7 @@ _Static_assert(sizeof(struct dcb) == 0x12B, "DCB");
 #define DCB_type_floppy 0x0A
 #define DCB_BUS_ESDI 0
 #define DCB_BUS_SCSI 1
+#define DCB_DEV2_ATAPI 2                    /* device_flags2: as ESDI_506.PDR marks an ATAPI drive */
 #define DCB_DEV_PHYSICAL 0x00008000u
 #define DCB_DEV_LOGICAL 0x00004000u
 #define DCB_DEV_MUST_CONFIGURE 0x00000400u
@@ -426,6 +427,7 @@ void ios_mount_notify(u32 drive, struct vrp *v);
 u32 ios_media_check(u32 drive, struct vrp *v);
 int ios_vrp_current(struct vrp *v);  /* the volume is the one in its drive */
 int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write);  /* blocks of a volume, synchronously */
+int ios_vrp_flush(struct vrp *v);
 int ios_drive_atapi(u32 d);          /* drive d's atapi[] index, if the kernel's driver serves it, else -1 */
 int ios_drive_cd(u32 d);             /* drive d (0 = A:) is a CD-ROM drive */
 void ios_poll(void);                /* time-outs and timer events of the drivers, now */

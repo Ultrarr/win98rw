@@ -50,41 +50,49 @@ static struct w98rw_mode modes[MAX_MODES];
 static DDHALMODEINFO mode_info[MAX_MODES];
 static int nmodes;
 static int native_mode = -1;
-static VIDMEM heap_desc;
-static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFree) */
-static VIDMEM heap_list[2];             /* dd_gbl's: the local heap, then the nonlocal one */
+static VIDMEM heap_list[MAX_HEAPS + 1];  /* dd_gbl's: the local heaps, then the nonlocal one */
 static int nonlocal_index = -1;
 
 /* ------------------------------------------------- the video memory heap */
 
-/* blocks after the visible page, first fit; offsets from disp.fb */
-/* The heap's blocks in address order, as many as there are surfaces
- * (Windows 98 fills 4 MiB with 922 surfaces of 64x64 bytes). */
-struct vblock { DWORD off, size; int used; struct surface *owner; };
+/* A display driver can describe several heaps (S3MM.DRV: the memory after
+ * its reserved area, and the few rows before it). Windows 98 SE uses them
+ * all, each allocation in the first heap, in the driver's order, that
+ * allows the surface and has the room (docs/cleanroom/ddhal.md, "Several
+ * heaps"). Without a driver there is one, after the visible page. */
+static struct vheap {
+    DWORD start, end;                   /* offsets from disp.fb, modulo 2^32: a heap can lie below the visible page (3dfx) */
+    DWORD pitch;                        /* of a rectangular heap: surfaces take whole rows; 0 = linear */
+    VIDMEM desc;                        /* a linear one's lpHeap points here (VidMemFree) */
+} vheaps[MAX_HEAPS];
+static int nheaps;
+
+/* The blocks, heap by heap and in address order within one, as many as
+ * there are surfaces (Windows 98 fills 4 MiB with 922 surfaces of 64x64
+ * bytes). off is an offset from disp.fb. */
+struct vblock { DWORD off, size; int used, heap; struct surface *owner; };
 static struct vblock block0[64], *blocks = block0;
 static int nblocks, max_blocks = 64;
 #define VRAM_GRAIN 4                    /* sizes and starts, as SE places 33x7 then 1x1 */
-static DWORD heap_start, heap_end;      /* modulo 2^32: a heap can lie below the visible page (3dfx) */
-static DWORD rect_pitch;
+#define RECT_REST 4                     /* fewer rows than this left over stay with the block, as on SE */
 
-static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
+/* v: n of the driver's heaps, whose addresses are in disp.fb's mapping */
+static void set_heaps(const VIDMEM *v, int n)
 {
-    heap_start = start;
-    heap_end = end;
-    nblocks = 1;
-    blocks[0].off = heap_start;
-    blocks[0].size = heap_end - heap_start;
-    blocks[0].used = 0;
-    blocks[0].owner = NULL;
-    rect_pitch = rect ? rect->dwWidth : 0;
-    if (rect)
-        heap_desc = *rect;
-    else {
-        memset(&heap_desc, 0, sizeof heap_desc);
-        heap_desc.dwFlags = VIDMEM_ISLINEAR;
-        heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
-        heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
-        heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
+    nheaps = nblocks = 0;
+    for (int i = 0; i < n && i < MAX_HEAPS; i++) {
+        struct vheap *h = &vheaps[nheaps];
+        h->desc = v[i];
+        h->start = (DWORD)v[i].fpStart - (DWORD)disp.fb;
+        if (v[i].dwFlags & VIDMEM_ISRECTANGULAR) {
+            h->pitch = v[i].dwWidth;
+            h->end = h->start + v[i].dwWidth * v[i].dwHeight;
+        } else {
+            h->pitch = 0;
+            h->end = (DWORD)v[i].fpEnd + 1 - (DWORD)disp.fb;
+            h->desc.lpHeap = (LPVMEMHEAP)h;
+        }
+        blocks[nblocks++] = (struct vblock){ h->start, h->end - h->start, 0, nheaps++, NULL };
     }
     hel_publish_heaps();
 }
@@ -93,8 +101,10 @@ static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
 void hel_publish_heaps(void)
 {
     int n = 0;
-    if (heap_end != heap_start)
-        heap_list[n++] = heap_desc;
+    while (n < nheaps) {
+        heap_list[n] = vheaps[n].desc;
+        n++;
+    }
     nonlocal_index = -1;
     if (agp_heap()) {
         nonlocal_index = n;
@@ -109,18 +119,24 @@ int hel_nonlocal_index(void) { return nonlocal_index; }
 static void heap_reset(void)
 {
     DWORD start = ((DWORD)(disp.pitch * disp.h) + 4095) & ~4095u;
-    set_heap(start, disp.vram_size > start ? disp.vram_size : start, NULL);
+    VIDMEM v;
+    memset(&v, 0, sizeof v);
+    v.dwFlags = VIDMEM_ISLINEAR;
+    v.fpStart = (FLATPTR)(disp.fb + start);
+    v.fpEnd = (FLATPTR)(disp.fb + disp.vram_size - 1);
+    set_heaps(&v, disp.vram_size > start);
 }
 
-/* a driver's own description of video memory (native.c): the heap is
- * [start, end) after disp.fb, and the card's memory ends there, or
- * before disp.fb, which then ends the card's memory itself */
-void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect)
+/* a driver's own description of video memory (native.c): the card's
+ * memory ends where the last heap after disp.fb does; heaps before
+ * disp.fb alone mean that the screen ends it */
+void hel_use_heaps(const VIDMEM *v, int n)
 {
-    if ((LONG)(end - start) <= 0)
-        end = start = heap_start;
-    disp.vram_size = (LONG)start < 0 ? (DWORD)(disp.pitch * disp.h) : end;
-    set_heap(start, end, rect);
+    set_heaps(v, n);
+    disp.vram_size = (DWORD)(disp.pitch * disp.h);
+    for (int i = 0; i < nheaps; i++)
+        if ((LONG)vheaps[i].start >= 0 && vheaps[i].end > disp.vram_size)
+            disp.vram_size = vheaps[i].end;
 }
 
 static int more_blocks(void)
@@ -140,20 +156,22 @@ static int more_blocks(void)
     return 1;
 }
 
-/* Best fit, as Windows 98 SE places surfaces (VMPROBE): the smallest
- * free block that holds the request, the lowest address among equals. */
-static DWORD vram_alloc(DWORD size, struct surface *owner)
+/* Best fit within one heap, as Windows 98 SE places surfaces (VMPROBE):
+ * the smallest free block that holds the request, the lowest address
+ * among equals. */
+static DWORD vram_alloc(int heap, DWORD size, struct surface *owner)
 {
     if (!size || size > ~(DWORD)(VRAM_GRAIN - 1))
         return 0;
     size = (size + VRAM_GRAIN - 1) & ~(DWORD)(VRAM_GRAIN - 1);
     int i = -1;
     for (int k = 0; k < nblocks; k++)
-        if (!blocks[k].used && blocks[k].size >= size && (i < 0 || blocks[k].size < blocks[i].size))
+        if (blocks[k].heap == heap && !blocks[k].used && blocks[k].size >= size &&
+            (i < 0 || blocks[k].size < blocks[i].size))
             i = k;
     if (i < 0)
         return 0;
-    if (blocks[i].size > size) {
+    if (blocks[i].size > size && blocks[i].size - size >= RECT_REST * vheaps[heap].pitch) {
         if (!more_blocks())
             return 0;
         for (int j = nblocks; j > i + 1; j--)
@@ -162,6 +180,7 @@ static DWORD vram_alloc(DWORD size, struct surface *owner)
         blocks[i + 1].off = blocks[i].off + size;
         blocks[i + 1].size = blocks[i].size - size;
         blocks[i + 1].used = 0;
+        blocks[i + 1].heap = heap;
         blocks[i + 1].owner = NULL;
         blocks[i].size = size;
     }
@@ -170,22 +189,25 @@ static DWORD vram_alloc(DWORD size, struct surface *owner)
     return blocks[i].off;
 }
 
+/* A heap names the surfaces that must not go there: ddsCaps on the first
+ * pass over all heaps, ddsCapsAlt on the second (DDK). In a rectangular
+ * heap a surface has its rows to itself. */
 DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
 {
-    DWORD row = (DWORD)*pitch;
-    if (rect_pitch) {
-        /* One heap only. Both the first and fallback masks must exclude
-         * the surface before we refuse it. Never pack into the row tail. */
-        if (row > rect_pitch || ((caps & heap_desc.ddsCaps.dwCaps) && (caps & heap_desc.ddsCapsAlt.dwCaps)))
-            return 0;
-        row = rect_pitch;
-    }
-    if (!row || height > ~0u / row)
-        return 0;
-    DWORD off = vram_alloc(row * height, NULL);
-    if (off)
-        *pitch = (LONG)row;
-    return off;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < nheaps; i++) {
+            const struct vheap *h = &vheaps[i];
+            DWORD row = h->pitch ? h->pitch : (DWORD)*pitch;
+            if ((caps & (pass ? h->desc.ddsCapsAlt.dwCaps : h->desc.ddsCaps.dwCaps)) ||
+                (DWORD)*pitch > row || !row || height > ~0u / row)
+                continue;
+            DWORD off = vram_alloc(i, row * height, NULL);
+            if (off) {
+                *pitch = (LONG)row;
+                return off;
+            }
+        }
+    return 0;
 }
 
 /* frees the block that holds off (a driver's aligned allocation may
@@ -198,13 +220,13 @@ static void block_free(DWORD off, struct surface *owner)
             continue;
         blocks[i].used = 0;
         blocks[i].owner = NULL;
-        if (i + 1 < nblocks && !blocks[i + 1].used) {          /* merge with the next */
+        if (i + 1 < nblocks && !blocks[i + 1].used && blocks[i + 1].heap == blocks[i].heap) {   /* merge with the next */
             blocks[i].size += blocks[i + 1].size;
             for (int j = i + 1; j + 1 < nblocks; j++)
                 blocks[j] = blocks[j + 1];
             nblocks--;
         }
-        if (i > 0 && !blocks[i - 1].used) {                     /* and the previous */
+        if (i > 0 && !blocks[i - 1].used && blocks[i - 1].heap == blocks[i].heap) {            /* and the previous */
             blocks[i - 1].size += blocks[i].size;
             for (int j = i; j + 1 < nblocks; j++)
                 blocks[j] = blocks[j + 1];
@@ -260,40 +282,50 @@ DWORD vram_free_bytes(void)
     return n;
 }
 
-/* The capacity of the heap, the HEL's or the one the native HAL gave
- * DirectDraw (its first byte can be past the visible screen and driver
- * reservations). Windows 98 SE counts the heap, not the card: with
+/* The capacity of the heaps, the HEL's or those the native HAL gave
+ * DirectDraw (the first byte can be past the visible screen and driver
+ * reservations). Windows 98 SE counts the heaps, not the card: with
  * nothing allocated the total equals the free bytes, and both change
  * with the mode (LOSTPROBE). */
-DWORD vram_total(void) { return heap_end - heap_start; }
+DWORD vram_total(void)
+{
+    DWORD n = 0;
+    for (int i = 0; i < nheaps; i++)
+        n += vheaps[i].end - vheaps[i].start;
+    return n;
+}
 
 /* ----------------------------------- the heap manager for display drivers */
 
 /* A display driver's DirectDraw HAL DLL takes memory for itself from the
  * heaps it described (DDK dmemmgr.h; docs/cleanroom/ddhal.md, "Heap
- * manager"). We manage one linear heap, the HEL's (native.c gives it the
- * driver's first linear heap); its VIDMEM's lpHeap points at heap_mark.
+ * manager"). The driver gets blocks of its linear heaps, whose VIDMEM's
+ * lpHeap points at our vheap.
  * Widths are in bytes; a linear allocation is width x height bytes. */
 typedef struct {
     DWORD dwStartAlignment, dwPitchAlignment, dwReserved1, dwReserved2;
 } SURFALIGN;
 
+/* the number of the linear heap that v describes, -1: none of ours */
 static int our_heap(const VIDMEM *v)
 {
-    return !rect_pitch && v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && v->fpStart == heap_desc.fpStart && heap_end != heap_start;
+    for (int i = 0; v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && i < nheaps; i++)
+        if (!vheaps[i].pitch && v->fpStart == vheaps[i].desc.fpStart)
+            return i;
+    return -1;
 }
 
-static FLATPTR heap_take(DWORD size, DWORD align)
+static FLATPTR heap_take(int heap, DWORD size, DWORD align)
 {
     if (!size)
         return 0;
     if (align <= VRAM_GRAIN) {          /* every block starts on the grain */
-        DWORD off = vram_alloc(size, native_client);
+        DWORD off = vram_alloc(heap, size, native_client);
         return off ? (FLATPTR)(disp.fb + off) : 0;
     }
     if (size > ~0u - align)
         return 0;
-    DWORD off = vram_alloc(size + align, native_client);
+    DWORD off = vram_alloc(heap, size + align, native_client);
     if (!off)
         return 0;
     DWORD a = (DWORD)(disp.fb + off);
@@ -301,17 +333,17 @@ static FLATPTR heap_take(DWORD size, DWORD align)
     return (FLATPTR)a;
 }
 
-static void heap_give(FLATPTR p)
+static void heap_give(const struct vheap *h, FLATPTR p)
 {
-    if (p >= heap_desc.fpStart && p <= heap_desc.fpEnd)
+    if (p >= h->desc.fpStart && p <= h->desc.fpEnd)
         block_free((DWORD)((BYTE *)p - disp.fb), native_client);
 }
 
 EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void *alignment, LPLONG pitch)
 {
     const SURFALIGN *a = alignment;
-    int nonlocal = agp_owns(v);
-    if ((!nonlocal && !our_heap(v)) || !w || !h)
+    int nonlocal = agp_owns(v), own = nonlocal ? -1 : our_heap(v);
+    if ((!nonlocal && own < 0) || !w || !h)
         return 0;
     DWORD pa = a && a->dwPitchAlignment ? a->dwPitchAlignment : 1;
     if (w > ~0u - (pa - 1))
@@ -323,7 +355,7 @@ EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void 
     {
         DD_LOCK();
         r = nonlocal ? agp_alloc(p * h, a ? a->dwStartAlignment : 0)
-                     : heap_take(p * h, a ? a->dwStartAlignment : 0);
+                     : heap_take(own, p * h, a ? a->dwStartAlignment : 0);
     }
     if (r && pitch)
         *pitch = (LONG)p;
@@ -336,8 +368,10 @@ EXPORT void WINAPI VidMemFree(LPVMEMHEAP heap, FLATPTR p)
     DD_LOCK();
     if (heap && heap == agp_vmemheap())
         agp_free(p);
-    else if ((void *)heap == (void *)&heap_mark)
-        heap_give(p);
+    else
+        for (int i = 0; i < nheaps; i++)
+            if (!vheaps[i].pitch && (void *)heap == (void *)&vheaps[i])
+                heap_give(&vheaps[i], p);
 }
 
 EXPORT FLATPTR WINAPI DDHAL32_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL dd, int n, DWORD w, DWORD h)
@@ -354,8 +388,8 @@ EXPORT void WINAPI DDHAL32_VidMemFree(LPDDRAWI_DIRECTDRAW_GBL dd, int n, FLATPTR
     const VIDMEM *v = &dd->vmiData.pvmList[n];
     if (agp_owns(v))
         VidMemFree(agp_vmemheap(), p);
-    else if (our_heap(v))
-        VidMemFree((LPVMEMHEAP)&heap_mark, p);
+    else if (our_heap(v) >= 0)
+        VidMemFree((LPVMEMHEAP)&vheaps[our_heap(v)], p);
 }
 
 /* ------------------------------------------------------ vertical blank */

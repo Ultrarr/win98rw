@@ -157,3 +157,21 @@ Nothing here needs them (65):
 
 Nothing in the first table is planned on its own. A group is worth doing
 when a driver that stops for want of it is at hand to try it with.
+
+## Selectors 28h and 30h
+
+Windows 98 runs VxDs with flat code at selector 28h and data at 30h;
+our kernel uses 08h and 10h, has its TSS at 28h and its LDT descriptor at
+30h. A VxD with 9x's numbers written into it would fault on ours at the
+first load of one (vector 13, or 11, error code 28h or 30h).
+
+On 23 December 2026 every VxD of the Windows 98 SE install and of the
+driver pack (BASE `40ba878`, EXTRA `71694ea`), 302 different files, was
+started alone with this script (`-cpu pentium3 -m 64`, `LOGS=`): 300 got
+as far as their DDB, 295 finished the test boot, 7 stopped the kernel
+without their hardware or their other half (`g200.vxd`, `g400.vxd`,
+`g550.vxd`, `ASP4_CTL.vxd`, `Ctsyn.vxd`, `fmjoyp.vxd`, `VRTWD.386`),
+none of them with these error codes. The pack drivers that run
+with their hardware in 86Box ([drivers.md](testing/drivers.md#pack-drivers-in-86box))
+show no such fault either. A path that only runs with some card or
+program can still hide one; the log would show the error code.
