@@ -28,6 +28,7 @@
 #include "ifs.h"
 #include "cptab.h"
 #include "ifsfsd.h"
+#include "../common/vendor/files.h"
 #include "../common/vendor/registry.h"
 #include "../common/mask.h"
 
@@ -74,6 +75,8 @@ static struct ih {
     u8 kind;                        /* 0 free, 1 file, 2 search, 3 a kernel (kfs) file for ring 0 */
     u8 refs, drive, lfn;
     u8 vm, who;                     /* the VM that opened it (its number + 1) and IFS_DOS, _W32 or _R0 */
+    u8 locks;                       /* programs have locked ranges of it (another FSD's file) */
+    u8 pages;                       /* fmap.c has it (one of refs) */
     u32 fh, pos, size, mode;
     void *kf;                       /* kind 3 */
     struct fsvol *v;                /* kinds 1 and 2: the volume it is on */
@@ -350,18 +353,25 @@ static u32 hook_base(u32 fn, int id, int drive, int res, int cp, struct ioreq *i
     return ccall1(fn, (u32)ir);
 }
 
-static u32 pid(void) { return vm_cur ? (u32)(vm_cur - vms) + 1 : 1; }
+/* ir_pid, the program a request is from: a VM (its number + 1) or, for
+ * what KERNEL32 opens, the Win32 process */
+static u32 pid_of(int who) { return who == IFS_W32 ? range_win32() : range_dos(); }
+
+static u32 calls;                   /* an FSD is at work (it may be waiting) */
 
 /* through the hooks; 0 or a DOS error */
 static int call(u32 fn, int id, u32 drive, struct ioreq *ir)
 {
     ir->error = 0;
-    ir->pid = pid();
+    if (!ir->pid)
+        ir->pid = pid_of(IFS_DOS);
     if (ifs_log > 1)
         kprintf("ifs: fn %u on %c: flags %x options %x length %x pos %x data %p aux1 %p aux2 %p rh %p fh %p\n", id,
                 'A' + drive, ir->flags, ir->options, ir->length, ir->pos, ir->data, ir->aux1, ir->aux2, ir->rh, ir->fh);
+    calls++;
     u32 r = ((u32 (*)(u32, int, int, int, int, struct ioreq *))hook_top)(fn, id, (int)drive + 1,
             IFSFH_RES_LOCAL, BCS_WANSI, ir);
+    calls--;
     __asm__ volatile("cld");
     if (ifs_log)
         kprintf("ifs: fn %u on %c: -> %d (error %d, length %x, pos %x)\n", id, 'A' + drive, (int)r, ir->error,
@@ -414,6 +424,8 @@ static int mcall(struct ih *h, u32 hm, int id, struct ioreq *ir)
     ir->rh = h->v->rh;
     ir->fh = h->fh;
     ir->sfn = (u16)(h - ihs);
+    if (!ir->pid)
+        ir->pid = pid_of(h->who);
     return call(m->fn[hm], id, h->drive, ir);
 }
 
@@ -437,7 +449,6 @@ static void vol_release(struct fsvol *o)
     ir.rh = o->rh;
     ir.fh = (u32)o;                 /* as at the mount, like SE */
     ir.aux2 = o->drive;
-    ir.pid = pid();
     if (o->vf && VFN_DISCONNECT < o->vf->size && o->vf->fn[VFN_DISCONNECT])
         call(o->vf->fn[VFN_DISCONNECT], IFSFN_DISCONNECT, o->drive, &ir);
     ios_replace_vrp(o->drive, 0, o->vrp, NULL);
@@ -497,7 +508,7 @@ static int mount(u32 d, int empty)
         /* VFAT keeps it for DISCONNECT, which walks the chain from there
          * for ever when it is 0 */
         q->ir.rh = kfs_dos_dpb();
-        q->ir.pid = pid();
+        q->ir.pid = pid_of(IFS_DOS);
         u32 r = ccall1(provs[i].fn, (u32)&q->ir);
         int e = q->ir.error ? q->ir.error : (int)r;
         u32 rh = q->ir.rh, vf = q->ir.aux1;
@@ -652,7 +663,7 @@ static struct ih *ih_new(u32 d)
             memset(&ihs[i], 0, sizeof ihs[i]);
             ihs[i].drive = (u8)d;
             ihs[i].refs = 1;
-            ihs[i].vm = (u8)pid();
+            ihs[i].vm = (u8)range_dos();
             ihs[i].who = IFS_DOS;
             return &ihs[i];
         }
@@ -671,12 +682,6 @@ static struct ih *file_get(u32 h)
 {
     struct ih *ih = ih_get(h);
     return ih && ih->kind == 1 ? ih : NULL;
-}
-
-struct fnode *ifs_node(u32 h)
-{
-    struct ih *ih = file_get(h);
-    return ih ? fatfsd_node(ih->hf.read, ih->fh) : NULL;
 }
 
 static u32 ih_num(struct ih *h) { return IFS_HANDLE0 + (u32)(h - ihs); }
@@ -705,11 +710,13 @@ static int start(const char *full, int lfn, struct rq **out, u32 *flags, int *dp
     return 0;
 }
 
-int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, u32 *taken)
+int ifs_who(u32 sfn) { return ihs[sfn].who; }
+
+int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int who, u32 *h, u32 *taken)
 {
     struct rq *q;
     u32 fl;
-    int d, e = start(full, lfn, &q, &fl, &d);
+    int lfn = who != IFS_DOS, d, e = start(full, lfn, &q, &fl, &d);
     if (e)
         return e;
     if (fl & FILE_FLAG_WILDCARDS || *(u16 *)q->pp == 4) {
@@ -721,6 +728,8 @@ int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, 
         heap_free(q);
         return 4;
     }
+    ih->who = who == IFS_DOSLFN ? IFS_DOS : (u8)who;
+    q->ir.pid = pid_of(ih->who);
     q->ir.flags = (u8)mode;
     q->ir.options = (u16)action;
     q->ir.length = (attr & 0xFF) | fl;
@@ -740,6 +749,13 @@ int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, 
     if (taken)
         *taken = q->ir.options >= 1 && q->ir.options <= 3 ? q->ir.options : 1;
     heap_free(q);
+    /* TRUNCATE_EXISTING leaves the archive attribute set at the close, as
+     * after SetEndOfFile. An FSD need not do so when it replaces a file
+     * (VFAT.VXD does not), so the end is set once more. */
+    if (who == IFS_W32 && action == 2 && (mode & 3)) {
+        u32 done;
+        ifs_rw(*h, 0, NULL, 0, 1, &done);
+    }
     return 0;
 }
 
@@ -775,10 +791,9 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
         ready(ih->drive);
     if (write ? !(ih->mode & 3) : (ih->mode & 3) == 1)
         return 5;
-    if (ih->who != IFS_R0 && kfs_range_no(ifs_node(h), h, ih->who == IFS_W32, pos, n, write))
-        return E_LOCK;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
+    ir.pid = pid_of(ih->who);
     ir.rh = ih->v->rh;
     ir.fh = ih->fh;
     ir.sfn = (u16)(ih - ihs);
@@ -925,6 +940,7 @@ int ifs_stat(u32 h, struct ifs_stat *s)
     ifs_size(h, &sz);
     s->size = sz;
     s->drive = ih->drive;
+    s->mode = ih->mode;
     return 0;
 }
 
@@ -953,6 +969,133 @@ int ifs_commit(u32 h)
     return k == 1 ? 0 : k;
 }
 
+/* ---------------------------------------------------- locked byte ranges
+ * The FSD has them: a request to its lock function, and one of
+ * CLOSE_FOR_PROCESS when a program that goes on or ends has no handle to
+ * the open any more. */
+
+/* pid: for whom, 0 the running program's own */
+int ifs_lock(u32 h, int un, u32 pid, u32 lo, u32 n)
+{
+    struct ih *ih = file_get(h);
+    if (!ih)
+        return E_HANDLE;
+    if (!n || n - 1 > ~lo)
+        return E_LOCK;              /* no FSD is asked for that */
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.flags = un ? UNLOCK_REGION : LOCK_REGION;
+    ir.options = LOCKF_DOS;
+    ir.pid = pid;
+    ir.pos = lo;
+    ir.aux2 = n;                    /* ir_locklen */
+    int k = mcall(ih, HM_FILELOCKS, IFSFN_FILELOCKS, &ir);
+    if (!k && !un)
+        ih->locks = 1;
+    /* a CD's files take every lock, as on Windows 98 */
+    return k == 1 && ios_drive_cd(ih->drive) ? 0 : k;
+}
+
+/* A program is about to read or write n bytes at pos in several parts:
+ * may it? Our own FAT driver can say it. With another the first part would
+ * be done before a later one is refused, so that a file that may have
+ * ranges gets the whole transfer in one call. */
+int ifs_locked(u32 h, u32 pos, u32 n, int write)
+{
+    struct ih *ih = file_get(h);
+    void *node = ih ? fatfsd_node(ih->hf.read, ih->fh) : NULL;
+    if (node)
+        return kfs_fsd_range(node, ih->fh, pid_of(ih->who), pos, n, write);
+    for (u32 i = 0; ih && i < MAX_IH; i++)
+        if (ihs[i].kind == 1 && ihs[i].locks && ihs[i].v == ih->v)
+            return W98RW_RANGE_WHOLE;
+    return 0;
+}
+
+int ifs_has_locks(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih && ih->locks;
+}
+
+void ifs_unlock_all(u32 h, u32 who)
+{
+    for (u32 i = 0; i < MAX_IH; i++) {
+        struct ih *ih = &ihs[i];
+        if (ih->kind != 1 || !ih->locks || (h && ih_num(ih) != h))
+            continue;
+        struct ioreq ir;
+        memset(&ir, 0, sizeof ir);
+        ir.flags = CLOSE_FOR_PROCESS;
+        ir.pid = who;
+        mcall(ih, HM_CLOSE, IFSFN_CLOSE, &ir);
+    }
+}
+
+/* ------------------------------------------------- pages of files (fmap.c) */
+
+void *ifs_fat_file(u32 h, void **vol)
+{
+    struct ih *ih = file_get(h);
+    void *node = ih ? fatfsd_node(ih->hf.read, ih->fh) : NULL;
+    if (!node)
+        return NULL;
+    kfs_node_ref(node);
+    ih->v->handles++;
+    *vol = ih->v;
+    return node;
+}
+
+int ifs_foreign(u32 h)
+{
+    struct ih *ih = file_get(h);
+    return ih && !fatfsd_node(ih->hf.read, ih->fh);
+}
+
+/* Another FSD's file is read through its handle, which stays open. Not one
+ * on a disc or a removable disk: that may be gone when a page is wanted. */
+int ifs_page_file(u32 h)
+{
+    struct ih *ih = file_get(h);
+    if (!ih || ivol[ih->drive].removable || (ih->mode & 3) == 1 || ifs_ref(h))
+        return 0;
+    ih->pages++;
+    return 1;
+}
+
+void ifs_page_put(u32 h)
+{
+    ih_get(h)->pages--;
+    ifs_close(h);
+}
+
+/* The page is nobody's: a range that its program has locked itself keeps it
+ * from being read too, as on Windows 98 */
+#define PID_PAGES 0x20000u
+int ifs_page_read(u32 h, u32 pos, void *buf, u32 n)
+{
+    struct ih *ih = file_get(h);
+    if (!ih || calls)
+        return -1;
+    while (n) {
+        struct ioreq ir;
+        memset(&ir, 0, sizeof ir);
+        ir.pid = PID_PAGES;
+        ir.rh = ih->v->rh;
+        ir.fh = ih->fh;
+        ir.sfn = (u16)(ih - ihs);
+        ir.data = (u32)buf;
+        ir.length = n;
+        ir.pos = pos;
+        if (call(ih->hf.read, IFSFN_READ, ih->drive, &ir) || !ir.length || ir.length > n)
+            return -1;
+        buf = (u8 *)buf + ir.length;
+        pos += ir.length;
+        n -= ir.length;
+    }
+    return 0;
+}
+
 int ifs_ref(u32 h)
 {
     struct ih *ih = ih_get(h);
@@ -973,10 +1116,11 @@ int ifs_close(u32 h)
         return 0;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
-    if (ih->kind == 3)
+    if (ih->kind == 3) {
+        if (ih->locks)
+            kfs_fsd_unlock_all(ih->kf, h, 0);
         kfs_r0_close(ih->kf);
-    else if (ih->kind == 1) {
-        kfs_range_closed(ifs_node(h), h);
+    } else if (ih->kind == 1) {
         ir.flags = CLOSE_FINAL;
         mcall(ih, HM_CLOSE, IFSFN_CLOSE, &ir);
         if (ih->mode & 3)
@@ -1009,9 +1153,14 @@ u32 ifs_release(int who, u32 vm)
         struct ih *ih = &ihs[i];
         if (!ih->kind || (who >= 0 ? ih->who != who : ih->who == IFS_R0 || ih->vm != vm))
             continue;
+        n++;
+        if (ih->pages) {            /* pages of it are in use: it stays for them */
+            ih->refs = ih->pages;
+            ih->who = IFS_R0;
+            continue;
+        }
         ih->refs = 1;
         ifs_close(ih_num(ih));
-        n++;
     }
     if (n && who >= 0)
         kprintf("ifs: %u handle%s of Win32 released\n", n, n == 1 ? "" : "s");
@@ -1331,7 +1480,7 @@ static u32 cda_track_serial(u32 d)
         name[3 + i] = f.lname[i];
     name[3 + i] = 0;
     memcpy(name, pat, 3);
-    if (ifs_open(name, 0, 1, 0, 1, &h, &got))
+    if (ifs_open(name, 0, 1, 0, IFS_R0, &h, &got))
         return 0;
     int e = ifs_rw(h, 0, w, sizeof w, 0, &got);
     ifs_close(h);
@@ -1522,7 +1671,7 @@ static void run_events(void)
             k = 0;                  /* our choice: the oldest packet is taken back */
         memset(&evq[k].ir, 0, sizeof evq[k].ir);
         evq[k].used = 1;
-        evq[k].ir.pid = pid();
+        evq[k].ir.pid = range_dos();
         ((void (*)(u32, u32))e->func)((u32)e, (u32)&evq[k].ir);
         __asm__ volatile("cld");
     }
@@ -2226,6 +2375,24 @@ static void r0_ret(struct sregs *f, int e)
         f->eflags &= ~EFL_CF;
 }
 
+/* the path is on a drive of the kernel's own FAT */
+static int r0_own(const char *a)
+{
+    int d = drive_of(a);
+    return d >= 0 && kfs_vol((u32)d) != NULL;
+}
+
+static int r0_attr(const char *a, u32 *at)
+{
+    struct dirent de;
+    u32 sz, dt;
+    if (!r0_own(a))
+        return ifs_getattr(a, at, &sz, &dt);
+    int e = kfs_lfn_getattr(a, &de);
+    *at = e ? 0 : de.attr;
+    return e;
+}
+
 static void s_ring0_fileio(struct sregs *f)
 {
     char a[260], b[260];
@@ -2239,9 +2406,8 @@ static void s_ring0_fileio(struct sregs *f)
             break;
         }
         u32 mode = f->ebx & 0xFF, action = f->edx & 0xFF, attr = f->ecx & 0xFF, taken = 1, h;
-        int d = drive_of(a);
-        if (d >= 0 && kfs_vol((u32)d)) {
-            if (!(ih = ih_new((u32)d))) {
+        if (r0_own(a)) {
+            if (!(ih = ih_new((u32)drive_of(a)))) {
                 e = 4;
                 break;
             }
@@ -2258,9 +2424,8 @@ static void s_ring0_fileio(struct sregs *f)
             f->ecx = taken;
             break;
         }
-        if ((e = ifs_open(a, mode, action, attr, 1, &h, &taken)) != 0)
+        if ((e = ifs_open(a, mode, action, attr, IFS_R0, &h, &taken)) != 0)
             break;
-        ifs_owner(h, IFS_R0);
         f->eax = h;
         f->ecx = taken;
         break;
@@ -2317,11 +2482,11 @@ static void s_ring0_fileio(struct sregs *f)
             break;
         }
         if ((fn & 0xFF) == 1) {
-            e = ifs_setattr(a, f->ecx);
+            e = r0_own(a) ? kfs_lfn_setattr(a, (u8)f->ecx) : ifs_setattr(a, f->ecx);
             break;
         }
-        u32 at, sz, dt;
-        if (!(e = ifs_getattr(a, &at, &sz, &dt)))
+        u32 at;
+        if (!(e = r0_attr(a, &at)))
             f->ecx = at;
         break;
     }
@@ -2329,11 +2494,15 @@ static void s_ring0_fileio(struct sregs *f)
         if (!r0_path(f->esi, a, sizeof a) || !r0_path(f->edx, b, sizeof b))
             e = 3;
         else
-            e = ifs_rename(a, b, 1);
+            e = r0_own(a) ? kfs_lfn_rename(a, b, NULL) : ifs_rename(a, b, 1);
         break;
-    case 0x4100:
-        e = r0_path(f->esi, a, sizeof a) ? ifs_delete(a, 1) : 3;
+    case 0x4100: {                  /* CX: as for INT 21h AX=7141h, so hidden files are not there without it */
+        u32 at;
+        e = !r0_path(f->esi, a, sizeof a) ? 3 : r0_attr(a, &at) ? 0 : fsd_attr_ok(f->ecx, at & ~0x10u) ? 0 : 2;
+        if (!e)
+            e = r0_own(a) ? kfs_lfn_delete(a) : ifs_delete(a, 1);
         break;
+    }
     case 0x3600: {
         u32 spc, bps, total, fr, d = (f->edx & 0xFF) - 1;
         if (!(e = ifs_space(d, &spc, &bps, &total, &fr))) {
@@ -2342,6 +2511,17 @@ static void s_ring0_fileio(struct sregs *f)
             f->ecx = bps;
             f->edx = total;
         }
+        break;
+    }
+    case 0x5C00: {                  /* lock (AL 0), unlock (1) for process ECX */
+        int un = fn & 1;
+        ih = ih_get(f->ebx);
+        if (!ih || ih->kind != 3)
+            e = ifs_lock(f->ebx, un, f->ecx, f->edx, f->esi);
+        else if (un)
+            e = kfs_fsd_unlock(ih->kf, f->ebx, f->ecx, f->edx, f->esi);
+        else if (!(e = kfs_fsd_lock(ih->kf, f->ebx, f->ecx, f->edx, f->esi, LOCKF_DOS)))
+            ih->locks = 1;
         break;
     }
     default:
@@ -2418,6 +2598,7 @@ void ifs_services(void)
     C(0x48, c_fcb_to_short);
     C(0x51, c_conversion_tables);
     C(0x6E, c_short_to_lossy_fcb);
+    range_services(ifs_tab);        /* 52h-59h, kfsrange.c */
     C(0x4B, c_zero);                /* Query_PhysLock: no lock */
     C(0x4C, c_zero);                /* _VolFlush */
     C(0x4D, c_notify_arrival);

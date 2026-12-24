@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # FAT12, FAT16 and FAT32 on a second disk: names, aliases, time stamps, a
 # full root directory and a full disk from DOS and Win32 (tests/fatdos.asm,
-# tests/fatw32.c, tests/fatvol.c), a second boot, and fsck.fat after each.
+# tests/fatw32.c, tests/fatvol.c), a second boot, and fsck.fat after each. The
+# second boot also compares share modes, attributes, views, find patterns and
+# locked ranges there with Windows 98 SE (tools/apiprobe).
 #
 #   scripts/fatvol.sh LOGDIR [CPU] [RAM] [CASE...]
 #
@@ -42,10 +44,11 @@ PY
 run_case() {
     local fat=$1 driver=$2 d=$dir/data.img mode tests
     mkdata "$d" "$fat"
-    case_disk "$driver" "$b/FATDOS.COM" "$b/FATW32.EXE" "$b/FATVOL.EXE"
+    case_disk "$driver" "$b/FATDOS.COM" "$b/FATW32.EXE" "$b/FATVOL.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM"
     for mode in write read; do
         tests=('FATDOS /T' 'W32RUN FATW32 /T' 'FATDOS /T R' 'FATDOS /T F' 'W32RUN FATVOL /T D: W')
-        [[ $mode == write ]] || tests=('FATDOS /T R' 'W32RUN FATW32 /T R' 'W32RUN FATVOL /T D: R')
+        [[ $mode == write ]] || tests=('FATDOS /T R' 'W32RUN FATW32 /T R' 'W32RUN FATVOL /T D: R'
+            'W32RUN APIPROBE /T /C /D:D /G:share /G:attr /G:view /G:locks /G:masks /G:files')
         case_autoexec "${tests[@]}"
         log=$logs/fatvol-${cpu%%,*}-$fat-$driver-$mode.log rc=0 ok=1
         boot 150 "$cpu" "$ram" "$log" -drive "$snap,file=$c,index=0" -drive "$ide,file=$d,index=1" || rc=$?
@@ -61,7 +64,7 @@ run_case() {
             if [[ $mode == write ]]; then
                 has 'FATW32: PASS' 'FATDOS: FULL PASS' 'FATVOL: WRITE PASS'
             else
-                has 'FATW32: REMOUNT PASS' 'FATVOL: REMOUNT PASS'
+                has 'FATW32: REMOUNT PASS' 'FATVOL: REMOUNT PASS' 'APIPROBE: PASS'
             fi
         } > "$dir/missing"
         cat "$dir/missing" >> "$log"

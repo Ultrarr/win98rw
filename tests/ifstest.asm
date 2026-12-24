@@ -85,6 +85,14 @@ dbg:    push    esi
         CSVC    conv_tables, IFSMGR_ID, 51h
         CSVC    lossy_fcb, IFSMGR_ID, 6Eh
         CSVC    oem_fcb, IFSMGR_ID, 78h
+        CSVC    ifs_conflict, IFSMGR_ID, 52h
+        CSVC    ifs_lock, IFSMGR_ID, 53h
+        CSVC    ifs_unlock, IFSMGR_ID, 54h
+        CSVC    ifs_remove_locks, IFSMGR_ID, 55h
+        CSVC    ifs_check_locks, IFSMGR_ID, 56h
+        CSVC    ifs_count_locks, IFSMGR_ID, 57h
+        CSVC    ifs_reassign_locks, IFSMGR_ID, 58h
+        CSVC    ifs_unassign_locks, IFSMGR_ID, 59h
         CSVC    vm_pages, 1, 5Ch
 
 ; register services: struct rr { eax, ebx, ecx, edx, esi, edi, cf }

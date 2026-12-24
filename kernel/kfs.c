@@ -123,6 +123,13 @@ static int share_ok(const struct fnode *f, u32 mode)
     return !((s & 1 && f->nord) || (s & 2 && (f->nowr || image)) || (s & 4 && (f->rd || image)) || (s & 8 && f->wr));
 }
 
+int share_clash(u32 a, u32 b)
+{
+    a = share_rights(a);
+    b = share_rights(b);
+    return ((a & b >> 2) | (b & a >> 2)) & 3;
+}
+
 /* Before a change: the sector of the directory entry stays in the cache
  * until the change is in it. The program hears of a sector that cannot
  * be read while nothing has changed, not (or never) at its last close. */
@@ -203,7 +210,7 @@ void node_put(struct fnode *f)
         kprintf("kfs: a closed file's directory entry could not be written\n");
     if ((f->flags & F_WROTE) && rm_sync(f->vol))
         kprintf("kfs: a closed file could not be written to the removable disk\n");
-    range_drop(f, RANGE_ALL, RANGE_ALL);
+    range_drop(&f->ranges, RANGE_ALL, RANGE_ALL);
     f->used = 0;
 }
 
@@ -809,7 +816,7 @@ void kfs_fsd_unmount(u32 vi)
     for (u32 k = 0; k < nodes_top; k++)
         if (nodes[k].used && nodes[k].vol == vi) {
             node_sync(&nodes[k]);
-            range_drop(&nodes[k], RANGE_ALL, RANGE_ALL);
+            range_drop(&nodes[k].ranges, RANGE_ALL, RANGE_ALL);
             nodes[k].used = 0;
         }
     fat_flush_info(&vols[vi]);
@@ -822,6 +829,31 @@ void kfs_fsd_unmount(u32 vi)
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e) { return node_get(vi, p, e); }
 int kfs_fsd_open_at(u32 vi, const struct dpos *p) { return node_find(vi, p) != NULL; }
 void kfs_fsd_put(void *n) { node_put(n); }
+
+int kfs_fsd_open(u32 vi, const struct dpos *p, const struct dirent *e, u32 mode, u32 action, u8 attr, int who,
+                 void **n, u32 *taken)
+{
+    struct fnode *f;
+    u32 how = who == IFS_R0 ? 0 : who == IFS_W32 ? OPEN_SHARED | OPEN_W32 : OPEN_SHARED;
+    int k = node_open(vi, p, e, mode | how, action, attr, &f, taken);
+    if (k)
+        return k;
+    if (how)
+        share_count(f, mode, 1);
+    *n = f;
+    return 0;
+}
+
+void kfs_fsd_count(void *n, u32 mode, int by) { share_count(n, mode, by); }
+
+void kfs_fsd_entry(u32 vi, const struct dpos *p, struct dirent *e)
+{
+    const struct fnode *f = node_find(vi, p);
+    if (f) {
+        node_entry(f, e);
+        e->attr = f->attr;
+    }
+}
 
 /* The same disk is in the drive again. While no file of it is open it is
  * read afresh: another machine may have written to it. */
@@ -873,8 +905,10 @@ int kfs_fsd_set_time(void *n, u32 datetime)
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr)
 {
     struct fnode *f = node_find(vi, p);
-    if (f)
+    if (f) {
         f->attr = attr;
+        f->created = 0;
+    }
 }
 
 /* the file's entry and the volume's sectors onto the disk */
@@ -1009,6 +1043,42 @@ static void entry_ahead(struct vol *v, u32 vi, const struct dpos *pos, const str
 /* a long name whose 8.3 form is made up: it gets a numeric tail (fat.c) */
 static int wants_tail(const u8 *name, const struct lname *ln) { return ln && !fat_exact_alias(name, ln); }
 
+/* The entry e at pos of volume vi is there: op_open of it */
+int node_open(u32 vi, const struct dpos *pos, const struct dirent *e, u32 mode, u32 action, u8 attr,
+              struct fnode **out, u32 *taken)
+{
+    if (e->attr & (A_DIR | A_VOL))
+        return E_ACC;
+    u32 ex = action & 0x0F;
+    if (!ex)
+        return E_EXISTS;
+    if (((mode & 7) || ex == 2) && (e->attr & A_RO))
+        return E_ACC;
+    struct fnode *f = node_get(vi, pos, e);
+    if (!f)
+        return E_MANY;
+    if (((f->flags & F_IMAGE) && ((mode & 7) || ex == 2)) ||    /* a running program's file: not for writing */
+        ((mode & OPEN_SHARED) && !share_ok(f, mode))) {
+        node_put(f);
+        return E_SHARE;
+    }
+    *taken = 1;
+    if (ex == 2) {
+        u8 was = f->created ? f->created : (u8)(f->attr | 0x80);
+        int k = node_truncate(f, 0);
+        if (k) {
+            node_put(f);
+            return k;
+        }
+        if (!(mode & OPEN_W32) || (action & 0xF0))
+            f->attr = (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC);
+        f->created = mode & OPEN_W32 && action & 0xF0 ? was : 0;
+        *taken = 3;
+    }
+    *out = f;
+    return 0;
+}
+
 /* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
  * 2 truncate when it exists; high nibble 0 fail, 1 create when it does
  * not. *taken: 1 opened, 2 created, 3 truncated. In mode also: OPEN_SHARED,
@@ -1037,42 +1107,8 @@ int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname 
         return E_GEN;               /* a miss (KIO_TRY): nothing changed */
     if (k && k != E_FNF)
         return k;
-    if (!k) {
-        if (e.attr & (A_DIR | A_VOL))
-            return E_ACC;
-        u32 ex = action & 0x0F;
-        if (!ex)
-            return E_EXISTS;
-        if ((mode & 7) && (e.attr & A_RO))
-            return E_ACC;
-        if (ex == 2 && (e.attr & A_RO))
-            return E_ACC;
-        struct fnode *f = node_get(t.vi, &pos, &e);
-        if (!f)
-            return E_MANY;
-        if ((f->flags & F_IMAGE) && ((mode & 7) || ex == 2)) {
-            node_put(f);            /* a running program's file: not for writing */
-            return E_SHARE;
-        }
-        if ((mode & OPEN_SHARED) && !share_ok(f, mode)) {
-            node_put(f);
-            return E_SHARE;
-        }
-        if (ex == 2) {
-            u8 was = f->created ? f->created : (u8)(f->attr | 0x80);
-            if ((k = node_truncate(f, 0)) != 0) {
-                node_put(f);
-                return k;
-            }
-            if (!(mode & OPEN_W32) || (action & 0xF0))
-                f->attr = (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC);
-            f->created = mode & OPEN_W32 && action & 0xF0 ? was : 0;
-            *taken = 3;
-        } else
-            *taken = 1;
-        *out = f;
-        return 0;
-    }
+    if (!k)
+        return node_open(t.vi, &pos, &e, mode, action, attr, out, taken);
     if ((action & 0xF0) != 0x10)
         return E_FNF;
     if (is_device(t.name))
@@ -1310,13 +1346,14 @@ u32 kfs_r0_size(void *h) { return ((struct fnode *)h)->size; }
  * fmap.c keeps a reference to the node of each file pages come from, and
  * reads them through the cache by the file's runs on the disk. */
 
+void kfs_node_ref(void *n) { ((struct fnode *)n)->refs++; }
 void kfs_node_release(void *n) { node_put(n); }
 
 void range_who_gone(u32 who)
 {
     for (u32 k = 0; k < nodes_top; k++)
         if (nodes[k].used)
-            range_drop(&nodes[k], RANGE_ALL, who);
+            range_drop(&nodes[k].ranges, RANGE_ALL, who);
 }
 
 /* image: not to be written while pages come from it; mapped: changes are

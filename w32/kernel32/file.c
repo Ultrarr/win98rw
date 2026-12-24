@@ -248,10 +248,13 @@ u32 kio_range(u32 kh, u32 op, u32 at, u32 n)
     return k32_vcall(W98RW_FS_RANGE, &kh, &op, NULL, &at, &n);
 }
 
-/* A transfer in several parts is refused as a whole, before the first one */
-static u32 kio_refused(u32 kh, u32 op, u32 n)
+/* A transfer in several parts of *part bytes is refused as a whole, before
+ * the first one, or made in one part where only that can be refused so */
+static u32 kio_refused(u32 kh, u32 op, u32 n, u32 *part)
 {
-    return n > KIO_CHUNK ? kio_range(kh, op, 0, n) : 0;
+    u32 e = n > KIO_CHUNK ? kio_range(kh, op, 0, n) : 0;
+    *part = e == W98RW_RANGE_WHOLE ? n : KIO_CHUNK;
+    return e == W98RW_RANGE_WHOLE ? 0 : e;
 }
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait);
@@ -413,7 +416,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     if ((action & 0xF0) == 0x10 && lfn_new(name, nw, sizeof nw, &ln) && kio_path(nw, full))
         lp = &ln;                   /* a new file with a long name */
     if (lp || kio_path(name, full)) {
-        u32 b = mode, c = action, d = flags & 7;
+        u32 b = mode, c = action, d = flags & 0x27;
         u32 e = kio_call(W98RW_FS_OPEN | (lp ? 0 : wait), &b, &c, &d, full, lp);
         if (!e) {
             if ((mode & 3) || c != 1)
@@ -496,7 +499,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
         return fail(ERROR_INVALID_FUNCTION);
     DWORD done = 0;
     if (o->code == KIO) {
-        u32 no = kio_refused(o->dos, W98RW_RANGE_READ, n);
+        u32 part, no = kio_refused(o->dos, W98RW_RANGE_READ, n, &part);
         if (no)
             return fail(dos_err(no));
         while (done < n) {
@@ -505,7 +508,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
                 if ((profile && !k32_self()->io_file) || !(o = h_get(h, H_FILE)) || o->code != KIO)
                     return FALSE;
             }
-            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
+            u32 b = o->dos, c = n - done > part ? part : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_READ | wait, &b, &c, &all, (u8 *)buf + done, NULL);
             done += c;
             if (got)
@@ -583,7 +586,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
         return fail(ERROR_INVALID_FUNCTION);
     DWORD done = 0;
     if (o->code == KIO) {
-        u32 size = 0, stamp, no = kio_refused(o->dos, W98RW_RANGE_WRITE, n);
+        u32 size = 0, stamp, part, no = kio_refused(o->dos, W98RW_RANGE_WRITE, n, &part);
         if (no)
             return fail(dos_err(no));
         if (n)
@@ -615,7 +618,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
                     return FALSE;
                 since = k32_ms();
             }
-            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
+            u32 b = o->dos, c = n - done > part ? part : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_WRITE | wait, &b, &c, &all, (const u8 *)buf + done, NULL);
             /* A rejected request can leave ECX at the requested length.
              * A shorter count was committed and advanced the position. */
@@ -747,6 +750,15 @@ int kio_writable(HANDLE file)
     struct kinfo ki = { 0 };
     u32 kh = kio_of(file), mode = 2;
     return !kh || kio_call(W98RW_FS_INFO, &kh, NULL, &mode, &ki, NULL) || (mode & 3);
+}
+
+/* W98RW_INFO_CD, W98RW_INFO_FSD or 0 */
+u32 kio_reader(u32 kh)
+{
+    struct kinfo ki = { 0 };
+    u32 mode = 0;
+    kio_call(W98RW_FS_INFO, &kh, NULL, &mode, &ki, NULL);
+    return mode & (W98RW_INFO_CD | W98RW_INFO_FSD);
 }
 
 EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)

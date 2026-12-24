@@ -210,10 +210,16 @@ mappings' `w32/kernel32/mapping.c`.
   that leaves its frame with the bit clear keeps that in its entry
   (`PTE_CLEAN`) and comes back with the bit clear.
 - **Which files.** Files on the kernel's FAT drives (IDE disks, USB
-  disks) and on [CD-ROMs](#pages-from-a-cd-rom) that the kernel's own drivers read.
-  A program on any other drive or with
-  sections not on 4 KiB boundaries is read whole as before; so are the
-  file mappings of such files ([why](#drives-that-stay-read-whole)).
+  disks), on [FAT drives through IOS](cleanroom/fatfsd.md) and on
+  [CD-ROMs](#pages-from-a-cd-rom) that the kernel's own drivers read.
+  A program with sections not on 4 KiB boundaries is read whole as before,
+  and so is everything on [other drives](#drives-that-stay-read-whole), except
+  the views of files on the fixed disks of a VxD's file system.
+- **Through IOS or a VxD** a page is read while everybody waits, and never
+  when memory has to be found: clean pages go to the swap file, as a
+  CD's do.
+- **A page with a [locked byte](testing/win32.md#locked-byte-ranges)** in a view is not
+  read: touching it is an in-page error, and the rest of the view works.
 - **The file is not written** while a program's pages come from it: an
   open for writing gets `ERROR_SHARING_VIOLATION`, as on Windows 98 (a
   running program's file cannot be deleted or renamed either; that was
@@ -299,7 +305,12 @@ page there without anybody else's help.
   for machines whose controller it does not know.
 - **Volumes of VxD file systems and disk drivers** (Windows 98's CDFS with
   ESDI_506, an installable FSD). Their reads
-  wait with nested events, and those may enter the code that faulted.
+  wait with nested events, and those may enter the code that faulted. A
+  program there is read whole when it starts; on a fixed disk the pages
+  still keep the file open, so it cannot be written or deleted. A view of a file on a fixed disk
+  is read page by page through the FSD, since its pages are touched by
+  programs, not by the FSD; a touch while the FSD is at work is an in-page
+  error. Windows 98 reads the rest of a view with a locked page too.
 
 What it costs and gives for a program on the hard disk, `make bench` on the 486 build (486, 20 MiB)
 against the commit before: boot to the desktop 2.8 s instead of 3.9 s

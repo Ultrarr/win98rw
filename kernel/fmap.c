@@ -19,9 +19,12 @@
  * memory: on Windows 98 too, a program's pages come from its file (VMM's
  * pager for PE images), and its code is never written to WIN386.SWP.
  *
- * Files: those on the kernel's FAT drives (kfs.c) and on CD-ROMs that the
- * kernel's own drivers read (isofs.c, ata.c); a program on a drive DOS or a
- * VxD serves is read whole by the loader as before. A file on a CD is one
+ * Files: those on the kernel's FAT drives (kfs.c), on FAT drives that IOS
+ * serves (fatfsd.c: the same nodes, on a disk of the cache), on CD-ROMs
+ * that the kernel's own drivers read (isofs.c, ata.c), and on other file
+ * system drivers' fixed disks (ifsmgr.c: each page is a read of the FSD's,
+ * through the program's handle, which stays open). A program on a drive
+ * DOS serves is read whole by the loader as before. A file on a CD is one
  * run of its volume, which stays known while pages come from it: another
  * disc's data are never taken for its own. Its clean pages do go to the
  * swap file, since the disc may be gone when they are touched next, and
@@ -50,7 +53,9 @@
 
 struct ffile {
     void *node;                     /* kfs.c's node, one reference held */
-    void *vol;                      /* or a CD's volume, held; both NULL: free */
+    void *vol;                      /* or a CD's volume, held */
+    void *on;                       /* the volume of a node on an IOS drive, held */
+    u32 h;                          /* or IFSMgr's handle, held; all of them 0: free */
     u32 size;                       /* of a CD's file; its place is ext[0] */
     u32 segs;                       /* segments that use it */
     u32 images;                     /* of them, a program's image */
@@ -85,7 +90,7 @@ static void file_drop_runs(struct ffile *f)
     f->next = 0;
 }
 
-static int file_used(const struct ffile *f) { return f->node || f->vol; }
+static int file_used(const struct ffile *f) { return f->node || f->vol || f->h; }
 
 /* nothing uses it any more: the node or the volume goes */
 static void file_free(struct ffile *f)
@@ -93,11 +98,16 @@ static void file_free(struct ffile *f)
     file_drop_runs(f);
     if (f->vol)
         ifs_vol_put(f->vol);
+    else if (f->h)
+        ifs_page_put(f->h);
     else {
         kfs_node_flags(f->node, 0, 0);
         kfs_node_release(f->node);
+        if (f->on)
+            ifs_vol_put(f->on);
     }
-    f->node = f->vol = NULL;
+    f->node = f->vol = f->on = NULL;
+    f->h = 0;
 }
 
 static void file_release(struct ffile *f)
@@ -106,8 +116,15 @@ static void file_release(struct ffile *f)
         file_free(f);
 }
 
-static int file_readable(const struct ffile *f) { return f->vol || kfs_node_readable(f->node); }
-static u32 file_size(const struct ffile *f) { return f->vol ? f->size : kfs_node_size(f->node); }
+static int file_readable(const struct ffile *f) { return !f->node || kfs_node_readable(f->node); }
+
+static u32 file_size(const struct ffile *f)
+{
+    u32 size = f->size;
+    if (f->h)
+        ifs_size(f->h, &size);
+    return f->node ? kfs_node_size(f->node) : size;
+}
 
 void fmap_unref(u32 id)
 {
@@ -136,7 +153,8 @@ int fmap_rereadable(u32 id)
 {
     struct fseg *s = seg_of(id);
     struct ffile *f = &files[s->file - 1];
-    return f->node && kfs_node_readable(f->node);
+    /* Not one that IOS or an FSD reads: that takes memory, which is short */
+    return f->node && !f->on && kfs_node_readable(f->node);
 }
 
 static int find_runs(struct ffile *f)
@@ -244,7 +262,13 @@ int fmap_read(u32 id, uptr lin, void *dst)
         st_fail++;                  /* a view's page with locked bytes, as on Windows 98 */
         return -1;
     }
-    if (n) {                        /* the rest reads as zero */
+    if (n && f->h) {
+        if (ifs_page_read(f->h, pos, dst, n)) {
+            memset(dst, 0, 4096);
+            st_fail++;
+            return -1;
+        }
+    } else if (n) {                 /* the rest reads as zero */
         if (!f->ext && find_runs(f)) {
             st_fail++;
             return -1;
@@ -295,8 +319,8 @@ void fmap_probe(u32 id, uptr lin)
     static u8 page[4608];
     struct fseg *s = seg_of(id);
     struct ffile *f = &files[s->file - 1];
-    if (bc_busy() || ata_sync_busy() || !file_readable(f))
-        return;
+    if (bc_busy() || ata_sync_busy() || !file_readable(f) || f->h || f->on)
+        return;                     /* the last two are read while everybody waits */
     u32 pos, n = page_part(s, f, lin, &pos), at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
     if (!n || (!f->ext && find_runs(f)))
         return;
@@ -363,17 +387,25 @@ static int map_pages(uptr lin, u32 npages, u32 h, u32 off, u32 len, int image)
     struct swext place = { 0 };
     memset(&n, 0, sizeof n);
     n.node = kfs_handle_node(h);
-    if (!n.node && !(n.vol = ifs_cd_file(h, &n.dev, &place.lba, &n.size)))
+    if (!n.node)
+        n.node = ifs_fat_file(h, &n.on);
+    if (!n.node && !(n.vol = ifs_cd_file(h, &n.dev, &place.lba, &n.size)) && !(n.h = ifs_page_file(h) ? h : 0))
         return -1;
     int fi = -1;
     for (u32 i = 0; i < MAX_FILES; i++)
-        if (n.node ? files[i].node == n.node : files[i].vol == n.vol && files[i].ext[0].lba == place.lba)
+        if (n.node ? files[i].node == n.node : n.h ? files[i].h == n.h :
+            files[i].vol == n.vol && files[i].ext[0].lba == place.lba)
             fi = (int)i;
     if (fi >= 0) {                  /* the file's own reference is enough */
         if (n.vol)
             ifs_vol_put(n.vol);
-        else
+        else if (n.h)
+            ifs_page_put(n.h);
+        else {
             kfs_node_release(n.node);
+            if (n.on)
+                ifs_vol_put(n.on);
+        }
     } else {
         for (u32 i = 0; i < MAX_FILES && fi < 0; i++)
             if (!file_used(&files[i]))
