@@ -9,6 +9,21 @@
 #define GDI32_WALK_H
 #include "bankwin.h"
 
+typedef u16 __attribute__((may_alias, aligned(1))) u16_;
+
+/* A pixel of three bytes: a word and a byte, as nothing beside it may be
+ * read or written */
+static inline __attribute__((always_inline)) void put24(u8 *p, u32 v)
+{
+    *(u16_ *)p = (u16)v;
+    p[2] = (u8)(v >> 16);
+}
+static inline __attribute__((always_inline)) void mix24(u8 *p, u32 v, u32 keep)
+{
+    *(u16_ *)p = (u16)((*(u16_ *)p & keep) ^ v);
+    p[2] = (u8)((p[2] & keep >> 16) ^ v >> 16);
+}
+
 /* A line with its next pixel at p. err is how far it is from the next step
  * across, less a whole one, so its sign tells when to take it. */
 struct walk {
@@ -61,16 +76,19 @@ static inline __attribute__((always_inline)) void walk_start(struct walk *w, u8 
 static inline __attribute__((always_inline)) u8 *walk_on(struct walk *w, u8 *p, int bypp, u32 v, int k)
 {
     int inc = w->inc, den = w->den, err = w->err, every = w->every, both = w->both;
-#define WALK(T)                                                         \
+#define PUT(T) (*(T *)p = (T)v)
+#define WALK(PUT)                                                       \
     do {                                                                \
-        *(T *)p = (T)v;                                                 \
+        PUT;                                                            \
         if ((err += inc) >= 0) { err -= den; p += both; }               \
         else p += every;                                                \
     } while (--k)
-    if (bypp == 1) WALK(u8);
-    else if (bypp == 2) WALK(u16);
-    else WALK(u32);
+    if (bypp == 1) WALK(PUT(u8));
+    else if (bypp == 2) WALK(PUT(u16));
+    else if (bypp == 3) WALK(put24(p, v));
+    else WALK(PUT(u32));
 #undef WALK
+#undef PUT
     w->err = err;
     return p;
 }
@@ -79,16 +97,19 @@ static inline __attribute__((always_inline)) void mix_on(struct walk *w, int byp
 {
     u8 *p = w->p;
     int inc = w->inc, den = w->den, err = w->err, every = w->every, both = w->both, k = w->n;
-#define WALK(T)                                                         \
+#define MIX(T) (*(T *)p = (T)((*(T *)p & keep) ^ v))
+#define WALK(MIX)                                                       \
     do {                                                                \
-        *(T *)p = (T)((*(T *)p & keep) ^ v);                            \
+        MIX;                                                            \
         if ((err += inc) >= 0) { err -= den; p += both; }               \
         else p += every;                                                \
     } while (--k)
-    if (bypp == 1) WALK(u8);
-    else if (bypp == 2) WALK(u16);
-    else WALK(u32);
+    if (bypp == 1) WALK(MIX(u8));
+    else if (bypp == 2) WALK(MIX(u16));
+    else if (bypp == 3) WALK(mix24(p, v, keep));
+    else WALK(MIX(u32));
 #undef WALK
+#undef MIX
 }
 
 /* A long line: the same pixels with less work for each. How far it is from
@@ -151,6 +172,149 @@ static inline u8 *run_fill(u8 *p, int bypp, u32 v, int n)
     return p;
 }
 
+/* The same with three bytes a pixel: one by one up to a dword boundary, then
+ * four at a time in three dwords */
+static inline __attribute__((always_inline)) u8 *run_fill24(u8 *p, u32 v, int n)
+{
+    for (; n && (u32)p & 3; n--, p += 3)
+        put24(p, v);
+    if (n >= 4) {
+        u32 a = v | v << 24, b = v >> 8 | v << 16, c = v >> 16 | v << 8;
+        do {
+            ((u32 *)p)[0] = a;
+            ((u32 *)p)[1] = b;
+            ((u32 *)p)[2] = c;
+            p += 12;
+        } while ((n -= 4) >= 4);
+    }
+    for (; n; n--, p += 3)
+        put24(p, v);
+    return p;
+}
+static inline __attribute__((always_inline)) u8 *run_mix24(u8 *p, u32 v, u32 keep, int n)
+{
+    for (; n && (u32)p & 3; n--, p += 3)
+        mix24(p, v, keep);
+    for (; n >= 4; n -= 4, p += 12) {
+        u32 *q = (u32 *)p;
+        q[0] = (q[0] & (keep | keep << 24)) ^ (v | v << 24);
+        q[1] = (q[1] & (keep >> 8 | keep << 16)) ^ (v >> 8 | v << 16);
+        q[2] = (q[2] & (keep >> 16 | keep << 8)) ^ (v >> 16 | v << 8);
+    }
+    for (; n; n--, p += 3)
+        mix24(p, v, keep);
+    return p;
+}
+
+/* k pixels of three bytes one by one, steep or flat, OP mov or xor. The word
+ * goes to an even address: a card's memory takes an odd one in two parts.
+ * So there is a loop for even pixels and one for odd ones. With an even
+ * pitch a pixel is of the other kind after a step of three bytes. Down the
+ * screen that is the step across (ON 1b, 4b), along a row every one
+ * (ON 4f, 1b). The loops are asm, as GCC does not find the carry. */
+#define EACH24(OP, ON_EVEN, ON_ODD)                                             \
+    __asm__ volatile(" testl $1,%[p]\n jnz 4f\n"                                \
+                     " 1: " OP "w %%ax,(%[p])\n " OP "b %%dh,2(%[p])\n"         \
+                     " addl %[every],%[p]\n addl %[step],%[at]\n jc 2f\n"       \
+                     " decl %[k]\n jnz " ON_EVEN "\n jmp 9f\n"                   \
+                     " 2: addl %[cross],%[p]\n decl %[k]\n jz 9f\n"             \
+                     " 4: " OP "b %%al,(%[p])\n " OP "w %%dx,1(%[p])\n"         \
+                     " addl %[every],%[p]\n addl %[step],%[at]\n jc 5f\n"       \
+                     " decl %[k]\n jnz " ON_ODD "\n jmp 9f\n"                    \
+                     " 5: addl %[cross],%[p]\n decl %[k]\n jnz 1b\n 9:"         \
+                     : [p] "+r"(p), [at] "+r"(at), [k] "+r"(k)                  \
+                     : [every] "r"(every), [cross] "m"(cross), [step] "r"(step), "a"(v), "d"(v >> 8) : "cc", "memory")
+/* Straight down, and at 45 degrees, there are no steps to count:
+ * four pixels at a time, FIRST and THEN draw one of them */
+#define UPRIGHT24(FIRST, THEN) do {                                             \
+        for (int c = k & 3; c; c--)                                             \
+            __asm__ volatile(FIRST "\n " THEN "\n addl %1,%0" : "+r"(p) : "r"(every), "a"(v), "d"(v >> 8) : "cc", "memory"); \
+        for (int c = k >> 2; c; c--)                                            \
+            __asm__ volatile(".rept 4\n " FIRST "\n " THEN "\n addl %1,%0\n .endr" \
+                             : "+r"(p) : "r"(every), "a"(v), "d"(v >> 8) : "cc", "memory"); \
+    } while (0)
+static inline __attribute__((always_inline)) u8 *down24(u8 *p, int every, u32 v, int k)
+{
+    if ((u32)p & 1)
+        UPRIGHT24("movb %%al,(%0)", "movw %%dx,1(%0)");
+    else
+        UPRIGHT24("movw %%ax,(%0)", "movb %%dh,2(%0)");
+    return p;
+}
+
+/* k pixels of three bytes from p on, steep, flat or in runs */
+static __attribute__((noinline)) u8 *run_on24(struct run *r, u8 *p, u32 v, int k)
+{
+    u32 at = r->at;
+    const u32 step = r->step;
+    const int cross = r->cross, every = r->every;
+    v &= 0xFFFFFF;
+    if (cross != 3 && step < RUN_FILL) {
+        for (;;) {
+            u32 n = (0xFFFFFFFFu - at) / step + 1;
+            if (n > (u32)k) {
+                p = run_fill24(p, v, k);
+                at += (u32)k * step;
+                break;
+            }
+            p = run_fill24(p, v, (int)n) + cross;
+            at += n * step;
+            if (!(k -= (int)n))
+                break;
+        }
+    } else {
+        if (!step)
+            p = down24(p, every, v, k);
+        else if (every & 1)
+            EACH24("mov", "4f", "1b");
+        else
+            EACH24("mov", "1b", "4b");
+    }
+    r->at = at;
+    return p;
+}
+static __attribute__((noinline)) u8 *run_mix_on24(struct run *r, u8 *p, u32 v, u32 keep, int k)
+{
+    u32 at = r->at;
+    const u32 step = r->step;
+    const int cross = r->cross, every = r->every;
+    v &= 0xFFFFFF;
+    keep &= 0xFFFFFF;
+    if (cross != 3 && step < RUN_FILL) {
+        for (;;) {
+            u32 n = (0xFFFFFFFFu - at) / step + 1;
+            if (n > (u32)k) {
+                p = run_mix24(p, v, keep, k);
+                at += (u32)k * step;
+                break;
+            }
+            p = run_mix24(p, v, keep, (int)n) + cross;
+            at += n * step;
+            if (!(k -= (int)n))
+                break;
+        }
+    } else if (keep == 0xFFFFFF) {
+        if (!step && (u32)p & 1)
+            UPRIGHT24("xorb %%al,(%0)", "xorw %%dx,1(%0)");
+        else if (!step)
+            UPRIGHT24("xorw %%ax,(%0)", "xorb %%dh,2(%0)");
+        else if (every & 1)
+            EACH24("xor", "4f", "1b");
+        else
+            EACH24("xor", "1b", "4b");
+    } else {
+        u8 v2 = (u8)(v >> 16), keep2 = (u8)(keep >> 16);
+        __asm__ volatile("1: movw (%[p]),%%ax\n andw %w[keep],%%ax\n xorw %w[v],%%ax\n movw %%ax,(%[p])\n"
+                         " movb 2(%[p]),%%al\n andb %[keep2],%%al\n xorb %[v2],%%al\n movb %%al,2(%[p])\n"
+                         " addl %[every],%[p]\n addl %[step],%[at]\n jnc 2f\n addl %[cross],%[p]\n 2: decl %[k]\n jnz 1b"
+                         : [p] "+r"(p), [at] "+r"(at), [k] "+rm"(k)
+                         : [every] "rm"(every), [cross] "rm"(cross), [step] "r"(step),
+                           [v] "rm"(v), [keep] "rm"(keep), [v2] "m"(v2), [keep2] "m"(keep2) : "eax", "cc", "memory");
+    }
+    r->at = at;
+    return p;
+}
+
 /* The first k mod 8 pixels one by one, the others eight at a time. Each
  * eight are one asm statement: between more of them GCC moves registers. */
 #define TIMES8(X) X X X X X X X X
@@ -179,6 +343,8 @@ static inline u8 *run_fill(u8 *p, int bypp, u32 v, int n)
 /* k pixels from p on */
 static __attribute__((noinline)) u8 *run_on(struct run *r, u8 *p, int bypp, u32 v, int k)
 {
+    if (bypp == 3)
+        return run_on24(r, p, v, k);
     u32 at = r->at, step = r->step;
     int cross = r->cross;
     if (cross == bypp) {
@@ -244,6 +410,8 @@ static inline u8 *run_mix(u8 *p, int bypp, u32 v, u32 keep, int n)
 
 static __attribute__((noinline)) u8 *run_mix_on(struct run *r, u8 *p, int bypp, u32 v, u32 keep, int k)
 {
+    if (bypp == 3)
+        return run_mix_on24(r, p, v, keep, k);
     u32 at = r->at, step = r->step, all = bypp == 1 ? 0xFF : bypp == 2 ? 0xFFFF : 0xFFFFFFFF;
     int cross = r->cross, whole = (keep & all) == all;
     if (cross == bypp) {
@@ -304,13 +472,15 @@ static inline __attribute__((always_inline)) void line_walk(u8 *bits, int pitch,
             __asm__ volatile("rep stosb" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
         else if (bypp == 2)
             __asm__ volatile("rep stosw" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
+        else if (bypp == 3)
+            run_fill24(p, v & 0xFFFFFF, dx);
         else
             __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"(p), "1"(dx), "a"(v) : "memory");
         return;
     }
     struct walk w;
     walk_start(&w, bits, pitch, bypp, x0, y0, x1, y1);
-    if (w.n >= RUN_MIN && !((u32)w.p & (u32)(bypp - 1))) {
+    if (w.n >= RUN_MIN && (bypp == 3 || !((u32)w.p & (u32)(bypp - 1)))) {
         struct run r;
         run_start(&r, &w, bypp);
         run_on(&r, w.p, bypp, v, w.n);
@@ -324,7 +494,7 @@ static void line_mix(u8 *bits, int pitch, int bypp, u32 v, u32 keep, int x0, int
 {
     struct walk w;
     walk_start(&w, bits, pitch, bypp, x0, y0, x1, y1);
-    if (w.n >= RUN_MIN && !((u32)w.p & (u32)(bypp - 1))) {
+    if (w.n >= RUN_MIN && (bypp == 3 || !((u32)w.p & (u32)(bypp - 1)))) {
         struct run r;
         run_start(&r, &w, bypp);
         run_mix_on(&r, w.p, bypp, v, keep, w.n);
@@ -393,6 +563,8 @@ static inline __attribute__((always_inline)) void banked(struct bankwin *b, u8 *
             line_walk(p, 0, bypp, v, 0, 0, k, 0);
         else if (mix)
             p = run_mix_on(&r, p, bypp, v, keep, k);
+        else if (bypp == 3 && !r.step)  /* many short parts: no calls for them */
+            p = down24(p, r.every, v, k);
         else
             p = run_on(&r, p, bypp, v, k);
         if (first != (u8 *)b->base)

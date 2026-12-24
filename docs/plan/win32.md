@@ -606,6 +606,10 @@ does for pictures. Not started:
   Then without faults ([#668](https://github.com/Ultrarr/win98rw/pull/668)): 396 ms, upright 78, polylines 248 (SE 270); at 16 bits 493 (SE 496).
   Left: XOR lines took 4% longer than on SE, 10% at 16 bits. Done ([#673](https://github.com/Ultrarr/win98rw/pull/673)): [855 ms (SE 1047), at 16 bits 943 (SE 1117)](../testing/gd5429.md#raster-operations),
   with SE's pixels on this card.
+  Left: at 24 bits lines took three to seven times as long as on SE, and at all depths dashes with raster operations and lines through a region 2.5 to 5 times.
+  Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [764 ms at 24 bits (was 3311, SE 863), XOR 1660 (6062, SE 2427)](../testing/gd5429.md#lines-at-24-bits-a-pixel-dashes-and-clipped-lines),
+  dashed XOR and clipped lines at SE's speed or faster too, with SE's pixels.
+  Left: text at 24 bits (2.5 times SE's time) and reading the screen into a 32-bit DIB section there (1.7 times).
   Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [the call takes 43 µs for 300×300 (was 51 ms, SE 38)](../testing/gd5429.md#the-screen-onto-itself), and stretches of the screen onto itself have SE's pixels.
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.
