@@ -615,7 +615,10 @@ does for pictures. Not started:
   dashed XOR and clipped lines at SE's speed or faster too, with SE's pixels.
   Left: text at 24 bits (2.5 times SE's time) and reading the screen into a 32-bit DIB section there (1.7 times).
   Done ([#717](https://github.com/Ultrarr/win98rw/pull/717)): [text 139 ms (was 492, SE 197), reading 670 (1665, SE 956)](../testing/gd5429.md#text-and-copies-at-24-bits-a-pixel); the lines of #712 have SE's pixels with 2 MiB too.
-  Left: at 16 bits copies between the screen or a bitmap and a 32-bit DIB section take 1.3 to 2.4 times SE's time, and at 8 bits rectangles of a colour outside the palette twice.
+  Left: at 16 bits copies between the screen or a bitmap and a 32-bit DIB section take 1.3 to 2.4 times SE's time.
+  Done ([#PR](https://github.com/Ultrarr/win98rw/pull/PR)): [the screen into 32 bits 524 ms (was 2678, SE 1331), back 449 (1639, SE 688)](../testing/gd5429.md#copies-between-16-and-32-bits-a-pixel), the same pixels.
+  Left: at 8 bits rectangles of a colour outside the palette take twice SE's time.
+  Left: `SetDIBitsToDevice` with a part of a top-down DIB, and some `SetDIBits` of a few rows of one, leave other pixels than on SE at 16 bits.
   Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
   Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [the call takes 43 µs for 300×300 (was 51 ms, SE 38)](../testing/gd5429.md#the-screen-onto-itself), and stretches of the screen onto itself have SE's pixels.
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.

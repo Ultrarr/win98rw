@@ -571,7 +571,7 @@ void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
 void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);     /* from more than 8 bpp */
 void pal_map(struct surf *dst, struct surf *src, u32 *map);     /* dib.c: src's colour table as pixels of dst */
 const u32 *pal_table(struct surf *dst, struct surf *src, u32 *room);    /* the same, where it is kept or in room: until others run (a turn) */
-int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n);   /* scale.inc */
+int dib_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n);     /* scale.inc */
 void map_row(u8 *q, const u8 *p, int n, const u32 *map);
 int blit_shared(const struct surf *dst, const struct surf *src);     /* they have memory in common */
 void map_rows_wide(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map);

@@ -503,7 +503,7 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
             continue;
         if (!pal && own && pal_row(d, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
             continue;
-        if (!pal && !same && !own && direct_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
+        if (!pal && !same && !own && dib_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
             continue;
         if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
             const u8 *sp = src->bits + y * src->pitch;
@@ -840,7 +840,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             pack_row(q, t.bpp, p, t.w, map);
         else if (b->bpp == 8 && t.bpp > 8)
             map_row_wide(q, t.bpp, p, t.w, map);
-        else if (b->bpp <= 8 || !direct_row(&t, q, b, p, t.w))
+        else if (b->bpp <= 8 || !dib_row(&t, q, b, p, t.w))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);
                 src_pixels(b, from + y, x, k, map, v);

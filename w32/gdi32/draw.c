@@ -3,6 +3,7 @@
  * surface coordinates; logical coordinates only get an offset (MM_TEXT).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "pix16.h"
 #include "pix24.h"
 
 /* --------------------------------------------------------------- pixels */

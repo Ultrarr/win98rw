@@ -130,6 +130,7 @@ Check 290 stretches pictures whole and through clip regions of one row: the firs
 Check 291 draws 8-bit pictures of every width up to 70 onto 16, 24 and 32 bits, at every place in a dword, and works the
 colours out itself ([how they are drawn](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces)).
 Check 293 writes text at 24 and 32 bits, in four fonts, cut by a region and with the program's own distances, and copies between the two; the pixels must be the same.
+Check 294 copies and stretches between 16 and 24 or 32 bits ([how fast they are](gd5429.md#copies-between-16-and-32-bits-a-pixel)) and compares them with single pixels.
 
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
@@ -1549,9 +1550,9 @@ Check 158: a thread that sleeps 10 ms ten times next to two computing ones needs
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
-[GDIGAP](../../tools/diskbg/gdigap.c) does with 64 GDI32 operations what WNDGAP does with
+[GDIGAP](../../tools/diskbg/gdigap.c) does with 68 GDI32 operations what WNDGAP does with
 windows: blits, DIBs, pixels, lines, shapes, curves, paths, text, objects, DCs and regions.
-Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), [regions and wide pens](../BENCH.md#regions-wide-pens-and-large-dib-sections), [raster operations](../BENCH.md#raster-operations-with-a-brush-and-getdibits), [8-bit pictures on deeper surfaces](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces).
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls), [curves, paths and regions](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), [regions and wide pens](../BENCH.md#regions-wide-pens-and-large-dib-sections), [raster operations](../BENCH.md#raster-operations-with-a-brush-and-getdibits), [8-bit pictures on deeper surfaces](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces), [16 and 32 bits](gd5429.md#copies-between-16-and-32-bits-a-pixel).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
