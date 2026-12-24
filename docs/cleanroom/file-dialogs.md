@@ -2,7 +2,7 @@
 
 What `GetOpenFileName` and `GetSaveFileName` do on Windows 98 SE for a program that brings a hook procedure or a template.
 The rules come from the SDK's documentation and from a probe that works the dialogs from its own hook and writes down
-messages, lists and results. `w32/comdlg32/filedlg.c` and `olddlg.c` follow them; APPTEST checks 70 to 75
+messages, lists and results. `w32/comdlg32/filedlg.c` and `olddlg.c` follow them; APPTEST checks 70 to 76
 ([filedlg.c](../../tests/apptest/filedlg.c)) keep them and pass on SE too.
 
 ## Which dialog

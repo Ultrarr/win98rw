@@ -525,7 +525,7 @@ static void drivers_page(void)
     add("LISTBOX", "", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY, X0, 30, 390, 100, ID_LIST);
     fill_devices();
     add("BUTTON", T(S_DRV_PROPS), BS_PUSHBUTTON, X0 + 290, 132, 100, 22, ID_PROPS);
-    label(T(S_DRV_INF), X0, 140, 380);
+    label(T(S_DRV_INF), X0, 140, 280);
     add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 280, 22, ID_EDIT);
     button(S_DRV_READ, X0 + 290, 158, 100, ID_BROWSE);
     listbox(X0, 190, 390, 64, ID_LIST2);
