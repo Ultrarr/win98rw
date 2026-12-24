@@ -32,14 +32,13 @@ static void pb_move(HWND h, struct pb *p, int pos)
 /* A new range repaints later, or at once if the position had to move. */
 static void pb_range(HWND h, struct pb *p)
 {
-    int pos = p->max >= p->min ? imax(p->min, imin(p->max, p->pos)) : p->min;
-    if (pos != p->pos) {
-        p->pos = pos;
-        InvalidateRect(h, NULL, TRUE);
+    int was = p->pos;
+    p->pos = p->max >= p->min ? imax(p->min, imin(p->max, was)) : p->min;
+    InvalidateRect(h, NULL, TRUE);
+    if (p->pos != was) {
         UpdateWindow(h);
         cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
-    } else
-        InvalidateRect(h, NULL, TRUE);
+    }
 }
 
 LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -69,10 +68,9 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         RECT r;
         GetClientRect(h, &r);
         DrawEdge(dc, &r, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
-        HBRUSH bk = p->bk == CLR_DEFAULT ? GetSysColorBrush(COLOR_3DFACE) : CreateSolidBrush(p->bk);
-        HBRUSH bar = p->bar == CLR_DEFAULT ? GetSysColorBrush(COLOR_HIGHLIGHT) : CreateSolidBrush(p->bar);
-        FillRect(dc, &r, bk);
-        int vertical = (GetWindowLongA(h, GWL_STYLE) & PBS_VERTICAL) != 0;
+        cc_fill(dc, &r, cc_color(p->bk, COLOR_3DFACE));
+        HBRUSH bar = CreateSolidBrush(cc_color(p->bar, COLOR_HIGHLIGHT));
+        int vertical = (cc_style(h) & PBS_VERTICAL) != 0;
         int len = vertical ? r.bottom - r.top : r.right - r.left;
         int fill = p->max > p->min ? (int)((long long)(p->pos - p->min) * len / (p->max - p->min)) : 0;
         RECT f = r;
@@ -80,7 +78,7 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             f.top = f.bottom - fill;
         else
             f.right = f.left + fill;
-        if (GetWindowLongA(h, GWL_STYLE) & PBS_SMOOTH) {
+        if (cc_style(h) & PBS_SMOOTH) {
             FillRect(dc, &f, bar);
         } else {
             /* blocks */
@@ -92,22 +90,14 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 FillRect(dc, &b, bar);
             }
         }
-        if (p->bk != CLR_DEFAULT) DeleteObject(bk);
-        if (p->bar != CLR_DEFAULT) DeleteObject(bar);
+        DeleteObject(bar);
         EndPaint(h, &ps);
         return 0;
     }
-    case PBM_SETRANGE: {
+    case PBM_SETRANGE: case PBM_SETRANGE32: {
         LRESULT o = MAKELONG(p->min, p->max);
-        p->min = LOWORD(lp);
-        p->max = HIWORD(lp);
-        pb_range(h, p);
-        return o;
-    }
-    case PBM_SETRANGE32: {
-        LRESULT o = MAKELONG(p->min, p->max);
-        p->min = (int)wp;
-        p->max = (int)lp;
+        p->min = m == PBM_SETRANGE ? LOWORD(lp) : (int)wp;
+        p->max = m == PBM_SETRANGE ? HIWORD(lp) : (int)lp;
         pb_range(h, p);
         return o;
     }
@@ -116,7 +106,7 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return wp ? p->min : p->max;
     case PBM_SETPOS: { int o = p->pos; pb_move(h, p, (int)wp); return o; }
     case PBM_DELTAPOS: { int o = p->pos; pb_move(h, p, p->pos + (int)wp); return o; }
-    case PBM_SETSTEP: { int o = p->step; p->step = (int)wp; return o; }
+    case PBM_SETSTEP: return cc_swap(p->step, (int)wp);
     case PBM_STEPIT: {
         /* Past either end the position wraps round inside the range. */
         int o = p->pos, n = p->pos + p->step, span = p->max - p->min;
@@ -131,8 +121,8 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return o;
     }
     case PBM_GETPOS: return p->pos;
-    case PBM_SETBARCOLOR: { COLORREF o = p->bar; p->bar = (COLORREF)lp; InvalidateRect(h, NULL, TRUE); return o; }
-    case PBM_SETBKCOLOR: { COLORREF o = p->bk; p->bk = (COLORREF)lp; InvalidateRect(h, NULL, TRUE); return o; }
+    case PBM_SETBARCOLOR: InvalidateRect(h, NULL, TRUE); return cc_swap(p->bar, (COLORREF)lp);
+    case PBM_SETBKCOLOR: InvalidateRect(h, NULL, TRUE); return cc_swap(p->bk, (COLORREF)lp);
     }
     return DefWindowProcA(h, m, wp, lp);
 }
@@ -157,7 +147,7 @@ struct ud {
 #define UD_WIDTH 16
 static const char ud_prop[] = "W98RW_UpDown";
 
-static int ud_horz(HWND h) { return (GetWindowLongA(h, GWL_STYLE) & UDS_HORZ) != 0; }
+static int ud_horz(HWND h) { return (cc_style(h) & UDS_HORZ) != 0; }
 static int ud_lo(struct ud *u) { return imin(u->min, u->max); }
 static int ud_hi(struct ud *u) { return imax(u->min, u->max); }
 static int ud_clamp(struct ud *u, int v) { return imax(ud_lo(u), imin(ud_hi(u), v)); }
@@ -172,7 +162,7 @@ static void ud_format(HWND h, struct ud *u, char *t, int n)
     }
     char d[16];
     unsigned v = u->pos < 0 ? 0u - (unsigned)u->pos : (unsigned)u->pos;
-    int k = 0, grp = !(GetWindowLongA(h, GWL_STYLE) & UDS_NOTHOUSANDS);
+    int k = 0, grp = !(cc_style(h) & UDS_NOTHOUSANDS);
     do {
         if (grp && k && k % 4 == 3)
             d[k++] = ',';
@@ -216,8 +206,7 @@ static BOOL ud_read_buddy(struct ud *u)
         if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
             p += 2;
         for (; *p; p++) {
-            int c = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10
-                  : *p >= 'A' && *p <= 'F' ? *p - 'A' + 10 : -1;
+            int c = hexval(*p);
             if (c < 0)
                 break;
             v = v * 16 + c;
@@ -267,7 +256,7 @@ static void ud_step(HWND h, struct ud *u, int dir)
     int lo = ud_lo(u), hi = ud_hi(u);
     int v = u->pos + nm.iDelta;
     if (v < lo || v > hi) {
-        if (GetWindowLongA(h, GWL_STYLE) & UDS_WRAP)
+        if (cc_style(h) & UDS_WRAP)
             v = v < lo ? hi : lo;
         else
             v = imax(lo, imin(hi, v));
@@ -326,23 +315,18 @@ static void ud_unhook(struct ud *u)
  * beside it at its height. */
 static void ud_attach(HWND h, struct ud *u)
 {
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
+    DWORD st = cc_style(h);
     if (!u->buddy || !(st & (UDS_ALIGNRIGHT | UDS_ALIGNLEFT)))
         return;
     RECT b, me;
     GetWindowRect(u->buddy, &b);
     GetWindowRect(h, &me);
     MapWindowPoints(NULL, GetParent(h), (POINT *)&b, 2);
-    int w = me.right - me.left;
+    int w = me.right - me.left, ht = b.bottom - b.top, right = (st & UDS_ALIGNRIGHT) != 0;
     if (w <= 0)
         w = UD_WIDTH;
-    if (st & UDS_ALIGNRIGHT) {
-        SetWindowPos(u->buddy, NULL, b.left, b.top, b.right - b.left - w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        SetWindowPos(h, NULL, b.right - w, b.top, w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    } else {
-        SetWindowPos(u->buddy, NULL, b.left + w, b.top, b.right - b.left - w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        SetWindowPos(h, NULL, b.left, b.top, w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
+    SetWindowPos(u->buddy, NULL, right ? b.left : b.left + w, b.top, b.right - b.left - w, ht, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(h, NULL, right ? b.right - w : b.left, b.top, w, ht, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static HWND ud_set_buddy(HWND h, struct ud *u, HWND b)
@@ -525,11 +509,7 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp)
             memcpy((void *)lp, u->acc, (unsigned)imin((int)wp, u->nacc) * sizeof(UDACCEL));
         return u->nacc;
-    case UDM_SETUNICODEFORMAT: {
-        BOOL o = u->unicode;
-        u->unicode = wp != 0;
-        return o;
-    }
+    case UDM_SETUNICODEFORMAT: return cc_swap(u->unicode, wp != 0);
     case UDM_GETUNICODEFORMAT:
         return u->unicode;
     }

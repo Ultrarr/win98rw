@@ -32,26 +32,20 @@ struct sb {
  * maximized. */
 static int grip(HWND h)
 {
-    if (!(GetWindowLongA(h, GWL_STYLE) & SBARS_SIZEGRIP))
+    if (!(cc_style(h) & SBARS_SIZEGRIP))
         return 0;
     HWND p = GetParent(h);
-    return !p || !(GetWindowLongA(p, GWL_STYLE) & WS_MAXIMIZE);
+    return !p || !(cc_style(p) & WS_MAXIMIZE);
 }
 
 static int bar_height(HWND h, struct sb *s)
 {
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, s->font ? s->font : cc_font());
-    TEXTMETRICA tm;
-    GetTextMetricsA(dc, &tm);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
-    return imax(tm.tmHeight + 8, s->minh);
+    return imax(cc_font_height(h, s->font, NULL) + 8, s->minh);
 }
 
 static void place(HWND h, struct sb *s)
 {
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
+    DWORD st = cc_style(h);
     if (st & CCS_NORESIZE)
         return;
     HWND p = GetParent(h);
@@ -112,7 +106,7 @@ static void draw_part(HDC dc, struct part *p, RECT r)
     }
 }
 
-static int p_owner_impl(struct sb *s, int i) { return (s->p[i].type & SBT_OWNERDRAW) != 0; }
+static int owner_drawn(struct sb *s, int i) { return (s->p[i].type & SBT_OWNERDRAW) != 0; }
 
 static void paint(HWND h, struct sb *s)
 {
@@ -120,11 +114,8 @@ static void paint(HWND h, struct sb *s)
     HDC dc = BeginPaint(h, &ps);
     RECT c;
     GetClientRect(h, &c);
-    HBRUSH bk = s->bk == CLR_DEFAULT ? GetSysColorBrush(COLOR_3DFACE) : CreateSolidBrush(s->bk);
-    FillRect(dc, &c, bk);
-    if (s->bk != CLR_DEFAULT)
-        DeleteObject(bk);
-    HGDIOBJ o = SelectObject(dc, s->font ? s->font : cc_font());
+    cc_fill(dc, &c, cc_color(s->bk, COLOR_3DFACE));
+    HGDIOBJ o = SelectObject(dc, cc_use(s->font));
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
     if (s->simple) {
         RECT r;
@@ -134,18 +125,9 @@ static void paint(HWND h, struct sb *s)
         for (int i = 0; i < s->n; i++) {
             RECT r;
             part_rect(h, s, i, &r);
-            if (p_owner_impl(s, i)) {
-                DRAWITEMSTRUCT di;
-                memset(&di, 0, sizeof di);
-                di.CtlID = (UINT)GetDlgCtrlID(h);
-                di.itemID = (UINT)i;
-                di.hwndItem = h;
-                di.hDC = dc;
-                di.rcItem = r;
-                di.itemData = (ULONG_PTR)s->p[i].text;
+            if (owner_drawn(s, i)) {
                 DrawEdge(dc, &r, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
-                di.rcItem = r;
-                SendMessageA(GetParent(h), WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+                cc_drawitem(GetParent(h), h, 0, i, 0, dc, &r, (ULONG_PTR)s->p[i].text);
             } else {
                 draw_part(dc, &s->p[i], r);
             }
@@ -182,6 +164,8 @@ static struct part *part_of(struct sb *s, int i)
 {
     return i == 255 ? &s->sp : (i >= 0 && i < s->n ? &s->p[i] : NULL);
 }
+/* for an icon the simple text is part -1, and 255 is none */
+static struct part *icon_part(struct sb *s, int i) { return i == -1 ? &s->sp : i == 255 ? NULL : part_of(s, i); }
 
 LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -208,7 +192,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_NCDESTROY:
         for (int i = 0; i < MAXP; i++)
-            if (!p_owner_impl(s, i))
+            if (!owner_drawn(s, i))
                 mem_free(s->p[i].text);
         for (int i = 0; i < MAXP; i++)
             mem_free(s->p[i].tip);
@@ -275,7 +259,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         for (int i = 0; i < n; i++)
             s->p[i].right = e[i];
         for (int i = n; i < s->n; i++)
-            if (!p_owner_impl(s, i)) {
+            if (!owner_drawn(s, i)) {
                 mem_free(s->p[i].text);
                 s->p[i].text = NULL;
             }
@@ -348,8 +332,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case SB_ISSIMPLE:
         return s->simple;
     case SB_SETICON: {
-        int i = (int)wp;
-        struct part *p = i == -1 ? &s->sp : (i >= 0 && i < s->n ? &s->p[i] : NULL);
+        struct part *p = icon_part(s, (int)wp);
         if (!p)
             return FALSE;
         p->icon = (HICON)lp;
@@ -357,15 +340,12 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return TRUE;
     }
     case SB_GETICON: {
-        int i = (int)wp;
-        return i == -1 ? (LRESULT)s->sp.icon : i >= 0 && i < s->n ? (LRESULT)s->p[i].icon : 0;
+        struct part *p = icon_part(s, (int)wp);
+        return p ? (LRESULT)p->icon : 0;
     }
-    case SB_SETBKCOLOR: {
-        COLORREF o = s->bk;
-        s->bk = (COLORREF)lp;
+    case SB_SETBKCOLOR:
         InvalidateRect(h, NULL, TRUE);
-        return o;
-    }
+        return cc_swap(s->bk, (COLORREF)lp);
     case SB_SETTIPTEXTA: {
         int i = (int)wp;
         if (i < 0 || i >= MAXP)
@@ -381,11 +361,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         strncpy_((char *)lp, s->p[i].tip ? s->p[i].tip : "", (unsigned)n);
         return 0;
     }
-    case SB_SETUNICODEFORMAT: {
-        BOOL o = s->unicode;
-        s->unicode = wp != 0;
-        return o;
-    }
+    case SB_SETUNICODEFORMAT: return cc_swap(s->unicode, wp != 0);
     case SB_GETUNICODEFORMAT:
         return s->unicode;
     }

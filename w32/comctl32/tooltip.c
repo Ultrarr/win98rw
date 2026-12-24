@@ -94,17 +94,6 @@ static HWND tool_owner(HWND h, struct tool *tl)
     return tl->w ? tl->w : GetWindow(h, GW_OWNER);
 }
 
-static char *wide_to_a(LPCWSTR s)
-{
-    int n = WideCharToMultiByte(CP_ACP, 0, s, -1, NULL, 0, NULL, NULL);
-    char *a = mem_alloc((unsigned)imax(n, 1));
-    if (a) {
-        a[0] = 0;
-        WideCharToMultiByte(CP_ACP, 0, s, -1, a, n, NULL, NULL);
-    }
-    return a;
-}
-
 static void set_tool_text(struct tool *tl, HINSTANCE inst, LPSTR s, int wide)
 {
     mem_free(tl->text);
@@ -114,7 +103,7 @@ static void set_tool_text(struct tool *tl, HINSTANCE inst, LPSTR s, int wide)
     if (wide && s == (LPSTR)LPSTR_TEXTCALLBACKW)
         tl->orig = LPSTR_TEXTCALLBACKA;
     else if (s && s != LPSTR_TEXTCALLBACKA && !IS_INTRESOURCE(s)) {
-        tl->text = wide ? wide_to_a((LPCWSTR)s) : cc_strdup(s);
+        tl->text = wide ? cc_ansi((LPCWSTR)s) : cc_strdup(s);
         tl->orig = NULL;
     }
 }
@@ -224,7 +213,7 @@ static LRESULT custom(HWND h, struct tool *tl, HDC dc, DWORD stage, RECT *r)
 static UINT text_flags(HWND h, struct tt *t)
 {
     UINT f = t->maxw > 0 ? DT_WORDBREAK : DT_SINGLELINE;
-    if (GetWindowLongA(h, GWL_STYLE) & TTS_NOPREFIX)
+    if (cc_style(h) & TTS_NOPREFIX)
         f |= DT_NOPREFIX;
     return f | DT_EXPANDTABS;
 }
@@ -232,15 +221,14 @@ static UINT text_flags(HWND h, struct tt *t)
 /* the window size that shows the current text */
 static SIZE bubble(HWND h, struct tt *t)
 {
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, t->font ? t->font : cc_font());
+    HGDIOBJ o;
+    HDC dc = cc_dc(h, t->font, &o);
     RECT r = { 0, 0, t->maxw > 0 ? t->maxw : 400, 0 };
     DrawTextA(dc, t->text, -1, &r, DT_CALCRECT | text_flags(h, t));
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
+    cc_undc(h, dc, o);
     r.right += t->margin.left + t->margin.right + 6;
     r.bottom += t->margin.top + t->margin.bottom + 2;
-    AdjustWindowRectEx(&r, (DWORD)GetWindowLongA(h, GWL_STYLE), FALSE, (DWORD)GetWindowLongA(h, GWL_EXSTYLE));
+    AdjustWindowRectEx(&r, cc_style(h), FALSE, (DWORD)GetWindowLongA(h, GWL_EXSTYLE));
     SIZE s = { r.right - r.left, r.bottom - r.top };
     return s;
 }
@@ -388,18 +376,10 @@ static int add_tool(HWND h, struct tt *t, const TOOLINFOA *ti, int wide)
         return FALSE;
     if (wide && ti->cbSize > TTTOOLINFOA_V2_SIZE)
         return FALSE;
-    if (t->n == t->cap) {
-        int cap = t->cap ? t->cap * 2 : 8;
-        struct tool *n = mem_alloc((unsigned)cap * sizeof *n);
-        if (!n)
-            return FALSE;
-        if (t->t) {
-            memcpy(n, t->t, (unsigned)t->n * sizeof *n);
-            mem_free(t->t);
-        }
-        t->t = n;
-        t->cap = cap;
-    }
+    struct tool *all = cc_grow(t->t, &t->cap, t->n, t->n + 1, sizeof *all);
+    if (!all)
+        return FALSE;
+    t->t = all;
     struct tool *tl = &t->t[t->n++];
     memset(tl, 0, sizeof *tl);
     tl->flags = ti->uFlags;
@@ -468,7 +448,7 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         /* A tooltip is always a popup. Asked for as one it keeps no border
          * or caption bits; made as an overlapped window it gets a thin
          * border. */
-        DWORD st = (DWORD)GetWindowLongA(h, GWL_STYLE);
+        DWORD st = cc_style(h);
         if (((CREATESTRUCTA *)lp)->style & WS_POPUP)
             st &= ~(WS_CHILD | WS_MAXIMIZE | WS_BORDER | WS_DLGFRAME);
         else
@@ -497,12 +477,9 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         struct tool *tl = t->cur >= 0 && t->cur < t->n ? &t->t[t->cur] : NULL;
         LRESULT cdr = tl ? custom(h, tl, dc, CDDS_PREPAINT, &r) : CDRF_DODEFAULT;
         if (!(cdr & CDRF_SKIPDEFAULT)) {
-            HBRUSH bk = t->bk == CLR_DEFAULT ? GetSysColorBrush(COLOR_INFOBK) : CreateSolidBrush(t->bk);
-            FillRect(dc, &r, bk);
-            if (t->bk != CLR_DEFAULT)
-                DeleteObject(bk);
-            HGDIOBJ o = SelectObject(dc, t->font ? t->font : cc_font());
-            SetTextColor(dc, t->fg == CLR_DEFAULT ? GetSysColor(COLOR_INFOTEXT) : t->fg);
+            cc_fill(dc, &r, cc_color(t->bk, COLOR_INFOBK));
+            HGDIOBJ o = SelectObject(dc, cc_use(t->font));
+            SetTextColor(dc, cc_color(t->fg, COLOR_INFOTEXT));
             SetBkMode(dc, TRANSPARENT);
             r.left += 3 + t->margin.left;
             r.right -= 3 + t->margin.right;
@@ -525,7 +502,7 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             GetCursorPos(&p);
             if (t->cur >= 0 && tool_at(t, p) == t->cur) {
                 show(h, t, t->cur, p.x, p.y + 20, 0);
-                if (t->shown && !(GetWindowLongA(h, GWL_STYLE) & TTS_NOANIMATE))
+                if (t->shown && !(cc_style(h) & TTS_NOANIMATE))
                     SetTimer(h, TIMER_HIDE, (UINT)imax(1, delay(t, TTDT_AUTOPOP)), NULL);
             }
         } else if (wp == TIMER_HIDE) {
@@ -689,11 +666,7 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case TTM_POP:
         hide(h, t);
         return 0;
-    case TTM_SETMAXTIPWIDTH: {
-        int o = t->maxw;
-        t->maxw = (int)lp;
-        return o;
-    }
+    case TTM_SETMAXTIPWIDTH: return cc_swap(t->maxw, (int)lp);
     case TTM_GETMAXTIPWIDTH:
         return t->maxw;
     case TTM_SETDELAYTIME:
@@ -717,9 +690,9 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         InvalidateRect(h, NULL, TRUE);
         return 0;
     case TTM_GETTIPBKCOLOR:
-        return t->bk == CLR_DEFAULT ? GetSysColor(COLOR_INFOBK) : t->bk;
+        return cc_color(t->bk, COLOR_INFOBK);
     case TTM_GETTIPTEXTCOLOR:
-        return t->fg == CLR_DEFAULT ? GetSysColor(COLOR_INFOTEXT) : t->fg;
+        return cc_color(t->fg, COLOR_INFOTEXT);
     case TTM_SETMARGIN:
         if (lp)
             t->margin = *(RECT *)lp;
@@ -745,7 +718,7 @@ LRESULT WINAPI tooltip_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!r)
             return FALSE;
         RECT b = { 0, 0, 0, 0 };
-        AdjustWindowRectEx(&b, (DWORD)GetWindowLongA(h, GWL_STYLE), FALSE, (DWORD)GetWindowLongA(h, GWL_EXSTYLE));
+        AdjustWindowRectEx(&b, cc_style(h), FALSE, (DWORD)GetWindowLongA(h, GWL_EXSTYLE));
         int l = 3 + t->margin.left - b.left, tp = 1 + t->margin.top - b.top;
         int rr = 3 + t->margin.right + b.right, bt = 1 + t->margin.bottom + b.bottom;
         if (wp) { r->left -= l; r->top -= tp; r->right += rr; r->bottom += bt; }

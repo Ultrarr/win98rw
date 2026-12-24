@@ -38,73 +38,40 @@ EXPORT DWORD WINAPI GetSize(LPVOID p)
 
 /* -------------------------------------------------------------- strings */
 
-EXPORT INT WINAPI Str_GetPtrA(LPCSTR src, LPSTR dst, INT n)
+/* len characters of cs bytes each, cut to n with the 0; dst NULL: the room
+ * it takes */
+static INT str_get(const void *src, INT len, void *dst, INT n, unsigned cs)
 {
     if (!dst)
-        return src ? lstrlenA(src) + 1 : 0;
+        return src ? len + 1 : 0;
     if (n <= 0)
         return 0;
-    if (!src) {
-        dst[0] = 0;
-        return 0;
-    }
-    int len = imin(lstrlenA(src), n - 1);
-    memcpy(dst, src, len);
-    dst[len] = 0;
+    len = src ? imin(len, n - 1) : 0;
+    memcpy(dst, src, len * cs);
+    memset((char *)dst + len * cs, 0, cs);
     return len;
 }
 
-EXPORT BOOL WINAPI Str_SetPtrA(LPSTR *pp, LPCSTR s)
+/* *pp becomes a copy of the n bytes at s, or goes with s NULL */
+static BOOL str_set(void **pp, const void *s, DWORD n)
 {
     if (!pp)
         return FALSE;
-    if (!s) {
+    void *p = NULL;
+    if (!s)
         Free(*pp);
-        *pp = NULL;
-        return TRUE;
-    }
-    int n = lstrlenA(s) + 1;
-    LPSTR p = ReAlloc(*pp, n);
-    if (!p)
+    else if ((p = ReAlloc(*pp, n)) != NULL)
+        memcpy(p, s, n);
+    else
         return FALSE;
-    memcpy(p, s, n);
     *pp = p;
     return TRUE;
 }
 
-EXPORT INT WINAPI Str_GetPtrW(LPCWSTR src, LPWSTR dst, INT n)
-{
-    if (!dst)
-        return src ? lstrlenW(src) + 1 : 0;
-    if (n <= 0)
-        return 0;
-    if (!src) {
-        dst[0] = 0;
-        return 0;
-    }
-    int len = imin(lstrlenW(src), n - 1);
-    memcpy(dst, src, len * sizeof(WCHAR));
-    dst[len] = 0;
-    return len;
-}
-
-EXPORT BOOL WINAPI Str_SetPtrW(LPWSTR *pp, LPCWSTR s)
-{
-    if (!pp)
-        return FALSE;
-    if (!s) {
-        Free(*pp);
-        *pp = NULL;
-        return TRUE;
-    }
-    int n = (lstrlenW(s) + 1) * (int)sizeof(WCHAR);
-    LPWSTR p = ReAlloc(*pp, n);
-    if (!p)
-        return FALSE;
-    memcpy(p, s, n);
-    *pp = p;
-    return TRUE;
-}
+EXPORT INT WINAPI Str_GetPtrA(LPCSTR src, LPSTR dst, INT n) { return str_get(src, lstrlenA(src), dst, n, 1); }
+EXPORT INT WINAPI Str_GetPtrW(LPCWSTR src, LPWSTR dst, INT n) { return str_get(src, lstrlenW(src), dst, n, sizeof(WCHAR)); }
+EXPORT BOOL WINAPI Str_SetPtrA(LPSTR *pp, LPCSTR s) { return str_set((void **)pp, s, lstrlenA(s) + 1); }
+EXPORT BOOL WINAPI Str_SetPtrW(LPWSTR *pp, LPCWSTR s) { return str_set((void **)pp, s, (lstrlenW(s) + 1) * sizeof(WCHAR)); }
 
 /* ------------------------------------------------------------------ DPA */
 
@@ -377,23 +344,30 @@ struct dpa_stream_hdr {
     DWORD items;
 };
 
+static HRESULT stream_pos(IStream *st, ULARGE_INTEGER *at)
+{
+    LARGE_INTEGER zero = { .QuadPart = 0 };
+    return st->lpVtbl->Seek(st, zero, STREAM_SEEK_CUR, at);
+}
+static void stream_to(IStream *st, ULARGE_INTEGER at)
+{
+    LARGE_INTEGER to = { .QuadPart = (LONGLONG)at.QuadPart };
+    st->lpVtbl->Seek(st, to, STREAM_SEEK_SET, NULL);
+}
+
 EXPORT HRESULT WINAPI DPA_LoadStream(HDPA *out, PFNDPASTREAM load, IStream *st, LPVOID lp)
 {
     if (!out || !load || !st)
         return E_INVALIDARG;
     *out = NULL;
-    LARGE_INTEGER zero;
     ULARGE_INTEGER pos;
-    zero.QuadPart = 0;
-    if (FAILED(st->lpVtbl->Seek(st, zero, STREAM_SEEK_CUR, &pos)))
+    if (FAILED(stream_pos(st, &pos)))
         return E_FAIL;
     struct dpa_stream_hdr h;
     ULONG got = 0;
     HRESULT hr = st->lpVtbl->Read(st, &h, sizeof h, &got);
     if (FAILED(hr) || got != sizeof h) {
-        LARGE_INTEGER back;
-        back.QuadPart = (LONGLONG)pos.QuadPart;
-        st->lpVtbl->Seek(st, back, STREAM_SEEK_SET, NULL);
+        stream_to(st, pos);
         return FAILED(hr) ? hr : E_FAIL;
     }
     if (h.size < sizeof h || h.version != 1)
@@ -426,10 +400,8 @@ EXPORT HRESULT WINAPI DPA_SaveStream(HDPA h, PFNDPASTREAM save, IStream *st, LPV
     struct dpa *a = (struct dpa *)h;
     if (!a || !save || !st)
         return E_INVALIDARG;
-    LARGE_INTEGER zero;
     ULARGE_INTEGER start, end;
-    zero.QuadPart = 0;
-    if (FAILED(st->lpVtbl->Seek(st, zero, STREAM_SEEK_CUR, &start)))
+    if (FAILED(stream_pos(st, &start)))
         return E_FAIL;
     struct dpa_stream_hdr hd = { sizeof hd, 1, 0 };
     ULONG put;
@@ -446,14 +418,11 @@ EXPORT HRESULT WINAPI DPA_SaveStream(HDPA h, PFNDPASTREAM save, IStream *st, LPV
         }
         hd.items++;
     }
-    st->lpVtbl->Seek(st, zero, STREAM_SEEK_CUR, &end);
+    stream_pos(st, &end);
     hd.size = (DWORD)(end.QuadPart - start.QuadPart);
-    LARGE_INTEGER back;
-    back.QuadPart = (LONGLONG)start.QuadPart;
-    st->lpVtbl->Seek(st, back, STREAM_SEEK_SET, NULL);
+    stream_to(st, start);
     st->lpVtbl->Write(st, &hd, sizeof hd, &put);
-    back.QuadPart = (LONGLONG)end.QuadPart;
-    st->lpVtbl->Seek(st, back, STREAM_SEEK_SET, NULL);
+    stream_to(st, end);
     return hr;
 }
 

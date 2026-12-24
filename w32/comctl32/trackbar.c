@@ -37,9 +37,7 @@ struct tk {
 
 #define TH 10           /* thumb thickness along the channel */
 
-static int vert(HWND h) { return (GetWindowLongA(h, GWL_STYLE) & TBS_VERT) != 0; }
-static int style(HWND h) { return (int)GetWindowLongA(h, GWL_STYLE); }
-
+static int vert(HWND h) { return (cc_style(h) & TBS_VERT) != 0; }
 static int page_of(struct tk *t) { return t->page == -1 ? (t->max - t->min) / 5 : t->page; }
 
 /* the channel's usable span in client pixels */
@@ -99,25 +97,17 @@ static void channel_rect(HWND h, RECT *r)
 
 static void add_tic(struct tk *t, int v)
 {
-    if (t->ntics == t->captics) {
-        int cap = t->captics ? t->captics * 2 : 16;
-        int *n = mem_alloc((unsigned)cap * sizeof *n);
-        if (!n)
-            return;
-        if (t->tics) {
-            memcpy(n, t->tics, (unsigned)t->ntics * sizeof *n);
-            mem_free(t->tics);
-        }
-        t->tics = n;
-        t->captics = cap;
-    }
+    int *all = cc_grow(t->tics, &t->captics, t->ntics, t->ntics + 1, sizeof *all);
+    if (!all)
+        return;
+    t->tics = all;
     t->tics[t->ntics++] = v;
 }
 
 /* TBS_AUTOTICKS: a tick every freq units strictly inside the range. */
 static void auto_tics(HWND h, struct tk *t)
 {
-    if (!(style(h) & TBS_AUTOTICKS))
+    if (!(cc_style(h) & TBS_AUTOTICKS))
         return;
     t->ntics = 0;
     if (t->freq <= 0)
@@ -146,7 +136,7 @@ static LRESULT custom(HWND h, HDC dc, DWORD stage, DWORD_PTR item, RECT *r)
 
 static void draw_tics(HWND h, struct tk *t, HDC dc, RECT *c)
 {
-    DWORD st = style(h);
+    DWORD st = cc_style(h);
     HGDIOBJ op = SelectObject(dc, GetStockObject(BLACK_PEN));
     int both = (st & TBS_BOTH) != 0, other = (st & TBS_TOP) != 0;   /* TBS_TOP == TBS_LEFT */
     int half = t->thumblen / 2;
@@ -183,7 +173,7 @@ static void paint(HWND h, struct tk *t, HDC given)
     if (cdr & CDRF_SKIPDEFAULT)
         goto done;
     FillRect(dc, &c, bg ? bg : GetSysColorBrush(COLOR_3DFACE));
-    DWORD st = style(h);
+    DWORD st = cc_style(h);
     int items = (cdr & CDRF_NOTIFYITEMDRAW) != 0;
     RECT ch;
     channel_rect(h, &ch);
@@ -263,21 +253,16 @@ static void align_buddies(HWND h, struct tk *t)
 
 static void tip_show(HWND h, struct tk *t, int on)
 {
-    if (!t->tip || !(style(h) & TBS_TOOLTIPS))
+    if (!t->tip || !(cc_style(h) & TBS_TOOLTIPS))
         return;
     TOOLINFOA ti;
-    memset(&ti, 0, sizeof ti);
-    ti.cbSize = sizeof ti;
-    ti.hwnd = h;
-    ti.uId = (UINT_PTR)h;
-    ti.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
+    char s[16];
+    snprintf_(s, sizeof s, "%d", t->pos);
+    cc_tool(&ti, h, TTF_TRACK | TTF_ABSOLUTE, s);
     if (!on) {
         SendMessageA(t->tip, TTM_TRACKACTIVATE, FALSE, (LPARAM)&ti);
         return;
     }
-    char s[16];
-    snprintf_(s, sizeof s, "%d", t->pos);
-    ti.lpszText = s;
     SendMessageA(t->tip, TTM_UPDATETIPTEXTA, 0, (LPARAM)&ti);
     POINT p;
     switch (t->tipside) {
@@ -293,18 +278,9 @@ static void tip_show(HWND h, struct tk *t, int on)
 
 static void make_tip(HWND h, struct tk *t)
 {
-    t->tip = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
-                             CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, h, NULL, cc_inst, NULL);
+    t->tip = cc_make_tip(h, WS_EX_TOPMOST, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, TTF_TRACK | TTF_ABSOLUTE, "");
     if (!t->tip)
         return;
-    TOOLINFOA ti;
-    memset(&ti, 0, sizeof ti);
-    ti.cbSize = sizeof ti;
-    ti.hwnd = h;
-    ti.uId = (UINT_PTR)h;
-    ti.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
-    ti.lpszText = (LPSTR)"";
-    SendMessageA(t->tip, TTM_ADDTOOLA, 0, (LPARAM)&ti);
     NMTOOLTIPSCREATED nm;
     nm.hwndToolTips = t->tip;
     cc_notify(h, NM_TOOLTIPSCREATED, &nm.hdr);
@@ -349,7 +325,7 @@ static void range_changed(HWND h, struct tk *t, WPARAM redraw_now)
 }
 
 /* the selection range only exists with TBS_ENABLESELRANGE */
-static int has_sel(HWND h) { return (style(h) & TBS_ENABLESELRANGE) != 0; }
+static int has_sel(HWND h) { return (cc_style(h) & TBS_ENABLESELRANGE) != 0; }
 
 LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -371,7 +347,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         t->unicode = cc_notifyformat(h);
         place_thumb(h, t);
-        if (style(h) & TBS_TOOLTIPS)
+        if (cc_style(h) & TBS_TOOLTIPS)
             make_tip(h, t);
         return 0;
     case WM_DESTROY:
@@ -500,7 +476,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         redraw(h);
         return 0;
     case TBM_SETTIC:
-        if ((style(h) & TBS_NOTICKS) || (int)lp < t->min || (int)lp > t->max)
+        if ((cc_style(h) & TBS_NOTICKS) || (int)lp < t->min || (int)lp > t->max)
             return FALSE;
         add_tic(t, (int)lp);
         return TRUE;
@@ -510,7 +486,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             redraw(h);
         return 0;
     case TBM_GETNUMTICS:
-        return (style(h) & TBS_NOTICKS) ? 0 : t->ntics + 2;
+        return (cc_style(h) & TBS_NOTICKS) ? 0 : t->ntics + 2;
     case TBM_GETPTICS:
         return (LRESULT)t->tics;
     case TBM_GETTIC:
@@ -519,7 +495,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return (int)wp >= 0 && (int)wp < t->ntics ? tic_px(h, t, t->tics[wp]) : -1;
     case TBM_SETPAGESIZE: { int o = page_of(t); t->page = (int)lp; return o; }
     case TBM_GETPAGESIZE: return page_of(t);
-    case TBM_SETLINESIZE: { int o = t->line; t->line = (int)lp; return o; }
+    case TBM_SETLINESIZE: return cc_swap(t->line, (int)lp);
     case TBM_GETLINESIZE: return t->line;
     /* the start is kept at or above the minimum, the end at or below the
      * maximum */
@@ -530,16 +506,13 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->selmax = imin(t->max, (short)HIWORD(lp));
         if (wp) redraw(h);
         return 0;
-    case TBM_SETSELSTART:
+    case TBM_SETSELSTART: case TBM_SETSELEND:
         if (!has_sel(h))
             return 0;
-        t->selmin = imax(t->min, (int)lp);
-        if (wp) redraw(h);
-        return 0;
-    case TBM_SETSELEND:
-        if (!has_sel(h))
-            return 0;
-        t->selmax = imin(t->max, (int)lp);
+        if (m == TBM_SETSELSTART)
+            t->selmin = imax(t->min, (int)lp);
+        else
+            t->selmax = imin(t->max, (int)lp);
         if (wp) redraw(h);
         return 0;
     case TBM_GETSELSTART: return t->selmin;
@@ -558,7 +531,7 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return 0;
     case TBM_SETTHUMBLENGTH:
-        if (style(h) & TBS_FIXEDLENGTH) {
+        if (cc_style(h) & TBS_FIXEDLENGTH) {
             t->thumblen = imax(1, (int)wp);
             place_thumb(h, t);
         }
@@ -581,16 +554,8 @@ LRESULT WINAPI trackbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case TBM_GETTOOLTIPS:
         return (LRESULT)t->tip;
-    case TBM_SETTIPSIDE: {
-        int o = t->tipside;
-        t->tipside = (int)wp;
-        return o;
-    }
-    case TBM_SETUNICODEFORMAT: {
-        BOOL o = t->unicode;
-        t->unicode = wp != 0;
-        return o;
-    }
+    case TBM_SETTIPSIDE: return cc_swap(t->tipside, (int)wp);
+    case TBM_SETUNICODEFORMAT: return cc_swap(t->unicode, wp != 0);
     case TBM_GETUNICODEFORMAT:
         return t->unicode;
     }
