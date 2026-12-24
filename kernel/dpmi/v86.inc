@@ -106,7 +106,7 @@ static void rm_return(struct regs *r)
     *r = c->pm;
     if (c->done)
         c->done(r, &v, c);
-    ct_rm_over(r);
+    ct_trap_over(r);
 }
 
 

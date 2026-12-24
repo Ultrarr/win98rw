@@ -693,9 +693,10 @@ int dpmi_ret_trap(struct regs *r)
     return 1;
 }
 
-/* v86.inc: a call into DOS or the BIOS is over. A quantum that ended there
- * met no tick that could note it. */
-static void ct_rm_over(struct regs *r)
+/* A call into DOS or the BIOS is over (v86.inc), or a step through the page
+ * at 0 (dpmi_null_step). A quantum that ended there met no tick that could
+ * note it. */
+static void ct_trap_over(struct regs *r)
 {
     if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
         !(r->eflags & EFL_IF))

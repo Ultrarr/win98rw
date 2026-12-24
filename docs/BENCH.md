@@ -11,7 +11,8 @@ behind Windows 98 (❌) is listed in a red box and raises an error
 annotation ("Behind Windows 98"), and a metric that got worse than on
 `main` by more than its threshold is marked ⚠️, listed in a yellow box and
 raises a warning. Both show on the run's page and in a pull request's
-checks; the run stays green (`BENCH_STRICT=1` fails it on a regression).
+checks; the run stays green (`BENCH_STRICT=1` fails it on a regression). It fails when a
+program crashes on the way: the shell once did, and only its window row told.
 
     make bench                      # the build's own profile, build/bench/report.md
     PROFILES="486 pentium3" make bench   # these profiles

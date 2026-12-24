@@ -142,7 +142,7 @@ static int is_default(u32 vec);
  * some host has had one: DR7 stays as it is otherwise). */
 static u32 dr7_now;
 static void ret_drop(void);
-static void ct_rm_over(struct regs *r);
+static void ct_trap_over(struct regs *r);
 static void wp_load(void)
 {
     u32 d7 = 0;
@@ -1114,5 +1114,10 @@ int dpmi_null_step(struct regs *r)
         __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0x4000u));
     }
     null_set(1);
-    return !null_step_tf;           /* the program's own single step goes on to it */
+    if (null_step_tf)
+        return 0;                   /* the program's own single step goes on to it */
+    /* a program that polls GetKeyState spends most of its time in these two
+     * traps, where no tick can end its quantum */
+    ct_trap_over(r);
+    return 1;
 }

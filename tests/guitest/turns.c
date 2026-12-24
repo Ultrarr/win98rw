@@ -162,11 +162,22 @@ static int do_text(void) { char t[40]; return wsprintfA(t, "%s %05d", "number", 
 static int do_fill(void) { RECT r = { 0, 0, 40, 40 }; return FillRect(on, &r, (HBRUSH)(COLOR_WINDOW + 1)); }
 static int do_label(void) { RECT r = { 0, 0, 90, 20 }; return DrawTextA(on, "A label", -1, &r, DT_SINGLELINE); }
 static int do_edge(void) { RECT r = { 0, 0, 40, 40 }; return DrawEdge(on, &r, EDGE_RAISED, BF_RECT); }
-/* USER32 reads the BIOS's flags in the page at 0, for which the kernel steps through one instruction */
+/* USER32 reads the BIOS's flags in the page at 0, for which the kernel steps through one instruction:
+ * nearly all of the first call, a small part of the other one */
 static int do_key(void) { return GetKeyState(VK_F24) >= 0; }
+static int do_mouse(void)
+{
+    static int x;
+    MSG m;
+    SetCursorPos(20 + (x ^= 1), 20);
+    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageA(&m);
+    return 1;
+}
 static const struct { const char *name; int (*fn)(void); } loops[] = {
     { "CreateWindowEx and DestroyWindow", do_window }, { "wsprintf", do_text }, { "FillRect", do_fill },
     { "DrawText", do_label }, { "DrawEdge", do_edge }, { "GetKeyState", do_key },
+    { "SetCursorPos and PeekMessage", do_mouse },
 };
 
 void test_turns(void)
@@ -191,6 +202,10 @@ void test_turns(void)
     on = CreateCompatibleDC(NULL);
     HBITMAP bmp = CreateBitmap(100, 50, 1, 1, NULL);
     HGDIOBJ o = SelectObject(on, bmp);
+    POINT was;
+    GetCursorPos(&was);
+    HWND under = make(NULL, 0, 0, 60, 60);      /* the mouse moves over it */
+    ShowWindow(under, SW_SHOWNA);
     for (int i = 0; i < (int)(sizeof loops / sizeof *loops); i++) {
         LONG last = spun;
         int turns = 0;
@@ -206,6 +221,8 @@ void test_turns(void)
             fail(276, b);
         note(b);
     }
+    DestroyWindow(under);
+    SetCursorPos(was.x, was.y);
     SelectObject(on, o);
     DeleteObject(bmp);
     DeleteDC(on);
