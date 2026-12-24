@@ -8,6 +8,7 @@
  * it, for how long, and how long it went without. At the end: how soon a new
  * thread begins. Run through PROBE=LOWPRIO scripts/wndgap.sh. */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define TEST_MS 1500
 enum { COMPUTE, EVENT, SLEEP };
@@ -23,16 +24,11 @@ static DWORD unit;                      /* loops of 0.1 ms */
 static struct meter { LONG work, runs, gap; LONGLONG last; } low, busy[2];
 static volatile LONG wakes, late_sum, late_max;
 
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
 static void fail(const char *what)
 {
     char line[120];
     wsprintfA(line, "LOWPRIO FAIL %s error=%lu\r\n", what, GetLastError());
-    emit(line);
+    debug_out(line);
     ExitProcess(1);
 }
 static LONGLONG now(void) { LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart; }
@@ -146,7 +142,7 @@ static void one(LONG k, LONG ms, LONG b, int pbusy, int plow, int two)
     wsprintfA(line, "LOWPRIO %s every=%ld burn=%ld busy_prio=%d%s prio=%d wakes=%ld late=%ld late_max=%ld share=%ld busy=%ld runs=%ld run=%ld gap_max=%ld busy_gap=%ld\r\n",
               kinds[k], ms, b, pbusy, two == 2 ? "turns" : two ? "x2" : "", plow, w, w ? l / w : -1, late_max, got * 100 / d,
               (busy[0].work + busy[1].work) * 100 / d, busy[0].runs, busy[0].runs ? got / busy[0].runs : 0, low.gap, busy[0].gap);
-    emit(line);
+    debug_out(line);
 }
 
 /* how soon a new thread begins, by its priority */
@@ -182,7 +178,7 @@ static void create(int prio)
         CloseHandle(h);
     }
     wsprintfA(line, "LOWPRIO CreateThread prio=%d avg=%ld max=%ld before=%ld lost=%ld\r\n", prio, lost < 12 ? sum / (12 - lost) : -1, most, before, lost);
-    emit(line);
+    debug_out(line);
 }
 
 void WINAPI start(void)
@@ -197,7 +193,7 @@ void WINAPI start(void)
     turn[1] = CreateEventA(NULL, FALSE, FALSE, NULL);
     if (!period || !ev || !begin[0] || !begin[1] || !turn[0] || !turn[1])
         fail("objects");
-    emit("LOWPRIO start\r\n");
+    debug_out("LOWPRIO start\r\n");
     ((UINT (WINAPI *)(UINT))period)(1);
     MSG m;
     for (DWORD t = GetTickCount(); GetTickCount() - t < 2000; Sleep(10))
@@ -232,6 +228,6 @@ void WINAPI start(void)
     create(0);
     create(-1);
     create(1);
-    emit("LOWPRIO done\r\n");
+    debug_out("LOWPRIO done\r\n");
     ExitProcess(0);
 }
