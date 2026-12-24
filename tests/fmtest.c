@@ -1,9 +1,10 @@
-/* FMTEST D: -- FM.EXE's copy and move between C: and a second drive, and
+/* FMTEST D: [TIME | FAULT] -- FM.EXE's copy and move between C: and a second drive, and
  * inside C: (docs/testing/shell.md, "FM copy and move failures"). FM itself
  * runs, with its panels and its input box; this file stands between it and
  * a few calls: it answers the questions and makes a write, a flush, a
  * rename or a listing fail when a check asks for it. The full disk, the
- * files in use and the SUBST drive are real. Leaves C:\FMT and D:\FMT
+ * files in use and the SUBST drive are real. TIME: only how long many files take.
+ * FAULT: D: is served by scripts/faultdisk.py and fails. Leaves C:\FMT and D:\FMT
  * empty; the log goes to port E9h.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
@@ -11,6 +12,7 @@
 
 static int answer;                  /* to "already exists": IDYES, IDNO, IDCANCEL */
 static int questions, errors;       /* boxes shown */
+static int flushes;
 static const char *typed;           /* the destination, NULL: what FM proposes */
 static int write_no, short_write, esc_no, flush_no;     /* the n-th call; 0: none */
 static int no_listing;              /* 1: listings end with an error after the next write; 2: now */
@@ -53,6 +55,7 @@ static BOOL WINAPI t_write(HANDLE h, LPCVOID p, DWORD n, LPDWORD done, LPOVERLAP
 
 static BOOL WINAPI t_flush(HANDLE h)
 {
+    flushes++;
     if (nth(&flush_no)) {
         SetLastError(ERROR_WRITE_FAULT);
         return FALSE;
@@ -123,7 +126,7 @@ static void begin(const char *name, int reply)
 {
     clean(name);
     answer = reply;
-    questions = errors = 0;
+    questions = errors = flushes = 0;
     typed = NULL;
     write_no = short_write = esc_no = flush_no = no_listing = 0;
     no_rename = NULL;
@@ -142,6 +145,22 @@ static void op(int move, const char *from, const char *name, const char *to)
     SetActiveWindow(hwnd);
     copy_move(move);
 }
+
+static void whole(int move, const char *name, const char *to) { op(move, "c", name, to); }
+
+/* every file of from marked */
+static void each(int move, const char *from, const char *to)
+{
+    PANEL *p = &panel[0];
+    int i;
+    active = 0;
+    set_path(p, at(from), 0), set_path(&panel[1], at(to), 0);
+    for (i = 0; i < p->n; i++)
+        p->e[i].mark = !ISUP(p, i);
+    SetActiveWindow(hwnd);
+    copy_move(move);
+}
+#include "lib/replace.h"
 
 /* H30: what a move between drives may delete */
 static void mixed(void)
@@ -381,13 +400,17 @@ static void replacements(void)
     is("cF\\a.txt", "new a");
 }
 
+static void all(void)
+{
+    moves();
+    replacements();
+}
+
 static void checks(void)
 {
     char arg[MAX_PATH];
 
     start_arg(arg);
-    prepare(arg);
-    moves();
-    replacements();
+    run_checks(prepare(arg), all);
     end();
 }

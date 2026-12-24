@@ -79,6 +79,12 @@ sync_run() { # NAME
     printf '@ECHO OFF\r\nW32RUN SERTEST /T\r\nDONE\r\n' > "$dir/src/SYNCED.BAT"
     head -c 20000 /dev/urandom > "$dir/src/TESTS/RANDOM.BIN"
     cp "$b/SERTEST.EXE" "$dir/src/"
+    # to be replaced: a read-only file, next to what an earlier sync left
+    # when its transfer broke off and when the power failed
+    echo old > "$dir/old"
+    mmd -i "$img@@32256" ::/TESTS
+    for round in RANDOM.BIN W98LINK.TMP W98LINK.000; do mcopy -i "$img@@32256" "$dir/old" "::/TESTS/$round"; done
+    mattrib +r -i "$img@@32256" ::/TESTS/RANDOM.BIN
     for round in 1 2; do
         python3 "$root/scripts/w98link.py" "unix:$sock" sync "$dir/src" --wait 60 >> "$host" 2>&1 & peer=$!
         boot 120 "$cpu" "$ram" "$one" -chardev "socket,id=com1,path=$sock,server=on,wait=on" -serial chardev:com1 \
@@ -91,6 +97,9 @@ sync_run() { # NAME
     done
     log=$host has 'sync done: 3 of 3 files sent' 'sync done: 0 of 3 files sent'
     mtype -i "$img@@32256" ::/TESTS/RANDOM.BIN | cmp - "$dir/src/TESTS/RANDOM.BIN" || miss 'C:\TESTS\RANDOM.BIN differs'
+    # W98LINK.000 may be the last copy of a file and stays
+    [[ $(mdir -b -i "$img@@32256" ::/TESTS | tr -d '\r' | sort | xargs) == '::/TESTS/RANDOM.BIN ::/TESTS/W98LINK.000' ]] ||
+        miss 'C:\TESTS has more files'
     rm -rf "$img" "$dir"
     report "$1"
     indent "$host"

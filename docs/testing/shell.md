@@ -67,7 +67,9 @@ the kernel's file system and by the FAT file system driver, and runs
 [`FMTEST`](../../tests/fmtest.c): FM's own source with its panels and its
 input box. The test answers the questions and makes a write, a flush, a
 rename or a listing fail. The full disk, the files in use and the SUBST
-drive are real. `fsck.fat` checks both disks afterwards. The `main` group
+drive are real. In a third run D: is served by
+[faultdisk.py](../../scripts/faultdisk.py), which fails every write while
+files are replaced. `fsck.fat` checks both disks afterwards. The `main` group
 runs it too.
 
 | Action | Result |
@@ -77,31 +79,64 @@ runs it too.
 | the same, Cancel or Esc | Every source file stays. Copies already complete stay too. |
 | a write or the listing of the source folder fails | Only files with a complete copy go from the source |
 | the flush before the sources are deleted fails | Every source file stays |
+| the flush after files were replaced fails, or the disk fails every write | The files replaced since the flush before have their old contents and attributes back, the sources stay, and one message says so. The operation ends. |
+| F6 on several marked items, Cancel or Esc at one of them | The items before it are moved, the sources of this one stay |
 | a source file is in use | Its copy is made, it stays, and one message names the item |
 | F5 or F6, Yes, with a failed or short write, a full disk, Esc or a failed rename | Both versions stay, the old one with its attributes. No temporary file is left. |
 | F6 inside a drive, Yes, source in use | Both versions stay |
 | a copy onto the same file through its short name or a SUBST drive | The file stays |
 
 How [FM](../../apps/fm/fm.c) does it: an existing file is replaced by a
-copy made next to it as `FMxxxx.TMP`. The old file then takes such a name,
-the new one gets the old one's long name, and only then the old one is
-deleted. If the second rename fails, the old file gets its name back. A
-move between drives notes each file with a complete copy, flushes the
-destination once and then deletes them. A folder goes only when everything
+copy made next to it as `FMxxxx.TMP`. The old file then takes such a name
+and the new one gets the old one's long name. If that rename fails, the old
+file gets its name back. The old files wait until the disk is
+[flushed](#one-flush-for-many-files) and are deleted then; if the flush
+fails, they come back. A move between drives notes each file with a
+complete copy, flushes the destination once, for all marked items, and then
+deletes them. A folder goes only when everything
 in it was copied. FM never empties a source folder by listing it again.
 
-- Replacing a file needs room for the old and the new one at once.
-- A replaced file is not flushed before the old one goes, so a write that
-  fails later in the background can still lose it. A flush for each file
-  took the move of 200 files of 4 KiB from 0.2 to 11 s on a disk with a
-  seek of 12 ms (QEMU, 486). The one flush of a move takes 0.7 s there.
-- After a power failure between the two renames the old contents are in
-  `FMxxxx.TMP`.
+- Replacing a file needs room for the old and the new one at once. When the
+  disk is full, the old files that wait go first and the copy is tried again.
+- After a power failure the old contents of a file may be in `FMxxxx.TMP`,
+  for at most the 64 files replaced last.
 
 FM before H30 and H31, under the same checks, failed 35 to 40 of about
 230: "No" deleted the skipped files with the source folder, and each
 failed replacement lost the old destination. The same F6 with "No" was
 also done with the keyboard in FM.EXE itself, before and after.
+
+### One flush for many files
+
+A write that fails in the background is told only by a flush, so FM and
+`SHFileOperation` delete no replaced file before one (H37). A flush for each file
+would cost about 0.1 s each on an old disk, so 64 files share one (our
+choice, `PUT_FILES` in [`putfile.h`](../../common/putfile.h)), or fewer if
+their names take 16 KiB.
+
+`W32RUN FMTEST D: TIME` and `W32RUN SHFTEST D: TIME` print how long 200 files
+of 4 KiB take from C: to D:. In ms on QEMU, 486, 20 MiB, both disks served
+by `faultdisk.py` with a seek of 12 ms and 1536 KiB/s, mean of two runs. In
+brackets: with the flush of D: that follows, so until all is on the disk.
+
+| 200 files | FM before | FM now | SHFileOperation before | now |
+|---|---|---|---|---|
+| copy, new files | 282 (1025) | 309 (1047) | 98 (820) | 105 (826) |
+| copy, all replaced | 179 (906) | 1323 (1388) | 177 (895) | 1288 (1353) |
+| move of a folder, new files | 890 (1039) | 862 (1011) | 805 (967) | 785 (946) |
+| move of a folder, all replaced | 976 (1126) | 1281 (1481) | 870 (1032) | 1170 (1370) |
+| move, each file marked or named, all replaced | 21729 (21794) | 1315 (1504) | 24184 (24236) | 1151 (1338) |
+
+So replacing 200 files returns after 1.3 s instead of 0.2, and the data is
+on the disk 0.5 s later than before. Files that replace nothing cost no
+flush. The last row was one flush for each item since H30 and H34; now
+all items share it. Without the delays of the disk every row but that one is
+within the spread of the runs, 0.1 to 0.4 s; that one took 0.4 to 0.6 s
+and takes 0.2 to 0.4.
+
+The sources before H37 fail these checks. With every write failing, the old
+contents of all files that FM and `SHFileOperation` replaced were lost, in a
+copy and in a move, and a copy reported no error.
 
 ### SHFileOperation copy and move failures
 
@@ -119,12 +154,14 @@ limits above. Temporary files are named `SHxxxx.TMP`.
 | the same, Cancel, or the flush fails | Every source file stays. Copies already complete stay too. |
 | the same, a copy or the listing fails | The operation stops with the error. Only files with a complete copy go from the source. |
 | the same, a source file in use | It stays next to its copy, the others move, and the call returns the error |
+| the flush after files were replaced fails, or the disk fails every write | The files replaced since the flush before have their old contents and attributes back, the sources stay, and the call returns the error |
 | several files onto one existing file | Refused. Each would replace the one before. |
 | a folder into itself | Refused |
 | a file onto itself, also by its short name or a SUBST drive | The file stays |
 
-The flush and the deletion come once for each name in `pFrom`; a wildcard
-is one name. The source before H34, under the same checks, failed 33 of
+The flush and the deletion of the sources come once for the whole of
+`pFrom`, but for each name with `FOF_MULTIDESTFILES`, where a target may be a
+later source. The source before H34, under the same checks, failed 33 of
 237 on the kernel's file system and 38 of 236 on the FAT driver. Among
 them: a move of a file onto itself deleted it, of several files moved onto
 one only the last was left, and a failed copy lost the old target.

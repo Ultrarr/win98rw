@@ -18,24 +18,38 @@ import w98link  # noqa: E402
 
 T = w98link.T
 REMOTE = "C:\\A.BIN"
+PART = "C:\\W98LINK.TMP"
 OLD = b"old one"
 
 
 class Agent(threading.Thread):
-    """The agent's READ, WRITE and CRC on a socket; hook(type, answer)
-    may change an answer's payload or return an error code."""
+    """The agent's HELLO, READ, WRITE, DEL, CRC and REPLACE on a socket;
+    hook(type, answer) may change an answer's payload or return an error
+    code. As if the disk were full, a file has at most room bytes."""
+
+    proto, room, errors = 2, 1 << 30, ()
 
     def __init__(self, sock, files, hook):
         super().__init__(daemon=True)
         self.sock, self.files, self.hook = sock, files, hook
 
     def answer(self, typ, p):
+        if typ == T["HELLO"]:
+            return struct.pack("<III", self.proto, 1100, 1024) + b"an agent\0"
+        if typ == T["REPLACE"]:
+            part, name = p[:-1].decode().split("\0")
+            self.files[name] = self.files.pop(part)
+            return b""
+        if typ == T["DEL"]:
+            return 2 if self.files.pop(p[:-1].decode(), None) is None else b""
         if typ == T["WRITE"]:
             off, flags, n = struct.unpack_from("<IIH", p)
             name, data = p[10:10 + n - 1].decode(), p[10 + n:]
             if flags & 2:
                 data = w98link.lz4_unpack(data[4:], struct.unpack_from("<I", data)[0])
             old = b"" if flags & 1 else self.files[name]
+            if off + len(data) > self.room:
+                return 112
             self.files[name] = old[:off] + data
             return struct.pack("<I", len(data))
         if typ == T["READ"]:
@@ -51,16 +65,24 @@ class Agent(threading.Thread):
 
     def run(self):
         link = w98link.Link(None, raw=lambda b: None, sock=self.sock)
-        with contextlib.suppress(w98link.AgentError, OSError):
+        with contextlib.suppress(w98link.AgentError, OSError), self.sock:
             while True:
                 link.pump(5)
                 while frame := link.frame():
                     typ, seq, p = frame
                     a = self.answer(typ, p)
                     a = self.hook(typ, a) if self.hook else a
-                    typ, a = (0xFF, struct.pack("<I", a)) if isinstance(a, int) else (typ | 0x80, a)
+                    a, typ = (struct.pack("<I", a), 0xFF) if isinstance(a, int) else \
+                        (a, 0xFF if typ in self.errors else typ | 0x80)
                     f = struct.pack("<BBH", typ, seq, len(a)) + a
                     self.sock.sendall(b"\xa5\x5a" + f + struct.pack("<I", zlib.crc32(f)))
+
+
+answer = Agent.answer
+
+
+def refuse_replace(agent, typ, p):
+    return 5 if typ == T["REPLACE"] else answer(agent, typ, p)
 
 
 class FilesTest(unittest.TestCase):
@@ -162,20 +184,121 @@ class FilesTest(unittest.TestCase):
 
     def test_put(self):
         for data in b"", b"x", os.urandom(5000), b"win98rw " * 3000:
-            with self.subTest(size=len(data)):
+            for files in {}, {REMOTE: OLD}, {REMOTE: OLD, PART: b"cut off"}:
+                with self.subTest(size=len(data), files=files):
+                    self.local.write_bytes(data)
+                    self.assertEqual(self.command("put", self.local, REMOTE, files=files), 0)
+                    self.assertEqual(self.files, {REMOTE: data})
+
+    def test_put_name(self):
+        """the file on its way is in the folder of the new one"""
+        self.local.write_bytes(b"new")
+        for remote, part in ("C:\\D\\A.BIN", "C:\\D\\W98LINK.TMP"), ("C:/D/A.BIN", "C:/D/W98LINK.TMP"), \
+                ("C:A.BIN", "C:W98LINK.TMP"), ("A.BIN", "W98LINK.TMP"):
+            with self.subTest(remote=remote):
+                seen = set()
+
+                def look(typ, answer):
+                    seen.update(self.files)
+                    return answer
+                self.assertEqual(self.command("put", self.local, remote, hook=look), 0)
+                self.assertEqual(seen, {remote, part})
+        self.assertEqual(self.command("put", self.local, PART), 1)
+        self.assertEqual(self.files, {})
+
+    def put_refused(self, message, data=bytes(5000), **options):
+        """put fails, and the file there stays as it was, alone"""
+        for files in {}, {REMOTE: OLD}:
+            with self.subTest(files=files):
+                before = dict(files)
                 self.local.write_bytes(data)
-                self.assertEqual(self.command("put", self.local, REMOTE), 0)
-                self.assertEqual(self.files, {REMOTE: data})
+                self.assertEqual(self.command("put", self.local, REMOTE, files=files, **options), 1)
+                self.assertIn(message, self.out.getvalue())
+                self.assertEqual(self.files, before)
 
     def test_put_differs(self):
-        self.local.write_bytes(bytes(5000))
-
         def lose(typ, answer):
             if typ == T["WRITE"]:
-                self.files[REMOTE] = self.files[REMOTE][:100]
+                self.files[PART] = self.files[PART][:100]
             return answer
-        self.assertEqual(self.command("put", self.local, REMOTE, hook=lose), 1)
-        self.assertIn("differs", self.out.getvalue())
+        self.put_refused(REMOTE + " differs", hook=lose)
+
+    def test_put_fails(self):
+        self.put_refused("agent error 23", hook=lambda typ, answer: 23 if typ == T["CRC"] else answer)
+        with mock.patch.object(Agent, "room", 9000):
+            self.put_refused("agent error 112", data=os.urandom(10000))
+        # REPLACE did nothing
+        with mock.patch.object(Agent, "answer", refuse_replace):
+            self.put_refused("agent error 5")
+
+    def test_put_old_file_left(self):
+        """the agent could not give the old file its name back"""
+        def left(agent, typ, p):
+            return struct.pack("<I", 31) + b"C:\\WL1234.TMP\0" if typ == T["REPLACE"] else answer(agent, typ, p)
+        self.local.write_bytes(b"new")
+        with mock.patch.object(Agent, "answer", left), mock.patch.object(Agent, "errors", (T["REPLACE"],)):
+            self.assertEqual(self.command("put", self.local, REMOTE, files={REMOTE: OLD}), 1)
+        self.assertIn("agent error 31: the old file is now C:\\WL1234.TMP", self.out.getvalue())
+
+    def test_put_link_breaks(self):
+        """the link breaks before each request in turn: the old file or the
+        whole new one, never a part"""
+        data = os.urandom(3000)
+        self.local.write_bytes(data)
+        results = set()
+        for last in range(1, 8):
+            calls = []
+
+            def cut(typ, answer):
+                calls.append(typ)
+                if len(calls) >= last:
+                    raise OSError("cut")
+                return answer
+            code = self.command("put", self.local, REMOTE, files={REMOTE: OLD}, hook=cut)
+            self.assertIn(self.files[REMOTE], (OLD, data))
+            self.assertTrue(code or self.files == {REMOTE: data})
+            results.add((code, self.files[REMOTE] == data))
+        self.assertEqual(results, {(1, False), (1, True), (0, True)})
+
+    def test_put_older_agent(self):
+        self.local.write_bytes(b"new")
+        err = io.StringIO()
+        with mock.patch.object(Agent, "proto", 1), contextlib.redirect_stderr(err):
+            self.assertEqual(self.command("put", self.local, REMOTE, files={REMOTE: OLD}), 0)
+        self.assertEqual(self.files, {REMOTE: b"new"})
+        self.assertIn("older", err.getvalue())
+
+    def sync(self, hook=None):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        Agent(theirs, self.files, hook).start()
+        return w98link.sync(w98link.Link(None, sock=ours), {REMOTE: b"new", "C:\\B.BIN": b"same"}, say=lambda s: None)
+
+    def test_sync(self):
+        """only what differs, and a damaged file once more"""
+        same = "C:\\B.BIN 4 %08x\n" % zlib.crc32(b"same")
+        crcs = []
+
+        def loader(typ, answer):
+            if typ == T["HELLO"]:
+                return answer[:12] + b"win98rw sync\0"
+            if typ == T["CRC"]:
+                crcs.append(typ)
+                if len(crcs) in bad:
+                    return bytes(8)
+            return b"" if typ == T["QUIT"] else answer
+        for bad in (), (1,), (1, 2):
+            with self.subTest(bad=bad):
+                crcs.clear()
+                self.files = {"?LIST": same.encode(), REMOTE: OLD, "C:\\B.BIN": b"same"}
+                if len(bad) < 2:
+                    self.assertEqual(self.sync(loader), 1)
+                else:
+                    with self.assertRaises(w98link.Differs):
+                        self.sync(loader)
+                self.assertEqual(self.files, {"?LIST": same.encode(), REMOTE: b"new" if len(bad) < 2 else OLD,
+                                              "C:\\B.BIN": b"same"})
 
     def test_put_missing_local(self):
         self.assertEqual(self.command("put", self.local, REMOTE), 1)
