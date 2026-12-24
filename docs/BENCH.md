@@ -117,7 +117,8 @@ win98rw on 2026-12-15 by the full CI run of `main` after #393 (QEMU
 version), each build on its own CPU's profile, with the same probe and
 the same FM.EXE; the four window and message rows (two starts of a
 program with a window, creating a window, the message round trip) after
-the fix of the window speed (2026-12-15, local QEMU 8.2.2). The numbers of the current code are in the summary of
+the fix of the window speed (2026-12-15, local QEMU 8.2.2). A newer set is the
+[reference of 24 December](#saved-reference-of-24-december-2026), and the numbers of the current code are in the summary of
 every full CI run. ✅ better than Windows 98, ❌ worse.
 
 #### 486-20m (20 MB, 31 MIPS)
@@ -1453,6 +1454,7 @@ includes any waits after the final marker. Wait time includes interrupt
 handling and elapsed virtual time while the guest CPU is halted.
 This locates the variation on one image. It does not establish the
 cause of the interrupt delay or a timing limit on physical hardware.
+
 ### H02b boot controls
 
 [Nine diagnostic snapshots](bench/h02b-boot-controls.json) used the
@@ -3943,6 +3945,7 @@ per-boot gaps during flush were 74, 75 and 78 ms on the control
 and 5, 6 and 6 ms in the trial on the guest clock. All six trial
 boots completed the same byte counts. This timing probe does not
 check persistence across reboot. Keep batching out of normal builds.
+
 ### H02b flush batch sizes
 
 [24 further snapshots](bench/h02b-batches.json) compared the same
@@ -4799,7 +4802,7 @@ Main `a1418f54`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
   Those vary from run to run on main too: +6% on the screen, −6% in a bitmap.
 - **Busy neighbours.** Next to a busy thread many operations take 3 times as long as alone in this run, not twice: the neighbour gets two thirds of the CPU.
   Done since: [Sharing the processor](#sharing-the-processor).
-  Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change. Not solved.
+  Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change.
 - **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. LOADGAP: the first file manager window has a gap of 72 ms (main 70).
 - **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50): [done since](#raster-operations-with-a-brush-and-getdibits).
 

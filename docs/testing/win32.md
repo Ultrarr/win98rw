@@ -763,7 +763,7 @@ W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
 GDI32's `brush`, `path` and `clipping` were compared with SE line by line afterwards. They
-now fail in 33, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
+now fail in 34, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
 fail on SE too, two in `brush` come from the lock count of `GlobalFlags`. The rules are
 in [paths.md](../cleanroom/paths.md), the probe is
 [PATHPRB](display.md#comparing-paths-regions-and-brushes-with-windows-98).
@@ -1682,11 +1682,11 @@ the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control
 Up and Down in a proportional font: SE goes to the right side of a character after about a third of its width, we after half.
 `EM_GETWORDBREAKPROC` answers with a function of its own on SE when the program has set none, with NULL here.
 
-Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
+Wine's `user32:edit` went from 313 failures to 27. SE has 38 without
 `test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
 things outside the control were fixed: messages posted to a destroyed window reached the next window
 with its handle, a program that ended with the clipboard open kept it closed to all others, and
-`AdjustWindowRect` counted a caption for style 0 (`user32:win` 5282 to 5015).
+`AdjustWindowRect` counted a caption for style 0.
 
 ### The menu of an EDIT control
 

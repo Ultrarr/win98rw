@@ -89,7 +89,7 @@ PNP_NEW_DEVNODE: CR 0, CF 1`, 20 of 62 mini-VDD functions registered
 and GET_CHIP_ID 51591002h. With the node, the VDD API 83h calls from
 ATI2DRAG.DRV reach REGISTER_DISPLAY_DRIVER. InquireInfo at 640x480x8
 returned 10FF006Eh instead of 006Eh and EnableDevice still returned 0.
-The notification remains experimental. The [SE control](../cleanroom/vdd.md#display-devnode-notification)
+Every boot sends this notification by default (C07). The [SE control](../cleanroom/vdd.md#display-devnode-notification)
 also returns CR 0 with carry set and skips CONFIG_START for this
 mini-VDD. Keep registration separate from the [EnableDevice comparison](../plan/display.md#d-radeon-and-mobility).
 

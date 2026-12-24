@@ -314,5 +314,6 @@ the samples by WINMM.
   the driver plays.
 - Windows 98's `MSSNDSYS` WSS driver expects a WSS ID port, which QEMU's
   `cs4231a` does not have, and fails CONFIG_START.
-- Recording is implemented but unverified with a native driver: QEMU's
-  sb16 has no ADC.
+- Recording works with Yamaha's DS-XG driver on 86Box
+  ([RECTEST](../testing/sound.md)). With a Sound Blaster driver it is
+  unverified: QEMU's sb16 has no ADC.

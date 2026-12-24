@@ -195,6 +195,8 @@ in the totals above. Gaps are ranked by
 the driver folders they block, outside network (NDIS, NETDI) and
 SCSIPORT miniports, which are out of scope. These are imports that are
 missing; they say nothing about whether a driver that links runs.
+USER32's `CharUpperW`, `GetWindowLongW`, `SetWindowLongW` and
+`ShowWindowAsync` in the [tables](survey/driverpack-tables.md) are exported since #641.
 
 | Gap | Folders (files) | Class | How to test |
 |---|---|---|---|

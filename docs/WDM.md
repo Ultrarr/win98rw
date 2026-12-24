@@ -61,7 +61,7 @@ Measured sizes: `NTKERN.VXD` is 6 KB, `NTOSKRNL.EXE` 85 KB on disk
 The headers are mingw-w64's DDK headers (`<ddk/wdm.h>` and others), and
 the drivers link against mingw-w64's `libntoskrnl.a` and `libhal.a`.
 `tools/mkntdef.py` builds the export table of `NTOSKRNL.EXE` from its
-objects. There are about 570 exports. Functions whose names the headers
+objects. There are about 600 exports. Functions whose names the headers
 already use as macros carry a `W98` suffix in our sources, and the suffix
 is cut from the exported name (`KeTickCountW98` is exported as
 `KeTickCount`).

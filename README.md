@@ -80,7 +80,7 @@ from a hard disk or CF card straight into its desktop.
   Russian.
 - **Speed.** Measured against Windows 98 in every full CI run: the desktop
   comes up in a third to two thirds of the time and takes about a
-  quarter of the memory. Starting a small program, sending messages and
+  third of the memory. Starting a small program, sending messages and
   making file calls are faster. [Creating, painting and closing a window](docs/plan/hardware.md#i-performance)
   also takes less time on all three QEMU profiles. Doom II and Quake II
   run within 1 to 2 % of their speed on

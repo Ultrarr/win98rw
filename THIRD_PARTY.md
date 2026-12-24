@@ -30,8 +30,8 @@ file says who wrote it):
   `mszip.h`, `parsing.c`
 
 Ours, GPL-2.0-or-later (marked with an SPDX line): `w32/d3drm/anim.c`,
-`pick.c`, `render.c`, `rmlib.c`, `shadow.c`, `wine/debug.h` and
-`d3drm.def`. What is Wine's and what is ours is described in
+`pick.c`, `render.c`, `rmlib.c`, `shadow.c`, `uservisual.c`,
+`wine/debug.h` and `d3drm.def`. What is Wine's and what is ours is described in
 [docs/directx/d3drm.md](docs/directx/d3drm.md).
 
 ### Wine: IRPs and MDLs of the WDM layer
