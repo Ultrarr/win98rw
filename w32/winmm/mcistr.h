@@ -17,4 +17,13 @@ struct mci_string {
     HWND cbw;                           /* the notify window */
     int handled;                        /* the driver sets it */
 };
+
+/* mcistr.c */
+enum { MCIS_NUMBER, MCIS_POINT, MCIS_SPAN, MCIS_MODE, MCIS_BOOL, MCIS_FORMAT };  /* how a "status" is shown */
+int mci_is(const char *a, const char *b);           /* the same word */
+int mci_number(const char *s, DWORD *v);
+MCIERROR mci_format(char **t, u32 n, DWORD *fmt);
+int mci_status_item(char **t, u32 n, DWORD *f, DWORD *item);
+void mci_status_text(int kind, DWORD v, char *out, u32 on);     /* a time: as a number */
+DWORD mci_caps_item(const char *a, const char *b);
 #endif

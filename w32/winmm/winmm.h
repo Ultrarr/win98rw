@@ -1,5 +1,5 @@
-/* Our WINMM.DLL: multimedia timers, waveOut, mixer, midiOut, PlaySound,
- * mmio, and stubs for the rest. Internal interfaces.
+/* Our WINMM.DLL: multimedia timers, wave and MIDI in and out, the mixer,
+ * PlaySound, mmio, MCI, joysticks. Internal interfaces.
  *
  * The sound card is driven from ring 3 like a DOS game does it (the DPMI
  * client has IOPL 3); the kernel takes the card's IRQ for us and counts it
@@ -36,7 +36,7 @@ void notify(DWORD cbflags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg,
             DWORD_PTR p1, DWORD_PTR p2);    /* WINMM's DriverCallback */
 FARPROC user32(const char *fn);
 FARPROC kernel32(const char *fn);
-FARPROC kernel32(const char *fn);
+BOOL post_message(HWND w, UINT m, WPARAM a, LPARAM b);      /* USER32's PostMessageA; FALSE without a window */
 void wide_from(WCHAR *d, const char *s, unsigned n);
 void ansi_from(char *d, const WCHAR *s, unsigned n);
 
@@ -74,14 +74,14 @@ struct drv {
     void (*reset)(void);
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
-extern struct drv drv16_drv;
+extern struct drv drv16_drv;            /* drv16.c: a native 16-bit Windows 98 driver */
 extern DWORD ext_pid;                   /* sndapi.c: DirectSound mixes into the ring for this process, or 0 */
 extern u8 *drv16_primary;               /* VxD's ring while DirectSound owns it */
 int drv16_open_primary(const struct pcm *f);
 int drv16_lock_primary(u32 off, u32 nb);
 void drv16_unlock_primary(void);
 void drv16_unload(void);
-VOID WINAPI W98RW_ProcessEnd(DWORD pid);            /* drv16.c: a native 16-bit Windows 98 driver */
+VOID WINAPI W98RW_ProcessEnd(DWORD pid);            /* wave.c */
 extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a capture pin */
 
 struct card {
@@ -184,6 +184,50 @@ int card_ring_ready(void);               /* the ring allocated (drivers probing 
 u8 *card_table(u32 *phys);              /* 4 KiB of DOS memory after the ring */
 void delay_ms(u32 ms);
 
+/* ----------------------------------------------------------- headers.c */
+/* A wave stream, playing (wave.c) or recording (wavein.c). "Card" is the
+ * format the card has, "app" the program's. */
+struct wave {
+    u32 magic;
+    DWORD pid;
+    struct pcm app, hw;
+    u32 app_frame, hw_frame;
+    DWORD cbflags;
+    DWORD_PTR cb, inst;
+    WAVEHDR *head, *tail;               /* queued, in the program's memory */
+    u32 step, ph;                       /* rate conversion: source frames per frame made, 16.16; the phase */
+    int prev[2];                        /* the source frame before the one being converted */
+    /* playing */
+    WAVEHDR *cur;                       /* being copied into the ring */
+    u32 cur_off;
+    WAVEHDR *loop;                      /* WHDR_BEGINLOOP header of the loop running */
+    DWORD loops_left;
+    u32 gaps, pos_base;                 /* ring bytes not of the program's data */
+    u32 app_fed;                        /* app frames into the ring since the open or reset */
+    u8 paused;
+    /* recording */
+    u8 running;
+    u32 read;                           /* rec.got up to which we took the data */
+    u32 run_start;                      /* rec.got when this run started */
+    u32 pos_before;                     /* app frames of the runs before (since open or reset) */
+    u32 lost;                           /* ring bytes the program did not take in time */
+};
+#define WAVE_DONE 64                    /* headers given back at once */
+void wave_init(struct wave *w, u32 magic, const struct pcm *app, const struct pcm *hw, DWORD_PTR cb, DWORD_PTR inst,
+               DWORD flags);
+MMRESULT wave_prepare(WAVEHDR *p, UINT n, int on);  /* or unprepare; MMSYSERR_* */
+MMRESULT wave_check(const WAVEHDR *p, UINT n);
+void wave_queue(struct wave *w, WAVEHDR *p);
+WAVEHDR *wave_pop(struct wave *w);
+void wave_deliver(struct wave *w, UINT msg, WAVEHDR **done, u32 n);
+void wave_return_all(struct wave *w, UINT msg);
+MMRESULT wave_position(const struct wave *w, u32 frames, MMTIME *t);
+void wave_caps(WAVEOUTCAPSA *c, UINT id, const char *own, const char *kind, int (*ok)(const struct pcm *));
+MMRESULT caps_copy(void *to, UINT n, const void *caps, u32 size);
+MMRESULT caps_wide(MMRESULT r, void *to, UINT n, const void *caps, u32 size);
+MMRESULT id_answer(int ok, UINT *id, UINT v);       /* xxxGetID */
+MMRESULT midi_prepare(MIDIHDR *p, UINT n);
+MMRESULT midi_unprepare(MIDIHDR *p);
 /* -------------------------------------------------------------- wave.c */
 void wave_pump(void);
 int wave_busy(void);                    /* this process has a wave device open */
@@ -194,10 +238,19 @@ void wavein_pump(void);
 int wavein_busy(void);
 void wavein_process_end(DWORD pid);
 /* ------------------------------------------------------------ timers (core.c) */
+void timer_pump(void);
 int timers_busy(void);
 /* ------------------------------------------------------------ sound.c */
 void sound_pump(void);
 int sound_busy(void);
+/* what each file drops when a process ends (W98RW_ProcessEnd, wave.c) */
+void ext_process_end(DWORD pid);        /* sndapi.c */
+void cbq_process_end(DWORD pid);        /* core.c */
+void timers_process_end(DWORD pid);
+void sound_process_end(DWORD pid);
+void midi_process_end(DWORD pid);
+void mci_process_end(DWORD pid);        /* mciseq.c */
+void driver_process_end(DWORD pid);     /* driver.c */
 /* ------------------------------------------------------------ midi.c */
 int mpu_probe(void);
 void midi_long(HMIDIOUT h, const u8 *d, u32 n);     /* a system exclusive, at once */
@@ -211,7 +264,6 @@ void streams_process_end(DWORD pid);
 /* ------------------------------------------------------------ spk.c */
 void spk_note(u8 s, u8 d1, u8 d2);     /* a MIDI channel message: one note at a time */
 void spk_all_off(void);
-/* ------------------------------------------------------------ fm.c */
 /* MIDI on a WDM driver's MIDI pin (wdm.c): the device, then the
  * handles of the process that opened it */
 int wdm_midi_probe(void);               /* 1: there is one */
@@ -252,7 +304,7 @@ void WINAPI midiin_from_driver(u16 hdev, u16 msg, u32 user, u32 p1, u32 p2);
 void midiin_pump(void);
 int midiin_busy(void);
 void midiin_process_end(DWORD pid);
-
+/* ------------------------------------------------------------ fm.c */
 int fm_probe(void);
 int fm_voices(void);
 int fm_opl3(void);

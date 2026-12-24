@@ -135,27 +135,13 @@ EXPORT MMRESULT WINAPI midiInGetDevCapsA(UINT_PTR id, LPMIDIINCAPSA c, UINT n)
     MIDIINCAPSA a;
     memset(&a, 0, sizeof a);
     n16_midiin_caps(d, &a);
-    memcpy(c, &a, n < sizeof a ? n : sizeof a);
-    return MMSYSERR_NOERROR;
+    return caps_copy(c, n, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI midiInGetDevCapsW(UINT_PTR id, LPMIDIINCAPSW c, UINT n)
 {
     MIDIINCAPSA a;
-    MMRESULT r = midiInGetDevCapsA(id, &a, sizeof a);
-    if (r)
-        return r;
-    if (!c)
-        return MMSYSERR_INVALPARAM;
-    MIDIINCAPSW w;
-    memset(&w, 0, sizeof w);
-    w.wMid = a.wMid;
-    w.wPid = a.wPid;
-    w.vDriverVersion = a.vDriverVersion;
-    wide_from(w.szPname, a.szPname, MAXPNAMELEN);
-    w.dwSupport = a.dwSupport;
-    memcpy(c, &w, n < sizeof w ? n : sizeof w);
-    return MMSYSERR_NOERROR;
+    return caps_wide(midiInGetDevCapsA(id, &a, sizeof a), c, n, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI midiInOpen(LPHMIDIIN ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
@@ -204,24 +190,12 @@ EXPORT MMRESULT WINAPI midiInClose(HMIDIIN h)
 
 EXPORT MMRESULT WINAPI midiInPrepareHeader(HMIDIIN h, LPMIDIHDR p, UINT n)
 {
-    if (!mh(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!p || n < 4 * sizeof(DWORD) + sizeof(void *) * 2 || !p->lpData)
-        return MMSYSERR_INVALPARAM;
-    p->dwFlags |= MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
+    return mh(h) ? midi_prepare(p, n) : MMSYSERR_INVALHANDLE;
 }
 
 EXPORT MMRESULT WINAPI midiInUnprepareHeader(HMIDIIN h, LPMIDIHDR p, UINT n)
 {
-    if (!mh(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!p)
-        return MMSYSERR_INVALPARAM;
-    if (p->dwFlags & MHDR_INQUEUE)
-        return MIDIERR_STILLPLAYING;
-    p->dwFlags &= ~MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
+    return mh(h) ? midi_unprepare(p) : MMSYSERR_INVALHANDLE;
 }
 
 EXPORT MMRESULT WINAPI midiInAddBuffer(HMIDIIN h, LPMIDIHDR p, UINT n)
@@ -283,12 +257,7 @@ EXPORT MMRESULT WINAPI midiInReset(HMIDIIN h)
 EXPORT MMRESULT WINAPI midiInGetID(HMIDIIN h, LPUINT id)
 {
     struct min *m = mh(h);
-    if (!m)
-        return MMSYSERR_INVALHANDLE;
-    if (!id)
-        return MMSYSERR_INVALPARAM;
-    *id = m->dev;
-    return MMSYSERR_NOERROR;
+    return id_answer(m != NULL, id, m ? m->dev : 0);
 }
 
 /* a native driver gets its own messages (DRV_USER and up) */
