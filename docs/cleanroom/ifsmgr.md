@@ -239,9 +239,8 @@ Every call builds an IOREQ in IFSMgr's memory:
   the high one.
 - `IFSMgr_MetaMatch(pattern, name, flags)`: `UFLG_DOS` compares two
   11-character FCB forms with `?` matching anything; `UFLG_NT` and
-  `UFLG_NT_DOS` match `*` (any run) and `?` (one character) without
-  regard to case, with the DOS exceptions the guide lists: `*.*` matches
-  every name and a pattern ending in a dot matches names without one.
+  `UFLG_NT_DOS` match `*` and `?` without regard to case, by
+  [the rules for wildcards](lfn.md#wildcards).
 - `IFSMgr_GetConversionTablePtrs` returns the address of a count (6) and
   six pointers: Unicode to ANSI and OEM, ANSI and OEM to Unicode, the
   upper-case deltas (words) and the upper-case index (a byte per

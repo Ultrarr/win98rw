@@ -97,6 +97,7 @@
 | `FONTPRB /T /C` | `tools/fontprb/fontprb.c` | compares the choice, enlargement, metrics, styles and text of raster fonts with the [reference cases](../cleanroom/raster-fonts.md) |
 | `ROTPRB /T /C` | `tools/rotprb/rotprb.c` | compares text at an angle, its metrics, background, lines and alignment with the [reference cases](../cleanroom/rotated-text.md) |
 | `APIPROBE /G:locks` | [locks.c](../../tools/apiprobe/locks.c), [apiprobd.c](../../tools/apiprobe/apiprobd.c) | [Locked byte ranges](../testing/win32.md#locked-byte-ranges) across Win32 and DOS, file views, duplicate handles and child processes |
+| `APIPROBE /G:masks` | [masks.c](../../tools/apiprobe/masks.c) | [Masks of file searches](../cleanroom/lfn.md#wildcards) |
 | `APIPROBE /T /C` | `tools/apiprobe/apiprobe.c` (`make test-apis`) | (with `APIPROBD.COM` on the DOS side of SUBST drives) (`user.c`, `events.c` and `classes.c` for USER32) compares what the less common exports of KERNEL32, GDI32 and USER32 answer with [Windows 98 SE](../testing/win32.md#less-common-exports) |
 | `DLLPROB /T` | `tools/dllprobe/dllprobe.c` (`make test-dlls`) | (with `DLLPRBS.EXE`, `DLLPRBA.DLL` and `DLLPRBB.DLL`) compares which file `LoadLibrary`, `GetModuleHandle`, `FreeLibrary` and imports use when several folders have a DLL of one name with [Windows 98 SE](../testing/win32.md#dlls-of-the-same-name) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |

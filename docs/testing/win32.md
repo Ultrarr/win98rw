@@ -209,7 +209,7 @@ in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
-`locks`, `lockbox`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
+`locks`, `lockbox`, `masks`, `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
 `classes`, `settings`, `fibers`) run only those. `subst` and `locks` also start `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -253,6 +253,9 @@ What SE does, beyond the documentation:
   SE and is refused here.
 - **Opens of one file, attributes** (groups `share`, `attr`): the rules are
   in [disk.md](../cleanroom/disk.md).
+- **File masks** (group `masks`): what `FindFirstFile` finds by long and
+  8.3 names, in [lfn.md](../cleanroom/lfn.md#wildcards). The group works in
+  `C:\APIMASK.TMP`; a letter in the log is a file's place in `names`.
 - **The file of a metafile** (group `mfile`). It is there from
   `CreateEnhMetaFile` or `CreateMetaFile` on, which fail if somebody has
   the file open. While it records, nobody opens an enhanced metafile's

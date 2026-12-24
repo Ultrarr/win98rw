@@ -169,7 +169,7 @@ static void make_basis(const u16 *s, u32 n, u8 *fcb)
 }
 
 /* an 8.3 entry's name as Unicode "NAME.EXT"; its length */
-static u32 fcb_to_uni(const u8 *fcb, u16 *out)
+u32 ifs_fcb_uni(const u8 *fcb, u16 *out)
 {
     u32 n = 0;
     for (u32 i = 0; i < 8 && fcb[i] != ' '; i++)
@@ -418,9 +418,9 @@ static void fill_find(struct w32find *fd, struct vol *v, const struct dirent *e,
     if (pos->lfn != pos->idx && !fat_long_name(v, pos, e, &ln)) {
         memcpy(fd->name, ln.c, 2 * ln.n);
         fd->name[ln.n] = 0;
-        fcb_to_uni(e->name, fd->alt);
+        ifs_fcb_uni(e->name, fd->alt);
     } else
-        fcb_to_uni(e->name, fd->name);
+        ifs_fcb_uni(e->name, fd->name);
 }
 
 /* does the entry's answer match a search's pattern? */

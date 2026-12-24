@@ -242,6 +242,7 @@ shared with the kernel.
 |---|---|---|
 | H28 | Done ([#773](https://github.com/Ultrarr/win98rw/pull/773)) | A driver whose `DriverEntry` fails stays loaded with its imports until its last [work item](../WDM.md#work-items-after-a-failed-driverentry) returns, queued with `IoQueueWorkItem` or `ExQueueWorkItem`. Before, an `IoQueueWorkItem` routine ran in released memory (kernel panic). TESTWDM checks waiting and running items, the unload after them and a fresh load (`wdm.img`, video group, 486 and Pentium III). |
 | H29 | Done ([#776](https://github.com/Ultrarr/win98rw/pull/776)) | A process keeps the ranges it locked through [an inherited handle](../testing/win32.md#inherited-handle-and-duplicate) until it has closed that handle and its duplicates, in either order, as on Windows 98 SE; before, the first close dropped them. An inherited file also stays open when the parent closes its handle or ends first. APIPROBE's group `locks` keeps it (65 lines, one differs: a handle's value works on after it is closed). |
+| H36 | Done (#PRNUM) | [Masks of file searches](../cleanroom/lfn.md#wildcards) are compared with the long name too, not only with the 8.3 one: `Long?name.txt` finds `Long name.txt`, `*.html` no longer finds `OLD.HTM`. The 183 masks of APIPROBE give SE's answers on the kernel's own FAT disk and on one behind a file system driver. Files on a floppy, which DOS serves, are matched the same way. |
 
 ### Disk and loader waits
 

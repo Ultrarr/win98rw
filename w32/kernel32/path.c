@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 #include "../../common/vendor/files.h"
+#include "../../common/mask.h"
 
 /* A name on B: where there is one floppy drive only: DOS takes B: for the
  * same drive as A:, asks on the screen for the other diskette and waits for
@@ -391,6 +392,7 @@ struct kfind {
     u32 size, datetime, cdatetime, adate;
     u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks */
     char lname[260];                /* the long name (DOS code page), "" if none */
+    u16 mask[256];                  /* what to look for if it has wildcards, else "" (common/mask.h) */
 };
 #define KFIND_IFS 0x444E4649        /* the kernel's search on a file system driver's drive */
 struct find { u8 kio; u8 dta[43]; struct kfind k; char dir[260]; };  /* dir: for the long names (lfn.c) */
@@ -802,41 +804,78 @@ static HANDLE find_new(struct find *f)
     return h;
 }
 
-/* In Win32 a "*" in the last name matches across the dot: "*" and "MSI*"
- * find "INSTMSI.MSI" too. To DOS (and the kernel's 8.3 matching) "*" is
- * "*." and finds only names without an extension; a last name with a
- * star and no dot gets ".*", as Windows 98 does. */
-static LPCSTR win32_star(LPCSTR pat, char *buf)
+/* The last part of pat into mask if it has wildcards, else "": the long
+ * names and the 8.3 ones are both compared with it (common/mask.h). 0: too
+ * long for any name. */
+static int find_mask(LPCSTR pat, u16 *mask)
 {
-    if (!pat)
-        return pat;
-    int star = 0;
-    for (const char *p = path_base(pat); *p; p++) {
-        if (*p == '.')
-            return pat;
-        star |= *p == '*';
+    const char *p = path_base(pat);
+    mask[0] = 0;
+    int wild = 0;
+    for (const char *q = p; *q; q++)
+        wild |= *q == '*' || *q == '?';
+    if (!wild)
+        return 1;
+    int n = MultiByteToWideChar(AreFileApisANSI() ? CP_ACP : CP_OEMCP, 0, p, (int)strlen(p), mask, 255);
+    if (n <= 0)
+        return 0;
+    mask[mask_trim(mask, n)] = 0;
+    return 1;
+}
+
+/* does a file DOS found (all of them are, with "*.*") match the mask? */
+static int find_ok(const struct find *f, const WIN32_FIND_DATAA *fd)
+{
+    u16 s[MAX_PATH];
+    int n = 0;
+    while (f->k.mask[n])
+        n++;
+    if (!n)
+        return 1;
+    const char *names[2] = { fd->cFileName, fd->cAlternateFileName };
+    for (int i = 0; i < 2; i++) {
+        int k = names[i][0] ? MultiByteToWideChar(CP_ACP, 0, names[i], (int)strlen(names[i]), s, MAX_PATH) : 0;
+        if (k > 0 && mask_match(f->k.mask, n, s, k, lfn_fold))
+            return 1;
     }
-    u32 n = strlen(pat);
-    if (!star || n + 3 > MAX_PATH)
-        return pat;
-    memcpy(buf, pat, n);
-    memcpy(buf + n, ".*", 3);
-    return buf;
+    return 0;
+}
+
+/* DOS's next file: 0, or the error */
+static u32 dos_find_next(struct find *f, LPWIN32_FIND_DATAA fd)
+{
+    memcpy(xb + 0x400, f->dta, 43);
+    find_dta();
+    struct rm r = { 0 };
+    r.eax = 0x4F00;
+    if (dos(&r))
+        return ERROR_NO_MORE_FILES;
+    memcpy(f->dta, xb + 0x400, 43);
+    dta_to_find(f->dta, fd);
+    find_long(f, fd);
+    return 0;
 }
 
 __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
 {
     u32 wait = K32_WAITS();
     char full[KIO_PATH];
-    char star[MAX_PATH];
     if (!tail_ok(pat, 0))
         return INVALID_HANDLE_VALUE;
-    pat = win32_star(pat, star);
-    if (pat && kio_path(pat, full)) {
-        struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
-        if (!f)
-            return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
+    if (!pat)
+        return fail_handle(ERROR_INVALID_PARAMETER);
+    struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
+    if (!f)
+        return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
+    const char *last = path_base(pat);
+    if (!find_mask(pat, f->k.mask) ||
+        (last[0] == '.' && last[1] == '.' && !last[2] && GetFullPathNameA(pat, sizeof full, full, NULL) == 3)) {    /* a root has no entry */
+        release(f);
+        return fail_handle(ERROR_FILE_NOT_FOUND);
+    }
+    if (kio_path(pat, full)) {
         u32 c = 0x37;
+        f->k.magic = 0;
         u32 e = kio_call(W98RW_FS_FIND_FIRST | wait, NULL, &c, NULL, full, &f->k);
         if (e != 0x0F) {
             if (e) {
@@ -849,25 +888,44 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
             find_long(f, fd);
             return find_new(f);
         }
-        release(f);
+    }
+    f->kio = 0;
+    DWORD err = 0;
+    char all[MAX_PATH];
+    LPCSTR ask = pat;
+    if (f->k.mask[0]) {                 /* DOS compares 8.3 names only: every file, and find_ok */
+        u32 n = (u32)(path_base(pat) - pat);
+        if (n + 4 > sizeof all)
+            err = ERROR_INVALID_PARAMETER;
+        else {
+            memcpy(all, pat, n);
+            memcpy(all + n, "*.*", 4);
+            ask = all;
+        }
     }
     if (no_floppy_b(pat))
-        return fail_handle(ERROR_INVALID_DRIVE);
-    if (!pat || !xb_put_name(pat, 0))
-        return fail_handle(ERROR_INVALID_PARAMETER);
-    find_dta();
-    struct rm r = { 0 };
-    r.eax = 0x4E00; r.ecx = 0x37; r.edx = xb_off(xb);
-    if (dos(&r))
-        return fail_handle(dos_err(r.eax) == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : dos_err(r.eax));
-    struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
-    if (!f)
-        return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
-    f->kio = 0;
-    memcpy(f->dta, xb + 0x400, 43);
-    dta_to_find(f->dta, fd);
-    lfn_find_dir(pat, f->dir, sizeof f->dir);
-    find_long(f, fd);
+        err = ERROR_INVALID_DRIVE;
+    else if (!err && !xb_put_name(ask, 0))
+        err = ERROR_INVALID_PARAMETER;
+    if (!err) {
+        find_dta();
+        struct rm r = { 0 };
+        r.eax = 0x4E00; r.ecx = 0x37; r.edx = xb_off(xb);
+        if (dos(&r))
+            err = dos_err(r.eax);
+    }
+    if (!err) {
+        memcpy(f->dta, xb + 0x400, 43);
+        dta_to_find(f->dta, fd);
+        lfn_find_dir(pat, f->dir, sizeof f->dir);
+        find_long(f, fd);
+        while (!err && !find_ok(f, fd))
+            err = dos_find_next(f, fd);
+    }
+    if (err) {
+        release(f);
+        return fail_handle(err == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : err);
+    }
     return find_new(f);
 }
 
@@ -883,15 +941,11 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
         find_long(f, fd);
         return TRUE;
     }
-    memcpy(xb + 0x400, f->dta, 43);
-    find_dta();
-    struct rm r = { 0 };
-    r.eax = 0x4F00;
-    if (dos(&r))
-        return fail(ERROR_NO_MORE_FILES);
-    memcpy(f->dta, xb + 0x400, 43);
-    dta_to_find(f->dta, fd);
-    find_long(f, fd);
+    do {
+        u32 e = dos_find_next(f, fd);
+        if (e)
+            return fail(e);
+    } while (!find_ok(f, fd));
     return TRUE;
 }
 
