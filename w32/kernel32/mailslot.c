@@ -41,8 +41,6 @@ static struct dyntab writer_tab = DYNTAB_INIT(struct writer, MAX_WRITERS);
 
 /* ---------------------------------------------------------------- names */
 
-static int sep(char c) { return c == '\\' || c == '/'; }
-
 /* what follows "mailslot\" in s, or NULL */
 static const char *after_mailslot(const char *s)
 {
@@ -50,7 +48,7 @@ static const char *after_mailslot(const char *s)
     for (int i = 0; i < 8; i++)
         if ((s[i] | 0x20) != word[i])
             return NULL;
-    return sep(s[8]) ? s + 9 : NULL;
+    return is_sep(s[8]) ? s + 9 : NULL;
 }
 
 /* one spelling for a name: backslashes, no dot at the end; 0: too long */
@@ -127,44 +125,31 @@ int slot_is(HANDLE h)
  * else, INVALID_HANDLE for none */
 static BOOL not_a_slot(HANDLE h)
 {
-    u32 i = (u32)h / 4;
-    SETERR((u32)h & 3 || i >= h_cap || handles[i].type == H_FREE ? ERROR_INVALID_HANDLE : ERROR_ACCESS_DENIED);
-    return FALSE;
+    struct hobj *o = h_at(h);
+    return fail(!o || o->type == H_FREE ? ERROR_INVALID_HANDLE : ERROR_ACCESS_DENIED);
 }
 
 EXPORT HANDLE WINAPI CreateMailslotA(LPCSTR name, DWORD max, DWORD timeout, LPSECURITY_ATTRIBUTES sa)
 {
     (void)sa;
     char own[MAX_PATH];
-    if (!name || !name[0]) {
-        SETERR(ERROR_PATH_NOT_FOUND);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (!sep(name[0]) || !sep(name[1]) || name[2] != '.' || !sep(name[3])) {
-        SETERR(ERROR_INVALID_NAME);     /* made on this computer only */
-        return INVALID_HANDLE_VALUE;
-    }
+    if (!name || !name[0])
+        return fail_handle(ERROR_PATH_NOT_FOUND);
+    if (!is_sep(name[0]) || !is_sep(name[1]) || name[2] != '.' || !is_sep(name[3]))
+        return fail_handle(ERROR_INVALID_NAME);     /* made on this computer only */
     const char *s = after_mailslot(name + 4);
-    if (!s || !s[0] || strlen(name) >= MAX_PATH || !name_copy(own, s) || !own[0]) {
-        SETERR(ERROR_PATH_NOT_FOUND);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (slot_named(own)) {
-        SETERR(ERROR_ALREADY_EXISTS);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (!s || !s[0] || strlen(name) >= MAX_PATH || !name_copy(own, s) || !own[0])
+        return fail_handle(ERROR_PATH_NOT_FOUND);
+    if (slot_named(own))
+        return fail_handle(ERROR_ALREADY_EXISTS);
     u32 i = 0;
     while (i < slot_tab.cap && slots[i].refs)
         i++;
-    if (i == slot_tab.cap && !tab_grow(&slot_tab, i + 1)) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (i == slot_tab.cap && !tab_grow(&slot_tab, i + 1))
+        return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
     HANDLE h = h_new(H_SLOT, (u16)(i + 1));
-    if (h == INVALID_HANDLE_VALUE) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+    if (h == INVALID_HANDLE_VALUE)
         return h;
-    }
     struct slot *t = &slots[i];
     memset(t, 0, sizeof *t);
     t->refs = 1;
@@ -181,35 +166,25 @@ int slot_open(LPCSTR name, DWORD access, DWORD flags, HANDLE *out)
     const char *p, *s;
     if (name[0] != '\\' || name[1] != '\\')
         return 0;
-    for (p = name + 2; *p && !sep(*p); p++)
+    for (p = name + 2; *p && !is_sep(*p); p++)
         ;
     if (p == name + 2 || !*p || !(s = after_mailslot(p + 1)))
         return 0;
     *out = INVALID_HANDLE_VALUE;
-    if (!(access & GENERIC_WRITE) || (access & GENERIC_READ)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 1;
-    }
-    if (flags & FILE_FLAG_OVERLAPPED) {
-        SETERR(ERROR_NOT_SUPPORTED);
-        return 1;
-    }
+    if (!(access & GENERIC_WRITE) || (access & GENERIC_READ))
+        return !fail(ERROR_INVALID_PARAMETER);
+    if (flags & FILE_FLAG_OVERLAPPED)
+        return !fail(ERROR_NOT_SUPPORTED);
     u32 i = 0;
     while (i < writer_tab.cap && writers[i].refs)
         i++;
-    if (i == writer_tab.cap && !tab_grow(&writer_tab, i + 1)) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return 1;
-    }
-    if (!name_copy(writers[i].name, s)) {
-        SETERR(ERROR_PATH_NOT_FOUND);
-        return 1;
-    }
+    if (i == writer_tab.cap && !tab_grow(&writer_tab, i + 1))
+        return !fail(ERROR_NOT_ENOUGH_MEMORY);
+    if (!name_copy(writers[i].name, s))
+        return !fail(ERROR_PATH_NOT_FOUND);
     HANDLE h = h_new(H_SLOTW, (u16)(i + 1));
-    if (h == INVALID_HANDLE_VALUE) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+    if (h == INVALID_HANDLE_VALUE)
         return 1;
-    }
     writers[i].refs = 1;
     writers[i].remote = !(name[2] == '.' && p == name + 3);
     *out = h;
@@ -225,14 +200,10 @@ BOOL slot_read(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
     struct slot *s = slot_of(h);
     if (got)
         *got = 0;
-    if (!s) {
-        SETERR(ERROR_ACCESS_DENIED);    /* the writing end */
-        return FALSE;
-    }
-    if (ov) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!s)
+        return fail(ERROR_ACCESS_DENIED);    /* the writing end */
+    if (ov)
+        return fail(ERROR_INVALID_PARAMETER);
     if (!n)
         return TRUE;
     u32 from = GetTickCount();
@@ -240,20 +211,16 @@ BOOL slot_read(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
         u32 limit = s->timeout, gone = GetTickCount() - from;
         if (!limit)
             return TRUE;
-        if (limit != MAILSLOT_WAIT_FOREVER && gone >= limit) {
-            SETERR(ERROR_ACCESS_DENIED);
-            return FALSE;
-        }
+        if (limit != MAILSLOT_WAIT_FOREVER && gone >= limit)
+            return fail(ERROR_ACCESS_DENIED);
         k32_wait(limit == MAILSLOT_WAIT_FOREVER ? INFINITE : limit - gone, 0);
         if (!(s = slot_of(h))) {        /* closed meanwhile */
-            SETERR(ERROR_INVALID_HANDLE);
-            return FALSE;
+            return fail(ERROR_INVALID_HANDLE);
         }
     }
     struct mail *m = s->first;
     if (m->size > n) {                  /* it stays for a larger buffer */
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
+        return fail(ERROR_ACCESS_DENIED);
     }
     memcpy(buf, m->data, m->size);
     if (got)
@@ -267,27 +234,19 @@ BOOL slot_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
     int r = h_ref(h, H_SLOTW);
     if (put)
         *put = 0;
-    if (r <= 0) {
-        SETERR(ERROR_ACCESS_DENIED);    /* the reading end */
-        return FALSE;
-    }
-    if (ov) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (r <= 0)
+        return fail(ERROR_ACCESS_DENIED);    /* the reading end */
+    if (ov)
+        return fail(ERROR_INVALID_PARAMETER);
     if (!writers[r - 1].remote) {
         struct slot *s = slot_named(writers[r - 1].name);
-        if (!s) {
-            SETERR(ERROR_FILE_NOT_FOUND);
-            return FALSE;
-        }
+        if (!s)
+            return fail(ERROR_FILE_NOT_FOUND);
         if (!s->max || n <= s->max) {   /* a longer one is lost, and the writer does not hear of it */
             struct mail *m;
             if (n > SLOT_ROOM || s->used + sizeof *m + n > SLOT_ROOM ||
-                !(m = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *m + n))) {
-                SETERR(ERROR_SEM_TIMEOUT);
-                return FALSE;
-            }
+                !(m = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *m + n)))
+                return fail(ERROR_SEM_TIMEOUT);
             m->next = NULL;
             m->size = n;
             memcpy(m->data, buf, n);

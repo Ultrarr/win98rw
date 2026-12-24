@@ -86,6 +86,28 @@ void *memmove(void *d, const void *s, u32 n);
 int memcmp(const void *a, const void *b, u32 n);
 u32 strlen(const char *s);
 int stricmp_(const char *a, const char *b);
+static inline int is_sep(char c) { return c == '\\' || c == '/'; }     /* in a path */
+static inline int upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+int env_is(const char *name, const char *v);    /* api.c: the environment variable name is v, in any case */
+/* the headers of the image at base */
+static inline IMAGE_NT_HEADERS32 *nt_of(u32 base)
+{
+    return (IMAGE_NT_HEADERS32 *)(base + (u32)((IMAGE_DOS_HEADER *)base)->e_lfanew);
+}
+/* the name after the last separator or : of a path */
+static inline const char *path_base(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (is_sep(*p) || *p == ':')
+            b = p + 1;
+    return b;
+}
+LOCALCALL u32 dec_text(char *b, u32 v);     /* api.c: v as decimal digits; how many */
+LOCALCALL const char *dec_read(const char *p, u32 *v);  /* the number at p, 0 without digits; where it ends */
+/* api.c: a text for the caller's buffer: its length, or the room it needs
+ * when that is more than n */
+LOCALCALL DWORD text_give(const char *s, LPSTR buf, DWORD n);
 /* the names of events, mutexes, semaphores, timers (thread.c) and file
  * mappings (mapping.c) */
 #define OBJ_NAME 260                    /* the longest */
@@ -263,7 +285,7 @@ LOCALCALL int kio_path(const char *name, char *out);
 LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 wait);   /* a path call (428h with op), or -1 when DOS is to answer */
 #define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */
 LOCALCALL int xb_put_name(const char *s, u32 at);     /* file.c: a name for DOS into the transfer buffer */
-LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);
+LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);      /* time.c: 0 for no date */
 
 /* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
 /* threads grow on demand (dyntab.h) up to MAX_THREADS: the slot is in the
@@ -327,6 +349,12 @@ static inline struct thread *k32_self(void)
 #define cur (k32_self()->proc)
 #define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))
+/* The call fails with error e: what it returns then (api.c) */
+LOCALCALL BOOL fail(DWORD e);               /* 0 */
+LOCALCALL DWORD fail_all(DWORD e);          /* all bits: INVALID_FILE_ATTRIBUTES and the like */
+static inline void *fail_null(DWORD e) { return (void *)fail(e); }
+static inline HANDLE fail_handle(DWORD e) { return (HANDLE)fail_all(e); }     /* INVALID_HANDLE_VALUE */
+LOCALCALL BOOL no_error(DWORD e);           /* TRUE for 0, else it fails with e */
 u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle);
 #define STACK_BELOW 0x10000u        /* address space under FS:[8], as on Windows 98 */
 #define STACK_SPARE 0x8000u         /* what of it the thread gets when the guard opens */
@@ -377,6 +405,7 @@ int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n);
 /* nls.c: a win98rw setting, HKLM\\Software\\win98rw\\Settings (a string or a
  * DWORD as decimal); docs/SETTINGS.md */
 int k32_setting(const char *name, char *out, u32 n);
+LOCALCALL const u16 *cp_high(u32 id);      /* what bytes 80h-FFh of a code page we have are in Unicode */
 int cfg_strnicmp(const char *a, const char *b, unsigned n);   /* profile.c */
 void proc_init(void);
 void exc_init(void);                        /* exc.c: the host delivers faults to us */
@@ -406,6 +435,7 @@ LOCALCALL void mem_view(u32 base, u8 prot);     /* mem.c: what VirtualQuery show
 #define MEM_SHARED_ 0x08000000u    /* Windows 9x shared arena */
 void k32_files_changed(const char *path);   /* thread.c: change notifications fire; NULL: all of them (lfn_changed) */
 int k32_proc_alive(u32 pid);        /* proc.c */
+LOCALCALL struct proc *proc_by_pid(DWORD pid);  /* api.c: a running process, or NULL */
 int k32_atom_int(LPCSTR s, ATOM *a);   /* atom.c: "#123" or MAKEINTATOM */
 extern u32 k32_reap_due;            /* set when a process or thread ends */
 void k32_sleep(u32 ms);
@@ -429,7 +459,9 @@ static inline void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 /* handles (api.c) */
 enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP, H_TIMER, H_PIPE, H_SLOT, H_SLOTW };
-HANDLE h_new(u8 type, u16 ref);
+/* INVALID_HANDLE_VALUE, with the error set, when there is none left */
+HANDLE h_new_code(u8 type, u16 ref, u32 code);
+static inline HANDLE h_new(u8 type, u16 ref) { return h_new_code(type, ref, 0); }
 
 /* The handle table (api.c), one for all processes (they share W32RUN's
  * PSP, so DOS file handles are common too); owner: the process that made
@@ -445,15 +477,9 @@ extern struct dyntab h_tab;
 #define handles ((struct hobj *)h_tab.base)
 #define h_cap (h_tab.cap)
 LOCALCALL void h_free(struct hobj *o);
-static inline struct hobj *h_get(HANDLE h, u8 type)
-{
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= h_cap || handles[i].type != type) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
-    return &handles[i];
-}
+LOCALCALL struct hobj *h_at(HANDLE h);         /* its entry, also a free one; NULL: h is no handle */
+LOCALCALL struct hobj *h_get(HANDLE h, u8 type);          /* its entry, or NULL with the error set */
+LOCALCALL struct hobj *h_file(HANDLE h, u32 code);        /* that of an H_FILE with this code, or NULL */
 LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
 LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
 LOCALCALL void thunk_proc_end(struct proc *p);    /* thunk16.c: its modules' 16-bit handles */

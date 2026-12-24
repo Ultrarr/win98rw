@@ -132,22 +132,25 @@ static const char *module_at(u32 lin)
     return "<unknown>";
 }
 
+/* an export of the USER32 that p uses, 0: it uses none */
+static u32 user32_export(struct proc *p, const char *name)
+{
+    for (u32 i = 0; i < p->nuses; i++)
+        if (!stricmp_(p->uses[i]->name, "USER32.DLL"))
+            return pe_export(p->uses[i], name, 0);
+    return 0;
+}
+
 /* a program with USER32 gets the box Windows 98 shows, unless it said
  * SEM_NOGPFAULTERRORBOX */
 static void fault_box(const char *name, const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
 {
-    if (cur->error_mode & SEM_NOGPFAULTERRORBOX)
-        return;
-    for (u32 i = 0; i < cur->nuses; i++)
-        if (!stricmp_(cur->uses[i]->name, "USER32.DLL")) {
-            u32 fn = pe_export(cur->uses[i], "W98RW_UserFaultBox", 0);
-            if (fn)
-                ((void (WINAPI *)(LPCSTR, LPCSTR, DWORD, DWORD, WORD, DWORD))fn)(
-                    name, module_at((u32)rec->ExceptionAddress), rec->ExceptionCode,
-                    rec->NumberParameters >= 2 ? rec->ExceptionInformation[1] : 0,
-                    (WORD)ctx->SegCs, (u32)rec->ExceptionAddress);
-            return;
-        }
+    u32 fn = cur->error_mode & SEM_NOGPFAULTERRORBOX ? 0 : user32_export(cur, "W98RW_UserFaultBox");
+    if (fn)
+        ((void (WINAPI *)(LPCSTR, LPCSTR, DWORD, DWORD, WORD, DWORD))fn)(
+            name, module_at((u32)rec->ExceptionAddress), rec->ExceptionCode,
+            rec->NumberParameters >= 2 ? rec->ExceptionInformation[1] : 0,
+            (WORD)ctx->SegCs, (u32)rec->ExceptionAddress);
 }
 
 /* A page of a program on a CD whose disc is not in the drive: a program
@@ -185,10 +188,7 @@ static int disc_box(u32 at, u32 eip)
     if (p->ending || p->loader.OwningThread || k32_self()->quiet || eip >= SHARED_ARENA)
         return 0;
     if (!p->asking || !thread_by_tid(p->asking)) {
-        u32 fn = 0;
-        for (u32 i = 0; i < p->nuses; i++)
-            if (!stricmp_(p->uses[i]->name, "USER32.DLL"))
-                fn = pe_export(p->uses[i], "W98RW_UserDiscBox", 0);
+        u32 fn = user32_export(p, "W98RW_UserDiscBox");
         struct disc_ask *a = fn ? HeapAlloc(W98RW_SharedHeap(), HEAP_ZERO_MEMORY, sizeof *a) : NULL;
         if (!a)
             return 0;

@@ -71,10 +71,8 @@ EXPORT BOOL WINAPI W98RW_SpeakerTone(DWORD hz, DWORD ms)
  * ignores the arguments; we play them, as the SDK describes Beep. */
 EXPORT BOOL WINAPI Beep(DWORD hz, DWORD ms)
 {
-    if (hz < 37 || hz > 32767) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (hz < 37 || hz > 32767)
+        return fail(ERROR_INVALID_PARAMETER);
     int on = hz <= 20000 && W98RW_SpeakerTone(hz, 0xFFFFFFFFu);
     Sleep(ms);
     if (on)
@@ -107,10 +105,8 @@ EXPORT void WINAPI FatalAppExitA(UINT action, LPCSTR msg)
 __attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryW(LPCWSTR name)
 {
     char a[MAX_PATH];
-    if (!name || !WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
+    if (!name || !WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL))
+        return fail_null(ERROR_INVALID_PARAMETER);
     return k32_load_library(a, (u32)__builtin_return_address(0), 0);
 }
 
@@ -131,7 +127,7 @@ EXPORT int WINAPI lstrlenW(LPCWSTR s)
 /* Windows 98 has these wide-character calls only as stubs that fail;
  * programs (and the Visual C++ runtime) then use the ANSI ones */
 #define W_STUB(ret, name, args) \
-    EXPORT ret WINAPI name args { SETERR(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
+    EXPORT ret WINAPI name args { return (ret)fail(ERROR_CALL_NOT_IMPLEMENTED); }
 W_STUB(DWORD, GetModuleFileNameW, (HMODULE m, LPWSTR b, DWORD n))
 W_STUB(HANDLE, FindFirstFileW, (LPCWSTR p, LPWIN32_FIND_DATAW d))
 W_STUB(BOOL, SetEnvironmentVariableW, (LPCWSTR n, LPCWSTR v))
@@ -194,19 +190,15 @@ EXPORT BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS s)
  * has woken. FALSE when a program said no or there is no APM. */
 EXPORT BOOL WINAPI SetSystemPowerState(BOOL suspend, BOOL force)
 {
-    if (!W98RW_ApmVersion()) {
-        SETERR(ERROR_NOT_SUPPORTED);
-        return FALSE;
-    }
+    if (!W98RW_ApmVersion())
+        return fail(ERROR_NOT_SUPPORTED);
     HMODULE u = GetModuleHandleA("USER32.DLL");
     BOOL (WINAPI *f)(BOOL, BOOL) = u ? (void *)GetProcAddress(u, "W98RW_PowerSleep") : NULL;
     if (f)
         return f(suspend, force);
     u32 b = suspend ? 2 : 1;
-    if (k32_vcall(W98RW_APM_SET_STATE, &b, NULL, NULL, NULL, NULL)) {
-        SETERR(ERROR_GEN_FAILURE);
-        return FALSE;
-    }
+    if (k32_vcall(W98RW_APM_SET_STATE, &b, NULL, NULL, NULL, NULL))
+        return fail(ERROR_GEN_FAILURE);
     return TRUE;
 }
 
@@ -257,10 +249,8 @@ EXPORT int WINAPI lstrcmpi(LPCSTR a, LPCSTR b) { return lstrcmpiA(a, b); }
  * to their process; the handle keeps working in its own (our choice). */
 EXPORT HANDLE WINAPI ConvertToGlobalHandle(HANDLE h)
 {
-    if (!h || h == INVALID_HANDLE_VALUE) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
+    if (!h || h == INVALID_HANDLE_VALUE)
+        return fail_null(ERROR_INVALID_HANDLE);
     return h;
 }
 

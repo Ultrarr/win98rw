@@ -53,28 +53,7 @@ static int ignore_ctrl_c;
 
 /* ----------------------------------------------------- code pages */
 
-static const u16 oem437[128] = {
-    0x00C7, 0x00FC, 0x00E9, 0x00E2, 0x00E4, 0x00E0, 0x00E5, 0x00E7, 0x00EA, 0x00EB, 0x00E8, 0x00EF, 0x00EE, 0x00EC, 0x00C4, 0x00C5,
-    0x00C9, 0x00E6, 0x00C6, 0x00F4, 0x00F6, 0x00F2, 0x00FB, 0x00F9, 0x00FF, 0x00D6, 0x00DC, 0x00A2, 0x00A3, 0x00A5, 0x20A7, 0x0192,
-    0x00E1, 0x00ED, 0x00F3, 0x00FA, 0x00F1, 0x00D1, 0x00AA, 0x00BA, 0x00BF, 0x2310, 0x00AC, 0x00BD, 0x00BC, 0x00A1, 0x00AB, 0x00BB,
-    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510,
-    0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F, 0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567,
-    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B, 0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580,
-    0x03B1, 0x00DF, 0x0393, 0x03C0, 0x03A3, 0x03C3, 0x00B5, 0x03C4, 0x03A6, 0x0398, 0x03A9, 0x03B4, 0x221E, 0x03C6, 0x03B5, 0x2229,
-    0x2261, 0x00B1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248, 0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0,
-};
-static const u16 oem866[128] = {
-    0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
-    0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, 0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
-    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
-    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510,
-    0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F, 0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567,
-    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B, 0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580,
-    0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
-    0x0401, 0x0451, 0x0404, 0x0454, 0x0407, 0x0457, 0x040E, 0x045E, 0x00B0, 0x2219, 0x00B7, 0x221A, 0x2116, 0x00A4, 0x25A0, 0x00A0,
-};
-
-static const u16 *oem_table(UINT cp) { return cp == 866 ? oem866 : oem437; }
+static const u16 *oem_table(UINT cp) { return cp_high(cp == 866 ? 866 : 437); }
 
 static WCHAR to_uni(UINT cp, u8 c)
 {
@@ -210,15 +189,11 @@ static void sb_show(int i, int on)
 
 static struct sb *sb_get(int o)
 {
-    if (o < 0 || o >= MAX_SB || !sbs[o].used) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
+    if (o < 0 || o >= MAX_SB || !sbs[o].used)
+        return fail_null(ERROR_INVALID_HANDLE);
     struct sb *b = &sbs[o];
-    if (!b->mem && !(b->mem = heap_cells((u32)b->w * b->h, b->attr))) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;                /* buffer 0 in a graphics mode */
-    }
+    if (!b->mem && !(b->mem = heap_cells((u32)b->w * b->h, b->attr)))
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);                /* buffer 0 in a graphics mode */
     return b;
 }
 
@@ -618,10 +593,8 @@ HANDLE con_open(const char *name, DWORD access)
 
 BOOL con_read_file(int obj, void *buf, DWORD n, DWORD *got)
 {
-    if (obj != OBJ_INPUT) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (obj != OBJ_INPUT)
+        return fail(ERROR_INVALID_HANDLE);
     return read_chars(buf, n, got);
 }
 
@@ -645,10 +618,8 @@ void con_close(int obj)
 
 EXPORT BOOL WINAPI AllocConsole(void)
 {
-    if (!freed) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (!freed)
+        return fail(ERROR_ACCESS_DENIED);
     freed = 0;
     con_setup();
     return TRUE;
@@ -665,15 +636,11 @@ EXPORT HANDLE WINAPI CreateConsoleScreenBuffer(DWORD access, DWORD share, const 
                                                DWORD flags, LPVOID data)
 {
     (void)access; (void)share; (void)sa; (void)data;
-    if (flags != CONSOLE_TEXTMODE_BUFFER) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (flags != CONSOLE_TEXTMODE_BUFFER)
+        return fail_handle(ERROR_INVALID_PARAMETER);
     int i = sb_new(vid_w, vid_h, 0x07);
-    if (i < 0) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (i < 0)
+        return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
     return con_handle(i);
 }
 
@@ -719,16 +686,12 @@ EXPORT BOOL WINAPI SetConsoleScreenBufferSize(HANDLE h, COORD size)
         return FALSE;
     if (size.X == b->w && size.Y == b->h)
         return TRUE;
-    if (size.X != 80 || (size.Y != 25 && size.Y != 43 && size.Y != 50)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (size.X != 80 || (size.Y != 25 && size.Y != 43 && size.Y != 50))
+        return fail(ERROR_INVALID_PARAMETER);
     u32 n = 80u * (u32)size.Y;
     u16 *m = heap_cells(n, b->attr);
-    if (!m) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+    if (!m)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     for (u32 y = 0; y < (u32)size.Y && y < b->h; y++)
         for (u32 x = 0; x < 80 && x < b->w; x++)
             m[y * 80 + x] = *cell(b, x, y);
@@ -766,8 +729,7 @@ EXPORT BOOL WINAPI SetConsoleWindowInfo(HANDLE h, BOOL abs, const SMALL_RECT *r)
         return TRUE;
     if (!abs && !r->Left && !r->Top && !r->Right && !r->Bottom)
         return TRUE;
-    SETERR(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return fail(ERROR_INVALID_PARAMETER);
 }
 
 EXPORT COORD WINAPI GetLargestConsoleWindowSize(HANDLE h)
@@ -782,10 +744,8 @@ EXPORT BOOL WINAPI SetConsoleCursorPosition(HANDLE h, COORD c)
     struct sb *b = sb_of(h);
     if (!b)
         return FALSE;
-    if (c.X < 0 || c.Y < 0 || c.X >= b->w || c.Y >= b->h) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (c.X < 0 || c.Y < 0 || c.X >= b->w || c.Y >= b->h)
+        return fail(ERROR_INVALID_PARAMETER);
     b->cpos = c;
     if (b == &sbs[active])
         sync_cursor();
@@ -806,10 +766,8 @@ EXPORT BOOL WINAPI SetConsoleCursorInfo(HANDLE h, const CONSOLE_CURSOR_INFO *ci)
     struct sb *b = sb_of(h);
     if (!b)
         return FALSE;
-    if (ci->dwSize < 1 || ci->dwSize > 100) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (ci->dwSize < 1 || ci->dwSize > 100)
+        return fail(ERROR_INVALID_PARAMETER);
     b->ci = *ci;
     if (b == &sbs[active])
         sync_shape();
@@ -825,29 +783,40 @@ EXPORT BOOL WINAPI SetConsoleTextAttribute(HANDLE h, WORD a)
     return TRUE;
 }
 
-/* Runs of cells from a position on, line after line, to the buffer's end. */
-static u32 run_len(struct sb *b, COORD c, DWORD n)
-{
-    if (c.X < 0 || c.Y < 0 || c.X >= b->w || c.Y >= b->h)
-        return 0;
-    u32 left = (u32)b->w * b->h - ((u32)c.Y * b->w + (u32)c.X);
-    return n < left ? n : left;
-}
-
-static u16 *run_at(struct sb *b, COORD c) { return cell(b, (u32)c.X, (u32)c.Y); }
-
-EXPORT BOOL WINAPI FillConsoleOutputCharacterA(HANDLE h, CHAR ch, DWORD n, COORD c, LPDWORD done)
+/* Runs of cells from a position on, line after line, to the buffer's end:
+ * p at the first of them, their number in *k, NULL when h is no buffer. */
+static u16 *run_at(HANDLE h, COORD c, DWORD n, u32 *k, LPDWORD done)
 {
     struct sb *b = sb_of(h);
     if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        p[i] = (u16)((p[i] & 0xFF00) | (u8)ch);
+        return NULL;
+    *k = 0;
+    if (c.X >= 0 && c.Y >= 0 && c.X < b->w && c.Y < b->h) {
+        u32 left = (u32)b->w * b->h - ((u32)c.Y * b->w + (u32)c.X);
+        *k = n < left ? n : left;
+    }
     if (done)
-        *done = k;
-    return TRUE;
+        *done = *k;
+    return cell(b, (u32)c.X, (u32)c.Y);
+}
+
+/* does what for each cell p[i] of the run, i from 0 */
+#define EACH_CELL(what) \
+    do { \
+        u32 k; \
+        u16 *p = run_at(h, c, n, &k, done); \
+        if (!p) \
+            return FALSE; \
+        for (u32 i = 0; i < k; i++) \
+            what; \
+        return TRUE; \
+    } while (0)
+#define PUT_CHAR(ch) (p[i] = (u16)((p[i] & 0xFF00) | (u8)(ch)))
+#define PUT_ATTR(a) (p[i] = (u16)((p[i] & 0xFF) | ((a) & 0xFF) << 8))
+
+EXPORT BOOL WINAPI FillConsoleOutputCharacterA(HANDLE h, CHAR ch, DWORD n, COORD c, LPDWORD done)
+{
+    EACH_CELL(PUT_CHAR(ch));
 }
 
 EXPORT BOOL WINAPI FillConsoleOutputCharacterW(HANDLE h, WCHAR ch, DWORD n, COORD c, LPDWORD done)
@@ -857,100 +826,37 @@ EXPORT BOOL WINAPI FillConsoleOutputCharacterW(HANDLE h, WCHAR ch, DWORD n, COOR
 
 EXPORT BOOL WINAPI FillConsoleOutputAttribute(HANDLE h, WORD a, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        p[i] = (u16)((p[i] & 0xFF) | (a & 0xFF) << 8);
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(PUT_ATTR(a));
 }
 
 EXPORT BOOL WINAPI WriteConsoleOutputCharacterA(HANDLE h, LPCSTR s, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        p[i] = (u16)((p[i] & 0xFF00) | (u8)s[i]);
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(PUT_CHAR(s[i]));
 }
 
 EXPORT BOOL WINAPI WriteConsoleOutputCharacterW(HANDLE h, LPCWSTR s, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        p[i] = (u16)((p[i] & 0xFF00) | to_oem(cp_out, s[i]));
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(PUT_CHAR(to_oem(cp_out, s[i])));
 }
 
 EXPORT BOOL WINAPI WriteConsoleOutputAttribute(HANDLE h, const WORD *a, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        p[i] = (u16)((p[i] & 0xFF) | (a[i] & 0xFF) << 8);
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(PUT_ATTR(a[i]));
 }
 
 EXPORT BOOL WINAPI ReadConsoleOutputCharacterA(HANDLE h, LPSTR s, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        s[i] = (CHAR)(u8)p[i];
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(s[i] = (CHAR)(u8)p[i]);
 }
 
 EXPORT BOOL WINAPI ReadConsoleOutputCharacterW(HANDLE h, LPWSTR s, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        s[i] = to_uni(cp_out, (u8)p[i]);
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(s[i] = to_uni(cp_out, (u8)p[i]));
 }
 
 EXPORT BOOL WINAPI ReadConsoleOutputAttribute(HANDLE h, LPWORD a, DWORD n, COORD c, LPDWORD done)
 {
-    struct sb *b = sb_of(h);
-    if (!b)
-        return FALSE;
-    u32 k = run_len(b, c, n);
-    u16 *p = run_at(b, c);
-    for (u32 i = 0; i < k; i++)
-        a[i] = p[i] >> 8;
-    if (done)
-        *done = k;
-    return TRUE;
+    EACH_CELL(a[i] = p[i] >> 8);
 }
 
 /* WriteConsoleOutput/ReadConsoleOutput: a rectangle of CHAR_INFOs. */
@@ -1033,10 +939,8 @@ static BOOL scroll(HANDLE h, const SMALL_RECT *src, const SMALL_RECT *clip, COOR
         return TRUE;
     u32 w = (u32)(r - l + 1), hh = (u32)(bt - t + 1);
     u16 *tmp = HeapAlloc(GetProcessHeap(), 0, w * hh * 2);
-    if (!tmp) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+    if (!tmp)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     for (u32 y = 0; y < hh; y++)
         for (u32 x = 0; x < w; x++)
             tmp[y * w + x] = *cell(b, (u32)l + x, (u32)t + y);
@@ -1050,7 +954,7 @@ static BOOL scroll(HANDLE h, const SMALL_RECT *src, const SMALL_RECT *clip, COOR
             if (dx >= cl && dx <= cr && dy >= ct && dy <= cb)
                 *cell(b, (u32)dx, (u32)dy) = tmp[y * w + x];
         }
-    HeapFree(GetProcessHeap(), 0, tmp);
+    release(tmp);
     return TRUE;
 }
 
@@ -1106,10 +1010,8 @@ EXPORT BOOL WINAPI ReadConsoleA(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPVO
 EXPORT BOOL WINAPI ReadConsoleW(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPVOID res)
 {
     (void)res;
-    if (con_obj(h) != OBJ_INPUT) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (con_obj(h) != OBJ_INPUT)
+        return fail(ERROR_INVALID_HANDLE);
     char tmp[256];
     DWORD k = 0;
     if (!read_chars(tmp, n < sizeof tmp ? n : sizeof tmp, &k))
@@ -1125,8 +1027,7 @@ static BOOL input_ok(HANDLE h)
 {
     if (con_obj(h) == OBJ_INPUT)
         return TRUE;
-    SETERR(ERROR_INVALID_HANDLE);
-    return FALSE;
+    return fail(ERROR_INVALID_HANDLE);
 }
 
 static void rec_to_wide(INPUT_RECORD *ir)
@@ -1243,10 +1144,8 @@ EXPORT BOOL WINAPI SetConsoleMode(HANDLE h, DWORD mode)
 {
     int o = con_obj(h);
     if (o == OBJ_INPUT) {
-        if ((mode & ENABLE_ECHO_INPUT) && !(mode & ENABLE_LINE_INPUT)) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
+        if ((mode & ENABLE_ECHO_INPUT) && !(mode & ENABLE_LINE_INPUT))
+            return fail(ERROR_INVALID_PARAMETER);
         in_mode = mode;
         return TRUE;
     }
@@ -1262,20 +1161,16 @@ EXPORT UINT WINAPI GetConsoleOutputCP(void) { return cp_out; }
 
 EXPORT BOOL WINAPI SetConsoleCP(UINT cp)
 {
-    if (cp != 437 && cp != 866) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (cp != 437 && cp != 866)
+        return fail(ERROR_INVALID_PARAMETER);
     cp_in = cp;
     return TRUE;
 }
 
 EXPORT BOOL WINAPI SetConsoleOutputCP(UINT cp)
 {
-    if (cp != 437 && cp != 866) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (cp != 437 && cp != 866)
+        return fail(ERROR_INVALID_PARAMETER);
     cp_out = cp;
     return TRUE;
 }
@@ -1287,10 +1182,8 @@ EXPORT BOOL WINAPI SetConsoleCtrlHandler(PHANDLER_ROUTINE f, BOOL add)
         return TRUE;
     }
     if (add) {
-        if (nhandlers >= sizeof handlers / sizeof *handlers) {
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return FALSE;
-        }
+        if (nhandlers >= sizeof handlers / sizeof *handlers)
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
         handlers[nhandlers++] = f;
         return TRUE;
     }
@@ -1300,17 +1193,14 @@ EXPORT BOOL WINAPI SetConsoleCtrlHandler(PHANDLER_ROUTINE f, BOOL add)
             nhandlers--;
             return TRUE;
         }
-    SETERR(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return fail(ERROR_INVALID_PARAMETER);
 }
 
 EXPORT BOOL WINAPI GenerateConsoleCtrlEvent(DWORD ev, DWORD group)
 {
     (void)group;
-    if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT)
+        return fail(ERROR_INVALID_PARAMETER);
     ctrl_event(ev);
     return TRUE;
 }

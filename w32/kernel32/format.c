@@ -4,15 +4,33 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
+/* a locale's number, def when it has none */
 static UINT loc_int(LCID lcid, LCTYPE t, UINT def)
 {
     char b[16];
-    if (!GetLocaleInfoA(lcid, t, b, sizeof b))
-        return def;
-    UINT v = 0;
-    for (char *p = b; *p >= '0' && *p <= '9'; p++)
-        v = v * 10 + (UINT)(*p - '0');
-    return v;
+    u32 v;
+    return GetLocaleInfoA(lcid, t, b, sizeof b) && dec_read(b, &v) != b ? v : def;
+}
+
+/* a locale's text, def when it has none */
+static char *loc_text(LCID lcid, LCTYPE t, char *b, int n, const char *def)
+{
+    if (!GetLocaleInfoA(lcid, t, b, n))
+        strcpy_(b, def);
+    return b;
+}
+
+/* the digits as a number plus one; 1 when that needs one digit more */
+static int add_one(char *d, u32 n)
+{
+    while (n--) {
+        if (d[n] != '9') {
+            d[n]++;
+            return 0;
+        }
+        d[n] = '0';
+    }
+    return 1;
 }
 
 /* "1234567.891" -> "1 234 567,89" by the locale or the caller's format */
@@ -20,22 +38,15 @@ EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const N
 {
     char dec[8], thou[8], grp[16];
     NUMBERFMTA lf;
-    if (!value || n < 0 || (n && !out)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!value || n < 0 || (n && !out))
+        return fail(ERROR_INVALID_PARAMETER);
     if (!f) {
         lf.NumDigits = loc_int(lcid, LOCALE_IDIGITS, 2);
         lf.LeadingZero = loc_int(lcid, LOCALE_ILZERO, 1);
-        if (!GetLocaleInfoA(lcid, LOCALE_SGROUPING, grp, sizeof grp))
-            strcpy_(grp, "3;0");
+        loc_text(lcid, LOCALE_SGROUPING, grp, sizeof grp, "3;0");
         lf.Grouping = (UINT)(grp[0] >= '0' && grp[0] <= '9' ? grp[0] - '0' : 3);
-        if (!GetLocaleInfoA(lcid, LOCALE_SDECIMAL, dec, sizeof dec))
-            strcpy_(dec, ".");
-        if (!GetLocaleInfoA(lcid, LOCALE_STHOUSAND, thou, sizeof thou))
-            strcpy_(thou, ",");
-        lf.lpDecimalSep = dec;
-        lf.lpThousandSep = thou;
+        lf.lpDecimalSep = loc_text(lcid, LOCALE_SDECIMAL, dec, sizeof dec, ".");
+        lf.lpThousandSep = loc_text(lcid, LOCALE_STHOUSAND, thou, sizeof thou, ",");
         lf.NegativeOrder = loc_int(lcid, LOCALE_INEGNUMBER, 1);
         f = &lf;
     }
@@ -53,30 +64,13 @@ EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const N
         while (*p >= '0' && *p <= '9' && nf < sizeof fp - 1)
             fp[nf++] = *p++;
     }
-    if (*p || (!ni && !nf)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (*p || (!ni && !nf))
+        return fail(ERROR_INVALID_PARAMETER);
     u32 nd = f->NumDigits < 9 ? f->NumDigits : 9;
     /* round to nd decimals */
-    if (nf > nd && fp[nd] >= '5') {
-        int i = (int)nd - 1, carry = 1;
-        for (; i >= 0 && carry; i--) {
-            if (fp[i] == '9')
-                fp[i] = '0';
-            else
-                fp[i]++, carry = 0;
-        }
-        for (i = (int)ni - 1; i >= 0 && carry; i--) {
-            if (ip[i] == '9')
-                ip[i] = '0';
-            else
-                ip[i]++, carry = 0;
-        }
-        if (carry && ni < sizeof ip - 1) {
-            memmove(ip + 1, ip, ni++);
-            ip[0] = '1';
-        }
+    if (nf > nd && fp[nd] >= '5' && add_one(fp, nd) && add_one(ip, ni) && ni < sizeof ip - 1) {
+        memmove(ip + 1, ip, ni++);
+        ip[0] = '1';
     }
     while (nf < nd)
         fp[nf++] = '0';
@@ -91,7 +85,7 @@ EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const N
         s = ni;             /* ".5" */
     if (!ni)
         s = 0;
-    u32 digits = ni - s, g = f->Grouping % 10 ? f->Grouping % 10 : 0;
+    u32 digits = ni - s, g = f->Grouping % 10;
     u32 tl = strlen(f->lpThousandSep ? f->lpThousandSep : "");
     for (u32 i = 0; i < digits && k < sizeof num - 8; i++) {
         num[k++] = ip[s + i];
@@ -134,10 +128,8 @@ EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const N
     res[rl] = 0;
     if (!n)
         return (int)rl + 1;
-    if ((u32)n <= rl) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
+    if ((u32)n <= rl)
+        return fail(ERROR_INSUFFICIENT_BUFFER);
     memcpy(out, res, rl + 1);
     return (int)rl + 1;
 }
@@ -146,10 +138,8 @@ EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const N
 
 static BOOL enum_fmt(void *fn, LCID lcid, const LCTYPE *types, int n, int ex)
 {
-    if (!fn) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!fn)
+        return fail(ERROR_INVALID_PARAMETER);
     char b[80];
     for (int i = 0; i < n; i++) {
         if (!GetLocaleInfoA(lcid, types[i], b, sizeof b))
@@ -197,18 +187,6 @@ static LCTYPE cal_lctype(CALTYPE t)
     return 0;
 }
 
-/* v as text; its length */
-static int decimal(char *b, DWORD v)
-{
-    char d[12];
-    int k = 0;
-    do d[k++] = (char)('0' + v % 10); while (v /= 10);
-    for (int i = 0; i < k; i++)
-        b[i] = d[k - 1 - i];
-    b[k] = 0;
-    return k;
-}
-
 /* The last year that two digits mean. SetCalendarInfo keeps it, the same
  * for every calendar and locale. */
 #define YEAR_KEY "Control Panel\\International\\Calendars\\TwoDigitYearMax"
@@ -217,10 +195,9 @@ static int decimal(char *b, DWORD v)
 static DWORD two_digit_year_max(void)
 {
     char b[8];
-    DWORD v = 0;
+    u32 v = 0;
     if (k32_reg_str(HKEY_CURRENT_USER, YEAR_KEY, "1", b, sizeof b))
-        for (const char *p = b; *p >= '0' && *p <= '9'; p++)
-            v = v * 10 + (DWORD)(*p - '0');
+        dec_read(b, &v);
     return v >= 99 && v <= 9999 ? v : YEAR_MAX;
 }
 
@@ -231,49 +208,36 @@ EXPORT BOOL WINAPI SetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPCSTR s)
     char b[8];
     DWORD v = 0;
     u32 n = 0;
-    if (!IsValidLocale(lcid, LCID_INSTALLED) || !s || !*s || !cal || cal > CAL_GREGORIAN_XLIT_FRENCH) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if ((t & ~(CAL_NOUSEROVERRIDE | CAL_USE_CP_ACP)) != CAL_ITWODIGITYEARMAX) {
-        SETERR(ERROR_INVALID_FLAGS);
-        return FALSE;
-    }
+    if (!IsValidLocale(lcid, LCID_INSTALLED) || !s || !*s || !cal || cal > CAL_GREGORIAN_XLIT_FRENCH)
+        return fail(ERROR_INVALID_PARAMETER);
+    if ((t & ~(CAL_NOUSEROVERRIDE | CAL_USE_CP_ACP)) != CAL_ITWODIGITYEARMAX)
+        return fail(ERROR_INVALID_FLAGS);
     for (; s[n] >= '0' && s[n] <= '9' && n < 5; n++)
         v = v * 10 + (DWORD)(s[n] - '0');
     if (!n)
         v = YEAR_MAX;
-    if (v < 99 || v > 9999) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    decimal(b, v);
-    DWORD e = k32_reg_set(HKEY_CURRENT_USER, YEAR_KEY, "1", b);
-    if (e)
-        SETERR(e);
-    return !e;
+    if (v < 99 || v > 9999)
+        return fail(ERROR_INVALID_PARAMETER);
+    dec_text(b, v);
+    return no_error(k32_reg_set(HKEY_CURRENT_USER, YEAR_KEY, "1", b));
 }
 
 EXPORT int WINAPI GetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPSTR out, int n, LPDWORD val)
 {
     int num = (t & CAL_RETURN_NUMBER) != 0;
     t &= ~(CAL_RETURN_NUMBER | CAL_NOUSEROVERRIDE | CAL_USE_CP_ACP);
-    if (cal != CAL_GREGORIAN && cal != ENUM_ALL_CALENDARS) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (cal != CAL_GREGORIAN && cal != ENUM_ALL_CALENDARS)
+        return fail(ERROR_INVALID_PARAMETER);
     if (t == CAL_ICALINTVALUE || t == CAL_ITWODIGITYEARMAX) {
         DWORD v = t == CAL_ICALINTVALUE ? CAL_GREGORIAN : two_digit_year_max();
         if (num) {
-            if (!val) {
-                SETERR(ERROR_INVALID_PARAMETER);
-                return 0;
-            }
+            if (!val)
+                return fail(ERROR_INVALID_PARAMETER);
             *val = v;
             return sizeof(DWORD);
         }
         char b[8];
-        int k = decimal(b, v);
+        int k = (int)dec_text(b, v);
         if (n && out)
             lstrcpynA(out, b, n);
         return k + 1;
@@ -289,83 +253,59 @@ EXPORT int WINAPI GetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPSTR out, i
         return 1;
     }
     LCTYPE lt = cal_lctype(t);
-    if (!lt) {
-        SETERR(ERROR_INVALID_FLAGS);
-        return 0;
-    }
+    if (!lt)
+        return fail(ERROR_INVALID_FLAGS);
     return GetLocaleInfoA(lcid, lt, out, n);
+}
+
+static BOOL enum_cal(void *fn, LCID lcid, CALID cal, CALTYPE t, int ex)
+{
+    char b[80];
+    if (!fn)
+        return fail(ERROR_INVALID_PARAMETER);
+    if ((cal == CAL_GREGORIAN || cal == ENUM_ALL_CALENDARS) &&
+        GetCalendarInfoA(lcid, CAL_GREGORIAN, t, b, sizeof b, NULL)) {
+        if (ex)
+            ((CALINFO_ENUMPROCEXA)fn)(b, CAL_GREGORIAN);
+        else
+            ((CALINFO_ENUMPROCA)fn)(b);
+    }
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI EnumCalendarInfoA(CALINFO_ENUMPROCA fn, LCID lcid, CALID cal, CALTYPE t)
 {
-    char b[80];
-    if (!fn) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if ((cal == CAL_GREGORIAN || cal == ENUM_ALL_CALENDARS) && GetCalendarInfoA(lcid, CAL_GREGORIAN, t, b, sizeof b, NULL))
-        fn(b);
-    return TRUE;
+    return enum_cal((void *)fn, lcid, cal, t, 0);
 }
 
 EXPORT BOOL WINAPI EnumCalendarInfoExA(CALINFO_ENUMPROCEXA fn, LCID lcid, CALID cal, CALTYPE t)
 {
-    char b[80];
-    if (!fn) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if ((cal == CAL_GREGORIAN || cal == ENUM_ALL_CALENDARS) && GetCalendarInfoA(lcid, CAL_GREGORIAN, t, b, sizeof b, NULL))
-        fn(b, CAL_GREGORIAN);
-    return TRUE;
+    return enum_cal((void *)fn, lcid, cal, t, 1);
 }
 
 /* --------------------------------------------------- currency format
  * The number is formatted by GetNumberFormatA (digits, grouping,
  * separators); the symbol and the sign go around it by the 4 positive
  * and 16 negative orders of the SDK's CURRENCYFMT. */
-static UINT loc_num(LCID lcid, LCTYPE t, UINT def)
-{
-    char b[16];
-    if (!GetLocaleInfoA(lcid, t, b, sizeof b) || b[0] < '0' || b[0] > '9')
-        return def;
-    UINT v = 0;
-    for (char *p = b; *p >= '0' && *p <= '9'; p++)
-        v = v * 10 + (UINT)(*p - '0');
-    return v;
-}
-
 EXPORT int WINAPI GetCurrencyFormatA(LCID lcid, DWORD flags, LPCSTR value, const CURRENCYFMTA *f, LPSTR out, int n)
 {
     char dec[8], thou[8], grp[16], sym[16];
     CURRENCYFMTA lf;
-    if (!value || n < 0 || (n && !out) || (f && (flags & LOCALE_NOUSEROVERRIDE))) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!value || n < 0 || (n && !out) || (f && (flags & LOCALE_NOUSEROVERRIDE)))
+        return fail(ERROR_INVALID_PARAMETER);
     if (!f) {
-        lf.NumDigits = loc_num(lcid, LOCALE_ICURRDIGITS, 2);
-        lf.LeadingZero = loc_num(lcid, LOCALE_ILZERO, 1);
-        if (!GetLocaleInfoA(lcid, LOCALE_SMONGROUPING, grp, sizeof grp))
-            grp[0] = '3', grp[1] = 0;
-        lf.Grouping = (UINT)(grp[0] - '0');
-        if (!GetLocaleInfoA(lcid, LOCALE_SMONDECIMALSEP, dec, sizeof dec))
-            dec[0] = '.', dec[1] = 0;
-        if (!GetLocaleInfoA(lcid, LOCALE_SMONTHOUSANDSEP, thou, sizeof thou))
-            thou[0] = ',', thou[1] = 0;
-        if (!GetLocaleInfoA(lcid, LOCALE_SCURRENCY, sym, sizeof sym))
-            sym[0] = '$', sym[1] = 0;
-        lf.lpDecimalSep = dec;
-        lf.lpThousandSep = thou;
-        lf.lpCurrencySymbol = sym;
-        lf.NegativeOrder = loc_num(lcid, LOCALE_INEGCURR, 0);
-        lf.PositiveOrder = loc_num(lcid, LOCALE_ICURRENCY, 0);
+        lf.NumDigits = loc_int(lcid, LOCALE_ICURRDIGITS, 2);
+        lf.LeadingZero = loc_int(lcid, LOCALE_ILZERO, 1);
+        lf.Grouping = (UINT)(loc_text(lcid, LOCALE_SMONGROUPING, grp, sizeof grp, "3")[0] - '0');
+        lf.lpDecimalSep = loc_text(lcid, LOCALE_SMONDECIMALSEP, dec, sizeof dec, ".");
+        lf.lpThousandSep = loc_text(lcid, LOCALE_SMONTHOUSANDSEP, thou, sizeof thou, ",");
+        lf.lpCurrencySymbol = loc_text(lcid, LOCALE_SCURRENCY, sym, sizeof sym, "$");
+        lf.NegativeOrder = loc_int(lcid, LOCALE_INEGCURR, 0);
+        lf.PositiveOrder = loc_int(lcid, LOCALE_ICURRENCY, 0);
         f = &lf;
     }
-    if (f->PositiveOrder > 3 || f->NegativeOrder > 15) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (f->PositiveOrder > 3 || f->NegativeOrder > 15)
+        return fail(ERROR_INVALID_PARAMETER);
     int neg = value[0] == '-';
     NUMBERFMTA nf = { f->NumDigits, f->LeadingZero, f->Grouping, f->lpDecimalSep, f->lpThousandSep, 0 };
     char num[96], res[160];
@@ -389,10 +329,8 @@ EXPORT int WINAPI GetCurrencyFormatA(LCID lcid, DWORD flags, LPCSTR value, const
     int len = lstrlenA(res) + 1;
     if (!n)
         return len;
-    if (len > n) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
+    if (len > n)
+        return fail(ERROR_INSUFFICIENT_BUFFER);
     memcpy(out, res, (u32)len);
     return len;
 }

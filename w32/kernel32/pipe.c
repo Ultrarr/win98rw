@@ -61,10 +61,8 @@ void pipe_release(u16 ref)
 EXPORT BOOL WINAPI CreatePipe(PHANDLE r, PHANDLE w, LPSECURITY_ATTRIBUTES sa, DWORD size)
 {
     (void)sa;
-    if (!r || !w) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!r || !w)
+        return fail(ERROR_INVALID_PARAMETER);
     if (!size)
         size = PIPE_DEFAULT;
     if (size > PIPE_MAX)
@@ -72,30 +70,24 @@ EXPORT BOOL WINAPI CreatePipe(PHANDLE r, PHANDLE w, LPSECURITY_ATTRIBUTES sa, DW
     int i = 0;
     while (i < MAX_PIPES && pipes[i].buf)
         i++;
-    if (i == MAX_PIPES) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
-        return FALSE;
-    }
+    if (i == MAX_PIPES)
+        return fail(ERROR_TOO_MANY_OPEN_FILES);
     struct pipe *p = &pipes[i];
     memset(p, 0, sizeof *p);
     p->buf = shared_alloc((size + 0xFFF) & ~0xFFFu, &p->mem_h);
-    if (!p->buf) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+    if (!p->buf)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     p->size = size;
     HANDLE hr = h_new(H_PIPE, (u16)(i + 1));
     if (hr == INVALID_HANDLE_VALUE) {
         dpmi_free(p->mem_h);
         memset(p, 0, sizeof *p);
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return FALSE;
     }
     p->rrefs = 1;
     HANDLE hw = h_new(H_PIPE, (u16)((i + 1) | PIPE_W));
     if (hw == INVALID_HANDLE_VALUE) {
         CloseHandle(hr);
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return FALSE;
     }
     p->wrefs = 1;
@@ -137,17 +129,13 @@ BOOL pipe_read(HANDLE h, LPVOID buf, DWORD n, LPDWORD got)
         *got = 0;
     if (!p)
         return FALSE;
-    if (w) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (w)
+        return fail(ERROR_ACCESS_DENIED);
     if (!n)
         return TRUE;
     while (!p->count) {
-        if (!p->wrefs) {
-            SETERR(ERROR_BROKEN_PIPE);
-            return FALSE;
-        }
+        if (!p->wrefs)
+            return fail(ERROR_BROKEN_PIPE);
         k32_wait(100, 0);
         if (!(p = pipe_handle(h, &w)))
             return FALSE;           /* closed meanwhile */
@@ -170,16 +158,12 @@ BOOL pipe_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put)
         *put = 0;
     if (!p)
         return FALSE;
-    if (!w) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_ACCESS_DENIED);
     DWORD done = 0;
     while (done < n) {
-        if (!p->rrefs) {
-            SETERR(ERROR_NO_DATA);
-            return FALSE;
-        }
+        if (!p->rrefs)
+            return fail(ERROR_NO_DATA);
         u32 room = p->size - p->count;
         if (!room) {
             k32_wait(100, 0);
@@ -210,10 +194,8 @@ EXPORT BOOL WINAPI PeekNamedPipe(HANDLE h, LPVOID buf, DWORD n, LPDWORD rd, LPDW
             SETERR(ERROR_INVALID_HANDLE);
         return FALSE;
     }
-    if (!w && !p->count && !p->wrefs) {
-        SETERR(ERROR_BROKEN_PIPE);
-        return FALSE;
-    }
+    if (!w && !p->count && !p->wrefs)
+        return fail(ERROR_BROKEN_PIPE);
     u32 k = buf ? (p->count < n ? p->count : n) : 0;
     if (k)
         pipe_copy_out(p, buf, k);
@@ -230,12 +212,6 @@ EXPORT BOOL WINAPI PeekNamedPipe(HANDLE h, LPVOID buf, DWORD n, LPDWORD rd, LPDW
  * The client's calls, as they fail on Windows 98 SE where no server
  * answers (tools/apiprobe, group "pipes"). */
 
-static BOOL no(DWORD err)
-{
-    SETERR(err);
-    return FALSE;
-}
-
 /* a pipe's name, on this machine (\\.\pipe\x) or another (\\host\pipe\x):
  * CreateFile answers ERROR_BAD_NETPATH */
 int pipe_name(LPCSTR s)
@@ -249,12 +225,12 @@ int pipe_name(LPCSTR s)
 
 EXPORT BOOL WINAPI WaitNamedPipeA(LPCSTR name, DWORD ms)
 {
-    return no(name && name[0] == '\\' && name[1] == '\\' ? ERROR_BAD_NETPATH : 253);
+    return fail(name && name[0] == '\\' && name[1] == '\\' ? ERROR_BAD_NETPATH : 253);
 }
 
 EXPORT BOOL WINAPI CallNamedPipeA(LPCSTR name, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, DWORD ms)
 {
-    return no(name ? ERROR_BAD_NETPATH : ERROR_PATH_NOT_FOUND);
+    return fail(name ? ERROR_BAD_NETPATH : ERROR_PATH_NOT_FOUND);
 }
 
 /* an anonymous pipe's handle: rd at its read end, wr at its write end; any
@@ -262,7 +238,7 @@ EXPORT BOOL WINAPI CallNamedPipeA(LPCSTR name, LPVOID in, DWORD nin, LPVOID out,
 static BOOL end_error(HANDLE h, DWORD rd, DWORD wr)
 {
     int w = 0;
-    return pipe_handle(h, &w) ? no(w ? wr : rd) : no(ERROR_INVALID_HANDLE);
+    return pipe_handle(h, &w) ? fail(w ? wr : rd) : fail(ERROR_INVALID_HANDLE);
 }
 
 EXPORT BOOL WINAPI GetNamedPipeInfo(HANDLE h, LPDWORD flags, LPDWORD out, LPDWORD in, LPDWORD max)

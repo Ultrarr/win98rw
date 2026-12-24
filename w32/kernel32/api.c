@@ -31,20 +31,20 @@ struct dyntab h_tab = DYNTAB_INIT(struct hobj, MAX_HANDLES);
 static u32 h_low = 4;               /* no handle below this one is free */
 static u32 h_top = 4;               /* none from here on was ever used: scans stop here */
 
-HANDLE h_new(u8 type, u16 dos_h)
+HANDLE h_new_code(u8 type, u16 ref, u32 code)
 {
     u32 i = h_low;
     while (i < h_cap && handles[i].type != H_FREE)
         i++;
     if (i >= h_cap && !tab_grow(&h_tab, i + 1))
-        return INVALID_HANDLE_VALUE;
+        return fail_handle(ERROR_TOO_MANY_OPEN_FILES);
     h_low = i + 1;
     if (h_low > h_top)
         h_top = h_low;
     handles[i].type = type;
     handles[i].owner = (u8)(cur - procs);
-    handles[i].dos = dos_h;
-    handles[i].code = 0;
+    handles[i].dos = ref;
+    handles[i].code = code;
     return (HANDLE)(i * 4);
 }
 
@@ -72,26 +72,41 @@ void api_proc_end(struct proc *p)
         }
 }
 
+LOCALCALL struct hobj *h_at(HANDLE h)
+{
+    u32 i = (u32)h / 4;
+    return (u32)h & 3 || i >= h_cap ? NULL : &handles[i];
+}
+
+LOCALCALL struct hobj *h_get(HANDLE h, u8 type)
+{
+    struct hobj *o = h_at(h);
+    return o && o->type == type ? o : fail_null(ERROR_INVALID_HANDLE);
+}
+
+LOCALCALL struct hobj *h_file(HANDLE h, u32 code)
+{
+    struct hobj *o = h_at(h);
+    return o && o->type == H_FILE && o->code == code ? o : NULL;
+}
+
 /* the reference of handle h of type type (0 when it is none), or -1 */
 int h_ref(HANDLE h, u8 type)
 {
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= h_cap || handles[i].type != type)
-        return -1;
-    return handles[i].dos;
+    struct hobj *o = h_at(h);
+    return o && o->type == type ? o->dos : -1;
 }
 
 /* DuplicateHandle: the same object, for process owner */
 HANDLE h_dup(HANDLE h, struct proc *owner)
 {
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= h_cap || handles[i].type == H_FREE || handles[i].type == H_FIND)
+    struct hobj *o = h_at(h);
+    if (!o || o->type == H_FREE || o->type == H_FIND)
         return NULL;
-    HANDLE n = h_new(handles[i].type, handles[i].dos);
+    HANDLE n = h_new_code(o->type, o->dos, o->code);
     if (n == INVALID_HANDLE_VALUE)
         return NULL;
-    struct hobj *o = &handles[(u32)n / 4];
-    o->code = handles[i].code;
+    o = &handles[(u32)n / 4];
     o->owner = (u8)(owner - procs);
     if (o->type == H_FILE && (o->code == WDM || o->code == VXD)) {     /* a device's file: one handle only */
         h_free(o);
@@ -123,13 +138,7 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
     return n;
 }
 
-int con_obj(HANDLE h)
-{
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_CON)
-        return -1;
-    return handles[i].dos;
-}
+int con_obj(HANDLE h) { return h_ref(h, H_CON); }
 
 HANDLE con_handle(int obj)
 {
@@ -140,8 +149,7 @@ EXPORT HANDLE WINAPI GetStdHandle(DWORD n)
 {
     if (n >= (DWORD)-12 && n <= (DWORD)-10)
         return std_h[(DWORD)-10 - n];
-    SETERR(ERROR_INVALID_PARAMETER);
-    return INVALID_HANDLE_VALUE;
+    return fail_handle(ERROR_INVALID_PARAMETER);
 }
 
 EXPORT BOOL WINAPI SetStdHandle(DWORD n, HANDLE h)
@@ -155,28 +163,20 @@ EXPORT BOOL WINAPI SetStdHandle(DWORD n, HANDLE h)
 
 EXPORT BOOL WINAPI CloseHandle(HANDLE h)
 {
-    int c = con_obj(h);
-    if (c >= 0) {
-        con_close(c);
-        h_free(&handles[(u32)h / 4]);
+    struct hobj *o = h_at(h);
+    u8 t = o ? o->type : H_FREE;
+    if (t == H_CON || t == H_PROC || t >= H_THREAD) {
+        if (t == H_CON)
+            con_close(o->dos);
+        h_free(o);
+        if (t == H_PROC && o->dos)
+            proc_release(&procs[o->dos - 1]);
+        else if (t >= H_THREAD)
+            obj_release(t, o->dos);
         return TRUE;
     }
-    u32 i = (u32)h / 4;
-    if (!((u32)h & 3) && i < h_cap && handles[i].type == H_PROC) {
-        h_free(&handles[i]);
-        if (handles[i].dos)
-            proc_release(&procs[handles[i].dos - 1]);
-        return TRUE;
-    }
-    if (!((u32)h & 3) && i < h_cap && handles[i].type >= H_THREAD) {
-        u8 t = handles[i].type;
-        h_free(&handles[i]);
-        obj_release(t, handles[i].dos);
-        return TRUE;
-    }
-    struct hobj *o = h_get(h, H_FILE);
-    if (!o)
-        return FALSE;
+    if (t != H_FILE)
+        return fail(ERROR_INVALID_HANDLE);
     if (o->code >= SNAP) {
         snap_free(o->code - SNAP);
         o->code = 0;
@@ -218,7 +218,7 @@ EXPORT LPWSTR WINAPI GetCommandLineW(void)
             return NULL;
         MultiByteToWideChar(CP_ACP, 0, cur->cmdline, -1, w, n);
         if (InterlockedCompareExchangePointer((void **)&cur->cmdline_w, w, NULL))
-            HeapFree(GetProcessHeap(), 0, w);
+            release(w);
     }
     return cur->cmdline_w;
 }
@@ -256,10 +256,16 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
 
 struct proc *proc_of(HANDLE h)
 {
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_PROC || !handles[i].dos)
-        return NULL;
-    return &procs[handles[i].dos - 1];
+    int r = h_ref(h, H_PROC);
+    return r > 0 ? &procs[r - 1] : NULL;
+}
+
+LOCALCALL struct proc *proc_by_pid(DWORD pid)
+{
+    for (u32 i = 0; i < proc_tab.cap; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == pid)
+            return &procs[i];
+    return NULL;
 }
 
 EXPORT BOOL WINAPI TerminateProcess(HANDLE p, UINT code)
@@ -268,10 +274,8 @@ EXPORT BOOL WINAPI TerminateProcess(HANDLE p, UINT code)
     if (p == GetCurrentProcess())
         proc_exit(code);
     struct proc *q = proc_of(p);
-    if (!q) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (!q)
+        return fail(ERROR_INVALID_HANDLE);
     proc_kill(q, code);
     return TRUE;
 }
@@ -285,18 +289,14 @@ EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
 EXPORT HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)
 {
     (void)access; (void)inherit;
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (procs[i].state == P_RUN && procs[i].pid == pid) {
-            HANDLE h = h_new(H_PROC, (u16)(i + 1));
-            if (h == INVALID_HANDLE_VALUE) {
-                SETERR(ERROR_TOO_MANY_OPEN_FILES);
-                return NULL;
-            }
-            procs[i].refs++;
-            return h;
-        }
-    SETERR(ERROR_INVALID_PARAMETER);
-    return NULL;
+    struct proc *p = proc_by_pid(pid);
+    if (!p)
+        return fail_null(ERROR_INVALID_PARAMETER);
+    HANDLE h = h_new(H_PROC, (u16)(p - procs + 1));
+    if (h == INVALID_HANDLE_VALUE)
+        return NULL;
+    p->refs++;
+    return h;
 }
 
 /* Only the process's own memory: the others' address spaces are not
@@ -305,14 +305,10 @@ static BOOL own_memory(HANDLE p, LPVOID to, LPCVOID from, SIZE_T n, SIZE_T *done
 {
     if (done)
         *done = 0;
-    if (p != GetCurrentProcess() && proc_of(p) != cur) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-    if (n && k32_probe_copy(to, from, n)) {
-        SETERR(ERROR_NOACCESS);         /* Windows 98's answer: ERROR_NOACCESS (998) */
-        return FALSE;
-    }
+    if (p != GetCurrentProcess() && proc_of(p) != cur)
+        return fail(ERROR_ACCESS_DENIED);
+    if (n && k32_probe_copy(to, from, n))
+        return fail(ERROR_NOACCESS);         /* Windows 98's answer: ERROR_NOACCESS (998) */
     if (done)
         *done = n;
     return TRUE;
@@ -325,24 +321,17 @@ static BOOL other_memory(HANDLE p, u32 src, u32 dst, SIZE_T n, SIZE_T *done, int
     if (done)
         *done = 0;
     struct proc *q = proc_of(p);
-    if (!q) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-    if (q->state != P_RUN || !q->as_live) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (!q)
+        return fail(ERROR_INVALID_HANDLE);
+    if (q->state != P_RUN || !q->as_live)
+        return fail(ERROR_ACCESS_DENIED);
     u32 as = q->as, c = n, w = (u32)write;
-    if (n && k32_vcall(W98RW_COPY_PROCESS_MEMORY, &as, &c, &w, &src, &dst)) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (n && k32_vcall(W98RW_COPY_PROCESS_MEMORY, &as, &c, &w, &src, &dst))
+        return fail(ERROR_INVALID_HANDLE);
     if (n && c != n) {
         if (done)
             *done = c;
-        SETERR(ERROR_NOACCESS);
-        return FALSE;
+        return fail(ERROR_NOACCESS);
     }
     if (done)
         *done = n;
@@ -382,22 +371,18 @@ EXPORT DWORD WINAPI W98RW_ProcessId(HANDLE p)
  * running process pid, 0 if none or pid has ended */
 EXPORT DWORD WINAPI W98RW_ProcessParent(DWORD pid)
 {
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (procs[i].state == P_RUN && procs[i].pid == pid)
-            return procs[i].parent;
-    return 0;
+    struct proc *p = proc_by_pid(pid);
+    return p ? p->parent : 0;
 }
 
 /* the same: when running process pid was started (GetTickCount), FALSE
  * if it has ended */
 EXPORT BOOL WINAPI W98RW_ProcessStart(DWORD pid, DWORD *ms)
 {
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (procs[i].state == P_RUN && procs[i].pid == pid) {
-            *ms = procs[i].start_ms;
-            return TRUE;
-        }
-    return FALSE;
+    struct proc *p = proc_by_pid(pid);
+    if (p)
+        *ms = p->start_ms;
+    return p != NULL;
 }
 
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
@@ -419,10 +404,8 @@ HMODULE k32_module_handle(LPCSTR name, u32 caller)
     if (!name)
         return (HMODULE)exe_mod->base;
     struct module *m = pe_find(name, pe_sys_code(caller));
-    if (!m) {
-        SETERR(ERROR_MOD_NOT_FOUND);
-        return NULL;
-    }
+    if (!m)
+        return fail_null(ERROR_MOD_NOT_FOUND);
     return (HMODULE)m->base;
 }
 
@@ -466,7 +449,7 @@ HMODULE k32_load_library(LPCSTR name, u32 caller, DWORD flags)
     int altered = (flags & LOAD_WITH_ALTERED_SEARCH_PATH) != 0;
     const char *b = name, *dir = NULL;
     for (const char *p = name; altered && p && *p; p++)
-        if (*p == '\\' || *p == '/')
+        if (is_sep(*p))
             b = p + 1;
     if (b != name)                      /* its folder is searched for its imports */
         dir = name;
@@ -521,10 +504,8 @@ __attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryExA(LPCSTR name, HAND
 EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
 {
     struct module *m = mod_by_base((u32)h);
-    if (!m) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (!m)
+        return fail(ERROR_INVALID_HANDLE);
 #ifdef K32_LOADER_TRACE
     int trace = !stricmp_(m->path, "C:\\WAITDLL.DLL");
     u32 start = trace ? (u32)k32_counts() : 0;
@@ -548,10 +529,8 @@ EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
 {
     struct module *m = mod_by_base((u32)h);
     u32 a = 0;
-    if (m && (u32)name < 0x10000 && m == k32_mod) {
-        SETERR(ERROR_NOT_SUPPORTED);    /* Windows 98 gives none of KERNEL32's own by ordinal */
-        return NULL;
-    }
+    if (m && (u32)name < 0x10000 && m == k32_mod)
+        return fail_null(ERROR_NOT_SUPPORTED);    /* Windows 98 gives none of KERNEL32's own by ordinal */
     if (m)
         a = (u32)name < 0x10000 ? pe_export(m, NULL, (u32)name) : pe_export(m, name, 0);
     if (!a) {
@@ -607,33 +586,36 @@ EXPORT LPSTR WINAPI GetEnvironmentStrings(void) { return env_block; }
 __asm__(".section .drectve\n .ascii \" -export:GetEnvironmentStringsA=GetEnvironmentStrings@0\"\n .text");
 EXPORT BOOL WINAPI FreeEnvironmentStringsA(LPSTR p) { (void)p; return TRUE; }
 
+/* the value if e, "NAME=value" of the block, is the variable name (l
+ * characters, any case), else NULL */
+static const char *env_value(const char *e, LPCSTR name, u32 l)
+{
+    u32 i = 0;
+    while (i < l && e[i] && ((e[i] ^ name[i]) & 0xDF) == 0)
+        i++;
+    return i == l && e[l] == '=' ? e + l + 1 : NULL;
+}
+
 EXPORT DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD n)
 {
     u32 l = strlen(name);
     for (char *e = env_block; *e; e += strlen(e) + 1) {
-        u32 i = 0;
-        while (i < l && e[i] && ((e[i] ^ name[i]) & 0xDF) == 0)
-            i++;
-        if (i == l && e[l] == '=') {
-            const char *v = e + l + 1;
-            u32 vl = strlen(v);
-            if (vl + 1 > n)
-                return vl + 1;
-            memcpy(buf, v, vl + 1);
-            return vl;
-        }
+        const char *v = env_value(e, name, l);
+        if (v)
+            return text_give(v, buf, n);
     }
     /* a win98rw setting that is not SET: the registry's (docs/SETTINGS.md) */
     char rv[260];
-    if (l > 6 && !cfg_strnicmp(name, "W98RW_", 6) && k32_setting(name + 6, rv, sizeof rv)) {
-        u32 vl = strlen(rv);
-        if (vl + 1 > n)
-            return vl + 1;
-        memcpy(buf, rv, vl + 1);
-        return vl;
-    }
-    SETERR(ERROR_ENVVAR_NOT_FOUND);
-    return 0;
+    if (l > 6 && !cfg_strnicmp(name, "W98RW_", 6) && k32_setting(name + 6, rv, sizeof rv))
+        return text_give(rv, buf, n);
+    return fail(ERROR_ENVVAR_NOT_FOUND);
+}
+
+int env_is(const char *name, const char *v)
+{
+    char b[8];
+    DWORD n = GetEnvironmentVariableA(name, b, sizeof b);
+    return n && n < sizeof b && !stricmp_(b, v);
 }
 
 /* %NAME% is replaced by the variable's value; a name that is not set is
@@ -682,24 +664,18 @@ EXPORT DWORD WINAPI ExpandEnvironmentStringsA(LPCSTR src, LPSTR dst, DWORD n)
 EXPORT BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR val)
 {
     u32 l = name ? strlen(name) : 0, size = 2;
-    if (!l) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!l)
+        return fail(ERROR_INVALID_PARAMETER);
     for (const char *e = env_block; *e; e += strlen(e) + 1)
         size += strlen(e) + 1;
     if (val)
         size += l + 1 + strlen(val) + 1;
     char *nb = HeapAlloc(W98RW_SharedHeap(), 0, size), *d = nb;
-    if (!nb) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+    if (!nb)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     for (const char *e = env_block; *e; e += strlen(e) + 1) {
-        u32 i = 0, el = strlen(e);
-        while (i < l && e[i] && ((e[i] ^ name[i]) & 0xDF) == 0)
-            i++;
-        if (i == l && e[l] == '=')
+        u32 el = strlen(e);
+        if (env_value(e, name, l))
             continue;               /* the old value */
         memcpy(d, e, el + 1);
         d += el + 1;
@@ -718,10 +694,46 @@ EXPORT BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR val)
     return TRUE;
 }
 
+/* ------------------------------------------------------- texts and numbers */
+
+LOCALCALL DWORD text_give(const char *s, LPSTR buf, DWORD n)
+{
+    u32 l = strlen(s);
+    if (l + 1 > n)
+        return l + 1;
+    memcpy(buf, s, l + 1);
+    return l;
+}
+
+LOCALCALL u32 dec_text(char *b, u32 v)
+{
+    char d[10];
+    u32 k = 0, n = 0;
+    do
+        d[k++] = (char)('0' + v % 10);
+    while (v /= 10);
+    while (k)
+        b[n++] = d[--k];
+    b[n] = 0;
+    return n;
+}
+
+LOCALCALL const char *dec_read(const char *p, u32 *v)
+{
+    u32 n = 0;
+    while (*p >= '0' && *p <= '9')
+        n = n * 10 + (u32)(*p++ - '0');
+    *v = n;
+    return p;
+}
+
 /* ------------------------------------------------------------ errors, misc */
 
 EXPORT DWORD WINAPI GetLastError(void) { return last_error; }
 EXPORT VOID WINAPI SetLastError(DWORD e) { last_error = e; }
+LOCALCALL BOOL fail(DWORD e) { SETERR(e); return FALSE; }
+LOCALCALL DWORD fail_all(DWORD e) { SETERR(e); return ~0u; }
+LOCALCALL BOOL no_error(DWORD e) { return e ? fail(e) : TRUE; }
 EXPORT UINT WINAPI SetErrorMode(UINT m) { UINT o = cur->error_mode; cur->error_mode = m; return o; }
 
 EXPORT DWORD WINAPI GetVersion(void) { return 0xC0000A04; }   /* 4.10, Windows 9x */
@@ -800,39 +812,27 @@ EXPORT LPSTR WINAPI lstrcpynA(LPSTR d, LPCSTR s, int n)
 
 
 /* Each page of the range is touched, a fault answers TRUE (k32_probe_copy) */
-EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n)
+static BOOL bad_byte(u32 a, int write)
 {
-    if (!n)
-        return FALSE;
-    u32 a = (u32)p, end = a + n - 1;
-    if (!a || end < a)
-        return TRUE;
     u8 t;
-    for (u32 x = a;; x = (x & ~0xFFFu) + 0x1000) {
-        if (k32_probe_copy(&t, (const void *)x, 1))
-            return TRUE;
-        if ((x & ~0xFFFu) == (end & ~0xFFFu))
-            break;
-    }
-    return k32_probe_copy(&t, (const void *)end, 1);
+    return k32_probe_copy(&t, (const void *)a, 1) || (write && k32_probe_copy((void *)a, &t, 1));
 }
 
-EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n)
+static BOOL bad_range(u32 a, u32 n, int write)
 {
+    u32 end = a + n - 1;
     if (!n)
         return FALSE;
-    u32 a = (u32)p, end = a + n - 1;
     if (!a || end < a)
         return TRUE;
-    u8 t;
-    for (u32 x = a;; x = (x & ~0xFFFu) + 0x1000) {
-        if (k32_probe_copy(&t, (const void *)x, 1) || k32_probe_copy((void *)x, &t, 1))
+    for (; (a & ~0xFFFu) != (end & ~0xFFFu); a = (a & ~0xFFFu) + 0x1000)
+        if (bad_byte(a, write))
             return TRUE;
-        if ((x & ~0xFFFu) == (end & ~0xFFFu))
-            break;
-    }
-    return k32_probe_copy(&t, (const void *)end, 1) || k32_probe_copy((void *)end, &t, 1);
+    return bad_byte(a, write) || bad_byte(end, write);
 }
+
+EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n) { return bad_range((u32)p, n, 0); }
+EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n) { return bad_range((u32)p, n, 1); }
 EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return IsBadReadPtr((LPCVOID)p, 1); }
 
 /* readable up to its end, or for n characters */
@@ -991,7 +991,7 @@ void k32_init_api(void)
 /* the stack a program's header reserves, for each of its threads */
 u32 exe_stack(const struct module *m)
 {
-    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(m->base + ((IMAGE_DOS_HEADER *)m->base)->e_lfanew);
+    IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
     u32 ss = nt->OptionalHeader.SizeOfStackReserve;
     if (ss < 0x10000) ss = 0x10000;
     if (ss > 0x400000) ss = 0x400000;
@@ -1000,7 +1000,7 @@ u32 exe_stack(const struct module *m)
 
 u32 k32_run_exe(struct module *m)
 {
-    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(m->base + ((IMAGE_DOS_HEADER *)m->base)->e_lfanew);
+    IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
     if (nt->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI &&
         nt->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI)
         return 254;
