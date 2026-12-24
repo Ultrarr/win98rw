@@ -584,7 +584,7 @@ static void s_map_lin_to_vm(struct sregs *f)
         f->eflags |= EFL_CF;
         return;
     }
-    f->ecx = (f->ecx & 0xFFFF0000u) | ((lin >> 4) & 0xFFFF);
+    SET16(f->ecx, lin >> 4);
     f->edx = lin & 15;
     f->eflags &= ~EFL_CF;
 }

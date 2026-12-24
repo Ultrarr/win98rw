@@ -172,7 +172,7 @@ struct dpmi_host {
      * here, all the registers of V86 code in irq16_rm */
     u16 irq16_sel;
     u32 ni16;
-    struct { u32 eip, cs, eflags, ss, esp, irq; u8 own, v86; } i16[8];
+    struct irq16_frame { u32 eip, cs, eflags, ss, esp, irq; u8 own, v86; } i16[8];
     struct regs irq16_rm;
     u16 ldt_sel;                    /* the "MS-DOS" extensions' LDT selector, 0 none yet */
     u8 ldt_shared;                  /* the LDT's pages are open to ring 3 (until the host goes) */
@@ -212,7 +212,7 @@ struct dpmi_host {
     /* hardware interrupts taken by a DOS VM's client: the interrupted
      * code's frame, also kept here, and where its copy on the client stack
      * is (STUB_IRQRET checks it against the one it pops) */
-    struct { u32 eip, cs, eflags, ss, esp, at; } irqf[MAX_IRQF];
+    struct irq_frame { u32 eip, cs, eflags, ss, esp, at; } irqf[MAX_IRQF];
     u32 nirqf;
     u8 irqf_bad;                    /* a bad frame was replaced (logged once) */
 };

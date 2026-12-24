@@ -389,7 +389,7 @@ static void tight(void)
     }
 }
 
-void __stdcall entry(void)
+void __stdcall start(void)
 {
     char line[100], *a = GetCommandLineA(), *how = a;
     int check_only = 0, quick = 0, all = 0, keep = 0;

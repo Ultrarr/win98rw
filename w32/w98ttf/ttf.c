@@ -368,19 +368,27 @@ static int thicken(struct w98tt_glyph *g)
     return 1;
 }
 
-static int bitmap_of(FT_GlyphSlot s, unsigned idx, int bold, struct w98tt_glyph *g)
+/* the glyph's sizes, with the bitmap in the slot or only laid out */
+static void sizes_of(FT_GlyphSlot s, unsigned idx, int bold, struct w98tt_glyph *g)
 {
-    if (FT_Render_Glyph(s, FT_RENDER_MODE_MONO))
-        return 0;
     g->adv = (int)((s->advance.x + 32) >> 6) + bold;
     g->left = s->bitmap_left;
     g->top = s->bitmap_top;
     g->w = (int)s->bitmap.width;
     g->h = (int)s->bitmap.rows;
-    g->pitch = s->bitmap.pitch;
-    g->bits = s->bitmap.buffer;
+    g->pitch = 0;
+    g->bits = NULL;
     g->index = (int)idx;
     g->lin_adv = s->linearHoriAdvance + bold * 0x10000;
+}
+
+static int bitmap_of(FT_GlyphSlot s, unsigned idx, int bold, struct w98tt_glyph *g)
+{
+    if (FT_Render_Glyph(s, FT_RENDER_MODE_MONO))
+        return 0;
+    sizes_of(s, idx, bold, g);
+    g->pitch = s->bitmap.pitch;
+    g->bits = s->bitmap.buffer;
     if (!s->outline.n_points) {         /* a space: FreeType gives it one pixel, not set */
         g->left = g->top = g->w = g->h = 0;
         return 1;
@@ -466,17 +474,9 @@ EXPORT int WINAPI W98TT_Shape(void *face, int size, const struct w98tt_turn *m, 
     t->bold = flags & W98TT_BOLD;
     t->slopes = m && m->xx && m->yx;
     ft_glyphslot_preset_bitmap(s, FT_RENDER_MODE_MONO, NULL);  /* it fails past 32767 pixels, with the size set */
-    g->adv = (int)((s->advance.x + 32) >> 6) + t->bold;
-    g->left = s->bitmap_left;
-    g->top = s->bitmap_top;
-    g->w = (int)s->bitmap.width;
-    g->h = (int)s->bitmap.rows;
+    sizes_of(s, idx, t->bold, g);
     if (g->w && g->h)
         g->w += t->bold;
-    g->pitch = 0;
-    g->bits = NULL;
-    g->index = (int)idx;
-    g->lin_adv = s->linearHoriAdvance + t->bold * 0x10000;
     return 1;
 }
 
@@ -511,23 +511,6 @@ EXPORT unsigned WINAPI W98TT_Index(void *face, int flags, unsigned code)
     unsigned i = index_of(t, flags & ~W98TT_INDEX, code);
     file_done(t);
     return i;
-}
-
-/* the kerning of a pair of glyph indexes at ppem, in pixels */
-EXPORT int WINAPI W98TT_Kern(void *face, int ppem, unsigned left, unsigned right)
-{
-    struct ttface *t = face;
-    FT_Vector v = { 0, 0 };
-    if (!t || !FT_HAS_KERNING(t->face))
-        return 0;
-    if (t->ppem != ppem) {
-        if (FT_Set_Pixel_Sizes(t->face, (FT_UInt)ppem >> 16, (FT_UInt)ppem & 0xFFFF))
-            return 0;
-        t->ppem = ppem;
-    }
-    FT_Get_Kerning(t->face, left, right, FT_KERNING_DEFAULT, &v);
-    file_done(t);
-    return (int)(v.x >> 6);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)

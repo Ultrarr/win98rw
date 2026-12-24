@@ -283,6 +283,8 @@ void vm_raise(struct regs *r, u32 irq)
 static u16 held;                    /* global IRQs that came while ring 0 waited */
 static u8 kbd_lose_next;            /* test hook, AL=0Dh */
 static int kbd_fetch(struct vm *f);
+/* a byte from the keyboard, not the mouse, waits in the controller */
+static int kbd_byte(void) { return (inb(0x64) & 0x21) == 0x01; }
 static void kq_push(struct vm *f, u8 b);
 static void kbd_watch(void);
 
@@ -294,49 +296,7 @@ static void raise_tick(struct regs *r, struct vm *v, int at_pic)
     vm_raise(r, 0);
 }
 
-/* The lines of VM v that its virtual PIC could deliver now: requested,
- * unmasked and more urgent than every line in service (8259 nested mode,
- * docs/cleanroom/vxd-services.md section 10). */
-static u16 deliverable(struct vm *v)
-{
-    u16 ready = vpicd_ready(v), isr = (u16)(v->visr & ~4u);
-    if (v->tick_pending && !v->tick_isr && !(v->vimr & 1))
-        ready |= 1;
-    if (v->kbd_pending && !v->kbd_isr && !(v->vimr & 2))
-        ready |= 2;
-    if (v->tick_isr)
-        isr |= 1;
-    if (v->kbd_isr)
-        isr |= 2;
-    if (!ready || !isr)
-        return ready;               /* nothing to hold back */
-    u32 top = 16;                   /* the most urgent line in service */
-    for (u32 i = 0; i < 16; i++)
-        if ((isr >> i & 1) && (top == 16 || vpic_prio(i) < vpic_prio(top)))
-            top = i;
-    if (top < 16)
-        for (u32 i = 0; i < 16; i++)
-            if (vpic_prio(i) >= vpic_prio(top))
-                ready &= (u16)~(1u << i);
-    return ready;
-}
-
-/* Whether VM v has a line in service, at its virtual PIC, that is more
- * urgent than `irq` (a real 8259 would hold irq back until its EOI). */
-int vm_busy_above(struct vm *v, u32 irq)
-{
-    u16 isr = (u16)(v->visr & ~4u);
-    if (v->tick_isr)
-        isr |= 1;
-    if (v->kbd_isr)
-        isr |= 2;
-    for (u32 i = 0; i < 16; i++)
-        if ((isr >> i & 1) && vpic_prio(i) < vpic_prio(irq))
-            return 1;
-    return 0;
-}
-
-static u32 most_urgent(u16 lines)
+static u32 most_urgent(u16 lines)   /* 16: none */
 {
     u32 best = 16;
     for (u32 i = 0; i < 16; i++)
@@ -345,11 +305,39 @@ static u32 most_urgent(u16 lines)
     return best;
 }
 
-/* Virtual interrupts that wait for the VM to enable interrupts: one per
- * call, the most urgent deliverable line. Missed timer ticks are owed one
- * at a time: after a tick the other lines go first (our choice), so a VM
- * that collected ticks while it did not run still gets its keyboard and
- * its devices' IRQs. */
+/* the lines in service at VM v's virtual PIC, the cascade apart */
+static u16 in_service(const struct vm *v)
+{
+    return (u16)((v->visr & ~4u) | (v->tick_isr ? 1 : 0) | (v->kbd_isr ? 2 : 0));
+}
+
+/* The lines of VM v that its virtual PIC could deliver now: requested,
+ * unmasked and more urgent than every line in service (8259 nested mode,
+ * docs/cleanroom/vxd-services.md section 10). */
+static u16 deliverable(struct vm *v)
+{
+    u16 ready = vpicd_ready(v), isr = in_service(v);
+    if (v->tick_pending && !v->tick_isr && !(v->vimr & 1))
+        ready |= 1;
+    if (v->kbd_pending && !v->kbd_isr && !(v->vimr & 2))
+        ready |= 2;
+    if (!ready || !isr)
+        return ready;               /* nothing to hold back */
+    u32 top = most_urgent(isr);
+    for (u32 i = 0; i < 16; i++)
+        if (vpic_prio(i) >= vpic_prio(top))
+            ready &= (u16)~(1u << i);
+    return ready;
+}
+
+/* Whether VM v has a line in service, at its virtual PIC, that is more
+ * urgent than `irq` (a real 8259 would hold irq back until its EOI). */
+int vm_busy_above(struct vm *v, u32 irq)
+{
+    u32 top = most_urgent(in_service(v));
+    return top < 16 && vpic_prio(top) < vpic_prio(irq);
+}
+
 /* VCPI (vcpi.c): does VM 1 owe its programs an interrupt before the
  * client takes the machine? Lines held at the real PIC, or requested at
  * the virtual one, would wait there (the device unanswered) for as long
@@ -359,11 +347,16 @@ int vm_irq_owed(void)
     return held || deliverable(vm_cur);
 }
 
+/* Virtual interrupts that wait for the VM to enable interrupts: one per
+ * call, the most urgent deliverable line. Missed timer ticks are owed one
+ * at a time: after a tick the other lines go first (our choice), so a VM
+ * that collected ticks while it did not run still gets its keyboard and
+ * its devices' IRQs. */
 void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (!held && !v->virr && !v->tick_pending && !v->kbd_pending) {
-        if (v->ms.ev && dpmi_vif(r))
+        if (v->ms.nq && dpmi_vif(r))
             vmouse_deliver(r);      /* the DOS mouse's event handler */
         return;                     /* the common case: nothing requested */
     }
@@ -381,8 +374,6 @@ void vm_deliver_pending(struct regs *r)
     u32 best = most_urgent(lines);
     if (best == 0 && v->tick_last && (lines & ~1u))
         best = most_urgent(lines & ~1u);
-    if (best == 16)
-        return;
     if (best == 0) {
         v->tick_pending--;
         raise_tick(r, v, 0);
@@ -398,7 +389,7 @@ void vm_deliver_pending(struct regs *r)
          * keyboard for good (no new IRQ 1 until the byte is read). */
         if (vm_count > 1 && !v->kq_n && !dpmi_direct(r) && (v != vm_focus || !kbd_fetch(v)))
             return;
-        if (!v->kq_n && (vm_count == 1 || dpmi_direct(r)) && (inb(0x64) & 0x21) != 0x01)
+        if (!v->kq_n && (vm_count == 1 || dpmi_direct(r)) && !kbd_byte())
             return;                 /* the VM polled the byte meanwhile */
         v->kbd_isr = 1;
         vm_raise(r, 1);
@@ -491,11 +482,10 @@ static void vm_switch(struct regs *r, struct vm *next)
     vm_deliver_pending(r);
 }
 
-/* May VM v enter DOS for function fn now? Not while another VM is inside
+/* May VM v enter DOS now? Not while another VM is inside
  * DOS, unless that VM is parked in DOS's idle loop. */
-static int gate_open(struct vm *v, u8 fn)
+static int gate_open(struct vm *v)
 {
-    (void)fn;                       /* kept for per-function rules */
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
         if (w == v || !vm_alive(w) || !in_dos(w))
@@ -525,12 +515,12 @@ static int eligible(struct vm *v)
     case VM_READY:
         return 1;
     case VM_BLOCKED:
-        return gate_open(v, v->blocked_fn);
+        return gate_open(v);
     case VM_PARKED:
-        if (!gate_open(v, 0))
+        if (!gate_open(v))
             return 0;
         for (u32 i = 0; i < MAX_VMS; i++)
-            if (vms[i].state == VM_BLOCKED && gate_open(&vms[i], vms[i].blocked_fn))
+            if (vms[i].state == VM_BLOCKED && gate_open(&vms[i]))
                 return 0;           /* let the waiting VM use DOS first */
         return 1;
     }
@@ -540,7 +530,7 @@ static int eligible(struct vm *v)
 /* The focused VM (or a DOS window) has keys waiting: it should run soon. */
 static int urgent(struct vm *w)
 {
-    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending || w->ms.ev);
+    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending || w->ms.nq);
 }
 
 struct vm *vm_wake_next;
@@ -642,14 +632,14 @@ static struct vm *io_holder(struct vm *v)
     return NULL;
 }
 
-/* INT 21h (fn = AH) or another DOS entry: 1 if the VM has to wait; then r
- * is another VM. rewind = bytes to step back so the VM retries the call. */
-int vm_dos_gate(struct regs *r, u8 fn, u32 rewind)
+/* INT 21h or another DOS entry: 1 if the VM has to wait; then r is another
+ * VM. rewind = bytes to step back so the VM retries the call. */
+int vm_dos_gate(struct regs *r, u32 rewind)
 {
     struct vm *v = vm_cur;
     if (vm_count < 2 || in_dos(v) || !vm_switchable(0xFF))
         return 0;
-    if (gate_open(v, fn)) {
+    if (gate_open(v)) {
         /* A VM parked inside DOS can only go on while no other VM is in
          * DOS. One that keeps calling DOS hands over here, outside DOS,
          * once its slice is used up. */
@@ -658,7 +648,6 @@ int vm_dos_gate(struct regs *r, u8 fn, u32 rewind)
             if (w != v && w->state == VM_PARKED && eligible(w) &&
                 (slice_used >= (s32)SLICE || urgent(w))) {
                 v->state = VM_BLOCKED;
-                v->blocked_fn = fn;
                 r->eip -= rewind;
                 vm_switch(r, w);
                 return 1;
@@ -667,7 +656,6 @@ int vm_dos_gate(struct regs *r, u8 fn, u32 rewind)
         return 0;
     }
     v->state = VM_BLOCKED;
-    v->blocked_fn = fn;
     struct vm *n = pick_next();
     if (!n)
         n = io_holder(v);           /* DOS's owner waits for the disk: it goes on first */
@@ -762,6 +750,12 @@ int vm_int16(struct regs *r)
 
 #define TICK_BACKLOG 4
 
+static void owe_tick(struct vm *v)
+{
+    if (vtd_tick(v) && v->tick_pending < TICK_BACKLOG)
+        v->tick_pending++;
+}
+
 static void vm_exit(struct regs *r);
 
 /* Ring-0 code called from vm_irq0 (a driver's event) is about to wait
@@ -812,13 +806,9 @@ void vm_irq0(struct regs *r)
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
-        if (w != v && w->state != VM_FREE && w->state != VM_ZOMBIE &&
-            vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
-            w->tick_pending++;
+        if (w == v || vm_alive(w))
+            owe_tick(w);
     }
-    int due = vtd_tick(v);
-    if (due && v->tick_pending < TICK_BACKLOG)
-        v->tick_pending++;
     /* Only one tick in service at a time. One that is in service at the
      * PIC too has been ended there, or this IRQ would not have come (a DOS
      * extender's handler may write the EOI where we do not see it); a
@@ -826,7 +816,7 @@ void vm_irq0(struct regs *r)
      * time (our choice). */
     if (v->tick_isr == 2 || (v->tick_isr && vtd_ms_seen() - v->tick_at > 55))
         v->tick_isr = 0;
-    due = v->tick_pending != 0 && !v->tick_isr;
+    int due = v->tick_pending != 0 && !v->tick_isr;
     if (due && v->tick_last && (deliverable(v) & ~1u))
         due = 0;                    /* the other lines first (vm_deliver_pending) */
     if (due)
@@ -864,8 +854,8 @@ void vm_irq_kernel(u32 irq)
         dpmi_kernel_tick();
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
-            if (vm_alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
-                w->tick_pending++;
+            if (vm_alive(w))
+                owe_tick(w);
         }
         /* the end of the interrupt first: what runs below may wait for
          * the disk's or the timer's next interrupt itself (an event that
@@ -940,6 +930,23 @@ static inline void fpu_fresh(void)
  * thread's own (vm_fpu_switch) or the VM's */
 #define FPU_AT(v) ((v)->fpu_at ? (v)->fpu_at : (v)->fpu)
 
+/* the owner's state goes to its image (TS is clear) */
+static void fpu_put(void)
+{
+    if (fpu_owner) {
+        fpu_save(FPU_AT(fpu_owner));
+        fpu_owner->fpu_valid = 1;
+    }
+}
+
+static void fpu_get(const struct vm *v)
+{
+    if (v->fpu_valid)
+        fpu_load(FPU_AT(v));
+    else
+        fpu_fresh();
+}
+
 static void fpu_init(void)
 {
     u16 sw = 0xFFFF;
@@ -986,14 +993,8 @@ int vm_nm(struct regs *r)
     __asm__ volatile("clts");
     struct vm *v = vm_cur;
     if (fpu_owner != v) {
-        if (fpu_owner) {
-            fpu_save(FPU_AT(fpu_owner));
-            fpu_owner->fpu_valid = 1;
-        }
-        if (v->fpu_valid)
-            fpu_load(FPU_AT(v));
-        else
-            fpu_fresh();
+        fpu_put();
+        fpu_get(v);
         fpu_owner = v;
     }
     return 1;
@@ -1036,15 +1037,9 @@ void vm_fpu_copy(struct vm *v, void *buf, int set)
     if (!fpu_present)
         return;
     __asm__ volatile("clts");
-    if (fpu_owner) {
-        fpu_save(FPU_AT(fpu_owner));
-        fpu_owner->fpu_valid = 1;
-        fpu_owner = NULL;
-    }
-    if (v->fpu_valid)
-        fpu_load(FPU_AT(v));
-    else
-        fpu_fresh();
+    fpu_put();
+    fpu_owner = NULL;
+    fpu_get(v);
     if (set) {
         __asm__ volatile("frstor %0" :: "m"(*(const u8 (*)[108])buf));
         fpu_save(FPU_AT(v));
@@ -1304,6 +1299,14 @@ void vm_vga_taken(u32 ports)
     vga_traps(vga_how());
 }
 
+static void port_regs(struct vm *v, u16 index, u16 data, const u8 *t, u32 n)
+{
+    for (u32 i = 0; i < n; i++) {
+        vdd_port(v, index, 1, (u8)i);
+        vdd_port(v, data, 1, t[i]);
+    }
+}
+
 /* The kernel has set a mode in a DOS window instead of the BIOS. A VxD that
  * took VGA ports over sees the registers the BIOS would have written. */
 static void vga_mode_writes(struct vm *v)
@@ -1323,27 +1326,15 @@ static void vga_mode_writes(struct vm *v)
     }
     memcpy(crtc, v->crtc, sizeof crtc);
     vdd_port(v, 0x3C2, 1, misc);
-    for (u8 i = 0; i < sizeof seq; i++) {
-        vdd_port(v, 0x3C4, 1, i);
-        vdd_port(v, 0x3C5, 1, seq[i]);
-    }
-    for (u8 i = 0; i < sizeof crtc; i++) {
-        vdd_port(v, 0x3D4, 1, i);
-        vdd_port(v, 0x3D5, 1, crtc[i]);
-    }
-    for (u8 i = 0; i < sizeof gc; i++) {
-        vdd_port(v, 0x3CE, 1, i);
-        vdd_port(v, 0x3CF, 1, gc[i]);
-    }
+    port_regs(v, 0x3C4, 0x3C5, seq, sizeof seq);
+    port_regs(v, 0x3D4, 0x3D5, crtc, sizeof crtc);
+    port_regs(v, 0x3CE, 0x3CF, gc, sizeof gc);
     vdd_port(v, 0x3C6, 1, 0xFF);
     vdd_port(v, 0x3C8, 1, 0);
     for (u32 i = 0; i < sizeof dac; i++)
         vdd_port(v, 0x3C9, 1, dac[i]);
     vdd_port(v, 0x3DA, 0, 0);
-    for (u8 i = 0; i < sizeof att; i++) {
-        vdd_port(v, 0x3C0, 1, i);
-        vdd_port(v, 0x3C0, 1, att[i]);
-    }
+    port_regs(v, 0x3C0, 0x3C0, att, sizeof att);
     vdd_port(v, 0x3C0, 1, 0x20);
 }
 
@@ -1397,11 +1388,12 @@ static void text_reset(struct vm *v, int clear)
     v->tregs_ok = 0;                        /* the mode's VGA registers again (tregs) */
 }
 
-static void crtc_save(struct vm *v)
+/* the card's cursor shape, start address and cursor position (0Ah-0Fh) */
+static void crtc_read(u8 *crtc)
 {
     for (u8 i = 0x0A; i <= 0x0F; i++) {
         outb(0x3D4, i);
-        v->crtc[i] = inb(0x3D5);
+        crtc[i] = inb(0x3D5);
     }
 }
 
@@ -1430,6 +1422,13 @@ static u32 owner_ev;
 #define EV_WANTFULL 2               /* a DOS window wants to go full screen */
 #define EV_ENDED 4                  /* a DOS window's VM ended */
 #define EV_LOST 8                   /* a VM went full screen */
+
+static void owner_event(u32 ev)
+{
+    owner_ev |= ev;
+    wake_input_waiters();
+}
+
 static u32 lfb_lin, lfb_phys, lfb_pages, lfb_flags;
 static int lfb_fenced;
 static int lfb_banked;              /* it is VFlatD's window on a banked card (vdd.c) */
@@ -1470,7 +1469,7 @@ static int set_focus(struct vm *n, int force)
     if (vm_alive(o) || o->state == VM_ZOMBIE) {
         for (u32 i = 0; i < 8; i++)
             memcpy(P2V(o->shadow[i]), P2V(0xB8000 + i * 4096), 4096);
-        crtc_save(o);
+        crtc_read(o->crtc);
         map_video(o, 0);
         clear_shift(o);
     }
@@ -1490,12 +1489,10 @@ static int set_focus(struct vm *n, int force)
     n->wants_full = 0;
     if (owner && o == owner && n != owner) {
         lfb_fence(1);
-        owner_ev |= EV_LOST;
-        wake_input_waiters();
+        owner_event(EV_LOST);
     } else if (owner && n == owner && o != owner) {
         lfb_fence(0);
-        owner_ev |= EV_SCREEN;
-        wake_input_waiters();
+        owner_event(EV_SCREEN);
     }
     mm_set_vm_pt(vm_cur->pt);       /* flush the TLB */
     if (n->dosbox)
@@ -1622,7 +1619,7 @@ static void kq_push(struct vm *f, u8 b)
  * focused VM f: 1 if it is there now */
 static int kbd_fetch(struct vm *f)
 {
-    if ((inb(0x64) & 0x21) != 0x01)
+    if (!kbd_byte())
         return 0;
     u8 b = inb(0x60);
     if (hotkey(b)) {
@@ -1647,7 +1644,7 @@ static u8 kbd_waiting;
 static void kbd_watch(void)
 {
     struct vm *f = vm_focus;
-    if (vm_count < 2 || !f || f->kbd_pending || f->kq_n || (inb(0x64) & 0x21) != 0x01) {
+    if (vm_count < 2 || !f || f->kbd_pending || f->kq_n || !kbd_byte()) {
         kbd_waiting = 0;
         return;
     }
@@ -1746,6 +1743,16 @@ static int ensure_extra(struct vm *v)
     return 1;
 }
 
+/* the instance data page is only there with the screen copy */
+static void free_extra(struct vm *v)
+{
+    if (!v->inst)
+        return;
+    frame_free_contig(V2P(v->inst), INST_PAGES);
+    for (u32 i = 0; i < 8; i++)
+        frame_free(v->shadow[i]);
+}
+
 static void reserve_holes(u16 upto)
 {
     if (!lol_lin)
@@ -1837,35 +1844,13 @@ static void vm_fork(struct regs *r)
     c->id = id;
     if (!conv_alloc(c, b >> 12, end >> 12)) {
         kprintf("vm: no %u KiB below 16 MiB for a new VM, %u KiB free\n", n * 4, mm_phys_free_frames() * 4);
-        memset(c, 0, sizeof *c);
-        c->id = id;
-        api_fail(r, 5);
-        return;
+        goto fail;
     }
-    if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc())) {
-        if (c->inst) {              /* no memory: the caller gets an error */
-            frame_free_contig(V2P(c->inst), INST_PAGES);
-            for (u32 i = 0; i < 8; i++)
-                frame_free(c->shadow[i]);
-        }
-        conv_free(c);
-        memset(c, 0, sizeof *c);
-        c->id = id;
-        api_fail(r, 5);
-        return;
-    }
+    if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc()))
+        goto fail_pages;
     memcpy(P2V(c->pt), P2V(p->pt), 4096);
-    if (!ems_vm_fork(p, c)) {           /* its own upper memory, EMS fresh */
-        frame_free_contig(V2P(c->inst), INST_PAGES);
-        for (u32 i = 0; i < 8; i++)
-            frame_free(c->shadow[i]);
-        frame_free(c->pt);
-        conv_free(c);
-        memset(c, 0, sizeof *c);
-        c->id = id;
-        api_fail(r, 5);
-        return;
-    }
+    if (!ems_vm_fork(p, c))             /* its own upper memory, EMS fresh */
+        goto fail_pages;
     u32 *pt = P2V(c->pt);
     for (u32 i = 0; i < n; i++) {
         u32 pg = (b >> 12) + i, f = c->priv[pg / 16] + (pg % 16) * 4096;
@@ -1876,7 +1861,7 @@ static void vm_fork(struct regs *r)
     for (u32 i = 0; i < 8; i++)     /* its screen starts as the parent's */
         memcpy(P2V(c->shadow[i]), low(0xB8000 + i * 4096), 4096);
     if (p == vm_focus)
-        crtc_save(c);
+        crtc_read(c->crtc);
     else
         memcpy(c->crtc, p->crtc, sizeof c->crtc);
     map_video(c, 0);
@@ -1917,6 +1902,17 @@ static void vm_fork(struct regs *r)
     SET16(r->eax, c->id);
     r->eflags &= ~EFL_CF;
     apply_traps();
+    return;
+
+fail_pages:                         /* no memory: the caller gets an error */
+    free_extra(c);
+    if (c->pt)
+        frame_free(c->pt);
+    conv_free(c);
+fail:
+    memset(c, 0, sizeof *c);
+    c->id = id;
+    api_fail(r, 5);
 }
 
 static void reap(void)
@@ -1935,10 +1931,8 @@ static void reap(void)
             vmm_vm_destroyed(v);
             ems_vm_gone(v);
             conv_free(v);
-            for (u32 k = 0; k < 8; k++)
-                frame_free(v->shadow[k]);
+            free_extra(v);
             vvga_free(v);
-            frame_free_contig(V2P(v->inst), INST_PAGES);
             frame_free(v->pt);
             if (fpu_owner == v)
                 fpu_owner = NULL;
@@ -1965,10 +1959,8 @@ static void vm_exit(struct regs *r)
     winx_reset(v);
     vmclip_vm_gone(v);
     vm_count--;
-    if (owner && v->dosbox) {
-        owner_ev |= EV_ENDED;
-        wake_input_waiters();
-    }
+    if (owner && v->dosbox)
+        owner_event(EV_ENDED);
     v->dosbox = 0;
     if (vm_focus == v) {
         struct vm *t = &vms[v->parent - 1];
@@ -2104,11 +2096,6 @@ static struct vm *vm_by_id(u32 id)
     return id >= 1 && id <= MAX_VMS && vm_alive(&vms[id - 1]) ? &vms[id - 1] : NULL;
 }
 
-static int user_range(uptr a, u32 n)
-{
-    return a < 0xC0000000u && n <= 0xC0000000u - a;
-}
-
 /* AL=06h: a VM's text screen as the GUI draws it. A 16-byte header (mode,
  * columns, rows, flags, cursor column and row, cursor start and end line
  * as in CRTC registers 0Ah/0Bh, start offset in bytes, VM id, mouse
@@ -2118,14 +2105,10 @@ static int user_range(uptr a, u32 n)
 static u32 api_screen(struct vm *t, u8 *dst, u32 size)
 {
     u8 c[16], h[16], seen[12];
-    if (t == vm_focus) {
-        for (u8 i = 0x0A; i <= 0x0F; i++) {
-            outb(0x3D4, i);
-            c[i] = inb(0x3D5);
-        }
-    } else {
+    if (t == vm_focus)
+        crtc_read(c);
+    else
         memcpy(c + 0x0A, t->crtc + 0x0A, 6);
-    }
     u32 cols = *inst_ptr(t, 0x44A), rows = *inst_ptr(t, 0x484) + 1u;
     if (cols < 40 || cols > 132)
         cols = 80;
@@ -2265,6 +2248,14 @@ void vm_owner_gone(void)
         drop_owner();
 }
 
+static void put_reg(u32 *reg, u32 v, int pm)
+{
+    if (pm)
+        *reg = v;
+    else
+        SET16(*reg, v);
+}
+
 /* The DOS window functions, for V86 and protected-mode callers. es/ds are
  * the callers' segment bases, so ES:DI and DS:SI are flat addresses for a
  * 32-bit client. 0 on success, else an error code for AX. */
@@ -2287,10 +2278,10 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         uptr d = es_base + di;
         if (!t)
             return 6;
-        if (!user_range(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         u32 n = api_screen(t, (u8 *)d, cx);
-        if (pm) r->eax = n; else SET16(r->eax, n);
+        put_reg(&r->eax, n, pm);
         return 0;
     }
     case 0x07: {
@@ -2299,15 +2290,13 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
 
         if (!t)
             return 6;
-        if (!user_range(a, cx))
+        if (!below_kernel(a, cx))
             return 7;
-        while (k < cx && t->kq_n < 16) {
-            t->kq[(t->kq_r + t->kq_n) & 15] = ((const u8 *)a)[k++];
-            t->kq_n++;
-        }
+        while (k < cx && t->kq_n < 16)
+            kq_push(t, ((const u8 *)a)[k++]);
         if (k)
             t->kbd_pending = 1;
-        if (pm) r->ecx = k; else SET16(r->ecx, k);
+        put_reg(&r->ecx, k, pm);
         return 0;
     }
     case 0x08:
@@ -2373,7 +2362,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
              * range has to be a card's memory. */
             if (lin < 0x400000u || np - 1 > (0xFFFFFFFFu - lin) / 4096 || phys == 0xFFFFFFFFu)
                 return 7;
-            if (!user_range(lin, np * 4096) && !mm_is_device(lin, np) && mm_frame_is_ram(phys >> 12))
+            if (!below_kernel(lin, np * 4096) && !mm_is_device(lin, np) && mm_frame_is_ram(phys >> 12))
                 return 7;
             for (u32 i = 1; i < np; i++)
                 if (mm_lin2phys(lin + i * 4096) != phys + i * 4096)
@@ -2402,22 +2391,22 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         u32 k = 0;
         if (!t || t == owner)
             return 6;
-        if (!user_range(a, cx))
+        if (!below_kernel(a, cx))
             return 7;
         k = paste(t, (const u8 *)a, cx);  /* the VM sees them at its next INT 16h */
-        if (pm) r->ecx = k; else SET16(r->ecx, k);
+        put_reg(&r->ecx, k, pm);
         return 0;
     }
     case 0x0E: {                    /* the picture of a window in a graphics mode */
         uptr d = es_base + di;
         if (!t)
             return 6;
-        if (!user_range(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         if (!vvga_on(t) || t == vm_focus)
             return 8;
         u32 n = vvga_frame(t, (u8 *)d, cx, r->edx & 1);
-        if (pm) r->eax = n; else SET16(r->eax, n);
+        put_reg(&r->eax, n, pm);
         return 0;
     }
     case 0x10: case 0x11: case 0x12: case 0x13:     /* Windows programs from DOS VMs */
@@ -2429,7 +2418,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         u32 a, b;
         if (!t)
             return 6;
-        if (!user_range(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         a = strlen(t->app_title) + 1;
         b = strlen(t->vm_title) + 1;
@@ -2437,7 +2426,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             return 7;
         memcpy((char *)d, t->app_title, a);
         memcpy((char *)d + a, t->vm_title, b);
-        if (pm) r->eax = a + b; else SET16(r->eax, a + b);
+        put_reg(&r->eax, a + b, pm);
         return 0;
     }
     case 0x0D:                      /* test mode: lose the next keyboard IRQ */
@@ -2511,7 +2500,7 @@ static void int_by_stub(struct regs *r, u16 seg, u16 off)
     poke16(st + sp, (u16)(r->eip + 2));
     poke16(st + (u16)(sp + 2), (u16)r->cs);
     poke16(st + (u16)(sp + 4), (u16)r->eflags);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    SET16(r->esp, sp);
     r->cs = seg;
     r->eip = off;
 }
@@ -2549,6 +2538,23 @@ int vbe_int10(struct regs *r)
     return 1;
 }
 
+/* The running VM waits until the GUI has made it full screen; what it did
+ * runs again then. Returns 1: the trap is dealt with. */
+int vm_want_full(struct regs *r)
+{
+    vm_cur->wants_full = 1;
+    wake_input_waiters();
+    vm_yield(r);
+    return 1;
+}
+
+/* the INT n (or other two-byte instruction) is done */
+static int skip_int(struct regs *r)
+{
+    SET16(r->eip, r->eip + 2);
+    return 1;
+}
+
 /* INT 10h from a VM in a DOS window: a graphics mode needs the real
  * screen. The VM waits (retrying the INT) until the GUI has made it full
  * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
@@ -2561,8 +2567,7 @@ int vm_int10(struct regs *r)
     u8 m = ax & 0x7F;
     if ((ax >> 8) == 0x00 && vvga_mode_ok(m) && vvga_set_mode(v, (u8)ax)) {
         vga_mode_writes(v);
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;                   /* a graphics mode the window can show */
+        return skip_int(r);         /* a graphics mode the window can show */
     }
     /* a text mode: from a graphics mode back to text, or text again (a
      * setup program's mode 3 at its start). Never through the BIOS: its
@@ -2577,8 +2582,7 @@ int vm_int10(struct regs *r)
             *inst_ptr(v, 0x44C) = 0x08;
         }
         vga_mode_writes(v);
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;
+        return skip_int(r);
     }
     if ((ax >> 8) == 0x05 && !vvga_on(v)) {
         /* the display page of a text mode. The BIOS would also move the
@@ -2597,8 +2601,7 @@ int vm_int10(struct regs *r)
             v->crtc[0x0E] = (u8)(at >> 8);
             v->crtc[0x0F] = (u8)at;
         }
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;
+        return skip_int(r);
     }
     if (vvga_on(v) && ax != 0x4F02 && (ax >> 8) != 0x00 && vvga_int10(r)) {
         if ((ax >> 8) == 0x0B || ax == 0x1000 || ax == 0x1001 || ax == 0x1002 || ax == 0x1003 || ax == 0x1010 ||
@@ -2614,16 +2617,113 @@ int vm_int10(struct regs *r)
         SET16(r->eax, 0x004F);
         if ((r->ebx >> 8 & 0xFF) == 1)
             SET16(r->edx, 0);
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;
+        return skip_int(r);
     }
     if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)
         return 0;
     if (!v->wants_full)
         kprintf("vm: VM %u sets a graphics mode in a window, waits for full screen\n", v->id);
-    v->wants_full = 1;
-    wake_input_waiters();
-    vm_yield(r);
+    return vm_want_full(r);
+}
+
+/* INT 2Fh AX=1681h/1682h (begin and end a critical section: the VM is
+ * not switched out meanwhile) and AX=168Eh (DX=0 set the program's title
+ * from ES:DI, DX=1 set the VM's title, DX=2 and 3 read them into ES:DI,
+ * CX bytes; AX=1 done, 0 not), in the VM as in Windows 98's DOS boxes.
+ * es: ES's base, di: DI or EDI. 1 if done here. */
+static int title_call(struct regs *r, uptr es, u32 di)
+{
+    struct vm *v = vm_cur;
+    u32 fn = r->edx & 0xFFFF, cx = r->ecx & 0xFFFF;
+    char *t = fn & 1 ? v->vm_title : v->app_title;
+    u32 max = fn & 1 ? sizeof v->vm_title : sizeof v->app_title;
+    uptr a = es + di;
+    SET16(r->eax, 0);
+    if (fn > 3)
+        return 1;
+    if (fn < 2) {
+        u32 n = 0;
+        while (n < max - 1 && below_kernel(a + n, 1) && *(const char *)(a + n))
+            n++;
+        if (!below_kernel(a, n + 1))
+            return 1;
+        memcpy(t, (const char *)a, n);
+        t[n] = 0;
+        if (fn == 0)
+            v->app_title_psp = vm_psp();
+        v->title_gen++;
+        wake_input_waiters();
+    } else {
+        if (!cx || !below_kernel(a, cx))
+            return 1;
+        u32 n = strlen(t);
+        if (n > cx - 1)
+            n = cx - 1;
+        memcpy((char *)a, t, n);
+        ((char *)a)[n] = 0;
+    }
+    SET16(r->eax, 1);
+    return 1;
+}
+
+static void crit_call(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    if ((u8)r->eax == 0x81) {
+        if (!v->crit)
+            v->crit_at = vtd_ms();
+        if (v->crit < 255)
+            v->crit++;
+    } else if (v->crit) {
+        v->crit--;
+    }
+}
+
+int vm_int2f_pm(struct regs *r)
+{
+    u16 ax = (u16)r->eax;
+    if (!vm_cur || vm_cur->id == 1)
+        return 0;
+    if (ax == 0x1681 || ax == 0x1682) {
+        crit_call(r);
+        return 1;
+    }
+    if (ax == 0x168E)
+        return title_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->edi : (r->edi & 0xFFFF));
+    if ((ax >> 8) == 0x17)          /* the clipboard */
+        return vmclip_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->ebx : (r->ebx & 0xFFFF));
+    return 0;
+}
+
+/* A DOS program ends: what it held of the VM goes. */
+void vm_prog_end(u16 psp)
+{
+    struct vm *v = vm_cur;
+    if (!v)
+        return;
+    v->crit = 0;
+    if (v->app_title[0] && v->app_title_psp == psp) {
+        v->app_title[0] = 0;
+        v->title_gen++;
+        wake_input_waiters();
+    }
+}
+
+/* a DOS VM runs under Windows 98 (4.10, enhanced mode), as its programs
+ * see in a Windows 98 DOS box: setup programs then write their Windows
+ * shortcuts */
+int vm_win_version(struct regs *r)
+{
+    u16 ax = (u16)r->eax;
+    if (ax != 0x1600 && ax != 0x160A)
+        return 0;
+    if (ax == 0x1600) {
+        SET16(r->eax, 0x0A04);
+    } else {
+        SET16(r->eax, 0);
+        SET16(r->ebx, 0x040A);
+        SET16(r->ecx, 3);
+    }
     return 1;
 }
 
@@ -2686,94 +2786,6 @@ int vm_int10(struct regs *r)
  * DOS, 4 DOS not supported, 5 not enough memory, 6 no such VM, 7 bad
  * buffer, 8 not possible now, 9 not from protected mode. INT 2Fh AX=1680h
  * (release time slice) also yields. */
-/* INT 2Fh AX=1681h/1682h (begin and end a critical section: the VM is
- * not switched out meanwhile) and AX=168Eh (DX=0 set the program's title
- * from ES:DI, DX=1 set the VM's title, DX=2 and 3 read them into ES:DI,
- * CX bytes; AX=1 done, 0 not), in the VM as in Windows 98's DOS boxes.
- * es: ES's base, di: DI or EDI. 1 if done here. */
-static int title_call(struct regs *r, uptr es, u32 di)
-{
-    struct vm *v = vm_cur;
-    u32 fn = r->edx & 0xFFFF, cx = r->ecx & 0xFFFF;
-    char *t = fn & 1 ? v->vm_title : v->app_title;
-    u32 max = fn & 1 ? sizeof v->vm_title : sizeof v->app_title;
-    uptr a = es + di;
-    if (fn > 3) {
-        SET16(r->eax, 0);
-        return 1;
-    }
-    if (fn < 2) {
-        u32 n = 0;
-        while (n < max - 1 && user_range(a + n, 1) && *(const char *)(a + n))
-            n++;
-        if (!user_range(a, n + 1)) {
-            SET16(r->eax, 0);
-            return 1;
-        }
-        memcpy(t, (const char *)a, n);
-        t[n] = 0;
-        if (fn == 0)
-            v->app_title_psp = vm_psp();
-        v->title_gen++;
-        wake_input_waiters();
-    } else {
-        if (!cx || !user_range(a, cx)) {
-            SET16(r->eax, 0);
-            return 1;
-        }
-        u32 n = strlen(t);
-        if (n > cx - 1)
-            n = cx - 1;
-        memcpy((char *)a, t, n);
-        ((char *)a)[n] = 0;
-    }
-    SET16(r->eax, 1);
-    return 1;
-}
-
-static void crit_call(struct regs *r)
-{
-    struct vm *v = vm_cur;
-    if ((u8)r->eax == 0x81) {
-        if (!v->crit++)
-            v->crit_at = vtd_ms();
-        if (!v->crit)
-            v->crit = 255;
-    } else if (v->crit) {
-        v->crit--;
-    }
-}
-
-int vm_int2f_pm(struct regs *r)
-{
-    u16 ax = (u16)r->eax;
-    if (!vm_cur || vm_cur->id == 1)
-        return 0;
-    if (ax == 0x1681 || ax == 0x1682) {
-        crit_call(r);
-        return 1;
-    }
-    if (ax == 0x168E)
-        return title_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->edi : (r->edi & 0xFFFF));
-    if ((ax >> 8) == 0x17)          /* the clipboard */
-        return vmclip_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->ebx : (r->ebx & 0xFFFF));
-    return 0;
-}
-
-/* A DOS program ends: what it held of the VM goes. */
-void vm_prog_end(u16 psp)
-{
-    struct vm *v = vm_cur;
-    if (!v)
-        return;
-    v->crit = 0;
-    if (v->app_title[0] && v->app_title_psp == psp) {
-        v->app_title[0] = 0;
-        v->title_gen++;
-        wake_input_waiters();
-    }
-}
-
 int vm_int2f(struct regs *r)
 {
     u16 ax = (u16)r->eax;
@@ -2795,18 +2807,9 @@ int vm_int2f(struct regs *r)
         vm_yield(r);
         return 1;
     }
-    if ((ax == 0x1600 || ax == 0x160A) && vm_cur && vm_cur->id != 1) {
-        /* a DOS VM runs under Windows 98 (4.10, enhanced mode), as its
-         * programs see in a Windows 98 DOS box: setup programs then
-         * write their Windows shortcuts. VM 1 (the desktop's, or a program
-         * that runs without it) answers as plain DOS. */
-        if (ax == 0x1600)
-            SET16(r->eax, 0x0A04);
-        else {
-            SET16(r->eax, 0);
-            SET16(r->ebx, 0x040A);
-            SET16(r->ecx, 3);
-        }
+    /* VM 1 (the desktop's, or a program that runs without it) answers as
+     * plain DOS */
+    if (vm_cur && vm_cur->id != 1 && vm_win_version(r)) {
         v86_iret(r);
         return 1;
     }

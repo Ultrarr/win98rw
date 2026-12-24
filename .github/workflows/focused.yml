@@ -9,11 +9,14 @@ on:
         required: true
         options:
           - kernel
+          - vxd
           - dpmi
           - kernel32
           - gdi32
           - user32
           - user32-edit
+          - apis
+          - dlls
           - dosloop
           - exit
           - start

@@ -3,7 +3,7 @@
  * topmost ones, which one becomes active; ways to show a window; a new
  * parent; what is off while WM_SETREDRAW is. The checksums are of what
  * Windows 98 SE gave (docs/testing/win32.md#the-states-of-a-window).
- * WNDSTATE.EXE (STATES_MAIN) is only this, for Windows 98 too; it prints
+ * WNDSTATE.EXE (ALONE) is only this, for Windows 98 too; it prints
  * every text. */
 #include "guitest.h"
 
@@ -30,7 +30,7 @@ static void is(void)
 {
     for (const char *s = out; *s; s++)
         sum = (sum << 5) + sum + (BYTE)*s;
-#ifdef STATES_MAIN
+#ifdef ALONE
     note(out);
 #endif
     out[0] = 0;
@@ -40,7 +40,7 @@ static void check(const char *name, DWORD want)
 {
     char t[80];
     wsprintfA(t, "%s: checksum %lX", name, sum);
-#ifdef STATES_MAIN
+#ifdef ALONE
     (void)want;
     note(t);
 #else
@@ -325,7 +325,7 @@ void test_states(void)
         fail(CHECK, "states of windows");
 }
 
-#ifdef STATES_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

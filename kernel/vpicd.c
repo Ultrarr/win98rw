@@ -648,28 +648,23 @@ static void trace_status(const char *what, const struct virq *q, u32 s)
         kprintf("vpicd: %s of IRQ %u -> %x\n", what, irq_of(q), s);
 }
 
-static void s_complete_status(struct sregs *f)
+static void get_status(struct sregs *f, u32 bits, const char *what)
 {
     vpicd_sync_sys();
     struct virq *q = h_arg(f);
     struct vm *v = vm_arg(f);
     if (q && v) {
-        f->ecx = status(q, irq_of(q), v);
+        f->ecx = status(q, irq_of(q), v) & bits;
         f->eflags &= ~EFL_CF;
-        trace_status("Get_Complete_Status", q, f->ecx);
+        trace_status(what, q, f->ecx);
     }
 }
 
+static void s_complete_status(struct sregs *f) { get_status(f, ~0u, "Get_Complete_Status"); }
+
 static void s_get_status(struct sregs *f)
 {
-    vpicd_sync_sys();
-    struct virq *q = h_arg(f);
-    struct vm *v = vm_arg(f);
-    if (q && v) {
-        f->ecx = status(q, irq_of(q), v) & (STAT_IRET_PENDING | STAT_IN_SERVICE | STAT_VIRT_MASK | STAT_VIRT_REQ | STAT_VIRT_DEV_REQ);
-        f->eflags &= ~EFL_CF;
-        trace_status("Get_Status", q, f->ecx);
-    }
+    get_status(f, STAT_IRET_PENDING | STAT_IN_SERVICE | STAT_VIRT_MASK | STAT_VIRT_REQ | STAT_VIRT_DEV_REQ, "Get_Status");
 }
 
 static void s_test_phys(struct sregs *f)
@@ -830,7 +825,6 @@ static void s_virt_count(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-static void s_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 struct ddb vpicd_ddb = { .req_device = 3, .name = "VPICD   " };
 static u32 vpicd_tab[32];
@@ -856,13 +850,13 @@ void vpicd_services(void)
         { 0x0F, s_call_when_hw_int },
         { 0x10, s_force_owner },
         { 0x11, s_force_default },
-        { 0x12, s_ok },             /* Auto_Mask_At_Inst_Swap */
-        { 0x13, s_ok },             /* Begin_Inst_Page_Swap */
-        { 0x14, s_ok },             /* End_Inst_Page_Swap */
+        { 0x12, svc_ok },             /* Auto_Mask_At_Inst_Swap */
+        { 0x13, svc_ok },             /* Begin_Inst_Page_Swap */
+        { 0x14, svc_ok },             /* End_Inst_Page_Swap */
         { 0x15, s_virtual_eoi },
         { 0x16, s_virt_count },
-        { 0x17, s_ok },             /* Post_Sys_Critical_Init */
-        { 0x18, s_ok },             /* VM_SlavePIC_Mask_Change */
+        { 0x17, svc_ok },             /* Post_Sys_Critical_Init */
+        { 0x18, svc_ok },             /* VM_SlavePIC_Mask_Change */
     };
     VMM_BUILTIN(&vpicd_ddb, vpicd_tab, s);
 }

@@ -213,21 +213,12 @@ static u32 ipf_hooks[MAX_IPF], nipf;
 
 static void s_hook_ipf(struct sregs *f)
 {
-    SETF(f, EFL_CF, nipf == MAX_IPF);
-    if (nipf < MAX_IPF)
-        ipf_hooks[nipf++] = f->esi;
+    SETF(f, EFL_CF, !vmm_list_add(ipf_hooks, &nipf, MAX_IPF, f->esi));
 }
 
 static void s_unhook_ipf(struct sregs *f)
 {
-    for (u32 i = 0; i < nipf; i++)
-        if (ipf_hooks[i] == f->esi) {
-            for (nipf--; i < nipf; i++)
-                ipf_hooks[i] = ipf_hooks[i + 1];
-            f->eflags &= ~EFL_CF;
-            return;
-        }
-    f->eflags |= EFL_CF;
+    SETF(f, EFL_CF, !vmm_list_del(ipf_hooks, &nipf, f->esi));
 }
 
 /* A page fault at lin that the kernel's own paging did not resolve: the

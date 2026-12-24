@@ -216,18 +216,13 @@ static void give(void)
 static u32 port_in(u16 port, int size)
 {
     give();
-    return size == 2 ? inw(port) : size == 4 ? inl(port) : inb(port);
+    return in_size(port, size);
 }
 
 static void port_out(u16 port, u32 v, int size)
 {
     give();
-    if (size == 2)
-        outw(port, (u16)v);
-    else if (size == 4)
-        outl(port, v);
-    else
-        outb(port, (u8)v);
+    out_size(port, v, size);
 }
 
 /* ---------------------------------------------------------------- start */

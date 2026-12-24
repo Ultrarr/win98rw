@@ -5,14 +5,14 @@
  * them, and what a program hears and a control does while the thumb is
  * dragged or an arrow or the track is held, and every pixel of bars in
  * other colours. GUITEST compares a checksum of the records of a group with the one
- * of Windows 98 SE. SCROLBAR.EXE (SCROLBAR_MAIN) is only this, for Windows 98
+ * of Windows 98 SE. SCROLBAR.EXE (ALONE) is only this, for Windows 98
  * too, where GUITEST does not load, and prints the records:
  *   <V or H> <thickness>x<length> <range> <page> <position>: <arrow> <thumb> <states> <pixels along the bar> <codes by place>
  * docs/cleanroom/scroll-bars.md has the rules. */
 #define WINVER 0x0400                   /* the NONCLIENTMETRICS of Windows 98 */
 #include "guitest.h"
 #include <commctrl.h>
-#ifdef SCROLBAR_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 284
@@ -750,6 +750,6 @@ void test_scrolbar(void)
     pump();
 }
 
-#ifdef SCROLBAR_MAIN
+#ifdef ALONE
 RECORDS_MAIN("SCROLBAR", test_scrolbar)
 #endif

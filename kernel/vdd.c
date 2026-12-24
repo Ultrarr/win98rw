@@ -26,8 +26,6 @@ enum {
 
 static u32 mini[NMINI];             /* the mini-VDD's routines, 0 = none */
 static int mini_seen;               /* the table was handed out */
-static u32 virt_ports[16], nvirt;
-static u32 extra_sel[8], nextra;
 static u32 chip_id, video_bytes;
 static int registering;
 int vdd_registering(void) { return registering; }
@@ -93,8 +91,6 @@ static void s_virtual_port(struct sregs *f)
 {
     if (vmm_trace)
         kprintf("vdd: Register_Virtual_Port edx=%x eax=%x\n", f->edx, f->eax);
-    if (nvirt < 16)
-        virt_ports[nvirt++] = f->edx;
     f->eflags &= ~EFL_CF;
 }
 
@@ -167,13 +163,6 @@ static void s_special_ids(struct sregs *f)
 {
     f->esi = 0xFFFF0001u;           /* pseudo handles: never a real VM */
     f->edi = 0xFFFF0002u;
-    f->eflags &= ~EFL_CF;
-}
-
-static void s_extra_sel(struct sregs *f)
-{
-    if (nextra < 8)
-        extra_sel[nextra++] = f->eax;
     f->eflags &= ~EFL_CF;
 }
 
@@ -262,21 +251,14 @@ static void s_get_displayinfo(struct sregs *f)
 static void s_physical_io(struct sregs *f)
 {
     u16 port = (u16)f->edx;
-    int out = (f->ecx & 4) != 0, word = (f->ecx & 0x08) != 0, dword = (f->ecx & 0x10) != 0;
-    if (out) {
-        if (dword) __asm__ volatile("outl %0,%1" :: "a"(f->eax), "Nd"(port));
-        else if (word) __asm__ volatile("outw %w0,%1" :: "a"(f->eax), "Nd"(port));
-        else outb(port, (u8)f->eax);
-    } else {
-        u32 v;
-        if (dword) { __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(port)); f->eax = v; }
-        else if (word) { u16 w; __asm__ volatile("inw %1,%w0" : "=a"(w) : "Nd"(port)); f->eax = (f->eax & 0xFFFF0000u) | w; }
-        else f->eax = (f->eax & 0xFFFFFF00u) | inb(port);
-    }
+    int size = f->ecx & 0x10 ? 4 : f->ecx & 8 ? 2 : 1;
+    if (f->ecx & 4)
+        out_size(port, f->eax, size);
+    else
+        set_acc(&f->eax, size, in_size(port, size));
     f->eflags &= ~EFL_CF;
 }
 
-static void s_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 /* ---------------------------------------------------------------- PM API */
 
@@ -296,8 +278,7 @@ static u32 plane_area(struct regs *r)
     drv.plane_off = drv.plane_bytes = 0;
     if (r->edx == 0xFFFFFFFFu || !mini[MV_GET_VDD_BANK])
         return screen;
-    struct cregs c;
-    memset(&c, 0, sizeof c);
+    struct cregs c = { 0 };
     c.ecx = screen;
     c.edx = screen;
     c.ebp = (u32)&r->edi;
@@ -319,16 +300,11 @@ static u32 plane_area(struct regs *r)
 void vdd_pm_api(struct regs *r)
 {
     u32 fn = r->eax;
-    struct cregs c;
-    memset(&c, 0, sizeof c);
+    struct cregs c = { 0 };
     if (vmm_trace)
         kprintf("vdd: PM API %x ebx=%x ecx=%x edx=%x\n", fn, r->ebx, r->ecx, r->edx);
-    if (!(r->eflags & EFL_VM)) {    /* Client_ES..GS hold the selectors */
-        r->v86_es = r->es & 0xFFFF;
-        r->v86_ds = r->ds & 0xFFFF;
-        r->v86_fs = r->fs & 0xFFFF;
-        r->v86_gs = r->gs & 0xFFFF;
-    }
+    if (!(r->eflags & EFL_VM))      /* Client_ES..GS hold the selectors */
+        pm_sels_to_v86(r);
     switch (fn) {
     case 0x80:                      /* VDD_DRIVER_REGISTER */
         drv.screen_bytes = r->ecx;
@@ -428,16 +404,16 @@ void vdd_services(void)
 {
     static const struct builtin_svc s[] = {
         { 0x00, svc_version_4 },
-        { 0x01, s_ok }, { 0x03, s_ok }, { 0x04, s_ok }, { 0x06, s_ok },
+        { 0x01, svc_ok }, { 0x03, svc_ok }, { 0x04, svc_ok }, { 0x06, svc_ok },
         { 0x0E, s_mini_table },
         { 0x0F, s_virtual_port },
         { 0x10, s_vm_info },
         { 0x11, s_special_ids },
-        { 0x12, s_extra_sel },
+        { 0x12, svc_ok },           /* a selector of the driver's: EAX */
         { 0x13, s_takeover_port },
         { 0x14, s_get_displayinfo },
         { 0x15, s_physical_io },
-        { 0x16, s_ok },
+        { 0x16, svc_ok },
     };
     VMM_BUILTIN(&vdd_ddb, vdd_tab, s);
     vdd_handler = vmm_thunk(0x0AFFFE, vdd_handler_run);
@@ -455,8 +431,7 @@ void vdd_report(void)
         if (mini[i])
             n++;
     kprintf("vdd: mini-VDD registered %u of %u functions\n", n, NMINI);
-    struct cregs c;
-    memset(&c, 0, sizeof c);
+    struct cregs c = { 0 };
     if (mini_call(MV_GET_CHIP_ID, &c, 0)) {
         chip_id = c.eax;
         kprintf("vdd: chip id %x\n", c.eax);
@@ -519,7 +494,7 @@ static void vbank_reset(void)
  * 32-bit code at ES:DI switch to bank EAX */
 static int vflat_banked(struct regs *r, u32 bytes, u32 win, u32 phys)
 {
-    u32 pages = (bytes + 4095) >> 12, len = (u16)r->ecx;
+    u32 pages = PAGES(bytes), len = (u16)r->ecx;
     u32 src = dpmi_sel_base((u16)r->es) + (dpmi_ss_big((u16)r->es) ? r->edi : (u16)r->edi);
     if (!pages || bytes > 0x1000000 || !win || (win & 4095) || win > 0x10000 || (win & (win - 1)) || (phys & 4095) ||
         !len || len > VBANK_CODE || mm_lin2phys(src) == 0xFFFFFFFFu || mm_lin2phys(src + len - 1) == 0xFFFFFFFFu)

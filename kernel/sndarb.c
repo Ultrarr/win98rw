@@ -95,19 +95,13 @@ u32 sndarb_in(u16 port, int size)
 {
     if (!may(port))
         return size == 1 ? 0xFF : size == 2 ? 0xFFFF : 0xFFFFFFFFu;
-    return size == 1 ? inb(port) : size == 2 ? inw(port) : inl(port);
+    return in_size(port, size);
 }
 
 static void sndarb_out(u16 port, u32 val, int size)
 {
-    if (!may(port))
-        return;
-    if (size == 1)
-        outb(port, (u8)val);
-    else if (size == 2)
-        outw(port, (u16)val);
-    else
-        outl(port, val);
+    if (may(port))
+        out_size(port, val, size);
 }
 
 static void add_range(u32 base, u32 n)

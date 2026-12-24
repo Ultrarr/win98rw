@@ -35,6 +35,22 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * background request of the disk ends. */
 enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT, CT_IOWAIT };
 
+/* The VM that runs is the Win32 programs', with their host */
+static int programs_run(void) { return !DOSHOST && H->active && vm_cur == dpmi_vm; }
+
+/* r is a client's own code, not inside a call to DOS or the BIOS */
+static int in_client(const struct regs *r) { return !H->depth && !(r->eflags & EFL_VM) && (r->cs & 3) == 3; }
+
+/* r is a Win32 thread's own code with interrupts on: threads may be switched there */
+static int thread_open(const struct regs *r) { return programs_run() && in_client(r) && (r->eflags & EFL_IF); }
+
+/* r is just behind the vendor API's INT, at the stub's RETF, with where
+ * that returns to on its flat stack */
+static int in_vendor_stub(const struct regs *r)
+{
+    return is_host32(r->cs) && r->eip == STUB_VENDOR + 2 && !sel_base((u16)r->ss) && prog_ok(r->esp, 8, 0);
+}
+
 void ct_reset(void)
 {
     vm_fpu_detach();
@@ -44,6 +60,9 @@ void ct_reset(void)
     H->ct_cur = 0;
     H->ct_top = 1;
     H->ct_idle = 0;
+    H->exc_eip = H->exc_spare = 0;  /* no exception, no page open */
+    H->open_len = 0;
+    H->exc_spare_ct = -1;
     sched_hint.alone = 0;
 }
 
@@ -422,7 +441,7 @@ void dpmi_wake_all(void)
  * can (the caller then waits as before, or gives the whole VM up). */
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth)
+    if (!programs_run() || H->depth)
         return 0;
     struct ct *t = &H->cts[H->ct_cur];
     int n = ct_next_wait(NO_DUE);
@@ -442,7 +461,7 @@ int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
  * 0 there is none, -1 the running one is in a system DLL: later. */
 int dpmi_io_wake(struct regs *r)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm)
+    if (!programs_run())
         return 0;
     int best = -1;
     u32 bp = H->cts[H->ct_cur].prio;
@@ -454,7 +473,7 @@ int dpmi_io_wake(struct regs *r)
         }
     if (best < 0)
         return 0;
-    if (H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !(r->eflags & EFL_IF) || !ct_open(r->eip))
+    if (!in_client(r) || !(r->eflags & EFL_IF) || !ct_open(r->eip))
         return -1;
     H->cts[best].state = CT_RUN;
     ct_switch(r, (u32)best);
@@ -541,8 +560,7 @@ static int ct_just_called(const struct regs *r)
 int dpmi_fault_may_wait(const struct regs *r, uptr at, u8 *called)
 {
     *called = 0;
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF))
+    if (!thread_open(r))
         return 0;
     if (ct_open(r->eip))
         return 1;
@@ -579,7 +597,7 @@ static int exc_push(struct regs *r, u32 vec);
 
 static void watchdog(struct regs *r)
 {
-    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || r->eip < SHARED_LIN_BASE || H->depth || ct_open(r->eip)) {
+    if (!in_client(r) || r->eip < SHARED_LIN_BASE || ct_open(r->eip)) {
         wd_ct = 0xFFFFFFFFu;        /* in the program's code, DOS or the kernel */
         sched_hint.stuck = 0;
         return;
@@ -609,8 +627,6 @@ static void watchdog(struct regs *r)
     }
 }
 
-static int user_range(uptr lin, u32 n);
-
 #ifdef OPEN_STEP
 /* H08b, a diagnostic build: each address of the open code (325h) where
  * another thread took over, once, to the debug port. */
@@ -628,8 +644,7 @@ static void open_trace(u32 eip, const char *how)
  * takes the CPU away as the timer does, at every instruction. */
 int dpmi_open_step(struct regs *r)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        r->eip - H->open_lin >= H->open_len || !ct_open(r->eip))
+    if (!programs_run() || !in_client(r) || r->eip - H->open_lin >= H->open_len || !ct_open(r->eip))
         return 0;
     int n = ct_next_wait(NO_DUE);
     if (n >= 0) {
@@ -771,6 +786,14 @@ static int after_call(u32 at)
     return 0;
 }
 
+/* t is ready, or would be if ct_ready looked (which wakes it) */
+static int ct_would_run(const struct ct *t, u32 now)
+{
+    return t->state == CT_RUN || (t->state == CT_IOWAIT && t->io_gen != kio_gen) ||
+           (t->state == CT_WAIT && ((t->wake_ms != NO_DUE && (int)(now - t->wake_ms) >= 0) ||
+                                    (t->wake_input && t->wake_irqs != irq_events)));
+}
+
 /* whether a thread would run now if the current one could be switched */
 static int ct_wanted(u32 now)
 {
@@ -780,9 +803,7 @@ static int ct_wanted(u32 now)
     for (u32 i = 0; i < H->ct_top; i++) {
         const struct ct *t = &H->cts[i];
         if (i != H->ct_cur && (t->prio >= cp || now - t->ran_ms >= CT_STARVED) &&
-            (t->state == CT_RUN || (t->state == CT_IOWAIT && t->io_gen != kio_gen) ||
-             (t->state == CT_WAIT && ((t->wake_ms != NO_DUE && (int)(now - t->wake_ms) >= 0) ||
-                                      (t->wake_input && t->wake_irqs != irq_events)))))
+            ct_would_run(t, now))
             return 1;
     }
     return 0;
@@ -808,10 +829,8 @@ static void ret_arm(const struct regs *r, u32 now)
         return;
     ret_set = n;
     __asm__ volatile("mov %0, %%dr6" :: "r"(0));      /* no old step in it (dpmi_ret_trap) */
-    __asm__ volatile("mov %0, %%dr0" :: "r"(at[0]));
-    if (n > 1) __asm__ volatile("mov %0, %%dr1" :: "r"(at[1]));
-    if (n > 2) __asm__ volatile("mov %0, %%dr2" :: "r"(at[2]));
-    if (n > 3) __asm__ volatile("mov %0, %%dr3" :: "r"(at[3]));
+    for (u32 i = 0; i < n; i++)
+        dr_set(i, at[i]);
     __asm__ volatile("mov %0, %%dr7" :: "r"(0x55u & ((1u << n * 2) - 1)));  /* L0-L3, execute */
 }
 
@@ -830,8 +849,7 @@ int dpmi_ret_trap(struct regs *r)
     __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0xFu));
     if (d6 & 0x4000)
         return 0;                   /* BS: the program steps too, and sees the step */
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF) || !ct_open(r->eip))
+    if (!thread_open(r) || !ct_open(r->eip))
         return 1;
     int n = ct_turn(vtd_ms_seen());
     if (n >= 0)
@@ -844,8 +862,7 @@ int dpmi_ret_trap(struct regs *r)
  * note it. */
 static void ct_trap_over(struct regs *r)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF))
+    if (!thread_open(r))
         return;
     u32 now = vtd_ms_seen();
     if (now - H->ct_since < CT_QUANTUM)
@@ -863,10 +880,9 @@ static void ct_trap_over(struct regs *r)
  * hint page says that it owes the others a turn (327h). */
 void dpmi_preempt(struct regs *r, u32 now)
 {
-    if (!DOSHOST && H->active && vm_cur == dpmi_vm)
+    if (programs_run())
         watchdog(r);
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF))
+    if (!thread_open(r))
         return;
     u32 eip = r->eip;
     /* Just back from the vendor API, at its RETF: the timer's interrupt,
@@ -874,8 +890,7 @@ void dpmi_preempt(struct regs *r, u32 now)
      * kernel in a loop (Need for Speed II reads DirectInput while it waits
      * for its timer thread) is mostly found here, so where the RETF
      * returns to counts. */
-    if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && eip == STUB_VENDOR + 2 && !sel_base((u16)r->ss) &&
-        user_range(r->esp, 8))
+    if (in_vendor_stub(r))
         eip = *(u32 *)r->esp;
 #ifdef WAIT_PC_TRACE
     /* H08a, QEMU only. Observe a runnable peer in another address
@@ -914,16 +929,12 @@ void dpmi_preempt(struct regs *r, u32 now)
 void dpmi_kernel_tick(void)
 {
     u32 now = vtd_ms_seen();
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || sched_hint.turn == H->ct_cur + 1 || !ct_owes(now))
+    if (!programs_run() || H->depth || sched_hint.turn == H->ct_cur + 1 || !ct_owes(now))
         return;
     /* only if somebody would take it: a drawing call in parts stops and
      * begins again for it, and the disk is a turn further by then */
     for (u32 i = 0; i < H->ct_top; i++) {
-        const struct ct *t = &H->cts[i];
-        if (i != H->ct_cur &&
-            (t->state == CT_RUN || (t->state == CT_IOWAIT && t->io_gen != kio_gen) ||
-             (t->state == CT_WAIT && ((t->wake_ms != NO_DUE && (int)(now - t->wake_ms) >= 0) ||
-                                      (t->wake_input && t->wake_irqs != irq_events))))) {
+        if (i != H->ct_cur && ct_would_run(&H->cts[i], now)) {
             sched_hint.turn = H->ct_cur + 1;
             return;
         }
@@ -933,7 +944,7 @@ void dpmi_kernel_tick(void)
 /* cpu.c: a page was read where nobody could be switched (cold.c) */
 void dpmi_cold_fault(const struct regs *r, uptr at)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || r->eip < SHARED_LIN_BASE)
+    if (!programs_run() || H->depth || r->eip < SHARED_LIN_BASE)
         return;
     const struct ct *t = &H->cts[H->ct_cur];
     uptr key = sel_base(t->fs) + W98RW_TEB_COLD;
@@ -967,26 +978,22 @@ struct exc_block {
 };
 #define EXC_FLAGS (EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | EFL_TF | 0x400 | EFL_OF | EFL_AC)
 
-static int user_writable(uptr lin, u32 n);
-
-/* lin..lin+n is mapped program memory (the boot stack is in the shared arena) */
-static int user_range(uptr lin, u32 n)
+/* the general registers, where the thread is, and its selectors */
+static void exc_save(struct exc_block *b, const struct regs *r)
 {
-    if (lin < CLIENT_LIN_BASE || lin + n < lin || lin + n > 0xC0000000u)
-        return 0;
-    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
-        if (!mm_user_access(p, 0))
-            return 0;
-    return 1;
+    b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
+    b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
+    b->eip = r->eip; b->eflags = r->eflags;
+    b->cs = r->cs; b->ss = r->ss; b->ds = r->ds; b->es = r->es; b->fs = r->fs; b->gs = r->gs;
 }
 
-/* the mapped range (user_range) can be written by the program */
-static int user_writable(uptr lin, u32 n)
+/* back: what a program may set, all but the selectors */
+static void exc_load(struct regs *r, const struct exc_block *b)
 {
-    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
-        if (!mm_user_access(p, 1))
-            return 0;
-    return 1;
+    r->eax = b->eax; r->ebx = b->ebx; r->ecx = b->ecx; r->edx = b->edx;
+    r->esi = b->esi; r->edi = b->edi; r->ebp = b->ebp; r->esp = b->esp;
+    r->eip = b->eip;
+    r->eflags = (r->eflags & ~EXC_FLAGS) | (b->eflags & EXC_FLAGS) | EFL_IF;
 }
 
 #define EXC_NO_STACK 0x100u         /* in vec: delivered on the spare stack */
@@ -1028,7 +1035,7 @@ static u8 by_kernel;                /* dpmi_kernel_fault: going back to r does n
 static u32 flat_esp(void)
 {
     u32 teb = H->cts[H->ct_cur].fs ? sel_base(H->cts[H->ct_cur].fs) : 0;
-    if (!teb || !user_range(teb + W98RW_TEB_FLAT_ESP, 4) || !user_writable(teb + W98RW_TEB_FLAT_ESP, 4))
+    if (!teb || !prog_ok(teb + W98RW_TEB_FLAT_ESP, 4, 1))
         return 0;
     u32 sp = peek32(teb + W98RW_TEB_FLAT_ESP);
     return sp & 3 ? 0 : sp;
@@ -1037,7 +1044,7 @@ static u32 flat_esp(void)
 /* exception vec (or EXC_KILL) for the current thread, at r */
 static int exc_push(struct regs *r, u32 vec)
 {
-    if (!H->exc_eip || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !H->cl.bits32 ||
+    if (!H->exc_eip || !in_client(r) || !H->cl.bits32 ||
         sel_base(H->exc_ds))
         return 0;
     u32 top = r->esp;
@@ -1048,10 +1055,9 @@ static int exc_push(struct regs *r, u32 vec)
             return 0;
     }
     u32 sp = (top - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
-    if (!user_range(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM) ||
-        !user_writable(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM)) {
+    if (!prog_ok(sp - EXC_ROOM, sizeof(struct exc_block) + 8 + EXC_ROOM, 1)) {
         sp = (H->exc_spare - sizeof(struct exc_block) - 8) & ~3u;
-        if (!H->exc_spare || spare_busy(r) || !user_range(sp, sizeof(struct exc_block) + 8))
+        if (!H->exc_spare || spare_busy(r) || !prog_ok(sp, sizeof(struct exc_block) + 8, 0))
             return 0;               /* nowhere to deliver: the whole client ends */
         H->exc_spare_ct = (int)H->ct_cur;
         flag = EXC_NO_STACK;
@@ -1060,10 +1066,7 @@ static int exc_push(struct regs *r, u32 vec)
     if (vec == 14 && !(r->err & 1))
         flag |= fmap_page_error(fault_addr) & ~(by_kernel ? W98RW_EXC_DISC : 0);
     b->vec = vec | flag; b->err = vec == EXC_KILL ? 0 : r->err; b->cr2 = vec == 14 ? fault_addr : 0;
-    b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
-    b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
-    b->eip = r->eip; b->eflags = r->eflags;
-    b->cs = r->cs; b->ss = r->ss; b->ds = r->ds; b->es = r->es; b->fs = r->fs; b->gs = r->gs;
+    exc_save(b, r);
     ((u32 *)sp)[0] = 0;
     ((u32 *)sp)[1] = (u32)b;
     r->esp = sp;

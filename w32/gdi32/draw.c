@@ -869,13 +869,7 @@ static void pattern_palette(struct dc *d, struct surf *p, const struct brush_dib
     int n = imin(p->npal, (int)((const u8 *)(b->data + b->hdr) - (const u8 *)entry) / 2);
     for (int i = 0; i < n; i++) {
         int k = entry[i];
-        RGBQUAD q = { 0, 0, 0, 0 };
-        if (g && k < (int)g->n) {
-            q.rgbRed = g->e[k].peRed;
-            q.rgbGreen = g->e[k].peGreen;
-            q.rgbBlue = g->e[k].peBlue;
-        }
-        p->pal[i] = q;
+        p->pal[i] = g && k < (int)g->n ? pe_quad(g->e[k]) : (RGBQUAD){ 0 };
     }
     surf_colors(p);
 }

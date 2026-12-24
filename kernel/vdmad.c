@@ -229,6 +229,9 @@ void vdmad_init(void)
 #define VDS_MAX  0x1FE00u          /* the largest buffer VDS reports (SE) */
 static u32 buf_phys, buf_user;      /* the DMA buffer below 16 MiB */
 
+static void ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
+
+/* the channel, and CF clear; or -1 and CF set */
 static int ch_of_h(struct sregs *f, u32 h)
 {
     if (h < (u32)vch || h >= (u32)(vch + 8) || (h - (u32)vch) % sizeof vch[0] || !((struct vch *)h)->on) {
@@ -236,13 +239,13 @@ static int ch_of_h(struct sregs *f, u32 h)
         f->eflags |= EFL_CF;
         return -1;
     }
+    ok(f);
     return (int)((struct vch *)h - vch);
 }
 
 /* the DMA handle is in EAX, but for VDMAD_Phys_Unmask_Channel in EDX */
 static int ch_of(struct sregs *f) { return ch_of_h(f, f->eax); }
 
-static void ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 static void fail(struct sregs *f, u32 err) { f->eax = (f->eax & ~0xFFu) | err; f->eflags |= EFL_CF; }
 
 static void s_version(struct sregs *f)
@@ -278,7 +281,6 @@ static void s_unvirtualize(struct sregs *f)
     vch[ch].on = 0;
     nvirt--;
     vdmad_trap(vm_cur->id != 1);
-    ok(f);
 }
 
 static void s_get_region(struct sregs *f)
@@ -286,11 +288,10 @@ static void s_get_region(struct sregs *f)
     int ch = ch_of(f);
     if (ch < 0)
         return;
-    f->ebx = (f->ebx & ~0xFFFFu) | vch[ch].buf_id | (u32)vch[ch].locked << 8;
+    SET16(f->ebx, vch[ch].buf_id | (u32)vch[ch].locked << 8);
     f->esi = vch[ch].lin;
     f->ecx = vch[ch].size;
     f->edx = vch[ch].phys;
-    ok(f);
 }
 
 static void s_set_region(struct sregs *f)
@@ -303,7 +304,6 @@ static void s_set_region(struct sregs *f)
     vch[ch].lin = f->esi;
     vch[ch].size = f->ecx;
     vch[ch].phys = f->edx;
-    ok(f);
 }
 
 static u32 unit(int ch) { return ch < 4 ? 1 : 2; }
@@ -317,8 +317,7 @@ static void s_get_virt_state(struct sregs *f)
     f->esi = (v ? vmm_high_linear(v) : 0) + vm_lin(ch);
     f->ecx = ((u32)count[ch] + 1) * unit(ch);
     u8 st = (vmasked >> ch & 1) ? 1 : 0;
-    f->edx = (f->edx & ~0xFFFFu) | (mode[ch] & 0xFC) | st | (ch >= 4 ? 0x4000u : 0);
-    ok(f);
+    SET16(f->edx, (mode[ch] & 0xFC) | st | (ch >= 4 ? 0x4000u : 0));
 }
 
 static void set_virt_addr(struct vm *v, int ch, u32 lin)
@@ -344,7 +343,6 @@ static void s_set_virt_state(struct sregs *f)
     count[ch] = (u16)(f->ecx / unit(ch) - 1);
     mode[ch] = (u8)((f->edx & 0xFC) | (ch & 3));
     vmasked = (f->edx & 1) ? vmasked | (u8)(1u << ch) : vmasked & (u8)~(1u << ch);
-    ok(f);
 }
 
 /* Program the controller: address and count from the region, and mode. */
@@ -368,43 +366,34 @@ static void s_set_phys_state(struct sregs *f)
         ff[c] = 0;
     }
     outb(c ? 0xD6 : 0x0B, (u8)((f->edx & 0xFC) | (ch & 3)));
-    ok(f);
 }
 
 static void s_mask(struct sregs *f)
 {
     int ch = ch_of(f);
-    if (ch >= 0) {
+    if (ch >= 0)
         vmasked |= (u8)(1u << ch);
-        ok(f);
-    }
 }
 
 static void s_unmask(struct sregs *f)
 {
     int ch = ch_of(f);
-    if (ch >= 0) {
+    if (ch >= 0)
         vmasked &= (u8)~(1u << ch);
-        ok(f);
-    }
 }
 
 static void s_phys_mask(struct sregs *f)
 {
     int ch = ch_of(f);
-    if (ch >= 0) {
+    if (ch >= 0)
         hw_mask(ch, 1);
-        ok(f);
-    }
 }
 
 static void s_phys_unmask(struct sregs *f)
 {
     int ch = ch_of_h(f, f->edx);
-    if (ch >= 0) {
+    if (ch >= 0)
         hw_mask(ch, 0);
-        ok(f);
-    }
 }
 
 /* What a VM's own programming would have done. */
@@ -415,7 +404,6 @@ static void s_default(struct sregs *f)
         return;
     outb(ch < 4 ? 0x0B : 0xD6, (u8)((mode[ch] & 0xFC) | (ch & 3)));
     hw_mask(ch, vmasked >> ch & 1);
-    ok(f);
 }
 
 /* Physical address of a linear range, if it is contiguous below 16 MiB
@@ -592,7 +580,6 @@ static void s_phys_count(struct sregs *f)
     /* Get_Phys_Count exposes the controller's zero-based count. The
      * VxD adds one and converts words to bytes on a 16-bit channel. */
     f->ecx = n;
-    ok(f);
 }
 
 static void s_phys_status(struct sregs *f)
@@ -604,41 +591,32 @@ static void s_phys_status(struct sregs *f)
 static void s_get_virt_count(struct sregs *f)
 {
     int ch = ch_of(f);
-    if (ch >= 0) {
+    if (ch >= 0)
         f->ecx = ((u32)count[ch] + 1) * unit(ch);
-        ok(f);
-    }
 }
 
 static void s_set_virt_count(struct sregs *f)
 {
     int ch = ch_of(f);
-    if (ch >= 0) {
+    if (ch >= 0)
         count[ch] = (u16)(f->ecx / unit(ch) - 1);
-        ok(f);
-    }
 }
 
 static void s_get_virt_addr(struct sregs *f)
 {
     int ch = ch_of(f);
     struct vm *v = vmm_vm_of(f->ebx);
-    if (ch >= 0) {
+    if (ch >= 0)
         f->edx = (v ? vmm_high_linear(v) : 0) + vm_lin(ch);
-        ok(f);
-    }
 }
 
 static void s_set_virt_addr(struct sregs *f)
 {
     int ch = ch_of(f);
-    if (ch >= 0) {
+    if (ch >= 0)
         set_virt_addr(vmm_vm_of(f->ebx), ch, f->edx);
-        ok(f);
-    }
 }
 
-static void s_ok(struct sregs *f) { ok(f); }
 
 struct ddb vdmad_ddb = { .req_device = 4, .name = "VDMAD   " };
 static u32 vdmad_tab[40];
@@ -656,27 +634,27 @@ void vdmad_services(void)
         { 0x07, s_mask },
         { 0x08, s_unmask },
         { 0x09, s_lock },
-        { 0x0A, s_ok },             /* Unlock_DMA_Region: memory stays locked */
+        { 0x0A, svc_ok },             /* Unlock_DMA_Region: memory stays locked */
         { 0x0B, s_scatter_lock },
-        { 0x0C, s_ok },             /* Scatter_Unlock: likewise */
-        { 0x0D, s_ok },             /* Reserve_Buffer_Space */
+        { 0x0C, svc_ok },             /* Scatter_Unlock: likewise */
+        { 0x0D, svc_ok },             /* Reserve_Buffer_Space */
         { 0x0E, s_request_buffer },
         { 0x0F, s_release_buffer },
         { 0x10, s_copy_to },
         { 0x11, s_copy_from },
         { 0x12, s_default },
-        { 0x13, s_ok },             /* Disable_Translation */
-        { 0x14, s_ok },             /* Enable_Translation */
+        { 0x13, svc_ok },             /* Disable_Translation */
+        { 0x14, svc_ok },             /* Enable_Translation */
         { 0x15, s_get_eisa },
         { 0x16, s_set_eisa },
-        { 0x17, s_ok },             /* Unlock_DMA_Region_No_Dirty */
+        { 0x17, svc_ok },             /* Unlock_DMA_Region_No_Dirty */
         { 0x18, s_phys_mask },
         { 0x19, s_phys_unmask },
         { 0x1A, s_unvirtualize },
         { 0x1C, s_phys_count },
         { 0x1D, s_phys_status },
         { 0x1E, s_max_phys },
-        { 0x1F, s_ok },             /* Set_Channel_Callbacks */
+        { 0x1F, svc_ok },             /* Set_Channel_Callbacks */
         { 0x20, s_get_virt_count },
         { 0x21, s_set_virt_count },
         { 0x22, s_get_virt_addr },
@@ -716,11 +694,11 @@ int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
     struct sregs f = { 0 };
     switch (fn) {
     case 0x02:                      /* Get Version */
-        r->eax = (r->eax & 0xFFFF0000u) | 0x0100;
-        r->ebx = (r->ebx & 0xFFFF0000u) | 3;        /* product and revision as on */
-        r->ecx = (r->ecx & 0xFFFF0000u) | 0x0200;   /* Windows 98 SE */
-        r->esi = (r->esi & 0xFFFF0000u) | (VDS_MAX >> 16);
-        r->edi = (r->edi & 0xFFFF0000u) | (VDS_MAX & 0xFFFF);
+        SET16(r->eax, 0x0100);
+        SET16(r->ebx, 3);        /* product and revision as on */
+        SET16(r->ecx, 0x0200);   /* Windows 98 SE */
+        SET16(r->esi, VDS_MAX >> 16);
+        SET16(r->edi, VDS_MAX);
         r->edx = (r->edx & 0xFFFF0000u);
         break;
     case 0x03: {                    /* Lock DMA Region */
@@ -778,7 +756,7 @@ int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
             }
             if (ptes) {             /* page table entries, offset in BX */
                 if (!done)
-                    r->ebx = (r->ebx & 0xFFFF0000u) | ((lin + done) & 0xFFF);
+                    SET16(r->ebx, (lin + done) & 0xFFF);
                 if (used < avail)
                     e[used] = (p & ~0xFFFu) | 1;
                 used++;

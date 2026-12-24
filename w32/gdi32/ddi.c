@@ -709,10 +709,8 @@ static void set_dd_palette(int first, int n, const PALETTEENTRY *e, int dac_only
             dac_load(first, n, &screen_pal[first]);
         return;
     }
-    for (int i = 0; i < n; i++) {
-        q[i].rgbRed = e[i].peRed; q[i].rgbGreen = e[i].peGreen; q[i].rgbBlue = e[i].peBlue;
-        q[i].rgbReserved = 0;
-    }
+    for (int i = 0; i < n; i++)
+        q[i] = pe_quad(e[i]);
     pal_claim(1);
     if (dac_only || (dd_owned && !dd_follow))
         dac_load(first, n, q);

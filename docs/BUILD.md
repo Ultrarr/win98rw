@@ -39,7 +39,7 @@ The [top-level Makefile](../Makefile) includes the rules in [mk/](../mk/).
 The `SYSTEM.DAT` and `USER.DAT` rule needs GNU Make 4.3 or later. One
 invocation of `mkreg` builds both hives when either is missing.
 GCC writes a `.d` file with the headers and included source fragments of
-each kernel and Win32 object. The object path includes the build variant,
+each kernel and Win32 object and guest test. The object path includes the build variant,
 so `DINPUT` and `DINPUT8` can compile the same sources with different flags.
 The first build still needs the generated headers declared in the rules.
 After a build, use `make -n -W w32/user32/edit.c build/USER32.DLL` to see

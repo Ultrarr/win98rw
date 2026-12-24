@@ -9,13 +9,9 @@ $(FD)/FAT16.BIN $(FD)/FAT32LBA.BIN $(FD)/FAT32CHS.BIN &: $(FD)/boot.img
 	bash scripts/freedos.sh
 
 # the master boot record of the system disk (scripts/mksystem.sh)
-$(B)/MBR.BIN: loader/mbr.asm
-	@mkdir -p $(B)
-	$(NASM) -f bin -w+all -o $@ $<
+$(eval $(call dosbin,MBR.BIN,loader/mbr.asm))
 # ... and of the setup medium (scripts/mksetup.sh)
-$(B)/SETUPMBR.BIN: loader/mbr.asm
-	@mkdir -p $(B)
-	$(NASM) -f bin -w+all -DSETUP -o $@ $<
+$(eval $(call dosbin,SETUPMBR.BIN,loader/mbr.asm,-DSETUP))
 
 # Graphics and hardware probes
 image-files: $(addprefix $(B)/,W16THAL.DLL W16AGP.DRV W16BANK.DRV W16DISP.DRV W16RECT.DRV W16MODE.DRV W16HIGH.DRV W16H555.DRV W16CRASH.DRV)

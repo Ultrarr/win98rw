@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * The lines of a multi-line EDIT control after edits: the control finds
  * only the lines around an edit again, and they have to be the ones a
- * control gets that is given the whole text. EDITTEST.EXE (EDITS_MAIN) is only
+ * control gets that is given the whole text. EDITTEST.EXE (ALONE) is only
  * this, for Windows 98 too, where GUITEST does not load. It also prints the
  * lines after each edit, to compare the two systems. */
 #include "guitest.h"
@@ -50,7 +50,7 @@ static HWND edit_of(HWND parent, DWORD style, int cx, int cy)
 
 static void print_lines(int round, HWND ed)
 {
-#ifdef EDITS_MAIN
+#ifdef ALONE
     char b[1200];
     DWORD lo, hi;
     SendMessageA(ed, EM_GETSEL, (WPARAM)&lo, (LPARAM)&hi);
@@ -136,7 +136,7 @@ static void blanks(HWND parent, int cx, int cy)
             if (at != t[i].line[k]) {
                 char why[80];
                 wsprintfA(why, "EDIT text %d: line %d at %d, not %d", i, k, at, t[i].line[k]);
-#ifdef EDITS_MAIN
+#ifdef ALONE
                 note(why);
 #else
                 fail(249, why);
@@ -197,7 +197,7 @@ static void edits(HWND parent, DWORD style, int cx, int cy)
         if (!same(got, text) || !same_lines(ed, whole_text)) {
             char why[100];
             wsprintfA(why, "EDIT %s after edit %d, style %lX", same(got, text) ? "lines" : "text", i, style);
-#ifdef EDITS_MAIN
+#ifdef ALONE
             note(why);
             print_lines(i, whole_text);
 #else
@@ -224,7 +224,7 @@ void test_edits(HWND parent)
     edits(parent, ES_AUTOHSCROLL, sz.cx * 12, sz.cy * 4 + sz.cy / 2);
 }
 
-#ifdef EDITS_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

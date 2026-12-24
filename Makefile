@@ -3,7 +3,10 @@
 # from scripts/toolchain.sh.
 
 .DEFAULT_GOAL := all
+# No implicit rules: everything is built by a rule of mk/.
+MAKEFLAGS += --no-builtin-rules
 include mk/toolchain.mk
+include mk/rules.mk
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
 

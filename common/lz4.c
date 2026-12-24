@@ -114,21 +114,29 @@ u32 lz4_pack(const u8 *s, u32 n, u8 *d, u32 cap, u32 *work)
     return put_seq(d, o, cap, s + anchor, n - anchor, 0, 0);
 }
 
+/* the rest of a length whose nibble was 15; 0: the input ends in it */
+static inline int get_len(const u8 *s, u32 n, u32 *i, u32 *len)
+{
+    u8 b;
+    do {
+        if (*i >= n)
+            return 0;
+        b = s[(*i)++];
+        *len += b;
+    } while (b == 255);
+    return 1;
+}
+
 int lz4_unpack(const u8 *s, u32 n, u8 *d, u32 out)
 {
     u32 i = 0, o = 0;
     for (;;) {
         if (i >= n)
             return -1;
-        u8 t = s[i++], b;
+        u8 t = s[i++];
         u32 lit = t >> 4;
-        if (lit == 15)
-            do {
-                if (i >= n)
-                    return -1;
-                b = s[i++];
-                lit += b;
-            } while (b == 255);
+        if (lit == 15 && !get_len(s, n, &i, &lit))
+            return -1;
         if (lit > n - i || lit > out - o)
             return -1;
         memcpy(d + o, s + i, lit);
@@ -143,13 +151,8 @@ int lz4_unpack(const u8 *s, u32 n, u8 *d, u32 out)
         if (!off || off > o)
             return -1;
         u32 m = (t & 15) + MINMATCH;
-        if ((t & 15) == 15)
-            do {
-                if (i >= n)
-                    return -1;
-                b = s[i++];
-                m += b;
-            } while (b == 255);
+        if ((t & 15) == 15 && !get_len(s, n, &i, &m))
+            return -1;
         if (m > out - o)
             return -1;
         for (u32 k = 0; k < m; k++, o++)    /* the match may overlap its own output */

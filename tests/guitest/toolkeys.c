@@ -2,12 +2,12 @@
  * The keyboard in COMCTL32's tool bar: which button a key makes hot, what
  * it presses, and what the parent is told, in every style. Every key makes
  * a record. GUITEST compares a checksum of the records of a group with the
- * one of Windows 98 SE. TOOLKEYS.EXE (TOOLKEYS_MAIN) is only this, for
+ * one of Windows 98 SE. TOOLKEYS.EXE (ALONE) is only this, for
  * Windows 98 too, where GUITEST does not load, and prints the records:
  *   <notification>, (command), [event child], =answer, hot item, pressed button */
 #include "guitest.h"
 #include <commctrl.h>
-#ifdef TOOLKEYS_MAIN
+#ifdef ALONE
 #define RECORDS_ALONE
 #endif
 #define RECORDS_CHECK 281
@@ -47,10 +47,10 @@ static LRESULT CALLBACK par_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_NOTIFY) {
         NMHDR *n = (NMHDR *)lp;
-        int c = (int)n->code;
-        if (logging && c < 0 && n->hwndFrom == ctl && c != NM_CUSTOMDRAW && c != NM_RELEASEDCAPTURE && c != NM_SETCURSOR && c != NM_NCHITTEST) {
-            P1(" <%d", -c);
-            if (n->code == TBN_HOTITEMCHANGE) {
+        UINT c = n->code;
+        if (logging && (int)c < 0 && n->hwndFrom == ctl && c != NM_CUSTOMDRAW && c != NM_RELEASEDCAPTURE && c != NM_SETCURSOR && c != NM_NCHITTEST) {
+            P1(" <%d", -(int)c);
+            if (c == TBN_HOTITEMCHANGE) {
                 NMTBHOTITEM *t = (NMTBHOTITEM *)lp;
                 P4(" %d>%d f%x", t->idOld, t->idNew, t->dwFlags, 0);
             } else if (c == NM_KEYDOWN) {
@@ -480,6 +480,6 @@ void test_toolkeys(void)
     DestroyWindow(par);
 }
 
-#ifdef TOOLKEYS_MAIN
+#ifdef ALONE
 RECORDS_MAIN("TOOLKEYS", test_toolkeys)
 #endif

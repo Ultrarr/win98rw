@@ -40,38 +40,16 @@ vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
 v14_objects := dioc vmm vmmev cpu dpmi vxdldr ios
 v14_include := queue.inc
-$(B)/VQTEST.EXE: $(v14_tools)/queue.c
-	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/QUEUEVXD.VXD: $(v14_tools)/queue.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(B)
-	$(NASM) -f elf32 -w+all -o $(B)/queue.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/queue.elf $(B)/queue.o
-	python3 tools/mkvxd.py --dynamic $(B)/queue.elf $@ QUEUEVXD
-$(B)/VQSCALE.EXE: $(v14_tools)/scale.c
-	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/SCALEVXD.VXD: $(v14_tools)/scale.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(B)
-	$(NASM) -f elf32 -w+all -o $(B)/scale.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/scale.elf $(B)/scale.o
-	python3 tools/mkvxd.py --dynamic $(B)/scale.elf $@ SCALEVXD
-$(B)/VLTEST.EXE: $(v14_tools)/life.c
-	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(B)
-	$(NASM) -f elf32 -w+all -o $(B)/life.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/life.elf $(B)/life.o
-	python3 tools/mkvxd.py --dynamic $(B)/life.elf $@ LIFEVXD
+$(eval $(call console,VQTEST,$(v14_tools)/queue.c))
+$(eval $(call vxd,QUEUEVXD.VXD,QUEUEVXD,$(v14_tools)/queue.asm,,,--dynamic))
+$(eval $(call console,VQSCALE,$(v14_tools)/scale.c))
+$(eval $(call vxd,SCALEVXD.VXD,SCALEVXD,$(v14_tools)/scale.asm,,,--dynamic))
+$(eval $(call console,VLTEST,$(v14_tools)/life.c))
+$(eval $(call vxd,LIFEVXD.VXD,LIFEVXD,$(v14_tools)/life.asm,,,--dynamic))
 # Keep the guest DDB and filename, but never replace the comparison pair.
 .PHONY: vq-residency
 vq-residency: $(B)/residency/LIFEVXD.VXD $(B)/VLTEST.EXE
-$(B)/residency/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -DLIFE_RESIDENCY -f elf32 -w+all -o $(@D)/life.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(@D)/life.elf $(@D)/life.o
-	python3 tools/mkvxd.py --dynamic $(@D)/life.elf $@ LIFEVXD
+$(eval $(call vxd,residency/LIFEVXD.VXD,LIFEVXD,$(v14_tools)/life.asm,,-DLIFE_RESIDENCY,--dynamic))
 # Explicit parent signals bracket TerminateProcess.
 .PHONY: vq-controlled
 vq-controlled: $(B)/VCTEST.EXE $(B)/EXITVXD.VXD
@@ -80,117 +58,66 @@ vq-late: $(B)/late/VCTEST.EXE $(B)/EXITVXD.VXD
 include $(v14_tools)/primary.mk
 .PHONY: vq-suspend
 vq-suspend: $(B)/suspend/VCTEST.EXE $(B)/EXITVXD.VXD
-$(B)/suspend/VCTEST.EXE: $(v14_tools)/controlled.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -DVC_SUSPEND -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/late/VCTEST.EXE: $(v14_tools)/controlled.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -DVC_LATE -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/VCTEST.EXE: $(v14_tools)/controlled.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/EXITVXD.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -f elf32 -w+all -o $(B)/controlled.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/controlled.elf $(B)/controlled.o
-	python3 tools/mkvxd.py --dynamic $(B)/controlled.elf $@ EXITVXD
+$(eval $(call console,suspend/VCTEST,$(v14_tools)/controlled.c,-DVC_SUSPEND))
+$(eval $(call console,late/VCTEST,$(v14_tools)/controlled.c,-DVC_LATE))
+$(eval $(call console,VCTEST,$(v14_tools)/controlled.c))
+$(eval $(call vxd,EXITVXD.VXD,EXITVXD,$(v14_tools)/controlled.asm,,,--dynamic))
 
 # What a driver finds after a wait, and page faults on a private stack.
 # control/ needs no queue kernel. se/ and se-freed/ hold single rounds.
 .PHONY: vq-owner
 vq-owner: $(addprefix $(B)/,VOTEST.EXE control/VOTEST.EXE se/VOTEST.EXE se-freed/VOTEST.EXE OWNRVXD.VXD OWNRVXB.VXD)
-$(B)/control/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=0 -DVO_LAST=0
-$(B)/se/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=1 -DVO_LAST=1
-$(B)/se-freed/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=3 -DVO_LAST=3
-$(B)/VOTEST.EXE $(B)/control/VOTEST.EXE $(B)/se/VOTEST.EXE $(B)/se-freed/VOTEST.EXE: $(v14_tools)/owner.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VO_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/OWNRVXB.VXD: VO_SECOND := -DVO_SECOND
-$(B)/OWNRVXD.VXD $(B)/OWNRVXB.VXD: $(B)/%.VXD: $(v14_tools)/owner.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) $(VO_SECOND) -f elf32 -w+all -o $(B)/$*.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/$*.elf $(B)/$*.o
-	python3 tools/mkvxd.py --dynamic $(B)/$*.elf $@ $*
+$(eval $(call console,VOTEST,$(v14_tools)/owner.c))
+$(eval $(call console,control/VOTEST,$(v14_tools)/owner.c,-DVO_FIRST=0 -DVO_LAST=0))
+$(eval $(call console,se/VOTEST,$(v14_tools)/owner.c,-DVO_FIRST=1 -DVO_LAST=1))
+$(eval $(call console,se-freed/VOTEST,$(v14_tools)/owner.c,-DVO_FIRST=3 -DVO_LAST=3))
+$(eval $(call vxd,OWNRVXD.VXD,OWNRVXD,$(v14_tools)/owner.asm,,,--dynamic))
+$(eval $(call vxd,OWNRVXB.VXD,OWNRVXB,$(v14_tools)/owner.asm,,-DVO_SECOND,--dynamic))
 
 # Posts before and during a wait, deeper nesting and unrelated IRQs.
 .PHONY: vq-race
 vq-race: $(B)/VRTEST.EXE $(B)/RACEVXD.VXD
-$(B)/VRTEST.EXE: $(v14_tools)/race.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/RACEVXD.VXD: $(v14_tools)/race.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -f elf32 -w+all -o $(B)/race.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/race.elf $(B)/race.o
-	python3 tools/mkvxd.py --dynamic $(B)/race.elf $@ RACEVXD
+$(eval $(call console,VRTEST,$(v14_tools)/race.c))
+$(eval $(call vxd,RACEVXD.VXD,RACEVXD,$(v14_tools)/race.asm,,,--dynamic))
 
 # Disk waits, shared owners, late and missing posts at process exit.
 .PHONY: vq-tail
 vq-tail: $(B)/VTTEST.EXE $(B)/lost/VTTEST.EXE $(B)/TAILVXD.VXD
-$(B)/lost/VTTEST.EXE: VT_FLAGS := -DVT_LOST
-$(B)/VTTEST.EXE $(B)/lost/VTTEST.EXE: $(v14_tools)/tail.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VT_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/TAILVXD.VXD: $(v14_tools)/tail.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -f elf32 -w+all -o $(B)/tail.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/tail.elf $(B)/tail.o
-	python3 tools/mkvxd.py --dynamic $(B)/tail.elf $@ TAILVXD
+$(eval $(call console,VTTEST,$(v14_tools)/tail.c))
+$(eval $(call console,lost/VTTEST,$(v14_tools)/tail.c,-DVT_LOST))
+$(eval $(call vxd,TAILVXD.VXD,TAILVXD,$(v14_tools)/tail.asm,,,--dynamic))
 
 # Two independent devices, with or without a post to the first.
 .PHONY: vq-dual
 vq-dual: $(B)/VDTEST.EXE $(B)/lost/VDTEST.EXE $(B)/EXITVXD.VXD $(B)/EXITVXB.VXD
-$(B)/lost/VDTEST.EXE: VD_FLAGS := -DVD_LOST
-$(B)/VDTEST.EXE $(B)/lost/VDTEST.EXE: $(v14_tools)/dual.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VD_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/EXITVXB.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -DVD_SECOND -f elf32 -w+all -o $(B)/second.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/second.elf $(B)/second.o
-	python3 tools/mkvxd.py --dynamic $(B)/second.elf $@ EXITVXB
+$(eval $(call console,VDTEST,$(v14_tools)/dual.c))
+$(eval $(call console,lost/VDTEST,$(v14_tools)/dual.c,-DVD_LOST))
+$(eval $(call vxd,EXITVXB.VXD,EXITVXB,$(v14_tools)/controlled.asm,,-DVD_SECOND,--dynamic))
 
 # Reuse the ordinary DIOCTEST driver for every kernel in the comparison.
 .PHONY: vq-perf
 vq-perf: $(B)/VPTEST.EXE $(B)/DIOCTEST.VXD
-$(B)/VPTEST.EXE: $(v14_tools)/perf.c
-	@mkdir -p $(@D)
-	$(MINGW) -pipe $(TESTFLAGS) -Wextra -Werror -e _start@0 $(WAITFLAGS) \
-		-Wl,--no-insert-timestamp -o $@ $< -lkernel32 -lgcc
+$(eval $(call console,VPTEST,$(v14_tools)/perf.c))
 
 # Cross-process and nested event probe, separate from the VLTEST driver.
 .PHONY: vq-cross
 vq-cross: $(B)/cross/LIFEVXD.VXD $(B)/VXTEST.EXE
-$(B)/VXTEST.EXE: $(v14_tools)/cross.c
-	@mkdir -p $(@D)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/cross/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -DLIFE_CROSS -DLIFE_RESIDENCY -f elf32 -w+all -o $(@D)/life.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(@D)/life.elf $(@D)/life.o
-	python3 tools/mkvxd.py --dynamic $(@D)/life.elf $@ LIFEVXD
-$(B)/VBTEST.EXE: $(v14_tools)/burst.c
-	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-$(B)/BURSTVXD.VXD: $(v14_tools)/burst.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(B)
-	$(NASM) -f elf32 -w+all -o $(B)/burst.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/burst.elf $(B)/burst.o
-	python3 tools/mkvxd.py --dynamic $(B)/burst.elf $@ BURSTVXD
+$(eval $(call console,VXTEST,$(v14_tools)/cross.c))
+$(eval $(call vxd,cross/LIFEVXD.VXD,LIFEVXD,$(v14_tools)/life.asm,,-DLIFE_CROSS -DLIFE_RESIDENCY,--dynamic))
+$(eval $(call console,VBTEST,$(v14_tools)/burst.c))
+$(eval $(call vxd,BURSTVXD.VXD,BURSTVXD,$(v14_tools)/burst.asm,,,--dynamic))
 else ifeq ($(v14_mode),peer)
 v14-lab: $(B)/W98RW.SYS $(B)/VXDWAIT.EXE $(B)/WAITVXD.VXD $(B)/V15CTX.EXE
 v14_objects := dioc vmm cpu dpmi
 v14_include := peer.inc
-$(B)/V15CTX.EXE: $(v14_src)/peer_x87.c
-	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(eval $(call console,V15CTX,$(v14_src)/peer_x87.c))
 else ifneq ($(filter cost policy,$(v14_mode)),)
 v14-lab: $(B)/W98RW.SYS $(B)/V14COST.EXE $(B)/DIOCTEST.VXD
 v14_objects := dioc
 v14_include := cost.inc
 v14_flags += -DV14_POLICY=$(if $(filter policy,$(v14_mode)),1,0)
-$(B)/V14COST.EXE: V14_GUEST := $(if $(filter policy,$(v14_mode)),-DV14_SLOTS=7 -DV14_ROUNDS=7)
-$(B)/V14COST.EXE: $(v14_src)/guest.c $(v14_tools)/guest.inc
+$(eval $(call console,V14COST,$(v14_src)/guest.c $(v14_tools)/guest.inc,-I$(v14_tools) \
+	$(if $(filter policy,$(v14_mode)),-DV14_SLOTS=7 -DV14_ROUNDS=7)))
 else
 v14-lab: $(B)/W98RW.SYS $(v14_guest) $(B)/V14TEST.VXD
 v14_objects := dioc vmm cpu
@@ -212,15 +139,6 @@ $(B)/kernel/vxdcall.o: $(v14_src)/vxdcall.asm $(v14_tools)/lab.mk
 	$(NASM) -f elf32 -w+all -o $@ $<
 
 # Keep the generated driver separate from the ordinary DIOCTEST target.
-$(B)/V14TEST.VXD: $(v14_src)/dioctest.asm tools/mkvxd.py tools/vxd.ld
-	@mkdir -p $(@D)
-	$(NASM) -DDIOC_STACK_TRACE -f elf32 -w+all -o $(B)/v14test.o $<
-	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/v14test.elf $(B)/v14test.o
-	python3 tools/mkvxd.py --dynamic $(B)/v14test.elf $@ DIOCTEST
+$(eval $(call vxd,V14TEST.VXD,DIOCTEST,$(v14_src)/dioctest.asm,,-DDIOC_STACK_TRACE,--dynamic))
 
-$(B)/V14NEG.EXE: $(v14_src)/negative.c
-$(B)/V14NEG.EXE $(B)/V14COST.EXE:
-	@mkdir -p $(B)
-	$(MINGW) -I$(v14_tools) $(V14_GUEST) $(TESTFLAGS) -Wextra -Werror \
-		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(eval $(call console,V14NEG,$(v14_src)/negative.c,-I$(v14_tools)))

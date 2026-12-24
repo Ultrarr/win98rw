@@ -2,6 +2,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "isasound.h"
 
+static uint32_t digit(char c, uint32_t base)
+{
+    uint32_t d = c >= '0' && c <= '9' ? (uint32_t)(c - '0')
+               : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (uint32_t)((c | 0x20) - 'a' + 10) : 99;
+    return d < base ? d : 99;
+}
+
 struct isa_sound parse_isa_sound(const char *s, enum sound_policy policy)
 {
     struct isa_sound cfg = { 0 };
@@ -25,16 +32,8 @@ struct isa_sound parse_isa_sound(const char *s, enum sound_policy policy)
         unsigned base = field == SOUND_BASE || field == SOUND_MPU ? 16 : 10;
         uint32_t value = 0;
         const char *start = ++p;
-        while (*p) {
-            int c = *p | 0x20;
-            if (c >= '0' && c <= '9')
-                value = value * base + (c - '0');
-            else if (base == 16 && c >= 'a' && c <= 'f')
-                value = value * base + (c - 'a' + 10);
-            else
-                break;
-            p++;
-        }
+        for (; digit(*p, base) != 99; p++)
+            value = value * base + digit(*p, base);
         if (p != start) {
             cfg.value[field] = value;
             cfg.valid |= bit;
@@ -51,13 +50,6 @@ static int word_is(const char *s, const char *w)
         if ((*s | 0x20) != (*w | 0x20))
             return 0;
     return *s == ' ';
-}
-
-static uint32_t digit(char c, uint32_t base)
-{
-    uint32_t d = c >= '0' && c <= '9' ? (uint32_t)(c - '0')
-               : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (uint32_t)((c | 0x20) - 'a' + 10) : 99;
-    return d < base ? d : 99;
 }
 
 static const char *number(const char *s, uint32_t base, uint32_t *v)

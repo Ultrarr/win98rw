@@ -5,7 +5,7 @@
  * places and widths, which come from the font; WM_MEASUREITEM's itemWidth,
  * which is not set there and 0 here; "a destroyed bar" and "a click on a
  * window that is not disabled", where each says why. DLGTEST.EXE
- * (DIALOGS_MAIN) is only this, for Windows 98 too; it prints every text. */
+ * (ALONE) is only this, for Windows 98 too; it prints every text. */
 #include "guitest.h"
 
 static char out[2048];
@@ -34,7 +34,7 @@ static void is(int n, const char *name, const char *want)
     int l = len(out);
     if (l)
         out[l - 1] = 0;                 /* the space after the last word */
-#ifdef DIALOGS_MAIN
+#ifdef ALONE
     note(name);
     note(out);
     (void)want;
@@ -1196,7 +1196,7 @@ void test_dialogs(void)
         fail(bad, "menus");
 }
 
-#ifdef DIALOGS_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

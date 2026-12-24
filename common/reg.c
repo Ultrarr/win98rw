@@ -321,11 +321,43 @@ static int hexval(char c)
     return -1;
 }
 
+/* hex digits at *p */
+static uint32_t hex_number(char **p)
+{
+    uint32_t v = 0;
+    for (int d; (d = hexval(**p)) >= 0; ++*p)
+        v = v << 4 | (uint32_t)d;
+    return v;
+}
+
+static char *skip_blanks(char *p)
+{
+    while (*p == ' ' || *p == '\t')
+        p++;
+    return p;
+}
+
+/* The string after a quote at *p, its escapes taken out in place; *p goes
+ * past the closing quote, or to the end if there is none. Returns its
+ * length. */
+static uint32_t unquote(char **p, int *closed)
+{
+    char *s = *p, *o = s, *q = s;
+    while (*q && *q != '"') {
+        if (*q == '\\' && q[1])
+            q++;
+        *o++ = *q++;
+    }
+    *closed = *q == '"';
+    *p = q + *closed;
+    *o = 0;
+    return (uint32_t)(o - s);
+}
+
 /* One logical line (continuations joined) parsed into the tree. */
 static int load_line(char *l, struct rkey **cur)
 {
-    while (*l == ' ' || *l == '\t')
-        l++;
+    l = skip_blanks(l);
     if (!*l || *l == ';' || !cfg_strnicmp(l, "REGEDIT", 7))
         return 0;
     if (*l == '[') {
@@ -347,54 +379,36 @@ static int load_line(char *l, struct rkey **cur)
         return 1;
     /* name */
     char *name, *p;
+    int closed;
     if (*l == '@') {
         name = (char *)"";
         p = l + 1;
     } else if (*l == '"') {
         name = p = l + 1;
-        char *o = p;
-        while (*p && *p != '"') {
-            if (*p == '\\' && p[1])
-                p++;
-            *o++ = *p++;
-        }
-        if (!*p)
+        unquote(&p, &closed);
+        if (!closed)
             return 1;
-        p++;
-        *o = 0;
     } else
         return 1;
-    while (*p == ' ' || *p == '\t')
-        p++;
+    p = skip_blanks(p);
     if (*p++ != '=')
         return 1;
-    while (*p == ' ' || *p == '\t')
-        p++;
+    p = skip_blanks(p);
     if (*p == '-')
         return reg_delete_value(*cur, name), 0;
     if (*p == '"') {
-        char *s = ++p, *o = p;
-        while (*p && *p != '"') {
-            if (*p == '\\' && p[1])
-                p++;
-            *o++ = *p++;
-        }
-        *o = 0;
-        return reg_set(*cur, name, REG_SZ, s, (uint32_t)(o - s) + 1) != 0;
+        char *s = ++p;
+        uint32_t n = unquote(&p, &closed);
+        return reg_set(*cur, name, REG_SZ, s, n + 1) != 0;
     }
     if (!cfg_strnicmp(p, "dword:", 6)) {
-        uint32_t v = 0;
-        int d;
-        for (p += 6; (d = hexval(*p)) >= 0; p++)
-            v = v << 4 | (uint32_t)d;
-        return reg_set_dword(*cur, name, v) != 0;
+        p += 6;
+        return reg_set_dword(*cur, name, hex_number(&p)) != 0;
     }
     uint32_t type = REG_BINARY;
     if (!cfg_strnicmp(p, "hex(", 4)) {
-        int d;
-        type = 0;
-        for (p += 4; (d = hexval(*p)) >= 0; p++)
-            type = type << 4 | (uint32_t)d;
+        p += 4;
+        type = hex_number(&p);
         if (*p++ != ')')
             return 1;
     } else if (!cfg_strnicmp(p, "hex", 3))

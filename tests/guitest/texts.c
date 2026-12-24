@@ -3,7 +3,7 @@
  * measured with DT_CALCRECT, drawn into a bitmap and read back from its
  * pixels, so the record holds what is on the screen, in characters of the
  * fixed font. GUITEST compares a checksum of the records of a group with
- * the one of Windows 98 SE. DRAWTEST.EXE (TEXTS_MAIN) is only this, for
+ * the one of Windows 98 SE. DRAWTEST.EXE (ALONE) is only this, for
  * Windows 98 too, where GUITEST does not load, and prints the records. */
 #include "guitest.h"
 
@@ -67,7 +67,7 @@ static void end_rec(void)
 {
     for (int i = 0; i < nrec; i++)
         sum = (sum << 5 | sum >> 27) ^ (BYTE)rec[i];
-#ifdef TEXTS_MAIN
+#ifdef ALONE
     note(rec);
 #endif
     nrec = 0;
@@ -248,7 +248,7 @@ static void one(const char *text, int n, int width, int height, UINT f, const DR
 static void group(const char *name, DWORD want)
 {
     char t[100];
-#ifdef TEXTS_MAIN
+#ifdef ALONE
     wsprintfA(t, "%s sum %lX", name, sum);
     note(t);
     (void)want;
@@ -490,7 +490,7 @@ static void long_texts(void)
             end_rec();
         }
     }
-#ifndef TEXTS_MAIN
+#ifndef ALONE
     /* past SE's 16 bits, and DrawTextW, which SE does not have */
     static WCHAR wide[70010];
     for (int k = 0; k < 70000; k++)
@@ -555,7 +555,7 @@ void test_texts(void)
     SetTextColor(mem, RGB(255, 255, 255));
     SetBkMode(mem, TRANSPARENT);
     learn_glyphs();
-#ifdef TEXTS_MAIN
+#ifdef ALONE
     char t[100];
     wsprintfA(t, "cell %d x %d, ascent %d, leading %d, underline %d", cw, lh, asc, (int)tm.tmExternalLeading, ulrow);
     note(t);
@@ -571,7 +571,7 @@ void test_texts(void)
     DeleteDC(mem);
 }
 
-#ifdef TEXTS_MAIN
+#ifdef ALONE
 static void say(const char *a)
 {
     for (; *a; a++)

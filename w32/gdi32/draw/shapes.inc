@@ -6,11 +6,6 @@
 void gdi_begin(struct dc *d) { begin(d); }
 void gdi_plot(struct dc *d, int x, int y, u32 v) { plot(d, x, y, v); }
 
-static struct pen *cur_pen(struct dc *d)
-{
-    struct gobj *o = obj_get(d->pen, O_PEN);
-    return o ? &o->u.pen : NULL;
-}
 
 /* one line on its own (LineTo): the style starts again */
 static void line(struct dc *d, int x0, int y0, int x1, int y1)
@@ -945,8 +940,7 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
     MF(d, mf_fill(d, rc, 1, b, PATCOPY));
     RECT r;
     lrect(d, &r, rc->left, rc->top, rc->right, rc->bottom);
-    if (r.left > r.right) { int t = r.left; r.left = r.right; r.right = t; }
-    if (r.top > r.bottom) { int t = r.top; r.top = r.bottom; r.bottom = t; }
+    rc_order(&r);
     brush_rect(d, &r, b, PATCOPY, NULL);
     return TRUE;
 }

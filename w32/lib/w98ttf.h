@@ -66,6 +66,5 @@ typedef int (WINAPI *w98tt_shape_t)(void *face, int size, const struct w98tt_tur
  * pixels, the first pixel left and top from the origin as in w98tt_glyph. bits is all 0 before. */
 typedef int (WINAPI *w98tt_rows_t)(void *face, int left, int top, int w, int h, int pitch, unsigned char *bits);
 typedef void (WINAPI *w98tt_hold_t)(void *face, int on);   /* keep the file open across calls (one process) */
-typedef int (WINAPI *w98tt_kern_t)(void *face, int ppem, unsigned left, unsigned right);   /* pixels */
 typedef unsigned (WINAPI *w98tt_index_t)(void *face, int flags, unsigned code);   /* the glyph index of a character, 0: none */
 #endif
