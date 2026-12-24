@@ -82,6 +82,7 @@ Done:
 | H31 | Done ([#774](https://github.com/Ultrarr/win98rw/pull/774)) | [FM replacement](../testing/shell.md#fm-copy-and-move-failures). The new copy is made next to the existing file, which goes only once the new one has its name. The old bytes and attributes survive a failure or cancellation, also of a same-drive rename. |
 | H32 | Done ([#772](https://github.com/Ultrarr/win98rw/pull/772)) | [W98AGENT file CRC](../W98LINK.md#read-errors-during-a-file-crc): a failed read is answered with its error, in W98SYNC too. Checked on the host with every read failing in turn, not with a disk error in the guest. |
 | H33 | Done ([#772](https://github.com/Ultrarr/win98rw/pull/772)) | [Python file transfers](../W98LINK.md#python-download-failures): `get` and `put` check the whole file, and a failed `get` leaves the local file as it was. The error paths are checked on the host. |
+| H34 | Done ([#779](https://github.com/Ultrarr/win98rw/pull/779)) | [SHFileOperation](../testing/shell.md#shfileoperation-copy-and-move-failures), as H30 and H31 for FM: a replaced file goes only once the new one has its name, a source on another drive only after its copy was flushed. A move onto itself no longer deletes the file. The order of the calls is our own and was not compared with SE. |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
 and Win16 diagnostics.

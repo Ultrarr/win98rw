@@ -365,6 +365,8 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   которых готова, а пропущенные оставляет вместе с их папками. Новый файл
   сначала пишется рядом со старым, поэтому для замены нужно место под оба
   ([проверки](testing/shell.md#fm-copy-and-move-failures)).
+  `SHFileOperation` для программ делает так же
+  ([проверки](testing/shell.md#shfileoperation-copy-and-move-failures)).
 - TrueType есть (FreeType 2.14.3 в `W98TTF.DLL`, шрифты Liberation под
   именами Arial, Times New Roman, Courier New, Tahoma, MS Sans Serif), но
   только монохромный, без сглаживания, без хинтинга по байт-коду в

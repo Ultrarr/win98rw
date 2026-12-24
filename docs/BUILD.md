@@ -97,7 +97,7 @@ Success requires the expected markers and emulator exit status.
 | `test-shell` | Driver setup, CONTROL, SHELL, APPTEST and [Device Manager across five boots](testing/drivers.md#h06-driver-update-and-reboot) |
 | `test-serial` | SERTEST, W98AGENT and SERDOS with a host peer, plus the restart and sync tests on Pentium III |
 | `test-wininit` | [WININIT.INI](cleanroom/wininit.md#tests): files replaced and deleted before the kernel starts |
-| `test-fm` | FMTEST: [FM's copy and move](testing/shell.md#fm-copy-and-move-failures) between two disks, with failures; nothing may be lost |
+| `test-fm` | FMTEST and SHFTEST: copy and move of [FM](testing/shell.md#fm-copy-and-move-failures) and [SHFileOperation](testing/shell.md#shfileoperation-copy-and-move-failures) between two disks, with failures; nothing may be lost |
 | `test-setup` | the [setup medium](SETUP.md#tests) on small disks, from CD and USB, up to the desktop |
 
 `test-wininit` and `test-fm` also run in the `main` group.

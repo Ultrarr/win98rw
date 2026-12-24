@@ -103,6 +103,32 @@ FM before H30 and H31, under the same checks, failed 35 to 40 of about
 failed replacement lost the old destination. The same F6 with "No" was
 also done with the keyboard in FM.EXE itself, before and after.
 
+### SHFileOperation copy and move failures
+
+`make test-fm` also runs [`SHFTEST`](../../tests/shftest.c) on the same
+two disks: [SHELL32's source](../../w32/shell32/fileop.c) with a copy, a
+flush, a rename or a listing that fails. The two share the code that
+replaces and deletes files, [`putfile.h`](../../common/putfile.h), and its
+limits above. Temporary files are named `SHxxxx.TMP`.
+
+| Operation | Result |
+|---|---|
+| copy or move onto a file; the copy or a rename fails, the disk is full, the target is in use | Both versions stay, the old one with its attributes. No temporary file is left. |
+| move inside a drive onto a file, source in use | Both versions stay |
+| move to another drive, No | The skipped files stay with the folders above them, the rest moves |
+| the same, Cancel, or the flush fails | Every source file stays. Copies already complete stay too. |
+| the same, a copy or the listing fails | The operation stops with the error. Only files with a complete copy go from the source. |
+| the same, a source file in use | It stays next to its copy, the others move, and the call returns the error |
+| several files onto one existing file | Refused. Each would replace the one before. |
+| a folder into itself | Refused |
+| a file onto itself, also by its short name or a SUBST drive | The file stays |
+
+The flush and the deletion come once for each name in `pFrom`; a wildcard
+is one name. The source before H34, under the same checks, failed 33 of
+237 on the kernel's file system and 38 of 236 on the FAT driver. Among
+them: a move of a file onto itself deleted it, of several files moved onto
+one only the last was left, and a failed copy lost the old target.
+
 ### Desktop folders
 
 `shell/shell.c` shows what is in the user's Desktop folder and in the one
