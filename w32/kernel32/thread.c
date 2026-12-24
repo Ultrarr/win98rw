@@ -29,6 +29,48 @@ static void sel_free(u16 sel)
     __asm__ volatile("int $0x31" :: "a"(1), "b"((u32)sel) : "memory", "cc");
 }
 
+void thread_drop(struct thread *t)
+{
+    sel_free(t->fs);
+    t->state = T_FREE;
+}
+
+/* t starts at fn on stack sp in address space as; 0: the host refused */
+int thread_start(struct thread *t, void *fn, u32 *sp, u32 as)
+{
+    u32 eip = (u32)fn, esp = (u32)sp, esi = t->fs, edi = 0;
+    if (k32_vcall(W98RW_THREAD_CREATE, &eip, &esp, &as, &esi, &edi))
+        return 0;
+    t->kid = eip;
+    thread_prio_apply(t);
+    return 1;
+}
+
+static void thread_done(struct thread *t, u32 code)
+{
+    t->exit_code = code;
+    t->state = T_DONE;
+    k32_reap_due = 1;
+}
+
+/* the running thread is over: does not return */
+void thread_leave(u32 code)
+{
+    thread_done(k32_self(), code);
+    obj_wake();                         /* its handle is signalled now */
+    k32_vcall1(W98RW_THREAD_EXIT, code);
+    k32_exit_to_dos(code & 0xFF);       /* the host refused: cannot happen */
+}
+
+/* no other thread of its process runs */
+static int alone(const struct thread *t)
+{
+    for (u32 i = 0; i < threads_top; i++)
+        if (&threads[i] != t && threads[i].state == T_RUN && threads[i].proc == t->proc)
+            return 0;
+    return 1;
+}
+
 struct thread *thread_new(struct proc *p)
 {
     struct thread *t = NULL;
@@ -98,22 +140,14 @@ void thread_reap(void)
 
 static void user_thread_end(DWORD tid);
 
-static void kill_kernel_thread(struct thread *t)
-{
-    u32 k = t->kid;
-    k32_vcall(W98RW_THREAD_TERMINATE, &k, NULL, NULL, NULL, NULL);
-}
-
 static void stop_others(struct proc *p, u32 code, int tell)
 {
     struct thread *me = k32_self();
     for (u32 i = 0; i < threads_top; i++) {
         struct thread *t = &threads[i];
         if (t->state == T_RUN && t->proc == p && t != me) {
-            kill_kernel_thread(t);
-            t->exit_code = code;
-            t->state = T_DONE;
-            k32_reap_due = 1;
+            k32_vcall1(W98RW_THREAD_TERMINATE, t->kid);
+            thread_done(t, code);
             if (!tell)
                 continue;
             user_thread_end(t->tid);    /* its windows, before the process's */
@@ -130,11 +164,7 @@ static struct thread *thread_of(HANDLE h)
     if (h == PSEUDO_THREAD || h == (HANDLE)-2)
         return k32_self();
     int r = h_ref(h, H_THREAD);
-    if (r <= 0) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
-    return &threads[r - 1];
+    return r > 0 ? &threads[r - 1] : fail_null(ERROR_INVALID_HANDLE);
 }
 
 /* DllMain(DLL_THREAD_ATTACH/DETACH) of the process's own DLLs */
@@ -210,6 +240,22 @@ void stack_guard_again(u32 a)
     stack_close(me);
 }
 
+/* size bytes of stack with more behind them, the last commit of it (and
+ * more) with memory; below, what never opens is closed. 0: no memory */
+static u32 stack_new(u32 size, u32 commit, u32 more, u32 *handle)
+{
+    u32 st = dpmi_reserve(0, STACK_BELOW + size + more, handle);
+    if (!st)
+        return 0;
+    if (!k32_commit(st + STACK_BELOW + size - commit, commit + more, 1)) {
+        dpmi_free(*handle);
+        return 0;
+    }
+    if (k32_have_vendor())
+        stack_access(st, STACK_BELOW - STACK_SPARE, 0);
+    return st + STACK_BELOW;
+}
+
 /* Keep the executable's per-thread data just above the stack, in the
  * same reservation. It goes away with the stack, including on failure
  * to start the thread. FS:2Ch is independent of TlsAlloc's slots. */
@@ -221,19 +267,12 @@ u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle)
     u32 extra = (p->tls_size + 0xFFF) & ~0xFFFu;
     if (size > 0x7FFF0000u - p->tls_size - STACK_BELOW)
         return 0;
-    u32 st = dpmi_reserve(0, STACK_BELOW + size + extra, handle);
+    u32 st = stack_new(size, commit, extra, handle);
     if (!st)
         return 0;
-    st += STACK_BELOW;
-    if (!k32_commit(st + size - commit, commit + extra, 1)) {
-        dpmi_free(*handle);
-        return 0;
-    }
     t->teb.stack_low = st;
     t->teb.stack_top = st + size;
     t->stack_end = st - STACK_SPARE;
-    if (k32_have_vendor())              /* the rest under it never opens */
-        stack_access(st - STACK_BELOW, STACK_BELOW - STACK_SPARE, 0);
     stack_close(t);
     if (extra) {
         t->exe_tls = (void *)(st + size);
@@ -246,20 +285,7 @@ u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle)
 }
 
 /* a fiber's stack (fiber.c): size bytes from the address returned */
-u32 fiber_stack(u32 size, u32 *handle)
-{
-    u32 st = dpmi_reserve(0, STACK_BELOW + size, handle);
-    if (!st)
-        return 0;
-    st += STACK_BELOW;
-    if (!k32_commit(st + size - 0x10000, 0x10000, 1)) {
-        dpmi_free(*handle);
-        return 0;
-    }
-    if (k32_have_vendor())
-        stack_access(st - STACK_BELOW, STACK_BELOW - STACK_SPARE, 0);
-    return st;
-}
+u32 fiber_stack(u32 size, u32 *handle) { return stack_new(size, 0x10000, 0, handle); }
 
 /* ---------------------------------------------------------- threads */
 
@@ -278,36 +304,35 @@ static void __attribute__((noreturn, used)) thread_entry(LPTHREAD_START_ROUTINE 
     ExitThread(fn(param));
 }
 
+static void set_running(struct thread *t, int run)
+{
+    u32 k = t->kid, c = (u32)run;
+    k32_vcall(W98RW_THREAD_SET_RUNNABLE, &k, &c, NULL, NULL, NULL);
+}
+
 EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREAD_START_ROUTINE fn,
                                   LPVOID param, DWORD flags, LPDWORD id)
 {
     (void)sa;
-    if (!k32_have_vendor()) {
-        SETERR(ERROR_NOT_SUPPORTED);
-        return NULL;
-    }
+    if (!k32_have_vendor())
+        return fail_null(ERROR_NOT_SUPPORTED);
     /* at least what the program's header reserves, as on Windows 98 */
     u32 least = exe_stack(cur->exe);
     if (size < least)
         size = least;
-    if (size > 0x7FFF0000u) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (size > 0x7FFF0000u)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     size = (size + 0xFFFF) & ~0xFFFFu;
     /* address space; the top 64 KiB are sure to have memory */
     struct thread *t = thread_new(cur);
     u32 h, st = t ? thread_stack(t, size, 0x10000, &h) : 0;
     HANDLE th = st ? h_new(H_THREAD, (u16)(t - threads + 1)) : INVALID_HANDLE_VALUE;
     if (th == INVALID_HANDLE_VALUE) {
-        if (t) {
-            sel_free(t->fs);
-            t->state = T_FREE;
-        }
+        if (t)
+            thread_drop(t);
         if (st)
             dpmi_free(h);
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     }
     t->refs = 1;
     t->stack_h = h;
@@ -315,20 +340,14 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
     *--sp = (u32)param;
     *--sp = (u32)fn;
     *--sp = 0;                          /* thread_entry's return address */
-    u32 eip = (u32)thread_entry, esp = (u32)sp, edx = 0xFFFFFFFFu, esi = t->fs, edi = 0;
-    if (k32_vcall(W98RW_THREAD_CREATE, &eip, &esp, &edx, &esi, &edi)) {
-        t->state = T_DONE;
-        k32_reap_due = 1;
+    if (!thread_start(t, thread_entry, sp, 0xFFFFFFFFu)) {
+        thread_done(t, 0);
         CloseHandle(th);
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     }
-    t->kid = eip;
-    thread_prio_apply(t);
     if (flags & CREATE_SUSPENDED) {
         t->suspend = 1;
-        u32 k = t->kid, c = 0;
-        k32_vcall(W98RW_THREAD_SET_RUNNABLE, &k, &c, NULL, NULL, NULL);
+        set_running(t, 0);
     }
     if (id)
         *id = t->tid;
@@ -339,11 +358,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
 {
     u32 wait = K32_WAITS();
     struct thread *me = k32_self();
-    int others = 0;
-    for (u32 i = 0; i < threads_top; i++)
-        if (&threads[i] != me && threads[i].state == T_RUN && threads[i].proc == me->proc)
-            others = 1;
-    if (!others) {                      /* the last one: the process ends */
+    if (alone(me)) {                    /* the last one: the process ends */
         end_ahead(wait);
         ExitProcess(code);
     }
@@ -351,13 +366,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
     user_thread_end(me->tid);
     dbg_thread_exit(code);
     dbg_thread_gone(me);
-    me->exit_code = code;
-    me->state = T_DONE;
-    k32_reap_due = 1;
-    obj_wake();                         /* its handle is signalled now */
-    u32 b = code;
-    k32_vcall(W98RW_THREAD_EXIT, &b, NULL, NULL, NULL, NULL);
-    ExitProcess(code);                  /* the host refused: cannot happen */
+    thread_leave(code);
 }
 
 EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
@@ -369,21 +378,15 @@ EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
         ExitThread(code);
     if (t->state != T_RUN)
         return TRUE;
-    int others = 0;
-    for (u32 i = 0; i < threads_top; i++)
-        if (&threads[i] != t && threads[i].state == T_RUN && threads[i].proc == t->proc)
-            others = 1;
-    if (!others) {                      /* its process's last thread */
+    if (alone(t)) {                     /* its process's last thread */
         proc_kill(t->proc, code);
         return TRUE;
     }
-    kill_kernel_thread(t);
+    k32_vcall1(W98RW_THREAD_TERMINATE, t->kid);
     user_thread_end(t->tid);
     dbg_thread_killed(t, code);
     dbg_thread_gone(t);
-    t->exit_code = code;
-    t->state = T_DONE;
-    k32_reap_due = 1;
+    thread_done(t, code);
     obj_wake();
     return TRUE;
 }
@@ -395,12 +398,6 @@ EXPORT BOOL WINAPI GetExitCodeThread(HANDLE h, LPDWORD code)
         return FALSE;
     *code = t->state == T_RUN ? STILL_ACTIVE : t->exit_code;
     return TRUE;
-}
-
-static void set_running(struct thread *t, int run)
-{
-    u32 k = t->kid, c = (u32)run;
-    k32_vcall(W98RW_THREAD_SET_RUNNABLE, &k, &c, NULL, NULL, NULL);
 }
 
 /* A thread a debugger has stopped (debug.c) runs again only once the
@@ -474,10 +471,24 @@ void thread_freeze(struct thread *t, int on)
  * to (0 at first: no breakpoints, which is what copy protection checks
  * for) and change nothing. */
 struct kregs {                          /* struct exc_block of kernel/dpmi.c */
-    u32 vec, err, cr2;
-    u32 eax, ebx, ecx, edx, esi, edi, ebp, esp, eip, eflags;
-    u32 cs, ss, ds, es, fs, gs;
+    DWORD vec, err, cr2;
+    DWORD Eax, Ebx, Ecx, Edx, Esi, Edi, Ebp, Esp, Eip, EFlags;
+    DWORD SegCs, SegSs, SegDs, SegEs, SegFs, SegGs;
 };
+
+/* a group of registers from s to d: struct kregs or CONTEXT */
+#define HAS(f, group) (((f) & (group)) == (group))
+#define COPY_CONTROL(d, s) ((d)->Ebp = (s)->Ebp, (d)->Eip = (s)->Eip, (d)->EFlags = (s)->EFlags, (d)->Esp = (s)->Esp)
+#define COPY_INTEGER(d, s) ((d)->Edi = (s)->Edi, (d)->Esi = (s)->Esi, (d)->Ebx = (s)->Ebx, \
+                            (d)->Edx = (s)->Edx, (d)->Ecx = (s)->Ecx, (d)->Eax = (s)->Eax)
+#define COPY_ASKED(c, s, f) do { \
+    if (HAS(f, CONTEXT_CONTROL)) \
+        COPY_CONTROL(c, s), (c)->SegCs = (s)->SegCs, (c)->SegSs = (s)->SegSs; \
+    if (HAS(f, CONTEXT_INTEGER)) \
+        COPY_INTEGER(c, s); \
+    if (HAS(f, CONTEXT_SEGMENTS)) \
+        (c)->SegGs = (s)->SegGs, (c)->SegFs = (s)->SegFs, (c)->SegEs = (s)->SegEs, (c)->SegDs = (s)->SegDs; \
+} while (0)
 
 static int kregs_io(struct thread *t, struct kregs *b, u32 write)
 {
@@ -488,108 +499,73 @@ static int kregs_io(struct thread *t, struct kregs *b, u32 write)
 EXPORT BOOL WINAPI GetThreadContext(HANDLE h, LPCONTEXT c)
 {
     struct thread *t = thread_of(h);
-    if (!t || !c) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!t || !c)
+        return fail(ERROR_INVALID_PARAMETER);
     DWORD f = c->ContextFlags;
-    if (t != k32_self() && t->dbg_ctx) {
+    int self = t == k32_self();
+    if (!self && t->dbg_ctx) {
         /* stopped in an exception for its debugger: that exception's
          * context (debug.c), as the debugger has to see it */
-        const CONTEXT *x = t->dbg_ctx;
-        if ((f & CONTEXT_CONTROL) == CONTEXT_CONTROL) {
-            c->Ebp = x->Ebp; c->Eip = x->Eip; c->SegCs = x->SegCs; c->EFlags = x->EFlags;
-            c->Esp = x->Esp; c->SegSs = x->SegSs;
-        }
-        if ((f & CONTEXT_INTEGER) == CONTEXT_INTEGER) {
-            c->Edi = x->Edi; c->Esi = x->Esi; c->Ebx = x->Ebx; c->Edx = x->Edx; c->Ecx = x->Ecx; c->Eax = x->Eax;
-        }
-        if ((f & CONTEXT_SEGMENTS) == CONTEXT_SEGMENTS) {
-            c->SegGs = x->SegGs; c->SegFs = x->SegFs; c->SegEs = x->SegEs; c->SegDs = x->SegDs;
-        }
-        if ((f & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT)
-            c->FloatSave = x->FloatSave;
-        if ((f & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
-            c->Dr0 = t->dr[0]; c->Dr1 = t->dr[1]; c->Dr2 = t->dr[2]; c->Dr3 = t->dr[3];
-            c->Dr6 = t->dr[4]; c->Dr7 = t->dr[5];
-        }
-        return TRUE;
+        COPY_ASKED(c, t->dbg_ctx, f);
+        if (HAS(f, CONTEXT_FLOATING_POINT))
+            c->FloatSave = t->dbg_ctx->FloatSave;
+    } else {
+        struct kregs b;
+        if (self) {
+#define SEL(r) ({ u16 sel_; __asm__ volatile("mov %%" #r ", %0" : "=r"(sel_)); sel_; })
+            b.SegCs = SEL(cs); b.SegSs = SEL(ss); b.SegDs = SEL(ds);
+            b.SegEs = SEL(es); b.SegFs = SEL(fs); b.SegGs = SEL(gs);
+#undef SEL
+            __asm__ volatile("pushfl; popl %0" : "=r"(b.EFlags));
+            b.Eax = b.Ebx = b.Ecx = b.Edx = b.Esi = b.Edi = 0;
+            b.Ebp = *(u32 *)__builtin_frame_address(0);
+            b.Eip = (u32)__builtin_return_address(0);
+            b.Esp = (u32)__builtin_frame_address(0) + 16;   /* past the return address and 2 arguments */
+            if (HAS(f, CONTEXT_FLOATING_POINT))
+                __asm__ volatile("fnsave %0; frstor %0" : "+m"(c->FloatSave));
+        } else if (!kregs_io(t, &b, 0))
+            return fail(ERROR_INVALID_PARAMETER);
+        COPY_ASKED(c, &b, f);
     }
-    struct kregs b;
-    memset(&b, 0, sizeof b);
-    if (t == k32_self()) {
-        u16 sel;
-        __asm__ volatile("mov %%cs, %0" : "=r"(sel)); b.cs = sel;
-        __asm__ volatile("mov %%ss, %0" : "=r"(sel)); b.ss = sel;
-        __asm__ volatile("mov %%ds, %0" : "=r"(sel)); b.ds = sel;
-        __asm__ volatile("mov %%es, %0" : "=r"(sel)); b.es = sel;
-        __asm__ volatile("mov %%fs, %0" : "=r"(sel)); b.fs = sel;
-        __asm__ volatile("mov %%gs, %0" : "=r"(sel)); b.gs = sel;
-        __asm__ volatile("pushfl; popl %0" : "=r"(b.eflags));
-        b.ebp = *(u32 *)__builtin_frame_address(0);
-        b.eip = (u32)__builtin_return_address(0);
-        b.esp = (u32)__builtin_frame_address(0) + 16;       /* past the return address and 2 arguments */
-    } else if (!kregs_io(t, &b, 0)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    if ((f & CONTEXT_CONTROL) == CONTEXT_CONTROL) {
-        c->Ebp = b.ebp; c->Eip = b.eip; c->SegCs = b.cs; c->EFlags = b.eflags; c->Esp = b.esp; c->SegSs = b.ss;
-    }
-    if ((f & CONTEXT_INTEGER) == CONTEXT_INTEGER) {
-        c->Edi = b.edi; c->Esi = b.esi; c->Ebx = b.ebx; c->Edx = b.edx; c->Ecx = b.ecx; c->Eax = b.eax;
-    }
-    if ((f & CONTEXT_SEGMENTS) == CONTEXT_SEGMENTS) {
-        c->SegGs = b.gs; c->SegFs = b.fs; c->SegEs = b.es; c->SegDs = b.ds;
-    }
-    if ((f & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
+    if (HAS(f, CONTEXT_DEBUG_REGISTERS)) {
         c->Dr0 = t->dr[0]; c->Dr1 = t->dr[1]; c->Dr2 = t->dr[2]; c->Dr3 = t->dr[3];
         c->Dr6 = t->dr[4]; c->Dr7 = t->dr[5];
     }
-    if ((f & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT && t == k32_self())
-        __asm__ volatile("fnsave %0; frstor %0" : "+m"(c->FloatSave));
     return TRUE;
 }
 
 EXPORT BOOL WINAPI SetThreadContext(HANDLE h, const CONTEXT *c)
 {
     struct thread *t = thread_of(h);
-    if (!t || !c) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!t || !c)
+        return fail(ERROR_INVALID_PARAMETER);
     DWORD f = c->ContextFlags;
-    if ((f & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
+    if (HAS(f, CONTEXT_DEBUG_REGISTERS)) {
         t->dr[0] = c->Dr0; t->dr[1] = c->Dr1; t->dr[2] = c->Dr2; t->dr[3] = c->Dr3;
         t->dr[4] = c->Dr6; t->dr[5] = c->Dr7;
         if (c->Dr7 & 0xFF)
             note("k32: SetThreadContext: hardware breakpoints (DR7 %x) are not supported\r\n", (unsigned)c->Dr7);
     }
-    int ctl = (f & CONTEXT_CONTROL) == CONTEXT_CONTROL, in = (f & CONTEXT_INTEGER) == CONTEXT_INTEGER;
+    int ctl = HAS(f, CONTEXT_CONTROL), in = HAS(f, CONTEXT_INTEGER);
     if (!ctl && !in)
         return TRUE;
     if (t == k32_self())            /* the caller's own registers: not changed (undefined in the SDK) */
         return TRUE;
     if (t->dbg_ctx) {               /* its exception's context, which it goes on from (debug.c) */
-        CONTEXT *x = t->dbg_ctx;
-        if (ctl) {
-            x->Ebp = c->Ebp; x->Eip = c->Eip; x->EFlags = c->EFlags; x->Esp = c->Esp;
-        }
-        if (in) {
-            x->Edi = c->Edi; x->Esi = c->Esi; x->Ebx = c->Ebx; x->Edx = c->Edx; x->Ecx = c->Ecx; x->Eax = c->Eax;
-        }
+        if (ctl)
+            COPY_CONTROL(t->dbg_ctx, c);
+        if (in)
+            COPY_INTEGER(t->dbg_ctx, c);
         return TRUE;
     }
     struct kregs b;
     if (!kregs_io(t, &b, 0))
         return FALSE;
-    if (ctl) {
-        b.ebp = c->Ebp; b.eip = c->Eip; b.eflags = c->EFlags; b.esp = c->Esp; b.cs = c->SegCs;
-    }
-    if (in) {
-        b.edi = c->Edi; b.esi = c->Esi; b.ebx = c->Ebx; b.edx = c->Edx; b.ecx = c->Ecx; b.eax = c->Eax;
-    }
-    return kregs_io(t, &b, 1) ? TRUE : FALSE;
+    if (ctl)
+        COPY_CONTROL(&b, c), b.SegCs = c->SegCs;
+    if (in)
+        COPY_INTEGER(&b, c);
+    return kregs_io(t, &b, 1);
 }
 
 EXPORT int WINAPI GetThreadPriority(HANDLE h)
@@ -617,6 +593,16 @@ static u32 prio_level(struct thread *t)
     return (u32)(l < lo ? lo : l > hi ? hi : l);
 }
 
+/* of two threads that wait, the one that goes on first: by priority, then
+ * in the order in which they came (best may be NULL) */
+static struct thread *sooner(struct thread *best, struct thread *t)
+{
+    if (!best)
+        return t;
+    u32 p = prio_level(t), b = prio_level(best);
+    return p > b || (p == b && (int)(t->wait_no - best->wait_no) < 0) ? t : best;
+}
+
 /* tells the kernel (31Dh); also for a thread just made, which starts with its maker's */
 void thread_prio_apply(struct thread *t)
 {
@@ -630,10 +616,8 @@ EXPORT BOOL WINAPI SetThreadPriority(HANDLE h, int prio)
     if (!t)
         return FALSE;
     if (prio != THREAD_PRIORITY_IDLE && prio != THREAD_PRIORITY_TIME_CRITICAL &&
-        (prio < THREAD_PRIORITY_LOWEST || prio > THREAD_PRIORITY_HIGHEST)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        (prio < THREAD_PRIORITY_LOWEST || prio > THREAD_PRIORITY_HIGHEST))
+        return fail(ERROR_INVALID_PARAMETER);
     t->priority = prio;
     if (t->state == T_RUN)
         thread_prio_apply(t);
@@ -645,11 +629,7 @@ EXPORT BOOL WINAPI SetThreadPriorityBoost(HANDLE h, BOOL off) { (void)h; (void)o
 EXPORT DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE h, DWORD_PTR m)
 {
     (void)h;
-    if (!(m & 1)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    return 1;
+    return m & 1 ? 1 : (DWORD_PTR)fail(ERROR_INVALID_PARAMETER);
 }
 
 void proc_prio_set(struct proc *p, DWORD c)
@@ -663,9 +643,7 @@ void proc_prio_set(struct proc *p, DWORD c)
 static struct proc *proc_of_h(HANDLE h)
 {
     struct proc *p = h == GetCurrentProcess() ? cur : proc_of(h);
-    if (!p)
-        SETERR(ERROR_INVALID_HANDLE);
-    return p;
+    return p ? p : fail_null(ERROR_INVALID_HANDLE);
 }
 
 EXPORT BOOL WINAPI SetPriorityClass(HANDLE h, DWORD c)
@@ -674,10 +652,8 @@ EXPORT BOOL WINAPI SetPriorityClass(HANDLE h, DWORD c)
     if (!p)
         return FALSE;
     if (c != IDLE_PRIORITY_CLASS && c != BELOW_NORMAL_PRIORITY_CLASS && c != NORMAL_PRIORITY_CLASS &&
-        c != ABOVE_NORMAL_PRIORITY_CLASS && c != HIGH_PRIORITY_CLASS && c != REALTIME_PRIORITY_CLASS) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+        c != ABOVE_NORMAL_PRIORITY_CLASS && c != HIGH_PRIORITY_CLASS && c != REALTIME_PRIORITY_CLASS)
+        return fail(ERROR_INVALID_PARAMETER);
     proc_prio_set(p, c);
     return TRUE;
 }
@@ -721,14 +697,10 @@ static int run_apcs(void)
 EXPORT_TURN DWORD WINAPI QueueUserAPC(PAPCFUNC fn, HANDLE h, ULONG_PTR arg)
 {
     struct thread *t = thread_of(h);
-    if (!t || t->state != T_RUN || !fn) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return 0;
-    }
-    if (t->napc >= sizeof t->apc / sizeof t->apc[0]) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
+    if (!t || t->state != T_RUN || !fn)
+        return (DWORD)fail(ERROR_INVALID_HANDLE);
+    if (t->napc >= sizeof t->apc / sizeof t->apc[0])
+        return (DWORD)fail(ERROR_NOT_ENOUGH_MEMORY);
     t->apc[t->napc].fn = fn;
     t->apc[t->napc].arg = arg;
     t->napc++;
@@ -775,8 +747,7 @@ EXPORT DWORD WINAPI TlsAlloc(void)
                     threads[k].tls[i] = NULL;
             return i;
         }
-    SETERR(ERROR_NO_MORE_ITEMS);
-    return TLS_OUT_OF_INDEXES;
+    return fail_all(ERROR_NO_MORE_ITEMS);       /* TLS_OUT_OF_INDEXES */
 }
 
 EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i >= TLS_SLOTS) return FALSE; cur->tls_used[i] = 0; return TRUE; }
@@ -828,14 +799,6 @@ EXPORT LONG WINAPI InterlockedCompareExchange(LONG volatile *p, LONG v, LONG cmp
 
 /* -------------------------------------------------- critical sections */
 
-static int thread_alive(DWORD tid)
-{
-    for (u32 i = 0; i < threads_top; i++)
-        if (threads[i].state == T_RUN && threads[i].tid == tid)
-            return 1;
-    return 0;
-}
-
 EXPORT VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION cs) { memset(cs, 0, sizeof *cs); cs->LockCount = -1; }
 EXPORT BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD n) { (void)n; InitializeCriticalSection(cs); return TRUE; }
 EXPORT VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) { (void)cs; }
@@ -849,7 +812,7 @@ static int cs_take(LPCRITICAL_SECTION cs)
         cs->LockCount++;
         return 1;
     }
-    if (own && thread_alive(own))
+    if (own && thread_by_tid(own))
         return 0;
     cs->OwningThread = (HANDLE)me;  /* free, or its owner has ended */
     cs->RecursionCount = 1;
@@ -887,9 +850,7 @@ static void cs_signal(LPCRITICAL_SECTION cs)
         struct thread *t = &threads[i];
         if (t->state != T_RUN || t->cs_wait != cs || (t->proc != cur && (u32)cs < SHARED_ARENA))
             continue;
-        u32 p = prio_level(t), b = best ? prio_level(best) : 0;
-        if (p > b || (p == b && (int)(t->wait_no - best->wait_no) < 0))
-            best = t;
+        best = sooner(best, t);
     }
     if (best)
         k32_signal(best->tid);
@@ -961,28 +922,22 @@ void obj_release(u8 type, u16 ref)
 {
     if (!ref)
         return;
-    if (type == H_MAP) {
+    if (type == H_MAP)
         map_release(ref);
-        return;
-    }
-    if (type == H_PIPE) {
+    else if (type == H_PIPE)
         pipe_release(ref);
-        return;
-    }
-    if (type >= H_SLOT) {
+    else if (type >= H_SLOT)
         slot_release(type, ref);
-        return;
-    }
-    if (type == H_THREAD) {
+    else if (type == H_THREAD) {
         struct thread *t = &threads[ref - 1];
         if (t->refs)
             t->refs--;
         if (!t->refs && t->state == T_DONE && !t->fs && !t->stack_h)
             t->state = T_FREE;
-        return;
-    }
-    struct kobj *o = &objs[ref - 1];
-    if (o->refs && !--o->refs) {
+    } else {
+        struct kobj *o = &objs[ref - 1];
+        if (!o->refs || --o->refs)
+            return;
         if (o->type == H_TIMER)
             ntimers--;              /* closing it cancels it */
         o->type = 0;
@@ -991,13 +946,16 @@ void obj_release(u8 type, u16 ref)
     }
 }
 
-/* a W name in ANSI; one that is too long stays too long */
-static void name_of(char d[OBJ_NAME + 2], LPCWSTR w)
+/* a W name in ANSI (NULL: none); one that is too long stays too long */
+static LPCSTR name_of(char d[OBJ_NAME + 2], LPCWSTR w)
 {
+    if (!w)
+        return NULL;
     u32 i = 0;
     for (; w[i] && i < OBJ_NAME + 1; i++)
         d[i] = w[i] < 128 ? (char)w[i] : '_';
     d[i] = 0;
+    return d;
 }
 
 /* Names as on Windows 98 SE (APIPROBE, group owner): up to 260 characters,
@@ -1012,10 +970,7 @@ int same_name(const char *a, const char *b)
 
 int name_fits(LPCSTR name)
 {
-    if (!name || strlen(name) <= OBJ_NAME)
-        return 1;
-    SETERR(ERROR_INVALID_NAME);
-    return 0;
+    return !name || strlen(name) <= OBJ_NAME || fail(ERROR_INVALID_NAME);
 }
 
 static int ko_find(LPCSTR name)
@@ -1031,6 +986,16 @@ int obj_has_name(LPCSTR name)
     return ko_find(name) >= 0;
 }
 
+/* one more handle of object at */
+static HANDLE obj_more(int at)
+{
+    HANDLE h = h_new(objs[at].type, (u16)(at + 1));
+    if (h == INVALID_HANDLE_VALUE)
+        return fail_null(ERROR_TOO_MANY_OPEN_FILES);
+    objs[at].refs++;
+    return h;
+}
+
 /* a new object, or the existing one of that name (ERROR_ALREADY_EXISTS) */
 static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
 {
@@ -1041,18 +1006,12 @@ static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
         name = NULL;
     if (name) {
         int at = ko_find(name);
-        if (at >= 0 ? objs[at].type != type : map_has_name(name)) {
-            SETERR(ERROR_INVALID_HANDLE);
-            return NULL;
-        }
+        if (at >= 0 ? objs[at].type != type : map_has_name(name))
+            return fail_null(ERROR_INVALID_HANDLE);
         if (at >= 0) {
-            HANDLE h = h_new(type, (u16)(at + 1));
-            if (h == INVALID_HANDLE_VALUE) {
-                SETERR(ERROR_TOO_MANY_OPEN_FILES);
-                return NULL;
-            }
-            objs[at].refs++;
-            SETERR(ERROR_ALREADY_EXISTS);
+            HANDLE h = obj_more(at);
+            if (h)
+                SETERR(ERROR_ALREADY_EXISTS);
             return h;
         }
     }
@@ -1075,8 +1034,7 @@ static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
             return h;
         }
     }
-    SETERR(ERROR_NOT_ENOUGH_MEMORY);
-    return NULL;
+    return fail_null(ERROR_NOT_ENOUGH_MEMORY);
 }
 
 static HANDLE obj_open(u8 type, LPCSTR name)
@@ -1084,28 +1042,16 @@ static HANDLE obj_open(u8 type, LPCSTR name)
     if (!name_fits(name))
         return NULL;
     int at = name && *name ? ko_find(name) : -1;
-    if (at < 0 || objs[at].type != type) {
+    if (at < 0 || objs[at].type != type)
         /* no such name: error 123, not 2 (Windows 98 SE) */
-        SETERR(at >= 0 || (name && *name && map_has_name(name)) ? ERROR_INVALID_HANDLE : ERROR_INVALID_NAME);
-        return NULL;
-    }
-    HANDLE h = h_new(type, (u16)(at + 1));
-    if (h == INVALID_HANDLE_VALUE) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
-        return NULL;
-    }
-    objs[at].refs++;
-    return h;
+        return fail_null(at >= 0 || (name && *name && map_has_name(name)) ? ERROR_INVALID_HANDLE : ERROR_INVALID_NAME);
+    return obj_more(at);
 }
 
 static struct kobj *obj_of(HANDLE h, u8 type)
 {
     int r = h_ref(h, type);
-    if (r <= 0) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
-    return &objs[r - 1];
+    return r > 0 ? &objs[r - 1] : fail_null(ERROR_INVALID_HANDLE);
 }
 
 EXPORT HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL init, LPCSTR name)
@@ -1123,9 +1069,7 @@ EXPORT HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL in
 EXPORT HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL init, LPCWSTR name)
 {
     char n[OBJ_NAME + 2];
-    if (name)
-        name_of(n, name);
-    return CreateEventA(sa, manual, init, name ? n : NULL);
+    return CreateEventA(sa, manual, init, name_of(n, name));
 }
 
 static void obj_signal(struct kobj *o, u32 n);
@@ -1148,15 +1092,7 @@ EXPORT_TURN BOOL WINAPI SetEvent(HANDLE h)
  * kernel's VWIN32 checks the type and sets or clears the signalled byte,
  * kernel/vxdsys.c). It stays valid while the event exists; 0 for anything
  * that is not an event. */
-EXPORT DWORD WINAPI OpenVxDHandle(HANDLE h)
-{
-    int r = h_ref(h, H_EVENT);
-    if (r <= 0) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return 0;
-    }
-    return (DWORD)&objs[r - 1];
-}
+EXPORT DWORD WINAPI OpenVxDHandle(HANDLE h) { return (DWORD)obj_of(h, H_EVENT); }
 
 EXPORT BOOL WINAPI ResetEvent(HANDLE h)
 {
@@ -1197,9 +1133,7 @@ EXPORT HANDLE WINAPI CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCSTR nam
 EXPORT HANDLE WINAPI CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCWSTR name)
 {
     char n[OBJ_NAME + 2];
-    if (name)
-        name_of(n, name);
-    return CreateMutexA(sa, own, name ? n : NULL);
+    return CreateMutexA(sa, own, name_of(n, name));
 }
 
 EXPORT HANDLE WINAPI OpenMutexA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_MUTEX, name); }
@@ -1209,10 +1143,8 @@ EXPORT_TURN BOOL WINAPI ReleaseMutex(HANDLE h)
     struct kobj *o = obj_of(h, H_MUTEX);
     if (!o)
         return FALSE;
-    if (o->owner != k32_self() || !o->rec) {
-        SETERR(ERROR_NOT_OWNER);
-        return FALSE;
-    }
+    if (o->owner != k32_self() || !o->rec)
+        return fail(ERROR_NOT_OWNER);
     if (!--o->rec) {
         o->owner = NULL;
         obj_signal(o, 1);
@@ -1224,10 +1156,8 @@ EXPORT_TURN BOOL WINAPI ReleaseMutex(HANDLE h)
 EXPORT HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCSTR name)
 {
     (void)sa;
-    if (max <= 0 || init < 0 || init > max) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
+    if (max <= 0 || init < 0 || init > max)
+        return fail_null(ERROR_INVALID_PARAMETER);
     struct kobj *o;
     HANDLE h = obj_create(H_SEM, name, &o);
     if (h && o) {
@@ -1240,9 +1170,7 @@ EXPORT HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG init, LONG 
 EXPORT HANDLE WINAPI CreateSemaphoreW(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCWSTR name)
 {
     char n[OBJ_NAME + 2];
-    if (name)
-        name_of(n, name);
-    return CreateSemaphoreA(sa, init, max, name ? n : NULL);
+    return CreateSemaphoreA(sa, init, max, name_of(n, name));
 }
 
 EXPORT HANDLE WINAPI OpenSemaphoreA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_SEM, name); }
@@ -1252,10 +1180,8 @@ EXPORT_TURN BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
     struct kobj *o = obj_of(h, H_SEM);
     if (!o)
         return FALSE;
-    if (n <= 0 || o->count + n > o->max) {
-        SETERR(ERROR_TOO_MANY_POSTS);
-        return FALSE;
-    }
+    if (n <= 0 || o->count + n > o->max)
+        return fail(ERROR_TOO_MANY_POSTS);
     if (prev)
         *prev = o->count;
     o->count += n;
@@ -1303,6 +1229,13 @@ static u32 ms_of_100ns(u64 t)
     return ms > TIMER_MAX_MS ? TIMER_MAX_MS : (u32)ms;
 }
 
+static u64 utc_now(void)                /* as a FILETIME */
+{
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+}
+
 /* the completion routines of this thread's timers that fired */
 static int timer_apcs(void)
 {
@@ -1319,15 +1252,20 @@ static int timer_apcs(void)
             continue;
         o->apc_due = 0;
         /* the UTC time at which it fired, as Windows passes it */
-        FILETIME ft;
-        GetSystemTimeAsFileTime(&ft);
-        u64 t = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        u64 t = utc_now();
         t -= (u64)(GetTickCount() - o->fired) * 10000;
         o->apc_fn(o->apc_arg, (DWORD)t, (DWORD)(t >> 32));
         n++;
         now = GetTickCount();
     }
     return n;
+}
+
+/* ms, cut to when timer o comes due */
+static u32 until_due(const struct kobj *o, u32 now, u32 ms)
+{
+    u32 left = (int)(o->due - now) > 0 ? o->due - now : 0;
+    return o->armed && left < ms ? left : ms;
 }
 
 /* ms, cut to when the first of the timers in h (and, alertable, of
@@ -1339,21 +1277,15 @@ static u32 timer_limit(u32 ms, DWORD n, const HANDLE *h, int alertable)
     u32 now = GetTickCount();
     for (DWORD k = 0; k < n; k++) {
         int r = h_ref(h[k], H_TIMER);
-        if (r > 0 && objs[r - 1].armed) {
-            u32 left = (int)(objs[r - 1].due - now) > 0 ? objs[r - 1].due - now : 0;
-            if (left < ms)
-                ms = left;
-        }
+        if (r > 0)
+            ms = until_due(&objs[r - 1], now, ms);
     }
     if (alertable) {
         u32 tid = k32_self()->tid;
         for (u32 i = 0; i < ko_tab.cap; i++) {
             struct kobj *o = &objs[i];
-            if (o->type != H_TIMER || o->apc_tid != tid || !o->apc_fn || !o->armed)
-                continue;
-            u32 left = (int)(o->due - now) > 0 ? o->due - now : 0;
-            if (left < ms)
-                ms = left;
+            if (o->type == H_TIMER && o->apc_tid == tid && o->apc_fn)
+                ms = until_due(o, now, ms);
         }
     }
     return ms;
@@ -1374,9 +1306,7 @@ EXPORT HANDLE WINAPI CreateWaitableTimerA(LPSECURITY_ATTRIBUTES sa, BOOL manual,
 EXPORT HANDLE WINAPI CreateWaitableTimerW(LPSECURITY_ATTRIBUTES sa, BOOL manual, LPCWSTR name)
 {
     char n[OBJ_NAME + 2];
-    if (name)
-        name_of(n, name);
-    return CreateWaitableTimerA(sa, manual, name ? n : NULL);
+    return CreateWaitableTimerA(sa, manual, name_of(n, name));
 }
 
 EXPORT HANDLE WINAPI OpenWaitableTimerA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_TIMER, name); }
@@ -1384,9 +1314,7 @@ EXPORT HANDLE WINAPI OpenWaitableTimerA(DWORD acc, BOOL inh, LPCSTR name) { (voi
 EXPORT HANDLE WINAPI OpenWaitableTimerW(DWORD acc, BOOL inh, LPCWSTR name)
 {
     char n[OBJ_NAME + 2];
-    if (name)
-        name_of(n, name);
-    return OpenWaitableTimerA(acc, inh, name ? n : NULL);
+    return OpenWaitableTimerA(acc, inh, name_of(n, name));
 }
 
 /* due: in 100 ns units, negative: from now, positive: an absolute UTC
@@ -1399,17 +1327,13 @@ EXPORT BOOL WINAPI SetWaitableTimer(HANDLE h, const LARGE_INTEGER *due, LONG per
     struct kobj *o = obj_of(h, H_TIMER);
     if (!o)
         return FALSE;
-    if (!due || period < 0) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!due || period < 0)
+        return fail(ERROR_INVALID_PARAMETER);
     u32 ms;
     if (due->QuadPart < 0)
         ms = ms_of_100ns((u64)-due->QuadPart);
     else {
-        FILETIME ft;
-        GetSystemTimeAsFileTime(&ft);
-        u64 now = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        u64 now = utc_now();
         ms = (u64)due->QuadPart > now ? ms_of_100ns((u64)due->QuadPart - now) : 0;
     }
     o->signaled = 0;
@@ -1448,14 +1372,12 @@ static u32 obj_waiters;                 /* threads blocked in WaitForMultipleObj
  * the others would take the CPU from this one just to wait again. */
 static void obj_waits(struct thread *me, DWORD n, const HANDLE *h, BOOL all)
 {
-    static const u8 types[] = { H_EVENT, H_MUTEX, H_SEM, H_TIMER };
     me->obj_n = (u8)n;
     me->obj_all = all != 0;
     for (DWORD i = 0; n <= OBJ_REFS && i < n; i++) {
-        int r = -1;
-        for (u32 k = 0; k < sizeof types && r <= 0; k++)
-            r = h_ref(h[i], types[k]);
-        me->obj_ref[i] = r > 0 ? (u16)r : OBJ_ENDS;
+        const struct hobj *o = h_at(h[i]);
+        me->obj_ref[i] = o && (o->type == H_EVENT || o->type == H_MUTEX || o->type == H_SEM || o->type == H_TIMER) ?
+                         o->dos : OBJ_ENDS;
     }
 }
 
@@ -1492,9 +1414,7 @@ static void obj_signal(struct kobj *o, u32 n)
             struct thread *t = &threads[i];
             if (t->state != T_RUN || !t->obj_wait || t->obj_told || !obj_for(t, ref))
                 continue;
-            u32 p = prio_level(t), b = best ? prio_level(best) : 0;
-            if (p > b || (p == b && (int)(t->wait_no - best->wait_no) < 0))
-                best = t;
+            best = sooner(best, t);
         }
         if (!best)
             return;
@@ -1520,24 +1440,29 @@ static int sig(HANDLE h, int take)
 {
     if (h == GetCurrentProcess() || h == PSEUDO_THREAD)
         return 0;                       /* never signalled while we run */
-    u32 i = (u32)h / 4;
-    int r;
-    if ((r = h_ref(h, H_PROC)) >= 0) {
-        (void)i;
+    const struct hobj *e = h_at(h);
+    if (!e)
+        return -1;
+    u32 r = e->dos;
+    struct kobj *o = &objs[r - 1];
+    switch (e->type) {
+    case H_PROC:
         return !r || procs[r - 1].state != P_RUN;
-    }
-    if ((r = h_ref(h, H_THREAD)) > 0)
+    case H_THREAD:
         return threads[r - 1].state != T_RUN;
-    if ((r = h_ref(h, H_EVENT)) > 0) {
-        struct kobj *o = &objs[r - 1];
+    case H_FILE:
+    case H_CON:
+        return 1;                       /* files and the console: always (our choice) */
+    case H_TIMER:
+        timer_update(o, GetTickCount());
+        /* fall through */
+    case H_EVENT:
         if (!o->signaled)
             return 0;
         if (take && !o->manual)
             o->signaled = 0;
         return 1;
-    }
-    if ((r = h_ref(h, H_MUTEX)) > 0) {
-        struct kobj *o = &objs[r - 1];
+    case H_MUTEX: {
         struct thread *me = k32_self();
         int abandoned = o->owner && o->owner != me && o->owner->state != T_RUN;
         if (o->owner && o->owner != me && !abandoned)
@@ -1550,39 +1475,24 @@ static int sig(HANDLE h, int take)
         }
         return abandoned ? 2 : 1;
     }
-    if ((r = h_ref(h, H_TIMER)) > 0) {
-        struct kobj *o = &objs[r - 1];
-        timer_update(o, GetTickCount());
-        if (!o->signaled)
-            return 0;
-        if (take && !o->manual)
-            o->signaled = 0;
-        return 1;
-    }
-    if ((r = h_ref(h, H_SEM)) > 0) {
-        struct kobj *o = &objs[r - 1];
+    case H_SEM:
         if (o->count <= 0)
             return 0;
         if (take)
             o->count--;
         return 1;
+    default:
+        return -1;
     }
-    if (h_ref(h, H_FILE) >= 0 || h_ref(h, H_CON) >= 0)
-        return 1;                       /* files and the console: always (our choice) */
-    return -1;
 }
 
 static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alertable)
 {
-    if (!n || n > MAXIMUM_WAIT_OBJECTS) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return WAIT_FAILED;
-    }
+    if (!n || n > MAXIMUM_WAIT_OBJECTS)
+        return fail_all(ERROR_INVALID_PARAMETER);       /* WAIT_FAILED */
     for (DWORD i = 0; i < n; i++)
-        if (sig(h[i], 0) < 0) {
-            SETERR(ERROR_INVALID_HANDLE);
-            return WAIT_FAILED;
-        }
+        if (sig(h[i], 0) < 0)
+            return fail_all(ERROR_INVALID_HANDLE);
     DWORD end = GetTickCount() + ms;
     u32 no = 0;
     for (;;) {
@@ -1669,22 +1579,22 @@ static int chn_covers(const char *dir, int sub, const char *path)
     if ((dir[0] ^ path[0]) & ~0x20)
         return drive_subst((u32)((dir[0] | 0x20) - 'a'), NULL, NULL) || drive_subst((u32)((path[0] | 0x20) - 'a'), NULL, NULL);
     for (const char *p = path; *p; p++)
-        if ((*p == '\\' || *p == '/') && p[1] == '.')
+        if (is_sep(*p) && p[1] == '.')
             return 1;
     const char *d = dir + 2, *p = path + 2;
     for (;;) {
-        while (*d == '\\' || *d == '/') d++;
-        while (*p == '\\' || *p == '/') p++;
+        while (is_sep(*d)) d++;
+        while (is_sep(*p)) p++;
         if (!*d)
             break;
         int same = 1, short_d = 0, short_p = 0;
-        while ((*d && *d != '\\' && *d != '/') || (*p && *p != '\\' && *p != '/')) {
-            char x = *d && *d != '\\' && *d != '/' ? *d++ : 0, y = *p && *p != '\\' && *p != '/' ? *p++ : 0;
+        for (;;) {
+            char x = *d && !is_sep(*d) ? *d++ : 0, y = *p && !is_sep(*p) ? *p++ : 0;
+            if (!x && !y)
+                break;
             short_d |= x == '~';
             short_p |= y == '~';
-            if (x >= 'a' && x <= 'z') x -= 32;
-            if (y >= 'a' && y <= 'z') y -= 32;
-            if (x != y && !(x & y & 0x80))      /* (another case of a national letter) */
+            if (upper(x) != upper(y) && !(x & y & 0x80))      /* (another case of a national letter) */
                 same = 0;
         }
         if (!same && short_d == short_p)
@@ -1692,7 +1602,7 @@ static int chn_covers(const char *dir, int sub, const char *path)
     }
     if (sub)
         return 1;
-    while (*p && *p != '\\' && *p != '/') p++;
+    while (*p && !is_sep(*p)) p++;
     return !*p;
 }
 
@@ -1700,21 +1610,15 @@ EXPORT HANDLE WINAPI FindFirstChangeNotificationA(LPCSTR path, BOOL sub, DWORD f
 {
     char full[KIO_PATH];
     DWORD a = path ? GetFileAttributesA(path) : INVALID_FILE_ATTRIBUTES;
-    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) {
-        SETERR(ERROR_PATH_NOT_FOUND);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (!filter) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY))
+        return fail_handle(ERROR_PATH_NOT_FOUND);
+    if (!filter)
+        return fail_handle(ERROR_INVALID_PARAMETER);
     int i = 0;
     while (i < MAX_CHN && chn[i].ref && k32_proc_alive(chn[i].pid))
         i++;
-    if (i == MAX_CHN) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (i == MAX_CHN)
+        return fail_handle(ERROR_TOO_MANY_OPEN_FILES);
     if (chn[i].ref)
         obj_release(H_EVENT, chn[i].ref);   /* its process is gone */
     HANDLE h = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -1737,8 +1641,7 @@ static int chn_of(HANDLE h)
     for (int i = 0; r > 0 && i < MAX_CHN; i++)
         if (chn[i].ref == r && chn[i].pid == GetCurrentProcessId())
             return i;
-    SETERR(ERROR_INVALID_HANDLE);
-    return -1;
+    return (int)fail_all(ERROR_INVALID_HANDLE);
 }
 
 EXPORT BOOL WINAPI FindNextChangeNotification(HANDLE h)
@@ -1758,50 +1661,40 @@ EXPORT BOOL WINAPI FindCloseChangeNotification(HANDLE h)
 
 void k32_files_changed(const char *path)
 {
-    for (int i = 0; i < MAX_CHN; i++)
-        if (chn[i].ref) {
-            if (!k32_proc_alive(chn[i].pid)) {
-                obj_release(H_EVENT, chn[i].ref);
-                chn[i].ref = 0;
-                continue;
-            }
-            if (objs[chn[i].ref - 1].signaled || (path && !chn_covers(chn[i].dir, chn[i].sub, path)))
-                continue;
-            objs[chn[i].ref - 1].signaled = 1;
-            obj_signal(&objs[chn[i].ref - 1], 0);
+    for (int i = 0; i < MAX_CHN; i++) {
+        if (!chn[i].ref)
+            continue;
+        struct kobj *o = &objs[chn[i].ref - 1];
+        if (!k32_proc_alive(chn[i].pid)) {
+            obj_release(H_EVENT, chn[i].ref);
+            chn[i].ref = 0;
+        } else if (!o->signaled && (!path || chn_covers(chn[i].dir, chn[i].sub, path))) {
+            o->signaled = 1;
+            obj_signal(o, 0);
         }
+    }
 }
 
 EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)
 {
     (void)acc; (void)inh;
-    struct proc *to = tp == GetCurrentProcess() ? cur : proc_of(tp);
-    if (!to || (sp != GetCurrentProcess() && !proc_of(sp))) {
-        SETERR(ERROR_INVALID_HANDLE);
+    struct proc *to = proc_of_h(tp);
+    if (!to || !proc_of_h(sp))
         return FALSE;
-    }
     HANDLE n;
-    if (src == GetCurrentProcess() || src == PSEUDO_THREAD) {
-        /* a real handle for the pseudo one */
-        if (src == PSEUDO_THREAD) {
-            struct thread *me = k32_self();
-            n = h_new(H_THREAD, (u16)(me - threads + 1));
-            if (n != INVALID_HANDLE_VALUE)
-                me->refs++;
-        } else {
-            n = h_new(H_PROC, cur == procs ? 0 : (u16)(cur - procs + 1));
-            if (n != INVALID_HANDLE_VALUE && cur != procs)
-                cur->refs++;
-        }
-        if (n == INVALID_HANDLE_VALUE)
-            n = NULL;
-    } else {
+    if (src == PSEUDO_THREAD) {         /* a real handle for the pseudo one */
+        struct thread *me = k32_self();
+        n = h_new(H_THREAD, (u16)(me - threads + 1));
+        if (n != INVALID_HANDLE_VALUE)
+            me->refs++;
+    } else if (src == GetCurrentProcess()) {
+        n = h_new(H_PROC, cur == procs ? 0 : (u16)(cur - procs + 1));
+        if (n != INVALID_HANDLE_VALUE && cur != procs)
+            cur->refs++;
+    } else
         n = h_dup(src, to);
-    }
-    if (!n) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (!n || n == INVALID_HANDLE_VALUE)
+        return fail(ERROR_INVALID_HANDLE);
     if (dst)
         *dst = n;
     if (opt & DUPLICATE_CLOSE_SOURCE)

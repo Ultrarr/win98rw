@@ -113,8 +113,7 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
         return NULL;
     }
     if (o->type == H_FILE && o->code == KIO) {     /* one more reference to the kernel's */
-        u32 b = o->dos;
-        if (k32_vcall(W98RW_FS_ADDREF, &b, NULL, NULL, NULL, NULL)) {
+        if (k32_vcall1(W98RW_FS_ADDREF, o->dos)) {
             h_free(o);
             return NULL;
         }
@@ -186,11 +185,10 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     if (o->code == WDM) {
         u32 b = wdm_handle(o);
         wdm_forget(b);
-        k32_vcall(W98RW_WDM_CLOSE, &b, NULL, NULL, NULL, NULL);
-    } else if (o->code == VXD) {
-        u32 b = o->dos;
-        k32_vcall(W98RW_VXD_CLOSE, &b, NULL, NULL, NULL, NULL);
-    } else if (o->code == KIO)
+        k32_vcall1(W98RW_WDM_CLOSE, b);
+    } else if (o->code == VXD)
+        k32_vcall1(W98RW_VXD_CLOSE, o->dos);
+    else if (o->code == KIO)
         kio_close(o->dos);
     else if (o->dos > 2) {
         struct rm r = { 0 };
