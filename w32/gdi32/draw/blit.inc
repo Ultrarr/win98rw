@@ -137,11 +137,6 @@ void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
         }
         return;
     }
-    if (src->even_green && src->bpp == 16 && src->gmask == 0x3E0 && dst->bpp == 16 && dst->gmask == 0x7E0) {
-        for (int i = 0; i < n; i++)
-            v[i] = (v[i] & 0x7FE0) << 1 | (v[i] & 31);
-        return;
-    }
     if (src->bpp == 16) {
         const u32 *t = wide16_table(src, blt && dst->bpp >= 24);
         int red = src->gmask == 0x7E0 ? 11 : 10;
@@ -174,80 +169,9 @@ void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n)
     }
 }
 
-/* what a byte of a pixel of 24 or 32 bits adds to its cell */
-static u32 cell_part[3][256];
-
-static void cell_init(void)
-{
-    if (!cell_part[0][255])
-        for (u32 i = 0; i < 256; i++) {
-            cell_part[2][i] = i >> 3 << 10;
-            cell_part[1][i] = i >> 3 << 5;
-            cell_part[0][i] = i >> 3;
-        }
-}
-
-/* A pixel's 15-bit cell, r << 10 | g << 5 | b. bypp: 2, 3 or 4; six: RGB565 */
-static inline __attribute__((always_inline)) u32 cell_at(const u8 *p, const int bypp, const int six)
-{
-    if (bypp == 2) {
-        u32 v = *(const u16 *)p;
-        return six ? (v >> 1 & 0x7FE0) | (v & 31) : v & 0x7FFF;
-    }
-    return cell_part[2][p[2]] + cell_part[1][p[1]] + cell_part[0][p[0]];
-}
-
-/* The 16 VGA colours as GetDIBits numbers them, by cell: chosen as on the
- * 8-bit screen, where the upper eight are 248 to 255. A cell is worked out
- * when a pixel first asks for it. */
-#define VGA_KNOWN 16
-static __attribute__((noinline)) u32 vga_ask(u8 *map, u32 cell)
-{
-    u32 k = (near16_of((cell >> 10) << 19 | (cell >> 5 & 31) << 11 | (cell & 31) << 3) & 15) | VGA_KNOWN;
-    if (map)
-        map[cell] = (u8)k;
-    return k;
-}
-
-static inline __attribute__((always_inline)) void vga_pack(u8 *q, u8 *map, const u8 *p, int n, const int bypp, const int six)
-{
-    for (; n >= 2 && map; n -= 2, p += 2 * bypp) {
-        u32 x = map[cell_at(p, bypp, six)], y = map[cell_at(p + bypp, bypp, six)];
-        if (__builtin_expect(!(x & y & VGA_KNOWN), 0)) {
-            x = vga_ask(map, cell_at(p, bypp, six));
-            y = vga_ask(map, cell_at(p + bypp, bypp, six));
-        }
-        *q++ = (u8)(x << 4 | (y & 15));
-    }
-    for (int low = 0; n > 0; n--, p += bypp, q += low, low ^= 1) {
-        u32 k = vga_ask(map, cell_at(p, bypp, six)) & 15;
-        *q = (u8)(low ? (*q & 0xF0) | k : (*q & 15) | k << 4);
-    }
-}
-
-/* n pixels of src, more than 8 bits each, at p become the 16 VGA colours in
- * a DIB row of 4 bits */
-void vga_row(u8 *q, const struct surf *src, const u8 *p, int n)
-{
-    static u8 *map;             /* NULL: not used yet, or no memory */
-    if (near16.gen != screen_pal_gen + 1)
-        near16_init();
-    cell_init();
-    if (!map && (map = mem_alloc_raw(32768)))
-        memset(map, 0, 32768);
-    if (src->bpp == 16 && src->gmask == 0x7E0)
-        vga_pack(q, map, p, n, 2, 1);
-    else if (src->bpp == 16)
-        vga_pack(q, map, p, n, 2, 0);
-    else if (src->bpp == 24)
-        vga_pack(q, map, p, n, 3, 0);
-    else
-        vga_pack(q, map, p, n, 4, 0);
-}
-
 /* n pixels of 8 bits by a table, whole dwords to a surface that may be video
  * memory */
-void map_row(u8 *q, const u8 *p, int n, const u32 *map)
+static void map_row(u8 *q, const u8 *p, int n, const u32 *map)
 {
     for (; n > 0 && ((u32)q & 3); n--)
         *q++ = (u8)map[*p++];
@@ -517,12 +441,12 @@ ROWS(rows_or, 0xEE)
 /* The same to 16, 24 or 32 bits, h rows, dp and sp bytes from one to the next:
  * pixels of map, whose upper bytes are 0. q may be video memory: whole dwords
  * there, and nothing is read. */
-void map_rows_wide(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map)
+static void map_rows_wide(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map)
 {
     if (n > 0)
         rows_copy(q, dp, bpp, p, sp, n, h, map);
 }
-void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map)
+static void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map)
 {
     map_rows_wide(q, 0, bpp, p, 0, n, 1, map);
 }
@@ -531,6 +455,78 @@ static void map_rows_op(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int 
 {
     if (n > 0)
         (code == 0xCC ? rows_copy : code == 0x88 ? rows_and : code == 0x66 ? rows_xor : rows_or)(q, dp, bpp, p, sp, n, h, map);
+}
+
+/* The two pixels of a byte of 4-bit indexes, packed as they go to a surface of
+ * bypp bytes a pixel: 2 bytes for each of the 256, or 4, or (24 and 32 bits) 8.
+ * The last one is kept: a picture's rows come one by one. */
+static const void *pair_table(int bypp, const u32 *map)
+{
+    static struct { int bypp; u32 map[16], t[256 * 2]; } kept;
+    if (kept.bypp == bypp && !memcmp(kept.map, map, sizeof kept.map))
+        return kept.t;
+    kept.bypp = bypp;
+    memcpy(kept.map, map, sizeof kept.map);
+    u8 *t = (u8 *)kept.t;
+    const int step = bypp == 3 ? 8 : 2 * bypp;
+    for (int i = 0; i < 256; i++, t += step) {
+        pack_put(t, 0, bypp, map[i >> 4]);
+        pack_put(t, 1, bypp, map[i & 15]);
+    }
+    return kept.t;
+}
+
+/* n pixels of 4 bits from column sx of the row p on, by map, packed from q on */
+static __attribute__((noinline)) void pair_row(u8 *q, int bypp, const u8 *p, int sx, int n, const u32 *map)
+{
+    const void *t = pair_table(bypp, map);
+    p += sx >> 1;
+    if (sx & 1 && n > 0) {
+        pack_put(q, 0, bypp, map[*p++ & 15]);
+        q += bypp, n--;
+    }
+    if (bypp == 1) {
+        for (; n >= 4; n -= 4, p += 2, q += 4)
+            *(dword_ *)q = ((const u16 *)t)[p[0]] | (u32)((const u16 *)t)[p[1]] << 16;
+    } else if (bypp == 2) {
+        for (; n >= 2; n -= 2, p++, q += 4)
+            *(dword_ *)q = ((const u32 *)t)[*p];
+    } else {
+        for (; n >= 2; n -= 2, p++, q += 2 * bypp) {
+            const u32 *two = (const u32 *)t + 2 * *p;
+            *(dword_ *)q = two[0];
+            if (bypp == 3)
+                *(u16 *)(q + 4) = (u16)two[1];
+            else
+                *(dword_ *)(q + 4) = two[1];
+        }
+    }
+    for (int i = 0; i < n; i++)
+        pack_put(q, i, bypp, map[i & 1 ? p[i >> 1] & 15 : p[i >> 1] >> 4]);
+}
+
+/* whether index_rows draws src on dst. Whole rows of 8 bits are read before
+ * they are written only if the two have no memory in common. */
+int indexed(const struct surf *dst, const struct surf *src)
+{
+    if ((src->bpp != 4 && src->bpp != 8) || dst->bpp < 8)
+        return 0;
+    return src->bpp == dst->bpp ? src != dst : !blit_shared(dst, src);
+}
+
+/* h rows of n pixels, 4 or 8 bits each, from column sx of src's row p on by a
+ * table, packed from q on at bpp bits, dp bytes from one row to the next */
+void index_rows(u8 *q, int dp, int bpp, const struct surf *src, const u8 *p, int sx, int n, int h, const u32 *map)
+{
+    const int sp = src->pitch;
+    if (src->bpp == 4)
+        for (; h > 0; h--, q += dp, p += sp)
+            pair_row(q, bpp / 8, p, sx, n, map);
+    else if (bpp == 8)
+        for (; h > 0; h--, q += dp, p += sp)
+            map_row(q, p + sx, n, map);
+    else
+        map_rows_wide(q, dp, bpp, p + sx, sp, n, h, map);
 }
 
 /* how a blit makes a source pixel one of the surface it draws on */
@@ -542,7 +538,8 @@ struct blit_conv {
     int raw, own;               /* the same pixels; the DC's own palette */
     u32 raw_mask;
     COLORREF bk;                /* the source's background: white in a 1-bit surface */
-    int wide;                   /* rows of 8 bits go by map_rows_wide: the two have no memory in common */
+    int index;                  /* rows are copied by index_rows */
+    int wide;                   /* 8 bits to 16 and more: other operations by map_rows_op, too */
 };
 /* n pixel values of c's source, more than 8 bits each, converted */
 static void conv_values(const struct blit_conv *c, u32 *v, int n)
@@ -724,8 +721,8 @@ static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int
     if (code == 0xCC && !c->raw && !c->map &&       /* the two are no one surface (rows, in blit) */
         conv_direct(c, row(ds, y) + x * bypp, row(c->src, sy) + sx * (c->src->bpp / 8), n))
         return;
-    if (code == 0xCC && c->map && c->src->bpp == 8 && bypp == 1 && c->src != ds) {
-        map_row(row(ds, y) + x, row(c->src, sy) + sx, n, c->map);
+    if (code == 0xCC && c->index) {
+        index_rows(row(ds, y) + x * bypp, 0, ds->bpp, c->src, row(c->src, sy), sx, n, 1, c->map);
         return;
     }
     if (c->wide) {
@@ -868,7 +865,7 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
             }
         }
     }
-    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? table : NULL, NULL, raw, own, ~0u, back, 0 };
+    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? table : NULL, NULL, raw, own, ~0u, back, 0, 0 };
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -1052,9 +1049,7 @@ static u32 convert16(struct surf *src, struct surf *dst, u32 value, int simple)
     }
     /* On conversion to RGB565 a raster stretch repeats the old low
      * green bit. A row copy leaves the new bit clear. */
-    if (src->gmask == 0x7E0)
-        return ((value >> 1) & 0x7FE0) | (value & 31);
-    return ((value & 0x7FE0) << 1) | (value & 31) | (simple ? 0 : value & 32);
+    return src->gmask == 0x7E0 ? cells_16(value, 1) : wide_green(value & 0xFFFF, !simple);
 }
 
 /* the source pixels of a row that is made larger, converted, or the rows
@@ -1064,20 +1059,10 @@ static u32 stretch_from[8192 / 4 + 2];
 /* n packed pixels of a scaled row, converted (convert16, or as c says) */
 static void convert_run16(const struct blit_conv *c, struct surf *src, struct surf *dst, u8 *q, const u8 *p, int n, int simple)
 {
-    if (c) {
+    if (c)
         conv_run(c, q, p, n);
-        return;
-    }
-    if (blt_row(dst, q, src, p, n, simple))
-        return;
-    int bypp = dst->bpp / 8;
-    u32 old = ~transfer_pixel(p, 0, src->bpp), value = 0;
-    for (int i = 0; i < n; i++) {
-        u32 v = transfer_pixel(p, i, src->bpp);
-        if (v != old)
-            value = convert16(src, dst, old = v, simple);
-        pack_put(q, i, bypp, value);
-    }
+    else                                /* pair16 */
+        blt_row(dst, q, src, p, n, simple);
 }
 
 /* The source columns lo..hi that the groups of n reduced pixels take, u the
@@ -1488,7 +1473,7 @@ static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, 
     }
 }
 
-/* An unscaled copy between 16 bits and 24 or 32 (convert_run16), of two
+/* An unscaled copy with a conversion (convert_run16), of two
  * surfaces that have no memory in common */
 static void convert_rect(struct dc *dd, const RECT *clip, int dx, int dy, struct surf *src, int sx, int sy, const struct rop *rop,
                          const struct brush_fill *f)
@@ -1573,7 +1558,7 @@ static void stretch16(struct dc *dd, RECT *clip, int dx, int dy, int dw, int dh,
         rop_set(&rop, code);
     int mirror = flags & (MIRROR_X | MIRROR_Y);
     int simple = flags & COPY_EDGES, direct = flags & PACKED_COPY;
-    if (simple && !c && !map && dw == sw && dh == sh && (flags & APART) && src->bpp != dd->s->bpp) {
+    if (simple && !c && !map && dw == sw && dh == sh && (flags & APART) && src->gmask != dd->s->gmask) {
         convert_rect(dd, clip, dx, dy, src, sx, sy, &rop, brush);
         return;
     }
@@ -2114,12 +2099,8 @@ static void gather_row(const struct blit_conv *c, u8 *q, int sy, int sx, int n)
     const u8 *p = row(c->src, sy);
     if (!c->map && conv_direct(c, q, p + sx * (c->src->bpp / 8), n))
         return;
-    if (c->map && c->src->bpp == 8 && bypp == 1) {
-        map_row(q, p + sx, n, c->map);
-        return;
-    }
-    if (c->wide) {
-        map_row_wide(q, ds->bpp, p + sx, n, c->map);
+    if (c->index) {
+        index_rows(q, 0, ds->bpp, c->src, p, sx, n, 1, c->map);
         return;
     }
     u32 v[ROW_CHUNK];
@@ -2263,7 +2244,8 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     /* the source pixel -> destination pixel table for palette sources */
     u32 map[256];
     struct blit_conv conv = conv_of(dd, src, sdc, map, raw);
-    conv.wide = conv.map && src->bpp == 8 && ds->bpp >= 16 && !blit_shared(ds, src);
+    conv.index = conv.map && indexed(ds, src);
+    conv.wide = conv.index && src->bpp == 8 && ds->bpp >= 16;
     struct brush_fill f;
     int with_brush = uses_brush(code);
     if (with_brush)
@@ -2351,6 +2333,10 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                     u8 *q = row(ds, x.top + y) + a * bytes;
                     const u8 *p = row(src, st + y) + sa * bytes;
                     copy_rows(q, dp, p, sp, n, (unsigned)((b - a) * bytes));
+                    continue;
+                }
+                if (conv.index && code == 0xCC && !fy && st >= 0 && n <= src->h - st) {
+                    index_rows(row(ds, x.top) + a * bytes, ds->pitch, ds->bpp, src, row(src, st), sa, b - a, n, conv.map);
                     continue;
                 }
                 if (conv.wide && fast_rop(code) && !fy && st >= 0 && n <= src->h - st) {

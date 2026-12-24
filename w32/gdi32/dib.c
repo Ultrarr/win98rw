@@ -555,7 +555,7 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
     else if (pal)
         for (int i = 0; i < 1 << src->bpp; i++)
             map[i] = (u32)i;
-    int w = dst->w < src->w ? dst->w : src->w, wide = src->bpp == 8 && dst->bpp >= 16 && !blit_shared(dst, src);
+    int w = dst->w < src->w ? dst->w : src->w, index = pal && indexed(dst, src);
     for (int first = y; y < n; y++) {
         if (stop && y > first && turn_due())
             break;
@@ -565,18 +565,8 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
             continue;
         if (!pal && !same && !own && dib_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w, 0))
             continue;
-        if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
-            const u8 *sp = src->bits + y * src->pitch;
-            u8 *dp = dst->bits + (dy0 + y) * dst->pitch;
-            if (src->bpp == 8)
-                map_row(dp, sp, w, map);
-            else
-                for (int x = 0; x < w; x++)
-                    dp[x] = (u8)map[sp[x >> 3] >> (7 - (x & 7)) & 1];
-            continue;
-        }
-        if (wide) {
-            map_row_wide(dst->bits + (dy0 + y) * dst->pitch, dst->bpp, src->bits + y * src->pitch, w, map);
+        if (index) {
+            index_rows(dst->bits + (dy0 + y) * dst->pitch, 0, dst->bpp, src, src->bits + y * src->pitch, 0, w, 1, map);
             continue;
         }
         for (int x = 0; x < w; x += ROW_CHUNK) {
@@ -914,8 +904,8 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             memcpy(q, p, (unsigned)t.w);
         else if (b->bpp == 8 && t.bpp < 8)
             pack_row(q, t.bpp, p, t.w, map);
-        else if (b->bpp == 8 && t.bpp > 8)
-            map_row_wide(q, t.bpp, p, t.w, map);
+        else if (indexed(&t, b))
+            index_rows(q, 0, t.bpp, b, p, 0, t.w, 1, map);
         else if (b->bpp <= 8 || !dib_row(&t, q, b, p, t.w, 1))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);
