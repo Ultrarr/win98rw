@@ -1348,6 +1348,7 @@ void __stdcall start(void)
         test_stretch8(sdc);
         test_comb(sdc);
         test_mixes(sdc);
+        test_stretch_rows(sdc);
         /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */
         unsigned char r, g, b;
         __asm__ volatile("outb %b0, %w1" :: "a"((unsigned char)6), "d"(0x3C7));
