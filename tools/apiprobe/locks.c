@@ -104,6 +104,36 @@ static void kid(const char *me, const char *how, BOOL inherit, const char *what)
 static DWORD digits;
 static void did(BOOL r) { digits = digits << 4 | (r ? 1 : GetLastError() == ERROR_LOCK_VIOLATION ? 0 : 2); }
 
+/* A process that inherited a handle, step by step. The letters after the
+ * comma, for that handle and, in capitals, for the duplicate it makes with
+ * d: l lock ten bytes at 700, r read them, c close; m take the handle the
+ * other process has put into APILOCKM instead; s let that process look.
+ * Each call of l, r and c is a digit. */
+static void heir_kid(HANDLE h, const char *p)
+{
+    HANDLE dup = 0, m, go = OpenEventA(EVENT_ALL_ACCESS, FALSE, "APILOCK1"), on = OpenEventA(EVENT_ALL_ACCESS, FALSE, "APILOCK2");
+    DWORD k;
+    for (; *p > ' '; p++) {
+        HANDLE f = *p < 'a' ? dup : h;
+        switch (*p) {
+        case 'd': DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &dup, 0, FALSE, DUPLICATE_SAME_ACCESS); break;
+        case 'm':
+            m = OpenFileMappingA(FILE_MAP_READ, FALSE, "APILOCKM");
+            h = *(HANDLE *)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+            break;
+        case 'l': case 'L': did(LockFile(f, 700, 0, 10, 0)); break;
+        case 'r': case 'R':
+            SetFilePointer(f, 700, 0, FILE_BEGIN);
+            did(ReadFile(f, b, 10, &k, 0));
+            break;
+        case 'c': case 'C': did(CloseHandle(f)); break;
+        case 's':
+            SetEvent(go);
+            WaitForSingleObject(on, 10000);
+        }
+    }
+}
+
 void lock_kid(const char *cmd)
 {
     DWORD k, h = 0;
@@ -112,13 +142,15 @@ void lock_kid(const char *cmd)
         p++;
     char op = *++p;
     SetErrorMode(SEM_FAILCRITICALERRORS);
-    if (op == 'h' || op == 'g' || op == 'i') {      /* the handle inherited */
+    if (op == 'h' || op == 'g' || op == 'i' || op == 'p') {      /* the handle inherited */
         while (*++p >= '0')
             h = h << 4 | (DWORD)(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
     } else
         h = (DWORD)(ULONG_PTR)file(RW, 3);
     HANDLE f = (HANDLE)(ULONG_PTR)h;
     digits = 0xA;
+    if (op == 'p')
+        heir_kid(f, p + 1);
     if (op == 'h' || op == 'o') {
         SetFilePointer(f, 100, 0, FILE_BEGIN);
         did(ReadFile(f, b, 10, &k, 0));
@@ -203,6 +235,71 @@ static void dos(const char *how)
         p = more ? q + 2 : q;
     }
     DeleteFileA("C:\\APIPROBD.OUT");
+}
+
+/* ---------------------------------------- inherited handles that close */
+/* a process inherits a and does steps (heir_kid); what it keeps locked is
+ * looked at through c, another open, and through a at each stop and when
+ * it has ended. first: what this process does at the first stop, 'c' close
+ * a, 'p' put a duplicate of it into the other process, which inherits
+ * nothing. */
+static void heir(const char *me, const char *steps, int first, const char *what)
+{
+    char how[40], t[100];
+    SECURITY_ATTRIBUTES sa = { sizeof sa, 0, TRUE };
+    HANDLE a = CreateFileA(F, RW, 3, first == 'p' ? 0 : &sa, OPEN_EXISTING, 0, 0), c = file(RW, 3), n;
+    HANDLE e1 = CreateEventA(0, FALSE, FALSE, "APILOCK1"), e2 = CreateEventA(0, FALSE, FALSE, "APILOCK2");
+    HANDLE m = CreateFileMappingA(BAD, 0, PAGE_READWRITE, 0, 4096, "APILOCKM");
+    HANDLE *v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0);
+    int stop = 0;
+    wsprintfA(how, "p%lx,%s", (DWORD)(ULONG_PTR)a, steps);
+    HANDLE p = start_kid(me, how, first != 'p');
+    for (const char *q = steps; *q; q++)
+        if (*q == 's') {
+            HANDLE w[2] = { e1, p };
+            if (WaitForMultipleObjects(2, w, FALSE, 15000) != WAIT_OBJECT_0)
+                say("API locks heir, %s: no stop", what);
+            if (!stop && first == 'p') {
+                DuplicateHandle(GetCurrentProcess(), a, p, &n, 0, FALSE, DUPLICATE_SAME_ACCESS);
+                *v = n;
+            } else if (!stop && first == 'c') {
+                say("API locks heir, %s, close here: %d", what, CloseHandle(a));
+                a = 0;
+            }
+            wsprintfA(t, "heir, %s, stop %d", what, ++stop);
+            rd(c, 700, 10, t);
+            SetEvent(e2);
+        }
+    wsprintfA(t, "heir, %s", what);
+    end_kid(p, t);
+    rd(c, 700, 10, t);
+    if (a) {
+        wsprintfA(t, "heir, %s, own", what);
+        rd(a, 700, 10, t);
+        lock(a, 700, 10, t);
+        CloseHandle(a);
+    }
+    wsprintfA(t, "heir, %s, all closed", what);
+    lock(c, 700, 10, t);
+    UnmapViewOfFile(v);
+    CloseHandle(m);
+    CloseHandle(e1);
+    CloseHandle(e2);
+    CloseHandle(c);
+}
+
+static void heirs(const char *me)
+{
+    make();
+    heir(me, "dlscsCs", 0, "inherited one first");
+    heir(me, "dLsCscs", 0, "duplicate first");
+    heir(me, "dlcs", 0, "ends with the duplicate");
+    heir(me, "dlCs", 0, "ends with the inherited one");
+    heir(me, "lccrs", 0, "closed twice");
+    heir(me, "lsrscsr", 'c', "closed by the one before");
+    heir(me, "dlscsRsCs", 'c', "closed by the one before, duplicate");
+    heir(me, "smlscs", 'p', "a duplicate put into it");
+    heir(me, "smdlscsC", 'p', "a duplicate put into it, again");
 }
 
 /* ---------------------------------------------------------- the group */
@@ -583,6 +680,7 @@ void locks(const char *me)
     modes();
     transfers();
     ends(me);
+    heirs(me);
     make();
     dos("L");
     dos("N");
