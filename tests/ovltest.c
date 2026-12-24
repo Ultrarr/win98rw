@@ -171,9 +171,11 @@ static void t_overlays(IDirectDraw *dd)
     DDSURFACEDESC d;
     /* refused: an RGB overlay in system memory, odd widths, FourCCs the
      * driver does not have or for surfaces that are not overlays */
-    HR(mk_overlay(dd, 64, 32, 0, DDSCAPS_OVERLAY | DDSCAPS_SYSTEMMEMORY, 0, &s), DDERR_INVALIDCAPS);
-    HR(mk_overlay(dd, 63, 32, YUY2, DDSCAPS_OVERLAY, 0, &s), DDERR_INVALIDPARAMS);
-    HR(mk_overlay(dd, 64, 32, MAKEFOURCC('X', 'Y', 'Z', 'W'), DDSCAPS_OVERLAY, 0, &s), DDERR_INVALIDPIXELFORMAT);
+    HR(mk_overlay(dd, 64, 32, 0, DDSCAPS_OVERLAY | DDSCAPS_SYSTEMMEMORY, 0, &s), DDERR_NOOVERLAYHW);
+    if (soft) {                         /* a Windows 98 driver answers these itself */
+        HR(mk_overlay(dd, 63, 32, YUY2, DDSCAPS_OVERLAY, 0, &s), DDERR_INVALIDPARAMS);
+        HR(mk_overlay(dd, 64, 32, MAKEFOURCC('X', 'Y', 'Z', 'W'), DDSCAPS_OVERLAY, 0, &s), DDERR_INVALIDPIXELFORMAT);
+    }
     HR(mk_overlay(dd, 64, 32, YUY2, DDSCAPS_OFFSCREENPLAIN, 0, &s), DDERR_INVALIDPIXELFORMAT);
 
     /* a YUY2 overlay with one back buffer, in video memory */
@@ -353,7 +355,7 @@ void __stdcall start(void)
     HR(IDirectDrawSurface_GetSurfaceDesc(primary, &d), DD_OK);
     IDirectDrawSurface *s;
     if (!ovl) {
-        HR(mk_overlay(dd, 64, 32, YUY2, DDSCAPS_OVERLAY, 0, &s), DDERR_INVALIDPIXELFORMAT);
+        HR(mk_overlay(dd, 64, 32, YUY2, DDSCAPS_OVERLAY, 0, &s), DDERR_NOOVERLAYHW);
         HR(mk_overlay(dd, 64, 32, 0, DDSCAPS_OVERLAY, 0, &s), DDERR_NOOVERLAYHW);
     } else if (has_yuy2 && c.dwMaxVisibleOverlays == 1 && c.dwMaxOverlayStretch >= 4000 &&
                c.dwMinOverlayStretch <= 1000 && (c.dwCKeyCaps & DDCKEYCAPS_DESTOVERLAY)) {

@@ -175,6 +175,10 @@ static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
                     s->dwZBufferBitDepth == 16 ? DD_OK : DDERR_UNSUPPORTED;
         return HANDLED;
     }
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_RGB) && s->dwWidth == 65) {
+        d->ddRVal = DD_OK;              /* this driver takes one width in another format */
+        return HANDLED;
+    }
     if (d->lpDDSurfaceDesc->dwWidth != 66)
         return NOTHANDLED;
     d->ddRVal = DDERR_INVALIDPIXELFORMAT;

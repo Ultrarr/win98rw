@@ -217,6 +217,64 @@ static void t_driver_takes(IDirectDraw2 *dd)
     note("surfaces the driver's caps rule out: PASS");
 }
 
+/* What Windows 98 SE refuses or places alike with every driver seen
+ * (VMPROBE /C on the S3 Trio64V2/DX, the GD5429 and the Rage Pro). */
+static void t_kinds(IDirectDraw2 *dd)
+{
+    static const DWORD places[] = { 0, DDSCAPS_VIDEOMEMORY, DDSCAPS_SYSTEMMEMORY };
+    DDSURFACEDESC cur = { 0 }, d = { 0 };
+    cur.dwSize = d.dwSize = sizeof d;
+    HR(IDirectDraw2_GetDisplayMode(dd, &cur), DD_OK);
+    IDirectDrawSurface *s = NULL;
+    DDSCAPS c = { 0 };
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    for (int i = 0; i < 3; i++) {
+        d.dwWidth = 64;
+        d.dwHeight = 32;
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_OFFSCREENPLAIN | places[i];
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDCAPS);
+        d.dwHeight = 48;                /* not a power of two */
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | places[i];
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
+        d.ddsCaps.dwCaps |= DDSCAPS_COMPLEX;
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
+        d.dwHeight = 32;
+        /* a 3D target or no kind at all: in the screen's format, video memory first */
+        for (int k = 0; k < 3; k++) {
+            static const DWORD kinds[] = { DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, DDSCAPS_3DDEVICE, 0 };
+            d.ddsCaps.dwCaps = kinds[k] | places[i];
+            HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DD_OK);
+            HR(IDirectDrawSurface_GetCaps(s, &c), DD_OK);
+            CHECK(c.dwCaps == (kinds[k] | (i == 2 ? DDSCAPS_SYSTEMMEMORY : DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM)),
+                  "kind %d place %d: caps %x", k, i, (unsigned)c.dwCaps);
+            IDirectDrawSurface_Release(s);
+        }
+        /* another format than the screen's */
+        d.dwFlags |= DDSD_PIXELFORMAT;
+        d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+        d.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        d.ddpfPixelFormat.dwRGBBitCount = 16;
+        d.ddpfPixelFormat.dwRBitMask = cur.ddpfPixelFormat.dwRBitMask == 0x7C00 ? 0xF800 : 0x7C00;
+        d.ddpfPixelFormat.dwGBitMask = cur.ddpfPixelFormat.dwRBitMask == 0x7C00 ? 0x7E0 : 0x3E0;
+        d.ddpfPixelFormat.dwBBitMask = 0x1F;
+        d.ddsCaps.dwCaps = DDSCAPS_3DDEVICE | places[i];
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+        d.ddsCaps.dwCaps = places[i];
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+        d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | places[i];
+        if (i == 1)
+            HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+        else {
+            HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DD_OK);
+            HR(IDirectDrawSurface_GetCaps(s, &c), DD_OK);
+            CHECK(c.dwCaps == (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY), "other format in %x", (unsigned)c.dwCaps);
+            IDirectDrawSurface_Release(s);
+        }
+        d.dwFlags &= ~DDSD_PIXELFORMAT;
+    }
+    note("kinds and formats of surfaces: PASS");
+}
+
 static void t_hardware_only(void)
 {
     IDirectDraw *a = NULL, *b = NULL;

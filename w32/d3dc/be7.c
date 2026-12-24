@@ -301,10 +301,9 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
             IDirectDrawClipper_SetHWnd(b->clip, 0, p->hwnd ? p->hwnd : focus);
             IDirectDrawSurface7_SetClipper(b->front, b->clip);
         }
-        b->back = mk_surf(b->dd, p->w, p->h, p->fmt, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 0, 1, &hr);
-        if (!b->back)                   /* wider than the screen: not every driver */
-            b->back = mk_surf(b->dd, p->w, p->h, p->fmt,
-                              DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY, 0, 1, &hr);
+        /* our renderer reads what it drew: not from the card */
+        b->back = mk_surf(b->dd, p->w, p->h, p->fmt,
+                          DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY, 0, 1, &hr);
         if (!b->back)
             return map_hr(hr);
     } else {
@@ -477,7 +476,7 @@ be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int
 {
     DWORD caps;
     switch (kind) {
-    case BE_TARGET: caps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE; break;
+    case BE_TARGET: caps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY; break;
     case BE_DEPTH: caps = DDSCAPS_ZBUFFER | DDSCAPS_SYSTEMMEMORY; break;
     case BE_TEXTURE: caps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY; break;
     case BE_TEXTURE_RT: caps = DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY; break;
@@ -485,8 +484,6 @@ be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int
     }
     HRESULT r;
     IDirectDrawSurface7 *s = mk_surf(b->dd, w, h, fmt, caps, 0, levels, &r);
-    if (!s && kind == BE_TARGET)
-        s = mk_surf(b->dd, w, h, fmt, caps | DDSCAPS_SYSTEMMEMORY, 0, 1, &r);
     if (hr)
         *hr = s ? DC_OK : map_hr(r);
     return s;
