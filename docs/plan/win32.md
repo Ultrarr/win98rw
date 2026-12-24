@@ -241,7 +241,7 @@ shared with the kernel.
 | ID | State | Completion check |
 |---|---|---|
 | H28 | Open · [WDM work items](../WDM.md#work-items-after-a-failed-driverentry) | Extend TWNO with a queued and a running `IoQueueWorkItem` callback. Verify that the driver and its imports stay available through the last callback, then repeat the clean unload and reload controls. Run `make CPU=486 test TEST_GROUPS=video` and check the WDM log. |
-| H29 | Open · [inherited handle and duplicate](../testing/win32.md#inherited-handle-and-duplicate) | Extend APIPROBE's `locks` group. Compare both close orders on QEMU with SE, including error, byte count, position, the parent's handle and cleanup on child exit. Run `make test-apis` and `make test-kernel32`. |
+| H29 | Done ([#776](https://github.com/Ultrarr/win98rw/pull/776)) | A process keeps the ranges it locked through [an inherited handle](../testing/win32.md#inherited-handle-and-duplicate) until it has closed that handle and its duplicates, in either order, as on Windows 98 SE; before, the first close dropped them. An inherited file also stays open when the parent closes its handle or ends first. APIPROBE's group `locks` keeps it (65 lines, one differs: a handle's value works on after it is closed). |
 
 ### Disk and loader waits
 
@@ -767,8 +767,7 @@ does for pictures. Not started:
   for work items.
 - [x] Done (#769). [Locked byte ranges](../testing/win32.md#locked-byte-ranges)
   cover `LockFile`, `UnlockFile` and INT 21h AH=5Ch on the tested FAT paths.
-  Duplicates and inheritance were tested separately. See [H29](#driver-and-file-lifetimes)
-  for their combination.
+  [H29](#driver-and-file-lifetimes) adds inherited handles with duplicates.
 - [ ] Byte ranges on the drives of other file system drivers
   (`IFSMgr_LockFile`, the FSD's lock function): every lock is taken there
   and keeps nobody out
