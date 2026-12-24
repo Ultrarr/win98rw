@@ -1675,9 +1675,10 @@ In [LOWPRIO](../../tools/diskbg/lowprio.c) one busy thread computes (`x2`: two o
 computes as well (`compute`), waits for an event that the busy one sets (`event`) or sleeps (`sleep`), and computes `burn` ms after each wait. Each line gives the two priorities as
 `SetThreadPriority` takes them, how many waits ended (`wakes`), how late the thread ran (`late`, `late_max`), its part of the CPU and the busy ones' (`share`, `busy`, in percent) and
 its longest time without the CPU (`gap_max`), times in tenths of a ms. The last lines time new threads. Require `LOWPRIO done`, `late` near 100 with `burn=0`, and
-`share` near 17, 7, 2 and 1 for `compute` 1, 2, 4 and 7 levels below. It also runs from StartUp on Windows 98 SE. [Results](../BENCH.md#below-a-busy-program).
+`share` near 26, 7, 2 and 1 for `compute` 1, 2, 4 and 7 levels below, and near 13 and 5 for `turns` 1 and 2 levels below. `gap_max` stays under 700, 1500, 3500 and 6500 for the four levels: far above means that a thread owes too much. It also runs from StartUp on Windows 98 SE. [Results](../BENCH.md#below-a-busy-program).
 
 W32TEST check 160 is the short form: ten sleeps of 10 ms one level below a busy thread need at most 400 ms, 200 as a rule. Before, each took up to 2 s.
+Check 161 lets a thread compute one level below a busy one while a third one wakes every 4 ms: it needs 24% of what both get, 33 as a rule. Before, it got 17.
 
 ### Pauses in drawing
 

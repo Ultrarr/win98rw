@@ -337,8 +337,10 @@ static void as_vendor_call(struct regs *r)
     }
     case W98RW_THREAD_SET_PRIORITY:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
-        if (H->cts[a].prio != r->ecx)
+        if (H->cts[a].prio != r->ecx) {
             H->cts[a].low_due = vtd_ms_seen();  /* what it owed was for the old one */
+            H->cts[a].low_rest = 0;
+        }
         H->cts[a].prio = (u8)r->ecx;
         r->eax = 0;
         return;

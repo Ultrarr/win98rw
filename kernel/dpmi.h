@@ -103,6 +103,7 @@ struct ct {
     u32 ahead_at;                   /* vtd_ms_seen() up to which that share is counted */
     u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
     u32 low;                        /* it runs although one of a higher priority is ready (ct_low_turn): ms to wait for each ms, else 0 */
+    u32 low_rest;                   /* low of such a turn that another thread interrupted: it may go on (ct_low_goes_on), else 0 */
     u32 low_due;                    /* no such turn again before this, by vtd_ms_seen() */
     u32 as;
     struct regs regs;
