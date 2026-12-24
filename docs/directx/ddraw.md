@@ -789,7 +789,8 @@ Some installed display drivers have no DirectDraw HAL: boxv9x, VBEMP,
 On Windows 98 SE the default object then gives the answers of a
 `DDCREATE_EMULATIONONLY` one. [NOHAL](../testing/display.md#a-driver-without-a-directdraw-hal)
 ran on SE with boxv9x on QEMU's `-vga std` (24 December 2026): all 553
-lines of the two objects are equal. win98rw does the same for a hosted
+lines of the two objects are equal. SE with `MGA.DRV` in 86Box gives
+the same answers. win98rw does the same for a hosted
 driver without a HAL:
 
 | Question | Before | Windows 98 SE, now win98rw |

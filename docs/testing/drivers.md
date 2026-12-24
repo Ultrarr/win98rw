@@ -290,7 +290,7 @@ desktop is in VGA mode 13h, 320×200×8.
 | `DISPCHK /I /T` | pass at 640×480×8 and 800×600×16 | pass at 640×480×8 |
 | The desktop at 800×600×16 | right | not run |
 | `DOSPRMPT /T` | pass | not run |
-| `HALTEST /T` | 240 fills as in memory, then it stops at its first surface in video memory: the driver has no DirectDraw HAL | stops with a failed check |
+| `HALTEST /T` (#705) | pass, 120 checks; 240 fills as in memory. 28 of its 40 line pictures differ from memory, not compared with SE | pass |
 | `CreateSurface` in video memory | 88760233h, no DirectDraw hardware (8876017Ch before #705) | 88760233h |
 | Caps without a HAL (`GetCaps`), caps of the primary | hardware caps 0A000000h; 8A00h, in system memory (the HEL's caps and C200h before #705) | hardware caps 0A000000h; 8A00h |
 
