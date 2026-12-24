@@ -606,6 +606,8 @@ does for pictures. Not started:
   Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.
   Done ([#699](https://github.com/Ultrarr/win98rw/pull/699)): [18,340 random stretches](../testing/gd5429.md#pictures-stretched-onto-the-screen) at 8, 16, 24 and 32 bits have SE's pixels, but for 14 explained ones; within 2% of the speed before, except where pixels are now joined.
   Left: reductions of 24-bit and 8-bit DIBs with `BLACKONWHITE` onto 24 and 32 bits take up to 19% longer than on SE. Plain ones between equal depths do too in QEMU: enlarged 34 ms at 8 bits (SE 14), 41 at 32 (SE 21), reduced 24 (SE 4) and 25 (SE 6); not measured on a card.
+  Done ([#706](https://github.com/Ultrarr/win98rw/pull/706)): [GDI32 makes code for the row](../testing/gd5429.md#stretches-with-code-made-for-the-row): enlarged 9 ms at 8 bits, 18 at 32, reduced 4 and 6; on the GD5429 all kinds are faster than on SE at 8, 16 and 24 bits.
+  Left: in QEMU 16×16 pictures take up to 7% longer than on SE, an 8-bit DIB reduced onto 16 bits 9%.
   Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
   [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
