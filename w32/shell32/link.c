@@ -14,6 +14,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
+#include "../lib/bytes.h"
 #include "../lib/com.h"
 #include <stddef.h>
 
@@ -259,8 +260,6 @@ static const struct { u32 flag; unsigned off; } strs[] = {
 
 static void put32(u8 *p, u32 v) { memcpy(p, &v, 4); }
 static void put16(u8 *p, u16 v) { memcpy(p, &v, 2); }
-static u32 get32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
-static u16 get16(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
 
 /* the file image of l in buf; its size */
 static unsigned lnk_build(const struct link *l, u8 *buf)
@@ -326,23 +325,23 @@ static unsigned lnk_build(const struct link *l, u8 *buf)
 /* fill l from the file image buf of n bytes; 0 if it is not a link */
 static int lnk_parse(struct link *l, const u8 *buf, unsigned n)
 {
-    if (n < 0x4C || get32(buf) != 0x4C || memcmp(buf + 4, &g_shelllink, 16))
+    if (n < 0x4C || rd32(buf) != 0x4C || memcmp(buf + 4, &g_shelllink, 16))
         return 0;
-    u32 flags = get32(buf + 0x14);
-    l->i.icon_idx = (int)get32(buf + 0x38);
-    l->i.show = (int)get32(buf + 0x3C);
-    l->i.hotkey = get16(buf + 0x40);
+    u32 flags = rd32(buf + 0x14);
+    l->i.icon_idx = (int)rd32(buf + 0x38);
+    l->i.show = (int)rd32(buf + 0x3C);
+    l->i.hotkey = rd16(buf + 0x40);
     unsigned o = 0x4C;
     if (flags & HAS_IDLIST) {
         if (o + 2 > n)
             return 0;
-        o += 2 + get16(buf + o);
+        o += 2 + rd16(buf + o);
     }
     if (flags & HAS_LINKINFO) {
         if (o + 0x1C > n)
             return 0;
-        u32 size = get32(buf + o), lif = get32(buf + o + 8);
-        u32 base = get32(buf + o + 16), suf = get32(buf + o + 24);
+        u32 size = rd32(buf + o), lif = rd32(buf + o + 8);
+        u32 base = rd32(buf + o + 16), suf = rd32(buf + o + 24);
         if (o + size > n || size < 0x1C)
             return 0;
         if ((lif & 1) && base < size) {
@@ -357,7 +356,7 @@ static int lnk_parse(struct link *l, const u8 *buf, unsigned n)
             continue;
         if (o + 2 > n)
             return 0;
-        unsigned k = get16(buf + o);
+        unsigned k = rd16(buf + o);
         o += 2;
         char *d = (char *)l + strs[i].off;
         if (flags & IS_UNICODE) {

@@ -797,8 +797,8 @@ static HRESULT get_prop(const struct didev *d, UINT_PTR p, int i, DIPROPHEADER *
         ((DIPROPGUIDANDPATH *)h)->guidClass = *k->guid;
         ((DIPROPGUIDANDPATH *)h)->wszPath[0] = 0;
         break;
-    case PROP(DIPROP_INSTANCENAME): case PROP(DIPROP_PRODUCTNAME): wide_from(str, k->name, MAX_PATH); break;
-    case PROP(DIPROP_KEYNAME): wide_from(str, obj->name, MAX_PATH); break;
+    case PROP(DIPROP_INSTANCENAME): case PROP(DIPROP_PRODUCTNAME): wide_ascii(str, k->name, MAX_PATH); break;
+    case PROP(DIPROP_KEYNAME): wide_ascii(str, obj->name, MAX_PATH); break;
     case PROP(DIPROP_SCANCODE): *out = obj->scan; break;
     case PROP(DIPROP_USERNAME):
         str[0] = 0;

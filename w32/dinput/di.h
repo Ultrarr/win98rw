@@ -96,7 +96,6 @@ struct didev {
 };
 
 /* main.c */
-void wide_from(WCHAR *d, const char *s, unsigned n);
 void put_name(void *d, const char *s, int wide);
 HRESULT di_check_version(DWORD version, int is8);
 ULONG di_release(struct di *d);

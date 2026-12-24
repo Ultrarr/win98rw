@@ -10,20 +10,11 @@
 #include "di.h"
 #include "../lib/guidstr.h"
 
-void wide_from(WCHAR *d, const char *s, unsigned n)
-{
-    unsigned i = 0;
-    for (; n && s[i] && i + 1 < n; i++)
-        d[i] = (u8)s[i];
-    if (n)
-        d[i] = 0;
-}
-
 /* the name fields of an ANSI or a Unicode structure (MAX_PATH characters) */
 void put_name(void *d, const char *s, int wide)
 {
     if (wide)
-        wide_from(d, s, MAX_PATH);
+        wide_ascii(d, s, MAX_PATH);
     else
         strncpy_(d, s, MAX_PATH);
 }

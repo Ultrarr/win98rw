@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define _OLEAUT32_
 #include "../lib/mini.h"
+#include "../lib/bytes.h"
 #include <oleauto.h>
 #include "../lib/guidstr.h"
 
@@ -39,13 +40,11 @@ struct tinfo {
     int index;
 };
 
-static u32 le32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
-static u32 le16(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8; }
 
 /* the 32-bit value at off; -1: past the end */
 static s32 rdi(const struct tlib *l, u32 off)
 {
-    return off > l->len || l->len - off < 4 ? -1 : (s32)le32(l->data + off);
+    return off > l->len || l->len - off < 4 ? -1 : (s32)rd32(l->data + off);
 }
 
 /* n characters of the file at p, if they end by end */
@@ -70,7 +69,7 @@ static BSTR name_at(const struct tlib *l, s32 off)
 static BSTR string_at(const struct tlib *l, s32 off)
 {
     const u8 *t = l->data + l->str_tab, *p = t + off;
-    return off < 0 || (u32)off + 2 > l->str_len ? NULL : chars_at(p + 2, le16(p), t + l->str_len);
+    return off < 0 || (u32)off + 2 > l->str_len ? NULL : chars_at(p + 2, rd16(p), t + l->str_len);
 }
 
 static int guid_at(const struct tlib *l, s32 off, GUID *g)
@@ -383,20 +382,20 @@ static int pe_typelib(const u8 *f, u32 len, u32 idx, u32 *off, u32 *size)
 {
     if (len < 0x40 || f[0] != 'M' || f[1] != 'Z')
         return 0;
-    u32 pe = le32(f + 0x3C);
+    u32 pe = rd32(f + 0x3C);
     if (pe > len - 0xF8 || memcmp(f + pe, "PE\0\0", 4))
         return 0;
-    u32 nsec = le16(f + pe + 6), opt = le16(f + pe + 20), oh = pe + 24;
+    u32 nsec = rd16(f + pe + 6), opt = rd16(f + pe + 20), oh = pe + 24;
     if (oh + opt > len || opt < 0x78)
         return 0;
-    u32 rva = le32(f + oh + 0x70), rlen = le32(f + oh + 0x74);
+    u32 rva = rd32(f + oh + 0x70), rlen = rd32(f + oh + 0x74);
     if (!rva || !rlen)
         return 0;
     /* RVA -> file offset through the section table */
     u32 sec = oh + opt, rbase = 0, rfile = 0;
     for (u32 i = 0; i < nsec && sec + 40 * i + 40 <= len; i++) {
         const u8 *s = f + sec + 40 * i;
-        u32 va = le32(s + 12), vs = le32(s + 8), raw = le32(s + 20), rs = le32(s + 16);
+        u32 va = rd32(s + 12), vs = rd32(s + 8), raw = rd32(s + 20), rs = rd32(s + 16);
         if (vs < rs)
             vs = rs;
         if (rva >= va && rva < va + vs) {
@@ -412,19 +411,19 @@ static int pe_typelib(const u8 *f, u32 len, u32 idx, u32 *off, u32 *size)
     if (root + 16 > len)
         return 0;
     /* level 1: the type, by name "TYPELIB" */
-    u32 nn = le16(f + root + 12), ni = le16(f + root + 14), dir2 = 0;
+    u32 nn = rd16(f + root + 12), ni = rd16(f + root + 14), dir2 = 0;
     for (u32 i = 0; i < nn + ni && root + 16 + 8 * i + 8 <= len; i++) {
         const u8 *e = f + root + 16 + 8 * i;
-        u32 name = le32(e), sub = le32(e + 4);
+        u32 name = rd32(e), sub = rd32(e + 4);
         if (!(name & 0x80000000) || !(sub & 0x80000000))
             continue;
         u32 s = root + (name & 0x7FFFFFFF);
-        if (s + 2 + 14 > len || le16(f + s) != 7)
+        if (s + 2 + 14 > len || rd16(f + s) != 7)
             continue;
         static const char tl[] = "TYPELIB";
         int ok = 1;
         for (int k = 0; k < 7; k++)
-            ok &= (le16(f + s + 2 + 2 * k) | 0x20) == (u32)(tl[k] | 0x20);
+            ok &= (rd16(f + s + 2 + 2 * k) | 0x20) == (u32)(tl[k] | 0x20);
         if (ok) {
             dir2 = root + (sub & 0x7FFFFFFF);
             break;
@@ -433,23 +432,23 @@ static int pe_typelib(const u8 *f, u32 len, u32 idx, u32 *off, u32 *size)
     if (!dir2 || dir2 + 16 > len)
         return 0;
     /* level 2: the number; level 3: the first language */
-    nn = le16(f + dir2 + 12), ni = le16(f + dir2 + 14);
+    nn = rd16(f + dir2 + 12), ni = rd16(f + dir2 + 14);
     for (u32 i = 0; i < nn + ni && dir2 + 16 + 8 * i + 8 <= len; i++) {
         const u8 *e = f + dir2 + 16 + 8 * i;
-        u32 id = le32(e), sub = le32(e + 4);
+        u32 id = rd32(e), sub = rd32(e + 4);
         if ((id & 0x80000000) || id != idx || !(sub & 0x80000000))
             continue;
         u32 d3 = root + (sub & 0x7FFFFFFF);
-        if (d3 + 24 > len || le16(f + d3 + 12) + le16(f + d3 + 14) == 0)
+        if (d3 + 24 > len || rd16(f + d3 + 12) + rd16(f + d3 + 14) == 0)
             return 0;
-        u32 leaf = le32(f + d3 + 20);
+        u32 leaf = rd32(f + d3 + 20);
         if (leaf & 0x80000000)
             return 0;
         u32 de = root + leaf;
         if (de + 8 > len)
             return 0;
-        *off = AT(le32(f + de));
-        *size = le32(f + de + 4);
+        *off = AT(rd32(f + de));
+        *size = rd32(f + de + 4);
         return *off < len && *size <= len - *off;
     }
     return 0;

@@ -19,6 +19,7 @@
  * (song pointer as the time format of PPQN files).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/bytes.h"
 #include <digitalv.h>
 #include "mci.h"
 #include "mcistr.h"
@@ -88,8 +89,6 @@ static void owe(struct seq *s, DWORD flags, DWORD_PTR cb, UINT old_gets)
 
 /* ------------------------------------------------------------ the file */
 
-static u32 be32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-static u32 le32(const u8 *p) { return (u32)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0]; }
 
 static int varlen(const u8 *p, u32 end, u32 *at, u32 *v)
 {
@@ -125,9 +124,9 @@ static MCIERROR parse(struct seq *s)
     const u8 *p = s->data;
     u32 n = s->size, at = 0;
     if (n >= 12 && !memcmp(p, "RIFF", 4) && !memcmp(p + 8, "RMID", 4)) {   /* RIFF MIDI: its "data" chunk */
-        for (at = 12; at + 8 <= n; at += 8 + ((le32(p + at + 4) + 1) & ~1u))
+        for (at = 12; at + 8 <= n; at += 8 + ((rd32(p + at + 4) + 1) & ~1u))
             if (!memcmp(p + at, "data", 4)) {
-                n = at + 8 + le32(p + at + 4) < n ? at + 8 + le32(p + at + 4) : n;
+                n = at + 8 + rd32(p + at + 4) < n ? at + 8 + rd32(p + at + 4) : n;
                 at += 8;
                 break;
             }
@@ -334,7 +333,7 @@ static MCIERROR parse_wave(struct seq *s)
     if (end < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4))
         return MCIERR_INVALID_FILE;
     while (at + 8 <= end) {
-        u32 n = le32(p + at + 4), body = at + 8;
+        u32 n = rd32(p + at + 4), body = at + 8;
         if (n > end - body)
             n = end - body;
         if (!memcmp(p + at, "fmt ", 4) && n >= 16) {

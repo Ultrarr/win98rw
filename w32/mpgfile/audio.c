@@ -5,6 +5,7 @@
  * order is decoded after the frame before it, so it starts the same way.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mpg.h"
+#include "../lib/bytes.h"
 
 static const int bitrates[16] = { 0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0 };
 static const int srates[4] = { 44100, 48000, 32000, 0 };
@@ -109,7 +110,6 @@ static int parse_header(u32 h, struct hdr *o)
     return 1;
 }
 
-static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
 
 int audio_index(struct mfile *f)
 {
