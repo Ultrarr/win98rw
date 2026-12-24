@@ -31,7 +31,7 @@ $(B)/MSACM32.DLL: $(MSACM32_OBJS)
 
 # MCIAVI32.DLL: the MCI "avivideo" driver WINMM loads for AVI files,
 # private at 070600000h.
-MCIAVISRC := $(wildcard w32/mciavi32/*.c) w32/lib/mini.c
+MCIAVISRC := $(wildcard w32/mciavi32/*.c) w32/winmm/mcistr.c w32/lib/mini.c
 
 $(eval $(call pe_objects,MCIAVI32,$(MCIAVISRC),$(GUIFLAGS) -Os))
 $(B)/MCIAVI32.DLL: $(MCIAVI32_OBJS)

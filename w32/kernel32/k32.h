@@ -293,6 +293,8 @@ LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);      /* time.c: 0 f
 #define MAX_THREADS 1024
 #define TID_SLOT (MAX_THREADS - 1)
 enum { T_FREE, T_RUN, T_DONE };
+#define OBJ_REFS 8
+#define OBJ_ENDS 0x8000u
 struct thread {
     u8 state;
     u8 io_owned;                /* a private profile handle, close on thread exit */
@@ -309,7 +311,13 @@ struct thread {
     u8 stopped;                 /* waits for the answer to disc_box (exc.c) and takes no sent messages */
     u8 quiet;                   /* our own thread: the program's DLLs are not told about it */
     u8 sleeping;                /* in Sleep: takes only other processes' sent messages */
-    u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
+    u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_signal) */
+    u8 obj_told;                /* one of its objects was signalled and it has not looked yet */
+    u8 obj_all;                 /* it waits for all of them */
+    u8 obj_n;                   /* how many (obj_ref), more than OBJ_REFS: not listed */
+    u16 obj_ref[OBJ_REFS];      /* which: index + 1, OBJ_ENDS for a process or thread */
+    u32 wait_no;                /* when its wait for an object or a critical section began: the first goes first */
+    void *cs_wait;              /* the critical section it waits for */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     u32 fiber_h;                /* the stack of the fiber it runs, if not its own (fiber.c) */
@@ -428,7 +436,8 @@ u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
-void obj_wake(void);                /* threads blocked on objects look again */
+void k32_signal(u32 tid);           /* the same, and before the end of this thread's quantum if it may */
+void obj_wake(void);                /* threads blocked on objects look again: a process or thread ended */
 void watch_touch(void *buf, u32 n);     /* mem.c: a read into memory with a write watch */
 int map_holds(u32 addr, u32 private);   /* mapping.c: 1 a page of a view, not VirtualAlloc's; 2 one of SEC_RESERVE */
 LOCALCALL void mem_view(u32 base, u8 prot);     /* mem.c: what VirtualQuery shows of a mapping's bytes */

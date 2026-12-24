@@ -17,10 +17,27 @@ static void get_name(u32 lin, char *buf, u32 size)
     buf[i] = 0;
 }
 
-static int ours_path(u32 lin)
+static void peek11(u32 lin, u8 *name)
 {
-    u8 d = peek8(V(lin));
-    return peek8(V(lin + 1)) == ':' && d >= 'A' && d <= 'Z' && kfs_vol(d - 'A');
+    for (u32 i = 0; i < 11; i++)
+        name[i] = peek8(V(lin + i));
+}
+
+static void poke11(u32 lin, const u8 *name)
+{
+    for (u32 i = 0; i < 11; i++)
+        poke8(V(lin + i), name[i]);
+}
+
+/* whose drive the full path at lin is on: the FAT code's here, a file
+ * system driver's (through IFSMgr), or DOS's */
+enum { DOS_DRIVE, FAT_DRIVE, FSD_DRIVE };
+static int path_on(u32 lin)
+{
+    u32 d = peek8(V(lin)) - 'A';
+    if (peek8(V(lin + 1)) != ':' || d >= 26)
+        return DOS_DRIVE;
+    return ifs_drive(d) ? FSD_DRIVE : kfs_on && kfs_vol(d) ? FAT_DRIVE : DOS_DRIVE;
 }
 
 static struct fnode *sft_node(u32 sft)
@@ -33,32 +50,38 @@ static struct fnode *sft_node(u32 sft)
     return &nodes[i - 1];
 }
 
-static void sft_fill(u32 sft, struct fnode *f, const u8 *name, u32 mode)
-{
-    struct vol *v = &vols[f->vol];
-    poke8(V(sft + 4), f->attr);
-    poke16(V(sft + 5), (u16)(0x8040 | v->drive));
-    poke16(V(sft + 7), (u16)(f - nodes + 1));
-    poke16(V(sft + 9), SFT_MAGIC);
-    poke16(V(sft + 0x0B), (u16)f->first);
-    poke16(V(sft + 0x0D), f->time);
-    poke16(V(sft + 0x0F), f->date);
-    poke32(V(sft + 0x11), f->size);
-    poke32(V(sft + 0x15), 0);
-    poke32(V(sft + 0x1B), f->pos.sec);
-    poke16(V(sft + 0x19), (u16)mode);  /* the cluster read last, which nobody asks for: how it was opened */
-    poke8(V(sft + 0x1F), (u8)(f->pos.off / 32));
-    for (u32 i = 0; i < 11; i++)
-        poke8(V(sft + 0x20 + i), name[i]);
-}
-
-/* the 8.3 name of a full path's last part, for the SFT */
-static void last_name(const char *full, u8 *name)
+/* an SFT entry for the file at the start of full: ours, the index-th of
+ * what magic says */
+static void sft_fill(u32 sft, const char *full, u32 drive, u16 magic, u32 index, u32 attr, u32 datetime, u32 size)
 {
     struct path p;
+    u8 name[11];
     memset(name, ' ', 11);
     if (!fat_parse(full[2] ? full + 3 : "", &p, 0) && p.n)
         memcpy(name, p.c[p.n - 1], 11);
+    poke8(V(sft + 4), (u8)attr);
+    poke16(V(sft + 5), (u16)(0x8040 | drive));
+    poke16(V(sft + 7), (u16)index);
+    poke16(V(sft + 9), magic);
+    poke16(V(sft + 0x0B), 0);
+    poke32(V(sft + 0x0D), datetime);
+    poke32(V(sft + 0x11), size);
+    poke32(V(sft + 0x15), 0);
+    poke16(V(sft + 0x19), 0);
+    poke32(V(sft + 0x1B), 0);
+    poke8(V(sft + 0x1F), 0);
+    poke11(sft + 0x20, name);
+}
+
+/* the same for a file of the FAT code's, with what DOS's own entries have */
+static void sft_node_fill(u32 sft, const char *full, struct fnode *f, u32 mode)
+{
+    sft_fill(sft, full, vols[f->vol].drive, SFT_MAGIC, (u32)(f - nodes + 1), f->attr,
+             (u32)f->date << 16 | f->time, f->size);
+    poke16(V(sft + 0x0B), (u16)f->first);
+    poke16(V(sft + 0x19), (u16)mode);  /* the cluster read last, which nobody asks for: how it was opened */
+    poke32(V(sft + 0x1B), f->pos.sec);
+    poke8(V(sft + 0x1F), (u8)(f->pos.off / 32));
 }
 
 static void put_dirent(u32 lin, const struct dirent *e)
@@ -68,8 +91,18 @@ static void put_dirent(u32 lin, const struct dirent *e)
         poke8(V(lin + i), s[i]);
 }
 
-/* find: the SDB keeps drive | 80h, the pattern, the attributes, the next
- * entry, the directory's cluster and our mark */
+/* find: the SDB keeps drive | 80h, the pattern, the attributes, a word and
+ * a dword of ours (the next entry and the directory's cluster) and our mark */
+static void sdb_fill(u32 sdb, u32 drive, const u8 *pat, u8 attr, u32 at, u32 key, u16 magic)
+{
+    poke8(V(sdb), (u8)(0x80 | drive));
+    poke11(sdb + 1, pat);
+    poke8(V(sdb + 12), attr);
+    poke16(V(sdb + 13), (u16)at);
+    poke32(V(sdb + 15), key);
+    poke16(V(sdb + 19), magic);
+}
+
 static int find_next(u32 sdb, u32 out)
 {
     u32 d = peek8(V(sdb)) & 0x1F;
@@ -77,8 +110,7 @@ static int find_next(u32 sdb, u32 out)
     if (!v || v->none || peek16(V(sdb + 19)) != SDB_MAGIC)
         return E_NOMORE;
     u8 pat[11];
-    for (u32 i = 0; i < 11; i++)
-        pat[i] = peek8(V(sdb + 1 + i));
+    peek11(sdb + 1, pat);
     u8 attr = peek8(V(sdb + 12));
     u32 idx = peek16(V(sdb + 13)), dir = peek32(V(sdb + 15));
     if (idx == 0xFFFF)
@@ -91,11 +123,8 @@ static int find_next(u32 sdb, u32 out)
         return E_NOMORE;
     }
     struct fnode *f = node_find((u32)(v - vols), &pos);
-    if (f) {
-        e.size = f->size;
-        e.date = f->date;
-        e.time = f->time;
-    }
+    if (f)
+        node_entry(f, &e);
     poke16(V(sdb + 13), idx > 0xFFFE ? 0xFFFF : (u16)idx);
     put_dirent(out, &e);
     return 0;
@@ -106,32 +135,23 @@ static void probe_dnext(u32 sdb)
     u8 pat[11];
     if (peek16(V(sdb + 19)) != SDB_MAGIC)
         return;
-    for (u32 i = 0; i < 11; i++)
-        pat[i] = peek8(V(sdb + 1 + i));
+    peek11(sdb + 1, pat);
     probe_next(kfs_vol(peek8(V(sdb)) & 0x1F), peek32(V(sdb + 15)), peek16(V(sdb + 13)), pat, peek8(V(sdb + 12)));
 }
 
 static int find_first(const char *full, u8 attr, u32 sdb, u32 out)
 {
     struct target t;
-    int k = resolve(full, &t, 1);
+    int k = resolve(full, &t, 1, E_NOMORE);
     if (k)
-        return k == E_NAME ? E_NOMORE : k;
-    u8 all[11];
-    memset(all, '?', 11);
-    const u8 *pat = t.name ? t.name : all;
+        return k;
+    const u8 *pat = t.name ? t.name : fat_any;
     if (attr == A_VOL) {
         if (subst_dir(((u8)full[0] | 0x20) - 'a'))
             return E_NOMORE;        /* as on Windows 98 */
         t.dir = 0;                  /* the label is in the root */
     }
-    poke8(V(sdb), (u8)(0x80 | t.v->drive));
-    for (u32 i = 0; i < 11; i++)
-        poke8(V(sdb + 1 + i), pat[i]);
-    poke8(V(sdb + 12), attr);
-    poke16(V(sdb + 13), 0);
-    poke32(V(sdb + 15), t.dir);
-    poke16(V(sdb + 19), SDB_MAGIC);
+    sdb_fill(sdb, t.v->drive, pat, attr, 0, t.dir, SDB_MAGIC);
     return find_next(sdb, out);
 }
 
@@ -157,12 +177,6 @@ static void ret_cf(struct regs *r, int err)
 
 #define SFT_IFS 0x4649              /* "IF" at SFT+09h: the ifs handle - IFS_HANDLE0 + 1 at +07h */
 #define SDB_IFS 0x4649              /* at SDB+13h; +0Dh the search slot, +0Fh its number */
-
-static int ifs_path(u32 lin)
-{
-    u8 d = peek8(V(lin));
-    return peek8(V(lin + 1)) == ':' && d >= 'A' && d <= 'Z' && ifs_drive(d - 'A');
-}
 
 static u32 sft_ifs(u32 sft)
 {
@@ -198,38 +212,20 @@ void kfs_vm_gone(struct vm *v)
     ifs_release(-1, (u32)(v - vms) + 1);
 }
 
-static int fcb_match(const u8 *pat, const u8 *name)
-{
-    for (u32 i = 0; i < 11; i++)
-        if (pat[i] != '?' && pat[i] != name[i])
-            return 0;
-    return 1;
-}
-
-static int dos_attr_ok(u8 want, u32 have)
-{
-    if (want == A_VOL)
-        return (have & A_VOL) != 0;
-    if (have & A_VOL)
-        return 0;
-    return !(have & (A_HID | A_SYS | A_DIR) & ~want);
-}
-
 static int ifs_dnext(u32 sdb, u32 out, struct ifs_found *f, int first)
 {
     u32 slot = peek16(V(sdb + 13)), seq = peek32(V(sdb + 15));
     if (slot >= IFS_DFIND || dfind[slot].seq != seq || !dfind[slot].h)
         return E_NOMORE;
     u8 pat[11], want = peek8(V(sdb + 12));
-    for (u32 i = 0; i < 11; i++)
-        pat[i] = peek8(V(sdb + 1 + i));
+    peek11(sdb + 1, pat);
     for (int n = 0;; n++) {
         if ((n || !first) && ifs_find_next(dfind[slot].h, f)) {
             ifs_close(dfind[slot].h);
             dfind[slot].h = 0;
             return E_NOMORE;
         }
-        if (fcb_match(pat, f->name83) && dos_attr_ok(want, f->attr))
+        if (fat_match(pat, f->name83, 11) && fat_attr_ok(f->attr, want))
             break;
     }
     struct dirent e;
@@ -255,11 +251,10 @@ static int ifs_dfirst(const char *full, u8 attr, u32 sdb, u32 out)
     memcpy(dir, full, cut);
     dir[cut] = '*';
     dir[cut + 1] = 0;
-    u8 pat[11];
     struct path p;
     if (fat_parse(full[cut] ? full + cut : "????????.???", &p, 1) || p.n != 1)
         return E_PNF;
-    memcpy(pat, p.c[0], 11);
+    const u8 *pat = p.c[0];
     u32 k = 0;
     for (u32 i = 1; i < IFS_DFIND; i++)
         if (!dfind[i].h || dfind[i].used < dfind[k].used)
@@ -278,92 +273,160 @@ static int ifs_dfirst(const char *full, u8 attr, u32 sdb, u32 out)
     dfind[k].used = dfind_seq;
     dfind[k].vm = vm_cur;
     dfind[k].psp = vm_psp();
-    poke8(V(sdb), (u8)(0x80 | (full[0] - 'A')));
-    for (u32 i = 0; i < 11; i++)
-        poke8(V(sdb + 1 + i), pat[i]);
-    poke8(V(sdb + 12), attr);
-    poke16(V(sdb + 13), (u16)k);
-    poke32(V(sdb + 15), dfind[k].seq);
-    poke16(V(sdb + 19), SDB_IFS);
+    sdb_fill(sdb, (u32)(full[0] - 'A'), pat, attr, k, dfind[k].seq, SDB_IFS);
     return ifs_dnext(sdb, out, &f, 1);
 }
 
-static void ifs_sft_fill(u32 sft, u32 h, const char *full)
-{
-    struct ifs_stat st;
-    ifs_stat(h, &st);
-    u8 name[11];
-    last_name(full, name);
-    poke8(V(sft + 4), (u8)st.attr);
-    poke16(V(sft + 5), (u16)(0x8040 | (full[0] - 'A')));
-    poke16(V(sft + 7), (u16)(h - IFS_HANDLE0 + 1));
-    poke16(V(sft + 9), SFT_IFS);
-    poke16(V(sft + 0x0B), 0);
-    poke16(V(sft + 0x0D), (u16)st.datetime);
-    poke16(V(sft + 0x0F), (u16)(st.datetime >> 16));
-    poke32(V(sft + 0x11), st.size);
-    poke32(V(sft + 0x15), 0);
-    poke16(V(sft + 0x19), 0);
-    poke32(V(sft + 0x1B), 0);
-    poke8(V(sft + 0x1F), 0);
-    for (u32 i = 0; i < 11; i++)
-        poke8(V(sft + 0x20 + i), name[i]);
-}
-
+/* free space in clusters, by counts of 16 bits */
 static void space16(u32 spc, u32 bps, u32 total, u32 fr, struct regs *r)
 {
     while (total > 0xFFF6 && spc < 0x80) {
         spc *= 2, total /= 2, fr /= 2;
     }
-    if (total > 0xFFF6) total = 0xFFF6;
-    if (fr > total) fr = total;
+    if (total > 0xFFF6)
+        total = 0xFFF6;
+    if (fr > total)
+        fr = total;
     SET16(r->eax, spc);
     SET16(r->ebx, total);
     SET16(r->ecx, bps);
     SET16(r->edx, fr);
 }
 
-static int ifs_redir(struct regs *r)
+/* open, create, extended open (16h, 17h, 2Eh): how, from the word on the
+ * stack at argp or the SDA */
+static void open_args(u8 fn, u32 argp, u32 *mode, u32 *action, u8 *attr)
+{
+    u32 s = sda();
+    u16 a = peek16(V(argp));
+    *attr = 0;
+    if (fn == 0x16) {
+        *mode = a & 0xFF;
+        *action = 0x01;
+    } else if (fn == 0x17) {
+        *attr = (u8)a;
+        *mode = 2;
+        *action = (a & 0x100) ? 0x10 : 0x12;    /* 100h: create new only */
+    } else {
+        *mode = peek16(V(s + SDA_EXT_MODE));
+        *action = peek16(V(s + SDA_EXT_ACTION));
+        *attr = (u8)peek16(V(s + SDA_EXT_ATTR));
+    }
+}
+
+/* CX bytes read into the DTA; planar video memory (Dangerous Dave 2's
+ * levels) through the VGA's write logic */
+static int read_dta(struct fnode *f, u32 pos, u32 dta, u32 n, u32 *done)
+{
+    if (!vvga_planar((uptr)dta, n))
+        return node_read(f, pos, (u8 *)V(dta), n, done);
+    u8 tmp[512];
+    int k = 0;
+    while (!k && *done < n) {
+        u32 m = n - *done > sizeof tmp ? sizeof tmp : n - *done, got = 0;
+        k = node_read(f, pos + *done, tmp, m, &got);
+        vvga_kwrite((uptr)dta + *done, tmp, got);
+        *done += got;
+        if (got < m)
+            break;
+    }
+    return k;
+}
+
+/* the calls that read a FAT drive: probed first (kio.c); 0: given up */
+static int probed(struct regs *r, u8 fn, const char *full, struct fnode *f, u32 dta)
+{
+    u32 esdi = LIN(r->v86_es, r->edi), n = r->ecx & 0xFFFF;
+    switch (fn) {
+    case 0x05: case 0x0F: case 0x16: case 0x17: case 0x2E:
+        KIO_GATE(r, probe_path(full, 0, 0), return 0);
+        break;
+    case 0x1B:
+        KIO_GATE(r, probe_path(full, 1, peek8(V(sda() + SDA_SATTR))), return 0);
+        break;
+    case 0x1C:
+        KIO_GATE(r, probe_dnext(esdi), return 0);
+        break;
+    case 0x08:
+        if (!vvga_planar((uptr)dta, n))
+            KIO_GATE(r, probe_read(f, peek32(V(esdi + 0x15)), n), return 0);
+        break;
+    }
+    return 1;
+}
+
+/* The redirector's calls (INT 2Fh AH=11h) for the drives of the FAT code
+ * and of file system drivers: 1 if answered, 0 for DOS's own */
+static int redirector(struct regs *r)
 {
     u8 fn = (u8)r->eax;
     u32 s = sda(), fn1 = s + SDA_FN1, esdi = LIN(r->v86_es, r->edi);
-    u32 argp = LIN(r->ss, r->esp) + 6;
+    u32 argp = LIN(r->ss, r->esp) + 6;          /* the word DOS pushed before the INT */
     char full[128], full2[128];
-    u32 h = 0;
-    int k = 0;
+    struct fnode *f = NULL;                     /* the file of a call with an SFT entry: a FAT drive's */
+    u32 h = 0;                                  /* or IFSMgr's handle */
+    int on, k = 0;
     switch (fn) {
     case 0x01: case 0x03: case 0x05: case 0x0E: case 0x0F: case 0x11: case 0x13:
     case 0x16: case 0x17: case 0x1B: case 0x2E:
-        if (!ifs_path(fn1))
-            return 0;
-        get_name(fn1, full, sizeof full);
+        if ((on = path_on(fn1)) != DOS_DRIVE)
+            get_name(fn1, full, sizeof full);
         break;
     case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x21:
-        if (!(h = sft_ifs(esdi)))
-            return 0;
+        h = sft_ifs(esdi);
+        if (!h && kfs_on)
+            f = sft_node(esdi);
+        on = h ? FSD_DRIVE : f ? FAT_DRIVE : DOS_DRIVE;
         break;
     case 0x0C: case 0xA3:
-        if (!ifs_path(esdi))
-            return 0;
+        on = path_on(esdi);
         break;
-    case 0x1C:
-        if (!(peek8(V(esdi)) & 0x80) || peek16(V(esdi + 19)) != SDB_IFS)
-            return 0;
+    case 0x1C: {                    /* ES:DI is the SDB */
+        u32 d = peek8(V(esdi));
+        u16 magic = peek16(V(esdi + 19));
+        on = !(d & 0x80) ? DOS_DRIVE : magic == SDB_IFS ? FSD_DRIVE :
+             magic == SDB_MAGIC && kfs_on && kfs_vol(d & 0x1F) ? FAT_DRIVE : DOS_DRIVE;
         break;
-    case 0x20:
+    }
+    case 0x20:                      /* DOS writes out its buffers (INT 21h AH=0Dh): so do we */
         ifs_flush();
+        if (kfs_on)
+            flush_all();
         return 0;
     default:
         return 0;
     }
+    if (on == DOS_DRIVE)
+        return 0;
+    int fsd = on == FSD_DRIVE;
+    u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+    if (!fsd && !probed(r, fn, full, f, dta))
+        return 1;
     switch (fn) {
-    case 0x01: k = ifs_dir(full, 1, 0); break;
-    case 0x03: k = ifs_dir(full, 0, 0); break;
-    case 0x05: k = ifs_dir(full, 2, 0); if (k == E_FNF) k = E_PNF; break;
-    case 0x0E: k = ifs_setattr(full, peek16(V(argp)) & 0xFF); break;
-    case 0x0F: {
+    case 0x01: case 0x03:           /* remove, make directory */
+        k = fsd ? ifs_dir(full, fn == 0x01, 0) : op_mkdir(full, fn == 0x03, NULL);
+        break;
+    case 0x05:                      /* change directory: does it exist? */
+        k = fsd ? ifs_dir(full, 2, 0) : op_isdir(full);
+        if (fsd && k == E_FNF)
+            k = E_PNF;
+        break;
+    case 0x0E: {                    /* set attributes (the word on the stack) */
+        u8 attr = (u8)peek16(V(argp));
+        k = fsd ? ifs_setattr(full, attr) : op_setattr(full, attr);
+        break;
+    }
+    case 0x0F: {                    /* get attributes */
+        struct dirent e;
         u32 at, sz, dt;
-        if (!(k = ifs_getattr(full, &at, &sz, &dt))) {
+        if (fsd)
+            k = ifs_getattr(full, &at, &sz, &dt);
+        else if (!(k = op_getattr(full, &e))) {
+            at = e.attr;
+            sz = e.size;
+            dt = (u32)e.date << 16 | e.time;
+        }
+        if (!k) {
             SET16(r->eax, at);
             SET16(r->ebx, sz >> 16);
             SET16(r->edi, sz);
@@ -372,314 +435,98 @@ static int ifs_redir(struct regs *r)
         }
         break;
     }
-    case 0x11:
-        get_name(s + SDA_FN2, full2, sizeof full2);
-        k = ifs_path(s + SDA_FN2) ? ifs_rename(full, full2, 0) : 0x11;
-        break;
-    case 0x13: k = ifs_delete(full, 0); break;
-    case 0x16: case 0x17: case 0x2E: {
-        u32 mode, action, taken = 0, attr = 0;
-        if (fn == 0x16) {
-            mode = peek16(V(argp)) & 0xFF;
-            action = 0x01;
-        } else if (fn == 0x17) {
-            u16 a = peek16(V(argp));
-            attr = (u8)a;
-            mode = 2;
-            action = (a & 0x100) ? 0x10 : 0x12;
-        } else {
-            mode = peek16(V(s + SDA_EXT_MODE));
-            action = peek16(V(s + SDA_EXT_ACTION));
-            attr = (u8)peek16(V(s + SDA_EXT_ATTR));
-        }
-        if (path_device(full))
-            return 0;
-        k = ifs_open(full, mode & 0x7F, action, attr, 0, &h, &taken);
-        /* MSCDEX opens a CD's file for writing too, and writes fail (DOS
-         * installers open their CD files read/write) */
-        if (k == 5 && (mode & 3) && action == 0x01 && full[0] >= 'A' && full[0] <= 'Z' &&
-            ios_drive_cd((u32)(full[0] - 'A')))
-            k = ifs_open(full, mode & 0x7C, action, attr, 0, &h, &taken);
-        if (!k) {
-            ifs_sft_fill(esdi, h, full);
-            if (fn == 0x2E)
-                SET16(r->ecx, taken);
-        }
-        break;
-    }
-    case 0x1B: {
-        struct ifs_found f;
-        (void)f;
-        k = ifs_dfirst(full, peek8(V(s + SDA_SATTR)), s + SDA_SDB, s + SDA_DIRENT);
-        break;
-    }
-    case 0x1C: {
-        struct ifs_found f;
-        k = ifs_dnext(esdi, s + SDA_DIRENT, &f, 0);
-        break;
-    }
-    case 0x06: {
-        u16 n = peek16(V(esdi));
-        if (n)
-            poke16(V(esdi), --n);
-        if (peek16(V(esdi + 5)) & 0x4000) {
-            ifs_set_time(h, (u32)peek16(V(esdi + 0x0F)) << 16 | peek16(V(esdi + 0x0D)));
-            poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x4000));
-        }
-        if (!n) {
-            poke16(V(esdi + 9), 0);
-            ifs_close(h);
-        } else
-            ifs_commit(h);
-        break;
-    }
-    case 0x07: k = ifs_commit(h); break;
-    case 0x08: case 0x09: {
-        u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, sz = 0;
-        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
-        if (fn == 0x08)
-            KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
-        k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
-        if (!k) {
-            poke32(V(esdi + 0x15), pos + done);
-            SET16(r->ecx, done);
-            if (fn == 0x09)
-                poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x40));
-        }
-        ifs_size(h, &sz);
-        poke32(V(esdi + 0x11), sz);
-        break;
-    }
-    case 0x0A: case 0x0B: break;
-    case 0x0C: case 0xA3: {
-        u32 spc, bps, total, fr;
-        if ((k = ifs_space(peek8(V(esdi)) - 'A', &spc, &bps, &total, &fr)) != 0)
-            break;
-        if (fn == 0x0C)
-            space16(spc, bps, total, fr, r);
-        else {
-            u32 ts = total * spc, fs = fr * spc;
-            SET16(r->eax, ts >> 16);
-            SET16(r->ebx, ts);
-            SET16(r->ecx, fs >> 16);
-            SET16(r->edx, fs);
-            SET16(r->esi, bps);
-        }
-        break;
-    }
-    case 0x21: {
-        u32 sz = 0;
-        ifs_size(h, &sz);
-        s32 off = (s32)((r->ecx & 0xFFFF) << 16 | (r->edx & 0xFFFF));
-        u32 np = sz + (u32)off;
-        poke32(V(esdi + 0x15), np);
-        poke32(V(esdi + 0x11), sz);
-        SET16(r->eax, np);
-        SET16(r->edx, np >> 16);
-        break;
-    }
-    }
-    /* A drive's error (13h to 1Fh: no disc, another disc, a bad one) is
-     * what the program sees after INT 24h's "fail": no file for a search,
-     * access denied for the rest (Windows 98 SE, CDSWAPD) */
-    if (k >= 0x13 && k <= 0x1F)
-        k = fn == 0x1B || fn == 0x1C ? 0x12 : 5;
-    ret_cf(r, k);
-    return 1;
-}
-
-static int kfs_int2f_(struct regs *r);
-
-/* INT 2Fh from V86 (the redirector, MSCDEX): a call that waits for the
- * disk gives the VM up and is made again (kio.c); the hook's stub is
- * where it traps, so the VM simply runs it again */
-int kfs_int2f(struct regs *r)
-{
-    if (!(r->eflags & EFL_VM) || kio_ctx.kind)
-        return kfs_int2f_(r);
-    kio_ctx.kind = KIO_VMK;
-    kio_ctx.rewind = 0;
-    kio_ctx.eax = r->eax;
-    int k = kfs_int2f_(r);
-    kio_ctx.kind = KIO_NONE;
-    return k;
-}
-
-static int kfs_int2f_(struct regs *r)
-{
-    if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM)) {
-        int m = mscdex(r);
-        if (!m)
-            return 0;
-        if (m == 2)
-            return 1;               /* given up for a read (kio.c): another VM runs */
-        u32 st = LIN(r->ss, r->esp);    /* the carry flag of the answer */
-        poke16(V(st + 4), (u16)((peek16(V(st + 4)) & ~1u) | (r->eflags & EFL_CF)));
-        v86_iret(r);                /* answered: back to the caller of INT 2Fh */
-        return 1;
-    }
-    if (((r->eax >> 8) & 0xFF) != 0x11 || !boot.sda_seg)
-        return 0;
-    if (ifs_redir(r))
-        return 1;
-    if (!kfs_on)
-        return 0;
-    u8 fn = (u8)r->eax;
-    u32 s = sda(), fn1 = s + SDA_FN1, esdi = LIN(r->v86_es, r->edi);
-    u32 argp = LIN(r->ss, r->esp) + 6;          /* the word DOS pushed before the INT */
-    char full[128], full2[128];
-    struct fnode *f;
-    int k = 0;
-    switch (fn) {
-    case 0x01: case 0x03: case 0x05: case 0x0E: case 0x0F: case 0x11: case 0x13:
-    case 0x16: case 0x17: case 0x1B: case 0x2E:
-        if (!ours_path(fn1))
-            return 0;
-        get_name(fn1, full, sizeof full);
-        break;
-    case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x21:
-        if (!(f = sft_node(esdi)))
-            return 0;
-        break;
-    case 0x0C: case 0xA3:
-        if (!ours_path(esdi))
-            return 0;
-        break;
-    case 0x1C:
-        if (!(peek8(V(esdi)) & 0x80) || !kfs_vol(peek8(V(esdi)) & 0x1F) || peek16(V(esdi + 19)) != SDB_MAGIC)
-            return 0;
-        break;
-    case 0x20:                      /* DOS writes out its buffers (INT 21h AH=0Dh): so do we */
-        flush_all();
-        return 0;
-    default:
-        return 0;
-    }
-    switch (fn) {                   /* the calls that read: probed first (kio.c) */
-    case 0x05: case 0x0F: case 0x16: case 0x17: case 0x2E:
-        KIO_GATE(r, probe_path(full, 0, 0), return 1);
-        break;
-    case 0x1B:
-        KIO_GATE(r, probe_path(full, 1, peek8(V(s + SDA_SATTR))), return 1);
-        break;
-    case 0x1C:
-        KIO_GATE(r, probe_dnext(esdi), return 1);
-        break;
-    case 0x08: {
-        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
-        if (!vvga_planar((uptr)dta, r->ecx & 0xFFFF))
-            KIO_GATE(r, probe_read(f, peek32(V(esdi + 0x15)), r->ecx & 0xFFFF), return 1);
-        break;
-    }
-    }
-    switch (fn) {
-    case 0x01:                      /* remove directory */
-        k = op_mkdir(full, 0, NULL);
-        break;
-    case 0x03:                      /* make directory */
-        k = op_mkdir(full, 1, NULL);
-        break;
-    case 0x05:                      /* change directory: does it exist? */
-        k = op_isdir(full);
-        break;
-    case 0x0E:                      /* set attributes (the word on the stack) */
-        k = op_setattr(full, (u8)peek16(V(argp)));
-        break;
-    case 0x0F: {                    /* get attributes */
-        struct dirent e;
-        if (!(k = op_getattr(full, &e))) {
-            SET16(r->eax, e.attr);
-            SET16(r->ebx, e.size >> 16);
-            SET16(r->edi, e.size);
-            SET16(r->ecx, e.time);
-            SET16(r->edx, e.date);
-        }
-        break;
-    }
     case 0x11:                      /* rename FN1 to FN2 */
         get_name(s + SDA_FN2, full2, sizeof full2);
-        k = ours_path(s + SDA_FN2) ? op_rename(full, full2, NULL, 0) : 0x11;
+        k = path_on(s + SDA_FN2) != on ? 0x11 : fsd ? ifs_rename(full, full2, 0) : op_rename(full, full2, NULL, 0);
         break;
     case 0x13:
-        k = op_delete(full);
+        k = fsd ? ifs_delete(full, 0) : op_delete(full);
         break;
     case 0x16: case 0x17: case 0x2E: {     /* open, create, extended open */
         u32 mode, action, taken = 0;
-        u8 attr = 0;
-        if (fn == 0x16) {
-            mode = peek16(V(argp)) & 0xFF;
-            action = 0x01;
-        } else if (fn == 0x17) {
-            u16 a = peek16(V(argp));
-            attr = (u8)a;
-            mode = 2;
-            action = (a & 0x100) ? 0x10 : 0x12;    /* 100h: create new only */
-        } else {
-            mode = peek16(V(s + SDA_EXT_MODE));
-            action = peek16(V(s + SDA_EXT_ACTION));
-            attr = (u8)peek16(V(s + SDA_EXT_ATTR));
-        }
+        u8 attr;
+        open_args(fn, argp, &mode, &action, &attr);
         if (path_device(full))
             return 0;               /* a device name: DOS's own */
-        k = op_open(full, mode | OPEN_SHARED, action, attr, NULL, &f, &taken);
-        if (!k) {
+        if (fsd) {
+            k = ifs_open(full, mode & 0x7F, action, attr, 0, &h, &taken);
+            /* MSCDEX opens a CD's file for writing too, and writes fail (DOS
+             * installers open their CD files read/write) */
+            if (k == E_ACC && (mode & 3) && action == 0x01 && ios_drive_cd((u32)(full[0] - 'A')))
+                k = ifs_open(full, mode & 0x7C, action, attr, 0, &h, &taken);
+        } else
+            k = op_open(full, mode | OPEN_SHARED, action, attr, NULL, &f, &taken);
+        if (k)
+            break;
+        if (fsd) {
+            struct ifs_stat st;
+            ifs_stat(h, &st);
+            sft_fill(esdi, full, (u32)(full[0] - 'A'), SFT_IFS, h - IFS_HANDLE0 + 1, st.attr, st.datetime, st.size);
+        } else {
             share_count(f, mode, 1);
-            u8 name[11];
-            last_name(full, name);
-            sft_fill(esdi, f, name, mode & 0xFF);
-            if (fn == 0x2E)
-                SET16(r->ecx, taken);
+            sft_node_fill(esdi, full, f, mode & 0xFF);
         }
+        if (fn == 0x2E)
+            SET16(r->ecx, taken);
         break;
     }
     case 0x1B: {                    /* find first: SDB and entry in the SDA */
-        k = find_first(full, peek8(V(s + SDA_SATTR)), s + SDA_SDB, s + SDA_DIRENT);
+        u8 attr = peek8(V(s + SDA_SATTR));
+        k = (fsd ? ifs_dfirst : find_first)(full, attr, s + SDA_SDB, s + SDA_DIRENT);
         break;
     }
-    case 0x1C:                      /* find next: ES:DI is the SDB */
-        k = find_next(esdi, s + SDA_DIRENT);
+    case 0x1C: {                    /* find next */
+        struct ifs_found ff;
+        k = fsd ? ifs_dnext(esdi, s + SDA_DIRENT, &ff, 0) : find_next(esdi, s + SDA_DIRENT);
         break;
+    }
     case 0x06: {                    /* close */
-        u16 n = peek16(V(esdi));
+        u16 n = peek16(V(esdi)), flags = peek16(V(esdi + 5));
         if (n)
             poke16(V(esdi), --n);
-        if (peek16(V(esdi + 5)) & 0x4000) {     /* time set by INT 21h AX=5701h */
-            f->date = peek16(V(esdi + 0x0F));
-            f->time = peek16(V(esdi + 0x0D));
-            node_hold(f);           /* if it cannot be, node_sync below reads it once more */
-            f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
-            poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x4000));
+        if (flags & 0x4000) {       /* time set by INT 21h AX=5701h */
+            u32 dt = peek32(V(esdi + 0x0D));
+            if (fsd)
+                ifs_set_time(h, dt);
+            else {
+                f->date = (u16)(dt >> 16);
+                f->time = (u16)dt;
+                node_hold(f);       /* if it cannot be, node_sync below reads it once more */
+                node_dirty(f, 1);
+            }
+            poke16(V(esdi + 5), (u16)(flags & ~0x4000));
         }
-        if (!n) {
+        if (!n)
             poke16(V(esdi + 9), 0);
+        if (fsd) {
+            if (n)
+                ifs_commit(h);
+            else
+                ifs_close(h);
+        } else if (n)
+            node_sync(f);
+        else {
             share_count(f, peek16(V(esdi + 0x19)), -1);
             node_put(f);
-        } else
-            node_sync(f);
+        }
         break;
     }
     case 0x07:                      /* commit */
-        if ((flush_all() & 1u << vols[f->vol].dev) || vols[f->vol].dead)
+        if (fsd)
+            k = ifs_commit(h);
+        else if ((flush_all() & 1u << vols[f->vol].dev) || vols[f->vol].dead)
             k = E_GEN;
         break;
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
-        u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0;
-        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
-        u8 *buf = (u8 *)V(dta);
-        if (fn == 0x08 && vvga_planar((uptr)dta, n)) {
-            u8 tmp[512];            /* into planar video memory (Dangerous Dave 2's levels) */
-            for (k = 0; !k && done < n;) {
-                u32 m = n - done > sizeof tmp ? sizeof tmp : n - done, got = 0;
-                k = node_read(f, pos + done, tmp, m, &got);
-                vvga_kwrite((uptr)dta + done, tmp, got);
-                done += got;
-                if (got < m)
-                    break;
-            }
+        u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, size = 0;
+        if (fsd) {
+            if (fn == 0x08)
+                KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
+            k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
         } else if (fn == 0x08)
-            k = node_read(f, pos, buf, n, &done);
+            k = read_dta(f, pos, dta, n, &done);
         else if (n) {
-            k = node_write(f, pos, buf, n, &done);
+            k = node_write(f, pos, (u8 *)V(dta), n, &done);
             write_paced(done);
         } else
             k = node_truncate(f, pos);
@@ -689,58 +536,91 @@ static int kfs_int2f_(struct regs *r)
             if (fn == 0x09)
                 poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x40));
         }
-        poke32(V(esdi + 0x11), f->size);
+        if (fsd)
+            ifs_size(h, &size);
+        poke32(V(esdi + 0x11), fsd ? size : f->size);
         break;
     }
     case 0x0A: case 0x0B:           /* lock, unlock: nothing to share with (as without SHARE) */
         break;
-    case 0x0C: {                    /* free space (16-bit counts) */
-        struct vol *v = kfs_vol(peek8(V(esdi)) - 'A');
-        u32 spc, total, fr;
-        if (v->none) {
-            k = kfs_none_err(v);
+    case 0x0C: case 0xA3: {         /* free space (16-bit counts); in sectors (FreeDOS's extension) */
+        u32 d = peek8(V(esdi)) - 'A', spc, bps = 512, total, fr;
+        if (fsd)
+            k = ifs_space(d, &spc, &bps, &total, &fr);
+        else {
+            struct vol *v = kfs_vol(d);
+            if (v->none)
+                k = kfs_none_err(v);
+            else
+                op_space(v, &spc, &total, &fr);
+        }
+        if (k)
+            break;
+        if (fn == 0x0C) {
+            space16(spc, bps, total, fr, r);
             break;
         }
-        op_space(v, &spc, &total, &fr);
-        while (total > 0xFFF6 && spc < 0x80) {
-            spc *= 2, total /= 2, fr /= 2;
-        }
-        if (total > 0xFFF6) total = 0xFFF6;
-        if (fr > total) fr = total;
-        SET16(r->eax, spc);
+        total *= spc;
+        fr *= spc;
+        SET16(r->eax, total >> 16);
         SET16(r->ebx, total);
-        SET16(r->ecx, 512);
+        SET16(r->ecx, fr >> 16);
         SET16(r->edx, fr);
-        break;
-    }
-    case 0xA3: {                    /* free space in sectors (FreeDOS's extension) */
-        struct vol *v = kfs_vol(peek8(V(esdi)) - 'A');
-        u32 spc, total, fr;
-        if (v->none) {
-            k = kfs_none_err(v);
-            break;
-        }
-        op_space(v, &spc, &total, &fr);
-        u32 ts = total * spc, fs = fr * spc;
-        SET16(r->eax, ts >> 16);
-        SET16(r->ebx, ts);
-        SET16(r->ecx, fs >> 16);
-        SET16(r->edx, fs);
-        SET16(r->esi, 512);
+        SET16(r->esi, bps);
         break;
     }
     case 0x21: {                    /* seek from the end: CX:DX */
-        s32 off = (s32)((r->ecx & 0xFFFF) << 16 | (r->edx & 0xFFFF));
-        u32 np = f->size + (u32)off;
+        u32 size = 0;
+        if (fsd)
+            ifs_size(h, &size);
+        else
+            size = f->size;
+        u32 np = size + ((r->ecx & 0xFFFF) << 16 | (r->edx & 0xFFFF));
         poke32(V(esdi + 0x15), np);
-        poke32(V(esdi + 0x11), f->size);
+        poke32(V(esdi + 0x11), size);
         SET16(r->eax, np);
         SET16(r->edx, np >> 16);
         break;
     }
     }
+    /* A drive's error (13h to 1Fh: no disc, another disc, a bad one) is
+     * what the program sees after INT 24h's "fail": no file for a search,
+     * access denied for the rest (Windows 98 SE, CDSWAPD) */
+    if (fsd && k >= 0x13 && k <= 0x1F)
+        k = fn == 0x1B || fn == 0x1C ? E_NOMORE : E_ACC;
     ret_cf(r, k);
     return 1;
+}
+
+static int int2f(struct regs *r)
+{
+    u8 ah = (u8)(r->eax >> 8);
+    if (ah == 0x11 && boot.sda_seg)
+        return redirector(r);
+    if (ah != 0x15 || !(r->eflags & EFL_VM))
+        return 0;
+    int m = mscdex(r);
+    if (m == 1) {                   /* answered: back to the caller of INT 2Fh, with the carry flag of the answer */
+        u32 st = LIN(r->ss, r->esp);
+        poke16(V(st + 4), (u16)((peek16(V(st + 4)) & ~1u) | (r->eflags & EFL_CF)));
+        v86_iret(r);
+    }
+    return m != 0;                  /* 2: given up for a read (kio.c), another VM runs */
+}
+
+/* INT 2Fh from V86 (the redirector, MSCDEX): a call that waits for the
+ * disk gives the VM up and is made again (kio.c); the hook's stub is
+ * where it traps, so the VM simply runs it again */
+int kfs_int2f(struct regs *r)
+{
+    if (!(r->eflags & EFL_VM) || kio_ctx.kind)
+        return int2f(r);
+    kio_ctx.kind = KIO_VMK;
+    kio_ctx.rewind = 0;
+    kio_ctx.eax = r->eax;
+    int k = int2f(r);
+    kio_ctx.kind = KIO_NONE;
+    return k;
 }
 
 /* DOS file handle h of the current program: its SFT entry (linear), 0 if
@@ -780,9 +660,7 @@ int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih)
         if (fat_get_dirent(v, &f->pos, e))
             memset(e, 0, sizeof *e);
         e->attr = f->attr;
-        e->size = f->size;
-        e->date = f->date;
-        e->time = f->time;
+        node_entry(f, e);
         *serial = v->serial;
         *index = f->pos.clus << 16 ^ f->pos.idx;
         return 1;

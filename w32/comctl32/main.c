@@ -11,13 +11,16 @@
  *   progress.c  msctls_progress32, msctls_updown32, msctls_hotkey32
  *   tab.c       SysTabControl32
  *   propsheet.c PropertySheet
- *   listview.c  SysListView32 and SysHeader32
+ *   listview.c  SysListView32
+ *   header.c    SysHeader32
  *   treeview.c  SysTreeView32
  *   tooltip.c   tooltips_class32
  *   imagelist.c image lists
  *   animate.c   SysAnimate32
  *   monthcal.c  SysMonthCal32
  *   datetime.c  SysDateTimePick32
+ * This one also has what several of them use (cc.h). mru.c and dpa.c are
+ * the DLL's lists for programs: MRU, DPA and DSA.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
@@ -85,6 +88,60 @@ void cc_text(HDC dc, const char *s, RECT *r, UINT fmt, int disabled)
     SetBkMode(dc, mode);
 }
 
+void cc_fill(HDC dc, const RECT *r, COLORREF c)
+{
+    HBRUSH b = CreateSolidBrush(c);
+    FillRect(dc, r, b);
+    DeleteObject(b);
+}
+
+void cc_drawitem(HWND to, HWND h, UINT type, int i, UINT state, HDC dc, const RECT *r, ULONG_PTR data)
+{
+    DRAWITEMSTRUCT d = { type, (UINT)GetDlgCtrlID(h), (UINT)i, type ? ODA_DRAWENTIRE : 0, state, h, dc, *r, data };
+    SendMessageA(to, WM_DRAWITEM, d.CtlID, (LPARAM)&d);
+}
+
+/* --------------------------------------------------------- measuring */
+
+HDC cc_dc(HWND h, HFONT f, HGDIOBJ *old)
+{
+    HDC dc = GetDC(h);
+    *old = SelectObject(dc, cc_use(f));
+    return dc;
+}
+
+void cc_undc(HWND h, HDC dc, HGDIOBJ old)
+{
+    SelectObject(dc, old);
+    ReleaseDC(h, dc);
+}
+
+int cc_text_width(HWND h, HFONT f, const char *s)
+{
+    if (!s || !*s)
+        return 0;
+    HGDIOBJ o;
+    HDC dc = cc_dc(h, f, &o);
+    SIZE z = { 0, 0 };
+    GetTextExtentPoint32A(dc, s, (int)strlen(s), &z);
+    cc_undc(h, dc, o);
+    return z.cx;
+}
+
+int cc_font_height(HWND h, HFONT f, int *ave)
+{
+    HGDIOBJ o;
+    HDC dc = cc_dc(h, f, &o);
+    TEXTMETRICA tm;
+    GetTextMetricsA(dc, &tm);
+    cc_undc(h, dc, o);
+    if (ave)
+        *ave = tm.tmAveCharWidth;
+    return tm.tmHeight;
+}
+
+/* ------------------------------------------------------------ memory */
+
 char *cc_strdup(const char *s)
 {
     if (!s || s == LPSTR_TEXTCALLBACKA)
@@ -93,6 +150,104 @@ char *cc_strdup(const char *s)
     if (d)
         memcpy(d, s, strlen(s) + 1);
     return d;
+}
+
+char *cc_ansi(const WCHAR *s)
+{
+    int n = WideCharToMultiByte(CP_ACP, 0, s, -1, NULL, 0, NULL, NULL);
+    char *a = mem_alloc((unsigned)imax(n, 1));      /* zeroed: "" if that failed */
+    if (a)
+        WideCharToMultiByte(CP_ACP, 0, s, -1, a, n, NULL, NULL);
+    return a;
+}
+
+void *cc_grow(void *p, int *cap, int used, int need, unsigned size)
+{
+    if (need <= *cap)
+        return p;
+    int n = imax(*cap, 8);
+    while (n < need)
+        n = n > 0x100000 ? need : n * 2;
+    void *now = mem_alloc((unsigned)n * size);
+    if (!now)
+        return NULL;
+    if (used)
+        memcpy(now, p, (unsigned)used * size);
+    mem_free(p);
+    *cap = n;
+    return now;
+}
+
+/* ------------------------------------------------- tooltips, the mouse */
+
+void cc_tool(TOOLINFOA *ti, HWND h, UINT flags, const char *text)
+{
+    memset(ti, 0, sizeof *ti);
+    ti->cbSize = sizeof *ti;
+    ti->uFlags = TTF_IDISHWND | flags;
+    ti->hwnd = h;
+    ti->uId = (UINT_PTR)h;
+    ti->lpszText = (LPSTR)text;
+}
+
+HWND cc_make_tip(HWND h, DWORD ex, DWORD style, UINT flags, const char *text)
+{
+    HWND w = CreateWindowExA(ex, TOOLTIPS_CLASSA, NULL, style, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                             h, NULL, cc_inst, NULL);
+    if (w && text) {
+        TOOLINFOA ti;
+        cc_tool(&ti, h, flags, text);
+        SendMessageA(w, TTM_ADDTOOLA, 0, (LPARAM)&ti);
+    }
+    return w;
+}
+
+int cc_drags(HWND h, int right, int x, int y)
+{
+    int dx = GetSystemMetrics(SM_CXDRAG), dy = GetSystemMetrics(SM_CYDRAG), vk = right ? VK_RBUTTON : VK_LBUTTON;
+    SetCapture(h);
+    for (;;) {
+        MSG m;
+        if (!PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
+            /* an up that went elsewhere must not stop the program */
+            if (MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT) == WAIT_TIMEOUT && GetAsyncKeyState(vk) >= 0)
+                break;
+            continue;
+        }
+        if (m.message == WM_QUIT) {
+            PostQuitMessage((int)m.wParam);
+            break;
+        }
+        if (m.hwnd == h && (m.message == WM_LBUTTONUP || m.message == WM_RBUTTONUP || m.message == WM_LBUTTONDOWN || m.message == WM_RBUTTONDOWN))
+            break;
+        if (m.hwnd == h && m.message == WM_MOUSEMOVE) {
+            if (iabs(GET_X_LPARAM_(m.lParam) - x) > dx || iabs(GET_Y_LPARAM_(m.lParam) - y) > dy) {
+                ReleaseCapture();
+                return 1;
+            }
+            continue;
+        }
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+        if (!IsWindow(h) || GetCapture() != h)
+            return 0;
+    }
+    ReleaseCapture();
+    return 0;
+}
+
+int cc_scroll(WPARAM wp, int pos, int line, int page, int thumb, int end)
+{
+    switch (LOWORD(wp)) {
+    case SB_LINEUP: return pos - line;
+    case SB_LINEDOWN: return pos + line;
+    case SB_PAGEUP: return pos - page;
+    case SB_PAGEDOWN: return pos + page;
+    case SB_THUMBTRACK: case SB_THUMBPOSITION: return thumb;
+    case SB_TOP: return 0;
+    case SB_BOTTOM: return end;
+    }
+    return pos;
 }
 
 /* ----------------------------------------------------------- classes */

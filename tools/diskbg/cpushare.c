@@ -286,6 +286,9 @@ void WINAPI start(void)
         check(alone[i] != 0, works[i].name);
     }
     palone = peer_alone();
+    char line[200];
+    wsprintfA(line, "CPUSHARE alone units in 10 s: %lu %lu %lu %lu %lu, peer %lu\r\n", alone[0], alone[1], alone[2], alone[3], alone[4], palone);
+    emit(line);
 
     for (unsigned w = 0; w < NWORKS; w++)
         for (unsigned n = 0; n < NNAPS; n++)

@@ -61,12 +61,14 @@ EXPORT LRESULT WINAPI DispatchMessageW(const MSG *m)
     a.wParam = char_to_a(m->message, m->wParam);
     return USER_WAITS() ? dispatch_w(&a) : DispatchMessageA(&a);
 }
-EXPORT BOOL WINAPI PostMessageW(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+EXPORT_TURN BOOL WINAPI PostMessageW(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
+    USER_TURN;
     return PostMessageA(h, msg, char_to_a(msg, wp), lp);
 }
-EXPORT BOOL WINAPI PostThreadMessageW(DWORD tid, UINT msg, WPARAM wp, LPARAM lp)
+EXPORT_TURN BOOL WINAPI PostThreadMessageW(DWORD tid, UINT msg, WPARAM wp, LPARAM lp)
 {
+    USER_TURN;
     return PostThreadMessageA(tid, msg, char_to_a(msg, wp), lp);
 }
 EXPORT BOOL WINAPI IsDialogMessageW(HWND dlg, LPMSG m)

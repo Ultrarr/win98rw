@@ -69,25 +69,13 @@ EXPORT MMRESULT WINAPI mixerGetDevCapsA(UINT_PTR id, LPMIXERCAPSA c, UINT n)
     m.vDriverVersion = 0x0400;
     snprintf_(m.szPname, sizeof m.szPname, "%s Mixer", card.name);
     m.cDestinations = 1;
-    memcpy(c, &m, n < sizeof m ? n : sizeof m);
-    return MMSYSERR_NOERROR;
+    return caps_copy(c, n, &m, sizeof m);
 }
 
 EXPORT MMRESULT WINAPI mixerGetDevCapsW(UINT_PTR id, LPMIXERCAPSW c, UINT n)
 {
     MIXERCAPSA a;
-    MMRESULT r = mixerGetDevCapsA(id, &a, sizeof a);
-    if (r)
-        return r;
-    MIXERCAPSW w;
-    w.wMid = a.wMid;
-    w.wPid = a.wPid;
-    w.vDriverVersion = a.vDriverVersion;
-    wide_from(w.szPname, a.szPname, MAXPNAMELEN);
-    w.fdwSupport = a.fdwSupport;
-    w.cDestinations = a.cDestinations;
-    memcpy(c, &w, n < sizeof w ? n : sizeof w);
-    return MMSYSERR_NOERROR;
+    return caps_wide(mixerGetDevCapsA(id, &a, sizeof a), c, n, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI mixerOpen(LPHMIXER ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
@@ -105,15 +93,7 @@ EXPORT MMRESULT WINAPI mixerOpen(LPHMIXER ph, UINT id, DWORD_PTR cb, DWORD_PTR i
 
 EXPORT MMRESULT WINAPI mixerClose(HMIXER h) { return h == the_mixer ? MMSYSERR_NOERROR : MMSYSERR_INVALHANDLE; }
 
-EXPORT MMRESULT WINAPI mixerGetID(HMIXEROBJ h, PUINT id, DWORD flags)
-{
-    if (!obj_ok(h, flags))
-        return MMSYSERR_INVALHANDLE;
-    if (!id)
-        return MMSYSERR_INVALPARAM;
-    *id = 0;
-    return MMSYSERR_NOERROR;
-}
+EXPORT MMRESULT WINAPI mixerGetID(HMIXEROBJ h, PUINT id, DWORD flags) { return id_answer(obj_ok(h, flags), id, 0); }
 
 EXPORT DWORD WINAPI mixerMessage(HMIXER h, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_NOTSUPPORTED; }
 
@@ -389,28 +369,13 @@ EXPORT MMRESULT WINAPI auxGetDevCapsA(UINT_PTR d, LPAUXCAPSA c, UINT n)
     snprintf_(a.szPname, sizeof a.szPname, d ? "%s Line In" : "%s CD Audio", card.name);
     a.wTechnology = d ? AUXCAPS_AUXIN : AUXCAPS_CDAUDIO;
     a.dwSupport = AUXCAPS_VOLUME | AUXCAPS_LRVOLUME;
-    memcpy(c, &a, n < sizeof a ? n : sizeof a);
-    return MMSYSERR_NOERROR;
+    return caps_copy(c, n, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI auxGetDevCapsW(UINT_PTR d, LPAUXCAPSW c, UINT n)
 {
     AUXCAPSA a;
-    MMRESULT r = auxGetDevCapsA(d, &a, sizeof a);
-    if (r)
-        return r;
-    if (!c)
-        return MMSYSERR_INVALPARAM;
-    AUXCAPSW w;
-    memset(&w, 0, sizeof w);
-    w.wMid = a.wMid;
-    w.wPid = a.wPid;
-    w.vDriverVersion = a.vDriverVersion;
-    wide_from(w.szPname, a.szPname, MAXPNAMELEN);
-    w.wTechnology = a.wTechnology;
-    w.dwSupport = a.dwSupport;
-    memcpy(c, &w, n < sizeof w ? n : sizeof w);
-    return MMSYSERR_NOERROR;
+    return caps_wide(auxGetDevCapsA(d, &a, sizeof a), c, n, &a, sizeof a);
 }
 
 static u32 *aux_vol(UINT d)

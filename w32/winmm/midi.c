@@ -155,26 +155,13 @@ EXPORT MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR id, LPMIDIOUTCAPSA c, UINT n)
             m.wTechnology = MOD_MAPPER;
         }
     }
-    memcpy(c, &m, n < sizeof m ? n : sizeof m);
-    return MMSYSERR_NOERROR;
+    return caps_copy(c, n, &m, sizeof m);
 }
 
 EXPORT MMRESULT WINAPI midiOutGetDevCapsW(UINT_PTR id, LPMIDIOUTCAPSW c, UINT n)
 {
     MIDIOUTCAPSA a;
-    MMRESULT r = midiOutGetDevCapsA(id, &a, sizeof a);
-    if (r)
-        return r;
-    MIDIOUTCAPSW w;
-    memset(&w, 0, sizeof w);
-    w.wMid = a.wMid;
-    w.wPid = a.wPid;
-    w.vDriverVersion = a.vDriverVersion;
-    wide_from(w.szPname, a.szPname, MAXPNAMELEN);
-    w.wTechnology = a.wTechnology;
-    w.wChannelMask = a.wChannelMask;
-    memcpy(c, &w, n < sizeof w ? n : sizeof w);
-    return MMSYSERR_NOERROR;
+    return caps_wide(midiOutGetDevCapsA(id, &a, sizeof a), c, n, &a, sizeof a);
 }
 
 EXPORT MMRESULT WINAPI midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
@@ -308,24 +295,12 @@ EXPORT MMRESULT WINAPI midiOutShortMsg(HMIDIOUT h, DWORD msg)
 
 EXPORT MMRESULT WINAPI midiOutPrepareHeader(HMIDIOUT h, LPMIDIHDR p, UINT n)
 {
-    if (!mh(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!p || n < 4 * sizeof(DWORD) + sizeof(void *) * 2 || !p->lpData)
-        return MMSYSERR_INVALPARAM;
-    p->dwFlags |= MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
+    return mh(h) ? midi_prepare(p, n) : MMSYSERR_INVALHANDLE;
 }
 
 EXPORT MMRESULT WINAPI midiOutUnprepareHeader(HMIDIOUT h, LPMIDIHDR p, UINT n)
 {
-    if (!mh(h))
-        return MMSYSERR_INVALHANDLE;
-    if (!p)
-        return MMSYSERR_INVALPARAM;
-    if (p->dwFlags & MHDR_INQUEUE)
-        return MIDIERR_STILLPLAYING;
-    p->dwFlags &= ~MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
+    return mh(h) ? midi_unprepare(p) : MMSYSERR_INVALHANDLE;
 }
 
 /* A system exclusive: to the port as it is; of them the FM synthesizer
@@ -469,13 +444,9 @@ EXPORT MMRESULT WINAPI midiOutMessage(HMIDIOUT h, UINT m, DWORD_PTR a, DWORD_PTR
 EXPORT MMRESULT WINAPI midiOutGetID(HMIDIOUT h, LPUINT id)
 {
     struct mout *m = mh(h);
-    if (!m)
-        return MMSYSERR_INVALHANDLE;
-    if (!id)
-        return MMSYSERR_INVALPARAM;
-    *id = 0;
-    for (UINT i = 0; i < ndev; i++)
+    UINT v = 0;
+    for (UINT i = 0; m && i < ndev; i++)
         if (kinds[i] == m->kind)
-            *id = i;
-    return MMSYSERR_NOERROR;
+            v = i;
+    return id_answer(m != NULL, id, v);
 }

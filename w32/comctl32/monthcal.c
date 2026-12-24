@@ -122,6 +122,15 @@ static void add_days(SYSTEMTIME *s, long n)
     set_ymd(s, y, m, d);
 }
 
+/* the date of d; the time of day stays */
+static void copy_date(SYSTEMTIME *s, const SYSTEMTIME *d)
+{
+    s->wYear = d->wYear;
+    s->wMonth = d->wMonth;
+    s->wDay = d->wDay;
+    s->wDayOfWeek = d->wDayOfWeek;
+}
+
 /* months counted from year 0, to step through them */
 static int mindex(int y, int m) { return y * 12 + m - 1; }
 
@@ -209,8 +218,8 @@ static void today_text(struct mc *c, char *b, unsigned n)
 
 static void metrics(HWND h, struct mc *c)
 {
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, c->font);
+    HGDIOBJ o;
+    HDC dc = cc_dc(h, c->font, &o);
     TEXTMETRICA tm;
     GetTextMetricsA(dc, &tm);
     SIZE sz;
@@ -227,16 +236,17 @@ static void metrics(HWND h, struct mc *c)
     today_text(c, t, sizeof t);
     GetTextExtentPoint32A(dc, t, (int)strlen(t), &sz);
     c->todayw = sz.cx + 3 * c->u;
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
+    cc_undc(h, dc, o);
 }
+
+/* the height of the line with today's date */
+static int today_h(HWND h, struct mc *c) { return cc_style(h) & MCS_NOTODAY ? 0 : 2 * c->u; }
 
 static void layout(HWND h, struct mc *c)
 {
     RECT r;
     GetClientRect(h, &r);
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
-    int th = st & MCS_NOTODAY ? 0 : 2 * c->u;
+    int th = today_h(h, c);
     c->cols = imax(1, (r.right + c->gapx) / (c->calw + c->gapx));
     c->rows = imax(1, (r.bottom - th + c->gapy) / (c->calh + c->gapy));
     while (c->cols * c->rows > MC_MAXCAL) {
@@ -271,14 +281,13 @@ static void title_parts(HWND h, struct mc *c, int i, RECT *rm, RECT *ry, char *m
     if (!GetLocaleInfoA(LOCALE_USER_DEFAULT, LOCALE_SMONTHNAME1 + m - 1, mon, 32))
         snprintf_(mon, 32, "%d", m);
     snprintf_(yr, 16, "%d", y);
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, c->bold ? c->bold : c->font);
+    HGDIOBJ o;
+    HDC dc = cc_dc(h, c->bold ? c->bold : c->font, &o);
     SIZE a, b, sp;
     GetTextExtentPoint32A(dc, mon, (int)strlen(mon), &a);
     GetTextExtentPoint32A(dc, yr, (int)strlen(yr), &b);
     GetTextExtentPoint32A(dc, " ", 1, &sp);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
+    cc_undc(h, dc, o);
     int tw = a.cx + sp.cx + b.cx;
     int tx = x + (c->calw - tw) / 2;
     int ty = top + (3 * c->u - a.cy) / 2;
@@ -302,7 +311,7 @@ static UINT hit(HWND h, struct mc *c, int px, int py, SYSTEMTIME *st)
     memset(st, 0, sizeof *st);
     if (px < 0 || py < 0 || px >= cl.right || py >= cl.bottom)
         return MCHT_NOWHERE;
-    if (!(GetWindowLongA(h, GWL_STYLE) & MCS_NOTODAY)) {
+    if (!(cc_style(h) & MCS_NOTODAY)) {
         int t = today_top(c);
         if (py >= t && py < t + 2 * c->u) {
             *st = c->today;
@@ -485,15 +494,12 @@ static int pick(HWND h, struct mc *c, const SYSTEMTIME *d, int extend)
             c->anchor = *d;
         if (!cc_cmp_date(&a, &c->sel[0]) && !cc_cmp_date(&b, &c->sel[1]))
             return 0;
-        c->sel[0].wYear = a.wYear, c->sel[0].wMonth = a.wMonth, c->sel[0].wDay = a.wDay;
-        c->sel[0].wDayOfWeek = a.wDayOfWeek;
-        c->sel[1].wYear = b.wYear, c->sel[1].wMonth = b.wMonth, c->sel[1].wDay = b.wDay;
-        c->sel[1].wDayOfWeek = b.wDayOfWeek;
+        copy_date(&c->sel[0], &a);
+        copy_date(&c->sel[1], &b);
     } else {
         if (!cc_cmp_date(d, &c->cur))
             return 0;
-        c->cur.wYear = d->wYear, c->cur.wMonth = d->wMonth, c->cur.wDay = d->wDay;
-        c->cur.wDayOfWeek = d->wDayOfWeek;
+        copy_date(&c->cur, d);
     }
     InvalidateRect(h, NULL, FALSE);
     return 1;
@@ -501,24 +507,30 @@ static int pick(HWND h, struct mc *c, const SYSTEMTIME *d, int extend)
 
 /* ------------------------------------------------------------- paint */
 
+/* the red circle of today */
+static void circle(HDC dc, int x0, int y0, int x1, int y1, int rx, int ry)
+{
+    HPEN red = CreatePen(PS_SOLID, 1, RGB(255, 0, 0));
+    HGDIOBJ op = SelectObject(dc, red), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, x0, y0, x1, y1, rx, ry);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(red);
+}
+
 static void draw_cal(HWND h, HDC dc, struct mc *c, int i)
 {
-    DWORD st = GetWindowLongA(h, GWL_STYLE);
+    DWORD st = cc_style(h);
     int x, y, cy, cm;
     cal_origin(c, i, &x, &y);
     cal_month(c, i, &cy, &cm);
     RECT r;
-    HBRUSH b;
     /* month background */
     SetRect(&r, x, y + 3 * c->u, x + c->calw, y + c->calh);
-    b = CreateSolidBrush(c->col[MCSC_MONTHBK]);
-    FillRect(dc, &r, b);
-    DeleteObject(b);
+    cc_fill(dc, &r, c->col[MCSC_MONTHBK]);
     /* title band */
     SetRect(&r, x, y, x + c->calw, y + 3 * c->u);
-    b = CreateSolidBrush(c->col[MCSC_TITLEBK]);
-    FillRect(dc, &r, b);
-    DeleteObject(b);
+    cc_fill(dc, &r, c->col[MCSC_TITLEBK]);
     SetBkMode(dc, TRANSPARENT);
     if (i == 0) {
         btn_rect(c, 0, &r);
@@ -571,9 +583,7 @@ static void draw_cal(HWND h, HDC dc, struct mc *c, int i)
         if (on) {
             RECT f = r;
             InflateRect(&f, -1, -1);
-            b = CreateSolidBrush(c->col[MCSC_TITLEBK]);
-            FillRect(dc, &f, b);
-            DeleteObject(b);
+            cc_fill(dc, &f, c->col[MCSC_TITLEBK]);
             tc = c->col[MCSC_MONTHBK];
         }
         int boldday = 0;
@@ -590,15 +600,8 @@ static void draw_cal(HWND h, HDC dc, struct mc *c, int i)
         DrawTextA(dc, t, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         if (boldday)
             SelectObject(dc, c->font);
-        if (!(st & MCS_NOTODAYCIRCLE) && k == me && !cc_cmp_date(&d, &c->today)) {
-            HPEN red = CreatePen(PS_SOLID, 1, RGB(255, 0, 0));
-            op = SelectObject(dc, red);
-            HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            RoundRect(dc, r.left, r.top, r.right, r.bottom, c->cw / 2, c->u);
-            SelectObject(dc, ob);
-            SelectObject(dc, op);
-            DeleteObject(red);
-        }
+        if (!(st & MCS_NOTODAYCIRCLE) && k == me && !cc_cmp_date(&d, &c->today))
+            circle(dc, r.left, r.top, r.right, r.bottom, c->cw / 2, c->u);
     }
     SelectObject(dc, of);
 }
@@ -609,22 +612,14 @@ static void paint(HWND h, struct mc *c, HDC given)
     HDC dc = given ? given : BeginPaint(h, &ps);
     RECT r;
     GetClientRect(h, &r);
-    HBRUSH b = CreateSolidBrush(c->col[MCSC_BACKGROUND]);
-    FillRect(dc, &r, b);
-    DeleteObject(b);
+    cc_fill(dc, &r, c->col[MCSC_BACKGROUND]);
     HGDIOBJ of = SelectObject(dc, c->font);
     for (int i = 0; i < ncal(c); i++)
         draw_cal(h, dc, c, i);
-    if (!(GetWindowLongA(h, GWL_STYLE) & MCS_NOTODAY)) {
+    if (!(cc_style(h) & MCS_NOTODAY)) {
         int t = today_top(c), x = c->x0 + c->m;
-        if (!(GetWindowLongA(h, GWL_STYLE) & MCS_NOTODAYCIRCLE)) {
-            HPEN red = CreatePen(PS_SOLID, 1, RGB(255, 0, 0));
-            HGDIOBJ op = SelectObject(dc, red);
-            HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            RoundRect(dc, x, t + c->u / 2, x + 2 * c->u, t + 3 * c->u / 2 + 1, c->u, c->u / 2);
-            SelectObject(dc, ob);
-            SelectObject(dc, op);
-            DeleteObject(red);
+        if (!(cc_style(h) & MCS_NOTODAYCIRCLE)) {
+            circle(dc, x, t + c->u / 2, x + 2 * c->u, t + 3 * c->u / 2 + 1, c->u, c->u / 2);
             x += 2 * c->u + c->u / 2;
         }
         char s[96];
@@ -730,7 +725,6 @@ LRESULT WINAPI monthcal_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         c = mem_alloc(sizeof *c);
         if (!c)
             return FALSE;
-        memset(c, 0, sizeof *c);
         SET_DATA(h, c);
         c->fixed = cs->style & (MCS_MULTISELECT | MCS_DAYSTATE);
         GetLocalTime(&c->today);
@@ -1046,7 +1040,7 @@ LRESULT WINAPI monthcal_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         GetWindowRect(h, &wr);
         GetClientRect(h, &cr);
         int fw = (wr.right - wr.left) - cr.right, fh = (wr.bottom - wr.top) - cr.bottom;
-        int th = GetWindowLongA(h, GWL_STYLE) & MCS_NOTODAY ? 0 : 2 * c->u;
+        int th = today_h(h, c);
         SetRect(r, 0, 0, imax(c->calw, c->todayw) + fw, c->calh + th + fh);
         return TRUE;
     }
@@ -1055,10 +1049,8 @@ LRESULT WINAPI monthcal_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case MCM_SETCOLOR: {
         if (wp > MCSC_TRAILINGTEXT)
             return -1;
-        COLORREF o = c->col[wp];
-        c->col[wp] = (COLORREF)lp;
         InvalidateRect(h, NULL, TRUE);
-        return o;
+        return cc_swap(c->col[wp], (COLORREF)lp);
     }
     case MCM_GETCOLOR:
         return wp > MCSC_TRAILINGTEXT ? -1 : (LRESULT)c->col[wp];
@@ -1119,16 +1111,8 @@ LRESULT WINAPI monthcal_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     case MCM_GETMONTHDELTA:
         return c->delta ? c->delta : ncal(c);
-    case MCM_SETMONTHDELTA: {
-        int o = c->delta;
-        c->delta = (int)wp;
-        return o;
-    }
-    case MCM_SETUNICODEFORMAT: {
-        int o = c->unicode;
-        c->unicode = wp != 0;
-        return o;
-    }
+    case MCM_SETMONTHDELTA: return cc_swap(c->delta, (int)wp);
+    case MCM_SETUNICODEFORMAT: return cc_swap(c->unicode, wp != 0);
     case MCM_GETUNICODEFORMAT:
         return c->unicode;
     }

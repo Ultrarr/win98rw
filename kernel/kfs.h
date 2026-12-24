@@ -253,6 +253,26 @@ struct path {
 int fat_parse(const char *s, struct path *p, int wild);   /* s after "X:\" */
 int fat_walk(struct vol *v, const struct path *p, u32 depth, u32 *clus);  /* directory of depth components */
 int fat_lookup(struct vol *v, u32 dir, const u8 *name, struct dirent *e, struct dpos *pos);
+extern const u8 fat_any[12];                /* a pattern every name matches */
+void fat_label(struct vol *v, u8 *label);
+static inline int fat_match(const u8 *pat, const u8 *name, u32 n)
+{
+    for (u32 i = 0; i < n; i++)
+        if (pat[i] != '?' && pat[i] != name[i])
+            return 0;
+    return 1;
+}
+
+/* DOS's rule for which entries a search with attribute attr returns */
+static inline int fat_attr_ok(u32 a, u8 want)
+{
+    if (want == A_VOL)
+        return (a & A_VOL) != 0;
+    if (a & A_VOL)
+        return 0;
+    return !(a & ~want & (A_HID | A_SYS | A_DIR));
+}
+
 int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struct dirent *e, struct dpos *pos);
 /* a long file name, UCS-2, as KERNEL32 hands it over (vendor API 421h,
  * 428h, 429h) */

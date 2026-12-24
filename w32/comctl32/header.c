@@ -102,14 +102,8 @@ static HFONT font_of(struct hdr *d) { return d->font ? d->font : (HFONT)GetStock
 
 static int height(HWND h, struct hdr *d)
 {
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, font_of(d));
-    TEXTMETRICA tm;
-    GetTextMetricsA(dc, &tm);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
-    int ht = tm.tmHeight + 4;
-    if (GetWindowLongA(h, GWL_STYLE) & WS_BORDER)
+    int ht = cc_font_height(h, font_of(d), NULL) + 4;
+    if (cc_style(h) & WS_BORDER)
         ht += 2 * GetSystemMetrics(SM_CYBORDER);
     return ht;
 }
@@ -125,17 +119,6 @@ static WCHAR *to_wide(const char *s)
         MultiByteToWideChar(CP_ACP, 0, s, -1, w, n);
     }
     return w;
-}
-
-static char *to_ansi(const WCHAR *s)
-{
-    int n = WideCharToMultiByte(CP_ACP, 0, s, -1, NULL, 0, NULL, NULL);
-    char *a = mem_alloc((unsigned)imax(n, 1));
-    if (a) {
-        a[0] = 0;
-        WideCharToMultiByte(CP_ACP, 0, s, -1, a, n, NULL, NULL);
-    }
-    return a;
 }
 
 /* codeA is the ANSI code; a Unicode parent gets the W code (20 lower)
@@ -188,18 +171,7 @@ static void draw_item(HWND h, struct hdr *d, HDC dc, int i, RECT r, int down)
 {
     struct hitem *it = &d->it[i];
     if (it->fmt & HDF_OWNERDRAW) {
-        DRAWITEMSTRUCT di;
-        memset(&di, 0, sizeof di);
-        di.CtlType = ODT_HEADER;
-        di.CtlID = GetDlgCtrlID(h);
-        di.itemID = i;
-        di.itemAction = ODA_DRAWENTIRE;
-        di.itemState = down ? ODS_SELECTED : 0;
-        di.hwndItem = h;
-        di.hDC = dc;
-        di.rcItem = r;
-        di.itemData = it->lp;
-        SendMessageA(cc_parent(h), WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+        cc_drawitem(cc_parent(h), h, ODT_HEADER, i, down ? ODS_SELECTED : 0, dc, &r, it->lp);
         return;
     }
     FillRect(dc, &r, GetSysColorBrush(COLOR_3DFACE));
@@ -290,14 +262,7 @@ static void paint(HWND h, struct hdr *d, HDC given)
 
 static void fix_format(struct hitem *it)
 {
-    if (it->text)
-        it->fmt |= HDF_STRING;
-    else
-        it->fmt &= ~HDF_STRING;
-    if (it->bm)
-        it->fmt |= HDF_BITMAP;
-    else
-        it->fmt &= ~HDF_BITMAP;
+    it->fmt = (it->fmt & ~(HDF_STRING | HDF_BITMAP)) | (it->text ? HDF_STRING : 0) | (it->bm ? HDF_BITMAP : 0);
 }
 
 static void set_item(struct hitem *it, const HDITEMA *hi, int wide)
@@ -312,7 +277,7 @@ static void set_item(struct hitem *it, const HDITEMA *hi, int wide)
         if (hi->pszText == LPSTR_TEXTCALLBACKA || (wide && hi->pszText == (LPSTR)LPSTR_TEXTCALLBACKW))
             it->text = cc_strdup("");
         else if (hi->pszText)
-            it->text = wide ? to_ansi((const WCHAR *)hi->pszText) : cc_strdup(hi->pszText);
+            it->text = wide ? cc_ansi((const WCHAR *)hi->pszText) : cc_strdup(hi->pszText);
     }
     if (hi->mask & HDI_LPARAM)
         it->lp = hi->lParam;
@@ -370,25 +335,15 @@ static int insert_item(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wide
 {
     if (!hi || !hi->mask)
         return -1;
-    if (d->n == d->cap) {
-        int nc = d->cap ? d->cap * 2 : 8;
-        struct hitem *ni = mem_alloc((unsigned)nc * sizeof *ni);
-        int *no = mem_alloc((unsigned)nc * sizeof *no);
-        if (!ni || !no) {
-            mem_free(ni);
-            mem_free(no);
-            return -1;
-        }
-        if (d->it) {
-            memcpy(ni, d->it, (unsigned)d->n * sizeof *ni);
-            memcpy(no, d->ord, (unsigned)d->n * sizeof *no);
-        }
-        mem_free(d->it);
-        mem_free(d->ord);
-        d->it = ni;
-        d->ord = no;
-        d->cap = nc;
-    }
+    int cap = d->cap;
+    int *ord = cc_grow(d->ord, &cap, d->n, d->n + 1, sizeof *ord);
+    if (!ord)
+        return -1;
+    d->ord = ord;
+    struct hitem *all = cc_grow(d->it, &d->cap, d->n, d->n + 1, sizeof *all);
+    if (!all)
+        return -1;
+    d->it = all;
     if (i < 0 || i > d->n)
         i = d->n;
     memmove(&d->it[i + 1], &d->it[i], (unsigned)(d->n - i) * sizeof *d->it);
@@ -396,9 +351,9 @@ static int insert_item(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wide
     memset(it, 0, sizeof *it);
     it->image = -1;
     /* width, format and lParam are kept whatever the mask */
-    HDITEMA all = *hi;
-    all.mask |= HDI_WIDTH | HDI_FORMAT | HDI_LPARAM;
-    set_item(it, &all, wide);
+    HDITEMA ins = *hi;
+    ins.mask |= HDI_WIDTH | HDI_FORMAT | HDI_LPARAM;
+    set_item(it, &ins, wide);
     fix_format(it);
     for (int k = 0; k < d->n; k++)
         if (d->ord[k] >= i)
@@ -438,7 +393,7 @@ static BOOL set_item_msg(HWND h, struct hdr *d, int i, const HDITEMA *hi, int wi
     HDITEMA copy = *hi;
     char *atext = NULL;
     if (wide && (hi->mask & HDI_TEXT) && hi->pszText && hi->pszText != (LPSTR)LPSTR_TEXTCALLBACKW)
-        copy.pszText = atext = to_ansi((const WCHAR *)hi->pszText);
+        copy.pszText = atext = cc_ansi((const WCHAR *)hi->pszText);
     if (hnotify(h, d, HDN_ITEMCHANGINGA, i, 0, &copy)) {
         mem_free(atext);
         return FALSE;
@@ -590,12 +545,12 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             d->trackcx = d->it[i].cx;
             SetCapture(h);
         } else {
-            if (GetWindowLongA(h, GWL_STYLE) & HDS_DRAGDROP) {
+            if (cc_style(h) & HDS_DRAGDROP) {
                 d->drag = i;
                 d->dragx = x;
                 d->dragging = 0;
             }
-            if (GetWindowLongA(h, GWL_STYLE) & HDS_BUTTONS) {
+            if (cc_style(h) & HDS_BUTTONS) {
                 d->press = i;
                 d->pressed_in = 1;
                 InvalidateRect(h, NULL, FALSE);
@@ -712,7 +667,7 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         HDLAYOUT *l = (HDLAYOUT *)lp;
         if (!l || !l->prc || !l->pwpos)
             return FALSE;
-        int ht = (GetWindowLongA(h, GWL_STYLE) & HDS_HIDDEN) ? 0 : height(h, d);
+        int ht = (cc_style(h) & HDS_HIDDEN) ? 0 : height(h, d);
         l->pwpos->hwndInsertAfter = NULL;
         l->pwpos->x = l->prc->left;
         l->pwpos->y = l->prc->top;
@@ -750,12 +705,9 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         hi->flags = hi->iItem < 0 ? HHT_NOWHERE : div ? HHT_ONDIVIDER : HHT_ONHEADER;
         return hi->iItem;
     }
-    case HDM_SETIMAGELIST: {
-        HIMAGELIST o = d->il;
-        d->il = (HIMAGELIST)lp;
+    case HDM_SETIMAGELIST:
         InvalidateRect(h, NULL, TRUE);
-        return (LRESULT)o;
-    }
+        return (LRESULT)cc_swap(d->il, (HIMAGELIST)lp);
     case HDM_GETIMAGELIST:
         return (LRESULT)d->il;
     case HDM_ORDERTOINDEX:
@@ -799,17 +751,9 @@ LRESULT WINAPI header_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         return div;
     }
-    case HDM_SETFILTERCHANGETIMEOUT: {
-        int o = d->filter_timeout;
-        if (lp)
-            d->filter_timeout = (int)lp;
-        return o;
-    }
-    case HDM_SETUNICODEFORMAT: {
-        BOOL o = d->unicode;
-        d->unicode = wp != 0;
-        return o;
-    }
+    case HDM_SETFILTERCHANGETIMEOUT:
+        return cc_swap(d->filter_timeout, lp ? (int)lp : d->filter_timeout);
+    case HDM_SETUNICODEFORMAT: return cc_swap(d->unicode, wp != 0);
     case HDM_GETUNICODEFORMAT:
         return d->unicode;
     }

@@ -68,7 +68,6 @@ int node_sync(struct fnode *f);
 void node_put(struct fnode *f);
 u32 sync_all(void);
 u32 flush_all(void);
-int write_paced(u32 n);
 int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done);
 #define OPEN_SHARED 0x10000
 #define OPEN_W32 0x20000
@@ -79,7 +78,7 @@ int write_cached(struct fnode *f, u32 pos, u32 n);
 int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done);
 int node_truncate(struct fnode *f, u32 size);
 int vol_open_files(u32 i);                  /* a file of volume i is open */
-int resolve(const char *full, struct target *t, int wild);
+int resolve(const char *full, struct target *t, int wild, int bad);
 int path_device(const char *full);
 void probe_path(const char *full, int wild, u8 attr);
 void probe_next(struct vol *v, u32 dir, u32 idx, const u8 *pat, u8 attr);
@@ -91,6 +90,27 @@ int op_mkdir(const char *full, int make, const struct lname *ln);
 int op_isdir(const char *full);
 int op_rename(const char *from, const char *to, const struct lname *ln, int w32);
 void op_space(struct vol *v, u32 *spc, u32 *total, u32 *freec);
+
+/* f's directory entry must be written: with the date and time f has now
+ * (stamp: a program set them), or with the time of the writing */
+static inline void node_dirty(struct fnode *f, int stamp)
+{
+    f->flags = (u8)((f->flags & ~F_STAMP) | F_DIRTY | (stamp ? F_STAMP : 0));
+    nodes_dirty = 1;
+}
+
+/* the entry e of the open file f as it is now, its size and time */
+static inline void node_entry(const struct fnode *f, struct dirent *e)
+{
+    e->size = f->size;
+    e->date = f->date;
+    e->time = f->time;
+}
+
+/* after a program wrote n bytes: once as much waits to be written as may
+ * (bc_mark), the writer pays for its share of the writing, and the cache
+ * never fills up with changes (which would make one long write of all) */
+static inline int write_paced(u32 n) { return bc_over(0) && bc_drain(n / 512 + 8, ~0u); }
 
 /* kfsvol.c */
 extern u8 drv_vol[26];                      /* drive -> vols index + 1 */

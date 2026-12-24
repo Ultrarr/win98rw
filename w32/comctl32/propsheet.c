@@ -65,17 +65,6 @@ static int is_page(const struct _PSP *h)
     return h && !((u32)h & 3) && !IsBadReadPtr(h, sizeof *h) && h->magic == PSP_MAGIC;
 }
 
-/* a string of the page or an integer resource: buf holds a wide page's
- * string in ANSI */
-static LPCSTR page_str(const struct _PSP *h, LPCSTR s, char *buf, int n)
-{
-    if (!h->wide || !HIWORD((UINT_PTR)s))
-        return s;
-    if (!WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)s, -1, buf, n, NULL, NULL))
-        buf[n - 1] = 0;             /* cut short, or not a string at all */
-    return buf;
-}
-
 /* the ANSI of a string, NULL and an integer resource as they are */
 static LPCSTR sheet_str(LPCWSTR s, char *buf, int n)
 {
@@ -83,8 +72,15 @@ static LPCSTR sheet_str(LPCWSTR s, char *buf, int n)
         return (LPCSTR)s;
     buf[0] = 0;
     if (!WideCharToMultiByte(CP_ACP, 0, s, -1, buf, n, NULL, NULL))
-        buf[n - 1] = 0;
+        buf[n - 1] = 0;             /* cut short, or not a string at all */
     return buf;
+}
+
+/* a string of the page or an integer resource: buf holds a wide page's
+ * string in ANSI */
+static LPCSTR page_str(const struct _PSP *h, LPCSTR s, char *buf, int n)
+{
+    return h->wide ? sheet_str((LPCWSTR)s, buf, n) : s;
 }
 
 /* a header's text: a copy of the string or of the string resource */
@@ -110,13 +106,11 @@ static struct _PSP *new_page(LPCPROPSHEETPAGEA p, int wide)
     h->wide = wide;
     /* the program may drop its title once the page is made */
     if (!wide && (p->dwFlags & PSP_USETITLE) && HIWORD((UINT_PTR)p->pszTitle)) {
-        unsigned len = strlen(p->pszTitle) + 1;
-        h->title = mem_alloc(len);
+        h->title = cc_strdup(p->pszTitle);
         if (!h->title) {
             mem_free(h);
             return NULL;
         }
-        memcpy(h->title, p->pszTitle, len);
         h->p.pszTitle = h->title;
     }
     if (p->dwSize >= PROPSHEETPAGEA_V2_SIZE) {
@@ -191,6 +185,8 @@ static const WORD *skip_sz(const WORD *p)   /* a string or ordinal */
     return p + 1;
 }
 
+static int is_ex(const WORD *t) { return t[0] == 1 && t[1] == 0xFFFF; }     /* a DLGTEMPLATEEX */
+
 /* size (dialog units) and caption of a DLGTEMPLATE(EX) */
 static void template_info(const WORD *t, int *cx, int *cy, char *cap, int ncap)
 {
@@ -198,7 +194,7 @@ static void template_info(const WORD *t, int *cx, int *cy, char *cap, int ncap)
     cap[0] = 0;
     if (!t)
         return;
-    int ex = t[0] == 1 && t[1] == 0xFFFF;
+    int ex = is_ex(t);
     const WORD *p = t + (ex ? 13 : 9);
     *cx = (short)p[-2];
     *cy = (short)p[-1];
@@ -213,7 +209,7 @@ static void template_info(const WORD *t, int *cx, int *cy, char *cap, int ncap)
 /* the length in bytes of a DLGTEMPLATE(EX) with its controls */
 static unsigned template_size(const WORD *t)
 {
-    int ex = t[0] == 1 && t[1] == 0xFFFF;
+    int ex = is_ex(t);
     DWORD style = *(const DWORD *)(t + (ex ? 6 : 0));
     int n = t[ex ? 8 : 4];
     const WORD *p = skip_sz(skip_sz(skip_sz(t + (ex ? 13 : 9))));
@@ -237,7 +233,7 @@ static void *child_template(const WORD *t)
     if (!c)
         return NULL;
     memcpy(c, t, n);
-    int ex = t[0] == 1 && t[1] == 0xFFFF;
+    int ex = is_ex(t);
     DWORD *st = (DWORD *)((WORD *)c + (ex ? 6 : 0));
     /* page templates are often WS_DISABLED: a disabled page would take no input */
     *st &= ~(WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | DS_MODALFRAME | WS_VISIBLE | WS_DISABLED | DS_CENTER |
@@ -429,7 +425,7 @@ static void set_title(struct sheet *s, DWORD style, LPCSTR text)
 static int usable(struct sheet *s, int id)
 {
     HWND c = GetDlgItem(s->dlg, id);
-    return c && (GetWindowLongA(c, GWL_STYLE) & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE;
+    return c && (cc_style(c) & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE;
 }
 
 static void show_ctl(struct sheet *s, int id, int on) { ShowWindow(GetDlgItem(s->dlg, id), on ? SW_SHOW : SW_HIDE); }
@@ -444,7 +440,7 @@ static void focus_page(struct sheet *s, int first)
         return;
     HWND p = s->cur >= 0 ? s->pg[s->cur].w : NULL, f = p ? GetNextDlgTabItem(p, NULL, FALSE) : NULL;
     /* without a tab stop GetNextDlgTabItem answers any control */
-    if (f && f != p && IsChild(p, f) && (GetWindowLongA(f, GWL_STYLE) & WS_TABSTOP)) {
+    if (f && f != p && IsChild(p, f) && (cc_style(f) & WS_TABSTOP)) {
         HWND w = (HWND)notify_page(s, s->cur, PSN_QUERYINITIALFOCUS, (LPARAM)f);
         if (w && IsWindow(w))
             f = w;
@@ -476,7 +472,7 @@ static void show_page(struct sheet *s, int i)
             show_ctl(s, IDC_HEADLINE, !is_outer(s, i));
             InvalidateRect(s->dlg, NULL, TRUE);
         }
-        if (!(GetWindowLongA(s->pg[i].w, GWL_STYLE) & WS_VISIBLE))
+        if (!(cc_style(s->pg[i].w) & WS_VISIBLE))
             ShowWindow(s->pg[i].w, SW_SHOW);
     }
     if (was)
@@ -605,7 +601,7 @@ static void layout(struct sheet *s)
         cw = tw + 2 * gx;
         int y = gy + th + gy - 1, x = cw;
         static const int ids[4] = { IDOK, IDCANCEL, IDC_APPLY, IDHELP };
-#define SHOWN(id) (GetWindowLongA(GetDlgItem(s->dlg, id), GWL_STYLE) & WS_VISIBLE)
+#define SHOWN(id) (cc_style(GetDlgItem(s->dlg, id)) & WS_VISIBLE)
         for (int i = 0; i < 4; i++)
             x -= SHOWN(ids[i]) ? bw + gx : 0;
         for (int i = 0; i < 4; i++) {
@@ -646,7 +642,7 @@ static void layout(struct sheet *s)
         ch = y + bh + 10;
     }
     RECT wr = { 0, 0, cw, ch };
-    AdjustWindowRectEx(&wr, GetWindowLongA(s->dlg, GWL_STYLE), FALSE, GetWindowLongA(s->dlg, GWL_EXSTYLE));
+    AdjustWindowRectEx(&wr, cc_style(s->dlg), FALSE, GetWindowLongA(s->dlg, GWL_EXSTYLE));
     SetWindowPos(s->dlg, NULL, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -1305,7 +1301,7 @@ static INT_PTR property_sheet(LPCPROPSHEETHEADERA h, int wide)
     DWORD sz = r ? SizeofResource(cc_inst, r) : 0;
     void *t = g && sz ? mem_alloc(2 * sz) : NULL;
     HWND d = NULL, owner = h->hwndParent, back = NULL;
-    while (owner && (GetWindowLongA(owner, GWL_STYLE) & WS_CHILD))
+    while (owner && (cc_style(owner) & WS_CHILD))
         owner = GetParent(owner);
     int modal = !(h->dwFlags & PSH_MODELESS), re = 0;
     if (t) {

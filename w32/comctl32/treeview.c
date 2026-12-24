@@ -87,7 +87,6 @@ static int selected_event(HWND h, struct tv *t, struct node *n)
     return tv_event(h, t, EVENT_OBJECT_FOCUS, n) && tv_event(h, t, EVENT_OBJECT_SELECTION, n);
 }
 static int is_root_item(HTREEITEM i) { return i == TVI_ROOT || !i; }
-static DWORD style(HWND h) { return (DWORD)GetWindowLongA(h, GWL_STYLE); }
 
 /* ----------------------------------------------------- what is asked for */
 
@@ -173,16 +172,19 @@ static int depth(const struct node *n)
     return d;
 }
 
-/* the next row below n in the expanded tree */
-static struct node *next_visible(struct node *n)
+/* the item after n and, unless into, all that is under n */
+static struct node *after(struct node *n, int into)
 {
-    if (n->child && (n->state & TVIS_EXPANDED))
+    if (into && n->child)
         return n->child;
-    for (; n && n->parent; n = n->parent)
-        if (n->next)
-            return n->next;
-    return NULL;
+    while (n->parent && !n->next)
+        n = n->parent;
+    return n->next;
 }
+/* the next row below n in the expanded tree */
+static struct node *next_visible(struct node *n) { return after(n, n->state & TVIS_EXPANDED); }
+/* the next item of all, in open branches or not */
+static struct node *next_node(struct node *n) { return after(n, 1); }
 
 static struct node *last_row(struct node *n)
 {
@@ -236,7 +238,7 @@ static int page(HWND h, struct tv *t)
 
 static HFONT node_font(struct tv *t, const struct node *n)
 {
-    HFONT f = t->font ? t->font : cc_font();
+    HFONT f = cc_use(t->font);
     if (!(n->state & TVIS_BOLD))
         return f;
     if (!t->bold) {
@@ -249,12 +251,7 @@ static HFONT node_font(struct tv *t, const struct node *n)
     return t->bold ? t->bold : f;
 }
 
-static void set_width(HDC dc, struct node *n, const char *s)
-{
-    SIZE z = { 0, 0 };
-    GetTextExtentPoint32A(dc, s, (int)strlen(s), &z);
-    n->width = (WORD)imin(z.cx + 4, 0xFFFF);
-}
+static void set_width(struct node *n, int w) { n->width = (WORD)imin(w + 4, 0xFFFF); }
 
 static void measure(HWND h, struct node *n)
 {
@@ -263,16 +260,12 @@ static void measure(HWND h, struct node *n)
     const char *s = node_text(h, n, buf, sizeof buf);
     if (!s)
         return;
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, node_font(t, n));
-    set_width(dc, n, s);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
+    set_width(n, cc_text_width(h, node_font(t, n), s));
 }
 
 static int at_root(HWND h)
 {
-    DWORD st = style(h);
+    DWORD st = cc_style(h);
     return (st & TVS_LINESATROOT) && (st & (TVS_HASLINES | TVS_HASBUTTONS));
 }
 
@@ -292,6 +285,9 @@ static int image_width(const struct tv *t)
     ImageList_GetIconSize(t->il, &cx, &cy);
     return cx + 3;
 }
+
+static COLORREF bk_color(const struct tv *t) { return t->bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : t->bk; }
+static COLORREF fg_color(const struct tv *t) { return t->fg == CLR_NONE ? GetSysColor(COLOR_WINDOWTEXT) : t->fg; }
 
 /* where the item's own parts start, right of the lines and the button */
 static int parts_left(HWND h, const struct tv *t, const struct node *n)
@@ -313,23 +309,17 @@ static int text_right(HWND h, struct tv *t, struct node *n)
 
 static int row_height(HWND h, int v)
 {
-    return (style(h) & TVS_NONEVENHEIGHT) || v < 0 ? v : v & ~1;
+    return (cc_style(h) & TVS_NONEVENHEIGHT) || v < 0 ? v : v & ~1;
 }
 
 static void metrics(HWND h, struct tv *t)
 {
-    HDC dc = GetDC(h);
-    HGDIOBJ o = SelectObject(dc, t->font ? t->font : cc_font());
-    TEXTMETRICA tm;
     int cx = 0, cy = 0;
-    GetTextMetricsA(dc, &tm);
-    SelectObject(dc, o);
-    ReleaseDC(h, dc);
-    t->texth = tm.tmHeight;
+    t->texth = cc_font_height(h, t->font, NULL);
     if (t->il)
         ImageList_GetIconSize(t->il, &cx, &cy);
     if (!t->own_rowh)
-        t->rowh = row_height(h, imax(tm.tmHeight + 3, cy + 1));
+        t->rowh = row_height(h, imax(t->texth + 3, cy + 1));
 }
 
 /* a row's rectangle; FALSE when the item is in a closed branch */
@@ -383,7 +373,7 @@ static void count_rows(HWND h, struct tv *t)
 static int set_bar(HWND h, int bar, int need, int max, int pg, int pos)
 {
     SCROLLINFO si = { sizeof si, SIF_ALL, 0, max, (UINT)pg, pos, 0 };
-    int was = (style(h) & (bar == SB_VERT ? WS_VSCROLL : WS_HSCROLL)) != 0;
+    int was = (cc_style(h) & (bar == SB_VERT ? WS_VSCROLL : WS_HSCROLL)) != 0;
     if (need)
         SetScrollInfo(h, bar, &si, TRUE);
     if (need != was)
@@ -398,7 +388,7 @@ static void update_scroll(HWND h, struct tv *t)
     count_rows(h, t);
     if (!ALIVE())
         return;
-    DWORD st = style(h);
+    DWORD st = cc_style(h);
     int was_top = t->top, was_x = t->x;
     t->in_scroll = 1;
     if (st & TVS_NOSCROLL) {
@@ -668,7 +658,7 @@ static int select_node(HWND h, struct tv *t, struct node *n, UINT cause)
         selected_event(h, t, n);
     if (ALIVE())
         UpdateWindow(h);
-    if (ALIVE() && N(n) && t->sel == n && cause != TVC_BYKEYBOARD && (style(h) & TVS_SINGLEEXPAND))
+    if (ALIVE() && N(n) && t->sel == n && cause != TVC_BYKEYBOARD && (cc_style(h) & TVS_SINGLEEXPAND))
         single_expand(h, t, old, n);
     return TRUE;
 }
@@ -762,7 +752,7 @@ static struct node *insert(HWND h, struct tv *t, const TVINSERTSTRUCTA *is)
     n->owner = t;
     n->kids = KIDS_AUTO;
     set_node(n, &is->item);
-    if ((style(h) & TVS_CHECKBOXES) && !(n->state & TVIS_STATEIMAGEMASK))
+    if ((cc_style(h) & TVS_CHECKBOXES) && !(n->state & TVIS_STATEIMAGEMASK))
         n->state |= INDEXTOSTATEIMAGEMASK(1);
     struct node *after = parent->last;
     if (is->hInsertAfter == TVI_FIRST) {
@@ -960,7 +950,7 @@ static struct node *hit(HWND h, struct tv *t, int x, int y, UINT *flags)
     }
     int left = parts_left(h, t, n), icon = left + state_width(t, n), text = icon + image_width(t);
     if (x < left) {
-        int kids = (style(h) & TVS_HASBUTTONS) && x >= left - t->indent ? node_kids(h, n) : 0;
+        int kids = (cc_style(h) & TVS_HASBUTTONS) && x >= left - t->indent ? node_kids(h, n) : 0;
         if (kids < 0)
             return NULL;
         *flags = kids ? TVHT_ONITEMBUTTON : TVHT_ONITEMINDENT;
@@ -988,12 +978,11 @@ static HIMAGELIST check_images(int cx, int cy)
     HDC s = GetDC(NULL), dc = CreateCompatibleDC(s);
     HBITMAP b = CreateCompatibleBitmap(s, 3 * cx, cy);
     const COLORREF none = RGB(255, 0, 255);
-    HBRUSH bg = CreateSolidBrush(none);
     ReleaseDC(NULL, s);
     HGDIOBJ o = SelectObject(dc, b);
     RECT r = { 0, 0, 3 * cx, cy };
     int side = imin(13, imin(cx, cy)), left = (cx + 1 - side) / 2, top = (cy + 1 - side) / 2, in = (side - 7) / 2;
-    FillRect(dc, &r, bg);
+    cc_fill(dc, &r, none);
     for (int k = 1; k < 3; k++) {
         RECT box = { k * cx + left, top, k * cx + left + side, top + side };
         FillRect(dc, &box, GetSysColorBrush(COLOR_WINDOW));
@@ -1005,7 +994,6 @@ static HIMAGELIST check_images(int cx, int cy)
                 SetPixel(dc, 2 * cx + left + in + x, top + in + y, GetSysColor(COLOR_WINDOWTEXT));
     SelectObject(dc, o);
     DeleteDC(dc);
-    DeleteObject(bg);
     ImageList_AddMasked(l, b, none);
     DeleteObject(b);
     return l;
@@ -1018,16 +1006,8 @@ static void check_boxes(HWND h, struct tv *t)
     if (t->il)
         ImageList_GetIconSize(t->il, &cx, &cy);
     t->checks = t->sil = check_images(cx, cy);
-    for (struct node *n = t->root.child; n; ) {
+    for (struct node *n = t->root.child; n; n = next_node(n))
         n->state = (WORD)((n->state & ~TVIS_STATEIMAGEMASK) | INDEXTOSTATEIMAGEMASK(1));
-        if (n->child)
-            n = n->child;
-        else {
-            while (n->parent && !n->next)
-                n = n->parent;
-            n = n->next;
-        }
-    }
     t->stale = 1;
     redraw(h, t);
 }
@@ -1056,8 +1036,8 @@ static void dotted(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
  * the lines are, under the middle of the parent's image */
 static void draw_lines(HWND h, struct tv *t, HDC dc, struct node *n, const RECT *r, int kids)
 {
-    DWORD st = style(h);
-    COLORREF line = t->line == CLR_DEFAULT ? GetSysColor(COLOR_GRAYTEXT) : t->line;
+    DWORD st = cc_style(h);
+    COLORREF line = cc_color(t->line, COLOR_GRAYTEXT);
     int left = parts_left(h, t, n), root = at_root(h);
     int mid = (t->il ? image_width(t) - 3 : t->indent) / 2;
     int x = left - t->indent + mid, my = r->top + t->rowh / 2;
@@ -1079,16 +1059,14 @@ static void draw_lines(HWND h, struct tv *t, HDC dc, struct node *n, const RECT 
     }
     if ((st & TVS_HASBUTTONS) && kids > 0) {
         RECT b = { x - 4, my - 4, x + 5, my + 5 }, m = { x - 2, my, x + 3, my + 1 };
-        HBRUSH frame = CreateSolidBrush(line), sign = CreateSolidBrush(t->fg == CLR_NONE ? GetSysColor(COLOR_WINDOWTEXT) : t->fg);
-        HBRUSH bk = CreateSolidBrush(t->bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : t->bk);
-        FillRect(dc, &b, bk);
+        HBRUSH frame = CreateSolidBrush(line), sign = CreateSolidBrush(fg_color(t));
+        cc_fill(dc, &b, bk_color(t));
         FrameRect(dc, &b, frame);
         FillRect(dc, &m, sign);
         if (!(n->state & TVIS_EXPANDED) || (n->state & TVIS_EXPANDPARTIAL)) {
             RECT v = { x, my - 2, x + 1, my + 3 };
             FillRect(dc, &v, sign);
         }
-        DeleteObject(bk);
         DeleteObject(sign);
         DeleteObject(frame);
     }
@@ -1099,7 +1077,7 @@ static void draw_mark(HWND h, struct tv *t, HDC dc)
     RECT r;
     if (!t->mark || !row_rect(h, t, t->mark, &r))
         return;
-    HBRUSH b = CreateSolidBrush(t->mark_color == CLR_DEFAULT ? GetSysColor(COLOR_WINDOWTEXT) : t->mark_color);
+    HBRUSH b = CreateSolidBrush(cc_color(t->mark_color, COLOR_WINDOWTEXT));
     int y = t->mark_after ? r.bottom : r.top, x = text_left(h, t, t->mark);
     RECT l = { x, y - 1, r.right - 1, y + 1 }, a = { x, y - 3, x + 2, y + 3 }, z = { r.right - 3, y - 3, r.right - 1, y + 3 };
     FillRect(dc, &l, b);
@@ -1111,10 +1089,10 @@ static void draw_mark(HWND h, struct tv *t, HDC dc)
 /* one row; returns FALSE when drawing must stop: the item or the window went */
 static int draw_item(HWND h, struct tv *t, HDC dc, struct node *n, const RECT *r, LRESULT told)
 {
-    DWORD st = style(h);
+    DWORD st = cc_style(h);
     int focus = GetFocus() == h;
-    COLORREF bk = t->bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : t->bk;
-    COLORREF fg = t->fg == CLR_NONE ? GetSysColor(COLOR_WINDOWTEXT) : t->fg, tbk = bk;
+    COLORREF bk = bk_color(t);
+    COLORREF fg = fg_color(t), tbk = bk;
     int chosen = (n->state & TVIS_SELECTED) != 0, drop = (n->state & TVIS_DROPHILITED) != 0;
     if (drop || (chosen && focus && !t->drop)) {
         fg = GetSysColor(COLOR_HIGHLIGHTTEXT);
@@ -1162,17 +1140,17 @@ static int draw_item(HWND h, struct tv *t, HDC dc, struct node *n, const RECT *r
         tbk = cd.clrTextBk;
     }
     if (ok && !(a & CDRF_SKIPDEFAULT)) {
-        set_width(dc, n, s);
+        SIZE z = { 0, 0 };
+        GetTextExtentPoint32A(dc, s, (int)strlen(s), &z);
+        set_width(n, z.cx);
         draw_lines(h, t, dc, n, r, kids);
         int x = parts_left(h, t, n), sw = state_width(t, n), iw = image_width(t);
         RECT l = { x + sw + iw, r->top, x + sw + iw + n->width, r->bottom };
         int bar = (st & TVS_FULLROWSELECT) && !(st & TVS_HASLINES);
         if (bar) {                      /* the colour goes under the images and on to the edge */
-            HBRUSH b = CreateSolidBrush(tbk);
             l.left = x;
             l.right = imax(l.right, r->right);
-            FillRect(dc, &l, b);
-            DeleteObject(b);
+            cc_fill(dc, &l, tbk);
             l.left += sw + iw;
         }
         if (sw) {                       /* at the bottom of the row */
@@ -1211,21 +1189,19 @@ static void paint(HWND h, struct tv *t, HDC given)
 {
     PAINTSTRUCT ps;
     RECT c;
-    if ((style(h) & TVS_CHECKBOXES) && !t->sil)
+    if ((cc_style(h) & TVS_CHECKBOXES) && !t->sil)
         check_boxes(h, t);
     HDC dc = given ? given : BeginPaint(h, &ps);
     GetClientRect(h, &c);
     RECT part = given ? c : ps.rcPaint;
-    HBRUSH bk = CreateSolidBrush(t->bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : t->bk);
     NMTVCUSTOMDRAW cd;
     memset(&cd, 0, sizeof cd);
     cd.nmcd.dwDrawStage = CDDS_PREPAINT;
     cd.nmcd.hdc = dc;
     cd.nmcd.rc = c;
-    cd.clrText = t->fg == CLR_NONE ? GetSysColor(COLOR_WINDOWTEXT) : t->fg;
-    cd.clrTextBk = t->bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : t->bk;
-    FillRect(dc, &part, bk);
-    DeleteObject(bk);
+    cd.clrText = fg_color(t);
+    cd.clrTextBk = bk_color(t);
+    cc_fill(dc, &part, bk_color(t));
     LRESULT told = cc_notify(h, NM_CUSTOMDRAW, &cd.nmcd.hdr);
     int ok = ALIVE();
     if (ok && !(told & CDRF_SKIPDEFAULT)) {
@@ -1260,19 +1236,17 @@ static HIMAGELIST drag_image(HWND h, struct tv *t, struct node *n)
         return NULL;
     if (!n->width)
         measure(h, n);
-    COLORREF bk = t->bk == CLR_NONE ? GetSysColor(COLOR_WINDOW) : t->bk;
+    COLORREF bk = bk_color(t);
     RECT r = { 0, 0, iw + n->width, t->rowh };
     HDC w = GetDC(h), dc = CreateCompatibleDC(w);
     HBITMAP b = CreateCompatibleBitmap(w, r.right, r.bottom);
     ReleaseDC(h, w);
-    HBRUSH br = CreateSolidBrush(bk);
     HGDIOBJ o = SelectObject(dc, b), of = SelectObject(dc, node_font(t, n));
-    FillRect(dc, &r, br);
-    DeleteObject(br);
+    cc_fill(dc, &r, bk);
     ImageList_GetIconSize(t->il, &cx, &cy);
     if (n->image >= 0)
         ImageList_Draw(t->il, n->image, dc, 0, imax(0, (t->rowh - cy) / 2), ILD_NORMAL);
-    SetTextColor(dc, t->fg == CLR_NONE ? GetSysColor(COLOR_WINDOWTEXT) : t->fg);
+    SetTextColor(dc, fg_color(t));
     SetBkColor(dc, bk);
     TextOutA(dc, iw + 2, (t->rowh - t->texth) / 2, s, (int)strlen(s));
     SelectObject(dc, of);
@@ -1299,16 +1273,10 @@ static void edit_place(HWND h, struct tv *t)
         return;
     }
     GetWindowTextA(t->edit, s, sizeof s);
-    HDC dc = GetDC(t->edit);
-    HGDIOBJ o = SelectObject(dc, t->font ? t->font : cc_font());
-    SIZE z = { 0, 0 };
-    GetTextExtentPoint32A(dc, s, (int)strlen(s), &z);
-    SelectObject(dc, o);
-    ReleaseDC(t->edit, dc);
     SendMessageA(t->edit, EM_GETRECT, 0, (LPARAM)&in);
     int margin = imax(0, in.left - 2);
     int high = t->texth + (t->texth > 16 ? 0 : 4), x = text_left(h, t, t->edited) - margin;
-    int over = high - t->rowh, y = r.top - (over > 0 ? imax(over / 2, 1) : over / 2), right = x + imax(z.cx + 14, 32) + 2 * margin;
+    int over = high - t->rowh, y = r.top - (over > 0 ? imax(over / 2, 1) : over / 2), right = x + imax(cc_text_width(t->edit, t->font, s) + 14, 32) + 2 * margin;
     x = imax(x, 0);
     SetWindowPos(t->edit, NULL, x, y, right - x, high, SWP_NOZORDER | SWP_NOACTIVATE);
 }
@@ -1384,7 +1352,7 @@ static int edit_end(HWND h, int cancel)
 static HWND edit_begin(HWND h, struct tv *t, struct node *n)
 {
     char buf[MAXTEXT];
-    if (!(style(h) & TVS_EDITLABELS))
+    if (!(cc_style(h) & TVS_EDITLABELS))
         return NULL;
     edit_end(h, FALSE);
     if (!ALIVE() || !N(n))
@@ -1397,17 +1365,15 @@ static HWND edit_begin(HWND h, struct tv *t, struct node *n)
     const char *s = node_text(h, n, buf, sizeof buf);
     if (!s)
         return NULL;
-    if (s != buf) {
+    if (s != buf)
         strncpy_(buf, s, sizeof buf);
-        buf[sizeof buf - 1] = 0;
-    }
     HWND e = CreateWindowExA(0, "EDIT", buf, WS_CHILD | WS_CLIPSIBLINGS | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 0, 0, h, NULL, cc_inst, NULL);
     if (!e)
         return NULL;
     t->edit = e;
     t->edited = n;
     SendMessageA(e, EM_LIMITTEXT, sizeof buf, 0);
-    SendMessageA(e, WM_SETFONT, (WPARAM)(t->font ? t->font : cc_font()), FALSE);
+    SendMessageA(e, WM_SETFONT, (WPARAM)cc_use(t->font), FALSE);
     t->edit_proc = (WNDPROC)SetWindowLongA(e, GWL_WNDPROC, (LONG)edit_proc);
     NMTVDISPINFOA d;
     memset(&d, 0, sizeof d);
@@ -1437,16 +1403,7 @@ static HWND edit_begin(HWND h, struct tv *t, struct node *n)
 
 static void make_tip(HWND h, struct tv *t)
 {
-    TOOLINFOA ti;
-    t->tip = CreateWindowExA(WS_EX_TOOLWINDOW, TOOLTIPS_CLASSA, NULL, TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
-                                         CW_USEDEFAULT, CW_USEDEFAULT, h, NULL, cc_inst, NULL);
-    memset(&ti, 0, sizeof ti);
-    ti.cbSize = sizeof ti;
-    ti.uFlags = TTF_IDISHWND | TTF_TRANSPARENT;
-    ti.hwnd = h;
-    ti.uId = (UINT_PTR)h;
-    ti.lpszText = LPSTR_TEXTCALLBACKA;
-    SendMessageA(t->tip, TTM_ADDTOOLA, 0, (LPARAM)&ti);
+    t->tip = cc_make_tip(h, WS_EX_TOOLWINDOW, TTS_NOPREFIX, TTF_TRANSPARENT, LPSTR_TEXTCALLBACKA);
 }
 
 /* the one TVM_SETTOOLTIPS gave goes with the tree too */
@@ -1481,7 +1438,7 @@ static LRESULT tip_notify(HWND h, struct tv *t, NMHDR *nm)
     if (nm->code == TTN_NEEDTEXTA) {
         static char text[1024];
         text[0] = 0;
-        if (style(h) & TVS_INFOTIP) {
+        if (cc_style(h) & TVS_INFOTIP) {
             NMTVGETINFOTIPA i;
             memset(&i, 0, sizeof i);
             i.pszText = text;
@@ -1501,7 +1458,7 @@ static LRESULT tip_notify(HWND h, struct tv *t, NMHDR *nm)
         }
         text[sizeof text - 1] = 0;
         ((NMTTDISPINFOA *)nm)->lpszText = text;
-    } else if (nm->code == TTN_SHOW && cut && !(style(h) & TVS_INFOTIP)) {
+    } else if (nm->code == TTN_SHOW && cut && !(cc_style(h) & TVS_INFOTIP)) {
         POINT p = { left - 1, r.top };
         ClientToScreen(h, &p);
         SetWindowPos(t->tip, NULL, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1529,43 +1486,6 @@ static void relay(HWND h, struct tv *t, UINT m, WPARAM wp, LPARAM lp)
 
 /* ------------------------------------------------------- mouse, keyboard */
 
-/* The button is down on an item: waits until it is up (0) or the mouse has
- * moved far enough to drag the item (1). */
-static int drags(HWND h, int right, int x, int y)
-{
-    int dx = GetSystemMetrics(SM_CXDRAG), dy = GetSystemMetrics(SM_CYDRAG), vk = right ? VK_RBUTTON : VK_LBUTTON;
-    SetCapture(h);
-    for (;;) {
-        MSG m;
-        if (!PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-            /* an up that went elsewhere must not stop the program */
-            if (MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT) == WAIT_TIMEOUT && GetAsyncKeyState(vk) >= 0)
-                break;
-            continue;
-        }
-        if (m.message == WM_QUIT) {
-            PostQuitMessage((int)m.wParam);
-            break;
-        }
-        if (m.hwnd == h && (m.message == WM_LBUTTONUP || m.message == WM_RBUTTONUP || m.message == WM_LBUTTONDOWN || m.message == WM_RBUTTONDOWN))
-            break;
-        if (m.hwnd == h && m.message == WM_MOUSEMOVE) {
-            int mx = GET_X_LPARAM_(m.lParam), my = GET_Y_LPARAM_(m.lParam);
-            if (mx < x - dx || mx > x + dx || my < y - dy || my > y + dy) {
-                ReleaseCapture();
-                return 1;
-            }
-            continue;
-        }
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-        if (!IsWindow(h) || GetCapture() != h)
-            return 0;
-    }
-    ReleaseCapture();
-    return 0;
-}
-
 static void click(HWND h, struct tv *t, int x, int y, int dbl, int right)
 {
     UINT f;
@@ -1582,7 +1502,7 @@ static void click(HWND h, struct tv *t, int x, int y, int dbl, int right)
         int item = n && (f & (TVHT_ONITEMICON | TVHT_ONITEMLABEL)), dragged;
         if (right && item)
             drop_on(h, t, n);
-        dragged = drags(h, right, x, y) && item && !(style(h) & TVS_DISABLEDRAGDROP);
+        dragged = cc_drags(h, right, x, y) && item && !(cc_style(h) & TVS_DISABLEDRAGDROP);
         if (!ALIVE())
             return;
         if (dragged && N(n)) {
@@ -1604,20 +1524,20 @@ static void click(HWND h, struct tv *t, int x, int y, int dbl, int right)
             SendMessageA(cc_parent(h), WM_CONTEXTMENU, (WPARAM)h, MAKELPARAM(p.x, p.y));
         }
     } else if (!no && N(n)) {
-        int row = (style(h) & TVS_FULLROWSELECT) && !(style(h) & TVS_HASLINES) && (f & (TVHT_ONITEMRIGHT | TVHT_ONITEMINDENT));
+        int row = (cc_style(h) & TVS_FULLROWSELECT) && !(cc_style(h) & TVS_HASLINES) && (f & (TVHT_ONITEMRIGHT | TVHT_ONITEMINDENT));
         if (f & TVHT_ONITEMBUTTON) {
             expand(h, t, n, TVE_TOGGLE, 1);
         } else if (f & TVHT_ONITEMSTATEICON) {
-            if (style(h) & TVS_CHECKBOXES)
+            if (cc_style(h) & TVS_CHECKBOXES)
                 toggle_check(h, t, n);
         } else if ((f & (TVHT_ONITEMICON | TVHT_ONITEMLABEL)) || row) {
             if (dbl)
                 expand(h, t, n, TVE_TOGGLE, 1);
             else if (n != t->sel)
                 select_node(h, t, n, TVC_BYMOUSE);
-            else if (style(h) & TVS_SINGLEEXPAND)
+            else if (cc_style(h) & TVS_SINGLEEXPAND)
                 expand(h, t, n, TVE_TOGGLE, 1);
-            else if (had_focus && (f & TVHT_ONITEMLABEL) && (style(h) & TVS_EDITLABELS))
+            else if (had_focus && (f & TVHT_ONITEMLABEL) && (cc_style(h) & TVS_EDITLABELS))
                 SetTimer(h, EDIT_TIMER, GetDoubleClickTime(), NULL);
         }
     }
@@ -1697,7 +1617,7 @@ static void key(HWND h, struct tv *t, WPARAM vk)
     case VK_SUBTRACT: expand(h, t, s, TVE_COLLAPSE, 1); break;
     case VK_MULTIPLY: expand_all(h, t, s); break;
     case VK_SPACE:
-        if (style(h) & TVS_CHECKBOXES)
+        if (cc_style(h) & TVS_CHECKBOXES)
             toggle_check(h, t, s);
         break;
     }
@@ -1864,7 +1784,7 @@ static HIMAGELIST set_images(HWND h, struct tv *t, int which, HIMAGELIST l)
     if (which == TVSIL_STATE && old && old == t->checks)
         t->checks = NULL;           /* the program's now */
     if (which == TVSIL_NORMAL) {
-        if ((style(h) & TVS_CHECKBOXES) && !t->sil)
+        if ((cc_style(h) & TVS_CHECKBOXES) && !t->sil)
             check_boxes(h, t);
         t->indent = imax(t->indent, image_width(t));
         metrics(h, t);
@@ -1878,44 +1798,22 @@ static HIMAGELIST set_images(HWND h, struct tv *t, int which, HIMAGELIST l)
 
 static void scroll_down(HWND h, struct tv *t, WPARAM wp)
 {
-    int top = t->top, pg = imax(1, page(h, t) - 1);
-    switch (LOWORD(wp)) {
-    case SB_LINEUP: top--; break;
-    case SB_LINEDOWN: top++; break;
-    case SB_PAGEUP: top -= pg; break;
-    case SB_PAGEDOWN: top += pg; break;
-    case SB_THUMBTRACK: case SB_THUMBPOSITION: top = HIWORD(wp); break;
-    case SB_TOP: top = 0; break;
-    case SB_BOTTOM: top = t->rows; break;
-    default: return;
-    }
-    scroll_to(h, t, top, t->x);
+    if (LOWORD(wp) <= SB_BOTTOM)
+        scroll_to(h, t, cc_scroll(wp, t->top, 1, imax(1, page(h, t) - 1), HIWORD(wp), t->rows), t->x);
 }
 
 static void scroll_across(HWND h, struct tv *t, WPARAM wp)
 {
     RECT c;
-    int x = t->x;
     GetClientRect(h, &c);
-    switch (LOWORD(wp)) {
-    case SB_LINELEFT: x -= 5; break;
-    case SB_LINERIGHT: x += 5; break;
-    case SB_PAGELEFT: x -= imax(5, c.right - 5); break;
-    case SB_PAGERIGHT: x += imax(5, c.right - 5); break;
-    case SB_THUMBTRACK: case SB_THUMBPOSITION: x = HIWORD(wp); break;
-    case SB_LEFT: x = 0; break;
-    case SB_RIGHT: x = t->across; break;
-    default: return;
-    }
-    scroll_to(h, t, t->top, x);
+    if (LOWORD(wp) <= SB_BOTTOM)
+        scroll_to(h, t, t->top, cc_scroll(wp, t->x, 5, imax(5, c.right - 5), HIWORD(wp), t->across));
 }
 
 static COLORREF swap_color(HWND h, struct tv *t, COLORREF *p, LPARAM c)
 {
-    COLORREF old = *p;
-    *p = (COLORREF)c;
     redraw(h, t);
-    return old;
+    return cc_swap(*p, (COLORREF)c);
 }
 
 LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1943,7 +1841,7 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return DefWindowProcA(h, m, wp, lp);
     case WM_CREATE:
         metrics(h, t);
-        if (!(style(h) & TVS_NOTOOLTIPS))
+        if (!(cc_style(h) & TVS_NOTOOLTIPS))
             make_tip(h, t);
         return 0;
     case WM_DESTROY:
@@ -1998,16 +1896,8 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (t->bold)
             DeleteObject(t->bold);
         t->bold = NULL;
-        for (struct node *n = t->root.child; n; ) {
+        for (struct node *n = t->root.child; n; n = next_node(n))
             n->width = 0;
-            if (n->child)
-                n = n->child;
-            else {
-                while (n->parent && !n->next)
-                    n = n->parent;
-                n = n->next;
-            }
-        }
         metrics(h, t);
         t->stale = 1;
         update_scroll(h, t);
@@ -2198,29 +2088,13 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         redraw(h, t);
         return TRUE;
     case TVM_GETSCROLLTIME: return t->scroll_time;
-    case TVM_SETSCROLLTIME: {
-        int old = t->scroll_time;
-        t->scroll_time = (int)wp;
-        return old;
-    }
+    case TVM_SETSCROLLTIME: return cc_swap(t->scroll_time, (int)wp);
     case TVM_GETUNICODEFORMAT: return t->unicode;
-    case TVM_SETUNICODEFORMAT: {
-        int old = t->unicode;
-        t->unicode = wp != 0;
-        return old;
-    }
+    case TVM_SETUNICODEFORMAT: return cc_swap(t->unicode, wp != 0);
     case CCM_GETVERSION: return t->version;
-    case CCM_SETVERSION: {
-        int old = t->version;
-        t->version = (int)wp;
-        return old;
-    }
+    case CCM_SETVERSION: return cc_swap(t->version, (int)wp);
     case TVM_GETTOOLTIPS: return (LRESULT)t->tip;
-    case TVM_SETTOOLTIPS: {
-        HWND old = t->tip;
-        t->tip = (HWND)wp;
-        return (LRESULT)old;
-    }
+    case TVM_SETTOOLTIPS: return (LRESULT)cc_swap(t->tip, (HWND)wp);
     case TVM_GETISEARCHSTRINGA:
         if (lp)
             memcpy((char *)lp, t->ntyped ? t->typed : "", (unsigned)t->ntyped + 1);
