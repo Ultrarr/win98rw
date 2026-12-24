@@ -110,8 +110,8 @@ static int kio_path_as(const char *name, char *out, int ansi)
         nls_name_to_dos(t);
     }
     const char *p = t;
-    int slash0 = p[0] == '\\' || p[0] == '/';
-    if (slash0 && (p[1] == '\\' || p[1] == '/'))
+    int slash0 = is_sep(p[0]);
+    if (slash0 && is_sep(p[1]))
         return 0;                   /* \\server\share, \\.\device */
     if (!cur->cwd[0]) {
         cwd_sync();
@@ -123,14 +123,14 @@ static int kio_path_as(const char *name, char *out, int ansi)
     if (p[0] && p[1] == ':') {
         char x = (char)(p[0] & ~0x20);
         p += 2;
-        if (p[0] != '\\' && p[0] != '/' && x != d)
+        if (!is_sep(p[0]) && x != d)
             return 0;               /* that drive's own current directory: DOS knows it */
         d = x;
     }
     if (d < 'A' || d > 'Z' || !(mask & (1u << (d - 'A'))))
         return 0;
     u32 o = 0;
-    if (p[0] == '\\' || p[0] == '/') {
+    if (is_sep(p[0])) {
         out[o++] = d;
         out[o++] = ':';
     } else {
@@ -197,10 +197,8 @@ int kio_stat(u32 kh, u32 *size, u32 *datetime)
 /* a kernel handle behind h, or 0 */
 static u32 kio_of(HANDLE h)
 {
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_FILE || handles[i].code != KIO)
-        return 0;
-    return handles[i].dos;
+    struct hobj *o = h_file(h, KIO);
+    return o ? o->dos : 0;
 }
 
 u32 k32_kio_handle(HANDLE h) { return kio_of(h); }   /* mapping.c */
@@ -265,10 +263,8 @@ static HANDLE open_temporary(LPCSTR name, DWORD access, DWORD share, DWORD disp,
     }
     HANDLE heap = W98RW_SharedHeap();
     struct pending_delete *d = HeapAlloc(heap, 0, sizeof *d + n + 1);
-    if (!d) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (!d)
+        return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
     HANDLE h = create_file(name, access, share, disp, flags, wait);
     if (h == INVALID_HANDLE_VALUE || handles[(u32)h / 4].type != H_FILE) {
         DWORD e = GetLastError();
@@ -357,14 +353,10 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD ac
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait)
 {
-    if (!name || !xb_put_name(name, 0)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (!name[0]) {
-        SETERR(ERROR_BAD_PATHNAME);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (!name || !xb_put_name(name, 0))
+        return fail_handle(ERROR_INVALID_PARAMETER);
+    if (!name[0])
+        return fail_handle(ERROR_BAD_PATHNAME);
     u32 mode = (access & GENERIC_WRITE) ? ((access & GENERIC_READ) ? 2 : 1) : 0;
     mode |= share & FILE_SHARE_WRITE ? (share & FILE_SHARE_READ ? 0x40 : 0x30) : share & FILE_SHARE_READ ? 0x20 : 0x10;
     DWORD last = GetLastError();        /* only the two dispositions that may create or open say something */
@@ -373,10 +365,8 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     HANDLE slot;
     if (slot_open(name, access, flags, &slot))
         return slot;
-    if (pipe_name(name)) {
-        SETERR(ERROR_BAD_NETPATH);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (pipe_name(name))
+        return fail_handle(ERROR_BAD_NETPATH);
     if (name[0] == '\\' && name[1] == '\\' && name[2] == '.' && name[3] == '\\') {
         HANDLE h = vxd_open(name + 4, flags);
         if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_NOT_FOUND)
@@ -384,10 +374,8 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     }
     if (name[0] == '\\' && name[1] == '\\' && (name[2] == '.' || name[2] == '?') && name[3] == '\\')
         return wdm_open(name + 4);
-    if (name_tail(name)) {
-        SETERR(ERROR_PATH_NOT_FOUND);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (name_tail(name))
+        return fail_handle(ERROR_PATH_NOT_FOUND);
     /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */
     u32 action;
     switch (disp) {
@@ -396,7 +384,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     case OPEN_EXISTING: action = 0x01; break;
     case OPEN_ALWAYS: action = 0x11; break;
     case TRUNCATE_EXISTING: action = 0x02; break;
-    default: SETERR(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE;
+    default: return fail_handle(ERROR_INVALID_PARAMETER);
     }
     char full[KIO_PATH];
     static struct k32_lname ln;
@@ -410,42 +398,33 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
         if (!e) {
             if ((mode & 3) || c != 1)
                 ini_changed();
-            HANDLE h = h_new(H_FILE, (u16)b);
+            HANDLE h = h_new_code(H_FILE, (u16)b, KIO);
             if (h == INVALID_HANDLE_VALUE) {
                 kio_close(b);
-                SETERR(ERROR_TOO_MANY_OPEN_FILES);
                 return h;
             }
-            handles[(u32)h / 4].code = KIO;
             SETERR(disp != OPEN_ALWAYS && disp != CREATE_ALWAYS ? last : c != 2 ? ERROR_ALREADY_EXISTS : 0);
             return h;
         }
-        if (e != 0x0F && e != KFS_DOS) {
-            SETERR(dos_err(e));
-            return INVALID_HANDLE_VALUE;
-        }
+        if (e != 0x0F && e != KFS_DOS)
+            return fail_handle(dos_err(e));
     }
-    if (no_floppy_b(name)) {
-        SETERR(ERROR_INVALID_DRIVE);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (no_floppy_b(name))
+        return fail_handle(ERROR_INVALID_DRIVE);
     struct rm r = { 0 };
     r.eax = 0x6C00;
     r.ebx = mode;
     r.ecx = 0;
     r.edx = action;
     r.esi = xb_off(xb);
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return INVALID_HANDLE_VALUE;
-    }
+    if (dos(&r))
+        return fail_handle(dos_err(r.eax));
     u32 existed = (r.ecx & 0xFFFF) == 1;
     HANDLE h = h_new(H_FILE, (u16)r.eax);
     if (h == INVALID_HANDLE_VALUE) {
         struct rm c = { 0 };
         c.eax = 0x3E00; c.ebx = r.eax & 0xFFFF;
         dos(&c);
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return h;
     }
     SETERR(disp != OPEN_ALWAYS && disp != CREATE_ALWAYS ? last : existed ? ERROR_ALREADY_EXISTS : 0);
@@ -493,10 +472,8 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
         return FALSE;
     if (o->code == WDM)
         return wdm_rw(o, W98RW_WDM_READ, buf, n, got);
-    if (o->code == VXD) {
-        SETERR(ERROR_INVALID_FUNCTION);
-        return FALSE;
-    }
+    if (o->code == VXD)
+        return fail(ERROR_INVALID_FUNCTION);
     DWORD done = 0;
     if (o->code == KIO) {
         while (done < n) {
@@ -510,10 +487,8 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
             done += c;
             if (got)
                 *got = done;
-            if (e) {
-                SETERR(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
-                return FALSE;
-            }
+            if (e)
+                return fail(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
             if (c < want)
                 break;
         }
@@ -523,10 +498,8 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
         u32 want = n - done > XB_DATA ? XB_DATA : n - done;
         struct rm r = { 0 };
         r.eax = 0x3F00; r.ebx = o->dos; r.ecx = want; r.edx = xb_off(xb);
-        if (dos(&r)) {
-            SETERR(dos_err(r.eax));
-            return FALSE;
-        }
+        if (dos(&r))
+            return fail(dos_err(r.eax));
         u32 k = r.eax & 0xFFFF;
         memcpy((u8 *)buf + done, xb, k);
         done += k;
@@ -583,10 +556,8 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
         return FALSE;
     if (o->code == WDM)
         return wdm_rw(o, W98RW_WDM_WRITE, buf, n, put);
-    if (o->code == VXD) {
-        SETERR(ERROR_INVALID_FUNCTION);
-        return FALSE;
-    }
+    if (o->code == VXD)
+        return fail(ERROR_INVALID_FUNCTION);
     DWORD done = 0;
     if (o->code == KIO) {
         u32 size = 0, stamp;
@@ -602,20 +573,16 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             if (done && k32_ms() - since >= KIO_TURN_MS) {
                 if (!profile) {
                     struct thread *t = k32_self();
-                    if (t->io_file) {
-                        SETERR(ERROR_BUSY);
-                        return FALSE;
-                    }
+                    if (t->io_file)
+                        return fail(ERROR_BUSY);
                     t->io_file = (u16)(u32)h;
                     t->io_owned = 0;
                     io_watches++;
                 }
                 k32_pass();
                 struct thread *t = k32_self();
-                if (!t->io_file) {
-                    SETERR(ERROR_INVALID_HANDLE);
-                    return FALSE;
-                }
+                if (!t->io_file)
+                    return fail(ERROR_INVALID_HANDLE);
                 if (!profile)
                     unwatch(t);
                 o = h_get(h, H_FILE);
@@ -634,18 +601,15 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             done += c;
             if (put)
                 *put = done;
-            if (e) {
-                SETERR(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
-                return FALSE;
-            }
+            if (e)
+                return fail(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
             if (c < want) {
                 if (n > KIO_CHUNK) {
                     write_undo(o->dos, done, size);
                     if (put)
                         *put = 0;
                 }
-                SETERR(ERROR_DISK_FULL);
-                return FALSE;
+                return fail(ERROR_DISK_FULL);
             }
             /* The cache made room for more data. Between chunks we
              * already pass. At the end only a direct caller can yield,
@@ -660,10 +624,8 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
         memcpy(xb, (const u8 *)buf + done, want);
         struct rm r = { 0 };
         r.eax = 0x4000; r.ebx = o->dos; r.ecx = want; r.edx = xb_off(xb);
-        if (dos(&r)) {
-            SETERR(dos_err(r.eax));
-            return FALSE;
-        }
+        if (dos(&r))
+            return fail(dos_err(r.eax));
         done += r.eax & 0xFFFF;
         if (put)
             *put = done;
@@ -700,8 +662,7 @@ LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write)
         struct thread *t = k32_self();
         if (t->io_file) {
             CloseHandle(h);
-            SETERR(ERROR_BUSY);
-            return FALSE;
+            return fail(ERROR_BUSY);
         }
         t->io_file = (u16)(u32)h;
         t->io_owned = 1;
@@ -710,15 +671,11 @@ LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write)
     BOOL ok = write ? write_file(h, buf, size, &done, watch, 0)
                     : read_file(h, buf, size, &done, 0, watch);
     DWORD err = ok ? (write ? ERROR_WRITE_FAULT : ERROR_READ_FAULT) : GetLastError();
-    if (watch && !k32_self()->io_file) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (watch && !k32_self()->io_file)
+        return fail(ERROR_INVALID_HANDLE);
     CloseHandle(h);
-    if (!ok || done != size) {
-        SETERR(err);
-        return FALSE;
-    }
+    if (!ok || done != size)
+        return fail(err);
     return TRUE;
 }
 
@@ -727,17 +684,13 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return INVALID_SET_FILE_POINTER;
-    if (high && *high && *high != -1) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return INVALID_SET_FILE_POINTER;
-    }
+    if (high && *high && *high != -1)
+        return fail_all(ERROR_INVALID_PARAMETER);
     if (o->code == KIO) {
         u32 b = o->dos, c = (u32)dist, d = how & 3;
         u32 e = how > 2 ? 1 : kio_call(W98RW_FS_SEEK, &b, &c, &d, NULL, NULL);
-        if (e) {
-            SETERR(dos_err(e));
-            return INVALID_SET_FILE_POINTER;
-        }
+        if (e)
+            return fail_all(dos_err(e));
         if (high)
             *high = 0;
         SETERR(0);
@@ -748,10 +701,8 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
     r.ebx = o->dos;
     r.ecx = ((u32)dist >> 16) & 0xFFFF;
     r.edx = (u32)dist & 0xFFFF;
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return INVALID_SET_FILE_POINTER;
-    }
+    if (dos(&r))
+        return fail_all(dos_err(r.eax));
     if (high)
         *high = 0;
     SETERR(0);
@@ -778,10 +729,8 @@ EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
     u32 kh = kio_of(h);
     if (kh) {
         struct kinfo ki = { 0 };
-        if (kio_info(kh, &ki)) {
-            SETERR(ERROR_INVALID_HANDLE);
-            return INVALID_FILE_SIZE;
-        }
+        if (kio_info(kh, &ki))
+            return fail_all(ERROR_INVALID_HANDLE);
         if (high)
             *high = 0;
         if (ki.size == INVALID_FILE_SIZE)
@@ -806,9 +755,7 @@ EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
     if (o->code == KIO) {
         u32 b = o->dos, c = 0;
         u32 e = kio_call(W98RW_FS_WRITE, &b, &c, NULL, NULL, NULL);
-        if (e)
-            SETERR(dos_err(e));
-        return !e;
+        return no_error(dos_err(e));
     }
     struct rm r = { 0 };
     r.eax = 0x4000; r.ebx = o->dos; r.ecx = 0; r.edx = xb_off(xb);
@@ -825,9 +772,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
          * looked at again */
         u32 b = o->dos;
         u32 e = kio_call(W98RW_FS_COMMIT | K32_WAITS(), &b, NULL, NULL, NULL, NULL);
-        if (e)
-            SETERR(dos_err(e));
-        return !e;
+        return no_error(dos_err(e));
     }
     struct rm r = { 0 };
     r.eax = 0x6800; r.ebx = o->dos;
@@ -853,32 +798,6 @@ EXPORT DWORD WINAPI GetFileType(HANDLE h)
     return (r.edx & 0x80) ? FILE_TYPE_CHAR : FILE_TYPE_DISK;
 }
 
-/* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
- * time and so do we: local and "UTC" file times are the same. */
-LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
-{
-    SYSTEMTIME st;
-    memset(&st, 0, sizeof st);
-    st.wYear = (WORD)(1980 + (date >> 9));
-    st.wMonth = (WORD)(date >> 5 & 15);
-    st.wDay = (WORD)(date & 31);
-    st.wHour = (WORD)(time >> 11);
-    st.wMinute = (WORD)(time >> 5 & 63);
-    st.wSecond = (WORD)((time & 31) * 2);
-    if (!st.wMonth || !st.wDay || !SystemTimeToFileTime(&st, ft))
-        ft->dwLowDateTime = ft->dwHighDateTime = 0;
-}
-
-static int ft_to_dos(const FILETIME *ft, u16 *date, u16 *time)
-{
-    SYSTEMTIME st;
-    if (!FileTimeToSystemTime(ft, &st) || st.wYear < 1980 || st.wYear > 2107)
-        return 0;
-    *date = (u16)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
-    *time = (u16)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
-    return 1;
-}
-
 EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME w)
 {
     struct hobj *o = h_get(h, H_FILE);
@@ -887,10 +806,8 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     FILETIME ft;
     if (o->code == KIO) {
         struct kinfo ki = { 0 };
-        if (kio_info(o->dos, &ki)) {
-            SETERR(ERROR_INVALID_HANDLE);
-            return FALSE;
-        }
+        if (kio_info(o->dos, &ki))
+            return fail(ERROR_INVALID_HANDLE);
         dos_to_ft((u16)(ki.datetime >> 16), (u16)ki.datetime, &ft);
         if (c) *c = ft;
         if (a) *a = ft;
@@ -899,10 +816,8 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     }
     struct rm r = { 0 };
     r.eax = 0x5700; r.ebx = o->dos;
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return FALSE;
-    }
+    if (dos(&r))
+        return fail(dos_err(r.eax));
     dos_to_ft((u16)r.edx, (u16)r.ecx, &ft);
     if (c) *c = ft;
     if (a) *a = ft;
@@ -919,24 +834,16 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
         return FALSE;
     if (!w)
         return TRUE;            /* DOS keeps only the write time */
-    if (!ft_to_dos(w, &date, &time)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!FileTimeToDosDateTime(w, &date, &time))
+        return fail(ERROR_INVALID_PARAMETER);
     if (o->code == KIO) {
         u32 b = o->dos, cx = (u32)date << 16 | time;
         u32 e = kio_call(W98RW_FS_SET_TIME, &b, &cx, NULL, NULL, NULL);
-        if (e)
-            SETERR(dos_err(e));
-        return !e;
+        return no_error(dos_err(e));
     }
     struct rm r = { 0 };
     r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return FALSE;
-    }
-    return TRUE;
+    return !dos(&r) || fail(dos_err(r.eax));
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
@@ -954,8 +861,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     if (d == INVALID_HANDLE_VALUE) {
         DWORD e = GetLastError();
         CloseHandle(s);
-        SETERR(e);
-        return FALSE;
+        return fail(e);
     }
     /* 256 KiB at a time: a transfer that big goes between this buffer and
      * the disk directly, past the kernel's cache (docs/cleanroom/disk.md) */
@@ -989,8 +895,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     CloseHandle(d);
     if (error) {
         DeleteFileA(to);
-        SETERR(error);
-        return FALSE;
+        return fail(error);
     }
     if (attr != INVALID_FILE_ATTRIBUTES)
         SetFileAttributesA(to, attr & ~FILE_ATTRIBUTE_DIRECTORY);
@@ -1128,11 +1033,10 @@ EXPORT BOOL WINAPI UnlockFile(HANDLE h, DWORD lo, DWORD hi, DWORD nlo, DWORD nhi
     return h && h != INVALID_HANDLE_VALUE;
 }
 
-EXPORT DWORD WINAPI GetFileAttributesW(LPCWSTR p) { SETERR(ERROR_CALL_NOT_IMPLEMENTED); return INVALID_FILE_ATTRIBUTES; }
+EXPORT DWORD WINAPI GetFileAttributesW(LPCWSTR p) { return fail_all(ERROR_CALL_NOT_IMPLEMENTED); }
 EXPORT HANDLE WINAPI CreateFileW(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD c, DWORD f, HANDLE t)
 {
-    SETERR(ERROR_CALL_NOT_IMPLEMENTED);
-    return INVALID_HANDLE_VALUE;
+    return fail_handle(ERROR_CALL_NOT_IMPLEMENTED);
 }
 
 EXPORT BOOL WINAPI GetFileInformationByHandle(HANDLE h, LPBY_HANDLE_FILE_INFORMATION i)

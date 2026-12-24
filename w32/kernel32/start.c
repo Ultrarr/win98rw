@@ -17,18 +17,11 @@
  * already signalled: WaitForSingleObject returns at once, GetExitCodeProcess
  * gives the code from INT 21h AX=4D00h. */
 
-static int has_ext(const char *p)
-{
-    for (const char *q = p + strlen(p); q > p && q[-1] != '\\' && q[-1] != '/' && q[-1] != ':'; q--)
-        if (q[-1] == '.')
-            return 1;
-    return 0;
-}
-
+/* the extension of a name with its dot, or where the name ends */
 static const char *ext_of(const char *p)
 {
     const char *e = p + strlen(p);
-    for (const char *q = e; q > p && q[-1] != '\\' && q[-1] != '/' && q[-1] != ':'; q--)
+    for (const char *q = e; q > p && !is_sep(q[-1]) && q[-1] != ':'; q--)
         if (q[-1] == '.')
             return q - 1;
     return e;
@@ -45,6 +38,23 @@ static int is_file(const char *p)
     return prog_kind != 0;
 }
 
+static const char *skip_blanks(const char *p)
+{
+    while (*p == ' ' || *p == '\t')
+        p++;
+    return p;
+}
+
+/* s, or as much of it as out[size] holds */
+static void copy_cut(char *out, const char *s, u32 size)
+{
+    u32 n = strlen(s);
+    if (n >= size)
+        n = size - 1;
+    memcpy(out, s, n);
+    out[n] = 0;
+}
+
 typedef int (*look_fn)(const char *path);   /* 0: no such file */
 
 /* Looks for name (with .COM, .EXE, .BAT when it has no extension) in dir */
@@ -55,10 +65,10 @@ static int try_dir(char *out, const char *dir, u32 dl, const char *name, look_fn
     if (dl + nl + 6 > MAX_PATH)
         return 0;
     memcpy(out, dir, dl);
-    if (dl && out[dl - 1] != '\\' && out[dl - 1] != '/' && out[dl - 1] != ':')
+    if (dl && !is_sep(out[dl - 1]) && out[dl - 1] != ':')
         out[dl++] = '\\';
     memcpy(out + dl, name, nl + 1);
-    if (has_ext(name))
+    if (*ext_of(name))
         return look(out);
     for (int i = 0; i < 3; i++) {
         strcpy_(out + dl + nl, exts[i]);
@@ -80,13 +90,13 @@ static int search_program(char *out, const char *name, look_fn look)
         return k;
     int qualified = 0;
     for (const char *p = name; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
+        if (is_sep(*p) || *p == ':')
             qualified = 1;
     if (qualified)
         return 0;
     const char *ep = exe_mod ? exe_mod->path : "";
     u32 el = strlen(ep);
-    while (el && ep[el - 1] != '\\' && ep[el - 1] != '/' && ep[el - 1] != ':')
+    while (el && !is_sep(ep[el - 1]) && ep[el - 1] != ':')
         el--;
     if (el && (k = try_dir(out, ep, el, name, look)) != 0)
         return k;
@@ -128,8 +138,7 @@ static __attribute__((noinline)) int program_ahead(const char *app, const char *
     int whole = app && *app, quoted = 0;
     const char *c = whole ? app : cmd ? cmd : "";
     if (!whole) {
-        while (*c == ' ' || *c == '\t')
-            c++;
+        c = skip_blanks(c);
         if (*c == '"') {
             quoted = 1;
             c++;
@@ -152,8 +161,7 @@ static __attribute__((noinline)) int program_ahead(const char *app, const char *
             k = search_program(out, name, pe_look_ahead);
         if (k || whole || quoted)
             return k == 2;
-        while (*c == ' ' || *c == '\t')
-            c++;
+        c = skip_blanks(c);
         if (*c && n < MAX_PATH - 1)
             name[n++] = ' ';
     }
@@ -187,9 +195,7 @@ static void dos_screen(int to_dos)
  * a DPMI host of its own (dos_window). */
 static int dosrun_on(void)
 {
-    char v[8];
-    DWORD n = GetEnvironmentVariableA("W98RW_DOSRUN", v, sizeof v);
-    return n && n < sizeof v && (!stricmp_(v, "AUTO") || !stricmp_(v, "RAM") || !stricmp_(v, "DISK"));
+    return env_is("W98RW_DOSRUN", "AUTO") || env_is("W98RW_DOSRUN", "RAM") || env_is("W98RW_DOSRUN", "DISK");
 }
 
 static void dosrun_arm(int on)
@@ -199,15 +205,9 @@ static void dosrun_arm(int on)
     u32 b = 0, c = 0, d = 0, si = 0;
     static char path[128];
     if (on) {
-        char v[8];
-        DWORD n = GetEnvironmentVariableA("W98RW_DOSRUN", v, sizeof v);
         if (!dosrun_on())
             return;
-        b = 1;
-        if (n && n < sizeof v && !stricmp_(v, "RAM"))
-            b |= 2;
-        if (n && n < sizeof v && !stricmp_(v, "DISK"))
-            b |= 4;
+        b = env_is("W98RW_DOSRUN", "RAM") ? 3 : env_is("W98RW_DOSRUN", "DISK") ? 5 : 1;
         /* the image file: next to the system when the kernel serves
          * that drive, else at the root of its first drive */
         u32 mask = kio_drives(0);
@@ -246,15 +246,10 @@ EXPORT BOOL WINAPI W98RW_DosRunInfo(DWORD info[8])
     return k32_have_vendor() && !k32_vcall(W98RW_DOSRUN_INFO, NULL, NULL, NULL, &si, NULL);
 }
 
-/* INT 21h AX=4B00h: path and command tail in the transfer buffer */
 /* The running process is a GUI program (no console of its own) */
 static int cur_is_gui(void)
 {
-    if (!cur || !cur->exe)
-        return 0;
-    const u8 *b = (const u8 *)cur->exe->base;
-    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(b + ((const IMAGE_DOS_HEADER *)b)->e_lfanew);
-    return nt->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    return cur && cur->exe && nt_of(cur->exe->base)->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
 }
 
 /* A DOS program (prog with its command tail) that a GUI program starts
@@ -283,14 +278,13 @@ static struct proc *dos_window(const char *prog, const char *args, const STARTUP
     return proc_spawn(dp, line, procs[0].env, si);
 }
 
-/* env: the block given for it, NULL: the caller's variables */
+/* INT 21h AX=4B00h, all it needs in the transfer buffer. env: the block
+ * given for the program, NULL: the caller's variables */
 static int dos_exec(const char *path, const char *tail, const char *env, DWORD *code)
 {
     u32 pl = strlen(path), tl = strlen(tail);
-    if (pl >= 128 || tl > 126) {
-        SETERR(ERROR_FILENAME_EXCED_RANGE);
-        return 0;
-    }
+    if (pl >= 128 || tl > 126)
+        return fail(ERROR_FILENAME_EXCED_RANGE);
     u8 *p = xb, *t = xb + 128, *blk = xb + 256;
     memcpy(p, path, pl + 1);
     t[0] = (u8)(tl + (tl ? 1 : 0));     /* DOS wants a leading blank */
@@ -325,11 +319,11 @@ static int dos_exec(const char *path, const char *tail, const char *env, DWORD *
     u8 fpu[108];
     __asm__ volatile("fnsave %0" : "=m"(fpu));   /* a DOS program may change the FPU's state */
     dosrun_arm(1);
-    int fail = dos(&r);
+    int failed = dos(&r);
     u32 err = r.eax;
     dosrun_arm(0);
     __asm__ volatile("frstor %0" :: "m"(fpu));
-    if (!fail) {
+    if (!failed) {
         struct rm c = { 0 };
         c.eax = 0x4D00;
         dos(&c);
@@ -337,10 +331,8 @@ static int dos_exec(const char *path, const char *tail, const char *env, DWORD *
     }
     k32_break_again();
     dos_screen(0);
-    if (fail) {
-        SETERR(dos_err(err));
-        return 0;
-    }
+    if (failed)
+        return fail(dos_err(err));
     return 1;
 }
 
@@ -390,14 +382,6 @@ static void pif_field(char *out, const u8 *b, u32 at, u32 len)
     out[n] = 0;
 }
 
-static int pif_has_dir(const char *p)
-{
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            return 1;
-    return 0;
-}
-
 static int pif_target(const char *pif, const char *tail, char *line, u32 linesz, char *dir)
 {
     u8 b[0x171];
@@ -415,16 +399,14 @@ static int pif_target(const char *pif, const char *tail, char *line, u32 linesz,
     pif_field(parm, b, 0xA5, 64);
     if (!prog[0])
         return 0;
-    u32 pl = strlen(full);              /* the PIF's folder, with its "\" */
-    while (pl && full[pl - 1] != '\\' && full[pl - 1] != '/' && full[pl - 1] != ':')
-        pl--;
+    u32 pl = (u32)(path_base(full) - full);     /* the PIF's folder, with its "\" */
     static char res[MAX_PATH];
     const char *use = prog;
     if (prog[0] == '\\' && full[1] == ':') {
         res[0] = full[0]; res[1] = ':';
         memcpy(res + 2, prog, strlen(prog) + 1);
         use = res;
-    } else if (!pif_has_dir(prog) && pl + strlen(prog) < MAX_PATH) {
+    } else if (path_base(prog) == prog && pl + strlen(prog) < MAX_PATH) {
         memcpy(res, full, pl);
         memcpy(res + pl, prog, strlen(prog) + 1);
         if (GetFileAttributesA(res) != INVALID_FILE_ATTRIBUTES)
@@ -459,19 +441,15 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
                            LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
 {
     if (!si || (si->lpTitle && k32_probe_strlen(si->lpTitle, 0) < 0) ||
-        (si->lpReserved2 && si->cbReserved2 && IsBadReadPtr(si->lpReserved2, si->cbReserved2))) {
-        SETERR(ERROR_INVALID_PARAMETER);        /* as Windows 98 */
-        return FALSE;
-    }
+        (si->lpReserved2 && si->cbReserved2 && IsBadReadPtr(si->lpReserved2, si->cbReserved2)))
+        return fail(ERROR_INVALID_PARAMETER);        /* as Windows 98 */
     /* a bad block faults here, before anything is held, as on Windows 98.
      * CREATE_UNICODE_ENVIRONMENT changes nothing there: it is read as
      * ANSI all the same */
     if (env)
         env_size(env);
     static char name[MAX_PATH], path[MAX_PATH], tail[260], olddir[MAX_PATH];
-    const char *c = cmd ? cmd : "";
-    while (*c == ' ' || *c == '\t')
-        c++;
+    const char *c = skip_blanks(cmd ? cmd : "");
     /* the program: app, or the first (maybe quoted) word of cmd */
     u32 n = 0;
     int quoted = *c == '"';
@@ -484,22 +462,11 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
             if (n < MAX_PATH - 1) name[n++] = *c;
     }
     name[n] = 0;
-    if (app && *app) {
-        n = strlen(app);
-        if (n >= MAX_PATH) n = MAX_PATH - 1;
-        memcpy(name, app, n);
-        name[n] = 0;
-    }
-    while (*c == ' ' || *c == '\t')
-        c++;
-    n = strlen(c);
-    if (n >= sizeof tail) n = sizeof tail - 1;
-    memcpy(tail, c, n);
-    tail[n] = 0;
-    if (!name[0]) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (app && *app)
+        copy_cut(name, app, sizeof name);
+    c = skip_blanks(c);
+    if (!name[0])
+        return fail(ERROR_INVALID_PARAMETER);
 
     int cd = 0;
     if (dir && *dir) {
@@ -524,17 +491,10 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
         name[at++] = ' ';
         memcpy(name + at, c, (u32)(w - c));
         name[at + (w - c)] = 0;
-        c = w;
-        while (*c == ' ' || *c == '\t')
-            c++;
+        c = skip_blanks(w);
         found = find_program(path, name);
-        if (found) {
-            n = strlen(c);
-            if (n >= sizeof tail) n = sizeof tail - 1;
-            memcpy(tail, c, n);
-            tail[n] = 0;
-        }
     }
+    copy_cut(tail, c, sizeof tail);
     if (cold)
         pe_probe_cold();
     static int pif_depth;
@@ -573,8 +533,8 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
          * unquoted name for a mission file) */
         static char own[MAX_PATH + 3];
         const char *line = cmd;
-        while (line && (*line == ' ' || *line == '\t'))
-            line++;
+        if (line)
+            line = skip_blanks(line);
         if (!line || !*line) {
             own[0] = '"';
             strcpy_(own + 1, name);
@@ -654,12 +614,9 @@ static BOOL create_process(int cold, LPCSTR app, LPSTR cmd, BOOL inherit, DWORD 
     if (!ok)
         return FALSE;
     u16 ref = child ? (u16)(child - procs + 1) : 0;
-    HANDLE h = h_new(H_PROC, ref);
-    if (h == INVALID_HANDLE_VALUE) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
-        return FALSE;           /* a child runs anyway, without a handle */
-    }
-    handles[(u32)h / 4].code = code;
+    HANDLE h = h_new_code(H_PROC, ref, code);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;               /* a child runs anyway, without a handle */
     if (child)
         child->refs++;
     if (child && (flags & CREATE_DEFAULT_ERROR_MODE))
@@ -696,6 +653,18 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cm
     return create_process(K32_WAITS() && program_ahead(app, cmd, dir), app, cmd, inherit, flags, env, dir, si, pi);
 }
 
+/* starts the command line; what WinExec and LoadModule return: above 31 is
+ * success */
+static UINT run_line(int cold, char *line, const char *env, STARTUPINFOA *si)
+{
+    PROCESS_INFORMATION pi;
+    if (!create_process(cold, NULL, line, FALSE, 0, (LPVOID)env, NULL, si, &pi))
+        return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 33;
+}
+
 __attribute__((noinline)) EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
 {
     int cold = K32_WAITS() && program_ahead(NULL, cmd, NULL);
@@ -708,12 +677,7 @@ __attribute__((noinline)) EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = (WORD)show;
-    PROCESS_INFORMATION pi;
-    if (!create_process(cold, NULL, line, FALSE, 0, NULL, NULL, &si, &pi))
-        return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return 33;
+    return run_line(cold, line, NULL, &si);
 }
 
 /* LoadModule (the Win16 way to start a program, kept in Win32): the
@@ -750,10 +714,5 @@ __attribute__((noinline)) EXPORT DWORD WINAPI LoadModule(LPCSTR name, LPVOID blo
         si.dwFlags = STARTF_USESHOWWINDOW;
         si.wShowWindow = lp->show[1];
     }
-    PROCESS_INFORMATION pi;
-    if (!create_process(cold, NULL, line, FALSE, 0, lp ? lp->env : NULL, NULL, &si, &pi))
-        return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return 33;
+    return run_line(cold, line, lp ? lp->env : NULL, &si);
 }

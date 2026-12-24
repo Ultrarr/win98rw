@@ -7,11 +7,7 @@
 /* Serial ports: there is no VCOMM, so no handle is ever a COM port and
  * these fail as Windows does for a handle that is not one. Programs import
  * them for null-modem play (Diablo's STANDARD.SNP) and go on without. */
-static BOOL not_comm(void)
-{
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
-}
+static BOOL not_comm(void) { return fail(ERROR_INVALID_HANDLE); }
 EXPORT BOOL WINAPI GetCommState(HANDLE h, LPDCB d) { (void)h; (void)d; return not_comm(); }
 EXPORT BOOL WINAPI SetCommState(HANDLE h, LPDCB d) { (void)h; (void)d; return not_comm(); }
 EXPORT BOOL WINAPI GetCommTimeouts(HANDLE h, LPCOMMTIMEOUTS t) { (void)h; (void)t; return not_comm(); }
@@ -31,11 +27,7 @@ EXPORT BOOL WINAPI GetCommProperties(HANDLE h, LPCOMMPROP p) { (void)h; (void)p;
 EXPORT BOOL WINAPI GetCommConfig(HANDLE h, LPCOMMCONFIG c, LPDWORD n) { (void)h; (void)c; (void)n; return not_comm(); }
 EXPORT BOOL WINAPI SetCommConfig(HANDLE h, LPCOMMCONFIG c, DWORD n) { (void)h; (void)c; (void)n; return not_comm(); }
 /* the same by the port's name: there is no such device */
-static BOOL no_port(void)
-{
-    SetLastError(ERROR_FILE_NOT_FOUND);
-    return FALSE;
-}
+static BOOL no_port(void) { return fail(ERROR_FILE_NOT_FOUND); }
 EXPORT BOOL WINAPI GetDefaultCommConfigA(LPCSTR n, LPCOMMCONFIG c, LPDWORD s) { (void)n; (void)c; (void)s; return no_port(); }
 EXPORT BOOL WINAPI SetDefaultCommConfigA(LPCSTR n, LPCOMMCONFIG c, DWORD s) { (void)n; (void)c; (void)s; return no_port(); }
 EXPORT BOOL WINAPI CommConfigDialogA(LPCSTR n, HWND w, LPCOMMCONFIG c) { (void)n; (void)w; (void)c; return no_port(); }
@@ -65,13 +57,12 @@ static const char *skip_sp(const char *p)
 
 static const char *parse_num(const char *p, DWORD *v)
 {
-    if (*p < '0' || *p > '9')
+    u32 n;
+    const char *e = dec_read(p, &n);
+    if (e == p)
         return NULL;
-    DWORD n = 0;
-    while (*p >= '0' && *p <= '9')
-        n = n * 10 + (DWORD)(*p++ - '0');
     *v = n;
-    return p;
+    return e;
 }
 
 static const char *parse_parity(const char *p, BYTE *par)
@@ -212,10 +203,8 @@ static BOOL dcb_new(const char *p, DCB *d, COMMTIMEOUTS *to)
 
 static BOOL build_dcb(LPCSTR s, LPDCB d, LPCOMMTIMEOUTS to)
 {
-    if (!s || !d) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!s || !d)
+        return fail(ERROR_INVALID_PARAMETER);
     d->DCBlength = sizeof *d;
     DCB nd = *d;
     COMMTIMEOUTS nt;
@@ -245,10 +234,8 @@ static BOOL build_dcb(LPCSTR s, LPDCB d, LPCOMMTIMEOUTS to)
             c++;
         ok = *c ? dcb_old(p, &nd) : dcb_new(p, &nd, &nt);
     }
-    if (!ok) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!ok)
+        return fail(ERROR_INVALID_PARAMETER);
     *d = nd;
     if (to)
         *to = nt;

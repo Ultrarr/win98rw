@@ -11,6 +11,8 @@
 #include "k32.h"
 #include "../../common/vendor/process.h"
 #include "../../common/vendor/serial.h"
+#include "../lib/memfn.h"
+#include "../lib/strfn.h"
 
 struct w32boot boot;
 u8 *xb;
@@ -50,68 +52,7 @@ u32 k32_boot_esp;
 
 /* ------------------------------------------------------------- libc */
 
-/* a dword at a time (REP MOVSD/STOSD), the last 0-3 bytes one by one:
- * four times fewer steps than bytes on every CPU from the 386 on */
-void *memcpy(void *d, const void *s, u32 n)
-{
-    u32 a, b, c;
-    __asm__ volatile("rep movsl\n\t"
-                     "movl %5, %%ecx\n\t"
-                     "rep movsb"
-                     : "=&D"(a), "=&S"(b), "=&c"(c)
-                     : "0"(d), "1"(s), "r"(n & 3), "2"(n >> 2)
-                     : "memory");
-    return d;
-}
-
-void *memset(void *d, int v, u32 n)
-{
-    u32 a, c;
-    __asm__ volatile("rep stosl\n\t"
-                     "movl %4, %%ecx\n\t"
-                     "rep stosb"
-                     : "=&D"(a), "=&c"(c)
-                     : "0"(d), "1"(n >> 2), "r"(n & 3), "a"((u8)v * 0x01010101u)
-                     : "memory");
-    return d;
-}
-
-void *memmove(void *d, const void *s, u32 n)
-{
-    u8 *dp = d;
-    const u8 *sp = s;
-    if (dp <= sp || dp >= sp + n)
-        return memcpy(d, s, n);
-    while (n--)
-        dp[n] = sp[n];
-    return d;
-}
-
-int memcmp(const void *a, const void *b, u32 n)
-{
-    const u8 *x = a, *y = b;
-    for (; n; n--, x++, y++)
-        if (*x != *y)
-            return *x - *y;
-    return 0;
-}
-
-u32 strlen(const char *s)
-{
-    u32 n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
-static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
-
-int stricmp_(const char *a, const char *b)
-{
-    while (*a && up(*a) == up(*b))
-        a++, b++;
-    return up((u8)*a) - up((u8)*b);
-}
+int memcmp(const void *a, const void *b, u32 n) { return mem_diff(a, b, n); }
 
 char *strcpy_(char *d, const char *s)
 {
@@ -119,51 +60,6 @@ char *strcpy_(char *d, const char *s)
     while ((*d++ = *s++))
         ;
     return r;
-}
-
-/* %s %c %d %u %x %X %p, width and '0', 'l' ignored */
-int vsnprintf_(char *buf, u32 size, const char *f, __builtin_va_list ap)
-{
-    u32 n = 0;
-#define PUT(c) do { if (n + 1 < size) buf[n] = (c); n++; } while (0)
-    for (; *f; f++) {
-        if (*f != '%') { PUT(*f); continue; }
-        f++;
-        char pad = ' ';
-        u32 w = 0;
-        if (*f == '0') { pad = '0'; f++; }
-        while (*f >= '0' && *f <= '9') w = w * 10 + (u32)(*f++ - '0');
-        while (*f == 'l' || *f == 'h') f++;
-        char tmp[16];
-        u32 t = 0;
-        switch (*f) {
-        case 's': {
-            const char *s = __builtin_va_arg(ap, const char *);
-            if (!s) s = "(null)";
-            u32 l = strlen(s);
-            while (w > l) { PUT(' '); w--; }
-            while (*s) PUT(*s++);
-            continue;
-        }
-        case 'c': PUT((char)__builtin_va_arg(ap, int)); continue;
-        case 'd': case 'i': case 'u': case 'x': case 'X': case 'p': {
-            u32 v = __builtin_va_arg(ap, u32);
-            int neg = 0;
-            u32 base = (*f == 'x' || *f == 'X' || *f == 'p') ? 16 : 10;
-            if ((*f == 'd' || *f == 'i') && (int)v < 0) { neg = 1; v = -v; }
-            do { u32 dgt = v % base; tmp[t++] = (char)(dgt < 10 ? '0' + dgt : (*f == 'x' || *f == 'p' ? 'a' : 'A') + dgt - 10); v /= base; } while (v);
-            if (neg) tmp[t++] = '-';
-            while (w > t) { PUT(pad); w--; }
-            while (t) PUT(tmp[--t]);
-            continue;
-        }
-        default: PUT(*f); continue;
-        }
-    }
-    if (size)
-        buf[n < size ? n : size - 1] = 0;
-    return (int)n;
-#undef PUT
 }
 
 static void vlog(int con, const char *fmt, __builtin_va_list ap)
@@ -256,6 +152,19 @@ void cwd_read(struct proc *p)
     memcpy(xb + CWD_AT, keep, sizeof keep);
 }
 
+/* DOS's directory (AH=3Bh); the corner of the buffer is the caller's to
+ * put back. 0: it is not there */
+static int cwd_set(const char *dir)
+{
+    strcpy_((char *)xb + CWD_AT, dir);
+    struct rm r = { 0 };
+    r.eax = 0x3B00;
+    r.edx = xb_off(xb + CWD_AT);
+    r.ds = r.es = boot.rmseg;
+    rm_int(0x21, &r);
+    return !(r.flags & 1);
+}
+
 static void cwd_switch(void)
 {
     struct proc *was = cwd_owner;
@@ -275,22 +184,11 @@ static void cwd_switch(void)
     r.eax = 0x0E00;
     r.edx = (u32)((cur->cwd[0] | 0x20) - 'a');
     rm_int(0x21, &r);
-    strcpy_((char *)xb + CWD_AT, cur->cwd);
-    memset(&r, 0, sizeof r);
-    r.eax = 0x3B00;
-    r.edx = xb_off(xb + CWD_AT);
-    r.ds = r.es = boot.rmseg;
-    rm_int(0x21, &r);
-    if (r.flags & 1) {
+    if (!cwd_set(cur->cwd)) {
         /* its directory is gone (another process removed it): the root
          * of its drive, not wherever DOS happens to be */
         cur->cwd[3] = 0;
-        strcpy_((char *)xb + CWD_AT, cur->cwd);
-        memset(&r, 0, sizeof r);
-        r.eax = 0x3B00;
-        r.edx = xb_off(xb + CWD_AT);
-        r.ds = r.es = boot.rmseg;
-        rm_int(0x21, &r);
+        cwd_set(cur->cwd);
     }
     memcpy(xb + CWD_AT, keep, sizeof keep);
 }
@@ -494,7 +392,7 @@ u32 k32_main(struct w32boot *b)
      * normal search order, explicit paths and DLL resolution unchanged. */
     if (!m && err == ERROR_FILE_NOT_FOUND) {
         const char *p = prog;
-        while (*p && *p != '\\' && *p != '/' && *p != ':')
+        while (*p && !is_sep(*p) && *p != ':')
             p++;
         if (!*p) {
             char path[1024], found[MAX_PATH];

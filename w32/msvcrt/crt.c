@@ -69,38 +69,13 @@ EXPORT int CDECL _heapmin(void) { return 0; }
 
 /* ------------------------------------------------------------ strings */
 
-EXPORT void *CDECL memcpy(void *d, const void *s, size_t n)
-{
-    u32 a, b, c;
-    __asm__ volatile("rep movsb" : "=D"(a), "=S"(b), "=c"(c) : "0"(d), "1"(s), "2"(n) : "memory");
-    return d;
-}
-
-EXPORT void *CDECL memmove(void *d, const void *s, size_t n)
-{
-    u8 *dp = d;
-    const u8 *sp = s;
-    if (dp <= sp || dp >= sp + n)
-        return memcpy(d, s, n);
-    while (n--)
-        dp[n] = sp[n];
-    return d;
-}
-
-EXPORT void *CDECL memset(void *d, int v, size_t n)
-{
-    u32 a, c;
-    __asm__ volatile("rep stosb" : "=D"(a), "=c"(c) : "0"(d), "a"(v), "1"(n) : "memory");
-    return d;
-}
+#define MEMFN(type) EXPORT type CDECL
+#include "../lib/memfn.h"
 
 EXPORT int CDECL memcmp(const void *a, const void *b, size_t n)
 {
-    const u8 *x = a, *y = b;
-    for (; n; n--, x++, y++)
-        if (*x != *y)
-            return *x < *y ? -1 : 1;
-    return 0;
+    int d = mem_diff(a, b, n);
+    return d < 0 ? -1 : d > 0;
 }
 
 EXPORT void *CDECL memchr(const void *s, int c, size_t n)
@@ -110,14 +85,6 @@ EXPORT void *CDECL memchr(const void *s, int c, size_t n)
         if (*p == (u8)c)
             return (void *)p;
     return NULL;
-}
-
-EXPORT size_t CDECL strlen(const char *s)
-{
-    const char *p = s;
-    while (*p)
-        p++;
-    return (size_t)(p - s);
 }
 
 EXPORT char *CDECL strcpy(char *d, const char *s)

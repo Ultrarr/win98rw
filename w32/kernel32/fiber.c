@@ -46,10 +46,8 @@ static void take(struct thread *me, struct fiber *f)
 EXPORT LPVOID WINAPI ConvertThreadToFiber(LPVOID param)
 {
     struct fiber *f = alloc(sizeof *f);
-    if (!f) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (!f)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     f->param = param;
     k32_self()->teb.FIBER_DATA = (u32)f;
     return f;
@@ -86,10 +84,8 @@ EXPORT LPVOID WINAPI CreateFiber(SIZE_T size, LPFIBER_START_ROUTINE fn, LPVOID p
     if (size < least)
         size = least;
     u32 st = size > 0x7FFE0000u ? 0 : fiber_stack(size = (size + 0xFFFF) & ~0xFFFFu, &h);
-    if (!st) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (!st)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     struct fiber *f = (struct fiber *)(st + size - 64);
     _Static_assert(sizeof *f <= 64, "the fiber at the top of its stack");
     memset(f, 0, sizeof *f);

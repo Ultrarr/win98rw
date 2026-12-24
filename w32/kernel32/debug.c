@@ -54,22 +54,12 @@ __asm__(".text\n"
         ".ascii \" -export:\\\"DebugBreak@0\\\"\"\n"
         ".text");
 
-static struct proc *proc_by_pid(DWORD pid)
-{
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (procs[i].state == P_RUN && procs[i].pid == pid)
-            return &procs[i];
-    return NULL;
-}
-
 /* 0: this process */
 EXPORT DWORD WINAPI GetProcessVersion(DWORD pid)
 {
     struct proc *p = pid ? proc_by_pid(pid) : cur;
-    if (!p) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!p)
+        return fail(ERROR_INVALID_PARAMETER);
     return p->version;
 }
 
@@ -438,10 +428,8 @@ EXPORT VOID WINAPI OutputDebugStringA(LPCSTR s)
 EXPORT BOOL WINAPI WaitForDebugEvent(LPDEBUG_EVENT out, DWORD ms)
 {
     struct thread *me = k32_self();
-    if (!out) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!out)
+        return fail(ERROR_INVALID_PARAMETER);
     u32 start = k32_ms();
     for (;;) {
         struct dbgev *best = NULL;
@@ -462,10 +450,8 @@ EXPORT BOOL WINAPI WaitForDebugEvent(LPDEBUG_EVENT out, DWORD ms)
             return TRUE;
         }
         u32 gone = k32_ms() - start;
-        if (ms != INFINITE && gone >= ms) {
-            SETERR(ERROR_SEM_TIMEOUT);
-            return FALSE;
-        }
+        if (ms != INFINITE && gone >= ms)
+            return fail(ERROR_SEM_TIMEOUT);
         k32_wait(ms == INFINITE ? INFINITE : ms - gone, 0);
     }
 }
@@ -473,10 +459,8 @@ EXPORT BOOL WINAPI WaitForDebugEvent(LPDEBUG_EVENT out, DWORD ms)
 EXPORT BOOL WINAPI ContinueDebugEvent(DWORD pid, DWORD tid, DWORD status)
 {
     struct thread *me = k32_self();
-    if (status != DBG_CONTINUE && status != DBG_EXCEPTION_NOT_HANDLED) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (status != DBG_CONTINUE && status != DBG_EXCEPTION_NOT_HANDLED)
+        return fail(ERROR_INVALID_PARAMETER);
     for (u32 i = 0; i < MAX_EV; i++) {
         struct dbgev *e = &evs[i];
         if (e->state != EV_GIVEN || e->to != me->tid || e->ev.dwProcessId != pid || e->ev.dwThreadId != tid)
@@ -496,8 +480,7 @@ EXPORT BOOL WINAPI ContinueDebugEvent(DWORD pid, DWORD tid, DWORD status)
         }
         return TRUE;
     }
-    SETERR(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    return fail(ERROR_INVALID_PARAMETER);
 }
 
 /* a copy of the struct module at m in p's memory (a process's own modules
@@ -518,17 +501,13 @@ EXPORT BOOL WINAPI DebugActiveProcess(DWORD pid)
 {
     struct thread *me = k32_self();
     struct proc *p = proc_by_pid(pid);
-    if (!p || !p->as_live) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!p || !p->as_live)
+        return fail(ERROR_INVALID_PARAMETER);
     /* not itself, not the first process, not one that is debugged, not
      * its own debugger (both would stop) */
     struct proc *mine = debugger_proc(cur->dbg_tid);
-    if (p == cur || p == procs || p->dbg_tid || p == mine) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (p == cur || p == procs || p->dbg_tid || p == mine)
+        return fail(ERROR_ACCESS_DENIED);
     p->dbg_tid = me->tid;
     p->dbg_kids = 0;
     p->dbg_new = 0;

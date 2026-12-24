@@ -1,81 +1,10 @@
 /* Helpers shared by our USER32 and GDI32, see mini.h.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mini.h"
+#include "memfn.h"
+#include "strfn.h"
 
-/* a dword at a time (REP MOVSD/STOSD), the last 0-3 bytes one by one:
- * four times fewer steps than bytes on every CPU from the 386 on */
-void *memcpy(void *d, const void *s, unsigned n)
-{
-    unsigned a, b, c;
-    __asm__ volatile("rep movsl\n\t"
-                     "movl %5, %%ecx\n\t"
-                     "rep movsb"
-                     : "=&D"(a), "=&S"(b), "=&c"(c)
-                     : "0"(d), "1"(s), "r"(n & 3), "2"(n >> 2)
-                     : "memory");
-    return d;
-}
-
-void *memset(void *d, int v, unsigned n)
-{
-    unsigned a, c;
-    __asm__ volatile("rep stosl\n\t"
-                     "movl %4, %%ecx\n\t"
-                     "rep stosb"
-                     : "=&D"(a), "=&c"(c)
-                     : "0"(d), "1"(n >> 2), "r"(n & 3), "a"((u8)v * 0x01010101u)
-                     : "memory");
-    return d;
-}
-
-void *memmove(void *d, const void *s, unsigned n)
-{
-    u8 *dp = d;
-    const u8 *sp = s;
-    if (dp <= sp || dp >= sp + n)
-        return memcpy(d, s, n);
-    /* from the end, a dword at a time: what a dword is written over has
-     * been read already, also when d and s are less than four bytes apart */
-    typedef unsigned __attribute__((may_alias, aligned(1))) dw;
-    for (; n >= 4; n -= 4)
-        *(dw *)(dp + n - 4) = *(const dw *)(sp + n - 4);
-    while (n--)
-        dp[n] = sp[n];
-    return d;
-}
-
-int memcmp(const void *a, const void *b, unsigned n)
-{
-    const u8 *x = a, *y = b;
-    unsigned k = n >> 2;
-    if (k) {                            /* dwords first: colour tables have 256 */
-        __asm__ volatile("repe cmpsl" : "+S"(x), "+D"(y), "+c"(k) : : "cc", "memory");
-        x -= 4, y -= 4;                 /* the last one compared, which may differ */
-        n -= ((n >> 2) - k - 1) << 2;
-    }
-    for (; n; n--, x++, y++)
-        if (*x != *y)
-            return *x - *y;
-    return 0;
-}
-
-/* four characters at a time: an aligned word is never on two pages */
-unsigned strlen(const char *s)
-{
-    typedef u32 __attribute__((may_alias)) word;
-    const char *p = s;
-    for (; (u32)p & 3; p++)
-        if (!*p)
-            return (unsigned)(p - s);
-    for (;; p += 4) {
-        u32 v = *(const word *)p;
-        if ((v - 0x01010101u) & ~v & 0x80808080u)
-            break;
-    }
-    while (*p)
-        p++;
-    return (unsigned)(p - s);
-}
+int memcmp(const void *a, const void *b, unsigned n) { return mem_diff(a, b, n); }
 
 char *strncpy_(char *d, const char *s, unsigned n)
 {
@@ -93,72 +22,6 @@ int strcmp_(const char *a, const char *b)
     while (*a && *a == *b)
         a++, b++;
     return (u8)*a - (u8)*b;
-}
-
-static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
-
-int stricmp_(const char *a, const char *b)
-{
-    while (*a && up((u8)*a) == up((u8)*b))
-        a++, b++;
-    return up((u8)*a) - up((u8)*b);
-}
-
-/* %s %c %d %i %u %x %X %p, '-' and '0' flags, width, 'l' and 'h' ignored */
-int vsnprintf_(char *buf, unsigned size, const char *f, __builtin_va_list ap)
-{
-    unsigned n = 0;
-/* c moves on in the argument also when the buffer is full */
-#define PUT(c) do { char c_ = (c); if (n + 1 < size) buf[n] = c_; n++; } while (0)
-    for (; *f; f++) {
-        if (*f != '%') { PUT(*f); continue; }
-        f++;
-        char pad = ' ';
-        int left = 0;
-        unsigned w = 0;
-        for (;; f++) {
-            if (*f == '-') left = 1;
-            else if (*f == '0') pad = '0';
-            else break;
-        }
-        while (*f >= '0' && *f <= '9') w = w * 10 + (unsigned)(*f++ - '0');
-        while (*f == 'l' || *f == 'h') f++;
-        char tmp[16];
-        unsigned t = 0;
-        switch (*f) {
-        case 's': {
-            const char *s = __builtin_va_arg(ap, const char *);
-            if (!s) s = "(null)";
-            unsigned l = strlen(s);
-            if (!left) while (w > l) { PUT(' '); w--; }
-            while (*s) PUT(*s++);
-            if (left) while (w > l) { PUT(' '); w--; }
-            continue;
-        }
-        case 'c': PUT((char)__builtin_va_arg(ap, int)); continue;
-        case 'd': case 'i': case 'u': case 'x': case 'X': case 'p': {
-            unsigned v = __builtin_va_arg(ap, unsigned);
-            int neg = 0;
-            unsigned base = (*f == 'x' || *f == 'X' || *f == 'p') ? 16 : 10;
-            if (*f == 'p') { w = 8; pad = '0'; }
-            if ((*f == 'd' || *f == 'i') && (int)v < 0) { neg = 1; v = -v; }
-            do { unsigned dg = v % base; tmp[t++] = (char)(dg < 10 ? '0' + dg : (*f == 'X' ? 'A' : 'a') + dg - 10); v /= base; } while (v);
-            if (neg && pad == '0') { PUT('-'); if (w) w--; }
-            else if (neg) tmp[t++] = '-';
-            if (!left) while (w > t) { PUT(pad); w--; }
-            unsigned k = t;
-            while (t) PUT(tmp[--t]);
-            if (left) while (w > k) { PUT(' '); w--; }
-            continue;
-        }
-        case 0: f--; continue;
-        default: PUT(*f); continue;
-        }
-    }
-    if (size)
-        buf[n < size ? n : size - 1] = 0;
-    return (int)n;
-#undef PUT
 }
 
 int snprintf_(char *b, unsigned n, const char *fmt, ...)

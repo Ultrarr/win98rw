@@ -26,20 +26,14 @@ static int no_drive(const char *name)
 
 static BOOL path_call(u32 ax, LPCSTR name)
 {
-    if (no_floppy_b(name)) {
-        SETERR(ax == 0x3A00 || ax == 0x3B00 ? ERROR_INVALID_DRIVE : ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-    if (!name || !xb_put_name(name, 0)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (no_floppy_b(name))
+        return fail(ax == 0x3A00 || ax == 0x3B00 ? ERROR_INVALID_DRIVE : ERROR_ACCESS_DENIED);
+    if (!name || !xb_put_name(name, 0))
+        return fail(ERROR_INVALID_PARAMETER);
     struct rm r = { 0 };
     r.eax = ax; r.edx = xb_off(xb);
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return FALSE;
-    }
+    if (dos(&r))
+        return fail(dos_err(r.eax));
     return TRUE;
 }
 
@@ -49,8 +43,7 @@ static BOOL tail_ok(LPCSTR n, u32 most)
 {
     if (!n || (*n && name_tail(n) <= most))
         return TRUE;
-    SETERR(*n ? ERROR_PATH_NOT_FOUND : ERROR_BAD_PATHNAME);
-    return FALSE;
+    return fail(*n ? ERROR_PATH_NOT_FOUND : ERROR_BAD_PATHNAME);
 }
 
 /* a path call to the kernel (428h op) or else to DOS (ax) */
@@ -59,9 +52,7 @@ static BOOL path_op(u32 op, u32 ax, LPCSTR n, u32 wait)
     int e = kio_pathop(n, op, NULL, NULL, NULL, wait);
     if (e < 0)
         return path_call(ax, n);
-    if (e)
-        SETERR(dos_err((u32)e));
-    return !e;
+    return no_error(dos_err((u32)e));
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n, K32_WAITS()); }
@@ -75,17 +66,14 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
     /* DOS says "access denied" for a name that exists; Win32 says so
      * (installers create every level of a path and skip that error) */
     DWORD e = GetLastError();
-    SETERR(e == ERROR_ACCESS_DENIED && GetFileAttributesA(n) != INVALID_FILE_ATTRIBUTES ? ERROR_ALREADY_EXISTS : e);
-    return FALSE;
+    return fail(e == ERROR_ACCESS_DENIED && GetFileAttributesA(n) != INVALID_FILE_ATTRIBUTES ? ERROR_ALREADY_EXISTS : e);
 }
 
 /* a new directory with the attributes of another file or directory */
 EXPORT BOOL WINAPI CreateDirectoryExA(LPCSTR like, LPCSTR n, LPSECURITY_ATTRIBUTES sa)
 {
-    if (!like || !n) {
-        SETERR(ERROR_BAD_PATHNAME);
-        return FALSE;
-    }
+    if (!like || !n)
+        return fail(ERROR_BAD_PATHNAME);
     DWORD at = GetFileAttributesA(like), keep = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
     if (at == INVALID_FILE_ATTRIBUTES || !CreateDirectoryA(n, sa))
         return FALSE;
@@ -112,10 +100,8 @@ EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
         /* the same directory however it is named (long or short) */
         if (!stricmp_(full, here) ||
             (GetShortPathNameA(full, sf, sizeof sf) && GetShortPathNameA(here, sh, sizeof sh) &&
-             !stricmp_(sf, sh))) {
-            SETERR(ERROR_CURRENT_DIRECTORY);
-            return FALSE;
-        }
+             !stricmp_(sf, sh)))
+            return fail(ERROR_CURRENT_DIRECTORY);
     }
     if (path_op(4, 0x3A00, n, 0))
         return TRUE;
@@ -157,24 +143,19 @@ __attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
     int e = kio_pathop(name, 0, &c, NULL, NULL, K32_WAITS());
     if (e >= 0) {
         if (e) {                    /* Windows 98: no disc in the drive is "access denied" here */
-            SETERR(e == ERROR_NOT_READY ? ERROR_ACCESS_DENIED : dos_err((u32)e));
-            return INVALID_FILE_ATTRIBUTES;
+            return fail_all(e == ERROR_NOT_READY ? ERROR_ACCESS_DENIED : dos_err((u32)e));
         }
         c &= 0x37;
         return c ? c : FILE_ATTRIBUTE_NORMAL;
     }
-    if (no_floppy_b(name)) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return INVALID_FILE_ATTRIBUTES;
-    }
+    if (no_floppy_b(name))
+        return fail_all(ERROR_ACCESS_DENIED);
     if (!name || !xb_put_name(name, 0))
         return INVALID_FILE_ATTRIBUTES;
     struct rm r = { 0 };
     r.eax = 0x4300; r.edx = xb_off(xb);
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return INVALID_FILE_ATTRIBUTES;
-    }
+    if (dos(&r))
+        return fail_all(dos_err(r.eax));
     u32 a = r.ecx & 0x37;
     return a ? a : FILE_ATTRIBUTE_NORMAL;
 }
@@ -202,10 +183,8 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
         return FALSE;
     if (from && name_tail(from)) {
         DWORD at = GetFileAttributesA(from);
-        if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY)) {
-            SETERR(ERROR_INVALID_NAME);     /* only a directory takes the separator */
-            return FALSE;
-        }
+        if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY))
+            return fail(ERROR_INVALID_NAME);     /* only a directory takes the separator */
     }
     if (to && lfn_new(to, nw, sizeof nw, &ln) && kio_path(nw, b))
         lp = (u32)&ln;              /* to a long name */
@@ -225,18 +204,14 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
             return !e;
         }
     }
-    if (no_floppy_b(from) || no_floppy_b(to)) {
-        SETERR(no_floppy_b(from) ? ERROR_ACCESS_DENIED : ERROR_INVALID_DRIVE);
-        return FALSE;
-    }
+    if (no_floppy_b(from) || no_floppy_b(to))
+        return fail(no_floppy_b(from) ? ERROR_ACCESS_DENIED : ERROR_INVALID_DRIVE);
     if (!from || !to || !xb_put_name(from, 0) || !xb_put_name(to, 512))
         return FALSE;
     struct rm r = { 0 };
     r.eax = 0x5600; r.edx = xb_off(xb); r.edi = xb_off(xb + 512);
-    if (dos(&r)) {
-        SETERR(move_err(r.eax, from, to));
-        return FALSE;
-    }
+    if (dos(&r))
+        return fail(move_err(r.eax, from, to));
     return TRUE;
 }
 
@@ -244,10 +219,8 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
  * WININIT.INI's [rename] instead): such a call fails, as there */
 EXPORT BOOL WINAPI MoveFileExA(LPCSTR from, LPCSTR to, DWORD flags)
 {
-    if (flags & MOVEFILE_DELAY_UNTIL_REBOOT || !to) {
-        SETERR(ERROR_CALL_NOT_IMPLEMENTED);
-        return FALSE;
-    }
+    if (flags & MOVEFILE_DELAY_UNTIL_REBOOT || !to)
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
     if (MoveFileA(from, to))
         return TRUE;
     DWORD e = GetLastError();
@@ -264,8 +237,7 @@ EXPORT BOOL WINAPI MoveFileExA(LPCSTR from, LPCSTR to, DWORD flags)
     }
     if (flags & MOVEFILE_COPY_ALLOWED && e == ERROR_NOT_SAME_DEVICE && CopyFileA(from, to, TRUE))
         return DeleteFileA(from);
-    SETERR(e);
-    return FALSE;
+    return fail(e);
 }
 
 /* the current directory of drive d (1 = A:, 0 = the current drive) into
@@ -309,10 +281,7 @@ EXPORT DWORD WINAPI GetCurrentDirectoryA(DWORD n, LPSTR buf)
     u32 l = cwd_of(0, d);
     if (!l)
         return 0;
-    if (l + 1 > n)
-        return l + 1;
-    memcpy(buf, d, l + 1);
-    return l;
+    return text_give(d, buf, n);
 }
 
 /* As in Windows, from the name alone: the current directory of the drive
@@ -322,20 +291,18 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
 {
     char t[MAX_PATH * 2 + 4];
     u32 root, l;                    /* t[0, root): what ".." does not go above */
-    if (!name || !name[0]) {
-        SETERR(ERROR_INVALID_NAME);
-        return 0;
-    }
-    int sl0 = name[0] == '\\' || name[0] == '/';
+    if (!name || !name[0])
+        return fail(ERROR_INVALID_NAME);
+    int sl0 = is_sep(name[0]);
     const char *rest;
-    if (sl0 && (name[1] == '\\' || name[1] == '/')) {
+    if (sl0 && is_sep(name[1])) {
         /* \\server\share or \\.\device: up to the share is the root */
         const char *q = name + 2;
         int parts = 0;
         l = 0;
         t[l++] = '\\'; t[l++] = '\\';
         while (*q && parts < 2 && l < MAX_PATH) {
-            if (*q == '\\' || *q == '/') {
+            if (is_sep(*q)) {
                 if (++parts == 2)
                     break;
                 t[l++] = '\\';
@@ -347,7 +314,7 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
         rest = q;
     } else if (name[0] && name[1] == ':') {
         char c = (char)(name[0] & ~0x20);
-        if (name[2] == '\\' || name[2] == '/') {
+        if (is_sep(name[2])) {
             t[0] = c; t[1] = ':';
             l = 2;
             rest = name + 2;
@@ -362,10 +329,8 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
         root = 2;
     } else {
         l = cwd_of(0, t);
-        if (!l) {
-            SETERR(ERROR_INVALID_NAME);
-            return 0;
-        }
+        if (!l)
+            return fail(ERROR_INVALID_NAME);
         root = 2;
         if (sl0)
             l = 2;                  /* \name: the current drive's root */
@@ -376,10 +341,10 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
         l--;
     const char *q = rest;
     while (*q) {
-        while (*q == '\\' || *q == '/')
+        while (is_sep(*q))
             q++;
         const char *e = q;
-        while (*e && *e != '\\' && *e != '/')
+        while (*e && !is_sep(*e))
             e++;
         u32 k = (u32)(e - q);
         if (!k)
@@ -392,17 +357,15 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
             if (l > root)
                 l--;
         } else {
-            if (l + 1 + k >= sizeof t - 2) {
-                SETERR(ERROR_FILENAME_EXCED_RANGE);
-                return 0;
-            }
+            if (l + 1 + k >= sizeof t - 2)
+                return fail(ERROR_FILENAME_EXCED_RANGE);
             t[l++] = '\\';
             memcpy(t + l, q, k);
             l += k;
         }
         q = e;
     }
-    int dir = l == root || (q > name && (q[-1] == '\\' || q[-1] == '/'));
+    int dir = l == root || (q > name && is_sep(q[-1]));
     if (dir)
         t[l++] = '\\';
     t[l] = 0;
@@ -437,27 +400,18 @@ EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
     u32 c = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
                     FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
     int e = kio_pathop(name, 1, &c, NULL, NULL, 0);
-    if (e >= 0) {
-        if (e)
-            SETERR(dos_err((u32)e));
-        return !e;
-    }
-    if (no_floppy_b(name)) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-    if (!name || !xb_put_name(name, 0)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (e >= 0)
+        return no_error(dos_err((u32)e));
+    if (no_floppy_b(name))
+        return fail(ERROR_ACCESS_DENIED);
+    if (!name || !xb_put_name(name, 0))
+        return fail(ERROR_INVALID_PARAMETER);
     struct rm r = { 0 };
     r.eax = 0x4301; r.edx = xb_off(xb);
     r.ecx = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
                     FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return FALSE;
-    }
+    if (dos(&r))
+        return fail(dos_err(r.eax));
     return TRUE;
 }
 
@@ -587,20 +541,14 @@ EXPORT BOOL WINAPI DefineDosDeviceA(DWORD flags, LPCSTR name, LPCSTR target)
 {
     int gone = (flags & DDD_REMOVE_DEFINITION) != 0;
     char t[MAX_PATH], b[MAX_PATH];
-    if (!name || (!target && !gone)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!name || (!target && !gone))
+        return fail(ERROR_INVALID_PARAMETER);
     u32 d = (u32)(name[0] | 0x20) - 'a';
-    if (strlen(name) != 2 || name[1] != ':' || d >= 26) {
-        SETERR(ERROR_BAD_PATHNAME);
-        return FALSE;
-    }
+    if (strlen(name) != 2 || name[1] != ':' || d >= 26)
+        return fail(ERROR_BAD_PATHNAME);
     int was = drive_subst(d, b, NULL);
-    if (!was && (GetLogicalDrives() & 1u << d)) {
-        SETERR(ERROR_ACCESS_DENIED);    /* a real drive stays what it is */
-        return FALSE;
-    }
+    if (!was && (GetLogicalDrives() & 1u << d))
+        return fail(ERROR_ACCESS_DENIED);    /* a real drive stays what it is */
     u32 bx = d, cx = 1;
     if (gone) {
         if (!was)
@@ -613,10 +561,8 @@ EXPORT BOOL WINAPI DefineDosDeviceA(DWORD flags, LPCSTR name, LPCSTR target)
      * finds it by any of its names; on DOS's drives it cannot look */
     u32 n = strlen(target), on = (u32)(target[0] | 0x20) - 'a';
     if (!n || n >= sizeof t || (n > 1 && target[1] == ':' && (on == d || on >= 26)) ||
-        !(GetFileAttributesA(target) != INVALID_FILE_ATTRIBUTES && (GetFileAttributesA(target) & FILE_ATTRIBUTE_DIRECTORY))) {
-        SETERR(ERROR_BAD_PATHNAME);
-        return FALSE;
-    }
+        !(GetFileAttributesA(target) != INVALID_FILE_ATTRIBUTES && (GetFileAttributesA(target) & FILE_ATTRIBUTE_DIRECTORY)))
+        return fail(ERROR_BAD_PATHNAME);
     strcpy_(t, target);
     nls_name_to_dos(t);
     u32 e;
@@ -634,10 +580,8 @@ EXPORT BOOL WINAPI DefineDosDeviceA(DWORD flags, LPCSTR name, LPCSTR target)
     }
     if (!e || was)
         drives_changed();
-    if (e) {
-        SETERR(ERROR_BAD_PATHNAME);
-        return FALSE;
-    }
+    if (e)
+        return fail(ERROR_BAD_PATHNAME);
     return -1;
 }
 
@@ -647,10 +591,8 @@ EXPORT BOOL WINAPI DefineDosDeviceA(DWORD flags, LPCSTR name, LPCSTR target)
 EXPORT DWORD WINAPI QueryDosDeviceA(LPCSTR name, LPSTR out, DWORD n)
 {
     char to[MAX_PATH] = "";
-    if (!name) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!name)
+        return fail(ERROR_INVALID_PARAMETER);
     u32 len = strlen(name), c = (u32)(name[0] | 0x20) - 'a';
     if (len == 2 && name[1] == ':' && c < 26 && (GetLogicalDrives() & 1u << c)) {
         if (!drive_subst(c, to, NULL))
@@ -664,10 +606,8 @@ EXPORT DWORD WINAPI QueryDosDeviceA(LPCSTR name, LPSTR out, DWORD n)
             strcpy_(to, name);
     }
     len = strlen(to);
-    if (!len || len >= n) {
-        SETERR(len ? ERROR_INSUFFICIENT_BUFFER : ERROR_FILE_NOT_FOUND);
-        return 0;
-    }
+    if (!len || len >= n)
+        return fail(len ? ERROR_INSUFFICIENT_BUFFER : ERROR_FILE_NOT_FOUND);
     strcpy_(out, to);
     return len;
 }
@@ -695,23 +635,17 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
             if (totc) *totc = si;
             return TRUE;
         }
-        if (e == ERROR_NOT_READY || e == ERROR_GEN_FAILURE) {
-            SETERR(e == ERROR_NOT_READY ? ERROR_INVALID_DRIVE : e);     /* an empty drive: 15, as Windows 98 */
-            return FALSE;
-        }
+        if (e == ERROR_NOT_READY || e == ERROR_GEN_FAILURE)
+            return fail(e == ERROR_NOT_READY ? ERROR_INVALID_DRIVE : e);     /* an empty drive: 15, as Windows 98 */
         kio_drives(1);
     }
-    if (no_floppy_b(root)) {
-        SETERR(ERROR_INVALID_DRIVE);
-        return FALSE;
-    }
+    if (no_floppy_b(root))
+        return fail(ERROR_INVALID_DRIVE);
     struct rm r = { 0 };
     r.eax = 0x3600;
     r.edx = root && root[0] && root[1] == ':' ? (u32)((root[0] | 0x20) - 'a' + 1) : 0;
-    if (dos(&r) || (r.eax & 0xFFFF) == 0xFFFF) {
-        SETERR(ERROR_INVALID_DRIVE);
-        return FALSE;
-    }
+    if (dos(&r) || (r.eax & 0xFFFF) == 0xFFFF)
+        return fail(ERROR_INVALID_DRIVE);
     if (spc) *spc = r.eax & 0xFFFF;
     if (bps) *bps = r.ecx & 0xFFFF;
     if (freec) *freec = r.ebx & 0xFFFF;
@@ -859,6 +793,15 @@ static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
     }
 }
 
+/* the handle of a search, f its state, which goes if there is none */
+static HANDLE find_new(struct find *f)
+{
+    HANDLE h = h_new_code(H_FIND, 0, (u32)f);
+    if (h == INVALID_HANDLE_VALUE)
+        release(f);
+    return h;
+}
+
 /* In Win32 a "*" in the last name matches across the dot: "*" and "MSI*"
  * find "INSTMSI.MSI" too. To DOS (and the kernel's 8.3 matching) "*" is
  * "*." and finds only names without an extension; a last name with a
@@ -867,12 +810,8 @@ static LPCSTR win32_star(LPCSTR pat, char *buf)
 {
     if (!pat)
         return pat;
-    const char *last = pat;
-    for (const char *p = pat; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            last = p + 1;
     int star = 0;
-    for (const char *p = last; *p; p++) {
+    for (const char *p = path_base(pat); *p; p++) {
         if (*p == '.')
             return pat;
         star |= *p == '*';
@@ -895,63 +834,41 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
     pat = win32_star(pat, star);
     if (pat && kio_path(pat, full)) {
         struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
-        if (!f) {
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return INVALID_HANDLE_VALUE;
-        }
+        if (!f)
+            return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
         u32 c = 0x37;
         u32 e = kio_call(W98RW_FS_FIND_FIRST | wait, NULL, &c, NULL, full, &f->k);
         if (e != 0x0F) {
             if (e) {
-                HeapFree(GetProcessHeap(), 0, f);
-                SETERR(e == 0x12 ? ERROR_FILE_NOT_FOUND : dos_err(e));
-                return INVALID_HANDLE_VALUE;
+                release(f);
+                return fail_handle(e == 0x12 ? ERROR_FILE_NOT_FOUND : dos_err(e));
             }
             f->kio = 1;
             kfind_to_find(&f->k, fd);
             lfn_find_dir(pat, f->dir, sizeof f->dir);
             find_long(f, fd);
-            HANDLE h = h_new(H_FIND, 0);
-            if (h == INVALID_HANDLE_VALUE) {
-                HeapFree(GetProcessHeap(), 0, f);
-                SETERR(ERROR_TOO_MANY_OPEN_FILES);
-                return h;
-            }
-            handles[(u32)h / 4].code = (u32)f;
-            return h;
+            return find_new(f);
         }
-        HeapFree(GetProcessHeap(), 0, f);
+        release(f);
     }
-    if (no_floppy_b(pat)) {
-        SETERR(ERROR_INVALID_DRIVE);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (!pat || !xb_put_name(pat, 0)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (no_floppy_b(pat))
+        return fail_handle(ERROR_INVALID_DRIVE);
+    if (!pat || !xb_put_name(pat, 0))
+        return fail_handle(ERROR_INVALID_PARAMETER);
     find_dta();
     struct rm r = { 0 };
     r.eax = 0x4E00; r.ecx = 0x37; r.edx = xb_off(xb);
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax) == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : dos_err(r.eax));
-        return INVALID_HANDLE_VALUE;
-    }
+    if (dos(&r))
+        return fail_handle(dos_err(r.eax) == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : dos_err(r.eax));
     struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
-    if (!f) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return INVALID_HANDLE_VALUE;
-    }
+    if (!f)
+        return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
     f->kio = 0;
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
     lfn_find_dir(pat, f->dir, sizeof f->dir);
     find_long(f, fd);
-    HANDLE h = h_new(H_FIND, 0);
-    if (h == INVALID_HANDLE_VALUE)
-        return h;
-    handles[(u32)h / 4].code = (u32)f;
-    return h;
+    return find_new(f);
 }
 
 __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
@@ -960,10 +877,8 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
         return FALSE;
     struct find *f = find_of(h);
     if (f->kio) {
-        if (kio_call(W98RW_FS_FIND_NEXT | K32_WAITS(), NULL, NULL, NULL, NULL, &f->k)) {
-            SETERR(ERROR_NO_MORE_FILES);
-            return FALSE;
-        }
+        if (kio_call(W98RW_FS_FIND_NEXT | K32_WAITS(), NULL, NULL, NULL, NULL, &f->k))
+            return fail(ERROR_NO_MORE_FILES);
         kfind_to_find(&f->k, fd);
         find_long(f, fd);
         return TRUE;
@@ -972,10 +887,8 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
     find_dta();
     struct rm r = { 0 };
     r.eax = 0x4F00;
-    if (dos(&r)) {
-        SETERR(ERROR_NO_MORE_FILES);
-        return FALSE;
-    }
+    if (dos(&r))
+        return fail(ERROR_NO_MORE_FILES);
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
     find_long(f, fd);
@@ -992,7 +905,7 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
         u32 b = f->k.dir;
         k32_vcall(W98RW_FS_CLOSE, &b, NULL, NULL, NULL, NULL);   /* the driver's search ends */
     }
-    HeapFree(GetProcessHeap(), 0, f);
+    release(f);
     h_free(o);
     return TRUE;
 }
@@ -1016,10 +929,7 @@ EXPORT DWORD WINAPI GetTempPathA(DWORD n, LPSTR buf)
         full[len++] = '\\';
         full[len] = 0;
     }
-    if (n <= len)
-        return len + 1;
-    memcpy(buf, full, len + 1);
-    return len;
+    return text_give(full, buf, n);
 }
 
 static void hex4(char *d, u32 v)
@@ -1033,15 +943,11 @@ EXPORT UINT WINAPI GetTempFileNameA(LPCSTR path, LPCSTR prefix, UINT unique, LPS
 {
     char b[MAX_PATH];
     u32 n = strlen(path);
-    if (n > MAX_PATH - 14) {
-        SETERR(ERROR_BUFFER_OVERFLOW);
-        return 0;
-    }
+    if (n > MAX_PATH - 14)
+        return fail(ERROR_BUFFER_OVERFLOW);
     DWORD at = GetFileAttributesA(path);
-    if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
-        SETERR(ERROR_PATH_NOT_FOUND);   /* as Windows 98, also with a number given */
-        return 0;
-    }
+    if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY))
+        return fail(ERROR_PATH_NOT_FOUND);   /* as Windows 98, also with a number given */
     memcpy(b, path, n);
     if (n && b[n - 1] != '\\' && b[n - 1] != ':')
         b[n++] = '\\';
@@ -1158,23 +1064,19 @@ EXPORT UINT WINAPI GetDriveTypeW(LPCWSTR root)
  * part ("C:\\", "..\\", "\\\\server\\share\\") kept as written; "/" becomes "\\" */
 static DWORD path_names(LPCSTR in, LPSTR out, DWORD n, int lng)
 {
-    if (!in) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    if (!in[0]) {
-        SETERR(ERROR_PATH_NOT_FOUND);
-        return 0;
-    }
+    if (!in)
+        return fail(ERROR_INVALID_PARAMETER);
+    if (!in[0])
+        return fail(ERROR_PATH_NOT_FOUND);
     char t[MAX_PATH * 2];
     u32 l = 0;
     const char *q = in;
-    if ((q[0] == '\\' || q[0] == '/') && (q[1] == '\\' || q[1] == '/')) {
+    if (is_sep(q[0]) && is_sep(q[1])) {
         int parts = 0;
         t[l++] = '\\'; t[l++] = '\\';
         q += 2;
         while (*q && parts < 2) {
-            if (*q == '\\' || *q == '/') {
+            if (is_sep(*q)) {
                 parts++;
                 t[l++] = '\\';
             } else
@@ -1187,46 +1089,39 @@ static DWORD path_names(LPCSTR in, LPSTR out, DWORD n, int lng)
         q += 2;
     }
     while (*q) {
-        if (*q == '\\' || *q == '/') {
+        if (is_sep(*q)) {
             t[l++] = '\\';
             q++;
             continue;
         }
         const char *e = q;
-        while (*e && *e != '\\' && *e != '/')
+        while (*e && !is_sep(*e))
             e++;
         u32 k = (u32)(e - q);
-        if (l + k + 2 >= MAX_PATH) {
-            SETERR(ERROR_FILENAME_EXCED_RANGE);
-            return 0;
-        }
+        if (l + k + 2 >= MAX_PATH)
+            return fail(ERROR_FILENAME_EXCED_RANGE);
         memcpy(t + l, q, k);
         t[l + k] = 0;
         int dots = (k == 1 && q[0] == '.') || (k == 2 && q[0] == '.' && q[1] == '.');
         if (!dots) {
             for (u32 i = 0; i < k; i++)
-                if (q[i] == '*' || q[i] == '?') {
-                    SETERR(ERROR_INVALID_NAME);
-                    return 0;
-                }
+                if (q[i] == '*' || q[i] == '?')
+                    return fail(ERROR_INVALID_NAME);
             WIN32_FIND_DATAA fd;
             HANDLE h = FindFirstFileA(t, &fd);
             if (h == INVALID_HANDLE_VALUE) {
                 if (no_drive(t))
                     return 0;           /* the error is FindFirstFile's */
                 const char *m = e;      /* a part follows: its directory is missing */
-                while (*m == '\\' || *m == '/')
+                while (is_sep(*m))
                     m++;
-                SETERR(*m ? ERROR_PATH_NOT_FOUND : ERROR_FILE_NOT_FOUND);
-                return 0;
+                return fail(*m ? ERROR_PATH_NOT_FOUND : ERROR_FILE_NOT_FOUND);
             }
             FindClose(h);
             const char *nm = lng || !fd.cAlternateFileName[0] ? fd.cFileName : fd.cAlternateFileName;
             k = strlen(nm);
-            if (l + k + 2 >= sizeof t) {
-                SETERR(ERROR_FILENAME_EXCED_RANGE);
-                return 0;
-            }
+            if (l + k + 2 >= sizeof t)
+                return fail(ERROR_FILENAME_EXCED_RANGE);
             memcpy(t + l, nm, k);
         }
         l += k;
@@ -1236,10 +1131,7 @@ static DWORD path_names(LPCSTR in, LPSTR out, DWORD n, int lng)
     /* the name must be there, even when it is only a root or "." */
     if (GetFileAttributesA(t) == INVALID_FILE_ATTRIBUTES)
         return 0;
-    if (!out || n <= l)
-        return l + 1;
-    memcpy(out, t, l + 1);
-    return l;
+    return text_give(t, out, out ? n : 0);
 }
 
 EXPORT DWORD WINAPI GetShortPathNameA(LPCSTR in, LPSTR out, DWORD n) { return path_names(in, out, n, 0); }
@@ -1248,8 +1140,7 @@ EXPORT DWORD WINAPI GetLongPathNameA(LPCSTR in, LPSTR out, DWORD n) { return pat
 /* there are no wide-character names to find */
 EXPORT BOOL WINAPI FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd)
 {
-    SETERR(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return fail(ERROR_NO_MORE_FILES);
 }
 
 static int try_path(const char *dir, const char *file, const char *ext, char *out)
@@ -1280,10 +1171,8 @@ EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, L
 {
     char found[MAX_PATH], dir[MAX_PATH];
     int ok = 0;
-    if (!file || !*file) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!file || !*file)
+        return fail(ERROR_INVALID_PARAMETER);
     int qualified = 0;
     for (const char *p = file; *p; p++)
         if (*p == '\\' || *p == ':')
@@ -1346,10 +1235,8 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
 {
     UINT t = GetDriveTypeA(root);
     u32 fat32 = 0;
-    if (t == DRIVE_NO_ROOT_DIR || t == DRIVE_UNKNOWN) {
-        SetLastError(ERROR_INVALID_DATA);
-        return FALSE;
-    }
+    if (t == DRIVE_NO_ROOT_DIR || t == DRIVE_UNKNOWN)
+        return fail(ERROR_INVALID_DATA);
     char here[MAX_PATH];
     if (!root || !root[0]) {
         GetCurrentDirectoryA(sizeof here, here);
@@ -1370,8 +1257,7 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
             if (t == DRIVE_CDROM || t == DRIVE_REMOVABLE) { /* no disc */
                 if (serial)
                     *serial = 0;
-                SETERR(dos_err(e));
-                return FALSE;
+                return fail(dos_err(e));
             }
         } else {
             fl = d >> 16;
@@ -1405,8 +1291,7 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
 EXPORT BOOL WINAPI SetVolumeLabelA(LPCSTR root, LPCSTR label)
 {
     (void)root; (void)label;
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
+    return fail(ERROR_ACCESS_DENIED);
 }
 
 EXPORT BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR root, PULARGE_INTEGER avail, PULARGE_INTEGER total, PULARGE_INTEGER freeb)
@@ -1425,10 +1310,8 @@ EXPORT BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR root, PULARGE_INTEGER avail, PULAR
  * says of the one name (a root or a name with wildcards is not one) */
 EXPORT BOOL WINAPI GetFileAttributesExA(LPCSTR n, GET_FILEEX_INFO_LEVELS level, LPVOID out)
 {
-    if (level != GetFileExInfoStandard || !n || !out) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (level != GetFileExInfoStandard || !n || !out)
+        return fail(ERROR_INVALID_PARAMETER);
     WIN32_FILE_ATTRIBUTE_DATA *d = out;
     memset(d, 0, sizeof *d);
     DWORD a = GetFileAttributesA(n);

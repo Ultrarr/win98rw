@@ -123,26 +123,20 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
         int at = map_find(name);
         if (at >= 0) {
             HANDLE h = h_new(H_MAP, (u16)(at + 1));
-            if (h == INVALID_HANDLE_VALUE) {
-                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+            if (h == INVALID_HANDLE_VALUE)
                 return NULL;
-            }
             maps[at].refs++;
             SETERR(ERROR_ALREADY_EXISTS);
             return h;
         }
-        if (obj_has_name(name)) {
-            SETERR(ERROR_INVALID_HANDLE);
-            return NULL;
-        }
+        if (obj_has_name(name))
+            return fail_null(ERROR_INVALID_HANDLE);
     }
     int i = 0;
     while (i < MAX_MAPS && maps[i].refs)
         i++;
-    if (i == MAX_MAPS || hi) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (i == MAX_MAPS || hi)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     struct map *m = &maps[i];
     memset(m, 0, sizeof *m);
     m->file = INVALID_HANDLE_VALUE;
@@ -156,30 +150,22 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
         u32 fs = GetFileSize(file, NULL);
         if (fs == INVALID_FILE_SIZE)
             return NULL;
-        if (m->writable && !kio_writable(file)) {
-            SETERR(ERROR_INVALID_PARAMETER);    /* not opened for writing */
-            return NULL;
-        }
+        if (m->writable && !kio_writable(file))
+            return fail_null(ERROR_INVALID_PARAMETER);    /* not opened for writing */
         if (!lo)
             lo = fs;
-        if (!lo) {
-            SETERR(ERROR_FILE_INVALID);
-            return NULL;
-        }
+        if (!lo)
+            return fail_null(ERROR_FILE_INVALID);
         if (!DuplicateHandle(GetCurrentProcess(), file, GetCurrentProcess(), &m->file, 0, FALSE,
                              DUPLICATE_SAME_ACCESS))
             return NULL;
     } else {
-        if (!lo) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return NULL;
-        }
+        if (!lo)
+            return fail_null(ERROR_INVALID_PARAMETER);
         m->reserved = (protect & SEC_RESERVE) != 0;
         m->mem = VirtualAlloc(NULL, lo, (m->reserved ? 0 : MEM_COMMIT) | MEM_RESERVE | MEM_SHARED_, PAGE_READWRITE);
-        if (!m->mem) {
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return NULL;
-        }
+        if (!m->mem)
+            return fail_null(ERROR_NOT_ENOUGH_MEMORY);
         if (!m->reserved)
             memset(m->mem, 0, lo);
         m->shared = 1;
@@ -203,15 +189,11 @@ EXPORT HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name)
     if (!name_fits(name))
         return NULL;
     int at = name && *name ? map_find(name) : -1;
-    if (at < 0) {
-        SETERR(name && *name && obj_has_name(name) ? ERROR_INVALID_HANDLE : ERROR_INVALID_NAME);
-        return NULL;
-    }
+    if (at < 0)
+        return fail_null(name && *name && obj_has_name(name) ? ERROR_INVALID_HANDLE : ERROR_INVALID_NAME);
     HANDLE h = h_new(H_MAP, (u16)(at + 1));
-    if (h == INVALID_HANDLE_VALUE) {
-        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+    if (h == INVALID_HANDLE_VALUE)
         return NULL;
-    }
     maps[at].refs++;
     return h;
 }
@@ -219,26 +201,18 @@ EXPORT HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name)
 EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n, LPVOID want)
 {
     int r = h_ref(h, H_MAP);
-    if (r <= 0 || r > MAX_MAPS || hi) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
+    if (r <= 0 || r > MAX_MAPS || hi)
+        return fail_null(ERROR_INVALID_HANDLE);
     struct map *m = &maps[r - 1];
     /* writing needs a mapping for it, and so does a copy of one's own */
-    if (access & FILE_MAP_WRITE ? m->prot != PAGE_READWRITE : (access & FILE_MAP_COPY) && m->prot != PAGE_WRITECOPY) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
-    if (lo > m->size || (n && lo + n > m->size)) {
-        SETERR(ERROR_ACCESS_DENIED);
-        return NULL;
-    }
+    if (access & FILE_MAP_WRITE ? m->prot != PAGE_READWRITE : (access & FILE_MAP_COPY) && m->prot != PAGE_WRITECOPY)
+        return fail_null(ERROR_INVALID_PARAMETER);
+    if (lo > m->size || (n && lo + n > m->size))
+        return fail_null(ERROR_ACCESS_DENIED);
     if (!m->mem) {
         m->mem = VirtualAlloc(NULL, m->size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-        if (!m->mem) {
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return NULL;
-        }
+        if (!m->mem)
+            return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     }
     if (!m->loaded) {
         u32 b = (u32)m->mem, c = (m->size + 4095) / 4096, d = k32_kio_handle(m->file), si = 0, di = m->size;
@@ -255,10 +229,8 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
     int v = 0;
     while (v < MAX_VIEWS && views[v].addr)
         v++;
-    if (v == MAX_VIEWS) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (v == MAX_VIEWS)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     /* all pages of the mapping can be written once one view could be */
     u8 seen = access & (FILE_MAP_WRITE | FILE_MAP_COPY) ? PAGE_READWRITE : PAGE_READONLY;
     if (seen > m->seen)
@@ -285,8 +257,7 @@ EXPORT BOOL WINAPI UnmapViewOfFile(LPCVOID p)
             map_release((u16)r);
             return TRUE;
         }
-    SETERR(ERROR_INVALID_ADDRESS);
-    return FALSE;
+    return fail(ERROR_INVALID_ADDRESS);
 }
 
 EXPORT BOOL WINAPI FlushViewOfFile(LPCVOID p, SIZE_T n)

@@ -25,10 +25,8 @@ LOCALCALL void snap_free(u32 i)
 static struct snap *snap_get(HANDLE h)
 {
     struct hobj *o = h_get(h, H_FILE);
-    if (!o || o->code < SNAP || o->code - SNAP >= MAX_SNAPS) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
+    if (!o || o->code < SNAP || o->code - SNAP >= MAX_SNAPS)
+        return fail_null(ERROR_INVALID_HANDLE);
     return &snaps[o->code - SNAP];
 }
 
@@ -36,18 +34,16 @@ EXPORT HANDLE WINAPI CreateToolhelp32Snapshot(DWORD flags, DWORD pid)
 {
     for (u32 i = 0; i < MAX_SNAPS; i++)
         if (!snaps[i].used) {
-            HANDLE h = h_new(H_FILE, 0);
+            HANDLE h = h_new_code(H_FILE, 0, SNAP + i);
             if (h == INVALID_HANDLE_VALUE)
                 break;
-            handles[(u32)h / 4].code = SNAP + i;
             snaps[i].used = 1;
             snaps[i].flags = flags;
             snaps[i].pid = pid ? pid : cur->pid;
             snaps[i].pi = snaps[i].mi = snaps[i].ti = snaps[i].hi = 0;
             return h;
         }
-    SETERR(ERROR_NOT_ENOUGH_MEMORY);
-    return INVALID_HANDLE_VALUE;
+    return fail_handle(ERROR_NOT_ENOUGH_MEMORY);
 }
 
 /* the running threads of p, as Windows 98 counts them for cntThreads */
@@ -87,8 +83,7 @@ static BOOL proc_entry(HANDLE h, LPPROCESSENTRY32 e, int first)
         return TRUE;
     }
 none:
-    SETERR(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return fail(ERROR_NO_MORE_FILES);
 }
 
 EXPORT BOOL WINAPI Process32First(HANDLE h, LPPROCESSENTRY32 e) { return proc_entry(h, e, 1); }
@@ -122,18 +117,13 @@ static BOOL mod_entry(HANDLE h, LPMODULEENTRY32 e, int first)
     struct snap *sn = snap_get(h);
     if (!sn || !e || e->dwSize < sizeof *e)
         return FALSE;
-    struct proc *p = NULL;
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (procs[i].state == P_RUN && procs[i].pid == sn->pid)
-            p = &procs[i];
+    struct proc *p = proc_by_pid(sn->pid);
     if (first)
         sn->mi = 0;
     struct module copy;
     struct module *m = p && (sn->flags & TH32CS_SNAPMODULE) ? nth_module(p, sn->mi, &copy) : NULL;
-    if (!m) {
-        SETERR(ERROR_NO_MORE_FILES);
-        return FALSE;
-    }
+    if (!m)
+        return fail(ERROR_NO_MORE_FILES);
     sn->mi++;
     DWORD size = e->dwSize;
     memset(e, 0, size);
@@ -173,8 +163,7 @@ static BOOL thread_entry(HANDLE h, LPTHREADENTRY32 e, int first)
         e->tpDeltaPri = t->priority;
         return TRUE;
     }
-    SETERR(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return fail(ERROR_NO_MORE_FILES);
 }
 
 EXPORT BOOL WINAPI Thread32First(HANDLE h, LPTHREADENTRY32 e) { return thread_entry(h, e, 1); }
@@ -188,10 +177,7 @@ static BOOL heaplist_entry(HANDLE h, LPHEAPLIST32 e, int first)
     if (first)
         sn->hi = 0;
     if ((sn->flags & TH32CS_SNAPHEAPLIST) && sn->hi == 0) {
-        struct proc *p = NULL;
-        for (u32 i = 0; i < proc_tab.cap; i++)
-            if (procs[i].state == P_RUN && procs[i].pid == sn->pid)
-                p = &procs[i];
+        struct proc *p = proc_by_pid(sn->pid);
         if (p && p->heap) {
             sn->hi++;
             e->th32ProcessID = sn->pid;
@@ -200,8 +186,7 @@ static BOOL heaplist_entry(HANDLE h, LPHEAPLIST32 e, int first)
             return TRUE;
         }
     }
-    SETERR(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return fail(ERROR_NO_MORE_FILES);
 }
 
 EXPORT BOOL WINAPI Heap32ListFirst(HANDLE h, LPHEAPLIST32 e) { return heaplist_entry(h, e, 1); }
@@ -209,14 +194,12 @@ EXPORT BOOL WINAPI Heap32ListNext(HANDLE h, LPHEAPLIST32 e) { return heaplist_en
 EXPORT BOOL WINAPI Heap32First(LPHEAPENTRY32 e, DWORD pid, ULONG_PTR id)
 {
     (void)e; (void)pid; (void)id;
-    SETERR(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return fail(ERROR_NO_MORE_FILES);
 }
 EXPORT BOOL WINAPI Heap32Next(LPHEAPENTRY32 e)
 {
     (void)e;
-    SETERR(ERROR_NO_MORE_FILES);
-    return FALSE;
+    return fail(ERROR_NO_MORE_FILES);
 }
 
 EXPORT BOOL WINAPI Toolhelp32ReadProcessMemory(DWORD pid, LPCVOID base, LPVOID buf, SIZE_T n, SIZE_T *got)
