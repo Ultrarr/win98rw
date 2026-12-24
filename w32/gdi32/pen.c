@@ -78,33 +78,6 @@ static int nib(int w, POINT *out)
     return 16;
 }
 
-static int pt_less(POINT a, POINT b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
-static long long cross(POINT o, POINT a, POINT b)
-{
-    return (long long)(a.x - o.x) * (b.y - o.y) - (long long)(a.y - o.y) * (b.x - o.x);
-}
-
-/* the convex hull of n <= 32 points (monotone chain), into out */
-static int hull(POINT *p, int n, POINT *out)
-{
-    for (int i = 1; i < n; i++)
-        for (int j = i; j > 0 && pt_less(p[j], p[j - 1]); j--) {
-            POINT t = p[j]; p[j] = p[j - 1]; p[j - 1] = t;
-        }
-    int k = 0;
-    for (int i = 0; i < n; i++) {
-        while (k >= 2 && cross(out[k - 2], out[k - 1], p[i]) <= 0)
-            k--;
-        out[k++] = p[i];
-    }
-    for (int i = n - 2, t = k + 1; i >= 0; i--) {
-        while (k >= t && cross(out[k - 2], out[k - 1], p[i]) <= 0)
-            k--;
-        out[k++] = p[i];
-    }
-    return k - 1;
-}
-
 /* --------------------------------------------------------- polygon fill */
 
 /* An edge from its top row y0 to the row above y1. The boundary of row y
@@ -584,9 +557,8 @@ int stroke_start(struct dc *d, struct stroke *s, const POINT *at, int n)
     s->k = s->failed = s->chip = 0;
     s->mask = 0xFFFFFFFF;
     memset(&s->ink, 0, __builtin_offsetof(struct brush_fill, tile));
-    s->nn = s->np = s->nc = s->cap_p = 0;
+    s->nn = s->np = s->cap_p = 0;
     s->pts = NULL;
-    s->cnt = NULL;
     if (!o || o->u.pen.style == PS_NULL || d->rop2 == R2_NOP)
         return 0;
     const struct pen *p = &o->u.pen;
@@ -1234,72 +1206,267 @@ static int sector(long long nx, long long ny)
     return ny >= 0 ? 7 - q : 8 + q;
 }
 
-/* a wide segment: one polygon round the nib at both ends (a square nib:
- * their hull), kept for stroke_end */
+/* a wide segment, kept for stroke_end */
 static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
 {
-    if (s->np + 20 > s->cap_p) {
+    if (s->np + 2 > s->cap_p) {
         int cap = s->cap_p ? s->cap_p * 2 : 256;
         POINT *p = mem_alloc_raw((unsigned)cap * sizeof *p);
-        INT *c = mem_alloc_raw((unsigned)(cap / 3) * sizeof *c);
-        if (!p || !c) {
-            mem_free(p);
-            mem_free(c);
+        if (!p) {
             s->failed = 1;
             return;
         }
-        if (s->np) {
+        if (s->np)
             memcpy(p, s->pts, (unsigned)s->np * sizeof *p);
-            memcpy(c, s->cnt, (unsigned)s->nc * sizeof *c);
-        }
         mem_free(s->pts);
-        mem_free(s->cnt);
         s->pts = p;
-        s->cnt = c;
         s->cap_p = cap;
     }
-    if (s->nn == 4) {
-        POINT both[8];
-        for (int i = 0; i < 4; i++) {
-            both[i].x = x0 + s->nib[i].x;
-            both[i].y = y0 + s->nib[i].y;
-            both[4 + i].x = x1 + s->nib[i].x;
-            both[4 + i].y = y1 + s->nib[i].y;
+    s->pts[s->np].x = x0;
+    s->pts[s->np++].y = y0;
+    s->pts[s->np].x = x1;
+    s->pts[s->np++].y = y1;
+}
+
+/* What a wide pen covers, a bit for each pixel: rows y0 to y1 - 1 from
+ * column x0 on (the low bit first), words dwords each. */
+struct cover { u32 *bits; int words, x0, x1, y0, y1; };
+#define COVER_OWN 256                   /* dwords on the stack, for small ones and without memory */
+#define COVER_MOST 16384                /* our choice: larger ones in several goes */
+
+/* One side of a segment's polygon, row by row: the nib's at the upper end,
+ * from row turn on the line between the two ends, from row back on the
+ * nib's at the lower end. */
+struct side { const int *rows; struct edge e; int turn, back; };
+
+/* nib: the side's boundary in the nib's rows; top: its first one. v: the
+ * vertex that the line touches. u, l: the ends, u the upper one. */
+static void side_start(struct side *a, const int *rows, int top, POINT v, POINT u, POINT l)
+{
+    a->rows = rows - top;
+    a->turn = u.y + v.y;
+    a->back = l.y + v.y;
+    a->e.x0 = u.x + v.x; a->e.y0 = a->turn;
+    a->e.x1 = l.x + v.x; a->e.y1 = a->back;
+}
+
+/* The rows from y to stop - 1 of the two sides go into c. In all of them
+ * each side is at the nib (at: its boundaries less x) or on its line. */
+static inline __attribute__((always_inline)) void cover_rows(const struct cover *c, int y, int stop, const int *lp, int lx, struct edge *le,
+                                                             const int *rp, int rx, struct edge *re)
+{
+    u32 *w = c->bits + (y - c->y0) * c->words;
+    const int x0 = c->x0, wide = c->x1 - x0;
+    for (; y < stop; y++, w += c->words) {
+        int l, r;
+        if (le) {
+            l = le->x;
+            le->x += le->late;
+            le->late = 0;
+            edge_next(le);
+        } else {
+            l = *lp++ + lx;
         }
-        int m = hull(both, 8, s->pts + s->np);
-        s->np += m;
-        s->cnt[s->nc++] = m;
+        if (re) {
+            r = re->x;
+            re->x += re->late;
+            re->late = 0;
+            edge_next(re);
+        } else {
+            r = *rp++ + rx;
+        }
+        l = imax(l - x0, 0);
+        r = imin(r - x0, wide) - 1;
+        if (l > r)
+            continue;
+        u32 *p = w + (l >> 5), *q = w + (r >> 5), first = ~0u << (l & 31), last = ~0u >> (31 - (r & 31));
+        if (p == q) {
+            *p |= first & last;
+            continue;
+        }
+        *p |= first;
+        while (++p < q)
+            *p = ~0u;
+        *q |= last;
+    }
+}
+
+/* A segment is one polygon round the nib at both ends. The sides between
+ * them touch the vertex for the direction each one faces, by sectors of
+ * 22.5 degrees with sides at slopes 1/2, 1 and 2; of a square nib the
+ * outermost corner. rows: the nib's left boundaries, then its right ones. */
+static void cover_seg(const struct cover *c, const struct stroke *s, const int *rows, int top, int high, POINT u, POINT l)
+{
+    if (u.y > l.y) {
+        POINT z = u;
+        u = l;
+        l = z;
+    }
+    if (u.y == l.y) {
+        int y = imax(u.y + top, c->y0), stop = imin(u.y + top + high, c->y1), k = y - u.y - top;
+        if (y < stop)
+            cover_rows(c, y, stop, rows + k, imin(u.x, l.x), NULL, rows + high + k, imax(u.x, l.x), NULL);
         return;
     }
-    /* Clockwise on screen, as the nib's vertices go: at the end the half
-     * between the two sides' vertices, at the start the other half. The
-     * vertex of a side is the one for the direction it faces, by sectors
-     * of 22.5 degrees with sides at slopes 1/2, 1 and 2. */
-    POINT *o = s->pts + s->np;
-    int n = 0;
-    if (x0 == x1 && y0 == y1) {
-        for (; n < 16; n++) {
-            o[n].x = x0 + s->nib[n].x;
-            o[n].y = y0 + s->nib[n].y;
-        }
+    int y = imax(u.y + top, c->y0), end = imin(l.y + top + high, c->y1), vl, vr;
+    if (y >= end)
+        return;
+    if (s->nn == 4) {
+        vr = l.x < u.x ? 2 : 1;
+        vl = l.x < u.x ? 0 : 3;
     } else {
-        long long dx = (long long)x1 - x0, dy = (long long)y1 - y0;
-        int from = sector(dy, -dx), to = sector(-dy, dx);
-        for (int i = from; ; i = (i + 1) & 15) {
-            o[n].x = x1 + s->nib[i].x;
-            o[n++].y = y1 + s->nib[i].y;
-            if (i == to)
-                break;
+        long long dx = (long long)l.x - u.x, dy = (long long)l.y - u.y;
+        vr = sector(dy, -dx);
+        vl = sector(-dy, dx);
+    }
+    struct side a, b;
+    side_start(&a, rows, top, s->nib[vl], u, l);
+    side_start(&b, rows + high, top, s->nib[vr], u, l);
+    for (int in_a = 0, in_b = 0; y < end; ) {
+        /* as far as neither side changes */
+        int stop = end;
+        const int *lp = NULL, *rp = NULL;
+        int lx = 0, rx = 0;
+        if (y >= a.turn && y < a.back) {
+            if (!in_a)
+                edge_start(&a.e, y);
+            in_a = 1;
+            stop = imin(stop, a.back);
+        } else {
+            if (y < a.turn)
+                stop = imin(stop, a.turn);
+            lp = a.rows + y - (y < a.turn ? u.y : l.y);
+            lx = y < a.turn ? u.x : l.x;
         }
-        for (int i = to; ; i = (i + 1) & 15) {
-            o[n].x = x0 + s->nib[i].x;
-            o[n++].y = y0 + s->nib[i].y;
-            if (i == from)
-                break;
+        if (y >= b.turn && y < b.back) {
+            if (!in_b)
+                edge_start(&b.e, y);
+            in_b = 1;
+            stop = imin(stop, b.back);
+        } else {
+            if (y < b.turn)
+                stop = imin(stop, b.turn);
+            rp = b.rows + y - (y < b.turn ? u.y : l.y);
+            rx = y < b.turn ? u.x : l.x;
+        }
+        if (lp && rp)
+            cover_rows(c, y, stop, lp, lx, NULL, rp, rx, NULL);
+        else
+            cover_rows(c, y, stop, lp, lx, lp ? NULL : &a.e, rp, rx, rp ? NULL : &b.e);
+        y = stop;
+    }
+}
+
+/* the first bit from x to end - 1 that is set (flip 0) or clear (~0) */
+static inline int cover_find(const u32 *w, int x, int end, u32 flip)
+{
+    if (x >= end)
+        return end;
+    int i = x >> 5, last = (end - 1) >> 5;
+    u32 v = (w[i] ^ flip) & ~0u << (x & 31);
+    while (!v) {
+        if (i == last)
+            return end;
+        v = w[++i] ^ flip;
+    }
+    return imin(i * 32 + __builtin_ctz(v), end);
+}
+
+/* the pixels of c, each one once; 0: the DC is gone */
+static int cover_draw(struct stroke *s, const struct cover *c)
+{
+    struct span row[FILL_SPANS];
+    int n = 0, wide = c->x1 - c->x0;
+    const u32 *w = c->bits;
+    for (int y = c->y0; y < c->y1; y++, w += c->words) {
+        int ox = c->x0 + (s->t ? s->t->ox : 0), oy = s->t ? s->t->oy : 0;
+        for (int x = cover_find(w, 0, wide, 0); x < wide; ) {
+            int end = cover_find(w, x, wide, ~0u);
+            if (n == FILL_SPANS) {
+                gdi_spans(s->d, &s->ink, row, n);
+                n = 0;
+            }
+            row[n].x0 = x + ox;
+            row[n].x1 = end + ox;
+            row[n++].y = y + oy;
+            x = cover_find(w, end, wide, 0);
+        }
+        if (turns_due(s->t)) {
+            gdi_spans(s->d, &s->ink, row, n);
+            n = 0;
+            if (!stroke_turn(s))
+                return 0;
         }
     }
-    s->np += n;
-    s->cnt[s->nc++] = n;
+    gdi_spans(s->d, &s->ink, row, n);
+    return 1;
+}
+
+/* The segments of a wide pen, together: each pixel is drawn once. */
+static void wide_end(struct stroke *s)
+{
+    int top = s->nib[0].y, bottom = top, left = s->nib[0].x, right = left, few[2 * 32], *rows = few;
+    for (int i = 1; i < s->nn; i++) {
+        top = imin(top, s->nib[i].y);
+        bottom = imax(bottom, s->nib[i].y);
+        left = imin(left, s->nib[i].x);
+        right = imax(right, s->nib[i].x);
+    }
+    int high = bottom - top;
+    if (high > 32 && !(rows = mem_alloc_raw((unsigned)high * 2 * sizeof *rows)))
+        return;
+    /* clockwise on screen: the edges on the right go down */
+    for (int i = 0; i < s->nn; i++) {
+        POINT a = s->nib[i], b = s->nib[i + 1 < s->nn ? i + 1 : 0];
+        int down = b.y > a.y, *to = rows + (down ? high : 0) - top;
+        struct edge e;
+        if (a.y == b.y)
+            continue;
+        e.x0 = down ? a.x : b.x; e.y0 = down ? a.y : b.y;
+        e.x1 = down ? b.x : a.x; e.y1 = down ? b.y : a.y;
+        edge_start(&e, e.y0);
+        for (int y = e.y0; y < e.y1; y++) {
+            to[y] = e.x;
+            e.x += e.late;
+            e.late = 0;
+            edge_next(&e);
+        }
+    }
+    RECT box = { 0x7FFFFFFF, 0x7FFFFFFF, -0x7FFFFFFF, -0x7FFFFFFF };
+    for (int i = 0; i < s->np; i++)
+        rc_set(&box, imin(box.left, s->pts[i].x), imin(box.top, s->pts[i].y),
+               imax(box.right, s->pts[i].x), imax(box.bottom, s->pts[i].y));
+    int ox = s->t ? s->t->ox : 0, oy = s->t ? s->t->oy : 0;
+    struct cover c = { NULL, 0, imax(box.left + left, s->vx0 - ox), imin(box.right + right, s->vx1 - ox),
+                       imax(box.top + top, s->vy0 - oy), 0 };
+    int end = imin(box.bottom + bottom, s->vy1 - oy);
+    u32 own[COVER_OWN];
+    if (c.x0 < c.x1 && c.y0 < end) {
+        c.words = (c.x1 - c.x0 + 31) >> 5;
+        int most = imax(COVER_MOST / c.words, 1), size = imin(end - c.y0, most) * c.words;
+        c.bits = size > COVER_OWN ? mem_alloc_raw((unsigned)size * sizeof *c.bits) : own;
+        if (!c.bits) {
+            c.bits = own;
+            size = COVER_OWN;
+        }
+        most = size / c.words;
+        for (; most && c.y0 < end; c.y0 = c.y1) {
+            c.y1 = imin(c.y0 + most, end);
+            memset(c.bits, 0, (unsigned)((c.y1 - c.y0) * c.words) * sizeof *c.bits);
+            for (int i = 0; i < s->np; i += 2) {
+                cover_seg(&c, s, rows, top, high, s->pts[i], s->pts[i + 1]);
+                if (turns_due(s->t) && !stroke_turn(s))
+                    goto out;
+            }
+            if (!cover_draw(s, &c))
+                break;
+        }
+    out:
+        if (c.bits != own)
+            mem_free(c.bits);
+    }
+    if (rows != few)
+        mem_free(rows);
 }
 
 /* A solid line down a banked screen, all of it in one visible rectangle:
@@ -1356,13 +1523,11 @@ int stroke_segs(struct stroke *s, const POINT *p, int n)
 
 void stroke_end(struct stroke *s)
 {
-    if (s->nc && s->d)
-        fill98(s->d, s->pts, s->cnt, s->nc, WINDING, &s->ink, s, s->t);
+    if (s->np && s->d)
+        wide_end(s);
     mem_free(s->pts);
-    mem_free(s->cnt);
     s->pts = NULL;
-    s->cnt = NULL;
-    s->np = s->nc = s->cap_p = 0;
+    s->np = s->cap_p = 0;
 }
 
 /* a polyline of n surface points (closed: back to the first); with t the

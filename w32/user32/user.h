@@ -18,9 +18,8 @@ struct own_dc {
 struct cls {
     struct cls *next;
     ATOM atom;
-    char name[64];
+    char *name, *menu;              /* behind the structure (cls_alloc) */
     WNDCLASSEXA wc;
-    char menu[64];
     int builtin;
     DWORD pid;                      /* the process's own class; 0: everyone's */
     struct cls *of;                 /* a process's copy of this everyone's class (cls_mine) */
@@ -241,8 +240,6 @@ void shell_notify(int code, HWND h);
 #define W98RW_HSHELL_FULLSCREEN 0x7F01
 #define W98RW_HSHELL_WINDOWED 0x7F02
 void process_paints(void);
-int mouse_hold(int *x, int *y);
-void mouse_release(void);
 #define WM_KEYF1 0x4D                   /* no name in the SDK: F1 went down */
 void mouse_again(const MSG *m, POINT p);
 void help_send(HWND h, int type, int id, HANDLE item);   /* wnd/titlebar.inc: WM_HELP */
@@ -317,6 +314,8 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
+void sb_cancel(struct wnd *w);          /* WM_CANCELMODE */
+void sb_forget(struct wnd *w);          /* the window is destroyed */
 void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 up 1 down 2 left 3 right */
 void fill_dither(HDC dc, const RECT *r);
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);

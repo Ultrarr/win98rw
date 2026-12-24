@@ -4684,11 +4684,50 @@ Main `08f535ea`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
   for a run of equal steps. A copy through a region goes straight to the rectangle. A DC without a region no longer keeps the
   rectangles of its last one, which `SaveDC` copied each time.
 - **Slower:** the picture through a region alone, 191 → 226, since it now stops; curves and ellipses by 1 to 2%.
-- **Still behind SE** alone: wide pens on arcs, fills of regions, mirrored stretches. The longest gap of these calls is 40 ms, SE's up to 141.
-  `CreateDIBSection` for 600×400 has a gap of 105 to 124 ms (SE 5 to 7), before and after: it clears its memory in one go.
+- **Still behind SE** alone: wide pens on arcs, fills of regions, mirrored stretches. The first two are [done since](#regions-wide-pens-and-large-dib-sections), the last too ([#693](https://github.com/Ultrarr/win98rw/pull/693), 8 and 16 bits here): mirrored 128 ms (SE 123),
+  mirrored with `SRCINVERT` at 16 bits 154 (SE 219). With [SE's pixels](testing/gd5429.md#the-screen-onto-itself) the larger one takes 49 ms (SE 80) and the smaller one 91 (SE 90);
+  no gap grew. The longest gap of these calls is 40 ms, SE's up to 141.
+  `CreateDIBSection` for 1280×960 at 24 bits has a gap of 105 to 124 ms (SE 5 to 7), before and after: it clears its memory in one go ([no longer](#regions-wide-pens-and-large-dib-sections)).
 - **Pixels.** The sums of DRAWSUM (601 lines) and PAINTTEST (now 22 kinds of shapes) are main's, alone, next to busy threads and with forced switches.
   [CURVTIME](testing/win32.md#speed-of-lists-and-curves): wide strokes 12% faster, the other rows within 5%, but for monochrome bitmaps stretched to twice and three times their size (−4 to +11%).
 - **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw`, `test-kernel`, `test-kernel32`, `test-dpmi`, `test-exit` and `test-start` passed on the 486 build.
+
+### Regions, wide pens and large DIB sections
+
+What [the change before](#curves-paths-regions-and-stretches-onto-themselves) left behind SE.
+Main `a1418f54`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB, 24 December 2026, one run each,
+[all numbers](bench/gdigap-regions.json). Milliseconds for one call on 600×400, alone; the region is a comb of 300 teeth.
+
+| | Main | Now | SE | Gap, main | Gap, now |
+|---|---:|---:|---:|---:|---:|
+| `FillRgn` | 641 | 86 | 378 | 13 | 13 |
+| `InvertRgn` | 200 | 94 | 217 | 11 | 12 |
+| `SRCINVERT` through a region | 455 | 112 | 248 | 39 | 40 |
+| A DIB through a region | 830 | 224 | 277 | 38 | 39 |
+| A picture through a region | 226 | 126 | 171 | 39 | 39 |
+| A copy onto itself through a region, 16 bits | 222 | 134 | 149 | 38 | 40 |
+| `Arc`, wide pen | 161 | 19 | 87 | 23 | 11 |
+| `Pie`, wide pen | 173 | 31 | 95 | 22 | 12 |
+| `PolyBezier`, wide pen | 638 | 168 | 284 | 35 | 13 |
+| `Polyline`, wide pen | 232 | 138 | 10796 | 12 | 12 |
+| `FillPath` in a pattern | 272 | 151 | 156 | 16 | 17 |
+| `CreateDIBSection`, 1280×960 at 24 bits | 78 | 1 | 5 | 108 | 1 |
+
+- **Regions.** Neighbouring rectangles with the same rows are drawn together, row by row for a picture (each source row is
+  converted once for all of them) and a few rows at a time for a fill.
+- **Wide pens** no longer make a polygon for each segment. The nib's outline is worked out once, and all segments are
+  joined in a mask with a bit for each pixel, which is then painted (`struct cover`, [pen.c](../w32/gdi32/pen.c)).
+- **`CreateDIBSection`** takes pages that the kernel clears when they are first touched, for bitmaps from 512 KiB on. Smaller
+  ones come from the heap and are cleared once, not twice. The clearing now happens while a program draws: a section of 640×480 made, filled
+  and deleted takes 10.2 ms, as before (10.1); 320×300 3.4 ms (was 4.2).
+- **Pixels.** The sums of DRAWSUM and PAINTTEST are main's. So are those of 4500 random fills, blits, raster operations and wide
+  lines through regions at 1 to 32 bits a pixel, with pens up to 210 wide. GUITEST check 287 compares a comb with its teeth drawn one by one.
+- **[CURVTIME](testing/win32.md#speed-of-lists-and-curves):** within 3%, but for monochrome bitmaps stretched to three times their size.
+  Those vary from run to run on main too: +6% on the screen, −6% in a bitmap.
+- **Busy neighbours.** Next to a busy thread many operations take 3 times as long as alone in this run, not twice: the neighbour gets two thirds of the CPU.
+  Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change. Not solved.
+- **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. LOADGAP: the first file manager window has a gap of 72 ms (main 70).
+- **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50).
 
 ### Lines of an EDIT control
 

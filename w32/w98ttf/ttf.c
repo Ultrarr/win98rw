@@ -22,6 +22,8 @@
 
 #define EXPORT __declspec(dllexport)
 
+extern int w98ttf_slopes;               /* raster.c */
+
 void *mem_alloc(unsigned n);
 void *mem_alloc_raw(unsigned n);
 void mem_free(void *p);
@@ -320,13 +322,13 @@ static FT_GlyphSlot load(struct ttface *t, int ppem, int flags, unsigned code, u
     if (s->format != FT_GLYPH_FORMAT_OUTLINE)
         return NULL;
     if (flags & W98TT_ITALIC) {
-        FT_Matrix m = { 0x10000, 0x0366A, 0, 0x10000 };   /* about 12 degrees, as FreeType's oblique */
+        FT_Long em = ppem & 0xFFFF;
+        FT_Matrix m = { 0x10000, em ? W98TT_LEAN(em) * 0x10000 / em : 0, 0, 0x10000 };
         FT_Outline_Transform(&s->outline, &m);
     }
     if (flags & W98TT_BOLD) {
-        /* one pixel more on the right of each stem, as Windows makes up
-         * bold: the outline grows by half a pixel on each side and moves
-         * half a pixel right */
+        /* an outline as thicken's bitmap: it grows by half a pixel on
+         * each side and moves half a pixel right */
         FT_Outline_EmboldenXY(&s->outline, 64, 0);
         FT_Outline_Translate(&s->outline, 32, 0);
         s->advance.x += 64;
@@ -335,16 +337,40 @@ static FT_GlyphSlot load(struct ttface *t, int ppem, int flags, unsigned code, u
     return s;
 }
 
-EXPORT int WINAPI W98TT_Glyph(void *face, int ppem, int flags, unsigned code, struct w98tt_glyph *g)
+/* Made up bold, as Windows 98 has it at every angle: the bitmap once more
+ * one pixel to the right */
+static int thicken(struct w98tt_glyph *g)
 {
-    struct ttface *t = face;
-    unsigned idx;
-    FT_GlyphSlot s = t ? load(t, ppem, flags, code, &idx) : NULL;
-    int ok = s && !FT_Render_Glyph(s, FT_RENDER_MODE_MONO);
-    file_done(t);
-    if (!ok)
+    static unsigned char *buf;
+    static unsigned size;
+    int pitch = g->w / 8 + 1;
+    unsigned n = (unsigned)(pitch * g->h);
+    if (!g->w)
+        return 1;
+    if (n > size) {
+        mem_free(buf);
+        buf = mem_alloc_raw(n);
+        size = buf ? n : 0;
+        if (!buf)
+            return 0;
+    }
+    for (int y = 0; y < g->h; y++)
+        for (int x = 0, was = 0; x < pitch; x++) {
+            int v = x < (g->w + 7) / 8 ? g->bits[y * g->pitch + x] : 0;
+            buf[y * pitch + x] = (unsigned char)(v | (was << 8 | v) >> 1);
+            was = v;
+        }
+    g->bits = buf;
+    g->pitch = pitch;
+    g->w++;
+    return 1;
+}
+
+static int bitmap_of(FT_GlyphSlot s, unsigned idx, int bold, struct w98tt_glyph *g)
+{
+    if (FT_Render_Glyph(s, FT_RENDER_MODE_MONO))
         return 0;
-    g->adv = (int)((s->advance.x + 32) >> 6);
+    g->adv = (int)((s->advance.x + 32) >> 6) + bold;
     g->left = s->bitmap_left;
     g->top = s->bitmap_top;
     g->w = (int)s->bitmap.width;
@@ -352,8 +378,28 @@ EXPORT int WINAPI W98TT_Glyph(void *face, int ppem, int flags, unsigned code, st
     g->pitch = s->bitmap.pitch;
     g->bits = s->bitmap.buffer;
     g->index = (int)idx;
-    g->lin_adv = s->linearHoriAdvance;
-    return 1;
+    g->lin_adv = s->linearHoriAdvance + bold * 0x10000;
+    return !bold || thicken(g);
+}
+
+static void outline_of(FT_GlyphSlot s, struct w98tt_outline *o)
+{
+    o->n_contours = s->outline.n_contours;
+    o->n_points = s->outline.n_points;
+    o->ends = (const short *)s->outline.contours;
+    o->xy = (const long *)s->outline.points;
+    o->tags = (const char *)s->outline.tags;
+    o->adv = (int)((s->advance.x + 32) >> 6);
+}
+
+EXPORT int WINAPI W98TT_Glyph(void *face, int ppem, int flags, unsigned code, struct w98tt_glyph *g)
+{
+    struct ttface *t = face;
+    unsigned idx;
+    FT_GlyphSlot s = t ? load(t, ppem, flags & ~W98TT_BOLD, code, &idx) : NULL;
+    int ok = s && bitmap_of(s, idx, flags & W98TT_BOLD, g);
+    file_done(t);
+    return ok;
 }
 
 EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, struct w98tt_outline *o)
@@ -364,13 +410,32 @@ EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, 
     file_done(t);
     if (!s)
         return 0;
-    o->n_contours = s->outline.n_contours;
-    o->n_points = s->outline.n_points;
-    o->ends = (const short *)s->outline.contours;
-    o->xy = (const long *)s->outline.points;
-    o->tags = (const char *)s->outline.tags;
-    o->adv = (int)((s->advance.x + 32) >> 6);
+    outline_of(s, o);
     return 1;
+}
+
+/* The points are scan converted with 1/64 of a pixel in more detail than
+ * an upright glyph's: its edges slope, and a slope is exact only there */
+EXPORT int WINAPI W98TT_Turned(void *face, const struct w98tt_turn *m, int flags, unsigned code,
+                               struct w98tt_glyph *g, struct w98tt_outline *o)
+{
+    struct ttface *t = face;
+    unsigned idx;
+    FT_GlyphSlot s = t ? load(t, m->size, g ? flags & ~W98TT_BOLD : flags, code, &idx) : NULL;
+    int ok = s != NULL;
+    if (ok) {
+        FT_Matrix x = { m->xx, m->xy, m->yx, m->yy };
+        FT_Outline_Transform(&s->outline, &x);
+        if (g) {
+            s->outline.flags |= FT_OUTLINE_HIGH_PRECISION;
+            w98ttf_slopes = m->xx && m->yx;
+            ok = bitmap_of(s, idx, flags & W98TT_BOLD, g);
+            w98ttf_slopes = 0;
+        } else
+            outline_of(s, o);
+    }
+    file_done(t);
+    return ok;
 }
 
 /* the glyph index of character code (flags: W98TT_SYMBOL), 0 if the font has none */

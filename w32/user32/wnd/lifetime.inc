@@ -45,11 +45,9 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
                    HMENU menu, HINSTANCE inst, LPVOID param)
 {
     wnd_init();
-    /* the class of the window's module first; a program that names another
-     * instance still gets its own class of that name, as before */
-    struct cls *c = cls_find_inst(cname, inst);
-    if (!c || (c->builtin && cls_find(cname) != c))
-        c = cls_find(cname);
+    /* the class of the module that makes the window, or a global one. An
+     * instance that is no module's gets no window, as on SE. */
+    struct cls *c = cls_inst_ok(inst) ? cls_find_inst(cname, cls_module(inst)) : NULL;
     if (!c) {
         /* on the debug console: which class a program expected */
         if (IS_INTRESOURCE(cname))
@@ -115,7 +113,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     if (owner)
         owner->owns = 1;
     w->proc = c->wc.lpfnWndProc;
-    w->inst = inst;
+    w->inst = cls_module(inst);
     /* a top-level window without a menu of its own gets its class's */
     if (!menu && !child && c->wc.lpszMenuName)
         menu = LoadMenuA(c->wc.hInstance ? c->wc.hInstance : inst, c->wc.lpszMenuName);
@@ -283,6 +281,7 @@ static void free_window(struct wnd *w)
     kill_timers(w->h);
     if (focus_w == w) focus_w = NULL;
     if (capture_w == w) capture_w = NULL;
+    sb_forget(w);
     if (active_w == w) active_w = NULL;
     if (shell_w == w) shell_w = NULL;
     if (w->owns)                    /* those that outlive it have no owner */

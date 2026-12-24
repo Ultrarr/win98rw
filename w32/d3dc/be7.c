@@ -302,6 +302,9 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
             IDirectDrawSurface7_SetClipper(b->front, b->clip);
         }
         b->back = mk_surf(b->dd, p->w, p->h, p->fmt, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 0, 1, &hr);
+        if (!b->back)                   /* wider than the screen: not every driver */
+            b->back = mk_surf(b->dd, p->w, p->h, p->fmt,
+                              DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY, 0, 1, &hr);
         if (!b->back)
             return map_hr(hr);
     } else {

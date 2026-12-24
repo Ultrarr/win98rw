@@ -191,31 +191,50 @@ void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
     }
 }
 
-/* several: one colour goes out rectangle by visible rectangle */
+/* several, from top to bottom: rectangle by visible rectangle */
 void gdi_spans(struct dc *d, const struct brush_fill *f, const struct span *v, int n)
 {
     struct surf *s = d->s;
-    if (f->empty || d->rop2 != R2_COPYPEN || f->pattern || f->dither || (s->bpp != 8 && s->bpp != 32)) {
-        for (int i = 0; i < n; i++)
-            gdi_span(d, f, v[i].x0, v[i].x1, v[i].y);
+    int copy = d->rop2 == R2_COPYPEN, bypp = s->bpp / 8, pitch = s->pitch;
+    if (n < 1 || f->empty || d->rop2 == R2_NOP)
+        return;
+    if (copy && !f->pattern && !f->dither && (bypp == 1 || bypp == 4)) {
+        u32 ink = f->solid;
+        for (int i = clip_first(d, v->y); i < d->eff.n; i++) {
+            const RECT r = d->eff.r[i];
+            const struct span *p = v, *e = v + n;
+            for (; p < e; p++) {
+                int a = imax(p->x0, r.left), w = imin(p->x1, r.right) - a;
+                if (w <= 0 || p->y < r.top || p->y >= r.bottom)
+                    continue;
+                u8 *at = s->bits + p->y * pitch;
+                if (bypp == 1) {
+                    fill8(at + a, pitch, w, 1, ink);
+                } else {
+                    unsigned di, cx;
+                    __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"((u32 *)at + a), "1"(w), "a"(ink) : "memory");
+                }
+            }
+        }
         return;
     }
-    int pitch = s->pitch;
-    u32 ink = f->solid;
-    for (int i = 0; i < d->eff.n; i++) {
+    int plain = copy && !f->pattern && !f->dither && bypp, tiled = copy && !plain && bypp && !f->gaps;
+    struct rop rop;
+    rop_set(&rop, rop2_code(d->rop2));
+    for (int i = clip_first(d, v->y); i < d->eff.n; i++) {
         const RECT r = d->eff.r[i];
         const struct span *p = v, *e = v + n;
         for (; p < e; p++) {
-            int a = imax(p->x0, r.left), w = imin(p->x1, r.right) - a;
-            if (w <= 0 || p->y < r.top || p->y >= r.bottom)
+            int a = imax(p->x0, r.left), w = imin(p->x1, r.right) - a, y = p->y;
+            const u8 *line;
+            if (w <= 0 || y < r.top || y >= r.bottom)
                 continue;
-            u8 *at = s->bits + p->y * pitch;
-            if (s->bpp == 8) {
-                fill8(at + a, pitch, w, 1, ink);
-            } else {
-                unsigned di, cx;
-                __asm__ volatile("rep stosl" : "=&D"(di), "=&c"(cx) : "0"((u32 *)at + a), "1"(w), "a"(ink) : "memory");
-            }
+            if (plain)
+                fill_wide(s, a, y, w, 1, f->solid);
+            else if (tiled && (line = brush_line(d, f, y, bypp)))
+                line_put(s->bits + y * pitch + a * bypp, line, (a & 7) * bypp, w * bypp, bypp);
+            else
+                brush_row(d, f, &rop, a, y, w);
         }
     }
 }
@@ -988,79 +1007,121 @@ static int walk_turn(struct rgn_walk *w)
     return draw_turn(&w->t);
 }
 
-/* FillRect and FrameRect are in USER32; these are GDI's region fills */
-static void fill_area(HDC h, struct dc *d, const struct area *a, HBRUSH b, int program)
+/* A visible rectangle in a brush that is not one colour. One a few pixels
+ * wide goes down its columns, whose pixels repeat every 8 rows; not on a
+ * banked screen, which would go through its windows each time. */
+#define TALL_WIDE 4
+static void tile_rect(struct dc *d, const struct brush_fill *f, const struct rop *copy, const RECT *x)
 {
-    MF(d, mf_fill(d, a->r, a->n, b, PATCOPY));
+    struct surf *s = d->s;
+    int bypp = s->bpp / 8, w = x->right - x->left, h = x->bottom - x->top, step = 8 * s->pitch;
+    const u8 *line = bypp ? brush_line(d, f, x->top, bypp) : NULL;
+    if (!line || w > TALL_WIDE || bypp == 3 || (s->is_screen && drv_banked)) {
+        for (int y = x->top; y < x->bottom; y++)
+            brush_row(d, f, copy, x->left, y, w);
+        return;
+    }
+    u8 *p = row(s, x->top) + x->left * bypp;
+    for (int k = 0; k < h && k < 8; k++, p += s->pitch) {
+        if (k)
+            line = brush_line(d, f, x->top + k, bypp);
+        for (int i = 0; i < w; i++) {
+            int n = (h - k + 7) >> 3, at = (x->left + i) & 7;
+            u8 *q = p + i * bypp;
+            if (bypp == 1) {
+                u8 v = line[at];
+                do { *q = v; q += step; } while (--n);
+            } else if (bypp == 2) {
+                u16 v = ((const u16 *)line)[at];
+                do { *(u16 *)q = v; q += step; } while (--n);
+            } else {
+                u32 v = ((const u32 *)line)[at];
+                do { *(u32 *)q = v; q += step; } while (--n);
+            }
+        }
+    }
+}
+
+/* n rectangles of a region in a brush that is not one colour */
+static void tile_rects(struct dc *d, const RECT *rc, int n, const struct brush_fill *f)
+{
+    if (d->s->is_screen && drv_can(0xF0, 1)) {
+        for (; n > 0; n--, rc++)
+            fill_brush(d, rc, f, 0xF0, NULL);
+        return;
+    }
+    if (*gdi_pictures)
+        for (int i = 0; i < n; i++)
+            gdi_over(d, &rc[i]);
+    begin(d);
+    struct rop copy;
+    rop_set(&copy, 0xF0);
+    int ordered = clip_ordered(d);
+    for (; n > 0; n--, rc++)
+        for (int i = clip_first(d, rc->top); i < d->eff.n; i++) {
+            RECT x;
+            if (ordered && d->eff.r[i].top >= rc->bottom)
+                break;
+            if (rc_and(&x, &d->eff.r[i], rc))
+                tile_rect(d, f, &copy, &x);
+        }
+}
+
+/* FillRect and FrameRect are in USER32; these are GDI's region fills.
+ * invert: every pixel, whatever the brush b */
+static void fill_area(HDC h, struct dc *d, const struct area *a, HBRUSH b, int invert, int program)
+{
+    MF(d, mf_fill(d, a->r, a->n, b, invert ? DSTINVERT : PATCOPY));
     struct brush_fill f;
     struct rgn_walk w;
-    prepare_shape(d, b, &f);
+    if (!invert)
+        prepare_shape(d, b, &f);
     walk_init(&w, h, d, a, program);
-    for (int i = 0, n = w.a->n; i < n && !f.empty; ) {
+    for (int i = 0, n = w.a->n; i < n && (invert || !f.empty); ) {
         const RECT *r = w.a->r;
-        if (!f.pattern && !f.dither && !f.gaps) {
-            RECT some[32];
-            int k = 0;
-            for (; k < 32 && i < n; k++, i++)
-                lrect(d, &some[k], r[i].left, r[i].top, r[i].right, r[i].bottom);
-            fill_rects(d, some, k, f.solid, R2_COPYPEN);
-        } else {
-            RECT x;
-            lrect(d, &x, r[i].left, r[i].top, r[i].right, r[i].bottom);
-            fill_brush(d, &x, &f, 0xF0, NULL);
-            i++;
+        RECT some[32];
+        int k = 0, pixels = 0;
+        /* no more than some ms of them */
+        for (; k < 32 && i < n && pixels < BAND_ROWS; k++, i++) {
+            lrect(d, &some[k], r[i].left, r[i].top, r[i].right, r[i].bottom);
+            pixels += (some[k].right - some[k].left) * (some[k].bottom - some[k].top);
         }
+        if (invert)
+            fill_rects(d, some, k, 0, R2_NOT);
+        else if (!f.pattern && !f.dither && !f.gaps)
+            fill_rects(d, some, k, f.solid, R2_COPYPEN);
+        else
+            tile_rects(d, some, k, &f);
         int turn = i < n ? walk_turn(&w) : -1;
         if (!turn)
             break;
         if (turn > 0) {
             d = w.t.d;
-            prepare_shape(d, b, &f);
+            if (!invert)
+                prepare_shape(d, b, &f);
         }
     }
     area_free(&w.own);
 }
 
-static BOOL fill_region(HDC h, HRGN r, HBRUSH b, int program)
+static BOOL fill_region(HDC h, HRGN r, HBRUSH b, int invert, int program)
 {
     struct dc *d = dc_get(h);
     struct area *a = rgn(r);
     if (!d)
         return FALSE;
     if (a)
-        fill_area(h, d, a, b, program);
+        fill_area(h, d, a, b, invert, program);
     return TRUE;
 }
-EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b) { GDI_TURN; return fill_region(h, r, b, turn_); }
+EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b) { GDI_TURN; return fill_region(h, r, b, 0, turn_); }
 EXPORT_TURN BOOL WINAPI PaintRgn(HDC h, HRGN r)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    return d && fill_region(h, r, d->brush, turn_);
+    return d && fill_region(h, r, d->brush, 0, turn_);
 }
-EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r)
-{
-    GDI_TURN;
-    struct dc *d = dc_get(h);
-    if (!d)
-        return FALSE;
-    struct area *a = rgn(r);
-    if (!a)
-        return TRUE;
-    MF(d, mf_fill(d, a->r, a->n, NULL, DSTINVERT));
-    struct rgn_walk w;
-    walk_init(&w, h, d, a, turn_);
-    for (int i = 0, n = a->n; i < n; i++) {
-        RECT x = w.a->r[i];
-        lrect(d, &x, x.left, x.top, x.right, x.bottom);
-        brush_rect(d, &x, d->brush, DSTINVERT, NULL);
-        if (i + 1 < n && !walk_turn(&w))
-            break;
-        d = w.t.d;
-    }
-    area_free(&w.own);
-    return TRUE;
-}
+EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r) { GDI_TURN; return fill_region(h, r, NULL, 1, turn_); }
 /* what is less than w from the region's left and right edges or less than
  * hh from its top and bottom ones: all but the pixels with a rectangle of
  * the region that far around them */
@@ -1087,7 +1148,7 @@ EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
     }
     ok = ok && area_combine(&in, a, &in, RGN_DIFF);
     if (ok)
-        fill_area(h, d, &in, b, turn_);
+        fill_area(h, d, &in, b, 0, turn_);
     area_free(&in);
     area_free(&to);
     return ok;
