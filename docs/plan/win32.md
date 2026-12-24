@@ -607,7 +607,7 @@ does for pictures. Not started:
   Left: XOR lines took 4% longer than on SE, 10% at 16 bits. Done ([#673](https://github.com/Ultrarr/win98rw/pull/673)): [855 ms (SE 1047), at 16 bits 943 (SE 1117)](../testing/gd5429.md#raster-operations),
   with SE's pixels on this card.
   Left: at 24 bits lines took three to seven times as long as on SE, and at all depths dashes with raster operations and lines through a region 2.5 to 5 times.
-  Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)): [764 ms at 24 bits (was 3311, SE 863), XOR 1660 (6062, SE 2427)](../testing/gd5429.md#lines-at-24-bits-a-pixel-dashes-and-clipped-lines),
+  Done ([#712](https://github.com/Ultrarr/win98rw/pull/712)): [764 ms at 24 bits (was 3311, SE 863), XOR 1660 (6062, SE 2427)](../testing/gd5429.md#lines-at-24-bits-a-pixel-dashes-and-clipped-lines),
   dashed XOR and clipped lines at SE's speed or faster too, with SE's pixels.
   Left: text at 24 bits (2.5 times SE's time) and reading the screen into a 32-bit DIB section there (1.7 times).
   Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
