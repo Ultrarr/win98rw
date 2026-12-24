@@ -21,13 +21,21 @@ static u32 pdiv = 64, played, fresh;
 
 static u32 carrier(void) { return 1193182 / pdiv; }
 
-static int spk_probe(void)
+static int env_number(const char *name, u32 *n)
 {
     char e[16];
-    if (env_get("W98RW_PCSPK", e, sizeof e)) {
-        u32 n = 0;
-        for (const char *p = e; *p >= '0' && *p <= '9'; p++)
-            n = n * 10 + (u32)(*p - '0');
+    if (!env_get(name, e, sizeof e))
+        return 0;
+    *n = 0;
+    for (const char *p = e; *p >= '0' && *p <= '9'; p++)
+        *n = *n * 10 + (u32)(*p - '0');
+    return 1;
+}
+
+static int spk_probe(void)
+{
+    u32 n;
+    if (env_number("W98RW_PCSPK", &n)) {
         if (!n)
             return 0;
         if (n >= 40 && n <= 149)        /* 29829 to 8008 Hz: 8 kHz sound still plays */
@@ -41,11 +49,11 @@ static int spk_probe(void)
     card.pid_wave = MM_MSFT_GENERIC_WAVEOUT;
     card.max_ch = 1;
     card.mix_steps = 0;
-    card.vol_master = card.vol_wave = card.vol_midi = card.vol_cd = card.vol_line = 0xFFFFFFFFu;
+    memset(card.vol, 0xFF, sizeof card.vol);
     return 1;
 }
 
-static int spk_supports(const struct pcm *f)
+static int spk_supports(const struct pcm *f, int in)
 {
     return f->bits == 8 && f->ch == 1 && f->rate <= carrier();
 }
@@ -53,28 +61,23 @@ static int spk_supports(const struct pcm *f)
 /* the wave volume (one channel) times the master's: 0-256 */
 static u32 volume(void)
 {
-    u32 w = card.vol_wave & 0xFFFF, m = card.vol_master & 0xFFFF;
+    u32 w = card.vol[VOL_WAVE] & 0xFFFF, m = card.vol[VOL_MASTER] & 0xFFFF;
     return (u32)((u64)w * m * 256 / (0xFFFFu * 0xFFFFu));
 }
 
-static int spk_start(const struct pcm *f)
+static int spk_start(struct stream *s)
 {
-    u32 b = card.ring_phys, c = card.ring_size, d = f->rate | volume() << 16;
+    u32 b = s->ring_phys, c = s->ring_size, d = s->hw.rate | volume() << 16;
     played = fresh = 0;
     if (vendor(W98RW_SPK_PLAY, &b, &c, &d, pdiv))
         return MMSYSERR_NODRIVER;
-    char e[16];
-    if (env_get("W98RW_PCSPKTAP", e, sizeof e)) {  /* the tests: the counts to the kernel log */
-        u32 n = 0;
-        for (const char *p = e; *p >= '0' && *p <= '9'; p++)
-            n = n * 10 + (u32)(*p - '0');
-        if (n)
-            vendor(W98RW_SPK_TAP, &n, NULL, NULL, 0);   /* after 406h, which ends a tap still going */
-    }
+    u32 n;
+    if (env_number("W98RW_PCSPKTAP", &n) && n)          /* the tests: the counts to the kernel log */
+        vendor(W98RW_SPK_TAP, &n, NULL, NULL, 0);       /* after 406h, which ends a tap still going */
     return MMSYSERR_NOERROR;
 }
 
-static void spk_stop(void) { vendor(W98RW_SPK_STOP, NULL, NULL, NULL, 0); }
+static void spk_stop(struct stream *s) { vendor(W98RW_SPK_STOP, NULL, NULL, NULL, 0); }
 
 static void spk_pause(int on)
 {
@@ -89,33 +92,33 @@ static void query(void)
         played = b;
 }
 
-/* card_update asks for the halves first, then the position: one look at
+/* stream_update asks for the halves first, then the position: one look at
  * the kernel's count serves both */
-static int spk_halves(u32 *n)
+static int spk_halves(struct stream *s, u32 *n)
 {
     query();
     fresh = 1;
-    *n = played / (card.ring_size / 2);
+    *n = played / (s->ring_size / 2);
     return 1;
 }
 
-static u32 spk_pos(void)
+static u32 spk_pos(struct stream *s)
 {
     if (!fresh)
         query();
     fresh = 0;
-    return played % card.ring_size;
+    return played % s->ring_size;
 }
 
 static void spk_mixer(void)
 {
-    if (card.open && card.drv == &spk_drv)
+    if (playing.open && card.drv == &spk_drv)
         spk_pause(card.paused);
 }
 
 const struct drv spk_drv = {
-    "spk", spk_probe, spk_supports, spk_start, spk_stop, spk_pause, spk_pos, spk_halves, spk_mixer,
-    NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL,      /* the speaker does not record */
+    .id = "spk", .probe = spk_probe, .supports = spk_supports, .start = spk_start, .stop = spk_stop, .pos = spk_pos,
+    .halves = spk_halves, .pause = spk_pause, .mixer = spk_mixer,
 };
 
 /* ---------------------------------------------------------------- MIDI */

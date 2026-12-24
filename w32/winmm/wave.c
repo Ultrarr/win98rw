@@ -169,12 +169,12 @@ void wave_pump(void)
     struct wave *w = open_w;
     if (!w || w->pid != me())
         return;
-    card_update();
+    stream_update(&playing);
     u32 was = card.written;
     fill(w);
     ring_fill_silence();
     if (card.written != was && card.drv->reset)
-        card_update();                  /* a driver that takes data only gets it now */
+        stream_update(&playing);                  /* a driver that takes data only gets it now */
     WAVEHDR *done[WAVE_DONE];
     u32 n = complete(w, done);
     wave_deliver(w, WOM_DONE, done, n);
@@ -444,13 +444,13 @@ static MMRESULT waveOutReset_now(HWAVEOUT h)
         return other(h, WODM_RESET, 0, 0);
     card_pause(0);
     w->paused = 0;
-    card_update();
+    stream_update(&playing);
     /* drop what is in the ring after the card's position, and what the
      * driver has of it */
-    u32 want = card.played + card.guard;
+    u32 want = playing.done + card.guard;
     if (card.drv->reset) {
         card.drv->reset();
-        want = card.played;
+        want = playing.done;
     }
     if ((int)(card.written - want) > 0) {
         card.written = card.silenced = want;
@@ -491,7 +491,7 @@ EXPORT MMRESULT WINAPI waveOutGetPosition(HWAVEOUT h, LPMMTIME t, UINT n)
         return other(h, WODM_GETPOS, (DWORD_PTR)t, n);
     if (!t || n < sizeof(MMTIME))
         return MMSYSERR_INVALPARAM;
-    card_update();
+    stream_update(&playing);
     u32 frames = pos_hw(w) / w->hw_frame;
     if (w->step != 0x10000) {           /* card frames to the app's */
         frames = (u32)((u64)frames * w->app.rate / w->hw.rate);
@@ -507,7 +507,7 @@ EXPORT MMRESULT WINAPI waveOutGetVolume(HWAVEOUT h, LPDWORD v)
         return MMSYSERR_INVALPARAM;
     if (!any_out(h) && !dev_ok((UINT)(UINT_PTR)h))
         return MMSYSERR_INVALHANDLE;
-    *v = card.vol_wave;
+    *v = card.vol[VOL_WAVE];
     return MMSYSERR_NOERROR;
 }
 
@@ -515,7 +515,7 @@ EXPORT MMRESULT WINAPI waveOutSetVolume(HWAVEOUT h, DWORD v)
 {
     if (!any_out(h) && !dev_ok((UINT)(UINT_PTR)h))
         return MMSYSERR_INVALHANDLE;
-    card.vol_wave = card.max_ch == 2 ? v : (v & 0xFFFF) * 0x10001u;
+    card.vol[VOL_WAVE] = card.max_ch == 2 ? v : (v & 0xFFFF) * 0x10001u;
     card_mixer_apply();
     return MMSYSERR_NOERROR;
 }

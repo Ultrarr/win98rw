@@ -6,7 +6,7 @@
  * describe a filter's pins, KSPIN_CONNECT, the connection states, and
  * IOCTL_KS_WRITE_STREAM / IOCTL_KS_READ_STREAM.
  *
- * The rest of WINMM sees a chip that plays card.ring over and over
+ * The rest of WINMM sees a chip that plays playing.ring over and over
  * (card.c). Here the ring is cut into pieces that go to the pin in
  * overlapped stream writes, a few at a time: KERNEL32 hands each piece's
  * data to the kernel when it is sent, so the ring may be written again
@@ -33,7 +33,7 @@
  * A filter is used when the kernel has a device interface of the class
  * KSCATEGORY_RENDER (or _CAPTURE) with a streaming sink pin for PCM. It
  * comes before the chips' own drivers (card.c): the chip is the driver's.
- * The handles belong to the process that opened the card, as card.owner.
+ * The handles belong to the process that opened the card, as playing.owner.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include <ks.h>
@@ -69,13 +69,14 @@ static int same(const GUID *a, const GUID *b) { return !memcmp(a, b, sizeof *a);
 #define LEAD 3                          /* pieces written ahead of the hardware */
 
 struct side {
+    struct stream *st;
+    DWORD code;                         /* IOCTL_WRITE or IOCTL_READ */
     char path[160];
     u32 pin_id;
     u32 nranges;
     struct { u32 ch, bmin, bmax, rmin, rmax; } r[MAX_RANGES];
     HANDLE filter, pin;
-    u8 *ring;
-    u32 size, piece;                    /* the ring and one piece, in bytes */
+    u32 piece;                          /* one piece, in bytes */
     u32 next;                           /* ring offset of the next piece to send */
     u32 done;                           /* reading: ring offset up to which the reads finished */
     u32 head, tail;                     /* pieces sent and finished */
@@ -85,7 +86,8 @@ struct side {
     KSSTREAM_HEADER hdr[NQ];
     OVERLAPPED ov[NQ];
 };
-static struct side out, in;
+static struct side out = { .st = &playing, .code = IOCTL_WRITE }, in = { .st = &rec, .code = IOCTL_READ };
+static struct side *side_of(const struct stream *s) { return s->in ? &in : &out; }
 extern struct drv wdm_drv;
 
 static HANDLE (WINAPI *create_rel)(HANDLE, const void *, DWORD);
@@ -111,23 +113,39 @@ static int pin_prop(HANDLE f, u32 pin, u32 id, void *buf, u32 n, DWORD *got)
     return prop(f, &set_pin, id, KSPROPERTY_TYPE_GET, pp, sizeof pp, buf, n, got);
 }
 
+static HANDLE filter_open(const char *path, DWORD flags)       /* NULL: it did not open */
+{
+    HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, flags, NULL);
+    return f == INVALID_HANDLE_VALUE ? NULL : f;
+}
+
+static u32 pin_count(HANDLE f)          /* at most 32 */
+{
+    ULONG pins = 0;
+    prop(f, &set_pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, NULL, 0, &pins, sizeof pins, NULL);
+    return pins < 32 ? pins : 32;
+}
+
+/* the data ranges (a KSMULTIPLE_ITEM) of a pin with this data flow that a
+ * program connects to (a sink); the bytes of them, 0 if it is not one */
+static u32 sink_ranges(HANDLE f, u32 p, ULONG flow, u8 *buf, u32 size)
+{
+    ULONG df = 0, com = 0;
+    DWORD got = 0;
+    return pin_prop(f, p, KSPROPERTY_PIN_DATAFLOW, &df, sizeof df, NULL) && df == flow &&
+           pin_prop(f, p, KSPROPERTY_PIN_COMMUNICATION, &com, sizeof com, NULL) &&
+           (com == KSPIN_COMMUNICATION_SINK || com == KSPIN_COMMUNICATION_BOTH) &&
+           pin_prop(f, p, KSPROPERTY_PIN_DATARANGES, buf, size, &got) && got >= sizeof(KSMULTIPLE_ITEM) ? got : 0;
+}
+
 /* The first pin of the filter that streams PCM into it (render) or out
  * of it (capture) and that a program connects to (a sink); its ranges. */
 static int find_pin(HANDLE f, u32 flow, struct side *s)
 {
-    ULONG pins = 0;
-    if (!prop(f, &set_pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, NULL, 0, &pins, sizeof pins, NULL))
-        return 0;
     static u8 buf[2048];
-    for (u32 p = 0; p < pins && p < 32; p++) {
-        ULONG df = 0, com = 0;
-        if (!pin_prop(f, p, KSPROPERTY_PIN_DATAFLOW, &df, sizeof df, NULL) || df != flow)
-            continue;
-        if (!pin_prop(f, p, KSPROPERTY_PIN_COMMUNICATION, &com, sizeof com, NULL) ||
-            (com != KSPIN_COMMUNICATION_SINK && com != KSPIN_COMMUNICATION_BOTH))
-            continue;
-        DWORD got = 0;
-        if (!pin_prop(f, p, KSPROPERTY_PIN_DATARANGES, buf, sizeof buf, &got) || got < sizeof(KSMULTIPLE_ITEM))
+    for (u32 p = 0, pins = pin_count(f); p < pins; p++) {
+        u32 got = sink_ranges(f, p, flow, buf, sizeof buf);
+        if (!got)
             continue;
         const KSMULTIPLE_ITEM *mi = (const KSMULTIPLE_ITEM *)buf;
         const u8 *at = buf + sizeof *mi, *end = buf + (got < mi->Size ? got : mi->Size);
@@ -164,9 +182,8 @@ static int find_filter(const GUID *cls, u32 flow, struct side *s)
     for (u32 i = 0; i < 8; i++) {
         if (!iface(cls, i, s->path, sizeof s->path))
             break;
-        HANDLE f = CreateFileA(s->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                               FILE_FLAG_OVERLAPPED, NULL);
-        if (f == INVALID_HANDLE_VALUE)
+        HANDLE f = filter_open(s->path, FILE_FLAG_OVERLAPPED);
+        if (!f)
             continue;
         int ok = find_pin(f, flow, s);
         CloseHandle(f);
@@ -185,8 +202,7 @@ static int wdm_probe(void)
     iface = (void *)kernel32("W98RW_DeviceInterface");
     if (!create_rel || !iface || !find_filter(&cat_render, KSPIN_DATAFLOW_IN, &out))
         return 0;
-    if (!find_filter(&cat_capture, KSPIN_DATAFLOW_OUT, &in))
-        wdm_drv.rec_start = NULL;       /* no recording (wavein.c asks for rec_start) */
+    wdm_drv.records = (u8)find_filter(&cat_capture, KSPIN_DATAFLOW_OUT, &in);
     strncpy_(card.name, "WDM Audio", sizeof card.name);
     card.mid = MM_MICROSOFT;
     card.pid_wave = MM_MSFT_GENERIC_WAVEOUT;
@@ -197,7 +213,7 @@ static int wdm_probe(void)
             card.max_ch = (u8)(out.r[i].ch ? out.r[i].ch : 1);
     /* the mixer: the topology's nodes, else the samples scaled as they are sent */
     card.mix_steps = 32;
-    card.vol_master = card.vol_wave = card.vol_midi = card.vol_cd = card.vol_line = 0xFFFFFFFFu;
+    memset(card.vol, 0xFF, sizeof card.vol);
     card.mute = 0;
     topo_probe();
     dbgout("winmm: WDM filter %s, pin %u\n", out.path, out.pin_id);
@@ -208,8 +224,9 @@ static int wdm_probe(void)
 
 /* 16-bit PCM only (what every WDM audio driver takes), with as many
  * channels as the range has, up to two: WINMM converts the rest */
-static int side_supports(const struct side *s, const struct pcm *f)
+static int wdm_supports(const struct pcm *f, int input)
 {
+    const struct side *s = input ? &in : &out;
     if (f->bits != 16)
         return 0;
     for (u32 i = 0; i < s->nranges; i++) {
@@ -220,9 +237,6 @@ static int side_supports(const struct side *s, const struct pcm *f)
     }
     return 0;
 }
-
-static int wdm_supports(const struct pcm *f) { return side_supports(&out, f); }
-static int wdm_rec_supports(const struct pcm *f) { return side_supports(&in, f); }
 
 static int set_state(HANDLE pin, KSSTATE st)
 {
@@ -242,32 +256,39 @@ static void side_close(struct side *s)
     s->pin = s->filter = NULL;
 }
 
-static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
+/* A pin's name: its class, a backslash, then KSPIN_CONNECT and the
+ * KSDATAFORMAT that the caller fills in. Here to the first of these;
+ * size is the whole name's. */
+struct pin_name {
+    WCHAR cls[38], sep;
+    KSPIN_CONNECT c;
+} __attribute__((packed));
+
+static void pin_name(struct pin_name *q, u32 size, u32 pin)
 {
-    s->filter = CreateFileA(s->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                            FILE_FLAG_OVERLAPPED, NULL);
-    if (s->filter == INVALID_HANDLE_VALUE) {
-        s->filter = NULL;
+    memset(q, 0, size);
+    memcpy(q->cls, pin_class, sizeof q->cls);
+    q->sep = L'\\';
+    q->c.Interface.Set = if_standard;
+    q->c.Interface.Id = KSINTERFACE_STANDARD_STREAMING;
+    q->c.Medium.Set = med_standard;
+    q->c.Medium.Id = KSMEDIUM_TYPE_ANYINSTANCE;
+    q->c.PinId = pin;
+    q->c.Priority.PriorityClass = KSPRIORITY_NORMAL;
+    q->c.Priority.PrioritySubClass = 1;
+}
+
+static int side_open(struct side *s)
+{
+    const struct pcm *f = &s->st->hw;
+    if (!(s->filter = filter_open(s->path, FILE_FLAG_OVERLAPPED)))
         return MMSYSERR_NODRIVER;
-    }
-    /* the pin's name: its class, a backslash, then KSPIN_CONNECT and
-     * KSDATAFORMAT_WAVEFORMATEX */
     static struct {
-        WCHAR cls[38], sep;
-        KSPIN_CONNECT c;
+        struct pin_name n;
         KSDATAFORMAT_WAVEFORMATEX w;
     } __attribute__((packed)) q;
-    memset(&q, 0, sizeof q);
-    memcpy(q.cls, pin_class, sizeof q.cls);
-    q.sep = L'\\';
-    q.c.Interface.Set = if_standard;
-    q.c.Interface.Id = KSINTERFACE_STANDARD_STREAMING;
-    q.c.Medium.Set = med_standard;
-    q.c.Medium.Id = KSMEDIUM_TYPE_ANYINSTANCE;
-    q.c.PinId = s->pin_id;
-    q.c.Priority.PriorityClass = KSPRIORITY_NORMAL;
-    q.c.Priority.PrioritySubClass = 1;
-    u32 frame = pcm_frame(f);
+    pin_name(&q.n, sizeof q, s->pin_id);
+    u32 frame = pcm_frame(f), size = s->st->ring_size;
     q.w.DataFormat.FormatSize = sizeof q.w;
     q.w.DataFormat.SampleSize = frame;
     q.w.DataFormat.MajorFormat = fmt_audio;
@@ -291,8 +312,6 @@ static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
         side_close(s);
         return MMSYSERR_ERROR;
     }
-    s->ring = ring;
-    s->size = size;
     s->piece = f->rate * frame / (1000 / PIECE_MS) / frame * frame;
     if (s->piece > size / 8 / frame * frame)
         s->piece = size / 8 / frame * frame;
@@ -301,56 +320,49 @@ static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
     return MMSYSERR_NOERROR;
 }
 
-#define NLINE 5                         /* master, wave, MIDI, CD, line: card.vol_* and the mute bits */
 static struct {
     char path[160];                     /* the topology filter, "" without */
-    int vol[NLINE], mute[NLINE];        /* node ids, -1: none */
-    int min[NLINE], max[NLINE];         /* a volume node's range in 1/65536 dB */
-    u32 set[NLINE];                     /* the levels the nodes have */
+    int vol[NLINES], mute[NLINES];        /* node ids, -1: none */
+    int min[NLINES], max[NLINES];         /* a volume node's range in 1/65536 dB */
+    u32 set[NLINES];                     /* the levels the nodes have */
     u8 muted;                           /* and the mutes */
 } topo;
 
-/* master times wave, per side, 0-65536; 65536 when nothing changes (the
- * topology's nodes do what they have) */
-static u32 gain(int right)
-{
-    if (((topo.mute[0] < 0 && (card.mute & 1)) || (topo.mute[1] < 0 && (card.mute & 2))))
-        return 0;
-    u32 m = topo.vol[0] >= 0 ? 0xFFFF : right ? card.vol_master >> 16 : card.vol_master & 0xFFFF;
-    u32 w = topo.vol[1] >= 0 ? 0xFFFF : right ? card.vol_wave >> 16 : card.vol_wave & 0xFFFF;
-    return m == 0xFFFF && w == 0xFFFF ? 65536 : m * w / 0xFFFF;
-}
-
 static short scratch[32768 / 8];       /* a piece with the volume applied (at most 1.5 eighths) */
 
+/* the piece with the volumes that the topology has no nodes for */
 static const void *scaled(const u8 *src, u32 n)
 {
-    u32 l = gain(0), r = card.hw.ch == 2 ? gain(1) : l;
-    if ((l == 65536 && r == 65536) || n > sizeof scratch)
-        return src;
-    card_scale((u8 *)scratch, src, n, l, r);
-    return scratch;
+    u8 vol = 0, mute = 0;
+    for (int l = VOL_MASTER; l <= VOL_WAVE; l++) {
+        vol |= (u8)((topo.vol[l] >= 0) << l);
+        mute |= (u8)((topo.mute[l] >= 0) << l);
+    }
+    return n <= sizeof scratch && card_scale((u8 *)scratch, src, n, vol, mute) ? (const void *)scratch : src;
 }
 
 /* the next piece of the ring to the pin; KERNEL32 hands the data to the
  * kernel at once (docs/WDM.md), so a written piece may be a copy */
-static int send_piece(struct side *s, DWORD code)
+static int send_piece(struct side *s)
 {
-    u32 k = s->head % NQ, n = s->size - s->next < s->piece ? s->size - s->next : s->piece;
-    if (s->size - s->next - n < s->piece / 2)
-        n = s->size - s->next;          /* no small piece at the end of the ring */
+    u32 k = s->head % NQ, left = s->st->ring_size - s->next, n = left < s->piece ? left : s->piece;
+    if (left - n < s->piece / 2)
+        n = left;                       /* no small piece at the end of the ring */
     KSSTREAM_HEADER *h = &s->hdr[k];
     memset(h, 0, sizeof *h);
     h->Size = sizeof *h;
     h->FrameExtent = n;
-    h->DataUsed = code == IOCTL_WRITE ? n : 0;
-    h->Data = code == IOCTL_WRITE ? (void *)scaled(s->ring + s->next, n) : s->ring + s->next;
+    h->Data = s->st->ring + s->next;
+    if (!s->st->in) {
+        h->DataUsed = n;
+        h->Data = (void *)scaled(h->Data, n);
+    }
     memset(&s->ov[k], 0, sizeof s->ov[k]);
     DWORD got;
-    if (!DeviceIoControl(s->pin, code, NULL, 0, h, sizeof *h, &got, &s->ov[k]) && GetLastError() != ERROR_IO_PENDING)
+    if (!DeviceIoControl(s->pin, s->code, NULL, 0, h, sizeof *h, &got, &s->ov[k]) && GetLastError() != ERROR_IO_PENDING)
         return 0;
     s->off[k] = s->next;
-    s->next = (s->next + n) % s->size;
+    s->next = (s->next + n) % s->st->ring_size;
     s->sent += n;
     s->head++;
     return 1;
@@ -375,32 +387,33 @@ static int played(struct side *s, u32 *n)
 /* collects the pieces that finished, in order, and sends more: a writer
  * keeps LEAD pieces ahead of what the hardware played (the driver takes
  * writes at once into its cyclic buffer), a reader NQ reads queued */
-static void service(struct side *s, DWORD code, DWORD owner)
+static void service(struct side *s)
 {
-    if (!s->pin || owner != me())
+    if (!s->pin || s->st->owner != me())
         return;
     while (s->tail != s->head) {
         u32 k = s->tail % NQ;
         DWORD got;
         if (!GetOverlappedResult(s->pin, &s->ov[k], &got, FALSE) && GetLastError() == ERROR_IO_INCOMPLETE)
             break;
-        s->done = (s->off[k] + s->hdr[k].FrameExtent) % s->size;
+        s->done = (s->off[k] + s->hdr[k].FrameExtent) % s->st->ring_size;
         s->tail++;
     }
     u32 hw = 0;
-    int lead = code == IOCTL_WRITE && played(s, &hw);
-    while (s->head - s->tail < NQ && (!lead || s->sent - hw < LEAD * s->piece) && send_piece(s, code))
+    int lead = !s->st->in && played(s, &hw);
+    while (s->head - s->tail < NQ && (!lead || s->sent - hw < LEAD * s->piece) && send_piece(s))
         ;
 }
 
-static int wdm_start(const struct pcm *f)
+static int wdm_start(struct stream *st)
 {
-    int r = side_open(&out, f, card.ring, card.ring_size);
+    struct side *s = side_of(st);
+    int r = side_open(s);
     if (r)
         return r;
-    service(&out, IOCTL_WRITE, card.owner);         /* the ring's silence first */
-    if (!set_state(out.pin, KSSTATE_RUN)) {
-        side_close(&out);
+    service(s);                         /* the ring's silence first, or empty reads */
+    if (!set_state(s->pin, KSSTATE_RUN)) {
+        side_close(s);
         return MMSYSERR_ERROR;
     }
     return MMSYSERR_NOERROR;
@@ -409,8 +422,12 @@ static int wdm_start(const struct pcm *f)
 /* What WINMM wrote and sent is played to its end before the pin stops
  * (the driver holds what it was given ahead of the hardware): the
  * pin's KSPROPERTY_AUDIO_POSITION says how far the hardware played. */
-static void wdm_stop(void)
+static void wdm_stop(struct stream *st)
 {
+    if (st->in) {
+        side_close(&in);
+        return;
+    }
     u32 end = (int)(card.written - out.sent) < 0 ? card.written : out.sent, t0 = now_ms();
     u32 hw;                             /* no Sleep: it would run the pump, which may close again */
     while (out.pin && !card.paused && now_ms() - t0 < 300 && played(&out, &hw) && (int)(hw - end) < 0)
@@ -432,36 +449,16 @@ static u32 wdm_ahead(void)
     u32 hw;
     if (!out.pin || !played(&out, &hw) || (int)(out.sent - hw) <= 0)
         return 0;
-    return out.sent - hw < out.size ? out.sent - hw : 0;
+    return out.sent - hw < playing.ring_size ? out.sent - hw : 0;
 }
 
-/* the ring up to the next piece is the driver's */
-static u32 wdm_pos(void)
+/* the ring up to the next piece is the driver's; recording, up to the end
+ * of the last read that finished holds data */
+static u32 wdm_pos(struct stream *st)
 {
-    service(&out, IOCTL_WRITE, card.owner);
-    return out.next;
-}
-
-static int wdm_rec_start(const struct pcm *f)
-{
-    int r = side_open(&in, f, rec.ring, rec.ring_size);
-    if (r)
-        return r;
-    service(&in, IOCTL_READ, rec.owner);
-    if (!set_state(in.pin, KSSTATE_RUN)) {
-        side_close(&in);
-        return MMSYSERR_ERROR;
-    }
-    return MMSYSERR_NOERROR;
-}
-
-static void wdm_rec_stop(void) { side_close(&in); }
-
-/* the ring up to the end of the last read that finished holds data */
-static u32 wdm_rec_pos(void)
-{
-    service(&in, IOCTL_READ, rec.owner);
-    return in.done;
+    struct side *s = side_of(st);
+    service(s);
+    return st->in ? s->done : s->next;
 }
 
 /* ------------------------------------------------------------ mixer */
@@ -544,6 +541,23 @@ static u32 db_level(u32 line, int db)
     return (u32)((s64)(db - topo.min[line]) * 0xFFFF / (topo.max[line] - topo.min[line]));
 }
 
+/* the range of a volume node, if it has one */
+static int volume_range(HANDLE f, u32 n, int *min, int *max)
+{
+    struct {
+        KSPROPERTY_DESCRIPTION d;
+        KSPROPERTY_MEMBERSHEADER h;
+        KSPROPERTY_STEPPING_LONG s;
+    } r;
+    memset(&r, 0, sizeof r);
+    if (!node_prop(f, n, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0, &r, sizeof r) ||
+        r.d.MembersListCount < 1 || r.h.MembersCount < 1 || r.s.Bounds.SignedMaximum <= r.s.Bounds.SignedMinimum)
+        return 0;
+    *min = r.s.Bounds.SignedMinimum;
+    *max = r.s.Bounds.SignedMaximum;
+    return 1;
+}
+
 /* the line's nodes on the path: before the first sum (or mux), and the
  * master's after the last one */
 static void take(HANDLE f, u32 line, const GUID *types, u32 ntypes, int master)
@@ -564,19 +578,8 @@ static void take(HANDLE f, u32 line, const GUID *types, u32 ntypes, int master)
             if (n >= ntypes)
                 continue;
             if (same(&types[n], &node_volume) && topo.vol[l] < 0) {
-                struct {
-                    KSPROPERTY_DESCRIPTION d;
-                    KSPROPERTY_MEMBERSHEADER h;
-                    KSPROPERTY_STEPPING_LONG s;
-                } r;
-                memset(&r, 0, sizeof r);
-                if (!node_prop(f, n, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0, &r, sizeof r) ||
-                    r.d.MembersListCount < 1 || r.h.MembersCount < 1 ||
-                    r.s.Bounds.SignedMaximum <= r.s.Bounds.SignedMinimum)
-                    continue;
-                topo.vol[l] = (int)n;
-                topo.min[l] = r.s.Bounds.SignedMinimum;
-                topo.max[l] = r.s.Bounds.SignedMaximum;
+                if (volume_range(f, n, &topo.min[l], &topo.max[l]))
+                    topo.vol[l] = (int)n;
             } else if (same(&types[n], &node_mute) && topo.mute[l] < 0)
                 topo.mute[l] = (int)n;
         }
@@ -587,7 +590,7 @@ static void take(HANDLE f, u32 line, const GUID *types, u32 ntypes, int master)
  * they are set to now */
 static void topo_probe(void)
 {
-    for (u32 l = 0; l < NLINE; l++)
+    for (u32 l = 0; l < NLINES; l++)
         topo.vol[l] = topo.mute[l] = -1;
     topo.path[0] = 0;
     u32 dev = 0;                        /* the device's part of the name: up to "#{class}" */
@@ -597,11 +600,9 @@ static void topo_probe(void)
         return;
     /* the wave filter's analog output: where it is connected */
     int wave_pin = -1;
-    HANDLE f = CreateFileA(out.path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) {
-        ULONG pins = 0;
-        prop(f, &set_pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, NULL, 0, &pins, sizeof pins, NULL);
-        for (u32 p = 0; p < pins && p < 32 && wave_pin < 0; p++) {
+    HANDLE f = filter_open(out.path, 0);
+    if (f) {
+        for (u32 p = 0, pins = pin_count(f); p < pins && wave_pin < 0; p++) {
             ULONG df = 0, com = 0;
             struct { ULONG size, pin; WCHAR name[128]; } pc;
             if (pin_prop(f, p, KSPROPERTY_PIN_DATAFLOW, &df, sizeof df, NULL) && df == KSPIN_DATAFLOW_OUT &&
@@ -617,8 +618,7 @@ static void topo_probe(void)
             break;
         if (memcmp(path, out.path, dev + 1))
             continue;
-        f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-        if (f == INVALID_HANDLE_VALUE)
+        if (!(f = filter_open(path, 0)))
             continue;
         static u8 nbuf[1024], cbuf[2048];
         u32 nn = 0, nc = 0;
@@ -626,10 +626,8 @@ static void topo_probe(void)
         conns = items(f, &set_topo, KSPROPERTY_TOPOLOGY_CONNECTIONS, NULL, 0, cbuf, sizeof cbuf,
                       sizeof(KSTOPOLOGY_CONNECTION), &nc);
         nconns = nc;
-        ULONG pins = 0;
-        prop(f, &set_pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, NULL, 0, &pins, sizeof pins, NULL);
-        int src[NLINE] = { -1, wave_pin, -1, -1, -1 }, dst = -1;
-        for (u32 p = 0; types && conns && p < pins && p < 32; p++) {
+        int src[NLINES] = { -1, wave_pin, -1, -1, -1 }, dst = -1;
+        for (u32 p = 0, pins = pin_count(f); types && conns && p < pins; p++) {
             ULONG df = 0;
             GUID cat;
             if (!pin_prop(f, p, KSPROPERTY_PIN_DATAFLOW, &df, sizeof df, NULL) ||
@@ -647,13 +645,12 @@ static void topo_probe(void)
         }
         if (dst >= 0 && src[1] >= 0) {
             strncpy_(topo.path, path, sizeof topo.path);
-            for (u32 l = 1; l < NLINE; l++)
+            for (u32 l = 1; l < NLINES; l++)
                 if (src[l] >= 0 && walk(KSFILTER_NODE, (u32)src[l], (u32)dst, 0))
                     take(f, l, types, nn, l == 1);
             /* what the nodes are set to */
-            for (u32 l = 0; l < NLINE; l++) {
-                u32 *v = (u32 *[NLINE]){ &card.vol_master, &card.vol_wave, &card.vol_midi, &card.vol_cd,
-                                          &card.vol_line }[l];
+            for (u32 l = 0; l < NLINES; l++) {
+                u32 *v = &card.vol[l];
                 LONG x[2] = { 0, 0 };
                 if (topo.vol[l] >= 0 && node_prop(f, (u32)topo.vol[l], KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, 0,
                                                   &x[0], sizeof x[0])) {
@@ -677,16 +674,16 @@ static void topo_probe(void)
     }
 }
 
-/* card.vol_* and the mute bits to the topology's nodes, what changed */
+/* card.vol and the mute bits to the topology's nodes, what changed */
 static void wdm_mixer(void)
 {
-    u32 v[NLINE] = { card.vol_master, card.vol_wave, card.vol_midi, card.vol_cd, card.vol_line };
-    if (!topo.path[0] || (!memcmp(v, topo.set, sizeof v) && card.mute == topo.muted))
+    const u32 *v = card.vol;
+    if (!topo.path[0] || (!memcmp(v, topo.set, sizeof topo.set) && card.mute == topo.muted))
         return;
-    HANDLE f = CreateFileA(topo.path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE)
+    HANDLE f = filter_open(topo.path, 0);
+    if (!f)
         return;
-    for (u32 l = 0; l < NLINE; l++) {
+    for (u32 l = 0; l < NLINES; l++) {
         if (topo.vol[l] >= 0 && v[l] != topo.set[l]) {
             LONG x = level_db(l, v[l] & 0xFFFF);
             node_prop(f, (u32)topo.vol[l], KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_SET, 0, &x, sizeof x);
@@ -698,7 +695,7 @@ static void wdm_mixer(void)
             node_prop(f, (u32)topo.mute[l], KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, 0, &m, sizeof m);
         }
     }
-    memcpy(topo.set, v, sizeof v);
+    memcpy(topo.set, v, sizeof topo.set);
     topo.muted = card.mute;
     CloseHandle(f);
 }
@@ -740,19 +737,12 @@ int wdm_midi_probe(void)
     for (u32 i = 0; i < 8 && !wm.have; i++) {
         if (!iface(&cat_render, i, wm.path, sizeof wm.path))
             break;
-        HANDLE f = CreateFileA(wm.path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-        if (f == INVALID_HANDLE_VALUE)
+        HANDLE f = filter_open(wm.path, 0);
+        if (!f)
             continue;
-        ULONG pins = 0;
-        prop(f, &set_pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, NULL, 0, &pins, sizeof pins, NULL);
-        for (u32 p = 0; p < pins && p < 32 && !wm.have; p++) {
-            ULONG df = 0, com = 0;
-            DWORD got = 0;
-            if (!pin_prop(f, p, KSPROPERTY_PIN_DATAFLOW, &df, sizeof df, NULL) || df != KSPIN_DATAFLOW_IN ||
-                !pin_prop(f, p, KSPROPERTY_PIN_COMMUNICATION, &com, sizeof com, NULL) ||
-                (com != KSPIN_COMMUNICATION_SINK && com != KSPIN_COMMUNICATION_BOTH) ||
-                !pin_prop(f, p, KSPROPERTY_PIN_DATARANGES, buf, sizeof buf, &got) ||
-                got < sizeof(KSMULTIPLE_ITEM) + sizeof(KSDATARANGE))
+        for (u32 p = 0, pins = pin_count(f); p < pins && !wm.have; p++) {
+            u32 got = sink_ranges(f, p, KSPIN_DATAFLOW_IN, buf, sizeof buf);
+            if (got < sizeof(KSMULTIPLE_ITEM) + sizeof(KSDATARANGE))
                 continue;
             const struct {
                 KSDATARANGE r;
@@ -775,22 +765,9 @@ int wdm_midi_probe(void)
             u32 nn = 0;
             const GUID *types = items(f, &set_topo, KSPROPERTY_TOPOLOGY_NODES, NULL, 0, nbuf, sizeof nbuf,
                                       sizeof(GUID), &nn);
-            for (u32 n = 0; types && n < nn && wm.vol < 0; n++) {
-                struct {
-                    KSPROPERTY_DESCRIPTION d;
-                    KSPROPERTY_MEMBERSHEADER h;
-                    KSPROPERTY_STEPPING_LONG s;
-                } r;
-                memset(&r, 0, sizeof r);
-                if (same(&types[n], &node_volume) &&
-                    node_prop(f, n, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0, &r, sizeof r) &&
-                    r.d.MembersListCount >= 1 && r.h.MembersCount >= 1 &&
-                    r.s.Bounds.SignedMaximum > r.s.Bounds.SignedMinimum) {
+            for (u32 n = 0; types && n < nn && wm.vol < 0; n++)
+                if (same(&types[n], &node_volume) && volume_range(f, n, &wm.min, &wm.max))
                     wm.vol = (int)n;
-                    wm.min = r.s.Bounds.SignedMinimum;
-                    wm.max = r.s.Bounds.SignedMaximum;
-                }
-            }
             dbgout("winmm: WDM MIDI %s, pin %u, technology %u, %u notes, volume node %d\n", wm.path, wm.pin,
                    wm.tech, wm.notes, wm.vol);
         }
@@ -843,27 +820,14 @@ int wdm_midi_open(void)
 {
     if (!wdm_midi_probe())
         return MMSYSERR_NODRIVER;
-    wm.f = CreateFileA(wm.path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
-    if (wm.f == INVALID_HANDLE_VALUE) {
-        wm.f = NULL;
+    if (!(wm.f = filter_open(wm.path, FILE_FLAG_OVERLAPPED)))
         return MMSYSERR_NODRIVER;
-    }
     wm.pid = me();
     static struct {
-        WCHAR cls[38], sep;
-        KSPIN_CONNECT c;
+        struct pin_name n;
         KSDATAFORMAT d;
     } __attribute__((packed)) q;
-    memset(&q, 0, sizeof q);
-    memcpy(q.cls, pin_class, sizeof q.cls);
-    q.sep = L'\\';
-    q.c.Interface.Set = if_standard;
-    q.c.Interface.Id = KSINTERFACE_STANDARD_STREAMING;
-    q.c.Medium.Set = med_standard;
-    q.c.Medium.Id = KSMEDIUM_TYPE_ANYINSTANCE;
-    q.c.PinId = wm.pin;
-    q.c.Priority.PriorityClass = KSPRIORITY_NORMAL;
-    q.c.Priority.PrioritySubClass = 1;
+    pin_name(&q.n, sizeof q, wm.pin);
     q.d.FormatSize = sizeof q.d;
     q.d.MajorFormat = fmt_music;
     q.d.SubFormat = fmt_midi;
@@ -913,6 +877,6 @@ void wdm_midi_send(const u8 *b, u32 n)
 }
 
 struct drv wdm_drv = {
-    "wdm", wdm_probe, wdm_supports, wdm_start, wdm_stop, wdm_pause, wdm_pos, NULL, wdm_mixer,
-    wdm_rec_supports, wdm_rec_start, wdm_rec_stop, wdm_rec_pos, NULL, 1, wdm_ahead, NULL,
+    .id = "wdm", .duplex = 1, .probe = wdm_probe, .supports = wdm_supports, .start = wdm_start, .stop = wdm_stop,
+    .pos = wdm_pos, .pause = wdm_pause, .mixer = wdm_mixer, .ahead = wdm_ahead,
 };

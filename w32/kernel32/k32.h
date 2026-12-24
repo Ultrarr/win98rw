@@ -375,6 +375,9 @@ void stack_guard_again(u32 a);
 void k32_wait_stopped(DWORD tid);           /* proc.c: until that thread has ended; no sent messages are taken */
 u32 exe_stack(const struct module *m);      /* api.c */
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
+int thread_start(struct thread *t, void *fn, u32 *sp, u32 as);  /* 0: the host refused */
+void thread_drop(struct thread *t);         /* one that never ran goes */
+void __attribute__((noreturn)) thread_leave(u32 code);   /* the running one is over */
 void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31Dh) */
 void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */
 void thread_reap(void);
@@ -401,6 +404,7 @@ DWORD dbg_exception(EXCEPTION_RECORD *rec, CONTEXT *ctx, int first);  /* 0: not 
 void dbg_spawned(struct proc *child, struct proc *parent);  /* proc_spawn: inherits its parent's debugger */
 LONG dbg_jit(EXCEPTION_POINTERS *ep);               /* WIN.INI [AeDebug]: 1 when a debugger attached */
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
+LOCALCALL u32 k32_vcall1(u32 fn, u32 ebx);  /* one that takes only EBX and gives only EAX */
 int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF */
 u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);

@@ -65,11 +65,11 @@ EXPORT VOID WINAPI W98RW_SndFormat(LPWAVEFORMATEX f)
 {
     memset(f, 0, sizeof *f);
     f->wFormatTag = WAVE_FORMAT_PCM;
-    f->nChannels = (WORD)card.hw.ch;
-    f->nSamplesPerSec = card.hw.rate;
-    f->wBitsPerSample = (WORD)card.hw.bits;
-    f->nBlockAlign = (WORD)pcm_frame(&card.hw);
-    f->nAvgBytesPerSec = card.hw.rate * f->nBlockAlign;
+    f->nChannels = (WORD)playing.hw.ch;
+    f->nSamplesPerSec = playing.hw.rate;
+    f->wBitsPerSample = (WORD)playing.hw.bits;
+    f->nBlockAlign = (WORD)pcm_frame(&playing.hw);
+    f->nAvgBytesPerSec = playing.hw.rate * f->nBlockAlign;
 }
 
 EXPORT VOID WINAPI W98RW_SndClose(void)
@@ -83,8 +83,8 @@ EXPORT VOID WINAPI W98RW_SndClose(void)
 /* ring bytes the card took since the open */
 EXPORT DWORD WINAPI W98RW_SndPlayed(void)
 {
-    card_update();
-    return card.played;
+    stream_update(&playing);
+    return playing.done;
 }
 
 /* ring bytes the hardware played since the open: W98RW_SndPlayed less
@@ -92,19 +92,19 @@ EXPORT DWORD WINAPI W98RW_SndPlayed(void)
  * chips that play the ring themselves */
 EXPORT DWORD WINAPI W98RW_SndHeard(void)
 {
-    card_update();
+    stream_update(&playing);
     return card_heard();
 }
 
 EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
 {
     if (size)
-        *size = card.ring_size;
+        *size = playing.ring_size;
     if (guard)
         *guard = card.guard;
     if (drv16_primary)
         return drv16_primary;
-    return card.open ? card.ring : NULL;
+    return playing.open ? playing.ring : NULL;
 }
 
 /* Round each write into the ring: some sound VxDs want their primary
