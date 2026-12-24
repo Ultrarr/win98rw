@@ -48,7 +48,7 @@ Measured sizes: `NTKERN.VXD` is 6 KB, `NTOSKRNL.EXE` 85 KB on disk
 | `NTOSKRNL.EXE`: scheduler, DPCs, timers, events, threads, KPCR | `ntkern/ntoskrnl/ke.c` | ours |
 | I/O manager: drivers, devices, symbolic links, interfaces, PnP and power IRPs, the PCI bus driver's PDO, DMA adapters, Win32 requests | `ntkern/ntoskrnl/io.c` | ours |
 | IRPs, MDLs, device stacks, lookaside lists | `ntkern/ntoskrnl/wine/iomgr.c` | Wine, `dlls/ntoskrnl.exe/ntoskrnl.c`, LGPL-2.1-or-later ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
-| Objects and handles, registry (over the kernel's registry), pool and memory, Rtl, C runtime, SEH, `DbgPrint` | `ob.c`, `reg.c`, `mm.c`, `rtl.c`, `printf.c` | ours |
+| Objects and handles, registry (over the kernel's registry), pool and memory, Rtl, C runtime, SEH, `DbgPrint` | `ob.c`, `reg.c`, `mm.c`, `rtl.c` (the memory functions from `w32/lib/memfn.h`), `printf.c` | ours |
 | HAL: ports, registers, stall, bus data, interrupt vectors, adapters | `ntkern/ntoskrnl/hal.c`; `HAL.DLL` only forwards to it (`ntkern/hal/hal.def`) | ours |
 | `PCI.DLL`: what a chipset's AGP GART miniport imports (configuration space, its handle, pages, caching) | `ntkern/ntoskrnl/pci.c`; `PCI.DLL` only forwards to it (`ntkern/pci/pci.def`). NTKERN loads the miniport for the kernel ([cleanroom/gart.md](cleanroom/gart.md)) | ours, after the Windows 98 DDK's `pci.h` |
 | `IoCreateFile` with relative opens (KS pins), security and loader-resource stubs | `io.c`, `se.c` | ours |

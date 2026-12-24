@@ -16,51 +16,6 @@
 
 static const WCHAR *const reg_services = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
 
-/* a UNICODE_STRING of pool memory from pieces of ASCII and UTF-16 */
-static NTSTATUS us_make(UNICODE_STRING *u, const WCHAR *w1, const char *a, const WCHAR *w2)
-{
-    ULONG n1 = 0, na = 0, n2 = 0;
-    while (w1 && w1[n1]) n1++;
-    while (a && a[na]) na++;
-    while (w2 && w2[n2]) n2++;
-    ULONG n = n1 + na + n2;
-    u->Buffer = pool_alloc((n + 1) * sizeof(WCHAR));
-    if (!u->Buffer) {
-        u->Length = u->MaximumLength = 0;
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    for (ULONG i = 0; i < n1; i++) u->Buffer[i] = w1[i];
-    for (ULONG i = 0; i < na; i++) u->Buffer[n1 + i] = (UCHAR)a[i];
-    for (ULONG i = 0; i < n2; i++) u->Buffer[n1 + na + i] = w2[i];
-    u->Buffer[n] = 0;
-    u->Length = (USHORT)(n * sizeof(WCHAR));
-    u->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
-    return STATUS_SUCCESS;
-}
-
-static void us_free(UNICODE_STRING *u)
-{
-    pool_free(u->Buffer);
-    u->Buffer = NULL;
-    u->Length = u->MaximumLength = 0;
-}
-
-static ULONG astr(char *d, ULONG cap, ULONG at, const char *s)
-{
-    while (*s && at + 1 < cap)
-        d[at++] = *s++;
-    d[at < cap ? at : cap - 1] = 0;
-    return at;
-}
-
-static ULONG ahex(char *d, ULONG cap, ULONG at, ULONG v, int digits)
-{
-    for (int i = digits - 1; i >= 0 && at + 1 < cap; i--)
-        d[at++] = "0123456789ABCDEF"[(v >> (i * 4)) & 15];
-    d[at < cap ? at : cap - 1] = 0;
-    return at;
-}
-
 /* ---------------------------------------------------------- drivers */
 
 static NTSTATUS NTAPI invalid_request(PDEVICE_OBJECT dev, PIRP irp)
@@ -79,9 +34,9 @@ static struct drvext *drvexts;
 static void release_driver(void *o)
 {
     DRIVER_OBJECT *d = o;
-    us_free(&d->DriverName);
+    ntk_us_free(&d->DriverName);
     if (d->DriverExtension)
-        us_free(&d->DriverExtension->ServiceKeyName);
+        ntk_us_free(&d->DriverExtension->ServiceKeyName);
 }
 
 static DRIVER_OBJECT *new_driver(const char *svc)
@@ -95,8 +50,8 @@ static DRIVER_OBJECT *new_driver(const char *svc)
     d->DriverExtension->DriverObject = d;
     for (int i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
         d->MajorFunction[i] = invalid_request;
-    us_make(&d->DriverName, L"\\Driver\\", svc, NULL);
-    us_make(&d->DriverExtension->ServiceKeyName, NULL, svc, NULL);
+    ntk_us_make(&d->DriverName, L"\\Driver\\", svc, NULL, 0);
+    ntk_us_make(&d->DriverExtension->ServiceKeyName, NULL, svc, NULL, 0);
     ob_set_name(d, &d->DriverName);
     return d;
 }
@@ -111,22 +66,20 @@ static void init_export_drivers(void)
         m->flags |= NTKM_INITED;
         if (m->driver)
             continue;
-        ULONG n = 0;
-        while (m->name[n]) n++;
+        ULONG n = strlen(m->name);
         if (n < 5 || m->name[n - 4] != '.' || m->name[n - 3] != 'S')    /* .SYS only */
             continue;
         NTSTATUS (NTAPI *init)(PUNICODE_STRING) = (void *)ldr->export(m, "DllInitialize");
         if (!init)
             continue;
         char svc[32];
-        astr(svc, sizeof svc, 0, m->name);
-        svc[n - 4] = 0;
+        ntk_fmt(svc, sizeof svc, "%.*s", (int)n - 4, m->name);
         UNICODE_STRING path;
-        if (us_make(&path, reg_services, svc, NULL))
+        if (ntk_us_make(&path, reg_services, svc, NULL, 0))
             continue;
         NTSTATUS s = init(&path);
         ntk_log("ntoskrnl: %s DllInitialize: %x\n", m->name, s);
-        us_free(&path);
+        ntk_us_free(&path);
     }
 }
 
@@ -164,12 +117,10 @@ NTSTATUS io_load_driver(const char *file, const char *regpath, DRIVER_OBJECT **o
     d->DriverInit = (PDRIVER_INITIALIZE)m->entry;
     d->HardwareDatabase = NULL;
     UNICODE_STRING path;
-    char rp[160];
-    astr(rp, sizeof rp, 0, regpath);
-    us_make(&path, NULL, rp, NULL);
+    ntk_us_make(&path, NULL, regpath, NULL, 0);
     m->driver = d;
     NTSTATUS s = d->DriverInit(d, &path);
-    us_free(&path);
+    ntk_us_free(&path);
     ntk_log("ntoskrnl: %s DriverEntry: %x\n", m->name, s);
     if (!NT_SUCCESS(s)) {
         m->driver = NULL;
@@ -180,12 +131,19 @@ NTSTATUS io_load_driver(const char *file, const char *regpath, DRIVER_OBJECT **o
     return STATUS_SUCCESS;
 }
 
+PVOID NTAPI IoGetDriverObjectExtension(PDRIVER_OBJECT drv, PVOID id)
+{
+    for (struct drvext *e = drvexts; e; e = e->next)
+        if (e->drv == drv && e->id == id)
+            return e->data;
+    return NULL;
+}
+
 NTSTATUS NTAPI IoAllocateDriverObjectExtension(PDRIVER_OBJECT drv, PVOID id, ULONG size, PVOID *out)
 {
     *out = NULL;
-    for (struct drvext *e = drvexts; e; e = e->next)
-        if (e->drv == drv && e->id == id)
-            return STATUS_OBJECT_NAME_COLLISION;
+    if (IoGetDriverObjectExtension(drv, id))
+        return STATUS_OBJECT_NAME_COLLISION;
     struct drvext *e = pool_alloc(sizeof *e + size);
     if (!e)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -198,30 +156,20 @@ NTSTATUS NTAPI IoAllocateDriverObjectExtension(PDRIVER_OBJECT drv, PVOID id, ULO
     return STATUS_SUCCESS;
 }
 
-PVOID NTAPI IoGetDriverObjectExtension(PDRIVER_OBJECT drv, PVOID id)
-{
-    for (struct drvext *e = drvexts; e; e = e->next)
-        if (e->drv == drv && e->id == id)
-            return e->data;
-    return NULL;
-}
-
 /* ---------------------------------------------------------- devices */
-
-static void release_device(void *o) { (void)o; }
 
 NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT drv, ULONG extsize, PUNICODE_STRING name, DEVICE_TYPE type,
                               ULONG chars, BOOLEAN exclusive, PDEVICE_OBJECT *out)
 {
     *out = NULL;
-    if (name && name->Length && ob_find(name, OBT_DEVICE)) {
-        PVOID o = ob_find(name, OBT_DEVICE);
-        ObfDereferenceObject(o);
-        ObfDereferenceObject(o);
+    int named = name && name->Length;
+    PVOID same = named ? ob_find(name, OBT_DEVICE) : NULL;
+    if (same) {
+        ObfDereferenceObject(same);
         return STATUS_OBJECT_NAME_COLLISION;
     }
     ULONG ext = (extsize + 7) & ~7u;
-    DEVICE_OBJECT *d = ob_create(OBT_DEVICE, sizeof(DEVICE_OBJECT) + ext + sizeof(struct ntk_devext), release_device);
+    DEVICE_OBJECT *d = ob_create(OBT_DEVICE, sizeof(DEVICE_OBJECT) + ext + sizeof(struct ntk_devext), NULL);
     if (!d)
         return STATUS_INSUFFICIENT_RESOURCES;
     d->Type = 3;                        /* IO_TYPE_DEVICE */
@@ -236,14 +184,14 @@ NTSTATUS NTAPI IoCreateDevice(PDRIVER_OBJECT drv, ULONG extsize, PUNICODE_STRING
     d->DeviceType = type;
     d->Characteristics = chars;
     d->Flags = DO_DEVICE_INITIALIZING | (exclusive ? DO_EXCLUSIVE : 0);
-    if (name && name->Length)
+    if (named)
         d->Flags |= DO_DEVICE_HAS_NAME;
     d->StackSize = 1;
     d->AlignmentRequirement = FILE_BYTE_ALIGNMENT;
     d->SectorSize = (type == FILE_DEVICE_DISK || type == FILE_DEVICE_CD_ROM) ? 512 : 0;
     KeInitializeDeviceQueue(&d->DeviceQueue);
     KeInitializeEvent(&d->DeviceLock, SynchronizationEvent, TRUE);
-    if (name && name->Length)
+    if (named)
         ob_set_name(d, name);
     d->NextDevice = drv->DeviceObject;
     drv->DeviceObject = d;
@@ -317,36 +265,18 @@ NTSTATUS NTAPI IoAttachDeviceToDeviceStackSafe(PDEVICE_OBJECT src, PDEVICE_OBJEC
 
 struct symlink { UNICODE_STRING target; };
 
-static void release_link(void *o) { us_free(&((struct symlink *)o)->target); }
+static void release_link(void *o) { ntk_us_free(&((struct symlink *)o)->target); }
 
 /* \DosDevices\X and \??\X are the same name: kept as \??\X */
 static NTSTATUS link_name(const UNICODE_STRING *in, UNICODE_STRING *out)
 {
-    static const WCHAR dd[] = L"\\DosDevices\\";
-    static const WCHAR gl[] = L"\\GLOBAL??\\";
-    const WCHAR *const pre[] = { dd, gl };
+    static const WCHAR *const pre[] = { L"\\DosDevices\\", L"\\GLOBAL??\\" };
     for (int k = 0; k < 2; k++) {
-        ULONG n = 0;
-        while (pre[k][n]) n++;
-        if (in->Length / 2 >= n && !ntk_wcsnicmp_a(in->Buffer, n, k ? "\\GLOBAL??\\" : "\\DOSDEVICES\\")) {
-            WCHAR *tail = pool_alloc(in->Length - n * 2 + 2);
-            if (!tail)
-                return STATUS_INSUFFICIENT_RESOURCES;
-            memcpy(tail, in->Buffer + n, in->Length - n * 2);
-            tail[in->Length / 2 - n] = 0;
-            NTSTATUS s = us_make(out, L"\\??\\", NULL, tail);
-            pool_free(tail);
-            return s;
-        }
+        ULONG n = wcslen(pre[k]);
+        if (in->Length >= n * 2 && !_wcsnicmp(in->Buffer, pre[k], n))
+            return ntk_us_make(out, L"\\??\\", NULL, in->Buffer + n, in->Length - n * 2);
     }
-    out->Buffer = pool_alloc(in->Length + 2);
-    if (!out->Buffer)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    memcpy(out->Buffer, in->Buffer, in->Length);
-    out->Buffer[in->Length / 2] = 0;
-    out->Length = in->Length;
-    out->MaximumLength = in->Length + 2;
-    return STATUS_SUCCESS;
+    return ntk_us_make(out, NULL, NULL, in->Buffer, in->Length);
 }
 
 NTSTATUS NTAPI IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING target)
@@ -358,18 +288,18 @@ NTSTATUS NTAPI IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING target
     struct symlink *l = ob_find(&n, OBT_SYMLINK);
     if (l) {
         ObfDereferenceObject(l);
-        us_free(&n);
+        ntk_us_free(&n);
         return STATUS_OBJECT_NAME_COLLISION;
     }
     l = ob_create(OBT_SYMLINK, sizeof *l, release_link);
     if (!l || link_name(target, &l->target)) {
         if (l)
             ObfDereferenceObject(l);
-        us_free(&n);
+        ntk_us_free(&n);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     ob_set_name(l, &n);
-    us_free(&n);
+    ntk_us_free(&n);
     if (NTK_TRACE)
         ntk_log("ntoskrnl: symbolic link %p\n", l);
     return STATUS_SUCCESS;     /* the reference keeps it until IoDeleteSymbolicLink */
@@ -387,7 +317,7 @@ NTSTATUS NTAPI IoDeleteSymbolicLink(PUNICODE_STRING link)
     if (s)
         return s;
     struct symlink *l = ob_find(&n, OBT_SYMLINK);
-    us_free(&n);
+    ntk_us_free(&n);
     if (!l)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     ObfDereferenceObject(l);
@@ -412,21 +342,13 @@ static NTSTATUS resolve(const UNICODE_STRING *in, UNICODE_STRING *out)
         if (!l)
             return STATUS_SUCCESS;
         UNICODE_STRING r;
-        WCHAR *tail = out->Buffer + n.Length / 2;
-        r.Buffer = pool_alloc(l->target.Length + out->Length - n.Length + 2);
-        if (!r.Buffer) {
-            ObfDereferenceObject(l);
-            break;
-        }
-        memcpy(r.Buffer, l->target.Buffer, l->target.Length);
-        memcpy(r.Buffer + l->target.Length / 2, tail, out->Length - n.Length);
-        r.Length = l->target.Length + out->Length - n.Length;
-        r.MaximumLength = r.Length + 2;
-        r.Buffer[r.Length / 2] = 0;
+        s = ntk_us_make(&r, l->target.Buffer, NULL, out->Buffer + n.Length / 2, out->Length - n.Length);
         ObfDereferenceObject(l);
-        us_free(out);
+        ntk_us_free(out);
         *out = r;
     }
+    if (!s)                             /* a link that leads to itself */
+        ntk_us_free(out);
     return s ? s : STATUS_INSUFFICIENT_RESOURCES;
 }
 
@@ -442,24 +364,10 @@ struct iface {
 };
 static struct iface *ifaces;
 
-static void guid_a(const GUID *g, char *d, ULONG cap)
+static void guid_a(const GUID *g, char d[39])
 {
-    ULONG n = astr(d, cap, 0, "{");
-    n = ahex(d, cap, n, g->Data1, 8);
-    n = astr(d, cap, n, "-");
-    n = ahex(d, cap, n, g->Data2, 4);
-    n = astr(d, cap, n, "-");
-    n = ahex(d, cap, n, g->Data3, 4);
-    n = astr(d, cap, n, "-");
-    for (int i = 0; i < 8; i++) {
-        n = ahex(d, cap, n, g->Data4[i], 2);
-        if (i == 1)
-            n = astr(d, cap, n, "-");
-    }
-    astr(d, cap, n, "}");
-    for (ULONG i = 0; d[i]; i++)
-        if (d[i] >= 'A' && d[i] <= 'F')
-            d[i] += 32;
+    ntk_guid_text(d, g);
+    _strlwr(d);
 }
 
 NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *guid, PUNICODE_STRING ref, PUNICODE_STRING out)
@@ -471,34 +379,30 @@ NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT pdo, CONST GUID *guid, P
         if (i->pdo == pdo && !memcmp(&i->guid, guid, sizeof *guid) &&
             (ref ? RtlEqualUnicodeString(ref, &i->ref, TRUE) : !i->ref.Length))
             return RtlDuplicateUnicodeString(1, &i->link, out);
-    char a[200];
-    ULONG n = 0;
-    for (const char *p = nd->id; *p && n < 120; p++)
-        a[n++] = *p == '\\' ? '#' : *p;
-    a[n] = 0;
-    n = astr(a, sizeof a, n, "#");
-    guid_a(guid, a + n, sizeof a - n);
+    char a[200], g[39];
+    guid_a(guid, g);
+    ntk_fmt(a, sizeof a, "%.120s#%s", nd->id, g);
+    for (char *p = a; *p; p++)
+        if (*p == '\\')
+            *p = '#';
     struct iface *i = pool_alloc(sizeof *i);
     if (!i)
         return STATUS_INSUFFICIENT_RESOURCES;
     memset(i, 0, sizeof *i);
     i->pdo = pdo;
     i->guid = *guid;
-    WCHAR refw[64] = { 0 };
     if (ref && ref->Length) {
-        ULONG k = ref->Length / 2 < 62 ? ref->Length / 2 : 62;
-        refw[0] = '\\';
-        memcpy(refw + 1, ref->Buffer, k * 2);
-        refw[k + 1] = 0;
-        us_make(&i->ref, NULL, NULL, refw + 1);
+        ntk_fmt(a + strlen(a), 2, "\\");
+        ntk_us_make(&i->ref, NULL, NULL, ref->Buffer, ref->Length < 124 ? ref->Length : 124);
     }
-    if (us_make(&i->link, L"\\??\\", a, refw)) {
+    if (ntk_us_make(&i->link, L"\\??\\", a, i->ref.Buffer, i->ref.Length)) {
+        ntk_us_free(&i->ref);
         pool_free(i);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     i->next = ifaces;
     ifaces = i;
-    ntk_log("ntoskrnl: interface %s for %s\n", a + n, nd->id);
+    ntk_log("ntoskrnl: interface %s for %s\n", g, nd->id);
     return RtlDuplicateUnicodeString(1, &i->link, out);
 }
 
@@ -548,19 +452,23 @@ NTSTATUS NTAPI IoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN on)
 }
 
 /* GUID_DEVINTERFACE_* names of the enabled interfaces of a class */
+static int iface_listed(const struct iface *i, const GUID *guid, PDEVICE_OBJECT pdo, ULONG flags)
+{
+    return !memcmp(&i->guid, guid, sizeof *guid) && (!pdo || i->pdo == pdo) &&
+           (i->on || (flags & DEVICE_INTERFACE_INCLUDE_NONACTIVE));
+}
+
 NTSTATUS NTAPI IoGetDeviceInterfaces(CONST GUID *guid, PDEVICE_OBJECT pdo, ULONG flags, PWSTR *out)
 {
     ULONG len = 1;
     for (struct iface *i = ifaces; i; i = i->next)
-        if (!memcmp(&i->guid, guid, sizeof *guid) && (!pdo || i->pdo == pdo) &&
-            (i->on || (flags & DEVICE_INTERFACE_INCLUDE_NONACTIVE)))
+        if (iface_listed(i, guid, pdo, flags))
             len += i->link.Length / 2 + 1;
     WCHAR *w = pool_alloc(len * sizeof(WCHAR)), *p = w;
     if (!w)
         return STATUS_INSUFFICIENT_RESOURCES;
     for (struct iface *i = ifaces; i; i = i->next)
-        if (!memcmp(&i->guid, guid, sizeof *guid) && (!pdo || i->pdo == pdo) &&
-            (i->on || (flags & DEVICE_INTERFACE_INCLUDE_NONACTIVE))) {
+        if (iface_listed(i, guid, pdo, flags)) {
             memcpy(p, i->link.Buffer, i->link.Length);
             p += i->link.Length / 2;
             *p++ = 0;
@@ -576,19 +484,13 @@ NTSTATUS NTAPI IoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING link, ACCESS_MAS
     struct iface *i = iface_of(link);
     if (!i)
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    char k[200];
-    ULONG n = astr(k, sizeof k, 0, "System\\CurrentControlSet\\Control\\DeviceClasses\\");
-    guid_a(&i->guid, k + n, sizeof k - n);
-    n = astr(k, sizeof k, n + 38, "\\");
+    char k[200], g[39];
+    guid_a(&i->guid, g);
+    ULONG n = ntk_fmt(k, sizeof k, "System\\CurrentControlSet\\Control\\DeviceClasses\\%s\\", g);
     for (ULONG j = 0; j < i->link.Length / 2 && n < sizeof k - 20; j++)
         k[n++] = i->link.Buffer[j] == '\\' ? '#' : (char)i->link.Buffer[j];
-    k[n] = 0;
-    astr(k, sizeof k, n, "\\Device Parameters");
-    void *rk = kapi->reg_open(kapi->reg_predef(HKLM), k, 1);
-    if (!rk)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    *h = reg_handle(rk);
-    return *h ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    ntk_fmt(k + n, sizeof k - n, "\\Device Parameters");
+    return reg_give(reg_open_hklm(k, 1), h);
 }
 
 /* ------------------------------------------------- synchronous calls */
@@ -601,7 +503,7 @@ static NTSTATUS NTAPI sync_done(PDEVICE_OBJECT d, PIRP irp, PVOID ctx)
 }
 
 /* Sends irp (its next stack location set up) to dev and waits for it;
- * the request is ours to free afterwards. */
+ * the request is ours to complete or free afterwards. */
 NTSTATUS io_sync_irp(DEVICE_OBJECT *dev, IRP *irp)
 {
     KEVENT e;
@@ -639,81 +541,72 @@ static NTSTATUS pnp_call(DEVICE_OBJECT *pdo, UCHAR major, UCHAR minor, IO_STACK_
 
 static DRIVER_OBJECT *pci_driver;
 
-static WCHAR *pool_wstr(const char *a, ULONG extra_nuls)
+/* a as UTF-16 with its NUL; a list (multi) has commas for the NULs inside
+ * it and ends in two */
+static ULONG wstr_size(const char *a, int multi) { return (strlen(a) + 1 + multi) * sizeof(WCHAR); }
+
+static WCHAR *wstr_fill(WCHAR *w, const char *a, int multi)
 {
-    ULONG n = 0;
-    while (a[n]) n++;
-    WCHAR *w = ExAllocatePoolWithTag(PagedPool, (n + 1 + extra_nuls) * sizeof(WCHAR), 'pnpk');
-    if (!w)
-        return NULL;
-    for (ULONG i = 0; i < n; i++)
-        w[i] = (UCHAR)(a[i] == ',' ? 0 : a[i]);
-    for (ULONG i = n; i < n + 1 + extra_nuls; i++)
-        w[i] = 0;
+    ULONG i = 0;
+    for (; a[i]; i++)
+        w[i] = (UCHAR)(multi && a[i] == ',' ? 0 : a[i]);
+    w[i] = 0;
+    if (multi)
+        w[i + 1] = 0;
     return w;
+}
+
+static WCHAR *pool_wstr(const char *a, int multi)
+{
+    WCHAR *w = ExAllocatePoolWithTag(PagedPool, wstr_size(a, multi), 'pnpk');
+    return w ? wstr_fill(w, a, multi) : NULL;
 }
 
 /* PCI\VEN_v&DEV_d&SUBSYS_s&REV_r and the shorter IDs Windows lists after it */
 static void hardware_ids(const struct ntk_dev *nd, char *out, ULONG cap, int device_only)
 {
     char full[96];
-    ULONG n = 0;
-    while (nd->id[n] && (nd->id[n] != '\\' || n < 4) && n < sizeof full - 1) {   /* up to the instance */
-        full[n] = nd->id[n];
-        n++;
-    }
-    full[n] = 0;
-    if (device_only) {      /* PCI\VEN_v&DEV_d&SUBSYS_s&REV_r */
-        astr(out, cap, 0, full);
+    const char *inst = strchr(nd->id + 4, '\\');         /* the instance follows */
+    ntk_fmt(full, sizeof full, "%.*s", inst ? (int)(inst - nd->id) : -1, nd->id);
+    ULONG o = ntk_fmt(out, cap, "%s", full);
+    if (device_only)        /* PCI\VEN_v&DEV_d&SUBSYS_s&REV_r */
         return;
-    }
     /* full, without REV, VEN&DEV&REV, VEN&DEV: separated by commas */
-    ULONG o = astr(out, cap, 0, full);
-    char *rev = NULL, *sub = NULL;
-    for (char *p = full; *p; p++) {
-        if (p[0] == '&' && p[1] == 'R' && p[2] == 'E' && p[3] == 'V') rev = p;
-        if (p[0] == '&' && p[1] == 'S' && p[2] == 'U' && p[3] == 'B') sub = p;
-    }
-    if (rev) {
-        char c = *rev;
-        *rev = 0;
-        o = astr(out, cap, o, ",");
-        o = astr(out, cap, o, full);
-        *rev = c;
-    }
+    const char *rev = strstr(full, "&REV"), *sub = strstr(full, "&SUB");
+    if (rev)
+        o += ntk_fmt(out + o, cap - o, ",%.*s", (int)(rev - full), full);
     if (sub) {
-        char c = *sub;
-        *sub = 0;
-        if (rev) {
-            o = astr(out, cap, o, ",");
-            o = astr(out, cap, o, full);
-            o = astr(out, cap, o, rev);
-        }
-        o = astr(out, cap, o, ",");
-        o = astr(out, cap, o, full);
-        *sub = c;
+        int n = (int)(sub - full);
+        if (rev)
+            o += ntk_fmt(out + o, cap - o, ",%.*s%s", n, full, rev);
+        ntk_fmt(out + o, cap - o, ",%.*s", n, full);
     }
 }
 
-static ULONG pci_bus_data(PVOID ctx, ULONG space, PVOID buf, ULONG off, ULONG len, int write)
+/* reads or writes len bytes of a function's configuration space at off:
+ * how many were in it */
+ULONG io_pci_config(ULONG bus, ULONG dev, ULONG fn, PVOID buf, ULONG off, ULONG len, int write)
 {
-    const struct ntk_dev *nd = ctx;
-    if (space != PCI_WHICHSPACE_CONFIG || off >= 256)
+    if (off >= 256)
         return 0;
     if (len > 256 - off)
         len = 256 - off;
     UCHAR *b = buf;
     for (ULONG i = 0; i < len; i++) {
         ULONG r = (off + i) & ~3u, sh = ((off + i) & 3) * 8;
-        ULONG v = kapi->pci_read(nd->bus, nd->dev, nd->fn, r);
-        if (write) {
-            v = (v & ~(0xFFu << sh)) | (ULONG)b[i] << sh;
-            kapi->pci_write(nd->bus, nd->dev, nd->fn, r, v);
-        } else {
+        ULONG v = kapi->pci_read(bus, dev, fn, r);
+        if (write)
+            kapi->pci_write(bus, dev, fn, r, (v & ~(0xFFu << sh)) | (ULONG)b[i] << sh);
+        else
             b[i] = (UCHAR)(v >> sh);
-        }
     }
     return len;
+}
+
+static ULONG pci_bus_data(PVOID ctx, ULONG space, PVOID buf, ULONG off, ULONG len, int write)
+{
+    const struct ntk_dev *nd = ctx;
+    return space == PCI_WHICHSPACE_CONFIG ? io_pci_config(nd->bus, nd->dev, nd->fn, buf, off, len, write) : 0;
 }
 
 static ULONG NTAPI bus_get_data(PVOID ctx, ULONG space, PVOID buf, ULONG off, ULONG len)
@@ -830,8 +723,6 @@ static NTSTATUS NTAPI pdo_pnp(PDEVICE_OBJECT pdo, PIRP irp)
     case IRP_MN_REMOVE_DEVICE:
     case IRP_MN_SURPRISE_REMOVAL:
     case IRP_MN_DEVICE_USAGE_NOTIFICATION:
-        s = STATUS_SUCCESS;
-        break;
     case IRP_MN_QUERY_PNP_DEVICE_STATE:
         s = STATUS_SUCCESS;
         break;
@@ -867,19 +758,13 @@ static NTSTATUS NTAPI pdo_pnp(PDEVICE_OBJECT pdo, PIRP irp)
             break;
         case BusQueryCompatibleIDs: {
             ULONG cc = kapi->pci_read(nd->bus, nd->dev, nd->fn, 8) >> 8;
-            ULONG n = astr(a, sizeof a, 0, "PCI\\CC_");
-            n = ahex(a, sizeof a, n, cc, 6);
-            n = astr(a, sizeof a, n, ",PCI\\CC_");
-            ahex(a, sizeof a, n, cc >> 8, 4);
+            ntk_fmt(a, sizeof a, "PCI\\CC_%06X,PCI\\CC_%04X", cc, cc >> 8);
             w = pool_wstr(a, 1);
             break;
         }
         case BusQueryInstanceID: {
-            const char *p = nd->id, *last = nd->id;
-            for (; *p; p++)
-                if (*p == '\\')
-                    last = p + 1;
-            w = pool_wstr(last, 0);
+            const char *last = strrchr(nd->id, '\\');
+            w = pool_wstr(last ? last + 1 : nd->id, 0);
             break;
         }
         default:
@@ -968,13 +853,14 @@ static NTSTATUS NTAPI pdo_other(PDEVICE_OBJECT pdo, PIRP irp)
     return s;
 }
 
+#define CLASS_KEYS "System\\CurrentControlSet\\Services\\Class\\"
+
 /* the software key's value (MEDIA\0001\NTMPDriver) */
 static const char *sw_value(const struct ntk_dev *nd, const char *name)
 {
     char k[128];
-    ULONG n = astr(k, sizeof k, 0, "System\\CurrentControlSet\\Services\\Class\\");
-    astr(k, sizeof k, n, nd->swkey);
-    void *rk = kapi->reg_open(kapi->reg_predef(HKLM), k, 0);
+    ntk_fmt(k, sizeof k, CLASS_KEYS "%s", nd->swkey);
+    void *rk = reg_open_hklm(k, 0);
     const struct k_rval *v = rk ? kapi->reg_value(rk, name) : NULL;
     return v && v->len && (v->type == REG_SZ || v->type == REG_EXPAND_SZ) ? (const char *)v->data : NULL;
 }
@@ -988,16 +874,12 @@ static int start_device(const struct ntk_dev *nd, int index)
         return 0;
     }
     char drvname[64];
-    ULONG n = 0;
-    while (file[n] && file[n] != ',' && n < sizeof drvname - 1) {    /* the first of a list */
-        drvname[n] = file[n];
-        n++;
-    }
-    while (n && drvname[n - 1] == ' ') n--;
-    drvname[n] = 0;
+    const char *comma = strchr(file, ',');                          /* the first of a list */
+    ULONG n = ntk_fmt(drvname, sizeof drvname, "%.*s", comma ? (int)(comma - file) : -1, file);
+    while (n && drvname[n - 1] == ' ')
+        drvname[--n] = 0;
     char regpath[160];
-    n = astr(regpath, sizeof regpath, 0, "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Class\\");
-    astr(regpath, sizeof regpath, n, nd->swkey);
+    ntk_fmt(regpath, sizeof regpath, "\\Registry\\Machine\\" CLASS_KEYS "%s", nd->swkey);
     DRIVER_OBJECT *drv;
     NTSTATUS s = io_load_driver(drvname, regpath, &drv);
     if (!NT_SUCCESS(s))
@@ -1007,13 +889,12 @@ static int start_device(const struct ntk_dev *nd, int index)
         return 0;
     }
     char pn[40];
-    ULONG k = astr(pn, sizeof pn, 0, "\\Device\\NTPNP_PCI");
-    ahex(pn, sizeof pn, k, index, 4);
+    ntk_fmt(pn, sizeof pn, "\\Device\\NTPNP_PCI%04X", index);
     UNICODE_STRING name;
-    us_make(&name, NULL, pn, NULL);
+    ntk_us_make(&name, NULL, pn, NULL, 0);
     DEVICE_OBJECT *pdo;
     s = IoCreateDevice(pci_driver, 0, &name, FILE_DEVICE_BUS_EXTENDER, FILE_AUTOGENERATED_DEVICE_NAME, FALSE, &pdo);
-    us_free(&name);
+    ntk_us_free(&name);
     if (!NT_SUCCESS(s))
         return 0;
     DEVEXT(pdo)->pnp = nd;
@@ -1067,8 +948,6 @@ static int start_device(const struct ntk_dev *nd, int index)
 
 int io_start_devices(const struct ntk_devs *devs)
 {
-    static const UNICODE_STRING pci = { 22, 24, (PWSTR)L"\\Driver\\PCI" };
-    (void)pci;
     pci_driver = new_driver("PCI");
     if (!pci_driver)
         return 0;
@@ -1094,7 +973,7 @@ NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PROPERTY 
     ULONG num;
     const void *bin = NULL;
     ULONG binlen = 0;
-    void *hk = kapi->reg_open(kapi->reg_predef(HKLM), "Enum", 0);
+    void *hk = reg_open_hklm("Enum", 0);
     hk = hk ? kapi->reg_open(hk, nd->hwkey, 0) : NULL;
 #define HWVAL(n) ({ const struct k_rval *v_ = hk ? kapi->reg_value(hk, n) : NULL; v_ && v_->len ? (const char *)v_->data : NULL; })
     switch (prop) {
@@ -1107,18 +986,10 @@ NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PROPERTY 
     case DevicePropertyCompatibleIDs: str = HWVAL("CompatibleIDs"); multi = 1; break;
     case DevicePropertyDriverKeyName: str = nd->swkey; break;
     case DevicePropertyEnumeratorName: str = "PCI"; break;
-    case DevicePropertyLocationInformation: {
-        ULONG n = astr(a, sizeof a, 0, "PCI bus ");
-        a[n++] = (char)('0' + nd->bus % 10);
-        n = astr(a, sizeof a, n, ", device ");
-        if (nd->dev >= 10) a[n++] = (char)('0' + nd->dev / 10);
-        a[n++] = (char)('0' + nd->dev % 10);
-        n = astr(a, sizeof a, n, ", function ");
-        a[n++] = (char)('0' + nd->fn);
-        a[n] = 0;
+    case DevicePropertyLocationInformation:
+        ntk_fmt(a, sizeof a, "PCI bus %u, device %u, function %u", nd->bus, nd->dev, nd->fn);
         str = a;
         break;
-    }
     case DevicePropertyPhysicalDeviceObjectName: {
         const UNICODE_STRING *u = ob_name(pdo);
         if (u) {
@@ -1140,25 +1011,15 @@ NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT pdo, DEVICE_REGISTRY_PROPERTY 
 #undef HWVAL
     if (!str && !bin)
         return STATUS_OBJECT_NAME_NOT_FOUND;
-    if (str) {
-        ULONG n = 0;
-        while (str[n]) n++;
-        binlen = (n + 1 + multi) * sizeof(WCHAR);
-        *ret = binlen;
-        if (len < binlen)
-            return STATUS_BUFFER_TOO_SMALL;
-        WCHAR *w = buf;
-        for (ULONG i = 0; i < n; i++)
-            w[i] = (UCHAR)(multi && str[i] == ',' ? 0 : str[i]);
-        w[n] = 0;
-        if (multi)
-            w[n + 1] = 0;
-        return STATUS_SUCCESS;
-    }
+    if (str)
+        binlen = wstr_size(str, multi);
     *ret = binlen;
     if (len < binlen)
         return STATUS_BUFFER_TOO_SMALL;
-    memcpy(buf, bin, binlen);
+    if (str)
+        wstr_fill(buf, str, multi);
+    else
+        memcpy(buf, bin, binlen);
     return STATUS_SUCCESS;
 }
 
@@ -1169,19 +1030,11 @@ NTSTATUS NTAPI IoOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG which, ACCESS_M
     if (!nd)
         return STATUS_INVALID_DEVICE_REQUEST;
     char k[200];
-    if (which & PLUGPLAY_REGKEY_DRIVER) {
-        ULONG n = astr(k, sizeof k, 0, "System\\CurrentControlSet\\Services\\Class\\");
-        astr(k, sizeof k, n, nd->swkey);
-    } else {
-        ULONG n = astr(k, sizeof k, 0, "Enum\\");
-        n = astr(k, sizeof k, n, nd->hwkey);
-        astr(k, sizeof k, n, "\\Device Parameters");
-    }
-    void *rk = kapi->reg_open(kapi->reg_predef(HKLM), k, 1);
-    if (!rk)
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    *h = reg_handle(rk);
-    return *h ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    if (which & PLUGPLAY_REGKEY_DRIVER)
+        ntk_fmt(k, sizeof k, CLASS_KEYS "%s", nd->swkey);
+    else
+        ntk_fmt(k, sizeof k, "Enum\\%s\\Device Parameters", nd->hwkey);
+    return reg_give(reg_open_hklm(k, 1), h);
 }
 
 VOID NTAPI IoInvalidateDeviceRelations(PDEVICE_OBJECT d, DEVICE_RELATION_TYPE t) { (void)d; (void)t; }
@@ -1375,63 +1228,38 @@ VOID NTAPI KeInitializeDeviceQueue(PKDEVICE_QUEUE q)
     q->Busy = FALSE;
 }
 
-BOOLEAN NTAPI KeInsertDeviceQueue(PKDEVICE_QUEUE q, PKDEVICE_QUEUE_ENTRY e)
+/* the first entry with a key of at least key, or the end of the list */
+static LIST_ENTRY *queue_find(PKDEVICE_QUEUE q, ULONGLONG key)
+{
+    LIST_ENTRY *p = q->DeviceListHead.Flink;
+    while (p != &q->DeviceListHead && CONTAINING_RECORD(p, KDEVICE_QUEUE_ENTRY, DeviceListEntry)->SortKey < key)
+        p = p->Flink;
+    return p;
+}
+
+/* e before p if the device is busy; else e is the caller's to start */
+static BOOLEAN queue_put(PKDEVICE_QUEUE q, PKDEVICE_QUEUE_ENTRY e, LIST_ENTRY *p)
 {
     KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
     BOOLEAN busy = q->Busy;
     if (busy)
-        InsertTailList(&q->DeviceListHead, &e->DeviceListEntry);
+        InsertTailList(p, &e->DeviceListEntry);
     q->Busy = TRUE;
     e->Inserted = busy;
     KfLowerIrql(old);
     return busy;
 }
 
-BOOLEAN NTAPI KeInsertByKeyDeviceQueue(PKDEVICE_QUEUE q, PKDEVICE_QUEUE_ENTRY e, ULONG key)
-{
-    KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
-    BOOLEAN busy = q->Busy;
-    e->SortKey = key;
-    if (busy) {
-        LIST_ENTRY *p = q->DeviceListHead.Flink;
-        while (p != &q->DeviceListHead &&
-               CONTAINING_RECORD(p, KDEVICE_QUEUE_ENTRY, DeviceListEntry)->SortKey <= key)
-            p = p->Flink;
-        InsertTailList(p, &e->DeviceListEntry);     /* before p */
-    }
-    q->Busy = TRUE;
-    e->Inserted = busy;
-    KfLowerIrql(old);
-    return busy;
-}
-
-PKDEVICE_QUEUE_ENTRY NTAPI KeRemoveDeviceQueue(PKDEVICE_QUEUE q)
+/* p, or the first one if p is the end; an empty queue is no longer busy */
+static PKDEVICE_QUEUE_ENTRY queue_take(PKDEVICE_QUEUE q, LIST_ENTRY *p)
 {
     KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
     PKDEVICE_QUEUE_ENTRY e = NULL;
     if (IsListEmpty(&q->DeviceListHead)) {
         q->Busy = FALSE;
     } else {
-        e = CONTAINING_RECORD(RemoveHeadList(&q->DeviceListHead), KDEVICE_QUEUE_ENTRY, DeviceListEntry);
-        e->Inserted = FALSE;
-    }
-    KfLowerIrql(old);
-    return e;
-}
-
-PKDEVICE_QUEUE_ENTRY NTAPI KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE q, ULONG key)
-{
-    KIRQL old = KfRaiseIrql(DISPATCH_LEVEL);
-    PKDEVICE_QUEUE_ENTRY e = NULL;
-    if (IsListEmpty(&q->DeviceListHead)) {
-        q->Busy = FALSE;
-    } else {
-        LIST_ENTRY *p = q->DeviceListHead.Flink;
-        while (p != &q->DeviceListHead &&
-               CONTAINING_RECORD(p, KDEVICE_QUEUE_ENTRY, DeviceListEntry)->SortKey < key)
-            p = p->Flink;
         if (p == &q->DeviceListHead)
-            p = q->DeviceListHead.Flink;
+            p = p->Flink;
         RemoveEntryList(p);
         e = CONTAINING_RECORD(p, KDEVICE_QUEUE_ENTRY, DeviceListEntry);
         e->Inserted = FALSE;
@@ -1439,6 +1267,17 @@ PKDEVICE_QUEUE_ENTRY NTAPI KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE q, ULONG key)
     KfLowerIrql(old);
     return e;
 }
+
+BOOLEAN NTAPI KeInsertDeviceQueue(PKDEVICE_QUEUE q, PKDEVICE_QUEUE_ENTRY e) { return queue_put(q, e, &q->DeviceListHead); }
+
+BOOLEAN NTAPI KeInsertByKeyDeviceQueue(PKDEVICE_QUEUE q, PKDEVICE_QUEUE_ENTRY e, ULONG key)
+{
+    e->SortKey = key;
+    return queue_put(q, e, queue_find(q, (ULONGLONG)key + 1));      /* behind the same key */
+}
+
+PKDEVICE_QUEUE_ENTRY NTAPI KeRemoveDeviceQueue(PKDEVICE_QUEUE q) { return queue_take(q, &q->DeviceListHead); }
+PKDEVICE_QUEUE_ENTRY NTAPI KeRemoveByKeyDeviceQueue(PKDEVICE_QUEUE q, ULONG key) { return queue_take(q, queue_find(q, key)); }
 
 BOOLEAN NTAPI KeRemoveEntryDeviceQueue(PKDEVICE_QUEUE q, PKDEVICE_QUEUE_ENTRY e)
 {
@@ -1471,9 +1310,8 @@ VOID NTAPI IoStartPacket(PDEVICE_OBJECT d, PIRP irp, PULONG key, PDRIVER_CANCEL 
     KfLowerIrql(old);
 }
 
-static void start_next(PDEVICE_OBJECT d, BOOLEAN cancelable, PKDEVICE_QUEUE_ENTRY e)
+static void start_next(PDEVICE_OBJECT d, PKDEVICE_QUEUE_ENTRY e)
 {
-    (void)cancelable;
     d->CurrentIrp = NULL;
     if (e) {
         IRP *irp = CONTAINING_RECORD(e, IRP, Tail.Overlay.DeviceQueueEntry);
@@ -1484,12 +1322,12 @@ static void start_next(PDEVICE_OBJECT d, BOOLEAN cancelable, PKDEVICE_QUEUE_ENTR
 
 VOID NTAPI IoStartNextPacket(PDEVICE_OBJECT d, BOOLEAN cancelable)
 {
-    start_next(d, cancelable, KeRemoveDeviceQueue(&d->DeviceQueue));
+    start_next(d, KeRemoveDeviceQueue(&d->DeviceQueue));
 }
 
 VOID NTAPI IoStartNextPacketByKey(PDEVICE_OBJECT d, BOOLEAN cancelable, ULONG key)
 {
-    start_next(d, cancelable, KeRemoveByKeyDeviceQueue(&d->DeviceQueue, key));
+    start_next(d, KeRemoveByKeyDeviceQueue(&d->DeviceQueue, key));
 }
 
 /* the cancel spin lock: one processor, so the IRQL is the lock */
@@ -1521,11 +1359,27 @@ VOID NTAPI IoFreeErrorLogEntry(PVOID e) { pool_free(e); }
 static void release_file(void *o)
 {
     FILE_OBJECT *f = o;
-    us_free(&f->FileName);
+    ntk_us_free(&f->FileName);
     if (f->DeviceObject)
         ObfDereferenceObject(f->DeviceObject);
     if (f->RelatedFileObject)
         ObfDereferenceObject(f->RelatedFileObject);
+}
+
+/* an IRP for the top of dev's stack: the request major of the file f */
+static IRP *file_irp(FILE_OBJECT *f, UCHAR major, KPROCESSOR_MODE mode, DEVICE_OBJECT **top)
+{
+    *top = IoGetRelatedDeviceObject(f);
+    IRP *irp = IoAllocateIrp((*top)->StackSize, FALSE);
+    if (!irp)
+        return NULL;
+    irp->RequestorMode = mode;
+    irp->Tail.Overlay.OriginalFileObject = f;
+    irp->Tail.Overlay.Thread = (PETHREAD)KeGetCurrentThread();
+    IO_STACK_LOCATION *sp = IoGetNextIrpStackLocation(irp);
+    sp->MajorFunction = major;
+    sp->FileObject = f;
+    return irp;
 }
 
 /* opens dev (the named device; requests go to the top of its stack), or,
@@ -1548,17 +1402,10 @@ static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCE
     ObfReferenceObject(dev);
     KeInitializeEvent(&f->Lock, SynchronizationEvent, FALSE);
     KeInitializeEvent(&f->Event, NotificationEvent, FALSE);
-    if (rest && rest->Length) {
-        f->FileName.Buffer = pool_alloc(rest->Length + 2);
-        if (f->FileName.Buffer) {
-            memcpy(f->FileName.Buffer, rest->Buffer, rest->Length);
-            f->FileName.Buffer[rest->Length / 2] = 0;
-            f->FileName.Length = rest->Length;
-            f->FileName.MaximumLength = rest->Length + 2;
-        }
-    }
-    DEVICE_OBJECT *top = IoGetAttachedDevice(dev);
-    IRP *irp = IoAllocateIrp(top->StackSize, FALSE);
+    if (rest && rest->Length)
+        ntk_us_make(&f->FileName, NULL, NULL, rest->Buffer, rest->Length);
+    DEVICE_OBJECT *top;
+    IRP *irp = file_irp(f, IRP_MJ_CREATE, mode, &top);
     if (!irp) {
         ObfDereferenceObject(f);
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -1566,13 +1413,8 @@ static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCE
     IO_SECURITY_CONTEXT sc;
     memset(&sc, 0, sizeof sc);
     sc.DesiredAccess = FILE_GENERIC_READ | FILE_GENERIC_WRITE;
-    irp->RequestorMode = mode;
-    irp->Tail.Overlay.OriginalFileObject = f;
-    irp->Tail.Overlay.Thread = (PETHREAD)KeGetCurrentThread();
     irp->Flags = IRP_CREATE_OPERATION | IRP_SYNCHRONOUS_API;
     IO_STACK_LOCATION *sp = IoGetNextIrpStackLocation(irp);
-    sp->MajorFunction = IRP_MJ_CREATE;
-    sp->FileObject = f;
     sp->Parameters.Create.SecurityContext = &sc;
     sp->Parameters.Create.Options = FILE_OPEN << 24;
     sp->Parameters.Create.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE;
@@ -1591,37 +1433,48 @@ static void close_file(FILE_OBJECT *f)
 {
     static const UCHAR majors[2] = { IRP_MJ_CLEANUP, IRP_MJ_CLOSE };
     for (int k = 0; k < 2; k++) {
-        DEVICE_OBJECT *top = IoGetAttachedDevice(f->DeviceObject);
-        IRP *irp = IoAllocateIrp(top->StackSize, FALSE);
+        DEVICE_OBJECT *top;
+        IRP *irp = file_irp(f, majors[k], KernelMode, &top);
         if (!irp)
             break;
-        irp->Tail.Overlay.OriginalFileObject = f;
-        irp->Tail.Overlay.Thread = (PETHREAD)KeGetCurrentThread();
         irp->Flags = k ? IRP_CLOSE_OPERATION | IRP_SYNCHRONOUS_API : IRP_SYNCHRONOUS_API;
-        IO_STACK_LOCATION *sp = IoGetNextIrpStackLocation(irp);
-        sp->MajorFunction = majors[k];
-        sp->FileObject = f;
         io_sync_irp(top, irp);
         IoFreeIrp(irp);
     }
 }
 
-NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK a, PFILE_OBJECT *fo, PDEVICE_OBJECT *dev)
+/* opens what a name says: a device, or a file name for one */
+static NTSTATUS open_name(const UNICODE_STRING *name, KPROCESSOR_MODE mode, FILE_OBJECT **out)
 {
-    (void)a;
     UNICODE_STRING n, rest;
     NTSTATUS s = resolve(name, &n);
     if (s)
         return s;
     DEVICE_OBJECT *d = device_of(&n, &rest);
-    if (!d) {
-        us_free(&n);
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    }
+    s = d ? open_file(d, &rest, mode, NULL, out) : STATUS_OBJECT_NAME_NOT_FOUND;
+    ntk_us_free(&n);
+    if (d)
+        ObfDereferenceObject(d);
+    return s;
+}
+
+/* the handle of a file just opened (st, from open_file), which then owns it */
+static NTSTATUS file_handle(NTSTATUS st, FILE_OBJECT *f, HANDLE *h)
+{
+    if (!NT_SUCCESS(st))
+        return st;
+    *h = ob_handle(f, OBT_FILE);
+    if (!*h)
+        close_file(f);
+    ObfDereferenceObject(f);
+    return *h ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK a, PFILE_OBJECT *fo, PDEVICE_OBJECT *dev)
+{
+    (void)a;
     FILE_OBJECT *f;
-    s = open_file(d, &rest, KernelMode, NULL, &f);
-    us_free(&n);
-    ObfDereferenceObject(d);
+    NTSTATUS s = open_name(name, KernelMode, &f);
     if (!NT_SUCCESS(s))
         return s;
     *fo = f;
@@ -1657,39 +1510,13 @@ NTSTATUS NTAPI IoCreateFile(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES oa, PIO
         s = open_file(NULL, oa->ObjectName, KernelMode, related, &f);
         ObfDereferenceObject(related);
     } else {
-        UNICODE_STRING n, rest;
-        s = resolve(oa->ObjectName, &n);
-        if (s)
-            return s;
-        DEVICE_OBJECT *d = device_of(&n, &rest);
-        if (!d) {
-            us_free(&n);
-            return STATUS_OBJECT_NAME_NOT_FOUND;
-        }
-        s = open_file(d, &rest, KernelMode, NULL, &f);
-        us_free(&n);
-        ObfDereferenceObject(d);
+        s = open_name(oa->ObjectName, KernelMode, &f);
     }
     if (iosb) {
         iosb->Status = s;
         iosb->Information = NT_SUCCESS(s) ? FILE_OPENED : 0;
     }
-    if (!NT_SUCCESS(s))
-        return s;
-    *h = ob_handle(f, OBT_FILE);
-    ObfDereferenceObject(f);
-    if (!*h) {
-        close_file(f);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS NTAPI forward_done(PDEVICE_OBJECT d, PIRP irp, PVOID ctx)
-{
-    (void)d; (void)irp;
-    KeSetEvent(ctx, IO_NO_INCREMENT, FALSE);
-    return STATUS_MORE_PROCESSING_REQUIRED;
+    return file_handle(s, f, h);
 }
 
 /* sends the request one level down and waits; the caller completes it */
@@ -1697,12 +1524,8 @@ BOOLEAN NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT dev, PIRP irp)
 {
     if (irp->CurrentLocation <= 1)
         return FALSE;
-    KEVENT done;
-    KeInitializeEvent(&done, NotificationEvent, FALSE);
     IoCopyCurrentIrpStackLocationToNext(irp);
-    IoSetCompletionRoutine(irp, forward_done, &done, TRUE, TRUE, TRUE);
-    if (IoCallDriver(dev, irp) == STATUS_PENDING)
-        KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+    io_sync_irp(dev, irp);
     return TRUE;
 }
 
@@ -1751,39 +1574,21 @@ static ULONG win32_error(NTSTATUS s)
 static NTSTATUS vc_open(struct ntk_vcall *c)
 {
     char a[256];
-    ULONG n = astr(a, sizeof a, 0, "\\??\\");
+    ULONG n = ntk_fmt(a, sizeof a, "\\??\\");
     const char *p = (const char *)c->esi;
     while (*p && n < sizeof a - 1 && kapi->user_ok((uint32_t)p, 1))
         a[n++] = *p++;
     a[n] = 0;
-    UNICODE_STRING in, name, rest;
-    if (us_make(&in, NULL, a, NULL))
+    UNICODE_STRING name;
+    if (ntk_us_make(&name, NULL, a, NULL, 0))
         return STATUS_INSUFFICIENT_RESOURCES;
-    NTSTATUS s = resolve(&in, &name);
-    us_free(&in);
-    if (s)
-        return s;
-    DEVICE_OBJECT *d = device_of(&name, &rest);
-    if (!d) {
-        us_free(&name);
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    }
     FILE_OBJECT *f;
-    s = open_file(d, &rest, UserMode, NULL, &f);
-    us_free(&name);
-    ObfDereferenceObject(d);
-    if (!NT_SUCCESS(s))
-        return s;
-    HANDLE h = ob_handle(f, OBT_FILE);
-    ObfDereferenceObject(f);
-    if (!h) {
-        close_file(f);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    c->ebx = (uint32_t)h;
-    if (NTK_TRACE)
+    NTSTATUS s = open_name(&name, UserMode, &f);
+    ntk_us_free(&name);
+    s = file_handle(s, f, (HANDLE *)&c->ebx);
+    if (NTK_TRACE && !s)
         ntk_log("ntoskrnl: %s opened: file %p\n", a, f);
-    return STATUS_SUCCESS;
+    return s;
 }
 
 /* a read, write or device control from a program (or, KernelMode, from a
@@ -1791,26 +1596,21 @@ static NTSTATUS vc_open(struct ntk_vcall *c)
 static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, ULONG nin, PVOID out, ULONG nout,
                            ULONG_PTR *info, KPROCESSOR_MODE mode)
 {
-    DEVICE_OBJECT *top = IoGetRelatedDeviceObject(f);
-    IRP *irp = IoAllocateIrp(top->StackSize, FALSE);
+    DEVICE_OBJECT *top;
+    IRP *irp = file_irp(f, major, mode, &top);
     if (!irp)
         return STATUS_INSUFFICIENT_RESOURCES;
-    IO_STATUS_BLOCK iosb;
+    IO_STATUS_BLOCK iosb = { { STATUS_PENDING }, 0 };
     KEVENT done;
     KeInitializeEvent(&done, NotificationEvent, FALSE);
-    iosb.Status = STATUS_PENDING;
-    iosb.Information = 0;
-    irp->RequestorMode = mode;
     irp->UserIosb = &iosb;
     irp->UserEvent = &done;
-    irp->Tail.Overlay.OriginalFileObject = f;
-    irp->Tail.Overlay.Thread = (PETHREAD)KeGetCurrentThread();
+    irp->UserBuffer = out;
     irp->Flags = IRP_SYNCHRONOUS_API;
     IO_STACK_LOCATION *sp = IoGetNextIrpStackLocation(irp);
-    sp->MajorFunction = major;
-    sp->FileObject = f;
+    int rw = major == IRP_MJ_READ || major == IRP_MJ_WRITE;
     ULONG method;
-    if (major == IRP_MJ_DEVICE_CONTROL || major == IRP_MJ_INTERNAL_DEVICE_CONTROL) {
+    if (!rw) {
         sp->Parameters.DeviceIoControl.IoControlCode = code;
         sp->Parameters.DeviceIoControl.InputBufferLength = nin;
         sp->Parameters.DeviceIoControl.OutputBufferLength = nout;
@@ -1820,70 +1620,44 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
         sp->Parameters.Read.ByteOffset = f->CurrentByteOffset;
         method = (top->Flags & DO_BUFFERED_IO) ? METHOD_BUFFERED : (top->Flags & DO_DIRECT_IO) ? METHOD_OUT_DIRECT
                                                                                                 : METHOD_NEITHER;
-        if (major == IRP_MJ_WRITE)
-            irp->Flags |= IRP_WRITE_OPERATION;
-        else
-            irp->Flags |= IRP_READ_OPERATION;
+        irp->Flags |= major == IRP_MJ_WRITE ? IRP_WRITE_OPERATION : IRP_READ_OPERATION;
     }
-    PVOID sys = NULL;
-    switch (method) {
-    case METHOD_BUFFERED: {
-        ULONG n = nin > nout ? nin : nout;
-        if (n) {
-            sys = ExAllocatePoolWithTag(NonPagedPool, n, 'fubI');
-            if (!sys) {
-                IoFreeIrp(irp);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            if (nin)
-                memcpy(sys, in, nin);
-            irp->Flags |= IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
-            if (nout && major != IRP_MJ_WRITE)
-                irp->Flags |= IRP_INPUT_OPERATION;
+    /* the system buffer: both ways for METHOD_BUFFERED, the input of a
+     * direct device control */
+    ULONG nsys = method == METHOD_BUFFERED ? (nin > nout ? nin : nout) : method == METHOD_NEITHER || rw ? 0 : nin;
+    if (nsys) {
+        PVOID sys = ExAllocatePoolWithTag(NonPagedPool, nsys, 'fubI');
+        if (!sys) {
+            IoFreeIrp(irp);
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
-        irp->AssociatedIrp.SystemBuffer = sys;
-        irp->UserBuffer = out;
-        break;
-    }
-    case METHOD_IN_DIRECT:
-    case METHOD_OUT_DIRECT:
-        if (major != IRP_MJ_READ && major != IRP_MJ_WRITE && nin) {
-            sys = ExAllocatePoolWithTag(NonPagedPool, nin, 'fubI');
-            if (!sys) {
-                IoFreeIrp(irp);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
+        if (nin)
             memcpy(sys, in, nin);
-            irp->AssociatedIrp.SystemBuffer = sys;
-            irp->Flags |= IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
-        }
-        if (nout) {
-            MDL *mdl = IoAllocateMdl(out, nout, FALSE, FALSE, irp);
-            if (!mdl) {
-                if (sys) ExFreePool(sys);
-                IoFreeIrp(irp);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
-            MmProbeAndLockPages(mdl, mode, method == METHOD_IN_DIRECT ? IoReadAccess : IoWriteAccess);
-        }
-        irp->UserBuffer = out;
-        break;
-    default:
+        irp->AssociatedIrp.SystemBuffer = sys;
+        irp->Flags |= IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+        if (method == METHOD_BUFFERED && nout && major != IRP_MJ_WRITE)
+            irp->Flags |= IRP_INPUT_OPERATION;
+    }
+    if (method == METHOD_NEITHER) {
         sp->Parameters.DeviceIoControl.Type3InputBuffer = in;
-        irp->UserBuffer = out;
-        break;
+    } else if (method != METHOD_BUFFERED && nout) {
+        MDL *mdl = IoAllocateMdl(out, nout, FALSE, FALSE, irp);
+        if (!mdl) {
+            pool_free(irp->AssociatedIrp.SystemBuffer);
+            IoFreeIrp(irp);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        MmProbeAndLockPages(mdl, mode, method == METHOD_IN_DIRECT ? IoReadAccess : IoWriteAccess);
     }
     NTSTATUS s = IoCallDriver(top, irp);
-    if (s == STATUS_PENDING) {
+    if (s == STATUS_PENDING)
         KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+    if (iosb.Status != STATUS_PENDING)
         s = iosb.Status;
-    } else if (iosb.Status != STATUS_PENDING) {
-        s = iosb.Status;
-    }
     *info = iosb.Information;
     if (*info > nout && major != IRP_MJ_WRITE)
         *info = nout;
-    if ((major == IRP_MJ_READ || major == IRP_MJ_WRITE) && NT_SUCCESS(s))
+    if (rw && NT_SUCCESS(s))
         f->CurrentByteOffset.QuadPart += *info;
     return s;
 }
@@ -1895,24 +1669,12 @@ static NTSTATUS vc_open_related(FILE_OBJECT *parent, struct ntk_vcall *c)
     if (c->ecx > 0x1000 || !kapi->user_ok(c->esi, c->ecx))
         return STATUS_INVALID_PARAMETER;
     UNICODE_STRING name;
-    name.Buffer = pool_alloc(c->ecx + 2);
-    if (!name.Buffer)
+    if (ntk_us_make(&name, NULL, NULL, (const WCHAR *)c->esi, c->ecx))
         return STATUS_INSUFFICIENT_RESOURCES;
-    memcpy(name.Buffer, (const void *)c->esi, c->ecx);
-    name.Length = name.MaximumLength = (USHORT)c->ecx;
     FILE_OBJECT *f;
     NTSTATUS s = open_file(NULL, &name, UserMode, parent, &f);
-    pool_free(name.Buffer);
-    if (!NT_SUCCESS(s))
-        return s;
-    HANDLE h = ob_handle(f, OBT_FILE);
-    ObfDereferenceObject(f);
-    if (!h) {
-        close_file(f);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    c->ebx = (uint32_t)h;
-    return STATUS_SUCCESS;
+    ntk_us_free(&name);
+    return file_handle(s, f, (HANDLE *)&c->ebx);
 }
 
 /* 436h and 437h: kernel streaming's IOCTL_KS_WRITE_STREAM and
@@ -2027,21 +1789,16 @@ static NTSTATUS vc_async(FILE_OBJECT *f, struct ntk_vcall *c)
     a->iosb.Status = STATUS_PENDING;
     a->next = asyncs;
     asyncs = a;
-    DEVICE_OBJECT *top = IoGetRelatedDeviceObject(f);
-    IRP *irp = IoAllocateIrp(top->StackSize, FALSE);
+    DEVICE_OBJECT *top;
+    IRP *irp = file_irp(f, IRP_MJ_DEVICE_CONTROL, KernelMode, &top);
     if (!irp) {
         async_free(a);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    irp->RequestorMode = KernelMode;
     irp->UserIosb = &a->iosb;
     irp->UserEvent = &a->done;
     irp->UserBuffer = copy;
-    irp->Tail.Overlay.OriginalFileObject = f;
-    irp->Tail.Overlay.Thread = (PETHREAD)KeGetCurrentThread();
     IO_STACK_LOCATION *sp = IoGetNextIrpStackLocation(irp);
-    sp->MajorFunction = IRP_MJ_DEVICE_CONTROL;
-    sp->FileObject = f;
     sp->Parameters.DeviceIoControl.IoControlCode = code;
     sp->Parameters.DeviceIoControl.OutputBufferLength = n;
     /* the program's event is set when the request ends, as Windows 98
@@ -2124,7 +1881,7 @@ static void async_drop(FILE_OBJECT *f)
     }
 }
 
-static void vcall(struct ntk_vcall *c)
+void io_vcall(struct ntk_vcall *c)
 {
     USHORT fs = ntk_fs_enter();
     ntk_depth++;
@@ -2189,8 +1946,6 @@ static void vcall(struct ntk_vcall *c)
     ke_service();
     ntk_fs_leave(fs);
 }
-
-void io_vcall(struct ntk_vcall *c) { vcall(c); }
 
 /* --------------------------------- file calls from drivers and VxDs */
 
@@ -2283,8 +2038,7 @@ NTSTATUS NTAPI ZwLoadDriver(PUNICODE_STRING path)
         memcpy(file, v->data, v->len);
         file[v->len] = 0;
     } else {
-        ULONG m = astr(file, sizeof file - 4, 0, rp + last);
-        astr(file, sizeof file, m, ".SYS");
+        ntk_fmt(file, sizeof file, "%.91s.SYS", rp + last);
     }
     DRIVER_OBJECT *d;
     return io_load_driver(file, rp, &d);
@@ -2396,15 +2150,6 @@ static NTSTATUS NTAPI dma_channel(PDMA_ADAPTER a, PDEVICE_OBJECT d, ULONG n, PDR
     return STATUS_SUCCESS;
 }
 
-static BOOLEAN NTAPI dma_flush(PDMA_ADAPTER a, PMDL mdl, PVOID mrb, PVOID va, ULONG len, BOOLEAN w)
-{
-    (void)a; (void)mdl; (void)mrb; (void)va; (void)len; (void)w;
-    return TRUE;
-}
-
-static VOID NTAPI dma_free_channel(PDMA_ADAPTER a) { (void)a; }
-static VOID NTAPI dma_free_regs(PDMA_ADAPTER a, PVOID b, ULONG n) { (void)a; (void)b; (void)n; }
-
 /* the physical address at va inside mdl and how much of len is contiguous */
 static PHYSICAL_ADDRESS mdl_run(PMDL mdl, PVOID va, PULONG len)
 {
@@ -2430,7 +2175,6 @@ static PHYSICAL_ADDRESS NTAPI dma_map(PDMA_ADAPTER a, PMDL mdl, PVOID mrb, PVOID
 }
 
 static ULONG NTAPI dma_align(PDMA_ADAPTER a) { (void)a; return 1; }
-static ULONG NTAPI dma_counter(PDMA_ADAPTER a) { (void)a; return 0; }
 
 static NTSTATUS NTAPI dma_sg(PDMA_ADAPTER a, PDEVICE_OBJECT d, PMDL mdl, PVOID va, ULONG len,
                              PDRIVER_LIST_CONTROL fn, PVOID ctx, BOOLEAN w)
@@ -2469,12 +2213,12 @@ static DMA_OPERATIONS dma_ops = {
     .AllocateCommonBuffer = dma_common,
     .FreeCommonBuffer = dma_free_common,
     .AllocateAdapterChannel = dma_channel,
-    .FlushAdapterBuffers = dma_flush,
-    .FreeAdapterChannel = dma_free_channel,
-    .FreeMapRegisters = dma_free_regs,
+    .FlushAdapterBuffers = (PFLUSH_ADAPTER_BUFFERS)IoFlushAdapterBuffers,
+    .FreeAdapterChannel = (PFREE_ADAPTER_CHANNEL)IoFreeAdapterChannel,
+    .FreeMapRegisters = (PFREE_MAP_REGISTERS)IoFreeMapRegisters,
     .MapTransfer = dma_map,
     .GetDmaAlignment = dma_align,
-    .ReadDmaCounter = dma_counter,
+    .ReadDmaCounter = (PREAD_DMA_COUNTER)HalReadDmaCounter,
     .GetScatterGatherList = dma_sg,
     .PutScatterGatherList = dma_put_sg,
 };

@@ -61,9 +61,7 @@ static struct obh *hdr(void *o)
 {
     struct obh *h = o ? HDR(o) : NULL;
     if (!h || h->magic != OB_MAGIC) {
-        void *ret = __builtin_return_address(0);
-        struct ntk_module *m = ldr->at((uint32_t)ret);
-        ntk_log("ntoskrnl: %p is not an object (from %s+%x)\n", o, m ? m->name : "?", m ? (ULONG)ret - m->base : 0);
+        ntk_log("ntoskrnl: %p is not an object (from %s)\n", o, ntk_where(__builtin_return_address(0)));
         return NULL;
     }
     return h;
@@ -97,9 +95,7 @@ static void unname(struct obh *h)
             *p = h->next_named;
             break;
         }
-    if (h->name.Buffer)
-        pool_free(h->name.Buffer);
-    h->name.Buffer = NULL;
+    ntk_us_free(&h->name);
 }
 
 LONG_PTR FASTCALL ObfDereferenceObject(PVOID o)
@@ -146,15 +142,8 @@ void ob_set_name(void *o, const UNICODE_STRING *name)
     if (!h)
         return;
     unname(h);
-    if (!name || !name->Length)
+    if (!name || !name->Length || ntk_us_make(&h->name, NULL, NULL, name->Buffer, name->Length))
         return;
-    h->name.Buffer = pool_alloc(name->Length + sizeof(WCHAR));
-    if (!h->name.Buffer)
-        return;
-    memcpy(h->name.Buffer, name->Buffer, name->Length);
-    h->name.Buffer[name->Length / 2] = 0;
-    h->name.Length = name->Length;
-    h->name.MaximumLength = name->Length + sizeof(WCHAR);
     h->next_named = named;
     named = h;
 }

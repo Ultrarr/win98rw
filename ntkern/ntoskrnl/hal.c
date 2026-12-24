@@ -55,22 +55,7 @@ static ULONG bus_data(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buf, ULON
             *(USHORT *)buf = PCI_INVALID_VENDORID;
         return write ? 0 : 2;
     }
-    if (off >= 256)
-        return 0;
-    if (len > 256 - off)
-        len = 256 - off;
-    UCHAR *b = buf;
-    for (ULONG i = 0; i < len; i++) {
-        ULONG r = (off + i) & ~3u, sh = ((off + i) & 3) * 8;
-        ULONG v = kapi->pci_read(bus, dev, fn, r);
-        if (write) {
-            v = (v & ~(0xFFu << sh)) | (ULONG)b[i] << sh;
-            kapi->pci_write(bus, dev, fn, r, v);
-        } else {
-            b[i] = (UCHAR)(v >> sh);
-        }
-    }
-    return len;
+    return io_pci_config(bus, dev, fn, buf, off, len, write);
 }
 
 ULONG NTAPI HalGetBusDataByOffset(BUS_DATA_TYPE t, ULONG bus, ULONG slot, PVOID buf, ULONG off, ULONG len)

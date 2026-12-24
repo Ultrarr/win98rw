@@ -11,31 +11,10 @@
 
 /* ------------------------------------------------------- C library */
 
-void *__cdecl memcpy(void *d, const void *s, size_t n)
-{
-    char *a = d;
-    const char *b = s;
-    while (n--) *a++ = *b++;
-    return d;
-}
-
-void *__cdecl memmove(void *d, const void *s, size_t n)
-{
-    char *a = d;
-    const char *b = s;
-    if (a < b || a >= b + n)
-        while (n--) *a++ = *b++;
-    else
-        while (n--) a[n] = b[n];
-    return d;
-}
-
-void *__cdecl memset(void *d, int c, size_t n)
-{
-    char *a = d;
-    while (n--) *a++ = (char)c;
-    return d;
-}
+typedef unsigned char u8;
+typedef unsigned u32;
+#define MEMFN(type) type __cdecl
+#include "../../w32/lib/memfn.h"        /* memcpy, memset, memmove, strlen */
 
 int __cdecl memcmp(const void *x, const void *y, size_t n)
 {
@@ -74,74 +53,61 @@ int __cdecl iswdigit(WCHAR c) { return c >= '0' && c <= '9'; }
 int __cdecl iswspace(WCHAR c) { return c == ' ' || (c >= 9 && c <= 13); }
 int __cdecl iswalpha(WCHAR c) { return isalpha(c); }
 
-size_t __cdecl strlen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
 size_t __cdecl wcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
 
-char *__cdecl strcpy(char *d, const char *s) { char *r = d; while ((*d++ = *s++)); return r; }
-WCHAR *__cdecl wcscpy(WCHAR *d, const WCHAR *s) { WCHAR *r = d; while ((*d++ = *s++)); return r; }
+/* the other string functions, once for char and once for WCHAR (T; U: how its
+ * characters compare) */
+#define STRINGS(T, U, LEN, CPY, NCPY, CAT, NCAT, CMP, NCMP, CHR, RCHR, STR, CH)                         \
+    T *__cdecl CPY(T *d, const T *s) { T *r = d; while ((*d++ = *s++)); return r; }                    \
+    T *__cdecl NCPY(T *d, const T *s, size_t n)                                                        \
+    {                                                                                                  \
+        T *r = d;                                                                                      \
+        for (; n && *s; n--) *d++ = *s++;                                                              \
+        while (n--) *d++ = 0;                                                                          \
+        return r;                                                                                      \
+    }                                                                                                  \
+    T *__cdecl CAT(T *d, const T *s) { CPY(d + LEN(d), s); return d; }                                 \
+    T *__cdecl NCAT(T *d, const T *s, size_t n)                                                        \
+    {                                                                                                  \
+        T *e = d + LEN(d);                                                                             \
+        while (n-- && *s) *e++ = *s++;                                                                 \
+        *e = 0;                                                                                        \
+        return d;                                                                                      \
+    }                                                                                                  \
+    int __cdecl NCMP(const T *a, const T *b, size_t n)                                                 \
+    {                                                                                                  \
+        for (; n; n--, a++, b++)                                                                       \
+            if (*a != *b || !*a)                                                                       \
+                return (U)*a - (U)*b;                                                                  \
+        return 0;                                                                                      \
+    }                                                                                                  \
+    int __cdecl CMP(const T *a, const T *b) { return NCMP(a, b, (size_t)-1); }                         \
+    T *__cdecl CHR(const T *s, CH c)                                                                   \
+    {                                                                                                  \
+        for (;; s++) {                                                                                 \
+            if (*s == (T)c) return (T *)s;                                                             \
+            if (!*s) return NULL;                                                                      \
+        }                                                                                              \
+    }                                                                                                  \
+    T *__cdecl RCHR(const T *s, CH c)                                                                  \
+    {                                                                                                  \
+        const T *r = NULL;                                                                             \
+        for (;; s++) {                                                                                 \
+            if (*s == (T)c) r = s;                                                                     \
+            if (!*s) return (T *)r;                                                                    \
+        }                                                                                              \
+    }                                                                                                  \
+    T *__cdecl STR(const T *h, const T *n)                                                             \
+    {                                                                                                  \
+        size_t k = LEN(n);                                                                             \
+        for (; *h; h++)                                                                                \
+            if (!NCMP(h, n, k))                                                                        \
+                return (T *)h;                                                                         \
+        return k ? NULL : (T *)h;                                                                      \
+    }
 
-char *__cdecl strncpy(char *d, const char *s, size_t n)
-{
-    char *r = d;
-    for (; n && *s; n--) *d++ = *s++;
-    while (n--) *d++ = 0;
-    return r;
-}
-
-WCHAR *__cdecl wcsncpy(WCHAR *d, const WCHAR *s, size_t n)
-{
-    WCHAR *r = d;
-    for (; n && *s; n--) *d++ = *s++;
-    while (n--) *d++ = 0;
-    return r;
-}
-
-char *__cdecl strcat(char *d, const char *s) { strcpy(d + strlen(d), s); return d; }
-WCHAR *__cdecl wcscat(WCHAR *d, const WCHAR *s) { wcscpy(d + wcslen(d), s); return d; }
-
-char *__cdecl strncat(char *d, const char *s, size_t n)
-{
-    char *e = d + strlen(d);
-    while (n-- && *s) *e++ = *s++;
-    *e = 0;
-    return d;
-}
-
-WCHAR *__cdecl wcsncat(WCHAR *d, const WCHAR *s, size_t n)
-{
-    WCHAR *e = d + wcslen(d);
-    while (n-- && *s) *e++ = *s++;
-    *e = 0;
-    return d;
-}
-
-int __cdecl strcmp(const char *a, const char *b)
-{
-    while (*a && *a == *b) a++, b++;
-    return (unsigned char)*a - (unsigned char)*b;
-}
-
-int __cdecl strncmp(const char *a, const char *b, size_t n)
-{
-    for (; n; n--, a++, b++)
-        if (*a != *b || !*a)
-            return (unsigned char)*a - (unsigned char)*b;
-    return 0;
-}
-
-int __cdecl wcscmp(const WCHAR *a, const WCHAR *b)
-{
-    while (*a && *a == *b) a++, b++;
-    return (int)*a - (int)*b;
-}
-
-int __cdecl wcsncmp(const WCHAR *a, const WCHAR *b, size_t n)
-{
-    for (; n; n--, a++, b++)
-        if (*a != *b || !*a)
-            return (int)*a - (int)*b;
-    return 0;
-}
+STRINGS(char, unsigned char, strlen, strcpy, strncpy, strcat, strncat, strcmp, strncmp, strchr, strrchr, strstr, int)
+STRINGS(WCHAR, WCHAR, wcslen, wcscpy, wcsncpy, wcscat, wcsncat, wcscmp, wcsncmp, wcschr, wcsrchr, wcsstr, WCHAR)
 
 int __cdecl _strnicmp(const char *a, const char *b, size_t n)
 {
@@ -167,72 +133,20 @@ int __cdecl _wcsnicmp(const WCHAR *a, const WCHAR *b, size_t n)
 
 int __cdecl _wcsicmp(const WCHAR *a, const WCHAR *b) { return _wcsnicmp(a, b, (size_t)-1); }
 
-char *__cdecl strchr(const char *s, int c)
-{
-    for (;; s++) {
-        if (*s == (char)c) return (char *)s;
-        if (!*s) return NULL;
-    }
-}
-
-char *__cdecl strrchr(const char *s, int c)
-{
-    const char *r = NULL;
-    for (;; s++) {
-        if (*s == (char)c) r = s;
-        if (!*s) return (char *)r;
-    }
-}
-
-WCHAR *__cdecl wcschr(const WCHAR *s, WCHAR c)
-{
-    for (;; s++) {
-        if (*s == c) return (WCHAR *)s;
-        if (!*s) return NULL;
-    }
-}
-
-WCHAR *__cdecl wcsrchr(const WCHAR *s, WCHAR c)
-{
-    const WCHAR *r = NULL;
-    for (;; s++) {
-        if (*s == c) r = s;
-        if (!*s) return (WCHAR *)r;
-    }
-}
-
-char *__cdecl strstr(const char *h, const char *n)
-{
-    size_t k = strlen(n);
-    for (; *h; h++)
-        if (!strncmp(h, n, k))
-            return (char *)h;
-    return k ? NULL : (char *)h;
-}
-
-WCHAR *__cdecl wcsstr(const WCHAR *h, const WCHAR *n)
-{
-    size_t k = wcslen(n);
-    for (; *h; h++)
-        if (!wcsncmp(h, n, k))
-            return (WCHAR *)h;
-    return k ? NULL : (WCHAR *)h;
-}
-
 char *__cdecl _strlwr(char *s) { for (char *p = s; *p; p++) *p = (char)lc((unsigned char)*p); return s; }
 char *__cdecl _strupr(char *s) { for (char *p = s; *p; p++) *p = (char)uc((unsigned char)*p); return s; }
 WCHAR *__cdecl _wcslwr(WCHAR *s) { for (WCHAR *p = s; *p; p++) *p = towlower(*p); return s; }
 WCHAR *__cdecl _wcsupr(WCHAR *s) { for (WCHAR *p = s; *p; p++) *p = towupper(*p); return s; }
 
-static unsigned long to_ul(const void *sv, int wide, void **end, int base, int *neg)
+static unsigned long to_ul(const void *sv, int wide, void **end, int base)
 {
     const char *a = sv;
     const WCHAR *w = sv;
 #define CH(i) (wide ? (unsigned)w[i] : (unsigned)(unsigned char)a[i])
     size_t i = 0;
     while (CH(i) == ' ' || (CH(i) >= 9 && CH(i) <= 13)) i++;
-    *neg = 0;
-    if (CH(i) == '-' || CH(i) == '+') *neg = CH(i++) == '-';
+    int neg = 0;
+    if (CH(i) == '-' || CH(i) == '+') neg = CH(i++) == '-';
     if ((base == 0 || base == 16) && CH(i) == '0' && (CH(i + 1) | 32) == 'x') {
         i += 2;
         base = 16;
@@ -251,36 +165,13 @@ static unsigned long to_ul(const void *sv, int wide, void **end, int base, int *
     if (end)
         *end = wide ? (void *)(w + i) : (void *)(a + i);
 #undef CH
-    return v;
-}
-
-long __cdecl strtol(const char *s, char **end, int base)
-{
-    int neg;
-    unsigned long v = to_ul(s, 0, (void **)end, base, &neg);
-    return neg ? -(long)v : (long)v;
-}
-
-unsigned long __cdecl strtoul(const char *s, char **end, int base)
-{
-    int neg;
-    unsigned long v = to_ul(s, 0, (void **)end, base, &neg);
     return neg ? -v : v;
 }
 
-long __cdecl wcstol(const WCHAR *s, WCHAR **end, int base)
-{
-    int neg;
-    unsigned long v = to_ul(s, 1, (void **)end, base, &neg);
-    return neg ? -(long)v : (long)v;
-}
-
-unsigned long __cdecl wcstoul(const WCHAR *s, WCHAR **end, int base)
-{
-    int neg;
-    unsigned long v = to_ul(s, 1, (void **)end, base, &neg);
-    return neg ? -v : v;
-}
+unsigned long __cdecl strtoul(const char *s, char **end, int base) { return to_ul(s, 0, (void **)end, base); }
+unsigned long __cdecl wcstoul(const WCHAR *s, WCHAR **end, int base) { return to_ul(s, 1, (void **)end, base); }
+long __cdecl strtol(const char *s, char **end, int base) { return (long)strtoul(s, end, base); }
+long __cdecl wcstol(const WCHAR *s, WCHAR **end, int base) { return (long)wcstoul(s, end, base); }
 
 int __cdecl atoi(const char *s) { return (int)strtol(s, NULL, 10); }
 long __cdecl atol(const char *s) { return strtol(s, NULL, 10); }
@@ -304,14 +195,12 @@ char *__cdecl _itoa(int v, char *buf, int radix) { return ul_to_a(radix == 10 &&
 char *__cdecl _ltoa(long v, char *buf, int radix) { return _itoa((int)v, buf, radix); }
 char *__cdecl _ultoa(unsigned long v, char *buf, int radix) { return ul_to_a(v, buf, radix, 0); }
 
+size_t __cdecl mbstowcs(WCHAR *d, const char *s, size_t n);
+
 WCHAR *__cdecl _itow(int v, WCHAR *buf, int radix)
 {
     char a[40];
-    _itoa(v, a, radix);
-    for (int i = 0;; i++) {
-        buf[i] = (UCHAR)a[i];
-        if (!a[i]) break;
-    }
+    mbstowcs(buf, _itoa(v, a, radix), sizeof a);
     return buf;
 }
 
@@ -531,6 +420,21 @@ VOID NTAPI RtlUpperString(PSTRING d, const PSTRING s)
     d->Length = n;
 }
 
+NTSTATUS ntk_us_make(UNICODE_STRING *u, const WCHAR *w1, const char *a, const WCHAR *w2, ULONG len2)
+{
+    ULONG n1 = w1 ? wcslen(w1) : 0, na = a ? strlen(a) : 0, len = (n1 + na) * sizeof(WCHAR) + len2;
+    u->Length = u->MaximumLength = 0;
+    u->Buffer = pool_alloc(len + 4);
+    if (!u->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    memcpy(u->Buffer, w1, n1 * sizeof(WCHAR));
+    for (ULONG i = 0; i < na; i++) u->Buffer[n1 + i] = (UCHAR)a[i];
+    memcpy(u->Buffer + n1 + na, w2, len2);
+    u->Buffer[(len + 1) / 2] = 0;
+    u->Length = (USHORT)len;
+    u->MaximumLength = (USHORT)(len + sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS alloc_us(PUNICODE_STRING d, ULONG bytes)
 {
     if (bytes > 0xFFFE) return STATUS_INVALID_PARAMETER_2;
@@ -606,20 +510,15 @@ NTSTATUS NTAPI RtlUpcaseUnicodeStringToAnsiString(PANSI_STRING d, PCUNICODE_STRI
     return st;
 }
 
-VOID NTAPI RtlFreeUnicodeString(PUNICODE_STRING s)
+void ntk_us_free(UNICODE_STRING *s)
 {
-    if (s->Buffer) ExFreePool(s->Buffer);
+    pool_free(s->Buffer);
     s->Buffer = NULL;
     s->Length = s->MaximumLength = 0;
 }
 
-VOID NTAPI RtlFreeAnsiString(PANSI_STRING s)
-{
-    if (s->Buffer) ExFreePool(s->Buffer);
-    s->Buffer = NULL;
-    s->Length = s->MaximumLength = 0;
-}
-
+VOID NTAPI RtlFreeUnicodeString(PUNICODE_STRING s) { ntk_us_free(s); }
+VOID NTAPI RtlFreeAnsiString(PANSI_STRING s) { ntk_us_free((UNICODE_STRING *)s); }  /* the same three fields */
 VOID NTAPI RtlFreeOemString(POEM_STRING s) { RtlFreeAnsiString(s); }
 
 ULONG NTAPI RtlxAnsiStringToUnicodeSize(PCANSI_STRING s) { return s->Length * 2u + 2; }
@@ -686,7 +585,6 @@ NTSTATUS NTAPI RtlDuplicateUnicodeString(ULONG flags, PCUNICODE_STRING s, PUNICO
 
 NTSTATUS NTAPI RtlCharToInteger(PCSZ s, ULONG base, PULONG v)
 {
-    int neg;
     if (base && base != 2 && base != 8 && base != 10 && base != 16) return STATUS_INVALID_PARAMETER;
     const char *p = s;
     while (*p == ' ' || *p == '\t') p++;
@@ -694,17 +592,17 @@ NTSTATUS NTAPI RtlCharToInteger(PCSZ s, ULONG base, PULONG v)
         base = p[1] == 'b' ? 2 : 8;
         p += 2;
     }
-    *v = to_ul(p, 0, NULL, base ? (int)base : 10, &neg);
-    if (base == 0 && p[0] == '0' && (p[1] | 32) == 'x') *v = to_ul(p, 0, NULL, 16, &neg);
-    if (neg) *v = -*v;
+    if (base == 0)
+        base = p[0] == '0' && (p[1] | 32) == 'x' ? 16 : 10;
+    *v = strtoul(p, NULL, (int)base);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI RtlUnicodeStringToInteger(PCUNICODE_STRING s, ULONG base, PULONG v)
 {
     char a[40];
-    ULONG n = s->Length / 2 < sizeof a - 1 ? s->Length / 2 : sizeof a - 1;
-    for (ULONG i = 0; i < n; i++) a[i] = s->Buffer[i] < 128 ? (char)s->Buffer[i] : '?';
+    ULONG n;
+    RtlUnicodeToMultiByteN(a, sizeof a - 1, &n, s->Buffer, s->Length);
     a[n] = 0;
     return RtlCharToInteger(a, base, v);
 }
@@ -754,16 +652,18 @@ NTSTATUS NTAPI RtlInt64ToUnicodeString(ULONGLONG v, ULONG base, PUNICODE_STRING 
 
 /* ------------------------------------------------------------ GUIDs */
 
+void ntk_guid_text(char d[39], const GUID *g)
+{
+    const UCHAR *b = g->Data4;
+    ntk_fmt(d, 39, "{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", g->Data1, g->Data2, g->Data3, b[0], b[1],
+            b[2], b[3], b[4], b[5], b[6], b[7]);
+}
+
 NTSTATUS NTAPI RtlStringFromGUID(REFGUID g, PUNICODE_STRING s)
 {
-    char a[40];
-    _snprintf(a, sizeof a, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2,
-              g->Data3, g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6],
-              g->Data4[7]);
-    if (alloc_us(s, 39 * 2)) return STATUS_NO_MEMORY;
-    for (int i = 0; i < 39; i++) s->Buffer[i] = (UCHAR)a[i];
-    s->Length = 38 * 2;
-    return STATUS_SUCCESS;
+    char a[39];
+    ntk_guid_text(a, g);
+    return ntk_us_make(s, NULL, a, NULL, 0) ? STATUS_NO_MEMORY : STATUS_SUCCESS;
 }
 
 NTSTATUS NTAPI RtlGUIDFromString(PUNICODE_STRING s, GUID *g)
@@ -887,22 +787,16 @@ BOOLEAN NTAPI RtlTimeFieldsToTime(PTIME_FIELDS f, PLARGE_INTEGER t)
 #define SECS_1601_1970 11644473600ULL
 #define SECS_1601_1980 11960006400ULL
 
-BOOLEAN NTAPI RtlTimeToSecondsSince1970(PLARGE_INTEGER t, PULONG s)
+static BOOLEAN secs_since(PLARGE_INTEGER t, ULONGLONG base, PULONG s)
 {
     ULONGLONG v = (ULONGLONG)t->QuadPart / 10000000;
-    if (v < SECS_1601_1970 || v - SECS_1601_1970 > 0xFFFFFFFFu) return FALSE;
-    *s = (ULONG)(v - SECS_1601_1970);
+    if (v < base || v - base > 0xFFFFFFFFu) return FALSE;
+    *s = (ULONG)(v - base);
     return TRUE;
 }
 
-BOOLEAN NTAPI RtlTimeToSecondsSince1980(PLARGE_INTEGER t, PULONG s)
-{
-    ULONGLONG v = (ULONGLONG)t->QuadPart / 10000000;
-    if (v < SECS_1601_1980 || v - SECS_1601_1980 > 0xFFFFFFFFu) return FALSE;
-    *s = (ULONG)(v - SECS_1601_1980);
-    return TRUE;
-}
-
+BOOLEAN NTAPI RtlTimeToSecondsSince1970(PLARGE_INTEGER t, PULONG s) { return secs_since(t, SECS_1601_1970, s); }
+BOOLEAN NTAPI RtlTimeToSecondsSince1980(PLARGE_INTEGER t, PULONG s) { return secs_since(t, SECS_1601_1980, s); }
 VOID NTAPI RtlSecondsSince1970ToTime(ULONG s, PLARGE_INTEGER t) { t->QuadPart = (LONGLONG)((s + SECS_1601_1970) * 10000000); }
 VOID NTAPI RtlSecondsSince1980ToTime(ULONG s, PLARGE_INTEGER t) { t->QuadPart = (LONGLONG)((s + SECS_1601_1980) * 10000000); }
 
@@ -1259,40 +1153,25 @@ static void res_sleep(void)
     KeDelayExecutionThread(KernelMode, FALSE, &t);
 }
 
-BOOLEAN NTAPI ExAcquireResourceExclusiveLite(PERESOURCE r, BOOLEAN wait)
+/* excl: RES_EXCLUSIVE or 0; an exclusive owner may take it again either way */
+static BOOLEAN acquire(PERESOURCE r, BOOLEAN wait, USHORT excl)
 {
-    PVOID me = ntk_cur;
-    for (;;) {
-        if (!r->ActiveCount || ((r->Flag & RES_EXCLUSIVE) && r->OwnerEntry.OwnerThread == (ERESOURCE_THREAD)me)) {
-            r->Flag |= RES_EXCLUSIVE;
-            r->OwnerEntry.OwnerThread = (ERESOURCE_THREAD)me;
-            r->ActiveCount++;
-            return TRUE;
-        }
+    ERESOURCE_THREAD me = (ERESOURCE_THREAD)ntk_cur;
+    while ((excl ? r->ActiveCount : r->Flag & RES_EXCLUSIVE) &&
+           !((r->Flag & RES_EXCLUSIVE) && r->OwnerEntry.OwnerThread == me)) {
         if (!wait)
             return FALSE;
         r->ContentionCount++;
         res_sleep();
     }
+    r->Flag |= excl;
+    r->OwnerEntry.OwnerThread = me;
+    r->ActiveCount++;
+    return TRUE;
 }
 
-BOOLEAN NTAPI ExAcquireResourceSharedLite(PERESOURCE r, BOOLEAN wait)
-{
-    PVOID me = ntk_cur;
-    for (;;) {
-        if (!(r->Flag & RES_EXCLUSIVE) || r->OwnerEntry.OwnerThread == (ERESOURCE_THREAD)me) {
-            if (!(r->Flag & RES_EXCLUSIVE))
-                r->OwnerEntry.OwnerThread = (ERESOURCE_THREAD)me;
-            r->ActiveCount++;
-            return TRUE;
-        }
-        if (!wait)
-            return FALSE;
-        r->ContentionCount++;
-        res_sleep();
-    }
-}
-
+BOOLEAN NTAPI ExAcquireResourceExclusiveLite(PERESOURCE r, BOOLEAN wait) { return acquire(r, wait, RES_EXCLUSIVE); }
+BOOLEAN NTAPI ExAcquireResourceSharedLite(PERESOURCE r, BOOLEAN wait) { return acquire(r, wait, 0); }
 BOOLEAN NTAPI ExAcquireSharedStarveExclusive(PERESOURCE r, BOOLEAN wait) { return ExAcquireResourceSharedLite(r, wait); }
 BOOLEAN NTAPI ExAcquireSharedWaitForExclusive(PERESOURCE r, BOOLEAN wait) { return ExAcquireResourceSharedLite(r, wait); }
 
@@ -1344,14 +1223,12 @@ VOID NTAPI IoInitializeRemoveLockEx(PIO_REMOVE_LOCK l, ULONG tag, ULONG maxmin, 
 
 NTSTATUS NTAPI IoAcquireRemoveLockEx(PIO_REMOVE_LOCK l, PVOID tag, PCSTR file, ULONG line, ULONG size)
 {
-    (void)tag; (void)file; (void)line; (void)size;
+    (void)file; (void)line;
     InterlockedIncrementW98(&l->Common.IoCount);
-    if (l->Common.Removed) {
-        if (!InterlockedDecrementW98(&l->Common.IoCount))
-            KeSetEvent(&l->Common.RemoveEvent, IO_NO_INCREMENT, FALSE);
-        return STATUS_DELETE_PENDING;
-    }
-    return STATUS_SUCCESS;
+    if (!l->Common.Removed)
+        return STATUS_SUCCESS;
+    IoReleaseRemoveLockEx(l, tag, size);
+    return STATUS_DELETE_PENDING;
 }
 
 VOID NTAPI IoReleaseRemoveLockEx(PIO_REMOVE_LOCK l, PVOID tag, ULONG size)
@@ -1402,6 +1279,7 @@ NTSTATUS NTAPI KeRestoreFloatingPointState(PKFLOATING_SAVE s)
  * level, the filter (NULL for __finally) and the handler. */
 struct ms_frame { struct ms_frame *prev; PVOID handler; struct ms_scope *scope; LONG level; };
 struct ms_scope { LONG prev; PVOID filter; PVOID handler; };
+typedef EXCEPTION_DISPOSITION __cdecl ms_handler(PEXCEPTION_RECORD, PVOID, PCONTEXT, PVOID);
 
 #define EXCEPTION_UNWINDING_F 2
 #define EXCEPTION_EXIT_UNWIND_F 4
@@ -1450,8 +1328,7 @@ VOID NTAPI RtlUnwind(PVOID target, PVOID ip, PEXCEPTION_RECORD rec, PVOID ret)
     rec->ExceptionFlags |= target ? EXCEPTION_UNWINDING_F : EXCEPTION_UNWINDING_F | EXCEPTION_EXIT_UNWIND_F;
     struct ms_frame *f = EXLIST;
     while (f != (struct ms_frame *)0xFFFFFFFF && f != target) {
-        EXCEPTION_DISPOSITION (__cdecl *h)(PEXCEPTION_RECORD, PVOID, PCONTEXT, PVOID) = f->handler;
-        h(rec, f, NULL, NULL);
+        ((ms_handler *)f->handler)(rec, f, NULL, NULL);
         f = f->prev;
         EXLIST = f;
     }
@@ -1506,14 +1383,11 @@ VOID NTAPI RtlRaiseException(PEXCEPTION_RECORD rec)
     CONTEXT ctx;
     memset(&ctx, 0, sizeof ctx);
     for (struct ms_frame *f = EXLIST; f != (struct ms_frame *)0xFFFFFFFF && f; f = f->prev) {
-        EXCEPTION_DISPOSITION (__cdecl *h)(PEXCEPTION_RECORD, PVOID, PCONTEXT, PVOID) = f->handler;
-        if (h(rec, f, &ctx, NULL) == ExceptionContinueExecution)
+        if (((ms_handler *)f->handler)(rec, f, &ctx, NULL) == ExceptionContinueExecution)
             return;
     }
-    void *ret = __builtin_return_address(0);
-    struct ntk_module *m = ldr->at((uint32_t)ret);
-    kapi->panic("ntoskrnl: exception %x not handled (raised from %s+%x)\n", rec->ExceptionCode, m ? m->name : "?",
-                m ? (uint32_t)ret - m->base : 0);
+    kapi->panic("ntoskrnl: exception %x not handled (raised from %s)\n", rec->ExceptionCode,
+                ntk_where(__builtin_return_address(0)));
 }
 
 VOID NTAPI ExRaiseStatus(NTSTATUS st)
