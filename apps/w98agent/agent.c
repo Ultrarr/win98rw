@@ -330,10 +330,15 @@ static void do_crc(const u8 *p, u32 n)
         return fail(GetLastError());
     u32 c = 0, size = 0;
     DWORD got;
-    while (ReadFile(f, fbuf, sizeof fbuf, &got, NULL) && got) {
+    do {
+        if (!ReadFile(f, fbuf, sizeof fbuf, &got, NULL)) {
+            DWORD e = GetLastError();
+            CloseHandle(f);
+            return fail(e);         /* not the CRC of the part before it */
+        }
         c = crc32(c, fbuf, got);
         size += got;
-    }
+    } while (got);
     CloseHandle(f);
     wr32(pay, size);
     wr32(pay + 4, c);
