@@ -145,8 +145,9 @@ group video && for m in $(machines 486:20 pentium3:64); do
     has 'configmg: PCI.VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02.008000 (node' \
         'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
         'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
-        'WDMTEST: driver checks 7ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
-        'ntkern: TWDEP.SYS unloaded: TWFAIL.SYS did not load' \
+        'WDMTEST: driver checks fff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
+        'ntkern: TWDEP.SYS unloaded: TWFAIL.SYS did not load' 'ntkern: TWNO.SYS unloaded' \
+        'ntoskrnl: TWDEP.SYS DllUnload: 0' 'ntoskrnl: TWNO.SYS stays loaded: it left a timer behind' \
         'WDMTEST: PASS' 'TESTMP: GARTInit instance 3, bridge 0:0 id 12378086' 'gart: win98rw test GART (TESTMP.PCI) for host bridge 12378086' \
         'TESTMP: map 3 at +2000' 'GARTTEST: the test miniport' 'GARTTEST: PASS' 'TESTMP: free 8, ' \
         'HALTEST: nonlocal heap at e' 'HALTEST: nonlocal video memory, [0-9]* checks: PASS' 'ALL TESTS DONE'

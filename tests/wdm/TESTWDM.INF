@@ -25,6 +25,7 @@ AddReg=TestWdm.AddReg
 TESTWDM.SYS,,,
 TWFAIL.SYS,,,
 TWDEP.SYS,,,
+TWNO.SYS,,,
 
 [TestWdm.AddReg]
 HKR,,DevLoader,,*ntkern
@@ -32,6 +33,10 @@ HKR,,NTMPDriver,,testwdm.sys
 HKR,,TestValue,0x10001,1234
 ; a driver whose import is missing (TESTWDM.SYS loads it)
 HKLM,System\CurrentControlSet\Services\TWFAIL,ErrorControl,0x10001,0
+; a driver whose DriverEntry fails, under two names
+HKLM,System\CurrentControlSet\Services\TWNO,ErrorControl,0x10001,0
+HKLM,System\CurrentControlSet\Services\TWLEFT,ErrorControl,0x10001,0
+HKLM,System\CurrentControlSet\Services\TWLEFT,ImagePath,,TWNO.SYS
 
 [Strings]
 W98RW="win98rw"

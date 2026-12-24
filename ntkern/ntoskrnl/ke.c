@@ -747,7 +747,7 @@ BOOLEAN NTAPI PsGetVersion(PULONG maj, PULONG min, PULONG build, PUNICODE_STRING
 
 /* the worker thread of work items (IoQueueWorkItem, ExQueueWorkItem) */
 struct work { struct work *next; void (*fn)(PVOID); PVOID ctx; };
-static struct work *work_head, *work_tail;
+static struct work *work_head, *work_tail, *work_now;     /* waiting, and the one that runs */
 static KEVENT work_event;
 static int worker_up;
 
@@ -761,7 +761,9 @@ static VOID NTAPI worker(PVOID unused)
             work_head = w->next;
             if (!work_head)
                 work_tail = NULL;
+            work_now = w;
             w->fn(w->ctx);
+            work_now = NULL;
             pool_free(w);
             if (ntk_irql != PASSIVE_LEVEL) {
                 ntk_log("ntoskrnl: a work item returned at IRQL %u\n", ntk_irql);
@@ -920,6 +922,37 @@ BOOLEAN NTAPI KeSynchronizeExecution(PKINTERRUPT i, PKSYNCHRONIZE_ROUTINE fn, PV
 }
 
 VOID NTAPI KeReleaseInterruptSpinLock(PKINTERRUPT i, KIRQL o) { (void)i; ntk_irql = o; }
+
+/* A driver that gives up must stop these itself. If it left one behind,
+ * its memory cannot go (io.c, may_unload). */
+const char *ke_uses(ULONG base, ULONG size)
+{
+#define INSIDE(p) ((ULONG)(p) - base < size)
+    for (int n = 0; n < 16; n++)
+        for (struct _KINTERRUPT *i = lines[n]; i; i = i->next)
+            if (INSIDE(i->isr))
+                return "an interrupt";
+    for (PLIST_ENTRY e = timer_list.Flink; e != &timer_list; e = e->Flink) {
+        PKTIMER t = CONTAINING_RECORD(e, KTIMER, TimerListEntry);
+        if (INSIDE(t) || INSIDE(t->Dpc) || (t->Dpc && INSIDE(t->Dpc->DeferredRoutine)))
+            return "a timer";
+    }
+    for (PLIST_ENTRY e = dpc_queue.Flink; e != &dpc_queue; e = e->Flink) {
+        PKDPC d = CONTAINING_RECORD(e, KDPC, DpcListEntry);
+        if (INSIDE(d) || INSIDE(d->DeferredRoutine))
+            return "a DPC";
+    }
+    for (struct _KTHREAD *t = threads; t; t = t->next)
+        if (t->state != TH_DONE && INSIDE(t->start))
+            return "a thread";
+    if (work_now && INSIDE(work_now->fn))
+        return "a work item";
+    for (struct work *w = work_head; w; w = w->next)
+        if (INSIDE(w->fn))
+            return "a work item";
+    return NULL;
+#undef INSIDE
+}
 
 /* ------------------------------------------------------- bug checks */
 

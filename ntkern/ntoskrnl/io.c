@@ -13,6 +13,7 @@
 #include "../../common/vendor/devices.h"
 
 #define NTKM_INITED 1                   /* DllInitialize was called */
+#define NTKM_DRIVER 2                   /* loaded as a driver: DriverEntry instead */
 
 static const WCHAR *const reg_services = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
 
@@ -37,6 +38,14 @@ static void release_driver(void *o)
     ntk_us_free(&d->DriverName);
     if (d->DriverExtension)
         ntk_us_free(&d->DriverExtension->ServiceKeyName);
+    for (struct drvext **p = &drvexts, *e; (e = *p);) {
+        if (e->drv != d) {
+            p = &e->next;
+            continue;
+        }
+        *p = e->next;
+        pool_free(e);
+    }
 }
 
 static DRIVER_OBJECT *new_driver(const char *svc)
@@ -83,8 +92,29 @@ static void init_export_drivers(void)
     }
 }
 
+/* Whether a module nobody needs any more may leave the memory: a driver
+ * that failed, or an export driver loaded for it, whose code may have run.
+ * The latter needs a DllUnload that agrees (Windows DDK). */
+static int may_unload(struct ntk_module *m)
+{
+    if (!(m->flags & NTKM_DRIVER)) {
+        NTSTATUS (NTAPI *exit)(void) = (void *)ldr->export(m, "DllUnload");
+        if (!exit)
+            return 0;
+        NTSTATUS s = exit();
+        ntk_log("ntoskrnl: %s DllUnload: %x\n", m->name, s);
+        if (!NT_SUCCESS(s))
+            return 0;
+    }
+    const char *left = ke_uses(m->base, m->size);
+    if (left)
+        ntk_log("ntoskrnl: %s stays loaded: it left %s behind\n", m->name, left);
+    return !left;
+}
+
 /* Loads a driver and calls its DriverEntry with the registry path regpath
- * (Windows 98 gives WDM drivers their software key). */
+ * (Windows 98 gives WDM drivers their software key). A driver that
+ * answers with an error leaves the memory again. */
 NTSTATUS io_load_driver(const char *file, const char *regpath, DRIVER_OBJECT **out)
 {
     char svc[32];
@@ -107,11 +137,13 @@ NTSTATUS io_load_driver(const char *file, const char *regpath, DRIVER_OBJECT **o
         *out = m->driver;
         return STATUS_SUCCESS;
     }
-    m->flags |= NTKM_INITED;
+    m->flags |= NTKM_INITED | NTKM_DRIVER;
     init_export_drivers();
     DRIVER_OBJECT *d = new_driver(svc);
-    if (!d)
+    if (!d) {
+        ldr->unload(m, may_unload);
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
     d->DriverStart = (PVOID)m->base;
     d->DriverSize = m->size;
     d->DriverInit = (PDRIVER_INITIALIZE)m->entry;
@@ -124,7 +156,12 @@ NTSTATUS io_load_driver(const char *file, const char *regpath, DRIVER_OBJECT **o
     ntk_log("ntoskrnl: %s DriverEntry: %x\n", m->name, s);
     if (!NT_SUCCESS(s)) {
         m->driver = NULL;
+        if (d->DeviceObject) {          /* its devices can still be opened */
+            ntk_log("ntoskrnl: %s stays loaded: it left a device behind\n", m->name);
+            return s;
+        }
         ObfDereferenceObject(d);
+        ldr->unload(m, may_unload);
         return s;
     }
     *out = d;
