@@ -166,6 +166,57 @@ static void t_memory_location(IDirectDraw2 *dd, DWORD heap, DWORD left)
     IDirectDrawSurface_Release(s);
 }
 
+/* What the driver's caps rule out (VMPROBE /C on Windows 98 SE): the width
+ * comes first, then the kind of surface, then the missing nonlocal heap. */
+static void t_driver_takes(IDirectDraw2 *dd)
+{
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw2_GetCaps(dd, &hw, NULL), DD_OK);
+    DDSURFACEDESC cur = { 0 }, d = { 0 };
+    cur.dwSize = d.dwSize = sizeof d;
+    HR(IDirectDraw2_GetDisplayMode(dd, &cur), DD_OK);
+    IDirectDrawSurface *s = NULL;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = cur.dwWidth + 1;
+    d.dwHeight = 2;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    IDirectDrawSurface_Release(s);
+    if (!(hw.dwCaps2 & DDCAPS2_WIDESURFACES)) {
+        static const DWORD kinds[] = { DDSCAPS_OFFSCREENPLAIN, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY,
+            DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM,
+            DDSCAPS_TEXTURE, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY };
+        for (int i = 0; i < (int)(sizeof kinds / sizeof *kinds); i++) {
+            d.ddsCaps.dwCaps = kinds[i];
+            HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
+        }
+    }
+    d.dwWidth = 64;
+    if (!(hw.ddsCaps.dwCaps & DDSCAPS_TEXTURE)) {
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY;
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_NOTEXTUREHW);
+        d.ddsCaps.dwCaps |= DDSCAPS_NONLOCALVIDMEM;
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_NOTEXTUREHW);
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE;
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DD_OK);
+        DDSCAPS c = { 0 };
+        HR(IDirectDrawSurface_GetCaps(s, &c), DD_OK);
+        CHECK(c.dwCaps & DDSCAPS_SYSTEMMEMORY, "texture caps %x", (unsigned)c.dwCaps);
+        IDirectDrawSurface_Release(s);
+    }
+    if (!(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER)) {
+        d.dwFlags |= DDSD_ZBUFFERBITDEPTH;
+        d.dwZBufferBitDepth = 16;
+        d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_NOZBUFFERHW);
+        d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER;
+        HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DD_OK);
+        IDirectDrawSurface_Release(s);
+    }
+    note("surfaces the driver's caps rule out: PASS");
+}
+
 static void t_hardware_only(void)
 {
     IDirectDraw *a = NULL, *b = NULL;
@@ -205,7 +256,8 @@ static void t_hardware_only(void)
     HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_NOZBUFFERHW);
     d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
     d.dwZBufferBitDepth = 32;
-    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_UNSUPPORTED);
+    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL),
+       hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER ? DDERR_UNSUPPORTED : DDERR_NOZBUFFERHW);
     d.dwFlags &= ~DDSD_ZBUFFERBITDEPTH;
     d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
     HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_NOTEXTUREHW);

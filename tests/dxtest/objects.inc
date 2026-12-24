@@ -241,7 +241,11 @@ static void t_alpha_surfaces(IDirectDraw *dd, int video, int emulation)
     a.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY;
     HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), emulation ? DDERR_NODIRECTDRAWHW : DDERR_INVALIDPARAMS);
     a.ddsCaps.dwCaps &= ~DDSCAPS_ALPHA;
-    HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), emulation ? DDERR_NODIRECTDRAWHW : DDERR_UNSUPPORTED);
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw7_GetCaps(dd7, &hw, NULL), DD_OK);
+    HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), emulation ? DDERR_NODIRECTDRAWHW :
+       hw.ddsCaps.dwCaps & DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_NOTEXTUREHW);
     a.ddsCaps.dwCaps = DDSCAPS_TEXTURE;
     HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), DD_OK);
     HR(IDirectDrawSurface7_Lock(t, NULL, &r, DDLOCK_WAIT, NULL), DD_OK);

@@ -454,6 +454,25 @@ goes to the next window on SE. The taskbar's differences are in
   cleared ([lost surfaces](#threads-alt-tab-and-lost-surfaces)).
   [System memory surfaces survive](../cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
 
+### What the driver's caps rule out
+
+Windows 98 SE, seen with `VMPROBE /C` on the S3 Trio64V2/DX, the GD5429 and the
+Rage Pro ([results](../testing/s3.md#what-the-drivers-caps-rule-out-e02)).
+A surface that asks for system memory passes. For the others, in this order
+and before the pixel format, a missing nonlocal heap or the free memory count:
+
+1. Wider than the screen in its current mode: `DDERR_INVALIDPARAMS`, with or
+   without a location, unless the driver has `DDCAPS2_WIDESURFACES`. An
+   emulation-only object has no driver, so the limit always holds there.
+2. `TEXTURE` in video memory without `DDSCAPS_TEXTURE` in the driver's surface
+   caps: `DDERR_NOTEXTUREHW`. `ZBUFFER` without `DDSCAPS_ZBUFFER`:
+   `DDERR_NOZBUFFERHW`. With hardware-only creation a location is not needed.
+
+Heights have no such limit. `driver_takes` in `surface.c` does this. The HEL and our
+own chip drivers have all of these caps. The [software HAL](d3d.md) keeps textures and
+depth buffers "in video memory". D3D8 and D3D9 ask for system memory by name when the back
+buffer of a window is wider than the screen.
+
 ## Video memory heap
 
 `VMPROBE.EXE` (tools/vmprobe) compared the heap with Windows 98 SE on

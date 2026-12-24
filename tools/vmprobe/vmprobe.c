@@ -19,14 +19,22 @@
  * of access: fills, copies, colour keys, Lock, GetDC, a flip chain, a mode
  * change with Restore. A write into a neighbour changes it. At 640x480x8,
  * with /D at 16 bpp.
+ *
+ * /C asks CreateSurface for many kinds of surface, each with several
+ * locations, formats, widths and heights, through IDirectDraw2 and
+ * IDirectDraw7, and logs the result, the caps, the pitch and whether
+ * free video memory changed; then surfaces wider than a new mode are
+ * restored. 640x480x8, or 16 with /D. /H and /E open the hardware or
+ * the emulation alone.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
-#define DIRECTDRAW_VERSION 0x0500
+#define DIRECTDRAW_VERSION 0x0700
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
 
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
+static const GUID iid_dd7 = { 0x15E65EC0, 0x3B9C, 0x11D2, { 0xB9, 0x2F, 0x00, 0x60, 0x97, 0x97, 0xEA, 0x5B } };
 static HANDLE log_file;
 static HWND win;
 static char line[320];
@@ -716,6 +724,145 @@ static void neighbours(DWORD bpp)
     counts("neighbours released");
 }
 
+/* ------------------------------------------- what CreateSurface takes, /C */
+
+struct kind {
+    const char *name;
+    DWORD caps;
+};
+
+static const struct kind kinds[] = {
+    { "plain", DDSCAPS_OFFSCREENPLAIN },
+    { "texture", DDSCAPS_TEXTURE },
+    { "zbuffer", DDSCAPS_ZBUFFER },
+    { "target", DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE },
+    { "3ddevice", DDSCAPS_3DDEVICE },
+    { "tex+plain", DDSCAPS_TEXTURE | DDSCAPS_OFFSCREENPLAIN },
+    { "tex+target", DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE },
+    { "mipmaps", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX },
+    { "alloconload", DDSCAPS_TEXTURE | DDSCAPS_ALLOCONLOAD },
+    { "no kind", 0 },
+    { "overlay", DDSCAPS_OVERLAY },
+};
+
+static const struct kind places[] = {
+    { "any", 0 },
+    { "video", DDSCAPS_VIDEOMEMORY },
+    { "local", DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM },
+    { "nonlocal", DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM },
+    { "system", DDSCAPS_SYSTEMMEMORY },
+};
+
+static const struct {
+    const char *name;
+    DDPIXELFORMAT pf;
+} formats[] = {
+    { "-", { 0 } },
+    { "pal8", { 32, DDPF_RGB | DDPF_PALETTEINDEXED8, 0, { 8 }, { 0 }, { 0 }, { 0 }, { 0 } } },
+    { "565", { 32, DDPF_RGB, 0, { 16 }, { 0xF800 }, { 0x7E0 }, { 0x1F }, { 0 } } },
+    { "555", { 32, DDPF_RGB, 0, { 16 }, { 0x7C00 }, { 0x3E0 }, { 0x1F }, { 0 } } },
+    { "4444", { 32, DDPF_RGB | DDPF_ALPHAPIXELS, 0, { 16 }, { 0xF00 }, { 0xF0 }, { 0xF }, { 0xF000 } } },
+    { "888", { 32, DDPF_RGB, 0, { 32 }, { 0xFF0000 }, { 0xFF00 }, { 0xFF }, { 0 } } },
+    { "yuy2", { 32, DDPF_FOURCC, MAKEFOURCC('Y', 'U', 'Y', '2'), { 0 }, { 0 }, { 0 }, { 0 }, { 0 } } },
+    { "z16", { 32, DDPF_ZBUFFER, 0, { 16 }, { 0 }, { 0xFFFF }, { 0 }, { 0 } } },
+    { "z32", { 32, DDPF_ZBUFFER, 0, { 32 }, { 0 }, { 0xFFFFFFFF }, { 0 }, { 0 } } },
+};
+
+static IDirectDraw7 *dd7;
+
+/* One request; keeps the surface when keep is given. */
+static void ask(int ver, const struct kind *k, const struct kind *m, int f, DWORD w, DWORD h, IDirectDrawSurface **keep)
+{
+    DDSURFACEDESC2 d = { 0 };
+    d.dwSize = ver == 7 ? sizeof d : sizeof(DDSURFACEDESC);
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = w;
+    d.dwHeight = h;
+    d.ddsCaps.dwCaps = k->caps | m->caps;
+    if ((k->caps & DDSCAPS_ZBUFFER) && ver != 7) {
+        d.dwFlags |= DDSD_ZBUFFERBITDEPTH;
+        d.dwRefreshRate = formats[f].pf.dwZBufferBitDepth;      /* dwZBufferBitDepth of the old one */
+    } else if (f) {
+        d.dwFlags |= DDSD_PIXELFORMAT;
+        d.ddpfPixelFormat = formats[f].pf;
+    }
+    IDirectDrawSurface *s = NULL;
+    DWORD f0 = vfree(NULL), caps = 0;
+    LONG pitch = 0;
+    HRESULT hr = ver == 7 ? IDirectDraw7_CreateSurface(dd7, &d, (IDirectDrawSurface7 **)&s, NULL)
+                          : IDirectDraw2_CreateSurface(dd, (DDSURFACEDESC *)&d, &s, NULL);
+    if (!hr) {
+        DDSURFACEDESC2 g = { 0 };
+        g.dwSize = d.dwSize;
+        hr = IDirectDrawSurface_GetSurfaceDesc(s, (DDSURFACEDESC *)&g);
+        caps = g.ddsCaps.dwCaps;
+        pitch = g.lPitch;
+    }
+    DWORD used = f0 - vfree(NULL);
+    nout += (DWORD)wsprintfA(out + nout, "%d %s %s %s %lux%lu: %08lx", ver, k->name, m->name, formats[f].name, w, h, hr);
+    if (s)
+        nout += (DWORD)wsprintfA(out + nout, " caps %lx pitch %ld took %lu", caps, pitch, used);
+    nout += (DWORD)wsprintfA(out + nout, "\r\n");
+    if (nout > sizeof out - 512)
+        flush_out();
+    if (keep)
+        *keep = s;
+    else if (s)
+        IDirectDrawSurface_Release(s);
+}
+
+static void requests(DWORD bpp)
+{
+    static const WORD wide[] = { 632, 640, 641, 648, 800, 1024, 1280, 1281, 2048, 2049, 5000 };
+    IDirectDrawSurface *p = prim();
+    DDCAPS c = { 0 };
+    c.dwSize = sizeof c;
+    IDirectDraw2_GetCaps(dd, &c, NULL);
+    wsprintfA(line, "VMPROBE: caps %lx caps2 %lx surfaces %lx depths %lx", c.dwCaps, c.dwCaps2, c.ddsCaps.dwCaps,
+              c.dwZBufferBitDepths);
+    note(line);
+    counts("requests");
+    for (int ver = 2; ver <= 7; ver += 5) {
+        for (int k = 0; k < (int)(sizeof kinds / sizeof *kinds); k++)
+            for (int m = 0; m < (int)(sizeof places / sizeof *places); m++) {
+                int z = (kinds[k].caps & DDSCAPS_ZBUFFER) != 0, over = kinds[k].caps == DDSCAPS_OVERLAY;
+                for (int f = z ? 7 : 0; f < (z ? 9 : 7); f++)
+                    ask(ver, &kinds[k], &places[m], f, 64, 64, NULL);
+                for (int w = 0; w < (int)(sizeof wide / sizeof *wide); w++)
+                    ask(ver, &kinds[k], &places[m], z ? 7 : over ? 6 : 0, wide[w], 4, NULL);
+                ask(ver, &kinds[k], &places[m], z ? 7 : over ? 6 : 0, 16, 700, NULL);
+                ask(ver, &kinds[k], &places[m], z ? 7 : over ? 6 : 0, 64, 6000, NULL);
+                /* wrong in two ways: which error comes first? */
+                ask(ver, &kinds[k], &places[m], z ? 7 : over ? 6 : 0, 800, 6000, NULL);
+                ask(ver, &kinds[k], &places[m], z ? 8 : over ? 6 : bpp == 8 ? 2 : 1, 800, 4, NULL);
+            }
+        flush_out();
+    }
+    /* the width limit follows the mode */
+    IDirectDrawSurface *a[4] = { 0 };
+    mode(800, 600, bpp);
+    ask(2, &kinds[0], &places[1], 0, 800, 4, &a[0]);
+    ask(2, &kinds[0], &places[0], 0, 800, 4, &a[1]);
+    ask(2, &kinds[0], &places[1], 0, 801, 4, &a[2]);
+    ask(2, &kinds[0], &places[0], 0, 801, 4, &a[3]);
+    flush_out();
+    for (int i = 0; i < 2; i++) {
+        mode(i ? 800 : 640, i ? 600 : 480, bpp);
+        for (int n = 0; n < 4; n++) {
+            char at[8];
+            wsprintfA(at, "%d", n);
+            lost(at, a[n]);
+            restore(at, a[n]);
+        }
+    }
+    for (int n = 0; n < 4; n++)
+        if (a[n])
+            IDirectDrawSurface_Release(a[n]);
+    if (p)
+        IDirectDrawSurface_Release(p);
+    counts("requests released");
+}
+
 static int has(const char *cmd, const char *sw)
 {
     for (const char *p = cmd; *p; p++)
@@ -745,7 +892,8 @@ void __stdcall start(void)
                           wc.hInstance, NULL);
     pump();
     IDirectDraw *d1;
-    if (DirectDrawCreate(NULL, &d1, NULL) || IDirectDraw_QueryInterface(d1, &iid_dd2, (void **)&dd)) {
+    GUID *which = has(cmd, "h") ? (GUID *)DDCREATE_HARDWAREONLY : has(cmd, "e") ? (GUID *)DDCREATE_EMULATIONONLY : NULL;
+    if (DirectDrawCreate(which, &d1, NULL) || IDirectDraw_QueryInterface(d1, &iid_dd2, (void **)&dd)) {
         note("VMPROBE: no DirectDraw");
         ExitProcess(1);
     }
@@ -777,10 +925,15 @@ void __stdcall start(void)
     HRESULT hr = IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     wsprintfA(line, "VMPROBE: exclusive %08lx", hr);
     note(line);
-    if (has(cmd, "n")) {
+    if (has(cmd, "n") || has(cmd, "c")) {
         DWORD bpp = has(cmd, "d") ? 16 : 8;
         mode(640, 480, bpp);
-        neighbours(bpp);
+        if (has(cmd, "n"))
+            neighbours(bpp);
+        else if (!IDirectDraw2_QueryInterface(dd, &iid_dd7, (void **)&dd7)) {
+            requests(bpp);
+            IDirectDraw7_Release(dd7);
+        }
         IDirectDraw2_RestoreDisplayMode(dd);
         IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
         IDirectDraw2_Release(dd);

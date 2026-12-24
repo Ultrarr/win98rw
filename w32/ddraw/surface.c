@@ -543,6 +543,29 @@ static HRESULT depth_placement(const DDPIXELFORMAT *pf, DWORD caps, int *prefer)
     return *prefer || bits == 16 || bits == 32 ? DD_OK : DDERR_INVALIDPIXELFORMAT;
 }
 
+/* What Windows 98 SE asks the driver's caps before it looks at the format
+ * or the memory (docs/directx/ddraw.md, "What the driver's caps rule out").
+ * The HEL and our own chip drivers have all of these caps. With the
+ * software renderer standing in for a 3D chip textures and depth buffers
+ * in "video memory" stay possible. */
+static HRESULT driver_takes(DWORD caps, DWORD width)
+{
+    if (caps & DDSCAPS_SYSTEMMEMORY)
+        return DD_OK;
+    const DDCORECAPS *c = &ddrv->caps;
+    int texture = (caps & DDSCAPS_TEXTURE) != 0;
+    int wide = dd_creation != DDCREATE_EMULATIONONLY && (c->dwCaps2 & DDCAPS2_WIDESURFACES);
+    if (width > (DWORD)disp.w && !wide && !(texture && soft_hal()))
+        return DDERR_INVALIDPARAMS;
+    if ((!(caps & DDSCAPS_VIDEOMEMORY) && dd_creation != DDCREATE_HARDWAREONLY) || soft_hal())
+        return DD_OK;
+    if (texture && !(c->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
+        return DDERR_NOTEXTUREHW;
+    if ((caps & DDSCAPS_ZBUFFER) && !(c->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+        return DDERR_NOZBUFFERHW;
+    return DD_OK;
+}
+
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
 {
     DDSURFACEDESC2 d = *in;
@@ -573,6 +596,11 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return DDERR_INVALIDPARAMS;
     if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) && dd_creation == DDCREATE_HARDWAREONLY)
         return DDERR_NOTEXTUREHW;
+    if (!(caps & DDSCAPS_PRIMARYSURFACE)) {
+        HRESULT hr = driver_takes(caps, (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : 0);
+        if (FAILED(hr))
+            return hr;
+    }
     if (location == DDSCAPS_NONLOCALVIDMEM && !native_nonlocal())
         return DDERR_NONONLOCALVIDMEM;      /* no nonlocal heap to allocate from */
     if (caps & DDSCAPS_FLIP) {
