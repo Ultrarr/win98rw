@@ -83,9 +83,9 @@ CLSID.
 `SetThreadPriority` and `SetPriorityClass` reach the scheduler: when a
 quantum ends or a thread starts to wait, the ready thread of the highest
 priority runs (of equals, the one that waited longest), a higher-priority
-thread whose wait ends gets in at the next timer tick, and one that has
-not run for 2 s goes first once, so a busy high-priority thread does not
-stop the others for good.
+thread whose wait ends gets in at the next timer tick, and one of a
+lower priority gets [short turns](../BENCH.md#below-a-busy-program), so a
+busy high-priority thread does not stop the others.
 
 ### DX-7: hardware 3D
 

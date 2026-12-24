@@ -1560,6 +1560,17 @@ divide the CPU between the two, `flood` posts 300 messages, `order` lets four th
 
 W32TEST check 159 is the short form: of ten signals of a busy thread the waiting one must answer at least seven within 5 ms. Main answered about a quarter.
 
+### Below a busy thread
+
+`make CPU=486 B=build images build/LOWPRIO.EXE`, then `PROBE=LOWPRIO scripts/wndgap.sh`, about 30 s.
+In [LOWPRIO](../../tools/diskbg/lowprio.c) one busy thread computes (`x2`: two of them, `turns`: two that wait for each other) and another one of the same or a lower priority
+computes as well (`compute`), waits for an event that the busy one sets (`event`) or sleeps (`sleep`), and computes `burn` ms after each wait. Each line gives the two priorities as
+`SetThreadPriority` takes them, how many waits ended (`wakes`), how late the thread ran (`late`, `late_max`), its part of the CPU and the busy ones' (`share`, `busy`, in percent) and
+its longest time without the CPU (`gap_max`), times in tenths of a ms. The last lines time new threads. Require `LOWPRIO done`, `late` near 100 with `burn=0`, and
+`share` near 17, 7, 2 and 1 for `compute` 1, 2, 4 and 7 levels below. It also runs from StartUp on Windows 98 SE. [Results](../BENCH.md#below-a-busy-program).
+
+W32TEST check 160 is the short form: ten sleeps of 10 ms one level below a busy thread need at most 400 ms, 200 as a rule. Before, each took up to 2 s.
+
 ### Pauses in drawing
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
@@ -2506,7 +2517,8 @@ button instead of a flat one, a pressed track looked like any other, and with a 
 #### How a combo box looks
 
 GUITEST check 294 ([combolook.c](../../tests/guitest/combolook.c)) reads every pixel of combo boxes of the three kinds, at rest, with the focus,
-disabled, dropped, and with the button pressed and the mouse on and off it. All 116 records in 4 groups are the same on Windows 98 SE.
+disabled, dropped, and with the button pressed and the mouse on and off it. Narrow ones and ones with a frame of the window are looked at too.
+All 181 records in 6 groups are the same on Windows 98 SE.
 One group has other sizes of the system's bars. [The rules](../cleanroom/combo-boxes.md) and
 [what differs](../cleanroom/combo-boxes.md#what-differs-on-win98rw) have a page of their own. `make build/COMBOLK.EXE` builds it alone; it is used like CCTEST.
 

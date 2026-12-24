@@ -20,7 +20,7 @@ struct cls {
     ATOM atom;
     char *name, *menu;              /* behind the structure (cls_alloc) */
     WNDCLASSEXA wc;
-    int builtin;
+    int builtin;                    /* ours; OUTSIDE: it draws outside itself as Windows' does with CS_PARENTDC */
     DWORD pid;                      /* the process's own class; 0: everyone's */
     struct cls *of;                 /* a process's copy of this everyone's class (cls_mine) */
     struct own_dc own;
@@ -155,6 +155,7 @@ void own_class(const char *name, WNDPROC p, HBRUSH bg);
 HWND own_child(HWND parent, DWORD ex, const char *cls, const char *text, DWORD style, int x, int y, int cx, int cy,
                int id, HGDIOBJ font);
 void own_icon(HWND parent, int x, int y, LPCSTR icon, int id);
+enum { OUTSIDE = 2 };
 ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
 struct wnd *window_at(int x, int y);
 struct wnd *window_hit(int x, int y, int foreign, int *hit);

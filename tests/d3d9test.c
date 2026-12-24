@@ -356,6 +356,44 @@ static void set_camera(void)
     HR(IDirect3DDevice9_SetTransform(dev, D3DTS_PROJECTION, &m), D3D_OK);
 }
 
+/* D3DFVF_XYZW: four floats of position, then the rest. The format is for
+ * shaders; our fixed function draws it too, with w taken as 1. */
+static void t_xyzw(void)
+{
+    struct { float x, y, z, w; DWORD c; float u, v; } p[4] = {
+        { -1, -1, 5, 1, 0xFF00FF00, 1, 2 }, { 1, -1, 5, 1, 0xFF00FF00, 3, 4 },
+        { -1, 1, 5, 1, 0xFF00FF00, 5, 6 }, { 1, 1, 5, 1, 0xFF00FF00, 7, 8 } };
+    const DWORD fvf = D3DFVF_XYZW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+    HR(IDirect3DDevice9_SetFVF(dev, fvf), D3D_OK);
+    clear(0);
+    scene(1);
+    HR(IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, p, sizeof p[0]), D3D_OK);
+    scene(0);
+    PX(320, 240, 0x00FF00, 8);
+    PX(320 - 200, 240, 0x000000, 8);
+
+    IDirect3DVertexBuffer9 *from = NULL, *to = NULL;
+    void *m;
+    HR(IDirect3DDevice9_CreateVertexBuffer(dev, sizeof p, 0, fvf, D3DPOOL_MANAGED, &from, NULL), D3D_OK);
+    HR(IDirect3DVertexBuffer9_Lock(from, 0, 0, &m, 0), D3D_OK);
+    memcpy(m, p, sizeof p);
+    HR(IDirect3DVertexBuffer9_Unlock(from), D3D_OK);
+    struct { float x, y, z, rhw; DWORD c; float u, v; } *o;
+    HR(IDirect3DDevice9_CreateVertexBuffer(dev, 4 * sizeof *o, 0, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1,
+                                           D3DPOOL_SYSTEMMEM, &to, NULL), D3D_OK);
+    HR(IDirect3DDevice9_SetStreamSource(dev, 0, from, 0, sizeof p[0]), D3D_OK);
+    HR(IDirect3DDevice9_ProcessVertices(dev, 0, 0, 4, to, NULL, 0), D3D_OK);
+    HR(IDirect3DVertexBuffer9_Lock(to, 0, 0, (void **)&o, 0), D3D_OK);
+    CHECK(o[0].x > 100 && o[0].x < 320 && o[3].x > 320 && o[3].x < 540 && o[0].y > 240 && o[3].y < 240,
+          "ProcessVertices of XYZW: (%d,%d) (%d,%d)", (int)o[0].x, (int)o[0].y, (int)o[3].x, (int)o[3].y);
+    CHECK(o[3].c == 0xFF00FF00 && o[3].u == 7 && o[3].v == 8, "ProcessVertices of XYZW: colour %x, u %d, v %d",
+          (unsigned)o[3].c, (int)o[3].u, (int)o[3].v);
+    HR(IDirect3DVertexBuffer9_Unlock(to), D3D_OK);
+    HR(IDirect3DDevice9_SetStreamSource(dev, 0, NULL, 0, 0), D3D_OK);
+    IDirect3DVertexBuffer9_Release(from);
+    IDirect3DVertexBuffer9_Release(to);
+}
+
 static void t_buffers(void)
 {
     set_camera();
@@ -456,6 +494,8 @@ static void t_buffers(void)
     HR(IDirect3DDevice9_GetVertexDeclaration(dev, &gd), D3D_OK);
     CHECK(gd == NULL, "declaration after SetFVF");
 
+    if (on_w98rw)
+        t_xyzw();
     HR(IDirect3DDevice9_SetStreamSource(dev, 0, NULL, 0, 0), D3D_OK);
     HR(IDirect3DDevice9_SetStreamSource(dev, 1, NULL, 0, 0), D3D_OK);
     HR(IDirect3DDevice9_SetIndices(dev, NULL), D3D_OK);
@@ -1045,6 +1085,65 @@ static void t_formats(D3DPRESENT_PARAMETERS *pp)
     back_fmt = was;
 }
 
+#define REFS(o, want) do { IUnknown *u_ = (IUnknown *)(o); IUnknown_AddRef(u_); ULONG r_ = IUnknown_Release(u_); \
+        CHECK(r_ == (want), "%s has %u references, want %u", #o, (unsigned)r_, (unsigned)(want)); } while (0)
+
+/* A back buffer names its swap chain as the container, and has references
+ * of its own, which hold the device and not the chain (as Wine's tests
+ * found on Windows). */
+static void check_back(IDirect3DDevice9 *d, IDirect3DSwapChain9 *sc, ULONG devrefs)
+{
+    IDirect3DSurface9 *bb = NULL;
+    HR(IDirect3DSwapChain9_GetBackBuffer(sc, 0, D3DBACKBUFFER_TYPE_MONO, &bb), D3D_OK);
+    REFS(bb, 1);
+    REFS(sc, 1);
+    REFS(d, devrefs + 1);
+    IDirect3DSwapChain9 *cont = NULL;
+    HR(IDirect3DSurface9_GetContainer(bb, &IID_IDirect3DSwapChain9, (void **)&cont), D3D_OK);
+    CHECK(cont == sc, "the back buffer's container is %p, want the chain %p", cont, sc);
+    IDirect3DSwapChain9_Release(cont);
+    IDirect3DDevice9 *no = NULL;
+    HR(IDirect3DSurface9_GetContainer(bb, &IID_IDirect3DDevice9, (void **)&no), E_NOINTERFACE);
+    CHECK(IDirect3DSurface9_Release(bb) == 0, "back buffer references");
+    REFS(d, devrefs);
+}
+
+/* a windowed device with an additional swap chain */
+static void t_chain(IDirect3D9 *d3d)
+{
+    IDirect3DDevice9 *d = NULL;
+    IDirect3DSwapChain9 *sc = NULL;
+    IDirect3DSurface9 *bb = NULL;
+    D3DPRESENT_PARAMETERS pp;
+    memset(&pp, 0, sizeof pp);
+    pp.Windowed = TRUE;
+    pp.SwapEffect = D3DSWAPEFFECT_COPY;
+    pp.BackBufferWidth = pp.BackBufferHeight = 64;
+    pp.BackBufferCount = 1;
+    pp.hDeviceWindow = win;
+    HRESULT hr = IDirect3D9_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, win, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &d);
+    if (FAILED(hr)) {
+        note("no windowed device on this desktop (%x): additional swap chains not checked", (unsigned)hr);
+        return;
+    }
+    HR(IDirect3DDevice9_GetSwapChain(d, 0, &sc), D3D_OK);
+    check_back(d, sc, 2);
+    CHECK(IDirect3DSwapChain9_Release(sc) == 0, "implicit swap chain references");
+    HR(IDirect3DDevice9_CreateAdditionalSwapChain(d, &pp, &sc), D3D_OK);
+    check_back(d, sc, 2);
+    /* the back buffer outlives its chain while the program holds it */
+    HR(IDirect3DSwapChain9_GetBackBuffer(sc, 0, D3DBACKBUFFER_TYPE_MONO, &bb), D3D_OK);
+    CHECK(IDirect3DSwapChain9_Release(sc) == 0, "swap chain references");
+    D3DSURFACE_DESC sd;
+    HR(IDirect3DSurface9_GetDesc(bb, &sd), D3D_OK);
+    CHECK(sd.Width == 64, "back buffer after its chain: width %u", sd.Width);
+    if (on_w98rw)
+        HR(IDirect3DSurface9_GetContainer(bb, &IID_IDirect3DSwapChain9, (void **)&sc), E_NOINTERFACE);
+    CHECK(IDirect3DSurface9_Release(bb) == 0, "back buffer references after its chain");
+    CHECK(IDirect3DDevice9_Release(d) == 0, "windowed device references");
+    note("additional swap chain: checked");
+}
+
 /* --------------------------------------------------------------- speed */
 
 #define GRID 24                     /* GRID x GRID quads, 2 triangles each */
@@ -1211,6 +1310,7 @@ void __stdcall start(void)
     gdev = NULL;
     ULONG left = IDirect3DDevice9_Release(dev);
     CHECK(left == 0, "device references left: %u", (unsigned)left);
+    t_chain(d3d);
     CHECK(IDirect3D9_Release(d3d) == 0, "Direct3D references");
     pump();
     /* the desktop is back: GDI can draw */

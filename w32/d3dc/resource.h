@@ -109,28 +109,28 @@ static HRESULT WINAPI s_QueryInterface(SurfaceIface *This, REFIID riid, void **o
 #endif
 }
 
-/* what holds the surface and gets its references: a texture or a swap chain */
-static IUnknown *s_owner(struct surf *s) { return s->container ? (IUnknown *)s->container : (IUnknown *)s->swap; }
-
+/* A texture's level gives its references to the texture. A back buffer has
+ * its own, which hold the device, not the swap chain (Wine's device tests). */
 static ULONG WINAPI s_AddRef(SurfaceIface *This)
 {
-    IUnknown *owner = s_owner(surf_from(This));
-    return child_AddRef(owner ? (void *)owner : This);
+    struct obj *t = surf_from(This)->container;
+    return child_AddRef(t ? (void *)t : This);
 }
 
 static ULONG WINAPI s_Release(SurfaceIface *This)
 {
-    IUnknown *owner = s_owner(surf_from(This));
-    return owner ? IUnknown_Release(owner) : obj_Release(This);
+    struct obj *t = surf_from(This)->container;
+    return obj_Release(t ? (void *)t : This);
 }
 
+/* its texture, its swap chain (Direct3D 9) or the device */
 static HRESULT WINAPI s_GetContainer(SurfaceIface *This, REFIID riid, void **out)
 {
     struct surf *s = surf_from(This);
     if (!out)
         return D3DERR_INVALIDCALL;
-    IUnknown *owner = s_owner(s);
-    return IUnknown_QueryInterface(owner ? owner : (IUnknown *)&s->o.c.dev->iface, riid, out);
+    void *c = s->container ? (void *)s->container : s->swap ? (void *)s->swap : &s->o.c.dev->iface;
+    return IUnknown_QueryInterface((IUnknown *)c, riid, out);
 }
 
 static HRESULT WINAPI s_GetDesc(SurfaceIface *This, D3DSURFACE_DESC *d)
@@ -508,6 +508,7 @@ static void swap_gone(struct child *c)
     struct swap *s = SWAP(c);
     if (s->implicit)
         return;
+    s->back->swap = NULL;               /* the program may still hold it */
     obj_unbind(s->back);
     mem_free(s);
 }
@@ -558,6 +559,9 @@ HRESULT swap_create(struct dev *d, D3DPRESENT_PARAMETERS *pp, int implicit, stru
         s->c.dev = d;
     } else {
         child_init(&s->c, &swap_vt, d);
+#if D3D_VER == 9
+        s->back->swap = s;
+#endif
     }
     *out = s;
     return D3D_OK;

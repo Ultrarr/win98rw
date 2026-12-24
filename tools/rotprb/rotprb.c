@@ -624,6 +624,99 @@ static void outlines(void)
     }
 }
 
+/* GetGlyphOutline with a matrix (docs/cleanroom/glyph-outlines.md) */
+static void matrices(void)
+{
+    /* eM11, eM12, eM21, eM22 in 16.16 */
+    static const int m[][4] = {
+        { 131072, 0, 0, 65536 }, { 32768, 0, 0, 32768 }, { 65536, 0, 0, -65536 }, { -65536, 0, 0, 65536 },
+        { 0, 65536, -65536, 0 }, { 56756, 32768, -32768, 56756 }, { 46341, 46341, -46341, 46341 }, { 65536, 0, 16384, 65536 },
+        { 65536, 0, 65536, 65536 }, { 65536, 65536, 0, 65536 }, { 100000, 0, 0, 77777 }, { 70000, 12345, -23456, 50000 },
+        { 655360, 0, 0, 655360 }, { 2000, 0, 0, 2000 }, { 65536, 0, 0, 2700 }, { 0, 0, 0, 0 }, { 65536, 65536, 65536, 65536 },
+    };
+    static const struct want fs[] = {
+        { -24, 0, 0, 0, 400, 0, 0, 0 }, { -37, 0, 0, 0, 700, 0, 0, 0 }, { -24, 0, 300, 300, 400, 0, 0, 0 },
+        { -24, 0, 0, 0, 400, 1, 0, 0 }, { -24, 20, 300, 300, 700, 1, 0, 0 }, { -24, 0, 450, 450, 400, 0, 0, 0 },
+        { -300, 0, 0, 0, 400, 0, 0, 0 },
+    };
+    static BYTE buf[40000];
+    char n[60];
+    for (int i = 0; i < COUNT(fs); i++) {
+        HFONT h = font(&fs[i]), o = SelectObject(dc, h);
+        for (int c = 0; c < 3; c++)
+            for (int k = 0; k < COUNT(m); k++) {
+                for (int f = GGO_METRICS; f <= GGO_NATIVE; f++) {
+                    GLYPHMETRICS g = { 0 };
+                    MAT2 a;
+                    memcpy(&a, m[k], sizeof a);
+                    DWORD size = GetGlyphOutlineA(dc, "EC "[c], (UINT)f, &g, 0, NULL, &a);
+                    say("%d %dx%d at %d,%d inc %d,%d ", (int)size, (int)g.gmBlackBoxX, (int)g.gmBlackBoxY, (int)g.gmptGlyphOrigin.x,
+                        (int)g.gmptGlyphOrigin.y, g.gmCellIncX, g.gmCellIncY);
+                    if (size && size <= sizeof buf && GetGlyphOutlineA(dc, "EC "[c], (UINT)f, &g, size, buf, &a) == size)
+                        say("%08lx ", crc(0, buf, (int)size));
+                }
+                wsprintfA(n, "matrix%d-%d-%d", i, c, k);
+                done(n, 0);
+            }
+        SelectObject(dc, o);
+        DeleteObject(h);
+    }
+}
+
+/* SetTextJustification (docs/cleanroom/justification.md): the extents, the
+ * places the first ones leave to the text drawn after them, the text */
+static void justified(void)
+{
+    static const short js[][2] = {
+        { -1, 1 }, { -1, 2 }, { -3, 2 }, { -5, 2 }, { -4, 3 }, { -5, 3 }, { -10, 3 }, { -20, 3 }, { -60, 3 }, { -150, 3 },
+        { -9, 4 }, { -3, 8 }, { 3, 2 }, { 10, 3 }, { 7, 4 },
+    };
+    static const char *const tx[] = { "i i i i", "i  iE i", "EiE", " i i " };
+    static const short extra[] = { 0, -2, 3 };
+    static const char path[] = "C:\\ROTPRB.FON";
+    char n[60];
+    DWORD k;
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(file, fon[0].d, (DWORD)fon[0].n, &k, NULL);
+    CloseHandle(file);
+    AddFontResourceA(path);
+    for (int i = 0; i < 4; i++) {
+        struct want f = { i == 3 ? 16 : -24, 0, i == 2 ? 300 : 0, i == 2 ? 300 : 0, i == 1 ? 700 : 400, 0, 0, 0 };
+        face = i == 3 ? "Fprb0000" : "Rotprb";
+        HFONT h = font(&f), o = SelectObject(dc, h);
+        for (int t = 0; t < COUNT(tx); t++)
+            for (int j = 0; j < COUNT(js); j++)
+                for (int e = 0; e < (i == 0 || i == 3 ? COUNT(extra) : 1); e++) {
+                    const int len = lstrlenA(tx[t]);
+                    INT w[8] = { 0 };
+                    int fit = 0;
+                    SIZE z, all;
+                    clear();
+                    MoveToEx(dc, W / 2, H / 2, NULL);
+                    SetTextAlign(dc, TA_UPDATECP);
+                    SetTextCharacterExtra(dc, extra[e]);
+                    SetTextJustification(dc, js[j][0], js[j][1]);
+                    GetTextExtentPoint32A(dc, tx[t], len, &z);
+                    GetTextExtentExPointA(dc, tx[t], len, 1000, &fit, w, &all);
+                    ExtTextOutA(dc, 0, 0, 0, NULL, tx[t], (UINT)len, NULL);
+                    SetTextJustification(dc, 0, 0);
+                    SetTextCharacterExtra(dc, 0);
+                    SetTextAlign(dc, 0);
+                    say("s%d,%d all %d fit %d", (int)z.cx, (int)z.cy, (int)all.cx, fit);
+                    for (int c = 0; c < len; c++)
+                        say(" %d", w[c]);
+                    where();
+                    wsprintfA(n, "just%d-%d-%d,%d-%d", i, t, js[j][0], js[j][1], extra[e]);
+                    done(n, 1);
+                }
+        SelectObject(dc, o);
+        DeleteObject(h);
+    }
+    face = "Rotprb";
+    RemoveFontResourceA(path);
+    DeleteFileA(path);
+}
+
 /* Characters of more than 255 pixels: a part of the text is on the bitmap
  * (docs/cleanroom/large-text.md) */
 static void large(void)
@@ -722,6 +815,8 @@ void __stdcall start(void)
     large();
     crowded();
     outlines();
+    matrices();
+    justified();
     depths(b8);
     SelectObject(dc, old);
     DeleteObject(b8);

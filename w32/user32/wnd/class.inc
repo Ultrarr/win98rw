@@ -193,7 +193,7 @@ ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH
         x.hCursor = LoadCursorA(NULL, strcmp_(name, "Edit") ? IDC_ARROW : IDC_IBEAM);
     ATOM a = cls_register(&x);
     struct cls *c = classes;
-    c->builtin = 1;
+    c->builtin = p == combo_proc ? OUTSIDE : 1;
     c->pid = 0;
     return a;
 }

@@ -1279,6 +1279,226 @@ static void t_dx7_more(void)
     note("Direct3D 7 feature checks done");
 }
 
+/* ------------------------------------------------ DirectX 7 state blocks */
+
+/* the state number k: what a program sets with one call each */
+static void set_state(IDirect3DDevice7 *dev, int k, IDirectDrawSurface7 *tex)
+{
+    D3DMATRIX m;
+    ident(&m);
+    m._11 = (float)k;
+    HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+    HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE7, &m), D3D_OK);
+    D3DMATERIAL7 mat;
+    memset(&mat, 0, sizeof mat);
+    mat.power = (float)k;
+    HR(IDirect3DDevice7_SetMaterial(dev, &mat), D3D_OK);
+    D3DVIEWPORT7 vp = { 0, 0, (DWORD)k * 8, 16, 0, 1 };
+    HR(IDirect3DDevice7_SetViewport(dev, &vp), D3D_OK);
+    float plane[4] = { (float)k, 0, 0, 0 };
+    HR(IDirect3DDevice7_SetClipPlane(dev, 0, plane), D3D_OK);
+    HR(IDirect3DDevice7_SetClipPlane(dev, 5, plane), D3D_OK);
+    HR(IDirect3DDevice7_SetTexture(dev, 0, tex), D3D_OK);
+    HR(IDirect3DDevice7_SetTexture(dev, 1, tex), D3D_OK);
+    rs(dev, D3DRENDERSTATE_ALPHAREF, (DWORD)k);     /* for pixels */
+    rs(dev, D3DRENDERSTATE_AMBIENT, (DWORD)k);      /* for vertices */
+    tss(dev, 1, D3DTSS_BORDERCOLOR, (DWORD)k);      /* for pixels */
+    tss(dev, 1, D3DTSS_TEXCOORDINDEX, (DWORD)k);    /* for both */
+}
+
+/* what the device has: state all, but pixel and vertex of the render states */
+static void check_state(IDirect3DDevice7 *dev, const char *when, int all, int pixel, int vertex, int both,
+                        IDirectDrawSurface7 *tex)
+{
+    D3DMATRIX m, m7;
+    D3DMATERIAL7 mat;
+    D3DVIEWPORT7 vp;
+    float p0[4], p5[4];
+    DWORD v;
+    HR(IDirect3DDevice7_GetTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+    HR(IDirect3DDevice7_GetTransform(dev, D3DTRANSFORMSTATE_TEXTURE7, &m7), D3D_OK);
+    CHECK((int)m._11 == all && (int)m7._11 == all, "%s: transforms %d %d, want %d", when, (int)m._11, (int)m7._11, all);
+    HR(IDirect3DDevice7_GetMaterial(dev, &mat), D3D_OK);
+    CHECK((int)mat.power == all, "%s: material %d, want %d", when, (int)mat.power, all);
+    HR(IDirect3DDevice7_GetViewport(dev, &vp), D3D_OK);
+    CHECK(vp.dwWidth == (DWORD)all * 8, "%s: viewport %u, want %d", when, (unsigned)vp.dwWidth, all * 8);
+    HR(IDirect3DDevice7_GetClipPlane(dev, 0, p0), D3D_OK);
+    HR(IDirect3DDevice7_GetClipPlane(dev, 5, p5), D3D_OK);
+    CHECK((int)p0[0] == all && (int)p5[0] == all, "%s: clip planes %d %d, want %d", when, (int)p0[0], (int)p5[0], all);
+    for (DWORD s = 0; s < 2; s++) {
+        IDirectDrawSurface7 *t = NULL;
+        HR(IDirect3DDevice7_GetTexture(dev, s, &t), D3D_OK);
+        CHECK(t == tex, "%s: texture %u is %p, want %p", when, (unsigned)s, t, tex);
+        if (t)
+            IDirectDrawSurface7_Release(t);
+    }
+    HR(IDirect3DDevice7_GetRenderState(dev, D3DRENDERSTATE_ALPHAREF, &v), D3D_OK);
+    CHECK((int)v == pixel, "%s: ALPHAREF %u, want %d", when, (unsigned)v, pixel);
+    HR(IDirect3DDevice7_GetRenderState(dev, D3DRENDERSTATE_AMBIENT, &v), D3D_OK);
+    CHECK((int)v == vertex, "%s: AMBIENT %u, want %d", when, (unsigned)v, vertex);
+    HR(IDirect3DDevice7_GetTextureStageState(dev, 1, D3DTSS_BORDERCOLOR, &v), D3D_OK);
+    CHECK((int)v == pixel, "%s: BORDERCOLOR %u, want %d", when, (unsigned)v, pixel);
+    HR(IDirect3DDevice7_GetTextureStageState(dev, 1, D3DTSS_TEXCOORDINDEX, &v), D3D_OK);
+    CHECK((int)v == both, "%s: TEXCOORDINDEX %u, want %d", when, (unsigned)v, both);
+}
+
+static void set_light(IDirect3DDevice7 *dev, DWORD i, int red, BOOL on)
+{
+    D3DLIGHT7 l;
+    memset(&l, 0, sizeof l);
+    l.dltType = D3DLIGHT_DIRECTIONAL;
+    l.dcvDiffuse.r = (float)red;
+    l.dvDirection.z = 1;
+    HR(IDirect3DDevice7_SetLight(dev, i, &l), D3D_OK);
+    HR(IDirect3DDevice7_LightEnable(dev, i, on), D3D_OK);
+}
+
+static void check_light(IDirect3DDevice7 *dev, const char *when, DWORD i, int red, BOOL on)
+{
+    D3DLIGHT7 l;
+    BOOL e = FALSE;
+    HR(IDirect3DDevice7_GetLight(dev, i, &l), D3D_OK);
+    HR(IDirect3DDevice7_GetLightEnable(dev, i, &e), D3D_OK);
+    CHECK((int)l.dcvDiffuse.r == red && !e == !on, "%s: light %u red %d on %d, want %d %d", when, (unsigned)i,
+          (int)l.dcvDiffuse.r, e, red, on);
+}
+
+static ULONG refs7(IDirectDrawSurface7 *s)
+{
+    IDirectDrawSurface7_AddRef(s);
+    return IDirectDrawSurface7_Release(s);
+}
+
+/* All of it is what Windows 98 SE with DirectX 8.1 does */
+static void t_state_blocks(void)
+{
+    IDirectDraw7 *dd = NULL;
+    IDirect3D7 *d3d = NULL;
+    IDirect3DDevice7 *dev = NULL;
+    HR(DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL), DD_OK);
+    HR(IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **)&d3d), DD_OK);
+    IDirectDrawSurface7 *rt = mk7(dd, 64, 64, 16, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE);
+    HR(IDirect3D7_CreateDevice(d3d, &IID_IDirect3DRGBDevice, rt, &dev), D3D_OK);
+    IDirectDrawSurface7 *a = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE), *b = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+    DWORD h, h2;
+
+    /* the three types: made in state 2, applied in state 3 */
+    for (int type = D3DSBT_ALL; type <= (int)D3DSBT_VERTEXSTATE; type++) {
+        static const char *const names[4] = { "", "all", "pixel", "vertex" };
+        int all = type == (int)D3DSBT_ALL, vertex = type != (int)D3DSBT_PIXELSTATE;
+        set_state(dev, 2, a);
+        set_light(dev, 0, 2, TRUE);
+        set_light(dev, 1, 2, FALSE);
+        HR(IDirect3DDevice7_CreateStateBlock(dev, type, &h), D3D_OK);
+        CHECK(refs7(a) == 3, "a state block holds its texture: %u", (unsigned)refs7(a));
+        set_state(dev, 3, b);
+        set_light(dev, 0, 3, FALSE);
+        set_light(dev, 1, 3, TRUE);
+        set_light(dev, (DWORD)type + 4, 3, TRUE);       /* new since */
+        HR(IDirect3DDevice7_ApplyStateBlock(dev, h), D3D_OK);
+        check_state(dev, names[type], all ? 2 : 3, type != (int)D3DSBT_VERTEXSTATE ? 2 : 3, vertex ? 2 : 3, 2, all ? a : b);
+        check_light(dev, names[type], 0, all ? 2 : 3, vertex);
+        check_light(dev, names[type], 1, all ? 2 : 3, !vertex);
+        check_light(dev, names[type], (DWORD)type + 4, 3, TRUE);
+        /* a light made after the block does not join it on Capture */
+        HR(IDirect3DDevice7_CaptureStateBlock(dev, h), D3D_OK);
+        HR(IDirect3DDevice7_LightEnable(dev, (DWORD)type + 4, FALSE), D3D_OK);
+        HR(IDirect3DDevice7_ApplyStateBlock(dev, h), D3D_OK);
+        check_light(dev, names[type], (DWORD)type + 4, 3, FALSE);
+        HR(IDirect3DDevice7_DeleteStateBlock(dev, h), D3D_OK);
+    }
+
+    /* recording leaves the device alone */
+    set_state(dev, 2, a);
+    set_light(dev, 0, 2, TRUE);
+    HR(IDirect3DDevice7_BeginStateBlock(dev), D3D_OK);
+    set_state(dev, 3, b);
+    set_light(dev, 0, 3, FALSE);
+    HR(IDirect3DDevice7_LightEnable(dev, 20, TRUE), D3D_OK);
+    check_state(dev, "recording", 2, 2, 2, 2, a);
+    check_light(dev, "recording", 0, 2, TRUE);
+    D3DLIGHT7 l;
+    HR(IDirect3DDevice7_GetLight(dev, 20, &l), DDERR_INVALIDPARAMS);
+    HR(IDirect3DDevice7_EndStateBlock(dev, &h), D3D_OK);
+    check_state(dev, "recorded", 2, 2, 2, 2, a);
+    CHECK(refs7(b) == 1, "a recorded block holds its texture: %u", (unsigned)refs7(b));
+    /* light 20 is not there to capture */
+    HR(IDirect3DDevice7_CaptureStateBlock(dev, h), D3DERR_LIGHT_SET_FAILED);
+    HR(IDirect3DDevice7_DeleteStateBlock(dev, h), D3D_OK);
+
+    HR(IDirect3DDevice7_BeginStateBlock(dev), D3D_OK);
+    set_state(dev, 3, b);
+    set_light(dev, 0, 3, FALSE);
+    HR(IDirect3DDevice7_LightEnable(dev, 20, TRUE), D3D_OK);
+    HR(IDirect3DDevice7_EndStateBlock(dev, &h), D3D_OK);
+    HR(IDirect3DDevice7_ApplyStateBlock(dev, h), D3D_OK);
+    check_state(dev, "applied", 3, 3, 3, 3, b);
+    check_light(dev, "applied", 0, 3, FALSE);
+    check_light(dev, "applied", 20, 1, TRUE);           /* the default light */
+    set_state(dev, 4, a);
+    set_light(dev, 0, 4, TRUE);
+    HR(IDirect3DDevice7_CaptureStateBlock(dev, h), D3D_OK);
+    set_state(dev, 5, NULL);
+    set_light(dev, 0, 5, FALSE);
+    HR(IDirect3DDevice7_ApplyStateBlock(dev, h), D3D_OK);
+    check_state(dev, "captured", 4, 4, 4, 4, a);
+    check_light(dev, "captured", 0, 4, TRUE);
+    HR(IDirect3DDevice7_DeleteStateBlock(dev, h), D3D_OK);
+    HR(IDirect3DDevice7_DeleteStateBlock(dev, h), D3DERR_INVALIDSTATEBLOCK);
+    HR(IDirect3DDevice7_CaptureStateBlock(dev, h), D3DERR_INVALIDSTATEBLOCK);
+
+    /* SetLight and LightEnable are recorded apart */
+    HR(IDirect3DDevice7_BeginStateBlock(dev), D3D_OK);
+    memset(&l, 0, sizeof l);
+    l.dltType = D3DLIGHT_DIRECTIONAL;
+    l.dcvDiffuse.r = 6;
+    l.dvDirection.z = 1;
+    HR(IDirect3DDevice7_SetLight(dev, 2, &l), D3D_OK);
+    HR(IDirect3DDevice7_EndStateBlock(dev, &h), D3D_OK);
+    HR(IDirect3DDevice7_BeginStateBlock(dev), D3D_OK);
+    HR(IDirect3DDevice7_LightEnable(dev, 2, TRUE), D3D_OK);
+    HR(IDirect3DDevice7_EndStateBlock(dev, &h2), D3D_OK);
+    set_light(dev, 2, 7, FALSE);
+    HR(IDirect3DDevice7_ApplyStateBlock(dev, h), D3D_OK);
+    check_light(dev, "SetLight alone", 2, 6, FALSE);
+    set_light(dev, 2, 7, FALSE);
+    HR(IDirect3DDevice7_ApplyStateBlock(dev, h2), D3D_OK);
+    check_light(dev, "LightEnable alone", 2, 7, TRUE);
+
+    /* MultiplyTransform goes to the device even then */
+    D3DMATRIX m;
+    ident(&m);
+    m._11 = 2;
+    HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+    HR(IDirect3DDevice7_BeginStateBlock(dev), D3D_OK);
+    HR(IDirect3DDevice7_MultiplyTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+    HR(IDirect3DDevice7_GetTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+    CHECK(m._11 == 4, "MultiplyTransform while recording: %d", (int)m._11);
+
+    /* a texture that goes away before its block (Windows 98 would use it) */
+    if (on_w98rw) {
+        IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+        HR(IDirect3DDevice7_EndStateBlock(dev, &h), D3D_OK);
+        CHECK(IDirectDrawSurface7_Release(t) == 0, "texture of a block");
+        HR(IDirect3DDevice7_SetTexture(dev, 0, a), D3D_OK);
+        HR(IDirect3DDevice7_ApplyStateBlock(dev, h), D3D_OK);
+        HR(IDirect3DDevice7_GetTexture(dev, 0, &t), D3D_OK);
+        CHECK(t == NULL, "a released texture came back from a state block");
+    } else {
+        HR(IDirect3DDevice7_EndStateBlock(dev, &h), D3D_OK);
+    }
+    HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+    HR(IDirect3DDevice7_SetTexture(dev, 1, NULL), D3D_OK);
+    CHECK(IDirect3DDevice7_Release(dev) == 0, "device still referenced");
+    CHECK(IDirectDrawSurface7_Release(a) == 0 && IDirectDrawSurface7_Release(b) == 0, "textures still referenced");
+    IDirectDrawSurface7_Release(rt);
+    IDirect3D7_Release(d3d);
+    CHECK(IDirectDraw7_Release(dd) == 0, "DirectDraw 7 object still referenced");
+    note("Direct3D 7 state blocks checked");
+}
+
 /* ------------------------------------------------------ Direct3D 2 and 3 */
 
 static IDirectDrawSurface *mk1(IDirectDraw *dd, int w, int h, DWORD caps)
@@ -1454,6 +1674,20 @@ static void t_dx3_5_6(void)
     PIX1(rt, 34, 34, 0xFFFF00, 0);
     HR(IDirect3DDevice3_SetTexture(dev3, 0, NULL), D3D_OK);
     IDirect3DTexture2_Release(t2);
+    if (on_w98rw) {
+        /* no memory for the vertices (Windows 98 does not copy them here):
+         * nothing has begun, and the next Begin works */
+        HR(IDirect3DDevice3_BeginIndexed(dev3, D3DPT_TRIANGLELIST, TL_FVF, v, 0x3FFFFFF, 0), DDERR_OUTOFMEMORY);
+        HR(IDirect3DDevice3_Index(dev3, 0), D3DERR_NOTINBEGIN);
+        HR(IDirect3DDevice3_End(dev3, 0), D3DERR_NOTINBEGIN);
+        HR(IDirect3DDevice3_BeginIndexed(dev3, D3DPT_TRIANGLELIST, TL_FVF, v, 0x8000001, 0), DDERR_OUTOFMEMORY);
+    }
+    quad(v, 0, 32, 32, 64, 0.5f, 0xFFFF00FF);
+    HR(IDirect3DDevice3_BeginIndexed(dev3, D3DPT_TRIANGLELIST, TL_FVF, v, 6, 0), D3D_OK);
+    for (WORD i = 0; i < 6; i++)
+        HR(IDirect3DDevice3_Index(dev3, i), D3D_OK);
+    HR(IDirect3DDevice3_End(dev3, 0), D3D_OK);
+    PIX1(rt, 10, 50, 0xFF00FF, 0);
     HR(IDirect3DDevice3_EndScene(dev3), D3D_OK);
     HR(IDirect3DDevice3_DeleteViewport(dev3, vp3), D3D_OK);
     IDirect3DViewport3_Release(vp3);
@@ -2096,6 +2330,7 @@ void __stdcall start(void)
     if (!speed_only) {
         t_dx7();
         t_dx7_more();
+        t_state_blocks();
         t_dx3_5_6();
         /* Windows 98 has no Ramp device and its RGB device does not look up the 8-bit palette */
         if (on_w98rw)

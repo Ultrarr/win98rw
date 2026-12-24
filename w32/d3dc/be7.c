@@ -825,7 +825,10 @@ HRESULT be_validate(struct be *b, DWORD *passes)
 
 /* ---------------------------------------------------------------- drawing */
 
-#define F_PSIZE 0x20                    /* D3DFVF_PSIZE: Direct3D 8, not in DX7 */
+/* what DX7 formats do not have */
+#define F_PSIZE 0x20                    /* D3DFVF_PSIZE: Direct3D 8 */
+#define F_W 0x4000                      /* D3DFVF_XYZW is D3DFVF_XYZ with it: Direct3D 9, for shaders;
+                                         * fixed function takes w as 1 */
 
 static void strided_from_fvf(D3DDRAWPRIMITIVESTRIDEDDATA *s, DWORD fvf, const BYTE *v, DWORD stride)
 {
@@ -856,10 +859,10 @@ HRESULT be_draw(struct be *b, DWORD pt, DWORD fvf, const void *v, DWORD stride, 
 {
     D3DPRIMITIVETYPE type = (D3DPRIMITIVETYPE)pt;
     HRESULT hr;
-    if (stride != fvf_stride(fvf) || (fvf & F_PSIZE)) {
+    if (stride != fvf_stride(fvf) || (fvf & (F_PSIZE | F_W))) {
         D3DDRAWPRIMITIVESTRIDEDDATA s;
         strided_from_fvf(&s, fvf, v, stride);
-        fvf &= ~(DWORD)F_PSIZE;
+        fvf &= ~(DWORD)(F_PSIZE | F_W);
         hr = idx ? IDirect3DDevice7_DrawIndexedPrimitiveStrided(b->dev, type, fvf, &s, nv, (WORD *)idx, ni, 0)
                  : IDirect3DDevice7_DrawPrimitiveStrided(b->dev, type, fvf, &s, nv, 0);
     } else {
@@ -875,7 +878,7 @@ HRESULT be_process(struct be *b, DWORD fvf, const void *v, DWORD stride, DWORD n
     D3DVERTEXBUFFERDESC d;
     IDirect3DVertexBuffer7 *src = NULL, *dst = NULL;
     HRESULT hr;
-    DWORD in_fvf = fvf & ~(DWORD)F_PSIZE, ss = fvf_stride(in_fvf);
+    DWORD in_fvf = fvf & ~(DWORD)(F_PSIZE | F_W), ss = fvf_stride(in_fvf);
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     d.dwCaps = D3DVBCAPS_SYSTEMMEMORY;
@@ -891,12 +894,14 @@ HRESULT be_process(struct be *b, DWORD fvf, const void *v, DWORD stride, DWORD n
     BYTE *p;
     hr = IDirect3DVertexBuffer7_Lock(src, DDLOCK_WAIT, (void **)&p, NULL);
     if (SUCCEEDED(hr)) {
-        /* without the point size and any padding */
+        /* without w, the point size and any padding */
         struct fvf_layout l;
         fvf_layout(fvf, &l);
-        DWORD size = l.tex[l.ntex], gap = fvf & F_PSIZE ? 4 : 0, head = l.diffuse - gap;
+        DWORD size = l.tex[l.ntex], gap = fvf & F_PSIZE ? 4 : 0;
+        DWORD pos = fvf & F_W ? 12 : l.normal, normal = l.diffuse - gap - l.normal, head = pos + normal;
         for (DWORD i = 0; i < n; i++, p += ss, v = (const BYTE *)v + stride) {
-            memcpy(p, v, head);
+            memcpy(p, v, pos);
+            memcpy(p + pos, (const BYTE *)v + l.normal, normal);
             memcpy(p + head, (const BYTE *)v + l.diffuse, size - l.diffuse);
         }
         IDirect3DVertexBuffer7_Unlock(src);

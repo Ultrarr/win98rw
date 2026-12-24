@@ -148,7 +148,7 @@ static void nc_draw_all(struct wnd *w, enum caption as, const char *title)
     }
     for (; b > 0; b--) {                /* the sizing border, the border line */
         int line = b == 1 && !raised && ((w->style & (WS_BORDER | WS_DLGFRAME)) || (w->exstyle & WS_EX_DLGMODALFRAME));
-        FrameRect(dc, &r, line ? GetStockObject(BLACK_BRUSH) : sysbrush(COLOR_BTNFACE));
+        FrameRect(dc, &r, sysbrush(line ? COLOR_WINDOWFRAME : COLOR_BTNFACE));
         InflateRect(&r, -1, -1);
     }
     if (w->iconic || has_caption(w)) {
