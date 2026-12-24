@@ -77,6 +77,7 @@ BEGIN
     IDS_ERR_RENAME,     "Cannot rename"
     IDS_ERR_OPENDIR,    "Cannot open folder"
     IDS_ERR_DRIVE,      "Drive is not ready"
+    IDS_ERR_FLUSH,      "The disk did not store the new files. The old ones were put back"
 
     IDS_KEY1,           "Help"
     IDS_KEY1 + 1,       "Rename"
@@ -170,6 +171,7 @@ BEGIN
     IDS_ERR_RENAME,     "Не удается переименовать"
     IDS_ERR_OPENDIR,    "Не удается открыть папку"
     IDS_ERR_DRIVE,      "Диск не готов"
+    IDS_ERR_FLUSH,      "Диск не сохранил новые файлы. Прежние возвращены на место"
 
     IDS_KEY1,           "Справка"
     IDS_KEY1 + 1,       "Переименовать"

@@ -17,8 +17,9 @@ endef
 $(eval $(call resource,fm,apps/fm/fm.rc apps/fm/fmres.h $(ICONS)))
 $(eval $(call app,FM.EXE,apps/fm/fm.c,,,$(B)/fm.res.o))
 
-# W98AGENT.EXE, the test agent on the kernel's serial port (docs/W98LINK.md)
-$(eval $(call app,W98AGENT.EXE,apps/w98agent/agent.c common/lz4.c))
+# W98AGENT.EXE, the test agent on the kernel's serial port (docs/W98LINK.md).
+# The compiler lists the headers of the last source only.
+$(eval $(call app,W98AGENT.EXE,common/lz4.c apps/w98agent/agent.c))
 
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
 # for the host (unit tests; the test images' SYSTEM.REG is made with it)

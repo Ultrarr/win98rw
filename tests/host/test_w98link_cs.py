@@ -16,8 +16,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import zlib
 
-from test_w98link import OLD, REMOTE, T, Agent
+from test_w98link import OLD, PART, REMOTE, T, Agent, refuse_replace
 
 SOURCE = Path(__file__).resolve().parents[2] / "tools/w98link/w98link.cs"
 WINDOWS = sys.platform == "win32"
@@ -86,6 +88,58 @@ class LocalFileTest(unittest.TestCase):
                     self.assertEqual(self.get(data), 0, self.out)
                     self.assertEqual(self.local.read_bytes(), data)
                     self.assertEqual(list(self.dir.iterdir()), [self.local])
+
+    def test_put(self):
+        for data in b"", b"x", os.urandom(5000):
+            for files in {}, {REMOTE: OLD}, {REMOTE: OLD, PART: b"cut off"}:
+                with self.subTest(size=len(data), files=files):
+                    self.local.write_bytes(data)
+                    self.assertEqual(self.command(["put", self.local, REMOTE], files, None), 0, self.out)
+                    self.assertEqual(files, {REMOTE: data})
+
+    def test_put_fails(self):
+        def bad_crc(typ, answer):
+            return bytes(8) if typ == T["CRC"] else answer
+        self.local.write_bytes(os.urandom(5000))
+        for name, hook, patch in ("CRC", bad_crc, {"room": 1 << 30}), ("full disk", None, {"room": 4500}), \
+                ("REPLACE", None, {"answer": refuse_replace}):
+            with self.subTest(name), mock.patch.multiple(Agent, **patch):
+                files = {REMOTE: OLD}
+                self.assertEqual(self.command(["put", self.local, REMOTE], files, hook), 2, self.out)
+                self.assertEqual(files, {REMOTE: OLD})
+
+    def test_put_older_agent(self):
+        self.local.write_bytes(b"new")
+        files = {REMOTE: OLD}
+        with mock.patch.object(Agent, "proto", 1):
+            self.assertEqual(self.command(["put", self.local, REMOTE], files, None), 0, self.out)
+        self.assertEqual(files, {REMOTE: b"new"})
+        self.assertIn("older", self.out)
+
+    def test_sync(self):
+        """only what differs, and a damaged file once more"""
+        source = self.dir / "src"
+        source.mkdir()
+        (source / "A.BIN").write_bytes(b"new")
+        (source / "B.BIN").write_bytes(b"same")
+        same = "C:\\B.BIN 4 %08x\n" % zlib.crc32(b"same")
+        for bad in (), (1,), (1, 2):
+            crcs = []
+
+            def loader(typ, answer):
+                if typ == T["HELLO"]:
+                    return answer[:12] + b"win98rw sync\0"
+                if typ == T["CRC"]:
+                    crcs.append(typ)
+                    if len(crcs) in bad:
+                        return bytes(8)
+                return b"" if typ == T["QUIT"] else answer
+            with self.subTest(bad=bad):
+                files = {"?LIST": same.encode(), REMOTE: OLD, "C:\\B.BIN": b"same"}
+                code = self.command(["sync", source], files, loader)
+                self.assertEqual(code, 0 if len(bad) < 2 else 2, self.out)
+                self.assertEqual(files[REMOTE], b"new" if len(bad) < 2 else OLD)
+                self.assertEqual(len(files), 3)
 
     def test_relative_name(self):
         self.local.write_bytes(OLD)

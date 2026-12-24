@@ -56,6 +56,7 @@
 #define IDS_ERR_RENAME      42
 #define IDS_ERR_OPENDIR     43
 #define IDS_ERR_DRIVE       44
+#define IDS_ERR_FLUSH       45
 
 /* key bar: F1..F10, then the short forms for narrow screens */
 #define IDS_KEY1            50

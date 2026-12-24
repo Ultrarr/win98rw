@@ -132,14 +132,16 @@ static HANDLE hold(const char *p, DWORD share)
     return CreateFileA(at(p), GENERIC_READ, share, 0, OPEN_EXISTING, 0, 0);
 }
 
-/* D:'s letter from the argument, and the big file's contents */
-static void prepare(const char *arg)
+/* D:'s letter from the argument, and the big file's contents; the first
+ * letter of what follows, or 0 */
+static int prepare(const char *arg)
 {
     DWORD i;
     if (arg[0])
         d_root[0] = arg[0];
     for (i = 0; i < BIG; i++)
         big[i] = (char)(i * 7 + (i >> 8));
+    return arg[0] && arg[1] && arg[2] == ' ' ? arg[3] : 0;
 }
 
 static void __attribute__((noreturn)) end(void)
