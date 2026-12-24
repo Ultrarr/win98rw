@@ -52,7 +52,9 @@ struct ttinst {
     struct ttfont *font;
     int ppem, flags, cp;        /* flags: W98TT_BOLD/ITALIC; cp 0: symbol */
     int xppem;                  /* pixels an em across, when lfWidth asked for others; else 0 */
+    int own;                    /* and the average width the font has without it (and without made up bold) */
     int like;                   /* the face of Windows it stands in for (SE_ARIAL ...) */
+    int esc;                    /* the angle in tenths of a degree, 0 to 3599; f.cs and f.sn are from it */
     const u16 *uni;             /* byte -> character */
     struct gtab *gt;            /* made on first use; dropped with the glyphs */
     u8 ready[256];              /* 1: the glyph is made, 2: tt_ahead has asked for its data */
@@ -72,6 +74,7 @@ static HMODULE dll;
 static w98tt_open_t ft_open;
 static w98tt_glyph_t ft_glyph;
 static w98tt_outline_t ft_outline;
+static w98tt_turned_t ft_turned;
 static w98tt_hold_t ft_hold;
 static w98tt_index_t ft_index;
 static w98tt_ahead_t ft_ahead;
@@ -306,11 +309,12 @@ static int load_dll(void)
     ft_open = (void *)GetProcAddress(h, "W98TT_Open");
     ft_glyph = (void *)GetProcAddress(h, "W98TT_Glyph");
     ft_outline = (void *)GetProcAddress(h, "W98TT_Outline");
+    ft_turned = (void *)GetProcAddress(h, "W98TT_Turned");
     ft_hold = (void *)GetProcAddress(h, "W98TT_Hold");
     ft_index = (void *)GetProcAddress(h, "W98TT_Index");    /* GetKerningPairs only */
     ft_ahead = (void *)GetProcAddress(h, "W98TT_Ahead");
     read_ahead = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_FileAhead");
-    if (!ft_open || !ft_glyph || !ft_outline || !ft_hold) {
+    if (!ft_open || !ft_glyph || !ft_outline || !ft_turned || !ft_hold) {
         FreeLibrary(h);
         dll_found = 0;
         return 0;
@@ -553,18 +557,39 @@ static void cell_of(const struct ttfont *t, int ppem, int like, int bold, int *a
     *desc = mul_div(wd, ppem, up);
 }
 
-/* the metrics of t at ppem into f */
-static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int flags, int like)
+/* The rows of the underline and the strikeout, from the font's own places
+ * and strokes; the Liberation fonts say where the bottom of the line
+ * under the text is, those of Windows where its top is */
+static void inst_lines(struct face *f, const struct ttfont *t, int ppem, int like)
+{
+    if (like == SE_DIALOG) {            /* as the raster font's (text_lines) */
+        f->uline = f->ascent + 1;
+        f->uthick = f->sthick = imax(1, f->h / 12);
+        f->sline = f->ilead + 2 * (f->ascent - f->ilead) / 3 - f->sthick / 2;
+        return;
+    }
+    int up = t->upem, up_pos = bes16(t->post + 8), up_th = bes16(t->post + 10);
+    int so_th = like ? 102 : bes16(t->os2 + 26), so_pos = like ? 530 : bes16(t->os2 + 28);
+    f->uline = f->ascent - mul_div(like ? up_pos - up_th : up_pos, ppem, up);
+    f->uthick = imax(1, mul_div(up_th, ppem, up));
+    f->sline = f->ascent - mul_div(so_pos, ppem, up);
+    f->sthick = imax(1, mul_div(so_th, ppem, up));
+}
+
+/* the metrics of t at ppem into f. angle: Windows then does not look at
+ * its tables of sizes, and the cell grows evenly. */
+static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int flags, int like, int angle)
 {
     int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
     if (!wa && !wd)
         wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
     int bold = flags & W98TT_BOLD ? 1 : 0, se_bold = bold || t->weight >= FW_SEMIBOLD, desc;
-    cell_of(t, ppem, like, se_bold, &f->ascent, &desc);
+    cell_of(t, ppem, angle ? SE_NONE : like, se_bold, &f->ascent, &desc);
     f->h = f->ascent + desc;
     if (f->h < 1)
         f->h = 1;
     f->ilead = imax(0, f->h - ppem);
+    inst_lines(f, t, ppem, like);
     int gap = bes16(t->hhea + 8) - ((wa + wd) - (bes16(t->hhea + 4) - bes16(t->hhea + 6)));
     f->elead = imax(0, mul_div(gap, ppem, up));
     f->avgw = imax(1, mul_div(bes16(t->os2 + 2), ppem, up) + bold);
@@ -616,25 +641,55 @@ static int ppem_for(const struct ttfont *t, int h, int like, int bold)
     return p < 1 ? 1 : p > max ? max : p;
 }
 
-/* The width asked for is the average one. Windows stretches by it over the
- * font's own average in whole pixels, and hints with whole pixels an em. */
-static int xppem_for(const struct face *own, int ppem, int width)
+/* v pixels of an em at the average width asked for, own being the font's:
+ * by the ratio in 16.16, rounded down */
+static int wider(int v, int width, int own)
 {
-    if (!width || width == own->avgw)
-        return 0;
-    return imax(1, imin(ppem * width / own->avgw, XPPEM_MAX));
+    return (int)((s64)v * (((width << 17) / own + 1) >> 1) >> 16);
 }
 
-static const struct face *instance(struct ttfont *t, int ppem, int width, int flags, int cp, int charset, int like)
+/* The width asked for is the average one. Windows stretches by it over the
+ * font's own average in whole pixels, and hints with whole pixels an em. */
+static int xppem_for(int own_width, int ppem, int width)
+{
+    if (width <= 0 || width == own_width)
+        return 0;
+    return imax(1, imin(wider(ppem, width, own_width), XPPEM_MAX));
+}
+
+/* The sine of a tenths of a degree by 10000: that of whole degrees
+ * rounded, a straight line between them rounded again */
+static int sin_of(int a)
+{
+    static const u16 s[92] = {
+        0, 175, 349, 523, 698, 872, 1045, 1219, 1392, 1564, 1736, 1908, 2079, 2250, 2419, 2588,
+        2756, 2924, 3090, 3256, 3420, 3584, 3746, 3907, 4067, 4226, 4384, 4540, 4695, 4848, 5000, 5150,
+        5299, 5446, 5592, 5736, 5878, 6018, 6157, 6293, 6428, 6561, 6691, 6820, 6947, 7071, 7193, 7314,
+        7431, 7547, 7660, 7771, 7880, 7986, 8090, 8192, 8290, 8387, 8480, 8572, 8660, 8746, 8829, 8910,
+        8988, 9063, 9135, 9205, 9272, 9336, 9397, 9455, 9511, 9563, 9613, 9659, 9703, 9744, 9781, 9816,
+        9848, 9877, 9903, 9925, 9945, 9962, 9976, 9986, 9994, 9998, 10000, 9998,
+    };
+    a %= 3600;
+    int neg = a >= 1800;
+    if (neg)
+        a -= 1800;
+    if (a > 900)
+        a = 1800 - a;
+    int v = s[a / 10] + ((s[a / 10 + 1] - s[a / 10]) * (a % 10) * 2 + 10) / 20;
+    return neg ? -v : v;
+}
+
+static const struct face *instance(struct ttfont *t, int ppem, int width, int flags, int cp, int charset, int like, int esc)
 {
     struct face own;
-    int xppem = 0;
+    int xppem = 0, fat = flags & W98TT_BOLD;       /* 1: a pixel of each width is made up bold's */
     if (width) {
-        inst_metrics(&own, t, ppem, flags, like);
-        xppem = xppem_for(&own, ppem, width);
+        inst_metrics(&own, t, ppem, flags, like, esc);
+        xppem = xppem_for(own.avgw - fat, ppem, width - fat);
     }
     for (struct ttinst *i = insts; i; i = i->next)
-        if (i->font == t && i->ppem == ppem && i->xppem == xppem && (!xppem || i->f.avgw == width) && i->flags == flags && i->cp == cp && i->like == like)
+        if (i->font == t && i->ppem == ppem && i->xppem == xppem && (!xppem || i->f.avgw == width) && i->flags == flags && i->cp == cp && i->like == like &&
+            i->esc == esc)
             return &i->f;
     struct ttinst *i = mem_alloc(sizeof *i);
     if (!i)
@@ -645,8 +700,14 @@ static const struct face *instance(struct ttfont *t, int ppem, int width, int fl
     i->flags = flags;
     i->cp = cp;
     i->like = like;
+    i->esc = esc;
     i->uni = cp ? uni_for(cp) : NULL;
-    inst_metrics(&i->f, t, ppem, flags, like);
+    inst_metrics(&i->f, t, ppem, flags, like, esc);
+    if (esc) {
+        i->f.cs = sin_of(esc + 900);
+        i->f.sn = sin_of(esc);
+    }
+    i->own = i->f.avgw - fat;
     if (xppem) {
         i->f.maxw = imax(width, mul_div(i->f.maxw, width, i->f.avgw));
         i->f.avgw = width;
@@ -723,11 +784,16 @@ const struct face *tt_match(const LOGFONTA *lf, int *score)
         *score = -1;
     else
         *score = tt_system() ? 187 : 1875;
+    /* Windows does not turn its raster fonts, so what stands in for one
+     * stays upright. The angle is 16 bits; lfOrientation is not looked at. */
+    int esc = raster_name(want) ? 0 : ((s16)lf->lfEscapement % 3600 + 3600) % 3600;
+    if (esc && *score != TT_NAMED && lf->lfCharSet != OEM_CHARSET)
+        *score = -1;
     int like = like_of(want, best);
     /* a name that stands for a raster font keeps its width: Windows only
      * repeats such a font's pixels */
     int width = raster_name(want) ? 0 : imax(0, imin(iabs(lf->lfWidth), XPPEM_MAX));
-    return instance(best, ppem_for(best, lf->lfHeight, like, bold), width, flags, cp, charset, like);
+    return instance(best, ppem_for(best, lf->lfHeight, esc && like != SE_DIALOG ? SE_NONE : like, bold), width, flags, cp, charset, like, esc);
 }
 
 /* ------------------------------------------------------------ glyphs */
@@ -875,6 +941,63 @@ static unsigned code_of(const struct ttinst *i, u8 c, int *flags)
     return i->cp ? i->uni[c] : c;
 }
 
+/* a / b rounded down (b > 0) */
+static int div_down(int a, int b) { return (a < 0 ? a - b + 1 : a) / b; }
+
+/* v pixels of the em's height as lfWidth stretches them */
+static int stretch(const struct ttinst *i, int v)
+{
+    if (!i->xppem)
+        return v;
+    return i->xppem < XPPEM_MAX ? wider(v, i->f.avgw - (i->flags & W98TT_BOLD), i->own) : div_down(v * i->xppem, i->ppem);
+}
+
+/* The size a glyph at i's angle is hinted at, and what its points then go
+ * through. The em's width and its height are turned as whole pixels along
+ * x and y, then the width is stretched and the height leans; the glyph is
+ * hinted at the larger of each pair. */
+static void turn_of(const struct ttinst *i, struct w98tt_turn *t)
+{
+    int c = turn_mul(i->ppem, i->f.cs), s = turn_mul(i->ppem, i->f.sn);
+    int xx = stretch(i, c), yx = stretch(i, s), xy = -s, yy = c;
+    if (i->flags & W98TT_ITALIC) {
+        xy += W98TT_LEAN(c);
+        yy += W98TT_LEAN(s);
+    }
+    int w = imax(1, imax(iabs(xx), iabs(yx))), h = imax(1, imax(iabs(xy), iabs(yy)));
+    t->size = W98TT_SIZE(h, w == h ? 0 : w);
+    t->xx = mul_div(xx, 0x10000, w);
+    t->yx = mul_div(yx, 0x10000, w);
+    t->xy = mul_div(xy, 0x10000, h);
+    t->yy = mul_div(yy, 0x10000, h);
+}
+
+/* The glyph of code at i's angle in the glyphs' memory (keep; it goes with
+ * them) or on the heap. *adv: the advance at the size of turn_of. NULL: no
+ * glyph, or no memory. */
+static struct tglyph *turned_glyph(struct ttinst *i, int fl, unsigned code, int keep, int *adv)
+{
+    struct w98tt_turn t;
+    struct w98tt_glyph g;
+    turn_of(i, &t);
+    if (!ft_turned(i->font->ft, &t, fl & ~W98TT_ITALIC, code, &g, NULL))
+        return NULL;
+    if (adv)
+        *adv = g.adv;
+    int pitch = (g.w + 7) / 8;
+    unsigned size = sizeof(struct tglyph) + (unsigned)(pitch * g.h);
+    struct tglyph *o = keep ? (struct tglyph *)pool_get(i, (size + 3) & ~3u) : mem_alloc_raw(size);
+    if (!o)
+        return NULL;
+    o->left = (s16)g.left;
+    o->top = (s16)g.top;
+    o->w = (s16)g.w;
+    o->h = (s16)g.h;
+    for (int y = 0; y < g.h; y++)
+        memcpy(o->bits + y * pitch, g.pitch > 0 ? g.bits + y * g.pitch : g.bits + (g.h - 1 - y) * -g.pitch, (unsigned)pitch);
+    return o;
+}
+
 /* glyph c of i into its table, in the layout of a raster font: columns of
  * eight pixels, f.h bytes each, the origin at the left of column 0 and the
  * cell's top at row 0 */
@@ -898,6 +1021,11 @@ static void make(struct ttinst *i, u8 c)
     if (adv == g.adv && g.w < 256 && g.left > NO_LEFT && g.left < 128) {
         i->left[c] = (signed char)(g.w ? g.left : 0);
         i->ink[c] = (u8)g.w;
+    }
+    if (turned(&i->f)) {
+        gt->w[c] = (u8)adv;
+        gt->bits[c] = (const u8 *)turned_glyph(i, fl, code, 1, NULL);
+        return;
     }
     if (w - adv > i->f.over)
         i->f.over = w - adv;
@@ -1070,7 +1198,7 @@ int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *
             struct face f;
             memset(&f, 0, sizeof f);
             int like = fam ? like_of(face, t) : SE_NONE;
-            inst_metrics(&f, t, ppem_for(t, 16, like, t->weight >= FW_SEMIBOLD), 0, like);
+            inst_metrics(&f, t, ppem_for(t, 16, like, t->weight >= FW_SEMIBOLD), 0, like, 0);
             f.charset = sets[s].cs;
             ENUMLOGFONTEXA elf;
             NEWTEXTMETRICEXA ntm;
@@ -1213,10 +1341,67 @@ static DWORD outline_out(const struct w98tt_outline *o, int bezier, u8 *buf, DWO
     return at;
 }
 
+/* what GetGlyphOutline says of glyph g; t: it is at an angle */
+static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const struct w98tt_turn *t, int fl, unsigned code,
+                          UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf)
+{
+    gm->gmBlackBoxX = (UINT)(g->w ? g->w : 1);
+    gm->gmBlackBoxY = (UINT)(g->h ? g->h : 1);
+    gm->gmptGlyphOrigin.x = g->left;
+    gm->gmptGlyphOrigin.y = g->h ? g->top : 0;
+    gm->gmCellIncX = (short)g->adv;
+    gm->gmCellIncY = 0;
+    if (t) {                    /* it was measured at t->size */
+        gm->gmCellIncX = (short)mul_div(t->xx, g->adv, 0x10000);
+        gm->gmCellIncY = (short)mul_div(t->yx, g->adv, 0x10000);
+    }
+    switch (fmt) {
+    case GGO_METRICS:
+        return 0;
+    case GGO_BITMAP: case GGO_GRAY2_BITMAP: case GGO_GRAY4_BITMAP: case GGO_GRAY8_BITMAP: {
+        int gray = fmt != GGO_BITMAP;
+        int level = fmt == GGO_GRAY2_BITMAP ? 4 : fmt == GGO_GRAY4_BITMAP ? 16 : 64;
+        DWORD pitch = gray ? (gm->gmBlackBoxX + 3) & ~3u : ((gm->gmBlackBoxX + 31) / 32) * 4;
+        DWORD size = pitch * gm->gmBlackBoxY;
+        if (!g->w || !g->h)
+            return gray ? 0 : size;
+        if (!n || !buf)
+            return size;
+        if (n < size)
+            return GDI_ERROR;
+        u8 *o = buf;
+        memset(o, 0, size);
+        for (int y = 0; y < g->h; y++) {
+            const u8 *src = g->pitch > 0 ? g->bits + y * g->pitch : g->bits + (g->h - 1 - y) * -g->pitch;
+            if (gray) {
+                for (int x = 0; x < g->w; x++)
+                    o[y * pitch + x] = (src[x >> 3] & (0x80 >> (x & 7))) ? (u8)level : 0;
+            } else
+                memcpy(o + y * pitch, src, (unsigned)(g->w + 7) / 8);
+        }
+        return size;
+    }
+    case GGO_NATIVE: case GGO_BEZIER: {
+        struct w98tt_outline ol;
+        if (!(t ? ft_turned(i->font->ft, t, fl & ~W98TT_ITALIC, code, NULL, &ol) : ft_outline(i->font->ft, size_of(i), fl, code, &ol)))
+            return GDI_ERROR;
+        DWORD size = outline_out(&ol, fmt == GGO_BEZIER, NULL, 0);
+        if (!n || !buf)
+            return size;
+        if (n < size)
+            return GDI_ERROR;
+        outline_out(&ol, fmt == GGO_BEZIER, buf, n);
+        return size;
+    }
+    }
+    return GDI_ERROR;
+}
+
 /* GetGlyphOutline for a TrueType face. GGO_BITMAP is the glyph as it is
  * drawn; GGO_GRAY2/4/8_BITMAP give the same glyph with full levels (we do
  * not anti-alias: our choice); GGO_NATIVE and GGO_BEZIER the hinted
- * outline (unhinted with GGO_UNHINTED). The matrix is not applied. */
+ * outline (unhinted with GGO_UNHINTED). A font at an angle gives the
+ * glyph at that angle. The caller's matrix is not applied. */
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf)
 {
     struct ttinst *i = f->tt;
@@ -1232,52 +1417,22 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
     struct w98tt_glyph g;
     if (!ft_glyph(i->font->ft, size_of(i), fl, code, &g))
         return GDI_ERROR;
-    gm->gmBlackBoxX = (UINT)(g.w ? g.w : 1);
-    gm->gmBlackBoxY = (UINT)(g.h ? g.h : 1);
-    gm->gmptGlyphOrigin.x = g.left;
-    gm->gmptGlyphOrigin.y = g.h ? g.top : 0;
-    gm->gmCellIncX = (short)g.adv;
-    gm->gmCellIncY = 0;
-    switch (fmt) {
-    case GGO_METRICS:
-        return 0;
-    case GGO_BITMAP: case GGO_GRAY2_BITMAP: case GGO_GRAY4_BITMAP: case GGO_GRAY8_BITMAP: {
-        int gray = fmt != GGO_BITMAP;
-        int level = fmt == GGO_GRAY2_BITMAP ? 4 : fmt == GGO_GRAY4_BITMAP ? 16 : 64;
-        DWORD pitch = gray ? (gm->gmBlackBoxX + 3) & ~3u : ((gm->gmBlackBoxX + 31) / 32) * 4;
-        DWORD size = pitch * gm->gmBlackBoxY;
-        if (!g.w || !g.h)
-            return gray ? 0 : size;
-        if (!n || !buf)
-            return size;
-        if (n < size)
+    struct tglyph *turn = NULL;
+    struct w98tt_turn m;
+    if (turned(f)) {
+        if (!(turn = turned_glyph(i, fl, code, 0, &g.adv)))
             return GDI_ERROR;
-        u8 *o = buf;
-        memset(o, 0, size);
-        for (int y = 0; y < g.h; y++) {
-            const u8 *src = g.pitch > 0 ? g.bits + y * g.pitch : g.bits + (g.h - 1 - y) * -g.pitch;
-            if (gray) {
-                for (int x = 0; x < g.w; x++)
-                    o[y * pitch + x] = (src[x >> 3] & (0x80 >> (x & 7))) ? (u8)level : 0;
-            } else
-                memcpy(o + y * pitch, src, (unsigned)(g.w + 7) / 8);
-        }
-        return size;
+        turn_of(i, &m);
+        g.left = turn->left;
+        g.top = turn->top;
+        g.w = turn->w;
+        g.h = turn->h;
+        g.pitch = (g.w + 7) / 8;
+        g.bits = turn->bits;
     }
-    case GGO_NATIVE: case GGO_BEZIER: {
-        struct w98tt_outline ol;
-        if (!ft_outline(i->font->ft, size_of(i), fl, code, &ol))
-            return GDI_ERROR;
-        DWORD size = outline_out(&ol, fmt == GGO_BEZIER, NULL, 0);
-        if (!n || !buf)
-            return size;
-        if (n < size)
-            return GDI_ERROR;
-        outline_out(&ol, fmt == GGO_BEZIER, buf, n);
-        return size;
-    }
-    }
-    return GDI_ERROR;
+    DWORD r = glyph_answer(i, &g, turned(f) ? &m : NULL, fl, code, fmt, gm, n, buf);
+    mem_free(turn);
+    return r;
 }
 
 int tt_abc(const struct face *f, UINT ch, ABC *abc)

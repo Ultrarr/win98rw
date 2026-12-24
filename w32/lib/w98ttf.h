@@ -17,6 +17,16 @@
 /* The ppem of every call: pixels an em, and above them those across where
  * they are others (0: the same) */
 #define W98TT_SIZE(ppem, xppem) ((ppem) | (xppem) << 16)
+/* made up italic: how far the top of the em leans to the right for its
+ * width of w pixels; whole pixels, rounded down */
+#define W98TT_LEAN(w) ((w) * 87 >> 8)
+
+/* A glyph drawn at an angle: hinted at size, then its points go through
+ * the matrix (16.16, y up: x' = xx x + xy y, y' = yx x + yy y) */
+struct w98tt_turn {
+    int size;                   /* W98TT_SIZE */
+    int xx, xy, yx, yy;
+};
 
 /* a glyph as the monochrome rasterizer made it; bits stay valid until
  * the next call */
@@ -47,6 +57,9 @@ typedef void (WINAPI *w98tt_ahead_t)(void *face, int flags, const unsigned short
 typedef void *(WINAPI *w98tt_open_t)(const char *path, int index);
 typedef int (WINAPI *w98tt_glyph_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_glyph *g);
 typedef int (WINAPI *w98tt_outline_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_outline *o);
+/* the same at an angle, the bitmap or (g NULL) the outline; adv and lin_adv are along the baseline, at t->size */
+typedef int (WINAPI *w98tt_turned_t)(void *face, const struct w98tt_turn *t, int flags, unsigned code,
+                                     struct w98tt_glyph *g, struct w98tt_outline *o);
 typedef void (WINAPI *w98tt_hold_t)(void *face, int on);   /* keep the file open across calls (one process) */
 typedef int (WINAPI *w98tt_kern_t)(void *face, int ppem, unsigned left, unsigned right);   /* pixels */
 typedef unsigned (WINAPI *w98tt_index_t)(void *face, int flags, unsigned code);   /* the glyph index of a character, 0: none */

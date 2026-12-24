@@ -139,7 +139,7 @@ static void font_fit(struct font *f)
 {
     f->face = font_match(&f->lf);
     f->sface = NULL;
-    f->sh = f->sw = 0;
+    f->sh = f->sw = f->sflip = 0;
 }
 
 static HFONT new_font(const LOGFONTA *lf)

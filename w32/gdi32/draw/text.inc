@@ -9,23 +9,31 @@ static struct font *cur_font(struct dc *d)
     if (!o)
         o = obj_get(stock(SYSTEM_FONT), O_FONT);
     struct font *f = &o->u.font;
-    if (!scaled(d) || !f->lf.lfHeight)
+    if (!scaled(d))
+        return f;
+    /* an angle is counterclockwise in logical units: with one axis turned
+     * over (y up) it is clockwise on the surface */
+    int flip = f->lf.lfEscapement && ((d->wex ^ d->vex) ^ (d->wey ^ d->vey)) < 0;
+    if (!f->lf.lfHeight && !flip)
         return f;
     /* the height is in logical units: the face for its device height,
      * kept with the font for the next DC with the same scale */
     int h = iabs(lwy(d, f->lf.lfHeight));
     if (h < 1)
-        h = 1;
+        h = f->lf.lfHeight ? 1 : 0;
     if (f->lf.lfHeight < 0)
         h = -h;
     int w = f->lf.lfWidth ? imax(1, iabs(lwx(d, f->lf.lfWidth))) : 0;
-    if (!f->sface || f->sh != h || f->sw != w) {
+    if (!f->sface || f->sh != h || f->sw != w || f->sflip != flip) {
         LOGFONTA lf = f->lf;
         lf.lfHeight = h;
         lf.lfWidth = w;
+        if (flip)
+            lf.lfEscapement = -lf.lfEscapement;
         f->sface = font_match(&lf);
         f->sh = h;
         f->sw = w;
+        f->sflip = flip;
     }
     d->sfont = *f;
     d->sfont.face = f->sface ? f->sface : f->face;
@@ -261,28 +269,30 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
 
 static inline int lined(const struct font *f) { return f->lf.lfUnderline | f->lf.lfStrikeOut; }
 
-/* Underline and strikeout: th rows from *uy and *sy on, from the top of the
- * text (-1: none). A raster font's as Windows 98 has them. */
-static __attribute__((noinline)) int text_lines(const struct font *f, int *uy, int *sy)
+/* The underline (k 0) or the strikeout (k 1): *th rows from the one
+ * returned on, from the top of the text (none: *th 0), as Windows 98 has
+ * them. */
+static __attribute__((noinline)) int text_lines(const struct font *f, int k, int *th)
 {
     const struct face *fc = f->face;
-    int th = fc->tt ? 1 : imax(1, fc->h / 12);
-    *uy = f->lf.lfUnderline ? fc->ascent + 1 : -1;
-    *sy = !f->lf.lfStrikeOut ? -1 : fc->tt ? fc->ascent / 2 + 1
-        : fc->ilead + 2 * (fc->ascent - fc->ilead) / 3 - th / 2;
-    return th;
+    *th = 0;
+    if (!(k ? f->lf.lfStrikeOut : f->lf.lfUnderline))
+        return 0;
+    if (fc->tt) {
+        *th = k ? fc->sthick : fc->uthick;
+        return k ? fc->sline : fc->uline;
+    }
+    *th = imax(1, fc->h / 12);
+    return k ? fc->ilead + 2 * (fc->ascent - fc->ilead) / 3 - *th / 2 : fc->ascent + 1;
 }
 
 /* those of the characters from x0 to x that are inside e */
 static __attribute__((noinline)) void line_part(struct dc *d, const struct font *f, int x0, int x, int y, const RECT *e, u32 fg)
 {
     const struct face *fc = f->face;
-    int uy, sy, th = text_lines(f, &uy, &sy);
     x += 2 * (fc->hang - fc->over);     /* bold: two pixels further than the text */
     for (int k = 0; k < 2; k++) {
-        int top = k ? sy : uy;
-        if (top < 0)
-            continue;
+        int th, top = text_lines(f, k, &th);
         /* under a made up italic a line is moved, it does not lean */
         int right = fc->big && fc->over ? (fc->h - top) / 2 : 0;
         for (int r = imax(y + top, e->top); r < imin(y + top + th, e->bottom); r++)
@@ -372,8 +382,10 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
     RECT box, e;
     int h = fc->h;
     if (lined(f)) {
-        int uy, sy, th = text_lines(f, &uy, &sy);
-        h = imax(h, imax(uy, sy) + th);
+        for (int k = 0; k < 2; k++) {
+            int th, top = text_lines(f, k, &th);
+            h = imax(h, top + th);
+        }
         right += fc->hang - fc->over;
     }
     rc_set(&box, x, y, right, y + h);
@@ -437,7 +449,7 @@ EXPORT BOOL WINAPI W98RW_GdiTextInfo(HDC h, LPCSTR s, int n, struct w98rw_text *
     }
     t->mapped = d->mapmode != MM_TEXT;
     t->extra = d->extra;
-    t->line = !t->mapped && !d->mf && !d->path_open && d->rop2 == R2_COPYPEN && !(d->align & TA_UPDATECP);
+    t->line = !t->mapped && !d->mf && !d->path_open && d->rop2 == R2_COPYPEN && !(d->align & TA_UPDATECP) && !turned(fc);
     if (t->mapped) {
         TEXTMETRICA tm;
         GetTextMetricsA(h, &tm);
@@ -490,28 +502,199 @@ static struct dc *text_prep(struct dc *d, HDC h, LPCSTR s, int n, int wait)
     return d;
 }
 
-/* Text in an open path: the outlines of a TrueType font's glyphs, X, Y the
- * top left corner of the text, behind them the rectangle of the background.
- * A raster font has none: nothing is added and the call fails. */
-static BOOL text_path(struct dc *d, const struct face *fc, int X, int Y, const char *s, int n, const INT *dx,
-                      const RECT *back)
+/* Where a place of the text is on the surface: along pixels from its left
+ * edge, down from its top; at is the top left corner */
+static POINT text_at(const struct face *fc, POINT at, int along, int down)
+{
+    if (!turned(fc)) {
+        at.x += along;
+        at.y += down;
+    } else {                    /* each product is rounded on its own */
+        at.x += turn_mul(along, fc->cs) + turn_mul(down, fc->sn);
+        at.y += turn_mul(down, fc->cs) - turn_mul(along, fc->sn);
+    }
+    return at;
+}
+
+/* the corners of the text's cell, w wide */
+static void text_corners(const struct face *fc, POINT at, int w, POINT *p)
+{
+    p[0] = at;
+    p[1] = text_at(fc, at, w, 0);
+    p[2] = text_at(fc, at, w, fc->h);
+    p[3] = text_at(fc, at, 0, fc->h);
+}
+
+/* The rows of a line of the text at an angle: a four-cornered figure with
+ * the pixels of its edges, which are lines from corner to corner; a tie
+ * goes to the row above, or to the end that is higher */
+static int slab(struct area *a, const POINT *p)
+{
+    int top = p[0].y, bot = p[0].y;
+    for (int i = 1; i < 4; i++) {
+        top = imin(top, p[i].y);
+        bot = imax(bot, p[i].y);
+    }
+    int rows = bot - top + 1;
+    int (*x)[2] = mem_alloc_raw((unsigned)rows * sizeof *x);
+    if (!x)
+        return 0;
+    for (int r = 0; r < rows; r++) {
+        x[r][0] = 0x7FFFFFFF;
+        x[r][1] = -0x7FFFFFFF;
+    }
+    for (int i = 0; i < 4; i++) {
+        POINT u = p[i], v = p[(i + 1) & 3];
+        if (u.y > v.y) {        /* from the top down */
+            POINT z = u;
+            u = v;
+            v = z;
+        }
+        int dx = iabs(v.x - u.x), dy = v.y - u.y, sx = v.x < u.x ? -1 : 1, n = imax(1, imax(dx, dy));
+        for (int k = 0; k <= imax(dx, dy); k++) {
+            int px = u.x + sx * (dx >= dy ? k : (2 * k * dx + n - 1) / (2 * n));
+            int *e = x[u.y - top + (dx >= dy ? (2 * k * dy + n - 1) / (2 * n) : k)];
+            e[0] = imin(e[0], px);
+            e[1] = imax(e[1], px);
+        }
+    }
+    int ok = 1;
+    for (int r = 0; r < rows && ok; r++)
+        ok = area_put(a, x[r][0], top + r, x[r][1] + 1, top + r + 1);
+    mem_free(x);
+    return ok;
+}
+
+/* the part of a inside clip (NULL: all) in the colour v */
+static void fill_part(struct dc *d, struct area *a, const RECT *clip, u32 v)
+{
+    int n = 0;
+    for (int i = 0; i < a->n; i++)
+        if (clip ? rc_and(&a->r[n], &a->r[i], clip) : (a->r[n] = a->r[i], 1))
+            n++;
+    fill_rects(d, a->r, n, v, R2_COPYPEN);
+}
+
+/* the background of a text at an angle, w wide */
+static void turned_back(struct dc *d, const struct face *fc, POINT at, int w, const RECT *clip)
+{
+    POINT p[4];
+    INT four = 4;
+    struct area a;
+    text_corners(fc, at, w, p);
+    area_init(&a);
+    if (polygon_area(&a, p, &four, 1, ALTERNATE))
+        fill_part(d, &a, clip, dc_color(d, d->bk));
+    area_free(&a);
+}
+
+/* a glyph at an angle, its top left pixel at (x, y), what is inside e */
+static void turned_rows(struct surf *sf, const struct tglyph *g, int x, int y, const RECT *e, u32 fg)
+{
+    int pitch = (g->w + 7) / 8;
+    for (int r = imax(0, e->top - y); r < imin(g->h, e->bottom - y); r++) {
+        const u8 *b = g->bits + r * pitch;
+        for (int c = 0; c < pitch; c++) {
+            u32 bits = b[c];
+            int px = x + c * 8;
+            if (!bits || px + 8 <= e->left || px >= e->right)
+                continue;
+            if (px < e->left)
+                bits &= 0xFFu >> (e->left - px);
+            if (px + 8 > e->right)
+                bits &= 0xFFu << (px + 8 - e->right);
+            if (sf->bpp >= 8 && sf->bpp != 24)
+                put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
+            else
+                for (int k = 0; bits & 0xFF; bits <<= 1, k++)
+                    if (bits & 0x80)
+                        px_put(sf, px + k, y + r, fg);
+        }
+    }
+}
+
+/* Text at an angle (docs/cleanroom/rotated-text.md), its top left corner at
+ * at, w wide. The glyphs stand where whole pixels of advance along the
+ * text put them. */
+static void draw_turned(struct dc *d, const struct font *f, POINT at, const char *s, int n, const INT *dx, int w, const RECT *clip)
+{
+    const struct face *fc = f->face;
+    if (n <= 0)
+        return;
+    const struct gtab *gt = face_glyphs(fc);
+    u32 fg = dc_color(d, d->text);
+    /* pass 0 finds the box around the glyphs, 1 draws */
+    RECT box = { 0x7FFFFFFF, 0x7FFFFFFF, -0x7FFFFFFF, -0x7FFFFFFF }, e;
+    const POINT base = text_at(fc, at, 0, fc->ascent);
+    for (int pass = 0; pass < 2; pass++) {
+        int along = 0;
+        for (int i = 0; i < n; i++) {
+            u8 c = (u8)s[i];
+            const struct tglyph *g = (const struct tglyph *)gt->bits[c];
+            POINT o = text_at(fc, base, along, 0);
+            along += dx ? dx[i] : gt->adv[c] + d->extra;
+            if (!g || !g->w)
+                continue;
+            RECT q;
+            rc_set(&q, o.x + g->left, o.y - g->top, o.x + g->left + g->w, o.y - g->top + g->h);
+            if (!pass) {
+                rc_set(&box, imin(box.left, q.left), imin(box.top, q.top), imax(box.right, q.right), imax(box.bottom, q.bottom));
+                continue;
+            }
+            for (int k = 0; k < d->eff.n; k++)
+                if (rc_and(&e, &d->eff.r[k], &q) && (!clip || rc_and(&e, &e, clip)))
+                    turned_rows(d->s, g, q.left, q.top, &e, fg);
+        }
+        if (pass || box.left >= box.right || (clip && !rc_and(&box, &box, clip)))
+            break;
+        drv_weigh(d->s, -TEXT_WEIGHT * imin(w, d->s->w) * fc->h * (d->s->bpp / 8), 0);
+        begin(d);
+        gdi_over(d, &box);
+    }
+    for (int k = 0; k < 2; k++) {
+        int th, top = text_lines(f, k, &th);
+        if (!th || w <= 0)
+            continue;
+        POINT p[4], zero = { 0, 0 };
+        struct area a;
+        p[0] = text_at(fc, at, 0, top);
+        p[1] = text_at(fc, p[0], w, 0);
+        zero = text_at(fc, zero, 0, th - 1);
+        for (int j = 0; j < 2; j++) {
+            p[3 - j].x = p[j].x + zero.x;
+            p[3 - j].y = p[j].y + zero.y;
+        }
+        area_init(&a);
+        if (slab(&a, p))
+            fill_part(d, &a, clip, fg);
+        area_free(&a);
+    }
+}
+
+/* Text in an open path: the outlines of a TrueType font's glyphs, at the
+ * top left corner of the text, behind them the four corners of the
+ * background. A raster font has none: nothing is added and the call fails. */
+static BOOL text_path(struct dc *d, const struct face *fc, POINT at, const char *s, int n, const INT *dx,
+                      const POINT *back)
 {
     struct gpath *g = d->path;
     if (n && !fc->tt)
         return FALSE;
     d->path_open = 2;
-    X -= d->org_x;
-    Y -= d->org_y;
+    at.x -= d->org_x;
+    at.y -= d->org_y;
     if (back)
         for (int i = 0; i < 5; i++)
-            if (!gpath_put(g, (((i + 1) & 2 ? back->right : back->left) - d->org_x) * 16,
-                           (((i & 3) >= 2 ? back->bottom : back->top) - d->org_y) * 16, i ? PT_LINETO : PT_MOVETO))
+            if (!gpath_put(g, (back[i & 3].x - d->org_x) * 16, (back[i & 3].y - d->org_y) * 16, i ? PT_LINETO : PT_MOVETO))
                 return FALSE;
+    const POINT base = text_at(fc, at, 0, fc->ascent);
+    int along = 0;
     u8 *buf = NULL;
     DWORD room = 0;
     BOOL ok = TRUE;
     for (int i = 0; i < n && ok; i++) {
         GLYPHMETRICS gm;
+        POINT o = text_at(fc, base, along, 0);
         DWORD size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, 0, NULL);
         if (size == GDI_ERROR)
             size = 0;
@@ -523,20 +706,20 @@ static BOOL text_path(struct dc *d, const struct face *fc, int X, int Y, const c
         }
         if (ok && size)
             size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, size, buf);
-        for (DWORD at = 0; ok && at < size; ) {
-            const TTPOLYGONHEADER *c = (const TTPOLYGONHEADER *)(buf + at);
-            DWORD end = at + c->cb;
+        for (DWORD pos = 0; ok && pos < size; ) {
+            const TTPOLYGONHEADER *c = (const TTPOLYGONHEADER *)(buf + pos);
+            DWORD end = pos + c->cb;
             int first = g->n;
-#define ADD(p, t) gpath_put(g, X * 16 + (p).x.value * 16 + ((p).x.fract >> 12),                  \
-                            (Y + fc->ascent) * 16 - (p).y.value * 16 - ((p).y.fract >> 12), t)
+#define ADD(p, t) gpath_put(g, o.x * 16 + (p).x.value * 16 + (((p).x.fract + 0x800) >> 12),                \
+                            o.y * 16 - (p).y.value * 16 - (((p).y.fract + 0x800) >> 12), t)
             ok = ADD(c->pfxStart, PT_MOVETO);
             BYTE t = PT_LINETO;
-            for (at += sizeof *c; ok && at < end; ) {
-                const TTPOLYCURVE *r = (const TTPOLYCURVE *)(buf + at);
+            for (pos += sizeof *c; ok && pos < end; ) {
+                const TTPOLYCURVE *r = (const TTPOLYCURVE *)(buf + pos);
                 t = r->wType == TT_PRIM_LINE ? PT_LINETO : PT_BEZIERTO;
                 for (int k = 0; ok && k < r->cpfx; k++)
                     ok = ADD(r->apfx[k], t);
-                at += sizeof *r + (r->cpfx - 1) * sizeof r->apfx[0];
+                pos += sizeof *r + (r->cpfx - 1) * sizeof r->apfx[0];
             }
 #undef ADD
             /* closing the figure draws its last line */
@@ -545,7 +728,7 @@ static BOOL text_path(struct dc *d, const struct face *fc, int X, int Y, const c
                 g->n = last--;
             g->t[last] |= PT_CLOSEFIGURE;
         }
-        X += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+        along += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
     }
     mem_free(buf);
     return ok;
@@ -584,40 +767,56 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     if (!dx && d->jbreaks && n <= 512 && justify(d, f->face, s, (int)n, sdx))
         dx = sdx;
     int w = text_width(d, f->face, s, (int)n, dx);
-    int X = lx(d, x), Y = ly(d, y);
-    switch (d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) {
-    case TA_RIGHT: X -= w; break;
-    case TA_CENTER: X -= w / 2; break;
-    }
-    if ((d->align & TA_BASELINE) == TA_BASELINE) Y -= f->face->ascent;
-    else if (d->align & TA_BOTTOM) Y -= f->face->h;
+    POINT at = { lx(d, x), ly(d, y) };
+    const struct face *fc = f->face;
+    int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
+    at = text_at(fc, at, side == TA_RIGHT ? -w : side == TA_CENTER ? -(w / 2) : 0,
+                 (d->align & TA_BASELINE) == TA_BASELINE ? -fc->ascent : d->align & TA_BOTTOM ? -fc->h : 0);
     RECT box, cl;
     if (rc)
         lrect(d, &cl, rc->left, rc->top, rc->right, rc->bottom);
-    rc_set(&box, X, Y, X + w, Y + f->face->h);
+    rc_set(&box, at.x, at.y, at.x + w, at.y + fc->h);
+    const RECT *clip = rc && (opt & ETO_CLIPPED) ? &cl : NULL;
     if (d->path_open) {
-        if (!text_path(d, f->face, X, Y, s, (int)n, dx, rc && (opt & ETO_OPAQUE) ? &cl :
-                       d->bkmode == OPAQUE && n && !(opt & ETO_OPAQUE) ? &box : NULL))
+        POINT back[4];
+        int rect = rc && (opt & ETO_OPAQUE);
+        if (rect) {
+            back[0].x = back[3].x = cl.left;
+            back[1].x = back[2].x = cl.right;
+            back[0].y = back[1].y = cl.top;
+            back[2].y = back[3].y = cl.bottom;
+        } else
+            text_corners(fc, at, w, back);
+        if (!text_path(d, fc, at, s, (int)n, dx, rect || (d->bkmode == OPAQUE && n && !(opt & ETO_OPAQUE)) ? back : NULL))
             return FALSE;
         goto moved;
     }
     if (rc && (opt & ETO_OPAQUE))
         fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
-    if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
-        if (rc && (opt & ETO_CLIPPED))
+    if (turned(fc)) {
+        if (d->bkmode == OPAQUE)
+            turned_back(d, fc, at, w, clip);
+        draw_turned(d, f, at, s, (int)n, dx, w, clip);
+        goto moved;
+    }
+    /* also with ETO_OPAQUE, where the text reaches out of the rectangle */
+    if (d->bkmode == OPAQUE && !(rc && (opt & ETO_OPAQUE) &&
+                                 (clip || (box.left >= cl.left && box.top >= cl.top && box.right <= cl.right && box.bottom <= cl.bottom)))) {
+        if (clip)
             rc_and(&box, &box, &cl);
-        if (f->face->big && f->face->over)
-            lean_back(d, f->face, X, Y, w, &box);
+        if (fc->big && fc->over)
+            lean_back(d, fc, at.x, at.y, w, &box);
         else
             fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
     }
-    draw_text(d, f, X, Y, s, (int)n, dx, w, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
+    draw_text(d, f, at.x, at.y, s, (int)n, dx, w, clip);
 moved:
-    if (d->align & TA_UPDATECP) {
-        if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_LEFT)
-            d->cur.x += dwx(d, w);
-        else if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_RIGHT)
-            d->cur.x -= dwx(d, w);
+    if (d->align & TA_UPDATECP && side != TA_CENTER) {
+        const POINT zero = { 0, 0 };
+        POINT to = text_at(fc, zero, side == TA_RIGHT ? -w : w, 0);
+        d->cur.x += dwx(d, to.x);
+        if (to.y)
+            d->cur.y += dwy(d, to.y);
     }
     return TRUE;
 }
