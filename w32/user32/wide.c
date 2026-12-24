@@ -59,7 +59,7 @@ EXPORT LRESULT WINAPI DispatchMessageW(const MSG *m)
         return 0;
     MSG a = *m;
     a.wParam = char_to_a(m->message, m->wParam);
-    return USER_WAITS() ? dispatch_w(&a) : DispatchMessageA(&a);
+    return USER_WAITS() ? dispatch_program(&a) : DispatchMessageA(&a);
 }
 EXPORT_TURN BOOL WINAPI PostMessageW(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {

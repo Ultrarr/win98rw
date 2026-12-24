@@ -668,5 +668,7 @@ void ctl_register(void)
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
+    if (why == DLL_PROCESS_ATTACH)
+        link_system();
     return TRUE;
 }

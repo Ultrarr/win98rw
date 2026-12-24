@@ -465,3 +465,58 @@ EXPORT BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC fn,
     RECT r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
     return fn ? fn(THE_MONITOR, dc, &r, lp) : FALSE;
 }
+
+/* DirectDraw set a display mode of w x h at bpp bits, or gave the display
+ * back to GDI (w 0; W98RW_UserScreenRestored follows), or
+ * ChangeDisplaySettings set another desktop mode: the screen size for
+ * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
+ * top-level windows, as Windows does on a mode change */
+int scr_bpp;
+EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp) { display_change(w, h, bpp, 1, w > 0); }
+/* the same with every window's WM_DISPLAYCHANGE posted: for DDRAW giving
+ * the screen back while its process ends (DLL_PROCESS_DETACH), when the
+ * program's window procedures may be gone with their DLLs */
+EXPORT void WINAPI W98RW_UserDisplayChangePosted(int w, int h, int bpp) { display_change(w, h, bpp, 0, 0); }
+static int depth_now(void)
+{
+    HDC dc = GetDC(NULL);
+    int bpp = GetDeviceCaps(dc, BITSPIXEL);
+    ReleaseDC(NULL, dc);
+    return bpp;
+}
+/* centre: a program's own mode (SetDisplayMode, CDS_FULLSCREEN) puts the
+ * pointer in the middle, be it only another depth; the desktop's mode
+ * leaves it where it is. Either ends ClipCursor's rectangle. */
+void display_change(int w, int h, int bpp, int send, int centre)
+{
+    wnd_init();
+    if (!scr_bpp)
+        scr_bpp = depth_now();
+    if (w <= 0 || h <= 0) {
+        gdi_screen_size(&w, &h);
+        bpp = depth_now();
+    }
+    if (w == scr_w && h == scr_h && bpp == scr_bpp)
+        return;
+    scr_w = w; scr_h = h; scr_bpp = bpp;
+    saves_drop();
+    rc_set(&desktop->wr, 0, 0, w, h);
+    desktop->cr = desktop->wr;
+    mouse_screen(centre);
+    /* The calling thread's own windows get it sent, before the mode change
+     * returns, as from Windows 98's ChangeDisplaySettings: DirectDraw
+     * wrappers (Age of Wonders' DCPACK) raise a flag around their own
+     * SetDisplayMode and take a WM_DISPLAYCHANGE that comes without the
+     * flag for someone else's change, and leave full screen. The other
+     * threads' windows get it posted (no cross-process round trip). */
+    HWND own[64];
+    int n = 0;
+    for (struct wnd *c = desktop->child; c; c = c->next)
+        if (send && c->tid == MET() && n < 64)
+            own[n++] = c->h;
+        else
+            post(c->h, WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
+    for (int i = 0; i < n; i++)
+        if (W(own[i]))
+            SendMessageA(own[i], WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
+}
