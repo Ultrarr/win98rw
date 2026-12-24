@@ -130,8 +130,7 @@ BOOL dde_post_remote(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     if (!packed(m) && m != WM_DDE_EXECUTE) {
         if (post(w->h, m, wp, lp))
             return TRUE;
-        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
-        return FALSE;
+        return fail(ERROR_NOT_ENOUGH_QUOTA);
     }
     UINT_PTR lo = 0, hi = 0;
     HGLOBAL data = NULL;
@@ -140,10 +139,8 @@ BOOL dde_post_remote(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
         data = (HGLOBAL)lp;
         hi = (UINT_PTR)lp;
     } else {
-        if (!UnpackDDElParam(m, lp, &lo, &hi)) {
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
+        if (!UnpackDDElParam(m, lp, &lo, &hi))
+            return fail(ERROR_INVALID_PARAMETER);
         if (m == WM_DDE_ACK) {
             /* the answer to an EXECUTE names the commands' handle */
             for (int i = 0; hi > 0xFFFF && i < MAX_PAIRS; i++)
@@ -159,16 +156,12 @@ BOOL dde_post_remote(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     SIZE_T n = 0;
     if (data) {
         n = gvalid(data, 0) ? GlobalSize(data) : (SIZE_T)-1;
-        if (n == (SIZE_T)-1) {
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
+        if (n == (SIZE_T)-1)
+            return fail(ERROR_INVALID_PARAMETER);
     }
     struct wire *x = mem_alloc_raw((unsigned)(sizeof *x + n));
-    if (!x) {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return FALSE;
-    }
+    if (!x)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     x->magic = WIRE_MAGIC;
     x->lo = lo;
     x->hi = hi;
@@ -179,8 +172,7 @@ BOOL dde_post_remote(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     if (!post(w->h, m, wp, (LPARAM)x)) {
         x->magic = 0;
         mem_free(x);
-        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
-        return FALSE;
+        return fail(ERROR_NOT_ENOUGH_QUOTA);
     }
     if (pi >= 0) {
         GlobalFree(pairs[pi].s);

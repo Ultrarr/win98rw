@@ -41,12 +41,13 @@
 #define D_RESPONSE 0x1000u                      /* DDEDATA.fResponse */
 #define DISCONNECT_MS 2000                      /* how long DdeDisconnect waits for the partner's WM_DDE_TERMINATE */
 
+/* every record here begins with the next one of its list */
 struct dinst;
 struct dhsz { struct dhsz *next; ATOM a; int n; };
 #define DATA_MAGIC 0x54414444u
 struct ddata {
-    u32 magic;
     struct ddata *next;
+    u32 magic;
     struct dinst *inst;
     UINT fmt, flags;
     u32 size;
@@ -87,7 +88,7 @@ struct dconv {
     int shared_wnd;                 /* the window is a list's: not destroyed with the conversation */
 };
 #define LIST_MAGIC 0x54534c44u
-struct dlist { u32 magic; struct dlist *next; struct dinst *inst; HWND wnd; int n; HCONV h[1]; };
+struct dlist { struct dlist *next; u32 magic; struct dinst *inst; HWND wnd; int n; HCONV h[1]; };
 #define MAX_INIT 16
 struct dinst {
     struct dinst *next;
@@ -125,6 +126,33 @@ static LRESULT WINAPI event_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 static LRESULT WINAPI conv_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 static void conv_free(struct dconv *c, int local);
 
+/* a link of any of the lists */
+typedef void *__attribute__((may_alias)) any_link;
+#define NEXT(x) (*(any_link *)(x))
+
+/* take record x out of the list that begins at head, if it is there */
+static void take_out(void *head, void *x)
+{
+    for (any_link *pp = head; *pp; pp = *pp)
+        if (*pp == x) {
+            *pp = NEXT(x);
+            return;
+        }
+}
+/* the first record of a list, taken out of it */
+static void *take_first(void *head)
+{
+    void *x = NEXT(head);
+    NEXT(head) = NEXT(x);
+    return x;
+}
+static void append(void *head, void *x)
+{
+    while (NEXT(head))
+        head = NEXT(head);
+    NEXT(head) = x;
+}
+
 static struct dinst *inst_get(DWORD id)
 {
     for (struct dinst *i = insts; id && i; i = i->next)
@@ -133,12 +161,20 @@ static struct dinst *inst_get(DWORD id)
     return NULL;
 }
 
-/* an error with no valid instance to keep it: every instance of the thread gets it */
-static void thread_err(UINT e)
+/* A bad handle leaves no valid instance to keep the error: every instance
+ * of the thread gets it. The *_need functions are the *_get ones with that. */
+static void bad_handle(void)
 {
     for (struct dinst *i = insts; i; i = i->next)
         if (i->tid == MET())
-            i->err = e;
+            i->err = DMLERR_INVALIDPARAMETER;
+}
+static struct dinst *inst_need(DWORD id)
+{
+    struct dinst *i = inst_get(id);
+    if (!i)
+        bad_handle();
+    return i;
 }
 
 static struct dconv *conv_get(HCONV h)
@@ -150,6 +186,14 @@ static struct dconv *conv_mine(HCONV h)
 {
     struct dconv *c = conv_get(h);
     return c && c->inst->tid == MET() && !c->inst->dead ? c : NULL;
+}
+
+static struct dconv *conv_need(HCONV h)
+{
+    struct dconv *c = conv_mine(h);
+    if (!c)
+        bad_handle();
+    return c;
 }
 
 /* the instance that window h (an event window or a conversation's) belongs to */
@@ -205,6 +249,7 @@ static ATOM gatom_of_hsz(HSZ h)
     char b[256];
     return hsz_name(h, b, sizeof b) ? GlobalAddAtomA(b) : 0;
 }
+static void gatom_free(ATOM a) { if (a) GlobalDeleteAtom(a); }
 static int hsz_same_gatom(HSZ h, ATOM g)
 {
     char a[256], b[256];
@@ -249,11 +294,9 @@ static int hsz_tracked(struct dinst *i, HSZ h)
  * characters; 0 is the kind of the function called */
 static HSZ create_hsz(DWORD id, const void *s, int cp, int wide)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return 0;
-    }
     if (!cp)
         cp = wide ? CP_WINUNICODE : CP_WINANSI;
     char b[256];
@@ -286,11 +329,9 @@ EXPORT HSZ WINAPI DdeCreateStringHandleW(DWORD id, LPCWSTR s, int cp) { return c
  * length Windows gives as 1. */
 static DWORD query_hsz(DWORD id, HSZ h, void *buf, DWORD max, int cp, int wide)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return 0;
-    }
     if (!cp)
         cp = wide ? CP_WINUNICODE : CP_WINANSI;
     char b[256];
@@ -361,13 +402,22 @@ EXPORT int WINAPI DdeCmpStringHandles(HSZ a, HSZ b)
 
 /* -------------------------------------------------------- data handles */
 
+/* a handle that is the address of a record of ours, of cb bytes */
+static int shared_ok(const void *h, UINT cb)
+{
+    return (u32)(UINT_PTR)h >= 0xB8000000u && (u32)(UINT_PTR)h <= 0xBFFFFFF0u && !IsBadReadPtr(h, cb);
+}
 static struct ddata *data_get(HDDEDATA h)
 {
-    u32 v = (u32)(UINT_PTR)h;
-    if (v < 0xB8000000u || v > 0xBFFFFFF0u || IsBadReadPtr((void *)h, sizeof(struct ddata)))
-        return NULL;
     struct ddata *d = (struct ddata *)h;
-    return d->magic == DATA_MAGIC ? d : NULL;
+    return shared_ok(d, sizeof *d) && d->magic == DATA_MAGIC ? d : NULL;
+}
+static struct ddata *data_need(HDDEDATA h)
+{
+    struct ddata *d = data_get(h);
+    if (!d)
+        bad_handle();
+    return d;
 }
 
 static HDDEDATA data_new(struct dinst *i, const void *src, u32 n, u32 off, UINT fmt, UINT flags)
@@ -393,11 +443,9 @@ static HDDEDATA data_new(struct dinst *i, const void *src, u32 n, u32 off, UINT 
 
 static void data_free(struct ddata *d)
 {
-    for (struct ddata **pp = &d->inst->datas; *pp; pp = &(*pp)->next)
-        if (*pp == d) {
-            *pp = d->next;
-            break;
-        }
+    if (!d)
+        return;
+    take_out(&d->inst->datas, d);
     d->magic = 0;
     mem_free(d->p);
     mem_free(d);
@@ -413,11 +461,9 @@ static void data_given(HDDEDATA h)
 EXPORT HDDEDATA WINAPI DdeCreateDataHandle(DWORD id, LPBYTE src, DWORD n, DWORD off, HSZ item, UINT fmt, UINT cmd)
 {
     (void)item;
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return 0;
-    }
     HDDEDATA h = data_new(i, src, n, off, fmt, cmd & HDATA_APPOWNED);
     if (!h)
         i->err = DMLERR_MEMORY_ERROR;
@@ -426,11 +472,9 @@ EXPORT HDDEDATA WINAPI DdeCreateDataHandle(DWORD id, LPBYTE src, DWORD n, DWORD 
 
 EXPORT HDDEDATA WINAPI DdeAddData(HDDEDATA h, LPBYTE src, DWORD n, DWORD off)
 {
-    struct ddata *d = data_get(h);
-    if (!d) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct ddata *d = data_need(h);
+    if (!d)
         return 0;
-    }
     if (off + n > d->size) {
         u8 *p = mem_alloc(off + n);
         if (!p) {
@@ -449,11 +493,9 @@ EXPORT HDDEDATA WINAPI DdeAddData(HDDEDATA h, LPBYTE src, DWORD n, DWORD off)
 
 EXPORT DWORD WINAPI DdeGetData(HDDEDATA h, LPBYTE dst, DWORD max, DWORD off)
 {
-    struct ddata *d = data_get(h);
-    if (!d) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct ddata *d = data_need(h);
+    if (!d)
         return 0;
-    }
     if (!dst)
         return d->size;
     if (off >= d->size)
@@ -465,31 +507,18 @@ EXPORT DWORD WINAPI DdeGetData(HDDEDATA h, LPBYTE dst, DWORD max, DWORD off)
 
 EXPORT LPBYTE WINAPI DdeAccessData(HDDEDATA h, LPDWORD n)
 {
-    struct ddata *d = data_get(h);
-    if (!d) {
-        thread_err(DMLERR_INVALIDPARAMETER);
-        if (n)
-            *n = 0;
-        return NULL;
-    }
+    struct ddata *d = data_need(h);
     if (n)
-        *n = d->size;
-    return d->p;
+        *n = d ? d->size : 0;
+    return d ? d->p : NULL;
 }
 
-EXPORT BOOL WINAPI DdeUnaccessData(HDDEDATA h)
-{
-    if (data_get(h))
-        return TRUE;
-    thread_err(DMLERR_INVALIDPARAMETER);
-    return FALSE;
-}
+EXPORT BOOL WINAPI DdeUnaccessData(HDDEDATA h) { return data_need(h) != NULL; }
 
 EXPORT BOOL WINAPI DdeFreeDataHandle(HDDEDATA h)
 {
     struct ddata *d = data_get(h);
-    if (d)
-        data_free(d);
+    data_free(d);
     return d || !h || h == (HDDEDATA)TRUE;
 }
 
@@ -533,16 +562,6 @@ static HDDEDATA call(struct dinst *i, UINT type, UINT fmt, HCONV hc, HSZ h1, HSZ
     HDDEDATA r = i->cb(type, fmt, hc, h1, h2, d, d1, d2);
     i->in_cb--;
     return r;
-}
-
-static void inst_free(struct dinst *i)
-{
-    for (struct dinst **pp = &insts; *pp; pp = &(*pp)->next)
-        if (*pp == i) {
-            *pp = i->next;
-            break;
-        }
-    mem_free(i);
 }
 
 static UINT initialize(LPDWORD id, PFNCALLBACK cb, DWORD cmd, DWORD res, int unicode)
@@ -596,6 +615,14 @@ EXPORT UINT WINAPI DdeGetLastError(DWORD id)
 
 /* --------------------------------------------------------- conversations */
 
+/* the context of a client that names none */
+static void default_context(struct dinst *i, CONVCONTEXT *cc)
+{
+    memset(cc, 0, sizeof *cc);
+    cc->cb = sizeof *cc;
+    cc->iCodePage = i->unicode ? CP_WINUNICODE : CP_WINANSI;
+}
+
 static struct dconv *conv_new(struct dinst *i, int client, HWND wnd, HWND partner)
 {
     int idx = 0;
@@ -614,8 +641,7 @@ static struct dconv *conv_new(struct dinst *i, int client, HWND wnd, HWND partne
     c->client = client;
     c->wnd = wnd;
     c->partner = partner;
-    c->cc.cb = sizeof c->cc;
-    c->cc.iCodePage = i->unicode ? CP_WINUNICODE : CP_WINANSI;
+    default_context(i, &c->cc);
     c->status = ST_CONNECTED | (client ? ST_CLIENT : 0);
     struct dinst *pi = inst_of_window(partner);
     if (pi)
@@ -652,11 +678,7 @@ static void xact_free(struct dxact *x, int local)
 static void conv_free(struct dconv *c, int local)
 {
     struct dinst *i = c->inst;
-    for (struct dconv **pp = &i->convs; *pp; pp = &(*pp)->next)
-        if (*pp == c) {
-            *pp = c->next;
-            break;
-        }
+    take_out(&i->convs, c);
     for (struct ddefer **pp = &i->defer; *pp; ) {
         struct ddefer *d = *pp;
         if (d->h == c->wnd && (HWND)d->wp == c->partner) {
@@ -667,8 +689,7 @@ static void conv_free(struct dconv *c, int local)
         }
     }
     while (c->links) {
-        struct dlink *l = c->links;
-        c->links = l->next;
+        struct dlink *l = take_first(&c->links);
         if (local)
             hsz_free(l->item);
         mem_free(l);
@@ -716,9 +737,16 @@ static int cpost_mem(struct dconv *c, UINT m, HGLOBAL mem, ATOM item)
     int ok = cpost(c, m, (UINT_PTR)mem, item);
     if (mem && (!ok || remote(c)))
         GlobalFree(mem);
-    if (!ok && item)
-        GlobalDeleteAtom(item);
+    if (!ok)
+        gatom_free(item);
     return ok;
+}
+
+/* answer the message about item with status st */
+static void ack(struct dconv *c, UINT st, ATOM item)
+{
+    if (!cpost(c, WM_DDE_ACK, st, item))
+        gatom_free(item);
 }
 
 static void terminate(struct dconv *c)
@@ -744,10 +772,7 @@ static void defer(struct dinst *i, HWND h, UINT m, WPARAM wp, LPARAM lp, int fro
         d->next = i->defer;
         i->defer = d;
     } else {
-        struct ddefer **pp = &i->defer;
-        while (*pp)
-            pp = &(*pp)->next;
-        *pp = d;
+        append(&i->defer, d);
     }
 }
 
@@ -781,6 +806,39 @@ static void replay(struct dinst *i)
                 return;
         }
     }
+}
+
+/* ------------------------------------------------------- advise loops */
+
+static struct dlink *link_find(struct dconv *c, HSZ item, UINT fmt)
+{
+    for (struct dlink *l = c->links; l; l = l->next)
+        if (l->fmt == fmt && !DdeCmpStringHandles(l->item, item))
+            return l;
+    return NULL;
+}
+
+/* a new advise loop; the item's handle is the loop's from here on */
+static struct dlink *link_new(struct dconv *c, HSZ item, UINT fmt, UINT flags)
+{
+    struct dlink *l = mem_alloc(sizeof *l);
+    if (l) {
+        l->item = item;
+        l->fmt = fmt;
+        l->flags = flags;
+        l->next = c->links;
+        c->links = l;
+        c->status |= ST_ADVISE;
+    } else {
+        hsz_free(item);
+    }
+    return l;
+}
+
+/* the options of WM_DDE_ADVISE for a loop's flags */
+static HGLOBAL advise_options(UINT flags, UINT fmt)
+{
+    return global_of(NULL, 0, ((flags & XTYPF_ACKREQ) ? D_ACKREQ : 0) | ((flags & XTYPF_NODATA) ? D_DEFER : 0), fmt);
 }
 
 /* --------------------------------------------------------- the server */
@@ -819,8 +877,7 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
             data_given(r);
         if (mem)
             cpost_mem(c, WM_DDE_DATA, mem, a);
-        else if (!cpost(c, WM_DDE_ACK, 0, a) && a)
-            GlobalDeleteAtom(a);
+        else ack(c, 0, a);
         return 1;
     }
     case WM_DDE_POKE: {
@@ -830,8 +887,7 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
         u32 n = 0;
         if (!mem || !global_ok(mem, &n)) {      /* nothing poked: nothing to tell the program */
             FreeDDElParam(m, lp);
-            if (!cpost(c, WM_DDE_ACK, 0, a) && a)
-                GlobalDeleteAtom(a);
+            ack(c, 0, a);
             return 1;
         }
         UINT flags = *(WORD *)mem, fmt = *(WORD *)((u8 *)mem + 2);
@@ -840,8 +896,7 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
             HSZ item = hsz_of_gatom(a);
             HDDEDATA d = data_new(i, (u8 *)mem + 4, n, 0, fmt, 0);
             HDDEDATA r = call(i, XTYP_POKE, fmt, hc, c->topic, item, d, 0, 0);
-            if (data_get(d))
-                data_free(data_get(d));
+            data_free(data_get(d));
             hsz_free(item);
             if (r == CBR_BLOCK)
                 return 0;
@@ -852,8 +907,7 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
             return 1;
         if (((st & ACK_OK) && (flags & D_RELEASE)) || remote(c))
             GlobalFree(mem);
-        if (!cpost(c, WM_DDE_ACK, st, a) && a)
-            GlobalDeleteAtom(a);
+        ack(c, st, a);
         return 1;
     }
     case WM_DDE_EXECUTE: {
@@ -894,8 +948,7 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
                 d = data_new(i, mem, (u32)n, 0, 0, 0);
             }
             HDDEDATA r = call(i, XTYP_EXECUTE, 0, hc, c->topic, 0, d, 0, 0);
-            if (data_get(d))
-                data_free(data_get(d));
+            data_free(data_get(d));
             if (r == CBR_BLOCK)
                 return 0;
             st = ack_of(r);
@@ -918,26 +971,17 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
                 hsz_free(item);
                 return 0;
             }
-            struct dlink *l = r && ALIVE(c, hc) ? mem_alloc(sizeof *l) : NULL;
-            if (l) {
-                l->item = item;
-                l->fmt = fmt;
-                l->flags = ((flags & D_ACKREQ) ? XTYPF_ACKREQ : 0) | ((flags & D_DEFER) ? XTYPF_NODATA : 0);
-                l->next = c->links;
-                c->links = l;
-                c->status |= ST_ADVISE;
-                st = ACK_OK;
-            } else {
+            if (!r || !ALIVE(c, hc))
                 hsz_free(item);
-            }
+            else if (link_new(c, item, fmt, ((flags & D_ACKREQ) ? XTYPF_ACKREQ : 0) | ((flags & D_DEFER) ? XTYPF_NODATA : 0)))
+                st = ACK_OK;
         }
         FreeDDElParam(m, lp);
         if (!ALIVE(c, hc))
             return 1;
         if (n != (SIZE_T)-1 && ((st & ACK_OK) || remote(c)))
             GlobalFree(mem);                    /* the options are ours once we agree */
-        if (!cpost(c, WM_DDE_ACK, st, a) && a)
-            GlobalDeleteAtom(a);
+        ack(c, st, a);
         return 1;
     }
     case WM_DDE_UNADVISE: {
@@ -962,8 +1006,7 @@ static int server_message(struct dconv *c, UINT m, LPARAM lp)
         }
         if (!c->links)
             c->status &= ~(UINT)ST_ADVISE;
-        if (!cpost(c, WM_DDE_ACK, st, a) && a)
-            GlobalDeleteAtom(a);
+        ack(c, st, a);
         return 1;
     }
     case WM_DDE_ACK:                            /* the client took, or did not take, advise data */
@@ -1048,25 +1091,13 @@ static void server_initiate(struct dinst *i, HWND client, ATOM asvc, ATOM atopic
 
 /* ---------------------------------------------------------- the client */
 
-static struct dlink *link_find(struct dconv *c, HSZ item, UINT fmt)
-{
-    for (struct dlink *l = c->links; l; l = l->next)
-        if (l->fmt == fmt && !DdeCmpStringHandles(l->item, item))
-            return l;
-    return NULL;
-}
-
 /* transaction x has its answer */
 static void complete(struct dconv *c, struct dxact *x)
 {
     x->done = 1;
     if (x->sync || x->dead)
         return;                     /* DdeClientTransaction is waiting for it */
-    for (struct dxact **pp = &c->xacts; *pp; pp = &(*pp)->next)
-        if (*pp == x) {
-            *pp = x->next;
-            break;
-        }
+    take_out(&c->xacts, x);
     if (!x->abandoned) {
         HDDEDATA r = x->type == XTYP_REQUEST ? x->result : (HDDEDATA)(UINT_PTR)((x->status & ACK_OK) != 0);
         call(c->inst, XTYP_XACT_COMPLETE, x->fmt, c->h, c->topic, x->item, r, x->id, x->status);
@@ -1106,24 +1137,13 @@ static void client_message(struct dconv *c, UINT m, LPARAM lp)
         }
         if (lo & ACK_OK) {
             if (x->type == XTYP_ADVSTART && !link_find(c, x->item, x->fmt)) {
-                struct dlink *l = mem_alloc(sizeof *l);
-                if (l) {
-                    l->item = hsz_dup(x->item);
-                    l->fmt = x->fmt;
-                    l->flags = x->flags;
-                    l->next = c->links;
-                    c->links = l;
-                    c->status |= ST_ADVISE;
-                }
+                link_new(c, hsz_dup(x->item), x->fmt, x->flags);
             } else if (x->type == XTYP_ADVSTOP) {
-                for (struct dlink **pp = &c->links; *pp; pp = &(*pp)->next) {
-                    struct dlink *l = *pp;
-                    if (l->fmt == x->fmt && !DdeCmpStringHandles(l->item, x->item)) {
-                        *pp = l->next;
-                        hsz_free(l->item);
-                        mem_free(l);
-                        break;
-                    }
+                struct dlink *l = link_find(c, x->item, x->fmt);
+                if (l) {
+                    take_out(&c->links, l);
+                    hsz_free(l->item);
+                    mem_free(l);
                 }
                 if (!c->links)
                     c->status &= ~(UINT)ST_ADVISE;
@@ -1140,8 +1160,7 @@ static void client_message(struct dconv *c, UINT m, LPARAM lp)
     UINT flags = 0, fmt = 0;
     if (mem) {
         if (!global_ok(mem, &n)) {
-            if (a)
-                GlobalDeleteAtom(a);
+            gatom_free(a);
             return;
         }
         flags = *(WORD *)mem;
@@ -1165,8 +1184,7 @@ static void client_message(struct dconv *c, UINT m, LPARAM lp)
         if (l) {
             HDDEDATA d = mem ? data_new(i, (u8 *)mem + 4, n, 0, fmt, 0) : 0;
             st = ack_of(call(i, XTYP_ADVDATA, l->fmt, hc, c->topic, item, d, 0, 0));
-            if (data_get(d))
-                data_free(data_get(d));
+            data_free(data_get(d));
         } else {
             st = 0;
         }
@@ -1174,12 +1192,10 @@ static void client_message(struct dconv *c, UINT m, LPARAM lp)
         if (!ALIVE(c, hc))
             return;
     }
-    if (flags & D_ACKREQ) {
-        if (!cpost(c, WM_DDE_ACK, st, a) && a)
-            GlobalDeleteAtom(a);
-    } else if (a) {
-        GlobalDeleteAtom(a);
-    }
+    if (flags & D_ACKREQ)
+        ack(c, st, a);
+    else
+        gatom_free(a);
     /* ours when the server let it go and we took it; a copy from another process is ours anyway */
     if (mem && (((flags & D_RELEASE) && ((st & ACK_OK) || !(flags & D_ACKREQ))) || remote(c)))
         GlobalFree(mem);
@@ -1275,8 +1291,7 @@ static void name_event(struct dinst *i, int reg, ATOM a, HWND server)
         hsz_free(h1);
         hsz_free(h2);
     }
-    if (a)
-        GlobalDeleteAtom(a);
+    gatom_free(a);
 }
 
 static LRESULT WINAPI event_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1316,11 +1331,9 @@ static void name_broadcast(struct dinst *i, const char *name, int reg)
 
 EXPORT HDDEDATA WINAPI DdeNameService(DWORD id, HSZ h1, HSZ h2, UINT cmd)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return 0;
-    }
     char name[256];
     if (h2 || ((cmd & DNS_REGISTER) && !hsz_name(h1, name, sizeof name))) {
         i->err = DMLERR_INVALIDPARAMETER;
@@ -1378,22 +1391,26 @@ static HWND initiate(struct dinst *i, HWND wnd, HSZ svc, HSZ topic, const CONVCO
         return NULL;
     i->init_wnd = wnd;
     i->init_n = 0;
-    if (cc) {
+    if (cc)
         i->init_cc = *cc;
-    } else {                        /* the context a client has that names none */
-        memset(&i->init_cc, 0, sizeof i->init_cc);
-        i->init_cc.cb = sizeof i->init_cc;
-        i->init_cc.iCodePage = i->unicode ? CP_WINUNICODE : CP_WINANSI;
-    }
+    else
+        default_context(i, &i->init_cc);
     ATOM a1 = gatom_of_hsz(svc), a2 = gatom_of_hsz(topic);
     SendMessageA(HWND_BROADCAST, WM_DDE_INITIATE, (WPARAM)wnd, MAKELPARAM(a1, a2));
-    if (a1)
-        GlobalDeleteAtom(a1);
-    if (a2)
-        GlobalDeleteAtom(a2);
+    gatom_free(a1);
+    gatom_free(a2);
     if (!i->dead)
         i->init_wnd = NULL;
     return wnd;
+}
+
+/* the atoms of answer k were made for us; end: its server is let go */
+static void answer_drop(struct dinst *i, HWND wnd, int k, int end)
+{
+    if (end)
+        PostMessageA(i->init[k].server, WM_DDE_TERMINATE, (WPARAM)wnd, 0);
+    gatom_free(i->init[k].svc);
+    gatom_free(i->init[k].topic);
 }
 
 /* the conversation that answer k of the initiation began */
@@ -1406,36 +1423,23 @@ static struct dconv *conv_from_answer(struct dinst *i, HWND wnd, int k, HSZ svc,
         c->service_req = hsz_dup(svc);
         if (cc)
             c->cc = *cc;
-    } else {
-        PostMessageA(i->init[k].server, WM_DDE_TERMINATE, (WPARAM)wnd, 0);
     }
-    /* the server made these atoms for us */
-    if (i->init[k].svc)
-        GlobalDeleteAtom(i->init[k].svc);
-    if (i->init[k].topic)
-        GlobalDeleteAtom(i->init[k].topic);
+    answer_drop(i, wnd, k, !c);
     return c;
 }
 
 EXPORT HCONV WINAPI DdeConnect(DWORD id, HSZ svc, HSZ topic, PCONVCONTEXT cc)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return 0;
-    }
     HWND wnd = initiate(i, NULL, svc, topic, cc);
     if (i->dead || !inst_get(id))
         return 0;
     struct dconv *c = wnd && i->init_n ? conv_from_answer(i, wnd, 0, svc, cc) : NULL;
     /* one conversation was asked for: the other servers that answered are let go */
-    for (int k = 1; k < i->init_n; k++) {
-        PostMessageA(i->init[k].server, WM_DDE_TERMINATE, (WPARAM)wnd, 0);
-        if (i->init[k].svc)
-            GlobalDeleteAtom(i->init[k].svc);
-        if (i->init[k].topic)
-            GlobalDeleteAtom(i->init[k].topic);
-    }
+    for (int k = 1; k < i->init_n; k++)
+        answer_drop(i, wnd, k, 1);
     i->init_n = 0;
     if (!c) {
         if (wnd)
@@ -1448,31 +1452,22 @@ EXPORT HCONV WINAPI DdeConnect(DWORD id, HSZ svc, HSZ topic, PCONVCONTEXT cc)
 
 static void list_free(struct dlist *l)
 {
-    for (struct dlist **pp = &l->inst->lists; *pp; pp = &(*pp)->next)
-        if (*pp == l) {
-            *pp = l->next;
-            break;
-        }
+    take_out(&l->inst->lists, l);
     l->magic = 0;
     mem_free(l);
 }
 
 static struct dlist *list_get(HCONVLIST h)
 {
-    u32 v = (u32)(UINT_PTR)h;
-    if (v < 0xB8000000u || v > 0xBFFFFFF0u || IsBadReadPtr((void *)h, sizeof(struct dlist)))
-        return NULL;
     struct dlist *l = (struct dlist *)h;
-    return l->magic == LIST_MAGIC && l->inst->tid == MET() ? l : NULL;
+    return shared_ok(l, sizeof *l) && l->magic == LIST_MAGIC && l->inst->tid == MET() ? l : NULL;
 }
 
 EXPORT HCONVLIST WINAPI DdeConnectList(DWORD id, HSZ svc, HSZ topic, HCONVLIST old, PCONVCONTEXT cc)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return 0;
-    }
     struct dlist *ol = old ? list_get(old) : NULL;
     if (old && !ol) {
         i->err = DMLERR_INVALIDPARAMETER;
@@ -1519,11 +1514,7 @@ EXPORT HCONVLIST WINAPI DdeConnectList(DWORD id, HSZ svc, HSZ topic, HCONVLIST o
                     hsz_same_gatom(o->service, i->init[k].svc);
         }
         if (twice) {
-            PostMessageA(i->init[k].server, WM_DDE_TERMINATE, (WPARAM)wnd, 0);
-            if (i->init[k].svc)
-                GlobalDeleteAtom(i->init[k].svc);
-            if (i->init[k].topic)
-                GlobalDeleteAtom(i->init[k].topic);
+            answer_drop(i, wnd, k, 1);
             continue;
         }
         struct dconv *c = conv_from_answer(i, wnd, k, svc, cc);
@@ -1584,11 +1575,9 @@ static void disconnect(struct dconv *c)
 
 EXPORT BOOL WINAPI DdeDisconnect(HCONV h)
 {
-    struct dconv *c = conv_mine(h);
-    if (!c) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dconv *c = conv_need(h);
+    if (!c)
         return FALSE;
-    }
     if (c->busy) {
         seterr(c, DMLERR_REENTRANCY);
         return FALSE;
@@ -1606,7 +1595,7 @@ EXPORT BOOL WINAPI DdeDisconnectList(HCONVLIST h)
 {
     struct dlist *l = list_get(h);
     if (!l) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+        bad_handle();
         return FALSE;
     }
     for (int k = 0; k < l->n; k++) {
@@ -1634,20 +1623,8 @@ static struct dxact *xact_new(struct dconv *c, UINT type, UINT fmt, HSZ item, in
     x->fmt = fmt;
     x->item = hsz_dup(item);
     x->sync = sync;
-    struct dxact **pp = &c->xacts;
-    while (*pp)
-        pp = &(*pp)->next;
-    *pp = x;
+    append(&c->xacts, x);
     return x;
-}
-
-static void xact_unlink(struct dconv *c, struct dxact *x)
-{
-    for (struct dxact **pp = &c->xacts; *pp; pp = &(*pp)->next)
-        if (*pp == x) {
-            *pp = x->next;
-            return;
-        }
 }
 
 EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ item, UINT fmt, UINT type,
@@ -1655,15 +1632,13 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
 {
     struct dconv *c = conv_mine(h);
     if (!c || !c->client) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+        bad_handle();
         return 0;
     }
     struct dinst *i = c->inst;
     UINT flags = type & (XTYPF_NODATA | XTYPF_ACKREQ);
     UINT kind = type & ~(UINT)(XTYPF_NODATA | XTYPF_ACKREQ);
-    if (kind == (XTYP_ADVSTART & ~(UINT)(XTYPF_NODATA | XTYPF_ACKREQ)))
-        kind = XTYP_ADVSTART;
-    else
+    if (kind != XTYP_ADVSTART)      /* only this one has flags */
         flags = 0, kind = type;
     if (kind != XTYP_REQUEST && kind != XTYP_POKE && kind != XTYP_EXECUTE && kind != XTYP_ADVSTART &&
         kind != XTYP_ADVSTOP) {
@@ -1673,8 +1648,8 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
     /* the bytes to send: a buffer, or a data handle when the size is -1 */
     const u8 *bytes = data;
     u32 size = n;
+    struct ddata *d = data_get((HDDEDATA)data);
     if (n == 0xFFFFFFFFu) {
-        struct ddata *d = data_get((HDDEDATA)data);
         if (!d && (kind == XTYP_EXECUTE || kind == XTYP_POKE)) {
             seterr(c, DMLERR_INVALIDPARAMETER);     /* a handle was promised */
             return 0;
@@ -1683,8 +1658,7 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
         size = d ? d->size : 0;
         if (d && kind == XTYP_POKE && !fmt)
             fmt = d->fmt;
-    } else if (data_get((HDDEDATA)data)) {  /* a handle with a size: the handle's bytes, that many */
-        struct ddata *d = data_get((HDDEDATA)data);
+    } else if (d) {                 /* a handle with a size: the handle's bytes, that many */
         bytes = d->p;
         if (size > d->size)
             size = d->size;
@@ -1715,15 +1689,13 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
         return 0;
     }
     x->flags = flags;
+    x->aitem = gatom_of_hsz(item);              /* an EXECUTE has no item */
     int ok = 0;
     switch (kind) {
     case XTYP_REQUEST:
-        x->aitem = gatom_of_hsz(item);
-        ok = PostMessageA(c->partner, WM_DDE_REQUEST, (WPARAM)c->wnd, MAKELPARAM(fmt, x->aitem));
-        break;
     case XTYP_ADVSTOP:
-        x->aitem = gatom_of_hsz(item);
-        ok = PostMessageA(c->partner, WM_DDE_UNADVISE, (WPARAM)c->wnd, MAKELPARAM(fmt, x->aitem));
+        ok = PostMessageA(c->partner, kind == XTYP_REQUEST ? WM_DDE_REQUEST : WM_DDE_UNADVISE, (WPARAM)c->wnd,
+                          MAKELPARAM(fmt, x->aitem));
         break;
     case XTYP_EXECUTE:
         x->mem = GlobalAlloc(GMEM_DDESHARE, size ? size : 1);
@@ -1734,11 +1706,7 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
         break;
     case XTYP_POKE:
     case XTYP_ADVSTART:
-        x->aitem = gatom_of_hsz(item);
-        if (kind == XTYP_POKE)
-            x->mem = global_of(bytes, size, D_RELEASE, fmt);
-        else
-            x->mem = global_of(NULL, 0, ((flags & XTYPF_ACKREQ) ? D_ACKREQ : 0) | ((flags & XTYPF_NODATA) ? D_DEFER : 0), fmt);
+        x->mem = kind == XTYP_POKE ? global_of(bytes, size, D_RELEASE, fmt) : advise_options(flags, fmt);
         if (x->mem) {
             ok = cpost(c, kind == XTYP_POKE ? WM_DDE_POKE : WM_DDE_ADVISE, (UINT_PTR)x->mem, x->aitem);
             if (ok && remote(c)) {              /* the server has its copy */
@@ -1749,9 +1717,8 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
         break;
     }
     if (!ok) {
-        if (x->aitem)
-            GlobalDeleteAtom(x->aitem);
-        xact_unlink(c, x);
+        gatom_free(x->aitem);
+        take_out(&c->xacts, x);
         xact_free(x, 1);
         seterr(c, DMLERR_POSTMSG_FAILED);
         return 0;
@@ -1804,7 +1771,7 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
             conv_free(c, 1);
         return 0;
     }
-    xact_unlink(c, x);
+    take_out(&c->xacts, x);
     if (result)
         *result = x->status;
     if (kind == XTYP_REQUEST && x->result) {
@@ -1821,11 +1788,9 @@ EXPORT HDDEDATA WINAPI DdeClientTransaction(LPBYTE data, DWORD n, HCONV h, HSZ i
 
 EXPORT BOOL WINAPI DdeAbandonTransaction(DWORD id, HCONV h, DWORD xid)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return FALSE;
-    }
     struct dconv *only = h ? conv_mine(h) : NULL;
     if (h && (!only || only->inst != i)) {
         i->err = DMLERR_INVALIDPARAMETER;
@@ -1850,11 +1815,9 @@ EXPORT BOOL WINAPI DdeAbandonTransaction(DWORD id, HCONV h, DWORD xid)
 
 EXPORT BOOL WINAPI DdePostAdvise(DWORD id, HSZ topic, HSZ item)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return FALSE;
-    }
     if (i->cmd & APPCMD_CLIENTONLY) {
         i->err = DMLERR_DLL_USAGE;
         return FALSE;
@@ -1897,14 +1860,12 @@ EXPORT BOOL WINAPI DdePostAdvise(DWORD id, HSZ topic, HSZ item)
                 if (!ALIVE(c, hc) || i->dead) {
                     if (mem)
                         GlobalFree(mem);
-                    if (a)
-                        GlobalDeleteAtom(a);
+                    gatom_free(a);
                     break;
                 }
                 if (mem)
                     cpost_mem(c, WM_DDE_DATA, mem, a);
-                else if (a)
-                    GlobalDeleteAtom(a);
+                else gatom_free(a);
             }
         }
         if (i->dead)
@@ -1917,11 +1878,9 @@ EXPORT BOOL WINAPI DdePostAdvise(DWORD id, HSZ topic, HSZ item)
 
 EXPORT BOOL WINAPI DdeEnableCallback(DWORD id, HCONV h, UINT cmd)
 {
-    struct dinst *i = inst_get(id);
-    if (!i) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dinst *i = inst_need(id);
+    if (!i)
         return FALSE;
-    }
     struct dconv *c = h ? conv_mine(h) : NULL;
     if (h && (!c || c->inst != i)) {
         i->err = DMLERR_INVALIDPARAMETER;
@@ -1938,22 +1897,13 @@ EXPORT BOOL WINAPI DdeEnableCallback(DWORD id, HCONV h, UINT cmd)
         i->err = DMLERR_INVALIDPARAMETER;
         return FALSE;
     }
-    if (c) {
-        c->blocked = v;
-        if (v)
-            c->status |= ST_BLOCKED;
-        else
-            c->status &= ~(UINT)ST_BLOCKED;
-    } else {
+    if (!c)
         i->blocked = v;
-        for (struct dconv *k = i->convs; k; k = k->next) {
+    for (struct dconv *k = i->convs; k; k = k->next)
+        if (!c || k == c) {
             k->blocked = v;
-            if (v)
-                k->status |= ST_BLOCKED;
-            else
-                k->status &= ~(UINT)ST_BLOCKED;
+            k->status = v ? k->status | ST_BLOCKED : k->status & ~(UINT)ST_BLOCKED;
         }
-    }
     if (v != 1 && i->defer)         /* what was held back comes once the program is back in its message loop */
         PostMessageA(i->event, WM_DDEML_REPLAY, 0, 0);
     return TRUE;
@@ -1963,7 +1913,7 @@ EXPORT UINT WINAPI DdeQueryConvInfo(HCONV h, DWORD xid, PCONVINFO out)
 {
     struct dconv *c = conv_mine(h);
     if (!c || !out) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+        bad_handle();
         return 0;
     }
     if (c->client && (c->status & ST_TERMINATED)) {
@@ -2014,11 +1964,9 @@ EXPORT UINT WINAPI DdeQueryConvInfo(HCONV h, DWORD xid, PCONVINFO out)
 
 EXPORT BOOL WINAPI DdeSetUserHandle(HCONV h, DWORD xid, DWORD_PTR user)
 {
-    struct dconv *c = conv_mine(h);
-    if (!c) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+    struct dconv *c = conv_need(h);
+    if (!c)
         return FALSE;
-    }
     if (xid == QID_SYNC) {
         c->user = user;
         return TRUE;
@@ -2038,7 +1986,7 @@ EXPORT HCONV WINAPI DdeReconnect(HCONV h)
 {
     struct dconv *c = conv_mine(h);
     if (!c || !c->client) {
-        thread_err(DMLERR_INVALIDPARAMETER);
+        bad_handle();
         return 0;
     }
     if (c->status & ST_CONNECTED) {
@@ -2050,14 +1998,8 @@ EXPORT HCONV WINAPI DdeReconnect(HCONV h)
                         &c->cc);
     if (i->dead || !ALIVE(c, h))
         return 0;
-    for (int k = 0; k < i->init_n; k++) {
-        if (k)
-            PostMessageA(i->init[k].server, WM_DDE_TERMINATE, (WPARAM)wnd, 0);
-        if (i->init[k].svc)
-            GlobalDeleteAtom(i->init[k].svc);
-        if (i->init[k].topic)
-            GlobalDeleteAtom(i->init[k].topic);
-    }
+    for (int k = 0; k < i->init_n; k++)
+        answer_drop(i, wnd, k, k > 0);
     if (!wnd || !i->init_n) {
         if (wnd && wnd != c->wnd)
             DestroyWindow(wnd);
@@ -2073,8 +2015,7 @@ EXPORT HCONV WINAPI DdeReconnect(HCONV h)
     c->status = (c->status & ~(UINT)ST_TERMINATED) | ST_CONNECTED;
     for (struct dlink *l = c->links; l; l = l->next) {
         ATOM a = gatom_of_hsz(l->item);
-        HGLOBAL mem = global_of(NULL, 0, ((l->flags & XTYPF_ACKREQ) ? D_ACKREQ : 0) |
-                                ((l->flags & XTYPF_NODATA) ? D_DEFER : 0), l->fmt);
+        HGLOBAL mem = advise_options(l->flags, l->fmt);
         struct dxact *x = mem ? xact_new(c, XTYP_ADVSTART, l->fmt, l->item, 0) : NULL;
         if (x) {
             x->aitem = a;
@@ -2094,15 +2035,32 @@ EXPORT HCONV WINAPI DdeReconnect(HCONV h)
     return h;
 }
 
-EXPORT BOOL WINAPI DdeImpersonateClient(HCONV h)
-{
-    if (conv_mine(h))
-        return TRUE;                /* Windows 98 has no security to take over */
-    thread_err(DMLERR_INVALIDPARAMETER);
-    return FALSE;
-}
+/* Windows 98 has no security to take over */
+EXPORT BOOL WINAPI DdeImpersonateClient(HCONV h) { return conv_need(h) != NULL; }
 
 /* --------------------------------------------------------------- the end */
+
+static void list_empty(void *head)
+{
+    while (NEXT(head))
+        mem_free(take_first(head));
+}
+
+/* what instance i has besides its conversations. local: its own thread
+ * calls, so its atoms can be given back. */
+static void inst_empty(struct dinst *i, int local)
+{
+    while (i->lists)
+        list_free(i->lists);
+    while (i->datas)
+        data_free(i->datas);
+    for (struct dhsz *t = local ? i->hszs : NULL; t; t = t->next)
+        for (int k = 0; k < t->n; k++)
+            DeleteAtom(t->a);
+    list_empty(&i->names);
+    list_empty(&i->defer);
+    list_empty(&i->hszs);
+}
 
 EXPORT BOOL WINAPI DdeUninitialize(DWORD id)
 {
@@ -2110,39 +2068,21 @@ EXPORT BOOL WINAPI DdeUninitialize(DWORD id)
     if (!i)
         return FALSE;
     i->dead = 1;                    /* no callbacks from here on */
-    while (i->names) {
-        struct dname *n = i->names;
-        i->names = n->next;
+    for (struct dname *n = i->names; n; n = n->next)
         name_broadcast(i, n->name, 0);
-        mem_free(n);
-    }
     while (i->convs) {
         struct dconv *c = i->convs;
         terminate(c);
         conv_free(c, 1);
     }
-    while (i->lists)
-        list_free(i->lists);
-    while (i->defer) {
-        struct ddefer *d = i->defer;
-        i->defer = d->next;
-        mem_free(d);
-    }
-    while (i->datas)
-        data_free(i->datas);
-    while (i->hszs) {
-        struct dhsz *t = i->hszs;
-        i->hszs = t->next;
-        for (int k = 0; k < t->n; k++)
-            DeleteAtom(t->a);
-        mem_free(t);
-    }
+    inst_empty(i, 1);
     if (i->event)
         DestroyWindow(i->event);
     i->event = NULL;
     if (i->in_cb)
         return TRUE;                /* called from its callback: freed by ddeml_end or never used again */
-    inst_free(i);
+    take_out(&insts, i);
+    mem_free(i);
     return TRUE;
 }
 
@@ -2163,26 +2103,9 @@ PROCESS_END void ddeml_end(DWORD pid, DWORD tid)
                 post(p->h, WM_DDE_TERMINATE, (WPARAM)c->wnd, 0);
             conv_free(c, 0);
         }
-        while (i->lists)
-            list_free(i->lists);
-        while (i->names) {
-            struct dname *nm = i->names;
-            i->names = nm->next;
-            mem_free(nm);
-        }
-        while (i->defer) {
-            struct ddefer *d = i->defer;
-            i->defer = d->next;
-            mem_free(d);
-        }
-        while (i->datas)
-            data_free(i->datas);
-        while (i->hszs) {
-            struct dhsz *t = i->hszs;
-            i->hszs = t->next;
-            mem_free(t);
-        }
-        inst_free(i);
+        inst_empty(i, 0);
+        take_out(&insts, i);
+        mem_free(i);
     }
 }
 

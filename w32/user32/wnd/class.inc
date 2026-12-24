@@ -139,15 +139,11 @@ static ATOM cls_register(const WNDCLASSEXA *wc)
      * one is in the way, for a global one also the process's global one. */
     for (struct cls *c = classes; c; c = c->next)
         if (c->pid == ME() && !c->builtin && !c->of && cls_is(c, wc->lpszClassName) &&
-            (cls_local(c) ? c->wc.hInstance == wc->hInstance : (wc->style & CS_GLOBALCLASS) != 0)) {
-            SetLastError(ERROR_CLASS_ALREADY_EXISTS);
-            return 0;
-        }
+            (cls_local(c) ? c->wc.hInstance == wc->hInstance : (wc->style & CS_GLOBALCLASS) != 0))
+            return fail(ERROR_CLASS_ALREADY_EXISTS);
     struct cls *c = cls_alloc(wc->lpszClassName, wc->lpszMenuName);
-    if (!c) {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
+    if (!c)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     cls_set(c, wc);
     if (c->wc.hIcon && !c->wc.hIconSm)  /* title bar and task button: 16x16 */
         c->wc.hIconSm = icon_small_of(c->wc.hIcon);
@@ -167,10 +163,8 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 {
     if (!wc || wc->cbSize != sizeof *wc || !wc->lpszClassName || !wc->lpfnWndProc || !cls_inst_ok(wc->hInstance) ||
         (unsigned)wc->cbClsExtra > CLASS_EXTRA_MAX || (unsigned)wc->cbWndExtra > CLASS_EXTRA_MAX ||
-        (!IS_INTRESOURCE(wc->lpszClassName) && strlen(wc->lpszClassName) > CLASS_NAME_MAX)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+        (!IS_INTRESOURCE(wc->lpszClassName) && strlen(wc->lpszClassName) > CLASS_NAME_MAX))
+        return fail(ERROR_INVALID_PARAMETER);
     WNDCLASSEXA x = *wc;
     x.hInstance = cls_module(x.hInstance);
     return cls_register(&x);
@@ -181,9 +175,7 @@ EXPORT ATOM WINAPI RegisterClassA(const WNDCLASSA *w)
     WNDCLASSEXA x;
     memset(&x, 0, sizeof x);
     x.cbSize = sizeof x;
-    x.style = w->style; x.lpfnWndProc = w->lpfnWndProc; x.cbClsExtra = w->cbClsExtra; x.cbWndExtra = w->cbWndExtra;
-    x.hInstance = w->hInstance; x.hIcon = w->hIcon; x.hCursor = w->hCursor; x.hbrBackground = w->hbrBackground;
-    x.lpszMenuName = w->lpszMenuName; x.lpszClassName = w->lpszClassName;
+    memcpy(&x.style, w, sizeof *w);     /* the same fields in the same order */
     return RegisterClassExA(&x);
 }
 
@@ -228,15 +220,11 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
 {
     struct cls *c = cls_inst_ok(h) ? cls_find_inst(name, cls_module(h)) : NULL;
     struct cls *of = c && c->of ? c->of : c;
-    if (!c || c->builtin) {
-        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
-        return FALSE;
-    }
+    if (!c || c->builtin)
+        return fail(ERROR_CLASS_DOES_NOT_EXIST);
     int all = !of->pid && of->wc.hInstance == h;        /* COMCTL32 takes its own away */
-    if (cls_in_use(c, ME()) || (all && cls_in_use(of, 0))) {
-        SetLastError(ERROR_CLASS_HAS_WINDOWS);
-        return FALSE;
-    }
+    if (cls_in_use(c, ME()) || (all && cls_in_use(of, 0)))
+        return fail(ERROR_CLASS_HAS_WINDOWS);
     if (c->pid)
         cls_free(c);
     if (all)
@@ -262,10 +250,8 @@ static ATOM cls_info(HINSTANCE h, LPCSTR name, WNDCLASSEXA *wc)
 {
     wnd_init();                         /* it registers the built-in ones */
     struct cls *c = cls_find_inst(name, h);
-    if (!c) {
-        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
-        return 0;
-    }
+    if (!c)
+        return fail(ERROR_CLASS_DOES_NOT_EXIST);
     *wc = c->wc;
     wc->lpszClassName = name;
     wc->hInstance = h;
@@ -290,9 +276,7 @@ EXPORT BOOL WINAPI GetClassInfoA(HINSTANCE h, LPCSTR name, WNDCLASSA *wc)
     WNDCLASSEXA x;
     if (!cls_info(h, name, &x))
         return FALSE;
-    wc->style = x.style; wc->lpfnWndProc = x.lpfnWndProc; wc->cbClsExtra = x.cbClsExtra; wc->cbWndExtra = x.cbWndExtra;
-    wc->hInstance = x.hInstance; wc->hIcon = x.hIcon; wc->hCursor = x.hCursor; wc->hbrBackground = x.hbrBackground;
-    wc->lpszMenuName = x.lpszMenuName; wc->lpszClassName = x.lpszClassName;
+    memcpy(wc, &x.style, sizeof *wc);
     return TRUE;                        /* only the Ex call answers the atom */
 }
 
@@ -361,10 +345,8 @@ EXPORT DWORD WINAPI SetClassLongA(HWND h, int i, LONG v)
         return 0;
     DWORD o = GetClassLongA(h, i);
     struct cls *mine = cls_mine(w);
-    if (!mine) {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
+    if (!mine)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     WNDCLASSEXA *c = &mine->wc;
     switch (i) {
     case GCL_STYLE: c->style = (UINT)v; break;

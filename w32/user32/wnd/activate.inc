@@ -33,7 +33,7 @@ static DWORD parent_of(DWORD pid)
 {
     static DWORD (WINAPI *get)(DWORD);
     if (!get)
-        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessParent");
+        get = K32_PROC("ProcessParent");
     return get && pid ? get(pid) : 0;
 }
 
@@ -43,7 +43,7 @@ static int no_input_since_start(void)
     static BOOL (WINAPI *get)(DWORD, DWORD *);
     DWORD ms;
     if (!get)
-        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessStart");
+        get = K32_PROC("ProcessStart");
     return get && get(GetCurrentProcessId(), &ms) && (int)(ms - fg_input_ms) >= 0;
 }
 
@@ -123,8 +123,7 @@ void activate(struct wnd *w, int how)
     int mouse = how & ACT_CLICK;
     HWND goal_h = focus_goal;
     focus_goal = NULL;                  /* not for one that a program activates meanwhile */
-    while (w && ISCHILD(w))
-        w = w->parent;
+    w = root_of(w);
     if ((w == active_w && (w || !app_tid)) || w == desktop)
         return;
     if (!may_take_foreground(w, how))
@@ -254,17 +253,14 @@ EXPORT HWND WINAPI GetForegroundWindow(void) { return GetActiveWindow(); }
 EXPORT BOOL WINAPI SetForegroundWindow(HWND h)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     if (w == desktop) {                 /* nothing is active then */
         activate(NULL, ACT_ASK);
         return !active_w;
     }
     activate(w, ACT_ASK);
-    for (w = W(h); w && ISCHILD(w); )
-        w = w->parent;
+    w = root_of(W(h));
     return w && w == active_w;
 }
 EXPORT HWND WINAPI GetFocus(void) { return focus_w ? focus_w->h : NULL; }
@@ -288,8 +284,7 @@ EXPORT HWND WINAPI SetFocus(HWND h)
         }
         if (hooks_cbt(HCBT_SETFOCUS, (WPARAM)h, (LPARAM)oh) || !(w = W(h)))
             return NULL;                /* a CBT hook forbade it */
-        for (top = w; ISCHILD(top); top = top->parent)
-            ;
+        top = root_of(w);
         if (top != active_w) {
             focus_goal = h;
             goal_met = NULL;

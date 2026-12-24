@@ -64,8 +64,7 @@ EXPORT HWND WINAPI SetParent(HWND h, HWND np)
     HWND old = w->parent->h;
     int vis = ISVIS(w);
     if (vis) ShowWindow(h, SW_HIDE);
-    RECT r = w->wr;
-    rc_off(&r, -w->parent->cr.left, -w->parent->cr.top);
+    RECT r = in_parent(w);
     unlink_w(w);
     w->parent = p;
     link_w(w, NULL, 0);
@@ -99,19 +98,13 @@ EXPORT HWND WINAPI GetWindow(HWND h, UINT cmd)
     switch (cmd) {
     case GW_CHILD: return w->child ? w->child->h : NULL;
     case GW_HWNDNEXT: return w->next ? w->next->h : NULL;
-    case GW_HWNDPREV:
-        if (!w->parent) return NULL;
-        for (struct wnd *s = w->parent->child; s; s = s->next)
-            if (s->next == w) return s->h;
-        return NULL;
     case GW_HWNDFIRST: return w->parent ? w->parent->child->h : NULL;
-    case GW_HWNDLAST:
-        if (!w->parent) return NULL;
-        for (struct wnd *s = w->parent->child; s; s = s->next)
-            if (!s->next) return s->h;
-        return NULL;
+    case GW_HWNDPREV: case GW_HWNDLAST:         /* the one before w, or before none */
+        for (struct wnd *s = w->parent ? w->parent->child : NULL; s; s = s->next)
+            if (s->next == (cmd == GW_HWNDPREV ? w : NULL))
+                return s->h;
+        break;
     case GW_OWNER: return w->owner ? w->owner->h : NULL;
-    case GW_ENABLEDPOPUP: return NULL;
     }
     return NULL;
 }
@@ -247,19 +240,12 @@ struct wnd *window_at(int x, int y)
  * after HTTRANSPARENT the next one below is asked, of the same thread or the
  * same top-level window (the parent of a label, a button under it). foreign: windows of other threads
  * are asked, too. */
-static struct wnd *top_of(struct wnd *w)
-{
-    while (w && ISCHILD(w))
-        w = w->parent;
-    return w;
-}
-
 struct wnd *window_hit(int x, int y, int foreign, int *hit)
 {
     HWND through[16];
     int n = 0;
     struct wnd *w = window_at(x, y);
-    struct wnd *top = top_of(w);
+    struct wnd *top = root_of(w);
     if (foreign && top && top != desktop && (top->style & WS_DISABLED)) {
         *hit = HTERROR;                 /* neither it nor a child is asked */
         return top;
@@ -281,7 +267,7 @@ struct wnd *window_hit(int x, int y, int foreign, int *hit)
         struct wnd *below = window_at(x, y);
         nthrough = 0;
         w = W(h);
-        if (below == desktop || (below->tid != tid && top_of(below) != top_of(w)))
+        if (below == desktop || (below->tid != tid && root_of(below) != root_of(w)))
             return (w = W(h)) ? w : desktop;
         w = below;
     }
@@ -329,17 +315,15 @@ EXPORT BOOL WINAPI GetClientRect(HWND h, RECT *r)
     struct wnd *w = W(h);
     if (!w || !r)
         return FALSE;
-    rc_set(r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    rc_set(r, 0, 0, rc_w(&w->cr), rc_h(&w->cr));
     return TRUE;
 }
 
 EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     p->x += w->cr.left; p->y += w->cr.top;
     return TRUE;
 }
@@ -347,10 +331,8 @@ EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
 EXPORT BOOL WINAPI ScreenToClient(HWND h, POINT *p)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     p->x -= w->cr.left; p->y -= w->cr.top;
     return TRUE;
 }
@@ -358,10 +340,8 @@ EXPORT BOOL WINAPI ScreenToClient(HWND h, POINT *p)
 EXPORT int WINAPI MapWindowPoints(HWND from, HWND to, POINT *p, UINT n)
 {
     struct wnd *a = from ? W(from) : desktop, *b = to ? W(to) : desktop;
-    if (!a || !b) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
+    if (!a || !b)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     int dx = a->cr.left - b->cr.left, dy = a->cr.top - b->cr.top;
     for (UINT i = 0; i < n; i++) { p[i].x += dx; p[i].y += dy; }
     return MAKELONG(dx, dy);
@@ -382,12 +362,7 @@ EXPORT BOOL WINAPI GetWindowPlacement(HWND h, WINDOWPLACEMENT *wp)
         wp->ptMinPosition = w->minpos;
     if (w->has_max)
         wp->ptMaxPosition = w->maxpos;
-    if ((w->style & WS_MAXIMIZE) || w->iconic)
-        wp->rcNormalPosition = w->normal;
-    else {
-        wp->rcNormalPosition = w->wr;
-        rc_off(&wp->rcNormalPosition, -w->parent->cr.left, -w->parent->cr.top);
-    }
+    wp->rcNormalPosition = (w->style & WS_MAXIMIZE) || w->iconic ? w->normal : in_parent(w);
     return TRUE;
 }
 
@@ -396,10 +371,8 @@ EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
-    if (wp->length != sizeof *wp) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (wp->length != sizeof *wp)
+        return fail(ERROR_INVALID_PARAMETER);
     RECT r = wp->rcNormalPosition;
     /* a top-level window that would be wholly off the screen is moved back
      * onto it (WINDOWPLACEMENT in the SDK); MSPAINT asks for CW_USEDEFAULT
@@ -423,7 +396,7 @@ EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
     if (w->iconic || (w->style & WS_MAXIMIZE))
         w->normal = r;                  /* for when it is restored */
     else
-        SetWindowPos(h, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(h, NULL, r.left, r.top, rc_w(&r), rc_h(&r), SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(h, (int)wp->showCmd);
     if ((w = W(h)) != NULL && w->iconic && (wp->flags & WPF_RESTORETOMAXIMIZED))
         w->to_max = 1;
@@ -493,8 +466,7 @@ EXPORT LONG WINAPI GetWindowLongA(HWND h, int i)
     }
     if (i >= 0 && i + 4 <= w->nextra)
         return *(LONG *)(w->extra + i);
-    SetLastError(ERROR_INVALID_INDEX);
-    return 0;
+    return fail(ERROR_INVALID_INDEX);
 }
 
 EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
@@ -503,8 +475,7 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
     if (!w)
         return 0;
     if (w == desktop) {                 /* the system's, not a program's */
-        SetLastError(ERROR_ACCESS_DENIED);
-        return 0;
+        return fail(ERROR_ACCESS_DENIED);
     }
     LONG o = GetWindowLongA(h, i);
     switch (i) {
@@ -517,10 +488,8 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         struct wnd *n = W((HWND)v);
         if (w->parent != desktop)
             return (LONG)SetParent(h, (HWND)v);
-        if ((v && !n) || n == w) {
-            SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-            return 0;
-        }
+        if ((v && !n) || n == w)
+            return fail(ERROR_INVALID_WINDOW_HANDLE);
         w->owner = n == desktop ? NULL : n;     /* a child window, too */
         if (w->owner)
             w->owner->owns = 1;
@@ -571,8 +540,7 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         *(LONG *)(w->extra + i) = v;
         return o;
     }
-    SetLastError(ERROR_INVALID_INDEX);
-    return 0;
+    return fail(ERROR_INVALID_INDEX);
 }
 
 EXPORT WORD WINAPI GetWindowWord(HWND h, int i)
@@ -583,8 +551,7 @@ EXPORT WORD WINAPI GetWindowWord(HWND h, int i)
     if (i == GWL_ID) return (WORD)(u32)w->menu;
     if (i == GWL_USERDATA) return (WORD)w->user;
     if (i >= 0 && i + 2 <= w->nextra) return *(WORD *)(w->extra + i);
-    SetLastError(ERROR_INVALID_INDEX);
-    return 0;
+    return fail(ERROR_INVALID_INDEX);
 }
 EXPORT WORD WINAPI SetWindowWord(HWND h, int i, WORD v)
 {
@@ -629,17 +596,8 @@ EXPORT BOOL WINAPI SetPropA(HWND h, LPCSTR name, HANDLE v)
         return FALSE;
     struct prop *p = prop_find(w, a);
     if (!p) {
-        if (w->nprops == w->cprops) {
-            int c = w->cprops ? w->cprops * 2 : 8;
-            struct prop *n = mem_alloc(c * sizeof *n);
-            if (!n)
-                return FALSE;
-            if (w->nprops)
-                memcpy(n, w->props, w->nprops * sizeof *n);
-            mem_free(w->props);
-            w->props = n;
-            w->cprops = c;
-        }
+        if (w->nprops == w->cprops && !more_room(&w->props, w->nprops, &w->cprops, 8, sizeof *p))
+            return FALSE;
         p = &w->props[w->nprops++];
         p->a = a;
     }
