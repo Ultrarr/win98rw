@@ -233,6 +233,9 @@ struct privdata {
  * use the same limit for all flipping chains. */
 #define MAX_BACK 31
 
+/* dwCaps2 of a managed texture */
+#define DD_MANAGED (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)
+
 struct surface {
     IDirectDrawSurface7 i7;
     IDirectDrawSurface4 i4;
@@ -387,12 +390,16 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out);
 struct surface *surf_from(void *iface, int *slot);
 void *surf_iface(struct surface *s, int slot);     /* no AddRef */
+void *surf_give(struct surface *s, int slot);      /* with a new reference */
 int surf_slot_of_ddver(int ver);
-ULONG surf_addref(struct surface *s, int slot);
 void surf_kill(struct surface *s);                  /* its DirectDraw object is gone */
 int surf_is_lost(struct surface *s);
-void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s);
-void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s);
+/* a program's descriptor: DDSURFACEDESC2 from interface version 4 on (two), else DDSURFACEDESC */
+int desc_ok(int two, const void *desc);             /* its dwSize is right */
+void desc_get(DDSURFACEDESC2 *d, int two, const void *desc);
+void desc_put(int two, void *desc, const DDSURFACEDESC2 *d);
+/* calls an LPDDENUMSURFACESCALLBACK with a new reference on slot and s's description */
+HRESULT surf_enum_call(struct surface *s, int slot, void *cb, void *ctx);
 struct surface *surf_primary(void);                 /* the visible primary, if any */
 void gamma_suspend(struct ddraw *dd);
 void gamma_resume(struct ddraw *dd);
@@ -405,6 +412,7 @@ extern const void *surf_vt[SF_NIF];
 int screen_format(const DDPIXELFORMAT *pf);         /* the format of the screen */
 int ovl_format(const DDPIXELFORMAT *pf);            /* a FourCC the driver's overlays take */
 void ovl_soft_init(void);                           /* W98RW_DDOVERLAY=soft: the HEL's own */
+void ovl_packet(struct surface *s, DWORD flags, DDHAL_UPDATEOVERLAYDATA *u);    /* the driver's view of its state */
 HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const RECT *dr, DWORD flags,
                    const DDOVERLAYFX *fx);
 HRESULT ovl_set_position(struct surface *s, LONG x, LONG y);
@@ -442,6 +450,26 @@ static inline int clip_next(struct clip_iter *it, RECT *piece)
     return 0;
 }
 
+/* a W98RW_* entry point of our USER32, NULL without it */
+static inline void *user32_entry(const char *name)
+{
+    return (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), name);
+}
+
+/* Repeats call (its result goes to handled) while the driver answers
+ * that it is still drawing, for a second at the most. The clock is read
+ * only after a busy answer. */
+#define UNTIL_DRAWN(handled, hr, call) do {                                             \
+        if ((handled) == DDHAL_DRIVER_HANDLED && (hr) == DDERR_WASSTILLDRAWING) {       \
+            DWORD start_ = GetTickCount();                                              \
+            do {                                                                        \
+                (hr) = DD_OK;                                                           \
+                (handled) = (call);                                                     \
+            } while ((handled) == DDHAL_DRIVER_HANDLED && (hr) == DDERR_WASSTILLDRAWING && \
+                     GetTickCount() - start_ < 1000);                                   \
+        }                                                                               \
+    } while (0)
+
 /* Direct3D (main.c): D3DIM.DLL, loaded on first use; NULL without it */
 const struct w98rw_d3dhooks *d3d_hooks(void);
 int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
@@ -451,6 +479,32 @@ int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
 
 static inline int bytes_pp(int bits) { return (bits + 7) / 8; }
+static inline int pf_bytes(const DDPIXELFORMAT *pf) { return bytes_pp((int)pf->dwRGBBitCount); }
+
+static inline struct surface *of_lcl(LPDDRAWI_DDRAWSURFACE_LCL l) { return CONTAINING_RECORD(l, struct surface, lcl); }
+
+/* the surface has the size and depth of the current screen */
+static inline int fits_screen(const struct surface *s)
+{
+    return s->desc.dwWidth == (DWORD)disp.w && s->desc.dwHeight == (DWORD)disp.h &&
+           s->desc.ddpfPixelFormat.dwRGBBitCount == (DWORD)disp.bpp;
+}
+
+static inline struct bsurf bits_of(const struct surface *s)
+{
+    return (struct bsurf){ s->bits, s->desc.lPitch, pf_bytes(&s->desc.ddpfPixelFormat), s->in_vram };
+}
+
+/* DDHAL packets have RECTL where programs give RECT */
+static inline RECTL rectl(const RECT *r) { return (RECTL){ r->left, r->top, r->right, r->bottom }; }
+
+/* the first character of an environment variable, 0 if it is not set or longer than a switch is */
+static inline char env_switch(const char *name)
+{
+    char v[8];
+    DWORD n = GetEnvironmentVariableA(name, v, sizeof v);
+    return n && n < sizeof v ? v[0] : 0;
+}
 
 /* Planar YUV: a full Y plane, then V and U (U and V for IYUV and I420)
  * subsampled in both directions with the given shift, each plane using
