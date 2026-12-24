@@ -304,6 +304,8 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
         attr = a;
     }
     int idx = icon_index(path, attr);
+    if (idx == SI_FOLDER && (f & SHGFI_OPENICON))
+        idx = SI_FOLDER_OPEN;
     int small = (f & SHGFI_SMALLICON) != 0, own = 0;
     if (idx == SI_CDROM && !(f & SHGFI_USEFILEATTRIBUTES) && (f & (SHGFI_ICON | SHGFI_SYSICONINDEX)))
         idx = disc_icon(path[0], wait);

@@ -130,6 +130,14 @@ static struct dcb *dcb_alloc(u32 size)
     return d;
 }
 
+/* the BlockDev view of the physical DCBs: their BDDs in the same order */
+static void bdd_chain(void)
+{
+    for (struct dcb *x = dcb_head; x; x = (struct dcb *)x->c.next_dcb)
+        x->bdd.next = x->c.next_dcb ? (u32)&((struct dcb *)x->c.next_dcb)->bdd : 0;
+    IDA->first_dcb = (u32)dcb_head;
+}
+
 static void dcb_link(struct dcb *d)
 {
     struct dcb **p = &dcb_head;
@@ -140,16 +148,7 @@ static void dcb_link(struct dcb *d)
     }
     *p = d;
     d->c.next_dcb = 0;
-    /* the BlockDev view: the BDDs in the same order */
-    struct dcb *prev = NULL;
-    for (struct dcb *x = dcb_head; x; x = (struct dcb *)x->c.next_dcb) {
-        if (prev)
-            prev->bdd.next = (u32)&x->bdd;
-        prev = x;
-    }
-    if (prev)
-        prev->bdd.next = 0;
-    IDA->first_dcb = (u32)dcb_head;
+    bdd_chain();
 }
 
 static void dcb_unlink(struct dcb *d)
@@ -159,9 +158,7 @@ static void dcb_unlink(struct dcb *d)
             *p = (struct dcb *)d->c.next_dcb;
             break;
         }
-    for (struct dcb *x = dcb_head; x; x = (struct dcb *)x->c.next_dcb)
-        x->bdd.next = x->c.next_dcb ? (u32)&((struct dcb *)x->c.next_dcb)->bdd : 0;
-    IDA->first_dcb = (u32)dcb_head;
+    bdd_chain();
 }
 
 static int is_dcb(u32 p)
@@ -283,6 +280,15 @@ static void config_dcb(struct dcb *dcb, struct drv *port, u32 port_ddb)
 
 static struct iop *iop_of(struct ior *r) { return (struct iop *)((u8 *)r - __builtin_offsetof(struct iop, ior)); }
 
+static struct dcb *phys_dcb(struct dcb *d) { return d->c.physical_dcb ? (struct dcb *)d->c.physical_dcb : d; }
+
+/* the DCB behind a pointer a client gave: its DCB_bdd, as the DDK says, or
+ * the DCB itself (our choice). The caller checks it with is_dcb. */
+static struct dcb *dcb_named(u32 p)
+{
+    return is_dcb(p) ? (struct dcb *)p : (struct dcb *)(p - __builtin_offsetof(struct dcb, bdd));
+}
+
 static u32 blk_size(struct dcb *d)
 {
     u32 b = d->actual_blk_size ? d->actual_blk_size : d->bdd.apparent_blk_size;
@@ -391,10 +397,23 @@ static void __attribute__((used)) ios_iop_done(struct iop *iop)
         ios_call2(r->callback, r->req_req_handle, (u32)r);
 }
 
+/* the callback stack of an IOP that has only IOS's own entry */
+static void own_callback(struct iop *iop)
+{
+    iop->cb[0].address = (u32)ios_iop_done;
+    iop->cb[0].ref_data = 0;
+    iop->callback_ptr = (u32)&iop->cb[1];
+}
+
+static int no_callback(const struct iop *iop)
+{
+    return iop->callback_ptr <= (u32)&iop->cb[0] || iop->callback_ptr > (u32)&iop->cb[IOP_CB_DEPTH];
+}
+
 /* A driver completes the request: back up the callback stack. */
 static void complete(struct iop *iop)
 {
-    if (iop->callback_ptr <= (u32)&iop->cb[0] || iop->callback_ptr > (u32)&iop->cb[IOP_CB_DEPTH]) {
+    if (no_callback(iop)) {
         kprintf("ios: IOP %p completes with no callback (callback pointer %p)\n", iop, iop->callback_ptr);
         return;
     }
@@ -487,9 +506,7 @@ static void thawed(void)
 static void send_command(struct ior *r, u32 bdd)
 {
     struct iop *iop = iop_of(r);
-    /* EDI is the DCB's DCB_bdd as the DDK says; a client that passes the
-     * DCB itself is served too (our choice) */
-    struct dcb *dcb = is_dcb(bdd) ? (struct dcb *)bdd : (struct dcb *)(bdd - __builtin_offsetof(struct dcb, bdd));
+    struct dcb *dcb = dcb_named(bdd);
     if (!(r->flags & IORF_VERSION_002) || !bdd) {
         kprintf("ios: SendCommand with a BlockDev command block: not supported\n");
         return;
@@ -503,16 +520,12 @@ static void send_command(struct ior *r, u32 bdd)
             ios_call2(r->callback, r->req_req_handle, (u32)r);
         return;
     }
-    struct dcb *pd = (struct dcb *)dcb->c.physical_dcb;
-    if (!pd)
-        pd = dcb;
+    struct dcb *pd = phys_dcb(dcb);
     iop->physical = V2P(iop);
     iop->physical_dcb = (u32)pd;
     iop->original_dcb = (u32)dcb;
     iop->timer = iop->timer_orig = IOP_TIMEOUT;
-    iop->cb[0].address = (u32)ios_iop_done;
-    iop->cb[0].ref_data = 0;
-    iop->callback_ptr = (u32)&iop->cb[1];
+    own_callback(iop);
     r->flags &= ~IORF_SYNC_CMD_DONE;
     r->status = IORS_SUCCESS;
     if (ios_log)
@@ -591,17 +604,59 @@ static void ide_pass(struct ior *r, int (*pass)(u32, u8 *, u32, void *, int), u3
         r->status = IORS_INVALID_COMMAND;
 }
 
+/* Where a request's data are, piece by piece: the descriptors IOS built or
+ * converted (in bytes), else the client's list (IORF_SCATTER_GATHER, in
+ * blocks), else the buffer. */
+struct pieces {
+    const struct sgd *s;
+    const struct bdsg *c;
+    u32 n, block, left;             /* pieces, bytes in a block, blocks still to come */
+    struct sgd one;
+};
+
+static void pieces_of(struct pieces *p, const struct ior *r, u32 block)
+{
+    p->s = (const struct sgd *)r->sgd_lin_phys;
+    p->c = NULL;
+    p->n = r->num_sgds;
+    p->block = block;
+    p->left = r->xfer_count;
+    if (p->n && r->private_ios == r->sgd_lin_phys && !(r->flags & IORF_PHYS_SGDS))
+        return;
+    if (r->flags & IORF_SCATTER_GATHER) {
+        p->c = (const struct bdsg *)r->buffer_ptr;
+        p->n = 256;
+    } else {
+        p->one.buf = r->buffer_ptr;
+        p->one.size = p->left * block;
+        p->s = &p->one;
+        p->n = 1;
+    }
+}
+
+/* the next piece: its blocks and buffer; 0 at the end */
+static int next_piece(struct pieces *p, u32 *blocks, void **buf)
+{
+    if (!p->n || !p->left)
+        return 0;
+    p->n--;
+    *blocks = p->c ? p->c->count : p->s->size / p->block;
+    *buf = (void *)(p->c ? p->c++->buf : p->s++->buf);
+    if (*blocks > p->left)
+        *blocks = p->left;
+    p->left -= *blocks;
+    return 1;
+}
+
 static void kport_cd(struct iop *iop, u32 i)
 {
     struct ior *r = &iop->ior;
-    struct atapi_dev *c = &atapi[i], *c0 = c;
+    struct atapi_dev *c = &atapi[i];
     u32 lba = r->start_addr[0];
     r->status = IORS_SUCCESS;
     switch (r->func) {
     case IOR_READ: case IOR_VERIFY: {
-        u32 left = r->xfer_count, e = 0;
-        if (!c->blocks)
-            e = atapi_ready(i);
+        u32 count = r->xfer_count, e = c->blocks ? 0 : atapi_ready(i);
         if (e) {
             r->status = cd_status(e);
             break;
@@ -610,38 +665,21 @@ static void kport_cd(struct iop *iop, u32 i)
             r->status = IORS_UNCERTAIN_MEDIA;
             break;
         }
-        if (lba + left > c->blocks || lba + left < lba) {
+        if (lba + count > c->blocks || lba + count < lba) {
             r->status = IORS_INVALID_SECTOR;
             break;
         }
         if (r->func == IOR_VERIFY)
             break;
-        const struct sgd *s = (const struct sgd *)r->sgd_lin_phys;
-        const struct bdsg *c = NULL;
-        u32 ns = r->num_sgds;
-        struct sgd one = { r->buffer_ptr, left * 2048 };
-        if (!ns || r->private_ios != r->sgd_lin_phys || (r->flags & IORF_PHYS_SGDS)) {
-            if (r->flags & IORF_SCATTER_GATHER) {
-                c = (const struct bdsg *)r->buffer_ptr;
-                ns = 256;
-            } else {
-                s = &one;
-                ns = 1;
-            }
-        }
-        for (u32 k = 0; k < ns && left; k++) {
-            u32 n = c ? c[k].count : s[k].size / 2048;
-            if (n > left)
-                n = left;
-            e = atapi_read(i, lba, n, (void *)(c ? c[k].buf : s[k].buf));
-            if (e) {
-                cd_changed(c0);
+        struct pieces p;
+        void *buf;
+        pieces_of(&p, r, 2048);
+        for (u32 n; next_piece(&p, &n, &buf); lba += n)
+            if ((e = atapi_read(i, lba, n, buf)) != 0) {
+                cd_changed(c);
                 r->status = cd_status(e);
                 break;
             }
-            lba += n;
-            left -= n;
-        }
         break;
     }
     case IOR_WRITE: case IOR_WRITEV:
@@ -667,8 +705,6 @@ static void kport_cd(struct iop *iop, u32 i)
     }
     complete(iop);
 }
-
-static struct vrp *vrp_known(u32 p);
 
 /* A removable USB disk left to a file system driver (W98RW_FATFSD):
  * DCB_port_specific is its number, DISK_USB0 on */
@@ -718,46 +754,29 @@ static void __attribute__((used)) kport(struct iop *iop)
     switch (r->func) {
     case IOR_READ: case IOR_WRITE: case IOR_VERIFY: case IOR_WRITEV: {
         int write = r->func == IOR_WRITE || r->func == IOR_WRITEV;
-        u32 left = r->xfer_count;
         if (usb && !usb_right(r)) {
             r->status = IORS_WRONG_MEDIA;
             break;
         }
         if (usb && usbmsd_changed(dev - DISK_USB0) && (r->status = usb_medium(dev - DISK_USB0)) != IORS_SUCCESS)
             break;
-        if (lba + left > disk_sectors(dev)) {
+        if (lba + r->xfer_count > disk_sectors(dev)) {
             r->status = IORS_INVALID_SECTOR;
             break;
         }
         if (r->func == IOR_VERIFY)
             break;                  /* the sectors are there: nothing more to check */
-        /* the descriptors IOS built or converted (in bytes), else the
-         * client's list (IORF_SCATTER_GATHER, in blocks), else the buffer */
-        const struct sgd *s = (const struct sgd *)r->sgd_lin_phys;
-        const struct bdsg *c = NULL;
-        u32 ns = r->num_sgds;
-        struct sgd one = { r->buffer_ptr, left * 512 };
-        if (!ns || r->private_ios != r->sgd_lin_phys || (r->flags & IORF_PHYS_SGDS)) {
-            if (r->flags & IORF_SCATTER_GATHER) {
-                c = (const struct bdsg *)r->buffer_ptr;
-                ns = 256;
-            } else {
-                s = &one;
-                ns = 1;
-            }
-        }
-        for (u32 i = 0; i < ns && left; i++) {
-            u32 n = c ? c[i].count : s[i].size / 512;
-            u32 buf = c ? c[i].buf : s[i].buf;
-            if (n > left)
-                n = left;
+        struct pieces p;
+        void *buf;
+        pieces_of(&p, r, 512);
+        for (u32 n; next_piece(&p, &n, &buf); lba += n) {
             /* inside the cache (the kernel's FAT driver of a volume
              * IOS serves, fatfsd.c, writing or filling its sectors): the
              * disk itself, the cache cannot be entered twice and holds
              * those sectors already */
-            int e = usb || bc_busy() ? disk_rw(dev, lba, n, (void *)buf, write)
-                    : write ? bc_write(dev, (u32)lba, n, (const void *)buf)
-                            : bc_read(dev, (u32)lba, n, (void *)buf);
+            int e = usb || bc_busy() ? disk_rw(dev, lba, n, buf, write)
+                    : write ? bc_write(dev, (u32)lba, n, buf)
+                            : bc_read(dev, (u32)lba, n, buf);
             if (write && (usb || bc_busy()))
                 bc_wrote(dev);
             if (e) {
@@ -766,8 +785,6 @@ static void __attribute__((used)) kport(struct iop *iop)
                     r->status = IORS_MEDIA_ERROR;
                 break;
             }
-            lba += n;
-            left -= n;
         }
         break;
     }
@@ -802,93 +819,78 @@ static void __attribute__((used)) kport(struct iop *iop)
     complete(iop);
 }
 
+/* A new DCB of one of the kernel's own drives, with kport at its bottom:
+ * its number for kport, block size (1 << shift) and model. The caller
+ * adds what is its own and links it. */
+static struct dcb *own_dcb(u8 type, u32 port, u32 shift, const char *model, u32 flags)
+{
+    struct dcb *d = dcb_alloc(DCB_ALLOC);
+    if (!d)
+        return NULL;
+    d->c.device_type = type;
+    d->c.device_flags |= flags;
+    d->c.apparent_blk_shift = (u8)shift;
+    d->c.drive_lttr_equiv = 0xFF;
+    d->bus_type = DCB_BUS_ESDI;
+    d->max_xfer_len = (SGD_MAX - 2) * 4096;
+    d->max_sg_elements = SGD_MAX;
+    d->actual_blk_size = 1u << shift;
+    d->bdd.subtype = type;
+    d->bdd.flags = d->c.device_flags;
+    d->bdd.apparent_blk_size = 1u << shift;
+    d->port_specific = port;
+    memset(d->vendor_id, ' ', sizeof d->vendor_id);
+    memcpy(d->vendor_id, "GENERIC ", 8);
+    memset(d->product_id, ' ', sizeof d->product_id);
+    for (u32 k = 0; k < 16 && model[k]; k++)
+        d->product_id[k] = (u8)model[k];
+    memcpy(d->rev_level, "W98R", 4);
+    memcpy(d->port_name, "KERNEL  ", 8);
+    cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+    return d;
+}
+
+static void dcb_geometry(struct dcb *d, u64 sectors, u32 cyls, u32 heads, u32 spt)
+{
+    d->actual_sectors[0] = d->bdd.apparent_sectors[0] = (u32)sectors;
+    d->actual_sectors[1] = d->bdd.apparent_sectors[1] = (u32)(sectors >> 32);
+    d->actual_cyls = d->bdd.apparent_cyls = cyls;
+    d->actual_heads = d->bdd.apparent_heads = heads;
+    d->actual_spt = d->bdd.apparent_spt = spt;
+}
+
 /* the DCB of a removable USB disk left to a file system driver */
 static void usb_dcbs(void)
 {
     for (u32 i = 0; i < USBD_MAX; i++) {
-        if (kfs_fsd_usb(DISK_USB0 + i) < 0)
+        u32 dev = DISK_USB0 + i;
+        if (kfs_fsd_usb(dev) < 0)
             continue;
-        struct dcb *d = dcb_alloc(DCB_ALLOC);
+        struct dcb *d = own_dcb(DCB_type_disk, dev, 9, usbmsd_name(i), BDF_Writeable | BDF_Removable);
         if (!d)
             return;
-        u64 n = usbmsd_sectors(i);
-        d->c.unit_number = (u8)(DISK_USB0 + i);
-        d->c.device_type = DCB_type_disk;
-        d->c.device_flags |= BDF_Writeable | BDF_Removable;
-        d->c.apparent_blk_shift = 9;
-        d->c.drive_lttr_equiv = 0xFF;
+        d->c.unit_number = (u8)dev;
         d->bus_type = DCB_BUS_SCSI;
-        d->max_xfer_len = (SGD_MAX - 2) * 4096;
-        d->max_sg_elements = SGD_MAX;
-        d->actual_sectors[0] = (u32)n;
-        d->actual_blk_size = 512;
-        d->actual_heads = 255;      /* SCSI's usual geometry */
-        d->actual_spt = 63;
-        d->actual_cyls = (u32)n / (255 * 63);
-        d->bdd.subtype = DCB_type_disk;
-        d->bdd.flags = d->c.device_flags;
-        d->bdd.apparent_sectors[0] = d->actual_sectors[0];
-        d->bdd.apparent_blk_size = 512;
-        d->bdd.apparent_heads = d->actual_heads;
-        d->bdd.apparent_cyls = d->actual_cyls;
-        d->bdd.apparent_spt = d->actual_spt;
-        d->port_specific = DISK_USB0 + i;
-        memset(d->vendor_id, ' ', sizeof d->vendor_id);
-        memcpy(d->vendor_id, "GENERIC ", 8);
-        memset(d->product_id, ' ', sizeof d->product_id);
-        const char *s = usbmsd_name(i);
-        for (u32 k = 0; k < 16 && s[k]; k++)
-            d->product_id[k] = (u8)s[k];
-        memcpy(d->rev_level, "W98R", 4);
-        memcpy(d->port_name, "KERNEL  ", 8);
-        cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+        u32 n = (u32)usbmsd_sectors(i);
+        dcb_geometry(d, n, n / (255 * 63), 255, 63);    /* SCSI's usual geometry */
         dcb_link(d);
-        kprintf("ios: removable USB disk %u is DCB %p, through the kernel's driver\n", DISK_USB0 + i, d);
+        kprintf("ios: removable USB disk %u is DCB %p, through the kernel's driver\n", dev, d);
     }
 }
 
 static void ata_dcbs(void)
 {
     for (u32 i = 0; i < ata_count; i++) {
-        struct dcb *d = dcb_alloc(DCB_ALLOC);
+        struct ata_dev *a = &ata[i];
+        struct dcb *d = own_dcb(DCB_type_disk, i, 9, a->model,
+                                BDF_Writeable | (a->bios ? BDF_Int13_Drive | DCB_DEV_INT13_CONFIGURED : 0));
         if (!d)
             return;
-        struct ata_dev *a = &ata[i];
         d->c.unit_number = (u8)i;
-        d->c.device_type = DCB_type_disk;
-        d->c.device_flags |= BDF_Writeable | (a->bios ? BDF_Int13_Drive | DCB_DEV_INT13_CONFIGURED : 0);
-        d->c.apparent_blk_shift = 9;
-        d->c.drive_lttr_equiv = 0xFF;
-        d->bus_type = DCB_BUS_ESDI;
-        d->max_xfer_len = (SGD_MAX - 2) * 4096;
-        d->max_sg_elements = SGD_MAX;
-        d->actual_sectors[0] = (u32)a->sectors;
-        d->actual_sectors[1] = (u32)(a->sectors >> 32);
-        d->actual_blk_size = 512;
-        d->actual_heads = a->heads;
-        d->actual_cyls = a->cyls;
-        d->actual_spt = a->spt;
-        d->bdd.subtype = DCB_type_disk;
-        d->bdd.int13 = a->bios;
-        d->bdd.flags = d->c.device_flags;
-        d->bdd.apparent_sectors[0] = d->actual_sectors[0];
-        d->bdd.apparent_sectors[1] = d->actual_sectors[1];
-        d->bdd.apparent_blk_size = 512;
-        d->bdd.apparent_heads = a->heads;
-        d->bdd.apparent_cyls = a->cyls;
-        d->bdd.apparent_spt = a->spt;
-        d->port_specific = i;       /* the ata[] index */
         d->c.eid = (u32)a->id;
         d->c.eid_len = 1;
-        d->dev_node = 0;
-        memset(d->vendor_id, ' ', sizeof d->vendor_id);
-        memcpy(d->vendor_id, "GENERIC ", 8);
-        memset(d->product_id, ' ', sizeof d->product_id);
-        for (u32 k = 0; k < 16 && a->model[k]; k++)
-            d->product_id[k] = (u8)a->model[k];
-        memcpy(d->rev_level, "W98R", 4);
-        memcpy(d->port_name, "KERNEL  ", 8);
-        cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+        d->bdd.int13 = a->bios;
+        dcb_geometry(d, a->sectors, a->cyls, a->heads, a->spt);
         dcb_link(d);
         kprintf("ios: disk %u (BIOS %x) is DCB %p, through the kernel's driver\n", i, a->bios, d);
     }
@@ -1000,8 +1002,7 @@ void __attribute__((used)) ios_service(struct isp *p)
         /* the callback stack starts with IOS's own entry, as SendCommand
          * leaves it: a request sent with ILB_internal_request ends in
          * IOR_callback too (our reading) */
-        iop->cb[0].address = (u32)ios_iop_done;
-        iop->callback_ptr = (u32)&iop->cb[1];
+        own_callback(iop);
         q->ptr = (u32)m;
         if (ios_log)
             kprintf("ios: ISP_CREATE_IOP size %x delta %x flags %x -> %p (IOP %p)\n", q->size, delta, q->flags, m, iop);
@@ -1133,11 +1134,9 @@ void __attribute__((used)) ios_service(struct isp *p)
         q->letter[0] = q->letter[1] = (u8)l;
         break;
     }
-    case ISP_BROADCAST_AEP: {
-        struct aep *a = (struct aep *)((struct isp_broadcast *)p)->aep;
-        broadcast(a);
+    case ISP_BROADCAST_AEP:
+        broadcast((void *)((struct isp_broadcast *)p)->aep);
         break;
-    }
     default:                        /* ISP_REGISTRY_READ, the LDM table: not kept */
         p->result = 1;
     }
@@ -1154,7 +1153,7 @@ void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector
         kprintf("ios: internal request from %p: IOP %p func %x flags %x sector %u count %u buffer %p -> DCB %p after %p\n", caller,
                 iop, iop->ior.func, iop->ior.flags, iop->ior.start_addr[0], iop->ior.xfer_count,
                 iop->ior.buffer_ptr, dcb, vector);
-    struct dcb *pd = dcb->c.physical_dcb ? (struct dcb *)dcb->c.physical_dcb : dcb;
+    struct dcb *pd = phys_dcb(dcb);
     struct cd_entry *t = cd_tab(pd);
     u32 n = cd_count(pd), at = 0;
     if (vector) {
@@ -1170,11 +1169,8 @@ void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector
         iop->original_dcb = (u32)dcb;
     /* an IOP sent again after it completed has an empty callback stack
      * (the last completion took IOS's own entry): it gets that entry back */
-    if (iop->callback_ptr <= (u32)&iop->cb[0] || iop->callback_ptr > (u32)&iop->cb[IOP_CB_DEPTH]) {
-        iop->cb[0].address = (u32)ios_iop_done;
-        iop->cb[0].ref_data = 0;
-        iop->callback_ptr = (u32)&iop->cb[1];
-    }
+    if (no_callback(iop))
+        own_callback(iop);
     if (at >= n) {
         if (ios_log)
             kprintf("ios: no calldown below %p (%u entries)\n", vector, n);
@@ -1240,10 +1236,7 @@ u32 __attribute__((used)) ios_icriteria(struct iop *iop)
 u32 __attribute__((used)) ios_criteria(struct ior *r)
 {
     struct vrp *v = (struct vrp *)r->req_vol_handle;
-    struct dcb *d = v && is_dcb(v->device_handle) ? (struct dcb *)v->device_handle : NULL;
-    if (d && d->c.physical_dcb)
-        d = (struct dcb *)d->c.physical_dcb;
-    return criteria(iop_of(r), d);
+    return criteria(iop_of(r), v && is_dcb(v->device_handle) ? phys_dcb((struct dcb *)v->device_handle) : NULL);
 }
 
 /* ILB_enqueue_iop / ILB_dequeue_iop: two queues per physical DCB, as the
@@ -1976,8 +1969,7 @@ static void own_logicals(void)
         for (u32 i = 0; i < 4; i++) {
             const u8 *e = mbr + 446 + i * 16;
             u8 type = e[4];
-            u32 start = (u32)e[8] | (u32)e[9] << 8 | (u32)e[10] << 16 | (u32)e[11] << 24;
-            u32 len = (u32)e[12] | (u32)e[13] << 8 | (u32)e[14] << 16 | (u32)e[15] << 24;
+            u32 start = rd32(e + 8), len = rd32(e + 12);
             int left = kfs_fsd_part(dev, start);    /* a FAT volume left to an FSD (W98RW_FATFSD) */
             if (!type || (fat_or_ext(type) && left < 0) || !start || !len)
                 continue;
@@ -2112,11 +2104,9 @@ static void s_nop(struct sregs *f) { (void)f; }
 /* IOS_Send_Next_Command: EDI = the DCB (or its DCB_bdd) */
 static void s_send_next(struct sregs *f)
 {
-    u32 p = f->edi;
-    struct dcb *d = is_dcb(p) ? (struct dcb *)p : (struct dcb *)(p - __builtin_offsetof(struct dcb, bdd));
-    if (!is_dcb((u32)d))
-        return;
-    release(d->c.physical_dcb ? (struct dcb *)d->c.physical_dcb : d);
+    struct dcb *d = dcb_named(f->edi);
+    if (is_dcb((u32)d))
+        release(phys_dcb(d));
 }
 static void s_signal(struct sregs *f) { vmm_signal_semaphore(f->eax); }
 static void s_idle(struct sregs *f) { f->eax = 0; }
@@ -2265,14 +2255,11 @@ static void kfs_letters(void)
 
 /* ------------------------------------------------------------ booting */
 
-static struct drv *load(const char *dir, const char *file, u32 devnode)
+#define IOSUBSYS "SYSTEM\\IOSUBSYS\\"
+static struct drv *load(const char *file, u32 devnode)
 {
     char path[128];
-    u32 n = 0;
-    for (const char *p = vmm_windir(); *p && n < 100; p++) path[n++] = *p;
-    for (const char *p = dir; *p && n < 110; p++) path[n++] = *p;
-    for (const char *p = file; *p && n < 126; p++) path[n++] = *p;
-    path[n] = 0;
+    snprintf(path, sizeof path, "%s" IOSUBSYS "%s", vmm_windir(), file);
     struct ddb *vxd = NULL;
     u32 h = 0, e = vxdldr_load(path, 0, &vxd, &h);
     if (e) {
@@ -2326,7 +2313,7 @@ static void boot_drivers(void)
             u32 dn = configmg_ide_node(ch);
             if (dn)
                 ata_irq_give(ch);   /* its IRQ goes to the port driver (VPICD) */
-            if (dn && load("SYSTEM\\IOSUBSYS\\", "ESDI_506.PDR", dn))
+            if (dn && load("ESDI_506.PDR", dn))
                 for (u32 i = 0; i < atapi_count; i++)
                     if (atapi[i].io == (ch ? 0x170 : 0x1F0))
                         atapi[i].taken = 1;     /* Windows 98's port driver has the channel */
@@ -2334,13 +2321,10 @@ static void boot_drivers(void)
     ata_irq_start();                /* a channel no port driver took is the kernel's again */
     static char names[24][13];
     char pat[96];
-    u32 n = 0;
-    for (const char *p = vmm_windir(); *p && n < 60; p++) pat[n++] = *p;
-    for (const char *p = "SYSTEM\\IOSUBSYS\\*.VXD"; *p; p++) pat[n++] = *p;
-    pat[n] = 0;
+    snprintf(pat, sizeof pat, "%s" IOSUBSYS "*.VXD", vmm_windir());
     u32 nf = vmm_list_files(pat, names, 24);
     for (u32 i = 0; i < nf; i++)
-        load("SYSTEM\\IOSUBSYS\\", names[i], 0);
+        load(names[i], 0);
     if (ndrv == first) {
         IDA->flags |= IDAF_BOOT_COMPLETE;
         return;
@@ -2394,34 +2378,14 @@ static void atapi_make(void)
         struct atapi_dev *a = &atapi[i];
         if (a->taken || atapi_dcb[i])
             continue;
-        struct dcb *d = dcb_alloc(DCB_ALLOC);
+        struct dcb *d = own_dcb(DCB_type_cdrom, ATAPI0 + i, 11, a->model, BDF_Removable);
         if (!d)
             return;
         d->c.unit_number = (u8)i;
-        d->c.device_type = DCB_type_cdrom;
-        d->c.device_flags |= BDF_Removable;
         d->c.device_flags2 = DCB_DEV2_ATAPI;
-        d->c.apparent_blk_shift = 11;
-        d->c.drive_lttr_equiv = 0xFF;
-        d->bus_type = DCB_BUS_ESDI;
-        d->max_xfer_len = (SGD_MAX - 2) * 4096;
-        d->max_sg_elements = SGD_MAX;
-        d->actual_blk_size = 2048;
-        d->bdd.subtype = DCB_type_cdrom;
-        d->bdd.flags = d->c.device_flags;
-        d->bdd.apparent_blk_size = 2048;
-        d->port_specific = ATAPI0 + i;
         d->unit_on_ctl = a->slave;
         d->c.eid = (u32)a->id;
         d->c.eid_len = 1;
-        memset(d->vendor_id, ' ', sizeof d->vendor_id);
-        memcpy(d->vendor_id, "GENERIC ", 8);
-        memset(d->product_id, ' ', sizeof d->product_id);
-        for (u32 k = 0; k < 16 && a->model[k]; k++)
-            d->product_id[k] = (u8)a->model[k];
-        memcpy(d->rev_level, "W98R", 4);
-        memcpy(d->port_name, "KERNEL  ", 8);
-        cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
         atapi_dcb[i] = d;
     }
 }

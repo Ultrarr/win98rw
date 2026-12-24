@@ -35,12 +35,10 @@ void dd_sync(void)
         acc->sync();
 }
 
-static struct surface *of(LPDDRAWI_DDRAWSURFACE_LCL l) { return CONTAINING_RECORD(l, struct surface, lcl); }
-
 /* the surface's offset in the card's memory, 0 if it is not there */
 static int vram_off(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *off)
 {
-    struct surface *s = of(l);
+    struct surface *s = of_lcl(l);
     BYTE *p = (BYTE *)l->lpGbl->fpVidMem;
     if (!s->in_vram || p < acc->vram || p >= acc->vram + acc->vram_size)
         return 0;
@@ -51,8 +49,8 @@ static int vram_off(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *off)
 static DWORD PASCAL chip_Blt(LPDDHAL_BLTDATA d)
 {
     DWORD f = d->dwFlags, doff, soff;
-    struct surface *ds = of(d->lpDDDestSurface);
-    int bypp = bytes_pp((int)ds->desc.ddpfPixelFormat.dwRGBBitCount);
+    struct surface *ds = of_lcl(d->lpDDDestSurface);
+    int bypp = pf_bytes(&ds->desc.ddpfPixelFormat);
     LONG dpitch = d->lpDDDestSurface->lpGbl->lPitch;
     int dw = d->rDest.right - d->rDest.left, dh = d->rDest.bottom - d->rDest.top;
     if (dw <= 0 || dh <= 0 || !vram_off(d->lpDDDestSurface, &doff) || dpitch <= 0)
@@ -84,7 +82,7 @@ static DWORD PASCAL chip_Blt(LPDDHAL_BLTDATA d)
         key = d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue;
     } else if (f & DDBLT_KEYSRC) {
         flags = W98RW_ACCEL_SRCKEY;
-        key = of(d->lpDDSrcSurface)->desc.ddckCKSrcBlt.dwColorSpaceLowValue;
+        key = of_lcl(d->lpDDSrcSurface)->desc.ddckCKSrcBlt.dwColorSpaceLowValue;
     }
     if (acc->copy(doff, (DWORD)dpitch, soff, (DWORD)spitch, bypp, dw, dh, flags, key)) {
         hal_blts++;
@@ -98,7 +96,7 @@ cpu:
 
 static DWORD PASCAL chip_Lock(LPDDHAL_LOCKDATA d)
 {
-    struct surface *s = of(d->lpDDSurface);
+    struct surface *s = of_lcl(d->lpDDSurface);
     if (s->in_vram || s->is_primary || s->client_mem)
         dd_sync();                      /* the chip cannot touch our system memory allocations */
     return hel.surf.Lock(d);
@@ -118,24 +116,21 @@ static DWORD PASCAL chip_BltStatus(LPDDHAL_GETBLTSTATUSDATA d)
 
 /* ------------------------------------------------------------ overlay */
 
-static void ovl_rect(LPDDHAL_UPDATEOVERLAYDATA d, struct w98rw_ovl *o, DWORD *rv)
+static HRESULT ovl_rect(LPDDHAL_UPDATEOVERLAYDATA d, struct w98rw_ovl *o)
 {
-    struct surface *s = of(d->lpDDSrcSurface);
+    struct surface *s = of_lcl(d->lpDDSrcSurface);
     DWORD off;
     RECTL sr = d->rSrc, dr = d->rDest;
     int sw = sr.right - sr.left, sh = sr.bottom - sr.top, dw = dr.right - dr.left, dh = dr.bottom - dr.top;
-    *rv = DDERR_INVALIDPARAMS;
     if (!vram_off(d->lpDDSrcSurface, &off) || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0)
-        return;
+        return DDERR_INVALIDPARAMS;
     memset(o, 0, sizeof *o);
     o->hscale = (DWORD)(((u64)sw << 16) / (DWORD)dw);
     o->vscale = (DWORD)(((u64)sh << 16) / (DWORD)dh);
     /* the visible part of the screen rectangle, and of the source */
-    LONG x0 = dr.left > 0 ? dr.left : 0, y0 = dr.top > 0 ? dr.top : 0;
-    LONG x1 = dr.right < disp.w ? dr.right : disp.w, y1 = dr.bottom < disp.h ? dr.bottom : disp.h;
-    *rv = DD_OK;
+    LONG x0 = imax(dr.left, 0), y0 = imax(dr.top, 0), x1 = imin(dr.right, disp.w), y1 = imin(dr.bottom, disp.h);
     if (x0 >= x1 || y0 >= y1)
-        return;                         /* off the screen: o->dw 0, hidden */
+        return DD_OK;                   /* off the screen: o->dw 0, hidden */
     int skx = (int)(((u64)(DWORD)(x0 - dr.left) * o->hscale) >> 16) & ~1;
     int sky = (int)(((u64)(DWORD)(y0 - dr.top) * o->vscale) >> 16);
     int vw = (int)(((u64)(DWORD)(x1 - x0) * o->hscale + 0xFFFF) >> 16);
@@ -156,9 +151,10 @@ static void ovl_rect(LPDDHAL_UPDATEOVERLAYDATA d, struct w98rw_ovl *o, DWORD *rv
         o->key = d->overlayFX.dckDestColorkey.dwColorSpaceLowValue;
     } else if ((d->dwFlags & DDOVER_KEYDEST) && d->lpDDDestSurface) {
         o->flags = W98RW_OVL_KEY;
-        o->key = of(d->lpDDDestSurface)->desc.ddckCKDestOverlay.dwColorSpaceLowValue;
+        o->key = of_lcl(d->lpDDDestSurface)->desc.ddckCKDestOverlay.dwColorSpaceLowValue;
     }
     o->bpp = disp.bpp == 16 && disp.gmask == 0x3E0 ? 15 : disp.bpp;
+    return DD_OK;
 }
 
 static DWORD PASCAL chip_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
@@ -169,11 +165,10 @@ static DWORD PASCAL chip_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
         acc->overlay(NULL);
         return DDHAL_DRIVER_HANDLED;
     }
-    DWORD rv;
-    ovl_rect(d, &o, &rv);
-    if (FAILED(rv))
-        d->ddRVal = rv;
-    else if (!o.dw)
+    d->ddRVal = ovl_rect(d, &o);
+    if (FAILED(d->ddRVal))
+        return DDHAL_DRIVER_HANDLED;
+    if (!o.dw)
         acc->overlay(NULL);
     else if (!acc->overlay(&o))
         d->ddRVal = DDERR_UNSUPPORTED;
@@ -183,18 +178,9 @@ static DWORD PASCAL chip_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
 /* the front end moved rcOverlayDest already: the same as UpdateOverlay */
 static DWORD PASCAL chip_SetOverlayPosition(LPDDHAL_SETOVERLAYPOSITIONDATA p)
 {
-    struct surface *s = of(p->lpDDSrcSurface);
+    struct surface *s = of_lcl(p->lpDDSrcSurface);
     DDHAL_UPDATEOVERLAYDATA u;
-    memset(&u, 0, sizeof u);
-    u.lpDD = p->lpDD;
-    u.lpDDDestSurface = p->lpDDDestSurface;
-    u.lpDDSrcSurface = p->lpDDSrcSurface;
-    u.rDest.left = s->lcl.rcOverlayDest.left; u.rDest.top = s->lcl.rcOverlayDest.top;
-    u.rDest.right = s->lcl.rcOverlayDest.right; u.rDest.bottom = s->lcl.rcOverlayDest.bottom;
-    u.rSrc.left = s->lcl.rcOverlaySrc.left; u.rSrc.top = s->lcl.rcOverlaySrc.top;
-    u.rSrc.right = s->lcl.rcOverlaySrc.right; u.rSrc.bottom = s->lcl.rcOverlaySrc.bottom;
-    u.dwFlags = s->ovl_flags;
-    u.overlayFX = s->ovl_fx;
+    ovl_packet(s, s->ovl_flags, &u);
     chip_UpdateOverlay(&u);
     p->ddRVal = u.ddRVal;
     return DDHAL_DRIVER_HANDLED;
@@ -241,8 +227,7 @@ static int registry_flag(HMODULE a, LPCSTR path, LPCSTR name)
 
 static int emulation_only(void)
 {
-    char v[8];
-    if (GetEnvironmentVariableA("W98RW_DDHAL", v, sizeof v) && v[0] == '0')
+    if (env_switch("W98RW_DDHAL") == '0')
         return 1;
     return registry_flag(GetModuleHandleA("ADVAPI32.DLL"), "Software\\Microsoft\\DirectDraw", "EmulationOnly");
 }
@@ -254,9 +239,7 @@ int soft_hal(void)
     static int enabled = -1;
     if (enabled >= 0)
         return enabled;
-    char v[8];
-    DWORD n = GetEnvironmentVariableA("W98RW_D3DHAL", v, sizeof v);
-    enabled = n && n < sizeof v && v[0] == '1';
+    enabled = env_switch("W98RW_D3DHAL") == '1';
     if (!enabled) {
         HMODULE a = LoadLibraryA("ADVAPI32.DLL");
         enabled = registry_flag(a, "Software\\win98rw\\Direct3D", "SoftwareHAL");

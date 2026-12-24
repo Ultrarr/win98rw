@@ -359,10 +359,12 @@ int drv_tile(const RECT *r, const u32 px[64], u32 code)
  * without a line engine hand it to the DIB engine, which refuses: GDI32's
  * own loop is quicker. */
 #define PEN_BYTES 12
+#define PEN_COLOUR 8                    /* where the engine's has its pixel value */
+#define PEN_ALL (PEN_BYTES + 32)        /* with what a driver writes behind it */
 static struct lineargs {
     short pt[LINE_POINTS][2], clip[4];
     u8 lp[10];                      /* LOGPEN: PS_SOLID, one pixel, black */
-    u8 pen[PEN_BYTES + 32];         /* the engine's physical pen: its colour is the last dword */
+    u8 pen[PEN_ALL];                /* the engine's physical pen: its colour is the last dword */
     short dm[24];                   /* DRAWMODE */
 } *la;
 static u32 la16;
@@ -374,8 +376,65 @@ int drv_can_line(void)
     return drv_on && !screen_away && fn_output && screen.bpp != 32 && line_refused < ENGINE_MAX;
 }
 
+static int realize_pen(u32 colour)
+{
+    u16 a[9] = { hi(pdev), lo(pdev), 1, hi(LA(lp)), lo(LA(lp)), hi(LA(pen)), lo(LA(pen)), 0, 0 };
+    memset(la->pen, 0, sizeof la->pen);
+    memcpy(la->lp + 6, &colour, 4);
+    in_call++;
+    u32 size = call16(fn_realize, a, 9, NULL);
+    in_call--;
+    return (u16)size == PEN_BYTES;
+}
+
+/* four bytes of pixels of the value v */
+static u32 pixels(u32 v)
+{
+    return screen.bpp == 8 ? (v & 0xFF) * 0x01010101u : screen.bpp == 16 ? (v & 0xFFFF) * 0x10001u : v;
+}
+
+/* What the driver makes of a black and a white pen in this mode: the engine's
+ * has a flag for black at offset 4 and the pixel value in the last dword, where
+ * GDI32 puts others. MGA.DRV (Matrox Impression) returns the same size, but
+ * writes the value once more behind it, in all bytes, and its chip takes that. */
+static u32 pens[2][PEN_ALL / 4];
+static int pen_own;
+static u32 pen_value;
+
+static void colour_pen(u32 *p, const u32 *white, u32 v)
+{
+    p[PEN_COLOUR / 4] = v;
+    for (int i = PEN_BYTES / 4; pen_own && i < PEN_ALL / 4; i++)
+        if (white[i] == pixels(white[PEN_COLOUR / 4]))
+            p[i] = pixels(v);
+}
+
+/* 0: pens that GDI32 cannot colour, which a blue one shows */
+static int learn_pens(void)
+{
+    u32 blue[PEN_ALL / 4], try[PEN_ALL / 4];
+    if (!realize_pen(0x800000))
+        return 0;
+    memcpy(blue, la->pen, PEN_ALL);
+    if (!realize_pen(0xFFFFFF))
+        return 0;
+    memcpy(pens[1], la->pen, PEN_ALL);
+    if (!realize_pen(0))
+        return 0;
+    memcpy(pens[0], la->pen, PEN_ALL);
+    pen_value = 0;
+    pen_own = memcmp(pens[0] + PEN_BYTES / 4, pens[1] + PEN_BYTES / 4, PEN_ALL - PEN_BYTES) != 0;
+    if (!pen_own)
+        return 1;
+    memcpy(try, pens[1], PEN_ALL);
+    colour_pen(try, pens[1], blue[PEN_COLOUR / 4]);
+    int known = !memcmp(try, blue, PEN_ALL);
+    dbgout("gdi: the display driver has its own pen format%s\n", known ? "" : ", unknown");
+    return known;
+}
+
 /* la is there and its pen is one of this mode's in colour v; 0: a pen of
- * the driver's own */
+ * the driver's own that GDI32 does not know */
 static int pen_ready(u32 v)
 {
     if (!la) {
@@ -384,15 +443,17 @@ static int pen_ready(u32 v)
         la->dm[1] = TRANSPARENT;
     }
     if (pen_bpp != screen.bpp) {
-        u16 a[9] = { hi(pdev), lo(pdev), 1, hi(LA(lp)), lo(LA(lp)), hi(LA(pen)), lo(LA(pen)), 0, 0 };
-        in_call++;
-        u32 size = call16(fn_realize, a, 9, NULL);
-        in_call--;
-        if ((u16)size != PEN_BYTES)
+        pen_bpp = 0;
+        if (!learn_pens())
             return 0;
         pen_bpp = screen.bpp;
     }
-    memcpy(la->pen + 8, &v, 4);
+    if (v != pen_value) {
+        memcpy(la->pen, pens[v != 0], PEN_ALL);
+        if (v)
+            colour_pen((u32 *)la->pen, pens[1], v);
+        pen_value = v;
+    }
     return 1;
 }
 

@@ -317,6 +317,7 @@ void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
 void sb_cancel(struct wnd *w);          /* WM_CANCELMODE */
 void sb_forget(struct wnd *w);          /* the window is destroyed */
 void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 up 1 down 2 left 3 right */
+void arrow_button(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* of a scroll bar or a combo box */
 void fill_dither(HDC dc, const RECT *r);
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);

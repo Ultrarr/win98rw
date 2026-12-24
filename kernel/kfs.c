@@ -72,101 +72,6 @@ struct vol *kfs_vol(u32 drive)
     return drive < 26 && drv_vol[drive] && !vols[drv_vol[drive] - 1].locked ? &vols[drv_vol[drive] - 1] : NULL;
 }
 
-/* ---------------------------------------------------------------- clock */
-
-static u32 clock_base;              /* seconds since 1980-01-01 at clock_ms */
-static u32 clock_ms;
-
-static u32 bcd(u8 v, int binary) { return binary ? v : (v >> 4) * 10 + (v & 15); }
-static u8 cmos(u8 r) { outb(0x70, (u8)(0x80 | r)); return inb(0x71); }
-
-static u32 days_from_civil(u32 y, u32 m, u32 d)    /* days since 1980-01-01 */
-{
-    u32 n = 0;
-    static const u8 md[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    for (u32 i = 1980; i < y; i++)
-        n += (i % 4 == 0 && (i % 100 != 0 || i % 400 == 0)) ? 366 : 365;
-    for (u32 i = 1; i < m; i++)
-        n += md[i - 1] + (i == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
-    return n + d - 1;
-}
-
-static void clock_init(void)
-{
-    for (u32 i = 0; i < 100000 && (cmos(0x0A) & 0x80); i++)
-        ;
-    u8 b = cmos(0x0B);
-    int bin = b & 4;
-    u32 s = bcd(cmos(0), bin), mi = bcd(cmos(2), bin), hr = cmos(4);
-    int pm = !(b & 2) && (hr & 0x80);
-    hr = bcd(hr & 0x7F, bin);
-    if (!(b & 2)) {
-        hr %= 12;
-        if (pm)
-            hr += 12;
-    }
-    u32 d = bcd(cmos(7), bin), mo = bcd(cmos(8), bin), y = bcd(cmos(9), bin), c = bcd(cmos(0x32), bin);
-    y += (c >= 19 && c <= 21) ? c * 100 : (y < 80 ? 2000 : 1900);
-    outb(0x70, 0x0D);               /* NMI back on, index on a harmless register */
-    if (y < 1980 || y > 2107 || !mo || mo > 12 || !d || d > 31 || hr > 23 || mi > 59 || s > 59) {
-        y = 2026, mo = 1, d = 1, hr = mi = s = 0;
-    }
-    clock_base = days_from_civil(y, mo, d) * 86400 + hr * 3600 + mi * 60 + s;
-    clock_ms = vtd_ms();
-}
-
-/* The machine slept (apm.c): the time from the RTC again; seconds since
- * 1980-01-01 */
-u32 kfs_clock_reset(void)
-{
-    clock_init();
-    return clock_base;
-}
-
-/* the same with the milliseconds of the second */
-u32 kfs_clock_ms(u32 *ms)
-{
-    u32 d = vtd_ms() - clock_ms;
-    *ms = d % 1000;
-    return clock_base + d / 1000;
-}
-
-/* the time as the file system has it now: seconds since 1980-01-01 */
-u32 kfs_clock_now(void)
-{
-    return clock_base + (vtd_ms() - clock_ms) / 1000;
-}
-
-void fat_stamp(u16 *date, u16 *time) { fat_stamp_at(0, date, time); }
-
-/* the time `ahead` seconds from now; the hundredths of a second in the
- * two-second step */
-u32 fat_stamp_at(u32 ahead, u16 *date, u16 *time)
-{
-    u32 ms = vtd_ms() - clock_ms, t = clock_base + ms / 1000, hund = (t & 1) * 100 + ms % 1000 / 10;
-    t += ahead;
-    u32 days = t / 86400, sec = t % 86400;
-    u32 y = 1980;
-    for (;;) {
-        u32 n = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
-        if (days < n)
-            break;
-        days -= n;
-        y++;
-    }
-    static const u8 md[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    u32 m = 1;
-    for (; m < 12; m++) {
-        u32 n = md[m - 1] + (m == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
-        if (days < n)
-            break;
-        days -= n;
-    }
-    *date = (u16)((y - 1980) << 9 | m << 5 | (days + 1));
-    *time = (u16)((sec / 3600) << 11 | (sec / 60 % 60) << 5 | (sec % 60) / 2);
-    return hund;
-}
-
 /* ---------------------------------------------------------- file nodes */
 
 /* One node for each open file, whoever opened it: DOS (an SFT entry points
@@ -311,8 +216,7 @@ static int node_sync(struct fnode *f)
     if (fat_get_dirent(v, &f->pos, &e))
         return E_GEN;
     e.size = f->size;
-    e.lo = (u16)f->first;
-    e.hi = v->type == 32 ? (u16)(f->first >> 16) : 0;
+    dent_set_clus(&e, v, f->first);
     e.attr = f->created ? f->created & 0x7F : f->attr;
     if (f->flags & F_STAMP) {
         e.date = f->date;
@@ -1018,7 +922,6 @@ void kfs_fsd_again(u32 vi)
     v->rm = keep.rm;
 }
 
-int kfs_fsd_done(u32 vi) { return rm_sync(vi); }
 int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done) { return node_read(n, pos, buf, len, done); }
 
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
@@ -1030,13 +933,12 @@ int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
 
 int kfs_fsd_trunc(void *n, u32 size) { return node_truncate(n, size); }
 
-void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime, u32 *first)
+void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime)
 {
     struct fnode *f = n;
     *size = f->size;
     *attr = f->attr;
     *datetime = (u32)f->date << 16 | f->time;
-    *first = f->first;
 }
 
 int kfs_fsd_set_time(void *n, u32 datetime)
@@ -1195,6 +1097,9 @@ static void entry_ahead(struct vol *v, u32 vi, const struct dpos *pos, const str
     fat_chain_ahead(v, f ? f->first : dent_clus(e, v));
 }
 
+/* a long name whose 8.3 form is made up: it gets a numeric tail (fat.c) */
+static int wants_tail(const u8 *name, const struct lname *ln) { return ln && !fat_exact_alias(name, ln); }
+
 /* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
  * 2 truncate when it exists; high nibble 0 fail, 1 create when it does
  * not. *taken: 1 opened, 2 created, 3 truncated. In mode also: OPEN_SHARED,
@@ -1217,7 +1122,7 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
     struct dpos pos;
     /* An alias basis may already belong to a different file. A short
      * name with a case-preserving slot still uses normal open rules. */
-    int tail = ln && !fat_exact_alias(t.name, ln);
+    int tail = wants_tail(t.name, ln);
     k = tail ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
     if (!k && kio_probing && (action & 0x0F) == 2 && !(e.attr & (A_DIR | A_VOL)))
         entry_ahead(t.v, t.vi, &pos, &e);   /* what cutting it to nothing reads */
@@ -1268,8 +1173,7 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
     /* Check capacity before creating either directory entry. */
     if (!kfs_node_available())
         return E_MANY;
-    k = fat_create_alias(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC),
-                         0, &e, &pos, tail);
+    k = fat_create(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos, tail);
     if (k)
         return k;
     struct fnode *f = node_get(t.vi, &pos, &e);
@@ -1375,7 +1279,7 @@ static int op_mkdir(const char *full, int make, const struct lname *ln)
         return E_ACC;
     if (is_device(t.name))
         return E_ACC;
-    k = make ? fat_mkdir(t.v, t.dir, t.name, ln) : fat_rmdir(t.v, t.dir, t.name);
+    k = make ? fat_mkdir(t.v, t.dir, t.name, ln, wants_tail(t.name, ln)) : fat_rmdir(t.v, t.dir, t.name);
     return k ? k : rm_sync(t.vi);
 }
 
@@ -1421,7 +1325,7 @@ static int op_rename(const char *from, const char *to, const struct lname *ln, i
     if (same)
         k = fat_recase(a.v, &pos, &e, ln);
     else
-        k = fat_rename(a.v, a.dir, a.name, b.dir, b.name, ln);
+        k = fat_rename(a.v, a.dir, a.name, b.dir, b.name, ln, wants_tail(b.name, ln));
     return k == E_DIRFULL ? E_ACC : k ? k : rm_sync(a.vi);
 }
 
@@ -1711,7 +1615,7 @@ static int ifs_dfirst(const char *full, u8 attr, u32 sdb, u32 out)
         dfind[k].h = 0;
     }
     struct ifs_found f;
-    int e = ifs_find_first(dir, attr == A_VOL ? A_VOL : 0x37, 0, &dfind[k].h, &f);
+    int e = ifs_find_first(dir, attr == A_VOL ? A_VOL : 0x37, &dfind[k].h, &f);
     if (e) {
         dfind[k].h = 0;
         return e == E_FNF ? E_NOMORE : e;
@@ -1805,7 +1709,7 @@ static int ifs_redir(struct regs *r)
     case 0x0E: k = ifs_setattr(full, peek16(V(argp)) & 0xFF); break;
     case 0x0F: {
         u32 at, sz, dt;
-        if (!(k = ifs_getattr(full, 0, &at, &sz, &dt))) {
+        if (!(k = ifs_getattr(full, &at, &sz, &dt))) {
             SET16(r->eax, at);
             SET16(r->ebx, sz >> 16);
             SET16(r->edi, sz);
@@ -3485,7 +3389,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         switch (r->ebx) {
         case 0: {
             u32 at, sz, dt;
-            if (!(k = ifs_getattr(a, 1, &at, &sz, &dt))) {
+            if (!(k = ifs_getattr(a, &at, &sz, &dt))) {
                 r->ecx = at;
                 r->edx = sz;
                 r->edi = dt;
@@ -3524,7 +3428,7 @@ static int ifs_vendor(struct regs *r, u32 base)
             memset(kf, 0, sizeof *kf);
             kf->magic = KFIND_IFS;
             kf->drive = (u32)(a[0] - 'A');
-            k = ifs_find_first(a, r->ecx & 0xFF, 1, &kf->dir, &f);
+            k = ifs_find_first(a, r->ecx & 0xFF, &kf->dir, &f);
             if (k) {
                 kf->dir = 0;
                 if (k == E_NOMORE)
@@ -4114,6 +4018,20 @@ int kfs_node_readable(void *n)
     return kfs_on && vi < nvols && !vols[vi].dead;
 }
 
+/* the last of the n runs that starts at or before file sector fsec */
+const struct swext *swext_at(const struct swext *e, u32 n, u32 fsec)
+{
+    u32 lo = 0;
+    while (n - lo > 1) {
+        u32 mid = (lo + n) / 2;
+        if (e[mid].fsec <= fsec)
+            lo = mid;
+        else
+            n = mid;
+    }
+    return e + lo;
+}
+
 /* The file's runs on the disk (file sector, disk sector, count), at most
  * max of them into ext (NULL: only counted); *n how many there are, *dev
  * the disk. 0, or E_GEN for a broken chain. */
@@ -4188,29 +4106,12 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
     }
     if (!n)
         goto kept;                  /* a part: the caller comes back for the rest */
-    *n = 0;
-    u32 c = f->first, fsec = 0, spc = 1u << v->shift;
-    for (u32 i = 0; i < ncl && c >= 2 && !fat_is_eoc(v, c); i++, c = fat_get(v, c)) {
-        u32 lba = fat_sector(v, c);
-        bc_forget(v->dev, lba, spc);
-        if (*n && ext[*n - 1].lba + ext[*n - 1].n == lba) {
-            ext[*n - 1].n += spc;
-        } else {
-            if (*n == max) {
-                node_put(f);
-                return E_GEN;       /* too many pieces */
-            }
-            ext[*n].fsec = fsec;
-            ext[*n].lba = lba;
-            ext[*n].n = spc;
-            (*n)++;
-        }
-        fsec += spc;
-    }
-    if ((u64)fsec * 512 < bytes) {
+    if (kfs_node_runs(f, ext, max, n, dev) || *n > max) {
         node_put(f);
-        return E_GEN;
+        return E_GEN;               /* a broken chain, or too many pieces */
     }
+    for (u32 i = 0; i < *n; i++)
+        bc_forget(v->dev, ext[i].lba, ext[i].n);
     /* a disk checker or a defragmenter may still lock the volume: as
      * under Windows 98, they leave a hidden system file where it is, and
      * the kernel pages nothing out while DOS has the volume */
@@ -4930,7 +4831,7 @@ void kfs_init(void)
     upcase_init();
     lfn_init();
     winx_init();
-    clock_init();
+    kfs_clock_reset();
     ata_init();
     if (!ata_count && !usb_nhc)
         return;

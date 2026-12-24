@@ -32,31 +32,23 @@ static void viewport_fixup(struct device *d, D3DMATRIX *f)
     if (!v || !v->set)
         return;
     float (*m)[4] = (float (*)[4])f;
-    float dz;
+    const D3DVIEWPORT2 *p = &v->vp2;
     if (v->v2) {
-        const D3DVIEWPORT2 *p = &v->vp2;
         float cw = p->dvClipWidth ? p->dvClipWidth : 2, ch = p->dvClipHeight ? p->dvClipHeight : 2;
         m[0][0] = 2 / cw;
         m[3][0] = -2 * p->dvClipX / cw - 1;
         m[1][1] = 2 / ch;
         m[3][1] = 1 - 2 * p->dvClipY / ch;
-        dz = p->dvMaxZ - p->dvMinZ;
-        if (dz <= 0) dz = 1;
-        m[2][2] = 1 / dz;
-        m[3][2] = -p->dvMinZ / dz;
     } else {
-        const D3DVIEWPORT *p = &v->v1;
         float w = p->dwWidth ? (float)p->dwWidth : 1, h = p->dwHeight ? (float)p->dwHeight : 1;
-        m[0][0] = 2 * p->dvScaleX / w;
-        m[1][1] = 2 * p->dvScaleY / h;
-        dz = p->dvMaxZ - p->dvMinZ;
-        if (dz <= 0) dz = 1;
-        m[2][2] = 1 / dz;
-        m[3][2] = -p->dvMinZ / dz;
+        m[0][0] = 2 * v->v1.dvScaleX / w;
+        m[1][1] = 2 * v->v1.dvScaleY / h;
     }
+    float dz = p->dvMaxZ - p->dvMinZ;
+    if (dz <= 0) dz = 1;
+    m[2][2] = 1 / dz;
+    m[3][2] = -p->dvMinZ / dz;
 }
-
-static void color3(float o[3], const D3DCOLORVALUE *c) { o[0] = c->r; o[1] = c->g; o[2] = c->b; }
 
 /* The Ramp device lights in one channel: a light only has an intensity,
    taken as the luminance of its colour, which then scales the material. */
@@ -64,6 +56,25 @@ static void mono3(float o[3])
 {
     float y = o[0] * 0.299f + o[1] * 0.587f + o[2] * 0.114f;
     o[0] = o[1] = o[2] = y;
+}
+
+/* v scaled to the length len into o (may be v); a zero v leaves o alone */
+static inline void to_length(float o[3], const float v[3], float len)
+{
+    float l2 = dot3(v, v);
+    if (l2 > 0) {
+        float k = len / sqrtf_(l2);
+        o[0] = v[0] * k; o[1] = v[1] * k; o[2] = v[2] * k;
+    }
+}
+
+static float fcos_(float a) { float c; __asm__("fcos" : "=t"(c) : "0"(a)); return c; }
+
+static void light_color(struct device *d, float o[3], const D3DCOLORVALUE *c)
+{
+    o[0] = c->r; o[1] = c->g; o[2] = c->b;
+    if (d->drv->color_model == D3DCOLOR_MONO)
+        mono3(o);
 }
 
 static void lights_update(struct device *d)
@@ -83,37 +94,23 @@ static void lights_update(struct device *d)
             continue;
         const D3DLIGHT7 *l = &d->lights[i].l;
         struct alight *a = &d->alights[d->nactive++];
+        const D3DVECTOR *p = &l->dvPosition, *r = &l->dvDirection;
         a->type = l->dltType;
-        float p[3] = { l->dvPosition.x, l->dvPosition.y, l->dvPosition.z };
-        float r[3] = { l->dvDirection.x, l->dvDirection.y, l->dvDirection.z };
         /* world space -> camera space */
         for (int k = 0; k < 3; k++) {
-            a->pos[k] = p[0] * v[0][k] + p[1] * v[1][k] + p[2] * v[2][k] + v[3][k];
-            a->dir[k] = r[0] * v[0][k] + r[1] * v[1][k] + r[2] * v[2][k];
+            a->pos[k] = ROW(v, p->x, p->y, p->z, k);
+            a->dir[k] = r->x * v[0][k] + r->y * v[1][k] + r->z * v[2][k];
         }
-        float len = sqrtf_(a->dir[0] * a->dir[0] + a->dir[1] * a->dir[1] + a->dir[2] * a->dir[2]);
-        if (len > 0)
-            for (int k = 0; k < 3; k++)
-                a->dir[k] = -a->dir[k] / len;           /* towards the light */
-        color3(a->diffuse, &l->dcvDiffuse);
-        color3(a->specular, &l->dcvSpecular);
-        color3(a->ambient, &l->dcvAmbient);
-        if (d->drv->color_model == D3DCOLOR_MONO) {
-            mono3(a->diffuse);
-            mono3(a->specular);
-            mono3(a->ambient);
-        }
+        to_length(a->dir, a->dir, -1);  /* towards the light */
+        light_color(d, a->diffuse, &l->dcvDiffuse);
+        light_color(d, a->specular, &l->dcvSpecular);
+        light_color(d, a->ambient, &l->dcvAmbient);
         a->range2 = l->dvRange * l->dvRange;
         a->att0 = l->dvAttenuation0;
         a->att1 = l->dvAttenuation1;
         a->att2 = l->dvAttenuation2;
-        /* cos of the half angles */
-        float th = l->dvTheta * 0.5f, ph = l->dvPhi * 0.5f;
-        float c;
-        __asm__("fcos" : "=t"(c) : "0"(th));
-        a->cos_theta = c;
-        __asm__("fcos" : "=t"(c) : "0"(ph));
-        a->cos_phi = c;
+        a->cos_theta = fcos_(l->dvTheta * 0.5f);        /* of the half angles */
+        a->cos_phi = fcos_(l->dvPhi * 0.5f);
         a->falloff = l->dvFalloff;
     }
 }
@@ -197,20 +194,7 @@ static inline void unpack(DWORD c, float o[4])
     o[3] = (float)(c >> 24) * k;
 }
 
-static float fog_factor(struct device *d, float dist)
-{
-    float f = 1;
-    float start, end, dens;
-    memcpy(&start, &d->rs[D3DRENDERSTATE_FOGSTART], 4);
-    memcpy(&end, &d->rs[D3DRENDERSTATE_FOGEND], 4);
-    memcpy(&dens, &d->rs[D3DRENDERSTATE_FOGDENSITY], 4);
-    switch (d->rs[D3DRENDERSTATE_FOGVERTEXMODE]) {
-    case D3DFOG_LINEAR: f = end != start ? (end - dist) / (end - start) : 1; break;
-    case D3DFOG_EXP: f = expf_(-dens * dist); break;
-    case D3DFOG_EXP2: f = expf_(-(dens * dist) * (dens * dist)); break;
-    }
-    return clampf(f, 0, 1);
-}
+static float as_float(DWORD v) { float f; memcpy(&f, &v, 4); return f; }
 
 /* what one texture stage's coordinates are made of (stages 0 and 1, the
  * two our vertices carry) */
@@ -257,14 +241,9 @@ static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k,
     } else if (o->gen == D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR) {
         /* R = 2 (E.N) N - E, E towards the eye */
         float e[3] = { 0, 0, -1 };
-        if (local) {
-            float l2 = pc[0] * pc[0] + pc[1] * pc[1] + pc[2] * pc[2];
-            if (l2 > 0) {
-                float il = -1.0f / sqrtf_(l2);
-                e[0] = pc[0] * il; e[1] = pc[1] * il; e[2] = pc[2] * il;
-            }
-        }
-        float en = e[0] * nn[0] + e[1] * nn[1] + e[2] * nn[2];
+        if (local)
+            to_length(e, pc, -1);
+        float en = dot3(e, nn);
         for (int j = 0; j < 3; j++)
             in[j] = 2 * en * nn[j] - e[j];
         in[3] = 1;
@@ -301,6 +280,7 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
 {
     const float (*m)[4] = (const float (*)[4])&d->m_clip;
     const float (*wv)[4] = (const float (*)[4])&d->m_wv;
+    const DWORD *rs = d->rs;
     float g = d->guard;
     DWORD and_ = 0xFFFF;
     struct texout to[2];
@@ -313,24 +293,22 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
     DWORD posf = s->fvf & D3DFVF_POSITION_MASK;
     int nw = nb > 1 && posf >= D3DFVF_XYZB1 && posf <= D3DFVF_XYZB5 ? (int)((posf - D3DFVF_XYZB1) / 2 + 1) : 0;
     const float (*pf)[4] = (const float (*)[4])&d->m_pf;
-    int fog = d->rs[D3DRENDERSTATE_FOGENABLE] && d->rs[D3DRENDERSTATE_FOGVERTEXMODE] != D3DFOG_NONE &&
-              d->rs[D3DRENDERSTATE_FOGTABLEMODE] == D3DFOG_NONE;
-    int range_fog = d->rs[D3DRENDERSTATE_RANGEFOGENABLE];
+    int fog = rs[D3DRENDERSTATE_FOGENABLE] && rs[D3DRENDERSTATE_FOGVERTEXMODE] != D3DFOG_NONE &&
+              rs[D3DRENDERSTATE_FOGTABLEMODE] == D3DFOG_NONE;
+    int range_fog = rs[D3DRENDERSTATE_RANGEFOGENABLE];
+    float fog_start = as_float(rs[D3DRENDERSTATE_FOGSTART]), fog_end = as_float(rs[D3DRENDERSTATE_FOGEND]);
+    float fog_dens = as_float(rs[D3DRENDERSTATE_FOGDENSITY]);
     /* material sources */
-    int cv = d->rs[D3DRENDERSTATE_COLORVERTEX];
-    int src_d = cv ? (int)d->rs[D3DRENDERSTATE_DIFFUSEMATERIALSOURCE] : 0;
-    int src_s = cv ? (int)d->rs[D3DRENDERSTATE_SPECULARMATERIALSOURCE] : 0;
-    int src_a = cv ? (int)d->rs[D3DRENDERSTATE_AMBIENTMATERIALSOURCE] : 0;
-    int src_e = cv ? (int)d->rs[D3DRENDERSTATE_EMISSIVEMATERIALSOURCE] : 0;
-    if (d->ver < 7) {
-        /* DirectX 6 and older: lit vertices take the material only */
-        src_d = src_s = src_a = src_e = 0;
-    }
-    int spec_on = d->rs[D3DRENDERSTATE_SPECULARENABLE] && d->mat.power > 0;
-    int local = d->rs[D3DRENDERSTATE_LOCALVIEWER];
-    int norm = d->rs[D3DRENDERSTATE_NORMALIZENORMALS];
+    int cv = rs[D3DRENDERSTATE_COLORVERTEX] && d->ver == 7;        /* before DirectX 7 lit vertices take the material only */
+    int src_d = cv ? (int)rs[D3DRENDERSTATE_DIFFUSEMATERIALSOURCE] : 0;
+    int src_s = cv ? (int)rs[D3DRENDERSTATE_SPECULARMATERIALSOURCE] : 0;
+    int src_a = cv ? (int)rs[D3DRENDERSTATE_AMBIENTMATERIALSOURCE] : 0;
+    int src_e = cv ? (int)rs[D3DRENDERSTATE_EMISSIVEMATERIALSOURCE] : 0;
+    int spec_on = rs[D3DRENDERSTATE_SPECULARENABLE] && d->mat.power > 0;
+    int local = rs[D3DRENDERSTATE_LOCALVIEWER];
+    int norm = rs[D3DRENDERSTATE_NORMALIZENORMALS];
     float amb[4];
-    unpack(d->rs[D3DRENDERSTATE_AMBIENT], amb);
+    unpack(rs[D3DRENDERSTATE_AMBIENT], amb);
     if (d->drv->color_model == D3DCOLOR_MONO)
         mono3(amb);
 
@@ -353,18 +331,18 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
             for (int b = 0; b < nb; b++) {
                 const float (*w)[4] = (const float (*)[4])&d->m_wvn[b];
                 for (int j = 0; j < 3; j++)
-                    pc[j] += bw[b] * (x * w[0][j] + y * w[1][j] + z * w[2][j] + w[3][j]);
+                    pc[j] += bw[b] * ROW(w, x, y, z, j);
             }
             have_pc = 1;
-            cx = pc[0] * pf[0][0] + pc[1] * pf[1][0] + pc[2] * pf[2][0] + pf[3][0];
-            cy = pc[0] * pf[0][1] + pc[1] * pf[1][1] + pc[2] * pf[2][1] + pf[3][1];
-            cz = pc[0] * pf[0][2] + pc[1] * pf[1][2] + pc[2] * pf[2][2] + pf[3][2];
-            cw = pc[0] * pf[0][3] + pc[1] * pf[1][3] + pc[2] * pf[2][3] + pf[3][3];
+            cx = ROW(pf, pc[0], pc[1], pc[2], 0);
+            cy = ROW(pf, pc[0], pc[1], pc[2], 1);
+            cz = ROW(pf, pc[0], pc[1], pc[2], 2);
+            cw = ROW(pf, pc[0], pc[1], pc[2], 3);
         } else {
-            cx = x * m[0][0] + y * m[1][0] + z * m[2][0] + m[3][0];
-            cy = x * m[0][1] + y * m[1][1] + z * m[2][1] + m[3][1];
-            cz = x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2];
-            cw = x * m[0][3] + y * m[1][3] + z * m[2][3] + m[3][3];
+            cx = ROW(m, x, y, z, 0);
+            cy = ROW(m, x, y, z, 1);
+            cz = ROW(m, x, y, z, 2);
+            cw = ROW(m, x, y, z, 3);
         }
         struct tlv *t = &out[i];
         WORD c = 0;
@@ -389,9 +367,9 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
         DWORD vd = s->diffuse ? rd32(s->diffuse + k * s->diffuse_s) : 0xFFFFFFFF;
         DWORD vs = s->specular ? rd32(s->specular + k * s->specular_s) : 0;
         if ((light || fog || tneed) && !have_pc) {
-            pc[0] = x * wv[0][0] + y * wv[1][0] + z * wv[2][0] + wv[3][0];
-            pc[1] = x * wv[0][1] + y * wv[1][1] + z * wv[2][1] + wv[3][1];
-            pc[2] = x * wv[0][2] + y * wv[1][2] + z * wv[2][2] + wv[3][2];
+            pc[0] = ROW(wv, x, y, z, 0);
+            pc[1] = ROW(wv, x, y, z, 1);
+            pc[2] = ROW(wv, x, y, z, 2);
         }
         if ((light || (tneed & 2)) && s->normal) {
             const float *q = (const float *)(s->normal + k * s->normal_s);
@@ -404,13 +382,8 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
                 for (int j = 0; j < 3; j++)
                     nn[j] = q[0] * d->m_nrm[0][j] + q[1] * d->m_nrm[1][j] + q[2] * d->m_nrm[2][j];
             }
-            if (norm || (tneed & 2)) {
-                    float l2 = nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2];
-                    if (l2 > 0) {
-                        float il = 1.0f / sqrtf_(l2);
-                        nn[0] *= il; nn[1] *= il; nn[2] *= il;
-                    }
-            }
+            if (norm || (tneed & 2))
+                to_length(nn, nn, 1);
         }
         if (light) {
             float cd[4], cs[4], md[4], ms[4], ma[4], me[4];
@@ -426,13 +399,8 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
             MSRC(me, src_e, mt->emissive);
             float ad[3] = { 0, 0, 0 }, aa[3] = { 0, 0, 0 }, as[3] = { 0, 0, 0 };
             float view[3] = { 0, 0, -1 };
-            if (local && spec_on) {
-                float l2 = pc[0] * pc[0] + pc[1] * pc[1] + pc[2] * pc[2];
-                if (l2 > 0) {
-                    float il = -1.0f / sqrtf_(l2);
-                    view[0] = pc[0] * il; view[1] = pc[1] * il; view[2] = pc[2] * il;
-                }
-            }
+            if (local && spec_on)
+                to_length(view, pc, -1);
             for (int li = 0; li < d->nactive; li++) {
                 const struct alight *a = &d->alights[li];
                 float L[3], att = 1;
@@ -440,7 +408,7 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
                     L[0] = a->dir[0]; L[1] = a->dir[1]; L[2] = a->dir[2];
                 } else {
                     L[0] = a->pos[0] - pc[0]; L[1] = a->pos[1] - pc[1]; L[2] = a->pos[2] - pc[2];
-                    float d2 = L[0] * L[0] + L[1] * L[1] + L[2] * L[2];
+                    float d2 = dot3(L, L);
                     if (d2 > a->range2)
                         continue;
                     float dist = sqrtf_(d2);
@@ -452,7 +420,7 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
                     att = den > 0 ? 1.0f / den : 1;
                     if (a->type == D3DLIGHT_SPOT) {
                         /* the spot axis points away from the light: a->dir is its negation */
-                        float rho = L[0] * a->dir[0] + L[1] * a->dir[1] + L[2] * a->dir[2];
+                        float rho = dot3(L, a->dir);
                         if (rho <= a->cos_phi)
                             continue;
                         if (rho < a->cos_theta) {
@@ -463,16 +431,16 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
                 }
                 for (int j = 0; j < 3; j++)
                     aa[j] += a->ambient[j] * att;
-                float nl = nn[0] * L[0] + nn[1] * L[1] + nn[2] * L[2];
+                float nl = dot3(nn, L);
                 if (nl <= 0)
                     continue;
                 for (int j = 0; j < 3; j++)
                     ad[j] += a->diffuse[j] * nl * att;
                 if (spec_on) {
                     float h[3] = { L[0] + view[0], L[1] + view[1], L[2] + view[2] };
-                    float hl = h[0] * h[0] + h[1] * h[1] + h[2] * h[2];
+                    float hl = dot3(h, h);
                     if (hl > 0) {
-                        float nh = (nn[0] * h[0] + nn[1] * h[1] + nn[2] * h[2]) / sqrtf_(hl);
+                        float nh = dot3(nn, h) / sqrtf_(hl);
                         if (nh > 0) {
                             float f = powf_(nh, d->mat.power) * att;
                             for (int j = 0; j < 3; j++)
@@ -489,20 +457,14 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
         } else if (!s->specular)
             vs = 0xFF000000;            /* no specular, no fog yet */
         if (fog) {
-            float dist = range_fog ? sqrtf_(pc[0] * pc[0] + pc[1] * pc[1] + pc[2] * pc[2]) : pc[2];
-            vs = (vs & 0xFFFFFF) | (DWORD)f2i(fog_factor(d, dist) * 255.0f) << 24;
+            float dist = range_fog ? sqrtf_(dot3(pc, pc)) : pc[2];
+            vs = (vs & 0xFFFFFF) | (DWORD)f2i(fog_factor(rs[D3DRENDERSTATE_FOGVERTEXMODE], fog_start, fog_end, fog_dens, dist) * 255.0f) << 24;
         }
         t->diffuse = vd;
         t->specular = vs;
-        if (plain_tex || !s->ntex) {
-            const float *t0 = s->ntex > 0 ? (const float *)(s->tex[0] + k * s->tex_s[0]) : NULL;
-            const float *t1 = s->ntex > 1 ? (const float *)(s->tex[1] + k * s->tex_s[1]) : NULL;
-            t->u0 = t0 ? t0[0] : 0;
-            t->v0 = t0 && s->tex_dim[0] > 1 ? t0[1] : 0;
-            t->u1 = t1 ? t1[0] : 0;
-            t->v1 = t1 && s->tex_dim[1] > 1 ? t1[1] : 0;
-        }
-        if (!plain_tex) {
+        if (plain_tex)
+            plain_uv(t, s, k);
+        else {
             texout_vertex(&to[0], s, k, pc, nn, local, &t->u0, &t->v0);
             texout_vertex(&to[1], s, k, pc, nn, local, &t->u1, &t->v1);
         }

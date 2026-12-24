@@ -381,6 +381,10 @@ static int bitmap_of(FT_GlyphSlot s, unsigned idx, int bold, struct w98tt_glyph 
     g->bits = s->bitmap.buffer;
     g->index = (int)idx;
     g->lin_adv = s->linearHoriAdvance + bold * 0x10000;
+    if (!s->outline.n_points) {         /* a space: FreeType gives it one pixel, not set */
+        g->left = g->top = g->w = g->h = 0;
+        return 1;
+    }
     return !bold || thicken(g);
 }
 
@@ -388,9 +392,9 @@ static void outline_of(FT_GlyphSlot s, struct w98tt_outline *o)
 {
     o->n_contours = s->outline.n_contours;
     o->n_points = s->outline.n_points;
-    o->ends = (const short *)s->outline.contours;
-    o->xy = (const long *)s->outline.points;
-    o->tags = (const char *)s->outline.tags;
+    o->ends = (short *)s->outline.contours;
+    o->xy = (long *)s->outline.points;
+    o->tags = (char *)s->outline.tags;
     o->adv = (int)((s->advance.x + 32) >> 6);
 }
 

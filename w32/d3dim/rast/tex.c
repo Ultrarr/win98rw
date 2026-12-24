@@ -10,18 +10,30 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "rast.h"
 
-/* a channel of b bits widened to 8 by repeating its top bits */
-static inline DWORD widen(DWORD v, int b)
+/* a channel of a pixel format: its value (the top 8 bits of a wider one)
+ * looked up as 8 bits, narrow ones widened by repeating their top bits */
+struct channel {
+    int shift;
+    DWORD mask;
+    BYTE wide[256];
+};
+
+static void channel(struct channel *c, DWORD mask, BYTE missing)
 {
-    if (b >= 8)
-        return v >> (b - 8);
-    if (!b)
-        return 0;
-    DWORD r = v << (8 - b);
-    for (int k = b; k < 8; k += b)
-        r |= r >> k;
-    return r & 255;
+    int b = mask_bits(mask), cut = b > 8 ? b - 8 : 0;
+    b -= cut;
+    c->shift = mask_shift(mask) + cut;
+    c->mask = (1u << b) - 1;
+    c->wide[0] = b ? 0 : missing;
+    for (DWORD v = 1; v <= c->mask; v++) {
+        DWORD r = v << (8 - b);
+        for (int k = b; k < 8; k += b)
+            r |= r >> k;
+        c->wide[v] = (BYTE)r;
+    }
 }
+
+static inline DWORD chan8(const struct channel *c, DWORD v) { return c->wide[(v >> c->shift) & c->mask]; }
 
 void tex_drop(struct swtex *t)
 {
@@ -58,9 +70,7 @@ static void level_geometry(struct swlevel *v, int w, int h)
     v->h = h;
     v->wmask = (w & (w - 1)) ? 0 : w - 1;
     v->hmask = (h & (h - 1)) ? 0 : h - 1;
-    v->lw = -1;
-    if (!(w & (w - 1)) && !(h & (h - 1)))
-        for (v->lw = 0; (1 << v->lw) < w; v->lw++) ;
+    v->lw = (w & (w - 1)) || (h & (h - 1)) ? -1 : mask_shift((DWORD)w);
 }
 
 /* Convert one level using the top level's colour key. Return zero for
@@ -105,19 +115,25 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
             am = f->dwAlphaBitDepth >= 32 ? 0xffffffff : (1u << f->dwAlphaBitDepth) - 1;
         rm = gm = bm = 0;
     }
-    int lum = (f->dwFlags & DDPF_LUMINANCE) != 0;
-    int rs = mask_shift(rm), gs = mask_shift(gm), bs = mask_shift(bm), as = mask_shift(am);
-    int rb = mask_bits(rm), gb = mask_bits(gm), bb = mask_bits(bm), ab = mask_bits(am);
+    if (f->dwFlags & DDPF_LUMINANCE)
+        gm = bm = rm;
     int is565 = bpp == 2 && rm == 0xF800 && gm == 0x7E0 && bm == 0x1F && !am;
+    int is8888 = bpp == 4 && rm == 0xFF0000 && gm == 0xFF00 && bm == 0xFF && (!am || am == 0xFF000000);
+    struct channel r, gr, b, a;
+    if (!is8888) {
+        channel(&r, rm, 0);
+        channel(&gr, gm, 0);
+        channel(&b, bm, 0);
+        channel(&a, am, 255);
+    }
     for (int y = 0; y < h; y++) {
         const BYTE *p = src + y * g->lPitch;
         if (is565 && !keyed) {
             const WORD *q = (const WORD *)p;
             for (int x = 0; x < w; x++) {
                 DWORD v = q[x];
-                DWORD r = (v >> 11) << 3 | (v >> 13), gg = ((v >> 5) & 63) << 2 | ((v >> 9) & 3),
-                      b = (v & 31) << 3 | ((v >> 2) & 7);
-                *o++ = 0xFF000000 | r << 16 | gg << 8 | b;
+                *o++ = 0xFF000000 | (v >> 11) << 19 | (v >> 13) << 16 | (v & 0x7E0) << 5 | (v & 0x600) >> 1 |
+                       (v & 31) << 3 | ((v >> 2) & 7);
             }
             continue;
         }
@@ -133,15 +149,8 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
                 *o++ = 0;
                 continue;
             }
-            DWORD r, gg, b, a = am ? widen((v & am) >> as, ab) : 255;
-            if (lum) {
-                r = gg = b = widen((v & rm) >> rs, rb);
-            } else {
-                r = widen((v & rm) >> rs, rb);
-                gg = widen((v & gm) >> gs, gb);
-                b = widen((v & bm) >> bs, bb);
-            }
-            DWORD c = a << 24 | r << 16 | gg << 8 | b;
+            DWORD c = is8888 ? am ? v : v | 0xFF000000
+                             : chan8(&a, v) << 24 | chan8(&r, v) << 16 | chan8(&gr, v) << 8 | chan8(&b, v);
             *o++ = c ? c : 0x100;
         }
     }
@@ -311,18 +320,8 @@ void tex_sample(const struct swlevel *t, const DWORD *tss, int keyed, int lin, i
         /* bilinear: the four texels around the sample point */
         int uu = u - 0x8000, vv = v - 0x8000;
         int x = uu >> 16, y = vv >> 16;
-        int fx = (uu >> 8) & 255, fy = (vv >> 8) & 255;
-        DWORD c00 = texel(t, tss, x, y), c10 = texel(t, tss, x + 1, y);
-        DWORD c01 = texel(t, tss, x, y + 1), c11 = texel(t, tss, x + 1, y + 1);
-        /* two channels at a time: 0x00RR00BB and 0x00AA00GG */
-        DWORD rb0 = c00 & 0xFF00FF, rb1 = c10 & 0xFF00FF, rb2 = c01 & 0xFF00FF, rb3 = c11 & 0xFF00FF;
-        DWORD ag0 = (c00 >> 8) & 0xFF00FF, ag1 = (c10 >> 8) & 0xFF00FF, ag2 = (c01 >> 8) & 0xFF00FF,
-              ag3 = (c11 >> 8) & 0xFF00FF;
-        DWORD ifx = 256 - (DWORD)fx, ify = 256 - (DWORD)fy;
-        DWORD rbt = ((rb0 * ifx + rb1 * (DWORD)fx) >> 8) & 0xFF00FF, rbb = ((rb2 * ifx + rb3 * (DWORD)fx) >> 8) & 0xFF00FF;
-        DWORD agt = ((ag0 * ifx + ag1 * (DWORD)fx) >> 8) & 0xFF00FF, agb = ((ag2 * ifx + ag3 * (DWORD)fx) >> 8) & 0xFF00FF;
-        DWORD rb = ((rbt * ify + rbb * (DWORD)fy) >> 8) & 0xFF00FF, ag = ((agt * ify + agb * (DWORD)fy) >> 8) & 0xFF00FF;
-        c = rb | ag << 8;
+        c = lerp4(texel(t, tss, x, y), texel(t, tss, x + 1, y), texel(t, tss, x, y + 1), texel(t, tss, x + 1, y + 1),
+                  (DWORD)(uu >> 8) & 255, (DWORD)(vv >> 8) & 255);
         /* keyed texels: point sampled, so the key still cuts sharp edges */
         if (keyed && !texel(t, tss, u >> 16, v >> 16))
             c = 0;

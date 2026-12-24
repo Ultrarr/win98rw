@@ -191,7 +191,29 @@ static void t_driver_brushes(void)
             note("line to %d,%d: a half is %x on the screen, %x in memory", (int)ends[k].x, (int)ends[k].y, (unsigned)at[0],
                  (unsigned)at[1]);
     }
+    /* Whoever draws, a line has the pen's colour from its first point on,
+     * also when it leaves the screen: MGA.DRV's pens are not the engine's. */
+    static const POINT away[] = { { 5, 1 }, { 1, 5 }, { 1, 1 }, { 7, 5 }, { 5, 7 }, { 5, -20 }, { -20, 5 } };
+    static const COLORREF inks[] = { RGB(255, 0, 0), RGB(0, 0, 128), RGB(255, 255, 0), RGB(0, 0, 0) };
+    int wrong = 0;
+    for (int k = 0; k < 7 * 4; k++) {
+        const POINT *to = &away[k % 7];
+        HDC on[2] = { own, mem[1] };
+        COLORREF at[2];
+        for (int i = 0; i < 2; i++) {
+            HGDIOBJ old = SelectObject(on[i], CreatePen(PS_SOLID, 1, inks[k / 7]));
+            PatBlt(on[i], 0, 0, 8, 8, WHITENESS);
+            MoveToEx(on[i], 5, 5, NULL);
+            LineTo(on[i], to->x, to->y);
+            at[i] = GetPixel(on[i], 5, 5);
+            DeleteObject(SelectObject(on[i], old));
+        }
+        if (at[0] != at[1] && !wrong++)
+            note("line 5,5 to %d,%d in %x: starts with %x on the screen, %x in memory", (int)to->x, (int)to->y,
+                 (unsigned)inks[k / 7], (unsigned)at[0], (unsigned)at[1]);
+    }
     ReleaseDC(NULL, own);
+    CHECK(!wrong, "%d of 28 lines on the driver's screen start wrong", wrong);
     if (engine)
         note("the chip draws lines: %d of 40 pictures differ from memory", bad);
     else

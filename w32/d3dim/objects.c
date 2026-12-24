@@ -117,19 +117,13 @@ static HRESULT WINAPI m_GetHandle(void *This, void *dev, D3DMATERIALHANDLE *h)
 static HRESULT WINAPI m1_Reserve(IDirect3DMaterial *This) { return D3D_OK; }
 static HRESULT WINAPI m1_Unreserve(IDirect3DMaterial *This) { return D3D_OK; }
 
+#define MAT_COMMON .QueryInterface = (void *)m_QueryInterface, .AddRef = (void *)m_AddRef, .Release = (void *)m_Release, \
+    .SetMaterial = (void *)m_SetMaterial, .GetMaterial = (void *)m_GetMaterial, .GetHandle = (void *)m_GetHandle
 const IDirect3DMaterialVtbl mat1_vt = {
-    .QueryInterface = (void *)m_QueryInterface, .AddRef = (void *)m_AddRef, .Release = (void *)m_Release,
-    .Initialize = m1_Initialize, .SetMaterial = (void *)m_SetMaterial, .GetMaterial = (void *)m_GetMaterial,
-    .GetHandle = (void *)m_GetHandle, .Reserve = m1_Reserve, .Unreserve = m1_Unreserve,
+    MAT_COMMON, .Initialize = m1_Initialize, .Reserve = m1_Reserve, .Unreserve = m1_Unreserve,
 };
-const IDirect3DMaterial2Vtbl mat2_vt = {
-    .QueryInterface = (void *)m_QueryInterface, .AddRef = (void *)m_AddRef, .Release = (void *)m_Release,
-    .SetMaterial = (void *)m_SetMaterial, .GetMaterial = (void *)m_GetMaterial, .GetHandle = (void *)m_GetHandle,
-};
-const IDirect3DMaterial3Vtbl mat3_vt = {
-    .QueryInterface = (void *)m_QueryInterface, .AddRef = (void *)m_AddRef, .Release = (void *)m_Release,
-    .SetMaterial = (void *)m_SetMaterial, .GetMaterial = (void *)m_GetMaterial, .GetHandle = (void *)m_GetHandle,
-};
+const IDirect3DMaterial2Vtbl mat2_vt = { MAT_COMMON };
+const IDirect3DMaterial3Vtbl mat3_vt = { MAT_COMMON };
 
 /* -------------------------------------------------------------- lights */
 
@@ -238,15 +232,8 @@ HRESULT vp_create(struct d3d *d3d, int ver, void **out)
  * target; the clip volume is applied by the geometry (vp_scale) */
 void vp_to7(struct viewport *v, D3DVIEWPORT7 *o)
 {
-    if (v->v2) {
-        o->dwX = v->vp2.dwX; o->dwY = v->vp2.dwY;
-        o->dwWidth = v->vp2.dwWidth; o->dwHeight = v->vp2.dwHeight;
-        o->dvMinZ = v->vp2.dvMinZ; o->dvMaxZ = v->vp2.dvMaxZ;
-    } else {
-        o->dwX = v->v1.dwX; o->dwY = v->v1.dwY;
-        o->dwWidth = v->v1.dwWidth; o->dwHeight = v->v1.dwHeight;
-        o->dvMinZ = v->v1.dvMinZ; o->dvMaxZ = v->v1.dvMaxZ;
-    }
+    const D3DVIEWPORT *p = &v->v1;      /* a D3DVIEWPORT2 has these at the same places */
+    *o = (D3DVIEWPORT7){ p->dwX, p->dwY, p->dwWidth, p->dwHeight, p->dvMinZ, p->dvMaxZ };
 }
 
 static HRESULT WINAPI v_QueryInterface(void *This, REFIID riid, void **out)
@@ -290,6 +277,21 @@ static void vp_changed(struct viewport *v)
         dev_viewport_changed(v->dev, v);
 }
 
+static HRESULT set_viewport(struct viewport *v, const void *d, int v2)
+{
+    _Static_assert(sizeof v->v1 == sizeof v->vp2 && offsetof(D3DVIEWPORT, dvMinZ) == offsetof(D3DVIEWPORT2, dvMinZ),
+                   "the two viewport structures");
+    if (!d || *(const DWORD *)d != sizeof v->v1)
+        return DDERR_INVALIDPARAMS;
+    if (!v->dev)
+        return D3DERR_VIEWPORTHASNODEVICE;
+    memcpy(&v->v1, d, sizeof v->v1);
+    v->set = 1;
+    v->v2 = v2;
+    vp_changed(v);
+    return D3D_OK;
+}
+
 static HRESULT WINAPI v_GetViewport(void *This, D3DVIEWPORT *d)
 {
     struct viewport *v = VP(This);
@@ -297,36 +299,20 @@ static HRESULT WINAPI v_GetViewport(void *This, D3DVIEWPORT *d)
         return DDERR_INVALIDPARAMS;
     if (!v->set)
         return D3DERR_VIEWPORTDATANOTSET;
+    D3DVIEWPORT o = v->v1;
     if (v->v2) {
         /* the D3DVIEWPORT that does the same mapping */
-        D3DVIEWPORT o;
-        memset(&o, 0, sizeof o);
-        o.dwSize = sizeof o;
-        o.dwX = v->vp2.dwX; o.dwY = v->vp2.dwY; o.dwWidth = v->vp2.dwWidth; o.dwHeight = v->vp2.dwHeight;
-        o.dvScaleX = v->vp2.dvClipWidth ? (float)v->vp2.dwWidth / v->vp2.dvClipWidth : 1;
-        o.dvScaleY = v->vp2.dvClipHeight ? (float)v->vp2.dwHeight / v->vp2.dvClipHeight : 1;
-        o.dvMaxX = v->vp2.dvClipX + v->vp2.dvClipWidth;
-        o.dvMaxY = v->vp2.dvClipY;
-        o.dvMinZ = v->vp2.dvMinZ; o.dvMaxZ = v->vp2.dvMaxZ;
-        *d = o;
-    } else
-        *d = v->v1;
+        const D3DVIEWPORT2 *p = &v->vp2;
+        o.dvScaleX = p->dvClipWidth ? (float)p->dwWidth / p->dvClipWidth : 1;
+        o.dvScaleY = p->dvClipHeight ? (float)p->dwHeight / p->dvClipHeight : 1;
+        o.dvMaxX = p->dvClipX + p->dvClipWidth;
+        o.dvMaxY = p->dvClipY;
+    }
+    *d = o;
     return D3D_OK;
 }
 
-static HRESULT WINAPI v_SetViewport(void *This, D3DVIEWPORT *d)
-{
-    struct viewport *v = VP(This);
-    if (!d || d->dwSize != sizeof *d)
-        return DDERR_INVALIDPARAMS;
-    if (!v->dev)
-        return D3DERR_VIEWPORTHASNODEVICE;
-    v->v1 = *d;
-    v->set = 1;
-    v->v2 = 0;
-    vp_changed(v);
-    return D3D_OK;
-}
+static HRESULT WINAPI v_SetViewport(void *This, D3DVIEWPORT *d) { return set_viewport(VP(This), d, 0); }
 
 static HRESULT WINAPI v_GetViewport2(void *This, D3DVIEWPORT2 *d)
 {
@@ -335,35 +321,19 @@ static HRESULT WINAPI v_GetViewport2(void *This, D3DVIEWPORT2 *d)
         return DDERR_INVALIDPARAMS;
     if (!v->set)
         return D3DERR_VIEWPORTDATANOTSET;
+    D3DVIEWPORT2 o = v->vp2;
     if (!v->v2) {
-        D3DVIEWPORT2 o;
-        memset(&o, 0, sizeof o);
-        o.dwSize = sizeof o;
-        o.dwX = v->v1.dwX; o.dwY = v->v1.dwY; o.dwWidth = v->v1.dwWidth; o.dwHeight = v->v1.dwHeight;
-        o.dvClipWidth = v->v1.dvScaleX ? v->v1.dwWidth / v->v1.dvScaleX : 2;
-        o.dvClipHeight = v->v1.dvScaleY ? v->v1.dwHeight / v->v1.dvScaleY : 2;
+        const D3DVIEWPORT *p = &v->v1;
+        o.dvClipWidth = p->dvScaleX ? p->dwWidth / p->dvScaleX : 2;
+        o.dvClipHeight = p->dvScaleY ? p->dwHeight / p->dvScaleY : 2;
         o.dvClipX = -o.dvClipWidth / 2;
         o.dvClipY = o.dvClipHeight / 2;
-        o.dvMinZ = v->v1.dvMinZ; o.dvMaxZ = v->v1.dvMaxZ;
-        *d = o;
-    } else
-        *d = v->vp2;
+    }
+    *d = o;
     return D3D_OK;
 }
 
-static HRESULT WINAPI v_SetViewport2(void *This, D3DVIEWPORT2 *d)
-{
-    struct viewport *v = VP(This);
-    if (!d || d->dwSize != sizeof *d)
-        return DDERR_INVALIDPARAMS;
-    if (!v->dev)
-        return D3DERR_VIEWPORTHASNODEVICE;
-    v->vp2 = *d;
-    v->set = 1;
-    v->v2 = 1;
-    vp_changed(v);
-    return D3D_OK;
-}
+static HRESULT WINAPI v_SetViewport2(void *This, D3DVIEWPORT2 *d) { return set_viewport(VP(This), d, 1); }
 
 /* transform vertices with the device's matrices and this viewport; the
  * input is D3DVERTEX/D3DLVERTEX-like (position first), the output
@@ -377,7 +347,6 @@ static HRESULT WINAPI v_TransformVertices(void *This, DWORD n, D3DTRANSFORMDATA 
     if (!d)
         return D3DERR_VIEWPORTHASNODEVICE;
     struct viewport *old = d->cur_vp;
-    d->cur_vp = v;
     dev_viewport_changed(d, v);
     geom_update(d);
     DWORD and_ = ~0u, or_ = 0;
@@ -652,9 +621,8 @@ static HRESULT WINAPI vb_Lock(void *This, DWORD flags, void **data, DWORD *size)
 static HRESULT WINAPI vb_Unlock(void *This)
 {
     struct vbuf *b = vb_from(This);
-    if (!b->locked)
-        return D3D_OK;                  /* not locked: nothing to do (our choice) */
-    b->locked--;
+    if (b->locked)                      /* not locked: nothing to do (our choice) */
+        b->locked--;
     return D3D_OK;
 }
 
@@ -665,11 +633,8 @@ static void tlv_store(BYTE *o, DWORD fvf, const struct tlv *t)
     o += 16;
     if (fvf & D3DFVF_DIFFUSE) { memcpy(o, &t->diffuse, 4); o += 4; }
     if (fvf & D3DFVF_SPECULAR) { memcpy(o, &t->specular, 4); o += 4; }
-    int nt = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
-    for (int i = 0; i < nt; i++) {
-        int dim = 2;
-        DWORD f = (fvf >> (16 + i * 2)) & 3;
-        dim = f == D3DFVF_TEXTUREFORMAT1 ? 1 : f == D3DFVF_TEXTUREFORMAT3 ? 3 : f == D3DFVF_TEXTUREFORMAT4 ? 4 : 2;
+    for (int i = 0; i < fvf_tex_count(fvf); i++) {
+        int dim = fvf_tex_dim(fvf, i);
         float c[4] = { i == 0 ? t->u0 : i == 1 ? t->u1 : 0, i == 0 ? t->v0 : i == 1 ? t->v1 : 0, 0, 1 };
         memcpy(o, c, (DWORD)dim * 4);
         o += dim * 4;
@@ -733,14 +698,8 @@ static HRESULT WINAPI vb_Optimize(void *This, void *dev, DWORD flags)
     return D3D_OK;
 }
 
-const IDirect3DVertexBuffer7Vtbl vb7_vt = {
-    .QueryInterface = (void *)vb_QueryInterface, .AddRef = (void *)vb_AddRef, .Release = (void *)vb_Release,
-    .Lock = (void *)vb_Lock, .Unlock = (void *)vb_Unlock, .ProcessVertices = (void *)vb_ProcessVertices,
-    .GetVertexBufferDesc = (void *)vb_GetVertexBufferDesc, .Optimize = (void *)vb_Optimize,
-    .ProcessVerticesStrided = vb_ProcessVerticesStrided,
-};
-const IDirect3DVertexBufferVtbl vb1_vt = {
-    .QueryInterface = (void *)vb_QueryInterface, .AddRef = (void *)vb_AddRef, .Release = (void *)vb_Release,
-    .Lock = (void *)vb_Lock, .Unlock = (void *)vb_Unlock, .ProcessVertices = (void *)vb_ProcessVertices,
-    .GetVertexBufferDesc = (void *)vb_GetVertexBufferDesc, .Optimize = (void *)vb_Optimize,
-};
+#define VB_COMMON .QueryInterface = (void *)vb_QueryInterface, .AddRef = (void *)vb_AddRef, .Release = (void *)vb_Release, \
+    .Lock = (void *)vb_Lock, .Unlock = (void *)vb_Unlock, .ProcessVertices = (void *)vb_ProcessVertices, \
+    .GetVertexBufferDesc = (void *)vb_GetVertexBufferDesc, .Optimize = (void *)vb_Optimize
+const IDirect3DVertexBuffer7Vtbl vb7_vt = { VB_COMMON, .ProcessVerticesStrided = vb_ProcessVerticesStrided };
+const IDirect3DVertexBufferVtbl vb1_vt = { VB_COMMON };

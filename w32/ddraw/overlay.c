@@ -30,8 +30,6 @@
 static int soft;                        /* W98RW_DDOVERLAY=soft */
 static struct surface *shown;           /* the visible overlay (one at a time) */
 
-static struct surface *of(LPDDRAWI_DDRAWSURFACE_LCL l) { return CONTAINING_RECORD(l, struct surface, lcl); }
-
 int ovl_format(const DDPIXELFORMAT *pf)
 {
     if (!(pf->dwFlags & DDPF_FOURCC))
@@ -75,7 +73,7 @@ static void restore(void)
     struct surface *d = surf_primary();
     if (!under.bits)
         return;
-    if (d && d->bits && !surf_is_lost(d) && bytes_pp((int)d->desc.ddpfPixelFormat.dwRGBBitCount) == under.bpp) {
+    if (d && d->bits && !surf_is_lost(d) && pf_bytes(&d->desc.ddpfPixelFormat) == under.bpp) {
         int n = (under.r.right - under.r.left) * under.bpp;
         dd_sync();
         for (int y = under.r.top; y < under.r.bottom; y++)
@@ -110,7 +108,7 @@ static void compose(struct surface *s)
     if (!d || !s->bits || !d->bits)
         return;
     const DDPIXELFORMAT *pf = &d->desc.ddpfPixelFormat;
-    int bpp = bytes_pp((int)pf->dwRGBBitCount);
+    int bpp = pf_bytes(pf);
     if (bpp < 2)
         return;
     int uyvy = s->desc.ddpfPixelFormat.dwFourCC == FOURCC_UYVY;
@@ -123,10 +121,8 @@ static void compose(struct surface *s)
     DWORD key = (f & DDOVER_KEYDESTOVERRIDE) ? s->ovl_fx.dckDestColorkey.dwColorSpaceLowValue
                                               : d->desc.ddckCKDestOverlay.dwColorSpaceLowValue;
     DWORD mask = bpp == 4 ? 0xFFFFFFu : (1u << (8 * bpp)) - 1;
-    RECT c = { dr.left > 0 ? dr.left : 0, dr.top > 0 ? dr.top : 0,
-               dr.right < (LONG)d->desc.dwWidth ? dr.right : (LONG)d->desc.dwWidth,
-               dr.bottom < (LONG)d->desc.dwHeight ? dr.bottom : (LONG)d->desc.dwHeight };
-    if (c.left >= c.right || c.top >= c.bottom)
+    RECT c, screen = { 0, 0, (LONG)d->desc.dwWidth, (LONG)d->desc.dwHeight };
+    if (!rc_and(&c, &dr, &screen))
         return;
     save(d, &c, bpp);
     for (int y = c.top; y < c.bottom; y++) {
@@ -154,7 +150,7 @@ static DWORD PASCAL soft_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
 {
     d->ddRVal = DD_OK;
     if (d->dwFlags & DDOVER_SHOW)
-        compose(of(d->lpDDSrcSurface));
+        compose(of_lcl(d->lpDDSrcSurface));
     else if (d->dwFlags & DDOVER_HIDE)
         restore();
     return DDHAL_DRIVER_HANDLED;
@@ -163,7 +159,7 @@ static DWORD PASCAL soft_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
 static DWORD PASCAL soft_SetOverlayPosition(LPDDHAL_SETOVERLAYPOSITIONDATA d)
 {
     d->ddRVal = DD_OK;
-    compose(of(d->lpDDSrcSurface));
+    compose(of_lcl(d->lpDDSrcSurface));
     return DDHAL_DRIVER_HANDLED;
 }
 
@@ -197,21 +193,23 @@ void ovl_soft_init(void)
 
 /* ------------------------------------------------------ the front end */
 
+void ovl_packet(struct surface *s, DWORD flags, DDHAL_UPDATEOVERLAYDATA *u)
+{
+    memset(u, 0, sizeof *u);
+    u->lpDD = &dd_gbl;
+    u->lpDDDestSurface = s->ovl_dest ? &s->ovl_dest->lcl : NULL;
+    u->rDest = rectl(&s->lcl.rcOverlayDest);
+    u->lpDDSrcSurface = &s->lcl;
+    u->rSrc = rectl(&s->lcl.rcOverlaySrc);
+    u->dwFlags = flags;
+    u->overlayFX = s->ovl_fx;
+    u->ddRVal = DDERR_UNSUPPORTED;
+}
+
 static HRESULT driver_update(struct surface *s, DWORD flags)
 {
-    struct surface *d = s->ovl_dest;
     DDHAL_UPDATEOVERLAYDATA u;
-    memset(&u, 0, sizeof u);
-    u.lpDD = &dd_gbl;
-    u.lpDDDestSurface = d ? &d->lcl : NULL;
-    u.rDest.left = s->lcl.rcOverlayDest.left; u.rDest.top = s->lcl.rcOverlayDest.top;
-    u.rDest.right = s->lcl.rcOverlayDest.right; u.rDest.bottom = s->lcl.rcOverlayDest.bottom;
-    u.lpDDSrcSurface = &s->lcl;
-    u.rSrc.left = s->lcl.rcOverlaySrc.left; u.rSrc.top = s->lcl.rcOverlaySrc.top;
-    u.rSrc.right = s->lcl.rcOverlaySrc.right; u.rSrc.bottom = s->lcl.rcOverlaySrc.bottom;
-    u.dwFlags = flags;
-    u.overlayFX = s->ovl_fx;
-    u.ddRVal = DDERR_UNSUPPORTED;
+    ovl_packet(s, flags, &u);
     if (!ddrv->surf.UpdateOverlay)
         return DDERR_NOOVERLAYHW;
     ddrv->surf.UpdateOverlay(&u);
@@ -286,10 +284,8 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
         return native_overlays() ? DDERR_INVALIDPARAMS : DDERR_NOCOLORKEY;
     if (!(flags & DDOVER_SHOW) && !s->ovl_on)
         return DD_OK;                   /* new rectangles for a hidden overlay: nothing to show */
-    if (flags & DDOVER_SHOW) {
-        if (shown && shown != s && c->dwMaxVisibleOverlays <= 1)
-            return DDERR_OUTOFCAPS;
-    }
+    if ((flags & DDOVER_SHOW) && shown && shown != s && c->dwMaxVisibleOverlays <= 1)
+        return DDERR_OUTOFCAPS;
     struct surface *old_dest = s->ovl_dest;
     RECT old_src = s->lcl.rcOverlaySrc, old_dst = s->lcl.rcOverlayDest;
     DWORD old_flags = s->ovl_flags;

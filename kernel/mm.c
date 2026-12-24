@@ -494,7 +494,7 @@ int mm_fault(uptr lin, int user)
          * fault is the program's */
         u32 f = frame_take();
         nreserved--;
-        if (fmap_read(v >> 12, lin, P2V(f), user)) {
+        if (fmap_read(v >> 12, lin, P2V(f))) {
             frame_free(f);
             nreserved++;
             return 0;

@@ -46,7 +46,6 @@ void ata_quiesce(void);             /* the background request (if one goes) ends
 void ata_irq_start(void);           /* IRQ 14/15 become the kernel's (kfs_init) */
 void ata_irq_give(u32 ch);          /* Windows 98's port driver takes channel ch (ios.c) */
 extern u32 ata_read_at;
-extern u32 ata_irqs, ata_lost, ata_bg;
 
 /* ATAPI CD-ROM drives (ata.c): those on a channel without disks */
 #define ATAPI_MAX 2
@@ -239,6 +238,12 @@ static inline u32 dent_clus(const struct dirent *d, const struct vol *v)
     return d->lo | (v->type == 32 ? (u32)d->hi << 16 : 0);
 }
 
+static inline void dent_set_clus(struct dirent *d, const struct vol *v, u32 clus)
+{
+    d->lo = (u16)clus;
+    d->hi = v->type == 32 ? (u16)(clus >> 16) : 0;
+}
+
 /* the parts of a path: up to 32 components of 11 bytes (FCB form) */
 #define KFS_DEPTH 32
 struct path {
@@ -257,18 +262,17 @@ struct lname {
 };
 int fat_exact_alias(const u8 *name, const struct lname *ln);
 int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e, struct lname *ln);
-int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
-                     struct dirent *e, struct dpos *pos, int tail);
-int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail);
+/* tail: the 8.3 name gets a numeric tail (a long name's, unless the name itself is free) */
+int fat_create(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+               struct dirent *e, struct dpos *pos, int tail);
+int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail);
 int fat_recase(struct vol *v, const struct dpos *pos, const struct dirent *e, const struct lname *ln);
-int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
-                     int tail);
+int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
+               int tail);
 int fat_put_dirent(struct vol *v, const struct dpos *pos, const struct dirent *e);
 int fat_get_dirent(struct vol *v, const struct dpos *pos, struct dirent *e);
 int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain);
-int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln);
 int fat_rmdir(struct vol *v, u32 dir, const u8 *name);
-int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln);
 #define FAT_NOREAD 0x0FFFFFFE       /* fat_get: the FAT could not be read (fat_is_eoc is true for it) */
 u32 fat_get(struct vol *v, u32 c);
 int fat_set(struct vol *v, u32 c, u32 val);
@@ -279,7 +283,8 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got);  /* up to want c
 int fat_is_eoc(const struct vol *v, u32 c);
 u32 fat_sector(const struct vol *v, u32 clus);
 void fat_stamp(u16 *date, u16 *time);
-u32 fat_stamp_at(u32 ahead, u16 *date, u16 *time);
+u32 dos_now(u32 ahead, u32 *hund);          /* clock.c: date << 16 | time */
+u64 div32(u64 n, u32 d, u32 *rem);
 int fat_wild(const u8 *pat);
 int fat_flush_info(struct vol *v);
 
@@ -297,6 +302,7 @@ int kfs_kio(void *h, u32 pos, void *buf, u32 n, int write);
 void kfs_kclose(void *h);
 void kfs_kdelete(const char *full);
 struct swext { u32 fsec, lba, n; };         /* a run of the swap file: file sector, disk sector, count */
+const struct swext *swext_at(const struct swext *e, u32 n, u32 fsec);  /* the run with file sector fsec (n > 0) */
 int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_vol_ours(u32 vi);
@@ -339,7 +345,6 @@ void fmap_file_changed(void *n);            /* fmap.c: a file pages come from wa
 int bc_busy(void);                          /* bcache.c: inside a call of the cache */
 /* kfs.c for fatfsd.c: the FAT code's nodes on a volume of IFSMgr's */
 void kfs_fsd_again(u32 vi);
-int kfs_fsd_done(u32 vi);                   /* an operation ended: written out if the disk is removable */
 int kfs_fsd_mount(u32 dev, u32 sectors, int removable);    /* the volume's slot in vols[], -1 if not FAT */
 void kfs_fsd_unmount(u32 vi);
 int kfs_node_available(void);                /* before creating a new file */
@@ -349,7 +354,7 @@ void kfs_fsd_put(void *n);
 int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done);
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done);
 int kfs_fsd_trunc(void *n, u32 size);
-void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime, u32 *first);  /* datetime: date << 16 | time */
+void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime);  /* datetime: date << 16 | time */
 int kfs_fsd_set_time(void *n, u32 datetime);
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr);
 int kfs_fsd_commit(void *n);

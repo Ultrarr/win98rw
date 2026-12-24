@@ -82,6 +82,12 @@ void sw_room(unsigned bytes, const struct swtex *keep)
     }
 }
 
+static void all_dirty(void)
+{
+    for (struct swctx *c = contexts; c; c = c->next)
+        c->dirty = 1;
+}
+
 /* IDirect3D7::EvictManagedTextures: drop the copies of managed textures */
 void sw_evict_managed(void)
 {
@@ -91,14 +97,7 @@ void sw_evict_managed(void)
         if (s && s->tex.mem && s->lcl && dd_managed(s->lcl, &prio, &lod))
             tex_drop(&s->tex);
     }
-    for (struct swctx *c = contexts; c; c = c->next)
-        c->dirty = 1;
-}
-
-static void all_dirty(void)
-{
-    for (struct swctx *c = contexts; c; c = c->next)
-        c->dirty = 1;
+    all_dirty();
 }
 
 static DWORD PASCAL sw_CreateSurfaceEx(LPDDHAL_CREATESURFACEEXDATA d)
@@ -112,34 +111,23 @@ static DWORD PASCAL sw_CreateSurfaceEx(LPDDHAL_CREATESURFACEEXDATA d)
         DWORD n = nsurfs ? nsurfs : 64;
         while (n < h)
             n *= 2;
-        struct swsurf **a = mem_alloc(n * sizeof *a);
-        if (!a) {
-            d->ddRVal = DDERR_OUTOFMEMORY;
-            return DDHAL_DRIVER_HANDLED;
-        }
-        memset(a, 0, n * sizeof *a);
-        if (surfs) {
-            memcpy(a, surfs, nsurfs * sizeof *a);
-            mem_free(surfs);
-        }
+        struct swsurf **a = mem_grow(surfs, nsurfs * sizeof *a, n * sizeof *a);
+        if (!a)
+            goto nomem;
         surfs = a;
         nsurfs = n;
     }
     struct swsurf *s = surfs[h - 1];
-    if (!s) {
-        s = mem_alloc(sizeof *s);
-        if (!s) {
-            d->ddRVal = DDERR_OUTOFMEMORY;
-            return DDHAL_DRIVER_HANDLED;
-        }
-        memset(s, 0, sizeof *s);
-        surfs[h - 1] = s;
-    }
+    if (!s && !(s = surfs[h - 1] = mem_alloc(sizeof *s)))
+        goto nomem;
     if (s->lcl != l)
         tex_drop(&s->tex);
     s->lcl = l;
     s->tex.valid = 0;                           /* new pixels (a texture Load) */
     all_dirty();
+    return DDHAL_DRIVER_HANDLED;
+nomem:
+    d->ddRVal = DDERR_OUTOFMEMORY;
     return DDHAL_DRIVER_HANDLED;
 }
 
@@ -159,8 +147,8 @@ static DWORD PASCAL sw_DestroySurface(LPDDHAL_DESTROYSURFACEDATA d)
             c->rt = NULL;
         if (c->zb == l)
             c->zb = NULL;
-        c->dirty = 1;
     }
+    all_dirty();
     return DDHAL_DRIVER_HANDLED;
 }
 
@@ -173,18 +161,18 @@ static DWORD PASCAL sw_ContextCreate(LPD3DHAL_CONTEXTCREATEDATA d)
         d->ddrval = DDERR_OUTOFMEMORY;
         return DDHAL_DRIVER_HANDLED;
     }
-    memset(c, 0, sizeof *c);
     c->rt = d->lpDDSLcl;
     c->zb = d->lpDDSZLcl;
     for (int s = 0; s < STAGES; s++) {
-        c->tss[s][D3DTSS_COLOROP] = s ? D3DTOP_DISABLE : D3DTOP_MODULATE;
-        c->tss[s][D3DTSS_ALPHAOP] = s ? D3DTOP_DISABLE : D3DTOP_SELECTARG1;
-        c->tss[s][D3DTSS_COLORARG1] = c->tss[s][D3DTSS_ALPHAARG1] = D3DTA_TEXTURE;
-        c->tss[s][D3DTSS_COLORARG2] = c->tss[s][D3DTSS_ALPHAARG2] = D3DTA_CURRENT;
-        c->tss[s][D3DTSS_ADDRESSU] = c->tss[s][D3DTSS_ADDRESSV] = D3DTADDRESS_WRAP;
-        c->tss[s][D3DTSS_MAGFILTER] = D3DTFG_POINT;
-        c->tss[s][D3DTSS_MINFILTER] = D3DTFN_POINT;
-        c->tss[s][D3DTSS_TEXCOORDINDEX] = (DWORD)s;
+        DWORD *t = c->tss[s];
+        t[D3DTSS_COLOROP] = s ? D3DTOP_DISABLE : D3DTOP_MODULATE;
+        t[D3DTSS_ALPHAOP] = s ? D3DTOP_DISABLE : D3DTOP_SELECTARG1;
+        t[D3DTSS_COLORARG1] = t[D3DTSS_ALPHAARG1] = D3DTA_TEXTURE;
+        t[D3DTSS_COLORARG2] = t[D3DTSS_ALPHAARG2] = D3DTA_CURRENT;
+        t[D3DTSS_ADDRESSU] = t[D3DTSS_ADDRESSV] = D3DTADDRESS_WRAP;
+        t[D3DTSS_MAGFILTER] = D3DTFG_POINT;
+        t[D3DTSS_MINFILTER] = D3DTFN_POINT;
+        t[D3DTSS_TEXCOORDINDEX] = (DWORD)s;
     }
     c->rs[D3DRENDERSTATE_ZFUNC] = D3DCMP_LESSEQUAL;
     c->rs[D3DRENDERSTATE_CULLMODE] = D3DCULL_CCW;
@@ -200,7 +188,6 @@ static DWORD PASCAL sw_ContextCreate(LPD3DHAL_CONTEXTCREATEDATA d)
     c->rs[D3DRENDERSTATE_STENCILMASK] = c->rs[D3DRENDERSTATE_STENCILWRITEMASK] = 0xFFFFFFFF;
     c->rs[D3DRENDERSTATE_STENCILFAIL] = c->rs[D3DRENDERSTATE_STENCILZFAIL] = c->rs[D3DRENDERSTATE_STENCILPASS] =
         D3DSTENCILOP_KEEP;
-    c->wnear = 0;
     c->wfar = 1;
     c->dirty = 1;
     c->next = contexts;
@@ -288,8 +275,12 @@ static struct pal8 *pal8_of(struct swctx *c, LPDDRAWI_DDRAWSURFACE_LCL l)
     return p;
 }
 
-static int set_target(struct swctx *c, struct target *t, LPDDRAWI_DDRAWSURFACE_LCL l)
+/* the render target's layout; 0 if it is not one we can draw to */
+static int set_target(struct swctx *c, struct target *t)
 {
+    LPDDRAWI_DDRAWSURFACE_LCL l = c->rt;
+    if (!l || dd_lost(l))
+        return 0;
     LPDDRAWI_DDRAWSURFACE_GBL g = l->lpGbl;
     const DDPIXELFORMAT *f = &g->ddpfSurface;
     if (!g->fpVidMem)
@@ -315,8 +306,6 @@ static int set_target(struct swctx *c, struct target *t, LPDDRAWI_DDRAWSURFACE_L
     t->bpp = (int)f->dwRGBBitCount / 8;
     if (t->bpp < 2 || t->bpp > 4)
         return 0;
-    t->w = g->wWidth;
-    t->h = g->wHeight;
     DWORD rm = f->dwRBitMask, gm = f->dwGBitMask, bm = f->dwBBitMask;
     t->r_sh = mask_shift(rm); t->r_bits = mask_bits(rm);
     t->g_sh = mask_shift(gm); t->g_bits = mask_bits(gm);
@@ -330,27 +319,36 @@ static int set_target(struct swctx *c, struct target *t, LPDDRAWI_DDRAWSURFACE_L
     return 1;
 }
 
-/* a depth buffer's layout; 0 if it is not one we can use */
-static int depth_layout(LPDDRAWI_DDRAWSURFACE_LCL z, BYTE **bitsp, LONG *pitch, int *bytes, DWORD *mask, int *nbits,
-                        int *lo, DWORD *smask)
+/* a depth buffer's layout; 0 (and all 0) if it is not one we can use */
+static int set_depth(struct depth *d, LPDDRAWI_DDRAWSURFACE_LCL z)
 {
-    if (!z || !z->lpGbl->fpVidMem)
+    memset(d, 0, sizeof *d);
+    if (!z || dd_lost(z) || !z->lpGbl->fpVidMem)
         return 0;
-    const DDPIXELFORMAT *f = &z->lpGbl->ddpfSurface;
+    LPDDRAWI_DDRAWSURFACE_GBL g = z->lpGbl;
+    const DDPIXELFORMAT *f = &g->ddpfSurface;
     int b = (int)f->dwZBufferBitDepth / 8;
     if (b != 2 && b != 4)
         return 0;
-    DWORD m = f->dwZBitMask;
-    if (!m)
-        m = b == 2 ? 0xFFFF : 0xFFFFFFFF;
-    *smask = (f->dwFlags & DDPF_STENCILBUFFER) ? f->dwStencilBitMask & ~m : 0;
-    *bitsp = (BYTE *)z->lpGbl->fpVidMem;
-    *pitch = z->lpGbl->lPitch;
-    *bytes = b;
-    *mask = m;
-    *nbits = mask_bits(m);
-    *lo = mask_shift(m);
+    DWORD m = f->dwZBitMask ? f->dwZBitMask : b == 2 ? 0xFFFF : 0xFFFFFFFF;
+    d->bits = (BYTE *)g->fpVidMem;
+    d->pitch = g->lPitch;
+    d->w = g->wWidth;
+    d->h = g->wHeight;
+    d->bytes = b;
+    d->mask = m;
+    d->nbits = mask_bits(m);
+    d->lo = mask_shift(m);
+    d->smask = (f->dwFlags & DDPF_STENCILBUFFER) ? f->dwStencilBitMask & ~m : 0;
+    d->slo = mask_shift(d->smask);
     return 1;
+}
+
+/* the converted texture of a handle, NULL if there is none to use */
+static struct swtex *tex_of(const struct swctx *c, DWORD handle)
+{
+    struct swsurf *s = sw_surf(handle);
+    return s && s->lcl && !dd_lost(s->lcl) ? tex_get(s, c->rs[D3DRENDERSTATE_COLORKEYENABLE] != 0) : NULL;
 }
 
 static int validate(struct swctx *c)
@@ -359,53 +357,29 @@ static int validate(struct swctx *c)
         return c->ok;
     c->dirty = 0;
     c->ok = 0;
-    if (!c->rt || dd_lost(c->rt) || !set_target(c, &c->t, c->rt))
+    if (!set_target(c, &c->t))
         return 0;
     const DWORD *rs = c->rs;
 
-    /* depth */
-    c->zbits = NULL;
-    c->zbytes = 0;
-    c->zdepth = c->zlo = 0;
-    c->zmask = 0;
-    int zw = 0, zh = 0;
-    DWORD smask = 0;
-    c->stencil = 0;
-    c->smask = 0;
-    c->slo = 0;
-    if ((rs[D3DRENDERSTATE_ZENABLE] || rs[D3DRENDERSTATE_STENCILENABLE]) && c->zb && !dd_lost(c->zb) &&
-        depth_layout(c->zb, &c->zbits, &c->zpitch, &c->zbytes, &c->zmask, &c->zdepth, &c->zlo, &smask)) {
-        zw = c->zb->lpGbl->wWidth;
-        zh = c->zb->lpGbl->wHeight;
-        if (rs[D3DRENDERSTATE_STENCILENABLE] && smask) {
-            c->stencil = 1;
-            c->smask = smask;
-            c->slo = mask_shift(smask);
-        }
-        if (!rs[D3DRENDERSTATE_ZENABLE] && !c->stencil) {
-            c->zbits = NULL;
-            c->zbytes = 0;
-        }
-    }
-    c->ztest = rs[D3DRENDERSTATE_ZENABLE] != 0;
-    c->zwrite = c->ztest && rs[D3DRENDERSTATE_ZWRITEENABLE] != 0;
-    c->wbuf = rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW && c->zbytes;
+    /* depth and stencil */
+    int zon = rs[D3DRENDERSTATE_ZENABLE] != 0, son = rs[D3DRENDERSTATE_STENCILENABLE] != 0;
+    set_depth(&c->z, zon || son ? c->zb : NULL);
+    c->stencil = son && c->z.smask;
+    if (!zon && !c->stencil)
+        memset(&c->z, 0, sizeof c->z);
+    c->ztest = zon;
+    c->zwrite = zon && rs[D3DRENDERSTATE_ZWRITEENABLE] != 0;
+    c->wbuf = rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW && c->z.bytes;
     c->wscale = c->wfar > c->wnear ? 1.0f / (c->wfar - c->wnear) : 1.0f;
 
     /* where pixels may go: the viewport, the target, the depth buffer */
     RECT tr = { 0, 0, c->t.w, c->t.h };
-    if (c->zbytes) {
-        if (zw < tr.right) tr.right = zw;
-        if (zh < tr.bottom) tr.bottom = zh;
+    if (c->z.bytes) {
+        tr.right = imin(tr.right, c->z.w);
+        tr.bottom = imin(tr.bottom, c->z.h);
     }
-    c->clip = c->vp;
-    if (c->clip.right <= c->clip.left || c->clip.bottom <= c->clip.top)
-        c->clip = tr;
-    if (c->clip.left < tr.left) c->clip.left = tr.left;
-    if (c->clip.top < tr.top) c->clip.top = tr.top;
-    if (c->clip.right > tr.right) c->clip.right = tr.right;
-    if (c->clip.bottom > tr.bottom) c->clip.bottom = tr.bottom;
-    if (c->clip.right <= c->clip.left || c->clip.bottom <= c->clip.top)
+    int no_vp = c->vp.right <= c->vp.left || c->vp.bottom <= c->vp.top;
+    if (!rc_and(&c->clip, no_vp ? &tr : &c->vp, &tr))
         return 0;
 
     /* stages and textures */
@@ -413,7 +387,8 @@ static int validate(struct swctx *c)
     c->nstages = 0;
     while (c->nstages < STAGES && c->tss[c->nstages][D3DTSS_COLOROP] != D3DTOP_DISABLE)
         c->nstages++;
-    c->ntex = 0;
+    for (int st = 0; st < c->nstages; st++)
+        c->uses_tex[st] = stage_uses_tex(c->tss[st]);
     sw_tick++;
     for (int st = 0; st < 2; st++) {
         const DWORD *t = c->tss[st];
@@ -426,16 +401,10 @@ static int validate(struct swctx *c)
         c->base[st] = (int)(t[D3DTSS_MAXMIPLEVEL] < MAXLEV ? t[D3DTSS_MAXMIPLEVEL] : MAXLEV - 1);
         union { DWORD u; float f; } bias = { t[D3DTSS_MIPMAPLODBIAS] };
         c->lodbias[st] = clampf(bias.f, -16, 16);
-        if (st < c->nstages && c->tss[st][D3DTSS_TEXTUREMAP]) {
-            struct swsurf *s = sw_surf(c->tss[st][D3DTSS_TEXTUREMAP]);
-            if (s && s->lcl && !dd_lost(s->lcl))
-                c->tex[st] = tex_get(s, c->ck);
-            if (c->tex[st]) {
-                c->ntex = st + 1;
-                /* MAXMIPLEVEL counts from the full-size level */
-                c->base[st] = c->base[st] > c->tex[st]->skip ? c->base[st] - c->tex[st]->skip : 0;
-            }
-        }
+        if (st < c->nstages)
+            c->tex[st] = tex_of(c, t[D3DTSS_TEXTUREMAP]);
+        if (c->tex[st])                         /* MAXMIPLEVEL counts from the full-size level */
+            c->base[st] = imax(c->base[st] - c->tex[st]->skip, 0);
     }
     c->persp = rs[D3DRENDERSTATE_TEXTUREPERSPECTIVE] != 0;
     c->gouraud = rs[D3DRENDERSTATE_SHADEMODE] != D3DSHADE_FLAT;
@@ -512,51 +481,31 @@ static void fill_rect(BYTE *bits, LONG pitch, int bpp, const RECT *r, DWORD v, D
     }
 }
 
-static int rect_cut(RECT *o, const RECT *r, LONG w, LONG h)
-{
-    o->left = r->left < 0 ? 0 : r->left;
-    o->top = r->top < 0 ? 0 : r->top;
-    o->right = r->right > w ? w : r->right;
-    o->bottom = r->bottom > h ? h : r->bottom;
-    return o->right > o->left && o->bottom > o->top;
-}
-
 static void clear(struct swctx *c, const D3DHAL_DP2CLEAR *cl, int n)
 {
     struct target t;
-    if ((cl->dwFlags & D3DCLEAR_TARGET) && c->rt && !dd_lost(c->rt) && set_target(c, &t, c->rt)) {
-        DWORD v = pack_color(&t, cl->dwFillColor);
-        for (int i = 0; i < n; i++) {
-            RECT r;
-            if (rect_cut(&r, &cl->Rects[i], t.w, t.h))
+    struct depth z;
+    RECT r;
+    if ((cl->dwFlags & D3DCLEAR_TARGET) && set_target(c, &t)) {
+        DWORD f = cl->dwFillColor, v = pack_color(&t, (f >> 16) & 255, (f >> 8) & 255, f & 255);
+        for (int i = 0; i < n; i++)
+            if (rc_and(&r, &cl->Rects[i], &(RECT){ 0, 0, t.w, t.h }))
                 fill_rect(t.bits, t.pitch, t.bpp, &r, v, 0);
-        }
     }
-    BYTE *zb;
-    LONG zp;
-    int zbytes, zn, zlo;
-    DWORD zm;
-    DWORD sm;
-    if ((cl->dwFlags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && c->zb && !dd_lost(c->zb) &&
-        depth_layout(c->zb, &zb, &zp, &zbytes, &zm, &zn, &zlo, &sm)) {
-        float z = cl->dvFillDepth;
-        DWORD z30 = (DWORD)f2i(clampf(z, 0, 1) * 1073741760.0f);    /* just under 2^30 (as a float) */
-        DWORD zv = zn <= 30 ? (z30 >> (30 - zn)) << zlo : (z30 << (zn - 30)) & zm;
-        DWORD v = 0, keep = 0;
-        if (cl->dwFlags & D3DCLEAR_ZBUFFER)
-            v |= zv;
-        else
-            keep |= zm;
-        if (sm && (cl->dwFlags & D3DCLEAR_STENCIL))
-            v |= (cl->dwFillStencil << mask_shift(sm)) & sm;
-        else
-            keep |= sm;
-        keep |= ~(zm | sm) & (zbytes == 2 ? 0xFFFF : 0xFFFFFFFF);
-        for (int i = 0; i < n; i++) {
-            RECT r;
-            if (rect_cut(&r, &cl->Rects[i], c->zb->lpGbl->wWidth, c->zb->lpGbl->wHeight))
-                fill_rect(zb, zp, zbytes, &r, v, keep);
+    if ((cl->dwFlags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && set_depth(&z, c->zb)) {
+        DWORD v = 0, clr = 0;                   /* the new bits and which ones they are */
+        if (cl->dwFlags & D3DCLEAR_ZBUFFER) {
+            v = depth_word(&z, (DWORD)f2i(clampf(cl->dvFillDepth, 0, 1) * 1073741760.0f));  /* just under 2^30 (as a float) */
+            clr = z.mask;
         }
+        if (cl->dwFlags & D3DCLEAR_STENCIL) {
+            v |= (cl->dwFillStencil << z.slo) & z.smask;
+            clr |= z.smask;
+        }
+        DWORD keep = ~clr & (z.bytes == 2 ? 0xFFFF : 0xFFFFFFFF);
+        for (int i = 0; i < n; i++)
+            if (rc_and(&r, &cl->Rects[i], &(RECT){ 0, 0, z.w, z.h }))
+                fill_rect(z.bits, z.pitch, z.bytes, &r, v, keep);
     }
 }
 
@@ -565,11 +514,11 @@ static void clear(struct swctx *c, const D3DHAL_DP2CLEAR *cl, int n)
 struct vfmt {
     const BYTE *base;
     DWORD size, n;
-    int dif, spc, ntex;
-    int tex[8], dim[8];
+    int dif, spc, ntex;                 /* offsets, -1: not there; texture coordinate sets */
+    int tex[8], dim[8];                 /* their offsets and sizes in floats */
 };
 
-static int vfmt_of(struct vfmt *f, DWORD fvf, const void *base, DWORD size, DWORD n)
+static int vfmt_of(struct vfmt *f, DWORD fvf, DWORD size)
 {
     if ((fvf & D3DFVF_POSITION_MASK) != D3DFVF_XYZRHW)
         return 0;
@@ -578,22 +527,16 @@ static int vfmt_of(struct vfmt *f, DWORD fvf, const void *base, DWORD size, DWOR
         o += 4;
     f->dif = (fvf & D3DFVF_DIFFUSE) ? (o += 4) - 4 : -1;
     f->spc = (fvf & D3DFVF_SPECULAR) ? (o += 4) - 4 : -1;
-    f->ntex = (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT);
+    f->ntex = (int)fvf_tex_count(fvf);
     if (f->ntex > 8)
         return 0;
     for (int i = 0; i < f->ntex; i++) {
-        DWORD t = (fvf >> (16 + i * 2)) & 3;
-        int dim = t == D3DFVF_TEXTUREFORMAT1 ? 1 : t == D3DFVF_TEXTUREFORMAT3 ? 3 : t == D3DFVF_TEXTUREFORMAT4 ? 4 : 2;
         f->tex[i] = o;
-        f->dim[i] = dim;
-        o += dim * 4;
+        f->dim[i] = (int)fvf_tex_dim(fvf, i);
+        o += f->dim[i] * 4;
     }
     f->size = size ? size : (DWORD)o;
-    if (f->size < (DWORD)o)
-        return 0;
-    f->base = base;
-    f->n = n;
-    return 1;
+    return f->size >= (DWORD)o;
 }
 
 static inline void vert(const struct swctx *c, const struct vfmt *f, DWORD i, struct rv *o)
@@ -628,6 +571,7 @@ static inline void vert(const struct swctx *c, const struct vfmt *f, DWORD i, st
 
 /* ------------------------------------------------------------- drawing */
 
+/* the flat-shading vertex first */
 static void tri3(struct swctx *c, const struct vfmt *f, DWORD i0, DWORD i1, DWORD i2)
 {
     if (i0 >= f->n || i1 >= f->n || i2 >= f->n)
@@ -664,6 +608,123 @@ static void points(struct swctx *c, const struct vfmt *f, DWORD start, DWORD n)
 
 /* -------------------------------------------------------- DrawPrimitives2 */
 
+/* The commands we know: the bytes that follow one (a fixed part and a part
+ * per item, wPrimitiveCount of them) and, for a primitive, its type and
+ * whether the data begins with a start vertex (BASE) and has indices (IDX). */
+enum { BASE = 1, IDX = 2 };
+static const struct dp2op {
+    BYTE fixed, item, prim, how;
+} dp2ops[] = {
+    [D3DDP2OP_RENDERSTATE] = { 0, sizeof(D3DHAL_DP2RENDERSTATE), 0, 0 },
+    [D3DDP2OP_TEXTURESTAGESTATE] = { 0, sizeof(D3DHAL_DP2TEXTURESTAGESTATE), 0, 0 },
+    [D3DDP2OP_VIEWPORTINFO] = { 0, sizeof(D3DHAL_DP2VIEWPORTINFO), 0, 0 },
+    [D3DDP2OP_WINFO] = { 0, sizeof(D3DHAL_DP2WINFO), 0, 0 },
+    [D3DDP2OP_ZRANGE] = { 0, sizeof(D3DHAL_DP2ZRANGE), 0, 0 },
+    [D3DDP2OP_SETRENDERTARGET] = { 0, sizeof(D3DHAL_DP2SETRENDERTARGET), 0, 0 },
+    [D3DDP2OP_CLEAR] = { offsetof(D3DHAL_DP2CLEAR, Rects), sizeof(RECT), 0, 0 },
+    [D3DDP2OP_TEXBLT] = { 0, sizeof(D3DHAL_DP2TEXBLT), 0, 0 },
+    [D3DDP2OP_SETPRIORITY] = { 0, sizeof(D3DHAL_DP2SETPRIORITY), 0, 0 },
+    [D3DDP2OP_SETTEXLOD] = { 0, sizeof(D3DHAL_DP2SETTEXLOD), 0, 0 },
+    [D3DDP2OP_POINTS] = { 0, sizeof(D3DHAL_DP2POINTS), D3DPT_POINTLIST, 0 },
+    [D3DDP2OP_LINELIST] = { 2, 0, D3DPT_LINELIST, BASE },
+    [D3DDP2OP_LINESTRIP] = { 2, 0, D3DPT_LINESTRIP, BASE },
+    [D3DDP2OP_INDEXEDLINELIST] = { 0, 4, D3DPT_LINELIST, IDX },
+    [D3DDP2OP_INDEXEDLINELIST2] = { 2, 4, D3DPT_LINELIST, BASE | IDX },
+    [D3DDP2OP_INDEXEDLINESTRIP] = { 2 + 2, 2, D3DPT_LINESTRIP, BASE | IDX },
+    [D3DDP2OP_TRIANGLELIST] = { 2, 0, D3DPT_TRIANGLELIST, BASE },
+    [D3DDP2OP_TRIANGLESTRIP] = { 2, 0, D3DPT_TRIANGLESTRIP, BASE },
+    [D3DDP2OP_TRIANGLEFAN] = { 2, 0, D3DPT_TRIANGLEFAN, BASE },
+    [D3DDP2OP_INDEXEDTRIANGLELIST] = { 0, sizeof(D3DHAL_DP2INDEXEDTRIANGLELIST), D3DPT_TRIANGLELIST, IDX },
+    [D3DDP2OP_INDEXEDTRIANGLELIST2] = { 2, 6, D3DPT_TRIANGLELIST, BASE | IDX },
+    [D3DDP2OP_INDEXEDTRIANGLESTRIP] = { 2 + 4, 2, D3DPT_TRIANGLESTRIP, BASE | IDX },
+    [D3DDP2OP_INDEXEDTRIANGLEFAN] = { 2 + 4, 2, D3DPT_TRIANGLEFAN, BASE | IDX },
+};
+
+/* n primitives of a drawing command with the data at q */
+static void primitives(struct swctx *c, const struct vfmt *f, const D3DHAL_DP2COMMAND *cmd, const BYTE *q)
+{
+    const struct dp2op *o = &dp2ops[cmd->bCommand];
+    D3DPRIMITIVETYPE pt = (D3DPRIMITIVETYPE)o->prim;
+    DWORD n = cmd->wPrimitiveCount, base = (o->how & BASE) ? *(const WORD *)q : 0, v[3];
+    const WORD *ix = (o->how & IDX) ? (const WORD *)(q + ((o->how & BASE) ? 2 : 0)) : NULL;
+    int last = c->rs[D3DRENDERSTATE_LASTPIXEL] != 0;
+    if (cmd->bCommand == D3DDP2OP_INDEXEDTRIANGLELIST) {        /* the one with flags after the indices */
+        const D3DHAL_DP2INDEXEDTRIANGLELIST *t = (const D3DHAL_DP2INDEXEDTRIANGLELIST *)q;
+        for (; n; n--, t++)
+            tri3(c, f, t->wV1, t->wV2, t->wV3);
+        return;
+    }
+    switch (pt) {
+    case D3DPT_POINTLIST:
+        for (const D3DHAL_DP2POINTS *s = (const D3DHAL_DP2POINTS *)q; n; n--, s++)
+            points(c, f, s->wVStart, s->wCount);
+        break;
+    case D3DPT_LINELIST: case D3DPT_LINESTRIP:
+        for (DWORD i = 0; i < n; i++) {
+            line_of(pt, ix, i, v);
+            line2(c, f, base + v[0], base + v[1], last && (pt == D3DPT_LINELIST || i == n - 1));
+        }
+        break;
+    default:
+        for (DWORD i = 0; i < n; i++) {
+            tri_of(pt, ix, i, v);
+            tri3(c, f, base + v[0], base + v[1], base + v[2]);
+        }
+        break;
+    }
+}
+
+/* a command that changes states, clears or loads textures: n items at q */
+static void state_op(struct swctx *c, BYTE cmd, const void *q, DWORD n, LPDWORD rstates)
+{
+    c->dirty = 1;
+    switch (cmd) {
+    case D3DDP2OP_RENDERSTATE:
+        for (const D3DHAL_DP2RENDERSTATE *s = q; n; n--, s++) {
+            DWORD r = (DWORD)s->RenderState;
+            if (r < RS_MAX) {
+                c->rs[r] = s->dwState;
+                if (rstates)
+                    rstates[r] = s->dwState;
+            }
+        }
+        break;
+    case D3DDP2OP_TEXTURESTAGESTATE:
+        for (const D3DHAL_DP2TEXTURESTAGESTATE *s = q; n; n--, s++)
+            if (s->wStage < STAGES && s->TSState < TSS_MAX)
+                c->tss[s->wStage][s->TSState] = s->dwValue;
+        break;
+    case D3DDP2OP_VIEWPORTINFO:
+        for (const D3DHAL_DP2VIEWPORTINFO *v = q; n; n--, v++)
+            c->vp = (RECT){ (LONG)v->dwX, (LONG)v->dwY, (LONG)(v->dwX + v->dwWidth), (LONG)(v->dwY + v->dwHeight) };
+        break;
+    case D3DDP2OP_WINFO:
+        for (const D3DHAL_DP2WINFO *w = q; n; n--, w++) {
+            c->wnear = w->dwWNear;
+            c->wfar = w->dwWFar;
+        }
+        break;
+    case D3DDP2OP_SETRENDERTARGET:
+        for (const D3DHAL_DP2SETRENDERTARGET *t = q; n; n--, t++) {
+            struct swsurf *rt = sw_surf(t->hRenderTarget), *zs = sw_surf(t->hZBuffer);
+            c->rt = rt ? rt->lcl : NULL;
+            c->zb = zs ? zs->lcl : NULL;
+        }
+        break;
+    case D3DDP2OP_TEXBLT:
+        /* only the preload form (no destination): convert the texture now */
+        for (const D3DHAL_DP2TEXBLT *b = q; n; n--, b++)
+            if (!b->dwDDDestSurface)
+                tex_of(c, b->dwDDSrcSurface);
+        break;
+    case D3DDP2OP_CLEAR:
+        clear(c, q, (int)n);
+        break;
+    }
+    /* the rest needs nothing: priorities and LODs are read from the
+     * surface when needed, z arrives in 0..1 whatever the range */
+}
+
 static DWORD PASCAL sw_DrawPrimitives2(LPD3DHAL_DRAWPRIMITIVES2DATA d)
 {
     struct swctx *c = (struct swctx *)d->dwhContext;
@@ -671,278 +732,32 @@ static DWORD PASCAL sw_DrawPrimitives2(LPD3DHAL_DRAWPRIMITIVES2DATA d)
     const BYTE *vb = (d->dwFlags & D3DHALDP2_USERMEMVERTICES) ? (const BYTE *)d->lpVertices
                      : d->lpDDVertex ? (const BYTE *)d->lpDDVertex->lpGbl->fpVidMem : NULL;
     struct vfmt f;
-    memset(&f, 0, sizeof f);
-    int have_v = vb && vfmt_of(&f, d->dwVertexType, vb, vsize, 0);
+    int have_v = vb && vfmt_of(&f, d->dwVertexType, vsize);
     if (have_v) {
         /* the vertex range: dwVertexOffset is in bytes before the first one */
         f.base = vb + d->dwVertexOffset;
         f.n = d->dwVertexLength;
     }
-    const BYTE *p = (const BYTE *)d->lpDDCommands->lpGbl->fpVidMem + d->dwCommandOffset;
-    const BYTE *start = p, *end = p + d->dwCommandLength;
-    HRESULT err = DD_OK;
+    const BYTE *start = (const BYTE *)d->lpDDCommands->lpGbl->fpVidMem + d->dwCommandOffset;
+    const BYTE *p = start, *end = p + d->dwCommandLength;
     c->dirty = 1;
-    int last = 1;
+    d->ddrval = DD_OK;
     while (p + sizeof(D3DHAL_DP2COMMAND) <= end) {
         const D3DHAL_DP2COMMAND *cmd = (const D3DHAL_DP2COMMAND *)p;
         const BYTE *q = p + sizeof *cmd;
-        DWORD n = cmd->wPrimitiveCount, len;
-        int draws = cmd->bCommand != D3DDP2OP_RENDERSTATE && cmd->bCommand != D3DDP2OP_TEXTURESTAGESTATE &&
-                    cmd->bCommand != D3DDP2OP_VIEWPORTINFO && cmd->bCommand != D3DDP2OP_WINFO &&
-                    cmd->bCommand != D3DDP2OP_ZRANGE && cmd->bCommand != D3DDP2OP_SETRENDERTARGET &&
-                    cmd->bCommand != D3DDP2OP_CLEAR && cmd->bCommand != D3DDP2OP_TEXBLT &&
-                    cmd->bCommand != D3DDP2OP_SETPRIORITY && cmd->bCommand != D3DDP2OP_SETTEXLOD;
-        int ok = draws && validate(c) && have_v;
-        last = c->rs[D3DRENDERSTATE_LASTPIXEL] != 0;
-        switch (cmd->bCommand) {
-        case D3DDP2OP_RENDERSTATE: {
-            len = n * sizeof(D3DHAL_DP2RENDERSTATE);
-            if (q + len > end)
-                goto bad;
-            const D3DHAL_DP2RENDERSTATE *s = (const D3DHAL_DP2RENDERSTATE *)q;
-            for (DWORD i = 0; i < n; i++) {
-                DWORD r = (DWORD)s[i].RenderState;
-                if (r < RS_MAX) {
-                    c->rs[r] = s[i].dwState;
-                    if (d->lpdwRStates)
-                        d->lpdwRStates[r] = s[i].dwState;
-                }
-            }
-            c->dirty = 1;
+        DWORD op = cmd->bCommand, n = cmd->wPrimitiveCount;
+        const struct dp2op *o = op < sizeof dp2ops / sizeof dp2ops[0] ? &dp2ops[op] : &dp2ops[0];
+        if (!(o->fixed | o->item) || q + o->fixed + n * o->item > end) {
+            d->dwErrorOffset = (DWORD)(p - start);
+            d->ddrval = D3DERR_COMMAND_UNPARSED;
             break;
         }
-        case D3DDP2OP_TEXTURESTAGESTATE: {
-            len = n * sizeof(D3DHAL_DP2TEXTURESTAGESTATE);
-            if (q + len > end)
-                goto bad;
-            const D3DHAL_DP2TEXTURESTAGESTATE *s = (const D3DHAL_DP2TEXTURESTAGESTATE *)q;
-            for (DWORD i = 0; i < n; i++)
-                if (s[i].wStage < STAGES && s[i].TSState < TSS_MAX)
-                    c->tss[s[i].wStage][s[i].TSState] = s[i].dwValue;
-            c->dirty = 1;
-            break;
-        }
-        case D3DDP2OP_VIEWPORTINFO: {
-            len = n * sizeof(D3DHAL_DP2VIEWPORTINFO);
-            if (q + len > end)
-                goto bad;
-            if (n) {
-                const D3DHAL_DP2VIEWPORTINFO *v = (const D3DHAL_DP2VIEWPORTINFO *)q + (n - 1);
-                c->vp.left = (LONG)v->dwX;
-                c->vp.top = (LONG)v->dwY;
-                c->vp.right = (LONG)(v->dwX + v->dwWidth);
-                c->vp.bottom = (LONG)(v->dwY + v->dwHeight);
-            }
-            c->dirty = 1;
-            break;
-        }
-        case D3DDP2OP_WINFO:
-            len = n * sizeof(D3DHAL_DP2WINFO);
-            if (q + len > end)
-                goto bad;
-            if (n) {
-                const D3DHAL_DP2WINFO *w = (const D3DHAL_DP2WINFO *)q + (n - 1);
-                c->wnear = w->dwWNear;
-                c->wfar = w->dwWFar;
-            }
-            c->dirty = 1;
-            break;
-        case D3DDP2OP_TEXBLT: {
-            /* only the preload form (no destination): convert the texture now */
-            len = n * sizeof(D3DHAL_DP2TEXBLT);
-            if (q + len > end)
-                goto bad;
-            for (DWORD i = 0; i < n; i++) {
-                const D3DHAL_DP2TEXBLT *b = (const D3DHAL_DP2TEXBLT *)q + i;
-                struct swsurf *s = b->dwDDDestSurface ? NULL : sw_surf(b->dwDDSrcSurface);
-                if (s && s->lcl && !dd_lost(s->lcl))
-                    tex_get(s, c->rs[D3DRENDERSTATE_COLORKEYENABLE] != 0);
-            }
-            break;
-        }
-        case D3DDP2OP_SETPRIORITY:                  /* read from the surface when needed */
-            len = n * sizeof(D3DHAL_DP2SETPRIORITY);
-            break;
-        case D3DDP2OP_SETTEXLOD:
-            len = n * sizeof(D3DHAL_DP2SETTEXLOD);
-            break;
-        case D3DDP2OP_ZRANGE:
-            len = n * sizeof(D3DHAL_DP2ZRANGE);     /* z arrives in 0..1 already */
-            break;
-        case D3DDP2OP_SETRENDERTARGET: {
-            len = n * sizeof(D3DHAL_DP2SETRENDERTARGET);
-            if (q + len > end)
-                goto bad;
-            if (n) {
-                const D3DHAL_DP2SETRENDERTARGET *t = (const D3DHAL_DP2SETRENDERTARGET *)q + (n - 1);
-                struct swsurf *rt = sw_surf(t->hRenderTarget), *zs = sw_surf(t->hZBuffer);
-                c->rt = rt ? rt->lcl : NULL;
-                c->zb = zs ? zs->lcl : NULL;
-            }
-            c->dirty = 1;
-            break;
-        }
-        case D3DDP2OP_CLEAR:
-            len = offsetof(D3DHAL_DP2CLEAR, Rects) + n * sizeof(RECT);
-            if (q + len > end)
-                goto bad;
-            clear(c, (const D3DHAL_DP2CLEAR *)q, (int)n);
-            break;
-        case D3DDP2OP_POINTS: {
-            len = n * sizeof(D3DHAL_DP2POINTS);
-            if (q + len > end)
-                goto bad;
-            const D3DHAL_DP2POINTS *s = (const D3DHAL_DP2POINTS *)q;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    points(c, &f, s[i].wVStart, s[i].wCount);
-            break;
-        }
-        case D3DDP2OP_LINELIST: {
-            len = sizeof(D3DHAL_DP2LINELIST);
-            if (q + len > end)
-                goto bad;
-            DWORD s = ((const D3DHAL_DP2LINELIST *)q)->wVStart;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    line2(c, &f, s + i * 2, s + i * 2 + 1, last);
-            break;
-        }
-        case D3DDP2OP_LINESTRIP: {
-            len = sizeof(D3DHAL_DP2LINESTRIP);
-            if (q + len > end)
-                goto bad;
-            DWORD s = ((const D3DHAL_DP2LINESTRIP *)q)->wVStart;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    line2(c, &f, s + i, s + i + 1, last && i == n - 1);
-            break;
-        }
-        case D3DDP2OP_INDEXEDLINELIST: {
-            len = n * sizeof(D3DHAL_DP2INDEXEDLINELIST);
-            if (q + len > end)
-                goto bad;
-            const D3DHAL_DP2INDEXEDLINELIST *s = (const D3DHAL_DP2INDEXEDLINELIST *)q;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    line2(c, &f, s[i].wV1, s[i].wV2, last);
-            break;
-        }
-        case D3DDP2OP_INDEXEDLINELIST2: {
-            len = sizeof(D3DHAL_DP2STARTVERTEX) + n * 4;
-            if (q + len > end)
-                goto bad;
-            DWORD b = ((const D3DHAL_DP2STARTVERTEX *)q)->wVStart;
-            const WORD *ix = (const WORD *)(q + sizeof(D3DHAL_DP2STARTVERTEX));
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    line2(c, &f, b + ix[i * 2], b + ix[i * 2 + 1], last);
-            break;
-        }
-        case D3DDP2OP_INDEXEDLINESTRIP: {
-            len = sizeof(D3DHAL_DP2STARTVERTEX) + (n + 1) * 2;
-            if (q + len > end)
-                goto bad;
-            DWORD b = ((const D3DHAL_DP2STARTVERTEX *)q)->wVStart;
-            const WORD *ix = (const WORD *)(q + sizeof(D3DHAL_DP2STARTVERTEX));
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    line2(c, &f, b + ix[i], b + ix[i + 1], last && i == n - 1);
-            break;
-        }
-        case D3DDP2OP_TRIANGLELIST: {
-            len = sizeof(D3DHAL_DP2TRIANGLELIST);
-            if (q + len > end)
-                goto bad;
-            DWORD s = ((const D3DHAL_DP2TRIANGLELIST *)q)->wVStart;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    tri3(c, &f, s + i * 3, s + i * 3 + 1, s + i * 3 + 2);
-            break;
-        }
-        case D3DDP2OP_TRIANGLESTRIP: {
-            len = sizeof(D3DHAL_DP2TRIANGLESTRIP);
-            if (q + len > end)
-                goto bad;
-            DWORD s = ((const D3DHAL_DP2TRIANGLESTRIP *)q)->wVStart;
-            if (ok)
-                for (DWORD i = 0; i < n; i++) {
-                    if (i & 1)
-                        tri3(c, &f, s + i, s + i + 2, s + i + 1);
-                    else
-                        tri3(c, &f, s + i, s + i + 1, s + i + 2);
-                }
-            break;
-        }
-        case D3DDP2OP_TRIANGLEFAN: {
-            len = sizeof(D3DHAL_DP2TRIANGLEFAN);
-            if (q + len > end)
-                goto bad;
-            DWORD s = ((const D3DHAL_DP2TRIANGLEFAN *)q)->wVStart;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    tri3(c, &f, s + i + 1, s + i + 2, s);
-            break;
-        }
-        case D3DDP2OP_INDEXEDTRIANGLELIST: {
-            len = n * sizeof(D3DHAL_DP2INDEXEDTRIANGLELIST);
-            if (q + len > end)
-                goto bad;
-            const D3DHAL_DP2INDEXEDTRIANGLELIST *s = (const D3DHAL_DP2INDEXEDTRIANGLELIST *)q;
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    tri3(c, &f, s[i].wV1, s[i].wV2, s[i].wV3);
-            break;
-        }
-        case D3DDP2OP_INDEXEDTRIANGLELIST2: {
-            len = sizeof(D3DHAL_DP2STARTVERTEX) + n * 6;
-            if (q + len > end)
-                goto bad;
-            DWORD b = ((const D3DHAL_DP2STARTVERTEX *)q)->wVStart;
-            const WORD *ix = (const WORD *)(q + sizeof(D3DHAL_DP2STARTVERTEX));
-            if (ok)
-                for (DWORD i = 0; i < n; i++, ix += 3)
-                    tri3(c, &f, b + ix[0], b + ix[1], b + ix[2]);
-            break;
-        }
-        case D3DDP2OP_INDEXEDTRIANGLESTRIP: {
-            len = sizeof(D3DHAL_DP2STARTVERTEX) + (n + 2) * 2;
-            if (q + len > end)
-                goto bad;
-            DWORD b = ((const D3DHAL_DP2STARTVERTEX *)q)->wVStart;
-            const WORD *ix = (const WORD *)(q + sizeof(D3DHAL_DP2STARTVERTEX));
-            if (ok)
-                for (DWORD i = 0; i < n; i++) {
-                    if (i & 1)
-                        tri3(c, &f, b + ix[i], b + ix[i + 2], b + ix[i + 1]);
-                    else
-                        tri3(c, &f, b + ix[i], b + ix[i + 1], b + ix[i + 2]);
-                }
-            break;
-        }
-        case D3DDP2OP_INDEXEDTRIANGLEFAN: {
-            len = sizeof(D3DHAL_DP2STARTVERTEX) + (n + 2) * 2;
-            if (q + len > end)
-                goto bad;
-            DWORD b = ((const D3DHAL_DP2STARTVERTEX *)q)->wVStart;
-            const WORD *ix = (const WORD *)(q + sizeof(D3DHAL_DP2STARTVERTEX));
-            if (ok)
-                for (DWORD i = 0; i < n; i++)
-                    tri3(c, &f, b + ix[i + 1], b + ix[i + 2], b + ix[0]);
-            break;
-        }
-        default:
-            goto bad;
-        }
-        if (q + len > end)
-            goto bad;
-        p = q + len;
+        if (!o->prim)
+            state_op(c, cmd->bCommand, q, n, d->lpdwRStates);
+        else if (validate(c) && have_v)
+            primitives(c, &f, cmd, q);
+        p = q + o->fixed + n * o->item;
     }
-    d->ddrval = err;
-    return DDHAL_DRIVER_HANDLED;
-bad:
-    d->dwErrorOffset = (DWORD)(p - start);
-    d->ddrval = D3DERR_COMMAND_UNPARSED;
     return DDHAL_DRIVER_HANDLED;
 }
 

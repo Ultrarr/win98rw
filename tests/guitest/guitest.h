@@ -73,6 +73,9 @@ void test_tabsizes(void);
 void test_framectl(void);
 void test_scrolbar(void);
 
+/* combolook.c */
+void test_combolook(void);
+
 /* params.c */
 void test_params(void);
 

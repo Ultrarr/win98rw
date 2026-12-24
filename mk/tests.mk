@@ -484,9 +484,14 @@ $(B)/FRAMECTL.EXE: tests/guitest/framectl.c tests/guitest/guitest.h tests/guites
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DFRAMECTL_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # GUITEST's checks of the parts of scroll bars alone, for Windows 98 too
-$(B)/SCROLBAR.EXE: tests/guitest/scrollbar.c tests/guitest/guitest.h tests/guitest/records.h
+$(B)/SCROLBAR.EXE: tests/guitest/scrollbar.c tests/guitest/guitest.h tests/guitest/records.h tests/guitest/pictures.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSCROLBAR_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's checks of how a combo box looks alone, for Windows 98 too
+$(B)/COMBOLK.EXE: tests/guitest/combolook.c tests/guitest/guitest.h tests/guitest/records.h tests/guitest/pictures.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DCOMBOLOOK_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # GUITEST's checks of the system's settings alone, for Windows 98 too
 $(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/records.h
@@ -1008,11 +1013,11 @@ $(B)/apptest.res.o: tests/apptest.rc
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 
-$(B)/APPTEST.EXE: tests/apptest.c $(B)/apptest.res.o
+$(B)/APPTEST.EXE: tests/apptest.c tests/apptest/filedlg.c tests/apptest/filedlg.h $(B)/apptest.res.o
 	@mkdir -p $(B)
 	$(MINGW) -O2 $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
 		-Wno-cast-function-type -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $^ -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lversion -lwsock32 \
+		-Wl,--disable-dynamicbase -o $@ $(filter-out %.h,$^) -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lversion -lwsock32 \
 		-lwinspool -luser32 -lgdi32
 
 # COMTEST.EXE: COM activation in OLE32, with COMTDLL.DLL as the server

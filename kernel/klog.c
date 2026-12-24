@@ -65,10 +65,8 @@ static u32 last_ms;
 
 static u32 lba_of(u32 fsec)
 {
-    for (u32 i = 0; i < next; i++)
-        if (fsec >= ext[i].fsec && fsec < ext[i].fsec + ext[i].n)
-            return ext[i].lba + (fsec - ext[i].fsec);
-    return 0;
+    const struct swext *e = swext_at(ext, next, fsec);
+    return fsec - e->fsec < e->n ? e->lba + (fsec - e->fsec) : 0;
 }
 
 static void put_sector(u32 fsec, const u8 *data, int panic)

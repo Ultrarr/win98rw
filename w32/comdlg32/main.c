@@ -7,6 +7,7 @@
 #include "cdlg.h"
 
 HINSTANCE cd_inst;
+DWORD cd_tls;
 static DWORD last_error;
 
 void cd_error(DWORD e) { last_error = e; }
@@ -36,7 +37,11 @@ EXPORT HWND WINAPI ReplaceTextA(LPFINDREPLACEA f) { cd_error(CDERR_INITIALIZATIO
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
-    if (why == DLL_PROCESS_ATTACH)
+    if (why == DLL_PROCESS_ATTACH) {
         cd_inst = h;
+        cd_tls = TlsAlloc();
+    } else if (why == DLL_PROCESS_DETACH) {
+        TlsFree(cd_tls);
+    }
     return TRUE;
 }

@@ -128,11 +128,6 @@ EXPORT LPDDRAWI_DDRAWSURFACE_LCL WINAPI W98RW_DDSurfaceLcl(void *iface)
     return s && s->dd ? &s->lcl : NULL;
 }
 
-static struct surface *of_lcl(LPDDRAWI_DDRAWSURFACE_LCL l)
-{
-    return CONTAINING_RECORD(l, struct surface, lcl);
-}
-
 /* A mipmap sublevel can inherit its palette. Stamp the same entries
  * the rasterizer reads, including when the top level is skipped. */
 static struct palette *surface_palette(struct surface *s)
@@ -164,7 +159,7 @@ EXPORT BOOL WINAPI W98RW_DDSurfaceManaged(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *pr
     struct surface *s = of_lcl(l);
     if (s->root)
         s = s->root;                    /* a mipmap sublevel: the top level's settings */
-    if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
+    if (!(s->desc.ddsCaps.dwCaps2 & DD_MANAGED))
         return FALSE;
     *priority = s->priority;
     *lod = s->lod;
@@ -253,9 +248,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
     if (why == DLL_PROCESS_ATTACH) {
         InitializeCriticalSection(&dd_cs);
-        char v[8];
-        DWORD n = GetEnvironmentVariableA("W98RW_DDTRACE", v, sizeof v);
-        dd_trace = n && n < sizeof v && v[0] != '0';
+        char trace = env_switch("W98RW_DDTRACE");
+        dd_trace = trace && trace != '0';
         blt_init();
     } else if (why == DLL_PROCESS_DETACH) {
         /* a program that ends without releasing gets the desktop back */

@@ -177,9 +177,8 @@ static void tex_load(DWORD dh, DWORD sh)
     if (ga->wWidth != gb->wWidth || ga->wHeight != gb->wHeight ||
         ga->ddpfSurface.dwRGBBitCount != gb->ddpfSurface.dwRGBBitCount || !ga->fpVidMem || !gb->fpVidMem)
         return;
-    DWORD row = (ga->wWidth * ga->ddpfSurface.dwRGBBitCount + 7) / 8;
-    for (DWORD y = 0; y < ga->wHeight; y++)
-        memcpy((BYTE *)ga->fpVidMem + y * ga->lPitch, (BYTE *)gb->fpVidMem + y * gb->lPitch, row);
+    tex_copy(ga->wWidth, ga->wHeight, ga->ddpfSurface.dwRGBBitCount, (void *)ga->fpVidMem, ga->lPitch,
+             (void *)gb->fpVidMem, gb->lPitch);
     /* the driver sees new pixels through DDRAW's stamp only after Unlock;
      * a texture load is a copy of ours, so its cache is told directly */
     tex_notify(a);
@@ -194,14 +193,8 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
         return D3DERR_VIEWPORTHASNODEVICE;
     if (dd_lost(d->rt))
         return DDERR_SURFACELOST;
-    if (d->cur_vp != vp) {
-        /* the viewport becomes the current one, with its reference (DeleteViewport drops it) */
-        IDirect3DViewport3_AddRef(&vp->iface);
-        if (d->cur_vp)
-            IDirect3DViewport3_Release(&d->cur_vp->iface);
-        dev_viewport_changed(d, vp);
-        dev_lights_from_viewport(d);
-    }
+    if (d->cur_vp != vp)
+        dev_make_current(d, vp);
     const BYTE *verts = e->mem + e->data.dwVertexOffset;
     DWORD nverts = e->data.dwVertexCount;
     const BYTE *p = e->mem + e->data.dwInstructionOffset, *end = p + e->data.dwInstructionLength;
@@ -221,39 +214,26 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
             for (DWORD i = 0; i < n; i++)
                 process(d, verts, nverts, (const D3DPROCESSVERTICES *)(a + i * sz), &ntl, &st);
             break;
-        case D3DOP_TRIANGLE: {
-            WORD *ix = mem_alloc(n * 6 + 2);
+        case D3DOP_TRIANGLE:
+        case D3DOP_LINE: {
+            const DWORD corners = in->bOpcode == D3DOP_TRIANGLE ? 3 : 2;
+            WORD *ix = mem_alloc(n * corners * 2 + 2);
             if (!ix)
                 break;
             DWORD k = 0;
             for (DWORD i = 0; i < n; i++) {
-                const D3DTRIANGLE *t = (const D3DTRIANGLE *)(a + i * sz);
-                if (t->v1 >= ntl || t->v2 >= ntl || t->v3 >= ntl)
-                    continue;
-                ix[k++] = t->v1; ix[k++] = t->v2; ix[k++] = t->v3;
+                const WORD *v = (const WORD *)(a + i * sz);     /* D3DTRIANGLE and D3DLINE start with the vertices */
+                DWORD j = 0;
+                for (; j < corners && v[j] < ntl; j++)
+                    ix[k + j] = v[j];
+                if (j == corners)
+                    k += corners;
             }
-            if (!clip)
+            if (!clip && corners == 3)
                 memset(d->clipc, 0, ntl * sizeof *d->clipc);
             if (k)
-                hr = pipe_draw_processed(d, D3DPT_TRIANGLELIST, ntl, ix, k);
-            d->stats.dwTrianglesDrawn += k / 3;
-            mem_free(ix);
-            break;
-        }
-        case D3DOP_LINE: {
-            WORD *ix = mem_alloc(n * 4 + 2);
-            if (!ix)
-                break;
-            DWORD k = 0;
-            for (DWORD i = 0; i < n; i++) {
-                const D3DLINE *l = (const D3DLINE *)(a + i * sz);
-                if (l->v1 >= ntl || l->v2 >= ntl)
-                    continue;
-                ix[k++] = l->v1; ix[k++] = l->v2;
-            }
-            if (k)
-                hr = pipe_draw_processed(d, D3DPT_LINELIST, ntl, ix, k);
-            d->stats.dwLinesDrawn += k / 2;
+                hr = pipe_draw_processed(d, corners == 3 ? D3DPT_TRIANGLELIST : D3DPT_LINELIST, ntl, ix, k);
+            *(corners == 3 ? &d->stats.dwTrianglesDrawn : &d->stats.dwLinesDrawn) += k / corners;
             mem_free(ix);
             break;
         }

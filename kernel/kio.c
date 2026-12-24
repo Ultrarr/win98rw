@@ -54,7 +54,6 @@ static u8 quick[3];                 /* a disk's / a CD's last four reads, the la
 #define Q_WRITE 2
 struct kio_run kio_missing;         /* what the probe found missing (n 0: nothing) */
 static struct kio_run failed;       /* the last read into a slot that failed (n 0: none) */
-u32 kio_waits, kio_switches, kio_idle_waits, kio_sync;     /* statistics (kio_report) */
 
 static u32 unit(u32 dev) { return dev >= KIO_CD ? 2048 : 512; }
 static u32 cap(u32 dev) { return dev >= KIO_CD ? 31 : KIO_SLOT_BYTES / 512; }   /* a CD command: 31 */
@@ -253,10 +252,8 @@ static int wait_end(struct regs *r, u32 gen)
     for (;;) {
         if (kio_gen != gen)
             return KIO_AGAIN;
-        if (give_up(r, gen)) {
-            kio_switches++;
+        if (give_up(r, gen))
             return KIO_SWITCHED;
-        }
         if (vtd_ms() - t0 > KIO_WAIT_MS)
             return KIO_GO;          /* the drive is gone: the call finds out */
         /* nobody else can run: as ata.c waits, a moment with the CPU on
@@ -273,7 +270,6 @@ static int wait_end(struct regs *r, u32 gen)
             ata_spin(KIO_SPIN_MS);  /* long: no HLT any more (kfs.h) */
             continue;
         }
-        kio_idle_waits++;
         ata_waiting++;
         __asm__ volatile("sti; hlt; cli" ::: "memory");
         ata_waiting--;
@@ -301,7 +297,6 @@ int kio_wait_write(struct regs *r, int spin)
     u32 gen = kio_gen;
     if (ata_idle())
         return KIO_AGAIN;           /* it ended already */
-    kio_waits++;
     if (spin && quick[Q_WRITE] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
         return KIO_AGAIN;
     return wait_end(r, gen);
@@ -314,10 +309,8 @@ int kio_probe_end(struct regs *r, u32 tries)
     kio_probing = 0;
     if (!kio_missing.n)
         return KIO_GO;
-    if (is_off() || !kio_ctx.kind || tries >= KIO_TRIES) {
-        kio_sync++;
+    if (is_off() || !kio_ctx.kind || tries >= KIO_TRIES)
         return KIO_GO;
-    }
     if (kio_missing.dev < KIO_CD ? kio_missing.dev >= ata_count : kio_missing.dev - KIO_CD >= atapi_count)
         return KIO_GO;              /* a USB disk: read as before */
     if (failed.n && failed.dev == kio_missing.dev && failed.lba == kio_missing.lba) {
@@ -331,7 +324,6 @@ int kio_probe_end(struct regs *r, u32 tries)
         /* else a background write (or another wait's read) goes: its end
          * is waited for, then the probe runs again */
     }
-    kio_waits++;
     wanted = 1;
     wanted_at = vtd_ms_seen();
     /* A drive that answered its last four reads at once (a CF card, an
@@ -358,10 +350,4 @@ void kio_irq_wake(struct regs *r)
     woke = k < 0;                   /* not here: tried again at the next tick */
     if (k <= 0)
         vm_io_wake(r);
-}
-
-void kio_report(void)
-{
-    kprintf("kio: %u waits for the disk, %u let others run, %u idle rounds, %u done the old way\n",
-            kio_waits, kio_switches, kio_idle_waits, kio_sync);
 }

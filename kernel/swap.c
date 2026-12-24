@@ -53,7 +53,6 @@
 
 static u32 want_pages;              /* the size asked for (0: off) */
 static int grow = 1;                /* W98RW_SWAPGROW */
-static u32 st_grown;
 static char path[128] = "C:\\pagefile.swap";
 static int opened, failed, busy;
 static u32 dev, vol;
@@ -62,7 +61,7 @@ static u32 next;                    /* runs */
 static u32 nslots, nfree, hint;
 static u32 *bits;                   /* bit set: slot in use */
 static u8 *bounce;                  /* SWAP_BATCH pages */
-static u32 st_out, st_in, st_writes, st_ms_out, st_ms_in, st_dropped;
+static u32 st_dropped;
 
 static int slot_used(u32 s) { return (bits[s / 32] >> (s % 32)) & 1; }
 
@@ -88,6 +87,8 @@ void swap_init(void)
     want_pages = mb * 256;
     kprintf("swap: %u MiB in %s, made when first needed%s\n", mb, path, grow ? ", grows when short" : "");
 }
+
+static u32 file_drive(void) { return (u32)((path[0] | 0x20) - 'a'); }
 
 int swap_active(void) { return want_pages && !failed; }
 
@@ -116,7 +117,7 @@ static int swap_open(void)
     if (!want_pages || failed)
         return 0;
     failed = 1;                     /* until it works: tried once */
-    u32 drive = (u32)((path[0] | 0x20) - 'a');
+    u32 drive = file_drive();
     if (!kfs_ata_drive(drive)) {
         kprintf("swap: %s is not on an ATA disk of the kernel's: not used\n", path);
         return 0;
@@ -158,19 +159,11 @@ static int swap_open(void)
 /* nsec sectors of the file from file sector fsec */
 static int fio(u32 fsec, u32 nsec, u8 *buf, int write)
 {
-    u32 lo = 0, hi = next;
-    while (hi - lo > 1) {           /* the run that holds fsec */
-        u32 mid = (lo + hi) / 2;
-        if (ext[mid].fsec <= fsec)
-            lo = mid;
-        else
-            hi = mid;
-    }
-    for (u32 i = lo; nsec && i < next; i++) {
-        u32 off = fsec - ext[i].fsec, k = ext[i].n - off;
+    for (const struct swext *e = swext_at(ext, next, fsec); nsec && e < ext + next; e++) {
+        u32 off = fsec - e->fsec, k = e->n - off;
         if (k > nsec)
             k = nsec;
-        if (ata_rw(dev, ext[i].lba + off, k, buf, write))
+        if (ata_rw(dev, e->lba + off, k, buf, write))
             return -1;
         fsec += k;
         nsec -= k;
@@ -262,7 +255,6 @@ static u32 evict_batch(u32 want)
         u32 j = i + 1;
         while (j < n && slot[j] == slot[j - 1] + 1)
             j++;
-        st_writes++;
         if (fio(slot[i] * SLOT_SECS, (j - i) * SLOT_SECS, bounce + i * 4096, 1)) {
             kprintf("swap: writing %s failed: no more paging out\n", path);
             failed = 1;
@@ -279,7 +271,6 @@ static u32 evict_batch(u32 want)
         if (live[i])
             invlpg(lin[i]);
     }
-    st_out += n;
     st_dropped += dropped;
     return n + dropped;
 }
@@ -298,11 +289,9 @@ int swap_make_free(u32 want, int may_open)
     if (!kfs_vol_ours(vol))
         return 0;                   /* a DOS program locked the volume */
     busy = 1;
-    u32 t0 = vtd_ms();
     while (mm_phys_free_frames() < want && !failed)
         if (!evict_batch(SWAP_BATCH))
             break;
-    st_ms_out += vtd_ms() - t0;
     busy = 0;
     return mm_phys_free_frames() >= want;
 }
@@ -342,7 +331,7 @@ static u64 grow_limit(u64 room, u32 have)
 int swap_prepare_part(struct regs *r)
 {
     static u32 parts;
-    u32 drive = (u32)((path[0] | 0x20) - 'a');
+    u32 drive = file_drive();
     if (opened || failed || !want_pages || busy || ata_sync_busy() || !kfs_ata_drive(drive))
         return 0;
     if (parts++ < PARTS) {
@@ -401,7 +390,7 @@ void swap_timer(void)
 u32 swap_limit_pages(int count, int *more)
 {
     static u32 found;               /* 1 + the pages of a file from an earlier start */
-    u32 drive = (u32)((path[0] | 0x20) - 'a'), now = swap_total_pages(), have = nslots;
+    u32 drive = file_drive(), now = swap_total_pages(), have = nslots;
     *more = 0;
     if (!now || failed || busy || ata_sync_busy() || (opened ? !grow || !kfs_vol_ours(vol) : !kfs_ata_drive(drive)))
         return now;
@@ -443,7 +432,7 @@ static int swap_grow(u32 need)
     if (add < GROW_MIN)
         add = GROW_MIN;
     add = (add + 255) & ~255u;
-    u32 drive = (u32)((path[0] | 0x20) - 'a');
+    u32 drive = file_drive();
     u64 limit = grow_limit(kfs_free_bytes(drive), nslots);
     if (nslots + add > limit) {
         if (nslots + (need - have) > limit)
@@ -480,7 +469,6 @@ static int swap_grow(u32 need)
     next = n;
     nfree += pages - nslots;
     nslots = pages;
-    st_grown++;
     kprintf("swap: %s grew to %u MiB in %u pieces, %u ms\n", path, nslots / 256, next, vtd_ms() - t0);
     return mm_commit_frames() >= need;
 }
@@ -515,15 +503,12 @@ int swap_read(u32 slot, u32 frame)
     if (!opened || busy || ata_sync_busy() || slot >= nslots || !slot_used(slot))
         return -1;
     busy = 1;
-    u32 t0 = vtd_ms();
     int k = fio(slot * SLOT_SECS, SLOT_SECS, P2V(frame), 0);
-    st_ms_in += vtd_ms() - t0;
     busy = 0;
     if (k) {
         kprintf("swap: reading slot %u of %s failed\n", slot, path);
         return -1;
     }
-    st_in++;
     return 0;
 }
 
@@ -533,20 +518,13 @@ void swap_probe(u32 slot, u32 pages)
 {
     if (!opened || busy || slot >= nslots || !slot_used(slot))
         return;
-    u32 fsec = slot * SLOT_SECS, nsec = pages * SLOT_SECS, lo = 0, hi = next;
-    while (hi - lo > 1) {
-        u32 mid = (lo + hi) / 2;
-        if (ext[mid].fsec <= fsec)
-            lo = mid;
-        else
-            hi = mid;
-    }
-    for (u32 i = lo; nsec && i < next; i++) {
-        u32 off = fsec - ext[i].fsec, k = ext[i].n - off;
+    u32 fsec = slot * SLOT_SECS, nsec = pages * SLOT_SECS;
+    for (const struct swext *e = swext_at(ext, next, fsec); nsec && e < ext + next; e++) {
+        u32 off = fsec - e->fsec, k = e->n - off;
         if (k > nsec)
             k = nsec;
-        if (!kio_has(dev, ext[i].lba + off, k)) {
-            kio_miss(dev, ext[i].lba + off, k);
+        if (!kio_has(dev, e->lba + off, k)) {
+            kio_miss(dev, e->lba + off, k);
             return;
         }
         fsec += k;
@@ -569,14 +547,4 @@ u32 swap_free_pages(void)
     if (opened)
         return failed ? 0 : nfree;
     return failed ? 0 : want_pages;
-}
-
-/* the log line at shutdown and for tests (the vendor API's 43Fh) */
-void swap_report(void)
-{
-    if (!opened)
-        return;
-    kprintf("swap: %u of %u pages in use (grew %u times), %u out (%u writes, %u ms), %u in (%u ms), %u file pages dropped\n",
-            nslots - nfree, nslots, st_grown, st_out, st_writes, st_ms_out, st_in, st_ms_in, st_dropped);
-    fmap_report();
 }

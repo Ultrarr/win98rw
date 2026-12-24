@@ -53,13 +53,9 @@ DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl)
     else {
         if (nhandles == maxhandles) {
             DWORD m = maxhandles ? maxhandles * 2 : 64;
-            struct handle_slot *n = mem_alloc(m * sizeof *n);
+            struct handle_slot *n = mem_grow(handles, nhandles * sizeof *n, m * sizeof *n);
             if (!n)
                 return 0;
-            if (handles) {
-                memcpy(n, handles, nhandles * sizeof *n);
-                mem_free(handles);
-            }
             handles = n;
             maxhandles = m;
         }
@@ -169,6 +165,29 @@ static HRESULT WINAPI t_GetHandle(void *This, void *dev, D3DTEXTUREHANDLE *h)
 
 static HRESULT WINAPI t_PaletteChanged(void *This, DWORD start, DWORD count) { return D3D_OK; }
 
+int mips_down(IDirectDrawSurface7 **d, IDirectDrawSurface7 **s)
+{
+    DDSCAPS2 mip = { DDSCAPS_MIPMAP | DDSCAPS_TEXTURE, 0, 0, { 0 } };
+    IDirectDrawSurface7 *nd, *ns;
+    if (FAILED(IDirectDrawSurface7_GetAttachedSurface(*d, &mip, &nd)))
+        return 0;
+    if (FAILED(IDirectDrawSurface7_GetAttachedSurface(*s, &mip, &ns))) {
+        IDirectDrawSurface7_Release(nd);
+        return 0;
+    }
+    IDirectDrawSurface7_Release(*d);
+    IDirectDrawSurface7_Release(*s);
+    *d = nd;
+    *s = ns;
+    return 1;
+}
+
+void tex_copy(DWORD w, DWORD h, DWORD bits, void *d, LONG dpitch, const void *s, LONG spitch)
+{
+    for (DWORD y = 0; y < h; y++)
+        memcpy((BYTE *)d + (LONG)y * dpitch, (const BYTE *)s + (LONG)y * spitch, (w * bits + 7) / 8);
+}
+
 /* copy another texture into this one: every mipmap level, the palette and
  * the colour key (DirectX 5 programs load system memory textures into
  * video memory ones this way) */
@@ -179,83 +198,61 @@ static HRESULT WINAPI t_Load(void *This, void *src_iface)
         return DDERR_INVALIDPARAMS;
     if (s == t)
         return D3D_OK;
-    IDirectDrawSurface *d1, *s1;
-    if (FAILED(IUnknown_QueryInterface(t->surf, &IID_IDirectDrawSurface, (void **)&d1)))
+    IDirectDrawSurface7 *d1, *s1;
+    if (FAILED(IUnknown_QueryInterface(t->surf, &IID_IDirectDrawSurface7, (void **)&d1)))
         return DDERR_INVALIDPARAMS;
-    if (FAILED(IUnknown_QueryInterface(s->surf, &IID_IDirectDrawSurface, (void **)&s1))) {
-        IDirectDrawSurface_Release(d1);
+    if (FAILED(IUnknown_QueryInterface(s->surf, &IID_IDirectDrawSurface7, (void **)&s1))) {
+        IDirectDrawSurface7_Release(d1);
         return DDERR_INVALIDPARAMS;
     }
     HRESULT hr = D3D_OK;
     IDirectDrawPalette *pal = NULL;
-    if (SUCCEEDED(IDirectDrawSurface_GetPalette(s1, &pal))) {
+    if (SUCCEEDED(IDirectDrawSurface7_GetPalette(s1, &pal))) {
         IDirectDrawPalette *dp = NULL;
-        if (SUCCEEDED(IDirectDrawSurface_GetPalette(d1, &dp))) {
+        if (SUCCEEDED(IDirectDrawSurface7_GetPalette(d1, &dp))) {
             PALETTEENTRY e[256];
             IDirectDrawPalette_GetEntries(pal, 0, 0, 256, e);
             IDirectDrawPalette_SetEntries(dp, 0, 0, 256, e);
             IDirectDrawPalette_Release(dp);
         } else
-            IDirectDrawSurface_SetPalette(d1, pal);
+            IDirectDrawSurface7_SetPalette(d1, pal);
         IDirectDrawPalette_Release(pal);
     }
     DDCOLORKEY ck;
-    if (SUCCEEDED(IDirectDrawSurface_GetColorKey(s1, DDCKEY_SRCBLT, &ck)))
-        IDirectDrawSurface_SetColorKey(d1, DDCKEY_SRCBLT, &ck);
-    IDirectDrawSurface *dl = d1, *sl = s1;
-    IDirectDrawSurface_AddRef(dl);
-    IDirectDrawSurface_AddRef(sl);
+    if (SUCCEEDED(IDirectDrawSurface7_GetColorKey(s1, DDCKEY_SRCBLT, &ck)))
+        IDirectDrawSurface7_SetColorKey(d1, DDCKEY_SRCBLT, &ck);
     for (;;) {
-        DDSURFACEDESC a, b;
+        DDSURFACEDESC2 a, b;
         a.dwSize = b.dwSize = sizeof a;
-        IDirectDrawSurface_GetSurfaceDesc(dl, &a);
-        IDirectDrawSurface_GetSurfaceDesc(sl, &b);
+        IDirectDrawSurface7_GetSurfaceDesc(d1, &a);
+        IDirectDrawSurface7_GetSurfaceDesc(s1, &b);
         if (a.dwWidth != b.dwWidth || a.dwHeight != b.dwHeight ||
             a.ddpfPixelFormat.dwRGBBitCount != b.ddpfPixelFormat.dwRGBBitCount) {
             hr = DDERR_INVALIDPARAMS;
             break;
         }
-        DDSURFACEDESC la, lb;
+        DDSURFACEDESC2 la, lb;
         la.dwSize = lb.dwSize = sizeof la;
-        if (FAILED(hr = IDirectDrawSurface_Lock(sl, NULL, &lb, DDLOCK_WAIT | DDLOCK_READONLY, NULL)))
+        if (FAILED(hr = IDirectDrawSurface7_Lock(s1, NULL, &lb, DDLOCK_WAIT | DDLOCK_READONLY, NULL)))
             break;
-        if (FAILED(hr = IDirectDrawSurface_Lock(dl, NULL, &la, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL))) {
-            IDirectDrawSurface_Unlock(sl, NULL);
-            break;
-        }
-        DWORD row = (a.dwWidth * a.ddpfPixelFormat.dwRGBBitCount + 7) / 8;
-        for (DWORD y = 0; y < a.dwHeight; y++)
-            memcpy((BYTE *)la.lpSurface + y * la.lPitch, (BYTE *)lb.lpSurface + y * lb.lPitch, row);
-        IDirectDrawSurface_Unlock(dl, NULL);
-        IDirectDrawSurface_Unlock(sl, NULL);
-        DDSCAPS mip = { DDSCAPS_MIPMAP | DDSCAPS_TEXTURE };
-        IDirectDrawSurface *nd, *ns;
-        if (FAILED(IDirectDrawSurface_GetAttachedSurface(dl, &mip, &nd)))
-            break;
-        if (FAILED(IDirectDrawSurface_GetAttachedSurface(sl, &mip, &ns))) {
-            IDirectDrawSurface_Release(nd);
+        if (FAILED(hr = IDirectDrawSurface7_Lock(d1, NULL, &la, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL))) {
+            IDirectDrawSurface7_Unlock(s1, NULL);
             break;
         }
-        IDirectDrawSurface_Release(dl);
-        IDirectDrawSurface_Release(sl);
-        dl = nd;
-        sl = ns;
+        tex_copy(a.dwWidth, a.dwHeight, a.ddpfPixelFormat.dwRGBBitCount, la.lpSurface, la.lPitch, lb.lpSurface, lb.lPitch);
+        IDirectDrawSurface7_Unlock(d1, NULL);
+        IDirectDrawSurface7_Unlock(s1, NULL);
+        if (!mips_down(&d1, &s1))
+            break;
     }
-    IDirectDrawSurface_Release(dl);
-    IDirectDrawSurface_Release(sl);
-    IDirectDrawSurface_Release(d1);
-    IDirectDrawSurface_Release(s1);
+    IDirectDrawSurface7_Release(d1);
+    IDirectDrawSurface7_Release(s1);
     return hr;
 }
 
 static HRESULT WINAPI t1_Unload(IDirect3DTexture *This) { return D3D_OK; }
 
-const IDirect3DTextureVtbl tex1_vt = {
-    .QueryInterface = (void *)t_QueryInterface, .AddRef = (void *)t_AddRef, .Release = (void *)t_Release,
-    .Initialize = t1_Initialize, .GetHandle = (void *)t_GetHandle, .PaletteChanged = (void *)t_PaletteChanged,
-    .Load = (void *)t_Load, .Unload = t1_Unload,
-};
-const IDirect3DTexture2Vtbl tex2_vt = {
-    .QueryInterface = (void *)t_QueryInterface, .AddRef = (void *)t_AddRef, .Release = (void *)t_Release,
-    .GetHandle = (void *)t_GetHandle, .PaletteChanged = (void *)t_PaletteChanged, .Load = (void *)t_Load,
-};
+#define TEX_COMMON .QueryInterface = (void *)t_QueryInterface, .AddRef = (void *)t_AddRef, .Release = (void *)t_Release, \
+    .GetHandle = (void *)t_GetHandle, .PaletteChanged = (void *)t_PaletteChanged, .Load = (void *)t_Load
+const IDirect3DTextureVtbl tex1_vt = { TEX_COMMON, .Initialize = t1_Initialize, .Unload = t1_Unload };
+const IDirect3DTexture2Vtbl tex2_vt = { TEX_COMMON };

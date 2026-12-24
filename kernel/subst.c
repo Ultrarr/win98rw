@@ -32,14 +32,6 @@ static struct subst *subs[26];
 #define EVENTS 16
 static u32 ev[EVENTS], ev_n;
 
-static u32 slen(const char *s)
-{
-    u32 n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
 static void drop(void)                  /* the oldest change */
 {
     ev_n--;
@@ -101,7 +93,7 @@ const char *subst_path(const char *full, char *buf, int *root)
         rest++;
     if (climbs(rest))
         return "?:\\";                  /* not found: the drive's root has nothing above it */
-    u32 n = slen(real), m = slen(rest);
+    u32 n = strlen(real), m = strlen(rest);
     memcpy(buf, real, n);
     if (root)
         *root = !m && n > 2;
@@ -129,7 +121,7 @@ const char *subst_of(u32 d, const char **real)
  * DOS serves its drive. 0, or a DOS error. */
 int subst_make(u32 d, const char *show, const char *real, int dos)
 {
-    u32 n = slen(show), m = slen(real);
+    u32 n = strlen(show), m = strlen(real);
     if (d >= 26 || subs[d] || n >= SUBST_MAX || m >= SUBST_REAL)
         return m >= SUBST_REAL || n >= SUBST_MAX ? E_PNF : E_DRIVE;
     struct subst *s = heap_alloc(sizeof *s, 1);
@@ -186,8 +178,8 @@ void subst_vendor_call(struct regs *r)
             r->eax = 2;
             return;
         }
-        memcpy((void *)p, show, slen(show) + 1);
-        memcpy((void *)(p + SUBST_MAX), real, slen(real) + 1);
+        memcpy((void *)p, show, strlen(show) + 1);
+        memcpy((void *)(p + SUBST_MAX), real, strlen(real) + 1);
         r->eax = 0;
         return;
     }

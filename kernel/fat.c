@@ -19,9 +19,14 @@ u8 kfs_upcase[128];                 /* 80h..FFh of the DOS code page (kfs.c) */
 
 static void wr32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 
-static void walk_forget(void);
+/* the copies of the FAT that are written */
+static u32 fat_copies(const struct vol *v) { return v->mirror ? v->nfats : 1; }
 
-void fat_walk_forget(void) { walk_forget(); }
+/* FAT16/32: entries in a sector */
+static u32 fat_per(const struct vol *v) { return v->type == 16 ? 256 : 128; }
+
+/* directory dir's first cluster (0: the root), 0 for the root of FAT12/16 */
+static u32 dir_first(const struct vol *v, u32 dir) { return dir ? dir : v->rootclus; }
 
 /* tells one disk's volume from another's (the serial number is in it) */
 u32 fat_bootsum(const u8 *sector)
@@ -34,7 +39,7 @@ u32 fat_bootsum(const u8 *sector)
 
 int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
 {
-    walk_forget();
+    fat_walk_forget();
     struct bcb *b = bc_get(dev, start, 0);
     if (!b)
         return -1;
@@ -48,10 +53,8 @@ int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
         fsz = rd32(s + 36);
     int ok = bps == 512 && spc && !(spc & (spc - 1)) && res && nf && nf <= 2 && fsz &&
              tot && tot <= sectors && (s[510] == 0x55 && s[511] == 0xAA);
-    if (!ok) {
-        bc_put(b);
-        return -1;
-    }
+    if (!ok)
+        goto bad;
     memset(v, 0, sizeof *v);
     v->dev = dev;
     v->start = start;
@@ -67,38 +70,29 @@ int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
     v->root = v->fat + nf * fsz;
     v->rootn = rootn;
     v->data = v->root + rootsec;
-    if (v->data >= start + tot) {
-        bc_put(b);
-        return -1;
-    }
+    if (v->data >= start + tot)
+        goto bad;
     v->nclus = (start + tot - v->data) >> v->shift;
     v->bootsum = fat_bootsum(s);
     v->type = v->nclus < 4085 ? 12 : v->nclus < 65525 ? 16 : 32;
     v->mirror = 1;
     v->freec = ~0u;
     v->hint = 2;
-    if (v->type == 32) {
-        if (!f32 || rootn) {
-            bc_put(b);
-            return -1;
-        }
+    if (f32 != (v->type == 32) || (f32 && rootn))
+        goto bad;
+    if (f32) {
         v->rootclus = rd32(s + 44);
         u16 ext = rd16(s + 40);
-        if (ext & 0x80)
-            v->mirror = 0;          /* only the active FAT (bits 0-3) is kept */
-        if (ext & 0x80)
+        if (ext & 0x80) {           /* only the active FAT (bits 0-3) is kept */
+            v->mirror = 0;
             v->fat += (ext & 15) * fsz;
+        }
         u32 fi = rd16(s + 48);
         if (fi && fi != 0xFFFF && fi < res)
             v->fsinfo = start + fi;
         v->serial = s[66] == 0x29 ? rd32(s + 67) : 0;
-    } else {
-        if (f32) {
-            bc_put(b);
-            return -1;
-        }
+    } else
         v->serial = s[38] == 0x29 ? rd32(s + 39) : 0;
-    }
     bc_put(b);
     u32 maxfat = v->type == 12 ? (v->nclus + 2) * 3 / 2 : (v->nclus + 2) * (v->type / 8);
     if (maxfat > fsz * 512)
@@ -116,11 +110,12 @@ int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
         bc_put(i);
     }
     return 0;
+bad:
+    bc_put(b);
+    return -1;
 }
 
 /* ------------------------------------------------------------- the FAT */
-
-static void walk_forget(void);
 
 int fat_is_eoc(const struct vol *v, u32 c)
 {
@@ -139,7 +134,7 @@ static u32 fat_off(const struct vol *v, u32 c)
 
 u32 fat_get(struct vol *v, u32 c)
 {
-    if (c < 2 || c >= v->nclus + 2)
+    if (fat_is_eoc(v, c))
         return 0x0FFFFFFF;
     u32 off = fat_off(v, c), sec = v->fat + off / 512;
     off %= 512;
@@ -254,17 +249,17 @@ static int fat_set1(struct vol *v, u32 i, u32 c, u32 val, u32 *old)
 
 int fat_set(struct vol *v, u32 c, u32 val)
 {
-    if (c < 2 || c >= v->nclus + 2)
+    if (fat_is_eoc(v, c))
         return -1;
     if (val == 0x0FFFFFFF)
         val = v->type == 12 ? 0xFFF : v->type == 16 ? 0xFFFF : 0x0FFFFFFF;
     /* the old value (for the free count) comes from the first copy as it
      * is written, except on FAT12, where entries share bytes */
     u32 old = v->type == 12 ? fat_get(v, c) : 0;
-    walk_forget();
+    fat_walk_forget();
     /* the first copy last: if another one fails, the chain that counts is
      * as it was */
-    for (u32 i = v->mirror ? v->nfats : 1; i-- > 0;)
+    for (u32 i = fat_copies(v); i-- > 0;)
         if (fat_set1(v, i, c, val, i || v->type == 12 ? NULL : &old))
             return -1;
     if (v->freec != ~0u) {
@@ -276,7 +271,7 @@ int fat_set(struct vol *v, u32 c, u32 val)
 }
 
 /* How far fat_free has counted: a call given up for the disk (kio.c) goes
- * on from there. Any change of a FAT starts it again (walk_forget). */
+ * on from there. Any change of a FAT starts it again (fat_walk_forget). */
 static struct { struct vol *v; u32 c, n; } freecnt;
 #define COUNT_AHEAD 63                  /* sectors of the FAT read after a missing one (32 KiB in all) */
 
@@ -424,7 +419,7 @@ static u32 fcur_get(struct vol *v, struct fcur *k, u32 c)
 /* how many entries from c on lie in the sector that holds c's, at most max */
 static u32 fcur_span(const struct vol *v, u32 c, u32 max)
 {
-    u32 per = v->type == 16 ? 256 : 128, n = per - (c & (per - 1));
+    u32 per = fat_per(v), n = per - (c & (per - 1));
     return n < max ? n : max;
 }
 
@@ -453,7 +448,7 @@ static u32 free_from(struct vol *v, struct fcur *k, u32 c, u32 max)
 /* clusters c..c+n-1 become a chain in every copy (the last one its end) */
 static int chain_run(struct vol *v, u32 c, u32 n)
 {
-    for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++) {
+    for (u32 i = 0; i < fat_copies(v); i++) {
         struct fcur k = { NULL, 0, 0, 0 };
         for (u32 j = 0; j < n;) {
             u8 *p = fcur_at(v, &k, i, c + j);
@@ -489,10 +484,10 @@ static int chain_run(struct vol *v, u32 c, u32 n)
  * so: chain_run and fat_set do it, over whatever is there by then. */
 static int chain_on(struct vol *v, u32 prev, u32 c, u32 n)
 {
-    u32 per = v->type == 16 ? 256 : 128, at = prev % per;
+    u32 per = fat_per(v), at = prev % per;
     if (!prev || prev + 1 != c || at + n >= per)
         return 0;
-    for (u32 i = v->mirror ? v->nfats : 1; i-- > 0;) {
+    for (u32 i = fat_copies(v); i-- > 0;) {
         struct bcb *b = fat_copy_sector(v, i, prev / per);
         if (!b)
             return 0;
@@ -545,7 +540,7 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
     }
     n += free_from(v, &k, c + 1, want - 1 < end - c - 1 ? want - 1 : end - c - 1);
     fcur_put(&k);
-    walk_forget();
+    fat_walk_forget();
     if (!chain_on(v, prev, c, n) && (chain_run(v, c, n) || (prev && fat_set(v, prev, c)))) {
         fat_free_chain(v, c);
         return 0;
@@ -563,8 +558,8 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
  * copy, so a long chain costs one cache lookup per FAT sector */
 static int free_chain_fast(struct vol *v, u32 first)
 {
-    u32 nf = v->mirror ? v->nfats : 1, freed = 0;
-    walk_forget();
+    u32 nf = fat_copies(v), freed = 0;
+    fat_walk_forget();
     for (u32 i = nf; i-- > 0;) {
         struct fcur rk = { NULL, 0, 0, 0 }, wk = { NULL, 0, 0, 0 };
         u32 c = first, guard = v->nclus + 1;
@@ -672,7 +667,6 @@ int fat_flush_info(struct vol *v)
 
 /* --------------------------------------------------------- directories */
 
-void fat_stamp(u16 *date, u16 *time);   /* kfs.c: the clock */
 
 /* the k-th cluster of a chain from c; the last walk is remembered */
 static struct { struct vol *v; u32 first, k, c; } walk;
@@ -695,7 +689,7 @@ static u32 chain_nth(struct vol *v, u32 first, u32 k)
     return c;
 }
 
-static void walk_forget(void) { walk.v = NULL; freecnt.v = NULL; }
+void fat_walk_forget(void) { walk.v = NULL; freecnt.v = NULL; }
 
 /* where entry idx of directory dir is: 0, 1 past its end, -1 on error */
 static int dir_pos(struct vol *v, u32 dir, u32 idx, struct dpos *p)
@@ -710,7 +704,7 @@ static int dir_pos(struct vol *v, u32 dir, u32 idx, struct dpos *p)
         p->sec = v->root + idx / 16;
         return 0;
     }
-    u32 first = dir ? dir : v->rootclus, epc = v->spc * 16;
+    u32 first = dir_first(v, dir), epc = v->spc * 16;
     if (idx >= 65536)
         return 1;                   /* a directory has at most 65536 entries */
     u32 c = chain_nth(v, first, idx / epc);
@@ -900,7 +894,7 @@ static int free_run(struct vol *v, u32 dir, u32 n, struct dpos *pos)
             b = NULL;
             if (!dir && v->type != 32)
                 return E_DIRFULL;   /* the root of FAT12/16 is full */
-            u32 first = dir ? dir : v->rootclus, last = first, guard = v->nclus;
+            u32 first = dir_first(v, dir), last = first, guard = v->nclus;
             for (u32 nx; guard-- && !fat_is_eoc(v, nx = fat_get(v, last)); last = nx)
                 ;
             if (fat_get(v, last) == FAT_NOREAD)
@@ -908,7 +902,7 @@ static int free_run(struct vol *v, u32 dir, u32 n, struct dpos *pos)
             u32 c = fat_alloc(v, last);
             if (!c)
                 return E_DIRFULL;
-            walk_forget();
+            fat_walk_forget();
             if (zero_cluster(v, c))
                 return E_GEN;
             continue;               /* entry i is there now */
@@ -942,6 +936,9 @@ static int free_slot(struct vol *v, u32 dir, struct dpos *pos) { return free_run
  * of the 8.3 name. The caller gives the basis of the 8.3 name (its
  * "Basis-Name Generation"); the numeric tail ~n that makes it unique in
  * the directory is added here. */
+
+/* where the characters are in an entry */
+static const u8 lfn_at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
 
 static u8 sum83(const u8 *n)
 {
@@ -996,7 +993,6 @@ int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e,
     if (nm[0] == 0xE5)
         nm[0] = 0x05;               /* the checksum is of the name as on the disk */
     u8 sum = sum83(nm);
-    static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
     u32 len = n * 13;
     for (u32 j = 0; j < n; j++) {
         struct dpos p;
@@ -1011,7 +1007,7 @@ int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e,
                  (!j) == !!(d[0] & 0x40);
         for (u32 i = 0; ok && i < 13; i++) {
             u32 ci = (ord - 1) * 13 + i;
-            u16 ch = (u16)(d[at[i]] | d[at[i] + 1] << 8);
+            u16 ch = rd16(d + lfn_at[i]);
             if (ci < 255)
                 ln->c[ci] = ch;
             if (!ch && ci < len)
@@ -1038,7 +1034,6 @@ static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct
         return k;
     u32 first = p.idx;
     u8 sum = sum83(e->name);
-    static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
     for (u32 j = 0; j < n; j++) {
         u32 ord = n - j;
         u8 d[32];
@@ -1049,8 +1044,8 @@ static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct
         for (u32 i = 0; i < 13; i++) {
             u32 ci = (ord - 1) * 13 + i;
             u16 ch = ci < ln->n ? ln->c[ci] : ci == ln->n ? 0 : 0xFFFF;
-            d[at[i]] = (u8)ch;
-            d[at[i] + 1] = (u8)(ch >> 8);
+            d[lfn_at[i]] = (u8)ch;
+            d[lfn_at[i] + 1] = (u8)(ch >> 8);
         }
         if (dir_pos(v, dir, first + j, &p))
             return E_GEN;
@@ -1067,11 +1062,19 @@ static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct
     return fat_put_dirent(v, pos, e);
 }
 
+/* a new entry's time: now, for all three */
+static void stamp_new(struct dirent *e)
+{
+    fat_stamp(&e->date, &e->time);
+    e->cdate = e->adate = e->date;
+    e->ctime = e->time;
+}
+
 /* ln: a long name (name is then the basis of the 8.3 name), or NULL.
  * tail 0: the caller found the 8.3 name itself free (a long name that
  * differs from it only in case), and it is kept without a numeric tail. */
-int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
-                     struct dirent *e, struct dpos *pos, int tail)
+int fat_create(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+               struct dirent *e, struct dpos *pos, int tail)
 {
     memset(e, 0, sizeof *e);
     memcpy(e->name, name, 11);
@@ -1079,11 +1082,8 @@ int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname 
     if (k)
         return k;
     e->attr = attr;
-    fat_stamp(&e->date, &e->time);
-    e->cdate = e->adate = e->date;
-    e->ctime = e->time;
-    e->lo = (u16)clus;
-    e->hi = v->type == 32 ? (u16)(clus >> 16) : 0;
+    stamp_new(e);
+    dent_set_clus(e, v, clus);
     return ln ? put_long(v, dir, ln, e, pos) : fat_put_dirent(v, pos, e);
 }
 
@@ -1126,12 +1126,8 @@ static int fat_dir_empty(struct vol *v, u32 clus)
     }
 }
 
-int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln)
-{
-    return fat_mkdir_alias(v, dir, name, ln, ln && !fat_exact_alias(name, ln));
-}
-
-int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
+/* tail 0: as fat_create */
+int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
 {
     struct dirent e;
     struct dpos pos;
@@ -1152,20 +1148,16 @@ int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *
     memset(d.name, ' ', 11);
     d.name[0] = '.';
     d.attr = A_DIR;
-    fat_stamp(&d.date, &d.time);
-    d.cdate = d.adate = d.date;
-    d.ctime = d.time;
-    d.lo = (u16)c;
-    d.hi = v->type == 32 ? (u16)(c >> 16) : 0;
+    stamp_new(&d);
+    dent_set_clus(&d, v, c);
     struct dpos p0 = { .clus = c, .idx = 0, .sec = fat_sector(v, c), .off = 0, .lfn = 0 };
     fat_put_dirent(v, &p0, &d);
     d.name[1] = '.';
-    d.lo = (u16)dir;
-    d.hi = v->type == 32 ? (u16)(dir >> 16) : 0;
+    dent_set_clus(&d, v, dir);
     p0.idx = p0.lfn = 1;
     p0.off = 32;
     fat_put_dirent(v, &p0, &d);
-    k = fat_create_alias(v, dir, name, ln, A_DIR, c, &e, &pos, tail);
+    k = fat_create(v, dir, name, ln, A_DIR, c, &e, &pos, tail);
     if (k)
         fat_free_chain(v, c);
     return k == E_DIRFULL ? E_ACC : k;  /* as Windows 98; for a file it is 52h */
@@ -1183,13 +1175,8 @@ int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
     u32 c = dent_clus(&e, v);
     if (!c || !fat_dir_empty(v, c))
         return E_ACC;
-    walk_forget();
+    fat_walk_forget();
     return fat_unlink(v, &pos, 1);
-}
-
-int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln)
-{
-    return fat_rename_alias(v, sdir, sname, ddir, dname, ln, ln && !fat_exact_alias(dname, ln));
 }
 
 /* Keep the alias and all metadata on a change of case. Reserve the
@@ -1214,9 +1201,15 @@ int fat_recase(struct vol *v, const struct dpos *pos, const struct dirent *e, co
     return k;
 }
 
-/* tail 0: as fat_create_alias */
-int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
-                     int tail)
+/* the ".." entry of directory c: 1, and where it is */
+static int dir_up(struct vol *v, u32 c, struct dpos *p, struct dirent *e)
+{
+    return !dir_pos(v, c, 1, p) && !fat_get_dirent(v, p, e) && e->name[0] == '.' && e->name[1] == '.';
+}
+
+/* tail 0: as fat_create */
+int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
+               int tail)
 {
     struct dirent e, x;
     struct dpos pos, xp;
@@ -1247,7 +1240,7 @@ int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u
                 return E_ACC;
             struct dpos pp;
             struct dirent up;
-            if (dir_pos(v, d, 1, &pp) || fat_get_dirent(v, &pp, &up) || up.name[0] != '.' || up.name[1] != '.')
+            if (!dir_up(v, d, &pp, &up))
                 break;
             d = dent_clus(&up, v);
         }
@@ -1277,13 +1270,12 @@ int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u
     if ((e.attr & A_DIR) && c) {
         struct dpos pp;
         struct dirent up;
-        if (!dir_pos(v, c, 1, &pp) && !fat_get_dirent(v, &pp, &up) && up.name[0] == '.' && up.name[1] == '.') {
-            up.lo = (u16)ddir;
-            up.hi = v->type == 32 ? (u16)(ddir >> 16) : 0;
+        if (dir_up(v, c, &pp, &up)) {
+            dent_set_clus(&up, v, ddir);
             fat_put_dirent(v, &pp, &up);
         }
     }
-    walk_forget();
+    fat_walk_forget();
     return 0;
 }
 

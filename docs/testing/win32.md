@@ -2491,6 +2491,16 @@ stayed at the end of the track however far the mouse went, and the program heard
 A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture. A pressed arrow was a sunken
 button instead of a flat one, a pressed track looked like any other, and with a `COLOR_SCROLLBAR` of its own the track was solid.
 
+#### How a combo box looks
+
+GUITEST check 294 ([combolook.c](../../tests/guitest/combolook.c)) reads every pixel of combo boxes of the three kinds, at rest, with the focus,
+disabled, dropped, and with the button pressed and the mouse on and off it. All 116 records in 4 groups are the same on Windows 98 SE.
+One group has other sizes of the system's bars. [The rules](../cleanroom/combo-boxes.md) and
+[what differs](../cleanroom/combo-boxes.md#what-differs-on-win98rw) have a page of their own. `make build/COMBOLK.EXE` builds it alone; it is used like CCTEST.
+
+Before, the pressed button was sunken and stayed so when the mouse left it, a disabled combo box was white, `CBS_DROPDOWNLIST` asked its parent for the colours of a
+list box, a border style was drawn around the control's own edge, and the space under the list of a `CBS_SIMPLE` one was painted.
+
 #### Month calendar
 
 Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL` and `MCM_SETTODAY` paint at once. Of the 7

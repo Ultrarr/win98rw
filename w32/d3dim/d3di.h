@@ -78,7 +78,17 @@ void mat_mul(D3DMATRIX *d, const D3DMATRIX *a, const D3DMATRIX *b);   /* d = a *
 void mat_identity(D3DMATRIX *m);
 int mat_invert3(float out[3][3], const D3DMATRIX *m);                 /* inverse transpose of the 3x3 part */
 int mat_invert4(D3DMATRIX *out, const D3DMATRIX *m);                  /* 0 if singular */
+/* a point through column j of a matrix of rows m */
+#define ROW(m, x, y, z, j) ((x) * (m)[0][j] + (y) * (m)[1][j] + (z) * (m)[2][j] + (m)[3][j])
+static inline float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static inline float clampf(float f, float lo, float hi) { return f < lo ? lo : f > hi ? hi : f; }
+
+/* the fog's visibility (1: none) at a distance, for a D3DFOG_* mode */
+float fog_factor(DWORD mode, float start, float end, float density, float dist);
+
+/* a larger block with the first used bytes of old, the rest 0; frees old.
+ * NULL without memory: old stays */
+void *mem_grow(void *old, DWORD used, DWORD size);
 
 /* -------------------------------------------------------------- driver */
 
@@ -124,8 +134,6 @@ void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 
 struct device;
 const struct d3d_driver *legacy_driver(void);
-void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD n, DWORD v[3]);
-void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD n, DWORD v[2]);
 HRESULT legacy_create(struct device *d);
 void legacy_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL s);
 void legacy_destroy(struct device *d);
@@ -177,8 +185,10 @@ struct viewport {
     struct device *dev;                 /* the device it was added to (no reference) */
     int set;                            /* SetViewport/SetViewport2 was called */
     int v2;                             /* the last one was a D3DVIEWPORT2 */
-    D3DVIEWPORT v1;
-    D3DVIEWPORT2 vp2;
+    union {                             /* the rectangle and the Z range are the same fields in both */
+        D3DVIEWPORT v1;
+        D3DVIEWPORT2 vp2;
+    };
     DWORD bg_mat;                       /* background material handle */
     IUnknown *bg_depth;
     struct light *lights;
@@ -218,6 +228,8 @@ struct texture {                        /* IDirect3DTexture 1 and 2 of a surface
 };
 HRESULT tex_qi(IUnknown *surf, void **slot, REFIID riid, void **out);
 LPDDRAWI_DDRAWSURFACE_LCL tex_lcl_of(void *iface);         /* a texture interface */
+int mips_down(IDirectDrawSurface7 **d, IDirectDrawSurface7 **s);    /* on to the next mipmap level; 0: one has none */
+void tex_copy(DWORD w, DWORD h, DWORD bits, void *d, LONG dpitch, const void *s, LONG spitch);
 
 /* ----------------------------------------------------------- the device */
 
@@ -257,6 +269,49 @@ struct tlv {
     DWORD diffuse, specular;
     float u0, v0, u1, v1;
 };
+/* texture coordinate sets of a vertex format, and the floats in set i */
+static inline int fvf_tex_count(DWORD fvf) { return (int)((fvf & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT); }
+static inline int fvf_tex_dim(DWORD fvf, int i)
+{
+    DWORD f = (fvf >> (16 + i * 2)) & 3;
+    return f == D3DFVF_TEXTUREFORMAT1 ? 1 : f == D3DFVF_TEXTUREFORMAT3 ? 3 : f == D3DFVF_TEXTUREFORMAT4 ? 4 : 2;
+}
+
+/* the first two coordinate sets of vertex k as the program gave them */
+static inline void plain_uv(struct tlv *t, const struct vsrc *s, DWORD k)
+{
+    const float *a = s->ntex > 0 ? (const float *)(s->tex[0] + k * s->tex_s[0]) : NULL;
+    const float *b = s->ntex > 1 ? (const float *)(s->tex[1] + k * s->tex_s[1]) : NULL;
+    t->u0 = a ? a[0] : 0; t->v0 = a && s->tex_dim[0] > 1 ? a[1] : 0;
+    t->u1 = b ? b[0] : 0; t->v1 = b && s->tex_dim[1] > 1 ? b[1] : 0;
+}
+
+/* the vertices of triangle t, flat-shading vertex first, the winding of a
+ * list (odd strip triangles are turned round) */
+static inline void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD t, DWORD v[3])
+{
+    DWORD a, b, c;
+    switch (pt) {
+    case D3DPT_TRIANGLESTRIP:
+        a = t; b = t + 1 + (t & 1); c = t + 2 - (t & 1);
+        break;
+    case D3DPT_TRIANGLEFAN:
+        a = t + 1; b = t + 2; c = 0;
+        break;
+    default:
+        a = t * 3; b = a + 1; c = a + 2;
+        break;
+    }
+    if (idx) { a = idx[a]; b = idx[b]; c = idx[c]; }
+    v[0] = a; v[1] = b; v[2] = c;
+}
+
+static inline void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD v[2])
+{
+    DWORD a = pt == D3DPT_LINESTRIP ? l : l * 2, b = a + 1;
+    if (idx) { a = idx[a]; b = idx[b]; }
+    v[0] = a; v[1] = b;
+}
 #define TLV_FVF (D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX2)
 
 struct device {
@@ -360,6 +415,7 @@ void dev_set_rs(struct device *d, DWORD rs, DWORD v);
 void dev_set_tss(struct device *d, DWORD stage, DWORD t, DWORD v);
 HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex);
 void dev_lights_from_viewport(struct device *d);
+void dev_make_current(struct device *d, struct viewport *v);    /* v becomes the current viewport */
 HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void dev_set_viewport7(struct device *d, const D3DVIEWPORT7 *vp);
 void dev_viewport_changed(struct device *d, struct viewport *v);
@@ -379,6 +435,7 @@ HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, con
 int pipe_tl_reserve(struct device *d, DWORD n);
 void dev_set_lightstate(struct device *d, DWORD s, DWORD v);
 D3DMATRIX *dev_matrix(struct device *d, DWORD h);
+int targets_lost(struct device *d);
 int vsrc_from_fvf(struct vsrc *s, DWORD fvf, const void *v, DWORD stride);
 int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDATA *sd);
 DWORD fvf_size(DWORD fvf);
@@ -405,7 +462,8 @@ HRESULT vb_create(struct d3d *d3d, int ver, const D3DVERTEXBUFFERDESC *desc, DWO
 void vp_to7(struct viewport *v, D3DVIEWPORT7 *out);
 
 /* d3d.c */
-void caps_to_old(const struct d3d_driver *drv, D3DDEVICEDESC *d, DWORD size);
+/* the two descriptions of a device: the one of its kind is filled, the other has only its size */
+void caps_pair(const struct d3d_driver *drv, D3DDEVICEDESC *hal, DWORD hal_size, D3DDEVICEDESC *hel, DWORD hel_size);
 HRESULT enum_texture_formats(LPD3DENUMPIXELFORMATSCALLBACK cb, LPD3DENUMTEXTUREFORMATSCALLBACK cb_old, void *ctx);
 
 /* the sizes of D3DDEVICEDESC programs of each version expect */
