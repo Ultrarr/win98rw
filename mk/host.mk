@@ -73,6 +73,10 @@ $(B)/host/pix24test: tests/host/pix24test.c w32/gdi32/pix24.h
 	@mkdir -p $(B)/host
 	$(CC) -m32 -march=i486 -O2 -fomit-frame-pointer -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -static -nostdlib -Wl,--build-id=none -o $@ $<
 
+$(B)/host/pix16test: tests/host/pix16test.c w32/gdi32/pix16.h
+	@mkdir -p $(B)/host
+	$(CC) -m32 -march=i486 -O2 -fomit-frame-pointer -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -static -nostdlib -Wl,--build-id=none -o $@ $<
+
 $(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasound.c common/isasound.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
@@ -125,9 +129,10 @@ check-kernel: $(B)/host/vflattest $(B)/host/vbanktest $(B)/host/settingtest $(B)
 	$(B)/host/writeyield-1
 	$(B)/host/writeyield-default
 
-check-gdi32: $(B)/host/banktest $(B)/host/chiptest $(B)/host/walktest $(B)/host/pix24test
+check-gdi32: $(B)/host/banktest $(B)/host/chiptest $(B)/host/walktest $(B)/host/pix16test $(B)/host/pix24test
 	$(B)/host/banktest
 	$(B)/host/walktest
+	$(B)/host/pix16test
 	$(B)/host/pix24test
 	$(B)/host/chiptest
 
