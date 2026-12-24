@@ -127,7 +127,7 @@ static void free_dyn(struct dyn *d)
 
 static void reap(void)
 {
-    for (u32 i = 0; i < sizeof zombies / sizeof zombies[0]; i++)
+    for (u32 i = 0; i < NELEM(zombies); i++)
         if (zombies[i]) {
             free_dyn(zombies[i]);
             zombies[i] = NULL;
@@ -142,7 +142,7 @@ static void drop(struct dyn *d, int later)
     vmm_remove_device((struct ddb *)d->di.ddb);
     unlink_dyn(d);
     if (later)
-        for (u32 i = 0; i < sizeof zombies / sizeof zombies[0]; i++)
+        for (u32 i = 0; i < NELEM(zombies); i++)
             if (!zombies[i]) {
                 zombies[i] = d;
                 return;
@@ -170,24 +170,6 @@ static const u8 *le_header(const u8 *f, u32 len, u32 *mflags, char *name, u32 ca
     }
     name[n] = 0;
     return le;
-}
-
-static const char *base_name(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == ':' || *p == '/')
-            b = p + 1;
-    return b;
-}
-
-static void join(char *out, u32 cap, const char *a, const char *b, const char *c)
-{
-    u32 n = 0;
-    for (const char *s = a; *s && n + 1 < cap; s++) out[n++] = *s;
-    for (const char *s = b; *s && n + 1 < cap; s++) out[n++] = *s;
-    for (const char *s = c; *s && n + 1 < cap; s++) out[n++] = *s;
-    out[n] = 0;
 }
 
 /* vmm_load_file once the system runs: contiguous frames with the file */
@@ -221,14 +203,14 @@ static u32 read_vxd(const char *name, u32 *phys, u32 *len)
 {
     static const char *const dirs[] = { "SYSTEM\\", "SYSTEM\\VMM32\\", "SYSTEM\\IOSUBSYS\\" };
     char path[160];
-    int bare = base_name(name) == name;
+    int bare = file_base(name) == name;
     u32 err = 0, worst = ERR_FILE_OPEN_ERROR;
     int later = !vmm_boot_io();
     for (u32 k = later && bare ? 1 : 0; k <= (bare ? 3u : 0u); k++) {
-        if (k == 0)
-            join(path, sizeof path, name, "", "");
-        else
-            join(path, sizeof path, vmm_windir(), dirs[k - 1], name);
+        u32 n = 0;
+        if (k)
+            n = str_add(path, str_add(path, 0, sizeof path, vmm_windir()), sizeof path, dirs[k - 1]);
+        str_add(path, n, sizeof path, name);
         *phys = later ? load_later(path, len, &err) : vmm_load_file(path, len, &err);
         if (*phys) {
             kprintf("vxdldr: %s\n", path);
@@ -265,9 +247,7 @@ static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct 
     d = heap_alloc(sizeof *d, 1);
     if (!d)
         return ERR_OUT_OF_MEMORY;
-    const char *bn = base_name(file);
-    for (u32 i = 0; i < sizeof d->file - 1 && bn[i]; i++)
-        d->file[i] = bn[i];
+    str_add(d->file, 0, sizeof d->file, file_base(file));
     memcpy(d->modname, mod, sizeof mod);
     int ok = le_load(f, len, d->file, &d->img);
     if (!ok) {
@@ -325,7 +305,7 @@ static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct 
 static u32 load(const char *file, u32 flags, struct dyn **out)
 {
     reap();
-    const char *dir = base_name(file) == file ? vmm_windir() : file;
+    const char *dir = file_base(file) == file ? vmm_windir() : file;
     if (!vmm_boot_io() && (dir[1] != ':' || !kfs_vol((dir[0] | 0x20) - 'a'))) {
         kprintf("vxdldr: %s: files can only be loaded while the system starts\n", file);
         return ERR_IN_DOS;
@@ -451,12 +431,6 @@ static void result(struct sregs *f, u32 err)
     }
 }
 
-static void s_get_version(struct sregs *f)
-{
-    f->eax = 0x0400;                /* 4.0: our choice */
-    f->eflags &= ~EFL_CF;
-}
-
 /* EDX = file name, EAX = flags -> EAX = DDB, EDX = handle */
 static void s_load_device(struct sregs *f)
 {
@@ -466,10 +440,7 @@ static void s_load_device(struct sregs *f)
         /* a device the kernel has built in (DSOUND.VXD, which sound VxDs
          * load): no file, but the device is there, as it would be once
          * Windows 98 had loaded the file. EDX = 0: no handle to unload. */
-        const char *p = (const char *)f->edx, *b = p;
-        for (; *p; p++)
-            if (*p == '\\' || *p == '/' || *p == ':')
-                b = p + 1;
+        const char *b = file_base((const char *)f->edx);
         char nm[9];
         u32 n = 0;
         while (n < 8 && b[n] && b[n] != '.') {
@@ -591,7 +562,7 @@ void vxdldr_services(void)
 {
     /* 7-14, 16, 17 are the PE loader's: logged as not implemented */
     static const struct builtin_svc s[] = {
-        { 0, s_get_version },
+        { 0, svc_version_4 },
         { 1, s_load_device },
         { 2, s_unload_device },
         { 3, s_init_succeeded },
@@ -600,7 +571,7 @@ void vxdldr_services(void)
         { 6, s_unload_me },
         { SVC_NOTIFY, s_notify },
     };
-    vmm_builtin(&vxdldr_ddb, vxdldr_tab, NSVC, s, sizeof s / sizeof s[0]);
+    VMM_BUILTIN(&vxdldr_ddb, vxdldr_tab, s);
     vxdldr_ddb.v86_api = vmm_thunk(0x277FFF, s_v86_api);
 }
 

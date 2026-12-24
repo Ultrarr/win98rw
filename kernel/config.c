@@ -21,13 +21,10 @@ static u32 ini_len;
 void config_load(const char *dir)
 {
     char path[160];
-    u32 n = 0, len;
-    for (const char *p = dir; *p && n < sizeof path - 16; p++) path[n++] = *p;
+    u32 n = str_add(path, 0, sizeof path - 15, dir), len;
     const char *names[2] = { "SYSTEM.INI", "SYSTEM.REG" };
     for (u32 f = 0; f < 2; f++) {
-        u32 k = n;
-        for (const char *p = names[f]; *p; p++) path[k++] = *p;
-        path[k] = 0;
+        str_add(path, n, sizeof path, names[f]);
         u32 phys = vmm_read_file(path, &len);
         if (!phys) {
             kprintf("config: %s not found\n", path);
@@ -71,12 +68,6 @@ static const char *lookup(struct sregs *f)
     return v;
 }
 
-static int digit(char c, u32 base)
-{
-    int d = c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : 99;
-    return d < (int)base ? d : -1;
-}
-
 static int number(const char *s, u32 base, u32 *out, u32 places)
 {
     int neg = *s == '-';
@@ -84,20 +75,20 @@ static int number(const char *s, u32 base, u32 *out, u32 places)
         s++;
     u32 v = 0, any = 0, frac = 0, in_frac = 0;
     for (;; s++) {
-        int d;
+        u32 d;
         if (*s == '.' && places && !in_frac) {
             in_frac = 1;
             continue;
         }
-        if ((d = digit(*s, base)) < 0)
+        if ((d = hex_digit(*s)) >= base)
             break;
         if (in_frac) {
             if (frac < places) {
-                v = v * 10 + (u32)d;
+                v = v * 10 + d;
                 frac++;
             }
         } else
-            v = v * base + (u32)d;
+            v = v * base + d;
         any = 1;
     }
     if (!any || (*s && *s != ' ' && *s != '\t' && *s != ';' && !(base == 16 && (*s | 0x20) == 'h')))

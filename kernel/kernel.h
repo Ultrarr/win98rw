@@ -21,6 +21,10 @@ void *memcpy(void *d, const void *s, u32 n);
 u32 strlen(const char *s);
 int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap);
 int snprintf(char *buf, u32 size, const char *fmt, ...);
+/* s behind the n characters in o (cap bytes with the NUL): the new length */
+u32 str_add(char *o, u32 n, u32 cap, const char *s);
+const char *file_base(const char *p);       /* a path's file name */
+u32 hex_digit(char c);                      /* its value; 99 for any other character */
 
 /* Fixed-size context images: no alignment prologue or byte tail. Like
  * memcpy above, assumes non-overlapping ranges and DF clear on entry. */
@@ -33,6 +37,8 @@ static inline void copy_dwords(void *dst, const void *src, u32 count)
 u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg);
 int pci_present(void);
 void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v);
+/* the function of the bus after devfn (dev << 3 | fn; -1 to start), -1 at the end */
+int pci_next(u32 bus, int devfn);
 
 /* console.c */
 void con_init(int debugcon);
@@ -654,10 +660,9 @@ void io_trap(u16 port, int trap);
 /* vpic.c */
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
-int vm_fpu_present(void);
+int vm_fpu_present(void);                   /* a math coprocessor (or the CPU's own FPU) */
 void vm_fpu_copy(struct vm *v, void *buf, int set);    /* v's FPU state, FNSAVE's 108 bytes: out, or in */
-int vm_fpu_sse(void);                      /* SSE is on (CR4.OSFXSR) */
-u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text modes' DAC */            /* a math coprocessor (or the CPU's own FPU) */
+u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text modes' DAC */
 u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */
 /* vpicd.c: VPICD services for VxDs */
 int vpicd_hw_int(u32 irq, int in_vm);       /* 1 if a VxD or a VM's virtual PIC takes it */
@@ -685,7 +690,7 @@ void com_panic(void);                       /* panic(): the log out, polled */
 void com_vendor_call(struct regs *r);       /* vendor API 458h-45Dh */
 int kbd_inject(const u8 *p, u32 n);         /* scan codes through the 8042 (usbhid.c) */
 void kbd_inject_tick(void);
-void input_usb_mouse(s32 dx, s32 dy, s32 dz, u8 buttons);   /* input.c */
+void input_mouse(s32 dx, s32 dy, s32 dz, u8 buttons);   /* input.c */
 extern u16 ata_lines;                       /* the IRQs ata.c took */
 extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */
 /* kio.c: reads that do not stop the machine. An entry point that may be
@@ -804,7 +809,6 @@ u32 kdrv_wc_bits(void);                     /* PTE bits for write-combined RAM (
 
 /* gart.c: AGP's GART through the chipset's miniport (docs/cleanroom/gart.md) */
 void gart_boot(void);                       /* CONFIGMG, before ntk_boot */
-int gart_ready(void);
 void gart_view_replay(void);                 /* dpmivideo.c's directory view */
 int gart_handle(const void *h, u32 *bus, u32 *devfn);
 u32 gart_pages(u32 n, u32 align, u32 flags);

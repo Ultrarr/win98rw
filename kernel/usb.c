@@ -145,13 +145,36 @@ void usb_pipe_close(struct usb_pipe *p)
 {
     if (!p || !p->used)
         return;
-    struct usb_hc *hc = &usb_hcs[usb_devs[p->dev].hc];
+    struct usb_hc *hc = hc_of(&usb_devs[p->dev]);
     hc->ops->pipe_close(hc, p);
     hc->open_pipes--;
     p->used = 0;
 }
 
-struct usb_pipe *usb_pipe_at(u32 i) { return i < USB_MAX_PIPE && pipes[i].used ? &pipes[i] : NULL; }
+/* The pipes of a controller whose transfer is over: the callbacks get the
+ * data. */
+static void poll(struct usb_hc *hc)
+{
+    for (u32 i = 0; i < USB_MAX_PIPE; i++) {
+        struct usb_pipe *p = &pipes[i];
+        if (!p->used || hc_of(&usb_devs[p->dev]) != hc)
+            continue;
+        u8 data[64];
+        int n = hc->ops->pipe_poll(hc, p, data);
+        if (n == PIPE_WAIT)
+            continue;
+        if (n >= 0)
+            p->errors = 0;
+        else if (p->errors < 0xFFFF)
+            p->errors++;
+        /* a device that stopped answering: try again at the scan (250 ms) */
+        if (p->errors > 3 && (p->errors & 31) != 0)
+            continue;
+        hc->ops->pipe_arm(hc, p);
+        if (n >= 0)
+            p->cb(p, data, (u32)n);
+    }
+}
 
 const u8 *usb_next_desc(const u8 *p, const u8 *end, u8 type)
 {
@@ -176,7 +199,7 @@ static void bind(struct usb_dev *d)
     for (p += p[0]; p + 2 <= end && p[0] >= 2 && p + p[0] <= end; p += p[0]) {
         if (p[1] != DT_INTERFACE || p[0] < 9 || p[3] != 0 || d->nif >= USB_MAX_IF)
             continue;               /* alternate settings are not used */
-        for (u32 k = 0; k < sizeof drivers / sizeof *drivers; k++) {
+        for (u32 k = 0; k < NELEM(drivers); k++) {
             void *priv = NULL;
             if (drivers[k]->probe(d, p, end, &priv)) {
                 d->ifs[d->nif].drv = drivers[k];
@@ -460,6 +483,13 @@ static void usb_release_ehci(u32 bus, u32 dev, u32 fn)
     kprintf("usb: EHCI at %u:%u.%u: its ports go to the USB 1.1 controllers\n", bus, dev, fn);
 }
 
+void usb_hc_add(const struct usb_hc_ops *ops, void *priv, u32 nports, u32 bus, u32 dev, u32 fn, u32 type)
+{
+    usb_hcs[usb_nhc++] = (struct usb_hc){
+        .ops = ops, .priv = priv, .nports = nports, .bus = (u8)bus, .dev = (u8)dev, .fn = (u8)fn, .type = (u8)type
+    };
+}
+
 void usb_init(void)
 {
     if (setting_is_off(vmm_getenv("W98RW_USB"))) {
@@ -473,27 +503,18 @@ void usb_init(void)
     for (u32 pass = 0; pass < 2; pass++) {
         u32 found = 0;
         for (u32 bus = 0; bus < 4; bus++)
-            for (u32 dev = 0; dev < 32; dev++) {
-                u32 nf = (pci_read(bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
-                if ((pci_read(bus, dev, 0, 0) & 0xFFFF) == 0xFFFF)
+            for (int at = -1; (at = pci_next(bus, at)) >= 0;) {
+                u32 dev = (u32)at >> 3, fn = (u32)at & 7, cls = pci_read(bus, dev, fn, 8) >> 8, pi = cls & 0xFF;
+                if (cls >> 8 != 0x0C03)
                     continue;
-                for (u32 fn = 0; fn < nf; fn++) {
-                    u32 id = pci_read(bus, dev, fn, 0);
-                    if ((id & 0xFFFF) == 0xFFFF)
-                        continue;
-                    u32 cls = pci_read(bus, dev, fn, 8) >> 8;
-                    if (cls >> 8 != 0x0C03)
-                        continue;
-                    u32 pi = cls & 0xFF;
-                    if (pass == 0 && pi == 0x20) {
-                        usb_release_ehci(bus, dev, fn);
-                        found = 1;
-                    } else if (pass == 1 && usb_nhc < USB_MAX_HC) {
-                        if (pi == 0x00)
-                            uhci_attach(bus, dev, fn);
-                        else if (pi == 0x10)
-                            ohci_attach(bus, dev, fn);
-                    }
+                if (pass == 0 && pi == 0x20) {
+                    usb_release_ehci(bus, dev, fn);
+                    found = 1;
+                } else if (pass == 1 && usb_nhc < USB_MAX_HC) {
+                    if (pi == 0x00)
+                        uhci_attach(bus, dev, fn);
+                    else if (pi == 0x10)
+                        ohci_attach(bus, dev, fn);
                 }
             }
         if (pass == 0 && found)
@@ -511,7 +532,7 @@ void usb_tick(void)
         return;
     for (u32 h = 0; h < usb_nhc; h++)
         if (usb_hcs[h].open_pipes)
-            usb_hcs[h].ops->poll(&usb_hcs[h]);
+            poll(&usb_hcs[h]);
     usbhid_tick();
     usbser_tick();
     u32 now = vtd_ms();

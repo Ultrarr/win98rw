@@ -53,6 +53,27 @@ struct resdes {                     /* the handle is the address of data[] */
     u8 data[];
 };
 
+/* The data of an I/O and of a memory descriptor: what is allocated, then
+ * the one possible range the kernel's own descriptors have. */
+struct PACKED io_res {
+    u16 count, type, base, end, flags;
+    u8 alias, decode;
+    u16 align, nports, min, max, rflags;
+    u8 ralias, rdecode;
+};
+
+struct PACKED mem_des {
+    u16 count, type;
+    u32 base, end;
+    u16 flags, res;
+};
+
+struct PACKED mem_res {
+    struct mem_des d;
+    u32 align, nbytes, min, max;
+    u16 rflags, rres;
+};
+
 struct logconf {
     u32 magic;
     struct logconf *next;
@@ -131,6 +152,7 @@ struct logconf *cm_lc_add(struct devnode *d, u32 flags, u32 prio);
 struct resdes *cm_rd_add(struct logconf *l, u32 type, const void *data, u32 len);
 struct resdes *cm_rd_of(u32 h, struct logconf **owner);
 void cm_lc_free(struct logconf *l);
+void cm_lc_copy(struct logconf *to, const struct logconf *from);     /* the descriptors, behind those it has */
 struct devnode *cm_node_new(const char *id);    /* below the root; NULL: no room */
 void cm_node_free(struct devnode *d);           /* out of the tree; it has no children */
 void cm_dyn_key(struct devnode *d);

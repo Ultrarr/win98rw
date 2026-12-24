@@ -194,7 +194,7 @@ static void event(struct vm *v, u16 what)
     if (!(m->h_off || m->h_seg) || !(what & m->h_mask))
         return;
     what &= m->h_mask;
-    if (m->nq && (((m->q[m->nq - 1].ev | what) & ~1u) == 0 || m->nq == sizeof m->q / sizeof m->q[0])) {
+    if (m->nq && (((m->q[m->nq - 1].ev | what) & ~1u) == 0 || m->nq == NELEM(m->q))) {
         m->q[m->nq - 1].ev |= what;     /* motion after motion, or no room */
     } else {
         m->q[m->nq].ev = what;

@@ -121,7 +121,7 @@ static const struct vmode modes[] = {
 static const struct vmode *find_mode(u8 m)
 {
     m &= 0x7F;
-    for (u32 i = 0; i < sizeof modes / sizeof modes[0]; i++)
+    for (u32 i = 0; i < NELEM(modes); i++)
         if (modes[i].mode == m)
             return &modes[i];
     return NULL;

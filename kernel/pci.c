@@ -32,3 +32,19 @@ int pci_present(void)
     outl(0xCF8, old);
     return yes;
 }
+
+/* A device has one function or, with bit 7 of its header type, up to
+ * eight. One without a function 0 is looked at whole as well. */
+int pci_next(u32 bus, int devfn)
+{
+    while (++devfn < 32 * 8) {
+        u32 dev = (u32)devfn >> 3;
+        if ((devfn & 7) == 1 && !(pci_read(bus, dev, 0, 0x0C) >> 16 & 0x80)) {
+            devfn |= 7;
+            continue;
+        }
+        if ((pci_read(bus, dev, (u32)devfn & 7, 0) & 0xFFFF) != 0xFFFF)
+            return devfn;
+    }
+    return -1;
+}

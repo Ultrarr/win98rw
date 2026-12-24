@@ -86,7 +86,7 @@ buffer for data (one bulk transfer is at most 16 KiB).
 - **Mice**: the report descriptor is parsed for relative X and Y, the
   wheel and the buttons. If it has none the mouse is switched to the boot
   protocol; a device that is not a boot mouse and reports absolute
-  positions (a joystick, a gamepad, a tablet) is left alone. Movement goes to `input_usb_mouse()` in `input.c`, the same
+  positions (a joystick, a gamepad, a tablet) is left alone. Movement goes to `input_mouse()` in `input.c`, the same
   queue as the PS/2 mouse: the desktop (USER32) and DirectInput see it
   with no change. Vendor call 413h (the kernel's mouse) answers 0 when a
   USB controller exists, so USER32 uses the kernel's queue even on a

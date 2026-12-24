@@ -19,6 +19,11 @@ static inline int setting_is_off(const char *v)
     return v && (v[0] | 0x20) == 'o' && (v[1] | 0x20) == 'f';
 }
 
+static inline int setting_is_on(const char *v)
+{
+    return v && (v[0] | 0x20) == 'o' && (v[1] | 0x20) == 'n';
+}
+
 /* Swap and logging require an exact OFF or 0. */
 static inline int setting_off_or_zero(const char *v)
 {

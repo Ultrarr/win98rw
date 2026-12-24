@@ -39,12 +39,6 @@ static u8 *xlat_mem(u32 vmh, const struct xlat *x, u32 off)
     return (u8 *)(vmm_high_linear(vmm_vm_of(vmh)) + ((u32)x->seg << 4) + off);
 }
 
-static void s_version(struct sregs *f)
-{
-    f->eax = 0x0400;                /* 4.0: our choice */
-    f->eflags &= ~EFL_CF;
-}
-
 /* EBX = VM -> EAX = segment, ECX = free bytes, EDX = size */
 static void s_get_xlat(struct sregs *f)
 {
@@ -153,7 +147,7 @@ void v86mmgr_services(void)
 {
     static u32 tab[0x19];
     static const struct builtin_svc s[] = {
-        { 0x00, s_version },
+        { 0x00, svc_version_4 },
         { 0x04, s_mapping_info },
         { 0x08, s_alloc_buf },
         { 0x09, s_free_buf },
@@ -161,5 +155,5 @@ void v86mmgr_services(void)
         { 0x0B, s_set_xlat },
         { 0x0C, s_flat_sel },
     };
-    vmm_builtin(&v86mmgr_ddb, tab, sizeof tab / sizeof tab[0], s, sizeof s / sizeof s[0]);
+    VMM_BUILTIN(&v86mmgr_ddb, tab, s);
 }

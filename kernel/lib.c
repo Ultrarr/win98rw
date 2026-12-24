@@ -35,6 +35,31 @@ u32 strlen(const char *s)
     return n;
 }
 
+u32 str_add(char *o, u32 n, u32 cap, const char *s)
+{
+    while (*s && n + 1 < cap)
+        o[n++] = *s++;
+    o[n] = 0;
+    return n;
+}
+
+const char *file_base(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    return b;
+}
+
+u32 hex_digit(char c)
+{
+    if (c >= '0' && c <= '9')
+        return (u32)(c - '0');
+    c |= 0x20;
+    return c >= 'a' && c <= 'f' ? (u32)(c - 'a') + 10 : 99;
+}
+
 struct out { char *buf; u32 size, len; };
 
 static void put(struct out *o, char c)

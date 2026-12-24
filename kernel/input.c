@@ -89,19 +89,6 @@ static u8 saved_cb;
 static u32 cad_test_at;             /* 415h: a test press due then (0: none) */
 int input_cad_armed;                /* a thread waits for Ctrl+Alt+Del (dpmi.c) */
 
-static u32 irq_off(void)
-{
-    u32 f;
-    __asm__ volatile("pushf\n\tpop %0\n\tcli" : "=r"(f) :: "memory");
-    return f;
-}
-
-static void irq_restore(u32 f)
-{
-    if (f & EFL_IF)
-        __asm__ volatile("sti" ::: "memory");
-}
-
 static void push(u8 type, u8 code, s32 dx, s32 dy, s32 dz)
 {
     struct kin_ev *e = &ring[next_seq % RING];
@@ -321,14 +308,9 @@ static void mouse_stop(void)
     kprintf("input: PS/2 mouse off\n");
 }
 
-static void packet(void)
+/* What a mouse did, a PS/2 one's packet or a USB one's report (usbhid.c). */
+void input_mouse(s32 dx, s32 dy, s32 dz, u8 nb)
 {
-    u8 b0 = pkt[0], nb = b0 & 7;
-    s32 dx = (s32)pkt[1] - ((b0 << 4) & 0x100);
-    s32 dy = -((s32)pkt[2] - ((b0 << 3) & 0x100));
-    s32 dz = pktlen == 4 ? -(s32)(signed char)pkt[3] * 120 : 0;
-    if (b0 & 0xC0)
-        dx = dy = 0;                /* overflow: the counts are not usable */
     if (!dx && !dy && !dz && nb == buttons)
         return;
     sum_x += dx;
@@ -339,20 +321,18 @@ static void packet(void)
     vmouse_ps2(dx, dy, dz, nb);     /* a DOS window that has the whole screen */
 }
 
-int input_mouse_on(void) { return mouse_on; }
-
-/* a USB mouse's report (usbhid.c): the same events as a PS/2 packet's */
-void input_usb_mouse(s32 dx, s32 dy, s32 dz, u8 nb)
+static void packet(void)
 {
-    if (!dx && !dy && !dz && nb == buttons)
-        return;
-    sum_x += dx;
-    sum_y += dy;
-    sum_z += dz;
-    buttons = nb;
-    push(3, nb, dx, dy, dz);
-    vmouse_ps2(dx, dy, dz, nb);
+    u8 b0 = pkt[0];
+    s32 dx = (s32)pkt[1] - ((b0 << 4) & 0x100);
+    s32 dy = -((s32)pkt[2] - ((b0 << 3) & 0x100));
+    s32 dz = pktlen == 4 ? -(s32)(signed char)pkt[3] * 120 : 0;
+    if (b0 & 0xC0)
+        dx = dy = 0;                /* overflow: the counts are not usable */
+    input_mouse(dx, dy, dz, b0 & 7);
 }
+
+int input_mouse_on(void) { return mouse_on; }
 
 /* IRQ 12 with the kernel's driver on: 1 (the IRQ is ours) */
 int input_irq12(void)

@@ -41,7 +41,7 @@ void gdt_set(int idx, u64 desc)
 /* A GDT selector for a VxD (_Allocate_GDT_Selector); 0 if none left. */
 u16 gdt_alloc(u64 desc)
 {
-    for (u32 i = GDT_FIRST_FREE; i < sizeof gdt / sizeof gdt[0]; i++)
+    for (u32 i = GDT_FIRST_FREE; i < NELEM(gdt); i++)
         if (!gdt[i]) {
             gdt[i] = desc;
             return (u16)(i << 3 | ((desc >> 45) & 3));
@@ -52,13 +52,13 @@ u16 gdt_alloc(u64 desc)
 u64 gdt_get(u16 sel)
 {
     u32 i = sel >> 3;
-    return (sel & 4) || i >= sizeof gdt / sizeof gdt[0] ? 0 : gdt[i];
+    return (sel & 4) || i >= NELEM(gdt) ? 0 : gdt[i];
 }
 
 int gdt_free(u16 sel)
 {
     u32 i = sel >> 3;
-    if (i < GDT_FIRST_FREE || i >= sizeof gdt / sizeof gdt[0] || !gdt[i] || (sel & 4))
+    if (i < GDT_FIRST_FREE || i >= NELEM(gdt) || !gdt[i] || (sel & 4))
         return 0;
     gdt[i] = 0;
     return 1;
