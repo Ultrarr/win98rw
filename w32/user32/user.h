@@ -128,7 +128,7 @@ void activate_next(struct wnd *closing);
 extern HWND prev_active;                /* what was active before active_w */
 void minmax_default(struct wnd *w, MINMAXINFO *mm);      /* WM_GETMINMAXINFO starts from it */
 DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from the others */
-void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */
+void icon_slot(const RECT *area, int k, POINT *p);      /* arrange.c: the k-th place for a minimized window */
 void icon_metrics(int *width, int *hgap, int *vgap, int *arrange);      /* params.c: SPI_GETMINIMIZEDMETRICS */
 void calc_client(struct wnd *w);     /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);         /* the whole frame, now */
@@ -341,7 +341,7 @@ int sysmenu_no_close(HWND h);
 void menu_window_gone(struct wnd *w);
 void menu_register(void);
 void mdi_register(void);                /* mdi.c: MDICLIENT */
-WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids, int tile);  /* misc98.c */
+WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids, int tile);  /* arrange.c */
 int arrange_step(void);
 int mdi_create_ex(DWORD ex, LPCSTR cls, LPCSTR title, DWORD style, int x, int y, int cx, int cy, HWND client,
                   HINSTANCE inst, LPVOID param, HWND *made);
@@ -363,7 +363,7 @@ const char *box_word(int id, WORD lang);        /* a message box's button */
 enum { END_TEXT, END_BUTTON, END_CANCEL };
 const char *end_word(int k);            /* taskman.c: the words of EndTask's question */
 
-/* caret (ctl.c) */
+/* caret.c */
 int caret_away(struct wnd *w);          /* from the pixels of w; says if caret_back() has to follow */
 void caret_back(void);
 void caret_hide_for_paint(struct wnd *w);
@@ -373,6 +373,7 @@ void caret_show_after_paint(struct wnd *w);
 void ctl_register(void);
 LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* combo.c */
 /* what the controls share (ctl.c) */
 struct wnd *ctl_parent(struct wnd *w);          /* NULL: none but the desktop */
@@ -386,7 +387,9 @@ int letter_width(HDC dc);                       /* the average of a letter, as W
 int font_size(HFONT f, int *width);             /* its height; width (or NULL): of a letter */
 void set_size(HWND h, int cx, int cy);          /* SetWindowPos, and nothing but its size */
 void set_state(HWND h, UINT f);                 /* SetWindowPos for its flags alone: SWP_FRAMECHANGED, SWP_HIDEWINDOW */
-/* dialogs: private words in the extra bytes after DWL_USER */
+#define BM_SETDONTCLICK_ 0x00F8         /* the name and number of later Windows */
+char *narrow(LPCWSTR w);            /* wide.c: the ANSI copy of w, freed with mem_free */
+/* dialogs (dlgproc.c): private words in the extra bytes after DWL_USER */
 #define DWL_RESULT_ 12
 #define DWL_FONT_ 16                /* DS_SETFONT template font, or NULL */
 #define DWL_DEFID_ 20
@@ -409,7 +412,7 @@ void display_change(int w, int h, int bpp, int send, int centre);
 void cursors_back(void);              /* res.c: the system's own shapes again */
 void icons_end(DWORD pid);           /* res.c: a process ended */
 HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */
-void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
+void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */
 /* USER's own words in the user's language (lang.c); lang 0: the user's */
 enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR, UI_CLOSE_BUTTON,
        UI_RESTORE, UI_MOVE, UI_SIZE, UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE,
@@ -418,8 +421,8 @@ enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,
 const char *ui_text(int id, WORD lang);
 const char *ui_word(const char *eng, const char *rus_utf8, char *b, int size);  /* one of the two, by the user's language; b: room for the Russian */
 const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
-void clip_end(DWORD pid, DWORD tid);    /* draw.c: the clipboard is closed for a process or thread that ended */
-void clip_window_gone(HWND w);      /* draw.c: the clipboard forgets a destroyed window */
+void clip_end(DWORD pid, DWORD tid);    /* clip.c: the clipboard is closed for a process or thread that ended */
+void clip_window_gone(HWND w);      /* clip.c: the clipboard forgets a destroyed window */
 /* list.c for the list of a combo box, and what combo.c does with its messages */
 int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res);
 int list_item_at(struct wnd *w, int x, int y);      /* client point; -1: none */
@@ -430,5 +433,5 @@ int list_dragged(struct wnd *w);
 void list_drag(struct wnd *w, int down, int x, int y);
 void list_drag_timer(struct wnd *w);
 LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
-LPARAM msg_extra_info(void);        /* misc98.c: SetMessageExtraInfo's value */
+LPARAM msg_extra_info(void);        /* rare98.c: SetMessageExtraInfo's value */
 #endif

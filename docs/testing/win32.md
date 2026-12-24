@@ -1890,7 +1890,7 @@ Speed: `make CPU=486 B=build images build/SAVETIME.EXE`, then `PROBE=SAVETIME sc
 GUITEST check 273 ([mdi.c](../../tests/guitest/mdi.c), alone `make build/MDITEST.EXE`) makes, activates, maximizes, arranges,
 scrolls and destroys the children of an MDI client. After each step it records the messages of frame, client and children and what
 is left: places, order, styles, IDs, titles, the menu bar, the window menu and the scroll bars. Its seven checksums are of
-Windows 98 SE. The code is `mdi.c`, with the menu bar's part in `menu.c` and the arranging in `misc98.c`.
+Windows 98 SE. The code is `mdi.c`, with the menu bar's part in `menu.c` and the arranging in `arrange.c`.
 
 A new child:
 

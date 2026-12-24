@@ -199,3 +199,53 @@ EXPORT BOOL WINAPI GetKeyboardLayoutNameA(LPSTR out)
     snprintf_(out, KL_NAMELENGTH, "%08X", (u32)(DWORD)GetKeyboardLayout(0) & 0xFFFF);
     return TRUE;
 }
+
+/* ------------------------------- the calls that name a layout: there is one */
+EXPORT UINT WINAPI MapVirtualKeyExA(UINT c, UINT t, HKL l) { (void)l; return MapVirtualKeyA(c, t); }
+EXPORT SHORT WINAPI VkKeyScanExA(CHAR c, HKL l) { (void)l; return VkKeyScanA(c); }
+EXPORT int WINAPI ToAsciiEx(UINT vk, UINT sc, const BYTE *ks, LPWORD out, UINT f, HKL l)
+{
+    (void)l;
+    return ToAscii(vk, sc, ks, out, f);
+}
+EXPORT UINT WINAPI GetKBCodePage(void) { return GetOEMCP(); }
+
+/* the scan code and shift state of an OEM character (-1: not on the keyboard) */
+EXPORT DWORD WINAPI OemKeyScan(WORD oem)
+{
+    char o = (char)oem, a;
+    OemToCharBuffA(&o, &a, 1);
+    SHORT v = VkKeyScanA(a);
+    if (v == -1)
+        return 0xFFFFFFFF;
+    UINT sc = MapVirtualKeyA(v & 0xFF, 0);
+    if (!sc)
+        return 0xFFFFFFFF;
+    return sc | (DWORD)(v & 0xFF00) << 8;
+}
+
+/* ------------------------------------------------- input from programs */
+
+EXPORT UINT WINAPI SendInput(UINT n, LPINPUT in, int size)
+{
+    if (!in || size != (int)sizeof(INPUT)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    for (UINT i = 0; i < n; i++) {
+        if (in[i].type == INPUT_KEYBOARD) {
+            const KEYBDINPUT *k = &in[i].ki;
+            BYTE vk = (BYTE)k->wVk, sc = (BYTE)k->wScan;
+            if (!vk && sc)
+                vk = (BYTE)MapVirtualKeyA(sc, 1);
+            else if (!sc)
+                sc = (BYTE)MapVirtualKeyA(vk, 0);
+            keybd_event(vk, sc, k->dwFlags, k->dwExtraInfo);
+        } else if (in[i].type == INPUT_MOUSE) {
+            const MOUSEINPUT *m = &in[i].mi;
+            mouse_event(m->dwFlags, (DWORD)m->dx, (DWORD)m->dy, m->mouseData, m->dwExtraInfo);
+        }
+        /* INPUT_HARDWARE: nothing to give it to */
+    }
+    return n;
+}

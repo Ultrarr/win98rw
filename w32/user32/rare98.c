@@ -261,6 +261,35 @@ EXPORT BOOL WINAPI UnregisterDeviceNotification(HANDLE h)
     return FALSE;
 }
 
+/* ------------------------------------------- names of old import libraries */
+#undef IsDialogMessage
+#undef TranslateAccelerator
+#undef CallMsgFilter
+EXPORT BOOL WINAPI IsDialogMessage(HWND d, LPMSG m) { return IsDialogMessageA(d, m); }
+EXPORT int WINAPI TranslateAccelerator(HWND h, HACCEL a, LPMSG m) { return TranslateAcceleratorA(h, a, m); }
+EXPORT BOOL WINAPI CallMsgFilter(LPMSG m, int code) { return CallMsgFilterA(m, code); }
+
+/* Win32 queues grow as needed: the size a program asks for is enough */
+EXPORT BOOL WINAPI SetMessageQueue(int n) { return n > 0; }
+
+EXPORT VOID WINAPI SetLastErrorEx(DWORD e, DWORD type) { (void)type; SetLastError(e); }
+
+/* the last value set for the thread's messages (GetMessageExtraInfo) */
+static LPARAM extra_info;
+EXPORT LPARAM WINAPI SetMessageExtraInfo(LPARAM v)
+{
+    LPARAM old = extra_info;
+    extra_info = v;
+    return old;
+}
+LPARAM msg_extra_info(void) { return extra_info; }
+
+EXPORT DWORD WINAPI InSendMessageEx(LPVOID r)
+{
+    (void)r;
+    return InSendMessage() ? ISMEX_SEND : ISMEX_NOSEND;
+}
+
 /* ------------------------------------------------------- small calls */
 
 /* any thread's desktop is this one */

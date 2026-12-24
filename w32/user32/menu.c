@@ -2211,3 +2211,17 @@ EXPORT BOOL WINAPI ExitWindowsEx(UINT f, DWORD reserved)
     ExitProcess(0);
     return TRUE;
 }
+
+/* ------------------------------------------- ChangeMenu (Windows 3.0) */
+EXPORT BOOL WINAPI ChangeMenuA(HMENU m, UINT cmd, LPCSTR item, UINT cmdins, UINT f)
+{
+    if (f & MF_APPEND)
+        return AppendMenuA(m, f & ~MF_APPEND, cmdins, item);
+    if (f & MF_DELETE)
+        return DeleteMenu(m, cmd, f & ~MF_DELETE);
+    if (f & MF_CHANGE)
+        return ModifyMenuA(m, cmd, f & ~MF_CHANGE, cmdins, item);
+    if (f & MF_REMOVE)
+        return RemoveMenu(m, f & MF_BYPOSITION ? cmd : cmdins, f & ~MF_REMOVE);
+    return InsertMenuA(m, cmd, f, cmdins, item);
+}
