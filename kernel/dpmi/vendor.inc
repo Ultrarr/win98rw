@@ -242,9 +242,13 @@ static void as_vendor_call(struct regs *r)
     }
     case W98RW_WAKE_AND_SWITCH:
         /* reply: wake thread EBX if it waits and give it the CPU at once;
-         * this one stays ready to run */
+         * this one stays ready to run. A sender looks up from its wait now
+         * and then: when that time has just come and it has not run yet, the
+         * answer still goes to it first (or DestroyWindow's sender has not
+         * freed the window when the thread that heard of it goes on). */
         r->eax = 0;
-        if (a < H->ct_cap && a != H->ct_cur && H->cts[a].state == CT_WAIT) {
+        if (a < H->ct_cap && a != H->ct_cur &&
+            (H->cts[a].state == CT_WAIT || (H->cts[a].state == CT_RUN && H->cts[a].fresh))) {
             H->cts[a].state = CT_RUN;
             H->cts[a].woke = 0;
             H->cts[a].regs.eax = 0;

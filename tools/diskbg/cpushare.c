@@ -3,7 +3,8 @@
  * Windows 98 too. Each case runs this program's work against one or two
  * copies of the program that only compute, next to a thread that sleeps
  * and wakes (or none). A share is the work done against what the same work
- * does alone in the same time. Run through PROBE=CPUSHARE scripts/wndgap.sh. */
+ * does alone in the same time. The sleeping thread's own share, and how
+ * late it was, are printed too. Run through PROBE=CPUSHARE scripts/wndgap.sh. */
 #include <windows.h>
 
 #define ALONE_MS 600
@@ -17,7 +18,9 @@ static struct shared {
     volatile DWORD ready[PEERS];
     struct meter m[PEERS];
 } *s;
-static volatile DWORD quit, ticks, late, nap, spin;
+static volatile DWORD quit, ticks, late, late_sum, nap, spin, set_at;
+static HANDLE signal;                    /* wakes the thread instead of its time (SIGNAL) */
+#define SIGNAL 0x80000000u              /* in nap: the working program sets signal every so many ms */
 static DWORD (WINAPI *ms)(void);
 
 static void emit(const char *p)
@@ -108,11 +111,21 @@ static DWORD WINAPI sleeper(void *arg)
             Sleep(20);
             continue;
         }
-        DWORD t = ms(), dt;
-        Sleep(nap);
+        DWORD t = ms(), n = nap, dt;
+        if (n & SIGNAL) {
+            if (WaitForSingleObject(signal, 100) != WAIT_OBJECT_0)
+                continue;
+            t = set_at;
+            n = 0;
+        } else {
+            Sleep(n);
+        }
         dt = ms() - t;
-        if (dt > nap && dt - nap > late)
-            late = dt - nap;
+        if (dt > n) {
+            late_sum += dt - n;
+            if (dt - n > late)
+                late = dt - n;
+        }
         ++ticks;
         for (DWORD i = spin; i; i--)
             chunk();
@@ -150,6 +163,9 @@ static const struct { const char *name; DWORD nap; int prio; DWORD spin; } naps[
     { "critical-30", 30, THREAD_PRIORITY_TIME_CRITICAL, 0 },
     { "critical-10-busy", 10, THREAD_PRIORITY_TIME_CRITICAL, 20 },
     { "normal-10", 10, THREAD_PRIORITY_NORMAL, 0 },
+    { "normal-10-busy", 10, THREAD_PRIORITY_NORMAL, 50 },
+    { "normal-1-busy", 1, THREAD_PRIORITY_NORMAL, 150 },
+    { "signal-30", SIGNAL | 30, THREAD_PRIORITY_NORMAL, 0 },
 };
 #define NNAPS (sizeof naps / sizeof naps[0])
 
@@ -169,6 +185,10 @@ static DWORD measure(void (*fn)(void), DWORD time, struct meter *m)
         fn();
         did(m, &last);
         now = last;
+        if ((nap & SIGNAL) && now - set_at >= (nap & ~SIGNAL)) {
+            set_at = now;
+            SetEvent(signal);
+        }
     } while (now - t < time);
     return m->work * 10000 / (now - t);
 }
@@ -189,7 +209,7 @@ static DWORD peer_alone(void)
 static void case_(HANDLE tick, unsigned w, unsigned n, int peers, const DWORD *alone, DWORD palone)
 {
     struct meter me;
-    char line[300];
+    char line[400];
     pump();
     SetThreadPriority(tick, naps[n].prio);
     spin = naps[n].spin;
@@ -197,15 +217,17 @@ static void case_(HANDLE tick, unsigned w, unsigned n, int peers, const DWORD *a
     Sleep(50);
     for (int i = 0; i < PEERS; i++)
         s->m[i].work = s->m[i].runs = s->m[i].gap = 0;
-    ticks = late = 0;
+    ticks = late = late_sum = 0;
     s->active = (1u << peers) - 1;
     DWORD t = ms(), r = measure(works[w].fn, TEST_MS, &me), dt = ms() - t;
     s->active = 0;
     DWORD p0 = s->m[0].work * 10000 / dt, p1 = s->m[1].work * 10000 / dt;
+    DWORD woke = ticks, own = woke * spin * 10000 / dt;
     nap = 0;
-    wsprintfA(line, "CPUSHARE %s sleeper=%s peers=%d x %s share=%lu peer=%lu peer2=%lu runs=%lu gap_ms=%lu peer_gap_ms=%lu ticks=%lu late_ms=%lu\r\n",
+    wsprintfA(line, "CPUSHARE %s sleeper=%s peers=%d x %s share=%lu peer=%lu peer2=%lu runs=%lu gap_ms=%lu peer_gap_ms=%lu ticks=%lu late_ms=%lu late_avg=%lu own=%lu\r\n",
               works[w].name, naps[n].name, peers, calls[s->kind].name, (r * 100 + alone[w] / 2) / alone[w], (p0 * 100 + palone / 2) / palone,
-              (p1 * 100 + palone / 2) / palone, me.runs, me.gap, s->m[0].gap, ticks, late);
+              (p1 * 100 + palone / 2) / palone, me.runs, me.gap, s->m[0].gap, woke, late,
+              woke ? late_sum / woke : 0, (own * 100 + alone[0] / 2) / alone[0]);
     emit(line);
     Sleep(50);
 }
@@ -250,6 +272,8 @@ void WINAPI start(void)
             Sleep(5);
     }
     DWORD id;                           /* Windows 98 wants a place for it */
+    signal = CreateEventA(NULL, FALSE, FALSE, NULL);
+    check(signal != NULL, "event");
     HANDLE tick = CreateThread(NULL, 0, sleeper, NULL, 0, &id);
     check(tick != NULL, "sleeper");
     for (DWORD t = GetTickCount(); GetTickCount() - t < 2000; Sleep(10))
@@ -267,8 +291,9 @@ void WINAPI start(void)
         for (unsigned n = 0; n < NNAPS; n++)
             if (w < 3 || n < 2)
                 case_(tick, w, n, 1, alone, palone);
-    case_(tick, 0, 0, 2, alone, palone);
-    case_(tick, 0, 1, 2, alone, palone);
+    for (unsigned n = 0; n < NNAPS; n++)
+        if (n < 2 || naps[n].prio == THREAD_PRIORITY_NORMAL)
+            case_(tick, 0, n, 2, alone, palone);
     case_(tick, 1, 0, 2, alone, palone);
     case_(tick, 1, 1, 2, alone, palone);
     for (unsigned k = 1; k < NCALLS; k++) {

@@ -1533,13 +1533,17 @@ more is painted than on SE, 18 of 100 children that moved a little. [Results](..
 `make CPU=486 B=build images build/CPUSHARE.EXE`, then `PROBE=CPUSHARE scripts/wndgap.sh`, about 25 s.
 [CPUSHARE](../../tools/diskbg/cpushare.c) works (computes, draws, sends messages) next to one or two copies of itself, which compute
 or make one short system call after another, and next to a thread that sleeps and wakes. For each case it prints what each
-got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, and how
-late the sleeping thread was. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
+got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, how
+late the sleeping thread was (`late_ms` at most, `late_avg` on average) and its own part of the CPU (`own`). The `signal-30` thread waits for an
+event that the working program sets every 30 ms. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
 third thread computes too). It also runs from `run=` on Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#sharing-the-processor).
 
 W32TEST check 157 is the worst case in short: a computing thread next to one that calls `GetSystemTime` in a loop must
 get at least a quarter of the time. It is left out on a CPU without CPUID's DE bit, as 86Box shows itself without
 [`cpu_debug_regs_486`](../../86box/README.md): breakpoints do nothing there.
+
+Check 158: a thread that sleeps 10 ms ten times next to two computing ones needs at most 350 ms, 200 as a rule. Before
+[threads that slept went first](../BENCH.md#sleeping-next-to-busy-programs) it was 400.
 
 ### Pauses in drawing
 
