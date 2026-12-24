@@ -9,6 +9,7 @@
 #define _OLE32_
 #include "../lib/mini.h"
 #include <objbase.h>
+#include "../lib/guidstr.h"
 
 /* ------------------------------------------------ the task allocator */
 
@@ -58,7 +59,6 @@ EXPORT HRESULT WINAPI CoLockObjectExternal(LPUNKNOWN u, BOOL l, BOOL last) { ret
 EXPORT HRESULT WINAPI CoDisconnectObject(LPUNKNOWN u, DWORD r) { return S_OK; }
 EXPORT DWORD WINAPI CoGetCurrentProcess(void) { return GetCurrentProcessId(); }
 
-
 EXPORT HRESULT WINAPI CoCreateGuid(GUID *g)
 {
     static DWORD n;
@@ -74,27 +74,15 @@ EXPORT HRESULT WINAPI CoCreateGuid(GUID *g)
 
 /* -------------------------------------------------------- GUID strings */
 
-static const char hex[] = "0123456789ABCDEF";
-
 EXPORT INT WINAPI StringFromGUID2(REFGUID g, LPOLESTR s, INT n)
 {
+    char a[39];
     if (n < 39)
         return 0;
-    u8 b[16];
-    b[0] = (u8)(g->Data1 >> 24); b[1] = (u8)(g->Data1 >> 16); b[2] = (u8)(g->Data1 >> 8); b[3] = (u8)g->Data1;
-    b[4] = (u8)(g->Data2 >> 8); b[5] = (u8)g->Data2; b[6] = (u8)(g->Data3 >> 8); b[7] = (u8)g->Data3;
-    memcpy(b + 8, g->Data4, 8);
-    int k = 0;
-    s[k++] = '{';
-    for (int i = 0; i < 16; i++) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            s[k++] = '-';
-        s[k++] = hex[b[i] >> 4];
-        s[k++] = hex[b[i] & 15];
-    }
-    s[k++] = '}';
-    s[k++] = 0;
-    return k;
+    guid_str(g, a);
+    for (int i = 0; i < 39; i++)
+        s[i] = a[i];
+    return 39;
 }
 
 EXPORT HRESULT WINAPI StringFromCLSID(REFCLSID c, LPOLESTR *s)
@@ -117,27 +105,12 @@ EXPORT HRESULT WINAPI CLSIDFromString(LPCOLESTR s, LPCLSID g)
     }
     if (*s != '{')              /* a ProgID */
         return CLSIDFromProgID(s, g) == S_OK ? S_OK : CO_E_CLASSSTRING;
-    u8 b[16];
-    int k = 0;
-    if (*s++ != '{')
-        return CO_E_CLASSSTRING;
-    for (int i = 0; i < 16; i++) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            if (s[k++] != '-')
-                return CO_E_CLASSSTRING;
-        int h = hexval(s[k]), l = hexval(s[k + 1]);
-        if (h < 0 || l < 0)
-            return CO_E_CLASSSTRING;
-        b[i] = (u8)(h << 4 | l);
-        k += 2;
-    }
-    if (s[k] != '}')
-        return CO_E_CLASSSTRING;
-    g->Data1 = (DWORD)b[0] << 24 | (DWORD)b[1] << 16 | (DWORD)b[2] << 8 | b[3];
-    g->Data2 = (WORD)(b[4] << 8 | b[5]);
-    g->Data3 = (WORD)(b[6] << 8 | b[7]);
-    memcpy(g->Data4, b + 8, 8);
-    return S_OK;
+    char a[37];
+    int i = 0;
+    for (; i < 36 && s[i + 1]; i++)
+        a[i] = s[i + 1] < 128 ? (char)s[i + 1] : '?';
+    a[i] = 0;
+    return i == 36 && s[37] == '}' && guid_from(a, g) ? S_OK : CO_E_CLASSSTRING;
 }
 EXPORT HRESULT WINAPI IIDFromString(LPCOLESTR s, LPIID g) { return CLSIDFromString(s, g); }
 
@@ -223,14 +196,8 @@ static DWORD drag_keys(void)
  * resources 1 to 3 (ole32.rc), the "no" pointer where nothing can drop */
 static HCURSOR drag_cursor(DWORD e)
 {
-    HINSTANCE me = GetModuleHandleA("OLE32.DLL");
-    if (e & DROPEFFECT_MOVE)
-        return LoadCursorA(me, MAKEINTRESOURCEA(1));
-    if (e & DROPEFFECT_COPY)
-        return LoadCursorA(me, MAKEINTRESOURCEA(2));
-    if (e & DROPEFFECT_LINK)
-        return LoadCursorA(me, MAKEINTRESOURCEA(3));
-    return LoadCursorA(NULL, IDC_NO);
+    int id = e & DROPEFFECT_MOVE ? 1 : e & DROPEFFECT_COPY ? 2 : e & DROPEFFECT_LINK ? 3 : 0;
+    return id ? LoadCursorA(GetModuleHandleA("OLE32.DLL"), MAKEINTRESOURCEA(id)) : LoadCursorA(NULL, IDC_NO);
 }
 
 /* A modal loop, as in Windows: the mouse is captured by a hidden window
