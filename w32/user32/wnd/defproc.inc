@@ -252,8 +252,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         WINDOWPOS *p = (WINDOWPOS *)lp;
         if (!(p->flags & SWP_NOSIZE) && has_minmax(w->style)) {
             MINMAXINFO mm;
-            minmax_default(w, &mm);
-            SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
+            minmax_ask(w, &mm);
             minmax_clamp(&mm, &p->cx, &p->cy);
         }
         return 0;
@@ -261,11 +260,10 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_WINDOWPOSCHANGED: {
         /* the client area moved: WM_MOVE; then if it changed size: WM_SIZE */
         WINDOWPOS *p = (WINDOWPOS *)lp;
-        if (!(p->flags & 0x1000))           /* SWP_NOCLIENTMOVE */
-            SendMessageA(h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
-        if ((!(p->flags & 0x800) || (p->flags & 0x8000)) && (w = W(h)) != NULL)  /* SWP_NOCLIENTSIZE, SWP_STATECHANGED */
-            SendMessageA(h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
-                         w->iconic ? 0 : MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+        if (!(p->flags & SWP_NOCLIENTMOVE))
+            send_place(w);
+        if ((p->flags & (SWP_NOCLIENTSIZE | SWP_STATECHANGED)) != SWP_NOCLIENTSIZE && (w = W(h)) != NULL)
+            send_size(w);
         return 0;
     }
     case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:

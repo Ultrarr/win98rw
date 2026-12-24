@@ -63,17 +63,7 @@ static HFONT dlg_font(const WORD *p, int ex, const WORD **after)
                           DEFAULT_CHARSET, 0, 0, 0, 0, face);
     if (!f)
         return NULL;
-    HDC dc = GetDC(NULL);
-    HGDIOBJ o = SelectObject(dc, f);
-    TEXTMETRICA tm;
-    SIZE sz;
-    static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    GetTextMetricsA(dc, &tm);
-    GetTextExtentPoint32A(dc, abc, 52, &sz);
-    SelectObject(dc, o);
-    ReleaseDC(NULL, dc);
-    base_x = imax((sz.cx / 26 + 1) / 2, 1);
-    base_y = imax(tm.tmHeight, 1);
+    base_y = imax(font_size(f, &base_x), 1);
     if (ncache < 8) {
         cache[ncache].pt = pt;
         cache[ncache].weight = weight;
@@ -152,7 +142,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         ws |= WS_CLIPSIBLINGS, wex |= WS_EX_CONTROLPARENT;
     RECT r = { 0, 0, dlu_x(cx), dlu_y(cy) };
     AdjustWindowRectEx(&r, ws, hm != NULL, wex);
-    int ww = r.right - r.left, wh = r.bottom - r.top;
+    int ww = rc_w(&r), wh = rc_h(&r);
     POINT at = { dlu_x(x), dlu_y(y) };
     if (child)
         ;                               /* in the parent's client area */
@@ -176,9 +166,8 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     /* WM_GETFONT already returns the template font during WM_SETFONT. */
     if (style & DS_SETFONT)
         SetWindowLongA(d, DWL_FONT_, (LONG)font);
-    if ((style & DS_SETFONT) && proc) { /* without a dialog procedure it hears neither this nor WM_INITDIALOG */
+    if ((style & DS_SETFONT) && proc)   /* without a dialog procedure it hears neither this nor WM_INITDIALOG */
         SendMessageA(d, WM_SETFONT, (WPARAM)font, 0);
-    }
 
     /* the controls, each on a DWORD boundary */
     for (int i = 0; i < n && IsWindow(d); i++) {
@@ -228,14 +217,14 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     int page = (style & DS_CONTROL) != 0;
     W(d)->dialog = 1;
     if (proc && SendMessageA(d, WM_INITDIALOG, page ? 0 : (WPARAM)dlg_first_control(d), lp) && !page && IsWindow(d) &&
-        !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED)) {
+        !dlg_ended(d)) {
         HWND c = dlg_first_control(d);
         if (c && c != d)
             dlg_go_to(d, c);
         else
             dlg_first_focus(d);
     }
-    if (IsWindow(d) && (style & WS_VISIBLE) && !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED)) {
+    if (IsWindow(d) && (style & WS_VISIBLE) && !dlg_ended(d)) {
         ShowWindow(d, SW_SHOW);
         UpdateWindow(d);
     }
@@ -280,7 +269,7 @@ static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc
         }
         return -1;
     }
-    if (GetWindowWord(d, DWL_ENDED_) & DLG_ENDED) {         /* EndDialog in WM_INITDIALOG */
+    if (dlg_ended(d)) {                 /* EndDialog in WM_INITDIALOG */
         INT_PTR r = GetWindowLongA(d, DWL_RESULT_);
         ev(EVENT_SYSTEM_DIALOGEND, d, OBJID_WINDOW, 0);
         DestroyWindow(d);

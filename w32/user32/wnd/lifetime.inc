@@ -68,8 +68,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
         if (child)
             parent = p;
         else {
-            while (ISCHILD(p))
-                p = p->parent;
+            p = root_of(p);
             owner = p == desktop ? NULL : p;
         }
     } else if (child) {
@@ -185,8 +184,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     /* a sizable or overlapped window's size keeps within its tracking limits */
     if (has_minmax(style)) {
         MINMAXINFO mm;
-        minmax_default(w, &mm);
-        SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
+        minmax_ask(w, &mm);
         if (!W(h))
             return NULL;
         minmax_clamp(&mm, &cx, &cy);
@@ -227,18 +225,17 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
     /* children and popups hear their size and place now, an overlapped
      * window when it is first shown (as in Windows) */
     if (style & (WS_CHILD | WS_POPUP)) {
-        SendMessageA(w->h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+        SendMessageA(w->h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc_w(&w->cr), rc_h(&w->cr)));
         if (!W(h))
             return NULL;
-        SendMessageA(w->h, WM_MOVE, 0, MAKELPARAM(w->cr.left - pr.left, w->cr.top - pr.top));
+        send_place(w);
     } else
         w->need_size = 1;
     if (!W(h))
         return NULL;
     /* WS_MINIMIZE, WS_MAXIMIZE: put in its place here, then shown (as Windows does) */
     if (style & WS_MINIMIZE) {
-        w->normal = w->wr;
-        rc_off(&w->normal, -pr.left, -pr.top);
+        w->normal = in_parent(w);
         if (w->style & WS_MAXIMIZE) {
             w->to_max = 1;
             w->style &= ~WS_MAXIMIZE;
@@ -262,15 +259,10 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 static char no_text[1];
 void wnd_set_text(struct wnd *w, const char *s)
 {
-    unsigned n = s ? strlen(s) : 0;
-    char *t = no_text;
-    if (n) {
-        t = mem_alloc(n + 1);
-        memcpy(t, s, n + 1);
-    }
+    char *t = s && *s ? str_dup(s) : NULL;
     if (w->text && w->text != no_text)
         mem_free(w->text);
-    w->text = t;
+    w->text = t ? t : no_text;
 }
 
 /* the window is gone: nothing knows its handle any more */
@@ -352,10 +344,8 @@ EXPORT_TURN BOOL WINAPI DestroyWindow(HWND h)
 {
     USER_TURN;
     struct wnd *w = W(h);
-    if (w && w->tid && w->tid != MET()) {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    if (w && w->tid && w->tid != MET())
+        return fail(ERROR_ACCESS_DENIED);
     return destroy_window(h);
 }
 
@@ -377,7 +367,7 @@ static BOOL destroy_window(HWND h)
     if (hid && ISCHILD(w))   /* this exposes what was under it */
         ShowWindow(h, SW_HIDE);
     else if (hid)
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        set_state(h, SWP_HIDEWINDOW);
     if (!(w = W(h)))
         return TRUE;
     /* A top-level window's owned windows go next. Those of a child, and
@@ -425,15 +415,13 @@ static BOOL destroy_window(HWND h)
 }
 
 /* the flags of a SetWindowPos that minimizes, maximizes or restores */
-#define SWP_STATE (SWP_FRAMECHANGED | SWP_NOCOPYBITS | 0x8000 /* SWP_STATECHANGED */)
+#define SWP_STATE (SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_STATECHANGED)
 
 /* The place it comes back to: noted when it leaves it */
 static void keep_normal(struct wnd *w)
 {
-    if (w->iconic || (w->style & WS_MAXIMIZE))
-        return;
-    w->normal = w->wr;
-    rc_off(&w->normal, -w->parent->cr.left, -w->parent->cr.top);
+    if (!w->iconic && !(w->style & WS_MAXIMIZE))
+        w->normal = in_parent(w);
 }
 
 /* maximized: the size and the place WM_GETMINMAXINFO gives, through
@@ -447,8 +435,7 @@ static void maximize(struct wnd *w, int show, UINT flags)
     int iconic = w->iconic, was_max = (w->style & WS_MAXIMIZE) != 0;
     MINMAXINFO mm;
     keep_normal(w);
-    minmax_default(w, &mm);
-    SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
+    minmax_ask(w, &mm);
     if (!(w = W(h)))
         return;
     if (iconic && (!SendMessageA(h, WM_QUERYOPEN, 0, 0) || !(w = W(h))))
@@ -466,7 +453,7 @@ static void maximize(struct wnd *w, int show, UINT flags)
     if (show && !ISVIS(w))
         w->need_size = 0;
     SetWindowPos(h, HWND_TOP, mm.ptMaxPosition.x, mm.ptMaxPosition.y, mm.ptMaxSize.x, mm.ptMaxSize.y,
-                 SWP_FRAMECHANGED | (was_max ? 0 : 0x8000) | flags | (show ? ISVIS(w) ? 0 : SWP_SHOWWINDOW : SWP_NOACTIVATE) |
+                 SWP_FRAMECHANGED | (was_max ? 0 : SWP_STATECHANGED) | flags | (show ? ISVIS(w) ? 0 : SWP_SHOWWINDOW : SWP_NOACTIVATE) |
                  (iconic ? SWP_NOCOPYBITS : 0));
     if (iconic && show && W(h))
         reopened(h);
@@ -590,8 +577,8 @@ static void restore(struct wnd *w, UINT flags)
     w->need_size = 0;
     vis_gen++;
     w->parts = iconic;
-    SetWindowPos(h, HWND_TOP, w->normal.left, w->normal.top, w->normal.right - w->normal.left,
-                 w->normal.bottom - w->normal.top, SWP_FRAMECHANGED | 0x8000 | (iconic ? SWP_NOCOPYBITS : 0) |
+    SetWindowPos(h, HWND_TOP, w->normal.left, w->normal.top, rc_w(&w->normal),
+                 rc_h(&w->normal), SWP_FRAMECHANGED | SWP_STATECHANGED | (iconic ? SWP_NOCOPYBITS : 0) |
                  (ISVIS(w) ? 0 : SWP_SHOWWINDOW) | (ISCHILD(w) && (flags & SWP_NOACTIVATE) ? SWP_NOZORDER : 0) | flags);
     if (iconic && W(h))
         reopened(h);
@@ -716,10 +703,8 @@ static BOOL show_window(HWND h, int cmd)
 EXPORT BOOL WINAPI ShowOwnedPopups(HWND h, BOOL show)
 {
     struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (!w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     HWND own[64];
     int n = 0;
     for (struct wnd *x = desktop->child; x && n < 64; x = x->next)

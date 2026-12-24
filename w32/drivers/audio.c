@@ -3,8 +3,9 @@
 #include "audio.h"
 
 static const struct audio_host *host;
-#define card (*host->play)
-#define rec (*host->capture)
+#define card (*host->card)
+#define playing (*host->playing)
+#define rec (*host->rec)
 #define dbgout host->dbgout
 #define env_get host->env_get
 #define delay_ms host->delay_ms
@@ -12,9 +13,8 @@ static const struct audio_host *host;
 #define irq_give host->irq_give
 #define irq_count host->irq_count
 #define dma_program host->dma_program
-#define dma_program_in host->dma_program_in
+#define stream_irq host->stream_irq
 #define dma_off host->dma_off
-#define dma_off_in host->dma_off_in
 #define dma_mask host->dma_mask
 #define dma_unmask host->dma_unmask
 #define pci_read host->pci_read

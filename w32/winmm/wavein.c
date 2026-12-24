@@ -90,8 +90,8 @@ static u32 take(struct wave *w, const u8 *src, u32 n, u8 *dst, u32 room, u32 *ma
 static u32 fill(struct wave *w, WAVEHDR **done)
 {
     u32 n = 0;
-    rec_update();
-    u32 avail = rec.got - w->read, r = rec.ring_size;
+    stream_update(&rec);
+    u32 avail = rec.done - w->read, r = rec.ring_size;
     if (avail > r - r / 8) {            /* the chip went round on us: keep the newest half */
         u32 drop = (avail - r / 2) / w->hw_frame * w->hw_frame;
         w->read += drop;
@@ -138,18 +138,18 @@ static u32 run_frames(struct wave *w)
 {
     if (!w->running)
         return 0;
-    u32 hw = (rec.got - w->run_start) / w->hw_frame;
+    u32 hw = (rec.done - w->run_start) / w->hw_frame;
     return w->step == 0x10000 ? hw : (u32)((u64)hw * w->app.rate / w->hw.rate);
 }
 
 /* -------------------------------------------------------------- API */
 
-static int dev_ok(UINT id) { return (id == 0 || id == WAVE_MAPPER) && card_probe() && card.drv->rec_start; }
+static int dev_ok(UINT id) { return (id == 0 || id == WAVE_MAPPER) && card_probe() && card.drv->records; }
 
 EXPORT UINT WINAPI waveInGetNumDevs(void)
 {
     CARD_AHEAD();
-    return card_probe() && card.drv->rec_start ? 1 : 0;
+    return card_probe() && card.drv->records ? 1 : 0;
 }
 
 EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA c, UINT n)
@@ -268,7 +268,7 @@ EXPORT MMRESULT WINAPI waveInStart(HWAVEIN h)
     MMRESULT r = rec_card_start(&w->hw);
     if (r)
         return r;
-    w->read = w->run_start = rec.got;
+    w->read = w->run_start = rec.done;
     w->ph = 0;
     w->prev[0] = w->prev[1] = 0;
     w->running = 1;
@@ -334,7 +334,7 @@ EXPORT MMRESULT WINAPI waveInGetPosition(HWAVEIN h, LPMMTIME t, UINT n)
     if (!t || n < sizeof(MMTIME))
         return MMSYSERR_INVALPARAM;
     wavein_pump();                      /* a program that polls the position gets its headers */
-    rec_update();
+    stream_update(&rec);
     u32 frames = w->pos_before + run_frames(w);
     return wave_position(w, frames, t);
 }

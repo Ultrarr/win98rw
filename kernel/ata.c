@@ -90,10 +90,25 @@ static u8 wait_drq(u16 io)
     return 0xFF;
 }
 
-static void select(const struct ata_dev *d, u8 head_bits)
+/* a status of wait_drq: the drive wants or has data; refused: an error, or none came */
+static int wants_data(u8 s) { return s != 0xFF && !(s & (ST_ERR | ST_DF)) && (s & ST_DRQ); }
+static int refused(u8 s) { return s == 0xFF || (s & (ST_ERR | ST_DF)); }
+
+static void select_at(u16 io, u16 ctl, int slave, u8 head_bits)
 {
-    outb(d->io + 6, (u8)(0xA0 | (d->slave ? 0x10 : 0) | head_bits));
-    delay400(d->ctl);
+    outb(io + 6, (u8)(0xA0 | (slave ? 0x10 : 0) | head_bits));
+    delay400(ctl);
+}
+
+static void select(const struct ata_dev *d, u8 head_bits) { select_at(d->io, d->ctl, d->slave, head_bits); }
+
+/* the drive selected and ready for a command: 0, or -1 if it stays busy */
+static int select_idle(u16 io, u16 ctl, int slave, u8 head_bits)
+{
+    if (wait_idle(io) == 0xFF)
+        return -1;
+    select_at(io, ctl, slave, head_bits);
+    return wait_idle(io) == 0xFF ? -1 : 0;
 }
 
 static void model(char *dst, const u16 *id)
@@ -115,8 +130,7 @@ static int identify(u32 ch, u32 sl, u16 *id)
     if (inb(io + 7) == 0xFF)
         return 0;                   /* nothing drives the bus */
     outb(ctl, 0x02);                /* nIEN: polled until ata_irq_start */
-    outb(io + 6, (u8)(0xA0 | (sl ? 0x10 : 0)));
-    delay400(ctl);
+    select_at(io, ctl, (int)sl, 0);
     if (wait_idle(io) == 0xFF)
         return 0;
     outb(io + 2, 0);
@@ -136,7 +150,7 @@ static int identify(u32 ch, u32 sl, u16 *id)
     if (m || h)
         return 0;                   /* SATA signatures and the like: not ours */
     s = wait_drq(io);
-    if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+    if (!wants_data(s))
         return 0;
     ins16(io, id, 256);
     return 1;
@@ -259,7 +273,7 @@ static int io32_check(struct ata_dev *d, const u16 *id)
         outb(d->io + 7, 0xEC);
         delay400(d->ctl);
         u8 s = wait_drq(d->io);
-        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+        if (!wants_data(s))
             return 0;
         d->io32 = 1;
         data_in(d, (u8 *)again, 1);
@@ -277,14 +291,13 @@ static int io32_check(struct ata_dev *d, const u16 *id)
 static int identify_packet(u32 ch, u32 sl, u16 *id)
 {
     u16 io = io_of(ch), ctl = ctl_of(ch);
-    outb(io + 6, (u8)(0xA0 | (sl ? 0x10 : 0)));
-    delay400(ctl);
+    select_at(io, ctl, (int)sl, 0);
     if (wait_idle(io) == 0xFF)
         return 0;
     outb(io + 7, 0xA1);
     delay400(ctl);
     u8 s = wait_drq(io);
-    if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+    if (!wants_data(s))
         return 0;
     ins16(io, id, 256);
     return (id[0] >> 14) == 2 && ((id[0] >> 8) & 0x1F) == 5;    /* ATAPI, a CD-ROM device */
@@ -385,43 +398,30 @@ void ata_init(void)
  * and issues cmd, or cmd48 on an LBA48 drive. */
 static int issue(struct ata_dev *d, u64 lba, u32 n, u8 cmd, u8 cmd48)
 {
-    if (wait_idle(d->io) == 0xFF)
+    u8 head = (u8)(0x40 | ((lba >> 24) & 15));
+    if (d->lba48)
+        head = 0x40;
+    else if (!d->lba) {
+        u32 l = (u32)lba, t = l / d->spt, c = t / d->heads;
+        if (c >= 65536)
+            return -1;
+        head = (u8)(t % d->heads);
+        lba = (l % d->spt + 1) | c << 8;    /* sector, cylinder: the registers of the address */
+    }
+    if (select_idle(d->io, d->ctl, d->slave, head))
         return -1;
     if (d->lba48) {
-        select(d, 0x40);
-        if (wait_idle(d->io) == 0xFF)
-            return -1;
         outb(d->io + 2, (u8)(n >> 8));
         outb(d->io + 3, (u8)(lba >> 24));
         outb(d->io + 4, (u8)(lba >> 32));
         outb(d->io + 5, (u8)(lba >> 40));
-        outb(d->io + 2, (u8)n);
-        outb(d->io + 3, (u8)lba);
-        outb(d->io + 4, (u8)(lba >> 8));
-        outb(d->io + 5, (u8)(lba >> 16));
-        outb(d->io + 7, cmd48);
-    } else if (d->lba) {
-        select(d, (u8)(0x40 | ((lba >> 24) & 15)));
-        if (wait_idle(d->io) == 0xFF)
-            return -1;
-        outb(d->io + 2, (u8)n);
-        outb(d->io + 3, (u8)lba);
-        outb(d->io + 4, (u8)(lba >> 8));
-        outb(d->io + 5, (u8)(lba >> 16));
-        outb(d->io + 7, cmd);
-    } else {
-        u32 l = (u32)lba, s = l % d->spt + 1, t = l / d->spt, h = t % d->heads, c = t / d->heads;
-        if (c >= 65536)
-            return -1;
-        select(d, (u8)h);
-        if (wait_idle(d->io) == 0xFF)
-            return -1;
-        outb(d->io + 2, (u8)n);
-        outb(d->io + 3, (u8)s);
-        outb(d->io + 4, (u8)c);
-        outb(d->io + 5, (u8)(c >> 8));
-        outb(d->io + 7, cmd);
+        cmd = cmd48;
     }
+    outb(d->io + 2, (u8)n);
+    outb(d->io + 3, (u8)lba);
+    outb(d->io + 4, (u8)(lba >> 8));
+    outb(d->io + 5, (u8)(lba >> 16));
+    outb(d->io + 7, cmd);
     return 0;
 }
 
@@ -730,7 +730,7 @@ static int start_cmd(void)
         /* the first block goes without an interrupt, once the drive asks */
         delay400(d->ctl);
         u8 s = wait_drq(d->io);
-        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ)) {
+        if (!wants_data(s)) {
             kprintf("ata: write error at sector %u: status %x error %x\n", (u32)rq.lba, s, inb(d->io + 1));
             goto fail;
         }
@@ -750,8 +750,7 @@ fail:
  * and the check for a lost interrupt) */
 static int would_interrupt(void)
 {
-    u16 io = io_of(rq.ch), ctl = ctl_of(rq.ch);
-    u8 s = inb(ctl);                /* the alternate status: acknowledges nothing */
+    u8 s = inb(ctl_of(rq.ch));                /* the alternate status: acknowledges nothing */
     switch (rq.phase) {
     case PH_PIO_IN:
         return !(s & ST_BSY) && (s & (ST_DRQ | ST_ERR | ST_DF));
@@ -760,7 +759,6 @@ static int would_interrupt(void)
         return (bs & 0x02) || (!(s & ST_BSY) && (!(bs & 0x01) || (s & (ST_ERR | ST_DF))));
     }
     default:
-        (void)io;
         return !(s & ST_BSY);
     }
 }
@@ -777,7 +775,6 @@ static void tell(void)
     }
 }
 
-/* until the request ends: 0, or its result */
 /* kio.c: spin with interrupts on for at most ms while the background
  * request goes, touching the drive as wait_req does; 1 if it ended */
 int ata_spin(u32 ms)
@@ -861,6 +858,7 @@ static void no_answer(void)
     finish(-2);
 }
 
+/* until the request ends: 0, or its result */
 static int wait_req(void)
 {
     u32 t0 = vtd_ms(), polls = 0;
@@ -984,26 +982,33 @@ static int by_irq(u32 ch)
     return chans[ch].on && pic_open(chans[ch].irq);
 }
 
+/* a new request for a disk or a CD-ROM drive on channel ch; its caller
+ * gives the command and sets rq.result = 1 when it goes. async: the
+ * kernel does not wait for it */
+static void new_request(u32 ch, struct ata_dev *d, struct atapi_dev *c, void *buf, int write, int async)
+{
+    rq.ch = (u8)ch;
+    rq.d = d;
+    rq.c = c;
+    rq.p = buf;
+    rq.write = (u8)write;
+    rq.async = (u8)async;
+    rq.rd = (u8)(async && !write);
+    rq.reported = rq.told = rq.again = 0;
+    rq.n = rq.i = rq.rest = 0;
+    rq.len = rq.done = 0;
+    rq.by_irq = (u8)(async ? chans[ch].on : by_irq(ch));
+    rq.since = rq.began = vtd_ms();
+    rq.ready_at = 0;
+    nien(ch, rq.by_irq);
+}
+
 static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
 {
     ata_quiesce();
-    rq.ch = (u8)ch_of(d->io);
-    rq.d = d;
-    rq.c = NULL;
+    new_request(ch_of(d->io), d, NULL, p, write, async);
     rq.lba = lba;
-    rq.n = 0;
-    rq.i = 0;
     rq.rest = n;
-    rq.p = p;
-    rq.write = (u8)write;
-    rq.async = (u8)async;
-    rq.reported = 0;
-    rq.told = 0;
-    rq.again = 0;
-    rq.rd = (u8)(async && !write);
-    rq.by_irq = (u8)(async ? chans[rq.ch].on : by_irq(rq.ch));
-    rq.since = rq.began = vtd_ms();
-    rq.ready_at = 0;
     rq.phase = PH_IDLE;
     rq.result = 1;
     if (!write)
@@ -1013,6 +1018,12 @@ static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
         return -1;
     }
     return 0;
+}
+
+/* a request for these sectors may go in the background now */
+static int may_start(u32 dev, u64 lba, u32 n)
+{
+    return dev < ata_count && n && lba + n <= ata[dev].sectors && ata_idle() && chans[ch_of(ata[dev].io)].on;
 }
 
 /* n sectors at lba to (from) buf; 0 or an error. CHS requests do not cross
@@ -1037,9 +1048,7 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
  * its channel is polled). */
 int ata_read_async(u32 dev, u64 lba, u32 n, void *buf)
 {
-    if (dev >= ata_count || !n || lba + n > ata[dev].sectors || !ata_idle())
-        return -1;
-    if (!chans[ch_of(ata[dev].io)].on)
+    if (!may_start(dev, lba, n))
         return -1;
     reap();
     if (begin(&ata[dev], lba, n, (u8 *)buf, 0, 1)) {
@@ -1055,16 +1064,12 @@ int ata_read_async(u32 dev, u64 lba, u32 n, void *buf)
  * channel. */
 int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf)
 {
-    if (dev >= ata_count || !n || lba + n > ata[dev].sectors || !ata_idle())
+    if (!may_start(dev, lba, n))
         return 1;
-    if (!chans[ch_of(ata[dev].io)].on)
-        return 1;                   /* its interrupt may come later (after the timer's) */
     reap();
     kio_forget(dev, lba, n);
-    if (begin(&ata[dev], lba, n, (u8 *)buf, 1, 1)) {
+    if (begin(&ata[dev], lba, n, (u8 *)buf, 1, 1))
         reap();                     /* failed at once: told as any other end */
-        return 0;
-    }
     return 0;
 }
 
@@ -1083,19 +1088,9 @@ static int flush(u32 dev, int async)
     ata_quiesce();
     if (wait_idle(d->io) == 0xFF)
         return async ? 1 : d->fc ? -1 : 0;
-    rq.ch = (u8)ch;
-    rq.d = d;
-    rq.c = NULL;
-    rq.write = 0;
-    rq.async = (u8)async;
-    rq.reported = 0;
-    rq.told = 0;
+    new_request(ch, d, NULL, NULL, 0, async);
     rq.rd = 0;
-    rq.by_irq = (u8)(async ? chans[ch].on : by_irq(ch));
-    rq.since = rq.began = vtd_ms();
-    rq.ready_at = 0;
     rq.result = 1;
-    nien(ch, rq.by_irq);
     select(d, 0);
     rq.phase = PH_NODATA;
     d->flushes++;
@@ -1182,38 +1177,33 @@ void ata_irq_give(u32 ch)
     nien(ch, 1);
 }
 
-/* A command from outside (IOR_IDE_PASS_THROUGH, ios.c) to drive d, by
+/* A command from outside (IOR_IDE_PASS_THROUGH, ios.c) to a drive, by
  * programmed I/O and polled: r is the task file as in the SMART IOCTL
  * API's IDEREGS (features, count, sector, cylinder low and high,
  * drive/head, command), n the 512-byte sectors that follow at buf. The
  * registers the drive leaves come back in r, with the error register in
  * r[0] and the status in r[6]. 0, 1 if the drive reported an error, -1
  * if it did not answer. */
-static int pass(const struct ata_dev *d, u8 *r, u32 n, void *buf, int write)
+static int pass(u16 io, u16 ctl, int slave, u8 *r, u32 n, void *buf, int write)
 {
-    u32 ch = ch_of(d->io);
-    u16 io = d->io;
     u8 *p = buf, s;
     ata_quiesce();
-    if (wait_idle(io) == 0xFF)
+    if (select_idle(io, ctl, slave, r[5] & 0x4F))
         return -1;
-    select(d, r[5] & 0x4F);
-    if (wait_idle(io) == 0xFF)
-        return -1;
-    nien(ch, 0);
+    nien(ch_of(io), 0);
     for (u32 i = 0; i < 5; i++)
         outb(io + 1 + i, r[i]);
     outb(io + 7, r[6]);
-    delay400(d->ctl);
+    delay400(ctl);
     for (;;) {
         s = n ? wait_drq(io) : wait_idle(io);
-        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !n)
+        if (refused(s) || !n)
             break;
         if (write)
             outs16(io, p, 256);
         else
             ins16(io, p, 256);
-        delay400(d->ctl);
+        delay400(ctl);
         p += 512;
         n--;
     }
@@ -1224,16 +1214,15 @@ static int pass(const struct ata_dev *d, u8 *r, u32 n, void *buf, int write)
 
 int ata_pass(u32 dev, u8 *r, u32 n, void *buf, int write)
 {
-    return dev < ata_count ? pass(&ata[dev], r, n, buf, write) : -1;
+    const struct ata_dev *d = &ata[dev];
+    return dev < ata_count ? pass(d->io, d->ctl, d->slave, r, n, buf, write) : -1;
 }
 
 /* the same to CD-ROM drive i: IDENTIFY PACKET DEVICE, say */
 int atapi_pass(u32 i, u8 *r, u32 n, void *buf, int write)
 {
-    if (i >= atapi_count)
-        return -1;
-    struct ata_dev d = { .io = atapi[i].io, .ctl = atapi[i].ctl, .slave = atapi[i].slave };
-    return pass(&d, r, n, buf, write);
+    const struct atapi_dev *c = &atapi[i];
+    return i < atapi_count ? pass(c->io, c->ctl, c->slave, r, n, buf, write) : -1;
 }
 
 /* ------------------------------------------------------------------ ATAPI
@@ -1242,27 +1231,13 @@ int atapi_pass(u32 i, u8 *r, u32 n, void *buf, int write)
  * count it puts in the cylinder registers, an interrupt for each and one
  * at the end. REQUEST SENSE tells what went wrong. */
 
-static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
+/* the request begins: 0, or as packet() */
+static u32 start_packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len, int async)
 {
-    struct ata_dev d = { .io = c->io, .ctl = c->ctl, .slave = c->slave };
-    u32 ch = ch_of(c->io);
-    ata_quiesce();
-    if (wait_idle(c->io) == 0xFF)
+    if (select_idle(c->io, c->ctl, c->slave, 0))
         return 0x20000;
-    select(&d, 0);
-    if (wait_idle(c->io) == 0xFF)
-        return 0x20000;
-    rq.ch = (u8)ch;
-    rq.d = NULL;
-    rq.c = c;
-    rq.async = 0;
-    rq.by_irq = (u8)by_irq(ch);
-    rq.p = buf;
+    new_request(ch_of(c->io), NULL, c, buf, 0, async);
     rq.len = len;
-    rq.done = 0;
-    rq.since = rq.began = vtd_ms();
-    rq.ready_at = 0;
-    nien(ch, rq.by_irq);
     u32 lim = len < 0xF800 ? (len ? len : 2) : 0xF800;
     outb(c->io + 1, 0);             /* PIO */
     outb(c->io + 4, (u8)lim);
@@ -1270,61 +1245,44 @@ static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
     outb(c->io + 7, 0xA0);
     delay400(c->ctl);
     u8 s = wait_drq(c->io);
-    if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ))
+    if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ)) {
+        rq.told = rq.reported = 1;  /* it never went: nothing to tell */
         return (s & ST_ERR) ? ~0u : 0x20000;
+    }
     rq.result = 1;
     rq.phase = PH_PACKET;
     outs16(c->io, cmd, 6);
+    return 0;
+}
+
+/* 0, ~0 if the drive reports an error, 0x20000 if it does not answer */
+static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
+{
+    ata_quiesce();
+    u32 e = start_packet(c, cmd, buf, len, 0);
+    if (e)
+        return e;
     delay400(c->ctl);
     int r = wait_req();
     return !r ? 0 : r == -1 ? ~0u : 0x20000;
 }
 
-/* READ (10) of n blocks (at most 31) into a buffer of kio.c, not waited
- * for: 0 if the drive took the command (kio_ended tells the end; an
- * error there just means the caller reads it the usual way), -1 if not. */
+/* READ (10) of n blocks at lba, at most 31: within the byte count limit's 0F800h */
+#define READ10_MAX 31
+#define READ10(lba, n) { 0x28, 0, (u8)((lba) >> 24), (u8)((lba) >> 16), (u8)((lba) >> 8), (u8)(lba), 0, 0, (u8)(n) }
+
+/* n blocks into a buffer of kio.c, not waited for: 0 if the drive took
+ * the command (kio_ended tells the end; an error there just means the caller reads it the usual way), -1 if not. */
 int atapi_read_async(u32 i, u32 lba, u32 n, void *buf)
 {
-    if (i >= atapi_count || !n || n > 31 || !ata_idle())
+    if (i >= atapi_count || !n || n > READ10_MAX || !ata_idle())
         return -1;
     struct atapi_dev *c = &atapi[i];
-    u32 ch = ch_of(c->io);
-    if (!chans[ch].on || !c->blocks || lba + n > c->blocks)
+    if (!chans[ch_of(c->io)].on || !c->blocks || lba + n > c->blocks)
         return -1;
-    struct ata_dev d = { .io = c->io, .ctl = c->ctl, .slave = c->slave };
+    u8 cmd[12] = READ10(lba, n);
     reap();
-    if (wait_idle(c->io) == 0xFF)
-        return -1;
-    select(&d, 0);
-    if (wait_idle(c->io) == 0xFF)
-        return -1;
-    rq.ch = (u8)ch;
-    rq.d = NULL;
-    rq.c = c;
-    rq.write = 0;
-    rq.async = 1;
-    rq.rd = 1;
-    rq.told = rq.reported = 0;
-    rq.by_irq = 1;
-    rq.p = buf;
-    rq.len = n * 2048;
-    rq.done = 0;
-    rq.since = rq.began = vtd_ms();
-    rq.ready_at = 0;
-    nien(ch, 1);
-    outb(c->io + 1, 0);             /* PIO */
-    outb(c->io + 4, (u8)0x00);
-    outb(c->io + 5, (u8)0xF8);      /* 0F800h, as packet() */
-    outb(c->io + 7, 0xA0);
-    delay400(c->ctl);
-    u8 s = wait_drq(c->io);
-    if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ))
-        return -1;
-    u8 cmd[12] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, (u8)n };
-    rq.result = 1;
-    rq.phase = PH_PACKET;
-    outs16(c->io, cmd, 6);
-    return 0;
+    return start_packet(c, cmd, buf, n * 2048, 1) ? -1 : 0;
 }
 
 static u32 command(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
@@ -1340,6 +1298,13 @@ static u32 command(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
     if ((e >> 16) == 6)
         c->changed = 1, c->blocks = 0;
     return e ? e : 0x40000;
+}
+
+/* the same, once more if the drive only tells of a changed disc */
+static u32 command_again(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
+{
+    u32 e = command(c, cmd, buf, len);
+    return (e >> 16) == 6 ? command(c, cmd, buf, len) : e;
 }
 
 u32 atapi_ready(u32 i)
@@ -1378,10 +1343,7 @@ u32 atapi_audio(u32 i, const u8 *cdb, void *buf, u32 len)
     default:
         return 0x50000;
     }
-    u32 e = command(&atapi[i], cdb, len ? buf : NULL, len);
-    if ((e >> 16) == 6)
-        e = command(&atapi[i], cdb, len ? buf : NULL, len);
-    return e;
+    return command_again(&atapi[i], cdb, len ? buf : NULL, len);
 }
 
 /* READ TOC (43h), format 0 with MSF addresses: the 4-byte header (length,
@@ -1390,13 +1352,9 @@ u32 atapi_toc(u32 i, void *buf, u32 len)
 {
     if (i >= atapi_count)
         return 0x20000;
-    struct atapi_dev *c = &atapi[i];
     u8 cmd[12] = { 0x43, 0x02, 0, 0, 0, 0, 0, (u8)(len >> 8), (u8)len };
     memset(buf, 0, len);
-    u32 e = command(c, cmd, buf, len);
-    if ((e >> 16) == 6)
-        e = command(c, cmd, buf, len);
-    return e;
+    return command_again(&atapi[i], cmd, buf, len);
 }
 
 u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
@@ -1405,21 +1363,14 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
         return 0x20000;
     struct atapi_dev *c = &atapi[i];
     u8 *p = buf;
-    while (n) {
-        u32 k = n > 31 ? 31 : n;    /* within the byte count limit's 0F800h */
-        if (kio_take(KIO_CD + i, lba, k, p)) {
-            lba += k;               /* read in the background for this call (kio.c) */
-            n -= k;
-            p += k * 2048;
-            continue;
-        }
-        u8 cmd[12] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, (u8)k };
+    for (u32 k; n; lba += k, n -= k, p += k * 2048) {
+        k = n > READ10_MAX ? READ10_MAX : n;
+        if (kio_take(KIO_CD + i, lba, k, p))
+            continue;               /* read in the background for this call (kio.c) */
+        u8 cmd[12] = READ10(lba, k);
         u32 e = command(c, cmd, p, k * 2048);
         if (e)                      /* a changed disc too: its blocks are not the ones asked for */
             return e;
-        lba += k;
-        n -= k;
-        p += k * 2048;
     }
     return 0;
 }
@@ -1469,12 +1420,12 @@ int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf)
             return -1;
         delay400(d->ctl);
         s = panic_wait(d->io, ST_DRQ);
-        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+        if (!wants_data(s))
             return -1;
         outs16(d->io, p, 256);
         delay400(d->ctl);
         s = panic_wait(d->io, 0);
-        if (s == 0xFF || (s & (ST_ERR | ST_DF)))
+        if (refused(s))
             return -1;
     }
     select(d, 0);

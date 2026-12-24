@@ -16,8 +16,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
-void shell_notify(int code, HWND h);
-
 #define HKL_US ((HKL)0x04090409)
 #define HKL_RU ((HKL)0x04190419)
 static HKL layouts[4];
@@ -41,44 +39,11 @@ static const u8 ru_keys[][2] = {
 };
 #define RU_KEYS (sizeof ru_keys / sizeof ru_keys[0])
 
-static int reg_str(const char *key, const char *name, char *out, DWORD n)
-{
-    static LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-    static LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-    static LONG (WINAPI *close)(HKEY);
-    if (!open) {
-        HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-        if (!a)
-            return 0;
-        open = (void *)GetProcAddress(a, "RegOpenKeyExA");
-        query = (void *)GetProcAddress(a, "RegQueryValueExA");
-        close = (void *)GetProcAddress(a, "RegCloseKey");
-        if (!open || !query || !close) {
-            open = NULL;
-            return 0;
-        }
-    }
-    HKEY k;
-    if (open(HKEY_CURRENT_USER, key, 0, KEY_READ, &k))
-        return 0;
-    DWORD type = 0, cb = n - 1;
-    LONG r = query(k, name, NULL, &type, (BYTE *)out, &cb);
-    close(k);
-    if (r || type != REG_SZ)
-        return 0;
-    out[cb < n ? cb : n - 1] = 0;
-    return 1;
-}
-
 static HKL hkl_of(const char *s)
 {
     u32 v = 0;
-    for (; *s; s++) {
-        int d = *s >= '0' && *s <= '9' ? *s - '0' : (*s | 32) >= 'a' && (*s | 32) <= 'f' ? (*s | 32) - 'a' + 10 : -1;
-        if (d < 0)
-            break;
+    for (int d; (d = hexval(*s)) >= 0; s++)
         v = v << 4 | (u32)d;
-    }
     v &= 0xFFFF;
     return v == 0x0409 ? HKL_US : v == 0x0419 ? HKL_RU : NULL;
 }
@@ -89,9 +54,10 @@ static void kbd_load(void)
         return;
     loaded = 1;
     char v[16], n[4] = "1";
-    for (int i = 1; i <= 9 && nlayouts < 4; i++) {
+    HMODULE a = reg_begin();
+    for (int i = 1; a && i <= 9 && nlayouts < 4; i++) {
         n[0] = (char)('0' + i);
-        if (!reg_str("Keyboard Layout\\Preload", n, v, sizeof v))
+        if (!reg_str(HKEY_CURRENT_USER, "Keyboard Layout\\Preload", n, v, sizeof v))
             break;
         HKL h = hkl_of(v);
         int dup = 0;
@@ -105,8 +71,10 @@ static void kbd_load(void)
         if (GetACP() == 1251)
             layouts[nlayouts++] = HKL_RU;
     }
-    if (reg_str("Keyboard Layout\\Toggle", "Hotkey", v, sizeof v) && v[0] >= '1' && v[0] <= '3')
+    if (a && reg_str(HKEY_CURRENT_USER, "Keyboard Layout\\Toggle", "Hotkey", v, sizeof v) && v[0] >= '1' && v[0] <= '3')
         hotkey = v[0] - '0';
+    if (a)
+        reg_end(a);
 }
 
 static void set_layout(int i)
@@ -230,4 +198,52 @@ EXPORT BOOL WINAPI GetKeyboardLayoutNameA(LPSTR out)
         return FALSE;
     snprintf_(out, KL_NAMELENGTH, "%08X", (u32)(DWORD)GetKeyboardLayout(0) & 0xFFFF);
     return TRUE;
+}
+
+/* ------------------------------- the calls that name a layout: there is one */
+EXPORT UINT WINAPI MapVirtualKeyExA(UINT c, UINT t, HKL l) { (void)l; return MapVirtualKeyA(c, t); }
+EXPORT SHORT WINAPI VkKeyScanExA(CHAR c, HKL l) { (void)l; return VkKeyScanA(c); }
+EXPORT int WINAPI ToAsciiEx(UINT vk, UINT sc, const BYTE *ks, LPWORD out, UINT f, HKL l)
+{
+    (void)l;
+    return ToAscii(vk, sc, ks, out, f);
+}
+EXPORT UINT WINAPI GetKBCodePage(void) { return GetOEMCP(); }
+
+/* the scan code and shift state of an OEM character (-1: not on the keyboard) */
+EXPORT DWORD WINAPI OemKeyScan(WORD oem)
+{
+    char o = (char)oem, a;
+    OemToCharBuffA(&o, &a, 1);
+    SHORT v = VkKeyScanA(a);
+    if (v == -1)
+        return 0xFFFFFFFF;
+    UINT sc = MapVirtualKeyA(v & 0xFF, 0);
+    if (!sc)
+        return 0xFFFFFFFF;
+    return sc | (DWORD)(v & 0xFF00) << 8;
+}
+
+/* ------------------------------------------------- input from programs */
+
+EXPORT UINT WINAPI SendInput(UINT n, LPINPUT in, int size)
+{
+    if (!in || size != (int)sizeof(INPUT))
+        return fail(ERROR_INVALID_PARAMETER);
+    for (UINT i = 0; i < n; i++) {
+        if (in[i].type == INPUT_KEYBOARD) {
+            const KEYBDINPUT *k = &in[i].ki;
+            BYTE vk = (BYTE)k->wVk, sc = (BYTE)k->wScan;
+            if (!vk && sc)
+                vk = (BYTE)MapVirtualKeyA(sc, 1);
+            else if (!sc)
+                sc = (BYTE)MapVirtualKeyA(vk, 0);
+            keybd_event(vk, sc, k->dwFlags, k->dwExtraInfo);
+        } else if (in[i].type == INPUT_MOUSE) {
+            const MOUSEINPUT *m = &in[i].mi;
+            mouse_event(m->dwFlags, (DWORD)m->dx, (DWORD)m->dy, m->mouseData, m->dwExtraInfo);
+        }
+        /* INPUT_HARDWARE: nothing to give it to */
+    }
+    return n;
 }

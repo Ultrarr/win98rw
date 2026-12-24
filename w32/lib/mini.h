@@ -33,7 +33,8 @@ int stricmp_(const char *a, const char *b);
 int strcmp_(const char *a, const char *b);
 int snprintf_(char *b, unsigned n, const char *fmt, ...);
 int vsnprintf_(char *b, unsigned n, const char *fmt, __builtin_va_list ap);
-void *mem_alloc(unsigned n);                            /* zeroed, process heap */
+void *mem_heap(void);
+void *mem_alloc(unsigned n);                            /* zeroed; from the shared heap in a shared DLL */
 void *mem_alloc_raw(unsigned n);                        /* the same, not zeroed */
 void mem_free(void *p);
 int dyntab_grow(struct dyntab *t, unsigned n);          /* room for n entries; 0: not possible */

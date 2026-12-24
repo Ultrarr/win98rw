@@ -49,11 +49,11 @@ static void std_client(struct wnd *w, const RECT *wr, RECT *c)
     c->left += b; c->right -= b; c->top += b; c->bottom -= b;
     if (has_caption(w))
         c->top += cap_h(w);
-    c->top += menu_bar_height(w, wr->right - wr->left - 2 * border_w(w));
+    c->top += menu_bar_height(w, rc_w(wr) - 2 * border_w(w));
     /* a scroll bar that does not fit is not there */
-    if ((w->style & WS_VSCROLL) && c->right - c->left >= GetSystemMetrics(SM_CXVSCROLL))
+    if ((w->style & WS_VSCROLL) && rc_w(c) >= GetSystemMetrics(SM_CXVSCROLL))
         c->right -= GetSystemMetrics(SM_CXVSCROLL);
-    if ((w->style & WS_HSCROLL) && c->bottom - c->top > GetSystemMetrics(SM_CYHSCROLL))
+    if ((w->style & WS_HSCROLL) && rc_h(c) > GetSystemMetrics(SM_CYHSCROLL))
         c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
     if (c->right < c->left) c->right = c->left;
     if (c->bottom < c->top) c->bottom = c->top;
@@ -63,15 +63,15 @@ static void std_client(struct wnd *w, const RECT *wr, RECT *c)
 static UINT class_redraw(const struct wnd *w, const RECT *wr, const RECT *old)
 {
     UINT style = w->cls->wc.style;
-    return ((style & CS_HREDRAW) && wr->right - wr->left != old->right - old->left ? WVR_HREDRAW : 0) |
-           ((style & CS_VREDRAW) && wr->bottom - wr->top != old->bottom - old->top ? WVR_VREDRAW : 0);
+    return ((style & CS_HREDRAW) && rc_w(wr) != rc_w(old) ? WVR_HREDRAW : 0) |
+           ((style & CS_VREDRAW) && rc_h(wr) != rc_h(old) ? WVR_VREDRAW : 0);
 }
 
 /* the pixels of the old client area that a new one at c keeps: as many as
  * fit, at the side that WM_NCCALCSIZE names (the top left) */
 static void valid_client(UINT how, const RECT *c, const RECT *old, RECT *from, RECT *to)
 {
-    int cx = imin(c->right - c->left, old->right - old->left), cy = imin(c->bottom - c->top, old->bottom - old->top);
+    int cx = imin(rc_w(c), rc_w(old)), cy = imin(rc_h(c), rc_h(old));
     if ((how & WVR_REDRAW) || cx <= 0 || cy <= 0) {
         rc_set(from, 0, 0, 0, 0);
         *to = *from;
