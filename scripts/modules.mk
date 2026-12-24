@@ -3,7 +3,7 @@ MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d input w16 sound registry s
 WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis dlls vxd
 SUITES := kernel dpmi $(WINDOWS_SUITES)
 BUILDS := kernel dpmi $(MODULES_WITH_TESTS) wdm usb
-.PHONY: help test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
+.PHONY: help test-wininit test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
 
 help:
 	@echo 'Build a component and its probes without images:'
@@ -11,7 +11,7 @@ help:
 	@echo 'Run host checks without a guest:'
 	@echo '  make check-NAME   NAME = $(patsubst check-%,%,$(HOST_CHECKS))'
 	@echo 'Boot one test suite in QEMU on a temporary disk:'
-	@echo '  make test-NAME    NAME = $(SUITES) setup'
+	@echo '  make test-NAME    NAME = $(SUITES) wininit setup'
 	@echo 'Pack the setup medium for a CD or a USB stick (docs/SETUP.md):'
 	@echo '  make setup        -> $(B)/setup.iso'
 	@echo 'Pack the system disk for a manual run without the test disks:'
