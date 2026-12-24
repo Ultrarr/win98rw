@@ -564,6 +564,8 @@ does for pictures. Not started:
   Done ([#703](https://github.com/Ultrarr/win98rw/pull/703)): [raster operations with a brush and `GetDIBits`](../BENCH.md#raster-operations-with-a-brush-and-getdibits): an ellipse with `R2_XORPEN` 20 ms (was 53, SE 22), `BitBlt` with `PSDPxax` 16 (80, SE 17), `GetDIBits` 45 (160, SE 49).
   Found on the way: `BitBlt` and DIBs of 8 bits onto 16, 24 and 32 went pixel by pixel. Done ([#710](https://github.com/Ultrarr/win98rw/pull/710)): [600×400 in 28 to 37 ms](../BENCH.md#pictures-of-8-bits-on-deeper-surfaces) (was 138 to 149, SE 33 to 39).
   Left: 16×16 pictures into DIB sections take 0.11 to 0.14 ms (SE 0.08 to 0.09), raster operations of 8-bit pictures at 32 bits 67 to 84 ms (SE 48 to 69).
+  Done ([#715](https://github.com/Ultrarr/win98rw/pull/715)): [16×16 in 0.06 to 0.08 ms](../BENCH.md#small-pictures-and-raster-operations-of-8-bit-pictures), the operations 28 to 54 (SE 48 to 64).
+  Left: 16×16 with a raster operation and a pattern brush takes up to twice SE's time (0.21 to 0.34 ms, SE 0.13 to 0.27).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
@@ -617,6 +619,7 @@ does for pictures. Not started:
   Left: reductions of 24-bit and 8-bit DIBs with `BLACKONWHITE` onto 24 and 32 bits take up to 19% longer than on SE. Plain ones between equal depths do too in QEMU: enlarged 34 ms at 8 bits (SE 14), 41 at 32 (SE 21), reduced 24 (SE 4) and 25 (SE 6); not measured on a card.
   Done ([#706](https://github.com/Ultrarr/win98rw/pull/706)): [GDI32 makes code for the row](../testing/gd5429.md#stretches-with-code-made-for-the-row): enlarged 9 ms at 8 bits, 18 at 32, reduced 4 and 6; on the GD5429 all kinds are faster than on SE at 8, 16 and 24 bits.
   Left: in QEMU 16×16 pictures take up to 7% longer than on SE, an 8-bit DIB reduced onto 16 bits 9%.
+  Done for the 16×16 ones ([#715](https://github.com/Ultrarr/win98rw/pull/715)): [at least 10% faster than on SE](../BENCH.md#small-pictures-and-raster-operations-of-8-bit-pictures). The reduced DIB takes 4% longer in the same runs, others up to 3%.
   Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
   [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of

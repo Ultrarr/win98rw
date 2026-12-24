@@ -10,6 +10,11 @@
 struct mix {
     int kind;                       /* enum mix_kind */
     u32 one[MIX_WORDS], q1[MIX_WORDS], s1[MIX_WORDS], sq[MIX_WORDS];
+    int plain;                      /* a brush of one colour: a row may start at any pixel of it */
+    /* for sources of 8 bits (mixcode.inc) */
+    const u8 *code;                 /* NULL: none yet */
+    int asked;                      /* so many pixels were drawn without it */
+    u16 at[MIX_WORDS];
 };
 enum mix_kind {
     MIX_FLIP,                       /* q ^ one */
@@ -50,8 +55,11 @@ static int all_alike(const u32 *p, const u32 *q, u32 v)
     return 1;
 }
 
-static __attribute__((noinline)) void mix_make(struct mix *m, const struct rop *rop, const u32 *brush, int bypp)
+static __attribute__((noinline)) void mix_make(struct mix *m, const struct rop *rop, const u32 *brush, int bypp, int plain)
 {
+    m->plain = plain;
+    m->code = NULL;
+    m->asked = 0;
     const u32 *k = rop->k, mask = bypp == 4 ? 0xFFFFFF : ~0u;
     int words = 2 * bypp;           /* a period */
     for (int i = 0; i < MIX_WORDS; i++) {
@@ -87,6 +95,7 @@ static __attribute__((noinline)) void mix_make(struct mix *m, const struct rop *
         m->kind = MIX_ALL;
 }
 
+#define MIX_LEAST 32                    /* bytes of a row whose constants are worth making, our choice */
 /* The constants for the surface's row y under f (NULL: the operation has no
  * brush), of which so many bytes are drawn. NULL: the brush does not repeat like
  * that, or they are not worth it for these few. */
@@ -95,12 +104,8 @@ static const struct mix *mix_line(struct dc *d, const struct brush_fill *f, cons
     struct brush_fill *b = (struct brush_fill *)f;
     int plain = !f || (!f->pattern && !f->dither), k = plain ? 0 : y & 7;
     u32 solid = f && plain ? f->solid : 0;
-    if (!plain && !b->mixes) {
-        static u32 brushes;
-        if (!++brushes)
-            brushes++;
-        b->mixes = brushes;
-    }
+    if (!plain && !b->mixes)
+        b->mixes = brush_number();
     if (mixed.code != rop->code || mixed.bypp != bypp || mixed.brush != (plain ? 0 : f->mixes) || mixed.solid != solid) {
         mixed.code = rop->code;
         mixed.bypp = bypp;
@@ -110,7 +115,7 @@ static const struct mix *mix_line(struct dc *d, const struct brush_fill *f, cons
     }
     if (mixed.made >> k & 1)
         return &mixed.line[k];
-    if (bytes < 32)
+    if (bytes < MIX_LEAST)
         return NULL;
     u32 one[8];
     const u8 *line = (u8 *)one;
@@ -119,74 +124,136 @@ static const struct mix *mix_line(struct dc *d, const struct brush_fill *f, cons
             pack_put((u8 *)one, i, bypp, solid);
     else if (!(line = brush_line(d, f, y, bypp)))
         return NULL;
-    mix_make(&mixed.line[k], rop, (const u32 *)line, bypp);
+    mix_make(&mixed.line[k], rop, (const u32 *)line, bypp, plain);
     mixed.made |= (u8)(1 << k);
     return &mixed.line[k];
 }
 
-static inline __attribute__((always_inline)) u32 mix_do(const int kind, u32 q, u32 s, u32 one, u32 q1, u32 s1, u32 sq)
+/* One dword of each kind, from S on to the Q; C(n): the n-th constant. The
+ * compiler had 8 to 10 instructions for what takes 4 to 6. */
+#define MIX_ONE C(0)
+#define MIX_Q1 C(1)
+#define MIX_S1 C(2)
+#define MIX_SQ C(3)
+#define C(N) "%c[at]+" #N "*%c[apart](%[one])"
+#define Q "%c[at](%[q])"
+#define S "%c[at](%[s])"
+#define DO(OP, FROM, TO) OP " " FROM ", " TO "\n\t"
+#define V "%[v]"
+#define W "%[w]"
+static inline __attribute__((always_inline)) void mix_word(dword_ *q, const dword_ *s, const u32 *one, const int kind, const int i)
 {
+    u32 v, w;
+#define RUN(CODE) __asm__ volatile(CODE \
+        : [v] "=&r"(v), [w] "=&r"(w) \
+        : [q] "r"(q), [s] "r"(s), [one] "r"(one), [at] "i"(4 * i), [apart] "i"(4 * MIX_WORDS) : "cc", "memory")
+#define RUN1(CODE) __asm__ volatile(CODE \
+        : [v] "=&r"(v) \
+        : [q] "r"(q), [s] "r"(s), [one] "r"(one), [at] "i"(4 * i), [apart] "i"(4 * MIX_WORDS) : "cc", "memory")
+#define RUN0(CODE) __asm__ volatile(CODE \
+        : [v] "=&r"(v) \
+        : [q] "r"(q), [one] "r"(one), [at] "i"(4 * i), [apart] "i"(4 * MIX_WORDS) : "cc", "memory")
     switch (kind) {
-    case MIX_FLIP: return q ^ one;
-    case MIX_DEST: return (q & q1) ^ one;
-    case MIX_SOURCE: return (s & s1) ^ one;
-    case MIX_FLIP_SOURCE: return q ^ ((s & s1) ^ one);
-    case MIX_MASK: return ((q ^ s1) & s) ^ one;
-    case MIX_MERGE: return ((q ^ s1) & s) ^ one ^ q;
-    case MIX_MASK24: return ((q ^ s1) & s & 0xFFFFFF) ^ one;
-    case MIX_MERGE24: return ((((q ^ s1) & s) ^ q) & 0xFFFFFF) ^ one;
-    case MIX_BLEND: return ((q ^ s) & s1) ^ q ^ one;
-    case MIX_BOTH: return (s & q & sq) ^ one;
-    case MIX_NEITHER: return (~q & s & s1) ^ one;
-    default: return (((s & sq) ^ q1) & q) ^ (s & s1) ^ one;
+    case MIX_FLIP: RUN0(DO("movl", MIX_ONE, V) DO("xorl", V, Q)); break;
+    case MIX_DEST: RUN0(DO("movl", Q, V) DO("andl", MIX_Q1, V) DO("xorl", MIX_ONE, V) DO("movl", V, Q)); break;
+    case MIX_SOURCE: RUN1(DO("movl", S, V) DO("andl", MIX_S1, V) DO("xorl", MIX_ONE, V) DO("movl", V, Q)); break;
+    case MIX_FLIP_SOURCE: RUN1(DO("movl", S, V) DO("andl", MIX_S1, V) DO("xorl", MIX_ONE, V) DO("xorl", V, Q)); break;
+    case MIX_MASK: RUN1(DO("movl", Q, V) DO("xorl", MIX_S1, V) DO("andl", S, V) DO("xorl", MIX_ONE, V) DO("movl", V, Q)); break;
+    case MIX_MERGE: RUN1(DO("movl", Q, V) DO("xorl", MIX_S1, V) DO("andl", S, V) DO("xorl", MIX_ONE, V) DO("xorl", V, Q)); break;
+    case MIX_MASK24:
+        RUN1(DO("movl", Q, V) DO("xorl", MIX_S1, V) DO("andl", S, V) DO("andl", "$0xFFFFFF", V) DO("xorl", MIX_ONE, V) DO("movl", V, Q));
+        break;
+    case MIX_MERGE24:
+        RUN1(DO("movl", Q, V) DO("xorl", MIX_S1, V) DO("andl", S, V) DO("xorl", Q, V) DO("andl", "$0xFFFFFF", V) DO("xorl", MIX_ONE, V)
+             DO("movl", V, Q));
+        break;
+    case MIX_BLEND: RUN1(DO("movl", Q, V) DO("xorl", S, V) DO("andl", MIX_S1, V) DO("xorl", MIX_ONE, V) DO("xorl", V, Q)); break;
+    case MIX_BOTH: RUN1(DO("movl", S, V) DO("andl", MIX_SQ, V) DO("andl", Q, V) DO("xorl", MIX_ONE, V) DO("movl", V, Q)); break;
+    case MIX_NEITHER:
+        RUN1(DO("movl", Q, V) "notl " V "\n\t" DO("andl", MIX_S1, V) DO("andl", S, V) DO("xorl", MIX_ONE, V) DO("movl", V, Q));
+        break;
+    default:
+        RUN(DO("movl", S, V) DO("movl", S, W) DO("andl", MIX_SQ, V) DO("andl", MIX_S1, W) DO("xorl", MIX_Q1, V) DO("xorl", MIX_ONE, W)
+            DO("andl", Q, V) DO("xorl", W, V) DO("movl", V, Q));
     }
+#undef RUN
+#undef RUN1
+#undef RUN0
+}
+#undef MIX_ONE
+#undef MIX_Q1
+#undef MIX_S1
+#undef MIX_SQ
+#undef C
+#undef Q
+#undef S
+#undef DO
+#undef V
+#undef W
+_Static_assert(__builtin_offsetof(struct mix, sq) - __builtin_offsetof(struct mix, one) == 12 * MIX_WORDS, "the four follow each other");
+
+static inline __attribute__((always_inline)) void mix_words(dword_ *q, const dword_ *s, const u32 *one, const int kind, const int n)
+{
+#pragma GCC unroll 8
+    for (int i = 0; i < n; i++)
+        mix_word(q, s, one, kind, i);
 }
 
-/* some * unroll dwords, unroll a multiple of the brush's period or 1; o: the
- * first one's place in it */
-static inline __attribute__((always_inline)) void mix_words(dword_ *q, const dword_ *s, int some, const struct mix *m, int o,
-                                                            const int kind, const int unroll)
+/* so many dwords, o: the first one's place in the brush's period of so
+ * many; it is 6 or a power of 2 up to 8 */
+static inline __attribute__((always_inline)) void mix_run(dword_ *q, const dword_ *s, int n, const struct mix *m, int o, const int kind,
+                                                          const int period)
 {
     const u32 *one = m->one + o;
-    do {
-#pragma GCC unroll 8
-        for (int i = 0; i < unroll; i++)
-            q[i] = mix_do(kind, q[i], kind >= MIX_SOURCE ? s[i] : 0, one[i], one[i + MIX_WORDS], one[i + 2 * MIX_WORDS],
-                          one[i + 3 * MIX_WORDS]);
-        q += unroll;
-        if (kind >= MIX_SOURCE)
-            s += unroll;
-        if (unroll == 1)
-            one++;
-    } while (--some);
+    for (; n >= period; n -= period, q += period, s += period)
+        mix_words(q, s, one, kind, period);
+    if (n & 4) {
+        mix_words(q, s, one, kind, 4);
+        q += 4, s += 4, one += 4;
+    }
+    if (n & 2) {
+        mix_words(q, s, one, kind, 2);
+        q += 2, s += 2, one += 2;
+    }
+    if (n & 1)
+        mix_words(q, s, one, kind, 1);
 }
-_Static_assert(__builtin_offsetof(struct mix, sq) - __builtin_offsetof(struct mix, one) == 12 * MIX_WORDS, "the four follow each other");
+
+/* the bits of one operation on fewer than a dword: any kind's */
+static inline __attribute__((always_inline)) u32 mix_few(u32 q, u32 s, u32 one, u32 q1, u32 s1, u32 sq)
+{
+    return (((s & sq) ^ q1) & q) ^ (s & s1) ^ one;
+}
+
+typedef u16 __attribute__((may_alias, aligned(1))) half_;
 
 /* n pixels from x on: q = the operation of m on q and s (NULL: it has no
  * source). s and q do not overlap. */
 static __attribute__((noinline)) void mix_row(u8 *q, const u8 *s, int x, int n, int bypp, const struct mix *m)
 {
     int o = (x & 7) * bypp, bytes = n * bypp;
-#define BYTE() do { \
-        *q = (u8)mix_do(MIX_ALL, *q, s ? *s++ : 0, ((u8 *)m->one)[o], ((u8 *)m->q1)[o], ((u8 *)m->s1)[o], ((u8 *)m->sq)[o]); \
-        q++, o++, bytes--; \
+#define FEW(T) do { \
+        const u8 *k = (const u8 *)m->one + o; \
+        *(T *)q = (T)mix_few(*(T *)q, s ? *(const T *)s : 0, *(const T *)k, *(const T *)(k + 4 * MIX_WORDS), \
+                             *(const T *)(k + 8 * MIX_WORDS), *(const T *)(k + 12 * MIX_WORDS)); \
+        q += sizeof(T), o += (int)sizeof(T), bytes -= (int)sizeof(T); \
+        if (s) \
+            s += sizeof(T); \
     } while (0)
-    while (bytes && (o & 3))
-        BYTE();
-    if (o == 8 * bypp)
-        o = 0;
-    /* whole blocks, then the dwords that are left */
-    for (int unroll = bypp == 3 ? 6 : 8, some; (some = (bytes >> 2) / unroll) || unroll > 1; unroll = 1) {
-        if (!some)
-            continue;
+    if (bytes && (o & 1))
+        FEW(u8);
+    if (bytes >= 2 && (o & 2))
+        FEW(half_);
+    int words = (o & 3) ? 0 : bytes >> 2;       /* not: there was one byte */
+    if (words) {
+        if (o == 8 * bypp)
+            o = 0;
 #define RUN(K) \
         case K: \
-            if (unroll == 8) \
-                mix_words((dword_ *)q, (const dword_ *)s, some, m, o >> 2, K, 8); \
-            else if (unroll == 6) \
-                mix_words((dword_ *)q, (const dword_ *)s, some, m, o >> 2, K, 6); \
+            if (bypp == 3) \
+                mix_run((dword_ *)q, (const dword_ *)s, words, m, o >> 2, K, 6); \
             else \
-                mix_words((dword_ *)q, (const dword_ *)s, some, m, o >> 2, K, 1); \
+                mix_run((dword_ *)q, (const dword_ *)s, words, m, o >> 2, K, 8); \
             break
         switch (m->kind) {
         RUN(MIX_FLIP);
@@ -203,17 +270,20 @@ static __attribute__((noinline)) void mix_row(u8 *q, const u8 *s, int x, int n, 
         RUN(MIX_ALL);
         }
 #undef RUN
-        some *= unroll * 4;
-        q += some;
+        q += 4 * words;
         if (s)
-            s += some;
-        bytes -= some;
-        if (unroll == 1) {
-            o += some;
-            break;
+            s += 4 * words;
+        bytes &= 3;
+        /* the last ones in the brush's period */
+        o += 4 * words;
+        if (bytes) {
+            const int period = 8 * bypp;
+            o = bypp == 3 ? o % period : o & (period - 1);
         }
     }
-    while (bytes)
-        BYTE();
-#undef BYTE
+    if (bytes >= 2)
+        FEW(half_);
+    if (bytes)
+        FEW(u8);
+#undef FEW
 }

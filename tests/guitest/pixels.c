@@ -1370,3 +1370,103 @@ void test_from8(HDC screen)
         DeleteObject(own);
     }
 }
+
+/* Small pictures of 8 bits under raster operations with a brush, again and
+ * again so that what is kept from one call to the next is used, against the
+ * bits worked out here. The picture's colours, the text colour and the
+ * brush's origin change on the way. */
+void test_small_mixes(HDC screen)
+{
+    enum { MW = 64, MH = 24, ROW = MW * 4 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    static const DWORD rop[8] = { 0x00B8074A, 0x00E20746, SRCAND, SRCERASE, MERGEPAINT, PATPAINT, 0x00960169, NOTSRCCOPY };
+    static const DWORD masks[3] = { 0xF800, 0x7E0, 0x1F };
+    static const WORD bits[8] = { 0x55, 0xAA, 0x0F, 0xF0, 0x33, 0x81, 0xFE, 0x10 };
+    static BYTE want[ROW * MH];
+    RGBQUAD table[256];
+    HDC src = CreateCompatibleDC(screen);
+    HBITMAP mono = CreateBitmap(8, 8, 1, 1, bits);
+    BYTE *from, *to;
+    char msg[120];
+    DWORD seed = 1;
+    for (int c = 0; c < 256; c++)
+        table[c] = bi.c[c] = (RGBQUAD){ (BYTE)(c * 5 | 7), (BYTE)(c * 11 | 7), (BYTE)(c * 23 | 7), 0 };
+    HBITMAP pic = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&from, NULL, 0);
+    if (!src || !mono || !pic)
+        fail(292, "small picture setup");
+    HGDIOBJ src_old = SelectObject(src, pic);
+    for (int n = 0; n < MW * MH; n++)
+        from[n] = (BYTE)(n * 77 ^ n >> 3);
+    for (int i = 0; i < 4; i++) {               /* 555, 565, 24 and 32 bits */
+        int bytes = i < 2 ? 2 : i + 1, pitch = MW * bytes;
+        bi.h.biBitCount = (WORD)(bytes * 8);
+        bi.h.biCompression = i == 1 ? BI_BITFIELDS : BI_RGB;
+        memcpy(bi.c, masks, sizeof masks);
+        HDC dst = CreateCompatibleDC(screen);
+        HBITMAP bmp = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&to, NULL, 0);
+        if (!dst || !bmp)
+            fail(292, "small picture setup");
+        HGDIOBJ dst_old = SelectObject(dst, bmp);
+        for (int n = 0; n < pitch * MH; n++)
+            want[n] = to[n] = i == 3 && (n & 3) == 3 ? 0 : (BYTE)(n * 13);
+        int ox = 0, oy = 0;
+        COLORREF ink[2] = { 0 };                /* of the pattern's bits 0 and 1, or the brush */
+        for (int k = 0; k < 16 * 40; k++) {
+            int part = k / 40, solid = part & 1;
+            DWORD code = rop[part >> 1];
+            if (k % 20 == 0) {                  /* channels of 0 and 255: every surface has them */
+                ox = k / 20 % 8;
+                oy = k / 20 % 5;
+                ink[0] = RGB(k / 20 & 1 ? 255 : 0, 255, k / 40 & 1 ? 255 : 0);
+                ink[1] = RGB(255, 0, k / 20 & 1 ? 0 : 255);
+                SetTextColor(dst, ink[0]);
+                SetBkColor(dst, ink[1]);
+                SetBrushOrgEx(dst, ox, oy, NULL);
+                HBRUSH br = solid ? CreateSolidBrush(ink[0]) : CreatePatternBrush(mono);
+                DeleteObject(SelectObject(dst, br));
+            }
+            if (k % 7 == 0) {
+                int c = k & 255;
+                table[c] = (RGBQUAD){ (BYTE)(k * 3 | 7), (BYTE)(k * 7 | 7), (BYTE)(k | 7), 0 };
+                SetDIBColorTable(src, (UINT)c, 1, &table[c]);
+            }
+            seed = seed * 1103515245u + 12345u;
+            int w = 1 + (int)(seed >> 8 & 0xFF) % (k % 5 ? 20 : 60), h = 1 + (int)(seed >> 16 & 0xFF) % 16;
+            int x = (int)(seed >> 11 & 0xFFF) % (MW + 1 - w), y = (int)(seed >> 20) % (MH + 1 - h), sx = k % (MW + 1 - w), sy = k % (MH + 1 - h);
+            for (int r = y; r < y + h; r++)
+                for (int n = x; n < x + w; n++) {
+                    RGBQUAD c = table[from[(r - y + sy) * MW + n - x + sx]];
+                    int one = !solid && bits[(r - oy) & 7] >> (7 - ((n - ox) & 7)) & 1;
+                    DWORD v[2] = { (DWORD)(c.rgbRed << 16 | c.rgbGreen << 8 | c.rgbBlue),
+                                   (DWORD)(GetRValue(ink[one]) << 16 | GetGValue(ink[one]) << 8 | GetBValue(ink[one])) };
+                    if (i < 2)
+                        for (int t = 0; t < 2; t++)
+                            v[t] = i ? (v[t] >> 8 & 0xF800) | (v[t] >> 5 & 0x7E0) | (v[t] >> 3 & 0x1F) :
+                                       (v[t] >> 9 & 0x7C00) | (v[t] >> 6 & 0x3E0) | (v[t] >> 3 & 0x1F);
+                    for (int b = 0; b < bytes; b++) {
+                        BYTE *q = &want[r * pitch + n * bytes + b];
+                        int s = (int)(v[0] >> 8 * b), p = (int)(v[1] >> 8 * b), out = 0;
+                        for (int t = 0; t < 8; t++)     /* the operation's bit for each brush, source, surface */
+                            if (code >> 16 >> t & 1)
+                                out |= (t & 4 ? p : ~p) & (t & 2 ? s : ~s) & (t & 1 ? *q : ~*q);
+                        *q = i == 3 && b == 3 ? 0 : (BYTE)out;
+                    }
+                }
+            BitBlt(dst, x, y, w, h, src, sx, sy, code);
+            GdiFlush();
+            for (int n = 0; n < pitch * MH; n++)
+                if (to[n] != want[n]) {
+                    wsprintfA(msg, "small picture, kind %d, call %d, %dx%d at %d,%d, byte %d: %x, not %x", i, k, w, h, x, y, n, to[n], want[n]);
+                    fail(292, msg);
+                }
+        }
+        DeleteObject(SelectObject(dst, GetStockObject(WHITE_BRUSH)));
+        SelectObject(dst, dst_old);
+        DeleteDC(dst);
+        DeleteObject(bmp);
+    }
+    SelectObject(src, src_old);
+    DeleteDC(src);
+    DeleteObject(pic);
+    DeleteObject(mono);
+}
