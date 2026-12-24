@@ -13,7 +13,6 @@ DEFINE_GUID(IID_IUnknown_, 0x00000000, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0
 DEFINE_GUID(IID_IClassFactory_, 0x00000001, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
 
 LONG di_objects;
-HINSTANCE di_module;
 
 int same_guid(const GUID *a, const GUID *b) { return a && b && !memcmp(a, b, sizeof(GUID)); }
 
@@ -26,13 +25,13 @@ void wide_from(WCHAR *d, const char *s, unsigned n)
         d[i] = 0;
 }
 
-void ansi_from(char *d, const WCHAR *s, unsigned n)
+/* the name fields of an ANSI or a Unicode structure (MAX_PATH characters) */
+void put_name(void *d, const char *s, int wide)
 {
-    unsigned i = 0;
-    for (; n && s[i] && i + 1 < n; i++)
-        d[i] = s[i] < 256 ? (char)s[i] : '?';
-    if (n)
-        d[i] = 0;
+    if (wide)
+        wide_from(d, s, MAX_PATH);
+    else
+        strncpy_(d, s, MAX_PATH);
 }
 
 /* The versions a program may ask for: DINPUT.DLL 3.0 to 7.0, DINPUT8.DLL
@@ -42,13 +41,9 @@ HRESULT di_check_version(DWORD v, int is8)
 {
     if (!v)
         return DIERR_NOTINITIALIZED;
-    if (is8)
-        return v > 0x0800 ? DIERR_OLDDIRECTINPUTVERSION : v < 0x0800 ? DIERR_BETADIRECTINPUTVERSION : DI_OK;
-    if (v > 0x0700)
+    if (v > (is8 ? 0x0800 : 0x0700))
         return DIERR_OLDDIRECTINPUTVERSION;
-    if (v < 0x0300)
-        return DIERR_BETADIRECTINPUTVERSION;
-    return DI_OK;
+    return v < (is8 ? 0x0800 : 0x0300) ? DIERR_BETADIRECTINPUTVERSION : DI_OK;
 }
 
 /* =========================================================== IDirectInput */
@@ -125,7 +120,7 @@ static HRESULT WINAPI d_initialize(void *self, HINSTANCE h, DWORD v)
     return DI_OK;
 }
 
-static HRESULT create_device(void *self, REFGUID g, void **out, IUnknown *outer, int i8)
+static HRESULT WINAPI d_create_device(void *self, REFGUID g, void **out, IUnknown *outer)
 {
     struct di *d = DI(self);
     if (!out)
@@ -137,12 +132,7 @@ static HRESULT create_device(void *self, REFGUID g, void **out, IUnknown *outer,
         return DIERR_NOAGGREGATION;
     if (!d->version)
         return DIERR_NOTINITIALIZED;
-    return dev_create(d, g, self == &d->iw, out, i8);
-}
-
-static HRESULT WINAPI d_create_device(void *self, REFGUID g, void **out, IUnknown *outer)
-{
-    return create_device(self, g, out, outer, DI(self)->is8);
+    return dev_create(d, g, self == &d->iw, out);
 }
 
 /* IDirectInput7::CreateDeviceEx: the interface asked for by IID */
@@ -152,7 +142,7 @@ static HRESULT WINAPI d_create_device_ex(void *self, REFGUID g, REFIID iid, void
     if (!out)
         return E_POINTER;
     *out = NULL;
-    HRESULT r = create_device(self, g, &dev, outer, 0);
+    HRESULT r = d_create_device(self, g, &dev, outer);
     if (FAILED(r))
         return r;
     r = ((IUnknown *)dev)->lpVtbl->QueryInterface((IUnknown *)dev, iid, out);
@@ -177,7 +167,7 @@ static int type_matches(const struct dikind *k, DWORD t, int is8)
     return dt == t;
 }
 
-static HRESULT enum_devices(void *self, DWORD type, void *cb, void *ref, DWORD flags, int wide)
+static HRESULT enum_devices(void *self, DWORD type, enum_cb cb, void *ref, DWORD flags, int wide)
 {
     struct di *d = DI(self);
     if (!cb)
@@ -195,29 +185,25 @@ static HRESULT enum_devices(void *self, DWORD type, void *cb, void *ref, DWORD f
     int n = dev_kinds(list, 8);
     for (int i = 0; i < n; i++) {
         const struct dikind *k = list[i];
-        if (!type_matches(k, type, d->is8))
+        if (!type_matches(k, type, d->is8) || ((flags & DIEDFL_ATTACHEDONLY) && !k->attached(k)) ||
+            (flags & DIEDFL_FORCEFEEDBACK))     /* none of ours has it */
             continue;
-        if ((flags & DIEDFL_ATTACHEDONLY) && !k->attached(k))
-            continue;
-        if (flags & DIEDFL_FORCEFEEDBACK)
-            continue;               /* none of ours has force feedback */
         union { DIDEVICEINSTANCEA a; DIDEVICEINSTANCEW w; } inst;
         di_instance(k, &inst, wide, d->is8, wide ? sizeof inst.w : sizeof inst.a);
-        BOOL r = wide ? ((LPDIENUMDEVICESCALLBACKW)cb)(&inst.w, ref) : ((LPDIENUMDEVICESCALLBACKA)cb)(&inst.a, ref);
-        if (r == DIENUM_STOP)
+        if (cb(&inst, ref) == DIENUM_STOP)
             break;
     }
     return DI_OK;
 }
 
-static HRESULT WINAPI d_enum_devicesA(void *self, DWORD t, LPDIENUMDEVICESCALLBACKA cb, void *ref, DWORD f)
+static HRESULT WINAPI d_enum_devicesA(void *self, DWORD t, enum_cb cb, void *ref, DWORD f)
 {
-    return enum_devices(self, t, (void *)cb, ref, f, 0);
+    return enum_devices(self, t, cb, ref, f, 0);
 }
 
-static HRESULT WINAPI d_enum_devicesW(void *self, DWORD t, LPDIENUMDEVICESCALLBACKW cb, void *ref, DWORD f)
+static HRESULT WINAPI d_enum_devicesW(void *self, DWORD t, enum_cb cb, void *ref, DWORD f)
 {
-    return enum_devices(self, t, (void *)cb, ref, f, 1);
+    return enum_devices(self, t, cb, ref, f, 1);
 }
 
 static HRESULT WINAPI d_get_device_status(void *self, REFGUID g)
@@ -241,7 +227,6 @@ static HRESULT WINAPI d_run_control_panel(void *self, HWND h, DWORD f)
         return DIERR_NOTINITIALIZED;
     if (f)
         return DIERR_INVALIDPARAM;
-    (void)h;
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof si);
@@ -254,9 +239,8 @@ static HRESULT WINAPI d_run_control_panel(void *self, HWND h, DWORD f)
     return DI_OK;
 }
 
-static HRESULT WINAPI d_find_deviceA(void *self, REFGUID cls, LPCSTR name, GUID *out)
+static HRESULT WINAPI d_find_device(void *self, REFGUID cls, const void *name, GUID *out)
 {
-    (void)cls; (void)name;
     if (!DI(self)->version)
         return DIERR_NOTINITIALIZED;
     if (!out)
@@ -264,46 +248,29 @@ static HRESULT WINAPI d_find_deviceA(void *self, REFGUID cls, LPCSTR name, GUID 
     return DIERR_DEVICENOTREG;      /* no HID devices */
 }
 
-static HRESULT WINAPI d_find_deviceW(void *self, REFGUID cls, LPCWSTR name, GUID *out)
+static HRESULT WINAPI d8_enum_semanticsA(void *self, LPCSTR user, void *af, void *cb, void *ref, DWORD f)
 {
-    return d_find_deviceA(self, cls, (LPCSTR)name, out);
+    return di_enum_semantics(DI(self), af, cb, ref, f, 0);
 }
 
-static HRESULT WINAPI d8_enum_semanticsA(void *self, LPCSTR user, LPDIACTIONFORMATA af,
-                                         LPDIENUMDEVICESBYSEMANTICSCBA cb, void *ref, DWORD f)
+static HRESULT WINAPI d8_enum_semanticsW(void *self, LPCWSTR user, void *af, void *cb, void *ref, DWORD f)
 {
-    return di_enum_semantics(DI(self), user, af, (void *)cb, ref, f, 0);
-}
-
-static HRESULT WINAPI d8_enum_semanticsW(void *self, LPCWSTR user, LPDIACTIONFORMATW af,
-                                         LPDIENUMDEVICESBYSEMANTICSCBW cb, void *ref, DWORD f)
-{
-    return di_enum_semantics(DI(self), user, af, (void *)cb, ref, f, 1);
+    return di_enum_semantics(DI(self), af, cb, ref, f, 1);
 }
 
 /* There is no user interface for action maps (docs/directx/dinput.md). */
 static HRESULT WINAPI d8_configure(void *self, LPDICONFIGUREDEVICESCALLBACK cb, void *p, DWORD f, void *ref)
 {
-    (void)self; (void)cb; (void)p; (void)f; (void)ref;
     return DIERR_UNSUPPORTED;
 }
 
-static const void *const di_vtA[] = {
-    d_qi, d_addref, d_release, d_create_device, d_enum_devicesA, d_get_device_status,
-    d_run_control_panel, d_initialize, d_find_deviceA, d_create_device_ex,
-};
-static const void *const di_vtW[] = {
-    d_qi, d_addref, d_release, d_create_device, d_enum_devicesW, d_get_device_status,
-    d_run_control_panel, d_initialize, d_find_deviceW, d_create_device_ex,
-};
-static const void *const di8_vtA[] = {
-    d_qi, d_addref, d_release, d_create_device, d_enum_devicesA, d_get_device_status,
-    d_run_control_panel, d_initialize, d_find_deviceA, d8_enum_semanticsA, d8_configure,
-};
-static const void *const di8_vtW[] = {
-    d_qi, d_addref, d_release, d_create_device, d_enum_devicesW, d_get_device_status,
-    d_run_control_panel, d_initialize, d_find_deviceW, d8_enum_semanticsW, d8_configure,
-};
+#define DI_METHODS(AW) \
+    d_qi, d_addref, d_release, d_create_device, d_enum_devices##AW, d_get_device_status, d_run_control_panel, \
+    d_initialize, d_find_device
+static const void *const di_vtA[] = { DI_METHODS(A), d_create_device_ex };
+static const void *const di_vtW[] = { DI_METHODS(W), d_create_device_ex };
+static const void *const di8_vtA[] = { DI_METHODS(A), d8_enum_semanticsA, d8_configure };
+static const void *const di8_vtW[] = { DI_METHODS(W), d8_enum_semanticsW, d8_configure };
 
 /* ============================================================ creation */
 
@@ -382,8 +349,8 @@ static HRESULT WINAPI f_qi(void *self, REFIID iid, void **out)
     return E_NOINTERFACE;
 }
 
-static ULONG WINAPI f_addref(void *self) { (void)self; InterlockedIncrement(&di_objects); return 2; }
-static ULONG WINAPI f_release(void *self) { (void)self; InterlockedDecrement(&di_objects); return 1; }
+static ULONG WINAPI f_addref(void *self) { InterlockedIncrement(&di_objects); return 2; }
+static ULONG WINAPI f_release(void *self) { InterlockedDecrement(&di_objects); return 1; }
 
 /* An object made through COM is not initialized: IDirectInput::Initialize
  * (and IDirectInputDevice::Initialize) does that. */
@@ -407,7 +374,6 @@ static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **o
 
 static HRESULT WINAPI f_lock(void *self, BOOL lock)
 {
-    (void)self;
     if (lock)
         InterlockedIncrement(&di_objects);
     else
@@ -441,26 +407,21 @@ static void guid_text(char *b, const GUID *g)
 
 static HRESULT reg_class(const GUID *g, const char *desc, int on)
 {
-    char key[96], id[40];
+    char id[40], key[96], sub[96];
     guid_text(id, g);
-    snprintf_(key, sizeof key, "CLSID\\%s\\InprocServer32", id);
+    snprintf_(key, sizeof key, "CLSID\\%s", id);
+    snprintf_(sub, sizeof sub, "%s\\InprocServer32", key);
     if (!on) {
-        RegDeleteKeyA(HKEY_CLASSES_ROOT, key);
-        snprintf_(key, sizeof key, "CLSID\\%s", id);
+        RegDeleteKeyA(HKEY_CLASSES_ROOT, sub);
         RegDeleteKeyA(HKEY_CLASSES_ROOT, key);
         return S_OK;
     }
     HKEY k;
-    snprintf_(key, sizeof key, "CLSID\\%s", id);
-    if (RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k))
-        return E_FAIL;
-    RegSetValueExA(k, NULL, 0, REG_SZ, (const BYTE *)desc, strlen(desc) + 1);
-    RegCloseKey(k);
-    snprintf_(key, sizeof key, "CLSID\\%s\\InprocServer32", id);
-    if (RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k))
-        return E_FAIL;
     const char *dll = IS8 ? "DINPUT8.DLL" : "DINPUT.DLL";
-    RegSetValueExA(k, NULL, 0, REG_SZ, (const BYTE *)dll, strlen(dll) + 1);
+    if (RegSetValueA(HKEY_CLASSES_ROOT, key, REG_SZ, desc, strlen(desc) + 1) ||
+        RegSetValueA(HKEY_CLASSES_ROOT, sub, REG_SZ, dll, strlen(dll) + 1) ||
+        RegOpenKeyA(HKEY_CLASSES_ROOT, sub, &k))
+        return E_FAIL;
     RegSetValueExA(k, "ThreadingModel", 0, REG_SZ, (const BYTE *)"Both", 5);
     RegCloseKey(k);
     return S_OK;
@@ -481,10 +442,4 @@ EXPORT HRESULT WINAPI DllUnregisterServer(void)
     return S_OK;
 }
 
-EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
-{
-    (void)r;
-    if (why == DLL_PROCESS_ATTACH)
-        di_module = h;
-    return TRUE;
-}
+EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

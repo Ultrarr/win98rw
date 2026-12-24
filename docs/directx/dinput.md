@@ -243,7 +243,7 @@ list**).
 
 ## Tests
 
-`DITEST.EXE` (`tests/ditest.c`, on `test.img`) checks creation and
+`DITEST.EXE` (`tests/ditest.c`, on `test.img`, alone `make test-input`) checks creation and
 versions, interfaces and reference counts, enumeration (DirectInput 7
 and 8), the keyboard and mouse objects, data formats, properties and
 cooperative levels, then real input: when it prints `DITEST: input keys`

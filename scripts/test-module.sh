@@ -100,6 +100,9 @@ case $suite in
              'W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
         expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'D3D8TEST: full screen, 32 bits: [1-9]' 'D3D9TEST: full screen, 32 bits: [1-9]'
                 'D3D8TEST: full screen, 32 bits: 0 modes' 'D3D9TEST: full screen, 32 bits: 0 modes') ;;
+    input)
+        run=('W32RUN DITEST /T')
+        expect=('DITEST: PASS') ;;
     w16)
         run=("${install_drivers[@]}" 'W32RUN W16TEST /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'W16TEST: PASS') ;;
@@ -131,7 +134,7 @@ disk module.img 32 -- "${main_boot[@]}" "${run[@]}" DONE
 log="$logs/test-$suite.log"
 : > "$log"
 rc=0
-# SHELL /T's Ctrl+Esc comes through the monitor (qemu-input.py)
+# DITEST's keys and mouse and SHELL /T's Ctrl+Esc come through the monitor (qemu-input.py)
 mon="$tmp/qemu.mon"
 python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
 input=$!
