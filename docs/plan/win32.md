@@ -509,6 +509,7 @@ be entered only from the program's own code, and pass
 - A thread that slept, of the same priority as two busy ones, ran up to 70 ms late (SE 6 to 25). Done ([#714](https://github.com/Ultrarr/win98rw/pull/714)):
   [up to 20, on average 10](../BENCH.md#sleeping-next-to-busy-programs). A thread that waits for an event of a busy one ran when that one's
   quantum ended, up to 20 ms later, on SE at once. Done ([#729](https://github.com/Ultrarr/win98rw/pull/729)): [it runs before the signalling call returns](../BENCH.md#answering-a-busy-program).
+  One of a lower priority than the busy one waited for up to 2 s, on SE about 30 ms. Done ([#760](https://github.com/Ultrarr/win98rw/pull/760)): [about 10 ms on average, as there](../BENCH.md#below-a-busy-program).
 
 #### Left from H08c
 

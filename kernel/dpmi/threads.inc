@@ -16,8 +16,9 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * thread whose quantum ends in a DLL is asked to give the CPU away when
  * the program's call is over (327h, ct_take_turn). When a quantum ends,
  * the ready thread of the highest priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
- * robin among equals; one that has waited CT_STARVED ms runs before them
- * all, once. A thread that starts to wait (318h) hands the CPU on by
+ * robin among equals. One of a lower priority gets a short turn now and
+ * then, as on Windows 98 (ct_low_turn), and one that has waited CT_STARVED
+ * ms runs before them all, once. A thread that starts to wait (318h) hands the CPU on by
  * priority too (ct_next_wait). Among equals, one whose wait has just
  * ended runs before those that only wait for their turn, as long as it has
  * not run more than its share (ct_ahead). Yields (312h) go round robin, whatever
@@ -30,6 +31,7 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
 #define CT_QUANTUM 20               /* ms */
 #define CT_AGAIN 5                  /* ms */
 #define CT_STARVED 2000             /* ms */
+#define CT_LOW 10                   /* ms, the turn of a thread of a lower priority */
 /* CT_IOWAIT: given up in a call that waits for the disk (kio.c), its
  * registers back at the call; it runs (and makes the call again) when a
  * background request of the disk ends. */
@@ -109,6 +111,11 @@ static void ct_charge(u32 now)
     t->cpu_ms += ran;
     t->ahead_ms += ran;
     H->ct_from = now;
+    if (t->low) {
+        u32 owes = ran * t->low;
+        t->low_due = now + (owes < CT_STARVED ? owes : CT_STARVED);
+        H->low_ms = now;
+    }
 }
 
 /* r (the frame we return to) becomes thread n's context. The quantum
@@ -125,6 +132,7 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
     o->held = o->fresh = t->fresh = o->ask = t->ask = 0;
     t->wake_no = 0;
     ct_charge(vtd_ms_seen());
+    o->low = 0;
     H->ct_idle = 0;
     copy_dwords(&o->regs, r, bytes / 4);
     vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
@@ -139,7 +147,7 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
  * that another one interrupted, less what it ran too long last time (used) */
 static void ct_switch(struct regs *r, u32 n)
 {
-    u32 gone = H->cts[n].fresh && !H->cts[n].held ? 0 : H->cts[n].used;
+    u32 gone = H->cts[n].low ? CT_QUANTUM - CT_LOW : H->cts[n].fresh && !H->cts[n].held ? 0 : H->cts[n].used;
     struct ct *t = ct_handoff(r, n);
     H->ct_since = t->ran_ms = vtd_ms_seen();
     H->ct_since -= gone;
@@ -289,6 +297,46 @@ static int ct_before(const struct ct *a, const struct ct *b)
     return a->ahead_ms != b->ahead_ms ? a->ahead_ms < b->ahead_ms : (s32)(a->ran_ms - b->ran_ms) < 0;
 }
 
+/* t may run now although one of priority p is ready (ct_low_turn) */
+static int ct_low_may(const struct ct *t, u32 p, u32 now)
+{
+    return t->prio < p && p < 16 && now - H->low_ms >= CT_QUANTUM && (s32)(now - t->low_due) >= 0;
+}
+
+/* The ready thread that gets a turn at now although some of priority p are
+ * ready, a higher one: -1 if none. Windows 98 does this too, so a program
+ * that computes does not stop those of a lower priority. A turn is CT_LOW ms.
+ * For what it ran of them the thread then waits, by how far its priority is
+ * below: next to one busy thread it gets about 30% of the CPU one level
+ * below, 8% two, 3% four and 1% from seven on, as measured there. Next to n
+ * it waits n * n times as long. One that hardly runs owes nothing: it gets
+ * the CPU when the running one's quantum ends. All of them together get one
+ * turn between two quanta. The realtime class keeps the CPU. Nobody gets such
+ * a turn before one of a higher priority than the last whose wait has just
+ * ended: the callers see to that. */
+static int ct_low_turn(u32 p, u32 now)
+{
+    struct ct *best = NULL, *end = H->cts + H->ct_top, *cur = H->cts + H->ct_cur;
+    u32 n = 0;
+    for (struct ct *t = H->cts; t < end; t++) {
+        if (t->state != CT_RUN)
+            continue;
+        if (t->prio >= p)
+            n++;
+        else if (t != cur && ct_low_may(t, p, now) &&
+                 (!best || t->prio > best->prio || (t->prio == best->prio && (s32)(t->ran_ms - best->ran_ms) < 0)))
+            best = t;
+    }
+    if (!best)
+        return -1;
+    u32 below = p - best->prio, times = below == 1 ? 2 : below < 7 ? 10 * (below - 1) : 60;
+    if (n > 8)
+        n = 8;
+    best->low = times * n * n;
+    H->low_ms = now;
+    return (int)(best - H->cts);
+}
+
 /* When a quantum ends: the ready thread that runs next by priority (see
  * above), or -1 when the current one goes on (nothing ready of its
  * priority or higher). Of equals the one that got the CPU longest ago, as
@@ -298,6 +346,7 @@ static int ct_next_prio(u32 now)
 {
     int best = -1, best_p = H->cts[H->ct_cur].prio;
     struct ct *woken = NULL;
+    int lower = 0;
     u32 best_age = 0, equals = 1;    /* the current one is ready too */
     for (u32 k = 1; k < H->ct_top; k++) {
         u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
@@ -305,6 +354,7 @@ static int ct_next_prio(u32 now)
             continue;
         u32 age = now - H->cts[j].ran_ms;
         int p = (int)age >= CT_STARVED ? 32 : H->cts[j].prio;
+        lower |= p != best_p;
         if (p < best_p)
             continue;
         if (p > best_p) {
@@ -321,6 +371,9 @@ static int ct_next_prio(u32 now)
         if (H->cts[j].fresh && (!woken || ct_before(&H->cts[j], woken)))
             woken = &H->cts[j];
     }
+    int low = lower && best_p == H->cts[H->ct_cur].prio ? ct_low_turn((u32)best_p, now) : -1;
+    if (low >= 0)
+        return low;
     return woken && ct_ahead(woken, equals) ? (int)(woken - H->cts) : best;
 }
 
@@ -342,7 +395,7 @@ static int ct_next_wait(u32 now)
     u32 seen = now == NO_DUE ? vtd_ms_seen() : now;
     struct ct *base = H->cts, *end = base + H->ct_top, *cur = base + H->ct_cur;
     struct ct *best = NULL;
-    int best_p = -1;
+    int best_p = -1, lower = 0;
     struct ct *held = NULL, *woken = NULL;
     u32 best_age = 0, equals = 0;
     /* Walk the array in round-robin order. Only the winner needs an index. */
@@ -357,6 +410,7 @@ static int ct_next_wait(u32 now)
         int p = (int)age >= CT_STARVED ? 32 : t->prio;
         if (t->held && (!held || (s32)(t->held - held->held) > 0))
             held = t;                   /* the last one: it began its turn after the others */
+        lower |= best && p != best_p;
         if (p < best_p)
             continue;
         if (p > best_p) {
@@ -372,6 +426,9 @@ static int ct_next_wait(u32 now)
         if (t->fresh && (!woken || ct_before(t, woken)))
             woken = t;
     }
+    int low = lower && !(woken && best_p > cur->prio) ? ct_low_turn((u32)best_p, seen) : -1;
+    if (low >= 0)
+        return low;
     if (woken && woken != best && ct_ahead(woken, equals))
         return (int)(woken - base);
     if (held && best_p == held->prio && !best->fresh && best != held) {
@@ -720,8 +777,11 @@ static int ct_turn(u32 now)
         return (int)(t - H->cts);
     }
     int n = ct_next_prio(now);
-    if (n < 0)
+    if (n < 0) {
+        ct_charge(now);
         H->ct_since = H->cts[H->ct_cur].ran_ms = now;  /* it goes on: a new quantum */
+        H->cts[H->ct_cur].low = 0;
+    }
     return n;
 }
 
@@ -802,7 +862,7 @@ static int ct_wanted(u32 now)
         return 0;
     for (u32 i = 0; i < H->ct_top; i++) {
         const struct ct *t = &H->cts[i];
-        if (i != H->ct_cur && (t->prio >= cp || now - t->ran_ms >= CT_STARVED) &&
+        if (i != H->ct_cur && (t->prio >= cp || now - t->ran_ms >= CT_STARVED || ct_low_may(t, cp, now)) &&
             ct_would_run(t, now))
             return 1;
     }

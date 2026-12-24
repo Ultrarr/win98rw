@@ -1969,6 +1969,25 @@ static void turn_and_view_test(void)
             most = soon;
     }
     CloseHandle(busy_event);
+
+    /* a thread of a lower priority that sleeps next to a busy one: it
+     * waited for 2 s each time. The best of three rounds again. */
+    stop = 0;
+    HANDLE higher = CreateThread(NULL, 0, th_busy, NULL, 0, NULL);
+    DWORD below = ~0u;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    for (int round = 0; round < 3; round++) {
+        DWORD from = GetTickCount();
+        for (int i = 0; i < 10; i++)
+            Sleep(10);
+        from = GetTickCount() - from;
+        if (from < below)
+            below = from;
+    }
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    stop = 1;
+    WaitForSingleObject(higher, INFINITE);
+    CloseHandle(higher);
     ((UINT (WINAPI *)(UINT))(void *)GetProcAddress(mm, "timeEndPeriod"))(1);
     FreeLibrary(mm);
     say("W32TEST: ten signals of a busy thread, answered within 5 ms: ");
@@ -1976,6 +1995,11 @@ static void turn_and_view_test(void)
     say("\r\n");
     if (most < 7)
         fail(159, "a thread that waits for a busy one's signal runs late");
+    say("W32TEST: ten sleeps of 10 ms below a busy thread: ");
+    say_num(below, 1);
+    say(" ms\r\n");
+    if (below > 400)
+        fail(160, "a thread below the priority of a busy one hardly runs");
     say("W32TEST: ten sleeps of 10 ms next to two busy threads: ");
     say_num(best, 1);
     say(" ms\r\n");

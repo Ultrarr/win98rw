@@ -4941,7 +4941,47 @@ ran, average (and longest). Before the return: how many of the 12 were answered 
 - **Other pauses.** The gaps of WNDGAP and GDIGAP are 22 ms in the median (main 15 and 14) and at most 195 and 41 as before: a thread that
   a timer interrupts goes on with its quantum, where main gave the CPU to the next one. Timers there are 2 to 3 ms late (main 1 to 2).
   80 boots without a crash; Wine's user32 and kernel32 thread tests as on main.
-- **Left.** A thread of a lower priority next to a busy one still waits for up to 2 s; on SE it runs within 30 ms. A new thread starts after 9 ms on average, on SE after 4.
+- **Left.** A thread of a lower priority next to a busy one still waited for up to 2 s, and a new thread started after 9 ms on average, on SE after 4. Done since, see the next section.
+
+### Below a busy program
+
+A thread of a lower priority than a busy one ran once in 2 s. On Windows 98 SE it mostly runs within 30 ms after its wait, and when it computes it gets a
+part of the CPU that depends on how far below it is. Main `dde203f`, the change and SE (two runs, the first one here), 486 with 20 MiB, 24 December 2026,
+[all numbers](bench/lowprio.json), [method](testing/win32.md#below-a-busy-thread). One busy thread computes, the other thread has a lower priority by so many levels.
+How late it ran after its wait, average (and longest) in ms, of the waits that ended in 1.5 s:
+
+| The thread | Levels below | Main | Now | SE |
+|---|---:|---:|---:|---:|
+| waits for an event, set every 30 ms | 1 | never | 7 (16) | 9 (29) |
+| waits for an event, set every 30 ms | 2 | never | 11 (20) | 9 (30) |
+| waits for an event, set every 30 ms | 7 | never | 11 (28) | 9 (30) |
+| the same, computes 5 ms after each | 1 | never | 9 (18) | 12 (29) |
+| the same, computes 5 ms after each | 2 | never | 14 (30), 20 of 49 | 16 (32), 23 of 49 |
+| sleeps 10 ms | 1 | once | 11 (30) | 13 (36) |
+| sleeps 10 ms | 2 | twice | 10 (30) | 16 (123) |
+| sleeps 10 ms | 7 | twice | 10 (11) | 27 (549) |
+
+What a thread that computes all the time gets of the CPU, in percent of what both get, and its longest time without it in ms:
+
+| Levels below | Busy threads | Main | Now | SE | Without, now | SE |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 22 | 36 | 21 | 33 |
+| 2 | 1 | 0 | 9 | 10 | 101 | 167 |
+| 4 | 1 | 0 | 2 | 3 | 301 | 353 |
+| 7 | 1 | 0 | 1 | 1 | 609 | 605 |
+| 1 | 2 | 0 | 10 | 7 | 101 | 233 |
+| 1 | 2 that wait for each other | 0 | 34 | 17 | 23 | 130 |
+
+- **The rule.** When a quantum ends, or a thread starts to wait, a ready thread of a lower priority may have a turn of 10 ms. For each ms that it ran of it, it then waits
+  2 ms one level below, 10 two levels below, 10 more for each further level, 60 at most; next to n busy threads n² times as long. A thread that hardly computes owes
+  nothing, so it runs when the busy one's quantum ends. All such threads together get one turn between two quanta.
+- **Higher priorities** are as punctual as before: one whose wait ends takes the CPU from such a thread at the next tick, and no such turn is given while one is ready
+  that is above the thread that ran. Next to the realtime class (16 and up) a thread still gets one turn in 2 s.
+- **Locks.** A busy thread that takes a mutex again and again kept one of a lower priority from it: 1 lap against 4942. Now 130 against 377, with a critical section 148 against 359.
+- **New threads** start 1.3 ms after `CreateThread` on average, 3.5 at most (main 8.7 and 19, SE 4 to 6 and 16): as a thread whose time has come, once its maker had the CPU for 5 ms.
+  One of a lower priority after 9 (main not within 0.5 s, SE 23 to 31).
+- **Unchanged:** the shares of 67 CPUSHARE cases, the gaps and times of WNDGAP and GDIGAP, and `scripts/bench.sh` on the 486 (within 3%, the same memory).
+- **Left.** One level below, a thread that computes gets 22% where SE gives 36: a third thread that wakes ends its turn early. Next to two busy threads that wait for each other it gets more than on SE.
 
 ### Pictures of 8 bits on deeper surfaces
 
