@@ -24,7 +24,7 @@ int drv_on;
 int drv_banked;
 static u32 fn_reenable, fn_gamma, fn_validate, fn_setpal, fn_setcursor, driver_info;
 static u8 gdiinfo[256];            /* refreshed by ReEnable */
-static int busy;                    /* the accelerator may still be drawing */
+static u32 busy;                    /* the accelerator may still be drawing: on this object of the driver's last */
 static int in_call;
 static int start_open;              /* DISPDRV.STS is there: the start has not ended */
 static DWORD start_tick;
@@ -47,6 +47,7 @@ static u8 *pdev_mem;
 #define DE_BITSSEL 26
 #define DE_FLAGS 28
 #define DE_565 0x0040
+#define DE_VRAM 0x8000
 #define DE_BANKEDVRAM 0x4000     /* VFlatD makes the banked frame buffer look linear */
 #define DE_BEGIN 36
 
@@ -115,13 +116,14 @@ static inline u32 words(int later, int earlier) { return (u32)earlier << 16 | (u
 void drv_sync(void)
 {
     accel_sync();                   /* our own chip driver's blitter (accel.c) */
-    if (!busy || in_call || screen_away)
+    u32 at = busy;
+    if (!at || in_call || screen_away)
         return;
     busy = 0;
     if (!begin_acc)
         return;
     /* wFlags, bottom, right, top, left, lpDevice */
-    u32 a[4] = { 1u << 16, words((u16)screen.h, (u16)screen.w), 0, pdev };
+    u32 a[4] = { 1u << 16, words((u16)screen.h, (u16)screen.w), 0, at };
     in_call++;
     call_args(begin_acc, a, 4, 1);
     in_call--;
@@ -147,6 +149,15 @@ void drv_switch(int on)
 
 #define HOT static inline __attribute__((always_inline))    /* in every small figure's way */
 
+/* a selector's limit; 0: not a valid one */
+static u32 sel_limit(u16 sel)
+{
+    u32 limit;
+    u8 ok;
+    __asm__("lsll %2,%0; setz %1" : "=r"(limit), "=q"(ok) : "r"((u32)sel) : "cc");
+    return ok ? limit : 0;
+}
+
 u32 drv_dev16(const struct surf *s) { return s->is_screen ? pdev : s->chip; }
 
 HOT int bitblt(u32 to, int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
@@ -155,7 +166,7 @@ HOT int bitblt(u32 to, int dx, int dy, u32 src, int sx, int sy, int w, int h, u3
     in_call++;
     u16 r = (u16)call_args(fn_bitblt, a, 8, 0);
     in_call--;
-    busy = 1;
+    busy = to;
     return r != 0;
 }
 
@@ -387,6 +398,23 @@ static int learn_tiles(struct tile *t)
     return 1;
 }
 
+/* V2000.DRV takes a brush where the last one was for the same, whatever its
+ * pixels are now: a new pattern goes to memory of its own. */
+static u32 last_tile;
+static void another_place(struct tile *t)
+{
+    static struct tile spare;
+    if (t->mem && t->brush16 == last_tile) {
+        struct tile was = *t;
+        *t = spare;
+        spare = was;
+    }
+    if (!t->mem) {
+        t->mem = mem_alloc(sizeof form);
+        t->brush16 = map_ls(t->mem, sizeof form);
+    }
+}
+
 /* The physical brush of the pattern with this number, or 0: px has its
  * pixels, (y & 7) * 8 + (x & 7) at the place (x, y) of the screen, NULL when the driver
  * has made it before. It makes it from a bitmap, as from GDI. */
@@ -394,18 +422,17 @@ static u32 tile_for(u32 look, const u8 *px)
 {
     struct tile *t = &tiles[look ? look % TILES : TILES];
     if (drv_tile_known(look))
-        return t->brush16;
+        return last_tile = t->brush16;
     t->look = 0;
     if (!px)
         return 0;
-    if (!t->mem) {
-        t->mem = mem_alloc(sizeof form);
-        t->brush16 = map_ls(t->mem, sizeof form);
-    }
+    another_place(t);
     if (!tile_form) {
         tile_form = learn_tiles(t) ? 1 : -1;
         if (tile_form < 0)
             dbgout("gdi: the display driver makes each pattern itself\n");
+        last_tile = t->brush16;
+        another_place(t);
     }
     if (tile_form > 0) {
         memcpy(t->mem, form, sizeof form);
@@ -414,7 +441,7 @@ static u32 tile_for(u32 look, const u8 *px)
         return 0;
     }
     t->look = look;
-    return t->brush16;
+    return last_tile = t->brush16;
 }
 
 /* A rectangle of the screen under such a pattern; 0: draw it yourself. In
@@ -538,11 +565,11 @@ static int output(const struct surf *s, int style, int n, u32 pen, u32 brush, in
 {
     la->dm[0] = (short)rop2;
     u32 before = engine_count();
-    u32 a[7] = { LA(clip), LA(dm), brush, pen, LA(pt), words(n, style), drv_dev16(s) };
+    u32 to = drv_dev16(s), a[7] = { LA(clip), LA(dm), brush, pen, LA(pt), words(n, style), to };
     in_call++;
     u16 r = (u16)call_args(fn_output, a, 7, 0);
     in_call--;
-    busy = 1;
+    busy = to;
     return r && r != 0xFFFF && engine_count() == before;
 }
 
@@ -747,13 +774,24 @@ u32 drv_bitmap(int w, int h, u32 out)
 
 void drv_unbitmap(u32 p16) { realize_object(-5, p16, p16); }
 
-u8 *drv_bits(const u8 *hdr)
+/* Where the driver has put a bitmap of h rows of row bytes: the pixels, and
+ * the pitch; NULL if the CPU cannot use them there. S3MM.DRV has them behind
+ * the screen in rows as long as the screen's, ATI2DRAA.DRV through a selector
+ * of its own in rows only as long as the chip needs. */
+u8 *drv_bits(const u8 *hdr, int row, int h, int *pitch)
 {
-    if (*(const u16 *)hdr != 0x5250 || hdr[9] != screen.bpp || *(const int *)(hdr + DE_DELTA) != screen.pitch ||
-        *(const u16 *)(hdr + DE_BITSSEL) != *(const u16 *)(pdev_mem + DE_BITSSEL))
+    u16 sel = *(const u16 *)(hdr + DE_BITSSEL);
+    u32 off = *(const u32 *)(hdr + DE_BITSOFF);
+    int p = *(const int *)(hdr + DE_DELTA), of_screen = sel == *(const u16 *)(pdev_mem + DE_BITSSEL);
+    if (*(const u16 *)hdr != 0x5250 || hdr[9] != screen.bpp || (!of_screen && !(*(const u16 *)(hdr + DE_FLAGS) & DE_VRAM)) ||
+        p < row || p > 0x10000)
         return NULL;
-    u8 *base = map_sl((u32)*(const u16 *)(hdr + DE_BITSSEL) << 16);
-    return base ? base + *(const u32 *)(hdr + DE_BITSOFF) : NULL;
+    u32 limit = sel_limit(sel), bytes = (u32)p * (u32)(h - 1) + (u32)row;
+    if (!limit || off > limit || limit - off < bytes - 1)
+        return NULL;
+    u8 *base = map_sl((u32)sel << 16);
+    *pitch = p;
+    return base ? base + off : NULL;
 }
 
 int drv_from(const struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 rop)
@@ -761,14 +799,6 @@ int drv_from(const struct surf *d, u32 src16, const RECT *to, int sx, int sy, u3
     u32 before = engine_count();
     bitblt(drv_dev16(d), to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0);
     return engine_count() == before;
-}
-
-static int sel_valid(u16 sel)
-{
-    u32 limit;
-    u8 ok;
-    __asm__("lsll %2,%0; setz %1" : "=r"(limit), "=q"(ok) : "r"((u32)sel) : "cc");
-    return ok;
 }
 
 static u32 try16(u32 fn, const u16 *a, int n);
@@ -794,7 +824,7 @@ static u8 *primary_bits(u32 bytes)
     u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
     u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
     u32 base = (u32)map_sl((u32)sel << 16);
-    if (!sel_valid(sel) || !(base + off) || base + off < base || base + off > 0xFFFFFFFFu - bytes)
+    if (!sel_limit(sel) || !(base + off) || base + off < base || base + off > 0xFFFFFFFFu - bytes)
         return NULL;
     return (u8 *)(base + off);
 }

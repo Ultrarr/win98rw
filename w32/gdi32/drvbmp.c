@@ -41,8 +41,8 @@ static struct devbmp copies[COPIES], scratch;
 static u32 uses;                    /* of all the copies */
 static int scratch_refused;
 /* Drivers whose bitmaps are no use here, although they have RC_DEVBITS:
- * they refuse all (MediaGX, V2200), leave them in our memory (Millennium)
- * or have them at a pitch of their own (Rage 128). After TRIES in a row
+ * they refuse all (MediaGX, V2200) or leave them in our memory
+ * (Millennium). After TRIES in a row
  * without a single good one GDI32 stops asking at this depth and pitch. */
 #define TRIES 8
 static int unfit, fits, tried_bpp, tried_pitch;
@@ -188,7 +188,7 @@ static int make_one(struct devbmp *b, int w, int h)
     b->v = screen;
     b->v.w = w;
     b->v.h = h;
-    b->v.bits = drv_bits(b->hdr);
+    b->v.bits = drv_bits(b->hdr, w * (screen.bpp / 8), h, &b->v.pitch);
     if (b->v.bits)
         return 1;
     drop(b);
