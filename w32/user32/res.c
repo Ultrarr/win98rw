@@ -655,8 +655,7 @@ EXPORT_TURN BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy
     static int draw_icon_looked;
     if (!draw_icon_looked) {
         draw_icon_looked = 1;
-        HMODULE g = GetModuleHandleA("GDI32.DLL");
-        draw_icon = g ? (void *)GetProcAddress(g, "W98RW_GdiDrawIcon") : NULL;
+        draw_icon = GDI_PROC("GdiDrawIcon");
     }
     if (ic && !off && (f & DI_NORMAL) == DI_NORMAL && cx == w && cy == ht && draw_icon &&
         draw_icon(tgt, tx, ty, ic->color, ic->mask))

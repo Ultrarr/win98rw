@@ -152,6 +152,21 @@ struct wnd *window_at(int x, int y);
 struct wnd *window_hit(int x, int y, int foreign, int *hit);
 extern struct wnd *active_w, *focus_w, *capture_w;
 
+/* a function that another system DLL has beside the Windows ones; NULL: none */
+void *sys_proc(const char *dll, const char *name);
+#define GDI_PROC(name) sys_proc("GDI32.DLL", "W98RW_" name)
+#define K32_PROC(name) sys_proc("KERNEL32.DLL", "W98RW_" name)
+
+/* the registry (reg.c). The calls that read need ADVAPI32 loaded: between
+ * reg_begin (NULL: there is none) and reg_end. */
+HMODULE reg_begin(void);
+void reg_end(HMODULE a);
+int reg_get(HKEY root, const char *key, const char *name, DWORD *type, void *b, DWORD cb);  /* the value's size, -1: none */
+int reg_str(HKEY root, const char *key, const char *name, char *b, DWORD cap);  /* a string's: 0 if there is none */
+int reg_subkey(HKEY root, const char *key, DWORD i, char *b, DWORD cap);        /* the name of key's i-th key */
+int reg_put(HKEY root, const char *key, const char *name, DWORD type, const void *b, DWORD cb);
+int reg_put_str(HKEY root, const char *key, const char *name, const char *s);
+
 /* GDI32's private calls (gdi32: GetProcAddress) */
 extern HDC (WINAPI *gdi_screen_dc)(HWND);
 extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);

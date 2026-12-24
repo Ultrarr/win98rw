@@ -149,7 +149,7 @@ static HBITMAP save_bitmap(int w, int h)
     static HBITMAP (WINAPI *picture)(int, int);
     if (SAVE_BYTES(w, h) > SAVE_SMALL) {
         if (!picture)
-            picture = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPicture");
+            picture = GDI_PROC("GdiPicture");
         return picture ? picture(w, h) : NULL;
     }
     HDC dc = gdi_screen_dc(desktop->h);

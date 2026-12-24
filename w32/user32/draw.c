@@ -488,8 +488,7 @@ static const struct nls_tables *tables(void)
     static struct nls_tables own;
     if (nls)
         return nls;
-    const struct nls_tables *(WINAPI *fn)(void) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_NlsTables");
+    const struct nls_tables *(WINAPI *fn)(void) = K32_PROC("NlsTables");
     if (fn && (nls = fn()))
         return nls;
     for (int c = 0; c < 256; c++) {
@@ -562,7 +561,7 @@ EXPORT BOOL WINAPI MessageBeep(UINT t)
         if (play && play(a, NULL, 0x00010000 | 0x0001))     /* SND_ALIAS | SND_ASYNC */
             return TRUE;
     }
-    BOOL (WINAPI *tone)(DWORD, DWORD) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_SpeakerTone");
+    BOOL (WINAPI *tone)(DWORD, DWORD) = K32_PROC("SpeakerTone");
     if (tone)
         tone(880, 150);
     return TRUE;

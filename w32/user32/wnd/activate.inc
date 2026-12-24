@@ -33,7 +33,7 @@ static DWORD parent_of(DWORD pid)
 {
     static DWORD (WINAPI *get)(DWORD);
     if (!get)
-        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessParent");
+        get = K32_PROC("ProcessParent");
     return get && pid ? get(pid) : 0;
 }
 
@@ -43,7 +43,7 @@ static int no_input_since_start(void)
     static BOOL (WINAPI *get)(DWORD, DWORD *);
     DWORD ms;
     if (!get)
-        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessStart");
+        get = K32_PROC("ProcessStart");
     return get && get(GetCurrentProcessId(), &ms) && (int)(ms - fg_input_ms) >= 0;
 }
 

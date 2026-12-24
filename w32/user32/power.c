@@ -124,8 +124,7 @@ static void event(unsigned code)
 EXPORT DWORD WINAPI W98RW_PowerThread(LPVOID unused)
 {
     (void)unused;
-    DWORD (WINAPI *wait)(DWORD) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_WaitPower");
+    DWORD (WINAPI *wait)(DWORD) = K32_PROC("WaitPower");
     if (!wait)
         return 1;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);

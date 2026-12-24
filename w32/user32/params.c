@@ -52,49 +52,11 @@ static struct {
 
 /* ---------------------------------------------------------- the registry */
 
-static struct {
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-    LONG (WINAPI *create)(HKEY, LPCSTR, PHKEY);
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD);
-    LONG (WINAPI *close)(HKEY);
-} reg;
-
-/* ADVAPI32, for this call: the caller frees the library */
-static HMODULE reg_begin(void)
-{
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    if (a && !reg.close) {
-        reg.open = (void *)GetProcAddress(a, "RegOpenKeyExA");
-        reg.create = (void *)GetProcAddress(a, "RegCreateKeyA");
-        reg.query = (void *)GetProcAddress(a, "RegQueryValueExA");
-        reg.set = (void *)GetProcAddress(a, "RegSetValueExA");
-        reg.close = (void *)GetProcAddress(a, "RegCloseKey");
-    }
-    return a;
-}
-
 static HKEY key_root(const char *key) { return key[0] == 'D' ? HKEY_CURRENT_CONFIG : HKEY_CURRENT_USER; }
-
-/* a value of key: its size, -1 if there is none */
-static int reg_get(const char *key, const char *name, DWORD *type, void *b, DWORD cb)
-{
-    HKEY k;
-    if (reg.open(key_root(key), key, 0, KEY_READ, &k))
-        return -1;
-    LONG e = reg.query(k, name, NULL, type, b, &cb);
-    reg.close(k);
-    return e ? -1 : (int)cb;
-}
 
 static int reg_text(const char *key, const char *name, char *b, int cap)
 {
-    DWORD type;
-    int n = reg_get(key, name, &type, b, (DWORD)cap - 1);
-    if (n < 0 || type != REG_SZ)
-        return 0;
-    b[n] = 0;
-    return b[0] != 0;
+    return reg_str(key_root(key), key, name, b, (DWORD)cap) && b[0];
 }
 
 static int number(const char *s)
@@ -112,23 +74,7 @@ static void reg_int(const char *key, const char *name, int *v)
         *v = number(b);
 }
 
-static void reg_put(const char *key, const char *name, DWORD type, const void *b, DWORD cb)
-{
-    HKEY k;
-    HMODULE a = reg_begin();
-    if (!a)
-        return;
-    if (!reg.create(key_root(key), key, &k)) {
-        reg.set(k, name, 0, type, b, cb);
-        reg.close(k);
-    }
-    FreeLibrary(a);
-}
-
-static void put_text(const char *key, const char *name, const char *s)
-{
-    reg_put(key, name, REG_SZ, s, (DWORD)strlen(s) + 1);
-}
+static void put_text(const char *key, const char *name, const char *s) { reg_put_str(key_root(key), key, name, s); }
 
 static void put_int(const char *key, const char *name, int v)
 {
@@ -157,7 +103,7 @@ static void reg_font(const char *name, LOGFONTA *f)
 {
     struct font16 g;
     DWORD type;
-    if (reg_get(METRICS_KEY, name, &type, &g, sizeof g) != sizeof g || type != REG_BINARY)
+    if (reg_get(HKEY_CURRENT_USER, METRICS_KEY, name, &type, &g, sizeof g) != sizeof g || type != REG_BINARY)
         return;
     f->lfHeight = g.height > 0 ? -((g.height * 96 + 36) / 72) : g.height;
     f->lfWidth = g.width;
@@ -180,13 +126,13 @@ static void put_font(const char *name, const LOGFONTA *f)
     g.weight = (short)f->lfWeight;
     memcpy(g.b, &f->lfItalic, sizeof g.b);
     lstrcpynA(g.face, f->lfFaceName, LF_FACESIZE);
-    reg_put(METRICS_KEY, name, REG_BINARY, &g, sizeof g);
+    reg_put(HKEY_CURRENT_USER, METRICS_KEY, name, REG_BINARY, &g, sizeof g);
 }
 
 static void reg_bits(const char *name, void *v)
 {
     DWORD type, d;
-    if (reg_get(DESKTOP_KEY, name, &type, &d, sizeof d) == sizeof d && (type == REG_BINARY || type == REG_DWORD))
+    if (reg_get(HKEY_CURRENT_USER, DESKTOP_KEY, name, &type, &d, sizeof d) == sizeof d && (type == REG_BINARY || type == REG_DWORD))
         *(DWORD *)v = d;
 }
 
@@ -752,7 +698,7 @@ static BOOL preference(UINT a, PVOID pv, UINT wi)
     else
         par.prefs = pv ? par.prefs | bit : par.prefs & ~bit;
     if (wi & SPIF_UPDATEINIFILE)
-        reg_put(DESKTOP_KEY, number ? numbers[(a & 7) >> 1].name : "UserPreferencemask", REG_BINARY,
+        reg_put(HKEY_CURRENT_USER, DESKTOP_KEY, number ? numbers[(a & 7) >> 1].name : "UserPreferencemask", REG_BINARY,
                 number ? (void *)v : (void *)&par.prefs, 4);
     tell(a, wi, "Windows");
     if (a == SPI_SETGRADIENTCAPTIONS || a == SPI_SETKEYBOARDCUES)

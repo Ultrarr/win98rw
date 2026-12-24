@@ -283,8 +283,7 @@ EXPORT VOID WINAPI W98RW_DriveChange(void)
 EXPORT DWORD WINAPI W98RW_CloseProgramThread(LPVOID unused)
 {
     (void)unused;
-    DWORD (WINAPI *wait)(DWORD) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_WaitCtrlAltDel");
+    DWORD (WINAPI *wait)(DWORD) = K32_PROC("WaitCtrlAltDel");
     if (!wait)
         return 1;
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
