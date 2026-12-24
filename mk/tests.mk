@@ -452,6 +452,11 @@ $(B)/TABSIZES.EXE: tests/guitest/tabsizes.c tests/guitest/guitest.h tests/guites
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DTABSIZES_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of DrawFrameControl alone, for Windows 98 too
+$(B)/FRAMECTL.EXE: tests/guitest/framectl.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DFRAMECTL_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of the system's settings alone, for Windows 98 too
 $(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/records.h
 	@mkdir -p $(B)

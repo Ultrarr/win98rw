@@ -9,13 +9,13 @@ static void button_draw(struct wnd *w, int hit, int down)
     HDC dc = dc_cache_for(w, WHOLE_WINDOW);
     gdi_cursor(mouse_x, mouse_y, 0);
     if (hit == HTCLOSE)
-        title_button(dc, &c.close, TITLE_CLOSE, 1, down);
+        title_button(dc, &c.close, DFCS_CAPTIONCLOSE, 1, down);
     else if (hit == HTHELP)
-        title_button(dc, &c.help, TITLE_HELP, 1, down);
+        title_button(dc, &c.help, DFCS_CAPTIONHELP, 1, down);
     else if (hit == HTMAXBUTTON)
-        title_button(dc, &c.max, (w->style & WS_MAXIMIZE) ? TITLE_RESTORE : TITLE_MAX, 1, down);
+        title_button(dc, &c.max, (w->style & WS_MAXIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX, 1, down);
     else
-        title_button(dc, &c.min, w->iconic ? TITLE_RESTORE : TITLE_MIN, 1, down);
+        title_button(dc, &c.min, w->iconic ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMIN, 1, down);
     DeleteDC(dc);
 }
 

@@ -773,10 +773,10 @@ static void draw_mdi_item(HDC dc, const struct mitem *it, const RECT *r, int pre
         return;
     }
     int off = it->bmp == HBMMENU_MBAR_MINIMIZE_D || it->bmp == HBMMENU_MBAR_CLOSE_D;
-    int kind = it->bmp == HBMMENU_MBAR_RESTORE ? 3 : it->bmp == HBMMENU_MBAR_MINIMIZE || it->bmp == HBMMENU_MBAR_MINIMIZE_D ? 2 : 0;
+    int kind = it->bmp == HBMMENU_MBAR_RESTORE ? DFCS_CAPTIONRESTORE : it->bmp == HBMMENU_MBAR_MINIMIZE || it->bmp == HBMMENU_MBAR_MINIMIZE_D ? DFCS_CAPTIONMIN : DFCS_CAPTIONCLOSE;
     b.top += 2;
     b.bottom -= 2;
-    *(kind == 2 ? &b.left : &b.right) += kind == 2 ? 2 : -2;    /* minimize and restore touch */
+    *(kind == DFCS_CAPTIONMIN ? &b.left : &b.right) += kind == DFCS_CAPTIONMIN ? 2 : -2;    /* minimize and restore touch */
     title_button(dc, &b, kind, !off, pressed && !off);
 }
 
@@ -1040,8 +1040,8 @@ static void item_bitmap(HDC dc, struct mitem *it, HBITMAP pic, const RECT *r, in
         return;
     }
     if (pic >= HBMMENU_POPUP_CLOSE && pic <= HBMMENU_POPUP_MINIMIZE) {
-        static const char kind[] = { TITLE_CLOSE, TITLE_RESTORE, TITLE_MAX, TITLE_MIN };
-        title_sign(dc, &b, kind[(u32)pic - (u32)HBMMENU_POPUP_CLOSE], sysbrush(sel ? COLOR_HIGHLIGHT : COLOR_MENU),
+        static const char kind[] = { DFCS_CAPTIONCLOSE, DFCS_CAPTIONRESTORE, DFCS_CAPTIONMAX, DFCS_CAPTIONMIN };
+        title_sign(dc, &b, kind[(u32)pic - (u32)HBMMENU_POPUP_CLOSE],
                    sysbrush(it->state & MFS_GRAYED ? COLOR_GRAYTEXT : sel ? COLOR_HIGHLIGHTTEXT : COLOR_MENUTEXT));
         return;
     }

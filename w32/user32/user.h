@@ -280,8 +280,7 @@ int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
 void track_mouse(struct wnd *w, int hit);
 
-enum { TITLE_CLOSE, TITLE_MAX, TITLE_MIN, TITLE_RESTORE, TITLE_HELP };
-void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink);
+void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ink);     /* frames.c; kind: DFCS_CAPTION* */
 void title_button(HDC dc, const RECT *r, int kind, int works, int down);
 HICON mdi_icon(struct wnd *w);
 void menu_mdi_add(HMENU bar, struct wnd *kid);     /* menu.c: for mdi.c */
@@ -313,6 +312,7 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
 void sb_paint(struct wnd *w, int bar);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
 void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 up 1 down 2 left 3 right */
+void fill_dither(HDC dc, const RECT *r);
 void sb_set_both(HWND h, const SCROLLINFO *horz, const SCROLLINFO *vert);
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 

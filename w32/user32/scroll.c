@@ -87,34 +87,8 @@ static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
     g->t1 = g->t0 + th;
 }
 
-void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed)
-{
-    /* dir: 0 up, 1 down, 2 left, 3 right; a triangle of 4 rows. One that
-     * is disabled is grey with a light edge. */
-    int cx = (r->left + r->right - 1) / 2 + pressed, cy = (r->top + r->bottom - 1) / 2 + pressed;
-    if (dir < 2)
-        cy++;
-    else if (dir == 3)
-        cx++;
-    for (int lit = !enabled; lit >= 0; lit--) {
-        HBRUSH b = sysbrush(lit ? COLOR_BTNHIGHLIGHT : enabled ? COLOR_BTNTEXT : COLOR_GRAYTEXT);
-        for (int i = 0; i < 4; i++) {
-            RECT l;
-            int k = dir == 0 || dir == 2 ? i : 3 - i;
-            if (dir < 2)
-                rc_set(&l, cx - k, cy - 2 + i, cx + k + 1, cy - 1 + i);
-            else
-                rc_set(&l, cx - 2 + i, cy - k, cx - 1 + i, cy + k + 1);
-            if (lit)
-                rc_off(&l, 1, 1);
-            FillRect(dc, &l, b);
-        }
-    }
-}
-
-/* the track: face and highlight in turn, pixel by pixel, unless the scroll
- * bar has a colour of its own */
-static void fill_track(HDC dc, const RECT *r)
+/* face and highlight in turn, pixel by pixel */
+void fill_dither(HDC dc, const RECT *r)
 {
     enum { N = 32 };
     static HBITMAP tile;                /* two pixels bigger than N each way: a copy starts at any phase */
@@ -122,10 +96,6 @@ static void fill_track(HDC dc, const RECT *r)
     static int bits;
     if (rc_empty(r))
         return;
-    if (GetSysColor(COLOR_SCROLLBAR) != GetSysColor(COLOR_BTNFACE)) {
-        FillRect(dc, r, sysbrush(COLOR_SCROLLBAR));
-        return;
-    }
     /* copied from a small bitmap: a fill with a pattern brush takes 40 times as long */
     COLORREF f = GetSysColor(COLOR_BTNFACE), l = GetSysColor(COLOR_BTNHIGHLIGHT);
     int depth = GetDeviceCaps(dc, BITSPIXEL);
@@ -149,6 +119,15 @@ static void fill_track(HDC dc, const RECT *r)
         for (int x = r->left; x < r->right; x += N)
             BitBlt(dc, x, y, imin(N, r->right - x), imin(N, r->bottom - y), mem, r->left & 1, r->top & 1, SRCCOPY);
     DeleteDC(mem);
+}
+
+/* the track, unless the scroll bar has a colour of its own */
+static void fill_track(HDC dc, const RECT *r)
+{
+    if (GetSysColor(COLOR_SCROLLBAR) != GetSysColor(COLOR_BTNFACE))
+        FillRect(dc, r, sysbrush(COLOR_SCROLLBAR));
+    else
+        fill_dither(dc, r);
 }
 
 static int pressed_part = -1;       /* while tracking: which part looks pressed */
