@@ -235,6 +235,7 @@ struct face {
     struct ttinst *tt;          /* ttf.c: a TrueType font at one size (fnt and bios NULL) */
     int over;                   /* the most a glyph (TrueType: made so far) reaches past its advance */
     struct big *big;            /* enlarge.c: a raster font enlarged, or made bold or italic (fnt and bios NULL) */
+    int under;                  /* TrueType: the most a glyph made so far reaches left of its origin */
     int hang;                   /* tmOverhang: what a string and a character's width have on top of the advances */
     int aspx, aspy;             /* tmDigitizedAspectX and Y */
     int uline, uthick, sline, sthick;   /* TrueType: the first row of the underline and the strikeout, and their rows */
@@ -245,7 +246,9 @@ struct face {
  * (the same for raster fonts; a TrueType glyph may reach past it), the
  * rows that have ink (top to bot - 1; equal: none) and the bits (NULL:
  * none). A TrueType face's glyphs are made when a string first needs
- * them (face_prep). */
+ * them (face_prep); W_ASK in w for one that starts left of its origin
+ * (tt_cols). */
+#define W_ASK 255
 struct gtab {
     u8 w[256], adv[256], top[256], bot[256];
     const u8 *bits[256];
@@ -328,6 +331,7 @@ int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);
 int tt_reach(const struct face *f, u8 ch);
+int tt_cols(const struct face *f, u8 ch, int *lead);     /* the columns of a glyph made before, *lead of them left of the origin */
 int tt_abc(const struct face *f, UINT ch, ABC *abc);
 struct gpal {
     int n;
@@ -416,6 +420,7 @@ struct dc {
     int org_x, org_y;           /* surface position of device (0,0) */
     int vp_x, vp_y, win_x, win_y; /* viewport and window origins */
     int wex, wey, vex, vey;     /* window and viewport extents (SetMapMode) */
+    double squeeze;             /* a metafile plays: its picture's width scale by its height scale; else 0 */
     struct font sfont;          /* the selected font at the scaled height (cur_font) */
     int has_clip;
     struct area *meta;          /* SetMetaRgn's region, NULL: none */
@@ -499,6 +504,7 @@ void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5,
 #define MF(d, call) do { if ((d)->mf) call; } while (0)
 void mf_select(struct dc *d, HGDIOBJ h);
 extern struct mfrec *mf_recorders;
+void text_steps(struct dc *d, int X, int Y, const char *s, UINT n, const INT *dx, INT *to, RECT *box);
 void mf_deleted(HGDIOBJ h);                     /* an object is gone: recorders forget it */
 void mf_poly(struct dc *d, int op, const POINT *p, int n);
 void mf_polypoly(struct dc *d, int polygon, const POINT *p, const int *counts, int npoly);
@@ -685,6 +691,10 @@ static inline int dpx(struct dc *d, int x) { return (d->wex == d->vex ? x - d->v
 static inline int dpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->vp_y : mdiv(y - d->vp_y, d->wey, d->vey)) + d->win_y; }
 static inline int dwx(struct dc *d, int w) { return d->wex == d->vex ? w : mdiv(w, d->wex, d->vex); }
 static inline int dwy(struct dc *d, int h) { return d->wey == d->vey ? h : mdiv(h, d->wey, d->vey); }
+/* A font's lengths go to logical units as Windows 98 has them: as the
+ * distance of two points, the first at the viewport's (0, 0) */
+static inline int twx(struct dc *d, int w) { return d->wex == d->vex ? w : mdiv(w - d->vp_x, d->wex, d->vex) - mdiv(-d->vp_x, d->wex, d->vex); }
+static inline int twy(struct dc *d, int h) { return d->wey == d->vey ? h : mdiv(h - d->vp_y, d->wey, d->vey) - mdiv(-d->vp_y, d->wey, d->vey); }
 static inline int scaled(struct dc *d) { return d->wex != d->vex || d->wey != d->vey; }
 /* a logical rectangle in device units of the surface, ordered */
 static __attribute__((noinline, unused)) void lrect_scaled(struct dc *d, RECT *r, int l, int t, int ri, int b)

@@ -318,7 +318,7 @@ and the remaining differences are in
 
 ### Comparing rotated text with Windows 98
 
-`build/ROTPRB.EXE` (`make images`) runs 1290 cases of text at an angle in a
+`build/ROTPRB.EXE` (`make images`) runs 1600 cases of text at an angle in a
 TrueType font made for it, with every style, alignment, background, mapping
 mode and colour depth, and logs a CRC and the answers of each. Without
 switches it also writes `C:\ROTPRB.LOG` (appended), for a run from the
