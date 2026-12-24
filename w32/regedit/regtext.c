@@ -1,12 +1,14 @@
 /* .REG files (REGEDIT4): import and export.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "regtext.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const struct { const char *name, *shortname; HKEY key; } roots[] = {
-    { "HKEY_LOCAL_MACHINE", "HKLM", HKEY_LOCAL_MACHINE },
-    { "HKEY_CURRENT_USER", "HKCU", HKEY_CURRENT_USER },
     { "HKEY_CLASSES_ROOT", "HKCR", HKEY_CLASSES_ROOT },
+    { "HKEY_CURRENT_USER", "HKCU", HKEY_CURRENT_USER },
+    { "HKEY_LOCAL_MACHINE", "HKLM", HKEY_LOCAL_MACHINE },
     { "HKEY_USERS", "HKU", HKEY_USERS },
     { "HKEY_CURRENT_CONFIG", "HKCC", HKEY_CURRENT_CONFIG },
     { "HKEY_DYN_DATA", "HKDD", HKEY_DYN_DATA },
@@ -48,6 +50,8 @@ const char *rt_root_name(HKEY root)
             return roots[i].name;
     return "?";
 }
+
+const char *rt_root_at(unsigned i) { return i < sizeof roots / sizeof roots[0] ? roots[i].name : NULL; }
 
 /* ------------------------------------------------------------ import */
 
@@ -235,6 +239,21 @@ int rt_import(const char *text, unsigned n, unsigned *errline)
 #undef FAIL
 }
 
+int rt_import_file(const char *file, unsigned *errline)
+{
+    FILE *f = fopen(file, "rb");
+    if (!f)
+        return RT_NOFILE;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *t = n >= 0 ? malloc((size_t)n + 1) : NULL;
+    int e = t && fread(t, 1, (size_t)n, f) == (size_t)n ? rt_import(t, (unsigned)n, errline) : RT_NOFILE;
+    free(t);
+    fclose(f);
+    return e;
+}
+
 /* ------------------------------------------------------------ export */
 
 static void puts_(struct rt_out *o, const char *s) { o->write(o->ctx, s, (unsigned)strlen(s)); }
@@ -388,4 +407,18 @@ LONG rt_export(const char *keypath, struct rt_out *o, int header)
     r = export_key(k, path, n, o);
     RegCloseKey(k);
     return r;
+}
+
+static void to_file(void *ctx, const char *s, unsigned n) { fwrite(s, 1, n, (FILE *)ctx); }
+
+LONG rt_export_file(const char *file, const char *key)
+{
+    FILE *f = fopen(file, "wb");
+    if (!f)
+        return RT_NOFILE;
+    struct rt_out o = { to_file, f };
+    LONG r = rt_export(key ? key : "HKEY_LOCAL_MACHINE", &o, 1);
+    if (!r && !key)
+        r = rt_export("HKEY_USERS", &o, 0);
+    return fclose(f) && !r ? ERROR_WRITE_FAULT : r;
 }
