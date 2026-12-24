@@ -1483,8 +1483,9 @@ load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
 every return from `SendMessage`. Require `test-user32` to pass with it.
 
 GUITEST checks 276–278 ([turns.c](../../tests/guitest/turns.c)) do the same for windows and drawing. Loops
-of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`) have to let a
-computing thread run. Then two threads at once make, move, show and destroy windows, and each round's messages
+of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`, `GetKeyState`) have to let a
+computing thread run. `GetKeyState` reads the BIOS's flags in the page at 0, which the kernel opens for one
+stepped instruction: the step must not end the program at the scheduler's next breakpoint. Then two threads at once make, move, show and destroy windows, and each round's messages
 must be those of a thread alone, as must the pixels of a picture of USER32's drawing calls.
 `PROBE=TURNTEST scripts/wndgap.sh` runs these checks alone (`make build/TURNTEST.EXE`), and so does StartUp on
 Windows 98 SE, which prints the same line of messages. Require `TURNTEST done`.

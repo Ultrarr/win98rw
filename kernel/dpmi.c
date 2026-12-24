@@ -1105,8 +1105,14 @@ int dpmi_null_step(struct regs *r)
     if (!null_step || null_step_ct != H->ct_cur || !null_guarded(r))
         return 0;
     null_step = 0;
-    if (!null_step_tf)
+    if (!null_step_tf) {
+        u32 d6;
         r->eflags &= ~EFL_TF;
+        /* BS stays set until it is cleared: the next breakpoint would look
+         * like a step of the program's own (dpmi_ret_trap) */
+        __asm__ volatile("mov %%dr6, %0" : "=r"(d6));
+        __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0x4000u));
+    }
     null_set(1);
     return !null_step_tf;           /* the program's own single step goes on to it */
 }

@@ -676,8 +676,10 @@ int dpmi_ret_trap(struct regs *r)
     if (!ret_set)
         return 0;
     __asm__ volatile("mov %%dr6, %0" : "=r"(d6));
-    if (!(d6 & ((1u << ret_set) - 1)))
-        return 0;                   /* a single step */
+    if (!(d6 & ((1u << ret_set) - 1))) {
+        __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0x4000u));
+        return 0;                   /* a single step; the CPU leaves BS set for the next trap */
+    }
     ret_drop();
     __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0xFu));
     if (d6 & 0x4000)
