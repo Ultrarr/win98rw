@@ -35,6 +35,7 @@
  * messages here.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <stddef.h>
 #include "user.h"
 #include "ddepriv.h"
 #include "../lib/vendor.h"
@@ -43,10 +44,13 @@
 
 #define QLEN 512
 #define QCAP (QLEN / 2)             /* posted messages one thread may have waiting */
-static MSG q[QLEN];
-static DWORD qpid[QLEN], qtid[QLEN];   /* the process and thread each message is for */
-static u8 qkey[QLEN];               /* a key pressed or let go, not posted by a program */
+static struct qmsg {
+    MSG m;
+    DWORD pid, tid;                 /* the process and thread it is for */
+    int key;                        /* a key pressed or let go, not posted by a program */
+} q[QLEN];
 static int qhead, qlen;
+#define Q(i) (&q[(qhead + (i)) % QLEN])     /* the i-th waiting message */
 #define MAX_QUITS 16
 static struct { DWORD pid, tid; int code; } quits[MAX_QUITS];   /* PostQuitMessage */
 static DWORD last_time;
@@ -65,15 +69,65 @@ struct rm {
     u32 edi, esi, ebp, res, ebx, edx, ecx, eax;
     u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
 } __attribute__((packed));
-static int (WINAPI *rm_int)(int, void *);
 
-static void bios(int vec, struct rm *r)
+/* what USER32 calls in KERNEL32 and GDI32 beside the Windows functions,
+ * found when the DLL is loaded (link_system) */
+static struct {
+    /* A thread whose GetMessage has nothing to do waits without being run
+     * until something happens for it, so it costs nothing while other
+     * threads work. Whatever makes work for another thread wakes it: a
+     * message posted or sent to it, its windows invalidated, a timer set. */
+    void (WINAPI *wake)(DWORD);
+    void (WINAPI *signal)(DWORD);           /* a message came for it, it need not wait for its turn */
+    DWORD (WINAPI *wait)(DWORD);
+    DWORD (WINAPI *sendwait)(DWORD, DWORD); /* wake, switch to it, wait */
+    void (WINAPI *reply)(DWORD);            /* wake and switch to it */
+    void (WINAPI *yield)(void);
+    DWORD (WINAPI *quiet)(DWORD);           /* on: waits take only what other processes send */
+    DWORD (WINAPI *run_apcs)(void);
+    void (WINAPI *turn)(void);
+    const volatile u32 *(WINAPI *turn_addr)(void);
+    void (WINAPI *cold)(DWORD);
+    const volatile u32 *(WINAPI *cold_addr)(void);
+    void (WINAPI *alive)(void);             /* we look for messages */
+    BOOL (WINAPI *hung)(DWORD, DWORD);
+    BOOL (WINAPI *startuse)(DWORD, DWORD *);
+    DWORD (WINAPI *pid_of)(HANDLE);
+    int (WINAPI *rm_int)(int, void *);
+    const volatile u32 *(WINAPI *input_addr)(void);
+    DWORD (WINAPI *display_events)(LPDWORD, LPDWORD);
+    BOOL (WINAPI *vm_full)(DWORD, BOOL);
+    DWORD (WINAPI *vm_screen)(DWORD, LPVOID, DWORD);
+    void (WINAPI *gdi_poll)(void), (WINAPI *gdi_away)(void);
+} sys;
+static const u32 no_word;
+const volatile u32 *user_owed = &no_word;           /* the others are due (take_turn) */
+static const volatile u32 *cold_bits = &no_word;    /* dispatch_begin */
+
+void link_system(void)
 {
-    if (!rm_int)
-        rm_int = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_RealModeInt");
-    if (rm_int)
-        rm_int(vec, r);
+    static const char names[] =
+        "Wake\0" "Signal\0" "WaitMessage\0" "SendWait\0" "Reply\0" "Yield\0" "QuietWaits\0" "RunApcs\0"
+        "TakeTurn\0" "TurnAddr\0" "ColdAhead\0" "ColdAddr\0" "ThreadAlive\0" "ThreadHung\0" "StartUse\0"
+        "ProcessId\0" "RealModeInt\0" "InputSeqAddr\0" "DisplayEvents\0" "DosVmFullScreen\0" "DosVmScreen\0"
+        "GdiPoll\0" "GdiScreenAway\0";
+    if (sys.wake)
+        return;                     /* another process has loaded it */
+    u32 at = 0;
+    for (const char *n = names; *n; n += strlen(n) + 1, at += sizeof(void *)) {
+        char b[32];
+        snprintf_(b, sizeof b, "W98RW_%s", n);
+        void *f = sys_proc(at < offsetof(__typeof__(sys), gdi_poll) ? "KERNEL32.DLL" : "GDI32.DLL", b);
+        memcpy((char *)&sys + at, &f, sizeof f);
+    }
+    const volatile u32 *a = sys.turn_addr();
+    if (a)
+        user_owed = a;
+    if ((a = sys.cold_addr()) != NULL)
+        cold_bits = a;
 }
+
+static void bios(int vec, struct rm *r) { sys.rm_int(vec, r); }
 
 static u8 bios_flags(void)
 {
@@ -84,55 +138,10 @@ static u8 bios_flags(void)
     return v;
 }
 
-/* KERNEL32's W98RW_Wake and W98RW_WaitMessage: a thread whose GetMessage
- * has nothing to do waits without being run until something happens for
- * it, so it costs nothing while other threads work. Whatever makes work
- * for another thread wakes it: a message posted or sent to it, its
- * windows invalidated, a timer set. */
-static void (WINAPI *k32_wake)(DWORD);
-static void (WINAPI *k32_signal)(DWORD);            /* W98RW_Signal: a message came for it, it need not wait for its turn */
-static DWORD (WINAPI *k32_waitmsg)(DWORD);
-static DWORD (WINAPI *k32_sendwait)(DWORD, DWORD);  /* W98RW_SendWait: wake, switch to it, wait */
-static void (WINAPI *k32_reply)(DWORD);             /* W98RW_Reply: wake and switch to it */
-static const u32 not_linked = 1, no_turns = 0;
-const volatile u32 *user_owed = &not_linked;        /* W98RW_TurnAddr: the others are due; take_turn finds it the first time */
-static void (WINAPI *k32_turn)(void);               /* W98RW_TakeTurn */
-static void (WINAPI *k32_alive)(void);              /* W98RW_ThreadAlive: we look for messages */
-static BOOL (WINAPI *k32_hung)(DWORD, DWORD);       /* W98RW_ThreadHung */
-static BOOL (WINAPI *k32_startuse)(DWORD, DWORD *); /* W98RW_StartUse */
-static const volatile u32 *cold_bits = &no_turns;   /* W98RW_ColdAddr */
-static void (WINAPI *k32_cold)(DWORD);              /* W98RW_ColdAhead */
-static void link_wait(void)
-{
-    static int looked;
-    if (looked)
-        return;
-    looked = 1;
-    HMODULE k = GetModuleHandleA("KERNEL32.DLL");
-    k32_wake = (void *)GetProcAddress(k, "W98RW_Wake");
-    k32_signal = (void *)GetProcAddress(k, "W98RW_Signal");
-    k32_waitmsg = (void *)GetProcAddress(k, "W98RW_WaitMessage");
-    k32_sendwait = (void *)GetProcAddress(k, "W98RW_SendWait");
-    k32_reply = (void *)GetProcAddress(k, "W98RW_Reply");
-    k32_alive = (void *)GetProcAddress(k, "W98RW_ThreadAlive");
-    k32_turn = (void *)GetProcAddress(k, "W98RW_TakeTurn");
-    const volatile u32 *(WINAPI *addr)(void) = (void *)GetProcAddress(k, "W98RW_TurnAddr");
-    const volatile u32 *owed = addr && k32_turn ? addr() : NULL;
-    user_owed = owed ? owed : &no_turns;
-    k32_hung = (void *)GetProcAddress(k, "W98RW_ThreadHung");
-    k32_startuse = (void *)GetProcAddress(k, "W98RW_StartUse");
-    k32_cold = (void *)GetProcAddress(k, "W98RW_ColdAhead");
-    const volatile u32 *(WINAPI *bits)(void) = (void *)GetProcAddress(k, "W98RW_ColdAddr");
-    const volatile u32 *cold = bits && k32_cold ? bits() : NULL;
-    if (cold)
-        cold_bits = cold;
-}
-
 /* takes flag (STARTF_*) of what this process was started with, once */
 BOOL k32_start_use(DWORD flag, DWORD v[2])
 {
-    link_wait();
-    return k32_startuse && k32_startuse(flag, v);
+    return sys.startuse(flag, v);
 }
 
 /* The last act of a call that the program itself made (USER_WAITS): if
@@ -143,16 +152,14 @@ BOOL k32_start_use(DWORD flag, DWORD v[2])
  * program's next instruction: USER32 has nothing left to do here. */
 void take_turn(void)
 {
-    link_wait();
     if (*user_owed)
-        k32_turn();
+        sys.turn();
 }
 
 /* tid's thread is not responding (see the top) */
 int thread_hung(DWORD tid)
 {
-    link_wait();
-    return tid && tid != MET() && k32_hung && k32_hung(tid, HUNG_MS);
+    return tid && tid != MET() && sys.hung(tid, HUNG_MS);
 }
 
 /* Windows XP's way to ask; Windows 98 has none, programs that look for it
@@ -165,19 +172,15 @@ EXPORT BOOL WINAPI IsHungAppWindow(HWND h)
 
 PROCESS_END void wake(DWORD tid)
 {
-    link_wait();
-    if (k32_wake && tid != MET())
-        k32_wake(tid);
+    if (tid != MET())
+        sys.wake(tid);
 }
 /* the same when a message came for it: it runs once the call is over
  * (USER_TURN), as on Windows 98, not when this thread's quantum ends */
 void wake_now(DWORD tid)
 {
-    link_wait();
-    if (!k32_signal)
-        wake(tid);
-    else if (tid != MET())
-        k32_signal(tid);
+    if (tid != MET())
+        sys.signal(tid);
 }
 
 /* GetQueueStatus' "new since the last look" bits, per thread: set when
@@ -261,7 +264,7 @@ static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
     if (qlen >= QCAP) {             /* only then can one thread have QCAP */
         int n = 0;
         for (int i = 0; i < qlen; i++)
-            n += qtid[(qhead + i) % QLEN] == tid;
+            n += Q(i)->tid == tid;
         if (n >= QCAP)
             return 0;
     }
@@ -270,24 +273,21 @@ static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
     else
         wake_now(tid);
     qs_mark(tid, qs_kind(m));
-    qpid[(qhead + qlen) % QLEN] = pid;
-    qtid[(qhead + qlen) % QLEN] = tid;
-    MSG *x = &q[(qhead + qlen++) % QLEN];
-    x->hwnd = h; x->message = m; x->wParam = wp; x->lParam = lp;
-    x->time = GetTickCount();
-    x->pt.x = mouse_x; x->pt.y = mouse_y;
-    qkey[(qhead + qlen - 1) % QLEN] = 0;
+    struct qmsg *x = Q(qlen++);
+    x->m = (MSG){ h, m, wp, lp, GetTickCount(), { mouse_x, mouse_y } };
+    x->pid = pid;
+    x->tid = tid;
+    x->key = 0;
     return 1;
 }
 
-static void q_copy(int to, int from)
+/* the message posted last goes before the one at place at */
+static void last_to(int at)
 {
-    to = (qhead + to) % QLEN;
-    from = (qhead + from) % QLEN;
-    q[to] = q[from];
-    qpid[to] = qpid[from];
-    qtid[to] = qtid[from];
-    qkey[to] = qkey[from];
+    struct qmsg c = *Q(qlen - 1);
+    for (int i = qlen - 1; i > at; i--)
+        *Q(i) = *Q(i - 1);
+    *Q(at) = c;
 }
 
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -301,7 +301,7 @@ int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
 static void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
 {
     if (post(t ? t->h : NULL, m, (WPARAM)vk, lp))
-        qkey[(qhead + qlen - 1) % QLEN] = 1;
+        Q(qlen - 1)->key = 1;
 }
 
 /* a message that is read before the keys already pressed, as posted ones
@@ -311,19 +311,10 @@ void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!post(h, m, wp, lp))
         return;
     int last = qlen - 1, at = 0;
-    DWORD tid = qtid[(qhead + last) % QLEN], pid = qpid[(qhead + last) % QLEN];
-    while (at < last && !(qkey[(qhead + at) % QLEN] && qtid[(qhead + at) % QLEN] == tid))
+    DWORD tid = Q(last)->tid;
+    while (at < last && !(Q(at)->key && Q(at)->tid == tid))
         at++;
-    if (at == last)
-        return;
-    MSG c = q[(qhead + last) % QLEN];
-    for (int i = last; i > at; i--)
-        q_copy(i, i - 1);
-    at = (qhead + at) % QLEN;
-    q[at] = c;
-    qpid[at] = pid;
-    qtid[at] = tid;
-    qkey[at] = 0;
+    last_to(at);
 }
 
 /* has the thread keys to read? */
@@ -331,7 +322,7 @@ int key_waiting(void)
 {
     DWORD me = MET();
     for (int i = 0; i < qlen; i++)
-        if (qtid[(qhead + i) % QLEN] == me && qkey[(qhead + i) % QLEN])
+        if (Q(i)->tid == me && Q(i)->key)
             return 1;
     return 0;
 }
@@ -352,34 +343,31 @@ EXPORT_TURN BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return TRUE;
     }
     struct wnd *w = h ? W(h) : NULL;
-    if (h && !w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
+    if (h && !w)
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
     /* a DDE message's memory is the sender's: a copy goes to another process (dde.c) */
     if (w && IS_DDE_MSG(m) && w->tid && w->pid != ME())
         return dde_post_remote(w, m, wp, lp);
-    if (!post(h, m, wp, lp)) {
-        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
-        return FALSE;
-    }
-    return TRUE;
+    return post(h, m, wp, lp) || fail(ERROR_NOT_ENOUGH_QUOTA);
 }
 EXPORT_TURN BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
 {
     USER_TURN;
-    if (!post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp)) {
-        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
-        return FALSE;
-    }
-    return TRUE;
+    return post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp) || fail(ERROR_NOT_ENOUGH_QUOTA);
+}
+
+static int quit_of(DWORD tid)
+{
+    for (int i = 0; i < MAX_QUITS; i++)
+        if (quits[i].tid == tid)
+            return i;
+    return -1;
 }
 EXPORT void WINAPI PostQuitMessage(int code)
 {
-    int k = -1;
-    for (int i = 0; i < MAX_QUITS; i++)
-        if (quits[i].tid == MET() || (!quits[i].tid && k < 0))
-            k = i;
+    int k = quit_of(MET());
+    if (k < 0)
+        k = quit_of(0);             /* a free one */
     if (k >= 0) {
         quits[k].pid = ME();
         quits[k].tid = MET();
@@ -389,16 +377,7 @@ EXPORT void WINAPI PostQuitMessage(int code)
 
 static int in_send;                 /* inside a message from another process */
 
-static int quit_of(DWORD tid)
-{
-    for (int i = 0; i < MAX_QUITS; i++)
-        if (quits[i].tid == tid)
-            return i;
-    return -1;
-}
-
 /* code address a is in USER32 itself */
-extern IMAGE_DOS_HEADER __ImageBase;
 static int ours(void *a)
 {
     static u32 size;
@@ -435,22 +414,33 @@ static BOOL CALLBACK broadcast_one(HWND h, LPARAM arg)
     return !b->query || r != BROADCAST_QUERY_DENY;
 }
 
+static void broadcast(struct broadcast *b)
+{
+    if (!bcast_private(b->m))
+        EnumWindows(broadcast_one, (LPARAM)b);
+}
+
+/* The window a program's message goes to, NULL with the error set if there
+ * is none. WH_CALLWNDPROC hears of it here when it is one of our own. */
+static inline __attribute__((always_inline)) struct wnd *recipient(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        fail(ERROR_INVALID_WINDOW_HANDLE);
+    else if (callwnd_hooks && (!w->tid || w->tid == MET()))
+        hooks_callwnd(h, m, wp, lp);
+    return w;
+}
+
 EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (is_bcast(h)) {
-        if (!bcast_private(m)) {
-            struct broadcast b = { m, wp, lp, .flags = SMTO_ABORTIFHUNG, .ms = INFINITE };
-            EnumWindows(broadcast_one, (LPARAM)&b);
-        }
+        broadcast(&(struct broadcast){ m, wp, lp, .flags = SMTO_ABORTIFHUNG, .ms = INFINITE });
         return 0;
     }
-    struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    struct wnd *w = recipient(h, m, wp, lp);
+    if (!w)
         return 0;
-    }
-    if (callwnd_hooks && (!w->tid || w->tid == MET()))
-        hooks_callwnd(h, m, wp, lp);
     /* a program's own waits as long as it takes; USER32's own (activation,
      * focus, text, the default procedures) gives up on a hung thread */
     LRESULT r;
@@ -477,7 +467,6 @@ EXPORT long WINAPI BroadcastSystemMessageA(DWORD flags, LPDWORD to, UINT m, WPAR
     return EnumWindows(broadcast_one, (LPARAM)&b) ? 1 : 0;
 }
 #undef BroadcastSystemMessage
-long WINAPI BroadcastSystemMessage(DWORD flags, LPDWORD to, UINT m, WPARAM wp, LPARAM lp);
 EXPORT long WINAPI BroadcastSystemMessage(DWORD flags, LPDWORD to, UINT m, WPARAM wp, LPARAM lp)
 {
     return BroadcastSystemMessageA(flags, to, m, wp, lp);
@@ -495,23 +484,14 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
     LRESULT x = 0;
     if (r) *r = 0;
     if (is_bcast(h)) {
-        if (!bcast_private(m)) {
-            struct broadcast b = { m, wp, lp, .flags = f, .ms = t };
-            EnumWindows(broadcast_one, (LPARAM)&b);
-        }
+        broadcast(&(struct broadcast){ m, wp, lp, .flags = f, .ms = t });
         return TRUE;
     }
-    struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    struct wnd *w = recipient(h, m, wp, lp);
+    if (!w)
         return 0;
-    }
-    if (callwnd_hooks && (!w->tid || w->tid == MET()))
-        hooks_callwnd(h, m, wp, lp);
-    if (!wsend_x(w, m, wp, lp, f, t, &x)) {
-        SetLastError(ERROR_TIMEOUT);
-        return 0;
-    }
+    if (!wsend_x(w, m, wp, lp, f, t, &x))
+        return fail(ERROR_TIMEOUT);
     if (r) *r = (DWORD_PTR)x;
     return TRUE;
 }
@@ -523,20 +503,11 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
 static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
     if (is_bcast(h)) {
-        if (!bcast_private(m)) {
-            struct broadcast b = { m, wp, lp, .async = 1, .cb = cb, .data = d };
-            EnumWindows(broadcast_one, (LPARAM)&b);
-        }
+        broadcast(&(struct broadcast){ m, wp, lp, .async = 1, .cb = cb, .data = d });
         return TRUE;
     }
-    struct wnd *w = W(h);
-    if (!w) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    if (callwnd_hooks && (!w->tid || w->tid == MET()))
-        hooks_callwnd(h, m, wp, lp);
-    return wsend_async(w, m, wp, lp, cb, d);
+    struct wnd *w = recipient(h, m, wp, lp);
+    return w && wsend_async(w, m, wp, lp, cb, d);
 }
 EXPORT_TURN BOOL WINAPI SendNotifyMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp) { USER_TURN; return send_async(h, m, wp, lp, NULL, 0); }
 EXPORT_TURN BOOL WINAPI SendMessageCallbackA(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
@@ -559,7 +530,8 @@ static struct xmsg {
     WPARAM wp;
     LPARAM lp;
     LRESULT r;
-    LPARAM copy;                    /* lp's copy in the shared heap, or 0 */
+    LPARAM copy;                    /* lp's copy in the shared heap, or 0, */
+    int size;                       /* and its size */
     int orphan;                     /* the sender has ended, gave up or does not wait (frees copy) */
     SENDASYNCPROC cb;               /* SendMessageCallback: called in the sender with the answer */
     ULONG_PTR cbdata;
@@ -568,7 +540,6 @@ static struct xmsg {
 } xq[MAX_XMSG];
 static u32 xseq;
 static void yield(void);
-static void wait_for(int use_timers);
 static void show_cursor(void);
 static void display_poll(void);
 static void input_idle(void);
@@ -639,9 +610,32 @@ static void unmarshal(UINT m, WPARAM wp, LPARAM lp, LPARAM copy, int n)
  * it): what this thread has left to do, such as painting, comes after. */
 static int xwaiting;                /* messages in xq nobody has taken yet */
 static int xcallbacks;              /* answers in xq for SendMessageCallback */
-static void xanswer(struct xmsg *x, LRESULT r);
-static void take_sent_from(int other_only);
-static void take_sent(void) { take_sent_from(0); }
+
+static void xfree(struct xmsg *x)
+{
+    if (x->copy)
+        mem_free((void *)x->copy);
+    x->state = X_FREE;
+}
+
+/* the receiver's answer to x: to the sender that waits, to the sender's
+ * callback, or nowhere */
+static void xanswer(struct xmsg *x, LRESULT r)
+{
+    *x->replied = 1;
+    x->r = r;
+    if (x->cb) {
+        x->state = X_CALLBACK;
+        xcallbacks++;
+        wake_now(x->from);
+    } else if (x->orphan) {
+        xfree(x);
+    } else {
+        x->state = X_DONE;
+        sys.reply(x->from);
+    }
+}
+
 /* other_only: only what other processes sent (KERNEL32's Sleep; a
  * thread of this process that sends waits until we look for messages,
  * as in Windows) */
@@ -654,16 +648,10 @@ static void take_sent_from(int other_only)
         struct xmsg *x = &xq[i];
         if (x->state == X_CALLBACK && x->from == me) {
             /* our SendMessageCallback was answered */
-            SENDASYNCPROC cb = x->cb;
-            HWND h = x->h;
-            UINT m = x->m;
-            ULONG_PTR d = x->cbdata;
-            LRESULT r = x->r;
-            if (x->copy)
-                mem_free((void *)x->copy);
-            x->state = X_FREE;
+            struct xmsg c = *x;
+            xfree(x);
             xcallbacks--;
-            cb(h, m, d, r);
+            c.cb(c.h, c.m, c.cbdata, c.r);
             continue;
         }
         if (!xwaiting)
@@ -684,32 +672,7 @@ static void take_sent_from(int other_only)
         i = -1;                     /* others may have come meanwhile */
     }
 }
-
-/* the receiver's answer to x: to the sender that waits, to the sender's
- * callback, or nowhere */
-static void xanswer(struct xmsg *x, LRESULT r)
-{
-    *x->replied = 1;
-    x->r = r;
-    if (x->cb) {
-        x->state = X_CALLBACK;
-        xcallbacks++;
-        wake_now(x->from);
-        return;
-    }
-    if (x->orphan) {
-        if (x->copy)
-            mem_free((void *)x->copy);
-        x->state = X_FREE;
-        return;
-    }
-    x->state = X_DONE;
-    link_wait();
-    if (k32_reply)
-        k32_reply(x->from);
-    else
-        wake(x->from);
-}
+static void take_sent(void) { take_sent_from(0); }
 
 /* ReplyMessage: the message from another thread this one is handling
  * (the innermost) is answered now; the sender goes on */
@@ -725,39 +688,37 @@ EXPORT BOOL WINAPI ReplyMessage(LRESULT r)
     return TRUE;
 }
 
+static struct xmsg *xslot(void)
+{
+    for (int i = 0; i < MAX_XMSG; i++)
+        if (xq[i].state == X_FREE)
+            return &xq[i];
+    return NULL;
+}
+
+/* into the free slot x: the message for w's thread. 0 when there is no
+ * room for a copy of what lp points to. */
+static int xput(struct xmsg *x, struct wnd *w, UINT m, WPARAM wp, LPARAM lp, int orphan, SENDASYNCPROC cb, ULONG_PTR d)
+{
+    int n = IS_PRIVATE(lp) ? xsize(m, wp, lp) : 0;
+    LPARAM copy = n ? marshal(m, wp, lp, n) : 0;
+    if (n && !copy)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    *x = (struct xmsg){ X_WAIT, MET(), w->tid, ME(), w->pid, w->h, m, wp, copy ? copy : lp,
+                        .copy = copy, .size = n, .orphan = orphan, .cb = cb, .cbdata = d };
+    xwaiting++;
+    qs_mark(w->tid, QS_SENDMESSAGE);
+    return 1;
+}
+
 /* SendNotifyMessage and SendMessageCallback to a window of another
  * thread: queued for its thread, and nobody waits for the answer (the
  * callback, if any, gets it in this thread). 0: no free slot. */
 int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
-    struct xmsg *x = NULL;
-    for (int i = 0; i < MAX_XMSG && !x; i++)
-        if (xq[i].state == X_FREE)
-            x = &xq[i];
-    if (!x)
+    struct xmsg *x = xslot();
+    if (!x || !xput(x, w, m, wp, lp, 1, cb, d))
         return 0;
-    int n = IS_PRIVATE(lp) ? xsize(m, wp, lp) : 0;
-    LPARAM copy = n ? marshal(m, wp, lp, n) : 0;
-    if (n && !copy) {               /* no room for a copy: not sent */
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
-    x->from = MET();
-    x->to = w->tid;
-    x->from_p = ME();
-    x->to_p = w->pid;
-    x->h = w->h;
-    x->m = m;
-    x->wp = wp;
-    x->lp = copy ? copy : lp;
-    x->r = 0;
-    x->copy = copy;
-    x->orphan = 1;
-    x->cb = cb;
-    x->cbdata = d;
-    x->state = X_WAIT;
-    xwaiting++;
-    qs_mark(x->to, QS_SENDMESSAGE);
     wake_now(x->to);
     return 1;
 }
@@ -780,85 +741,53 @@ static void xgive_up(struct xmsg *x)
         xwaiting--;
     if (x->state == X_CALLBACK)
         xcallbacks--;
-    x->state = X_FREE;
-    if (x->copy)
-        mem_free((void *)x->copy);
+    xfree(x);
+}
+
+/* time to stop waiting for tid's thread: f, ms and the start of the wait
+ * as SendMessageTimeout's */
+static int xtoo_long(DWORD tid, UINT f, UINT ms, DWORD start)
+{
+    if ((f & SMTO_ABORTIFHUNG) && thread_hung(tid))
+        return 1;
+    return ms != INFINITE && GetTickCount() - start >= ms && (!(f & SMTO_NOTIMEOUTIFNOTHUNG) || thread_hung(tid));
 }
 
 /* wsend to a window of another thread whose procedure must run there: f
  * and ms as SendMessageTimeout's; 0 if it gave up (*r is 0 then) */
 int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r)
 {
-    struct xmsg *x = NULL;
+    struct xmsg *x;
     DWORD start = GetTickCount(), tid = w->tid;
-    int hung_only = (f & SMTO_NOTIMEOUTIFNOTHUNG) != 0;
     *r = 0;
     if ((f & SMTO_ABORTIFHUNG) && thread_hung(tid))
         return 0;
-    for (;;) {
-        for (int i = 0; i < MAX_XMSG && !x; i++)
-            if (xq[i].state == X_FREE)
-                x = &xq[i];
-        if (x)
-            break;
+    while (!(x = xslot())) {
         yield();                    /* all slots busy: wait for one */
-        if (!W(w->h))
-            return 0;
-        if ((f & SMTO_ABORTIFHUNG) && thread_hung(tid))
-            return 0;
-        if (ms != INFINITE && GetTickCount() - start >= ms && (!hung_only || thread_hung(tid)))
+        if (!W(w->h) || xtoo_long(tid, f, ms, start))
             return 0;
     }
-    int n = IS_PRIVATE(lp) ? xsize(m, wp, lp) : 0;
-    LPARAM copy = n ? marshal(m, wp, lp, n) : 0;
-    if (n && !copy) {               /* no room for a copy: not sent */
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    if (!xput(x, w, m, wp, lp, 0, NULL, 0))
         return 0;
-    }
-    x->from = MET();
-    x->to = w->tid;
-    x->from_p = ME();
-    x->to_p = w->pid;
-    x->h = w->h;
-    x->m = m;
-    x->wp = wp;
-    x->lp = copy ? copy : lp;
-    x->r = 0;
-    x->copy = copy;
-    x->orphan = 0;
-    x->cb = NULL;
-    x->state = X_WAIT;
-    xwaiting++;
-    qs_mark(x->to, QS_SENDMESSAGE);
-    link_wait();
     int limited = ms != INFINITE || (f & SMTO_ABORTIFHUNG);
     DWORD step = 100;
     if (ms != INFINITE && ms < step)
         step = ms ? ms : 1;
-    if (k32_sendwait) {
-        /* straight to the receiver and, with its answer, straight back */
-        show_cursor();
-        for (int first = 1; x->state != X_DONE; first = 0) {
-            if (first ? k32_sendwait(x->to, step) : k32_waitmsg(step))
-                display_poll();
-            take_sent();            /* messages sent to us meanwhile */
-            if (x->state == X_DONE || !limited)
-                continue;
-            if (((f & SMTO_ABORTIFHUNG) && thread_hung(tid)) ||
-                (ms != INFINITE && GetTickCount() - start >= ms && (!hung_only || thread_hung(tid)))) {
-                xgive_up(x);
-                return 0;
-            }
+    /* straight to the receiver and, with its answer, straight back */
+    show_cursor();
+    for (int first = 1; x->state != X_DONE; first = 0) {
+        if (first ? sys.sendwait(x->to, step) : sys.wait(step))
+            display_poll();
+        take_sent();                /* messages sent to us meanwhile */
+        if (limited && x->state != X_DONE && xtoo_long(tid, f, ms, start)) {
+            xgive_up(x);
+            return 0;
         }
-    } else {
-        wake(x->to);
-        while (x->state != X_DONE)
-            wait_for(0);            /* takes messages sent to us meanwhile */
     }
     *r = x->r;
     x->state = X_FREE;
-    if (copy)
-        unmarshal(m, wp, lp, copy, n);
+    if (x->copy)
+        unmarshal(m, wp, lp, x->copy, x->size);
     return 1;
 }
 
@@ -886,44 +815,46 @@ static void timer_free(struct timer *t)
     timer_counted(t, -1);
 }
 
+static struct timer *timer_of(HWND h, UINT_PTR id)     /* this process's */
+{
+    for (struct timer *t = timers; t < timers + MAX_TIMERS; t++)
+        if (t->used && t->h == h && t->id == id && t->pid == ME())
+            return t;
+    return NULL;
+}
+static int timer_due(const struct timer *t, DWORD me, DWORD now)
+{
+    return t->used && t->tid == me && (int)(now - t->due) >= 0;
+}
+
 EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
 {
     if (h && !W(h))
         return 0;
     if (ms < 10) ms = 10;
-    int free_i = -1;
-    for (int i = 0; i < MAX_TIMERS; i++) {
-        if (timers[i].used && h && timers[i].h == h && timers[i].id == id && timers[i].pid == ME()) {
-            free_i = i;
-            break;
-        }
-        if (!timers[i].used && free_i < 0)
-            free_i = i;
-    }
-    if (free_i < 0)
+    struct timer *t = h ? timer_of(h, id) : NULL;
+    if (t)
+        timer_counted(t, -1);       /* set again: counted below */
+    for (int i = 0; !t && i < MAX_TIMERS; i++)
+        if (!timers[i].used)
+            t = &timers[i];
+    if (!t)
         return 0;
     if (!h)
         id = next_tid++;
-    struct timer *t = &timers[free_i];
-    if (t->used)
-        timer_counted(t, -1);       /* set again: counted below */
-    t->h = h; t->id = id; t->ms = ms; t->fn = fn; t->used = 1; t->pid = ME();
     struct wnd *tw = h ? W(h) : NULL;
-    t->tid = tw && tw->tid ? tw->tid : MET();
+    *t = (struct timer){ h, id, ms, GetTickCount() + ms, fn, 1, ME(), tw && tw->tid ? tw->tid : MET() };
     timer_counted(t, 1);
-    t->due = GetTickCount() + ms;
     wake(t->tid);                   /* its wait may end earlier now */
     return h ? (id ? id : 1) : id;
 }
 
 EXPORT BOOL WINAPI KillTimer(HWND h, UINT_PTR id)
 {
-    for (int i = 0; i < MAX_TIMERS; i++)
-        if (timers[i].used && timers[i].h == h && timers[i].id == id && timers[i].pid == ME()) {
-            timer_free(&timers[i]);
-            return TRUE;
-        }
-    return FALSE;
+    struct timer *t = timer_of(h, id);
+    if (t)
+        timer_free(t);
+    return t != NULL;
 }
 
 void kill_timers(HWND h)
@@ -945,45 +876,23 @@ static const u8 scan_vk[0x59] = {
     VK_CLEAR, VK_RIGHT, VK_ADD, VK_END, VK_DOWN, VK_NEXT, VK_INSERT, VK_DELETE, 0, 0, 0, VK_F11, VK_F12,
 };
 
-/* BIOS keys (INT 16h AH=10h) -> virtual key and the scan code to report */
-static int bios_vk(u8 scan, u8 ch, int *ext, u8 *rscan)
+/* A BIOS key (INT 16h AH=10h) as a DirectInput key code: the scan code to
+ * report, 80h more for a grey key; 0 for none. scan_vk has its virtual key. */
+static int bios_dik(u8 scan, u8 ch)
 {
-    *ext = ch == 0xE0;
-    *rscan = scan;
-    if (scan >= 0x54 && scan <= 0x5D) { *rscan = scan - 0x54 + 0x3B; return VK_F1 + scan - 0x54; }   /* shift-F1.. */
-    if (scan >= 0x5E && scan <= 0x67) { *rscan = scan - 0x5E + 0x3B; return VK_F1 + scan - 0x5E; }   /* ctrl-F1.. */
-    if (scan >= 0x68 && scan <= 0x71) { *rscan = scan - 0x68 + 0x3B; return VK_F1 + scan - 0x68; }   /* alt-F1.. */
-    if (scan >= 0x78 && scan <= 0x83) { static const u8 r[] = {2,3,4,5,6,7,8,9,10,11,12,13}; *rscan = r[scan - 0x78]; return scan_vk[*rscan]; }
-    switch (scan) {
-    case 0x85: case 0x87: case 0x89: case 0x8B: *rscan = 0x57; return VK_F11;
-    case 0x86: case 0x88: case 0x8A: case 0x8C: *rscan = 0x58; return VK_F12;
-    case 0x73: *rscan = 0x4B; *ext = 1; return VK_LEFT;
-    case 0x74: *rscan = 0x4D; *ext = 1; return VK_RIGHT;
-    case 0x75: *rscan = 0x4F; *ext = 1; return VK_END;
-    case 0x76: *rscan = 0x51; *ext = 1; return VK_NEXT;
-    case 0x77: *rscan = 0x47; *ext = 1; return VK_HOME;
-    case 0x84: *rscan = 0x49; *ext = 1; return VK_PRIOR;
-    case 0x8D: *rscan = 0x48; *ext = 1; return VK_UP;
-    case 0x91: *rscan = 0x50; *ext = 1; return VK_DOWN;
-    case 0x92: *rscan = 0x52; *ext = 1; return VK_INSERT;
-    case 0x93: *rscan = 0x53; *ext = 1; return VK_DELETE;
-    case 0x94: case 0xA5: *rscan = 0x0F; return VK_TAB;        /* Ctrl+Tab, Alt+Tab */
-    case 0x97: *rscan = 0x47; *ext = 1; return VK_HOME;
-    case 0x98: *rscan = 0x48; *ext = 1; return VK_UP;
-    case 0x99: *rscan = 0x49; *ext = 1; return VK_PRIOR;
-    case 0x9B: *rscan = 0x4B; *ext = 1; return VK_LEFT;
-    case 0x9D: *rscan = 0x4D; *ext = 1; return VK_RIGHT;
-    case 0x9F: *rscan = 0x4F; *ext = 1; return VK_END;
-    case 0xA0: *rscan = 0x50; *ext = 1; return VK_DOWN;
-    case 0xA1: *rscan = 0x51; *ext = 1; return VK_NEXT;
-    case 0xA2: *rscan = 0x52; *ext = 1; return VK_INSERT;
-    case 0xA3: *rscan = 0x53; *ext = 1; return VK_DELETE;
-    case 0xA6: *rscan = 0x1C; *ext = 1; return VK_RETURN;
-    case 0xE0: *rscan = 0x1C; *ext = 1; return ch == 0x0A ? VK_RETURN : VK_RETURN;
-    }
-    if (scan < sizeof scan_vk)
-        return scan_vk[scan];
-    return 0;
+    static const u8 grey[] = {      /* 73h-A6h: with Ctrl (73h on) and with Alt (97h on), Ctrl+Tab, Alt+Tab, Alt+Enter */
+        0xCB, 0xCD, 0xCF, 0xD1, 0xC7, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+        0xC9, 0x57, 0x58, 0x57, 0x58, 0x57, 0x58, 0x57, 0x58, 0xC8, 0, 0, 0, 0xD0, 0xD2, 0xD3, 0x0F, 0, 0,
+        0xC7, 0xC8, 0xC9, 0, 0xCB, 0, 0xCD, 0, 0xCF, 0xD0, 0xD1, 0xD2, 0xD3, 0, 0x0F, 0x9C,
+    };
+    _Static_assert(sizeof grey == 0xA6 - 0x73 + 1, "one for each code");
+    if (scan >= 0x54 && scan <= 0x71)
+        return 0x3B + (scan - 0x54) % 10;       /* F1-F10 with Shift, Ctrl, Alt */
+    if (scan >= 0x73 && scan <= 0xA6)
+        return grey[scan - 0x73];
+    if (scan == 0xE0)
+        return 0x9C;                            /* the keypad's Enter */
+    return scan < sizeof scan_vk ? scan | (ch == 0xE0 ? 0x80 : 0) : 0;
 }
 
 static struct wnd *key_target(void)
@@ -1007,6 +916,13 @@ DWORD keys_locked;
 static int locked_vk, locked_back;      /* the last such key, for W98RW_UserSwitchKey */
 int alt_alone;
 
+/* the user's key or button went to process pid: it may take the foreground */
+static void user_input(DWORD pid)
+{
+    fg_input_pid = pid;
+    fg_input_ms = GetTickCount();
+}
+
 /* Ctrl+Esc: SC_TASKLIST to the shell hook window. The key is the user's
  * input to the shell, so the shell's process may take the foreground
  * (open the Start menu over a full-screen game, which then gets
@@ -1014,9 +930,7 @@ int alt_alone;
  * lock kept the game active and the menu opened behind it. */
 static void tasklist_key(void)
 {
-    struct wnd *s = W(shell_hook);
-    fg_input_pid = s->pid;
-    fg_input_ms = GetTickCount();
+    user_input(W(shell_hook)->pid);
     post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
 }
 
@@ -1030,6 +944,7 @@ static void tasklist_key(void)
  * window of the list is next. There is no switcher box (yet). */
 static HWND tab_list[32];
 static int tab_n, tab_i, tab_seq;
+static int in_tab_list(struct wnd *w) { return SHELL_TOP(w) && ISVIS(w) && !(w->style & WS_DISABLED); }
 static struct wnd *active_task(void)
 {
     struct wnd *a = active_w;
@@ -1044,11 +959,11 @@ static void alt_tab(int back)
     struct wnd *a = active_task();
     if (!tab_seq) {
         tab_n = 0;
-        if (a && SHELL_TOP(a) && (a->style & WS_VISIBLE) && !(a->style & WS_DISABLED))
+        if (a && in_tab_list(a))
             tab_list[tab_n++] = a->h;
         tab_i = tab_n - 1;
         for (struct wnd *s = desktop->child; s && tab_n < 32; s = s->next)
-            if (s != a && SHELL_TOP(s) && (s->style & WS_VISIBLE) && !(s->style & WS_DISABLED))
+            if (s != a && in_tab_list(s))
                 tab_list[tab_n++] = s->h;
         tab_seq = 1;
     }
@@ -1087,6 +1002,13 @@ static struct { u16 vk; LPARAM lp; } held[256];
 static u8 mods;                     /* BIOS shift flags last seen: 1-2 Shift, 4 Ctrl, 8 Alt */
 static int nheld;                   /* how many keys other than Shift, Ctrl, Alt are held */
 #define IS_MOD(dik) ((dik) == 0x2A || (dik) == 0x36 || (dik) == 0x1D || (dik) == 0x38)
+static int held_shift(void) { return held[0x2A].vk || held[0x36].vk; }
+static int held_ctrl(void) { return held[0x1D].vk || held[0x9D].vk; }
+static int held_alt(void) { return held[0x38].vk || held[0xB8].vk; }
+
+/* a key message's lParam: the key's place, and Alt */
+#define LP_ALT (1 << 29)
+static LPARAM key_lp(int scan, int ext, int alt) { return 1 | (LPARAM)scan << 16 | (ext ? 1 << 24 : 0) | (alt ? LP_ALT : 0); }
 
 /* Alt pressed and released with nothing between opens the menu
  * (DefWindowProc); another key, a click or Alt+Tab makes it a shift key */
@@ -1122,28 +1044,26 @@ static void key_up(int dik)
     if (!vk)
         return;
     held[dik].vk = 0;
-    int alt = held[0x38].vk || held[0xB8].vk, ctrl = held[0x1D].vk || held[0x9D].vk;
-    int sys = key_sys(vk, 0, alt, ctrl);
+    int alt = held_alt(), syskey = key_sys(vk, 0, alt, held_ctrl());
     alt_watch(vk, 0, 0);
-    post_key(key_target(), sys ? WM_SYSKEYUP : WM_KEYUP, vk,
-             (held[dik].lp & ~(1 << 29)) | 0xC0000000 | (alt ? 1 << 29 : 0));
+    post_key(key_target(), syskey ? WM_SYSKEYUP : WM_KEYUP, vk,
+             (held[dik].lp & ~LP_ALT) | 0xC0000000 | (alt ? LP_ALT : 0));
     if (!IS_MOD(dik))
         nheld--;
 }
 
-static void key_down(int dik, int vk, int alt, int ctrl, LPARAM lp)
+/* shifts: as the BIOS's flags */
+static void key_down(int dik, int vk, u8 shifts, LPARAM lp)
 {
-    int sys = key_sys(vk, 1, alt, ctrl);
+    int syskey = key_sys(vk, 1, shifts & 8, shifts & 4);
     struct wnd *t = key_target();
-    if (t) {
-        fg_input_pid = t->pid;
-        fg_input_ms = GetTickCount();
-    }
+    if (t)
+        user_input(t->pid);
     if (held[dik].vk && held[dik].vk != vk)
         key_up(dik);
     if (!held[dik].vk)                  /* not a repeat */
-        alt_watch(vk, 1, nheld || held[0x2A].vk || held[0x36].vk || held[0x1D].vk || held[0x9D].vk);
-    post_key(t, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, vk, lp | (held[dik].vk ? 0x40000000 : 0));
+        alt_watch(vk, 1, nheld || held_shift() || held_ctrl());
+    post_key(t, syskey ? WM_SYSKEYDOWN : WM_KEYDOWN, vk, lp | (held[dik].vk ? 0x40000000 : 0));
     if (!held[dik].vk && !IS_MOD(dik))
         nheld++;
     held[dik].vk = (u16)vk;
@@ -1166,6 +1086,21 @@ static int locked_key(int dik, int vk, u8 shifts, LPARAM lp)
     return 1;
 }
 
+/* Is the key one of the system's own (Alt+Tab, Ctrl+Esc)? Then it is done
+ * here, or kept for the program that has locked them. */
+static int switch_key(int dik, int vk, u8 shifts, LPARAM lp)
+{
+    if (locked_key(dik, vk, shifts, lp))
+        return 1;
+    if (vk == VK_TAB && (shifts & 0x0C) == 8)
+        alt_tab((shifts & 3) != 0);
+    else if (vk == VK_ESCAPE && (shifts & 4) && shell_hook && W(shell_hook))
+        tasklist_key();
+    else
+        return 0;
+    return 1;
+}
+
 /* DDRAW.DLL holds the keys in exclusive mode and does what the user asked
  * for when the release reaches the program's window. A program that keeps
  * the release from its window cannot be left (Windows 98 SE, SCRPROBE /D).
@@ -1182,9 +1117,9 @@ EXPORT void WINAPI W98RW_UserSwitchKey(int vk)
         alt_tab(locked_back);
         if (tab_n == 1 && a && a->h == tab_list[0] && active_task() == a && W(GetShellWindow()) != desktop)
             activate(W(GetShellWindow()), ACT_USER);
-        if (!held[0x38].vk && !held[0xB8].vk)
+        if (!held_alt())
             tab_seq = 0;
-    } else if ((held[0x1D].vk || held[0x9D].vk) && shell_hook && W(shell_hook))
+    } else if (held_ctrl() && shell_hook && W(shell_hook))
         tasklist_key();
 }
 
@@ -1200,10 +1135,9 @@ static void mod_keys(u8 f)
     for (u32 i = 0; i < sizeof m / sizeof *m; i++) {
         if (!(ch & m[i].mask))
             continue;
-        int alt = (f & 8) != 0;
         if (f & m[i].mask) {
             if (!held[m[i].dik].vk)
-                key_down(m[i].dik, m[i].vk, alt, (f & 4) != 0, 1 | (LPARAM)m[i].dik << 16 | (alt ? 1 << 29 : 0));
+                key_down(m[i].dik, m[i].vk, f, key_lp(m[i].dik, 0, f & 8));
         } else
             key_up(m[i].dik);
     }
@@ -1227,30 +1161,19 @@ static void kbd_poll_bios(void)
         r.eax = 0x1000;
         bios(0x16, &r);
         u8 scan = (u8)(r.eax >> 8), ch = (u8)r.eax;
-        int ext;
-        u8 rs;
-        int vk = bios_vk(scan, ch, &ext, &rs);
+        int dik = bios_dik(scan, ch), rs = dik & 0x7F, vk = scan_vk[rs];
         if (ch == 0xE0 || ch == 0xF0)
             ch = 0;
         if (!vk)
             continue;
         u8 fl = bios_flags();
         kbd_shift_state(fl, 1);
-        ch = kbd_char(rs, ch, fl);
-        int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0;
-        LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
-        if (locked_key((rs & 0x7F) | (ext ? 0x80 : 0), vk, fl, lp))
+        ch = kbd_char((u8)rs, ch, fl);
+        LPARAM lp = key_lp(rs, dik & 0x80, fl & 8);
+        if (switch_key(dik, vk, fl, lp))
             continue;
-        if (vk == VK_TAB && alt && !ctrl) {
-            alt_tab((fl & 3) != 0);
-            continue;
-        }
-        if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
-            tasklist_key();
-            continue;
-        }
-        char_of[(rs & 0x7F) | (ext ? 0x80 : 0)] = ch;
-        key_down((rs & 0x7F) | (ext ? 0x80 : 0), vk, alt, ctrl, lp);
+        char_of[dik] = ch;
+        key_down(dik, vk, fl, lp);
     }
     /* up: what the kernel no longer sees down (without it, at once) */
     if (!nheld)
@@ -1282,9 +1205,7 @@ static void kin_init(void)
         return;
     if (!mouse_kernel)
         mouse_seq = c;              /* one reader for keys and the kernel's mouse */
-    const volatile u32 *(WINAPI *addr)(void) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_InputSeqAddr");
-    kin_next = addr ? addr() : NULL;
+    kin_next = sys.input_addr();
 }
 
 /* Shift, Ctrl, Alt as the BIOS's flags have them (1 right Shift, 2 left
@@ -1396,30 +1317,21 @@ static void kin_key(u8 d, int down)
     }
     if (was)
         return;
-    int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0, ext = (d & 0x80) && d != 0xC5;
+    int ext = (d & 0x80) && d != 0xC5;
     u8 rs = d & 0x7F;
-    LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
+    LPARAM lp = key_lp(rs, ext, fl & 8);
+    kbd_shift_state(fl, !mod);
     if (mod) {
-        kbd_shift_state(fl, 0);
-        key_down(d, vk, alt, ctrl, lp);
+        key_down(d, vk, fl, lp);
         return;
     }
-    kbd_shift_state(fl, 1);
-    if (locked_key(d, vk, fl, lp))
+    if (switch_key(d, vk, fl, lp))
         return;
-    if (vk == VK_TAB && alt && !ctrl) {
-        alt_tab((fl & 3) != 0);
-        return;
-    }
-    if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
-        tasklist_key();
-        return;
-    }
     u8 ch = us_char(d, fl);
     if (!(d & 0x80))
         ch = kbd_char(rs, ch, fl);
     char_of[rs | (ext ? 0x80 : 0)] = ch;
-    key_down(d, vk, alt, ctrl, lp);
+    key_down(d, vk, fl, lp);
     if (vk != VK_CAPITAL && vk != VK_NUMLOCK && vk != VK_SCROLL && vk != VK_PAUSE) {
         rep_dik = d;
         rep_at = GetTickCount() + key_delay_ms();
@@ -1433,8 +1345,7 @@ static void kin_repeat(void)
     if (!rep_dik || !held[rep_dik].vk || (int)(GetTickCount() - rep_at) < 0)
         return;
     rep_at = GetTickCount() + key_repeat_ms();
-    u8 fl = kin_flags();
-    key_down(rep_dik, held[rep_dik].vk, (fl & 8) != 0, (fl & 4) != 0, held[rep_dik].lp);
+    key_down(rep_dik, held[rep_dik].vk, kin_flags(), held[rep_dik].lp);
 }
 
 /* The BIOS of the desktop's VM still reads every key into its buffer;
@@ -1464,39 +1375,37 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
     return TRUE;
 }
 
-/* the keys as the messages read so far say (with the kernel's queue;
- * from the BIOS's flags without it) */
 /* The mouse buttons as GetKeyState tells them: a program's own
  * SetKeyboardState counts until the real ones change. */
 static int btn_set, btn_real;
 static int btn_now(void) { return mouse_btn == btn_real ? btn_set : mouse_btn; }
+static SHORT key_is(int down) { return down ? (SHORT)0xFF80 : 0; }
 
+/* the keys as the messages read so far say (with the kernel's queue;
+ * from the BIOS's flags without it) */
 EXPORT SHORT WINAPI GetKeyState(int vk)
 {
     u8 f = bios_flags();
     if (kin_keys > 0) {
-        if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
-        if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
-        if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
         f &= 0x70;
         f |= keystate[VK_SHIFT] & 0x80 ? 3 : 0;
         f |= keystate[VK_CONTROL] & 0x80 ? 4 : 0;
         f |= keystate[VK_MENU] & 0x80 ? 8 : 0;
     }
     switch (vk) {
-    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return (f & 3) ? (SHORT)0xFF80 : 0;
-    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return (f & 4) ? (SHORT)0xFF80 : 0;
-    case VK_MENU: case VK_LMENU: case VK_RMENU: return (f & 8) ? (SHORT)0xFF80 : 0;
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return key_is(f & 3);
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return key_is(f & 4);
+    case VK_MENU: case VK_LMENU: case VK_RMENU: return key_is(f & 8);
     case VK_CAPITAL: return (f & 0x40) ? 1 : 0;
     case VK_NUMLOCK: return (f & 0x20) ? 1 : 0;
     case VK_SCROLL: return (f & 0x10) ? 1 : 0;
-    case VK_LBUTTON: return (btn_now() & 1) ? (SHORT)0xFF80 : 0;
-    case VK_RBUTTON: return (btn_now() & 2) ? (SHORT)0xFF80 : 0;
-    case VK_MBUTTON: return (btn_now() & 4) ? (SHORT)0xFF80 : 0;
+    case VK_LBUTTON: return key_is(btn_now() & 1);
+    case VK_RBUTTON: return key_is(btn_now() & 2);
+    case VK_MBUTTON: return key_is(btn_now() & 4);
     }
     if (vk < 0 || vk > 255)
         return 0;
-    return (SHORT)((keystate[vk] & 0x80 ? 0xFF80 : 0) | (keystate[vk] & 1));
+    return (SHORT)(key_is(keystate[vk] & 0x80) | (keystate[vk] & 1));
 }
 /* The key now, whether or not the program reads its messages (games that
  * only poll): from the kernel's events, looked at here; the low bit says
@@ -1585,15 +1494,33 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
         alt = !up;
     else if (vk == VK_CONTROL)
         ctrl = !up;
-    int sys = key_sys(vk, !up, alt, ctrl);
+    int syskey = key_sys(vk, !up, alt, ctrl);
     if (vk)
         async_set(vk, !up);
     alt_watch(vk, !up, nheld || ctrl);
-    post_key(t, sys ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : up ? WM_KEYUP : WM_KEYDOWN, vk,
-             1 | (LPARAM)scan << 16 | (alt ? 1 << 29 : 0) | (up ? 0xC0000000 : 0));
+    post_key(t, syskey ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : up ? WM_KEYUP : WM_KEYDOWN, vk,
+             key_lp(scan, 0, alt) | (up ? 0xC0000000 : 0));
 }
 
 /* ----------------------------------------------------------------- mouse */
+
+/* the DOS driver, function ax */
+static struct rm int33(u32 ax, int cx, int dx)
+{
+    struct rm r = { .eax = ax, .ecx = (u32)cx, .edx = (u32)dx };
+    bios(0x33, &r);
+    return r;
+}
+
+/* also after a DOS program ran: it may have reset the driver's ranges */
+void mouse_restore(void)
+{
+    if (!mouse_inited || !mouse_ok || mouse_kernel)
+        return;
+    int33(7, 0, scr_w - 1);
+    int33(8, 0, scr_h - 1);
+    int33(4, mouse_x, mouse_y);
+}
 
 static void mouse_init(void)
 {
@@ -1601,10 +1528,7 @@ static void mouse_init(void)
         return;
     mouse_inited = 1;
     wnd_init();
-    struct rm r = { 0 };
-    r.eax = 0;
-    bios(0x33, &r);
-    mouse_ok = (r.eax & 0xFFFF) == 0xFFFF;
+    mouse_ok = (int33(0, 0, 0).eax & 0xFFFF) == 0xFFFF;
     mouse_x = scr_w / 2;
     mouse_y = scr_h / 2;
     if (!mouse_ok) {
@@ -1615,42 +1539,21 @@ static void mouse_init(void)
             mouse_ok = mouse_kernel = 1;
             mouse_seq = c;
         }
-        return;
     }
-    memset(&r, 0, sizeof r); r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
-    memset(&r, 0, sizeof r); r.eax = 8; r.ecx = 0; r.edx = (u32)(scr_h - 1); bios(0x33, &r);
-    memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
-}
-
-/* after a DOS program ran: it may have reset the driver's ranges */
-void mouse_restore(void)
-{
-    if (!mouse_inited || !mouse_ok || mouse_kernel)
-        return;
-    struct rm r = { 0 };
-    r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
-    memset(&r, 0, sizeof r); r.eax = 8; r.ecx = 0; r.edx = (u32)(scr_h - 1); bios(0x33, &r);
-    memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
+    mouse_restore();
 }
 
 static int mouse_read(int *x, int *y)
 {
-    struct rm r = { 0 };
-    r.eax = 3;
-    bios(0x33, &r);
-    *x = (int)(short)r.ecx;
-    *y = (int)(short)r.edx;
-    if (*x < 0) *x = 0;
-    if (*y < 0) *y = 0;
-    if (*x >= scr_w) *x = scr_w - 1;
-    if (*y >= scr_h) *y = scr_h - 1;
+    struct rm r = int33(3, 0, 0);
+    *x = imin(imax((short)r.ecx, 0), scr_w - 1);
+    *y = imin(imax((short)r.edx, 0), scr_h - 1);
     return (int)(r.ebx & 7);
 }
 
 static RECT clip_cur;
 static int clip_on;
-static struct { HWND h; UINT msg; DWORD t; int x, y; } last_click, click_before;
-
+static struct click { HWND h; UINT msg; DWORD t; int x, y; } last_click, click_before;
 
 static int mk_flags(int b)
 {
@@ -1684,8 +1587,7 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         if (ev >= 0 && !up) {
             struct wnd *p = W(GetLastActivePopup(h));
             if (p && p->h != h && p != active_w && ISVIS(p) && !(p->style & WS_DISABLED)) {
-                fg_input_pid = p->pid;
-                fg_input_ms = GetTickCount();
+                user_input(p->pid);
                 activate(p, ACT_CLICK | ACT_USER);
             }
         }
@@ -1711,11 +1613,8 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
     HWND th = t->h;
     if (!up) {
         alt_alone = 0;
-        struct wnd *top = t;
-        while (ISCHILD(top))
-            top = top->parent;
-        fg_input_pid = top->pid;
-        fg_input_ms = GetTickCount();
+        struct wnd *top = root_of(t);
+        user_input(top->pid);
         if (top != desktop && top != active_w && !capture_w) {
             LRESULT a = SendMessageA(t->h, WM_MOUSEACTIVATE, (WPARAM)top->h, MAKELPARAM(hit, m));
             if (a == MA_ACTIVATE || a == MA_ACTIVATEANDEAT)
@@ -1732,7 +1631,7 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
             m += WM_LBUTTONDBLCLK - WM_LBUTTONDOWN;
             last_click.h = NULL;
         } else {
-            last_click.h = t->h; last_click.msg = m; last_click.t = now; last_click.x = x; last_click.y = y;
+            last_click = (struct click){ t->h, m, now, x, y };
         }
     }
     if (!capture_w) {
@@ -1760,17 +1659,8 @@ void mouse_again(const MSG *m, POINT p)
     int had = qlen;
     last_click = click_before;
     mouse_event_at(p.x, p.y, ev, 1 << ev / 2);
-    if (qlen != had + 1)
-        return;
-    int last = (qhead + qlen - 1) % QLEN;
-    MSG c = q[last];
-    DWORD pid = qpid[last], tid = qtid[last];
-    for (int i = qlen - 1; i > 0; i--)
-        q_copy(i, i - 1);
-    q[qhead] = c;
-    qpid[qhead] = pid;
-    qtid[qhead] = tid;
-    qkey[qhead] = 0;
+    if (qlen == had + 1)
+        last_to(0);
 }
 
 /* DirectInput (DINPUT.DLL) takes the keyboard (0) or the mouse (1) for one
@@ -1787,7 +1677,15 @@ static struct cursor_user {
 } *cursor_users;
 static LONG raw_x, raw_y;
 
-static void show_cursor(void);
+/* dev is given back */
+static void excl_end(int dev)
+{
+    excl_pid[dev] = 0;
+    if (dev == 1) {
+        mouse_restore();            /* the DOS driver's position back to ours */
+        show_cursor();
+    }
+}
 
 EXPORT BOOL WINAPI W98RW_InputExclusive(int dev, BOOL on)
 {
@@ -1798,13 +1696,10 @@ EXPORT BOOL WINAPI W98RW_InputExclusive(int dev, BOOL on)
         if (excl_pid[dev] && excl_pid[dev] != pid)
             return FALSE;
         excl_pid[dev] = pid;
-    } else if (excl_pid[dev] == pid) {
-        excl_pid[dev] = 0;
         if (dev == 1)
-            mouse_restore();        /* the DOS driver's position back to ours */
-    }
-    if (dev == 1)
-        show_cursor();
+            show_cursor();
+    } else if (excl_pid[dev] == pid)
+        excl_end(dev);
     return TRUE;
 }
 
@@ -1821,13 +1716,8 @@ PROCESS_END void input_process_end(DWORD pid)
         }
     }
     for (int i = 0; i < 2; i++)
-        if (excl_pid[i] == pid) {
-            excl_pid[i] = 0;
-            if (i == 1) {
-                mouse_restore();
-                show_cursor();
-            }
-        }
+        if (excl_pid[i] == pid)
+            excl_end(i);
 }
 
 /* The DOS mouse driver's movement for DirectInput: running sums of its
@@ -1838,18 +1728,13 @@ EXPORT BOOL WINAPI W98RW_MouseRaw(LONG *sum, DWORD *buttons)
     mouse_init();
     if (!mouse_ok || mouse_kernel)
         return FALSE;               /* DINPUT reads the kernel's queue itself */
-    struct rm r = { 0 };
-    r.eax = 0x0B;
-    bios(0x33, &r);
+    struct rm r = int33(0x0B, 0, 0);
     raw_x += (short)r.ecx;
     raw_y += (short)r.edx;
-    memset(&r, 0, sizeof r);
-    r.eax = 3;
-    bios(0x33, &r);
     sum[0] = raw_x;
     sum[1] = raw_y;
     sum[2] = 0;
-    *buttons = r.ebx & 7;
+    *buttons = int33(3, 0, 0).ebx & 7;
     return TRUE;
 }
 
@@ -1915,15 +1800,22 @@ static void mouse_relative(int *x, int *y, int dx, int dy)
 /* the buttons as the programs see them */
 static int buttons_seen(int b) { return mouse_swapped() ? (b & ~3) | (b & 1) << 1 | (b >> 1 & 1) : b; }
 
+static int mouse_away(void) { return dos_screen || excl_pid[1] || input_blocker; }  /* it is not ours now */
+
+/* the moves gathered so far, before something else that comes after them */
+struct gathered { int x, y, moved; };
+static void moves_done(struct gathered *g)
+{
+    if (g->moved)
+        mouse_moved(g->x, g->y, mouse_btn);
+    *g = (struct gathered){ mouse_x, mouse_y, 0 };
+}
+
 struct kmev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
 
-/* the kernel's events since the last look, in order: moves, buttons and
- * the wheel (WM_MOUSEWHEEL to the window with the focus) */
-static void kin_key(u8 d, int down);
-static void bios_kbd_flush(void);
-
-/* the kernel's events since the last look: the mouse's (mouse_kernel)
- * and, with kin_keys, the keys' */
+/* The kernel's events since the last look, in order: the mouse's
+ * (mouse_kernel: moves, buttons and the wheel, WM_MOUSEWHEEL to the window
+ * with the focus) and, with kin_keys, the keys' */
 static void mouse_poll_kernel(void)
 {
     struct kmev e[32];
@@ -1932,17 +1824,15 @@ static void mouse_poll_kernel(void)
         if (vendor(W98RW_INPUT_READ, &from, &n, &lost, (u32)e))
             return;
         mouse_seq = from;
-        int x = mouse_x, y = mouse_y, moved = 0, keys = 0;
+        struct gathered g = { mouse_x, mouse_y, 0 };
+        int keys = 0;
         for (u32 i = 0; i < n; i++) {
             if (e[i].type == 1 || e[i].type == 2) {
                 /* A key pressed on the desktop (Alt+Enter in particular)
                  * can come up after DOS takes the screen. Finish that
                  * press, but leave keys first pressed in DOS to the VM. */
                 if (kin_keys > 0 && ((!dos_screen && !input_blocker) || (e[i].type == 2 && KDOWN(e[i].code)))) {
-                    if (moved) {        /* in order with the mouse */
-                        mouse_moved(x, y, mouse_btn);
-                        x = mouse_x; y = mouse_y; moved = 0;
-                    }
+                    moves_done(&g);
                     kin_key(e[i].code, e[i].type == 1);
                     keys = 1;
                 }
@@ -1950,29 +1840,26 @@ static void mouse_poll_kernel(void)
             }
             if (e[i].type != 3 || !mouse_kernel)
                 continue;
-            if (dos_screen || excl_pid[1] || input_blocker) {
-                mouse_btn = buttons_seen(e[i].code & 7);
-                continue;           /* not ours now */
-            }
-            mouse_relative(&x, &y, e[i].dx, e[i].dy);
-            moved = 1;
             int b = buttons_seen(e[i].code & 7);
+            if (mouse_away()) {
+                mouse_btn = b;
+                continue;
+            }
+            mouse_relative(&g.x, &g.y, e[i].dx, e[i].dy);
+            g.moved = 1;
             if (b != mouse_btn) {
-                mouse_moved(x, y, mouse_btn);
-                x = mouse_x; y = mouse_y; moved = 0;
+                moves_done(&g);
                 mouse_buttons(b);
             }
             if (e[i].dz) {
-                mouse_moved(x, y, mouse_btn);
-                x = mouse_x; y = mouse_y; moved = 0;
+                moves_done(&g);
                 struct wnd *t = key_target();
                 if (t)
                     post(t->h, WM_MOUSEWHEEL, MAKEWPARAM(mk_flags(mouse_btn), (WORD)(short)e[i].dz),
                          MAKELPARAM(mouse_x, mouse_y));
             }
         }
-        if (moved)
-            mouse_moved(x, y, mouse_btn);
+        moves_done(&g);
         if (keys)
             bios_kbd_flush();
         if (n < 32)
@@ -1992,9 +1879,7 @@ static void mouse_poll(void)
         if (mouse_kernel)
             return;
     }
-    if (!mouse_ok)
-        return;
-    if (excl_pid[1] || dos_screen || input_blocker)
+    if (!mouse_ok || mouse_away())
         return;
     int x, y, b = buttons_seen(mouse_read(&x, &y));
     mouse_moved(x, y, b);
@@ -2052,11 +1937,8 @@ EXPORT BOOL WINAPI SetCursorPos(int x, int y)
     mouse_x = x; mouse_y = y;
     if (moved && desktop)
         mouse_event_at(x, y, -1, mouse_btn);    /* a move as any other: WM_SETCURSOR, WM_MOUSEMOVE */
-    if (mouse_ok && !mouse_kernel) {
-        struct rm r = { 0 };
-        r.eax = 4; r.ecx = (u32)x; r.edx = (u32)y;
-        bios(0x33, &r);
-    }
+    if (mouse_ok && !mouse_kernel)
+        int33(4, x, y);
     show_cursor();
     return TRUE;
 }
@@ -2067,8 +1949,7 @@ EXPORT BOOL WINAPI GetCursorInfo(PCURSORINFO ci)
     mouse_init();
     ci->flags = cursor_count >= 0 ? CURSOR_SHOWING : 0;
     ci->hCursor = GetCursor();
-    ci->ptScreenPos.x = mouse_x;
-    ci->ptScreenPos.y = mouse_y;
+    ci->ptScreenPos = (POINT){ mouse_x, mouse_y };
     return TRUE;
 }
 EXPORT int WINAPI ShowCursor(BOOL on)
@@ -2081,9 +1962,7 @@ EXPORT int WINAPI ShowCursor(BOOL on)
         u = mem_alloc(sizeof *u);
         if (!u)
             return cursor_count;
-        u->pid = pid;
-        u->balance = 0;
-        u->next = cursor_users;
+        *u = (struct cursor_user){ cursor_users, pid, 0 };
         cursor_users = u;
     }
     int delta = on ? 1 : -1;
@@ -2118,10 +1997,12 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
         pointer_keep_in(&mouse_x, &mouse_y);
         mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
     }
-    if (f & MOUSEEVENTF_LEFTDOWN) { mouse_btn |= 1; mouse_event_at(mouse_x, mouse_y, 0, mouse_btn); }
-    if (f & MOUSEEVENTF_LEFTUP) { mouse_btn &= ~1; mouse_event_at(mouse_x, mouse_y, 1, mouse_btn); }
-    if (f & MOUSEEVENTF_RIGHTDOWN) { mouse_btn |= 2; mouse_event_at(mouse_x, mouse_y, 2, mouse_btn); }
-    if (f & MOUSEEVENTF_RIGHTUP) { mouse_btn &= ~2; mouse_event_at(mouse_x, mouse_y, 3, mouse_btn); }
+    for (int ev = 0; ev < 6; ev++)      /* MOUSEEVENTF_LEFTDOWN, _LEFTUP, _RIGHTDOWN ... _MIDDLEUP */
+        if (f & (MOUSEEVENTF_LEFTDOWN << ev)) {
+            int bit = 1 << ev / 2;
+            mouse_btn = ev & 1 ? mouse_btn & ~bit : mouse_btn | bit;
+            mouse_event_at(mouse_x, mouse_y, ev, mouse_btn);
+        }
     pointer_extra = 0;
 }
 
@@ -2130,43 +2011,23 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
 /* the display shared with DOS VMs (KERNEL32's W98RW_DisplayEvents) */
 static void display_poll(void)
 {
-    static int looked;
-    static DWORD (WINAPI *events)(LPDWORD, LPDWORD);
-    static BOOL (WINAPI *full)(DWORD, BOOL);
-    static DWORD (WINAPI *screen)(DWORD, LPVOID, DWORD);
-    static void (WINAPI *away)(void), (WINAPI *poll)(void);
-    if (!looked) {
-        poll = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPoll");
-        away = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiScreenAway");
-        looked = 1;
-        HMODULE k = GetModuleHandleA("KERNEL32.DLL");
-        events = (void *)GetProcAddress(k, "W98RW_DisplayEvents");
-        full = (void *)GetProcAddress(k, "W98RW_DosVmFullScreen");
-        screen = (void *)GetProcAddress(k, "W98RW_DosVmScreen");
-    }
-    if (poll)                           /* an installed display driver has shown that it runs */
-        poll();
-    if (!events)
-        return;
-    DWORD vm = 0, focus = 0, e = events(&vm, &focus);
-    if ((e & 2) && full) {              /* a VM wants the whole screen */
+    sys.gdi_poll();                     /* an installed display driver has shown that it runs */
+    DWORD vm = 0, focus = 0, e = sys.display_events(&vm, &focus);
+    if (e & 2) {                        /* a VM wants the whole screen */
         gdi_cursor(mouse_x, mouse_y, 0);
-        if (away)                       /* GDI's accelerator keeps off the VM's picture */
-            away();
-        struct rm r = { 0 };
+        sys.gdi_away();                 /* GDI's accelerator keeps off the VM's picture */
+        struct rm r = { .eax = 0x0003 };
         BYTE h[16];
-        r.eax = 0x0003;
         /* a VM in a graphics mode in its window (kernel/vvga.c): that mode,
          * without clearing; the kernel brings its picture and registers */
-        if (screen && screen(vm, h, sizeof h) >= 16 && (h[3] & 0x20))
+        if (sys.vm_screen(vm, h, sizeof h) >= 16 && (h[3] & 0x20))
             r.eax = (h[0] & 0x7F) | 0x80;
         bios(0x10, &r);
-        if (full(vm, TRUE))
+        if (sys.vm_full(vm, TRUE))
             dos_screen = 1;
     }
     if (e & 8) {                        /* a VM went full screen: the mouse is its */
-        if (away)
-            away();
+        sys.gdi_away();
         dos_screen = 1;
     }
     if (e & 1) {                        /* the screen is ours again */
@@ -2176,49 +2037,29 @@ static void display_poll(void)
 }
 
 /* other processes run here (our KERNEL32's W98RW_Yield), or the CPU rests */
-static void yield_how(int quiet)
+static void yield(void)
 {
-    static void (WINAPI *ky)(void), (WINAPI *kq)(void);
-    static int looked;
     show_cursor();
-    if (!looked) {
-        HMODULE k = GetModuleHandleA("KERNEL32.DLL");
-        ky = (void *)GetProcAddress(k, "W98RW_Yield");
-        kq = (void *)GetProcAddress(k, "W98RW_YieldQuiet");
-        looked = 1;
-    }
-    if (quiet && kq)
-        kq();
-    else if (ky)
-        ky();
-    else
-        __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+    sys.yield();
     display_poll();
-    if (!quiet)
-        take_sent();
+    take_sent();
 }
-static void yield(void) { yield_how(0); }
 
 /* nothing to do: wait until something happens for this thread, its
- * next timer (use_timers), an animated pointer's next step or, to be
+ * next timer, an animated pointer's next step or, to be
  * safe, a second. Another thread wakes
  * it for a message, an interrupt for input, and the kernel for the DOS
  * display's events (a VM wants the screen, gave it back, ended) and for
  * USB mice, which have no interrupt of their own. Woken by another thread
  * (a message for us), the DOS display needs no look. A shorter guard made
  * the idle desktop wake ten times a second for nothing. */
-static void wait_for(int use_timers)
+static void wait_for_message(void)
 {
-    link_wait();
-    if (!k32_waitmsg) {
-        yield();
-        return;
-    }
     show_cursor();
     DWORD ms = cursor_tick(), me = MET(), now = 0;    /* an animated pointer's next step */
     if (ms > 1000)
         ms = 1000;
-    for (int i = 0; use_timers && i < MAX_TIMERS; i++)
+    for (int i = 0; i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].tid == me) {
             if (!now)
                 now = GetTickCount() | 1;
@@ -2226,35 +2067,29 @@ static void wait_for(int use_timers)
             if (left < (int)ms)
                 ms = left > 0 ? (DWORD)left : 0;
         }
-    if (ms && !k32_waitmsg(ms))
-        take_sent();
-    else {
+    if (!ms || sys.wait(ms))
         display_poll();
-        take_sent();
-    }
+    take_sent();
 }
 
 static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 {
-    if (h == (HWND)-1) {
-        if (m->hwnd) return 0;
-    } else if (h && m->hwnd != h && !IsChild(h, m->hwnd))
+    if (h == (HWND)-1 ? m->hwnd != NULL : h && m->hwnd != h && !IsChild(h, m->hwnd))
         return 0;
-    if ((lo || hi) && (m->message < lo || m->message > hi))
-        return 0;
-    return 1;
+    return (!lo && !hi) || (m->message >= lo && m->message <= hi);
 }
 
 static void note_keys(const MSG *m)
 {
     last_time = m->time;
     last_pos = m->pt;
+    u8 *k = &keystate[m->wParam & 255];
     if (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) {
-        if (!(keystate[m->wParam & 255] & 0x80))
-            keystate[m->wParam & 255] ^= 1;
-        keystate[m->wParam & 255] |= 0x80;
+        if (!(*k & 0x80))
+            *k ^= 1;
+        *k |= 0x80;
     } else if (m->message == WM_KEYUP || m->message == WM_SYSKEYUP)
-        keystate[m->wParam & 255] &= ~0x80;
+        *k &= 0x7F;
 }
 
 /* A window is gone: what was posted to it must not reach the next one with
@@ -2263,7 +2098,7 @@ static void note_keys(const MSG *m)
 void queue_window_gone(HWND h)
 {
     for (int i = 0; i < qlen; i++) {
-        MSG *m = &q[(qhead + i) % QLEN];
+        MSG *m = &Q(i)->m;
         if (m->hwnd != h)
             continue;
         if (IS_DDE_MSG(m->message))
@@ -2289,14 +2124,25 @@ static UINT qs_kept(UINT lo, UINT hi, int remove)
     return keep;
 }
 
+/* The next window to get WM_PAINT; those that lack only their frame get it
+ * drawn on the way. NULL: none (or drawing goes on and on). */
+static struct wnd *paint_next(void)
+{
+    for (int guard = 0; guard < 256; guard++) {
+        struct wnd *w = paint_pending(NULL);
+        if (!w || !w->need_nc || w->upd.n || w->upd.internal)
+            return w;
+        nc_paint(w);
+    }
+    return NULL;
+}
+
 static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 {
     if (h == (HWND)1 || h == (HWND)0xFFFF)
         h = (HWND)-1;               /* 16-bit -1 and 1: thread messages, as in Windows */
     wnd_init();
-    link_wait();
-    if (k32_alive)
-        k32_alive();                /* responding (thread_hung) */
+    sys.alive();                    /* responding (thread_hung) */
     take_sent();
     int remove = flags & PM_REMOVE;
     DWORD me = MET();
@@ -2307,14 +2153,17 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
     }
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < qlen; i++) {
-            MSG *m = &q[(qhead + i) % QLEN];
+            struct qmsg *x = Q(i);
+            MSG *m = &x->m;
             if (m->hwnd && !W(m->hwnd)) {           /* window gone: drop */
                 if (IS_DDE_MSG(m->message))
                     dde_msg_dropped(m);
                 if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }
                 continue;
             }
-            if (qtid[(qhead + i) % QLEN] == me && m->message == WM_SHOWASYNC) {
+            if (x->tid != me)
+                continue;
+            if (m->message == WM_SHOWASYNC) {
                 HWND sw = m->hwnd;
                 int cmd = (int)m->wParam;
                 m->hwnd = NO_HWND;                  /* dropped above */
@@ -2323,7 +2172,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 i = -1;
                 continue;
             }
-            if (qtid[(qhead + i) % QLEN] != me || !matches(m, h, lo, hi))
+            if (!matches(m, h, lo, hi))
                 continue;
             if (IS_DDE_MSG(m->message))
                 dde_msg_in(m);                      /* memory from another process becomes ours */
@@ -2334,7 +2183,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             int eaten = !remove && !hooks_filter(out, 0);
             if (remove || eaten) {
                 for (int j = i; j > 0; j--)
-                    q_copy(j, j - 1);
+                    *Q(j) = *Q(j - 1);
                 qhead = (qhead + 1) % QLEN;
                 qlen--;
                 note_keys(out);
@@ -2349,42 +2198,25 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             }
             return 1;
         }
-        if (pass == 0 && !(flags & PM_NOYIELD))
-            input_poll();
-        else if (pass == 0)
+        if (pass == 0)
             input_poll();
     }
     int qi = quit_of(me);
     if (qi >= 0 && ((!lo && !hi) || (lo <= WM_QUIT && hi >= WM_QUIT))) {
-        memset(out, 0, sizeof *out);
-        out->message = WM_QUIT;
-        out->wParam = (WPARAM)quits[qi].code;
+        *out = (MSG){ .message = WM_QUIT, .wParam = (WPARAM)quits[qi].code };
         if (remove)
             quits[qi].pid = quits[qi].tid = 0;
         return 1;
     }
     if (!lo || (lo <= WM_PAINT && hi >= WM_PAINT)) {
-        for (int guard = 0; guard < 64; guard++) {
-            struct wnd *w = paint_pending(NULL);
-            if (!w)
-                break;
-            if (w->need_nc && !w->upd.n && !w->upd.internal) {
-                nc_paint(w);
-                continue;
-            }
-            if (w == desktop || (h && h != (HWND)-1 && w->h != h && !IsChild(h, w->h))) {
-                if (w == desktop) {
-                    PAINTSTRUCT ps;
-                    BeginPaint(w->h, &ps);
-                    EndPaint(w->h, &ps);
-                    continue;
-                }
-                break;
-            }
-            memset(out, 0, sizeof *out);
-            out->hwnd = w->h;
-            out->message = WM_PAINT;
-            out->time = GetTickCount();
+        struct wnd *w;
+        for (int guard = 0; (w = paint_next()) == desktop && guard < 64; guard++) {
+            PAINTSTRUCT ps;
+            BeginPaint(w->h, &ps);
+            EndPaint(w->h, &ps);
+        }
+        if (w && w != desktop && (!h || h == (HWND)-1 || w->h == h || IsChild(h, w->h))) {
+            *out = (MSG){ .hwnd = w->h, .message = WM_PAINT, .time = GetTickCount() };
             return 1;
         }
     }
@@ -2392,12 +2224,9 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
         DWORD now = GetTickCount();
         for (int i = 0; i < MAX_TIMERS; i++) {
             struct timer *t = &timers[i];
-            if (!t->used || t->tid != me || (int)(now - t->due) < 0)
+            if (!timer_due(t, me, now))
                 continue;
-            MSG m;
-            memset(&m, 0, sizeof m);
-            m.hwnd = t->h; m.message = WM_TIMER; m.wParam = t->id; m.lParam = (LPARAM)t->fn; m.time = now;
-            m.pt.x = mouse_x; m.pt.y = mouse_y;
+            MSG m = { t->h, WM_TIMER, t->id, (LPARAM)t->fn, now, { mouse_x, mouse_y } };
             if (!matches(&m, h, lo, hi))
                 continue;
             if (remove) {
@@ -2417,7 +2246,7 @@ static int bad_filter(HWND h)
 {
     if (!h || h == (HWND)-1 || h == (HWND)1 || h == (HWND)0xFFFF || W(h))
         return 0;
-    SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    fail(ERROR_INVALID_WINDOW_HANDLE);
     return 1;
 }
 
@@ -2446,7 +2275,7 @@ EXPORT BOOL WINAPI GetMessageA(MSG *m, HWND h, UINT lo, UINT hi)
         if (bad_filter(h))      /* the window went (or never was) */
             return -1;
         input_idle();
-        wait_for(1);
+        wait_for_message();
     }
     return m->message != WM_QUIT;
 }
@@ -2456,7 +2285,7 @@ EXPORT BOOL WINAPI WaitMessage(void)
     MSG m;
     while (!peek(&m, NULL, 0, 0, PM_NOREMOVE)) {
         input_idle();
-        wait_for(1);
+        wait_for_message();
     }
     return TRUE;
 }
@@ -2466,22 +2295,13 @@ EXPORT BOOL WINAPI WaitMessage(void)
  * queue (MWMO_INPUTAVAILABLE: when there is any) */
 static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, DWORD f)
 {
-    static DWORD (WINAPI *quiet)(DWORD);
-    static DWORD (WINAPI *run_apcs)(void);
-    static int looked;
-    if (!looked) {
-        HMODULE k = GetModuleHandleA("KERNEL32.DLL");
-        quiet = (void *)GetProcAddress(k, "W98RW_QuietWaits");
-        run_apcs = (void *)GetProcAddress(k, "W98RW_RunApcs");
-        looked = 1;
-    }
     DWORD end = GetTickCount() + ms;
     DWORD me = MET();
     wnd_init();
     for (;;) {
         /* MWMO_ALERTABLE: QueueUserAPC calls and the completion routines
          * of waitable timers run here, and end the wait */
-        if ((f & MWMO_ALERTABLE) && run_apcs && run_apcs())
+        if ((f & MWMO_ALERTABLE) && sys.run_apcs())
             return WAIT_IO_COMPLETION;
         if (n) {
             DWORD r = WaitForMultipleObjects(n, h, all, 0);
@@ -2501,16 +2321,13 @@ static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, D
          * this process's threads send waits for GetMessage or PeekMessage,
          * as in Windows (QS_SENDMESSAGE wakes us) */
         DWORD step = ms == INFINITE || end - now > 10 ? 10 : end - now;
-        DWORD was = quiet ? quiet(1) : 0;
+        DWORD was = sys.quiet(1);
         DWORD r = WAIT_TIMEOUT;
         if (n)
             r = WaitForMultipleObjects(n, h, all, step);
-        else if (k32_waitmsg)
-            k32_waitmsg(step);
         else
-            yield_how(1);
-        if (quiet)
-            quiet(was);
+            sys.wait(step);
+        sys.quiet(was);
         if (r != WAIT_TIMEOUT)
             return r;
         show_cursor();
@@ -2539,27 +2356,26 @@ static DWORD idle_last;             /* the one that went idle last: nothing to n
 #define FEEDBACK_MS 5000
 static DWORD fb_pid, fb_until;
 
+/* where pid is in idle_pids, -1: it has not waited for input yet */
+static int idle_find(DWORD pid)
+{
+    for (int i = 0; i < MAX_IDLE; i++)
+        if (idle_pids[i] == pid)
+            return i;
+    return -1;
+}
+
 int start_feedback(void)
 {
-    DWORD p = fb_pid;
-    if (!p)
-        return 0;
-    int on = (int)(GetTickCount() - fb_until) < 0;
-    for (int i = 0; on && i < MAX_IDLE; i++)
-        if (idle_pids[i] == p)
-            on = 0;
-    if (!on)
+    if (fb_pid && ((int)(GetTickCount() - fb_until) >= 0 || idle_find(fb_pid) >= 0))
         fb_pid = 0;
-    return on;
+    return fb_pid != 0;
 }
 
 EXPORT void WINAPI W98RW_StartFeedback(DWORD pid)
 {
-    if (!pid)
+    if (!pid || idle_find(pid) >= 0)    /* already took input */
         return;
-    for (int i = 0; i < MAX_IDLE; i++)
-        if (idle_pids[i] == pid)
-            return;                     /* already took input */
     fb_until = GetTickCount() + FEEDBACK_MS;
     fb_pid = pid;
     SetCursor(GetCursor());             /* the arrow becomes the starting pointer now */
@@ -2571,13 +2387,9 @@ static void input_idle(void)
     if (p == idle_last)
         return;
     idle_last = p;
-    int free_i = -1;
-    for (int i = 0; i < MAX_IDLE; i++) {
-        if (idle_pids[i] == p)
-            return;
-        if (!idle_pids[i] && free_i < 0)
-            free_i = i;
-    }
+    if (idle_find(p) >= 0)
+        return;
+    int free_i = idle_find(0);
     if (free_i >= 0)
         idle_pids[free_i] = p;
     wake(0);                        /* whoever waits for it looks again */
@@ -2585,25 +2397,17 @@ static void input_idle(void)
 
 EXPORT DWORD WINAPI WaitForInputIdle(HANDLE h, DWORD ms)
 {
-    static DWORD (WINAPI *pid_of)(HANDLE);
-    if (!pid_of)
-        pid_of = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessId");
     DWORD end = GetTickCount() + ms;
     for (;;) {
-        DWORD p = pid_of ? pid_of(h) : 0;
+        DWORD p = sys.pid_of(h);
         if (!p || p == ME())
             return WAIT_FAILED;
-        for (int i = 0; i < MAX_IDLE; i++)
-            if (idle_pids[i] == p)
-                return 0;
+        if (idle_find(p) >= 0)
+            return 0;
         int left = ms == INFINITE ? 100 : (int)(end - GetTickCount());
         if (left <= 0)
             return WAIT_TIMEOUT;
-        link_wait();
-        if (k32_waitmsg)
-            k32_waitmsg(left < 100 ? (DWORD)left : 100);
-        else
-            yield();
+        sys.wait((DWORD)imin(left, 100));
         take_sent();
     }
 }
@@ -2676,26 +2480,21 @@ static void dispatch_begin(const MSG *m)
     u32 key = (((u32)m->hwnd * 31 + m->message) * 31 + (m->message == WM_TIMER ? m->wParam : 0)) * 0x9E3779B1u | 1;
     if ((*cold_bits & W98RW_COLD_BIT(key)) && !(m->message >= WM_KEYFIRST && m->message <= WM_KEYLAST) &&
         !(m->message >= WM_MOUSEFIRST && m->message <= WM_MOUSELAST) && !(m->message >= WM_NCMOUSEMOVE && m->message <= WM_NCMBUTTONDBLCLK))
-        k32_cold(key);
+        sys.cold(key);
     cold_key(key);
 }
 
 static LRESULT dispatch(const MSG *m);
-EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
+LRESULT dispatch_program(const MSG *m)
 {
-    if (!USER_WAITS())
-        return dispatch(m);
     dispatch_begin(m);
     LRESULT r = dispatch(m);
     cold_key(0);
     return r;
 }
-LRESULT dispatch_w(const MSG *m)        /* DispatchMessageW, for the program */
+EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
 {
-    dispatch_begin(m);
-    LRESULT r = dispatch(m);
-    cold_key(0);
-    return r;
+    return USER_WAITS() ? dispatch_program(m) : dispatch(m);
 }
 
 static LRESULT dispatch(const MSG *m)
@@ -2703,9 +2502,7 @@ static LRESULT dispatch(const MSG *m)
     struct wnd *o = m->hwnd ? W(m->hwnd) : NULL;
     if (o && o->tid && o->tid != MET()) {
         /* another thread's window: its messages go through its queue */
-        if (xsize(m->message, m->wParam, m->lParam))
-            SetLastError(ERROR_MESSAGE_SYNC_ONLY);
-        return 0;
+        return xsize(m->message, m->wParam, m->lParam) ? fail(ERROR_MESSAGE_SYNC_ONLY) : 0;
     }
     if (m->message == WM_TIMER && m->lParam) {
         u32 a[4] = { (u32)m->hwnd, WM_TIMER, (u32)m->wParam, GetTickCount() };
@@ -2732,8 +2529,8 @@ static UINT qs_now(DWORD me)
 {
     UINT b = 0;
     for (int i = 0; i < qlen; i++)
-        if (qtid[(qhead + i) % QLEN] == me && q[(qhead + i) % QLEN].hwnd != (HWND)1)
-            b |= qs_kind(q[(qhead + i) % QLEN].message);
+        if (Q(i)->tid == me)
+            b |= qs_kind(Q(i)->m.message);
     if (quit_of(me) >= 0)
         b |= QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
     if (xwaiting)
@@ -2742,7 +2539,7 @@ static UINT qs_now(DWORD me)
                 b |= QS_SENDMESSAGE;
     DWORD now = GetTickCount();
     for (int i = 0; i < MAX_TIMERS; i++)
-        if (timers[i].used && timers[i].tid == me && (int)(now - timers[i].due) >= 0)
+        if (timer_due(&timers[i], me, now))
             b |= QS_TIMER;
     if (paint_pending(NULL))
         b |= QS_PAINT;
@@ -2760,8 +2557,7 @@ static UINT qs_new(DWORD me, UINT now_bits)
     if (now_bits & QS_TIMER) {
         DWORD now = GetTickCount();
         for (int i = 0; i < MAX_TIMERS; i++)
-            if (timers[i].used && timers[i].tid == me && (int)(now - timers[i].due) >= 0 &&
-                (int)(timers[i].due - e->cleared) > 0)
+            if (timer_due(&timers[i], me, now) && (int)(timers[i].due - e->cleared) > 0)
                 b |= QS_TIMER;
     }
     if ((now_bits & QS_PAINT) && !e->painted)
@@ -2860,14 +2656,8 @@ void shell_notify(int code, HWND h)
 
 void process_paints(void)
 {
-    for (int guard = 0; guard < 256; guard++) {
-        struct wnd *w = paint_pending(NULL);
-        if (!w)
-            return;
-        if (w->need_nc && !w->upd.n && !w->upd.internal) {
-            nc_paint(w);
-            continue;
-        }
+    struct wnd *w;
+    for (int guard = 0; guard < 256 && (w = paint_next()) != NULL; guard++) {
         SendMessageA(w->h, WM_PAINT, 0, 0);
         if (W(w->h) == w && w->upd.n)
             ValidateRect(w->h, NULL);
@@ -2885,51 +2675,52 @@ PROCESS_END void msg_end(DWORD pid, DWORD tid)
     hooks_thread_end(pid, tid);
     ev_end(pid, tid);
     rare_end(pid, tid);
-    if (!tid)
-        colours_end(pid);
     if (tid) {
         struct qs *e = qs_of(tid, 0);
         if (e)
             e->tid = 0;
-    }
-    if (!tid) {
-        for (int i = 0; i < MAX_IDLE; i++)
-            if (idle_pids[i] == pid)
-                idle_pids[i] = 0;
+    } else {
+        colours_end(pid);
+        int i = idle_find(pid);
+        if (i >= 0)
+            idle_pids[i] = 0;
         if (idle_last == pid)
             idle_last = 0;
         if (fb_pid == pid)
             fb_pid = 0;                 /* ended before it took input */
     }
-    for (int i = 0; i < qlen; i++)
-        if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))
-            q[(qhead + i) % QLEN].hwnd = (HWND)1, qpid[(qhead + i) % QLEN] = qtid[(qhead + i) % QLEN] = 0;
+    for (int i = 0; i < qlen; i++) {
+        struct qmsg *x = Q(i);
+        if (ENDED(x->pid, x->tid)) {
+            x->m.hwnd = NO_HWND;            /* peek drops it */
+            x->pid = x->tid = 0;
+        }
+    }
     for (int i = 0; i < MAX_TIMERS; i++)
         if (timers[i].used && ENDED(timers[i].pid, timers[i].tid))
             timer_free(&timers[i]);
     for (int i = 0; i < MAX_QUITS; i++)
         if (ENDED(quits[i].pid, quits[i].tid))
             quits[i].pid = quits[i].tid = 0;
-    for (int i = 0; i < MAX_XMSG; i++) {
-        if ((xq[i].state == X_WAIT || xq[i].state == X_TAKEN) && ENDED(xq[i].to_p, xq[i].to)) {
-            if (xq[i].state == X_WAIT)
+    for (struct xmsg *x = xq; x < xq + MAX_XMSG; x++) {
+        int sender = ENDED(x->from_p, x->from);
+        if ((x->state == X_WAIT || x->state == X_TAKEN) && ENDED(x->to_p, x->to)) {
+            if (x->state == X_WAIT)
                 xwaiting--;
-            xq[i].r = 0, xq[i].state = X_DONE;
-            if (xq[i].cb && !ENDED(xq[i].from_p, xq[i].from)) {
-                xq[i].state = X_CALLBACK;   /* the callback still gets its 0 */
+            x->r = 0;
+            x->state = X_DONE;
+            if (x->cb && !sender) {
+                x->state = X_CALLBACK;      /* the callback still gets its 0 */
                 xcallbacks++;
-                wake(xq[i].from);
-            } else if (xq[i].orphan) {      /* its sender gave up on it: nobody waits */
-                xgive_up(&xq[i]);
+                wake(x->from);
+            } else if (x->orphan) {         /* its sender gave up on it: nobody waits */
+                xgive_up(x);
             }
         }
-        if (xq[i].state != X_FREE && ENDED(xq[i].from_p, xq[i].from)) {
-            if (xq[i].state != X_CALLBACK)
-                xq[i].cb = NULL;    /* nobody to call back */
-            if (xq[i].state == X_TAKEN)
-                xq[i].orphan = 1;   /* the receiver frees it and the copy */
-            else
-                xgive_up(&xq[i]);
+        if (x->state != X_FREE && sender) {
+            if (x->state != X_CALLBACK)
+                x->cb = NULL;       /* nobody to call back */
+            xgive_up(x);
         }
     }
 }
@@ -2945,22 +2736,24 @@ EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp) { display_chan
  * the screen back while its process ends (DLL_PROCESS_DETACH), when the
  * program's window procedures may be gone with their DLLs */
 EXPORT void WINAPI W98RW_UserDisplayChangePosted(int w, int h, int bpp) { display_change(w, h, bpp, 0, 0); }
+static int depth_now(void)
+{
+    HDC dc = GetDC(NULL);
+    int bpp = GetDeviceCaps(dc, BITSPIXEL);
+    ReleaseDC(NULL, dc);
+    return bpp;
+}
 /* centre: a program's own mode (SetDisplayMode, CDS_FULLSCREEN) puts the
  * pointer in the middle, be it only another depth; the desktop's mode
  * leaves it where it is. Either ends ClipCursor's rectangle. */
 void display_change(int w, int h, int bpp, int send, int centre)
 {
     wnd_init();
-    if (!scr_bpp) {
-        HDC dc = GetDC(NULL);
-        scr_bpp = GetDeviceCaps(dc, BITSPIXEL);
-        ReleaseDC(NULL, dc);
-    }
+    if (!scr_bpp)
+        scr_bpp = depth_now();
     if (w <= 0 || h <= 0) {
         gdi_screen_size(&w, &h);
-        HDC dc = GetDC(NULL);
-        bpp = GetDeviceCaps(dc, BITSPIXEL);
-        ReleaseDC(NULL, dc);
+        bpp = depth_now();
     }
     if (w == scr_w && h == scr_h && bpp == scr_bpp)
         return;

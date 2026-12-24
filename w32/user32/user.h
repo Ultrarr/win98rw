@@ -231,7 +231,8 @@ void menu_end(DWORD pid, DWORD tid);  /* menu.c: the same, the menu it had open 
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void qs_mark(DWORD tid, UINT bits);
 int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
-LRESULT dispatch_w(const MSG *m);        /* msg.c: DispatchMessageW's */
+LRESULT dispatch_program(const MSG *m);  /* msg.c: DispatchMessage that the program itself called */
+void link_system(void);                 /* msg.c: at the first load */
 void take_turn(void);                   /* msg.c: the program's call is over; others may run if they are due */
 /* USER_TURN at the top of a function does that at its end, once its result
  * is there and nothing is left to do but return, if the program's own code
