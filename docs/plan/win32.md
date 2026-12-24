@@ -555,6 +555,7 @@ does for pictures. Not started:
   Done ([#687](https://github.com/Ultrarr/win98rw/pull/687)): [gaps of 11 to 40 ms where they were up to 1.4 s](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), most of them faster too.
   Left: `CreateDIBSection` clears a large bitmap in one go (0.1 s for 600×400); fills of regions and arcs with wide pens take 1.7 to 1.9 times SE's time,
   a DIB through a region 3 times, mirrored stretches onto the same surface 3.5 to 5.6 times (691 ms, SE 123).
+  Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [mirrored stretches 128 ms](../testing/gd5429.md#the-screen-onto-itself), with SE's pixels at 8 and 24 bits too. Regions, arcs and `CreateDIBSection` are still open.
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
@@ -597,6 +598,9 @@ does for pictures. Not started:
   Then without faults ([#668](https://github.com/Ultrarr/win98rw/pull/668)): 396 ms, upright 78, polylines 248 (SE 270); at 16 bits 493 (SE 496).
   Left: XOR lines took 4% longer than on SE, 10% at 16 bits. Done ([#673](https://github.com/Ultrarr/win98rw/pull/673)): [855 ms (SE 1047), at 16 bits 943 (SE 1117)](../testing/gd5429.md#raster-operations),
   with SE's pixels on this card.
+  Left: copies of the screen onto itself with raster operations are drawn by the CPU, where SE has the chip do it.
+  Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [the call takes 43 µs for 300×300 (was 51 ms, SE 38)](../testing/gd5429.md#the-screen-onto-itself), and stretches of the screen onto itself have SE's pixels.
+  Left: `StretchBlt` between two surfaces at 8 and 24 bits, and at 32 bits onto itself, was not compared with SE; it samples in another way.
   Left: random lines with raster operations and dashes had other pixels than on SE at 8 and 16 bits. Done ([#669](https://github.com/Ultrarr/win98rw/pull/669)): SE's
   [rules for regions of many rectangles](../cleanroom/pens.md#many-clip-rectangles) and for colour tables; [what is left](../testing/gd5429.md#random-lines-against-se) are defects of SE and its driver.
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of

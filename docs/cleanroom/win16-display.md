@@ -1026,6 +1026,10 @@ operations would set the byte that GDI32 keeps 0. The rules:
   and GDI32 compares the count around each call. After four calls in a row
   by the engine, GDI32 draws that kind of brush and operation itself until
   the mode changes. The log says `not by the chip` for PATCOPY and DSTINVERT.
+- **Copies within the screen** go to the driver's `BitBlt` with the screen as source and destination, `SRCCOPY` always, the other 15
+  operations of source and destination since [#693](https://github.com/Ultrarr/win98rw/pull/693). Each operation has its own count of engine calls. GDI32 first clips to where the
+  source exists. At 32 bpp operations that turn 0 and 0 into 1 are not given, as they would set the fourth byte. CIRRUSMM.DRV on the GD5429 and S3MM.DRV have
+  the chip do all of them ([times](../testing/gd5429.md#the-screen-onto-itself)).
 - **Narrow rectangles.** CIRRUSMM.DRV on the GD5429 gives rectangles of up to 8 pixels
   to the engine and wider ones to the chip. GDI32 remembers the widest one of up
   to 32 pixels that came back and does not ask for that width again. While the

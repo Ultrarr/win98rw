@@ -5,6 +5,7 @@
 
 #define ENGINE_MAX 4                /* what the DIB engine did so often is not asked for any more in this mode */
 
+extern const u32 src_rops[16];       /* the dwords of the operations of source and screen, by the code's low digit; 0: none */
 int drv_devbits(void);              /* the driver keeps bitmaps in video memory, in this mode */
 int drv_ddraw_ends(void);           /* no program uses DirectDraw any more: the driver hears of it once */
 u32 drv_map(void *p, u32 len);      /* a far pointer to memory; 0: none */

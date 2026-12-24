@@ -1849,6 +1849,27 @@ the bitmap. Compare all fully backed groups and the untouched
 background with SE. Test the missing groups against the win98rw
 rule separately.
 
+#### The same at 8 and 24 bits
+
+SE stretches a surface of 8 or 24 bits onto itself by the same rule, on the
+screen and in bitmaps ([#693](https://github.com/Ultrarr/win98rw/pull/693), [times and counts](../testing/gd5429.md#the-screen-onto-itself)):
+the same sampled columns and rows, mirrored ones too, AND over a group in BLACKONWHITE,
+OR in WHITEONBLACK, the source as it was before the call. A change
+of at most one pixel in size is an unscaled copy as above.
+
+At 8 bits AND and OR work on the palette indexes. What becomes of the result
+depends on the surface:
+
+- **One DIB section** with its own table keeps the index.
+- **The screen and bitmaps like it** keep an index only if the DC's selected palette has
+  an entry there. Others become 0. With the default palette 0 to 9 and
+  246 to 255 stay.
+- **Two DCs, the destination with the default palette** and the source with another
+  one: the source's colour is looked up, the nearest of the default colours is taken.
+
+This comes after AND and OR and before the raster operation. Copies
+without scaling keep every index.
+
 ### Mirrored StretchBlt at 16 bpp
 
 Use 32×32 DIBs of the same format on both Rage Pro PCI
