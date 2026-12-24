@@ -210,7 +210,7 @@ extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 extern BOOL (WINAPI *gdi_focus)(HDC, const RECT *);
 extern int scr_w, scr_h;
-extern int scr_bpp;                      /* msg.c: the depth WM_DISPLAYCHANGE last told (0: not yet) */
+extern int scr_bpp;                      /* display.c: the depth WM_DISPLAYCHANGE last told (0: not yet) */
 void gdi_link(void);
 HDC dc_cache_for(struct wnd *w, int client);    /* the window's or its client area's; DeleteDC */
 
@@ -252,11 +252,11 @@ void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no m
 void wake_now(DWORD tid);               /* msg.c: a message came for it */
 void input_poll(void);
 void queue_window_gone(HWND h);          /* msg.c: forget what is posted to a window */
-void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
+void pointer_recheck(void);                     /* mouse.c: windows under the pointer changed */
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
 /* the system's settings (params.c) */
 extern int mouse_params[3];                 /* SPI_GETMOUSE / SPI_SETMOUSE */
-extern DWORD keys_locked;                   /* msg.c: SPI_SETSCREENSAVERRUNNING */
+extern DWORD keys_locked;                   /* keys.c: SPI_SETSCREENSAVERRUNNING */
 int mouse_speed(void);                      /* SPI_SETMOUSESPEED: 1 to 20 */
 int mouse_swapped(void);                    /* SwapMouseButton */
 int menu_delay(void);                       /* ms before a submenu opens under the pointer */
@@ -270,7 +270,8 @@ void title_font_ahead(void);
 HFONT menu_font(void);
 HFONT message_font(void);
 void menu_font_changed(void);               /* menu.c */
-int mouse_buttons_down(void);                   /* msg.c */
+int mouse_buttons_down(void);                   /* mouse.c */
+void mouse_screen(int centre);                  /* mouse.c: the screen has a new size */
 extern HCURSOR track_cursor;                    /* sizemove.c: the pointer while moving or sizing */
 void size_move(struct wnd *w, WPARAM wp, LPARAM lp);    /* sizemove.c: SC_MOVE, SC_SIZE */
 int drag_full_windows(void);                    /* sizemove.c: SPI_GETDRAGFULLWINDOWS */
@@ -336,7 +337,7 @@ void menu_swap_popup(HMENU bar, HMENU old, HMENU now);
 /* menus (menu.c) */
 void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
-extern int alt_alone, alt_released;     /* msg.c: Alt is down, or was let go, with no other key between */
+extern int alt_alone, alt_released;     /* keys.c: Alt is down, or was let go, with no other key between */
 void post_first(HWND h, UINT m, WPARAM wp, LPARAM lp);
 int key_waiting(void);
 extern int f10_down;                    /* menu.c: DefWindowProc saw F10 go down; the menu bar opens as it goes up */
@@ -413,7 +414,7 @@ void activate_none(HWND dlg);
 HWND dlg_first_control(HWND dlg);
 void dlg_go_to(HWND dlg, HWND c);        /* the focus, and the default button's border */
 void mouse_restore(void);                       /* after a DOS program */
-void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */
+void input_process_end(DWORD pid);              /* mouse.c: release exclusive input and cursor balance */
 void WINAPI W98RW_UserScreenRestored(void);
 void display_change(int w, int h, int bpp, int send, int centre);
 void cursors_back(void);              /* res.c: the system's own shapes again */
