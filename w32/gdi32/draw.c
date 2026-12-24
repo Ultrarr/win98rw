@@ -939,6 +939,7 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     struct brush *b = o ? &o->u.brush : NULL;
     f->empty = !b || b->style == BS_NULL;
     f->made = 0;
+    f->mixes = 0;
     f->pattern = NULL;
     f->dither = 0;
     f->gaps = NULL;
@@ -1061,8 +1062,13 @@ static const u8 *brush_line(struct dc *d, const struct brush_fill *f, int y, int
         return f->line[k];
     if (f->gaps || (!f->dither && (!f->pattern || (8 % f->pattern->w) || (8 % f->pattern->h))))
         return NULL;
+    int mono = f->pattern && f->pattern->bpp == 1;
+    if (mono && !f->made) {             /* its two colours are looked up once */
+        m->ink[0] = dc_color(d, d->text);
+        m->ink[1] = dc_color(d, d->bk);
+    }
     for (int i = 0; i < 8; i++)
-        pack_put(m->line[k], i, bypp, brush_px(d, f, i, k));
+        pack_put(m->line[k], i, bypp, mono ? f->ink[pattern_px(d, f, i, k)] : brush_px(d, f, i, k));
     m->made |= (u8)(1 << k);
     return f->line[k];
 }
@@ -1144,6 +1150,8 @@ static void rop_bytes(u8 *q, const u8 *p, const u8 *s, int bytes, const struct r
         q[i] = (u8)rop_do(rop, p[i], s ? s[i] : 0, q[i]);
 }
 
+#include "draw/mix.inc"
+
 /* n pixels from (x, y), all visible: the brush under an operation without
  * a source */
 static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop *rop, int x, int y, int n)
@@ -1182,6 +1190,11 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
     const u8 *line = copy && !same ? brush_line(d, f, y, bypp) : NULL;
     if (line) {
         line_put(q, line, (x & 7) * bypp, n * bypp, bypp);
+        return;
+    }
+    const struct mix *m = copy ? NULL : mix_line(d, f, rop, y, bypp, n * bypp);
+    if (m) {
+        mix_row(q, NULL, x, n, bypp, m);
         return;
     }
     for (int done = 0; done < n; done += most, q += most * bypp) {

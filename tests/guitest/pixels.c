@@ -339,6 +339,103 @@ void test_comb(HDC screen)
     }
 }
 
+/* Raster operations against their truth tables, bit by bit, under brushes of
+ * one colour and of 8 pixels; the brush's pixels are those of PATCOPY. Then
+ * GetDIBits from 8 bits against the bitmap's colour table. */
+void test_mixes(HDC screen)
+{
+    enum { MW = 83, MH = 11, BYTES = (MW * 4) * MH };
+    static const WORD bits[8] = { 0x81, 0x42, 0x24, 0x18, 0x7E, 0x24, 0x43, 0x99 };
+    static const BYTE codes[] = { 0xB8, 0xE2, 0xCA, 0xC0, 0xFB, 0x33, 0x44, 0xBB, 0x96, 0x1B, 0x5A, 0xA0, 0x05, 0x69 };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), MW, -MH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    static BYTE was[BYTES];
+    HBITMAP mono = CreateBitmap(8, 8, 1, 1, bits);
+    HBRUSH brush[4] = { GetStockObject(WHITE_BRUSH), CreateSolidBrush(RGB(16, 7, 48)), CreatePatternBrush(mono), CreateHatchBrush(HS_BDIAGONAL, RGB(200, 0, 0)) };
+    char msg[80];
+    for (int i = 0; i < 256; i++)
+        bi.c[i] = (RGBQUAD){ (BYTE)(i * 7), (BYTE)i, (BYTE)(i * 3), 0 };
+    for (int by = 1; by <= 4; by++) {
+        HDC dc[3];                      /* what is drawn on, the source, the brush */
+        BYTE *px[3];
+        HGDIOBJ old[3];
+        int pitch = (MW * by + 3) & ~3;
+        bi.h.biBitCount = (WORD)(by * 8);
+        for (int i = 0; i < 3; i++) {
+            dc[i] = CreateCompatibleDC(screen);
+            old[i] = SelectObject(dc[i], CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&px[i], NULL, 0));
+            if (!dc[i] || !old[i])
+                fail(289, "raster operation setup");
+            for (int k = 0; k < pitch * MH; k++)
+                px[i][k] = by == 4 && (k & 3) == 3 ? 0 : (BYTE)(i ? k * 7 ^ k >> 5 : k * 5 ^ k >> 6);
+        }
+        SetBrushOrgEx(dc[0], 3, 2, NULL);
+        SetBrushOrgEx(dc[2], 3, 2, NULL);
+        for (unsigned op = 0; op < 4 * sizeof codes; op++) {
+            int code = codes[op >> 2], x0 = (int)(op % 5), x1 = MW - (int)(op % 7);
+            HGDIOBJ b = SelectObject(dc[0], brush[op & 3]);
+            HGDIOBJ b2 = SelectObject(dc[2], brush[op & 3]);
+            PatBlt(dc[2], 0, 0, MW, MH, PATCOPY);
+            GdiFlush();
+            CopyMemory(was, px[0], pitch * MH);
+            BitBlt(dc[0], x0, 1, x1 - x0, MH - 1, dc[1], x0 + 1, 0, (DWORD)code << 16);
+            GdiFlush();
+            int bad = 0;
+            for (int y = 0; y < MH; y++)
+                for (int k = 0; k < MW * by; k++) {
+                    int in = y && k >= x0 * by && k < x1 * by && k < (MW - 1) * by, want = 0;
+                    if (by == 4 && (k & 3) == 3)
+                        continue;
+                    int d = was[y * pitch + k], p = px[2][y * pitch + k], from = in ? px[1][(y - 1) * pitch + k + by] : 0;
+                    for (int j = 0; j < 8; j++)
+                        want |= (code >> ((p >> j & 1) << 2 | (from >> j & 1) << 1 | (d >> j & 1)) & 1) << j;
+                    if (!in && k >= x0 * by && k < x1 * by && y)
+                        continue;       /* outside the source, or an operation without one */
+                    bad += px[0][y * pitch + k] != (in ? want : d);
+                }
+            SelectObject(dc[0], b);
+            SelectObject(dc[2], b2);
+            if (bad) {
+                wsprintfA(msg, "raster operation %x, brush %d at %d bits: %d bytes", code, op & 3, by * 8, bad);
+                fail(289, msg);
+            }
+        }
+        if (by == 1) {                  /* runs of a colour, then all kinds */
+            static BYTE got[BYTES];
+            for (int k = 0; k < pitch * MH; k++)
+                px[0][k] = (BYTE)(k < pitch * 4 ? k / 13 : k * 89 ^ k >> 3);
+            for (int to = 2; to <= 4; to++) {
+                static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } o;
+                int step = (MW * to + 3) & ~3, bad = 0;
+                HBITMAP b = GetCurrentObject(dc[0], OBJ_BITMAP);
+                o.h = bi.h;
+                o.h.biBitCount = (WORD)(to * 8);
+                if (GetDIBits(screen, b, 0, MH, got, (BITMAPINFO *)&o, DIB_RGB_COLORS) != MH)
+                    fail(289, "GetDIBits");
+                for (int y = 0; y < MH; y++)
+                    for (int x = 0; x < MW; x++) {
+                        RGBQUAD c = bi.c[px[0][y * pitch + x]];
+                        const BYTE *g = got + y * step + x * to;
+                        if (to == 2)
+                            bad += *(const WORD *)g != (c.rgbRed >> 3 << 10 | c.rgbGreen >> 3 << 5 | c.rgbBlue >> 3);
+                        else
+                            bad += g[0] != c.rgbBlue || g[1] != c.rgbGreen || g[2] != c.rgbRed;
+                    }
+                if (bad) {
+                    wsprintfA(msg, "GetDIBits from 8 bits to %d: %d pixels", to * 8, bad);
+                    fail(289, msg);
+                }
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            DeleteObject(SelectObject(dc[i], old[i]));
+            DeleteDC(dc[i]);
+        }
+    }
+    for (int i = 1; i < 4; i++)
+        DeleteObject(brush[i]);
+    DeleteObject(mono);
+}
+
 /* Windows 98 SE, 16-bit DIBs. A pixel encodes its source column and
  * row in adjacent nibbles. Check all words, including the clipped area. */
 void test_stretch16(HDC screen)

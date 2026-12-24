@@ -275,6 +275,76 @@ void map_row(u8 *q, const u8 *p, int n, const u32 *map)
         *q++ = (u8)map[*p++];
 }
 
+/* the upper 32 - n bits of lo and the lower n of hi: SHRD */
+static inline __attribute__((always_inline)) u32 join(u32 lo, u32 hi, const int n)
+{
+    __asm__("shrdl %2, %1, %0" : "+r"(lo) : "r"(hi), "I"(n) : "cc");
+    return lo;
+}
+
+/* the same to 16, 24 or 32 bits: pixels of map, whose upper bytes are 0;
+ * up: map[i] << 8, for 24 bits. p and q are at dwords, as a DIB's rows. */
+void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map, const u32 *up)
+{
+    dword_ *o = (dword_ *)q;
+    const u8 *end = p + (n & ~3);
+    if (bpp == 32) {
+        for (; p < end; p += 4, o += 4) {
+            u32 v = *(const dword_ *)p;
+            o[0] = map[(u8)v];
+            o[1] = map[(u8)(v >> 8)];
+            v >>= 16;
+            o[2] = map[(u8)v];
+            o[3] = map[v >> 8];
+        }
+    } else if (bpp == 16) {
+        for (; p < end; p += 4, o += 2) {
+            u32 v = *(const dword_ *)p;
+            o[0] = map[(u8)v] | map[(u8)(v >> 8)] << 16;
+            v >>= 16;
+            o[1] = map[(u8)v] | map[v >> 8] << 16;
+        }
+    } else {
+        /* Sixteen pixels are twelve dwords. Where all are as the four before
+         * them, as in the plain parts of a picture, so are the dwords. */
+#define FOUR(P, O) do { \
+        u32 v = *(const dword_ *)(P), w = (u8)v, x = (u8)(v >> 8); \
+        v >>= 16; \
+        (O)[0] = join(up[w], map[x], 8); \
+        w = (u8)v; \
+        v >>= 8; \
+        (O)[1] = join(up[x], map[w], 16); \
+        (O)[2] = join(up[w], map[v], 24); \
+    } while (0)
+        if (n >= 4) {
+            FOUR(p, o);
+            p += 4, o += 3;
+        }
+        for (; end - p >= 16; p += 16, o += 12) {
+            u32 was = *(const dword_ *)(p - 4);
+            if (*(const dword_ *)p == was && *(const dword_ *)(p + 4) == was &&
+                *(const dword_ *)(p + 8) == was && *(const dword_ *)(p + 12) == was) {
+                u32 a = o[-3], b = o[-2], c = o[-1];
+                o[0] = a, o[1] = b, o[2] = c;
+                o[3] = a, o[4] = b, o[5] = c;
+                o[6] = a, o[7] = b, o[8] = c;
+                o[9] = a, o[10] = b, o[11] = c;
+                continue;
+            }
+            FOUR(p, o);
+            FOUR(p + 4, o + 3);
+            FOUR(p + 8, o + 6);
+            FOUR(p + 12, o + 9);
+        }
+        for (; p < end; p += 4, o += 3)
+            FOUR(p, o);
+#undef FOUR
+    }
+    q = (u8 *)o;
+    for (n &= 3; n > 0; n--, q += bpp >> 3)
+        pack_put(q, 0, bpp >> 3, map[*p++]);
+}
+
 /* how a blit makes a source pixel one of the surface it draws on */
 struct blit_conv {
     struct dc *dd;
@@ -494,6 +564,15 @@ static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy,
     struct surf *ds = dd->s, *src = c->src;
     int bypp = ds->bpp / 8, most = imin(PACKED / bypp, ROW_CHUNK);
     u32 v[ROW_CHUNK], from[PACKED / 4], brush[PACKED / 4];
+    const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
+    if (m && c->raw) {
+        u8 *q = row(ds, y) + x * bypp;
+        const u8 *s = row(src, sy) + sx * bypp;
+        if (q + n * bypp <= s || s + n * bypp <= q) {
+            mix_row(q, s, x, n, bypp, m);
+            return;
+        }
+    }
     int off = back ? ((n - 1) / most) * most : 0;
     for (; off >= 0 && off < n; off += back ? -most : most) {
         int k = imin(n - off, most);
@@ -509,6 +588,10 @@ static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy,
                 memcpy(from, s, (unsigned)(k * bypp));
                 s = (u8 *)from;
             }
+        }
+        if (m) {
+            mix_row(row(ds, y) + (x + off) * bypp, s, x + off, k, bypp, m);
+            continue;
         }
         if (f)
             brush_pack(dd, f, x + off, y, k, bypp, (u8 *)brush);
@@ -935,6 +1018,11 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *ro
     u32 brush[PACKED / 4];
     if (rop->code == 0xCC) {
         memcpy(q, s, (unsigned)(n * bypp));
+        return;
+    }
+    const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
+    if (m) {
+        mix_row(q, s, x, n, bypp, m);
         return;
     }
     for (int off = 0; off < n; off += most) {
