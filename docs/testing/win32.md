@@ -2261,8 +2261,8 @@ from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from fun
 
 #### List view
 
-GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in twelve groups: styles and
-settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in thirteen groups: styles and
+settings, the places of items in all four views, the scroll bars with nine kinds of border, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
 lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
 CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
 no-break spaces.
@@ -2276,6 +2276,10 @@ What the records show, beyond the documentation:
 
 - An item of an icon view gets its position when one is first needed: the first free slot. A label covers more slots only
   once it was measured, one with `LVS_NOLABELWRAP` always. Changing between the icon views keeps the slots.
+- The room for the items, and so the page of the scroll bars, does not come from the client area. It is the window's size, less two pixels a side
+  if there is `WS_EX_CLIENTEDGE`, `WS_EX_STATICEDGE` or `WS_EX_WINDOWEDGE`, which a caption or a thick frame brings along. With `WS_BORDER` alone the page is 2
+  larger than the client area, with a static edge 2 smaller. The range of an icon view is at least the client area.
+- Scrolling an icon view by its bars keeps the range; `LVM_SCROLL` and `LVM_ENSUREVISIBLE` drop what is empty before the first item.
 - A label of the icon view shows two lines, the second with "..."; the lines that are not shown still count for the
   scroll range.
 - The first extended style leaves two empty rows of pixels under a report's header for good. `LVS_EX_GRIDLINES` draws in them.
@@ -2291,7 +2295,7 @@ What the records show, beyond the documentation:
 - `DrawEdge` with `BF_SOFT`, which the header uses, has the two light and the two dark colours the other way round. An
   edge that is raised and sunken at once is not drawn.
 
-Not copied: `LVM_SCROLL` past the last column of a list. The 11 failures of Wine's `comctl32:listview`
+Not copied: `LVM_SCROLL` past the last column of a list, and that an edge changed with `SetWindowLong` counts only after the next change of size. The 11 failures of Wine's `comctl32:listview`
 are the header's notifications around `HDN_ITEMCHANGING`, `WM_NCPAINT` for a window without a border, which USER32 does not send
 before `WM_ERASEBKGND`, and manifests and Unicode windows, which SE does not have either.
 
@@ -2421,13 +2425,15 @@ GUITEST check 284 ([scrollbar.c](../../tests/guitest/scrollbar.c)) makes SCROLLB
 ranges and pages. It compares what `GetScrollBarInfo` says, the pixels along the bar and what a press at each place sends with
 Windows 98 SE. It also drags the thumb: past the four borders where it goes back, while the program sets the position, the range or
 the page, cancels, lets the mouse go or destroys the window, and in list boxes, EDIT, a list view, a tree view and a combo box's list.
-All 777 records in 8 groups are the same there. One group
+And it holds the arrows and the track while the mouse leaves the part and comes back, over each border, with other buttons, and with the thumb in between.
+All 819 records in 9 groups are the same there. One group
 has two other sizes of the system's bars. [The rules](../cleanroom/scroll-bars.md) and [what differs](../cleanroom/scroll-bars.md#what-differs-on-win98rw)
 have a page of their own. `make build/SCROLBAR.EXE` builds it alone; it is used like CCTEST.
 
 Before, the arrows of a control were as long as it is thick (on SE always `SM_CYVSCROLL`), the thumb without a page too. A thumb
 was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down. A dragged thumb
 stayed at the end of the track however far the mouse went, and the program heard of the press only when the thumb moved.
+A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture.
 
 #### Month calendar
 
