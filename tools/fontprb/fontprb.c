@@ -14,6 +14,7 @@
 #include <stddef.h>
 
 #include "fontprb.h"
+#include "rotprb.h"
 #include "fontref.h"
 #define REFS ((int)(sizeof se / sizeof se[0]))
 
@@ -141,7 +142,7 @@ static void clear(void)
 static char cur[12] = "Fprb0000", path[24];
 static void add(int f)
 {
-    static BYTE b[16384];
+    static BYTE b[65536];
     static int serial;
     DWORD k;
     wsprintfA(cur, "Fprb%04d", ++serial);
@@ -222,7 +223,7 @@ static void draw(const char *name, const struct want *f)
     done(name, 1, W, min(H, t.tmHeight + 8));
 }
 
-enum { ONE, MANY, FIX, BOLD, DOS, ITALIC, REVERSE, FONTS };   /* fon */
+enum { ONE, MANY, FIX, BOLD, DOS, ITALIC, REVERSE, FONTS, TALL = FONTS, HIGH, NATURAL };    /* fon */
 static const BYTE own_cs[FONTS] = { [DOS] = OEM_CHARSET };
 
 static void sizes(void)
@@ -422,6 +423,58 @@ static void own(void)
         }
 }
 
+/* Characters of more than 255 pixels: a part of the text is on the bitmap.
+ * The system's TrueType font, which takes over at some size, is another on
+ * each system: that it does is all that is logged. */
+static void part(int k, int h, int w, int s)
+{
+    struct want f = { TALL + k, h, w, s & 1 ? 700 : 400, s >> 1 & 1, s >> 2 & 1, s >> 3 & 1, 0, 0, 0, 0, NULL };
+    HFONT t = font(&f), o = SelectObject(dc, t);
+    char n[60];
+    clear();
+    GetTextFaceA(dc, sizeof n, n);
+    if (!lstrcmpA(n, cur)) {
+        TEXTMETRICA m;
+        metrics();
+        GetTextMetricsA(dc, &m);
+        SetBkColor(dc, RGB(255, 255, 0));
+        SetTextAlign(dc, s & 1 ? TA_BOTTOM : 0);
+        TextOutA(dc, 5 - (s & 3) * (int)m.tmAveCharWidth, s & 1 ? H - 10 : -(int)m.tmHeight / 4, "A9@/BC", 6);
+        SetTextAlign(dc, 0);
+        SetBkColor(dc, RGB(255, 255, 255));
+    } else
+        say("TrueType");
+    SelectObject(dc, o);
+    DeleteObject(t);
+    drop();
+    wsprintfA(n, "large-%c%dx%d-%d", fon[TALL + k].id, h, w, s);
+    done(n, 1, W, H);
+}
+
+static void large(void)
+{
+    static const short hs[3][14] = { { 36, 108, 180, 220, 252, 254, 288, 300, 340, 342, 400, -240, -330 },
+                                     { 100, 130, 200, 260, 390, 520, 900, 1100, -110, -330 },
+                                     { 100, 237, 238, 300, 380, 600, 900, 2400, -260, -520 } };
+    static const short ws[] = { 10, 40, 60, 90, 150, 300 };
+    static const char tt[] = "C:\\FONTPRB.TTF";     /* a disk of win98rw may have no other TrueType font */
+    DWORD z;
+    HANDLE h = CreateFileA(tt, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(h, ttf, sizeof ttf, &z, NULL);
+    CloseHandle(h);
+    if (!AddFontResourceA(tt))
+        note("FONTPRB: the TrueType font is not added");
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 14 && hs[k][i]; i++)
+            for (int s = 0; s < 16; s += s < 4 ? 1 : 5)
+                part(k, hs[k][i], 0, s);
+        for (int i = 0; i < 6; i++)
+            part(k, k == 2 ? 300 : 130, ws[i], i & 3);
+    }
+    RemoveFontResourceA(tt);
+    DeleteFileA(tt);
+}
+
 static HBITMAP dib(int bpp)
 {
     struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } b;
@@ -471,6 +524,7 @@ void __stdcall start(void)
     HBITMAP b8 = dib(8);
     SelectObject(dc, b8);
     styles("st8", 1);
+    large();
     if (all && !check && !port)
         own();
     SelectObject(dc, old);

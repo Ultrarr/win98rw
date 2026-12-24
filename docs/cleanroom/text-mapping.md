@@ -68,8 +68,8 @@ where the pixels do. For made up bold it begins one pixel later. The text's exte
 
 ## What differs on win98rw
 
-- Characters are kept up to 250 pixels high; a larger font stays at that size. SE goes on.
-- Of the 880 pictures 708 have every pixel of SE. 71 have fonts above 250 pixels, in 61 SE loses pixels of text at an angle, which
-  is not copied, and the rest differ by a pixel in places.
+- Of the 880 pictures 708 have every pixel of SE. In 61 SE loses pixels of text at an angle, which
+  is not copied. 71 had fonts above 250 pixels, which stopped at that size then and now
+  [grow as on SE](large-text.md). The rest differ by a pixel in places.
 - Text is recorded as `EMR_EXTTEXTOUTA`; SE writes `EMR_EXTTEXTOUTW`. Both play either.
 - When a metafile is played into another metafile, the font is scaled on the way, as before.

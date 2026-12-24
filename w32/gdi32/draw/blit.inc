@@ -275,49 +275,84 @@ void map_row(u8 *q, const u8 *p, int n, const u32 *map)
         *q++ = (u8)map[*p++];
 }
 
-/* The loops of map_rows_wide. i486 instructions, 3 a pixel for 16 and 32
- * bits and 4.25 for 24: a byte into AL looks its pixel up (*i is below 256
+/* The loops of map_rows_op. i486 instructions, 3 a pixel for 16 and 32
+ * bits and 4.25 for 24, where an operation takes no more than a copy but
+ * for the fourth byte: a byte into AL looks its pixel up (*i is below 256
  * and stays so). Between the two mostly stands another instruction, as a 486
- * waits for an index that it has just loaded. q is at a dword. */
+ * waits for an index that it has just loaded. q is at a dword. code: SRCCOPY's,
+ * SRCAND's, SRCINVERT's or SRCPAINT's. */
 #define PIXEL_AT(I) "movb " #I "+%c[from](%[p]), %%al\n\t"
 #define PIXEL_TO(R) "movl (%[map],%[i],4), %" #R "\n\t"
-#define PIXEL_PUT(R, AT) "movl %" #R ", " #AT "+%c[to](%[q])\n\t"
+#define PIXEL_PUT(OP, R, AT) OP " %" #R ", " #AT "+%c[to](%[q])\n\t"
+#define PIXEL_OVER(OP, AT) OP " " #AT "+%c[to](%[q]), %[v]\n\t" "andl $0xFFFFFF, %[v]\n\t" "movl %[v], " #AT "+%c[to](%[q])\n\t"
+#define EACH_OP(DO) \
+    if (code == 0xCC) DO("movl"); \
+    else if (code == 0x88) DO("andl"); \
+    else if (code == 0x66) DO("xorl"); \
+    else DO("orl")
 
-/* two pixels: the ones from p + 2 * two on */
-static inline __attribute__((always_inline)) void wide_32(u8 *q, const u8 *p, const u32 *map, u32 *i, const int two)
+/* two pixels: the ones from p + 2 * two on. The pixels' fourth bytes are 0:
+ * so AND leaves them, the others have to see to it. */
+static inline __attribute__((always_inline)) void wide_32(u8 *q, const u8 *p, const u32 *map, u32 *i, const int two, const u32 code)
 {
     u32 v;
-    __asm__ volatile(
-        PIXEL_AT(0) PIXEL_TO([v]) PIXEL_AT(1) PIXEL_PUT([v], 0) PIXEL_TO([v]) PIXEL_PUT([v], 4)
-        : [i] "+a"(*i), [v] "=&r"(v)
-        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(8 * two) : "cc", "memory");
+#define DO(OP) __asm__ volatile( \
+        PIXEL_AT(0) PIXEL_TO([v]) PIXEL_AT(1) PIXEL_PUT(OP, [v], 0) PIXEL_TO([v]) PIXEL_PUT(OP, [v], 4) \
+        : [i] "+a"(*i), [v] "=&r"(v) \
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(8 * two) : "cc", "memory")
+#define DO_OVER(OP) __asm__ volatile( \
+        PIXEL_AT(0) PIXEL_TO([v]) PIXEL_AT(1) PIXEL_OVER(OP, 0) PIXEL_TO([v]) PIXEL_OVER(OP, 4) \
+        : [i] "+a"(*i), [v] "=&r"(v) \
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(8 * two) : "cc", "memory")
+    if (code == 0xCC) DO("movl");
+    else if (code == 0x88) DO("andl");
+    else if (code == 0x66) DO_OVER("xorl");
+    else DO_OVER("orl");
+#undef DO
+#undef DO_OVER
 }
 
-static inline __attribute__((always_inline)) void wide_16(u8 *q, const u8 *p, const u32 *map, u32 *i, const int two)
+static inline __attribute__((always_inline)) void wide_16(u8 *q, const u8 *p, const u32 *map, u32 *i, const int two, const u32 code)
 {
     u32 v;
-    __asm__ volatile(
-        PIXEL_AT(1) PIXEL_TO([v]) PIXEL_AT(0) "shll $16, %[v]\n\t" "orl (%[map],%[i],4), %[v]\n\t" PIXEL_PUT([v], 0)
-        : [i] "+a"(*i), [v] "=&r"(v)
-        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(4 * two) : "cc", "memory");
+#define DO(OP) __asm__ volatile( \
+        PIXEL_AT(1) PIXEL_TO([v]) PIXEL_AT(0) "shll $16, %[v]\n\t" "orl (%[map],%[i],4), %[v]\n\t" PIXEL_PUT(OP, [v], 0) \
+        : [i] "+a"(*i), [v] "=&r"(v) \
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(2 * two), [to] "i"(4 * two) : "cc", "memory")
+    EACH_OP(DO);
+#undef DO
 }
 
 /* four pixels, three dwords: the ones from p + 4 * four on */
-static inline __attribute__((always_inline)) void wide_24(u8 *q, const u8 *p, const u32 *map, u32 *i, const int four)
+static inline __attribute__((always_inline)) void wide_24(u8 *q, const u8 *p, const u32 *map, u32 *i, const int four, const u32 code)
 {
     u32 v, w;
-    __asm__ volatile(
-        PIXEL_AT(0)
-        PIXEL_TO([v]) PIXEL_AT(1) "shll $8, %[v]\n\t"
-        PIXEL_TO([w]) PIXEL_AT(2) "shrdl $8, %[w], %[v]\n\t" PIXEL_PUT([v], 0)
-        PIXEL_TO([v]) PIXEL_AT(3) "shll $8, %[w]\n\t" "shrdl $16, %[v], %[w]\n\t" PIXEL_PUT([w], 4)
-        PIXEL_TO([w]) "shll $8, %[v]\n\t" "shrdl $24, %[w], %[v]\n\t" PIXEL_PUT([v], 8)
-        : [i] "+a"(*i), [v] "=&r"(v), [w] "=&r"(w)
-        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(4 * four), [to] "i"(12 * four) : "cc", "memory");
+#define DO(OP) __asm__ volatile( \
+        PIXEL_AT(0) \
+        PIXEL_TO([v]) PIXEL_AT(1) "shll $8, %[v]\n\t" \
+        PIXEL_TO([w]) PIXEL_AT(2) "shrdl $8, %[w], %[v]\n\t" PIXEL_PUT(OP, [v], 0) \
+        PIXEL_TO([v]) PIXEL_AT(3) "shll $8, %[w]\n\t" "shrdl $16, %[v], %[w]\n\t" PIXEL_PUT(OP, [w], 4) \
+        PIXEL_TO([w]) "shll $8, %[v]\n\t" "shrdl $24, %[w], %[v]\n\t" PIXEL_PUT(OP, [v], 8) \
+        : [i] "+a"(*i), [v] "=&r"(v), [w] "=&r"(w) \
+        : [p] "r"(p), [q] "r"(q), [map] "r"(map), [from] "i"(4 * four), [to] "i"(12 * four) : "cc", "memory")
+    EACH_OP(DO);
+#undef DO
 }
 #undef PIXEL_AT
 #undef PIXEL_TO
 #undef PIXEL_PUT
+#undef PIXEL_OVER
+#undef EACH_OP
+
+/* v onto the T at Q */
+#define OP_PUT(T, Q, V) do { \
+        T *to_ = (T *)(Q); \
+        const T new_ = (T)(V); \
+        if (code == 0xCC) *to_ = new_; \
+        else if (code == 0x88) *to_ &= new_; \
+        else if (code == 0x66) *to_ ^= new_; \
+        else *to_ |= new_; \
+    } while (0)
 
 /* the 16 bytes at p are the same four over and over */
 static inline __attribute__((always_inline)) int same_16(const u8 *p)
@@ -328,61 +363,120 @@ static inline __attribute__((always_inline)) int same_16(const u8 *p)
 }
 
 /* one row of n pixels, more than none */
-static inline __attribute__((always_inline)) void row_32(u8 *q, const u8 *p, int n, const u32 *map)
+static inline __attribute__((always_inline)) void row_32(u8 *q, const u8 *p, int n, const u32 *map, const u32 code)
 {
     u32 i = 0;
     for (; n >= 8; n -= 8, p += 8, q += 32)
 #pragma GCC unroll 4
         for (int k = 0; k < 4; k++)
-            wide_32(q, p, map, &i, k);
+            wide_32(q, p, map, &i, k, code);
     if (n & 4) {
-        wide_32(q, p, map, &i, 0);
-        wide_32(q, p, map, &i, 1);
+        wide_32(q, p, map, &i, 0, code);
+        wide_32(q, p, map, &i, 1, code);
         p += 4, q += 16;
     }
     if (n & 2) {
-        wide_32(q, p, map, &i, 0);
+        wide_32(q, p, map, &i, 0, code);
         p += 2, q += 8;
     }
-    if (n & 1)
-        *(dword_ *)q = map[*p];
+    if (n & 1) {
+        u32 v = map[*p];
+        if (code == 0x66)
+            v = (*(dword_ *)q ^ v) & 0xFFFFFF;
+        else if (code == 0xEE)
+            v = (*(dword_ *)q | v) & 0xFFFFFF;
+        else if (code == 0x88)
+            v &= *(dword_ *)q;
+        *(dword_ *)q = v;
+    }
 }
 
-static inline __attribute__((always_inline)) void row_16(u8 *q, const u8 *p, int n, const u32 *map)
+static inline __attribute__((always_inline)) void row_16(u8 *q, const u8 *p, int n, const u32 *map, const u32 code)
 {
     u32 i = 0;
     if ((u32)q & 2) {
-        *(u16 *)q = (u16)map[*p++];
+        OP_PUT(u16, q, map[*p++]);
         q += 2, n--;
     }
     for (; n >= 8; n -= 8, p += 8, q += 16)
 #pragma GCC unroll 4
         for (int k = 0; k < 4; k++)
-            wide_16(q, p, map, &i, k);
+            wide_16(q, p, map, &i, k, code);
     if (n & 4) {
-        wide_16(q, p, map, &i, 0);
-        wide_16(q, p, map, &i, 1);
+        wide_16(q, p, map, &i, 0, code);
+        wide_16(q, p, map, &i, 1, code);
         p += 4, q += 8;
     }
     if (n & 2) {
-        wide_16(q, p, map, &i, 0);
+        wide_16(q, p, map, &i, 0, code);
         p += 2, q += 4;
     }
     if (n & 1)
-        *(u16 *)q = (u16)map[*p];
+        OP_PUT(u16, q, map[*p]);
 }
 
-static inline __attribute__((always_inline)) void row_24(u8 *q, const u8 *p, int n, const u32 *map)
+/* the last pixels, 0 to 3 from a dword on */
+static inline __attribute__((always_inline)) void last_24(u8 *q, const u8 *p, int n, const u32 *map, const u32 code)
+{
+    if (n <= 0)
+        return;
+    u32 v = map[p[0]], w;
+    if (n == 1) {
+        OP_PUT(u16, q, v);
+        OP_PUT(u8, q + 2, v >> 16);
+        return;
+    }
+    w = map[p[1]];
+    OP_PUT(dword_, q, v | w << 24);
+    if (n == 2) {
+        OP_PUT(u16, q + 4, w >> 8);
+        return;
+    }
+    v = map[p[2]];
+    OP_PUT(dword_, q + 4, w >> 8 | v << 16);
+    OP_PUT(u8, q + 8, v >> 16);
+}
+
+static inline __attribute__((always_inline)) void row_24(u8 *q, const u8 *p, int n, const u32 *map, const u32 code)
 {
     const u8 *end = p + n;
+    int head = (u32)q & 3;              /* so many pixels are there to a dword */
+    if (head) {
+        if (n < head) {
+            for (; p < end; q += 3) {
+                u32 v = map[*p++];
+                OP_PUT(u8, q, v);
+                OP_PUT(u8, q + 1, v >> 8);
+                OP_PUT(u8, q + 2, v >> 16);
+            }
+            return;
+        }
+        u32 v = map[*p++], w;
+        if (head == 1) {
+            OP_PUT(u8, q, v);
+            OP_PUT(u16, q + 1, v >> 8);
+            q += 3;
+        } else {
+            w = map[*p++];
+            if (head == 2) {
+                OP_PUT(u16, q, v);
+                OP_PUT(dword_, q + 2, v >> 16 | w << 8);
+                q += 6;
+            } else {
+                OP_PUT(u8, q, v);
+                OP_PUT(dword_, q + 1, v >> 8 | w << 16);
+                v = map[*p++];
+                OP_PUT(dword_, q + 5, w >> 16 | v << 8);
+                q += 9;
+            }
+        }
+    }
     u32 i = 0;
-    for (; p < end && ((u32)q & 3); q += 3)
-        pack_put(q, 0, 3, map[*p++]);
     while (end - p >= 32) {
-        if (same_16(p)) {               /* as in the plain parts of a picture: the dwords repeat too */
+        if (code == 0xCC && same_16(p)) {       /* as in the plain parts of a picture: the dwords repeat too */
             const u32 v = *(const dword_ *)p;
             u32 t[3];
-            wide_24((u8 *)t, p, map, &i, 0);
+            wide_24((u8 *)t, p, map, &i, 0, 0xCC);
             const u32 a = t[0], b = t[1], c = t[2];
             do {
                 dword_ *o = (dword_ *)q;
@@ -396,35 +490,65 @@ static inline __attribute__((always_inline)) void row_24(u8 *q, const u8 *p, int
         }
 #pragma GCC unroll 8
         for (int k = 0; k < 8; k++)
-            wide_24(q, p, map, &i, k);
+            wide_24(q, p, map, &i, k, code);
         p += 32, q += 96;
     }
-    for (; end - p >= 4; p += 4, q += 12)
-        wide_24(q, p, map, &i, 0);
-    for (; p < end; q += 3)
-        pack_put(q, 0, 3, map[*p++]);
+    n = (int)(end - p);
+    if (n & 16) {
+#pragma GCC unroll 4
+        for (int k = 0; k < 4; k++)
+            wide_24(q, p, map, &i, k, code);
+        p += 16, q += 48;
+    }
+    if (n & 8) {
+        wide_24(q, p, map, &i, 0, code);
+        wide_24(q, p, map, &i, 1, code);
+        p += 8, q += 24;
+    }
+    if (n & 4) {
+        wide_24(q, p, map, &i, 0, code);
+        p += 4, q += 12;
+    }
+    last_24(q, p, n & 3, map, code);
 }
+#undef OP_PUT
+
+#define ROWS(NAME, CODE)                                                                                        \
+static __attribute__((noinline)) void NAME(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map) \
+{                                                                                                               \
+    if (bpp == 32)                                                                                              \
+        for (; h > 0; h--, q += dp, p += sp)                                                                    \
+            row_32(q, p, n, map, CODE);                                                                         \
+    else if (bpp == 16)                                                                                         \
+        for (; h > 0; h--, q += dp, p += sp)                                                                    \
+            row_16(q, p, n, map, CODE);                                                                         \
+    else                                                                                                        \
+        for (; h > 0; h--, q += dp, p += sp)                                                                    \
+            row_24(q, p, n, map, CODE);                                                                         \
+}
+ROWS(rows_copy, 0xCC)
+ROWS(rows_and, 0x88)
+ROWS(rows_xor, 0x66)
+ROWS(rows_or, 0xEE)
+#undef ROWS
 
 /* The same to 16, 24 or 32 bits, h rows, dp and sp bytes from one to the next:
  * pixels of map, whose upper bytes are 0. q may be video memory: whole dwords
  * there, and nothing is read. */
 void map_rows_wide(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map)
 {
-    if (n <= 0)
-        return;
-    if (bpp == 32)
-        for (; h > 0; h--, q += dp, p += sp)
-            row_32(q, p, n, map);
-    else if (bpp == 16)
-        for (; h > 0; h--, q += dp, p += sp)
-            row_16(q, p, n, map);
-    else
-        for (; h > 0; h--, q += dp, p += sp)
-            row_24(q, p, n, map);
+    if (n > 0)
+        rows_copy(q, dp, bpp, p, sp, n, h, map);
 }
 void map_row_wide(u8 *q, int bpp, const u8 *p, int n, const u32 *map)
 {
     map_rows_wide(q, 0, bpp, p, 0, n, 1, map);
+}
+/* as one of the four operations that fast_rop knows */
+static void map_rows_op(u8 *q, int dp, int bpp, const u8 *p, int sp, int n, int h, const u32 *map, u32 code)
+{
+    if (n > 0)
+        (code == 0xCC ? rows_copy : code == 0x88 ? rows_and : code == 0x66 ? rows_xor : rows_or)(q, dp, bpp, p, sp, n, h, map);
 }
 
 /* how a blit makes a source pixel one of the surface it draws on */
@@ -599,21 +723,6 @@ static const u8 *map_line(const struct blit_conv *c, const u8 *q, const u8 *p, i
     return line;
 }
 
-/* blit_row where c->wide; 0: the row is too long. Apart, so that blit_row stays
- * short for icons' masks. */
-static __attribute__((noinline)) int blit_row_wide(u8 *q, const u8 *p, int n, const struct blit_conv *c, u32 code)
-{
-    int bpp = c->dd->s->bpp;
-    if (code == 0xCC) {
-        map_row_wide(q, bpp, p, n, c->map);
-        return 1;
-    }
-    if (n * (bpp / 8) > STRETCH_BYTES)
-        return 0;
-    same_row(q, map_line(c, q, p, n), n * (bpp / 8), code, bpp == 32 ? 0xFFFFFF : ~0u);
-    return 1;
-}
-
 static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int sx, u32 code, int back)
 {
     struct surf *ds = c->dd->s;
@@ -637,8 +746,10 @@ static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int
         map_row(row(ds, y) + x, row(c->src, sy) + sx, n, c->map);
         return;
     }
-    if (c->wide && blit_row_wide(row(ds, y) + x * bypp, row(c->src, sy) + sx, n, c, code))
+    if (c->wide) {
+        map_rows_op(row(ds, y) + x * bypp, 0, ds->bpp, row(c->src, sy) + sx, 0, n, 1, c->map, code);
         return;
+    }
     u32 v[ROW_CHUNK];
     u8 *d = row(ds, y);
     /* a copy within one row to the right goes from the right end */
@@ -680,15 +791,19 @@ static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy,
     struct surf *ds = dd->s, *src = c->src;
     int bypp = ds->bpp / 8, most = imin(PACKED / bypp, ROW_CHUNK);
     u32 v[ROW_CHUNK], from[PACKED / 4], brush[PACKED / 4];
-    const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
     const u8 *line = NULL;              /* all of them converted */
+    if (c->wide && !f && fast_rop(rop->code)) { /* 24 bits: not blit_row's */
+        map_rows_op(row(ds, y) + x * bypp, 0, ds->bpp, row(src, sy) + sx, 0, n, 1, c->map, rop->code);
+        return;
+    }
+    const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
+    if (c->wide && m && mix_fits(ds) && mix_ready(m, bypp, n)) {
+        mix_rows_map(row(ds, y) + x * bypp, 0, row(src, sy) + sx, 0, x, n, 1, bypp, c->map, m);
+        return;
+    }
     if (c->wide && n * bypp <= STRETCH_BYTES) {
         u8 *q = row(ds, y) + x * bypp;
         line = map_line(c, q, row(src, sy) + sx, n);
-        if (!f && fast_rop(rop->code)) {        /* 24 bits: not blit_row's */
-            same_row(q, line, n * bypp, rop->code, ~0u);
-            return;
-        }
         if (m) {
             mix_row(q, line, x, n, bypp, m);
             return;
@@ -742,7 +857,8 @@ static int same_table(const struct surf *a, const struct surf *b)
 }
 
 /* How src's pixels become those of dd's surface. map: room for the table of
- * one with up to 8 bits; raw: they are the same. After own_forget. */
+ * one with up to 8 bits, which may lie elsewhere until others run; raw: they
+ * are the same. After own_forget. */
 static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc, u32 *map, int raw)
 {
     struct surf *ds = dd->s;
@@ -752,6 +868,7 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
     int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && !two &&
               pal_screen_index(dd, 0) != ~0u;
     COLORREF back = sdc ? sdc->bk : RGB(255, 255, 255);
+    const u32 *table = map;
     if (src->bpp <= 8 && !raw) {
         int n = 1 << src->bpp;
         /* the background as the source's own palette has it */
@@ -764,12 +881,12 @@ static struct blit_conv conv_of(struct dc *dd, struct surf *src, struct dc *sdc,
             else if (own)
                 map[i] = pal_table_index(dd, px_rgb(src, (u32)i));
             else {
-                pal_map(ds, src, map);
+                table = pal_table(ds, src, map);
                 break;
             }
         }
     }
-    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? map : NULL, NULL, raw, own, ~0u, back, 0 };
+    return (struct blit_conv){ dd, src, src->bpp <= 8 && !raw ? table : NULL, NULL, raw, own, ~0u, back, 0 };
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -1324,6 +1441,9 @@ static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, 
         const u8 *p = row(src, sy + v.pos) + w->base, *code = w->code;
         const u32 *table = w->table;
         u32 rem = v.rem;
+        /* A pixel of 32 bits is a load and a store at most: a row that comes
+         * two or three times is made as often sooner than it is copied. */
+        const int direct = !into ? 0 : dst->bpp == 32 ? 3 : 1;
         while (n > 0 && into && step) {     /* none is there twice */
             row_run(code, q, p, table);
             q += dp;
@@ -1334,6 +1454,16 @@ static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, 
                 p += sp;
             }
         }
+        if (copy && !step && 2 * delta == (u32)dh && rem < delta)
+            for (; n >= 2; n -= 2, p += sp) {   /* every row twice: nothing to work out */
+                row_run(code, direct > 1 ? q : line, p, table);
+                if (direct > 1) {
+                    row_run(code, q + dp, p, table);
+                    q += 2 * dp;
+                } else {
+                    q = put_rows(q, dp, line, len, 2);
+                }
+            }
         while (n > 0) {
             const u8 *now = p;
             int k = 0;
@@ -1347,9 +1477,11 @@ static __attribute__((noinline)) void stretch_all(const struct stretch_rows *w, 
                 }
             } while (p == now && k < n);
             n -= k;
-            if (into && k == 1) {
-                row_run(code, q, now, table);
-                q += dp;
+            if (k <= direct) {
+                do {
+                    row_run(code, q, now, table);
+                    q += dp;
+                } while (--k);
                 continue;
             }
             row_run(code, line, now, table);
@@ -1610,7 +1742,7 @@ static int band_stop(struct part *p, int dy, int bottom, int end)
     return 1;
 }
 
-static void blit_over(struct dc *d, int x, int y, int w, int h)
+static inline __attribute__((always_inline)) void blit_over(struct dc *d, int x, int y, int w, int h)
 {
     if (!*gdi_pictures)
         return;
@@ -2110,7 +2242,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     if (!(rows && (code == 0xCC || quick)))
         rop_set(&r3, code);
     else if (src->bpp == 1 && conv.map && (ds->bpp <= 16 || dw * dh >= 256)) {
-        mono_table(halves, ds->bpp / 8, map);
+        mono_table(halves, ds->bpp / 8, conv.map);
         conv.mono = halves;
     }
     if (device && rows && code != 0xCC && !conv.mono && blit_scratch(dd, dx, dy, dw, dh, &conv, sx, sy, code))
@@ -2176,8 +2308,8 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                     copy_rows(q, dp, p, sp, n, (unsigned)((b - a) * bytes));
                     continue;
                 }
-                if (conv.wide && code == 0xCC && !fy && st >= 0 && n <= src->h - st) {
-                    map_rows_wide(row(ds, x.top) + a * bytes, ds->pitch, ds->bpp, row(src, st) + sa, src->pitch, b - a, n, map);
+                if (conv.wide && fast_rop(code) && !fy && st >= 0 && n <= src->h - st) {
+                    map_rows_op(row(ds, x.top) + a * bytes, ds->pitch, ds->bpp, row(src, st) + sa, src->pitch, b - a, n, conv.map, code);
                     continue;
                 }
                 for (int yi = 0; yi < x.bottom - x.top; yi++) {
@@ -2369,6 +2501,8 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
     if (!pair16(from_src, d->s)) {
         own_forget();
         conv = conv_of(d, from_src, sdc, table, same_table(from_src, d->s) || (src->bpp > 8 && src->bpp == d->s->bpp));
+        if (t.on && conv.map && conv.map != table)
+            conv.map = memcpy(table, conv.map, 4u << from_src->bpp);    /* others run in between */
         c = &conv;
     }
     int reorder = (flags & SHARED_DIB) && d->eff.n > 1;
@@ -2784,12 +2918,75 @@ EXPORT BOOL WINAPI W98RW_GdiDrawIcon(HDC h, int x, int y, HBITMAP color, HBITMAP
     return TRUE;
 }
 
+/* A small picture of 8 bits at its own size on a deeper surface: all that
+ * blit asks takes longer than its pixels. 0: nothing is drawn, blit does it. */
+#define SMALL 64                        /* blit does not stop in it either */
+static __attribute__((noinline)) int blit_small(struct dc *d, int x, int y, int w, int h, struct dc *s, int sx, int sy, DWORD rop)
+{
+    u32 code = rop >> 16 & 0xFF;
+    struct surf *ds = d->s, *src = s->s;
+    if (src->chip || !uses_src(code) || d->mf || d->eff.n > 4 ||
+        scaled(d) || scaled(s) || (drv_on && on_chip(ds) && code != 0xCC) || blit_shared(ds, src))
+        return 0;
+    x = lx(d, x), y = ly(d, y), sx = lx(s, sx), sy = ly(s, sy);
+    struct brush_fill f;
+    static struct rop r;                /* the last one's */
+    const struct mix *m = NULL;
+    const int bypp = ds->bpp / 8, quick = fast_rop(code);
+    int plain = 1;
+    if (!quick) {
+        int brush = uses_brush(code);
+        if (brush)
+            prepare_brush(d, d->brush, &f);
+        plain = !brush || (!f.pattern && !f.dither);
+        if (r.code != code)
+            rop_set(&r, code);
+        if (!(m = mix_line(d, brush ? &f : NULL, &r, y, bypp, w * bypp)))
+            return 0;                   /* not for any row then, in which none is drawn yet */
+    }
+    blit_over(d, x, y, w, h);
+    if (drv_on)
+        blit_weigh(d, x, y, w, h, src, sx, sy, code, 0);
+    begin(d);
+    u32 room[256];
+    struct blit_conv c = { .dd = d, .src = src, .map = pal_table(ds, src, room) };
+    RECT to;                            /* where the source has pixels */
+    rc_set(&to, imax(x, x - sx), imax(y, y - sy), imin(x + w, x - sx + src->w), imin(y + h, y - sy + src->h));
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT v;
+        if (!rc_and(&v, &to, &d->eff.r[i]))
+            continue;
+        int n = v.right - v.left, k = v.bottom - v.top;
+        u8 *q = row(ds, v.top) + v.left * bypp;
+        const u8 *p = row(src, v.top - y + sy) + v.left - x + sx;
+        if (quick) {
+            map_rows_op(q, ds->pitch, ds->bpp, p, src->pitch, n, k, c.map, code);
+            continue;
+        }
+        const int code_fits = mix_fits(ds);
+        if (plain && code_fits && mix_ready(m, bypp, n * k)) {
+            mix_rows_map(q, ds->pitch, p, src->pitch, v.left, n, k, bypp, c.map, m);
+            continue;
+        }
+        for (; k > 0; k--, q += ds->pitch, p += src->pitch) {
+            /* The first row had its constants, so this one gets them whatever its length */
+            if (!plain && !(m = mix_line(d, &f, &r, v.bottom - k, bypp, MIX_LEAST)))
+                break;
+            if (!plain && code_fits && mix_ready(m, bypp, n)) {
+                mix_rows_map(q, 0, p, 0, v.left, n, 1, bypp, c.map, m);
+                continue;
+            }
+            mix_row(q, map_line(&c, q, p, n), v.left, n, bypp, m);
+        }
+    }
+    return 1;
+}
+
 /* A picture that a program draws again and again: its copy in video memory
  * to one rectangle of the screen, without all that blit has to ask */
-static int blit_again(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
+static int blit_again(struct dc *d, int x, int y, int w, int h, struct dc *s, int sx, int sy, DWORD rop)
 {
-    struct dc *s = dc_get(hs), *d;
-    if (!s || !s->s->dev || !(d = dc_get(hd)) || !d->s->is_screen || d->mf || d->eff.n != 1 || w <= 0 || h <= 0 ||
+    if (!d->s->is_screen || d->mf || d->eff.n != 1 || w <= 0 || h <= 0 ||
         scaled(d) || scaled(s))
         return 0;
     RECT to, at;
@@ -2806,13 +3003,25 @@ static int blit_again(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy
     return drv_blt_again(s->s, &at, from_x, from_y, rop >> 16 & 0xFF);
 }
 
+/* One of the two, if the picture is for them */
+static int blit_quick(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
+{
+    struct dc *s = dc_get(hs), *d;
+    if (!s)
+        return 0;
+    if (s->s->dev)
+        return (d = dc_get(hd)) && blit_again(d, x, y, w, h, s, sx, sy, rop);
+    return s->s->bpp == 8 && !s->s->pal_is_screen && (u32)(w - 1) < SMALL - 1 && (u32)(h - 1) < SMALL - 1 && (d = dc_get(hd)) && d->s->bpp >= 16 &&
+           blit_small(d, x, y, w, h, s, sx, sy, rop);
+}
+
 /* Windows 98 answers a BitBlt that worked with the number of rows, not
  * with TRUE (the 16-bit GDI's result comes back as it is): MechWarrior 2's
  * shell checks that its test blit of a 640x480 DIB section answered 480 */
 EXPORT_TURN BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
 {
     GDI_TURN;
-    if (blit_again(hd, x, y, w, h, hs, sx, sy, rop))
+    if (blit_quick(hd, x, y, w, h, hs, sx, sy, rop))
         return h;
     BOOL r = stretch_dcs(hd, x, y, w, h, hs, sx, sy, w, h, rop, turn_);
     return r && h ? (h < 0 ? -h : h) : r;

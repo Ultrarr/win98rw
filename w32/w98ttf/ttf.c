@@ -16,6 +16,7 @@
 #include <freetype/freetype.h>
 #include <freetype/ftoutln.h>
 #include <freetype/ftmodapi.h>
+#include <freetype/internal/ftobjs.h>
 #include <freetype/internal/ftstream.h>
 #include <freetype/internal/tttypes.h>
 #include "../lib/w98ttf.h"
@@ -48,6 +49,7 @@ struct ttface {
     HANDLE h;                   /* the file while a call reads it */
     int hold;
     int ppem;                   /* the size set on face */
+    int bold, slopes;           /* of the glyph of W98TT_Shape */
     DWORD seen[AHEAD_BLOCKS / 32];  /* the blocks read whole lately */
     DWORD read_at;              /* when the font was read last */
     char path[MAX_PATH];
@@ -414,6 +416,12 @@ EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, 
     return 1;
 }
 
+static void turn(FT_Outline *o, const struct w98tt_turn *m)
+{
+    FT_Matrix x = { m->xx, m->xy, m->yx, m->yy };
+    FT_Outline_Transform(o, &x);
+}
+
 /* The points are scan converted with 1/64 of a pixel in more detail than
  * an upright glyph's: its edges slope, and a slope is exact only there */
 EXPORT int WINAPI W98TT_Turned(void *face, const struct w98tt_turn *m, int flags, unsigned code,
@@ -424,8 +432,7 @@ EXPORT int WINAPI W98TT_Turned(void *face, const struct w98tt_turn *m, int flags
     FT_GlyphSlot s = t ? load(t, m->size, g ? flags & ~W98TT_BOLD : flags, code, &idx) : NULL;
     int ok = s != NULL;
     if (ok) {
-        FT_Matrix x = { m->xx, m->xy, m->yx, m->yy };
-        FT_Outline_Transform(&s->outline, &x);
+        turn(&s->outline, m);
         if (g) {
             s->outline.flags |= FT_OUTLINE_HIGH_PRECISION;
             w98ttf_slopes = m->xx && m->yx;
@@ -435,6 +442,59 @@ EXPORT int WINAPI W98TT_Turned(void *face, const struct w98tt_turn *m, int flags
             outline_of(s, o);
     }
     file_done(t);
+    return ok;
+}
+
+/* A large glyph takes much memory as a bitmap, so GDI32 asks for its size
+ * and then for the parts it draws. The outline stays in the face. */
+EXPORT int WINAPI W98TT_Shape(void *face, int size, const struct w98tt_turn *m, int flags, unsigned code, struct w98tt_glyph *g)
+{
+    struct ttface *t = face;
+    unsigned idx;
+    FT_GlyphSlot s = t ? load(t, m ? m->size : size, flags & ~W98TT_BOLD, code, &idx) : NULL;
+    file_done(t);
+    if (!s)
+        return 0;
+    if (m) {
+        turn(&s->outline, m);
+        s->outline.flags |= FT_OUTLINE_HIGH_PRECISION;
+    }
+    t->bold = flags & W98TT_BOLD;
+    t->slopes = m && m->xx && m->yx;
+    ft_glyphslot_preset_bitmap(s, FT_RENDER_MODE_MONO, NULL);  /* it fails past 32767 pixels, with the size set */
+    g->adv = (int)((s->advance.x + 32) >> 6) + t->bold;
+    g->left = s->bitmap_left;
+    g->top = s->bitmap_top;
+    g->w = (int)s->bitmap.width;
+    g->h = (int)s->bitmap.rows;
+    if (g->w && g->h)
+        g->w += t->bold;
+    g->pitch = 0;
+    g->bits = NULL;
+    g->index = (int)idx;
+    g->lin_adv = s->linearHoriAdvance + t->bold * 0x10000;
+    return 1;
+}
+
+EXPORT int WINAPI W98TT_Rows(void *face, int left, int top, int w, int h, int pitch, unsigned char *bits)
+{
+    struct ttface *t = face;
+    FT_Outline *o = &t->face->glyph->outline;
+    FT_Bitmap b = { 0 };
+    int ok = 1;
+    b.rows = (unsigned)h;
+    b.width = (unsigned)w;
+    b.pitch = pitch;
+    b.buffer = bits;
+    b.pixel_mode = FT_PIXEL_MODE_MONO;
+    w98ttf_slopes = t->slopes;
+    for (int k = 0; ok && k <= t->bold; k++) {     /* made up bold: once more one pixel to the right (thicken) */
+        FT_Pos x = (k - left) * 64, y = (h - top) * 64;
+        FT_Outline_Translate(o, x, y);
+        ok = !FT_Outline_Get_Bitmap(lib, o, &b);
+        FT_Outline_Translate(o, -x, -y);
+    }
+    w98ttf_slopes = 0;
     return ok;
 }
 

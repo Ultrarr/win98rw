@@ -13,6 +13,7 @@ struct be {
     IDirect3D7 *d3d;
     IDirect3DDevice7 *dev;
     IDirectDrawSurface7 *front, *back, *zbuf;
+    IDirectDrawSurface7 *page;          /* the chain's back buffer when back is ours, in another 16-bit format */
     IDirectDrawClipper *clip;
     IDirectDrawSurface7 *rt, *rt_z;     /* the current target and the depth buffer we attached to it */
     struct be_params p;
@@ -255,13 +256,13 @@ static void free_surfaces(struct be *b)
     b->rt = b->rt_z = NULL;
     if (b->zbuf)
         IDirectDrawSurface7_Release(b->zbuf);
-    if (b->back && b->p.windowed)
+    if (b->back && (b->p.windowed || b->page))
         IDirectDrawSurface7_Release(b->back);
     if (b->front)
         IDirectDrawSurface7_Release(b->front);
     if (b->clip)
         IDirectDrawClipper_Release(b->clip);
-    b->zbuf = b->back = b->front = NULL;
+    b->zbuf = b->back = b->page = b->front = NULL;
     b->clip = NULL;
 }
 
@@ -322,6 +323,22 @@ static HRESULT open_surfaces(struct be *b, const struct be_params *p)
         if (FAILED(hr))
             return map_hr(hr);
         IDirectDrawSurface7_Release(b->back);   /* lives with the chain */
+        /* SetDisplayMode takes a depth, not a format, and a driver's mode
+         * list can name the other 16-bit format than its screen has
+         * (CIRRUSMM.DRV on the GD5429 lists 5-6-5 and shows 5-5-5). The
+         * application then draws into a buffer of its format, and Present
+         * converts it. */
+        memset(&d, 0, sizeof d);
+        d.dwSize = sizeof d;
+        IDirectDrawSurface7_GetSurfaceDesc(b->back, &d);
+        if (f->bpp == 16 && pf_to_fmt(&d.ddpfPixelFormat) != p->fmt) {
+            IDirectDrawSurface7 *own = mk_surf(b->dd, p->w, p->h, p->fmt,
+                                               DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY, 0, 1, &hr);
+            if (!own)
+                return map_hr(hr);
+            b->page = b->back;
+            b->back = own;
+        }
     }
     if (p->zfmt) {
         DDSURFACEDESC2 bd;
@@ -410,7 +427,7 @@ HRESULT be_coop(struct be *b)
     if (FAILED(IDirectDraw7_TestCooperativeLevel(b->dd)))
         return DC_DEVICELOST;
     if (IDirectDrawSurface7_IsLost(b->front) == DDERR_SURFACELOST ||
-        IDirectDrawSurface7_IsLost(b->back) == DDERR_SURFACELOST)
+        IDirectDrawSurface7_IsLost(b->page ? b->page : b->back) == DDERR_SURFACELOST)
         return DC_DEVICENOTRESET;
     return DC_OK;
 }
@@ -966,6 +983,41 @@ static HRESULT to_window(struct be *b, IDirectDrawSurface7 *s, const RECT *src, 
     return hr == DDERR_SURFACELOST ? DC_DEVICELOST : DC_OK;
 }
 
+/* b->back in the other 16-bit format into b->page, two pixels at a time */
+static HRESULT convert_page(struct be *b)
+{
+    BYTE *s, *d;
+    int sp, dp;
+    HRESULT hr = be_lock(b->page, NULL, 0, (void **)&d, &dp);
+    if (FAILED(hr))
+        return hr;
+    hr = be_lock(b->back, NULL, 1, (void **)&s, &sp);
+    if (FAILED(hr)) {
+        be_unlock(b->page);
+        return hr;
+    }
+    int to555 = b->p.fmt == FMT_R5G6B5;
+    for (DWORD y = 0; y < b->p.h; y++, s += sp, d += dp) {
+        const DWORD *from = (const DWORD *)s;
+        DWORD *to = (DWORD *)d, n = b->p.w / 2;
+        if (to555) {
+            for (; n; n--, from++)
+                *to++ = (*from >> 1 & 0x7FE07FE0) | (*from & 0x001F001F);
+        } else {                        /* green's low bit repeats its high one */
+            for (; n; n--, from++)
+                *to++ = (*from & 0x7FE07FE0) << 1 | (*from & 0x001F001F) | (*from >> 4 & 0x00200020);
+        }
+        if (b->p.w & 1) {
+            DWORD v = *(const WORD *)from;
+            *(WORD *)to = (WORD)(to555 ? (v >> 1 & 0x7FE0) | (v & 0x1F)
+                                       : (v & 0x7FE0) << 1 | (v & 0x1F) | (v >> 4 & 0x20));
+        }
+    }
+    be_unlock(b->back);
+    be_unlock(b->page);
+    return DC_OK;
+}
+
 HRESULT be_present(struct be *b, const RECT *src, const RECT *dst, HWND over)
 {
     if (!b->dev)
@@ -973,8 +1025,10 @@ HRESULT be_present(struct be *b, const RECT *src, const RECT *dst, HWND over)
     if (b->p.windowed)
         return to_window(b, b->back, src, dst, over);
     HRESULT hr;
+    if (b->page && FAILED(hr = convert_page(b)))
+        return hr;
     if (b->p.copy || src || dst)
-        hr = IDirectDrawSurface7_Blt(b->front, (RECT *)dst, b->back, (RECT *)src, DDBLT_WAIT, NULL);
+        hr = IDirectDrawSurface7_Blt(b->front, (RECT *)dst, b->page ? b->page : b->back, (RECT *)src, DDBLT_WAIT, NULL);
     else
         hr = IDirectDrawSurface7_Flip(b->front, NULL, DDFLIP_WAIT | (b->p.novsync ? DDFLIP_NOVSYNC : 0));
     if (hr == DDERR_SURFACELOST)

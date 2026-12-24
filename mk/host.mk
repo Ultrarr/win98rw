@@ -62,10 +62,12 @@ $(B)/host/banktest: tests/host/banktest.c w32/gdi32/bank.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
-# 32-bit like GDI32, for its assembly; no C library
+# 32-bit like GDI32, for its assembly, and like it without a frame pointer,
+# which the ELF compiler keeps by default: the loops need all seven
+# registers. No C library.
 $(B)/host/walktest: tests/host/walktest.c w32/gdi32/walk.h w32/gdi32/bankwin.h common/vendor/bankwin.h
 	@mkdir -p $(B)/host
-	$(CC) -m32 -march=i486 -O2 -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -static -nostdlib -Wl,--build-id=none -o $@ $<
+	$(CC) -m32 -march=i486 -O2 -fomit-frame-pointer -std=gnu11 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-pie -fno-asynchronous-unwind-tables -static -nostdlib -Wl,--build-id=none -o $@ $<
 
 $(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasound.c common/isasound.h
 	@mkdir -p $(B)/host

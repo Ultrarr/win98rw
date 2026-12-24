@@ -304,9 +304,9 @@ and the remaining differences are in [cleanroom/paths.md](../cleanroom/paths.md)
 
 ### Comparing raster fonts with Windows 98
 
-`build/FONTPRB.EXE` (`make images`) runs 2349 cases of raster fonts made
+`build/FONTPRB.EXE` (`make images`) runs 2598 cases of raster fonts made
 for it: sizes, widths, qualities, weights, styles, the calls that draw and
-measure text, and mapping modes. It logs a CRC and the answers of each.
+measure text, mapping modes, and [large text](../cleanroom/large-text.md). It logs a CRC and the answers of each.
 Without switches it also writes `C:\FONTPRB.LOG` (appended) and tries the
 system's own fonts with `/A`, for a run from the Windows 98 StartUp folder; `/T` logs to
 port E9h only, `/A` adds the pictures. The main run (test.img) and
@@ -319,7 +319,7 @@ and the remaining differences are in
 
 ### Comparing rotated text with Windows 98
 
-`build/ROTPRB.EXE` (`make images`) runs 1600 cases of text at an angle in a
+`build/ROTPRB.EXE` (`make images`) runs 1743 cases of text at an angle in a
 TrueType font made for it, with every style, alignment, background, mapping
 mode and colour depth, and logs a CRC and the answers of each. Without
 switches it also writes `C:\ROTPRB.LOG` (appended), for a run from the

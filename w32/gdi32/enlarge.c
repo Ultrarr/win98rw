@@ -8,6 +8,8 @@
  * and drawn as any other. The characters are made when they are first
  * drawn; those of the faces used longest ago go when they take too much
  * memory. The advances are there from the start: measuring makes nothing.
+ * Characters of more than 255 pixels are not kept: big_rows repeats the
+ * pixels of the part that is drawn.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
@@ -53,7 +55,7 @@ const struct face *big_face(const struct face *base, int sx, int sy, int bold, i
     for (struct big *b = bigs; b; b = b->next)
         if (b->base == base && b->sx == sx && b->sy == sy && b->bold == bold && b->italic == italic)
             return &b->f;
-    struct big *b = face_glyphs(base) ? mem_alloc(sizeof *b) : NULL;
+    struct big *b = mem_alloc(sizeof *b);
     if (!b)
         return base;
     b->base = base;
@@ -81,9 +83,19 @@ const struct face *big_face(const struct face *base, int sx, int sy, int bold, i
         f->over = (f->h - 1) / 2;
     }
     f->hang = f->over + bold;
+    f->large = f->h > 255 || !face_glyphs(base);
+    for (int c = 0; c < 256 && !f->large; c++)
+        f->large = big_adv(f, (u8)c) + f->over > 255;
     b->next = bigs;
     bigs = b;
     return f;
+}
+
+/* the advance of c in such a face */
+int big_adv(const struct face *f, u8 c)
+{
+    const u8 *g;
+    return glyph(f->big->base, c, &g) * f->big->sx + f->big->bold;
 }
 
 /* face_glyphs of such a face: all but the bits of the characters */
@@ -95,7 +107,7 @@ const struct gtab *big_table(const struct face *f)
     if (!t)
         return NULL;
     for (int c = 0; c < 256; c++) {
-        int adv = imin(255 - f->over, from->adv[c] * b->sx + b->bold);
+        int adv = from->adv[c] * b->sx + b->bold;
         t->adv[c] = (u8)adv;
         t->w[c] = (u8)(adv + f->over);
     }
@@ -176,6 +188,25 @@ void big_prep(const struct face *f, const u8 *s, int n)
         if (!old)
             break;
         flush(old);
+    }
+}
+
+/* Of the bitmap of c, in rows of bytes, the n rows from y on: pitch bytes
+ * of each from column x on, or'ed into to */
+void big_rows(const struct face *f, u8 c, int x, int y, int n, int pitch, u8 *to)
+{
+    const struct big *b = f->big;
+    const u8 *g;
+    int w0 = glyph(b->base, c, &g), h0 = b->base->h;
+    for (int end = y + n; g && y < end; y++, to += pitch) {
+        int left = (b->italic ? f->over - y / 2 : 0) - x;
+        for (int k = 0; k < w0; k++) {
+            if (!(g[(k >> 3) * h0 + y / b->sy] & (0x80 >> (k & 7))))
+                continue;
+            int to_x = imin(left + (k + 1) * b->sx + b->bold, pitch * 8);
+            for (int X = imax(left + k * b->sx, 0); X < to_x; X++)
+                to[X >> 3] |= (u8)(0x80 >> (X & 7));
+        }
     }
 }
 

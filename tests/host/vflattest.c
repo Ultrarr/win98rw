@@ -9,7 +9,7 @@ typedef uint16_t u16;
 typedef uint8_t u8;
 
 #define PAGE 0x5000u                    /* stands in while a DOS program has the screen */
-static u32 base, tables[2][1024], tlb[256], pages, no_tables;
+static u32 base, tables[2][1024], tlb[512], pages, no_tables;
 static long faults;
 static u8 index_reg, gr[256];
 
@@ -162,9 +162,11 @@ int main(void)
 {
     /* A DPMI mapping starts on a page, not necessarily on a bank. */
     static const u32 bases[] = { 0xb8266000u, 0xb83f3000u };
-    for (int round = 0; round < 4; round++) {
-        pages = round & 1 ? 256 : 253;
-        base = bases[round >> 1];
+    /* 512: 2 MiB, which needs steps of 16 KiB whatever the driver chose */
+    static const u32 sizes[] = { 253, 256, 509, 512 };
+    for (int round = 0; round < 8; round++) {
+        pages = sizes[round & 3];
+        base = bases[round >> 2];
         memset(&vflat, 0, sizeof vflat);
         no_tables = 1;
         assert(!vflat_begin(base, pages) && !vflat.base);

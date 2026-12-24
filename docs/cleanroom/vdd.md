@@ -811,12 +811,14 @@ It proceeds to VDD functions 80h, 83h, 87h and 82h once this succeeds.
 
 Success clears carry. Other calls, invalid sizes and allocation failures
 return carry set and zero EAX (our choice). Limit this implementation to
-the system DPMI client, a GD5429 and up to 1 MiB of reported VRAM.
+the system DPMI client, a GD5429 and the reported VRAM, 2 MiB at most.
+With 2 MiB the driver asks for AX=200h pages.
 Our choice is a shared DPMI range with an LDT selector so W16HOST can
 query its base through INT 31h 0006h. The kernel selects banks itself
 and ignores the supplied bank routine at ES:DI. GR0B bit 0 splits A0000h
 into two 32 KiB windows. GR09 and GR0A position them in steps of 4 KiB
-or 16 KiB (GR0B bit 5). Keep two banks resident, evict in rotation,
+or 16 KiB (GR0B bit 5). They have 8 bits, so steps of 4 KiB reach 1 MiB: a
+larger range sets bit 5 at each fault. Keep two banks resident, evict in rotation,
 and invalidate both on VDD_PRE_MODE_CHANGE. A selector alone does not
 reserve physical RAM. Release the range when the system client ends.
 
@@ -845,15 +847,15 @@ the fault is the cost of the line. Our choices:
 #### Windows that GDI32 moves
 
 A fault costs about 15 µs on a DX4-75, the two port writes that move both windows 0.7. So GDI32
-draws solid lines taller than a bank, in all raster operations, through A0000h itself
-([bankwin.h](../../w32/gdi32/bankwin.h), [walk.h](../../w32/gdi32/walk.h)). This is our choice:
+draws lines one pixel wide that are taller than a bank, in all raster operations and dash styles, through A0000h itself
+([bankwin.h](../../w32/gdi32/bankwin.h), solid ones [walk.h](../../w32/gdi32/walk.h), dashed and clipped ones `thin` in [pen.c](../../w32/gdi32/pen.c)). This is our choice:
 
 - The kernel says in its hint page (vendor API 31Ch, KERNEL32's `W98RW_BankWindows`,
   [the structure](../../common/vendor/bankwin.h)) where VFlatD's range is, what GR0B holds and what each window shows.
   The base is 0 until the first fault after the mapping, a mode change or a full-screen DOS program: then GDI32
   writes to the linear range, whose fault sets the windows up.
 - GDI32 can write the ports, as the system client runs with IOPL 3. It puts both windows side by side and moves them in
-  steps of 4 KiB (GR0B bit 5 clear), draws the rows that they show, and goes on.
+  steps of 4 KiB (GR0B bit 5 clear; 16 KiB and bit 5 set when VFlatD's range is larger than 1 MiB), draws the rows that they show, and goes on.
 - At the end GR09, GR0A, GR0B and the index register are as they were, so VFlatD's pages are right again. Nobody uses them in between:
   the timer switches no threads inside GDI32.
 - Only an interrupt can take the chip away, for a full-screen DOS program. Each part of a line is drawn with

@@ -4861,7 +4861,51 @@ Same machine as [above](#raster-operations-with-a-brush-and-getdibits), one kern
   Other operations are within 3% of main, and their gaps within 2 ms. One of ten runs of the change had `path-wide` at 780 ms instead of 524; it did not come back.
 - **Still behind SE:** small pictures into DIB sections (16×16: 0.11 to 0.14 ms, SE 0.08 to 0.09) and on 24-bit screens, raster operations at 32 bits, where
   GDI32 keeps the fourth byte 0. QEMU counts instructions, not the time of memory: a real 486 was not measured.
+  [Since then](#small-pictures-and-raster-operations-of-8-bit-pictures) both are faster than on SE.
 - **Cost.** GDI32.DLL grew by 2.5 KiB.
+
+### Small pictures and raster operations of 8-bit pictures
+
+What the section above and the [stretches](testing/gd5429.md#stretches-with-code-made-for-the-row) left slower than Windows 98 SE: 8-bit pictures of 16×16
+and raster operations at 32 bits. Same machine and probes, 24 December 2026, main `fe9027b` and the change, [all numbers](bench/small-pictures.json).
+Microseconds for one call, a noisy picture.
+
+| 16×16 | 16 bits, main | Now | SE | 24 bits, main | Now | SE | 32 bits, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `BitBlt` onto the screen | 119 | 69 | 255 | 140 | 81 | 105 | 109 | 61 | 98 |
+| `BitBlt` into a DIB section | 115 | 66 | 85 | 135 | 77 | 93 | 105 | 57 | 82 |
+| `SRCAND` into it | 238 | 66 | 105 | 297 | 76 | 124 | 247 | 58 | 111 |
+| `PSDPxax` into it, brush of one colour | 329 | 103 | 120 | 394 | 96 | 147 | 318 | 99 | 135 |
+| The same, 8×8 pattern | 632 | 255 | 146 | 712 | 335 | 182 | 639 | 220 | 166 |
+| `StretchBlt` to 32×32, equal depths | 142 | 120 | 148 | 151 | 130 | 1090 | 163 | 124 | 152 |
+
+At 8 bits that stretch takes 114 µs (main 136, SE 126). Milliseconds for 600×400 on the screen:
+
+| 600×400 | 16 bits, main | Now | SE | 24 bits, main | Now | SE | 32 bits, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `SRCAND` | 40 | 28 | 41 | 54 | 35 | 57 | 69 | 28 | 49 |
+| `SRCINVERT` | 40 | 28 | 41 | 55 | 35 | 50 | 68 | 45 | 52 |
+| `SRCPAINT` | 40 | 28 | 41 | 54 | 35 | 50 | 67 | 45 | 48 |
+| `PSDPxax` | 54 | 47 | 49 | 73 | 51 | 67 | 84 | 54 | 64 |
+| `NOTSRCCOPY` | 49 | 33 | 38 | 67 | 47 | 45 | 67 | 37 | 41 |
+
+- **What the call cost.** Of a 16×16 `BitBlt` two thirds went before the first pixel. `blit_small` in [blit.inc](../w32/gdi32/draw/blit.inc) draws a picture
+  of less than 64×64 without them. A colour table has a number that changes with it (`surf_colors`), so that the kept map of its colours
+  is found without a look at 256 colours.
+- **AND, XOR and OR** look a pixel up and combine it in one go, as copies do, instead of a buffer in between.
+- **All other operations** have code made for them ([mixcode.inc](../w32/gdi32/draw/mixcode.inc)) after 512 pixels: the brush lies in the instructions, and what
+  a constant makes needless is left out. i486 instructions, no MMX. Shorter work goes through loops with fewer instructions than before.
+  What was worked out for a hatch or a one-bit pattern is kept for the next call.
+- **Stretches** by two run each pair of rows without working out where it lies, and at 32 bits a row that comes two or three times is drawn as often instead of copied.
+- **Pixels** are main's. 100,000 random calls with all 256 operations, all kinds of brushes, sources of 1 to 32 bits and colours that change between
+  the calls (`OUT8 DEPTH r`), 33,000 others, random stretches at all depths, MIXPRB, WIDEPRB, DRAWSUM and PAINTTEST; the first also with the Pentium MMX and Pentium II builds.
+  GUITEST check 292 compares small pictures with bits it works out itself.
+- **Others wait no longer.** GDIGAP, three runs each: gaps of 10 to 23 ms in both, except the known longer ones through regions and paths. Its operations take as long as on main within 3%;
+  the only stretch of 8 bits, drawn once, takes 13 to 16 ms (12 to 13), the code's first load. Repeated it is 1% faster.
+- **Still behind SE:** 16×16 with a pattern brush, up to twice SE's time (main four times), where each of the 8 rows has its own constants. `NOTSRCCOPY` onto a 24-bit
+  screen takes 5% longer. Reductions at equal depths, up to 3%. QEMU counts instructions, not the time of memory: a real 486 was not measured.
+- **Compatibility.** `test-gdi32`, `test-user32`, `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. Not run: a display driver of Windows 98, a physical 486.
+- **Cost.** GDI32.DLL grew by 18.5 KiB, 8 KiB of it room for the code.
 
 ### Lines of an EDIT control
 

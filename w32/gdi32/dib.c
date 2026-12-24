@@ -29,6 +29,14 @@ static u8 *section_bits(u32 len, int *owned)
     return VirtualAlloc(NULL, len, MEM_COMMIT | SHARED_ARENA, PAGE_READWRITE);
 }
 
+void surf_colors(struct surf *s)
+{
+    static u32 last;
+    if (!++last)
+        last++;
+    s->table = last;
+}
+
 /* fill: what its bits are at first */
 enum { BITS_CLEAR, BITS_RAW, BITS_SECTION };
 static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npal, int fill)
@@ -64,6 +72,7 @@ static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npa
             s->npal = 256;
             s->pal_is_screen = 1;
         }
+        surf_colors(s);
     }
     return s;
 }
@@ -258,7 +267,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
     s->is_dib = 1;
     s->plain = t.plain;
     s->pal_is_screen = 0;
-    if (t.bpp <= 8) { s->npal = t.npal; memcpy(s->pal, t.pal, sizeof t.pal); }
+    if (t.bpp <= 8) { s->npal = t.npal; memcpy(s->pal, t.pal, sizeof t.pal); surf_colors(s); }
     s->rmask = t.rmask; s->gmask = t.gmask; s->bmask = t.bmask;
     s->bih = bmi->bmiHeader;
     s->bih.biSizeImage = (DWORD)(s->pitch * s->h);
@@ -300,6 +309,7 @@ EXPORT UINT WINAPI SetDIBColorTable(HDC h, UINT first, UINT n, const RGBQUAD *c)
     UINT k = 0;
     for (; k < n && first + k < (UINT)d->s->npal; k++)
         d->s->pal[first + k] = c[k];
+    surf_colors(d->s);
     own_forget();
     return k;
 }
@@ -392,16 +402,32 @@ again:;
  * program's icon has its 32x32 and 16x16 images, each with a palette of its
  * own, and both come again at its next start; a long picture comes in
  * bands (256 nearest-colour searches each time otherwise). A thread that
- * finds the tables in use by another makes its own. */
+ * finds the tables in use by another makes its own. A table that had the
+ * same colours the last time is known by its number: to compare 256 colours
+ * takes as long as to draw a picture of 16x16. */
 struct pal_entry {
     int ok, sbpp, npal, dbpp, dnpal;    /* dnpal: -1 the screen's colours */
     u32 gen, gmask;
+    u32 table, dtable;                  /* surf.table of the last two that had these colours, 0: not known */
     RGBQUAD pal[256], dpal[256];
     u32 map[256];
 };
 static struct { volatile LONG busy; int next; struct pal_entry e[2]; } pal_cache;
 
-void pal_map(struct surf *dst, struct surf *src, u32 *map)
+/* s, whose colours are the n of pal, has those of a kept table */
+static int same_colors(u32 *table, const RGBQUAD *kept, const struct surf *s, const RGBQUAD *pal, int n)
+{
+    u32 number = pal == s->pal ? s->table : 0;
+    if (number && number == *table)
+        return 1;
+    if (memcmp(kept, pal, (unsigned)n * 4))
+        return 0;
+    if (number)
+        *table = number;
+    return 1;
+}
+
+const u32 *pal_table(struct surf *dst, struct surf *src, u32 *room)
 {
     int n = 1 << src->bpp, npal = src->pal_is_screen ? n : src->npal;
     const RGBQUAD *pal = src->pal_is_screen ? screen_pal : src->pal;
@@ -409,14 +435,14 @@ void pal_map(struct surf *dst, struct surf *src, u32 *map)
     struct pal_entry *e = NULL;
     if (npal > 256 || __sync_lock_test_and_set(&pal_cache.busy, 1)) {
         for (int i = 0; i < n; i++)
-            map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
-        return;
+            room[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
+        return room;
     }
     for (int k = 0; k < 2 && !e; k++) {
         struct pal_entry *c = &pal_cache.e[k];
         if (c->ok && c->sbpp == src->bpp && c->npal == npal && c->dbpp == dst->bpp && c->dnpal == dnpal &&
-            c->gmask == dst->gmask && c->gen == screen_pal_gen && !memcmp(c->pal, pal, (unsigned)npal * 4) &&
-            (dnpal < 0 || !memcmp(c->dpal, dst->pal, (unsigned)dnpal * 4)))
+            c->gmask == dst->gmask && c->gen == screen_pal_gen && same_colors(&c->table, c->pal, src, pal, npal) &&
+            (dnpal < 0 || same_colors(&c->dtable, c->dpal, dst, dst->pal, dnpal)))
             e = c;
     }
     if (!e) {
@@ -431,12 +457,20 @@ void pal_map(struct surf *dst, struct surf *src, u32 *map)
         e->dnpal = dnpal;
         e->gmask = dst->gmask;
         e->gen = screen_pal_gen;
+        e->table = e->dtable = 0;
         memcpy(e->pal, pal, (unsigned)npal * 4);
         if (dnpal > 0)
             memcpy(e->dpal, dst->pal, (unsigned)dnpal * 4);
     }
-    memcpy(map, e->map, (unsigned)n * 4);
     __sync_lock_release(&pal_cache.busy);
+    return e->map;
+}
+
+void pal_map(struct surf *dst, struct surf *src, u32 *map)
+{
+    const u32 *t = pal_table(dst, src, map);
+    if (t != map)
+        memcpy(map, t, (4u << src->bpp));
 }
 
 /* n rows of src from y on into dst (row 0 is dst's row dy0), converted to
