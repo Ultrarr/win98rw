@@ -13,7 +13,7 @@
 #include "kfs.h"
 
 #define XMS_HANDLES 32
-#define RESERVE_KB 512      /* kept back for the kernel's own needs */
+#define XMS_RESERVE_KB 512  /* kept back for the kernel's own needs */
 
 struct emb { u32 phys, kb; u8 used, locks; };
 static struct emb embs[XMS_HANDLES];
@@ -40,15 +40,16 @@ u8 *xms_hma_ptr(uptr a)
     return (u8 *)P2V(hma_frames[(a - 0x100000) >> 12]) + (a & 0xFFF);
 }
 
-static u32 free_kb(void)
+/* what programs may still get, for EMS too */
+u32 xms_free_kb(void)
 {
     u32 kb = mm_free_frames() * 4;
-    return kb > RESERVE_KB ? kb - RESERVE_KB : 0;
+    return kb > XMS_RESERVE_KB ? kb - XMS_RESERVE_KB : 0;
 }
 
 static u32 largest_kb(void)
 {
-    u32 kb = mm_largest_free_run() * 4, f = free_kb();
+    u32 kb = mm_largest_free_run() * 4, f = xms_free_kb();
     return kb < f ? kb : f;
 }
 
@@ -126,7 +127,7 @@ static int alloc(struct regs *r, u32 kb)
         if (embs[i].used)
             continue;
         u32 phys = 0;
-        if (kb && (kb > free_kb() || !(phys = frame_alloc_xms((kb + 3) / 4)))) {
+        if (kb && (kb > xms_free_kb() || !(phys = frame_alloc_xms((kb + 3) / 4)))) {
             fail(r, 0xA0);
             return 0;
         }
@@ -160,7 +161,7 @@ static int resize(struct regs *r, struct emb *e, u32 kb)
     }
     /* the old run is held until the copy is done: the new one must fit
      * beside it, and leave the kernel its reserve as a new block does */
-    u32 phys = want && want * 4 <= free_kb() ? frame_alloc_xms(want) : 0;
+    u32 phys = want && want * 4 <= xms_free_kb() ? frame_alloc_xms(want) : 0;
     if (want && !phys) {
         fail(r, 0xA0);
         return 0;
@@ -249,11 +250,11 @@ static void xms_entry(struct regs *r)
         break;
     case 0x08:                      /* query free memory, KiB */
         SET16(r->eax, capped(largest_kb(), 0) > 0xFFFF ? 0xFFFF : capped(largest_kb(), 0));
-        SET16(r->edx, capped(free_kb(), 0) > 0xFFFF ? 0xFFFF : capped(free_kb(), 0));
+        SET16(r->edx, capped(xms_free_kb(), 0) > 0xFFFF ? 0xFFFF : capped(xms_free_kb(), 0));
         break;
     case 0x88:
         r->eax = capped(largest_kb(), 1);
-        r->edx = capped(free_kb(), 1);
+        r->edx = capped(xms_free_kb(), 1);
         r->ecx = mm_top_frame() * 4096 - 1;
         break;
     case 0x09:                      /* allocate DX KiB */
@@ -345,5 +346,5 @@ void xms_init(void)
     old2f_seg = peek16(0x2F * 4 + 2);
     poke16(0x2F * 4, o);
     poke16(0x2F * 4 + 2, s);
-    kprintf("xms: XMS 3.0 at %x:%x, %u KiB free, HMA ready\n", xms_seg, xms_off, free_kb());
+    kprintf("xms: XMS 3.0 at %x:%x, %u KiB free, HMA ready\n", xms_seg, xms_off, xms_free_kb());
 }

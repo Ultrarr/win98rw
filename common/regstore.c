@@ -32,12 +32,15 @@ static unsigned char *slurp(const char *path, uint32_t *n)
     return b;
 }
 
-static void path_of(char *out, size_t cap, const char *windir, const char *name)
+#define PATH 300
+static const char *const hive_name[2] = { "SYSTEM", "USER" };
+
+/* windir + hive h's name + ext */
+static void path_of(char *out, const char *windir, int h, const char *ext)
 {
-    snprintf(out, cap, "%s%s", windir, name);
+    snprintf(out, PATH, "%s%s%s", windir, hive_name[h], ext);
 }
 
-static const char *const hive_name[2] = { "SYSTEM", "USER" };
 static const uint32_t hive_root[2] = { HKEY_LOCAL_MACHINE, HKEY_USERS };
 
 /* ------------------------------------------------- the live registry */
@@ -142,7 +145,7 @@ static int live_save(void) { return -1; }
 
 int regstore_load(const char *windir)
 {
-    char p[300];
+    char p[PATH];
     uint32_t n;
     int found = 0, bad = 0;
     reg_clear();
@@ -153,7 +156,7 @@ int regstore_load(const char *windir)
     reg_clear();
     reg_root();
     /* SYSTEM.REG first: an import, the hives' values win */
-    path_of(p, sizeof p, windir, "SYSTEM.REG");
+    path_of(p, windir, 0, ".REG");
     unsigned char *t = slurp(p, &n);
     if (t) {
         found = 1;
@@ -162,9 +165,7 @@ int regstore_load(const char *windir)
         free(t);
     }
     for (int h = 0; h < 2; h++) {
-        char name[16];
-        snprintf(name, sizeof name, "%s.DAT", hive_name[h]);
-        path_of(p, sizeof p, windir, name);
+        path_of(p, windir, h, ".DAT");
         if (!(t = slurp(p, &n)))
             continue;
         found = 1;
@@ -178,7 +179,7 @@ int regstore_load(const char *windir)
 /* writes name.$$$, keeps the old name.DAT as name.DA0, renames */
 static int save_hive(const char *windir, int h)
 {
-    char tmp[300], dat[300], old[300], name[16];
+    char tmp[PATH], dat[PATH], old[PATH];
     const struct rkey *k = reg_predef(hive_root[h]);
     uint32_t n = creg_save(k, NULL, 0);
     unsigned char *b = n ? malloc(n) : NULL;
@@ -186,12 +187,9 @@ static int save_hive(const char *windir, int h)
         free(b);
         return -1;
     }
-    snprintf(name, sizeof name, "%s.$$$", hive_name[h]);
-    path_of(tmp, sizeof tmp, windir, name);
-    snprintf(name, sizeof name, "%s.DAT", hive_name[h]);
-    path_of(dat, sizeof dat, windir, name);
-    snprintf(name, sizeof name, "%s.DA0", hive_name[h]);
-    path_of(old, sizeof old, windir, name);
+    path_of(tmp, windir, h, ".$$$");
+    path_of(dat, windir, h, ".DAT");
+    path_of(old, windir, h, ".DA0");
     FILE *f = fopen(tmp, "wb");
     int ok = f && fwrite(b, 1, n, f) == n;
     if (f && fclose(f))
@@ -213,8 +211,8 @@ int regstore_save(const char *windir)
         return live_save();
     if (save_hive(windir, 0) || save_hive(windir, 1))
         return -1;
-    char p[300];
-    path_of(p, sizeof p, windir, "SYSTEM.REG");
+    char p[PATH];
+    path_of(p, windir, 0, ".REG");
     remove(p);                      /* imported into the hives */
     return 0;
 }

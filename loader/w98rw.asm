@@ -155,46 +155,21 @@ start:
         jnz     cpu_is_386
 .no386:
         mov     si, msg_need386
-        call    print
         mov     al, 1
-        jmp     finish
+        jmp     fail
 
 cpu_is_386:
         ; ---- 386 vs 486: can we toggle EFLAGS.AC (bit 18)? ----
-        ; Interrupts are off while the bit is changed: a BIOS handler that
-        ; switches modes (SeaBIOS with a USB disk) may return with AC clear.
-        pushfd
-        pop     eax
-        mov     ecx, eax
-        xor     eax, 1 << 18
-        and     eax, ~(1 << 9)          ; IF, back with the old flags
-        push    eax
-        popfd
-        pushfd
-        pop     eax
-        push    ecx
-        popfd
-        xor     eax, ecx
-        test    eax, 1 << 18
+        mov     edx, 1 << 18
+        call    flag_toggles
         jnz     .is486
         mov     si, msg_cpu386
         call    print
         jmp     cpu_old                 ; every build needs at least a 486
 .is486:
         ; ---- CPUID available if EFLAGS.ID (bit 21) toggles ----
-        pushfd
-        pop     eax
-        mov     ecx, eax
-        xor     eax, 1 << 21
-        and     eax, ~(1 << 9)          ; IF, back with the old flags
-        push    eax
-        popfd
-        pushfd
-        pop     eax
-        push    ecx
-        popfd
-        xor     eax, ecx
-        test    eax, 1 << 21
+        mov     edx, 1 << 21
+        call    flag_toggles
         jnz     .cpuid
         mov     si, msg_cpu486
         call    print
@@ -245,9 +220,8 @@ cpu_done:
 %endif
 cpu_old:
         mov     si, msg_oldcpu
-        call    print
         mov     al, 9
-        jmp     finish
+        jmp     fail
 cpu_ok:
 
         ; ---- refuse to run under a V86 monitor ----
@@ -262,9 +236,8 @@ cpu_ok:
         int     21h
 .monitor:
         mov     si, msg_v86
-        call    print
         mov     al, 2
-        jmp     finish
+        jmp     fail
 .realmode:
 
         ; ---- extended memory size ----
@@ -309,9 +282,8 @@ cpu_ok:
         call    a20_enable
         jnz     .a20on
         mov     si, msg_a20fail
-        call    print
         mov     al, 3
-        jmp     finish
+        jmp     fail
 .a20on:
         mov     si, msg_a20
         call    print
@@ -324,9 +296,8 @@ cpu_ok:
         cmp     al, 80h
         jne     .noxms
         mov     si, msg_xms
-        call    print
         mov     al, 5
-        jmp     finish
+        jmp     fail
 .noxms:
 
         ; ---- build the kernel file name from our own path ----
@@ -340,16 +311,14 @@ cpu_ok:
         call    load_file
         jnc     .opened
         mov     si, msg_nokernel
-        call    print
         mov     al, 6
-        jmp     finish
+        jmp     fail
 .opened:
         test    eax, eax
         jnz     .loaded
         mov     si, msg_kreaderr
-        call    print
         mov     al, 6
-        jmp     finish
+        jmp     fail
 .loaded:
         mov     [kloaded], eax
         mov     si, msg_kloaded
@@ -365,15 +334,12 @@ cpu_ok:
         cmp     eax, [first8]
         jae     .kend
         mov     eax, [first8]
-.kend:  add     eax, 0FFFh
-        and     eax, ~0FFFh
-        mov     [next_phys], eax
+.kend:  call    set_next
         cmp     byte [vxd_over], 0
         je      .vxds
         mov     si, msg_vxdmany
-        call    print
         mov     al, 8
-        jmp     finish
+        jmp     fail
 .vxds:  xor     bx, bx
 .vxd:   cmp     bl, [nvxd]
         jae     .vxddone
@@ -393,9 +359,7 @@ cpu_ok:
         jc      .vxdfail
         mov     [di + 4], eax           ; size
         add     eax, [next_phys]
-        add     eax, 0FFFh
-        and     eax, ~0FFFh
-        mov     [next_phys], eax
+        call    set_next
         mov     bx, si                  ; base name, at most 12 characters
 .base:  lodsb
         test    al, al
@@ -432,9 +396,8 @@ cpu_ok:
         mov     si, dx
         call    print
         mov     si, msg_crlf
-        call    print
         mov     al, 8
-        jmp     finish
+        jmp     fail
 .vxddone:
         ; ---- registry hives next to W98RW.SYS, when there are any ----
         mov     si, regname_sys
@@ -487,7 +450,6 @@ cpu_ok:
         mov     word [bi_stub_len], V86_STUBS_LEN
         mov     ax, cs
         mov     [bi_stub_seg], ax
-        mov     ax, cs
         mov     [bi_gv86_seg], ax
         mov     [bi_kpath_seg], ax
         mov     [bi_xlat_seg], ax
@@ -523,9 +485,8 @@ cpu_ok:
         call    a20_enable
         jnz     .a20pm
         mov     si, msg_a20fail
-        call    print
         mov     al, 3
-        jmp     finish
+        jmp     fail
 .a20pm:
         mov     si, msg_jump
         call    print
@@ -897,11 +858,7 @@ kernel_path:
         mov     di, kpath
         push    ds
         pop     es
-.dc:    lodsb
-        stosb
-        test    al, al
-        jnz     .dc
-        ret
+        jmp     copy_path
 .haveenv:
         push    ds
         mov     es, [2Ch]               ; environment segment
@@ -920,8 +877,19 @@ kernel_path:
         pop     es                      ; ES = our segment
         push    es
         mov     di, kpath
-        mov     bx, di                  ; position after last separator
-.cp:    lodsb
+        call    copy_path
+        pop     ds                      ; DS = our segment
+        cmp     bx, kpath               ; no path in the environment
+        je      .default
+        mov     di, bx
+        mov     si, kname
+        jmp     copy_path
+
+; Copies the string at DS:SI to ES:DI. BX = where its last part begins
+; there, after the last separator.
+copy_path:
+        mov     bx, di
+.next:  lodsb
         stosb
         cmp     al, '\'
         je      .sep
@@ -929,16 +897,14 @@ kernel_path:
         jne     .nsep
 .sep:   mov     bx, di
 .nsep:  test    al, al
-        jnz     .cp
-        pop     ds                      ; DS = our segment
-        cmp     bx, kpath               ; no path in the environment
-        je      .default
-        mov     di, bx
-        mov     si, kname
-.cn:    lodsb
-        stosb
-        test    al, al
-        jnz     .cn
+        jnz     .next
+        ret
+
+; EAX = the end of what was loaded: the next file goes to the page after it.
+set_next:
+        add     eax, 0FFFh
+        and     eax, ~0FFFh
+        mov     [next_phys], eax
         ret
 
 ; SI = file name, DI = its bi_reg_phys slot (the size goes 8 bytes on).
@@ -949,22 +915,10 @@ load_hive:
         push    si
         mov     si, kpath               ; rpath = kernel directory + name
         mov     di, rpath
-        mov     bx, di
-.cp:    lodsb
-        stosb
-        cmp     al, '\'
-        je      .sep
-        cmp     al, ':'
-        jne     .nsep
-.sep:   mov     bx, di
-.nsep:  test    al, al
-        jnz     .cp
+        call    copy_path
         pop     si
         mov     di, bx
-.cn:    lodsb
-        stosb
-        test    al, al
-        jnz     .cn
+        call    copy_path
         pop     di
         mov     eax, [next_phys]
         mov     [di], eax
@@ -975,9 +929,7 @@ load_hive:
         jc      .none
         mov     [di + 8], eax           ; size
         add     eax, [next_phys]
-        add     eax, 0FFFh
-        and     eax, ~0FFFh
-        mov     [next_phys], eax
+        call    set_next
         mov     si, msg_reg
         call    print
         mov     si, rpath
@@ -1044,18 +996,20 @@ load_file:
         add     [lsize], eax
         cmp     word [chunk], 8000h
         je      .rd
-.eof:   mov     bx, [fhandle]
+.eof:   clc
+        jmp     .close
+.err:   stc
+.close: pushf
+        mov     bx, [fhandle]
         mov     ah, 3Eh
         int     21h
         mov     eax, [lsize]
-        clc
-        ret
-.err:   mov     bx, [fhandle]
-        mov     ah, 3Eh
-        int     21h
-        stc
+        popf
 .ret:   ret
 
+; SI = why it cannot go on, AL = exit code
+fail:
+        call    print
 finish:
         cmp     byte [testmode], 0
         je      .dos
@@ -1066,6 +1020,25 @@ finish:
         mov     word [2Ch], 0
 .exit:  mov     ah, 4Ch
         int     21h
+
+; EDX = an EFLAGS bit (386 and later). ZF clear (NZ) if it can be changed.
+; Interrupts are off meanwhile: a BIOS handler that switches modes (SeaBIOS
+; with a USB disk) may return with AC clear.
+flag_toggles:
+        pushfd
+        pop     eax
+        mov     ecx, eax
+        xor     eax, edx
+        and     eax, ~(1 << 9)          ; IF, back with the old flags
+        push    eax
+        popfd
+        pushfd
+        pop     eax
+        push    ecx
+        popfd
+        xor     eax, ecx
+        test    eax, edx
+        ret
 
 ; Enables A20 if it is off: the BIOS (INT 15h/2401h), port 92h, then the
 ; keyboard controller. ZF clear (NZ) if A20 is on afterwards.

@@ -35,7 +35,7 @@ void *heap_alloc(u32 n, int zero)
         n = 1;
     u32 c = class_of(n);
     if (c >= NCLASS) {
-        u32 pages = (n + HDR + 4095) / 4096;
+        u32 pages = PAGES(n + HDR);
         u32 phys = frame_alloc_contig(pages);
         if (!phys)
             return 0;

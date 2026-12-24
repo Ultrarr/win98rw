@@ -23,6 +23,9 @@ struct sregs {
 
 struct cregs { u32 eax, ebx, ecx, edx, esi, edi, ebp; };
 
+/* A VxD's callbacks in a table of max. 0: no room; not in it. */
+int vmm_list_add(u32 *list, u32 *n, u32 max, u32 proc);
+int vmm_list_del(u32 *list, u32 *n, u32 proc);
 #define SETF(f, bit, on) ((f)->eflags = (on) ? (f)->eflags | (bit) : (f)->eflags & ~(u32)(bit))
 #define EFL_ZF 0x40u
 
@@ -41,6 +44,7 @@ struct builtin_svc { u32 n; void (*h)(struct sregs *); };
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns);
 #define VMM_BUILTIN(d, tab, svcs) vmm_builtin(d, tab, NELEM(tab), svcs, NELEM(svcs))
 void svc_version_4(struct sregs *f);        /* Get_Version: 4.00, our choice where a device's own is not known */
+void svc_ok(struct sregs *f);               /* a service with nothing to do: CF clear */
 void vmm_wait_irq(void);                    /* sleep until an interrupt came and its events ran; keeps IF */
 
 /* System_Control message to one device; EAX it returned in *eax. */

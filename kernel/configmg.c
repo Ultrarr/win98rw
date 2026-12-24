@@ -1736,7 +1736,7 @@ void configmg_pm_api(struct regs *r)
     }
     if (vmm_trace)
         kprintf("configmg: PM API %x -> %x\n", fn, res);
-    r->eax = (r->eax & 0xFFFF0000u) | (res & 0xFFFF);
+    SET16(r->eax, res);
     if ((fn == 0x07 || fn == 0x3D) && res == CR_BUFFER_SMALL)
         r->eflags |= EFL_CF;
     else

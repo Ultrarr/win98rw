@@ -23,7 +23,7 @@ void v86_reflect(struct regs *r, u8 vec)
     poke16(st + (u16)(sp + 4), (u16)r->eflags);
     poke16(st + (u16)(sp + 2), (u16)r->cs);
     poke16(st + sp, (u16)r->eip);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    SET16(r->esp, sp);
     r->eflags &= ~(EFL_IF | EFL_TF | EFL_AC);
     r->eip = peek16(vec * 4u);
     r->cs = peek16(vec * 4u + 2);
@@ -46,6 +46,18 @@ static void block_move(struct regs *r)
     r->eip = (u16)(r->eip + 2);
 }
 
+/* the program of the running VM ends (INT 21h 4Ch, INT 20h) */
+static void program_end(void)
+{
+    u16 psp = vm_psp();
+    vmouse_exit(vm_cur, psp);
+    vm_vcpi_end(psp);                   /* it may have ended for want of VCPI */
+    vm_prog_end(psp);
+    lfn_exit(psp);
+    kfs_prog_end(psp);
+    sndarb_exit(vm_cur, psp);
+}
+
 /* #GP from V86 mode. Returns 1 if handled. */
 int v86_trap(struct regs *r)
 {
@@ -62,9 +74,9 @@ int v86_trap(struct regs *r)
             return 1;               /* a Windows program (winexec.c) */
         if (vec == 0x21 && kfs_int21(r))
             return 1;               /* a drive query about one of the kernel's disks */
-        if (vec == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+        if (vec == 0x21 && vm_dos_gate(r, 0))
             return 1;
-        if ((vec == 0x20 || (vec >= 0x25 && vec <= 0x27)) && vm_dos_gate(r, 0x80, 0))
+        if ((vec == 0x20 || (vec >= 0x25 && vec <= 0x27)) && vm_dos_gate(r, 0))
             return 1;
         if (vec == 0x28 && vm_int28(r))
             return 1;
@@ -73,14 +85,7 @@ int v86_trap(struct regs *r)
         if (vec == 0x10 && !(r->eax & 0xFF00))
             vmouse_mode_set(vm_cur);    /* remove the text cursor before the mode changes */
         if ((vec == 0x21 && (r->eax & 0xFF00) == 0x4C00) || vec == 0x20)
-        {
-            vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
-            vm_vcpi_end(vm_psp());          /* it may have ended for want of VCPI */
-            vm_prog_end(vm_psp());
-            lfn_exit(vm_psp());
-            kfs_prog_end(vm_psp());
-            sndarb_exit(vm_cur, vm_psp());
-        }
+            program_end();          /* once past the DOS gate */
         if (vec == 0x10 && vbe_int10(r))
             return 1;
         if (vec == 0x10 && vm_int10(r))
@@ -178,12 +183,7 @@ int v86_trap(struct regs *r)
      * does, the program ends, not the machine: DOS function 4Ch, code
      * FFh. */
     kprintf("v86: VM %u: the program ends\n", vm_cur ? vm_cur->id : 0);
-    vmouse_exit(vm_cur, vm_psp());
-    vm_vcpi_end(vm_psp());
-    vm_prog_end(vm_psp());
-    lfn_exit(vm_psp());
-    kfs_prog_end(vm_psp());
-    sndarb_exit(vm_cur, vm_psp());
+    program_end();
     r->eax = 0x4CFFu;
     r->eflags |= EFL_IF;
     v86_reflect(r, 0x21);
@@ -205,20 +205,22 @@ void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
         panic("out of V86 callback stubs");
 }
 
-int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
+/* The next stub: its four bytes (low byte first) and what takes it */
+static int stub_add(u32 code, v86_callback fn, u16 *seg, u16 *off)
 {
     if (ncallbacks >= MAX_CALLBACKS || (ncallbacks + 1) * 4 > boot.stub_len)
         return 0;
-    uptr a = stub_base() + ncallbacks * 4;
-    poke8(a, 0x63);
-    poke8(a + 1, 0xC0);
-    poke8(a + 2, 0xCB);
-    poke8(a + 3, 0x90);
+    poke32(stub_base() + ncallbacks * 4, code);
     callbacks[ncallbacks] = fn;
     *seg = boot.stub_seg;
     *off = (u16)(boot.stub_off + ncallbacks * 4);
     ncallbacks++;
     return 1;
+}
+
+int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
+{
+    return stub_add(0x90CBC063, fn, seg, off);
 }
 
 /* Two stubs in a row: INT vec (CD vec 90 90), then a callback stub that
@@ -229,15 +231,7 @@ int v86_int_stub(u8 vec, v86_callback fn, u16 *seg, u16 *off)
 {
     if (ncallbacks + 2 > MAX_CALLBACKS || (ncallbacks + 2) * 4 > boot.stub_len)
         return 0;
-    uptr a = stub_base() + ncallbacks * 4;
-    poke8(a, 0xCD);                 /* not a callback: v86_ud looks for 63h */
-    poke8(a + 1, vec);
-    poke8(a + 2, 0x90);
-    poke8(a + 3, 0x90);
-    callbacks[ncallbacks] = NULL;
-    *seg = boot.stub_seg;
-    *off = (u16)(boot.stub_off + ncallbacks * 4);
-    ncallbacks++;
+    stub_add(0x909000CD | (u32)vec << 8, NULL, seg, off);   /* not a callback: v86_ud looks for 63h */
     u16 s2, o2;
     return v86_callback_try(fn, &s2, &o2);
 }
@@ -263,8 +257,8 @@ void v86_iret(struct regs *r)
     r->eip = peek16(st + sp);
     r->cs = peek16(st + (u16)(sp + 2));
     u16 f = peek16(st + (u16)(sp + 4));
-    r->esp = (r->esp & 0xFFFF0000u) | (u16)(sp + 6);
-    r->eflags = (r->eflags & 0xFFFF0000u) | (f & 0x0FD5u) | EFL_IOPL3 | 2;
+    SET16(r->esp, sp + 6);
+    SET16(r->eflags, (f & 0x0FD5u) | EFL_IOPL3 | 2);
 }
 
 /* ---- trapped I/O ports (see io_trap) ---- */
@@ -361,13 +355,7 @@ static int port_io(struct regs *r, u16 port, int size, int out)
         u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
         hooks[i].out(port, v, size);
     } else {
-        u32 v = hooks[i].in(port, size);
-        if (size == 1)
-            r->eax = (r->eax & ~0xFFu) | (v & 0xFF);
-        else if (size == 2)
-            r->eax = (r->eax & ~0xFFFFu) | (v & 0xFFFF);
-        else
-            r->eax = v;
+        set_acc(&r->eax, size, hooks[i].in(port, size));
     }
     return 1;
 }

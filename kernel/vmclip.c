@@ -76,11 +76,6 @@ static int put(u16 id, const u8 *src, u32 n)
     return 1;
 }
 
-static int user_ok(uptr a, u32 n)
-{
-    return a < 0xC0000000u && n <= 0xC0000000u - a;
-}
-
 /* INT 2Fh AX=17xxh of a DOS VM's program. es: ES's base; bx: BX or EBX.
  * 1 if answered (AX set). */
 int vmclip_call(struct regs *r, uptr es, u32 bx)
@@ -110,7 +105,7 @@ int vmclip_call(struct regs *r, uptr es, u32 bx)
     case 0x1703: {
         u32 n = (r->esi & 0xFFFF) << 16 | (r->ecx & 0xFFFF);
         uptr a = es + bx;
-        if ((opener && opener != v->id) || !user_ok(a, n))
+        if ((opener && opener != v->id) || !below_kernel(a, n))
             break;
         LAUNDER(a);
         if (put(fmt, (const u8 *)a, n)) {
@@ -129,7 +124,7 @@ int vmclip_call(struct regs *r, uptr es, u32 bx)
     case 0x1705: {
         struct fmt *f = find_text(fmt);
         uptr a = es + bx;
-        if (!f || !user_ok(a, f->size))
+        if (!f || !below_kernel(a, f->size))
             break;
         LAUNDER(a);
         memcpy((u8 *)a, f->data, f->size);
@@ -180,7 +175,7 @@ u32 vmclip_api(u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm)
         uptr d = es_base + di;
         if (cx < need)
             return 7;
-        if (!user_ok(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         LAUNDER(d);
         u8 *o = (u8 *)d;
@@ -199,7 +194,7 @@ u32 vmclip_api(u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm)
         uptr a = ds_base + si;
         if (dos_gen != win_gen || opener)
             return 8;
-        if (!user_ok(a, cx))
+        if (!below_kernel(a, cx))
             return 7;
         LAUNDER(a);
         const u8 *p = (const u8 *)a, *end = p + cx;

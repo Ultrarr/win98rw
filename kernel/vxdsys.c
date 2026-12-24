@@ -104,7 +104,6 @@ static void sh_message(struct sregs *f)
 }
 
 static void sh_vminfo(struct sregs *f) { f->eax = 0; f->ecx = 0; f->eflags &= ~EFL_CF; }
-static void sh_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 static u32 sh_zero(void) { return 0; }
 static void sh_void(void) {}
@@ -137,26 +136,21 @@ static u8 *event_of(u32 h)
     return e[0] == EV_TYPE ? e : NULL;
 }
 
-/* for NTOSKRNL: an overlapped request's event, set when the request ends */
+/* also for NTOSKRNL: an overlapped request's event, set when the request ends */
 int vwin32_event_set(u32 h)
 {
     u8 *e = event_of(h);
     if (!e)
         return 0;
     e[2] = 1;
-    dpmi_wake_all();
+    dpmi_wake_all();                /* KERNEL32's blocked waits look again */
     return 1;
 }
 
 
 static void w32_set_event(struct sregs *f)
 {
-    u8 *e = event_of(f->eax);
-    if (e) {
-        e[2] = 1;
-        dpmi_wake_all();            /* KERNEL32's blocked waits look again */
-    }
-    f->eax = e != NULL;
+    f->eax = (u32)vwin32_event_set(f->eax);
 }
 
 static void w32_reset_event(struct sregs *f)
@@ -168,14 +162,7 @@ static void w32_reset_event(struct sregs *f)
 }
 
 /* the event of an OVERLAPPED's Internal field (EBX) */
-static void w32_dioc_done(struct sregs *f)
-{
-    u8 *e = event_of(f->ebx);
-    if (e) {
-        e[2] = 1;
-        dpmi_wake_all();
-    }
-}
+static void w32_dioc_done(struct sregs *f) { vwin32_event_set(f->ebx); }
 
 /* the handle belongs to the Win32 handle it came from; nothing to free */
 static void w32_close(struct sregs *f) { f->eax = event_of(f->eax) != NULL; }
@@ -375,7 +362,6 @@ static u32 vtd_tab[11];
  * ring 3's (kernel/input.c queues it for USER32) */
 static u32 vkd_keys;
 static void vkd_define(struct sregs *f) { f->eax = ++vkd_keys; f->eflags &= ~EFL_CF; }
-static void vkd_remove(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 /* VKD_Local_Enable_Hot_Key / VKD_Local_Disable_Hot_Key (EAX key, EBX
  * VM): no return value. A key of ours never fires in any VM, so there
@@ -406,9 +392,9 @@ static void vmd_owner(struct sregs *f) { f->ebx = vmm_handle(vm_focus); }
 static void vmd_data(struct sregs *f)
 {
     int on = input_mouse_on();
-    f->eax = (f->eax & 0xFFFF0000u) | (on ? (VMD_TYPE_PS2 << 8) | 12 : 0);
+    SET16(f->eax, on ? (VMD_TYPE_PS2 << 8) | 12 : 0);
     f->ecx = 0;
-    f->edx = (f->edx & 0xFFFF0000u) | (on ? 3 << 8 : 0);
+    SET16(f->edx, on ? 3 << 8 : 0);
 }
 
 struct ddb vmd_ddb = { .req_device = 0x0C, .name = "VMOUSE  " };
@@ -544,7 +530,7 @@ void vxdsys_services(void)
         { 0x03, sh_sysmodal },
         { 0x04, sh_message },
         { 0x05, sh_vminfo },
-        { 0x0C, sh_ok },                /* SHELL_Update_User_Activity */
+        { 0x0C, svc_ok },                /* SHELL_Update_User_Activity */
     };
     sh_msg_done_proc = vmm_thunk(0x177FFE, sh_msg_done);
     VMM_BUILTIN(&shell_ddb, shell_tab, shell);
@@ -594,7 +580,7 @@ void vxdsys_services(void)
     static const struct builtin_svc vkd[] = {
         { 0x00, svc_version_4 },
         { 0x01, vkd_define },
-        { 0x02, vkd_remove },
+        { 0x02, svc_ok },               /* VKD_Remove_Hot_Key */
         { 0x03, vkd_local },            /* VKD_Local_Enable_Hot_Key */
         { 0x04, vkd_local },            /* VKD_Local_Disable_Hot_Key */
     };

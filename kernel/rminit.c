@@ -91,7 +91,7 @@ static void ldr_service(struct regs *r)
             break;
         }
         r->v86_es = boot.temp_seg;
-        r->edx = (r->edx & 0xFFFF0000u) | off;
+        SET16(r->edx, off);
         break;
     }
     case 2:                         /* reserved: 98 returns with nothing changed */

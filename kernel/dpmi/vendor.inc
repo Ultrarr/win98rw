@@ -151,8 +151,7 @@ static void as_vendor_call(struct regs *r)
         int b = block_new();
         u32 lin = b < 0 ? 0 : shared_take(1);
         if (!lin || !mm_map_user(lin, V2P(&sched_hint), 0)) { r->eax = 8; return; }
-        H->blocks[b].lin = lin; H->blocks[b].size = 4096; H->blocks[b].npages = 1;
-        H->blocks[b].used = 1; H->blocks[b].phys_map = 1; H->blocks[b].pinned = 0; H->blocks[b].as = AS_SHARED;
+        H->blocks[b] = (struct blk){ .lin = lin, .size = 4096, .npages = 1, .used = 1, .phys_map = 1, .as = AS_SHARED };
         r->ebx = lin;
         r->ecx = boot.has_cpuid ? boot.cpu_sig : 0;
         r->edx = boot.has_cpuid ? boot.cpu_features : 0;
@@ -299,21 +298,17 @@ static void as_vendor_call(struct regs *r)
     case W98RW_THREAD_CONTEXT: {
         struct exc_block *b = (struct exc_block *)sel_ptr((u16)r->ds, r->edx);
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
-            !user_range((uptr)b, sizeof *b) || (r->ecx == 0 && !user_writable((uptr)b, sizeof *b)))
+            !prog_ok((uptr)b, sizeof *b, r->ecx == 0))
             break;
         struct regs *t = &H->cts[a].regs;
         /* A thread that waits in a vendor call is at the stub's RETF: its
          * context is where that returns to, as the program sees it (the
          * far return address on its flat stack). A new context there puts
          * a new return address below the new stack pointer. */
-        int in_call = (t->cs & ~3) == (SEL_HOSTCODE & ~3) && t->eip == STUB_VENDOR + 2 &&
-                      !sel_base((u16)t->ss) && user_range(t->esp, 8);
+        int in_call = in_vendor_stub(t);
         if (r->ecx == 0) {
             b->vec = b->err = b->cr2 = 0;
-            b->eax = t->eax; b->ebx = t->ebx; b->ecx = t->ecx; b->edx = t->edx;
-            b->esi = t->esi; b->edi = t->edi; b->ebp = t->ebp; b->esp = t->esp;
-            b->eip = t->eip; b->eflags = t->eflags;
-            b->cs = t->cs; b->ss = t->ss; b->ds = t->ds; b->es = t->es; b->fs = t->fs; b->gs = t->gs;
+            exc_save(b, t);
             if (in_call) {
                 b->eip = *(u32 *)t->esp;
                 b->cs = *(u32 *)(t->esp + 4) & 0xFFFF;
@@ -325,17 +320,16 @@ static void as_vendor_call(struct regs *r)
                 /* the code selector the context names (the program may
                  * have written over the old frame by now) */
                 u32 cs = (b->cs & 3) == 3 && b->cs > 3 ? b->cs : *(u32 *)(t->esp + 4);
-                if (esp < 8 || !user_writable(esp - 8, 8))
+                if (esp < 8 || !prog_ok(esp - 8, 8, 1))
                     break;
                 esp -= 8;
                 *(u32 *)esp = eip;
                 *(u32 *)(esp + 4) = cs;
                 eip = t->eip;
             }
-            t->eax = b->eax; t->ebx = b->ebx; t->ecx = b->ecx; t->edx = b->edx;
-            t->esi = b->esi; t->edi = b->edi; t->ebp = b->ebp; t->esp = esp;
+            exc_load(t, b);
+            t->esp = esp;
             t->eip = eip;
-            t->eflags = (t->eflags & ~EXC_FLAGS) | (b->eflags & EXC_FLAGS) | EFL_IF;
         }
         r->eax = 0;
         return;
@@ -379,13 +373,9 @@ static void as_vendor_call(struct regs *r)
         return;
     case W98RW_CONTINUE_EXCEPTION: {
         const struct exc_block *b = (const struct exc_block *)sel_ptr((u16)r->ds, r->ebx);
-        if (!H->exc_eip || !user_range((uptr)b, sizeof *b))
+        if (!H->exc_eip || !prog_ok((uptr)b, sizeof *b, 0))
             break;
-        r->eax = b->eax; r->ebx = b->ebx; r->ecx = b->ecx; r->edx = b->edx;
-        r->esi = b->esi; r->edi = b->edi; r->ebp = b->ebp;
-        r->eip = b->eip;
-        r->esp = b->esp;
-        r->eflags = (r->eflags & ~EXC_FLAGS) | (b->eflags & EXC_FLAGS) | EFL_IF;
+        exc_load(r, b);
         r->cs = H->exc_cs;
         r->ss = r->ds = r->es = H->exc_ds;
         return;
@@ -568,7 +558,7 @@ static void as_vendor_call(struct regs *r)
         return;
     }
     case W98RW_SET_COMMIT: {
-        u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
+        u32 lin = a & ~0xFFFu, n = PAGES((a & 0xFFF) + r->ecx);
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
         if (!(r->edx & 1)) {
             if (lin >= SHARED_DYN_BASE && dpmi_video_client())

@@ -100,15 +100,11 @@ static struct dyn *by_id(u32 id)
 
 static void unlink_dyn(struct dyn *x)
 {
-    if (head == x) {
+    if (head == x)
         head = (struct dyn *)x->di.next;
-    } else {
-        for (struct dyn *d = head; d; d = (struct dyn *)d->di.next)
-            if (d->di.next == (u32)x) {
-                d->di.next = x->di.next;
-                break;
-            }
-    }
+    for (struct dyn *d = head; d; d = (struct dyn *)d->di.next)
+        if (d->di.next == (u32)x)
+            d->di.next = x->di.next;
     x->di.next = 0;
 }
 
@@ -184,10 +180,10 @@ static u32 load_later(const char *path, u32 *len, u32 *err)
     *len = kfs_r0_size(h);
     if (!*len) {
         *err = 2;
-    } else if (!(phys = frame_alloc_contig((*len + 4095) / 4096))) {
+    } else if (!(phys = frame_alloc_contig(PAGES(*len)))) {
         *err = 3;
     } else if (kfs_r0_rw(h, 0, P2V(phys), *len, 0, &done) || done != *len) {
-        frame_free_contig(phys, (*len + 4095) / 4096);
+        frame_free_contig(phys, PAGES(*len));
         phys = 0;
         *err = 2;
     }
@@ -249,10 +245,8 @@ static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct 
         return ERR_OUT_OF_MEMORY;
     str_add(d->file, 0, sizeof d->file, file_base(file));
     memcpy(d->modname, mod, sizeof mod);
-    int ok = le_load(f, len, d->file, &d->img);
-    if (!ok) {
-        le_unload(&d->img);
-        heap_free(d);
+    if (!le_load(f, len, d->file, &d->img)) {
+        free_dyn(d);
         return ERR_BAD_DEVICE_FILE;
     }
     if (ntk_links(&d->img))
@@ -314,7 +308,7 @@ static u32 load(const char *file, u32 flags, struct dyn **out)
     if (e)
         return e;
     e = load_image(P2V(phys), len, file, flags, out);
-    frame_free_contig(phys, (len + 4095) / 4096);
+    frame_free_contig(phys, PAGES(len));
     return e;
 }
 
@@ -331,11 +325,8 @@ struct ddb *vxdldr_static_of(const u8 *f, u32 len)
     return vmm_dev_by_name(mod);
 }
 
-u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle)
+static u32 loaded(u32 e, const struct dyn *d, struct ddb **ddb, u32 *handle)
 {
-    reap();
-    struct dyn *d = NULL;
-    u32 e = load_image(f, len, file, VXDLDR_INIT_DEVICE, &d);
     if (!e) {
         *ddb = (struct ddb *)d->di.ddb;
         *handle = (u32)d;
@@ -343,15 +334,19 @@ u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, 
     return e;
 }
 
+u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle)
+{
+    reap();
+    struct dyn *d = NULL;
+    u32 e = load_image(f, len, file, VXDLDR_INIT_DEVICE, &d);
+    return loaded(e, d, ddb, handle);
+}
+
 u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle)
 {
     struct dyn *d = NULL;
     u32 e = load(file, flags, &d);
-    if (!e) {
-        *ddb = (struct ddb *)d->di.ddb;
-        *handle = (u32)d;
-    }
-    return e;
+    return loaded(e, d, ddb, handle);
 }
 
 /* For IOS, which sends Sys_Dynamic_Device_Init itself (once per load
@@ -523,7 +518,7 @@ static void s_v86_api(struct sregs *f)
     switch (r->eax & 0xFFFF) {
     case 0:
         r->eax &= 0xFFFF0000u;
-        r->edx = (r->edx & 0xFFFF0000u) | 0x0400;
+        SET16(r->edx, 0x0400);
         break;
     case 1: {
         struct dyn *d = NULL;
@@ -534,7 +529,7 @@ static void s_v86_api(struct sregs *f)
             vmm_v86_api_addr((struct ddb *)d->di.ddb, &seg, &off);
             r->eax &= 0xFFFF0000u;
             r->v86_es = seg;
-            r->edi = (r->edi & 0xFFFF0000u) | off;
+            SET16(r->edi, off);
         }
         break;
     }
@@ -549,7 +544,7 @@ static void s_v86_api(struct sregs *f)
         break;
     }
     if (e) {
-        r->eax = (r->eax & 0xFFFF0000u) | e;
+        SET16(r->eax, e);
         r->eflags |= EFL_CF;
     } else {
         r->eflags &= ~EFL_CF;

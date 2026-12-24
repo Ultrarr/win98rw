@@ -53,7 +53,7 @@ static int marked(void)
     int ours = len == n;
     for (u32 i = 0; ours && i < n; i++)
         ours = t[i] == mark[i];
-    frame_free_contig(phys, (len + 4095) / 4096);
+    frame_free_contig(phys, PAGES(len));
     return ours;
 }
 

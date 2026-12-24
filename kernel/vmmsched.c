@@ -90,24 +90,34 @@ static u32 idle_procs[MAX_IDLE];
 u32 vmm_idle_procs;                 /* how many; vm.c asks for vmm_idle only then */
 static u32 idle_ms;
 
+int vmm_list_add(u32 *list, u32 *n, u32 max, u32 proc)
+{
+    if (*n == max)
+        return 0;
+    list[(*n)++] = proc;
+    return 1;
+}
+
+int vmm_list_del(u32 *list, u32 *n, u32 proc)
+{
+    for (u32 i = 0; i < *n; i++)
+        if (list[i] == proc) {
+            for (--*n; i < *n; i++)
+                list[i] = list[i + 1];
+            return 1;
+        }
+    return 0;
+}
+
 /* Call_When_Idle: ESI = callback; CF if there is no room */
 static void s_when_idle(struct sregs *f)
 {
-    SETF(f, EFL_CF, vmm_idle_procs == MAX_IDLE);
-    if (vmm_idle_procs < MAX_IDLE)
-        idle_procs[vmm_idle_procs++] = f->esi;
+    SETF(f, EFL_CF, !vmm_list_add(idle_procs, &vmm_idle_procs, MAX_IDLE, f->esi));
 }
 
 static void s_cancel_idle(struct sregs *f)
 {
-    for (u32 i = 0; i < vmm_idle_procs; i++)
-        if (idle_procs[i] == f->esi) {
-            for (vmm_idle_procs--; i < vmm_idle_procs; i++)
-                idle_procs[i] = idle_procs[i + 1];
-            f->eflags &= ~EFL_CF;
-            return;
-        }
-    f->eflags |= EFL_CF;
+    SETF(f, EFL_CF, !vmm_list_del(idle_procs, &vmm_idle_procs, f->esi));
 }
 
 /* vm.c: the running VM has nothing to do. When that is so for every VM

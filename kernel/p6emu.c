@@ -6,20 +6,6 @@
  * only. */
 #include "dpmi.h"
 
-static u32 *gpr(struct regs *r, u32 n)
-{
-    switch (n & 7) {
-    case 0: return &r->eax;
-    case 1: return &r->ecx;
-    case 2: return &r->edx;
-    case 3: return &r->ebx;
-    case 4: return &r->esp;
-    case 5: return &r->ebp;
-    case 6: return &r->esi;
-    default: return &r->edi;
-    }
-}
-
 static int cond_true(u32 f, u32 cc)
 {
     int cf = f & 1, pf = (f >> 2) & 1, zf = (f >> 6) & 1, sf = (f >> 7) & 1, of = (f >> 11) & 1, t;
@@ -138,26 +124,26 @@ int emulate_cmov(struct regs *r)
     n += 3;
     u32 mod = modrm >> 6, reg = (modrm >> 3) & 7, rm = modrm & 7, val;
     if (mod == 3) {
-        val = *gpr(r, rm);
+        val = *reg32(r, rm);
     } else {
         u32 ea = 0, base_ss = 0;
         if (rm == 4) {                  /* SIB */
             u8 sib = peek8(ip + n++);
             u32 sc = sib >> 6, idx = (sib >> 3) & 7, b = sib & 7;
             if (idx != 4)
-                ea = *gpr(r, idx) << sc;
+                ea = *reg32(r, idx) << sc;
             if (b == 5 && mod == 0) {
                 ea += peek32(ip + n);
                 n += 4;
             } else {
-                ea += *gpr(r, b);
+                ea += *reg32(r, b);
                 base_ss = b == 4 || b == 5;
             }
         } else if (rm == 5 && mod == 0) {
             ea = peek32(ip + n);
             n += 4;
         } else {
-            ea = *gpr(r, rm);
+            ea = *reg32(r, rm);
             base_ss = rm == 5;
         }
         if (mod == 1) {
@@ -175,7 +161,7 @@ int emulate_cmov(struct regs *r)
         val = opsize16 ? peek16(lin) : peek32(lin);
     }
     if (cond_true(r->eflags, cc)) {
-        u32 *d = gpr(r, reg);
+        u32 *d = reg32(r, reg);
         *d = opsize16 ? (*d & 0xFFFF0000u) | (val & 0xFFFF) : val;
     }
     r->eip += n;

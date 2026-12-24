@@ -12,6 +12,7 @@ typedef u32 uptr;
 #define NULL ((void *)0)
 #define PACKED __attribute__((packed))
 #define NELEM(a) (sizeof(a) / sizeof(a)[0])
+#define PAGES(bytes) (((bytes) + 4095) / 4096)
 #define NORETURN __attribute__((noreturn))
 
 #define KBASE 0xC0000000u
@@ -24,6 +25,17 @@ static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "
 static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
 static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
+/* 1, 2 or 4 bytes, as an instruction of a VM or a program asked for */
+static inline u32 in_size(u16 p, int size) { return size == 1 ? inb(p) : size == 2 ? inw(p) : inl(p); }
+static inline void out_size(u16 p, u32 v, int size)
+{
+    if (size == 1)
+        outb(p, (u8)v);
+    else if (size == 2)
+        outw(p, (u16)v);
+    else
+        outl(p, v);
+}
 static inline void io_wait(void) { outb(0x80, 0); }
 static inline void cli(void) { __asm__ volatile("cli"); }
 static inline void hlt(void) { __asm__ volatile("hlt"); }

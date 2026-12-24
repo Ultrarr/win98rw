@@ -129,7 +129,29 @@ static const struct vmode *find_mode(u8 m)
 
 int vvga_mode_ok(u8 m) { return find_mode(m) != NULL; }
 
+static int planar(const struct vvga *g) { return g->kind == K_P16 || g->kind == K_X; }
+static int is_cga(const struct vvga *g) { return g->kind == K_CGA2 || g->kind == K_CGA1; }
+static int is_256(const struct vvga *g) { return g->kind == K_LIN || g->kind == K_X; }
+
 /* ---------------------------------------------------------- the DAC */
+
+/* Component c (R, G, B) of an RGB bit colour, a third brighter with hi */
+static u8 dac_level(u32 rgb, u32 c, int hi) { return (u8)((rgb & (4u >> c) ? 42 : 0) + (hi ? 21 : 0)); }
+
+/* the same of the 16 CGA colours, whose dark yellow is brown */
+static u8 cga_level(u32 rgb, u32 c, int hi) { return (rgb & 7) == 6 && c == 1 && !hi ? 21 : dac_level(rgb, c, hi); }
+
+/* Byte i of the DAC a VGA BIOS loads for the text modes (the 64 EGA
+ * colours, the rest black): what a windowed VM in a text mode reads from
+ * port 3C9h. A program that saves the palette at its start and puts it
+ * back when it ends (System Shock) must not save white. */
+u8 vvga_text_dac(u32 i)
+{
+    u32 n = i / 3, c = i % 3;
+    if (n >= 64)
+        return 0;
+    return dac_level(n, c, n & (32u >> c));     /* rgbRGB */
+}
 
 static void dac_default(struct vvga *g, int which)
 {
@@ -149,10 +171,8 @@ static void dac_default(struct vvga *g, int which)
             { 0, 4, 2 }, { 0, 4, 3 }, { 0, 4, 4 }, { 0, 3, 4 }, { 0, 2, 4 }, { 0, 1, 4 },
         };
         for (u32 i = 0; i < 16; i++) {
-            u8 hi = (i & 8) ? 21 : 0;
-            g->dac[i * 3] = (u8)(((i & 4) ? 42 : 0) + hi);
-            g->dac[i * 3 + 1] = (u8)(i == 6 ? 21 : ((i & 2) ? 42 : 0) + hi);
-            g->dac[i * 3 + 2] = (u8)(((i & 1) ? 42 : 0) + hi);
+            for (u32 c = 0; c < 3; c++)
+                g->dac[i * 3 + c] = cga_level(i, c, i & 8);
             g->dac[(16 + i) * 3] = g->dac[(16 + i) * 3 + 1] = g->dac[(16 + i) * 3 + 2] = grey[i];
         }
         for (u32 b = 0; b < 9; b++)
@@ -161,21 +181,9 @@ static void dac_default(struct vvga *g, int which)
                     g->dac[(32 + b * 24 + k) * 3 + c] = lv[b][hue[k][c]];
         return;
     }
-    for (u32 i = 0; i < 64; i++) {
-        u8 r, gr, b;
-        if (which == D_EGA) {       /* rgbRGB: 2/3 and 1/3 of each */
-            r = (u8)(((i & 4) ? 42 : 0) + ((i & 0x20) ? 21 : 0));
-            gr = (u8)(((i & 2) ? 42 : 0) + ((i & 0x10) ? 21 : 0));
-            b = (u8)(((i & 1) ? 42 : 0) + ((i & 8) ? 21 : 0));
-        } else {                    /* the 16 CGA colours, bit 4 the intensity */
-            u8 hi = (i & 0x10) ? 21 : 0;
-            r = (u8)(((i & 4) ? 42 : 0) + hi);
-            gr = (u8)((i & 7) == 6 ? 21 + hi : ((i & 2) ? 42 : 0) + hi);
-            b = (u8)(((i & 1) ? 42 : 0) + hi);
-        }
-        g->dac[i * 3] = r;
-        g->dac[i * 3 + 1] = gr;
-        g->dac[i * 3 + 2] = b;
+    for (u32 i = 0; i < 64 * 3; i++) {
+        u32 n = i / 3, c = i % 3;   /* D_CGA: the 16 CGA colours, bit 4 the intensity */
+        g->dac[i] = which == D_EGA ? vvga_text_dac(i) : cga_level(n, c, n & 0x10);
     }
 }
 
@@ -188,19 +196,6 @@ static u8 *plane(struct vvga *g, u32 p, u32 off)
 }
 
 static u8 *lin8(struct vvga *g, u32 off) { return plane(g, 0, off); }
-
-/* Byte i of the DAC a VGA BIOS loads for the text modes (the 64 EGA
- * colours, the rest black): what a windowed VM in a text mode reads from
- * port 3C9h. A program that saves the palette at its start and puts it
- * back when it ends (System Shock) must not save white. */
-u8 vvga_text_dac(u32 i)
-{
-    u32 n = i / 3, c = i % 3;
-    if (n >= 64)
-        return 0;
-    u32 lo = c == 0 ? 4 : c == 1 ? 2 : 1, hi = lo << 3;
-    return (u8)(((n & lo) ? 42 : 0) + ((n & hi) ? 21 : 0));
-}
 
 static struct vvga *get(struct vm *v)
 {
@@ -252,7 +247,7 @@ void vvga_map(struct vm *v, u32 scratch)
         u32 e = scratch | 7;
         if (g && g->on && g->kind == K_LIN)
             e = g->frame[i] | 7;
-        else if (g && g->on && (g->kind == K_X || g->kind == K_P16))
+        else if (g && g->on && planar(g))
             e = 0;
         pt[(0xA0000 >> 12) + i] = e;
     }
@@ -273,11 +268,9 @@ static void relayout(struct vm *v, struct vvga *g, int chain4)
         }
         g->kind = K_LIN;
     } else if (!chain4 && g->kind == K_LIN) {
-        for (u32 p = 1; p < 4; p++)
+        for (u32 p = 4; p-- > 0;)        /* plane 0, where the linear bytes are, last */
             for (u32 k = 0; k < 0x4000; k++)
                 *plane(g, p, k) = *lin8(g, k * 4 + p);
-        for (u32 k = 0; k < 0x4000; k++)
-            *plane(g, 0, k) = *lin8(g, k * 4);
         for (u32 p = 0; p < 4; p++)      /* the rest of each plane: what was above 64 KiB / 4 */
             for (u32 k = 0x4000; k < 0x10000; k++)
                 *plane(g, p, k) = 0;
@@ -349,9 +342,9 @@ static void vga_wr(struct vvga *g, u32 off, u8 val)
 }
 
 /* a byte of the current VM's memory, through the VGA where it is planar */
-static int is_vga(struct vvga *g, uptr a)
+static int is_vga(const struct vvga *g, uptr a)
 {
-    return a >= 0xA0000 && a < 0xB0000 && (g->kind == K_P16 || g->kind == K_X);
+    return a >= 0xA0000 && a < 0xB0000 && planar(g);
 }
 
 static u8 rd8(struct vvga *g, uptr a)
@@ -396,8 +389,7 @@ int vvga_kfault(uptr cr2, u32 err)
 {
     struct vm *v = vm_cur;
     struct vvga *g = v ? v->vga : NULL;
-    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 || (err & 1) ||
-        (g->kind != K_P16 && g->kind != K_X))
+    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 || (err & 1) || !planar(g))
         return 0;
     u32 i = (cr2 - 0xA0000) >> 12, p = g->gc[4] & 3, mm = g->seq[2] & 0xF;
     if (g->kmask >> i & 1)
@@ -423,8 +415,7 @@ int vvga_planar(uptr lin, u32 n)
 {
     struct vm *v = vm_cur;
     struct vvga *g = v ? v->vga : NULL;
-    return g && g->on && v != vm_focus && (g->kind == K_P16 || g->kind == K_X) &&
-           lin < 0xB0000 && lin + n > 0xA0000;
+    return g && g->on && v != vm_focus && planar(g) && lin < 0xB0000 && lin + n > 0xA0000;
 }
 
 /* the kernel's copy of n bytes to lin, a byte at a time through the VGA's
@@ -434,12 +425,8 @@ void vvga_kwrite(uptr lin, const u8 *src, u32 n)
     struct vm *v = vm_cur;
     struct vvga *g = v->vga;
     kflush(v, g);
-    for (u32 i = 0; i < n; i++, lin++) {
-        if (lin >= 0xA0000 && lin < 0xB0000)
-            vga_wr(g, (u32)(lin - 0xA0000), src[i]);
-        else
-            *(u8 *)lin = src[i];
-    }
+    for (u32 i = 0; i < n; i++, lin++)
+        wr8(g, lin, src[i]);
     g->dirty = 1;
 }
 
@@ -452,7 +439,7 @@ static void kflush(struct vm *v, struct vvga *g)
         if (!(g->kmask >> i & 1))
             continue;
         const u8 *b = P2V(g->kframe[i]), *was = plane(g, g->kplane[i], i << 12);
-        if (g->kind == K_P16 || g->kind == K_X)
+        if (planar(g))
             for (u32 k = 0; k < 4096; k++)
                 if (b[k] != was[k])
                     vga_wr(g, (i << 12) + k, b[k]);
@@ -500,20 +487,6 @@ static u32 alu(int op, u32 a, u32 b, int n, u32 *fl)
     if (n == 1) return alu8(op, (u8)a, (u8)b, fl);
     if (n == 2) return alu16(op, (u16)a, (u16)b, fl);
     return alu32(op, a, b, fl);
-}
-
-static u32 *reg32(struct regs *r, u32 n)
-{
-    switch (n & 7) {
-    case 0: return &r->eax;
-    case 1: return &r->ecx;
-    case 2: return &r->edx;
-    case 3: return &r->ebx;
-    case 4: return &r->esp;
-    case 5: return &r->ebp;
-    case 6: return &r->esi;
-    }
-    return &r->edi;
 }
 
 static u32 get_reg(struct regs *r, u32 n, int size)
@@ -691,6 +664,13 @@ static int string_op(struct dec *d, struct vvga *g, u8 op)
 
 static u32 unknown_logged;
 
+/* a windowed VM's planar video memory: every access is emulated */
+static int planar_at(const struct vm *v, uptr a)
+{
+    const struct vvga *g = v->vga;
+    return g && g->on && v != vm_focus && is_vga(g, a);
+}
+
 /* The same fault of a DPMI client of a windowed VM. Planar memory drawn
  * from protected mode is not emulated: the VM waits for the full screen,
  * where the instruction runs again on the real VGA (DOS/4GW games that
@@ -698,16 +678,11 @@ static u32 unknown_logged;
 int vvga_pm_fault(struct regs *r, uptr cr2)
 {
     struct vm *v = vm_cur;
-    struct vvga *g = v->vga;
-    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 ||
-        (g->kind != K_P16 && g->kind != K_X))
+    if (!planar_at(v, cr2))
         return 0;
     if (!v->wants_full)
         kprintf("vvga: VM %u draws planar video memory from protected mode, waits for full screen\n", v->id);
-    v->wants_full = 1;
-    wake_input_waiters();
-    vm_yield(r);
-    return 1;
+    return vm_want_full(r);
 }
 
 /* A page fault of a windowed VM in planar video memory: run the
@@ -717,8 +692,7 @@ int vvga_fault(struct regs *r, uptr cr2)
 {
     struct vm *v = vm_cur;
     struct vvga *g = v->vga;
-    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 ||
-        (g->kind != K_P16 && g->kind != K_X))
+    if (!planar_at(v, cr2))
         return 0;
     kflush(v, g);
     struct dec d = { r, ((uptr)r->cs << 4) + (r->eip & 0xFFFF), 0, -1, 0, 0, 0 };
@@ -742,9 +716,11 @@ int vvga_fault(struct regs *r, uptr cr2)
     int wide = d.o32 ? 4 : 2, n = (op & 1) ? wide : 1;
     u32 reg, rm, x;
     uptr a;
+    u8 op2 = op == 0x0F ? fetch8(&d) : 0;
+    if ((op == 0x0F && (op2 & 0xF6) != 0xB6) ||     /* MOVZX, MOVSX */
+        ((op < 0xA0 || op > 0xAF) && !modrm(&d, &reg, &a, &rm)))
+        goto unknown;
     if (op < 0x40 && (op & 7) < 4) {            /* ADD .. CMP, r/m and reg */
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         int o = op >> 3;
         if (op & 2) {
             x = alu(o, get_reg(r, reg, n), rdn(g, a, n), n, &r->eflags);
@@ -757,8 +733,6 @@ int vvga_fault(struct regs *r, uptr cr2)
         }
     } else switch (op) {
     case 0x80: case 0x81: case 0x82: case 0x83: {
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         u32 imm = op == 0x81 ? fetchn(&d, n) : (u32)(s32)(s8)fetch8(&d);
         x = alu((int)reg, rdn(g, a, n), imm, n, &r->eflags);
         if (reg != 7)
@@ -766,25 +740,17 @@ int vvga_fault(struct regs *r, uptr cr2)
         break;
     }
     case 0x84: case 0x85:
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         alu(8, rdn(g, a, n), get_reg(r, reg, n), n, &r->eflags);
         break;
     case 0x86: case 0x87:
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         x = rdn(g, a, n);
         wrn(g, a, get_reg(r, reg, n), n);
         set_reg(r, reg, x, n);
         break;
     case 0x88: case 0x89:
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         wrn(g, a, get_reg(r, reg, n), n);
         break;
     case 0x8A: case 0x8B:
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         set_reg(r, reg, rdn(g, a, n), n);
         break;
     case 0xA0: case 0xA1: case 0xA2: case 0xA3:
@@ -802,13 +768,11 @@ int vvga_fault(struct regs *r, uptr cr2)
             goto unknown;
         break;
     case 0xC6: case 0xC7:
-        if (!modrm(&d, &reg, &a, &rm) || reg)
+        if (reg)
             goto unknown;
         wrn(g, a, fetchn(&d, n), n);
         break;
     case 0xF6: case 0xF7:
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         if (reg == 0 || reg == 1)
             alu(8, rdn(g, a, n), fetchn(&d, n), n, &r->eflags);
         else if (reg == 2 || reg == 3)
@@ -817,16 +781,11 @@ int vvga_fault(struct regs *r, uptr cr2)
             goto unknown;
         break;
     case 0xFE: case 0xFF:
-        if (!modrm(&d, &reg, &a, &rm) || reg > 1)
+        if (reg > 1)
             goto unknown;
         wrn(g, a, alu(reg ? 10 : 9, rdn(g, a, n), 0, n, &r->eflags), n);
         break;
     case 0x0F: {
-        u8 op2 = fetch8(&d);
-        if (op2 != 0xB6 && op2 != 0xB7 && op2 != 0xBE && op2 != 0xBF)
-            goto unknown;
-        if (!modrm(&d, &reg, &a, &rm))
-            goto unknown;
         int sn = (op2 & 1) ? 2 : 1;
         x = rdn(g, a, sn);
         if (op2 & 8)
@@ -837,7 +796,7 @@ int vvga_fault(struct regs *r, uptr cr2)
     default:
         goto unknown;
     }
-    r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + d.len) & 0xFFFF);
+    SET16(r->eip, r->eip + d.len);
     return 1;
 unknown:
     if (unknown_logged < 16) {
@@ -845,10 +804,7 @@ unknown:
         kprintf("vvga: VM %u: instruction %x %x %x at %x:%x on planar video memory, waits for full screen\n",
                 v->id, peek8(d.ip), peek8(d.ip + 1), peek8(d.ip + 2), r->cs, r->eip);
     }
-    v->wants_full = 1;
-    wake_input_waiters();
-    vm_yield(r);
-    return 1;
+    return vm_want_full(r);
 }
 
 /* ---------------------------------------------------------- ports */
@@ -954,31 +910,37 @@ void vvga_status_read(struct vm *v)
 
 static u32 rowbytes(struct vvga *g) { return g->kind == K_P16 ? g->mw / 8u : g->mw / 4u; }
 
-static u8 *cga_byte(struct vm *v, u32 off) { return vm_text(v, off); }
+/* the byte that holds pixel x, y (plane p in the 16-colour modes) */
+static u8 *px_byte(struct vm *v, struct vvga *g, u32 x, u32 y, u32 p)
+{
+    switch (g->kind) {
+    case K_LIN:
+        return lin8(g, y * g->mw + x);
+    case K_X:
+        return plane(g, x & 3, y * rowbytes(g) + x / 4);
+    case K_P16:
+        return plane(g, p, y * rowbytes(g) + x / 8);
+    }
+    return vm_text(v, (y & 1) * 0x2000 + (y >> 1) * 80 + x / (g->kind == K_CGA2 ? 4 : 8));
+}
+
+/* where a CGA pixel lies in its byte, and its bits there */
+static u32 cga_shift(const struct vvga *g, u32 x) { return g->kind == K_CGA2 ? 6 - 2 * (x & 3) : 7 - (x & 7); }
+static u8 cga_bits(const struct vvga *g) { return g->kind == K_CGA2 ? 3 : 1; }
 
 static u8 px_get(struct vm *v, struct vvga *g, u32 x, u32 y)
 {
     if (x >= g->mw || y >= g->mh)
         return 0;
-    switch (g->kind) {
-    case K_LIN:
-        return *lin8(g, y * g->mw + x);
-    case K_X:
-        return *plane(g, x & 3, y * rowbytes(g) + x / 4);
-    case K_P16: {
-        u32 o = y * rowbytes(g) + x / 8;
-        u8 c = 0, bit = (u8)(0x80 >> (x & 7));
-        for (u32 p = 0; p < 4; p++)
-            if (*plane(g, p, o) & bit)
-                c |= (u8)(1 << p);
-        return c;
-    }
-    case K_CGA2:
-        return (*cga_byte(v, (y & 1) * 0x2000 + (y >> 1) * 80 + x / 4) >> (6 - 2 * (x & 3))) & 3;
-    case K_CGA1:
-        return (*cga_byte(v, (y & 1) * 0x2000 + (y >> 1) * 80 + x / 8) >> (7 - (x & 7))) & 1;
-    }
-    return 0;
+    if (is_256(g))
+        return *px_byte(v, g, x, y, 0);
+    if (is_cga(g))
+        return (*px_byte(v, g, x, y, 0) >> cga_shift(g, x)) & cga_bits(g);
+    u8 c = 0;
+    for (u32 p = 0; p < 4; p++)
+        if (*px_byte(v, g, x, y, p) & (0x80 >> (x & 7)))
+            c |= (u8)(1 << p);
+    return c;
 }
 
 static void px_set(struct vm *v, struct vvga *g, u32 x, u32 y, u8 c, int xr)
@@ -986,55 +948,29 @@ static void px_set(struct vm *v, struct vvga *g, u32 x, u32 y, u8 c, int xr)
     if (x >= g->mw || y >= g->mh)
         return;
     g->dirty = 1;
-    switch (g->kind) {
-    case K_LIN: {
-        u8 *p = lin8(g, y * g->mw + x);
-        *p = xr ? *p ^ c : c;
-        return;
-    }
-    case K_X: {
-        u8 *p = plane(g, x & 3, y * rowbytes(g) + x / 4);
-        *p = xr ? *p ^ c : c;
-        return;
-    }
-    case K_P16: {
-        u32 o = y * rowbytes(g) + x / 8;
+    if (g->kind == K_P16) {
         u8 bit = (u8)(0x80 >> (x & 7));
         for (u32 p = 0; p < 4; p++) {
-            u8 *q = plane(g, p, o);
-            if (xr)
-                *q ^= (c >> p & 1) ? bit : 0;
-            else
-                *q = (u8)((c >> p & 1) ? *q | bit : *q & ~bit);
+            u8 *q = px_byte(v, g, x, y, p), val = (c >> p & 1) ? bit : 0;
+            *q = xr ? *q ^ val : (u8)((*q & ~bit) | val);
         }
         return;
     }
-    case K_CGA2: case K_CGA1: {
-        int two = g->kind == K_CGA2;
-        u32 per = two ? 4 : 8, sh = two ? 6 - 2 * (x & 3) : 7 - (x & 7);
-        u8 mask = (u8)((two ? 3 : 1) << sh), val = (u8)((c & (two ? 3 : 1)) << sh);
-        u8 *p = cga_byte(v, (y & 1) * 0x2000 + (y >> 1) * 80 + x / per);
-        *p = xr ? *p ^ val : (u8)((*p & ~mask) | val);
-        return;
-    }
-    }
+    u32 sh = is_cga(g) ? cga_shift(g, x) : 0;
+    u8 bits = is_cga(g) ? cga_bits(g) : 0xFF, mask = (u8)(bits << sh), val = (u8)((c & bits) << sh);
+    u8 *p = px_byte(v, g, x, y, 0);
+    *p = xr ? *p ^ val : (u8)((*p & ~mask) | val);
 }
 
 /* ---------------------------------------------------------- the mode */
 
 static void set_ivt(struct vm *v, u8 vec, u32 farptr)
 {
-    if (!farptr)
-        return;
-    u8 *p = vm_inst(v, vec * 4u);
-    p[0] = (u8)farptr; p[1] = (u8)(farptr >> 8); p[2] = (u8)(farptr >> 16); p[3] = (u8)(farptr >> 24);
+    if (farptr)
+        *(u32 *)vm_inst(v, vec * 4u) = farptr;
 }
 
-static void bda16(struct vm *v, uptr a, u16 x)
-{
-    *vm_inst(v, a) = (u8)x;
-    *vm_inst(v, a + 1) = (u8)(x >> 8);
-}
+static void bda16(struct vm *v, uptr a, u16 x) { *(u16 *)vm_inst(v, a) = x; }
 
 /* the registers of mode m into g (no memory) */
 static void load_regs(struct vm *v, struct vvga *g, const struct vmode *m)
@@ -1070,7 +1006,7 @@ int vvga_set_mode(struct vm *v, u8 mode)
     if (clear) {
         for (u32 i = 0; i < 64; i++)
             memset(P2V(g->frame[i]), 0, 4096);
-        if (m->kind == K_CGA2 || m->kind == K_CGA1)
+        if (is_cga(g))
             for (u32 o = 0; o < 0x4000; o++)
                 *vm_text(v, o) = 0;
     }
@@ -1132,22 +1068,18 @@ static void draw_char(struct vm *v, struct vvga *g, u32 col, u32 row, u8 c, u8 c
 {
     u32 h = g->ch;
     u32 vec = (h == 8 && c >= 0x80) ? 0x1F : 0x43;
-    u8 *iv = vm_inst(v, vec * 4);
-    uptr font = ((uptr)(iv[2] | iv[3] << 8) << 4) + (u32)(iv[0] | iv[1] << 8);
+    u32 iv = *(u32 *)vm_inst(v, vec * 4);
+    uptr font = ((iv >> 16) << 4) + (iv & 0xFFFF);
     u32 idx = (h == 8 && c >= 0x80) ? c - 0x80u : c;
-    int xr = g->kind != K_LIN && g->kind != K_X && (color & 0x80);
-    if (!xr && g->kind != K_LIN && g->kind != K_X)
+    int xr = !is_256(g) && (color & 0x80);
+    if (!is_256(g))
         color &= 0x7F;
     for (u32 y = 0; y < h; y++) {
         u8 bits = font ? peek8(font + idx * h + y) : 0;
         for (u32 x = 0; x < 8; x++) {
             int on = bits & (0x80 >> x);
-            if (xr) {
-                if (on)
-                    px_set(v, g, col * 8 + x, row * h + y, color & 0x7F, 1);
-            } else {
-                px_set(v, g, col * 8 + x, row * h + y, on ? color : 0, 0);
-            }
+            if (on || !xr)
+                px_set(v, g, col * 8 + x, row * h + y, on ? color : 0, xr);
         }
     }
 }
@@ -1164,8 +1096,8 @@ static void scroll(struct vm *v, struct vvga *g, u32 c0, u32 r0, u32 c1, u32 r1,
     if (n == 0 || (u32)(n < 0 ? -n : n) >= lines)
         n = (s32)lines;
     u32 x0 = c0 * 8, x1 = c1 * 8 + 7, y0 = r0 * h, y1 = (r1 + 1) * h - 1, dy = (u32)(n < 0 ? -n : n) * h;
-    if (g->kind == K_LIN || g->kind == K_X || g->kind == K_P16)
-        fill &= g->kind == K_P16 ? 0x0F : 0xFF;
+    if (g->kind == K_P16)
+        fill &= 0x0F;
     if (n > 0) {
         for (u32 y = y0; y <= y1; y++)
             for (u32 x = x0; x <= x1; x++)
@@ -1245,7 +1177,7 @@ int vvga_int10(struct regs *r)
     case 0x0B:
         if (bh == 0) {
             u8 c = (u8)((bl & 7) | ((bl & 8) << 1));
-            if (g->kind == K_CGA2 || g->kind == K_CGA1)
+            if (is_cga(g))
                 g->att[0] = c;
             g->att[0x11] = c;
         } else if (g->kind == K_CGA2) {
@@ -1256,8 +1188,7 @@ int vvga_int10(struct regs *r)
         g->dirty = 1;
         break;
     case 0x0C:
-        px_set(v, g, cx, dx, al & ((g->kind == K_LIN || g->kind == K_X) ? 0xFF : 0x7F),
-               g->kind != K_LIN && g->kind != K_X && (al & 0x80));
+        px_set(v, g, cx, dx, al & (is_256(g) ? 0xFF : 0x7F), !is_256(g) && (al & 0x80));
         break;
     case 0x0D:
         r->eax = (r->eax & ~0xFFu) | px_get(v, g, cx, dx);
@@ -1269,7 +1200,9 @@ int vvga_int10(struct regs *r)
         SET16(r->eax, (*vm_inst(v, 0x449) | (*vm_inst(v, 0x487) & 0x80)) | cols_of(v) << 8);
         r->ebx = (r->ebx & ~0xFF00u) | (u32)cur_page(v) << 8;
         break;
-    case 0x10:
+    case 0x10: {
+        u32 first = bx & 0xFF, n = cx < 256 - first ? cx : 256 - first;
+        u8 *pal = g->dac + first * 3;       /* the DAC from register BX, n of them */
         switch (al) {
         case 0x00: if (bl < 16) g->att[bl] = bh; break;
         case 0x01: g->att[0x11] = bh; break;
@@ -1287,14 +1220,13 @@ int vvga_int10(struct regs *r)
             poke8(es_dx(r) + 16, g->att[0x11]);
             break;
         case 0x10:
-            g->dac[(bx & 0xFF) * 3] = (dx >> 8) & 0x3F;
-            g->dac[(bx & 0xFF) * 3 + 1] = (cx >> 8) & 0x3F;
-            g->dac[(bx & 0xFF) * 3 + 2] = cx & 0x3F;
+            pal[0] = (dx >> 8) & 0x3F;
+            pal[1] = (cx >> 8) & 0x3F;
+            pal[2] = cx & 0x3F;
             break;
         case 0x12:
-            for (u32 i = 0; i < cx && (bx & 0xFF) + i < 256; i++)
-                for (u32 c = 0; c < 3; c++)
-                    g->dac[((bx & 0xFF) + i) * 3 + c] = peek8(es_dx(r) + i * 3 + c) & 0x3F;
+            for (u32 i = 0; i < n * 3; i++)
+                pal[i] = peek8(es_dx(r) + i) & 0x3F;
             break;
         case 0x13:
             if (bl == 0)
@@ -1303,29 +1235,26 @@ int vvga_int10(struct regs *r)
                 g->att[0x14] = (g->att[0x10] & 0x80) ? (bh & 0xF) : (u8)((bh & 3) << 2);
             break;
         case 0x15:
-            SET16(r->edx, (u32)g->dac[(bx & 0xFF) * 3] << 8 | (r->edx & 0xFF));
-            SET16(r->ecx, (u32)g->dac[(bx & 0xFF) * 3 + 1] << 8 | g->dac[(bx & 0xFF) * 3 + 2]);
+            SET16(r->edx, (u32)pal[0] << 8 | (r->edx & 0xFF));
+            SET16(r->ecx, (u32)pal[1] << 8 | pal[2]);
             break;
         case 0x17:
-            for (u32 i = 0; i < cx && (bx & 0xFF) + i < 256; i++)
-                for (u32 c = 0; c < 3; c++)
-                    poke8(es_dx(r) + i * 3 + c, g->dac[((bx & 0xFF) + i) * 3 + c]);
+            for (u32 i = 0; i < n * 3; i++)
+                poke8(es_dx(r) + i, pal[i]);
             break;
         case 0x18: g->dac_mask = bl; break;
         case 0x19: r->ebx = (r->ebx & ~0xFFu) | g->dac_mask; break;
         case 0x1A: SET16(r->ebx, (g->att[0x10] >> 7) | (u32)g->att[0x14] << 8); break;
         case 0x1B:
-            for (u32 i = 0; i < cx && (bx & 0xFF) + i < 256; i++) {
-                u8 *p = &g->dac[((bx & 0xFF) + i) * 3];
-                u8 y = (u8)((p[0] * 30u + p[1] * 59u + p[2] * 11u + 50) / 100);
-                p[0] = p[1] = p[2] = y;
-            }
+            for (u32 i = 0; i < n; i++, pal += 3)
+                pal[0] = pal[1] = pal[2] = (u8)((pal[0] * 30u + pal[1] * 59u + pal[2] * 11u + 50) / 100);
             break;
         default:
             return 0;
         }
         g->dirty = 1;
         break;
+    }
     case 0x13: {                    /* write string at DH, DL */
         uptr s = ((uptr)r->v86_es << 4) + (r->ebp & 0xFFFF);
         u8 page = bh & 7, color = bl;
@@ -1358,7 +1287,7 @@ int vvga_int10(struct regs *r)
     default:
         return 0;
     }
-    r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
+    SET16(r->eip, r->eip + 2);
     return 1;
 }
 
@@ -1370,7 +1299,7 @@ static void geometry(struct vm *v, struct vvga *g, u32 *w, u32 *h)
     const u8 *c = v->crtc;
     u32 vde = c[0x12] | (c[7] & 2u) << 7 | (c[7] & 0x40u) << 3;
     u32 ms = (c[9] & 0x1Fu) + 1u, ds = (c[9] & 0x80) ? 2 : 1;
-    if (g->kind == K_CGA2 || g->kind == K_CGA1) {
+    if (is_cga(g)) {
         *w = g->kind == K_CGA2 ? 320 : 640;
         *h = 200;
         return;
@@ -1394,7 +1323,7 @@ int vvga_changed(struct vm *v)
     u32 *pt = P2V(v->pt), first = 0, n = 0;
     if (g->kind == K_LIN)
         first = 0xA0000 >> 12, n = 16;
-    else if (g->kind == K_CGA2 || g->kind == K_CGA1)
+    else if (is_cga(g))
         first = 0xB8000 >> 12, n = 4;
     int seen = 0;
     for (u32 i = 0; i < n; i++)
@@ -1507,7 +1436,7 @@ void vvga_to_hw(struct vm *v)
     if (!g || !g->on || !m)
         return;
     kflush(v, g);
-    if (g->kind == K_LIN || g->kind == K_X || g->kind == K_P16) {
+    if (!is_cga(g)) {
         /* plain writes into the planes: write mode 0, no set/reset, no
          * function, all bits */
         seq_w(4, g->kind == K_LIN ? 0x0E : 0x06);
@@ -1601,7 +1530,7 @@ int vvga_capture(struct vm *v)
     if (g->kind == K_LIN) {
         for (u32 i = 0; i < 16; i++)
             memcpy(P2V(g->frame[i]), fb + i * 4096, 4096);
-    } else if (g->kind == K_X || g->kind == K_P16) {
+    } else if (planar(g)) {
         u8 s4 = g->seq[4];
         seq_w(4, (u8)((s4 & ~8u) | 4));
         gc_w(5, g->gc[5] & ~0x18u);

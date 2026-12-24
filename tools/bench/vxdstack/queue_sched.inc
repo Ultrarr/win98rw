@@ -27,7 +27,7 @@ static int vq_pm_ok(const struct ct *t, const struct regs *r)
     u16 ss = (u16)r->ss;
     return t->as == H->cur_as && (r->eflags & (EFL_VM | EFL_IF | EFL_TF)) == EFL_IF &&
            (r->cs & 3) == 3 && (ss & 3) == 3 && sel_desc(ss) && !sel_base(ss) &&
-           dpmi_ss_big(ss) && user_range(r->esp, 8) &&
+           dpmi_ss_big(ss) && prog_ok(r->esp, 8, 0) &&
            t->fs == (u16)r->fs && sel_desc(t->fs) && sel_base(t->fs);
 }
 
@@ -55,7 +55,7 @@ int vq_can_irq(struct regs *r, u32 controller)
         return 0;
     u16 cs = (u16)r->cs;
     return sel_desc(cs) && !sel_base(cs) && sel_big(cs) &&
-           r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE && user_range(r->eip, 1);
+           r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE && prog_ok(r->eip, 1, 0);
 }
 
 /* Called only for an interrupted EXE, with the selected child's CR3.
@@ -74,14 +74,14 @@ int vq_exit_dispatch(struct regs *r)
         H->exc_eip > desc_limit(*code) ||
         sel_base(cs) || sel_base(ds) || !sel_big(cs) || !sel_big(ds) ||
         H->exc_eip < SHARED_DYN_END || H->exc_eip >= SHARED_LIN_END ||
-        !user_range(H->exc_eip, 1)) {
+        !prog_ok(H->exc_eip, 1, 0)) {
         kprintf("VQ exit target %x:%x ds=%x rights=%x,%x\n", cs, H->exc_eip, ds,
                 code ? (u8)(*code >> 40) : 0, data ? (u8)(*data >> 40) : 0);
         return 0;
     }
     u32 need = reserve + sizeof(struct exc_block) + 8 + 3;
     if (r->esp < CLIENT_LIN_BASE + need || r->esp > SHARED_LIN_BASE ||
-        !user_range(r->esp - need, need) || !user_writable(r->esp - need, need)) {
+        !prog_ok(r->esp - need, need, 1)) {
         kprintf("VQ exit stack %x:%x needs %u bytes\n", r->ss, r->esp, need);
         return 0;
     }

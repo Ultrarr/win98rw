@@ -216,7 +216,7 @@ int dosrun_out(struct regs *r)
         return 0;
     }
     u64 t0 = vtd_counts();
-    ds_pages = (sizeof *dr_save + 4095) / 4096;
+    ds_pages = PAGES(sizeof *dr_save);
     if (mm_free_frames() < ds_pages + 16 || !(ds_phys = frame_alloc_contig(ds_pages))) {
         kprintf("dosrun: no memory to hand the machine over\n");
         return 0;
@@ -331,9 +331,6 @@ int dosrun_out(struct regs *r)
     H->cur_as = 0;
     H->shared_next = SHARED_DYN_BASE;
     H->depth = 0;
-    H->exc_eip = H->exc_spare = 0;
-    H->open_len = 0;
-    H->exc_spare_ct = -1;
     ct_reset();
     H->active = 0;
     if (!DOSHOST && mm_period) {    /* its timers went with it */

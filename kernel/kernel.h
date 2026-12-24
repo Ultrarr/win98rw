@@ -8,6 +8,7 @@
 /* regapi.c: registry hives and the registry for Win32 programs */
 struct regs;
 void registry_boot(void);
+u32 boot_path(char *path, u32 cap);         /* W98RW.SYS's path; the length of its directory part */
 void registry_hives(void);
 void registry_hives_early(void);   /* the settings, before the kernel's drivers */
 const char *registry_setting(const char *name, char *buf, u32 cap);
@@ -56,11 +57,40 @@ struct regs {
     u32 esp, ss;                    /* only from ring 3 or V86 */
     u32 v86_es, v86_ds, v86_fs, v86_gs; /* only from V86 */
 };
+/* a general register by its number in an instruction */
+static inline u32 *reg32(struct regs *r, u32 n)
+{
+    switch (n & 7) {
+    case 0: return &r->eax;
+    case 1: return &r->ecx;
+    case 2: return &r->edx;
+    case 3: return &r->ebx;
+    case 4: return &r->esp;
+    case 5: return &r->ebp;
+    case 6: return &r->esi;
+    }
+    return &r->edi;
+}
+/* a protected-mode client's selectors where a VxD looks for them */
+static inline void pm_sels_to_v86(struct regs *r)
+{
+    r->v86_es = (u16)r->es;
+    r->v86_ds = (u16)r->ds;
+    r->v86_fs = (u16)r->fs;
+    r->v86_gs = (u16)r->gs;
+}
+/* AL, AX or EAX: what an IN of size bytes loads */
+static inline void set_acc(u32 *eax, int size, u32 v)
+{
+    u32 keep = size == 1 ? ~0xFFu : size == 2 ? ~0xFFFFu : 0;
+    *eax = (*eax & keep) | (v & ~keep);
+}
 #define EFL_CF 0x1
 #define EFL_TF 0x100
 #define EFL_IF 0x200
 #define EFL_OF 0x800
 #define EFL_IOPL3 0x3000
+#define EFL_NT 0x4000
 #define EFL_VM 0x20000
 #define EFL_AC 0x40000
 void gdt_init(void);
@@ -199,12 +229,13 @@ int mm_pte_is_out(u32 pte);
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
 u32 mm_written(uptr lin, u32 n, u32 *at, u32 room, int clear);
 void mm_set_access(uptr lin, u32 n, int on); /* closes pages to the program that has them, or opens them */
+/* n bytes at a end below the kernel */
+static inline int below_kernel(uptr a, u32 n) { return a < 0xC0000000u && n <= 0xC0000000u - a; }
 int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
 int mm_bring(struct regs *r, uptr lin);     /* cold.c: one page the same way, wherever it is */
 int mm_on_disk(uptr lin);
 int mm_user_wait(struct regs *r, uptr lin, u32 n);  /* before it: they come back from the disk while others run */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
-void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
@@ -292,8 +323,6 @@ struct vmouse {
     /* the driver's own */
     u8 drawn, in_handler;
     u16 owner_psp;              /* the program that reset it */
-    u16 ev;                     /* events for the handler, not yet delivered */
-    u16 ev_buttons;             /* buttons at the last event; s8 wheel with it */
     s8 ev_wheel;
     u8 nq;                      /* more calls of the handler waiting, oldest first */
     struct { u16 ev, buttons, x, y; } q[8];
@@ -315,7 +344,6 @@ struct vm {
     u32 priv[10];                   /* ... its frames, by the 64 KiB of the address (conv_alloc) */
     u32 shadow[8];              /* text video memory while not focused */
     u8 *inst;                   /* instance data while not running */
-    u8 blocked_fn;
     u8 io_wait;                 /* given up for the disk (kio.c): 1, 2 also until a Win32 thread can run */
     u32 io_gen;                 /* ... kio_gen then */
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
@@ -424,11 +452,13 @@ void vm_fpu_detach(void);                  /* before threads' images move or are
 void vm_yield(struct regs *r);
 int vm_suspend(struct vm *v, int on);      /* Suspend_VM/Resume_VM: 1 if done */
 int vm_close(struct vm *v);                /* Close_VM: 1 if it will end */
-int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
+int vm_dos_gate(struct regs *r, u32 rewind);
 int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
+int vm_win_version(struct regs *r);         /* INT 2Fh 1600h, 160Ah as in a Windows 98 DOS box; 1 if it was one */
 int vm_int10(struct regs *r);
+int vm_want_full(struct regs *r);
 int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 int vga_mode_int10(struct regs *r);         /* a mode set that a mini-VDD watches */
 /* VGA ports a mini-VDD took over (VDD_Takeover_VGA_Port) */
@@ -853,6 +883,7 @@ void input_resume(void);
 
 /* xms.c */
 void xms_init(void);
+u32 xms_free_kb(void);                  /* what XMS and EMS may still give out */
 u32 xms_handles_used(void);              /* bit i: handle i + 1 in use */
 u32 xms_free_since(u32 used);           /* frees the others: KiB freed */
 u8 *xms_hma_ptr(uptr lin);              /* a byte of the HMA (1 MiB on), whatever the A20 state */
