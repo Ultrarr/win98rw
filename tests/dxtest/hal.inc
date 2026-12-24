@@ -311,6 +311,81 @@ static void t_two_heaps(IDirectDraw *dd, DWORD all)
     note("two heaps of the driver: PASS");
 }
 
+/* W16RECT.DRV's heaps again: narrow surfaces lie side by side, their
+ * widths rounded up to 8 bytes, with the heap's pitch. No kind of access
+ * may touch the pixels of a neighbour. The order of the places is checked
+ * against Windows 98 SE's in tests/host/recttest.c. */
+static void t_side_by_side(IDirectDraw *dd, DWORD all)
+{
+    IDirectDrawSurface *s[10];
+    DWORD at[10];
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    for (int i = 0; i < 10; i++) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        s[i] = mk_surface(dd, 60, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+        HR(IDirectDrawSurface_Lock(s[i], NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
+        at[i] = (DWORD)d.lpSurface;
+        IDirectDrawSurface_Unlock(s[i], NULL);
+        CHECK(d.lPitch == 640 && at[i] == at[0] + (DWORD)i * 64, "surface %d of a row at %x, pitch %d; the first at %x", i,
+              (unsigned)at[i], (int)d.lPitch, (unsigned)at[0]);
+        fill(s[i], NULL, 0x40 + i);
+    }
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(hw.dwVidMemFree == all - 640 * 32, "ten surfaces in a row leave %u of %u bytes", (unsigned)hw.dwVidMemFree,
+          (unsigned)all);
+
+    /* the middle one: a copy, a source key, a copy from system memory, Lock, GDI */
+    IDirectDrawSurface *m = mk_surface(dd, 60, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
+    RECT left = { 0, 0, 30, 32 };
+    DDCOLORKEY k = { 0x71, 0x71 };
+    fill(m, NULL, 0x70);
+    fill(m, &left, 0x71);
+    HR(IDirectDrawSurface_Blt(s[5], NULL, s[6], NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(s[5], 0, 0, 1) == 0x46 && px(s[5], 59, 31, 1) == 0x46, "copy of a neighbour");
+    HR(IDirectDrawSurface_Blt(s[5], NULL, m, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(s[5], 29, 31, 1) == 0x71 && px(s[5], 59, 31, 1) == 0x70, "copy from system memory");
+    HR(IDirectDrawSurface_SetColorKey(s[5], DDCKEY_SRCBLT, &k), DD_OK);
+    HR(IDirectDrawSurface_Blt(s[4], NULL, s[5], NULL, DDBLT_KEYSRC | DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(s[4], 29, 31, 1) == 0x44 && px(s[4], 30, 0, 1) == 0x70 && px(s[4], 59, 31, 1) == 0x70, "source key");
+    LONG pitch;
+    BYTE *p = lock(s[5], &pitch);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 60; x++)
+            p[y * pitch + x] = 0x45;
+    unlock(s[5]);
+    fill(s[4], NULL, 0x44);
+    HDC dc;
+    HR(IDirectDrawSurface_GetDC(s[5], &dc), DD_OK);
+    PatBlt(dc, -100, -100, 1000, 1000, BLACKNESS);
+    HR(IDirectDrawSurface_ReleaseDC(s[5], dc), DD_OK);
+    CHECK(px(s[5], 0, 0, 1) == 0 && px(s[5], 59, 31, 1) == 0, "GDI on a surface among others");
+    fill(s[5], NULL, 0x45);
+    for (int i = 0; i < 10; i++) {
+        int bad = 0;
+        p = lock(s[i], &pitch);
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 60; x++)
+                bad += p[y * pitch + x] != 0x40 + i;
+        unlock(s[i]);
+        CHECK(!bad, "%d pixels of surface %d changed by its neighbours", bad, i);
+    }
+
+    /* a place is taken again */
+    IDirectDrawSurface_Release(s[3]);
+    s[3] = mk_surface(dd, 57, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    CHECK((DWORD)lock(s[3], &pitch) == at[3], "a released place is not taken again");
+    unlock(s[3]);
+    IDirectDrawSurface_Release(m);
+    for (int odd = 1; odd >= 0; odd--)
+        for (int i = odd; i < 10; i += 2)
+            IDirectDrawSurface_Release(s[i]);
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(hw.dwVidMemFree == all, "surfaces side by side released: %u of %u bytes", (unsigned)hw.dwVidMemFree, (unsigned)all);
+    note("surfaces side by side: PASS");
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -424,7 +499,7 @@ static void t_hal(IDirectDraw *dd)
     hw.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(d.lPitch == (rect_heap ? 640 : 64) && hw.dwVidMemTotal == heap_bytes &&
-          hw.dwVidMemFree == heap_bytes - 2 * d.lPitch * 32,
+          hw.dwVidMemFree == heap_bytes - 2 * 64 * 32,
           "pitch %d, %u bytes of video memory free", (int)d.lPitch, (unsigned)hw.dwVidMemFree);
     IDirectDraw2 *dd2 = NULL;
     HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
@@ -578,6 +653,7 @@ static void t_hal(IDirectDraw *dd)
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
     if (rect_heap) {
+        t_side_by_side(dd, heap_bytes);
         t_two_heaps(dd, heap_bytes);
         t_hal_return(dd, ddcalls);
         note("rectangular heap: PASS");
