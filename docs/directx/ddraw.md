@@ -782,6 +782,48 @@ work around each call (the lock, the checks, the chip driver). The flip
 rows were measured when every flip after the first copied the whole
 screen; see [page flips](#page-flips) for the cost since then.
 
+## A display driver without a HAL
+
+Some installed display drivers have no DirectDraw HAL: boxv9x, VBEMP,
+`MGA.DRV` on the [Matrox Impression Plus](../testing/drivers.md#matrox-impression-plus).
+On Windows 98 SE the default object then gives the answers of a
+`DDCREATE_EMULATIONONLY` one. [NOHAL](../testing/display.md#a-driver-without-a-directdraw-hal)
+ran on SE with boxv9x on QEMU's `-vga std` (24 December 2026): all 553
+lines of the two objects are equal. SE with `MGA.DRV` in 86Box gives
+the same answers. win98rw does the same for a hosted
+driver without a HAL:
+
+| Question | Before | Windows 98 SE, now win98rw |
+|---|---|---|
+| Hardware caps (`GetCaps`) | the HEL's | 02000000h, `DDCAPS_NOHARDWARE`, no video memory; 0A000000h if the frame buffer is banked |
+| Primary | C200h, in video memory | 8A00h, in system memory (its Lock still gives the screen) |
+| A surface in video memory | made, or `DDERR_OUTOFVIDEOMEMORY` | `DDERR_NODIRECTDRAWHW` |
+| `DDCREATE_HARDWAREONLY` | `DDERR_NODIRECTDRAWHW` | the same |
+| Flip | waits for the retrace, the back buffers turn | copies at once, never refused, the first back buffer stays the first |
+| GetDisplayMode after GDI changed the desktop | the new mode | the mode the object started with |
+
+The desktop without a card driver (VBE) is not such a device. Windows 98
+has nothing like it, its HEL can put surfaces in video memory and turn
+pages, and most games run on it, so its answers stay as they were. The
+software renderer that stands in for a 3D chip (`W98RW_D3DHAL=1`) keeps
+its video memory textures too. A driver whose HAL cannot serve one mode
+is asked again after the next change of the desktop.
+
+With boxv9x in QEMU Quake II, Need for Speed II SE, Fallout and
+Carmageddon play as before. The time demo of Quake II takes the same
+32.9 s with the DDRAW.DLL before and after (`-icount shift=2`, 20.9 fps).
+
+These differences from SE on such a driver are left:
+
+- `WaitForVerticalBlank` and `GetMonitorFrequency` work here; SE returns
+  `DDERR_UNSUPPORTED`.
+- 320×200 works as any other mode. On SE it is a Mode X mode: without
+  `DDSCL_ALLOWMODEX` `SetDisplayMode` fails, and the primary cannot be locked.
+- After a mode change SE loses surfaces that were made without a memory
+  location. Here they stay, as those in `DDSCAPS_SYSTEMMEMORY` do on both.
+- `GetDeviceIdentifier` names our HEL instead of the driver.
+- The order of the mode list, and some bits of the HEL's own caps.
+
 ## Page flips
 
 What Windows 98 SE answers was measured with
