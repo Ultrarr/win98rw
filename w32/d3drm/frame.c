@@ -19,7 +19,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
@@ -31,69 +31,11 @@ const struct d3drm_matrix d3drm_identity =
     0.0f, 0.0f, 0.0f, 1.0f,
 };
 
-struct d3drm_frame_array
-{
-    IDirect3DRMFrameArray IDirect3DRMFrameArray_iface;
-    LONG ref;
-    ULONG size;
-    IDirect3DRMFrame **frames;
-};
-
-struct d3drm_visual_array
-{
-    IDirect3DRMVisualArray IDirect3DRMVisualArray_iface;
-    LONG ref;
-    ULONG size;
-    IDirect3DRMVisual **visuals;
-};
-
-struct d3drm_light_array
-{
-    IDirect3DRMLightArray IDirect3DRMLightArray_iface;
-    LONG ref;
-    ULONG size;
-    IDirect3DRMLight **lights;
-};
-
-static inline struct d3drm_frame *impl_from_IDirect3DRMFrame(IDirect3DRMFrame *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_frame, IDirect3DRMFrame_iface);
-}
-
-static inline struct d3drm_frame *impl_from_IDirect3DRMFrame2(IDirect3DRMFrame2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_frame, IDirect3DRMFrame2_iface);
-}
-
-static inline struct d3drm_frame *impl_from_IDirect3DRMFrame3(IDirect3DRMFrame3 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_frame, IDirect3DRMFrame3_iface);
-}
-
-static inline struct d3drm_frame_array *impl_from_IDirect3DRMFrameArray(IDirect3DRMFrameArray *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_frame_array, IDirect3DRMFrameArray_iface);
-}
-
-static inline struct d3drm_visual_array *impl_from_IDirect3DRMVisualArray(IDirect3DRMVisualArray *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_visual_array, IDirect3DRMVisualArray_iface);
-}
-
-static inline struct d3drm_light_array *impl_from_IDirect3DRMLightArray(IDirect3DRMLightArray *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_light_array, IDirect3DRMLightArray_iface);
-}
-
-static inline struct d3drm_animation *impl_from_IDirect3DRMAnimation(IDirect3DRMAnimation *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_animation, IDirect3DRMAnimation_iface);
-}
-
-static inline struct d3drm_animation *impl_from_IDirect3DRMAnimation2(IDirect3DRMAnimation2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_animation, IDirect3DRMAnimation2_iface);
-}
+RM_IMPL(IDirect3DRMFrame, d3drm_frame)
+RM_IMPL(IDirect3DRMFrame2, d3drm_frame)
+RM_IMPL(IDirect3DRMFrame3, d3drm_frame)
+RM_IMPL(IDirect3DRMAnimation, d3drm_animation)
+RM_IMPL(IDirect3DRMAnimation2, d3drm_animation)
 
 void d3drm_matrix_multiply_affine(struct d3drm_matrix *dst,
         const struct d3drm_matrix *src1, const struct d3drm_matrix *src2)
@@ -344,445 +286,52 @@ static IDirect3DRMFrame3 *frame3_of(IDirect3DRMFrame *f)
     return o ? &o->IDirect3DRMFrame3_iface : NULL;
 }
 
-static HRESULT WINAPI d3drm_frame_array_QueryInterface(IDirect3DRMFrameArray *iface, REFIID riid, void **out)
+RM_ARRAY(d3drm_visual_array, IDirect3DRMVisualArray, IDirect3DRMVisual)
+RM_ARRAY(d3drm_light_array, IDirect3DRMLightArray, IDirect3DRMLight)
+
+RM_ARRAY(rm_frame_array, IDirect3DRMFrameArray, IDirect3DRMFrame)
+
+/* win98rw: the array holds the first interface of the frames */
+IDirect3DRMFrameArray *d3drm_frame_array_new(unsigned int count, IDirect3DRMFrame3 **frames)
 {
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMFrameArray)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMFrameArray_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI d3drm_frame_array_AddRef(IDirect3DRMFrameArray *iface)
-{
-    struct d3drm_frame_array *array = impl_from_IDirect3DRMFrameArray(iface);
-    ULONG refcount = InterlockedIncrement(&array->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
-
-static ULONG WINAPI d3drm_frame_array_Release(IDirect3DRMFrameArray *iface)
-{
-    struct d3drm_frame_array *array = impl_from_IDirect3DRMFrameArray(iface);
-    ULONG refcount = InterlockedDecrement(&array->ref);
-    ULONG i;
-
-    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
-
-    if (!refcount)
-    {
-        for (i = 0; i < array->size; ++i)
-        {
-            IDirect3DRMFrame_Release(array->frames[i]);
-        }
-        free(array->frames);
-        free(array);
-    }
-
-    return refcount;
-}
-
-static DWORD WINAPI d3drm_frame_array_GetSize(IDirect3DRMFrameArray *iface)
-{
-    struct d3drm_frame_array *array = impl_from_IDirect3DRMFrameArray(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return array->size;
-}
-
-static HRESULT WINAPI d3drm_frame_array_GetElement(IDirect3DRMFrameArray *iface,
-        DWORD index, IDirect3DRMFrame **frame)
-{
-    struct d3drm_frame_array *array = impl_from_IDirect3DRMFrameArray(iface);
-
-    TRACE("iface %p, index %lu, frame %p.\n", iface, index, frame);
-
-    if (!frame)
-        return D3DRMERR_BADVALUE;
-
-    if (index >= array->size)
-    {
-        *frame = NULL;
-        return D3DRMERR_BADVALUE;
-    }
-
-    IDirect3DRMFrame_AddRef(array->frames[index]);
-    *frame = array->frames[index];
-
-    return D3DRM_OK;
-}
-
-static const struct IDirect3DRMFrameArrayVtbl d3drm_frame_array_vtbl =
-{
-    d3drm_frame_array_QueryInterface,
-    d3drm_frame_array_AddRef,
-    d3drm_frame_array_Release,
-    d3drm_frame_array_GetSize,
-    d3drm_frame_array_GetElement,
-};
-
-static struct d3drm_frame_array *d3drm_frame_array_create(unsigned int frame_count, IDirect3DRMFrame3 **frames)
-{
-    struct d3drm_frame_array *array;
+    struct rm_frame_array *array = rm_frame_array_alloc(count);
     unsigned int i;
 
-    if (!(array = calloc(1, sizeof(*array))))
+    if (!array)
         return NULL;
-
-    array->IDirect3DRMFrameArray_iface.lpVtbl = &d3drm_frame_array_vtbl;
-    array->ref = 1;
-    array->size = frame_count;
-
-    if (frame_count)
-    {
-        if (!(array->frames = calloc(frame_count, sizeof(*array->frames))))
-        {
-            free(array);
-            return NULL;
-        }
-
-        for (i = 0; i < frame_count; ++i)
-        {
-            IDirect3DRMFrame3_QueryInterface(frames[i], &IID_IDirect3DRMFrame, (void **)&array->frames[i]);
-        }
-    }
-
-    return array;
+    for (i = 0; i < count; ++i)
+        IDirect3DRMFrame3_QueryInterface(frames[i], &IID_IDirect3DRMFrame, (void **)&array->items[i]);
+    return &array->IDirect3DRMFrameArray_iface;
 }
 
-/* win98rw: for pick.c */
-IDirect3DRMFrameArray *d3drm_frame_array_new(unsigned int frame_count, IDirect3DRMFrame3 **frames)
-{
-    struct d3drm_frame_array *array = d3drm_frame_array_create(frame_count, frames);
-    return array ? &array->IDirect3DRMFrameArray_iface : NULL;
-}
-
-static HRESULT WINAPI d3drm_visual_array_QueryInterface(IDirect3DRMVisualArray *iface, REFIID riid, void **out)
-{
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMVisualArray)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMVisualArray_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI d3drm_visual_array_AddRef(IDirect3DRMVisualArray *iface)
-{
-    struct d3drm_visual_array *array = impl_from_IDirect3DRMVisualArray(iface);
-    ULONG refcount = InterlockedIncrement(&array->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
-
-static ULONG WINAPI d3drm_visual_array_Release(IDirect3DRMVisualArray *iface)
-{
-    struct d3drm_visual_array *array = impl_from_IDirect3DRMVisualArray(iface);
-    ULONG refcount = InterlockedDecrement(&array->ref);
-    ULONG i;
-
-    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
-
-    if (!refcount)
-    {
-        for (i = 0; i < array->size; ++i)
-        {
-            IDirect3DRMVisual_Release(array->visuals[i]);
-        }
-        free(array->visuals);
-        free(array);
-    }
-
-    return refcount;
-}
-
-static DWORD WINAPI d3drm_visual_array_GetSize(IDirect3DRMVisualArray *iface)
-{
-    struct d3drm_visual_array *array = impl_from_IDirect3DRMVisualArray(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return array->size;
-}
-
-static HRESULT WINAPI d3drm_visual_array_GetElement(IDirect3DRMVisualArray *iface,
-        DWORD index, IDirect3DRMVisual **visual)
-{
-    struct d3drm_visual_array *array = impl_from_IDirect3DRMVisualArray(iface);
-
-    TRACE("iface %p, index %lu, visual %p.\n", iface, index, visual);
-
-    if (!visual)
-        return D3DRMERR_BADVALUE;
-
-    if (index >= array->size)
-    {
-        *visual = NULL;
-        return D3DRMERR_BADVALUE;
-    }
-
-    IDirect3DRMVisual_AddRef(array->visuals[index]);
-    *visual = array->visuals[index];
-
-    return D3DRM_OK;
-}
-
-static const struct IDirect3DRMVisualArrayVtbl d3drm_visual_array_vtbl =
-{
-    d3drm_visual_array_QueryInterface,
-    d3drm_visual_array_AddRef,
-    d3drm_visual_array_Release,
-    d3drm_visual_array_GetSize,
-    d3drm_visual_array_GetElement,
-};
-
-static struct d3drm_visual_array *d3drm_visual_array_create(unsigned int visual_count, IDirect3DRMVisual **visuals)
-{
-    struct d3drm_visual_array *array;
-    unsigned int i;
-
-    if (!(array = calloc(1, sizeof(*array))))
-        return NULL;
-
-    array->IDirect3DRMVisualArray_iface.lpVtbl = &d3drm_visual_array_vtbl;
-    array->ref = 1;
-    array->size = visual_count;
-
-    if (visual_count)
-    {
-        if (!(array->visuals = calloc(visual_count, sizeof(*array->visuals))))
-        {
-            free(array);
-            return NULL;
-        }
-
-        for (i = 0; i < visual_count; ++i)
-        {
-            array->visuals[i] = visuals[i];
-            IDirect3DRMVisual_AddRef(array->visuals[i]);
-        }
-    }
-
-    return array;
-}
-
-static HRESULT WINAPI d3drm_light_array_QueryInterface(IDirect3DRMLightArray *iface, REFIID riid, void **out)
-{
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMLightArray)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMLightArray_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI d3drm_light_array_AddRef(IDirect3DRMLightArray *iface)
-{
-    struct d3drm_light_array *array = impl_from_IDirect3DRMLightArray(iface);
-    ULONG refcount = InterlockedIncrement(&array->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
-
-static ULONG WINAPI d3drm_light_array_Release(IDirect3DRMLightArray *iface)
-{
-    struct d3drm_light_array *array = impl_from_IDirect3DRMLightArray(iface);
-    ULONG refcount = InterlockedDecrement(&array->ref);
-    ULONG i;
-
-    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
-
-    if (!refcount)
-    {
-        for (i = 0; i < array->size; ++i)
-        {
-            IDirect3DRMLight_Release(array->lights[i]);
-        }
-        free(array->lights);
-        free(array);
-    }
-
-    return refcount;
-}
-
-static DWORD WINAPI d3drm_light_array_GetSize(IDirect3DRMLightArray *iface)
-{
-    struct d3drm_light_array *array = impl_from_IDirect3DRMLightArray(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return array->size;
-}
-
-static HRESULT WINAPI d3drm_light_array_GetElement(IDirect3DRMLightArray *iface,
-        DWORD index, IDirect3DRMLight **light)
-{
-    struct d3drm_light_array *array = impl_from_IDirect3DRMLightArray(iface);
-
-    TRACE("iface %p, index %lu, light %p.\n", iface, index, light);
-
-    if (!light)
-        return D3DRMERR_BADVALUE;
-
-    if (index >= array->size)
-    {
-        *light = NULL;
-        return D3DRMERR_BADVALUE;
-    }
-
-    IDirect3DRMLight_AddRef(array->lights[index]);
-    *light = array->lights[index];
-
-    return D3DRM_OK;
-}
-
-static const struct IDirect3DRMLightArrayVtbl d3drm_light_array_vtbl =
-{
-    d3drm_light_array_QueryInterface,
-    d3drm_light_array_AddRef,
-    d3drm_light_array_Release,
-    d3drm_light_array_GetSize,
-    d3drm_light_array_GetElement,
-};
-
-static struct d3drm_light_array *d3drm_light_array_create(unsigned int light_count, IDirect3DRMLight **lights)
-{
-    struct d3drm_light_array *array;
-    unsigned int i;
-
-    if (!(array = calloc(1, sizeof(*array))))
-        return NULL;
-
-    array->IDirect3DRMLightArray_iface.lpVtbl = &d3drm_light_array_vtbl;
-    array->ref = 1;
-    array->size = light_count;
-
-    if (light_count)
-    {
-        if (!(array->lights = calloc(light_count, sizeof(*array->lights))))
-        {
-            free(array);
-            return NULL;
-        }
-
-        for (i = 0; i < light_count; ++i)
-        {
-            array->lights[i] = lights[i];
-            IDirect3DRMLight_AddRef(array->lights[i]);
-        }
-    }
-
-    return array;
-}
-
-static HRESULT WINAPI d3drm_frame3_QueryInterface(IDirect3DRMFrame3 *iface, REFIID riid, void **out)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMFrame)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        *out = &frame->IDirect3DRMFrame_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMFrame2))
-    {
-        *out = &frame->IDirect3DRMFrame2_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMFrame3))
-    {
-        *out = &frame->IDirect3DRMFrame3_iface;
-    }
-    else
-    {
-        *out = NULL;
-        WARN("%s not implemented, returning CLASS_E_CLASSNOTAVAILABLE.\n", debugstr_guid(riid));
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
-}
+RM_QUERY(d3drm_frame3, IDirect3DRMFrame3, CLASS_E_CLASSNOTAVAILABLE,
+        RM_IID(d3drm_frame, IDirect3DRMFrame, IDirect3DRMFrame),
+        RM_IID(d3drm_frame, IDirect3DRMObject, IDirect3DRMFrame),
+        RM_IID(d3drm_frame, IDirect3DRMVisual, IDirect3DRMFrame),
+        RM_IID(d3drm_frame, IUnknown, IDirect3DRMFrame),
+        RM_IID(d3drm_frame, IDirect3DRMFrame2, IDirect3DRMFrame2),
+        RM_IID(d3drm_frame, IDirect3DRMFrame3, IDirect3DRMFrame3))
 
 static HRESULT WINAPI d3drm_frame2_QueryInterface(IDirect3DRMFrame2 *iface, REFIID riid, void **out)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_frame3_QueryInterface(&frame->IDirect3DRMFrame3_iface, riid, out);
+    return d3drm_frame3_QueryInterface(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, riid, out);
 }
 
 static HRESULT WINAPI d3drm_frame1_QueryInterface(IDirect3DRMFrame *iface, REFIID riid, void **out)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_frame3_QueryInterface(&frame->IDirect3DRMFrame3_iface, riid, out);
+    return d3drm_frame3_QueryInterface(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, riid, out);
 }
 
-static ULONG WINAPI d3drm_frame3_AddRef(IDirect3DRMFrame3 *iface)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-    ULONG refcount = InterlockedIncrement(&frame->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_frame3, IDirect3DRMFrame3, ref)
 
 static ULONG WINAPI d3drm_frame2_AddRef(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_AddRef(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_AddRef(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static ULONG WINAPI d3drm_frame1_AddRef(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_AddRef(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_AddRef(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static ULONG WINAPI d3drm_frame3_Release(IDirect3DRMFrame3 *iface)
@@ -829,242 +378,19 @@ static ULONG WINAPI d3drm_frame3_Release(IDirect3DRMFrame3 *iface)
 
 static ULONG WINAPI d3drm_frame2_Release(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_Release(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_Release(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static ULONG WINAPI d3drm_frame1_Release(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_Release(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_Release(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
-static HRESULT WINAPI d3drm_frame3_Clone(IDirect3DRMFrame3 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_frame3, IDirect3DRMFrame3)
 
-    return E_NOTIMPL;
-}
+RM_OBJECT_METHODS(d3drm_frame2, IDirect3DRMFrame2)
 
-static HRESULT WINAPI d3drm_frame2_Clone(IDirect3DRMFrame2 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame1_Clone(IDirect3DRMFrame *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame3_AddDestroyCallback(IDirect3DRMFrame3 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&frame->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_frame2_AddDestroyCallback(IDirect3DRMFrame2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMFrame3_AddDestroyCallback(&frame->IDirect3DRMFrame3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_frame1_AddDestroyCallback(IDirect3DRMFrame *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMFrame3_AddDestroyCallback(&frame->IDirect3DRMFrame3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_frame3_DeleteDestroyCallback(IDirect3DRMFrame3 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&frame->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_frame2_DeleteDestroyCallback(IDirect3DRMFrame2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMFrame3_DeleteDestroyCallback(&frame->IDirect3DRMFrame3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_frame1_DeleteDestroyCallback(IDirect3DRMFrame *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMFrame3_DeleteDestroyCallback(&frame->IDirect3DRMFrame3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_frame3_SetAppData(IDirect3DRMFrame3 *iface, DWORD data)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    frame->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static HRESULT WINAPI d3drm_frame2_SetAppData(IDirect3DRMFrame2 *iface, DWORD data)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_frame3_SetAppData(&frame->IDirect3DRMFrame3_iface, data);
-}
-
-static HRESULT WINAPI d3drm_frame1_SetAppData(IDirect3DRMFrame *iface, DWORD data)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_frame3_SetAppData(&frame->IDirect3DRMFrame3_iface, data);
-}
-
-static DWORD WINAPI d3drm_frame3_GetAppData(IDirect3DRMFrame3 *iface)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return frame->obj.appdata;
-}
-
-static DWORD WINAPI d3drm_frame2_GetAppData(IDirect3DRMFrame2 *iface)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_GetAppData(&frame->IDirect3DRMFrame3_iface);
-}
-
-static DWORD WINAPI d3drm_frame1_GetAppData(IDirect3DRMFrame *iface)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_GetAppData(&frame->IDirect3DRMFrame3_iface);
-}
-
-static HRESULT WINAPI d3drm_frame3_SetName(IDirect3DRMFrame3 *iface, const char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&frame->obj, name);
-}
-
-static HRESULT WINAPI d3drm_frame2_SetName(IDirect3DRMFrame2 *iface, const char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_frame3_SetName(&frame->IDirect3DRMFrame3_iface, name);
-}
-
-static HRESULT WINAPI d3drm_frame1_SetName(IDirect3DRMFrame *iface, const char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_frame3_SetName(&frame->IDirect3DRMFrame3_iface, name);
-}
-
-static HRESULT WINAPI d3drm_frame3_GetName(IDirect3DRMFrame3 *iface, DWORD *size, char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&frame->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_frame2_GetName(IDirect3DRMFrame2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_frame3_GetName(&frame->IDirect3DRMFrame3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_frame1_GetName(IDirect3DRMFrame *iface, DWORD *size, char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_frame3_GetName(&frame->IDirect3DRMFrame3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_frame3_GetClassName(IDirect3DRMFrame3 *iface, DWORD *size, char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&frame->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_frame2_GetClassName(IDirect3DRMFrame2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_frame3_GetClassName(&frame->IDirect3DRMFrame3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_frame1_GetClassName(IDirect3DRMFrame *iface, DWORD *size, char *name)
-{
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_frame3_GetClassName(&frame->IDirect3DRMFrame3_iface, size, name);
-}
+RM_OBJECT_METHODS(d3drm_frame1, IDirect3DRMFrame)
 
 static HRESULT WINAPI d3drm_frame3_AddChild(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 *child)
 {
@@ -1161,20 +487,12 @@ static HRESULT WINAPI d3drm_frame3_AddLight(IDirect3DRMFrame3 *iface, IDirect3DR
 
 static HRESULT WINAPI d3drm_frame2_AddLight(IDirect3DRMFrame2 *iface, IDirect3DRMLight *light)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, light %p.\n", iface, light);
-
-    return d3drm_frame3_AddLight(&frame->IDirect3DRMFrame3_iface, light);
+    return d3drm_frame3_AddLight(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, light);
 }
 
 static HRESULT WINAPI d3drm_frame1_AddLight(IDirect3DRMFrame *iface, IDirect3DRMLight *light)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, light %p.\n", iface, light);
-
-    return d3drm_frame3_AddLight(&frame->IDirect3DRMFrame3_iface, light);
+    return d3drm_frame3_AddLight(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, light);
 }
 
 static HRESULT WINAPI d3drm_frame3_AddMoveCallback(IDirect3DRMFrame3 *iface,
@@ -1247,24 +565,14 @@ static HRESULT WINAPI d3drm_frame3_AddTransform(IDirect3DRMFrame3 *iface,
     return S_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_AddTransform(IDirect3DRMFrame2 *iface,
-        D3DRMCOMBINETYPE type, D3DRMMATRIX4D matrix)
+static HRESULT WINAPI d3drm_frame2_AddTransform(IDirect3DRMFrame2 *iface, D3DRMCOMBINETYPE type, D3DRMMATRIX4D matrix)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, type %#x, matrix %p.\n", iface, type, matrix);
-
-    return d3drm_frame3_AddTransform(&frame->IDirect3DRMFrame3_iface, type, matrix);
+    return d3drm_frame3_AddTransform(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, type, matrix);
 }
 
-static HRESULT WINAPI d3drm_frame1_AddTransform(IDirect3DRMFrame *iface,
-        D3DRMCOMBINETYPE type, D3DRMMATRIX4D matrix)
+static HRESULT WINAPI d3drm_frame1_AddTransform(IDirect3DRMFrame *iface, D3DRMCOMBINETYPE type, D3DRMMATRIX4D matrix)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, type %#x, matrix %p.\n", iface, type, matrix);
-
-    return d3drm_frame3_AddTransform(&frame->IDirect3DRMFrame3_iface, type, matrix);
+    return d3drm_frame3_AddTransform(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, type, matrix);
 }
 
 static HRESULT WINAPI d3drm_frame3_AddTranslation(IDirect3DRMFrame3 *iface,
@@ -1303,24 +611,16 @@ static HRESULT WINAPI d3drm_frame3_AddTranslation(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_AddTranslation(IDirect3DRMFrame2 *iface,
-        D3DRMCOMBINETYPE type, D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_frame2_AddTranslation(IDirect3DRMFrame2 *iface, D3DRMCOMBINETYPE type, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, type %#x, x %.8e, y %.8e, z %.8e.\n", iface, type, x, y, z);
-
-    return d3drm_frame3_AddTranslation(&frame->IDirect3DRMFrame3_iface, type, x, y, z);
+    return d3drm_frame3_AddTranslation(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, type, x, y, z);
 }
 
-static HRESULT WINAPI d3drm_frame1_AddTranslation(IDirect3DRMFrame *iface,
-        D3DRMCOMBINETYPE type, D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_frame1_AddTranslation(IDirect3DRMFrame *iface, D3DRMCOMBINETYPE type, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, type %#x, x %.8e, y %.8e, z %.8e.\n", iface, type, x, y, z);
-
-    return d3drm_frame3_AddTranslation(&frame->IDirect3DRMFrame3_iface, type, x, y, z);
+    return d3drm_frame3_AddTranslation(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, type, x, y, z);
 }
 
 static HRESULT WINAPI d3drm_frame3_AddScale(IDirect3DRMFrame3 *iface,
@@ -1374,24 +674,16 @@ static HRESULT WINAPI d3drm_frame3_AddScale(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_AddScale(IDirect3DRMFrame2 *iface,
-        D3DRMCOMBINETYPE type, D3DVALUE sx, D3DVALUE sy, D3DVALUE sz)
+static HRESULT WINAPI d3drm_frame2_AddScale(IDirect3DRMFrame2 *iface, D3DRMCOMBINETYPE type, D3DVALUE sx,
+        D3DVALUE sy, D3DVALUE sz)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, type %#x, sx %.8e, sy %.8e, sz %.8e.\n", iface, type, sx, sy, sz);
-
-    return d3drm_frame3_AddScale(&frame->IDirect3DRMFrame3_iface, type, sx, sy, sz);
+    return d3drm_frame3_AddScale(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, type, sx, sy, sz);
 }
 
-static HRESULT WINAPI d3drm_frame1_AddScale(IDirect3DRMFrame *iface,
-        D3DRMCOMBINETYPE type, D3DVALUE sx, D3DVALUE sy, D3DVALUE sz)
+static HRESULT WINAPI d3drm_frame1_AddScale(IDirect3DRMFrame *iface, D3DRMCOMBINETYPE type, D3DVALUE sx, D3DVALUE sy,
+        D3DVALUE sz)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, type %#x, sx %.8e, sy %.8e, sz %.8e.\n", iface, type, sx, sy, sz);
-
-    return d3drm_frame3_AddScale(&frame->IDirect3DRMFrame3_iface, type, sx, sy, sz);
+    return d3drm_frame3_AddScale(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, type, sx, sy, sz);
 }
 
 static HRESULT WINAPI d3drm_frame3_AddRotation(IDirect3DRMFrame3 *iface,
@@ -1431,24 +723,18 @@ static HRESULT WINAPI d3drm_frame3_AddRotation(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_AddRotation(IDirect3DRMFrame2 *iface,
-        D3DRMCOMBINETYPE type, D3DVALUE x, D3DVALUE y, D3DVALUE z, D3DVALUE theta)
+static HRESULT WINAPI d3drm_frame2_AddRotation(IDirect3DRMFrame2 *iface, D3DRMCOMBINETYPE type, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z, D3DVALUE theta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, type %#x, x %.8e, y %.8e, z %.8e, theta %.8e.\n", iface, type, x, y, z, theta);
-
-    return d3drm_frame3_AddRotation(&frame->IDirect3DRMFrame3_iface, type, x, y, z, theta);
+    return d3drm_frame3_AddRotation(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, type, x, y, z,
+            theta);
 }
 
-static HRESULT WINAPI d3drm_frame1_AddRotation(IDirect3DRMFrame *iface,
-        D3DRMCOMBINETYPE type, D3DVALUE x, D3DVALUE y, D3DVALUE z, D3DVALUE theta)
+static HRESULT WINAPI d3drm_frame1_AddRotation(IDirect3DRMFrame *iface, D3DRMCOMBINETYPE type, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z, D3DVALUE theta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, type %#x, x %.8e, y %.8e, z %.8e, theta %.8e.\n", iface, type, x, y, z, theta);
-
-    return d3drm_frame3_AddRotation(&frame->IDirect3DRMFrame3_iface, type, x, y, z, theta);
+    return d3drm_frame3_AddRotation(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, type, x, y, z,
+            theta);
 }
 
 static HRESULT WINAPI d3drm_frame3_AddVisual(IDirect3DRMFrame3 *iface, IUnknown *visual)
@@ -1478,56 +764,35 @@ static HRESULT WINAPI d3drm_frame3_AddVisual(IDirect3DRMFrame3 *iface, IUnknown 
 
 static HRESULT WINAPI d3drm_frame2_AddVisual(IDirect3DRMFrame2 *iface, IDirect3DRMVisual *visual)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, visual %p.\n", iface, visual);
-
-    return d3drm_frame3_AddVisual(&frame->IDirect3DRMFrame3_iface, (IUnknown *)visual);
+    return d3drm_frame3_AddVisual(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, (IUnknown *)visual);
 }
 
 static HRESULT WINAPI d3drm_frame1_AddVisual(IDirect3DRMFrame *iface, IDirect3DRMVisual *visual)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, visual %p.\n", iface, visual);
-
-    return d3drm_frame3_AddVisual(&frame->IDirect3DRMFrame3_iface, (IUnknown *)visual);
+    return d3drm_frame3_AddVisual(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, (IUnknown *)visual);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetChildren(IDirect3DRMFrame3 *iface, IDirect3DRMFrameArray **children)
 {
     struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-    struct d3drm_frame_array *array;
 
     TRACE("iface %p, children %p.\n", iface, children);
 
     if (!children)
         return D3DRMERR_BADVALUE;
 
-    if (!(array = d3drm_frame_array_create(frame->nb_children, frame->children)))
-        return E_OUTOFMEMORY;
-
-    *children = &array->IDirect3DRMFrameArray_iface;
-
-    return D3DRM_OK;
+    *children = d3drm_frame_array_new(frame->nb_children, frame->children);
+    return *children ? D3DRM_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT WINAPI d3drm_frame2_GetChildren(IDirect3DRMFrame2 *iface, IDirect3DRMFrameArray **children)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, children %p.\n", iface, children);
-
-    return d3drm_frame3_GetChildren(&frame->IDirect3DRMFrame3_iface, children);
+    return d3drm_frame3_GetChildren(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, children);
 }
 
 static HRESULT WINAPI d3drm_frame1_GetChildren(IDirect3DRMFrame *iface, IDirect3DRMFrameArray **children)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, children %p.\n", iface, children);
-
-    return d3drm_frame3_GetChildren(&frame->IDirect3DRMFrame3_iface, children);
+    return d3drm_frame3_GetChildren(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, children);
 }
 
 static D3DCOLOR WINAPI d3drm_frame3_GetColor(IDirect3DRMFrame3 *iface)
@@ -1538,50 +803,35 @@ static D3DCOLOR WINAPI d3drm_frame3_GetColor(IDirect3DRMFrame3 *iface)
 
 static D3DCOLOR WINAPI d3drm_frame2_GetColor(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetColor(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetColor(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DCOLOR WINAPI d3drm_frame1_GetColor(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetColor(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetColor(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetLights(IDirect3DRMFrame3 *iface, IDirect3DRMLightArray **lights)
 {
     struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
-    struct d3drm_light_array *array;
 
     TRACE("iface %p, lights %p.\n", iface, lights);
 
     if (!lights)
         return D3DRMERR_BADVALUE;
 
-    if (!(array = d3drm_light_array_create(frame->nb_lights, frame->lights)))
-        return E_OUTOFMEMORY;
-
-    *lights = &array->IDirect3DRMLightArray_iface;
-
-    return D3DRM_OK;
+    *lights = d3drm_light_array_new(frame->nb_lights, frame->lights);
+    return *lights ? D3DRM_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT WINAPI d3drm_frame2_GetLights(IDirect3DRMFrame2 *iface, IDirect3DRMLightArray **lights)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, lights %p.\n", iface, lights);
-
-    return d3drm_frame3_GetLights(&frame->IDirect3DRMFrame3_iface, lights);
+    return d3drm_frame3_GetLights(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, lights);
 }
 
 static HRESULT WINAPI d3drm_frame1_GetLights(IDirect3DRMFrame *iface, IDirect3DRMLightArray **lights)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, lights %p.\n", iface, lights);
-
-    return d3drm_frame3_GetLights(&frame->IDirect3DRMFrame3_iface, lights);
+    return d3drm_frame3_GetLights(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, lights);
 }
 
 static D3DRMMATERIALMODE WINAPI d3drm_frame3_GetMaterialMode(IDirect3DRMFrame3 *iface)
@@ -1592,14 +842,12 @@ static D3DRMMATERIALMODE WINAPI d3drm_frame3_GetMaterialMode(IDirect3DRMFrame3 *
 
 static D3DRMMATERIALMODE WINAPI d3drm_frame2_GetMaterialMode(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetMaterialMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetMaterialMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DRMMATERIALMODE WINAPI d3drm_frame1_GetMaterialMode(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetMaterialMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetMaterialMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetParent(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 **parent)
@@ -1648,11 +896,7 @@ static HRESULT WINAPI d3drm_frame2_GetParent(IDirect3DRMFrame2 *iface, IDirect3D
 
 static HRESULT WINAPI d3drm_frame1_GetParent(IDirect3DRMFrame *iface, IDirect3DRMFrame **parent)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, parent %p.\n", iface, parent);
-
-    return d3drm_frame2_GetParent(&frame->IDirect3DRMFrame2_iface, parent);
+    return d3drm_frame2_GetParent(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame2_iface, parent);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetPosition(IDirect3DRMFrame3 *iface,
@@ -1668,18 +912,18 @@ static HRESULT WINAPI d3drm_frame3_GetPosition(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_GetPosition(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *position)
+static HRESULT WINAPI d3drm_frame2_GetPosition(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *position)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetPosition(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), position);
+    return d3drm_frame3_GetPosition(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), position);
 }
 
-static HRESULT WINAPI d3drm_frame1_GetPosition(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *position)
+static HRESULT WINAPI d3drm_frame1_GetPosition(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *position)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetPosition(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), position);
+    return d3drm_frame3_GetPosition(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), position);
 }
 
 
@@ -1697,18 +941,18 @@ static HRESULT WINAPI d3drm_frame3_GetRotation(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_GetRotation(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *axis, D3DVALUE *theta)
+static HRESULT WINAPI d3drm_frame2_GetRotation(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *axis, D3DVALUE *theta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetRotation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), axis, theta);
+    return d3drm_frame3_GetRotation(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), axis, theta);
 }
 
-static HRESULT WINAPI d3drm_frame1_GetRotation(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *axis, D3DVALUE *theta)
+static HRESULT WINAPI d3drm_frame1_GetRotation(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference, D3DVECTOR *axis,
+        D3DVALUE *theta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetRotation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), axis, theta);
+    return d3drm_frame3_GetRotation(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), axis, theta);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetScene(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 **scene)
@@ -1755,11 +999,7 @@ static HRESULT WINAPI d3drm_frame2_GetScene(IDirect3DRMFrame2 *iface, IDirect3DR
 
 static HRESULT WINAPI d3drm_frame1_GetScene(IDirect3DRMFrame *iface, IDirect3DRMFrame **scene)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, scene %p.\n", iface, scene);
-
-    return d3drm_frame2_GetScene(&frame->IDirect3DRMFrame2_iface, scene);
+    return d3drm_frame2_GetScene(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame2_iface, scene);
 }
 
 static D3DRMSORTMODE WINAPI d3drm_frame3_GetSortMode(IDirect3DRMFrame3 *iface)
@@ -1770,14 +1010,12 @@ static D3DRMSORTMODE WINAPI d3drm_frame3_GetSortMode(IDirect3DRMFrame3 *iface)
 
 static D3DRMSORTMODE WINAPI d3drm_frame2_GetSortMode(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetSortMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSortMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DRMSORTMODE WINAPI d3drm_frame1_GetSortMode(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetSortMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSortMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetTexture(IDirect3DRMFrame3 *iface, IDirect3DRMTexture3 **texture)
@@ -1866,18 +1104,18 @@ static HRESULT WINAPI d3drm_frame3_GetVelocity(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_GetVelocity(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *velocity, BOOL with_rotation)
+static HRESULT WINAPI d3drm_frame2_GetVelocity(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *velocity, BOOL with_rotation)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetVelocity(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), velocity, with_rotation);
+    return d3drm_frame3_GetVelocity(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), velocity, with_rotation);
 }
 
-static HRESULT WINAPI d3drm_frame1_GetVelocity(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *velocity, BOOL with_rotation)
+static HRESULT WINAPI d3drm_frame1_GetVelocity(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *velocity, BOOL with_rotation)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetVelocity(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), velocity, with_rotation);
+    return d3drm_frame3_GetVelocity(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), velocity, with_rotation);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetOrientation(IDirect3DRMFrame3 *iface,
@@ -1894,18 +1132,18 @@ static HRESULT WINAPI d3drm_frame3_GetOrientation(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_GetOrientation(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *dir, D3DVECTOR *up)
+static HRESULT WINAPI d3drm_frame2_GetOrientation(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *dir, D3DVECTOR *up)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetOrientation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), dir, up);
+    return d3drm_frame3_GetOrientation(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), dir, up);
 }
 
-static HRESULT WINAPI d3drm_frame1_GetOrientation(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVECTOR *dir, D3DVECTOR *up)
+static HRESULT WINAPI d3drm_frame1_GetOrientation(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference,
+        D3DVECTOR *dir, D3DVECTOR *up)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetOrientation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), dir, up);
+    return d3drm_frame3_GetOrientation(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), dir, up);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetVisuals(IDirect3DRMFrame3 *iface, DWORD *count, IUnknown **visuals)
@@ -1931,28 +1169,19 @@ static HRESULT WINAPI d3drm_frame3_GetVisuals(IDirect3DRMFrame3 *iface, DWORD *c
 static HRESULT WINAPI d3drm_frame2_GetVisuals(IDirect3DRMFrame2 *iface, IDirect3DRMVisualArray **visuals)
 {
     struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    struct d3drm_visual_array *array;
 
     TRACE("iface %p, visuals %p.\n", iface, visuals);
 
     if (!visuals)
         return D3DRMERR_BADVALUE;
 
-    if (!(array = d3drm_visual_array_create(frame->nb_visuals, frame->visuals)))
-        return E_OUTOFMEMORY;
-
-    *visuals = &array->IDirect3DRMVisualArray_iface;
-
-    return D3DRM_OK;
+    *visuals = d3drm_visual_array_new(frame->nb_visuals, frame->visuals);
+    return *visuals ? D3DRM_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT WINAPI d3drm_frame1_GetVisuals(IDirect3DRMFrame *iface, IDirect3DRMVisualArray **visuals)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, visuals %p.\n", iface, visuals);
-
-    return d3drm_frame2_GetVisuals(&frame->IDirect3DRMFrame2_iface, visuals);
+    return d3drm_frame2_GetVisuals(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame2_iface, visuals);
 }
 
 static HRESULT WINAPI d3drm_frame2_GetTextureTopology(IDirect3DRMFrame2 *iface, BOOL *wrap_u, BOOL *wrap_v)
@@ -1987,14 +1216,12 @@ static HRESULT WINAPI d3drm_frame3_InverseTransform(IDirect3DRMFrame3 *iface, D3
 
 static HRESULT WINAPI d3drm_frame2_InverseTransform(IDirect3DRMFrame2 *iface, D3DVECTOR *d, D3DVECTOR *s)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_InverseTransform(&frame->IDirect3DRMFrame3_iface, d, s);
+    return d3drm_frame3_InverseTransform(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, d, s);
 }
 
 static HRESULT WINAPI d3drm_frame1_InverseTransform(IDirect3DRMFrame *iface, D3DVECTOR *d, D3DVECTOR *s)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_InverseTransform(&frame->IDirect3DRMFrame3_iface, d, s);
+    return d3drm_frame3_InverseTransform(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, d, s);
 }
 
 static HRESULT WINAPI d3drm_frame3_Load(IDirect3DRMFrame3 *iface, void *filename,
@@ -2010,18 +1237,18 @@ static HRESULT WINAPI d3drm_frame3_Load(IDirect3DRMFrame3 *iface, void *filename
     return hr;
 }
 
-static HRESULT WINAPI d3drm_frame2_Load(IDirect3DRMFrame2 *iface, void *filename,
-        void *name, D3DRMLOADOPTIONS flags, D3DRMLOADTEXTURECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_frame2_Load(IDirect3DRMFrame2 *iface, void *filename, void *name, D3DRMLOADOPTIONS flags,
+        D3DRMLOADTEXTURECALLBACK cb, void *ctx)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_Load(&frame->IDirect3DRMFrame3_iface, filename, name, flags, (D3DRMLOADTEXTURE3CALLBACK)cb, ctx);
+    return d3drm_frame3_Load(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, filename, name, flags,
+            (D3DRMLOADTEXTURE3CALLBACK)cb, ctx);
 }
 
-static HRESULT WINAPI d3drm_frame1_Load(IDirect3DRMFrame *iface, void *filename,
-        void *name, D3DRMLOADOPTIONS flags, D3DRMLOADTEXTURECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_frame1_Load(IDirect3DRMFrame *iface, void *filename, void *name, D3DRMLOADOPTIONS flags,
+        D3DRMLOADTEXTURECALLBACK cb, void *ctx)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_Load(&frame->IDirect3DRMFrame3_iface, filename, name, flags, (D3DRMLOADTEXTURE3CALLBACK)cb, ctx);
+    return d3drm_frame3_Load(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, filename, name, flags,
+            (D3DRMLOADTEXTURE3CALLBACK)cb, ctx);
 }
 
 static HRESULT WINAPI d3drm_frame3_LookAt(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 *target,
@@ -2055,15 +1282,15 @@ static HRESULT WINAPI d3drm_frame3_LookAt(IDirect3DRMFrame3 *iface, IDirect3DRMF
 static HRESULT WINAPI d3drm_frame2_LookAt(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *target,
         IDirect3DRMFrame *reference, D3DRMFRAMECONSTRAINT constraint)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_LookAt(&frame->IDirect3DRMFrame3_iface, frame3_of(target), frame3_of(reference), constraint);
+    return d3drm_frame3_LookAt(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, frame3_of(target),
+            frame3_of(reference), constraint);
 }
 
 static HRESULT WINAPI d3drm_frame1_LookAt(IDirect3DRMFrame *iface, IDirect3DRMFrame *target,
         IDirect3DRMFrame *reference, D3DRMFRAMECONSTRAINT constraint)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_LookAt(&frame->IDirect3DRMFrame3_iface, frame3_of(target), frame3_of(reference), constraint);
+    return d3drm_frame3_LookAt(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, frame3_of(target),
+            frame3_of(reference), constraint);
 }
 
 static HRESULT WINAPI d3drm_frame3_Move(IDirect3DRMFrame3 *iface, D3DVALUE delta)
@@ -2075,14 +1302,12 @@ static HRESULT WINAPI d3drm_frame3_Move(IDirect3DRMFrame3 *iface, D3DVALUE delta
 
 static HRESULT WINAPI d3drm_frame2_Move(IDirect3DRMFrame2 *iface, D3DVALUE delta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_Move(&frame->IDirect3DRMFrame3_iface, delta);
+    return d3drm_frame3_Move(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, delta);
 }
 
 static HRESULT WINAPI d3drm_frame1_Move(IDirect3DRMFrame *iface, D3DVALUE delta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_Move(&frame->IDirect3DRMFrame3_iface, delta);
+    return d3drm_frame3_Move(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, delta);
 }
 
 static HRESULT WINAPI d3drm_frame3_DeleteChild(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 *child)
@@ -2173,20 +1398,12 @@ static HRESULT WINAPI d3drm_frame3_DeleteLight(IDirect3DRMFrame3 *iface, IDirect
 
 static HRESULT WINAPI d3drm_frame2_DeleteLight(IDirect3DRMFrame2 *iface, IDirect3DRMLight *light)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, light %p.\n", iface, light);
-
-    return d3drm_frame3_DeleteLight(&frame->IDirect3DRMFrame3_iface, light);
+    return d3drm_frame3_DeleteLight(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, light);
 }
 
 static HRESULT WINAPI d3drm_frame1_DeleteLight(IDirect3DRMFrame *iface, IDirect3DRMLight *light)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, light %p.\n", iface, light);
-
-    return d3drm_frame3_DeleteLight(&frame->IDirect3DRMFrame3_iface, light);
+    return d3drm_frame3_DeleteLight(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, light);
 }
 
 static HRESULT WINAPI d3drm_frame3_DeleteMoveCallback(IDirect3DRMFrame3 *iface,
@@ -2204,18 +1421,16 @@ static HRESULT WINAPI d3drm_frame3_DeleteMoveCallback(IDirect3DRMFrame3 *iface,
     return D3DRMERR_NOTFOUND;
 }
 
-static HRESULT WINAPI d3drm_frame2_DeleteMoveCallback(IDirect3DRMFrame2 *iface,
-        D3DRMFRAMEMOVECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_frame2_DeleteMoveCallback(IDirect3DRMFrame2 *iface, D3DRMFRAMEMOVECALLBACK cb, void *ctx)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_DeleteMoveCallback(&frame->IDirect3DRMFrame3_iface, (void *)cb, ctx);
+    return d3drm_frame3_DeleteMoveCallback(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, (void *)cb,
+            ctx);
 }
 
-static HRESULT WINAPI d3drm_frame1_DeleteMoveCallback(IDirect3DRMFrame *iface,
-        D3DRMFRAMEMOVECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_frame1_DeleteMoveCallback(IDirect3DRMFrame *iface, D3DRMFRAMEMOVECALLBACK cb, void *ctx)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_DeleteMoveCallback(&frame->IDirect3DRMFrame3_iface, (void *)cb, ctx);
+    return d3drm_frame3_DeleteMoveCallback(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, (void *)cb,
+            ctx);
 }
 
 static HRESULT WINAPI d3drm_frame3_DeleteVisual(IDirect3DRMFrame3 *iface, IUnknown *visual)
@@ -2247,20 +1462,13 @@ static HRESULT WINAPI d3drm_frame3_DeleteVisual(IDirect3DRMFrame3 *iface, IUnkno
 
 static HRESULT WINAPI d3drm_frame2_DeleteVisual(IDirect3DRMFrame2 *iface, IDirect3DRMVisual *visual)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, visual %p.\n", iface, visual);
-
-    return d3drm_frame3_DeleteVisual(&frame->IDirect3DRMFrame3_iface, (IUnknown *)visual);
+    return d3drm_frame3_DeleteVisual(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            (IUnknown *)visual);
 }
 
 static HRESULT WINAPI d3drm_frame1_DeleteVisual(IDirect3DRMFrame *iface, IDirect3DRMVisual *visual)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, visual %p.\n", iface, visual);
-
-    return d3drm_frame3_DeleteVisual(&frame->IDirect3DRMFrame3_iface, (IUnknown *)visual);
+    return d3drm_frame3_DeleteVisual(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, (IUnknown *)visual);
 }
 
 static D3DCOLOR WINAPI d3drm_frame3_GetSceneBackground(IDirect3DRMFrame3 *iface)
@@ -2274,20 +1482,12 @@ static D3DCOLOR WINAPI d3drm_frame3_GetSceneBackground(IDirect3DRMFrame3 *iface)
 
 static D3DCOLOR WINAPI d3drm_frame2_GetSceneBackground(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_GetSceneBackground(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneBackground(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DCOLOR WINAPI d3drm_frame1_GetSceneBackground(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_frame3_GetSceneBackground(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneBackground(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetSceneBackgroundDepth(IDirect3DRMFrame3 *iface,
@@ -2301,18 +1501,15 @@ static HRESULT WINAPI d3drm_frame3_GetSceneBackgroundDepth(IDirect3DRMFrame3 *if
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_GetSceneBackgroundDepth(IDirect3DRMFrame2 *iface,
-        IDirectDrawSurface **surface)
+static HRESULT WINAPI d3drm_frame2_GetSceneBackgroundDepth(IDirect3DRMFrame2 *iface, IDirectDrawSurface **surface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetSceneBackgroundDepth(&frame->IDirect3DRMFrame3_iface, surface);
+    return d3drm_frame3_GetSceneBackgroundDepth(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            surface);
 }
 
-static HRESULT WINAPI d3drm_frame1_GetSceneBackgroundDepth(IDirect3DRMFrame *iface,
-        IDirectDrawSurface **surface)
+static HRESULT WINAPI d3drm_frame1_GetSceneBackgroundDepth(IDirect3DRMFrame *iface, IDirectDrawSurface **surface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetSceneBackgroundDepth(&frame->IDirect3DRMFrame3_iface, surface);
+    return d3drm_frame3_GetSceneBackgroundDepth(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, surface);
 }
 
 static D3DCOLOR WINAPI d3drm_frame3_GetSceneFogColor(IDirect3DRMFrame3 *iface)
@@ -2323,14 +1520,12 @@ static D3DCOLOR WINAPI d3drm_frame3_GetSceneFogColor(IDirect3DRMFrame3 *iface)
 
 static D3DCOLOR WINAPI d3drm_frame2_GetSceneFogColor(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetSceneFogColor(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneFogColor(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DCOLOR WINAPI d3drm_frame1_GetSceneFogColor(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetSceneFogColor(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneFogColor(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static BOOL WINAPI d3drm_frame3_GetSceneFogEnable(IDirect3DRMFrame3 *iface)
@@ -2341,14 +1536,12 @@ static BOOL WINAPI d3drm_frame3_GetSceneFogEnable(IDirect3DRMFrame3 *iface)
 
 static BOOL WINAPI d3drm_frame2_GetSceneFogEnable(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetSceneFogEnable(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneFogEnable(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static BOOL WINAPI d3drm_frame1_GetSceneFogEnable(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetSceneFogEnable(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneFogEnable(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DRMFOGMODE WINAPI d3drm_frame3_GetSceneFogMode(IDirect3DRMFrame3 *iface)
@@ -2359,14 +1552,12 @@ static D3DRMFOGMODE WINAPI d3drm_frame3_GetSceneFogMode(IDirect3DRMFrame3 *iface
 
 static D3DRMFOGMODE WINAPI d3drm_frame2_GetSceneFogMode(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetSceneFogMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneFogMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DRMFOGMODE WINAPI d3drm_frame1_GetSceneFogMode(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetSceneFogMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetSceneFogMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetSceneFogParams(IDirect3DRMFrame3 *iface,
@@ -2379,18 +1570,18 @@ static HRESULT WINAPI d3drm_frame3_GetSceneFogParams(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_GetSceneFogParams(IDirect3DRMFrame2 *iface,
-        D3DVALUE *start, D3DVALUE *end, D3DVALUE *density)
+static HRESULT WINAPI d3drm_frame2_GetSceneFogParams(IDirect3DRMFrame2 *iface, D3DVALUE *start, D3DVALUE *end,
+        D3DVALUE *density)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetSceneFogParams(&frame->IDirect3DRMFrame3_iface, start, end, density);
+    return d3drm_frame3_GetSceneFogParams(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, start, end,
+            density);
 }
 
-static HRESULT WINAPI d3drm_frame1_GetSceneFogParams(IDirect3DRMFrame *iface,
-        D3DVALUE *start, D3DVALUE *end, D3DVALUE *density)
+static HRESULT WINAPI d3drm_frame1_GetSceneFogParams(IDirect3DRMFrame *iface, D3DVALUE *start, D3DVALUE *end,
+        D3DVALUE *density)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetSceneFogParams(&frame->IDirect3DRMFrame3_iface, start, end, density);
+    return d3drm_frame3_GetSceneFogParams(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, start, end,
+            density);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneBackground(IDirect3DRMFrame3 *iface, D3DCOLOR color)
@@ -2406,20 +1597,12 @@ static HRESULT WINAPI d3drm_frame3_SetSceneBackground(IDirect3DRMFrame3 *iface, 
 
 static HRESULT WINAPI d3drm_frame2_SetSceneBackground(IDirect3DRMFrame2 *iface, D3DCOLOR color)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, color 0x%08lx.\n", iface, color);
-
-    return d3drm_frame3_SetSceneBackground(&frame->IDirect3DRMFrame3_iface, color);
+    return d3drm_frame3_SetSceneBackground(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, color);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetSceneBackground(IDirect3DRMFrame *iface, D3DCOLOR color)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, color 0x%08lx.\n", iface, color);
-
-    return d3drm_frame3_SetSceneBackground(&frame->IDirect3DRMFrame3_iface, color);
+    return d3drm_frame3_SetSceneBackground(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, color);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneBackgroundRGB(IDirect3DRMFrame3 *iface,
@@ -2434,24 +1617,18 @@ static HRESULT WINAPI d3drm_frame3_SetSceneBackgroundRGB(IDirect3DRMFrame3 *ifac
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetSceneBackgroundRGB(IDirect3DRMFrame2 *iface,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue)
+static HRESULT WINAPI d3drm_frame2_SetSceneBackgroundRGB(IDirect3DRMFrame2 *iface, D3DVALUE red, D3DVALUE green,
+        D3DVALUE blue)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, red %.8e, green %.8e, blue %.8e.\n", iface, red, green, blue);
-
-    return d3drm_frame3_SetSceneBackgroundRGB(&frame->IDirect3DRMFrame3_iface, red, green, blue);
+    return d3drm_frame3_SetSceneBackgroundRGB(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, red,
+            green, blue);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetSceneBackgroundRGB(IDirect3DRMFrame *iface,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue)
+static HRESULT WINAPI d3drm_frame1_SetSceneBackgroundRGB(IDirect3DRMFrame *iface, D3DVALUE red, D3DVALUE green,
+        D3DVALUE blue)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, red %.8e, green %.8e, blue %.8e.\n", iface, red, green, blue);
-
-    return d3drm_frame3_SetSceneBackgroundRGB(&frame->IDirect3DRMFrame3_iface, red, green, blue);
+    return d3drm_frame3_SetSceneBackgroundRGB(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, red,
+            green, blue);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneBackgroundDepth(IDirect3DRMFrame3 *iface,
@@ -2466,18 +1643,15 @@ static HRESULT WINAPI d3drm_frame3_SetSceneBackgroundDepth(IDirect3DRMFrame3 *if
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetSceneBackgroundDepth(IDirect3DRMFrame2 *iface,
-        IDirectDrawSurface *surface)
+static HRESULT WINAPI d3drm_frame2_SetSceneBackgroundDepth(IDirect3DRMFrame2 *iface, IDirectDrawSurface *surface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetSceneBackgroundDepth(&frame->IDirect3DRMFrame3_iface, surface);
+    return d3drm_frame3_SetSceneBackgroundDepth(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            surface);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetSceneBackgroundDepth(IDirect3DRMFrame *iface,
-        IDirectDrawSurface *surface)
+static HRESULT WINAPI d3drm_frame1_SetSceneBackgroundDepth(IDirect3DRMFrame *iface, IDirectDrawSurface *surface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetSceneBackgroundDepth(&frame->IDirect3DRMFrame3_iface, surface);
+    return d3drm_frame3_SetSceneBackgroundDepth(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, surface);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneBackgroundImage(IDirect3DRMFrame3 *iface,
@@ -2527,14 +1701,12 @@ static HRESULT WINAPI d3drm_frame3_SetSceneFogEnable(IDirect3DRMFrame3 *iface, B
 
 static HRESULT WINAPI d3drm_frame2_SetSceneFogEnable(IDirect3DRMFrame2 *iface, BOOL enable)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetSceneFogEnable(&frame->IDirect3DRMFrame3_iface, enable);
+    return d3drm_frame3_SetSceneFogEnable(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, enable);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetSceneFogEnable(IDirect3DRMFrame *iface, BOOL enable)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetSceneFogEnable(&frame->IDirect3DRMFrame3_iface, enable);
+    return d3drm_frame3_SetSceneFogEnable(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, enable);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneFogColor(IDirect3DRMFrame3 *iface, D3DCOLOR color)
@@ -2546,14 +1718,12 @@ static HRESULT WINAPI d3drm_frame3_SetSceneFogColor(IDirect3DRMFrame3 *iface, D3
 
 static HRESULT WINAPI d3drm_frame2_SetSceneFogColor(IDirect3DRMFrame2 *iface, D3DCOLOR color)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetSceneFogColor(&frame->IDirect3DRMFrame3_iface, color);
+    return d3drm_frame3_SetSceneFogColor(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, color);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetSceneFogColor(IDirect3DRMFrame *iface, D3DCOLOR color)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetSceneFogColor(&frame->IDirect3DRMFrame3_iface, color);
+    return d3drm_frame3_SetSceneFogColor(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, color);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneFogMode(IDirect3DRMFrame3 *iface, D3DRMFOGMODE mode)
@@ -2565,14 +1735,12 @@ static HRESULT WINAPI d3drm_frame3_SetSceneFogMode(IDirect3DRMFrame3 *iface, D3D
 
 static HRESULT WINAPI d3drm_frame2_SetSceneFogMode(IDirect3DRMFrame2 *iface, D3DRMFOGMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetSceneFogMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetSceneFogMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetSceneFogMode(IDirect3DRMFrame *iface, D3DRMFOGMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetSceneFogMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetSceneFogMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSceneFogParams(IDirect3DRMFrame3 *iface,
@@ -2585,18 +1753,18 @@ static HRESULT WINAPI d3drm_frame3_SetSceneFogParams(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetSceneFogParams(IDirect3DRMFrame2 *iface,
-        D3DVALUE start, D3DVALUE end, D3DVALUE density)
+static HRESULT WINAPI d3drm_frame2_SetSceneFogParams(IDirect3DRMFrame2 *iface, D3DVALUE start, D3DVALUE end,
+        D3DVALUE density)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetSceneFogParams(&frame->IDirect3DRMFrame3_iface, start, end, density);
+    return d3drm_frame3_SetSceneFogParams(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, start, end,
+            density);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetSceneFogParams(IDirect3DRMFrame *iface,
-        D3DVALUE start, D3DVALUE end, D3DVALUE density)
+static HRESULT WINAPI d3drm_frame1_SetSceneFogParams(IDirect3DRMFrame *iface, D3DVALUE start, D3DVALUE end,
+        D3DVALUE density)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetSceneFogParams(&frame->IDirect3DRMFrame3_iface, start, end, density);
+    return d3drm_frame3_SetSceneFogParams(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, start, end,
+            density);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetColor(IDirect3DRMFrame3 *iface, D3DCOLOR color)
@@ -2608,14 +1776,12 @@ static HRESULT WINAPI d3drm_frame3_SetColor(IDirect3DRMFrame3 *iface, D3DCOLOR c
 
 static HRESULT WINAPI d3drm_frame2_SetColor(IDirect3DRMFrame2 *iface, D3DCOLOR color)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetColor(&frame->IDirect3DRMFrame3_iface, color);
+    return d3drm_frame3_SetColor(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, color);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetColor(IDirect3DRMFrame *iface, D3DCOLOR color)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetColor(&frame->IDirect3DRMFrame3_iface, color);
+    return d3drm_frame3_SetColor(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, color);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetColorRGB(IDirect3DRMFrame3 *iface,
@@ -2626,18 +1792,14 @@ static HRESULT WINAPI d3drm_frame3_SetColorRGB(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetColorRGB(IDirect3DRMFrame2 *iface,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue)
+static HRESULT WINAPI d3drm_frame2_SetColorRGB(IDirect3DRMFrame2 *iface, D3DVALUE red, D3DVALUE green, D3DVALUE blue)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetColorRGB(&frame->IDirect3DRMFrame3_iface, red, green, blue);
+    return d3drm_frame3_SetColorRGB(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, red, green, blue);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetColorRGB(IDirect3DRMFrame *iface,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue)
+static HRESULT WINAPI d3drm_frame1_SetColorRGB(IDirect3DRMFrame *iface, D3DVALUE red, D3DVALUE green, D3DVALUE blue)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetColorRGB(&frame->IDirect3DRMFrame3_iface, red, green, blue);
+    return d3drm_frame3_SetColorRGB(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, red, green, blue);
 }
 
 static D3DRMZBUFFERMODE WINAPI d3drm_frame3_GetZbufferMode(IDirect3DRMFrame3 *iface)
@@ -2648,14 +1810,12 @@ static D3DRMZBUFFERMODE WINAPI d3drm_frame3_GetZbufferMode(IDirect3DRMFrame3 *if
 
 static D3DRMZBUFFERMODE WINAPI d3drm_frame2_GetZbufferMode(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetZbufferMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetZbufferMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
 static D3DRMZBUFFERMODE WINAPI d3drm_frame1_GetZbufferMode(IDirect3DRMFrame *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_GetZbufferMode(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetZbufferMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetMaterialMode(IDirect3DRMFrame3 *iface, D3DRMMATERIALMODE mode)
@@ -2667,14 +1827,12 @@ static HRESULT WINAPI d3drm_frame3_SetMaterialMode(IDirect3DRMFrame3 *iface, D3D
 
 static HRESULT WINAPI d3drm_frame2_SetMaterialMode(IDirect3DRMFrame2 *iface, D3DRMMATERIALMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetMaterialMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetMaterialMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetMaterialMode(IDirect3DRMFrame *iface, D3DRMMATERIALMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetMaterialMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetMaterialMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetOrientation(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 *reference,
@@ -2686,18 +1844,18 @@ static HRESULT WINAPI d3drm_frame3_SetOrientation(IDirect3DRMFrame3 *iface, IDir
     return frame_set_orientation(frame, ref, dir, up);
 }
 
-static HRESULT WINAPI d3drm_frame2_SetOrientation(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
-        D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
+static HRESULT WINAPI d3drm_frame2_SetOrientation(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference, D3DVALUE dx,
+        D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetOrientation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), dx, dy, dz, ux, uy, uz);
+    return d3drm_frame3_SetOrientation(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), dx, dy, dz, ux, uy, uz);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetOrientation(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference,
-        D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
+static HRESULT WINAPI d3drm_frame1_SetOrientation(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference, D3DVALUE dx,
+        D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetOrientation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), dx, dy, dz, ux, uy, uz);
+    return d3drm_frame3_SetOrientation(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), dx, dy, dz, ux, uy, uz);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetPosition(IDirect3DRMFrame3 *iface,
@@ -2713,18 +1871,18 @@ static HRESULT WINAPI d3drm_frame3_SetPosition(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetPosition(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_frame2_SetPosition(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetPosition(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), x, y, z);
+    return d3drm_frame3_SetPosition(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), x, y, z);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetPosition(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_frame1_SetPosition(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetPosition(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), x, y, z);
+    return d3drm_frame3_SetPosition(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), x, y, z);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetRotation(IDirect3DRMFrame3 *iface,
@@ -2744,18 +1902,18 @@ static HRESULT WINAPI d3drm_frame3_SetRotation(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetRotation(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVALUE x, D3DVALUE y, D3DVALUE z, D3DVALUE theta)
+static HRESULT WINAPI d3drm_frame2_SetRotation(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z, D3DVALUE theta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetRotation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), x, y, z, theta);
+    return d3drm_frame3_SetRotation(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), x, y, z, theta);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetRotation(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVALUE x, D3DVALUE y, D3DVALUE z, D3DVALUE theta)
+static HRESULT WINAPI d3drm_frame1_SetRotation(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z, D3DVALUE theta)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetRotation(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), x, y, z, theta);
+    return d3drm_frame3_SetRotation(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), x, y, z, theta);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetSortMode(IDirect3DRMFrame3 *iface, D3DRMSORTMODE mode)
@@ -2767,14 +1925,12 @@ static HRESULT WINAPI d3drm_frame3_SetSortMode(IDirect3DRMFrame3 *iface, D3DRMSO
 
 static HRESULT WINAPI d3drm_frame2_SetSortMode(IDirect3DRMFrame2 *iface, D3DRMSORTMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetSortMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetSortMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetSortMode(IDirect3DRMFrame *iface, D3DRMSORTMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetSortMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetSortMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetTexture(IDirect3DRMFrame3 *iface, IDirect3DRMTexture3 *texture)
@@ -2841,18 +1997,18 @@ static HRESULT WINAPI d3drm_frame3_SetVelocity(IDirect3DRMFrame3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetVelocity(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DVALUE x, D3DVALUE y, D3DVALUE z, BOOL with_rotation)
+static HRESULT WINAPI d3drm_frame2_SetVelocity(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z, BOOL with_rotation)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetVelocity(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), x, y, z, with_rotation);
+    return d3drm_frame3_SetVelocity(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), x, y, z, with_rotation);
 }
 
-static HRESULT WINAPI d3drm_frame1_SetVelocity(IDirect3DRMFrame *iface,
-        IDirect3DRMFrame *reference, D3DVALUE x, D3DVALUE y, D3DVALUE z, BOOL with_rotation)
+static HRESULT WINAPI d3drm_frame1_SetVelocity(IDirect3DRMFrame *iface, IDirect3DRMFrame *reference, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z, BOOL with_rotation)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetVelocity(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), x, y, z, with_rotation);
+    return d3drm_frame3_SetVelocity(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), x, y, z, with_rotation);
 }
 
 static HRESULT WINAPI d3drm_frame3_SetZbufferMode(IDirect3DRMFrame3 *iface, D3DRMZBUFFERMODE mode)
@@ -2864,14 +2020,12 @@ static HRESULT WINAPI d3drm_frame3_SetZbufferMode(IDirect3DRMFrame3 *iface, D3DR
 
 static HRESULT WINAPI d3drm_frame2_SetZbufferMode(IDirect3DRMFrame2 *iface, D3DRMZBUFFERMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetZbufferMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetZbufferMode(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame1_SetZbufferMode(IDirect3DRMFrame *iface, D3DRMZBUFFERMODE mode)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-    return d3drm_frame3_SetZbufferMode(&frame->IDirect3DRMFrame3_iface, mode);
+    return d3drm_frame3_SetZbufferMode(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, mode);
 }
 
 static HRESULT WINAPI d3drm_frame3_Transform(IDirect3DRMFrame3 *iface, D3DVECTOR *d, D3DVECTOR *s)
@@ -2891,43 +2045,17 @@ static HRESULT WINAPI d3drm_frame3_Transform(IDirect3DRMFrame3 *iface, D3DVECTOR
 
 static HRESULT WINAPI d3drm_frame2_Transform(IDirect3DRMFrame2 *iface, D3DVECTOR *d, D3DVECTOR *s)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-
-    TRACE("iface %p, d %p, s %p.\n", iface, d, s);
-
-    return d3drm_frame3_Transform(&frame->IDirect3DRMFrame3_iface, d, s);
+    return d3drm_frame3_Transform(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, d, s);
 }
 
 static HRESULT WINAPI d3drm_frame1_Transform(IDirect3DRMFrame *iface, D3DVECTOR *d, D3DVECTOR *s)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame(iface);
-
-    TRACE("iface %p, d %p, s %p.\n", iface, d, s);
-
-    return d3drm_frame3_Transform(&frame->IDirect3DRMFrame3_iface, d, s);
+    return d3drm_frame3_Transform(&impl_from_IDirect3DRMFrame(iface)->IDirect3DRMFrame3_iface, d, s);
 }
 
-static HRESULT WINAPI d3drm_frame2_AddMoveCallback2(IDirect3DRMFrame2 *iface,
-        D3DRMFRAMEMOVECALLBACK cb, void *ctx, DWORD flags)
-{
-    FIXME("iface %p, cb %p, ctx %p, flags %#lx stub!\n", iface, cb, ctx, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame3_GetBox(IDirect3DRMFrame3 *iface, D3DRMBOX *box)
-{
-    FIXME("iface %p, box %p stub!\n", iface, box);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame2_GetBox(IDirect3DRMFrame2 *iface, D3DRMBOX *box)
-{
-    FIXME("iface %p, box %p stub!\n", iface, box);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_frame2_AddMoveCallback2, (IDirect3DRMFrame2 *iface, D3DRMFRAMEMOVECALLBACK cb, void *ctx, DWORD flags))
+RM_STUB(d3drm_frame3_GetBox, (IDirect3DRMFrame3 *iface, D3DRMBOX *box))
+RM_STUB(d3drm_frame2_GetBox, (IDirect3DRMFrame2 *iface, D3DRMBOX *box))
 
 static BOOL WINAPI d3drm_frame3_GetBoxEnable(IDirect3DRMFrame3 *iface)
 {
@@ -2955,8 +2083,7 @@ static HRESULT WINAPI d3drm_frame3_GetAxes(IDirect3DRMFrame3 *iface, D3DVECTOR *
 
 static HRESULT WINAPI d3drm_frame2_GetAxes(IDirect3DRMFrame2 *iface, D3DVECTOR *dir, D3DVECTOR *up)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetAxes(&frame->IDirect3DRMFrame3_iface, dir, up);
+    return d3drm_frame3_GetAxes(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, dir, up);
 }
 
 static HRESULT WINAPI d3drm_frame3_GetMaterial(IDirect3DRMFrame3 *iface, IDirect3DRMMaterial2 **material)
@@ -2994,37 +2121,13 @@ static BOOL WINAPI d3drm_frame3_GetInheritAxes(IDirect3DRMFrame3 *iface)
 
 static BOOL WINAPI d3drm_frame2_GetInheritAxes(IDirect3DRMFrame2 *iface)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_GetInheritAxes(&frame->IDirect3DRMFrame3_iface);
+    return d3drm_frame3_GetInheritAxes(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface);
 }
 
-static HRESULT WINAPI d3drm_frame3_GetHierarchyBox(IDirect3DRMFrame3 *iface, D3DRMBOX *box)
-{
-    FIXME("iface %p, box %p stub!\n", iface, box);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame2_GetHierarchyBox(IDirect3DRMFrame2 *iface, D3DRMBOX *box)
-{
-    FIXME("iface %p, box %p stub!\n", iface, box);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame3_SetBox(IDirect3DRMFrame3 *iface, D3DRMBOX *box)
-{
-    FIXME("iface %p, box %p stub!\n", iface, box);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame3_SetBoxEnable(IDirect3DRMFrame3 *iface, BOOL enable)
-{
-    FIXME("iface %p, enable %#x stub!\n", iface, enable);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_frame3_GetHierarchyBox, (IDirect3DRMFrame3 *iface, D3DRMBOX *box))
+RM_STUB(d3drm_frame2_GetHierarchyBox, (IDirect3DRMFrame2 *iface, D3DRMBOX *box))
+RM_STUB(d3drm_frame3_SetBox, (IDirect3DRMFrame3 *iface, D3DRMBOX *box))
+RM_STUB(d3drm_frame3_SetBoxEnable, (IDirect3DRMFrame3 *iface, BOOL enable))
 
 static HRESULT WINAPI d3drm_frame3_SetAxes(IDirect3DRMFrame3 *iface,
         D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
@@ -3086,27 +2189,23 @@ static HRESULT WINAPI d3drm_frame3_RayPick(IDirect3DRMFrame3 *iface, IDirect3DRM
 /* win98rw: the methods IDirect3DRMFrame2 has after GetHierarchyBox */
 static HRESULT WINAPI d3drm_frame2_SetBox(IDirect3DRMFrame2 *iface, D3DRMBOX *box)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetBox(&frame->IDirect3DRMFrame3_iface, box);
+    return d3drm_frame3_SetBox(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, box);
 }
 
 static HRESULT WINAPI d3drm_frame2_SetBoxEnable(IDirect3DRMFrame2 *iface, BOOL enable)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetBoxEnable(&frame->IDirect3DRMFrame3_iface, enable);
+    return d3drm_frame3_SetBoxEnable(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, enable);
 }
 
-static HRESULT WINAPI d3drm_frame2_SetAxes(IDirect3DRMFrame2 *iface,
-        D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
+static HRESULT WINAPI d3drm_frame2_SetAxes(IDirect3DRMFrame2 *iface, D3DVALUE dx, D3DVALUE dy, D3DVALUE dz,
+        D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetAxes(&frame->IDirect3DRMFrame3_iface, dx, dy, dz, ux, uy, uz);
+    return d3drm_frame3_SetAxes(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, dx, dy, dz, ux, uy, uz);
 }
 
 static HRESULT WINAPI d3drm_frame2_SetInheritAxes(IDirect3DRMFrame2 *iface, BOOL inherit)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetInheritAxes(&frame->IDirect3DRMFrame3_iface, inherit);
+    return d3drm_frame3_SetInheritAxes(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, inherit);
 }
 
 static HRESULT WINAPI d3drm_frame2_SetMaterial(IDirect3DRMFrame2 *iface, IDirect3DRMMaterial *material)
@@ -3123,37 +2222,24 @@ static HRESULT WINAPI d3drm_frame2_SetMaterial(IDirect3DRMFrame2 *iface, IDirect
     return hr;
 }
 
-static HRESULT WINAPI d3drm_frame2_SetQuaternion(IDirect3DRMFrame2 *iface,
-        IDirect3DRMFrame *reference, D3DRMQUATERNION *q)
+static HRESULT WINAPI d3drm_frame2_SetQuaternion(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
+        D3DRMQUATERNION *q)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_SetQuaternion(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), q);
+    return d3drm_frame3_SetQuaternion(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface,
+            frame3_of(reference), q);
 }
 
-static HRESULT WINAPI d3drm_frame2_RayPick(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
-        D3DRMRAY *ray, DWORD flags, IDirect3DRMPicked2Array **visuals)
+static HRESULT WINAPI d3drm_frame2_RayPick(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference, D3DRMRAY *ray,
+        DWORD flags, IDirect3DRMPicked2Array **visuals)
 {
-    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
-    return d3drm_frame3_RayPick(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), ray, flags, visuals);
+    return d3drm_frame3_RayPick(&impl_from_IDirect3DRMFrame2(iface)->IDirect3DRMFrame3_iface, frame3_of(reference),
+            ray, flags, visuals);
 }
 
-static HRESULT WINAPI d3drm_frame2_Save(IDirect3DRMFrame2 *iface,
-        const char *filename, D3DRMXOFFORMAT format, D3DRMSAVEOPTIONS flags)
-{
-    FIXME("iface %p, filename %s, format %#x, flags %#lx stub!\n",
-            iface, debugstr_a(filename), format, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame3_Save(IDirect3DRMFrame3 *iface,
-        const char *filename, D3DRMXOFFORMAT format, D3DRMSAVEOPTIONS flags)
-{
-    FIXME("iface %p, filename %s, format %#x, flags %#lx stub!\n",
-            iface, debugstr_a(filename), format, flags);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_frame2_Save, (IDirect3DRMFrame2 *iface, const char *filename, D3DRMXOFFORMAT format,
+        D3DRMSAVEOPTIONS flags))
+RM_STUB(d3drm_frame3_Save, (IDirect3DRMFrame3 *iface, const char *filename, D3DRMXOFFORMAT format,
+        D3DRMSAVEOPTIONS flags))
 
 static HRESULT WINAPI d3drm_frame3_TransformVectors(IDirect3DRMFrame3 *iface,
         IDirect3DRMFrame3 *reference, DWORD num, D3DVECTOR *dst, D3DVECTOR *src)
@@ -3227,35 +2313,12 @@ static HRESULT WINAPI d3drm_frame3_GetSceneFogMethod(IDirect3DRMFrame3 *iface, D
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_frame3_SetMaterialOverride(IDirect3DRMFrame3 *iface,
-        D3DRMMATERIALOVERRIDE *override)
-{
-    FIXME("iface %p, override %p stub!\n", iface, override);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_frame3_GetMaterialOverride(IDirect3DRMFrame3 *iface,
-        D3DRMMATERIALOVERRIDE *override)
-{
-    FIXME("iface %p, override %p stub!\n", iface, override);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_frame3_SetMaterialOverride, (IDirect3DRMFrame3 *iface, D3DRMMATERIALOVERRIDE *override))
+RM_STUB(d3drm_frame3_GetMaterialOverride, (IDirect3DRMFrame3 *iface, D3DRMMATERIALOVERRIDE *override))
 
 static const struct IDirect3DRMFrame3Vtbl d3drm_frame3_vtbl =
 {
-    d3drm_frame3_QueryInterface,
-    d3drm_frame3_AddRef,
-    d3drm_frame3_Release,
-    d3drm_frame3_Clone,
-    d3drm_frame3_AddDestroyCallback,
-    d3drm_frame3_DeleteDestroyCallback,
-    d3drm_frame3_SetAppData,
-    d3drm_frame3_GetAppData,
-    d3drm_frame3_SetName,
-    d3drm_frame3_GetName,
-    d3drm_frame3_GetClassName,
+    RM_OBJECT_VTBL(d3drm_frame3),
     d3drm_frame3_AddChild,
     d3drm_frame3_AddLight,
     d3drm_frame3_AddMoveCallback,
@@ -3338,17 +2401,7 @@ static const struct IDirect3DRMFrame3Vtbl d3drm_frame3_vtbl =
 
 static const struct IDirect3DRMFrame2Vtbl d3drm_frame2_vtbl =
 {
-    d3drm_frame2_QueryInterface,
-    d3drm_frame2_AddRef,
-    d3drm_frame2_Release,
-    d3drm_frame2_Clone,
-    d3drm_frame2_AddDestroyCallback,
-    d3drm_frame2_DeleteDestroyCallback,
-    d3drm_frame2_SetAppData,
-    d3drm_frame2_GetAppData,
-    d3drm_frame2_SetName,
-    d3drm_frame2_GetName,
-    d3drm_frame2_GetClassName,
+    RM_OBJECT_VTBL(d3drm_frame2),
     d3drm_frame2_AddChild,
     d3drm_frame2_AddLight,
     d3drm_frame2_AddMoveCallback,
@@ -3426,17 +2479,7 @@ static const struct IDirect3DRMFrame2Vtbl d3drm_frame2_vtbl =
 
 static const struct IDirect3DRMFrameVtbl d3drm_frame1_vtbl =
 {
-    d3drm_frame1_QueryInterface,
-    d3drm_frame1_AddRef,
-    d3drm_frame1_Release,
-    d3drm_frame1_Clone,
-    d3drm_frame1_AddDestroyCallback,
-    d3drm_frame1_DeleteDestroyCallback,
-    d3drm_frame1_SetAppData,
-    d3drm_frame1_GetAppData,
-    d3drm_frame1_SetName,
-    d3drm_frame1_GetName,
-    d3drm_frame1_GetClassName,
+    RM_OBJECT_VTBL(d3drm_frame1),
     d3drm_frame1_AddChild,
     d3drm_frame1_AddLight,
     d3drm_frame1_AddMoveCallback,
@@ -3572,56 +2615,23 @@ HRESULT d3drm_frame_create(struct d3drm_frame **frame, IUnknown *parent_frame, I
     return hr;
 }
 
-static HRESULT WINAPI d3drm_animation2_QueryInterface(IDirect3DRMAnimation2 *iface, REFIID riid, void **out)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimation)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        *out = &animation->IDirect3DRMAnimation_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMAnimation2))
-    {
-        *out = &animation->IDirect3DRMAnimation2_iface;
-    }
-    else
-    {
-        *out = NULL;
-        WARN("%s not implemented, returning CLASS_E_CLASSNOTAVAILABLE.\n", debugstr_guid(riid));
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
-}
+RM_QUERY(d3drm_animation2, IDirect3DRMAnimation2, CLASS_E_CLASSNOTAVAILABLE,
+        RM_IID(d3drm_animation, IDirect3DRMAnimation, IDirect3DRMAnimation),
+        RM_IID(d3drm_animation, IDirect3DRMObject, IDirect3DRMAnimation),
+        RM_IID(d3drm_animation, IUnknown, IDirect3DRMAnimation),
+        RM_IID(d3drm_animation, IDirect3DRMAnimation2, IDirect3DRMAnimation2))
 
 static HRESULT WINAPI d3drm_animation1_QueryInterface(IDirect3DRMAnimation *iface, REFIID riid, void **out)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return IDirect3DRMAnimation2_QueryInterface(&animation->IDirect3DRMAnimation2_iface, riid, out);
+    return IDirect3DRMAnimation2_QueryInterface(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface,
+            riid, out);
 }
 
-static ULONG WINAPI d3drm_animation2_AddRef(IDirect3DRMAnimation2 *iface)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-    ULONG refcount = InterlockedIncrement(&animation->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_animation2, IDirect3DRMAnimation2, ref)
 
 static ULONG WINAPI d3drm_animation1_AddRef(IDirect3DRMAnimation *iface)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-    return IDirect3DRMAnimation2_AddRef(&animation->IDirect3DRMAnimation2_iface);
+    return IDirect3DRMAnimation2_AddRef(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface);
 }
 
 static ULONG WINAPI d3drm_animation2_Release(IDirect3DRMAnimation2 *iface)
@@ -3646,156 +2656,12 @@ static ULONG WINAPI d3drm_animation2_Release(IDirect3DRMAnimation2 *iface)
 
 static ULONG WINAPI d3drm_animation1_Release(IDirect3DRMAnimation *iface)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    return IDirect3DRMAnimation2_Release(&animation->IDirect3DRMAnimation2_iface);
+    return IDirect3DRMAnimation2_Release(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface);
 }
 
-static HRESULT WINAPI d3drm_animation2_Clone(IDirect3DRMAnimation2 *iface, IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_animation2, IDirect3DRMAnimation2)
 
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_animation1_Clone(IDirect3DRMAnimation *iface, IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_animation2_AddDestroyCallback(IDirect3DRMAnimation2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&animation->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_animation1_AddDestroyCallback(IDirect3DRMAnimation *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMAnimation2_AddDestroyCallback(&animation->IDirect3DRMAnimation2_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_animation2_DeleteDestroyCallback(IDirect3DRMAnimation2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&animation->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_animation1_DeleteDestroyCallback(IDirect3DRMAnimation *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMAnimation2_DeleteDestroyCallback(&animation->IDirect3DRMAnimation2_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_animation2_SetAppData(IDirect3DRMAnimation2 *iface, DWORD data)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    animation->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static HRESULT WINAPI d3drm_animation1_SetAppData(IDirect3DRMAnimation *iface, DWORD data)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_animation2_SetAppData(&animation->IDirect3DRMAnimation2_iface, data);
-}
-
-static DWORD WINAPI d3drm_animation2_GetAppData(IDirect3DRMAnimation2 *iface)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return animation->obj.appdata;
-}
-
-static DWORD WINAPI d3drm_animation1_GetAppData(IDirect3DRMAnimation *iface)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_animation2_GetAppData(&animation->IDirect3DRMAnimation2_iface);
-}
-
-static HRESULT WINAPI d3drm_animation2_SetName(IDirect3DRMAnimation2 *iface, const char *name)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&animation->obj, name);
-}
-
-static HRESULT WINAPI d3drm_animation1_SetName(IDirect3DRMAnimation *iface, const char *name)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_animation2_SetName(&animation->IDirect3DRMAnimation2_iface, name);
-}
-
-static HRESULT WINAPI d3drm_animation2_GetName(IDirect3DRMAnimation2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&animation->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_animation1_GetName(IDirect3DRMAnimation *iface, DWORD *size, char *name)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_animation2_GetName(&animation->IDirect3DRMAnimation2_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_animation2_GetClassName(IDirect3DRMAnimation2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&animation->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_animation1_GetClassName(IDirect3DRMAnimation *iface, DWORD *size, char *name)
-{
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_animation2_GetClassName(&animation->IDirect3DRMAnimation2_iface, size, name);
-}
+RM_OBJECT_METHODS(d3drm_animation1, IDirect3DRMAnimation)
 
 static HRESULT WINAPI d3drm_animation2_SetOptions(IDirect3DRMAnimation2 *iface, D3DRMANIMATIONOPTIONS options)
 {
@@ -3824,11 +2690,7 @@ static HRESULT WINAPI d3drm_animation2_SetOptions(IDirect3DRMAnimation2 *iface, 
 
 static HRESULT WINAPI d3drm_animation1_SetOptions(IDirect3DRMAnimation *iface, D3DRMANIMATIONOPTIONS options)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, %#lx.\n", iface, options);
-
-    return d3drm_animation2_SetOptions(&animation->IDirect3DRMAnimation2_iface, options);
+    return d3drm_animation2_SetOptions(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface, options);
 }
 
 static SIZE_T d3drm_animation_lookup_key(const struct d3drm_animation_key *keys,
@@ -3969,11 +2831,8 @@ static HRESULT WINAPI d3drm_animation2_AddRotateKey(IDirect3DRMAnimation2 *iface
 
 static HRESULT WINAPI d3drm_animation1_AddRotateKey(IDirect3DRMAnimation *iface, D3DVALUE time, D3DRMQUATERNION *q)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, time %.8e, q %p.\n", iface, time, q);
-
-    return d3drm_animation2_AddRotateKey(&animation->IDirect3DRMAnimation2_iface, time, q);
+    return d3drm_animation2_AddRotateKey(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface, time,
+            q);
 }
 
 static HRESULT WINAPI d3drm_animation2_AddPositionKey(IDirect3DRMAnimation2 *iface, D3DVALUE time,
@@ -3994,14 +2853,11 @@ static HRESULT WINAPI d3drm_animation2_AddPositionKey(IDirect3DRMAnimation2 *ifa
     return d3drm_animation2_AddKey(iface, &key);
 }
 
-static HRESULT WINAPI d3drm_animation1_AddPositionKey(IDirect3DRMAnimation *iface, D3DVALUE time,
-        D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_animation1_AddPositionKey(IDirect3DRMAnimation *iface, D3DVALUE time, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, time %.8e, x %.8e, y %.8e, z %.8e.\n", iface, time, x, y, z);
-
-    return d3drm_animation2_AddPositionKey(&animation->IDirect3DRMAnimation2_iface, time, x, y, z);
+    return d3drm_animation2_AddPositionKey(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface, time,
+            x, y, z);
 }
 
 static HRESULT WINAPI d3drm_animation2_AddScaleKey(IDirect3DRMAnimation2 *iface, D3DVALUE time,
@@ -4022,14 +2878,11 @@ static HRESULT WINAPI d3drm_animation2_AddScaleKey(IDirect3DRMAnimation2 *iface,
     return d3drm_animation2_AddKey(iface, &key);
 }
 
-static HRESULT WINAPI d3drm_animation1_AddScaleKey(IDirect3DRMAnimation *iface, D3DVALUE time,
-        D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_animation1_AddScaleKey(IDirect3DRMAnimation *iface, D3DVALUE time, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, time %.8e, x %.8e, y %.8e, z %.8e.\n", iface, time, x, y, z);
-
-    return d3drm_animation2_AddScaleKey(&animation->IDirect3DRMAnimation2_iface, time, x, y, z);
+    return d3drm_animation2_AddScaleKey(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface, time, x,
+            y, z);
 }
 
 static void d3drm_animation_delete_key(struct d3drm_animation_keys *keys, const struct d3drm_animation_key *key)
@@ -4062,11 +2915,7 @@ static HRESULT WINAPI d3drm_animation2_DeleteKey(IDirect3DRMAnimation2 *iface, D
 
 static HRESULT WINAPI d3drm_animation1_DeleteKey(IDirect3DRMAnimation *iface, D3DVALUE time)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p, time %.8e.\n", iface, time);
-
-    return d3drm_animation2_DeleteKey(&animation->IDirect3DRMAnimation2_iface, time);
+    return d3drm_animation2_DeleteKey(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface, time);
 }
 
 static HRESULT WINAPI d3drm_animation1_SetFrame(IDirect3DRMAnimation *iface, IDirect3DRMFrame *frame)
@@ -4108,11 +2957,7 @@ static D3DRMANIMATIONOPTIONS WINAPI d3drm_animation2_GetOptions(IDirect3DRMAnima
 
 static D3DRMANIMATIONOPTIONS WINAPI d3drm_animation1_GetOptions(IDirect3DRMAnimation *iface)
 {
-    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_animation2_GetOptions(&animation->IDirect3DRMAnimation2_iface);
+    return d3drm_animation2_GetOptions(&impl_from_IDirect3DRMAnimation(iface)->IDirect3DRMAnimation2_iface);
 }
 
 static HRESULT WINAPI d3drm_animation2_SetFrame(IDirect3DRMAnimation2 *iface, IDirect3DRMFrame3 *frame)
@@ -4151,19 +2996,8 @@ static HRESULT WINAPI d3drm_animation2_GetFrame(IDirect3DRMAnimation2 *iface, ID
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_animation2_DeleteKeyByID(IDirect3DRMAnimation2 *iface, DWORD id)
-{
-    FIXME("iface %p, id %#lx.\n", iface, id);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_animation2_ModifyKey(IDirect3DRMAnimation2 *iface, D3DRMANIMATIONKEY *key)
-{
-    FIXME("iface %p, key %p.\n", iface, key);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_animation2_DeleteKeyByID, (IDirect3DRMAnimation2 *iface, DWORD id))
+RM_STUB(d3drm_animation2_ModifyKey, (IDirect3DRMAnimation2 *iface, D3DRMANIMATIONKEY *key))
 
 static HRESULT WINAPI d3drm_animation2_GetKeys(IDirect3DRMAnimation2 *iface, D3DVALUE time_min, D3DVALUE time_max,
         DWORD *key_count, D3DRMANIMATIONKEY *keys)
@@ -4236,17 +3070,7 @@ static HRESULT WINAPI d3drm_animation2_GetKeys(IDirect3DRMAnimation2 *iface, D3D
 
 static const struct IDirect3DRMAnimationVtbl d3drm_animation1_vtbl =
 {
-    d3drm_animation1_QueryInterface,
-    d3drm_animation1_AddRef,
-    d3drm_animation1_Release,
-    d3drm_animation1_Clone,
-    d3drm_animation1_AddDestroyCallback,
-    d3drm_animation1_DeleteDestroyCallback,
-    d3drm_animation1_SetAppData,
-    d3drm_animation1_GetAppData,
-    d3drm_animation1_SetName,
-    d3drm_animation1_GetName,
-    d3drm_animation1_GetClassName,
+    RM_OBJECT_VTBL(d3drm_animation1),
     d3drm_animation1_SetOptions,
     d3drm_animation1_AddRotateKey,
     d3drm_animation1_AddPositionKey,
@@ -4259,17 +3083,7 @@ static const struct IDirect3DRMAnimationVtbl d3drm_animation1_vtbl =
 
 static const struct IDirect3DRMAnimation2Vtbl d3drm_animation2_vtbl =
 {
-    d3drm_animation2_QueryInterface,
-    d3drm_animation2_AddRef,
-    d3drm_animation2_Release,
-    d3drm_animation2_Clone,
-    d3drm_animation2_AddDestroyCallback,
-    d3drm_animation2_DeleteDestroyCallback,
-    d3drm_animation2_SetAppData,
-    d3drm_animation2_GetAppData,
-    d3drm_animation2_SetName,
-    d3drm_animation2_GetName,
-    d3drm_animation2_GetClassName,
+    RM_OBJECT_VTBL(d3drm_animation2),
     d3drm_animation2_SetOptions,
     d3drm_animation2_AddRotateKey,
     d3drm_animation2_AddPositionKey,

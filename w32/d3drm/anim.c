@@ -173,21 +173,7 @@ HRESULT d3drm_animation_set_time(struct d3drm_animation *a, D3DVALUE time)
 
 /* ------------------------------------------------ animation arrays */
 
-struct d3drm_animation_array
-{
-    IDirect3DRMAnimationArray IDirect3DRMAnimationArray_iface;
-    LONG ref;
-    DWORD size;
-    IDirect3DRMAnimation2 **items;
-};
-
-RM_IMPL(IDirect3DRMAnimationArray, d3drm_animation_array)
-
-static void *anim_array_query(struct d3drm_animation_array *a, REFIID riid)
-{
-    return IsEqualGUID(riid, &IID_IDirect3DRMAnimationArray) || IsEqualGUID(riid, &IID_IUnknown)
-            ? &a->IDirect3DRMAnimationArray_iface : NULL;
-}
+RM_ARRAY(d3drm_animation_array, IDirect3DRMAnimationArray, IDirect3DRMAnimation2)
 
 static void release_animations(IDirect3DRMAnimation2 **anims, SIZE_T n)
 {
@@ -196,40 +182,6 @@ static void release_animations(IDirect3DRMAnimation2 **anims, SIZE_T n)
         IDirect3DRMAnimation2_Release(anims[i]);
     free(anims);
 }
-
-static void anim_array_destroy(struct d3drm_animation_array *a)
-{
-    release_animations(a->items, a->size);
-    free(a);
-}
-
-RM_UNKNOWN(anim_array, IDirect3DRMAnimationArray, ref, E_NOINTERFACE, anim_array_query, anim_array_destroy)
-
-static DWORD WINAPI anim_array_GetSize(IDirect3DRMAnimationArray *iface)
-{
-    return impl_from_IDirect3DRMAnimationArray(iface)->size;
-}
-
-static HRESULT WINAPI anim_array_GetElement(IDirect3DRMAnimationArray *iface, DWORD index,
-        IDirect3DRMAnimation2 **element)
-{
-    struct d3drm_animation_array *a = impl_from_IDirect3DRMAnimationArray(iface);
-    if (!element)
-        return D3DRMERR_BADVALUE;
-    if (index >= a->size)
-    {
-        *element = NULL;
-        return D3DRMERR_BADVALUE;
-    }
-    *element = a->items[index];
-    IDirect3DRMAnimation2_AddRef(*element);
-    return D3DRM_OK;
-}
-
-static const struct IDirect3DRMAnimationArrayVtbl anim_array_vtbl =
-{
-    RM_UNKNOWN_VTBL(anim_array), anim_array_GetSize, anim_array_GetElement,
-};
 
 /* -------------------------------------------------- animation sets */
 
@@ -246,16 +198,6 @@ struct d3drm_animation_set
 RM_IMPL(IDirect3DRMAnimationSet, d3drm_animation_set)
 RM_IMPL(IDirect3DRMAnimationSet2, d3drm_animation_set)
 
-static void *set_query(struct d3drm_animation_set *s, REFIID riid)
-{
-    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationSet) || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-        return &s->IDirect3DRMAnimationSet_iface;
-    if (IsEqualGUID(riid, &IID_IDirect3DRMAnimationSet2))
-        return &s->IDirect3DRMAnimationSet2_iface;
-    return NULL;
-}
-
 static void set_destroy(struct d3drm_animation_set *s)
 {
     d3drm_object_cleanup((IDirect3DRMObject *)&s->IDirect3DRMAnimationSet_iface, &s->obj);
@@ -264,8 +206,12 @@ static void set_destroy(struct d3drm_animation_set *s)
     free(s);
 }
 
-RM_OBJECT(set1, IDirect3DRMAnimationSet, CLASS_E_CLASSNOTAVAILABLE, set_query, set_destroy)
-RM_OBJECT(set2, IDirect3DRMAnimationSet2, CLASS_E_CLASSNOTAVAILABLE, set_query, set_destroy)
+#define SET_IIDS RM_IID(d3drm_animation_set, IDirect3DRMAnimationSet, IDirect3DRMAnimationSet), \
+        RM_IID(d3drm_animation_set, IDirect3DRMObject, IDirect3DRMAnimationSet), \
+        RM_IID(d3drm_animation_set, IUnknown, IDirect3DRMAnimationSet), \
+        RM_IID(d3drm_animation_set, IDirect3DRMAnimationSet2, IDirect3DRMAnimationSet2)
+RM_OBJECT(set1, IDirect3DRMAnimationSet, set_destroy, CLASS_E_CLASSNOTAVAILABLE, SET_IIDS)
+RM_OBJECT(set2, IDirect3DRMAnimationSet2, set_destroy, CLASS_E_CLASSNOTAVAILABLE, SET_IIDS)
 
 /* where animation is in the set; its count: not there */
 static SIZE_T set_find(const struct d3drm_animation_set *s, IDirect3DRMAnimation2 *animation)
@@ -323,28 +269,13 @@ static HRESULT WINAPI set2_SetTime(IDirect3DRMAnimationSet2 *iface, D3DVALUE tim
 static HRESULT WINAPI set2_GetAnimations(IDirect3DRMAnimationSet2 *iface, IDirect3DRMAnimationArray **array)
 {
     struct d3drm_animation_set *s = impl_from_IDirect3DRMAnimationSet2(iface);
-    struct d3drm_animation_array *a;
-    SIZE_T i;
 
     TRACE("iface %p, array %p.\n", iface, array);
 
     if (!array)
         return D3DRMERR_BADVALUE;
-    if (!(a = calloc(1, sizeof(*a))) || (s->count && !(a->items = calloc(s->count, sizeof(*a->items)))))
-    {
-        free(a);
-        return E_OUTOFMEMORY;
-    }
-    a->IDirect3DRMAnimationArray_iface.lpVtbl = &anim_array_vtbl;
-    a->ref = 1;
-    a->size = s->count;
-    for (i = 0; i < s->count; ++i)
-    {
-        a->items[i] = s->anims[i];
-        IDirect3DRMAnimation2_AddRef(a->items[i]);
-    }
-    *array = &a->IDirect3DRMAnimationArray_iface;
-    return D3DRM_OK;
+    *array = d3drm_animation_array_new(s->count, s->anims);
+    return *array ? D3DRM_OK : E_OUTOFMEMORY;
 }
 
 /* ---------------------------------------------- loading from .X */

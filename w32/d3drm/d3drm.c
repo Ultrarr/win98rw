@@ -20,7 +20,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
@@ -224,20 +224,9 @@ struct d3drm
     struct d3drm_device **devices;
 };
 
-static inline struct d3drm *impl_from_IDirect3DRM(IDirect3DRM *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm, IDirect3DRM_iface);
-}
-
-static inline struct d3drm *impl_from_IDirect3DRM2(IDirect3DRM2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm, IDirect3DRM2_iface);
-}
-
-static inline struct d3drm *impl_from_IDirect3DRM3(IDirect3DRM3 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm, IDirect3DRM3_iface);
-}
+RM_IMPL(IDirect3DRM, d3drm)
+RM_IMPL(IDirect3DRM2, d3drm)
+RM_IMPL(IDirect3DRM3, d3drm)
 
 static void d3drm_destroy(struct d3drm *d3drm)
 {
@@ -245,35 +234,11 @@ static void d3drm_destroy(struct d3drm *d3drm)
     free(d3drm);
 }
 
-static HRESULT WINAPI d3drm1_QueryInterface(IDirect3DRM *iface, REFIID riid, void **out)
-{
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRM)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        *out = &d3drm->IDirect3DRM_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRM2))
-    {
-        *out = &d3drm->IDirect3DRM2_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRM3))
-    {
-        *out = &d3drm->IDirect3DRM3_iface;
-    }
-    else
-    {
-        *out = NULL;
-        WARN("%s not implemented, returning CLASS_E_CLASSNOTAVAILABLE.\n", debugstr_guid(riid));
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
-}
+RM_QUERY(d3drm1, IDirect3DRM, CLASS_E_CLASSNOTAVAILABLE,
+        RM_IID(d3drm, IDirect3DRM, IDirect3DRM),
+        RM_IID(d3drm, IUnknown, IDirect3DRM),
+        RM_IID(d3drm, IDirect3DRM2, IDirect3DRM2),
+        RM_IID(d3drm, IDirect3DRM3, IDirect3DRM3))
 
 static ULONG WINAPI d3drm1_AddRef(IDirect3DRM *iface)
 {
@@ -301,15 +266,9 @@ static ULONG WINAPI d3drm1_Release(IDirect3DRM *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm1_CreateObject(IDirect3DRM *iface,
-        REFCLSID clsid, IUnknown *outer, REFIID iid, void **out)
+static HRESULT WINAPI d3drm1_CreateObject(IDirect3DRM *iface, REFCLSID clsid, IUnknown *outer, REFIID iid, void **out)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, clsid %s, outer %p, iid %s, out %p.\n",
-            iface, debugstr_guid(clsid), outer, debugstr_guid(iid), out);
-
-    return IDirect3DRM3_CreateObject(&d3drm->IDirect3DRM3_iface, clsid, outer, iid, out);
+    return IDirect3DRM3_CreateObject(&impl_from_IDirect3DRM(iface)->IDirect3DRM3_iface, clsid, outer, iid, out);
 }
 
 static HRESULT WINAPI d3drm1_CreateFrame(IDirect3DRM *iface,
@@ -330,20 +289,13 @@ static HRESULT WINAPI d3drm1_CreateFrame(IDirect3DRM *iface,
 
 static HRESULT WINAPI d3drm1_CreateMesh(IDirect3DRM *iface, IDirect3DRMMesh **mesh)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, mesh %p.\n", iface, mesh);
-
-    return IDirect3DRM3_CreateMesh(&d3drm->IDirect3DRM3_iface, mesh);
+    return IDirect3DRM3_CreateMesh(&impl_from_IDirect3DRM(iface)->IDirect3DRM3_iface, mesh);
 }
 
 static HRESULT WINAPI d3drm1_CreateMeshBuilder(IDirect3DRM *iface, IDirect3DRMMeshBuilder **mesh_builder)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, mesh_builder %p.\n", iface, mesh_builder);
-
-    return IDirect3DRM2_CreateMeshBuilder(&d3drm->IDirect3DRM2_iface, (IDirect3DRMMeshBuilder2 **)mesh_builder);
+    return IDirect3DRM2_CreateMeshBuilder(&impl_from_IDirect3DRM(iface)->IDirect3DRM2_iface,
+            (IDirect3DRMMeshBuilder2 **)mesh_builder);
 }
 
 static HRESULT WINAPI d3drm1_CreateFace(IDirect3DRM *iface, IDirect3DRMFace **face)
@@ -420,35 +372,23 @@ static HRESULT WINAPI d3drm1_CreateTexture(IDirect3DRM *iface,
     return hr;
 }
 
-static HRESULT WINAPI d3drm1_CreateLight(IDirect3DRM *iface,
-        D3DRMLIGHTTYPE type, D3DCOLOR color, IDirect3DRMLight **light)
+static HRESULT WINAPI d3drm1_CreateLight(IDirect3DRM *iface, D3DRMLIGHTTYPE type, D3DCOLOR color,
+        IDirect3DRMLight **light)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, type %#x, color 0x%08lx, light %p.\n", iface, type, color, light);
-
-    return IDirect3DRM3_CreateLight(&d3drm->IDirect3DRM3_iface, type, color, light);
+    return IDirect3DRM3_CreateLight(&impl_from_IDirect3DRM(iface)->IDirect3DRM3_iface, type, color, light);
 }
 
-static HRESULT WINAPI d3drm1_CreateLightRGB(IDirect3DRM *iface, D3DRMLIGHTTYPE type,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue, IDirect3DRMLight **light)
+static HRESULT WINAPI d3drm1_CreateLightRGB(IDirect3DRM *iface, D3DRMLIGHTTYPE type, D3DVALUE red, D3DVALUE green,
+        D3DVALUE blue, IDirect3DRMLight **light)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, type %#x, red %.8e, green %.8e, blue %.8e, light %p.\n",
-            iface, type, red, green, blue, light);
-
-    return IDirect3DRM3_CreateLightRGB(&d3drm->IDirect3DRM3_iface, type, red, green, blue, light);
+    return IDirect3DRM3_CreateLightRGB(&impl_from_IDirect3DRM(iface)->IDirect3DRM3_iface, type, red, green, blue,
+            light);
 }
 
-static HRESULT WINAPI d3drm1_CreateMaterial(IDirect3DRM *iface,
-        D3DVALUE power, IDirect3DRMMaterial **material)
+static HRESULT WINAPI d3drm1_CreateMaterial(IDirect3DRM *iface, D3DVALUE power, IDirect3DRMMaterial **material)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, power %.8e, material %p.\n", iface, power, material);
-
-    return IDirect3DRM3_CreateMaterial(&d3drm->IDirect3DRM3_iface, power, (IDirect3DRMMaterial2 **)material);
+    return IDirect3DRM3_CreateMaterial(&impl_from_IDirect3DRM(iface)->IDirect3DRM3_iface, power,
+            (IDirect3DRMMaterial2 **)material);
 }
 
 static HRESULT WINAPI d3drm1_CreateDevice(IDirect3DRM *iface,
@@ -706,14 +646,10 @@ static HRESULT WINAPI d3drm1_CreateWrap(IDirect3DRM *iface, D3DRMWRAPTYPE type, 
     return S_OK;
 }
 
-static HRESULT WINAPI d3drm1_CreateUserVisual(IDirect3DRM *iface,
-        D3DRMUSERVISUALCALLBACK cb, void *ctx, IDirect3DRMUserVisual **visual)
+static HRESULT WINAPI d3drm1_CreateUserVisual(IDirect3DRM *iface, D3DRMUSERVISUALCALLBACK cb, void *ctx,
+        IDirect3DRMUserVisual **visual)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    TRACE("iface %p, cb %p, ctx %p visual %p.\n", iface, cb, ctx, visual);
-
-    return create_user_visual(&d3drm->IDirect3DRM_iface, cb, ctx, visual);
+    return create_user_visual(&impl_from_IDirect3DRM(iface)->IDirect3DRM_iface, cb, ctx, visual);
 }
 
 static HRESULT WINAPI d3drm1_LoadTexture(IDirect3DRM *iface,
@@ -760,62 +696,14 @@ static HRESULT WINAPI d3drm1_LoadTextureFromResource(IDirect3DRM *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm1_SetSearchPath(IDirect3DRM *iface, const char *path)
-{
-    FIXME("iface %p, path %s stub!\n", iface, debugstr_a(path));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_AddSearchPath(IDirect3DRM *iface, const char *path)
-{
-    FIXME("iface %p, path %s stub!\n", iface, debugstr_a(path));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_GetSearchPath(IDirect3DRM *iface, DWORD *size, char *path)
-{
-    FIXME("iface %p, size %p, path %p stub!\n", iface, size, path);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_SetDefaultTextureColors(IDirect3DRM *iface, DWORD color_count)
-{
-    FIXME("iface %p, color_count %lu stub!\n", iface, color_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_SetDefaultTextureShades(IDirect3DRM *iface, DWORD shade_count)
-{
-    FIXME("iface %p, shade_count %lu stub!\n", iface, shade_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_GetDevices(IDirect3DRM *iface, IDirect3DRMDeviceArray **array)
-{
-    FIXME("iface %p, array %p stub!\n", iface, array);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_GetNamedObject(IDirect3DRM *iface,
-        const char *name, IDirect3DRMObject **object)
-{
-    FIXME("iface %p, name %s, object %p stub!\n", iface, debugstr_a(name), object);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm1_EnumerateObjects(IDirect3DRM *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    FIXME("iface %p, cb %p, ctx %p stub!\n", iface, cb, ctx);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm1_SetSearchPath, (IDirect3DRM *iface, const char *path))
+RM_STUB(d3drm1_AddSearchPath, (IDirect3DRM *iface, const char *path))
+RM_STUB(d3drm1_GetSearchPath, (IDirect3DRM *iface, DWORD *size, char *path))
+RM_STUB(d3drm1_SetDefaultTextureColors, (IDirect3DRM *iface, DWORD color_count))
+RM_STUB(d3drm1_SetDefaultTextureShades, (IDirect3DRM *iface, DWORD shade_count))
+RM_STUB(d3drm1_GetDevices, (IDirect3DRM *iface, IDirect3DRMDeviceArray **array))
+RM_STUB(d3drm1_GetNamedObject, (IDirect3DRM *iface, const char *name, IDirect3DRMObject **object))
+RM_STUB(d3drm1_EnumerateObjects, (IDirect3DRM *iface, D3DRMOBJECTCALLBACK cb, void *ctx))
 
 static HRESULT WINAPI d3drm1_Load(IDirect3DRM *iface, void *source, void *object_id, IID **iids,
         DWORD iid_count, D3DRMLOADOPTIONS flags, D3DRMLOADCALLBACK load_cb, void *load_ctx,
@@ -843,9 +731,7 @@ static HRESULT WINAPI d3drm1_Load(IDirect3DRM *iface, void *source, void *object
 
 static HRESULT WINAPI d3drm1_Tick(IDirect3DRM *iface, D3DVALUE tick)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
-
-    return d3drm_tick(&d3drm->IDirect3DRM_iface, tick);
+    return d3drm_tick(&impl_from_IDirect3DRM(iface)->IDirect3DRM_iface, tick);
 }
 
 static const struct IDirect3DRMVtbl d3drm1_vtbl =
@@ -889,9 +775,7 @@ static const struct IDirect3DRMVtbl d3drm1_vtbl =
 
 static HRESULT WINAPI d3drm2_QueryInterface(IDirect3DRM2 *iface, REFIID riid, void **out)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    return d3drm1_QueryInterface(&d3drm->IDirect3DRM_iface, riid, out);
+    return d3drm1_QueryInterface(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, riid, out);
 }
 
 static ULONG WINAPI d3drm2_AddRef(IDirect3DRM2 *iface)
@@ -920,15 +804,10 @@ static ULONG WINAPI d3drm2_Release(IDirect3DRM2 *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm2_CreateObject(IDirect3DRM2 *iface,
-        REFCLSID clsid, IUnknown *outer, REFIID iid, void **out)
+static HRESULT WINAPI d3drm2_CreateObject(IDirect3DRM2 *iface, REFCLSID clsid, IUnknown *outer, REFIID iid,
+        void **out)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, clsid %s, outer %p, iid %s, out %p.\n",
-            iface, debugstr_guid(clsid), outer, debugstr_guid(iid), out);
-
-    return IDirect3DRM3_CreateObject(&d3drm->IDirect3DRM3_iface, clsid, outer, iid, out);
+    return IDirect3DRM3_CreateObject(&impl_from_IDirect3DRM2(iface)->IDirect3DRM3_iface, clsid, outer, iid, out);
 }
 
 static HRESULT WINAPI d3drm2_CreateFrame(IDirect3DRM2 *iface,
@@ -950,11 +829,7 @@ static HRESULT WINAPI d3drm2_CreateFrame(IDirect3DRM2 *iface,
 
 static HRESULT WINAPI d3drm2_CreateMesh(IDirect3DRM2 *iface, IDirect3DRMMesh **mesh)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, mesh %p.\n", iface, mesh);
-
-    return IDirect3DRM3_CreateMesh(&d3drm->IDirect3DRM3_iface, mesh);
+    return IDirect3DRM3_CreateMesh(&impl_from_IDirect3DRM2(iface)->IDirect3DRM3_iface, mesh);
 }
 
 static HRESULT WINAPI d3drm2_CreateMeshBuilder(IDirect3DRM2 *iface, IDirect3DRMMeshBuilder2 **mesh_builder)
@@ -975,20 +850,12 @@ static HRESULT WINAPI d3drm2_CreateMeshBuilder(IDirect3DRM2 *iface, IDirect3DRMM
 
 static HRESULT WINAPI d3drm2_CreateFace(IDirect3DRM2 *iface, IDirect3DRMFace **face)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, face %p.\n", iface, face);
-
-    return IDirect3DRM_CreateFace(&d3drm->IDirect3DRM_iface, face);
+    return IDirect3DRM_CreateFace(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, face);
 }
 
 static HRESULT WINAPI d3drm2_CreateAnimation(IDirect3DRM2 *iface, IDirect3DRMAnimation **animation)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, animation %p.\n", iface, animation);
-
-    return IDirect3DRM_CreateAnimation(&d3drm->IDirect3DRM_iface, animation);
+    return IDirect3DRM_CreateAnimation(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, animation);
 }
 
 static HRESULT WINAPI d3drm2_CreateAnimationSet(IDirect3DRM2 *iface, IDirect3DRMAnimationSet **set)
@@ -1032,35 +899,23 @@ static HRESULT WINAPI d3drm2_CreateTexture(IDirect3DRM2 *iface,
     return hr;
 }
 
-static HRESULT WINAPI d3drm2_CreateLight(IDirect3DRM2 *iface,
-        D3DRMLIGHTTYPE type, D3DCOLOR color, IDirect3DRMLight **light)
+static HRESULT WINAPI d3drm2_CreateLight(IDirect3DRM2 *iface, D3DRMLIGHTTYPE type, D3DCOLOR color,
+        IDirect3DRMLight **light)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, type %#x, color 0x%08lx, light %p.\n", iface, type, color, light);
-
-    return IDirect3DRM3_CreateLight(&d3drm->IDirect3DRM3_iface, type, color, light);
+    return IDirect3DRM3_CreateLight(&impl_from_IDirect3DRM2(iface)->IDirect3DRM3_iface, type, color, light);
 }
 
-static HRESULT WINAPI d3drm2_CreateLightRGB(IDirect3DRM2 *iface, D3DRMLIGHTTYPE type,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue, IDirect3DRMLight **light)
+static HRESULT WINAPI d3drm2_CreateLightRGB(IDirect3DRM2 *iface, D3DRMLIGHTTYPE type, D3DVALUE red, D3DVALUE green,
+        D3DVALUE blue, IDirect3DRMLight **light)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, type %#x, red %.8e, green %.8e, blue %.8e, light %p.\n",
-            iface, type, red, green, blue, light);
-
-    return IDirect3DRM3_CreateLightRGB(&d3drm->IDirect3DRM3_iface, type, red, green, blue, light);
+    return IDirect3DRM3_CreateLightRGB(&impl_from_IDirect3DRM2(iface)->IDirect3DRM3_iface, type, red, green, blue,
+            light);
 }
 
-static HRESULT WINAPI d3drm2_CreateMaterial(IDirect3DRM2 *iface,
-        D3DVALUE power, IDirect3DRMMaterial **material)
+static HRESULT WINAPI d3drm2_CreateMaterial(IDirect3DRM2 *iface, D3DVALUE power, IDirect3DRMMaterial **material)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, power %.8e, material %p.\n", iface, power, material);
-
-    return IDirect3DRM3_CreateMaterial(&d3drm->IDirect3DRM3_iface, power, (IDirect3DRMMaterial2 **)material);
+    return IDirect3DRM3_CreateMaterial(&impl_from_IDirect3DRM2(iface)->IDirect3DRM3_iface, power,
+            (IDirect3DRMMaterial2 **)material);
 }
 
 static HRESULT WINAPI d3drm2_CreateDevice(IDirect3DRM2 *iface,
@@ -1228,28 +1083,17 @@ static HRESULT WINAPI d3drm2_CreateViewport(IDirect3DRM2 *iface, IDirect3DRMDevi
 }
 
 static HRESULT WINAPI d3drm2_CreateWrap(IDirect3DRM2 *iface, D3DRMWRAPTYPE type, IDirect3DRMFrame *frame,
-        D3DVALUE ox, D3DVALUE oy, D3DVALUE oz, D3DVALUE dx, D3DVALUE dy, D3DVALUE dz,
-        D3DVALUE ux, D3DVALUE uy, D3DVALUE uz, D3DVALUE ou, D3DVALUE ov, D3DVALUE su, D3DVALUE sv,
-        IDirect3DRMWrap **wrap)
+        D3DVALUE ox, D3DVALUE oy, D3DVALUE oz, D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy,
+        D3DVALUE uz, D3DVALUE ou, D3DVALUE ov, D3DVALUE su, D3DVALUE sv, IDirect3DRMWrap **wrap)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, type %#x, frame %p, ox %.8e, oy %.8e, oz %.8e, dx %.8e, dy %.8e, dz %.8e, "
-            "ux %.8e, uy %.8e, uz %.8e, ou %.8e, ov %.8e, su %.8e, sv %.8e, wrap %p.\n",
-            iface, type, frame, ox, oy, oz, dx, dy, dz, ux, uy, uz, ou, ov, su, sv, wrap);
-
-    return IDirect3DRM_CreateWrap(&d3drm->IDirect3DRM_iface, type, frame, ox, oy, oz, dx, dy, dz, ux, uy, uz,
-            ou, ov, su, sv, wrap);
+    return IDirect3DRM_CreateWrap(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, type, frame, ox, oy, oz, dx, dy,
+            dz, ux, uy, uz, ou, ov, su, sv, wrap);
 }
 
-static HRESULT WINAPI d3drm2_CreateUserVisual(IDirect3DRM2 *iface,
-        D3DRMUSERVISUALCALLBACK cb, void *ctx, IDirect3DRMUserVisual **visual)
+static HRESULT WINAPI d3drm2_CreateUserVisual(IDirect3DRM2 *iface, D3DRMUSERVISUALCALLBACK cb, void *ctx,
+        IDirect3DRMUserVisual **visual)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p, visual %p.\n", iface, cb, ctx, visual);
-
-    return create_user_visual(&d3drm->IDirect3DRM_iface, cb, ctx, visual);
+    return create_user_visual(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, cb, ctx, visual);
 }
 
 static HRESULT WINAPI d3drm2_LoadTexture(IDirect3DRM2 *iface,
@@ -1294,62 +1138,14 @@ static HRESULT WINAPI d3drm2_LoadTextureFromResource(IDirect3DRM2 *iface, HMODUL
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm2_SetSearchPath(IDirect3DRM2 *iface, const char *path)
-{
-    FIXME("iface %p, path %s stub!\n", iface, debugstr_a(path));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_AddSearchPath(IDirect3DRM2 *iface, const char *path)
-{
-    FIXME("iface %p, path %s stub!\n", iface, debugstr_a(path));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_GetSearchPath(IDirect3DRM2 *iface, DWORD *size, char *path)
-{
-    FIXME("iface %p, size %p, path %p stub!\n", iface, size, path);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_SetDefaultTextureColors(IDirect3DRM2 *iface, DWORD color_count)
-{
-    FIXME("iface %p, color_count %lu stub!\n", iface, color_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_SetDefaultTextureShades(IDirect3DRM2 *iface, DWORD shade_count)
-{
-    FIXME("iface %p, shade_count %lu stub!\n", iface, shade_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_GetDevices(IDirect3DRM2 *iface, IDirect3DRMDeviceArray **array)
-{
-    FIXME("iface %p, array %p stub!\n", iface, array);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_GetNamedObject(IDirect3DRM2 *iface,
-        const char *name, IDirect3DRMObject **object)
-{
-    FIXME("iface %p, name %s, object %p stub!\n", iface, debugstr_a(name), object);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm2_EnumerateObjects(IDirect3DRM2 *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    FIXME("iface %p, cb %p, ctx %p stub!\n", iface, cb, ctx);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm2_SetSearchPath, (IDirect3DRM2 *iface, const char *path))
+RM_STUB(d3drm2_AddSearchPath, (IDirect3DRM2 *iface, const char *path))
+RM_STUB(d3drm2_GetSearchPath, (IDirect3DRM2 *iface, DWORD *size, char *path))
+RM_STUB(d3drm2_SetDefaultTextureColors, (IDirect3DRM2 *iface, DWORD color_count))
+RM_STUB(d3drm2_SetDefaultTextureShades, (IDirect3DRM2 *iface, DWORD shade_count))
+RM_STUB(d3drm2_GetDevices, (IDirect3DRM2 *iface, IDirect3DRMDeviceArray **array))
+RM_STUB(d3drm2_GetNamedObject, (IDirect3DRM2 *iface, const char *name, IDirect3DRMObject **object))
+RM_STUB(d3drm2_EnumerateObjects, (IDirect3DRM2 *iface, D3DRMOBJECTCALLBACK cb, void *ctx))
 
 static HRESULT WINAPI d3drm2_Load(IDirect3DRM2 *iface, void *source, void *object_id, IID **iids,
         DWORD iid_count, D3DRMLOADOPTIONS flags, D3DRMLOADCALLBACK load_cb, void *load_ctx,
@@ -1377,17 +1173,10 @@ static HRESULT WINAPI d3drm2_Load(IDirect3DRM2 *iface, void *source, void *objec
 
 static HRESULT WINAPI d3drm2_Tick(IDirect3DRM2 *iface, D3DVALUE tick)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
-
-    return d3drm_tick(&d3drm->IDirect3DRM_iface, tick);
+    return d3drm_tick(&impl_from_IDirect3DRM2(iface)->IDirect3DRM_iface, tick);
 }
 
-static HRESULT WINAPI d3drm2_CreateProgressiveMesh(IDirect3DRM2 *iface, IDirect3DRMProgressiveMesh **mesh)
-{
-    FIXME("iface %p, mesh %p stub!\n", iface, mesh);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm2_CreateProgressiveMesh, (IDirect3DRM2 *iface, IDirect3DRMProgressiveMesh **mesh))
 
 static const struct IDirect3DRM2Vtbl d3drm2_vtbl =
 {
@@ -1431,9 +1220,7 @@ static const struct IDirect3DRM2Vtbl d3drm2_vtbl =
 
 static HRESULT WINAPI d3drm3_QueryInterface(IDirect3DRM3 *iface, REFIID riid, void **out)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
-
-    return d3drm1_QueryInterface(&d3drm->IDirect3DRM_iface, riid, out);
+    return d3drm1_QueryInterface(&impl_from_IDirect3DRM3(iface)->IDirect3DRM_iface, riid, out);
 }
 
 static ULONG WINAPI d3drm3_AddRef(IDirect3DRM3 *iface)
@@ -1942,14 +1729,10 @@ static HRESULT WINAPI d3drm3_CreateWrap(IDirect3DRM3 *iface, D3DRMWRAPTYPE type,
     return S_OK;
 }
 
-static HRESULT WINAPI d3drm3_CreateUserVisual(IDirect3DRM3 *iface,
-        D3DRMUSERVISUALCALLBACK cb, void *ctx, IDirect3DRMUserVisual **visual)
+static HRESULT WINAPI d3drm3_CreateUserVisual(IDirect3DRM3 *iface, D3DRMUSERVISUALCALLBACK cb, void *ctx,
+        IDirect3DRMUserVisual **visual)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p, visual %p.\n", iface, cb, ctx, visual);
-
-    return create_user_visual(&d3drm->IDirect3DRM_iface, cb, ctx, visual);
+    return create_user_visual(&impl_from_IDirect3DRM3(iface)->IDirect3DRM_iface, cb, ctx, visual);
 }
 
 static HRESULT WINAPI d3drm3_LoadTexture(IDirect3DRM3 *iface,
@@ -1996,62 +1779,14 @@ static HRESULT WINAPI d3drm3_LoadTextureFromResource(IDirect3DRM3 *iface, HMODUL
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm3_SetSearchPath(IDirect3DRM3 *iface, const char *path)
-{
-    FIXME("iface %p, path %s stub!\n", iface, debugstr_a(path));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_AddSearchPath(IDirect3DRM3 *iface, const char *path)
-{
-    FIXME("iface %p, path %s stub!\n", iface, debugstr_a(path));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_GetSearchPath(IDirect3DRM3 *iface, DWORD *size, char *path)
-{
-    FIXME("iface %p, size %p, path %p stub!\n", iface, size, path);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_SetDefaultTextureColors(IDirect3DRM3 *iface, DWORD color_count)
-{
-    FIXME("iface %p, color_count %lu stub!\n", iface, color_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_SetDefaultTextureShades(IDirect3DRM3 *iface, DWORD shade_count)
-{
-    FIXME("iface %p, shade_count %lu stub!\n", iface, shade_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_GetDevices(IDirect3DRM3 *iface, IDirect3DRMDeviceArray **array)
-{
-    FIXME("iface %p, array %p stub!\n", iface, array);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_GetNamedObject(IDirect3DRM3 *iface,
-        const char *name, IDirect3DRMObject **object)
-{
-    FIXME("iface %p, name %s, object %p stub!\n", iface, debugstr_a(name), object);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_EnumerateObjects(IDirect3DRM3 *iface, D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    FIXME("iface %p, cb %p, ctx %p stub!\n", iface, cb, ctx);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm3_SetSearchPath, (IDirect3DRM3 *iface, const char *path))
+RM_STUB(d3drm3_AddSearchPath, (IDirect3DRM3 *iface, const char *path))
+RM_STUB(d3drm3_GetSearchPath, (IDirect3DRM3 *iface, DWORD *size, char *path))
+RM_STUB(d3drm3_SetDefaultTextureColors, (IDirect3DRM3 *iface, DWORD color_count))
+RM_STUB(d3drm3_SetDefaultTextureShades, (IDirect3DRM3 *iface, DWORD shade_count))
+RM_STUB(d3drm3_GetDevices, (IDirect3DRM3 *iface, IDirect3DRMDeviceArray **array))
+RM_STUB(d3drm3_GetNamedObject, (IDirect3DRM3 *iface, const char *name, IDirect3DRMObject **object))
+RM_STUB(d3drm3_EnumerateObjects, (IDirect3DRM3 *iface, D3DRMOBJECTCALLBACK cb, void *ctx))
 
 /* win98rw: the top level frames one IDirect3DRM::Load call has made, so
  * that an animation set later in the same file finds its frames by name */
@@ -2420,53 +2155,16 @@ end:
 
 static HRESULT WINAPI d3drm3_Tick(IDirect3DRM3 *iface, D3DVALUE tick)
 {
-    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
-
-    return d3drm_tick(&d3drm->IDirect3DRM_iface, tick);
+    return d3drm_tick(&impl_from_IDirect3DRM3(iface)->IDirect3DRM_iface, tick);
 }
 
-static HRESULT WINAPI d3drm3_CreateProgressiveMesh(IDirect3DRM3 *iface, IDirect3DRMProgressiveMesh **mesh)
-{
-    FIXME("iface %p, mesh %p stub!\n", iface, mesh);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_RegisterClient(IDirect3DRM3 *iface, REFGUID guid, DWORD *id)
-{
-    FIXME("iface %p, guid %s, id %p stub!\n", iface, debugstr_guid(guid), id);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_UnregisterClient(IDirect3DRM3 *iface, REFGUID guid)
-{
-    FIXME("iface %p, guid %s stub!\n", iface, debugstr_guid(guid));
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_CreateClippedVisual(IDirect3DRM3 *iface,
-        IDirect3DRMVisual *visual, IDirect3DRMClippedVisual **clipped_visual)
-{
-    FIXME("iface %p, visual %p, clipped_visual %p stub!\n", iface, visual, clipped_visual);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_SetOptions(IDirect3DRM3 *iface, DWORD flags)
-{
-    FIXME("iface %p, flags %#lx stub!\n", iface, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm3_GetOptions(IDirect3DRM3 *iface, DWORD *flags)
-{
-    FIXME("iface %p, flags %p stub!\n", iface, flags);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm3_CreateProgressiveMesh, (IDirect3DRM3 *iface, IDirect3DRMProgressiveMesh **mesh))
+RM_STUB(d3drm3_RegisterClient, (IDirect3DRM3 *iface, REFGUID guid, DWORD *id))
+RM_STUB(d3drm3_UnregisterClient, (IDirect3DRM3 *iface, REFGUID guid))
+RM_STUB(d3drm3_CreateClippedVisual, (IDirect3DRM3 *iface, IDirect3DRMVisual *visual,
+        IDirect3DRMClippedVisual **clipped_visual))
+RM_STUB(d3drm3_SetOptions, (IDirect3DRM3 *iface, DWORD flags))
+RM_STUB(d3drm3_GetOptions, (IDirect3DRM3 *iface, DWORD *flags))
 
 static const struct IDirect3DRM3Vtbl d3drm3_vtbl =
 {

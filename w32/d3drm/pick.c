@@ -81,20 +81,12 @@ static HRESULT get_pick(struct picked_array *a, DWORD index, IDirect3DRMVisual *
     return D3DRM_OK;
 }
 
-static void *picked1_query(struct picked_array *a, REFIID riid)
-{
-    return IsEqualGUID(riid, &IID_IDirect3DRMPickedArray) || IsEqualGUID(riid, &IID_IUnknown)
-            ? &a->IDirect3DRMPickedArray_iface : NULL;
-}
-
-static void *picked2_query(struct picked_array *a, REFIID riid)
-{
-    return IsEqualGUID(riid, &IID_IDirect3DRMPicked2Array) || IsEqualGUID(riid, &IID_IUnknown)
-            ? &a->IDirect3DRMPicked2Array_iface : NULL;
-}
-
-RM_UNKNOWN(picked1, IDirect3DRMPickedArray, ref, E_NOINTERFACE, picked1_query, picked_array_free)
-RM_UNKNOWN(picked2, IDirect3DRMPicked2Array, ref, E_NOINTERFACE, picked2_query, picked_array_free)
+RM_UNKNOWN(picked1, IDirect3DRMPickedArray, ref, picked_array_free, E_NOINTERFACE,
+        RM_IID(picked_array, IDirect3DRMPickedArray, IDirect3DRMPickedArray),
+        RM_IID(picked_array, IUnknown, IDirect3DRMPickedArray))
+RM_UNKNOWN(picked2, IDirect3DRMPicked2Array, ref, picked_array_free, E_NOINTERFACE,
+        RM_IID(picked_array, IDirect3DRMPicked2Array, IDirect3DRMPicked2Array),
+        RM_IID(picked_array, IUnknown, IDirect3DRMPicked2Array))
 
 static DWORD WINAPI picked1_GetSize(IDirect3DRMPickedArray *iface)
 {

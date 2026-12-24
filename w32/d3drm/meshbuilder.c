@@ -19,7 +19,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
@@ -278,25 +278,10 @@ BOOL d3drm_array_reserve(void **elements, SIZE_T *capacity, SIZE_T element_count
     return TRUE;
 }
 
-static inline struct d3drm_mesh *impl_from_IDirect3DRMMesh(IDirect3DRMMesh *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_mesh, IDirect3DRMMesh_iface);
-}
-
-static inline struct d3drm_mesh_builder *impl_from_IDirect3DRMMeshBuilder2(IDirect3DRMMeshBuilder2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_mesh_builder, IDirect3DRMMeshBuilder2_iface);
-}
-
-static inline struct d3drm_mesh_builder *impl_from_IDirect3DRMMeshBuilder3(IDirect3DRMMeshBuilder3 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_mesh_builder, IDirect3DRMMeshBuilder3_iface);
-}
-
-static inline struct d3drm_wrap *impl_from_IDirect3DRMWrap(IDirect3DRMWrap *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_wrap, IDirect3DRMWrap_iface);
-}
+RM_IMPL(IDirect3DRMMesh, d3drm_mesh)
+RM_IMPL(IDirect3DRMMeshBuilder2, d3drm_mesh_builder)
+RM_IMPL(IDirect3DRMMeshBuilder3, d3drm_mesh_builder)
+RM_IMPL(IDirect3DRMWrap, d3drm_wrap)
 
 /* win98rw: the version 3 methods the version 2 ones call */
 static HRESULT WINAPI d3drm_mesh_builder3_Translate(IDirect3DRMMeshBuilder3 *iface, D3DVALUE tx, D3DVALUE ty, D3DVALUE tz);
@@ -351,44 +336,15 @@ static void clean_mesh_builder_data(struct d3drm_mesh_builder *mesh_builder)
     mesh_builder->material_indices = NULL;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_QueryInterface(IDirect3DRMMeshBuilder2 *iface, REFIID riid, void **out)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
+RM_QUERY(d3drm_mesh_builder2, IDirect3DRMMeshBuilder2, E_NOINTERFACE,
+        RM_IID(d3drm_mesh_builder, IDirect3DRMMeshBuilder2, IDirect3DRMMeshBuilder2),
+        RM_IID(d3drm_mesh_builder, IDirect3DRMMeshBuilder, IDirect3DRMMeshBuilder2),
+        RM_IID(d3drm_mesh_builder, IDirect3DRMVisual, IDirect3DRMMeshBuilder2),
+        RM_IID(d3drm_mesh_builder, IDirect3DRMObject, IDirect3DRMMeshBuilder2),
+        RM_IID(d3drm_mesh_builder, IUnknown, IDirect3DRMMeshBuilder2),
+        RM_IID(d3drm_mesh_builder, IDirect3DRMMeshBuilder3, IDirect3DRMMeshBuilder3))
 
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMMeshBuilder2)
-            || IsEqualGUID(riid, &IID_IDirect3DRMMeshBuilder)
-            || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        *out = &mesh_builder->IDirect3DRMMeshBuilder2_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMMeshBuilder3))
-    {
-        *out = &mesh_builder->IDirect3DRMMeshBuilder3_iface;
-    }
-    else
-    {
-        *out = NULL;
-        WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-        return E_NOINTERFACE;
-    }
-
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
-}
-
-static ULONG WINAPI d3drm_mesh_builder2_AddRef(IDirect3DRMMeshBuilder2 *iface)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-    ULONG refcount = InterlockedIncrement(&mesh_builder->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", mesh_builder, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_mesh_builder2, IDirect3DRMMeshBuilder2, ref)
 
 static ULONG WINAPI d3drm_mesh_builder2_Release(IDirect3DRMMeshBuilder2 *iface)
 {
@@ -412,98 +368,9 @@ static ULONG WINAPI d3drm_mesh_builder2_Release(IDirect3DRMMeshBuilder2 *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_Clone(IDirect3DRMMeshBuilder2 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_mesh_builder2, IDirect3DRMMeshBuilder2)
 
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_AddDestroyCallback(IDirect3DRMMeshBuilder2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMMeshBuilder3_AddDestroyCallback(&mesh_builder->IDirect3DRMMeshBuilder3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_DeleteDestroyCallback(IDirect3DRMMeshBuilder2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return IDirect3DRMMeshBuilder3_DeleteDestroyCallback(&mesh_builder->IDirect3DRMMeshBuilder3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_SetAppData(IDirect3DRMMeshBuilder3 *iface, DWORD data)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    mesh_builder->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_SetAppData(IDirect3DRMMeshBuilder2 *iface, DWORD data)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_mesh_builder3_SetAppData(&mesh_builder->IDirect3DRMMeshBuilder3_iface, data);
-}
-
-static DWORD WINAPI d3drm_mesh_builder3_GetAppData(IDirect3DRMMeshBuilder3 *iface)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return mesh_builder->obj.appdata;
-}
-
-static DWORD WINAPI d3drm_mesh_builder2_GetAppData(IDirect3DRMMeshBuilder2 *iface)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_mesh_builder3_GetAppData(&mesh_builder->IDirect3DRMMeshBuilder3_iface);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_SetName(IDirect3DRMMeshBuilder2 *iface, const char *name)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return IDirect3DRMMeshBuilder3_SetName(&mesh_builder->IDirect3DRMMeshBuilder3_iface, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_GetName(IDirect3DRMMeshBuilder2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return IDirect3DRMMeshBuilder3_GetName(&mesh_builder->IDirect3DRMMeshBuilder3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_GetClassName(IDirect3DRMMeshBuilder2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return IDirect3DRMMeshBuilder3_GetClassName(&mesh_builder->IDirect3DRMMeshBuilder3_iface, size, name);
-}
+RM_OBJECT_METHODS(d3drm_mesh_builder3, IDirect3DRMMeshBuilder3)
 
 static HRESULT WINAPI d3drm_mesh_builder2_Load(IDirect3DRMMeshBuilder2 *iface, void *filename,
         void *name, D3DRMLOADOPTIONS flags, D3DRMLOADTEXTURECALLBACK cb, void *ctx)
@@ -520,89 +387,46 @@ static HRESULT WINAPI d3drm_mesh_builder2_Load(IDirect3DRMMeshBuilder2 *iface, v
             filename, name, flags, NULL, ctx);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_Save(IDirect3DRMMeshBuilder2 *iface,
-        const char *filename, D3DRMXOFFORMAT format, D3DRMSAVEOPTIONS flags)
-{
-    FIXME("iface %p, filename %s, format %#x, flags %#lx stub!\n",
-            iface, debugstr_a(filename), format, flags);
+RM_STUB(d3drm_mesh_builder2_Save, (IDirect3DRMMeshBuilder2 *iface, const char *filename, D3DRMXOFFORMAT format,
+        D3DRMSAVEOPTIONS flags))
 
-    return E_NOTIMPL;
+static HRESULT WINAPI d3drm_mesh_builder2_Scale(IDirect3DRMMeshBuilder2 *iface, D3DVALUE sx, D3DVALUE sy, D3DVALUE sz)
+{
+    return IDirect3DRMMeshBuilder3_Scale(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface,
+            sx, sy, sz);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_Scale(IDirect3DRMMeshBuilder2 *iface,
-        D3DVALUE sx, D3DVALUE sy, D3DVALUE sz)
+static HRESULT WINAPI d3drm_mesh_builder2_Translate(IDirect3DRMMeshBuilder2 *iface, D3DVALUE tx, D3DVALUE ty,
+        D3DVALUE tz)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, sx %.8e, sy %.8e, sz %.8e.\n", iface, sx, sy, sz);
-
-    return IDirect3DRMMeshBuilder3_Scale(&mesh_builder->IDirect3DRMMeshBuilder3_iface, sx, sy, sz);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_Translate(IDirect3DRMMeshBuilder2 *iface,
-        D3DVALUE tx, D3DVALUE ty, D3DVALUE tz)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_Translate(&mesh_builder->IDirect3DRMMeshBuilder3_iface, tx, ty, tz);
+    return d3drm_mesh_builder3_Translate(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface,
+            tx, ty, tz);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_SetColorSource(IDirect3DRMMeshBuilder2 *iface, D3DRMCOLORSOURCE source)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_SetColorSource(&mesh_builder->IDirect3DRMMeshBuilder3_iface, source);
+    return d3drm_mesh_builder3_SetColorSource(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, source);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_GetBox(IDirect3DRMMeshBuilder2 *iface, D3DRMBOX *box)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_GetBox(&mesh_builder->IDirect3DRMMeshBuilder3_iface, box);
+    return d3drm_mesh_builder3_GetBox(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, box);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_GenerateNormals(IDirect3DRMMeshBuilder2 *iface)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_GenerateNormals(&mesh_builder->IDirect3DRMMeshBuilder3_iface, 0.0f, 0);
+    return d3drm_mesh_builder3_GenerateNormals(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, 0.0f, 0);
 }
 
 static D3DRMCOLORSOURCE WINAPI d3drm_mesh_builder2_GetColorSource(IDirect3DRMMeshBuilder2 *iface)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_GetColorSource(&mesh_builder->IDirect3DRMMeshBuilder3_iface);
+    return d3drm_mesh_builder3_GetColorSource(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_AddMesh(IDirect3DRMMeshBuilder2 *iface, IDirect3DRMMesh *mesh)
-{
-    FIXME("iface %p, mesh %p stub!\n", iface, mesh);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_AddMeshBuilder(IDirect3DRMMeshBuilder2 *iface,
-        IDirect3DRMMeshBuilder *mesh_builder)
-{
-    FIXME("iface %p, mesh_builder %p stub!\n", iface, mesh_builder);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_AddFrame(IDirect3DRMMeshBuilder2 *iface, IDirect3DRMFrame *frame)
-{
-    FIXME("iface %p, frame %p stub!\n", iface, frame);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_AddFace(IDirect3DRMMeshBuilder2 *iface, IDirect3DRMFace *face)
-{
-    FIXME("iface %p, face %p stub!\n", iface, face);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder2_AddMesh, (IDirect3DRMMeshBuilder2 *iface, IDirect3DRMMesh *mesh))
+RM_STUB(d3drm_mesh_builder2_AddMeshBuilder, (IDirect3DRMMeshBuilder2 *iface, IDirect3DRMMeshBuilder *mesh_builder))
+RM_STUB(d3drm_mesh_builder2_AddFrame, (IDirect3DRMMeshBuilder2 *iface, IDirect3DRMFrame *frame))
+RM_STUB(d3drm_mesh_builder2_AddFace, (IDirect3DRMMeshBuilder2 *iface, IDirect3DRMFace *face))
 
 static HRESULT WINAPI d3drm_mesh_builder2_AddFaces(IDirect3DRMMeshBuilder2 *iface,
         DWORD vertex_count, D3DVECTOR *vertices, DWORD normal_count, D3DVECTOR *normals,
@@ -615,32 +439,19 @@ static HRESULT WINAPI d3drm_mesh_builder2_AddFaces(IDirect3DRMMeshBuilder2 *ifac
     return d3drm_mesh_builder3_AddFaces(&mesh_builder->IDirect3DRMMeshBuilder3_iface, vertex_count, vertices, normal_count, normals, face_data, NULL);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_ReserveSpace(IDirect3DRMMeshBuilder2 *iface,
-        DWORD vertex_count, DWORD normal_count, DWORD face_count)
+RM_STUB(d3drm_mesh_builder2_ReserveSpace, (IDirect3DRMMeshBuilder2 *iface, DWORD vertex_count, DWORD normal_count,
+        DWORD face_count))
+
+static HRESULT WINAPI d3drm_mesh_builder2_SetColorRGB(IDirect3DRMMeshBuilder2 *iface, D3DVALUE red, D3DVALUE green,
+        D3DVALUE blue)
 {
-    FIXME("iface %p, vertex_count %lu, normal_count %lu, face_count %lu stub!\n",
-            iface, vertex_count, normal_count, face_count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_SetColorRGB(IDirect3DRMMeshBuilder2 *iface,
-        D3DVALUE red, D3DVALUE green, D3DVALUE blue)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, red %.8e, green %.8e, blue %.8e.\n", iface, red, green, blue);
-
-    return IDirect3DRMMeshBuilder3_SetColorRGB(&mesh_builder->IDirect3DRMMeshBuilder3_iface, red, green, blue);
+    return IDirect3DRMMeshBuilder3_SetColorRGB(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, red, green, blue);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_SetColor(IDirect3DRMMeshBuilder2 *iface, D3DCOLOR color)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, color 0x%08lx.\n", iface, color);
-
-    return IDirect3DRMMeshBuilder3_SetColor(&mesh_builder->IDirect3DRMMeshBuilder3_iface, color);
+    return IDirect3DRMMeshBuilder3_SetColor(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface,
+            color);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_SetTexture(IDirect3DRMMeshBuilder2 *iface,
@@ -673,44 +484,30 @@ static HRESULT WINAPI d3drm_mesh_builder2_SetMaterial(IDirect3DRMMeshBuilder2 *i
             (IDirect3DRMMaterial2 *)material);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_SetTextureTopology(IDirect3DRMMeshBuilder2 *iface,
-        BOOL wrap_u, BOOL wrap_v)
+RM_STUB(d3drm_mesh_builder2_SetTextureTopology, (IDirect3DRMMeshBuilder2 *iface, BOOL wrap_u, BOOL wrap_v))
+
+static HRESULT WINAPI d3drm_mesh_builder2_SetQuality(IDirect3DRMMeshBuilder2 *iface, D3DRMRENDERQUALITY quality)
 {
-    FIXME("iface %p, wrap_u %#x, wrap_v %#x stub!\n", iface, wrap_u, wrap_v);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_SetQuality(IDirect3DRMMeshBuilder2 *iface,
-        D3DRMRENDERQUALITY quality)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-    TRACE("iface %p, quality %#lx\n", iface, quality);
-
-    return IDirect3DRMMeshBuilder3_SetQuality(&mesh_builder->IDirect3DRMMeshBuilder3_iface, quality);
+    return IDirect3DRMMeshBuilder3_SetQuality(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, quality);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_SetPerspective(IDirect3DRMMeshBuilder2 *iface, BOOL enable)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_SetPerspective(&mesh_builder->IDirect3DRMMeshBuilder3_iface, enable);
+    return d3drm_mesh_builder3_SetPerspective(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, enable);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_SetVertex(IDirect3DRMMeshBuilder2 *iface,
-        DWORD index, D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_mesh_builder2_SetVertex(IDirect3DRMMeshBuilder2 *iface, DWORD index, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_SetVertex(&mesh_builder->IDirect3DRMMeshBuilder3_iface, index, x, y, z);
+    return d3drm_mesh_builder3_SetVertex(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface,
+            index, x, y, z);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_SetNormal(IDirect3DRMMeshBuilder2 *iface,
-        DWORD index, D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static HRESULT WINAPI d3drm_mesh_builder2_SetNormal(IDirect3DRMMeshBuilder2 *iface, DWORD index, D3DVALUE x,
+        D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_SetNormal(&mesh_builder->IDirect3DRMMeshBuilder3_iface, index, x, y, z);
+    return d3drm_mesh_builder3_SetNormal(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface,
+            index, x, y, z);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_SetTextureCoordinates(IDirect3DRMMeshBuilder2 *iface,
@@ -724,30 +521,10 @@ static HRESULT WINAPI d3drm_mesh_builder2_SetTextureCoordinates(IDirect3DRMMeshB
             index, u, v);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_SetVertexColor(IDirect3DRMMeshBuilder2 *iface,
-        DWORD index, D3DCOLOR color)
-{
-    FIXME("iface %p, index %lu, color 0x%08lx stub!\n", iface, index, color);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_SetVertexColorRGB(IDirect3DRMMeshBuilder2 *iface,
-        DWORD index, D3DVALUE red, D3DVALUE green, D3DVALUE blue)
-{
-    FIXME("iface %p, index %lu, red %.8e, green %.8e, blue %.8e stub!\n",
-            iface, index, red, green, blue);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_GetFaces(IDirect3DRMMeshBuilder2 *iface,
-        IDirect3DRMFaceArray **array)
-{
-    FIXME("iface %p, array %p stub!\n", iface, array);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder2_SetVertexColor, (IDirect3DRMMeshBuilder2 *iface, DWORD index, D3DCOLOR color))
+RM_STUB(d3drm_mesh_builder2_SetVertexColorRGB, (IDirect3DRMMeshBuilder2 *iface, DWORD index, D3DVALUE red,
+        D3DVALUE green, D3DVALUE blue))
+RM_STUB(d3drm_mesh_builder2_GetFaces, (IDirect3DRMMeshBuilder2 *iface, IDirect3DRMFaceArray **array))
 
 static HRESULT WINAPI d3drm_mesh_builder2_GetVertices(IDirect3DRMMeshBuilder2 *iface,
         DWORD *vertex_count, D3DVECTOR *vertices, DWORD *normal_count, D3DVECTOR *normals,
@@ -793,24 +570,14 @@ static HRESULT WINAPI d3drm_mesh_builder2_GetTextureCoordinates(IDirect3DRMMeshB
             index, u, v);
 }
 
-static int WINAPI d3drm_mesh_builder2_AddVertex(IDirect3DRMMeshBuilder2 *iface,
-        D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static int WINAPI d3drm_mesh_builder2_AddVertex(IDirect3DRMMeshBuilder2 *iface, D3DVALUE x, D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, x %.8e, y %.8e, z %.8e.\n", iface, x, y, z);
-
-    return IDirect3DRMMeshBuilder3_AddVertex(&mesh_builder->IDirect3DRMMeshBuilder3_iface, x, y, z);
+    return IDirect3DRMMeshBuilder3_AddVertex(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, x, y, z);
 }
 
-static int WINAPI d3drm_mesh_builder2_AddNormal(IDirect3DRMMeshBuilder2 *iface,
-        D3DVALUE x, D3DVALUE y, D3DVALUE z)
+static int WINAPI d3drm_mesh_builder2_AddNormal(IDirect3DRMMeshBuilder2 *iface, D3DVALUE x, D3DVALUE y, D3DVALUE z)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, x %.8e, y %.8e, z %.8e.\n", iface, x, y, z);
-
-    return IDirect3DRMMeshBuilder3_AddNormal(&mesh_builder->IDirect3DRMMeshBuilder3_iface, x, y, z);
+    return IDirect3DRMMeshBuilder3_AddNormal(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, x, y, z);
 }
 
 static HRESULT WINAPI d3drm_mesh_builder2_CreateFace(IDirect3DRMMeshBuilder2 *iface, IDirect3DRMFace **face)
@@ -839,9 +606,7 @@ static D3DRMRENDERQUALITY WINAPI d3drm_mesh_builder2_GetQuality(IDirect3DRMMeshB
 
 static BOOL WINAPI d3drm_mesh_builder2_GetPerspective(IDirect3DRMMeshBuilder2 *iface)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    return d3drm_mesh_builder3_GetPerspective(&mesh_builder->IDirect3DRMMeshBuilder3_iface);
+    return d3drm_mesh_builder3_GetPerspective(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface);
 }
 
 static int WINAPI d3drm_mesh_builder2_GetFaceCount(IDirect3DRMMeshBuilder2 *iface)
@@ -871,42 +636,15 @@ static D3DCOLOR WINAPI d3drm_mesh_builder2_GetVertexColor(IDirect3DRMMeshBuilder
 
 static HRESULT WINAPI d3drm_mesh_builder2_CreateMesh(IDirect3DRMMeshBuilder2 *iface, IDirect3DRMMesh **mesh)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder2(iface);
-
-    TRACE("iface %p, mesh %p.\n", iface, mesh);
-
-    return IDirect3DRMMeshBuilder3_CreateMesh(&mesh_builder->IDirect3DRMMeshBuilder3_iface, mesh);
+    return IDirect3DRMMeshBuilder3_CreateMesh(&impl_from_IDirect3DRMMeshBuilder2(iface)->IDirect3DRMMeshBuilder3_iface, mesh);
 }
 
-static HRESULT WINAPI d3drm_mesh_builder2_GenerateNormals2(IDirect3DRMMeshBuilder2 *iface,
-        D3DVALUE crease, DWORD flags)
-{
-    FIXME("iface %p, crease %.8e, flags %#lx stub!\n", iface, crease, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder2_GetFace(IDirect3DRMMeshBuilder2 *iface,
-        DWORD index, IDirect3DRMFace **face)
-{
-    FIXME("iface %p, index %lu, face %p stub!\n", iface, index, face);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder2_GenerateNormals2, (IDirect3DRMMeshBuilder2 *iface, D3DVALUE crease, DWORD flags))
+RM_STUB(d3drm_mesh_builder2_GetFace, (IDirect3DRMMeshBuilder2 *iface, DWORD index, IDirect3DRMFace **face))
 
 static const struct IDirect3DRMMeshBuilder2Vtbl d3drm_mesh_builder2_vtbl =
 {
-    d3drm_mesh_builder2_QueryInterface,
-    d3drm_mesh_builder2_AddRef,
-    d3drm_mesh_builder2_Release,
-    d3drm_mesh_builder2_Clone,
-    d3drm_mesh_builder2_AddDestroyCallback,
-    d3drm_mesh_builder2_DeleteDestroyCallback,
-    d3drm_mesh_builder2_SetAppData,
-    d3drm_mesh_builder2_GetAppData,
-    d3drm_mesh_builder2_SetName,
-    d3drm_mesh_builder2_GetName,
-    d3drm_mesh_builder2_GetClassName,
+    RM_OBJECT_VTBL(d3drm_mesh_builder2),
     d3drm_mesh_builder2_Load,
     d3drm_mesh_builder2_Save,
     d3drm_mesh_builder2_Scale,
@@ -951,86 +689,17 @@ static const struct IDirect3DRMMeshBuilder2Vtbl d3drm_mesh_builder2_vtbl =
 
 static HRESULT WINAPI d3drm_mesh_builder3_QueryInterface(IDirect3DRMMeshBuilder3 *iface, REFIID riid, void **out)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_mesh_builder2_QueryInterface(&mesh_builder->IDirect3DRMMeshBuilder2_iface, riid, out);
+    return d3drm_mesh_builder2_QueryInterface(&impl_from_IDirect3DRMMeshBuilder3(iface)->IDirect3DRMMeshBuilder2_iface, riid, out);
 }
 
 static ULONG WINAPI d3drm_mesh_builder3_AddRef(IDirect3DRMMeshBuilder3 *iface)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_mesh_builder2_AddRef(&mesh_builder->IDirect3DRMMeshBuilder2_iface);
+    return d3drm_mesh_builder2_AddRef(&impl_from_IDirect3DRMMeshBuilder3(iface)->IDirect3DRMMeshBuilder2_iface);
 }
 
 static ULONG WINAPI d3drm_mesh_builder3_Release(IDirect3DRMMeshBuilder3 *iface)
 {
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_mesh_builder2_Release(&mesh_builder->IDirect3DRMMeshBuilder2_iface);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_Clone(IDirect3DRMMeshBuilder3 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_AddDestroyCallback(IDirect3DRMMeshBuilder3 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&mesh_builder->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_DeleteDestroyCallback(IDirect3DRMMeshBuilder3 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&mesh_builder->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_SetName(IDirect3DRMMeshBuilder3 *iface, const char *name)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&mesh_builder->obj, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetName(IDirect3DRMMeshBuilder3 *iface,
-        DWORD *size, char *name)
-{
-    struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&mesh_builder->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetClassName(IDirect3DRMMeshBuilder3 *iface,
-        DWORD *size, char *name)
-{
-    struct d3drm_mesh_builder *meshbuilder = impl_from_IDirect3DRMMeshBuilder3(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&meshbuilder->obj, size, name);
+    return d3drm_mesh_builder2_Release(&impl_from_IDirect3DRMMeshBuilder3(iface)->IDirect3DRMMeshBuilder2_iface);
 }
 
 HRESULT load_mesh_data(IDirect3DRMMeshBuilder3 *iface, IDirectXFileData *pData,
@@ -1590,14 +1259,8 @@ end:
     return ret;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_Save(IDirect3DRMMeshBuilder3 *iface,
-        const char *filename, D3DRMXOFFORMAT format, D3DRMSAVEOPTIONS flags)
-{
-    FIXME("iface %p, filename %s, format %#x, flags %#lx stub!\n",
-            iface, debugstr_a(filename), format, flags);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_Save, (IDirect3DRMMeshBuilder3 *iface, const char *filename, D3DRMXOFFORMAT format,
+        D3DRMSAVEOPTIONS flags))
 
 static HRESULT WINAPI d3drm_mesh_builder3_Scale(IDirect3DRMMeshBuilder3 *iface,
         D3DVALUE sx, D3DVALUE sy, D3DVALUE sz)
@@ -1717,34 +1380,11 @@ static D3DRMCOLORSOURCE WINAPI d3drm_mesh_builder3_GetColorSource(IDirect3DRMMes
     return mesh_builder->color_source;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_AddMesh(IDirect3DRMMeshBuilder3 *iface, IDirect3DRMMesh *mesh)
-{
-    FIXME("iface %p, mesh %p stub!\n", iface, mesh);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_AddMeshBuilder(IDirect3DRMMeshBuilder3 *iface,
-        IDirect3DRMMeshBuilder3 *mesh_builder, DWORD flags)
-{
-    FIXME("iface %p, mesh_builder %p, flags %#lx stub!\n", iface, mesh_builder, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_AddFrame(IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFrame3 *frame)
-{
-    FIXME("iface %p, frame %p stub!\n", iface, frame);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_AddFace(IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFace2 *face)
-{
-    FIXME("iface %p, face %p stub!\n", iface, face);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_AddMesh, (IDirect3DRMMeshBuilder3 *iface, IDirect3DRMMesh *mesh))
+RM_STUB(d3drm_mesh_builder3_AddMeshBuilder, (IDirect3DRMMeshBuilder3 *iface, IDirect3DRMMeshBuilder3 *mesh_builder,
+        DWORD flags))
+RM_STUB(d3drm_mesh_builder3_AddFrame, (IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFrame3 *frame))
+RM_STUB(d3drm_mesh_builder3_AddFace, (IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFace2 *face))
 
 static HRESULT WINAPI d3drm_mesh_builder3_AddFaces(IDirect3DRMMeshBuilder3 *iface,
         DWORD vertex_count, D3DVECTOR *vertices, DWORD normal_count, D3DVECTOR *normals,
@@ -1817,14 +1457,8 @@ static HRESULT WINAPI d3drm_mesh_builder3_AddFaces(IDirect3DRMMeshBuilder3 *ifac
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_ReserveSpace(IDirect3DRMMeshBuilder3 *iface,
-        DWORD vertex_count, DWORD normal_count, DWORD face_count)
-{
-    FIXME("iface %p, vertex_count %lu, normal_count %lu, face_count %lu stub!\n",
-            iface, vertex_count, normal_count, face_count);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_ReserveSpace, (IDirect3DRMMeshBuilder3 *iface, DWORD vertex_count, DWORD normal_count,
+        DWORD face_count))
 
 static HRESULT WINAPI d3drm_mesh_builder3_SetColorRGB(IDirect3DRMMeshBuilder3 *iface,
         D3DVALUE red, D3DVALUE green, D3DVALUE blue)
@@ -1908,13 +1542,7 @@ static HRESULT WINAPI d3drm_mesh_builder3_SetMaterial(IDirect3DRMMeshBuilder3 *i
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_SetTextureTopology(IDirect3DRMMeshBuilder3 *iface,
-        BOOL wrap_u, BOOL wrap_v)
-{
-    FIXME("iface %p, wrap_u %#x, wrap_v %#x stub!\n", iface, wrap_u, wrap_v);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_SetTextureTopology, (IDirect3DRMMeshBuilder3 *iface, BOOL wrap_u, BOOL wrap_v))
 
 static HRESULT WINAPI d3drm_mesh_builder3_SetQuality(IDirect3DRMMeshBuilder3 *iface,
         D3DRMRENDERQUALITY quality)
@@ -1997,41 +1625,12 @@ static HRESULT WINAPI d3drm_mesh_builder3_SetTextureCoordinates(IDirect3DRMMeshB
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_SetVertexColor(IDirect3DRMMeshBuilder3 *iface,
-        DWORD index, D3DCOLOR color)
-{
-    FIXME("iface %p, index %lu, color 0x%08lx stub!\n", iface, index, color);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_SetVertexColorRGB(IDirect3DRMMeshBuilder3 *iface,
-        DWORD index, D3DVALUE red, D3DVALUE green, D3DVALUE blue)
-{
-    FIXME("iface %p, index %lu, red %.8e, green %.8e, blue %.8e stub!\n",
-            iface, index, red, green, blue);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetFaces(IDirect3DRMMeshBuilder3 *iface,
-        IDirect3DRMFaceArray **array)
-{
-    FIXME("iface %p, array %p stub!\n", iface, array);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetGeometry(IDirect3DRMMeshBuilder3 *iface,
-        DWORD *vertex_count, D3DVECTOR *vertices, DWORD *normal_count, D3DVECTOR *normals,
-        DWORD *face_data_size, DWORD *face_data)
-{
-    FIXME("iface %p, vertex_count %p, vertices %p, normal_count %p, normals %p, "
-            "face_data_size %p, face_data %p stub!\n",
-            iface, vertex_count, vertices, normal_count, normals, face_data_size, face_data);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_SetVertexColor, (IDirect3DRMMeshBuilder3 *iface, DWORD index, D3DCOLOR color))
+RM_STUB(d3drm_mesh_builder3_SetVertexColorRGB, (IDirect3DRMMeshBuilder3 *iface, DWORD index, D3DVALUE red,
+        D3DVALUE green, D3DVALUE blue))
+RM_STUB(d3drm_mesh_builder3_GetFaces, (IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFaceArray **array))
+RM_STUB(d3drm_mesh_builder3_GetGeometry, (IDirect3DRMMeshBuilder3 *iface, DWORD *vertex_count, D3DVECTOR *vertices,
+        DWORD *normal_count, D3DVECTOR *normals, DWORD *face_data_size, DWORD *face_data))
 
 static HRESULT WINAPI d3drm_mesh_builder3_GetTextureCoordinates(IDirect3DRMMeshBuilder3 *iface,
         DWORD index, D3DVALUE *u, D3DVALUE *v)
@@ -2213,13 +1812,7 @@ static HRESULT WINAPI d3drm_mesh_builder3_CreateMesh(IDirect3DRMMeshBuilder3 *if
     return hr;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_GetFace(IDirect3DRMMeshBuilder3 *iface,
-        DWORD index, IDirect3DRMFace2 **face)
-{
-    FIXME("iface %p, index %lu, face %p stub!\n", iface, index, face);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_GetFace, (IDirect3DRMMeshBuilder3 *iface, DWORD index, IDirect3DRMFace2 **face))
 
 static HRESULT WINAPI d3drm_mesh_builder3_GetVertex(IDirect3DRMMeshBuilder3 *iface,
         DWORD index, D3DVECTOR *vector)
@@ -2243,35 +1836,10 @@ static HRESULT WINAPI d3drm_mesh_builder3_GetNormal(IDirect3DRMMeshBuilder3 *ifa
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_DeleteVertices(IDirect3DRMMeshBuilder3 *iface,
-        DWORD start_idx, DWORD count)
-{
-    FIXME("iface %p, start_idx %lu, count %lu stub!\n", iface, start_idx, count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_DeleteNormals(IDirect3DRMMeshBuilder3 *iface,
-        DWORD start_idx, DWORD count)
-{
-    FIXME("iface %p, start_idx %lu, count %lu stub!\n", iface, start_idx, count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_DeleteFace(IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFace2 *face)
-{
-    FIXME("iface %p, face %p stub!\n", iface, face);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_Empty(IDirect3DRMMeshBuilder3 *iface, DWORD flags)
-{
-    FIXME("iface %p, flags %#lx stub!\n", iface, flags);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_DeleteVertices, (IDirect3DRMMeshBuilder3 *iface, DWORD start_idx, DWORD count))
+RM_STUB(d3drm_mesh_builder3_DeleteNormals, (IDirect3DRMMeshBuilder3 *iface, DWORD start_idx, DWORD count))
+RM_STUB(d3drm_mesh_builder3_DeleteFace, (IDirect3DRMMeshBuilder3 *iface, IDirect3DRMFace2 *face))
+RM_STUB(d3drm_mesh_builder3_Empty, (IDirect3DRMMeshBuilder3 *iface, DWORD flags))
 
 static HRESULT WINAPI d3drm_mesh_builder3_Optimize(IDirect3DRMMeshBuilder3 *iface, DWORD flags)
 {
@@ -2280,75 +1848,18 @@ static HRESULT WINAPI d3drm_mesh_builder3_Optimize(IDirect3DRMMeshBuilder3 *ifac
     return S_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_AddFacesIndexed(IDirect3DRMMeshBuilder3 *iface,
-        DWORD flags, DWORD *indices, DWORD *start_idx, DWORD *count)
-{
-    FIXME("iface %p, flags %#lx, indices %p, start_idx %p, count %p stub!\n",
-            iface, flags, indices, start_idx, count);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_CreateSubMesh(IDirect3DRMMeshBuilder3 *iface, IUnknown **mesh)
-{
-    FIXME("iface %p, mesh %p stub!\n", iface, mesh);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetParentMesh(IDirect3DRMMeshBuilder3 *iface,
-        DWORD flags, IUnknown **parent)
-{
-    FIXME("iface %p, flags %#lx, parent %p stub!\n", iface, flags, parent);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetSubMeshes(IDirect3DRMMeshBuilder3 *iface,
-        DWORD *count, IUnknown **meshes)
-{
-    FIXME("iface %p, count %p, meshes %p stub!\n", iface, count, meshes);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_DeleteSubMesh(IDirect3DRMMeshBuilder3 *iface, IUnknown *mesh)
-{
-    FIXME("iface %p, mesh %p stub!\n", iface, mesh);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_Enable(IDirect3DRMMeshBuilder3 *iface, DWORD index)
-{
-    FIXME("iface %p, index %lu stub!\n", iface, index);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_GetEnable(IDirect3DRMMeshBuilder3 *iface, DWORD *indices)
-{
-    FIXME("iface %p, indices %p stub!\n", iface, indices);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_AddTriangles(IDirect3DRMMeshBuilder3 *iface,
-        DWORD flags, DWORD format, DWORD vertex_count, void *data)
-{
-    FIXME("iface %p, flags %#lx, format %#lx, vertex_count %lu, data %p stub!\n",
-            iface, flags, format, vertex_count, data);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_builder3_SetVertices(IDirect3DRMMeshBuilder3 *iface,
-        DWORD start_idx, DWORD count, D3DVECTOR *vector)
-{
-    FIXME("iface %p, start_idx %lu, count %lu, vector %p stub!\n", iface, start_idx, count, vector);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_AddFacesIndexed, (IDirect3DRMMeshBuilder3 *iface, DWORD flags, DWORD *indices,
+        DWORD *start_idx, DWORD *count))
+RM_STUB(d3drm_mesh_builder3_CreateSubMesh, (IDirect3DRMMeshBuilder3 *iface, IUnknown **mesh))
+RM_STUB(d3drm_mesh_builder3_GetParentMesh, (IDirect3DRMMeshBuilder3 *iface, DWORD flags, IUnknown **parent))
+RM_STUB(d3drm_mesh_builder3_GetSubMeshes, (IDirect3DRMMeshBuilder3 *iface, DWORD *count, IUnknown **meshes))
+RM_STUB(d3drm_mesh_builder3_DeleteSubMesh, (IDirect3DRMMeshBuilder3 *iface, IUnknown *mesh))
+RM_STUB(d3drm_mesh_builder3_Enable, (IDirect3DRMMeshBuilder3 *iface, DWORD index))
+RM_STUB(d3drm_mesh_builder3_GetEnable, (IDirect3DRMMeshBuilder3 *iface, DWORD *indices))
+RM_STUB(d3drm_mesh_builder3_AddTriangles, (IDirect3DRMMeshBuilder3 *iface, DWORD flags, DWORD format,
+        DWORD vertex_count, void *data))
+RM_STUB(d3drm_mesh_builder3_SetVertices, (IDirect3DRMMeshBuilder3 *iface, DWORD start_idx, DWORD count,
+        D3DVECTOR *vector))
 
 static HRESULT WINAPI d3drm_mesh_builder3_GetVertices(IDirect3DRMMeshBuilder3 *iface,
         DWORD start_idx, DWORD *vertex_count, D3DVECTOR *vertices)
@@ -2367,14 +1878,8 @@ static HRESULT WINAPI d3drm_mesh_builder3_GetVertices(IDirect3DRMMeshBuilder3 *i
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_builder3_SetNormals(IDirect3DRMMeshBuilder3 *iface,
-        DWORD start_idx, DWORD count, D3DVECTOR *vector)
-{
-    FIXME("iface %p, start_idx %lu, count %lu, vector %p stub!\n",
-            iface, start_idx, count, vector);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_builder3_SetNormals, (IDirect3DRMMeshBuilder3 *iface, DWORD start_idx, DWORD count,
+        D3DVECTOR *vector))
 
 static HRESULT WINAPI d3drm_mesh_builder3_GetNormals(IDirect3DRMMeshBuilder3 *iface,
         DWORD start_idx, DWORD *normal_count, D3DVECTOR *normals)
@@ -2404,17 +1909,7 @@ static int WINAPI d3drm_mesh_builder3_GetNormalCount(IDirect3DRMMeshBuilder3 *if
 
 static const struct IDirect3DRMMeshBuilder3Vtbl d3drm_mesh_builder3_vtbl =
 {
-    d3drm_mesh_builder3_QueryInterface,
-    d3drm_mesh_builder3_AddRef,
-    d3drm_mesh_builder3_Release,
-    d3drm_mesh_builder3_Clone,
-    d3drm_mesh_builder3_AddDestroyCallback,
-    d3drm_mesh_builder3_DeleteDestroyCallback,
-    d3drm_mesh_builder3_SetAppData,
-    d3drm_mesh_builder3_GetAppData,
-    d3drm_mesh_builder3_SetName,
-    d3drm_mesh_builder3_GetName,
-    d3drm_mesh_builder3_GetClassName,
+    RM_OBJECT_VTBL(d3drm_mesh_builder3),
     d3drm_mesh_builder3_Load,
     d3drm_mesh_builder3_Save,
     d3drm_mesh_builder3_Scale,
@@ -2501,35 +1996,13 @@ HRESULT d3drm_mesh_builder_create(struct d3drm_mesh_builder **mesh_builder, IDir
     return S_OK;
 }
 
-static HRESULT WINAPI d3drm_mesh_QueryInterface(IDirect3DRMMesh *iface, REFIID riid, void **out)
-{
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
+RM_QUERY(d3drm_mesh, IDirect3DRMMesh, E_NOINTERFACE,
+        RM_IID(d3drm_mesh, IDirect3DRMMesh, IDirect3DRMMesh),
+        RM_IID(d3drm_mesh, IDirect3DRMVisual, IDirect3DRMMesh),
+        RM_IID(d3drm_mesh, IDirect3DRMObject, IDirect3DRMMesh),
+        RM_IID(d3drm_mesh, IUnknown, IDirect3DRMMesh))
 
-    if (IsEqualGUID(riid, &IID_IDirect3DRMMesh)
-            || IsEqualGUID(riid, &IID_IDirect3DRMVisual)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMMesh_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI d3drm_mesh_AddRef(IDirect3DRMMesh *iface)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-    ULONG refcount = InterlockedIncrement(&mesh->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_mesh, IDirect3DRMMesh, ref)
 
 static ULONG WINAPI d3drm_mesh_Release(IDirect3DRMMesh *iface)
 {
@@ -2560,103 +2033,11 @@ static ULONG WINAPI d3drm_mesh_Release(IDirect3DRMMesh *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm_mesh_Clone(IDirect3DRMMesh *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_mesh, IDirect3DRMMesh)
 
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_AddDestroyCallback(IDirect3DRMMesh *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&mesh->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_mesh_DeleteDestroyCallback(IDirect3DRMMesh *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&mesh->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_mesh_SetAppData(IDirect3DRMMesh *iface, DWORD data)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    mesh->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static DWORD WINAPI d3drm_mesh_GetAppData(IDirect3DRMMesh *iface)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return mesh->obj.appdata;
-}
-
-static HRESULT WINAPI d3drm_mesh_SetName(IDirect3DRMMesh *iface, const char *name)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&mesh->obj, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_GetName(IDirect3DRMMesh *iface, DWORD *size, char *name)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&mesh->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_GetClassName(IDirect3DRMMesh *iface, DWORD *size, char *name)
-{
-    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&mesh->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_mesh_Scale(IDirect3DRMMesh *iface,
-        D3DVALUE sx, D3DVALUE sy, D3DVALUE sz)
-{
-    FIXME("iface %p, sx %.8e, sy %.8e, sz %.8e stub!\n", iface, sx, sy, sz);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_Translate(IDirect3DRMMesh *iface,
-        D3DVALUE tx, D3DVALUE ty, D3DVALUE tz)
-{
-    FIXME("iface %p, tx %.8e, ty %.8e, tz %.8e stub!\n", iface, tx, ty, tz);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_mesh_GetBox(IDirect3DRMMesh *iface, D3DRMBOX *box)
-{
-    FIXME("iface %p, box %p stub!\n", iface, box);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_mesh_Scale, (IDirect3DRMMesh *iface, D3DVALUE sx, D3DVALUE sy, D3DVALUE sz))
+RM_STUB(d3drm_mesh_Translate, (IDirect3DRMMesh *iface, D3DVALUE tx, D3DVALUE ty, D3DVALUE tz))
+RM_STUB(d3drm_mesh_GetBox, (IDirect3DRMMesh *iface, D3DRMBOX *box))
 
 static HRESULT WINAPI d3drm_mesh_AddGroup(IDirect3DRMMesh *iface, unsigned vertex_count,
         unsigned face_count, unsigned vertex_per_face, unsigned *face_data, D3DRMGROUPINDEX *id)
@@ -2975,17 +2356,7 @@ static HRESULT WINAPI d3drm_mesh_GetGroupTexture(IDirect3DRMMesh *iface,
 
 static const struct IDirect3DRMMeshVtbl d3drm_mesh_vtbl =
 {
-    d3drm_mesh_QueryInterface,
-    d3drm_mesh_AddRef,
-    d3drm_mesh_Release,
-    d3drm_mesh_Clone,
-    d3drm_mesh_AddDestroyCallback,
-    d3drm_mesh_DeleteDestroyCallback,
-    d3drm_mesh_SetAppData,
-    d3drm_mesh_GetAppData,
-    d3drm_mesh_SetName,
-    d3drm_mesh_GetName,
-    d3drm_mesh_GetClassName,
+    RM_OBJECT_VTBL(d3drm_mesh),
     d3drm_mesh_Scale,
     d3drm_mesh_Translate,
     d3drm_mesh_GetBox,
@@ -3029,34 +2400,12 @@ HRESULT d3drm_mesh_create(struct d3drm_mesh **mesh, IDirect3DRM *d3drm)
     return S_OK;
 }
 
-static HRESULT WINAPI d3drm_wrap_QueryInterface(IDirect3DRMWrap *iface, REFIID riid, void **out)
-{
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
+RM_QUERY(d3drm_wrap, IDirect3DRMWrap, CLASS_E_CLASSNOTAVAILABLE,
+        RM_IID(d3drm_wrap, IDirect3DRMWrap, IDirect3DRMWrap),
+        RM_IID(d3drm_wrap, IDirect3DRMObject, IDirect3DRMWrap),
+        RM_IID(d3drm_wrap, IUnknown, IDirect3DRMWrap))
 
-    if (IsEqualGUID(riid, &IID_IDirect3DRMWrap)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IDirect3DRMWrap_AddRef(iface);
-        *out = iface;
-        return S_OK;
-    }
-
-    WARN("%s not implemented.\n", debugstr_guid(riid));
-
-    *out = NULL;
-    return CLASS_E_CLASSNOTAVAILABLE;
-}
-
-static ULONG WINAPI d3drm_wrap_AddRef(IDirect3DRMWrap *iface)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-    ULONG refcount = InterlockedIncrement(&wrap->ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_wrap, IDirect3DRMWrap, ref)
 
 static ULONG WINAPI d3drm_wrap_Release(IDirect3DRMWrap *iface)
 {
@@ -3074,120 +2423,17 @@ static ULONG WINAPI d3drm_wrap_Release(IDirect3DRMWrap *iface)
     return refcount;
 }
 
-static HRESULT WINAPI d3drm_wrap_Clone(IDirect3DRMWrap *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_wrap, IDirect3DRMWrap)
 
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_wrap_AddDestroyCallback(IDirect3DRMWrap *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&wrap->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_wrap_DeleteDestroyCallback(IDirect3DRMWrap *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&wrap->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_wrap_SetAppData(IDirect3DRMWrap *iface, DWORD data)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    wrap->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static DWORD WINAPI d3drm_wrap_GetAppData(IDirect3DRMWrap *iface)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return wrap->obj.appdata;
-}
-
-static HRESULT WINAPI d3drm_wrap_SetName(IDirect3DRMWrap *iface, const char *name)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&wrap->obj, name);
-}
-
-static HRESULT WINAPI d3drm_wrap_GetName(IDirect3DRMWrap *iface, DWORD *size, char *name)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&wrap->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_wrap_GetClassName(IDirect3DRMWrap *iface, DWORD *size, char *name)
-{
-    struct d3drm_wrap *wrap = impl_from_IDirect3DRMWrap(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&wrap->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_wrap_Init(IDirect3DRMWrap *iface, D3DRMWRAPTYPE type, IDirect3DRMFrame *reference,
-       D3DVALUE ox, D3DVALUE oy, D3DVALUE oz, D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux,
-       D3DVALUE uy, D3DVALUE uz, D3DVALUE ou, D3DVALUE ov, D3DVALUE su, D3DVALUE sv)
-{
-    FIXME("iface %p, type %d, reference frame %p, ox %.8e, oy %.8e, oz %.8e, dx %.8e, dy %.8e, dz %.8e, ux %.8e, "
-            "uy %.8e, uz %.8e, ou %.8e, ov %.8e, su %.8e, sv %.8e.\n", iface, type, reference, ox, oy, oz, dx, dy, dz,
-            ux, uy, uz, ou, ov, su, sv);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_wrap_Apply(IDirect3DRMWrap *iface, IDirect3DRMObject *object)
-{
-    FIXME("iface %p, object %p.\n", iface, object);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_wrap_ApplyRelative(IDirect3DRMWrap *iface, IDirect3DRMFrame *frame,
-       IDirect3DRMObject *object)
-{
-    FIXME("iface %p, frame %p, object %p.\n", iface, frame, object);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_wrap_Init, (IDirect3DRMWrap *iface, D3DRMWRAPTYPE type, IDirect3DRMFrame *reference, D3DVALUE ox,
+        D3DVALUE oy, D3DVALUE oz, D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz,
+        D3DVALUE ou, D3DVALUE ov, D3DVALUE su, D3DVALUE sv))
+RM_STUB(d3drm_wrap_Apply, (IDirect3DRMWrap *iface, IDirect3DRMObject *object))
+RM_STUB(d3drm_wrap_ApplyRelative, (IDirect3DRMWrap *iface, IDirect3DRMFrame *frame, IDirect3DRMObject *object))
 
 static const struct IDirect3DRMWrapVtbl d3drm_wrap_vtbl =
 {
-    d3drm_wrap_QueryInterface,
-    d3drm_wrap_AddRef,
-    d3drm_wrap_Release,
-    d3drm_wrap_Clone,
-    d3drm_wrap_AddDestroyCallback,
-    d3drm_wrap_DeleteDestroyCallback,
-    d3drm_wrap_SetAppData,
-    d3drm_wrap_GetAppData,
-    d3drm_wrap_SetName,
-    d3drm_wrap_GetName,
-    d3drm_wrap_GetClassName,
+    RM_OBJECT_VTBL(d3drm_wrap),
     d3drm_wrap_Init,
     d3drm_wrap_Apply,
     d3drm_wrap_ApplyRelative,

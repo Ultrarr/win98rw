@@ -18,24 +18,13 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
-static inline struct d3drm_device *impl_from_IDirect3DRMDevice(IDirect3DRMDevice *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_device, IDirect3DRMDevice_iface);
-}
-
-static inline struct d3drm_device *impl_from_IDirect3DRMDevice2(IDirect3DRMDevice2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_device, IDirect3DRMDevice2_iface);
-}
-
-static inline struct d3drm_device *impl_from_IDirect3DRMDevice3(IDirect3DRMDevice3 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_device, IDirect3DRMDevice3_iface);
-}
+RM_IMPL(IDirect3DRMDevice, d3drm_device)
+RM_IMPL(IDirect3DRMDevice2, d3drm_device)
+RM_IMPL(IDirect3DRMDevice3, d3drm_device)
 
 void d3drm_device_destroy(struct d3drm_device *device)
 {
@@ -62,10 +51,7 @@ void d3drm_device_destroy(struct d3drm_device *device)
     free(device);
 }
 
-static inline struct d3drm_device *impl_from_IDirect3DRMWinDevice(IDirect3DRMWinDevice *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_device, IDirect3DRMWinDevice_iface);
-}
+RM_IMPL(IDirect3DRMWinDevice, d3drm_device)
 
 HRESULT d3drm_device_create_surfaces_from_clipper(struct d3drm_device *object, IDirectDraw *ddraw, IDirectDrawClipper *clipper, int width, int height, IDirectDrawSurface **surface)
 {
@@ -299,85 +285,34 @@ static HRESULT d3drm_device_set_ddraw_device_d3d(struct d3drm_device *device, ID
     return d3drm_device_attach(device);
 }
 
-static HRESULT WINAPI d3drm_device3_QueryInterface(IDirect3DRMDevice3 *iface, REFIID riid, void **out)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMDevice)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        *out = &device->IDirect3DRMDevice_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMDevice2))
-    {
-        *out = &device->IDirect3DRMDevice2_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMDevice3))
-    {
-        *out = &device->IDirect3DRMDevice3_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMWinDevice))
-    {
-        *out = &device->IDirect3DRMWinDevice_iface;
-    }
-    else
-    {
-        *out = NULL;
-        WARN("%s not implemented, returning CLASS_E_CLASSNOTAVAILABLE.\n", debugstr_guid(riid));
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
-}
+RM_QUERY(d3drm_device3, IDirect3DRMDevice3, CLASS_E_CLASSNOTAVAILABLE,
+        RM_IID(d3drm_device, IDirect3DRMDevice, IDirect3DRMDevice),
+        RM_IID(d3drm_device, IDirect3DRMObject, IDirect3DRMDevice),
+        RM_IID(d3drm_device, IUnknown, IDirect3DRMDevice),
+        RM_IID(d3drm_device, IDirect3DRMDevice2, IDirect3DRMDevice2),
+        RM_IID(d3drm_device, IDirect3DRMDevice3, IDirect3DRMDevice3),
+        RM_IID(d3drm_device, IDirect3DRMWinDevice, IDirect3DRMWinDevice))
 
 static HRESULT WINAPI d3drm_device2_QueryInterface(IDirect3DRMDevice2 *iface, REFIID riid, void **out)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_device3_QueryInterface(&device->IDirect3DRMDevice3_iface, riid, out);
+    return d3drm_device3_QueryInterface(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, riid, out);
 }
 
 static HRESULT WINAPI d3drm_device1_QueryInterface(IDirect3DRMDevice *iface, REFIID riid, void **out)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_device3_QueryInterface(&device->IDirect3DRMDevice3_iface, riid, out);
+    return d3drm_device3_QueryInterface(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, riid, out);
 }
 
-static ULONG WINAPI d3drm_device3_AddRef(IDirect3DRMDevice3 *iface)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-    ULONG refcount = InterlockedIncrement(&device->obj.ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_device3, IDirect3DRMDevice3, obj.ref)
 
 static ULONG WINAPI d3drm_device2_AddRef(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_AddRef(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_AddRef(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static ULONG WINAPI d3drm_device1_AddRef(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_AddRef(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_AddRef(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static ULONG WINAPI d3drm_device3_Release(IDirect3DRMDevice3 *iface)
@@ -395,246 +330,19 @@ static ULONG WINAPI d3drm_device3_Release(IDirect3DRMDevice3 *iface)
 
 static ULONG WINAPI d3drm_device2_Release(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_Release(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_Release(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static ULONG WINAPI d3drm_device1_Release(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_Release(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_Release(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
-static HRESULT WINAPI d3drm_device3_Clone(IDirect3DRMDevice3 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_device3, IDirect3DRMDevice3)
 
-    return E_NOTIMPL;
-}
+RM_OBJECT_METHODS(d3drm_device2, IDirect3DRMDevice2)
 
-static HRESULT WINAPI d3drm_device2_Clone(IDirect3DRMDevice2 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, outer %p, iid %s, out %p\n", iface, outer, debugstr_guid(iid), out);
-
-    return d3drm_device3_Clone(&device->IDirect3DRMDevice3_iface, outer, iid, out);
-}
-
-static HRESULT WINAPI d3drm_device1_Clone(IDirect3DRMDevice *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, outer %p, iid %s, out %p.\n", iface, outer, debugstr_guid(iid), out);
-
-    return d3drm_device3_Clone(&device->IDirect3DRMDevice3_iface, outer, iid, out);
-}
-
-static HRESULT WINAPI d3drm_device3_AddDestroyCallback(IDirect3DRMDevice3 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&device->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_device2_AddDestroyCallback(IDirect3DRMDevice2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_device3_AddDestroyCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_device1_AddDestroyCallback(IDirect3DRMDevice *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_device3_AddDestroyCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_device3_DeleteDestroyCallback(IDirect3DRMDevice3 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&device->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_device2_DeleteDestroyCallback(IDirect3DRMDevice2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_device3_DeleteDestroyCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_device1_DeleteDestroyCallback(IDirect3DRMDevice *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, cb %p, ctx %p.\n", iface, cb, ctx);
-
-    return d3drm_device3_DeleteDestroyCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_device3_SetAppData(IDirect3DRMDevice3 *iface, DWORD data)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    device->obj.appdata = data;
-
-    return D3DRM_OK;
-}
-
-static HRESULT WINAPI d3drm_device2_SetAppData(IDirect3DRMDevice2 *iface, DWORD data)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_device3_SetAppData(&device->IDirect3DRMDevice3_iface, data);
-}
-
-static HRESULT WINAPI d3drm_device1_SetAppData(IDirect3DRMDevice *iface, DWORD data)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_device3_SetAppData(&device->IDirect3DRMDevice3_iface, data);
-}
-
-static DWORD WINAPI d3drm_device3_GetAppData(IDirect3DRMDevice3 *iface)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return device->obj.appdata;
-}
-
-static DWORD WINAPI d3drm_device2_GetAppData(IDirect3DRMDevice2 *iface)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetAppData(&device->IDirect3DRMDevice3_iface);
-}
-
-static DWORD WINAPI d3drm_device1_GetAppData(IDirect3DRMDevice *iface)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetAppData(&device->IDirect3DRMDevice3_iface);
-}
-
-static HRESULT WINAPI d3drm_device3_SetName(IDirect3DRMDevice3 *iface, const char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&device->obj, name);
-}
-
-static HRESULT WINAPI d3drm_device2_SetName(IDirect3DRMDevice2 *iface, const char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_device3_SetName(&device->IDirect3DRMDevice3_iface, name);
-}
-
-static HRESULT WINAPI d3drm_device1_SetName(IDirect3DRMDevice *iface, const char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_device3_SetName(&device->IDirect3DRMDevice3_iface, name);
-}
-
-static HRESULT WINAPI d3drm_device3_GetName(IDirect3DRMDevice3 *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&device->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_device2_GetName(IDirect3DRMDevice2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_device3_GetName(&device->IDirect3DRMDevice3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_device1_GetName(IDirect3DRMDevice *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_device3_GetName(&device->IDirect3DRMDevice3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_device3_GetClassName(IDirect3DRMDevice3 *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice3(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&device->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_device2_GetClassName(IDirect3DRMDevice2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_device3_GetClassName(&device->IDirect3DRMDevice3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_device1_GetClassName(IDirect3DRMDevice *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_device3_GetClassName(&device->IDirect3DRMDevice3_iface, size, name);
-}
+RM_OBJECT_METHODS(d3drm_device1, IDirect3DRMDevice)
 
 static HRESULT WINAPI d3drm_device3_Init(IDirect3DRMDevice3 *iface, ULONG width, ULONG height)
 {
@@ -650,20 +358,12 @@ static HRESULT WINAPI d3drm_device3_Init(IDirect3DRMDevice3 *iface, ULONG width,
 
 static HRESULT WINAPI d3drm_device2_Init(IDirect3DRMDevice2 *iface, ULONG width, ULONG height)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, width %lu, height %lu.\n", iface, width, height);
-
-    return d3drm_device3_Init(&device->IDirect3DRMDevice3_iface, width, height);
+    return d3drm_device3_Init(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, width, height);
 }
 
 static HRESULT WINAPI d3drm_device1_Init(IDirect3DRMDevice *iface, ULONG width, ULONG height)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, width %lu, height %lu.\n", iface, width, height);
-
-    return d3drm_device3_Init(&device->IDirect3DRMDevice3_iface, width, height);
+    return d3drm_device3_Init(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, width, height);
 }
 
 static HRESULT WINAPI d3drm_device3_InitFromD3D(IDirect3DRMDevice3 *iface,
@@ -677,14 +377,10 @@ static HRESULT WINAPI d3drm_device3_InitFromD3D(IDirect3DRMDevice3 *iface,
     return E_NOINTERFACE;
 }
 
-static HRESULT WINAPI d3drm_device2_InitFromD3D(IDirect3DRMDevice2 *iface,
-        IDirect3D *d3d, IDirect3DDevice *d3d_device)
+static HRESULT WINAPI d3drm_device2_InitFromD3D(IDirect3DRMDevice2 *iface, IDirect3D *d3d,
+        IDirect3DDevice *d3d_device)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, d3d %p, d3d_device %p.\n", iface, d3d, d3d_device);
-
-    return d3drm_device3_InitFromD3D(&device->IDirect3DRMDevice3_iface, d3d, d3d_device);
+    return d3drm_device3_InitFromD3D(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, d3d, d3d_device);
 }
 
 static HRESULT WINAPI d3drm_device1_InitFromD3D(IDirect3DRMDevice *iface,
@@ -749,16 +445,12 @@ static HRESULT WINAPI d3drm_device3_Update(IDirect3DRMDevice3 *iface)
 
 static HRESULT WINAPI d3drm_device2_Update(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    return d3drm_device3_Update(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_Update(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static HRESULT WINAPI d3drm_device1_Update(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    return d3drm_device3_Update(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_Update(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static HRESULT WINAPI d3drm_device3_AddUpdateCallback(IDirect3DRMDevice3 *iface,
@@ -777,20 +469,14 @@ static HRESULT WINAPI d3drm_device3_AddUpdateCallback(IDirect3DRMDevice3 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_device2_AddUpdateCallback(IDirect3DRMDevice2 *iface,
-        D3DRMUPDATECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_device2_AddUpdateCallback(IDirect3DRMDevice2 *iface, D3DRMUPDATECALLBACK cb, void *ctx)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    return d3drm_device3_AddUpdateCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
+    return d3drm_device3_AddUpdateCallback(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, cb, ctx);
 }
 
-static HRESULT WINAPI d3drm_device1_AddUpdateCallback(IDirect3DRMDevice *iface,
-        D3DRMUPDATECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_device1_AddUpdateCallback(IDirect3DRMDevice *iface, D3DRMUPDATECALLBACK cb, void *ctx)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    return d3drm_device3_AddUpdateCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
+    return d3drm_device3_AddUpdateCallback(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, cb, ctx);
 }
 
 static HRESULT WINAPI d3drm_device3_DeleteUpdateCallback(IDirect3DRMDevice3 *iface,
@@ -810,20 +496,15 @@ static HRESULT WINAPI d3drm_device3_DeleteUpdateCallback(IDirect3DRMDevice3 *ifa
     return D3DRMERR_NOTFOUND;
 }
 
-static HRESULT WINAPI d3drm_device2_DeleteUpdateCallback(IDirect3DRMDevice2 *iface,
-        D3DRMUPDATECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_device2_DeleteUpdateCallback(IDirect3DRMDevice2 *iface, D3DRMUPDATECALLBACK cb, void *ctx)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    return d3drm_device3_DeleteUpdateCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
+    return d3drm_device3_DeleteUpdateCallback(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, cb,
+            ctx);
 }
 
-static HRESULT WINAPI d3drm_device1_DeleteUpdateCallback(IDirect3DRMDevice *iface,
-        D3DRMUPDATECALLBACK cb, void *ctx)
+static HRESULT WINAPI d3drm_device1_DeleteUpdateCallback(IDirect3DRMDevice *iface, D3DRMUPDATECALLBACK cb, void *ctx)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    return d3drm_device3_DeleteUpdateCallback(&device->IDirect3DRMDevice3_iface, cb, ctx);
+    return d3drm_device3_DeleteUpdateCallback(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, cb, ctx);
 }
 
 static HRESULT WINAPI d3drm_device3_SetBufferCount(IDirect3DRMDevice3 *iface, DWORD count)
@@ -843,20 +524,12 @@ static HRESULT WINAPI d3drm_device3_SetBufferCount(IDirect3DRMDevice3 *iface, DW
 
 static HRESULT WINAPI d3drm_device2_SetBufferCount(IDirect3DRMDevice2 *iface, DWORD count)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, count %lu.\n", iface, count);
-
-    return d3drm_device3_SetBufferCount(&device->IDirect3DRMDevice3_iface, count);
+    return d3drm_device3_SetBufferCount(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, count);
 }
 
 static HRESULT WINAPI d3drm_device1_SetBufferCount(IDirect3DRMDevice *iface, DWORD count)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, count %lu.\n", iface, count);
-
-    return d3drm_device3_SetBufferCount(&device->IDirect3DRMDevice3_iface, count);
+    return d3drm_device3_SetBufferCount(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, count);
 }
 
 static DWORD WINAPI d3drm_device3_GetBufferCount(IDirect3DRMDevice3 *iface)
@@ -870,20 +543,12 @@ static DWORD WINAPI d3drm_device3_GetBufferCount(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetBufferCount(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetBufferCount(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetBufferCount(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device1_GetBufferCount(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetBufferCount(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetBufferCount(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static HRESULT WINAPI d3drm_device3_SetDither(IDirect3DRMDevice3 *iface, BOOL enable)
@@ -899,45 +564,24 @@ static HRESULT WINAPI d3drm_device3_SetDither(IDirect3DRMDevice3 *iface, BOOL en
 
 static HRESULT WINAPI d3drm_device2_SetDither(IDirect3DRMDevice2 *iface, BOOL enable)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, enabled %#x.\n", iface, enable);
-
-    return d3drm_device3_SetDither(&device->IDirect3DRMDevice3_iface, enable);
+    return d3drm_device3_SetDither(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, enable);
 }
 
 static HRESULT WINAPI d3drm_device1_SetDither(IDirect3DRMDevice *iface, BOOL enable)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, enabled %#x.\n", iface, enable);
-
-    return d3drm_device3_SetDither(&device->IDirect3DRMDevice3_iface, enable);
+    return d3drm_device3_SetDither(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, enable);
 }
 
-static HRESULT WINAPI d3drm_device3_SetShades(IDirect3DRMDevice3 *iface, DWORD count)
-{
-    FIXME("iface %p, count %lu stub!\n", iface, count);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_device3_SetShades, (IDirect3DRMDevice3 *iface, DWORD count))
 
 static HRESULT WINAPI d3drm_device2_SetShades(IDirect3DRMDevice2 *iface, DWORD count)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, count %lu.\n", iface, count);
-
-    return d3drm_device3_SetShades(&device->IDirect3DRMDevice3_iface, count);
+    return d3drm_device3_SetShades(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, count);
 }
 
 static HRESULT WINAPI d3drm_device1_SetShades(IDirect3DRMDevice *iface, DWORD count)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, count %lu.\n", iface, count);
-
-    return d3drm_device3_SetShades(&device->IDirect3DRMDevice3_iface, count);
+    return d3drm_device3_SetShades(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, count);
 }
 
 static HRESULT WINAPI d3drm_device3_SetQuality(IDirect3DRMDevice3 *iface, D3DRMRENDERQUALITY quality)
@@ -953,20 +597,12 @@ static HRESULT WINAPI d3drm_device3_SetQuality(IDirect3DRMDevice3 *iface, D3DRMR
 
 static HRESULT WINAPI d3drm_device2_SetQuality(IDirect3DRMDevice2 *iface, D3DRMRENDERQUALITY quality)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, quality %lu.\n", iface, quality);
-
-    return d3drm_device3_SetQuality(&device->IDirect3DRMDevice3_iface, quality);
+    return d3drm_device3_SetQuality(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, quality);
 }
 
 static HRESULT WINAPI d3drm_device1_SetQuality(IDirect3DRMDevice *iface, D3DRMRENDERQUALITY quality)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, quality %lu.\n", iface, quality);
-
-    return d3drm_device3_SetQuality(&device->IDirect3DRMDevice3_iface, quality);
+    return d3drm_device3_SetQuality(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, quality);
 }
 
 static HRESULT WINAPI d3drm_device3_SetTextureQuality(IDirect3DRMDevice3 *iface, D3DRMTEXTUREQUALITY quality)
@@ -979,45 +615,24 @@ static HRESULT WINAPI d3drm_device3_SetTextureQuality(IDirect3DRMDevice3 *iface,
 
 static HRESULT WINAPI d3drm_device2_SetTextureQuality(IDirect3DRMDevice2 *iface, D3DRMTEXTUREQUALITY quality)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, quality %u.\n", iface, quality);
-
-    return d3drm_device3_SetTextureQuality(&device->IDirect3DRMDevice3_iface, quality);
+    return d3drm_device3_SetTextureQuality(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, quality);
 }
 
 static HRESULT WINAPI d3drm_device1_SetTextureQuality(IDirect3DRMDevice *iface, D3DRMTEXTUREQUALITY quality)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, quality %u.\n", iface, quality);
-
-    return d3drm_device3_SetTextureQuality(&device->IDirect3DRMDevice3_iface, quality);
+    return d3drm_device3_SetTextureQuality(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, quality);
 }
 
-static HRESULT WINAPI d3drm_device3_GetViewports(IDirect3DRMDevice3 *iface, IDirect3DRMViewportArray **array)
-{
-    FIXME("iface %p, array %p stub!\n", iface, array);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_device3_GetViewports, (IDirect3DRMDevice3 *iface, IDirect3DRMViewportArray **array))
 
 static HRESULT WINAPI d3drm_device2_GetViewports(IDirect3DRMDevice2 *iface, IDirect3DRMViewportArray **array)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, array %p.\n", iface, array);
-
-    return d3drm_device3_GetViewports(&device->IDirect3DRMDevice3_iface, array);
+    return d3drm_device3_GetViewports(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, array);
 }
 
 static HRESULT WINAPI d3drm_device1_GetViewports(IDirect3DRMDevice *iface, IDirect3DRMViewportArray **array)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, array %p.\n", iface, array);
-
-    return d3drm_device3_GetViewports(&device->IDirect3DRMDevice3_iface, array);
+    return d3drm_device3_GetViewports(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, array);
 }
 
 static BOOL WINAPI d3drm_device3_GetDither(IDirect3DRMDevice3 *iface)
@@ -1031,20 +646,12 @@ static BOOL WINAPI d3drm_device3_GetDither(IDirect3DRMDevice3 *iface)
 
 static BOOL WINAPI d3drm_device2_GetDither(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetDither(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetDither(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static BOOL WINAPI d3drm_device1_GetDither(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetDither(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetDither(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device3_GetShades(IDirect3DRMDevice3 *iface)
@@ -1056,20 +663,12 @@ static DWORD WINAPI d3drm_device3_GetShades(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetShades(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetShades(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetShades(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device1_GetShades(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetShades(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetShades(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device3_GetHeight(IDirect3DRMDevice3 *iface)
@@ -1083,20 +682,12 @@ static DWORD WINAPI d3drm_device3_GetHeight(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetHeight(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetHeight(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetHeight(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device1_GetHeight(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetHeight(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetHeight(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device3_GetWidth(IDirect3DRMDevice3 *iface)
@@ -1110,20 +701,12 @@ static DWORD WINAPI d3drm_device3_GetWidth(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetWidth(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetWidth(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetWidth(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device1_GetWidth(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetWidth(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetWidth(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device3_GetTrianglesDrawn(IDirect3DRMDevice3 *iface)
@@ -1135,20 +718,12 @@ static DWORD WINAPI d3drm_device3_GetTrianglesDrawn(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetTrianglesDrawn(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetTrianglesDrawn(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetTrianglesDrawn(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device1_GetTrianglesDrawn(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetTrianglesDrawn(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetTrianglesDrawn(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device3_GetWireframeOptions(IDirect3DRMDevice3 *iface)
@@ -1160,20 +735,12 @@ static DWORD WINAPI d3drm_device3_GetWireframeOptions(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetWireframeOptions(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetWireframeOptions(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetWireframeOptions(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static DWORD WINAPI d3drm_device1_GetWireframeOptions(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetWireframeOptions(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetWireframeOptions(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static D3DRMRENDERQUALITY WINAPI d3drm_device3_GetQuality(IDirect3DRMDevice3 *iface)
@@ -1187,20 +754,12 @@ static D3DRMRENDERQUALITY WINAPI d3drm_device3_GetQuality(IDirect3DRMDevice3 *if
 
 static D3DRMRENDERQUALITY WINAPI d3drm_device2_GetQuality(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetQuality(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetQuality(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static D3DRMRENDERQUALITY WINAPI d3drm_device1_GetQuality(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetQuality(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetQuality(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static D3DCOLORMODEL WINAPI d3drm_device3_GetColorModel(IDirect3DRMDevice3 *iface)
@@ -1210,20 +769,12 @@ static D3DCOLORMODEL WINAPI d3drm_device3_GetColorModel(IDirect3DRMDevice3 *ifac
 
 static D3DCOLORMODEL WINAPI d3drm_device2_GetColorModel(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetColorModel(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetColorModel(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static D3DCOLORMODEL WINAPI d3drm_device1_GetColorModel(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetColorModel(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetColorModel(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static D3DRMTEXTUREQUALITY WINAPI d3drm_device3_GetTextureQuality(IDirect3DRMDevice3 *iface)
@@ -1235,20 +786,12 @@ static D3DRMTEXTUREQUALITY WINAPI d3drm_device3_GetTextureQuality(IDirect3DRMDev
 
 static D3DRMTEXTUREQUALITY WINAPI d3drm_device2_GetTextureQuality(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetTextureQuality(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetTextureQuality(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static D3DRMTEXTUREQUALITY WINAPI d3drm_device1_GetTextureQuality(IDirect3DRMDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetTextureQuality(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetTextureQuality(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static HRESULT WINAPI d3drm_device3_GetDirect3DDevice(IDirect3DRMDevice3 *iface, IDirect3DDevice **d3d_device)
@@ -1264,20 +807,13 @@ static HRESULT WINAPI d3drm_device3_GetDirect3DDevice(IDirect3DRMDevice3 *iface,
 
 static HRESULT WINAPI d3drm_device2_GetDirect3DDevice(IDirect3DRMDevice2 *iface, IDirect3DDevice **d3d_device)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, d3d_device %p.\n", iface, d3d_device);
-
-    return d3drm_device3_GetDirect3DDevice(&device->IDirect3DRMDevice3_iface, d3d_device);
+    return d3drm_device3_GetDirect3DDevice(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface,
+            d3d_device);
 }
 
 static HRESULT WINAPI d3drm_device1_GetDirect3DDevice(IDirect3DRMDevice *iface, IDirect3DDevice **d3d_device)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice(iface);
-
-    TRACE("iface %p, d3d_device %p.\n", iface, d3d_device);
-
-    return d3drm_device3_GetDirect3DDevice(&device->IDirect3DRMDevice3_iface, d3d_device);
+    return d3drm_device3_GetDirect3DDevice(&impl_from_IDirect3DRMDevice(iface)->IDirect3DRMDevice3_iface, d3d_device);
 }
 
 static HRESULT WINAPI d3drm_device3_InitFromD3D2(IDirect3DRMDevice3 *iface,
@@ -1308,34 +844,21 @@ static HRESULT WINAPI d3drm_device3_InitFromD3D2(IDirect3DRMDevice3 *iface,
     return hr;
 }
 
-static HRESULT WINAPI d3drm_device2_InitFromD3D2(IDirect3DRMDevice2 *iface,
-        IDirect3D2 *d3d, IDirect3DDevice2 *d3d_device)
+static HRESULT WINAPI d3drm_device2_InitFromD3D2(IDirect3DRMDevice2 *iface, IDirect3D2 *d3d,
+        IDirect3DDevice2 *d3d_device)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, d3d %p, d3d_device %p.\n", iface, d3d, d3d_device);
-
-    return d3drm_device3_InitFromD3D2(&device->IDirect3DRMDevice3_iface, d3d, d3d_device);
+    return d3drm_device3_InitFromD3D2(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, d3d,
+            d3d_device);
 }
 
-static HRESULT WINAPI d3drm_device3_InitFromSurface(IDirect3DRMDevice3 *iface,
-        GUID *guid, IDirectDraw *ddraw, IDirectDrawSurface *backbuffer)
+RM_STUB(d3drm_device3_InitFromSurface, (IDirect3DRMDevice3 *iface, GUID *guid, IDirectDraw *ddraw,
+        IDirectDrawSurface *backbuffer))
+
+static HRESULT WINAPI d3drm_device2_InitFromSurface(IDirect3DRMDevice2 *iface, GUID *guid, IDirectDraw *ddraw,
+        IDirectDrawSurface *backbuffer)
 {
-    FIXME("iface %p, guid %s, ddraw %p, backbuffer %p stub!\n",
-            iface, debugstr_guid(guid), ddraw, backbuffer);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_device2_InitFromSurface(IDirect3DRMDevice2 *iface,
-        GUID *guid, IDirectDraw *ddraw, IDirectDrawSurface *backbuffer)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, guid %s, ddraw %p, backbuffer %p.\n",
-            iface, debugstr_guid(guid), ddraw, backbuffer);
-
-    return d3drm_device3_InitFromSurface(&device->IDirect3DRMDevice3_iface, guid, ddraw, backbuffer);
+    return d3drm_device3_InitFromSurface(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, guid, ddraw,
+            backbuffer);
 }
 
 static HRESULT WINAPI d3drm_device3_SetRenderMode(IDirect3DRMDevice3 *iface, DWORD flags)
@@ -1351,11 +874,7 @@ static HRESULT WINAPI d3drm_device3_SetRenderMode(IDirect3DRMDevice3 *iface, DWO
 
 static HRESULT WINAPI d3drm_device2_SetRenderMode(IDirect3DRMDevice2 *iface, DWORD flags)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p, flags %#lx.\n", iface, flags);
-
-    return d3drm_device3_SetRenderMode(&device->IDirect3DRMDevice3_iface, flags);
+    return d3drm_device3_SetRenderMode(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface, flags);
 }
 
 static DWORD WINAPI d3drm_device3_GetRenderMode(IDirect3DRMDevice3 *iface)
@@ -1369,11 +888,7 @@ static DWORD WINAPI d3drm_device3_GetRenderMode(IDirect3DRMDevice3 *iface)
 
 static DWORD WINAPI d3drm_device2_GetRenderMode(IDirect3DRMDevice2 *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMDevice2(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetRenderMode(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_GetRenderMode(&impl_from_IDirect3DRMDevice2(iface)->IDirect3DRMDevice3_iface);
 }
 
 static HRESULT WINAPI d3drm_device3_GetDirect3DDevice2(IDirect3DRMDevice3 *iface, IDirect3DDevice2 **d3d_device)
@@ -1466,53 +981,18 @@ static HRESULT WINAPI d3drm_device3_FindPreferredTextureFormat(IDirect3DRMDevice
     return f.found ? D3DRM_OK : D3DRMERR_TEXTUREFORMATNOTFOUND;
 }
 
-static HRESULT WINAPI d3drm_device3_RenderStateChange(IDirect3DRMDevice3 *iface,
-        D3DRENDERSTATETYPE state, DWORD value, DWORD flags)
-{
-    FIXME("iface %p, state %#x, value %#lx, flags %#lx stub!\n", iface, state, value, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_device3_LightStateChange(IDirect3DRMDevice3 *iface,
-        D3DLIGHTSTATETYPE state, DWORD value, DWORD flags)
-{
-    FIXME("iface %p, state %#x, value %#lx, flags %#lx stub!\n", iface, state, value, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_device3_GetStateChangeOptions(IDirect3DRMDevice3 *iface,
-        DWORD state_class, DWORD state_idx, DWORD *flags)
-{
-    FIXME("iface %p, state_class %#lx, state_idx %#lx, flags %p stub!\n",
-            iface, state_class, state_idx, flags);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_device3_SetStateChangeOptions(IDirect3DRMDevice3 *iface,
-        DWORD state_class, DWORD state_idx, DWORD flags)
-{
-    FIXME("iface %p, state_class %#lx, state_idx %#lx, flags %#lx stub!\n",
-            iface, state_class, state_idx, flags);
-
-    return E_NOTIMPL;
-}
+RM_STUB(d3drm_device3_RenderStateChange, (IDirect3DRMDevice3 *iface, D3DRENDERSTATETYPE state, DWORD value,
+        DWORD flags))
+RM_STUB(d3drm_device3_LightStateChange, (IDirect3DRMDevice3 *iface, D3DLIGHTSTATETYPE state, DWORD value,
+        DWORD flags))
+RM_STUB(d3drm_device3_GetStateChangeOptions, (IDirect3DRMDevice3 *iface, DWORD state_class, DWORD state_idx,
+        DWORD *flags))
+RM_STUB(d3drm_device3_SetStateChangeOptions, (IDirect3DRMDevice3 *iface, DWORD state_class, DWORD state_idx,
+        DWORD flags))
 
 static const struct IDirect3DRMDevice3Vtbl d3drm_device3_vtbl =
 {
-    d3drm_device3_QueryInterface,
-    d3drm_device3_AddRef,
-    d3drm_device3_Release,
-    d3drm_device3_Clone,
-    d3drm_device3_AddDestroyCallback,
-    d3drm_device3_DeleteDestroyCallback,
-    d3drm_device3_SetAppData,
-    d3drm_device3_GetAppData,
-    d3drm_device3_SetName,
-    d3drm_device3_GetName,
-    d3drm_device3_GetClassName,
+    RM_OBJECT_VTBL(d3drm_device3),
     d3drm_device3_Init,
     d3drm_device3_InitFromD3D,
     d3drm_device3_InitFromClipper,
@@ -1550,17 +1030,7 @@ static const struct IDirect3DRMDevice3Vtbl d3drm_device3_vtbl =
 
 static const struct IDirect3DRMDevice2Vtbl d3drm_device2_vtbl =
 {
-    d3drm_device2_QueryInterface,
-    d3drm_device2_AddRef,
-    d3drm_device2_Release,
-    d3drm_device2_Clone,
-    d3drm_device2_AddDestroyCallback,
-    d3drm_device2_DeleteDestroyCallback,
-    d3drm_device2_SetAppData,
-    d3drm_device2_GetAppData,
-    d3drm_device2_SetName,
-    d3drm_device2_GetName,
-    d3drm_device2_GetClassName,
+    RM_OBJECT_VTBL(d3drm_device2),
     d3drm_device2_Init,
     d3drm_device2_InitFromD3D,
     d3drm_device2_InitFromClipper,
@@ -1593,17 +1063,7 @@ static const struct IDirect3DRMDevice2Vtbl d3drm_device2_vtbl =
 
 static const struct IDirect3DRMDeviceVtbl d3drm_device1_vtbl =
 {
-    d3drm_device1_QueryInterface,
-    d3drm_device1_AddRef,
-    d3drm_device1_Release,
-    d3drm_device1_Clone,
-    d3drm_device1_AddDestroyCallback,
-    d3drm_device1_DeleteDestroyCallback,
-    d3drm_device1_SetAppData,
-    d3drm_device1_GetAppData,
-    d3drm_device1_SetName,
-    d3drm_device1_GetName,
-    d3drm_device1_GetClassName,
+    RM_OBJECT_VTBL(d3drm_device1),
     d3drm_device1_Init,
     d3drm_device1_InitFromD3D,
     d3drm_device1_InitFromClipper,
@@ -1631,101 +1091,20 @@ static const struct IDirect3DRMDeviceVtbl d3drm_device1_vtbl =
 
 static HRESULT WINAPI d3drm_device_win_QueryInterface(IDirect3DRMWinDevice *iface, REFIID riid, void **out)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_device3_QueryInterface(&device->IDirect3DRMDevice3_iface, riid, out);
+    return d3drm_device3_QueryInterface(&impl_from_IDirect3DRMWinDevice(iface)->IDirect3DRMDevice3_iface, riid, out);
 }
 
 static ULONG WINAPI d3drm_device_win_AddRef(IDirect3DRMWinDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_AddRef(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_AddRef(&impl_from_IDirect3DRMWinDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
 static ULONG WINAPI d3drm_device_win_Release(IDirect3DRMWinDevice *iface)
 {
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_Release(&device->IDirect3DRMDevice3_iface);
+    return d3drm_device3_Release(&impl_from_IDirect3DRMWinDevice(iface)->IDirect3DRMDevice3_iface);
 }
 
-static HRESULT WINAPI d3drm_device_win_Clone(IDirect3DRMWinDevice *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p, outer %p, iid %s, out %p\n", iface, outer, debugstr_guid(iid), out);
-
-    return d3drm_device3_Clone(&device->IDirect3DRMDevice3_iface, outer, iid, out);
-}
-
-static HRESULT WINAPI d3drm_device_win_AddDestroyCallback(IDirect3DRMWinDevice *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    FIXME("iface %p, cb %p, ctx %p stub!\n", iface, cb, ctx);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_device_win_DeleteDestroyCallback(IDirect3DRMWinDevice *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    FIXME("iface %p, cb %p, ctx %p stub!\n", iface, cb, ctx);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_device_win_SetAppData(IDirect3DRMWinDevice *iface, DWORD data)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p, data %#lx.\n", iface, data);
-
-    return d3drm_device3_SetAppData(&device->IDirect3DRMDevice3_iface, data);
-}
-
-static DWORD WINAPI d3drm_device_win_GetAppData(IDirect3DRMWinDevice *iface)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_device3_GetAppData(&device->IDirect3DRMDevice3_iface);
-}
-
-static HRESULT WINAPI d3drm_device_win_SetName(IDirect3DRMWinDevice *iface, const char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_device3_SetName(&device->IDirect3DRMDevice3_iface, name);
-}
-
-static HRESULT WINAPI d3drm_device_win_GetName(IDirect3DRMWinDevice *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_device3_GetName(&device->IDirect3DRMDevice3_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_device_win_GetClassName(IDirect3DRMWinDevice *iface, DWORD *size, char *name)
-{
-    struct d3drm_device *device = impl_from_IDirect3DRMWinDevice(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_device3_GetClassName(&device->IDirect3DRMDevice3_iface, size, name);
-}
+RM_OBJECT_METHODS(d3drm_device_win, IDirect3DRMWinDevice)
 
 static HRESULT WINAPI d3drm_device_win_HandlePaint(IDirect3DRMWinDevice *iface, HDC dc)
 {
@@ -1743,17 +1122,7 @@ static HRESULT WINAPI d3drm_device_win_HandleActivate(IDirect3DRMWinDevice *ifac
 
 static const struct IDirect3DRMWinDeviceVtbl d3drm_device_win_vtbl =
 {
-    d3drm_device_win_QueryInterface,
-    d3drm_device_win_AddRef,
-    d3drm_device_win_Release,
-    d3drm_device_win_Clone,
-    d3drm_device_win_AddDestroyCallback,
-    d3drm_device_win_DeleteDestroyCallback,
-    d3drm_device_win_SetAppData,
-    d3drm_device_win_GetAppData,
-    d3drm_device_win_SetName,
-    d3drm_device_win_GetName,
-    d3drm_device_win_GetClassName,
+    RM_OBJECT_VTBL(d3drm_device_win),
     d3drm_device_win_HandlePaint,
     d3drm_device_win_HandleActivate,
 };

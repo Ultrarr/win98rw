@@ -18,19 +18,12 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "d3drm_private.h"
+#include "objects.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3drm);
 
-static inline struct d3drm_viewport *impl_from_IDirect3DRMViewport(IDirect3DRMViewport *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_viewport, IDirect3DRMViewport_iface);
-}
-
-static inline struct d3drm_viewport *impl_from_IDirect3DRMViewport2(IDirect3DRMViewport2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3drm_viewport, IDirect3DRMViewport2_iface);
-}
+RM_IMPL(IDirect3DRMViewport, d3drm_viewport)
+RM_IMPL(IDirect3DRMViewport2, d3drm_viewport)
 
 static inline void d3drm_normalize_d3d_color(D3DCOLORVALUE *color_value, D3DCOLOR color)
 {
@@ -77,59 +70,23 @@ static void d3drm_viewport_destroy(struct d3drm_viewport *viewport)
     free(viewport);
 }
 
-static HRESULT WINAPI d3drm_viewport2_QueryInterface(IDirect3DRMViewport2 *iface, REFIID riid, void **out)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    if (IsEqualGUID(riid, &IID_IDirect3DRMViewport)
-            || IsEqualGUID(riid, &IID_IDirect3DRMObject)
-            || IsEqualGUID(riid, &IID_IUnknown))
-    {
-        *out = &viewport->IDirect3DRMViewport_iface;
-    }
-    else if (IsEqualGUID(riid, &IID_IDirect3DRMViewport2))
-    {
-        *out = &viewport->IDirect3DRMViewport2_iface;
-    }
-    else
-    {
-        *out = NULL;
-        WARN("%s not implemented, returning CLASS_E_CLASSNOTAVAILABLE.\n", debugstr_guid(riid));
-        return CLASS_E_CLASSNOTAVAILABLE;
-    }
-
-    IUnknown_AddRef((IUnknown *)*out);
-    return S_OK;
-}
+RM_QUERY(d3drm_viewport2, IDirect3DRMViewport2, CLASS_E_CLASSNOTAVAILABLE,
+        RM_IID(d3drm_viewport, IDirect3DRMViewport, IDirect3DRMViewport),
+        RM_IID(d3drm_viewport, IDirect3DRMObject, IDirect3DRMViewport),
+        RM_IID(d3drm_viewport, IUnknown, IDirect3DRMViewport),
+        RM_IID(d3drm_viewport, IDirect3DRMViewport2, IDirect3DRMViewport2))
 
 static HRESULT WINAPI d3drm_viewport1_QueryInterface(IDirect3DRMViewport *iface, REFIID riid, void **out)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
-
-    return d3drm_viewport2_QueryInterface(&viewport->IDirect3DRMViewport2_iface, riid, out);
+    return d3drm_viewport2_QueryInterface(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, riid,
+            out);
 }
 
-static ULONG WINAPI d3drm_viewport2_AddRef(IDirect3DRMViewport2 *iface)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-    ULONG refcount = InterlockedIncrement(&viewport->obj.ref);
-
-    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
-
-    return refcount;
-}
+RM_ADDREF(d3drm_viewport2, IDirect3DRMViewport2, obj.ref)
 
 static ULONG WINAPI d3drm_viewport1_AddRef(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_AddRef(&viewport->IDirect3DRMViewport2_iface);
+    return d3drm_viewport2_AddRef(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface);
 }
 
 static ULONG WINAPI d3drm_viewport2_Release(IDirect3DRMViewport2 *iface)
@@ -147,159 +104,12 @@ static ULONG WINAPI d3drm_viewport2_Release(IDirect3DRMViewport2 *iface)
 
 static ULONG WINAPI d3drm_viewport1_Release(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_Release(&viewport->IDirect3DRMViewport2_iface);
+    return d3drm_viewport2_Release(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface);
 }
 
-static HRESULT WINAPI d3drm_viewport2_Clone(IDirect3DRMViewport2 *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
+RM_OBJECT_METHODS(d3drm_viewport2, IDirect3DRMViewport2)
 
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_viewport1_Clone(IDirect3DRMViewport *iface,
-        IUnknown *outer, REFIID iid, void **out)
-{
-    FIXME("iface %p, outer %p, iid %s, out %p stub!\n", iface, outer, debugstr_guid(iid), out);
-
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI d3drm_viewport2_AddDestroyCallback(IDirect3DRMViewport2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p\n", iface, cb, ctx);
-
-    return d3drm_object_add_destroy_callback(&viewport->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_viewport1_AddDestroyCallback(IDirect3DRMViewport *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, cb %p, ctx %p\n", iface, cb, ctx);
-
-    return d3drm_viewport2_AddDestroyCallback(&viewport->IDirect3DRMViewport2_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_viewport2_DeleteDestroyCallback(IDirect3DRMViewport2 *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, cb %p, ctx %p\n", iface, cb, ctx);
-
-    return d3drm_object_delete_destroy_callback(&viewport->obj, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_viewport1_DeleteDestroyCallback(IDirect3DRMViewport *iface,
-        D3DRMOBJECTCALLBACK cb, void *ctx)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, cb %p, ctx %p\n", iface, cb, ctx);
-
-    return d3drm_viewport2_DeleteDestroyCallback(&viewport->IDirect3DRMViewport2_iface, cb, ctx);
-}
-
-static HRESULT WINAPI d3drm_viewport2_SetAppData(IDirect3DRMViewport2 *iface, DWORD data)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, data %#lx\n", iface, data);
-
-    viewport->obj.appdata = data;
-    return S_OK;
-}
-
-static HRESULT WINAPI d3drm_viewport1_SetAppData(IDirect3DRMViewport *iface, DWORD data)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, data %#lx\n", iface, data);
-
-    return d3drm_viewport2_SetAppData(&viewport->IDirect3DRMViewport2_iface, data);
-}
-
-static DWORD WINAPI d3drm_viewport2_GetAppData(IDirect3DRMViewport2 *iface)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p\n", iface);
-
-    return viewport->obj.appdata;
-}
-
-static DWORD WINAPI d3drm_viewport1_GetAppData(IDirect3DRMViewport *iface)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_GetAppData(&viewport->IDirect3DRMViewport2_iface);
-}
-
-static HRESULT WINAPI d3drm_viewport2_SetName(IDirect3DRMViewport2 *iface, const char *name)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_object_set_name(&viewport->obj, name);
-}
-
-static HRESULT WINAPI d3drm_viewport1_SetName(IDirect3DRMViewport *iface, const char *name)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, name %s.\n", iface, debugstr_a(name));
-
-    return d3drm_viewport2_SetName(&viewport->IDirect3DRMViewport2_iface, name);
-}
-
-static HRESULT WINAPI d3drm_viewport2_GetName(IDirect3DRMViewport2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_name(&viewport->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_viewport1_GetName(IDirect3DRMViewport *iface, DWORD *size, char *name)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_viewport2_GetName(&viewport->IDirect3DRMViewport2_iface, size, name);
-}
-
-static HRESULT WINAPI d3drm_viewport2_GetClassName(IDirect3DRMViewport2 *iface, DWORD *size, char *name)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_object_get_class_name(&viewport->obj, size, name);
-}
-
-static HRESULT WINAPI d3drm_viewport1_GetClassName(IDirect3DRMViewport *iface, DWORD *size, char *name)
-{
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, size %p, name %p.\n", iface, size, name);
-
-    return d3drm_viewport2_GetClassName(&viewport->IDirect3DRMViewport2_iface, size, name);
-}
+RM_OBJECT_METHODS(d3drm_viewport1, IDirect3DRMViewport)
 
 static HRESULT WINAPI d3drm_viewport2_Init(IDirect3DRMViewport2 *iface, IDirect3DRMDevice3 *device,
         IDirect3DRMFrame3 *camera, DWORD x, DWORD y, DWORD width, DWORD height)
@@ -473,11 +283,7 @@ static HRESULT WINAPI d3drm_viewport2_Clear(IDirect3DRMViewport2 *iface, DWORD f
 
 static HRESULT WINAPI d3drm_viewport1_Clear(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_Clear(&viewport->IDirect3DRMViewport2_iface, D3DRMCLEAR_ALL);
+    return d3drm_viewport2_Clear(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, D3DRMCLEAR_ALL);
 }
 
 static HRESULT WINAPI d3drm_viewport2_Render(IDirect3DRMViewport2 *iface, IDirect3DRMFrame3 *frame)
@@ -518,11 +324,7 @@ static HRESULT WINAPI d3drm_viewport2_SetFront(IDirect3DRMViewport2 *iface, D3DV
 
 static HRESULT WINAPI d3drm_viewport1_SetFront(IDirect3DRMViewport *iface, D3DVALUE front)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, front %.8e.\n", iface, front);
-
-    return d3drm_viewport2_SetFront(&viewport->IDirect3DRMViewport2_iface, front);
+    return d3drm_viewport2_SetFront(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, front);
 }
 
 static HRESULT WINAPI d3drm_viewport2_SetBack(IDirect3DRMViewport2 *iface, D3DVALUE back)
@@ -544,11 +346,7 @@ static HRESULT WINAPI d3drm_viewport2_SetBack(IDirect3DRMViewport2 *iface, D3DVA
 
 static HRESULT WINAPI d3drm_viewport1_SetBack(IDirect3DRMViewport *iface, D3DVALUE back)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, back %.8e.\n", iface, back);
-
-    return d3drm_viewport2_SetBack(&viewport->IDirect3DRMViewport2_iface, back);
+    return d3drm_viewport2_SetBack(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, back);
 }
 
 static HRESULT WINAPI d3drm_viewport2_SetField(IDirect3DRMViewport2 *iface, D3DVALUE field)
@@ -573,11 +371,7 @@ static HRESULT WINAPI d3drm_viewport2_SetField(IDirect3DRMViewport2 *iface, D3DV
 
 static HRESULT WINAPI d3drm_viewport1_SetField(IDirect3DRMViewport *iface, D3DVALUE field)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, field %.8e.\n", iface, field);
-
-    return d3drm_viewport2_SetField(&viewport->IDirect3DRMViewport2_iface, field);
+    return d3drm_viewport2_SetField(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, field);
 }
 
 static HRESULT WINAPI d3drm_viewport2_SetUniformScaling(IDirect3DRMViewport2 *iface, BOOL b)
@@ -638,11 +432,7 @@ static HRESULT WINAPI d3drm_viewport2_SetProjection(IDirect3DRMViewport2 *iface,
 
 static HRESULT WINAPI d3drm_viewport1_SetProjection(IDirect3DRMViewport *iface, D3DRMPROJECTIONTYPE type)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, type %#x.\n", iface, type);
-
-    return d3drm_viewport2_SetProjection(&viewport->IDirect3DRMViewport2_iface, type);
+    return d3drm_viewport2_SetProjection(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, type);
 }
 
 static HRESULT WINAPI d3drm_viewport2_Transform(IDirect3DRMViewport2 *iface, D3DRMVECTOR4D *d, D3DVECTOR *s)
@@ -728,15 +518,11 @@ static HRESULT WINAPI d3drm_viewport2_SetPlane(IDirect3DRMViewport2 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_viewport1_SetPlane(IDirect3DRMViewport *iface,
-        D3DVALUE left, D3DVALUE right, D3DVALUE bottom, D3DVALUE top)
+static HRESULT WINAPI d3drm_viewport1_SetPlane(IDirect3DRMViewport *iface, D3DVALUE left, D3DVALUE right,
+        D3DVALUE bottom, D3DVALUE top)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, left %.8e, right %.8e, bottom %.8e, top %.8e.\n",
-            iface, left, right, bottom, top);
-
-    return d3drm_viewport2_SetPlane(&viewport->IDirect3DRMViewport2_iface, left, right, bottom, top);
+    return d3drm_viewport2_SetPlane(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, left, right,
+            bottom, top);
 }
 
 static HRESULT WINAPI d3drm_viewport2_GetCamera(IDirect3DRMViewport2 *iface, IDirect3DRMFrame3 **camera)
@@ -830,15 +616,11 @@ static HRESULT WINAPI d3drm_viewport2_GetPlane(IDirect3DRMViewport2 *iface,
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_viewport1_GetPlane(IDirect3DRMViewport *iface,
-        D3DVALUE *left, D3DVALUE *right, D3DVALUE *bottom, D3DVALUE *top)
+static HRESULT WINAPI d3drm_viewport1_GetPlane(IDirect3DRMViewport *iface, D3DVALUE *left, D3DVALUE *right,
+        D3DVALUE *bottom, D3DVALUE *top)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, left %p, right %p, bottom %p, top %p.\n",
-            iface, left, right, bottom, top);
-
-    return d3drm_viewport2_GetPlane(&viewport->IDirect3DRMViewport2_iface, left, right, bottom, top);
+    return d3drm_viewport2_GetPlane(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface, left, right,
+            bottom, top);
 }
 
 static HRESULT WINAPI d3drm_viewport2_Pick(IDirect3DRMViewport2 *iface,
@@ -936,11 +718,7 @@ static D3DVALUE WINAPI d3drm_viewport2_GetField(IDirect3DRMViewport2 *iface)
 
 static D3DVALUE WINAPI d3drm_viewport1_GetField(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_GetField(&viewport->IDirect3DRMViewport2_iface);
+    return d3drm_viewport2_GetField(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface);
 }
 
 static D3DVALUE WINAPI d3drm_viewport2_GetBack(IDirect3DRMViewport2 *iface)
@@ -957,11 +735,7 @@ static D3DVALUE WINAPI d3drm_viewport2_GetBack(IDirect3DRMViewport2 *iface)
 
 static D3DVALUE WINAPI d3drm_viewport1_GetBack(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_GetBack(&viewport->IDirect3DRMViewport2_iface);
+    return d3drm_viewport2_GetBack(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface);
 }
 
 static D3DVALUE WINAPI d3drm_viewport2_GetFront(IDirect3DRMViewport2 *iface)
@@ -978,11 +752,7 @@ static D3DVALUE WINAPI d3drm_viewport2_GetFront(IDirect3DRMViewport2 *iface)
 
 static D3DVALUE WINAPI d3drm_viewport1_GetFront(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_GetFront(&viewport->IDirect3DRMViewport2_iface);
+    return d3drm_viewport2_GetFront(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface);
 }
 
 static D3DRMPROJECTIONTYPE WINAPI d3drm_viewport2_GetProjection(IDirect3DRMViewport2 *iface)
@@ -999,11 +769,7 @@ static D3DRMPROJECTIONTYPE WINAPI d3drm_viewport2_GetProjection(IDirect3DRMViewp
 
 static D3DRMPROJECTIONTYPE WINAPI d3drm_viewport1_GetProjection(IDirect3DRMViewport *iface)
 {
-    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return d3drm_viewport2_GetProjection(&viewport->IDirect3DRMViewport2_iface);
+    return d3drm_viewport2_GetProjection(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface);
 }
 
 static HRESULT WINAPI d3drm_viewport2_GetDirect3DViewport(IDirect3DRMViewport2 *iface,
@@ -1025,14 +791,10 @@ static HRESULT WINAPI d3drm_viewport2_GetDirect3DViewport(IDirect3DRMViewport2 *
     return D3DRM_OK;
 }
 
-static HRESULT WINAPI d3drm_viewport1_GetDirect3DViewport(IDirect3DRMViewport *iface,
-        IDirect3DViewport **viewport)
+static HRESULT WINAPI d3drm_viewport1_GetDirect3DViewport(IDirect3DRMViewport *iface, IDirect3DViewport **viewport)
 {
-    struct d3drm_viewport *viewport_object = impl_from_IDirect3DRMViewport(iface);
-
-    TRACE("iface %p, viewport %p.\n", iface, viewport);
-
-    return d3drm_viewport2_GetDirect3DViewport(&viewport_object->IDirect3DRMViewport2_iface, viewport);
+    return d3drm_viewport2_GetDirect3DViewport(&impl_from_IDirect3DRMViewport(iface)->IDirect3DRMViewport2_iface,
+            viewport);
 }
 
 static HRESULT WINAPI d3drm_viewport2_TransformVectors(IDirect3DRMViewport2 *iface,
@@ -1061,17 +823,7 @@ static HRESULT WINAPI d3drm_viewport2_InverseTransformVectors(IDirect3DRMViewpor
 
 static const struct IDirect3DRMViewport2Vtbl d3drm_viewport2_vtbl =
 {
-    d3drm_viewport2_QueryInterface,
-    d3drm_viewport2_AddRef,
-    d3drm_viewport2_Release,
-    d3drm_viewport2_Clone,
-    d3drm_viewport2_AddDestroyCallback,
-    d3drm_viewport2_DeleteDestroyCallback,
-    d3drm_viewport2_SetAppData,
-    d3drm_viewport2_GetAppData,
-    d3drm_viewport2_SetName,
-    d3drm_viewport2_GetName,
-    d3drm_viewport2_GetClassName,
+    RM_OBJECT_VTBL(d3drm_viewport2),
     d3drm_viewport2_Init,
     d3drm_viewport2_Clear,
     d3drm_viewport2_Render,
@@ -1106,17 +858,7 @@ static const struct IDirect3DRMViewport2Vtbl d3drm_viewport2_vtbl =
 
 static const struct IDirect3DRMViewportVtbl d3drm_viewport1_vtbl =
 {
-    d3drm_viewport1_QueryInterface,
-    d3drm_viewport1_AddRef,
-    d3drm_viewport1_Release,
-    d3drm_viewport1_Clone,
-    d3drm_viewport1_AddDestroyCallback,
-    d3drm_viewport1_DeleteDestroyCallback,
-    d3drm_viewport1_SetAppData,
-    d3drm_viewport1_GetAppData,
-    d3drm_viewport1_SetName,
-    d3drm_viewport1_GetName,
-    d3drm_viewport1_GetClassName,
+    RM_OBJECT_VTBL(d3drm_viewport1),
     d3drm_viewport1_Init,
     d3drm_viewport1_Clear,
     d3drm_viewport1_Render,
