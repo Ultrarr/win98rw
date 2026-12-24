@@ -1,15 +1,17 @@
-/* SHFTEST D: -- SHFileOperation's copy and move between C: and a second
+/* SHFTEST D: [TIME | FAULT] -- SHFileOperation's copy and move between C: and a second
  * drive, and inside C: (docs/testing/shell.md, "SHFileOperation copy and
  * move failures"). SHELL32's own source runs here; this file answers its
  * questions and makes a copy, a flush, a rename or a listing fail when a
  * check asks for it. The full disk, the files in use and the SUBST drive
- * are real. Leaves C:\FMT and D:\FMT empty; the log goes to port E9h.
+ * are real. TIME: only how long many files take.
+ * FAULT: D: is served by scripts/faultdisk.py and fails. Leaves C:\FMT and D:\FMT empty; the log goes to port E9h.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define _SHELL32_                   /* its functions are ours, not imports */
 #include <windows.h>
 
 static int answer;                  /* to a question: IDYES, IDNO, IDCANCEL */
 static int questions, errors;       /* boxes shown */
+static int flushes;
 static int copy_no, flush_no;       /* the n-th call fails; 0: none */
 static int no_listing;              /* 1: listings end with an error after the next copy; 2: now */
 static const char *no_rename;       /* the next renaming to this name fails */
@@ -47,6 +49,7 @@ static BOOL WINAPI t_copy(LPCSTR from, LPCSTR to, BOOL keep)
 
 static BOOL WINAPI t_flush(HANDLE h)
 {
+    flushes++;
     if (nth(&flush_no)) {
         SetLastError(ERROR_WRITE_FAULT);
         return FALSE;
@@ -100,7 +103,7 @@ static void begin(const char *name, int reply)
 {
     clean(name);
     answer = reply;
-    questions = errors = 0;
+    questions = errors = flushes = 0;
     copy_no = flush_no = no_listing = 0;
     no_rename = NULL;
 }
@@ -108,7 +111,8 @@ static void begin(const char *name, int reply)
 /* from: names as for at(), with a | between two; to: such a name or a path */
 static int op_flags(UINT func, const char *from, const char *to, FILEOP_FLAGS flags)
 {
-    char f[MAX_PATH * 3], t[MAX_PATH + 1], name[MAX_PATH];
+    static char f[8192];
+    char t[MAX_PATH + 1], name[MAX_PATH];
     SHFILEOPSTRUCTA o;
     unsigned n = 0, k;
     while (*from) {
@@ -134,6 +138,31 @@ static int op(int move, const char *from, const char *to)
 {
     return op_flags(move ? FO_MOVE : FO_COPY, from, to, 0);
 }
+
+static void whole(int move, const char *name, const char *to)
+{
+    char from[MAX_PATH];
+    wsprintfA(from, "c%s", name);
+    op(move, from, to);
+}
+
+/* every file of from in pFrom */
+static void each(int move, const char *from, const char *to)
+{
+    static char list[8192];
+    char p[MAX_PATH];
+    WIN32_FIND_DATAA fd;
+    unsigned n = 0;
+    HANDLE h;
+    wsprintfA(p, "%s\\*.txt", at(from));
+    h = FindFirstFileA(p, &fd);
+    do
+        n += (unsigned)wsprintfA(list + n, "%s%s\\%s", n ? "|" : "", from, fd.cFileName);
+    while (FindNextFileA(h, &fd));
+    FindClose(h);
+    op(move, list, to);
+}
+#include "lib/replace.h"
 
 static int there(const char *p)
 {
@@ -370,6 +399,12 @@ static void replacements(void)
     is("cF\\a.txt", "new a");
 }
 
+static void all(void)
+{
+    moves();
+    replacements();
+}
+
 void __stdcall start_(void) __asm__("_start@0");
 void __stdcall start_(void)
 {
@@ -378,8 +413,6 @@ void __stdcall start_(void)
         c++;
     while (*c == ' ')
         c++;
-    prepare(c);
-    moves();
-    replacements();
+    run_checks(prepare(c), all);
     end();
 }

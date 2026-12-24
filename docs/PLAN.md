@@ -134,7 +134,7 @@ Open a stage number for completed work and remaining tasks.
 | <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second [FAT12, FAT16 or FAT32 volume](cleanroom/fatfsd.md#fat12-and-fat32). The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU and its [CDFS](cleanroom/isofs.md#windows-98s-cdfsvxd) mounts discs. The [real-mode part](cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs runs |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and [tested games](GAMES.md) run on the listed profiles, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
-| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM and `SHFileOperation`](plan/shell.md#h-desktop-tools) keep both versions of a file when a move or replacement fails (#774, #779) |
+| <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)). [FM and `SHFileOperation`](plan/shell.md#h-desktop-tools) keep both versions of a file when a move or replacement fails (#774, #779, PRNUM), also when the disk fails later |
 | <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | Software rendering and sound work. The [Rage Pro HAL](directx/d3d.md#display-driver-hal) also draws through the installed driver on a tested 86Box profile. Cirrus, S3 and ATI results are profile-specific. See the [display matrix](plan/display.md), [games](plan/games.md) and [sound checks](plan/directx.md#f-sound) |
 | <a id="stage-7-real-hardware-and-speed"></a>[7](plan/hardware.md) | Real hardware and speed | [Creating, painting and closing a window](plan/hardware.md#i-performance) takes less time than on Windows 98 SE on all three QEMU profiles. CF/SD images, logging, APM and a serial link are available. Laptop validation remains open |
 
@@ -209,12 +209,6 @@ Left:
 
 ## Known problems
 
-- A file replaced by [FM or `SHFileOperation`](testing/shell.md#fm-copy-and-move-failures)
-  is not flushed before the old one goes. A disk write that fails later in
-  the background can still lose it.
-- `put` of the [serial link](W98LINK.md#python-download-failures) replaces the
-  file on the win98rw side from the first frame on, so a transfer that
-  breaks off loses the old one. Use a new name there for valuable files.
 - [File locks](plan/win32.md#other-gaps) are incomplete on other file
   system drivers. On IOS FAT drives, a locked range can prevent the
   entire mapping from opening.

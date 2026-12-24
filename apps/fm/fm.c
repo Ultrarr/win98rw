@@ -903,12 +903,45 @@ static int may_replace(const char *dst)
     return overwrite == 1;
 }
 
+/* The sources a move between drives has copied, one path after another, a
+ * folder after what was in it. They go in the end, after one flush: a flush
+ * for each file would make many small ones take many times as long. */
+static char *moved_list;
+static DWORD moved_len, moved_size;
+
+static struct replaced aside;   /* the files replaced whose old contents still wait for a flush */
+
+/* settle(), which tells the user when the old files had to come back. The
+ * operation ends then: the disk does not take what is written to it. */
+static int settle_put(const char *also)
+{
+    char stranded[MAX_PATH];
+    int restored;
+    DWORD e;
+    if (settle(&aside, also, stranded, &restored))
+        return 1;
+    e = GetLastError();
+    if (stranded[0]) {
+        error_box(IDS_ERR_RENAME, stranded);
+        SetLastError(e);
+    }
+    if (restored || stranded[0]) {
+        moved_len = 0;              /* these may be the only copies */
+        error_box(IDS_ERR_FLUSH, aside.names);
+        cancel = 1;
+        SetLastError(e);
+    }
+    return 0;
+}
+
 /* put_file, which tells the user if the old file is left under another name */
-static int replace(const char *from, const char *dst)
+static int replace(const char *from, const char *dst, int moved)
 {
     char stranded[MAX_PATH];
     DWORD e;
-    if (put_file(from, dst, stranded))
+    if (!put_room(&aside, dst) && !settle_put(0))
+        return 0;
+    if (put_file(&aside, from, dst, moved, stranded))
         return 1;
     e = GetLastError();
     if (stranded[0])
@@ -916,12 +949,6 @@ static int replace(const char *from, const char *dst)
     SetLastError(e);
     return 0;
 }
-
-/* The sources a move between drives has copied, one path after another, a
- * folder after what was in it. They go in the end, after one flush: a flush
- * for each file would make a folder of small ones take many times as long. */
-static char *moved_list;
-static DWORD moved_len, moved_size;
 
 static int copied(const char *path, int move)
 {
@@ -942,18 +969,14 @@ static int copied(const char *path, int move)
     return DONE;
 }
 
-/* Deletes them; result is what became of the copy to dst. All stay if the
- * user stopped it or the copies did not reach the disk. */
-static int remove_moved(const char *dst, int result)
+/* Deletes those from one offset of the list to another, an item of the
+ * panel; result is what became of its copy */
+static int remove_moved(DWORD from, DWORD to, int result)
 {
-    const char *p = moved_list;
+    const char *p = moved_list + from;
     DWORD copy_error = GetLastError();
 
-    if (cancel || !moved_len)
-        return result;
-    if (!flush_disk_of(dst))
-        return FAILED;
-    for (; p < moved_list + moved_len && !cancel; p += lstrlenA(p) + 1) {
+    for (; p < moved_list + to && !cancel; p += lstrlenA(p) + 1) {
         progress(str(IDS_DELETING), p);
         if (!cancel && !remove_entry(p, GetFileAttributesA(p)) && result < NOT_REMOVED) {
             remove_error = GetLastError();
@@ -995,7 +1018,7 @@ static int copy_data(HANDLE in, HANDLE out, const char *src)
 }
 
 /* A file that exists is replaced only by a complete copy, made next to it */
-static int copy_file(const char *src, const char *dst, int move)
+static int copy_once(const char *src, const char *dst, int move)
 {
     char temp[MAX_PATH];
     const char *target = dst;
@@ -1035,7 +1058,7 @@ static int copy_file(const char *src, const char *dst, int move)
         ok = 0;
         e = GetLastError();
     }
-    if (ok && exists && !replace(temp, dst)) {
+    if (ok && exists && !replace(temp, dst, 0)) {
         ok = 0;
         e = GetLastError();
     }
@@ -1051,6 +1074,15 @@ static int copy_file(const char *src, const char *dst, int move)
     if (attr != 0xFFFFFFFF)
         SetFileAttributesA(dst, attr);
     return copied(src, move);
+}
+
+/* Once more if the disk was full with the old files that wait for a flush */
+static int copy_file(const char *src, const char *dst, int move)
+{
+    int r = copy_once(src, dst, move);
+    if (r == FAILED && !cancel && settle_helps(&aside, GetLastError()) && settle_put(0))
+        r = copy_once(src, dst, move);
+    return r;
 }
 
 /* Copies a file or a folder. For a move it notes each source file that has
@@ -1184,13 +1216,26 @@ static void end_op(void)
     redraw();
 }
 
+/* What became of the item s of the panel: its mark goes, or the user is told */
+static void item_result(ENTRY *e, const char *s, int r, int move)
+{
+    if (r == DONE)
+        e->mark = 0;
+    else if (r == NOT_REMOVED) {
+        SetLastError(remove_error);
+        error_box(IDS_ERR_DELETE, s);
+        remove_error = 0;
+    } else if (r == FAILED && !cancel)
+        error_box(move ? IDS_ERR_MOVE : IDS_ERR_COPY, s);
+}
+
 /* F5 / F6 */
 static void copy_move_list(int move, const int *list, int n)
 {
     PANEL *p = &panel[active];
     char dest[MAX_PATH], b[MAX_PATH + 256], s[MAX_PATH], d[MAX_PATH];
-    DWORD da;
-    int i, into;
+    DWORD da, start, *ends;         /* per item: where its part of moved_list ends */
+    int i, into, done;
 
     if (n == 1)
         wsprintfA(b, str(move ? IDS_MOVE_ONE : IDS_COPY_ONE), NAME(p, list[0]));
@@ -1208,10 +1253,14 @@ static void copy_move_list(int move, const int *list, int n)
         }
         into = 1;
     }
+    if (!(ends = xalloc(n * sizeof *ends)))
+        return;
     begin_op();
+    moved_len = 0;
     for (i = 0; i < n && !cancel; i++) {
         ENTRY *e = &p->e[list[i]];
         int r;
+        ends[i] = start = moved_len;
         if (!join(s, p->path, NAME(p, list[i])))
             continue;
         if (!into)
@@ -1232,26 +1281,41 @@ static void copy_move_list(int move, const int *list, int n)
             if (!other_drive && ta != 0xFFFFFFFF && !((ta | e->attr) & FILE_ATTRIBUTE_DIRECTORY)) {
                 if (!may_replace(d))
                     continue;
-                r = replace(s, d) ? DONE : FAILED;
+                r = replace(s, d, 1) ? DONE : FAILED;
             } else if (MoveFileA(s, d))
                 r = DONE;
             else if (other_drive) {
-                moved_len = 0;
                 r = copy_tree(s, d, 1);
-                r = remove_moved(d, r);
+                if (cancel && moved_len)
+                    moved_len = start;      /* all of this one stay */
+                ends[i] = moved_len;
+                if (r == DONE)
+                    continue;       /* not yet: the sources go in the end */
             } else
                 r = FAILED;
         } else
             r = copy_tree(s, d, 0);
-        if (r == DONE)
-            e->mark = 0;
-        else if (r == NOT_REMOVED) {
-            SetLastError(remove_error);
-            error_box(IDS_ERR_DELETE, s);
-            remove_error = 0;
-        } else if (r == FAILED && !cancel)
-            error_box(move ? IDS_ERR_MOVE : IDS_ERR_COPY, s);
+        item_result(e, s, r, move);
     }
+    done = i;
+    /* one flush for all of them; if it fails, every source stays */
+    if (!into || !join(d, dest, "."))
+        lcopy(d, dest, MAX_PATH);
+    if (!settle_put(moved_len ? d : 0) && moved_len) {
+        if (!cancel)
+            error_box(IDS_ERR_MOVE, dest);
+        moved_len = 0;
+    } else if (moved_len) {
+        cancel = 0;                 /* the items before Esc are whole */
+        for (i = 0, start = 0; i < done && !cancel; start = ends[i++])
+            if (ends[i] > start && join(s, p->path, NAME(p, list[i]))) {
+                int r = remove_moved(start, ends[i], DONE);
+                if (r == DONE && GetFileAttributesA(s) != 0xFFFFFFFF)
+                    r = SKIPPED;            /* some of it was, or failed */
+                item_result(&p->e[list[i]], s, r, 1);
+            }
+    }
+    HeapFree(heap, 0, ends);
     end_op();
 }
 

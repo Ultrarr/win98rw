@@ -5,7 +5,9 @@
  * It listens on COM1 for a moment (1 s). When the other computer
  * (w98link "sync") calls, it answers the requests of the serial test
  * link's protocol (the same frames with CRC-32 as W98AGENT): HELLO, READ
- * of the list of what it has ("?LIST"), MKDIR, WRITE (LZ4), CRC and QUIT.
+ * of the list of what it has ("?LIST"), MKDIR, WRITE (LZ4), CRC, REPLACE,
+ * DEL and QUIT. A file is sent as W98LINK.TMP next to its place and takes
+ * it by REPLACE, so a transfer that breaks off leaves the old one.
  * It keeps C:\W98SYNC.LST: each file whose CRC-32 it has computed, with
  * size, date and time. At the start an entry counts only while the file
  * still has that size, date and time, so a file changed some other way
@@ -33,9 +35,11 @@ typedef unsigned long u32;
 #define MAXP 1100
 #define CHUNK 1024
 #define MAXF 800
+#define PART "W98LINK.TMP"          /* the clients' name for a file on its way */
 #define LIST_PATH "C:\\W98SYNC.LST"
 
-enum { T_HELLO = 1, T_READ = 4, T_WRITE = 5, T_MKDIR = 7, T_CRC = 9, T_QUIT = 0x16, T_ERROR = 0xFF };
+enum { T_HELLO = 1, T_READ = 4, T_WRITE = 5, T_DEL = 6, T_MKDIR = 7, T_CRC = 9, T_REPLACE = 10,
+       T_QUIT = 0x16, T_ERROR = 0xFF };
 
 static u16 base = 0x3F8;
 
@@ -200,19 +204,39 @@ static int find(const char *path)
     return -1;
 }
 
-static void put_ent(const char *path, u32 size, u32 crc, u16 date, u16 time)
+/* path's name, after its folder */
+static char *base_of(char *path)
 {
-    int i = find(path);
+    char *s = strrchr(path, '\\');
+    return s ? s + 1 : path[0] && path[1] == ':' ? path + 2 : path;
+}
+
+static struct ent part;             /* what CRC found out about a file on its way */
+
+static void set_ent(struct ent __far *e, u32 size, u32 crc, u16 date, u16 time)
+{
+    e->size = size;
+    e->crc = crc;
+    e->date = date;
+    e->time = time;
+}
+
+static void put_ent(char *path, u32 size, u32 crc, u16 date, u16 time)
+{
+    int i;
+    if (!strcmp(base_of(path), PART)) {
+        strcpy(part.path, path);    /* on the list once it has its own name */
+        set_ent(&part, size, crc, date, time);
+        return;
+    }
+    i = find(path);
     if (i < 0) {
         if (nents == MAXF)
             return;
         i = nents++;
         _fstrcpy(ents[i].path, path);
     }
-    ents[i].size = size;
-    ents[i].crc = crc;
-    ents[i].date = date;
-    ents[i].time = time;
+    set_ent(&ents[i], size, crc, date, time);
 }
 
 static void load_list(void)
@@ -284,7 +308,7 @@ static const char *str_at(const u8 __far *p, u16 n, u16 at, char *buf, u16 cap)
 static void hello(u8 seq)
 {
     char t[96];
-    wr32(pay, 1);
+    wr32(pay, 2);                   /* the protocol: with REPLACE */
     wr32(pay + 4, MAXP);
     wr32(pay + 8, CHUNK);
     sprintf(t, "win98rw sync loader, %d files on its list", nents);
@@ -373,7 +397,8 @@ static void do_write(u8 seq, const u8 __far *p, u16 n)
         _dos_close(h);
         { fail(seq, 112); return; }      /* disk full */
     }
-    _dos_close(h);
+    if (_dos_close(h))
+        { fail(seq, 29); return; }
     wr32(pay, dn);
     reply(T_WRITE | 0x80, seq, 4);
 }
@@ -389,6 +414,74 @@ static void do_mkdir(u8 seq, const u8 __far *p, u16 n)
             { fail(seq, 3); return; }
     }
     reply(T_MKDIR | 0x80, seq, 0);
+}
+
+static int there(const char *path)
+{
+    struct find_t f;
+    return !_dos_findfirst(path, _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH, &f);
+}
+
+/* the file's data and its directory entry out of the DOS buffers: 0 or the error */
+static unsigned commit(const char *path)
+{
+    int h;
+    unsigned e = _dos_open(path, 0, &h);
+    if (e)
+        return e;
+    e = _dos_commit(h);
+    _dos_close(h);
+    return e;
+}
+
+/* The file at the first path takes the place of the second in the same
+ * folder. The old one steps aside as W98LINK.000 (or the next free number:
+ * one that is there may be all that is left of a file after a power
+ * failure) and goes when the new one is on the disk. */
+static void do_replace(u8 seq, const u8 __far *p, u16 n)
+{
+    char from[80], to[80], old[96];
+    unsigned i, e, had;
+    if (!str_at(p, n, 0, from, sizeof from) || !str_at(p, n, (u16)strlen(from) + 1, to, sizeof to))
+        { fail(seq, 87); return; }
+    upper(from);
+    upper(to);
+    had = there(to);
+    if (had) {
+        strcpy(old, to);
+        for (i = 0; i < 1000; i++) {
+            sprintf(base_of(old), "W98LINK.%03u", i);
+            if (!there(old))
+                break;
+        }
+        _dos_setfileattr(to, _A_NORMAL);
+        if (rename(to, old))
+            { fail(seq, 5); return; }
+    }
+    e = rename(from, to) ? 5 : 0;
+    if (!e && (e = commit(to)) != 0)
+        unlink(to);
+    if (e) {
+        if (had)
+            rename(old, to);
+        { fail(seq, e); return; }
+    }
+    if (had)
+        unlink(old);
+    if (!strcmp(part.path, from) && strlen(to) < sizeof part.path)
+        put_ent(to, part.size, part.crc, part.date, part.time);
+    part.path[0] = 0;
+    reply(T_REPLACE | 0x80, seq, 0);
+}
+
+static void do_del(u8 seq, const u8 __far *p, u16 n)
+{
+    char path[80];
+    if (!str_at(p, n, 0, path, sizeof path))
+        { fail(seq, 87); return; }
+    if (unlink(path))
+        { fail(seq, 2); return; }
+    reply(T_DEL | 0x80, seq, 0);
 }
 
 static void do_crc(u8 seq, const u8 __far *p, u16 n)
@@ -439,6 +532,8 @@ static int handle(u8 type, u8 seq, const u8 __far *p, u16 n)
     case T_WRITE: do_write(seq, p, n); break;
     case T_MKDIR: do_mkdir(seq, p, n); break;
     case T_CRC: do_crc(seq, p, n); break;
+    case T_REPLACE: do_replace(seq, p, n); break;
+    case T_DEL: do_del(seq, p, n); break;
     case T_QUIT:
         save_list();
         reply(T_QUIT | 0x80, seq, 0);

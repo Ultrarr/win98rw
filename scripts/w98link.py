@@ -10,7 +10,8 @@ device (/dev/ttyUSB0; needs pyserial), optionally ",BAUD" (115200).
 Commands:
   hello                      the agent's line
   run "CMD" [--wait S]       start a program; with --wait its exit code
-  put LOCAL REMOTE           send a file (LZ4-packed chunks, CRC checked)
+  put LOCAL REMOTE           send a file (LZ4-packed chunks, CRC checked;
+                             REMOTE changes only once the whole file is there)
   get REMOTE LOCAL           fetch a file (CRC checked; LOCAL changes only
                              once the whole file is here)
   crc REMOTE                 size and CRC-32 of a file
@@ -43,12 +44,17 @@ import tempfile
 import time
 import zlib
 
-T = dict(HELLO=1, RUN=2, WAIT=3, READ=4, WRITE=5, DEL=6, MKDIR=7, LIST=8, CRC=9,
+T = dict(HELLO=1, RUN=2, WAIT=3, READ=4, WRITE=5, DEL=6, MKDIR=7, LIST=8, CRC=9, REPLACE=10,
          SHOT=0x10, SHOTREAD=0x11, KEYS=0x12, MOUSE=0x13, LOG=0x14, REBOOT=0x15, QUIT=0x16, WATCHDOG=0x17)
 CHUNK = 1024
+PART = 'W98LINK.TMP'            # a file on its way, next to its place there
 
 
 class AgentError(Exception):
+    pass
+
+
+class Differs(AgentError):
     pass
 
 
@@ -58,6 +64,7 @@ class Link:
         self.seq = random.randrange(256)
         self.buf = b''
         self.baud = 115200
+        self.proto = None               # the agent's, once it said HELLO
         if sock:
             self.sock = sock
             self._read = lambda t: self._sock_read(t)
@@ -158,7 +165,9 @@ class Link:
                     if s != self.seq:
                         continue            # an old answer
                     if t == 0xFF:
-                        raise AgentError('agent error %d' % struct.unpack_from('<I', p)[0])
+                        left = p[4:].split(b'\0')[0].decode('latin-1')
+                        raise AgentError('agent error %d' % struct.unpack_from('<I', p)[0]
+                                         + (': the old file is now ' + left if left else ''))
                     if t == typ | 0x80:
                         return p
         raise AgentError('no answer to request %x' % typ)
@@ -166,6 +175,7 @@ class Link:
     # ---------------------------------------------------------------- commands
     def hello(self, timeout=None):
         p = self.call(T['HELLO'], timeout=timeout, tries=1 if timeout else 8)
+        self.proto = struct.unpack_from('<I', p)[0]
         return p[12:].split(b'\0')[0].decode('latin-1')
 
     def run(self, cmd):
@@ -222,17 +232,37 @@ class Link:
             raise AgentError('%s: a damaged answer' % remote)
         return struct.unpack('<II', p)
 
-    def check(self, data, remote):
-        """AgentError unless the file there has exactly these bytes"""
-        size, crc = self.crc(remote)
+    def check(self, data, remote, at=None):
+        """Differs unless the file there (now at another path: at) has
+        exactly these bytes"""
+        size, crc = self.crc(at or remote)
         if (size, crc) != (len(data), zlib.crc32(data)):
-            raise AgentError('%s differs: %d bytes, CRC-32 %08x there, %d bytes, %08x here'
-                             % (remote, size, crc, len(data), zlib.crc32(data)))
+            raise Differs('%s differs: %d bytes, CRC-32 %08x there, %d bytes, %08x here'
+                          % (remote, size, crc, len(data), zlib.crc32(data)))
 
     def send(self, data, remote):
-        """put, checked"""
-        self.put(data, remote)
-        self.check(data, remote)
+        """put, checked; the file there stays as it was until the new one is
+        whole on the disk"""
+        if self.proto is None:
+            self.hello()
+        if self.proto < 2:
+            sys.stderr.write('w98link: the agent there is older and replaces files at once\n')
+            self.put(data, remote)
+            return self.check(data, remote)
+        cut = max(remote.rfind(c) for c in '\\/:') + 1
+        if remote[cut:].upper() == PART:
+            raise AgentError('%s is the name of a file on its way' % PART)
+        part = remote[:cut] + PART
+        try:
+            self.put(data, part)
+            self.check(data, remote, part)
+            self.call(T['REPLACE'], part.encode('latin-1') + b'\0' + remote.encode('latin-1') + b'\0', tries=120)
+        except AgentError:
+            try:                        # if the link is still there
+                self.call(T['DEL'], part.encode('latin-1') + b'\0', tries=1)
+            except (AgentError, OSError):
+                pass
+            raise
 
     def fetch(self, remote):
         """get, checked"""
@@ -471,12 +501,10 @@ def sync(link, files, wait=600, say=print):
             if d not in dirs:
                 link.call(T['MKDIR'], d.encode('latin-1') + b'\0')
                 dirs.add(d)
-        for attempt in range(2):
-            link.put(data, path)
-            if link.crc(path) == (len(data), zlib.crc32(data)):
-                break
-        else:
-            raise AgentError('%s: the CRC does not match after two tries' % path)
+        try:
+            link.send(data, path)
+        except Differs:
+            link.send(data, path)       # once more
         sent += 1
         sent_bytes += len(data)
         say('w98link: sent %s (%d bytes)' % (path, len(data)))
@@ -509,7 +537,22 @@ def selftest(link, out):
     back = link.fetch('C:\\LINK.DAT')
     assert back == data, 'the file came back different'
     say('file of %d bytes there and back, CRC ok, %.1f s' % (len(data), time.time() - t0))
+    link.put(b'cut off', 'C:\\' + PART)     # a transfer that breaks off
+    assert link.fetch('C:\\LINK.DAT') == data, 'the old file changed'
+    for new in b'', data[::-1]:
+        link.send(new, 'C:\\LINK.DAT')
+        assert link.fetch('C:\\LINK.DAT') == new, 'the file was not replaced'
+    link.call(T['MKDIR'], b'C:\\LINKDIR\0')
+    for busy in 'C:\\LINKDIR', 'C:\\W98AGENT.EXE':
+        try:
+            link.send(b'x', busy)
+        except AgentError as e:
+            say('onto %s: %s' % (busy, e))
+        else:
+            raise AssertionError('%s was replaced' % busy)
     names = [e[2].upper() for e in link.ls('C:\\*.*')]
+    assert not [n for n in names if n == PART or n.endswith('.TMP')], names
+    say('file replaced')
     assert 'LINK.DAT' in names and 'SERTEST.EXE' in names, names
     say('listing: %d entries' % len(names))
     link.call(T['DEL'], b'C:\\LINK.DAT\0')

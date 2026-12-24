@@ -26,10 +26,12 @@ struct op {
     int yes_all, aborted;
     int mkdir_ok;                   /* the user let us make a missing folder */
     /* What a move has copied and may delete: paths one after another, a
-     * folder after what was in it. They go when the item is done. */
+     * folder after what was in it. They go in the end, after one flush. */
     char *moved;
     unsigned moved_len, moved_size;
+    unsigned item;                  /* where the part of this name in pFrom begins */
     int flush;                      /* some went to another drive */
+    struct replaced put;            /* old files that wait for a flush */
 };
 
 /* dir\name in MAX_PATH bytes; 0 if it does not fit: a cut path is another file */
@@ -147,35 +149,62 @@ static int moved(struct op *o, const char *path)
     return 0;
 }
 
-/* Deletes them after one flush of the drive of dst, the target of pTo; all stay if the user
- * stopped the operation or the copies did not reach the disk. */
+/* the user must know where an old file is that could not get its name back */
+static void left_as(struct op *o, const char *dst, const char *stranded)
+{
+    char t[MAX_PATH * 2 + 64];
+    if (o->f & FOF_NOERRORUI)
+        return;
+    snprintf_(t, sizeof t, "Cannot replace '%s'. The old file is now '%s'.", dst, stranded);
+    MessageBoxA(o->w, t, "Error", MB_OK | MB_ICONSTOP);
+}
+
+/* settle(): 0 or the error. If the old files had to come back, no source of
+ * a copy may go. */
+static int settle_put(struct op *o, const char *also)
+{
+    char stranded[MAX_PATH];
+    int restored;
+    if (settle(&o->put, also, stranded, &restored))
+        return 0;
+    int e = (int)GetLastError();
+    o->moved_len = 0;
+    if (stranded[0])
+        left_as(o, "a file", stranded);
+    return e;
+}
+
+/* Deletes them after one flush of the drive of dst, the target of pTo; all
+ * stay if the copies did not reach the disk, and those of the last name if
+ * the user stopped the operation there. */
 static int remove_moved(struct op *o, const char *dst)
 {
     int e = 0;
-    if (o->moved_len && !o->aborted) {
-        if (o->flush && !flush_disk_of(dst))
-            e = (int)GetLastError();
+    if (o->aborted && o->moved_len > o->item)
+        o->moved_len = o->item;
+    if (o->moved_len) {
+        if (o->flush && (e = settle_put(o, dst)) != 0)
+            ;
         else
             for (const char *p = o->moved; p < o->moved + o->moved_len; p += strlen(p) + 1)
                 if (!remove_entry(p, GetFileAttributesA(p)) && !e)
                     e = (int)GetLastError();
     }
-    o->moved_len = 0;
+    o->moved_len = o->item = 0;
     o->flush = 0;
     return e;
 }
 
-/* put_file, which tells the user if the old file is left under another name */
-static int replace(struct op *o, const char *from, const char *dst)
+/* put_file; 0 or the error */
+static int replace(struct op *o, const char *from, const char *dst, int is_moved)
 {
-    char stranded[MAX_PATH], t[MAX_PATH * 2 + 64];
-    if (put_file(from, dst, stranded))
-        return 0;
-    int e = (int)GetLastError();
-    if (stranded[0] && !(o->f & FOF_NOERRORUI)) {
-        snprintf_(t, sizeof t, "Cannot replace '%s'. The old file is now '%s'.", dst, stranded);
-        MessageBoxA(o->w, t, "Error", MB_OK | MB_ICONSTOP);
-    }
+    char stranded[MAX_PATH];
+    int e = put_room(&o->put, dst) ? 0 : settle_put(o, NULL);
+    if (e || put_file(&o->put, from, dst, is_moved, stranded))
+        return e;
+    e = (int)GetLastError();
+    if (stranded[0])
+        left_as(o, dst, stranded);
     return e;
 }
 
@@ -198,12 +227,17 @@ static int copy_over(struct op *o, const char *src, const char *dst)
         return e;
     if (!temp_beside(temp, dst))
         return (int)GetLastError();
-    e = CopyFileA(src, temp, FALSE) ? replace(o, temp, dst) : (int)GetLastError();
+    e = CopyFileA(src, temp, FALSE) ? replace(o, temp, dst, 0) : (int)GetLastError();
     if (e) {
         SetFileAttributesA(temp, FILE_ATTRIBUTE_NORMAL);
         DeleteFileA(temp);
     }
     return e;
+}
+
+static int copy_new(struct op *o, const char *src, const char *dst, int exists)
+{
+    return exists ? copy_over(o, src, dst) : CopyFileA(src, dst, TRUE) ? 0 : (int)GetLastError();
 }
 
 static int copy_file(struct op *o, const char *src, const char *dst, int move, int same_drive, int *skipped)
@@ -219,8 +253,12 @@ static int copy_file(struct op *o, const char *src, const char *dst, int move, i
         }
     }
     if (move && same_drive)
-        return replace(o, src, dst);
-    e = exists ? copy_over(o, src, dst) : CopyFileA(src, dst, TRUE) ? 0 : (int)GetLastError();
+        return replace(o, src, dst, 1);
+    e = copy_new(o, src, dst, exists);
+    if (settle_helps(&o->put, (DWORD)e)) {
+        int e2 = settle_put(o, NULL);
+        e = e2 ? e2 : copy_new(o, src, dst, exists);
+    }
     if (e || !move)
         return e;
     o->flush = 1;
@@ -360,15 +398,27 @@ EXPORT int WINAPI SHFileOperationA(LPSHFILEOPSTRUCTA op)
         !CreateDirectoryA(dst, NULL) && !is_dir(dst))
         err = ERROR_ALREADY_EXISTS;     /* a file: each source would replace the one before */
     for (const char *s = op->pFrom; !err && *s && !o.aborted; s += strlen(s) + 1) {
-        err = one(&o, op->wFunc, s, dst, multi);
-        int e = remove_moved(&o, dst);  /* also after an error: these have their copies */
-        if (!err)
-            err = e;
-        if (err)
+        /* Targets named one by one may be sources too: then what waits goes
+         * first, for a folder with files under a temporary name in it. */
+        if (multi && (has_wild(s) || is_dir(s)) && (err = settle_put(&o, NULL)) != 0)
             break;
-        if (multi && dst && *dst)
+        o.item = o.moved_len;
+        err = one(&o, op->wFunc, s, dst, multi);
+        if (multi && dst && *dst) {
+            int e = remove_moved(&o, dst);
+            if (!err)
+                err = e;
             dst += strlen(dst) + 1;
+        }
     }
+    /* also after an error: these have their copies */
+    int e = remove_moved(&o, dst);
+    if (!e)
+        e = settle_put(&o, NULL);
+    if (e && (!err || err == ERROR_CANCELLED))
+        err = e;
+    if (o.put.names)
+        HeapFree(GetProcessHeap(), 0, o.put.names);
     if (o.moved)
         HeapFree(GetProcessHeap(), 0, o.moved);
     if (o.aborted)

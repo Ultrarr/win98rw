@@ -55,31 +55,41 @@ fi
 # FM's and SHFileOperation's copy and move between C: and a second disk
 # (tests/fmtest.c, tests/shftest.c): D: by the
 # kernel's file system and by the FAT file system driver. A small disk of its
-# own; fsck.fat checks both afterwards.
-fm_run() ( # kfs|fsd
+# own; fsck.fat checks both afterwards. fault: D: is served by faultdisk.py,
+# which fails every write while files are replaced; the old ones must be left.
+fm_run() ( # kfs|fsd|fault
     dir=$(mktemp -d "$logs/fm.XXXXXX") || exit 1
     trap 'rm -rf "$dir"' EXIT
-    log=$logs/fm-$1.log ok=1 set=()
+    log=$logs/fm-$1.log ok=1 set=() arg=
+    d=file=$dir/d.img
     mkdir "$dir/disk"
     for f in W98RW.COM W98RW.SYS W32RUN.COM DONE.COM KERNEL32.DLL ADVAPI32.DLL USER32.DLL GDI32.DLL \
         SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON SYSTEM.DAT USER.DAT FMTEST.EXE SHFTEST.EXE; do
         cp "$b/$f" "$dir/disk/" || exit 1
     done
-    [[ $1 == kfs ]] || set=('SET W98RW_FATFSD=D')
+    [[ $1 != fsd ]] || set=('SET W98RW_FATFSD=D')
+    [[ $1 != fault ]] || arg=' FAULT'
     printf '%s\r\n' 'FILES=40' 'LASTDRIVE=Z' 'SHELL=C:\COMMAND.COM C:\ /E:512 /P=C:\AUTOEXEC.BAT' > "$dir/disk/FDCONFIG.SYS"
-    printf '%s\r\n' '@ECHO OFF' "${set[@]}" 'W98RW /T' 'W32RUN FMTEST D:' 'W32RUN SHFTEST D:' DONE > "$dir/disk/AUTOEXEC.BAT"
+    printf '%s\r\n' '@ECHO OFF' "${set[@]}" 'W98RW /T' "W32RUN FMTEST D:$arg" "W32RUN SHFTEST D:$arg" DONE > "$dir/disk/AUTOEXEC.BAT"
     mkdisk_from "$dir/c.img" "$dir/disk" FMTEST && mkdisk "$dir/d.img" 16 FMDATA || exit 1
-    boot 90 pentium3 64 "$log" -drive "$ide,file=$dir/c.img,index=0" -drive "$ide,file=$dir/d.img,index=1"
+    if [[ $1 == fault ]]; then
+        python3 "$root/scripts/faultdisk.py" "$dir/d.img" "$dir/nbd" > "$logs/fm-fault-disk.log" & server=$!
+        trap 'kill $server 2>/dev/null; rm -rf "$dir"' EXIT
+        until [[ -S $dir/nbd ]]; do sleep 0.1; kill -0 $server || exit 1; done
+        d=file.driver=nbd,file.server.type=unix,file.server.path=$dir/nbd,werror=report
+    fi
+    boot 90 pentium3 64 "$log" -drive "$ide,file=$dir/c.img,index=0" -drive "$ide,$d,index=1"
     rc=$?
     [[ $rc -eq 1 ]] || miss "qemu exit $rc"
     has 'FMTEST: PASS' 'SHFTEST: PASS' 'ALL TESTS DONE'
-    [[ $1 == kfs ]] || has 'fatfsd: D: FAT16 through IOS'
+    [[ $1 != fsd ]] || has 'fatfsd: D: FAT16 through IOS'
+    [[ $1 != fault ]] || grep -q '^fault: write of' "$logs/fm-fault-disk.log" || miss 'no write failed'
     fat_clean "$dir/c.img" 63 "$dir/part.img" 'C: is clean' || miss 'fsck.fat: C: has errors'
     fat_clean "$dir/d.img" 63 "$dir/part.img" 'D: is clean' || miss 'fsck.fat: D: has errors'
     (( ok ))
 )
 if group main || group fm; then
-    for m in kfs fsd; do
+    for m in kfs fsd fault; do
         fm_run $m; result "fm-$m" $(( ! $? )) || indent "$logs/fm-$m.log"
     done
 fi
