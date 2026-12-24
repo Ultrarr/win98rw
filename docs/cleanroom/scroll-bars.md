@@ -24,6 +24,23 @@ and positions, and three sizes of the system's bars. They are the same for a SCR
 - With both arrows disabled (`ESB_DISABLE_BOTH`, or a control whose window is disabled) the bar has no thumb and nothing in it takes the
   mouse. With one arrow disabled only that arrow is grey and dead. A disabled window's own bars look as usual.
 
+## What is drawn
+
+Found by reading every pixel of controls and windows' own bars, at rest and at each message of a press, with a different value for every system
+colour, at 8 and 16 bits a pixel.
+
+- **An arrow button** has the raised edge and the sign of `DrawFrameControl` ([frame controls](frame-controls.md)). A disabled one has
+  the grey sign with the light one behind it.
+- **A pressed arrow button is flat:** a border of one pixel in `COLOR_BTNSHADOW`, `COLOR_BTNFACE` inside, and the sign one pixel farther right and
+  down. This is not what `DrawFrameControl` draws with `DFCS_PUSHED`, which is a sunken edge.
+- **The thumb** is a raised button without a sign. It looks the same while it is dragged.
+- **The track** is `COLOR_BTNFACE` and `COLOR_BTNHIGHLIGHT` in turn, pixel by pixel, the face where x + y is even, counted from the corner of the
+  control or, for a window's own bar, of the window. `COLOR_SCROLLBAR` counts only when it is the same colour as the highlight: then
+  the track is of that colour alone.
+- **The pressed track**, on the side of the thumb where the mouse is, has its colours inverted. The other side stays. When the program moves the
+  thumb meanwhile, the inverted part ends at the new place.
+- While the mouse is away from the pressed part, everything looks as at rest.
+
 ## The mouse
 
 An arrow takes the mouse in its button, the track pages on both sides of the thumb, and the thumb is dragged. A thumb that fills
@@ -109,6 +126,8 @@ only the pressed arrow does not end it. When the capture is released or taken by
 - The time in which a held arrow scrolls again is a system timer on Windows 98, so hooks see its `WM_SYSTIMER`. Here they do not.
 - `SIF_TRACKPOS` while an arrow or the track is held is left over from an earlier drag on Windows 98. win98rw gives `nPos`.
 - When a program *posts* the end of the press, Windows 98 shows the part pressed until `SB_ENDSCROLL` has been answered.
-- A pressed arrow on Windows 98 is flat: a border of one pixel in `COLOR_BTNSHADOW` with the face in it. A pressed track is drawn with its colours
-  inverted. win98rw draws a sunken button, and the track as always.
+- When all of a bar is painted again while a part is held (`RedrawWindow` with the frame, `WM_PAINT`), Windows 98 loses track of what it shows: a pressed
+  arrow is drawn raised, and a pressed track that is painted while the mouse is away comes out inverted, is normal when the mouse
+  comes back and stays inverted after the button is up. win98rw always draws the present state.
+- When a program disables one arrow of a control while a part is held, Windows 98 does not grey it until the next painting. win98rw does at once.
 - Buttons of 8 pixels or less, or in a bar 1 pixel thick, differ in a few pixels.

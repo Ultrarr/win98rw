@@ -1487,8 +1487,10 @@ load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
 every return from `SendMessage`. Require `test-user32` to pass with it.
 
 GUITEST checks 276–278 ([turns.c](../../tests/guitest/turns.c)) do the same for windows and drawing. Loops
-of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`) have to let a
-computing thread run. Then two threads at once make, move, show and destroy windows, and each round's messages
+of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`, `GetKeyState`,
+`SetCursorPos` with `PeekMessage`) have to let a computing thread run. The last two read the BIOS's flags in the page at 0,
+which the kernel opens for one stepped instruction: a quantum may end there, and the step must not end the program at
+the scheduler's next breakpoint. Then two threads at once make, move, show and destroy windows, and each round's messages
 must be those of a thread alone, as must the pixels of a picture of USER32's drawing calls.
 `PROBE=TURNTEST scripts/wndgap.sh` runs these checks alone (`make build/TURNTEST.EXE`), and so does StartUp on
 Windows 98 SE, which prints the same line of messages. Require `TURNTEST done`.
@@ -1524,6 +1526,19 @@ checksums are of Windows 98 SE, whose rules for a batch are:
 Not copied: under a parent with children that lie on each other SE leaves old pixels of a child in a window placed with
 `SWP_NOCOPYBITS`, win98rw draws it all. A region of more than 96 rectangles gets coarser here, so that
 more is painted than on SE, 18 of 100 children that moved a little. [Results](../BENCH.md#pixels-that-go-along).
+
+### Sharing the processor
+
+`make CPU=486 B=build images build/CPUSHARE.EXE`, then `PROBE=CPUSHARE scripts/wndgap.sh`, about 25 s.
+[CPUSHARE](../../tools/diskbg/cpushare.c) works (computes, draws, sends messages) next to one or two copies of itself, which compute
+or make one short system call after another, and next to a thread that sleeps and wakes. For each case it prints what each
+got done, in percent of what it does alone in the same time (`share`, `peer`), how often and for how long the others ran, and how
+late the sleeping thread was. Require `CPUSHARE done` and shares near 50 (33 with two peers; about 40 for `critical-10-busy`, where the
+third thread computes too). It also runs from `run=` on Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#sharing-the-processor).
+
+W32TEST check 157 is the worst case in short: a computing thread next to one that calls `GetSystemTime` in a loop must
+get at least a quarter of the time. It is left out on a CPU without CPUID's DE bit, as 86Box shows itself without
+[`cpu_debug_regs_486`](../../86box/README.md): breakpoints do nothing there.
 
 ### Pauses in drawing
 
@@ -2440,14 +2455,16 @@ ranges and pages. It compares what `GetScrollBarInfo` says, the pixels along the
 Windows 98 SE. It also drags the thumb: past the four borders where it goes back, while the program sets the position, the range or
 the page, cancels, lets the mouse go or destroys the window, and in list boxes, EDIT, a list view, a tree view and a combo box's list.
 And it holds the arrows and the track while the mouse leaves the part and comes back, over each border, with other buttons, and with the thumb in between.
-All 819 records in 9 groups are the same there. One group
+Last it reads every pixel of 466 bars in eight sets of colours: arrows, thumb and track at rest, disabled, pressed and with the mouse away.
+All 1285 records in 10 groups are the same there. One group
 has two other sizes of the system's bars. [The rules](../cleanroom/scroll-bars.md) and [what differs](../cleanroom/scroll-bars.md#what-differs-on-win98rw)
 have a page of their own. `make build/SCROLBAR.EXE` builds it alone; it is used like CCTEST.
 
 Before, the arrows of a control were as long as it is thick (on SE always `SM_CYVSCROLL`), the thumb without a page too. A thumb
 was squeezed into a short track instead of left out, a bar without a thumb had grey arrows, and places were rounded down. A dragged thumb
 stayed at the end of the track however far the mouse went, and the program heard of the press only when the thumb moved.
-A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture.
+A held arrow scrolled only at the next step of 50 ms when the mouse came back to it, and had no capture. A pressed arrow was a sunken
+button instead of a flat one, a pressed track looked like any other, and with a `COLOR_SCROLLBAR` of its own the track was solid.
 
 #### Month calendar
 

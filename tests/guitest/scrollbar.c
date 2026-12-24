@@ -3,7 +3,8 @@
  * and of windows' own bars of many lengths, thicknesses, ranges and pages,
  * as GetScrollBarInfo tells them, as they are drawn and as the mouse finds
  * them, and what a program hears and a control does while the thumb is
- * dragged or an arrow or the track is held. GUITEST compares a checksum of the records of a group with the one
+ * dragged or an arrow or the track is held, and every pixel of bars in
+ * other colours. GUITEST compares a checksum of the records of a group with the one
  * of Windows 98 SE. SCROLBAR.EXE (SCROLBAR_MAIN) is only this, for Windows 98
  * too, where GUITEST does not load, and prints the records:
  *   <V or H> <thickness>x<length> <range> <page> <position>: <arrow> <thumb> <states> <pixels along the bar> <codes by place>
@@ -348,6 +349,251 @@ static void holds(int own, int vert)
     HOLD(own, vert, 700, SCROLL, back);
 }
 
+/* How a bar looks, every pixel: the colours of the system are set to ones
+ * of the 20 that each palette has, none of them another one's opposite. A
+ * small letter is an inverted colour. */
+static const struct { char c; int index; COLORREF set; } paints[] = {
+    { 'P', COLOR_BTNFACE, RGB(192, 192, 192) },   { 'U', COLOR_BTNHIGHLIGHT, 0 },
+    { 'Q', COLOR_BTNSHADOW, RGB(0, 128, 0) },     { 'V', COLOR_3DDKSHADOW, RGB(128, 0, 128) },
+    { 'L', COLOR_3DLIGHT, RGB(128, 0, 0) },       { 'S', COLOR_BTNTEXT, RGB(255, 0, 0) },
+    { 'B', COLOR_SCROLLBAR, 0 },                  { 'W', COLOR_WINDOW, RGB(192, 220, 192) },
+    { 'F', COLOR_WINDOWFRAME, RGB(166, 202, 240) },
+};
+enum { PAINTS = sizeof paints / sizeof paints[0] };
+static DWORD seen_as[2][PAINTS];            /* on this screen, and inverted there */
+
+static void read_pixels(HDC dc, HBITMAP bm, int cx, int cy, DWORD *bits)
+{
+    BITMAPINFO bi;
+    zero(&bi, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = cx;
+    bi.bmiHeader.biHeight = -cy;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    GetDIBits(dc, bm, 0, (UINT)cy, bits, &bi, DIB_RGB_COLORS);
+}
+
+static void set_paints(COLORREF light, COLORREF track)
+{
+    int index[PAINTS];
+    COLORREF c[PAINTS];
+    for (int i = 0; i < PAINTS; i++) {
+        index[i] = paints[i].index;
+        c[i] = index[i] == COLOR_BTNHIGHLIGHT ? light : index[i] == COLOR_SCROLLBAR ? track : paints[i].set;
+    }
+    SetSysColors(PAINTS, index, c);
+    pump();
+    HDC dc = GetDC(NULL), mem = CreateCompatibleDC(dc);
+    for (int i = 0; i < 2 * PAINTS; i++) {
+        HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1);
+        HGDIOBJ old = SelectObject(mem, bm);
+        SetPixel(mem, 0, 0, c[i % PAINTS]);
+        if (i >= PAINTS)
+            PatBlt(mem, 0, 0, 1, 1, DSTINVERT);
+        SelectObject(mem, old);
+        read_pixels(dc, bm, 1, 1, &seen_as[i / PAINTS][i % PAINTS]);
+        DeleteObject(bm);
+    }
+    DeleteDC(mem);
+    ReleaseDC(NULL, dc);
+}
+
+static char paint_of(DWORD c)
+{
+    for (int i = 0; i < 2 * PAINTS; i++)
+        if (!((seen_as[i / PAINTS][i % PAINTS] ^ c) & 0xFFFFFF))
+            return (char)(paints[i % PAINTS].c + (i < PAINTS ? 0 : 'a' - 'A'));
+    return '?';
+}
+
+/* The rows from top to bottom, each after a "/": runs of a colour with
+ * their length, two colours in turn as "PU~length"; "=" is the row above
+ * again, "-" the one above that. */
+static void picture(HWND h, const RECT *bar)
+{
+    enum { MOST = 100 };
+    static char row[3][MOST];
+    static DWORD bits[MOST * MOST];
+    int cx = bar->right - bar->left, cy = bar->bottom - bar->top, same = 0;
+    char last = 0;
+    RECT w;
+    GetWindowRect(h, &w);
+    HDC dc = GetWindowDC(h), mem = CreateCompatibleDC(dc);
+    HBITMAP bm = CreateCompatibleBitmap(dc, cx, cy);
+    HGDIOBJ old = SelectObject(mem, bm);
+    BitBlt(mem, 0, 0, cx, cy, dc, bar->left - w.left, bar->top - w.top, SRCCOPY);
+    SelectObject(mem, old);
+    read_pixels(dc, bm, cx, cy, bits);
+    DeleteObject(bm);
+    DeleteDC(mem);
+    ReleaseDC(h, dc);
+    for (int y = 0; y <= cy; y++) {
+        char *r = row[y % 3], how = 0;
+        if (y < cy) {
+            for (int x = 0; x < cx; x++)
+                r[x] = paint_of(bits[y * cx + x]);
+            for (int back = 2; back; back--) {
+                int x = 0;
+                while (y >= back && x < cx && r[x] == row[(y + 3 - back) % 3][x])
+                    x++;
+                if (x == cx)
+                    how = back == 1 ? '=' : '-';
+            }
+        }
+        if (same && how != last) {
+            char t[2] = { last, 0 };
+            put(t);
+            if (same > 1)
+                P1("%d", same);
+            same = 0;
+        }
+        last = how;
+        if (how) {
+            same++;
+            continue;
+        }
+        put(y < cy ? "/" : "");
+        for (int x = 0, n; y < cy && x < cx; x += n) {
+            char t[4] = { r[x], 0, 0, 0 };
+            for (n = 1; x + n < cx && r[x + n] == r[x]; n++)
+                ;
+            if (n == 1) {
+                while (x + n < cx && r[x + n] != r[x + n - 1] && (n < 2 || r[x + n] == r[x + n - 2]))
+                    n++;
+                if (n > 3)
+                    t[1] = r[x + 1], t[2] = '~';
+                else
+                    n = 1;
+            }
+            put(t);
+            if (n > 1)
+                P1("%d", n);
+        }
+    }
+}
+
+static int while_held;                      /* what the program does when a part is pressed */
+enum { MOVE_THUMB = 1, OTHER_RANGE };
+
+static void bar_place(HWND h, int kind, RECT *r)
+{
+    SCROLLBARINFO b;
+    zero(&b, sizeof b);
+    b.cbSize = sizeof b;
+    GetScrollBarInfo(h, kind == SB_CTL ? OBJID_CLIENT : kind == SB_VERT ? OBJID_VSCROLL : OBJID_HSCROLL, &b);
+    *r = b.rcScrollBar;
+}
+
+static void look_bar(HWND h)
+{
+    RECT r;
+    bar_place(h, drag.kind, &r);
+    put(" ");
+    picture(h, &r);
+    if (drag.step || !while_held)
+        return;
+    if (while_held == MOVE_THUMB)
+        SetScrollPos(h, drag.kind, 80, TRUE);
+    else
+        SetScrollRange(h, drag.kind, 0, 300, TRUE);
+    put(" then ");
+    picture(h, &r);
+}
+
+/* A bar 0..100 at x, y with the arrows of off disabled, as it is and, with
+ * steps, at each message of a press: places along the bar and across it. */
+static void looks(int own, int vert, int x, int thick, int len, int page, int pos, int off, const int (*steps)[2], int n)
+{
+    HWND h = own ? CreateWindowExA(WS_EX_TOPMOST, "BARPARENT", "", WS_POPUP | WS_VISIBLE | (vert ? WS_VSCROLL : WS_HSCROLL), x, 90,
+                                   vert ? 60 : len, vert ? len : 60, NULL, NULL, GetModuleHandleA(NULL), NULL)
+                 : CreateWindowExA(0, "SCROLLBAR", "", WS_CHILD | WS_VISIBLE | (vert ? SBS_VERT : SBS_HORZ), x, 70, vert ? thick : len,
+                                   vert ? len : thick, parent, NULL, GetModuleHandleA(NULL), NULL);
+    int kind = kind_of(own, vert);
+    SCROLLINFO s = { sizeof s, SIF_ALL, 0, 100, (UINT)page, pos, 0 };
+    SetScrollInfo(h, kind, &s, TRUE);
+    if (off & 4)
+        EnableWindow(h, FALSE);
+    else if (off)
+        EnableScrollBar(h, (UINT)kind, (UINT)off);
+    pump();
+    UpdateWindow(h);
+    put(own ? "own " : "");
+    put(vert ? "V" : "H");
+    P2(" at %d %d", x, thick);
+    P4("x%d %d %d off %d", len, page, pos, off);
+    P2(" does %d from %d:", while_held, n ? steps[0][0] : -1);
+    drag.kind = kind;
+    drag.step = 0;
+    RECT r;
+    bar_place(h, kind, &r);
+    if (n) {
+        POINT p[8], o = { 0, 0 };
+        ClientToScreen(h, &o);
+        for (int i = 0; i < n; i++) {
+            p[i].x = r.left + steps[i][vert];
+            p[i].y = r.top + steps[i][!vert];
+            if (i)
+                PostMessageA(h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(p[i].x - o.x, p[i].y - o.y));
+        }
+        PostMessageA(h, WM_LBUTTONUP, 0, MAKELPARAM(p[n - 1].x - o.x, p[n - 1].y - o.y));
+        drag.look = look_bar;
+        pressed_at(h, kind, vert, p[0], o);
+    } else
+        look_bar(h);
+    end_rec();
+    DestroyWindow(h);
+}
+
+static void all_looks(void)
+{
+    static const COLORREF ways[][2] = {     /* the highlight, the bar's colour */
+        { RGB(255, 255, 255), RGB(128, 128, 0) }, { RGB(255, 255, 255), RGB(192, 192, 192) },
+        { RGB(255, 255, 0), RGB(128, 128, 0) },   { RGB(255, 255, 0), RGB(192, 192, 192) },
+        { RGB(255, 255, 255), RGB(255, 255, 255) }, { RGB(255, 255, 0), RGB(255, 255, 0) },
+        { RGB(192, 192, 192), RGB(128, 128, 0) },   { 0, 0 },
+    };
+    static const int thick[] = { 13, 16, 17, 24 };
+    static const int held_at[] = { 5, 20, 75, 95 };
+    int index[PAINTS];
+    COLORREF was[PAINTS];
+    for (int i = 0; i < PAINTS; i++)
+        was[i] = GetSysColor(index[i] = paints[i].index);
+    for (int way = 0; way < (int)(sizeof ways / sizeof ways[0]); way++) {
+        set_paints(ways[way][0], ways[way][1]);
+        for (int own = 0; own < 2; own++)
+            for (int v = 0; v < 2; v++) {
+                for (int off = 0; off < (own ? 4 : 5); off++)
+                    for (int k = 0; k < (own || way ? 1 : 4); k++)
+                        looks(own, v, 70 + (off & 1), thick[k], 100, 0, 50, off, NULL, 0);
+                if (!own)
+                    looks(own, v, 70, 16, 100, 101, 0, 0, NULL, 0);
+                looks(own, v, 70, 16, 40, 0, 50, 0, NULL, 0);
+                for (int i = 0; i < 4; i++) {
+                    const int steps[][2] = { { held_at[i], 5 }, { held_at[i], 60 }, { held_at[i], 5 }, { held_at[i], 60 } };
+                    for (int k = 0; k < (own || way ? 1 : 4); k++)
+                        looks(own, v, 70 + (k & 1), thick[k], 100, 0, 50, 0, steps, 4);
+                    if (way)
+                        continue;
+                    for (while_held = MOVE_THUMB; while_held <= OTHER_RANGE; while_held++)
+                        looks(own, v, 71, 16, 100, 0, 50, 0, steps, 4);
+                    while_held = 0;
+                    if (i == 0 || i == 3) {
+                        looks(own, v, 70, 16, 100, 0, 50, i ? 1 : 2, steps, 4);
+                        for (int n = 20; n <= 36 && !own; n += 4) {
+                            const int small[][2] = { { i ? n - 2 : 2, 5 }, { 2, 60 } };
+                            looks(own, v, 70, 16, n, 0, 50, 0, small, 2);
+                        }
+                    }
+                }
+                const int drags[][2] = { { 48, 5 }, { 58, 5 }, { 38, 5 } };
+                looks(own, v, 70, 16, 100, 0, 50, 0, drags, 3);
+            }
+    }
+    SetSysColors(PAINTS, index, was);
+    pump();
+}
+
 static void look_list(HWND h) { P1(" top %d", SendMessageA(h, LB_GETTOPINDEX, 0, 0)); }
 static void look_wide(HWND h) { P1(" at %d", GetScrollPos(h, SB_HORZ)); }
 static void look_edit(HWND h) { P1(" top %d", SendMessageA(h, EM_GETFIRSTVISIBLELINE, 0, 0)); }
@@ -603,6 +849,9 @@ void test_scrolbar(void)
                 HOLD(own, v, 500, DISABLE, arrow);
         }
     group("holding an arrow or the track", 0x2C0BB774);
+
+    all_looks();
+    group("every pixel of a bar", 0xB0D464ED);
 
     /* last: destroying a window whose bar is dragged leaves Windows 98 unsound */
     for (int own = 0; own < 2; own++)
