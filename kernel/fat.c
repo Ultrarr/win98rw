@@ -754,24 +754,6 @@ int fat_wild(const u8 *pat)
     return 0;
 }
 
-static int fat_match(const u8 *pat, const u8 *name, u32 n)
-{
-    for (u32 i = 0; i < n; i++)
-        if (pat[i] != '?' && pat[i] != name[i])
-            return 0;
-    return 1;
-}
-
-/* DOS's rule for which entries a search with attribute attr returns */
-static int attr_ok(u8 a, u8 want)
-{
-    if (want == A_VOL)
-        return (a & A_VOL) != 0;
-    if (a & A_VOL)
-        return 0;
-    return !(a & ~want & (A_HID | A_SYS | A_DIR));
-}
-
 /* The next entry from *idx on that matches pat (11 bytes, '?' wild) and
  * the search attributes; *idx is then past it. E_NOMORE at the end. */
 int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struct dirent *e, struct dpos *pos)
@@ -820,7 +802,7 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
         /* the name is compared where it lies: most entries are not it */
         if (pat[0] != '?' && pat[0] != (d[0] == 0x05 ? 0xE5 : d[0]))
             continue;
-        if (!attr_ok(d[11], attr) || !fat_match(pat + 1, d + 1, 10))
+        if (!fat_attr_ok(d[11], attr) || !fat_match(pat + 1, d + 1, 10))
             continue;
         memcpy(e, d, 32);
         if (e->name[0] == 0x05)
@@ -1109,14 +1091,27 @@ int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
     return 0;
 }
 
+const u8 fat_any[12] = "???????????";
+
+/* the volume's label, blank if it has none */
+void fat_label(struct vol *v, u8 *label)
+{
+    struct dirent e;
+    struct dpos pos;
+    u32 idx = 0;
+    if (fat_dir_next(v, 0, &idx, fat_any, A_VOL, &e, &pos))
+        memset(label, ' ', 11);
+    else
+        memcpy(label, e.name, 11);
+}
+
 static int fat_dir_empty(struct vol *v, u32 clus)
 {
-    static const u8 any[12] = "???????????";
     u32 idx = 0;
     struct dirent e;
     struct dpos p;
     for (;;) {
-        int k = fat_dir_next(v, clus, &idx, any, A_HID | A_SYS | A_DIR, &e, &p);
+        int k = fat_dir_next(v, clus, &idx, fat_any, A_HID | A_SYS | A_DIR, &e, &p);
         if (k == E_NOMORE)
             return 1;
         if (k)
