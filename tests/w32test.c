@@ -1884,6 +1884,35 @@ static DWORD WINAPI call_thread(void *arg)
     return 0;
 }
 
+/* sets an event every 12 ms and computes in between; `soon` counts how often
+ * the thread that waits for it had run within 5 ms */
+static HANDLE busy_event;
+static volatile LONG answered, soon;
+static DWORD WINAPI signal_thread(void *arg)
+{
+    LARGE_INTEGER f, t, now;
+    (void)arg;
+    QueryPerformanceFrequency(&f);
+    DWORD ms = f.LowPart / 1000;
+    for (int i = 0; i < 10; i++) {
+        LONG had = answered;
+        int seen = 0;
+        QueryPerformanceCounter(&t);
+        SetEvent(busy_event);
+        do {
+            QueryPerformanceCounter(&now);
+            if (!seen && answered != had) {
+                seen = 1;
+                if (now.QuadPart - t.QuadPart < ms * 5)
+                    soon++;
+            }
+        } while (now.QuadPart - t.QuadPart < ms * 12);
+    }
+    stop = 1;
+    SetEvent(busy_event);
+    return 0;
+}
+
 /* Age of Empires: its setup sets an event in a loop until the thread that
  * waits for it has gone on, and the game decommits parts of a mapped file
  * and reads them again. */
@@ -1958,8 +1987,31 @@ static void turn_and_view_test(void)
     WaitForMultipleObjects(2, two, TRUE, INFINITE);
     CloseHandle(two[0]);
     CloseHandle(two[1]);
+
+    /* a thread that waits for a signal of a busy one of its priority runs
+     * at once, not when that one's quantum ends; the best of three rounds */
+    LONG most = 0;
+    busy_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    for (int round = 0; round < 3; round++) {
+        soon = stop = 0;
+        HANDLE from = CreateThread(NULL, 0, signal_thread, NULL, 0, NULL);
+        while (!stop) {
+            WaitForSingleObject(busy_event, INFINITE);
+            answered++;
+        }
+        WaitForSingleObject(from, INFINITE);
+        CloseHandle(from);
+        if (soon > most)
+            most = soon;
+    }
+    CloseHandle(busy_event);
     ((UINT (WINAPI *)(UINT))(void *)GetProcAddress(mm, "timeEndPeriod"))(1);
     FreeLibrary(mm);
+    say("W32TEST: ten signals of a busy thread, answered within 5 ms: ");
+    number(most);
+    say("\r\n");
+    if (most < 7)
+        fail(159, "a thread that waits for a busy one's signal runs late");
     say("W32TEST: ten sleeps of 10 ms next to two busy threads: ");
     number(best);
     say(" ms\r\n");

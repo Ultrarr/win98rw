@@ -15,20 +15,43 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <ole2.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 static int silent;
 
-static char msg[MAX_PATH * 2 + 400];
-
-/* msg, to the debugger and (without /s) in a message box */
-static void say(UINT icon)
+/* to the debugger and (without /s) in a message box */
+static void say(UINT icon, const char *fmt, ...)
 {
+    static char msg[MAX_PATH * 2 + 400];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(msg, sizeof msg, fmt, a);
+    va_end(a);
     OutputDebugStringA(msg);
     OutputDebugStringA("\n");
     if (!silent)
         MessageBoxA(NULL, msg, "RegSvr32", MB_OK | icon);
+}
+
+/* calls the entry point fn, with (on, cmd) for DllInstall: 0 or the exit
+ * code of its failure */
+static int call(HMODULE h, const char *dll, const char *fn, BOOL on, const WCHAR *cmd, int quiet)
+{
+    FARPROC f = GetProcAddress(h, fn);
+    if (!f) {
+        say(MB_ICONSTOP, "%s was loaded, but the %s entry point was not found.", dll, fn);
+        return 4;
+    }
+    HRESULT hr = cmd ? ((HRESULT(WINAPI *)(BOOL, LPCWSTR))(void *)f)(on, cmd) : ((HRESULT(WINAPI *)(void))(void *)f)();
+    if (FAILED(hr)) {
+        say(MB_ICONSTOP, "%s in %s failed (return code 0x%08lx).", fn, dll, (unsigned long)hr);
+        return 5;
+    }
+    if (!quiet)
+        say(MB_ICONINFORMATION, "%s in %s succeeded.", fn, dll);
+    return 0;
 }
 
 /* one DLL: 0 or the exit code of its failure */
@@ -36,48 +59,12 @@ static int one(const char *dll, int unreg, int install, int noreg, const WCHAR *
 {
     HMODULE h = LoadLibraryExA(dll, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!h) {
-        snprintf(msg, sizeof msg, "LoadLibrary(\"%s\") failed (error %ld).", dll, (long)GetLastError());
-        say(MB_ICONSTOP);
+        say(MB_ICONSTOP, "LoadLibrary(\"%s\") failed (error %ld).", dll, (long)GetLastError());
         return 3;
     }
-    int rc = 0;
-    if (!noreg) {
-        const char *fn = unreg ? "DllUnregisterServer" : "DllRegisterServer";
-        HRESULT(WINAPI * f)(void) = (HRESULT(WINAPI *)(void))(void *)GetProcAddress(h, fn);
-        if (!f) {
-            snprintf(msg, sizeof msg, "%s was loaded, but the %s entry point was not found.", dll, fn);
-            say(MB_ICONSTOP);
-            rc = 4;
-        } else {
-            HRESULT hr = f();
-            if (FAILED(hr)) {
-                snprintf(msg, sizeof msg, "%s in %s failed (return code 0x%08lx).", fn, dll, (unsigned long)hr);
-                say(MB_ICONSTOP);
-                rc = 5;
-            } else if (!install) {
-                snprintf(msg, sizeof msg, "%s in %s succeeded.", fn, dll);
-                say(MB_ICONINFORMATION);
-            }
-        }
-    }
-    if (!rc && install) {
-        HRESULT(WINAPI * f)(BOOL, LPCWSTR) = (HRESULT(WINAPI *)(BOOL, LPCWSTR))(void *)GetProcAddress(h, "DllInstall");
-        if (!f) {
-            snprintf(msg, sizeof msg, "%s was loaded, but the DllInstall entry point was not found.", dll);
-            say(MB_ICONSTOP);
-            rc = 4;
-        } else {
-            HRESULT hr = f(!unreg, cmd);
-            if (FAILED(hr)) {
-                snprintf(msg, sizeof msg, "DllInstall in %s failed (return code 0x%08lx).", dll, (unsigned long)hr);
-                say(MB_ICONSTOP);
-                rc = 5;
-            } else {
-                snprintf(msg, sizeof msg, "DllInstall in %s succeeded.", dll);
-                say(MB_ICONINFORMATION);
-            }
-        }
-    }
+    int rc = noreg ? 0 : call(h, dll, unreg ? "DllUnregisterServer" : "DllRegisterServer", 0, NULL, install);
+    if (!rc && install)
+        rc = call(h, dll, "DllInstall", !unreg, cmd, 0);
     FreeLibrary(h);
     return rc;
 }
@@ -123,8 +110,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         }
     }
     if (noreg && !install) {
-        snprintf(msg, sizeof msg, "/n needs /i.");
-        say(MB_ICONSTOP);
+        say(MB_ICONSTOP, "/n needs /i.");
         return 1;
     }
     HRESULT ole = OleInitialize(NULL);
@@ -139,10 +125,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     if (SUCCEEDED(ole))
         OleUninitialize();
     if (!ndll) {
-        snprintf(msg, sizeof msg, "Usage: regsvr32 [/u] [/s] [/n] [/i[:cmdline]] dllname\n"
+        say(MB_ICONINFORMATION, "Usage: regsvr32 [/u] [/s] [/n] [/i[:cmdline]] dllname\n"
                  "/u - unregister\n/s - silent, no message boxes\n/i - call DllInstall, with the command line\n"
                  "/n - do not call DllRegisterServer (with /i)");
-        say(MB_ICONINFORMATION);
         return 1;
     }
     return rc;

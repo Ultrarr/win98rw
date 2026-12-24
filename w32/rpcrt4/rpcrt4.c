@@ -24,6 +24,8 @@
 
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include "../lib/guidstr.h"
+
 /* ------------------------------------------------------------- UUIDs */
 
 static u32 seed[4];
@@ -106,12 +108,13 @@ EXPORT RPC_STATUS RPC_ENTRY UuidToStringA(const UUID *u, RPC_CSTR *out)
 {
     if (!out)
         return RPC_S_INVALID_ARG;
-    char *s = HeapAlloc(GetProcessHeap(), 0, 37);
+    char *s = HeapAlloc(GetProcessHeap(), 0, 39);
     if (!s)
         return RPC_S_OUT_OF_MEMORY;
-    const UUID *g = u ? u : &nil;
-    snprintf_(s, 37, "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", (unsigned long)g->Data1, g->Data2, g->Data3,
-              g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6], g->Data4[7]);
+    guid_str(u ? u : &nil, s);
+    for (int i = 0; i < 36; i++)                /* no braces, small letters */
+        s[i] = s[i + 1] >= 'A' ? s[i + 1] | 0x20 : s[i + 1];
+    s[36] = 0;
     *out = (RPC_CSTR)s;
     return RPC_S_OK;
 }
@@ -122,27 +125,7 @@ EXPORT RPC_STATUS RPC_ENTRY UuidFromStringA(RPC_CSTR str, UUID *u)
     const char *s = (const char *)str;
     if (!s || !*s)
         return UuidCreateNil(u);
-    if (strlen(s) != 36)
-        return RPC_S_INVALID_STRING_UUID;
-    u8 b[16];
-    int k = 0;
-    for (int i = 0; i < 36;) {
-        if (i == 8 || i == 13 || i == 18 || i == 23) {
-            if (s[i++] != '-')
-                return RPC_S_INVALID_STRING_UUID;
-            continue;
-        }
-        int h = hexval(s[i]), l = hexval(s[i + 1]);
-        if (h < 0 || l < 0)
-            return RPC_S_INVALID_STRING_UUID;
-        b[k++] = (u8)(h << 4 | l);
-        i += 2;
-    }
-    u->Data1 = (unsigned long)b[0] << 24 | (unsigned long)b[1] << 16 | (unsigned long)b[2] << 8 | b[3];
-    u->Data2 = (unsigned short)(b[4] << 8 | b[5]);
-    u->Data3 = (unsigned short)(b[6] << 8 | b[7]);
-    memcpy(u->Data4, b + 8, 8);
-    return RPC_S_OK;
+    return strlen(s) == 36 && guid_from(s, u) ? RPC_S_OK : RPC_S_INVALID_STRING_UUID;
 }
 
 EXPORT RPC_STATUS RPC_ENTRY RpcStringFreeA(RPC_CSTR *s)

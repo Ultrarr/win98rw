@@ -20,12 +20,6 @@
 #include "crt.h"
 
 typedef struct {
-    u32 code, flags;
-    void *rec, *addr;
-    u32 nparams;
-    u32 info[15];
-} xrecord;
-typedef struct {
     xrecord *rec;
     void *ctx;
 } xpointers;
@@ -40,17 +34,12 @@ struct eh3 {
     u32 level;
 };
 #define LEVEL_NONE 0xFFFFFFFFu
-#define UNWINDING 6             /* EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND */
 
-K32 void RaiseException(u32, u32, u32, const u32 *);
-K32 void RtlUnwind(void *, void *, void *, void *);
-K32 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-K32 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-
-/* call fn with EBP = ebp; fn returns in EAX (a filter or a __finally) */
-static int __attribute__((noinline)) call_ebp(void *fn, u32 ebp)
+/* fn is a filter, a __finally, a destructor action or a catch block; it
+ * returns in EAX */
+u32 __attribute__((noinline)) crt_call_ebp(void *fn, u32 ebp)
 {
-    int r;
+    u32 r;
     __asm__ volatile("pushl %%ebp\n\t"
                      "movl %2, %%ebp\n\t"
                      "call *%1\n\t"
@@ -81,7 +70,7 @@ static void local_unwind(struct eh3 *f, u32 stop)
         struct scope *s = &f->table[f->level];
         f->level = s->enclosing;
         if (!s->filter && s->handler)
-            call_ebp(s->handler, frame_ebp(f));
+            crt_call_ebp(s->handler, frame_ebp(f));
     }
 }
 
@@ -101,7 +90,7 @@ EXPORT int CDECL _except_handler3(xrecord *rec, struct eh3 *f, void *ctx, void *
         struct scope *s = &f->table[lv];
         if (!s->filter)
             continue;
-        int r = call_ebp(s->filter, frame_ebp(f));
+        int r = (int)crt_call_ebp(s->filter, frame_ebp(f));
         if (r < 0)
             return 0;           /* EXCEPTION_CONTINUE_EXECUTION */
         if (r > 0) {            /* EXCEPTION_EXECUTE_HANDLER */
@@ -121,7 +110,7 @@ EXPORT int CDECL _except_handler2(xrecord *rec, struct eh3 *f, void *ctx, void *
 }
 
 /* for the compiler's code that leaves a __try by return or goto */
-EXPORT void CDECL _local_unwind2(struct eh3 *f, int stop) { local_unwind(f, (u32)stop); }
+EXPORT void CDECL _local_unwind2(void *f, int stop) { local_unwind(f, (u32)stop); }
 EXPORT void CDECL _global_unwind2(struct eh3 *f) { RtlUnwind(f, NULL, NULL, NULL); }
 EXPORT int CDECL _abnormal_termination(void) { return 0; }
 
@@ -130,13 +119,9 @@ EXPORT int CDECL _XcptFilter(u32 code, xpointers *p) { return 0; }
 
 /* -------------------------------------------------------------- C++ */
 
-void *CDECL malloc(size_t n);
-void CDECL free(void *p);
-int CDECL _write(int fd, const void *b, unsigned n);
 void CDECL _exit(int code) __attribute__((noreturn));
 void CDECL abort(void) __attribute__((noreturn));
 
-int CDECL _callnewh(size_t n);
 /* operator new: the new handler gets its chance to free memory */
 void *CDECL crt_new(size_t n)
 {
@@ -152,7 +137,6 @@ void CDECL crt_delete(void *p) { free(p); }
 void __attribute__((thiscall)) crt_type_info_dtor(void *self) { }
 /* types from different modules are different objects with the same
  * decorated name (after the vftable and the cached name) */
-int CDECL strcmp(const char *, const char *);
 static int ti_same(const void *a, const void *b)
 {
     return a == b || !strcmp((const char *)a + 8, (const char *)b + 8);
@@ -348,11 +332,4 @@ EXPORT int CDECL wcsncmp(const u16 *a, const u16 *b, size_t n)
             break;
     }
     return 0;
-}
-
-/* single-byte code pages only: the multibyte calls are the byte calls */
-char *CDECL strstr(const char *h, const char *n);
-EXPORT unsigned char *CDECL _mbsstr(const unsigned char *h, const unsigned char *n)
-{
-    return (unsigned char *)strstr((const char *)h, (const char *)n);
 }

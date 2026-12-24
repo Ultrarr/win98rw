@@ -9,86 +9,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "crt.h"
 
-typedef u16 wc;
-typedef long time_t_;
 #define WEOF 0xFFFF
 #define WMAX 1024                       /* a path or argument, converted */
-
-K32 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-K32 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-
-/* the narrow calls these use */
-size_t CDECL wcslen(const wc *);
-wc *CDECL wcscpy(wc *, const wc *);
-int CDECL wcscmp(const wc *, const wc *);
-int CDECL wcsncmp(const wc *, const wc *, size_t);
-wc *CDECL wcschr(const wc *, wc);
-int CDECL iswctype(wc, wc);
-wc CDECL towlower(wc);
-wc CDECL towupper(wc);
-wc CDECL fgetwc(void *);
-wc CDECL fputwc(wc, void *);
-void *crt_iob(int);
-int crt_wvformat(wc *, size_t, const wc *, va_list);
-int crt_vscan(int (*)(void *), void (*)(void *, int), void *, int, const char *, va_list);
-wc CDECL ungetwc(wc, void *);
-int CDECL fputs(const char *, void *);
-int CDECL fflush(void *);
-double CDECL strtod(const char *, char **);
-long CDECL strtol(const char *, char **, int);
-s64 CDECL _atoi64(const char *);
-char *CDECL _itoa(int, char *, int);
-char *CDECL _ltoa(long, char *, int);
-char *CDECL _ultoa(unsigned long, char *, int);
-char *CDECL _i64toa(s64, char *, int);
-char *CDECL _ui64toa(u64, char *, int);
-int CDECL _access(const char *, int);
-int CDECL _chdir(const char *);
-int CDECL _chmod(const char *, int);
-int CDECL _creat(const char *, int);
-int CDECL _open(const char *, int, ...);
-int CDECL _sopen(const char *, int, int, ...);
-void *CDECL fopen(const char *, const char *);
-void *CDECL freopen(const char *, const char *, void *);
-void *CDECL _fsopen(const char *, const char *, int);
-void *CDECL _fdopen(int, const char *);
-void *CDECL _popen(const char *, const char *);
-char *CDECL _fullpath(char *, const char *, size_t);
-char *CDECL _getcwd(char *, int);
-char *CDECL _getdcwd(int, char *, int);
-int CDECL _mkdir(const char *);
-int CDECL _rmdir(const char *);
-char *CDECL _mktemp(char *);
-void CDECL perror(const char *);
-int CDECL _putenv(const char *);
-int CDECL remove(const char *);
-int CDECL rename(const char *, const char *);
-int CDECL _unlink(const char *);
-void CDECL _searchenv(const char *, const char *, char *);
-char *CDECL setlocale(int, const char *);
-void CDECL _makepath(char *, const char *, const char *, const char *, const char *);
-void CDECL _splitpath(const char *, char *, char *, char *, char *);
-int CDECL _stat(const char *, void *);
-int CDECL _stati64(const char *, void *);
-int CDECL _utime(const char *, void *);
-char *CDECL _strdate(char *);
-char *CDECL _strtime(char *);
-int CDECL crt_system(const char *);
-char *CDECL _tempnam(const char *, const char *);
-char *CDECL tmpnam(char *);
-char *CDECL asctime(const void *);
-char *CDECL ctime(const time_t_ *);
-size_t CDECL strftime(char *, size_t, const char *, const void *);
-long CDECL _findfirst(const char *, void *);
-int CDECL _findnext(long, void *);
-long CDECL _findfirsti64(const char *, void *);
-int CDECL _findnexti64(long, void *);
-long CDECL _spawnve(int, const char *, const char *const *, const char *const *);
-long CDECL _spawnvpe(int, const char *, const char *const *, const char *const *);
-int CDECL __getmainargs(int *, char ***, char ***, int, void *);
-extern char **_environ;
-extern char *_acmdln, *_pgmptr;
-extern int __argc;
 
 /* ------------------------------------------------------- conversion */
 
@@ -260,14 +182,6 @@ EXPORT wc *CDECL wcstok(wc *s, const wc *delim)
 }
 
 /* character classes beyond crt.c's */
-#define C_UP 0x1
-#define C_LO 0x2
-#define C_DG 0x4
-#define C_SP 0x8
-#define C_PU 0x10
-#define C_CT 0x20
-#define C_BL 0x40
-#define C_AL 0x100
 EXPORT int CDECL is_wctype(wc c, wc m) { return iswctype(c, m); }
 EXPORT int CDECL iswascii(wc c) { return c < 0x80; }
 EXPORT int CDECL iswcntrl(wc c) { return iswctype(c, C_CT); }
@@ -286,30 +200,9 @@ EXPORT void CDECL _swab(const char *s, char *d, int n)
 
 /* ------------------------------------------------- number conversion */
 
-/* the digits, signs and exponent of a number in s, narrow */
-static int numpart(const wc *s, char *b, int n)
-{
-    int k = 0;
-    while (s[k] && s[k] < 0x80 && k < n - 1) {
-        b[k] = (char)s[k];
-        k++;
-    }
-    b[k] = 0;
-    return k;
-}
-
-EXPORT double CDECL wcstod(const wc *s, wc **end)
-{
-    char b[128], *e;
-    numpart(s, b, sizeof b);
-    double v = strtod(b, &e);
-    if (end)
-        *end = (wc *)s + (e - b);
-    return v;
-}
-EXPORT long CDECL _wtol(const wc *s) { char b[64]; numpart(s, b, sizeof b); return strtol(b, NULL, 10); }
+EXPORT long CDECL _wtol(const wc *s) { char b[64]; crt_narrow_num(s, b, sizeof b); return strtol(b, NULL, 10); }
 EXPORT int CDECL _wtoi(const wc *s) { return (int)_wtol(s); }
-EXPORT s64 CDECL _wtoi64(const wc *s) { char b[64]; numpart(s, b, sizeof b); return _atoi64(b); }
+EXPORT s64 CDECL _wtoi64(const wc *s) { char b[64]; crt_narrow_num(s, b, sizeof b); return _atoi64(b); }
 
 static wc *widen_num(const char *b, wc *d)
 {
@@ -334,7 +227,7 @@ EXPORT int CDECL _vsnwprintf(wc *out, size_t n, const wc *f, va_list ap)
 }
 
 /* formats into a buffer that grows, then writes it converted */
-EXPORT int CDECL vfwprintf(void *f, const wc *fmt, va_list ap)
+EXPORT int CDECL vfwprintf(FILE *f, const wc *fmt, va_list ap)
 {
     wc small[512], *b = small;
     size_t n = 512;
@@ -361,22 +254,14 @@ EXPORT int CDECL vfwprintf(void *f, const wc *fmt, va_list ap)
             return -1;
     }
 }
-EXPORT int CDECL fwprintf(void *f, const wc *fmt, ...)
+EXPORT int CDECL fwprintf(FILE *f, const wc *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vfwprintf(f, fmt, ap);
-    va_end(ap);
-    return r;
+    VA_CALL(fmt, vfwprintf(f, fmt, ap));
 }
-EXPORT int CDECL vwprintf(const wc *fmt, va_list ap) { return vfwprintf(crt_iob(1), fmt, ap); }
+EXPORT int CDECL vwprintf(const wc *fmt, va_list ap) { return vfwprintf(&_iob[1], fmt, ap); }
 EXPORT int CDECL wprintf(const wc *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vfwprintf(crt_iob(1), fmt, ap);
-    va_end(ap);
-    return r;
+    VA_CALL(fmt, vfwprintf(&_iob[1], fmt, ap));
 }
 
 static int wsget(void *ctx) { const wc **p = ctx; return **p ? *(*p)++ : -1; }
@@ -396,38 +281,26 @@ static int wscan(int (*get)(void *), void (*unget)(void *, int), void *ctx, cons
 }
 EXPORT int CDECL swscanf(const wc *s, const wc *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int r = wscan(wsget, wsunget, &s, fmt, ap);
-    va_end(ap);
-    return r;
+    VA_CALL(fmt, wscan(wsget, wsunget, &s, fmt, ap));
 }
-EXPORT int CDECL fwscanf(void *f, const wc *fmt, ...)
+EXPORT int CDECL fwscanf(FILE *f, const wc *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int r = wscan(wfget, wfunget, f, fmt, ap);
-    va_end(ap);
-    return r;
+    VA_CALL(fmt, wscan(wfget, wfunget, f, fmt, ap));
 }
 EXPORT int CDECL wscanf(const wc *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int r = wscan(wfget, wfunget, crt_iob(0), fmt, ap);
-    va_end(ap);
-    return r;
+    VA_CALL(fmt, wscan(wfget, wfunget, &_iob[0], fmt, ap));
 }
 
 /* ------------------------------------------------------ wide streams */
 
-EXPORT wc CDECL putwc(wc c, void *f) { return fputwc(c, f); }
-EXPORT wc CDECL putwchar(wc c) { return fputwc(c, crt_iob(1)); }
-EXPORT wc CDECL _fputwchar(wc c) { return fputwc(c, crt_iob(1)); }
-EXPORT wc CDECL getwchar(void) { return fgetwc(crt_iob(0)); }
-EXPORT wc CDECL _fgetwchar(void) { return fgetwc(crt_iob(0)); }
+EXPORT wc CDECL putwc(wc c, FILE *f) { return fputwc(c, f); }
+EXPORT wc CDECL putwchar(wc c) { return fputwc(c, &_iob[1]); }
+EXPORT wc CDECL _fputwchar(wc c) { return fputwc(c, &_iob[1]); }
+EXPORT wc CDECL getwchar(void) { return fgetwc(&_iob[0]); }
+EXPORT wc CDECL _fgetwchar(void) { return fgetwc(&_iob[0]); }
 
-EXPORT wc *CDECL fgetws(wc *b, int n, void *f)
+EXPORT wc *CDECL fgetws(wc *b, int n, FILE *f)
 {
     int k = 0;
     while (k < n - 1) {
@@ -443,7 +316,7 @@ EXPORT wc *CDECL fgetws(wc *b, int n, void *f)
     b[k] = 0;
     return b;
 }
-EXPORT int CDECL fputws(const wc *s, void *f)
+EXPORT int CDECL fputws(const wc *s, FILE *f)
 {
     for (; *s; s++)
         if (fputwc(*s, f) == WEOF)
@@ -454,7 +327,7 @@ EXPORT wc *CDECL _getws(wc *b)
 {
     int k = 0;
     wc c;
-    while ((c = fgetwc(crt_iob(0))) != WEOF && c != '\n')
+    while ((c = fgetwc(&_iob[0])) != WEOF && c != '\n')
         b[k++] = c;
     if (c == WEOF && !k)
         return NULL;
@@ -463,7 +336,7 @@ EXPORT wc *CDECL _getws(wc *b)
 }
 EXPORT int CDECL _putws(const wc *s)
 {
-    if (fputws(s, crt_iob(1)) || fputwc('\n', crt_iob(1)) == WEOF)
+    if (fputws(s, &_iob[1]) || fputwc('\n', &_iob[1]) == WEOF)
         return -1;
     return 0;
 }
@@ -482,9 +355,9 @@ EXPORT int CDECL _wrmdir(const wc *p) { N1(p); return _rmdir(a1); }
 EXPORT int CDECL _wremove(const wc *p) { N1(p); return remove(a1); }
 EXPORT int CDECL _wunlink(const wc *p) { N1(p); return _unlink(a1); }
 EXPORT int CDECL _wrename(const wc *a, const wc *b) { N1(a); N2(b); return rename(a1, a2); }
-EXPORT int CDECL _wstat(const wc *p, void *st) { N1(p); return _stat(a1, st); }
-EXPORT int CDECL _wstati64(const wc *p, void *st) { N1(p); return _stati64(a1, st); }
-EXPORT int CDECL _wutime(const wc *p, void *t) { N1(p); return _utime(a1, t); }
+EXPORT int CDECL _wstat(const wc *p, struct stat_ *st) { N1(p); return _stat(a1, st); }
+EXPORT int CDECL _wstati64(const wc *p, struct stati64_ *st) { N1(p); return _stati64(a1, st); }
+EXPORT int CDECL _wutime(const wc *p, struct utimbuf_ *t) { N1(p); return _utime(a1, t); }
 EXPORT int CDECL _wsystem(const wc *c) { N1(c); return crt_system(a1); }
 EXPORT void CDECL _wperror(const wc *s) { N1(s); perror(a1); }
 
@@ -507,11 +380,11 @@ EXPORT int CDECL _wsopen(const wc *p, int of, int sh, ...)
     return _sopen(a1, of, sh, pm);
 }
 
-EXPORT void *CDECL _wfopen(const wc *p, const wc *m) { N1(p); N2(m); return fopen(a1, a2); }
-EXPORT void *CDECL _wfreopen(const wc *p, const wc *m, void *f) { N1(p); N2(m); return freopen(a1, a2, f); }
-EXPORT void *CDECL _wfsopen(const wc *p, const wc *m, int sh) { N1(p); N2(m); return _fsopen(a1, a2, sh); }
-EXPORT void *CDECL _wfdopen(int fd, const wc *m) { N2(m); return _fdopen(fd, a2); }
-EXPORT void *CDECL _wpopen(const wc *c, const wc *m) { N1(c); N2(m); return _popen(a1, a2); }
+EXPORT FILE *CDECL _wfopen(const wc *p, const wc *m) { N1(p); N2(m); return fopen(a1, a2); }
+EXPORT FILE *CDECL _wfreopen(const wc *p, const wc *m, FILE *f) { N1(p); N2(m); return freopen(a1, a2, f); }
+EXPORT FILE *CDECL _wfsopen(const wc *p, const wc *m, int sh) { N1(p); N2(m); return _fsopen(a1, a2, sh); }
+EXPORT FILE *CDECL _wfdopen(int fd, const wc *m) { N2(m); return _fdopen(fd, a2); }
+EXPORT FILE *CDECL _wpopen(const wc *c, const wc *m) { N1(c); N2(m); return _popen(a1, a2); }
 
 /* the calls that return a path: in the caller's buffer or a new one */
 static wc *back(const char *r, wc *b, size_t n)
@@ -588,23 +461,21 @@ EXPORT void CDECL _wsplitpath(const wc *p, wc *d, wc *dir, wc *f, wc *e)
 }
 
 /* finding files: the narrow record, its name widened */
-struct fd32 { u32 attrib; time_t_ create, access, write; u32 size; char name[260]; };
 struct wfd32 { u32 attrib; time_t_ create, access, write; u32 size; wc name[260]; };
-struct fd64 { u32 attrib; time_t_ create, access, write, pad; s64 size; char name[260]; };
 struct wfd64 { u32 attrib; time_t_ create, access, write, pad; s64 size; wc name[260]; };
-static void wfd(const struct fd32 *n, struct wfd32 *w)
+static void wfd(const struct finddata *n, struct wfd32 *w)
 {
     memcpy(w, n, 20);
     wi(n->name, w->name, 260);
 }
-static void wfdi(const struct fd64 *n, struct wfd64 *w)
+static void wfdi(const struct finddatai64 *n, struct wfd64 *w)
 {
     memcpy(w, n, 28);
     wi(n->name, w->name, 260);
 }
 EXPORT long CDECL _wfindfirst(const wc *s, struct wfd32 *w)
 {
-    struct fd32 n;
+    struct finddata n;
     N1(s);
     long h = _findfirst(a1, &n);
     if (h != -1)
@@ -613,7 +484,7 @@ EXPORT long CDECL _wfindfirst(const wc *s, struct wfd32 *w)
 }
 EXPORT int CDECL _wfindnext(long h, struct wfd32 *w)
 {
-    struct fd32 n;
+    struct finddata n;
     int r = _findnext(h, &n);
     if (!r)
         wfd(&n, w);
@@ -621,7 +492,7 @@ EXPORT int CDECL _wfindnext(long h, struct wfd32 *w)
 }
 EXPORT long CDECL _wfindfirsti64(const wc *s, struct wfd64 *w)
 {
-    struct fd64 n;
+    struct finddatai64 n;
     N1(s);
     long h = _findfirsti64(a1, &n);
     if (h != -1)
@@ -630,7 +501,7 @@ EXPORT long CDECL _wfindfirsti64(const wc *s, struct wfd64 *w)
 }
 EXPORT int CDECL _wfindnexti64(long h, struct wfd64 *w)
 {
-    struct fd64 n;
+    struct finddatai64 n;
     int r = _findnexti64(h, &n);
     if (!r)
         wfdi(&n, w);
@@ -641,7 +512,7 @@ EXPORT int CDECL _wfindnexti64(long h, struct wfd64 *w)
 
 EXPORT wc *CDECL _wstrdate(wc *b) { char r[16]; return wi(_strdate(r), b, 9); }
 EXPORT wc *CDECL _wstrtime(wc *b) { char r[16]; return wi(_strtime(r), b, 9); }
-EXPORT wc *CDECL _wasctime(const void *t)
+EXPORT wc *CDECL _wasctime(const struct tm_ *t)
 {
     static wc b[32];
     char *r = asctime(t);
@@ -653,7 +524,7 @@ EXPORT wc *CDECL _wctime(const time_t_ *t)
     char *r = ctime(t);
     return r ? wi(r, b, 32) : NULL;
 }
-EXPORT size_t CDECL wcsftime(wc *s, size_t max, const wc *f, const void *t)
+EXPORT size_t CDECL wcsftime(wc *s, size_t max, const wc *f, const struct tm_ *t)
 {
     char nf[WMAX], r[WMAX];
     na(f, nf, WMAX);
@@ -675,7 +546,6 @@ EXPORT wc *CDECL _wsetlocale(int cat, const wc *l)
 }
 
 /* __crtGetLocaleInfoW(lcid, type, buffer, size): the ANSI answer widened */
-K32 int GetLocaleInfoA(u32, u32, char *, int);
 EXPORT int CDECL __crtGetLocaleInfoW(u32 lcid, u32 type, wc *b, int n)
 {
     char r[256];
@@ -756,8 +626,7 @@ EXPORT int CDECL _wputenv(const wc *s)
     return r;
 }
 
-typedef struct { int newmode; } startupinfo_t;
-EXPORT int CDECL __wgetmainargs(int *argc, wc ***argv, wc ***envp, int glob, startupinfo_t *si)
+EXPORT int CDECL __wgetmainargs(int *argc, wc ***argv, wc ***envp, int glob, void *si)
 {
     int ac;
     char **av, **ev;
@@ -820,44 +689,7 @@ static long wspawn(int mode, const wc *name, const wc *const *av, const wc *cons
     return r;
 }
 
-/* the list forms gather their arguments (the environment after NULL) */
-#define WLIST(last, envp)                                                   \
-    const wc *v[64];                                                        \
-    int k = 0;                                                              \
-    va_list ap;                                                             \
-    va_start(ap, last);                                                     \
-    for (const wc *x = a0; x && k < 63; x = va_arg(ap, const wc *))         \
-        v[k++] = x;                                                         \
-    v[k] = NULL;                                                            \
-    const wc *const *envp = NULL;                                           \
-    (void)envp;
-#define WENV(envp) envp = va_arg(ap, const wc *const *);
-
-EXPORT long CDECL _wspawnv(int m, const wc *n, const wc *const *av) { return wspawn(m, n, av, NULL, 0); }
-EXPORT long CDECL _wspawnve(int m, const wc *n, const wc *const *av, const wc *const *e) { return wspawn(m, n, av, e, 0); }
-EXPORT long CDECL _wspawnvp(int m, const wc *n, const wc *const *av) { return wspawn(m, n, av, NULL, 1); }
-EXPORT long CDECL _wspawnvpe(int m, const wc *n, const wc *const *av, const wc *const *e) { return wspawn(m, n, av, e, 1); }
-EXPORT long CDECL _wexecv(const wc *n, const wc *const *av) { return wspawn(2, n, av, NULL, 0); }
-EXPORT long CDECL _wexecve(const wc *n, const wc *const *av, const wc *const *e) { return wspawn(2, n, av, e, 0); }
-EXPORT long CDECL _wexecvp(const wc *n, const wc *const *av) { return wspawn(2, n, av, NULL, 1); }
-EXPORT long CDECL _wexecvpe(const wc *n, const wc *const *av, const wc *const *e) { return wspawn(2, n, av, e, 1); }
-
-EXPORT long CDECL _wspawnl(int m, const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) va_end(ap); return wspawn(m, n, v, NULL, 0); }
-EXPORT long CDECL _wspawnlp(int m, const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) va_end(ap); return wspawn(m, n, v, NULL, 1); }
-EXPORT long CDECL _wspawnle(int m, const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) WENV(e) va_end(ap); return wspawn(m, n, v, e, 0); }
-EXPORT long CDECL _wspawnlpe(int m, const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) WENV(e) va_end(ap); return wspawn(m, n, v, e, 1); }
-EXPORT long CDECL _wexecl(const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) va_end(ap); return wspawn(2, n, v, NULL, 0); }
-EXPORT long CDECL _wexeclp(const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) va_end(ap); return wspawn(2, n, v, NULL, 1); }
-EXPORT long CDECL _wexecle(const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) WENV(e) va_end(ap); return wspawn(2, n, v, e, 0); }
-EXPORT long CDECL _wexeclpe(const wc *n, const wc *a0, ...)
-{ WLIST(a0, e) WENV(e) va_end(ap); return wspawn(2, n, v, e, 1); }
+SPAWN_CALLS(wc, wspawn, _wspawn, _wexec)
 
 /* ------------------------------------------------------------ heap */
 

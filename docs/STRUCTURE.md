@@ -64,7 +64,10 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    mutex, a semaphore, a thread or process) sleeps in the kernel; the
    thread that runs next is the ready one of the highest priority, and a
    higher-priority thread whose wait ends gets the CPU at the next timer
-   tick. `timeBeginPeriod` and the multimedia timers make the timer tick
+   tick. When a program's call ends the wait of another thread (vendor API 319h with ECX bit 0, `k32_signal`), that one runs as soon as the call
+   is over, if its priority is higher, or equal and it has had [less than its part](BENCH.md#answering-a-busy-program) (`ct_early`).
+   The interrupted thread then goes on with the rest of its quantum.
+   KERNEL32 wakes only the threads whose wait the signal ends, by priority and then in the order in which they began to wait (`obj_signal`). `timeBeginPeriod` and the multimedia timers make the timer tick
    faster, as on Windows 98 (vendor API 31Fh).
 5. Disks: the kernel drives IDE disks itself, with its own cache and FAT
    file system. DOS programs in every VM reach those drives through

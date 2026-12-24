@@ -41,8 +41,6 @@ static void io_sync(int fd)
 #define O_TEXT 0x4000
 #define O_BINARY 0x8000
 
-extern int _fmode;
-
 static int fd_new(HANDLE h, int flags)
 {
     for (int i = 0; i < MAX_FD; i++)
@@ -55,8 +53,7 @@ static int fd_new(HANDLE h, int flags)
             io_sync(i);
             return i;
         }
-    crt_errno = EMFILE;
-    return -1;
+    return crt_err(EMFILE);
 }
 
 static int fd_ok(int fd)
@@ -78,10 +75,8 @@ EXPORT int CDECL _open(const char *name, int of, ...)
     else if (of & O_TRUNC) disp = 5;                                        /* TRUNCATE_EXISTING */
     else disp = 3;                                                          /* OPEN_EXISTING */
     HANDLE h = CreateFileA(name, access, 3, NULL, disp, 0x80, NULL);
-    if (h == (HANDLE)-1) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (h == (HANDLE)-1)
+        return crt_win_err();
     int text = (of & O_TEXT) || (!(of & O_BINARY) && !(_fmode & O_BINARY));
     int fd = fd_new(h, (text ? FD_TEXT : 0) | ((of & O_APPEND) ? FD_APPEND : 0));
     if (fd < 0)
@@ -106,10 +101,8 @@ EXPORT int CDECL _close(int fd)
 static int raw_read(int fd, void *buf, u32 n)
 {
     u32 got;
-    if (!ReadFile(fds[fd].h, buf, n, &got, NULL)) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (!ReadFile(fds[fd].h, buf, n, &got, NULL))
+        return crt_win_err();
     return (int)got;
 }
 
@@ -153,14 +146,10 @@ static int raw_write(int fd, const void *buf, u32 n)
     u32 put;
     if (fds[fd].flags & FD_APPEND)
         SetFilePointer(fds[fd].h, 0, NULL, 2);
-    if (!WriteFile(fds[fd].h, buf, n, &put, NULL)) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
-    if (put < n) {
-        crt_errno = ENOSPC;
-        return -1;
-    }
+    if (!WriteFile(fds[fd].h, buf, n, &put, NULL))
+        return crt_win_err();
+    if (put < n)
+        return crt_err(ENOSPC);
     return (int)put;
 }
 
@@ -193,10 +182,8 @@ EXPORT long CDECL _lseek(int fd, long off, int how)
     if (!fd_ok(fd))
         return -1;
     u32 r = SetFilePointer(fds[fd].h, off, NULL, (u32)how);
-    if (r == 0xFFFFFFFFu) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (r == 0xFFFFFFFFu)
+        return crt_win_err();
     return (long)r;
 }
 
@@ -214,23 +201,12 @@ EXPORT int CDECL _setmode(int fd, int mode)
 }
 EXPORT long CDECL _filelength(int fd) { return fd_ok(fd) ? (long)GetFileSize(fds[fd].h, NULL) : -1; }
 EXPORT int CDECL _eof(int fd) { long c = _tell(fd); return c >= 0 && c >= _filelength(fd); }
-K32 int FlushFileBuffers(HANDLE);
-K32 int DuplicateHandle(HANDLE, HANDLE, HANDLE, HANDLE *, u32, int, u32);
-K32 HANDLE GetCurrentProcess(void);
-K32 int LockFile(HANDLE, u32, u32, u32, u32);
-K32 int UnlockFile(HANDLE, u32, u32, u32, u32);
-K32 int CreatePipe(HANDLE *, HANDLE *, void *, u32);
-K32 int SetFileTime(HANDLE, const u32 *, const u32 *, const u32 *);
-K32 int GetFileTime(HANDLE, u32 *, u32 *, u32 *);
-K32 int SetStdHandle(u32, HANDLE);
 EXPORT int CDECL _commit(int fd)
 {
     if (!fd_ok(fd))
         return -1;
-    if (!(fds[fd].flags & FD_DEV) && !FlushFileBuffers(fds[fd].h)) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (!(fds[fd].flags & FD_DEV) && !FlushFileBuffers(fds[fd].h))
+        return crt_win_err();
     return 0;
 }
 /* the file pointer stays where it was */
@@ -276,10 +252,8 @@ EXPORT int CDECL _dup2(int fd, int to)
 {
     if (!fd_ok(fd))
         return -1;
-    if (to < 0 || to >= MAX_FD) {
-        crt_errno = EBADF;
-        return -1;
-    }
+    if (to < 0 || to >= MAX_FD)
+        return crt_err(EBADF);
     if (fd == to)
         return 0;
     HANDLE h = dup_handle(fds[fd].h);
@@ -304,15 +278,12 @@ EXPORT int CDECL _locking(int fd, int mode, long n)
     if (!fd_ok(fd))
         return -1;
     long at = _tell(fd);
-    if (at < 0 || n < 0) {
-        crt_errno = EINVAL;
-        return -1;
-    }
+    if (at < 0 || n < 0)
+        return crt_err(EINVAL);
     if (mode == 0) {
         if (UnlockFile(fds[fd].h, (u32)at, 0, (u32)n, 0))
             return 0;
-        crt_errno = EACCES;
-        return -1;
+        return crt_err(EACCES);
     }
     for (int tries = (mode == 1 || mode == 3) ? 10 : 1; tries > 0; tries--) {
         if (LockFile(fds[fd].h, (u32)at, 0, (u32)n, 0))
@@ -330,10 +301,8 @@ EXPORT s64 CDECL _lseeki64(int fd, s64 off, int how)
         return -1;
     long hi = (long)(off >> 32);
     u32 lo = SetFilePointer(fds[fd].h, (long)(u32)off, &hi, (u32)how);
-    if (lo == 0xFFFFFFFFu && GetLastError()) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (lo == 0xFFFFFFFFu && GetLastError())
+        return crt_win_err();
     return (s64)((u64)(u32)hi << 32 | lo);
 }
 EXPORT s64 CDECL _telli64(int fd) { return _lseeki64(fd, 0, 1); }
@@ -351,10 +320,8 @@ EXPORT int CDECL _pipe(int *pfd, unsigned size, int mode)
 {
     HANDLE r, w;
     u32 sa[3] = { 12, 0, (mode & 0x80) ? 0 : 1 };   /* _O_NOINHERIT */
-    if (!CreatePipe(&r, &w, sa, size)) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (!CreatePipe(&r, &w, sa, size))
+        return crt_win_err();
     int fl = (mode & O_BINARY) ? 0 : (mode & O_TEXT) ? FD_TEXT : (_fmode & O_BINARY) ? 0 : FD_TEXT;
     pfd[0] = fd_new(r, fl);
     pfd[1] = pfd[0] < 0 ? -1 : fd_new(w, fl);
@@ -368,22 +335,13 @@ EXPORT int CDECL _pipe(int *pfd, unsigned size, int mode)
     return 0;
 }
 
-/* FILETIME (100 ns since 1601) and seconds since 1970 (local time, as
- * the system clock keeps it) */
+/* seconds since 1970 (local time, as the system clock keeps it) as a FILETIME */
 static void time_ft(long t, u32 *ft)
 {
     u64 v = ((u64)(u32)t + 11644473600ull) * 10000000u;
     ft[0] = (u32)v;
     ft[1] = (u32)(v >> 32);
 }
-static long ft_secs(const u32 *ft)
-{
-    u64 v = ((u64)ft[1] << 32) | ft[0];
-    return v ? (long)(v / 10000000u - 11644473600ull) : 0;
-}
-
-struct utimbuf_ { long actime, modtime; };
-long CDECL time(long *);
 EXPORT int CDECL _futime(int fd, struct utimbuf_ *t)
 {
     u32 a[2], m[2];
@@ -392,44 +350,20 @@ EXPORT int CDECL _futime(int fd, struct utimbuf_ *t)
     long now = time(NULL);
     time_ft(t ? t->actime : now, a);
     time_ft(t ? t->modtime : now, m);
-    if (!SetFileTime(fds[fd].h, NULL, a, m)) {
-        crt_seterr_win(GetLastError());
-        return -1;
-    }
+    if (!SetFileTime(fds[fd].h, NULL, a, m))
+        return crt_win_err();
     return 0;
 }
 
-struct stat_ {
-    u32 dev;
-    u16 ino, mode;
-    short nlink, uid, gid, pad;
-    u32 rdev;
-    long size;
-    long atime, mtime, ctime;
-};
-struct stati64_ {
-    u32 dev;
-    u16 ino, mode;
-    short nlink, uid, gid, pad;
-    u32 rdev, pad2;
-    s64 size;
-    long atime, mtime, ctime, pad3;
-};
-
-static int fstat_common(int fd, struct stati64_ *st)
+EXPORT int CDECL _fstati64(int fd, struct stati64_ *st)
 {
     if (!fd_ok(fd))
         return -1;
     memset(st, 0, sizeof *st);
     st->nlink = 1;
     u32 type = GetFileType(fds[fd].h);
-    if (type == 2) {                            /* a device */
-        st->mode = 0020000 | 0666;
-        st->dev = st->rdev = (u32)fd;
-        return 0;
-    }
-    if (type == 3) {                            /* a pipe */
-        st->mode = 0010000 | 0666;
+    if (type == 2 || type == 3) {               /* a device, a pipe */
+        st->mode = (type == 2 ? 0020000 : 0010000) | 0666;
         st->dev = st->rdev = (u32)fd;
         return 0;
     }
@@ -438,31 +372,19 @@ static int fstat_common(int fd, struct stati64_ *st)
     u32 lo = GetFileSize(fds[fd].h, &hi);
     st->size = (s64)((u64)hi << 32 | lo);
     if (GetFileTime(fds[fd].h, c, a, m)) {
-        st->mtime = ft_secs(m);
-        st->atime = a[0] | a[1] ? ft_secs(a) : st->mtime;
-        st->ctime = c[0] | c[1] ? ft_secs(c) : st->mtime;
+        st->mtime = crt_ft_secs(m, 0);
+        st->atime = crt_ft_secs(a, st->mtime);
+        st->ctime = crt_ft_secs(c, st->mtime);
     }
     return 0;
 }
 
-EXPORT int CDECL _fstati64(int fd, struct stati64_ *st) { return fstat_common(fd, st); }
-EXPORT int CDECL _fstat(int fd, struct stat_ *st)
-{
-    struct stati64_ t;
-    if (fstat_common(fd, &t))
-        return -1;
-    memset(st, 0, sizeof *st);
-    st->dev = t.dev; st->rdev = t.rdev; st->mode = t.mode; st->nlink = t.nlink;
-    st->size = (long)t.size;
-    st->atime = t.atime; st->mtime = t.mtime; st->ctime = t.ctime;
-    return 0;
-}
 EXPORT HANDLE CDECL _get_osfhandle(int fd) { return fd_ok(fd) ? fds[fd].h : (HANDLE)-1; }
 EXPORT int CDECL _open_osfhandle(HANDLE h, int fl) { return fd_new(h, (fl & O_TEXT) ? FD_TEXT : 0); }
 
-static int win_ok(int ok) { if (!ok) { crt_seterr_win(GetLastError()); return -1; } return 0; }
-EXPORT int CDECL _unlink(const char *n) { return win_ok(DeleteFileA(n)); }
+static int win_ok(int ok) { return ok ? 0 : crt_win_err(); }
 EXPORT int CDECL remove(const char *n) { return win_ok(DeleteFileA(n)); }
+EXPORT int CDECL _unlink(const char *n) { return remove(n); }
 EXPORT int CDECL rename(const char *a, const char *b) { return win_ok(MoveFileA(a, b)); }
 EXPORT int CDECL _mkdir(const char *n) { return win_ok(CreateDirectoryA(n, NULL)); }
 EXPORT int CDECL _rmdir(const char *n) { return win_ok(RemoveDirectoryA(n)); }
@@ -487,17 +409,6 @@ EXPORT char *CDECL _fullpath(char *b, const char *n, size_t l)
 
 /* ------------------------------------------------------------ FILE */
 
-typedef struct {
-    char *ptr;
-    int cnt;
-    char *base;
-    int flag;
-    int file;
-    int charbuf;
-    int bufsiz;
-    char *tmpfname;
-} FILE;
-
 #define F_READ 0x1
 #define F_WRITE 0x2
 #define F_NBF 0x4
@@ -506,6 +417,7 @@ typedef struct {
 #define F_ERR 0x20
 #define F_STRG 0x40
 #define F_RW 0x80
+#define F_OPEN (F_READ | F_WRITE | F_RW)
 #define F_LBF 0x100     /* ours: line buffered (a console) */
 #define F_WRITING 0x200 /* ours: buffer holds output */
 #define BUFSZ 4096
@@ -565,7 +477,7 @@ EXPORT int CDECL fflush(FILE *f)
 void crt_flush_all(void)
 {
     for (int i = 0; i < NSTREAMS; i++)
-        if (_iob[i].flag & (F_READ | F_WRITE | F_RW))
+        if (_iob[i].flag & F_OPEN)
             flushbuf(&_iob[i]);
 }
 
@@ -607,7 +519,7 @@ static int parse_mode(const char *m, int *of)
 static FILE *stream_new(void)
 {
     for (int i = 3; i < NSTREAMS; i++)
-        if (!(_iob[i].flag & (F_READ | F_WRITE | F_RW))) {
+        if (!(_iob[i].flag & F_OPEN)) {
             memset(&_iob[i], 0, sizeof _iob[i]);
             return &_iob[i];
         }
@@ -622,9 +534,7 @@ EXPORT FILE *CDECL fopen(const char *name, const char *mode)
     if (fl < 0)
         return NULL;
     FILE *f = stream_new();
-    if (!f)
-        return NULL;
-    int fd = _open(name, of);
+    int fd = f ? _open(name, of) : -1;
     if (fd < 0)
         return NULL;
     f->file = fd;
@@ -822,9 +732,6 @@ EXPORT int CDECL ungetc(int c, FILE *f)
     return (u8)c;
 }
 
-K32 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-K32 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-
 /* Wide characters on a byte stream: one byte of the ANSI code page each
  * (single-byte code pages only, as in _ismbblead). */
 EXPORT u16 CDECL fgetwc(FILE *f)
@@ -864,27 +771,52 @@ static int write_out(FILE *f, const char *b, size_t n)
     return 0;
 }
 
+/* n characters by way of the stream's buffer: how many it took. fputc
+ * opens the buffer, sends it when it is full, and does all the work for
+ * a string or a line buffered stream; what fits in between is copied */
+static size_t put_buffered(FILE *f, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; ) {
+        if (fputc((u8)b[i], f) == -1)
+            return i;
+        i++;
+        int room = (f->flag & (F_WRITING | F_LBF)) == F_WRITING ? f->bufsiz - (int)(f->ptr - f->base) - 1 : 0;
+        if (room > 0 && i < n) {
+            size_t k = n - i < (size_t)room ? n - i : (size_t)room;
+            memcpy(f->ptr, b + i, k);
+            f->ptr += k;
+            i += k;
+        }
+    }
+    return n;
+}
+
 EXPORT size_t CDECL fwrite(const void *p, size_t sz, size_t n, FILE *f)
 {
     const char *b = p;
     size_t total = sz * n;
     if (unbuffered(f))
         return write_out(f, b, total) ? 0 : n;
-    for (size_t i = 0; i < total; i++)
-        if (fputc((u8)b[i], f) == -1)
-            return sz ? i / sz : 0;
-    return n;
+    size_t put = put_buffered(f, b, total);
+    return put == total ? n : put / sz;
 }
 
 EXPORT size_t CDECL fread(void *p, size_t sz, size_t n, FILE *f)
 {
     char *b = p;
     size_t total = sz * n, i = 0;
-    for (; i < total; i++) {
+    while (i < total) {                 /* fgetc fills the buffer, the rest of it is copied */
         int c = fgetc(f);
         if (c == -1)
             break;
-        b[i] = (char)c;
+        b[i++] = (char)c;
+        if (f->cnt > 0 && i < total) {
+            size_t k = total - i < (size_t)f->cnt ? total - i : (size_t)f->cnt;
+            memcpy(b + i, f->ptr, k);
+            f->ptr += k;
+            f->cnt -= (int)k;
+            i += k;
+        }
     }
     return sz ? i / sz : 0;
 }
@@ -893,10 +825,8 @@ EXPORT int CDECL fputs(const char *s, FILE *f)
 {
     if (unbuffered(f))
         return write_out(f, s, strlen(s));
-    for (; *s; s++)
-        if (fputc((u8)*s, f) == -1)
-            return -1;
-    return 0;
+    size_t n = strlen(s);
+    return put_buffered(f, s, n) == n ? 0 : -1;
 }
 
 EXPORT int CDECL puts(const char *s)
@@ -990,36 +920,26 @@ EXPORT int CDECL _flushall(void)
 {
     int n = 0;
     for (int i = 0; i < NSTREAMS; i++)
-        if (_iob[i].flag & (F_READ | F_WRITE | F_RW)) {
+        if (_iob[i].flag & F_OPEN) {
             fflush(&_iob[i]);
             n++;
         }
     return n;
 }
 
-/* every stream but stdin, stdout and stderr */
-EXPORT int CDECL _fcloseall(void)
+/* every stream but stdin, stdout and stderr, or tmpfile's of them */
+static int close_all(int tmp_only)
 {
     int n = 0;
     for (int i = 3; i < NSTREAMS; i++)
-        if (_iob[i].flag & (F_READ | F_WRITE | F_RW)) {
+        if ((_iob[i].flag & F_OPEN) && (!tmp_only || _iob[i].tmpfname)) {
             fclose(&_iob[i]);
             n++;
         }
     return n;
 }
-
-/* tmpfile's streams still open: closed (and so deleted) */
-EXPORT int CDECL _rmtmp(void)
-{
-    int n = 0;
-    for (int i = 3; i < NSTREAMS; i++)
-        if ((_iob[i].flag & (F_READ | F_WRITE | F_RW)) && _iob[i].tmpfname) {
-            fclose(&_iob[i]);
-            n++;
-        }
-    return n;
-}
+EXPORT int CDECL _fcloseall(void) { return close_all(0); }
+EXPORT int CDECL _rmtmp(void) { return close_all(1); }      /* and so deleted */
 
 static int max_stdio = 512;
 EXPORT int CDECL _getmaxstdio(void) { return max_stdio; }
@@ -1040,12 +960,6 @@ EXPORT int CDECL _putw(int v, FILE *f) { return fwrite(&v, sizeof v, 1, f) == 1 
 
 /* _popen(command, mode): COMSPEC /c command with its standard output
  * ("r") or input ("w") a pipe of ours; _pclose waits for it */
-K32 int CreateProcessA(const char *, char *, void *, void *, int, u32, void *, const char *, void *, void *);
-K32 u32 WaitForSingleObject(HANDLE, u32);
-K32 int GetExitCodeProcess(HANDLE, u32 *);
-char *CDECL getenv(const char *);
-char *CDECL strcpy(char *, const char *);
-char *CDECL strcat(char *, const char *);
 static struct { FILE *f; HANDLE proc; } popens[8];
 
 EXPORT FILE *CDECL _popen(const char *cmd, const char *mode)
@@ -1062,43 +976,21 @@ EXPORT FILE *CDECL _popen(const char *cmd, const char *mode)
     int mine = rd ? pfd[0] : pfd[1], theirs = rd ? pfd[1] : pfd[0];
     HANDLE child = dup_handle(fds[theirs].h);   /* inheritable */
     _close(theirs);
-    const char *sh = getenv("COMSPEC");
-    if (!sh)
-        sh = "COMMAND.COM";
-    char *line = malloc(strlen(sh) + strlen(cmd) + 8);
-    if (!line || child == (HANDLE)-1) {
-        free(line);
+    HANDLE p = child == (HANDLE)-1 ? NULL : crt_shell(cmd, rd ? NULL : child, rd ? child : NULL);
+    if (child != (HANDLE)-1)
+        CloseHandle(child);
+    if (!p) {
         _close(mine);
         return NULL;
     }
-    strcpy(line, sh);
-    strcat(line, " /c ");
-    strcat(line, cmd);
-    u32 si[17];
-    u32 pi[4];
-    memset(si, 0, sizeof si);
-    si[0] = sizeof si;
-    si[11] = 0x100;                             /* STARTF_USESTDHANDLES */
-    si[14] = (u32)(rd ? GetStdHandle((u32)-10) : child);
-    si[15] = (u32)(rd ? child : GetStdHandle((u32)-11));
-    si[16] = (u32)GetStdHandle((u32)-12);
-    int ok = CreateProcessA(NULL, line, NULL, NULL, 1, 0, NULL, NULL, si, pi);
-    free(line);
-    CloseHandle(child);
-    if (!ok) {
-        crt_seterr_win(GetLastError());
-        _close(mine);
-        return NULL;
-    }
-    CloseHandle((HANDLE)pi[1]);
     FILE *f = _fdopen(mine, rd ? "r" : "w");
     if (!f) {
-        CloseHandle((HANDLE)pi[0]);
+        CloseHandle(p);
         _close(mine);
         return NULL;
     }
     popens[i].f = f;
-    popens[i].proc = (HANDLE)pi[0];
+    popens[i].proc = p;
     return f;
 }
 
@@ -1106,17 +998,11 @@ EXPORT int CDECL _pclose(FILE *f)
 {
     for (int i = 0; i < 8; i++)
         if (popens[i].f == f) {
-            u32 code = (u32)-1;
-            HANDLE p = popens[i].proc;
             popens[i].f = NULL;
             fclose(f);
-            WaitForSingleObject(p, 0xFFFFFFFFu);
-            GetExitCodeProcess(p, &code);
-            CloseHandle(p);
-            return (int)code;
+            return (int)crt_wait(popens[i].proc);
         }
-    crt_errno = EINVAL;
-    return -1;
+    return crt_err(EINVAL);
 }
 
 /* ---------------------------------------------------------- printf */
@@ -1372,9 +1258,9 @@ EXPORT int CDECL vfprintf(FILE *f, const char *fmt, va_list ap)
     write_out(f, g.b, g.n);
     return r;
 }
-EXPORT int CDECL fprintf(FILE *f, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(f, fmt, ap); va_end(ap); return r; }
+EXPORT int CDECL fprintf(FILE *f, const char *fmt, ...) { VA_CALL(fmt, vfprintf(f, fmt, ap)); }
 EXPORT int CDECL vprintf(const char *fmt, va_list ap) { return vfprintf(&_iob[1], fmt, ap); }
-EXPORT int CDECL printf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(&_iob[1], fmt, ap); va_end(ap); return r; }
+EXPORT int CDECL printf(const char *fmt, ...) { VA_CALL(fmt, vfprintf(&_iob[1], fmt, ap)); }
 
 EXPORT int CDECL vsprintf(char *s, const char *fmt, va_list ap)
 {
@@ -1384,7 +1270,7 @@ EXPORT int CDECL vsprintf(char *s, const char *fmt, va_list ap)
     return r;
 }
 
-EXPORT int CDECL sprintf(char *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vsprintf(s, fmt, ap); va_end(ap); return r; }
+EXPORT int CDECL sprintf(char *s, const char *fmt, ...) { VA_CALL(fmt, vsprintf(s, fmt, ap)); }
 
 /* _vsnprintf: -1 when the output does not fit (no terminator then) */
 EXPORT int CDECL _vsnprintf(char *s, size_t n, const char *fmt, va_list ap)
@@ -1398,7 +1284,7 @@ EXPORT int CDECL _vsnprintf(char *s, size_t n, const char *fmt, va_list ap)
     return (size_t)r == n ? r : -1;
 }
 
-EXPORT int CDECL _snprintf(char *s, size_t n, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = _vsnprintf(s, n, fmt, ap); va_end(ap); return r; }
+EXPORT int CDECL _snprintf(char *s, size_t n, const char *fmt, ...) { VA_CALL(fmt, _vsnprintf(s, n, fmt, ap)); }
 
 /* C99 behaviour: always terminated, returns the full length */
 EXPORT int CDECL vsnprintf(char *s, size_t n, const char *fmt, va_list ap)
@@ -1410,7 +1296,7 @@ EXPORT int CDECL vsnprintf(char *s, size_t n, const char *fmt, va_list ap)
     return r;
 }
 
-EXPORT int CDECL snprintf(char *s, size_t n, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vsnprintf(s, n, fmt, ap); va_end(ap); return r; }
+EXPORT int CDECL snprintf(char *s, size_t n, const char *fmt, ...) { VA_CALL(fmt, vsnprintf(s, n, fmt, ap)); }
 EXPORT int CDECL _vscprintf(const char *fmt, va_list ap) { struct sbuf b = { NULL, 0 }; return crt_vformat(put_str, &b, fmt, ap); }
 
 EXPORT void CDECL perror(const char *s)
@@ -1450,8 +1336,6 @@ static char in_ch(struct in *i, int c)
     return b;
 }
 
-double CDECL strtod(const char *, char **);
-
 static int vscan(struct in *in, const char *f, va_list ap)
 {
     int assigned = 0, c;
@@ -1468,7 +1352,7 @@ static int vscan(struct in *in, const char *f, va_list ap)
             c = in_get(in);
             if (c != (u8)*f) {
                 in_unget(in, c);
-                return assigned ? assigned : (c == -1 ? -1 : 0);
+                return assigned || c != -1 ? assigned : -1;
             }
             continue;
         }
@@ -1510,7 +1394,7 @@ static int vscan(struct in *in, const char *f, va_list ap)
             in_unget(in, c);
             buf[k] = 0;
             if (!k || (k == 1 && (buf[0] == '-' || buf[0] == '+')))
-                return assigned ? assigned : (c == -1 ? -1 : 0);
+                return assigned || c != -1 ? assigned : -1;
             extern s64 CDECL _strtoi64(const char *, char **, int);
             s64 v = _strtoi64(buf, NULL, base);
             if (!skip) {
@@ -1532,7 +1416,7 @@ static int vscan(struct in *in, const char *f, va_list ap)
             in_unget(in, c);
             buf[k] = 0;
             if (!k)
-                return assigned ? assigned : (c == -1 ? -1 : 0);
+                return assigned || c != -1 ? assigned : -1;
             double v = strtod(buf, NULL);
             if (!skip) {
                 void *p = va_arg(ap, void *);
@@ -1590,7 +1474,7 @@ static int vscan(struct in *in, const char *f, va_list ap)
             }
             in_unget(in, c);
             if (!k)
-                return assigned ? assigned : (c == -1 ? -1 : 0);
+                return assigned || c != -1 ? assigned : -1;
             if (d) { STORE(d, k, 0); assigned++; }
             break;
         }
@@ -1623,14 +1507,11 @@ EXPORT int CDECL vsscanf(const char *s, const char *fmt, va_list ap)
     struct in in = { sget, sunget, &s, 0, 0 };
     return vscan(&in, fmt, ap);
 }
-EXPORT int CDECL sscanf(const char *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vsscanf(s, fmt, ap); va_end(ap); return r; }
+EXPORT int CDECL sscanf(const char *s, const char *fmt, ...) { VA_CALL(fmt, vsscanf(s, fmt, ap)); }
 EXPORT int CDECL vfscanf(FILE *f, const char *fmt, va_list ap)
 {
     struct in in = { fget, funget, f, 0, 0 };
     return vscan(&in, fmt, ap);
 }
-EXPORT int CDECL fscanf(FILE *f, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfscanf(f, fmt, ap); va_end(ap); return r; }
-EXPORT int CDECL scanf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfscanf(&_iob[0], fmt, ap); va_end(ap); return r; }
-
-/* stdin, stdout, stderr for the other files */
-void *crt_iob(int i) { return &_iob[i]; }
+EXPORT int CDECL fscanf(FILE *f, const char *fmt, ...) { VA_CALL(fmt, vfscanf(f, fmt, ap)); }
+EXPORT int CDECL scanf(const char *fmt, ...) { VA_CALL(fmt, vfscanf(&_iob[0], fmt, ap)); }

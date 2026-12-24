@@ -53,7 +53,8 @@
  *         may rest the CPU then), else 0
  *   313h  EBX = the current thread
  *   314h  end thread EBX (not the current one)
- *   315h  thread EBX runs (ECX = 1) or is suspended (ECX = 0)
+ *   315h  thread EBX runs (ECX bit 0) or is suspended (ECX = 0); bit 1: as
+ *         soon as a signalled one (319h)
  *   316h  exception dispatcher: EBX = its offset in the caller's CS, 0 = off;
  *         the caller's DS is its data and the caller's FS the calling
  *         thread's; ECX = the top of a spare stack, or 0 (see exc_deliver)
@@ -61,7 +62,8 @@
  *         general registers, EIP, ESP and the arithmetic flags; the
  *         selectors are the dispatcher's (does not return)
  *   318h  wait for messages until woken, a time or an interrupt (see there)
- *   319h  wake waiting thread EBX (-1: all)
+ *   319h  wake waiting thread EBX (-1: all). ECX bit 0: something it waits for
+ *         was signalled, it need not wait for the end of the caller's quantum
  *   31Ah  wake thread EBX, switch to it and wait (EDX = ms) as 318h
  *   31Bh  wake waiting thread EBX and switch to it; the caller stays ready
  *   31Ch  EBX = the address of the scheduler's hint page (struct
@@ -173,6 +175,10 @@ static void as_vendor_call(struct regs *r)
          * again) */
         struct ct *t = &H->cts[H->ct_cur];
         u32 now = NO_DUE;
+        if (H->ct_idle) {               /* the CPU rested meanwhile: that is no time it used */
+            H->ct_idle = 0;
+            H->ct_from = H->ct_since = t->ran_ms = vtd_ms_seen();
+        }
         if ((r->ecx & 2) && t->state == CT_RUN) {   /* woken meanwhile */
             r->eax = t->woke;
             return;
@@ -205,8 +211,12 @@ static void as_vendor_call(struct regs *r)
         }
         int n = ct_next_wait(now);
         r->eax = 1;                     /* still waiting, nothing else runs */
-        if (n >= 0)
+        if (n >= 0) {
             ct_switch(r, (u32)n);       /* back here once it is woken */
+        } else {
+            ct_charge(vtd_ms_seen());
+            H->ct_idle = 1;
+        }
         return;
     }
     case W98RW_WAKE_AND_WAIT: {
@@ -258,8 +268,12 @@ static void as_vendor_call(struct regs *r)
     case W98RW_WAKE:                     /* wake thread EBX, or every waiting one (-1) */
         if (a == 0xFFFFFFFFu)
             ct_wake_all(H);
-        else if (a < H->ct_top)
-            ct_wake(H, a);
+        else if (a < H->ct_top) {
+            if (r->ecx & 1)
+                ct_signal(a);
+            else
+                ct_wake(H, a);
+        }
         r->eax = 0;
         return;
     case W98RW_THREAD_CURRENT:
@@ -343,6 +357,10 @@ static void as_vendor_call(struct regs *r)
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE) break;
         H->cts[a].state = r->ecx ? CT_RUN : CT_SUSPENDED;
         r->eax = 0;
+        if (r->ecx & 2) {                   /* ResumeThread: as a signal (319h) */
+            H->cts[a].fresh = 1;
+            ct_signal(a);
+        }
         if (a == H->ct_cur && !r->ecx) {   /* suspends itself: on to another */
             int n = ct_next_any(0, NULL, 1);
             if (n >= 0)

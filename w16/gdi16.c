@@ -8,13 +8,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "api16.h"
 
-#define DC(f, o) ((HDC)h32(A(f, o)))
-#define OBJ(f, o) ((HGDIOBJ)h32(A(f, o)))
-
 static u32 pack(const POINT *p) { return (u16)p->x | (u32)(u16)p->y << 16; }
 static u32 packs(const SIZE *s) { return (u16)s->cx | (u32)(u16)s->cy << 16; }
 
-static u32 GetDeviceCaps16(struct w16frame *f) { return (u16)G(int, GetDeviceCaps, (HDC, int), DC(f, 2), S(f, 0)); }
+static u32 GetDeviceCaps16(struct w16frame *f) { return (u16)G(int, GetDeviceCaps, (HDC, int), HG(f, 2), S(f, 0)); }
 static u32 GetStockObject16(struct w16frame *f) { return h16((u32)G(HGDIOBJ, GetStockObject, (int), S(f, 0))); }
 
 /* Death(hdc): GDI stops drawing on the screen, which is the program's
@@ -22,7 +19,6 @@ static u32 GetStockObject16(struct w16frame *f) { return h16((u32)G(HGDIOBJ, Get
  * mode and palette again and USER32 repaints everything */
 static u32 Death16(struct w16frame *f)
 {
-    (void)f;
     if (w16_trace)
         w16_log("Death");
     return (u32)CALL("GDI32.DLL", BOOL, W98RW_GdiDeath, (BOOL), TRUE);
@@ -30,7 +26,6 @@ static u32 Death16(struct w16frame *f)
 
 static u32 Resurrection16(struct w16frame *f)
 {
-    (void)f;
     if (w16_trace)
         w16_log("Resurrection");
     return (u32)CALL("GDI32.DLL", BOOL, W98RW_GdiDeath, (BOOL), FALSE);
@@ -38,30 +33,30 @@ static u32 Resurrection16(struct w16frame *f)
 
 /* ------------------------------------------------------ DC attributes */
 
-static u32 SetBkColor16(struct w16frame *f) { return G(COLORREF, SetBkColor, (HDC, COLORREF), DC(f, 4), D(f, 0)); }
-static u32 SetTextColor16(struct w16frame *f) { return G(COLORREF, SetTextColor, (HDC, COLORREF), DC(f, 4), D(f, 0)); }
-static u32 GetBkColor16(struct w16frame *f) { return G(COLORREF, GetBkColor, (HDC), DC(f, 0)); }
-static u32 GetTextColor16(struct w16frame *f) { return G(COLORREF, GetTextColor, (HDC), DC(f, 0)); }
-static u32 SetBkMode16(struct w16frame *f) { return (u16)G(int, SetBkMode, (HDC, int), DC(f, 2), S(f, 0)); }
-static u32 SetMapMode16(struct w16frame *f) { return (u16)G(int, SetMapMode, (HDC, int), DC(f, 2), S(f, 0)); }
-static u32 GetMapMode16(struct w16frame *f) { return (u16)G(int, GetMapMode, (HDC), DC(f, 0)); }
-static u32 SetStretchBltMode16(struct w16frame *f) { return (u16)G(int, SetStretchBltMode, (HDC, int), DC(f, 2), S(f, 0)); }
-static u32 SaveDC16(struct w16frame *f) { return (u16)G(int, SaveDC, (HDC), DC(f, 0)); }
-static u32 RestoreDC16(struct w16frame *f) { return (u16)G(BOOL, RestoreDC, (HDC, int), DC(f, 2), S(f, 0)); }
+static u32 SetBkColor16(struct w16frame *f) { return G(COLORREF, SetBkColor, (HDC, COLORREF), HG(f, 4), D(f, 0)); }
+static u32 SetTextColor16(struct w16frame *f) { return G(COLORREF, SetTextColor, (HDC, COLORREF), HG(f, 4), D(f, 0)); }
+static u32 GetBkColor16(struct w16frame *f) { return G(COLORREF, GetBkColor, (HDC), HG(f, 0)); }
+static u32 GetTextColor16(struct w16frame *f) { return G(COLORREF, GetTextColor, (HDC), HG(f, 0)); }
+static u32 SetBkMode16(struct w16frame *f) { return (u16)G(int, SetBkMode, (HDC, int), HG(f, 2), S(f, 0)); }
+static u32 SetMapMode16(struct w16frame *f) { return (u16)G(int, SetMapMode, (HDC, int), HG(f, 2), S(f, 0)); }
+static u32 GetMapMode16(struct w16frame *f) { return (u16)G(int, GetMapMode, (HDC), HG(f, 0)); }
+static u32 SetStretchBltMode16(struct w16frame *f) { return (u16)G(int, SetStretchBltMode, (HDC, int), HG(f, 2), S(f, 0)); }
+static u32 SaveDC16(struct w16frame *f) { return (u16)G(int, SaveDC, (HDC), HG(f, 0)); }
+static u32 RestoreDC16(struct w16frame *f) { return (u16)G(BOOL, RestoreDC, (HDC, int), HG(f, 2), S(f, 0)); }
 
 /* the coordinate setters of Windows 3.0 return the old value packed */
 #define XY(name, fn)                                                                \
     static u32 name(struct w16frame *f)                                              \
     {                                                                                \
         POINT p = { 0, 0 };                                                          \
-        G(BOOL, fn, (HDC, int, int, LPPOINT), DC(f, 4), S(f, 2), S(f, 0), &p);       \
+        G(BOOL, fn, (HDC, int, int, LPPOINT), HG(f, 4), S(f, 2), S(f, 0), &p);       \
         return pack(&p);                                                             \
     }
 #define XYS(name, fn)                                                               \
     static u32 name(struct w16frame *f)                                              \
     {                                                                                \
         SIZE s = { 0, 0 };                                                           \
-        G(BOOL, fn, (HDC, int, int, LPSIZE), DC(f, 4), S(f, 2), S(f, 0), &s);        \
+        G(BOOL, fn, (HDC, int, int, LPSIZE), HG(f, 4), S(f, 2), S(f, 0), &s);        \
         return packs(&s);                                                            \
     }
 XY(SetWindowOrg16, SetWindowOrgEx)
@@ -76,7 +71,7 @@ XYS(SetViewportExt16, SetViewportExtEx)
     static u32 name(struct w16frame *f)                                              \
     {                                                                                \
         SIZE s = { 0, 0 };                                                           \
-        G(BOOL, fn, (HDC, int, int, int, int, LPSIZE), DC(f, 8), S(f, 6), S(f, 4),   \
+        G(BOOL, fn, (HDC, int, int, int, int, LPSIZE), HG(f, 8), S(f, 6), S(f, 4),   \
           S(f, 2), S(f, 0), &s);                                                     \
         return packs(&s);                                                            \
     }
@@ -87,14 +82,14 @@ SCALE(ScaleViewportExt16, ScaleViewportExtEx)
     static u32 name(struct w16frame *f)                                              \
     {                                                                                \
         POINT p = { 0, 0 };                                                          \
-        G(BOOL, fn, (HDC, LPPOINT), DC(f, 0), &p);                                   \
+        G(BOOL, fn, (HDC, LPPOINT), HG(f, 0), &p);                                   \
         return pack(&p);                                                             \
     }
 #define GETS(name, fn)                                                              \
     static u32 name(struct w16frame *f)                                              \
     {                                                                                \
         SIZE s = { 0, 0 };                                                           \
-        G(BOOL, fn, (HDC, LPSIZE), DC(f, 0), &s);                                    \
+        G(BOOL, fn, (HDC, LPSIZE), HG(f, 0), &s);                                    \
         return packs(&s);                                                            \
     }
 GETP(GetWindowOrg16, GetWindowOrgEx)
@@ -107,7 +102,7 @@ GETS(GetViewportExt16, GetViewportExtEx)
 static u32 MoveToEx16(struct w16frame *f)      /* (hdc, x, y, POINT16 FAR *old) */
 {
     POINT p;
-    BOOL ok = G(BOOL, MoveToEx, (HDC, int, int, LPPOINT), DC(f, 8), S(f, 6), S(f, 4), &p);
+    BOOL ok = G(BOOL, MoveToEx, (HDC, int, int, LPPOINT), HG(f, 8), S(f, 6), S(f, 4), &p);
     s16 *o = (s16 *)P(f, 0);
     if (o) {
         o[0] = (s16)p.x;
@@ -125,8 +120,8 @@ static u32 map_points(struct w16frame *f, int to_logical)
         return 0;
     for (int i = 0; i < n; i++) {
         POINT p = { o[2 * i], o[2 * i + 1] };
-        BOOL ok = to_logical ? G(BOOL, DPtoLP, (HDC, LPPOINT, int), DC(f, 6), &p, 1)
-                             : G(BOOL, LPtoDP, (HDC, LPPOINT, int), DC(f, 6), &p, 1);
+        BOOL ok = to_logical ? G(BOOL, DPtoLP, (HDC, LPPOINT, int), HG(f, 6), &p, 1)
+                             : G(BOOL, LPtoDP, (HDC, LPPOINT, int), HG(f, 6), &p, 1);
         if (!ok)
             return 0;
         o[2 * i] = (s16)p.x;
@@ -139,45 +134,35 @@ static u32 LPtoDP16(struct w16frame *f) { return map_points(f, 0); }
 
 /* ------------------------------------------------------------ drawing */
 
-static u32 LineTo16(struct w16frame *f) { return (u16)G(BOOL, LineTo, (HDC, int, int), DC(f, 4), S(f, 2), S(f, 0)); }
+static u32 LineTo16(struct w16frame *f) { return (u16)G(BOOL, LineTo, (HDC, int, int), HG(f, 4), S(f, 2), S(f, 0)); }
 
 #define BOX(name, fn)                                                               \
     static u32 name(struct w16frame *f)                                              \
     {                                                                                \
-        return (u16)G(BOOL, fn, (HDC, int, int, int, int), DC(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0)); \
+        return (u16)G(BOOL, fn, (HDC, int, int, int, int), HG(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0)); \
     }
 BOX(Rectangle16, Rectangle)
 BOX(Ellipse16, Ellipse)
-static u32 IntersectClipRect16(struct w16frame *f)
-{
-    return (u16)G(int, IntersectClipRect, (HDC, int, int, int, int), DC(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
-}
-static u32 ExcludeClipRect16(struct w16frame *f)
-{
-    return (u16)G(int, ExcludeClipRect, (HDC, int, int, int, int), DC(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
-}
+BOX(IntersectClipRect16, IntersectClipRect)
+BOX(ExcludeClipRect16, ExcludeClipRect)
 
-static u32 GetPixel16(struct w16frame *f) { return G(COLORREF, GetPixel, (HDC, int, int), DC(f, 4), S(f, 2), S(f, 0)); }
+static u32 GetPixel16(struct w16frame *f) { return G(COLORREF, GetPixel, (HDC, int, int), HG(f, 4), S(f, 2), S(f, 0)); }
 static u32 SetPixel16(struct w16frame *f)
 {
-    return G(COLORREF, SetPixel, (HDC, int, int, COLORREF), DC(f, 8), S(f, 6), S(f, 4), D(f, 0));
+    return G(COLORREF, SetPixel, (HDC, int, int, COLORREF), HG(f, 8), S(f, 6), S(f, 4), D(f, 0));
 }
 
-static u32 PtVisible16(struct w16frame *f) { return (u16)G(BOOL, PtVisible, (HDC, int, int), DC(f, 4), S(f, 2), S(f, 0)); }
+static u32 PtVisible16(struct w16frame *f) { return (u16)G(BOOL, PtVisible, (HDC, int, int), HG(f, 4), S(f, 2), S(f, 0)); }
 static u32 RectVisible16(struct w16frame *f)
 {
     RECT r;
-    void *o = P(f, 0);
-    if (!o)
-        return 0;
-    rect_from16(o, &r);
-    return (u16)G(BOOL, RectVisible, (HDC, const RECT *), DC(f, 4), &r);
+    return rect_arg(f, 0, &r) ? (u16)G(BOOL, RectVisible, (HDC, const RECT *), HG(f, 4), &r) : 0;
 }
 
 static u32 GetClipBox16(struct w16frame *f)
 {
     RECT r = { 0, 0, 0, 0 };
-    int k = G(int, GetClipBox, (HDC, LPRECT), DC(f, 4), &r);
+    int k = G(int, GetClipBox, (HDC, LPRECT), HG(f, 4), &r);
     void *o = P(f, 0);
     if (o)
         rect_to16(&r, o);
@@ -186,25 +171,25 @@ static u32 GetClipBox16(struct w16frame *f)
 
 static u32 BitBlt16(struct w16frame *f)    /* (dst, x, y, cx, cy, src, xs, ys, rop) */
 {
-    return (u16)G(BOOL, BitBlt, (HDC, int, int, int, int, HDC, int, int, DWORD), DC(f, 18), S(f, 16), S(f, 14),
-                  S(f, 12), S(f, 10), DC(f, 8), S(f, 6), S(f, 4), D(f, 0));
+    return (u16)G(BOOL, BitBlt, (HDC, int, int, int, int, HDC, int, int, DWORD), HG(f, 18), S(f, 16), S(f, 14),
+                  S(f, 12), S(f, 10), HG(f, 8), S(f, 6), S(f, 4), D(f, 0));
 }
 
 static u32 StretchBlt16(struct w16frame *f)
 {
-    return (u16)G(BOOL, StretchBlt, (HDC, int, int, int, int, HDC, int, int, int, int, DWORD), DC(f, 22), S(f, 20),
-                  S(f, 18), S(f, 16), S(f, 14), DC(f, 12), S(f, 10), S(f, 8), S(f, 6), S(f, 4), D(f, 0));
+    return (u16)G(BOOL, StretchBlt, (HDC, int, int, int, int, HDC, int, int, int, int, DWORD), HG(f, 22), S(f, 20),
+                  S(f, 18), S(f, 16), S(f, 14), HG(f, 12), S(f, 10), S(f, 8), S(f, 6), S(f, 4), D(f, 0));
 }
 
 static u32 PatBlt16(struct w16frame *f)    /* (hdc, x, y, cx, cy, rop) */
 {
-    return (u16)G(BOOL, PatBlt, (HDC, int, int, int, int, DWORD), DC(f, 12), S(f, 10), S(f, 8), S(f, 6), S(f, 4),
+    return (u16)G(BOOL, PatBlt, (HDC, int, int, int, int, DWORD), HG(f, 12), S(f, 10), S(f, 8), S(f, 6), S(f, 4),
                   D(f, 0));
 }
 
 static u32 FillRgn16(struct w16frame *f)
 {
-    return (u16)G(BOOL, FillRgn, (HDC, HRGN, HBRUSH), DC(f, 4), (HRGN)OBJ(f, 2), (HBRUSH)OBJ(f, 0));
+    return (u16)G(BOOL, FillRgn, (HDC, HRGN, HBRUSH), HG(f, 4), HG(f, 2), HG(f, 0));
 }
 
 /* (hdc, POINT16 FAR *, count) */
@@ -221,8 +206,8 @@ static u32 poly(struct w16frame *f, int line)
         p[i].x = o[2 * i];
         p[i].y = o[2 * i + 1];
     }
-    BOOL ok = line ? G(BOOL, Polyline, (HDC, const POINT *, int), DC(f, 6), p, n)
-                   : G(BOOL, Polygon, (HDC, const POINT *, int), DC(f, 6), p, n);
+    BOOL ok = line ? G(BOOL, Polyline, (HDC, const POINT *, int), HG(f, 6), p, n)
+                   : G(BOOL, Polygon, (HDC, const POINT *, int), HG(f, 6), p, n);
     mem_free(p);
     return (u16)ok;
 }
@@ -233,24 +218,21 @@ static u32 Polyline16(struct w16frame *f) { return poly(f, 1); }
 
 static u32 TextOut16(struct w16frame *f)   /* (hdc, x, y, string, count) */
 {
-    return (u16)G(BOOL, TextOutA, (HDC, int, int, LPCSTR, int), DC(f, 10), S(f, 8), S(f, 6), P(f, 2), S(f, 0));
+    return (u16)G(BOOL, TextOutA, (HDC, int, int, LPCSTR, int), HG(f, 10), S(f, 8), S(f, 6), P(f, 2), S(f, 0));
 }
 
 /* ExtTextOut(hdc, x, y, options, RECT16 FAR *, string, count, INT16 FAR *dx) */
 static u32 ExtTextOut16(struct w16frame *f)
 {
     RECT r;
-    void *ro = P(f, 10);
-    if (ro)
-        rect_from16(ro, &r);
     int n = A(f, 4);
     const s16 *dx16 = (const s16 *)P(f, 0);
     int *dx = 0;
     if (dx16 && n > 0 && (dx = mem_alloc((u32)n * sizeof *dx)))
         for (int i = 0; i < n; i++)
             dx[i] = dx16[i];
-    BOOL ok = G(BOOL, ExtTextOutA, (HDC, int, int, UINT, const RECT *, LPCSTR, UINT, const INT *), DC(f, 20),
-                S(f, 18), S(f, 16), A(f, 14), ro ? &r : NULL, P(f, 6), (UINT)n, dx);
+    BOOL ok = G(BOOL, ExtTextOutA, (HDC, int, int, UINT, const RECT *, LPCSTR, UINT, const INT *), HG(f, 20),
+                S(f, 18), S(f, 16), A(f, 14), rect_arg(f, 10, &r), P(f, 6), (UINT)n, dx);
     if (dx)
         mem_free(dx);
     return (u16)ok;
@@ -261,14 +243,14 @@ static u32 GetTextExtent16(struct w16frame *f)     /* (hdc, string, count): cx |
     SIZE s = { 0, 0 };
     const char *t = P(f, 2);
     if (t)
-        G(BOOL, GetTextExtentPoint32A, (HDC, LPCSTR, int, LPSIZE), DC(f, 6), t, S(f, 0), &s);
+        G(BOOL, GetTextExtentPoint32A, (HDC, LPCSTR, int, LPSIZE), HG(f, 6), t, S(f, 0), &s);
     return packs(&s);
 }
 
 static u32 GetTextFace16(struct w16frame *f)       /* (hdc, size, buffer) */
 {
     char *b = P(f, 0);
-    return b ? (u16)G(int, GetTextFaceA, (HDC, int, LPSTR), DC(f, 6), S(f, 4), b) : 0;
+    return b ? (u16)G(int, GetTextFaceA, (HDC, int, LPSTR), HG(f, 6), S(f, 4), b) : 0;
 }
 
 /* TEXTMETRIC16 (Windows 3.1 SDK): eight INTs (height .. weight), nine
@@ -291,7 +273,7 @@ static u32 GetTextMetrics16(struct w16frame *f)    /* (hdc, TEXTMETRIC16 FAR *) 
 {
     TEXTMETRICA t;
     u8 *o = (u8 *)P(f, 0);
-    if (!o || !G(BOOL, GetTextMetricsA, (HDC, LPTEXTMETRICA), DC(f, 4), &t))
+    if (!o || !G(BOOL, GetTextMetricsA, (HDC, LPTEXTMETRICA), HG(f, 4), &t))
         return 0;
     tm_to16(&t, o);
     return 1;
@@ -299,11 +281,11 @@ static u32 GetTextMetrics16(struct w16frame *f)    /* (hdc, TEXTMETRIC16 FAR *) 
 
 /* ------------------------------------------------------------ objects */
 
-static u32 SelectObject16(struct w16frame *f) { return h16((u32)G(HGDIOBJ, SelectObject, (HDC, HGDIOBJ), DC(f, 2), OBJ(f, 0))); }
+static u32 SelectObject16(struct w16frame *f) { return h16((u32)G(HGDIOBJ, SelectObject, (HDC, HGDIOBJ), HG(f, 2), HG(f, 0))); }
 
 static u32 DeleteObject16(struct w16frame *f)
 {
-    HGDIOBJ o = OBJ(f, 0);
+    HGDIOBJ o = HG(f, 0);
     BOOL ok = G(BOOL, DeleteObject, (HGDIOBJ), o);
     if (ok)
         h16_drop((u32)o);
@@ -312,14 +294,14 @@ static u32 DeleteObject16(struct w16frame *f)
 
 static u32 DeleteDC16(struct w16frame *f)
 {
-    HDC d = DC(f, 0);
+    HDC d = HG(f, 0);
     BOOL ok = G(BOOL, DeleteDC, (HDC), d);
     if (ok)
         h16_drop((u32)d);
     return (u16)ok;
 }
 
-static u32 CreateCompatibleDC16(struct w16frame *f) { return h16((u32)G(HDC, CreateCompatibleDC, (HDC), DC(f, 0))); }
+static u32 CreateCompatibleDC16(struct w16frame *f) { return h16((u32)G(HDC, CreateCompatibleDC, (HDC), HG(f, 0))); }
 
 static u32 CreateDC16(struct w16frame *f)  /* (driver, device, output, DEVMODE FAR *) */
 {
@@ -328,7 +310,7 @@ static u32 CreateDC16(struct w16frame *f)  /* (driver, device, output, DEVMODE F
 
 static u32 CreateCompatibleBitmap16(struct w16frame *f)
 {
-    return h16((u32)G(HBITMAP, CreateCompatibleBitmap, (HDC, int, int), DC(f, 4), S(f, 2), S(f, 0)));
+    return h16((u32)G(HBITMAP, CreateCompatibleBitmap, (HDC, int, int), HG(f, 4), S(f, 2), S(f, 0)));
 }
 
 static u32 CreateBitmap16(struct w16frame *f)  /* (cx, cy, planes, bpp, bits): rows WORD-aligned in both */
@@ -343,7 +325,7 @@ static u32 CreateBitmap16(struct w16frame *f)  /* (cx, cy, planes, bpp, bits): r
 static u32 CreateDIBitmap16(struct w16frame *f)
 {
     return h16((u32)G(HBITMAP, CreateDIBitmap, (HDC, const BITMAPINFOHEADER *, DWORD, const void *, const BITMAPINFO *, UINT),
-                      DC(f, 18), (const BITMAPINFOHEADER *)P(f, 14), D(f, 10), P(f, 6), (const BITMAPINFO *)P(f, 2),
+                      HG(f, 18), (const BITMAPINFOHEADER *)P(f, 14), D(f, 10), P(f, 6), (const BITMAPINFO *)P(f, 2),
                       A(f, 0)));
 }
 
@@ -354,7 +336,7 @@ static u32 CreateHatchBrush16(struct w16frame *f)
 }
 static u32 CreatePatternBrush16(struct w16frame *f)
 {
-    return h16((u32)G(HBRUSH, CreatePatternBrush, (HBITMAP), (HBITMAP)OBJ(f, 0)));
+    return h16((u32)G(HBRUSH, CreatePatternBrush, (HBITMAP), HG(f, 0)));
 }
 static u32 CreatePen16(struct w16frame *f)     /* (style, width, color) */
 {
@@ -424,7 +406,7 @@ static int CALLBACK enumf_thunk(const LOGFONTA *l, const TEXTMETRICA *t, DWORD t
         memcpy(o + 50 + LF_FULLFACESIZE, x->elfStyle, LF_FACESIZE);
     }
     tm_to16(t, o + 160);
-    u16 a[7] = { sel, 0, sel, 160, (u16)type, (u16)(e->lp >> 16), (u16)e->lp };
+    u16 a[7] = { sel, 0, sel, 160, (u16)type, DW(e->lp) };
     int r = (s16)w16_call(e->proc, NULL, a, 7);
     w16_gfree(sel);
     return r;
@@ -436,9 +418,9 @@ static u32 enum_fonts16(struct w16frame *f, int family)
     if (!e.proc)
         return 0;
     if (family)
-        return (u16)G(int, EnumFontFamiliesA, (HDC, LPCSTR, FONTENUMPROCA, LPARAM), DC(f, 12), P(f, 8),
+        return (u16)G(int, EnumFontFamiliesA, (HDC, LPCSTR, FONTENUMPROCA, LPARAM), HG(f, 12), P(f, 8),
                       (FONTENUMPROCA)enumf_thunk, (LPARAM)&e);
-    return (u16)G(int, EnumFontsA, (HDC, LPCSTR, FONTENUMPROCA, LPARAM), DC(f, 12), P(f, 8), (FONTENUMPROCA)enumf_thunk,
+    return (u16)G(int, EnumFontsA, (HDC, LPCSTR, FONTENUMPROCA, LPARAM), HG(f, 12), P(f, 8), (FONTENUMPROCA)enumf_thunk,
                   (LPARAM)&e);
 }
 static u32 EnumFonts16(struct w16frame *f) { return enum_fonts16(f, 0); }
@@ -466,8 +448,8 @@ static u32 CreateRectRgn16(struct w16frame *f)
 
 static u32 CreateRectRgnIndirect16(struct w16frame *f)
 {
-    const s16 *r = (const s16 *)P(f, 0);
-    return r ? h16((u32)G(HRGN, CreateRectRgn, (int, int, int, int), r[0], r[1], r[2], r[3])) : 0;
+    RECT r;
+    return rect_arg(f, 0, &r) ? h16((u32)G(HRGN, CreateRectRgnIndirect, (const RECT *), &r)) : 0;
 }
 
 static u32 CreateEllipticRgn16(struct w16frame *f)
@@ -477,18 +459,18 @@ static u32 CreateEllipticRgn16(struct w16frame *f)
 
 static u32 CombineRgn16(struct w16frame *f)    /* (dst, a, b, mode) */
 {
-    return (u16)G(int, CombineRgn, (HRGN, HRGN, HRGN, int), (HRGN)OBJ(f, 6), (HRGN)OBJ(f, 4), (HRGN)OBJ(f, 2), S(f, 0));
+    return (u16)G(int, CombineRgn, (HRGN, HRGN, HRGN, int), HG(f, 6), HG(f, 4), HG(f, 2), S(f, 0));
 }
 
 static u32 SelectClipRgn16(struct w16frame *f)
 {
-    return (u16)G(int, SelectClipRgn, (HDC, HRGN), DC(f, 2), (HRGN)OBJ(f, 0));
+    return (u16)G(int, SelectClipRgn, (HDC, HRGN), HG(f, 2), HG(f, 0));
 }
 
 /* GetObject(object, size, buffer): the 16-bit form of what GDI32 gives */
 static u32 GetObject16(struct w16frame *f)
 {
-    HGDIOBJ h = OBJ(f, 6);
+    HGDIOBJ h = HG(f, 6);
     int n = S(f, 4);
     u8 *o = (u8 *)P(f, 0);
     u8 t[64];
@@ -542,17 +524,14 @@ static u32 Escape16(struct w16frame *f)
     return (u16)r;
 }
 
-
 /* ------------------------------------------------ more of GDI (installers) */
-
-#define HO(f, o) ((HGDIOBJ)h32(A(f, o)))
 
 static u32 GetTextExtentPoint16(struct w16frame *f)    /* (hdc, string, count, SIZE16 *) */
 {
     SIZE s = { 0, 0 };
     const char *t = P(f, 6);
     s16 *o = (s16 *)P(f, 0);
-    BOOL r = t && G(BOOL, GetTextExtentPoint32A, (HDC, LPCSTR, int, LPSIZE), DC(f, 10), t, S(f, 4), &s);
+    BOOL r = t && G(BOOL, GetTextExtentPoint32A, (HDC, LPCSTR, int, LPSIZE), HG(f, 10), t, S(f, 4), &s);
     if (o) {
         o[0] = (s16)s.cx;
         o[1] = (s16)s.cy;
@@ -560,45 +539,45 @@ static u32 GetTextExtentPoint16(struct w16frame *f)    /* (hdc, string, count, S
     return (u16)r;
 }
 
-static u32 UnrealizeObject16(struct w16frame *f) { return (u16)G(BOOL, UnrealizeObject, (HGDIOBJ), HO(f, 0)); }
+static u32 UnrealizeObject16(struct w16frame *f) { return (u16)G(BOOL, UnrealizeObject, (HGDIOBJ), HG(f, 0)); }
 
 static u32 IsGDIObject16(struct w16frame *f)
 {
-    return (u16)G(DWORD, GetObjectType, (HGDIOBJ), HO(f, 0));
+    return (u16)G(DWORD, GetObjectType, (HGDIOBJ), HG(f, 0));
 }
 
 /* (hdc, start, count, PALETTEENTRY *): the same layout */
 static u32 GetSystemPaletteEntries16(struct w16frame *f)
 {
-    return (u16)G(UINT, GetSystemPaletteEntries, (HDC, UINT, UINT, LPPALETTEENTRY), DC(f, 8), A(f, 6), A(f, 4),
+    return (u16)G(UINT, GetSystemPaletteEntries, (HDC, UINT, UINT, LPPALETTEENTRY), HG(f, 8), A(f, 6), A(f, 4),
                   (LPPALETTEENTRY)P(f, 0));
 }
 
 static u32 GetPaletteEntries16(struct w16frame *f)     /* (hpal, start, count, entries) */
 {
-    return (u16)G(UINT, GetPaletteEntries, (HPALETTE, UINT, UINT, LPPALETTEENTRY), (HPALETTE)HO(f, 8), A(f, 6),
+    return (u16)G(UINT, GetPaletteEntries, (HPALETTE, UINT, UINT, LPPALETTEENTRY), HG(f, 8), A(f, 6),
                   A(f, 4), (LPPALETTEENTRY)P(f, 0));
 }
 
 static u32 SetPaletteEntries16(struct w16frame *f)
 {
-    return (u16)G(UINT, SetPaletteEntries, (HPALETTE, UINT, UINT, const PALETTEENTRY *), (HPALETTE)HO(f, 8),
+    return (u16)G(UINT, SetPaletteEntries, (HPALETTE, UINT, UINT, const PALETTEENTRY *), HG(f, 8),
                   A(f, 6), A(f, 4), (const PALETTEENTRY *)P(f, 0));
 }
 
 static u32 AnimatePalette16(struct w16frame *f)
 {
-    G(BOOL, AnimatePalette, (HPALETTE, UINT, UINT, const PALETTEENTRY *), (HPALETTE)HO(f, 8), A(f, 6), A(f, 4),
+    G(BOOL, AnimatePalette, (HPALETTE, UINT, UINT, const PALETTEENTRY *), HG(f, 8), A(f, 6), A(f, 4),
       (const PALETTEENTRY *)P(f, 0));
     return 0;
 }
 
 static u32 GetNearestPaletteIndex16(struct w16frame *f)    /* (hpal, color) */
 {
-    return (u16)G(UINT, GetNearestPaletteIndex, (HPALETTE, COLORREF), (HPALETTE)HO(f, 4), D(f, 0));
+    return (u16)G(UINT, GetNearestPaletteIndex, (HPALETTE, COLORREF), HG(f, 4), D(f, 0));
 }
 
-static u32 GetNearestColor16(struct w16frame *f) { return G(COLORREF, GetNearestColor, (HDC, COLORREF), DC(f, 4), D(f, 0)); }
+static u32 GetNearestColor16(struct w16frame *f) { return G(COLORREF, GetNearestColor, (HDC, COLORREF), HG(f, 4), D(f, 0)); }
 
 /* CreateFont: the BYTE arguments are words on the 16-bit stack */
 static u32 CreateFont16(struct w16frame *f)
@@ -638,25 +617,25 @@ static u32 MulDiv16(struct w16frame *f)
     return q > 32767 || q < -32767 ? 0x8000 : (u16)(s16)q;
 }
 
-static u32 GetStretchBltMode16(struct w16frame *f) { return (u16)G(int, GetStretchBltMode, (HDC), DC(f, 0)); }
-static u32 GetBkMode16(struct w16frame *f) { return (u16)G(int, GetBkMode, (HDC), DC(f, 0)); }
-static u32 GetTextAlign16(struct w16frame *f) { return (u16)G(UINT, GetTextAlign, (HDC), DC(f, 0)); }
-static u32 SetTextAlign16(struct w16frame *f) { return (u16)G(UINT, SetTextAlign, (HDC, UINT), DC(f, 2), A(f, 0)); }
-static u32 GetROP216(struct w16frame *f) { return (u16)G(int, GetROP2, (HDC), DC(f, 0)); }
-static u32 SetROP216(struct w16frame *f) { return (u16)G(int, SetROP2, (HDC, int), DC(f, 2), S(f, 0)); }
-static u32 GetPolyFillMode16(struct w16frame *f) { return (u16)G(int, GetPolyFillMode, (HDC), DC(f, 0)); }
-static u32 SetPolyFillMode16(struct w16frame *f) { return (u16)G(int, SetPolyFillMode, (HDC, int), DC(f, 2), S(f, 0)); }
-static u32 GetTextCharacterExtra16(struct w16frame *f) { return (u16)G(int, GetTextCharacterExtra, (HDC), DC(f, 0)); }
+static u32 GetStretchBltMode16(struct w16frame *f) { return (u16)G(int, GetStretchBltMode, (HDC), HG(f, 0)); }
+static u32 GetBkMode16(struct w16frame *f) { return (u16)G(int, GetBkMode, (HDC), HG(f, 0)); }
+static u32 GetTextAlign16(struct w16frame *f) { return (u16)G(UINT, GetTextAlign, (HDC), HG(f, 0)); }
+static u32 SetTextAlign16(struct w16frame *f) { return (u16)G(UINT, SetTextAlign, (HDC, UINT), HG(f, 2), A(f, 0)); }
+static u32 GetROP216(struct w16frame *f) { return (u16)G(int, GetROP2, (HDC), HG(f, 0)); }
+static u32 SetROP216(struct w16frame *f) { return (u16)G(int, SetROP2, (HDC, int), HG(f, 2), S(f, 0)); }
+static u32 GetPolyFillMode16(struct w16frame *f) { return (u16)G(int, GetPolyFillMode, (HDC), HG(f, 0)); }
+static u32 SetPolyFillMode16(struct w16frame *f) { return (u16)G(int, SetPolyFillMode, (HDC, int), HG(f, 2), S(f, 0)); }
+static u32 GetTextCharacterExtra16(struct w16frame *f) { return (u16)G(int, GetTextCharacterExtra, (HDC), HG(f, 0)); }
 static u32 SetTextCharacterExtra16(struct w16frame *f)
 {
-    return (u16)G(int, SetTextCharacterExtra, (HDC, int), DC(f, 2), S(f, 0));
+    return (u16)G(int, SetTextCharacterExtra, (HDC, int), HG(f, 2), S(f, 0));
 }
 
 /* (hdc, xd, yd, wd, hd, xs, ys, ws, hs, bits, BITMAPINFO *, usage, rop) */
 static u32 StretchDIBits16(struct w16frame *f)
 {
     return (u16)G(int, StretchDIBits, (HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD),
-                  DC(f, 30), S(f, 28), S(f, 26), S(f, 24), S(f, 22), S(f, 20), S(f, 18), S(f, 16), S(f, 14),
+                  HG(f, 30), S(f, 28), S(f, 26), S(f, 24), S(f, 22), S(f, 20), S(f, 18), S(f, 16), S(f, 14),
                   P(f, 10), (const BITMAPINFO *)P(f, 6), A(f, 4), D(f, 0));
 }
 
@@ -664,89 +643,83 @@ static u32 StretchDIBits16(struct w16frame *f)
 static u32 SetDIBitsToDevice16(struct w16frame *f)
 {
     return (u16)G(int, SetDIBitsToDevice, (HDC, int, int, DWORD, DWORD, int, int, UINT, UINT, const void *, const BITMAPINFO *, UINT),
-                  DC(f, 26), S(f, 24), S(f, 22), A(f, 20), A(f, 18), S(f, 16), S(f, 14), A(f, 12), A(f, 10),
+                  HG(f, 26), S(f, 24), S(f, 22), A(f, 20), A(f, 18), S(f, 16), S(f, 14), A(f, 12), A(f, 10),
                   P(f, 6), (const BITMAPINFO *)P(f, 2), A(f, 0));
 }
 
 /* (hdc, bitmap, start, lines, bits, BITMAPINFO *, usage) */
 static u32 GetDIBits16(struct w16frame *f)
 {
-    return (u16)G(int, GetDIBits, (HDC, HBITMAP, UINT, UINT, LPVOID, LPBITMAPINFO, UINT), DC(f, 16),
-                  (HBITMAP)HO(f, 14), A(f, 12), A(f, 10), P(f, 6), (LPBITMAPINFO)P(f, 2), A(f, 0));
+    return (u16)G(int, GetDIBits, (HDC, HBITMAP, UINT, UINT, LPVOID, LPBITMAPINFO, UINT), HG(f, 16),
+                  HG(f, 14), A(f, 12), A(f, 10), P(f, 6), (LPBITMAPINFO)P(f, 2), A(f, 0));
 }
 
 static u32 SetDIBits16(struct w16frame *f)
 {
-    return (u16)G(int, SetDIBits, (HDC, HBITMAP, UINT, UINT, const void *, const BITMAPINFO *, UINT), DC(f, 16),
-                  (HBITMAP)HO(f, 14), A(f, 12), A(f, 10), P(f, 6), (const BITMAPINFO *)P(f, 2), A(f, 0));
+    return (u16)G(int, SetDIBits, (HDC, HBITMAP, UINT, UINT, const void *, const BITMAPINFO *, UINT), HG(f, 16),
+                  HG(f, 14), A(f, 12), A(f, 10), P(f, 6), (const BITMAPINFO *)P(f, 2), A(f, 0));
 }
 
 static u32 GetBitmapBits16(struct w16frame *f)     /* (bitmap, count, bits) */
 {
-    return (u32)G(LONG, GetBitmapBits, (HBITMAP, LONG, LPVOID), (HBITMAP)HO(f, 8), (LONG)D(f, 4), P(f, 0));
+    return (u32)G(LONG, GetBitmapBits, (HBITMAP, LONG, LPVOID), HG(f, 8), (LONG)D(f, 4), P(f, 0));
 }
 
 static u32 SetBitmapBits16(struct w16frame *f)
 {
-    return (u32)G(LONG, SetBitmapBits, (HBITMAP, DWORD, const void *), (HBITMAP)HO(f, 8), D(f, 4), P(f, 0));
+    return (u32)G(LONG, SetBitmapBits, (HBITMAP, DWORD, const void *), HG(f, 8), D(f, 4), P(f, 0));
 }
 
 /* regions */
 static u32 SetRectRgn16(struct w16frame *f)        /* (rgn, l, t, r, b) */
 {
-    G(BOOL, SetRectRgn, (HRGN, int, int, int, int), (HRGN)HO(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
+    G(BOOL, SetRectRgn, (HRGN, int, int, int, int), HG(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
     return 0;
 }
 
 static u32 GetRgnBox16(struct w16frame *f)         /* (rgn, RECT16 *) */
 {
     RECT r = { 0, 0, 0, 0 };
-    int k = G(int, GetRgnBox, (HRGN, LPRECT), (HRGN)HO(f, 4), &r);
+    int k = G(int, GetRgnBox, (HRGN, LPRECT), HG(f, 4), &r);
     void *o = P(f, 0);
     if (o)
         rect_to16(&r, o);
     return (u16)k;
 }
 
-static u32 OffsetRgn16(struct w16frame *f) { return (u16)G(int, OffsetRgn, (HRGN, int, int), (HRGN)HO(f, 4), S(f, 2), S(f, 0)); }
-static u32 PtInRegion16(struct w16frame *f) { return (u16)G(BOOL, PtInRegion, (HRGN, int, int), (HRGN)HO(f, 4), S(f, 2), S(f, 0)); }
-static u32 EqualRgn16(struct w16frame *f) { return (u16)G(BOOL, EqualRgn, (HRGN, HRGN), (HRGN)HO(f, 2), (HRGN)HO(f, 0)); }
-static u32 PaintRgn16(struct w16frame *f) { return (u16)G(BOOL, PaintRgn, (HDC, HRGN), DC(f, 2), (HRGN)HO(f, 0)); }
-static u32 InvertRgn16(struct w16frame *f) { return (u16)G(BOOL, InvertRgn, (HDC, HRGN), DC(f, 2), (HRGN)HO(f, 0)); }
+static u32 OffsetRgn16(struct w16frame *f) { return (u16)G(int, OffsetRgn, (HRGN, int, int), HG(f, 4), S(f, 2), S(f, 0)); }
+static u32 PtInRegion16(struct w16frame *f) { return (u16)G(BOOL, PtInRegion, (HRGN, int, int), HG(f, 4), S(f, 2), S(f, 0)); }
+static u32 EqualRgn16(struct w16frame *f) { return (u16)G(BOOL, EqualRgn, (HRGN, HRGN), HG(f, 2), HG(f, 0)); }
+static u32 PaintRgn16(struct w16frame *f) { return (u16)G(BOOL, PaintRgn, (HDC, HRGN), HG(f, 2), HG(f, 0)); }
+static u32 InvertRgn16(struct w16frame *f) { return (u16)G(BOOL, InvertRgn, (HDC, HRGN), HG(f, 2), HG(f, 0)); }
 static u32 FrameRgn16(struct w16frame *f)          /* (hdc, rgn, brush, w, h) */
 {
-    return (u16)G(BOOL, FrameRgn, (HDC, HRGN, HBRUSH, int, int), DC(f, 8), (HRGN)HO(f, 6), (HBRUSH)HO(f, 4), S(f, 2),
+    return (u16)G(BOOL, FrameRgn, (HDC, HRGN, HBRUSH, int, int), HG(f, 8), HG(f, 6), HG(f, 4), S(f, 2),
                   S(f, 0));
 }
 
 /* curves: (hdc, l, t, r, b, x1, y1, x2, y2) */
-static u32 Arc16(struct w16frame *f)
-{
-    return (u16)G(BOOL, Arc, (HDC, int, int, int, int, int, int, int, int), DC(f, 16), S(f, 14), S(f, 12), S(f, 10),
-                  S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
-}
-static u32 Pie16(struct w16frame *f)
-{
-    return (u16)G(BOOL, Pie, (HDC, int, int, int, int, int, int, int, int), DC(f, 16), S(f, 14), S(f, 12), S(f, 10),
-                  S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
-}
-static u32 Chord16(struct w16frame *f)
-{
-    return (u16)G(BOOL, Chord, (HDC, int, int, int, int, int, int, int, int), DC(f, 16), S(f, 14), S(f, 12), S(f, 10),
-                  S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
-}
+#define CURVE(name, fn)                                                             \
+    static u32 name(struct w16frame *f)                                              \
+    {                                                                                \
+        return (u16)G(BOOL, fn, (HDC, int, int, int, int, int, int, int, int), HG(f, 16), S(f, 14), S(f, 12), \
+                      S(f, 10), S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));        \
+    }
+CURVE(Arc16, Arc)
+CURVE(Pie16, Pie)
+CURVE(Chord16, Chord)
 static u32 RoundRect16(struct w16frame *f)         /* (hdc, l, t, r, b, w, h) */
 {
-    return (u16)G(BOOL, RoundRect, (HDC, int, int, int, int, int, int), DC(f, 12), S(f, 10), S(f, 8), S(f, 6),
+    return (u16)G(BOOL, RoundRect, (HDC, int, int, int, int, int, int), HG(f, 12), S(f, 10), S(f, 8), S(f, 6),
                   S(f, 4), S(f, 2), S(f, 0));
 }
 static u32 FloodFill16(struct w16frame *f)         /* (hdc, x, y, color) */
 {
-    return (u16)G(BOOL, FloodFill, (HDC, int, int, COLORREF), DC(f, 8), S(f, 6), S(f, 4), D(f, 0));
+    return (u16)G(BOOL, FloodFill, (HDC, int, int, COLORREF), HG(f, 8), S(f, 6), S(f, 4), D(f, 0));
 }
 static u32 ExtFloodFill16(struct w16frame *f)      /* (hdc, x, y, color, type) */
 {
-    return (u16)G(BOOL, ExtFloodFill, (HDC, int, int, COLORREF, UINT), DC(f, 10), S(f, 8), S(f, 6), D(f, 2), A(f, 0));
+    return (u16)G(BOOL, ExtFloodFill, (HDC, int, int, COLORREF, UINT), HG(f, 10), S(f, 8), S(f, 6), D(f, 2), A(f, 0));
 }
 
 /* GetCharWidth(hdc, first, last, INT16 *) */
@@ -757,7 +730,7 @@ static u32 GetCharWidth16(struct w16frame *f)
     INT w[256];
     if (!o || last < first || last - first >= 256)
         return 0;
-    if (!G(BOOL, GetCharWidthA, (HDC, UINT, UINT, LPINT), DC(f, 8), first, last, w))
+    if (!G(BOOL, GetCharWidthA, (HDC, UINT, UINT, LPINT), HG(f, 8), first, last, w))
         return 0;
     for (u32 i = 0; i <= (u32)(last - first); i++)
         o[i] = (s16)w[i];
@@ -886,4 +859,4 @@ static const struct w16entry gdi_e[] = {
     { 360, 4, "CreatePalette", CreatePalette16, 0 },
     { 483, 10, "MoveToEx", MoveToEx16, 0 },
 };
-const struct w16builtin w16_gdi = { "GDI", gdi_e, sizeof gdi_e / sizeof gdi_e[0] };
+const struct w16builtin w16_gdi = BUILTIN("GDI", gdi_e);

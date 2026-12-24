@@ -429,25 +429,33 @@ static struct thread *thread_of(u32 tid)
 }
 
 /* tid's thread (0: every thread) goes on if it waits in k32_wait */
+static void wake_one(u32 tid, u32 signal)
+{
+    struct thread *t = nwaiting ? thread_of(tid) : NULL;
+    if (t && t->waiting) {
+        u32 k = t->kid;
+        k32_vcall(W98RW_WAKE, &k, &signal, NULL, NULL, NULL);
+    }
+}
+
+/* tid's thread goes on if it waits in k32_wait: something it waits for was
+ * signalled. It runs as soon as the call that did so returns to the program
+ * (K32_TURN, USER32's USER_TURN), not when this thread's quantum ends. */
+void k32_signal(u32 tid) { wake_one(tid, 1); }
+
 void k32_wake(u32 tid)
 {
     if (!nwaiting)
         return;
     if (tid) {
-        struct thread *t = thread_of(tid);
-        if (t && t->waiting) {
-            u32 k = t->kid;
-            k32_vcall(W98RW_WAKE, &k, NULL, NULL, NULL, NULL);
-        }
+        wake_one(tid, 0);
         return;
     }
     for (u32 i = 0; i < threads_top; i++) {
         struct thread *t = &threads[i];
-        if (t->state == T_RUN && t->waiting && (!tid || t->tid == tid)) {
+        if (t->state == T_RUN && t->waiting) {
             u32 k = t->kid;
             k32_vcall(W98RW_WAKE, &k, NULL, NULL, NULL, NULL);
-            if (tid)
-                return;
         }
     }
 }
@@ -499,14 +507,17 @@ void k32_reply(u32 tid)
  * invalidating its windows (0: all threads) */
 EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms) { return k32_wait(ms, 1); }
 EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
+/* the same for one thread, when a message came for it (k32_signal) */
+EXPORT VOID WINAPI W98RW_Signal(DWORD tid) { k32_signal(tid); }
 EXPORT DWORD WINAPI W98RW_SendWait(DWORD tid, DWORD ms) { return k32_send_wait(tid, ms); }
 EXPORT VOID WINAPI W98RW_Reply(DWORD tid) { k32_reply(tid); }
 
 /* "Not responding", for USER32 (SendMessageTimeout's SMTO_ABORTIFHUNG,
  * IsHungAppWindow, Close Program): USER32 notes each time a thread looks
  * for messages (W98RW_ThreadAlive); a thread that has not done so for ms
- * and does not wait in k32_wait (where messages sent to it are taken) is
- * hung. A thread that waits for an object takes sent messages there too,
+ * and does not wait in k32_wait (where messages sent to it are taken), or
+ * waits there for a critical section, is hung. A thread that waits for an
+ * object takes sent messages there too,
  * so it is not; one stopped until a disc is back (k32_wait_stopped) is. */
 EXPORT VOID WINAPI W98RW_ThreadAlive(void)
 {
@@ -516,7 +527,7 @@ EXPORT VOID WINAPI W98RW_ThreadAlive(void)
 EXPORT BOOL WINAPI W98RW_ThreadHung(DWORD tid, DWORD ms)
 {
     struct thread *t = thread_of(tid);
-    return t && hint && (t->stopped || (!t->waiting && (int)(hint->ms - t->alive_ms) >= (int)ms));
+    return t && hint && (t->stopped || ((!t->waiting || t->cs_wait) && (int)(hint->ms - t->alive_ms) >= (int)ms));
 }
 
 /* Not run at all until the count at n is no longer seen, or *also (if

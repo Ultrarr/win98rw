@@ -546,6 +546,11 @@ $(B)/CPUSHARE.EXE: tools/diskbg/cpushare.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# how soon a thread runs that waits for a busy one's signal (PROBE=SIGNALS scripts/wndgap.sh), for Windows 98 too
+$(B)/SIGNALS.EXE: tools/diskbg/signals.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # InvertRect and DrawFocusRect: time and pixels (PROBE=INVPROBE scripts/wndgap.sh), for Windows 98 too
 $(B)/INVPROBE.EXE: tools/diskbg/invprobe.c
 	@mkdir -p $(B)

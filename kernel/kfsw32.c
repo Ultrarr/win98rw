@@ -50,6 +50,8 @@
  * the caller then asks DOS. */
 #define KFS_DOS 0x100
 #define MAX_KH 256
+#define VOL_FLAGS 0x4006u           /* 42Eh: case kept, Unicode names, long names */
+#define VOL_NAMES (260u << 16 | 255)
 static struct kh { u8 used, mode; u16 node; u32 pos; u16 gen; } kh[MAX_KH];   /* used: references; gen: of this open */
 struct kinfo { u32 attr, size, datetime, drive, serial, index; };
 struct kfind {
@@ -71,18 +73,15 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
 {
     if (full) {
         struct target t;
-        int k = resolve(full, &t, 1);
+        int k = resolve(full, &t, 1, E_FNF);
         if (k)
-            return k == E_NAME ? E_FNF : k;
+            return k;
         kf->magic = KFIND_MAGIC;
         kf->drive = t.v->drive;
         kf->gen = t.v->gen;
         kf->dir = attr == A_VOL ? 0 : t.dir;
         kf->idx = 0;
-        if (t.name)
-            memcpy(kf->pat, t.name, 11);
-        else
-            memset(kf->pat, '?', 11);
+        memcpy(kf->pat, t.name ? t.name : fat_any, 11);
         kf->attr = attr;
     }
     struct vol *v = kfs_vol(kf->drive);
@@ -168,13 +167,11 @@ static int room_wait(struct regs *r, const struct kh *h, u32 n)
     return 0;
 }
 
-static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
-
 static int ustr(u32 p, char *buf, u32 size)
 {
     for (u32 i = 0; i < size; i++) {
         if (!((p + i) & 0xFFF) || !i)
-            if (!ucheck(p + i, 1, 0))
+            if (!mm_user_ok(p + i, 1, 0))
                 return 0;
         if (!(buf[i] = *(const char *)(p + i)))
             return 1;
@@ -183,28 +180,27 @@ static int ustr(u32 p, char *buf, u32 size)
 }
 
 /* a long name from KERNEL32 (struct lname at p), NULL if p is 0;
- * *bad when it cannot be read or is not a name */
+ * *bad: E_NAME if it cannot be read or is not a name, else 0 */
 static const struct lname *ulname(u32 base, u32 p, int *bad)
 {
     static struct lname ln;
     *bad = 0;
     if (!p)
         return NULL;
-    if (!ucheck(base + p, sizeof ln, 0)) {
-        *bad = 1;
+    *bad = E_NAME;
+    if (!mm_user_ok(base + p, sizeof ln, 0))
         return NULL;
-    }
     memcpy(&ln, (const void *)(uptr)(base + p), sizeof ln);
-    if (!ln.n || ln.n > 255) {
-        *bad = 1;
+    if (!ln.n || ln.n > 255)
         return NULL;
-    }
-    for (u32 i = 0; i < ln.n; i++)
-        if (ln.c[i] < 0x20 || ln.c[i] == '\\' || ln.c[i] == '/' || ln.c[i] == ':' || ln.c[i] == '*' ||
-            ln.c[i] == '?' || ln.c[i] == '"' || ln.c[i] == '<' || ln.c[i] == '>' || ln.c[i] == '|') {
-            *bad = 1;
+    for (u32 i = 0; i < ln.n; i++) {
+        if (ln.c[i] < 0x20)
             return NULL;
-        }
+        for (const char *no = "\\/:*?\"<>|"; *no; no++)
+            if (ln.c[i] == *no)
+                return NULL;
+    }
+    *bad = 0;
     return &ln;
 }
 
@@ -247,6 +243,19 @@ static void ifs_kfind(struct kfind *kf, const struct ifs_found *f)
 
 static int ifs_full(const char *a) { return a[0] >= 'A' && a[0] <= 'Z' && a[1] == ':' && ifs_drive(a[0] - 'A'); }
 
+/* 425h from *pos in a file of size bytes: *pos moved, or an error */
+static int seek(struct regs *r, u32 *pos, u32 size)
+{
+    s32 d = (s32)r->ecx;
+    u32 from = r->edx == 0 ? 0 : r->edx == 1 ? *pos : size;
+    if (r->edx > 2)
+        return 1;
+    if (d < 0 && (u32)-d > from)
+        return 0x83;                /* ERROR_NEGATIVE_SEEK */
+    r->ecx = *pos = from + (u32)d;
+    return 0;
+}
+
 /* the vendor API on an FSD's drives and handles: 1 if done */
 static int ifs_vendor(struct regs *r, u32 base)
 {
@@ -269,7 +278,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         break;
     case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
-        if (!ucheck(p, sizeof(struct kfind), 1) || ((struct kfind *)p)->magic != KFIND_IFS)
+        if (!mm_user_ok(p, sizeof(struct kfind), 1) || ((struct kfind *)p)->magic != KFIND_IFS)
             return 0;
         break;
     }
@@ -314,7 +323,7 @@ static int ifs_vendor(struct regs *r, u32 base)
             k = E_HANDLE;
             break;
         }
-        if (!ucheck(p, n, !wr)) {
+        if (!mm_user_ok(p, n, !wr)) {
             k = W98RW_E_BUFFER;
             break;
         }
@@ -331,26 +340,15 @@ static int ifs_vendor(struct regs *r, u32 base)
             k = E_HANDLE;
             break;
         }
-        if (r->edx > 2) {
-            k = 1;
-            break;
-        }
         if (r->edx == 2)
             ifs_size(h, &size);
-        s32 d = (s32)r->ecx;
-        u32 from = r->edx == 0 ? 0 : r->edx == 1 ? *pos : size;
-        if (d < 0 && (u32)-d > from) {
-            k = 0x83;
-            break;
-        }
-        *pos = from + (u32)d;
-        r->ecx = *pos;
+        k = seek(r, pos, size);
         break;
     }
     case W98RW_FS_INFO: {
         u32 p = base + r->esi;
         struct ifs_stat st;
-        if (!ucheck(p, sizeof(struct kinfo), 1)) {
+        if (!mm_user_ok(p, sizeof(struct kinfo), 1)) {
             k = E_ACC;
             break;
         }
@@ -388,7 +386,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         case 5: k = ifs_dir(a, 2, 1); if (k == E_FNF) k = E_PNF; break;
         case 6: {
             u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
-            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+            if (n > (p ? 4096 : 0x10000) || (p && !mm_user_ok(p, n, 1))) {
                 k = E_ACC;
                 break;
             }
@@ -403,7 +401,7 @@ static int ifs_vendor(struct regs *r, u32 base)
     case W98RW_FS_RENAME: k = ifs_rename(a, b, 1); break;
     case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
-        if (!ucheck(p, sizeof(struct kfind), 1)) {
+        if (!mm_user_ok(p, sizeof(struct kfind), 1)) {
             k = E_ACC;
             break;
         }
@@ -444,12 +442,12 @@ static int ifs_vendor(struct regs *r, u32 base)
     case W98RW_FS_COMMIT: k = ifs_commit(h); break;
     case W98RW_FS_VOLUME: {
         u32 p = base + r->esi, serial;
-        if (!ucheck(p, 11, 1)) {
+        if (!mm_user_ok(p, 11, 1)) {
             k = E_ACC;
             break;
         }
         if (!(k = ifs_label(r->ebx, (u8 *)p, &serial))) {
-            u32 flags = 0x4006, len = 260u << 16 | 255;
+            u32 flags = VOL_FLAGS, len = VOL_NAMES;
             ifs_volinfo(r->ebx, &flags, &len);
             r->ecx = serial;
             r->edx = flags << 16 | kfs_fsd_type(r->ebx);    /* type 0: not FAT */
@@ -566,10 +564,18 @@ void kfs_vendor_call(struct regs *r)
 {
     u32 base = dpmi_sel_base((u16)r->ds);
     char a[128], b[128];
-    struct kh *h;
+    const struct lname *ln;
+    struct kh *h = handle(r->ebx);
     int k = 0;
     if (ifs_vendor(r, base))
         return;
+    switch (r->eax) {               /* the calls for a handle */
+    case W98RW_FS_CLOSE: case W98RW_FS_SEEK: case W98RW_FS_INFO: case W98RW_FS_SET_TIME: case W98RW_FS_ADDREF:
+        if (!h) {
+            r->eax = E_HANDLE;
+            return;
+        }
+    }
     switch (r->eax) {
     case W98RW_FS_DRIVES: {
         u32 m = ifs_drive_mask(), rm = ifs_removable_mask();
@@ -604,12 +610,11 @@ void kfs_vendor_call(struct regs *r)
         }
         struct fnode *f;
         u32 taken = 0;
-        int bad;
-        const struct lname *ln = ulname(base, r->edi, &bad);
-        if (bad || (ln && (r->ecx & 0xF0) != 0x10)) {
+        ln = ulname(base, r->edi, &k);
+        if (ln && (r->ecx & 0xF0) != 0x10)
             k = E_NAME;
+        if (k)
             break;
-        }
         KIO_TRY(r, k = op_open(a, (r->ebx & 0xFFFF) | OPEN_SHARED | OPEN_W32, r->ecx, (u8)r->edx, ln, &f, &taken), return);
         if (k)
             break;
@@ -624,10 +629,6 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_CLOSE:
-        if (!(h = handle(r->ebx))) {
-            k = E_HANDLE;
-            break;
-        }
         if (!--h->used)
             kh_gone(h);
         break;
@@ -636,7 +637,7 @@ void kfs_vendor_call(struct regs *r)
         int wr = r->eax == W98RW_FS_WRITE;
         if (wr)
             r->ecx = 0;             /* rejected before node_write */
-        if (!(h = handle(r->ebx)) || (wr && (r->edi & ROOM_WAIT) && (r->edi & 0x7FFF0000) != ROOM_GEN(h))) {
+        if (!h || (wr && (r->edi & ROOM_WAIT) && (r->edi & 0x7FFF0000) != ROOM_GEN(h))) {
             k = E_HANDLE;
             break;
         }
@@ -651,7 +652,7 @@ void kfs_vendor_call(struct regs *r)
             return;
         if (wr)
             r->ecx = 0;
-        if (!ucheck(p, n, !wr)) {
+        if (!mm_user_ok(p, n, !wr)) {
             k = W98RW_E_BUFFER;     /* never a kernel fault */
             break;
         }
@@ -697,32 +698,12 @@ void kfs_vendor_call(struct regs *r)
         r->ecx = done;
         break;
     }
-    case W98RW_FS_SEEK: {
-        if (!(h = handle(r->ebx))) {
-            k = E_HANDLE;
-            break;
-        }
-        s32 d = (s32)r->ecx;
-        u32 from = r->edx == 0 ? 0 : r->edx == 1 ? h->pos : nodes[h->node].size;
-        if (r->edx > 2) {
-            k = 1;
-            break;
-        }
-        if (d < 0 && (u32)-d > from) {
-            k = 0x83;               /* ERROR_NEGATIVE_SEEK */
-            break;
-        }
-        h->pos = from + (u32)d;
-        r->ecx = h->pos;
+    case W98RW_FS_SEEK:
+        k = seek(r, &h->pos, nodes[h->node].size);
         break;
-    }
     case W98RW_FS_INFO: {
-        if (!(h = handle(r->ebx))) {
-            k = E_HANDLE;
-            break;
-        }
         u32 p = base + r->esi;
-        if (!ucheck(p, sizeof(struct kinfo), 1)) {
+        if (!mm_user_ok(p, sizeof(struct kinfo), 1)) {
             k = E_ACC;
             break;
         }
@@ -738,16 +719,12 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_SET_TIME: {
-        if (!(h = handle(r->ebx))) {
-            k = E_HANDLE;
-            break;
-        }
         struct fnode *f = &nodes[h->node];
         if ((k = node_hold(f)) != 0)
             break;
         f->date = (u16)(r->ecx >> 16);
         f->time = (u16)r->ecx;
-        f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
+        node_dirty(f, 1);
         break;
     }
     case W98RW_FS_PATH: {
@@ -771,16 +748,16 @@ void kfs_vendor_call(struct regs *r)
         case 1: k = op_setattr(a, (u8)r->ecx); break;
         case 2: KIO_TRY(r, k = op_delete(a), return); break;
         case 3: {
-            int bad;
-            const struct lname *ln = ulname(base, r->edi, &bad);
-            k = bad ? E_NAME : op_mkdir(a, 1, ln);
+            ln = ulname(base, r->edi, &k);
+            if (!k)
+                k = op_mkdir(a, 1, ln);
             break;
         }
         case 4: k = op_mkdir(a, 0, NULL); break;
         case 5: KIO_TRY(r, k = op_isdir(a), return); break;
         case 6: {
             u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
-            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+            if (n > (p ? 4096 : 0x10000) || (p && !mm_user_ok(p, n, 1))) {
                 k = E_ACC;
                 break;
             }
@@ -797,15 +774,13 @@ void kfs_vendor_call(struct regs *r)
         if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0 ||
             (k = vendor_path(base + r->edi, b, sizeof b, 0)) != 0)
             break;
-        {
-            int bad;
-            const struct lname *ln = ulname(base, r->edx, &bad);
-            k = bad ? E_NAME : op_rename(a, b, ln, 1);
-        }
+        ln = ulname(base, r->edx, &k);
+        if (!k)
+            k = op_rename(a, b, ln, 1);
         break;
     case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
-        if (!ucheck(p, sizeof(struct kfind), 1)) {
+        if (!mm_user_ok(p, sizeof(struct kfind), 1)) {
             k = E_ACC;
             break;
         }
@@ -819,11 +794,8 @@ void kfs_vendor_call(struct regs *r)
         if (k)
             break;
         struct fnode *f = node_find((u32)(v - vols), &pos);
-        if (f) {
-            e.size = f->size;
-            e.date = f->date;
-            e.time = f->time;
-        }
+        if (f)
+            node_entry(f, &e);
         kf->fattr = e.attr;
         kf->size = e.size;
         kf->datetime = (u32)e.date << 16 | e.time;
@@ -863,7 +835,7 @@ void kfs_vendor_call(struct regs *r)
             state = r->ecx;         /* made again: the handle may be closed by now */
             devices = 1u << BC_COMMIT_DEV(state);
         } else if (r->ebx) {
-            if (!(h = handle(r->ebx))) {
+            if (!h) {
                 k = E_HANDLE;
                 break;
             }
@@ -883,28 +855,17 @@ void kfs_vendor_call(struct regs *r)
             k = v ? kfs_none_err(v) : E_DRIVE;
             break;
         }
-        if (!ucheck(p, 11, 1)) {
+        if (!mm_user_ok(p, 11, 1)) {
             k = E_ACC;
             break;
         }
-        struct dirent e;
-        struct dpos pos;
-        u32 idx = 0;
-        static const u8 any[12] = "???????????";
-        if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
-            memcpy((void *)p, e.name, 11);
-        else
-            memset((void *)p, ' ', 11);
+        fat_label(v, (u8 *)p);
         r->ecx = v->serial;
-        r->edx = 0x4006u << 16 | v->type;
-        r->esi = 260u << 16 | 255;
+        r->edx = VOL_FLAGS << 16 | v->type;
+        r->esi = VOL_NAMES;
         break;
     }
     case W98RW_FS_ADDREF:
-        if (!(h = handle(r->ebx))) {
-            k = E_HANDLE;
-            break;
-        }
         if (h->used == 255)
             k = E_MANY;
         else

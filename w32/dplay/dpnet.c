@@ -8,8 +8,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #define COBJMACROS
-#include "../lib/mini.h"
-#include <objbase.h>
+#include "dpcom.h"
 #include <dplay8.h>
 
 struct dpnobj {
@@ -18,19 +17,7 @@ struct dpnobj {
     int init;
 };
 
-static LONG objects, locks;
-
 /* the methods no session or connection can answer, by argument count */
-#define A0 void *t
-#define A1 A0, DWORD a
-#define A2 A1, DWORD b
-#define A3 A2, DWORD c
-#define A4 A3, DWORD d
-#define A5 A4, DWORD e
-#define A6 A5, DWORD f
-#define A7 A6, DWORD g
-#define A10 A7, DWORD h, DWORD i, DWORD j
-#define A11 A10, DWORD k
 #define ERR(n) static HRESULT WINAPI e##n(A##n) { return ((struct dpnobj *)t)->init ? DPNERR_NOCONNECTION : DPNERR_UNINITIALIZED; }
 ERR(2) ERR(3) ERR(4) ERR(5) ERR(6) ERR(7) ERR(10) ERR(11)
 
@@ -222,40 +209,11 @@ EXPORT HRESULT WINAPI DirectPlay8Create(const GUID *iid, void **out, IUnknown *o
 
 /* ------------------------------------------------------------------ COM */
 
-struct factory {
-    const void *const *vt;
-    const void *const *made;
-};
-
-static HRESULT WINAPI f_qi(void *t, REFIID r, void **out)
-{
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IClassFactory)) {
-        *out = t;
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI f_addref(void *t) { return 2; }
-static ULONG WINAPI f_release(void *t) { return 1; }
-static HRESULT WINAPI f_create(void *t, IUnknown *outer, REFIID r, void **out)
-{
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
-    return create(((struct factory *)t)->made, r, out);
-}
-static HRESULT WINAPI f_lock(void *t, BOOL l)
-{
-    if (l)
-        InterlockedIncrement(&locks);
-    else
-        InterlockedDecrement(&locks);
-    return S_OK;
-}
-static const void *const fac_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
-static struct factory fac_client = { fac_vt, client_vt }, fac_server = { fac_vt, server_vt },
-                      fac_peer = { fac_vt, peer_vt };
+static HRESULT make_client(REFIID r, void **out) { return create(client_vt, r, out); }
+static HRESULT make_server(REFIID r, void **out) { return create(server_vt, r, out); }
+static HRESULT make_peer(REFIID r, void **out) { return create(peer_vt, r, out); }
+static struct factory fac_client = { fac_vt, make_client }, fac_server = { fac_vt, make_server },
+                      fac_peer = { fac_vt, make_peer };
 
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *out)
 {
@@ -270,7 +228,3 @@ EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID r, LPVOID *out)
         return f_qi(&fac_peer, r, out);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects || locks ? S_FALSE : S_OK; }
-
-BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
