@@ -15,6 +15,12 @@ WinEvents: `ev()` in `user.h`, the order in `tools/apiprobe/events.c`.
 A call that programs make in loops gets `USER_TURN` as its first line and
 `EXPORT_TURN` (`user.h`), so that others run when it returns.
 
+Look in `user.h` before writing a helper: `ctl_*` (what the controls send,
+their fonts and colours), `set_state`, `str_dup`, `more_room` (an array that
+grows), `reg_*` (the registry), `GDI_PROC` and `K32_PROC` (GDI32's and
+KERNEL32's own functions), `own_class` and `own_child` (USER32's own boxes),
+`ui_word` (English or Russian).
+
 Use `make build-user32` and `make test-user32`. For the EDIT control,
 start with `make test-user32-edit`. GUITEST's child and thread
 checks live in `tests/guitest/process.c` and DDE checks in `tests/guitest/dde.c`.
