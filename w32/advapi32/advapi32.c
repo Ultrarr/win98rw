@@ -165,11 +165,30 @@ static void save_now(void)
     saving = 0;
 }
 
-/* KERNEL32 calls this from every wait for messages */
+static int hooked;                  /* KERNEL32 calls idle_save */
+static void WINAPI idle_save(void);
+
+/* on: KERNEL32 calls idle_save from every wait for messages; off: no more.
+ * Only while a change waits: each Sleep(0) of every program pays for it. */
+static void idle_hook(int on)
+{
+    static void (WINAPI *add)(void (WINAPI *)(void)), (WINAPI *drop)(void (WINAPI *)(void));
+    if (!add) {
+        HMODULE k = GetModuleHandleA("KERNEL32");
+        add = (void *)GetProcAddress(k, "W98RW_AddIdleHook");
+        drop = (void *)GetProcAddress(k, "W98RW_RemoveIdleHook");
+    }
+    if (add && drop)
+        (on ? add : drop)(idle_save);
+    hooked = on;
+}
+
 static void WINAPI idle_save(void)
 {
-    if (!changed)
+    if (!changed) {
+        idle_hook(0);
         return;
+    }
     DWORD now = GetTickCount();
     if ((now - changed_at >= SAVE_DELAY || now - first_at >= SAVE_LATEST) &&
         (!failed || now - failed_at >= SAVE_RETRY))
@@ -187,20 +206,14 @@ EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
 /* r: the result of a call that changes the registry */
 static LONG wrote(LONG r)
 {
-    static int hooked;
     if (r != ERROR_SUCCESS)
         return r;
     changed_at = GetTickCount();
     if (!changed)
         first_at = changed_at;
     changed = 1;
-    if (!hooked) {
-        BOOL (WINAPI *add)(void (WINAPI *)(void)) =
-            (BOOL (WINAPI *)(void (WINAPI *)(void)))(void *)GetProcAddress(GetModuleHandleA("KERNEL32"), "W98RW_AddIdleHook");
-        hooked = 1;
-        if (add)
-            add(idle_save);
-    }
+    if (!hooked)
+        idle_hook(1);
     return r;
 }
 

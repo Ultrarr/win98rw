@@ -252,7 +252,7 @@ Pentium III), opening a file (325 against 326 µs) and the start of FM.EXE
 (48.9 against 49.0 ms), both on the 486. Its Pentium MMX job stopped in
 the boot tests before the measurement, so those numbers are from one run.
 
-To compare a later build with it:
+To compare a later build with it (or with the newer [reference of 24 December](#saved-reference-of-24-december-2026)):
 
     make CPU=pmmx bench BENCH_PREV=docs/bench/base-20261223-pmmx.json
 
@@ -260,6 +260,78 @@ The compiler changes the numbers, so a local build with other compiler
 versions is not comparable: build with the
 [pinned toolchain container](../README.md#building-and-testing), or take the numbers of a full CI run. Its
 "Benchmark report" step prints `results.json` unrounded in the job log.
+
+### Saved reference of 24 December 2026
+
+One day and about 95 pull requests later, compared with the reference of
+23 December by the same full CI run (51520619896, QEMU 11.1.0,
+`main` with the fixes of [#713](https://github.com/Ultrarr/win98rw/pull/713));
+in brackets the change since the 23rd. Unrounded:
+[`base-20261224-486.json`](bench/base-20261224-486.json),
+[`base-20261224-pmmx.json`](bench/base-20261224-pmmx.json) and
+[`base-20261224-p2.json`](bench/base-20261224-p2.json). Compare later
+builds with these.
+
+| Metric | 486-20m | pentium-32m | pentium3-64m |
+|---|---:|---:|---:|
+| Boot to desktop (power-on to StartUp) | 4,745 ms (+69 %) | 2,247 ms (+2 %) | 2,030 ms (+0 %) |
+| Memory used at the desktop | 5,560 KB (+7 %) | 5,936 KB (+7 %) | 6,700 KB (+10 %) |
+| Memory free at the desktop | 14,920 KB (-2 %) | 26,832 KB (-1 %) | 58,836 KB (-1 %) |
+| CPU taken by the idle system | 0.62 % (+0.13 pp) | 0.35 % (+0.08 pp) | 0.21 % (+0.03 pp) |
+| Start and exit of a Win32 program | 5.99 ms (+5 %) | 1.51 ms (+5 %) | 0.37 ms (+7 %) |
+| Start of a program that opens a window | 11.29 ms (+5 %) | 2.86 ms (+4 %) | 0.70 ms (+5 %) |
+| Start of FM.EXE until it is ready for input | 48.3 ms (-1 %) | 12.5 ms (+1 %) | 2.9 ms (-1 %) |
+| Create, paint and close a window | 3.28 ms (-4 %) | 0.83 ms (-6 %) | 0.21 ms (-5 %) |
+| PostMessage + GetMessage round trip | 46.6 µs (+5 %) | 11.6 µs (+5 %) | 2.8 µs (+8 %) |
+| SendMessage to the shell (another process) | 96.7 µs (+2 %) | 24.4 µs (+1 %) | 6.0 µs (+2 %) |
+| Open and close a file by name | 333 µs (+2 %) | 82 µs (+2 %) | 20 µs (+3 %) |
+| List a folder of 32 files (FindFirstFile/FindNextFile) | 2,823 µs (+0 %) | 706 µs (+0 %) | 172 µs (+0 %) |
+| Create, write 1 KB, close and delete a file | 917 µs (+2 %) | 230 µs (+3 %) | 56 µs (+3 %) |
+| Write 256 KB to a new file | 9.4 ms (-18 %) | 2.4 ms (-20 %) | 0.6 ms (-19 %) |
+| Read 256 KB from a file | 7.7 ms (+2 %) | 2.0 ms (+2 %) | 0.5 ms (+2 %) |
+| System Win32 DLLs in memory | 1,616 KB (+32 %) | 1,596 KB (+32 %) | 1,592 KB (+32 %) |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 773 KB (+15 %) | 742 KB (+15 %) | 760 KB (+14 %) |
+
+Every row is ahead of Windows 98. Two rows are coarser than they look: the
+486 boot row of this run is the host's (see below), and one round of the
+idle probe is 0.05 percentage points on the Pentium MMX (its
+row was 0.29 % in the run before, with the same idle code).
+
+What had become slower was found by
+measuring the commits in between, then with
+[`qprof.sh`](../scripts/qprof.sh):
+
+| What | Since | Cause | Now |
+|---|---|---|---|
+| Idle system, Pentium III 0.19 to 0.35 %, behind Windows 98's 0.31 % | #646, #647 | SHELL writes the registry when it starts. ADVAPI32's save hook then stayed in KERNEL32's waits, so every `Sleep(0)` of every program called it. | The hook leaves when no change waits to be written. |
+| Writing 256 KB, Pentium MMX 2.5 to 2.6 ms | #667 | More lookups for the second copy of the FAT in every 4 KB call. | A file that grows links its new clusters with one look at the FAT's sector per copy. |
+| Listing a folder, 5 % | #630 | `lstrcmpA`'s word sort compared the long name with the short one, once per file. | Byte by byte. |
+| Boot, 486, 0.15 of 0.34 s | #618 | All of C0000h to EFFFFh was read again for each of its free pages. | It is read once. |
+
+What stays, as the price of what the changes are for:
+
+- starting a program takes 5 to 7 % longer: its file is looked at before
+  anything is held, so that the others run while a slow disk brings it
+  (#676), and a DLL named by its path is told from another of the same
+  name (#634). It is still 4 times as fast as on Windows 98;
+- a posted message takes 5 % longer: DispatchMessage notes which pages a
+  message needs (#687) and other small additions;
+- memory in use is 6 to 10 % more. No single change stands out: the kernel
+  image has grown by about 90 KB, GDI32's, USER32's and KERNEL32's pages in
+  use by about 190 KB, and the disk cache holds more of the larger files;
+- the rest of the boot time on the 486 (about 0.17 s) came in small steps
+  with the larger files.
+
+#702 (equal shares of the processor) changed no row by more than 2 % on the
+Pentium MMX and Pentium III; SendMessage to another process takes 3 % longer on the 486.
+
+**The boot row needs its own measurement.** With `sleep=off` a guest that
+waits for the disk skips ahead while the host still reads the image. On a
+busy host the same 486 build then boots in 2.8 to 7 s, or 17 to 22 s at
+worst, on 23 December's code as on today's. Without `sleep=off`
+(`-icount shift=5`) nine boots of one build stayed within 5 % alone and
+with six at once, and only so the real difference showed: 2.84 s on
+23 December, 3.18 s before the fix, 3.01 s after it (local builds, QEMU 8.2.2).
 
 ### File calls
 

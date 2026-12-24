@@ -21,7 +21,7 @@
 #include "bootinfo.h"
 
 #define UPPER_FIRST 0xC0                    /* pages C0000h .. EFFFFh */
-#define UPPER_END   0xF0
+#define UPPER_END   EMS_UPPER_END
 #define EMS_HANDLES 64                      /* handle 0 (the system's) included */
 #define EMS_MAX_PAGES 2048                  /* 32 MiB per VM */
 #define RESERVE_KB 512                      /* left for the kernel, as xms.c */
@@ -60,13 +60,12 @@ static void find_auto(int *mark);
 
 /* ... or one with nothing in it at all: no ROM, nothing of ours. Only
  * with W98RW_UMB set are such pages left. */
-int ems_page_unused(u32 page)
+void ems_pages_unused(int mark[UPPER_END])
 {
-    if (page < UPPER_FIRST || page >= UPPER_END || page_kind[page] != PG_NONE)
-        return 0;
-    int mark[UPPER_END] = {0};
-    find_auto(mark);
-    return mark[page];
+    find_auto(mark);                /* reads all of it, on a real adapter bus slowly: once for all pages */
+    for (u32 p = 0; p < UPPER_END; p++)
+        if (p < UPPER_FIRST || page_kind[p] != PG_NONE)
+            mark[p] = 0;
 }
 
 /* ------------------------------------------------------- upper memory */
