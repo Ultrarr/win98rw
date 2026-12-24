@@ -509,6 +509,7 @@ static void t_hal(IDirectDraw *dd)
     CHECK(total == heap_bytes && avail == hw.dwVidMemFree, "DD2 heap %u/%u", (unsigned)avail, (unsigned)total);
     t_memory_location(dd2, heap_bytes, avail);
     t_driver_takes(dd2);
+    t_kinds(dd2);
     IDirectDraw2_Release(dd2);
 
     DWORD c0[5], c[5], n0 = ddcalls();

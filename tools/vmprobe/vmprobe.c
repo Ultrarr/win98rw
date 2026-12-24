@@ -729,28 +729,32 @@ static void neighbours(DWORD bpp)
 struct kind {
     const char *name;
     DWORD caps;
+    DWORD levels;                       /* of a mipmap chain, 0: not named */
 };
 
 static const struct kind kinds[] = {
-    { "plain", DDSCAPS_OFFSCREENPLAIN },
-    { "texture", DDSCAPS_TEXTURE },
-    { "zbuffer", DDSCAPS_ZBUFFER },
-    { "target", DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE },
-    { "3ddevice", DDSCAPS_3DDEVICE },
-    { "tex+plain", DDSCAPS_TEXTURE | DDSCAPS_OFFSCREENPLAIN },
-    { "tex+target", DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE },
-    { "mipmaps", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX },
-    { "alloconload", DDSCAPS_TEXTURE | DDSCAPS_ALLOCONLOAD },
-    { "no kind", 0 },
-    { "overlay", DDSCAPS_OVERLAY },
+    { "plain", DDSCAPS_OFFSCREENPLAIN, 0 },
+    { "texture", DDSCAPS_TEXTURE, 0 },
+    { "zbuffer", DDSCAPS_ZBUFFER, 0 },
+    { "target", DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE, 0 },
+    { "3ddevice", DDSCAPS_3DDEVICE, 0 },
+    { "tex+plain", DDSCAPS_TEXTURE | DDSCAPS_OFFSCREENPLAIN, 0 },
+    { "tex+target", DDSCAPS_TEXTURE | DDSCAPS_3DDEVICE, 0 },
+    { "mipmaps", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX, 0 },
+    { "one mipmap", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX, 1 },
+    { "four mipmaps", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX, 4 },
+    { "mipmap alone", DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0 },
+    { "alloconload", DDSCAPS_TEXTURE | DDSCAPS_ALLOCONLOAD, 0 },
+    { "no kind", 0, 0 },
+    { "overlay", DDSCAPS_OVERLAY, 0 },
 };
 
 static const struct kind places[] = {
-    { "any", 0 },
-    { "video", DDSCAPS_VIDEOMEMORY },
-    { "local", DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM },
-    { "nonlocal", DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM },
-    { "system", DDSCAPS_SYSTEMMEMORY },
+    { "any", 0, 0 },
+    { "video", DDSCAPS_VIDEOMEMORY, 0 },
+    { "local", DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM, 0 },
+    { "nonlocal", DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM, 0 },
+    { "system", DDSCAPS_SYSTEMMEMORY, 0 },
 };
 
 static const struct {
@@ -785,6 +789,10 @@ static void ask(int ver, const struct kind *k, const struct kind *m, int f, DWOR
     } else if (f) {
         d.dwFlags |= DDSD_PIXELFORMAT;
         d.ddpfPixelFormat = formats[f].pf;
+    }
+    if (k->levels) {
+        d.dwFlags |= DDSD_MIPMAPCOUNT;
+        d.dwMipMapCount = k->levels;
     }
     IDirectDrawSurface *s = NULL;
     DWORD f0 = vfree(NULL), caps = 0;
