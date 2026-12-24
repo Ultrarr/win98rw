@@ -125,6 +125,8 @@ GUITEST /T check 288 stretches one DIB section onto another at 8, 24 and 32 bits
 
 GUITEST /T check 289 compares 14 raster operations under four brushes at 8 to 32 bits with their
 truth tables, bit by bit, and `GetDIBits` from 8 bits to 16, 24 and 32 with the colour table.
+Check 290 stretches pictures whole and through clip regions of one row: the first go through
+[code made for the row](gd5429.md#stretches-with-code-made-for-the-row), the others through the loops, and both must have the same pixels.
 
 GUITEST /T checks 181–188 cover [mirrored 16-bit copies](../cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
 Reflect an expansion on both axes, reduce in place with AND and
