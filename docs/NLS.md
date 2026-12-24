@@ -194,10 +194,10 @@ With the switch off GDI32 still loads the DLL to know the fonts (about
 ## Keyboard layout
 
 `w32/user32/kbd.c`. Keys come from the kernel's queue of scan codes
-(`w32/user32/keys.c`), and USER32 gives them the US layout's characters;
-while the Russian layout is active, the JCUKEN table supplies the
-characters in code page 1251. The virtual key codes stay the same, as
-in Windows.
+(`w32/user32/keys.c`) or [from a program](testing/win32.md#keys-that-a-program-presses).
+Each layout has a table of what a virtual key types with Shift, Ctrl and
+Alt, as measured on Windows 98 SE: US, and JCUKEN in code page 1251. The
+virtual key codes are the same in both, as in Windows.
 
 - Layouts and the switching hotkey are kept where Windows 98 keeps them:
 
@@ -217,10 +217,13 @@ in Windows.
   `HSHELL_LANGUAGE`.
 - `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`
   (including `HKL_NEXT`/`HKL_PREV`), `LoadKeyboardLayoutA`,
-  `GetKeyboardLayoutNameA`; `VkKeyScanA` knows the Russian letters;
+  `GetKeyboardLayoutNameA`; `VkKeyScanA`, `MapVirtualKeyA` and `ToAscii`
+  answer for the active layout;
   Alt+letter uses the active layout for menu mnemonics. For example,
   the A key (scan code 1Eh) selects a Russian File menu whose mnemonic
   is Cyrillic Ef (U+0424).
+- The right Alt key is AltGr (Ctrl and Alt) in the Russian layout and types
+  the Latin signs that have no key there: `@ $ ^ & [ ] { } < >`.
 - SHELL shows En/Ru next to the clock; a click switches.
 
 ## USER32's own words

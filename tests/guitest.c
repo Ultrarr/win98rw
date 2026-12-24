@@ -1759,6 +1759,7 @@ void __stdcall start(void)
     test_listview();
     test_ccevents();
     test_toolkeys();
+    test_typing();
     test_tabsizes();
     test_framectl();
     test_scrolbar();

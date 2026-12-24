@@ -166,6 +166,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | LVTEST | [listview.c](../../tests/guitest/listview.c) | GUITEST's checks of [the list view](../testing/win32.md#list-view) alone, for Windows 98 SE too; prints every record |
 | CCEVENT | [ccevents.c](../../tests/guitest/ccevents.c) | GUITEST's checks of [the common controls' WinEvents](../testing/win32.md#winevents-of-the-controls) alone, for Windows 98 SE too; prints every record |
 | TOOLKEYS | [toolkeys.c](../../tests/guitest/toolkeys.c) | GUITEST's checks of [the keyboard in a tool bar](../testing/win32.md#the-keyboard-in-a-tool-bar) alone, for Windows 98 SE too; prints every record |
+| TYPETEST | [typing.c](../../tests/guitest/typing.c) | GUITEST's checks of [keys that a program presses](../testing/win32.md#keys-that-a-program-presses) alone, for Windows 98 SE too; prints every record |
 | FRAMECTL | [framectl.c](../../tests/guitest/framectl.c) | GUITEST's checks of [DrawFrameControl](../testing/win32.md#frame-controls) alone, for Windows 98 SE too; prints every record |
 | SCROLBAR | [scrollbar.c](../../tests/guitest/scrollbar.c) | GUITEST's checks of [the parts of scroll bars](../testing/win32.md#scroll-bars) alone, for Windows 98 SE too; prints every record |
 | COMBOLK | [combolook.c](../../tests/guitest/combolook.c) | GUITEST's checks of [how a combo box looks](../testing/win32.md#how-a-combo-box-looks) alone, for Windows 98 SE too; prints every record. It shares [pictures.h](../../tests/guitest/pictures.h) with SCROLBAR |

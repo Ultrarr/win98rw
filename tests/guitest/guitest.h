@@ -72,6 +72,9 @@ void test_tabsizes(void);
 void test_framectl(void);
 void test_scrolbar(void);
 
+/* typing.c */
+void test_typing(void);
+
 /* combolook.c */
 void test_combolook(void);
 

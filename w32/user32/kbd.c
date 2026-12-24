@@ -1,9 +1,7 @@
 /* USER32.DLL for win98rw: keyboard layouts.
  *
- * The keys come from the BIOS (msg.c), which knows the US layout only.
- * Here the Russian layout (ЙЦУКЕН, code page 1251) takes the characters
- * of the keys over when it is the active one; the virtual keys stay as
- * they are, as in Windows.
+ * What the keys type: the US layout and the Russian one (ЙЦУКЕН, code page
+ * 1251). The virtual keys are the same in both, as in Windows.
  *
  * The layouts and the switching keys are where Windows 98 keeps them:
  *   HKCU\Keyboard Layout\Preload  "1"="00000409", "2"="00000419", ...
@@ -22,22 +20,40 @@ static HKL layouts[4];
 static int nlayouts, cur_layout, hotkey = 1, loaded;
 static int armed;                   /* the switching keys are down, nothing else typed */
 
-/* the Russian layout: scan code 02h-35h -> without Shift, with Shift (1251) */
-static const u8 ru_keys[][2] = {
-    [0x02] = { '1', '!' }, [0x03] = { '2', '"' }, [0x04] = { '3', 0xB9 }, [0x05] = { '4', ';' },
-    [0x06] = { '5', '%' }, [0x07] = { '6', ':' }, [0x08] = { '7', '?' }, [0x09] = { '8', '*' },
-    [0x0A] = { '9', '(' }, [0x0B] = { '0', ')' }, [0x0C] = { '-', '_' }, [0x0D] = { '=', '+' },
-    [0x10] = { 0xE9, 0xC9 }, [0x11] = { 0xF6, 0xD6 }, [0x12] = { 0xF3, 0xD3 }, [0x13] = { 0xEA, 0xCA },
-    [0x14] = { 0xE5, 0xC5 }, [0x15] = { 0xED, 0xCD }, [0x16] = { 0xE3, 0xC3 }, [0x17] = { 0xF8, 0xD8 },
-    [0x18] = { 0xF9, 0xD9 }, [0x19] = { 0xE7, 0xC7 }, [0x1A] = { 0xF5, 0xD5 }, [0x1B] = { 0xFA, 0xDA },
-    [0x1E] = { 0xF4, 0xD4 }, [0x1F] = { 0xFB, 0xDB }, [0x20] = { 0xE2, 0xC2 }, [0x21] = { 0xE0, 0xC0 },
-    [0x22] = { 0xEF, 0xCF }, [0x23] = { 0xF0, 0xD0 }, [0x24] = { 0xEE, 0xCE }, [0x25] = { 0xEB, 0xCB },
-    [0x26] = { 0xE4, 0xC4 }, [0x27] = { 0xE6, 0xC6 }, [0x28] = { 0xFD, 0xDD }, [0x29] = { 0xB8, 0xA8 },
-    [0x2B] = { '\\', '/' }, [0x2C] = { 0xFF, 0xDF }, [0x2D] = { 0xF7, 0xD7 }, [0x2E] = { 0xF1, 0xD1 },
-    [0x2F] = { 0xEC, 0xCC }, [0x30] = { 0xE8, 0xC8 }, [0x31] = { 0xF2, 0xD2 }, [0x32] = { 0xFC, 0xDC },
-    [0x33] = { 0xE1, 0xC1 }, [0x34] = { 0xFE, 0xDE }, [0x35] = { '.', ',' },
+/* What a key types with Shift, Ctrl and Alt in every combination that types
+ * anything; 0 for nothing (measured on Windows 98 SE, TYPETEST). The letters
+ * are not here: each types itself in the US layout and ru_letters in the
+ * Russian one, and its control character with Ctrl. */
+enum { PLAIN, SHIFT, CTRL, CTRL_SHIFT, ALTGR, ALTGR_SHIFT, NCOLS };
+struct keychars { u8 vk, c[NCOLS]; };
+#define FIRST_KEYS(two, three, four, six, seven) \
+    { '0', { '0', ')' } }, { '1', { '1', '!' } }, { '2', two }, { '3', three }, { '4', four }, { '5', { '5', '%' } }, \
+    { '6', six }, { '7', seven }, { '8', { '8', '*' } }, { '9', { '9', '(' } }
+#define LAST_KEYS \
+    { VK_BACK, { '\b', '\b', 0x7F } }, { VK_TAB, { '\t', '\t' } }, { VK_RETURN, { '\r', '\r', '\n' } }, { VK_ESCAPE, { 0x1B } }, \
+    { VK_SPACE, { ' ', ' ', ' ' } }, { VK_CANCEL, { 3 } }
+#define PAD_KEYS \
+    { VK_MULTIPLY, { '*', '*' } }, { VK_ADD, { '+', '+' } }, { VK_SUBTRACT, { '-', '-' } }, { VK_DIVIDE, { '/', '/' } }
+#define C(...) { __VA_ARGS__ }
+static const struct keychars us_keys[] = {
+    FIRST_KEYS(C('2', '@'), C('3', '#'), C('4', '$'), C('6', '^', 0, 0x1E), C('7', '&')),
+    { VK_OEM_1, { ';', ':' } }, { VK_OEM_PLUS, { '=', '+' } }, { VK_OEM_COMMA, { ',', '<' } }, { VK_OEM_MINUS, { '-', '_', 0, 0x1F } },
+    { VK_OEM_PERIOD, { '.', '>' } }, { VK_DECIMAL, { '.', '.' } }, { VK_OEM_2, { '/', '?' } }, { VK_OEM_3, { '`', '~' } },
+    { VK_OEM_4, { '[', '{', 0x1B } }, { VK_OEM_5, { '\\', '|', 0x1C } }, { VK_OEM_6, { ']', '}', 0x1D } }, { VK_OEM_7, { '\'', '"' } },
+    { VK_OEM_102, { '\\', '|', 0x1C } }, LAST_KEYS, PAD_KEYS,
 };
-#define RU_KEYS (sizeof ru_keys / sizeof ru_keys[0])
+static const struct keychars ru_keys[] = {
+    FIRST_KEYS(C('2', '"', 0, 0, '@', '@'), C('3', 0xB9), C('4', ';', 0, 0, '$', '$'), C('6', ':', 0, 0x1E, '^', '^'), C('7', '?', 0, 0, '&', '&')),
+    { VK_OEM_1, { 0xE6, 0xC6, 0x1D, 0, ';', ':' } }, { VK_OEM_PLUS, { '=', '+' } }, { VK_OEM_COMMA, { 0xE1, 0xC1, 0, 0, ',', '<' } },
+    { VK_OEM_MINUS, { '-', '_', 0x1F } }, { VK_OEM_PERIOD, { 0xFE, 0xDE, 0, 0, '.', '>' } }, { VK_DECIMAL, { ',', '\b' } },
+    { VK_OEM_2, { '.', ',', 0, 0, '/', '?' } }, { VK_OEM_3, { 0xB8, 0xA8, 0, 0, '~', '~' } }, { VK_OEM_4, { 0xF5, 0xD5, 0, 0, '[', '{' } },
+    { VK_OEM_5, { '\\', '/', 0x1C, 0, '\\', '|' } }, { VK_OEM_6, { 0xFA, 0xDA, 0x1B, 0, ']', '}' } }, { VK_OEM_7, { 0xFD, 0xDD, 0, 0, '\'', '"' } },
+    { VK_OEM_102, { '\\', '|', 0x1C, 0, '<', '>' } }, LAST_KEYS, PAD_KEYS,
+};
+static const u8 ru_letters[26] = {      /* A to Z, code page 1251 */
+    0xF4, 0xE8, 0xF1, 0xE2, 0xF3, 0xE0, 0xEF, 0xF0, 0xF8, 0xEE, 0xEB, 0xE4, 0xFC,
+    0xF2, 0xF9, 0xE7, 0xE9, 0xEA, 0xFB, 0xE5, 0xE3, 0xEC, 0xF6, 0xF7, 0xED, 0xFF,
+};
 
 static HKL hkl_of(const char *s)
 {
@@ -89,7 +105,7 @@ static void set_layout(int i)
     shell_notify(HSHELL_LANGUAGE, (HWND)h);
 }
 
-/* msg.c, at each poll: the BIOS shift flags; key: a key came */
+/* keys.c, at each poll: the BIOS shift flags; key: a key came */
 void kbd_shift_state(u8 fl, int key)
 {
     kbd_load();
@@ -108,30 +124,100 @@ void kbd_shift_state(u8 fl, int key)
     }
 }
 
-/* the character of a key in the active layout (ch: what the BIOS says) */
-u8 kbd_char(u8 scan, u8 ch, u8 fl)
+static int russian(void)
 {
     kbd_load();
-    if (layouts[cur_layout] != HKL_RU || (fl & 0x0C) || ch < 0x20 || ch >= 0x7F || scan >= RU_KEYS ||
-        !ru_keys[scan][0])
-        return ch;
-    int shift = (fl & 3) != 0;
-    u8 lo = ru_keys[scan][0];
-    if (lo >= 0xC0 || lo == 0xB8)          /* a letter: Caps Lock counts */
-        shift ^= (fl & 0x40) != 0;
-    return ru_keys[scan][shift];
+    return layouts[cur_layout] == HKL_RU;
+}
+static const struct keychars *keys_of(int ru, int *n)
+{
+    *n = ru ? (int)(sizeof ru_keys / sizeof *ru_keys) : (int)(sizeof us_keys / sizeof *us_keys);
+    return ru ? ru_keys : us_keys;
+}
+static const struct keychars *key_chars(int ru, int vk)
+{
+    int n;
+    const struct keychars *k = keys_of(ru, &n);
+    while (n && k->vk != vk)
+        k++, n--;
+    return n ? k : NULL;
 }
 
-/* the key (scan code, 100h for Shift) of a character of the Russian layout, or -1 */
-int kbd_scan_of(u8 c)
+/* Does Caps Lock turn the key's Shift round? The Russian layout's backslash
+ * is one of the keys where it does, and Caps Lock takes its Ctrl away. */
+static int caps_turns(int ru, const struct keychars *k)
 {
-    kbd_load();
-    if (layouts[cur_layout] != HKL_RU)
+    return ru && (k->c[PLAIN] >= 0xC0 || k->c[PLAIN] == 0xB8 || k->vk == VK_OEM_5);
+}
+
+/* Is the right Alt key Ctrl and Alt in the active layout (AltGr)? */
+int kbd_altgr(void) { return russian(); }
+
+/* the character of a virtual key in the active layout, 0 for none (fl: as
+ * the BIOS's flags, 3 Shift, 4 Ctrl, 8 Alt, 40h Caps Lock). The key's place
+ * does not count, as on Windows 98 SE. */
+u8 kbd_char(int vk, u8 fl)
+{
+    int ru = russian(), shift = (fl & 3) != 0, ctrl = (fl & 4) != 0, alt = (fl & 8) != 0, caps = (fl & 0x40) != 0;
+    if (vk >= 'A' && vk <= 'Z') {
+        if (ctrl)
+            return alt ? 0 : (u8)(vk & 0x1F);
+        return (u8)((ru ? ru_letters[vk - 'A'] : vk + 32) - (shift ^ caps ? 32 : 0));
+    }
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)
+        return shift || ctrl || alt ? 0 : (u8)(vk - VK_NUMPAD0 + '0');
+    const struct keychars *k = key_chars(ru, vk);
+    if (!k)
+        return 0;
+    if (caps && caps_turns(ru, k)) {
+        if (ctrl && !alt)
+            return 0;
+        shift ^= 1;
+    }
+    if (alt && !ctrl && (vk == VK_TAB || vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_CANCEL))
+        return 0;
+    return k->c[(ctrl ? alt ? ALTGR : CTRL : PLAIN) + shift];
+}
+
+/* MapVirtualKey's character of a key: the capital letter in the US layout,
+ * in the Russian one the small letter and what Shift gives of other keys */
+u8 kbd_key_top(int vk)
+{
+    int ru = russian();
+    if (vk >= 'A' && vk <= 'Z')
+        return kbd_char(vk, ru ? 0 : 1);
+    const struct keychars *k = key_chars(ru, vk);
+    if (!k)
+        return 0;
+    if (vk == VK_DECIMAL)
+        return '.';
+    int letter = k->c[PLAIN] >= 0xC0;
+    return k->c[ru && vk != VK_OEM_102 && !letter && k->c[SHIFT] ? SHIFT : PLAIN];
+}
+
+/* the key and the shift state (100h Shift, 200h Ctrl, 400h Alt) of a
+ * character, -1 when the layout does not have it */
+int kbd_key_of(u8 c)
+{
+    static const u16 state[NCOLS] = { 0, 0x100, 0x200, 0x300, 0x600, 0x700 };
+    int n, ru = russian();
+    if (!c)
         return -1;
-    for (u32 s = 0; s < RU_KEYS; s++)
-        for (int k = 0; k < 2; k++)
-            if (ru_keys[s][0] && ru_keys[s][k] == c)
-                return (int)s | k << 8;
+    if (c == 0x80)
+        return 0x232;                   /* on SE, in both layouts */
+    /* a character that several keys have: first the keys before LAST_KEYS,
+     * without Shift and Ctrl before with them */
+    const struct keychars *k = keys_of(ru, &n);
+    int main_keys = (int)(key_chars(ru, VK_BACK) - k);
+    for (int from = 0, to = main_keys; from < n; from = to, to = n)
+        for (int i = 0; i < NCOLS; i++)
+            for (int j = from; j < to; j++)
+                if (k[j].c[i] == c)
+                    return k[j].vk | (i == CTRL_SHIFT && !ru ? 0x400 : state[i]);   /* SE says 4 in the US layout */
+    for (int vk = 'A'; vk <= 'Z'; vk++)
+        for (u8 fl = 0; fl < 3; fl++)
+            if (kbd_char(vk, fl == 2 ? 4 : fl) == c)
+                return vk | state[fl];
     return -1;
 }
 
@@ -213,15 +299,20 @@ EXPORT UINT WINAPI GetKBCodePage(void) { return GetOEMCP(); }
 /* the scan code and shift state of an OEM character (-1: not on the keyboard) */
 EXPORT DWORD WINAPI OemKeyScan(WORD oem)
 {
-    char o = (char)oem, a;
-    OemToCharBuffA(&o, &a, 1);
-    SHORT v = VkKeyScanA(a);
-    if (v == -1)
-        return 0xFFFFFFFF;
-    UINT sc = MapVirtualKeyA(v & 0xFF, 0);
-    if (!sc)
-        return 0xFFFFFFFF;
-    return sc | (DWORD)(v & 0xFF00) << 8;
+    char o = (char)oem, a = o, back;
+    if ((u8)o >= ' ') {
+        OemToCharBuffA(&o, &a, 1);
+        CharToOemBuffA(&a, &back, 1);
+        if (back != o)
+            return 0xFFFFFFFF;          /* only a similar character */
+    }
+    /* as on Windows 98 SE: Ctrl+C before Ctrl+Break, Backspace, and the
+     * Latin letters' keys in the Russian layout too */
+    int letter = (a | 0x20) >= 'a' && (a | 0x20) <= 'z';
+    int v = a == 3 ? 'C' | 0x200 : a == '\b' ? VK_BACK : letter ? (a & ~0x20) | (a & 0x20 ? 0 : 0x100) : VkKeyScanA(a);
+    UINT sc = v == -1 ? 0 : MapVirtualKeyA(v & 0xFF, 0), state = (UINT)v >> 8 & 0xFF;
+    /* 2 Shift, 4 Ctrl; not the characters that take Alt */
+    return !sc || state > 3 ? 0xFFFFFFFF : sc | state << 17;
 }
 
 /* ------------------------------------------------- input from programs */
@@ -233,12 +324,9 @@ EXPORT UINT WINAPI SendInput(UINT n, LPINPUT in, int size)
     for (UINT i = 0; i < n; i++) {
         if (in[i].type == INPUT_KEYBOARD) {
             const KEYBDINPUT *k = &in[i].ki;
-            BYTE vk = (BYTE)k->wVk, sc = (BYTE)k->wScan;
-            if (!vk && sc)
-                vk = (BYTE)MapVirtualKeyA(sc, 1);
-            else if (!sc)
-                sc = (BYTE)MapVirtualKeyA(vk, 0);
-            keybd_event(vk, sc, k->dwFlags, k->dwExtraInfo);
+            /* Windows 98 SE looks neither for the key of a place (KEYEVENTF_SCANCODE
+             * is Windows 2000's) nor for the place of a key */
+            keybd_event((BYTE)k->wVk, (BYTE)k->wScan, k->dwFlags, k->dwExtraInfo);
         } else if (in[i].type == INPUT_MOUSE) {
             const MOUSEINPUT *m = &in[i].mi;
             mouse_event(m->dwFlags, (DWORD)m->dx, (DWORD)m->dy, m->mouseData, m->dwExtraInfo);
