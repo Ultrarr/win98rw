@@ -1,6 +1,7 @@
 /* APIPROBE, group classes: whose a window class is when several modules of a
  * program register, ask for and unregister the same name; and what
- * EnumDisplayDevices answers for the name of a device (H05).
+ * EnumDisplayDevices answers for the name of a device, and which hooks need
+ * a module (H05).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "probe.h"
@@ -304,6 +305,32 @@ static void unload(void)
     }
 }
 
+static LRESULT CALLBACK pass(int code, WPARAM wp, LPARAM lp) { return CallNextHookEx(NULL, code, wp, lp); }
+
+/* a hook of one thread and of all, with a module and without */
+static void hook_modules(void)
+{
+    static const struct { int id; const char *name; } ids[] = {
+        { WH_CBT, "CBT" }, { WH_GETMESSAGE, "GETMESSAGE" }, { WH_CALLWNDPROC, "CALLWNDPROC" }, { WH_KEYBOARD, "KEYBOARD" },
+        { WH_MOUSE, "MOUSE" }, { WH_SHELL, "SHELL" }, { WH_MSGFILTER, "MSGFILTER" }, { WH_SYSMSGFILTER, "SYSMSGFILTER" },
+        { WH_JOURNALRECORD, "JOURNALRECORD" } };
+    static const int by[] = { NONE, EXE, ONE, BOGUS };
+    for (int i = 0; i < (int)(sizeof ids / sizeof *ids); i++)
+        for (int all = 0; all < 2; all++) {
+            static char line[200];
+            int n = 0;
+            for (int k = 0; k < (int)(sizeof by / sizeof *by); k++) {
+                HHOOK h = SetWindowsHookExA(ids[i].id, pass, inst[by[k]], all ? 0 : GetCurrentThreadId());
+                if (h)
+                    UnhookWindowsHookEx(h);
+                n += wsprintfA(line + n, " %s=%d", inst_name[by[k]], h != 0);
+            }
+            say("API hook %s of %s:%s", ids[i].name, all ? "all threads" : "a thread", line);
+        }
+    HHOOK h = SetWindowsHookExA(WH_CBT, NULL, inst[EXE], GetCurrentThreadId());
+    say("API hook without a procedure: %d", h != 0);
+}
+
 static void adapters(void)
 {
     static const char *const names[] = { NULL, "", "\\\\.\\DISPLAY1", "\\\\.\\Display1", "\\\\.\\DISPLAY", "DISPLAY", "\\\\.\\DISPLAY2",
@@ -372,4 +399,5 @@ void classes(void)
     details();
     unload();
     adapters();
+    hook_modules();
 }

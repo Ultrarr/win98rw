@@ -352,7 +352,7 @@ are our own, so the sums of the captions differ too.
 ## Window classes of several modules
 
 Whose a window class is when the program and its DLLs use the same name.
-Measured on Windows 98 SE on 2026-12-24 with `APIPROBE /G:classes`: 456
+Measured on Windows 98 SE on 2026-12-24 with `APIPROBE /G:classes`: 455
 answers for the program, two DLLs, USER32, a null instance and one that is no
 module's; win98rw gives the same ones but for five.
 
@@ -390,7 +390,8 @@ there is no class `#32771` (SE's Alt+Tab window). A global class whose window
 procedure is in the shared arena (COMCTL32's) is everyone's here.
 
 `EnumDisplayDevices` with the adapter's name is measured by the same group
-([display-ids.md](display-ids.md)).
+([display-ids.md](display-ids.md)). So is `SetWindowsHookEx`: SE takes a hook
+for every thread with any module, even none, where NT wants one.
 
 ## DLLs of the same name
 
