@@ -170,6 +170,7 @@ void dev_set_rs(struct device *d, DWORD rs, DWORD v)
     if (d->recording) {
         d->recording->rs[rs] = v;
         d->recording->rs_mask[rs / 32] |= 1u << (rs % 32);
+        return;
     }
     d->rs[rs] = v;
     switch (rs) {
@@ -227,6 +228,7 @@ void dev_set_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
     if (d->recording) {
         d->recording->tss[stage][t] = v;
         d->recording->tss_mask[stage] |= 1u << t;
+        return;
     }
     d->tss[stage][t] = v;
     if (t == D3DTSS_ADDRESS) {
@@ -250,8 +252,14 @@ HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex)
         h = tex_handle(l);
         if (!h)
             return DDERR_OUTOFMEMORY;
-        IUnknown_AddRef(tex);
     }
+    if (d->recording) {
+        d->recording->tex[stage] = tex;
+        d->recording->tex_mask |= 1u << stage;
+        return D3D_OK;
+    }
+    if (tex)
+        IUnknown_AddRef(tex);
     if (d->tex[stage])
         IUnknown_Release(d->tex[stage]);
     d->tex[stage] = tex;
@@ -429,6 +437,8 @@ static void context_create(struct device *d)
     d->ctx = cc.dwhContext;
 }
 
+static struct device *devices;
+
 HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid, IUnknown *surf, void **out)
 {
     const struct d3d_driver *drv = drv_find(guid, ver);
@@ -491,13 +501,46 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
     d->dirty = ~0;
     TRACE("device %p version %d (%s) on %ux%u %u bits%s\n", d, ver, drv->name, rt->lpGbl->wWidth,
           rt->lpGbl->wHeight, rt->lpGbl->ddpfSurface.dwRGBBitCount, d->zb ? " with a z-buffer" : "");
+    d->next = devices;
+    devices = d;
     *out = dev_iface(d);
     return D3D_OK;
+}
+
+static void free_block(struct stateblock *b)
+{
+    if (b)
+        mem_free(b->lights);
+    mem_free(b);
+}
+
+static void forget_texture(struct stateblock *b, LPDDRAWI_DDRAWSURFACE_LCL lcl)
+{
+    for (int i = 0; i < STAGES; i++)
+        if (b->tex[i] && dd_lcl(b->tex[i]) == lcl)
+            b->tex[i] = NULL;
+}
+
+/* A state block has no reference to its textures, as on Windows 98. One
+ * that goes away leaves no texture in the block. */
+void dev_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
+{
+    for (struct device *d = devices; d; d = d->next) {
+        for (struct stateblock *b = d->blocks; b; b = b->next)
+            forget_texture(b, lcl);
+        if (d->recording)
+            forget_texture(d->recording, lcl);
+    }
 }
 
 static void dev_destroy(struct device *d)
 {
     TRACE("device %p goes\n", d);
+    for (struct device **p = &devices; *p; p = &(*p)->next)
+        if (*p == d) {
+            *p = d->next;
+            break;
+        }
     for (int i = 0; i < STAGES; i++)
         if (d->tex[i])
             IUnknown_Release(d->tex[i]);
@@ -515,9 +558,9 @@ static void dev_destroy(struct device *d)
     while (d->blocks) {
         struct stateblock *b = d->blocks;
         d->blocks = b->next;
-        mem_free(b);
+        free_block(b);
     }
-    mem_free(d->recording);
+    free_block(d->recording);
     D3DHAL_CONTEXTDESTROYDATA cd = { d->ctx, DD_OK };
     if (d->legacy)
         legacy_destroy(d);
@@ -790,11 +833,12 @@ static HRESULT WINAPI d_SetTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMAT
     D3DMATRIX *dst = transform_of(d, t);
     if (!m || !dst)
         return DDERR_INVALIDPARAMS;
-    *dst = *m;
     if (d->recording) {
         d->recording->trans[t] = *m;
         d->recording->trans_mask |= 1u << t;
+        return D3D_OK;
     }
+    *dst = *m;
     d->dirty |= DIRTY_XFORM | DIRTY_LIGHTS;
     return D3D_OK;
 }
@@ -808,6 +852,7 @@ static HRESULT WINAPI d_GetTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMAT
     return D3D_OK;
 }
 
+/* changes the device even while a state block records, as on Windows 98 */
 static HRESULT WINAPI d_MultiplyTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMATRIX *m)
 {
     struct device *d = DEV(This);
@@ -1125,25 +1170,29 @@ static HRESULT begin(struct device *d, D3DPRIMITIVETYPE pt, DWORD fvf, int index
 {
     if (d->beg_active)
         return D3DERR_INBEGIN;
-    if (!fvf_size(fvf))
+    DWORD vs = fvf_size(fvf);
+    if (!vs)
         return DDERR_INVALIDPARAMS;
-    d->beg_active = 1;
-    d->beg_indexed = indexed;
-    d->beg_pt = pt;
-    d->beg_fvf = fvf;
-    d->beg_nv = d->beg_ni = 0;
     if (indexed) {
-        DWORD size = fvf_size(fvf) * nv;
+        if (nv > 0xFFFFFFFFu / vs)
+            return DDERR_OUTOFMEMORY;
+        DWORD size = vs * nv;
         if (size > d->beg_maxv) {
             mem_free(d->beg_v);
             d->beg_v = mem_alloc(size);
             d->beg_maxv = d->beg_v ? size : 0;
         }
-        if (!d->beg_v)
+        if (!d->beg_v && size)
             return DDERR_OUTOFMEMORY;
         memcpy(d->beg_v, v, size);
-        d->beg_nv = nv;
     }
+    /* only now: after a failure there is nothing to End */
+    d->beg_active = 1;
+    d->beg_indexed = indexed;
+    d->beg_pt = pt;
+    d->beg_fvf = fvf;
+    d->beg_nv = indexed ? nv : 0;
+    d->beg_ni = 0;
     return D3D_OK;
 }
 
@@ -1319,6 +1368,7 @@ static HRESULT WINAPI d7_SetViewport(IDirect3DDevice7 *This, D3DVIEWPORT7 *vp)
     if (d->recording) {
         d->recording->vp = *vp;
         d->recording->has_vp = 1;
+        return D3D_OK;
     }
     dev_set_viewport7(d, vp);
     return D3D_OK;
@@ -1337,11 +1387,12 @@ static HRESULT WINAPI d7_SetMaterial(IDirect3DDevice7 *This, D3DMATERIAL7 *m)
     struct device *d = DEV(This);
     if (!m)
         return DDERR_INVALIDPARAMS;
-    d->mat = *m;
     if (d->recording) {
         d->recording->mat = *m;
         d->recording->has_mat = 1;
+        return D3D_OK;
     }
+    d->mat = *m;
     d->dirty |= DIRTY_LIGHTS;
     return D3D_OK;
 }
@@ -1360,6 +1411,26 @@ static struct light7 *light_at(struct device *d, DWORD i)
     return (int)i < d->nlights && d->lights[i].set ? &d->lights[i] : NULL;
 }
 
+/* the block's entry of light i, a new one if it has none; NULL: no memory */
+static struct blocklight *block_light(struct stateblock *b, DWORD i)
+{
+    for (int k = 0; k < b->nlights; k++)
+        if (b->lights[k].i == i)
+            return &b->lights[k];
+    if (b->nlights == b->maxlights) {
+        int n = b->maxlights + 8;
+        struct blocklight *l = mem_grow(b->lights, (unsigned)b->nlights * sizeof *l, (unsigned)n * sizeof *l);
+        if (!l)
+            return NULL;
+        b->lights = l;
+        b->maxlights = n;
+    }
+    struct blocklight *l = &b->lights[b->nlights++];
+    memset(l, 0, sizeof *l);
+    l->i = i;
+    return l;
+}
+
 static HRESULT WINAPI d7_SetLight(IDirect3DDevice7 *This, DWORD i, D3DLIGHT7 *l)
 {
     struct device *d = DEV(This);
@@ -1367,6 +1438,14 @@ static HRESULT WINAPI d7_SetLight(IDirect3DDevice7 *This, DWORD i, D3DLIGHT7 *l)
         return DDERR_INVALIDPARAMS;
     if (l->dltType != D3DLIGHT_DIRECTIONAL && (l->dvRange < 0 || l->dvRange > LIGHT_RANGE_MAX))
         return DDERR_INVALIDPARAMS;
+    if (d->recording) {
+        struct blocklight *b = block_light(d->recording, i);
+        if (!b)
+            return DDERR_OUTOFMEMORY;
+        b->l = *l;
+        b->has_l = 1;
+        return D3D_OK;
+    }
     if (!light_slot(d, i))
         return DDERR_OUTOFMEMORY;
     d->lights[i].l = *l;
@@ -1387,6 +1466,14 @@ static HRESULT WINAPI d7_GetLight(IDirect3DDevice7 *This, DWORD i, D3DLIGHT7 *l)
 static HRESULT WINAPI d7_LightEnable(IDirect3DDevice7 *This, DWORD i, BOOL on)
 {
     struct device *d = DEV(This);
+    if (d->recording) {
+        struct blocklight *b = block_light(d->recording, i);
+        if (!b)
+            return DDERR_OUTOFMEMORY;
+        b->on = on != 0;
+        b->has_on = 1;
+        return D3D_OK;
+    }
     if (!light_at(d, i)) {
         /* enabling a light never set makes the default light (SDK) */
         if (!light_slot(d, i))
@@ -1417,6 +1504,11 @@ static HRESULT WINAPI d7_SetClipPlane(IDirect3DDevice7 *This, DWORD i, D3DVALUE 
     struct device *d = DEV(This);
     if (!p || i >= 6)
         return DDERR_INVALIDPARAMS;
+    if (d->recording) {
+        memcpy(d->recording->clip[i], p, sizeof d->recording->clip[i]);
+        d->recording->clip_mask |= 1u << i;
+        return D3D_OK;
+    }
     memcpy(d->clipplane[i], p, sizeof d->clipplane[i]);
     d->dirty |= DIRTY_XFORM;
     return D3D_OK;
@@ -1528,8 +1620,10 @@ static HRESULT WINAPI d7_EndStateBlock(IDirect3DDevice7 *This, DWORD *h)
     return add_block(d, b, h);
 }
 
-/* applies what the block holds, or captures it from the device */
-static void run_block(struct device *d, struct stateblock *b, int apply)
+/* Applies what the block holds, or captures it from the device. A light
+ * the device does not have cannot be captured: the block keeps what it had
+ * of it. */
+static HRESULT run_block(struct device *d, struct stateblock *b, int apply)
 {
     for (DWORD i = 0; i < RS_MAX; i++)
         if (b->rs_mask[i / 32] & (1u << (i % 32))) {
@@ -1562,6 +1656,35 @@ static void run_block(struct device *d, struct stateblock *b, int apply)
         else
             b->vp = d->vp;
     }
+    for (DWORD s = 0; s < STAGES; s++)
+        if (b->tex_mask & (1u << s)) {
+            if (apply)
+                dev_set_texture(d, s, b->tex[s]);
+            else
+                b->tex[s] = d->tex[s];
+        }
+    for (DWORD i = 0; i < 6; i++)
+        if (b->clip_mask & (1u << i))
+            (apply ? d7_SetClipPlane : d7_GetClipPlane)(&d->i7, i, b->clip[i]);
+    HRESULT hr = D3D_OK;
+    for (int k = 0; k < b->nlights; k++) {
+        struct blocklight *l = &b->lights[k];
+        if (apply) {
+            if (l->has_l)
+                d7_SetLight(&d->i7, l->i, &l->l);
+            if (l->has_on)
+                d7_LightEnable(&d->i7, l->i, l->on);
+        } else {
+            struct light7 *from = light_at(d, l->i);
+            if (!from) {
+                hr = D3DERR_LIGHT_SET_FAILED;
+                continue;
+            }
+            l->l = from->l;
+            l->on = from->enabled;
+        }
+    }
+    return hr;
 }
 
 static HRESULT use_block(struct device *d, DWORD h, int apply)
@@ -1570,9 +1693,8 @@ static HRESULT use_block(struct device *d, DWORD h, int apply)
     if (d->recording)
         return D3DERR_INBEGINSTATEBLOCK;
     if (!b)
-        return DDERR_INVALIDPARAMS;
-    run_block(d, b, apply);
-    return D3D_OK;
+        return D3DERR_INVALIDSTATEBLOCK;
+    return run_block(d, b, apply);
 }
 
 static HRESULT WINAPI d7_ApplyStateBlock(IDirect3DDevice7 *This, DWORD h) { return use_block(DEV(This), h, 1); }
@@ -1587,10 +1709,26 @@ static HRESULT WINAPI d7_DeleteStateBlock(IDirect3DDevice7 *This, DWORD h)
         if ((*p)->handle == h) {
             struct stateblock *b = *p;
             *p = b->next;
-            mem_free(b);
+            free_block(b);
             return D3D_OK;
         }
-    return DDERR_INVALIDPARAMS;
+    return D3DERR_INVALIDSTATEBLOCK;
+}
+
+/* the render states of each type (D3DRENDERSTATETYPE); D3DSBT_ALL has both */
+static const BYTE block_pixel[] = {
+    2, 4, 7, 8, 9, 10, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 33, 36, 37, 38, 40, 41, 47, 52, 53, 54, 55,
+    56, 57, 58, 59, 60, 128, 129, 130, 131, 132, 133, 134, 135, 144,
+};
+static const BYTE block_vertex[] = {
+    9, 22, 28, 29, 34, 35, 36, 37, 38, 48, 136, 137, 138, 139, 140, 141, 142, 143, 145, 146, 147, 148,
+    151, 152,
+};
+
+static void mark(DWORD *mask, const BYTE *l, int n)
+{
+    for (int i = 0; i < n; i++)
+        mask[l[i] / 32] |= 1u << (l[i] % 32);
 }
 
 static HRESULT WINAPI d7_CreateStateBlock(IDirect3DDevice7 *This, D3DSTATEBLOCKTYPE type, DWORD *h)
@@ -1603,24 +1741,33 @@ static HRESULT WINAPI d7_CreateStateBlock(IDirect3DDevice7 *This, D3DSTATEBLOCKT
     struct stateblock *b = mem_alloc(sizeof *b);
     if (!b)
         return DDERR_OUTOFMEMORY;
-    /* our choice: every block type holds all render and stage states;
-     * vertex and all blocks hold the transforms, the material and the
-     * viewport too */
-    memset(b->rs_mask, 0xFF, sizeof b->rs_mask);
-    memset(b->tss_mask, 0xFF, sizeof b->tss_mask);
-    b->rs_mask[0] &= ~(1u << D3DRENDERSTATE_TEXTUREHANDLE | 1u << D3DRENDERSTATE_TEXTUREMAPBLEND |
-                       1u << D3DRENDERSTATE_TEXTUREADDRESS | 1u << D3DRENDERSTATE_TEXTUREMAG |
-                       1u << D3DRENDERSTATE_TEXTUREMIN | 1u << D3DRENDERSTATE_WRAPU | 1u << D3DRENDERSTATE_WRAPV |
-                       1u << 0);
-    b->rs_mask[1] &= ~(1u << (D3DRENDERSTATE_BORDERCOLOR - 32) | 1u << (D3DRENDERSTATE_TEXTUREADDRESSU - 32) |
-                       1u << (D3DRENDERSTATE_TEXTUREADDRESSV - 32) | 1u << (D3DRENDERSTATE_MIPMAPLODBIAS - 32) |
-                       1u << (D3DRENDERSTATE_ANISOTROPY - 32));
+    /* what Windows 98 SE with DirectX 8.1 restores */
+    int pixel = type != D3DSBT_VERTEXSTATE, vertex = type != D3DSBT_PIXELSTATE, all = type == D3DSBT_ALL;
+    if (pixel)
+        mark(b->rs_mask, block_pixel, sizeof block_pixel);
+    if (vertex)
+        mark(b->rs_mask, block_vertex, sizeof block_vertex);
     for (int s = 0; s < STAGES; s++)
-        b->tss_mask[s] &= ~(1u | 1u << D3DTSS_ADDRESS);
-    if (type != D3DSBT_PIXELSTATE) {
+        b->tss_mask[s] = pixel ? (2u << D3DTSS_TEXTURETRANSFORMFLAGS) - 2
+                               : 1u << D3DTSS_TEXCOORDINDEX | 1u << D3DTSS_TEXTURETRANSFORMFLAGS;
+    if (all) {
         b->trans_mask = 1u << D3DTRANSFORMSTATE_WORLD | 1u << D3DTRANSFORMSTATE_VIEW | 1u << D3DTRANSFORMSTATE_PROJECTION |
                         7u << D3DTRANSFORMSTATE_WORLD1 | 0xFFu << D3DTRANSFORMSTATE_TEXTURE0;
         b->has_mat = b->has_vp = 1;
+        b->tex_mask = (1u << STAGES) - 1;
+        b->clip_mask = 0x3F;
+    }
+    /* the lights there are now: later ones do not join on Capture */
+    for (int i = 0; vertex && i < d->nlights; i++) {
+        if (!d->lights[i].set)
+            continue;
+        struct blocklight *l = block_light(b, (DWORD)i);
+        if (!l) {
+            free_block(b);
+            return DDERR_OUTOFMEMORY;
+        }
+        l->has_l = all;
+        l->has_on = 1;
     }
     run_block(d, b, 0);
     return add_block(d, b, h);

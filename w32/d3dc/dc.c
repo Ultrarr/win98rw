@@ -1099,7 +1099,7 @@ static HRESULT draw_fixed(struct dc_dev *d, const struct dc_decl *dl, const stru
         if (!v)
             return DC_OUTOFMEMORY;
     }
-    return be_draw(d->be, pt, fvf & ~(DWORD)0x4000, v, stride, nv, idx, ni);
+    return be_draw(d->be, pt, fvf, v, stride, nv, idx, ni);
 }
 
 /* ------------------------------------------------------- the shader path */

@@ -65,6 +65,8 @@ void fvf_layout(DWORD fvf, struct fvf_layout *l)
 {
     DWORD pos = fvf & 0x00E;
     l->normal = pos == F_XYZ ? 12 : pos == F_XYZRHW ? 16 : pos ? 16 + 2 * (pos - F_XYZB1) : 0;
+    if ((fvf & F_POSMASK) == F_XYZW)
+        l->normal = 16;
     l->diffuse = l->normal + (fvf & F_NORMAL ? 12 : 0) + (fvf & F_PSIZE ? 4 : 0);
     l->specular = l->diffuse + (fvf & F_DIFFUSE ? 4 : 0);
     l->tex[0] = l->specular + (fvf & F_SPECULAR ? 4 : 0);

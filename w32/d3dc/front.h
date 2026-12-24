@@ -45,7 +45,7 @@ struct obj {
 struct surf {
     struct obj o;
     struct obj *container;      /* a texture's level: references go to it */
-    struct swap *swap;          /* D3D9, the device's back buffer: its swap chain is the container */
+    struct swap *swap;          /* D3D9, a back buffer: its swap chain, what GetContainer gives */
     int implicit;               /* the device's back buffer or depth buffer */
     int level;
     HDC dc;                     /* D3D9 GetDC */

@@ -238,17 +238,29 @@ struct light7 {
     int enabled, set;
 };
 
+/* a light in a state block: SetLight and LightEnable are apart */
+struct blocklight {
+    DWORD i;
+    int has_l, has_on, on;
+    D3DLIGHT7 l;
+};
+
 struct stateblock {
     DWORD handle;
     DWORD rs_mask[RS_MAX / 32];
     DWORD rs[RS_MAX];
     DWORD tss_mask[STAGES];
     DWORD tss[STAGES][TSS_MAX];
-    int has_mat, has_vp, ntrans;
+    int has_mat, has_vp;
     D3DMATERIAL7 mat;
     D3DVIEWPORT7 vp;
     DWORD trans_mask;                   /* bit n: transform state n */
     D3DMATRIX trans[24];                /* by D3DTRANSFORMSTATETYPE (TEXTURE7 is 23) */
+    DWORD tex_mask, clip_mask;          /* bit n: stage n, plane n */
+    IUnknown *tex[STAGES];              /* no reference: gone with the surface (dev_surface_gone) */
+    float clip[6][4];
+    struct blocklight *lights;
+    int nlights, maxlights;
     struct stateblock *next;
 };
 
@@ -331,7 +343,7 @@ struct device {
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     IUnknown *zbuf;                     /* its attached z-buffer (no reference) */
     int in_scene;
-    struct device *next;
+    struct device *next;                /* of all devices */
 
     /* state as the program set it */
     DWORD rs[RS_MAX];
@@ -414,6 +426,7 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
 void dev_set_rs(struct device *d, DWORD rs, DWORD v);
 void dev_set_tss(struct device *d, DWORD stage, DWORD t, DWORD v);
 HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex);
+void dev_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 void dev_lights_from_viewport(struct device *d);
 void dev_make_current(struct device *d, struct viewport *v);    /* v becomes the current viewport */
 HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);

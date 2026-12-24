@@ -173,6 +173,31 @@ primitives become DrawPrimitives2 commands.
   nothing from batching, and the program may lock the target at any
   moment).
 
+## State blocks (DirectX 7)
+
+As Windows 98 SE with DirectX 8.1 does it (D3DTEST runs the same checks
+there):
+
+- Between `BeginStateBlock` and `EndStateBlock` the `Set` calls and
+  `LightEnable` go into the block and leave the device as it is.
+  `MultiplyTransform` changes the device and is not recorded.
+- `D3DSBT_ALL` holds the transforms, the material, the viewport, the clip
+  planes, the textures, the lights and the render and stage states of the
+  other two types. `D3DSBT_PIXELSTATE` holds its render states and all
+  stage states, `D3DSBT_VERTEXSTATE` its render states, `TEXCOORDINDEX`,
+  `TEXTURETRANSFORMFLAGS` and which lights are on. The lists of render
+  states are in `device.c` (`block_pixel`, `block_vertex`).
+- `SetLight` and `LightEnable` are recorded apart. A block made by
+  `CreateStateBlock` knows the lights there were then, and `Capture` adds
+  none. A recorded light that the device does not have makes `Capture`
+  return `D3DERR_LIGHT_SET_FAILED`.
+- A block has no reference to its textures. If the program releases one
+  for good, ours forgets it and `Apply` sets no texture (our choice:
+  Windows keeps the pointer).
+- `Capture` and `Delete` of an unknown block return
+  `D3DERR_INVALIDSTATEBLOCK`. So does `Apply` here; Windows reads through
+  the bad handle and can crash.
+
 ## Geometry
 
 - Matrices are row-major, as in D3D: `clip = v · World · View · Proj ·
@@ -354,6 +379,10 @@ seen to behave otherwise:
   (`DDERR_NOTEXTUREHW`); ours draws it like any system memory texture.
 - It reports vertex blend matrices but `DrawPrimitive` with
   `D3DFVF_XYZB1` vertices fails (`E_FAIL`); ours blends.
+- `Begin` and `BeginIndexed` inside a `Begin` start anew, and `End` without
+  one returns `DDERR_INVALIDPARAMS`; ours return `D3DERR_INBEGIN` and
+  `D3DERR_NOTINBEGIN`. Ours copies the vertices in `BeginIndexed`, so it can
+  return `DDERR_OUTOFMEMORY`, and then nothing has begun.
 - It does not report `D3DDEVCAPS_DRAWPRIMITIVES2` or a W buffer on the
   RGB device.
 - Its texture modulation rounds down (white times a full-red texel is
