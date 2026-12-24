@@ -86,6 +86,18 @@ struct w16bitmap {
 
 static u16 hi(u32 v) { return (u16)(v >> 16); }
 static u16 lo(u32 v) { return (u16)v; }
+#define FAR16(p) hi(p), lo(p)       /* a far pointer among a call's WORDs */
+
+/* A call of the driver, during which GDI32 makes no other (drv_sync) */
+static u32 drv16(u32 fn, const u16 *a, int n)
+{
+    in_call++;
+    u32 r = call16(fn, a, n, NULL);
+    in_call--;
+    return r;
+}
+
+static u32 engine_count(void) { return engine_draws ? *engine_draws : 0; }
 
 /* For the calls that every figure makes: two WORD arguments as they lie on
  * the 16-bit stack, the later one first */
@@ -169,7 +181,7 @@ HOT struct handed *handed_for(const RECT *r, u32 code, int tile)
  * 1: the engine did it once too often, just now */
 HOT int note_engine(struct handed *h, int w, int ok, u32 before)
 {
-    if (ok && (!engine_draws || *engine_draws == before))
+    if (ok && engine_count() == before)
         h->engine = 0;
     else if (w <= NARROW_MAX)
         h->narrow = (u8)w;
@@ -180,12 +192,19 @@ HOT int note_engine(struct handed *h, int w, int ok, u32 before)
 
 HOT int brush_blt(const struct surf *s, const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
 {
-    u32 before = engine_draws ? *engine_draws : 0;
+    u32 before = engine_count();
     int w = r->right - r->left;
     int ok = bitblt(drv_dev16(s), r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush);
     if (note_engine(h, w, ok, before) && (code == 0xF0 || code == 0x55))
         dbgout("gdi: rop %x with %s brush at %d bpp: not by the chip\n", code, tile ? "a pattern" : "a plain", screen.bpp);
     return ok;
+}
+
+/* RealizeObject: the driver's object at out for GDI's at in; its size, 0: refused */
+static u32 realize_object(int style, u32 in, u32 out)
+{
+    u16 a[9] = { FAR16(pdev), (u16)style, FAR16(in), FAR16(out), 0, 0 };
+    return drv16(fn_realize, a, 9);
 }
 
 /* the driver's physical brush for a LOGBRUSH; 0 for a refusal. The DIB engine
@@ -197,11 +216,7 @@ static u32 realize(const void *logbrush, u32 out)
     if (!lb16)
         lb16 = map_ls(lb, sizeof lb);
     memcpy(lb, logbrush, sizeof lb);
-    u16 a[9] = { hi(pdev), lo(pdev), 2, hi(lb16), lo(lb16), hi(out), lo(out), 0, 0 };
-    in_call++;
-    u32 n = call16(fn_realize, a, 9, NULL);
-    in_call--;
-    return (u16)n;
+    return (u16)realize_object(2 /* OBJ_BRUSH */, lb16, out);
 }
 
 /* the driver's brush from 8 x 8 pixel values */
@@ -371,20 +386,23 @@ static u32 la16;
 static int line_refused, pen_bpp;
 #define LA(f) (la16 + (u32)__builtin_offsetof(struct lineargs, f))
 
-int drv_can_line(void)
+static int can_output(int refused) { return fn_output && screen.bpp != 32 && refused < ENGINE_MAX; }
+int drv_can_line(void) { return drv_on && !screen_away && can_output(line_refused); }
+
+/* after an Output: ok, and whether to ask for such figures (what) again */
+static int drawn(int ok, int *refused, const char *what)
 {
-    return drv_on && !screen_away && fn_output && screen.bpp != 32 && line_refused < ENGINE_MAX;
+    *refused = ok ? 0 : *refused + 1;
+    if (*refused == ENGINE_MAX)
+        dbgout("gdi: %s at %d bpp: not by the chip\n", what, screen.bpp);
+    return ok;
 }
 
 static int realize_pen(u32 colour)
 {
-    u16 a[9] = { hi(pdev), lo(pdev), 1, hi(LA(lp)), lo(LA(lp)), hi(LA(pen)), lo(LA(pen)), 0, 0 };
     memset(la->pen, 0, sizeof la->pen);
     memcpy(la->lp + 6, &colour, 4);
-    in_call++;
-    u32 size = call16(fn_realize, a, 9, NULL);
-    in_call--;
-    return (u16)size == PEN_BYTES;
+    return (u16)realize_object(1 /* OBJ_PEN */, LA(lp), LA(pen)) == PEN_BYTES;
 }
 
 /* four bytes of pixels of the value v */
@@ -462,13 +480,13 @@ static int pen_ready(u32 v)
 static int output(const struct surf *s, int style, int n, u32 pen, u32 brush, int rop2)
 {
     la->dm[0] = (short)rop2;
-    u32 before = engine_draws ? *engine_draws : 0;
+    u32 before = engine_count();
     u32 a[7] = { LA(clip), LA(dm), brush, pen, LA(pt), words(n, style), drv_dev16(s) };
     in_call++;
     u16 r = (u16)call_args(fn_output, a, 7, 0);
     in_call--;
     busy = 1;
-    return r && r != 0xFFFF && (!engine_draws || *engine_draws == before);
+    return r && r != 0xFFFF && engine_count() == before;
 }
 
 static void clip_to(const RECT *clip)
@@ -488,13 +506,7 @@ int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, in
         la->pt[i][1] = (short)p[i].y;
     }
     clip_to(clip);
-    if (output(s, 18 /* OS_POLYLINE */, n, LA(pen), 0, rop2)) {
-        line_refused = 0;
-        return 1;
-    }
-    if (++line_refused == ENGINE_MAX)
-        dbgout("gdi: lines at %d bpp: not by the chip\n", screen.bpp);
-    return 0;
+    return drawn(output(s, 18 /* OS_POLYLINE */, n, LA(pen), 0, rop2), &line_refused, "lines");
 }
 
 /* An upright line as such a polyline, on a card with banks, where it takes
@@ -504,7 +516,7 @@ static int upright_refused;
 
 int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2)
 {
-    if (!drv_banked || !fn_output || screen.bpp == 32 || upright_refused >= ENGINE_MAX || r->bottom - r->top < UPRIGHT_MIN)
+    if (!drv_banked || !can_output(upright_refused) || r->bottom - r->top < UPRIGHT_MIN)
         return 0;
     if (!pen_ready(v)) {
         upright_refused = ENGINE_MAX;
@@ -514,13 +526,7 @@ int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2)
     la->pt[0][1] = (short)r->top;
     la->pt[1][1] = (short)r->bottom;
     clip_to(r);
-    if (output(s, 18 /* OS_POLYLINE */, 2, LA(pen), 0, rop2)) {
-        upright_refused = 0;
-        return 1;
-    }
-    if (++upright_refused == ENGINE_MAX)
-        dbgout("gdi: upright lines at %d bpp: not by the chip\n", screen.bpp);
-    return 0;
+    return drawn(output(s, 18 /* OS_POLYLINE */, 2, LA(pen), 0, rop2), &upright_refused, "upright lines");
 }
 
 /* Whole rectangles and ellipses, as DRV_RECTANGLE and DRV_ELLIPSE */
@@ -528,7 +534,7 @@ static int shape_refused[2];
 
 int drv_can_shape(int kind)
 {
-    return drv_on && !screen_away && fn_output && screen.bpp != 32 && shape_refused[kind != DRV_RECTANGLE] < ENGINE_MAX;
+    return drv_on && !screen_away && can_output(shape_refused[kind != DRV_RECTANGLE]);
 }
 
 /* The brush of a figure without an inside. The DDK also allows a null
@@ -561,12 +567,7 @@ static u32 null_pen(void)
         np->lp[0] = PS_NULL;
     }
     if (null_bpp != screen.bpp) {
-        u32 out = np16 + sizeof np->lp;
-        u16 a[9] = { hi(pdev), lo(pdev), 1, hi(np16), lo(np16), hi(out), lo(out), 0, 0 };
-        in_call++;
-        u32 size = call16(fn_realize, a, 9, NULL);
-        in_call--;
-        if ((u16)size != PEN_BYTES)
+        if ((u16)realize_object(1, np16, np16 + sizeof np->lp) != PEN_BYTES)
             return 0;
         null_bpp = screen.bpp;
     }
@@ -615,13 +616,8 @@ int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const
     int on = kind == DRV_ELLIPSE;
     la->pt[1][0] = (short)(box->right - on); la->pt[1][1] = (short)(box->bottom - on);
     clip_to(clip);
-    if (output(s, kind, 2, pen16, brush, rop2)) {
-        *refused = 0;
-        return !look || outline_right(s, x, y, *pen);
-    }
-    if (++*refused == ENGINE_MAX)
-        dbgout("gdi: %s at %d bpp: not by the chip\n", kind == DRV_RECTANGLE ? "rectangles" : "ellipses", screen.bpp);
-    return 0;
+    return drawn(output(s, kind, 2, pen16, brush, rop2), refused, on ? "ellipses" : "rectangles") &&
+           (!look || outline_right(s, x, y, *pen));
 }
 
 /* Is the driver to be asked to combine a surface's pixels with others of the
@@ -637,7 +633,7 @@ int drv_can_copy(u32 code)
  * draw it yourself (never for SRCCOPY) */
 int drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h, u32 code)
 {
-    u32 dev = drv_dev16(s), before = engine_draws ? *engine_draws : 0;
+    u32 dev = drv_dev16(s), before = engine_count();
     if (code == 0xCC) {
         bitblt(dev, dx, dy, dev, sx, sy, w, h, src_rops[0xC], 0);
         return 1;
@@ -675,15 +671,6 @@ int drv_ddraw_ends(void)
 u32 drv_map(void *p, u32 len) { return map_ls(p, len); }
 void drv_unmap(u32 p16) { unmap_ls(p16); }
 
-static u32 realize_bitmap(int style, u32 in, u32 out)
-{
-    u16 a[9] = { hi(pdev), lo(pdev), (u16)style, hi(in), lo(in), hi(out), lo(out), 0, 0 };
-    in_call++;
-    u32 r = call16(fn_realize, a, 9, NULL);
-    in_call--;
-    return r;
-}
-
 u32 drv_bitmap(int w, int h, u32 out)
 {
     static struct w16bitmap bm;
@@ -698,10 +685,10 @@ u32 drv_bitmap(int w, int h, u32 out)
     bm.planes = 1;
     bm.bpp = (u8)screen.bpp;
     bm.widthplanes = (u32)bm.widthbytes * (u32)h;
-    return realize_bitmap(5 /* OBJ_PBITMAP */, bm16, out);
+    return realize_object(5 /* OBJ_PBITMAP */, bm16, out);
 }
 
-void drv_unbitmap(u32 p16) { realize_bitmap(-5, p16, p16); }
+void drv_unbitmap(u32 p16) { realize_object(-5, p16, p16); }
 
 u8 *drv_bits(const u8 *hdr)
 {
@@ -714,9 +701,9 @@ u8 *drv_bits(const u8 *hdr)
 
 int drv_from(const struct surf *d, u32 src16, const RECT *to, int sx, int sy, u32 rop)
 {
-    u32 before = engine_draws ? *engine_draws : 0;
+    u32 before = engine_count();
     bitblt(drv_dev16(d), to->left, to->top, src16, sx, sy, to->right - to->left, to->bottom - to->top, rop, 0);
-    return !engine_draws || *engine_draws == before;
+    return engine_count() == before;
 }
 
 static int sel_valid(u16 sel)
@@ -783,7 +770,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     int bpp = pdev_mem[9], pitch = *(const int *)(pdev_mem + DE_DELTA);
     if (!pitch)
         pitch = *(const u16 *)(pdev_mem + 6);
-    if ((bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32) || !w || !h || pitch < w * (bpp / 8) ||
+    if (!screen_depth(bpp) || !w || !h || pitch < w * (bpp / 8) ||
         pitch > 0x7FFFFFFF / h)
         return 0;
     if (depth && (bpp != depth || w != w0 || h != h0))
@@ -800,15 +787,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pitch = pitch;
     screen.bits = bits;
     screen.bpp = bpp;
-    if (bpp >= 24) {
-        screen.rmask = 0xFF0000;
-        screen.gmask = 0x00FF00;
-        screen.bmask = 0x0000FF;
-    } else {
-        screen.rmask = bpp == 8 ? 0 : rgb565 ? 0xF800 : 0x7C00;
-        screen.gmask = bpp == 8 ? 0 : rgb565 ? 0x07E0 : 0x03E0;
-        screen.bmask = bpp == 8 ? 0 : 0x001F;
-    }
+    SET_MASKS(&screen, bpp == 16 && !rgb565 ? 15 : bpp);
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
@@ -831,7 +810,7 @@ int drv_reenable(int bpp)
  * report. resume: the pitch and colour layout must stay as they are. */
 int drv_reenable_mode(int w, int h, int bpp, int resume)
 {
-    u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
+    u16 a[4] = { FAR16(pdev), FAR16(driver_info) };
     drv_dev_reset();
     disp_reg_mode(1);
     int set = fn_reenable && (u16)call16(fn_reenable, a, 4, NULL);
@@ -858,12 +837,9 @@ int drv_validate(int w, int h, int bpp)
     vm[1] = (u16)bpp;
     vm[2] = (u16)w;
     vm[3] = (u16)h;
-    u16 a[2] = { hi(vm16), lo(vm16) };
+    u16 a[2] = { FAR16(vm16) };
     drv_sync();
-    in_call++;
-    u16 r = (u16)call16(fn_validate, a, 2, NULL);
-    in_call--;
-    return r;
+    return (u16)drv16(fn_validate, a, 2);
 }
 
 int drv_can_resume(void) { return fn_reenable != 0; }
@@ -885,11 +861,9 @@ EXPORT BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp)
     u32 p = map_ls(buf, sizeof buf);
     if (!p)
         return FALSE;
-    u16 a[5] = { hi(pdev), lo(pdev), (u16)set, hi(p), lo(p) };
+    u16 a[5] = { FAR16(pdev), (u16)set, FAR16(p) };
     drv_sync();
-    in_call++;
-    u16 ok = (u16)call16(fn_gamma, a, 5, NULL);
-    in_call--;
+    u16 ok = (u16)drv16(fn_gamma, a, 5);
     unmap_ls(p);
     if (ok && !set)
         memcpy(ramp, buf, sizeof buf);
@@ -917,11 +891,9 @@ int drv_set_palette(int first, int n, const RGBQUAD *pal)
     u32 p = map_ls(buf, (u32)n * 4);
     if (!p)
         return 0;
-    u16 a[4] = { (u16)first, (u16)n, hi(p), lo(p) };
+    u16 a[4] = { (u16)first, (u16)n, FAR16(p) };
     drv_sync();
-    in_call++;
-    call16(fn_setpal, a, 4, NULL);
-    in_call--;
+    drv16(fn_setpal, a, 4);
     unmap_ls(p);
     return 1;
 }
@@ -934,33 +906,8 @@ char drv_name[MAX_PATH];            /* the driver's file, "" when there is none 
  * found in the display adapter's driver key and is ready for GDI */
 static int installed(const char *value, char *out, DWORD n)
 {
-    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
-    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
-    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
-    HKEY k;
-    if (!open || !query || !close || open(HKEY_DYN_DATA, DISPDRV_KEY, 0, KEY_READ, &k))
-        return 0;
-    DWORD type = 0, cb = n - 1;
-    LONG r = query(k, value, NULL, &type, (BYTE *)out, &cb);
-    close(k);
-    if (r || type != REG_SZ)
-        return 0;
-    out[cb < n ? cb : n - 1] = 0;
-    return out[0] != 0;
-}
-
-static int join(char *out, unsigned n, const char *dir, const char *file)
-{
-    unsigned i = 0;
-    for (; *dir && i + 1 < n; dir++)
-        out[i++] = *dir;
-    if (i && out[i - 1] != '\\' && i + 1 < n)
-        out[i++] = '\\';
-    for (; *file && i + 1 < n; file++)
-        out[i++] = *file;
-    out[i] = 0;
-    return !*file;
+    struct reg r;
+    return reg_find(&r) && reg_text(&r, HKEY_DYN_DATA, DISPDRV_KEY, value, out, n) && out[0];
 }
 
 /* The kernel's directory, which is not always GetWindowsDirectory's: both
@@ -968,7 +915,7 @@ static int join(char *out, unsigned n, const char *dir, const char *file)
 static int sts_path(char *out)
 {
     char dir[MAX_PATH];
-    return installed(DISPDRV_DIR, dir, sizeof dir) && join(out, MAX_PATH, dir, DISPDRV_STS);
+    return installed(DISPDRV_DIR, dir, sizeof dir) && path_join(out, MAX_PATH, dir, DISPDRV_STS);
 }
 
 /* The installed driver starts: DISPDRV.STS is on the disk until it has
@@ -977,7 +924,7 @@ static int sts_path(char *out)
 static int start_begin(void)
 {
     char path[MAX_PATH], mark[256];
-    DWORD n = 0, len;
+    DWORD n = 0;
     if (!sts_path(path) || !installed(DISPDRV_MARK, mark, sizeof mark))
         return 0;
     if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
@@ -989,8 +936,7 @@ static int start_begin(void)
         dbgout("gdi: cannot write %s: %s not started\n", path, drv_name);
         return 0;
     }
-    for (len = 0; mark[len]; len++)
-        ;
+    DWORD len = strlen(mark);
     int ok = WriteFile(f, mark, len, &n, NULL) && n == len && FlushFileBuffers(f);
     ok = CloseHandle(f) && ok;
     if (!ok) {
@@ -1032,8 +978,8 @@ static int choose(void)
     if (n && n < sizeof drv_name && lstrcmpiA(drv_name, "AUTO")) {
         if (lstrcmpiA(drv_name, "OFF"))
             return 1;
-    } else if (installed(DISPDRV_DRIVER, file, sizeof file) && installed(DISPDRV_DIR, dir, sizeof dir - 7) &&
-               join(sys, sizeof sys, dir, "SYSTEM") && join(drv_name, sizeof drv_name, sys, file) && start_begin()) {
+    } else if (installed(DISPDRV_DRIVER, file, sizeof file) && installed(DISPDRV_DIR, dir, sizeof dir) &&
+               path_join(sys, sizeof sys, dir, "SYSTEM") && path_join(drv_name, sizeof drv_name, sys, file) && start_begin()) {
         return 1;
     }
     drv_name[0] = 0;
@@ -1076,17 +1022,8 @@ int drv_init(void)
     return 0;
 }
 
-static int has_dir(const char *p)
-{
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            return 1;
-    return 0;
-}
-
 static int enable(const char *name)
 {
-    char tr[8];
     HMODULE h = LoadLibraryA("W16HOST.DLL");
     if (!h)
         return 0;
@@ -1104,11 +1041,11 @@ static int enable(const char *name)
     volatile u32 *(WINAPI *draws)(void) = (void *)GetProcAddress(h, "W16_EngineDraws");
     engine_draws = draws ? draws() : NULL;
     if (!init || !load || !proc || !call16 || !call_args || !map_ls || !map_sl ||
-        init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1'))
+        init(env_is("W98RW_W16TRACE", '1')))
         return 0;
     u16 m = load(name);
     char dir[MAX_PATH], path[MAX_PATH];
-    if (!m && !has_dir(name) && GetSystemDirectoryA(dir, sizeof dir) && join(path, sizeof path, dir, name))
+    if (!m && path_base(name) == name && GetSystemDirectoryA(dir, sizeof dir) && path_join(path, sizeof path, dir, name))
         m = load(path);                 /* W98RW_DISPLAY with a bare name: WINDOWS\SYSTEM too */
     if (!m) {
         dbgout("gdi: display driver %s not loaded\n", name);
@@ -1134,7 +1071,7 @@ static int enable(const char *name)
     u32 pi = map_ls(gdiinfo, sizeof gdiinfo);
     driver_info = pi;
     dmode = map_ls(dm, sizeof dm);
-    u16 a[9] = { hi(pi), lo(pi), 1 };
+    u16 a[9] = { FAR16(pi), 1 };
     if (!try16(fn_enable, a, 9))
         return 0;
     u32 size = *(const u16 *)(gdiinfo + 26);
@@ -1150,14 +1087,14 @@ static int enable(const char *name)
     pdev = map_ls(pdev_mem, size);
     if (!pdev)
         return 0;
-    u16 b[9] = { hi(pdev), lo(pdev), 0 };
+    u16 b[9] = { FAR16(pdev), 0 };
     int set = (u16)try16(fn_enable, b, 9);
     if (!set || !read_primary(0, 0, 0, 0)) {
         const u16 *d16 = (const u16 *)pdev_mem;
         dbgout("gdi: display driver %s: Enable failed (%u), PDEVICE %x %ux%u, %u bpp, row %u, bits %x:%x\n", name, set,
                d16[0], d16[1], d16[2], pdev_mem[9], d16[3], *(const u16 *)(pdev_mem + DE_BITSSEL), *(const u32 *)(pdev_mem + DE_BITSOFF));
         if (set && fn_disable) {        /* a mode GDI cannot draw in */
-            u16 d[2] = { hi(pdev), lo(pdev) };
+            u16 d[2] = { FAR16(pdev) };
             try16(fn_disable, d, 2);
         }
         return 0;
@@ -1182,61 +1119,49 @@ EXPORT int WINAPI W98RW_GdiEscape16(int code, u32 pi, u32 po)
     if (!drv_on || !fn_control)
         return 0;
     drv_sync();
-    u16 a[7] = { hi(pdev), lo(pdev), (u16)code, hi(pi), lo(pi), hi(po), lo(po) };
-    in_call++;
-    int r = (short)call16(fn_control, a, 7, NULL);
-    in_call--;
-    return r;
+    u16 a[7] = { FAR16(pdev), (u16)code, FAR16(pi), FAR16(po) };
+    return (short)drv16(fn_control, a, 7);
 }
 
 /* Win32 buffers use a block the driver can reach, up to 4 KiB each way.
  * Escape, which has no output size, gets no output back. */
 #define ESC_MAX 4096
-static void esc_trace_more(int code, int n, const void *in, int no, const void *out);
 
-/* W98RW_ESCTRACE=1: each escape a 32-bit caller sends the display
- * driver, with the first input and output DWORDs (docs/cleanroom/ati-base.md) */
-static void esc_trace(int code, int n, const void *in, int no, const void *out, int r)
+/* the DWORDs of v from number o to n, eight in a line, 0 for those past the end */
+static void esc_dump(int code, const char *what, const u32 *v, int n, int o)
 {
-    static int on = -1;
-    if (on < 0) {
-        char t[4];
-        on = GetEnvironmentVariableA("W98RW_ESCTRACE", t, sizeof t) == 1 && t[0] == '1';
-    }
-    if (!on)
-        return;
-    esc_trace_more(code, n, in, no, out);
-    const u32 *a = in, *b = out;
-    u32 iv[6] = { 0 }, ov[6] = { 0 };
-    for (int i = 0; i < 6 && a && (i + 1) * 4 <= n; i++)
-        iv[i] = a[i];
-    for (int i = 0; i < 6 && b && (i + 1) * 4 <= no; i++)
-        ov[i] = b[i];
-    dbgout("gdi: escape %x in %d [%x %x %x %x %x %x] out %d -> %d [%x %x %x %x %x %x]\n", code, n, iv[0], iv[1],
-           iv[2], iv[3], iv[4], iv[5], no, r, ov[0], ov[1], ov[2], ov[3], ov[4], ov[5]);
+    #define V(i) (o + (i) < n ? v[o + (i)] : 0)
+    for (; v && o < n; o += 8)
+        dbgout("gdi: escape %x %s +%x: %x %x %x %x %x %x %x %x\n", code, what, o * 4, V(0), V(1), V(2), V(3), V(4), V(5), V(6), V(7));
+    #undef V
 }
 
-/* the buffers an ATI 7306h request points to (size, pointer pairs at
- * DWORDs 2-3 and 4-5), after the call, and the rest of a long reply */
-static void esc_trace_more(int code, int n, const void *in, int no, const void *out)
+/* W98RW_ESCTRACE=1: each escape a 32-bit caller sends the display
+ * driver, with the first input and output DWORDs (docs/cleanroom/ati-base.md),
+ * the buffers an ATI 7306h request points to (size, pointer pairs at
+ * DWORDs 2-3 and 4-5) after the call, and the rest of a long reply */
+static void esc_trace(int code, int n, const u32 *in, int no, const u32 *out, int r)
 {
-    const u32 *a = in;
-    for (int k = 2; code == 0x7306 && a && k + 1 < 6 && (k + 2) * 4 <= n; k += 2) {
-        u32 len = a[k], p = a[k + 1];
-        if (!p || !len || len > 64 || p < 0x10000u || IsBadReadPtr((void *)p, len))
+    static int on = -1;
+    if (on < 0)
+        on = env_is("W98RW_ESCTRACE", '1');
+    if (!on)
+        return;
+    const int ni = in ? n / 4 : 0, nout = out ? no / 4 : 0;
+    for (int k = 2; code == 0x7306 && k < 6 && k + 2 <= ni; k += 2) {
+        char what[24];
+        const u32 len = in[k], *p = (const u32 *)in[k + 1];
+        if (!p || !len || len > 64 || (u32)p < 0x10000u || IsBadReadPtr(p, len))
             continue;
-        const u32 *v = (const u32 *)p;
-        for (u32 o = 0; o < len / 4; o += 8)
-            dbgout("gdi: escape %x buffer %x +%x: %x %x %x %x %x %x %x %x\n", code, p, o * 4, v[o],
-                   o + 1 < len / 4 ? v[o + 1] : 0, o + 2 < len / 4 ? v[o + 2] : 0, o + 3 < len / 4 ? v[o + 3] : 0,
-                   o + 4 < len / 4 ? v[o + 4] : 0, o + 5 < len / 4 ? v[o + 5] : 0, o + 6 < len / 4 ? v[o + 6] : 0,
-                   o + 7 < len / 4 ? v[o + 7] : 0);
+        snprintf_(what, sizeof what, "buffer %x", (u32)p);
+        esc_dump(code, what, p, (int)len / 4, 0);
     }
-    const u32 *b = out;
-    for (int o = 6; b && (o + 1) * 4 <= no && o < 64; o += 8)
-        dbgout("gdi: escape %x out +%x: %x %x %x %x %x %x %x %x\n", code, o * 4, b[o], (o + 2) * 4 <= no ? b[o + 1] : 0,
-               (o + 3) * 4 <= no ? b[o + 2] : 0, (o + 4) * 4 <= no ? b[o + 3] : 0, (o + 5) * 4 <= no ? b[o + 4] : 0,
-               (o + 6) * 4 <= no ? b[o + 5] : 0, (o + 7) * 4 <= no ? b[o + 6] : 0, (o + 8) * 4 <= no ? b[o + 7] : 0);
+    esc_dump(code, "out", out, imin(nout, 70), 6);
+    u32 iv[6] = { 0 }, ov[6] = { 0 };
+    memcpy(iv, in, (unsigned)imin(ni, 6) * 4);
+    memcpy(ov, out, (unsigned)imin(nout, 6) * 4);
+    dbgout("gdi: escape %x in %d [%x %x %x %x %x %x] out %d -> %d [%x %x %x %x %x %x]\n", code, n, iv[0], iv[1],
+           iv[2], iv[3], iv[4], iv[5], no, r, ov[0], ov[1], ov[2], ov[3], ov[4], ov[5]);
 }
 
 int drv_escape(int code, int n, const void *in, int no, void *out)
@@ -1272,7 +1197,7 @@ void drv_exit(void)
     drv_sync();
     drv_dev_reset();
     if (fn_disable) {
-        u16 a[2] = { hi(pdev), lo(pdev) };
+        u16 a[2] = { FAR16(pdev) };
         call16(fn_disable, a, 2, NULL);
     }
     drv_on = 0;
