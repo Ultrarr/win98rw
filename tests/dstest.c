@@ -32,98 +32,13 @@
 #ifndef E_PROP_ID_UNSUPPORTED
 #define E_PROP_ID_UNSUPPORTED ((HRESULT)0x80070490)
 #endif
+#define TEST "DSTEST"
+#include "lib/say.h"
+#include "lib/tone.h"
 
-static int testmode, require_hal;
-static HANDLE out;
+static int require_hal;
 
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void num(const char *what, long v)
-{
-    char b[80], t[16];
-    int n = 0, i = 0, neg = v < 0;
-    unsigned long u = neg ? -(unsigned long)v : (unsigned long)v;
-    do t[n++] = (char)('0' + u % 10); while (u /= 10);
-    for (const char *p = what; *p && i < 60; p++) b[i++] = *p;
-    b[i++] = ' ';
-    if (neg) b[i++] = '-';
-    while (n) b[i++] = t[--n];
-    b[i++] = '\r'; b[i++] = '\n'; b[i] = 0;
-    say("DSTEST: ");
-    say(b);
-}
-
-static void fail(int n, const char *what)
-{
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
-    say("DSTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-
-#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
 #define OK(n, hr, what) CHECK(n, (hr) == DS_OK, what)
-
-/* sine from a 64-entry quarter table, no FPU needed */
-static const short q[65] = {
-    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039,
-    11793, 12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159,
-    20787, 21403, 22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245,
-    27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571, 30852, 31113, 31356, 31580,
-    31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757, 32767 };
-
-static int sine(unsigned ph)                /* ph: 0..65535 is one period */
-{
-    unsigned i = (ph >> 8) & 255, k = i & 63;
-    int v = (i & 64) ? q[64 - k] : q[k];
-    return i & 128 ? -v : v;
-}
-
-/* n bytes of a tone at hz (half amplitude) in 16-bit mono or 8-bit mono */
-static void tone(void *buf, unsigned n, unsigned rate, unsigned hz, int bits, unsigned *ph)
-{
-    unsigned step = (unsigned)((unsigned long long)hz * 65536 / rate);
-    unsigned char *b = buf;
-    short *s = buf;
-    for (unsigned i = 0; i < n / (unsigned)(bits / 8); i++, *ph += step) {
-        int v = sine(*ph & 0xFFFF) / 2;
-        if (bits == 8)
-            *b++ = (unsigned char)((v >> 8) + 128);
-        else
-            *s++ = (short)v;
-    }
-}
-
-static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
-{
-    f->wFormatTag = WAVE_FORMAT_PCM;
-    f->nChannels = (WORD)ch;
-    f->nSamplesPerSec = rate;
-    f->wBitsPerSample = (WORD)bits;
-    f->nBlockAlign = (WORD)(ch * bits / 8);
-    f->nAvgBytesPerSec = rate * f->nBlockAlign;
-    f->cbSize = 0;
-}
 
 static LPDIRECTSOUND ds;
 static LPDIRECTSOUNDBUFFER prim;
@@ -146,7 +61,7 @@ static LPDIRECTSOUNDBUFFER make(int n, DWORD flags, unsigned rate, int bits, DWO
     OK(n, IDirectSoundBuffer_Lock(b, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER), "Lock of the whole buffer");
     CHECK(n, n1 == bytes && !p2 && !n2, "Lock of the whole buffer: sizes");
     unsigned ph = 0;
-    tone(p1, n1, rate, hz, bits, &ph);
+    tone(p1, n1 / (unsigned)(bits / 8), rate, hz, bits, 1, &ph);
     OK(n, IDirectSoundBuffer_Unlock(b, p1, n1, p2, n2), "Unlock");
     return b;
 }
@@ -383,7 +298,7 @@ static void check_stream(void)
     DWORD n1, n2, play, write, next = 0, wraps = 0, fed = 0;
     /* the first half again, so the phase runs on from the end of the buffer */
     OK(31, IDirectSoundBuffer_Lock(s, 0, size, &p1, &n1, &p2, &n2, 0), "Lock");
-    tone(p1, n1, 22050, 2000, 16, &ph);
+    tone(p1, n1 / 2, 22050, 2000, 16, 1, &ph);
     IDirectSoundBuffer_Unlock(s, p1, n1, p2, n2);
     next = 0;
     /* a lock across the end comes back in two parts */
@@ -420,9 +335,9 @@ static void check_stream(void)
         CHECK(35, n1 + n2 == n && (p2 ? n1 == size - next : n1 == n), "Lock sizes");
         if (p2 || next + n == size)     /* through the end (a refill can stop right at it) */
             wraps++;
-        tone(p1, n1, 22050, 2000, 16, &ph);
+        tone(p1, n1 / 2, 22050, 2000, 16, 1, &ph);
         if (p2)
-            tone(p2, n2, 22050, 2000, 16, &ph);
+            tone(p2, n2 / 2, 22050, 2000, 16, 1, &ph);
         OK(35, IDirectSoundBuffer_Unlock(s, p1, n1, p2, n2), "Unlock");
         next = (next + n) % size;
         fed += n;
@@ -773,12 +688,8 @@ static void check_mixer(void)
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'h')
-            require_hal = 1;
+    testmode = has(GetCommandLineA(), 't');
+    require_hal = has(GetCommandLineA(), 'h');
     check_devices();
     if (devices < 2 || waveOutGetNumDevs() == 0) {
         CHECK(2, !require_hal, "no sound card for the DirectSound VxD test");

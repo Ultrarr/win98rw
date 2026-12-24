@@ -9,30 +9,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
-static HANDLE log_file;
 static char line[600];
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 static int lower(int c)
 {
@@ -47,7 +26,7 @@ static int same(const char *a, const char *b)
 }
 
 /* s contains t, ignoring case */
-static int has(const char *s, DWORD n, const char *t)
+static int has_text(const char *s, DWORD n, const char *t)
 {
     int l = lstrlenA(t);
     for (DWORD i = 0; i + l <= n; i++) {
@@ -141,10 +120,10 @@ static int display_hw(HKEY k)
             return 1;
     }
     n = sizeof b - 1;
-    if (!RegQueryValueExA(k, "CompatibleIDs", NULL, &t, (BYTE *)b, &n) && has(b, n, "CC_03"))
+    if (!RegQueryValueExA(k, "CompatibleIDs", NULL, &t, (BYTE *)b, &n) && has_text(b, n, "CC_03"))
         return 1;
     n = sizeof b - 1;
-    return !RegQueryValueExA(k, "HardwareID", NULL, &t, (BYTE *)b, &n) && has(b, n, "CC_03");
+    return !RegQueryValueExA(k, "HardwareID", NULL, &t, (BYTE *)b, &n) && has_text(b, n, "CC_03");
 }
 
 static void enum_keys(void)
@@ -260,11 +239,7 @@ static void display_devices(void)
 
 void __stdcall start(void)
 {
-    log_file = CreateFileA("C:\\DEVPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-    if (log_file == INVALID_HANDLE_VALUE)
-        log_file = NULL;
-    else
-        SetFilePointer(log_file, 0, NULL, FILE_END);
+    log_open("DEVPROBE", OPEN_ALWAYS);
     OSVERSIONINFOA v;
     memset(&v, 0, sizeof v);
     v.dwOSVersionInfoSize = sizeof v;
@@ -276,7 +251,5 @@ void __stdcall start(void)
     dump_key(HKEY_LOCAL_MACHINE, "HKLM", "System\\CurrentControlSet\\Services\\Class\\Display", 3);
     dyn_keys();
     note("DEVPROBE: done");
-    if (log_file)
-        CloseHandle(log_file);
     ExitProcess(0);
 }

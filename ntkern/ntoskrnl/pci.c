@@ -52,8 +52,7 @@ VOID __cdecl PCIFreePages(PVOID lin)
 
 ULONG __cdecl PCILinToPhys(PVOID lin)
 {
-    unsigned v = (unsigned)lin, p = kapi->lin2phys(v & ~0xFFFu);
-    return p == 0xFFFFFFFFu ? 0 : p + (v & 0xFFF);
+    return mm_phys(lin);
 }
 
 /* MEMORY_CACHING_TYPE as for MmMapIoSpace: write combining (2, 5) through

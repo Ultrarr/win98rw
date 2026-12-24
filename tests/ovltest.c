@@ -18,69 +18,16 @@
 #define INITGUID
 #include <windows.h>
 #include <ddraw.h>
-
-void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
-void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
+#define TEST "OVLTEST"
+#define TEST_SCREEN
+#include "lib/test.h"
 
 #define YUY2 MAKEFOURCC('Y', 'U', 'Y', '2')
 #define UYVY MAKEFOURCC('U', 'Y', 'V', 'Y')
 
-static int on_w98rw, soft, test_mode, has_uyvy;
+static int soft, has_uyvy;
 static DDCAPS caps;
-static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
-
-static void out(const char *s)
-{
-    if (on_w98rw)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    if (logf != INVALID_HANDLE_VALUE) {
-        DWORD w;
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-    }
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "OVLTEST: ");
-    wvsprintfA(b + 9, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-static void finish(int code)
-{
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-static int check_no;
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
-#define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_at(check_no, __LINE__, "%s returned %x, want %x", #call, (unsigned)hr_, (unsigned)(want)); } while (0)
-
-static void fail_at(int n, int line, const char *fmt, ...)
-{
-    char b[200];
-    va_list ap;
-    va_start(ap, fmt);
-    wvsprintfA(b, fmt, ap);
-    va_end(ap);
-    note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
-}
-
-static void pump(void)
-{
-    MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
-        DispatchMessageA(&m);
-}
 
 static void desc_init(DDSURFACEDESC *d)
 {
@@ -306,14 +253,9 @@ static void t_overlays(IDirectDraw *dd)
 
 void __stdcall start(void)
 {
-    on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
+    test_start();
     char v[8];
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            test_mode = 1;
     soft = GetEnvironmentVariableA("W98RW_DDOVERLAY", v, sizeof v) && !lstrcmpiA(v, "soft");
-    if (!on_w98rw)
-        logf = CreateFileA("OVLTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = DefWindowProcA;

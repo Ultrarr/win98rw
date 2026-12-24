@@ -2,21 +2,16 @@
 /* H02b. Disposable FAT volumes, C: on KFS and D: through FATFSD. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 static HANDLE files[256];
-
-static void emit(const char *s)
-{
-    while (*s)
-        __asm__ volatile ("outb %0,$0xe9" :: "a"(*s++));
-}
 
 static void check(BOOL ok, const char *where)
 {
     if (!ok) {
         char line[96];
         wsprintfA(line, "FSDCAP FAIL %s err=%lu\r\n", where, GetLastError());
-        emit(line);
+        debug_out(line);
         ExitProcess(2);
     }
 }
@@ -47,7 +42,7 @@ static BOOL attempt(const char *path, DWORD count)
     }
     wsprintfA(line, "FSDCAP %s count=%lu error=%lu present=%lu retry=%lu\r\n",
               path, count, first, present, retry);
-    emit(line);
+    debug_out(line);
     return first == ERROR_TOO_MANY_OPEN_FILES && !present && h != INVALID_HANDLE_VALUE;
 }
 
@@ -74,9 +69,9 @@ void WINAPI start(void)
     while (--count)
         check(CloseHandle(files[count - 1]), "close");
     if (!short_ok || !long_ok) {
-        emit("FSDCAP FAIL create or retry\r\n");
+        debug_out("FSDCAP FAIL create or retry\r\n");
         ExitProcess(1);
     }
-    emit("FSDCAP done\r\n");
+    debug_out("FSDCAP done\r\n");
     ExitProcess(0);
 }

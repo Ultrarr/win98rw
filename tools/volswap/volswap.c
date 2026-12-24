@@ -12,15 +12,10 @@
  * No CRT. SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 static char drv = 'D';
 static char buf[65536];
-
-static void out(const char *s)
-{
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
 
 static void __cdecl note(const char *f, ...)
 {
@@ -30,8 +25,8 @@ static void __cdecl note(const char *f, ...)
     int n = wvsprintfA(b, f, a);
     va_end(a);
     lstrcpyA(b + n, "\r\n");
-    out("VOLSWAP: ");
-    out(b);
+    debug_out("VOLSWAP: ");
+    debug_out(b);
 }
 
 static char *P(const char *rest)

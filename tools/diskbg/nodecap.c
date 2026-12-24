@@ -2,21 +2,16 @@
 /* H02b. Run once on a disposable C: drive. Only create new files. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 static HANDLE files[300];
-
-static void emit(const char *s)
-{
-    while (*s)
-        __asm__ volatile ("outb %0,$0xe9" :: "a"(*s++));
-}
 
 static void check(BOOL ok, const char *where)
 {
     if (!ok) {
         char line[96];
         wsprintfA(line, "NODECAP FAIL %s err=%lu\r\n", where, GetLastError());
-        emit(line);
+        debug_out(line);
         ExitProcess(1);
     }
 }
@@ -43,7 +38,7 @@ void WINAPI start(void)
     if (count == sizeof files / sizeof files[0]) {
         while (count)
             check(CloseHandle(files[--count]), "close");
-        emit("NODECAP limit not reached at 300\r\n");
+        debug_out("NODECAP limit not reached at 300\r\n");
         ExitProcess(2);
     }
     /* Release just one file. The next create has to reuse that slot. */
@@ -53,15 +48,15 @@ void WINAPI start(void)
     DWORD retry_error = retry == INVALID_HANDLE_VALUE ? GetLastError() : 0;
     wsprintfA(line, "NODECAP opened=%lu error=%lu exists=%lu retry=%u retry_error=%lu\r\n",
               count, error, exists, retry != INVALID_HANDLE_VALUE, retry_error);
-    emit(line);
+    debug_out(line);
     while (--count)
         check(CloseHandle(files[count - 1]), "close");
     if (retry != INVALID_HANDLE_VALUE)
         check(CloseHandle(retry), "close retry");
     if (error != ERROR_TOO_MANY_OPEN_FILES || exists || retry == INVALID_HANDLE_VALUE) {
-        emit("NODECAP FAIL create or retry\r\n");
+        debug_out("NODECAP FAIL create or retry\r\n");
         ExitProcess(1);
     }
-    emit("NODECAP done\r\n");
+    debug_out("NODECAP done\r\n");
     ExitProcess(0);
 }

@@ -6,31 +6,15 @@
  * TURNTEST.EXE (ALONE) is only these, for Windows 98 too, where
  * GUITEST does not load. */
 #include "guitest.h"
+#include "busy.h"
 
 #define W 120                           /* what is drawn on */
 #define H 60
 
-static volatile LONG spun, stop;
 static HINSTANCE inst;
 static DWORD first;                     /* the thread of the checks; the other one has log 1 */
 static char seq[2][600];
 static int nseq[2];
-
-static DWORD WINAPI spinner(void *arg)
-{
-    (void)arg;
-    while (!stop)
-        if (!(++spun & 0xFFF))
-            Sleep(0);
-    return 0;
-}
-static DWORD WINAPI waker(void *arg)
-{
-    (void)arg;
-    while (!stop)
-        Sleep(1);
-    return 0;
-}
 
 /* ------------------------------------------------- the life of a window */
 
@@ -253,25 +237,6 @@ void test_turns(void)
 }
 
 #ifdef ALONE
-static void say(const char *a, const char *b)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-    if (b)
-        say(b, NULL);
-}
-int same(const char *a, const char *b) { return !lstrcmpA(a, b); }
-void note(const char *what) { say("TURNTEST ", what); say("\r\n", NULL); }
-void fail(int n, const char *what)
-{
-    say("TURNTEST FAIL: ", what);
-    say("\r\n", NULL);
-    ExitProcess((UINT)n);
-}
-void WINAPI start(void)
-{
-    test_turns();
-    note("done");
-    ExitProcess(0);
-}
+#include "alone.h"
+ALONE_MAIN("TURNTEST", test_turns())
 #endif

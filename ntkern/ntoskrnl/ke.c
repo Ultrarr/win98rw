@@ -251,6 +251,37 @@ static int try_wait(ULONG n, PVOID *objs, WAIT_TYPE type, int take)
 
 static void sched_yield(void);
 
+/* lets the others run until the wait is satisfied (try_wait's result) or
+ * its time is up (-1); with no objects, just until then */
+static int wait_until(ULONG n, PVOID *objs, WAIT_TYPE type, ULONGLONG due)
+{
+    int r;
+    if (due != NO_DUE)
+        ke_fast(1);
+    for (;;) {
+        struct _KTHREAD *t = ntk_cur;
+        if (t != &ntk_sys0) {
+            t->state = TH_WAIT;
+            t->wcount = n;
+            t->wobjs = objs;
+            t->wtype = type;
+            t->wdue = due;
+            sched_yield();
+            t->state = TH_READY;
+        } else {
+            ke_service();
+        }
+        r = try_wait(n, objs, type, 1);
+        if (r >= 0 || (due != NO_DUE && ke_time() >= due))
+            break;
+        if (t == &ntk_sys0)
+            kapi->idle();       /* interrupts on until the next one */
+    }
+    if (due != NO_DUE)
+        ke_fast(0);
+    return r;
+}
+
 NTSTATUS NTAPI KeWaitForMultipleObjects(ULONG n, PVOID objs[], WAIT_TYPE type, KWAIT_REASON reason,
                                         KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout,
                                         PKWAIT_BLOCK blocks)
@@ -264,31 +295,7 @@ NTSTATUS NTAPI KeWaitForMultipleObjects(ULONG n, PVOID objs[], WAIT_TYPE type, K
         return STATUS_TIMEOUT;
     if (ntk_irql >= DISPATCH_LEVEL && ntk_cur == &ntk_sys0 && (in_isr || in_dpc))
         kapi->panic("ntoskrnl: a wait at DISPATCH_LEVEL\n");
-    if (due != NO_DUE)
-        ke_fast(1);
-    for (;;) {
-        if (ntk_cur != &ntk_sys0) {
-            struct _KTHREAD *t = ntk_cur;
-            t->state = TH_WAIT;
-            t->wcount = n;
-            t->wobjs = objs;
-            t->wtype = type;
-            t->wdue = due;
-            sched_yield();
-            t->state = TH_READY;
-        } else {
-            ke_service();
-        }
-        r = try_wait(n, objs, type, 1);
-        if (r >= 0)
-            break;
-        if (due != NO_DUE && ke_time() >= due)
-            break;
-        if (ntk_cur == &ntk_sys0)
-            kapi->idle();       /* interrupts on until the next one */
-    }
-    if (due != NO_DUE)
-        ke_fast(0);
+    r = wait_until(n, objs, type, due);
     return r >= 0 ? STATUS_WAIT_0 + r : STATUS_TIMEOUT;
 }
 
@@ -308,23 +315,8 @@ NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, P
 {
     (void)mode; (void)alertable;
     ULONGLONG due = due_of(interval);
-    if (due == NO_DUE)
-        return STATUS_SUCCESS;
-    ke_fast(1);
-    do {
-        if (ntk_cur != &ntk_sys0) {
-            ntk_cur->state = TH_WAIT;
-            ntk_cur->wcount = 0;
-            ntk_cur->wdue = due;
-            sched_yield();
-            ntk_cur->state = TH_READY;
-        } else {
-            ke_service();
-            if (ke_time() < due)
-                kapi->idle();
-        }
-    } while (ke_time() < due);
-    ke_fast(0);
+    if (due != NO_DUE)
+        wait_until(0, NULL, WaitAny, due);
     return STATUS_SUCCESS;
 }
 
@@ -911,16 +903,6 @@ VOID NTAPI IoDisconnectInterrupt(PKINTERRUPT i)
     pool_free(i);
 }
 
-BOOLEAN NTAPI KeSynchronizeExecution(PKINTERRUPT i, PKSYNCHRONIZE_ROUTINE fn, PVOID ctx)
-{
-    KIRQL o = ntk_irql;
-    if (i->sync_irql > o)
-        ntk_irql = i->sync_irql;
-    BOOLEAN r = fn(ctx);
-    ntk_irql = o;
-    return r;
-}
-
 KIRQL NTAPI KeAcquireInterruptSpinLock(PKINTERRUPT i)
 {
     KIRQL o = ntk_irql;
@@ -929,20 +911,31 @@ KIRQL NTAPI KeAcquireInterruptSpinLock(PKINTERRUPT i)
     return o;
 }
 
+BOOLEAN NTAPI KeSynchronizeExecution(PKINTERRUPT i, PKSYNCHRONIZE_ROUTINE fn, PVOID ctx)
+{
+    KIRQL o = KeAcquireInterruptSpinLock(i);
+    BOOLEAN r = fn(ctx);
+    ntk_irql = o;
+    return r;
+}
+
 VOID NTAPI KeReleaseInterruptSpinLock(PKINTERRUPT i, KIRQL o) { (void)i; ntk_irql = o; }
 
 /* ------------------------------------------------------- bug checks */
 
-static void bugcheck(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
+VOID NTAPI KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
 {
     void *ret = __builtin_return_address(0);
-    struct ntk_module *m = ldr->at((uint32_t)ret);
-    kapi->panic("ntoskrnl: KeBugCheck %x (%x, %x, %x, %x) from %p (%s+%x)\n", code, a, b, c, d, ret,
-                m ? m->name : "?", m ? (uint32_t)ret - m->base : 0);
+    kapi->panic("ntoskrnl: KeBugCheck %x (%x, %x, %x, %x) from %p (%s)\n", code, a, b, c, d, ret, ntk_where(ret));
+    for (;;);
 }
 
-VOID NTAPI KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d) { bugcheck(code, a, b, c, d); for (;;); }
-VOID NTAPI KeBugCheck(ULONG code) { bugcheck(code, 0, 0, 0, 0); for (;;); }
+VOID NTAPI KeBugCheck(ULONG code)
+{
+    void *ret = __builtin_return_address(0);
+    kapi->panic("ntoskrnl: KeBugCheck %x from %p (%s)\n", code, ret, ntk_where(ret));
+    for (;;);
+}
 
 /* ------------------------------------------------------------ init */
 

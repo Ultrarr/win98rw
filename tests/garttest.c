@@ -18,56 +18,11 @@
 #include <windows.h>
 #include "../common/vendor/drivers.h"
 #include "../common/vendor/platform.h"
+#define TEST "GARTTEST"
+#include "lib/test.h"
+#include "lib/vendor.h"
 
 typedef unsigned int u32;
-
-static int check_no;
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "GARTTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no, __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
-
-static struct { u32 off; unsigned short sel; } __attribute__((packed)) ventry;
-
-static int vendor_init(void)
-{
-    u32 eax = 0x168A, edi = 0;
-    unsigned short es = 0;
-    __asm__ volatile("push %%es\n\tint $0x2f\n\tmovw %%es, %w1\n\tpop %%es"
-                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
-    if ((eax & 0xFF) || !es)
-        return 0;
-    ventry.sel = es;
-    ventry.off = edi;
-    return 1;
-}
-
-static u32 vendor(u32 fn, u32 b, u32 c, u32 *d)
-{
-    u32 a = fn, dd = d ? *d : 0, s = 0;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(dd), "+S"(s)
-                     : [ep] "m"(ventry) : "memory", "cc", "edi");
-    if (d) *d = dd;
-    return a;
-}
 
 #define PG_UNCACHED 1
 #define PG_WRITECOMBINED 2
@@ -76,29 +31,22 @@ static u32 vendor(u32 fn, u32 b, u32 c, u32 *d)
 static int fake;
 #define MARK(i) (fake ? 0x47410000u | (i) : 0u)
 
-static volatile u32 *page(u32 lin, u32 i) { return (volatile u32 *)(lin + i * 4096); }
+/* a GART service: reservation, page, and count, then device address */
+static u32 gart(u32 fn, u32 b, u32 c, u32 *d) { return vendor(fn, &b, &c, d, 0); }
 
-static int has_arg(char c)
-{
-    const char *p = GetCommandLineA();
-    for (; *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == (c | 0x20))
-            return 1;
-    return 0;
-}
+static volatile u32 *page(u32 lin, u32 i) { return (volatile u32 *)(lin + i * 4096); }
 
 /* the aperture against the linear view, on a real GART */
 static void aperture(void)
 {
     u32 dev = 0, d;
-    u32 lin = vendor(W98RW_GART_RESERVE, 16, PG_WRITECOMBINED, &dev);
+    u32 lin = gart(W98RW_GART_RESERVE, 16, PG_WRITECOMBINED, &dev);
     CHECK(lin && dev, "reserve 16 pages: %x, aperture %x", lin, dev);
     d = 4;
-    CHECK(vendor(W98RW_GART_COMMIT, lin, 3, &d) == 1 && d == dev + 3 * 4096, "commit 4 at page 3: %x", d);
+    CHECK(gart(W98RW_GART_COMMIT, lin, 3, &d) == 1 && d == dev + 3 * 4096, "commit 4 at page 3: %x", d);
     u32 b = dev, c = 16 * 4096, e = 0, ap;
-    { u32 a = W98RW_MAP_PHYS, s = 0;
-      __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(e), "+S"(s) : [ep] "m"(ventry) : "memory", "cc", "edi");
-      CHECK(a == 0, "40Ch on the aperture %x failed: %x", dev, a); }
+    u32 err = vendor(W98RW_MAP_PHYS, &b, &c, &e, 0);
+    CHECK(err == 0, "40Ch on the aperture %x failed: %x", dev, err);
     ap = b;
     for (u32 i = 3; i < 7; i++)
         for (u32 w = 0; w < 1024; w++)
@@ -116,29 +64,28 @@ static void aperture(void)
     for (u32 w = 0; w < 1024; w++)
         CHECK(page(lin, 5)[w] == ~w, "page 5 word %u written through the aperture reads %x", w, page(lin, 5)[w]);
     b = ap;
-    { u32 a = W98RW_UNMAP_PHYS, z = 0, s = 0;
-      __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(z), "+d"(z), "+S"(s) : [ep] "m"(ventry) : "memory", "cc", "edi"); }
-    CHECK(vendor(W98RW_GART_FREE, lin, 0, NULL) == 1, "free");
+    vendor(W98RW_UNMAP_PHYS, &b, NULL, NULL, 0);
+    CHECK(gart(W98RW_GART_FREE, lin, 0, NULL) == 1, "free");
     note("aperture %x: 4 pages written at %x read the same through the aperture, and back", dev, lin);
 }
 
 void __stdcall start(void)
 {
-    CHECK(vendor_init(), "no W98RW vendor entry");
-    if (has_arg('A')) {
+    CHECK(vendor_have(), "no W98RW vendor entry");
+    if (has(GetCommandLineA(), 'a')) {
         aperture();
         note("PASS");
         ExitProcess(0);
     }
     u32 dev = 0, dev2 = 0, d;
-    u32 lin = vendor(W98RW_GART_RESERVE, 16, PG_UNCACHED, &dev);
+    u32 lin = gart(W98RW_GART_RESERVE, 16, PG_UNCACHED, &dev);
     CHECK(lin && !(lin & 0xFFF) && dev && !(dev & 0xFFF), "reserve 16 pages: %x, aperture %x", lin, dev);
-    u32 lin2 = vendor(W98RW_GART_RESERVE, 8, PG_WRITECOMBINED, &dev2);
+    u32 lin2 = gart(W98RW_GART_RESERVE, 8, PG_WRITECOMBINED, &dev2);
     CHECK(lin2 && lin2 != lin && dev2 && !(dev2 & 0xFFF) &&
           (dev2 >= dev + 16 * 4096 || dev2 + 8 * 4096 <= dev), "second reservation: %x, aperture %x overlaps %x", lin2, dev2, dev);
 
     d = 3;
-    CHECK(vendor(W98RW_GART_COMMIT, lin, 2, &d) == 1 && d == dev + 2 * 4096, "commit 3 at page 2: aperture %x", d);
+    CHECK(gart(W98RW_GART_COMMIT, lin, 2, &d) == 1 && d == dev + 2 * 4096, "commit 3 at page 2: aperture %x", d);
     fake = *page(lin, 2) == (0x47410000u | 2);
     note("%s miniport", fake ? "the test" : "a chipset");
     for (u32 i = 2; i < 5; i++)
@@ -150,27 +97,27 @@ void __stdcall start(void)
         CHECK(page(lin, 2)[i] == i * 2654435761u, "page 2 word %u reads %x", i, page(lin, 2)[i]);
 
     d = 5;                      /* pages 1 and 5 are new, 2-4 stay as they are */
-    CHECK(vendor(W98RW_GART_COMMIT, lin, 1, &d) == 1 && d == dev + 4096, "commit 5 at page 1: aperture %x", d);
+    CHECK(gart(W98RW_GART_COMMIT, lin, 1, &d) == 1 && d == dev + 4096, "commit 5 at page 1: aperture %x", d);
     CHECK(*page(lin, 1) == MARK(1) && *page(lin, 5) == MARK(5), "new pages 1, 5: %x %x", *page(lin, 1), *page(lin, 5));
     CHECK(page(lin, 2)[7] == 7 * 2654435761u, "page 2 was mapped again: %x", page(lin, 2)[7]);
 
     d = 1;
-    CHECK(vendor(W98RW_GART_UNCOMMIT, lin, 2, &d) == 1, "uncommit page 2");
+    CHECK(gart(W98RW_GART_UNCOMMIT, lin, 2, &d) == 1, "uncommit page 2");
     d = 1;
-    CHECK(vendor(W98RW_GART_COMMIT, lin, 2, &d) == 1 && *page(lin, 2) == MARK(2) && page(lin, 2)[7] == 0,
+    CHECK(gart(W98RW_GART_COMMIT, lin, 2, &d) == 1 && *page(lin, 2) == MARK(2) && page(lin, 2)[7] == 0,
           "page 2 committed again: %x %x", *page(lin, 2), page(lin, 2)[7]);
 
     d = 2;
-    CHECK(vendor(W98RW_GART_COMMIT, lin, 15, &d) == 0, "commit past the end succeeded");
+    CHECK(gart(W98RW_GART_COMMIT, lin, 15, &d) == 0, "commit past the end succeeded");
     d = 1;
-    CHECK(vendor(W98RW_GART_COMMIT, lin + 4096, 0, &d) == 0, "commit on an address that is not a reservation succeeded");
+    CHECK(gart(W98RW_GART_COMMIT, lin + 4096, 0, &d) == 0, "commit on an address that is not a reservation succeeded");
 
     d = 2;
-    CHECK(vendor(W98RW_GART_COMMIT, lin2, 0, &d) == 1 && *page(lin2, 0) == MARK(0) && *page(lin2, 1) == MARK(1),
+    CHECK(gart(W98RW_GART_COMMIT, lin2, 0, &d) == 1 && *page(lin2, 0) == MARK(0) && *page(lin2, 1) == MARK(1),
           "second reservation: %x %x", *page(lin2, 0), *page(lin2, 1));
 
-    CHECK(vendor(W98RW_GART_FREE, lin, 0, NULL) == 1, "free");
-    CHECK(vendor(W98RW_GART_FREE, lin, 0, NULL) == 0, "freed twice");
+    CHECK(gart(W98RW_GART_FREE, lin, 0, NULL) == 1, "free");
+    CHECK(gart(W98RW_GART_FREE, lin, 0, NULL) == 0, "freed twice");
     note("reserved %x and %x at %x and %x, committed, uncommitted, freed; the second is left to the end of the process",
          lin, lin2, dev, dev2);
     note("PASS");

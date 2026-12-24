@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/cases.h"
 
 #define N 24
 #define RED RGB(255, 0, 0)
@@ -23,40 +24,10 @@
 
 #include "hatchref.h"
 
-static HANDLE log_file;
-static int all, check, same, known, bad;
 static char line[900], extra[400], name_[80];
 static const char *prefix;
 static HDC dc;
 static int ox, oy;                  /* where the 24x24 square is */
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static DWORD crc_add(DWORD c, BYTE b)
-{
-    c ^= b;
-    for (int i = 0; i < 8; i++)
-        c = c >> 1 ^ (c & 1 ? 0xEDB88320 : 0);
-    return c;
-}
 
 static void begin(void)
 {
@@ -96,7 +67,7 @@ static void report(const char *name)
             if (i == n && n < 26)
                 seen[n++] = v;
             art[y][x] = (char)('a' + (i < 26 ? i : 25));
-            c = crc_add(c, (BYTE)art[y][x]);
+            c = crc(c, &art[y][x], 1);
         }
         art[y][N] = 0;
     }
@@ -456,11 +427,7 @@ void __stdcall start(void)
         }
     if (!port) {                    /* WIN.INI's run= passes no switches */
         all = screen = 1;
-        log_file = CreateFileA("C:\\HATCHPRB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = NULL;
-        else
-            SetFilePointer(log_file, 0, NULL, FILE_END);
+        log_open("HATCHPRB", OPEN_ALWAYS);
     }
     static const struct { const char *n; int bpp, m565; } f[] = {
         { "32", 32, 0 }, { "24", 24, 0 }, { "565", 16, 1 }, { "555", 16, 0 }, { "8", 8, 0 }, { "4", 4, 0 }, { "1", 1, 0 } };
@@ -505,15 +472,5 @@ void __stdcall start(void)
     } else {
         DeleteDC(dc);
     }
-    if (check) {
-        if (same + known != sizeof refs / sizeof refs[0])
-            bad++;                      /* cases are missing */
-        wsprintfA(line, "HATCHPRB: %d as Windows 98, %d known differences, %d changed", same, known, bad);
-        note(line);
-        note(bad ? "HATCHPRB: FAIL" : "HATCHPRB: PASS");
-    }
-    note("HATCHPRB: done");
-    if (log_file)
-        CloseHandle(log_file);
-    ExitProcess(bad != 0);
+    cases_end("HATCHPRB", same + known == sizeof refs / sizeof refs[0]);
 }

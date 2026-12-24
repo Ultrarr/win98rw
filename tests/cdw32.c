@@ -22,27 +22,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
-
-static int testmode;
-
-static void dbgcon(const char *s)
-{
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void fail(int n, const char *what, long got)
-{
-    char b[200];
-    snprintf(b, sizeof b, "CDW32: FAIL %d: %s (got %ld, error %lu)\r\n", n, what, got, GetLastError());
-    fputs(b, stdout);
-    dbgcon(b);
-    exit(n);
-}
+#define TEST "CDW32"
+#include "lib/crt.h"
 
 /* an 8.3 alias: head, more characters with a ~, tail */
 static int alias(const char *a, const char *head, const char *tail)
@@ -50,8 +32,6 @@ static int alias(const char *a, const char *head, const char *tail)
     size_t n = strlen(a), h = strlen(head), t = strlen(tail);
     return n > h + t && n <= 12 && !strncmp(a, head, h) && !strcmp(a + n - t, tail) && strchr(a, '~');
 }
-
-#define CHECK(n, cond, what, got) do { if (!(cond)) fail(n, what, (long)(got)); } while (0)
 
 static const char text[] = "Hello from the CD.\r\n";
 static const char longtxt[] = "A long name on a CD.\r\n";

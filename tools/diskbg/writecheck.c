@@ -4,6 +4,7 @@
  * 64 KiB to 8 MiB free on C: and explicitly run WRITEC.EXE full. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define CHUNK 32768u
 #define LENGTH (64u * CHUNK)
@@ -12,21 +13,15 @@ static unsigned char src[2 * CHUNK], dst[CHUNK];
 static HANDLE ready, scratch = INVALID_HANDLE_VALUE;
 static volatile DWORD published, concurrent;
 
-static void emit(const char *p)
-{
-    while (*p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p++));
-}
-
 static void fail(const char *what, DWORD at, DWORD got, DWORD expected, DWORD error)
 {
     char line[160];
     /* Only full owns a scratch file, held exclusively from CREATE_NEW. */
     if (scratch != INVALID_HANDLE_VALUE && (!CloseHandle(scratch) || !DeleteFileA(temp)))
-        emit("WRITEC cleanup failed\r\n");
+        debug_out("WRITEC cleanup failed\r\n");
     wsprintfA(line, "WRITEC FAIL %s at=%lu got=%lu expected=%lu error=%lu\r\n",
               what, at, got, expected, error);
-    emit(line);
+    debug_out(line);
     ExitProcess(1);
 }
 
@@ -137,7 +132,7 @@ static void write_file(void)
     verify();
     char line[96];
     wsprintfA(line, "WRITEC write bytes=%lu concurrent_reads=%lu\r\n", published, concurrent);
-    emit(line);
+    debug_out(line);
     /* Still report starvation, but leave the flushed file for a separate
      * reboot check even when this control fails on the reference. */
     check(concurrent > 0, "reader progress", LENGTH);
@@ -179,7 +174,7 @@ static void full(void)
     scratch = INVALID_HANDLE_VALUE;
     check(DeleteFileA(temp), "delete scratch", bytes);
     equal(free_bytes(), bytes, "free space restored", bytes);
-    emit("WRITEC full short=33279 append=0 error=112\r\n");
+    debug_out("WRITEC full short=33279 append=0 error=112\r\n");
 }
 
 /* Diagnostic kernel only. The second piece commits 511 bytes before
@@ -198,7 +193,7 @@ static void partial(void)
     char line[128];
     wsprintfA(line, "WRITEC fault ok=%u error=%lu count=%lu pos=%lu size=%lu\r\n",
               !!ok, error, count, pos, size);
-    emit(line);
+    debug_out(line);
     check(!ok && error == ERROR_DISK_FULL, "error", 0);
     position(h, CHUNK + 511);
     equal(count, CHUNK + 511, "prefix", 0);
@@ -229,13 +224,13 @@ void WINAPI start(void)
         write_file();
     else if (!lstrcmpiA(cmd, "verify")) {
         verify();
-        emit("WRITEC verify bytes=2097152\r\n");
+        debug_out("WRITEC verify bytes=2097152\r\n");
     } else if (!lstrcmpiA(cmd, "full"))
         full();
     else {
-        emit("WRITEC FAIL expected write, verify, full or fault\r\n");
+        debug_out("WRITEC FAIL expected write, verify, full or fault\r\n");
         ExitProcess(2);
     }
-    emit("WRITEC done\r\n");
+    debug_out("WRITEC done\r\n");
     ExitProcess(0);
 }

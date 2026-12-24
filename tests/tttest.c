@@ -13,34 +13,14 @@
  * goes to the QEMU debug console (port E9h).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#define TEST "TTTEST"
+static void cleanup(void);
+#define TEST_CLEANUP cleanup()
+#include "lib/say.h"
 
-static int testmode, off;
-static HANDLE out;
+static int off;
 
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void sayn(const char *a, int v, const char *b)
-{
-    char t[16];
-    int i = 15, neg = v < 0;
-    unsigned u = neg ? (unsigned)-v : (unsigned)v;
-    t[i] = 0;
-    do t[--i] = (char)('0' + u % 10); while (u /= 10);
-    if (neg) t[--i] = '-';
-    say(a);
-    say(t + i);
-    say(b);
-}
 
 static int nadded;
 static char dir[MAX_PATH];
@@ -55,19 +35,6 @@ static void cleanup(void)
         RemoveFontResourceA(p);
     }
 }
-
-static void fail(int n, const char *what)
-{
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
-    say("TTTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    cleanup();
-    ExitProcess((UINT)n);
-}
-#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
 
 static HFONT font(const char *face, int h, int weight, int italic, int charset)
 {
@@ -134,13 +101,8 @@ static int CALLBACK ex_cb(const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type,
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    for (const char *p = GetCommandLineA(); *p; p++) {
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
-        if (p[0] == '/' && (p[1] | 0x20) == 'o' && (p[2] | 0x20) == 'f')
-            off = 1;
-    }
+    testmode = has(GetCommandLineA(), 't');
+    off = has(GetCommandLineA(), 'o');
     if (off)
         SetEnvironmentVariableA("W98RW_TRUETYPE", "0");
     /* the memory TrueType takes, in steps (the DIB first, so it is not counted) */
@@ -178,7 +140,7 @@ void __stdcall start(void)
           "GetRasterizerCaps: TrueType");
 
     GlobalMemoryStatus(&ms1);
-    sayn("TTTEST: memory with the fonts known ", (int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), " KiB\r\n");
+    say("TTTEST: memory with the fonts known "); say_num((int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), 1); say(" KiB\r\n");
 
     /* Arial stands for Liberation Sans, at the size asked for */
     HFONT f = font("Arial", -20, FW_NORMAL, 0, DEFAULT_CHARSET);
@@ -188,10 +150,10 @@ void __stdcall start(void)
     CHECK(5, same(face, "Liberation Sans"), "Arial maps to Liberation Sans");
     TEXTMETRICA tm;
     CHECK(6, GetTextMetricsA(dc, &tm), "GetTextMetrics");
-    sayn("TTTEST: Arial -20: height ", tm.tmHeight, "");
-    sayn(" ascent ", tm.tmAscent, "");
-    sayn(" internal leading ", tm.tmInternalLeading, "");
-    sayn(" average width ", tm.tmAveCharWidth, "\r\n");
+    say("TTTEST: Arial -20: height "); say_num(tm.tmHeight, 1);
+    say(" ascent "); say_num(tm.tmAscent, 1);
+    say(" internal leading "); say_num(tm.tmInternalLeading, 1);
+    say(" average width "); say_num(tm.tmAveCharWidth, 1); say("\r\n");
     CHECK(7, (tm.tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)) == (TMPF_TRUETYPE | TMPF_VECTOR) &&
           (tm.tmPitchAndFamily & TMPF_FIXED_PITCH) && tm.tmHeight - tm.tmInternalLeading == 20 &&
           tm.tmHeight >= 21 && tm.tmHeight <= 24 && tm.tmAscent >= 17 && tm.tmAscent <= 20, "TrueType metrics");
@@ -242,9 +204,9 @@ void __stdcall start(void)
         TextOutA(dc, 4, 4, latin, len(latin));
     DWORD t2 = GetTickCount();
     GlobalMemoryStatus(&ms1);
-    sayn("TTTEST: memory after the first string ", (int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), " KiB\r\n");
-    sayn("TTTEST: first string (glyphs made) ", (int)(t1 - t0), " ms, ");
-    sayn("20 more ", (int)(t2 - t1), " ms\r\n");
+    say("TTTEST: memory after the first string "); say_num((int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), 1); say(" KiB\r\n");
+    say("TTTEST: first string (glyphs made) "); say_num((int)(t1 - t0), 1); say(" ms, ");
+    say("20 more "); say_num((int)(t2 - t1), 1); say(" ms\r\n");
     int n1 = ink(0, 0, W, 40);
     CHECK(10, n1 > 1500 && ink(0, 40, W, H) == 0, "Latin text drawn in its line");
     SelectObject(dc, font("Arial", -20, FW_NORMAL, 0, RUSSIAN_CHARSET));
@@ -403,7 +365,7 @@ void __stdcall start(void)
         DeleteObject(g);
     }
     GlobalMemoryStatus(&ms1);
-    sayn("TTTEST: memory after 5 faces, 64 sizes ", (int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), " KiB\r\n");
+    say("TTTEST: memory after 5 faces, 64 sizes "); say_num((int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), 1); say(" KiB\r\n");
     cleanup();
     say(off ? "TTTEST: PASS (raster)\r\n" : "TTTEST: PASS (TrueType)\r\n");
     ExitProcess(0);

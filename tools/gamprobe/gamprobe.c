@@ -11,34 +11,12 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static const GUID gamma_iid = { 0x69C11C3E, 0xB46B, 0x11D1, { 0xAD, 0x7A, 0x00, 0xC0, 0x4F, 0xC2, 0x9B, 0x4E } };
-static HANDLE log_file;
 static HWND win;
 static char line[320];
-/* -nostdlib: the compiler may still emit memset for zeroed structs */
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
 static HRESULT (WINAPI *create)(GUID *, LPDIRECTDRAW *, IUnknown *);
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 /* QueryInterface, a read, then a write of what was read (identity
  * when the read failed). Nothing visible changes on the screen. */
@@ -138,13 +116,6 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProcA(h, m, w, l);
 }
 
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
@@ -182,11 +153,8 @@ void __stdcall start(void)
         ExitProcess(0);
     }
     if (!debug) {
-        log_file = CreateFileA("C:\\GAMPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+        if (!log_open("GAMPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
         Sleep(2500);            /* let the shell finish Startup */
     }
     if (depth) {
@@ -226,7 +194,5 @@ void __stdcall start(void)
     } else
         note("GAMPROBE: no DirectDraw or window");
     note("GAMPROBE: done");
-    if (log_file)
-        CloseHandle(log_file);
     ExitProcess(0);
 }

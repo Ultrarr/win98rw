@@ -14,19 +14,12 @@ import socket
 import sys
 import time
 
+from qemulib import connect
+
 
 def main():
     path, out = sys.argv[1], sys.argv[2]
-    s = None
-    deadline = time.time() + 30
-    while time.time() < deadline:
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(path)
-            break
-        except OSError:
-            s = None
-            time.sleep(0.05)
+    s = connect(path, 30)
     if not s:
         print('usbser-peer: no socket at', path, file=sys.stderr)
         return 1

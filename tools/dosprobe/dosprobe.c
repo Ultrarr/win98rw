@@ -21,15 +21,8 @@ UINT FAR PASCAL GlobalDOSFree(UINT);
 #define MAXB 1200
 static HFILE log_file = HFILE_ERROR;
 static char line[200];
+#include "../../tests/lib/note16.h"
 static UINT sel[MAXB];
-
-static void note(void)
-{
-    if (log_file != HFILE_ERROR) {
-        _lwrite(log_file, line, lstrlen(line));
-        _lwrite(log_file, "\r\n", 2);
-    }
-}
 
 /* the largest free DOS block, in paragraphs (DPMI 0100h fails with it in BX) */
 static unsigned largest(void)

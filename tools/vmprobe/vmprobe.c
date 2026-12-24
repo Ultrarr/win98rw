@@ -32,42 +32,14 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
 static const GUID iid_dd7 = { 0x15E65EC0, 0x3B9C, 0x11D2, { 0xB9, 0x2F, 0x00, 0x60, 0x97, 0x97, 0xEA, 0x5B } };
-static HANDLE log_file;
 static HWND win;
 static char line[320];
 static IDirectDraw2 *dd;
 static BYTE *base;                      /* the primary's first byte */
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
 
 static DWORD vfree(DWORD *total)
 {
@@ -337,8 +309,7 @@ static void flush_out(void)
         WriteFile(log_file, out, nout, &n, NULL);
         FlushFileBuffers(log_file);
     }
-    for (DWORD i = 0; i < nout; i++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(out[i]));
+    debug_out(out);
     nout = 0;
 }
 
@@ -871,23 +842,12 @@ static void requests(DWORD bpp)
     counts("requests released");
 }
 
-static int has(const char *cmd, const char *sw)
-{
-    for (const char *p = cmd; *p; p++)
-        if ((*p == '/' || *p == '-') && (p[1] | 32) == *sw)
-            return 1;
-    return 0;
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    if (!has(cmd, "t")) {
-        log_file = CreateFileA("C:\\VMPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+    if (!has(cmd, 't')) {
+        if (!log_open("VMPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
         Sleep(2500);
     }
     note("VMPROBE: start");
@@ -900,15 +860,15 @@ void __stdcall start(void)
                           wc.hInstance, NULL);
     pump();
     IDirectDraw *d1;
-    GUID *which = has(cmd, "h") ? (GUID *)DDCREATE_HARDWAREONLY : has(cmd, "e") ? (GUID *)DDCREATE_EMULATIONONLY : NULL;
+    GUID *which = has(cmd, 'h') ? (GUID *)DDCREATE_HARDWAREONLY : has(cmd, 'e') ? (GUID *)DDCREATE_EMULATIONONLY : NULL;
     if (DirectDrawCreate(which, &d1, NULL) || IDirectDraw_QueryInterface(d1, &iid_dd2, (void **)&dd)) {
         note("VMPROBE: no DirectDraw");
         ExitProcess(1);
     }
     IDirectDraw_Release(d1);
-    if (has(cmd, "r")) {
+    if (has(cmd, 'r')) {
         IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
-        if (has(cmd, "d")) {
+        if (has(cmd, 'd')) {
             DEVMODEA m = { 0 };
             m.dmSize = sizeof m;
             m.dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT;
@@ -933,10 +893,10 @@ void __stdcall start(void)
     HRESULT hr = IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     wsprintfA(line, "VMPROBE: exclusive %08lx", hr);
     note(line);
-    if (has(cmd, "n") || has(cmd, "c")) {
-        DWORD bpp = has(cmd, "d") ? 16 : 8;
+    if (has(cmd, 'n') || has(cmd, 'c')) {
+        DWORD bpp = has(cmd, 'd') ? 16 : 8;
         mode(640, 480, bpp);
-        if (has(cmd, "n"))
+        if (has(cmd, 'n'))
             neighbours(bpp);
         else if (!IDirectDraw2_QueryInterface(dd, &iid_dd7, (void **)&dd7)) {
             requests(bpp);

@@ -12,40 +12,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "../w32/lib/w98disp.h"
-
-static int check_no;
+#define TEST "ACCTEST"
+#include "lib/test.h"
 
 void *memcpy(void *d, const void *s, size_t n);
-void *memcpy(void *d, const void *s, size_t n)
-{
-    char *p = d;
-    const char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static void out(const char *s)
-{
-    for (const char *p = s; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "ACCTEST: ");
-    wvsprintfA(b + 9, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no, __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
 
 static unsigned seed = 12345;
 static unsigned rnd(unsigned n) { seed = seed * 1103515245u + 12345u; return (seed >> 8) % n; }

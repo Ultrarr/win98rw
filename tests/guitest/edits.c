@@ -225,28 +225,14 @@ void test_edits(HWND parent)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-int same(const char *a, const char *b) { return !lstrcmpA(a, b); }
-void note(const char *what) { say("EDITTEST: "); say(what); say("\r\n"); }
-void fail(int n, const char *what)
-{
-    say("EDITTEST: FAIL: ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-void pump(void) { }
-void WINAPI start(void)
+#include "alone.h"
+
+static void run(void)
 {
     HWND top = CreateWindowExA(0, "STATIC", "", WS_POPUP | WS_VISIBLE, 0, 0, 400, 200, NULL, NULL, GetModuleHandleA(NULL), NULL);
     if (!top)
         fail(249, "a window");
     test_edits(top);
-    note("done");
-    ExitProcess(0);
 }
+ALONE_MAIN("EDITTEST", run())
 #endif

@@ -1,51 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * VXTEST and LIFEVXD on a disposable boot. Exercise a second open
  * across close, then repeat after a forced exit with a live wait. */
-#include <windows.h>
+#define TAG "VX"
+#include "lab.h"
 
 enum { LIMIT_MS = 6500 };
 static const char child_arg[] = " /VXCHILD";
 static const char ready_name[] = "VXREADY";
 static DWORD input[2];
-static int live;
-
-static void note(const char *s)
-{
-    for (; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void field(const char *s, DWORD value)
-{
-    char buf[11], *p = buf + sizeof buf;
-    *--p = 0;
-    do {
-        *--p = '0' + value % 10;
-    } while ((value /= 10));
-    note(s);
-    note(p);
-}
-
-static void check(int ok, DWORD line)
-{
-    if (ok)
-        return;
-    field("VX FAIL line=", line);
-    note("\r\n");
-    /* Leave any outstanding callback resident until the host stops us. */
-    while (live)
-        Sleep(1000);
-    ExitProcess(1);
-}
-#define REQUIRE(x) check(!!(x), __LINE__)
 
 static HANDLE open_device(void)
 {
-    HANDLE h = CreateFileA("\\\\.\\C:\\LIFEVXD.VXD", 0, 0, NULL, OPEN_EXISTING,
-                           FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        field(" open_error=", GetLastError());
-    REQUIRE(h != INVALID_HANDLE_VALUE);
+    HANDLE h = open_vxd("\\\\.\\C:\\LIFEVXD.VXD");
     return h;
 }
 
@@ -58,14 +24,12 @@ static void close_device(HANDLE h)
 
 static BOOL command(HANDLE h, DWORD code)
 {
-    DWORD n;
-    return DeviceIoControl(h, code, NULL, 0, NULL, 0, &n, NULL);
+    return call_vxd(h, code, NULL, 0);
 }
 
 static DWORD WINAPI worker(void *arg)
 {
-    DWORD n;
-    BOOL ok = DeviceIoControl(arg, 2, input, sizeof input, NULL, 0, &n, NULL);
+    BOOL ok = call_vxd(arg, 2, input, 2);
     note("X");
     return !!ok;
 }
@@ -94,14 +58,13 @@ static void run(DWORD round)
             note("h");
         }
     }
-    DWORD (WINAPI *open_event)(HANDLE) =
-        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
+    DWORD (WINAPI *open_event)(HANDLE) = event_opener();
     HANDLE gate = CreateEventA(NULL, FALSE, FALSE, NULL);
-    REQUIRE(gate && open_event);
+    REQUIRE(gate);
     input[0] = 1;
     input[1] = open_event(gate);
     REQUIRE(input[1] && command(first, 1));
-    live = 1;
+    busy = 1;
     note("D");
     DWORD tid;
     HANDLE thread = CreateThread(NULL, 0, worker, third ? second : first, CREATE_SUSPENDED, &tid);
@@ -134,7 +97,7 @@ static void run(DWORD round)
     close_device(second);
     if (third)
         close_device(third);
-    live = 0;
+    busy = 0;
     field(" exit=", result);
     note("\r\n");
     REQUIRE(result == 1 && CloseHandle(thread) && CloseHandle(gate));

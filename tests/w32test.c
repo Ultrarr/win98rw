@@ -9,45 +9,10 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <cpuid.h>
+#define TEST "W32TEST"
+#include "lib/say.h"
 
-static int testmode;
-static HANDLE out;
 static volatile int marker;     /* each process has its own copy */
-
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void fail(int n, const char *what)
-{
-    char b[10] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10), 0 };
-    if (n < 100)
-        b[5] = b[6], b[6] = b[7], b[7] = 0;
-    say("W32TEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-
-static void number(unsigned n)
-{
-    char b[11], *p = b + sizeof b - 1;
-    *p = 0;
-    do {
-        *--p = (char)('0' + n % 10);
-        n /= 10;
-    } while (n);
-    say(p);
-}
 
 static void cpu_test(int report)
 {
@@ -57,14 +22,14 @@ static void cpu_test(int report)
     BOOL mmx = IsProcessorFeaturePresent(PF_MMX_INSTRUCTIONS_AVAILABLE);
     BOOL tsc = IsProcessorFeaturePresent(PF_RDTSC_INSTRUCTION_AVAILABLE);
     if (report) {
-        say("W32TEST: x86 family "); number(si.wProcessorLevel);
+        say("W32TEST: x86 family "); say_num(si.wProcessorLevel, 1);
         if (si.wProcessorLevel >= 5) {
-            say(" model "); number(si.wProcessorRevision >> 8);
-            say(" stepping "); number(si.wProcessorRevision & 255);
+            say(" model "); say_num(si.wProcessorRevision >> 8, 1);
+            say(" stepping "); say_num(si.wProcessorRevision & 255, 1);
         }
-        say("  CX8="); number(cx8);
-        say(" MMX="); number(mmx);
-        say(" TSC="); number(tsc);
+        say("  CX8="); say_num(cx8, 1);
+        say(" MMX="); say_num(mmx, 1);
+        say(" TSC="); say_num(tsc, 1);
         say("\r\n");
     }
     /* Read the CPU independently of the loader. The GCC helper checks
@@ -889,7 +854,6 @@ static void seh_test(void)
     if (after != 88)
         fail(48, "SetUnhandledExceptionFilter");
 }
-
 
 /* ------------------------------------------------------------- memory */
 
@@ -2027,7 +1991,7 @@ static void turn_and_view_test(void)
     ((UINT (WINAPI *)(UINT))(void *)GetProcAddress(mm, "timeEndPeriod"))(1);
     FreeLibrary(mm);
     say("W32TEST: ten signals of a busy thread, answered within 5 ms: ");
-    number(most);
+    say_num(most, 1);
     say("\r\n");
     if (most < 7)
         fail(159, "a thread that waits for a busy one's signal runs late");
@@ -2037,7 +2001,7 @@ static void turn_and_view_test(void)
     if (below > 400)
         fail(160, "a thread below the priority of a busy one hardly runs");
     say("W32TEST: ten sleeps of 10 ms next to two busy threads: ");
-    number(best);
+    say_num(best, 1);
     say(" ms\r\n");
     if (best > 350)
         fail(158, "a thread that sleeps next to two busy ones runs late");
@@ -2162,11 +2126,8 @@ static void shared_virtual_test(void)
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
     const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
+    testmode = has(cmd, 't');
     int child = 0;
     {
         /* started by check 142 (limits_test) with no command line */
@@ -2259,6 +2220,7 @@ void __stdcall start(void)
         ExitProcess(bad ? 99 : 40 + (UINT)child);
     }
     say("W32TEST: Win32 console program running\r\n");
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (!out || out == INVALID_HANDLE_VALUE)
         fail(1, "GetStdHandle");
 

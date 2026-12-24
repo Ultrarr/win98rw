@@ -4,6 +4,7 @@
  * Leave both CREATE_NEW files for inspection after the run. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define CHUNK 32768u
 #define BLOCKS 64u
@@ -20,8 +21,7 @@ static void result(const char *status, const char *what, UINT code)
     wsprintfA(line, "WRITEPASS %s %s calls=%lu captured=%lu eip=%08lx put=%lu error=%lu last=%lu\r\n",
               status, what, calls, captured, stopped_pc, calls ? put[calls - 1] : 0,
               error, GetLastError());
-    for (const char *p = line; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
+    debug_out(line);
     ExitProcess(code);
 }
 

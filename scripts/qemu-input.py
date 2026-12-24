@@ -9,10 +9,10 @@ it sends that step's commands to the QEMU monitor at the Unix
 socket SOCKET (-monitor unix:SOCKET,server,nowait). Ends when QEMU closes
 the monitor. SPDX-License-Identifier: GPL-2.0-or-later
 """
-import os
-import socket
 import sys
 import time
+
+from qemulib import connect
 
 STEPS = {
     # MOUSTEST in a DOS window. Stay full screen past the keyboard
@@ -45,24 +45,13 @@ STEPS = {
 }
 
 
-def connect(path, deadline):
-    while time.time() < deadline:
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(path)
-            s.setblocking(False)
-            return s
-        except OSError:
-            time.sleep(0.1)
-    return None
-
-
 def main():
     log, sock = sys.argv[1], sys.argv[2]
-    mon = connect(sock, time.time() + 30)
+    mon = connect(sock, 30)
     if not mon:
         print('qemu-input: no monitor at', sock, file=sys.stderr)
         return 1
+    mon.setblocking(False)
     pos, buf, done = 0, '', set()
     while True:
         try:                                # QEMU still there? (drain its output)
@@ -88,17 +77,16 @@ def main():
                     break
             else:
                 continue
-            if True:
-                step = line[len(who):]
-                if step in STEPS and step not in done:
-                    done.add(step)
-                    time.sleep(0.3)
-                    for cmd, pause in STEPS[step]:
-                        try:
-                            mon.sendall((cmd + '\n').encode())
-                        except OSError:
-                            return 0
-                        time.sleep(pause)
+            step = line[len(who):]
+            if step in STEPS and step not in done:
+                done.add(step)
+                time.sleep(0.3)
+                for cmd, pause in STEPS[step]:
+                    try:
+                        mon.sendall((cmd + '\n').encode())
+                    except OSError:
+                        return 0
+                    time.sleep(pause)
         time.sleep(0.05)
 
 

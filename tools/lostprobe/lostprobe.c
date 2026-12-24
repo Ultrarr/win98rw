@@ -26,9 +26,9 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#define PROBE_THREADS
+#include "../../tests/lib/probe.h"
 
-static HANDLE log_file;
-static CRITICAL_SECTION log_cs;
 static int to_console;
 static HWND win_a, win_b;
 static DWORD tid_b;
@@ -36,47 +36,12 @@ static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x
 static IDirectDraw7 *dd;
 static volatile LONG act_a;             /* WM_ACTIVATEAPP to A: TRUE in the low word, FALSE in the high */
 
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
 static void open_log(void)
 {
     if (to_console)
         return;
-    log_file = CreateFileA("C:\\LOSTPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (log_file == INVALID_HANDLE_VALUE)
+    if (!log_open("LOSTPROBE", OPEN_ALWAYS))
         ExitProcess(2);
-    SetFilePointer(log_file, 0, NULL, FILE_END);
-}
-
-static void note(const char *s)
-{
-    EnterCriticalSection(&log_cs);
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-    LeaveCriticalSection(&log_cs);
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
 }
 
 static void settle(int ms)
@@ -564,19 +529,11 @@ static void child(const char *sw, int console)
     say(t, code);
 }
 
-static int has(const char *cmd, const char *sw)
-{
-    for (const char *p = cmd; *p; p++)
-        if ((*p == '/' || *p == '-') && (p[1] | 32) == *sw)
-            return 1;
-    return 0;
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
     static char arg[64];
-    int is_child = has(cmd, "m") || has(cmd, "l") || has(cmd, "k");
+    int is_child = has(cmd, 'm') || has(cmd, 'l') || has(cmd, 'k');
     if (!is_child) {
         HANDLE af = CreateFileA("C:\\LOSTPROBE.ARG", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         if (af != INVALID_HANDLE_VALUE) {
@@ -587,7 +544,7 @@ void __stdcall start(void)
         }
     }
     InitializeCriticalSection(&log_cs);
-    to_console = has(cmd, "t");
+    to_console = has(cmd, 't');
     open_log();
     if (!is_child && !to_console)
         Sleep(2500);
@@ -603,11 +560,11 @@ void __stdcall start(void)
         say("child DirectDrawCreateEx", DirectDrawCreateEx(NULL, (void **)&dd, &iid_dd7, NULL));
         if (!dd)
             ExitProcess(1);
-        if (has(cmd, "m")) {
+        if (has(cmd, 'm')) {
             child_measure();
             IDirectDraw7_Release(dd);
         } else
-            child_leak(has(cmd, "l"));
+            child_leak(has(cmd, 'l'));
         ExitProcess(0);
     }
     note("LOSTPROBE: start");

@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../tests/lib/cases.h"
 
 #include "clrref.h"
 
@@ -25,8 +26,8 @@
 #define H (CELLS / ACROSS * 4)
 #define CUBE 33                     /* levels 0, 8 .. 248, 255 a channel */
 
-static HANDLE log_file, bin;
-static int check, same, bad, screen_bits;
+static HANDLE bin;
+static int screen_bits;
 static char line[300];
 static const char *surface;
 static HDC dc;
@@ -37,42 +38,6 @@ static HBITMAP grab;                /* a device bitmap the picture is copied to 
 static COLORREF col[CELLS];
 static DWORD got[CELLS * 4];
 static BYTE raw[W * (CUBE * CUBE * CUBE / W + 1) * 4];
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static DWORD crc_of(const void *p, DWORD n)
-{
-    static DWORD t[256];
-    if (!t[1])
-        for (DWORD i = 0; i < 256; i++) {
-            DWORD c = i;
-            for (int k = 0; k < 8; k++)
-                c = c >> 1 ^ (c & 1 ? 0xEDB88320 : 0);
-            t[i] = c;
-        }
-    DWORD c = 0xFFFFFFFF;
-    for (const BYTE *b = p; n--; b++)
-        c = c >> 8 ^ t[(c ^ *b) & 255];
-    return ~c;
-}
 
 static void colours(void)
 {
@@ -127,7 +92,7 @@ static int nseen;
 
 static void put(const char *name, const void *p, DWORD bytes, int width)
 {
-    DWORD c = crc_of(p, bytes);
+    DWORD c = crc32(p, bytes);
     int i = 0;
     while (i < nseen && seen[i].crc != c)
         i++;
@@ -608,11 +573,7 @@ void __stdcall start(void)
         on_screen();
         ChangeDisplaySettingsA(NULL, 0);
     } else if (screen) {
-        log_file = CreateFileA("C:\\CLRPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = NULL;
-        else
-            SetFilePointer(log_file, 0, NULL, FILE_END);
+        log_open("CLRPROBE", OPEN_ALWAYS);
         if (!d8 && !d16)
             on_screen();
         if (d8) {
@@ -645,15 +606,5 @@ void __stdcall start(void)
     DeleteDC(dc);
     if (bin)
         CloseHandle(bin);
-    if (check) {
-        if (same != sizeof refs / sizeof refs[0])
-            bad++;                      /* cases are missing */
-        wsprintfA(line, "CLRPROBE: %d as Windows 98, %d otherwise", same, bad);
-        note(line);
-        note(bad ? "CLRPROBE: FAIL" : "CLRPROBE: PASS");
-    }
-    note("CLRPROBE: done");
-    if (log_file)
-        CloseHandle(log_file);
-    ExitProcess(bad != 0);
+    cases_end("CLRPROBE", same == sizeof refs / sizeof refs[0]);
 }

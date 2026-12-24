@@ -3,6 +3,7 @@
  * returns only after LoadLibrary has completed or rolled back. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define READY "H03OwnerReady"
 #define STOP "H03OwnerStop"
@@ -49,8 +50,7 @@ static void log_line(const char *s)
 {
     DWORD done, n = lstrlenA(s);
     if (trace)
-        for (DWORD i = 0; i < n; i++)
-            __asm__ volatile ("outb %0,$0xe9" :: "a"(s[i]));
+        debug_out(s);
     if (!WriteFile(logfile, s, n, &done, NULL) || done != n)
         ExitProcess(2);
 }

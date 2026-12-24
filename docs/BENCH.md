@@ -4288,7 +4288,7 @@ KERNEL32's calls on the caller's own memory, the text conversions are the ones
 programs pass whole files to. The timer may now interrupt `MultiByteToWideChar` and
 `WideCharToMultiByte` when a program calls them
 (`ct_open` in [threads.inc](../kernel/dpmi/threads.inc)).
-[callgap.sh](../scripts/callgap.sh) calls KERNEL32 with 1 MiB of text next to a
+[CALLGAP](../tools/diskbg/callgap.c) calls KERNEL32 with 1 MiB of text next to a
 busy peer process and a 10 ms timer: main `cbb00a1`, the change and Windows 98
 SE with the same probe, 486 with 20 MiB on the clock of the [bench](#how-we-measure),
 one run each, [all numbers](bench/h08b-callgap.json). "Alone" is the call's

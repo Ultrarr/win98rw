@@ -326,31 +326,6 @@ void test_states(void)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-int len(const char *s) { return lstrlenA(s); }
-void note(const char *what) { say("WNDSTATE: "); say(what); say("\r\n"); }
-void fail(int n, const char *what)
-{
-    note("FAIL");
-    note(what);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
-void WINAPI start(void)
-{
-    test_states();
-    note("done");
-    ExitProcess(0);
-}
+#include "alone.h"
+ALONE_MAIN("WNDSTATE", test_states())
 #endif

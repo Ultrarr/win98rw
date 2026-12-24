@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Two independent EXITVXD / EXITVXB process waits, with or without the last post."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "dual_check.py"))
+checker = load("dual_check")
 check, main = checker["check"], checker["main"]
 
 COMMON = ("VD OIYODW1G1!OIYODW2G2!Z1 term=1Z2 term=1 wait1=258 code=77 wait2=258 code=78"
@@ -42,12 +38,10 @@ class VxdDual(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
             for lost in (False, True):
-                rw.write_bytes(boot(lost).encode("ascii"))
-                se.write_bytes((HELD if lost else DONE).replace("\n", "\r\n").encode("ascii"))
+                save(rw, boot(lost))
+                save(se, (HELD if lost else DONE), crlf=True)
                 args = ["rw", str(rw), "--reference", str(se)] + (["--lost"] if lost else [])
-                with redirect_stdout(io.StringIO()) as out:
-                    main(args)
-                result = json.loads(out.getvalue())
+                result = printed(main, args)
                 self.assertTrue(result["reference"]["exact_order_match"])
                 self.assertEqual(result["reference"]["differences"], [])
                 self.assertEqual(result["order"], "2" if lost else "21")
@@ -62,7 +56,7 @@ class VxdDual(unittest.TestCase):
                 else:
                     self.assertEqual((first["final"], first["forced"]), (0, 1))
                     self.assertNotIn("ms", result)
-                se.write_bytes((DONE if lost else HELD).encode("ascii"))
+                save(se, (DONE if lost else HELD))
                 with self.assertRaisesRegex(SystemExit, "VD FAIL se"):
                     main(args)
             with self.assertRaisesRegex(SystemExit, "VD FAIL reference"):

@@ -20,25 +20,9 @@
 #include <dmusici.h>
 #include <dmusicf.h>
 #include <dmplugin.h>
-
-static int testmode;
-static HANDLE out;
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-void *memcpy(void *d, const void *s, size_t n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
+#define TEST "DMTEST"
+#include "lib/say.h"
+#include "lib/tone.h"
 
 int memcmp(const void *a, const void *b, size_t n)
 {
@@ -49,60 +33,7 @@ int memcmp(const void *a, const void *b, size_t n)
     return 0;
 }
 
-static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
-
-static void say(const char *s)
-{
-    DWORD w;
-    WriteFile(out, s, (DWORD)len(s), &w, NULL);
-    if (testmode)
-        for (; *s; s++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-}
-
-static void num(const char *what, long v)
-{
-    char b[96], t[16];
-    int n = 0, i = 0, neg = v < 0;
-    unsigned long u = neg ? -(unsigned long)v : (unsigned long)v;
-    do t[n++] = (char)('0' + u % 10); while (u /= 10);
-    for (const char *p = what; *p && i < 80; p++) b[i++] = *p;
-    b[i++] = ' ';
-    if (neg) b[i++] = '-';
-    while (n) b[i++] = t[--n];
-    b[i++] = '\r'; b[i++] = '\n'; b[i] = 0;
-    say("DMTEST: ");
-    say(b);
-}
-
-static void fail(int n, const char *what)
-{
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
-    say("DMTEST: ");
-    say(b);
-    say(": ");
-    say(what);
-    say("\r\n");
-    ExitProcess((UINT)n);
-}
-
-#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
 #define OK(n, hr, what) CHECK(n, SUCCEEDED(hr), what)
-
-/* sine from a 64-entry quarter table, no FPU needed */
-static const short q[65] = {
-    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039,
-    11793, 12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159,
-    20787, 21403, 22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245,
-    27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571, 30852, 31113, 31356, 31580,
-    31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757, 32767 };
-
-static int sine(unsigned ph)                /* ph: 0..65535 is one period */
-{
-    unsigned i = (ph >> 8) & 255, k = i & 63;
-    int v = (i & 64) ? q[64 - k] : q[k];
-    return i & 128 ? -v : v;
-}
 
 /* CoCreateInstance, and while OLE32 has no registry entries for these
  * classes, the class factory of the DLL itself */
@@ -445,10 +376,7 @@ static void check_fm(HANDLE ev)
 
 void __stdcall start(void)
 {
-    out = GetStdHandle(STD_OUTPUT_HANDLE);
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            testmode = 1;
+    testmode = has(GetCommandLineA(), 't');
     CoInitialize(NULL);
     HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
     check_ports();

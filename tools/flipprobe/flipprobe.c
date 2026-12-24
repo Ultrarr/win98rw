@@ -12,40 +12,12 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
-static HANDLE log_file;
 static HWND win;
 static char line[320];
 static IDirectDraw *dd;
 static const char *dev;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-        FlushFileBuffers(log_file);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
 
 static char what_buf[96];
 
@@ -361,23 +333,12 @@ static void device(GUID *guid, const char *name)
     pump();
 }
 
-static int has(const char *cmd, const char *sw)
-{
-    for (const char *p = cmd; *p; p++)
-        if ((*p == '/' || *p == '-') && (p[1] | 32) == *sw)
-            return 1;
-    return 0;
-}
-
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    if (!has(cmd, "t")) {
-        log_file = CreateFileA("C:\\FLIPPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                               FILE_ATTRIBUTE_NORMAL, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
+    if (!has(cmd, 't')) {
+        if (!log_open("FLIPPROBE", OPEN_ALWAYS))
             ExitProcess(2);
-        SetFilePointer(log_file, 0, NULL, FILE_END);
         Sleep(2500);
     }
     note("FLIPPROBE: start");

@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Validate a VTTEST boot and compare its event order with Windows 98 SE."""
-import argparse
-import json
-from pathlib import Path
 import re
+
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 LOAD = (r"(?<=O)le: TAILVXD\.VXD: 1 objects, [0-9]+ fixups, DDB at (?P<base>[0-9a-f]{8})\n"
         r"le:   object 1 at (?P=base), [1-9][0-9]* bytes, flags 2047\n"
@@ -61,11 +60,6 @@ KERNEL = {
 }
 
 
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
-
-
 def once(pattern, text, why, count=1):
     text, n = re.subn(pattern, "", text)
     require(n == count, why)
@@ -91,7 +85,7 @@ def check_round(text, mode, number):
         found = [dict(zip(FIELDS, map(int, m))) for m in re.findall(COUNTERS, text)]
         text = re.sub(COUNTERS, "", text)
         row["depth"] = max((c["depth"] for c in found), default=0)
-        require(0 < row["depth"] < 4096 - 320, why + " stack depth")
+        require(0 < row["depth"] < STACK_ROOM, why + " stack depth")
         for c in found:
             del c["depth"]
             if number == 1:         # the timer may find it in the EXE first
@@ -130,7 +124,7 @@ def check(text, mode, lost=False):
     else:
         tail = "VT DONE\n"
     if mode == "rw":
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     at = text.find(f"VT r={numbers[0]} ")
     require(at >= 0 and "VT" not in text[:at] and text.endswith(tail), mode + " start or completion")
     parts = re.split(r"(?m)(?=^VT r=)", text[at:len(text) - len(tail)])[1:]
@@ -139,23 +133,17 @@ def check(text, mode, lost=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     parser.add_argument("--lost", action="store_true", help="the boot with a post that never comes")
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode, args.lost)
+    with failures("VT"):
+        result = check(read_log(args.log), args.mode, args.lost)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            reference = check(args.reference.read_bytes().decode("latin1"), "se", args.lost)
+            reference = check(read_reference(args), "se", args.lost)
             result["matches_se"] = all(a["trace"] == b["trace"]
                                        for a, b in zip(result["rounds"], reference["rounds"]))
             require(result["matches_se"], "event order differs from SE")
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VT FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

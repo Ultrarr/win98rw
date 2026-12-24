@@ -17,6 +17,7 @@
  * kernel took (interrupts, write-back). Output to the QEMU debug console
  * (port 0E9h) and C:\DISKBG.TXT. */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 static HANDLE out;
 static unsigned long long tpm;      /* TSC counts per ms */
@@ -26,8 +27,7 @@ static void emit(const char *s)
     DWORD n;
     if (out != INVALID_HANDLE_VALUE)
         WriteFile(out, s, lstrlenA(s), &n, NULL);
-    for (; *s; s++)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
+    debug_out(s);
 }
 
 static unsigned long long tsc(void)

@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Queue order, stack accounting and forty concurrent waits on isolated boots."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "queue_check.py"))
+checker = load("queue_check")
 check, main = checker["check"], checker["main"]
 
 
@@ -54,10 +50,8 @@ class VxdQueue(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             log = Path(tmp) / "guest.log"
             for mode, sample in (("rw", boot(True, pages=2, depth=1056)), ("scale", scale_boot(2, 1056))):
-                log.write_bytes(sample.encode("ascii"))
-                with redirect_stdout(io.StringIO()) as out:
-                    main([mode, str(log), "--pages-per-stack", "2"])
-                self.assertEqual(json.loads(out.getvalue())["rounds"][0]["depth"], 1056)
+                save(log, sample)
+                self.assertEqual(printed(main, [mode, str(log), "--pages-per-stack", "2"])["rounds"][0]["depth"], 1056)
                 with self.assertRaisesRegex(SystemExit, "wrong stack size"):
                     main([mode, str(log), "--pages-per-stack", "1"])
             with self.assertRaisesRegex(SystemExit, "no SE reference"):
@@ -122,17 +116,15 @@ class VxdQueue(unittest.TestCase):
     def test_reference_cli(self):
         with TemporaryDirectory() as tmp:
             rw, se = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(boot(True).encode("ascii"))
-            se.write_bytes(boot(False).encode("ascii"))
+            save(rw, boot(True))
+            save(se, boot(False))
             args = ["rw", str(rw), "--reference", str(se)]
-            with redirect_stdout(io.StringIO()) as out:
-                main(args)
-            result = json.loads(out.getvalue())
+            result = printed(main, args)
             self.assertEqual(result["orders"], ["123", "231", "312"])
             self.assertTrue(result["reference"]["match"])
             self.assertEqual(result["rounds"][2]["prio"], [10, 8, 6])
             # Even an equal-priority difference must fail exact comparison.
-            se.write_bytes(boot(False, ("321", "231", "312")).encode("ascii"))
+            save(se, boot(False, ("321", "231", "312")))
             with self.assertRaisesRegex(SystemExit, "differ from SE"):
                 main(args)
             with self.assertRaisesRegex(SystemExit, "different boot"):

@@ -1,16 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Posts before and during a VxD wait, nested waits and unrelated interrupts."""
-from contextlib import redirect_stdout
-import io
-import json
 from pathlib import Path
-import runpy
 from tempfile import TemporaryDirectory
 import unittest
 
+from vxdlab import load, printed, save
 
-LAB = Path(__file__).resolve().parents[2] / "tools/bench/vxdstack"
-checker = runpy.run_path(str(LAB / "race_check.py"))
+checker = load("race_check")
 check, main = checker["check"], checker["main"]
 
 # Counters as printed by a 20 MiB boot: peak, parked, early, nested, strays
@@ -61,11 +57,9 @@ class VxdRace(unittest.TestCase):
     def test_reference(self):
         with TemporaryDirectory() as tmp:
             rw, ref = Path(tmp) / "rw.log", Path(tmp) / "se.log"
-            rw.write_bytes(log("rw").replace("\n", "\r\n").encode("ascii"))
-            ref.write_bytes(log("se").replace("\n", "\r\n").encode("ascii"))
-            with redirect_stdout(io.StringIO()) as out:
-                main(["rw", str(rw), "--reference", str(ref)])
-            result = json.loads(out.getvalue())
+            save(rw, log("rw"), crlf=True)
+            save(ref, log("se"), crlf=True)
+            result = printed(main, ["rw", str(rw), "--reference", str(ref)])
             self.assertEqual(len(result["rounds"]), 24)
             self.assertEqual(result["differs_from_se"], [16])
 

@@ -19,34 +19,10 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <stddef.h>
+#include "../../tests/lib/probe.h"
 
 static char self[MAX_PATH];
 static int no_file, quick;
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (!no_file) {
-        HANDLE f = CreateFileA("C:\\TASKPROB.LOG", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
-        if (f != INVALID_HANDLE_VALUE) {
-            DWORD n;
-            SetFilePointer(f, 0, NULL, FILE_END);
-            WriteFile(f, s, (DWORD)lstrlenA(s), &n, NULL);
-            WriteFile(f, "\r\n", 2, &n, NULL);
-            CloseHandle(f);
-        }
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
 
 static void settle(int ms)
 {
@@ -398,6 +374,8 @@ void __stdcall start_(void)
         if (c[-1] == ' ' && *c == 'C' && c[1])
             prog = c[1];
     }
+    if (!no_file)
+        log_open("TASKPROB", OPEN_ALWAYS);
     if (prog) {
         program(prog);
         ExitProcess(0);

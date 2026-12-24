@@ -8,17 +8,11 @@
  * answers later than the kernel waits. Only disposable disks. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 static char drive[] = "D:";
 static BYTE data[65536], back[65536];
 static int bad;
-
-void *memset(void *p, int c, size_t n)
-{
-    void *d = p;
-    __asm__ volatile ("cld; rep stosb" : "+D"(d), "+c"(n) : "a"(c) : "memory");
-    return p;
-}
 
 static void say(const char *format, ...)
 {
@@ -27,8 +21,7 @@ static void say(const char *format, ...)
     va_start(ap, format);
     wvsprintfA(line, format, ap);
     va_end(ap);
-    for (const char *s = line; *s; s++)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
+    debug_out(line);
 }
 
 static const char *name(const char *s)

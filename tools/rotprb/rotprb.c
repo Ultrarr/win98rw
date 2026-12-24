@@ -18,79 +18,18 @@
 #include "rotprb.h"
 #include "fontprb.h"
 #include "rotref.h"
-#define REFS ((int)(sizeof se / sizeof se[0]))
+#define CASE_TEXT 1024
+#define CASE_NUMBERS
+#include "../../tests/lib/cases.h"
 #define COUNT(a) ((int)(sizeof a / sizeof *a))
 
 #define W 320
 #define H 320
 
-static HANDLE log_file;
-static int all, check, same, known, bad, ncase;
-static char text[1024];
-static int len;
 static HDC dc;
 static BYTE *bits;
 static int stride;
 static DWORD used;              /* the bits of a dword that are colours */
-
-void *memset(void *d, int c, size_t n)
-{
-    char *p = d;
-    while (n--)
-        *p++ = (char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    char *p = d;
-    const char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static void note(const char *s)
-{
-    if (log_file) {
-        DWORD n;
-        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
-        WriteFile(log_file, "\r\n", 2, &n, NULL);
-    }
-    for (; *s; s++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
-    __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-}
-
-static DWORD crc(DWORD c, const void *data, int n)
-{
-    static DWORD tab[256];
-    const BYTE *p = data;
-    if (!tab[1])
-        for (DWORD i = 0; i < 256; i++) {
-            tab[i] = i;
-            for (int k = 0; k < 8; k++)
-                tab[i] = tab[i] >> 1 ^ (tab[i] & 1 ? 0xEDB88320 : 0);
-        }
-    while (n--)
-        c = c >> 8 ^ tab[(c ^ *p++) & 0xFF];
-    return c;
-}
-
-/* adds to the case's text */
-static void say(const char *f, ...)
-{
-    char t[512];
-    va_list a;
-    va_start(a, f);
-    wvsprintfA(t, f, a);
-    va_end(a);
-    int n = lstrlenA(t);
-    if (len + n < (int)sizeof text - 1) {
-        lstrcpyA(text + len, t);
-        len += n;
-    }
-}
 
 /* row y of the bitmap in 32 bits */
 static const DWORD *pixels(int y)
@@ -118,21 +57,8 @@ static void done(const char *name, int pic)
         c = crc(c, &v, 4);
     }
     c = ~c;
-    const int i = ncase++;
-    if (check) {
-        DWORD want = i < REFS ? se[i] : ~c;
-        for (int k = 0; want != c && k < COUNT(ours); k++)
-            if (ours[k].i == i && ours[k].crc == c) {
-                known++;
-                goto end;
-            }
-        if (want == c) {
-            same++;
-            goto end;
-        }
-        if (++bad > 40)
-            goto end;
-    }
+    if (!case_logged(c))
+        goto end;
     wsprintfA(out, "ROT %s %08lx ", name, c);
     lstrcatA(out, text);
     note(out);
@@ -775,21 +701,8 @@ static void large(void)
 void __stdcall start(void)
 {
     static const char path[] = "C:\\ROTPRB.TTF";
-    int port = 0;
     DWORD k;
-    for (const char *p = GetCommandLineA(); *p; p++)
-        if (*p == '/') {
-            if (p[1] == 'A') all = 1;
-            if (p[1] == 'C') check = 1;
-            if (p[1] == 'T') port = 1;
-        }
-    if (!port) {
-        log_file = CreateFileA("C:\\ROTPRB.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-        if (log_file == INVALID_HANDLE_VALUE)
-            log_file = NULL;
-        else
-            SetFilePointer(log_file, 0, NULL, FILE_END);
-    }
+    case_switches("ROTPRB", OPEN_ALWAYS);
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WriteFile(h, ttf, sizeof ttf, &k, NULL);
     CloseHandle(h);
@@ -815,15 +728,5 @@ void __stdcall start(void)
     DeleteDC(dc);
     RemoveFontResourceA(path);
     DeleteFileA(path);
-    if (check) {
-        if (ncase != REFS)
-            bad++;                      /* the cases are others */
-        wsprintfA(text, "ROTPRB: %d as Windows 98, %d known differences, %d changed", same, known, bad);
-        note(text);
-        note(bad ? "ROTPRB: FAIL" : "ROTPRB: PASS");
-    }
-    note("ROTPRB: done");
-    if (log_file)
-        CloseHandle(log_file);
-    ExitProcess(bad != 0);
+    cases_end("ROTPRB", ncase == (int)(sizeof se / sizeof se[0]));
 }

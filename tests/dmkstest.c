@@ -23,59 +23,11 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <setupapi.h>
+#define TEST "DMKSTEST"
+#include "lib/test.h"
+#include "lib/ks.h"
 
 DEFINE_GUID(SUBTYPE_DIRECTMUSIC, 0x1a82f8bc, 0x3f8b, 0x11d2, 0xb7, 0x74, 0x00, 0x60, 0x08, 0x33, 0x16, 0xc1);
-
-static int check_no, debugcon;
-static HANDLE logf = INVALID_HANDLE_VALUE;
-
-void *memset(void *d, int c, size_t n)
-{
-    unsigned char *p = d;
-    while (n--)
-        *p++ = (unsigned char)c;
-    return d;
-}
-
-void *memcpy(void *d, const void *s, size_t n)
-{
-    unsigned char *p = d;
-    const unsigned char *q = s;
-    while (n--)
-        *p++ = *q++;
-    return d;
-}
-
-static void out(const char *s)
-{
-    if (debugcon)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    if (logf != INVALID_HANDLE_VALUE)
-        WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[400];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "DMKSTEST: ");
-    wvsprintfA(b + 10, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-static void finish(int code)
-{
-    if (logf != INVALID_HANDLE_VALUE)
-        CloseHandle(logf);
-    ExitProcess((UINT)code);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d, error %d)", check_no, __LINE__, (int)GetLastError()); note(__VA_ARGS__); finish(check_no); } } while (0)
 
 /* times in 100 ns */
 static LONGLONG qpc100(void)
@@ -108,16 +60,6 @@ typedef struct {
 } EVHDR;
 #pragma pack(pop)
 #define PAD8(n) (((n) + 7) & ~7u)
-
-static BOOL set_state(HANDLE pin, KSSTATE st)
-{
-    KSPROPERTY p;
-    p.Set = KSPROPSETID_Connection;
-    p.Id = KSPROPERTY_CONNECTION_STATE;
-    p.Flags = KSPROPERTY_TYPE_SET;
-    DWORD n;
-    return DeviceIoControl(pin, IOCTL_KS_PROPERTY, &p, sizeof p, &st, sizeof st, &n, NULL);
-}
 
 static BOOL run(HANDLE pin)
 {
@@ -381,16 +323,12 @@ static HANDLE open_pin(HANDLE filter, ULONG pin, ACCESS_MASK access)
 
 void __stdcall start(void)
 {
-    const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
-            debugcon = 1;
     char path[MAX_PATH];
     DWORD pl = GetModuleFileNameA(NULL, path, sizeof path);
     while (pl && path[pl - 1] != '\\')
         pl--;
     lstrcpyA(path + pl, "DMKSTEST.LOG");
-    logf = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    test_log = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 
     /* the filter: KSCATEGORY_AUDIO, its reference string "DMusLoop" */
     HDEVINFO set = SetupDiGetClassDevsA(&KSCATEGORY_AUDIO, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -437,10 +375,7 @@ void __stdcall start(void)
     note("render pin open");
     for (int k = 0; k < NR; k++)
         rov[k].hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-    int diag = 0;
-    for (const char *q = cmd; *q; q++)
-        if (q[0] == '/' && (q[1] == 'D' || q[1] == 'd'))
-            diag = 1;
+    int diag = has(GetCommandLineA(), 'd');
     if (diag) {                         /* a master clock, then reads queued before RUN */
         HDEVINFO cs = SetupDiGetClassDevsA(&KSCATEGORY_CLOCK, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
         static BYTE cb[600];

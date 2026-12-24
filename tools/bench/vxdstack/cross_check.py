@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check VXTEST's independent opens and external TerminateProcess against SE."""
-import argparse
-import json
-from pathlib import Path
 import re
+
+from vxdlog import RW_END, STACK_ROOM, arguments, failures, read_log, read_reference, report, require
 
 
 LOAD = (r"le: LIFEVXD\.VXD: 1 objects, [0-9]+ fixups, DDB at (?P<base>[0-9a-f]{8})\n"
@@ -11,11 +10,6 @@ LOAD = (r"le: LIFEVXD\.VXD: 1 objects, [0-9]+ fixups, DDB at (?P<base>[0-9a-f]{8
         r"vxdldr: LIFEVXD  \(LIFEVXD\) loaded, id 0\n")
 UNLOAD = r"vxdldr: LIFEVXD  unloaded\n"
 CHILD = r'CreateProcess: "C:\\VXTEST\.EXE" /VXCHILD -> started\n'
-
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
 
 
 def check_round(line, mode, number):
@@ -55,7 +49,7 @@ def check_round(line, mode, number):
     require(match, why + " unexpected order, process result or kernel counters")
     if mode == "rw":
         row["depth"] = int(match["depth"])
-        require(row["depth"] < 4096 - 320, why + " stack depth")
+        require(row["depth"] < STACK_ROOM, why + " stack depth")
     return row
 
 
@@ -69,7 +63,7 @@ def check(text, mode):
             mode + " missing or duplicate start")
     tail = "VX DONE\n"
     if mode == "rw":
-        tail += "dpmi: client exits with code 0\nALL TESTS DONE\n"
+        tail += RW_END
     require(body.endswith(tail), mode + " completion or exit")
     chunks = re.split(r"(?m)(?=^VX r=)", start + body[:-len(tail)])[1:]
     require(len(chunks) == 3, mode + " missing or duplicate rounds")
@@ -78,21 +72,15 @@ def check(text, mode):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["se", "rw"])
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--reference", type=Path, metavar="SE.log")
+    parser = arguments(__doc__)
     args = parser.parse_args(argv)
-    try:
-        result = check(args.log.read_bytes().decode("latin1"), args.mode)
+    with failures("VX"):
+        result = check(read_log(args.log), args.mode)
         if args.reference:
-            require(not args.reference.samefile(args.log), "reference must be a different boot")
-            ref = check(args.reference.read_bytes().decode("latin1"), "se")
+            ref = check(read_reference(args), "se")
             require(ref["traces"] == result["traces"], "order differs from SE")
             result["reference"] = dict(traces=ref["traces"], exact_order_match=True, differences=[])
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"VX FAIL {exc}") from exc
-    print(json.dumps(result, sort_keys=True))
+    report(result)
 
 
 if __name__ == "__main__":

@@ -6,26 +6,20 @@
  * FLDMENU.EXE (ALONE) is only this, for Windows 98 too; it prints
  * every text. */
 #include "guitest.h"
+#define WORDS_SUM
+#include "words.h"
 
 #define CHECK 12
 #define MN_GETHMENU_ 0x01E1
 #define RIGHT_CLICK 1
 #define DESTROY 2
 
-static char out[4096];
 static HWND top, ed;
 static WNDPROC old_edit;
 static int on, raw, idles, had_menu, texts, place;
 static POINT at;
 static const char *keys;
 
-static void put(const char *s)
-{
-    if (len(out) + len(s) + 2 < (int)sizeof out) {
-        lstrcatA(out, s);
-        lstrcatA(out, " ");
-    }
-}
 static void put2(const char *fmt, long a, long b)
 {
     char t[80];
@@ -33,39 +27,6 @@ static void put2(const char *fmt, long a, long b)
     put(t);
 }
 
-static int bad;
-static DWORD sum;
-static void is(const char *name)
-{
-    int l = len(out);
-    if (l)
-        out[l - 1] = 0;                 /* the space after the last word */
-    for (const char *s = out; *s; s++)
-        sum = (sum << 5) + sum + (BYTE)*s;
-#ifdef ALONE
-    note(name);
-    note(out);
-#else
-    (void)name;
-#endif
-    out[0] = 0;
-}
-/* a group's texts against the ones of Windows 98 SE, by their checksum */
-static void group(const char *name, DWORD want)
-{
-    char t[80];
-    wsprintfA(t, "%s: checksum %lX", name, sum);
-#ifdef ALONE
-    (void)want;
-    note(t);
-#else
-    if (sum != want) {
-        bad = 1;
-        note(t);
-    }
-#endif
-    sum = 0;
-}
 
 static const struct { UINT m; const char *s; } names[] = {
     { WM_CONTEXTMENU, "contextmenu" }, { WM_ENTERMENULOOP, "enter" }, { WM_EXITMENULOOP, "exit" },
@@ -707,34 +668,14 @@ void test_field_menu(void)
 }
 
 #ifdef ALONE
-static void say(const char *a)
-{
-    for (; *a; a++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*a));
-}
-int len(const char *s) { return lstrlenA(s); }
-void note(const char *what) { say("FLDMENU: "); say(what); say("\r\n"); }
-void fail(int n, const char *what)
-{
-    note("FAIL");
-    note(what);
-    ExitProcess((UINT)n);
-}
-void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageA(&m);
-    }
-}
-void WINAPI start(void)
+#include "alone.h"
+
+static void run(void)
 {
     for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && c[1] == 'M')
             menu_child_main();
     test_field_menu();
-    note("done");
-    ExitProcess(0);
 }
+ALONE_MAIN("FLDMENU", run())
 #endif

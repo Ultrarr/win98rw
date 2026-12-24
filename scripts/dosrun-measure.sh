@@ -8,34 +8,21 @@
 # PROFILES="486 pentium" (default both), B=dir for another build.
 # Output: B/dosrun/PROFILE.log; the lines that matter are printed.
 set -uo pipefail
-qemu=${QEMU:-qemu-system-i386}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
+source "$root/scripts/guest.sh"
+source "$root/scripts/probe.sh"
 out=$b/dosrun
 mkdir -p "$out"
-hd=$out/hd.img
-cp "$b/bench.img" "$hd"
-
-mtype -i "$hd@@32256" ::/SHELL.INI | sed 's/^Probe=.*$/Fm=FM.EXE\r\nDrun=DRUNTEST.EXE \/M\r/' > "$out/SHELL.INI"
-mcopy -o -i "$hd@@32256" "$out/SHELL.INI" "$b/DRUNTEST.EXE" "$b/DPMITEST.COM" ::/
-for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3"; do
-    set -- $p
-    [[ -n ${PROFILES:-} && " $PROFILES " != *" $1 "* ]] && continue
-    log="$out/$1-${3}m.log"
-    rm -f "$log"
-    "$qemu" -cpu "$2" -m "$3" -icount "shift=$4,sleep=off" \
-        -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
-        -nic none -monitor none -serial none -debugcon "file:$log" \
-        -drive "file=$hd,format=raw,if=ide,index=0,snapshot=on" -boot c &
-    pid=$!
-    start=$(date +%s)
-    until grep -q 'DRUNTEST: measured\|DRUNTEST: FAIL\|panic' "$log" 2>/dev/null; do
-        if ! kill -0 $pid 2>/dev/null || (( $(date +%s) - start > 900 )); then
-            echo "$1: no result"; break
-        fi
-        sleep 1
-    done
-    kill $pid 2>/dev/null; wait $pid 2>/dev/null
-    echo "== $1, $3 MiB"
+probe_disk
+probe_in_shell $'FM.EXE\r\nDrun=DRUNTEST.EXE /M'
+put "$b/DRUNTEST.EXE" "$b/DPMITEST.COM" ::/
+while read -r key cpu ram shift; do
+    [[ $key == pentium3 || -n $profiles && " $profiles " != *" $key "* ]] && continue
+    log=$out/$key-${ram}m.log
+    timed "$cpu" "$ram" "$shift" "$log" -drive "$snap,file=$img"
+    until_line 900 'DRUNTEST: (measured|FAIL)|panic' || echo "$key: no result"
+    stop
+    echo "== $key, $ram MiB"
     grep -a 'DRUNTEST\|dosrun:' "$log"
-done
+done < <(bench_machines)

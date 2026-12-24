@@ -3,6 +3,7 @@
  * One case per boot. A missed inter-chunk window never counts as PASS. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define CHUNK 32768u
 #define STOP_CODE 73
@@ -23,8 +24,7 @@ static void result(const char *status, const char *what, UINT code)
     char line[180];
     wsprintfA(line, "IOLIFE %s mode=%s %s last=%lu put=%lu,%lu err=%lu,%lu\r\n",
               status, mode, what, GetLastError(), w[0].put, w[1].put, w[0].error, w[1].error);
-    for (const char *s = line; *s; ++s)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
+    debug_out(line);
     ExitProcess(code);
 }
 

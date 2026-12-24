@@ -3,23 +3,18 @@
  * FM saves its panel settings in C:\BENCH\FM.INI on exit. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define DIR "C:\\BENCH"
 #define CYCLES 10
 static DWORD cycle, total, low, samples;
-
-static void emit(const char *p)
-{
-    while (*p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p++));
-}
 
 static void check(BOOL ok, const char *what)
 {
     if (!ok) {
         char line[128];
         wsprintfA(line, "MEMCHECK FAIL cycle=%lu step=%s error=%lu\r\n", cycle, what, GetLastError());
-        emit(line);
+        debug_out(line);
         ExitProcess(1);
     }
 }
@@ -97,7 +92,7 @@ static DWORD run_fm(void)
     char line[160];
     wsprintfA(line, "MEMCHECK %s index=%lu samples=%lu ready_kb=%lu min_kb=%lu after_kb=%lu\r\n",
               cycle ? "cycle" : "warmup", cycle, samples, ready, low, after);
-    emit(line);
+    debug_out(line);
     return after;
 }
 
@@ -107,7 +102,7 @@ void WINAPI start(void)
     Sleep(10000);
     DWORD idle = free_kb();
     wsprintfA(line, "MEMCHECK idle total_kb=%lu free_kb=%lu\r\n", total / 1024, idle);
-    emit(line);
+    debug_out(line);
     DWORD warm = run_fm(), after = warm, minimum = ~0u;
     for (cycle = 1; cycle <= CYCLES; ++cycle) {
         after = run_fm();
@@ -116,7 +111,7 @@ void WINAPI start(void)
     }
     wsprintfA(line, "MEMCHECK summary warm_kb=%lu min_kb=%lu after_kb=%lu retained_kb=%ld\r\n",
               warm, minimum, after, (LONG)warm - (LONG)after);
-    emit(line);
-    emit("MEMCHECK done\r\n");
+    debug_out(line);
+    debug_out("MEMCHECK done\r\n");
     ExitProcess(0);
 }

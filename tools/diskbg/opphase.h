@@ -1,18 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* What the probes that time operations share: the debug port, and with
- * PHASE the marker of tools/qprof. The compiler calls memset for {0}. */
-void *memset(void *d, int c, size_t n)
-{
-    for (BYTE *p = d; n--; )
-        *p++ = (BYTE)c;
-    return d;
-}
-
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
+#include "../../tests/lib/guest.h"
 
 /* MOV EAX, 4D5250xxh: written as code since it is an immediate */
 static void phase(int n)

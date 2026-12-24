@@ -4,62 +4,8 @@
  * that sleeps 10 ms at a time, as in WNDGAP. Run through
  * PROBE=GDIGAP scripts/wndgap.sh. */
 #include <windows.h>
-
-struct shared { volatile DWORD ready, stop, active, seen, rounds, gap, last; };
-static struct shared *s;
-static volatile DWORD quit, ticks, late;
-
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
-
-static void check(int ok, const char *what)
-{
-    if (!ok) {
-        char line[200];
-        wsprintfA(line, "GDIGAP FAIL %s error=%lu\r\n", what, GetLastError());
-        emit(line);
-        ExitProcess(1);
-    }
-}
-
-static DWORD since(DWORD now, DWORD last) { return (LONG)(now - last) > 0 ? now - last : 0; }
-
-static void peer(void)
-{
-    s->ready = 1;
-    while (!s->stop) {
-        if (!s->active) {
-            Sleep(1);
-            continue;
-        }
-        DWORD now = GetTickCount();
-        if (!s->active)
-            continue;
-        DWORD gap = since(now, s->last);
-        if (gap > s->gap)
-            s->gap = gap;
-        s->last = now;
-        ++s->rounds;
-        s->seen = 1;
-    }
-}
-
-static DWORD WINAPI ticker(void *arg)
-{
-    (void)arg;
-    while (!quit) {
-        DWORD t = GetTickCount();
-        Sleep(10);
-        DWORD dt = since(GetTickCount(), t);
-        if (dt > 10 && dt - 10 > late)
-            late = dt - 10;
-        ++ticks;
-    }
-    return 0;
-}
+#define GAP "GDIGAP"
+#include "gap.h"
 
 /* ---------------------------------------------------------- operations */
 
@@ -402,13 +348,6 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
 #define NOPS (sizeof ops / sizeof ops[0])
 static DWORD alone[NOPS];
 
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-
 /* the surfaces of from8 and what follows it: 2 MB that the operations before it do without */
 static void make_deep(void)
 {
@@ -428,53 +367,18 @@ static void run(int with_peer)
     for (DWORD i = 0; i < NOPS; i++) {
         if (ops[i].fn == from8_16 && !deep[0])
             make_deep();
-        pump();
-        Sleep(30);
-        if (with_peer) {
-            s->seen = 0;
-            s->last = GetTickCount();
-            s->active = 1;
-            while (!s->seen)
-                Sleep(1);
-            s->rounds = s->gap = 0;
-            ticks = late = 0;
-        }
-        DWORD t = s->last = GetTickCount();
-        int ok = ops[i].fn();
-        DWORD now = GetTickCount();
-        s->active = 0;
-        check(ok, ops[i].name);
-        if (!with_peer) {
-            alone[i] = since(now, t);
-            continue;
-        }
-        DWORD tail = since(now, s->last), gap = s->gap, count = s->rounds;
-        Sleep(20);
-        char line[200];
-        wsprintfA(line, "GDIGAP %s alone_ms=%lu ms=%lu gap_ms=%lu late_ms=%lu peer=%lu\r\n", ops[i].name, alone[i],
-                  since(now, t), tail > gap ? tail : gap, late, count);
-        emit(line);
+        gap_op(ops[i].name, ops[i].fn, &alone[i], with_peer);
     }
 }
 
 void WINAPI start(void)
 {
-    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "GdiGap");
-    s = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 4096) : NULL;
-    check(s != NULL, "view");
-    if (lstrcmpiA(GetCommandLineA(), "GDIGAP.EXE peer") == 0) {
-        peer();
-        ExitProcess(0);
-    }
+    gap_init();
     HDC sdc = GetDC(NULL);
     char line[80];
     wsprintfA(line, "GDIGAP start bpp=%d\r\n", GetDeviceCaps(sdc, BITSPIXEL));
     ReleaseDC(NULL, sdc);
-    emit(line);
-    HMODULE mm = LoadLibraryA("WINMM.DLL");
-    FARPROC period = mm ? GetProcAddress(mm, "timeBeginPeriod") : NULL;
-    check(period != NULL, "WINMM");
-    ((UINT (WINAPI *)(UINT))period)(1);
+    debug_out(line);
     photo = VirtualAlloc(NULL, PW * 3 * PH, MEM_COMMIT, PAGE_READWRITE);
     copy = VirtualAlloc(NULL, W * 4 * H, MEM_COMMIT, PAGE_READWRITE);
     check(photo && copy, "memory");
@@ -510,18 +414,9 @@ void WINAPI start(void)
     check(m16 && SelectObject(m16, CreateDIBSection(dc, (BITMAPINFO *)&o, DIB_RGB_COLORS, &bits, NULL, 0)), "16 bits");
     check(BitBlt(m16, 0, 0, W, H, mem, 0, 0, SRCCOPY), "picture 16");
     run(0);
-    STARTUPINFOA si = { .cb = sizeof si };
-    PROCESS_INFORMATION pi;
-    char cmd[] = "GDIGAP.EXE peer";
-    check(CreateProcessA("C:\\GDIGAP.EXE", cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "peer");
-    while (!s->ready)
-        Sleep(1);
-    DWORD id;                           /* Windows 98 wants a place for it */
-    HANDLE tick = CreateThread(NULL, 0, ticker, NULL, 0, &id);
-    check(tick && SetThreadPriority(tick, THREAD_PRIORITY_TIME_CRITICAL), "ticker");
+    gap_start();
     run(1);
-    s->stop = quit = 1;
-    WaitForSingleObject(pi.hProcess, 5000);
-    emit("GDIGAP done\r\n");
+    gap_stop();
+    debug_out("GDIGAP done\r\n");
     ExitProcess(0);
 }

@@ -11,12 +11,10 @@ files AGENT-raw.txt and AGENT.bmp) and records again until QEMU closes
 the socket.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
-import socket
 import sys
-import time
 
-sys.path.insert(0, __import__('os').path.dirname(__file__))
-import w98link  # noqa: E402
+from qemulib import connect
+import w98link
 
 ECHO_N = 32768
 MARK = b'SERTEST: echo\r\n'
@@ -24,16 +22,7 @@ MARK = b'SERTEST: echo\r\n'
 
 def main():
     path, out = sys.argv[1], sys.argv[2]
-    s = None
-    deadline = time.time() + 30
-    while time.time() < deadline:
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.connect(path)
-            break
-        except OSError:
-            s = None
-            time.sleep(0.05)
+    s = connect(path, 30)
     if not s:
         print('serpeer: no socket at', path, file=sys.stderr)
         return 1

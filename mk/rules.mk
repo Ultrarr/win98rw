@@ -15,7 +15,7 @@ define pe
 DEPFILES += $(call dep,$1)
 $(B)/$1: $2
 	$(guest_dirs)
-	$(MINGW) $(TESTFLAGS) $(guest_deps) $(TESTLINK) $3 -o $$@ $$(filter %.c %.o %.a,$$^) $(addprefix -l,$4) $(GUESTLIBS)
+	$(MINGW) $(TESTFLAGS) $(guest_deps) $(TESTLINK) $3 -o $$@ $(filter %.c %.o %.a,$2) $(addprefix -l,$4) $(GUESTLIBS)
 endef
 
 # $(call window,NAME,sources,flags,libraries), $(call console,...): NAME.EXE
@@ -30,7 +30,7 @@ DEPFILES += $(call dep,$1.EXE)
 $(B)/$1.EXE: $2
 	$(call guest_dirs,$1.EXE)
 	$(MINGW) -O2 $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
-		$(call guest_deps,$1.EXE) $(TESTLINK) -Wl,--subsystem,console:4.0 $3 -o $$@ $$(filter %.c %.o,$$^) $(addprefix -l,$4)
+		$(call guest_deps,$1.EXE) $(TESTLINK) -Wl,--subsystem,console:4.0 $3 -o $$@ $(filter %.c %.o,$2) $(addprefix -l,$4)
 endef
 
 # $(call resource,NAME,.rc file and what it includes): NAME.res.o

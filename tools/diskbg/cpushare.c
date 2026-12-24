@@ -6,6 +6,7 @@
  * does alone in the same time. The sleeping thread's own share, and how
  * late it was, are printed too. Run through PROBE=CPUSHARE scripts/wndgap.sh. */
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 
 #define ALONE_MS 600
 #define TEST_MS 1000
@@ -23,18 +24,12 @@ static HANDLE signal;                    /* wakes the thread instead of its time
 #define SIGNAL 0x80000000u              /* in nap: the working program sets signal every so many ms */
 static DWORD (WINAPI *ms)(void);
 
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
-
 static void check(int ok, const char *what)
 {
     if (!ok) {
         char line[200];
         wsprintfA(line, "CPUSHARE FAIL %s error=%lu\r\n", what, GetLastError());
-        emit(line);
+        debug_out(line);
         ExitProcess(1);
     }
 }
@@ -169,13 +164,6 @@ static const struct { const char *name; DWORD nap; int prio; DWORD spin; } naps[
 };
 #define NNAPS (sizeof naps / sizeof naps[0])
 
-static void pump(void)
-{
-    MSG m;
-    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageA(&m);
-}
-
 /* fn for time ms: the work of a second, times 10 */
 static DWORD measure(void (*fn)(void), DWORD time, struct meter *m)
 {
@@ -228,7 +216,7 @@ static void case_(HANDLE tick, unsigned w, unsigned n, int peers, const DWORD *a
               works[w].name, naps[n].name, peers, calls[s->kind].name, (r * 100 + alone[w] / 2) / alone[w], (p0 * 100 + palone / 2) / palone,
               (p1 * 100 + palone / 2) / palone, me.runs, me.gap, s->m[0].gap, woke, late,
               woke ? late_sum / woke : 0, (own * 100 + alone[0] / 2) / alone[0]);
-    emit(line);
+    debug_out(line);
     Sleep(50);
 }
 
@@ -250,7 +238,7 @@ void WINAPI start(void)
         peer(cl[len - 1] - '0');
         ExitProcess(0);
     }
-    emit("CPUSHARE start\r\n");
+    debug_out("CPUSHARE start\r\n");
     WNDCLASSA wc = { .lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
                      .hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1), .hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
                      .lpszClassName = "CpuShare" };
@@ -288,7 +276,7 @@ void WINAPI start(void)
     palone = peer_alone();
     char line[200];
     wsprintfA(line, "CPUSHARE alone units in 10 s: %lu %lu %lu %lu %lu, peer %lu\r\n", alone[0], alone[1], alone[2], alone[3], alone[4], palone);
-    emit(line);
+    debug_out(line);
 
     for (unsigned w = 0; w < NWORKS; w++)
         for (unsigned n = 0; n < NNAPS; n++)
@@ -307,6 +295,6 @@ void WINAPI start(void)
     }
     s->stop = quit = 1;
     Sleep(100);
-    emit("CPUSHARE done\r\n");
+    debug_out("CPUSHARE done\r\n");
     ExitProcess(0);
 }

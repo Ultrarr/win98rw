@@ -86,7 +86,7 @@ static void run(const char *where, const char *font)
         QueryPerformanceCounter(&b);
         DWORD us = (DWORD)MulDiv((int)(b.QuadPart - a.QuadPart), 1000000, (int)f.QuadPart);
         wsprintfA(line, "TEXTTIME %s %s %s us=%lu%s\r\n", where, font, ops[i].name, us, ok ? "" : " FAIL");
-        emit(line);
+        debug_out(line);
     }
 }
 
@@ -119,13 +119,13 @@ void WINAPI start(void)
         GetTextMetricsA(dc, &tm);
         wsprintfA(line, "TEXTTIME font height=%ld average=%ld type=%d bpp=%d\r\n", tm.tmHeight, tm.tmAveCharWidth,
                   tm.tmPitchAndFamily, GetDeviceCaps(dc, BITSPIXEL));
-        emit(line);
+        debug_out(line);
         run(k & 2 ? "bitmap" : "screen", k & 1 ? "gui" : "fixed");
 #ifdef PHASE
         if (k == 1)
             break;
 #endif
     }
-    emit("TEXTTIME done\r\n");
+    debug_out("TEXTTIME done\r\n");
     ExitProcess(0);
 }

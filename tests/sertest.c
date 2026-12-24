@@ -22,60 +22,14 @@
 #include <windows.h>
 #include "../common/vendor/drivers.h"
 #include "../common/vendor/serial.h"
+#define TEST "SERTEST"
+#include "lib/test.h"
+#include "lib/vendor.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
 
 #define ECHO_N 32768
-
-static int check_no, test_mode;
-
-static void out(const char *s)
-{
-    if (test_mode)
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-    DWORD w;
-    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
-}
-
-static void note(const char *fmt, ...)
-{
-    char b[256];
-    va_list ap;
-    va_start(ap, fmt);
-    lstrcpyA(b, "SERTEST: ");
-    wvsprintfA(b + 9, fmt, ap);
-    va_end(ap);
-    lstrcatA(b, "\r\n");
-    out(b);
-}
-
-#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d)", check_no, __LINE__); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
-
-static struct { u32 off; unsigned short sel; } __attribute__((packed)) ventry;
-
-static int vendor_init(void)
-{
-    u32 eax = 0x168A, edi = 0;
-    unsigned short es = 0;
-    __asm__ volatile("push %%es\n\tint $0x2f\n\tmovw %%es, %w1\n\tpop %%es"
-                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
-    if ((eax & 0xFF) || !es)
-        return 0;
-    ventry.sel = es;
-    ventry.off = edi;
-    return 1;
-}
-
-struct vr { u32 a, b, c, d, s, di; };
-
-static u32 vcall(struct vr *r)
-{
-    __asm__ volatile("lcall *%[ep]" : "+a"(r->a), "+b"(r->b), "+c"(r->c), "+d"(r->d), "+S"(r->s), "+D"(r->di)
-                     : [ep] "m"(ventry) : "memory", "cc");
-    return r->a;
-}
 
 static u8 pat(u32 i) { return (u8)(i * 7 + 3 + (i >> 8) * 13); }
 
@@ -142,17 +96,14 @@ static void keys_mouse(void)
 void __stdcall start(void)
 {
     const char *cl = GetCommandLineA();
-    int given = 0, keys = 0, restart = 0;
+    int restart = 0;
+    test_mode = has(cl, 't');
+    int given = has(cl, 'g');
+    int keys = has(cl, 'k');
     for (const char *p = cl; *p; p++)
-        if (p[0] == '/' && (p[1] | 0x20) == 't')
-            test_mode = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'g')
-            given = 1;
-        else if (p[0] == '/' && (p[1] | 0x20) == 'k')
-            keys = 1;
-        else if (p[0] == '/' && ((p[1] | 0x20) == 'w' || (p[1] | 0x20) == 'p' || (p[1] | 0x20) == 'b'))
+        if (p[0] == '/' && ((p[1] | 0x20) == 'w' || (p[1] | 0x20) == 'p' || (p[1] | 0x20) == 'b'))
             restart = p[1] | 0x20;
-    CHECK(vendor_init(), "no W98RW vendor entry");
+    CHECK(vendor_have(), "no W98RW vendor entry");
     if (keys)
         keys_mouse();
     if (restart) {

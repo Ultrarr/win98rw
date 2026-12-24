@@ -30,19 +30,6 @@ static const char *name_of(HWND h)
     return "?";
 }
 
-static void put_rect(const RECT *r) { P4("(%d,%d,%d,%d)", r->left, r->top, r->right, r->bottom); }
-
-static void put_region(HRGN g)
-{
-    static struct { RGNDATAHEADER h; RECT r[64]; } d;
-    if (!GetRegionData(g, sizeof d, (RGNDATA *)&d)) {
-        put("(?)");
-        return;
-    }
-    for (DWORD i = 0; i < d.h.nCount; i++)
-        put_rect(&d.r[i]);
-}
-
 /* The 20 colours that every depth has. A window has two for what it drew
  * first, its left and its right half, and one for what it paints again. */
 static const struct { COLORREF c; char is; } inks[] = {

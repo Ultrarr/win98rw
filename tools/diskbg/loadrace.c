@@ -7,6 +7,7 @@
  * E9 records use LOAD14 in both runs. Require both cases and PASS. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "../../tests/lib/guest.h"
 #define TARGET "C:\\WAITDLL.DLL"
 #define LIMIT 12000
 #include "loadlink.h"
@@ -15,17 +16,12 @@ static HANDLE stage, ready, busy, resume, armed;
 static HMODULE second;
 static int drop;
 
-static void tell(const char *s)
-{
-    while (*s) __asm__ volatile ("outb %0,$0xe9" :: "a"(*s++));
-}
-
 static void require(int ok, DWORD line)
 {
     if (!ok) {
         char s[96];
         wsprintfA(s, "LOAD14 FAIL line=%lu error=%lu\r\n", line, GetLastError());
-        tell(s);
+        debug_out(s);
         ExitProcess(1);
     }
 }
@@ -67,7 +63,7 @@ static void once(int gated)
     CHECK(signaled(ready));
     HANDLE thread = CreateThread(NULL, 0, contender, NULL, 0, NULL);
     CHECK(thread && signaled(armed));
-    tell(drop ? "LOAD14 drop begin\r\n" : "LOAD14 keep begin\r\n");
+    debug_out(drop ? "LOAD14 drop begin\r\n" : "LOAD14 keep begin\r\n");
     if (gated) {
         char s[26];
         s[0] = drop ? 'D' : 'K';
@@ -98,7 +94,7 @@ static void once(int gated)
     CHECK(!GetModuleHandleA("WAITDLL.DLL"));
     HMODULE fresh = LoadLibraryA(TARGET);
     CHECK(linked(fresh) && FreeLibrary(fresh) && !GetModuleHandleA("WAITDLL.DLL"));
-    tell(drop ? "LOAD14 drop peer=0 imports=5 fresh=1 remaining=0\r\n" :
+    debug_out(drop ? "LOAD14 drop peer=0 imports=5 fresh=1 remaining=0\r\n" :
                 "LOAD14 keep peer=0 imports=5 fresh=1 remaining=0\r\n");
 }
 
@@ -114,13 +110,13 @@ void WINAPI start(void)
     busy = CreateEventA(NULL, TRUE, FALSE, "H03Busy");
     resume = CreateEventA(NULL, TRUE, FALSE, "H03Resume");
     CHECK(stage && armed && ready && busy && resume);
-    tell(gated ? "LOAD14 internal\r\n" : "LOAD14 external\r\n");
+    debug_out(gated ? "LOAD14 internal\r\n" : "LOAD14 external\r\n");
     drop = 0;
     once(gated);
     drop = 1;
     once(gated);
     CHECK(CloseHandle(stage) && CloseHandle(armed) && CloseHandle(ready) &&
           CloseHandle(busy) && CloseHandle(resume));
-    tell("LOAD14 PASS\r\n");
+    debug_out("LOAD14 PASS\r\n");
     ExitProcess(0);
 }

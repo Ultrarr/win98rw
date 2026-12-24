@@ -11,26 +11,14 @@ Exit 0 when the shell started and the screen is in a graphics mode
 (at least 640x480; FreeDOS's text mode is 720x400), 1 otherwise.
 """
 import os
-import socket
-import struct
 import sys
 import time
-import zlib
+
+from qemulib import connect, take_ppm, write_png
 
 log, mon, png = sys.argv[1:4]
 limit = float(sys.argv[4]) if len(sys.argv) > 4 else 90
 MARK = b'fonts from C:\\WINDOWS\\OEM'
-
-
-def connect():
-    for _ in range(100):
-        try:
-            s = socket.socket(socket.AF_UNIX)
-            s.connect(mon)
-            return s
-        except OSError:
-            time.sleep(0.1)
-    return None
 
 
 def command(s, cmd):
@@ -42,20 +30,7 @@ def command(s, cmd):
         pass
 
 
-def write_png(ppm, out):
-    data = open(ppm, 'rb').read()
-    parts = data.split(maxsplit=4)
-    assert parts[0] == b'P6' and parts[3] == b'255'
-    w, h, pix = int(parts[1]), int(parts[2]), parts[4]
-    raw = b''.join(b'\0' + pix[y * w * 3:(y + 1) * w * 3] for y in range(h))
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
-    with open(out, 'wb') as f:
-        f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
-                chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
-    return w, h
-
-
-s = connect()
+s = connect(mon)
 if not s:
     print('sysboot: no QEMU monitor')
     sys.exit(1)
@@ -81,11 +56,11 @@ if seen:
             break
         time.sleep(0.2)
     try:
-        w, h = write_png(ppm, png)
-        os.remove(ppm)
+        w, h, pix = take_ppm(ppm)
+        write_png(w, h, pix, png)
         print('sysboot: screen %dx%d, %s' % (w, h, os.path.basename(png)))
         ok = w >= 640 and h >= 480
-    except (OSError, AssertionError, IndexError, ValueError) as e:
+    except (OSError, ValueError) as e:
         print('sysboot: no screenshot:', e)
 else:
     print('sysboot: the shell did not start within %.0f s' % limit)
