@@ -52,7 +52,7 @@ never() {
 }
 times() {
     local n
-    n=$(grep -ac -- "$2" "$log")
+    n=$(grep -ac -- "$2" "$log") || true
     if [[ $1 == *+ ]]; then (( n >= ${1%+} )); else (( n == $1 )); fi || miss "$n times, not $1: $2"
 }
 

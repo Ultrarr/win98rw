@@ -209,7 +209,8 @@ Find a program and its source in [Automatic tests by subsystem](structure/tests.
 Use [focused builds and tests](BUILD.md#focused-builds-and-tests) for one component.
 
 `make test` runs the host tests, then `scripts/test-qemu.sh`, which boots
-the images in QEMU. Each test program runs with the `/T` switch and
+the images in QEMU: the runs are in `scripts/runs/`, one file for each
+group, the machine and the checks they share in `scripts/guest.sh`. Each test program runs with the `/T` switch and
 writes `NAME: PASS` to the QEMU debug console (port E9h) or powers the
 machine off with an error code. The script checks the exit status and
 the expected log markers, including the standalone VCPI test and both
@@ -258,7 +259,7 @@ Follow these steps to add an integration test.
    Put it in `set_files` in `scripts/mkimages.sh` or copy
    it into `$tmp/add` just before the relevant `disk` call.
 3. Add the command to that disk's `AUTOEXEC.BAT` in the `disk` call.
-4. Check its PASS line in the corresponding run in `scripts/test-qemu.sh`.
+4. Check its PASS line in the corresponding run in `scripts/runs/`.
    A new disk also needs a run in one of the groups.
 5. If it is useful on a laptop too, add it to `tests` in
    `scripts/mksystem.sh` (`C:\TESTS` on the system disk).
