@@ -27,7 +27,40 @@ and positions, and three sizes of the system's bars. They are the same for a SCR
 ## The mouse
 
 An arrow takes the mouse in its button, the track pages on both sides of the thumb, and the thumb is dragged. A thumb that fills
-the track takes nothing. While it is dragged, the position is the one nearest to the thumb's place.
+the track takes nothing.
+
+## Dragging the thumb
+
+Found with moves of the mouse posted before the press, and checked with a moved mouse, for controls and windows' own bars of several
+sizes; what the program does meanwhile was tried at each message.
+
+1. A window's own bar is pressed: `DefWindowProc` sends `WM_SYSCOMMAND` with `SC_VSCROLL` + `HTVSCROLL` (0xF077) or `SC_HSCROLL` +
+   `HTHSCROLL` (0xF086), and the drag is the answer to that. A program may take it for itself. The arrows and the track do the same.
+2. The window (the control, or the window with the bar) gets the capture. The program hears `SB_THUMBTRACK` with the present position at
+   once, before any move. Then the capture is taken once more (`WM_CAPTURECHANGED` with the window itself) and
+   `EVENT_SYSTEM_SCROLLINGSTART` is emitted.
+3. A loop reads the thread's messages. `WH_MSGFILTER` hooks see each with `MSGF_SCROLLBAR`. Any mouse message of the window moves the thumb, keys are
+   dropped, and the rest is dispatched.
+4. The thumb is where it was pressed plus the way of the mouse, kept in the track. `SB_THUMBTRACK` comes when the place in pixels has
+   changed and gives another position than the last message; the thumb is drawn after it, at the mouse's place, also when the
+   program sets another position, range or page.
+5. **Far away** the thumb goes back to the pixel where the drag began, with one `SB_THUMBTRACK`. The position is that pixel's, so it can differ
+   from the first by the rounding (300 of 1000 comes back as 303 on a track of 152 pixels). The mouse is near while it is in the bar's rectangle made larger on every side:
+   - across the bar by twice the bar's thickness;
+   - along the bar by twice the length of an arrow (`SM_CYVSCROLL` or `SM_CXHSCROLL`), whatever the length of the bar.
+
+   Back in there, the thumb is at the mouse again.
+6. The button goes up: that place counts as a move, then the capture is given back, `SB_THUMBPOSITION` comes with the last position (the first
+   one when it was let go far away), the thumb is drawn at the position the program has set, and `SB_ENDSCROLL` and
+   `EVENT_SYSTEM_SCROLLINGEND` follow.
+
+`SIF_TRACKPOS` gives the last position of `SB_THUMBTRACK` until `SB_ENDSCROLL` has been answered. `GetScrollBarInfo` gives the thumb's place by
+`nPos` all the time, not the dragged one.
+
+`WM_CANCELMODE`, which disabling the window sends, ends the drag as step 6 does, with `nPos` in `SB_THUMBPOSITION`. When the
+capture is released or taken by another window, the drag ends without a message, and the thumb stays drawn where it was.
+
+The list of a combo box stays open after its bar has been dragged and has the capture again.
 
 ## The states of GetScrollBarInfo
 
@@ -44,6 +77,11 @@ the track takes nothing. While it is dragged, the position is the one nearest to
 
 - For a thumb that does not fit and is not at the start, Windows 98 mostly gives places thousands of pixels away. win98rw gives the
   one the formula above has.
-- A press on the thumb sends `SB_THUMBTRACK` with the old position at once on Windows 98; win98rw sends it when the thumb moves.
-- A thumb dragged far away from the bar goes back to where it was on Windows 98. On win98rw it stays at the end.
+- Windows 98 reads places in mouse messages that a program *posts* to a window whose own bar is dragged as counted from the window's corner, not from its client area.
+  win98rw takes client coordinates, as they come from the mouse. With a real mouse both are the same.
+- After another window has taken the capture during a drag, Windows 98 drags no window's own thumb in that program any more. win98rw does.
+- Windows 98 ends and starts the capture anew in step 2 for WinEvents, too; win98rw emits `EVENT_SYSTEM_CAPTURESTART` once.
+- `WM_CTLCOLORSCROLLBAR` is not sent to a control's parent.
+- The arrows and the track are not held in a loop of messages: no capture, `MSGF_SCROLLBAR` or `EVENT_SYSTEM_SCROLLINGSTART`, and when the mouse
+  comes back to the pressed part Windows 98 scrolls at once.
 - Buttons of 8 pixels or less, or in a bar 1 pixel thick, differ in a few pixels.
