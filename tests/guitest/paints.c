@@ -575,7 +575,7 @@ static void draw_shapes(HDC screen, int bpp, HRGN clip, DWORD out[SHAPES])
 
 /* ------------------------------ what goes while a thread draws on it */
 
-static HANDLE go, done;
+static HANDLE go, done, built;              /* built: a path is ready, its one drawing call comes */
 static HDC volatile job_dc, job_src;
 static HBITMAP volatile job_bmp;
 static volatile LONG job;
@@ -625,6 +625,7 @@ static DWORD WINAPI painter(void *arg)
                     LineTo(job_dc, PW + 20 + i, PH + 20), LineTo(job_dc, -20, PH + 20 + i), CloseFigure(job_dc);
             EndPath(job_dc);
             SetPolyFillMode(job_dc, WINDING);
+            SetEvent(built);
             if (wide)
                 StrokePath(job_dc);
             else
@@ -709,6 +710,8 @@ static void test_deleted(HDC screen)
             job = 7 + (round - 72) / 2 % 5;
         ResetEvent(done);
         SetEvent(go);
+        if (job == 7 || job == 8)       /* on another DC the calls that build a path would draw */
+            WaitForSingleObject(built, 20000);
         Sleep(1 + round / 4 % 3);
         inside += WaitForSingleObject(done, 0) == WAIT_TIMEOUT;
         HDC dc2 = NULL;
@@ -897,6 +900,7 @@ void test_paints(void)
     note(b);
 
     go = CreateEventA(NULL, FALSE, FALSE, NULL);
+    built = CreateEventA(NULL, FALSE, FALSE, NULL);
     done = CreateEventA(NULL, TRUE, FALSE, NULL);
     HANDLE th = CreateThread(NULL, 0, painter, NULL, 0, &id);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -928,6 +932,7 @@ void test_paints(void)
     CloseHandle(wake);
     CloseHandle(go);
     CloseHandle(done);
+    CloseHandle(built);
     UnregisterClassA("GuiTestPaint", wc.hInstance);
 }
 

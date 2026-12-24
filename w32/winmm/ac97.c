@@ -29,28 +29,21 @@ static const u32 ids[] = {
 
 #define NAM card.base                   /* codec registers */
 #define NABM card.io2                   /* bus master registers */
-/* PCM out box */
-#define BDBAR (NABM + 0x10)
-#define CIV (NABM + 0x14)
-#define LVI (NABM + 0x15)
-#define CR (NABM + 0x1B)
 #define GLOB_CNT (NABM + 0x2C)
 #define GLOB_STA (NABM + 0x30)
 #define CAS (NABM + 0x34)
-
-/* PCM in box */
-#define I_BDBAR (NABM + 0x00)
-#define I_CIV (NABM + 0x04)
-#define I_LVI (NABM + 0x05)
-#define I_CR (NABM + 0x0B)
+/* the registers of a box: PCM in at NABM, PCM out 10h after it */
+#define BOX(s) (NABM + ((s)->in ? 0 : 0x10))
+#define BDBAR(s) (BOX(s) + 0x0)
+#define CIV(s) (BOX(s) + 0x4)
+#define LVI(s) (BOX(s) + 0x5)
+#define SR(s) ((u16)(BOX(s) + (sis ? 0x8 : 0x6)))
+#define PICB(s) ((u16)(BOX(s) + (sis ? 0x6 : 0x8)))
+#define CR(s) (BOX(s) + 0xB)
 
 static u8 sis;                          /* SiS 7012: SR and PICB swapped, PICB in bytes */
 static u8 vra;
-static u32 civ_last, halves_done;
-static u32 in_civ_last, in_halves;
-
-static u16 sr_port(void) { return (u16)(NABM + (sis ? 0x18 : 0x16)); }
-static u16 picb_port(void) { return (u16)(NABM + (sis ? 0x16 : 0x18)); }
+static struct { u32 civ, halves; } seen[2];     /* by stream.in: the last CIV, and the halves done */
 
 /* ---------------------------------------------------------------- codec */
 
@@ -133,14 +126,14 @@ static int ac97_probe(void)
     card.max_ch = 2;
     card.mix_steps = 32;
     card.irq = (u8)pci_read(dev, 0x3C);
-    card.vol_master = card.vol_wave = card.vol_cd = card.vol_line = 0xFFFFFFFFu;
-    card.vol_midi = 0;
+    memset(card.vol, 0xFF, sizeof card.vol);
+    card.vol[VOL_MIDI] = 0;
     dbgout("winmm: %s at %x/%x, codec %08x, %s\n", card.name, card.base, card.io2, cid,
            vra ? "variable rate" : "48 kHz only");
     return 1;
 }
 
-static int ac97_supports(const struct pcm *f)
+static int ac97_supports(const struct pcm *f, int in)
 {
     if (f->bits != 16 || f->ch != 2)
         return 0;
@@ -149,175 +142,112 @@ static int ac97_supports(const struct pcm *f)
 
 /* ------------------------------------------------------------- stream */
 
-static int ac97_start(const struct pcm *f)
+static int ac97_start(struct stream *s)
 {
-    u32 half = card.ring_size / 2, tphys;
-    u32 *bdl = (u32 *)card_table(&tphys);
+    u32 half = s->ring_size / 2, tphys;
+    u32 *bdl = (u32 *)(card_table(&tphys) + s->in * 512);
     for (u32 i = 0; i < 32; i++) {
-        bdl[i * 2] = card.ring_phys + (i & 1) * half;
+        bdl[i * 2] = s->ring_phys + (i & 1) * half;
         bdl[i * 2 + 1] = sis ? half : half / 2;     /* samples (ICH) or bytes (SiS) */
     }
     if (vra) {
-        cwrite(0x2C, (u16)f->rate);
-        if (cread(0x2C) != f->rate)
+        u8 reg = s->in ? 0x32 : 0x2C;   /* the ADC's or the DAC's rate */
+        cwrite(reg, (u16)s->hw.rate);
+        if (cread(reg) != s->hw.rate)
             return WAVERR_BADFORMAT;
     }
-    outb(CR, 0);
-    outb(CR, 2);                        /* reset the box */
-    for (u32 i = 0; i < 1000 && (inb(CR) & 2); i++)
+    if (s->in) {
+        cwrite(0x1A, 0x0000);           /* record select: microphone, both sides */
+        /* record gain +12 dB, not muted (a notebook microphone is quiet;
+         * QEMU takes the gain as a volume where 0 is silence) */
+        cwrite(0x1C, 0x0808);
+        cwrite(0x0E, (u16)(cread(0x0E) & ~0x8000u));    /* microphone on */
+    }
+    outb(CR(s), 0);
+    outb(CR(s), 2);                     /* reset the box */
+    for (u32 i = 0; i < 1000 && (inb(CR(s)) & 2); i++)
         ;
-    outl(BDBAR, tphys);
-    civ_last = inb(CIV) & 31;
-    halves_done = 0;
-    outb(LVI, (u8)((civ_last - 1) & 31));
-    outw(sr_port(), 0x1C);              /* clear the status bits */
-    card_mixer_apply();
-    outb(CR, 1);                        /* run */
+    outl(BDBAR(s), tphys + s->in * 512);
+    u32 civ = inb(CIV(s)) & 31;
+    seen[s->in].civ = civ;
+    seen[s->in].halves = 0;
+    outb(LVI(s), (u8)((civ - 1) & 31));
+    outw(SR(s), 0x1C);                  /* clear the status bits */
+    if (!s->in)
+        card_mixer_apply();
+    outb(CR(s), 1);                     /* run */
     return MMSYSERR_NOERROR;
 }
 
-static void ac97_stop(void)
+static void ac97_stop(struct stream *s)
 {
-    outb(CR, 0);
-    outb(CR, 2);
+    outb(CR(s), 0);
+    outb(CR(s), 2);
 }
 
-static void ac97_pause(int on) { outb(CR, on ? 0 : 1); }
+static void ac97_pause(int on) { outb(CR(&playing), on ? 0 : 1); }
 
 /* CIV and PICB of one moment; LVI kept 31 descriptors ahead, and a box
  * that stopped (nobody looked for 31 halves) started again */
-static u32 ac97_pos(void)
+static u32 ac97_pos(struct stream *s)
 {
     u32 civ, picb;
     for (int i = 0; i < 3; i++) {
-        civ = inb(CIV) & 31;
-        picb = inw(picb_port());
-        if ((inb(CIV) & 31) == civ)
+        civ = inb(CIV(s)) & 31;
+        picb = inw(PICB(s));
+        if ((inb(CIV(s)) & 31) == civ)
             break;
     }
-    u32 d = (civ - civ_last) & 31;
-    halves_done += d;
-    civ_last = civ;
-    outb(LVI, (u8)((civ - 1) & 31));
-    if (!card.paused && (inw(sr_port()) & 1)) {
-        outw(sr_port(), 0x1C);
-        outb(CR, 1);
+    seen[s->in].halves += (civ - seen[s->in].civ) & 31;
+    seen[s->in].civ = civ;
+    outb(LVI(s), (u8)((civ - 1) & 31));
+    if ((s->in || !card.paused) && (inw(SR(s)) & 1)) {
+        outw(SR(s), 0x1C);
+        outb(CR(s), 1);
     }
-    u32 half = card.ring_size / 2, left = sis ? picb : picb * 2;
+    u32 half = s->ring_size / 2, left = sis ? picb : picb * 2;
     if (left > half)
         left = half;
     return (civ & 1) * half + (half - left);
 }
 
-static int ac97_halves(u32 *n)
+static int ac97_halves(struct stream *s, u32 *n)
 {
-    (void)ac97_pos();
-    *n = halves_done;
+    (void)ac97_pos(s);
+    *n = seen[s->in].halves;
     return 1;
 }
 
 /* ------------------------------------------------------------- mixer */
 
 /* master: attenuation, 5 bits of 1.5 dB; PCM, CD, line: gain, 8 is 0 dB */
-static u16 att(u32 v, int mute)
+static u16 att(int line)
 {
-    u32 l = v & 0xFFFF, r = v >> 16;
-    if (mute || (!l && !r))
+    u32 l = card.vol[line] & 0xFFFF, r = card.vol[line] >> 16;
+    if (card.mute >> line & 1 || (!l && !r))
         return 0x8000;
     return (u16)(((0xFFFF - l) >> 11) << 8 | (0xFFFF - r) >> 11);
 }
 
-static u16 gain(u32 v, int mute)
+static u16 gain(int line)
 {
-    u32 l = v & 0xFFFF, r = v >> 16;
-    if (mute || (!l && !r))
+    u32 l = card.vol[line] & 0xFFFF, r = card.vol[line] >> 16;
+    if (card.mute >> line & 1 || (!l && !r))
         return 0x8000;
     return (u16)((8 + (0xFFFF - l) * 23 / 0xFFFF) << 8 | (8 + (0xFFFF - r) * 23 / 0xFFFF));
 }
 
 static void ac97_mixer(void)
 {
-    u16 m = att(card.vol_master, card.mute & 1);
+    u16 m = att(VOL_MASTER);
     cwrite(0x02, m);
     cwrite(0x04, m);
-    cwrite(0x18, gain(card.vol_wave, card.mute >> 1 & 1));
-    cwrite(0x12, gain(card.vol_cd, card.mute >> 3 & 1));
-    cwrite(0x10, gain(card.vol_line, card.mute >> 4 & 1));
-}
-
-/* ---------------------------------------------------------- recording */
-
-static u16 in_sr(void) { return (u16)(NABM + (sis ? 0x08 : 0x06)); }
-static u16 in_picb(void) { return (u16)(NABM + (sis ? 0x06 : 0x08)); }
-
-static int ac97_rec_start(const struct pcm *f)
-{
-    u32 half = rec.ring_size / 2, tphys;
-    u32 *bdl = (u32 *)(card_table(&tphys) + 512);
-    tphys += 512;
-    for (u32 i = 0; i < 32; i++) {
-        bdl[i * 2] = rec.ring_phys + (i & 1) * half;
-        bdl[i * 2 + 1] = sis ? half : half / 2;
-    }
-    if (vra) {
-        cwrite(0x32, (u16)f->rate);     /* the ADC's rate */
-        if (cread(0x32) != f->rate)
-            return WAVERR_BADFORMAT;
-    }
-    cwrite(0x1A, 0x0000);               /* record select: microphone, both sides */
-    /* record gain +12 dB, not muted (a notebook microphone is quiet; QEMU
-     * takes the gain as a volume where 0 is silence) */
-    cwrite(0x1C, 0x0808);
-    cwrite(0x0E, (u16)(cread(0x0E) & ~0x8000u));    /* microphone on */
-    outb(I_CR, 0);
-    outb(I_CR, 2);
-    for (u32 i = 0; i < 1000 && (inb(I_CR) & 2); i++)
-        ;
-    outl(I_BDBAR, tphys);
-    in_civ_last = inb(I_CIV) & 31;
-    in_halves = 0;
-    outb(I_LVI, (u8)((in_civ_last - 1) & 31));
-    outw(in_sr(), 0x1C);
-    outb(I_CR, 1);
-    return MMSYSERR_NOERROR;
-}
-
-static void ac97_rec_stop(void)
-{
-    outb(I_CR, 0);
-    outb(I_CR, 2);
-}
-
-static u32 ac97_rec_pos(void)
-{
-    u32 civ, picb;
-    for (int i = 0; i < 3; i++) {
-        civ = inb(I_CIV) & 31;
-        picb = inw(in_picb());
-        if ((inb(I_CIV) & 31) == civ)
-            break;
-    }
-    in_halves += (civ - in_civ_last) & 31;
-    in_civ_last = civ;
-    outb(I_LVI, (u8)((civ - 1) & 31));
-    if (inw(in_sr()) & 1) {             /* stopped at LVI (nobody looked for 31 halves) */
-        outw(in_sr(), 0x1C);
-        outb(I_CR, 1);
-    }
-    u32 half = rec.ring_size / 2, left = sis ? picb : picb * 2;
-    if (left > half)
-        left = half;
-    return (civ & 1) * half + (half - left);
-}
-
-static int ac97_rec_halves(u32 *n)
-{
-    (void)ac97_rec_pos();
-    *n = in_halves;
-    return 1;
+    cwrite(0x18, gain(VOL_WAVE));
+    cwrite(0x12, gain(VOL_CD));
+    cwrite(0x10, gain(VOL_LINE));
 }
 
 const struct drv ac97_drv = {
-    "ac97", ac97_probe, ac97_supports, ac97_start, ac97_stop, ac97_pause, ac97_pos, ac97_halves, ac97_mixer,
-    ac97_supports, ac97_rec_start, ac97_rec_stop, ac97_rec_pos, ac97_rec_halves, 1, NULL, NULL,
+    .id = "ac97", .records = 1, .duplex = 1, .probe = ac97_probe, .supports = ac97_supports, .start = ac97_start,
+    .stop = ac97_stop, .pos = ac97_pos, .halves = ac97_halves, .pause = ac97_pause, .mixer = ac97_mixer,
 };

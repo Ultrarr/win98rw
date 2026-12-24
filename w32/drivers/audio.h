@@ -4,18 +4,17 @@
 #include "../../common/isasound.h"
 
 struct audio_host {
-    struct card *play;
-    struct rec *capture;
+    struct card *card;
+    struct stream *playing, *rec;
     __typeof__(&dbgout) dbgout;
     __typeof__(&env_get) env_get;
     __typeof__(&delay_ms) delay_ms;
     __typeof__(&irq_take) irq_take;
     __typeof__(&irq_give) irq_give;
     __typeof__(&irq_count) irq_count;
+    __typeof__(&stream_irq) stream_irq;
     __typeof__(&dma_program) dma_program;
-    __typeof__(&dma_program_in) dma_program_in;
     __typeof__(&dma_off) dma_off;
-    __typeof__(&dma_off_in) dma_off_in;
     __typeof__(&dma_mask) dma_mask;
     __typeof__(&dma_unmask) dma_unmask;
     __typeof__(&pci_read) pci_read;
