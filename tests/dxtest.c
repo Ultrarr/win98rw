@@ -544,7 +544,8 @@ void __stdcall start(void)
     }
     {
         if (fills_only) {
-            t_moved_bitmaps();
+            if (on_w98rw)
+                t_moved_bitmaps();      /* by GDI32's own exports */
             t_driver_brushes();
             DestroyWindow(win);
             note("fills and lines: PASS");

@@ -86,13 +86,6 @@ static u32 last_off(const u8 *pp)
     return last < *(const u16 *)pp ? last : 0;
 }
 
-/* characters that are in no 8.3 name (long names take + , ; = [ ]) */
-static int bad83(u16 c)
-{
-    return c <= ' ' || c == '"' || c == '*' || c == '+' || c == ',' || c == '/' || c == ':' || c == ';' ||
-           c == '<' || c == '=' || c == '>' || c == '?' || c == '[' || c == '\\' || c == ']' || c == '|';
-}
-
 static u8 oem_up(u16 c)
 {
     c = up16(c);
@@ -121,7 +114,7 @@ static int to_fcb(const u16 *s, u32 n, u8 *fcb, int *cased)
             continue;
         }
         u8 b = oem_up(s[i]);
-        if (!b || bad83(s[i]))
+        if (!b || ifs_bad83(s[i]))
             return 0;
         if (up16(s[i]) != s[i])
             *cased = 1;
@@ -162,7 +155,7 @@ static void make_basis(const u16 *s, u32 n, u8 *fcb)
         if (s[i] == ' ' || s[i] == '.')
             continue;
         u8 b = oem_up(s[i]);
-        fcb[k++] = !b || bad83(s[i]) ? '_' : b;
+        fcb[k++] = !b || ifs_bad83(s[i]) ? '_' : b;
     }
     if (!k)
         fcb[k++] = '_';
@@ -171,7 +164,7 @@ static void make_basis(const u16 *s, u32 n, u8 *fcb)
         if (s[i] == ' ')
             continue;
         u8 b = oem_up(s[i]);
-        fcb[k++] = !b || bad83(s[i]) ? '_' : b;
+        fcb[k++] = !b || ifs_bad83(s[i]) ? '_' : b;
     }
 }
 
@@ -308,19 +301,13 @@ struct srch {
     u16 pat[262];
 };
 
-static int fail(struct ioreq *ir, int e)
-{
-    ir->error = (s16)e;
-    return e;
-}
-
 static int f_read(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
     u32 done = 0;
     int k = kfs_fsd_read(f->node, ir->pos, (void *)ir->data, ir->length, &done);
     if (k)
-        return fail(ir, k == E_GEN ? 0x1E : k);
+        return fsd_fail(ir, k == E_GEN ? 0x1E : k);
     ir->length = done;
     ir->pos += done;
     return 0;
@@ -332,14 +319,11 @@ static int f_write(struct ioreq *ir)
     u32 done = 0;
     int k;
     if (!ir->length) {              /* the end of the file at pos */
-        u32 size, first, dt;
-        u8 attr;
-        kfs_fsd_info(f->node, &size, &attr, &dt, &first);
-        k = size == ir->pos ? 0 : kfs_fsd_trunc(f->node, ir->pos);
+        k = kfs_node_size(f->node) == ir->pos ? 0 : kfs_fsd_trunc(f->node, ir->pos);
     } else
         k = kfs_fsd_write(f->node, ir->pos, (const void *)ir->data, ir->length, &done);
     if (k && !done)
-        return fail(ir, k == E_FULL ? 0x70 : k == E_GEN ? 0x1D : k);
+        return fsd_fail(ir, k == E_FULL ? 0x70 : k == E_GEN ? 0x1D : k);
     ir->length = done;              /* a short write: what fitted (the disk is full) */
     ir->pos += done;
     return 0;
@@ -348,12 +332,8 @@ static int f_write(struct ioreq *ir)
 static int f_seek(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
-    if (ir->flags == FILE_END) {
-        u32 size, first, dt;
-        u8 attr;
-        kfs_fsd_info(f->node, &size, &attr, &dt, &first);
-        ir->pos += size;
-    }
+    if (ir->flags == FILE_END)
+        ir->pos += kfs_node_size(f->node);
     return 0;
 }
 
@@ -370,37 +350,24 @@ static int f_close(struct ioreq *ir)
 static int f_commit(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
-    return kfs_fsd_commit(f->node) ? fail(ir, 0x1D) : 0;
-}
-
-static int f_ok(struct ioreq *ir)
-{
-    (void)ir;
-    return 0;
+    return kfs_fsd_commit(f->node) ? fsd_fail(ir, 0x1D) : 0;
 }
 
 static int f_times(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
-    u32 size, first, dt;
+    u32 size, dt;
     u8 attr;
-    kfs_fsd_info(f->node, &size, &attr, &dt, &first);
+    kfs_fsd_info(f->node, &size, &attr, &dt);
     if (ir->flags == 0) {           /* GET_MODIFY_DATETIME */
         ir->aux2 = dt;
         return 0;
     }
     if (ir->flags == SET_MODIFY_DATETIME)
-        return kfs_fsd_set_time(f->node, ir->aux2) ? fail(ir, 0x1D) : 0;
+        return kfs_fsd_set_time(f->node, ir->aux2) ? fsd_fail(ir, 0x1D) : 0;
     if (!(ir->flags & 1))      /* the other gets (last access, creation): the modify time, our choice */
         ir->aux2 = dt;
     return 0;
-}
-
-static void ft(u32 *dst, u32 dt)
-{
-    u64 t = ifs_dos_to_ft(dt);
-    dst[0] = (u32)t;
-    dst[1] = (u32)(t >> 32);
 }
 
 /* a file's index (BY_HANDLE_FILE_INFORMATION): where its entry lies */
@@ -410,14 +377,14 @@ static int f_enum(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
     if (ir->flags != ENUMH_GETFILEINFO)
-        return fail(ir, 1);
-    u32 size, first, dt;
+        return fsd_fail(ir, 1);
+    u32 size, dt;
     u8 attr;
-    kfs_fsd_info(f->node, &size, &attr, &dt, &first);
+    kfs_fsd_info(f->node, &size, &attr, &dt);
     struct byhandle *b = (struct byhandle *)ir->data;
     memset(b, 0, sizeof *b);
     b->attr = attr;
-    ft(b->wtime, dt);
+    fsd_time(b->wtime, dt);
     b->ctime[0] = b->atime[0] = b->wtime[0];
     b->ctime[1] = b->atime[1] = b->wtime[1];
     b->serial = V(f->f)->serial;
@@ -429,29 +396,17 @@ static int f_enum(struct ioreq *ir)
 
 static const struct hndlmisc file_misc = {
     IFS_VERSION, IFS_REVISION, 8,
-    { (u32)f_seek, (u32)f_close, (u32)f_commit, (u32)f_ok, (u32)f_times, 0, 0, (u32)f_enum },
+    { (u32)f_seek, (u32)f_close, (u32)f_commit, (u32)fsd_ok, (u32)f_times, 0, 0, (u32)f_enum },
 };
-
-/* the attributes searched for (low byte) and those that must be there
- * (the next byte) */
-static int attr_ok(u32 want, u32 have)
-{
-    u32 mm = (want >> 8) & 0x3F;
-    if (((mm & have) ^ mm) & 0x3F)
-        return 0;
-    if ((have & 0x08) && !(want & 0x08))
-        return 0;
-    return !(have & 0x16 & ~want);
-}
 
 static void fill_find(struct w32find *fd, struct vol *v, const struct dirent *e, const struct dpos *pos)
 {
     static struct lname ln;
     memset(fd, 0, sizeof *fd);
     fd->attr = e->attr;
-    ft(fd->wtime, (u32)e->date << 16 | e->time);
-    ft(fd->ctime, (u32)e->cdate << 16 | e->ctime);
-    ft(fd->atime, (u32)e->adate << 16);
+    fsd_time(fd->wtime, (u32)e->date << 16 | e->time);
+    fsd_time(fd->ctime, (u32)e->cdate << 16 | e->ctime);
+    fsd_time(fd->atime, (u32)e->adate << 16);
     if (!fd->ctime[0] && !fd->ctime[1])
         memcpy(fd->ctime, fd->wtime, 8);
     if (!fd->atime[0] && !fd->atime[1])
@@ -465,6 +420,20 @@ static void fill_find(struct w32find *fd, struct vol *v, const struct dirent *e,
         fcb_to_uni(e->name, fd->name);
 }
 
+/* does the entry's answer match a search's pattern? */
+static int matches(const u16 *pat, const struct w32find *fd)
+{
+    u16 un[262], ua[14];
+    u32 i = 0;
+    for (; fd->name[i] && i < 260; i++)
+        un[i] = up16(fd->name[i]);
+    un[i] = 0;
+    for (i = 0; fd->alt[i] && i < 13; i++)
+        ua[i] = up16(fd->alt[i]);
+    ua[i] = 0;
+    return fsd_match(pat, un, ua);
+}
+
 static int find_next(struct ioreq *ir)
 {
     struct srch *s = (struct srch *)ir->fh;
@@ -476,7 +445,7 @@ static int find_next(struct ioreq *ir)
     if (!s->label_done) {
         s->label_done = 1;
         u32 idx = 0;
-        if ((s->attr & 0x08) && attr_ok(s->attr, 0x08) && !fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos)) {
+        if ((s->attr & 0x08) && fsd_attr_ok(s->attr, 0x08) && !fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos)) {
             memset(fd, 0, sizeof *fd);
             fd->attr = 0x08;
             u32 n = 0;
@@ -488,34 +457,15 @@ static int find_next(struct ioreq *ir)
             return 0;
         }
     }
-    u16 un[262], ua[14];
     while (!(k = fat_dir_next(v, s->dir, &s->idx, any, A_HID | A_SYS | A_DIR, &e, &pos))) {
-        if (!attr_ok(s->attr, e.attr))
+        if (!fsd_attr_ok(s->attr, e.attr))
             continue;
         fill_find(fd, v, &e, &pos);
-        u32 i = 0;
-        for (; fd->name[i] && i < 260; i++)
-            un[i] = up16(fd->name[i]);
-        un[i] = 0;
-        for (i = 0; fd->alt[i] && i < 13; i++)
-            ua[i] = up16(fd->alt[i]);
-        ua[i] = 0;
-        if (ifs_meta_match(s->pat, un, UFLG_NT | UFLG_META) || (ua[0] && ifs_meta_match(s->pat, ua, UFLG_NT | UFLG_META)))
+        if (matches(s->pat, fd))
             return 0;
     }
-    return fail(ir, k == E_NOMORE ? E_NOMORE : E_NOTREADY);
+    return fsd_fail(ir, k == E_NOMORE ? E_NOMORE : E_NOTREADY);
 }
-
-static int find_close(struct ioreq *ir)
-{
-    heap_free((void *)ir->fh);
-    return 0;
-}
-
-static const struct hndlmisc find_misc = {
-    IFS_VERSION, IFS_REVISION, 8,
-    { 0, (u32)find_close, 0, 0, 0, 0, 0, 0 },
-};
 
 /* ------------------------------------------------------ volume functions */
 
@@ -528,64 +478,64 @@ static int v_open(struct ioreq *ir)
     const u8 *pp = (const u8 *)ir->ppath;
     u32 act = ir->options & 0xFF, taken = 1;
     if (*(const u16 *)pp <= 4)
-        return fail(ir, E_ACC);
+        return fsd_fail(ir, E_ACC);
     struct hit h;
     struct fil *fl = NULL;
     int k = lookup(v, pp, 0xFFFF, &h);
     if (k == E_FNF) {
         if (!(act & 0x10))
-            return fail(ir, E_FNF);
+            return fsd_fail(ir, E_FNF);
         u8 fcb[11];
         static struct lname ln;
         const struct lname *lp;
         int tail;
         if ((k = new_name(v, h.parent, pp, (const u16 *)ir->aux2, keep_case(ir), fcb, &ln, &lp, &tail)) != 0)
-            return fail(ir, k);
+            return fsd_fail(ir, k);
         if (!lp && fat_lookup(v, h.parent, fcb, &h.e, &h.pos) != E_FNF)
-            return fail(ir, E_ACC);     /* a short-name call's cut name is taken */
+            return fsd_fail(ir, E_ACC);     /* a short-name call's cut name is taken */
         /* A failed open must not leave a new name behind. */
         if (!kfs_node_available())
-            return fail(ir, E_MANY);
+            return fsd_fail(ir, E_MANY);
         fl = heap_alloc(sizeof *fl, 1);
         if (!fl)
-            return fail(ir, E_NOMEM);
-        k = fat_create_alias(v, h.parent, fcb, lp, (u8)((ir->length & (A_RO | A_HID | A_SYS)) | A_ARC), 0,
-                             &h.e, &h.pos, tail);
+            return fsd_fail(ir, E_MEM);
+        k = fat_create(v, h.parent, fcb, lp, (u8)((ir->length & (A_RO | A_HID | A_SYS)) | A_ARC), 0,
+                       &h.e, &h.pos, tail);
         if (k) {
             heap_free(fl);
-            return fail(ir, k == E_FULL ? 0x70 : k);
+            return fsd_fail(ir, k == E_FULL ? 0x70 : k);
         }
         taken = 2;                  /* ACTION_CREATED */
     } else if (k)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     else {
         if (h.e.attr & (A_DIR | A_VOL))
-            return fail(ir, E_ACC);
+            return fsd_fail(ir, E_ACC);
         if (!(act & 0x0F))
-            return fail(ir, E_EXISTS);
+            return fsd_fail(ir, E_EXISTS);
         if (((ir->flags & 3) || (act & 0x0F) == 2) && (h.e.attr & A_RO))
-            return fail(ir, E_ACC);
+            return fsd_fail(ir, E_ACC);
     }
     if (!fl && !(fl = heap_alloc(sizeof *fl, 1)))
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     fl->f = f;
     fl->pos = h.pos;
     if (!(fl->node = kfs_fsd_node(f->vi, &h.pos, &h.e))) {
         heap_free(fl);
-        return fail(ir, E_MANY);
+        return fsd_fail(ir, E_MANY);
     }
     if (taken == 1 && (act & 0x0F) == 2) {      /* replace: empty again */
         if ((k = kfs_fsd_trunc(fl->node, 0)) != 0) {
             kfs_fsd_put(fl->node);
             heap_free(fl);
-            return fail(ir, k);
+            return fsd_fail(ir, k);
         }
         kfs_fsd_set_attr(f->vi, &h.pos, (u8)((ir->length & (A_RO | A_HID | A_SYS)) | A_ARC));
         taken = 3;                  /* ACTION_REPLACED */
     }
-    u32 size, first, dt;
+    u32 size, dt;
     u8 attr;
-    kfs_fsd_info(fl->node, &size, &attr, &dt, &first);
+    kfs_fsd_info(fl->node, &size, &attr, &dt);
     struct hndlfunc *hf = (struct hndlfunc *)ir->aux1;
     hf->read = (u32)f_read;
     hf->write = (u32)f_write;
@@ -603,37 +553,31 @@ static int v_findopen(struct ioreq *ir)
     struct fvol *f = (struct fvol *)ir->rh;
     struct vol *v = V(f);
     const u8 *pp = (const u8 *)ir->ppath;
-    u32 last = *(const u16 *)(pp + 2), total = *(const u16 *)pp;
+    u32 last = *(const u16 *)(pp + 2);
     struct hit h;
     int k = lookup(v, pp, last, &h);
     if (k == E_NOTREADY || k == E_GEN)
-        return fail(ir, E_NOTREADY);
+        return fsd_fail(ir, E_NOTREADY);
     if (k || (!h.root && !(h.e.attr & A_DIR)))
-        return fail(ir, E_PNF);
+        return fsd_fail(ir, E_PNF);
     struct srch *s = heap_alloc(sizeof *s, 1);
     if (!s)
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     s->f = f;
     s->dir = h.root ? 0 : dir_clus(v, &h.e);
     s->attr = ir->length & 0xFFFF;
     s->label_done = !h.root;        /* the label is in the root only */
-    if (last < total) {
-        u32 n = (*(const u16 *)(pp + last) - 2u) / 2;
-        if (n > 260)
-            n = 260;
-        memcpy(s->pat, pp + last + 2, 2 * n);
-    } else
-        s->pat[0] = '*';
+    fsd_pattern(pp, s->pat, 260);
     struct hndlfunc *hf = (struct hndlfunc *)ir->aux1;
     hf->read = (u32)find_next;
     hf->write = 0;
-    hf->misc = (u32)&find_misc;
+    hf->misc = (u32)&fsd_find_misc;
     ir->fh = (u32)s;
     if (find_next(ir)) {
         int e = ir->error == E_NOTREADY ? E_NOTREADY : E_FNF;
         heap_free(s);
         ir->error = 0;
-        return fail(ir, e);
+        return fsd_fail(ir, e);
     }
     return 0;
 }
@@ -645,19 +589,19 @@ static int v_attrib(struct ioreq *ir)
     struct hit h;
     int k = lookup(v, (const u8 *)ir->ppath, 0xFFFF, &h);
     if (k)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (ir->flags == GET_ATTRIBUTES) {
         ir->length = h.root ? A_DIR : h.e.attr;
         return 0;
     }
     if (ir->flags == SET_ATTRIBUTES) {
         if (h.root)
-            return fail(ir, E_ACC);
+            return fsd_fail(ir, E_ACC);
         h.e.attr = (u8)((h.e.attr & (A_DIR | A_VOL)) | (ir->length & 0x27));
         kfs_fsd_set_attr(f->vi, &h.pos, h.e.attr);
-        return fat_put_dirent(v, &h.pos, &h.e) ? fail(ir, 0x1D) : 0;
+        return fat_put_dirent(v, &h.pos, &h.e) ? fsd_fail(ir, 0x1D) : 0;
     }
-    return fail(ir, 1);
+    return fsd_fail(ir, 1);
 }
 
 static int v_dir(struct ioreq *ir)
@@ -669,32 +613,32 @@ static int v_dir(struct ioreq *ir)
     int k = lookup(v, pp, 0xFFFF, &h);
     if (ir->flags == 2) {           /* CHECK_DIR */
         if (k == E_NOTREADY || k == E_GEN)
-            return fail(ir, E_NOTREADY);
-        return !k && (h.root || (h.e.attr & A_DIR)) ? 0 : fail(ir, E_PNF);
+            return fsd_fail(ir, E_NOTREADY);
+        return !k && (h.root || (h.e.attr & A_DIR)) ? 0 : fsd_fail(ir, E_PNF);
     }
     if (ir->flags == 0) {           /* CREATE_DIR */
         if (!k)
-            return fail(ir, E_ACC);
+            return fsd_fail(ir, E_ACC);
         if (k != E_FNF)
-            return fail(ir, k);
+            return fsd_fail(ir, k);
         u8 fcb[11];
         static struct lname ln;
         const struct lname *lp;
         int tail;
         if ((k = new_name(v, h.parent, pp, (const u16 *)ir->aux2, keep_case(ir), fcb, &ln, &lp, &tail)) != 0)
-            return fail(ir, k);
-        k = fat_mkdir_alias(v, h.parent, fcb, lp, tail);
-        return k ? fail(ir, k == E_FULL ? 0x70 : k) : 0;
+            return fsd_fail(ir, k);
+        k = fat_mkdir(v, h.parent, fcb, lp, tail);
+        return k ? fsd_fail(ir, k == E_FULL ? 0x70 : k) : 0;
     }
     if (ir->flags == 1) {           /* DELETE_DIR */
         if (k)
-            return fail(ir, k == E_FNF ? E_PNF : k);
+            return fsd_fail(ir, k == E_FNF ? E_PNF : k);
         if (h.root || !(h.e.attr & A_DIR))
-            return fail(ir, E_PNF);
+            return fsd_fail(ir, E_PNF);
         k = fat_rmdir(v, h.parent, h.e.name);
-        return k ? fail(ir, k) : 0;
+        return k ? fsd_fail(ir, k) : 0;
     }
-    return fail(ir, 1);
+    return fsd_fail(ir, 1);
 }
 
 static int v_delete(struct ioreq *ir)
@@ -708,45 +652,34 @@ static int v_delete(struct ioreq *ir)
         /* every file the last element matches (DEL *.TXT) */
         u32 last = *(const u16 *)(pp + 2), total = *(const u16 *)pp;
         if ((k = lookup(v, pp, last, &h)) != 0 || (!h.root && !(h.e.attr & A_DIR)) || last >= total)
-            return fail(ir, k && k != E_FNF ? k : E_PNF);
-        u16 pat[262], un[262], ua[14];
-        u32 n = (*(const u16 *)(pp + last) - 2u) / 2;
-        if (n > 260)
-            n = 260;
-        memcpy(pat, pp + last + 2, 2 * n);
-        pat[n] = 0;
+            return fsd_fail(ir, k && k != E_FNF ? k : E_PNF);
+        u16 pat[262];
+        fsd_pattern(pp, pat, 260);
         u32 dir = h.root ? 0 : dir_clus(v, &h.e), idx = 0, gone = 0, denied = 0;
         static struct w32find fd;
         while (!(k = fat_dir_next(v, dir, &idx, any, ir->length & (A_HID | A_SYS), &h.e, &h.pos))) {
             fill_find(&fd, v, &h.e, &h.pos);
-            u32 i = 0;
-            for (; fd.name[i]; i++)
-                un[i] = up16(fd.name[i]);
-            un[i] = 0;
-            for (i = 0; fd.alt[i]; i++)
-                ua[i] = up16(fd.alt[i]);
-            ua[i] = 0;
-            if (!ifs_meta_match(pat, un, UFLG_NT | UFLG_META) && !(ua[0] && ifs_meta_match(pat, ua, UFLG_NT | UFLG_META)))
+            if (!matches(pat, &fd))
                 continue;
             if ((h.e.attr & A_RO) || kfs_fsd_open_at(f->vi, &h.pos)) {
                 denied = 1;
                 continue;
             }
             if ((k = fat_unlink(v, &h.pos, 1)) != 0)
-                return fail(ir, k);
+                return fsd_fail(ir, k);
             gone++;
         }
         if (k != E_NOMORE)
-            return fail(ir, k);
-        return gone ? 0 : fail(ir, denied ? E_ACC : E_FNF);
+            return fsd_fail(ir, k);
+        return gone ? 0 : fsd_fail(ir, denied ? E_ACC : E_FNF);
     }
     if ((k = lookup(v, pp, 0xFFFF, &h)) != 0)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (h.root || (h.e.attr & (A_DIR | A_VOL | A_RO)))
-        return fail(ir, E_ACC);
+        return fsd_fail(ir, E_ACC);
     if (kfs_fsd_open_at(f->vi, &h.pos))
-        return fail(ir, E_SHARE);
-    return (k = fat_unlink(v, &h.pos, 1)) != 0 ? fail(ir, k) : 0;
+        return fsd_fail(ir, E_SHARE);
+    return (k = fat_unlink(v, &h.pos, 1)) != 0 ? fsd_fail(ir, k) : 0;
 }
 
 static int v_rename(struct ioreq *ir)
@@ -755,33 +688,33 @@ static int v_rename(struct ioreq *ir)
     struct vol *v = V(f);
     const u8 *pp = (const u8 *)ir->ppath, *p2 = (const u8 *)ir->aux1;
     if ((ir->length | ir->pos) & FILE_FLAG_WILDCARDS)
-        return fail(ir, E_FNF);     /* one file at a time (our choice) */
+        return fsd_fail(ir, E_FNF);     /* one file at a time (our choice) */
     struct hit s, d;
     int k = lookup(v, pp, 0xFFFF, &s);
     if (k)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (s.root || (s.e.attr & A_VOL) || s.e.name[0] == '.')
-        return fail(ir, E_ACC);
+        return fsd_fail(ir, E_ACC);
     if (kfs_fsd_open_at(f->vi, &s.pos))
-        return fail(ir, E_SHARE);
+        return fsd_fail(ir, E_SHARE);
     k = lookup(v, p2, 0xFFFF, &d);
     if (k && k != E_FNF)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     int same = !k;
     if (same && (d.root || d.pos.sec != s.pos.sec || d.pos.off != s.pos.off))
-        return fail(ir, E_ACC);     /* the new name is taken */
+        return fsd_fail(ir, E_ACC);     /* the new name is taken */
     u8 fcb[11];
     static struct lname ln;
     const struct lname *lp;
     int tail;
     int lfn = (ir->pos & FILE_FLAG_KEEP_CASE) != 0 || keep_case(ir);
     if ((k = new_name(v, d.parent, p2, (const u16 *)ir->aux2, lfn, fcb, &ln, &lp, &tail)) != 0)
-        return fail(ir, k);
+        return fsd_fail(ir, k);
     if (same)
         k = fat_recase(v, &s.pos, &s.e, lp);
     else
-        k = fat_rename_alias(v, s.parent, s.e.name, d.parent, fcb, lp, tail);
-    return k ? fail(ir, k == E_DIRFULL ? E_ACC : k) : 0;
+        k = fat_rename(v, s.parent, s.e.name, d.parent, fcb, lp, tail);
+    return k ? fsd_fail(ir, k == E_DIRFULL ? E_ACC : k) : 0;
 }
 
 static int v_diskinfo(struct ioreq *ir)
@@ -798,7 +731,7 @@ static int v_diskinfo(struct ioreq *ir)
 static int v_flush(struct ioreq *ir)
 {
     struct fvol *f = (struct fvol *)ir->rh;
-    return kfs_fsd_flush(f->vi) ? fail(ir, 0x1D) : 0;
+    return kfs_fsd_flush(f->vi) ? fsd_fail(ir, 0x1D) : 0;
 }
 
 /* IFSMgr gives the volume up: another disk is in the drive and nothing
@@ -814,13 +747,12 @@ static int v_disconnect(struct ioreq *ir)
     return 0;
 }
 
-static int v_nofunc(struct ioreq *ir) { return fail(ir, 1); }
 
 static const struct volfunc volfuncs = {
     IFS_VERSION, IFS_REVISION, 15,
     { (u32)v_delete, (u32)v_dir, (u32)v_attrib, (u32)v_flush, (u32)v_diskinfo, (u32)v_open, (u32)v_rename,
-      (u32)v_nofunc, (u32)v_nofunc, (u32)v_disconnect, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
-      (u32)v_findopen, (u32)v_nofunc },
+      (u32)fsd_nofunc, (u32)fsd_nofunc, (u32)v_disconnect, (u32)fsd_nofunc, (u32)fsd_nofunc, (u32)fsd_nofunc,
+      (u32)v_findopen, (u32)fsd_nofunc },
 };
 
 /* -------------------------------------------------------------- mounting */
@@ -832,10 +764,10 @@ static int fat_mount_fsd(struct ioreq *ir)
         return 0;                   /* the rest needs nothing of ours */
     struct vrp *vr = (struct vrp *)ir->aux1;
     if (!vr || vr->block_size != 512)
-        return fail(ir, 1);
+        return fsd_fail(ir, 1);
     u32 tot = kfs_fsd_sectors(ir->aux2, vr->partition_offset);
     if (!tot)
-        return fail(ir, 1);
+        return fsd_fail(ir, 1);
     struct fvol *f = NULL;
     int rm = ios_drive(ir->aux2) == 2;
     for (u32 i = 0; i < IOSDISK_MAX; i++)
@@ -845,20 +777,20 @@ static int fat_mount_fsd(struct ioreq *ir)
              * keeps the FSDs after this one from taking the drive. */
             kfs_fsd_again(fv[i].vi);
             ir->rh = (u32)fv[i].vrp;
-            return fail(ir, ERROR_IFSVOL_EXISTS);
+            return fsd_fail(ir, ERROR_IFSVOL_EXISTS);
         }
     for (u32 i = 0; i < IOSDISK_MAX && !f; i++)
         if (!fv[i].vrp)
             f = &fv[i];
     if (!f)
-        return fail(ir, E_NOMEM);
+        return fsd_fail(ir, E_MEM);
     f->vrp = vr;
     f->sectors = tot;
     bc_drop(dev_of(f));             /* what an earlier mount kept is not trusted */
     int vi = kfs_fsd_mount(dev_of(f), tot, rm);
     if (vi < 0) {
         f->vrp = NULL;
-        return fail(ir, 1);
+        return fsd_fail(ir, 1);
     }
     for (u32 i = 0; i < IOSDISK_MAX && rm; i++)
         if (fv[i].used && fv[i].rm && fv[i].drive == ir->aux2 && V(&fv[i])->bootsum == vols[vi].bootsum) {
@@ -867,7 +799,7 @@ static int fat_mount_fsd(struct ioreq *ir)
             f->vrp = NULL;
             kfs_fsd_again(fv[i].vi);
             ir->rh = (u32)fv[i].vrp;
-            return fail(ir, ERROR_IFSVOL_EXISTS);
+            return fsd_fail(ir, ERROR_IFSVOL_EXISTS);
         }
     f->rm = rm;
     f->vi = (u32)vi;

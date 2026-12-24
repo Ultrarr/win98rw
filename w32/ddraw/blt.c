@@ -53,13 +53,19 @@ static void copy_movsd(BYTE *d, const BYTE *s, unsigned n)
                      : "rm"(q), "rm"(r) : "memory");
 }
 
+/* Fills up to an aligned d; pat goes on where that ends. */
+static inline void fill_align(BYTE **d, DWORD *pat, unsigned *n, unsigned mask)
+{
+    while (*n && ((unsigned)*d & mask)) {
+        *(*d)++ = (BYTE)*pat;
+        *pat = *pat >> 8 | *pat << 24;
+        --*n;
+    }
+}
+
 static void fill_stosd(BYTE *d, DWORD pat, unsigned n)
 {
-    while (n && ((unsigned)d & 3)) {
-        *d++ = (BYTE)pat;
-        pat = pat >> 8 | pat << 24;
-        n--;
-    }
+    fill_align(&d, &pat, &n, 3);
     unsigned q = n >> 2;
     __asm__ volatile("rep stosl" : "+D"(d), "+c"(q) : "a"(pat) : "memory");
     n &= 3;
@@ -196,11 +202,7 @@ static void fill_mmx(BYTE *d, DWORD pat, unsigned n)
         fill_stosd(d, pat, n);
         return;
     }
-    while ((unsigned)d & 7) {
-        *d++ = (BYTE)pat;
-        pat = pat >> 8 | pat << 24;
-        n--;
-    }
+    fill_align(&d, &pat, &n, 7);
     DWORD two[2] = { pat, pat };
     unsigned blocks = n >> 5;
     __asm__ volatile("movq (%3), %%mm0\n\t"
@@ -305,11 +307,7 @@ static void fill_sse(BYTE *d, DWORD pat, unsigned n)
         fill_mmx(d, pat, n);
         return;
     }
-    while ((unsigned)d & 7) {
-        *d++ = (BYTE)pat;
-        pat = pat >> 8 | pat << 24;
-        n--;
-    }
+    fill_align(&d, &pat, &n, 7);
     DWORD two[2] = { pat, pat };
     unsigned blocks = n >> 5;
     __asm__ volatile("movq (%3), %%mm0\n\t"

@@ -290,7 +290,8 @@ desktop is in VGA mode 13h, 320×200×8.
 | `DISPCHK /I /T` | pass at 640×480×8 and 800×600×16 | pass at 640×480×8 |
 | The desktop at 800×600×16 | right | not run |
 | `DOSPRMPT /T` | pass | not run |
-| `HALTEST /T` (#705) | pass, 120 checks; 240 fills as in memory. 28 of its 40 line pictures differ from memory, not compared with SE | pass |
+| `HALTEST /T` (#705) | pass, 121 checks; 240 fills as in memory | pass |
+| Lines on the screen (#725, [below](#lines-of-the-impression-plus)) | SE's pixels | 27 of HALTEST's 40 line pictures differ from memory, by the chip's rounding |
 | `CreateSurface` in video memory | 88760233h, no DirectDraw hardware (8876017Ch before #705) | 88760233h |
 | Caps without a HAL (`GetCaps`), caps of the primary | hardware caps 0A000000h; 8A00h, in system memory (the HEL's caps and C200h before #705) | hardware caps 0A000000h; 8A00h |
 
@@ -303,6 +304,31 @@ return with the PDEVICE's selector in ES, through which `MGA.DRV` fills in its P
 86Box (ad1284d) answers a 32-bit read at an address that is no multiple of 4 in this card's aperture with the dword around it (`athena_win_readl`).
 A raster operation that reads the screen then gives wrong pixels: 162 of HALTEST's 240 fills differed. A real bus gets such a read in parts. The
 runs above are with a fix of that, in win98helpers, `templates/cloud86box/packgfx`.
+
+#### Lines of the Impression Plus
+
+Until #725 the chip drew every solid line one pixel wide in black, and none at all in XOR: 28 of HALTEST's 40 line pictures
+differed from memory, by up to 3873 pixels. The driver keeps [a copy of the pen's colour](../cleanroom/win16-display.md#lines-through-the-driver) behind the
+engine's 12 bytes, and GDI32 changed the engine's colour only. That also applied to outlines that the chip draws.
+
+Compared with SE on the same emulated machine, 24 December 2026, at 640×480 with 8 and 16 bits a pixel (`MGA.DRV` has no mode of 24):
+
+| | Before | Now |
+|---|---|---|
+| HALTEST's 40 line pictures, on the screen and in memory | not compared | all pixels as on SE, both depths |
+| 600 random lines and polylines, 16 raster operations, clip regions | not compared | all pixels as on SE, both depths |
+| 20 pictures of lines in 14 colours, 8 bits | not compared | all pixels as on SE |
+
+27 of the 40 pictures still differ from memory, by 2 to 95 pixels, on SE in the same places: where a line passes
+midway between two pixels, the chip takes the one away from the line's start when it goes down and the one towards the start when it goes up, GDI the other one. HALTEST notes that and does not fail; it does fail when a line on the screen
+does not start with the pen's colour, which finds the old fault.
+
+A line cut by the screen's edge had one pixel less than on SE at its start (5 of the 600), because SE
+[cuts level and upright lines itself](../cleanroom/win16-display.md#lines-through-the-driver). With that the S3 Trio64V2 has SE's pixels in all 600 too, 594 before.
+The Millennium, Rage Pro and Voodoo 3 draw the same pictures as before, and `HALTEST /T` passes on them.
+
+Not SE's, in 20 pictures of rectangles, ellipses and polygons in random raster operations at 8 bits: up to 3 pixels of an outline, mostly
+at the picture's edge, and in two pictures SE has rows of a dithered brush across the whole screen, which are not in its own bitmap in memory. We draw those right.
 
 ## SMART through SMARTVSD
 

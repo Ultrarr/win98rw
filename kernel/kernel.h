@@ -128,12 +128,11 @@ int mm_pte_clean_file(u32 pte);             /* an unwritten copy of a file's pag
 int mm_pte_swapped(u32 pte);                /* in the swap file */
 int mm_pte_files(u32 pte);                  /* still what the file holds (not read, or not written) */
 void mm_pte_to_file_again(u32 *pte);        /* and goes */
-int fmap_read(u32 id, uptr lin, void *dst, int user);   /* a page of segment id into dst: 0 or -1 */
+int fmap_read(u32 id, uptr lin, void *dst);   /* a page of segment id into dst: 0 or -1 */
 void fmap_probe(u32 id, uptr lin);           /* what fmap_read would read (kio.c) */
 void fmap_touch(struct regs *r, uptr lin, u32 npages);     /* fmap.c: vendor API 326h */
 void fmap_unref(u32 id);
 int fmap_rereadable(u32 id);
-void fmap_report(void);
 u32 fmap_pages_read(void);
 u32 fmap_page_error(uptr lin);              /* a fault nobody took: W98RW_EXC_* bits (common/vendor/process.h) */
 void fmap_disc(struct regs *r, uptr lin);   /* vendor API 329h */
@@ -165,7 +164,6 @@ u32 swap_total_pages(void);
 u32 swap_free_pages(void);
 u32 swap_made_pages(void);                  /* 0: not made yet */
 u32 swap_limit_pages(int count, int *more); /* the size it may grow to; more: call again, the drive's room is being counted */
-void swap_report(void);                     /* counters to the log */
 /* dpmi.c: the next page of the desktop's memory to go out; live: it is in
  * the running page tables (INVLPG); *lin its address */
 u32 *dpmi_swap_victim(uptr *lin, int *live);
@@ -765,7 +763,6 @@ void kio_timer(void);
 void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
 int kio_wait_write(struct regs *r, int spin);      /* kfs.c: a commit waits for the write-back's request */
 int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
-void kio_report(void);
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */
 int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads);  /* another VM runs */
 int dpmi_peer_computes(void);               /* kfs.c: another thread would go on computing */

@@ -74,8 +74,8 @@ as before. The [probe of ordinary text](../BENCH.md) (TEXTTIME) takes 0.15% more
 
 ## What differs on win98rw
 
-- 73 of the 143 large cases of ROTPRB have every pixel and answer of Windows 98 SE. Of the others 20 answer
+- 77 of the 143 large cases of ROTPRB have every pixel and answer of Windows 98 SE. Of the others 20 answer
   `GetCharABCWidths` as above or have an advance of exactly half a pixel rounded up (334 for 333 at 1000 pixels),
-  two are the outline (`GGO_NATIVE`), which leaves out the closing point on Windows 98, and the rest differ by pixels on edges.
+  and the rest differ by pixels on edges.
 - Three heights take a size with a cell one row off: 288 for bold Arial, 284 for Times New Roman and its bold.
 - All 249 large cases of FONTPRB are the same.

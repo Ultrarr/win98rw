@@ -101,27 +101,21 @@ struct event { u32 handle, flags, func, vm; };
 #define SET_MODIFY_DATETIME 1
 
 #define IFS_VERSION 0x030A
-#ifndef E_FNF
-#define E_FNF 2
-#endif
-#ifndef E_PNF
-#define E_PNF 3
-#endif
-#ifndef E_ACC
-#define E_ACC 5
-#endif
-#ifndef E_NOMEM
-#define E_NOMEM 8
-#endif
-#ifndef E_NOMORE
-#define E_NOMORE 18
-#endif
-#ifndef E_NOTREADY
-#define E_NOTREADY 0x15
-#endif
 
 /* for the kernel's own FSDs (ifsmgr.c) */
 u32 ifs_add_fsd(u32 mount_fn, u32 prio);          /* a mount entry point; ~0 if no room */
-u64 ifs_dos_to_ft(u32 datetime);                   /* date << 16 | time -> FILETIME */
-u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem);
+static inline int fsd_fail(struct ioreq *ir, int e)
+{
+    ir->error = (s16)e;
+    return e;
+}
+int fsd_ok(struct ioreq *ir);                      /* nothing to do */
+int fsd_nofunc(struct ioreq *ir);                  /* ERROR_INVALID_FUNCTION */
+void fsd_time(u32 *ft, u32 datetime);              /* a DOS time as the FILETIME at ft */
+int fsd_attr_ok(u32 want, u32 have);               /* does a search for want find an entry with have */
+/* the pattern of a search: the parsed path's last element, or "*" */
+void fsd_pattern(const u8 *pp, u16 *pat, u32 max);
+/* do the names of a find's answer match it, the long or the short one */
+int fsd_match(const u16 *pat, const u16 *name, const u16 *alias);
+extern const struct hndlmisc fsd_find_misc;        /* a search whose handle is a heap block */
 #endif

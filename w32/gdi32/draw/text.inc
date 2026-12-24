@@ -91,25 +91,6 @@ static int char_ink(const struct face *fc, u8 c)
     return gt ? gt->w[c] : fc->tt ? tt_reach(fc, c) : glyph(fc, c, &g);
 }
 
-static int text_width(struct dc *d, const struct face *fc, const char *s, int n, const INT *dx)
-{
-    const struct gtab *gt = dx ? NULL : face_glyphs(fc);
-    int w = 0;
-    if (gt) {
-        for (int i = 0; i < n; i++)
-            w += gt->adv[(u8)s[i]];
-        w += n * d->extra;
-        if (d->extra < 0 && !fc->tt && n)       /* as on Windows 98 */
-            w -= d->extra;
-    } else {
-        for (int i = 0; i < n; i++)
-            w += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
-        if (!dx && d->extra < 0 && !fc->tt && n)
-            w -= d->extra;
-    }
-    return n ? w + fc->hang : 0;
-}
-
 /* from character i, c, to the next. A TrueType one never goes back for
  * SetTextCharacterExtra, though the text's width counts as if it did. */
 static inline int step(struct dc *d, const struct face *fc, u8 c, const INT *dx, int i)
@@ -124,6 +105,44 @@ static __attribute__((noinline)) int all_steps(struct dc *d, const struct face *
     for (int i = 0; i < n; i++)
         w += step(d, fc, (u8)s[i], dx, i);
     return w;
+}
+
+/* where the last step ends: that one may go back */
+static int last_end(struct dc *d, const struct face *fc, const char *s, int n, const INT *dx)
+{
+    return all_steps(d, fc, s, n - 1, dx) + (dx ? dx[n - 1] : char_w(fc, (u8)s[n - 1]) + d->extra);
+}
+
+/* the width of raster text whose characters are pushed together: how far
+ * the one ends that ends last, as on Windows 98 */
+static int farthest(struct dc *d, const struct face *fc, const char *s, int n)
+{
+    int w = 0;
+    for (int i = 0, x = 0; i < n; i++) {
+        const int c = char_w(fc, (u8)s[i]);
+        w = imax(w, x + c);
+        x += c + d->extra;
+    }
+    return w;
+}
+
+static int text_width(struct dc *d, const struct face *fc, const char *s, int n, const INT *dx)
+{
+    const struct gtab *gt = dx ? NULL : face_glyphs(fc);
+    int w = 0;
+    if (gt) {
+        for (int i = 0; i < n; i++)
+            w += gt->adv[(u8)s[i]];
+        w += n * d->extra;
+        if (d->extra < 0 && !fc->tt && n)
+            w = farthest(d, fc, s, n);
+    } else {
+        for (int i = 0; i < n; i++)
+            w += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+        if (!dx && d->extra < 0 && !fc->tt && n)
+            w = farthest(d, fc, s, n);
+    }
+    return n ? w + fc->hang : 0;
 }
 
 /* the dword p with the colour f4 where the mask m is 0 */
@@ -542,7 +561,9 @@ static int text_right(struct dc *d, const struct face *fc, int x, const char *s,
         if (!fc->tt)
             right = x;
         for (int i = 0; i < n; i++) {
-            int gw = fc->tt ? tt_reach(fc, (u8)s[i]) + (dx ? 0 : fc->hang) : char_ink(fc, (u8)s[i]);
+            int gw = fc->tt ? tt_reach(fc, (u8)s[i]) : char_ink(fc, (u8)s[i]);
+            if (!gw)            /* a space reaches as far as its own width */
+                gw = char_w(fc, (u8)s[i]);
             right = imax(right, x1 + gw);
             x1 += step(d, fc, (u8)s[i], dx, i);
             if (!fc->tt)
@@ -908,24 +929,18 @@ static BOOL text_path(struct dc *d, const struct face *fc, POINT at, const char 
         for (DWORD pos = 0; ok && pos < size; ) {
             const TTPOLYGONHEADER *c = (const TTPOLYGONHEADER *)(buf + pos);
             DWORD end = pos + c->cb;
-            int first = g->n;
 #define ADD(p, t) gpath_put(g, o.x * 16 + (p).x.value * 16 + (((p).x.fract + 0x800) >> 12),                \
                             o.y * 16 - (p).y.value * 16 - (((p).y.fract + 0x800) >> 12), t)
             ok = ADD(c->pfxStart, PT_MOVETO);
-            BYTE t = PT_LINETO;
             for (pos += sizeof *c; ok && pos < end; ) {
                 const TTPOLYCURVE *r = (const TTPOLYCURVE *)(buf + pos);
-                t = r->wType == TT_PRIM_LINE ? PT_LINETO : PT_BEZIERTO;
+                const BYTE t = r->wType == TT_PRIM_LINE ? PT_LINETO : PT_BEZIERTO;
                 for (int k = 0; ok && k < r->cpfx; k++)
                     ok = ADD(r->apfx[k], t);
                 pos += sizeof *r + (r->cpfx - 1) * sizeof r->apfx[0];
             }
 #undef ADD
-            /* closing the figure draws its last line */
-            int last = g->n - 1;
-            if (t == PT_LINETO && last > first && g->p[last].x == g->p[first].x && g->p[last].y == g->p[first].y)
-                g->n = last--;
-            g->t[last] |= PT_CLOSEFIGURE;
+            g->t[g->n - 1] |= PT_CLOSEFIGURE;       /* which draws the last line */
         }
         along += step(d, fc, (u8)s[i], dx, i);
     }
@@ -943,6 +958,19 @@ static void lean_back(struct dc *d, const struct face *fc, int X, int Y, int w, 
         if (rc_and(&q, &q, e))
             fill_rect(d, &q, dc_color(d, d->bk), R2_COPYPEN);
     }
+}
+
+/* What is seen of upright text at x whose characters are pushed together,
+ * as on Windows 98 (docs/cleanroom/rotated-text.md): FALSE all of it */
+static BOOL crowded(struct dc *d, const struct face *fc, int x, const char *s, int n, const INT *dx, int whole, RECT *part)
+{
+    int left = -0x7FFFFFFF, right = 0x7FFFFFFF;
+    if (fc->tt && last_end(d, fc, s, n, dx) <= 0)       /* from the first character's pixels on */
+        left = x + tt_left(fc, (u8)s[0]);
+    if (whole && !dx && !fc->hang && fc->maxw + d->extra > 0)
+        right = x + (n + 1) * (fc->maxw + d->extra);
+    rc_set(part, left, -0x7FFFFFFF, right, 0x7FFFFFFF);
+    return left != -0x7FFFFFFF || right != 0x7FFFFFFF;
 }
 
 static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
@@ -975,7 +1003,7 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     const struct face *fc = f->face;
     int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
     if (d->align & (TA_RIGHT | TA_CENTER | TA_BOTTOM | TA_BASELINE))
-        at = text_at(fc, at, side == TA_RIGHT ? -w : side == TA_CENTER ? -(w / 2) : 0,
+        at = text_at(fc, at, side == TA_RIGHT ? -iabs(w) : side == TA_CENTER ? -(iabs(w) / 2) : 0,
                      (d->align & TA_BASELINE) == TA_BASELINE ? -fc->ascent : d->align & TA_BOTTOM ? -fc->h : 0);
     RECT box, cl;
     if (rc)
@@ -1001,10 +1029,8 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     if (rc && (opt & ETO_OPAQUE))
         fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
     if (turned(fc)) {
-        if (d->bkmode == OPAQUE) {
-            /* not less than the steps together */
-            turned_back(d, fc, at, imax(w - fc->hang, all_steps(d, fc, s, (int)n, dx)), clip);
-        }
+        if (d->bkmode == OPAQUE)
+            turned_back(d, fc, at, n && (dx || d->extra < 0) ? last_end(d, fc, s, (int)n, dx) : w - fc->hang, clip);
         draw_turned(d, f, at, s, (int)n, dx, w, clip);
         goto moved;
     }
@@ -1018,8 +1044,18 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
             /* the pixel of made up bold is not in it on the left */
             box.left = imin(at.x, text_left(d, fc, at.x, s, (int)n, dx) + fc->hang);
         } else                  /* here the last step may go back */
-            box.right = at.x + imax(w, all_steps(d, fc, s, (int)n - 1, dx) + fc->hang +
-                                       (dx ? dx[n - 1] : char_w(fc, (u8)s[n - 1]) + d->extra));
+            box.right = at.x + imax(w, last_end(d, fc, s, (int)n, dx) + fc->hang);
+    }
+    /* characters pushed together are not all seen */
+    const RECT *seen = clip;
+    RECT part;
+    if ((dx || d->extra < 0) && n && !fc->large && crowded(d, fc, at.x, s, (int)n, dx, !rc, &part)) {
+        if (clip)
+            rc_and(&part, &part, clip);
+        seen = &part;
+        part.left -= fc->hang;          /* made up bold: one pixel more of the background */
+        rc_and(&box, &box, &part);
+        part.left += fc->hang;
     }
     /* also with ETO_OPAQUE, where the text reaches out of the rectangle */
     if (d->bkmode == OPAQUE && !(rc && (opt & ETO_OPAQUE) &&
@@ -1031,7 +1067,7 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
         else
             fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
     }
-    draw_text(d, f, at.x, at.y, s, (int)n, dx, w, right, clip);
+    draw_text(d, f, at.x, at.y, s, (int)n, dx, w, right, seen);
 moved:
     mem_free(more);
     if (d->align & TA_UPDATECP && side != TA_CENTER) {

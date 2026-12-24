@@ -612,6 +612,92 @@ static void depths(HBITMAP b8)
     }
 }
 
+/* Characters pushed together: what is seen of them and of the background
+ * (docs/cleanroom/rotated-text.md) */
+static void crowded(void)
+{
+    static const char path[] = "C:\\ROTPRB.FON", *const tx[] = { "EiD", "E", "EE", "B B" };
+    static const signed char extra[] = { -3, -8, -10, -12, -15, -18, -20, -21, -22, -30, -60 };
+    static const BYTE align[] = { TA_RIGHT, TA_CENTER, TA_RIGHT | TA_UPDATECP };
+    char n[60];
+    DWORD k;
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(file, fon[0].d, (DWORD)fon[0].n, &k, NULL);
+    CloseHandle(file);
+    AddFontResourceA(path);
+    SetBkColor(dc, RGB(255, 0, 0));
+    SetBkMode(dc, OPAQUE);
+    for (int i = 0; i < 11; i++) {      /* upright in four styles, turned, a raster font in two */
+        const int fixed = i > 8;
+        struct want f = { fixed ? 16 : -24, 0, i > 3 && !fixed ? (i - 3) * 450 : 0, 0, i & 1 && (i < 4 || fixed) ? 700 : 400, i < 4 && i & 2, 0, 0 };
+        f.ori = f.esc;
+        face = fixed ? "Fprb0000" : "Rotprb";
+        HFONT h = font(&f), o = SelectObject(dc, h);
+        for (int t = 0; t < COUNT(tx); t++)
+            for (int e = 0; e < COUNT(extra); e++)
+                for (int a = -2; a < COUNT(align); a++) {
+                    INT dx[3] = { 20, extra[e], extra[e] };
+                    SIZE z;
+                    if (a && (i & 1 || t))
+                        continue;
+                    clear();
+                    SetTextAlign(dc, a < 0 ? 0 : align[a]);
+                    MoveToEx(dc, W / 2, H / 2, NULL);
+                    if (a > -2)
+                        SetTextCharacterExtra(dc, extra[e]);
+                    GetTextExtentPoint32A(dc, tx[t], lstrlenA(tx[t]), &z);
+                    ExtTextOutA(dc, W / 2, H / 2, 0, NULL, tx[t], (UINT)lstrlenA(tx[t]), a > -2 ? NULL : dx);
+                    SetTextCharacterExtra(dc, 0);
+                    say("s%d,%d", (int)z.cx, (int)z.cy);
+                    where();
+                    wsprintfA(n, "crowd%d-%d-%d-%d", i, t, extra[e], a);
+                    done(n, 1);
+                }
+        SetTextAlign(dc, 0);
+        SelectObject(dc, o);
+        DeleteObject(h);
+    }
+    face = "Rotprb";
+    RemoveFontResourceA(path);
+    DeleteFileA(path);
+}
+
+/* the points of the characters' outlines, from GetGlyphOutline and from a path */
+static void outlines(void)
+{
+    static BYTE buf[4000];
+    static POINT at[400];
+    static BYTE type[400];
+    MAT2 unit = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };     /* not const: Windows 98 fails with one it cannot write to */
+    char n[60];
+    for (int i = 0; i < 12; i++) {
+        struct want f = { i % 3 == 0 ? -11 : i % 3 == 1 ? -24 : -90, 0, i > 5 ? 300 : 0, i > 5 ? 300 : 0, 400, i / 3 & 1, 0, 0 };
+        HFONT h = font(&f), o = SelectObject(dc, h);
+        for (int c = 0; c < SL; c++) {
+            GLYPHMETRICS g = { 0 };
+            DWORD size = GetGlyphOutlineA(dc, (BYTE)str[c], GGO_NATIVE, &g, sizeof buf, buf, &unit);
+            say("%d %dx%d at %d,%d ", (int)size, (int)g.gmBlackBoxX, (int)g.gmBlackBoxY, (int)g.gmptGlyphOrigin.x, (int)g.gmptGlyphOrigin.y);
+            if (size <= sizeof buf)
+                say("%08lx", crc(0, buf, (int)size));
+            wsprintfA(n, "outline%d-%c", i, str[c]);
+            done(n, 0);
+        }
+        SetBkMode(dc, TRANSPARENT);
+        BeginPath(dc);
+        TextOutA(dc, 20, 20, str, SL);
+        EndPath(dc);
+        int k = GetPath(dc, at, type, COUNT(at));
+        AbortPath(dc);
+        say("%d", k);
+        if (k > 0 && k <= COUNT(at))
+            say(" %08lx %08lx", crc(0, at, k * (int)sizeof at[0]), crc(0, type, k));
+        wsprintfA(n, "outline%d-path", i);
+        done(n, 0);
+        SelectObject(dc, o);
+        DeleteObject(h);
+    }
+}
+
 /* Characters of more than 255 pixels: a part of the text is on the bitmap
  * (docs/cleanroom/large-text.md) */
 static void large(void)
@@ -721,6 +807,8 @@ void __stdcall start(void)
     scales();
     replayed();
     large();
+    crowded();
+    outlines();
     depths(b8);
     SelectObject(dc, old);
     DeleteObject(b8);

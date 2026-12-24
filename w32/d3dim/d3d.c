@@ -98,7 +98,7 @@ const struct d3d_driver *drv_find(REFCLSID guid, int ver)
 
 static int is_hw(const struct d3d_driver *drv) { return (drv->caps.dwDevCaps & D3DDEVCAPS_HWRASTERIZATION) != 0; }
 
-void caps_to_old(const struct d3d_driver *drv, D3DDEVICEDESC *d, DWORD size)
+static void caps_to_old(const struct d3d_driver *drv, D3DDEVICEDESC *d, DWORD size)
 {
     const D3DDEVICEDESC7 *c = &drv->caps;
     D3DDEVICEDESC f;
@@ -144,27 +144,17 @@ void caps_to_old(const struct d3d_driver *drv, D3DDEVICEDESC *d, DWORD size)
     memcpy(d, &f, size);
 }
 
-/* the "other" description of EnumDevices: for a software device the HAL
- * one is empty (no flags), and the other way round */
-static void empty_desc(D3DDEVICEDESC *d, DWORD size)
+void caps_pair(const struct d3d_driver *drv, D3DDEVICEDESC *hal, DWORD hal_size, D3DDEVICEDESC *hel, DWORD hel_size)
 {
-    memset(d, 0, size);
-    d->dwSize = size;
+    int hw = is_hw(drv);
+    D3DDEVICEDESC *other = hw ? hel : hal;
+    DWORD other_size = hw ? hel_size : hal_size;
+    caps_to_old(drv, hw ? hal : hel, hw ? hal_size : hel_size);
+    memset(other, 0, other_size);
+    other->dwSize = other_size;
 }
 
 /* ---------------------------------------------------------- formats */
-
-static void fmt(DDPIXELFORMAT *f, DWORD flags, DWORD bits, DWORD a, DWORD r, DWORD g, DWORD b)
-{
-    memset(f, 0, sizeof *f);
-    f->dwSize = sizeof *f;
-    f->dwFlags = flags;
-    f->dwRGBBitCount = bits;
-    f->dwRGBAlphaBitMask = a;
-    f->dwRBitMask = r;
-    f->dwGBitMask = g;
-    f->dwBBitMask = b;
-}
 
 HRESULT enum_texture_formats(LPD3DENUMPIXELFORMATSCALLBACK cb, LPD3DENUMTEXTUREFORMATSCALLBACK cb_old, void *ctx)
 {
@@ -178,20 +168,20 @@ HRESULT enum_texture_formats(LPD3DENUMPIXELFORMATSCALLBACK cb, LPD3DENUMTEXTUREF
         { DDPF_RGB | DDPF_PALETTEINDEXED8, 8, 0, 0, 0, 0 },
     };
     for (unsigned i = 0; i < sizeof list / sizeof *list; i++) {
-        DDPIXELFORMAT f;
-        fmt(&f, list[i].flags, list[i].bits, list[i].a, list[i].r, list[i].g, list[i].b);
-        HRESULT r;
-        if (cb)
-            r = cb(&f, ctx);
-        else {
-            DDSURFACEDESC d;
-            memset(&d, 0, sizeof d);
-            d.dwSize = sizeof d;
-            d.dwFlags = DDSD_CAPS | DDSD_PIXELFORMAT;
-            d.ddsCaps.dwCaps = DDSCAPS_TEXTURE;
-            d.ddpfPixelFormat = f;
-            r = cb_old(&d, ctx);
-        }
+        DDSURFACEDESC d;
+        memset(&d, 0, sizeof d);
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_PIXELFORMAT;
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE;
+        DDPIXELFORMAT *f = &d.ddpfPixelFormat;
+        f->dwSize = sizeof *f;
+        f->dwFlags = list[i].flags;
+        f->dwRGBBitCount = list[i].bits;
+        f->dwRGBAlphaBitMask = list[i].a;
+        f->dwRBitMask = list[i].r;
+        f->dwGBitMask = list[i].g;
+        f->dwBBitMask = list[i].b;
+        HRESULT r = cb ? cb(f, ctx) : cb_old(&d, ctx);
         if (r != D3DENUMRET_OK)
             break;
     }
@@ -262,13 +252,10 @@ static HRESULT WINAPI d3d_EnumDevices(void *This, LPD3DENUMDEVICESCALLBACK cb, v
     const struct d3d_driver *l[4];
     int n = list_devices(ver, l);
     for (int i = 0; i < n; i++) {
-        D3DDEVICEDESC mine, other;
-        caps_to_old(l[i], &mine, size);
-        empty_desc(&other, size);
+        D3DDEVICEDESC hal, hel;
+        caps_pair(l[i], &hal, size, &hel, size);
         GUID g = *l[i]->guid;
-        HRESULT r = is_hw(l[i]) ? cb(&g, (char *)l[i]->desc, (char *)l[i]->name, &mine, &other, ctx)
-                                : cb(&g, (char *)l[i]->desc, (char *)l[i]->name, &other, &mine, ctx);
-        if (r != D3DENUMRET_OK)
+        if (cb(&g, (char *)l[i]->desc, (char *)l[i]->name, &hal, &hel, ctx) != D3DENUMRET_OK)
             break;
     }
     return D3D_OK;
@@ -317,27 +304,27 @@ static HRESULT WINAPI d3d_FindDevice(void *This, D3DFINDDEVICESEARCH *s, D3DFIND
                 continue;
         }
         /* the two descriptions follow each other, each ds bytes */
-        D3DDEVICEDESC mine, other;
-        caps_to_old(drv, &mine, ds);
-        empty_desc(&other, ds);
         r->guid = *drv->guid;
         BYTE *p = (BYTE *)&r->ddHwDesc;
-        memcpy(p, is_hw(drv) ? &mine : &other, ds);
-        memcpy(p + ds, is_hw(drv) ? &other : &mine, ds);
+        caps_pair(drv, (D3DDEVICEDESC *)p, ds, (D3DDEVICEDESC *)(p + ds), ds);
         return D3D_OK;
     }
     return DDERR_NOTFOUND;
 }
 
+/* The start of every Create method: gives d and ver. */
+#define CREATE_METHOD()                         \
+    int ver;                                    \
+    struct d3d *d = d3d_from(This, &ver);       \
+    if (!out)                                   \
+        return DDERR_INVALIDPARAMS;             \
+    *out = NULL;                                \
+    if (outer)                                  \
+        return CLASS_E_NOAGGREGATION
+
 static HRESULT WINAPI d3d_CreateDevice(void *This, REFCLSID guid, void *surf, void **out, IUnknown *outer)
 {
-    int ver;
-    struct d3d *d = d3d_from(This, &ver);
-    if (!out)
-        return DDERR_INVALIDPARAMS;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
+    CREATE_METHOD();
     if (!surf || !guid)
         return DDERR_INVALIDPARAMS;
     return dev_create(d, ver, (IUnknown *)This, guid, surf, out);
@@ -357,47 +344,25 @@ static HRESULT WINAPI d3d7_CreateDevice(IDirect3D7 *This, REFCLSID guid, IDirect
 
 static HRESULT WINAPI d3d_CreateLight(void *This, IDirect3DLight **out, IUnknown *outer)
 {
-    if (!out)
-        return DDERR_INVALIDPARAMS;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
-    return light_create(d3d_from(This, NULL), out);
+    CREATE_METHOD();
+    return light_create(d, out);
 }
 
 static HRESULT WINAPI d3d_CreateMaterial(void *This, void **out, IUnknown *outer)
 {
-    int ver;
-    struct d3d *d = d3d_from(This, &ver);
-    if (!out)
-        return DDERR_INVALIDPARAMS;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
+    CREATE_METHOD();
     return mat_create(d, ver, out);
 }
 
 static HRESULT WINAPI d3d_CreateViewport(void *This, void **out, IUnknown *outer)
 {
-    int ver;
-    struct d3d *d = d3d_from(This, &ver);
-    if (!out)
-        return DDERR_INVALIDPARAMS;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
+    CREATE_METHOD();
     return vp_create(d, ver, out);
 }
 
 static HRESULT WINAPI d3d_CreateVertexBuffer(void *This, D3DVERTEXBUFFERDESC *desc, void **out, DWORD flags, IUnknown *outer)
 {
-    int ver;
-    struct d3d *d = d3d_from(This, &ver);
-    if (!out)
-        return DDERR_INVALIDPARAMS;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
+    CREATE_METHOD();
     if (!desc || desc->dwSize < sizeof *desc)
         return DDERR_INVALIDPARAMS;
     return vb_create(d, ver, desc, flags, out);
@@ -451,29 +416,18 @@ static HRESULT WINAPI d3d_EvictManagedTextures(void *This)
 
 /* --------------------------------------------------------------- tables */
 
-const IDirect3DVtbl d3d1_vt = {
-    .QueryInterface = (void *)d3d_QueryInterface, .AddRef = (void *)d3d_AddRef, .Release = (void *)d3d_Release,
-    .Initialize = (void *)d3d_Initialize, .EnumDevices = (void *)d3d_EnumDevices,
-    .CreateLight = (void *)d3d_CreateLight, .CreateMaterial = (void *)d3d_CreateMaterial,
-    .CreateViewport = (void *)d3d_CreateViewport, .FindDevice = (void *)d3d_FindDevice,
-};
-const IDirect3D2Vtbl d3d2_vt = {
-    .QueryInterface = (void *)d3d_QueryInterface, .AddRef = (void *)d3d_AddRef, .Release = (void *)d3d_Release,
-    .EnumDevices = (void *)d3d_EnumDevices, .CreateLight = (void *)d3d_CreateLight,
-    .CreateMaterial = (void *)d3d_CreateMaterial, .CreateViewport = (void *)d3d_CreateViewport,
-    .FindDevice = (void *)d3d_FindDevice, .CreateDevice = d3d2_CreateDevice,
-};
+#define COMMON .QueryInterface = (void *)d3d_QueryInterface, .AddRef = (void *)d3d_AddRef, .Release = (void *)d3d_Release
+#define IN_1_2_3 .EnumDevices = (void *)d3d_EnumDevices, .CreateLight = (void *)d3d_CreateLight, \
+    .CreateMaterial = (void *)d3d_CreateMaterial, .CreateViewport = (void *)d3d_CreateViewport, \
+    .FindDevice = (void *)d3d_FindDevice
+#define IN_3_7 .EnumZBufferFormats = (void *)d3d_EnumZBufferFormats, .EvictManagedTextures = (void *)d3d_EvictManagedTextures
+
+const IDirect3DVtbl d3d1_vt = { COMMON, IN_1_2_3, .Initialize = (void *)d3d_Initialize };
+const IDirect3D2Vtbl d3d2_vt = { COMMON, IN_1_2_3, .CreateDevice = d3d2_CreateDevice };
 const IDirect3D3Vtbl d3d3_vt = {
-    .QueryInterface = (void *)d3d_QueryInterface, .AddRef = (void *)d3d_AddRef, .Release = (void *)d3d_Release,
-    .EnumDevices = (void *)d3d_EnumDevices, .CreateLight = (void *)d3d_CreateLight,
-    .CreateMaterial = (void *)d3d_CreateMaterial, .CreateViewport = (void *)d3d_CreateViewport,
-    .FindDevice = (void *)d3d_FindDevice, .CreateDevice = (void *)d3d_CreateDevice,
-    .CreateVertexBuffer = (void *)d3d_CreateVertexBuffer, .EnumZBufferFormats = (void *)d3d_EnumZBufferFormats,
-    .EvictManagedTextures = (void *)d3d_EvictManagedTextures,
+    COMMON, IN_1_2_3, IN_3_7, .CreateDevice = (void *)d3d_CreateDevice, .CreateVertexBuffer = (void *)d3d_CreateVertexBuffer,
 };
 const IDirect3D7Vtbl d3d7_vt = {
-    .QueryInterface = (void *)d3d_QueryInterface, .AddRef = (void *)d3d_AddRef, .Release = (void *)d3d_Release,
-    .EnumDevices = d3d7_EnumDevices, .CreateDevice = d3d7_CreateDevice,
-    .CreateVertexBuffer = d3d7_CreateVertexBuffer, .EnumZBufferFormats = (void *)d3d_EnumZBufferFormats,
-    .EvictManagedTextures = (void *)d3d_EvictManagedTextures,
+    COMMON, IN_3_7, .EnumDevices = d3d7_EnumDevices, .CreateDevice = d3d7_CreateDevice,
+    .CreateVertexBuffer = d3d7_CreateVertexBuffer,
 };
