@@ -178,14 +178,9 @@ static DWORD vram_alloc(int heap, DWORD size, struct surface *owner)
     if (blocks[i].size > size) {
         if (!more_blocks())
             return 0;
-        for (int j = nblocks; j > i + 1; j--)
-            blocks[j] = blocks[j - 1];
+        memmove(&blocks[i + 2], &blocks[i + 1], (DWORD)(nblocks - i - 1) * sizeof *blocks);
         nblocks++;
-        blocks[i + 1].off = blocks[i].off + size;
-        blocks[i + 1].size = blocks[i].size - size;
-        blocks[i + 1].used = 0;
-        blocks[i + 1].heap = heap;
-        blocks[i + 1].owner = NULL;
+        blocks[i + 1] = (struct vblock){ blocks[i].off + size, blocks[i].size - size, 0, heap, NULL };
         blocks[i].size = size;
     }
     blocks[i].used = 1;
@@ -219,6 +214,19 @@ DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps, int whole_rows)
     return 0;
 }
 
+/* block i + 1 joins block i */
+static void merge_next(int i)
+{
+    blocks[i].size += blocks[i + 1].size;
+    nblocks--;
+    memmove(&blocks[i + 1], &blocks[i + 2], (DWORD)(nblocks - i - 1) * sizeof *blocks);
+}
+
+static int free_pair(int i)
+{
+    return i >= 0 && i + 1 < nblocks && !blocks[i].used && !blocks[i + 1].used && blocks[i].heap == blocks[i + 1].heap;
+}
+
 /* frees the block that holds off (a driver's aligned allocation may
  * start inside its block) */
 static void block_free(DWORD off, struct surface *owner)
@@ -229,18 +237,10 @@ static void block_free(DWORD off, struct surface *owner)
             continue;
         blocks[i].used = 0;
         blocks[i].owner = NULL;
-        if (i + 1 < nblocks && !blocks[i + 1].used && blocks[i + 1].heap == blocks[i].heap) {   /* merge with the next */
-            blocks[i].size += blocks[i + 1].size;
-            for (int j = i + 1; j + 1 < nblocks; j++)
-                blocks[j] = blocks[j + 1];
-            nblocks--;
-        }
-        if (i > 0 && !blocks[i - 1].used && blocks[i - 1].heap == blocks[i].heap) {            /* and the previous */
-            blocks[i - 1].size += blocks[i].size;
-            for (int j = i; j + 1 < nblocks; j++)
-                blocks[j] = blocks[j + 1];
-            nblocks--;
-        }
+        if (free_pair(i))
+            merge_next(i);
+        if (free_pair(i - 1))
+            merge_next(i - 1);
         return;
     }
 }
@@ -526,6 +526,16 @@ static void remember_mode(void)
     selected_depth = dd_mode.dwBPP;
 }
 
+/* dd_gbl's index of the mode that is on the screen */
+static void match_mode(void)
+{
+    dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
+    for (int i = 0; i < nmodes; i++)
+        if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
+            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || modes[i].rmask == disp.rmask))
+            dd_gbl.dwModeIndex = (DWORD)i;
+}
+
 static void fill_vmi(int gdi_change)
 {
     /* A new frame buffer invalidates the old pages and any pending
@@ -542,12 +552,13 @@ static void fill_vmi(int gdi_change)
     v->lDisplayPitch = disp.pitch;
     dd_fill_format(&v->ddpfDisplay, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
     v->dwOffscreenAlign = v->dwTextureAlign = v->dwZBufferAlign = v->dwAlphaAlign = 8;
-    dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
-    for (int i = 0; i < nmodes; i++)
-        if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
-            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || modes[i].rmask == disp.rmask))
-            dd_gbl.dwModeIndex = (DWORD)i;
+    match_mode();
     heap_reset();
+}
+
+static void redraw_all(void)
+{
+    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 void hel_shown(const RECT *r)
@@ -608,7 +619,7 @@ void hel_desktop_palette(void)
         return;                     /* GDI's mode comes back with its own palette */
     disp_setpal(0, 256, desk_pal);
     /* what was drawn meanwhile took the program's colours */
-    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    redraw_all();
 }
 
 static DWORD desktop_mode;              /* the desktop's, when the display was taken */
@@ -652,7 +663,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
      * when the display was given back at that return. */
     if (restore && disp_owned && owned_mode == desktop_mode)
         restore = 0;
-    if (restore || d->dwModeIndex == HEL_MODE_DESKTOP ||
+    if (d->dwModeIndex == HEL_MODE_DESKTOP ||
         (disp_owned && d->dwModeIndex == desktop_mode && !d->inexcl)) {
         if (disp_owned) {
             struct w98rw_disp now;
@@ -664,7 +675,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
                 if (disp_info(&now) && same_screen(&disp, &now)) {
                     disp = now;
                     memset(&flip, 0, sizeof flip);
-                    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                    redraw_all();
                     d->ddRVal = DD_OK;
                     return DDHAL_DRIVER_HANDLED;
                 }
@@ -677,8 +688,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
              * Publish the final mode before any window can query it. */
             DWORD gen = mode_gen;
             if (restore) {
-                void (WINAPI *desktop)(void) =
-                    (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserRestoreDesktop");
+                void (WINAPI *desktop)(void) = user32_entry("W98RW_UserRestoreDesktop");
                 if (desktop) desktop();
             } else
                 gamma_mode_changed();
@@ -689,10 +699,8 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
             } else
                 remember_mode();
             void (WINAPI *dc)(int, int, int) =
-                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), dd_detaching ? "W98RW_UserDisplayChangePosted"
-                                                                                    : "W98RW_UserDisplayChange");
-            void (WINAPI *restored)(void) =
-                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserScreenRestored");
+                user32_entry(dd_detaching ? "W98RW_UserDisplayChangePosted" : "W98RW_UserDisplayChange");
+            void (WINAPI *restored)(void) = user32_entry("W98RW_UserScreenRestored");
             if (dc) dc(0, 0, 0);
             if (restored) restored();
         }
@@ -718,11 +726,11 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     gamma_mode_changed();
     mode_gen++;
     fill_vmi(0);
-    void (WINAPI *dc)(int, int, int) = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
+    void (WINAPI *dc)(int, int, int) = user32_entry("W98RW_UserDisplayChange");
     if (dc)
         dc(disp.w, disp.h, disp.bpp);
     if (disp.flags & W98RW_DISP_GDI)    /* GDI draws in the new mode: every window again */
-        RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        redraw_all();
     d->ddRVal = DD_OK;
     return DDHAL_DRIVER_HANDLED;
 }
@@ -774,14 +782,6 @@ static DWORD PASCAL hel_CreateSurface(LPDDHAL_CREATESURFACEDATA d)
 
 /* ------------------------------------------------------------ surfaces */
 
-static struct surface *of(LPDDRAWI_DDRAWSURFACE_LCL l) { return CONTAINING_RECORD(l, struct surface, lcl); }
-
-static struct bsurf bs_of(struct surface *s)
-{
-    struct bsurf b = { s->bits, s->desc.lPitch, bytes_pp((int)s->desc.ddpfPixelFormat.dwRGBBitCount), s->in_vram };
-    return b;
-}
-
 static DWORD PASCAL hel_DestroySurface(LPDDHAL_DESTROYSURFACEDATA d)
 {
     d->ddRVal = DD_OK;
@@ -795,8 +795,8 @@ static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
     hel_flip_wait_page(p);
     if (d->bHasRect) {
         /* in planar YUV the rectangle is in the Y plane */
-        const DDPIXELFORMAT *pf = &of(d->lpDDSurface)->desc.ddpfPixelFormat;
-        int b = yuv_planar_shift(pf) ? 1 : bytes_pp((int)pf->dwRGBBitCount);
+        const DDPIXELFORMAT *pf = &of_lcl(d->lpDDSurface)->desc.ddpfPixelFormat;
+        int b = yuv_planar_shift(pf) ? 1 : pf_bytes(pf);
         p += d->rArea.top * g->lPitch + d->rArea.left * b;
     }
     d->lpSurfData = p;
@@ -852,14 +852,8 @@ static DWORD source_mask(struct surface *s, DWORD *key, int whole)
 static HRESULT wait_for_blt(struct surface *s)
 {
     DDHAL_GETBLTSTATUSDATA status = { &dd_gbl, &s->lcl, DDGBS_ISBLTDONE, DD_OK, NULL };
-    ddrv->surf.GetBltStatus((void *)&status);
-    if (status.ddRVal == DDERR_WASSTILLDRAWING) {
-        DWORD start = GetTickCount();
-        do {
-            status.ddRVal = DD_OK;
-            ddrv->surf.GetBltStatus((void *)&status);
-        } while (status.ddRVal == DDERR_WASSTILLDRAWING && GetTickCount() - start < 1000);
-    }
+    DWORD handled = ddrv->surf.GetBltStatus((void *)&status);
+    UNTIL_DRAWN(handled, status.ddRVal, ddrv->surf.GetBltStatus((void *)&status));
     return status.ddRVal == DDERR_UNSUPPORTED ? DD_OK : status.ddRVal;
 }
 
@@ -867,7 +861,7 @@ static HRESULT wait_for_blt(struct surface *s)
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
 {
-    struct bsurf ds = bs_of(d);
+    struct bsurf ds = bits_of(d);
     hel_flip_wait_page(d->bits);        /* not into the page still on the screen */
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
@@ -912,7 +906,7 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     }
     if (!s)
         return DDERR_INVALIDPARAMS;
-    struct bsurf ss = bs_of(s);
+    struct bsurf ss = bits_of(s);
     DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
     int stretch = dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top);
     if (stretch && keys.dst && d->in_vram && s->in_vram && native_active() &&
@@ -954,8 +948,8 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
 
 static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)
 {
-    struct surface *dst = of(d->lpDDDestSurface);
-    struct surface *src = d->lpDDSrcSurface ? of(d->lpDDSrcSurface) : NULL;
+    struct surface *dst = of_lcl(d->lpDDDestSurface);
+    struct surface *src = d->lpDDSrcSurface ? of_lcl(d->lpDDSrcSurface) : NULL;
     RECT dr = { d->rDest.left, d->rDest.top, d->rDest.right, d->rDest.bottom };
     RECT sr = { d->rSrc.left, d->rSrc.top, d->rSrc.right, d->rSrc.bottom };
     d->ddRVal = hel_blt(dst, &dr, src, &sr, d->dwFlags, &d->bltFX,
@@ -1013,16 +1007,18 @@ static int init_display(void)
     HMODULE g = GetModuleHandleA("GDI32.DLL");
     if (!g)
         g = LoadLibraryA("GDI32.DLL");
-    disp_modes = (W98RW_DISPMODES)(void *)GetProcAddress(g, "W98RW_DispModes");
-    disp_setmode = (W98RW_DISPSETMODE)(void *)GetProcAddress(g, "W98RW_DispSetMode");
-    disp_setstart = (W98RW_DISPSETSTART)(void *)GetProcAddress(g, "W98RW_DispSetStart");
-    disp_setpal = (W98RW_DISPSETPALETTE)(void *)GetProcAddress(g, "W98RW_DispSetPalette");
-    disp_setdac = (W98RW_DISPSETDAC)(void *)GetProcAddress(g, "W98RW_DispSetDac");
-    disp_update = (W98RW_DISPUPDATE)(void *)GetProcAddress(g, "W98RW_DispUpdate");
-    disp_gamma = (W98RW_DISPGAMMA)(void *)GetProcAddress(g, "W98RW_DispGamma");
-    disp_pointer_off = (W98RW_DISPPOINTEROFF)(void *)GetProcAddress(g, "W98RW_DispPointerOff");
-    disp_pointer_on = (W98RW_DISPPOINTERON)(void *)GetProcAddress(g, "W98RW_DispPointerOn");
-    W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");
+#define ENTRY(name) (void *)GetProcAddress(g, "W98RW_Disp" name)
+    disp_modes = ENTRY("Modes");
+    disp_setmode = ENTRY("SetMode");
+    disp_setstart = ENTRY("SetStart");
+    disp_setpal = ENTRY("SetPalette");
+    disp_setdac = ENTRY("SetDac");
+    disp_update = ENTRY("Update");
+    disp_gamma = ENTRY("Gamma");
+    disp_pointer_off = ENTRY("PointerOff");
+    disp_pointer_on = ENTRY("PointerOn");
+    W98RW_DISPINFO info = ENTRY("Info");
+#undef ENTRY
     if (!disp_modes || !disp_setmode || !disp_setstart || !info) {
         dbgout("ddraw: GDI32 has no display driver interface\n");
         return 0;
@@ -1248,11 +1244,7 @@ void hel_driver_modes(const DDHALMODEINFO *t, DWORD n)
     nmodes = k;
     native_mode = -1;
     dd_gbl.dwNumModes = (DWORD)nmodes;
-    dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
-    for (int i = 0; i < nmodes; i++)
-        if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
-            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || modes[i].rmask == disp.rmask))
-            dd_gbl.dwModeIndex = (DWORD)i;
+    match_mode();
 }
 
 int hel_nmodes(void) { return nmodes; }

@@ -61,7 +61,16 @@ void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b)
     pf->dwRBitMask = r; pf->dwGBitMask = g; pf->dwBBitMask = b;
 }
 
-#define CHECK_INIT(dd) do { if (!(dd)->initialized) return DDERR_NOTINITIALIZED; } while (0)
+static int surf_slot(int ver) { return surf_slot_of_ddver(ddver_number(ver)); }
+
+/* The start of a method that needs an initialized object: takes the lock
+ * and gives dd and ver, the interface slot the call came through. */
+#define DD_METHOD()                                     \
+    DD_LOCK();                                          \
+    int ver __attribute__((unused)) = DD1;              \
+    struct ddraw *dd = dd_from(This, &ver);             \
+    if (!dd->initialized)                               \
+        return DDERR_NOTINITIALIZED
 
 /* ------------------------------------------------------------ IUnknown */
 
@@ -123,7 +132,7 @@ static void switch_key(int vk)
 {
     static void (WINAPI *go)(int);
     if (!go)
-        go = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserSwitchKey");
+        go = user32_entry("W98RW_UserSwitchKey");
     if (go)
         go(vk);
 }
@@ -131,12 +140,18 @@ static void switch_key(int vk)
 #define MAX_HOOKS 8
 static struct hook { HWND h; WNDPROC old; struct ddraw *dd; } hooks[MAX_HOOKS];
 
-static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+/* the hook on h, or with NULL a free one */
+static struct hook *hook_of(HWND h)
 {
-    struct hook *k = NULL;
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].h == h)
-            k = &hooks[i];
+            return &hooks[i];
+    return NULL;
+}
+
+static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct hook *k = hook_of(h);
     if (!k)
         return DefWindowProcA(h, m, wp, lp);
     WNDPROC old = k->old;
@@ -211,22 +226,17 @@ static int dd_hook(struct ddraw *dd, HWND h)
     DWORD pid = 0;
     if (!GetWindowThreadProcessId(h, &pid) || pid != GetCurrentProcessId())
         return 0;
-    for (int i = 0; i < MAX_HOOKS; i++)
-        if (hooks[i].h == h) {
-            hooks[i].dd = dd;
-            return 1;
-        }
-    for (int i = 0; i < MAX_HOOKS; i++)
-        if (!hooks[i].h) {
-            hooks[i].old = (WNDPROC)GetWindowLongA(h, GWL_WNDPROC);
-            if (!hooks[i].old)
-                return 0;
-            hooks[i].h = h;
-            hooks[i].dd = dd;
-            SetWindowLongA(h, GWL_WNDPROC, (LONG)dd_wndproc);
-            return 1;
-        }
-    return 0;
+    struct hook *k = hook_of(h);
+    if (!k) {
+        k = hook_of(NULL);
+        if (!k || !(k->old = (WNDPROC)GetWindowLongA(h, GWL_WNDPROC)))
+            return 0;
+        k->h = h;
+        k->dd = dd;
+        SetWindowLongA(h, GWL_WNDPROC, (LONG)dd_wndproc);
+    }
+    k->dd = dd;
+    return 1;
 }
 
 /* the object leaves exclusive mode or goes; a program that put its own
@@ -301,15 +311,13 @@ static ULONG WINAPI dd_Release(void *This)
 
 static HRESULT WINAPI dd_Compact(void *This)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     return DD_OK;
 }
 
 static HRESULT WINAPI dd_CreateClipper(void *This, DWORD flags, IDirectDrawClipper **out, IUnknown *outer)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (outer)
         return CLASS_E_NOAGGREGATION;
     return clip_create(flags, out, 1);
@@ -317,10 +325,7 @@ static HRESULT WINAPI dd_CreateClipper(void *This, DWORD flags, IDirectDrawClipp
 
 static HRESULT WINAPI dd_CreatePalette(void *This, DWORD flags, PALETTEENTRY *e, IDirectDrawPalette **out, IUnknown *outer)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (outer)
         return CLASS_E_NOAGGREGATION;
     if (!out)
@@ -333,10 +338,7 @@ static HRESULT WINAPI dd_CreatePalette(void *This, DWORD flags, PALETTEENTRY *e,
 
 static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnknown *outer)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (outer)
         return CLASS_E_NOAGGREGATION;
     if (!out)
@@ -346,16 +348,10 @@ static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnkn
         return DDERR_INVALIDPARAMS;
     if (!dd->coop)
         return DDERR_NOCOOPERATIVELEVELSET;
+    if (!desc_ok(ver >= DD4, desc))
+        return DDERR_INVALIDPARAMS;
     DDSURFACEDESC2 d2;
-    if (ver == DD1 || ver == DD2) {
-        if (((DDSURFACEDESC *)desc)->dwSize != sizeof(DDSURFACEDESC))
-            return DDERR_INVALIDPARAMS;
-        desc_from1(&d2, desc);
-    } else {
-        if (((DDSURFACEDESC2 *)desc)->dwSize != sizeof(DDSURFACEDESC2))
-            return DDERR_INVALIDPARAMS;
-        d2 = *(DDSURFACEDESC2 *)desc;
-    }
+    desc_get(&d2, ver >= DD4, desc);
     struct surface *s;
     HRESULT hr = surf_create(dd, ddver_number(ver), &d2, &s);
     if (FAILED(hr)) {
@@ -364,14 +360,13 @@ static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnkn
               d2.ddpfPixelFormat.dwFlags, d2.ddpfPixelFormat.dwRGBBitCount, hr);
         return hr;
     }
-    *out = surf_iface(s, surf_slot_of_ddver(ddver_number(ver)));
+    *out = surf_iface(s, surf_slot(ver));
     return DD_OK;
 }
 
 static HRESULT WINAPI dd_DuplicateSurface(void *This, void *src, void **out)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (out)
         *out = NULL;
     return DDERR_CANTDUPLICATE;
@@ -393,19 +388,12 @@ static void mode_desc(DDSURFACEDESC2 *d, const DDHALMODEINFO *m)
 
 static HRESULT WINAPI dd_EnumDisplayModes(void *This, DWORD flags, void *filter, void *ctx, void *cb)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (!cb)
         return DDERR_INVALIDPARAMS;
     DDSURFACEDESC2 f = { 0 };
-    if (filter) {
-        if (ver == DD1 || ver == DD2)
-            desc_from1(&f, filter);
-        else
-            f = *(DDSURFACEDESC2 *)filter;
-    }
+    if (filter)
+        desc_get(&f, ver >= DD4, filter);
     for (int i = 0; i < hel_nmodes(); i++) {
         const DDHALMODEINFO *m = hel_mode(i);
         if ((m->wFlags & DDMODEINFO_MODEX) && !(dd->coop & DDSCL_ALLOWMODEX)) continue;
@@ -416,16 +404,10 @@ static HRESULT WINAPI dd_EnumDisplayModes(void *This, DWORD flags, void *filter,
         if ((f.dwFlags & DDSD_HEIGHT) && f.dwHeight != m->dwHeight) continue;
         if ((f.dwFlags & DDSD_PIXELFORMAT) && f.ddpfPixelFormat.dwRGBBitCount != m->dwBPP) continue;
         if ((f.dwFlags & DDSD_REFRESHRATE) && f.dwRefreshRate && f.dwRefreshRate != m->wRefreshRate) continue;
-        DDSURFACEDESC2 d;
+        DDSURFACEDESC2 d, given;        /* room for either descriptor */
         mode_desc(&d, m);
-        HRESULT r;
-        if (ver == DD1 || ver == DD2) {
-            DDSURFACEDESC d1;
-            desc_to1(&d1, &d);
-            r = ((LPDDENUMMODESCALLBACK)cb)(&d1, ctx);
-        } else
-            r = ((LPDDENUMMODESCALLBACK2)cb)(&d, ctx);
-        if (r == DDENUMRET_CANCEL)
+        desc_put(ver >= DD4, &given, &d);
+        if (((LPDDENUMMODESCALLBACK2)cb)(&given, ctx) == DDENUMRET_CANCEL)
             break;
     }
     return DD_OK;
@@ -433,21 +415,12 @@ static HRESULT WINAPI dd_EnumDisplayModes(void *This, DWORD flags, void *filter,
 
 static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
-    if (!out)
-        return DDERR_INVALIDPARAMS;
-    DWORD size = *(DWORD *)out;
-    if ((ver <= DD2 && size != sizeof(DDSURFACEDESC)) || (ver > DD2 && size != sizeof(DDSURFACEDESC2)))
+    DD_METHOD();
+    if (!desc_ok(ver >= DD4, out))
         return DDERR_INVALIDPARAMS;
     DDSURFACEDESC2 d;
     mode_desc(&d, &dd_mode);
-    if (ver <= DD2)
-        desc_to1(out, &d);
-    else
-        *(DDSURFACEDESC2 *)out = d;
+    desc_put(ver >= DD4, out, &d);
     return DD_OK;
 }
 
@@ -491,7 +464,8 @@ void dd_restore_mode(struct ddraw *dd)
 
 static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD refresh, DWORD flags)
 {
-    CHECK_INIT(dd);
+    if (!dd->initialized)
+        return DDERR_NOTINITIALIZED;
     if (!w || !h)
         return DDERR_INVALIDPARAMS;
     if (!dd->coop)
@@ -545,9 +519,7 @@ static HRESULT WINAPI dd_SetDisplayMode(void *This, DWORD w, DWORD h, DWORD bpp,
 
 static HRESULT WINAPI dd_RestoreDisplayMode(void *This)
 {
-    DD_LOCK();
-    struct ddraw *dd = dd_from(This, NULL);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (excl_owner && excl_owner != dd)
         return DDERR_NOEXCLUSIVEMODE;
     /* exclusive in the desktop's own mode there is none to restore: the
@@ -581,10 +553,7 @@ void dd_lcl(struct ddraw *dd)
 
 static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     TRACE("SetCooperativeLevel %p %x\n", hwnd, flags);
     if (flags & ~COOP_ALL)
         return DDERR_INVALIDPARAMS;
@@ -701,8 +670,7 @@ static int caps_size_ok(DWORD n) { return n >= 272 && n <= sizeof(DDCAPS_DX7) &&
 
 static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (!drv && !helc)
         return DDERR_INVALIDPARAMS;
     if ((drv && !caps_size_ok(drv->dwSize)) || (helc && !caps_size_ok(helc->dwSize)))
@@ -751,8 +719,7 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
 
 static HRESULT WINAPI dd_GetFourCCCodes(void *This, DWORD *n, DWORD *codes)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (!n)
         return DDERR_INVALIDPARAMS;
     DWORD count = ddrv->nfourcc;
@@ -768,10 +735,7 @@ static HRESULT WINAPI dd_GetFourCCCodes(void *This, DWORD *n, DWORD *codes)
 
 static HRESULT WINAPI dd_GetGDISurface(void *This, void **out)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (!out)
         return DDERR_INVALIDPARAMS;
     *out = NULL;
@@ -782,9 +746,7 @@ static HRESULT WINAPI dd_GetGDISurface(void *This, void **out)
             continue;
         if ((s->desc.ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_BACKBUFFER | DDSCAPS_FRONTBUFFER)) &&
             s->bits == disp.fb && !surf_is_lost(s)) {
-            int slot = surf_slot_of_ddver(ddver_number(ver));
-            surf_addref(s, slot);
-            *out = surf_iface(s, slot);
+            *out = surf_give(s, surf_slot(ver));
             return DD_OK;
         }
     }
@@ -793,9 +755,7 @@ static HRESULT WINAPI dd_GetGDISurface(void *This, void **out)
 
 static HRESULT WINAPI dd_FlipToGDISurface(void *This)
 {
-    DD_LOCK();
-    struct ddraw *dd = dd_from(This, NULL);
-    CHECK_INIT(dd);
+    DD_METHOD();
     /* Windows 98 SE (FLIPPROBE, with and without its HAL): no primary
      * surface of this object is DDERR_NOTFOUND, a primary that is not
      * a flip chain DDERR_NOTFLIPPABLE, a flip chain DD_OK. */
@@ -809,18 +769,13 @@ static HRESULT WINAPI dd_FlipToGDISurface(void *This)
         return DD_OK;                       /* nothing on the screen to give back */
     if (!(p->desc.ddsCaps.dwCaps & DDSCAPS_FLIP) || !p->chain)
         return DDERR_NOTFLIPPABLE;
-    if (p->bits == disp.fb)
-        return DD_OK;
-    if (p->hal_flip)
-        return surf_gdi_page(p);
-    surf_gdi_page(p);
-    return DD_OK;
+    HRESULT hr = surf_gdi_page(p);
+    return p->hal_flip ? hr : DD_OK;
 }
 
 static HRESULT WINAPI dd_GetMonitorFrequency(void *This, DWORD *f)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (!f)
         return DDERR_INVALIDPARAMS;
     *f = 60;                                /* VBE does not tell (our choice) */
@@ -829,8 +784,7 @@ static HRESULT WINAPI dd_GetMonitorFrequency(void *This, DWORD *f)
 
 static HRESULT WINAPI dd_GetScanLine(void *This, DWORD *line)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (!line)
         return DDERR_INVALIDPARAMS;
     DDHAL_GETSCANLINEDATA d = { &dd_gbl, 0, DD_OK, NULL };
@@ -841,8 +795,7 @@ static HRESULT WINAPI dd_GetScanLine(void *This, DWORD *line)
 
 static HRESULT WINAPI dd_GetVerticalBlankStatus(void *This, WINBOOL *in)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (!in)
         return DDERR_INVALIDPARAMS;
     DDHAL_WAITFORVERTICALBLANKDATA d = { &dd_gbl, DDWAITVB_I_TESTVB, 0, 0, DD_OK, NULL };
@@ -853,8 +806,7 @@ static HRESULT WINAPI dd_GetVerticalBlankStatus(void *This, WINBOOL *in)
 
 static HRESULT WINAPI dd_WaitForVerticalBlank(void *This, DWORD flags, HANDLE ev)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (flags != DDWAITVB_BLOCKBEGIN && flags != DDWAITVB_BLOCKEND && flags != DDWAITVB_BLOCKBEGINEVENT)
         return DDERR_INVALIDPARAMS;
     DDHAL_WAITFORVERTICALBLANKDATA d = { &dd_gbl, flags, 0, (ULONG_PTR)ev, DD_OK, NULL };
@@ -911,8 +863,7 @@ static HRESULT WINAPI dd_Initialize(void *This, GUID *guid)
 
 static HRESULT WINAPI dd_GetAvailableVidMem(void *This, DDSCAPS2 *caps, DWORD *total, DWORD *freeb)
 {
-    DD_LOCK();
-    CHECK_INIT(dd_from(This, NULL));
+    DD_METHOD();
     if (dd_creation == DDCREATE_EMULATIONONLY)
         return DDERR_NODIRECTDRAWHW;
     DWORD flags = caps ? caps->dwCaps : 0;
@@ -935,18 +886,13 @@ static HRESULT WINAPI dd_GetAvailableVidMem(void *This, DDSCAPS2 *caps, DWORD *t
 
 static HRESULT WINAPI dd_GetSurfaceFromDC(void *This, HDC hdc, void **out)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (!out)
         return DDERR_INVALIDPARAMS;
     *out = NULL;
     for (struct surface *s = dd->surfaces; s; s = s->next)
         if (s->dc && s->dc == hdc) {
-            int slot = surf_slot_of_ddver(ddver_number(ver));
-            surf_addref(s, slot);
-            *out = surf_iface(s, slot);
+            *out = surf_give(s, surf_slot(ver));
             return DD_OK;
         }
     return DDERR_NOTFOUND;
@@ -954,9 +900,7 @@ static HRESULT WINAPI dd_GetSurfaceFromDC(void *This, HDC hdc, void **out)
 
 static HRESULT WINAPI dd_RestoreAllSurfaces(void *This)
 {
-    DD_LOCK();
-    struct ddraw *dd = dd_from(This, NULL);
-    CHECK_INIT(dd);
+    DD_METHOD();
     /* In the order the surfaces were made, up to the first that cannot
      * be restored: its error is the result and the later ones stay lost,
      * as on Windows 98 SE (LOSTPROBE). */
@@ -971,9 +915,7 @@ static HRESULT WINAPI dd_RestoreAllSurfaces(void *This)
 
 static HRESULT WINAPI dd_TestCooperativeLevel(void *This)
 {
-    DD_LOCK();
-    struct ddraw *dd = dd_from(This, NULL);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (excl_owner && excl_owner != dd)
         return DDERR_EXCLUSIVEMODEALREADYSET;
     if (dd->away)
@@ -982,18 +924,14 @@ static HRESULT WINAPI dd_TestCooperativeLevel(void *This)
      * FSPROBE /B: after leaving 800x600 with the surfaces kept) */
     if (!(dd->coop & DDSCL_EXCLUSIVE))
         for (struct surface *s = dd->surfaces; s; s = s->next)
-            if (s->is_primary && (s->desc.dwWidth != (DWORD)disp.w || s->desc.dwHeight != (DWORD)disp.h ||
-                                  s->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp))
+            if (s->is_primary && !fits_screen(s))
                 return DDERR_WRONGMODE;
     return DD_OK;
 }
 
 static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (!id)
         return DDERR_INVALIDPARAMS;
     DDDEVICEIDENTIFIER2 d;
@@ -1008,36 +946,20 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
 
 static HRESULT WINAPI dd_EnumSurfaces(void *This, DWORD flags, void *desc, void *ctx, void *cb)
 {
-    DD_LOCK();
-    int ver = DD1;
-    struct ddraw *dd = dd_from(This, &ver);
-    CHECK_INIT(dd);
+    DD_METHOD();
     if (!cb)
         return DDERR_INVALIDPARAMS;
     if (!(flags & DDENUMSURFACES_DOESEXIST))
         return DDERR_UNSUPPORTED;          /* CANBECREATED */
     DDSURFACEDESC2 f = { 0 };
-    if (desc && !(flags & DDENUMSURFACES_ALL)) {
-        if (ver <= DD2) desc_from1(&f, desc);
-        else f = *(DDSURFACEDESC2 *)desc;
-    }
-    int slot = surf_slot_of_ddver(ddver_number(ver));
+    if (desc && !(flags & DDENUMSURFACES_ALL))
+        desc_get(&f, ver >= DD4, desc);
     for (struct surface *s = dd->surfaces, *n; s; s = n) {
         n = s->next;
         if ((f.dwFlags & DDSD_CAPS) && (s->desc.ddsCaps.dwCaps & f.ddsCaps.dwCaps) != f.ddsCaps.dwCaps) continue;
         if ((f.dwFlags & DDSD_WIDTH) && s->desc.dwWidth != f.dwWidth) continue;
         if ((f.dwFlags & DDSD_HEIGHT) && s->desc.dwHeight != f.dwHeight) continue;
-        surf_addref(s, slot);
-        HRESULT r;
-        if (ver <= DD2) {
-            DDSURFACEDESC d1;
-            desc_to1(&d1, &s->desc);
-            r = ((LPDDENUMSURFACESCALLBACK)cb)(surf_iface(s, slot), &d1, ctx);
-        } else {
-            DDSURFACEDESC2 d = s->desc;
-            r = ((LPDDENUMSURFACESCALLBACK7)cb)(surf_iface(s, slot), &d, ctx);
-        }
-        if (r == DDENUMRET_CANCEL)
+        if (surf_enum_call(s, surf_slot(ver), cb, ctx) == DDENUMRET_CANCEL)
             break;
     }
     return DD_OK;
