@@ -1456,6 +1456,7 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
 #include "draw/shapes.inc"
 #include "draw/text.inc"
 #include "draw/scale.inc"
+#include "draw/rowcode.inc"
 #include "draw/blit.inc"
 
 /* the first pixel from x to end (excluded) that is v (is) or is not v */
