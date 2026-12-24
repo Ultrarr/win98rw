@@ -364,15 +364,12 @@ u32 bmp_color(struct surf *dst, COLORREF c, int table)
  * nb = 2 * ((m - 127) / 4) lowest ranks to the 0/FFh colours and the rest
  * to the 0/80h ones: a channel is 80h on as many ranks more, and what it
  * would have above 64 of both together, halved, makes it FFh. */
-static const u8 rank4[16] = { 15, 7, 13, 5, 3, 11, 1, 9, 12, 4, 14, 6, 0, 8, 2, 10 };
-static const u8 rank2[4] = { 3, 1, 0, 2 };
-
-static int dither_channel(int v, int nb, int rank)
-{
-    if (rank < nb)
-        return rank < (v - 127 + 2 * nb) >> 2 ? 255 : 0;
-    return rank < nb + 2 * ((v + 1) >> 2) ? 128 : 0;
-}
+static const u8 rank8[64] = {
+    63, 31, 55, 23, 61, 29, 53, 21, 15, 47, 7, 39, 13, 45, 5, 37,
+    51, 19, 59, 27, 49, 17, 57, 25, 3, 35, 11, 43, 1, 33, 9, 41,
+    60, 28, 52, 20, 62, 30, 54, 22, 12, 44, 4, 36, 14, 46, 6, 38,
+    48, 16, 56, 24, 50, 18, 58, 26, 0, 32, 8, 40, 2, 34, 10, 42,
+};
 
 static int brush_tile8(COLORREF c, u32 *solid, u32 tile[64])
 {
@@ -384,17 +381,34 @@ static int brush_tile8(COLORREF c, u32 *solid, u32 tile[64])
     int m = r > g ? r : g;
     m = m > b ? m : b;
     int nb = m > 128 ? 2 * ((m - 127) >> 2) : 0;
-    for (int y = 0; y < 8; y++)
-        for (int x = 0; x < 8; x++) {
-            int rank = 4 * rank4[(y & 3) * 4 + (x & 3)] + rank2[(y >> 2) * 2 + (x >> 2)];
-            int pr = dither_channel(r, nb, rank), pg = dither_channel(g, nb, rank), pb = dither_channel(b, nb, rank);
-            tile[y * 8 + x] = (u32)static_index(RGB(pr, pg, pb));
-        }
-    for (int i = 1; i < 64; i++)
-        if (tile[i] != tile[0])
-            return 8;
-    *solid = tile[0];
-    return 0;
+    /* In the order of the ranks the colour changes where a channel's part
+     * ends: v is FFh on the first bright[] ranks of nb, 80h on those from nb to half[] */
+    const int v[3] = { r, g, b };
+    int bright[3], half[3];
+    for (int i = 0; i < 3; i++) {
+        bright[i] = (v[i] - 127 + 2 * nb) >> 2;
+        half[i] = nb + 2 * ((v[i] + 1) >> 2);
+    }
+    u8 of[64];
+    int same = 1;
+    for (int from = 0, to; from < 64; from = to) {
+        const int *ends = from < nb ? bright : half, level = from < nb ? 255 : 128;
+        to = from < nb ? nb : 64;
+        for (int i = 0; i < 3; i++)
+            if (ends[i] > from && ends[i] < to)
+                to = ends[i];
+        const u8 px = (u8)static_index(RGB(ends[0] > from ? level : 0, ends[1] > from ? level : 0, ends[2] > from ? level : 0));
+        for (int i = from; i < to; i++)
+            of[i] = px;
+        same &= px == of[0];
+    }
+    if (same) {
+        *solid = of[0];
+        return 0;
+    }
+    for (int i = 0; i < 64; i++)
+        tile[i] = of[rank8[i]];
+    return 8;
 }
 
 /* GetPixel gives the next step for each nonzero channel, clamped at white:
@@ -592,6 +606,7 @@ static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
 }
 
 typedef u32 __attribute__((may_alias, aligned(1))) dword_;
+typedef u16 __attribute__((may_alias, aligned(1))) half_;
 
 /* q = q & a ^ v for the bits of a rectangle, x its edges in bits: a and v
  * hold the pixels of a dword, from the left edge on. The edges of a surface
@@ -920,41 +935,76 @@ static int brush_plain(struct dc *d, HBRUSH hb, u32 *v)
     return 1;
 }
 
+/* What a brush that repeats after 8 pixels and rows looks like on a surface,
+ * the last few of them, each at its number mod 8: programs draw with the same
+ * ones again and again, and to make one takes longer than a small rectangle.
+ * The number tells mix_line and the display driver's brushes (drv_tile)
+ * what they have made of it. */
+#define LOOKS 8
+static struct look {
+    u32 number;                     /* 0: nothing here */
+    struct look_key {
+        u32 what, kind;             /* a colour or the brush's serial number */
+        u32 text, bk;               /* the DC's, where they matter */
+        u32 place;                  /* of the brush's origin in the period */
+        u32 form, red, green, gen;  /* the surface's format, the screen's palette */
+    } key;
+    struct brush_lines lines;
+} looks[LOOKS];
+
+static struct look *brush_look(const struct dc *d, const struct gobj *o, int x, int y)
+{
+    static u32 newest;
+    const struct surf *s = d->s;
+    const struct brush *b = &o->u.brush;
+    struct look_key k;
+    if (s->bpp < 8 || (s->bpp == 8 && !s->pal_is_screen))
+        return NULL;
+    k.text = k.bk = 0;
+    k.kind = (u32)b->style << 8;
+    k.what = b->color;
+    if (b->style == BS_HATCHED) {
+        k.kind |= (u32)b->hatch;
+        k.bk = d->bk;
+    } else if (b->style == BS_PATTERN) {
+        const struct gobj *p = obj_get(b->pattern, O_BITMAP);
+        if (!p || (8 % p->u.bmp->w) || (8 % p->u.bmp->h) || (b->dib && b->dib->use == DIB_PAL_COLORS))
+            return NULL;            /* the last looks as the DC's palette says */
+        k.what = o->serial;
+        k.text = d->text;
+        k.bk = d->bk;
+    } else if (b->style != BS_SOLID) {
+        return NULL;
+    }
+    if (s->bpp == 8 && ((k.text | k.bk | (b->style == BS_PATTERN ? 0 : k.what)) & 0xFF000000))
+        return NULL;                /* the same: an entry of it */
+    k.place = (u32)((d->org_x + x) & 7) | (u32)((d->org_y + y) & 7) << 3;
+    k.form = (u32)s->bpp | (u32)pal_nostatic() << 8;
+    k.red = s->rmask;
+    k.green = s->gmask;
+    k.gen = screen_pal_gen;
+    for (int i = 0; i < LOOKS; i++) {
+        struct look *l = &looks[(newest - (u32)i) % LOOKS];
+        if (l->key.what == k.what && l->number && !memcmp(&l->key, &k, sizeof k))
+            return l;
+    }
+    if (!++newest)
+        newest++;
+    struct look *l = &looks[newest % LOOKS];
+    l->number = newest;
+    l->key = k;
+    l->lines.made = 0;
+    return l;
+}
+
+static u32 look_number(const struct dc *d, const struct gobj *o, const struct brush_fill *f)
+{
+    const struct look *l = brush_look(d, o, f->x, f->y);
+    return l ? l->number : 0;
+}
+
 /* Prepare the brush once per primitive. Its phase always comes from the
  * destination, even when the caller clips or reverses a scan line. */
-static u32 brush_number(void)
-{
-    static u32 last;
-    if (!++last)
-        last++;
-    return last;
-}
-
-/* The number of a hatch or a one-bit pattern, a, on a surface of more
- * than 8 bits: the last one's if they look the same, so that a small picture
- * finds what mix_line has made of it. */
-static u32 brush_known(const struct dc *d, const struct gobj *o, const struct brush_fill *f)
-{
-    static struct { u32 serial, text, bk, red, green; int bpp, x, y; } last;
-    static u32 number;
-    const struct surf *s = d->s;
-    const int x = d->org_x + f->x, y = d->org_y + f->y;
-    if (s->bpp <= 8)
-        return 0;
-    if (number && last.serial == o->serial && last.x == x && last.y == y && last.text == d->text && last.bk == d->bk &&
-        last.bpp == s->bpp && last.red == s->rmask && last.green == s->gmask)
-        return number;
-    last.serial = o->serial;
-    last.text = d->text;
-    last.bk = d->bk;
-    last.red = s->rmask;
-    last.green = s->gmask;
-    last.bpp = s->bpp;
-    last.x = x;
-    last.y = y;
-    return number = brush_number();
-}
-
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
 {
     struct gobj *o = obj_get(hb, O_BRUSH);
@@ -962,8 +1012,9 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         o = obj_get(hb = d->brush, O_BRUSH);
     struct brush *b = o ? &o->u.brush : NULL;
     f->empty = !b || b->style == BS_NULL;
-    f->made = 0;
-    f->mixes = 0;
+    f->own.made = 0;
+    f->look = 0;
+    f->hatch = NULL;
     f->pattern = NULL;
     f->dither = 0;
     f->gaps = NULL;
@@ -976,20 +1027,21 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     if (known) {
         f->solid = known->solid;
         f->dither = known->dither;
-        if (f->dither)
+        if (f->dither) {
             memcpy(f->tile, known->tile, (unsigned)(f->dither * f->dither) * sizeof f->tile[0]);
+            f->look = look_number(d, o, f);
+        }
         return;
     }
     f->solid = dc_color(d, b->color);
     if (b->style == BS_HATCHED) {
         u32 bk = dc_color(d, d->bk);
-        const u8 *rows = hatches[b->hatch];
         if (bk == f->solid)
             return;
-        for (int i = 0; i < 64; i++)
-            f->tile[i] = rows[i >> 3] << (i & 7) & 0x80 ? f->solid : bk;
+        f->hatch = hatches[b->hatch];
+        f->bk = bk;
         f->dither = 8;
-        f->mixes = brush_known(d, o, f);
+        f->look = look_number(d, o, f);
         return;
     }
     if (b->style == BS_PATTERN) {
@@ -997,8 +1049,7 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         if (bmp)
             f->pattern = bmp->u.bmp;
         f->bits = b->bits;
-        if (bmp && !b->dib && bmp->u.bmp->bpp == 1)
-            f->mixes = brush_known(d, o, f);
+        f->look = look_number(d, o, f);
         if (bmp && b->dib && b->dib->use == DIB_PAL_COLORS && b->bits <= 8)
             pattern_palette(d, bmp->u.bmp, b->dib);
     } else if (b->style == BS_SOLID && d->s->bpp == 1) {
@@ -1017,7 +1068,7 @@ void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f)
     prepare_brush(d, hb, f);
     if (o && o->u.brush.style == BS_HATCHED) {
         f->gaps = hatches[o->u.brush.hatch];
-        f->mixes = 0;
+        f->look = 0;
         f->dither = 8;
     }
 }
@@ -1037,6 +1088,8 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
         return f->solid;
     int tx = (int)((unsigned)x - d->org_x - f->x);
     int ty = (int)((unsigned)y - d->org_y - f->y);
+    if (f->hatch)
+        return f->hatch[ty & 7] << (tx & 7) & 0x80 ? f->solid : f->bk;
     if (f->dither == 8)
         return f->tile[(ty & 7) * 8 + (tx & 7)];
     if (f->dither)
@@ -1079,61 +1132,111 @@ static void pack_put(u8 *p, int i, int bypp, u32 v)
     }
 }
 
-/* The brush in a row, eight pixels from an x that is a multiple of 8 on, if
- * it repeats after 8 pixels and rows; else NULL. Made when it is first asked
- * for: f's DC stays the same until the next prepare_brush. */
+/* The brush in a row, two periods of eight pixels from an x that is a multiple
+ * of 8 on, if it repeats after 8 pixels and rows; else NULL. Made when it is
+ * first asked for: f's DC stays the same until the next prepare_brush. */
 static const u8 *brush_line(struct dc *d, const struct brush_fill *f, int y, int bypp)
 {
-    struct brush_fill *m = (struct brush_fill *)f;
-    int k = y & 7;
-    if (f->made >> k & 1)
-        return f->line[k];
+    struct look *l = &looks[f->look % LOOKS];
+    struct brush_lines *m = f->look && l->number == f->look ? &l->lines : (struct brush_lines *)&f->own;
+    const int k = y & 7;
+    u8 *line = m->line[k];
+    if (m->made >> k & 1)
+        return line;
     if (f->gaps || (!f->dither && (!f->pattern || (8 % f->pattern->w) || (8 % f->pattern->h))))
         return NULL;
-    int mono = f->pattern && f->pattern->bpp == 1;
-    if (mono && !f->made) {             /* its two colours are looked up once */
-        m->ink[0] = dc_color(d, d->text);
-        m->ink[1] = dc_color(d, d->bk);
+    if (f->hatch) {
+        const int bits = f->hatch[(k - d->org_y - f->y) & 7], tx = -d->org_x - f->x;
+        for (int i = 0; i < 8; i++)
+            pack_put(line, i, bypp, bits << ((tx + i) & 7) & 0x80 ? f->solid : f->bk);
+    } else if (f->dither) {
+        const int last = f->dither == 8 ? 7 : 3, tx = -d->org_x - f->x;
+        const u32 *from = &f->tile[((k - d->org_y - f->y) & last) * (last + 1)];
+        for (int i = 0; i < 8; i++)
+            pack_put(line, i, bypp, from[(tx + i) & last]);
+    } else {
+        int mono = f->pattern->bpp == 1;
+        if (mono && !m->made) {         /* its two colours are looked up once */
+            m->ink[0] = dc_color(d, d->text);
+            m->ink[1] = dc_color(d, d->bk);
+        }
+        for (int i = 0; i < 8; i++)
+            pack_put(line, i, bypp, mono ? m->ink[pattern_px(d, f, i, k)] : brush_px(d, f, i, k));
     }
-    for (int i = 0; i < 8; i++)
-        pack_put(m->line[k], i, bypp, mono ? f->ink[pattern_px(d, f, i, k)] : brush_px(d, f, i, k));
+    memcpy(line + 8 * bypp, line, 8u * (unsigned)bypp);
     m->made |= (u8)(1 << k);
-    return f->line[k];
+    return line;
 }
 
-/* bytes of such a line to q, from its byte at on */
+/* bytes of such a line to q, from its byte at < 8 * bypp on */
 static void line_put(u8 *q, const u8 *line, int at, int bytes, int bypp)
 {
-    int period = 8 * bypp;
-    if (bytes < 24) {
-        for (; bytes > 0; bytes--) {
-            *q++ = line[at];
-            if (++at == period)
-                at = 0;
+    const int period = 8 * bypp;
+    const dword_ *v = (const dword_ *)(line + at);
+    if (bypp <= 2 && bytes >= 32) {
+        const u32 a = v[0], b = v[1], c = bypp == 1 ? a : v[2], e = bypp == 1 ? b : v[3];
+        for (; bytes >= 32; bytes -= 32, q += 32) {
+            dword_ *w = (dword_ *)q;
+            w[0] = a; w[1] = b; w[2] = c; w[3] = e;
+            w[4] = a; w[5] = b; w[6] = c; w[7] = e;
         }
-        return;
     }
-    u32 v[8];
-    u8 *o = (u8 *)v;
-    int all = period == 24 ? 24 : 32;       /* whole periods in v */
-    for (int i = 0; i < all; i++) {
-        o[i] = line[at];
-        if (++at == period)
-            at = 0;
-    }
-    for (; bytes >= all; bytes -= all, q += all) {
+    for (; bytes >= period; bytes -= period, q += period) {
         dword_ *w = (dword_ *)q;
-        w[0] = v[0]; w[1] = v[1]; w[2] = v[2]; w[3] = v[3]; w[4] = v[4]; w[5] = v[5];
-        if (all == 32) {
-            w[6] = v[6];
-            w[7] = v[7];
+        w[0] = v[0]; w[1] = v[1];
+        if (bypp == 1)
+            continue;
+        w[2] = v[2]; w[3] = v[3];
+        if (bypp == 2)
+            continue;
+        w[4] = v[4]; w[5] = v[5];
+        if (bypp == 3)
+            continue;
+        w[6] = v[6]; w[7] = v[7];
+    }
+    const u8 *p = (const u8 *)v;
+    for (; bytes >= 4; bytes -= 4, q += 4, p += 4)
+        *(dword_ *)q = *(const dword_ *)p;
+    if (bytes & 2) {
+        *(half_ *)q = *(const half_ *)p;
+        q += 2, p += 2;
+    }
+    if (bytes & 1)
+        *q = *p;
+}
+
+/* A visible rectangle of the surface in the brush; 0: it is none of those */
+static int lines_put(struct dc *d, const struct brush_fill *f, const RECT *x)
+{
+    struct surf *s = d->s;
+    const int bypp = s->bpp / 8, bytes = (x->right - x->left) * bypp, at = (x->left & 7) * bypp;
+    const u8 *line[8];
+    if (!bypp)
+        return 0;
+    for (int y = x->top; y < x->bottom && y < x->top + 8; y++)
+        if (!(line[y & 7] = brush_line(d, f, y, bypp)))
+            return 0;
+    u8 *q = row(s, x->top) + x->left * bypp;
+    int y = x->top;
+    if (bytes >= 4 && bytes <= 8) {     /* one or two stores a row, which may overlap */
+        for (; y < x->bottom; y++, q += s->pitch) {
+            const u8 *p = line[y & 7] + at;
+            *(dword_ *)q = *(const dword_ *)p;
+            if (bytes > 4)
+                *(dword_ *)(q + bytes - 4) = *(const dword_ *)(p + bytes - 4);
+        }
+    } else if (bytes < 4) {
+        for (; y < x->bottom; y++, q += s->pitch) {
+            const u8 *p = line[y & 7] + at;
+            if (bytes >= 2)
+                *(half_ *)q = *(const half_ *)p;
+            if (bytes & 1)
+                q[bytes - 1] = p[bytes - 1];
         }
     }
-    int i = 0;
-    for (; i + 4 <= bytes; i += 4)
-        *(dword_ *)(q + i) = v[i >> 2];
-    for (; i < bytes; i++)
-        q[i] = o[i];
+    for (; y < x->bottom; y++, q += s->pitch)
+        line_put(q, line[y & 7], at, bytes, bypp);
+    return 1;
 }
 
 /* the brush's n pixels from (x, y): one period of it, repeated */
@@ -1193,7 +1296,7 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
         if (bits == 0xFF) {
             struct brush_fill line;
             line.pattern = NULL;
-            line.dither = line.made = 0;
+            line.dither = line.own.made = 0;
             line.gaps = NULL;
             line.solid = f->solid;
             brush_row(d, &line, rop, x, y, n);
@@ -1238,6 +1341,7 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
 }
 
 static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct part *part);
+static int tile_quick(struct dc *d, const RECT *rc, HBRUSH hb, u32 code);
 
 void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part *part)
 {
@@ -1247,19 +1351,25 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
         return;
     }
     struct brush_fill f;
-    if (code == 0xF0 && brush_plain(d, hb, &f.solid)) {
-        if (!fill_quick(d, rc, f.solid, code))
+    const int no_source = !uses_src(code);
+    if ((code == 0xF0 || (no_source && code != 0x55 && on_chip(d->s))) && brush_plain(d, hb, &f.solid)) {
+        if (fill_quick(d, rc, f.solid, code))
+            return;
+        if (code == 0xF0) {
             fill_rect(d, rc, f.solid, R2_COPYPEN);
-        return;
+            return;
+        }
     }
     if (code == 0x55) {                 /* the brush does not matter */
         if (fill_quick(d, rc, 0, code))
             return;
         f.pattern = NULL;
-        f.dither = f.empty = f.made = 0;
+        f.dither = f.empty = f.own.made = 0;
         f.gaps = NULL;
         f.solid = 0;
     } else {
+        if (no_source && tile_quick(d, rc, hb, code))
+            return;
         prepare_brush(d, hb, &f);
     }
     fill_brush(d, rc, &f, code, part);
@@ -1335,18 +1445,15 @@ void shape_rect(struct dc *d, const RECT *rc, HBRUSH hb)
 
 /* The brush as the 8 x 8 pixels that a display driver takes, where they
  * lie on the screen: 0, it does not repeat after 8 or has gaps. */
-static int brush_tile(struct dc *d, const struct brush_fill *f, u32 px[64])
+static int brush_tile(struct dc *d, const struct brush_fill *f, u8 px[8 * 8 * 4])
 {
-    if (f->gaps || (f->pattern && ((8 % f->pattern->w) || (8 % f->pattern->h))))
-        return 0;
-    u32 ink[2];
-    int mono = f->pattern && f->pattern->bpp == 1;
-    if (mono) {                         /* look its two colours up once */
-        ink[0] = dc_color(d, d->text);
-        ink[1] = dc_color(d, d->bk);
+    const int bypp = d->s->bpp / 8, bytes = 8 * bypp;
+    for (int k = 0; k < 8; k++) {
+        const u8 *line = brush_line(d, f, k, bypp);
+        if (!line)
+            return 0;
+        memcpy(px + k * bytes, line, (unsigned)bytes);
     }
-    for (int i = 0; i < 64; i++)
-        px[i] = mono ? ink[pattern_px(d, f, i & 7, i >> 3)] : brush_px(d, f, i & 7, i >> 3);
     return 1;
 }
 
@@ -1354,24 +1461,47 @@ static int brush_tile(struct dc *d, const struct brush_fill *f, u32 px[64])
 #define TILE_ROWS 8
 #define TILE_PIXELS 256
 
+static int tile_fits(const RECT *x)
+{
+    int h = x->bottom - x->top;
+    return h >= TILE_ROWS && h * (x->right - x->left) >= TILE_PIXELS;
+}
+
+/* As fill_quick: a rectangle of the screen under a pattern that the driver
+ * knows. 0: not so */
+static int tile_quick(struct dc *d, const RECT *rc, HBRUSH hb, u32 code)
+{
+    RECT x;
+    const struct gobj *o;
+    if (!d->s->is_screen || d->eff.n != 1 || !drv_can(code, 1) || !rc_and(&x, rc, &d->eff.r[0]) || !tile_fits(&x) ||
+        !(o = obj_get(hb, O_BRUSH)) || o->u.brush.unfit)
+        return 0;
+    const int own = hb == d->brush;
+    const struct look *l = brush_look(d, o, own ? d->sel_x : d->brush_x, own ? d->sel_y : d->brush_y);
+    if (!l || !drv_tile_known(l->number))
+        return 0;
+    gdi_over(d, rc);
+    cursor_hide();
+    return drv_tile(&x, l->number, NULL, code);
+}
+
 /* The parts of rc on the screen that the display driver fills; the others
  * are left in *rest. 1: nothing is left. */
 static int fill_driver(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct area *rest)
 {
-    u32 px[64];
+    u8 px[8 * 8 * 4];
     int ready = 0;
     rest->n = 0;
     for (int i = 0; i < d->eff.n; i++) {
         RECT x;
         if (!rc_and(&x, &d->eff.r[i], rc))
             continue;
-        int h = x.bottom - x.top;
-        if (h >= TILE_ROWS && h * (x.right - x.left) >= TILE_PIXELS && drv_can(code, 1)) {
+        if (tile_fits(&x) && drv_can(code, 1)) {
             if (!ready)
                 ready = brush_tile(d, f, px) ? 1 : -1;
             if (ready > 0) {
                 cursor_hide();
-                if (drv_tile(&x, px, code))
+                if (drv_tile(&x, f->look, px, code))
                     continue;
             }
         }
@@ -1425,6 +1555,8 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
                 combine_rect(d->s, &x, f->solid, &r);
                 continue;
             }
+            if (code == 0xF0 && !f->gaps && lines_put(d, f, &x))
+                continue;
             for (int y = x.top; y < x.bottom; y++)
                 brush_row(d, f, &r, x.left, y, x.right - x.left);
         }

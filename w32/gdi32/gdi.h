@@ -125,10 +125,12 @@ int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2);  /* a rectangle
 #define DRV_RECTANGLE 6            /* Output's OS_RECTANGLE and OS_ELLIPSE */
 #define DRV_ELLIPSE 7
 int drv_can_shape(int kind);
-/* one in box: a pen's colour or NULL, a plain brush's or an 8 x 8 one's pixels or neither; 0: draw it yourself */
-int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2);
+/* one in box: a pen's colour or NULL, a plain brush's or an 8 x 8 one's
+ * number and pixels (drv_tile) or neither; 0: draw it yourself */
+int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, u32 look, const u8 *px, int rop2);
 int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code);   /* 0: draw it yourself */
-int drv_tile(const RECT *r, const u32 px[64], u32 code);    /* px[y & 7][x & 7] of the screen */
+int drv_tile_known(u32 look);           /* has the driver a brush for a pattern with this number (struct brush_fill)? */
+int drv_tile(const RECT *r, u32 look, const u8 *px, u32 code);  /* px: its pixels, NULL if it is known */
 int drv_can_copy(u32 code);     /* ask it for a ROP3 of a surface's pixels and others of the same surface? */
 int drv_copy(struct surf *s, int dx, int dy, int sx, int sy, int w, int h, u32 code);   /* 0: draw it yourself */
 /* bitmaps in video memory (drvbmp.c) */
@@ -671,6 +673,13 @@ static inline int lpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->w
 /* draw.c's primitives in surface coordinates, for curve.c */
 void gdi_begin(struct dc *d);
 void gdi_chip(struct surf *s);      /* instead, before the display driver draws */
+/* a brush that repeats after 8 pixels and rows: bit k of made, line[k] is
+ * two periods of it from an x that is a multiple of 8, in the surface's rows
+ * that are k mod 8 (brush_line) */
+struct brush_lines {
+    u8 made, line[8][2 * 8 * 4] __attribute__((aligned(4)));
+    u32 ink[2];                 /* a one-bit pattern's colours, when made is not 0 */
+};
 struct brush_fill {
     struct surf *pattern;
     u32 solid;
@@ -678,10 +687,11 @@ struct brush_fill {
     int bits;                   /* struct brush's */
     const u8 *gaps;             /* a hatch that leaves the pixels between its lines: its 8 rows, in solid */
     int x, y;                   /* the brush's origin in the DC */
+    const u8 *hatch;            /* with dither 8, instead of tile: its 8 rows, in solid on bk */
+    u32 bk;
     u32 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
-    u8 made, line[8][32];       /* brush_line: bit k, the brush in the surface's rows that are k mod 8 */
-    u32 ink[2];                 /* a one-bit pattern's colours, when made is not 0 */
-    u32 mixes;                  /* its number in mix_line, 0: none yet */
+    u32 look;                   /* the number of what it looks like (brush_look), 0: none */
+    struct brush_lines own;     /* when the look has none for it any more */
 };
 const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y);   /* the visible rectangle with the pixel, r if it still is */
 void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */

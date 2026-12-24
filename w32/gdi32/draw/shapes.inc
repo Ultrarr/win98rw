@@ -270,7 +270,8 @@ static void inside(struct turns *w, struct brush_fill *f, int l, int t, int r, i
  * touches. 0: draw it yourself */
 static int shape_driver(struct dc *d, int kind, const RECT *q, const struct pen *p, const struct brush_fill *f)
 {
-    u32 px[64], v = p ? dc_color(d, p->color) : 0;
+    u8 px[8 * 8 * 4];
+    u32 v = p ? dc_color(d, p->color) : 0;
     int plain = !f->pattern && !f->dither && !f->gaps;
     if (!on_chip(d->s) || !drv_can_shape(kind) || (p && (p->style != PS_SOLID || pen_width(d, p) > 1)) ||
         q->left < -0x4000 || q->top < -0x4000 || q->right > 0x4000 || q->bottom > 0x4000)
@@ -279,7 +280,8 @@ static int shape_driver(struct dc *d, int kind, const RECT *q, const struct pen 
      * start at the screen's (0,0) */
     if (d->s->chip && (kind == DRV_ELLIPSE || (!f->empty && !plain)))
         return 0;
-    if (!f->empty && !plain && !brush_tile(d, f, px))
+    const int known = !f->empty && !plain && drv_tile_known(f->look);
+    if (!f->empty && !plain && !known && !brush_tile(d, f, px))
         return 0;
     if (d->rop2 == R2_NOP || (!p && f->empty))
         return 1;
@@ -288,7 +290,7 @@ static int shape_driver(struct dc *d, int kind, const RECT *q, const struct pen 
         RECT r;
         if (rc_and(&r, &d->eff.r[i], q) &&
             !drv_shape(d->s, kind, &d->eff.r[i], q, p ? &v : NULL, !f->empty && plain ? &f->solid : NULL,
-                       f->empty || plain ? NULL : px, d->rop2))
+                       f->empty || plain ? 0 : f->look, f->empty || plain || known ? NULL : px, d->rop2))
             return 0;                   /* a refusal: of the first rectangle */
     }
     return 1;
@@ -1011,6 +1013,8 @@ static void tile_rect(struct dc *d, const struct brush_fill *f, const struct rop
     int bypp = s->bpp / 8, w = x->right - x->left, h = x->bottom - x->top, step = 8 * s->pitch;
     const u8 *line = bypp ? brush_line(d, f, x->top, bypp) : NULL;
     if (!line || w > TALL_WIDE || bypp == 3 || (s->is_screen && drv_banked)) {
+        if (line && lines_put(d, f, x))
+            return;
         for (int y = x->top; y < x->bottom; y++)
             brush_row(d, f, copy, x->left, y, w);
         return;

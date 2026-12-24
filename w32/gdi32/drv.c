@@ -55,12 +55,20 @@ static u8 *pdev_mem;
 #define BRUSH_FG 4
 #define BRUSH_BITS 78
 static u32 brush16[256];
-static u8 *wide_brush;              /* one of a single colour above 8 bits a pixel */
-static u32 wide16;
-static int wide_bpp;
-static u32 tile16;                  /* an 8 x 8 pattern, the last one drawn */
-static int tile_bpp;
-static u32 tile_px[64];
+#define WIDES 8
+static struct wide {                /* the last ones of a single colour above 8 bits a pixel */
+    u8 *mem;
+    u32 brush16, v;
+    int bpp;                        /* 0: no colour yet */
+} wides[WIDES];
+/* 8 x 8 patterns that were drawn, each at its number (brush_look) mod 8; the last one is for those without */
+#define TILES 8
+static struct tile {
+    u32 look, brush16;
+    u8 *mem;
+} tiles[TILES + 1];
+static int tile_form;               /* are all alike but for the pixels? 0: not known yet, 1: as form, -1: no */
+static u8 form[BRUSH_BYTES + 64];
 
 /* Whether the chip does an operation is not in the GDIINFO: a driver
  * hands what it cannot do to the DIB engine, which is slower than GDI32's
@@ -219,8 +227,8 @@ static u32 realize(const void *logbrush, u32 out)
     return (u16)realize_object(2 /* OBJ_BRUSH */, lb16, out);
 }
 
-/* the driver's brush from 8 x 8 pixel values */
-static int realize_bits(const u32 px[64], u32 out)
+/* the driver's brush from 8 rows of 8 pixels, one after the other */
+static int realize_bits(const u8 *px, u32 out)
 {
     static struct bitmap8 {
         struct w16bitmap b;
@@ -236,8 +244,7 @@ static int realize_bits(const u32 px[64], u32 out)
     bm.b.bpp = (u8)screen.bpp;
     bm.b.bits = bm16 + (u32)__builtin_offsetof(struct bitmap8, px);
     bm.b.widthplanes = 8u * 8 * (u32)bypp;
-    for (int i = 0; i < 64; i++)
-        memcpy(bm.px + i * bypp, &px[i], (unsigned)bypp);
+    memcpy(bm.px, px, 64u * (unsigned)bypp);
     u8 lb[16] = { BS_PATTERN };
     memcpy(lb + 2, &bm16, 4);
     return realize(lb, out) != 0;
@@ -258,6 +265,15 @@ static u32 physical_colour(u32 v)
     return out;
 }
 
+static int solid_own;               /* the driver's solid brushes are not the engine's */
+static void put_solid(u8 *b, u32 v)
+{
+    const unsigned bypp = (unsigned)screen.bpp / 8;
+    memcpy(b + BRUSH_FG, &v, 4);
+    for (u8 *p = b + BRUSH_BITS, *e = p + 64 * bypp; p < e; p += bypp)
+        memcpy(p, &v, bypp);
+}
+
 /* A solid brush of the pixel value v at out (memory b, BRUSH_BYTES + 64).
  * The DIB engine's brush gets the value itself, so no colour is converted.
  * Some drivers return a brush of their own size, or keep notes for the chip
@@ -266,7 +282,7 @@ static u32 physical_colour(u32 v)
  * Those get the colour, and when it did not come out as the value, a pattern of it. */
 static int realize_solid(u8 *b, u32 out, u32 v)
 {
-    static int own_bpp, own;
+    static int own_bpp;
     int bypp = screen.bpp / 8;
     u8 lb[16] = { 0 };                  /* LOGBRUSH: BS_SOLID, black */
     if (own_bpp != screen.bpp) {
@@ -280,29 +296,28 @@ static int realize_solid(u8 *b, u32 out, u32 v)
         u32 n = realize(lb, out);
         if (!n)
             return 0;
-        own = n != BRUSH_BYTES;
+        solid_own = n != BRUSH_BYTES;
         for (int i = 0; i < (int)sizeof white; i++)
             if (white[i] != b[i] && (i < BRUSH_FG || i >= BRUSH_FG + 4) && (i < BRUSH_BITS || i >= BRUSH_BITS + 64 * bypp))
-                own = 1;
+                solid_own = 1;
         own_bpp = screen.bpp;
-        if (own)
+        if (solid_own)
             dbgout("gdi: the display driver has its own brush format (%x)\n", n);
     }
-    if (own) {
-        u32 c = physical_colour(v), px[64];
+    if (solid_own) {
+        u32 c = physical_colour(v);
+        u8 px[64 * 4];
         memcpy(lb + 2, &c, 4);
         if (realize(lb, out) == BRUSH_BYTES && !memcmp(b + BRUSH_FG, &v, (unsigned)bypp) &&
             !memcmp(b + BRUSH_BITS, &v, (unsigned)bypp))
             return 1;
         for (int i = 0; i < 64; i++)
-            px[i] = v;
+            memcpy(px + i * bypp, &v, (unsigned)bypp);
         return realize_bits(px, out);
     }
     if (!realize(lb, out))
         return 0;
-    memcpy(b + BRUSH_FG, &v, 4);
-    for (int i = 0; i < 64; i++)
-        memcpy(b + BRUSH_BITS + i * bypp, &v, (unsigned)bypp);
+    put_solid(b, v);
     return 1;
 }
 
@@ -321,19 +336,23 @@ static u32 brush_for(u32 index)
 
 static u32 wide_for(u32 v)
 {
-    static u32 wide_v;
-    if (!wide_brush) {
-        wide_brush = mem_alloc(BRUSH_BYTES + 64);
-        wide16 = map_ls(wide_brush, BRUSH_BYTES + 64);
+    struct wide *w = &wides[(v ^ v >> 5 ^ v >> 13) % WIDES];
+    if (w->bpp && w->v == v)
+        return w->brush16;
+    if (!w->mem) {
+        w->mem = mem_alloc(BRUSH_BYTES + 64);
+        w->brush16 = map_ls(w->mem, BRUSH_BYTES + 64);
     }
-    if (wide_bpp == screen.bpp && wide_v == v)
-        return wide16;
-    wide_bpp = 0;
-    if (!realize_solid(wide_brush, wide16, v))
+    if (w->bpp && !solid_own) {     /* the driver has made it in this mode, only the colour is another */
+        put_solid(w->mem, w->v = v);
+        return w->brush16;
+    }
+    w->bpp = 0;
+    if (!realize_solid(w->mem, w->brush16, v))
         return 0;
-    wide_v = v;
-    wide_bpp = screen.bpp;
-    return wide16;
+    w->v = v;
+    w->bpp = screen.bpp;
+    return w->brush16;
 }
 
 /* A rectangle of the surface under one pixel value; 0: draw it yourself */
@@ -344,28 +363,66 @@ int drv_fill(struct surf *s, const RECT *r, u32 v, u32 code)
     return b && brush_blt(s, r, code, 0, b, h);
 }
 
-/* The physical brush of 8 x 8 pixel values, px[y & 7][x & 7] at the place
- * (x, y) of the screen, or 0. The driver makes it from a bitmap, as from GDI. */
-static u32 tile_for(const u32 px[64])
+int drv_tile_known(u32 look) { return look && tiles[look % TILES].look == look; }
+
+/* RealizeObject takes longer than a small rectangle. So GDI32 looks once in a
+ * mode what the driver makes of three patterns, with 64, two and one values:
+ * where only the pixels differ, it puts others there itself. */
+static int learn_tiles(struct tile *t)
 {
-    if (tile_bpp == screen.bpp && !memcmp(px, tile_px, sizeof tile_px))
-        return tile16;
-    if (!tile16)
-        tile16 = map_ls(mem_alloc(BRUSH_BYTES + 64), BRUSH_BYTES + 64);
-    tile_bpp = 0;
-    if (!realize_bits(px, tile16))
+    const int bytes = 64 * (screen.bpp / 8);
+    u8 px[64 * 4];
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < bytes; i++)
+            px[i] = (u8)(k == 0 ? i * 37 + 1 : k == 1 && (i / (screen.bpp / 8) & 1) ? 0 : 0x55);
+        memset(t->mem, 0, sizeof form);
+        if (!realize_bits(px, t->brush16) || memcmp(t->mem + BRUSH_BITS, px, (unsigned)bytes))
+            return 0;
+        memset(t->mem + BRUSH_BITS, 0, (unsigned)bytes);
+        if (!k)
+            memcpy(form, t->mem, sizeof form);
+        else if (memcmp(form, t->mem, sizeof form))
+            return 0;
+    }
+    return 1;
+}
+
+/* The physical brush of the pattern with this number, or 0: px has its
+ * pixels, (y & 7) * 8 + (x & 7) at the place (x, y) of the screen, NULL when the driver
+ * has made it before. It makes it from a bitmap, as from GDI. */
+static u32 tile_for(u32 look, const u8 *px)
+{
+    struct tile *t = &tiles[look ? look % TILES : TILES];
+    if (drv_tile_known(look))
+        return t->brush16;
+    t->look = 0;
+    if (!px)
         return 0;
-    memcpy(tile_px, px, sizeof tile_px);
-    tile_bpp = screen.bpp;
-    return tile16;
+    if (!t->mem) {
+        t->mem = mem_alloc(sizeof form);
+        t->brush16 = map_ls(t->mem, sizeof form);
+    }
+    if (!tile_form) {
+        tile_form = learn_tiles(t) ? 1 : -1;
+        if (tile_form < 0)
+            dbgout("gdi: the display driver makes each pattern itself\n");
+    }
+    if (tile_form > 0) {
+        memcpy(t->mem, form, sizeof form);
+        memcpy(t->mem + BRUSH_BITS, px, 64u * (unsigned)(screen.bpp / 8));
+    } else if (!realize_bits(px, t->brush16)) {
+        return 0;
+    }
+    t->look = look;
+    return t->brush16;
 }
 
 /* A rectangle of the screen under such a pattern; 0: draw it yourself. In
  * its own bitmaps S3MM.DRV has the pattern start at the screen's (0,0). */
-int drv_tile(const RECT *r, const u32 px[64], u32 code)
+int drv_tile(const RECT *r, u32 look, const u8 *px, u32 code)
 {
     struct handed *h = handed_for(r, code, 1);
-    u32 b = h ? tile_for(px) : 0;
+    u32 b = h ? tile_for(look, px) : 0;
     return b && brush_blt(&screen, r, code, 1, b, h);
 }
 
@@ -594,7 +651,7 @@ static int outline_right(struct surf *s, int x, int y, u32 v)
     return !outline_wrong;
 }
 
-int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2)
+int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, u32 tile, const u8 *px, int rop2)
 {
     int *refused = &shape_refused[kind != DRV_RECTANGLE];
     if (!pen_ready(pen ? *pen : 0)) {
@@ -607,7 +664,7 @@ int drv_shape(struct surf *s, int kind, const RECT *clip, const RECT *box, const
         if (look ? rop2 != R2_COPYPEN || x < clip->left || y < clip->top || x >= clip->right || y >= clip->bottom : outline_wrong)
             return 0;
     }
-    u32 brush = px ? tile_for(px) : !solid ? hollow_brush() : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
+    u32 brush = px || tile ? tile_for(tile, px) : !solid ? hollow_brush() : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
     u32 pen16 = pen ? LA(pen) : null_pen();
     if (!brush || !pen16)
         return 0;
@@ -792,6 +849,11 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
     line_refused = upright_refused = pen_bpp = shape_refused[0] = shape_refused[1] = 0;
+    for (int i = 0; i <= TILES; i++)
+        tiles[i].look = 0;
+    for (int i = 0; i < WIDES; i++)
+        wides[i].bpp = 0;
+    tile_form = 0;
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;

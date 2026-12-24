@@ -777,7 +777,7 @@ static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy,
     }
     const struct mix *m = mix_line(dd, f, rop, y, bypp, n * bypp);
     if (c->wide && m && mix_fits(ds) && mix_ready(m, bypp, n)) {
-        mix_rows_map(row(ds, y) + x * bypp, 0, row(src, sy) + sx, 0, x, n, 1, bypp, c->map, m);
+        mix_rows_map(row(ds, y) + x * bypp, 0, row(src, sy) + sx, 0, x, y, n, 1, bypp, c->map, m);
         return;
     }
     if (c->wide && n * bypp <= STRETCH_BYTES) {
@@ -2995,8 +2995,8 @@ static __attribute__((noinline)) int blit_small(struct dc *d, int x, int y, int 
             continue;
         }
         const int code_fits = mix_fits(ds);
-        if (plain && code_fits && mix_ready(m, bypp, n * k)) {
-            mix_rows_map(q, ds->pitch, p, src->pitch, v.left, n, k, bypp, c.map, m);
+        if (code_fits && (plain ? mix_ready(m, bypp, n * k) : mix_all_ready(v.top, k))) {
+            mix_rows_map(q, ds->pitch, p, src->pitch, v.left, v.top, n, k, bypp, c.map, plain ? m : &mixed.line[v.top & 7]);
             continue;
         }
         for (; k > 0; k--, q += ds->pitch, p += src->pitch) {
@@ -3004,7 +3004,7 @@ static __attribute__((noinline)) int blit_small(struct dc *d, int x, int y, int 
             if (!plain && !(m = mix_line(d, &f, &r, v.bottom - k, bypp, MIX_LEAST)))
                 break;
             if (!plain && code_fits && mix_ready(m, bypp, n)) {
-                mix_rows_map(q, 0, p, 0, v.left, n, 1, bypp, c.map, m);
+                mix_rows_map(q, 0, p, 0, v.left, v.bottom - k, n, 1, bypp, c.map, m);
                 continue;
             }
             mix_row(q, map_line(&c, q, p, n), v.left, n, bypp, m);

@@ -571,6 +571,7 @@ does for pictures. Not started:
   Left: 16×16 pictures into DIB sections take 0.11 to 0.14 ms (SE 0.08 to 0.09), raster operations of 8-bit pictures at 32 bits 67 to 84 ms (SE 48 to 69).
   Done ([#715](https://github.com/Ultrarr/win98rw/pull/715)): [16×16 in 0.06 to 0.08 ms](../BENCH.md#small-pictures-and-raster-operations-of-8-bit-pictures), the operations 28 to 54 (SE 48 to 64).
   Left: 16×16 with a raster operation and a pattern brush takes up to twice SE's time (0.21 to 0.34 ms, SE 0.13 to 0.27).
+  Done ([#767](https://github.com/Ultrarr/win98rw/pull/767)): [0.12 to 0.17 ms](../BENCH.md#small-pictures-under-pattern-brushes) with a one-bit pattern (SE 0.13 to 0.18); hatches and patterns of colours, up to six times SE's time before, take up to 17% longer than on SE.
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
@@ -621,6 +622,7 @@ does for pictures. Not started:
   Left: at 16 bits copies between the screen or a bitmap and a 32-bit DIB section take 1.3 to 2.4 times SE's time.
   Done ([#723](https://github.com/Ultrarr/win98rw/pull/723)): [the screen into 32 bits 524 ms (was 2678, SE 1331), back 449 (1639, SE 688)](../testing/gd5429.md#copies-between-16-and-32-bits-a-pixel), the same pixels.
   Left: at 8 bits rectangles of a colour outside the palette take twice SE's time.
+  Done ([#767](https://github.com/Ultrarr/win98rw/pull/767)): [21 ms (was 57, SE 27)](../testing/gd5429.md#rectangles-of-mixed-colours-and-patterns), hatches and patterns 20 to 22 (65 to 211, SE 20 to 27), the same pixels.
   Left: `SetDIBitsToDevice` with a part of a top-down DIB, and some `SetDIBits` of a few rows of one, leave other pixels than on SE at 16 bits.
   Done ([#728](https://github.com/Ultrarr/win98rw/pull/728)): [SE's rules for rows, places and answers](../cleanroom/dib-rows.md), at all depths.
   Left: in QEMU `SetDIBitsToDevice` of a whole 640×480 picture takes longer than on SE from 4 bits (225 to 247 ms, SE 18 to 32), from 16 to 8 bits
