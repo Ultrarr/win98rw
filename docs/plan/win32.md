@@ -240,7 +240,7 @@ shared with the kernel.
 
 | ID | State | Completion check |
 |---|---|---|
-| H28 | Open · [WDM work items](../WDM.md#work-items-after-a-failed-driverentry) | Extend TWNO with a queued and a running `IoQueueWorkItem` callback. Verify that the driver and its imports stay available through the last callback, then repeat the clean unload and reload controls. Run `make CPU=486 test TEST_GROUPS=video` and check the WDM log. |
+| H28 | Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)) | A driver whose `DriverEntry` fails stays loaded with its imports until its last [work item](../WDM.md#work-items-after-a-failed-driverentry) returns, queued with `IoQueueWorkItem` or `ExQueueWorkItem`. Before, an `IoQueueWorkItem` routine ran in released memory (kernel panic). TESTWDM checks waiting and running items, the unload after them and a fresh load (`wdm.img`, video group, 486 and Pentium III). |
 | H29 | Open · [inherited handle and duplicate](../testing/win32.md#inherited-handle-and-duplicate) | Extend APIPROBE's `locks` group. Compare both close orders on QEMU with SE, including error, byte count, position, the parent's handle and cleanup on child exit. Run `make test-apis` and `make test-kernel32`. |
 
 ### Disk and loader waits
@@ -763,8 +763,8 @@ does for pictures. Not started:
   cannot read, WDM drivers with a missing import, CD reads into planar
   video memory
 - [x] Done (#770). [TWNO and TWLEFT](../WDM.md#tests) cover a failed
-  `DriverEntry` with and without a pending timer. See [H28](#driver-and-file-lifetimes)
-  for work items.
+  `DriverEntry` with and without a pending timer. Work items: Done
+  ([H28](#driver-and-file-lifetimes), #PRNUM).
 - [x] Done (#769). [Locked byte ranges](../testing/win32.md#locked-byte-ranges)
   cover `LockFile`, `UnlockFile` and INT 21h AH=5Ch on the tested FAT paths.
   Duplicates and inheritance were tested separately. See [H29](#driver-and-file-lifetimes)

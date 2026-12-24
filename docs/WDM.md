@@ -263,7 +263,8 @@ The driver checks for itself:
   function that `TWDEP.SYS` does not have, twice: neither stays loaded;
 - `ZwLoadDriver` of `TWNO.SYS` (`tests/wdm/twno.c`), whose `DriverEntry`
   fails: each load finds fresh data, also in `TWDEP.SYS`. When it leaves
-  a timer running, it stays until a failure after the timer is over.
+  a timer running, it stays until a failure after the timer is over. The
+  same goes for [a work item](#work-items-after-a-failed-driverentry).
 
 `WDMTEST.EXE` then sends it buffered, direct and neither requests, reads
 and writes, and checks create and close.
@@ -288,23 +289,33 @@ comes through the PIC.
 
 ### Work items after a failed DriverEntry
 
-[H28](plan/win32.md#driver-and-file-lifetimes) covers a gap in the unload
-check. In [ke.c](../ntkern/ntoskrnl/ke.c), `ke_uses` checks the function
-address of each queued or running work item. `ExQueueWorkItem` passes
-the worker routine directly. In [io.c](../ntkern/ntoskrnl/io.c),
-`IoQueueWorkItem` queues NTOSKRNL's `run_work_item` instead. The driver's
-routine is in the work item's context.
+A driver whose `DriverEntry` fails stays loaded, with its imports, while
+one of its work items waits or runs. The next failed load after the
+routine has returned unloads it.
 
-`IoDeleteDevice` removes the device from the driver's list even if a
-work item still holds a reference to the device. If `DriverEntry` then
-fails and no other reference is detected, the image can be released
-before the routine runs or returns. The existing TWLEFT case exercises
-a timer. It does not exercise this sequence.
+- `IoQueueWorkItem` queues NTOSKRNL's `run_work_item`, so each queued item
+  also carries the address of the driver's routine. `ke_uses`
+  ([ke.c](../ntkern/ntoskrnl/ke.c)) compares that address with the image.
+- The device given to `IoAllocateWorkItem` stays until the routine
+  returns, also after `IoDeleteDevice`. A device keeps its driver object
+  ([io.c](../ntkern/ntoskrnl/io.c)).
+- The routine may free its own item with `IoFreeWorkItem`.
 
-For the guest check, hold the worker first before dispatch and then
-inside the callback in separate runs. Record callback entry, return
-and module unload in order. Include a direct `ExQueueWorkItem` control
-and a fresh TWNO load after the work has finished.
+`TESTWDM.SYS` loads `TWNO.SYS` under four service names: `TWIOQ` and
+`TWIOR` use `IoQueueWorkItem` on a device that `DriverEntry` deletes,
+`TWEXQ` and `TWEXR` use `ExQueueWorkItem`. With Q another item holds the
+worker, so the routine has not started when `DriverEntry` fails. With R it
+is running and waits. Each case loads four times:
+
+| Load | Expected status | Meaning |
+|---|---|---|
+| first | `c000000e` | fresh data; the item is left behind |
+| second, before the routine returns | `80000011` | the same image is still there |
+| third, after it returned | `c000003e` | the same image, which now goes with `TWDEP.SYS` |
+| `TWNO` | `c000000e` | fresh data again |
+
+NTOSKRNL before #PRNUM panics in `TWIOQ` with a page fault (486,
+QEMU).
 
 ### Sound
 

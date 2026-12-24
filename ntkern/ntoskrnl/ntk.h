@@ -81,7 +81,8 @@ int ke_isr(uint32_t irq);               /* the kernel's IRQ hook */
 void ke_tick(void);                     /* the kernel's timer hook */
 NTSTATUS ke_create_thread(PKSTART_ROUTINE start, PVOID ctx, struct _KTHREAD **out);
 void ke_fast(int on);                   /* ask for a 1 ms timer interrupt (counted) */
-void ke_queue_work(void (*fn)(PVOID), PVOID ctx);   /* runs in the worker thread */
+/* fn(ctx) runs in the worker thread; code is the driver's routine it calls (ke_uses) */
+void ke_queue_work(void (*fn)(PVOID), PVOID ctx, PVOID code);
 
 const char *ke_uses(ULONG base, ULONG size);    /* what may still call into that memory, NULL: nothing */
 
