@@ -1700,7 +1700,7 @@ void test_dib_rows(HDC screen)
         to.bmiHeader.biHeight = -h;
         HBITMAP b = CreateDIBSection(screen, &to, DIB_RGB_COLORS, (void **)&px, NULL, 0);
         if (!b || !px) {
-            fail(296, "a bitmap for a DIB's rows");
+            fail(297, "a bitmap for a DIB's rows");
             break;
         }
         for (int p = 0; p < w * h; p++) px[p] = 0;      /* Windows 98 leaves old memory there */
@@ -1718,7 +1718,7 @@ void test_dib_rows(HDC screen)
         got[HIGH] = 0;
         if (n != (k < 0 ? dev[i].n : set[k].n) || lstrcmpA(got, k < 0 ? dev[i].rows : set[k].rows)) {
             wsprintfA(msg, "%s, case %d: answer %d, rows %s", k < 0 ? "SetDIBitsToDevice" : "SetDIBits", k < 0 ? i : k, n, got);
-            fail(296, msg);
+            fail(297, msg);
         }
         DeleteObject(b);
     }
@@ -1741,7 +1741,7 @@ void test_dib_rows(HDC screen)
             got[y] = px[y * W] ? (char)('a' - 1 + (px[y * W] & 31)) : '.';
         if (lstrcmpA(got, dev[i].rows)) {
             wsprintfA(msg, "SetDIBitsToDevice in a metafile, case %d: rows %s", i, got);
-            fail(296, msg);
+            fail(297, msg);
         }
         DeleteMetaFile(m);
         DeleteObject(b);
