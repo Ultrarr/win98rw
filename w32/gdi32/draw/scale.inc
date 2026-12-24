@@ -224,11 +224,11 @@ static int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 
     return 1;
 }
 
-/* The same as SetDIBits and GetDIBits convert them: they widen 16 bits in
- * proportion */
-int dib_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n)
+/* The same as SetDIBits and, with get, GetDIBits convert them: that one
+ * widens 16 bits in proportion */
+int dib_row(struct surf *dst, u8 *q, struct surf *src, const u8 *p, int n, int get)
 {
-    if (src->bpp != 16 || dst->bpp < 24)
+    if (!get || src->bpp != 16 || dst->bpp < 24)
         return direct_row(dst, q, src, p, n);
     if (!cell_source(src))
         return 0;

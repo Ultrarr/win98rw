@@ -1364,7 +1364,7 @@ u32 atapi_ready(u32 i)
 }
 
 /* the audio and door commands of a CD-ROM drive (MMC), for MSCDEX's device
- * requests (kfs.c): START STOP UNIT (1Bh), PREVENT ALLOW MEDIUM REMOVAL
+ * requests (mscdex.c): START STOP UNIT (1Bh), PREVENT ALLOW MEDIUM REMOVAL
  * (1Eh), READ SUB-CHANNEL (42h), READ TOC (43h), PLAY AUDIO (45h), PLAY
  * AUDIO MSF (47h), PAUSE/RESUME (4Bh), STOP PLAY/SCAN (4Eh); others are
  * refused (0x50000). */

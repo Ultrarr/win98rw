@@ -43,6 +43,7 @@ static int kio_stat(u32 kh, u32 *size, u32 *datetime);
 static void write_undo(u32 kh, u32 done, u32 size);
 #define k32_self() (&self)
 #define SETERR(e) (last_error = (e))
+static BOOL fail(DWORD e) { SETERR(e); return FALSE; }
 #define ini_changed() ((void)0)
 #define con_obj(h) (-1)
 #define pipe_is(h) 0

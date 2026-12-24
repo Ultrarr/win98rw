@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-static void dos_time(LPSYSTEMTIME t)
+EXPORT VOID WINAPI GetLocalTime(LPSYSTEMTIME t)
 {
     struct rm r = { 0 };
     r.eax = 0x2A00;
@@ -22,8 +22,7 @@ static void dos_time(LPSYSTEMTIME t)
     t->wMilliseconds = (WORD)((r.edx & 0xFF) * 10);
 }
 
-EXPORT VOID WINAPI GetLocalTime(LPSYSTEMTIME t) { dos_time(t); }
-EXPORT VOID WINAPI GetSystemTime(LPSYSTEMTIME t) { dos_time(t); }   /* DOS keeps local time */
+EXPORT VOID WINAPI GetSystemTime(LPSYSTEMTIME t) { GetLocalTime(t); }   /* DOS keeps local time */
 
 EXPORT BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *st, LPFILETIME ft)
 {
@@ -81,7 +80,7 @@ EXPORT BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *in, LPFILETIME out) {
 /* DOS date: bits 15-9 year since 1980, 8-5 month, 4-0 day; DOS time:
  * 15-11 hours, 10-5 minutes, 4-0 seconds / 2. The FILETIME is local, as
  * the DOS date is. */
-EXPORT BOOL WINAPI DosDateTimeToFileTime(WORD date, WORD time, LPFILETIME ft)
+static SYSTEMTIME dos_fields(u16 date, u16 time)
 {
     SYSTEMTIME st = { 0 };
     st.wYear = (WORD)(1980 + (date >> 9));
@@ -90,12 +89,22 @@ EXPORT BOOL WINAPI DosDateTimeToFileTime(WORD date, WORD time, LPFILETIME ft)
     st.wHour = (WORD)(time >> 11);
     st.wMinute = (WORD)(time >> 5 & 63);
     st.wSecond = (WORD)((time & 31) * 2);
-    if (!st.wMonth || st.wMonth > 12 || !st.wDay || st.wHour > 23 || st.wMinute > 59 || st.wSecond > 59
-        || !SystemTimeToFileTime(&st, ft)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    return st;
+}
+
+EXPORT BOOL WINAPI DosDateTimeToFileTime(WORD date, WORD time, LPFILETIME ft)
+{
+    SYSTEMTIME st = dos_fields(date, time);
+    if (!st.wDay || st.wHour > 23 || st.wMinute > 59 || st.wSecond > 59 || !SystemTimeToFileTime(&st, ft))
+        return fail(ERROR_INVALID_PARAMETER);
     return TRUE;
+}
+
+LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
+{
+    SYSTEMTIME st = dos_fields(date, time);
+    if (!st.wDay || !SystemTimeToFileTime(&st, ft))
+        ft->dwLowDateTime = ft->dwHighDateTime = 0;
 }
 
 EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
@@ -156,13 +165,13 @@ EXPORT BOOL WINAPI SetLocalTime(const SYSTEMTIME *t)
     r.edx = (u32)t->wMonth << 8 | t->wDay;
     dos(&r);
     if (r.eax & 0xFF)
-        return SETERR(ERROR_INVALID_PARAMETER), FALSE;
+        return fail(ERROR_INVALID_PARAMETER);
     memset(&r, 0, sizeof r);
     r.eax = 0x2D00;
     r.ecx = (u32)t->wHour << 8 | t->wMinute;
     r.edx = (u32)t->wSecond << 8 | (t->wMilliseconds / 10);
     dos(&r);
     if (r.eax & 0xFF)
-        return SETERR(ERROR_INVALID_PARAMETER), FALSE;
+        return fail(ERROR_INVALID_PARAMETER);
     return TRUE;
 }

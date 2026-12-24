@@ -54,7 +54,7 @@ static int rd(int drive, u32 lba)
     if (!dos(&r))
         return 1;
     /* a drive the kernel serves is a redirected drive to DOS, which does
-     * not read its sectors: INT 25h does, from the kernel's cache (kfs.c) */
+     * not read its sectors: INT 25h does, from the kernel's cache (kfslock.c) */
     if (!(kio_drives(0) >> drive & 1))
         return 0;
     struct rm a = { 0 };
@@ -171,6 +171,7 @@ static void name83(const u8 *e, char *out)
 }
 
 /* one 32-byte entry; 1 found, -1 end of directory, 0 go on */
+typedef int entry_fn(struct look *l, const u8 *e);
 static int entry(struct look *l, const u8 *e)
 {
     if (!e[0])
@@ -219,13 +220,13 @@ static int entry(struct look *l, const u8 *e)
     return 1;
 }
 
-static int scan_secs(int d, struct look *l, u32 first, u32 n)
+static int scan_secs(int d, entry_fn *fn, struct look *l, u32 first, u32 n)
 {
     for (u32 s = 0; s < n; s++) {
         if (!rd(d, first + s))
             return -1;
         for (u32 i = 0; i < 512; i += 32) {
-            int r = entry(l, xb + SEC_AT + i);
+            int r = fn(l, xb + SEC_AT + i);
             if (r)
                 return r;
         }
@@ -233,16 +234,17 @@ static int scan_secs(int d, struct look *l, u32 first, u32 n)
     return 0;
 }
 
-/* look up l->want in the directory at cluster dir (0: the root) */
-static int dir_find(int d, const struct vol *v, u32 dir, struct look *l)
+/* fn for the entries of the directory at cluster dir (0: the root) until
+ * it returns something else than 0; 1 if that was 1 */
+static int dir_scan(int d, const struct vol *v, u32 dir, entry_fn *fn, struct look *l)
 {
     l->lfn_ok = 0;
     if (!dir && v->fat != 32)
-        return scan_secs(d, l, v->root_start, v->root_secs) == 1;
+        return scan_secs(d, fn, l, v->root_start, v->root_secs) == 1;
     if (!dir)
         dir = v->root_clus;
     for (u32 guard = 0; dir && guard < 65536; guard++) {
-        int r = scan_secs(d, l, v->data_start + (dir - 2) * v->spc, v->spc);
+        int r = scan_secs(d, fn, l, v->data_start + (dir - 2) * v->spc, v->spc);
         if (r)
             return r == 1;
         dir = next_clus(d, v, dir);
@@ -280,7 +282,7 @@ static int is_83(const char *c, u32 n)
 static u8 up83(u8 ch)
 {
     if (ch < 0x80)
-        return ch >= 'a' && ch <= 'z' ? (u8)(ch - 32) : ch;
+        return (u8)upper(ch);
     u16 w, back;
     char o, a;
     if (MultiByteToWideChar(CP_ACP, 0, (LPCSTR)&ch, 1, (LPWSTR)&w, 1) != 1)
@@ -291,8 +293,6 @@ static u8 up83(u8 ch)
         return 0;
     return WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)&w, 1, &a, 1, NULL, NULL) == 1 ? (u8)a : 0;
 }
-
-static int is_sep(char c) { return c == '\\' || c == '/'; }
 
 /* the absolute form of a path (ANSI): "X:\dir\...\name"; 0 if it cannot be made */
 static int abs_path(const char *in, char *full, u32 size, int *drive_out)
@@ -392,12 +392,6 @@ static int walk(int drive, const char *full, char *res, u32 size, u32 *dir_out)
         char comp[260];
         if (n >= 255)
             return 0;
-        /* trailing dots and blanks are not part of a name */
-        for (u32 m = wild ? 0 : n; m; m--)
-            if (s[m - 1] != '.' && s[m - 1] != ' ') {
-                n = m;
-                break;
-            }
         memcpy(comp, s, n);
         comp[n] = 0;
         int found = 0;
@@ -408,7 +402,7 @@ static int walk(int drive, const char *full, char *res, u32 size, u32 *dir_out)
                 strcpy_(l.want83, comp);
                 nls_name_to_dos(l.want83);
             }
-            found = l.wlen && dir_find(drive, v, dir, &l);
+            found = l.wlen && dir_scan(drive, v, dir, entry, &l);
         }
         if (!found && !last)
             return 0;
@@ -468,6 +462,22 @@ int lfn_short(const char *in, char *out, u32 size)
     return 1;
 }
 
+/* up to most characters of l[0, n) for an alias; how many it made */
+static u32 basis_part(const char *l, u32 n, char *out, u32 most)
+{
+    u32 o = 0;
+    for (u32 i = 0; i < n && o < most; i++) {
+        u8 c = (u8)l[i];
+        if (c == ' ' || c == '.')
+            continue;
+        c = up83(c);
+        if (!c || c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
+            c = '_';
+        out[o++] = (char)c;
+    }
+    return o;
+}
+
 /* The basis of an 8.3 name for a long name (ANSI): upper case, no spaces,
  * no leading periods, characters 8.3 names cannot have as "_", up to 8
  * characters before the last period and 3 after it. */
@@ -479,34 +489,15 @@ static void basis(const char *l, u32 n, char *out)
     for (u32 i = 0; i < n; i++)
         if (l[i] == '.')
             last = i;
-    u32 o = 0, k = 0;
-    for (u32 i = 0; i < last && k < 8; i++) {
-        u8 c = (u8)l[i];
-        if (c == ' ' || c == '.')
-            continue;
-        c = up83(c);
-        if (!c || c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
-            c = '_';
-        out[o++] = (char)c;
-        k++;
-    }
+    u32 o = basis_part(l, last, out, 8);
     if (!o)
         out[o++] = '_';
     if (last < n) {
-        u32 e = 0, dot = o;
-        out[o++] = '.';
-        for (u32 i = last + 1; i < n && e < 3; i++) {
-            u8 c = (u8)l[i];
-            if (c == ' ')
-                continue;
-            c = up83(c);
-            if (!c || c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
-                c = '_';
-            out[o++] = (char)c;
-            e++;
+        u32 e = basis_part(l + last + 1, n - last - 1, out + o + 1, 3);
+        if (e) {
+            out[o] = '.';
+            o += e + 1;
         }
-        if (!e)
-            o = dot;
     }
     out[o] = 0;
 }
@@ -534,11 +525,7 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
         lstrcpynA(cut, in, (int)strlen(in));
         in = cut;
     }
-    const char *s = in, *e;
-    for (const char *p = in; *p; p++)
-        if (is_sep(*p) || *p == ':')
-            s = p + 1;
-    e = s + strlen(s);
+    const char *s = path_base(in), *e = s + strlen(s);
     while (e > s && (e[-1] == ' ' || e[-1] == '.'))
         e--;                        /* trailing blanks and dots go, as in Windows */
     u32 n = (u32)(e - s);
@@ -563,10 +550,7 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
     if (!abs_path(in, full, sizeof full, &drive) || !walk(drive, full, res, sizeof res, NULL))
         return 0;
     /* walk put the 8.3 name it found last, or the component as written */
-    const char *r = res;
-    for (const char *p = res; *p; p++)
-        if (is_sep(*p))
-            r = p + 1;
+    const char *r = path_base(res);
     if (is_83(r, strlen(r)))
         return 0;                   /* it is there */
     int w = MultiByteToWideChar(CP_ACP, 0, s, (int)n, ln->c, 255);
@@ -652,10 +636,37 @@ void lfn_find_dir(const char *pat, char *key, u32 size)
     strcpy_(key, full);
 }
 
-static struct look scan;
+/* keeps the long name of an 8.3 entry; entry() with a long name's entry
+ * collects it in l->lfn */
+static int dc_entry(struct look *l, const u8 *e)
+{
+    if (!e[0])
+        return -1;
+    if (e[0] == 0xE5 || e[11] == 0x0F)
+        return entry(l, e);
+    int ok = l->lfn_ok && l->lfn_sum == sum83(e) && !(e[11] & 0x08);
+    l->lfn_ok = 0;
+    if (!ok || dc.n >= sizeof dc.e / sizeof dc.e[0])
+        return 0;
+    u32 len = 0;
+    while (len < 259 && l->lfn[len] && l->lfn[len] != 0xFFFF)
+        len++;
+    int room = (int)(sizeof dc.pool - dc.used);
+    int k = WideCharToMultiByte(CP_ACP, 0, l->lfn, (int)len, dc.pool + dc.used, room - 1, NULL, NULL);
+    if (k <= 0)
+        return 0;
+    dc.pool[dc.used + (u32)k] = 0;
+    name83(e, dc.e[dc.n].s);
+    nls_name_from_dos(dc.e[dc.n].s);
+    dc.e[dc.n].at = (u16)dc.used;
+    dc.used += (u32)k + 1;
+    dc.n++;
+    return 0;
+}
 
 static void dc_load(const char *key)
 {
+    static struct look scan;
     strcpy_(dc.key, key);
     dc.gen = gen;
     dc.n = dc.used = 0;
@@ -667,59 +678,7 @@ static void dc_load(const char *key)
     char show[MAX_PATH], real[MAX_PATH];
     if (drive_subst((u32)drive, show, real))
         drive = (real[0] | 0x20) - 'a';
-    struct vol *v = vol_get(drive);
-    /* every entry of the directory: entry() with nothing to match keeps
-     * the long name of each 8.3 entry in scan.lfn */
-    u32 first, count, clus = dir ? dir : v->root_clus;
-    int fixed = !dir && v->fat != 32;
-    scan.lfn_ok = 0;
-    for (u32 guard = 0; guard < 65536; guard++) {
-        if (fixed) {
-            first = v->root_start;
-            count = v->root_secs;
-        } else {
-            if (!clus)
-                break;
-            first = v->data_start + (clus - 2) * v->spc;
-            count = v->spc;
-        }
-        for (u32 s = 0; s < count; s++) {
-            if (!rd(drive, first + s))
-                return;
-            for (u32 i = 0; i < 512; i += 32) {
-                const u8 *e = xb + SEC_AT + i;
-                if (!e[0])
-                    return;
-                if (e[0] == 0xE5 || e[11] == 0x0F) {
-                    if (e[11] == 0x0F && e[0] != 0xE5)
-                        entry(&scan, e);
-                    else
-                        scan.lfn_ok = 0;
-                    continue;
-                }
-                int ok = scan.lfn_ok && scan.lfn_sum == sum83(e) && !(e[11] & 0x08);
-                scan.lfn_ok = 0;
-                if (!ok || dc.n >= sizeof dc.e / sizeof dc.e[0])
-                    continue;
-                u32 len = 0;
-                while (len < 259 && scan.lfn[len] && scan.lfn[len] != 0xFFFF)
-                    len++;
-                int room = (int)(sizeof dc.pool - dc.used);
-                int k = WideCharToMultiByte(CP_ACP, 0, scan.lfn, (int)len, dc.pool + dc.used, room - 1, NULL, NULL);
-                if (k <= 0)
-                    continue;
-                dc.pool[dc.used + (u32)k] = 0;
-                name83(e, dc.e[dc.n].s);
-                nls_name_from_dos(dc.e[dc.n].s);
-                dc.e[dc.n].at = (u16)dc.used;
-                dc.used += (u32)k + 1;
-                dc.n++;
-            }
-        }
-        if (fixed)
-            break;
-        clus = next_clus(drive, v, clus);
-    }
+    dir_scan(drive, vol_get(drive), dir, dc_entry, &scan);
 }
 
 /* fd has the 8.3 name from DOS: put the long one in cFileName. A file

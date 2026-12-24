@@ -197,55 +197,40 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     u8 page = prot_known(prot);
     if (!page || !(type & (MEM_COMMIT | MEM_RESERVE)) ||
         (type & ~(MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN | MEM_WRITE_WATCH | MEM_SHARED_)) ||
-        ((type & MEM_WRITE_WATCH) && !(type & MEM_RESERVE))) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
-    if (!size) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+        ((type & MEM_WRITE_WATCH) && !(type & MEM_RESERVE)))
+        return fail_null(ERROR_INVALID_PARAMETER);
+    if (!size)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     u32 a = (u32)addr & ~0xFFFu;
     int shared = (type & MEM_SHARED_) && (!addr || a >= SHARED_ARENA);
     if (a) {
         struct region *g = region_of(a);
-        if (map_holds(a, g ? g->base : 0) == 1) {
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return NULL;
-        }
+        if (map_holds(a, g ? g->base : 0) == 1)
+            return fail_null(ERROR_NOT_ENOUGH_MEMORY);
         if (g) {                        /* inside a reservation */
             if (type & MEM_RESERVE) {       /* the addresses are taken */
-                SETERR(ERROR_NOT_ENOUGH_MEMORY);
-                return NULL;
+                return fail_null(ERROR_NOT_ENOUGH_MEMORY);
             }
-            if (size > g->base + g->size - (u32)addr) {
-                SETERR(ERROR_INVALID_ADDRESS);
-                return NULL;
-            }
+            if (size > g->base + g->size - (u32)addr)
+                return fail_null(ERROR_INVALID_ADDRESS);
             commit_prot(g, a, ((u32)addr - a + size + 0xFFF) >> 12, page);
-            if (!k32_commit(a, (u32)addr - a + size, 1)) {
-                SETERR(ERROR_NOT_ENOUGH_MEMORY);
-                return NULL;
-            }
+            if (!k32_commit(a, (u32)addr - a + size, 1))
+                return fail_null(ERROR_NOT_ENOUGH_MEMORY);
             return addr;
         }
         if (!shared)
             a = (u32)addr & ~0xFFFFu;   /* private reservations are 64 KiB aligned */
     }
-    if (size > ~0u - ((u32)addr - a) - 0xFFF) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (size > ~0u - ((u32)addr - a) - 0xFFF)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     struct region *g = NULL;
     for (u32 i = 0; i < rg_top && !g; i++)
         if (!regions[i].size)
             g = &regions[i];
     if (!g && tab_grow(&rg_tab, rg_top + 1))
         g = &regions[rg_top++];
-    if (!g) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (!g)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     u32 len = ((u32)addr - a + size + 0xFFF) & ~0xFFFu;
     /* a reservation alone takes address space; its pages get memory as
      * they are committed (they can be touched before that, as before, but
@@ -257,10 +242,8 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
         b = a ? va_block(a, len, type, &h) : (u32)shared_alloc_as(len, &h, !(type & MEM_COMMIT));
     else
         b = va_aligned(a, len, type, &h);
-    if (!b) {
-        SETERR(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (!b)
+        return fail_null(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
     g->base = b;
     g->size = len;
     g->handle = h;
@@ -284,15 +267,11 @@ EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
             SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (!g) {
-        SETERR(ERROR_INVALID_ADDRESS);
-        return FALSE;
-    }
+    if (!g)
+        return fail(ERROR_INVALID_ADDRESS);
     u32 a = (u32)addr & ~0xFFFu;
-    if ((type != MEM_RELEASE || size) && (type != MEM_DECOMMIT || (!size && a != g->base))) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if ((type != MEM_RELEASE || size) && (type != MEM_DECOMMIT || (!size && a != g->base)))
+        return fail(ERROR_INVALID_PARAMETER);
     if (type == MEM_RELEASE) {
         if (a != g->base)
             return FALSE;               /* and no error is set, there too */
@@ -316,16 +295,12 @@ EXPORT BOOL WINAPI VirtualProtect(LPVOID addr, SIZE_T n, DWORD prot, PDWORD old)
     u8 page = prot_known(prot);
     MEMORY_BASIC_INFORMATION mi;
     DWORD was = 0;
-    if (!page || !n || left < n) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!page || !n || left < n)
+        return fail(ERROR_INVALID_PARAMETER);
     left = (left >> 12) + ((left & 0xFFF) != 0);
     for (u32 at = a, k = left, run; k; k -= run, at += run << 12) {
-        if (!VirtualQuery((LPCVOID)at, &mi, sizeof mi) || mi.State != MEM_COMMIT) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
+        if (!VirtualQuery((LPCVOID)at, &mi, sizeof mi) || mi.State != MEM_COMMIT)
+            return fail(ERROR_INVALID_PARAMETER);
         if (!was)
             was = mi.Protect;
         run = mi.RegionSize >> 12;
@@ -408,8 +383,7 @@ static struct proc *proc_running(HANDLE h, DWORD err)
     struct proc *p = h == GetCurrentProcess() ? cur : h_get(h, H_PROC) ? proc_of(h) : NULL;
     if (p && p->state == P_RUN && p->as_live)
         return p;
-    SETERR(err);
-    return NULL;
+    return fail_null(err);
 }
 
 /* the image of p at address a: 1 and its base and size */
@@ -613,10 +587,8 @@ static struct arena *arena_of(const struct heap *hp, const struct blk *b)
 static struct heap *heap_of(HANDLE h)
 {
     struct heap *hp = (struct heap *)h;
-    if (!hp || hp->magic != HEAP_MAGIC) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
+    if (!hp || hp->magic != HEAP_MAGIC)
+        return fail_null(ERROR_INVALID_HANDLE);
     return hp;
 }
 
@@ -625,10 +597,8 @@ EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
     (void)init; (void)max;
     /* a private heap starts on a 64 KiB boundary, as in Windows */
     u32 h, a = (flags & HEAP_SHARED_) ? heap_mem(flags, 0x1000, &h, 0) : va_aligned(0, 0x1000, MEM_COMMIT, &h);
-    if (!a) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (!a)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     struct heap *hp = (struct heap *)a;
     hp->magic = HEAP_MAGIC;
     hp->flags = flags;
@@ -644,10 +614,8 @@ EXPORT BOOL WINAPI HeapDestroy(HANDLE h)
     struct heap *hp = heap_of(h);
     if (!hp)
         return FALSE;
-    if (hp == (struct heap *)proc_heap || (hp->flags & HEAP_SHARED_)) {
-        SETERR(ERROR_INVALID_HANDLE);   /* the process's own heap and the system's stay */
-        return FALSE;
-    }
+    if (hp == (struct heap *)proc_heap || (hp->flags & HEAP_SHARED_))
+        return fail(ERROR_INVALID_HANDLE);   /* the process's own heap and the system's stay */
     hp->magic = 0;
     for (u32 i = 0; i < hp->narenas; i++)
         dpmi_free(hp->arenas[i]->handle);
@@ -797,10 +765,8 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
     struct heap *hcp = heap_of(h);
     if (!hcp)
         return NULL;
-    if (n >= BLK_FREE - 20) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (n >= BLK_FREE - 20)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     hc_check(hcp, (u32)__builtin_return_address(0));
     void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask);
     u8 *r = heap_alloc(hcp, flags, n + 20, n);
@@ -819,10 +785,8 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
     if (!hp)
         return NULL;
 #endif
-    if (n > BLK_FREE - 16 - HEAP_PAD) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (n > BLK_FREE - 16 - HEAP_PAD)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     u32 need = (n + HEAP_PAD + 15) & ~15u;
     u32 steps = 0;
     int fit = fit_of(need);
@@ -889,8 +853,7 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
         GlobalMemoryStatus(&ms);
         dbg("HeapAlloc(%x) failed: %u KiB free\n", n, ms.dwAvailPhys >> 10);
     }
-    SETERR(ERROR_NOT_ENOUGH_MEMORY);
-    return NULL;
+    return fail_null(ERROR_NOT_ENOUGH_MEMORY);
 }
 
 
@@ -931,10 +894,8 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
     if (!heap_of(h))
         return FALSE;
     struct blk *b = blk_of(p);
-    if (!heap_block(h, b)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!heap_block(h, b))
+        return fail(ERROR_INVALID_PARAMETER);
 #ifdef K32_HEAPCHECK
     hc_check(heap_of(h), (u32)__builtin_return_address(0));
     {
@@ -998,10 +959,8 @@ EXPORT SIZE_T WINAPI HeapSize(HANDLE h, DWORD flags, LPCVOID p)
 EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
 {
     struct blk *b = blk_of(p);
-    if (!b || !heap_of(h) || !heap_block(h, b)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
+    if (!b || !heap_of(h) || !heap_block(h, b))
+        return fail_null(ERROR_INVALID_PARAMETER);
     u32 old = b->used;
 #ifdef K32_HEAPCHECK
     hc_check(heap_of(h), (u32)__builtin_return_address(0));
@@ -1021,10 +980,8 @@ EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
         heap_used(b, n);
         return p;
     }
-    if (flags & HEAP_REALLOC_IN_PLACE_ONLY) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
+    if (flags & HEAP_REALLOC_IN_PLACE_ONLY)
+        return fail_null(ERROR_NOT_ENOUGH_MEMORY);
     void *q = HeapAlloc(h, flags, n);
     if (!q)
         return NULL;
@@ -1175,11 +1132,10 @@ EXPORT BOOL WINAPI VirtualUnlock(LPVOID p, SIZE_T n) { return p != NULL; }
 EXPORT HLOCAL WINAPI LocalHandle(LPCVOID p) { return (HLOCAL)p; }
 EXPORT UINT WINAPI LocalFlags(HLOCAL h)
 {
-    if (!h || HeapSize(GetProcessHeap(), 0, h) == (SIZE_T)-1) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return LMEM_INVALID_HANDLE;
-    }
-    return 0;
+    if (h && HeapSize(GetProcessHeap(), 0, h) != (SIZE_T)-1)
+        return 0;
+    SETERR(ERROR_INVALID_HANDLE);
+    return LMEM_INVALID_HANDLE;
 }
 EXPORT SIZE_T WINAPI LocalCompact(UINT n) { (void)n; return HeapCompact(GetProcessHeap(), 0); }
 EXPORT SIZE_T WINAPI LocalShrink(HLOCAL h, UINT n) { (void)h; (void)n; return 0x10000; }

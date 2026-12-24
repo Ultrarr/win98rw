@@ -8,7 +8,7 @@ static IMAGE_RESOURCE_DIRECTORY *res_root(HMODULE h, u32 *base)
     struct module *m = h ? mod_by_base((u32)h) : exe_mod;
     if (!m)
         return NULL;
-    IMAGE_NT_HEADERS *nt = (void *)(m->base + ((IMAGE_DOS_HEADER *)m->base)->e_lfanew);
+    IMAGE_NT_HEADERS *nt = nt_of(m->base);
     IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE];
     if (!dd->VirtualAddress || !dd->Size)
         return NULL;
@@ -16,7 +16,6 @@ static IMAGE_RESOURCE_DIRECTORY *res_root(HMODULE h, u32 *base)
     return (void *)(m->base + dd->VirtualAddress);
 }
 
-static int upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
 /* a name is an id (< 0x10000), "#123" or a string compared without case */
 static int is_id(const WCHAR *w, const char *a, u32 *id)
@@ -78,10 +77,8 @@ static HRSRC find(HMODULE h, const WCHAR *wt, const char *at, const WCHAR *wn, c
     IMAGE_RESOURCE_DIRECTORY *root = res_root(h, &base);
     IMAGE_RESOURCE_DIRECTORY *d = root ? subdir(root, find_entry(root, root, wt, at)) : NULL;
     d = d ? subdir(root, find_entry(root, d, wn, an)) : NULL;
-    if (!d) {
-        SETERR(root ? ERROR_RESOURCE_NAME_NOT_FOUND : ERROR_RESOURCE_DATA_NOT_FOUND);
-        return NULL;
-    }
+    if (!d)
+        return fail_null(root ? ERROR_RESOURCE_NAME_NOT_FOUND : ERROR_RESOURCE_DATA_NOT_FOUND);
     /* the language asked for, for "neutral" (FindResource) the user's
      * language (GetUserDefaultLangID, nls.c); else one of the same primary
      * language, neutral, US English, any English, the first one */
@@ -99,10 +96,8 @@ static HRSRC find(HMODULE h, const WCHAR *wt, const char *at, const WCHAR *wn, c
     }
     if (!pick && n)
         pick = &e[0];
-    if (!pick || pick->DataIsDirectory) {
-        SETERR(ERROR_RESOURCE_LANG_NOT_FOUND);
-        return NULL;
-    }
+    if (!pick || pick->DataIsDirectory)
+        return fail_null(ERROR_RESOURCE_LANG_NOT_FOUND);
     return (HRSRC)((u8 *)root + pick->OffsetToData);
 }
 

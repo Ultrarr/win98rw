@@ -18,6 +18,20 @@ static u32 d9(u32 ax, u32 bx, u32 cx, u32 dx, u32 si, void *di, u32 *ax_out, u32
     return cf;
 }
 
+/* d9 for the answer in AX (a count): 0 if it failed */
+static u32 d9_count(u32 ax, u32 bx, u32 cx, u32 dx, void *di)
+{
+    u32 n;
+    return d9(ax, bx, cx, dx, 0, di, &n, NULL, NULL) ? 0 : n;
+}
+
+/* d9 for n bytes at p put into the VM: how many it took */
+static u32 d9_put(u32 ax, u32 vm, const void *p, u32 n)
+{
+    u32 took;
+    return d9(ax, vm, n, 0, (u32)p, NULL, NULL, NULL, &took) ? 0 : took;
+}
+
 /* The GUI takes the display (on) or gives it up. fb/size: its frame
  * buffer, mapped to a scratch page while a DOS VM has the screen. */
 EXPORT BOOL WINAPI W98RW_DisplayOwner(BOOL on, void *fb, DWORD size)
@@ -64,19 +78,13 @@ EXPORT DWORD WINAPI W98RW_DisplayEvents(LPDWORD vm, LPDWORD focus)
  * character/attribute pairs. Bytes stored, 0 if there is no such VM. */
 EXPORT DWORD WINAPI W98RW_DosVmScreen(DWORD vm, LPVOID buf, DWORD size)
 {
-    u32 ax;
-    if (d9(0xD906, vm, size, 0, 0, buf, &ax, NULL, NULL))
-        return 0;
-    return ax;
+    return d9_count(0xD906, vm, size, 0, buf);
 }
 
 /* Keys (set 1 scan codes, make and break) for a DOS VM; how many it took. */
 EXPORT DWORD WINAPI W98RW_DosVmKeys(DWORD vm, const BYTE *codes, DWORD n)
 {
-    u32 cx;
-    if (d9(0xD907, vm, n, 0, (u32)codes, NULL, NULL, NULL, &cx))
-        return 0;
-    return cx;
+    return d9_put(0xD907, vm, codes, n);
 }
 
 /* The mouse over a DOS window: the pointer at x, y in the window's client
@@ -95,20 +103,14 @@ EXPORT BOOL WINAPI W98RW_DosVmMouse(DWORD vm, int x, int y, DWORD buttons, DWORD
  * header when nothing changed. Bytes stored, 0 if not in such a mode. */
 EXPORT DWORD WINAPI W98RW_DosVmGraphics(DWORD vm, LPVOID buf, DWORD size, BOOL only_changed)
 {
-    u32 ax;
-    if (d9(0xD90E, vm, size, only_changed ? 1 : 0, 0, buf, &ax, NULL, NULL))
-        return 0;
-    return ax;
+    return d9_count(0xD90E, vm, size, only_changed ? 1 : 0, buf);
 }
 
 /* Characters (OEM code page) into a DOS VM's keyboard buffer, as typed;
  * how many it took (the BIOS buffer holds 15). */
 EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
 {
-    u32 cx;
-    if (d9(0xD90C, vm, n, 0, (u32)text, NULL, NULL, NULL, &cx))
-        return 0;
-    return cx;
+    return d9_put(0xD90C, vm, text, n);
 }
 
 /* A DOS VM whose program ended soon after it got no VCPI (screen header
@@ -128,10 +130,7 @@ EXPORT BOOL WINAPI W98RW_DosVmVcpi(DWORD vm, BOOL end)
  * folder, each ended by a zero. Bytes stored, 0 if it asks for nothing. */
 EXPORT DWORD WINAPI W98RW_DosVmWinRequest(DWORD vm, LPVOID buf, DWORD size)
 {
-    u32 ax;
-    if (d9(0xD910, vm, size, 0, 0, buf, &ax, NULL, NULL))
-        return 0;
-    return ax;
+    return d9_count(0xD910, vm, size, 0, buf);
 }
 
 /* The titles a DOS VM's programs set (INT 2Fh AX=168Eh, as in a Windows
@@ -140,10 +139,7 @@ EXPORT DWORD WINAPI W98RW_DosVmWinRequest(DWORD vm, LPVOID buf, DWORD size)
  * Bytes stored, 0 if there is no such VM or buf is too small. */
 EXPORT DWORD WINAPI W98RW_DosVmTitles(DWORD vm, LPVOID buf, DWORD size)
 {
-    u32 ax;
-    if (d9(0xD914, vm, size, 0, 0, buf, &ax, NULL, NULL))
-        return 0;
-    return ax;
+    return d9_count(0xD914, vm, size, 0, buf);
 }
 
 /* The DOS programs' clipboard (INT 2Fh AX=17xxh, kernel/vmclip.c,
@@ -277,9 +273,7 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
     __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
                      : "=a"(cf) : "a"(0x0301), "b"(0), "c"(0), "D"(r)
                      : "memory", "cc", "edx", "esi");
-    if (cf || (r->flags & 1) || !(r->eax & 0xFFFF)) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
+    if (cf || (r->flags & 1) || !(r->eax & 0xFFFF))
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
     return r->eax & 0xFFFF;
 }

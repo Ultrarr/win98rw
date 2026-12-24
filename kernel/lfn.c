@@ -24,11 +24,9 @@
 #include "bootinfo.h"
 #include "vmmint.h"
 #include "kfs.h"
+#include "kfsint.h"
 #include "ifs.h"
 #include "ios.h"
-
-#define LIN(seg, off) (((u32)(u16)(seg) << 4) + (u16)(off))
-static uptr V(u32 a) { LAUNDER(a); return a; }
 
 #define E_BADFN 1
 #define E_NOTSUP 0x7100
@@ -542,7 +540,7 @@ static int ok(struct regs *r)
 static int fail(struct regs *r, u32 e)
 {
     if (e == E_FULL || e == E_DIRFULL || e == 0x70)
-        e = E_ACC;                  /* no room: as DOS's own calls say it (kfs.c, ret_cf) */
+        e = E_ACC;                  /* no room: as DOS's own calls say it (kfsdos.c, ret_cf) */
     r->eflags |= EFL_CF;
     SET16(r->eax, e);
     return 1;

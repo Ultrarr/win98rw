@@ -27,20 +27,23 @@ int k32_atom_int(LPCSTR s, ATOM *a)
     if (IS_INTRESOURCE(s)) {
         /* integer atoms are 1 to BFFFh: C000h up are string atoms */
         *a = (ATOM)((UINT_PTR)s < 0xC000 ? (UINT_PTR)s : 0);
-        if ((UINT_PTR)s >= 0xC000)
-            SETERR(ERROR_INVALID_PARAMETER);
-        return 1;
+        return (UINT_PTR)s < 0xC000 || !fail(ERROR_INVALID_PARAMETER);
     }
     if (s[0] != '#')
         return 0;
-    u32 v = 0;
-    for (const char *p = s + 1; *p; p++) {
-        if (*p < '0' || *p > '9')
-            return 0;
-        v = v * 10 + (u32)(*p - '0');
-    }
+    u32 v;
+    if (*dec_read(s + 1, &v))
+        return 0;
     *a = (ATOM)(v < 0xC000 ? v : 0);
     return 1;
+}
+
+/* an integer atom's name, "#123", in buf */
+static const char *int_name(ATOM a, char buf[8])
+{
+    buf[0] = '#';
+    dec_text(buf + 1, a);
+    return buf;
 }
 
 static int atom_find(LPCSTR s)
@@ -57,10 +60,8 @@ EXPORT ATOM WINAPI GlobalFindAtomA(LPCSTR s)
     if (k32_atom_int(s, &a))
         return a;
     int i = atom_find(s);
-    if (i < 0) {
-        SETERR(ERROR_FILE_NOT_FOUND);
-        return 0;
-    }
+    if (i < 0)
+        return fail(ERROR_FILE_NOT_FOUND);
     return (ATOM)(0xC000 + i);
 }
 
@@ -69,10 +70,8 @@ EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)
     ATOM a;
     if (k32_atom_int(s, &a))
         return a;
-    if (!s[0] || lstrlenA(s) > ATOM_MAX) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!s[0] || lstrlenA(s) > ATOM_MAX)
+        return fail(ERROR_INVALID_PARAMETER);
     int i = atom_find(s);
     if (i >= 0) {
         gatoms[i].refs++;
@@ -85,8 +84,7 @@ EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)
             gatoms[i].refs = 1;
             return (ATOM)(0xC000 + i);
         }
-    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-    return 0;
+    return fail(ERROR_NOT_ENOUGH_MEMORY);
 }
 
 EXPORT ATOM WINAPI GlobalDeleteAtom(ATOM a)
@@ -109,18 +107,11 @@ EXPORT UINT WINAPI GlobalGetAtomNameA(ATOM a, LPSTR buf, int n)
     if (a < 0xC000) {
         if (!a)
             return 0;
-        u32 v = a;
-        int k = 7;
-        tmp[k] = 0;
-        do tmp[--k] = (char)('0' + v % 10); while ((v /= 10) && k > 1);
-        tmp[--k] = '#';
-        s = tmp + k;
+        s = int_name(a, tmp);
     } else {
         u32 i = (u32)a - 0xC000;
-        if (i >= GATOMS || !gatoms[i].refs) {
-            SetLastError(ERROR_INVALID_HANDLE);
-            return 0;
-        }
+        if (i >= GATOMS || !gatoms[i].refs)
+            return fail(ERROR_INVALID_HANDLE);
         s = gatoms[i].name;
     }
     lstrcpynA(buf, s, n);
@@ -161,10 +152,8 @@ EXPORT ATOM WINAPI FindAtomA(LPCSTR s)
     if (k32_atom_int(s, &a))
         return a;
     int i = latom_find(s);
-    if (i < 0) {
-        SETERR(ERROR_FILE_NOT_FOUND);
-        return 0;
-    }
+    if (i < 0)
+        return fail(ERROR_FILE_NOT_FOUND);
     return (ATOM)(0xC000 + i);
 }
 
@@ -173,10 +162,8 @@ EXPORT ATOM WINAPI AddAtomA(LPCSTR s)
     ATOM a;
     if (k32_atom_int(s, &a))
         return a;
-    if (!s || !s[0] || lstrlenA(s) > ATOM_MAX) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!s || !s[0] || lstrlenA(s) > ATOM_MAX)
+        return fail(ERROR_INVALID_PARAMETER);
     int i = latom_find(s);
     if (i >= 0) {
         latoms[i].refs++;
@@ -190,8 +177,7 @@ EXPORT ATOM WINAPI AddAtomA(LPCSTR s)
             latoms[i].refs = 1;
             return (ATOM)(0xC000 + i);
         }
-    SETERR(ERROR_NOT_ENOUGH_MEMORY);
-    return 0;
+    return fail(ERROR_NOT_ENOUGH_MEMORY);
 }
 
 EXPORT ATOM WINAPI DeleteAtom(ATOM a)
@@ -211,27 +197,16 @@ EXPORT UINT WINAPI GetAtomNameA(ATOM a, LPSTR buf, int n)
 {
     char tmp[8];
     const char *s;
-    if (!buf || n <= 0) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!buf || n <= 0)
+        return fail(ERROR_INVALID_PARAMETER);
     if (a < 0xC000) {
-        if (!a) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return 0;
-        }
-        u32 v = a;
-        int k = 7;
-        tmp[k] = 0;
-        do tmp[--k] = (char)('0' + v % 10); while ((v /= 10) && k > 1);
-        tmp[--k] = '#';
-        s = tmp + k;
+        if (!a)
+            return fail(ERROR_INVALID_PARAMETER);
+        s = int_name(a, tmp);
     } else {
         int i = latom_index(a);
-        if (i < 0) {
-            SETERR(ERROR_INVALID_HANDLE);
-            return 0;
-        }
+        if (i < 0)
+            return fail(ERROR_INVALID_HANDLE);
         s = latoms[i].name;
     }
     lstrcpynA(buf, s, n);

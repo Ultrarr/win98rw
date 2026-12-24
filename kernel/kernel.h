@@ -761,7 +761,7 @@ void kio_forget(u32 dev, u64 lba, u32 n);   /* written: a slot's copy is old */
 void kio_drop_all(void);
 void kio_timer(void);
 void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
-int kio_wait_write(struct regs *r, int spin);      /* kfs.c: a commit waits for the write-back's request */
+int kio_wait_write(struct regs *r, int spin);      /* kfsw32.c: a commit waits for the write-back's request */
 int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */
 int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads);  /* another VM runs */

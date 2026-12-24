@@ -7131,6 +7131,23 @@ divide each batch's ticks by its operation count and take the median
 of seven batches per boot. Require `DONE` and compare the two `CHECK`
 pixels per operation. All eight runs agreed on the samples.
 
+### Memory functions of MSVCRT
+
+24 December 2026. `memcpy`, `memset`, `memmove`, `memcmp` and `strlen` of
+MSVCRT went a byte at a time; they are now the ones of the other system DLLs
+([`w32/lib/memfn.h`](../w32/lib/memfn.h)), a dword at a time. A program calls each one through
+MSVCRT.DLL and takes the shortest of eight calls, QEMU `-cpu pentium,mmx=on
+-icount shift=5`; microseconds at 32 ns per instruction, not a real CPU's:
+
+| Bytes | memcpy | memset | memcmp, equal | strlen | memmove, overlapping |
+|---|---|---|---|---|---|
+| 16 | 1.2 → 0.9 | 1.1 → 1.1 | 4.3 → 2.4 | 2.0 → 1.7 | 2.9 → 1.7 |
+| 256 | 8.8 → 2.8 | 8.8 → 3.0 | 58 → 4.3 | 25 → 15 | 34 → 11 |
+| 4,096 | 132 → 34 | 132 → 34 | 918 → 35 | 394 → 230 | 525 → 165 |
+| 65,536 | 2,098 → 525 | 2,098 → 525 | 14,681 → 527 | 6,292 → 3,671 | 8,390 → 2,622 |
+
+Only `memset` of 8 bytes is slower, by six instructions.
+
 ## Games
 
 How fast games run against Windows 98 and plain FreeDOS, measured by

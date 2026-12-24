@@ -1,0 +1,930 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Win32 files: the vendor API 420h-42Fh KERNEL32 calls. */
+#include "kernel.h"
+#include "kfs.h"
+#include "kfsint.h"
+#include "ifs.h"
+#include "../common/vendor/files.h"
+
+/* ----------------------------------------------------- Win32: vendor API */
+
+/* KERNEL32's way in (dpmi.c), EAX = 420h..42Fh; EAX = 0 or a DOS error.
+ *  420h  -> EBX drives the kernel serves (bit 0 = A:)
+ *  421h  ESI path, EBX mode (DOS open mode), ECX action (as INT 21h
+ *        AX=6C00h DX), EDX attributes -> EBX handle, ECX 1 opened,
+ *        2 created, 3 truncated
+ *  422h  EBX handle: close
+ *  423h  EBX handle, ESI buffer, ECX bytes: read -> ECX bytes read
+ *  424h  the same, write; ECX = 0 cuts or extends the file at the position
+ *        -> ECX committed bytes even on error. For nonempty writes
+ *        EDX is the total size hint, cleared if the cache drained.
+ *  425h  EBX handle, ECX distance, EDX origin (0 start, 1 here, 2 end)
+ *        -> ECX the new position
+ *  426h  EBX handle, ESI -> struct kinfo; EDX = the open mode (a file on
+ *        a drive of our own, else EDX stays)
+ *  427h  EBX handle, ECX date << 16 | time: the time stamp
+ *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
+ *        time), 1 set attributes ECX, 2 delete, 3 make directory,
+ *        4 remove directory, 5 is it a directory, 6 ECX bytes (at most
+ *        64 KiB) from EDX on into the disk cache; with EDI, ECX is at
+ *        most 4096: they are copied there, and what is cached is 4 KiB
+ *        -> ECX bytes, EDX 1 if some were not in the cache (no handle
+ *        is made; not on an FSD's drive)
+ *  429h  ESI old path, EDI new path: rename or move
+ *  42Ah  ESI path with wildcards, ECX attributes, EDI -> struct kfind:
+ *        the first match
+ *  42Bh  EDI -> struct kfind: the next
+ *  42Ch  EBX drive -> EBX sectors per cluster, ECX bytes per sector,
+ *        EDX free clusters, ESI clusters
+ *  42Dh  EBX handle or 0: written to the disk (everything with 0);
+ *        ECX = 0 (the kernel keeps its place there when the caller waits)
+ *  42Eh  EBX drive, ESI -> 11 bytes: the label -> ECX serial number,
+ *        EDX FAT type (12, 16, 32; 0: an FSD's volume) and in its high
+ *        word the file system's flags, ESI the longest name and in its
+ *        high word the longest path
+ *  42Fh  EBX handle: one more reference to it (DuplicateHandle; the
+ *        position is shared, as with INT 21h AH=45h)
+ * Paths are full ("X:\..."), in the DOS code page. KFS_DOS (100h) for a
+ * path that names a DOS device (421h, 428h): DOS's to answer. A drive the
+ * kernel does not serve (any longer: a DOS program locked it) is E_DRIVE;
+ * the caller then asks DOS. */
+#define KFS_DOS 0x100
+#define MAX_KH 256
+static struct kh { u8 used, mode; u16 node; u32 pos; u16 gen; } kh[MAX_KH];   /* used: references; gen: of this open */
+struct kinfo { u32 attr, size, datetime, drive, serial, index; };
+struct kfind {
+    u32 magic, drive, dir, idx;
+    u8 pat[11], attr;
+    u8 fattr, gen, pad[2];          /* gen: of the volume (another disk in the drive: the search ends) */
+    u32 size, datetime, cdatetime, adate;
+    u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks (our drives only) */
+    char lname[260];                /* the long name (DOS code page), "" if none */
+};
+#define KFIND_MAGIC 0x444E4946
+
+/* FindFirst (full: the pattern, attr: kf starts again) or FindNext (kf:
+ * the search so far): 0 found (e, pos, *vp), E_NOMORE at the end, else an
+ * error. Its own probe (KIO_TRY): kf's place moves on only once the
+ * directory was read (a new search's fields are written again anyway). */
+static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **vp, struct dirent *e,
+                     struct dpos *pos)
+{
+    if (full) {
+        struct target t;
+        int k = resolve(full, &t, 1);
+        if (k)
+            return k == E_NAME ? E_FNF : k;
+        kf->magic = KFIND_MAGIC;
+        kf->drive = t.v->drive;
+        kf->gen = t.v->gen;
+        kf->dir = attr == A_VOL ? 0 : t.dir;
+        kf->idx = 0;
+        if (t.name)
+            memcpy(kf->pat, t.name, 11);
+        else
+            memset(kf->pat, '?', 11);
+        kf->attr = attr;
+    }
+    struct vol *v = kfs_vol(kf->drive);
+    if (kf->magic != KFIND_MAGIC || !v || v->none || kf->gen != v->gen)
+        return E_NOMORE;
+    u32 idx = kf->idx;
+    int k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, e, pos);
+    if (kio_point())
+        return E_GEN;               /* a miss: nothing changed */
+    kf->idx = idx;
+    *vp = v;
+    return k ? E_NOMORE : 0;
+}
+#define KFIND_IFS 0x444E4649        /* "IFND": dir is the ifs search handle */
+
+#define SHORT_MS 4                  /* our choice: too short a wait for the disk to hand the CPU over */
+
+/* 42Dh. A caller that may wait (kio.c) lets the write-back work in the
+ * background while others run, and its call is made again whenever a
+ * request ended, with the state of bc_commit_step in ECX. 1: r is someone
+ * else now. Else *k is the result: an error if anything failed on
+ * one of the disks devices since the first call, whoever's it was. */
+static int commit(struct regs *r, u32 state, u32 devices, int *k)
+{
+    u32 failed = 0, t0 = vtd_ms();
+    if (!state) {
+        failed = sync_all() & devices;
+        if (kio_ctx.kind == KIO_THREAD && !failed && !(devices & (devices - 1)))
+            state = bc_commit_begin((u32)__builtin_ctz(devices));
+    }
+    int step = BC_OLD_WAY;
+    while (state && (step = bc_commit_step(&state)) == BC_WAIT) {
+        r->ecx = state;
+        int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
+        if (w == KIO_SWITCHED)
+            return 1;
+        if (w == KIO_GO) {
+            step = BC_OLD_WAY;
+            break;
+        }
+    }
+    if (step == BC_OLD_WAY)
+        step = (failed | bc_flush_errors(-1)) & devices ? BC_FAILED : BC_DONE;
+    r->ecx = 0;
+    *k = step == BC_DONE ? 0 : E_GEN;
+    return 0;
+}
+
+/* 424h, before anything of a write of n bytes is done: a caller that may
+ * wait waits until the cache has room for it below the mark of
+ * write_paced, and some more so that a program that reads and writes in
+ * turn does not move the heads for every part, while the write-back works in the background and others
+ * run. The call is made again then, as after its other waits, with EDI = ROOM_WAIT, the number of this
+ * open (another file may have the handle by now) and the rounds so far.
+ * 1: r is someone else now. After ROOM_TRIES (others keep the cache full)
+ * or without a background write-back write_paced writes, as ever. */
+#define ROOM_WAIT 0x80000000u
+#define ROOM_TRIES 32               /* our choice */
+#define ROOM_MORE 1024              /* our choice: 512 KiB */
+#define ROOM_GEN(h) ((u32)((h)->gen & 0x7FFF) << 16)
+#define ROOM_RAN 0x8000u            /* someone else ran while this call waited */
+#define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0x7FFF : 0)
+static int room_wait(struct regs *r, const struct kh *h, u32 n)
+{
+    u32 need = n / 512 + 8;
+    if (!bc_over(need) || kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_past(n / 512) ||
+        vols[nodes[h->node].vol].dev >= ATA_MAX)
+        return 0;
+    u32 mark = bc_mark(), t0 = vtd_ms();
+    u32 ran = r->edi & ROOM_RAN;
+    mark -= mark / 8 < ROOM_MORE ? mark / 8 : ROOM_MORE;
+    while (bc_dirty_count() && bc_dirty_count() + need > mark && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
+        if (!bc_pump())
+            break;
+        r->edi = (r->edi + 1) | ROOM_RAN;   /* for the call made again after a switch */
+        int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
+        if (w == KIO_SWITCHED)
+            return 1;
+        r->edi = (r->edi & ~ROOM_RAN) | ran;
+        if (w == KIO_GO)
+            break;
+    }
+    return 0;
+}
+
+static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
+
+static int ustr(u32 p, char *buf, u32 size)
+{
+    for (u32 i = 0; i < size; i++) {
+        if (!((p + i) & 0xFFF) || !i)
+            if (!ucheck(p + i, 1, 0))
+                return 0;
+        if (!(buf[i] = *(const char *)(p + i)))
+            return 1;
+    }
+    return 0;
+}
+
+/* a long name from KERNEL32 (struct lname at p), NULL if p is 0;
+ * *bad when it cannot be read or is not a name */
+static const struct lname *ulname(u32 base, u32 p, int *bad)
+{
+    static struct lname ln;
+    *bad = 0;
+    if (!p)
+        return NULL;
+    if (!ucheck(base + p, sizeof ln, 0)) {
+        *bad = 1;
+        return NULL;
+    }
+    memcpy(&ln, (const void *)(uptr)(base + p), sizeof ln);
+    if (!ln.n || ln.n > 255) {
+        *bad = 1;
+        return NULL;
+    }
+    for (u32 i = 0; i < ln.n; i++)
+        if (ln.c[i] < 0x20 || ln.c[i] == '\\' || ln.c[i] == '/' || ln.c[i] == ':' || ln.c[i] == '*' ||
+            ln.c[i] == '?' || ln.c[i] == '"' || ln.c[i] == '<' || ln.c[i] == '>' || ln.c[i] == '|') {
+            *bad = 1;
+            return NULL;
+        }
+    return &ln;
+}
+
+/* the last reference to h went */
+static void kh_gone(struct kh *h)
+{
+    share_count(&nodes[h->node], h->mode, -1);
+    node_put(&nodes[h->node]);
+}
+
+static struct kh *handle(u32 h)
+{
+    if (!h || h > MAX_KH || !kh[h - 1].used)
+        return NULL;
+    return &kh[h - 1];
+}
+
+/* the node behind handle h of the client (vendor API 421h), with a
+ * reference for the caller; NULL if h is not one */
+void *kfs_handle_node(u32 h)
+{
+    struct kh *k = handle(h);
+    if (!k)
+        return NULL;
+    nodes[k->node].refs++;
+    return &nodes[k->node];
+}
+
+static void ifs_kfind(struct kfind *kf, const struct ifs_found *f)
+{
+    kf->fattr = (u8)f->attr;
+    kf->size = f->size;
+    kf->datetime = f->datetime;
+    kf->cdatetime = f->cdatetime;
+    kf->adate = f->adate;
+    memcpy(kf->name, f->name83, 11);
+    memcpy(kf->lname, f->lname, sizeof kf->lname);
+    kf->lname[sizeof kf->lname - 1] = 0;
+}
+
+static int ifs_full(const char *a) { return a[0] >= 'A' && a[0] <= 'Z' && a[1] == ':' && ifs_drive(a[0] - 'A'); }
+
+/* the vendor API on an FSD's drives and handles: 1 if done */
+static int ifs_vendor(struct regs *r, u32 base)
+{
+    char a[260], b[260];            /* long names here (the kernel's own drives take 8.3 paths) */
+    u32 h = r->ebx;
+    int k = 0;
+    int byh = h >= IFS_HANDLE0 && h < IFS_HANDLE0 + 0x1000;
+    switch (r->eax) {
+    case W98RW_FS_OPEN: case W98RW_FS_PATH: case W98RW_FS_FIND_FIRST:
+        if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
+            return 0;
+        break;
+    case W98RW_FS_RENAME:
+        if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
+            return 0;
+        if (!ustr(base + r->edi, b, sizeof b)) {
+            r->eax = E_PNF;
+            return 1;
+        }
+        break;
+    case W98RW_FS_FIND_NEXT: {
+        u32 p = base + r->edi;
+        if (!ucheck(p, sizeof(struct kfind), 1) || ((struct kfind *)p)->magic != KFIND_IFS)
+            return 0;
+        break;
+    }
+    case W98RW_FS_SPACE: case W98RW_FS_VOLUME:
+        if (r->ebx >= 26 || kfs_vol(r->ebx) || !ifs_drive(r->ebx))
+            return 0;
+        break;
+    case W98RW_FS_COMMIT:
+        if (!byh) {
+            if (!r->ebx)
+                ifs_flush();
+            return 0;
+        }
+        break;
+    case W98RW_FS_CLOSE: case W98RW_FS_READ: case W98RW_FS_WRITE: case W98RW_FS_SEEK:
+    case W98RW_FS_INFO: case W98RW_FS_SET_TIME: case W98RW_FS_ADDREF:
+        if (!byh)
+            return 0;
+        break;
+    default:
+        return 0;
+    }
+    switch (r->eax) {
+    case W98RW_FS_OPEN:
+        if (path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        k = ifs_open(a, r->ebx, r->ecx, r->edx & 0xFF, 1, &h, &r->ecx);
+        if (!k) {
+            ifs_owner(h, IFS_W32);
+            r->ebx = h;
+        }
+        break;
+    case W98RW_FS_CLOSE: k = ifs_close(h); break;
+    case W98RW_FS_READ: case W98RW_FS_WRITE: {
+        u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
+        int wr = r->eax == W98RW_FS_WRITE;
+        if (wr)
+            r->ecx = 0;
+        if (!pos) {
+            k = E_HANDLE;
+            break;
+        }
+        if (!ucheck(p, n, !wr)) {
+            k = W98RW_E_BUFFER;
+            break;
+        }
+        if (!wr)
+            KIO_GATE(r, ifs_probe_rw(h, *pos, n), return 1);
+        k = ifs_rw(h, *pos, (void *)p, n, wr, &done);
+        *pos += done;
+        r->ecx = done;
+        break;
+    }
+    case W98RW_FS_SEEK: {
+        u32 *pos = ifs_pos(h), size = 0;
+        if (!pos) {
+            k = E_HANDLE;
+            break;
+        }
+        if (r->edx > 2) {
+            k = 1;
+            break;
+        }
+        if (r->edx == 2)
+            ifs_size(h, &size);
+        s32 d = (s32)r->ecx;
+        u32 from = r->edx == 0 ? 0 : r->edx == 1 ? *pos : size;
+        if (d < 0 && (u32)-d > from) {
+            k = 0x83;
+            break;
+        }
+        *pos = from + (u32)d;
+        r->ecx = *pos;
+        break;
+    }
+    case W98RW_FS_INFO: {
+        u32 p = base + r->esi;
+        struct ifs_stat st;
+        if (!ucheck(p, sizeof(struct kinfo), 1)) {
+            k = E_ACC;
+            break;
+        }
+        if ((k = ifs_stat(h, &st)) != 0)
+            break;
+        struct kinfo *ki = (struct kinfo *)p;
+        ki->attr = st.attr;
+        ki->size = st.size;
+        ki->datetime = st.datetime;
+        ki->drive = st.drive;
+        ki->serial = st.serial;
+        ki->index = st.index;
+        break;
+    }
+    case W98RW_FS_SET_TIME: k = ifs_set_time(h, r->ecx); break;
+    case W98RW_FS_PATH:
+        if (r->ebx <= 1 && path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        switch (r->ebx) {
+        case 0: {
+            u32 at, sz, dt;
+            if (!(k = ifs_getattr(a, &at, &sz, &dt))) {
+                r->ecx = at;
+                r->edx = sz;
+                r->edi = dt;
+            }
+            break;
+        }
+        case 1: k = ifs_setattr(a, r->ecx); break;
+        case 2: k = ifs_delete(a, 1); break;
+        case 3: k = ifs_dir(a, 0, 1); break;
+        case 4: k = ifs_dir(a, 1, 1); break;
+        case 5: k = ifs_dir(a, 2, 1); if (k == E_FNF) k = E_PNF; break;
+        case 6: {
+            u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
+            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+                k = E_ACC;
+                break;
+            }
+            KIO_TRY(r, (miss = bc_misses, k = ifs_peek(a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return 1);
+            r->ecx = done;
+            r->edx = 2 | (bc_misses != miss);   /* 2: a CD */
+            break;
+        }
+        default: k = 1;
+        }
+        break;
+    case W98RW_FS_RENAME: k = ifs_rename(a, b, 1); break;
+    case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
+        u32 p = base + r->edi;
+        if (!ucheck(p, sizeof(struct kfind), 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct kfind *kf = (struct kfind *)p;
+        struct ifs_found f;
+        if (r->eax == W98RW_FS_FIND_FIRST) {
+            memset(kf, 0, sizeof *kf);
+            kf->magic = KFIND_IFS;
+            kf->drive = (u32)(a[0] - 'A');
+            k = ifs_find_first(a, r->ecx & 0xFF, &kf->dir, &f);
+            if (k) {
+                kf->dir = 0;
+                if (k == E_NOMORE)
+                    k = E_FNF;
+            } else
+                ifs_owner(kf->dir, IFS_W32);
+        } else if (!kf->dir)
+            k = E_NOMORE;
+        else if ((k = ifs_find_next(kf->dir, &f)) != 0) {
+            ifs_close(kf->dir);
+            kf->dir = 0;
+            k = E_NOMORE;
+        }
+        if (!k)
+            ifs_kfind(kf, &f);
+        break;
+    }
+    case W98RW_FS_SPACE: {
+        u32 spc, bps, total, fr;
+        if (!(k = ifs_space(r->ebx, &spc, &bps, &total, &fr))) {
+            r->ebx = spc;
+            r->ecx = bps;
+            r->edx = fr;
+            r->esi = total;
+        }
+        break;
+    }
+    case W98RW_FS_COMMIT: k = ifs_commit(h); break;
+    case W98RW_FS_VOLUME: {
+        u32 p = base + r->esi, serial;
+        if (!ucheck(p, 11, 1)) {
+            k = E_ACC;
+            break;
+        }
+        if (!(k = ifs_label(r->ebx, (u8 *)p, &serial))) {
+            u32 flags = 0x4006, len = 260u << 16 | 255;
+            ifs_volinfo(r->ebx, &flags, &len);
+            r->ecx = serial;
+            r->edx = flags << 16 | kfs_fsd_type(r->ebx);    /* type 0: not FAT */
+            r->esi = len;
+        }
+        break;
+    }
+    case W98RW_FS_ADDREF: k = ifs_ref(h); break;
+    }
+    r->eax = (u32)k;
+    return 1;
+}
+
+#ifdef KFS_WAIT_TRACE
+/* H02, QEMU only. Group consecutive Win32 calls to the same kernel
+ * handle. Count work while in the kernel, not time between calls.
+ * Use E9 directly: adding traffic to W98RW.LOG would change the test. */
+extern u32 bc_forced;
+static struct {
+    u32 op, handle, calls, bytes, ms, peak, pos, hit, miss, forced, direct;
+    u32 paced, pace_ms, drained, may_wait;
+} wt;
+
+static void wait_report(void)
+{
+    if (!wt.calls)
+        return;
+    char line[320];
+    snprintf(line, sizeof line,
+             "KFSWAIT %s h=%u calls=%u bytes=%u ms=%u max_ms=%u max_pos=%u hits=%u misses=%u "
+             "forced=%u direct=%u paced=%u pace_ms=%u drained=%u capacity=%u may_wait=%u\n",
+             wt.op == W98RW_FS_WRITE ? "write" : wt.op == W98RW_FS_READ ? "read" : "commit",
+             wt.handle, wt.calls, wt.bytes, wt.ms, wt.peak, wt.pos, wt.hit, wt.miss,
+             wt.forced, wt.direct, wt.paced, wt.pace_ms, wt.drained, bc_capacity(), wt.may_wait);
+    for (const char *s = line; *s; s++)
+        outb(0xE9, (u8)*s);
+    memset(&wt, 0, sizeof wt);
+}
+#endif
+
+/* KERNEL32 resolves existing long names to aliases. For a new long
+ * name it supplies a short basis plus a separate lname. A literal
+ * component longer than 8.3 here therefore missed lookup. DOS would
+ * truncate it, possibly opening or deleting a different file. Keep
+ * that behaviour for DOS callers and for search masks only. */
+static int vendor_path(u32 p, char *buf, u32 size, int find)
+{
+    if (!ustr(p, buf, size))
+        return E_PNF;
+    const char *s = buf;
+    if (s[0] && s[1] == ':')
+        s += 2;
+    while (*s) {
+        const char *start = s, *dot = NULL;
+        int wild = 0;
+        while (*s && *s != '\\' && *s != '/') {
+            if (*s == '.' && !dot)
+                dot = s;
+            if (*s == '*' || *s == '?')
+                wild = 1;
+            s++;
+        }
+        if (!(find && wild && !*s) && ((dot ? dot : s) - start > 8 || (dot && s - dot > 4)))
+            return *s ? E_PNF : E_FNF;
+        if (*s)
+            s++;
+    }
+    return 0;
+}
+
+#ifdef KFS_WAIT_TRACE
+static void vendor_io(struct regs *r);
+
+void kfs_vendor_call(struct regs *r)
+{
+    u32 op = r->eax, id = r->ebx;
+    struct kh *h = handle(id);
+    if ((op != W98RW_FS_READ && op != W98RW_FS_WRITE && op != W98RW_FS_COMMIT) || !h) {
+        if (op == W98RW_FS_CLOSE && id == wt.handle)
+            wait_report();
+        vendor_io(r);
+        return;
+    }
+    if (op != wt.op || id != wt.handle)
+        wait_report();
+    wt.op = op;
+    wt.handle = id;
+    wt.may_wait += kio_ctx.kind == KIO_THREAD;
+    u32 pos = h->pos, hit = bc_hits, miss = bc_misses, forced = bc_forced, direct = bc_direct;
+    u32 t = vtd_ms();
+    vendor_io(r);
+    u32 dt = vtd_ms() - t;
+    /* KIO_TRY can return with another thread's registers. The kernel
+     * handle only advances on a completed transfer. */
+    wt.bytes += h->pos - pos;
+    wt.hit += bc_hits - hit;
+    wt.miss += bc_misses - miss;
+    wt.forced += bc_forced - forced;
+    wt.direct += bc_direct - direct;
+    wt.ms += dt;
+    if (!wt.calls || dt > wt.peak) {
+        wt.peak = dt;
+        wt.pos = pos;
+    }
+    wt.calls++;
+    if (op == W98RW_FS_COMMIT)
+        wait_report();
+}
+
+static void vendor_io(struct regs *r)
+#else
+void kfs_vendor_call(struct regs *r)
+#endif
+{
+    u32 base = dpmi_sel_base((u16)r->ds);
+    char a[128], b[128];
+    struct kh *h;
+    int k = 0;
+    if (ifs_vendor(r, base))
+        return;
+    switch (r->eax) {
+    case W98RW_FS_DRIVES: {
+        u32 m = ifs_drive_mask(), rm = ifs_removable_mask();
+        for (u32 d = 0; d < 26; d++) {
+            struct vol *v = kfs_on ? kfs_vol(d) : NULL;
+            u32 on = subst_drive(d);
+            if (v) {
+                m |= 1u << d;
+                rm |= (u32)v->rm << d;
+            } else if (on != d) {
+                m |= (m >> on & 1) << d;
+                rm |= (rm >> on & 1) << d;
+            }
+        }
+        r->ebx = m;
+        r->ecx = rm;                /* the medium can be changed */
+        break;
+    }
+    case W98RW_FS_OPEN: {
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
+            break;
+        if (path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        u32 i = 0;
+        while (i < MAX_KH && kh[i].used)
+            i++;
+        if (i == MAX_KH) {
+            k = E_MANY;
+            break;
+        }
+        struct fnode *f;
+        u32 taken = 0;
+        int bad;
+        const struct lname *ln = ulname(base, r->edi, &bad);
+        if (bad || (ln && (r->ecx & 0xF0) != 0x10)) {
+            k = E_NAME;
+            break;
+        }
+        KIO_TRY(r, k = op_open(a, (r->ebx & 0xFFFF) | OPEN_SHARED | OPEN_W32, r->ecx, (u8)r->edx, ln, &f, &taken), return);
+        if (k)
+            break;
+        share_count(f, r->ebx, 1);
+        kh[i].used = 1;
+        kh[i].mode = (u8)r->ebx;
+        kh[i].node = (u16)(f - nodes);
+        kh[i].pos = 0;
+        kh[i].gen++;
+        r->ebx = i + 1;
+        r->ecx = taken;
+        break;
+    }
+    case W98RW_FS_CLOSE:
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        if (!--h->used)
+            kh_gone(h);
+        break;
+    case W98RW_FS_READ: case W98RW_FS_WRITE: {
+        u32 n = r->ecx, p = base + r->esi, done = 0;
+        int wr = r->eax == W98RW_FS_WRITE;
+        if (wr)
+            r->ecx = 0;             /* rejected before node_write */
+        if (!(h = handle(r->ebx)) || (wr && (r->edi & ROOM_WAIT) && (r->edi & 0x7FFF0000) != ROOM_GEN(h))) {
+            k = E_HANDLE;
+            break;
+        }
+        if ((wr && !(h->mode & 3)) || (!wr && (h->mode & 3) == 1)) {
+            k = E_ACC;
+            break;
+        }
+        r->ecx = n;                 /* should the call be made again */
+        if (wr && kio_ctx.kind == KIO_THREAD && !(r->edi & ROOM_WAIT))
+            r->edi = ROOM_WAIT | ROOM_GEN(h);   /* then for this open only */
+        if (mm_user_wait(r, p, n))
+            return;
+        if (wr)
+            r->ecx = 0;
+        if (!ucheck(p, n, !wr)) {
+            k = W98RW_E_BUFFER;     /* never a kernel fault */
+            break;
+        }
+        struct fnode *f = &nodes[h->node];
+        bc_hint(r->edx > n ? r->edx / 512 : 0);    /* this call is part of a bigger one */
+        if (!wr)
+            KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
+        else if (n) {
+            r->ecx = n;
+            if (kio_ctx.kind == KIO_THREAD && vols[f->vol].dev < ATA_MAX && !write_cached(f, h->pos, n))
+                KIO_GATE(r, write_ahead(f, h->pos, n), { bc_hint(0); return; });
+            bc_others(n >= 8192 && kio_ctx.kind == KIO_THREAD && dpmi_peer_computes());
+            if (room_wait(r, h, n)) {
+                bc_others(0);
+                bc_hint(0);
+                return;
+            }
+            r->ecx = 0;
+            /* the clock only for a write that may go past the cache */
+            u32 past = bc_direct, t0 = bc_past(n / 512) ? vtd_ms() : 0;
+            k = node_write(f, h->pos, (const u8 *)p, n, &done);
+            bc_others(0);
+#ifdef KFS_WAIT_TRACE
+            u32 dirty = bc_dirty_count(), t = vtd_ms();
+#endif
+            /* 0: a write that waited for the disk with the others stopped,
+             * KERNEL32 lets them run; 1: they ran while it waited */
+            if (write_paced(done) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
+                r->edx = 0;
+            else if (ROOM_ROUNDS(r->edi))
+                r->edx = (r->edi & ROOM_RAN) != 0;
+#ifdef KFS_WAIT_TRACE
+            if (dirty > bc_mark()) {
+                wt.paced++;
+                wt.pace_ms += vtd_ms() - t;
+                wt.drained += dirty - bc_dirty_count();
+            }
+#endif
+        } else
+            k = node_truncate(f, h->pos);
+        bc_hint(0);
+        h->pos += done;
+        r->ecx = done;
+        break;
+    }
+    case W98RW_FS_SEEK: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        s32 d = (s32)r->ecx;
+        u32 from = r->edx == 0 ? 0 : r->edx == 1 ? h->pos : nodes[h->node].size;
+        if (r->edx > 2) {
+            k = 1;
+            break;
+        }
+        if (d < 0 && (u32)-d > from) {
+            k = 0x83;               /* ERROR_NEGATIVE_SEEK */
+            break;
+        }
+        h->pos = from + (u32)d;
+        r->ecx = h->pos;
+        break;
+    }
+    case W98RW_FS_INFO: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        u32 p = base + r->esi;
+        if (!ucheck(p, sizeof(struct kinfo), 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct fnode *f = &nodes[h->node];
+        struct kinfo *ki = (struct kinfo *)p;
+        ki->attr = f->attr;
+        ki->size = f->size;
+        ki->datetime = (u32)f->date << 16 | f->time;
+        ki->drive = vols[f->vol].drive;
+        ki->serial = vols[f->vol].serial;
+        ki->index = f->pos.sec << 4 | f->pos.off / 32;
+        r->edx = h->mode;
+        break;
+    }
+    case W98RW_FS_SET_TIME: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        struct fnode *f = &nodes[h->node];
+        if ((k = node_hold(f)) != 0)
+            break;
+        f->date = (u16)(r->ecx >> 16);
+        f->time = (u16)r->ecx;
+        f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
+        break;
+    }
+    case W98RW_FS_PATH: {
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
+            break;
+        if ((r->ebx <= 1 || r->ebx == 6) && path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        switch (r->ebx) {
+        case 0: {
+            struct dirent e;
+            KIO_TRY(r, k = op_getattr(a, &e), return);
+            if (!k) {
+                r->ecx = e.attr;
+                r->edx = e.size;
+                r->edi = (u32)e.date << 16 | e.time;
+            }
+            break;
+        }
+        case 1: k = op_setattr(a, (u8)r->ecx); break;
+        case 2: KIO_TRY(r, k = op_delete(a), return); break;
+        case 3: {
+            int bad;
+            const struct lname *ln = ulname(base, r->edi, &bad);
+            k = bad ? E_NAME : op_mkdir(a, 1, ln);
+            break;
+        }
+        case 4: k = op_mkdir(a, 0, NULL); break;
+        case 5: KIO_TRY(r, k = op_isdir(a), return); break;
+        case 6: {
+            u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
+            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+                k = E_ACC;
+                break;
+            }
+            KIO_TRY(r, (miss = bc_misses, k = op_peek(a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return);
+            r->ecx = done;
+            r->edx = bc_misses != miss;
+            break;
+        }
+        default: k = 1;
+        }
+        break;
+    }
+    case W98RW_FS_RENAME:
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0 ||
+            (k = vendor_path(base + r->edi, b, sizeof b, 0)) != 0)
+            break;
+        {
+            int bad;
+            const struct lname *ln = ulname(base, r->edx, &bad);
+            k = bad ? E_NAME : op_rename(a, b, ln, 1);
+        }
+        break;
+    case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
+        u32 p = base + r->edi;
+        if (!ucheck(p, sizeof(struct kfind), 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct kfind *kf = (struct kfind *)p;
+        if (r->eax == W98RW_FS_FIND_FIRST && (k = vendor_path(base + r->esi, a, sizeof a, 1)) != 0)
+            break;
+        struct dirent e;
+        struct dpos pos;
+        struct vol *v = NULL;
+        KIO_TRY(r, k = find_step(r->eax == W98RW_FS_FIND_FIRST ? a : NULL, (u8)r->ecx, kf, &v, &e, &pos), return);
+        if (k)
+            break;
+        struct fnode *f = node_find((u32)(v - vols), &pos);
+        if (f) {
+            e.size = f->size;
+            e.date = f->date;
+            e.time = f->time;
+        }
+        kf->fattr = e.attr;
+        kf->size = e.size;
+        kf->datetime = (u32)e.date << 16 | e.time;
+        kf->cdatetime = (u32)e.cdate << 16 | e.ctime;
+        kf->adate = e.adate;
+        memcpy(kf->name, e.name, 11);
+        static struct lname ln;
+        u32 n = fat_long_name(v, &pos, &e, &ln) ? 0 : ln.n;
+        kf->lossy = 0;
+        for (u32 i = 0; i < n; i++) {
+            u8 c = ln.c[i] < 0x80 ? (u8)ln.c[i] : ifs_uni_to_oem(ln.c[i]);
+            kf->lossy |= !c;
+            kf->lname[i] = (char)(c ? c : '_');
+        }
+        kf->lname[n] = 0;
+        break;
+    }
+    case W98RW_FS_SPACE: {
+        struct vol *v = kfs_vol(r->ebx);
+        if (!v || v->none) {
+            k = v ? kfs_none_err(v) : E_DRIVE;
+            break;
+        }
+        u32 spc, total, fr;
+        KIO_TRY(r, op_space(v, &spc, &total, &fr), return);
+        r->ebx = spc;
+        r->ecx = 512;
+        r->edx = fr;
+        r->esi = total;
+        break;
+    }
+    case W98RW_FS_COMMIT: {
+        /* Keep the global flush but report only errors on this disk.
+         * Handle zero requests a commit of all disks. */
+        u32 devices = ~0u, dead = 0, state = 0;
+        if (kio_ctx.kind == KIO_THREAD && (r->ecx & BC_COMMIT)) {
+            state = r->ecx;         /* made again: the handle may be closed by now */
+            devices = 1u << BC_COMMIT_DEV(state);
+        } else if (r->ebx) {
+            if (!(h = handle(r->ebx))) {
+                k = E_HANDLE;
+                break;
+            }
+            devices = 1u << vols[nodes[h->node].vol].dev;
+            dead = vols[nodes[h->node].vol].dead;
+        }
+        if (commit(r, state, devices, &k))
+            return;
+        if (dead)
+            k = E_GEN;
+        break;
+    }
+    case W98RW_FS_VOLUME: {
+        struct vol *v = kfs_vol(r->ebx);
+        u32 p = base + r->esi;
+        if (!v || v->none) {
+            k = v ? kfs_none_err(v) : E_DRIVE;
+            break;
+        }
+        if (!ucheck(p, 11, 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct dirent e;
+        struct dpos pos;
+        u32 idx = 0;
+        static const u8 any[12] = "???????????";
+        if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
+            memcpy((void *)p, e.name, 11);
+        else
+            memset((void *)p, ' ', 11);
+        r->ecx = v->serial;
+        r->edx = 0x4006u << 16 | v->type;
+        r->esi = 260u << 16 | 255;
+        break;
+    }
+    case W98RW_FS_ADDREF:
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        if (h->used == 255)
+            k = E_MANY;
+        else
+            h->used++;
+        break;
+    default:
+        k = 1;
+    }
+    r->eax = (u32)k;
+}
+
+/* the DPMI client (KERNEL32) ended: its handles go */
+void kfs_client_gone(void)
+{
+    for (u32 i = 0; i < MAX_KH; i++)
+        if (kh[i].used) {
+            kh[i].used = 0;
+            kh_gone(&kh[i]);
+        }
+    ifs_release(IFS_W32, 0);        /* and its files and searches on FSD drives */
+    if (kfs_on)
+        flush_all();
+}

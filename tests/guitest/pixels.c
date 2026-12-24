@@ -687,10 +687,10 @@ void test_stretch16(HDC screen)
             d[4 * 16 + 7] != 0x8046 || d[4 * 16 + 8] != 0x8048)
             fail(196, "packed DIB read order");
 
-        /* SetDIBitsToDevice still counts from the start of a top-down
-         * scan-line array even for a nonzero source Y. */
-        if (SetDIBitsToDevice(dst, 0, 0, 8, 8, 0, 2, 0, 16, s, info, DIB_RGB_COLORS) != 16 ||
-            d[0] != 0x8020 || d[7 * 16 + 7] != 0x8097)
+        /* SetDIBitsToDevice's source Y counts from the bottom, of a
+         * top-down DIB too. */
+        if (SetDIBitsToDevice(dst, 0, 0, 8, 8, 0, 2, 0, 16, s, info, DIB_RGB_COLORS) != 8 ||
+            d[0] != 0x8060 || d[7 * 16 + 7] != 0x80D7)
             fail(197, "top-down scan-line transfer");
 
         /* Switch just the destination between RGB555 and RGB565.
@@ -1657,4 +1657,94 @@ void test_rows16(HDC screen)
             DeleteObject(own);
         }
     }
+}
+
+/* The rows that SetDIBitsToDevice and SetDIBits take of a DIB and where they
+ * go, measured on Windows 98 SE (docs/cleanroom/dib-rows.md). A letter is a
+ * row of memory, counted from the bits given, a point a row left alone. */
+void test_dib_rows(HDC screen)
+{
+    enum { W = 4, H = 8, HIGH = 12 };
+    static const struct { int down, y, sy, cy, start, lines, n; const char *rows; } dev[] = {
+        { 0, 2, 0, 8, 0, 8, 8, "..hgfedcba.." }, { 1, 2, 0, 8, 0, 8, 8, "..abcdefgh.." },
+        { 0, 2, 5, 2, 0, 8, 2, "..gf........" }, { 1, 2, 5, 2, 0, 8, 2, "..bc........" },   /* a part */
+        { 0, 2, 0, 8, 0, 3, 3, "..cba......." }, { 1, 2, 0, 8, 0, 3, 3, "..fgh......." },   /* the first lines */
+        { 0, 2, 0, 8, 3, 2, 2, ".....ba....." }, { 1, 2, 0, 8, 3, 2, 2, ".....gh....." },   /* a band */
+        { 0, 2, 3, 5, 2, 4, 3, "..dcb......." }, { 1, 2, 3, 5, 2, 4, 3, "..efg......." },   /* a part that begins in a band */
+        { 0, 4, 1, 4, 2, 6, 4, "......dcba.." }, { 1, 4, 1, 4, 2, 6, 4, "......efgh.." },   /* and before one: Y is the whole DIB's */
+        { 0, 2, -2, 5, 0, 8, 5, "..cba......." }, { 1, 2, -2, 5, 0, 8, 5, "..fgh......." },  /* from below */
+        { 0, 2, 6, 5, 0, 8, 2, "..hg........" }, { 1, 2, 6, 5, 0, 8, 2, "..ab........" },   /* over the top */
+        { 0, 2, 5, 2, 0, 3, -2, "............" }, { 1, 2, 5, 2, 0, 3, -2, "............" }, /* no such lines */
+    };
+    static const struct { int down, w, h, start, lines, n; const char *rows; } set[] = {
+        { 0, W, H, 0, 8, 8, "hgfedcba...." }, { 1, W, H, 0, 8, 8, "abcdefgh...." },
+        { 0, W, H, 0, 3, 3, ".....cba...." }, { 1, W, H, 0, 3, 3, ".....abc...." },
+        { 0, W, H, 2, 4, 4, "..dcba......" }, { 1, W, H, 2, 4, 4, "..abcd......" },
+        { 0, W, H, 6, 9, 2, "ba.........." }, { 1, W, H, 6, 9, 2, "ab.........." },
+        { 0, W, HIGH, 0, 3, 3, ".....cba...." }, { 1, W, HIGH, 0, 3, 3, ".....abc...." },
+        { 0, W, H - 1, 0, 8, 0, "............" }, { 1, W, H - 1, 0, 3, 0, "............" },   /* lower than the DIB */
+        { 0, W + 1, H, 0, 8, 0, "............" }, { 1, W - 1, H, 0, 8, 0, "............" },   /* of another width */
+    };
+    static DWORD from[H * 2][W];
+    static BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), W, H, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    char got[HIGH + 1], msg[120];
+    for (int i = 0; i < H * 2 * W; i++)
+        from[i / W][i % W] = (DWORD)(1 + i / W);
+    HDC dc = CreateCompatibleDC(screen);
+    int devs = sizeof dev / sizeof *dev;
+    for (int i = 0; i < devs + (int)(sizeof set / sizeof *set); i++) {
+        BITMAPINFO to = bi;
+        DWORD *px = NULL;
+        int k = i - devs, w = k < 0 ? W : set[k].w, h = k < 0 ? HIGH : set[k].h, n;
+        to.bmiHeader.biWidth = w;
+        to.bmiHeader.biHeight = -h;
+        HBITMAP b = CreateDIBSection(screen, &to, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        if (!b || !px) {
+            fail(297, "a bitmap for a DIB's rows");
+            break;
+        }
+        for (int p = 0; p < w * h; p++) px[p] = 0;      /* Windows 98 leaves old memory there */
+        bi.bmiHeader.biHeight = (k < 0 ? dev[i].down : set[k].down) ? -H : H;
+        if (k < 0) {
+            HGDIOBJ old = SelectObject(dc, b);
+            n = SetDIBitsToDevice(dc, 0, dev[i].y, W, (DWORD)dev[i].cy, 0, dev[i].sy, (UINT)dev[i].start, (UINT)dev[i].lines,
+                                  from, &bi, DIB_RGB_COLORS);
+            GdiFlush();
+            SelectObject(dc, old);
+        } else
+            n = SetDIBits(screen, b, (UINT)set[k].start, (UINT)set[k].lines, from, &bi, DIB_RGB_COLORS);
+        for (int y = 0; y < HIGH; y++)
+            got[y] = y < h && px[y * w] ? (char)('a' - 1 + (px[y * w] & 31)) : '.';
+        got[HIGH] = 0;
+        if (n != (k < 0 ? dev[i].n : set[k].n) || lstrcmpA(got, k < 0 ? dev[i].rows : set[k].rows)) {
+            wsprintfA(msg, "%s, case %d: answer %d, rows %s", k < 0 ? "SetDIBitsToDevice" : "SetDIBits", k < 0 ? i : k, n, got);
+            fail(297, msg);
+        }
+        DeleteObject(b);
+    }
+    /* what is recorded in a metafile is what is drawn */
+    for (int i = 0; i < devs; i++) {
+        BITMAPINFO to = bi;
+        DWORD *px = NULL;
+        to.bmiHeader.biHeight = -HIGH;
+        HBITMAP b = CreateDIBSection(screen, &to, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        for (int p = 0; px && p < W * HIGH; p++) px[p] = 0;
+        HDC rec = CreateMetaFileA(NULL);
+        bi.bmiHeader.biHeight = dev[i].down ? -H : H;
+        SetDIBitsToDevice(rec, 0, dev[i].y, W, (DWORD)dev[i].cy, 0, dev[i].sy, (UINT)dev[i].start, (UINT)dev[i].lines, from, &bi, DIB_RGB_COLORS);
+        HMETAFILE m = CloseMetaFile(rec);
+        HGDIOBJ old = SelectObject(dc, b);
+        PlayMetaFile(dc, m);
+        GdiFlush();
+        SelectObject(dc, old);
+        for (int y = 0; px && y < HIGH; y++)
+            got[y] = px[y * W] ? (char)('a' - 1 + (px[y * W] & 31)) : '.';
+        if (lstrcmpA(got, dev[i].rows)) {
+            wsprintfA(msg, "SetDIBitsToDevice in a metafile, case %d: rows %s", i, got);
+            fail(297, msg);
+        }
+        DeleteMetaFile(m);
+        DeleteObject(b);
+    }
+    DeleteDC(dc);
 }

@@ -1018,7 +1018,7 @@ static int iso_mount(struct ioreq *ir)
     return 0;
 }
 
-/* For MSCDEX's device calls (kfs.c): the mounted disc in drive d (0 = A:) */
+/* For MSCDEX's device calls (mscdex.c): the mounted disc in drive d (0 = A:) */
 static struct ivol *drive_vol(u32 d)
 {
     for (u32 i = 0; i < MAX_VOL; i++)

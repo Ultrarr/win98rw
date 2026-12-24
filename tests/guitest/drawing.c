@@ -413,11 +413,12 @@ void test_gdi_metafiles(void)
     dbi.h.biPlanes = 1;
     dbi.h.biBitCount = 32;
     static DWORD px[8 * 8];
-    HBITMAP small = CreateCompatibleBitmap(m, 8, 4);
-    if (SetDIBits(m, small, 6, 10, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 2 ||
+    HBITMAP small = CreateCompatibleBitmap(m, 8, 4), whole = CreateCompatibleBitmap(m, 8, 8);
+    if (SetDIBits(m, whole, 6, 10, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 2 ||
         GetDIBits(m, small, 0, 8, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 4 ||
         SetDIBitsToDevice(m, 0, 0, 8, 8, 0, 0, 0, 20, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 8)
         fail(148, "SetDIBits / GetDIBits / SetDIBitsToDevice answer with the scan lines done");
+    DeleteObject(whole);
     /* as 16 colours: the VGA ones, and first the size for the bits (Acrobat
      * Reader 3 turns its toolbar pictures like this) */
     for (int i = 0; i < 64; i++)

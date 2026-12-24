@@ -192,8 +192,7 @@ static const char *insert(struct obuf *o, const char *p, int nr, struct fargs *a
             width = -2;
             q++;
         } else
-            for (width = 0; *q >= '0' && *q <= '9'; q++)
-                width = width * 10 + (*q - '0');
+            q = dec_read(q, (u32 *)&width);
         if (*q == '.') {
             q++;
             if (*q == '*') {
@@ -201,8 +200,7 @@ static const char *insert(struct obuf *o, const char *p, int nr, struct fargs *a
                 prec = -2;
                 q++;
             } else
-                for (prec = 0; *q >= '0' && *q <= '9'; q++)
-                    prec = prec * 10 + (*q - '0');
+                q = dec_read(q, (u32 *)&prec);
         }
         for (;; q++) {
             if (*q == 'l' || *q == 'w')
@@ -372,22 +370,16 @@ EXPORT DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lan
     const char *f = NULL;
     DWORD width = flags & FORMAT_MESSAGE_MAX_WIDTH_MASK;
     if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
-        if (!buf) {
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return 0;
-        }
+        if (!buf)
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
         *(char **)buf = NULL;
     }
-    if (!(flags & (FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_FROM_SYSTEM))) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
+    if (!(flags & (FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_FROM_SYSTEM)))
+        return fail(ERROR_INVALID_PARAMETER);
     if (flags & FORMAT_MESSAGE_FROM_STRING) {
         f = src;
-        if (!f) {
-            SETERR(ERROR_INVALID_PARAMETER);
-            return 0;
-        }
+        if (!f)
+            return fail(ERROR_INVALID_PARAMETER);
     } else {
         int wide = 0;
         const void *m = NULL;
@@ -396,27 +388,18 @@ EXPORT DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lan
         if (m && wide) {
             int k = WideCharToMultiByte(CP_ACP, 0, m, -1, NULL, 0, NULL, NULL);
             own = k > 0 ? HeapAlloc(GetProcessHeap(), 0, (u32)k) : NULL;
-            if (!own) {
-                SETERR(ERROR_NOT_ENOUGH_MEMORY);
-                return 0;
-            }
+            if (!own)
+                return fail(ERROR_NOT_ENOUGH_MEMORY);
             WideCharToMultiByte(CP_ACP, 0, m, -1, own, k, NULL, NULL);
             f = own;
         } else if (m) {
             f = m;
         } else if (flags & FORMAT_MESSAGE_FROM_SYSTEM) {
-            u32 k = 6, v = id;
-            char d[12];
-            int nd = 0;
             memcpy(sys, "Error ", 6);
-            do d[nd++] = (char)('0' + v % 10); while ((v /= 10));
-            while (nd)
-                sys[k++] = d[--nd];
-            memcpy(sys + k, "\r\n", 3);
+            strcpy_(sys + 6 + dec_text(sys + 6, id), "\r\n");
             f = sys;
         } else {
-            SETERR((flags & FORMAT_MESSAGE_FROM_HMODULE) ? ERROR_MR_MID_NOT_FOUND : ERROR_INVALID_PARAMETER);
-            return 0;
+            return fail((flags & FORMAT_MESSAGE_FROM_HMODULE) ? ERROR_MR_MID_NOT_FOUND : ERROR_INVALID_PARAMETER);
         }
     }
     struct obuf o = { 0 };
@@ -425,44 +408,28 @@ EXPORT DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lan
     a.array = (flags & FORMAT_MESSAGE_ARGUMENT_ARRAY) ? (const DWORD_PTR *)args : NULL;
     a.list = (flags & FORMAT_MESSAGE_ARGUMENT_ARRAY) ? NULL : args;
     int ok = format(&o, f, width, (flags & FORMAT_MESSAGE_IGNORE_INSERTS) != 0, &a);
-    if (own)
-        HeapFree(GetProcessHeap(), 0, own);
+    release(own);
+    DWORD len = 0, e = 0;
     if (!ok || o.fail) {
-        if (o.b)
-            HeapFree(GetProcessHeap(), 0, o.b);
-        SETERR(o.fail ? ERROR_NOT_ENOUGH_MEMORY : ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    DWORD len = o.n;
-    if (len >= 32767) {             /* the longest message there can be */
-        HeapFree(GetProcessHeap(), 0, o.b);
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    if (!len) {                     /* nothing to give: the buffer stays */
-        if (o.b)
-            HeapFree(GetProcessHeap(), 0, o.b);
-        return 0;
-    }
-    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
-        char *out = LocalAlloc(LMEM_FIXED, len + 1 > n ? len + 1 : n);
-        if (!out) {
-            HeapFree(GetProcessHeap(), 0, o.b);
-            SETERR(ERROR_NOT_ENOUGH_MEMORY);
-            return 0;
+        e = o.fail ? ERROR_NOT_ENOUGH_MEMORY : ERROR_INVALID_PARAMETER;
+    } else if (o.n >= 32767) {      /* the longest message there can be */
+        e = ERROR_INVALID_PARAMETER;
+    } else if (o.n) {               /* nothing to give: the buffer stays */
+        len = o.n;
+        if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
+            char *out = LocalAlloc(LMEM_FIXED, len + 1 > n ? len + 1 : n);
+            if (!out)
+                e = ERROR_NOT_ENOUGH_MEMORY;
+            *(char **)buf = out;
+            buf = out;
+        } else if (len + 1 > n || !buf) {
+            e = ERROR_INSUFFICIENT_BUFFER;
         }
-        memcpy(out, o.b, len);
-        out[len] = 0;
-        *(char **)buf = out;
-    } else {
-        if (len + 1 > n || !buf) {
-            HeapFree(GetProcessHeap(), 0, o.b);
-            SETERR(ERROR_INSUFFICIENT_BUFFER);
-            return 0;
+        if (!e) {
+            memcpy(buf, o.b, len);
+            buf[len] = 0;
         }
-        memcpy(buf, o.b, len);
-        buf[len] = 0;
     }
-    HeapFree(GetProcessHeap(), 0, o.b);
-    return len;
+    release(o.b);
+    return e ? (DWORD)fail(e) : len;
 }

@@ -240,6 +240,23 @@ struct td_sl32 {
 };
 #define SL16_CONN 0x10
 
+/* the 16-bit half's thunk data: the same magic and checksum as ours, else
+ * NULL and a note */
+static void *thunk_half(const struct td_common *c, LPSTR table16, LPSTR name16, LPSTR name32, HINSTANCE h32)
+{
+    u16 h = load16(name16, h32);
+    if (h < 32) {
+        note("k32: ThunkConnect32: %s not loaded\n", name16 ? name16 : "?");
+        return NULL;
+    }
+    u32 p = w16_proc(h, table16);
+    struct td_common *c16 = p ? MapSL(p) : NULL;
+    if (c16 && !memcmp(c16->magic, c->magic, 4) && c16->checksum == c->checksum)
+        return c16;
+    note("k32: ThunkConnect32: %s!%s does not match %s\n", name16, table16 ? table16 : "?", name32 ? name32 : "?");
+    return NULL;
+}
+
 static BOOL connect_sl(struct td_sl32 *t, LPSTR table16, LPSTR name16, LPSTR name32, HINSTANCE h32, DWORD reason)
 {
     if (reason == DLL_PROCESS_DETACH) {
@@ -251,19 +268,9 @@ static BOOL connect_sl(struct td_sl32 *t, LPSTR table16, LPSTR name16, LPSTR nam
     }
     if (reason != DLL_PROCESS_ATTACH)
         return TRUE;
-    if (!table16 || !w16())
+    u8 *t16 = table16 && w16() ? thunk_half(&t->c, table16, name16, name32, h32) : NULL;
+    if (!t16)
         return FALSE;
-    u16 h = load16(name16, h32);
-    if (h < 32) {
-        note("k32: ThunkConnect32: %s not loaded\n", name16 ? name16 : "?");
-        return FALSE;
-    }
-    u32 p = w16_proc(h, table16);
-    u8 *t16 = p ? MapSL(p) : 0;
-    if (!t16 || memcmp(t16, t->c.magic, 4) || ((struct td_common *)t16)->checksum != t->c.checksum) {
-        note("k32: ThunkConnect32: %s!%s does not match %s\n", name16, table16, name32 ? name32 : "?");
-        return FALSE;
-    }
     u32 conn = *(u32 *)(t16 + SL16_CONN);
     if (!conn) {
         note("k32: ThunkConnect32: %s did not call ThunkConnect16\n", name16 ? name16 : "?");
@@ -294,19 +301,9 @@ EXPORT BOOL WINAPI ThunkConnect32(void *td, LPSTR table16, LPSTR name16, LPSTR n
         return connect_sl(td, table16, name16, name32, h32, reason);
     if (reason != DLL_PROCESS_ATTACH)
         return TRUE;
-    if (!w16())
+    struct td_ls16 *t16 = w16() ? thunk_half(&t->c, table16, name16, name32, h32) : NULL;
+    if (!t16)
         return FALSE;
-    u16 h = load16(name16, h32);
-    if (h < 32) {
-        note("k32: ThunkConnect32: %s not loaded\n", name16 ? name16 : "?");
-        return FALSE;
-    }
-    u32 p = w16_proc(h, table16);
-    struct td_ls16 *t16 = p ? MapSL(p) : 0;
-    if (!t16 || memcmp(t16->c.magic, t->c.magic, 4) || t16->c.checksum != t->c.checksum) {
-        note("k32: ThunkConnect32: %s!%s does not match %s\n", name16, table16 ? table16 : "?", name32 ? name32 : "?");
-        return FALSE;
-    }
     t->target_table = MapSL(t16->target_table);
     if (!t->target_table)
         return FALSE;
@@ -503,20 +500,16 @@ EXPORT BOOL WINAPI GetThreadSelectorEntry(HANDLE t, DWORD sel, LPLDT_ENTRY e)
 {
     (void)t;
     u32 cf;
-    if (!e) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (!e)
+        return fail(ERROR_INVALID_PARAMETER);
     if (!(sel & ~3u)) {                 /* the null selector: an empty entry */
         memset(e, 0, sizeof *e);
         return TRUE;
     }
     __asm__ volatile("push %%es\n push %%ds\n pop %%es\n int $0x31\n setc %%al\n movzbl %%al, %0\n pop %%es"
                      : "=a"(cf) : "a"(0x000B), "b"(sel), "D"(e) : "memory", "cc");
-    if (cf) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
+    if (cf)
+        return fail(ERROR_INVALID_PARAMETER);
     return TRUE;
 }
 

@@ -13,20 +13,16 @@
 
 static BOOL no(DWORD err)
 {
-    SETERR(err);
-    return FALSE;
+    return fail(err);
 }
 
 /* -------------------------------------------------------- processes */
 
-/* a running process by its id (0 is none) */
-static struct proc *proc_by_pid(DWORD pid)
+/* a running process by its id (0 is none), or NULL with the error set */
+static struct proc *proc_id(DWORD pid)
 {
-    for (u32 i = 0; i < proc_tab.cap; i++)
-        if (pid && procs[i].state == P_RUN && procs[i].pid == pid)
-            return &procs[i];
-    SETERR(ERROR_INVALID_PARAMETER);
-    return NULL;
+    struct proc *p = pid ? proc_by_pid(pid) : NULL;
+    return p ? p : fail_null(ERROR_INVALID_PARAMETER);
 }
 
 #define PF_CONSOLE 0x20             /* the program is a console one */
@@ -36,7 +32,7 @@ static struct proc *proc_by_pid(DWORD pid)
 
 EXPORT DWORD WINAPI GetProcessFlags(DWORD pid)
 {
-    struct proc *p = proc_by_pid(pid);
+    struct proc *p = proc_id(pid);
     if (!p)
         return (DWORD)-1;
     return PF_WIN32 | (p->service ? PF_SERVICE : 0) | (AreFileApisANSI() ? 0 : PF_FILES_OEM) |
@@ -47,7 +43,7 @@ EXPORT DWORD WINAPI GetProcessFlags(DWORD pid)
  * and lives on through a logoff. Recorded, the list is USER32's. */
 EXPORT DWORD WINAPI RegisterServiceProcess(DWORD pid, DWORD type)
 {
-    struct proc *p = pid ? proc_by_pid(pid) : cur;
+    struct proc *p = pid ? proc_id(pid) : cur;
     if (type > 1)
         return (DWORD)no(ERROR_INVALID_PARAMETER);
     if (p)
