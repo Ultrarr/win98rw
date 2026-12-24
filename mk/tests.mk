@@ -110,7 +110,9 @@ $(B)/dllprobe/dllprba.res.o: tools/dllprobe/dllprba.rc
 	$(WINDRES) -o $@ $<
 $(eval $(call dll,DLLPRBA.DLL,tools/dllprobe/dllprba.c $(B)/dllprobe/dllprba.res.o,-Wl$(comma)--kill-at))
 $(eval $(call dll,DLLPRBB.DLL,tools/dllprobe/dllprba.c $(B)/dllprobe/dllprbc.a,-Wl$(comma)--kill-at -DUSER))
-$(eval $(call probe,DLLPRBS,dllprobe/dllprobe,-e _start@4 -DSTATIC,version ddraw,$(B)/dllprobe/dllprbc.a))
+# KERNEL32 before VERSION: its import library has VerLanguageName too, and the
+# log of Windows 98 (dllref.h) is of a program that takes it from there
+$(eval $(call probe,DLLPRBS,dllprobe/dllprobe,-e _start@4 -DSTATIC,kernel32 version ddraw,$(B)/dllprobe/dllprbc.a))
 $(eval $(call probe,DLLPROB,dllprobe/dllprobe,-e _start@4))
 
 # H13: what a property sheet or wizard tells its pages and where it puts
