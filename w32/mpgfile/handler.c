@@ -1,23 +1,20 @@
 /* MPGFILE.DLL's COM side: the AVIFile file handler for MPEG-1 (IAVIFile
  * with IPersistFile, IAVIStream for the video and the sound, IGetFrame on
- * the video stream), its class factory and its registration: the class
+ * the video stream) and its registration: the class
  * under HKCR\CLSID and the extensions under HKCR\AVIFile\Extensions,
  * where AVIFIL32 looks for the handler of a file that is not RIFF AVI.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mpg.h"
+#include "../lib/com.h"
+#include "../lib/guidstr.h"
+#include <stddef.h>
 
 /* {D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}: our class */
 static const GUID CLSID_MPGFile = { 0xd23571a7, 0xc75b, 0x409a, { 0xbd, 0xfe, 0xaf, 0x85, 0xa5, 0xc0, 0xee, 0x9a } };
-static const GUID IID_IUnknown_ = { 0x00000000, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
-static const GUID IID_IClassFactory_ = { 0x00000001, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID IID_IPersistFile_ = { 0x0000010b, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID IID_IAVIFile_ = { 0x00020020, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID IID_IAVIStream_ = { 0x00020021, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID IID_IGetFrame_ = { 0x00020023, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
-
-static HINSTANCE module;
-static LONG objects;
-static int same(REFIID a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
 
 /* ------------------------------------------------------------ objects */
 
@@ -43,8 +40,8 @@ struct stream {
     u8 *rgb;                            /* a 24-bit frame */
 };
 
-#define H_OF_P(p) ((struct handler *)((u8 *)(p) - (u32)(&((struct handler *)0)->pvt)))
-#define S_OF_G(p) ((struct stream *)((u8 *)(p) - (u32)(&((struct stream *)0)->gvt)))
+#define H_OF_P(p) OBJ(struct handler, pvt, p)
+#define S_OF_G(p) OBJ(struct stream, gvt, p)
 
 void mfile_close(struct mfile *f)
 {
@@ -64,39 +61,27 @@ static u32 frame_bytes(const struct video *v) { return (((u32)v->w * 3 + 3) & ~3
 
 /* ------------------------------------------------------------ IAVIStream */
 
+static ULONG WINAPI f_release(IAVIFile *i);
+static void s_end(struct stream *s)
+{
+    if (s->video)
+        s->h->vs = NULL;
+    else
+        s->h->as = NULL;
+    mem_free(s->out);
+    mem_free(s->rgb);
+    f_release((IAVIFile *)s->h);
+}
+COM_COUNT(s, IAVIStream, struct stream)
+
 static HRESULT WINAPI s_qi(IAVIStream *i, REFIID id, void **out)
 {
+    static const struct com_if ifs[] = {
+        { &IID_IGetFrame_, offsetof(struct stream, gvt) },      /* the video's only */
+        { &IID_IAVIStream_, 0 }, { NULL, 0 },
+    };
     struct stream *s = (struct stream *)i;
-    if (!out)
-        return E_POINTER;
-    if (same(id, &IID_IUnknown_) || same(id, &IID_IAVIStream_))
-        *out = s;
-    else if (s->video && same(id, &IID_IGetFrame_))
-        *out = &s->gvt;
-    else
-        return *out = NULL, E_NOINTERFACE;
-    InterlockedIncrement(&s->ref);
-    return S_OK;
-}
-
-static ULONG WINAPI s_addref(IAVIStream *i) { return (ULONG)InterlockedIncrement(&((struct stream *)i)->ref); }
-
-static ULONG WINAPI f_release(IAVIFile *i);
-static ULONG WINAPI s_release(IAVIStream *i)
-{
-    struct stream *s = (struct stream *)i;
-    LONG r = InterlockedDecrement(&s->ref);
-    if (!r) {
-        if (s->video)
-            s->h->vs = NULL;
-        else
-            s->h->as = NULL;
-        mem_free(s->out);
-        mem_free(s->rgb);
-        f_release((IAVIFile *)s->h);
-        mem_free(s);
-    }
-    return (ULONG)r;
+    return com_query(s, &s->ref, ifs + !s->video, id, out);
 }
 
 static HRESULT WINAPI s_create(IAVIStream *i, LPARAM a, LPARAM b) { return AVIERR_UNSUPPORTED; }
@@ -275,9 +260,7 @@ static IAVIStreamVtbl stream_vt = {
 
 /* ------------------------------------------------------------ IGetFrame */
 
-static HRESULT WINAPI g_qi(IGetFrame *i, REFIID id, void **out) { return s_qi((IAVIStream *)S_OF_G(i), id, out); }
-static ULONG WINAPI g_addref(IGetFrame *i) { return s_addref((IAVIStream *)S_OF_G(i)); }
-static ULONG WINAPI g_release(IGetFrame *i) { return s_release((IAVIStream *)S_OF_G(i)); }
+COM_FACE(g, IGetFrame, s, struct stream, gvt)
 
 static HRESULT WINAPI g_setformat(IGetFrame *i, LPBITMAPINFOHEADER want, LPVOID bits, int x, int y, int dx, int dy)
 {
@@ -342,34 +325,11 @@ static IGetFrameVtbl getframe_vt = { g_qi, g_addref, g_release, g_getframe, g_be
 
 /* ------------------------------------------------------------ IAVIFile */
 
-static HRESULT WINAPI f_qi(IAVIFile *i, REFIID id, void **out)
-{
-    struct handler *h = (struct handler *)i;
-    if (!out)
-        return E_POINTER;
-    if (same(id, &IID_IUnknown_) || same(id, &IID_IAVIFile_))
-        *out = h;
-    else if (same(id, &IID_IPersistFile_))
-        *out = &h->pvt;
-    else
-        return *out = NULL, E_NOINTERFACE;
-    InterlockedIncrement(&h->ref);
-    return S_OK;
-}
-
-static ULONG WINAPI f_addref(IAVIFile *i) { return (ULONG)InterlockedIncrement(&((struct handler *)i)->ref); }
-
-static ULONG WINAPI f_release(IAVIFile *i)
-{
-    struct handler *h = (struct handler *)i;
-    LONG r = InterlockedDecrement(&h->ref);
-    if (!r) {
-        mfile_close(h->f);
-        mem_free(h);
-        InterlockedDecrement(&objects);
-    }
-    return (ULONG)r;
-}
+static const struct com_if f_ifs[] = {
+    { &IID_IAVIFile_, 0 }, { &IID_IPersistFile_, offsetof(struct handler, pvt) }, { NULL, 0 },
+};
+static void f_end(struct handler *h) { mfile_close(h->f); }
+COM_OBJECT(f, IAVIFile, struct handler)
 
 static HRESULT WINAPI f_info(IAVIFile *i, AVIFILEINFOW *fi, LONG size)
 {
@@ -427,8 +387,7 @@ static HRESULT WINAPI f_getstream(IAVIFile *i, PAVISTREAM *out, DWORD type, LONG
     }
     struct stream **slot = video ? &h->vs : &h->as;
     if (*slot) {
-        s_addref((IAVIStream *)*slot);
-        *out = (PAVISTREAM)*slot;
+        *out = com_ref(*slot);
         return AVIERR_OK;
     }
     struct stream *s = mem_alloc(sizeof *s);
@@ -440,6 +399,7 @@ static HRESULT WINAPI f_getstream(IAVIFile *i, PAVISTREAM *out, DWORD type, LONG
     s->h = h;
     s->video = video;
     f_addref(i);
+    com_add();
     *slot = s;
     *out = (PAVISTREAM)s;
     return AVIERR_OK;
@@ -458,16 +418,8 @@ static IAVIFileVtbl file_vt = {
 
 /* ------------------------------------------------------------ IPersistFile */
 
-static HRESULT WINAPI p_qi(IPersistFile *i, REFIID id, void **out) { return f_qi((IAVIFile *)H_OF_P(i), id, out); }
-static ULONG WINAPI p_addref(IPersistFile *i) { return f_addref((IAVIFile *)H_OF_P(i)); }
-static ULONG WINAPI p_release(IPersistFile *i) { return f_release((IAVIFile *)H_OF_P(i)); }
-static HRESULT WINAPI p_classid(IPersistFile *i, CLSID *c)
-{
-    if (!c)
-        return E_POINTER;
-    *c = CLSID_MPGFile;
-    return S_OK;
-}
+COM_FACE(p, IPersistFile, f, struct handler, pvt)
+COM_GET(p_classid, IPersistFile, CLSID, CLSID_MPGFile)
 static HRESULT WINAPI p_isdirty(IPersistFile *i) { return S_FALSE; }
 
 static HRESULT WINAPI p_load(IPersistFile *i, LPCOLESTR name, DWORD mode)
@@ -525,91 +477,34 @@ static IPersistFileVtbl persist_vt = {
 
 /* ------------------------------------------------------------ the class */
 
-static HRESULT WINAPI cf_qi(IClassFactory *s, REFIID iid, void **out)
+static HRESULT create(REFIID iid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (same(iid, &IID_IUnknown_) || same(iid, &IID_IClassFactory_)) {
-        *out = s;
-        InterlockedIncrement(&objects);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI cf_addref(IClassFactory *s) { InterlockedIncrement(&objects); return 2; }
-static ULONG WINAPI cf_release(IClassFactory *s) { InterlockedDecrement(&objects); return 1; }
-static HRESULT WINAPI cf_create(IClassFactory *s, IUnknown *outer, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
     struct handler *h = mem_alloc(sizeof *h);
     if (!h)
         return E_OUTOFMEMORY;
     h->vt = &file_vt;
     h->pvt = &persist_vt;
     h->ref = 1;
-    InterlockedIncrement(&objects);
+    com_add();
     HRESULT r = f_qi((IAVIFile *)h, iid, out);
     f_release((IAVIFile *)h);
     return r;
 }
-static HRESULT WINAPI cf_lock(IClassFactory *s, BOOL lock)
-{
-    if (lock)
-        InterlockedIncrement(&objects);
-    else
-        InterlockedDecrement(&objects);
-    return S_OK;
-}
-static const IClassFactoryVtbl cf_vt = { cf_qi, cf_addref, cf_release, cf_create, cf_lock };
-static IClassFactory factory = { (IClassFactoryVtbl *)&cf_vt };
-
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID cls, REFIID iid, LPVOID *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (!same(cls, &CLSID_MPGFile))
-        return CLASS_E_CLASSNOTAVAILABLE;
-    return cf_qi(&factory, iid, out);
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects ? S_FALSE : S_OK; }
+const struct com_class com_classes[] = { COM_CLASS(&CLSID_MPGFile, create, .name = "MPEG-1 file reader") };
+const unsigned com_nclasses = 1;
 
 /* ------------------------------------------------------------ registration */
 
 static const char *const exts[] = { "MPG", "MPEG", "MPE", "M1V", "MPA", "MP2" };
 
-static void set_str(HKEY root, const char *key, const char *name, const char *v)
-{
-    HKEY k;
-    if (RegCreateKeyA(root, key, &k))
-        return;
-    RegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)v, strlen(v) + 1);
-    RegCloseKey(k);
-}
-
 EXPORT HRESULT WINAPI DllRegisterServer(void)
 {
-    char id[40], key[96], dll[MAX_PATH];
-    const GUID *g = &CLSID_MPGFile;
-    snprintf_(id, sizeof id, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2,
-              g->Data3, g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6],
-              g->Data4[7]);
-    if (!GetModuleFileNameA(module, dll, sizeof dll))
-        strncpy_(dll, "MPGFILE.DLL", sizeof dll);
-    snprintf_(key, sizeof key, "CLSID\\%s", id);
-    set_str(HKEY_CLASSES_ROOT, key, NULL, "MPEG-1 file reader");
-    snprintf_(key, sizeof key, "CLSID\\%s\\InprocServer32", id);
-    set_str(HKEY_CLASSES_ROOT, key, NULL, dll);
-    set_str(HKEY_CLASSES_ROOT, key, "ThreadingModel", "Both");
+    char id[GUID_TEXT], key[96];
+    guid_str(&CLSID_MPGFile, id);
+    com_register();
     for (u32 i = 0; i < sizeof exts / sizeof exts[0]; i++) {
         snprintf_(key, sizeof key, "AVIFile\\Extensions\\%s", exts[i]);
-        set_str(HKEY_CLASSES_ROOT, key, NULL, id);
+        RegSetValueA(HKEY_CLASSES_ROOT, key, REG_SZ, id, GUID_TEXT - 1);
     }
     return S_OK;
 }
@@ -621,14 +516,7 @@ EXPORT HRESULT WINAPI DllUnregisterServer(void)
         snprintf_(key, sizeof key, "AVIFile\\Extensions\\%s", exts[i]);
         RegDeleteKeyA(HKEY_CLASSES_ROOT, key);
     }
-    RegDeleteKeyA(HKEY_CLASSES_ROOT, "CLSID\\{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}\\InprocServer32");
-    RegDeleteKeyA(HKEY_CLASSES_ROOT, "CLSID\\{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}");
-    return S_OK;
+    return com_unregister();
 }
 
-EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
-{
-    if (why == DLL_PROCESS_ATTACH)
-        module = h;
-    return TRUE;
-}
+EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

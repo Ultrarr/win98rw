@@ -16,10 +16,11 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "quartz.h"
+#include "../lib/guidstr.h"
 
 struct mapper {
     IFilterMapper i;
-    LONG refs;
+    LONG ref;
 };
 
 /* HRESULT of a registry call */
@@ -33,69 +34,70 @@ static HRESULT set_text(HKEY k, const char *value, LPCWSTR text)
     return hr(RegSetValueExA(k, value, 0, REG_SZ, (const BYTE *)t, strlen(t) + 1));
 }
 
+static HRESULT set_guid(HKEY k, const char *value, const CLSID *g)
+{
+    char id[GUID_TEXT];
+    guid_str(g, id);
+    return hr(RegSetValueExA(k, value, 0, REG_SZ, (const BYTE *)id, sizeof id));
+}
+
 static HRESULT set_num(HKEY k, const char *value, DWORD n)
 {
     return hr(RegSetValueExA(k, value, 0, REG_DWORD, (const BYTE *)&n, sizeof n));
 }
 
-/* the key HKCR\CLSID\{filter}\Pins\<pin>, made with `make` */
-static HRESULT pin_key(const CLSID *filter, LPCWSTR pin, int make, HKEY *k)
+/* "<under>\\{id}", under HKCR */
+static void id_key(char key[96], const char *under, const CLSID *id)
 {
-    char id[40], name[128], key[260];
+    char t[GUID_TEXT];
+    guid_str(id, t);
+    snprintf_(key, 96, "%s\\%s", under, t);
+}
+
+/* that key made, with a name */
+static HRESULT named_key(const char *under, const CLSID *id, LPCWSTR name, HKEY *k)
+{
+    char key[96];
+    id_key(key, under, id);
+    HRESULT r = hr(RegCreateKeyA(HKEY_CLASSES_ROOT, key, k));
+    if (FAILED(r))
+        return r;
+    r = set_text(*k, NULL, name);
+    if (FAILED(r))
+        RegCloseKey(*k);
+    return r;
+}
+
+/* "CLSID\\{filter}\\Pins\\<pin>", under HKCR */
+static HRESULT pin_key(char key[260], const CLSID *filter, LPCWSTR pin)
+{
+    char id[96], name[128];
     if (!pin)
         return E_POINTER;
     if (!WideCharToMultiByte(CP_ACP, 0, pin, -1, name, sizeof name, NULL, NULL))
         return E_INVALIDARG;
-    qz_guid_text(id, filter);
-    snprintf_(key, sizeof key, "CLSID\\%s\\Pins\\%s", id, name);
-    return hr(make ? RegCreateKeyA(HKEY_CLASSES_ROOT, key, k) : RegOpenKeyA(HKEY_CLASSES_ROOT, key, k));
+    id_key(id, "CLSID", filter);
+    snprintf_(key, 260, "%s\\Pins\\%s", id, name);
+    return S_OK;
 }
 
-static HRESULT WINAPI fm_qi(IFilterMapper *s, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    if (!memcmp(iid, &IID_IUnknown, sizeof(IID)) || !memcmp(iid, &IID_IFilterMapper, sizeof(IID))) {
-        *out = s;
-        IFilterMapper_AddRef(s);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI fm_addref(IFilterMapper *s) { return InterlockedIncrement(&((struct mapper *)s)->refs); }
-static ULONG WINAPI fm_release(IFilterMapper *s)
-{
-    LONG n = InterlockedDecrement(&((struct mapper *)s)->refs);
-    if (!n) {
-        mem_free(s);
-        InterlockedDecrement(&qz_objects);
-    }
-    return n;
-}
+static const struct com_if fm_ifs[] = { { &IID_IFilterMapper, 0 }, { NULL, 0 } };
+static void fm_end(struct mapper *m) { }
+COM_OBJECT(fm, IFilterMapper, struct mapper)
 
 static HRESULT WINAPI fm_filter(IFilterMapper *s, CLSID filter, LPCWSTR name, DWORD merit)
 {
-    char id[40], key[96];
     HKEY k;
     if (!name)
         return E_POINTER;
-    qz_guid_text(id, &filter);
-    snprintf_(key, sizeof key, "Filter\\%s", id);
-    HRESULT r = hr(RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k));
+    HRESULT r = named_key("Filter", &filter, name, &k);
     if (FAILED(r))
         return r;
-    r = set_text(k, NULL, name);
     RegCloseKey(k);
+    r = named_key("CLSID", &filter, name, &k);
     if (FAILED(r))
         return r;
-    snprintf_(key, sizeof key, "CLSID\\%s", id);
-    r = hr(RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k));
-    if (FAILED(r))
-        return r;
-    r = set_text(k, NULL, name);
-    if (SUCCEEDED(r))
-        r = set_num(k, "Merit", merit);
+    r = set_num(k, "Merit", merit);
     RegCloseKey(k);
     return r;
 }
@@ -103,7 +105,6 @@ static HRESULT WINAPI fm_filter(IFilterMapper *s, CLSID filter, LPCWSTR name, DW
 /* one more object of a registered filter, under an id of its own */
 static HRESULT WINAPI fm_instance(IFilterMapper *s, CLSID filter, LPCWSTR name, CLSID *mrid)
 {
-    char id[40], key[96];
     HKEY k;
     if (!name || !mrid)
         return E_POINTER;
@@ -114,16 +115,10 @@ static HRESULT WINAPI fm_instance(IFilterMapper *s, CLSID filter, LPCWSTR name, 
         FreeLibrary(ole);
     if (FAILED(r))
         return r;
-    qz_guid_text(id, mrid);
-    snprintf_(key, sizeof key, "Filter\\%s", id);
-    r = hr(RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k));
+    r = named_key("Filter", mrid, name, &k);
     if (FAILED(r))
         return r;
-    r = set_text(k, NULL, name);
-    if (SUCCEEDED(r)) {
-        qz_guid_text(id, &filter);
-        r = hr(RegSetValueExA(k, "CLSID", 0, REG_SZ, (const BYTE *)id, strlen(id) + 1));
-    }
+    r = set_guid(k, "CLSID", &filter);
     RegCloseKey(k);
     return r;
 }
@@ -132,8 +127,11 @@ static HRESULT WINAPI fm_pin(IFilterMapper *s, CLSID filter, LPCWSTR name, BOOL 
                              BOOL many, CLSID to_filter, LPCWSTR to_pin)
 {
     static const CLSID none;
+    char key[260];
     HKEY k;
-    HRESULT r = pin_key(&filter, name, 1, &k);
+    HRESULT r = pin_key(key, &filter, name);
+    if (SUCCEEDED(r))
+        r = hr(RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k));
     if (FAILED(r))
         return r;
     r = set_num(k, "Direction", output != 0);
@@ -143,11 +141,8 @@ static HRESULT WINAPI fm_pin(IFilterMapper *s, CLSID filter, LPCWSTR name, BOOL 
         r = set_num(k, "AllowedZero", zero != 0);
     if (SUCCEEDED(r))
         r = set_num(k, "AllowedMany", many != 0);
-    if (SUCCEEDED(r) && memcmp(&to_filter, &none, sizeof none)) {
-        char id[40];
-        qz_guid_text(id, &to_filter);
-        r = hr(RegSetValueExA(k, "ConnectsToFilter", 0, REG_SZ, (const BYTE *)id, strlen(id) + 1));
-    }
+    if (SUCCEEDED(r) && !same_guid(&to_filter, &none))
+        r = set_guid(k, "ConnectsToFilter", &to_filter);
     if (SUCCEEDED(r) && to_pin)
         r = set_text(k, "ConnectsToPin", to_pin);
     RegCloseKey(k);
@@ -156,13 +151,15 @@ static HRESULT WINAPI fm_pin(IFilterMapper *s, CLSID filter, LPCWSTR name, BOOL 
 
 static HRESULT WINAPI fm_pin_type(IFilterMapper *s, CLSID filter, LPCWSTR name, CLSID major, CLSID sub)
 {
-    char a[40], b[40], key[96];
+    char at[260], a[GUID_TEXT], b[GUID_TEXT], key[96];
     HKEY pin, k;
-    HRESULT r = pin_key(&filter, name, 0, &pin);
+    HRESULT r = pin_key(at, &filter, name);
+    if (SUCCEEDED(r))
+        r = hr(RegOpenKeyA(HKEY_CLASSES_ROOT, at, &pin));
     if (FAILED(r))
         return r;
-    qz_guid_text(a, &major);
-    qz_guid_text(b, &sub);
+    guid_str(&major, a);
+    guid_str(&sub, b);
     snprintf_(key, sizeof key, "Types\\%s\\%s", a, b);
     r = hr(RegCreateKeyA(pin, key, &k));
     if (SUCCEEDED(r))
@@ -174,32 +171,25 @@ static HRESULT WINAPI fm_pin_type(IFilterMapper *s, CLSID filter, LPCWSTR name, 
 /* Windows 98's RegDeleteKey takes the subkeys with it */
 static HRESULT WINAPI fm_del_pin(IFilterMapper *s, CLSID filter, LPCWSTR name)
 {
-    char id[40], pin[128], key[260];
-    if (!name)
-        return E_POINTER;
-    if (!WideCharToMultiByte(CP_ACP, 0, name, -1, pin, sizeof pin, NULL, NULL))
-        return E_INVALIDARG;
-    qz_guid_text(id, &filter);
-    snprintf_(key, sizeof key, "CLSID\\%s\\Pins\\%s", id, pin);
-    return hr(RegDeleteKeyA(HKEY_CLASSES_ROOT, key));
+    char key[260];
+    HRESULT r = pin_key(key, &filter, name);
+    return FAILED(r) ? r : hr(RegDeleteKeyA(HKEY_CLASSES_ROOT, key));
 }
 
 static HRESULT WINAPI fm_del_instance(IFilterMapper *s, CLSID mrid)
 {
-    char id[40], key[96];
-    qz_guid_text(id, &mrid);
-    snprintf_(key, sizeof key, "Filter\\%s", id);
+    char key[96];
+    id_key(key, "Filter", &mrid);
     return hr(RegDeleteKeyA(HKEY_CLASSES_ROOT, key));
 }
 
 /* the class itself (InprocServer32) stays: DllUnregisterServer has it */
 static HRESULT WINAPI fm_del_filter(IFilterMapper *s, CLSID filter)
 {
-    char id[40], key[96];
+    char key[96];
     HKEY k;
     HRESULT r = fm_del_instance(s, filter);
-    qz_guid_text(id, &filter);
-    snprintf_(key, sizeof key, "CLSID\\%s", id);
+    id_key(key, "CLSID", &filter);
     if (!RegOpenKeyA(HKEY_CLASSES_ROOT, key, &k)) {
         RegDeleteKeyA(k, "Pins");
         RegDeleteValueA(k, "Merit");
@@ -228,8 +218,8 @@ HRESULT mapper_create(REFIID iid, void **out)
     if (!m)
         return E_OUTOFMEMORY;
     m->i.lpVtbl = (IFilterMapperVtbl *)&fm_vtbl;
-    m->refs = 1;
-    InterlockedIncrement(&qz_objects);
+    m->ref = 1;
+    com_add();
     HRESULT r = fm_qi(&m->i, iid, out);
     fm_release(&m->i);
     return r;

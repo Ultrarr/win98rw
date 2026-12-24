@@ -29,7 +29,23 @@ struct cvid {
 static u32 be16(const u8 *p) { return (u32)p[0] << 8 | p[1]; }
 static u32 be24(const u8 *p) { return (u32)p[0] << 16 | (u32)p[1] << 8 | p[2]; }
 static u32 be32(const u8 *p) { return (u32)p[0] << 24 | be24(p + 1); }
-static int clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+/* The flag bits in front of the data they are about, 32 at a time. */
+struct flags {
+    const u8 *d, *end;
+    u32 bits, mask;
+};
+static inline int flag(struct flags *f)         /* the next one, -1 at the end of the data */
+{
+    if (!(f->mask >>= 1)) {
+        if (f->end - f->d < 4)
+            return -1;
+        f->bits = be32(f->d);
+        f->d += 4;
+        f->mask = 0x80000000u;
+    }
+    return (f->bits & f->mask) != 0;
+}
 
 static int accepts(const BITMAPINFOHEADER *in)
 {
@@ -85,24 +101,17 @@ static void cleanup(struct cinst *ci)
 static void codebook(struct cinst *ci, struct strip *s, int book, int id, const u8 *d, const u8 *end)
 {
     int n = id & 4 ? 4 : 6;                     /* luma only, or with chroma */
-    u32 flag = 0, mask = 0;
+    struct flags f = { d, end, 0, 0 };
     for (int i = 0; i < 256; i++) {
-        if (id & 1 && !(mask >>= 1)) {          /* partial update: a bit per entry */
-            if (end - d < 4)
-                return;
-            flag = be32(d);
-            d += 4;
-            mask = 0x80000000u;
-        }
-        if (id & 1 && !(flag & mask))
+        int new = id & 1 ? flag(&f) : 1;        /* partial update: a bit per entry */
+        if (!new)
             continue;
-        if (end - d < n)
+        if (new < 0 || f.end - f.d < n)
             return;
         u8 *e = s->raw[book][i];
-        e[0] = d[0]; e[1] = d[1]; e[2] = d[2]; e[3] = d[3];
-        e[4] = n == 6 ? d[4] : 0;
-        e[5] = n == 6 ? d[5] : 0;
-        d += n;
+        e[4] = e[5] = 0;
+        memcpy(e, f.d, (unsigned)n);
+        f.d += n;
         convert(ci, e, s->cv[book][i]);
     }
 }
@@ -166,34 +175,22 @@ static void vectors(const struct cinst *ci, const struct strip *s, int id, const
                     u8 *bits, int x1, int y1, int x2, int y2)
 {
     const struct vout *o = &ci->o;
-    u32 flag = 0, mask = 0;
+    struct flags f = { d, end, 0, 0 };
     for (int y = y1; y < y2; y += 4)
         for (int x = x1; x < x2; x += 4) {
-            if (id & 1 && !(mask >>= 1)) {      /* inter: is the block coded? */
-                if (end - d < 4)
-                    return;
-                flag = be32(d);
-                d += 4;
-                mask = 0x80000000u;
-            }
-            if (id & 1 && !(flag & mask))
+            int coded = id & 1 ? flag(&f) : 1, v4 = 0;  /* inter: is the block coded? */
+            if (!coded)
                 continue;                       /* skipped: the old pixels stay */
-            if (!(id & 2) && !(mask >>= 1)) {   /* V1 or V4? */
-                if (end - d < 4)
-                    return;
-                flag = be32(d);
-                d += 4;
-                mask = 0x80000000u;
-            }
-            if (id & 2 || !(flag & mask)) {
-                if (d >= end)
-                    return;
-                block_v1(o, bits, x, y, s->cv[1][*d++]);
-            } else {
-                if (end - d < 4)
-                    return;
+            if (coded > 0 && !(id & 2))
+                v4 = flag(&f);
+            if (coded < 0 || v4 < 0 || f.end - f.d < (v4 ? 4 : 1))
+                return;
+            if (!v4)
+                block_v1(o, bits, x, y, s->cv[1][*f.d++]);
+            else {
+                d = f.d;
                 const u32 *q[4] = { s->cv[0][d[0]], s->cv[0][d[1]], s->cv[0][d[2]], s->cv[0][d[3]] };
-                d += 4;
+                f.d += 4;
                 block_v4(o, bits, x, y, q);
             }
         }

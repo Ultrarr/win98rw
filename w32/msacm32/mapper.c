@@ -24,7 +24,7 @@ struct wmap {
     u32 magic;
     HWAVEOUT out;                       /* the PCM stream */
     HACMSTREAM acm;
-    union { WAVEFORMATEX w; u8 b[MAX_WFX]; } src;
+    union wfx src;
     WAVEFORMATEX pcm;
     DWORD cbflags;
     DWORD_PTR cb, inst;

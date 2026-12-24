@@ -118,7 +118,7 @@ HRESULT window_create(struct graph *g)
         WNDCLASSA c = { 0 };
         c.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
         c.lpfnWndProc = video_proc;
-        c.hInstance = qz_module;
+        c.hInstance = MODULE;
         c.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
         c.lpszClassName = "VideoRenderer";
         if (!RegisterClassA(&c))
@@ -129,7 +129,7 @@ HRESULT window_create(struct graph *g)
     RECT r = { 0, 0, g->vw_src, g->vh_src };
     AdjustWindowRectEx(&r, (DWORD)g->style, FALSE, 0);
     g->wnd = CreateWindowExA(0, "VideoRenderer", "ActiveMovie Window", (DWORD)g->style, CW_USEDEFAULT, CW_USEDEFAULT,
-                             r.right - r.left, r.bottom - r.top, NULL, NULL, qz_module, NULL);
+                             r.right - r.left, r.bottom - r.top, NULL, NULL, MODULE, NULL);
     if (!g->wnd)
         return E_FAIL;
     SetRect(&g->src, 0, 0, g->vw_src, g->vh_src);
@@ -322,15 +322,7 @@ static HRESULT WINAPI vw_put_owner(IVideoWindow *s, OAHWND o)
     SetParent(g->wnd, g->owner);
     return S_OK;
 }
-static HRESULT WINAPI vw_get_owner(IVideoWindow *s, OAHWND *o)
-{
-    struct graph *g = VW(s);
-    if (!o)
-        return E_POINTER;
-    NEED_VIDEO(g);
-    *o = (OAHWND)g->owner;
-    return S_OK;
-}
+static HRESULT WINAPI vw_get_owner(IVideoWindow *s, OAHWND *o) { return get_long(VW(s), o, (LONG)VW(s)->owner); }
 static HRESULT WINAPI vw_put_drain(IVideoWindow *s, OAHWND o)
 {
     struct graph *g = VW(s);
@@ -338,15 +330,7 @@ static HRESULT WINAPI vw_put_drain(IVideoWindow *s, OAHWND o)
     g->drain = (HWND)o;
     return S_OK;
 }
-static HRESULT WINAPI vw_get_drain(IVideoWindow *s, OAHWND *o)
-{
-    struct graph *g = VW(s);
-    if (!o)
-        return E_POINTER;
-    NEED_VIDEO(g);
-    *o = (OAHWND)g->drain;
-    return S_OK;
-}
+static HRESULT WINAPI vw_get_drain(IVideoWindow *s, OAHWND *o) { return get_long(VW(s), o, (LONG)VW(s)->drain); }
 static HRESULT WINAPI vw_get_border(IVideoWindow *s, LONG *c) { return get_long(VW(s), c, (LONG)VW(s)->border); }
 static HRESULT WINAPI vw_put_border(IVideoWindow *s, LONG c)
 {
@@ -455,11 +439,7 @@ static HRESULT WINAPI vw_cursor_hidden(IVideoWindow *s, LONG *h) { return get_lo
 
 const IVideoWindowVtbl vw_vtbl = {
     vw_qi, vw_addref, vw_release,
-    .GetTypeInfoCount = (HRESULT(WINAPI *)(IVideoWindow *, UINT *))disp_count,
-    .GetTypeInfo = (HRESULT(WINAPI *)(IVideoWindow *, UINT, LCID, ITypeInfo **))disp_info,
-    .GetIDsOfNames = (HRESULT(WINAPI *)(IVideoWindow *, REFIID, LPOLESTR *, UINT, LCID, DISPID *))disp_ids,
-    .Invoke = (HRESULT(WINAPI *)(IVideoWindow *, DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *,
-                                 UINT *))disp_invoke,
+    DISPATCH(IVideoWindow),
     .put_Caption = vw_put_caption, .get_Caption = vw_get_caption, .put_WindowStyle = vw_put_style,
     .get_WindowStyle = vw_get_style, .put_WindowStyleEx = vw_put_exstyle, .get_WindowStyleEx = vw_get_exstyle,
     .put_AutoShow = vw_put_autoshow, .get_AutoShow = vw_get_autoshow, .put_WindowState = vw_put_state,
@@ -645,11 +625,7 @@ static HRESULT WINAPI bv_using_dst(IBasicVideo *s)
 
 const IBasicVideoVtbl bv_vtbl = {
     bv_qi, bv_addref, bv_release,
-    .GetTypeInfoCount = (HRESULT(WINAPI *)(IBasicVideo *, UINT *))disp_count,
-    .GetTypeInfo = (HRESULT(WINAPI *)(IBasicVideo *, UINT, LCID, ITypeInfo **))disp_info,
-    .GetIDsOfNames = (HRESULT(WINAPI *)(IBasicVideo *, REFIID, LPOLESTR *, UINT, LCID, DISPID *))disp_ids,
-    .Invoke = (HRESULT(WINAPI *)(IBasicVideo *, DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *,
-                                 UINT *))disp_invoke,
+    DISPATCH(IBasicVideo),
     .get_AvgTimePerFrame = bv_frame_time, .get_BitRate = bv_zero, .get_BitErrorRate = bv_zero,
     .get_VideoWidth = bv_width, .get_VideoHeight = bv_height,
     .put_SourceLeft = bv_put_src_left, .get_SourceLeft = bv_get_src_left,

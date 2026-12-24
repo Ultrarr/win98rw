@@ -7,12 +7,12 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <vfw.h>
-#include "../lib/mini.h"
+#include "../lib/dib.h"
+#include "../lib/hold.h"
 
 typedef signed int s32;
 typedef signed char s8;
 
-#define FCC(a, b, c, d) ((DWORD)(u8)(a) | (DWORD)(u8)(b) << 8 | (DWORD)(u8)(c) << 16 | (DWORD)(u8)(d) << 24)
 #define FCC_VIDC FCC('v', 'i', 'd', 'c')
 #define FCC_VIDS FCC('v', 'i', 'd', 's')
 DWORD fcc_lower(DWORD f);
@@ -72,6 +72,17 @@ static inline u8 *vrow(const struct vout *o, u8 *bits, int y)
 {
     return bits + (o->topdown ? y : o->h - 1 - y) * o->pitch;
 }
+/* pixel x of the row p */
+static inline void vput(u8 *p, int bpp, int x, u32 v)
+{
+    switch (bpp) {
+    case 8: p[x] = (u8)v; break;
+    case 16: ((u16 *)p)[x] = (u16)v; break;
+    case 24: p += x * 3; p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); break;
+    default: ((u32 *)p)[x] = v;
+    }
+}
+static inline int clip8(int v) { return v & ~255 ? v < 0 ? 0 : 255 : v; }
 /* an RGB colour in the output format */
 u32 vout_rgb(const struct vout *o, int r, int g, int b, int x, int y);
 /* the fixed 8-bit palette our decompressors dither true-colour video to */
@@ -91,5 +102,6 @@ struct ic {
 };
 #define IC_MAGIC 0x31434956u    /* 'VIC1' */
 struct ic *ic_get(HIC h);
+int screen_bpp(HDC dc);          /* bits per pixel of dc, or of the screen (NULL) */
 
 #endif

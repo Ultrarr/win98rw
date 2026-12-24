@@ -237,21 +237,9 @@ static const struct { DWORD rate, scale; } rates[16] = {
 
 static int add_pic(struct video *v, u32 off, u32 seq, int type)
 {
-    if (v->npic == v->cappic) {
-        u32 nc = v->cappic ? v->cappic * 2 : 256;
-        struct pic *p = mem_alloc(nc * sizeof *p);
-        if (!p)
-            return 0;
-        if (v->pic)
-            memcpy(p, v->pic, v->npic * sizeof *p), mem_free(v->pic);
-        v->pic = p;
-        v->cappic = nc;
-    }
-    struct pic *p = &v->pic[v->npic++];
-    p->off = off;
-    p->seq = seq;
-    p->type = (u8)type;
-    p->size = 0;
+    if (!mem_room(&v->pic, v->npic, &v->cappic, sizeof *v->pic, 256))
+        return 0;
+    v->pic[v->npic++] = (struct pic){ .off = off, .seq = seq, .type = (u8)type };
     return 1;
 }
 
@@ -462,7 +450,7 @@ static void idct(int *b)
         idct_col(b + i);
 }
 
-static inline u8 clip8(int v) { return (u8)(v < 0 ? 0 : v > 255 ? 255 : v); }
+static inline u8 clip8(int v) { return (u8)(v & ~255 ? v < 0 ? 0 : 255 : v); }
 
 /* ------------------------------------------------------------ pictures */
 
@@ -617,6 +605,17 @@ static void add_block(struct dec *d, int i, int mx, int my)
             o[y * st + x] = clip8(o[y * st + x] + d->blk[y * 8 + x]);
 }
 
+/* four pixels at a time, each rounded as (a + b + 1) >> 1 and
+ * (a + b + c + d + 2) >> 2 */
+static inline u32 px4(const u8 *p) { u32 v; __builtin_memcpy(&v, p, 4); return v; }
+static inline u32 mean2(u32 a, u32 b) { return (a | b) - (((a ^ b) & 0xFEFEFEFEu) >> 1); }
+static inline u32 mean4(u32 a, u32 b, u32 c, u32 d)
+{
+    const u32 low = 0x03030303u, high = 0x3F3F3F3Fu;
+    return ((a >> 2) & high) + ((b >> 2) & high) + ((c >> 2) & high) + ((d >> 2) & high) +
+           ((((a & low) + (b & low) + (c & low) + (d & low) + 0x02020202u) >> 2) & low);
+}
+
 /* the prediction of an n x n block at (x, y) of plane src (w x h) moved
  * by (dx, dy) half pels, into dst; avg: average with what is there */
 static void predict(u8 *dst, int dstride, const u8 *src, int sstride, int w, int h, int x, int y, int dx, int dy,
@@ -635,17 +634,15 @@ static void predict(u8 *dst, int dstride, const u8 *src, int sstride, int w, int
         fy = h - n - hy;
     const u8 *s = src + fy * sstride + fx;
     for (int j = 0; j < n; j++, s += sstride, dst += dstride)
-        for (int i = 0; i < n; i++) {
-            int p;
-            if (!hx && !hy)
-                p = s[i];
-            else if (!hy)
-                p = (s[i] + s[i + 1] + 1) >> 1;
-            else if (!hx)
-                p = (s[i] + s[i + sstride] + 1) >> 1;
-            else
-                p = (s[i] + s[i + 1] + s[i + sstride] + s[i + sstride + 1] + 2) >> 2;
-            dst[i] = avg ? (u8)((dst[i] + p + 1) >> 1) : (u8)p;
+        for (int i = 0; i < n; i += 4) {
+            u32 p = px4(s + i);
+            if (hx && hy)
+                p = mean4(p, px4(s + i + 1), px4(s + i + sstride), px4(s + i + sstride + 1));
+            else if (hx || hy)
+                p = mean2(p, px4(s + i + (hx ? 1 : sstride)));
+            if (avg)
+                p = mean2(px4(dst + i), p);
+            __builtin_memcpy(dst + i, &p, 4);
         }
 }
 
@@ -940,15 +937,6 @@ static int picture(struct mfile *f, u32 c)
     return out;
 }
 
-/* BT.601 YCbCr (16-235) to RGB, in 8.8 fixed point */
-static inline void put_rgb(u8 *o, int y, int cb, int cr)
-{
-    int l = 298 * (y - 16) + 128;
-    o[2] = clip8((l + 409 * (cr - 128)) >> 8);
-    o[1] = clip8((l - 100 * (cb - 128) - 208 * (cr - 128)) >> 8);
-    o[0] = clip8((l + 516 * (cb - 128)) >> 8);
-}
-
 int video_frame(struct mfile *f, u32 frame, u8 *dib)
 {
     struct video *v = &f->v;
@@ -964,8 +952,17 @@ int video_frame(struct mfile *f, u32 frame, u8 *dib)
     for (int y = 0; y < v->h; y++) {
         u8 *o = dib + (u32)(v->h - 1 - y) * line;
         const u8 *py = Y + y * W, *pu = U + (y >> 1) * (W / 2), *pv = V + (y >> 1) * (W / 2);
-        for (int x = 0; x < v->w; x++, o += 3)
-            put_rgb(o, py[x], pu[x >> 1], pv[x >> 1]);
+        for (int x = 0; x < v->w; x += 2) {
+            /* BT.601 YCbCr (16-235) to RGB, in 8.8 fixed point; Cb and Cr are for two pixels */
+            int cb = *pu++ - 128, cr = *pv++ - 128;
+            int r = 409 * cr + 128, g = -100 * cb - 208 * cr + 128, b = 516 * cb + 128;
+            for (int k = x; k < x + 2 && k < v->w; k++, o += 3) {
+                int l = 298 * (py[k] - 16);
+                o[2] = clip8((l + r) >> 8);
+                o[1] = clip8((l + g) >> 8);
+                o[0] = clip8((l + b) >> 8);
+            }
+        }
     }
     return 1;
 }

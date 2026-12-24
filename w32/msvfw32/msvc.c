@@ -36,16 +36,6 @@ static u32 c555(const struct vout *o, u32 v)
     return (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2);
 }
 
-static void put(u8 *p, int bpp, int x, u32 v)
-{
-    switch (bpp) {
-    case 8: p[x] = (u8)v; break;
-    case 16: ((u16 *)p)[x] = (u16)v; break;
-    case 24: p += x * 3; p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); break;
-    default: ((u32 *)p)[x] = v;
-    }
-}
-
 static LRESULT decode(struct cinst *ci, const u8 *s, u32 n, u8 *bits, int key)
 {
     const struct vout *o = &ci->o;
@@ -98,7 +88,7 @@ static LRESULT decode(struct cinst *ci, const u8 *s, u32 n, u8 *bits, int key)
                     u32 v = c[0];
                     if (two)
                         v = c[(quads ? (r & 2) << 1 | (x & 2) : 0) + (~flags & 1)];
-                    put(p, o->bpp, bx * 4 + x, v);
+                    vput(p, o->bpp, bx * 4 + x, v);
                 }
             }
         }

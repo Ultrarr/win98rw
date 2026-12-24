@@ -14,8 +14,6 @@
 #define BAR_H 26                        /* the play bar */
 #define BTN_W 24
 
-static unsigned len_(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
-
 struct mw {
     HWND w, owner;
     DWORD style;                        /* MCIWNDF_* */
@@ -42,12 +40,33 @@ static LONG mw_send(struct mw *m, char *out, UINT on, const char *fmt, ...)
     return m->err;
 }
 
-static LONG num(const char *s)
+/* tells the owner, if the style asks for it */
+static void tell(struct mw *m, DWORD style, UINT msg, LPARAM lp)
+{
+    if (m->owner && m->style & style)
+        PostMessageA(m->owner, msg, (WPARAM)m->w, lp);
+}
+
+static LONG num(const char **s)
 {
     LONG v = 0;
-    while (*s >= '0' && *s <= '9')
-        v = v * 10 + (*s++ - '0');
+    while (**s == ' ')
+        ++*s;
+    while (**s >= '0' && **s <= '9')
+        v = v * 10 + (*(*s)++ - '0');
     return v;
+}
+
+/* "where": left, top, width and height of the source or destination */
+static LONG where(struct mw *m, const char *what, LONG v[4])
+{
+    char r[64];
+    if (mw_send(m, r, sizeof r, "where %s %s", m->alias, what))
+        return m->err;
+    const char *p = r;
+    for (int i = 0; i < 4; i++)
+        v[i] = num(&p);
+    return 0;
 }
 
 static LONG status_num(struct mw *m, const char *item)
@@ -55,7 +74,8 @@ static LONG status_num(struct mw *m, const char *item)
     char r[32];
     if (!m->dev || mw_send(m, r, sizeof r, "status %s %s", m->alias, item))
         return 0;
-    return num(r);
+    const char *p = r;
+    return num(&p);
 }
 
 static int bar_h(struct mw *m) { return m->style & MCIWNDF_NOPLAYBAR ? 0 : BAR_H; }
@@ -73,16 +93,12 @@ static void title(struct mw *m)
     if (!(m->style & MCIWNDF_SHOWALL) || GetWindowLongA(m->w, GWL_STYLE) & WS_CHILD)
         return;
     char t[MAX_PATH + 64] = "", mode[32] = "";
-    const char *n = m->file;
-    for (const char *p = m->file; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            n = p + 1;
     if (m->style & MCIWNDF_SHOWNAME)
-        strncpy_(t, n, sizeof t);
+        strncpy_(t, path_base(m->file), sizeof t);
     if (m->style & MCIWNDF_SHOWPOS)
-        snprintf_(t + len_(t), sizeof t - len_(t), "%s%d", t[0] ? " " : "", (int)m->pos);
+        snprintf_(t + strlen(t), sizeof t - strlen(t), "%s%d", t[0] ? " " : "", (int)m->pos);
     if (m->style & MCIWNDF_SHOWMODE && m->dev && !mw_send(m, mode, sizeof mode, "status %s mode", m->alias))
-        snprintf_(t + len_(t), sizeof t - len_(t), "%s(%s)", t[0] ? " " : "", mode);
+        snprintf_(t + strlen(t), sizeof t - strlen(t), "%s(%s)", t[0] ? " " : "", mode);
     SetWindowTextA(m->w, t);
 }
 
@@ -137,17 +153,17 @@ static void refresh(struct mw *m)
         }
         title(m);
     }
-    if (m->owner && m->style & MCIWNDF_NOTIFYMODE && old_mode != m->mode)
-        PostMessageA(m->owner, MCIWNDM_NOTIFYMODE, (WPARAM)m->w, (LPARAM)m->mode);
-    if (m->owner && m->style & MCIWNDF_NOTIFYPOS && old_pos != m->pos)
-        PostMessageA(m->owner, MCIWNDM_NOTIFYPOS, (WPARAM)m->w, (LPARAM)m->pos);
+    if (old_mode != m->mode)
+        tell(m, MCIWNDF_NOTIFYMODE, MCIWNDM_NOTIFYMODE, (LPARAM)m->mode);
+    if (old_pos != m->pos)
+        tell(m, MCIWNDF_NOTIFYPOS, MCIWNDM_NOTIFYPOS, (LPARAM)m->pos);
     SetTimer(m->w, 1, m->mode == MCI_MODE_PLAY ? m->active_ms : m->inactive_ms, NULL);
 }
 
 static void notify_error(struct mw *m)
 {
-    if (m->err && m->owner && m->style & MCIWNDF_NOTIFYERROR)
-        PostMessageA(m->owner, MCIWNDM_NOTIFYERROR, (WPARAM)m->w, (LPARAM)m->err);
+    if (m->err)
+        tell(m, MCIWNDF_NOTIFYERROR, MCIWNDM_NOTIFYERROR, (LPARAM)m->err);
 }
 
 /* the window to fit the video (at the zoom) and the bar */
@@ -164,14 +180,12 @@ static void layout(struct mw *m, int resize_window)
     if (m->dev && m->has_video) {
         RECT c;
         GetClientRect(m->w, &c);
-        if (m->style & MCIWNDF_NOAUTOSIZEMOVIE)
-            mw_send(m, NULL, 0, "put %s destination at 0 0 %d %d", m->alias, vw, vh);
-        else
-            mw_send(m, NULL, 0, "put %s destination at 0 0 %d %d", m->alias, (int)c.right, (int)(c.bottom - bar_h(m)));
+        if (!(m->style & MCIWNDF_NOAUTOSIZEMOVIE))
+            vw = c.right, vh = c.bottom - bar_h(m);
+        mw_send(m, NULL, 0, "put %s destination at 0 0 %d %d", m->alias, vw, vh);
     }
     InvalidateRect(m->w, NULL, TRUE);
-    if (m->owner && m->style & MCIWNDF_NOTIFYSIZE)
-        PostMessageA(m->owner, MCIWNDM_NOTIFYSIZE, (WPARAM)m->w, 0);
+    tell(m, MCIWNDF_NOTIFYSIZE, MCIWNDM_NOTIFYSIZE, 0);
 }
 
 static void mw_close(struct mw *m)
@@ -204,16 +218,8 @@ static LONG mw_open(struct mw *m, const char *file)
     m->has_video = !mw_send(m, r, sizeof r, "capability %s has video", m->alias) && !strcmp_(r, "true");
     if (m->has_video) {
         mw_send(m, NULL, 0, "window %s handle %u", m->alias, (unsigned)(DWORD_PTR)m->w);
-        if (!mw_send(m, r, sizeof r, "where %s source", m->alias)) {
-            const char *p = r;
-            LONG v[4] = { 0 };
-            for (int i = 0; i < 4; i++) {
-                while (*p == ' ')
-                    p++;
-                v[i] = num(p);
-                while (*p >= '0' && *p <= '9')
-                    p++;
-            }
+        LONG v[4];
+        if (!where(m, "source", v)) {
             m->vsize.cx = v[2];
             m->vsize.cy = v[3];
         }
@@ -222,8 +228,7 @@ static LONG mw_open(struct mw *m, const char *file)
     m->err = 0;
     layout(m, 1);
     refresh(m);
-    if (m->owner && m->style & MCIWNDF_NOTIFYMEDIA)
-        PostMessageA(m->owner, MCIWNDM_NOTIFYMEDIA, (WPARAM)m->w, (LPARAM)m->file);
+    tell(m, MCIWNDF_NOTIFYMEDIA, MCIWNDM_NOTIFYMEDIA, (LPARAM)m->file);
     return 0;
 }
 
@@ -276,13 +281,16 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
     struct mw *m = (struct mw *)GetWindowLongPtrA(w, 0);
     char s[MAX_PATH + 64];
-    int wide = 0;
+    /* the messages with strings also have a W number, 100 up (MCIWNDM_OPENW 99) */
+    int wide = msg >= MCIWNDM_SENDSTRINGW && msg <= MCIWNDM_OPENW;
+    if (wide)
+        msg = msg == MCIWNDM_OPENW ? MCIWNDM_OPENA : msg - (MCIWNDM_SENDSTRINGW - MCIWNDM_SENDSTRINGA);
     if (!m && msg != WM_CREATE && msg != WM_NCCREATE)
         return DefWindowProcA(w, msg, wp, lp);
     switch (msg) {
     case WM_CREATE: {
         CREATESTRUCTA *cs = (CREATESTRUCTA *)lp;
-        m = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
+        m = mem_alloc(sizeof *m);
         if (!m)
             return -1;
         SetWindowLongPtrA(w, 0, (LONG_PTR)m);
@@ -304,7 +312,7 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(w, 1);
         mw_close(m);
         SetWindowLongPtrA(w, 0, 0);
-        HeapFree(GetProcessHeap(), 0, m);
+        mem_free(m);
         return 0;
     case WM_CLOSE:
         DestroyWindow(w);
@@ -412,15 +420,11 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case MCI_RECORD:
     case MCI_SAVE:
     case MCIWNDM_NEWA:
-    case MCIWNDM_NEWW:
     case MCIWNDM_PLAYREVERSE:
     case MCIWNDM_OPENINTERFACE:
     case MCIWNDM_EJECT:
         return m->err = MCIERR_UNSUPPORTED_FUNCTION;
 
-    case MCIWNDM_OPENW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_OPENA:
         if (lp == (LPARAM)-1)
             return m->err = MCIERR_UNSUPPORTED_FUNCTION;
@@ -431,9 +435,6 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case MCIWNDM_GETSTART: return 0;
     case MCIWNDM_GETLENGTH: return m->len = status_num(m, "length");
     case MCIWNDM_GETEND: return status_num(m, "length");
-    case MCIWNDM_GETPOSITIONW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_GETPOSITIONA:
         m->pos = status_num(m, "position");
         if (lp && wp) {
@@ -441,9 +442,6 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             give(s, lp, wp, wide);
         }
         return m->pos;
-    case MCIWNDM_GETMODEW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_GETMODEA:
         refresh(m);
         if (lp && wp) {
@@ -452,18 +450,12 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             give(s, lp, wp, wide);
         }
         return m->mode;
-    case MCIWNDM_SETTIMEFORMATW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_SETTIMEFORMATA:
         ansi(s, lp, 32, wide);
         mw_send(m, NULL, 0, "set %s time format %s", m->alias, s);
         m->len = status_num(m, "length");
         refresh(m);
         return m->err;
-    case MCIWNDM_GETTIMEFORMATW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_GETTIMEFORMATA: {
         DWORD f = MCI_FORMAT_MILLISECONDS;
         if (m->dev && !mw_send(m, s, sizeof s, "status %s time format", m->alias)) {
@@ -498,17 +490,9 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case MCIWNDM_GET_SOURCE:
     case MCIWNDM_GET_DEST: {
         RECT *r = (RECT *)lp;
-        if (!r || mw_send(m, s, sizeof s, "where %s %s", m->alias, msg == MCIWNDM_GET_SOURCE ? "source" : "destination"))
+        LONG v[4];
+        if (!r || where(m, msg == MCIWNDM_GET_SOURCE ? "source" : "destination", v))
             return m->err ? m->err : MCIERR_NULL_PARAMETER_BLOCK;
-        LONG v[4] = { 0 };
-        const char *p = s;
-        for (int i = 0; i < 4; i++) {
-            while (*p == ' ')
-                p++;
-            v[i] = num(p);
-            while (*p >= '0' && *p <= '9')
-                p++;
-        }
         SetRect(r, v[0], v[1], v[0] + v[2], v[1] + v[3]);
         return 0;
     }
@@ -529,9 +513,6 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case MCIWNDM_PALETTEKICK: return TRUE;
     case MCIWNDM_GETPALETTE: return 0;
     case MCIWNDM_SETPALETTE: return 0;
-    case MCIWNDM_GETERRORW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_GETERRORA:
         if (lp && wp) {
             if (!mciGetErrorStringA((MCIERROR)m->err, s, sizeof s))
@@ -539,21 +520,12 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             give(s, lp, wp, wide);
         }
         return m->err;
-    case MCIWNDM_GETFILENAMEW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_GETFILENAMEA:
         give(m->file, lp, wp, wide);
         return 0;
-    case MCIWNDM_GETDEVICEW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_GETDEVICEA:
         give(m->device, lp, wp, wide);
         return 0;
-    case MCIWNDM_SENDSTRINGW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_SENDSTRINGA: {
         /* the command without the device: the alias goes after the first word */
         char c[MAX_PATH];
@@ -567,9 +539,6 @@ static LRESULT CALLBACK mw_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         refresh(m);
         return m->err;
     }
-    case MCIWNDM_RETURNSTRINGW:
-        wide = 1;
-        /* fall through */
     case MCIWNDM_RETURNSTRINGA:
         give(m->ret, lp, wp, wide);
         return m->err;

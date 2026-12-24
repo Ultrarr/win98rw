@@ -11,8 +11,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "avi.h"
 
-static const GUID IID_IUnknown_g = { 0x00000000, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
-
 struct gf {
     IGetFrameVtbl *vt;
     LONG ref;
@@ -27,21 +25,6 @@ struct gf {
     u32 chunkcap;
     LONG cur;                    /* chunk decoded last, or -1 */
 };
-
-static int same(REFIID a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
-
-static HRESULT WINAPI g_qi(IGetFrame *i, REFIID id, void **out)
-{
-    if (same(id, &IID_IUnknown_g) || same(id, &IID_IGetFrame)) {
-        *out = i;
-        IGetFrame_AddRef(i);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI g_addref(IGetFrame *i) { return (ULONG)InterlockedIncrement(&((struct gf *)i)->ref); }
 
 static void teardown(struct gf *g)
 {
@@ -59,32 +42,15 @@ static void teardown(struct gf *g)
     g->cur = -1;
 }
 
-static ULONG WINAPI g_release(IGetFrame *i)
+static const struct com_if g_ifs[] = { { &IID_IGetFrame, 0 }, { NULL, 0 } };
+static void g_end(struct gf *g)
 {
-    struct gf *g = (struct gf *)i;
-    LONG r = InterlockedDecrement(&g->ref);
-    if (r == 0) {
-        teardown(g);
-        mem_free(g->in);
-        mem_free(g->chunk);
-        IAVIStream_Release((IAVIStream *)g->s);
-        mem_free(g);
-    }
-    return (ULONG)(r < 0 ? 0 : r);
+    teardown(g);
+    mem_free(g->in);
+    mem_free(g->chunk);
+    IAVIStream_Release((IAVIStream *)g->s);
 }
-
-static DWORD colours(const BITMAPINFOHEADER *h)
-{
-    if (h->biBitCount > 8)
-        return h->biCompression == BI_BITFIELDS ? 3 : 0;
-    DWORD n = h->biClrUsed ? h->biClrUsed : 1u << h->biBitCount;
-    return n > 256 ? 256 : n;
-}
-
-static DWORD image_size(const BITMAPINFOHEADER *h)
-{
-    return (DWORD)(((h->biWidth * h->biBitCount + 31) / 32) * 4) * (DWORD)(h->biHeight < 0 ? -h->biHeight : h->biHeight);
-}
+COM_OBJECT(g, IGetFrame, struct gf)
 
 /* the stream's format as of chunk c (palette changes applied) */
 static void load_format(struct gf *g, LONG c)
@@ -105,7 +71,7 @@ static void new_palette(struct gf *g, LONG c)
 {
     load_format(g, c);
     if (g->out->biBitCount <= 8 && g->in->biBitCount <= 8)
-        memcpy((u8 *)g->out + g->out->biSize, (u8 *)g->in + g->in->biSize, colours(g->in) * 4);
+        memcpy((u8 *)g->out + g->out->biSize, (u8 *)g->in + g->in->biSize, dib_colours(g->in) * 4);
     if (g->hic)
         ICDecompressBegin(g->hic, g->in, g->out);
 }
@@ -121,11 +87,11 @@ static HRESULT WINAPI g_setformat(IGetFrame *i, LPBITMAPINFOHEADER want, LPVOID 
     load_format(g, 0);
     g->raw = in->biCompression == BI_RGB || in->biCompression == BI_BITFIELDS;
     if (g->raw) {
-        unsigned n = in->biSize + colours(in) * 4;
+        unsigned n = in->biSize + dib_colours(in) * 4;
         if (n > sizeof hdr)
             return AVIERR_BADFORMAT;
         memcpy(hdr, in, n);
-        o->biSizeImage = image_size(o);
+        o->biSizeImage = dib_size(o);
         if (want && want != (LPBITMAPINFOHEADER)AVIGETFRAMEF_BESTDISPLAYFMT &&
             ((want->biBitCount && want->biBitCount != in->biBitCount) || (want->biWidth && want->biWidth != in->biWidth)))
             return AVIERR_BADFORMAT;
@@ -153,24 +119,23 @@ static HRESULT WINAPI g_setformat(IGetFrame *i, LPBITMAPINFOHEADER want, LPVOID 
                 memcpy(o + 1, (const u8 *)want + want->biSize, 12);
             else if (o->biBitCount <= 8) {
                 if (want->biClrUsed)
-                    memcpy(o + 1, (const u8 *)want + want->biSize, colours(want) * 4);
+                    memcpy(o + 1, (const u8 *)want + want->biSize, dib_colours(want) * 4);
                 else if (ICDecompressGetPalette(g->hic, in, o) != ICERR_OK) {
                     /* the decompressor's 8-bit format has the palette */
                     u8 t[sizeof hdr];
                     if (ICDecompressGetFormat(g->hic, in, (BITMAPINFOHEADER *)t) == ICERR_OK &&
                         ((BITMAPINFOHEADER *)t)->biBitCount == o->biBitCount) {
                         o->biClrUsed = ((BITMAPINFOHEADER *)t)->biClrUsed;
-                        memcpy(o + 1, t + sizeof(BITMAPINFOHEADER), colours(o) * 4);
+                        memcpy(o + 1, t + sizeof(BITMAPINFOHEADER), dib_colours(o) * 4);
                     }
                 }
             }
-            o->biSizeImage = image_size(o);
         }
-        o->biSizeImage = image_size(o);
+        o->biSizeImage = dib_size(o);
         if (ICDecompressQuery(g->hic, in, o) != ICERR_OK || ICDecompressBegin(g->hic, in, o) != ICERR_OK)
             return AVIERR_BADFORMAT;
     }
-    DWORD head = o->biSize + colours(o) * 4;
+    DWORD head = o->biSize + dib_colours(o) * 4;
     g->out = mem_alloc(head + (bits ? 0 : o->biSizeImage));
     if (!g->out)
         return AVIERR_MEMORY;
@@ -249,10 +214,10 @@ static LPVOID WINAPI g_getframe(IGetFrame *i, LONG pos)
     return g->out;
 }
 
-static HRESULT WINAPI g_begin(IGetFrame *i, LONG start, LONG end, LONG rate) { return AVIERR_OK; }
-static HRESULT WINAPI g_end(IGetFrame *i) { return AVIERR_OK; }
+static HRESULT WINAPI g_start(IGetFrame *i, LONG start, LONG end, LONG rate) { return AVIERR_OK; }
+static HRESULT WINAPI g_stop(IGetFrame *i) { return AVIERR_OK; }
 
-static IGetFrameVtbl gf_vt = { g_qi, g_addref, g_release, g_getframe, g_begin, g_end, g_setformat };
+static IGetFrameVtbl gf_vt = { g_qi, g_addref, g_release, g_getframe, g_start, g_stop, g_setformat };
 
 PGETFRAME getframe_new(struct astream *s)
 {
@@ -272,5 +237,6 @@ PGETFRAME getframe_new(struct astream *s)
         return NULL;
     }
     IAVIStream_AddRef((IAVIStream *)s);
+    com_add();
     return (PGETFRAME)g;
 }

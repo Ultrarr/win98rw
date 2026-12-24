@@ -3,7 +3,7 @@
 #ifndef QUARTZ_H
 #define QUARTZ_H
 #define COBJMACROS
-#include "../lib/mini.h"
+#include "../lib/com.h"
 #include <stddef.h>
 #include <dshow.h>
 #include <digitalv.h>
@@ -22,7 +22,7 @@ struct graph {
     IBasicAudio ba;
     IVideoWindow vw;
     IBasicVideo bv;
-    LONG refs;
+    LONG ref;
     CRITICAL_SECTION cs;
 
     /* the file */
@@ -69,13 +69,10 @@ struct graph {
     COLORREF border;
 };
 
-#define G(p, f) ((struct graph *)((char *)(p) - offsetof(struct graph, f)))
+#define G(p, f) OBJ(struct graph, f, p)
 
-extern HINSTANCE qz_module;
-extern LONG qz_objects;
-
-/* main.c */
-void qz_guid_text(char *b, const GUID *g);      /* "{...}", 39 characters */
+extern IMAGE_DOS_HEADER __ImageBase;
+#define MODULE ((HINSTANCE)&__ImageBase)
 
 /* mapper.c */
 HRESULT mapper_create(REFIID iid, void **out);
@@ -98,5 +95,10 @@ HRESULT WINAPI disp_info(void *self, UINT i, LCID l, ITypeInfo **t);
 HRESULT WINAPI disp_ids(void *self, REFIID iid, LPOLESTR *names, UINT n, LCID l, DISPID *ids);
 HRESULT WINAPI disp_invoke(void *self, DISPID id, REFIID iid, LCID l, WORD f, DISPPARAMS *p, VARIANT *r, EXCEPINFO *e,
                            UINT *a);
+#define DISPATCH(T)                                                                      \
+    .GetTypeInfoCount = (HRESULT(WINAPI *)(T *, UINT *))disp_count,                      \
+    .GetTypeInfo = (HRESULT(WINAPI *)(T *, UINT, LCID, ITypeInfo **))disp_info,          \
+    .GetIDsOfNames = (HRESULT(WINAPI *)(T *, REFIID, LPOLESTR *, UINT, LCID, DISPID *))disp_ids, \
+    .Invoke = (HRESULT(WINAPI *)(T *, DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *, UINT *))disp_invoke
 
 #endif

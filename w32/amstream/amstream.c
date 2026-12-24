@@ -25,7 +25,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
-#include "../lib/mini.h"
+#include "../lib/com.h"
 #include <stddef.h>
 #include <ddraw.h>
 #include <mmstream.h>
@@ -36,11 +36,6 @@
 #include <vfwmsgs.h>
 
 extern const GUID IID_IDirectDraw, IID_IDirectDrawSurface;
-
-static HINSTANCE module;
-static LONG objects;
-
-static int same(REFIID a, REFIID b) { return !memcmp(a, b, sizeof(GUID)); }
 
 struct mms;
 
@@ -55,7 +50,7 @@ struct vstream {
 
 struct mms {
     IAMMultiMediaStream i;
-    LONG refs;
+    LONG ref;
     CRITICAL_SECTION cs;
     int inited;
     struct vstream v;
@@ -122,7 +117,7 @@ static void snd_sync(struct mms *m)
 
 struct sample {
     IDirectDrawStreamSample i;
-    LONG refs;
+    LONG ref;
     struct mms *m;
     IDirectDrawSurface *surf;
     RECT r;
@@ -131,42 +126,18 @@ struct sample {
 };
 static const IDirectDrawStreamSampleVtbl sample_vtbl;
 
-static HRESULT WINAPI sm_qi(IDirectDrawStreamSample *s, REFIID iid, void **out)
+static const struct com_if sm_ifs[] = {
+    { &IID_IStreamSample, 0 }, { &IID_IDirectDrawStreamSample, 0 }, { NULL, 0 },
+};
+static void sm_end(struct sample *p)
 {
-    if (!out)
-        return E_POINTER;
-    if (same(iid, &IID_IUnknown) || same(iid, &IID_IStreamSample) || same(iid, &IID_IDirectDrawStreamSample)) {
-        *out = s;
-        IDirectDrawStreamSample_AddRef(s);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    if (p->dd)
+        DrawDibClose(p->dd);
+    IDirectDrawSurface_Release(p->surf);
+    IAMMultiMediaStream_Release(&p->m->i);
 }
-static ULONG WINAPI sm_addref(IDirectDrawStreamSample *s) { return (ULONG)InterlockedIncrement(&((struct sample *)s)->refs); }
-static ULONG WINAPI sm_release(IDirectDrawStreamSample *s)
-{
-    struct sample *p = (struct sample *)s;
-    LONG n = InterlockedDecrement(&p->refs);
-    if (!n) {
-        if (p->dd)
-            DrawDibClose(p->dd);
-        IDirectDrawSurface_Release(p->surf);
-        IAMMultiMediaStream_Release(&p->m->i);
-        mem_free(p);
-        InterlockedDecrement(&objects);
-    }
-    return (ULONG)n;
-}
-static HRESULT WINAPI sm_stream(IDirectDrawStreamSample *s, IMediaStream **out)
-{
-    if (!out)
-        return E_POINTER;
-    struct sample *p = (struct sample *)s;
-    *out = (IMediaStream *)&p->m->v.i;
-    IMediaStream_AddRef(*out);
-    return S_OK;
-}
+COM_OBJECT(sm, IDirectDrawStreamSample, struct sample)
+COM_GET(sm_stream, IDirectDrawStreamSample, IMediaStream *, com_ref(&((struct sample *)t)->m->v.i))
 static HRESULT WINAPI sm_times(IDirectDrawStreamSample *s, STREAM_TIME *a, STREAM_TIME *b, STREAM_TIME *c)
 {
     struct sample *p = (struct sample *)s;
@@ -198,7 +169,7 @@ static HRESULT draw(struct sample *p, LONG k)
         p->dd = DrawDibOpen();
     DrawDibDraw(p->dd, dc, p->r.left, p->r.top, p->r.right - p->r.left, p->r.bottom - p->r.top, bi,
                 (BYTE *)bi + bi->biSize + bi->biClrUsed * sizeof(RGBQUAD), 0, 0, bi->biWidth,
-                bi->biHeight < 0 ? -bi->biHeight : bi->biHeight, 0);
+                iabs(bi->biHeight), 0);
     IDirectDrawSurface_ReleaseDC(p->surf, dc);
     return S_OK;
 }
@@ -245,10 +216,8 @@ static HRESULT WINAPI sm_status(IDirectDrawStreamSample *s, DWORD f, DWORD ms) {
 static HRESULT WINAPI sm_surface(IDirectDrawStreamSample *s, IDirectDrawSurface **out, RECT *r)
 {
     struct sample *p = (struct sample *)s;
-    if (out) {
-        *out = p->surf;
-        IDirectDrawSurface_AddRef(p->surf);
-    }
+    if (out)
+        *out = com_ref(p->surf);
     if (r)
         *r = p->r;
     return S_OK;
@@ -268,29 +237,17 @@ static const IDirectDrawStreamSampleVtbl sample_vtbl = {
 
 /* ---------------------------------------------------------- video stream */
 
+static const struct com_if vs_ifs[] = {
+    { &IID_IMediaStream, 0 }, { &IID_IDirectDrawMediaStream, 0 }, { NULL, 0 },
+};
+/* its references are the multimedia stream's */
 static HRESULT WINAPI vs_qi(IDirectDrawMediaStream *s, REFIID iid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (same(iid, &IID_IUnknown) || same(iid, &IID_IMediaStream) || same(iid, &IID_IDirectDrawMediaStream)) {
-        *out = s;
-        IDirectDrawMediaStream_AddRef(s);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    return com_query(s, &VS(s)->m->ref, vs_ifs, iid, out);
 }
-/* its references are the multimedia stream's */
 static ULONG WINAPI vs_addref(IDirectDrawMediaStream *s) { return IAMMultiMediaStream_AddRef(&VS(s)->m->i); }
 static ULONG WINAPI vs_release(IDirectDrawMediaStream *s) { return IAMMultiMediaStream_Release(&VS(s)->m->i); }
-static HRESULT WINAPI vs_mms(IDirectDrawMediaStream *s, IMultiMediaStream **out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = (IMultiMediaStream *)&VS(s)->m->i;
-    IMultiMediaStream_AddRef(*out);
-    return S_OK;
-}
+COM_GET(vs_mms, IDirectDrawMediaStream, IMultiMediaStream *, com_ref(&VS(t)->m->i))
 static HRESULT WINAPI vs_info(IDirectDrawMediaStream *s, MSPID *id, STREAM_TYPE *t)
 {
     if (id)
@@ -386,18 +343,12 @@ static HRESULT WINAPI vs_get_dd(IDirectDrawMediaStream *s, IDirectDraw **out)
         *out = NULL;
         return E_FAIL;
     }
-    *out = v->dd;
-    IDirectDraw_AddRef(v->dd);
+    *out = com_ref(v->dd);
     return S_OK;
 }
 static HRESULT WINAPI vs_set_dd(IDirectDrawMediaStream *s, IDirectDraw *dd)
 {
-    struct vstream *v = VS(s);
-    if (dd)
-        IDirectDraw_AddRef(dd);
-    if (v->dd)
-        IDirectDraw_Release(v->dd);
-    v->dd = dd;
+    com_set(&VS(s)->dd, dd);
     return S_OK;
 }
 
@@ -442,12 +393,12 @@ static HRESULT WINAPI vs_create_sample(IDirectDrawMediaStream *s, IDirectDrawSur
         return E_OUTOFMEMORY;
     }
     p->i.lpVtbl = (IDirectDrawStreamSampleVtbl *)&sample_vtbl;
-    p->refs = 1;
+    p->ref = 1;
     p->m = m;
     p->surf = surf;
     p->r = r ? *r : whole;
     IAMMultiMediaStream_AddRef(&m->i);
-    InterlockedIncrement(&objects);
+    com_add();
     *out = &p->i;
     return S_OK;
 }
@@ -474,20 +425,6 @@ static const IDirectDrawMediaStreamVtbl vstream_vtbl = {
 
 /* ------------------------------------------------------ multimedia stream */
 
-static HRESULT WINAPI m_qi(IAMMultiMediaStream *s, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    if (same(iid, &IID_IUnknown) || same(iid, &IID_IMultiMediaStream) || same(iid, &IID_IAMMultiMediaStream)) {
-        *out = s;
-        IAMMultiMediaStream_AddRef(s);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI m_addref(IAMMultiMediaStream *s) { return (ULONG)InterlockedIncrement(&MMS(s)->refs); }
-
 static void close_file(struct mms *m)
 {
     if (m->snd) {
@@ -504,23 +441,19 @@ static void close_file(struct mms *m)
     m->gf = NULL, m->vs = NULL, m->file = NULL;
 }
 
-static ULONG WINAPI m_release(IAMMultiMediaStream *s)
+static const struct com_if m_ifs[] = {
+    { &IID_IMultiMediaStream, 0 }, { &IID_IAMMultiMediaStream, 0 }, { NULL, 0 },
+};
+static void m_end(struct mms *m)
 {
-    struct mms *m = MMS(s);
-    LONG n = InterlockedDecrement(&m->refs);
-    if (n)
-        return (ULONG)n;
     m->state = STREAMSTATE_STOP;
     close_file(m);
     AVIFileExit();
-    if (m->v.dd)
-        IDirectDraw_Release(m->v.dd);
+    com_drop(m->v.dd);
     CloseHandle(m->eos);
     DeleteCriticalSection(&m->cs);
-    mem_free(m);
-    InterlockedDecrement(&objects);
-    return 0;
 }
+COM_OBJECT(m, IAMMultiMediaStream, struct mms)
 
 static HRESULT WINAPI m_info(IAMMultiMediaStream *s, DWORD *f, STREAM_TYPE *t)
 {
@@ -536,10 +469,9 @@ static HRESULT WINAPI m_stream(IAMMultiMediaStream *s, REFMSPID id, IMediaStream
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (!same(id, &MSPID_PrimaryVideo) || !m->v.added)
+    if (!same_guid(id, &MSPID_PrimaryVideo) || !m->v.added)
         return MS_E_NOSTREAM;
-    *out = (IMediaStream *)&m->v.i;
-    IMediaStream_AddRef(*out);
+    *out = com_ref(&m->v.i);
     return S_OK;
 }
 static HRESULT WINAPI m_enum(IAMMultiMediaStream *s, LONG i, IMediaStream **out)
@@ -550,17 +482,10 @@ static HRESULT WINAPI m_enum(IAMMultiMediaStream *s, LONG i, IMediaStream **out)
     *out = NULL;
     if (i != 0 || !m->v.added)
         return S_FALSE;
-    *out = (IMediaStream *)&m->v.i;
-    IMediaStream_AddRef(*out);
+    *out = com_ref(&m->v.i);
     return S_OK;
 }
-static HRESULT WINAPI m_get_state(IAMMultiMediaStream *s, STREAM_STATE *st_)
-{
-    if (!st_)
-        return E_POINTER;
-    *st_ = MMS(s)->state;
-    return S_OK;
-}
+COM_GET(m_get_state, IAMMultiMediaStream, STREAM_STATE, MMS(t)->state)
 static HRESULT WINAPI m_set_state(IAMMultiMediaStream *s, STREAM_STATE n)
 {
     struct mms *m = MMS(s);
@@ -568,7 +493,7 @@ static HRESULT WINAPI m_set_state(IAMMultiMediaStream *s, STREAM_STATE n)
         return E_INVALIDARG;
     if (!m->inited)
         return MS_E_NOTINIT;
-    EnterCriticalSection(&m->cs);
+    HOLD(&m->cs);
     if (n != m->state) {
         if (n == STREAMSTATE_STOP)
             m->base_ms = now_ms(m);
@@ -576,16 +501,9 @@ static HRESULT WINAPI m_set_state(IAMMultiMediaStream *s, STREAM_STATE n)
         m->state = n;
         snd_sync(m);
     }
-    LeaveCriticalSection(&m->cs);
     return S_OK;
 }
-static HRESULT WINAPI m_time(IAMMultiMediaStream *s, STREAM_TIME *t)
-{
-    if (!t)
-        return E_POINTER;
-    *t = st(now_ms(MMS(s)));
-    return S_OK;
-}
+COM_GET(m_time, IAMMultiMediaStream, STREAM_TIME, st(now_ms(MMS(t))))
 static HRESULT WINAPI m_duration(IAMMultiMediaStream *s, STREAM_TIME *t)
 {
     struct mms *m = MMS(s);
@@ -603,7 +521,7 @@ static HRESULT WINAPI m_seek(IAMMultiMediaStream *s, STREAM_TIME t)
     struct mms *m = MMS(s);
     if (!m->file)
         return MS_E_NOSTREAM;
-    EnterCriticalSection(&m->cs);
+    HOLD(&m->cs);
     m->base_ms = t <= 0 ? 0 : t / 10000 > m->length ? m->length : (DWORD)(t / 10000);
     m->t0 = GetTickCount();
     m->next = ms_frame(m, m->base_ms);
@@ -611,16 +529,9 @@ static HRESULT WINAPI m_seek(IAMMultiMediaStream *s, STREAM_TIME t)
         m->next++;
     ResetEvent(m->eos);
     snd_sync(m);
-    LeaveCriticalSection(&m->cs);
     return S_OK;
 }
-static HRESULT WINAPI m_eos_handle(IAMMultiMediaStream *s, HANDLE *h)
-{
-    if (!h)
-        return E_POINTER;
-    *h = MMS(s)->eos;
-    return S_OK;
-}
+COM_GET(m_eos_handle, IAMMultiMediaStream, HANDLE, MMS(t)->eos)
 static HRESULT WINAPI m_init(IAMMultiMediaStream *s, STREAM_TYPE t, DWORD f, IGraphBuilder *g)
 {
     struct mms *m = MMS(s);
@@ -654,7 +565,7 @@ static HRESULT WINAPI m_add(IAMMultiMediaStream *s, IUnknown *obj, const MSPID *
         IAMMultiMediaStream_Initialize(s, STREAMTYPE_READ, 0, NULL);
     if (!id)
         return E_POINTER;
-    if (same(id, &MSPID_PrimaryAudio)) {
+    if (same_guid(id, &MSPID_PrimaryAudio)) {
         if (!(f & AMMSF_ADDDEFAULTRENDERER))
             return E_NOTIMPL;       /* no audio media stream (our choice) */
         if (m->audio)
@@ -662,7 +573,7 @@ static HRESULT WINAPI m_add(IAMMultiMediaStream *s, IUnknown *obj, const MSPID *
         m->audio = 1;
         return S_OK;
     }
-    if (!same(id, &MSPID_PrimaryVideo) || f & AMMSF_ADDDEFAULTRENDERER)
+    if (!same_guid(id, &MSPID_PrimaryVideo) || f & AMMSF_ADDDEFAULTRENDERER)
         return E_NOTIMPL;
     if (m->v.added)
         return MS_E_PURPOSEID;
@@ -673,10 +584,8 @@ static HRESULT WINAPI m_add(IAMMultiMediaStream *s, IUnknown *obj, const MSPID *
         m->v.dd = dd;
     }
     m->v.added = 1;
-    if (out) {
-        *out = (IMediaStream *)&m->v.i;
-        IMediaStream_AddRef(*out);
-    }
+    if (out)
+        *out = com_ref(&m->v.i);
     return S_OK;
 }
 
@@ -741,14 +650,14 @@ static HRESULT mms_create(REFIID iid, void **out)
     if (!m)
         return E_OUTOFMEMORY;
     m->i.lpVtbl = (IAMMultiMediaStreamVtbl *)&mms_vtbl;
-    m->refs = 1;
+    m->ref = 1;
     m->v.i.lpVtbl = (IDirectDrawMediaStreamVtbl *)&vstream_vtbl;
     m->v.m = m;
     InitializeCriticalSection(&m->cs);
     m->eos = CreateEventA(NULL, TRUE, FALSE, NULL);
     m->state = STREAMSTATE_STOP;
     AVIFileInit();
-    InterlockedIncrement(&objects);
+    com_add();
     HRESULT r = m_qi(&m->i, iid, out);
     m_release(&m->i);
     return r;
@@ -756,85 +665,11 @@ static HRESULT mms_create(REFIID iid, void **out)
 
 /* ------------------------------------------------------- the COM server */
 
-static HRESULT WINAPI f_qi(IClassFactory *s, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    if (same(iid, &IID_IUnknown) || same(iid, &IID_IClassFactory)) {
-        *out = s;
-        InterlockedIncrement(&objects);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
-}
-static ULONG WINAPI f_addref(IClassFactory *s) { InterlockedIncrement(&objects); return 2; }
-static ULONG WINAPI f_release(IClassFactory *s) { InterlockedDecrement(&objects); return 1; }
-static HRESULT WINAPI f_create(IClassFactory *s, IUnknown *outer, REFIID iid, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (outer)
-        return CLASS_E_NOAGGREGATION;
-    return mms_create(iid, out);
-}
-static HRESULT WINAPI f_lock(IClassFactory *s, BOOL lock)
-{
-    if (lock)
-        InterlockedIncrement(&objects);
-    else
-        InterlockedDecrement(&objects);
-    return S_OK;
-}
-static const IClassFactoryVtbl f_vtbl = { f_qi, f_addref, f_release, f_create, f_lock };
-static IClassFactory factory = { (IClassFactoryVtbl *)&f_vtbl };
+const struct com_class com_classes[] = {
+    COM_CLASS(&CLSID_AMMultiMediaStream, mms_create, .name = "MMStream Class"),
+};
+const unsigned com_nclasses = 1;
 
-EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID cls, REFIID iid, LPVOID *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = NULL;
-    if (!same(cls, &CLSID_AMMultiMediaStream))
-        return CLASS_E_CLASSNOTAVAILABLE;
-    return f_qi(&factory, iid, out);
-}
-
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return objects ? S_FALSE : S_OK; }
-
-static const char clsid_key[] = "CLSID\\{49C47CE5-9BA4-11D0-8212-00C04FC32C45}";
-
-EXPORT HRESULT WINAPI DllRegisterServer(void)
-{
-    HKEY k;
-    char key[96], dll[MAX_PATH];
-    if (RegCreateKeyA(HKEY_CLASSES_ROOT, clsid_key, &k))
-        return E_FAIL;
-    RegSetValueExA(k, NULL, 0, REG_SZ, (const BYTE *)"MMStream Class", 15);
-    RegCloseKey(k);
-    snprintf_(key, sizeof key, "%s\\InprocServer32", clsid_key);
-    if (RegCreateKeyA(HKEY_CLASSES_ROOT, key, &k))
-        return E_FAIL;
-    if (!GetModuleFileNameA(module, dll, sizeof dll))
-        strncpy_(dll, "AMSTREAM.DLL", sizeof dll);
-    RegSetValueExA(k, NULL, 0, REG_SZ, (const BYTE *)dll, strlen(dll) + 1);
-    RegSetValueExA(k, "ThreadingModel", 0, REG_SZ, (const BYTE *)"Both", 5);
-    RegCloseKey(k);
-    return S_OK;
-}
-
-EXPORT HRESULT WINAPI DllUnregisterServer(void)
-{
-    char key[96];
-    snprintf_(key, sizeof key, "%s\\InprocServer32", clsid_key);
-    RegDeleteKeyA(HKEY_CLASSES_ROOT, key);
-    RegDeleteKeyA(HKEY_CLASSES_ROOT, clsid_key);
-    return S_OK;
-}
-
-EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
-{
-    if (why == DLL_PROCESS_ATTACH)
-        module = h;
-    return TRUE;
-}
+EXPORT HRESULT WINAPI DllRegisterServer(void) { return com_register(); }
+EXPORT HRESULT WINAPI DllUnregisterServer(void) { return com_unregister(); }
+EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

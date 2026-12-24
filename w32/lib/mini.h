@@ -54,6 +54,14 @@ static inline int hexval(int c)
 {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
+/* a string of plain characters as a wide one, cut to n with its 0 */
+static inline void wide_ascii(WCHAR *d, const char *s, unsigned n)
+{
+    unsigned i = 0;
+    for (; s[i] && i + 1 < n; i++)
+        d[i] = (WCHAR)(u8)s[i];
+    d[i] = 0;
+}
 /* characters of a wide string (NULL: 0) */
 static inline unsigned wlen(const WCHAR *s)
 {

@@ -44,8 +44,6 @@ DWORD fcc_lower(DWORD f)
     return r;
 }
 
-static int clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
-
 u32 vout_rgb(const struct vout *o, int r, int g, int b, int x, int y)
 {
     r = clip8(r); g = clip8(g); b = clip8(b);
@@ -82,8 +80,6 @@ static int out_kind(const BITMAPINFOHEADER *o, int *r565)
     return 0;
 }
 
-static int iabs_(int v) { return v < 0 ? -v : v; }
-
 static LRESULT query(const struct vcodec *c, const BITMAPINFOHEADER *in, const BITMAPINFOHEADER *out)
 {
     if (!in || !c->accepts(in))
@@ -93,18 +89,12 @@ static LRESULT query(const struct vcodec *c, const BITMAPINFOHEADER *in, const B
     int r565, bpp = out_kind(out, &r565);
     if (!bpp || !(c->outputs(in) & OUTF(bpp)))
         return ICERR_BADFORMAT;
-    if (out->biWidth != in->biWidth || iabs_(out->biHeight) != iabs_(in->biHeight))
+    if (out->biWidth != in->biWidth || iabs(out->biHeight) != iabs(in->biHeight))
         return ICERR_BADFORMAT;
     return ICERR_OK;
 }
 
-static int in_colours(const BITMAPINFOHEADER *in)
-{
-    if (in->biBitCount > 8)
-        return 0;
-    int n = in->biClrUsed ? (int)in->biClrUsed : 1 << in->biBitCount;
-    return n > 256 ? 256 : n;
-}
+static int in_colours(const BITMAPINFOHEADER *in) { return in->biBitCount > 8 ? 0 : (int)dib_colours(in); }
 
 /* the palette of an 8-bit output: the input's, or our dither palette */
 static void out_palette(const BITMAPINFOHEADER *in, RGBQUAD *dst, DWORD *n)
@@ -127,14 +117,7 @@ static LRESULT get_format(const struct vcodec *c, const BITMAPINFOHEADER *in, BI
     LRESULT need = (LRESULT)sizeof(BITMAPINFOHEADER) + (bpp == 8 ? 256 * 4 : 0);
     if (!out)
         return need;
-    memset(out, 0, sizeof *out);
-    out->biSize = sizeof *out;
-    out->biWidth = in->biWidth;
-    out->biHeight = iabs_(in->biHeight);
-    out->biPlanes = 1;
-    out->biBitCount = (WORD)bpp;
-    out->biCompression = BI_RGB;
-    out->biSizeImage = (DWORD)(((in->biWidth * bpp + 31) / 32) * 4 * out->biHeight);
+    dib_header(out, in, bpp);
     if (bpp == 8)
         out_palette(in, (RGBQUAD *)(out + 1), &out->biClrUsed);
     return ICERR_OK;
@@ -154,9 +137,9 @@ static LRESULT begin(struct cinst *ci, const BITMAPINFOHEADER *in, const BITMAPI
     struct vout *o = &ci->o;
     o->bpp = out_kind(out, &o->r565);
     o->w = in->biWidth;
-    o->h = iabs_(in->biHeight);
+    o->h = iabs(in->biHeight);
     o->topdown = out->biHeight < 0;
-    o->pitch = ((o->w * o->bpp + 31) / 32) * 4;
+    o->pitch = dib_pitch(o->w, o->bpp);
     o->npal = ci->ninpal;
     for (int i = 0; i < 256; i++)
         o->pal[i] = o->bpp == 8 ? (u32)i : i >= ci->ninpal ? 0
@@ -172,7 +155,7 @@ static int same_format(const struct cinst *ci, const BITMAPINFOHEADER *in, const
     int r565;
     return ci->begun && in->biWidth == ci->in.biWidth && in->biHeight == ci->in.biHeight &&
            in->biCompression == ci->in.biCompression && in->biBitCount == ci->in.biBitCount &&
-           out->biWidth == ci->o.w && iabs_(out->biHeight) == ci->o.h && (out->biHeight < 0) == ci->o.topdown &&
+           out->biWidth == ci->o.w && iabs(out->biHeight) == ci->o.h && (out->biHeight < 0) == ci->o.topdown &&
            out_kind(out, &r565) == ci->o.bpp && r565 == ci->o.r565;
 }
 
@@ -204,13 +187,9 @@ static LRESULT getinfo(const struct vcodec *c, ICINFO *ii, DWORD size)
     ii->dwFlags = VIDCF_TEMPORAL | VIDCF_FASTTEMPORALD;
     ii->dwVersion = 0x00010000;
     ii->dwVersionICM = ICVERSION;
-    for (int i = 0; c->name[i] && i < 15; i++)
-        ii->szName[i] = (WCHAR)c->name[i];
-    for (int i = 0; c->desc[i] && i < 127; i++)
-        ii->szDescription[i] = (WCHAR)c->desc[i];
-    const char *drv = "msvfw32.dll";
-    for (int i = 0; drv[i]; i++)
-        ii->szDriver[i] = (WCHAR)drv[i];
+    wide_ascii(ii->szName, c->name, 16);
+    wide_ascii(ii->szDescription, c->desc, 128);
+    wide_ascii(ii->szDriver, "msvfw32.dll", 128);
     return sizeof(ICINFO);
 }
 
@@ -220,7 +199,7 @@ static LRESULT dispatch(const struct vcodec *c, DWORD_PTR id, UINT msg, LPARAM a
     switch (msg) {
     case DRV_LOAD: case DRV_FREE: case DRV_ENABLE: case DRV_DISABLE:
         return 1;
-    case DRV_QUERYCONFIGURE:
+    case DRV_QUERYCONFIGURE: case ICM_GETSTATE: case ICM_SETSTATE:
         return 0;
     case DRV_OPEN: {
         const ICOPEN *op = (const ICOPEN *)b;
@@ -242,10 +221,6 @@ static LRESULT dispatch(const struct vcodec *c, DWORD_PTR id, UINT msg, LPARAM a
         return 1;
     case ICM_GETINFO:
         return getinfo(c, (ICINFO *)a, (DWORD)b);
-    case ICM_GETSTATE:
-        return 0;
-    case ICM_SETSTATE:
-        return 0;
     case ICM_ABOUT: case ICM_CONFIGURE:
         return ICERR_UNSUPPORTED;
     case ICM_DECOMPRESS_QUERY:
@@ -284,7 +259,7 @@ static LRESULT dispatch(const struct vcodec *c, DWORD_PTR id, UINT msg, LPARAM a
         if (!d || !d->lpbiSrc)
             return ICERR_BADPARAM;
         if (d->lpbiDst) {
-            int w = d->lpbiSrc->biWidth, h = iabs_(d->lpbiSrc->biHeight);
+            int w = d->lpbiSrc->biWidth, h = iabs(d->lpbiSrc->biHeight);
             if (d->xSrc || d->ySrc || (d->dxSrc && d->dxSrc != w) || (d->dySrc && d->dySrc != h) ||
                 d->xDst || d->yDst || (d->dxDst && d->dxDst != w) || (d->dyDst && d->dyDst != h))
                 return ICERR_BADFORMAT;

@@ -110,10 +110,10 @@ struct iv3 {
     unsigned nmv;
 };
 
-static u16 rd16(const u8 *p) { u16 v; memcpy(&v, p, 2); return v; }
-static u32 rd32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
-static void wr16(u8 *p, u32 v) { u16 t = (u16)v; memcpy(p, &t, 2); }
-static void wr32(u8 *p, u32 v) { memcpy(p, &v, 4); }
+static u16 rd16(const u8 *p) { u16 v; __builtin_memcpy(&v, p, 2); return v; }
+static u32 rd32(const u8 *p) { u32 v; __builtin_memcpy(&v, p, 4); return v; }
+static void wr16(u8 *p, u32 v) { u16 t = (u16)v; __builtin_memcpy(p, &t, 2); }
+static void wr32(u8 *p, u32 v) { __builtin_memcpy(p, &v, 4); }
 static u32 le32(const u8 *p) { return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 static u32 le16(const u8 *p) { return p[0] | (u32)p[1] << 8; }
 /* average without rounding, four pixels at a time */
@@ -222,10 +222,29 @@ static void fill8(u8 *d, u32 lo, u32 hi, int n, int pitch)
     }
 }
 
+/* line d of n pixels: the average of the lines a and b */
+static inline void mean_line(u8 *d, const u8 *a, const u8 *b, int n)
+{
+    for (int i = 0; i < n; i += 4)
+        wr32(d + i, avg32(rd32(a + i), rd32(b + i)));
+}
+
+/* line d = line s plus deltas d1 and d2 of table t: 2 and 2 pixels, or 4 and 4 */
+static inline void add_line4(u8 *d, const u8 *s, const struct vq *t, unsigned d1, unsigned d2)
+{
+    wr16(d, (rd16(s) + t->d[d1]) & 0x7F7F);
+    wr16(d + 2, (rd16(s + 2) + t->d[d2]) & 0x7F7F);
+}
+static inline void add_line8(u8 *d, u32 a, u32 b, const struct vq *t, unsigned d1, unsigned d2)
+{
+    wr32(d, (a + (u32)t->m[d1]) & 0x7F7F7F7Fu);
+    wr32(d + 4, (b + (u32)t->m[d2]) & 0x7F7F7F7Fu);
+}
+
 static void copy4(u8 *d, const u8 *s, int pitch, int n)
 {
     for (; n > 0; n--, d += pitch, s += pitch)
-        memcpy(d, s, 4);
+        wr32(d, rd32(s));
 }
 
 /* the 8-pixel run at ref copied over 8 lines (mode 10 intra): at the top
@@ -237,8 +256,7 @@ static void lines_m10(u8 *dst, const u8 *ref, int pitch, int n, int top)
         lo = rep32(lo);
         hi = rep32(hi);
         fill8(dst + pitch, lo, hi, n - 1, pitch);
-        wr32(dst, avg32(rd32(ref), rd32(dst + pitch)));
-        wr32(dst + 4, avg32(rd32(ref + 4), rd32(dst + pitch + 4)));
+        mean_line(dst, ref, dst + pitch, 8);
     } else
         fill8(dst, lo, hi, n, pitch);
 }
@@ -290,13 +308,12 @@ static int cell_data(struct cell *c, u8 *block, const u8 *ref_block, int pitch, 
                             }
                         }
                         if (mode <= 4) {
-                            wr16(dst + line_off, (rd16(ref) + t->d[d1]) & 0x7F7F);
-                            wr16(dst + line_off + 2, (rd16(ref + 2) + t->d[d2]) & 0x7F7F);
+                            add_line4(dst + line_off, ref, t, d1, d2);
                             if (mode >= 3) {
                                 if (top && !c->y)
-                                    memcpy(dst, dst + pitch, 4);
+                                    wr32(dst, rd32(dst + pitch));
                                 else
-                                    wr32(dst, avg32(rd32(ref), rd32(dst + pitch)));
+                                    mean_line(dst, ref, dst + pitch, 4);
                             }
                         } else if (mode == 10 && !c->mv) {
                             u32 a = rd32(ref), b = rd32(ref + 4);
@@ -304,24 +321,17 @@ static int cell_data(struct cell *c, u8 *block, const u8 *ref_block, int pitch, 
                                 a = rep32(a);
                                 b = rep32(b);
                             }
-                            wr32(dst + pitch, (a + (u32)t->m[d1]) & 0x7F7F7F7Fu);
-                            wr32(dst + pitch + 4, (b + (u32)t->m[d2]) & 0x7F7F7F7Fu);
-                            if (top && !c->y) {
+                            add_line8(dst + pitch, a, b, t, d1, d2);
+                            if (top && !c->y)
                                 memcpy(dst, dst + pitch, 8);
-                            } else {
-                                wr32(dst, avg32(rd32(ref), rd32(dst + pitch)));
-                                wr32(dst + 4, avg32(rd32(ref + 4), rd32(dst + pitch + 4)));
-                            }
+                            else
+                                mean_line(dst, ref, dst + pitch, 8);
                         } else if (mode == 10) {    /* inter, 8x8 */
-                            wr32(dst, (rd32(dst) + (u32)t->m[d1]) & 0x7F7F7F7Fu);
-                            wr32(dst + 4, (rd32(dst + 4) + (u32)t->m[d2]) & 0x7F7F7F7Fu);
-                            wr32(dst + pitch, (rd32(dst + pitch) + (u32)t->m[d1]) & 0x7F7F7F7Fu);
-                            wr32(dst + pitch + 4, (rd32(dst + pitch + 4) + (u32)t->m[d2]) & 0x7F7F7F7Fu);
+                            add_line8(dst, rd32(dst), rd32(dst + 4), t, d1, d2);
+                            add_line8(dst + pitch, rd32(dst + pitch), rd32(dst + pitch + 4), t, d1, d2);
                         } else {                    /* mode 11 */
-                            wr16(dst, (rd16(dst) + t->d[d1]) & 0x7F7F);
-                            wr16(dst + 2, (rd16(dst + 2) + t->d[d2]) & 0x7F7F);
-                            wr16(dst + pitch, (rd16(dst + pitch) + t->d[d1]) & 0x7F7F);
-                            wr16(dst + pitch + 2, (rd16(dst + pitch + 2) + t->d[d2]) & 0x7F7F);
+                            add_line4(dst, dst, t, d1, d2);
+                            add_line4(dst + pitch, dst + pitch, t, d1, d2);
                         }
                     } else {
                         switch (code) {
@@ -543,8 +553,6 @@ static int decode_plane(struct iv3 *st, struct plane *pl, const u8 *d, int size,
 }
 
 /* --- output ------------------------------------------------------------------- */
-
-static int clip8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
 static void output(struct cinst *ci, struct iv3 *st, u8 *bits)
 {
