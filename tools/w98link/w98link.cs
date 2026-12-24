@@ -586,7 +586,8 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   run ""CMD"" [/wait SECONDS]       start a program; /wait: its exit code
                                   (w98link's own exit code: 0 if it was 0)
   put LOCAL REMOTE                send a file (LZ4 packed, CRC checked)
-  get REMOTE LOCAL                fetch a file
+  get REMOTE LOCAL                fetch a file (CRC checked; LOCAL changes
+                                  only once the whole file is here)
   crc REMOTE                      size and CRC-32 of a file
   ls PATTERN                      list (C:\*.*)
   del REMOTE | mkdir REMOTE
@@ -690,7 +691,7 @@ Options: /noflow (no RTS/CTS).";
                 ag.Crc32(a[2], out size, out crc);
                 if (size != d.Length || crc != Crc.Of(d, 0, d.Length))
                     throw new AgentException("the copy is different from the file there");
-                File.WriteAllBytes(a[3], d);
+                Save(a[3], d);
                 Console.WriteLine("{0} bytes in {1:0.0} s, CRC ok", d.Length, sw.Elapsed.TotalSeconds);
                 return 0;
             }
@@ -842,6 +843,41 @@ Options: /noflow (no RTS/CTS).";
         };
     }
 
+    // data in place of the local file path, which stays as it was if the
+    // write fails: the bytes go to a new file next to it first
+    static void Save(string path, byte[] data)
+    {
+        path = Path.GetFullPath(path);
+        if (path.StartsWith("/dev/")) {         // Mono: a device, nothing to keep
+            File.WriteAllBytes(path, data);
+            return;
+        }
+        bool there = File.Exists(path);
+        string part = Path.Combine(Path.GetDirectoryName(path), ".w98link-" + Guid.NewGuid().ToString("N"));
+        string old = part + ".old";
+        try {
+            using (var f = new FileStream(part, FileMode.CreateNew, FileAccess.Write)) {
+                f.Write(data, 0, data.Length);
+                f.Flush(true);
+            }
+            if (there)
+                File.Replace(part, path, old);  // keeps the attributes and the access rights
+            else
+                File.Move(part, path);
+        } catch {
+            // Replace renames twice and can fail in between
+            if (File.Exists(old) && !File.Exists(path))
+                File.Move(old, path);
+            File.Delete(part);
+            throw;
+        }
+        try {
+            File.Delete(old);
+        } catch (Exception e) {     // the new file is in place all the same
+            Console.Error.WriteLine("w98link: the old file is left as " + old + ": " + e.Message);
+        }
+    }
+
     static int Shot(Agent ag, string file, int bpp)
     {
         int w, h, bits;
@@ -864,10 +900,12 @@ Options: /noflow (no RTS/CTS).";
         bw.Flush();
         if (file.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) {
             bmp.Position = 0;
+            var png = new MemoryStream();
             using (var b = new System.Drawing.Bitmap(bmp))
-                b.Save(file, System.Drawing.Imaging.ImageFormat.Png);
-        } else
-            File.WriteAllBytes(file, bmp.ToArray());
+                b.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            bmp = png;
+        }
+        Save(file, bmp.ToArray());
         Console.WriteLine("{0}x{1}, {2} bits, {3:0.0} s", w, h, bits, sw.Elapsed.TotalSeconds);
         return 0;
     }
