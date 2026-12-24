@@ -149,7 +149,7 @@ static void system_dir(const struct drv_ctx *c, char *out, size_t cap)
     snprintf(out, cap, "%sSYSTEM", c->windir);
     for (; *out; out++)
         if (*out == '/')
-            *out = c->sep;
+            *out = DRV_SEP;
 }
 
 static void test_install(const char *dir, const char *inf_src, const char *vxd)

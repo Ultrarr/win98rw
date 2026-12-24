@@ -48,12 +48,10 @@ static void result(const char *s)
 {
     printf("%s\n", s);
 #if defined(_WIN32) && defined(__i386__)
-    if (testmode) {
-        for (const char *p = s; *p; p++)
-            __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
-        __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\r'));
-        __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
-    }
+    char b[204];
+    snprintf(b, sizeof b, "%s\r\n", s);
+    for (const char *p = b; testmode && *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
 #endif
 }
 
@@ -148,9 +146,10 @@ static int find_test(struct hw_dev *d, int n, const char *windir, int installed)
 {
     const struct hw_dev *hb = 0, *isa = 0;
     for (int i = 0; i < n; i++) {
-        if (!cfg_strnicmp(d[i].ids[d[i].nhw ? d[i].nhw - 1 : 0], "PCI\\VEN_8086&DEV_1237", 21))
+        const char *id = d[i].ids[d[i].nhw ? d[i].nhw - 1 : 0];
+        if (!cfg_strnicmp(id, "PCI\\VEN_8086&DEV_1237", 21))
             hb = &d[i];
-        if (!cfg_strnicmp(d[i].ids[d[i].nhw ? d[i].nhw - 1 : 0], "PCI\\VEN_8086&DEV_7000", 21))
+        if (!cfg_strnicmp(id, "PCI\\VEN_8086&DEV_7000", 21))
             isa = &d[i];
     }
     const char *why = 0;
@@ -164,18 +163,14 @@ static int find_test(struct hw_dev *d, int n, const char *windir, int installed)
         why = "the drivers were not installed";
     else {
         char p[300];
-#ifdef _WIN32
-        snprintf(p, sizeof p, "%sSYSTEM\\PACKTEST.TXT", windir);
-#else
-        snprintf(p, sizeof p, "%sSYSTEM/PACKTEST.TXT", windir);
-#endif
+        snprintf(p, sizeof p, "%sSYSTEM%cPACKTEST.TXT", windir, DRV_SEP);
         unsigned long len = 0;
         char *t = drv_read_file(p, &len);
         if (!t || len < 40 || !strstr(t, "win98rw driver pack test file, expanded from SZDD"))
             why = "PACKTEST.TXT was not expanded";
         free(t);
         if (!why && (drv_reg_load(windir) != 1 ||
-                     !reg_str(reg_open_path("HKLM\\Enum", 0) ? reg_open(reg_open_path("HKLM\\Enum", 0), hb->instance, 0) : 0, "Driver")))
+                     !reg_str(reg_open(reg_open_path("HKLM\\Enum", 0), hb->instance, 0), "Driver")))
             why = "no Driver= in the host bridge's Enum key";
     }
     char b[200];
@@ -191,25 +186,31 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((a[0] == '/' || a[0] == '-') && a[1] && !a[2]) {
+            const char **to = 0;    /* where its argument goes */
             switch (a[1] | 0x20) {
             case 'l': list = 1; break;
             case 'q': quiet = 1; break;
             case 't': testmode = 1; break;
-            case 'd': if (++i >= argc) return usage(); dir = argv[i]; break;
-            case 's': if (++i >= argc) return usage(); section = argv[i]; break;
-            case 'i': if (++i >= argc) return usage(); inst = argv[i]; break;
-            case 'm': if (++i >= argc) return usage(); model = argv[i]; break;
+            case 'd': to = &dir; break;
+            case 's': to = &section; break;
+            case 'i': to = &inst; break;
+            case 'm': to = &model; break;
             case 'f': findm = 1; break;
             case 'a': all = 1; break;
             case 'c': children = 1; break;
             case 'x': reindex = 1; break;
             case 'r': removem = 1; break;
             case 'h':
-                if (++i >= argc || ngiven >= 16) return usage();
-                given[ngiven++] = argv[i];
+                if (ngiven >= 16)
+                    return usage();
+                to = &given[ngiven++];
                 break;
             default: return usage();
             }
+            if (to && ++i >= argc)
+                return usage();
+            if (to)
+                *to = argv[i];
         } else if (!inf_path)
             inf_path = a;
         else if (!hwid)
@@ -230,27 +231,16 @@ int main(int argc, char **argv)
 
     struct drv_ctx c;
     memset(&c, 0, sizeof c);
-#ifdef _WIN32
-    c.sep = '\\';
-#else
-    c.sep = '/';
-#endif
     char windir[260];
-    if (!dir) {                 /* the directory of the program */
-        snprintf(windir, sizeof windir, "%s", argv[0]);
-        char *s = strrchr(windir, '\\'), *s2 = strrchr(windir, '/');
-        if (s2 > s)
-            s = s2;
-        if (!s && windir[0] && windir[1] == ':')
-            s = windir + 1;
-        if (s)
-            s[1] = 0;
-        else
-            windir[0] = 0;
-    } else {
+    if (!dir)                   /* the directory of the program */
+        snprintf(windir, sizeof windir, "%.*s", (int)inf_dir_len(argv[0]), argv[0]);
+    else {
         size_t n = strlen(dir);
-        snprintf(windir, sizeof windir, "%s%s", dir,
-                 n && dir[n - 1] != '\\' && dir[n - 1] != '/' && dir[n - 1] != ':' ? (c.sep == '\\' ? "\\" : "/") : "");
+        snprintf(windir, sizeof windir, "%s", dir);
+        if (n && n + 1 < sizeof windir && !strchr("\\/:", dir[n - 1])) {
+            windir[n] = DRV_SEP;
+            windir[n + 1] = 0;
+        }
     }
     c.windir = windir;
     c.quiet = quiet;

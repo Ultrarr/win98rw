@@ -22,22 +22,15 @@
 #define INDEX_NAME "DRVINDEX.TXT"
 #define INDEX_HEAD "; win98rw driver index 1"
 
-static char psep(void)
-{
-#ifdef _WIN32
-    return '\\';
-#else
-    return '/';
-#endif
-}
-
+/* a path of the pack, with this system's separators */
 static void join(char *out, size_t cap, const char *dir, const char *name)
 {
     size_t n = strlen(dir);
-    if (n && (dir[n - 1] == '\\' || dir[n - 1] == '/'))
-        snprintf(out, cap, "%s%s", dir, name);
-    else
-        snprintf(out, cap, "%s%c%s", dir, psep(), name);
+    int sep = n && dir[n - 1] != '\\' && dir[n - 1] != '/';
+    snprintf(out, cap, "%s%s%s", dir, sep ? "/" : "", name);
+    for (char *p = out; *p; p++)
+        if (*p == '\\' || *p == '/')
+            *p = DRV_SEP;
 }
 
 static int ends_with_inf(const char *n)
@@ -120,8 +113,7 @@ static void index_inf(struct ix *x, const char *path)
             clean(id, sizeof id, m[i].ids[k]);
             if (!id[0])
                 continue;
-            for (char *p = id; *p; p++)
-                *p = (char)toupper((unsigned char)*p);
+            inf_upper(id);
             fprintf(x->out, "%s\t%d\t%lu\t%u.%u.%u.%u\t%s\t%s\t%s\t%s\r\n", id, k, date,
                     v[0], v[1], v[2], v[3], cls[0] ? cls : "Unknown", rel, sec, desc);
             x->lines++;
@@ -318,8 +310,7 @@ int hw_from_text(struct hw_dev *d, const char *t)
     memset(d, 0, sizeof *d);
     char b[16];
     snprintf(b, sizeof b, "*%s", id);
-    for (char *p = b; *p; p++)
-        *p = (char)toupper((unsigned char)*p);
+    inf_upper(b);
     add_id(d, b);
     d->nhw = 1;
     snprintf(d->instance, sizeof d->instance, "BIOS\\%s\\00", b);
@@ -529,11 +520,7 @@ const char *drvpack_install(struct drv_ctx *c, const char *pack, struct hw_dev *
         return "no driver in the pack";
     const struct hw_match *m = &d->cand[k];
     char path[400];
-    size_t n = strlen(pack);
-    snprintf(path, sizeof path, "%s%s%s", pack, n && pack[n - 1] != '\\' && pack[n - 1] != '/' ? "\\" : "", m->inf);
-    for (char *p = path; *p; p++)
-        if (*p == '\\' || *p == '/')
-            *p = c->sep ? c->sep : psep();
+    join(path, sizeof path, pack, m->inf);
     struct inf *inf = drv_open(c, path);
     if (!inf)
         return "cannot read the INF";

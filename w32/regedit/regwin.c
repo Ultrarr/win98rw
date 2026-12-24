@@ -68,11 +68,6 @@ static unsigned test_menu;          /* the commands that menu offered, bit id - 
 static const char *auto_answer;     /* the self-test's answer to the next dialog */
 static BYTE buf[65536];
 
-static const char *const roots[] = {
-    "HKEY_CLASSES_ROOT", "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE",
-    "HKEY_USERS", "HKEY_CURRENT_CONFIG", "HKEY_DYN_DATA",
-};
-
 /* -------------------------------------------------------------- strings */
 
 /* a string of regedit.rc; the last few stay valid */
@@ -147,28 +142,26 @@ static char **subkeys(const char *path, int *n)
     return v;
 }
 
-/* copies the values and subkeys of src into dst */
-static LONG copy_tree(HKEY src, HKEY dst)
+/* copies the key name of from, with everything under it, to the key as of to */
+static LONG copy_key(HKEY from, const char *name, HKEY to, const char *as)
 {
-    char name[260];
-    LONG r = ERROR_SUCCESS;
-    for (DWORD i = 0; !r; i++) {
-        DWORD nl = sizeof name, dl = sizeof buf, type;
-        LONG e = RegEnumValueA(src, i, name, &nl, NULL, &type, buf, &dl);
-        if (e)
-            break;
-        r = RegSetValueExA(dst, name, 0, type, buf, dl);
-    }
-    for (DWORD i = 0; !r && RegEnumKeyA(src, i, name, sizeof name) == ERROR_SUCCESS; i++) {
-        HKEY s, d;
-        if ((r = RegOpenKeyA(src, name, &s)))
-            break;
-        if (!(r = RegCreateKeyA(dst, name, &d))) {
-            r = copy_tree(s, d);
-            RegCloseKey(d);
+    char sub[260];
+    HKEY src, dst;
+    LONG r = RegOpenKeyA(from, name, &src);
+    if (r)
+        return r;
+    if (!(r = RegCreateKeyA(to, as, &dst))) {
+        for (DWORD i = 0; !r; i++) {
+            DWORD nl = sizeof sub, dl = sizeof buf, type;
+            if (RegEnumValueA(src, i, sub, &nl, NULL, &type, buf, &dl))
+                break;
+            r = RegSetValueExA(dst, sub, 0, type, buf, dl);
         }
-        RegCloseKey(s);
+        for (DWORD i = 0; !r && RegEnumKeyA(src, i, sub, sizeof sub) == ERROR_SUCCESS; i++)
+            r = copy_key(src, sub, dst, sub);
+        RegCloseKey(dst);
     }
+    RegCloseKey(src);
     return r;
 }
 
@@ -249,8 +242,8 @@ static void expand(int i)
         return;
     n->open = 1;
     if (n->depth == 0) {
-        for (int k = 0; k < (int)(sizeof roots / sizeof roots[0]); k++)
-            tree_insert(i + 1 + k, 1, roots[k]);
+        for (int k = 0; rt_root_at(k); k++)
+            tree_insert(i + 1 + k, 1, rt_root_at(k));
         return;
     }
     int nk;
@@ -368,6 +361,14 @@ static void reread(int i)
 static int vcount(void) { return count(vals); }
 static struct val *val_at(int i) { return i < 0 ? NULL : (struct val *)SendMessageA(vals, LB_GETITEMDATA, i, 0); }
 
+static int val_index(const char *name)
+{
+    for (int i = 0; i < vcount(); i++)
+        if (!_stricmp(val_at(i)->name, name))
+            return i;
+    return -1;
+}
+
 static void format_data(DWORD type, const BYTE *d, DWORD len, char *out, size_t cap)
 {
     size_t o = 0;
@@ -473,11 +474,7 @@ static void show_values_sel(const char *keep)
         }
         free(rec);
     }
-    int sel = -1;
-    for (int i = 0; keep && i < vcount(); i++)
-        if (!_stricmp(val_at(i)->name, keep))
-            sel = i;
-    SendMessageA(vals, LB_SETCURSEL, sel, 0);
+    SendMessageA(vals, LB_SETCURSEL, keep ? val_index(keep) : -1, 0);
     SendMessageA(vals, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(vals, NULL, TRUE);
 }
@@ -685,41 +682,21 @@ static void rename_key(void)
         message(T(IDS_KEY_BACKSLASH), MB_ICONSTOP);
         return;
     }
-    HKEY parent = open_path(node_at(p)->path), src = NULL, dst = NULL, t;
+    HKEY parent = open_path(node_at(p)->path), t;
     LONG r = !parent ? ERROR_BADKEY : 0;
     if (!r && _stricmp(to, from) && RegOpenKeyA(parent, to, &t) == ERROR_SUCCESS) {
         RegCloseKey(t);
         r = ERROR_ALREADY_EXISTS;
     }
-    if (!r && !(r = RegOpenKeyA(parent, from, &src))) {
-        if (!_stricmp(to, from)) {      /* only the case changes: through a temporary name */
-            char tmp[300];
-            snprintf(tmp, sizeof tmp, "%s.$rename$", from);
-            if (!(r = RegCreateKeyA(parent, tmp, &dst))) {
-                r = copy_tree(src, dst);
-                RegCloseKey(dst);
-            }
-            RegCloseKey(src);
-            src = NULL;
-            if (!r && !(r = RegDeleteKeyA(parent, from)) && !(r = RegOpenKeyA(parent, tmp, &src))) {
-                if (!(r = RegCreateKeyA(parent, to, &dst))) {
-                    r = copy_tree(src, dst);
-                    RegCloseKey(dst);
-                }
-                RegCloseKey(src);
-                src = NULL;
-                if (!r)
-                    r = RegDeleteKeyA(parent, tmp);
-            }
-        } else if (!(r = RegCreateKeyA(parent, to, &dst))) {
-            r = copy_tree(src, dst);
-            RegCloseKey(dst);
-            RegCloseKey(src);
-            src = NULL;
-            r = r ? r : RegDeleteKeyA(parent, from);
-        }
-        if (src)
-            RegCloseKey(src);
+    if (!r && _stricmp(to, from)) {
+        if (!(r = copy_key(parent, from, parent, to)))
+            r = RegDeleteKeyA(parent, from);
+    } else if (!r) {                    /* only the case changes: through a temporary name */
+        char tmp[300];
+        snprintf(tmp, sizeof tmp, "%s.$rename$", from);
+        if (!(r = copy_key(parent, from, parent, tmp)) && !(r = RegDeleteKeyA(parent, from)) &&
+            !(r = copy_key(parent, tmp, parent, to)))
+            r = RegDeleteKeyA(parent, tmp);
     }
     close_key(parent);
     if (r == ERROR_ALREADY_EXISTS)
@@ -824,8 +801,6 @@ static void new_value(DWORD type)
     rename_value();
 }
 
-static void out_file(void *ctx, const char *s, unsigned n) { fwrite(s, 1, n, (FILE *)ctx); }
-
 static void export_file(void)
 {
     struct node *n = cur_node();
@@ -834,22 +809,9 @@ static void export_file(void)
         return;
     if (!strchr(file, '.'))
         strcat(file, ".REG");
-    FILE *f = fopen(file, "wb");
-    if (!f) {
-        snprintf(msg, sizeof msg, T(IDS_CANNOT_CREATE_FILE), file);
-        message(msg, MB_ICONSTOP);
-        return;
-    }
-    struct rt_out o = { out_file, f };
-    LONG r = ERROR_SUCCESS;
-    if (n && n->depth)
-        r = rt_export(n->path, &o, 1);
-    else
-        for (int k = 0; k < (int)(sizeof roots / sizeof roots[0]) && !r; k++)
-            if (!strcmp(roots[k], "HKEY_LOCAL_MACHINE") || !strcmp(roots[k], "HKEY_USERS"))
-                r = rt_export(roots[k], &o, !strcmp(roots[k], "HKEY_LOCAL_MACHINE"));
-    if (fclose(f) || r) {
-        snprintf(msg, sizeof msg, T(IDS_CANNOT_EXPORT), file, (long)r);
+    LONG r = rt_export_file(file, n && n->depth ? n->path : NULL);
+    if (r) {
+        snprintf(msg, sizeof msg, T(r == RT_NOFILE ? IDS_CANNOT_CREATE_FILE : IDS_CANNOT_EXPORT), file, (long)r);
         message(msg, MB_ICONSTOP);
     }
 }
@@ -859,26 +821,11 @@ static void import_file(void)
     char file[MAX_PATH], msg[400];
     if (!ask(T(IDS_IMPORT), T(IDS_IMPORT_LABEL), "", file, sizeof file))
         return;
-    FILE *f = fopen(file, "rb");
-    if (!f) {
-        snprintf(msg, sizeof msg, T(IDS_CANNOT_OPEN), file);
-        message(msg, MB_ICONSTOP);
-        return;
-    }
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *t = sz >= 0 ? malloc((size_t)sz + 1) : NULL;
-    int ok = t && fread(t, 1, (size_t)sz, f) == (size_t)sz;
-    fclose(f);
-    unsigned line = 0;
-    int e = ok ? rt_import(t, (unsigned)sz, &line) : 1;
-    free(t);
-    if (e)
-        snprintf(msg, sizeof msg, T(IDS_IMPORT_ERRORS), file, e, line);
-    else
-        snprintf(msg, sizeof msg, T(IDS_IMPORTED), file);
-    refresh();
+    unsigned line;
+    int e = rt_import_file(file, &line);
+    snprintf(msg, sizeof msg, T(e == RT_NOFILE ? IDS_CANNOT_OPEN : e ? IDS_IMPORT_ERRORS : IDS_IMPORTED), file, e, line);
+    if (e != RT_NOFILE)
+        refresh();
     message(msg, e ? MB_ICONSTOP : MB_ICONINFORMATION);
 }
 
@@ -901,7 +848,6 @@ static void copy_name(void)
         GlobalFree(g);
     CloseClipboard();
 }
-
 
 static void toggle(int i)
 {
@@ -1294,13 +1240,12 @@ static const char *sel_path(void) { struct node *n = cur_node(); return n ? n->p
 
 static int select_value(const char *name)
 {
-    for (int i = 0; i < vcount(); i++)
-        if (!_stricmp(val_at(i)->name, name)) {
-            SendMessageA(vals, LB_SETCURSEL, i, 0);
-            vals_focus = 1;
-            return 1;
-        }
-    return 0;
+    int i = val_index(name);
+    if (i < 0)
+        return 0;
+    SendMessageA(vals, LB_SETCURSEL, i, 0);
+    vals_focus = 1;
+    return 1;
 }
 
 #define BIT(id) (1u << ((id) - 100))
@@ -1323,14 +1268,6 @@ static void rclick(HWND lb, int i, UINT pick)
     ClientToScreen(lb, &pt);
     test_pick = pick;
     SendMessageA(mainwnd, WM_CONTEXTMENU, (WPARAM)lb, MAKELPARAM(pt.x, pt.y));
-}
-
-static int val_index(const char *name)
-{
-    for (int i = 0; i < vcount(); i++)
-        if (!_stricmp(val_at(i)->name, name))
-            return i;
-    return -1;
 }
 
 #define BASE "HKEY_LOCAL_MACHINE\\Software\\win98rw"
@@ -1675,7 +1612,6 @@ int regwin_main(int test)
     if (test)
         SetTimer(mainwnd, 1, 100, NULL);
     MSG msg;
-    int rc = 0;
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && key(msg.hwnd, msg.wParam))
             continue;
@@ -1684,6 +1620,5 @@ int regwin_main(int test)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
-    rc = testing ? test_rc : (int)msg.wParam;
-    return rc;
+    return testing ? test_rc : (int)msg.wParam;
 }

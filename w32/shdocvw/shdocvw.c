@@ -294,13 +294,31 @@ static LRESULT CALLBACK wb_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcA(h, m, wp, lp);
 }
 
+/* the three calls of IUnknown for the interface at field f of the control */
+#define UNKNOWN(p, I, f)                                                                \
+    static HRESULT WINAPI p##_qi(I *s, REFIID r, void **o) { return wb_qi(WB(s, f), r, o); } \
+    static ULONG WINAPI p##_addref(I *s) { return wb_addref(WB(s, f)); }                \
+    static ULONG WINAPI p##_release(I *s) { return wb_release(WB(s, f)); }
+UNKNOWN(b, IWebBrowser2, vt)
+UNKNOWN(o, IOleObject, ovt)
+UNKNOWN(ip, IOleInPlaceObject, ipvt)
+UNKNOWN(a, IOleInPlaceActiveObject, avt)
+UNKNOWN(c, IOleControl, cvt)
+UNKNOWN(p, IPersistStreamInit, pvt)
+UNKNOWN(cc, IConnectionPointContainer, cpvt)
+
+/* the answer of a method that gives v in *p */
+#define ANSWER(p, v)          \
+    do {                      \
+        if (!(p))             \
+            return E_POINTER; \
+        *(p) = (v);           \
+        return S_OK;          \
+    } while (0)
+
 /* --------------------------------------------------------- IWebBrowser2 */
 
 #define THIS_WB struct wb *w = WB(s, vt)
-
-static HRESULT WINAPI b_qi(IWebBrowser2 *s, REFIID r, void **o) { THIS_WB; return wb_qi(w, r, o); }
-static ULONG WINAPI b_addref(IWebBrowser2 *s) { THIS_WB; return wb_addref(w); }
-static ULONG WINAPI b_release(IWebBrowser2 *s) { THIS_WB; return wb_release(w); }
 
 /* IDispatch: no type information; our choice: hosts of this control call
  * it through the vtable, so names and Invoke are not served */
@@ -408,10 +426,7 @@ static HRESULT WINAPI b_document(IWebBrowser2 *s, IDispatch **d)
 
 static HRESULT WINAPI b_toplevel(IWebBrowser2 *s, VARIANT_BOOL *b)
 {
-    if (!b)
-        return E_POINTER;
-    *b = VARIANT_FALSE;                 /* the control, not a browser frame */
-    return S_OK;
+    ANSWER(b, VARIANT_FALSE);    /* the control, not a browser frame */
 }
 
 static HRESULT bstr_out(BSTR *out, const WCHAR *s)
@@ -452,16 +467,9 @@ static HRESULT put_coord(struct wb *w, long v, int which)
     if (!w->wnd)
         return S_OK;
     RECT r = wnd_rect(w);
-    int x = r.left, y = r.top, cx = r.right - r.left, cy = r.bottom - r.top;
-    if (which == 0)
-        x = v;
-    else if (which == 1)
-        y = v;
-    else if (which == 2)
-        cx = v;
-    else
-        cy = v;
-    MoveWindow(w->wnd, x, y, cx, cy, TRUE);
+    long at[4] = { r.left, r.top, r.right - r.left, r.bottom - r.top };
+    at[which] = v;
+    MoveWindow(w->wnd, at[0], at[1], at[2], at[3], TRUE);
     return S_OK;
 }
 
@@ -479,10 +487,7 @@ static HRESULT WINAPI b_locurl(IWebBrowser2 *s, BSTR *n) { THIS_WB; return bstr_
 
 static HRESULT WINAPI b_busy(IWebBrowser2 *s, VARIANT_BOOL *b)
 {
-    if (!b)
-        return E_POINTER;
-    *b = VARIANT_FALSE;
-    return S_OK;
+    ANSWER(b, VARIANT_FALSE);
 }
 
 static HRESULT WINAPI b_quit(IWebBrowser2 *s) { return E_FAIL; }      /* only a browser frame quits */
@@ -503,37 +508,23 @@ static HRESULT WINAPI b_hwnd(IWebBrowser2 *s, SHANDLE_PTR *h)
     *h = 0;
     return E_FAIL;                      /* the control has no frame window */
 }
-static HRESULT WINAPI b_fullname(IWebBrowser2 *s, BSTR *n)
+static HRESULT module_path(BSTR *n, int folder)
 {
     char a[MAX_PATH];
     WCHAR u[MAX_PATH];
     if (!GetModuleFileNameA(module, a, sizeof a))
         strncpy_(a, "SHDOCVW.DLL", sizeof a);
+    if (folder)
+        *(char *)path_base(a) = 0;
     MultiByteToWideChar(CP_ACP, 0, a, -1, u, MAX_PATH);
     return bstr_out(n, u);
 }
-static HRESULT WINAPI b_path(IWebBrowser2 *s, BSTR *n)
-{
-    char a[MAX_PATH];
-    WCHAR u[MAX_PATH];
-    if (!GetModuleFileNameA(module, a, sizeof a))
-        a[0] = 0;
-    char *slash = NULL;
-    for (char *p = a; *p; p++)
-        if (*p == '\\')
-            slash = p;
-    if (slash)
-        slash[1] = 0;
-    MultiByteToWideChar(CP_ACP, 0, a, -1, u, MAX_PATH);
-    return bstr_out(n, u);
-}
+static HRESULT WINAPI b_fullname(IWebBrowser2 *s, BSTR *n) { return module_path(n, 0); }
+static HRESULT WINAPI b_path(IWebBrowser2 *s, BSTR *n) { return module_path(n, 1); }
 
 static HRESULT get_bool(VARIANT_BOOL *out, VARIANT_BOOL v)
 {
-    if (!out)
-        return E_POINTER;
-    *out = v;
-    return S_OK;
+    ANSWER(out, v);
 }
 #define BOOLPROP(name, field)                                                                                  \
     static HRESULT WINAPI b_get_##name(IWebBrowser2 *s, VARIANT_BOOL *v) { THIS_WB; return get_bool(v, w->field); } \
@@ -563,28 +554,19 @@ static HRESULT WINAPI b_put_stext(IWebBrowser2 *s, BSTR t) { return S_OK; }
 static HRESULT WINAPI b_get_tbar(IWebBrowser2 *s, int *v)
 {
     THIS_WB;
-    if (!v)
-        return E_POINTER;
-    *v = w->tbar ? 1 : 0;
-    return S_OK;
+    ANSWER(v, w->tbar ? 1 : 0);
 }
 static HRESULT WINAPI b_put_tbar(IWebBrowser2 *s, int v) { THIS_WB; w->tbar = v ? VARIANT_TRUE : VARIANT_FALSE; return S_OK; }
 
 static HRESULT WINAPI b_qstatus(IWebBrowser2 *s, OLECMDID c, OLECMDF *f)
 {
-    if (!f)
-        return E_POINTER;
-    *f = OLECMDF_SUPPORTED;             /* our choice: nothing is enabled on an empty page */
-    return S_OK;
+    ANSWER(f, OLECMDF_SUPPORTED);    /* our choice: nothing is enabled on an empty page */
 }
 static HRESULT WINAPI b_exec(IWebBrowser2 *s, OLECMDID c, OLECMDEXECOPT o, VARIANT *in, VARIANT *out) { return S_OK; }
 static HRESULT WINAPI b_bar(IWebBrowser2 *s, VARIANT *id, VARIANT *show, VARIANT *size) { return S_OK; }
 static HRESULT WINAPI b_ready(IWebBrowser2 *s, READYSTATE *r)
 {
-    if (!r)
-        return E_POINTER;
-    *r = READYSTATE_COMPLETE;
-    return S_OK;
+    ANSWER(r, READYSTATE_COMPLETE);
 }
 
 static IWebBrowser2Vtbl b_vtbl = {
@@ -610,10 +592,6 @@ static IWebBrowser2Vtbl b_vtbl = {
 /* ----------------------------------------------------------- IOleObject */
 
 #define THIS_O struct wb *w = WB(s, ovt)
-
-static HRESULT WINAPI o_qi(IOleObject *s, REFIID r, void **o) { THIS_O; return wb_qi(w, r, o); }
-static ULONG WINAPI o_addref(IOleObject *s) { THIS_O; return wb_addref(w); }
-static ULONG WINAPI o_release(IOleObject *s) { THIS_O; return wb_release(w); }
 
 static HRESULT WINAPI o_setsite(IOleObject *s, IOleClientSite *site)
 {
@@ -692,10 +670,7 @@ static HRESULT WINAPI o_uptodate(IOleObject *s) { return S_OK; }
 static HRESULT WINAPI o_userclass(IOleObject *s, CLSID *c)
 {
     THIS_O;
-    if (!c)
-        return E_POINTER;
-    *c = w->clsid;
-    return S_OK;
+    ANSWER(c, w->clsid);
 }
 static HRESULT WINAPI o_usertype(IOleObject *s, DWORD form, LPOLESTR *t)
 {
@@ -752,10 +727,6 @@ static IOleObjectVtbl o_vtbl = {
 
 #define THIS_IP struct wb *w = WB(s, ipvt)
 
-static HRESULT WINAPI ip_qi(IOleInPlaceObject *s, REFIID r, void **o) { THIS_IP; return wb_qi(w, r, o); }
-static ULONG WINAPI ip_addref(IOleInPlaceObject *s) { THIS_IP; return wb_addref(w); }
-static ULONG WINAPI ip_release(IOleInPlaceObject *s) { THIS_IP; return wb_release(w); }
-
 static HRESULT get_window(struct wb *w, HWND *h)
 {
     if (!h)
@@ -786,9 +757,6 @@ static IOleInPlaceObjectVtbl ip_vtbl = {
 
 #define THIS_A struct wb *w = WB(s, avt)
 
-static HRESULT WINAPI a_qi(IOleInPlaceActiveObject *s, REFIID r, void **o) { THIS_A; return wb_qi(w, r, o); }
-static ULONG WINAPI a_addref(IOleInPlaceActiveObject *s) { THIS_A; return wb_addref(w); }
-static ULONG WINAPI a_release(IOleInPlaceActiveObject *s) { THIS_A; return wb_release(w); }
 static HRESULT WINAPI a_window(IOleInPlaceActiveObject *s, HWND *h) { THIS_A; return get_window(w, h); }
 static HRESULT WINAPI a_help(IOleInPlaceActiveObject *s, BOOL on) { return E_NOTIMPL; }
 static HRESULT WINAPI a_accel(IOleInPlaceActiveObject *s, LPMSG m) { return S_FALSE; }
@@ -803,11 +771,6 @@ static IOleInPlaceActiveObjectVtbl a_vtbl = {
 
 /* ----------------------------------------------------------- IOleControl */
 
-#define THIS_C struct wb *w = WB(s, cvt)
-
-static HRESULT WINAPI c_qi(IOleControl *s, REFIID r, void **o) { THIS_C; return wb_qi(w, r, o); }
-static ULONG WINAPI c_addref(IOleControl *s) { THIS_C; return wb_addref(w); }
-static ULONG WINAPI c_release(IOleControl *s) { THIS_C; return wb_release(w); }
 static HRESULT WINAPI c_info(IOleControl *s, CONTROLINFO *ci) { return E_NOTIMPL; }
 static HRESULT WINAPI c_mnemonic(IOleControl *s, MSG *m) { return E_NOTIMPL; }
 static HRESULT WINAPI c_ambient(IOleControl *s, DISPID id) { return S_OK; }
@@ -819,16 +782,10 @@ static IOleControlVtbl c_vtbl = { c_qi, c_addref, c_release, c_info, c_mnemonic,
 
 #define THIS_P struct wb *w = WB(s, pvt)
 
-static HRESULT WINAPI p_qi(IPersistStreamInit *s, REFIID r, void **o) { THIS_P; return wb_qi(w, r, o); }
-static ULONG WINAPI p_addref(IPersistStreamInit *s) { THIS_P; return wb_addref(w); }
-static ULONG WINAPI p_release(IPersistStreamInit *s) { THIS_P; return wb_release(w); }
 static HRESULT WINAPI p_classid(IPersistStreamInit *s, CLSID *c)
 {
     THIS_P;
-    if (!c)
-        return E_POINTER;
-    *c = w->clsid;
-    return S_OK;
+    ANSWER(c, w->clsid);
 }
 static HRESULT WINAPI p_dirty(IPersistStreamInit *s) { return S_FALSE; }
 /* our choice: no saved state (the address is not kept in the stream) */
@@ -864,10 +821,7 @@ static ULONG WINAPI cp_addref(IConnectionPoint *s) { return wb_addref(((struct p
 static ULONG WINAPI cp_release(IConnectionPoint *s) { return wb_release(((struct point *)s)->wb); }
 static HRESULT WINAPI cp_iid(IConnectionPoint *s, IID *i)
 {
-    if (!i)
-        return E_POINTER;
-    *i = *((struct point *)s)->iid;
-    return S_OK;
+    ANSWER(i, *((struct point *)s)->iid);
 }
 static HRESULT WINAPI cp_container(IConnectionPoint *s, IConnectionPointContainer **c)
 {
@@ -922,9 +876,6 @@ static IConnectionPointVtbl cp_vtbl = {
 
 #define THIS_CP struct wb *w = WB(s, cpvt)
 
-static HRESULT WINAPI cc_qi(IConnectionPointContainer *s, REFIID r, void **o) { THIS_CP; return wb_qi(w, r, o); }
-static ULONG WINAPI cc_addref(IConnectionPointContainer *s) { THIS_CP; return wb_addref(w); }
-static ULONG WINAPI cc_release(IConnectionPointContainer *s) { THIS_CP; return wb_release(w); }
 static HRESULT WINAPI cc_enum(IConnectionPointContainer *s, IEnumConnectionPoints **e)
 {
     if (e)
