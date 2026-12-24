@@ -12,10 +12,10 @@ the scan converter's rules), and the measurements below.
 
 ## How it was measured
 
-`tools/rotprb/rotprb.c` (ROTPRB.EXE) runs 1290 cases on memory bitmaps: 39
+`tools/rotprb/rotprb.c` (ROTPRB.EXE) runs 1600 cases on memory bitmaps: 39
 angles, sizes from −48 to 48, bold, italic, underlined and struck out
 text, `lfWidth`, every alignment, backgrounds, clipping, spacing, paths,
-glyph outlines, mapping modes, metafiles, a raster font and all colour depths.
+glyph outlines, mapping modes, metafiles (also [played into another size](text-mapping.md)), a raster font and all colour depths.
 The TrueType font is made up and has no instructions (`mkfont.py`), so both
 systems turn the same shapes. Each case logs a CRC of the answers and the
 pixels. It ran on Windows 98 SE in QEMU; `tools/rotprb/rotref.h` keeps the
@@ -44,7 +44,7 @@ the Liberation fonts.
   Y = (−mul(p, sin), mul(p, cos)): whole pixels, y up. The characters are
   hinted for max |x| × max |y| of these pixels and then transformed.
 - `lfWidth`: X is stretched by f = width / the font's own average width
-  (16.16, rounded), each part rounded down.
+  (24.8, rounded), each part rounded down.
 - Made up italic: Y gets ⌊X·87 / 256⌋ added, X before the
   stretching. Upright made up italic leans by ⌊p·87 / 256⌋ whole pixels.
 - Made up bold is the finished bitmap put on itself one pixel to the right on
@@ -92,25 +92,24 @@ These hold for upright TrueType text too:
   `GetCharABCWidths` does not have it in B.
 - The background reaches as far as the pixels of the last character do, when
   that is further than the extent.
-- A cell height takes the size nearest to it, or the next smaller one whose cell is
-  not higher, for all fonts without a table of sizes.
+- A cell height takes the size nearest to it if its cell is just that high; otherwise the
+  largest size whose cell is not higher. That is so for all fonts without a table of sizes.
 
 ## `GetGlyphOutline`
 
 Bitmaps and outlines are turned. `gmCellIncX/Y` is the hinted advance
-transformed and rounded.
+transformed and rounded. Made up bold is left out: the bitmap and the box
+are those of the font without it.
 
 ## Limits
 
-945 of ROTPRB's cases have every pixel and answer of Windows 98 SE. The others:
+1234 of ROTPRB's cases have every pixel and answer of Windows 98 SE. In the
+others the answers are the same too, but for two sizes of a stretched font,
+whose `tmMaxCharWidth` is one more. The pixels differ so:
 
 | What | Cases | How much |
 |---|---|---|
-| Characters with curves or slopes | 231 | 1 to 10 pixels of a text, one here and there on an edge |
-| Made up bold, its background at an angle | 89 | up to 36 pixels on its edges |
-| Made up bold with `lfWidth`, some sizes | 14 | widths off by a pixel |
-| `TA_UPDATECP` with a scale of 3:2 | 6 | one unit |
-| A metafile played into another size | 3 | the size of the font it takes, upright text too |
-| A character that starts left of its origin, upright | 2 | win98rw cuts the pixels left of the text's start |
-
-The metrics in metric mapping modes also differ by a unit, as before, for upright text too.
+| Characters with curves or slopes | about 290 | 1 to 10 pixels of a text, one here and there on an edge: FreeType decides ties otherwise |
+| Made up bold, its background at an angle | about 40 | 12 to 36 pixels at the edge where the text starts; the rule of SE is not known |
+| Made up italic with `lpDx`, scaled | about 20 | 1 to 4 pixels of the background |
+| [Metafiles played](text-mapping.md) with metric units or fonts of another width | 14 | the place or the width of the text, by a pixel |

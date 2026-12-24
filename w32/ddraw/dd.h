@@ -19,6 +19,9 @@
 
 /* DDK structures that mingw-w64's ddrawi.h leaves out, as the DDK
  * documentation describes them */
+#ifndef DDHAL_PLEASEALLOC_BLOCKSIZE
+#define DDHAL_PLEASEALLOC_BLOCKSIZE 2   /* fpVidMem after CreateSurface: allocate dwBlockSizeX x dwBlockSizeY */
+#endif
 #ifndef DDHAL_MISCCB32_UPDATENONLOCALHEAP
 #define DDHAL_MISCCB32_GETAVAILDRIVERMEMORY 0x00000001
 #define DDHAL_MISCCB32_UPDATENONLOCALHEAP 0x00000002
@@ -397,6 +400,7 @@ HRESULT surf_gdi_page(struct surface *p);
 extern const void *surf_vt[SF_NIF];
 
 /* overlay.c */
+int screen_format(const DDPIXELFORMAT *pf);         /* the format of the screen */
 int ovl_format(const DDPIXELFORMAT *pf);            /* a FourCC the driver's overlays take */
 void ovl_soft_init(void);                           /* W98RW_DDOVERLAY=soft: the HEL's own */
 HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const RECT *dr, DWORD flags,

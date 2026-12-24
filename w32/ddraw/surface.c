@@ -163,6 +163,11 @@ static void bind_video(struct surface *s, DWORD off)
     s->bits = disp.fb + off;
 }
 
+/* what a surface can be; without any of them it is a plain one, but its
+ * caps stay as they are */
+#define KINDS (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE | \
+               DDSCAPS_OVERLAY | DDSCAPS_MIPMAP)
+
 /* video memory if vram (or if want_vram and it fits), else system memory */
 static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 {
@@ -241,7 +246,7 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
     if (!s->bits) {
         /* Windows 98 rounds plain, depth and texture rows to eight bytes,
          * including surfaces that did not fit in video memory. */
-        if (caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE))
+        if ((caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)) || !(caps & KINDS))
             s->gbl.lPitch = s->desc.lPitch = (s->desc.lPitch + 7) & ~7;
         DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
         s->sysmem = size >= 65536 ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
@@ -337,6 +342,17 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     s->gbl.lPitch = pitch;
     s->gbl.ddpfSurface = *pf;
     set_format_flag(s);
+}
+
+/* The screen's format, whatever the program left in the fields that do not
+ * count. native_place asks it too. */
+int screen_format(const DDPIXELFORMAT *f)
+{
+    const DDPIXELFORMAT *g = &dd_gbl.vmiData.ddpfDisplay;
+    return (f->dwFlags & DDPF_RGB) && !((f->dwFlags ^ g->dwFlags) & DDPF_ALPHAPIXELS) &&
+           f->dwRGBBitCount == g->dwRGBBitCount &&
+           (g->dwRGBBitCount <= 8 || (f->dwRBitMask == g->dwRBitMask && f->dwGBitMask == g->dwGBitMask &&
+                                      f->dwBBitMask == g->dwBBitMask));
 }
 
 /* The driver's FourCC formats in overlays and in offscreen surfaces
@@ -449,7 +465,7 @@ static HRESULT place_native_chain(struct surface *root)
         return hr;
     struct surface *s = root;
     do {
-        s->native_mem = 1;
+        s->native_mem = !s->hal_seen;   /* else DestroySurface tells the driver and we free the memory */
         s->desc.lPitch = s->gbl.lPitch;
         if (s->is_primary)
             s->in_vram = 1;
@@ -543,6 +559,19 @@ static HRESULT depth_placement(const DDPIXELFORMAT *pf, DWORD caps, int *prefer)
     return *prefer || bits == 16 || bits == 32 ? DD_OK : DDERR_INVALIDPIXELFORMAT;
 }
 
+/* Requests that Windows 98 SE refuses with every driver, before it asks
+ * about the width (docs/directx/ddraw.md, "What no driver changes"). */
+static HRESULT kind_allowed(const DDSURFACEDESC2 *d)
+{
+    DWORD caps = d->ddsCaps.dwCaps;
+    if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_OFFSCREENPLAIN))
+        return DDERR_INVALIDCAPS;
+    if ((caps & DDSCAPS_MIPMAP) && (d->dwFlags & DDSD_WIDTH) && (d->dwFlags & DDSD_HEIGHT) &&
+        ((d->dwWidth & (d->dwWidth - 1)) || (d->dwHeight & (d->dwHeight - 1))))
+        return DDERR_INVALIDPARAMS;
+    return DD_OK;
+}
+
 /* What Windows 98 SE asks the driver's caps before it looks at the format
  * or the memory (docs/directx/ddraw.md, "What the driver's caps rule out").
  * The HEL and our own chip drivers have all of these caps. With the
@@ -550,13 +579,16 @@ static HRESULT depth_placement(const DDPIXELFORMAT *pf, DWORD caps, int *prefer)
  * in "video memory" stay possible. */
 static HRESULT driver_takes(DWORD caps, DWORD width)
 {
-    if (caps & DDSCAPS_SYSTEMMEMORY)
-        return DD_OK;
     const DDCORECAPS *c = &ddrv->caps;
+    HRESULT overlay = (caps & DDSCAPS_OVERLAY) && !(c->dwCaps & DDCAPS_OVERLAY) ? DDERR_NOOVERLAYHW : DD_OK;
+    if (caps & DDSCAPS_SYSTEMMEMORY)
+        return overlay;
     int texture = (caps & DDSCAPS_TEXTURE) != 0;
     int wide = dd_creation != DDCREATE_EMULATIONONLY && (c->dwCaps2 & DDCAPS2_WIDESURFACES);
     if (width > (DWORD)disp.w && !wide && !(texture && soft_hal()))
         return DDERR_INVALIDPARAMS;
+    if (overlay)
+        return overlay;
     if ((!(caps & DDSCAPS_VIDEOMEMORY) && dd_creation != DDCREATE_HARDWAREONLY) || soft_hal())
         return DD_OK;
     if (texture && !(c->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
@@ -597,7 +629,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) && dd_creation == DDCREATE_HARDWAREONLY)
         return DDERR_NOTEXTUREHW;
     if (!(caps & DDSCAPS_PRIMARYSURFACE)) {
-        HRESULT hr = driver_takes(caps, (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : 0);
+        HRESULT hr = kind_allowed(&d);
+        if (SUCCEEDED(hr))
+            hr = driver_takes(caps, (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : 0);
         if (FAILED(hr))
             return hr;
     }
@@ -641,25 +675,26 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
                 if (FAILED(hr))
                     return hr;
             }
-            if ((pf.dwFlags & DDPF_FOURCC) && native_overlays() && (caps & DDSCAPS_OVERLAY) &&
-                ((caps & DDSCAPS_SYSTEMMEMORY) || (!(caps & DDSCAPS_VIDEOMEMORY) && !ovl_format(&pf))))
+            if (native_overlays() && (caps & DDSCAPS_OVERLAY) &&
+                ((caps & DDSCAPS_SYSTEMMEMORY) ||
+                 ((pf.dwFlags & DDPF_FOURCC) && !(caps & DDSCAPS_VIDEOMEMORY) && !ovl_format(&pf))))
                 return DDERR_NOOVERLAYHW;
             if (!format_ok(&pf, caps))
                 return DDERR_INVALIDPIXELFORMAT;
-            if ((pf.dwFlags & DDPF_FOURCC) && (w & 1))
-                return DDERR_INVALIDPARAMS;     /* YUY2 and UYVY pixels go in pairs */
+            if ((pf.dwFlags & DDPF_FOURCC) && (w & 1) && !native_overlays())
+                return DDERR_INVALIDPARAMS;     /* YUY2 and UYVY pixels go in pairs; a driver decides itself */
         } else
             dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
-        if (!(caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE |
-                      DDSCAPS_OVERLAY | DDSCAPS_MIPMAP)))
-            caps |= DDSCAPS_OFFSCREENPLAIN;
+        /* a 3DDEVICE that is nothing else, or no kind: the screen's format only */
+        if (!(caps & (KINDS & ~DDSCAPS_3DDEVICE)) && !screen_format(&pf))
+            return DDERR_INVALIDPIXELFORMAT;
         if (caps & DDSCAPS_OVERLAY) {
-            /* the chip shows them from its memory */
-            if (!(ddrv->caps.dwCaps & DDCAPS_OVERLAY))
+            /* the chip shows them from its memory (driver_takes asked for one) */
+            if (caps & DDSCAPS_SYSTEMMEMORY)
                 return DDERR_NOOVERLAYHW;
-            if (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER))
+            if (caps & (DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER))
                 return DDERR_INVALIDCAPS;
-            if (!(pf.dwFlags & DDPF_FOURCC))
+            if (!(pf.dwFlags & DDPF_FOURCC) && !native_overlays())
                 return DDERR_INVALIDPIXELFORMAT;    /* our drivers' overlays are YUV only */
             caps |= DDSCAPS_VIDEOMEMORY;
         }
@@ -718,17 +753,20 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         root->lcl.dwFlags |= DDRAWISURF_PARTOFPRIMARYCHAIN;
         hr = DD_OK;
     } else {
-        /* overlays: rows on 16 bytes, as the chips' scalers want */
-        set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
+        /* YUV overlays: rows on 16 bytes, as the chips' scalers want */
+        set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) && (pf.dwFlags & DDPF_FOURCC)
+                                          ? (LONG)((w * 2 + 15) & ~15u) : 0);
         /* Leave managed textures and the software renderer in system
          * memory. A single ordinary texture can use the driver's heap. */
         int prefer_texture = caps == DDSCAPS_TEXTURE && native_active() && !soft_hal() &&
                              !(d.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)) &&
                              (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE);
         int plain_alpha = pf.dwFlags == DDPF_ALPHA && (caps & DDSCAPS_OFFSCREENPLAIN);
-        int prefer = prefer_texture || prefer_depth || (caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active());
+        /* plain surfaces, 3D targets and those that name no kind */
+        int prefer_plain = !(caps & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE)) && !nback && native_active();
+        int prefer = prefer_texture || prefer_depth || prefer_plain;
         int hw_only = dd_creation == DDCREATE_HARDWAREONLY;
-        int hardware = plain_alpha || (hw_only && (prefer || (caps & DDSCAPS_OFFSCREENPLAIN))) ||
+        int hardware = plain_alpha || (hw_only && (prefer || (caps & DDSCAPS_OFFSCREENPLAIN) || !(caps & KINDS))) ||
                        ((pf.dwFlags & DDPF_FOURCC) && native_overlays());
         if (overlay_chain)
             hr = DD_OK;                 /* build the whole list first */
@@ -738,8 +776,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
             hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
     }
     /* With no location given, Windows 98 tries system memory after a
-     * full video memory, where an overlay cannot live (BASE's IYUV). */
-    if (hr == DDERR_OUTOFVIDEOMEMORY && (caps & DDSCAPS_OVERLAY) &&
+     * full video memory, where an overlay cannot live (BASE's IYUV), and
+     * after a driver that does not show the format (S3MM.DRV). */
+    if ((hr == DDERR_OUTOFVIDEOMEMORY || (hr == DDERR_INVALIDPIXELFORMAT && native_overlays())) &&
+        (caps & DDSCAPS_OVERLAY) &&
         !(d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)))
         hr = DDERR_NOOVERLAYHW;
     if (FAILED(hr)) {

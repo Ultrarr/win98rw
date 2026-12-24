@@ -99,7 +99,8 @@ HRESULT d3drm_device_create_surfaces_from_clipper(struct d3drm_device *object, I
     memset(&surface_desc, 0, sizeof(surface_desc));
     surface_desc.dwSize = sizeof(surface_desc);
     surface_desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
-    surface_desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE;
+    /* win98rw: our renderer reads what it drew: not from the card */
+    surface_desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY;
     surface_desc.dwWidth = width;
     surface_desc.dwHeight = height;
     {
@@ -113,7 +114,6 @@ HRESULT d3drm_device_create_surfaces_from_clipper(struct d3drm_device *object, I
                 && pd.ddpfPixelFormat.dwRGBBitCount < 16)
         {
             surface_desc.dwFlags |= DDSD_PIXELFORMAT;
-            surface_desc.ddsCaps.dwCaps |= DDSCAPS_SYSTEMMEMORY;
             surface_desc.ddpfPixelFormat.dwSize = sizeof(surface_desc.ddpfPixelFormat);
             surface_desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
             surface_desc.ddpfPixelFormat.dwRGBBitCount = 16;

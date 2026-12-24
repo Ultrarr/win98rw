@@ -328,6 +328,12 @@ a new mode.
   cover the visible row and the whole pitch × height range must fit
   within a block allocated for this surface through the heap exports.
   The first pixel may lie inside the block.
+- **Overlays in rectangular heaps.** S3MM.DRV answers CreateSurface for
+  an overlay with NOTHANDLED, fpVidMem = 2 (the DDK's
+  DDHAL_PLEASEALLOC_BLOCKSIZE), its pitch and dwBlockSizeX × dwBlockSizeY:
+  YUY2 64×64 at 640×480×8 has pitch 128 and takes 8,960 bytes, 14 rows
+  of 640, one more than it fills. DDRAW takes that block from the heap, for each surface
+  of a chain, and frees it after DestroySurface.
 - **Release and fallback.** DDRAW tracks which surface owns each
   block allocated during CreateSurface. A declined request, an
   unsupported operation or a missing or invalid placement leaves

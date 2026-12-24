@@ -4727,7 +4727,42 @@ Main `a1418f54`, the change and Windows 98 SE at 8 bits a pixel, 486 with 20 MiB
 - **Busy neighbours.** Next to a busy thread many operations take 3 times as long as alone in this run, not twice: the neighbour gets two thirds of the CPU.
   Main does the same once the long `CreateDIBSection` is taken out of the probe, so it is not from this change. Not solved.
 - **Compatibility.** `test-gdi32`, `test-user32` (both also with forced switches), `test-shell`, `test-ddraw` and `test-w16` pass on the 486 build. LOADGAP: the first file manager window has a gap of 72 ms (main 70).
-- **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50).
+- **Still behind SE** alone: `Ellipse` with `R2_XORPEN` 54 ms (22), `BitBlt` with a raster operation 80 (17), `GetDIBits` 161 (50): [done since](#raster-operations-with-a-brush-and-getdibits).
+
+### Raster operations with a brush and GetDIBits
+
+The three calls that [the change before](#regions-wide-pens-and-large-dib-sections) left behind SE. Same machine, one kernel for both builds,
+8 bits a pixel, 24 December 2026, three runs, [all numbers](bench/gdigap-mixes.json). Milliseconds for one call on 600×400, alone.
+
+| | Main | Now | SE | Gap, main | Gap, now |
+|---|---:|---:|---:|---:|---:|
+| `Ellipse`, pattern brush, `R2_XORPEN` | 53 | 19–20 | 22 | 27 | 14 |
+| `BitBlt` onto itself, `PSDPxax` | 80 | 16 | 17 | 11–15 | 11 |
+| `GetDIBits`, 8 bits to 24 | 160 | 44–45 | 49 | 11 | 11–13 |
+| `StretchBlt` onto itself, `SRCINVERT`, 16 bits | 154 | 79–80 | 219 | 13 | 12 |
+
+- **Raster operations.** Under a brush of one colour or one that repeats after 8 pixels, any operation is
+  `(s & (q & a ^ b)) ^ (q & c ^ d)`. The four constants are worked out once for each of the brush's 8 rows
+  ([mix.inc](../w32/gdi32/draw/mix.inc)). The loop goes 32 bytes at a time and is shorter where the constants are all ones or 0.
+  Other patterns and pieces under 32 bytes go the old way. Plain i486 instructions, no MMX and no code made at run time.
+- **`GetDIBits`** from 8 bits to 16, 24 or 32 writes whole dwords from a table, and repeats the last ones where
+  16 pixels are like the four before them.
+- **The two colours of a one-bit pattern** are looked up once for a brush, not for each pixel.
+- **Pixels** are main's: DRAWSUM, PAINTTEST, WIDEPRB and MIXPRB (4096 blits with all 256 operations, 640 shapes in all 16 ROP2 modes,
+  288 `GetDIBits`) give the same sums. GUITEST check 289 compares with the truth tables.
+- **Other depths and brushes**, DIB sections on SE and here, ms:
+
+| | 8 bits | SE | 16 | SE | 24 | SE | 32 | SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `PSDPxax`, pattern | 15 | 19 | 26 | 36 | 36 | 54 | 54 | 72 |
+| `MERGECOPY`, pattern | 13 | 12 | 21 | 25 | 30 | 36 | 38 | 48 |
+| `SRCERASE` | 15 | 16 | 25 | 32 | 36 | 48 | 53 | 64 |
+| `PATINVERT`, pattern | 8 | 11 | 13 | 22 | 18 | 31 | 37 | 40 |
+| `Ellipse`, `R2_XORPEN`, pattern | 20 | 21 | 23 | 32 | 29 | 60 | 42 | 70 |
+
+- **Still behind SE** there: `GetDIBits` of a noisy picture to 24 bits (48 ms, SE 39 to 40; a plain one 29, SE 39) and any to 16 or 32 (40, SE 34),
+  some operations at 8 bits by up to 18%, ellipses of 30×30 in a pattern with `R2_XORPEN` (1.3 to 1.7 ms, SE 0.9 to 1.0). QEMU counts instructions, not the time of memory: a real 486 was not measured.
+- **Cost.** GDI32.DLL grew by 9.5 KiB; 8 KiB more memory at the desktop. Nothing else in GDIGAP is more than 3 ms slower, LOADGAP's first file manager window has a gap of 64 ms (main 67).
 
 ### Lines of an EDIT control
 
