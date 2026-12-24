@@ -251,6 +251,8 @@ static UINT qs_kind(UINT m)
     return QS_POSTMESSAGE | QS_ALLPOSTMESSAGE;
 }
 
+static int no_hurry;                    /* what is posted now waits for its thread's turn (shell_notify) */
+
 /* 0 when the queue, or tid's share of it (QCAP), is full */
 static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -263,7 +265,10 @@ static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
         if (n >= QCAP)
             return 0;
     }
-    wake_now(tid);
+    if (no_hurry)
+        wake(tid);
+    else
+        wake_now(tid);
     qs_mark(tid, qs_kind(m));
     qpid[(qhead + qlen) % QLEN] = pid;
     qtid[(qhead + qlen) % QLEN] = tid;
@@ -2842,8 +2847,13 @@ EXPORT BOOL WINAPI DeregisterShellHookWindow(HWND h)
 
 void shell_notify(int code, HWND h)
 {
-    if (shell_hook && h != shell_hook && W(shell_hook))
-        post(shell_hook, shell_msg, (WPARAM)code, (LPARAM)h);
+    if (!shell_hook || h == shell_hook || !W(shell_hook))
+        return;
+    /* the taskbar need not interrupt a program at each window that it
+     * creates, activates and destroys: most are gone when its turn comes */
+    no_hurry = 1;
+    post(shell_hook, shell_msg, (WPARAM)code, (LPARAM)h);
+    no_hurry = 0;
 }
 
 /* --------------------------------------------------- moving and sizing */

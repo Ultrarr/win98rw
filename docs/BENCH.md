@@ -4936,6 +4936,11 @@ ran, average (and longest). Before the return: how many of the 12 were answered 
 - **Shares** stay: the programs of 67 CPUSHARE cases differ by 2.1 to 2.2 points on average and 10 at most (main 1.7 to 2.0 and 10, SE 3.8 and 38). The thread that waits for an
   event of a busy one next to two others is 0 ms late (main 19, SE 1). One that computes after each wake-up gets a third next to one busy program, as they do (main 26%, SE 27 to 43%).
 - **Cost.** Threads that sleep 5 to 20 ms now interrupt the running one. Next to three of them a program computes 2.4% less than on main and blits 5% less; SE computes 1% less than that.
+- **The taskbar** gets its messages about windows at its turn as before. Let in at once, it made creating, painting and closing a window
+  take 5.1 ms instead of 3.4. With that, `scripts/bench.sh` on the 486 differs from main by 5% at most in rows that vary by as much, the rest by 2%.
+- **Other pauses.** The gaps of WNDGAP and GDIGAP are 22 ms in the median (main 15 and 14) and at most 195 and 41 as before: a thread that
+  a timer interrupts goes on with its quantum, where main gave the CPU to the next one. Timers there are 2 to 3 ms late (main 1 to 2).
+  64 boots without a crash; Wine's user32 and kernel32 thread tests as on main.
 - **Left.** A thread of a lower priority next to a busy one still waits for up to 2 s; on SE it runs within 30 ms. A new thread starts after 9 ms on average, on SE after 4.
 
 ### Pictures of 8 bits on deeper surfaces
