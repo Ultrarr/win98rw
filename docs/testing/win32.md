@@ -189,7 +189,7 @@ the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
 `gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
 `attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
-`settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
+`classes`, `settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
 `tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
@@ -350,6 +350,50 @@ case of `AlignRects` without the grid is one pixel off; an icon given to
 `SetSystemCursor` changes nothing; a hook in context hears of another
 program's events out of context. The pictures of icons and the letters
 are our own, so the sums of the captions differ too.
+
+## Window classes of several modules
+
+Whose a window class is when the program and its DLLs use the same name.
+Measured on Windows 98 SE on 2026-12-24 with `APIPROBE /G:classes`: 455
+answers for the program, two DLLs, USER32, a null instance and one that is no
+module's; win98rw gives the same ones but for five.
+
+- A local class is found by its name and the module that registered it, by
+  nobody else. The other modules of the process find its application global
+  class (`CS_GLOBALCLASS`) of that name, then the system's.
+- A null instance is the program in `RegisterClass`, `UnregisterClass` and
+  `CreateWindow` (and in `GWL_HINSTANCE` then). In `GetClassInfo` it is
+  nobody: only global and system classes are found.
+- An instance that is no module's (`12340000h`) registers nothing, unregisters
+  nothing and gets no window, not even of `BUTTON`. `GetClassInfo` still finds
+  global and system classes for it.
+- The same name again: a local class is refused only if the module already has
+  a local one, a global class also if the process has a global one. Otherwise
+  both exist, and the module's own local class comes first. Classes of one
+  name have one atom.
+- Any module of the process may unregister its global class. A system class
+  stays. A program's own `BUTTON` hides the system's until it is unregistered.
+  A class with a window stays.
+- `GetClassInfo` gives `hInstance` as the caller passed it and `lpszClassName`
+  as the caller's own pointer or atom. `GetClassInfoEx` answers the atom and
+  does not look at `cbSize`.
+- `RegisterClassEx` takes only `cbSize` 48. Both refuse extra bytes below 0
+  or above 40, a class without a procedure and a name longer than 255
+  characters.
+- `SetClassLong(GCL_HMODULE)` changes nothing.
+- `FreeLibrary` that unloads a DLL takes its classes away, local and global.
+  KERNEL32 tells USER32 so (`W98RW_UserModuleEnd`), and a later copy of the
+  DLL at the same address can register them again.
+
+What differs: SE leaves the last error alone in all these failures, and
+win98rw sets 87, 1407, 1410, 1411 or 1412, as later versions of Windows do.
+The background brushes of the menu, desktop and dialog classes differ, and
+there is no class `#32771` (SE's Alt+Tab window). A global class whose window
+procedure is in the shared arena (COMCTL32's) is everyone's here.
+
+`EnumDisplayDevices` with the adapter's name is measured by the same group
+([display-ids.md](display-ids.md)). So is `SetWindowsHookEx`: SE takes a hook
+for every thread with any module, even none, where NT wants one.
 
 ## DLLs of the same name
 

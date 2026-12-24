@@ -46,9 +46,16 @@ static DWORD notified_depth;
 
 static void out(const char *s)
 {
-    if (on_w98rw)
+    if (on_w98rw) {
+        /* in one piece: a line of another program's GDI32 in the middle of
+         * a result hides it from scripts/test-qemu.sh */
+        HANDLE me = GetCurrentThread();
+        int prio = GetThreadPriority(me);
+        SetThreadPriority(me, THREAD_PRIORITY_TIME_CRITICAL);
         for (const char *p = s; *p; p++)
             __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+        SetThreadPriority(me, prio);
+    }
     if (logf != INVALID_HANDLE_VALUE) {
         DWORD w;
         WriteFile(logf, s, (DWORD)lstrlenA(s), &w, NULL);

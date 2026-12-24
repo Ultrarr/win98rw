@@ -1252,6 +1252,8 @@ void WINAPI start(void)
     }
     if (group(cmd, "events"))
         events(has(cmd, ":ao") ? "ao" : has(cmd, ":ai") ? "ai" : has(cmd, ":rules") ? "r" : "");
+    if (group(cmd, "classes"))
+        classes();
     if (group(cmd, "settings"))
         settings();
     if (group(cmd, "fibers"))

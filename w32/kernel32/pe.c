@@ -1848,6 +1848,19 @@ static void mod_detach(struct module *m)
     }
 }
 
+/* The process has unloaded the module at base: USER32 drops the window
+ * classes it registered, as on Windows 98 SE. */
+static void user_module_end(u32 base)
+{
+    for (struct module *m = shared_mods; m; m = m->next)
+        if (!stricmp_(m->name, "USER32.DLL")) {
+            u32 fn = pe_export(m, "W98RW_UserModuleEnd", 0);
+            if (fn)
+                ((void (WINAPI *)(HINSTANCE))fn)((HINSTANCE)base);
+            return;
+        }
+}
+
 /* Nothing holds m any more, a module of the process's own: it is detached
  * and goes, then what only its imports held. */
 static void mod_free(struct module *m)
@@ -1864,7 +1877,9 @@ static void mod_free(struct module *m)
         if (*refs && !--*refs && !t->shared && !t->pinned)
             mod_free(t);
     }
+    u32 base = m->base;
     mod_drop(m);
+    user_module_end(base);
 }
 
 /* A load has failed: nothing half loaded stays to be found by the next
@@ -1893,8 +1908,12 @@ BOOL pe_free(struct module *m)
         return FALSE;
     if (m == exe_mod || *refs <= *imp || (m->pinned && *refs == 1))
         return TRUE;
-    if (!--*refs && !m->shared)
-        mod_free(m);
+    if (!--*refs) {
+        if (!m->shared)
+            mod_free(m);
+        else
+            user_module_end(m->base);
+    }
     return TRUE;
 }
 

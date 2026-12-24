@@ -1133,7 +1133,7 @@ static LRESULT WINAPI popup_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 void menu_register(void)
 {
-    register_builtin("#32768", popup_proc, CS_SAVEBITS | CS_DBLCLKS, 0, NULL);
+    register_builtin("#32768", popup_proc, CS_SAVEBITS | CS_DBLCLKS, 2, NULL);
 }
 
 /* ----------------------------------------------------------------- tracking */
