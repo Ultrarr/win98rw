@@ -199,3 +199,32 @@ EXPORT BOOL WINAPI DragDetect(HWND h, POINT p)
     ReleaseCapture();
     return FALSE;
 }
+
+EXPORT int WINAPI EnumPropsExA(HWND h, PROPENUMPROCEXA fn, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w || !fn)
+        return -1;
+    int r = -1;
+    for (int i = w->nprops - 1; i >= 0; i--)    /* the callback may remove the one it is given */
+        if (i < w->nprops) {
+            r = fn(h, (LPSTR)(u32)w->props[i].a, w->props[i].v, lp);
+            if (!r)
+                break;
+        }
+    return r;
+}
+static BOOL CALLBACK enum_props_cb(HWND h, LPSTR s, HANDLE v, ULONG_PTR lp)
+{
+    return ((PROPENUMPROCA)lp)(h, s, v);
+}
+EXPORT int WINAPI EnumPropsA(HWND h, PROPENUMPROCA fn)
+{
+    return EnumPropsExA(h, enum_props_cb, (LPARAM)fn);
+}
+
+EXPORT BOOL WINAPI AnimateWindow(HWND h, DWORD t, DWORD f)
+{
+    ShowWindow(h, (f & AW_HIDE) ? SW_HIDE : (f & AW_ACTIVATE) ? SW_SHOW : SW_SHOWNA);
+    return TRUE;
+}

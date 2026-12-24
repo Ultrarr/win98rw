@@ -1,4 +1,4 @@
-/* USER32.DLL for win98rw: display settings. EnumDisplaySettings lists the
+/* USER32.DLL for win98rw: display settings and the monitor. EnumDisplaySettings lists the
  * desktop modes of GDI32's display driver part (the card's VESA modes from
  * 640x480 up, one 16 bpp mode per size; with a hosted Windows 98 driver
  * the registry modes it validates), the current one and the one in the
@@ -308,8 +308,10 @@ EXPORT LONG WINAPI ChangeDisplaySettingsExA(LPCSTR dev, DEVMODEA *dm, HWND hwnd,
  * modes as the ANSI forms give them, the names widened. */
 static void widen(WCHAR *to, const char *s, int max)
 {
-    for (int i = 0; i < max && s[i]; i++)
+    int i = 0;
+    for (; i < max - 1 && s[i]; i++)
         to[i] = (BYTE)s[i];
+    to[i] = 0;
 }
 
 static void dm_a2w(const DEVMODEA *a, DEVMODEW *w)
@@ -389,4 +391,77 @@ EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR device, DWORD i, PDISPLAY_DEVICEW
         widen(d->DeviceKey, a.DeviceKey, 128);
     }
     return TRUE;
+}
+
+/* ------------------------------------------------------- the monitor */
+
+#define THE_MONITOR ((HMONITOR)0x12340042)
+/* One monitor, the screen: a point or rectangle off it has none unless
+ * the flags ask for the nearest or the primary one (MONITOR_DEFAULTTONULL
+ * is 0); an empty rectangle counts as its top left corner */
+static HMONITOR monitor_or_default(int on, DWORD f)
+{
+    return on || f != MONITOR_DEFAULTTONULL ? THE_MONITOR : NULL;
+}
+EXPORT HMONITOR WINAPI MonitorFromPoint(POINT p, DWORD f)
+{
+    return monitor_or_default(p.x >= 0 && p.y >= 0 && p.x < GetSystemMetrics(SM_CXSCREEN) &&
+                              p.y < GetSystemMetrics(SM_CYSCREEN), f);
+}
+EXPORT HMONITOR WINAPI MonitorFromRect(LPCRECT r, DWORD f)
+{
+    if (!r)
+        return monitor_or_default(0, f);
+    if (r->right <= r->left || r->bottom <= r->top) {
+        POINT p = { r->left, r->top };
+        return MonitorFromPoint(p, f);
+    }
+    RECT screen, both;
+    SetRect(&screen, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    return monitor_or_default(IntersectRect(&both, &screen, r), f);
+}
+EXPORT HMONITOR WINAPI MonitorFromWindow(HWND h, DWORD f)
+{
+    RECT r;
+    if (!IsWindow(h) || !GetWindowRect(h, &r))
+        return monitor_or_default(0, f);
+    if (IsIconic(h)) {
+        WINDOWPLACEMENT wp;
+        memset(&wp, 0, sizeof wp);
+        wp.length = sizeof wp;
+        if (GetWindowPlacement(h, &wp))
+            r = wp.rcNormalPosition;
+    }
+    return MonitorFromRect(&r, f);
+}
+EXPORT BOOL WINAPI GetMonitorInfoA(HMONITOR m, LPMONITORINFO mi)
+{
+    if (m != THE_MONITOR || !mi || mi->cbSize < sizeof(MONITORINFO))
+        return FALSE;
+    SetRect(&mi->rcMonitor, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &mi->rcWork, 0);
+    mi->dwFlags = MONITORINFOF_PRIMARY;
+    if (mi->cbSize >= sizeof(MONITORINFOEXA))
+        strncpy_(((MONITORINFOEXA *)mi)->szDevice, "\\\\.\\Display1", CCHDEVICENAME);
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetMonitorInfoW(HMONITOR m, LPMONITORINFO mi)
+{
+    if (!mi || mi->cbSize < sizeof(MONITORINFO))
+        return FALSE;
+    DWORD cb = mi->cbSize;
+    MONITORINFOEXA a;
+    a.cbSize = sizeof a;
+    if (!GetMonitorInfoA(m, (LPMONITORINFO)&a))
+        return FALSE;
+    memcpy(mi, &a, sizeof(MONITORINFO));
+    mi->cbSize = cb;
+    if (cb >= sizeof(MONITORINFOEXW))
+        widen(((MONITORINFOEXW *)mi)->szDevice, a.szDevice, CCHDEVICENAME);
+    return TRUE;
+}
+EXPORT BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC fn, LPARAM lp)
+{
+    RECT r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    return fn ? fn(THE_MONITOR, dc, &r, lp) : FALSE;
 }

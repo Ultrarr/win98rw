@@ -1000,7 +1000,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return CB_ERR;
         SendMessageA(c->edit, EM_SETSEL, (WPARAM)(short)LOWORD(lp), (LPARAM)(short)HIWORD(lp));
         return 1;
-    case CB_DIR: return dir_fill(c->list, LB_ADDSTRING, (UINT)wp, (LPCSTR)lp);
+    case CB_DIR: return dir_fill(c->list, (UINT)wp, (LPCSTR)lp);
     case CB_INITSTORAGE: return lb(c, LB_INITSTORAGE, wp, lp);
     case CB_GETLOCALE: return lb(c, LB_GETLOCALE, 0, 0);
     case CB_SETLOCALE: return lb(c, LB_SETLOCALE, wp, 0);

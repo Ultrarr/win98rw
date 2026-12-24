@@ -314,7 +314,7 @@ void ev_capture(HWND from, HWND to);    /* the mouse capture went on */
 void ev_end(DWORD pid, DWORD tid);
 int has_queue(int make);                /* msg.c: this thread has looked for messages (make: does now) */
 
-/* hooks, window regions, mouse tracking (hook.c) */
+/* hooks, window regions, mouse tracking (hook.c), accelerators (accel.c) */
 int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
 extern int callwnd_hooks;
@@ -437,6 +437,6 @@ void list_point(struct wnd *w, int i);
 int list_dragged(struct wnd *w);
 void list_drag(struct wnd *w, int down, int x, int y);
 void list_drag_timer(struct wnd *w);
-LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
+LRESULT dir_fill(HWND h, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
 LPARAM msg_extra_info(void);        /* rare98.c: SetMessageExtraInfo's value */
 #endif

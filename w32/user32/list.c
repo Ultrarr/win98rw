@@ -1371,7 +1371,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return (LRESULT)was;
     }
     case LB_DIR:
-        return dir_fill(h, LB_ADDSTRING, (UINT)wp, (LPCSTR)lp);
+        return dir_fill(h, (UINT)wp, (LPCSTR)lp);
     }
     return DefWindowProcA(h, m, wp, lp);
 }
@@ -1380,7 +1380,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * allows, "[dir]" for directories with DDL_DIRECTORY, "[-c-]" for the
  * drives with DDL_DRIVES; DDL_EXCLUSIVE leaves out the plain files.
  * Returns the index of the last name added, LB_ERR if none could be. */
-LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec)
+LRESULT dir_fill(HWND h, UINT attr, LPCSTR spec)
 {
     WIN32_FIND_DATAA fd;
     LRESULT last = LB_ERR;
@@ -1404,7 +1404,7 @@ LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec)
                 strncpy_(t, fd.cFileName, sizeof t);
             }
             CharLowerA(t);
-            last = SendMessageA(h, add, 0, (LPARAM)t);
+            last = SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)t);
         } while (FindNextFileA(f, &fd));
         FindClose(f);
     }
@@ -1413,7 +1413,7 @@ LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec)
         for (int i = 0; i < 26; i++)
             if (d & (1u << i)) {
                 snprintf_(t, sizeof t, "[-%c-]", 'a' + i);
-                last = SendMessageA(h, add, 0, (LPARAM)t);
+                last = SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)t);
             }
     }
     return last;

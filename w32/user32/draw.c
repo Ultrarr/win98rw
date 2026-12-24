@@ -1,5 +1,5 @@
 /* USER32.DLL for win98rw: system colours, rectangles, frames and edges,
- * text with tabs and grayed.
+ * text with tabs and grayed, DrawState.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
@@ -376,4 +376,101 @@ EXPORT_TURN DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR s, int n, int nt, c
 {
     USER_TURN;
     return (DWORD)tabbed(dc, 0, 0, s, n, nt, t, 0, 0);
+}
+
+/* ---------------------------------------------------------- DrawState */
+
+static void state_content(HDC dc, UINT kind, DRAWSTATEPROC fn, LPARAM lp, WPARAM wp, int x, int y, int cx, int cy)
+{
+    switch (kind) {
+    case DST_TEXT:
+    case DST_PREFIXTEXT: {
+        RECT r = { x, y, x + cx, y + cy };
+        DrawTextA(dc, (LPCSTR)lp, wp ? (int)wp : -1, &r,
+                  DT_LEFT | DT_TOP | DT_SINGLELINE | (kind == DST_TEXT ? DT_NOPREFIX : 0));
+        break;
+    }
+    case DST_ICON:
+        DrawIconEx(dc, x, y, (HICON)lp, cx, cy, 0, NULL, DI_NORMAL);
+        break;
+    case DST_BITMAP: {
+        HDC m = CreateCompatibleDC(dc);
+        HGDIOBJ o = SelectObject(m, (HBITMAP)lp);
+        BitBlt(dc, x, y, cx, cy, m, 0, 0, SRCCOPY);
+        SelectObject(m, o);
+        DeleteDC(m);
+        break;
+    }
+    case DST_COMPLEX:
+        if (fn) {
+            POINT org;
+            SetViewportOrgEx(dc, x, y, &org);
+            fn(dc, lp, wp, cx, cy);
+            SetViewportOrgEx(dc, org.x, org.y, NULL);
+        }
+        break;
+    }
+}
+
+EXPORT_TURN BOOL WINAPI DrawStateA(HDC dc, HBRUSH br, DRAWSTATEPROC fn, LPARAM lp, WPARAM wp,
+                              int x, int y, int cx, int cy, UINT flags)
+{
+    USER_TURN;
+    UINT kind = flags & 0x000F, st = flags & 0x7FF0;
+    if (!cx || !cy) {
+        if (kind == DST_TEXT || kind == DST_PREFIXTEXT) {
+            SIZE s;
+            GetTextExtentPoint32A(dc, (LPCSTR)lp, wp ? (int)wp : (int)strlen((LPCSTR)lp), &s);
+            if (!cx) cx = s.cx;
+            if (!cy) cy = s.cy;
+        } else if (kind == DST_ICON) {
+            if (!cx) cx = 32;
+            if (!cy) cy = 32;
+        } else if (kind == DST_BITMAP) {
+            BITMAP b;
+            if (GetObjectA((HBITMAP)lp, sizeof b, &b)) {
+                if (!cx) cx = b.bmWidth;
+                if (!cy) cy = b.bmHeight;
+            }
+        }
+    }
+    if (!(st & (DSS_DISABLED | DSS_UNION | DSS_MONO))) {
+        state_content(dc, kind, fn, lp, wp, x, y, cx, cy);
+        return TRUE;
+    }
+    if ((kind == DST_TEXT || kind == DST_PREFIXTEXT) && (st & DSS_DISABLED)) {
+        int mode = SetBkMode(dc, TRANSPARENT);
+        COLORREF c = SetTextColor(dc, syscolor(COLOR_3DHILIGHT));
+        state_content(dc, kind, fn, lp, wp, x + 1, y + 1, cx, cy);
+        SetTextColor(dc, syscolor(COLOR_3DSHADOW));
+        state_content(dc, kind, fn, lp, wp, x, y, cx, cy);
+        SetTextColor(dc, c);
+        SetBkMode(dc, mode);
+        return TRUE;
+    }
+    /* other images: draw into a monochrome mask, then paint the set
+     * pixels (embossed when disabled, with the brush when DSS_MONO) */
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP bm = CreateBitmap(cx, cy, 1, 1, NULL);
+    HGDIOBJ ob = SelectObject(m, bm);
+    PatBlt(m, 0, 0, cx, cy, WHITENESS);
+    SetTextColor(m, RGB(0, 0, 0));
+    SetBkMode(m, TRANSPARENT);
+    state_content(m, kind, fn, lp, wp, 0, 0, cx, cy);
+    COLORREF ot = SetTextColor(dc, RGB(0, 0, 0));
+    COLORREF ok = SetBkColor(dc, RGB(255, 255, 255));
+    HBRUSH b1 = st & DSS_DISABLED ? sysbrush(COLOR_3DHILIGHT) : br ? br : sysbrush(COLOR_WINDOWTEXT);
+    HGDIOBJ obr = SelectObject(dc, b1);
+    if (st & DSS_DISABLED) {
+        BitBlt(dc, x + 1, y + 1, cx, cy, m, 0, 0, 0x00B8074A);   /* PSDPxax: brush where the mask is 0 */
+        SelectObject(dc, sysbrush(COLOR_3DSHADOW));
+    }
+    BitBlt(dc, x, y, cx, cy, m, 0, 0, 0x00B8074A);
+    SelectObject(dc, obr);
+    SetTextColor(dc, ot);
+    SetBkColor(dc, ok);
+    SelectObject(m, ob);
+    DeleteObject(bm);
+    DeleteDC(m);
+    return TRUE;
 }
