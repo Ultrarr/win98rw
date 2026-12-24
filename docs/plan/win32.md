@@ -727,7 +727,7 @@ does for pictures. Not started:
   [GetDeviceID](../directx/dsound.md#capture), MCI's codes for files it
   cannot read, WDM drivers with a missing import, CD reads into planar
   video memory
-- [x] Done (#PRNUM): `LockFile`, `UnlockFile` and INT 21h AH=5Ch keep
+- [x] Done (#769): `LockFile`, `UnlockFile` and INT 21h AH=5Ch keep
   other handles and programs out of a range, as on SE
   ([locked byte ranges](../testing/win32.md#locked-byte-ranges))
 - [ ] Byte ranges on the drives of other file system drivers
