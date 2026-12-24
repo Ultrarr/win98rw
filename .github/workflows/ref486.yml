@@ -3,14 +3,111 @@ on:
   push:
     branches: [claude/project-thread-pxgmsq]
 permissions:
-  actions: read
+  contents: read
+  actions: write
+  packages: read
+env:
+  REF: ce087984552b46f0698f693718fb225f81339498
+  NEW: 443fa215674759ec3d4162228825c29c3993a7f7
 jobs:
-  print:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [icount]
     runs-on: ubuntu-24.04
+    name: ${{ matrix.task }}
+    timeout-minutes: 150
     steps:
+      - uses: actions/checkout@v4
+        with: { ref: ce087984552b46f0698f693718fb225f81339498, path: ref }
+      - uses: actions/checkout@v4
+        with: { ref: 443fa215674759ec3d4162228825c29c3993a7f7, path: new }
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ secrets.GITHUB_TOKEN }}' }
+      - uses: docker/setup-buildx-action@v3
+        with: { driver-opts: 'image=ghcr.io/ultrarr/buildkit:buildx-stable-1' }
+      - uses: docker/build-push-action@v6
+        with:
+          context: new
+          load: true
+          tags: win98rw-tools
+          build-args: BASE=ghcr.io/ultrarr/ubuntu:24.04
+          cache-from: type=gha,scope=tools
       - uses: actions/download-artifact@v4
-        with: { name: out-desktop, path: out, run-id: 51678353856, github-token: '${{ github.token }}' }
-      - run: |
-          echo "=====BEGIN desktop"
+        with: { name: work, run-id: 51678353856, github-token: '${{ github.token }}' }
+      - name: Measure
+        env: { TASK: '${{ matrix.task }}' }
+        run: |
+          tar --zstd -xf work.tar.zst
+          cat > run.sh <<'S'
+          set -uo pipefail
+          grep -m1 'model name' /proc/cpuinfo; nproc
+          mkdir -p out
+          sha256sum ref/build/bench.img new/build/bench.img ref/build/test.img
+          cat > nosleep <<'Q'
+          #!/bin/bash
+          exec qemu-system-i386 "${@//,sleep=off/}"
+          Q
+          chmod +x nosleep
+          order() { (( $1 % 2 )) && echo "ref new" || echo "new ref"; }
+          stamp() { echo "$(date -u +%T) load $(cut -d' ' -f1 /proc/loadavg) $*" | tee -a out/times.txt; }
+          sha() { [[ $1 == ref ]] && echo $REF || echo $NEW; }
+          export CPU=486 PROFILES=486 PROFILE=486
+          bench() { # KIND
+            for i in 1 2 3; do for t in $(order $i); do
+              stamp "start $1 $t $i"
+              (cd $t && GITHUB_SHA=$(sha $t) B=build BENCH_OUT=/w/out/$1-$t-$i bash scripts/bench.sh > /w/out/$1-$t-$i.txt 2>&1); echo "exit $?"
+              stamp "end $1 $t $i"
+            done; done
+          }
+          probe() { # CASE, settings from the environment
+            local case=$1; shift
+            for i in 1 2 3; do for t in $(order $i); do
+              stamp "start $case $t $i"
+              (cd new && env "$@" B=/w/$t/build KEEP=/w/out/$case-$t-$i.full bash scripts/diskbg.sh > /w/out/$case-$t-$i.log 2>/w/out/$case-$t-$i.err); echo "exit $?"
+              stamp "end $case $t $i"
+            done; done
+            for t in ref new; do
+              python3 new/tools/bench/waits.py $case out/$case-$t-[123].log --out out/$case-$t.json || true
+            done
+          }
+          use() { for t in ref new; do cp "$@" $t/build/; done; }
+          use probes/*
+          case $TASK in
+          desktop)
+            bench strict
+            QEMU=/w/nosleep bench boot
+            python3 new/tools/bench/series.py --capture out/strict-ref-[123]/results.json --out out/strict-ref.json
+            python3 new/tools/bench/series.py --capture out/boot-ref-[123]/results.json --out out/boot-ref.json
+            for k in strict boot; do
+              python3 new/tools/bench/series.py --fixed out/$k-ref.json --prev out/$k-ref.json \
+                --pair out/$k-ref-1/results.json out/$k-new-1/results.json --pair out/$k-ref-2/results.json out/$k-new-2/results.json \
+                --pair out/$k-ref-3/results.json out/$k-new-3/results.json --out out/$k-series.json
+            done ;;
+          disk)
+            probe disk-on ICOUNT=
+            probe disk-off ICOUNT= SET=DISKWAIT=OFF
+            probe memory ICOUNT= MEMCHECK=1 ;;
+          icount)
+            probe disk-icount-on ICOUNT=5 QEMU=/w/nosleep
+            probe disk-icount-off ICOUNT=5 QEMU=/w/nosleep SET=DISKWAIT=OFF ;;
+          waits)
+            probe wait-slow ICOUNT= WAITPROBE=1
+            probe wait-fast ICOUNT= WAITPROBE=1 DISKBG_BPS=0
+            probe wait-plain ICOUNT= WAITPROBE=1 DISKBG_BPS=0 PLAIN_486=1
+            use cold/WAITPROB.EXE
+            probe wait-cold ICOUNT= WAITPROBE=1 ;;
+          main)
+            cd ref && REPEAT=3 TEST_GROUPS=main B=build LOGS=/w/out/main bash scripts/test-qemu.sh > /w/out/main.txt 2>&1; echo "exit $?"
+            grep -aE '^(PASS|FAIL|SUMMARY)|missing|unexpected' /w/out/main.txt; rm -f /w/out/main/*.wav /w/out/main/*.img ;;
+          esac
+          S
+          docker run --rm -e TASK -e REF -e NEW -v "$PWD:/w" -w /w win98rw-tools bash run.sh
+          sudo chown -R "$USER" out
+          echo "=====BEGIN $TASK"
           tar -cJf - out | base64 -w 200
-          echo "=====END desktop"
+          echo "=====END $TASK"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'out-${{ matrix.task }}', path: out }
