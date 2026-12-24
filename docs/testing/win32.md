@@ -2517,7 +2517,8 @@ button instead of a flat one, a pressed track looked like any other, and with a 
 #### How a combo box looks
 
 GUITEST check 294 ([combolook.c](../../tests/guitest/combolook.c)) reads every pixel of combo boxes of the three kinds, at rest, with the focus,
-disabled, dropped, and with the button pressed and the mouse on and off it. All 116 records in 4 groups are the same on Windows 98 SE.
+disabled, dropped, and with the button pressed and the mouse on and off it. Narrow ones and ones with a frame of the window are looked at too.
+All 181 records in 6 groups are the same on Windows 98 SE.
 One group has other sizes of the system's bars. [The rules](../cleanroom/combo-boxes.md) and
 [what differs](../cleanroom/combo-boxes.md#what-differs-on-win98rw) have a page of their own. `make build/COMBOLK.EXE` builds it alone; it is used like CCTEST.
 

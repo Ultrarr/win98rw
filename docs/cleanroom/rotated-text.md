@@ -109,26 +109,27 @@ at or before its start. Here the last step counts with its sign: the *end* is th
   (n + 1) · (`tmMaxCharWidth` + extra) pixels from its start, when that is above 0, n the number of characters. A single E of a narrow spacing loses its right part so.
   Raster fonts have the same cut. Made up bold and large text do not.
 - A space reaches as far as its own width, for the background too.
+- [`SetTextJustification`](justification.md) with a negative value follows the same rules.
 - **The extent of a raster font's text** with negative spacing is where the character ends that ends last, never less than the first one's width.
   Its characters do go back. TrueType extents can be negative.
 
 What is not copied:
 
-- Negative `SetTextJustification`.
 - On an 8-bit DIB section, SE mixes the colours where turned or large text stands on its own opaque background: the pixel gets the two colour numbers combined with OR.
   With black text on white, or red, nothing of that is seen.
 
 ## `GetGlyphOutline`
 
-The points of an outline are described in [glyph-outlines.md](glyph-outlines.md). Bitmaps and outlines are turned. `gmCellIncX/Y` is the hinted advance
+The points of an outline and the program's matrix are described in [glyph-outlines.md](glyph-outlines.md). Bitmaps and outlines are turned. `gmCellIncX/Y` is the hinted advance
 transformed and rounded. Made up bold is left out: the bitmap and the box
 are those of the font without it.
 
 ## Limits
 
-2037 of ROTPRB's 2599 cases have every pixel and answer of Windows 98 SE. 66 of the
+2927 of ROTPRB's 3436 cases have every pixel and answer of Windows 98 SE. 66 of the
 others are [large text](large-text.md#what-differs-on-win98rw). In the rest the answers are the same too, but for two sizes of a stretched font,
-whose `tmMaxCharWidth` is one more. The pixels differ so:
+whose `tmMaxCharWidth` is one more, 33 cases of [justified text](justification.md#what-differs-on-win98rw) and
+34 of [`GetGlyphOutline` with a matrix](glyph-outlines.md#what-differs-on-win98rw). The pixels differ so:
 
 | What | Cases | How much |
 |---|---|---|

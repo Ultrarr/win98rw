@@ -113,6 +113,7 @@ EXPORT BOOL WINAPI SetTextJustification(HDC h, int extra, int breaks)
     MF2(d, MFO_SETTEXTJUSTIFICATION, extra, breaks);
     d->jextra = breaks > 0 ? lwx(d, extra) : 0;
     d->jbreaks = breaks > 0 ? breaks : 0;
+    d->jat = 0;
     return TRUE;
 }
 

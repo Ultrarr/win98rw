@@ -391,7 +391,7 @@ static inline __attribute__((always_inline)) void turn_end(const int *program)
 int tt_family(const char *name);        /* it is a TrueType font or stands for one */
 int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
-DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);
+DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf, const MAT2 *mat);
 const struct shape *tt_shape(const struct face *f, u8 ch);       /* a character of a large face, valid until the next */
 const u8 *tt_shape_bits(const struct face *f, u8 ch);   /* its whole bitmap, NULL if it is too large to keep */
 int tt_shape_rows(const struct face *f, u8 ch, int x, int y, int n, int pitch, u8 *to);  /* else the part of it there; to is all 0 */
@@ -500,6 +500,7 @@ struct dc {
     int sel_x, sel_y;           /* the selected brush's own */
     int extra;                  /* character extra spacing */
     int jextra, jbreaks;        /* SetTextJustification: device units over so many break characters */
+    int jat;                    /* how many of those the texts since then had, modulo jbreaks */
     HWND hwnd;                  /* set by USER32 */
     /* A window DC's visible part follows the windows: USER32 counts every
      * change of their places (vis_gen) and recomputes vis on the DC's next

@@ -169,6 +169,21 @@ void test_combolook(void)
         looks(kinds[k] | WS_BORDER, WS_EX_CLIENTEDGE, 60, 13, 0);
     }
     group("with a border", in_font(0x8FE92D31));
+    for (int k = 0; k < 3; k++) {
+        for (int i = 4; i <= 24; i += i < 14 ? 2 : i == 17 ? 2 : 1)     /* 18: see combo-boxes.md */
+            looks(kinds[k], 0, i, 13, 0);
+        if (kinds[k] != CBS_DROPDOWNLIST)       /* else the focus is a line, with other traces */
+            looks(kinds[k], 0, 12, 13, STATES);
+    }
+    group("narrow", in_font(0x53BC9F5B));
+    for (int k = 0; k < 3; k++) {
+        static const DWORD edge[] = { WS_EX_STATICEDGE, WS_EX_DLGMODALFRAME, WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE };
+        for (int i = 0; i < 3; i++) {
+            looks(kinds[k], edge[i], 60, 13, i < 2 ? STATES : 0);
+            looks(kinds[k], edge[i], 20, 13, 0);
+        }
+    }
+    group("with a frame", in_font(0x2D408AE7));
 
     for (int clip = 0; clip < 2; clip++) {      /* what was over it, or the program, spoilt the picture */
         for (int k = 0; k < 3; k++) {

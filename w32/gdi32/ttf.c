@@ -964,24 +964,30 @@ static int stretch(const struct ttinst *i, int v)
     return i->xppem < PIXELS_MAX ? wider(v, i->f.avgw - (i->flags & W98TT_BOLD), i->own) : div_down(v * i->xppem, i->ppem);
 }
 
-/* The size a glyph at i's angle is hinted at, and what its points then go
- * through. The em's width and its height are turned as whole pixels along
- * x and y, then the width is stretched and the height leans; the glyph is
- * hinted at the larger of each pair. */
-static void turn_of(const struct ttinst *i, struct w98tt_turn *t)
+/* The em of i as it is drawn, in whole pixels: its width and its height are
+ * turned along x and y, then the width is stretched and the height leans */
+static void em_of(const struct ttinst *i, struct w98tt_turn *t)
 {
-    int c = turn_mul(i->ppem, i->f.cs), s = turn_mul(i->ppem, i->f.sn);
+    int c = turned(&i->f) ? turn_mul(i->ppem, i->f.cs) : i->ppem, s = turn_mul(i->ppem, i->f.sn);
     int xx = stretch(i, c), yx = stretch(i, s), xy = -s, yy = c;
     if (i->flags & W98TT_ITALIC) {
         xy += W98TT_LEAN(c);
         yy += W98TT_LEAN(s);
     }
-    int w = imax(1, imax(iabs(xx), iabs(yx))), h = imax(1, imax(iabs(xy), iabs(yy)));
+    *t = (struct w98tt_turn){ .xx = xx, .xy = xy, .yx = yx, .yy = yy };
+}
+
+/* The size a glyph at i's angle is hinted at, and what its points then go
+ * through: it is hinted at the larger part of the em's width and height */
+static void turn_of(const struct ttinst *i, struct w98tt_turn *t)
+{
+    em_of(i, t);
+    int w = imax(1, imax(iabs(t->xx), iabs(t->yx))), h = imax(1, imax(iabs(t->xy), iabs(t->yy)));
     t->size = W98TT_SIZE(h, w == h ? 0 : w);
-    t->xx = mul_div(xx, 0x10000, w);
-    t->yx = mul_div(yx, 0x10000, w);
-    t->xy = mul_div(xy, 0x10000, h);
-    t->yy = mul_div(yy, 0x10000, h);
+    t->xx = mul_div(t->xx, 0x10000, w);
+    t->yx = mul_div(t->yx, 0x10000, w);
+    t->xy = mul_div(t->xy, 0x10000, h);
+    t->yy = mul_div(t->yy, 0x10000, h);
 }
 
 /* The glyph of code at i's angle in the glyphs' memory (keep; it goes with
@@ -1365,6 +1371,9 @@ static DWORD outline_out(const struct w98tt_outline *o, int bezier, u8 *buf, DWO
     return at;
 }
 
+/* adv pixels by m (16.16), as a point of the outline and then rounded */
+static short turned_adv(int adv, int m) { return (short)(((((s64)adv * 64 * m + 0x8000) >> 16) + 32) >> 6); }
+
 /* what GetGlyphOutline says of glyph g; t: it is at an angle */
 static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const struct w98tt_turn *t, int fl, unsigned code,
                           UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf)
@@ -1377,8 +1386,8 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
     gm->gmCellIncX = (short)g->adv;
     gm->gmCellIncY = 0;
     if (t) {                    /* it was measured at t->size */
-        gm->gmCellIncX = (short)mul_div(t->xx, g->adv, 0x10000);
-        gm->gmCellIncY = (short)mul_div(t->yx, g->adv, 0x10000);
+        gm->gmCellIncX = turned_adv(g->adv, t->xx);
+        gm->gmCellIncY = turned_adv(g->adv, t->yx);
     }
     switch (fmt) {
     case GGO_METRICS:
@@ -1393,7 +1402,7 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
         if (!n || !buf)
             return size;
         if (n < size)
-            return GDI_ERROR;
+            return size;                    /* as on Windows 98 SE, nothing is written */
         u8 *o = buf;
         memset(o, 0, size);
         if (!g->bits)
@@ -1416,8 +1425,10 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
         DWORD size = outline_out(&ol, fmt == GGO_BEZIER, NULL, 0);
         if (!n || !buf)
             return size;
-        if (n < size)
+        if (n < size) {
+            SetLastError(ERROR_INVALID_PARAMETER);
             return GDI_ERROR;
+        }
         outline_out(&ol, fmt == GGO_BEZIER, buf, n);
         return size;
     }
@@ -1425,12 +1436,54 @@ static DWORD glyph_answer(struct ttinst *i, const struct w98tt_glyph *g, const s
     return GDI_ERROR;
 }
 
+static s64 labs64(s64 v) { return v < 0 ? -v : v; }
+static s64 lmax(s64 a, s64 b) { return a > b ? a : b; }
+
+/* v / size in 16.16; |v| <= size */
+static int part(s64 v, s64 size) { return (int)((labs64(v) * 0x20000 + size) / (2 * size)) * (v < 0 ? -1 : 1); }
+
+/* an em's width or height below a pixel; as on SE one that goes mostly
+ * left or down does not count */
+static int tiny(s64 x, s64 y)
+{
+    const s64 most = labs64(x) >= labs64(y) ? x : y;
+    return most >= 0 && most < 0x10000;
+}
+
+/* The same for a program's matrix, which a character goes through before
+ * it leans and turns. The size keeps its fraction. An em that is tiny or
+ * without an area is replaced by an upright one of a single pixel.
+ * 0: it is too large */
+static int turn_by(const struct ttinst *i, const MAT2 *m, struct w98tt_turn *t)
+{
+    int a[4];                           /* eM11, eM12, eM21, eM22 in 16.16 */
+    memcpy(a, m, sizeof a);
+    em_of(i, t);
+    const s64 xx = (s64)t->xx * a[0] + (s64)t->xy * a[1], yx = (s64)t->yx * a[0] + (s64)t->yy * a[1];
+    const s64 xy = (s64)t->xx * a[2] + (s64)t->xy * a[3], yy = (s64)t->yx * a[2] + (s64)t->yy * a[3];
+    const s64 w = lmax(0x10000, lmax(labs64(xx), labs64(yx))), h = lmax(0x10000, lmax(labs64(xy), labs64(yy)));
+    const int flat = (s64)a[0] * a[3] == (s64)a[1] * a[2];
+    if (!flat && lmax(w, h) >= (s64)PIXELS_MAX << 16)
+        return 0;
+    *t = (struct w98tt_turn){ .xx = 0x10000, .yy = 0x10000, .wide = 0x10000, .high = 0x10000 };
+    if (flat || tiny(xx, yx) || tiny(xy, yy))
+        return 1;
+    *t = (struct w98tt_turn){ .xx = part(xx, w), .xy = part(xy, h), .yx = part(yx, w), .yy = part(yy, h), .wide = (int)w, .high = (int)h };
+    return 1;
+}
+
+static int is_unit(const MAT2 *m)
+{
+    static const int unit[4] = { 0x10000, 0, 0, 0x10000 };
+    return !memcmp(m, unit, sizeof unit);
+}
+
 /* GetGlyphOutline for a TrueType face. GGO_BITMAP is the glyph as it is
  * drawn; GGO_GRAY2/4/8_BITMAP give the same glyph with full levels (we do
  * not anti-alias: our choice); GGO_NATIVE and GGO_BEZIER the hinted
  * outline (unhinted with GGO_UNHINTED). A font at an angle gives the
- * glyph at that angle. The caller's matrix is not applied. */
-DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf)
+ * glyph at that angle, and the matrix mat applies before that. */
+DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf, const MAT2 *mat)
 {
     struct ttinst *i = f->tt;
     if (!font_open(i->font))
@@ -1446,12 +1499,15 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
     struct w98tt_glyph g;
     struct tglyph *turn = NULL;
     struct w98tt_turn m;
-    if (turned(f))
-        turn_of(i, &m);
-    if (f->large ? !ft_shape(i->font->ft, size_of(i), turned(f) ? &m : NULL, turned(f) ? fl & ~W98TT_ITALIC : fl, code, &g)
-                 : !ft_glyph(i->font->ft, size_of(i), fl, code, &g))
+    const int own = mat && !is_unit(mat), at_angle = own || turned(f);
+    if (own && !turn_by(i, mat, &m))
         return GDI_ERROR;
-    if (turned(f) && !f->large) {
+    if (!own && at_angle)
+        turn_of(i, &m);
+    if (own || f->large ? !ft_shape(i->font->ft, size_of(i), at_angle ? &m : NULL, at_angle ? fl & ~W98TT_ITALIC : fl, code, &g)
+                        : !ft_glyph(i->font->ft, size_of(i), fl, code, &g))
+        return GDI_ERROR;
+    if (turned(f) && !own && !f->large) {
         if (!(turn = turned_glyph(i, fl, code, 0, &g.adv)))
             return GDI_ERROR;
         g.left = turn->left;
@@ -1461,7 +1517,7 @@ DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS g
         g.pitch = (g.w + 7) / 8;
         g.bits = turn->bits;
     }
-    DWORD r = glyph_answer(i, &g, turned(f) ? &m : NULL, fl, code, fmt, gm, n, buf);
+    DWORD r = glyph_answer(i, &g, at_angle ? &m : NULL, fl, code, fmt, gm, n, buf);
     mem_free(turn);
     return r;
 }

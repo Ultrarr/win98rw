@@ -43,18 +43,20 @@ static int ownerdraw(struct wnd *w) { return (w->style & (CBS_OWNERDRAWFIXED | C
 static LRESULT lb(struct cb *c, UINT m, WPARAM wp, LPARAM lp) { return SendMessageA(c->list, m, wp, lp); }
 static int cur(struct cb *c) { return (int)lb(c, LB_GETCURSEL, 0, 0); }
 
-/* the field without the button; the button; client coordinates */
+/* The field without the button; the button; client coordinates. As on
+ * Windows 98 from the size of the window, though a WS_EX_STATICEDGE takes
+ * some of it, and in a narrow one the button goes on to the left of it. */
 static void item_rect(struct wnd *w, RECT *r)
 {
-    int right = rc_w(&w->cr) - 3;
+    int right = rc_w(&w->wr) - 3;
     if (kind(w) != CBS_SIMPLE)
         right -= GetSystemMetrics(SM_CXVSCROLL);
-    rc_set(r, 3, 3, imax(right, 3), 3 + C(w)->fh);
+    rc_set(r, 3, 3, kind(w) == CBS_DROPDOWNLIST ? imax(right, 3) : right, 3 + C(w)->fh);
 }
 static void button_rect(struct wnd *w, RECT *r)
 {
-    int right = rc_w(&w->cr) - 2;
-    rc_set(r, imax(right - GetSystemMetrics(SM_CXVSCROLL), 2), 2, right, 4 + C(w)->fh);
+    int right = rc_w(&w->wr) - 2;
+    rc_set(r, right - GetSystemMetrics(SM_CXVSCROLL), 2, right, 4 + C(w)->fh);
 }
 
 /* ---------------------------------------------------------------- the text */
@@ -160,10 +162,12 @@ static void paint(struct wnd *w, HDC dc)
 {
     struct cb *c = C(w);
     RECT r, t;
-    rc_set(&r, 0, 0, rc_w(&w->cr), rc_h(&w->cr));
+    rc_set(&r, 0, 0, rc_w(&w->wr), rc_h(&w->wr));
     HBRUSH bg = colours(w, dc);
     r.bottom = imin(r.bottom, c->fh + 6);       /* what the list leaves free under it stays the parent's */
     draw_edge(dc, &r, EDGE_SUNKEN, BF_RECT);
+    if (kind(w) != CBS_SIMPLE)
+        draw_button(w, dc);                 /* the field is over it in a narrow one */
     item_rect(w, &t);
     InflateRect(&t, 1, 1);
     if (kind(w) == CBS_DROPDOWNLIST) {      /* the field covers the rest */
@@ -178,10 +182,11 @@ static void paint(struct wnd *w, HDC dc)
             FillRect(dc, &t, bg);
         }
         draw_field(w, dc, bg);
-    } else
+    } else {
+        if (t.right < t.left)               /* no room: Windows 98 fills what is between them */
+            rc_set(&t, t.right, t.top, t.left, t.bottom);
         FillRect(dc, &t, bg);
-    if (kind(w) != CBS_SIMPLE)
-        draw_button(w, dc);
+    }
 }
 
 /* the EDIT or the field shows the selected item */
@@ -218,7 +223,7 @@ static void layout(struct wnd *w)
         ev_quiet -= !w->created;
     }
     if (c->list && kind(w) == CBS_SIMPLE)
-        MoveWindow(c->list, 0, c->fh + 6, rc_w(&w->cr), imax(rc_h(&w->cr) - c->fh - 6, 0), TRUE);
+        MoveWindow(c->list, 0, c->fh + 6, rc_w(&w->wr), imax(rc_h(&w->wr) - c->fh - 6, 0), TRUE);
 }
 
 /* The window of a drop-down kind is as high as the field; the height that

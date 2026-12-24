@@ -631,27 +631,48 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
             text_part(d, f, x, y, s, n, dx, &e, fg);
 }
 
-/* SetTextJustification: the advances of s with the extra space given to
- * its spaces (device units); 0 when s has none. As on Windows 98 what the
- * first k spaces get is the exact share rounded (a half down), also after
- * the last of the breaks. */
-static int justify(struct dc *d, const struct face *fc, const char *s, int n, INT *out)
+/* What SetTextJustification adds to the first k spaces, as on Windows 98
+ * (docs/cleanroom/justification.md): their share rounded, a half towards
+ * 0; a negative one of a raster font from its whole part down */
+static int share(const struct dc *d, const struct face *fc, int k)
 {
-    int spaces = 0;
-    for (int i = 0; i < n; i++)
-        spaces += s[i] == ' ';
-    if (!spaces)
+    const int e = d->jextra, b = d->jbreaks;
+    if (e < 0 && !fc->tt) {
+        const int whole = -((-e + b - 1) / b);
+        const s64 rest = 2ll * k * (e - (s64)whole * b) - 3ll * b;
+        return k * whole + (rest > 0 ? (int)((rest + 2 * b - 1) / (2 * b)) : 0);
+    }
+    const int all = (int)((2ll * k * iabs(e) + b - 1) / (2ll * b));
+    return e < 0 ? -all : all;
+}
+
+/* SetTextJustification: the advances of s with the extra space given to
+ * its spaces (device units) and in *w how far the character ends that ends
+ * last; 0 when there is none (or s is longer than JUSTIFIED). What rounding
+ * left over goes on in the next text of a TrueType font (jat). */
+#define JUSTIFIED 512
+static int justify(struct dc *d, const struct face *fc, const char *s, int n, INT *out, int *w)
+{
+    if (!d->jbreaks || n <= 0 || n > JUSTIFIED)
         return 0;
-    int b = iabs(d->jbreaks), e = d->jbreaks < 0 ? -d->jextra : d->jextra, k = 0, given = 0;
-    for (int i = 0; i < n; i++) {
-        out[i] = char_w(fc, (u8)s[i]) + d->extra;
+    int k = fc->tt ? d->jat : 0, given = share(d, fc, k);
+    *w = 0;
+    for (int i = 0, x = 0; i < n; i++) {
+        const int c = char_w(fc, (u8)s[i]);
+        out[i] = c + d->extra;
         if (s[i] == ' ') {
-            int all = 2 * ++k * iabs(e) + b - 1;
-            all = (e < 0 ? -1 : 1) * (all / (2 * b));
+            const int all = share(d, fc, ++k);
             out[i] += all - given;
             given = all;
         }
+        if (fc->tt && i < n - 1)        /* only the last one may go back; made up bold keeps its pixel */
+            out[i] = imax(out[i], fc->hang);
+        *w = imax(*w, x + imax(c, out[i]));
+        x += out[i];
     }
+    *w += fc->hang;
+    if (fc->tt)
+        d->jat = k % d->jbreaks;
     return 1;
 }
 
@@ -915,7 +936,7 @@ static BOOL text_path(struct dc *d, const struct face *fc, POINT at, const char 
     for (int i = 0; i < n && ok; i++) {
         GLYPHMETRICS gm;
         POINT o = text_at(fc, base, along, 0);
-        DWORD size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, 0, NULL);
+        DWORD size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, 0, NULL, NULL);
         if (size == GDI_ERROR)
             size = 0;
         if (size > room) {
@@ -925,7 +946,7 @@ static BOOL text_path(struct dc *d, const struct face *fc, POINT at, const char 
             ok = buf != NULL;
         }
         if (ok && size)
-            size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, size, buf);
+            size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, size, buf, NULL);
         for (DWORD pos = 0; ok && pos < size; ) {
             const TTPOLYGONHEADER *c = (const TTPOLYGONHEADER *)(buf + pos);
             DWORD end = pos + c->cb;
@@ -961,14 +982,17 @@ static void lean_back(struct dc *d, const struct face *fc, int X, int Y, int w, 
 }
 
 /* What is seen of upright text at x whose characters are pushed together,
- * as on Windows 98 (docs/cleanroom/rotated-text.md): FALSE all of it */
+ * as on Windows 98 (docs/cleanroom/rotated-text.md): FALSE all of it.
+ * whole: there is no rectangle, and dx is not the program's. */
 static BOOL crowded(struct dc *d, const struct face *fc, int x, const char *s, int n, const INT *dx, int whole, RECT *part)
 {
     int left = -0x7FFFFFFF, right = 0x7FFFFFFF;
     if (fc->tt && last_end(d, fc, s, n, dx) <= 0)       /* from the first character's pixels on */
         left = x + tt_left(fc, (u8)s[0]);
-    if (whole && !dx && !fc->hang && fc->maxw + d->extra > 0)
-        right = x + (n + 1) * (fc->maxw + d->extra);
+    else if (!fc->tt && whole && d->jextra < 0)
+        left = x;
+    if (whole && !fc->hang && fc->maxw + d->extra > 0)
+        right = x + (n + 1) * (fc->maxw + d->extra) + d->jextra;
     rc_set(part, left, -0x7FFFFFFF, right, 0x7FFFFFFF);
     return left != -0x7FFFFFFF || right != 0x7FFFFFFF;
 }
@@ -985,9 +1009,9 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     MF(d, mf_text(d, h, x, y, opt, rc, s, n, dx));
     struct font *f = cur_font(d);
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
-    INT sdx[512], *more = NULL;
+    INT sdx[JUSTIFIED], *more = NULL;
     if (dx && scaled(d)) {              /* the spacing is logical too: it is its sum that is scaled */
-        INT *to = n <= 512 ? sdx : (more = mem_alloc_raw(n * sizeof *more));
+        INT *to = n <= JUSTIFIED ? sdx : (more = mem_alloc_raw(n * sizeof *more));
         int sum = 0, at = 0, from;
         for (UINT i = 0; to && i < n; i++) {
             from = at;
@@ -996,9 +1020,14 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
         if (to)
             dx = to;
     }
-    if (!dx && d->jbreaks && n <= 512 && justify(d, f->face, s, (int)n, sdx))
+    int w;
+    if (!dx && d->jbreaks && f->face->tt && f->face->hang)      /* made up bold counts its spaces twice */
+        justify(d, f->face, s, (int)n, sdx, &w);
+    const int own = !dx, just = own && justify(d, f->face, s, (int)n, sdx, &w);
+    if (just)
         dx = sdx;
-    int w = text_width(d, f->face, s, (int)n, dx);
+    else
+        w = text_width(d, f->face, s, (int)n, dx);
     POINT at = { lx(d, x), ly(d, y) };
     const struct face *fc = f->face;
     int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
@@ -1038,7 +1067,7 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
      * sides; of a font larger than 255 pixels only as far as the steps */
     int right = 0;
     if (fc->tt && n) {
-        right = text_right(d, fc, at.x, s, (int)n, dx, w);
+        right = text_right(d, fc, at.x, s, (int)n, dx, just ? last_end(d, fc, s, (int)n, dx) : w) + (just ? fc->hang : 0);
         if (!fc->large || (fc->h - fc->ilead < 256 && fc->avgw < 256)) {
             box.right = right;
             /* the pixel of made up bold is not in it on the left */
@@ -1049,7 +1078,7 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     /* characters pushed together are not all seen */
     const RECT *seen = clip;
     RECT part;
-    if ((dx || d->extra < 0) && n && !fc->large && crowded(d, fc, at.x, s, (int)n, dx, !rc, &part)) {
+    if ((dx || d->extra < 0 || d->jextra < 0) && n && !fc->large && crowded(d, fc, at.x, s, (int)n, dx, own && !rc, &part)) {
         if (clip)
             rc_and(&part, &part, clip);
         seen = &part;
@@ -1128,9 +1157,10 @@ static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
     struct dc *d = dc_get(h);
     if (!d || !sz || n < 0 || (n && !s) || !(d = text_prep(d, h, s, n, wait)))
         return FALSE;
-    INT jdx[512];
-    const INT *dx = d->jbreaks && n <= 512 && justify(d, cur_font(d)->face, s, n, jdx) ? jdx : NULL;
-    int w = text_width(d, cur_font(d)->face, s, n, dx);
+    INT jdx[JUSTIFIED];
+    int w;
+    if (!justify(d, cur_font(d)->face, s, n, jdx, &w))
+        w = text_width(d, cur_font(d)->face, s, n, NULL);
     sz->cx = w < 0 ? -iabs(dwx(d, w)) : iabs(dwx(d, w));    /* less than 0: a negative SetTextCharacterExtra */
     sz->cy = n ? iabs(dwy(d, cur_font(d)->face->h)) : 0;
     return TRUE;
@@ -1145,11 +1175,15 @@ EXPORT_TURN BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, i
         return FALSE;
     const struct face *fc = cur_font(d)->face;
     face_prep(fc, s, n);
-    int x = 0, k = 0;
+    INT jdx[JUSTIFIED];
+    int x = 0, k = 0, just = 0, end = 0;
     for (int i = 0; i < n; i++) {
         x += char_w(fc, (u8)s[i]) + d->extra;
-        int lxw = iabs(dwx(d, x + fc->hang));
-        if (fit && (lxw > max || x + fc->hang < 0))
+        just = justify(d, fc, s, i + 1, jdx, &end);     /* each beginning is measured as a text */
+        if (!just)
+            end = x + fc->hang;
+        int lxw = iabs(dwx(d, end));
+        if (fit && (lxw > max || end < 0))
             break;
         k = i + 1;
         if (dx)
@@ -1157,7 +1191,11 @@ EXPORT_TURN BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, i
     }
     if (fit)
         *fit = k;
-    return GetTextExtentPoint32A(h, s, n, sz);
+    if (!just || k < n || !sz)
+        return GetTextExtentPoint32A(h, s, n, sz);
+    sz->cx = iabs(dwx(d, end));         /* the last one was the whole text */
+    sz->cy = iabs(dwy(d, fc->h));
+    return TRUE;
 }
 
 /* the Unicode ones of Windows 98: through the ANSI code page */
@@ -1247,7 +1285,7 @@ EXPORT DWORD WINAPI GetGlyphOutlineA(HDC h, UINT ch, UINT fmt, LPGLYPHMETRICS gm
     struct dc *d = dc_get(h);
     if (!d || !gm || !cur_font(d)->face->tt)
         return GDI_ERROR;
-    return tt_glyph_outline(cur_font(d)->face, ch, fmt, gm, n, buf);
+    return tt_glyph_outline(cur_font(d)->face, ch, fmt, gm, n, buf, mat);
 }
 
 EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)
