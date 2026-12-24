@@ -553,7 +553,8 @@ does for pictures. Not started:
   Still in one go: paths and curves (`StrokePath`, `FillPath`, `PolyBezier`), ellipses and
   rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
   Done ([#687](https://github.com/Ultrarr/win98rw/pull/687)): [gaps of 11 to 40 ms where they were up to 1.4 s](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), most of them faster too.
-  Left: `CreateDIBSection` clears a large bitmap in one go (0.1 s for 600×400); fills of regions, arcs with wide pens and mirrored stretches take 2 to 3.5 times SE's time.
+  Left: `CreateDIBSection` clears a large bitmap in one go (0.1 s for 600×400); fills of regions and arcs with wide pens take 1.7 to 1.9 times SE's time,
+  a DIB through a region 3 times, mirrored stretches onto the same surface 3.5 to 5.6 times (691 ms, SE 123).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
