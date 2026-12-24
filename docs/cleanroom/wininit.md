@@ -67,6 +67,19 @@ programs that need the long one have to rename the file themselves.
 - Other sections of the file, which Windows 98's own setup uses, are not
   carried out.
 
+## WINSTART.BAT
+
+InstallShield 5 deletes its temporary files through `WININIT.INI`, and the
+folders they were in through `C:\WINDOWS\WINSTART.BAT`, which deletes itself
+at the end. Windows 98 SE runs that file after `WININIT.INI` and
+`AUTOEXEC.BAT` and before the desktop, with the directory and the
+environment that `AUTOEXEC.BAT` left. The system disk's `AUTOEXEC.BAT`
+(`scripts/autoexec.bat`) does the same, also when the desktop comes back from
+[MS-DOS mode](../VCPI.md) (that case was not tried on Windows 98 SE).
+
+Not copied: without that file SE runs a `WINSTART.BAT` in `C:\`, else one
+along `PATH`.
+
 ## How entries get there
 
 - `MoveFileEx` with `MOVEFILE_DELAY_UNTIL_REBOOT` fails with error 120, as
@@ -91,6 +104,10 @@ programs that need the long one have to rename the file themselves.
 ## Tests
 
 - `make test-wininit`, also in the `main` group: a disk with entries of each kind is
-  started and the files are looked at from outside.
+  started and the files are looked at from outside. The disk also has
+  InstallShield's `WINSTART.BAT` and two files that it calls.
+- LEGO Rock Raiders' setup (InstallShield 5.5, QEMU 11.2 rc3), "restart now":
+  its nine `NUL=` lines were carried out. With "restart later" it cleans up
+  by itself and writes no `WININIT.INI`.
 - W16TEST 128: SETUPX with its destination in use.
 - `cfgtest` (`make check-drivers`): `ini_set` against what Windows 98 SE wrote.

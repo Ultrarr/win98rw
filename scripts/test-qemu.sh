@@ -869,7 +869,15 @@ wininitrun() ( # name cpu ram
     echo long > "$t/LongFileName.txt"
     echo old > "$dir/disk/WINDOWS/WININIT.BAK"
     printf 'FILES=20\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\WININIT.EXE\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P=C:\\AUTOEXEC.BAT\r\n' > "$dir/disk/FDCONFIG.SYS"
-    printf 'C:\\DONE\r\n' > "$dir/disk/AUTOEXEC.BAT"
+    # the system disk's AUTOEXEC.BAT without a desktop, and the files that
+    # InstallShield 5 leaves for its folders
+    sed 's/^C:.*SHELL\.EXE$/C:\\DONE/; s/$/\r/' "$root/scripts/autoexec.bat" > "$dir/disk/AUTOEXEC.BAT"
+    mkdir -p "$t/_ISTMP1.DIR/_ISTMP0.DIR"
+    printf '%s\r\n' '@C:\WINDOWS\tmpcpyis.bat' > "$dir/disk/WINDOWS/WINSTART.BAT"
+    printf '%s\r\n' '@rd C:\T\_ISTMP1.DIR\_ISTMP0.DIR' '@rd C:\T\_ISTMP1.DIR' \
+        '@if exist C:\WINDOWS\winstart.bat del C:\WINDOWS\winstart.bat ' '@C:\WINDOWS\tmpdelis.bat' > "$dir/disk/WINDOWS/TMPCPYIS.BAT"
+    printf '%s\r\n' '@if exist C:\WINDOWS\tmpcpyis.bat del C:\WINDOWS\tmpcpyis.bat' \
+        '@if exist C:\WINDOWS\winstart.bat C:\WINDOWS\winstart.bat' > "$dir/disk/WINDOWS/TMPDELIS.BAT"
     source "$root/scripts/disk.sh"
     mkdisk_from "$img" "$dir/disk" WININIT >/dev/null || exit 1
     i="$img@@32256"
@@ -884,7 +892,8 @@ wininitrun() ( # name cpu ram
     is T/A.OLD 'new A'; is T/C.OLD 'old C'; is T/DIR/D.TXT 'new D'; is T/E.OLD 'new E'; is T/F.OLD 'new F'
     is T/G.NEW 'new G'; is T/H.OLD 'old H'; is T/J.OLD 'old J'; is T/L.OLD 'old L'; is T/DIR/KEEP.TXT x
     is T/LongFileName.txt long
-    gone T/A.NEW T/B.OLD T/B.NEW T/D.NEW T/E.NEW T/F.NEW T/I.OLD T/GONE WINDOWS/WININIT.INI
+    gone T/A.NEW T/B.OLD T/B.NEW T/D.NEW T/E.NEW T/F.NEW T/I.OLD T/GONE WINDOWS/WININIT.INI \
+        T/_ISTMP1.DIR WINDOWS/WINSTART.BAT WINDOWS/TMPCPYIS.BAT
     mtype -i "$i" ::/WINDOWS/WININIT.BAK | cmp -s - "$dir/disk/WINDOWS/WININIT.INI" || { ok=0; echo "    WININIT.BAK is not the file"; }
     (( ok ))
 )
