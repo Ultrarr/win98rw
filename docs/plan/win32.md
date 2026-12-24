@@ -230,11 +230,18 @@ failure in an active driver or game.
 | H24 | Done ([#675](https://github.com/Ultrarr/win98rw/pull/675)) | [The tab control](../cleanroom/tabs.md) as on Windows 98 SE: sizes, rows and how they are filled, tabs at the bottom and the sides, `TCS_SCROLLOPPOSITE`, arrows for a row that does not fit, `TCM_HITTEST`, the focus of buttons ([GUITEST check 282](../testing/win32.md#the-tab-control), 3012 records). `comctl32:tab` 1927 → 60 failures: 890 were the test's own, 60 are left because of wider fonts (SE 0). |
 | H25 | Done ([#686](https://github.com/Ultrarr/win98rw/pull/686)) | [DrawFrameControl](../cleanroom/frame-controls.md) as on Windows 98 SE: every kind, state and size, among them the size grip and the signs of title buttons and menus, which were missing; title bars, scroll bars, check boxes and radio buttons use the same drawing ([GUITEST check 283](../testing/win32.md#frame-controls), 2837 records). [The arrows and the thumb of scroll bars](../cleanroom/scroll-bars.md) have SE's sizes and places: Done ([#689](https://github.com/Ultrarr/win98rw/pull/689)), GUITEST check 284. [Dragging the thumb](../cleanroom/scroll-bars.md#dragging-the-thumb) as on SE, with the press told at once and the thumb back at its start when the mouse is far away: Done ([#691](https://github.com/Ultrarr/win98rw/pull/691)). [Holding an arrow or the track](../cleanroom/scroll-bars.md#holding-an-arrow-or-the-track) as on SE, scrolling at once when the mouse comes back, and the scroll page of [list views with a border](../testing/win32.md#list-view): Done ([#696](https://github.com/Ultrarr/win98rw/pull/696)). [What is drawn](../cleanroom/scroll-bars.md#what-is-drawn), with flat pressed arrows and an inverted pressed track: Done ([#709](https://github.com/Ultrarr/win98rw/pull/709)). [How a combo box looks](../cleanroom/combo-boxes.md), with a flat pressed button that follows the mouse: Done ([#727](https://github.com/Ultrarr/win98rw/pull/727)), [GUITEST check 294](../testing/win32.md#how-a-combo-box-looks). |
 | H26 | Done ([#694](https://github.com/Ultrarr/win98rw/pull/694)) | [Text at an angle](../cleanroom/rotated-text.md) (`lfEscapement`) as on Windows 98 SE: before, it was drawn upright. TrueType fonts turn with their styles, width, background, lines, alignment, `TA_UPDATECP`, paths and mapping modes. The underline and strikeout of upright TrueType text, the extents of made up bold and the background of italic text now follow Windows too. ROTPRB checks 1600 cases, 1234 without any difference. Since then ([#701](https://github.com/Ultrarr/win98rw/pull/701)) also as on SE: characters that start left of the text's start, [font sizes in mapping modes and in metafiles played into another size](../cleanroom/text-mapping.md), and the labels of tabs at the side, which are turned with the font. Done since ([#707](https://github.com/Ultrarr/win98rw/pull/707)): [characters above 255 pixels](../cleanroom/large-text.md), TrueType and raster, grow as on SE, without more memory; before, they stayed at 250. [The points of a character's outline](../cleanroom/glyph-outlines.md) and [text whose spacing pushes its characters together](../cleanroom/rotated-text.md#characters-pushed-together): Done ([#727](https://github.com/Ultrarr/win98rw/pull/727)). `GetGlyphOutline` [with a matrix](../cleanroom/glyph-outlines.md#the-matrix) and [`SetTextJustification` with a negative value](../cleanroom/justification.md): Done ([#763](https://github.com/Ultrarr/win98rw/pull/763)). |
-| H27 | Done ([#768](https://github.com/Ultrarr/win98rw/pull/768)) | [Keys that a program presses](../testing/win32.md#keys-that-a-program-presses) with `keybd_event` and `SendInput` type characters as on Windows 98 SE: a key with its scan code gave no `WM_CHAR`. The character comes from the virtual key and the key states; lock keys, Alt with keypad numbers, the right Alt key of the Russian layout, `MapVirtualKey`, `VkKeyScan`, `OemKeyScan` and `ToAscii` follow SE too (GUITEST check 298, 6126 records). `user32:input` 526 → 638 failures: SE fails 250 of its `OemKeyScan` cases, and now ours fails the same number. |
+| H27 | Done ([#768](https://github.com/Ultrarr/win98rw/pull/768)) | [Keys that a program presses](../testing/win32.md#keys-that-a-program-presses) with `keybd_event` and `SendInput` type characters as on Windows 98 SE: a key with its scan code gave no `WM_CHAR`. The character comes from the virtual key and the key states. GUITEST 298 covers lock keys, Alt with keypad numbers, Russian right Alt, `MapVirtualKey`, `VkKeyScan`, `OemKeyScan` and `ToAscii`. With both layouts and `SendInput`, it checks 32 of 34 groups against SE. `user32:input` 526 → 638 failures: SE fails 250 of its `OemKeyScan` cases, and now ours fails the same number. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
 shared with the kernel.
+
+### Driver and file lifetimes
+
+| ID | State | Completion check |
+|---|---|---|
+| H28 | Open · [WDM work items](../WDM.md#work-items-after-a-failed-driverentry) | Extend TWNO with a queued and a running `IoQueueWorkItem` callback. Verify that the driver and its imports stay available through the last callback, then repeat the clean unload and reload controls. Run `make CPU=486 test TEST_GROUPS=video` and check the WDM log. |
+| H29 | Open · [inherited handle and duplicate](../testing/win32.md#inherited-handle-and-duplicate) | Extend APIPROBE's `locks` group. Compare both close orders on QEMU with SE, including error, byte count, position, the parent's handle and cleanup on child exit. Run `make test-apis` and `make test-kernel32`. |
 
 ### Disk and loader waits
 
@@ -450,6 +457,30 @@ are the history of these fixes. Not in the ordinary build, with the reason:
    the write or loader work on a 4 KiB difference.
    Keep FSTEST and SWAPTEST passing, repeat the 486 suite and
    check the [current write pass](../BENCH.md#h02b-write-pass-on-growth9) against the control on each change.
+
+#### Earlier 486 controls
+
+Use the original profiles when investigating a change in these results.
+
+- [SE file operations](../BENCH.md#h02-controls-on-windows-98-se), the
+  [plain 486 main group](../BENCH.md#h02b-main-group-on-plain-486) and
+  [final WriteFile handoff](../BENCH.md#h02b-final-writefile-handoff).
+- Open limits on [SE](../BENCH.md#h02b-capacity-on-windows-98-se) and
+  [three FSD builds](../BENCH.md#h02b-fsdcap-on-three-kernels). Compare the
+  KFS [main](../BENCH.md#h02b-capacity-check-compatibility) and
+  [desktop](../BENCH.md#h02b-capacity-check-desktop) results with the shared
+  [desktop](../BENCH.md#h02b-shared-check-desktop) and
+  [disk measurements](../BENCH.md#h02b-shared-check-disk-and-loader).
+- Direct writes under [main](../BENCH.md#h02b-direct-write-compatibility),
+  [desktop](../BENCH.md#h02b-direct-write-desktop-and-memory) and
+  [graphics workloads](../BENCH.md#h02b-direct-write-graphics-and-game).
+- Check timing variation with [matched copies](../BENCH.md#h02b-matched-copy-profiles),
+  the [4 KiB timer](../BENCH.md#h02b-4-kib-timer-repeat), [INI reads](../BENCH.md#h02b-ini-repeat)
+  and all six orders of the [KFS](../BENCH.md#h02b-kfs-check-in-all-six-orders)
+  and [shared](../BENCH.md#h02b-shared-check-in-all-six-orders) checks.
+  For repeated loads compare [clocks in one boot](../BENCH.md#h02b-loader-clocks-in-the-same-boot),
+  [timer lateness](../BENCH.md#h02b-timer-during-repeated-loads) and
+  [wake locations](../BENCH.md#h02b-timer-wake-locations).
 
 ### File system follow-up
 
@@ -731,11 +762,13 @@ does for pictures. Not started:
   [GetDeviceID](../directx/dsound.md#capture), MCI's codes for files it
   cannot read, WDM drivers with a missing import, CD reads into planar
   video memory
-- [x] Done (#770): a WDM driver whose `DriverEntry` fails leaves the
-  memory ([WDM.md](../WDM.md#only-when-a-driver-needs-it))
-- [x] Done (#769): `LockFile`, `UnlockFile` and INT 21h AH=5Ch keep
-  other handles and programs out of a range, as on SE
-  ([locked byte ranges](../testing/win32.md#locked-byte-ranges))
+- [x] Done (#770). [TWNO and TWLEFT](../WDM.md#tests) cover a failed
+  `DriverEntry` with and without a pending timer. See [H28](#driver-and-file-lifetimes)
+  for work items.
+- [x] Done (#769). [Locked byte ranges](../testing/win32.md#locked-byte-ranges)
+  cover `LockFile`, `UnlockFile` and INT 21h AH=5Ch on the tested FAT paths.
+  Duplicates and inheritance were tested separately. See [H29](#driver-and-file-lifetimes)
+  for their combination.
 - [ ] Byte ranges on the drives of other file system drivers
   (`IFSMgr_LockFile`, the FSD's lock function): every lock is taken there
   and keeps nobody out

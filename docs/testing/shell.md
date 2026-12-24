@@ -60,6 +60,36 @@ put their shortcuts: see [Desktop folders](#desktop-folders). What to check:
 The programs can also be started on their own from DOS: `W32RUN SHELL`,
 `W32RUN FM`, `W32RUN CONTROL`, `W32RUN DOSPRMPT`.
 
+### FM copy and move failures
+
+Use two disposable, writable FAT volumes. Keep the two copies of
+`folder\a.txt` different and record their contents and attributes.
+Use F6 on the **folder** on C: with D:\ as the destination, where
+`D:\folder` already exists. Repeat with a second, non-conflicting
+file and with a nested folder. Check both volumes after each run.
+
+| Action | Required result | Model at `d4efa3fa` with one conflicting file |
+|---|---|---|
+| F6, No (skip existing) | Keep both versions of `a.txt`. Move only non-conflicting files. | Source file and directory removed, no write to the destination |
+| F6, Cancel at the prompt | Keep both versions | Both kept |
+| F6, Yes, successful write | Destination gets the source bytes, source removed | One write, source removed |
+| F5 or F6, Yes, first write fails | Keep both versions | Source kept, previous destination lost |
+
+These are host observations of [FM](../../apps/fm/fm.c) with in-memory
+file and dialog substitutes. The model forces `MoveFileA` to fail across
+drives, as [the kernel rename path](../../kernel/kfs.c) returns 11h for
+different devices. It runs `copy_move_list`, `copy_tree`, `copy_file` and
+`delete_tree`. A skipped file returns `!cancel`, so the caller can
+delete the entire source tree. `CREATE_ALWAYS` truncates an existing
+destination before copying. On a write error FM deletes that path.
+
+For [H30 and H31](../plan/shell.md#h-desktop-tools), repeat in the guest.
+Also interrupt a large replacement with Esc after the first 64 KiB,
+fill the target volume to force a short write and check a same-drive F6
+with a source that cannot be renamed. FM can delete the old destination
+before trying the rename. Verify the old attributes as well as the bytes,
+check for leftover temporary files and repeat with a new destination.
+
 ### Desktop folders
 
 `shell/shell.c` shows what is in the user's Desktop folder and in the one

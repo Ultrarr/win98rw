@@ -12,7 +12,7 @@ main laptops. The Windows 98 Cirrus driver draws the desktop and serves
 DirectDraw through its HAL at desktop mode. On the 86Box GD5429 the
 banked VBE path (#279) and the driver's VFlatD mapping (#280) both
 reach a race in [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-gd5429).
-Hardware 3D through vendor drivers (DX-7) follows laptop validation.
+The [first hardware 3D path](#k-hardware-3d) uses the ATI driver in 86Box.
 
 Hardware makers' Windows 98 display drivers: a static check of a
 driver pack ([DRIVERPACK-SURVEY.md](../DRIVERPACK-SURVEY.md), #145) says
@@ -86,6 +86,8 @@ from a successful game run.
 | F04 | Done (#514) | Test `IMiniportDMus` and timestamped WDM events. Track [DirectMusic](../directx/dmusic.md) bands, styles and wave tracks separately as applications require them. [DirectMusic pins](../WDM.md#directmusic-pins) of an `IMiniportDMus` miniport work in PortCls (render sequenced by presentation time, capture, allocator, master clock); DMKSTEST checks them in CI through AC97WDM's loop miniport. Against SE with the same driver: render times, clock and state steps match. Left: SE's capture reads never complete with the loop miniport; DMUSIC.DLL does not list WDM DirectMusic ports; PortCls's DMusUART is not an `IMiniportDMus`. |
 | F05 | Done (#452, #460, #475) | [Mercenaries](#f05a-mercenaries) passes the menu check. [F05b](#f05b-focus-loss) covers sound, input and device release across mode changes and focus loss. |
 | F06 | Done (#515) | Time WINMM, the DirectSound mixer and PC speaker timer separately on the same scene, including a sound-off control. [Sound on the NFS II SE race](../BENCH.md#sound-on-the-race) by part, silent, PC speaker, SB16 and AC'97 on the Pentium MMX profile: sound costs 4.3 % of the unlocks on a card and 5.9 % on the speaker; about half is the system (DirectSound mixer 0.4–0.7 %, WINMM 0.3 %, the speaker's 18.6 kHz timer 1.1 %, thread switches and waits), half the game's own code. |
+| F07 | Open · deferred 3D | In DSTEST set a buffer position and a listener parameter with `DS3D_DEFERRED`. Compare getters and mixer gains before and after one `CommitDeferredSettings` with SE. Repeat with `DS3D_IMMEDIATE` and check that a second commit changes nothing. [Current implementation](../directx/dsound.md#deferred-3d-settings-and-focus). |
+| F08 | Open · focus | Keep a looping secondary buffer playing across a switch to another process and back, without an application pause. Compare output, cursor, status and notifications on SE and win98rw for default, `DSBCAPS_GLOBALFOCUS` and `DSBCAPS_STICKYFOCUS` separately. Keep [F05b](#f05b-focus-loss) as the game control. |
 
 ### F05a. Mercenaries
 
@@ -137,6 +139,9 @@ Alt+Tab with the game as the only task window does nothing, as on
 Windows 98.
 
 ## K. Hardware 3D
+
+Keep the [ATIR3 execute-buffer comparison in 86Box](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
+as the control for the [implemented subset](../directx/d3d.md#display-driver-hal).
 
 After [laptop validation](hardware.md#j-laptop-preparation), compare
 [advertised Direct3D callbacks](../directx/plan.md#dx-7-hardware-3d)

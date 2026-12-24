@@ -45,12 +45,15 @@ The first build still needs the generated headers declared in the rules.
 After a build, use `make -n -W w32/user32/edit.c build/USER32.DLL` to see
 the rebuild plan without changing a timestamp.
 
-`check-NAME` runs on the build machine. The host checks cover `kernel` (VFlatD and settings),
-`gdi32` (banks and chip models), `drivers` (configuration and installer),
-`registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders), `ci` (job summaries),
-`settings` ([Control Panel options and translations](SETTINGS.md#adding-a-switch))
-`survey` (the VxD services [drvsurvey.py](../tools/drvsurvey.py) finds registered)
-and `nls` (the code page tables).
+The [host checks](structure/tests.md#host-tests) run without a guest.
+Use `make check-NAME` with any of the following names.
+
+| Area | Names | Coverage |
+|---|---|---|
+| System | `kernel`, `registry`, `drivers` | VFlatD, settings, disk cache, USB flush, short writes, WriteFile yields, registry hives, configuration and driver installation |
+| Graphics and media | `gdi32`, `ddraw`, `sound`, `input`, `mpeg` | Banks, pixel loops, chip models, rectangular video heaps, audio mixing, joysticks and decoders |
+| Tools and data | `bench`, `ci`, `settings`, `survey`, `nls` | Benchmark and VxD logs, CI summaries, [Control Panel options](SETTINGS.md#adding-a-switch), VxD services and code page tables |
+
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
 output directory, e.g. `make B=build/plain HOSTSAN= check-input`.
@@ -96,7 +99,9 @@ Success requires the expected markers and emulator exit status.
 | `test-wininit` | [WININIT.INI](cleanroom/wininit.md#tests): files replaced and deleted before the kernel starts |
 | `test-setup` | the [setup medium](SETUP.md#tests) on small disks, from CD and USB, up to the desktop |
 
-Select a suite and CPU in **Actions → Focused → Run workflow** for a
+`test-wininit` is available locally and runs in the `main` group. It has
+no separate entry in the Focused workflow or in `make help`.
+Select another suite and CPU in **Actions → Focused → Run workflow** for a
 [single CI run](STRUCTURE.md#ci). The suite `main` there is the integration
 runner's main group instead, with **repeat** boots of each profile and
 **profiles** to choose them: `main`, `486`, repeat `3` and profiles `486`
@@ -104,10 +109,20 @@ is `make CPU=486 PROFILES=486 TEST_GROUPS=main REPEAT=3 test`, with each
 boot's log kept (`486-20m-1.log` and so on). Use the [integration groups](STRUCTURE.md#tests)
 for WDM and USB.
 
+Check the main profile's own count in `SUMMARY`, for example
+`486-20m 3/3`. [Profile selection](plan/bench.md#main-profile-selection)
+can leave only auxiliary tests in the summary. `REPEAT` applies to
+the main test disk. Its timeout is 360 seconds per boot.
+
 | Build | Run |
 |---|---|
-| `make build-wdm` | `make test TEST_GROUPS=video` for edu and [GARTTEST and HALTEST /N](testing/gart.md), `make test TEST_GROUPS=sound` for WDM audio |
+| `make build-wdm` | `make test TEST_GROUPS=video` for [edu and failed driver loads](WDM.md#tests) and [GARTTEST and HALTEST /N](testing/gart.md), `make test TEST_GROUPS=sound` for WDM audio |
 | `make build-usb` | `make test TEST_GROUPS=usb` |
+
+To compile the failed-load probes alone with the default 486 build,
+run `make build/TWFAIL.SYS build/TWDEP.SYS build/TWNO.SYS`.
+These files are [prerequisites of the integration images](../mk/images.mk).
+The [focused WDM build](../scripts/modules.mk) omits them.
 
 For a manual run, `make CPU=pmmx system-only` builds the prerequisites and
 packs `build/pmmx/system.img` without recreating the integration disks.

@@ -13,19 +13,19 @@ part works is in its own document (the last column); the background is in
 Keep the software paths and existing [optional modules](../BUILD.md#optional-device-modules)
 as fallbacks. For a new chip, run its Windows 98 driver through the
 shared driver interfaces (DX-10). We can extend those interfaces and
-write [system drivers](../PLAN.md#decisions). Hardware 3D through the
-installed drivers comes last.
+write [system drivers](../PLAN.md#decisions). The [first native 3D path](#dx-7-hardware-3d) works on an emulated
+Rage Pro. Broader driver coverage follows laptop validation.
 
 | Stage | State | Left | Described in |
 |---|---|---|---|
 | DX-0 prerequisites in Win32 and the kernel | done, with MCI CD audio on the kernel's CD-ROM drives (#225) | CD audio heard on a real drive (the emulators in CI have no audio tracks) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
 | DX-2 DirectDraw 1–7 | HEL, driver Flip, mode changes, local heaps and a tested nonlocal path | [Games and 2D](../plan/games.md), [nonlocal memory on ATI](../plan/display.md#c06-nonlocal-video-memory) | [ddraw.md](ddraw.md) |
-| DX-3 DirectSound 1–8 | done on the software mixer, with capture | check hardware mixing through Yamaha's Windows 98 DS-XG driver and test recording on the laptops | [dsound.md](dsound.md) |
+| DX-3 DirectSound 1–8 | software mixer and capture, with [3D and focus limits](dsound.md#deferred-3d-settings-and-focus) | verify [F07 and F08](../plan/directx.md#f-sound), check hardware mixing through Yamaha's Windows 98 DS-XG driver and test recording on the laptops | [dsound.md](dsound.md) |
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
 | DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
 | DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
-| DX-7 Hardware 3D | deferred to the final stage | use the installed driver's Direct3D callbacks | [DX-7](#dx-7-hardware-3d) |
+| DX-7 Hardware 3D | partial, ATI execute buffers in 86Box | extend callback coverage after laptop validation | [DX-7](#dx-7-hardware-3d) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
 | DX-10 native Windows 98 drivers | Cirrus, S3 and ATI have working paths on specific profiles. Native and WDM sound have separate checks | [Display tasks C–E](../plan/display.md) and [sound tasks F](../plan/directx.md#f-sound) | [Display checks](#display-driver-checks-in-86box) |
@@ -88,6 +88,11 @@ lower priority gets [short turns](../BENCH.md#below-a-busy-program), so a
 busy high-priority thread does not stop the others.
 
 ### DX-7: hardware 3D
+
+The [display driver HAL](d3d.md#display-driver-hal) already submits
+execute buffers through ATIR3. The [Rage Pro PCI comparison](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
+covers specific 16-bit scenes on an emulated Pentium MMX. The 486
+build was compiled only. Physical laptops remain untested here.
 
 After laptop validation, check what Direct3D capabilities the installed
 Windows 98 drivers expose, starting with ATI M1 and M6. Route supported
