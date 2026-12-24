@@ -770,14 +770,14 @@ does for pictures. Not started:
 - [x] Done (#769). [Locked byte ranges](../testing/win32.md#locked-byte-ranges)
   cover `LockFile`, `UnlockFile` and INT 21h AH=5Ch on the tested FAT paths.
   [H29](#driver-and-file-lifetimes) adds inherited handles with duplicates.
-- [x] Done (#PRNUM). Byte ranges on the drives of other file system drivers:
+- [x] Done (#783). Byte ranges on the drives of other file system drivers:
   the FSD's lock function is called, and
   [IFSMgr's lock services](../cleanroom/ifsmgr.md#locked-byte-ranges-and-share-modes)
   (`IFSMgr_LockFile` and the others) answer as on SE
-- [x] Done (#PRNUM). FAT drives that IOS serves check the share modes of
+- [x] Done (#783). FAT drives that IOS serves check the share modes of
   `CreateFile` between Win32 programs, and deleting an open file there
   gives error 5, as on SE
-- [x] Done (#PRNUM). A view of a file that IOS or a file system driver serves
+- [x] Done (#783). A view of a file that IOS or a file system driver serves
   is [read page by page](../SWAP.md#pages-of-files): with locked bytes in it
   only their page cannot be read, as on SE
 - [ ] Filling a FAT32 disk through SE's own VFAT.VXD (`VFAT=` of
