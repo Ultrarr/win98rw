@@ -4826,6 +4826,9 @@ Windows 98 SE, the machine and probe of [the section above](#sharing-the-process
 - **Shares** of the cases without such a thread stay within 2 points of main, time-critical threads are as punctual as before.
 - **Other pauses.** GDIGAP, WNDGAP, FLUSHGAP and LOADGAP: the same gaps (medians 13 and 15 ms in the first two, main 14 and 16) and timers as late as before.
   `scripts/bench.sh` on the 486, 9 runs of main and 18 of the change: no row slower, the same memory. 42 boots without a crash.
+- **Answers to messages.** A thread in `SendMessage` looks up every 100 ms. When the answer came at that very moment, the CPU did not go to it but by
+  turns, and the new order let the other thread go on first (Wine's user32:win saw a window that `DestroyWindow` had not freed yet, 6 runs of 11).
+  The answer now hands the CPU over in that case too: 15 runs of 15 as on main.
 - **Left.** The running thread keeps its quantum, so an event is answered at its end; SE lets the woken thread in at once.
 
 ### Pictures of 8 bits on deeper surfaces
