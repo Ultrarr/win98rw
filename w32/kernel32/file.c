@@ -358,11 +358,17 @@ LOCALCALL void file_closed(HANDLE h)
 __attribute__((noinline)) EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
                                  DWORD disp, DWORD flags, HANDLE tmpl)
 {
-    (void)sa; (void)tmpl;
+    (void)tmpl;
+    HANDLE h;
     /* Device opens pass this flag to the VxD loader itself. */
     if ((flags & FILE_FLAG_DELETE_ON_CLOSE) && name && !(name[0] == '\\' && name[1] == '\\'))
-        return open_temporary(name, access, share, disp, flags, K32_WAITS());
-    return create_file(name, access, share, disp, flags, K32_WAITS());
+        h = open_temporary(name, access, share, disp, flags, K32_WAITS());
+    else
+        h = create_file(name, access, share, disp, flags, K32_WAITS());
+    struct hobj *o = sa ? h_file(h, KIO) : NULL;
+    if (o)
+        o->inherit = sa->bInheritHandle != 0;
+    return h;
 }
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait)

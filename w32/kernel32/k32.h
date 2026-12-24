@@ -270,7 +270,10 @@ int kio_writable(HANDLE file);
 u32 kio_read(u32 kh, void *dst, u32 n);
 int kio_seek(u32 kh, u32 pos);
 int kio_stat(u32 kh, u32 *size, u32 *datetime);
-BOOL handle_close(HANDLE h);       /* whoever calls: CloseHandle is the program's own */
+BOOL handle_close(HANDLE h);       /* for its owner, whoever calls */
+BOOL handle_close_by(struct proc *p, HANDLE h);    /* CloseHandle in process p */
+int heirs_new(struct proc *p);     /* api.c: the file handles a new process inherits; 0: no memory */
+void heirs_end(struct proc *p);
 int kio_close(u32 kh);             /* 1: others have it still, and it has locked ranges */
 u32 kio_range(u32 kh, u32 op, u32 at, u32 n);
 /* fn | KIO_MAYWAIT: a file call made for the program's own code (an API
@@ -426,7 +429,7 @@ void exc_init(void);                        /* exc.c: the host delivers faults t
 void nls_open_code(void);                   /* nls.c: the code the timer may interrupt */
 /* env: its variables (NULL: a copy of the parent's), si: its STARTUPINFO or
  * NULL; both are copied. NULL: error set */
-struct proc *proc_spawn(const char *path, const char *cmdline, const char *env, const STARTUPINFOA *si);
+struct proc *proc_spawn(const char *path, const char *cmdline, const char *env, const STARTUPINFOA *si, BOOL inherit);
 u32 env_size(const char *env);          /* bytes of an environment block with its last 0 */
 u32 env_copy(char *dst, const char *env);       /* the same, copied */
 extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
@@ -483,7 +486,12 @@ static inline HANDLE h_new(u8 type, u16 ref) { return h_new_code(type, ref, 0); 
  * it, which closes it when it ends. dos: DOS file handle (H_CON: the
  * console object; H_PROC: 1 + the index of a Win32 child in procs[], 0
  * for a finished DOS child); code: a DOS child's exit code */
-struct hobj { u8 type, owner; u16 dos; u32 code; };   /* H_FILE: code KIO, a kernel handle; H_FIND: code its struct find */
+struct hobj {
+    u8 type, owner;
+    u16 dos;
+    u32 code;                       /* H_FILE: KIO, a kernel handle; H_FIND: its struct find */
+    u8 inherit;                     /* the processes its owner starts may inherit it (kept for KIO) */
+};
 #define KIO 1                       /* an H_FILE's code: the kernel's handle, not DOS's */
 #define WDM 2                       /* an H_FILE's code: a WDM device (vendor API 430h), dos = its handle / 4 */
 #define VXD 3                       /* an H_FILE's code: a VxD (vendor API 440h), dos = the kernel's handle */
