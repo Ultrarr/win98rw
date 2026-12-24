@@ -46,6 +46,18 @@ static void block_move(struct regs *r)
     r->eip = (u16)(r->eip + 2);
 }
 
+/* the program of the running VM ends (INT 21h 4Ch, INT 20h) */
+static void program_end(void)
+{
+    u16 psp = vm_psp();
+    vmouse_exit(vm_cur, psp);
+    vm_vcpi_end(psp);                   /* it may have ended for want of VCPI */
+    vm_prog_end(psp);
+    lfn_exit(psp);
+    kfs_prog_end(psp);
+    sndarb_exit(vm_cur, psp);
+}
+
 /* #GP from V86 mode. Returns 1 if handled. */
 int v86_trap(struct regs *r)
 {
@@ -73,14 +85,7 @@ int v86_trap(struct regs *r)
         if (vec == 0x10 && !(r->eax & 0xFF00))
             vmouse_mode_set(vm_cur);    /* remove the text cursor before the mode changes */
         if ((vec == 0x21 && (r->eax & 0xFF00) == 0x4C00) || vec == 0x20)
-        {
-            vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
-            vm_vcpi_end(vm_psp());          /* it may have ended for want of VCPI */
-            vm_prog_end(vm_psp());
-            lfn_exit(vm_psp());
-            kfs_prog_end(vm_psp());
-            sndarb_exit(vm_cur, vm_psp());
-        }
+            program_end();          /* once past the DOS gate */
         if (vec == 0x10 && vbe_int10(r))
             return 1;
         if (vec == 0x10 && vm_int10(r))
@@ -178,12 +183,7 @@ int v86_trap(struct regs *r)
      * does, the program ends, not the machine: DOS function 4Ch, code
      * FFh. */
     kprintf("v86: VM %u: the program ends\n", vm_cur ? vm_cur->id : 0);
-    vmouse_exit(vm_cur, vm_psp());
-    vm_vcpi_end(vm_psp());
-    vm_prog_end(vm_psp());
-    lfn_exit(vm_psp());
-    kfs_prog_end(vm_psp());
-    sndarb_exit(vm_cur, vm_psp());
+    program_end();
     r->eax = 0x4CFFu;
     r->eflags |= EFL_IF;
     v86_reflect(r, 0x21);
@@ -361,13 +361,7 @@ static int port_io(struct regs *r, u16 port, int size, int out)
         u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
         hooks[i].out(port, v, size);
     } else {
-        u32 v = hooks[i].in(port, size);
-        if (size == 1)
-            r->eax = (r->eax & ~0xFFu) | (v & 0xFF);
-        else if (size == 2)
-            r->eax = (r->eax & ~0xFFFFu) | (v & 0xFFFF);
-        else
-            r->eax = v;
+        set_acc(r, size, hooks[i].in(port, size));
     }
     return 1;
 }

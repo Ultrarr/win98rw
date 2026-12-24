@@ -185,6 +185,19 @@ u32 mm_commit_frames(void)
 int mm_overcommitted(void) { return nreserved > nfree; }
 u32 mm_phys_free_frames(void) { return nfree; }
 
+/* the n free frames from f on, now used: their address */
+static u32 run_take(u32 f, u32 n)
+{
+    for (u32 i = 0; i < n; i++)
+        mark(f + i, 1);
+    nfree -= n;
+    return f * 4096;
+}
+
+/* No run of n frames: the cache's borrowed ones may lie in the way. 1: they
+ * are back, worth another look. */
+static int run_retry(u32 n) { return n && bc_borrowed() && bc_reclaim(~0u); }
+
 /* Contiguous runs, taken from the top of memory down so the low frames
  * stay for page tables and the kernel. */
 static u32 take_contig(u32 n)
@@ -194,21 +207,16 @@ static u32 take_contig(u32 n)
         return 0;
     for (u32 f = nframes; f-- > 0;) {
         run = is_used(f) ? 0 : run + 1;
-        if (run == n) {
-            for (u32 i = 0; i < n; i++)
-                mark(f + i, 1);
-            nfree -= n;
-            return f * 4096;
-        }
+        if (run == n)
+            return run_take(f, n);
     }
     return 0;
 }
 
-/* the cache's borrowed frames may lie in the way of a run */
 u32 frame_alloc_contig(u32 n)
 {
     u32 f = take_contig(n);
-    return !f && n && bc_borrowed() && bc_reclaim(~0u) ? take_contig(n) : f;
+    return !f && run_retry(n) ? take_contig(n) : f;
 }
 
 /* XMS blocks: from the highest free run that holds one, but at that
@@ -226,12 +234,8 @@ static u32 take_xms(u32 n)
             run++;
             continue;
         }
-        if (run >= n) {             /* frames f .. f + run - 1 are free */
-            for (u32 i = 0; i < n; i++)
-                mark(f + i, 1);
-            nfree -= n;
-            return f * 4096;
-        }
+        if (run >= n)               /* frames f .. f + run - 1 are free */
+            return run_take(f, n);
         run = 0;
     }
     return 0;
@@ -240,7 +244,7 @@ static u32 take_xms(u32 n)
 u32 frame_alloc_xms(u32 n)
 {
     u32 f = take_xms(n);
-    return !f && n && bc_borrowed() && bc_reclaim(~0u) ? take_xms(n) : f;
+    return !f && run_retry(n) ? take_xms(n) : f;
 }
 
 void frame_free_contig(u32 phys, u32 n)
@@ -262,12 +266,8 @@ static u32 take_aligned(u32 n, u32 align, u32 phase, u32 limit)
         u32 i = 0;
         while (i < n && !is_used(f + i))
             i++;
-        if (i == n) {
-            for (i = 0; i < n; i++)
-                mark(f + i, 1);
-            nfree -= n;
-            return f * 4096;
-        }
+        if (i == n)
+            return run_take(f, n);
     }
     return 0;
 }
@@ -275,7 +275,7 @@ static u32 take_aligned(u32 n, u32 align, u32 phase, u32 limit)
 u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
 {
     u32 f = take_aligned(n, align, phase, limit);
-    return !f && n && bc_borrowed() && bc_reclaim(~0u) ? take_aligned(n, align, phase, limit) : f;
+    return !f && run_retry(n) ? take_aligned(n, align, phase, limit) : f;
 }
 
 u32 mm_largest_free_run(void)

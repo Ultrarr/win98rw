@@ -2104,11 +2104,6 @@ static struct vm *vm_by_id(u32 id)
     return id >= 1 && id <= MAX_VMS && vm_alive(&vms[id - 1]) ? &vms[id - 1] : NULL;
 }
 
-static int user_range(uptr a, u32 n)
-{
-    return a < 0xC0000000u && n <= 0xC0000000u - a;
-}
-
 /* AL=06h: a VM's text screen as the GUI draws it. A 16-byte header (mode,
  * columns, rows, flags, cursor column and row, cursor start and end line
  * as in CRTC registers 0Ah/0Bh, start offset in bytes, VM id, mouse
@@ -2287,7 +2282,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         uptr d = es_base + di;
         if (!t)
             return 6;
-        if (!user_range(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         u32 n = api_screen(t, (u8 *)d, cx);
         if (pm) r->eax = n; else SET16(r->eax, n);
@@ -2299,12 +2294,10 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
 
         if (!t)
             return 6;
-        if (!user_range(a, cx))
+        if (!below_kernel(a, cx))
             return 7;
-        while (k < cx && t->kq_n < 16) {
-            t->kq[(t->kq_r + t->kq_n) & 15] = ((const u8 *)a)[k++];
-            t->kq_n++;
-        }
+        while (k < cx && t->kq_n < 16)
+            kq_push(t, ((const u8 *)a)[k++]);
         if (k)
             t->kbd_pending = 1;
         if (pm) r->ecx = k; else SET16(r->ecx, k);
@@ -2373,7 +2366,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
              * range has to be a card's memory. */
             if (lin < 0x400000u || np - 1 > (0xFFFFFFFFu - lin) / 4096 || phys == 0xFFFFFFFFu)
                 return 7;
-            if (!user_range(lin, np * 4096) && !mm_is_device(lin, np) && mm_frame_is_ram(phys >> 12))
+            if (!below_kernel(lin, np * 4096) && !mm_is_device(lin, np) && mm_frame_is_ram(phys >> 12))
                 return 7;
             for (u32 i = 1; i < np; i++)
                 if (mm_lin2phys(lin + i * 4096) != phys + i * 4096)
@@ -2402,7 +2395,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         u32 k = 0;
         if (!t || t == owner)
             return 6;
-        if (!user_range(a, cx))
+        if (!below_kernel(a, cx))
             return 7;
         k = paste(t, (const u8 *)a, cx);  /* the VM sees them at its next INT 16h */
         if (pm) r->ecx = k; else SET16(r->ecx, k);
@@ -2412,7 +2405,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         uptr d = es_base + di;
         if (!t)
             return 6;
-        if (!user_range(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         if (!vvga_on(t) || t == vm_focus)
             return 8;
@@ -2429,7 +2422,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         u32 a, b;
         if (!t)
             return 6;
-        if (!user_range(d, cx))
+        if (!below_kernel(d, cx))
             return 7;
         a = strlen(t->app_title) + 1;
         b = strlen(t->vm_title) + 1;
@@ -2704,9 +2697,9 @@ static int title_call(struct regs *r, uptr es, u32 di)
     }
     if (fn < 2) {
         u32 n = 0;
-        while (n < max - 1 && user_range(a + n, 1) && *(const char *)(a + n))
+        while (n < max - 1 && below_kernel(a + n, 1) && *(const char *)(a + n))
             n++;
-        if (!user_range(a, n + 1)) {
+        if (!below_kernel(a, n + 1)) {
             SET16(r->eax, 0);
             return 1;
         }
@@ -2717,7 +2710,7 @@ static int title_call(struct regs *r, uptr es, u32 di)
         v->title_gen++;
         wake_input_waiters();
     } else {
-        if (!cx || !user_range(a, cx)) {
+        if (!cx || !below_kernel(a, cx)) {
             SET16(r->eax, 0);
             return 1;
         }
@@ -2774,6 +2767,24 @@ void vm_prog_end(u16 psp)
     }
 }
 
+/* a DOS VM runs under Windows 98 (4.10, enhanced mode), as its programs
+ * see in a Windows 98 DOS box: setup programs then write their Windows
+ * shortcuts */
+int vm_win_version(struct regs *r)
+{
+    u16 ax = (u16)r->eax;
+    if (ax != 0x1600 && ax != 0x160A)
+        return 0;
+    if (ax == 0x1600) {
+        SET16(r->eax, 0x0A04);
+    } else {
+        SET16(r->eax, 0);
+        SET16(r->ebx, 0x040A);
+        SET16(r->ecx, 3);
+    }
+    return 1;
+}
+
 int vm_int2f(struct regs *r)
 {
     u16 ax = (u16)r->eax;
@@ -2795,18 +2806,9 @@ int vm_int2f(struct regs *r)
         vm_yield(r);
         return 1;
     }
-    if ((ax == 0x1600 || ax == 0x160A) && vm_cur && vm_cur->id != 1) {
-        /* a DOS VM runs under Windows 98 (4.10, enhanced mode), as its
-         * programs see in a Windows 98 DOS box: setup programs then
-         * write their Windows shortcuts. VM 1 (the desktop's, or a program
-         * that runs without it) answers as plain DOS. */
-        if (ax == 0x1600)
-            SET16(r->eax, 0x0A04);
-        else {
-            SET16(r->eax, 0);
-            SET16(r->ebx, 0x040A);
-            SET16(r->ecx, 3);
-        }
+    /* VM 1 (the desktop's, or a program that runs without it) answers as
+     * plain DOS */
+    if (vm_cur && vm_cur->id != 1 && vm_win_version(r)) {
         v86_iret(r);
         return 1;
     }

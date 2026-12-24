@@ -172,13 +172,8 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
         mm_unmap_n(want, p, 0);
         return 0;
     }
-    H->blocks[b].lin = want;
-    H->blocks[b].size = size;
-    H->blocks[b].npages = npages;
-    H->blocks[b].used = H->own;
-    H->blocks[b].phys_map = 0;
-    H->blocks[b].pinned = 0;
-    H->blocks[b].as = want >= CLIENT_LIN_END ? AS_SHARED : (u8)H->cur_as;
+    H->blocks[b] = (struct blk){ .lin = want, .size = size, .npages = npages, .used = H->own,
+                                .as = want >= CLIENT_LIN_END ? AS_SHARED : (u8)H->cur_as };
     H->dos_pages += H->dos_quota ? npages : 0;
     *lin = want;
     return b + 1;
@@ -200,23 +195,27 @@ u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own)
     return lin;
 }
 
+/* the pages from phys on, writable, at lin; 0: no memory for the page tables */
+static int map_phys(u32 lin, u32 phys, u32 npages, u32 cache)
+{
+    for (u32 p = 0; p < npages; p++)
+        if (!mm_map_user_cache(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, cache)) {
+            while (p)
+                mm_unmap(lin + --p * 4096);
+            return 0;
+        }
+    return 1;
+}
+
 static u32 map_shared(u32 phys, u32 size, u32 cache, int own)
 {
     u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
     int b = block_new();
     u32 lin = b < 0 || !size ? 0 : shared_take(npages);
-    if (!lin)
+    if (!lin || !map_phys(lin, phys, npages, cache))
         return 0;
-    u32 p = 0;
-    while (p < npages && mm_map_user_cache(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, cache))
-        p++;
-    if (p < npages) {
-        while (p)
-            mm_unmap(lin + --p * 4096);
-        return 0;
-    }
-    H->blocks[b].lin = lin; H->blocks[b].size = size; H->blocks[b].npages = npages;
-    H->blocks[b].used = 1; H->blocks[b].phys_map = !own; H->blocks[b].pinned = (u8)own; H->blocks[b].as = AS_SHARED;
+    H->blocks[b] = (struct blk){ .lin = lin, .size = size, .npages = npages, .used = 1,
+                                .phys_map = !own, .pinned = (u8)own, .as = AS_SHARED };
     return lin + off;
 }
 
@@ -237,15 +236,18 @@ int dpmi_unmap_shared(u32 lin)
     return ok;
 }
 
+/* memory of every address space or of the running one */
+static int block_here(const struct blk *k) { return k->used && (k->as == AS_SHARED || k->as == H->cur_as); }
+
 /* [lin, lin + npages pages) lies in one block of memory the caller owns */
 static int block_holds(u32 lin, u32 npages)
 {
-    for (int b = 0; b < H->blocks_top; b++)
-        if (H->blocks[b].used && !H->blocks[b].phys_map &&
-            (H->blocks[b].as == AS_SHARED || H->blocks[b].as == H->cur_as) &&
-            lin >= H->blocks[b].lin && npages <= H->blocks[b].npages &&
-            (lin - H->blocks[b].lin) / 4096 <= H->blocks[b].npages - npages)
+    for (int b = 0; b < H->blocks_top; b++) {
+        const struct blk *k = &H->blocks[b];
+        if (block_here(k) && !k->phys_map && lin >= k->lin && npages <= k->npages &&
+            (lin - k->lin) / 4096 <= k->npages - npages)
             return 1;
+    }
     return 0;
 }
 
@@ -253,31 +255,31 @@ static int mem_alloc(u32 size, u32 *lin) { return mem_alloc_at(size, 0, 1, lin);
 
 static void mem_free(int b)
 {
-    mm_unmap_n(H->blocks[b].lin, H->blocks[b].npages, !H->blocks[b].phys_map);
-    H->blocks[b].used = 0;
-    if (H->dos_quota && !H->blocks[b].phys_map)
-        H->dos_pages -= H->blocks[b].npages;
+    struct blk *k = &H->blocks[b];
+    mm_unmap_n(k->lin, k->npages, !k->phys_map);
+    k->used = 0;
+    if (H->dos_quota && !k->phys_map)
+        H->dos_pages -= k->npages;
     /* the block taken last gives its range back at once (a reservation
      * that could not be committed, a temporary buffer): the same page
      * tables serve the next one */
-    u32 end = H->blocks[b].lin + (H->blocks[b].npages + 1) * 4096;
-    if (H->blocks[b].as == AS_SHARED) {
+    u32 end = k->lin + (k->npages + 1) * 4096;
+    if (k->as == AS_SHARED) {
         if (dpmi_video_client())
-            dpmi_video_forget(H->blocks[b].lin, H->blocks[b].npages);
-        if (!DOSHOST && H->blocks[b].lin == video_ldt)
+            dpmi_video_forget(k->lin, k->npages);
+        if (!DOSHOST && k->lin == video_ldt)
             video_ldt = 0;
-        if (H->shared_next == end && H->blocks[b].lin >= SHARED_DYN_BASE)
-            H->shared_next = H->blocks[b].lin;
-    } else if (H->blocks[b].as == H->cur_as && LIN_NEXT == end) {
-        LIN_NEXT = H->blocks[b].lin;
+        if (H->shared_next == end && k->lin >= SHARED_DYN_BASE)
+            H->shared_next = k->lin;
+    } else if (k->as == H->cur_as && LIN_NEXT == end) {
+        LIN_NEXT = k->lin;
     }
 }
 
 static int handle_ok(u32 h)
 {
-    return h >= 1 && h <= (u32)H->blocks_top && H->blocks[h - 1].used &&
-           !(H->blocks[h - 1].phys_map && H->blocks[h - 1].pinned) &&
-           (H->blocks[h - 1].as == AS_SHARED || H->blocks[h - 1].as == H->cur_as);
+    const struct blk *k = &H->blocks[h - 1];
+    return h >= 1 && h <= (u32)H->blocks_top && block_here(k) && !(k->phys_map && k->pinned);
 }
 
 /* -------------------------------------------------------- address spaces */
@@ -313,7 +315,7 @@ static u32 as_new(void)
 
 /* 1 if ring 3 may read (write) the n bytes at lin of the running address
  * space: program memory below the kernel, pages there or brought in */
-static int as_user_ok(u32 lin, u32 n, int write)
+static int prog_ok(u32 lin, u32 n, int write)
 {
     if (lin < CLIENT_LIN_BASE || lin + n < lin || lin + n > 0xC0000000u)
         return 0;
@@ -339,11 +341,11 @@ static u32 as_copy(u32 a, u32 src, u32 dst, u32 n, int to_other)
         if (c > 4096 - (d & 0xFFF))
             c = 4096 - (d & 0xFFF);
         as_switch(to_other ? mine : a);
-        int ok = as_user_ok(s, c, 0);
+        int ok = prog_ok(s, c, 0);
         if (ok)
             memcpy(buf, (const void *)s, c);
         as_switch(to_other ? a : mine);
-        ok = ok && as_user_ok(d, c, 1);
+        ok = ok && prog_ok(d, c, 1);
         if (ok)
             memcpy((void *)d, buf, c);
         as_switch(mine);

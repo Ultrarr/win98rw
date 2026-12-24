@@ -192,45 +192,43 @@ static void rm_call(struct regs *r, u32 fn)
 
 /* ------------------------------------------------------- DOS memory */
 
+/* DOS refused: its error in AX, with bx what it says of the free memory */
+static int dos_failed(struct regs *r, const struct regs *v, int bx)
+{
+    set_cf(r, (v->eflags & EFL_CF) != 0);
+    if (!(v->eflags & EFL_CF))
+        return 0;
+    SET16(r->eax, v->eax);
+    if (bx)
+        SET16(r->ebx, v->ebx);
+    return 1;
+}
+
 static void done_dosalloc(struct regs *r, const struct regs *v, struct ctx *c)
 {
-    if (v->eflags & EFL_CF) {
-        SET16(r->eax, v->eax);
-        SET16(r->ebx, v->ebx);
-        set_cf(r, 1);
+    if (dos_failed(r, v, 1))
         return;
-    }
     u16 seg = (u16)v->eax;
     own_by(r);
     u16 sel = new_sel((u32)seg << 4, c->arg * 16 - 1, 0xF2, 0);
     SET16(r->eax, seg);
     SET16(r->edx, sel);
-    set_cf(r, 0);
 }
 
 static void done_dosfree(struct regs *r, const struct regs *v, struct ctx *c)
 {
-    if (v->eflags & EFL_CF) {
-        SET16(r->eax, v->eax);
-        set_cf(r, 1);
+    if (dos_failed(r, v, 0))
         return;
-    }
     free_client_sel(r, (u16)c->arg);
-    set_cf(r, 0);
 }
 
 static void done_dosresize(struct regs *r, const struct regs *v, struct ctx *c)
 {
-    if (v->eflags & EFL_CF) {
-        SET16(r->eax, v->eax);
-        SET16(r->ebx, v->ebx);
-        set_cf(r, 1);
+    if (dos_failed(r, v, 1))
         return;
-    }
     u64 *d = sel_desc((u16)(c->arg >> 16));
     if (d)
         *d = seg_desc(desc_base(*d), (c->arg & 0xFFFF) * 16 - 1, 0xF2, 0);
-    set_cf(r, 0);
 }
 
 static void dos_call(struct regs *r, u8 ah, done_fn done, u32 arg, u16 es)

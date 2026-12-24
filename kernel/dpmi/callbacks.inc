@@ -241,12 +241,7 @@ static int dos_gp(struct regs *r)
         } else {
             if (!v86_port_in((u16)port, size, &v))
                 return 0;
-            if (size == 1)
-                r->eax = (r->eax & ~0xFFu) | (v & 0xFF);
-            else if (size == 2)
-                r->eax = (r->eax & ~0xFFFFu) | (v & 0xFFFF);
-            else
-                r->eax = v;
+            set_acc(r, size, v);
         }
     } else if (port >= 0) {         /* INS (6Ch/6Dh), OUTS (6Eh/6Fh) */
         u32 cnt = rep ? (asz ? r->ecx : LO16(r->ecx)) : 1, v;

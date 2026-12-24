@@ -502,20 +502,6 @@ static u32 alu(int op, u32 a, u32 b, int n, u32 *fl)
     return alu32(op, a, b, fl);
 }
 
-static u32 *reg32(struct regs *r, u32 n)
-{
-    switch (n & 7) {
-    case 0: return &r->eax;
-    case 1: return &r->ecx;
-    case 2: return &r->edx;
-    case 3: return &r->ebx;
-    case 4: return &r->esp;
-    case 5: return &r->ebp;
-    case 6: return &r->esi;
-    }
-    return &r->edi;
-}
-
 static u32 get_reg(struct regs *r, u32 n, int size)
 {
     if (size == 1)
@@ -691,6 +677,13 @@ static int string_op(struct dec *d, struct vvga *g, u8 op)
 
 static u32 unknown_logged;
 
+/* a windowed VM's planar video memory: every access is emulated */
+static int planar_at(const struct vm *v, uptr a)
+{
+    const struct vvga *g = v->vga;
+    return g && g->on && v != vm_focus && a >= 0xA0000 && a < 0xB0000 && (g->kind == K_P16 || g->kind == K_X);
+}
+
 /* The same fault of a DPMI client of a windowed VM. Planar memory drawn
  * from protected mode is not emulated: the VM waits for the full screen,
  * where the instruction runs again on the real VGA (DOS/4GW games that
@@ -698,9 +691,7 @@ static u32 unknown_logged;
 int vvga_pm_fault(struct regs *r, uptr cr2)
 {
     struct vm *v = vm_cur;
-    struct vvga *g = v->vga;
-    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 ||
-        (g->kind != K_P16 && g->kind != K_X))
+    if (!planar_at(v, cr2))
         return 0;
     if (!v->wants_full)
         kprintf("vvga: VM %u draws planar video memory from protected mode, waits for full screen\n", v->id);
@@ -717,8 +708,7 @@ int vvga_fault(struct regs *r, uptr cr2)
 {
     struct vm *v = vm_cur;
     struct vvga *g = v->vga;
-    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 ||
-        (g->kind != K_P16 && g->kind != K_X))
+    if (!planar_at(v, cr2))
         return 0;
     kflush(v, g);
     struct dec d = { r, ((uptr)r->cs << 4) + (r->eip & 0xFFFF), 0, -1, 0, 0, 0 };

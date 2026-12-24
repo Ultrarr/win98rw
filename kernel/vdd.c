@@ -323,12 +323,8 @@ void vdd_pm_api(struct regs *r)
     memset(&c, 0, sizeof c);
     if (vmm_trace)
         kprintf("vdd: PM API %x ebx=%x ecx=%x edx=%x\n", fn, r->ebx, r->ecx, r->edx);
-    if (!(r->eflags & EFL_VM)) {    /* Client_ES..GS hold the selectors */
-        r->v86_es = r->es & 0xFFFF;
-        r->v86_ds = r->ds & 0xFFFF;
-        r->v86_fs = r->fs & 0xFFFF;
-        r->v86_gs = r->gs & 0xFFFF;
-    }
+    if (!(r->eflags & EFL_VM))      /* Client_ES..GS hold the selectors */
+        pm_sels_to_v86(r);
     switch (fn) {
     case 0x80:                      /* VDD_DRIVER_REGISTER */
         drv.screen_bytes = r->ecx;

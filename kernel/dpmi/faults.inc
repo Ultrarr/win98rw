@@ -25,8 +25,7 @@ static void irqf_save(u32 eip, u32 cs, u32 fl, u32 ss, u32 esp, u32 at)
 /* A client code selector the interrupted code could have run in. */
 static int irq_cs_ok(u32 cs)
 {
-    return (cs & 3) == 3 && ((cs & 4) || cs == SEL_HOSTCODE ||
-                             (sel_host16 && (cs & ~3) == (sel_host16 & ~3)));
+    return (cs & 3) == 3 && ((cs & 4) || cs == SEL_HOSTCODE || is_host16(cs));
 }
 
 /* STUB_IRQRET: back to the code the interrupt stopped. That frame is on

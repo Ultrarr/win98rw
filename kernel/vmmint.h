@@ -23,6 +23,9 @@ struct sregs {
 
 struct cregs { u32 eax, ebx, ecx, edx, esi, edi, ebp; };
 
+/* A VxD's callbacks in a table of max. 0: no room; not in it. */
+int vmm_list_add(u32 *list, u32 *n, u32 max, u32 proc);
+int vmm_list_del(u32 *list, u32 *n, u32 proc);
 #define SETF(f, bit, on) ((f)->eflags = (on) ? (f)->eflags | (bit) : (f)->eflags & ~(u32)(bit))
 #define EFL_ZF 0x40u
 

@@ -343,10 +343,7 @@ static void pm_slots_in(struct regs *r, struct pm_save *s)
     if (!s->pm)
         return;
     s->v86[0] = r->v86_es; s->v86[1] = r->v86_ds; s->v86[2] = r->v86_fs; s->v86[3] = r->v86_gs;
-    r->v86_es = r->es & 0xFFFF;
-    r->v86_ds = r->ds & 0xFFFF;
-    r->v86_fs = r->fs & 0xFFFF;
-    r->v86_gs = r->gs & 0xFFFF;
+    pm_sels_to_v86(r);
     pm_slots++;
 }
 

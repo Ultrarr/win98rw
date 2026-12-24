@@ -648,28 +648,23 @@ static void trace_status(const char *what, const struct virq *q, u32 s)
         kprintf("vpicd: %s of IRQ %u -> %x\n", what, irq_of(q), s);
 }
 
-static void s_complete_status(struct sregs *f)
+static void get_status(struct sregs *f, u32 bits, const char *what)
 {
     vpicd_sync_sys();
     struct virq *q = h_arg(f);
     struct vm *v = vm_arg(f);
     if (q && v) {
-        f->ecx = status(q, irq_of(q), v);
+        f->ecx = status(q, irq_of(q), v) & bits;
         f->eflags &= ~EFL_CF;
-        trace_status("Get_Complete_Status", q, f->ecx);
+        trace_status(what, q, f->ecx);
     }
 }
 
+static void s_complete_status(struct sregs *f) { get_status(f, ~0u, "Get_Complete_Status"); }
+
 static void s_get_status(struct sregs *f)
 {
-    vpicd_sync_sys();
-    struct virq *q = h_arg(f);
-    struct vm *v = vm_arg(f);
-    if (q && v) {
-        f->ecx = status(q, irq_of(q), v) & (STAT_IRET_PENDING | STAT_IN_SERVICE | STAT_VIRT_MASK | STAT_VIRT_REQ | STAT_VIRT_DEV_REQ);
-        f->eflags &= ~EFL_CF;
-        trace_status("Get_Status", q, f->ecx);
-    }
+    get_status(f, STAT_IRET_PENDING | STAT_IN_SERVICE | STAT_VIRT_MASK | STAT_VIRT_REQ | STAT_VIRT_DEV_REQ, "Get_Status");
 }
 
 static void s_test_phys(struct sregs *f)

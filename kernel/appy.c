@@ -166,46 +166,34 @@ u32 appy_available(void)
     return !srv.dead && (srv.alive || input_cad_armed);
 }
 
-static void ring0_run(struct sregs *f)
+static void run_item(struct sregs *f, u32 flags)
 {
     struct item *it = (struct item *)f->edx;
     if (!unlink_item(it))
         return;
     struct item c = *it;
     heap_free(it);
-    vmm_ccall5(c.proc, c.ref, 0, 0, 0, 0);
+    vmm_ccall5(c.proc, c.ref, flags, 0, 0, 0);
 }
 
-static void timeout_run(struct sregs *f)
-{
-    struct item *it = (struct item *)f->edx;
-    if (!unlink_item(it))
-        return;
-    struct item c = *it;
-    heap_free(it);
-    vmm_ccall5(c.proc, c.ref, CAAFL_TIMEOUT, 0, 0, 0);
-}
+static void ring0_run(struct sregs *f) { run_item(f, 0); }
+static void timeout_run(struct sregs *f) { run_item(f, CAAFL_TIMEOUT); }
 
 u32 appy_call(u32 proc, u32 ref, u32 flags, u32 ms)
 {
-    struct item *it = proc ? heap_alloc(sizeof *it, 0) : NULL;
+    struct item *it = proc ? heap_alloc(sizeof *it, 1) : NULL;
     if (!it)
         return 0;
-    memset(it, 0, sizeof *it);
     it->proc = proc;
     it->ref = ref;
     it->flags = flags;
-    u32 sys = vmm_handle(&vms[0]);
-    if (flags & CAAFL_RING0) {
-        if (!(it->timer = vmmev_global_event(ring0_proc, (u32)it))) {
-            heap_free(it);
-            return 0;
-        }
-    } else if (flags & CAAFL_TIMEOUT) {
-        if (!(it->timer = vmmev_vm_timeout(timeout_proc, (u32)it, sys, ms))) {
-            heap_free(it);
-            return 0;
-        }
+    if (flags & CAAFL_RING0)
+        it->timer = vmmev_global_event(ring0_proc, (u32)it);
+    else if (flags & CAAFL_TIMEOUT)
+        it->timer = vmmev_vm_timeout(timeout_proc, (u32)it, vmm_handle(&vms[0]), ms);
+    if (!it->timer && (flags & (CAAFL_RING0 | CAAFL_TIMEOUT))) {
+        heap_free(it);
+        return 0;
     }
     enqueue(it);
     if (!(flags & CAAFL_RING0))
@@ -229,10 +217,9 @@ u32 appy_post(u32 hwnd, u32 msg, u32 wp, u32 lp, u32 proc, u32 ref)
 {
     if (!appy_available())
         return 0;
-    struct item *it = heap_alloc(sizeof *it, 0);
+    struct item *it = heap_alloc(sizeof *it, 1);
     if (!it)
         return 0;
-    memset(it, 0, sizeof *it);
     it->post = 1;
     it->hwnd = hwnd & 0xFFFF;
     it->msg = msg & 0xFFFF;             /* the high word says how to schedule it */

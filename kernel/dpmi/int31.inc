@@ -3,22 +3,33 @@
 
 /* ------------------------------------------------------------ INT 31h */
 
+/* The calls that reach DOS wait while another VM is inside it. 1: this one
+ * does, and is made again (rewind bytes back). */
+static int int31_waits(struct regs *r, u32 rewind)
+{
+    static const u8 dos[] = { 0x48, 0x49, 0x4A };
+    u32 fn = LO16(r->eax);
+    if (fn >= 0x0100 && fn <= 0x0102)
+        return vm_dos_gate(r, dos[fn - 0x0100], rewind);
+    return fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
+           vm_dos_gate(r, peek8(sel_ptr((u16)r->es, rd(r, r->edi)) + 29), rewind);
+}
+
 static void int31(struct regs *r)
 {
     u32 fn = LO16(r->eax);
-    u64 *d;
+    u64 *d = sel_desc((u16)r->ebx);     /* what 0006h-000Ch are about */
     u32 v;
     set_cf(r, 0);
     own_by(r);
-    /* calls that reach DOS wait while another VM is inside it */
-    if (fn >= 0x0100 && fn <= 0x0102 &&
-        vm_dos_gate(r, fn == 0x0100 ? 0x48 : fn == 0x0101 ? 0x49 : 0x4A, 2))
-        return;
-    if (fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
-        vm_dos_gate(r, peek8(sel_ptr((u16)r->es, rd(r, r->edi)) + 29), 2))
+    if (int31_waits(r, 2))
         return;
     if (dpmi_trace > 0)
         kprintf("int31 %x bx=%x cx=%x dx=%x\n", fn, LO16(r->ebx), LO16(r->ecx), LO16(r->edx));
+    if (fn >= 0x0006 && fn <= 0x000C && !d) {
+        err(r, 0x8022);
+        return;
+    }
     switch (fn) {
     case 0x0000: {                  /* allocate LDT descriptors */
         int i = ldt_alloc(LO16(r->ecx) ? LO16(r->ecx) : 1);
@@ -43,18 +54,15 @@ static void int31(struct regs *r)
     }
     case 0x0003: SET16(r->eax, 8); break;
     case 0x0006:
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         v = desc_base(*d);
         SET16(r->ecx, HI16(v));
         SET16(r->edx, v);
         break;
     case 0x0007:
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         v = PAIR(r->ecx, r->edx);
         *d = (*d & 0x00FFFF000000FFFFull) | ((u64)(v & 0xFFFFFF) << 16) | ((u64)(v >> 24) << 56);
         break;
     case 0x0008:
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         v = PAIR(r->ecx, r->edx);
         if (v > 0xFFFFF) {
             if ((v & 0xFFF) != 0xFFF) { err(r, 0x8021); break; }
@@ -66,7 +74,6 @@ static void int31(struct regs *r)
         *d = (*d & ~0x000F00000000FFFFull) | (v & 0xFFFF) | ((u64)((v >> 16) & 0xF) << 48);
         break;
     case 0x0009: {                  /* access rights: CL = access, CH = G/D/AVL */
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         u64 n = (*d & ~(0xFFull << 40) & ~(0xDull << 52)) |
                 ((u64)(r->ecx & 0xFF) << 40) | ((u64)((r->ecx >> 12) & 0xD) << 52);
         if (!desc_ok(n)) { err(r, 0x8021); break; }
@@ -74,7 +81,6 @@ static void int31(struct regs *r)
         break;
     }
     case 0x000A: {                  /* data alias of a code descriptor */
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         int i = ldt_alloc(1);
         if (i < 0) { err(r, 0x8011); break; }
         H->ldt[i] = (*d & ~(0xFFull << 40)) | (0xF2ull << 40);
@@ -82,13 +88,11 @@ static void int31(struct regs *r)
         break;
     }
     case 0x000B:
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         v = sel_ptr((u16)r->es, rd(r, r->edi));
         poke32(v, (u32)*d);
         poke32(v + 4, (u32)(*d >> 32));
         break;
     case 0x000C: {
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
         v = sel_ptr((u16)r->es, rd(r, r->edi));
         u64 n = peek32(v) | ((u64)peek32(v + 4) << 32);
         if (!desc_ok(n)) { err(r, 0x8021); break; }
@@ -141,7 +145,7 @@ static void int31(struct regs *r)
     case 0x0203: {                  /* set exception handler BL to CX:(E)DX */
         u32 n = r->ebx & 0xFF, off = rd(r, r->edx);
         if (n >= N_EXC) { err(r, 0x8021); break; }
-        int host = (LO16(r->ecx) & ~3) == (SEL_HOSTCODE & ~3) && off == STUB_EXC + n * 4;
+        int host = is_host32(LO16(r->ecx)) && off == STUB_EXC + n * 4;
         H->exc_hsel[n] = host ? 0 : LO16(r->ecx) | 3;
         H->exc_hoff[n] = host ? 0 : off;
         break;
@@ -274,18 +278,9 @@ static void int31(struct regs *r)
          * the system client's */
         u32 lin = b < 0 || !size ? 0 : DOSHOST ? lin_take(npages) : shared_take(npages);
         if (!lin) { err(r, 0x8021); break; }
-        u32 p = 0;
-        while (p < npages && mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1))
-            p++;
-        if (p < npages) {           /* no memory for the page tables */
-            while (p)
-                mm_unmap(lin + --p * 4096);
-            err(r, 0x8013);
-            break;
-        }
-        H->blocks[b].lin = lin; H->blocks[b].size = size; H->blocks[b].npages = npages;
-        H->blocks[b].used = H->own; H->blocks[b].phys_map = 1; H->blocks[b].as = DOSHOST ? (u8)H->cur_as : AS_SHARED;
-        H->blocks[b].pinned = 0;
+        if (!map_phys(lin, phys, npages, 0)) { err(r, 0x8013); break; }
+        H->blocks[b] = (struct blk){ .lin = lin, .size = size, .npages = npages, .used = H->own, .phys_map = 1,
+                                    .as = DOSHOST ? (u8)H->cur_as : AS_SHARED };
         v = lin + off;
         SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
         break;

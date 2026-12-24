@@ -118,9 +118,13 @@ static u16 sel_host16;              /* the same stubs page as 16-bit code */
 #define NEST_STACK 0x2000
 static u32 nest_lin;                /* the stack for nested execution (dpmi_nest_stack) */
 
+/* the host's stubs, as 32-bit and as 16-bit code (with any RPL) */
+static int is_host32(u32 cs) { return (cs & ~3u) == (SEL_HOSTCODE & ~3u); }
+static int is_host16(u32 cs) { return sel_host16 && (cs & ~3u) == (sel_host16 & ~3u); }
+
 static u32 sel_base(u16 sel)
 {
-    if ((sel & ~3) == (SEL_HOSTCODE & ~3) || (sel_host16 && (sel & ~3) == (sel_host16 & ~3)))
+    if (is_host32(sel) || is_host16(sel))
         return HOST_STUB_LIN;
     u64 *d = sel_desc(sel);
     return d ? desc_base(*d) : 0;
@@ -143,19 +147,23 @@ static int is_default(u32 vec);
 static u32 dr7_now;
 static void ret_drop(void);
 static void ct_trap_over(struct regs *r);
+static void dr_set(u32 i, u32 a)    /* DR0-DR3 */
+{
+    switch (i) {
+    case 0: __asm__ volatile("mov %0, %%dr0" :: "r"(a)); break;
+    case 1: __asm__ volatile("mov %0, %%dr1" :: "r"(a)); break;
+    case 2: __asm__ volatile("mov %0, %%dr2" :: "r"(a)); break;
+    default: __asm__ volatile("mov %0, %%dr3" :: "r"(a)); break;
+    }
+}
+
 static void wp_load(void)
 {
     u32 d7 = 0;
     ret_drop();                     /* the scheduler's own ones (threads.inc) go first */
     for (u32 i = 0; i < 4; i++)
         if (H->wp_used[i]) {
-            u32 a = H->wp_addr[i];
-            switch (i) {
-            case 0: __asm__ volatile("mov %0, %%dr0" :: "r"(a)); break;
-            case 1: __asm__ volatile("mov %0, %%dr1" :: "r"(a)); break;
-            case 2: __asm__ volatile("mov %0, %%dr2" :: "r"(a)); break;
-            default: __asm__ volatile("mov %0, %%dr3" :: "r"(a)); break;
-            }
+            dr_set(i, H->wp_addr[i]);
             d7 |= 1u << (i * 2) | (u32)H->wp_rwlen[i] << (16 + i * 4);
         }
     if (d7)
@@ -483,29 +491,27 @@ int dpmi_trap(struct regs *r)
 {
     if (!H->active)
         return 0;
-    if (r->vec == 13 && (r->err & 2) && r->eip == STUB_VENDOR &&
-        (r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
-        r->eip += 2;                /* the vendor API, KERNEL32's way in: first */
+    if (r->vec == 13 && (r->err & 2) && r->eip == STUB_VENDOR && is_host32(r->cs)) {
+        r->eip += 2;                /* the vendor API, KERNEL32's way in: first; on to the RETF */
         vendor_call(r);
         return 1;
     }
-    if (r->vec == 13 && (r->err & 2) && r->eip == STUB_MSDOS &&
-        ((r->cs & ~3) == (SEL_HOSTCODE & ~3) || (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3)))) {
+    if (r->vec == 13 && (r->err & 2) && r->eip == STUB_MSDOS && (is_host32(r->cs) || is_host16(r->cs))) {
         r->eip += 2;                /* on to the RETF */
         msdos_call(r);
         return 1;
     }
     if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
         u8 vec = (u8)(r->err >> 3);
-        if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip == STUB_IRQ16) {
+        if (is_host16(r->cs) && r->eip == STUB_IRQ16) {
             irq16_return(r);
             return 1;
         }
-        if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip == STUB_NEST) {
+        if (is_host16(r->cs) && r->eip == STUB_NEST) {
             vmm_nest_pm_return(r);  /* returns only when there was no nesting */
             return 0;
         }
-        if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip >= STUB_PMAPI &&
+        if (is_host16(r->cs) && r->eip >= STUB_PMAPI &&
             r->eip < STUB_PMAPI + MAX_PMAPI * 4 && !(r->eip & 3)) {
             u32 cs = r->cs, eip = r->eip;
             vmm_pm_api(r, (r->eip - STUB_PMAPI) / 4);
@@ -513,14 +519,14 @@ int dpmi_trap(struct regs *r)
                 r->eip += 2;            /* on to the 16-bit RETF */
             return 1;
         }
-        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) &&
+        if (is_host32(r->cs) &&
             (r->eip == STUB_EXCRET || (r->eip >= STUB_EXC && r->eip < STUB_EXC + N_EXC * 4 && !(r->eip & 3)))) {
             dpmi_exc_back(r, r->eip != STUB_EXCRET, (r->eip - STUB_EXC) / 4);
             if (DOSHOST)
                 vm_deliver_pending(r);
             return 1;
         }
-        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && UPCALLS &&
+        if (is_host32(r->cs) && UPCALLS &&
             (r->eip == STUB_IRQRET || r->eip == STUB_UPRET || r->eip == STUB_CBRET)) {
             if (r->eip == STUB_IRQRET)
                 irq_return(r);
@@ -537,17 +543,12 @@ int dpmi_trap(struct regs *r)
                 vm_deliver_pending(r);
             return 1;
         }
-        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
+        if (is_host32(r->cs)) {
             if (r->eip >= STUB_PMCB && r->eip < STUB_PMCB + MAX_PMCB * 4 && !(r->eip & 3)) {
                 u32 cs = r->cs, eip = r->eip;
                 vmm_pm_callback(r, (r->eip - STUB_PMCB) / 4);
                 if (r->cs == cs && r->eip == eip)
                     r->eip += 2;        /* on to the RETF */
-                return 1;
-            }
-            if (r->eip == STUB_VENDOR) {
-                r->eip += 2;            /* on to the RETF (before a thread switch) */
-                vendor_call(r);
                 return 1;
             }
             if (r->eip == STUB_RAW) {   /* raw switch to real mode */
@@ -561,14 +562,9 @@ int dpmi_trap(struct regs *r)
                 /* INT 31h chained to (Borland's RTM hooks it and passes
                  * on what it does not handle): the DPMI services, then
                  * back to the caller through its IRET frame */
-                u32 fn = LO16(r->eax);
                 /* a call that waits for DOS waits here, at the stub (int31
                  * would rewind to an INT 31h that is not there) */
-                if (fn >= 0x0100 && fn <= 0x0102 &&
-                    vm_dos_gate(r, fn == 0x0100 ? 0x48 : fn == 0x0101 ? 0x49 : 0x4A, 0))
-                    return 1;
-                if (fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
-                    vm_dos_gate(r, peek8(sel_ptr((u16)r->es, rd(r, r->edi)) + 29), 0))
+                if (int31_waits(r, 0))
                     return 1;
                 pm_pop_iret(r, 0);
                 int31(r);
@@ -620,16 +616,8 @@ int dpmi_trap(struct regs *r)
          * drivers, Win32 programs): 4.10 in enhanced mode, as on Windows
          * 98. ES1688.DRV's LibMain gives up without it. Its DOS programs
          * still see plain DOS (vm.c). */
-        if (vec == 0x2F && !DOSHOST && (LO16(r->eax) == 0x1600 || LO16(r->eax) == 0x160A)) {
-            if (LO16(r->eax) == 0x1600)
-                SET16(r->eax, 0x0A04);
-            else {
-                SET16(r->eax, 0);
-                SET16(r->ebx, 0x040A);
-                SET16(r->ecx, 3);
-            }
+        if (vec == 0x2F && !DOSHOST && vm_win_version(r))
             return 1;
-        }
         /* Virtual DMA Services to the system VM's Windows code, as
          * VDMAD gives them on Windows 98 (ES1688.DRV asks for them) */
         if (vec == 0x4B && !DOSHOST && ((r->eax >> 8) & 0xFF) == 0x81 &&

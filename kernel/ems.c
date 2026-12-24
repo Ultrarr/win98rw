@@ -25,7 +25,6 @@
 #define UPPER_END   EMS_UPPER_END
 #define EMS_HANDLES 64                      /* handle 0 (the system's) included */
 #define EMS_MAX_PAGES 2048                  /* 32 MiB per VM */
-#define RESERVE_KB 512                      /* left for the kernel, as xms.c */
 
 static u8 page_kind[UPPER_END];             /* by page number: */
 enum { PG_NONE, PG_UMB, PG_FRAME };
@@ -239,15 +238,9 @@ static struct ems_vm *state(struct vm *v)
     return *pp;
 }
 
-static u32 free_kb(void)
-{
-    u32 kb = mm_free_frames() * 4;
-    return kb > RESERVE_KB ? kb - RESERVE_KB : 0;
-}
-
 static u32 avail_pages(const struct ems_vm *e)
 {
-    u32 n = free_kb() / 16, room = EMS_MAX_PAGES - e->pages;
+    u32 n = xms_free_kb() / 16, room = EMS_MAX_PAGES - e->pages;
     return n < room ? n : room;
 }
 
@@ -922,7 +915,7 @@ void ems_init(void)
     if (frame_seg) {
         emm_seg = boot.emm_seg;
         device();
-        kprintf("ems: EMS 4.0, page frame at %x, %u KiB free\n", frame_seg, free_kb());
+        kprintf("ems: EMS 4.0, page frame at %x, %u KiB free\n", frame_seg, xms_free_kb());
     } else {
         kprintf("ems: no EMS (%s)\n", ems_off ? "W98RW_EMS=OFF" : "no free 64 KiB of upper memory");
     }
