@@ -248,6 +248,97 @@ void test_stretch8(HDC screen)
     DeleteDC(dc);
 }
 
+/* Fills, inversions and blits through a region of many narrow rectangles
+ * give the pixels that they give rectangle by rectangle. A large DIB
+ * section begins black, also where another one was. */
+void test_comb(HDC screen)
+{
+    enum { CW = 100, CH = 50, TEETH = 30 };
+    static const WORD bits[8] = { 0x81, 0x42, 0x24, 0x18, 0x7E, 0x24, 0x43, 0x99 };
+    static const DWORD rops[4] = { SRCCOPY, SRCAND, SRCINVERT, SRCPAINT };
+    static struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi = { { sizeof(BITMAPINFOHEADER), CW, CH, 1, 8, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    HBITMAP bm[8], mono = CreateBitmap(8, 8, 1, 1, bits);
+    HDC dc[8];                          /* two of each depth to draw on: by region, by rectangle */
+    BYTE *px[8];
+    HGDIOBJ old[8];
+    HBRUSH brush[2] = { CreatePatternBrush(mono), CreateHatchBrush(HS_DIAGCROSS, RGB(200, 0, 0)) };
+    HRGN comb = CreateRectRgn(0, 0, 0, 0), one = CreateRectRgn(0, 0, 0, 0);
+    for (int i = 0; i < 256; i++)
+        bi.c[i] = (RGBQUAD){ (BYTE)(i * 7), (BYTE)i, (BYTE)(i * 3), 0 };
+    for (int i = 0; i < 8; i++) {
+        bi.h.biBitCount = (WORD)(i < 6 ? 8 << (i >> 1) : i == 6 ? 8 : 24);      /* 8, 16, 32; then the sources */
+        if (i == 6)
+            bi.c[5].rgbRed = 1;         /* another table: its colours are looked up */
+        dc[i] = CreateCompatibleDC(screen);
+        bm[i] = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&px[i], NULL, 0);
+        old[i] = SelectObject(dc[i], bm[i]);
+        if (!dc[i] || !bm[i] || !old[i])
+            fail(287, "comb setup");
+        for (int k = 0; k < CW * CH * bi.h.biBitCount / 8; k++)
+            px[i][k] = (BYTE)(i < 6 ? k * 5 : k * 7 ^ k >> 6);
+    }
+    RECT r[TEETH];
+    for (int i = 0; i < TEETH; i++) {
+        SetRect(&r[i], i * 3, i % 7, i * 3 + 1 + i % 2, CH - i % 5);
+        SetRectRgn(one, r[i].left, r[i].top, r[i].right, r[i].bottom);
+        CombineRgn(comb, comb, one, RGN_OR);
+    }
+    for (int d = 0; d < 6; d += 2)
+        for (int op = 0; op < 11; op++) {
+            for (int way = 0; way < 2; way++) {
+                HDC to = dc[d + way];
+                SetBkMode(to, op == 1 ? TRANSPARENT : OPAQUE);
+                for (int i = 0; i < (way ? TEETH : 1); i++) {
+                    if (way)
+                        SetRectRgn(one, r[i].left, r[i].top, r[i].right, r[i].bottom);
+                    HRGN g = way ? one : comb;
+                    if (op < 2) {
+                        FillRgn(to, g, brush[op]);
+                    } else if (op == 2) {
+                        InvertRgn(to, g);
+                    } else {            /* some of it lies outside the source */
+                        SelectClipRgn(to, g);
+                        BitBlt(to, 2, 1, CW, CH, dc[op & 1 ? 6 : 7], 5, -2, rops[(op - 3) >> 1]);
+                        SelectClipRgn(to, NULL);
+                    }
+                }
+            }
+            int same = 1;
+            for (int i = 0; i < (CW * CH) << (d >> 1); i++)
+                same &= px[d][i] == px[d + 1][i];
+            if (!same) {
+                char msg[60];
+                wsprintfA(msg, "drawing %d through a region at %d bits", op, 8 << (d >> 1));
+                fail(287, msg);
+            }
+        }
+    for (int i = 0; i < 8; i++) {
+        SelectObject(dc[i], old[i]);
+        DeleteObject(bm[i]);
+        DeleteDC(dc[i]);
+    }
+    for (int i = 0; i < 2; i++)
+        DeleteObject(brush[i]);
+    DeleteObject(mono);
+    DeleteObject(comb);
+    DeleteObject(one);
+    bi.h.biWidth = 640;
+    bi.h.biHeight = 480;
+    bi.h.biBitCount = 24;
+    for (int n = 0; n < 2; n++) {
+        DWORD *q, set = 0;
+        HBITMAP b = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&q, NULL, 0);
+        if (!b)
+            fail(287, "a large DIB section");
+        for (int i = 0; i < 640 * 480 * 3 / 4; i += 64) {
+            set |= q[i];
+            q[i] = ~0u;
+        }
+        if (set || !DeleteObject(b))
+            fail(287, "what a large DIB section begins with");
+    }
+}
+
 /* Windows 98 SE, 16-bit DIBs. A pixel encodes its source column and
  * row in adjacent nibbles. Check all words, including the clipped area. */
 void test_stretch16(HDC screen)

@@ -14,8 +14,24 @@ static const RGBQUAD vga16[16] = {
     {0, 255, 255, 0}, {255, 0, 0, 0}, {255, 0, 255, 0}, {255, 255, 0, 0}, {255, 255, 255, 0},
 };
 
-/* raw: its bits are not cleared */
-static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npal, int raw)
+/* A DIB section's bits come in whole pages, as Windows gives them (memory of
+ * its own): a program that writes a little past the end of its DIB, as
+ * Wine's tests do, writes into the rest of its page and not into the heap.
+ * Large ones have pages of their own, each of which the kernel clears when it
+ * is first touched. */
+#define SECTION_OWN 0x80000u            /* our choice: from so many bytes on, 4 ms to clear on a 486 */
+static u8 *section_bits(u32 len, int *owned)
+{
+    len = (len + 0xFFF) & ~0xFFFu;
+    if (len < SECTION_OWN)
+        return mem_alloc(len);
+    *owned = SURF_PAGES;
+    return VirtualAlloc(NULL, len, MEM_COMMIT | SHARED_ARENA, PAGE_READWRITE);
+}
+
+/* fill: what its bits are at first */
+enum { BITS_CLEAR, BITS_RAW, BITS_SECTION };
+static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npal, int fill)
 {
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
         return NULL;
@@ -25,12 +41,13 @@ static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npa
     own_forget();
     s->w = w; s->h = h; s->bpp = bpp;
     s->pitch = ((w * bpp + 31) / 32) * 4;
-    s->bits = raw ? mem_alloc_raw((unsigned)(s->pitch * h)) : mem_alloc((unsigned)(s->pitch * h));
+    u32 len = (u32)(s->pitch * h);
+    s->owned = 1;
+    s->bits = fill == BITS_SECTION ? section_bits(len, &s->owned) : fill == BITS_RAW ? mem_alloc_raw(len) : mem_alloc(len);
     if (!s->bits) {
         mem_free(s);
         return NULL;
     }
-    s->owned = 1;
     if (bpp == 16) { s->rmask = 0x7C00; s->gmask = 0x3E0; s->bmask = 0x1F; }
     if (bpp == 32 || bpp == 24) { s->rmask = 0xFF0000; s->gmask = 0xFF00; s->bmask = 0xFF; }
     if (bpp <= 8) {
@@ -53,7 +70,7 @@ static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npa
 
 struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal)
 {
-    return surf_make(w, h, bpp, pal, npal, 0);
+    return surf_make(w, h, bpp, pal, npal, BITS_CLEAR);
 }
 
 void surf_free(struct surf *s)
@@ -61,10 +78,11 @@ void surf_free(struct surf *s)
     if (!s || s == &screen)
         return;
     drv_dev_forget(s);
+    u8 *bits = s->pitch < 0 ? s->bits + (s->h - 1) * s->pitch : s->bits;
     if (s->owned == SURF_PAGES)
-        VirtualFree(s->bits, 0, MEM_RELEASE);
+        VirtualFree(bits, 0, MEM_RELEASE);
     else if (s->owned)
-        mem_free(s->pitch < 0 ? s->bits + (s->h - 1) * s->pitch : s->bits);
+        mem_free(bits);
     mem_free(s);
 }
 
@@ -234,22 +252,9 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT u
         *bits = NULL;
     if (!bmi || !surf_from_bmi(&t, bmi, dummy, usage, dc_get(h)))
         return NULL;
-    struct surf *s = surf_new(t.w, t.h, t.bpp, t.bpp <= 8 ? t.pal : NULL, t.npal);
+    struct surf *s = surf_make(t.w, t.h, t.bpp, t.bpp <= 8 ? t.pal : NULL, t.npal, BITS_SECTION);
     if (!s)
         return NULL;
-    /* the bits in whole pages, as Windows gives them (memory of its own):
-     * a program that writes a little past the end of its DIB, as Wine's
-     * tests do, writes into the rest of its page and not into the heap */
-    u32 len = (u32)(s->pitch * s->h), pages = (len + 0xFFF) & ~0xFFFu;
-    if (pages != len) {
-        u8 *nb = mem_alloc(pages);
-        if (!nb) {
-            surf_free(s);
-            return NULL;
-        }
-        mem_free(s->bits);
-        s->bits = nb;
-    }
     s->is_dib = 1;
     s->plain = t.plain;
     s->pal_is_screen = 0;
@@ -821,7 +826,7 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWO
     if (hd->biBitCount == 1 && (!d || (d->def_bitmap && d->s->bpp == 1)))
         b = CreateBitmap(w, ht, 1, 1, NULL);
     else {
-        struct surf *s = surf_make(w, ht, screen.bpp, NULL, 0, fills);
+        struct surf *s = surf_make(w, ht, screen.bpp, NULL, 0, fills ? BITS_RAW : BITS_CLEAR);
         if (s && screen.bpp == 16) {
             s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
         }

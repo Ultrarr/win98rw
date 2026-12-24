@@ -556,7 +556,8 @@ does for pictures. Not started:
   Done ([#687](https://github.com/Ultrarr/win98rw/pull/687)): [gaps of 11 to 40 ms where they were up to 1.4 s](../BENCH.md#curves-paths-regions-and-stretches-onto-themselves), most of them faster too.
   Left: `CreateDIBSection` clears a large bitmap in one go (0.1 s for 600×400); fills of regions and arcs with wide pens take 1.7 to 1.9 times SE's time,
   a DIB through a region 3 times, mirrored stretches onto the same surface 3.5 to 5.6 times (691 ms, SE 123).
-  Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [mirrored stretches 128 ms](../testing/gd5429.md#the-screen-onto-itself), with SE's pixels at 8 and 24 bits too. Regions, arcs and `CreateDIBSection` are still open.
+  Done ([#693](https://github.com/Ultrarr/win98rw/pull/693)): [mirrored stretches 128 ms](../testing/gd5429.md#the-screen-onto-itself), with SE's pixels at 8 and 24 bits too.
+  Done ([#695](https://github.com/Ultrarr/win98rw/pull/695)): [regions, wide pens and `CreateDIBSection`](../BENCH.md#regions-wide-pens-and-large-dib-sections): `FillRgn` 86 ms (was 641, SE 378), arcs 19 (161, SE 87), a DIB through a region 224 (830, SE 277), the section 1 (78, SE 5).
 - **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
   Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
   as on SE in all bitmap formats and on the screen. The same probe found the chord line of `Pie` and
