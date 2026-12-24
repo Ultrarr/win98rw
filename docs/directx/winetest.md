@@ -210,7 +210,7 @@ our bug. Run the full list on the branch when exports are added.
 a count between runs of the same code:
 
 - What the tests before it leave. `d3d8 device` crashes with the desktop
-  at 1024x768, so `monitor` finds two modes more that it can test (71, 69
+  at 1024x768, so `monitor` finds two modes more that it can test (80, 78
   alone). `sysparams` puts back the sizes of the window frame from the
   registry, so `WINETEST.REG` has them, as Windows 98 does; without them
   the later tests ran with narrow caption buttons. A test that is worse
@@ -266,9 +266,9 @@ written against later Windows versions.
 
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
-| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 10 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 599 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 429 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 (Windows 98 fails at the same lines; three come from a handle the test never set), `volume` 96 / 124 |
-| user32 | `broadcast` 10 / 10, `class` 181 / crash, `clipboard` 427 / timeout, `combo` 35 / 57, `cursoricon` 1236 / timeout, `dce` 9 / 11, `dde` 28 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 71 / 110, `msg` 1530 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 3 / 0, `win` 2000 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
-| gdi32 | `bitmap` 347948 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1152 / crash, `dib` 3516 / timeout, `font` 285 / 1530, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
+| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 148 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 7 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / 0, `file` 37458 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 570 / timeout, `mailslot` 41 / 56, `module` 17 / crash, `path` 99477 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 419 / 450, `profile` 173 / 181, `resource` 0 / 0, `sync` 26 / crash, `thread` 20 / crash, `time` 41 / 42, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 2316 (Windows 98 fails at the same lines; three come from a handle the test never set), `volume` 96 / 124 |
+| user32 | `broadcast` 10 / 10, `class` 129 / crash, `clipboard` 427 / timeout, `combo` 35 / 57, `cursoricon` 1236 / timeout, `dce` 1 / 11, `dde` 28 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 78 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 27 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 526 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 82 / 120, `menu` 410 / timeout (its functions one by one: 462), `monitor` 80 / 110, `msg` 1052 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 30 / 45, `sysparams` 50 / 78, `text` 603 / 542, `uitools` 3 / 0, `win` 2000 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| gdi32 | `bitmap` 347945 / crash, `brush` 34 / 100, `clipping` 6 / 6, `dc` 1133 / crash, `dib` 3516 / timeout, `font` 285 / 1530, `gdiobj` 3 / 4, `generated` 0 / 0, `icm` 7 / 8, `mapping` 5 / 9, `metafile` 2555 / crash, `palette` 1526 / 1048, `path` 66 / 67, `pen` 417 / 704 |
 | comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 70 / 72 (three of them print a rectangle that was never set: `GetWindowRect(NULL)` fails, as there), `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 17 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 12 / 37, `misc` 98 / timeout, `monthcal` 7 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 60 / 0, `taskdialog` 3 / 3, `toolbar` 30 / 31, `tooltips` 21 / 30, `trackbar` 6 / 3, `treeview` 10 / 11, `updown` 9 / 3 |
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
@@ -307,11 +307,14 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   depends on stack garbage: the test reads `GetTextMetricsW`, which
   fails on Windows 98 too, so both counts vary from run to run. USER32's
   local window classes belong to the module that registered them since
-  H05, and an application global class to its process, which took
-  `class` from 296 to 188. Most of what is left are the test's NT
-  details: `GetClassInfo` with a null instance finds a class of the
-  program, and changing `GCLP_HMODULE` does not move a class to another
-  module.
+  H05, and an application global class to its process, and since
+  2026-12-24 every module finds the classes that it finds on SE
+  ([measured](../testing/win32.md#window-classes-of-several-modules)),
+  which took `class` from 296 to 129. What is left are the test's NT
+  details: changing `GCLP_HMODULE` does not move a class to another
+  module, for one. `monitor` went from 70 to 80, since
+  `EnumDisplayDevices` now describes SE's `Default Monitor`, and the test
+  wants NT's names; SE has 110.
 - Following SE made four counts higher on 2026-12-23, since the tests want
   NT's answers: `file` (NT opens files together that SE refuses with 32, and
   an open that succeeds leaves the last error alone on SE, where NT sets 0),

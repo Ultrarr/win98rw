@@ -18,9 +18,8 @@ struct own_dc {
 struct cls {
     struct cls *next;
     ATOM atom;
-    char name[64];
+    char *name, *menu;              /* behind the structure (cls_alloc) */
     WNDCLASSEXA wc;
-    char menu[64];
     int builtin;
     DWORD pid;                      /* the process's own class; 0: everyone's */
     struct cls *of;                 /* a process's copy of this everyone's class (cls_mine) */

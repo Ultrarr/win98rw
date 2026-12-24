@@ -162,7 +162,7 @@ static void open_window(void)
     static int registered;
     HINSTANCE inst = GetModuleHandleA("USER32.DLL");
     if (!registered) {
-        WNDCLASSA wc = { 0, cp_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
+        WNDCLASSA wc = { CS_GLOBALCLASS, cp_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
                          (HBRUSH)(COLOR_BTNFACE + 1), NULL, CLASS };
         registered = RegisterClassA(&wc) != 0;
         load_words();
