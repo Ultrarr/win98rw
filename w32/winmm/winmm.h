@@ -46,26 +46,39 @@ static inline u32 pcm_frame(const struct pcm *f) { return (u32)f->bits / 8 * f->
 
 #include "../lib/portio.h"
 
-/* A sound chip's driver. The card plays card.ring (DOS memory, physical
- * card.ring_phys) over and over and reports each half it finishes. */
+/* One direction of the card: the ring the chip plays (playing) or fills
+ * (rec) over and over, in DOS memory (below 1 MiB, not across 64 KiB), and
+ * how far it is. */
+struct stream {
+    u8 in;                              /* 1: recording */
+    u8 open, running;
+    u8 dma;                             /* the ISA channel in use */
+    u8 have_irq;                        /* the kernel counts our IRQ, one for each half of the ring */
+    DWORD owner;                        /* process that opened it */
+    struct pcm hw;
+    u8 *ring;
+    u32 ring_phys, ring_size;
+    u32 done;                           /* ring bytes the chip took (or wrote) since the start */
+    u32 last_off, irqs_at_start;
+};
+extern struct stream playing, rec;
+
+/* A sound chip's driver: runs a stream's ring over and over and says
+ * where it is. */
 struct drv {
     const char *id;                     /* for W98RW_SOUND=: sb, wss, ac97, spk */
+    u8 records, duplex;                 /* it records; also while it plays */
     int (*probe)(void);                 /* finds the chip, fills card; 1 if found */
-    int (*supports)(const struct pcm *f);
-    int (*start)(const struct pcm *f);  /* plays the ring from its start; MMSYSERR_* */
-    void (*stop)(void);
-    void (*pause)(int on);
-    u32 (*pos)(void);                   /* byte offset in the ring the card is at */
-    int (*halves)(u32 *n);              /* halves finished since start, if the chip counts them */
-    void (*mixer)(void);                /* card.vol_* and mute to the chip */
-    /* recording into rec.ring, the same way (NULL rec_start: the chip
-     * does not record); duplex: it records while it plays */
-    int (*rec_supports)(const struct pcm *f);
-    int (*rec_start)(const struct pcm *f);
-    void (*rec_stop)(void);
-    u32 (*rec_pos)(void);
-    int (*rec_halves)(u32 *n);
-    u8 duplex;
+    int (*supports)(const struct pcm *f, int in);
+    int (*start)(struct stream *s);     /* format s->hw, from the ring's start; MMSYSERR_* */
+    void (*stop)(struct stream *s);
+    /* byte offset in the ring the chip is at; NULL: s->dma's count says */
+    u32 (*pos)(struct stream *s);
+    /* halves finished since the start, if the chip counts them; NULL: by
+     * the IRQ of s->have_irq, if set */
+    int (*halves)(struct stream *s, u32 *n);
+    void (*pause)(int on);              /* playing */
+    void (*mixer)(void);                /* card.vol and mute to the chip */
     /* bytes of the ring before pos() that the hardware has not played yet
      * (a driver that is handed pieces ahead of its hardware), or NULL */
     u32 (*ahead)(void);
@@ -82,7 +95,9 @@ int drv16_lock_primary(u32 off, u32 nb);
 void drv16_unlock_primary(void);
 void drv16_unload(void);
 VOID WINAPI W98RW_ProcessEnd(DWORD pid);            /* wave.c */
-extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a capture pin */
+extern struct drv wdm_drv;              /* wdm.c */
+
+enum { VOL_MASTER, VOL_WAVE, VOL_MIDI, VOL_CD, VOL_LINE, NLINES };   /* the mixer's lines */
 
 struct card {
     u8 probed, present;
@@ -97,44 +112,25 @@ struct card {
     u8 ess;                             /* sb.c: ESS AudioDrive in its own mode */
     u16 ess_id;                         /* 1688, 1869, 1879... */
     u16 base, mpu, io2;
-    u8 irq, dma8, dma16, dma;           /* dma: the channel playing now */
-    u8 have_irq;                        /* the kernel counts our IRQ */
+    u8 irq, dma8, dma16;
     u32 pci;                            /* bus << 8 | dev << 3 | fn, PCI chips */
-    /* the ring buffer (DOS memory, below 1 MiB, does not cross 64 KiB) */
-    u8 *ring;
-    u32 ring_phys, ring_size, guard;
-    /* the stream playing now */
-    u8 open, running, paused;
-    DWORD owner;                        /* process that opened it */
-    struct pcm hw;
-    u32 played;                         /* ring bytes the card took since open */
+    u8 paused;
+    /* the data in the ring that plays */
+    u32 guard;                          /* bytes before the chip's position that are not written */
     u32 written;                        /* ring bytes of data written */
     u32 silenced;                       /* ring is silence or data up to here */
-    u32 last_off, irqs_at_start;
-    u32 vol_master, vol_wave, vol_midi, vol_cd, vol_line;   /* 0xRRRRLLLL */
-    u8 mute;                            /* bit per mixer line */
+    u32 vol[NLINES];                    /* 0xRRRRLLLL */
+    u8 mute;                            /* bit per line */
 };
 extern struct card card;
 
 /* one sample of 8-bit (unsigned) or 16-bit PCM as 16 bits */
 static inline int pcm_smp(const u8 *p, int bits) { return bits == 8 ? (p[0] - 128) * 256 : *(const short *)p; }
-/* nb bytes of the card's format from src to d with the gains l and r
- * (65536 = as is) on the left and right samples: the volume of a backend
- * whose driver has no mixer of its own */
-void card_scale(u8 *d, const u8 *src, u32 nb, u32 l, u32 r);
-
-/* The recording side: a ring of its own the chip writes over and over. */
-struct rec {
-    u8 open, running;
-    DWORD owner;
-    struct pcm hw;
-    u8 *ring;
-    u32 ring_phys, ring_size;
-    u32 got;                            /* ring bytes the chip wrote since the start */
-    u32 last_off, irqs_at_start;
-    u8 dma, have_irq;
-};
-extern struct rec rec;
+/* The volume of a backend whose driver has no mixer of its own: nb bytes
+ * of the playing format from src to d, scaled by the master and wave
+ * lines the hardware does not do (hw_vol and hw_mute: a bit for each it
+ * does). 0: they are at full volume, nothing was copied */
+int card_scale(u8 *d, const u8 *src, u32 nb, u8 hw_vol, u8 hw_mute);
 
 int card_probe(void);                   /* 1 if a card answers */
 extern u32 card_next;                   /* the driver its search goes on with (0 again when a driver is unloaded) */
@@ -150,9 +146,9 @@ int card_supports(const struct pcm *f); /* plays this format natively */
 int card_open(const struct pcm *f, int directsound);     /* starts the ring playing silence; 0 = MMSYSERR_NOERROR */
 void card_close(void);
 void card_pause(int on);
-void card_update(void);                 /* card.played from the chip's position */
-u32 card_heard(void);                   /* card.played less what a driver holds ahead of its hardware */
-void card_mixer_apply(void);            /* card.vol_* and mute to the chip */
+void stream_update(struct stream *s);    /* s->done from the chip's position */
+u32 card_heard(void);                   /* playing.done less what a driver holds ahead of its hardware */
+void card_mixer_apply(void);            /* card.vol and mute to the chip */
 u32 ring_space(void);                   /* bytes that may be written after card.written */
 void ring_put(const void *src, u32 n);  /* at card.written, wraps; advances it */
 void ring_fill_silence(void);           /* silence ahead of written, up to the guard */
@@ -162,20 +158,18 @@ int rec_claim(void);                    /* the recording side for this process; 
 void rec_release(void);
 int rec_card_start(const struct pcm *f);    /* the chip records into rec.ring from its start */
 void rec_card_stop(void);
-void rec_update(void);                  /* rec.got from the chip's position */
 
 /* for the drivers */
 int env_get(const char *name, char *b, u32 n);
 struct ackop { u8 op, pad; u16 port; u32 val; };            /* kernel IRQ acknowledge program */
 int irq_take(u8 irq, const struct ackop *ops, u32 n);       /* the kernel counts it for us */
+void stream_irq(struct stream *s, const struct ackop *ops, u32 n);     /* the card's IRQ for s; n 0: given back */
 void irq_give(u8 irq);
 u32 irq_count(u8 irq);
-void dma_program(int ch, u32 phys, u32 len);                /* ISA, auto-init, memory to device */
-void dma_program_in(int ch, u32 phys, u32 len);             /* ISA, auto-init, device to memory */
-u32 dma_off_in(int ch, u32 size);       /* byte offset in a ring of size bytes */
+void dma_program(int ch, u32 phys, u32 len, int in);        /* ISA, auto-init; in: device to memory */
+u32 dma_off(int ch, u32 size);          /* byte offset in a ring of size bytes */
 void dma_mask(int ch);
 void dma_unmask(int ch);
-u32 dma_off(int ch);                    /* byte offset in the ring */
 u32 pci_read(u32 dev, u8 reg);          /* config space, 32 bits */
 void pci_write(u32 dev, u8 reg, u32 v);
 int pci_find(const u32 *ids, u32 *dev, u32 *id);   /* vendor | device << 16 from a 0-ended list */
@@ -207,8 +201,8 @@ struct wave {
     u8 paused;
     /* recording */
     u8 running;
-    u32 read;                           /* rec.got up to which we took the data */
-    u32 run_start;                      /* rec.got when this run started */
+    u32 read;                           /* rec.done up to which we took the data */
+    u32 run_start;                      /* rec.done when this run started */
     u32 pos_before;                     /* app frames of the runs before (since open or reset) */
     u32 lost;                           /* ring bytes the program did not take in time */
 };

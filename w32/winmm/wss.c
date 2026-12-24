@@ -130,16 +130,18 @@ static u32 from_gain(u8 g)
     return a <= 8 ? 0xFFFF : (31 - a) * 0xFFFFu / 23;
 }
 
+static u32 gains_of(u8 reg) { return from_gain(rd(reg)) | from_gain(rd((u8)(reg + 1))) << 16; }
+
 static void read_mixer(void)
 {
     /* I6/I7: DAC attenuation, 6 bits of 1.5 dB, bit 7 mutes */
     u8 l = rd(6), r = rd(7);
-    card.vol_wave = vol_from(63 - (l & 63), 63 - (r & 63), 6);
-    card.vol_master = sa_ctrl ? vol_from(15 - (sa_rd(7) & 15), 15 - (sa_rd(8) & 15), 4) : 0xFFFFFFFFu;
+    card.vol[VOL_WAVE] = vol_from(63 - (l & 63), 63 - (r & 63), 6);
+    card.vol[VOL_MASTER] = sa_ctrl ? vol_from(15 - (sa_rd(7) & 15), 15 - (sa_rd(8) & 15), 4) : 0xFFFFFFFFu;
     /* I2/I3 aux 1 (FM synth or CD), I4/I5 aux 2: 5 bits */
-    card.vol_midi = from_gain(rd(2)) | from_gain(rd(3)) << 16;
-    card.vol_cd = from_gain(rd(4)) | from_gain(rd(5)) << 16;
-    card.vol_line = mode2 ? from_gain(rd(18)) | from_gain(rd(19)) << 16 : 0xFFFFFFFFu;
+    card.vol[VOL_MIDI] = gains_of(2);
+    card.vol[VOL_CD] = gains_of(4);
+    card.vol[VOL_LINE] = mode2 ? gains_of(18) : 0xFFFFFFFFu;
 }
 
 /* Plays silence for a moment and finds the DMA channel the codec takes,
@@ -149,7 +151,7 @@ static int find_resources(u32 slow)
 {
     static const u8 dmas[] = { 1, 0, 3 };
     static const u8 irqs[] = { 5, 7, 9, 10, 11 };
-    u8 *p = card.ring;
+    u8 *p = playing.ring;
     u32 n = 256;
     memset(p, 0x80, n);
     wr_mce(8, 0x00);                    /* 8 kHz, 8-bit mono */
@@ -164,15 +166,15 @@ static int find_resources(u32 slow)
     u8 want = card.dma8;
     for (u32 i = 0; i < sizeof dmas; i++)
         if (want == 0xFF || want == dmas[i]) {
-            dma_program(dmas[i], card.ring_phys, n);
-            c0[i] = dma_off(dmas[i]);
+            dma_program(dmas[i], playing.ring_phys, n, 0);
+            c0[i] = dma_off(dmas[i], playing.ring_size);
         }
     wr(9, 0x0D);                        /* playback on */
     int found = 0;
     for (u32 t = 0; t < (slow ? 60u : 8u) && !found; t += 4) {
         delay_ms(4);
         for (u32 i = 0; i < sizeof dmas && !found; i++)
-            if ((want == 0xFF || want == dmas[i]) && dma_off(dmas[i]) != c0[i]) {
+            if ((want == 0xFF || want == dmas[i]) && dma_off(dmas[i], playing.ring_size) != c0[i]) {
                 card.dma8 = dmas[i];
                 found = 1;
             }
@@ -193,7 +195,7 @@ static int find_resources(u32 slow)
     for (u32 i = 0; i < sizeof irqs; i++)
         before[i] = took[i] ? irq_count(irqs[i]) : 0;
     wr(10, (u8)(rd(10) | 2));           /* interrupts on */
-    dma_program(card.dma8, card.ring_phys, n);
+    dma_program(card.dma8, playing.ring_phys, n, 0);
     wr(9, 0x0D);
     delay_ms(40);                       /* 320 samples: 5 IRQs */
     for (u32 t = 40; slow && t < 120; t += 8) {
@@ -262,60 +264,54 @@ static int wss_probe(void)
     return 1;
 }
 
-static int wss_supports(const struct pcm *f) { return rate_bits(f->rate) >= 0; }
+static int wss_supports(const struct pcm *f, int in) { return rate_bits(f->rate) >= 0; }
 
-static int wss_start(const struct pcm *f)
+static int wss_start(struct stream *s)
 {
-    u32 frames = card.ring_size / 2 / pcm_frame(f) - 1;
+    const struct pcm *f = &s->hw;
+    u32 frames = s->ring_size / 2 / pcm_frame(f) - 1;
     u8 fmt = (u8)(rate_bits(f->rate) | (f->ch == 2 ? 0x10 : 0) | (f->bits == 16 ? 0x40 : 0));
-    card.dma = card.dma8;
+    u8 count = s->in && mode2 ? 30 : 14;    /* the CS4231 has a count for capture */
+    s->dma = card.dma8;
     wr(9, 0);
-    wr_mce(8, fmt);
+    wr_mce(8, fmt);                     /* the rate is I8's in both directions */
     if (mode2)
         wr_mce(28, (u8)(fmt & 0xF0));   /* CS4231 capture format: kept equal */
-    wr_mce(9, 0x0C);                    /* single DMA, autocalibrate, playback off */
+    wr_mce(9, 0x0C);                    /* single DMA, autocalibrate, stopped */
     mce_off();
-    wr(15, (u8)frames);
-    wr(14, (u8)(frames >> 8));
-
+    wr((u8)(count + 1), (u8)frames);
+    wr(count, (u8)(frames >> 8));
+    if (s->in) {
+        wr(0, 0xA0);                    /* microphone, +20 dB, gain 0 */
+        wr(1, 0xA0);
+    }
     struct ackop ack = { 4, 0, (u16)STATUS, 0 };
-    card.have_irq = (u8)irq_take(card.irq, &ack, 1);
-    card.irqs_at_start = card.have_irq ? irq_count(card.irq) : 0;
+    stream_irq(s, &ack, 1);
     outb(STATUS, 0);
     if (mode2)
         wr(24, 0);
     wr(10, (u8)(rd(10) | 2));           /* interrupts on */
-    dma_program(card.dma, card.ring_phys, card.ring_size);
-    card_mixer_apply();
-    wr(9, 0x0D);                        /* playback on */
+    dma_program(s->dma, s->ring_phys, s->ring_size, s->in);
+    if (!s->in)
+        card_mixer_apply();
+    wr(9, s->in ? 0x0E : 0x0D);         /* capture or playback on */
     return MMSYSERR_NOERROR;
 }
 
-static void wss_stop(void)
+static void wss_stop(struct stream *s)
 {
-    wr(9, (u8)(rd(9) & ~1u));
+    wr(9, (u8)(rd(9) & (s->in ? ~2u : ~1u)));
     wr(10, (u8)(rd(10) & ~2u));
-    dma_mask(card.dma);
+    dma_mask(s->dma);
     outb(STATUS, 0);
-    wr(6, (u8)(rd(6) | 0x80));          /* DAC muted until the next open: no clicks */
-    wr(7, (u8)(rd(7) | 0x80));
-    if (card.have_irq) {
-        irq_give(card.irq);
-        card.have_irq = 0;
+    if (!s->in) {
+        wr(6, (u8)(rd(6) | 0x80));      /* DAC muted until the next open: no clicks */
+        wr(7, (u8)(rd(7) | 0x80));
     }
+    stream_irq(s, NULL, 0);
 }
 
 static void wss_pause(int on) { wr(9, (u8)(on ? rd(9) & ~1u : rd(9) | 1)); }
-
-static u32 wss_pos(void) { return dma_off(card.dma); }
-
-static int wss_halves(u32 *n)
-{
-    if (!card.have_irq)
-        return 0;
-    *n = irq_count(card.irq) - card.irqs_at_start;
-    return 1;
-}
 
 static u8 att(u32 v, int bits, int mute) { return (u8)(mute || !(v & 0xFFFF) ? 0x80 : ((0xFFFF - (v & 0xFFFF)) >> (16 - bits))); }
 
@@ -327,85 +323,29 @@ static u8 gain(u32 v, int mute)
     return (u8)(mute || !v ? 0x80 : 8 + (0xFFFF - v) * 23 / 0xFFFF);
 }
 
+static void gains(u8 reg, int line)     /* left in reg, right in the next */
+{
+    int m = card.mute >> line & 1;
+    wr(reg, gain(card.vol[line], m));
+    wr((u8)(reg + 1), gain(card.vol[line] >> 16, m));
+}
+
 static void wss_mixer(void)
 {
-    int mw = card.mute >> 1 & 1;
-    wr(6, att(card.vol_wave, 6, mw));
-    wr(7, att(card.vol_wave >> 16, 6, mw));
-    int mm = card.mute >> 2 & 1, mc = card.mute >> 3 & 1;
-    wr(2, gain(card.vol_midi, mm));
-    wr(3, gain(card.vol_midi >> 16, mm));
-    wr(4, gain(card.vol_cd, mc));
-    wr(5, gain(card.vol_cd >> 16, mc));
-    if (mode2) {
-        int ml = card.mute >> 4 & 1;
-        wr(18, gain(card.vol_line, ml));
-        wr(19, gain(card.vol_line >> 16, ml));
-    }
+    int mw = card.mute >> VOL_WAVE & 1, m = card.mute >> VOL_MASTER & 1;
+    wr(6, att(card.vol[VOL_WAVE], 6, mw));
+    wr(7, att(card.vol[VOL_WAVE] >> 16, 6, mw));
+    gains(2, VOL_MIDI);
+    gains(4, VOL_CD);
+    if (mode2)
+        gains(18, VOL_LINE);
     if (sa_ctrl) {                      /* OPL3-SA master: 4 bits of 2 dB */
-        int m = card.mute & 1;
-        sa_wr(7, att(card.vol_master, 4, m));
-        sa_wr(8, att(card.vol_master >> 16, 4, m));
+        sa_wr(7, att(card.vol[VOL_MASTER], 4, m));
+        sa_wr(8, att(card.vol[VOL_MASTER] >> 16, 4, m));
     }
-}
-
-/* ---------------------------------------------------------- recording */
-
-static int wss_rec_start(const struct pcm *f)
-{
-    u32 frames = rec.ring_size / 2 / pcm_frame(f) - 1;
-    u8 fmt = (u8)(rate_bits(f->rate) | (f->ch == 2 ? 0x10 : 0) | (f->bits == 16 ? 0x40 : 0));
-    rec.dma = card.dma8;
-    wr(9, 0);
-    wr_mce(8, fmt);                     /* the rate is I8's on both chips */
-    if (mode2)
-        wr_mce(28, (u8)(fmt & 0xF0));
-    wr_mce(9, 0x0C);
-    mce_off();
-    if (mode2) {
-        wr(31, (u8)frames);
-        wr(30, (u8)(frames >> 8));
-    } else {
-        wr(15, (u8)frames);
-        wr(14, (u8)(frames >> 8));
-    }
-    wr(0, 0xA0);                        /* microphone, +20 dB, gain 0 */
-    wr(1, 0xA0);
-    struct ackop ack = { 4, 0, (u16)STATUS, 0 };
-    rec.have_irq = (u8)irq_take(card.irq, &ack, 1);
-    rec.irqs_at_start = rec.have_irq ? irq_count(card.irq) : 0;
-    outb(STATUS, 0);
-    if (mode2)
-        wr(24, 0);
-    wr(10, (u8)(rd(10) | 2));
-    dma_program_in(rec.dma, rec.ring_phys, rec.ring_size);
-    wr(9, 0x0E);                        /* single DMA, autocalibrate, capture on */
-    return MMSYSERR_NOERROR;
-}
-
-static void wss_rec_stop(void)
-{
-    wr(9, (u8)(rd(9) & ~2u));
-    wr(10, (u8)(rd(10) & ~2u));
-    dma_mask(rec.dma);
-    outb(STATUS, 0);
-    if (rec.have_irq) {
-        irq_give(card.irq);
-        rec.have_irq = 0;
-    }
-}
-
-static u32 wss_rec_pos(void) { return dma_off_in(rec.dma, rec.ring_size); }
-
-static int wss_rec_halves(u32 *n)
-{
-    if (!rec.have_irq)
-        return 0;
-    *n = irq_count(card.irq) - rec.irqs_at_start;
-    return 1;
 }
 
 const struct drv wss_drv = {
-    "wss", wss_probe, wss_supports, wss_start, wss_stop, wss_pause, wss_pos, wss_halves, wss_mixer,
-    wss_supports, wss_rec_start, wss_rec_stop, wss_rec_pos, wss_rec_halves, 0, NULL, NULL,
+    .id = "wss", .records = 1, .probe = wss_probe, .supports = wss_supports, .start = wss_start, .stop = wss_stop,
+    .pause = wss_pause, .mixer = wss_mixer,
 };

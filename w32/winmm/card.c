@@ -16,10 +16,11 @@
 #include "../../common/vendor/drivers.h"
 
 struct card card;
+struct stream playing, rec = { .in = 1 };
 
 const struct audio_host audio_services = {
-    &card, &rec, dbgout, env_get, delay_ms, irq_take, irq_give, irq_count,
-    dma_program, dma_program_in, dma_off, dma_off_in, dma_mask, dma_unmask,
+    &card, &playing, &rec, dbgout, env_get, delay_ms, irq_take, irq_give, irq_count,
+    stream_irq, dma_program, dma_off, dma_mask, dma_unmask,
     pci_read, pci_write, pci_find, vol_from, card_mixer_apply, card_ring_ready,
     card_table, arb_ports, arb_take, arb_give, parse_isa_sound, vendor,
     memset, memmove, snprintf_, strncpy_, strlen
@@ -102,14 +103,24 @@ u32 irq_count(u8 irq)
     return vendor(W98RW_IRQ_COUNT, &b, NULL, NULL, 0) == 0 ? b : 0;
 }
 
+void stream_irq(struct stream *s, const struct ackop *ops, u32 n)
+{
+    if (n) {
+        s->have_irq = (u8)irq_take(card.irq, ops, n);
+        s->irqs_at_start = s->have_irq ? irq_count(card.irq) : 0;
+    } else if (s->have_irq) {
+        irq_give(card.irq);
+        s->have_irq = 0;
+    }
+}
+
 /* -------------------------------------------------------------- ISA DMA */
 
 static const u8 page_port[8] = { 0x87, 0x83, 0x81, 0x82, 0x8F, 0x8B, 0x89, 0x8A };
 
-/* mode: 58h single, auto-init, memory to device (playing); 54h the same
- * device to memory (recording) */
-static void dma_set(int ch, u32 phys, u32 len, u8 mode)
+void dma_program(int ch, u32 phys, u32 len, int in)
 {
+    u8 mode = in ? 0x54 : 0x58;         /* single, auto-init, device to memory or memory to device */
     if (ch < 4) {
         outb(0x0A, (u8)(4 | ch));
         outb(0x0C, 0);
@@ -135,9 +146,6 @@ static void dma_set(int ch, u32 phys, u32 len, u8 mode)
     }
 }
 
-void dma_program(int ch, u32 phys, u32 len) { dma_set(ch, phys, len, 0x58); }
-void dma_program_in(int ch, u32 phys, u32 len) { dma_set(ch, phys, len, 0x54); }
-
 void dma_mask(int ch) { outb(ch < 4 ? 0x0A : 0xD4, (u8)(4 | (ch & 3))); }
 void dma_unmask(int ch) { outb(ch < 4 ? 0x0A : 0xD4, (u8)(ch & 3)); }
 
@@ -157,9 +165,7 @@ static u32 dma_count(int ch)            /* the channel's count register */
     return prev;
 }
 
-u32 dma_off(int ch) { return dma_off_in(ch, card.ring_size); }
-
-u32 dma_off_in(int ch, u32 size)
+u32 dma_off(int ch, u32 size)
 {
     u32 c = dma_count(ch), units = ch >= 4 ? size / 2 : size;
     u32 left = (c + 1) & 0xFFFF;        /* 0FFFFh at terminal count: wraps to 0 */
@@ -325,12 +331,14 @@ void card_ahead(void)
     }
 }
 
-int card_supports(const struct pcm *f)
+static int supports(const struct pcm *f, int in)
 {
     if ((f->bits != 8 && f->bits != 16) || (f->ch != 1 && f->ch != 2) || f->rate < 4000)
         return 0;
-    return card_probe() && card.drv->supports(f);
+    return card_probe() && (!in || card.drv->records) && card.drv->supports(f, in);
 }
+int card_supports(const struct pcm *f) { return supports(f, 0); }
+int rec_card_supports(const struct pcm *f) { return supports(f, 1); }
 
 static int dos_alloc(u32 bytes, u16 *seg, u16 *sel)
 {
@@ -360,14 +368,13 @@ static int crosses(u32 phys, u32 n) { return (phys >> 16) != ((phys + n - 1) >> 
 
 static u8 *seg_ptr(u16 seg) { return (u8 *)((u32)seg << 4); }
 
-/* size bytes of ring that do not cross 64 KiB, plus a page for the
- * drivers' tables. A block that does is freed, and a filler that ends
+/* size bytes of ring that do not cross 64 KiB, plus extra after them. A block that does is freed, and a filler that ends
  * right before the next boundary makes DOS (first fit) put the second
  * try there; the filler goes again. Last, a block twice the size, which
  * holds an aligned ring somewhere. */
-static u8 *ring_alloc(u32 size)
+static u8 *ring_alloc(u32 size, u32 extra)
 {
-    u32 need = size + 4096;
+    u32 need = size + extra;
     u16 seg, sel, fseg, fsel, s2, l2;
     if (!dos_alloc(need, &seg, &sel))
         return NULL;
@@ -384,7 +391,7 @@ static u8 *ring_alloc(u32 size)
     } else if (filler) {
         dos_free(fsel);
     }
-    if (!dos_alloc(size * 2 + 4096, &s2, &l2))
+    if (!dos_alloc(size * 2 + extra, &s2, &l2))
         return NULL;
     u8 *p = seg_ptr(s2);
     if (crosses(phys_of(p), size))
@@ -392,33 +399,45 @@ static u8 *ring_alloc(u32 size)
     return p;
 }
 
+static int stream_ring(struct stream *s, u32 size, u32 extra)
+{
+    u8 *p = ring_alloc(size, extra);
+    if (!p)
+        return 0;
+    s->ring = p;
+    s->ring_phys = phys_of(p);
+    s->ring_size = size;
+    return 1;
+}
+
 /* the ring plus a page for the drivers' tables (AC'97's buffer
  * descriptors), kept for the life of the client */
 int card_ring_ready(void)
 {
-    if (card.ring)
+    if (playing.ring)
         return 1;
-    u8 *p = ring_alloc(RING);
     ring_cap = RING;
-    if (!p) {
-        p = ring_alloc(RING_SMALL);
-        ring_cap = RING_SMALL;
-    }
-    if (!p)
-        return 0;
-    card.ring = p;
-    card.ring_phys = phys_of(p);
-    card.ring_size = ring_cap;
-    return 1;
+    if (stream_ring(&playing, RING, 4096))
+        return 1;
+    ring_cap = RING_SMALL;
+    return stream_ring(&playing, RING_SMALL, 4096);
 }
 
 u8 *card_table(u32 *phys)               /* 4 KiB after the ring, 8-byte aligned */
 {
-    *phys = card.ring_phys + ring_cap;
-    return card.ring + ring_cap;
+    *phys = playing.ring_phys + ring_cap;
+    return playing.ring + ring_cap;
 }
 
-static u8 silence(void) { return card.hw.bits == 8 ? 0x80 : 0; }
+/* the format, and the ring (cap bytes) silent: halves of whole frames and
+ * even sample counts */
+static void ring_format(struct stream *s, const struct pcm *f, u32 cap)
+{
+    u32 frame = pcm_frame(f);
+    s->hw = *f;
+    s->ring_size = cap / (frame * 4) * (frame * 4);
+    memset(s->ring, f->bits == 8 ? 0x80 : 0, cap);
+}
 
 static int start_playback(const struct pcm *f, int directsound)
 {
@@ -429,116 +448,124 @@ static int start_playback(const struct pcm *f, int directsound)
         if (drv16_open_primary(f))
             return MMSYSERR_NOERROR;
         if (drv16_open_primary(&common)) {
-            card.hw = common;
+            playing.hw = common;
             card.guard = 256;
             return MMSYSERR_NOERROR;
         }
     }
     if (!card_ring_ready())
         return MMSYSERR_NOMEM;
-    u32 frame = pcm_frame(f);
-    card.ring_size = ring_cap / (frame * 4) * (frame * 4);  /* halves of whole frames, even sample counts */
-    memset(card.ring, silence(), ring_cap);
-    card.silenced = card.ring_size;
-    return card.drv->start(f);
+    ring_format(&playing, f, ring_cap);
+    card.silenced = playing.ring_size;
+    return card.drv->start(&playing);
 }
 
 int card_open(const struct pcm *f, int directsound)
 {
     if (!card_probe())
         return MMSYSERR_NODRIVER;
-    if (card.open || (rec.open && !card.drv->duplex))
+    if (playing.open || (rec.open && !card.drv->duplex))
         return MMSYSERR_ALLOCATED;
     if (!card_supports(f))
         return WAVERR_BADFORMAT;
     if (!arb_take())
         return MMSYSERR_ALLOCATED;
-    card.hw = *f;
+    playing.hw = *f;
     u32 frame = pcm_frame(f);
     card.guard = (256 + frame - 1) / frame * frame;
-    card.played = card.written = card.last_off = 0;
+    playing.done = card.written = playing.last_off = 0;
     card.paused = 0;
-    card.owner = me();
-    card.open = 1;
+    playing.owner = me();
+    playing.open = 1;
     int r = start_playback(f, directsound);
     if (r) {
-        card.open = 0;
-        card.owner = 0;
+        playing.open = 0;
+        playing.owner = 0;
         arb_give();
         return r;
     }
-    card.running = 1;
+    playing.running = 1;
     return MMSYSERR_NOERROR;
 }
 
 void card_close(void)
 {
-    if (!card.open)
+    if (!playing.open)
         return;
-    card.drv->stop();
-    card.open = card.running = card.paused = 0;
-    card.owner = 0;
+    card.drv->stop(&playing);
+    playing.open = playing.running = card.paused = 0;
+    playing.owner = 0;
     arb_give();
 }
 
 void card_pause(int on)
 {
-    if (!card.open || card.paused == on)
+    if (!playing.open || card.paused == on)
         return;
-    card_update();
+    stream_update(&playing);
     card.drv->pause(on);
     card.paused = (u8)on;
 }
 
-/* The halves the chip finished give the played bytes up to the last
- * half; its position adds what it played of the next. Without a count
+/* The halves the chip finished give the bytes up to the last
+ * half; its position adds what it did of the next. Without a count
  * the position alone is followed, which needs a look at least every half
  * ring. */
-void card_update(void)
+void stream_update(struct stream *s)
 {
-    if (!card.open)
+    if (!s->running)
         return;
-    u32 r = card.ring_size, half = r / 2, h;
-    int counted = card.drv->halves && card.drv->halves(&h);     /* first the count, then the position */
-    u32 off = card.drv->pos();
+    const struct drv *d = card.drv;
+    u32 r = s->ring_size, half = r / 2, h = 0;
+    int counted = d->halves ? d->halves(s, &h) : s->have_irq;   /* first the count, then the position */
+    if (!d->halves && counted)
+        h = irq_count(card.irq) - s->irqs_at_start;
+    u32 off = d->pos ? d->pos(s) : dma_off(s->dma, r);
     u32 np;
     if (counted) {
-        u32 base = h * half, bo = (h & 1) * half;
-        u32 d = (off + r - bo) % r;
-        if (d > r - r / 8)              /* the position is a little behind the count */
-            d = 0;
-        np = base + d;
+        u32 past = (off + r - (h & 1) * half) % r;
+        if (past > r - r / 8)           /* the position is a little behind the count */
+            past = 0;
+        np = h * half + past;
     } else {
-        np = card.played + (off + r - card.last_off) % r;
+        np = s->done + (off + r - s->last_off) % r;
     }
-    if ((int)(np - card.played) > 0)
-        card.played = np;
-    card.last_off = off;
+    if ((int)(np - s->done) > 0)
+        s->done = np;
+    s->last_off = off;
 }
 
-/* What the hardware played: card.played is what the driver took from the
+/* What the hardware played: playing.done is what the driver took from the
  * ring, and a driver that is handed pieces ahead of its hardware (WDM)
  * still holds some of it. Positions and WOM_DONE follow this, as on
  * Windows 98 SE, where WDMAUD reports the pin's play position and a
  * buffer comes back after it was heard (docs/WDM.md). */
 u32 card_heard(void)
 {
-    u32 a = card.open && card.drv->ahead ? card.drv->ahead() : 0;
-    return card.played - a;
+    u32 a = playing.open && card.drv->ahead ? card.drv->ahead() : 0;
+    return playing.done - a;
 }
 
-void card_scale(u8 *d, const u8 *src, u32 nb, u32 l, u32 r)
+int card_scale(u8 *d, const u8 *src, u32 nb, u8 hw_vol, u8 hw_mute)
 {
-    int stereo = card.hw.ch == 2;
-    if (card.hw.bits == 16) {
-        const short *s = (const short *)src;
-        short *o = (short *)d;
-        for (u32 i = 0; i < nb / 2; i++)
-            o[i] = (short)(s[i] * (int)(stereo && (i & 1) ? r : l) >> 16);
-    } else {
-        for (u32 i = 0; i < nb; i++)
-            d[i] = (u8)(((int)src[i] - 128) * (int)(stereo && (i & 1) ? r : l) / 65536 + 128);
+    u32 g[2];
+    for (int i = 0; i < 2; i++) {
+        u32 m = hw_vol & 1 << VOL_MASTER ? 0xFFFF : card.vol[VOL_MASTER] >> 16 * i & 0xFFFF;
+        u32 w = hw_vol & 1 << VOL_WAVE ? 0xFFFF : card.vol[VOL_WAVE] >> 16 * i & 0xFFFF;
+        g[i] = card.mute & ~hw_mute & (1 << VOL_MASTER | 1 << VOL_WAVE) ? 0 :
+               m == 0xFFFF && w == 0xFFFF ? 65536 : m * w / 0xFFFF;
     }
+    if (playing.hw.ch != 2)
+        g[1] = g[0];
+    if (g[0] == 65536 && g[1] == 65536)
+        return 0;
+    if (playing.hw.bits == 16)
+        for (u32 i = 0; i < nb / 2; i++)
+            ((short *)d)[i] = (short)(((const short *)src)[i] * (int)g[i & 1] >> 16);
+    else
+        for (u32 i = 0; i < nb; i++)
+            d[i] = (u8)(((int)src[i] - 128) * (int)g[i & 1] / 65536 + 128);
+    return 1;
 }
 
 void card_mixer_apply(void)
@@ -551,16 +578,30 @@ void card_mixer_apply(void)
 
 u32 ring_space(void)
 {
-    u32 lim = card.played + card.ring_size - card.guard;
+    u32 lim = playing.done + playing.ring_size - card.guard;
     return (int)(lim - card.written) > 0 ? lim - card.written : 0;
+}
+
+/* n bytes of src (NULL: silence) into the ring at at */
+static void ring_set(u32 at, const u8 *src, u32 n)
+{
+    u32 r = playing.ring_size, o = at % r;
+    while (n) {
+        u32 a = n < r - o ? n : r - o;
+        if (src) {
+            memcpy(playing.ring + o, src, a);
+            src += a;
+        } else {
+            memset(playing.ring + o, playing.hw.bits == 8 ? 0x80 : 0, a);
+        }
+        n -= a;
+        o = 0;
+    }
 }
 
 void ring_put(const void *src, u32 n)
 {
-    u32 r = card.ring_size, o = card.written % r, a = n < r - o ? n : r - o;
-    memcpy(card.ring + o, src, a);
-    if (n > a)
-        memcpy(card.ring, (const u8 *)src + a, n - a);
+    ring_set(card.written, src, n);
     card.written += n;
     if ((int)(card.written - card.silenced) > 0)
         card.silenced = card.written;
@@ -568,23 +609,19 @@ void ring_put(const void *src, u32 n)
 
 void ring_fill_silence(void)
 {
-    u32 lim = card.played + card.ring_size - card.guard;
+    u32 lim = playing.done + playing.ring_size - card.guard;
     u32 from = (int)(card.written - card.silenced) > 0 ? card.written : card.silenced;
     if ((int)(lim - from) <= 0)
         return;
-    u32 r = card.ring_size;
-    if (lim - from > r)                 /* far behind (the card played on while nobody wrote): the whole ring */
-        from = lim - r;
-    u32 n = lim - from, o = from % r, a = n < r - o ? n : r - o;
-    memset(card.ring + o, silence(), a);
-    if (n > a)
-        memset(card.ring, silence(), n - a);
+    if (lim - from > playing.ring_size) /* far behind (the card played on while nobody wrote): the whole ring */
+        from = lim - playing.ring_size;
+    ring_set(from, NULL, lim - from);
     card.silenced = lim;
 }
 
 u32 ring_resync(void)
 {
-    u32 want = card.played + card.guard;
+    u32 want = playing.done + card.guard;
     if ((int)(card.written - want) >= 0)
         return 0;
     u32 gap = want - card.written;
@@ -596,52 +633,20 @@ u32 ring_resync(void)
 
 /* ----------------------------------------------------------- recording */
 
-struct rec rec;
-
-#define REC_RING 16384u                 /* bytes; two halves */
-
-int rec_card_supports(const struct pcm *f)
-{
-    if ((f->bits != 8 && f->bits != 16) || (f->ch != 1 && f->ch != 2) || f->rate < 4000)
-        return 0;
-    return card_probe() && card.drv->rec_start && card.drv->rec_supports(f);
-}
-
-/* DOS memory for the recording ring, not across 64 KiB, kept for the
- * life of the client like the playing ring */
-static int rec_ring_ready(void)
-{
-    if (rec.ring)
-        return 1;
-    u16 seg, sel;
-    if (!dos_alloc(REC_RING, &seg, &sel))
-        return 0;
-    u8 *p = (u8 *)((u32)seg << 4);
-    if (crosses(phys_of(p), REC_RING)) {
-        if (!dos_alloc(REC_RING * 2, &seg, &sel))   /* twice the size holds an aligned ring */
-            return 0;
-        p = (u8 *)((u32)seg << 4);
-        if (crosses(phys_of(p), REC_RING))
-            p += REC_RING - (phys_of(p) & (REC_RING - 1));
-    }
-    rec.ring = p;
-    rec.ring_phys = phys_of(p);
-    rec.ring_size = REC_RING;
-    return 1;
-}
+#define REC_RING 16384u                 /* bytes; two halves; kept for the life of the client too */
 
 /* A chip that cannot play and record at once gives the recording side to
  * one process while nothing plays, as a half-duplex card does on
  * Windows 98. */
 int rec_claim(void)
 {
-    if (!card_probe() || !card.drv->rec_start)
+    if (!card_probe() || !card.drv->records)
         return MMSYSERR_NODRIVER;
     if (rec.open)
         return MMSYSERR_ALLOCATED;
-    if (card.open && !card.drv->duplex)
+    if (playing.open && !card.drv->duplex)
         return MMSYSERR_ALLOCATED;
-    if (!card_ring_ready() || !rec_ring_ready())
+    if (!card_ring_ready() || (!rec.ring && !stream_ring(&rec, REC_RING, 0)))
         return MMSYSERR_NOMEM;
     if (!arb_take())
         return MMSYSERR_ALLOCATED;
@@ -667,12 +672,9 @@ int rec_card_start(const struct pcm *f)
         return MMSYSERR_NOERROR;
     if (!rec_card_supports(f))
         return WAVERR_BADFORMAT;
-    rec.hw = *f;
-    u32 frame = pcm_frame(f);
-    rec.ring_size = REC_RING / (frame * 4) * (frame * 4);
-    memset(rec.ring, f->bits == 8 ? 0x80 : 0, REC_RING);
-    rec.got = rec.last_off = 0;
-    int r = card.drv->rec_start(f);
+    ring_format(&rec, f, REC_RING);
+    rec.done = rec.last_off = 0;
+    int r = card.drv->start(&rec);
     if (r)
         return r;
     rec.running = 1;
@@ -683,30 +685,7 @@ void rec_card_stop(void)
 {
     if (!rec.running)
         return;
-    rec_update();
-    card.drv->rec_stop();
+    stream_update(&rec);
+    card.drv->stop(&rec);
     rec.running = 0;
-}
-
-/* as card_update(), for the recording ring */
-void rec_update(void)
-{
-    if (!rec.running)
-        return;
-    u32 r = rec.ring_size, half = r / 2, h;
-    int counted = card.drv->rec_halves && card.drv->rec_halves(&h);
-    u32 off = card.drv->rec_pos();
-    u32 np;
-    if (counted) {
-        u32 base = h * half, bo = (h & 1) * half;
-        u32 d = (off + r - bo) % r;
-        if (d > r - r / 8)
-            d = 0;
-        np = base + d;
-    } else {
-        np = rec.got + (off + r - rec.last_off) % r;
-    }
-    if ((int)(np - rec.got) > 0)
-        rec.got = np;
-    rec.last_off = off;
 }

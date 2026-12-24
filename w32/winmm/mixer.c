@@ -7,7 +7,6 @@
 #include "winmm.h"
 #include "../lib/ahead.h"
 
-#define NLINES 5
 static const struct {
     DWORD type, target;
     const char *shrt, *name;
@@ -19,12 +18,6 @@ static const struct {
     { MIXERLINE_COMPONENTTYPE_SRC_LINE, MIXERLINE_TARGETTYPE_UNDEFINED, "Line", "Line In" },
 };
 static const HMIXER the_mixer = (HMIXER)0x4D584D58;
-
-static u32 *vol_of(u32 line)
-{
-    u32 *v[NLINES] = { &card.vol_master, &card.vol_wave, &card.vol_midi, &card.vol_cd, &card.vol_line };
-    return v[line];
-}
 
 static int have(void) { return card_probe() && card.mix_steps; }
 
@@ -316,7 +309,7 @@ static MMRESULT details(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD flags, int s
         }
         return MMSYSERR_NOERROR;
     }
-    u32 *vol = vol_of(line);
+    u32 *vol = &card.vol[line];
     if (set) {
         u32 l = v[0] & 0xFFFF, r = ch == 2 ? v[step] & 0xFFFF : l;
         *vol = l | r << 16;
@@ -380,7 +373,7 @@ EXPORT MMRESULT WINAPI auxGetDevCapsW(UINT_PTR d, LPAUXCAPSW c, UINT n)
 
 static u32 *aux_vol(UINT d)
 {
-    return !have() || d >= NAUX ? NULL : d ? &card.vol_line : &card.vol_cd;
+    return !have() || d >= NAUX ? NULL : d ? &card.vol[VOL_LINE] : &card.vol[VOL_CD];
 }
 
 EXPORT MMRESULT WINAPI auxGetVolume(UINT d, LPDWORD v)
