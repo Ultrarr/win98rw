@@ -356,7 +356,7 @@ void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (!held && !v->virr && !v->tick_pending && !v->kbd_pending) {
-        if (v->ms.ev && dpmi_vif(r))
+        if (v->ms.nq && dpmi_vif(r))
             vmouse_deliver(r);      /* the DOS mouse's event handler */
         return;                     /* the common case: nothing requested */
     }
@@ -530,7 +530,7 @@ static int eligible(struct vm *v)
 /* The focused VM (or a DOS window) has keys waiting: it should run soon. */
 static int urgent(struct vm *w)
 {
-    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending || w->ms.ev);
+    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending || w->ms.nq);
 }
 
 struct vm *vm_wake_next;

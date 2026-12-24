@@ -160,7 +160,6 @@ static void defaults(struct vm *v)
     m->cmask = 0x7700;
     m->sens[0] = m->sens[1] = m->sens[2] = 50;
     m->thresh = 64;
-    m->ev = 0;
     m->nq = 0;
     m->owner_psp = 0;
 }
@@ -194,16 +193,15 @@ static void event(struct vm *v, u16 what)
     if (!(m->h_off || m->h_seg) || !(what & m->h_mask))
         return;
     what &= m->h_mask;
-    if (m->nq && (((m->q[m->nq - 1].ev | what) & ~1u) == 0 || m->nq == NELEM(m->q))) {
-        m->q[m->nq - 1].ev |= what;     /* motion after motion, or no room */
-    } else {
-        m->q[m->nq].ev = what;
-        m->nq++;
-    }
-    m->q[m->nq - 1].buttons = m->buttons;
-    m->q[m->nq - 1].x = px(v);
-    m->q[m->nq - 1].y = py(v);
-    m->ev = 1;                          /* something waits */
+    u32 last = m->nq - 1u;
+    if (!m->nq || (((m->q[last].ev | what) & ~1u) && m->nq < NELEM(m->q))) {
+        last = m->nq++;
+        m->q[last].ev = 0;
+    }                                   /* else motion after motion, or no room */
+    m->q[last].ev |= what;
+    m->q[last].buttons = m->buttons;
+    m->q[last].x = px(v);
+    m->q[last].y = py(v);
 }
 
 /* a new position (virtual coordinates) with its motion in mickeys */
@@ -342,7 +340,6 @@ void vmouse_exit(struct vm *v, u16 psp)
         return;
     if ((m->h_off || m->h_seg) && m->h_seg >= psp) {
         m->h_off = m->h_seg = m->h_mask = 0;
-        m->ev = 0;
         m->nq = 0;
     }
     if (m->used && m->owner_psp == psp)
@@ -430,7 +427,6 @@ static void int33(struct regs *r)
         m->h_mask = cx;
         m->h_off = dx;
         m->h_seg = (u16)r->v86_es;
-        m->ev = 0;
         m->nq = 0;
         break;
     case 0x0F:                          /* mickeys per 8 coordinates */
@@ -455,7 +451,6 @@ static void int33(struct regs *r)
         m->h_mask = cx;
         m->h_off = dx;
         m->h_seg = (u16)r->v86_es;
-        m->ev = 0;
         m->nq = 0;
         SET16(r->ecx, om);
         SET16(r->edx, oo);
@@ -537,8 +532,7 @@ int vmouse_rm_int33(struct regs *r)
 {
     if (!ready || !vm_cur)
         return 0;
-    const u8 *ivt = vm_inst(vm_cur, 0x33 * 4);
-    if ((ivt[0] | ivt[1] << 8) != int33_off || (ivt[2] | ivt[3] << 8) != stub_seg)
+    if (*(u32 *)vm_inst(vm_cur, 0x33 * 4) != ((u32)stub_seg << 16 | int33_off))
         return 0;                   /* a program hooked it: through V86 to its handler */
     int33(r);
     return 1;
@@ -556,10 +550,9 @@ int vmouse_deliver(struct regs *r)
 {
     struct vm *v = vm_cur;
     struct vmouse *m = M(v);
-    if (!m->ev || m->in_handler || !ready || !(r->eflags & EFL_VM) || !(r->eflags & EFL_IF))
+    if (!m->nq || m->in_handler || !ready || !(r->eflags & EFL_VM) || !(r->eflags & EFL_IF))
         return 0;
-    if ((!m->h_off && !m->h_seg) || !m->nq) {
-        m->ev = 0;
+    if (!m->h_off && !m->h_seg) {
         m->nq = 0;
         return 0;
     }
@@ -580,7 +573,6 @@ int vmouse_deliver(struct regs *r)
     m->nq--;
     for (u32 i = 0; i < m->nq; i++)
         m->q[i] = m->q[i + 1];
-    m->ev = m->nq != 0;                 /* the next call when the VM runs again */
     m->ev_wheel = 0;
     m->in_handler = 1;
     return 1;
@@ -594,12 +586,7 @@ static void done_cb(struct regs *r)
         return;
     }
     m->in_handler = 0;
-    const struct regs *s = &m->saved;
-    r->edi = s->edi; r->esi = s->esi; r->ebp = s->ebp;
-    r->ebx = s->ebx; r->edx = s->edx; r->ecx = s->ecx; r->eax = s->eax;
-    r->eip = s->eip; r->cs = s->cs; r->eflags = s->eflags;
-    r->esp = s->esp; r->ss = s->ss;
-    r->v86_es = s->v86_es; r->v86_ds = s->v86_ds; r->v86_fs = s->v86_fs; r->v86_gs = s->v86_gs;
+    *r = m->saved;
 }
 
 /* --------------------------------------------------------------- setup */
@@ -618,11 +605,6 @@ void vmouse_init(void)
 void vmouse_vm_created(struct vm *v)
 {
     memset(&v->ms, 0, sizeof v->ms);
-    if (!ready)
-        return;
-    u8 *ivt = vm_inst(v, 0x33 * 4);
-    ivt[0] = (u8)int33_off;
-    ivt[1] = (u8)(int33_off >> 8);
-    ivt[2] = (u8)stub_seg;
-    ivt[3] = (u8)(stub_seg >> 8);
+    if (ready)
+        *(u32 *)vm_inst(v, 0x33 * 4) = (u32)stub_seg << 16 | int33_off;
 }

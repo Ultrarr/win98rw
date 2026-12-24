@@ -323,7 +323,6 @@ struct vmouse {
     /* the driver's own */
     u8 drawn, in_handler;
     u16 owner_psp;              /* the program that reset it */
-    u16 ev;                     /* events for the handler, not yet delivered */
     s8 ev_wheel;
     u8 nq;                      /* more calls of the handler waiting, oldest first */
     struct { u16 ev, buttons, x, y; } q[8];

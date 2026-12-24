@@ -324,22 +324,21 @@ void vtd_resync(void)
     program_real(want_period);
 }
 
+/* the shorter period; p = 0: nobody asks */
+static u32 faster(u32 m, u32 p) { return p && p < m ? p : m; }
+
 void vtd_recalc(void)
 {
     u32 m = 65536;
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *v = &vms[i];
-        if (v->state != VM_FREE && v->state != VM_ZOMBIE && !v->pit.stopped && v->pit.period < m)
+        if (vm_alive(v) && !v->pit.stopped && v->pit.period < m)
             m = v->pit.period;
     }
-    if (ntk_period && ntk_period < m)
-        m = ntk_period;             /* WDM timers (ntk.c) */
-    if (mm_period && mm_period < m)
-        m = mm_period;              /* multimedia timers of Win32 programs (dpmi.c) */
-    if (vxd_period && vxd_period < m)
-        m = vxd_period;             /* VTD_Begin_Min_Int_Period (vxdsys.c) */
-    if (usb_period && usb_period < m)
-        m = usb_period;             /* USB input and serial devices (usb.c) */
+    m = faster(m, ntk_period);      /* WDM timers (ntk.c) */
+    m = faster(m, mm_period);       /* multimedia timers of Win32 programs (dpmi.c) */
+    m = faster(m, vxd_period);      /* VTD_Begin_Min_Int_Period (vxdsys.c) */
+    m = faster(m, usb_period);      /* USB input and serial devices (usb.c) */
     if (m < 64)
         m = 64;                     /* about 18.6 kHz, enough for PC speaker sound */
     if (m != want_period)
