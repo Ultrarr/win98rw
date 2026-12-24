@@ -47,6 +47,12 @@ void *memmove(void *d, const void *s, unsigned n)
 int memcmp(const void *a, const void *b, unsigned n)
 {
     const u8 *x = a, *y = b;
+    unsigned k = n >> 2;
+    if (k) {                            /* dwords first: colour tables have 256 */
+        __asm__ volatile("repe cmpsl" : "+S"(x), "+D"(y), "+c"(k) : : "cc", "memory");
+        x -= 4, y -= 4;                 /* the last one compared, which may differ */
+        n -= ((n >> 2) - k - 1) << 2;
+    }
     for (; n; n--, x++, y++)
         if (*x != *y)
             return *x - *y;

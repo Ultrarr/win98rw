@@ -1705,8 +1705,12 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
     int back_on_card = back->in_vram ||
                        (disp.fb && back->bits >= disp.fb && back->bits < disp.fb + disp.vram_size);
     if (f->is_primary && !f->hal_flip && (!back_on_card || !(disp.flags & W98RW_DISP_PAN))) {
-        /* copy the back buffer to the screen; the back buffers keep turning */
-        for (int i = 0; i < waits; i++)
+        /* Copy the back buffer to the screen. Without a hardware device
+         * Windows 98 SE copies at once, whatever the flags, and the first
+         * back buffer stays the first (NOHAL.EXE). On the VBE desktop
+         * the copy waits for the retrace and the back buffers turn. */
+        int emulated = dd_creation == DDCREATE_EMULATIONONLY;
+        for (int i = 0; i < waits && !emulated; i++)
             hel_vblank(0);
         struct bsurf ds = { f->bits, f->desc.lPitch, bytes_pp((int)f->desc.ddpfPixelFormat.dwRGBBitCount), 1 };
         struct bsurf ss = { back->bits, back->desc.lPitch, ds.bpp, back->in_vram };
@@ -1715,8 +1719,8 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         blt_copy(&ds, 0, 0, &ss, 0, 0, (int)f->desc.dwWidth, (int)f->desc.dwHeight);
         SHOWN(f, NULL);
         hel_pointer_back();
-        if (!t)
-            rotate(ring + 1, n - 1, 0);     /* the back buffers keep turning */
+        if (!t && !emulated)
+            rotate(ring + 1, n - 1, 0);
         TOUCH(f);
         return DD_OK;
     }
