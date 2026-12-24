@@ -169,15 +169,20 @@ void vtd_arm(void)
     irq_restore(fl);
 }
 
-/* the count left in vtd_real_period, 1 to vtd_real_period (mode 2 counts
- * down to 1 and reloads) */
-static u32 real_count(void)
+/* what is left in counter 0 of its period, 1 to 65536 */
+static u32 latched_count(void)
 {
     outb(0x43, 0x00);               /* latch channel 0 */
     u32 c = inb(0x40);
     c |= (u32)inb(0x40) << 8;
-    if (!c)
-        c = 65536;
+    return c ? c : 65536;
+}
+
+/* the count left in vtd_real_period, 1 to vtd_real_period (mode 2 counts
+ * down to 1 and reloads) */
+static u32 real_count(void)
+{
+    u32 c = latched_count();
     if (hw_period == vtd_real_period)
         return c;
     if (c > hw_period)
@@ -193,11 +198,7 @@ static u32 real_count(void)
  * longer. *last = 0 starts a measurement. */
 u32 vtd_elapsed(u32 *last)
 {
-    outb(0x43, 0x00);
-    u32 c = inb(0x40);
-    c |= (u32)inb(0x40) << 8;
-    if (!c)
-        c = 65536;
+    u32 c = latched_count();
     if (c > hw_period)
         c = hw_period;
     u32 d = !*last ? 0 : *last >= c ? *last - c : *last + hw_period - c;

@@ -60,6 +60,9 @@ void ct_reset(void)
     H->ct_cur = 0;
     H->ct_top = 1;
     H->ct_idle = 0;
+    H->exc_eip = H->exc_spare = 0;  /* no exception, no page open */
+    H->open_len = 0;
+    H->exc_spare_ct = -1;
     sched_hint.alone = 0;
 }
 

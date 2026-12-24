@@ -254,16 +254,20 @@ static void set_buttons(struct vm *v, u8 b, s8 wheel)
 
 /* ------------------------------------------------------ input from outside */
 
-void vmouse_abs(struct vm *v, s32 x, s32 y, u32 cell, u8 buttons, s8 wheel)
+/* the pointer goes to nx, ny; the mickeys as if the mouse had moved it */
+static void abs_to(struct vm *v, s32 nx, s32 ny)
 {
     struct vmouse *m = M(v);
+    if (nx != m->x || ny != m->y)
+        move_to(v, nx, ny, (nx - m->x) * m->ratio_x / 8, (ny - m->y) * m->ratio_y / 8);
+}
+
+void vmouse_abs(struct vm *v, s32 x, s32 y, u32 cell, u8 buttons, s8 wheel)
+{
     ensure(v);
     u32 cw = cell & 0xFF, ch = (cell >> 8) & 0xFF;
     if (text(v) && cw && ch) {
-        s32 nx = x * (s32)cellw(v) / (s32)cw, ny = y * 8 / (s32)ch;
-        s32 mx = (nx - m->x) * m->ratio_x / 8, my = (ny - m->y) * m->ratio_y / 8;
-        if (nx != m->x || ny != m->y)
-            move_to(v, nx, ny, mx, my);
+        abs_to(v, x * (s32)cellw(v) / (s32)cw, y * 8 / (s32)ch);
     } else if (!text(v) && !cell && vvga_on(v)) {
         /* a graphics mode in the window: x, y are the picture's pixels */
         u32 pw, ph;
@@ -272,10 +276,7 @@ void vmouse_abs(struct vm *v, s32 x, s32 y, u32 cell, u8 buttons, s8 wheel)
         vsize(v, &vw, &vh);
         if ((s32)ph > vh)
             vh = (s32)ph;           /* taller than the BIOS mode (mode X) */
-        s32 nx = x * vw / (s32)pw, ny = y * vh / (s32)ph;
-        s32 mx = (nx - m->x) * m->ratio_x / 8, my = (ny - m->y) * m->ratio_y / 8;
-        if (nx != m->x || ny != m->y)
-            move_to(v, nx, ny, mx, my);
+        abs_to(v, x * vw / (s32)pw, y * vh / (s32)ph);
     }
     set_buttons(v, buttons, wheel);
 }

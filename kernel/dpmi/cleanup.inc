@@ -78,9 +78,6 @@ static void cleanup(void)
     as_switch(0);
     H->as_tab[0].i21_sel = 0;
     ct_reset();
-    H->exc_eip = H->exc_spare = 0;
-    H->open_len = 0;
-    H->exc_spare_ct = -1;
     for (u32 a = 1; a < H->as_cap; a++)
         if (H->as_tab[a].used)
             as_drop(a);

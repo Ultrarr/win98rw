@@ -33,18 +33,23 @@
 static char reg_dir[128];
 static u32 dirty;                   /* bit 0 HKLM, bit 1 HKU */
 
-void registry_boot(void)
+/* The kernel's own path, from the loader; returns the length of its
+ * directory part, with the backslash. */
+u32 boot_path(char *path, u32 cap)
 {
     uptr p = ((uptr)boot.kpath_seg << 4) + boot.kpath_off;
     u32 n = 0, dir = 0;
     if (boot.kpath_seg)
-        while (n < sizeof reg_dir - 1 && (reg_dir[n] = (char)peek8(p + n)) != 0) {
-            if (reg_dir[n] == '\\' || reg_dir[n] == ':')
+        while (n < cap - 1 && (path[n] = (char)peek8(p + n)) != 0) {
+            if (path[n] == '\\' || path[n] == ':')
                 dir = n + 1;
             n++;
         }
-    reg_dir[dir] = 0;
+    path[n] = 0;
+    return dir;
 }
+
+void registry_boot(void) { reg_dir[boot_path(reg_dir, sizeof reg_dir)] = 0; }
 
 /* The hives go over whatever is in the tree (SYSTEM.REG, which config_load
  * reads as an import), so their values win. registry_hives_early (before

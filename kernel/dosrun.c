@@ -331,9 +331,6 @@ int dosrun_out(struct regs *r)
     H->cur_as = 0;
     H->shared_next = SHARED_DYN_BASE;
     H->depth = 0;
-    H->exc_eip = H->exc_spare = 0;
-    H->open_len = 0;
-    H->exc_spare_ct = -1;
     ct_reset();
     H->active = 0;
     if (!DOSHOST && mm_period) {    /* its timers went with it */

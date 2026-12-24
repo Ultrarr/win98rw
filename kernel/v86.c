@@ -205,20 +205,22 @@ void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
         panic("out of V86 callback stubs");
 }
 
-int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
+/* The next stub: its four bytes (low byte first) and what takes it */
+static int stub_add(u32 code, v86_callback fn, u16 *seg, u16 *off)
 {
     if (ncallbacks >= MAX_CALLBACKS || (ncallbacks + 1) * 4 > boot.stub_len)
         return 0;
-    uptr a = stub_base() + ncallbacks * 4;
-    poke8(a, 0x63);
-    poke8(a + 1, 0xC0);
-    poke8(a + 2, 0xCB);
-    poke8(a + 3, 0x90);
+    poke32(stub_base() + ncallbacks * 4, code);
     callbacks[ncallbacks] = fn;
     *seg = boot.stub_seg;
     *off = (u16)(boot.stub_off + ncallbacks * 4);
     ncallbacks++;
     return 1;
+}
+
+int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
+{
+    return stub_add(0x90CBC063, fn, seg, off);
 }
 
 /* Two stubs in a row: INT vec (CD vec 90 90), then a callback stub that
@@ -229,15 +231,7 @@ int v86_int_stub(u8 vec, v86_callback fn, u16 *seg, u16 *off)
 {
     if (ncallbacks + 2 > MAX_CALLBACKS || (ncallbacks + 2) * 4 > boot.stub_len)
         return 0;
-    uptr a = stub_base() + ncallbacks * 4;
-    poke8(a, 0xCD);                 /* not a callback: v86_ud looks for 63h */
-    poke8(a + 1, vec);
-    poke8(a + 2, 0x90);
-    poke8(a + 3, 0x90);
-    callbacks[ncallbacks] = NULL;
-    *seg = boot.stub_seg;
-    *off = (u16)(boot.stub_off + ncallbacks * 4);
-    ncallbacks++;
+    stub_add(0x909000CD | (u32)vec << 8, NULL, seg, off);   /* not a callback: v86_ud looks for 63h */
     u16 s2, o2;
     return v86_callback_try(fn, &s2, &o2);
 }

@@ -509,8 +509,6 @@ static u16 pop16(struct regs *r)
 /* Simulate_Far_Call/Jmp/Ret, Simulate_Push/Pop: V86 or protected mode
  * (16-bit far frames in both: the protected-mode code VxDs call this way
  * is a 16-bit driver's) */
-static struct regs *sim_client(void) { return client_of(vm_cur); }
-
 static void s_simulate_int(struct sregs *f)
 {
     struct regs *r = v86_client("Simulate_Int");
@@ -537,9 +535,7 @@ static int pm_targets_dead;
 
 static void s_far_call(struct sregs *f)
 {
-    struct regs *r = sim_client();
-    if (!r)
-        return;
+    struct regs *r = client_of(vm_cur);
     u16 seg = (u16)f->ecx;
     if (!(r->eflags & EFL_VM)) {
         u32 i = 0;
@@ -563,41 +559,25 @@ static void s_far_call(struct sregs *f)
 
 static void s_far_jmp(struct sregs *f)
 {
-    struct regs *r = sim_client();
-    if (r) {
-        r->cs = f->ecx & 0xFFFF;
-        r->eip = f->edx & 0xFFFF;
-    }
+    struct regs *r = client_of(vm_cur);
+    r->cs = f->ecx & 0xFFFF;
+    r->eip = f->edx & 0xFFFF;
 }
 
-static void s_far_ret_n(struct sregs *f, u32 n)
+static void far_ret(u32 n)
 {
-    struct regs *r = sim_client();
-    if (!r)
-        return;
+    struct regs *r = client_of(vm_cur);
     r->eip = pop16(r);
     r->cs = pop16(r);
     int big;
     stk_base(r, &big);
     r->esp = big ? r->esp + n : (r->esp & 0xFFFF0000u) | (u16)(r->esp + n);
-    (void)f;
 }
-static void s_far_ret(struct sregs *f) { s_far_ret_n(f, 0); }
-static void s_far_ret_nn(struct sregs *f) { s_far_ret_n(f, f->eax); }
+static void s_far_ret(struct sregs *f) { (void)f; far_ret(0); }
+static void s_far_ret_nn(struct sregs *f) { far_ret(f->eax); }
 
-static void s_push(struct sregs *f)
-{
-    struct regs *r = sim_client();
-    if (r)
-        push16(r, (u16)f->eax);
-}
-
-static void s_pop(struct sregs *f)
-{
-    struct regs *r = sim_client();
-    if (r)
-        f->eax = pop16(r);
-}
+static void s_push(struct sregs *f) { push16(client_of(vm_cur), (u16)f->eax); }
+static void s_pop(struct sregs *f) { f->eax = pop16(client_of(vm_cur)); }
 
 /* --------------------------------------------------------- I/O traps */
 
@@ -613,7 +593,8 @@ static u32 nio_ports;
  * is documented). The VM that runs gets its bits in the TSS I/O
  * permission map on every switch to it (vmm_io_traps). */
 #define IO_BITS ((MAX_PORT_HANDLERS + 7) / 8)
-static u8 io_off[MAX_VMS][IO_BITS], io_off_new[IO_BITS];
+#define IO_NEW MAX_VMS              /* the last row: what a new VM starts with */
+static u8 io_off[MAX_VMS + 1][IO_BITS];
 
 static u16 *slot_page[256];         /* port -> slot + 1, 256 ports a page */
 
@@ -724,9 +705,8 @@ static void s_install_io(struct sregs *f)
     io_proc[i] = f->esi;
     io_ports[i] = (u16)port;
     pg[port & 0xFF] = (u16)(i + 1);
-    for (u32 v = 0; v < MAX_VMS; v++)
+    for (u32 v = 0; v <= IO_NEW; v++)
         io_set_off(io_off[v], i, 0);
-    io_set_off(io_off_new, i, 0);
     v86_port_hook((u16)port, io_in, io_out);
     f->eflags &= ~EFL_CF;
 }
@@ -747,9 +727,8 @@ static void s_remove_io(struct sregs *f)
         io_proc[i] = io_proc[last];
         io_ports[i] = io_ports[last];
         slot_page[io_ports[i] >> 8][io_ports[i] & 0xFF] = (u16)(i + 1);
-        for (u32 v = 0; v < MAX_VMS; v++)
+        for (u32 v = 0; v <= IO_NEW; v++)
             io_set_off(io_off[v], (u32)i, io_is_off(io_off[v], last));
-        io_set_off(io_off_new, (u32)i, io_is_off(io_off_new, last));
     }
     v86_port_unhook((u16)port);
     f->eflags &= ~EFL_CF;
@@ -818,7 +797,7 @@ static void global_trapping(struct sregs *f, int on)
     int slot = trap_port(f, on ? "Enable_Global_Trapping" : "Disable_Global_Trapping");
     if (slot < 0)
         return;
-    io_set_off(io_off_new, (u32)slot, !on);
+    io_set_off(io_off[IO_NEW], (u32)slot, !on);
     for (u32 i = 0; i < MAX_VMS; i++)
         if (vm_alive(&vms[i]))
             set_trapping(&vms[i], (u32)slot, on);
@@ -869,7 +848,10 @@ static void s_fatal(struct sregs *f)
     panic("VxD fatal error: %s", f->esi ? (const char *)f->esi : "(no message)");
 }
 
-static int control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi);
+static int control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
+{
+    return vmm_control_ecx(d, msg, ebx, 0, edx, esi, edi, NULL);
+}
 
 /* System_Control: EAX message, EBX VM, ESI/EDI/EDX parameters */
 static void s_system_control(struct sregs *f)
@@ -1241,16 +1223,6 @@ static struct ddb vmm_ddb = {
  * belongs to swap.c. */
 static struct ddb pageswap_ddb = { .req_device = 7, .name = "PAGESWAP" };
 
-static void s_device_version(struct sregs *f)
-{
-    f->eax = 0x400;
-    f->eflags &= ~EFL_CF;
-}
-
-/* PageSwap_Test_IO_Valid: a page may be fetched now. A VxD's code never
- * runs in the middle of the kernel's own paging. */
-static void s_io_valid(struct sregs *f) { f->eflags &= ~EFL_CF; }
-
 static struct ddb *const builtins[] = {
     &pageswap_ddb, &perf_ddb, &vmcpd_ddb, &vpowerd_ddb,
     &vmm_ddb, &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
@@ -1309,32 +1281,32 @@ struct ddb *vmm_dev_by_id(u32 id) { return dev_by_id(id); }
 
 /* By the DDB's name (blank-padded to 8, compared without case): a device
  * that was loaded, else a built-in one. */
+static char upper(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
+
+static struct ddb *find_named(struct ddb *const *list, u32 cnt, const char *n)
+{
+    for (u32 i = 0; i < cnt; i++) {
+        u32 k = 0;
+        while (k < 8 && upper(list[i]->name[k]) == n[k])
+            k++;
+        if (k == 8)
+            return list[i];
+    }
+    return NULL;
+}
+
 struct ddb *vmm_dev_by_name(const char *name)
 {
     char n[8];
     u32 k = 0;
     for (; k < 8 && name[k]; k++)
-        n[k] = name[k] >= 'a' && name[k] <= 'z' ? (char)(name[k] - 32) : name[k];
+        n[k] = upper(name[k]);
     if (name[k])
         return NULL;
     for (; k < 8; k++)
         n[k] = ' ';
-    for (u32 i = 0; i < ndevs; i++) {
-        const char *d = devs[i]->name;
-        u32 j = 0;
-        while (j < 8 && (d[j] >= 'a' && d[j] <= 'z' ? d[j] - 32 : d[j]) == n[j])
-            j++;
-        if (j == 8)
-            return devs[i];
-    }
-    for (u32 i = 0; i < NELEM(builtins); i++) {
-        u32 j = 0;
-        while (j < 8 && builtins[i]->name[j] == n[j])
-            j++;
-        if (j == 8)
-            return builtins[i];
-    }
-    return NULL;
+    struct ddb *d = find_named(devs, ndevs, n);
+    return d ? d : find_named(builtins, NELEM(builtins), n);
 }
 
 /* Address of the dword holding device service `id`'s entry point. */
@@ -1438,14 +1410,6 @@ void vmm_int2e(struct regs *r)
 }
 
 /* ------------------------------------------------- control, V86 API */
-
-static int control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
-{
-    if (!d->control)
-        return 1;
-    struct cregs c = { msg, ebx, 0, edx, esi, edi, (u32)&client_of(vm_of(ebx) ? vm_of(ebx) : vm_cur)->edi };
-    return !(call(d->control, &c) & EFL_CF);
-}
 
 int vmm_control_ecx(struct ddb *d, u32 msg, u32 ebx, u32 ecx, u32 edx, u32 esi, u32 edi, u32 *eax)
 {
@@ -1632,22 +1596,15 @@ int vmm_pm_api(struct regs *r, u32 i)
 {
     if (i >= MAX_PMAPI || !pmapi[i])
         return 0;
-    if (pmapi[i] == &vflat_ddb) {
-        vflat_api(r);
-        return 1;
-    }
-    if (pmapi[i] == &vtdapi_ddb) {
-        vtdapi_api(r);
-        return 1;
-    }
-    if (pmapi[i] == &vdd_ddb) {
-        vdd_pm_api(r);
-        return 1;
-    }
-    if (pmapi[i] == &configmg_ddb) {
-        configmg_pm_api(r);
-        return 1;
-    }
+    static const struct { struct ddb *d; void (*api)(struct regs *); } own[] = {
+        { &vflat_ddb, vflat_api }, { &vtdapi_ddb, vtdapi_api },
+        { &vdd_ddb, vdd_pm_api }, { &configmg_ddb, configmg_pm_api },
+    };
+    for (u32 k = 0; k < NELEM(own); k++)
+        if (pmapi[i] == own[k].d) {
+            own[k].api(r);
+            return 1;
+        }
     struct cregs c = { r->eax, handle(vm_cur), r->ecx, r->edx, r->esi, r->edi, (u32)&r->edi };
     /* a protected-mode caller's selectors are its Client_ES..GS, as for
      * a V86 caller its segments: the VxD may read and change them there */
@@ -1663,11 +1620,7 @@ int vmm_pm_api(struct regs *r, u32 i)
         memcpy(before, esbx, 32);
     call(pmapi[i]->pm_api, &c);
     if (pmapi_logging()) {
-        char nm[9];
-        for (int k = 0; k < 8; k++)
-            nm[k] = pmapi[i]->name[k];
-        nm[8] = 0;
-        kprintf("vmm: PM API of %s: EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x -> EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x CF %u\n", nm,
+        kprintf("vmm: PM API of %.8s: EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x -> EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x CF %u\n", pmapi[i]->name,
                 ax_in, bx_in, cx_in, dx_in, si_in, di_in, v86_in[1] & 0xFFFF, v86_in[0] & 0xFFFF, r->eax, r->ebx, r->ecx, r->edx,
                 r->esi, r->edi, r->v86_ds & 0xFFFF, r->v86_es & 0xFFFF, r->eflags & EFL_CF ? 1 : 0);
         if (esbx) {
@@ -1712,7 +1665,7 @@ void vmm_vm_created(struct vm *v)
     if (!vmm_active)
         return;
     vm_cb_init(v);
-    memcpy(io_off[v->id - 1], io_off_new, IO_BITS);
+    memcpy(io_off[v->id - 1], io_off[IO_NEW], IO_BITS);
     broadcast(7, v);                /* Create_VM */
     broadcast(8, v);                /* VM_Critical_Init */
     broadcast(9, v);                /* VM_Init */
@@ -1741,6 +1694,16 @@ NORETURN void isr_resume(struct regs *r);
 static struct { struct jbuf jb; struct regs *client; } nest[MAX_NEST];
 static u16 nest_seg, nest_off;
 static struct regs begun[MAX_NEST];  /* the client at each Begin_Nest_Exec */
+
+/* Begin_Nest_*: End_Nest_Exec brings mode and stack back */
+static struct regs *begin(void)
+{
+    struct regs *r = client_of(vm_cur);
+    if (begin_depth < MAX_NEST)
+        begun[begin_depth] = *r;
+    begin_depth++;
+    return r;
+}
 
 static void copy_client(struct regs *to, const struct regs *from)
 {
@@ -1827,13 +1790,10 @@ static struct regs *pm_v86_now;
  * that ends the nesting (vmm_nest_pm_return). */
 static void begin_nest(void)
 {
-    struct regs *r = client_of(vm_cur);
+    struct regs *r = begin();
     /* a VM with a protected-mode application runs the nesting in
      * protected mode, even while the application is down in V86 */
     int pm_app = dpmi_vm_client(vm_cur);
-    if (begin_depth < MAX_NEST)
-        begun[begin_depth] = *r;    /* End_Nest_Exec brings mode and stack back */
-    begin_depth++;
     if (!(r->eflags & EFL_VM) || pm_app) {
         u32 top, off;
         u16 ss = dpmi_nest_stack(&top), cs = dpmi_nest_ret(&off);
@@ -1867,6 +1827,12 @@ void vmm_nest_pm_return(struct regs *r)
     nest_return(r);
 }
 
+/* the general registers, and the flags an interrupt gives back */
+#define COPY_GP(to, from) \
+    ((to)->eax = (from)->eax, (to)->ebx = (from)->ebx, (to)->ecx = (from)->ecx, (to)->edx = (from)->edx, \
+     (to)->esi = (from)->esi, (to)->edi = (from)->edi, (to)->ebp = (from)->ebp)
+#define COPY_FLAGS(to, from) ((to)->eflags = ((to)->eflags & ~0x8D5u) | ((from)->eflags & 0x8D5u))
+
 /* A V86 frame for an interrupt the VxD runs while the VM's client is in
  * protected mode (the display driver calling the VDD, which calls the
  * mini-VDD, which sets a mode with INT 10h): the client registers go to
@@ -1875,8 +1841,7 @@ static int pm_v86_frame(struct regs *v, const struct regs *c)
 {
     if (!dpmi_v86_frame(v))
         return 0;
-    v->eax = c->eax; v->ebx = c->ebx; v->ecx = c->ecx; v->edx = c->edx;
-    v->esi = c->esi; v->edi = c->edi; v->ebp = c->ebp;
+    COPY_GP(v, c);
     v->cs = nest_seg;
     v->eip = nest_off;
     return 1;
@@ -1894,10 +1859,7 @@ static void s_begin_nest(struct sregs *f)
 static void s_begin_nest_v86(struct sregs *f)
 {
     (void)f;
-    struct regs *r = client_of(vm_cur), v;
-    if (begin_depth < MAX_NEST)
-        begun[begin_depth] = *r;
-    begin_depth++;
+    struct regs *r = begin(), v;
     if (r->eflags & EFL_VM) {
         r->cs = nest_seg;
         r->eip = nest_off;
@@ -1931,13 +1893,6 @@ static void s_end_nest(struct sregs *f)
     }
 }
 
-static void pm_v86_back(struct regs *c, const struct regs *v)
-{
-    c->eax = v->eax; c->ebx = v->ebx; c->ecx = v->ecx; c->edx = v->edx;
-    c->esi = v->esi; c->edi = v->edi; c->ebp = v->ebp;
-    c->eflags = (c->eflags & ~0x8D5u) | (v->eflags & 0x8D5u);
-}
-
 /* INT vec as the V86 client c would make it, run to its end */
 static void exec_int_on(struct regs *c, u8 vec)
 {
@@ -1962,7 +1917,8 @@ static void s_exec_int(struct sregs *f)
         pm_v86_now = &v;            /* the V86 client while it runs */
         exec_int_on(&v, (u8)f->eax);
         pm_v86_now = outer;
-        pm_v86_back(c, &v);
+        COPY_GP(c, &v);
+        COPY_FLAGS(c, &v);
         return;
     }
     exec_int_on(c, (u8)f->eax);
@@ -1993,7 +1949,7 @@ static void s_resume_exec_must(struct sregs *f)
  * Simulate_Far_Call) */
 static void s_build_int_frame(struct sregs *f)
 {
-    struct regs *r = sim_client();
+    struct regs *r = client_of(vm_cur);
     push16(r, (u16)r->eflags);
     push16(r, (u16)r->cs);
     push16(r, (u16)r->eip);
@@ -2038,8 +1994,6 @@ static void v86cb_entry(struct regs *r)
     }
 }
 
-/* Allocate_V86_Call_Back: ESI = procedure, EDX = reference data ->
- * EAX = segment:offset */
 /* Allocate_PM_Call_Back: EDX = reference data, ESI = callback;
  * EAX = selector:offset for protected-mode code to call. */
 #define MAX_PMCB 64
@@ -2193,6 +2147,8 @@ int vmm_v86_callback(u32 proc, u32 ref, u32 *addr)
     return 1;
 }
 
+/* Allocate_V86_Call_Back: ESI = procedure, EDX = reference data ->
+ * EAX = segment:offset */
 static void s_alloc_v86_cb(struct sregs *f)
 {
     SETF(f, EFL_CF, !vmm_v86_callback(f->esi, f->edx, &f->eax));
@@ -2362,7 +2318,6 @@ static void s_close_vm(struct sregs *f)
 
 /* Adjust_Exec_Priority: EAX = change, EBX = VM. The scheduler has no
  * priorities (round robin), so nothing changes (our choice). */
-static void s_adjust_prio(struct sregs *f) { (void)f; }
 static void s_nothing(struct sregs *f) { (void)f; }
 
 /* -------------------------------------------- memory contexts, IDs */
@@ -2372,7 +2327,6 @@ static void s_nothing(struct sregs *f) { (void)f; }
  * _ContextSwitch(new) returns it and changes nothing (our choice). */
 static u32 the_context;
 static u32 c_get_context(void) { return (u32)&the_context; }
-static u32 c_context_switch(u32 ctx) { (void)ctx; return (u32)&the_context; }
 
 /* _BlockOnID(id, flags) / _SignalID(id). There are no ring-0 threads to
  * switch to, so whatever wakes a blocked thread runs at interrupt time:
@@ -2754,11 +2708,11 @@ void vmm_signal_semaphore(u32 h)
         s->tokens++;
 }
 
-/* A thread control block per VM (each VM has one thread here). */
 /* Get/Set_Time_Slice_Granularity: EAX = ms */
 static void s_get_slice(struct sregs *f) { f->eax = vm_slice_ms(); }
 static void s_set_slice(struct sregs *f) { vm_set_slice_ms(f->eax); }
 
+/* A thread control block per VM (each VM has one thread here). */
 struct vm *vmm_thread_vm(u32 h)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
@@ -2773,10 +2727,8 @@ static void s_test_sys_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)
 static void s_test_cur_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[vm_cur->id - 1]); }
 struct vm *vmm_vm_of_thread(u32 thread)
 {
-    for (u32 i = 0; i < MAX_VMS; i++)
-        if (thread == (u32)thcbs[i] && vm_alive(&vms[i]))
-            return &vms[i];
-    return NULL;
+    struct vm *v = vmm_thread_vm(thread);
+    return v && vm_alive(v) ? v : NULL;
 }
 static void s_initial_thread(struct sregs *f)
 {
@@ -3024,16 +2976,7 @@ static u32 exec_dir_len;
 
 static void init_paths(void)
 {
-    uptr p = ((uptr)boot.kpath_seg << 4) + boot.kpath_off;
-    u32 n = 0, dir = 0;
-    if (boot.kpath_seg)
-        while (n < sizeof exec_path - 1 && (exec_path[n] = (char)peek8(p + n)) != 0) {
-            if (exec_path[n] == '\\' || exec_path[n] == ':')
-                dir = n + 1;
-            n++;
-        }
-    exec_path[n] = 0;
-    exec_dir_len = dir;
+    u32 dir = exec_dir_len = boot_path(exec_path, sizeof exec_path);
     memcpy(config_dir, exec_path, dir);
     config_dir[dir] = 0;
 }
@@ -3054,9 +2997,7 @@ const char *vmm_getenv(const char *name)
         return NULL;
     int setting = (name[0] | 0x20) == 'w' && name[1] == '9' && name[2] == '8' && (name[3] | 0x20) == 'r' &&
                   (name[4] | 0x20) == 'w' && name[5] == '_';
-    if (!env)
-        return setting ? registry_setting(name + 6, val, sizeof val) : NULL;
-    for (uptr e = env; peek8(e) && e < env + 0x8000;) {
+    for (uptr e = env; env && peek8(e) && e < env + 0x8000;) {
         u32 k = 0;
         while (name[k] && (peek8(e + k) & 0xDF) == ((u8)name[k] & 0xDF))
             k++;
@@ -3115,15 +3056,14 @@ static void s_exec_vxd_int(struct sregs *f)
             f->eflags |= EFL_CF;
             return;
         }
-        v.eax = f->eax; v.ebx = f->ebx; v.ecx = f->ecx; v.edx = f->edx;
-        v.esi = f->esi; v.edi = f->edi; v.ebp = f->ebp;
+        COPY_GP(&v, f);
         if (vmm_trace)
             kprintf("vmm: Exec_VxD_Int %x in: ax=%x bx=%x cx=%x dx=%x si=%x di=%x bp=%x\n",
                     vec, f->eax, f->ebx, f->ecx, f->edx, f->esi, f->edi, f->ebp);
         exec_int_on(&v, (u8)vec);
         f->eax = v.eax; f->ebx = v.ebx; f->ecx = v.ecx; f->edx = v.edx;
         f->esi = v.esi; f->edi = v.edi;
-        f->eflags = (f->eflags & ~0x8D5u) | (v.eflags & 0x8D5u);
+        COPY_FLAGS(f, &v);
         if (vmm_trace)
             kprintf("vmm: Exec_VxD_Int %x (protected-mode client) ax=%x bx=%x cx=%x dx=%x si=%x di=%x -> ax=%x\n",
                     vec, v.eax, f->ebx, f->ecx, f->edx, f->esi, f->edi, f->eax);
@@ -3159,8 +3099,7 @@ static void s_exec_vxd_int(struct sregs *f)
         kprintf("vmm: Exec_VxD_Int 21/%x '%s'\n", fn, fn == 0x6C ? (const char *)f->esi : (const char *)f->edx);
 
 more:                               /* the next part of a long read or write */
-    r->eax = f->eax; r->ebx = f->ebx; r->ecx = f->ecx; r->edx = f->edx;
-    r->esi = f->esi; r->edi = f->edi; r->ebp = f->ebp;
+    COPY_GP(r, f);
     r->v86_ds = r->v86_es = seg;
     if (vec == 0x21) {
         switch (fn) {
@@ -3216,7 +3155,7 @@ more:                               /* the next part of a long read or write */
     if (!x_edx) f->edx = r->edx;
     if (!x_esi) f->esi = r->esi;
     if (!x_edi) f->edi = r->edi;
-    f->eflags = (f->eflags & ~0x8D5u) | (r->eflags & 0x8D5u);
+    COPY_FLAGS(f, r);
     if (vmm_trace)
         kprintf("vmm: Exec_VxD_Int %x ax=%x -> ax=%x cf=%u\n", vec, save_ax, f->eax, f->eflags & 1);
     *r = save;
@@ -3441,7 +3380,7 @@ static int dos21(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx)
 /* Reads a whole file through DOS into frames; *len = its size. On
  * failure 0, and *err (if given) says why: 1 not opened, 2 read error,
  * 3 no memory. */
-static u32 read_file_err(const char *path, u32 *len, u32 *err)
+u32 vmm_load_file(const char *path, u32 *len, u32 *err)
 {
     u32 ax = 0x3D00, bx = 0, cx = 0, dx = (u32)path, e = 0;
     *len = 0;
@@ -3501,11 +3440,17 @@ void vmm_delete_file(const char *path)
     dos21(&ax, &bx, &cx, &dx);
 }
 
-static u32 read_file(const char *path, u32 *len) { return read_file_err(path, len, NULL); }
-u32 vmm_load_file(const char *path, u32 *len, u32 *err) { return read_file_err(path, len, err); }
+u32 vmm_read_file(const char *path, u32 *len) { return vmm_load_file(path, len, NULL); }
 
 static const char *dev_file[MAX_VXDS];
 static u8 dev_dyn[MAX_VXDS];        /* 1: dynamic (Sys_Dynamic_Device_Init), 2: VXDLDR's */
+
+static void dev_move(u32 to, u32 from)
+{
+    devs[to] = devs[from];
+    dev_file[to] = dev_file[from];
+    dev_dyn[to] = dev_dyn[from];
+}
 
 /* A device VXDLDR loaded: reachable for dynalinks, Get_DDB and the
  * System_Control broadcasts from now on. Dynalinks that were made to its
@@ -3532,11 +3477,8 @@ void vmm_remove_device(struct ddb *d)
         if (api[i].d == d)
             api[i].d = NULL;
     for (u32 i = 0; i < ndevs; i++)
-        if (devs[i] != d) {
-            devs[k] = devs[i];
-            dev_file[k] = dev_file[i];
-            dev_dyn[k++] = dev_dyn[i];
-        }
+        if (devs[i] != d)
+            dev_move(k++, i);
     ndevs = k;
     if (ddb_listed)
         link_ddbs();
@@ -3564,19 +3506,13 @@ static int name_eq(const char *a, const char *b)
 static u32 find_file(const char *name, char *path, u32 cap, u32 *len)
 {
     static const char *const sub[] = { "", "SYSTEM\\", "IOSUBSYS\\", "SYSTEM\\IOSUBSYS\\" };
-    const char *bn = file_base(name);
-    u32 phys = 0;
-    for (u32 k = 0; k <= 4 && !phys; k++) {
-        u32 n = 0;
-        if (k == 0) {
-            for (const char *p = name; *p && n < cap - 1; p++) path[n++] = *p;
-        } else {
-            for (const char *p = config_dir; *p && n < cap - 1; p++) path[n++] = *p;
-            for (const char *p = sub[k - 1]; *p && n < cap - 1; p++) path[n++] = *p;
-            for (const char *p = bn; *p && n < cap - 1; p++) path[n++] = *p;
-        }
-        path[n] = 0;
-        phys = read_file(path, len);
+    str_add(path, 0, cap, name);
+    u32 phys = vmm_read_file(path, len);
+    for (u32 k = 0; k < NELEM(sub) && !phys; k++) {
+        u32 n = str_add(path, 0, cap, config_dir);
+        n = str_add(path, n, cap, sub[k]);
+        str_add(path, n, cap, file_base(name));
+        phys = vmm_read_file(path, len);
     }
     return phys;
 }
@@ -3613,13 +3549,13 @@ static void s_open_file(struct sregs *f)
     }
 }
 
-u32 vmm_read_file(const char *path, u32 *len) { return read_file(path, len); }
-
-
 static void register_more(void)
 {
     static u32 pageswap_tab[7];
-    static const struct builtin_svc pageswap[] = { { 0, s_device_version }, { 6, s_io_valid } };
+    static const struct builtin_svc pageswap[] = {
+        { 0, svc_version_4 },
+        { 6, s_nop },               /* PageSwap_Test_IO_Valid: no VxD runs in the middle of our paging */
+    };
     VMM_BUILTIN(&pageswap_ddb, pageswap_tab, pageswap);
     perf_services();
     vmcpd_services();
@@ -3736,7 +3672,7 @@ static void register_more(void)
     reg(0x146, s_get_ddb);
     reg(0x179, s_boot_flags);
     reg(0x0D, s_when_returns);
-    reg(0x1E, s_adjust_prio);
+    reg(0x1E, s_nothing);           /* Adjust_Exec_Priority */
     reg(0x2B, s_suspend);
     reg(0x2C, s_resume);
     reg(0x2D, s_resume);            /* No_Fail_Resume_VM */
@@ -3745,7 +3681,7 @@ static void register_more(void)
     reg(0x130, s_sim_vm_io);
     reg(0x118, s_unhook_v86_int);
     creg(0x157, c_get_context);
-    creg(0x132, c_context_switch);
+    creg(0x132, c_get_context);     /* _ContextSwitch */
     creg(0xFA, c_block_on_id);
     creg(0x127, c_signal_id);
     creg(0x17E, c_get_vxd_name);
@@ -3896,9 +3832,7 @@ void vmm_init(struct regs *init)
         st_img[nst_img++] = &img[ndevs];
         u32 k = ndevs++;
         while (k && devs[k - 1]->init_order > d->init_order) {
-            devs[k] = devs[k - 1];
-            dev_file[k] = dev_file[k - 1];
-            dev_dyn[k] = dev_dyn[k - 1];
+            dev_move(k, k - 1);
             k--;
         }
         memcpy(files[i], b.name, 13);
@@ -3926,11 +3860,9 @@ void vmm_init(struct regs *init)
             in_dyn_init = m == 0x1B;
             int ok = m == ~0u || control(devs[i], m, sys, m == 0x1B ? 0 : devs[i]->ref_data, (u32)"", 0);
             in_dyn_init = 0;
-            if (ok) {
-                devs[k] = devs[i];
-                dev_file[k] = dev_file[i];
-                dev_dyn[k++] = dev_dyn[i];
-            } else
+            if (ok)
+                dev_move(k++, i);
+            else
                 kprintf("vmm: %.8s failed %s, not loaded\n", devs[i]->name,
                         m == 0 ? "Sys_Critical_Init" : m == 1 ? "Device_Init" :
                         m == 2 ? "Init_Complete" : "Sys_Dynamic_Device_Init");

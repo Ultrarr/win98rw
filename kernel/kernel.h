@@ -8,6 +8,7 @@
 /* regapi.c: registry hives and the registry for Win32 programs */
 struct regs;
 void registry_boot(void);
+u32 boot_path(char *path, u32 cap);         /* W98RW.SYS's path; the length of its directory part */
 void registry_hives(void);
 void registry_hives_early(void);   /* the settings, before the kernel's drivers */
 const char *registry_setting(const char *name, char *buf, u32 cap);
@@ -460,6 +461,7 @@ int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
 int vm_win_version(struct regs *r);         /* INT 2Fh 1600h, 160Ah as in a Windows 98 DOS box; 1 if it was one */
 int vm_int10(struct regs *r);
+int vm_want_full(struct regs *r);
 int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 int vga_mode_int10(struct regs *r);         /* a mode set that a mini-VDD watches */
 /* VGA ports a mini-VDD took over (VDD_Takeover_VGA_Port) */

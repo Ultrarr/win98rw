@@ -1837,35 +1837,13 @@ static void vm_fork(struct regs *r)
     c->id = id;
     if (!conv_alloc(c, b >> 12, end >> 12)) {
         kprintf("vm: no %u KiB below 16 MiB for a new VM, %u KiB free\n", n * 4, mm_phys_free_frames() * 4);
-        memset(c, 0, sizeof *c);
-        c->id = id;
-        api_fail(r, 5);
-        return;
+        goto fail;
     }
-    if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc())) {
-        if (c->inst) {              /* no memory: the caller gets an error */
-            frame_free_contig(V2P(c->inst), INST_PAGES);
-            for (u32 i = 0; i < 8; i++)
-                frame_free(c->shadow[i]);
-        }
-        conv_free(c);
-        memset(c, 0, sizeof *c);
-        c->id = id;
-        api_fail(r, 5);
-        return;
-    }
+    if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc()))
+        goto fail_pages;
     memcpy(P2V(c->pt), P2V(p->pt), 4096);
-    if (!ems_vm_fork(p, c)) {           /* its own upper memory, EMS fresh */
-        frame_free_contig(V2P(c->inst), INST_PAGES);
-        for (u32 i = 0; i < 8; i++)
-            frame_free(c->shadow[i]);
-        frame_free(c->pt);
-        conv_free(c);
-        memset(c, 0, sizeof *c);
-        c->id = id;
-        api_fail(r, 5);
-        return;
-    }
+    if (!ems_vm_fork(p, c))             /* its own upper memory, EMS fresh */
+        goto fail_pages;
     u32 *pt = P2V(c->pt);
     for (u32 i = 0; i < n; i++) {
         u32 pg = (b >> 12) + i, f = c->priv[pg / 16] + (pg % 16) * 4096;
@@ -1917,6 +1895,21 @@ static void vm_fork(struct regs *r)
     SET16(r->eax, c->id);
     r->eflags &= ~EFL_CF;
     apply_traps();
+    return;
+
+fail_pages:                         /* no memory: the caller gets an error */
+    if (c->inst) {
+        frame_free_contig(V2P(c->inst), INST_PAGES);
+        for (u32 i = 0; i < 8; i++)
+            frame_free(c->shadow[i]);
+    }
+    if (c->pt)
+        frame_free(c->pt);
+    conv_free(c);
+fail:
+    memset(c, 0, sizeof *c);
+    c->id = id;
+    api_fail(r, 5);
 }
 
 static void reap(void)
@@ -2542,6 +2535,23 @@ int vbe_int10(struct regs *r)
     return 1;
 }
 
+/* The running VM waits until the GUI has made it full screen; what it did
+ * runs again then. Returns 1: the trap is dealt with. */
+int vm_want_full(struct regs *r)
+{
+    vm_cur->wants_full = 1;
+    wake_input_waiters();
+    vm_yield(r);
+    return 1;
+}
+
+/* the INT n (or other two-byte instruction) is done */
+static int skip_int(struct regs *r)
+{
+    SET16(r->eip, r->eip + 2);
+    return 1;
+}
+
 /* INT 10h from a VM in a DOS window: a graphics mode needs the real
  * screen. The VM waits (retrying the INT) until the GUI has made it full
  * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
@@ -2554,8 +2564,7 @@ int vm_int10(struct regs *r)
     u8 m = ax & 0x7F;
     if ((ax >> 8) == 0x00 && vvga_mode_ok(m) && vvga_set_mode(v, (u8)ax)) {
         vga_mode_writes(v);
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;                   /* a graphics mode the window can show */
+        return skip_int(r);                   /* a graphics mode the window can show */
     }
     /* a text mode: from a graphics mode back to text, or text again (a
      * setup program's mode 3 at its start). Never through the BIOS: its
@@ -2570,8 +2579,7 @@ int vm_int10(struct regs *r)
             *inst_ptr(v, 0x44C) = 0x08;
         }
         vga_mode_writes(v);
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;
+        return skip_int(r);
     }
     if ((ax >> 8) == 0x05 && !vvga_on(v)) {
         /* the display page of a text mode. The BIOS would also move the
@@ -2590,8 +2598,7 @@ int vm_int10(struct regs *r)
             v->crtc[0x0E] = (u8)(at >> 8);
             v->crtc[0x0F] = (u8)at;
         }
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;
+        return skip_int(r);
     }
     if (vvga_on(v) && ax != 0x4F02 && (ax >> 8) != 0x00 && vvga_int10(r)) {
         if ((ax >> 8) == 0x0B || ax == 0x1000 || ax == 0x1001 || ax == 0x1002 || ax == 0x1003 || ax == 0x1010 ||
@@ -2607,17 +2614,13 @@ int vm_int10(struct regs *r)
         SET16(r->eax, 0x004F);
         if ((r->ebx >> 8 & 0xFF) == 1)
             SET16(r->edx, 0);
-        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
-        return 1;
+        return skip_int(r);
     }
     if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)
         return 0;
     if (!v->wants_full)
         kprintf("vm: VM %u sets a graphics mode in a window, waits for full screen\n", v->id);
-    v->wants_full = 1;
-    wake_input_waiters();
-    vm_yield(r);
-    return 1;
+    return vm_want_full(r);
 }
 
 /* INT 2Fh AH=D9h:

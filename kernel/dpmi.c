@@ -763,8 +763,6 @@ static void enter_pm(struct regs *r)
         H->vif = (r->eflags & EFL_IF) != 0;
     } else {
         ct_reset();                 /* the client is thread 0, and it runs */
-        H->exc_eip = 0;
-        H->open_len = 0;
     }
     if (UPCALLS && !nested) {
         /* the locked stack for interrupts and callbacks from real mode */
