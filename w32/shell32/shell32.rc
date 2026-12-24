@@ -75,6 +75,7 @@ STRINGTABLE
     IDS_MYCOMP, "My Computer"
     IDS_RESTART, "You must restart your computer before the new settings will take effect.\n\nDo you want to restart your computer now?"
     IDS_RESTARTCAP, "System Settings Change"
+    IDS_FLOPPY, "3½ Floppy (%c:)"
 }
 
 LANGUAGE 0x19, 0x01
@@ -96,4 +97,5 @@ STRINGTABLE
     IDS_MYCOMP, "Мой компьютер"
     IDS_RESTART, "Чтобы новые параметры вступили в силу, следует перезагрузить компьютер.\n\nПерезагрузить компьютер сейчас?"
     IDS_RESTARTCAP, "Изменение параметров системы"
+    IDS_FLOPPY, "Диск 3,5 (%c:)"
 }

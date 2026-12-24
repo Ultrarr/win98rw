@@ -356,7 +356,7 @@ void dlg_go_to(HWND dlg, HWND c);        /* the focus, and the default button's 
 void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */
 void WINAPI W98RW_UserScreenRestored(void);
-void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp);
+void display_change(int w, int h, int bpp, int send, int centre);
 void cursors_back(void);              /* res.c: the system's own shapes again */
 void icons_end(DWORD pid);           /* res.c: a process ended */
 HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */

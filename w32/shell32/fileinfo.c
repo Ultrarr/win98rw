@@ -30,6 +30,7 @@ HICON shell_icon(int which, int small)
 }
 
 static HICON file_icon(const char *path, int n, int px, int *count, int wait);
+static int ext_is(const char *path, const char *ext);
 
 /* ------------------------------------------------- system image list */
 
@@ -52,6 +53,52 @@ static HIMAGELIST system_list(int small)
         replace(l, -1, shell_icon(i, small));
     sys_list[small] = l;
     return l;
+}
+
+/* The icon that the disc in a CD drive names in AUTORUN.INF ("icon=FILE" or
+ * "icon=FILE,n"): its number in the system image lists, where it is added
+ * once for each disc; SI_CDROM without one */
+static int disc_icon(char letter, int wait)
+{
+    static struct { DWORD serial; int at; } seen[26];
+    unsigned d = (unsigned)((letter | 0x20) - 'a');
+    char root[4] = { letter, ':', '\\', 0 }, inf[] = "?:\\AUTORUN.INF", v[MAX_PATH], file[MAX_PATH];
+    DWORD serial;
+    if (d >= 26 || !GetVolumeInformationA(root, NULL, 0, &serial, NULL, NULL, NULL, 0))
+        return SI_CDROM;
+    if (seen[d].at && seen[d].serial == serial)
+        return seen[d].at;
+    seen[d].serial = serial;
+    seen[d].at = SI_CDROM;
+    inf[0] = letter;
+    if (!GetPrivateProfileStringA("autorun", "icon", "", v, sizeof v, inf))
+        return SI_CDROM;
+    int n = 0;
+    char *c = (char *)strchr_(v, ',');
+    if (c) {
+        *c++ = 0;
+        int neg = *c == '-';
+        for (c += neg; *c >= '0' && *c <= '9'; c++)
+            n = n * 10 + *c - '0';
+        n = neg ? -n : n;
+    }
+    if (v[0] == '\\')
+        root[2] = 0;
+    snprintf_(file, sizeof file, "%s%s", v[0] && v[1] == ':' ? "" : root, v);
+    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
+    int (WINAPI *add)(HIMAGELIST, int, HICON) = cc ? (void *)GetProcAddress(cc, "ImageList_ReplaceIcon") : NULL;
+    HICON h[2];
+    for (int s = 0; s < 2; s++)
+        h[s] = ext_is(file, "ico") ? LoadImageA(NULL, file, IMAGE_ICON, s ? 16 : 32, s ? 16 : 32, LR_LOADFROMFILE)
+                                        : file_icon(file, n, s ? 16 : 32, NULL, wait);
+    if (add && h[0] && h[1] && system_list(0) && system_list(1)) {
+        seen[d].at = add(system_list(0), -1, h[0]);
+        add(system_list(1), -1, h[1]);
+    }
+    for (int s = 0; s < 2; s++)
+        if (h[s])
+            DestroyIcon(h[s]);
+    return seen[d].at;
 }
 
 /* ------------------------------------------------------- SHGetFileInfo */
@@ -244,7 +291,7 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     if (!(f & SHGFI_USEFILEATTRIBUTES)) {
         if (f & SHGFI_ICON)
             file_ahead(wait, path, 0, path_is_link(path) ? 1024 : 0);
-        DWORD a = GetFileAttributesA(path);
+        DWORD a = path_is_drive(path) ? FILE_ATTRIBUTE_DIRECTORY : GetFileAttributesA(path);
         if (a == INVALID_FILE_ATTRIBUTES) {
             /* "C:\" style roots answer FILE_ATTRIBUTE_DIRECTORY */
             if (path[0] && path[1] == ':' && (!path[2] || (path[2] == '\\' && !path[3])))
@@ -258,6 +305,14 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     }
     int idx = icon_index(path, attr);
     int small = (f & SHGFI_SMALLICON) != 0, own = 0;
+    if (idx == SI_CDROM && !(f & SHGFI_USEFILEATTRIBUTES) && (f & (SHGFI_ICON | SHGFI_SYSICONINDEX)))
+        idx = disc_icon(path[0], wait);
+    if (idx >= SI_N && fi && cb >= sizeof *fi && (f & SHGFI_ICON)) {
+        HICON (WINAPI *get)(HIMAGELIST, int, UINT) =
+            (void *)GetProcAddress(GetModuleHandleA("COMCTL32.DLL"), "ImageList_GetIcon");
+        fi->hIcon = get ? get(system_list(small), idx, ILD_NORMAL) : NULL;
+        own = fi->hIcon != NULL;
+    }
     if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
         !(f & SHGFI_USEFILEATTRIBUTES) && path_is_link(path)) {
         HICON h = link_icon(path, small, wait);
@@ -279,7 +334,7 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
         if (f & (SHGFI_ICON | SHGFI_SYSICONINDEX))
             fi->iIcon = idx;
         if (f & SHGFI_ATTRIBUTES)
-            fi->dwAttributes = (attr & FILE_ATTRIBUTE_DIRECTORY) ? SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR
+            fi->dwAttributes = path_is_drive(path) ? drive_attrs(path) : (attr & FILE_ATTRIBUTE_DIRECTORY) ? SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR
                                                                   : SFGAO_FILESYSTEM | SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANRENAME | SFGAO_CANDELETE |
                                                                     (path_is_link(path) ? SFGAO_LINK : 0);
         if (f & SHGFI_DISPLAYNAME) {
@@ -288,8 +343,8 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
                 if ((*q == '\\' || *q == '/') && q[1])
                     b = q + 1;
             strncpy_(fi->szDisplayName, b, sizeof fi->szDisplayName);
-            if (path[0] && path[1] == ':' && (!path[2] || !path[3]))
-                snprintf_(fi->szDisplayName, sizeof fi->szDisplayName, "(%c:)", path[0] & ~0x20);
+            if (path_is_drive(path))
+                drive_name(path, fi->szDisplayName, sizeof fi->szDisplayName);
         }
         if (f & SHGFI_TYPENAME)
             type_name(path, attr, fi->szTypeName, sizeof fi->szTypeName);

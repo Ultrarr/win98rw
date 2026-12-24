@@ -1383,6 +1383,10 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
                 *serial = c;
             fat32 = (d & 0xFFFF) == 32;
         }
+    } else if (t == DRIVE_REMOVABLE && GetFileAttributesA(root) == INVALID_FILE_ATTRIBUTES) {
+        if (serial)             /* a floppy drive without a disk */
+            *serial = 0;
+        return FALSE;
     }
     if (maxlen)
         *maxlen = longest;

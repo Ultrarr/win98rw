@@ -373,6 +373,8 @@ the desktop's own mode:
   flipped, and after a `SetDisplayMode` the window's background is painted
   before the call returns. `Flip` then answers `DDERR_NOEXCLUSIVEMODE`.
 - `RestoreDisplayMode` in exclusive mode changes nothing there.
+- `SetDisplayMode` puts the pointer in the middle of the screen when it sets a mode, see
+  [the pointer and mode changes](../testing/win32.md#the-pointer-and-mode-changes).
 - The mouse pointer is never in what a program reads with `Lock`, `Blt`,
   `BltFast` or `GetDC` and leaves nothing in what it draws. A pointer
   that software draws is taken off the area for as long as the call, the

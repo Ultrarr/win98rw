@@ -1082,6 +1082,47 @@ static void tabs(void)
     DestroyWindow(child);
 }
 
+/* GetNextDlgGroupItem in dialogs without DS_CONTROL: buttons with
+ * WS_GROUP (B) and without it (b), hidden (h) and disabled (d). From
+ * each one: the next and the previous. A group goes on over the
+ * dialog's end to the next WS_GROUP. */
+static void groups(void)
+{
+    static const struct { const char *dlg, *want; } t[] = {
+        { "B", "1=1/1" }, { "bbb", "1=2/3 2=3/1 3=1/2" }, { "Bbb", "1=2/3 2=3/1 3=1/2" }, { "BbBb", "1=2/2 2=1/1 3=4/4 4=3/3" },
+        { "bbBb", "1=2/4 2=3/1 3=4/2 4=1/3" }, { "bBbBb", "1=4/5 2=3/3 3=2/2 4=5/1 5=1/4" }, { "Bbbbb", "1=2/5 2=3/1 3=4/2 4=5/3 5=1/4" },
+        { "BbhbBb", "1=3/3 2=3/1 3=1/1 4=5/5 5=4/4" }, { "BbdbBb", "1=3/3 2=3/1 3=1/1 4=5/5 5=4/4" }, { "BhbbBb", "1=2/3 2=3/3 3=2/2 4=5/5 5=4/4" },
+        { "BbbBh", "1=2/3 2=3/1 3=1/2 4=4/4" }, { "Bhbh", "1=1/1 2=2/2" },
+    };
+    for (int k = 0; k < (int)(sizeof t / sizeof *t); k++) {
+        HWND c[8];
+        int n = 0;
+        HWND d = CreateWindowExA(0, "STATIC", "", WS_POPUP | WS_VISIBLE, 0, 0, 200, 200, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        for (const char *s = t[k].dlg; *s;) {
+            DWORD style = WS_CHILD | WS_VISIBLE | (*s++ == 'B' ? WS_GROUP : 0);
+            for (; *s == 'd' || *s == 'h'; s++)
+                style = *s == 'd' ? style | WS_DISABLED : style & ~(DWORD)WS_VISIBLE;
+            c[n] = CreateWindowExA(0, "BUTTON", "", style, 0, n * 8, 40, 40, d, NULL, GetModuleHandleA(NULL), NULL);
+            n++;
+        }
+        for (int from = 0; from < n; from++) {
+            char b[40];
+            int to[2];
+            for (int prev = 0; prev < 2; prev++) {
+                HWND g = GetNextDlgGroupItem(d, c[from], prev);
+                to[prev] = '0';
+                for (int i = 0; i < n; i++)
+                    if (g && g == c[i])
+                        to[prev] = '1' + i;
+            }
+            wsprintfA(b, "%d=%c/%c", from + 1, to[0], to[1]);
+            put(b);
+        }
+        DestroyWindow(d);
+        is(293, t[k].dlg, t[k].want);
+    }
+}
+
 void test_dialogs(void)
 {
     WNDCLASSA c = { 0 };
@@ -1139,6 +1180,7 @@ void test_dialogs(void)
               "result=C quit=6 own=0 vis=1 focus=none");
     defaults();
     tabs();
+    groups();
     DestroyWindow(owner);
     if (!bad)
         boxes();

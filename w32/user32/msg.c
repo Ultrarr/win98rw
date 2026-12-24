@@ -1833,14 +1833,20 @@ EXPORT BOOL WINAPI W98RW_MouseRaw(LONG *sum, DWORD *buttons)
     return TRUE;
 }
 
+/* Into ClipCursor's rectangle, or the screen without one: the right and
+ * bottom edges win when it is empty, as on Windows 98 SE */
+static void pointer_keep_in(int *x, int *y)
+{
+    RECT r = { 0, 0, scr_w, scr_h };
+    if (clip_on)
+        r = clip_cur;
+    *x = imin(imax(*x, r.left), r.right - 1);
+    *y = imin(imax(*y, r.top), r.bottom - 1);
+}
+
 static void mouse_moved(int x, int y, int b)
 {
-    if (clip_on) {
-        x = imax(clip_cur.left, imin(x, clip_cur.right - 1));
-        y = imax(clip_cur.top, imin(y, clip_cur.bottom - 1));
-    }
-    x = imax(0, imin(x, scr_w - 1));
-    y = imax(0, imin(y, scr_h - 1));
+    pointer_keep_in(&x, &y);
     if (x != mouse_x || y != mouse_y) {
         mouse_x = x; mouse_y = y;
         mouse_event_at(x, y, -1, b);
@@ -2021,6 +2027,7 @@ EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y =
 EXPORT BOOL WINAPI SetCursorPos(int x, int y)
 {
     mouse_init();
+    pointer_keep_in(&x, &y);
     int moved = x != mouse_x || y != mouse_y;
     mouse_x = x; mouse_y = y;
     if (moved && desktop)
@@ -2071,7 +2078,7 @@ EXPORT BOOL WINAPI ClipCursor(const RECT *r)
 {
     clip_on = r != NULL;
     if (r) clip_cur = *r;
-    return TRUE;
+    return SetCursorPos(mouse_x, mouse_y);  /* into the rectangle at once */
 }
 EXPORT BOOL WINAPI GetClipCursor(RECT *r)
 {
@@ -2088,6 +2095,7 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
     if (f & MOUSEEVENTF_MOVE) {
         if (f & MOUSEEVENTF_ABSOLUTE) { mouse_x = (int)(dx * (DWORD)scr_w / 65536); mouse_y = (int)(dy * (DWORD)scr_h / 65536); }
         else mouse_relative(&mouse_x, &mouse_y, (int)dx, (int)dy);
+        pointer_keep_in(&mouse_x, &mouse_y);
         mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
     }
     if (f & MOUSEEVENTF_LEFTDOWN) { mouse_btn |= 1; mouse_event_at(mouse_x, mouse_y, 0, mouse_btn); }
@@ -2907,13 +2915,15 @@ PROCESS_END void msg_end(DWORD pid, DWORD tid)
  * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
  * top-level windows, as Windows does on a mode change */
 int scr_bpp;
-static void display_change(int w, int h, int bpp, int send);
-EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp) { display_change(w, h, bpp, 1); }
+EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp) { display_change(w, h, bpp, 1, w > 0); }
 /* the same with every window's WM_DISPLAYCHANGE posted: for DDRAW giving
  * the screen back while its process ends (DLL_PROCESS_DETACH), when the
  * program's window procedures may be gone with their DLLs */
-EXPORT void WINAPI W98RW_UserDisplayChangePosted(int w, int h, int bpp) { display_change(w, h, bpp, 0); }
-static void display_change(int w, int h, int bpp, int send)
+EXPORT void WINAPI W98RW_UserDisplayChangePosted(int w, int h, int bpp) { display_change(w, h, bpp, 0, 0); }
+/* centre: a program's own mode (SetDisplayMode, CDS_FULLSCREEN) puts the
+ * pointer in the middle, be it only another depth; the desktop's mode
+ * leaves it where it is. Either ends ClipCursor's rectangle. */
+void display_change(int w, int h, int bpp, int send, int centre)
 {
     wnd_init();
     if (!scr_bpp) {
@@ -2933,8 +2943,13 @@ static void display_change(int w, int h, int bpp, int send)
     saves_drop();
     rc_set(&desktop->wr, 0, 0, w, h);
     desktop->cr = desktop->wr;
-    if (mouse_x >= w) mouse_x = w - 1;
-    if (mouse_y >= h) mouse_y = h - 1;
+    clip_on = 0;
+    if (centre) {
+        mouse_x = w / 2;
+        mouse_y = h / 2;
+        pointer_recheck();
+    }
+    pointer_keep_in(&mouse_x, &mouse_y);
     mouse_restore();
     /* The calling thread's own windows get it sent, before the mode change
      * returns, as from Windows 98's ChangeDisplaySettings: DirectDraw

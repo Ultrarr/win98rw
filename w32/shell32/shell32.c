@@ -463,6 +463,42 @@ void mycomp_name(char *out, unsigned n)
         strncpy_(out, "My Computer", n);
 }
 
+/* "C:" or "C:\\" */
+int path_is_drive(const char *p) { return p[0] && p[1] == ':' && (!p[2] || (p[2] == '\\' && !p[3])); }
+
+/* A drive as Windows 98 shows it: "Diablo (D:)", the label with one capital
+ * when it has no small letters; " (C:)" without a label. A floppy drive has
+ * its own name, so nobody waits for its motor. */
+void drive_name(const char *p, char *out, unsigned n)
+{
+    char root[4] = { (char)(p[0] & ~0x20), ':', '\\', 0 }, label[64], low[64];
+    label[0] = 0;
+    if (root[0] <= 'B') {
+        if (!LoadStringA(shell_inst, IDS_FLOPPY, label, sizeof label))
+            strncpy_(label, "Floppy (%c:)", sizeof label);
+        snprintf_(out, n, label, root[0]);
+        return;
+    }
+    UINT mode = SetErrorMode(SEM_FAILCRITICALERRORS);
+    if (!GetVolumeInformationA(root, label, sizeof label, NULL, NULL, NULL, NULL, 0))
+        label[0] = 0;
+    SetErrorMode(mode);
+    strncpy_(low, label, sizeof low);
+    CharUpperA(low);
+    if (!strcmp_(low, label) && label[0])
+        CharLowerA(label + 1);
+    snprintf_(out, n, "%s (%c:)", label, root[0]);
+}
+
+/* the same with and without a disk in the drive, which is not asked */
+DWORD drive_attrs(const char *p)
+{
+    char root[4] = { p[0], ':', '\\', 0 };
+    UINT t = GetDriveTypeA(root);
+    return SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSTEM | SFGAO_FILESYSANCESTOR | SFGAO_DROPTARGET |
+           SFGAO_HASPROPSHEET | SFGAO_CANLINK | (t == DRIVE_REMOVABLE || t == DRIVE_CDROM ? SFGAO_REMOVABLE : 0);
+}
+
 static UINT pidl_size(LPCITEMIDLIST l)
 {
     if (!l)

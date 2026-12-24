@@ -346,7 +346,7 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
         pending.bpp = 0;
     else if (!pending.bpp && (w != old.w || h != old.h || bpp != old.bpp))
         pending = old;
-    W98RW_UserDisplayChange(w, h, bpp);
+    display_change(w, h, bpp, 1, !reset && (flags & CDS_FULLSCREEN));
     mouse_restore();
     RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     return r;

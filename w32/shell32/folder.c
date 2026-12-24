@@ -338,7 +338,8 @@ static HRESULT STDMETHODCALLTYPE f_compare(IShellFolder *t, LPARAM lp, LPCITEMID
     char pa[MAX_PATH], pb[MAX_PATH];
     if (!pidl_path(a, base_of(F(t)), pa) || !pidl_path(b, base_of(F(t)), pb))
         return E_INVALIDARG;
-    int da = !pa[0] || is_dir_(pa), db = !pb[0] || is_dir_(pb), c;
+    int c, da = !pa[0] || path_is_drive(pa) || is_dir_(pa),    /* a drive also without a disk */
+        db = !pb[0] || path_is_drive(pb) || is_dir_(pb);
     if (da != db)
         c = da ? -1 : 1;
     else {
@@ -362,7 +363,9 @@ static HRESULT STDMETHODCALLTYPE f_attrs(IShellFolder *t, UINT n, LPCITEMIDLIST 
     for (UINT i = 0; i < n; i++) {
         char p[MAX_PATH];
         DWORD g = 0;
-        if (rel_path(F(t), l[i], p)) {
+        if (rel_path(F(t), l[i], p) && path_is_drive(p))
+            g = drive_attrs(p);
+        else if (rel_path(F(t), l[i], p)) {
             DWORD fa = GetFileAttributesA(p);
             if (fa != INVALID_FILE_ATTRIBUTES) {
                 g = SFGAO_FILESYSTEM | SFGAO_CANCOPY;
@@ -374,11 +377,6 @@ static HRESULT STDMETHODCALLTYPE f_attrs(IShellFolder *t, UINT n, LPCITEMIDLIST 
                     g |= SFGAO_READONLY;
                 if (fa & FILE_ATTRIBUTE_HIDDEN)
                     g |= SFGAO_GHOSTED;
-                if (p[0] && p[1] == ':' && p[2] == '\\' && !p[3]) {
-                    g |= SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
-                    if (GetDriveTypeA(p) == DRIVE_REMOVABLE || GetDriveTypeA(p) == DRIVE_CDROM)
-                        g |= SFGAO_REMOVABLE;
-                }
             }
         } else if (is_mycomp(F(t), l[i]))
             g = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
@@ -395,7 +393,7 @@ static HRESULT STDMETHODCALLTYPE f_ui(IShellFolder *t, HWND h, UINT n, LPCITEMID
 }
 
 /* the name as a STRRET in ANSI: the whole path to parse, the bare name to
- * show (a drive as "C:") */
+ * show (a drive with its label) */
 static HRESULT STDMETHODCALLTYPE f_name(IShellFolder *t, LPCITEMIDLIST l, DWORD flags, LPSTRRET out)
 {
     char p[MAX_PATH];
@@ -413,8 +411,9 @@ static HRESULT STDMETHODCALLTYPE f_name(IShellFolder *t, LPCITEMIDLIST l, DWORD 
         else
             strncpy_(p, "Desktop", sizeof p);
     } else if (!(flags & SHGDN_FORPARSING)) {
-        if (p[0] && p[1] == ':' && p[2] == '\\' && !p[3]) {
-            p[2] = 0;
+        if (path_is_drive(p)) {
+            char d = p[0];
+            drive_name(&d, p, sizeof p);
         } else {
             const char *s = p, *n = p;
             for (; *s; s++)

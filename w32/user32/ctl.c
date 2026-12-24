@@ -910,41 +910,33 @@ EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
     return n ? NULL : dlg;
 }
 
-/* A group ends before the next WS_GROUP. Past the dialog's last control the
- * search goes on with its first: only a control with WS_GROUP sends it
- * back to the start of the group. */
+/* The controls are a ring: a group goes from a control with WS_GROUP to the
+ * one before the next such control, over the end of the dialog too. The
+ * first controls without WS_GROUP belong to the last group. */
 EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
 {
     struct wnd *d = W(dlg), *c = ctl == dlg ? NULL : W(ctl), *list[256];
     if (!d || (c ? !IsChild(dlg, ctl) : prev))
         return NULL;
-    int n = tab_list(c ? key_root(d, c) : d, list, 0), at = -1;
+    int n = tab_list(c ? key_root(d, c) : d, list, 0), at = c ? -1 : n - 1;
     for (int i = 0; i < n; i++)
         if (list[i] == c)
             at = i;
-    if (c && at < 0)
+    if (at < 0)
         return ctl;
-    int first = imax(at, 0);
-    while (first > 0 && !(list[first]->style & WS_GROUP))
-        first--;
-    int i = at, back = 0;
-    for (int k = 0; k < 2 * n; k++) {
-        if (!prev) {
-            i = (i + 1) % n;
-            if (c && (list[i]->style & WS_GROUP) && i != at) {
-                if (back++)
-                    break;
-                i = first;
-            }
-        } else if (list[i]->style & WS_GROUP) {
-            while (i + 1 < n && !(list[i + 1]->style & WS_GROUP))
-                i++;
-        } else
-            i = i ? i - 1 : n - 1;
-        if (i == at)
-            break;
-        if (ISVIS(list[i]) && !(list[i]->style & WS_DISABLED))
-            return list[i]->h;
+    int first = at, len = 1;
+    if (c)
+        for (int k = 0; k < n && !(list[first]->style & WS_GROUP); k++)
+            first = (first + n - 1) % n;
+    else
+        first = 0;
+    while (len < n && (!c || !(list[(first + len) % n]->style & WS_GROUP)))
+        len++;
+    int in = (at - first + n) % n;              /* its place in the group */
+    for (int k = 1; k < len + !c; k++) {
+        struct wnd *w = list[(first + ((prev ? in - k : in + k) + len) % len) % n];
+        if (ISVIS(w) && !(w->style & WS_DISABLED))
+            return w->h;
     }
     return ctl;
 }

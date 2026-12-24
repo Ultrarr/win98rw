@@ -106,6 +106,7 @@ void test_dde(void);
 
 /* pointers.c */
 void test_cursors(void);
+void test_mode_pointer(void);
 void test_dragdrop(HWND w);
 
 /* drawing.c */
