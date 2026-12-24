@@ -1654,6 +1654,36 @@ To see that a change of drawing keeps the pixels, build DRAWSUM ([drawsum.c](../
 `ICOUNT= PROBE=DRAWSUM scripts/wndgap.sh` once with the old and once with the new GDI32.DLL in the image. It makes random calls (curves,
 polygons, arcs, lines, regions, paths) at six colour depths and prints a sum of the pixels, regions and answers for each block. Every line must be equal.
 
+### Keys that a program presses
+
+GUITEST check 298 ([typing.c](../../tests/guitest/typing.c)) presses keys with `keybd_event` and `SendInput` and posts key
+messages: every virtual key alone, with Shift, Ctrl, Alt and their combinations, with its place (scan code), without
+one and with a wrong one, Caps Lock and Num Lock, held keys, and characters typed as numbers with Alt. It records
+the messages, the characters, what `TranslateMessage` returned and the key states, and the whole tables of `MapVirtualKey`,
+`VkKeyScan` and `ToAscii`, in the US and in the Russian layout: 5870 records in 32 groups. 30 groups are the same on
+Windows 98 SE. The two with OEM numbers are printed only: the characters depend on the code page, 437 on the SE used.
+`make build/TYPETEST.EXE` builds it alone; it is used like CCTEST. SE needs `KBDRU.KBD` in `WINDOWS\SYSTEM` for the Russian part.
+
+What SE does ([keys.c](../../w32/user32/keys.c) and [kbd.c](../../w32/user32/kbd.c) follow it):
+
+- `TranslateMessage` makes the character from the virtual key and the key states of the messages read so far. The place
+  in lParam does not count. Before, ours knew characters only by the place of keys that were really pressed, so a key
+  from a program that named its place typed nothing.
+- It returns TRUE for every key message, also for a key without a character and for one that goes up. A message with bit 31 of
+  lParam set gives no character.
+- `keybd_event` and `SendInput` pass on the key and the place as they get them. A place without a key gives virtual key 0:
+  `KEYEVENTF_SCANCODE` and `KEYEVENTF_UNICODE` are Windows 2000's. Bit 24 of lParam follows `KEYEVENTF_EXTENDEDKEY`, bit 30
+  says whether the key was down.
+- Caps Lock, Num Lock and Scroll Lock turn when a program presses them, and `SetKeyboardState` sets them.
+- The low bit of `GetKeyState` turns with every press of any key. `VK_LSHIFT` and the other five sides are keys of their own that nothing
+  sets; ours also answer for the real keys.
+- Alt held and a number on the keypad types that character of the OEM code page when Alt goes up, of the ANSI one with a zero in front,
+  modulo 256. The places count, not the keys. Another key starts the number again.
+- In the Russian layout the right Alt key is Ctrl and Alt, and types `@ $ ^ & [ ] { } < > ~ ' "` and others.
+
+Real keys go the same way. 38 of them, pressed in QEMU in both layouts, gave the same messages on SE and here.
+Not copied: SE makes ¶ (B6h) of OEM character 14h, ours leaves the control character.
+
 ### Lines of an EDIT control
 
 GUITEST check 249 ([edits.c](../../tests/guitest/edits.c)) gives a multi-line EDIT
