@@ -25,7 +25,8 @@ Done:
   Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker (#43, #53, #55, #60,
   #98, #101, #103, #114), or on a card's own WDM or 16-bit Windows 98
   driver (stage 6).
-- What programs of the period import on top: COMCTL32, COMDLG32, SHELL32,
+- What programs of the period import on top: COMCTL32, COMDLG32 (file dialogs
+  with [hooks and templates](../cleanroom/file-dialogs.md), #722), SHELL32,
   OLE32, OLEAUT32, VERSION, CFGMGR32, SETUPAPI, WSOCK32 (no network),
   WINSPOOL (no printers) (#65, #77, #125), and the WebBrowser control
   as a stub with an empty page (SHDOCVW, #136, for Winamp's Minibrowser).

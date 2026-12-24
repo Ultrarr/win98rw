@@ -16,6 +16,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include "apptest/filedlg.h"
 #include <objbase.h>
 #include <winsock.h>
 #include <winspool.h>
@@ -1364,6 +1365,9 @@ int main(int argc, char **argv)
     sheets();
     pump();
     others();
+    const struct file_dialog_failure *f = file_dialogs();
+    if (f)
+        fail(f->check, f->name, f->got);
     DestroyWindow(mainw);
     const char *ok = "APPTEST: PASS\r\n";
     fputs(ok, stdout);
