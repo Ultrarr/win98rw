@@ -1346,6 +1346,8 @@ int main(int argc, char **argv)
     pump();
     others();
     const struct file_dialog_failure *f = file_dialogs();
+    if (!f)
+        f = color_font_dialogs();
     if (f)
         fail(f->check, f->name, f->got);
     DestroyWindow(mainw);

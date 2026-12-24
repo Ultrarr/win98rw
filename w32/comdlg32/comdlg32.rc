@@ -52,44 +52,65 @@ FONT 8, "MS Sans Serif"
 BEGIN
 END
 
-IDD_COLOR DIALOG 0, 0, 228, 186
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+IDD_COLOR DIALOG 2, 0, 298, 184
+STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Color"
 FONT 8, "MS Sans Serif"
 BEGIN
-    LTEXT "&Basic colors:", -1, 7, 5, 120, 9
-    CONTROL "", IDC_CC_GRID, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 15, 140, 84
-    LTEXT "&Custom colors:", -1, 7, 103, 120, 9
-    CONTROL "", IDC_CC_CUSTOM, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 113, 140, 28
-    CONTROL "", IDC_CC_SAMPLE, "Static", SS_OWNERDRAW, 156, 15, 65, 40
-    LTEXT "&Red:", -1, 156, 63, 26, 9
-    EDITTEXT IDC_CC_R, 186, 61, 35, 12, ES_NUMBER
-    LTEXT "&Green:", -1, 156, 79, 26, 9
-    EDITTEXT IDC_CC_G, 186, 77, 35, 12, ES_NUMBER
-    LTEXT "Bl&ue:", -1, 156, 95, 26, 9
-    EDITTEXT IDC_CC_B, 186, 93, 35, 12, ES_NUMBER
-    PUSHBUTTON "&Add to Custom Colors", IDC_CC_ADD, 7, 146, 140, 14
-    DEFPUSHBUTTON "OK", IDOK, 7, 166, 50, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 62, 166, 50, 14
+    LTEXT "&Basic colors:", -1, 4, 4, 140, 9
+    CONTROL "", COLOR_BOX1, "Static", SS_SIMPLE | WS_GROUP | WS_TABSTOP, 4, 14, 140, 86
+    LTEXT "&Custom colors:", -1, 4, 106, 140, 9
+    CONTROL "", COLOR_CUSTOM1, "Static", SS_SIMPLE | WS_GROUP | WS_TABSTOP, 4, 116, 140, 28
+    PUSHBUTTON "&Define Custom Colors >>", COLOR_MIX, 4, 150, 140, 14, WS_GROUP
+    DEFPUSHBUTTON "OK", IDOK, 4, 166, 44, 14, WS_GROUP
+    PUSHBUTTON "Cancel", IDCANCEL, 52, 166, 44, 14, WS_GROUP
+    PUSHBUTTON "&Help", pshHelp, 100, 166, 44, 14, WS_GROUP
+    CONTROL "", COLOR_RAINBOW, "Static", SS_SIMPLE | SS_SUNKEN, 152, 4, 118, 116
+    CONTROL "", COLOR_LUMSCROLL, "Static", SS_SIMPLE | SS_SUNKEN, 280, 4, 8, 116
+    CONTROL "", COLOR_CURRENT, "Static", SS_SIMPLE | SS_SUNKEN, 152, 124, 40, 26
+    PUSHBUTTON "&o", COLOR_SOLID, 300, 200, 4, 14, WS_GROUP | NOT WS_TABSTOP
+    RTEXT "Color", COLOR_SOLID_LEFT, 152, 151, 20, 9
+    LTEXT "|S&olid", COLOR_SOLID_RIGHT, 172, 151, 24, 9
+    RTEXT "Hu&e:", COLOR_HUEACCEL, 194, 126, 20, 9
+    EDITTEXT COLOR_HUE, 216, 124, 18, 12, WS_GROUP
+    RTEXT "&Sat:", COLOR_SATACCEL, 194, 140, 20, 9
+    EDITTEXT COLOR_SAT, 216, 138, 18, 12, WS_GROUP
+    RTEXT "&Lum:", COLOR_LUMACCEL, 194, 154, 20, 9
+    EDITTEXT COLOR_LUM, 216, 152, 18, 12, WS_GROUP
+    RTEXT "&Red:", COLOR_REDACCEL, 236, 126, 31, 9
+    EDITTEXT COLOR_RED, 269, 124, 18, 12, WS_GROUP
+    RTEXT "&Green:", COLOR_GREENACCEL, 236, 140, 31, 9
+    EDITTEXT COLOR_GREEN, 269, 138, 18, 12, WS_GROUP
+    RTEXT "Bl&ue:", COLOR_BLUEACCEL, 236, 154, 31, 9
+    EDITTEXT COLOR_BLUE, 269, 152, 18, 12, WS_GROUP
+    PUSHBUTTON "&Add to Custom Colors", COLOR_ADD, 152, 166, 142, 14, WS_GROUP
 END
 
-IDD_FONT DIALOG 0, 0, 236, 150
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+IDD_FONT DIALOG 13, 43, 263, 196
+STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Font"
 FONT 8, "MS Sans Serif"
 BEGIN
-    LTEXT "&Font:", -1, 7, 6, 90, 9
-    COMBOBOX IDC_CF_FACE, 7, 16, 100, 90, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "F&ont style:", -1, 113, 6, 60, 9
-    COMBOBOX IDC_CF_STYLE, 113, 16, 64, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "&Size:", -1, 183, 6, 40, 9
-    COMBOBOX IDC_CF_SIZE, 183, 16, 46, 90, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "&Underline", IDC_CF_UNDER, 7, 40, 70, 10
-    AUTOCHECKBOX "Stri&keout", IDC_CF_STRIKE, 7, 54, 70, 10
-    LTEXT "Sample:", -1, 86, 40, 60, 9
-    CONTROL "", IDC_CF_SAMPLE, "Static", SS_OWNERDRAW, 86, 50, 143, 50
-    DEFPUSHBUTTON "OK", IDOK, 124, 128, 50, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 179, 128, 50, 14
+    LTEXT "&Font:", stc1, 7, 7, 40, 9
+    COMBOBOX cmb1, 7, 16, 98, 76, CBS_SIMPLE | CBS_AUTOHSCROLL | CBS_DISABLENOSCROLL | CBS_SORT | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Font st&yle:", stc2, 110, 7, 62, 9
+    COMBOBOX cmb2, 110, 16, 62, 76, CBS_SIMPLE | CBS_DISABLENOSCROLL | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Size:", stc3, 177, 7, 30, 9
+    COMBOBOX cmb3, 177, 16, 27, 76, CBS_SIMPLE | CBS_DISABLENOSCROLL | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "OK", IDOK, 210, 16, 45, 14, WS_GROUP
+    PUSHBUTTON "Cancel", IDCANCEL, 210, 32, 45, 14, WS_GROUP
+    PUSHBUTTON "&Apply", psh3, 210, 48, 45, 14, WS_GROUP
+    PUSHBUTTON "&Help", pshHelp, 210, 64, 45, 14, WS_GROUP
+    GROUPBOX "Effects", grp1, 7, 97, 98, 72, WS_GROUP
+    AUTOCHECKBOX "Stri&keout", chx1, 13, 110, 80, 10, WS_TABSTOP
+    AUTOCHECKBOX "&Underline", chx2, 13, 123, 80, 10
+    LTEXT "&Color:", stc4, 13, 136, 60, 9
+    COMBOBOX cmb4, 13, 146, 82, 100, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_AUTOHSCROLL | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Sample", grp2, 110, 97, 94, 43, WS_GROUP
+    CTEXT "", stc5, 118, 111, 77, 23, SS_NOPREFIX | NOT WS_VISIBLE
+    LTEXT "", stc6, 7, 176, 196, 20, SS_NOPREFIX | NOT WS_GROUP
+    LTEXT "Sc&ript:", stc7, 110, 147, 60, 9
+    COMBOBOX cmb5, 110, 157, 94, 60, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_AUTOHSCROLL | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
 END
 
 STRINGTABLE
@@ -101,6 +122,35 @@ BEGIN
     IDS_BADNAME, "%s\nThe path does not exist."
     IDS_NODRIVE, "Drive %s is not ready."
     IDS_ALLFILES, "All files (*.*)"
+    IDS_STYLES + 0, "Regular"
+    IDS_STYLES + 1, "Italic"
+    IDS_STYLES + 2, "Bold"
+    IDS_STYLES + 3, "Bold Italic"
+    IDS_COLORS + 0, "Black"
+    IDS_COLORS + 1, "Maroon"
+    IDS_COLORS + 2, "Green"
+    IDS_COLORS + 3, "Olive"
+    IDS_COLORS + 4, "Navy"
+    IDS_COLORS + 5, "Purple"
+    IDS_COLORS + 6, "Teal"
+    IDS_COLORS + 7, "Gray"
+    IDS_COLORS + 8, "Silver"
+    IDS_COLORS + 9, "Red"
+    IDS_COLORS + 10, "Lime"
+    IDS_COLORS + 11, "Yellow"
+    IDS_COLORS + 12, "Blue"
+    IDS_COLORS + 13, "Fuchsia"
+    IDS_COLORS + 14, "Aqua"
+    IDS_COLORS + 15, "White"
+    IDS_NOSCRIPT, "(none)"
+    IDS_BADSIZE, "The size must be a number."
+    IDS_SIZERANGE, "The size must be from %d to %d points."
+    IDS_NOFACE, "No font has that name.\nPlease choose one from the list."
+    IDS_NOSTYLE, "This font does not have that style.\nPlease choose one from the list."
+    IDS_NOFONTS, "No fonts are installed.\nThe Fonts folder of the Control Panel installs them."
+    IDS_FONTS, "Fonts"
+    IDS_TRUETYPE, "A TrueType font: the screen and the printer use the same one."
+    IDS_SCREENFONT, "A screen font: the printer will use the one nearest to it."
 END
 
 LANGUAGE 0x19, 0x01
@@ -144,44 +194,65 @@ BEGIN
     AUTOCHECKBOX "&Чтение", chx1, 212, 68, 54, 12
 END
 
-IDD_COLOR DIALOG 0, 0, 228, 186
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+IDD_COLOR DIALOG 2, 0, 298, 184
+STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Цвет"
 FONT 8, "MS Sans Serif"
 BEGIN
-    LTEXT "&Основные цвета:", -1, 7, 5, 120, 9
-    CONTROL "", IDC_CC_GRID, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 15, 140, 84
-    LTEXT "&Дополнительные цвета:", -1, 7, 103, 120, 9
-    CONTROL "", IDC_CC_CUSTOM, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 113, 140, 28
-    CONTROL "", IDC_CC_SAMPLE, "Static", SS_OWNERDRAW, 156, 15, 65, 40
-    LTEXT "&Красный:", -1, 156, 63, 30, 9
-    EDITTEXT IDC_CC_R, 188, 61, 33, 12, ES_NUMBER
-    LTEXT "&Зелёный:", -1, 156, 79, 30, 9
-    EDITTEXT IDC_CC_G, 188, 77, 33, 12, ES_NUMBER
-    LTEXT "&Синий:", -1, 156, 95, 30, 9
-    EDITTEXT IDC_CC_B, 188, 93, 33, 12, ES_NUMBER
-    PUSHBUTTON "Добавить в &набор", IDC_CC_ADD, 7, 146, 140, 14
-    DEFPUSHBUTTON "ОК", IDOK, 7, 166, 50, 14
-    PUSHBUTTON "Отмена", IDCANCEL, 62, 166, 50, 14
+    LTEXT "&Основные цвета:", -1, 4, 4, 140, 9
+    CONTROL "", COLOR_BOX1, "Static", SS_SIMPLE | WS_GROUP | WS_TABSTOP, 4, 14, 140, 86
+    LTEXT "&Дополнительные цвета:", -1, 4, 106, 140, 9
+    CONTROL "", COLOR_CUSTOM1, "Static", SS_SIMPLE | WS_GROUP | WS_TABSTOP, 4, 116, 140, 28
+    PUSHBUTTON "Оп&ределить цвет >>", COLOR_MIX, 4, 150, 140, 14, WS_GROUP
+    DEFPUSHBUTTON "ОК", IDOK, 4, 166, 44, 14, WS_GROUP
+    PUSHBUTTON "Отмена", IDCANCEL, 52, 166, 44, 14, WS_GROUP
+    PUSHBUTTON "&Справка", pshHelp, 100, 166, 44, 14, WS_GROUP
+    CONTROL "", COLOR_RAINBOW, "Static", SS_SIMPLE | SS_SUNKEN, 152, 4, 118, 116
+    CONTROL "", COLOR_LUMSCROLL, "Static", SS_SIMPLE | SS_SUNKEN, 280, 4, 8, 116
+    CONTROL "", COLOR_CURRENT, "Static", SS_SIMPLE | SS_SUNKEN, 152, 124, 40, 26
+    PUSHBUTTON "&o", COLOR_SOLID, 300, 200, 4, 14, WS_GROUP | NOT WS_TABSTOP
+    RTEXT "Цвет", COLOR_SOLID_LEFT, 152, 151, 20, 9
+    LTEXT "|Сп&л.", COLOR_SOLID_RIGHT, 172, 151, 24, 9
+    RTEXT "О&тт.:", COLOR_HUEACCEL, 194, 126, 20, 9
+    EDITTEXT COLOR_HUE, 216, 124, 18, 12, WS_GROUP
+    RTEXT "Ко&нт.:", COLOR_SATACCEL, 194, 140, 20, 9
+    EDITTEXT COLOR_SAT, 216, 138, 18, 12, WS_GROUP
+    RTEXT "&Ярк.:", COLOR_LUMACCEL, 194, 154, 20, 9
+    EDITTEXT COLOR_LUM, 216, 152, 18, 12, WS_GROUP
+    RTEXT "&Красный:", COLOR_REDACCEL, 236, 126, 31, 9
+    EDITTEXT COLOR_RED, 269, 124, 18, 12, WS_GROUP
+    RTEXT "&Зелёный:", COLOR_GREENACCEL, 236, 140, 31, 9
+    EDITTEXT COLOR_GREEN, 269, 138, 18, 12, WS_GROUP
+    RTEXT "С&иний:", COLOR_BLUEACCEL, 236, 154, 31, 9
+    EDITTEXT COLOR_BLUE, 269, 152, 18, 12, WS_GROUP
+    PUSHBUTTON "Добавить в &набор", COLOR_ADD, 152, 166, 142, 14, WS_GROUP
 END
 
-IDD_FONT DIALOG 0, 0, 236, 150
-STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+IDD_FONT DIALOG 13, 43, 263, 196
+STYLE DS_MODALFRAME | DS_3DLOOK | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Шрифт"
 FONT 8, "MS Sans Serif"
 BEGIN
-    LTEXT "&Шрифт:", -1, 7, 6, 90, 9
-    COMBOBOX IDC_CF_FACE, 7, 16, 100, 90, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "&Начертание:", -1, 113, 6, 60, 9
-    COMBOBOX IDC_CF_STYLE, 113, 16, 64, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "&Размер:", -1, 183, 6, 40, 9
-    COMBOBOX IDC_CF_SIZE, 183, 16, 46, 90, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "&Подчёркнутый", IDC_CF_UNDER, 7, 40, 75, 10
-    AUTOCHECKBOX "&Зачёркнутый", IDC_CF_STRIKE, 7, 54, 75, 10
-    LTEXT "Образец:", -1, 86, 40, 60, 9
-    CONTROL "", IDC_CF_SAMPLE, "Static", SS_OWNERDRAW, 86, 50, 143, 50
-    DEFPUSHBUTTON "ОК", IDOK, 124, 128, 50, 14
-    PUSHBUTTON "Отмена", IDCANCEL, 179, 128, 50, 14
+    LTEXT "&Шрифт:", stc1, 7, 7, 40, 9
+    COMBOBOX cmb1, 7, 16, 90, 76, CBS_SIMPLE | CBS_AUTOHSCROLL | CBS_DISABLENOSCROLL | CBS_SORT | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Начертание:", stc2, 102, 7, 62, 9
+    COMBOBOX cmb2, 102, 16, 76, 76, CBS_SIMPLE | CBS_DISABLENOSCROLL | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Размер:", stc3, 183, 7, 30, 9
+    COMBOBOX cmb3, 183, 16, 27, 76, CBS_SIMPLE | CBS_DISABLENOSCROLL | CBS_HASSTRINGS | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "ОК", IDOK, 214, 16, 45, 14, WS_GROUP
+    PUSHBUTTON "Отмена", IDCANCEL, 214, 32, 45, 14, WS_GROUP
+    PUSHBUTTON "При&менить", psh3, 214, 48, 45, 14, WS_GROUP
+    PUSHBUTTON "&Справка", pshHelp, 214, 64, 45, 14, WS_GROUP
+    GROUPBOX "Атрибуты", grp1, 7, 97, 92, 72, WS_GROUP
+    AUTOCHECKBOX "&Зачёркнутый", chx1, 13, 110, 80, 10, WS_TABSTOP
+    AUTOCHECKBOX "&Подчёркнутый", chx2, 13, 123, 80, 10
+    LTEXT "&Цвет:", stc4, 13, 136, 60, 9
+    COMBOBOX cmb4, 13, 146, 82, 100, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_AUTOHSCROLL | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Образец", grp2, 104, 97, 106, 43, WS_GROUP
+    CTEXT "", stc5, 112, 111, 89, 23, SS_NOPREFIX | NOT WS_VISIBLE
+    LTEXT "", stc6, 7, 176, 196, 20, SS_NOPREFIX | NOT WS_GROUP
+    LTEXT "На&бор символов:", stc7, 104, 147, 60, 9
+    COMBOBOX cmb5, 104, 157, 106, 60, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_AUTOHSCROLL | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
 END
 
 STRINGTABLE
@@ -193,4 +264,33 @@ BEGIN
     IDS_BADNAME, "%s\nПуть не существует."
     IDS_NODRIVE, "Диск %s не готов."
     IDS_ALLFILES, "Все файлы (*.*)"
+    IDS_STYLES + 0, "Обычный"
+    IDS_STYLES + 1, "Курсив"
+    IDS_STYLES + 2, "Полужирный"
+    IDS_STYLES + 3, "Полужирный курсив"
+    IDS_COLORS + 0, "Чёрный"
+    IDS_COLORS + 1, "Тёмно-красный"
+    IDS_COLORS + 2, "Зелёный"
+    IDS_COLORS + 3, "Оливковый"
+    IDS_COLORS + 4, "Тёмно-синий"
+    IDS_COLORS + 5, "Фиолетовый"
+    IDS_COLORS + 6, "Сине-зелёный"
+    IDS_COLORS + 7, "Серый"
+    IDS_COLORS + 8, "Серебристый"
+    IDS_COLORS + 9, "Красный"
+    IDS_COLORS + 10, "Светло-зелёный"
+    IDS_COLORS + 11, "Жёлтый"
+    IDS_COLORS + 12, "Синий"
+    IDS_COLORS + 13, "Розовый"
+    IDS_COLORS + 14, "Голубой"
+    IDS_COLORS + 15, "Белый"
+    IDS_NOSCRIPT, "(нет)"
+    IDS_BADSIZE, "Размер должен быть числом."
+    IDS_SIZERANGE, "Размер должен быть от %d до %d пунктов."
+    IDS_NOFACE, "Шрифта с таким именем нет.\nВыберите шрифт из списка."
+    IDS_NOSTYLE, "У этого шрифта нет такого начертания.\nВыберите начертание из списка."
+    IDS_NOFONTS, "Шрифты не установлены.\nИх устанавливает папка «Шрифты» панели управления."
+    IDS_FONTS, "Шрифты"
+    IDS_TRUETYPE, "Шрифт TrueType: он одинаков на экране и при печати."
+    IDS_SCREENFONT, "Экранный шрифт: для печати будет взят самый похожий."
 END

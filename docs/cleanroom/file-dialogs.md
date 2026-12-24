@@ -71,4 +71,4 @@ The folder looked at last stays the current one, after Cancel too, unless `OFN_N
 - SE writes a folder it reached by its drive in small letters (`c:\cdt`) and refills some lists by posted messages. Here the names stay as they are on the disk and
   the lists are filled at once.
 - `cmb2` shows the label of hard disks; it was not seen on SE, whose test disk had none.
-- `commdlg_ShareViolation` is not sent. Hooks and templates of 16-bit programs, of `ChooseColor` and of `ChooseFont` are not used.
+- `commdlg_ShareViolation` is not sent. Hooks and templates of 16-bit programs are not used.
