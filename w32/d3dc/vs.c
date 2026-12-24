@@ -35,20 +35,31 @@ struct vs_ins {
     WORD op;
     BYTE mask, sat;
     WORD dst;                   /* register file index; for a0 R_FILE */
-    BYTE dtype, nsrc, cmp, pad;
+    BYTE dtype;
+    BYTE nfetch;                /* sources read before the instruction runs */
+    BYTE cmp;
     int jump;                   /* flow control: where to go */
     struct vs_src s[3];
 };
 
 #define DST_A0 0xFFFF
 
-static const signed char nsrc_tab[] = {
-    /* NOP */ 0, 1, 2, 2, 3, 2, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 3, 1, 2, 2, 2, 2, 2,
-    /* CALL */ 1, 2, 2, 0, 0, 1, -1, 2, 2, 3, 1, 1, 3, 1, 0, 1, 2, 0, 0, 0, 2, 1,
-};
-static const BYTE has_dst_tab[] = {
-    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+/* what follows the instruction token, and how many of the sources
+ * vs_exec reads the same way for all: the matrix instructions read the
+ * second one row by row, sgn and sincos have scratch registers in the
+ * bytecode, and flow control names constants and labels */
+static const struct { BYTE dst, src, fetch; } ops[] = {
+    [OP_MOV] = { 1, 1, 1 }, [OP_ADD] = { 1, 2, 2 }, [OP_SUB] = { 1, 2, 2 }, [OP_MAD] = { 1, 3, 3 },
+    [OP_MUL] = { 1, 2, 2 }, [OP_RCP] = { 1, 1, 1 }, [OP_RSQ] = { 1, 1, 1 }, [OP_DP3] = { 1, 2, 2 },
+    [OP_DP4] = { 1, 2, 2 }, [OP_MIN] = { 1, 2, 2 }, [OP_MAX] = { 1, 2, 2 }, [OP_SLT] = { 1, 2, 2 },
+    [OP_SGE] = { 1, 2, 2 }, [OP_EXP] = { 1, 1, 1 }, [OP_LOG] = { 1, 1, 1 }, [OP_LIT] = { 1, 1, 1 },
+    [OP_DST] = { 1, 2, 2 }, [OP_LRP] = { 1, 3, 3 }, [OP_FRC] = { 1, 1, 1 }, [OP_M4x4] = { 1, 2, 1 },
+    [OP_M4x3] = { 1, 2, 1 }, [OP_M3x4] = { 1, 2, 1 }, [OP_M3x3] = { 1, 2, 1 }, [OP_M3x2] = { 1, 2, 1 },
+    [OP_CALL] = { 0, 1, 0 }, [OP_CALLNZ] = { 0, 2, 0 }, [OP_LOOP] = { 0, 2, 0 }, [OP_LABEL] = { 0, 1, 0 },
+    [OP_POW] = { 1, 2, 2 }, [OP_CRS] = { 1, 2, 2 }, [OP_SGN] = { 1, 3, 1 }, [OP_ABS] = { 1, 1, 1 },
+    [OP_NRM] = { 1, 1, 1 }, [OP_SINCOS] = { 1, 3, 1 }, [OP_REP] = { 0, 1, 0 }, [OP_IF] = { 0, 1, 0 },
+    [OP_IFC] = { 0, 2, 2 }, [OP_BREAKC] = { 0, 2, 2 }, [OP_MOVA] = { 1, 1, 1 }, [OP_EXPP] = { 1, 1, 1 },
+    [OP_LOGP] = { 1, 1, 1 },
 };
 
 static int reg_type(DWORD t) { return (int)(((t >> 28) & 7) | ((t >> 8) & 0x18)); }
@@ -57,7 +68,7 @@ static int reg_type(DWORD t) { return (int)(((t >> 28) & 7) | ((t >> 8) & 0x18))
 
 struct parse {
     const DWORD *p, *end;
-    int major, minor;
+    int major;
     const char *err;
     struct dc_vs *vs;
 };
@@ -172,19 +183,19 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
     struct parse ps;
     memset(&ps, 0, sizeof ps);
     ps.vs = vs;
-    if (err)
-        *err = NULL;
+    const char *unused;
+    if (!err)
+        err = &unused;
+    *err = NULL;
     if (!code)
         return -1;
     DWORD ver = code[0];
     if ((ver >> 16) != 0xFFFE || (ver & 0xFFFF) > (maxver & 0xFFFF) ||
         !((ver & 0xFFFF) == 0x100 || (ver & 0xFFFF) == 0x101 || (ver & 0xFFFF) == 0x200 || (ver & 0xFFFF) == 0x201)) {
-        if (err)
-            *err = "version";
+        *err = "version";
         return -1;
     }
     ps.major = (int)((ver >> 8) & 255);
-    ps.minor = (int)(ver & 255);
     /* length: up to the end token */
     DWORD n = 1;
     while (n < 65536 && code[n] != 0x0000FFFF) {
@@ -193,8 +204,7 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
         n++;
     }
     if (n >= 65536) {
-        if (err)
-            *err = "no end token";
+        *err = "no end token";
         return -1;
     }
     memset(vs->in_usage, 0xFF, sizeof vs->in_usage);
@@ -255,25 +265,15 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
             ps.p += cnt;
             continue;
         }
-        if (op > OP_MOVA && op != OP_EXPP && op != OP_LOGP) { ps.err = "unknown instruction"; break; }
-        if (op == OP_EXPP || op == OP_LOGP) {
-            if (!parse_dst(&ps, in) || !parse_src(&ps, &in->s[0]))
-                break;
-            in->nsrc = 1;
-        } else {
-            if (ps.major < 2 && op > OP_M3x2 && op != OP_NOP) { ps.err = "instruction needs vs_2_0"; break; }
-            if (op == OP_DCL) continue;
-            int nsrc = nsrc_tab[op];
-            if (op == OP_SINCOS && ps.major >= 3)
-                nsrc = 1;
-            if (has_dst_tab[op] && !parse_dst(&ps, in))
-                break;
-            for (int k = 0; k < nsrc && !ps.err; k++)
-                parse_src(&ps, &in->s[k]);
-            in->nsrc = (BYTE)nsrc;
-        }
+        if (op > OP_LOGP || (op > OP_MOVA && op < OP_EXPP)) { ps.err = "unknown instruction"; break; }
+        if (ps.major < 2 && op > OP_M3x2 && op < OP_EXPP) { ps.err = "instruction needs vs_2_0"; break; }
+        if (ops[op].dst && !parse_dst(&ps, in))
+            break;
+        for (int k = 0; k < ops[op].src && !ps.err; k++)
+            parse_src(&ps, &in->s[k]);
         if (ps.err)
             break;
+        in->nfetch = ops[op].fetch;
         if (next && ps.p != next) { ps.err = "instruction length"; break; }
         if (in->dst == DST_A0 && op != OP_MOV && op != OP_MOVA) { ps.err = "a0 written by arithmetic"; break; }
         /* flow control: link the blocks */
@@ -341,8 +341,7 @@ int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **er
     vs->ins[ni].op = OP_END;
     vs->nins = ni;
     if (ps.err) {
-        if (err)
-            *err = ps.err;
+        *err = ps.err;
         vs_free(vs);
         return -1;
     }
@@ -497,12 +496,14 @@ static int compare(int cmp, float a, float b)
     return 0;
 }
 
+#define EACH for (int i = 0; i < 4; i++)
+#define SPLAT d[0] = d[1] = d[2] = d[3]             /* a scalar result */
 void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
 {
     static const float out_default[VS_OUTS][4] = {
         { 0, 0, 0, 1 }, { 1, 0, 0, 0 }, { 1, 0, 0, 0 }, { 1, 1, 1, 1 }, { 0, 0, 0, 0 },
         { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 },
-        { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 },
+        { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 }, { 0, 0, 0, 1 },
     };
     memcpy(R->r[R_OUT], out_default, sizeof out_default);
     struct { int pc, count, aL, step; } loops[8];
@@ -516,11 +517,12 @@ void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
         if (++steps > 65536)
             return;                     /* a runaway loop: give up on the vertex */
         int op = in->op;
-        if (in->nsrc > 0 && op < OP_CALL)
+        if (in->nfetch > 0)
             fetch(&in->s[0], R, a);
-        if (in->nsrc > 1 && op != OP_M4x4 && op != OP_M4x3 && op != OP_M3x4 && op != OP_M3x3 && op != OP_M3x2 &&
-            op < OP_CALL)
+        if (in->nfetch > 1)
             fetch(&in->s[1], R, b);
+        if (in->nfetch > 2)
+            fetch(&in->s[2], R, c);
         switch (op) {
         case OP_END:
             return;
@@ -535,30 +537,24 @@ void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
             }
             d[0] = a[0]; d[1] = a[1]; d[2] = a[2]; d[3] = a[3];
             break;
-        case OP_ADD: for (int i = 0; i < 4; i++) d[i] = a[i] + b[i]; break;
-        case OP_SUB: for (int i = 0; i < 4; i++) d[i] = a[i] - b[i]; break;
-        case OP_MUL: for (int i = 0; i < 4; i++) d[i] = a[i] * b[i]; break;
-        case OP_MAD:
-            fetch(&in->s[2], R, c);
-            for (int i = 0; i < 4; i++) d[i] = a[i] * b[i] + c[i];
-            break;
-        case OP_LRP:
-            fetch(&in->s[2], R, c);
-            for (int i = 0; i < 4; i++) d[i] = a[i] * (b[i] - c[i]) + c[i];
-            break;
-        case OP_RCP: d[0] = d[1] = d[2] = d[3] = vrcp(a[3]); break;
-        case OP_RSQ: d[0] = d[1] = d[2] = d[3] = vrsq(a[3]); break;
-        case OP_DP3: d[0] = d[1] = d[2] = d[3] = dp3(a, b); break;
-        case OP_DP4: d[0] = d[1] = d[2] = d[3] = dp4(a, b); break;
-        case OP_MIN: for (int i = 0; i < 4; i++) d[i] = a[i] < b[i] ? a[i] : b[i]; break;
-        case OP_MAX: for (int i = 0; i < 4; i++) d[i] = a[i] > b[i] ? a[i] : b[i]; break;
-        case OP_SLT: for (int i = 0; i < 4; i++) d[i] = a[i] < b[i] ? 1.0f : 0.0f; break;
-        case OP_SGE: for (int i = 0; i < 4; i++) d[i] = a[i] >= b[i] ? 1.0f : 0.0f; break;
-        case OP_EXP: d[0] = d[1] = d[2] = d[3] = vexp2(a[3]); break;
-        case OP_LOG: d[0] = d[1] = d[2] = d[3] = vlog2(a[3]); break;
+        case OP_ADD: EACH d[i] = a[i] + b[i]; break;
+        case OP_SUB: EACH d[i] = a[i] - b[i]; break;
+        case OP_MUL: EACH d[i] = a[i] * b[i]; break;
+        case OP_MAD: EACH d[i] = a[i] * b[i] + c[i]; break;
+        case OP_LRP: EACH d[i] = a[i] * (b[i] - c[i]) + c[i]; break;
+        case OP_RCP: SPLAT = vrcp(a[3]); break;
+        case OP_RSQ: SPLAT = vrsq(a[3]); break;
+        case OP_DP3: SPLAT = dp3(a, b); break;
+        case OP_DP4: SPLAT = dp4(a, b); break;
+        case OP_MIN: EACH d[i] = a[i] < b[i] ? a[i] : b[i]; break;
+        case OP_MAX: EACH d[i] = a[i] > b[i] ? a[i] : b[i]; break;
+        case OP_SLT: EACH d[i] = a[i] < b[i] ? 1.0f : 0.0f; break;
+        case OP_SGE: EACH d[i] = a[i] >= b[i] ? 1.0f : 0.0f; break;
+        case OP_EXP: SPLAT = vexp2(a[3]); break;
+        case OP_LOG: SPLAT = vlog2(a[3]); break;
         case OP_EXPP:
             if ((vs->version & 0xFFFF) >= 0x200) {
-                d[0] = d[1] = d[2] = d[3] = vexp2(a[3]);
+                SPLAT = vexp2(a[3]);
             } else {
                 float f = vfloor(a[3]);
                 d[0] = vexp2(f);
@@ -569,7 +565,7 @@ void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
             break;
         case OP_LOGP:
             if ((vs->version & 0xFFFF) >= 0x200) {
-                d[0] = d[1] = d[2] = d[3] = vlog2(a[3]);
+                SPLAT = vlog2(a[3]);
             } else {
                 float v = vabs(a[3]);
                 if (v == 0) {
@@ -593,29 +589,29 @@ void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
             break;
         }
         case OP_DST: d[0] = 1; d[1] = a[1] * b[1]; d[2] = a[2]; d[3] = b[3]; break;
-        case OP_FRC: for (int i = 0; i < 4; i++) d[i] = a[i] - vfloor(a[i]); break;
+        case OP_FRC: EACH d[i] = a[i] - vfloor(a[i]); break;
         case OP_M4x4: case OP_M4x3: case OP_M3x4: case OP_M3x3: case OP_M3x2: {
             int rows = op == OP_M4x4 || op == OP_M3x4 ? 4 : op == OP_M3x2 ? 2 : 3;
             int four = op == OP_M4x4 || op == OP_M4x3;
-            d[0] = d[1] = d[2] = d[3] = 0;
+            SPLAT = 0;
             for (int k = 0; k < rows; k++) {
                 fetch_row(&in->s[1], k, R, b);
                 d[k] = four ? dp4(a, b) : dp3(a, b);
             }
             break;
         }
-        case OP_POW: d[0] = d[1] = d[2] = d[3] = vpow(a[3], b[3]); break;
+        case OP_POW: SPLAT = vpow(a[3], b[3]); break;
         case OP_CRS:
             d[0] = a[1] * b[2] - a[2] * b[1];
             d[1] = a[2] * b[0] - a[0] * b[2];
             d[2] = a[0] * b[1] - a[1] * b[0];
             d[3] = 0;
             break;
-        case OP_SGN: for (int i = 0; i < 4; i++) d[i] = a[i] > 0 ? 1.0f : a[i] < 0 ? -1.0f : 0.0f; break;
-        case OP_ABS: for (int i = 0; i < 4; i++) d[i] = vabs(a[i]); break;
+        case OP_SGN: EACH d[i] = a[i] > 0 ? 1.0f : a[i] < 0 ? -1.0f : 0.0f; break;
+        case OP_ABS: EACH d[i] = vabs(a[i]); break;
         case OP_NRM: {
             float f = vrsq(dp3(a, a));
-            for (int i = 0; i < 4; i++) d[i] = a[i] * f;
+            EACH d[i] = a[i] * f;
             break;
         }
         case OP_SINCOS: d[0] = vcos(a[3]); d[1] = vsin(a[3]); d[2] = d[3] = 0; break;
@@ -625,8 +621,6 @@ void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
                 pc = in->jump;
             continue;
         case OP_IFC:
-            fetch(&in->s[0], R, a);
-            fetch(&in->s[1], R, b);
             if (!compare(in->cmp, a[0], b[0]))
                 pc = in->jump;
             continue;
@@ -661,8 +655,6 @@ void vs_exec(const struct dc_vs *vs, struct vs_regs *R)
             }
             continue;
         case OP_BREAKC:
-            fetch(&in->s[0], R, a);
-            fetch(&in->s[1], R, b);
             if (!compare(in->cmp, a[0], b[0]))
                 continue;
             /* fall through */

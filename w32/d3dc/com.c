@@ -1,8 +1,23 @@
-/* Private data of Direct3D 8 and 9 resources (SetPrivateData): a list of
- * GUID-tagged blobs, or IUnknown pointers that it holds.
+/* COM helpers of the Direct3D 8 and 9 front ends: QueryInterface, and the
+ * private data of resources (SetPrivateData): a list of GUID-tagged
+ * blobs, or IUnknown pointers that it holds.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #include "d3dc.h"
+
+HRESULT com_query(void *This, REFIID riid, void **out, const GUID *const *iids)
+{
+    if (!out)
+        return E_POINTER;
+    for (; *iids; iids++)
+        if (IsEqualGUID(riid, *iids)) {
+            *out = This;
+            IUnknown_AddRef((IUnknown *)This);
+            return S_OK;
+        }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
 
 #define PRIV_IUNKNOWN 1         /* D3DSPD_IUNKNOWN */
 

@@ -6,12 +6,27 @@
 
 int dc_trace;
 
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
+{
+    if (reason == DLL_PROCESS_ATTACH) {
+        char v[8];
+        if (GetEnvironmentVariableA("W98RW_D3DTRACE", v, sizeof v) && v[0] == '1')
+            dc_trace = 1;
+    }
+    return TRUE;
+}
+
 HRESULT dc_result(const char *method, HRESULT hr)
 {
     if (SUCCEEDED(hr))
         return DC_OK;
     DCTRACE("%s failed (%x)\n", method, (unsigned)hr);
     return hr;
+}
+
+HRESULT dc_create_result(HRESULT hr)
+{
+    return hr == DC_OUTOFMEMORY || hr == DC_OUTOFVIDEOMEMORY ? hr : DC_NOTAVAILABLE;
 }
 
 HRESULT dc_draw_result(const char *method, HRESULT hr)
@@ -51,6 +66,7 @@ enum { TSS_COLOROP = 1, TSS_COLORARG1, TSS_COLORARG2, TSS_ALPHAOP, TSS_ALPHAARG1
        TSS_BUMPENVMAT00, TSS_BUMPENVMAT01, TSS_BUMPENVMAT10, TSS_BUMPENVMAT11, TSS_TEXCOORDINDEX,
        TSS_BUMPENVLSCALE = 22, TSS_BUMPENVLOFFSET, TSS_TEXTURETRANSFORMFLAGS, TSS_COLORARG0 = 26,
        TSS_ALPHAARG0, TSS_RESULTARG, TSS_CONSTANT = 32 };
+#define TSS_BIT(t) (1u << ((t) & 31))    /* in a mask; 32 takes bit 0, which no state has */
 /* sampler states (D3D9) and the DX7 stage states they become */
 enum { SS_ADDRESSU = 1, SS_ADDRESSV, SS_ADDRESSW, SS_BORDERCOLOR, SS_MAGFILTER, SS_MINFILTER, SS_MIPFILTER,
        SS_MIPMAPLODBIAS, SS_MAXMIPLEVEL, SS_MAXANISOTROPY };
@@ -107,17 +123,18 @@ static void apply_tss(struct dc_dev *d, DWORD st, DWORD t, DWORD v)
 
 static void apply_samp(struct dc_dev *d, DWORD st, DWORD t, DWORD v)
 {
-    switch (t) {
-    case SS_ADDRESSU: be_tss(d->be, st, TSS7_ADDRESSU, v); break;
-    case SS_ADDRESSV: be_tss(d->be, st, TSS7_ADDRESSV, v); break;
-    case SS_BORDERCOLOR: be_tss(d->be, st, TSS7_BORDERCOLOR, v); break;
-    case SS_MAGFILTER: be_tss(d->be, st, TSS7_MAGFILTER, v == 2 || v > 3 ? 2 : v == 3 ? 5 : 1); break;
-    case SS_MINFILTER: be_tss(d->be, st, TSS7_MINFILTER, v == 2 || v > 3 ? 2 : v == 3 ? 3 : 1); break;
-    case SS_MIPFILTER: be_tss(d->be, st, TSS7_MIPFILTER, v > 2 ? 3 : v + 1); break;
-    case SS_MIPMAPLODBIAS: be_tss(d->be, st, TSS7_MIPMAPLODBIAS, v); break;
-    case SS_MAXMIPLEVEL: be_tss(d->be, st, TSS7_MAXMIPLEVEL, v); break;
-    case SS_MAXANISOTROPY: be_tss(d->be, st, TSS7_MAXANISOTROPY, v); break;
-    }
+    static const BYTE to7[DC_SAMP] = {
+        [SS_ADDRESSU] = TSS7_ADDRESSU, [SS_ADDRESSV] = TSS7_ADDRESSV, [SS_BORDERCOLOR] = TSS7_BORDERCOLOR,
+        [SS_MAGFILTER] = TSS7_MAGFILTER, [SS_MINFILTER] = TSS7_MINFILTER, [SS_MIPFILTER] = TSS7_MIPFILTER,
+        [SS_MIPMAPLODBIAS] = TSS7_MIPMAPLODBIAS, [SS_MAXMIPLEVEL] = TSS7_MAXMIPLEVEL,
+        [SS_MAXANISOTROPY] = TSS7_MAXANISOTROPY,
+    };
+    if (t == SS_MAGFILTER || t == SS_MINFILTER)
+        v = v < 2 ? 1 : v != 3 ? 2 : t == SS_MAGFILTER ? 5 : 3;     /* point, linear, anisotropic */
+    else if (t == SS_MIPFILTER)
+        v = v > 2 ? 3 : v + 1;
+    if (to7[t])
+        be_tss(d->be, st, to7[t], v);
 }
 
 static void apply_transform(struct dc_dev *d, DWORD w, const float *m)
@@ -144,12 +161,6 @@ static float *transform_ptr(struct dc_state *s, DWORD w)
 
 static struct dc_state *target(struct dc_dev *d) { return d->recording ? &d->recording->s : &d->st; }
 
-static void identity(float *m)
-{
-    memset(m, 0, 64);
-    m[0] = m[5] = m[10] = m[15] = 1;
-}
-
 void dc_set_rs(struct dc_dev *d, DWORD s, DWORD v)
 {
     if (s >= DC_RS)
@@ -168,7 +179,7 @@ void dc_set_tss(struct dc_dev *d, DWORD st, DWORD t, DWORD v)
         return;
     target(d)->tss[st][t] = v;
     if (d->recording) {
-        d->recording->m.tss[st] |= 1u << t;
+        d->recording->m.tss[st] |= TSS_BIT(t);
         return;
     }
     apply_tss(d, st, t, v);
@@ -180,7 +191,7 @@ void dc_set_samp(struct dc_dev *d, DWORD st, DWORD t, DWORD v)
         return;
     target(d)->samp[st][t] = v;
     if (d->recording) {
-        d->recording->m.samp[st] |= 1u << t;
+        d->recording->m.samp[st] |= TSS_BIT(t);
         return;
     }
     apply_samp(d, st, t, v);
@@ -387,19 +398,40 @@ void dc_set_fvf(struct dc_dev *d, DWORD fvf)
     decl_from_fvf(&d->fvf_decl, fvf);
 }
 
-static void decl_ref(struct dc_decl *x, int add)
+/* what a declaration and a shader slot of a state holds */
+static void set_decl(struct dc_decl **slot, struct dc_decl *x)
 {
-    if (!x)
-        return;
-    if (add)
+    if (x)
         x->ref++;
-    else if (--x->ref <= 0) {
+    dc_decl_unref(*slot);
+    *slot = x;
+}
+
+static void set_vs(struct dc_vs **slot, struct dc_vs *v)
+{
+    if (v)
+        v->ref++;
+    dc_vs_unref(*slot);
+    *slot = v;
+}
+
+void dc_decl_unref(struct dc_decl *x)
+{
+    if (x && --x->ref <= 0) {
         mem_free(x->obj);
         mem_free(x);
     }
 }
 
-void dc_decl_unref(struct dc_decl *x) { decl_ref(x, 0); }
+void dc_vs_unref(struct dc_vs *v)
+{
+    if (v && --v->ref <= 0) {
+        vs_free(v);
+        dc_decl_unref(v->decl);
+        mem_free(v->obj);
+        mem_free(v);
+    }
+}
 
 void dc_set_scissor(struct dc_dev *d, const DWORD *r)
 {
@@ -468,72 +500,48 @@ HRESULT dc_set_palette(struct dc_dev *d, UINT n)
 
 void dc_set_decl(struct dc_dev *d, struct dc_decl *decl)
 {
-    struct dc_state *s = target(d);
-    decl_ref(decl, 1);
-    decl_ref(s->decl, 0);
-    s->decl = decl;
+    set_decl(&target(d)->decl, decl);
     if (d->recording)
         d->recording->m.decl = 1;
 }
 
-static void vs_ref(struct dc_vs *v, int add)
-{
-    if (!v)
-        return;
-    if (add) {
-        v->ref++;
-    } else if (--v->ref <= 0) {
-        vs_free(v);
-        decl_ref(v->decl, 0);
-        mem_free(v->obj);
-        mem_free(v);
-    }
-}
-
-void dc_vs_unref(struct dc_vs *v) { vs_ref(v, 0); }
-
 void dc_set_vs(struct dc_dev *d, struct dc_vs *vs)
 {
-    struct dc_state *s = target(d);
-    vs_ref(vs, 1);
-    vs_ref(s->vs, 0);
-    s->vs = vs;
+    set_vs(&target(d)->vs, vs);
     if (d->recording)
         d->recording->m.vs = 1;
 }
 
+/* registers reg.. of a kind of constant in c (0 float, 1 int, 2 bool), NULL
+ * if there are not so many; size gets their bytes */
+static void *vs_constants(struct vs_consts *c, int kind, DWORD reg, DWORD count, DWORD *size)
+{
+    DWORD max = kind ? 16 : VS_CONSTS;
+    if (reg >= max || count > max - reg)
+        return NULL;
+    *size = count * (kind == 2 ? 4 : 16);
+    return kind == 0 ? (void *)c->f[reg] : kind == 1 ? (void *)c->i[reg] : (void *)&c->b[reg];
+}
+
 HRESULT dc_set_vsc(struct dc_dev *d, int kind, DWORD reg, const void *v, DWORD count)
 {
-    struct dc_state *s = target(d);
-    DWORD max = kind == 0 ? VS_CONSTS : 16;
-    if (reg >= max || count > max - reg)
+    DWORD size;
+    void *p = vs_constants(&target(d)->vsc, kind, reg, count, &size);
+    if (!p)
         return DC_INVALIDCALL;
-    if (kind == 0)
-        memcpy(s->vsc.f[reg], v, count * 16);
-    else if (kind == 1)
-        memcpy(s->vsc.i[reg], v, count * 16);
-    else
-        memcpy(&s->vsc.b[reg], v, count * 4);
-    if (d->recording) {
-        if (kind == 0)
-            d->recording->m.vsc_f = 1;
-        else
-            d->recording->m.vsc_ib = 1;
-    }
+    memcpy(p, v, size);
+    if (d->recording)
+        *(kind ? &d->recording->m.vsc_ib : &d->recording->m.vsc_f) = 1;
     return DC_OK;
 }
 
 HRESULT dc_get_vsc(struct dc_dev *d, int kind, DWORD reg, void *v, DWORD count)
 {
-    DWORD max = kind == 0 ? VS_CONSTS : 16;
-    if (reg >= max || count > max - reg)
+    DWORD size;
+    const void *p = vs_constants(&d->st.vsc, kind, reg, count, &size);
+    if (!p)
         return DC_INVALIDCALL;
-    if (kind == 0)
-        memcpy(v, d->st.vsc.f[reg], count * 16);
-    else if (kind == 1)
-        memcpy(v, d->st.vsc.i[reg], count * 16);
-    else
-        memcpy(v, &d->st.vsc.b[reg], count * 4);
+    memcpy(v, p, size);
     return DC_OK;
 }
 
@@ -544,10 +552,8 @@ static void state_release(struct dc_dev *d, struct dc_state *s)
     for (int i = 0; i < DC_STREAMS; i++)
         hold(d, &s->vb[i], NULL);
     hold(d, &s->ib, NULL);
-    decl_ref(s->decl, 0);
-    s->decl = NULL;
-    vs_ref(s->vs, 0);
-    s->vs = NULL;
+    set_decl(&s->decl, NULL);
+    set_vs(&s->vs, NULL);
     mem_free(s->lights);
     s->lights = NULL;
     s->nlights = 0;
@@ -634,17 +640,13 @@ void dc_defaults(struct dc_dev *d)
         hold(d, &d->st.tex[st], NULL);
         apply_texture(d, st, NULL);
     }
-    for (int i = 0; i < 4; i++) {
-        identity(d->st.world[i]);
-        apply_transform(d, (DWORD)i, d->st.world[i]);
-    }
-    identity(d->st.view);
-    identity(d->st.proj);
-    apply_transform(d, DCT_VIEW, d->st.view);
-    apply_transform(d, DCT_PROJ, d->st.proj);
-    for (int i = 0; i < DC_STAGES; i++) {
-        identity(d->st.texm[i]);
-        apply_transform(d, DCT_TEX0 + (DWORD)i, d->st.texm[i]);
+    for (DWORD w = 0; w < 16; w++) {
+        float *m = transform_ptr(&d->st, w);
+        if (!m)
+            continue;
+        memset(m, 0, 64);
+        m[0] = m[5] = m[10] = m[15] = 1;
+        apply_transform(d, w, m);
     }
     memset(d->st.material, 0, sizeof d->st.material);
     be_material(d->be, d->st.material);
@@ -671,10 +673,8 @@ void dc_defaults(struct dc_dev *d)
     d->st.base_vertex = 0;
     d->st.fvf = 0;
     decl_from_fvf(&d->fvf_decl, 0);
-    decl_ref(d->st.decl, 0);
-    d->st.decl = NULL;
-    vs_ref(d->st.vs, 0);
-    d->st.vs = NULL;
+    set_decl(&d->st.decl, NULL);
+    set_vs(&d->st.vs, NULL);
     memset(&d->st.vsc, 0, sizeof d->st.vsc);
 }
 
@@ -688,7 +688,6 @@ HRESULT dc_init(struct dc_dev *d, const struct be_params *p, int ver, const stru
     HRESULT hr = be_open(&d->be, p);
     if (FAILED(hr))
         return hr;
-    be_get_caps(&d->caps);
     dc_defaults(d);
     return DC_OK;
 }
@@ -698,26 +697,20 @@ void dc_free(struct dc_dev *d)
     while (d->blocks) {
         struct dc_block *b = d->blocks;
         d->blocks = b->next;
-        state_release(d, &b->s);
-        mem_free(b);
+        dc_block_free(d, b);
     }
-    if (d->recording) {
-        state_release(d, &d->recording->s);
-        mem_free(d->recording);
-        d->recording = NULL;
-    }
+    dc_block_free(d, d->recording);
     dc_release_all(d);
     if (d->palettes) {
         for (UINT i = 0; i < PALETTE_LIMIT / PALETTES_PER_PAGE; i++)
             mem_free(d->palettes->pages[i]);
         mem_free(d->palettes);
-        d->palettes = NULL;
     }
     be_close(d->be);
-    d->be = NULL;
     mem_free(d->vout);
     mem_free(d->tl);
     mem_free(d->idx);
+    mem_free(d->tlidx);
     mem_free(d->conv);
 }
 
@@ -803,10 +796,10 @@ void dc_block_capture(struct dc_dev *d, struct dc_block *b)
             o->rs[i] = s->rs[i];
     for (int st = 0; st < DC_STAGES; st++) {
         for (DWORD t = 0; t < DC_TSS; t++)
-            if (m->tss[st] & (1u << t))
+            if (m->tss[st] & TSS_BIT(t))
                 o->tss[st][t] = s->tss[st][t];
         for (DWORD t = 0; t < DC_SAMP; t++)
-            if (m->samp[st] & (1u << t))
+            if (m->samp[st] & TSS_BIT(t))
                 o->samp[st][t] = s->samp[st][t];
         if (m->tex & (1u << st))
             hold(d, &o->tex[st], s->tex[st]);
@@ -836,16 +829,10 @@ void dc_block_capture(struct dc_dev *d, struct dc_block *b)
     }
     if (m->fvf)
         o->fvf = s->fvf;
-    if (m->decl) {
-        decl_ref(s->decl, 1);
-        decl_ref(o->decl, 0);
-        o->decl = s->decl;
-    }
-    if (m->vs) {
-        vs_ref(s->vs, 1);
-        vs_ref(o->vs, 0);
-        o->vs = s->vs;
-    }
+    if (m->decl)
+        set_decl(&o->decl, s->decl);
+    if (m->vs)
+        set_vs(&o->vs, s->vs);
     if (m->vsc_f)
         memcpy(o->vsc.f, s->vsc.f, sizeof o->vsc.f);
     if (m->vsc_ib) {
@@ -867,10 +854,10 @@ void dc_block_apply(struct dc_dev *d, struct dc_block *b)
             dc_set_rs(d, i, s->rs[i]);
     for (DWORD st = 0; st < DC_STAGES; st++) {
         for (DWORD t = 1; t < DC_TSS; t++)
-            if (m->tss[st] & (1u << t))
+            if (m->tss[st] & TSS_BIT(t))
                 dc_set_tss(d, st, t, s->tss[st][t]);
         for (DWORD t = 1; t < DC_SAMP; t++)
-            if (m->samp[st] & (1u << t))
+            if (m->samp[st] & TSS_BIT(t))
                 dc_set_samp(d, st, t, s->samp[st][t]);
         if (m->tex & (1u << st))
             dc_set_texture(d, st, s->tex[st]);
@@ -942,7 +929,7 @@ struct dc_block *dc_end_block(struct dc_dev *d)
 
 /* ---------------------------------------------------------------- drawing */
 
-DWORD dc_prim_vertices(DWORD pt, DWORD n)
+static DWORD prim_vertices(DWORD pt, DWORD n)
 {
     switch (pt) {
     case 1: return n;                   /* points */
@@ -954,7 +941,8 @@ DWORD dc_prim_vertices(DWORD pt, DWORD n)
     return 0;
 }
 
-static int grow(void **p, DWORD *max, DWORD n, DWORD size)
+/* room for n elements; the first used ones stay */
+static int grow(void **p, DWORD *max, DWORD n, DWORD size, DWORD used)
 {
     if (n <= *max)
         return 1;
@@ -962,6 +950,7 @@ static int grow(void **p, DWORD *max, DWORD n, DWORD size)
     void *q = mem_alloc_raw(m * size);
     if (!q)
         return 0;
+    memcpy(q, *p, used * size);
     mem_free(*p);
     *p = q;
     *max = m;
@@ -1016,6 +1005,26 @@ static int gather(struct dc_dev *d, const struct dc_decl *dl, struct src *s, con
     return 1;
 }
 
+/* four floats, 0..1, to a D3DCOLOR */
+static DWORD to_color(const float *c)
+{
+    DWORD r = 0;
+    for (int k = 0; k < 4; k++) {
+        float x = c[k] < 0 ? 0 : c[k] > 1 ? 1 : c[k];
+        DWORD b = (DWORD)(x * 255.0f + 0.5f);
+        r |= b << (k == 3 ? 24 : 16 - 8 * k);
+    }
+    return r;
+}
+
+static const struct dc_elem *elem_of(const struct dc_decl *dl, const struct dc_elem *like)
+{
+    for (int i = 0; i < dl->n; i++)
+        if (dl->e[i].usage == like->usage && dl->e[i].index == like->index)
+            return &dl->e[i];
+    return NULL;
+}
+
 /* the declaration's vertices in its fixed function FVF, packed */
 static const BYTE *convert(struct dc_dev *d, const struct dc_decl *dl, const struct src *s, DWORD first, DWORD n,
                            DWORD *stride)
@@ -1023,44 +1032,36 @@ static const BYTE *convert(struct dc_dev *d, const struct dc_decl *dl, const str
     DWORD fvf = dl->fvf_mask;
     DWORD sz = fvf_stride(fvf);
     *stride = sz;
-    if (!grow((void **)&d->conv, &d->conv_max, n * sz, 1))
+    if (!grow((void **)&d->conv, &d->conv_max, n * sz, 1, 0))
         return NULL;
+    memset(d->conv, 0, n * sz);
     struct dc_decl t;
     t.ref = 0;
     decl_from_fvf(&t, fvf);
-    for (DWORD v = 0; v < n; v++) {
-        BYTE *o = d->conv + v * sz;
-        memset(o, 0, sz);
-        for (int j = 0; j < t.n; j++) {
-            const struct dc_elem *te = &t.e[j];
-            const struct dc_elem *se = NULL;
-            for (int i = 0; i < dl->n; i++)
-                if (dl->e[i].usage == te->usage && dl->e[i].index == te->index) {
-                    se = &dl->e[i];
-                    break;
-                }
-            if (!se)
-                continue;
+    for (int j = 0; j < t.n; j++) {
+        const struct dc_elem *te = &t.e[j], *se = elem_of(dl, te);
+        if (!se)
+            continue;
+        DWORD step = s->stride[se->stream];
+        const BYTE *from = s->base[se->stream] + first * step + se->offset;
+        BYTE *to = d->conv + te->offset;
+        DWORD size = (DWORD)decl_size(te->type);
+        for (DWORD v = 0; v < n; v++, from += step, to += sz) {
             float f[4];
-            decl_read(se, s->base[se->stream] + (first + v) * s->stride[se->stream] + se->offset, f);
-            BYTE *p = o + te->offset;
+            DWORD c;
+            if (se->type == te->type) {
+                memcpy(to, from, size);
+                continue;
+            }
+            decl_read(se, from, f);
             if (te->type == DT_D3DCOLOR) {
-                if (se->type == DT_D3DCOLOR) {
-                    memcpy(p, s->base[se->stream] + (first + v) * s->stride[se->stream] + se->offset, 4);
-                } else {
-                    DWORD c = 0;
-                    for (int k = 0; k < 4; k++) {
-                        float x = f[k] < 0 ? 0 : f[k] > 1 ? 1 : f[k];
-                        DWORD b = (DWORD)(x * 255.0f + 0.5f);
-                        c |= b << (k == 3 ? 24 : 16 - 8 * k);
-                    }
-                    memcpy(p, &c, 4);
-                }
+                c = to_color(f);
+                memcpy(to, &c, 4);
             } else if (te->type == DT_UBYTE4) {
                 for (int k = 0; k < 4; k++)
-                    p[k] = (BYTE)(int)f[k];
+                    to[k] = (BYTE)(int)f[k];
             } else {
-                memcpy(p, f, (unsigned)decl_size(te->type));
+                memcpy(to, f, size);
             }
         }
     }
@@ -1070,7 +1071,7 @@ static const BYTE *convert(struct dc_dev *d, const struct dc_decl *dl, const str
 /* 16-bit indices relative to the first vertex of the range */
 static const WORD *rebase(struct dc_dev *d, const void *idx, int idx32, DWORD ni, DWORD minv, DWORD nv)
 {
-    if (!grow((void **)&d->idx, &d->idx_max, ni + 1, 2))
+    if (!grow((void **)&d->idx, &d->idx_max, ni + 1, 2, 0))
         return NULL;
     for (DWORD i = 0; i < ni; i++) {
         DWORD v = idx32 ? ((const DWORD *)idx)[i] : ((const WORD *)idx)[i];
@@ -1116,17 +1117,6 @@ struct tl_out {
 struct cvert {                  /* a vertex being clipped: clip space and attributes */
     float o[VS_OUTS][4];
 };
-
-static inline DWORD to_color(const float *c)
-{
-    DWORD r = 0;
-    for (int k = 0; k < 4; k++) {
-        float x = c[k] < 0 ? 0 : c[k] > 1 ? 1 : c[k];
-        DWORD b = (DWORD)(x * 255.0f + 0.5f);
-        r |= b << (k == 3 ? 24 : 16 - 8 * k);
-    }
-    return r;
-}
 
 static void project(const struct tl_out *t, const float (*o)[4], BYTE *out)
 {
@@ -1229,7 +1219,7 @@ struct vbatch {
 static void flush(struct vbatch *b)
 {
     if (b->nidx) {
-        HRESULT hr = be_draw(b->d->be, b->pt, b->t.fvf, b->d->tl, b->t.stride, b->ntl, b->d->idx, b->nidx);
+        HRESULT hr = be_draw(b->d->be, b->pt, b->t.fvf, b->d->tl, b->t.stride, b->ntl, b->d->tlidx, b->nidx);
         if (FAILED(hr))
             b->hr = hr;
     }
@@ -1241,8 +1231,9 @@ static int room(struct vbatch *b, DWORD verts, DWORD idx)
 {
     if (b->ntl + verts > TLV_MAX)
         flush(b);
-    if (!grow((void **)&b->d->tl, &b->d->tl_max, (b->ntl + verts) * b->t.stride, 1) ||
-        !grow((void **)&b->d->idx, &b->d->idx_max, b->nidx + idx, 2)) {
+    if (!grow((void **)&b->d->tl, &b->d->tl_max, (b->ntl + verts) * b->t.stride, 1,
+              b->ntl * b->t.stride) ||
+        !grow((void **)&b->d->tlidx, &b->d->tlidx_max, b->nidx + idx, 2, b->nidx)) {
         b->hr = DC_OUTOFMEMORY;
         return 0;
     }
@@ -1274,7 +1265,7 @@ static void emit_prim(struct vbatch *b, const DWORD *v, int nv)
         for (int i = 0; i < nv; i++)
             t[i] = tl_of(b, v[i]);
         for (int i = 0; i < nv; i++)
-            b->d->idx[b->nidx++] = (WORD)t[i];
+            b->d->tlidx[b->nidx++] = (WORD)t[i];
         return;
     }
     if (nv == 1)
@@ -1292,56 +1283,59 @@ static void emit_prim(struct vbatch *b, const DWORD *v, int nv)
     for (int i = 0; i < n; i++)
         project(&b->t, (const float (*)[4])out[i].o, b->d->tl + (b->ntl++) * b->t.stride);
     if (nv == 2) {
-        b->d->idx[b->nidx++] = (WORD)first;
-        b->d->idx[b->nidx++] = (WORD)(first + (DWORD)n - 1);
+        b->d->tlidx[b->nidx++] = (WORD)first;
+        b->d->tlidx[b->nidx++] = (WORD)(first + (DWORD)n - 1);
     } else {
         for (int i = 1; i + 1 < n; i++) {
-            b->d->idx[b->nidx++] = (WORD)first;
-            b->d->idx[b->nidx++] = (WORD)(first + (DWORD)i);
-            b->d->idx[b->nidx++] = (WORD)(first + (DWORD)i + 1);
+            b->d->tlidx[b->nidx++] = (WORD)first;
+            b->d->tlidx[b->nidx++] = (WORD)(first + (DWORD)i);
+            b->d->tlidx[b->nidx++] = (WORD)(first + (DWORD)i + 1);
         }
     }
 }
 
-/* the inputs of the shader: element -> register */
-static int input_map(const struct dc_vs *vs, const struct dc_decl *dl, BYTE *reg)
+/* the input register an element goes to, 0xFF for none */
+static BYTE input_reg(const struct dc_vs *vs, const struct dc_elem *e)
 {
-    for (int i = 0; i < dl->n; i++) {
-        reg[i] = 0xFF;
-        if (vs->decl) {                 /* D3D8: the declaration names the registers */
-            reg[i] = dl->e[i].reg;
-            continue;
-        }
-        for (int r = 0; r < VS_INPUTS; r++)
-            if (vs->in_usage[r] == dl->e[i].usage && vs->in_index[r] == dl->e[i].index) {
-                reg[i] = (BYTE)r;
-                break;
-            }
-    }
-    return 1;
+    if (vs->decl)                       /* D3D8: the declaration names the registers */
+        return e->reg;
+    for (int r = 0; r < VS_INPUTS; r++)
+        if (vs->in_usage[r] == e->usage && vs->in_index[r] == e->index)
+            return (BYTE)r;
+    return 0xFF;
 }
 
 static HRESULT run_shader(struct dc_dev *d, const struct dc_decl *dl, const struct src *s, DWORD first, DWORD n)
 {
     struct dc_vs *vs = d->st.vs;
-    if (!grow((void **)&d->vout, &d->vout_max, n, sizeof *d->vout))
+    if (!grow((void **)&d->vout, &d->vout_max, n, sizeof *d->vout, 0))
         return DC_OUTOFMEMORY;
     struct vs_regs *R = mem_alloc_raw(sizeof *R);
     if (!R)
         return DC_OUTOFMEMORY;
-    BYTE reg[DECL_MAX];
-    input_map(vs, dl, reg);
     vs_prepare(vs, &d->st.vsc, R);
     if (vs->decl)                       /* D3D8: constants the declaration loads */
         for (int i = 0; i < vs->decl->nconst; i++)
             memcpy(R->r[R_CONST + vs->decl->const_base + i], vs->decl->defconst[i], 16);
     memset(R->r[R_IN], 0, sizeof(float) * 4 * VS_INPUTS);
+    struct { const struct dc_elem *e; const BYTE *p; DWORD step; float *to; } in[DECL_MAX];
+    int nin = 0;
+    for (int i = 0; i < dl->n; i++) {
+        const struct dc_elem *e = &dl->e[i];
+        BYTE reg = input_reg(vs, e);
+        if (reg >= VS_INPUTS)
+            continue;
+        DWORD step = s->stride[e->stream];
+        in[nin].e = e;
+        in[nin].p = s->base[e->stream] + first * step + e->offset;
+        in[nin].step = step;
+        in[nin++].to = R->r[R_IN + reg];
+    }
     for (DWORD v = 0; v < n; v++) {
-        for (int i = 0; i < dl->n; i++)
-            if (reg[i] < VS_INPUTS) {
-                const struct dc_elem *e = &dl->e[i];
-                decl_read(e, s->base[e->stream] + (first + v) * s->stride[e->stream] + e->offset, R->r[R_IN + reg[i]]);
-            }
+        for (int i = 0; i < nin; i++) {
+            decl_read(in[i].e, in[i].p, in[i].to);
+            in[i].p += in[i].step;
+        }
         vs_exec(vs, R);
         memcpy(d->vout[v], R->r[R_OUT], sizeof d->vout[v]);
     }
@@ -1389,34 +1383,23 @@ static HRESULT draw_shader(struct dc_dev *d, const struct dc_decl *dl, const str
     for (DWORD v = 0; v < nv; v++)
         b.codes[v] = clipping ? clip_code(d->vout[v][O_POS], b.t.planes, (const float (*)[4])d->st.clip) : 0;
     DWORD count = idx ? ni : nv;
-    DWORD vv[3];
-#define V(i) (idx ? idx[i] : (DWORD)(i))
-    switch (pt) {
-    case 1:
-        b.pt = 1;
-        for (DWORD i = 0; i < count; i++) { vv[0] = V(i); emit_prim(&b, vv, 1); }
-        break;
-    case 2: case 3:
-        b.pt = 2;
-        for (DWORD i = 0; i + 1 < count; i += pt == 2 ? 2 : 1) { vv[0] = V(i); vv[1] = V(i + 1); emit_prim(&b, vv, 2); }
-        break;
-    case 4:
-        b.pt = 4;
-        for (DWORD i = 0; i + 2 < count; i += 3) { vv[0] = V(i); vv[1] = V(i + 1); vv[2] = V(i + 2); emit_prim(&b, vv, 3); }
-        break;
-    case 5:
-        b.pt = 4;
-        for (DWORD i = 0; i + 2 < count; i++) {
-            vv[0] = V(i + (i & 1)); vv[1] = V(i + 1 - (i & 1)); vv[2] = V(i + 2);
-            emit_prim(&b, vv, 3);
+    static const BYTE kind[7] = { 0, 1, 2, 2, 4, 4, 4 };
+    b.pt = kind[pt];
+    int per = (int)imin((int)b.pt, 3);  /* vertices of a primitive */
+    DWORD step = pt == 2 ? 2 : pt == 4 ? 3 : 1;
+    for (DWORD i = 0; i + (DWORD)per <= count; i += step) {
+        DWORD v[3] = { i, i + 1, i + 2 };
+        if (pt == 5 && (i & 1)) {       /* every other triangle of a strip is turned */
+            v[0] = i + 1;
+            v[1] = i;
+        } else if (pt == 6) {
+            v[0] = 0;
+            v[1] = i + 1;
         }
-        break;
-    case 6:
-        b.pt = 4;
-        for (DWORD i = 1; i + 1 < count; i++) { vv[0] = V(0); vv[1] = V(i); vv[2] = V(i + 1); emit_prim(&b, vv, 3); }
-        break;
+        for (int k = 0; idx && k < per; k++)
+            v[k] = idx[v[k]];
+        emit_prim(&b, v, per);
     }
-#undef V
     flush(&b);
     mem_free(b.remap);
     return b.hr;
@@ -1439,14 +1422,15 @@ static HRESULT draw_range(struct dc_dev *d, DWORD pt, DWORD first, DWORD nv, con
 /* non-indexed draws of more than 65535 vertices go in pieces */
 static HRESULT draw_plain(struct dc_dev *d, DWORD pt, DWORD start, DWORD count, const void *up, DWORD up_stride)
 {
-    if (pt < 1 || pt > 6 || !count)
-        return pt < 1 || pt > 6 ? DC_INVALIDCALL : DC_OK;
-    DWORD nv = dc_prim_vertices(pt, count);
+    if (pt < 1 || pt > 6)
+        return DC_INVALIDCALL;
+    if (!count)
+        return DC_OK;
+    DWORD nv = prim_vertices(pt, count);
     if (nv <= 65535 || pt == 6)
         return nv > 65535 ? DC_INVALIDCALL : draw_range(d, pt, start, nv, NULL, 0, up, up_stride);
     /* lists in whole primitives, strips with overlap (an even number, to keep the winding) */
-    DWORD per = pt == 1 ? 1 : pt == 2 ? 2 : pt == 4 ? 3 : 1;
-    DWORD chunk = pt == 3 ? 60000 : pt == 5 ? 60000 : (60000 / per) * per;
+    DWORD chunk = 60000;
     DWORD overlap = pt == 3 ? 1 : pt == 5 ? 2 : 0;
     DWORD pos = 0;
     HRESULT hr = DC_OK;
@@ -1458,21 +1442,16 @@ static HRESULT draw_plain(struct dc_dev *d, DWORD pt, DWORD start, DWORD count, 
     return hr;
 }
 
-static HRESULT check_scene(struct dc_dev *d)
-{
-    return d->in_scene ? DC_OK : DC_INVALIDCALL;
-}
-
 HRESULT dc_draw(struct dc_dev *d, DWORD pt, DWORD start, DWORD count)
 {
-    if (FAILED(check_scene(d)))
+    if (!d->in_scene)
         return DC_INVALIDCALL;
     return draw_plain(d, pt, start, count, NULL, 0);
 }
 
 HRESULT dc_draw_up(struct dc_dev *d, DWORD pt, DWORD count, const void *v, DWORD stride)
 {
-    if (FAILED(check_scene(d)) || !v || !stride)
+    if (!d->in_scene || !v || !stride)
         return DC_INVALIDCALL;
     return draw_plain(d, pt, 0, count, v, stride);
 }
@@ -1486,7 +1465,7 @@ static HRESULT draw_idx(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD 
         return DC_OK;
     if (nv > 65535)
         return DC_INVALIDCALL;
-    DWORD ni = dc_prim_vertices(pt, count);
+    DWORD ni = prim_vertices(pt, count);
     const WORD *ix = rebase(d, idx, idx32, ni, minv, nv);
     if (!ix)
         return DC_OUTOFMEMORY;
@@ -1498,14 +1477,14 @@ static HRESULT draw_idx(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD 
 
 HRESULT dc_draw_indexed(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD nv, DWORD start, DWORD count)
 {
-    if (FAILED(check_scene(d)) || !d->st.ib)
+    if (!d->in_scene || !d->st.ib)
         return DC_INVALIDCALL;
     struct dc_res *r = d->ops->res_of(d->st.ib);
     if (!r || !r->mem)
         return DC_INVALIDCALL;
     int idx32 = r->fmt == FMT_INDEX32;
     DWORD isz = idx32 ? 4 : 2;
-    if ((start + dc_prim_vertices(pt, count)) * isz > r->size)
+    if ((start + prim_vertices(pt, count)) * isz > r->size)
         return DC_INVALIDCALL;
     return draw_idx(d, pt, base, minv, nv, count, r->mem + start * isz, idx32, NULL, 0);
 }
@@ -1513,7 +1492,7 @@ HRESULT dc_draw_indexed(struct dc_dev *d, DWORD pt, int base, DWORD minv, DWORD 
 HRESULT dc_draw_indexed_up(struct dc_dev *d, DWORD pt, DWORD minv, DWORD nv, DWORD count, const void *idx,
                            int idx32, const void *v, DWORD stride)
 {
-    if (FAILED(check_scene(d)) || !idx || !v || !stride)
+    if (!d->in_scene || !idx || !v || !stride)
         return DC_INVALIDCALL;
     return draw_idx(d, pt, 0, minv, nv, count, idx, idx32, v, stride);
 }

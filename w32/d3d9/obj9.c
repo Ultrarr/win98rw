@@ -7,14 +7,23 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "d3d9i.h"
 
-static HRESULT get_device(struct dev9 *d, IDirect3DDevice9 **out)
-{
-    if (!out)
-        return D3DERR_INVALIDCALL;
-    *out = &d->iface;
-    IDirect3DDevice9_AddRef(*out);
-    return D3D_OK;
-}
+/* a declaration or a shader; the core frees it with its own object */
+struct decl9 {
+    struct child c;
+    struct dc_decl *d;
+    UINT n;                     /* elements, without the end */
+    D3DVERTEXELEMENT9 e[DECL_MAX + 1];
+};
+
+struct vsh9 {
+    struct child c;
+    struct dc_vs *vs;
+};
+
+struct sb9 {
+    struct child c;
+    struct dc_block *b;
+};
 
 /* ------------------------------------------------------- declarations */
 
@@ -22,46 +31,19 @@ static HRESULT get_device(struct dev9 *d, IDirect3DDevice9 **out)
 
 static HRESULT WINAPI dl_QueryInterface(IDirect3DVertexDeclaration9 *This, REFIID riid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IDirect3DVertexDeclaration9)) {
-        *out = This;
-        IDirect3DVertexDeclaration9_AddRef(This);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    return QUERY(&IID_IDirect3DVertexDeclaration9);
 }
 
 static ULONG WINAPI dl_AddRef(IDirect3DVertexDeclaration9 *This)
 {
-    struct decl9 *x = DECL(This);
-    LONG r = InterlockedIncrement(&x->ref);
-    if (r == 1) {
-        x->d->ref++;
-        IDirect3DDevice9_AddRef(&x->dev->iface);
-    }
-    return (ULONG)r;
+    ULONG r = child_AddRef(This);
+    if (r == 1)
+        DECL(This)->d->ref++;
+    return r;
 }
 
-static ULONG WINAPI dl_Release(IDirect3DVertexDeclaration9 *This)
-{
-    struct decl9 *x = DECL(This);
-    if (x->ref <= 0)
-        return 0;
-    LONG r = InterlockedDecrement(&x->ref);
-    if (!r) {
-        struct dev9 *d = x->dev;
-        dc_decl_unref(x->d);            /* may free x */
-        IDirect3DDevice9_Release(&d->iface);
-    }
-    return (ULONG)r;
-}
-
-static HRESULT WINAPI dl_GetDevice(IDirect3DVertexDeclaration9 *This, IDirect3DDevice9 **out)
-{
-    return get_device(DECL(This)->dev, out);
-}
+static void dl_gone(struct child *c) { dc_decl_unref(DECL(c)->d); }
+static ULONG WINAPI dl_Release(IDirect3DVertexDeclaration9 *This) { return child_release((struct child *)This, dl_gone); }
 
 static HRESULT WINAPI dl_GetDeclaration(IDirect3DVertexDeclaration9 *This, D3DVERTEXELEMENT9 *e, UINT *n)
 {
@@ -75,10 +57,10 @@ static HRESULT WINAPI dl_GetDeclaration(IDirect3DVertexDeclaration9 *This, D3DVE
 }
 
 static const IDirect3DVertexDeclaration9Vtbl decl9_vt = {
-    dl_QueryInterface, dl_AddRef, dl_Release, dl_GetDevice, dl_GetDeclaration,
+    dl_QueryInterface, dl_AddRef, dl_Release, (void *)child_GetDevice, dl_GetDeclaration,
 };
 
-HRESULT decl9_create(struct dev9 *d, const D3DVERTEXELEMENT9 *e, IDirect3DVertexDeclaration9 **out)
+HRESULT decl9_create(struct dev *d, const D3DVERTEXELEMENT9 *e, IDirect3DVertexDeclaration9 **out)
 {
     if (!e || !out)
         return D3DERR_INVALIDCALL;
@@ -112,14 +94,11 @@ HRESULT decl9_create(struct dev9 *d, const D3DVERTEXELEMENT9 *e, IDirect3DVertex
     dl->ref = 1;
     decl_finish(dl);
     dl->obj = x;
-    x->iface.lpVtbl = (IDirect3DVertexDeclaration9Vtbl *)&decl9_vt;
-    x->ref = 1;
-    x->dev = d;
+    child_init(&x->c, &decl9_vt, d);
     x->d = dl;
     x->n = n;
     memcpy(x->e, e, sizeof *e * (n + 1));
-    IDirect3DDevice9_AddRef(&d->iface);
-    *out = &x->iface;
+    *out = (IDirect3DVertexDeclaration9 *)x;
     return D3D_OK;
 bad:
     mem_free(x);
@@ -131,7 +110,7 @@ IDirect3DVertexDeclaration9 *decl9_of(struct dc_decl *x)
 {
     if (!x || !x->obj)
         return NULL;
-    IDirect3DVertexDeclaration9 *i = &((struct decl9 *)x->obj)->iface;
+    IDirect3DVertexDeclaration9 *i = x->obj;
     IDirect3DVertexDeclaration9_AddRef(i);
     return i;
 }
@@ -144,46 +123,19 @@ struct dc_decl *decl9_core(IDirect3DVertexDeclaration9 *i) { return i ? DECL(i)-
 
 static HRESULT WINAPI vs_QueryInterface(IDirect3DVertexShader9 *This, REFIID riid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IDirect3DVertexShader9)) {
-        *out = This;
-        IDirect3DVertexShader9_AddRef(This);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    return QUERY(&IID_IDirect3DVertexShader9);
 }
 
 static ULONG WINAPI vs_AddRef(IDirect3DVertexShader9 *This)
 {
-    struct vsh9 *x = VSH(This);
-    LONG r = InterlockedIncrement(&x->ref);
-    if (r == 1) {
-        x->vs->ref++;
-        IDirect3DDevice9_AddRef(&x->dev->iface);
-    }
-    return (ULONG)r;
+    ULONG r = child_AddRef(This);
+    if (r == 1)
+        VSH(This)->vs->ref++;
+    return r;
 }
 
-static ULONG WINAPI vs_Release(IDirect3DVertexShader9 *This)
-{
-    struct vsh9 *x = VSH(This);
-    if (x->ref <= 0)
-        return 0;
-    LONG r = InterlockedDecrement(&x->ref);
-    if (!r) {
-        struct dev9 *d = x->dev;
-        dc_vs_unref(x->vs);             /* may free x */
-        IDirect3DDevice9_Release(&d->iface);
-    }
-    return (ULONG)r;
-}
-
-static HRESULT WINAPI vs_GetDevice(IDirect3DVertexShader9 *This, IDirect3DDevice9 **out)
-{
-    return get_device(VSH(This)->dev, out);
-}
+static void vs_gone(struct child *c) { dc_vs_unref(VSH(c)->vs); }
+static ULONG WINAPI vs_Release(IDirect3DVertexShader9 *This) { return child_release((struct child *)This, vs_gone); }
 
 static HRESULT WINAPI vs_GetFunction(IDirect3DVertexShader9 *This, void *data, UINT *n)
 {
@@ -203,10 +155,10 @@ static HRESULT WINAPI vs_GetFunction(IDirect3DVertexShader9 *This, void *data, U
 }
 
 static const IDirect3DVertexShader9Vtbl vsh9_vt = {
-    vs_QueryInterface, vs_AddRef, vs_Release, vs_GetDevice, vs_GetFunction,
+    vs_QueryInterface, vs_AddRef, vs_Release, (void *)child_GetDevice, vs_GetFunction,
 };
 
-HRESULT vsh9_create(struct dev9 *d, const DWORD *code, IDirect3DVertexShader9 **out)
+HRESULT vsh9_create(struct dev *d, const DWORD *code, IDirect3DVertexShader9 **out)
 {
     if (!code || !out)
         return D3DERR_INVALIDCALL;
@@ -222,12 +174,9 @@ HRESULT vsh9_create(struct dev9 *d, const DWORD *code, IDirect3DVertexShader9 **
     }
     vs->ref = 1;
     vs->obj = x;
-    x->iface.lpVtbl = (IDirect3DVertexShader9Vtbl *)&vsh9_vt;
-    x->ref = 1;
-    x->dev = d;
+    child_init(&x->c, &vsh9_vt, d);
     x->vs = vs;
-    IDirect3DDevice9_AddRef(&d->iface);
-    *out = &x->iface;
+    *out = (IDirect3DVertexShader9 *)x;
     return D3D_OK;
 }
 
@@ -235,7 +184,7 @@ IDirect3DVertexShader9 *vsh9_of(struct dc_vs *x)
 {
     if (!x || !x->obj)
         return NULL;
-    IDirect3DVertexShader9 *i = &((struct vsh9 *)x->obj)->iface;
+    IDirect3DVertexShader9 *i = x->obj;
     IDirect3DVertexShader9_AddRef(i);
     return i;
 }
@@ -248,72 +197,48 @@ struct dc_vs *vsh9_core(IDirect3DVertexShader9 *i) { return i ? VSH(i)->vs : NUL
 
 static HRESULT WINAPI sb_QueryInterface(IDirect3DStateBlock9 *This, REFIID riid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IDirect3DStateBlock9)) {
-        *out = This;
-        IDirect3DStateBlock9_AddRef(This);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    return QUERY(&IID_IDirect3DStateBlock9);
 }
 
-static ULONG WINAPI sb_AddRef(IDirect3DStateBlock9 *This) { return (ULONG)InterlockedIncrement(&SB(This)->ref); }
-
-static ULONG WINAPI sb_Release(IDirect3DStateBlock9 *This)
+static void sb_gone(struct child *c)
 {
-    struct sb9 *s = SB(This);
-    LONG r = InterlockedDecrement(&s->ref);
-    if (!r) {
-        struct dev9 *d = s->dev;
-        dc_block_free(&d->dc, s->b);
-        mem_free(s);
-        IDirect3DDevice9_Release(&d->iface);
-    }
-    return (ULONG)r;
+    dc_block_free(&c->dev->dc, SB(c)->b);
+    mem_free(c);
 }
-
-static HRESULT WINAPI sb_GetDevice(IDirect3DStateBlock9 *This, IDirect3DDevice9 **out)
-{
-    return get_device(SB(This)->dev, out);
-}
+static ULONG WINAPI sb_Release(IDirect3DStateBlock9 *This) { return child_release((struct child *)This, sb_gone); }
 
 static HRESULT WINAPI sb_Capture(IDirect3DStateBlock9 *This)
 {
     struct sb9 *s = SB(This);
-    if (s->dev->dc.recording)
+    if (s->c.dev->dc.recording)
         return D3DERR_INVALIDCALL;
-    dc_block_capture(&s->dev->dc, s->b);
+    dc_block_capture(&s->c.dev->dc, s->b);
     return D3D_OK;
 }
 
 static HRESULT WINAPI sb_Apply(IDirect3DStateBlock9 *This)
 {
     struct sb9 *s = SB(This);
-    if (s->dev->dc.recording)
+    if (s->c.dev->dc.recording)
         return D3DERR_INVALIDCALL;
-    dc_block_apply(&s->dev->dc, s->b);
+    dc_block_apply(&s->c.dev->dc, s->b);
     return D3D_OK;
 }
 
 static const IDirect3DStateBlock9Vtbl sb9_vt = {
-    sb_QueryInterface, sb_AddRef, sb_Release, sb_GetDevice, sb_Capture, sb_Apply,
+    sb_QueryInterface, (void *)child_AddRef, sb_Release, (void *)child_GetDevice, sb_Capture, sb_Apply,
 };
 
-HRESULT sb9_create(struct dev9 *d, struct dc_block *b, IDirect3DStateBlock9 **out)
+HRESULT sb9_create(struct dev *d, struct dc_block *b, IDirect3DStateBlock9 **out)
 {
     struct sb9 *s = mem_alloc(sizeof *s);
     if (!s) {
         dc_block_free(&d->dc, b);
         return E_OUTOFMEMORY;
     }
-    s->iface.lpVtbl = (IDirect3DStateBlock9Vtbl *)&sb9_vt;
-    s->ref = 1;
-    s->dev = d;
+    child_init(&s->c, &sb9_vt, d);
     s->b = b;
-    IDirect3DDevice9_AddRef(&d->iface);
-    *out = &s->iface;
+    *out = (IDirect3DStateBlock9 *)s;
     return D3D_OK;
 }
 
@@ -322,45 +247,20 @@ HRESULT sb9_create(struct dev9 *d, struct dc_block *b, IDirect3DStateBlock9 **ou
 /* Drawing is done when the call returns, so an event has always passed.
  * Occlusion and the other counters are not there (CreateQuery says so). */
 
-#define QRY(i) ((struct query9 *)(i))
-
 static HRESULT WINAPI q_QueryInterface(IDirect3DQuery9 *This, REFIID riid, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &IID_IDirect3DQuery9)) {
-        *out = This;
-        IDirect3DQuery9_AddRef(This);
-        return S_OK;
-    }
-    *out = NULL;
-    return E_NOINTERFACE;
+    return QUERY(&IID_IDirect3DQuery9);
 }
 
-static ULONG WINAPI q_AddRef(IDirect3DQuery9 *This) { return (ULONG)InterlockedIncrement(&QRY(This)->ref); }
+static void q_gone(struct child *c) { mem_free(c); }
+static ULONG WINAPI q_Release(IDirect3DQuery9 *This) { return child_release((struct child *)This, q_gone); }
 
-static ULONG WINAPI q_Release(IDirect3DQuery9 *This)
-{
-    struct query9 *q = QRY(This);
-    LONG r = InterlockedDecrement(&q->ref);
-    if (!r) {
-        struct dev9 *d = q->dev;
-        mem_free(q);
-        IDirect3DDevice9_Release(&d->iface);
-    }
-    return (ULONG)r;
-}
-
-static HRESULT WINAPI q_GetDevice(IDirect3DQuery9 *This, IDirect3DDevice9 **out) { return get_device(QRY(This)->dev, out); }
-static D3DQUERYTYPE WINAPI q_GetType(IDirect3DQuery9 *This) { return QRY(This)->type; }
+static D3DQUERYTYPE WINAPI q_GetType(IDirect3DQuery9 *This) { return D3DQUERYTYPE_EVENT; }
 static DWORD WINAPI q_GetDataSize(IDirect3DQuery9 *This) { return sizeof(BOOL); }
 
 static HRESULT WINAPI q_Issue(IDirect3DQuery9 *This, DWORD flags)
 {
-    if (flags != D3DISSUE_END)
-        return D3DERR_INVALIDCALL;      /* an event has only an end */
-    QRY(This)->issued = 1;
-    return D3D_OK;
+    return flags == D3DISSUE_END ? D3D_OK : D3DERR_INVALIDCALL;     /* an event has only an end */
 }
 
 static HRESULT WINAPI q_GetData(IDirect3DQuery9 *This, void *data, DWORD size, DWORD flags)
@@ -374,23 +274,19 @@ static HRESULT WINAPI q_GetData(IDirect3DQuery9 *This, void *data, DWORD size, D
 }
 
 static const IDirect3DQuery9Vtbl query9_vt = {
-    q_QueryInterface, q_AddRef, q_Release, q_GetDevice, q_GetType, q_GetDataSize, q_Issue, q_GetData,
+    q_QueryInterface, (void *)child_AddRef, q_Release, (void *)child_GetDevice, q_GetType, q_GetDataSize, q_Issue, q_GetData,
 };
 
-HRESULT query9_create(struct dev9 *d, D3DQUERYTYPE t, IDirect3DQuery9 **out)
+HRESULT query9_create(struct dev *d, D3DQUERYTYPE t, IDirect3DQuery9 **out)
 {
     if (t != D3DQUERYTYPE_EVENT)
         return D3DERR_NOTAVAILABLE;
     if (!out)
         return D3D_OK;                  /* only asking whether the type is there */
-    struct query9 *q = mem_alloc(sizeof *q);
+    struct child *q = mem_alloc(sizeof *q);
     if (!q)
         return E_OUTOFMEMORY;
-    q->iface.lpVtbl = (IDirect3DQuery9Vtbl *)&query9_vt;
-    q->ref = 1;
-    q->dev = d;
-    q->type = t;
-    IDirect3DDevice9_AddRef(&d->iface);
-    *out = &q->iface;
+    child_init(q, &query9_vt, d);
+    *out = (IDirect3DQuery9 *)q;
     return D3D_OK;
 }

@@ -52,14 +52,32 @@ DWORD fmt_pitch(DWORD fmt, DWORD w)
 #define F_LASTBETA_UBYTE4 0x1000
 #define F_LASTBETA_COLOR 0x8000
 
-static int tex_dims(DWORD fvf, int i)
+/* floats of texture coordinate set i (D3DFVF_TEXTUREFORMATn) */
+static DWORD tex_dims(DWORD fvf, int i)
 {
-    switch ((fvf >> (16 + 2 * i)) & 3) {
-    case 0: return 2;
-    case 1: return 3;
-    case 2: return 4;
-    default: return 1;
-    }
+    static const BYTE dims[4] = { 2, 3, 4, 1 };
+    return dims[(fvf >> (16 + 2 * i)) & 3];
+}
+
+static int tex_count(DWORD fvf) { return (int)((fvf & F_TEXMASK) >> 8); }
+
+void fvf_layout(DWORD fvf, struct fvf_layout *l)
+{
+    DWORD pos = fvf & 0x00E;
+    l->normal = pos == F_XYZ ? 12 : pos == F_XYZRHW ? 16 : pos ? 16 + 2 * (pos - F_XYZB1) : 0;
+    l->diffuse = l->normal + (fvf & F_NORMAL ? 12 : 0) + (fvf & F_PSIZE ? 4 : 0);
+    l->specular = l->diffuse + (fvf & F_DIFFUSE ? 4 : 0);
+    l->tex[0] = l->specular + (fvf & F_SPECULAR ? 4 : 0);
+    l->ntex = imin(tex_count(fvf), 8);
+    for (int i = 0; i < l->ntex; i++)
+        l->tex[i + 1] = l->tex[i] + 4 * tex_dims(fvf, i);
+}
+
+DWORD fvf_stride(DWORD fvf)
+{
+    struct fvf_layout l;
+    fvf_layout(fvf, &l);
+    return l.tex[l.ntex];
 }
 
 int decl_size(DWORD type)
@@ -118,9 +136,8 @@ int decl_from_fvf(struct dc_decl *d, DWORD fvf)
         add(d, DT_D3DCOLOR, DU_COLOR, 0, 5, &off);
     if (fvf & F_SPECULAR)
         add(d, DT_D3DCOLOR, DU_COLOR, 1, 6, &off);
-    int nt = (int)((fvf & F_TEXMASK) >> 8);
-    for (int i = 0; i < nt && i < 8; i++)
-        add(d, DT_FLOAT1 + tex_dims(fvf, i) - 1, DU_TEXCOORD, i, 7 + i, &off);
+    for (int i = 0; i < tex_count(fvf) && i < 8; i++)
+        add(d, DT_FLOAT1 + (int)tex_dims(fvf, i) - 1, DU_TEXCOORD, i, 7 + i, &off);
     d->fvf = fvf;
     d->fvf_mask = fvf;
     return 1;
@@ -188,13 +205,10 @@ void decl_finish(struct dc_decl *d)
             ok = 0;
         }
     }
-    fvf = mask;
-    for (int i = 0; i < ntex; i++) {
-        int dm = dims[i] ? dims[i] : 2;
-        DWORD code = dm == 1 ? 3 : dm == 3 ? 1 : dm == 4 ? 2 : 0;
-        fvf |= code << (16 + 2 * i);
-    }
-    fvf |= (DWORD)ntex << 8;
+    static const BYTE format[DT_UNUSED + 1] = { [1] = 3, [3] = 1, [4] = 2 };   /* of a number of floats */
+    fvf = mask | (DWORD)ntex << 8;
+    for (int i = 0; i < ntex; i++)
+        fvf |= (DWORD)format[dims[i]] << (16 + 2 * i);
     d->fvf_mask = fvf;
     /* the order of an FVF: position, weights, normal, psize, diffuse, specular, textures */
     if (ok) {
