@@ -442,6 +442,131 @@ static void raster(void)
     DeleteFileA(path);
 }
 
+/* upright text in other units */
+static const struct { int mode; short wx, wy, vx, vy; } maps[] = {
+    { MM_TEXT, 0, 0, 0, 0 }, { MM_LOMETRIC, 0, 0, 0, 0 }, { MM_HIMETRIC, 0, 0, 0, 0 }, { MM_LOENGLISH, 0, 0, 0, 0 }, { MM_HIENGLISH, 0, 0, 0, 0 },
+    { MM_TWIPS, 0, 0, 0, 0 }, { MM_ISOTROPIC, 3, 3, 2, 2 }, { MM_ANISOTROPIC, 3, 3, 2, 2 }, { MM_ANISOTROPIC, 4, 4, 7, 7 }, { MM_ANISOTROPIC, 3, 2, 10, 3 },
+};
+
+static void set_map(HDC d, int m)
+{
+    SetMapMode(d, maps[m].mode);
+    if (maps[m].wx) {
+        SetWindowExtEx(d, maps[m].wx, maps[m].wy, NULL);
+        SetViewportExtEx(d, maps[m].vx, maps[m].vy, NULL);
+    }
+}
+
+/* h pixels in the units of the DC */
+static int units(HDC d, int h)
+{
+    SIZE w, v;
+    GetWindowExtEx(d, &w);
+    GetViewportExtEx(d, &v);
+    return MulDiv(h, w.cy < 0 ? -w.cy : w.cy, v.cy < 0 ? -v.cy : v.cy);
+}
+
+static void scales(void)
+{
+    static const short hs[] = { -10, -23, 31 };
+    static const INT dx[] = { 7, 3, 9, 5 };
+    char n[60];
+    SetBkMode(dc, OPAQUE);
+    SetBkColor(dc, RGB(255, 0, 0));
+    for (int m = 0; m < COUNT(maps); m++)
+        for (int k = 0; k < COUNT(hs) * 4; k++) {   /* plain, bold, italic, with a width */
+            const int s = k / COUNT(hs);
+            clear();
+            set_map(dc, m);
+            SetViewportOrgEx(dc, W / 2, H / 2, NULL);
+            struct want f = { units(dc, hs[k % COUNT(hs)]), s == 3 ? units(dc, 9) : 0, 0, 0, s == 1 ? 700 : 0, s == 2, 0, 0 };
+            HFONT h = font(&f), o = SelectObject(dc, h);
+            TEXTMETRICA t;
+            metrics();
+            GetTextMetricsA(dc, &t);
+            say(" m%d o%d", (int)t.tmMaxCharWidth, (int)t.tmOverhang);
+            SetTextAlign(dc, TA_UPDATECP);
+            MoveToEx(dc, 0, 0, NULL);
+            TextOutA(dc, 0, 0, "CEiAC", 5);     /* C starts left of its origin */
+            where();
+            INT to[4];
+            for (int i = 0; i < 4; i++)
+                to[i] = units(dc, dx[i] * 2);
+            MoveToEx(dc, 0, units(dc, maps[m].mode > MM_TEXT && maps[m].mode < MM_ISOTROPIC ? 60 : -60), NULL);
+            ExtTextOutA(dc, 0, 0, 0, NULL, "CABE", 4, to);
+            where();
+            SetTextAlign(dc, 0);
+            SelectObject(dc, o);
+            DeleteObject(h);
+            SetViewportOrgEx(dc, 0, 0, NULL);
+            SetMapMode(dc, MM_TEXT);
+            wsprintfA(n, "scale%d-%d-%d", m, hs[k % COUNT(hs)], s);
+            done(n, 1);
+        }
+    /* every cell height and average width: the size it picks */
+    for (int v = 1; v < 250; v++) {
+        struct want f = { v, 0, 0, 0, 0, 0, 0, 0 }, g = { -v / 4 - 6, v % 41 + 1, 0, 0, 0, 0, 0, 0 };
+        HFONT h = font(&f), o = SelectObject(dc, h);
+        SIZE z;
+        GetTextExtentPoint32A(dc, "EEEEEEEEEE", 10, &z);
+        say("%d %d ", (int)z.cx, (int)z.cy);
+        SelectObject(dc, h = font(&g));
+        GetTextExtentPoint32A(dc, "EEEEEEEEEE", 10, &z);
+        say("%d,", (int)z.cx);
+        DeleteObject(SelectObject(dc, o));
+        if (v % 25 == 24) {
+            wsprintfA(n, "sizes%d", v);
+            done(n, 0);
+        }
+    }
+}
+
+static int CALLBACK steps(HDC to, HANDLETABLE *t, const ENHMETARECORD *r, int n, LPARAM lp)
+{
+    (void)to, (void)t, (void)n, (void)lp;
+    if (r->iType == EMR_EXTTEXTOUTA || r->iType == EMR_EXTTEXTOUTW) {
+        const EMREXTTEXTOUTA *e = (const EMREXTTEXTOUTA *)r;
+        const INT *dx = (const INT *)((const char *)r + e->emrtext.offDx);
+        say(" b%d,%d,%d,%d d", (int)e->rclBounds.left, (int)e->rclBounds.top, (int)e->rclBounds.right, (int)e->rclBounds.bottom);
+        for (DWORD i = 0; i < e->emrtext.nChars; i++)
+            say(" %d", dx[i]);
+    }
+    return 1;
+}
+
+/* text recorded in other units and played into other shapes */
+static void replayed(void)
+{
+    static const RECT to[] = { { 0, 0, 100, 100 }, { 20, 10, 300, 120 }, { 5, 5, 60, 160 } };
+    static const short hs[][2] = { { -18, 0 }, { 33, 0 }, { -30, 9 } };
+    char n[60];
+    for (int m = 0; m < COUNT(maps); m++)
+        for (int k = 0; k < COUNT(hs) * 2; k++) {
+            HDC e = CreateEnhMetaFileA(NULL, NULL, NULL, NULL);
+            set_map(e, m);
+            struct want f = { units(e, hs[k / 2][0]), units(e, hs[k / 2][1]), 0, 0, k & 1 ? 700 : 0, 0, 0, 0 };
+            HFONT h = font(&f);
+            HGDIOBJ o = SelectObject(e, h);
+            SetBkMode(e, OPAQUE);
+            SetBkColor(e, RGB(255, 0, 0));
+            TextOutA(e, units(e, 40), units(e, maps[m].mode > MM_TEXT && maps[m].mode < MM_ISOTROPIC ? -30 : 30), "EADBi", 5);
+            SelectObject(e, o);
+            HENHMETAFILE mf = CloseEnhMetaFile(e);
+            ENHMETAHEADER eh;
+            GetEnhMetaFileHeader(mf, sizeof eh, &eh);
+            say("%d,%d,%d,%d", (int)eh.rclFrame.left, (int)eh.rclFrame.top, (int)eh.rclFrame.right, (int)eh.rclFrame.bottom);
+            EnumEnhMetaFile(dc, mf, steps, NULL, &to[0]);
+            for (int i = 0; i < COUNT(to); i++) {
+                clear();
+                PlayEnhMetaFile(dc, mf, &to[i]);
+                wsprintfA(n, "replay%d-%d-%d", m, k, i);
+                done(n, 1);
+            }
+            DeleteEnhMetaFile(mf);
+            DeleteObject(h);
+        }
+}
+
 static HBITMAP dib(int bpp)
 {
     struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } b;
@@ -515,6 +640,8 @@ void __stdcall start(void)
     mapped();
     recorded();
     raster();
+    scales();
+    replayed();
     depths(b8);
     SelectObject(dc, old);
     DeleteObject(b8);

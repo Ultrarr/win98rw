@@ -670,28 +670,11 @@ void mf_text(struct dc *d, HDC h, int x, int y, UINT opt, const RECT *rc, const 
     INT *w = mem_alloc((n ? n : 1) * sizeof *w);
     if (!w)
         return;
-    int total = 0;
-    for (UINT i = 0; i < n; i++) {
-        if (dx)
-            w[i] = dx[i];
-        else {
-            SIZE sz = { 0, 0 };
-            GetTextExtentPoint32A(h, s + i, 1, &sz);
-            w[i] = sz.cx;
-        }
-        total += w[i];
-    }
-    TEXTMETRICA tm;
-    GetTextMetricsA(h, &tm);
     RECT box;
-    /* the cell of upright text, also for a font at an angle, as Windows 98 */
-    const int side = d->align & (TA_LEFT | TA_RIGHT | TA_CENTER);
-    const int down = (d->align & TA_BASELINE) == TA_BASELINE ? tm.tmAscent : d->align & TA_BOTTOM ? tm.tmHeight : 0;
-    int left = d->align & TA_UPDATECP ? d->cur.x : x, top = d->align & TA_UPDATECP ? d->cur.y : y;
-    left -= side == TA_RIGHT ? total : side == TA_CENTER ? total / 2 : 0;
-    top -= (d->wey ^ d->vey) < 0 ? -down : down;
-    rc_set(&box, left, top, left + total, top + ((d->wey ^ d->vey) < 0 ? -tm.tmHeight : tm.tmHeight));
-    bound_rect(d, box.left, box.top, box.right - 1, box.bottom - ((d->wey ^ d->vey) < 0 ? -1 : 1));
+    const int here = d->align & TA_UPDATECP;
+    text_steps(d, here ? d->cur.x : x, here ? d->cur.y : y, s, n, dx, w, &box);
+    bound_dev(m, box.left, box.top);
+    bound_dev(m, box.right, box.bottom);
     if (rc && (opt & (ETO_OPAQUE | ETO_CLIPPED)))
         bound_rect(d, rc->left, rc->top, rc->right, rc->bottom);
     if (m->wmf) {
@@ -1146,8 +1129,8 @@ EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC h)
     if (m->have_frame)
         f = m->frame;
     else if (m->have_bounds)
-        rc_set(&f, b.left * mmw * 100 / pxw, b.top * mmh * 100 / pxh,
-               b.right * mmw * 100 / pxw, b.bottom * mmh * 100 / pxh);
+        rc_set(&f, mdiv(b.left, mmw * 100, pxw), mdiv(b.top, mmh * 100, pxh),
+               mdiv(b.right, mmw * 100, pxw), mdiv(b.bottom, mmh * 100, pxh));
     else
         rc_set(&f, 0, 0, -1, -1);
     memcpy(&hdr[6], &f, 16);
@@ -1894,23 +1877,38 @@ static void set_mode(struct emfplay *e, int mode)
         map_defaults(e);
 }
 
+/* the metafile's mapping: device units a unit */
+static void state_scale(const struct emfstate *s, double *x, double *y)
+{
+    double ax = s->wex ? s->vex / s->wex : 1, ay = s->wey ? s->vey / s->wey : 1;
+    if (s->mode == MM_ISOTROPIC && s->wex && s->wey) {
+        double px = ax < 0 ? -ax : ax, py = ay < 0 ? -ay : ay, a = px < py ? px : py;
+        ax = ax < 0 ? -a : a;
+        ay = ay < 0 ? -a : a;
+    }
+    *x = ax;
+    *y = ay;
+}
+
 /* a logical point of the metafile to the target's logical space */
+static void tpt_exact(struct emfplay *e, double x, double y, double *ox, double *oy)
+{
+    const struct emfstate *s = &e->st;
+    double wx = x * s->m11 + y * s->m21 + s->dx, wy = x * s->m12 + y * s->m22 + s->dy, ax, ay;
+    state_scale(s, &ax, &ay);
+    double dx = s->wex ? (wx - s->wox) * ax + s->vox : wx, dy = s->wey ? (wy - s->woy) * ay + s->voy : wy;
+    *ox = e->rx + (dx - e->fx) * e->kx;
+    *oy = e->ry + (dy - e->fy) * e->ky;
+}
+
+static int nearest(double v) { return (int)(v + (v < 0 ? -0.5 : 0.5)); }
+
 static void tpt(struct emfplay *e, double x, double y, int *ox, int *oy)
 {
-    struct emfstate *s = &e->st;
-    double wx = x * s->m11 + y * s->m21 + s->dx, wy = x * s->m12 + y * s->m22 + s->dy;
-    double vex = s->vex, vey = s->vey;
-    if (s->mode == MM_ISOTROPIC && s->wex && s->wey) {
-        double ax = vex / s->wex, ay = vey / s->wey;
-        double a = (ax < 0 ? -ax : ax) < (ay < 0 ? -ay : ay) ? (ax < 0 ? -ax : ax) : (ay < 0 ? -ay : ay);
-        vex = (ax < 0 ? -a : a) * s->wex;
-        vey = (ay < 0 ? -a : a) * s->wey;
-    }
-    double dx = s->wex ? (wx - s->wox) * vex / s->wex + s->vox : wx;
-    double dy = s->wey ? (wy - s->woy) * vey / s->wey + s->voy : wy;
-    double tx = e->rx + (dx - e->fx) * e->kx, ty = e->ry + (dy - e->fy) * e->ky;
-    *ox = (int)(tx + (tx < 0 ? -0.5 : 0.5));
-    *oy = (int)(ty + (ty < 0 ? -0.5 : 0.5));
+    double tx, ty;
+    tpt_exact(e, x, y, &tx, &ty);
+    *ox = nearest(tx);
+    *oy = nearest(ty);
 }
 
 /* a length: horizontal or vertical scale of the whole chain */
@@ -1997,7 +1995,9 @@ static void emf_set(struct emfplay *e, u32 i, HGDIOBJ h)
         DeleteObject(h);
 }
 
-static void emf_text(struct emfplay *e, const u8 *r, u32 size, const u8 *t, int wide)
+/* Into another metafile the text goes in the units of that one, as all
+ * else does, its font made at the scale. */
+static void emf_text_on(struct emfplay *e, const u8 *r, u32 size, const u8 *t, int wide)
 {
     int x, y;
     tpt(e, (int)rd32(t), (int)rd32(t + 4), &x, &y);
@@ -2030,6 +2030,90 @@ static void emf_text(struct emfplay *e, const u8 *r, u32 size, const u8 *t, int 
         ExtTextOutW(e->dc, x, y, opt, prc, (const WCHAR *)(r + offs), n, dx);
     else
         ExtTextOutA(e->dc, x, y, opt, prc, (const char *)(r + offs), n, dx);
+    mem_free(dx);
+}
+
+/* An axis of a text's mapping while an EMF plays, as Windows 98 has it: s
+ * device pixels a unit as the largest power of two whose product with s is
+ * still 16-bit, and that product rounded down. */
+static void text_axis(double s, int *we, int *ve)
+{
+    double a = s < 0 ? -s : s;
+    int w = 32768;
+    while (w > 1 && a * w > 32767)
+        w >>= 1;
+    int v = a * w > 32767 ? 32767 : imax(1, (int)(a * w));
+    *we = imin(w, 32767);
+    *ve = s < 0 ? -v : v;
+}
+
+/* Text keeps its own units: the font is made as the program made it, and
+ * the target's mapping is the whole way from them to the target's pixels
+ * while the text is drawn. */
+static void emf_text(struct emfplay *e, const u8 *r, u32 size, const u8 *t, int wide)
+{
+    struct dc *d = dc_get(e->dc);
+    int x = (int)rd32(t), y = (int)rd32(t + 4);
+    u32 n = rd32(t + 8), offs = rd32(t + 12), opt = rd32(t + 16) & ~(u32)ETO_GLYPH_INDEX, offdx = rd32(t + 36);
+    if (!d || offs > size || n > (size - offs) / (wide ? 2 : 1))
+        return;
+    if (d->mf) {
+        emf_text_on(e, r, size, t, wide);
+        return;
+    }
+    RECT rc, *prc = NULL;
+    if (opt & (ETO_OPAQUE | ETO_CLIPPED)) {
+        rc_set(&rc, (int)rd32(t + 20), (int)rd32(t + 24), (int)rd32(t + 28), (int)rd32(t + 32));
+        prc = &rc;
+    }
+    INT *dx = NULL;
+    if (offdx && offdx <= size && n && n <= (size - offdx) / 4 && (dx = mem_alloc_raw(n * sizeof *dx)))
+        memcpy(dx, r + offdx, n * sizeof *dx);
+    const int mode = d->mapmode, wex = d->wex, wey = d->wey, vex = d->vex, vey = d->vey;
+    const int wx = d->win_x, wy = d->win_y, vx = d->vp_x, vy = d->vp_y;
+    const struct emfstate *st = &e->st;
+    const int leans = st->m12 != 0 || st->m21 != 0;
+    double sx, sy, X, Y;
+    state_scale(st, &sx, &sy);
+    sx *= e->kx * vex / wex * (leans ? sq_root(st->m11 * st->m11 + st->m12 * st->m12) : st->m11);
+    sy *= e->ky * vey / wey * (leans ? sq_root(st->m21 * st->m21 + st->m22 * st->m22) : st->m22);
+    /* the origin on a whole pixel; of a turned text, whose font stays
+     * upright, the point it stands at */
+    tpt_exact(e, leans ? x : 0, leans ? y : 0, &X, &Y);
+    X = (X - wx) * vex / wex + vx;
+    Y = (Y - wy) * vey / wey + vy;
+    POINT cur = { lpx(d, d->cur.x), lpy(d, d->cur.y) };
+    text_axis(sx, &d->wex, &d->vex);
+    text_axis(sy, &d->wey, &d->vey);
+    d->mapmode = MM_ANISOTROPIC;
+    d->squeeze = e->kx * vex / wex / (e->ky * vey / wey);
+    if (st->mode >= MM_LOMETRIC && st->mode <= MM_TWIPS)
+        d->squeeze *= e->ppmx / e->ppmy;
+    if (d->squeeze < 0)
+        d->squeeze = -d->squeeze;
+    d->win_x = d->win_y = d->vp_x = d->vp_y = 0;
+    if (leans) {
+        X -= lpx(d, x);
+        Y -= lpy(d, y);
+    }
+    d->vp_x = nearest(X);
+    d->vp_y = nearest(Y);
+    d->cur.x = dpx(d, cur.x);
+    d->cur.y = dpy(d, cur.y);
+    if (wide)
+        ExtTextOutW(e->dc, x, y, opt, prc, (const WCHAR *)(r + offs), n, dx);
+    else
+        ExtTextOutA(e->dc, x, y, opt, prc, (const char *)(r + offs), n, dx);
+    cur.x = lpx(d, d->cur.x);
+    cur.y = lpy(d, d->cur.y);
+    d->squeeze = 0;
+    d->mapmode = mode;
+    d->wex = wex; d->wey = wey; d->vex = vex; d->vey = vey;
+    d->win_x = wx; d->win_y = wy; d->vp_x = vx; d->vp_y = vy;
+    if (d->align & TA_UPDATECP) {
+        d->cur.x = dpx(d, cur.x);
+        d->cur.y = dpy(d, cur.y);
+    }
     mem_free(dx);
 }
 
@@ -2211,9 +2295,12 @@ static void emf_play_rec(struct emfplay *e, const u8 *r, u32 size)
         LOGFONTA lf;
         memset(&lf, 0, sizeof lf);
         memcpy(&lf, lw, 28);
-        int sh = lf.lfHeight < 0 ? -1 : 1;
-        lf.lfHeight = sh * tlen(e, lf.lfHeight, 1);
-        lf.lfWidth = tlen(e, lf.lfWidth, 0);
+        struct dc *d = dc_get(dc);
+        if (d && d->mf) {                       /* emf_text_on */
+            int sh = lf.lfHeight < 0 ? -1 : 1;
+            lf.lfHeight = sh * tlen(e, lf.lfHeight, 1);
+            lf.lfWidth = tlen(e, lf.lfWidth, 0);
+        }
         WideCharToMultiByte(CP_ACP, 0, (const WCHAR *)(lw + 28), 32, lf.lfFaceName, 32, NULL, NULL);
         lf.lfFaceName[31] = 0;
         emf_set(e, U(0), CreateFontIndirectA(&lf));
