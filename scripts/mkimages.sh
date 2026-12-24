@@ -200,9 +200,10 @@ mkdir -p "$tmp/add/SYSTEM/IOSUBSYS"
 cp "$b/IOSTEST.VXD" "$tmp/add/SYSTEM/IOSUBSYS/"
 cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/W16H555.DRV" "$b/PENPROBE.EXE" "$b/CLRPROBE.EXE" "$b/HATCHPRB.EXE" "$b/PATHPRB.EXE" "$b/FONTPRB.EXE" "$b/ROTPRB.EXE" "$b/APIPROBE.EXE" "$b/APIPROBD.COM" "$b/SUBST.COM" \
     "$b/DLLPROB.EXE" "$b/DLLPRBS.EXE" "$b/DLLPRBA.DLL" "$b/DLLPRBB.DLL" "$tmp/add/"
-# W16MODE.DRV's mode list in its software key, on test.img only
+# W16MODE.DRV's and W16H555.DRV's mode lists in their software keys, on test.img only
 cp -r "$win" "$tmp/modewin"
 "$b/host/drvinst" /Q /D "$tmp/modewin" "$root/tests/drivers/MODETEST.INF" 'ROOT\W98RW0002'
+"$b/host/drvinst" /Q /D "$tmp/modewin" "$root/tests/drivers/H555TEST.INF" 'ROOT\W98RW0004'
 cp "$tmp/modewin/SYSTEM.DAT" "$tmp/add/"
 disk test.img 96 -- "${vxd_boot[@]}" \
     'V86TEST /T' 'HDTEST /T' 'XMSTEST /T' 'EMSTEST /T' 'VCPITEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' \
