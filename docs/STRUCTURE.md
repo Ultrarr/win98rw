@@ -210,7 +210,7 @@ Use [focused builds and tests](BUILD.md#focused-builds-and-tests) for one compon
 
 `make test` runs the host tests, then `scripts/test-qemu.sh`, which boots
 the images in QEMU: the runs are in `scripts/runs/`, one file for each
-group, the machine and the checks they share in `scripts/guest.sh`. Each test program runs with the `/T` switch and
+group, the machine and the checks they share in `scripts/guest.sh`. The scripts that measure one probe share `scripts/probe.sh`, the ones that try many disks `scripts/fatcase.sh`. Each test program runs with the `/T` switch and
 writes `NAME: PASS` to the QEMU debug console (port E9h) or powers the
 machine off with an error code. The script checks the exit status and
 the expected log markers, including the standalone VCPI test and both

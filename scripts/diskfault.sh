@@ -9,15 +9,12 @@
 # B= picks the build, whose usb.img and probes are used; PARTS="kfs
 # fsd busy silent usb usbfsd" the parts; RAM= the MiB (20); KEEP=directory keeps the logs.
 set -uo pipefail
-qemu=${QEMU:-qemu-system-i386}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b=${B:-$root/build}
 chk=${FAULTCHK:-$b}              # where FAULTCHK.EXE and FAULTDOS.COM are
 source "$root/scripts/disk.sh"
-tmp=$(mktemp -d)
-server=
-trap '[[ -n $server ]] && kill "$server" 2>/dev/null; rm -rf "$tmp"' EXIT
-export MTOOLS_SKIP_CHECK=1
+source "$root/scripts/guest.sh"
+source "$root/scripts/probe.sh"
 bad=0
 for part in ${PARTS:-kfs fsd busy silent usb usbfsd}; do
     c="$tmp/c.img" d="$tmp/d.img"
@@ -38,24 +35,16 @@ for part in ${PARTS:-kfs fsd busy silent usb usbfsd}; do
         log="$tmp/$part-$mode.log"
         disk="file=$d,format=raw"
         if [[ $mode == run ]]; then
-            rm -f "$tmp/nbd"
-            python3 "$root/scripts/faultdisk.py" "$d" "$tmp/nbd" $([[ $part == busy ]] && echo "5 4096") > "$tmp/$part-faults.log" &
-            server=$!
-            until [[ -S $tmp/nbd ]]; do sleep 0.1; kill -0 "$server" || exit 1; done
-            disk="driver=raw,file.driver=nbd,file.server.type=unix,file.server.path=$tmp/nbd"
+            slow "$d" "$tmp/nbd" $([[ $part == busy ]] && echo "5 4096") > "$tmp/$part-faults.log"
+            disk=$(slow_drive "$tmp/nbd")
         fi
         drive=(-drive "$disk,if=ide,index=1,cache=writeback,werror=report,rerror=report")
         [[ $part == usb* ]] && drive=(-device piix3-usb-uhci,id=hc
             -drive "$disk,if=none,id=stick,cache=writeback,werror=report,rerror=report"
             -device "usb-storage,bus=hc.0,drive=stick,removable=$([[ $part == usbfsd ]] && echo on || echo off)")
         rc=0
-        timeout 90 "$qemu" -cpu "${PROFILE:-486}" -m "${RAM:-20}" -display none -no-reboot -nic none -serial none -monitor none \
-            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-            -drive "file=$c,format=raw,if=ide,index=0,snapshot=on" \
-            "${drive[@]}" -boot c || rc=$?
-        wait_server=$server
-        server=
-        [[ -n $wait_server ]] && wait "$wait_server"
+        boot 90 "${PROFILE:-486}" "${RAM:-20}" "$log" -drive "$snap,file=$c,index=0" "${drive[@]}" || rc=$?
+        wait "${servers[@]}" 2>/dev/null; servers=()
         sed "s/^/$part: /" "$log" | tr -d '\r' | grep -aE 'FAULTCHK|FAULTDOS|panic|watchdog'
         [[ $rc == 1 ]] && grep -aq "FAULTCHK $mode PASS" "$log" &&
             { [[ $part$mode != kfsrun ]] || grep -aq 'FAULTDOS PASS' "$log"; } || { echo "$part $mode: FAIL (QEMU $rc)"; bad=1; }

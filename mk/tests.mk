@@ -132,7 +132,7 @@ DISKBG += DISKBG:diskbg
 # H03: pauses of first loads and a program start (scripts/loadgap.sh); H02b:
 # of writes and flushes, and how long a program waits when it writes files
 # (scripts/flushgap.sh); H08b: of one long call that computes in a system
-# DLL (scripts/callgap.sh)
+# DLL (scripts/wndgap.sh)
 DISKBG += LOADGAP:loadgap FLUSHGAP:flushgap WRITESPD:writespd CALLGAP:callgap
 # scripts/wndgap.sh PROBE=NAME. Pauses of window operations (WNDGAP) and of
 # drawing (GDIGAP); how the processor is divided between programs

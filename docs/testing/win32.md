@@ -1405,14 +1405,14 @@ Windows 98 SE from the StartUp group. Its lines go to port E9h and `C:\WRITESPD.
 Compare on one machine: the [emulated 20CT](gd5429.md) has the PIO disk this is about.
 `WRITESPD verify` reads the files again after a restart. [Results](../BENCH.md#writing-files).
 
-`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (2 to 5 minutes; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
+`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (2 to 5 minutes; also with `RAM=8 LIMIT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
 at once allocates and fills a quarter, a half and five eighths of the machine's memory, and later the same with nothing to write (`quiet`), first alone,
 then next to a busy thread, whose longest `gap` it prints: during the write, while the memory is used, and during `quiet`. The second `longest` belongs to `quiet`.
 Then the script checks the disk, and the file after a restart, as above. Require `WRITESPD verify done` and no `FAIL`.
 `ARGS=quick` runs the shorter half of the timings.
 `memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
 for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
-`tight` (`RAM=8 FLUSHGAP_TIMEOUT=300`, about 2 minutes) keeps ten sixteenths of the memory filled, writes 5 MB and inverts a bitmap that is in the swap file, by lines and
+`tight` (`RAM=8 LIMIT=300`, about 2 minutes) keeps ten sixteenths of the memory filled, writes 5 MB and inverts a bitmap that is in the swap file, by lines and
 in one call, alone and next to the busy thread. A minute of the taskbar's clock begins in most runs; start it several times. Results: [memory](../BENCH.md#with-all-memory-taken), [the clock](../BENCH.md#the-taskbars-clock-with-all-memory-taken).
 
 ### Pauses while DLLs load
@@ -1439,13 +1439,13 @@ no `FAIL`. For Windows 98 SE start `LOADGAP.EXE reads` with the same directory. 
 `STARTS=1`, about 20 s, times first starts: a program that CreateProcess finds in PATH's last folder, the first text in two fonts, and loads
 and a program from a CD, whose drive takes `CDSEEK=` ms (120) and `CDKIBPS=` (1200). Require `LOADGAP done` and no `FAIL`: the relocated DLLs' pointers are checked.
 `SE=IMAGE` runs it on a copy of a disk with Windows 98 SE (its partition at sector 63), a few minutes with
-`LOADGAP_TIMEOUT=400`. [Results](../BENCH.md#first-starts-path-fonts-and-cds). For a disc that is changed or taken out run [cdpage.sh](#programs-on-a-cd) too.
+`LIMIT=400`. [Results](../BENCH.md#first-starts-path-fonts-and-cds). For a disc that is changed or taken out run [cdpage.sh](#programs-on-a-cd) too.
 `make check-kernel` checks with random files that a write or delete reads nothing
 from the FAT after the kernel has looked at it (`probe_op` in [shortwrite.c](../../tests/host/shortwrite.c)).
 
 ### Pauses in long DLL calls
 
-`make CPU=486 B=build images build/CALLGAP.EXE`, then `scripts/callgap.sh`,
+`make CPU=486 B=build images build/CALLGAP.EXE`, then `PROBE=CALLGAP scripts/wndgap.sh`,
 about a minute. It boots a copy of `bench.img` on the clock of the
 486 [bench](../BENCH.md#how-we-measure) (`ICOUNT=` empty: at the host's
 speed, `QCPU=pentium`). [CALLGAP](../../tools/diskbg/callgap.c) first times
@@ -1471,7 +1471,7 @@ its copy in `C:\`. Results: [pauses](../BENCH.md#h08b-text-conversions),
 ### Pauses in window operations
 
 `make CPU=486 B=build images build/WNDGAP.EXE`, then `scripts/wndgap.sh`,
-about 20 s, with the settings of `callgap.sh`.
+about 20 s, with the settings of [CALLGAP](#pauses-in-long-dll-calls).
 [WNDGAP](../../tools/diskbg/wndgap.c) runs 43 USER32 operations alone and
 then next to a busy peer process: texts in an EDIT control, a list of
 1000 strings, 100 controls, whole windows, messages, text functions, drawing. For each it

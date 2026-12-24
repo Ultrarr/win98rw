@@ -5,7 +5,7 @@
  * checked against one worked out here. Then other threads are let in at every
  * instruction of short calls (the trap flag) and at the timer's ticks
  * of long ones, threads and a program end inside them, and a source faults
- * or comes from the disk. Run through scripts/callgap.sh. */
+ * or comes from the disk. Run through PROBE=CALLGAP scripts/wndgap.sh. */
 #include <windows.h>
 
 /* KERNEL32's own, not the compiler's */

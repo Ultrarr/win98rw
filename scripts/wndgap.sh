@@ -1,39 +1,31 @@
 #!/usr/bin/env bash
-# WNDGAP.EXE in QEMU (docs/testing/win32.md, "Pauses in window operations"),
-# or GDIGAP.EXE with PROBE=GDIGAP ("Pauses in drawing"): a copy of
-# build/bench.img whose desktop starts it instead of the usual probe.
-# Prints its lines. B= picks the build, EXE= another build's probe,
-# ICOUNT= the 2^n ns an instruction takes (default 5, the 486 of bench.sh;
-# empty: the host's speed), QCPU= and RAM= the machine (486, 20 MiB),
-# KEEP=file saves the whole log, ARGS= the arguments of the probe.
+# A probe from tools/diskbg in QEMU: WNDGAP.EXE (docs/testing/win32.md,
+# "Pauses in window operations"), or with PROBE= another: CALLGAP ("Pauses
+# in long DLL calls"), GDIGAP ("Pauses in drawing"), CPUSHARE, SIGNALS ...
+# A copy of build/bench.img whose desktop starts it instead of the usual
+# probe. Prints its lines. B= picks the build, EXE= another build's probe,
+# ARGS= its arguments, ICOUNT= the 2^n ns an instruction takes (default 5,
+# the 486 of bench.sh; empty: the host's speed), QCPU= and RAM= the machine
+# (486, 20 MiB), LIMIT= the seconds it may take (180), KEEP=file appends
+# the whole log.
 set -uo pipefail
-qemu=${QEMU:-qemu-system-i386}
 probe=${PROBE:-WNDGAP}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b=${B:-$root/build}
-export MTOOLS_SKIP_CHECK=1
-tmp=$(mktemp -d)
-pid=
-trap '[[ -n $pid ]] && kill "$pid" 2>/dev/null; rm -rf "$tmp"' EXIT
-img="$tmp/c.img" m="$tmp/c.img@@32256" log="$tmp/debug.log"
-cp --sparse=always "$b/bench.img" "$img" || exit 1
-mcopy -o -i "$m" "${EXE:-$b/$probe.EXE}" "$b/WINMM.DLL" "$b/COMCTL32.DLL" ::/ || exit 1
-mtype -i "$m" ::/SHELL.INI | sed "s/^Probe=W32PROBE.EXE.*/Probe=$probe.EXE${ARGS:+ $ARGS}\r/" > "$tmp/SHELL.INI"
-grep -qF "Probe=$probe.EXE" "$tmp/SHELL.INI" || exit 1
-printf '@ECHO OFF\r\nW98RW /T\r\nW32RUN SHELL\r\n' > "$tmp/AUTOEXEC.BAT"
-mcopy -o -i "$m" "$tmp/SHELL.INI" "$tmp/AUTOEXEC.BAT" ::/ || exit 1
+source "$root/scripts/guest.sh"
+source "$root/scripts/probe.sh"
+probe_disk
+put "${EXE:-$b/$probe.EXE}" "::/$probe.EXE"
+put "$b/WINMM.DLL" "$b/COMCTL32.DLL" ::/
+if [[ $probe == CALLGAP ]]; then
+    cat "$b"/{KERNEL32,USER32,GDI32}.DLL | head -c 700000 > "$tmp/CALLGAP.DAT"    # any bytes: a source on the disk
+    put "$tmp/CALLGAP.DAT" ::/
+fi
+probe_in_shell "$probe.EXE${ARGS:+ $ARGS}"
+probe_autoexec /T
 icount=${ICOUNT-5}
-"$qemu" -cpu "${QCPU:-486}" -m "${RAM:-20}" ${icount:+-icount "shift=$icount,sleep=off"} \
-    -rtc base=2026-01-15T12:00:00 -vga cirrus -display none \
-    -no-reboot -nic none -monitor none -serial none -debugcon "file:$log" \
-    -drive "file=$img,format=raw,if=ide,index=0" -boot c &
-pid=$!
-for (( i = 0; i < ${WNDGAP_TIMEOUT:-180} * 2; i++ )); do
-    grep -aqE "^$probe (done|FAIL)|panic:" "$log" 2>/dev/null && break
-    kill -0 $pid 2>/dev/null || break
-    sleep 0.5
-done
-printf '%sCFG cpu=%s ram=%s icount=%s\n' "$probe" "${QCPU:-486}" "${RAM:-20}" "$icount"
-grep -aE "^$probe|watchdog|panic" "$log" | tr -d '\r'
-[[ -n ${KEEP:-} ]] && cp "$log" "$KEEP"
-grep -aq "^$probe done" "$log" && ! grep -aqE 'panic:|watchdog:' "$log"
+timed "$machine_cpu" "$machine_ram" "$icount" "$log" -drive "$ide,file=$img"
+until_line "${LIMIT:-180}" "^$probe (done|FAIL)|panic:"
+stop
+printf '%sCFG cpu=%s ram=%s icount=%s\n' "$probe" "$machine_cpu" "$machine_ram" "$icount"
+probe_lines "$probe"
