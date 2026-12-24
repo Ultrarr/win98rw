@@ -615,6 +615,21 @@ int stroke_solid(const struct stroke *s)
            (s->d->s->is_screen || (s->d->s->chip && s->d->s->bpp == 8));
 }
 
+/* A level or upright line that is not all in r, as SE gives it to a driver:
+ * the pixels that show, from the left or the top on. MGA.DRV (Matrox Impression)
+ * leaves the program's first point out where it cuts such a line itself. */
+static void cut_straight(POINT q[2], const RECT *r)
+{
+    int level = q[0].y == q[1].y;
+    int a = level ? q[0].x : q[0].y, b = level ? q[1].x : q[1].y;
+    int from = imax(a < b ? a : b + 1, level ? r->left : r->top);
+    int to = imin(a < b ? b : a + 1, level ? r->right : r->bottom);
+    if (level)
+        q[0].x = from, q[1].x = to;
+    else
+        q[0].y = from, q[1].y = to;
+}
+
 /* A solid polyline by the display driver, in each visible
  * rectangle it may touch, the points without the offset of s->t */
 int stroke_driver(struct stroke *s, const POINT *p, int n)
@@ -634,6 +649,13 @@ int stroke_driver(struct stroke *s, const POINT *p, int n)
         box.top = imin(box.top, y);
         box.right = imax(box.right, x + 1);
         box.bottom = imax(box.bottom, y + 1);
+    }
+    const RECT *only = d->eff.n == 1 && n == 2 ? d->eff.r : NULL;
+    if (only && (q[0].x == q[1].x) != (q[0].y == q[1].y) && !(rc_in(only, q[0].x, q[0].y) && rc_in(only, q[1].x, q[1].y)) &&
+        rc_and(&r, only, &box)) {
+        cut_straight(q, only);
+        if (q[0].x >= q[1].x && q[0].y >= q[1].y)
+            return s->chip = 1;         /* only the end point, which is not drawn */
     }
     for (int i = 0; i < d->eff.n; i++)
         if (rc_and(&r, &d->eff.r[i], &box) && !drv_lines(d->s, &d->eff.r[i], q, n, s->fg, d->rop2))

@@ -1054,9 +1054,17 @@ in all 16 raster operations of a pen:
 - The call is `OS_POLYLINE` (18) with up to 64 points in the program's order, once for each
   visible rectangle, which is the clip rectangle. Longer polylines go in several calls, a polygon's
   outline ends at its first point. The last point is left out, as in GDI.
-- The pen comes from `RealizeObject` with a black PS_SOLID LOGPEN. GDI32 writes the pixel
-  value into its colour (offset 8 of the DIB engine's 12 bytes). A driver with a pen of
-  another size gets no lines.
+- The pens come from `RealizeObject` with a black and a white PS_SOLID LOGPEN, once per depth. GDI32 writes the pixel
+  value into the colour (offset 8 of the DIB engine's 12 bytes) of the white one, or takes the black one for the value 0: the
+  dword before the colour is 0 for black and 1 for others. A driver with a pen of another size gets no lines.
+- **A driver's own pen.** MGA.DRV (Matrox Impression) also returns 12, but writes 16 bytes: the last four are the pixel value repeated
+  (F9F9F9F9h, 7C007C00h), and its chip draws with those. GDI32 clears 44 bytes before the call. Where the black and the white pen differ
+  behind the 12 bytes, a dword with white's value repeated gets the new value repeated. A blue pen made by the driver must
+  come out the same, or the driver gets no lines and outlines (`own pen format, unknown` in the log).
+- **A level or upright line that is not all visible** goes to the driver as the pixels that show, from the left or the top on, if there is one
+  visible rectangle and the call has two points. SE does so: with the rectangle (50,50)-(150,120), 100,70 to 20,70 arrives as 50,70 to 101,70 and
+  150,70 to 60,70 as 61,70 to 150,70, but 100,70 to 50,70 as it is. Slanted lines, polylines and lines through several rectangles arrive
+  uncut on SE. The drivers cut those themselves, and MGA.DRV and S3MM.DRV get an end pixel of such a line wrong.
 - W16HOST's `DIB_Output` refuses (-1) what a driver passes on for its own screen, and
   counts it like the fills. After four in a row GDI32 draws lines itself until the mode
   changes, and the log says `lines at 8 bpp: not by the chip`.
