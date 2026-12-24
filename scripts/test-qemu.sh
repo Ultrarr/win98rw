@@ -24,7 +24,7 @@
 # recording and native sound drivers, "video" the Cirrus and ATI chip
 # drivers and the WDM layer on QEMU's edu device, "system" the system disk
 # and a file system driver through IFSMgr, "usb" the USB stack. Parts of
-# these alone: "serial" and "wininit" (of "main"), "setup" (of "system"),
+# these alone: "serial", "wininit" and "fm" (of "main"), "setup" (of "system"),
 # "sound-native" and "sound-ac97". CI runs the groups in parallel jobs.
 set -uo pipefail
 repeat=${REPEAT:-1}
@@ -41,7 +41,7 @@ wrong() { echo "FAIL: $*"; exit 1; }
 [[ $repeat =~ ^[1-9][0-9]*$ ]] || wrong "REPEAT=$repeat is not a count of 1 or more"
 read -ra names <<< "${groups//$'\n'/ }"
 for name in "${names[@]}"; do
-    [[ $name =~ ^(main|sound|video|system|usb|serial|wininit|setup|sound-native|sound-ac97)$ ]] ||
+    [[ $name =~ ^(main|sound|video|system|usb|serial|wininit|fm|setup|sound-native|sound-ac97)$ ]] ||
         wrong "no group $name (TEST_GROUPS=$TEST_GROUPS)"
 done
 groups=" ${names[*]} "

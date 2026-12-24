@@ -33,6 +33,7 @@ on:
           - shell
           - serial
           - wininit
+          - fm
           - setup
       cpu:
         description: CPU build

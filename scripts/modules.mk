@@ -3,7 +3,7 @@ MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d input w16 sound registry s
 WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis dlls vxd
 SUITES := kernel dpmi $(WINDOWS_SUITES)
 BUILDS := kernel dpmi $(MODULES_WITH_TESTS) wdm usb
-.PHONY: help test-wininit test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
+.PHONY: help test-wininit test-fm test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
 
 help:
 	@echo 'Build a component and its probes without images:'
@@ -11,7 +11,7 @@ help:
 	@echo 'Run host checks without a guest:'
 	@echo '  make check-NAME   NAME = $(patsubst check-%,%,$(HOST_CHECKS))'
 	@echo 'Boot one test suite in QEMU on a temporary disk:'
-	@echo '  make test-NAME    NAME = $(SUITES) wininit setup'
+	@echo '  make test-NAME    NAME = $(SUITES) fm wininit setup'
 	@echo 'Pack the setup medium for a CD or a USB stick (docs/SETUP.md):'
 	@echo '  make setup        -> $(B)/setup.iso'
 	@echo 'Pack the system disk for a manual run without the test disks:'
@@ -85,6 +85,10 @@ $(addprefix test-,$(SUITES)): test-%: $(B)/MBR.BIN $(FD)/FAT16.BIN
 # Files replaced and deleted before the system starts (docs/cleanroom/wininit.md)
 test-wininit: $(addprefix $(B)/,WININIT.EXE MBR.BIN W98RW.COM W98RW.SYS DONE.COM) $(FD)/FAT16.BIN
 	B=$(B) CPU=$(CPU) TEST_GROUPS=wininit bash scripts/test-qemu.sh
+
+# FM's copy and move between two disks (docs/testing/shell.md)
+test-fm: $(addprefix $(B)/,FMTEST.EXE MBR.BIN DONE.COM SYSTEM.DAT USER.DAT W98RW.COM W98RW.SYS $(WIN_FILES)) $(FD)/FAT16.BIN
+	B=$(B) CPU=$(CPU) TEST_GROUPS=fm bash scripts/test-qemu.sh
 
 # The setup medium installs on small disks (docs/SETUP.md)
 test-setup: setup

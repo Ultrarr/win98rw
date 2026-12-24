@@ -97,9 +97,10 @@ Success requires the expected markers and emulator exit status.
 | `test-shell` | Driver setup, CONTROL, SHELL, APPTEST and [Device Manager across five boots](testing/drivers.md#h06-driver-update-and-reboot) |
 | `test-serial` | SERTEST, W98AGENT and SERDOS with a host peer, plus the restart and sync tests on Pentium III |
 | `test-wininit` | [WININIT.INI](cleanroom/wininit.md#tests): files replaced and deleted before the kernel starts |
+| `test-fm` | FMTEST: [FM's copy and move](testing/shell.md#fm-copy-and-move-failures) between two disks, with failures; nothing may be lost |
 | `test-setup` | the [setup medium](SETUP.md#tests) on small disks, from CD and USB, up to the desktop |
 
-`test-wininit` also runs in the `main` group.
+`test-wininit` and `test-fm` also run in the `main` group.
 Select another suite and CPU in **Actions → Focused → Run workflow** for a
 [single CI run](STRUCTURE.md#ci). The suite `main` there is the integration
 runner's main group instead, with **repeat** boots of each profile and
@@ -113,7 +114,7 @@ count of 1 or more, when `PROFILES` or `TEST_GROUPS` holds an unknown
 name, or when `main` is selected and none of the profiles can run the
 build. A profile that the build cannot run is left out when another one
 can. Every selected main profile must have its own count in `SUMMARY`, for example
-`486-20m 3/3`. The refusal, USB, FAT and WININIT results are
+`486-20m 3/3`. The refusal, USB, FAT, FM and WININIT results are
 separate and do not replace it. `REPEAT` applies to
 the main test disk. Its timeout is 360 seconds per boot.
 

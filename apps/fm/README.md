@@ -43,13 +43,12 @@ next to FM.EXE. `FM.EXE C:\SOME\FOLDER` opens the left panel there.
 
 Copying uses its own 64 KiB buffer loop (time stamps and attributes are
 kept), so a long copy shows progress and stops on Esc. When a target exists
-FM asks once per operation: overwrite all, skip existing, or stop. Moving
-inside a drive is a rename; across drives it is a copy and a delete.
-
-**Data loss warning.** Moving a folder across drives can remove skipped
-source files. A failed replacement can lose the old destination. Keep
-copies of both versions and see the [FM checks](../../docs/testing/shell.md#fm-copy-and-move-failures)
-before testing these operations.
+FM asks once per operation: overwrite all, skip existing, or stop. The new
+file is written next to the old one and takes its place when it is complete,
+so replacing needs room for both. Moving inside a drive is a rename. Across
+drives it is a copy, after which the copied files are deleted; what was
+skipped or failed stays where it was. Esc during the copy keeps every source
+file. `make test-fm` runs the [checks](../../docs/testing/shell.md#fm-copy-and-move-failures).
 
 On win98rw: File Manager on the desktop, or `W32RUN FM` without it. The
 system disk has FM.EXE and FM.INI.

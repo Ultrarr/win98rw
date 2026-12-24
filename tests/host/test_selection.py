@@ -15,10 +15,11 @@ STANDINS = r"""
 main_run() { echo "BOOT $1"; log=$logs/$1.log rc=1 ok=1 ms=1; : > "$log"; }
 boot() { echo 'This build of win98rw needs' > "$4"; return 19; }
 wininit_run() { :; }
+fm_run() { :; }
 serial_run() { [[ -z ${LOSE:-} ]] || summary=; }
 restart_run() { :; }
 sync_run() { :; }
-readonly -f main_run boot wininit_run serial_run restart_run sync_run
+readonly -f main_run boot wininit_run fm_run serial_run restart_run sync_run
 """
 
 
