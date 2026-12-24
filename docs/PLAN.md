@@ -42,7 +42,7 @@ damage, preserve the [H01 test order](testing/win32.md#wine-sequence-through-d3d
 
 | Order | Task | What to verify |
 |---|---|---|
-| 1 | [I09 · 486 reference](plan/hardware.md#i-performance) | Keep the fixed [I09 measurements](BENCH.md#stage-0-on-the-486) and their [boot-time variation](BENCH.md#h02b-request-7). Record a [separate reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and repeat the compatibility checks on that fixture. |
+| 1 | [I09 · 486 reference](plan/hardware.md#i-performance) | Done (#PRNUM). The [reference on the pinned QEMU](BENCH.md#i09-on-the-pinned-qemu) stands beside the fixed [I09 measurements](BENCH.md#stage-0-on-the-486), and the compatibility checks passed on both builds. Compare the next 486 change with it. |
 
 The device and game checks below can run independently. Use
 separate disk copies and build directories. Compare with Windows 98 SE

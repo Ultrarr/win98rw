@@ -1026,6 +1026,13 @@ reference.
 
 ### Establishing a separate desktop reference
 
+For the pinned QEMU and toolchain this has been done. Use
+[i09-pinned.json](../bench/i09-pinned.json) as `--fixed` and
+[i09-pinned-443fa215.json](../bench/i09-pinned-443fa215.json) as the
+first `--prev`, for `series.py` and for every `waits.py` case they hold
+([results](../BENCH.md#i09-on-the-pinned-qemu)). Repeat the steps below
+only when one of those tools changes.
+
 The [local I09 measurements](../BENCH.md#stage-0-on-the-486) use a
 different QEMU version from the one pinned in `scripts/qemu.env`.
 Keep them intact. With another emulator or toolchain, build a separate
@@ -1124,9 +1131,22 @@ the original samples. Pass the matching JSON for each case. The
 reports the range and median. It counts a log only once even if it
 has two names, rejecting repeated inputs and output paths that reuse
 an input file. Apply the acceptance rules below to the
-matched cases. For `disk-icount-on/off` set `ICOUNT=5`. For `wait-fast`
+matched cases. For `disk-icount-on/off` set `ICOUNT=5` and take
+`sleep=off` out with the wrapper below. For `wait-fast`
 set `DISKBG_BPS=0`. For `wait-plain` also set `PLAIN_486=1` to run
 WAITPROB without a TSC. Keep host load low for wall-clock runs.
+
+With `sleep=off` the virtual clock skips ahead while the host's clock
+holds a throttled transfer back. DISKBG on `ce08798` then fails with
+`DISKBG FAIL create` on every boot, and the boot time of the desktop
+benchmark depends on the host. Pass both builds a QEMU without it, for
+`diskbg.sh` with `ICOUNT` and for a separate boot series of `bench.sh`:
+
+```sh
+printf '#!/bin/bash\nexec qemu-system-i386 "${@//,sleep=off/}"\n' > build/qemu-sleep
+chmod +x build/qemu-sleep
+QEMU=$PWD/build/qemu-sleep CPU=486 PROFILE=486 B="$b" ICOUNT=5 bash scripts/diskbg.sh
+```
 
 Keep the BENCHCFG line from the launcher and WAITCLOCK when present.
 The comparison checks the CPU, memory size, disk limit, instruction

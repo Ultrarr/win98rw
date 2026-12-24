@@ -612,7 +612,7 @@ W98TTF and some test dependencies came from an earlier 486 CI image.
 The kernel, loader, core Win32 DLLs, shell, FM and probes were rebuilt.
 Input hashes are in the desktop JSON. Use this series for like-for-like
 comparisons. [Establish a separate full toolchain reference](testing/win32.md#establishing-a-separate-desktop-reference)
-before accepting a change. Replaying the three original JSON files with
+before accepting a change ([recorded on 24 December](#i09-on-the-pinned-qemu)). Replaying the three original JSON files with
 `series.py --capture` reproduced every I09 sample and median. The [86Box controls](#i09-on-86box) are separate. No physical 486 was measured.
 
 ### Desktop
@@ -876,6 +876,113 @@ with warm-up does not explain the 88 KiB difference from idle.
 There was no continuing decline over the measured cycles. This is a
 different process from the W32PROBE desktop measurement. Both kernel
 maps reserve 32 KiB (eight pages) for the common stack.
+
+### I09 on the pinned QEMU
+
+The series above stay as they are. This is the separate reference for
+the pinned tools (24 December 2026): QEMU 11.1.0, GCC 16.2.0, binutils
+2.47 and NASM 3.02 from the toolchain container, on GitHub's runners.
+Everything on the disks was built from source by the same tools, for
+the starting point `ce08798` and for `main` at `443fa215`. Each case ran three
+times per build, one VM at a time, on one machine, in the order
+start, main, main, start, start, main. The DISKBG, WAITPROB, WAITDLL
+and MEMCHECK binaries are those of `443fa215` on both.
+[i09-pinned.json](bench/i09-pinned.json) holds the start and
+[i09-pinned-443fa215.json](bench/i09-pinned-443fa215.json) `main`, with
+all samples and file hashes. [How to use them](testing/win32.md#establishing-a-separate-desktop-reference).
+
+| Desktop, median | I09, local | Start, pinned | `443fa215`, pinned | Change |
+|---|---:|---:|---:|---:|
+| Boot to StartUp without `sleep=off`, ms | – | 2776 | 3003 | +8 % |
+| Used / free after 10 s, KiB | 5012 / 15468 | 5012 / 15468 | 5548 / 14932 | +536 |
+| Idle CPU, % | 0.494 | 0.490 | 0.603 | +0.11 pp |
+| Start and exit / window / FM ready, ms | 5.385 / 12.409 / 52.663 | 5.444 / 12.461 / 52.770 | 6.237 / 11.510 / 50.809 | +15 / −8 / −4 % |
+| Create, paint and close, ms | 3.882 | 3.876 | 3.288 | −15 % |
+| Post / cross-process send, µs | 44.3 / 93.5 | 44.3 / 93.0 | 46.4 / 98.8 | +5 / +6 % |
+| Open / list / small file, µs | 307 / 2999 / 826 | 308 / 2997 / 829 | 335 / 2861 / 892 | +9 / −5 / +8 % |
+| Write / read 256 KiB, ms | 10.450 / 7.372 | 10.468 / 7.373 | 9.547 / 7.722 | −9 / +5 % |
+| Kernel / desktop DLLs, KiB | 614 / 1024 | 614 / 1036 | 767 / 1688 | +25 / +63 % |
+
+The start gives the local series again within about 1 % in every row but
+the boot, so the change of QEMU, host and compiler moves nothing else. Full's
+own benchmark of `443fa215` on another runner gave the same medians within 1 %
+except boot and idle CPU. Against the start `main` crosses the limits for memory, image sizes,
+SendMessage, opening a file, the small file and the boot. The reasons are listed with the
+[reference of 24 December](#saved-reference-of-24-december-2026). Every row
+of the series without `sleep=off` is ahead of Windows 98's.
+
+With the standard `sleep=off` the boot took 3153, 3482 and 3159 ms on the
+start and 14910, 5078 and 8066 ms on `main`. Without it the three boots of
+a build stay within 2 %. Judge the boot only by
+`boot_without_sleep_off` in both files. In the standard series one window
+sample of `main` was 4.103 ms (the others 3.267 and 3.288).
+
+DISKBG at 1 MiB/s, median / worst of three:
+
+| Workload | Start: ms | 10 ms timer late, ms | Worker, % | `443fa215`: ms | Late | Worker |
+|---|---:|---:|---:|---:|---:|---:|
+| ReadFile 4 KiB | 1997 / 1999 | 24 / 34 | 91 | 2010 / 2010 | 1 / 8 | 96 |
+| ReadFile 64 KiB | 1989 / 1994 | 17 / 32 | 94 | 1965 / 1965 | 1 / 3 | 97 |
+| ReadFile 256 KiB | 1947 / 1958 | 7 / 11 | 94 | 1966 / 1967 | 1 / 1 | 96 |
+| _lread 4 KiB | 1968 / 1973 | 9 / 11 | 92 | 1978 / 1979 | 1 / 1 | 96 |
+| _hread 64 KiB | 1971 / 1979 | 16 / 26 | 93 | 1985 / 1985 | 1 / 3 | 96 |
+| CopyFileA | 3998 / 3999 | 37 / 41 | 49 | 2117 / 2117 | 3 / 3 | 96 |
+
+The 4 MiB read delivered 1049 KiB/s on the start and 1050 on `main`. The
+2 MiB write returned after 1629 and 4 ms: `main` writes back in the
+background. With `DISKWAIT=OFF` both let the others run less, as
+expected. Those samples are in the files.
+
+For the worker's share alone DISKBG ran with `ICOUNT=5` and a QEMU
+without `sleep=off`. With `sleep=off` the start failed with `DISKBG FAIL create`
+on all six boots, while `main` passed: a disk that stays silent on the skipping
+clock is what [#613](https://github.com/Ultrarr/win98rw/pull/613) made the kernel
+survive. The files hold the runs without it. The share
+was 97 to 98 % for every read on both builds and 86 % on the start against 96 % on
+`main` for CopyFileA. The elapsed times of this mode are no throughput.
+
+WAITPROB, median / worst in ms (`wait-slow`, 1 MiB/s):
+
+| Interval | Start: elapsed | Longest peer gap | `443fa215`: elapsed | Longest peer gap |
+|---|---:|---:|---:|---:|
+| Write 2 MiB | 1131 / 1140 | 1131 / 1140 | 4 / 4 | 4 / 4 |
+| Flush 2 MiB | 195 / 247 | 195 / 238 | 1943 / 2035 | 4 / 5 |
+| Flush 32 KiB | 3 / 3 | 3 / 3 | 2 / 275 | 2 / 4 |
+| Read and parse INI | 182 / 184 | 6 / 6 | 107 / 107 | 7 / 7 |
+| 100 further loads and unloads | 28 / 28 | 13 / 13 | 40 / 41 | 21 / 22 |
+| Attach with Sleep(100) | 107 / 110 | 2 / 2 | 102 / 105 | 2 / 2 |
+
+- **Write and flush.** The peer stood still for over a second on the start
+  and at most 5 ms on `main`. Together the two calls take longer
+  there, 1947 against 1335 ms, which is the drive's limit of 1 MiB/s. The start got its
+  2 MiB through faster than the limit, probably because QEMU's throttle lets
+  a burst pass. Without the limit (`wait-fast`) `main` takes 50 ms and the start 119.
+- **A small flush** took 275, 125 and 151 ms once in each of the three
+  profiles on `main`, with a peer gap of at most 4 ms. The start had 8 ms at worst.
+  Only the caller waits. Watch this row in the next series.
+- **Loading a DLL again** takes 0.40 ms against 0.28, and the longest gap
+  grew from 13 to 21 ms. It is the same in all four profiles. Both are far
+  below the 169 and 27 ms of the local series, so compare this row only within
+  the pinned series.
+- **INI after displacing the cache** (`wait-cold`): 299 / 353 ms against
+  380 / 381, gap 31 / 32 against 26 / 26.
+- **Memory.** MEMCHECK was identical in all three boots of a build. The
+  start had 15264 KiB at the lowest and 15384 after the tenth close, 4 KiB less
+  than the local series. `main` had 14704 and 14840. Neither loses memory
+  from cycle to cycle.
+
+**Compatibility.** `REPEAT=3 TEST_GROUPS=main` on the plain 486 with 20 MiB
+passed 3/3 on both builds: all log checks, the recorded sound, the kernel's log file and
+`fsck.fat`, with the expected watchdog action only. The start's test disk
+came from the same build as the timings ([run](https://github.com/Ultrarr/win98rw/actions/runs/51678353856)).
+So the failures of FSTEST, DOSPRMPT, GUITEST and the sound tests on the
+[local mixed disk](#compatibility-on-plain-486) do not occur on a fully
+rebuilt one. `443fa215` ran [three boots](https://github.com/Ultrarr/win98rw/actions/runs/51678346348)
+and [Full](https://github.com/Ultrarr/win98rw/actions/runs/51678249740): all three builds, every group and
+Wine's 124 tests passed. [Full on `ce08798`](https://github.com/Ultrarr/win98rw/actions/runs/51114044458)
+had passed every guest group too but failed 3 of the 124 Wine tests, a
+state of that revision. The 86Box checks and the NFS II SE race below do not
+depend on QEMU and were not repeated.
 
 ### I09 on 86Box
 
