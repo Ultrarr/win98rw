@@ -527,8 +527,14 @@ static void display_owner(int on)
 {
     BOOL (WINAPI *owner)(BOOL, void *, DWORD) =
         (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DisplayOwner");
-    if (owner && mode_set)
-        owner(on, on ? screen.bits : NULL, on ? (DWORD)(screen.pitch * screen.h) : 0);
+    if (!owner || !mode_set)
+        return;
+    /* A desktop behind a VBE bank window is drawn in ordinary memory, which
+     * is no frame buffer to keep from the card while a DOS program has the
+     * screen: bank_update stays off the card by itself then. */
+    int fb = on && !bank_desktop();
+    if (!owner(on, fb ? screen.bits : NULL, fb ? (DWORD)(screen.pitch * screen.h) : 0) && on)
+        dbgout("gdi: the kernel does not take the screen at %x, no DOS windows\n", (unsigned)screen.bits);
 }
 
 /* the driver moved the frame buffer (drv.c) */

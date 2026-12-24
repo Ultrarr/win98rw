@@ -198,6 +198,7 @@ void vbe_scan(void);
 int vbe_set(const struct w98rw_mode *m);
 extern int bank_dirty;
 void bank_flush(void);
+int bank_desktop(void);
 const struct w98rw_mode *disp_find(int w, int h, int bpp);   /* disp.c: a desktop mode */
 #define VBE_MAP_MAX (64u << 20)   /* the most of the card's memory vbe_map maps */
 void accel_vlb_leave(void);

@@ -72,6 +72,8 @@ sprites:
   `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
   of that size; try both. Mode X is plain VGA and should work on every
   laptop; note any that shows a wrong or rolling picture.
+  `SET W98RW_VBEBANK=1` likewise forces the 64 KiB bank window of old
+  VBE 1.2 cards on any card ([DOS windows there](gd5429.md#dos-windows)).
 - On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
   tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
   speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
