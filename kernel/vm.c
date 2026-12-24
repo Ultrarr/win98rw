@@ -1528,6 +1528,19 @@ static void kbd_traps(int on)
             vms[i].kq_n = 0;
 }
 
+/* Ctrl and Alt for hotkey(), from every byte that comes out of the
+ * controller. The desktop's bytes come either way: through vm_irq1 while it
+ * is in V86 mode, else its BIOS reads them (kbd_in). Alt pressed one way
+ * and released the other stayed down, and the first Enter in full screen
+ * then went back into the window. */
+static void mod_key(u8 b)
+{
+    if ((b & 0x7F) == 0x1D)
+        mod_ctrl = !(b & 0x80);
+    else if ((b & 0x7F) == 0x38)
+        mod_alt = !(b & 0x80);
+}
+
 static u32 kbd_in(u16 port, int size)
 {
     struct vm *v = vm_cur;
@@ -1549,8 +1562,11 @@ static u32 kbd_in(u16 port, int size)
     if (v != vm_focus)
         return v->klast;
     u8 st = inb(0x64), b = inb(0x60);
-    if ((st & 0x21) == 0x01 && input_kbd_byte(b))   /* a new byte from the keyboard */
-        v->klast = b = 0xD3;        /* Ctrl+Alt+Del, taken: the BIOS sees Del go up */
+    if ((st & 0x21) == 0x01) {      /* a new byte from the keyboard */
+        mod_key(b);
+        if (input_kbd_byte(b))
+            v->klast = b = 0xD3;    /* Ctrl+Alt+Del, taken: the BIOS sees Del go up */
+    }
     return b;
 }
 
@@ -1563,10 +1579,7 @@ static void kbd_out(u16 port, u32 val, int size)
 static int hotkey(u8 b)
 {
     u8 make = b & 0x7F;
-    if (make == 0x1D)
-        mod_ctrl = !(b & 0x80);
-    else if (make == 0x38)
-        mod_alt = !(b & 0x80);
+    mod_key(b);
     if (make == 0x1C && mod_alt && !mod_ctrl && owner && vm_focus != owner && vm_focus->dosbox) {
         /* Alt+Enter: back into the window (graphics modes stay full screen) */
         /* The Enter that opened full screen can come up here with Alt

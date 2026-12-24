@@ -259,7 +259,8 @@ disk native.img -- "${native_boot[@]}"
 # (W98RW_ACCEL=compat: pattern fills, no colour keys), and DirectDraw
 # without it (W98RW_DDHAL=0) for the HEL's speed on the same card; first
 # KDRVTEST, the kernel's services for chip drivers (with QEMU's edu device);
-# OVLTEST with overlays drawn by the CPU (W98RW_DDOVERLAY=soft)
+# OVLTEST with overlays drawn by the CPU (W98RW_DDOVERLAY=soft); last
+# DOSPRMPT with the desktop behind a bank window (W98RW_VBEBANK=1)
 # Install a display mini-VDD on both disks. ati.img gets the display node
 # by default; video.img turns that off (W98RW_VDD_PNP=0).
 cp -r "$win" "$tmp/vddwin"
@@ -270,7 +271,7 @@ cp "$tmp/vddwin/SYSTEM.DAT" "$tmp/add/"
 disk video.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=0' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RUN ACCTEST /T' 'W32RUN GUITEST /T' \
     'W32RUN DXTEST /T' 'W32RUN D3DTEST /T' 'SET W98RW_DDOVERLAY=soft' 'W32RUN OVLTEST /T' 'SET W98RW_DDOVERLAY=' \
     'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' \
-    'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
+    'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'SET W98RW_VBEBANK=1' 'W32RUN DOSPRMPT /T' 'SET W98RW_VBEBANK=' 'DONE'
 # ati.img: the Radeon driver on QEMU's ati-vga (rv100), whose VGA BIOS has
 # no 8-bit modes, so the desktop starts at 16 bits. Use a 32-bit desktop
 # for DISPCHK so that both the change and restore switch depths.

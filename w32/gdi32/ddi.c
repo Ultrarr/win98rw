@@ -86,6 +86,11 @@ void vbe_scan(void)
     int have13 = 0;
     if (!rm_int(0x10, &r) && (r.eax & 0xFFFF) == 0x004F && !memcmp(xb, "VESA", 4)) {
         vbe_ver = *(u16 *)(xb + 4);
+        /* W98RW_VBEBANK=1: the bank window of VBE 1.2 on any card (tests) */
+        char bk[4];
+        DWORD len = GetEnvironmentVariableA("W98RW_VBEBANK", bk, sizeof bk);
+        if (len && len < sizeof bk && bk[0] == '1')
+            vbe_ver = 0x102;
         vram_bytes = (u32)*(u16 *)(xb + 18) << 16;
         u32 fp = *(u32 *)(xb + 14);
         const u16 *list = (const u16 *)(((fp >> 16) << 4) + (fp & 0xFFFF));
@@ -360,6 +365,9 @@ static void bank_update(const RECT *rc)
     __sync_lock_release(&bank_lock);
 }
 
+/* the desktop is drawn in bank_fb, not on the card */
+int bank_desktop(void) { return bank_fb && screen.bits == bank_fb; }
+
 /* USER32 updates the cursor after GDI drawing. GdiFlush can also
  * present a batch explicitly. Never write over Mode X or a DOS VM. */
 void bank_flush(void)
@@ -374,7 +382,7 @@ EXPORT void WINAPI W98RW_DispUpdate(const RECT *r)
         modex_update(r);
     else if (dd_owned && cur_mode && (cur_mode->flags & W98RW_MODE_BANK))
         bank_update(r);
-    else if (!dd_owned && bank_fb && screen.bits == bank_fb)
+    else if (!dd_owned && bank_desktop())
         bank_update(r);
 }
 

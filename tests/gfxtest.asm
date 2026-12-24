@@ -319,8 +319,9 @@ start:
         mov     ax, 3D00h
         mov     dx, own_name
         int     21h
-        mov     al, 19
-        jc      gfail
+        jnc     .opened2
+        mov     al, 19                  ; (not before the jump: AX is the handle)
+        jmp     gfail
 .opened2:
         mov     bx, ax
         push    ds
