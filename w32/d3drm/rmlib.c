@@ -11,6 +11,7 @@
 #include "wine/debug.h"
 #include "../lib/mini.h"
 
+#ifdef W98RW_RMTRACE
 int w98rw_rm_trace;
 static int on_w98rw;
 
@@ -77,15 +78,18 @@ const char *w98rw_rm_dbgstr_an(const char *s, int n)
     b[i] = 0;
     return b;
 }
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 {
+#ifdef W98RW_RMTRACE
     if (reason == DLL_PROCESS_ATTACH) {
         char v[8];
         on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
         if (GetEnvironmentVariableA("W98RW_D3DRMTRACE", v, sizeof v) && v[0] >= '0' && v[0] <= '9')
             w98rw_rm_trace = v[0] - '0';
     }
+#endif
     return TRUE;
 }
 

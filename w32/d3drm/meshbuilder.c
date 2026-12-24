@@ -2144,11 +2144,53 @@ static D3DCOLOR WINAPI d3drm_mesh_builder3_GetVertexColor(IDirect3DRMMeshBuilder
     return 0;
 }
 
+/* win98rw: the faces of the material k (-1: all) as a group of the mesh */
+static HRESULT mesh_add_faces(struct d3drm_mesh *mesh, const struct d3drm_mesh_builder *mesh_builder, int k)
+{
+    IDirect3DRMMesh *iface = &mesh->IDirect3DRMMesh_iface;
+    struct mesh_material whole = { mesh_builder->color, mesh_builder->material, mesh_builder->texture };
+    const struct mesh_material *look = k < 0 ? &whole : &mesh_builder->materials[k];
+    struct mesh_group *group;
+    D3DRMGROUPINDEX id;
+    struct rm_faces f;
+    HRESULT hr = E_OUTOFMEMORY;
+    DWORD i;
+
+    if (!d3drm_mesh_builder_faces(mesh_builder, k, &f))
+        goto done;
+    hr = D3DRM_OK;
+    if (!f.count)
+        goto done;
+    if (f.per_face)     /* only the vertices then */
+        for (i = 0; i < f.count; i++)
+            memmove(f.data + i * f.per_face, f.data + i * (f.per_face + 1) + 1, f.per_face * sizeof(*f.data));
+    if (FAILED(hr = IDirect3DRMMesh_AddGroup(iface, f.nv, f.count, f.per_face, f.data, &id)))
+        goto done;
+    group = &mesh->groups[id];
+    for (i = 0; i < f.nv; i++)
+    {
+        /* a D3DRMVERTEX is a D3DVERTEX with a colour after it */
+        memcpy(&group->vertices[i], &f.v[i], sizeof(f.v[i]));
+        group->vertices[i].color = look->color;
+    }
+    group->color = look->color;
+    group->quality = mesh_builder->quality;
+    group->mapping = mesh_builder->perspective ? D3DRMMAP_PERSPCORRECT : 0;
+    hr = IDirect3DRMMesh_SetGroupMaterial(iface, id, (IDirect3DRMMaterial *)look->material);
+    if (SUCCEEDED(hr) && look->texture)
+        hr = IDirect3DRMMesh_SetGroupTexture(iface, id, (IDirect3DRMTexture *)look->texture);
+done:
+    free(f.v);
+    free(f.data);
+    return hr;
+}
+
 static HRESULT WINAPI d3drm_mesh_builder3_CreateMesh(IDirect3DRMMeshBuilder3 *iface, IDirect3DRMMesh **mesh)
 {
     struct d3drm_mesh_builder *mesh_builder = impl_from_IDirect3DRMMeshBuilder3(iface);
+    BOOL by_material = mesh_builder->nb_materials && mesh_builder->material_indices;
     HRESULT hr;
-    D3DRMGROUPINDEX group;
+    int k;
 
     TRACE("iface %p, mesh %p.\n", iface, mesh);
 
@@ -2159,121 +2201,16 @@ static HRESULT WINAPI d3drm_mesh_builder3_CreateMesh(IDirect3DRMMeshBuilder3 *if
     if (FAILED(hr))
         return hr;
 
-    /* If there is mesh data, create a group and put data inside */
-    if (mesh_builder->nb_vertices)
+    /* Groups are in reverse order compared to materials list in X file */
+    for (k = by_material ? mesh_builder->nb_materials - 1 : 0; SUCCEEDED(hr) && k >= 0; k--)
+        hr = mesh_add_faces(impl_from_IDirect3DRMMesh(*mesh), mesh_builder, by_material ? k : -1);
+    if (FAILED(hr))
     {
-        DWORD i, j;
-        int k;
-        D3DRMVERTEX* vertices;
-
-        if (!(vertices = calloc(mesh_builder->nb_vertices, sizeof(*vertices))))
-        {
-            IDirect3DRMMesh_Release(*mesh);
-            return E_OUTOFMEMORY;
-        }
-        for (i = 0; i < mesh_builder->nb_vertices; i++)
-            vertices[i].position = mesh_builder->vertices[i];
-        hr = IDirect3DRMMesh_SetVertices(*mesh, 0, 0, mesh_builder->nb_vertices, vertices);
-        free(vertices);
-
-        /* Groups are in reverse order compared to materials list in X file */
-        for (k = mesh_builder->nb_materials - 1; k >= 0; k--)
-        {
-            unsigned* face_data;
-            unsigned* out_ptr;
-            DWORD* in_ptr = mesh_builder->pFaceData;
-            ULONG vertex_per_face = 0;
-            BOOL* used_vertices;
-            unsigned nb_vertices = 0;
-            unsigned nb_faces = 0;
-
-            if (!(used_vertices = calloc(mesh_builder->face_data_size, sizeof(*used_vertices))))
-            {
-                IDirect3DRMMesh_Release(*mesh);
-                return E_OUTOFMEMORY;
-            }
-
-            if (!(face_data = calloc(mesh_builder->face_data_size, sizeof(*face_data))))
-            {
-                free(used_vertices);
-                IDirect3DRMMesh_Release(*mesh);
-                return E_OUTOFMEMORY;
-            }
-            out_ptr = face_data;
-
-            /* If all faces have the same number of vertex, set vertex_per_face */
-            for (i = 0; i < mesh_builder->nb_faces; i++)
-            {
-                /* Process only faces belonging to the group */
-                if (mesh_builder->material_indices[i] == k)
-                {
-                    if (vertex_per_face && (vertex_per_face != *in_ptr))
-                        break;
-                    vertex_per_face = *in_ptr;
-                }
-                in_ptr += 1 + *in_ptr * 2;
-            }
-            if (i != mesh_builder->nb_faces)
-                vertex_per_face = 0;
-
-            /* Put only vertex indices */
-            in_ptr = mesh_builder->pFaceData;
-            for (i = 0; i < mesh_builder->nb_faces; i++)
-            {
-                DWORD nb_indices = *in_ptr++;
-
-                /* Skip faces not belonging to the group */
-                if (mesh_builder->material_indices[i] != k)
-                {
-                    in_ptr += 2 * nb_indices;
-                    continue;
-                }
-
-                /* Don't put nb indices when vertex_per_face is set */
-                if (vertex_per_face)
-                    *out_ptr++ = nb_indices;
-
-                for (j = 0; j < nb_indices; j++)
-                {
-                    *out_ptr = *in_ptr++;
-                    used_vertices[*out_ptr++] = TRUE;
-                    /* Skip normal index */
-                    in_ptr++;
-                }
-
-                nb_faces++;
-            }
-
-            for (i = 0; i < mesh_builder->nb_vertices; i++)
-                if (used_vertices[i])
-                    nb_vertices++;
-
-            hr = IDirect3DRMMesh_AddGroup(*mesh, nb_vertices, nb_faces, vertex_per_face, face_data, &group);
-            free(used_vertices);
-            free(face_data);
-            if (SUCCEEDED(hr))
-                hr = IDirect3DRMMesh_SetGroupColor(*mesh, group, mesh_builder->materials[k].color);
-            if (SUCCEEDED(hr))
-                hr = IDirect3DRMMesh_SetGroupMaterial(*mesh, group,
-                        (IDirect3DRMMaterial *)mesh_builder->materials[k].material);
-            if (SUCCEEDED(hr) && mesh_builder->materials[k].texture)
-            {
-                IDirect3DRMTexture *texture;
-
-                IDirect3DRMTexture3_QueryInterface(mesh_builder->materials[k].texture,
-                        &IID_IDirect3DRMTexture, (void **)&texture);
-                hr = IDirect3DRMMesh_SetGroupTexture(*mesh, group, texture);
-                IDirect3DRMTexture_Release(texture);
-            }
-            if (FAILED(hr))
-            {
-                IDirect3DRMMesh_Release(*mesh);
-                return hr;
-            }
-        }
+        IDirect3DRMMesh_Release(*mesh);
+        *mesh = NULL;
     }
 
-    return D3DRM_OK;
+    return hr;
 }
 
 static HRESULT WINAPI d3drm_mesh_builder3_GetFace(IDirect3DRMMeshBuilder3 *iface,
@@ -2554,6 +2491,7 @@ HRESULT d3drm_mesh_builder_create(struct d3drm_mesh_builder **mesh_builder, IDir
     object->ref = 1;
     object->d3drm = d3drm;
     object->quality = D3DRMRENDER_GOURAUD;
+    object->color = 0xffffffff;
     IDirect3DRM_AddRef(object->d3drm);
 
     d3drm_object_init(&object->obj, classname);
@@ -2731,6 +2669,8 @@ static HRESULT WINAPI d3drm_mesh_AddGroup(IDirect3DRMMesh *iface, unsigned verte
 
     if (!face_data || !id)
         return E_POINTER;
+    if (!vertex_count || !face_count)
+        return D3DRMERR_BADVALUE;
 
     if (!d3drm_array_reserve((void **)&mesh->groups, &mesh->groups_size, mesh->nb_groups + 1, sizeof(*mesh->groups)))
         return E_OUTOFMEMORY;
@@ -2758,7 +2698,7 @@ static HRESULT WINAPI d3drm_mesh_AddGroup(IDirect3DRMMesh *iface, unsigned verte
         {
             nb_indices = *face_data_ptr;
             group->face_data_size += nb_indices + 1;
-            face_data_ptr += nb_indices;
+            face_data_ptr += nb_indices + 1;
         }
     }
 
@@ -2769,6 +2709,9 @@ static HRESULT WINAPI d3drm_mesh_AddGroup(IDirect3DRMMesh *iface, unsigned verte
     }
     memcpy(group->face_data, face_data, group->face_data_size * sizeof(*face_data));
 
+    group->color = 0xffffffff;
+    group->quality = D3DRMRENDER_GOURAUD;
+    group->mapping = 0;
     group->material = NULL;
     group->texture = NULL;
 
@@ -2830,16 +2773,30 @@ static HRESULT WINAPI d3drm_mesh_SetGroupColorRGB(IDirect3DRMMesh *iface,
 
 static HRESULT WINAPI d3drm_mesh_SetGroupMapping(IDirect3DRMMesh *iface, D3DRMGROUPINDEX id, D3DRMMAPPING value)
 {
-    FIXME("iface %p, id %#lx, value %#lx stub!\n", iface, id, value);
+    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, id %#lx, value %#lx.\n", iface, id, value);
+
+    if (id >= mesh->nb_groups)
+        return D3DRMERR_BADVALUE;
+
+    mesh->groups[id].mapping = value;
+
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm_mesh_SetGroupQuality(IDirect3DRMMesh *iface, D3DRMGROUPINDEX id, D3DRMRENDERQUALITY value)
 {
-    FIXME("iface %p, id %#lx, value %#lx stub!\n", iface, id, value);
+    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, id %#lx, value %#lx.\n", iface, id, value);
+
+    if (id >= mesh->nb_groups)
+        return D3DRMERR_BADVALUE;
+
+    mesh->groups[id].quality = value;
+
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm_mesh_SetGroupMaterial(IDirect3DRMMesh *iface,
@@ -2911,6 +2868,13 @@ static HRESULT WINAPI d3drm_mesh_GetGroup(IDirect3DRMMesh *iface, D3DRMGROUPINDE
         *face_count = mesh->groups[id].nb_faces;
     if (vertex_per_face)
         *vertex_per_face = mesh->groups[id].vertex_per_face;
+    if (face_data && (!face_data_size || *face_data_size < mesh->groups[id].face_data_size))
+    {
+        /* as Windows 98 SE */
+        if (face_data_size)
+            *face_data_size = 0;
+        return E_INVALIDARG;
+    }
     if (face_data_size)
         *face_data_size = mesh->groups[id].face_data_size;
     if (face_data)
@@ -2952,15 +2916,19 @@ static D3DCOLOR WINAPI d3drm_mesh_GetGroupColor(IDirect3DRMMesh *iface, D3DRMGRO
 
 static D3DRMMAPPING WINAPI d3drm_mesh_GetGroupMapping(IDirect3DRMMesh *iface, D3DRMGROUPINDEX id)
 {
-    FIXME("iface %p, id %#lx stub!\n", iface, id);
+    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
 
-    return 0;
+    TRACE("iface %p, id %#lx.\n", iface, id);
+
+    return id < mesh->nb_groups ? mesh->groups[id].mapping : 0;
 }
 static D3DRMRENDERQUALITY WINAPI d3drm_mesh_GetGroupQuality(IDirect3DRMMesh *iface, D3DRMGROUPINDEX id)
 {
-    FIXME("iface %p, id %#lx stub!\n", iface, id);
+    struct d3drm_mesh *mesh = impl_from_IDirect3DRMMesh(iface);
 
-    return 0;
+    TRACE("iface %p, id %#lx.\n", iface, id);
+
+    return id < mesh->nb_groups ? mesh->groups[id].quality : 0;
 }
 
 static HRESULT WINAPI d3drm_mesh_GetGroupMaterial(IDirect3DRMMesh *iface,

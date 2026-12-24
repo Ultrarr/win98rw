@@ -153,10 +153,11 @@ $(B)/D3D9.DLL: $(D3D9_OBJS)
 # to each process. Most of the code is Wine's (w32/d3drm, w32/d3dxof, LGPL,
 # built with Wine's warnings allowed); frames, drawing on D3DIM (render.c)
 # and the C library (rmlib.c) are ours. RMTEST.EXE checks them; the three
-# live on the IDE test disk (C:\RM), not on the floppies.
+# live on the IDE test disk (C:\RM), not on the floppies. RMTRACE=1 keeps
+# Wine's debug messages (use a B= of its own: the objects differ).
 RMFLAGS := -Os $(ARCH) -std=gnu11 -DNDEBUG -D_CRTIMP= -D__USE_MINGW_ANSI_STDIO=0 -ffreestanding \
 	-fno-tree-loop-distribute-patterns -fno-math-errno -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
-	-Wno-unused-parameter -Wno-discarded-qualifiers -Wno-sign-compare -Wno-missing-field-initializers -Wno-maybe-uninitialized -Iw32/d3drm
+	-Wno-unused-parameter -Wno-discarded-qualifiers -Wno-sign-compare -Wno-missing-field-initializers -Wno-maybe-uninitialized -Iw32/d3drm $(if $(RMTRACE),-DW98RW_RMTRACE)
 RMLINK := -shared -nostdlib -s -Wl,--kill-at -Wl,--disable-dynamicbase -Wl,--no-insert-timestamp \
 	-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup
 XOFSRC := $(wildcard w32/d3dxof/*.c) w32/d3drm/rmlib.c w32/lib/mini.c

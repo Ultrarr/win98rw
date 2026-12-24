@@ -107,7 +107,6 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
 | `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |
 | `DDTRACE`, `D3DTRACE` | `0`, `1` | DDRAW; D3DIM, D3D8, D3D9 | call logs |
-| `D3DRMTRACE` | `0`, `1`, `2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
 | `NTKTRACE` | `0`, `1`, `2` | NTOSKRNL | the WDM layer's messages ([WDM.md](WDM.md)) |
 | `REGTRACE` | `0`, `1` | kernel | each registry open, create, query and write a Win32 program makes, with the key path, value name and result, in the kernel log (`reg: ...`) |
 | `VMMTRACE` | `0`, `1` | kernel | trace VMM selector, page and VDD services (`vmm: ...`). Test boots (`W98RW /T`) always enable this trace. |
