@@ -314,7 +314,7 @@ is running and waits. Each case loads four times:
 | third, after it returned | `c000003e` | the same image, which now goes with `TWDEP.SYS` |
 | `TWNO` | `c000000e` | fresh data again |
 
-NTOSKRNL before #PRNUM panics in `TWIOQ` with a page fault (486,
+NTOSKRNL before #773 panics in `TWIOQ` with a page fault (486,
 QEMU).
 
 ### Sound
