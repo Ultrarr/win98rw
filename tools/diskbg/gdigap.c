@@ -276,6 +276,11 @@ static int state(void)
 
 static HRGN holes;                  /* 300 teeth, as region() makes them */
 static HDC m16;                     /* a DIB section of 16 bits a pixel */
+static HDC deep[3];                 /* of 16, 24 and 32: the desktop's 8 bits onto them */
+static int from8(int i) { return BitBlt(deep[i], 0, 0, W, H, mem, 0, 0, SRCCOPY); }
+static int from8_16(void) { return from8(0); }
+static int from8_24(void) { return from8(1); }
+static int from8_32(void) { return from8(2); }
 
 static HBRUSH checked(void)         /* a pattern brush */
 {
@@ -387,6 +392,7 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "region-invert", rgn_invert }, { "region-frame", rgn_frame }, { "self-grow", self_grow },
     { "self-shrink", self_shrink }, { "self-mirror", self_mirror }, { "self-grow16", self_grow16 },
     { "self-mirror16", self_mirror16 }, { "self-xor16", self_rop16 },
+    { "from8-16", from8_16 }, { "from8-24", from8_24 }, { "from8-32", from8_32 },
 };
 #define NOPS (sizeof ops / sizeof ops[0])
 static DWORD alone[NOPS];
@@ -398,9 +404,25 @@ static void pump(void)
         DispatchMessageA(&m);
 }
 
+/* from8's surfaces: 2 MB that the operations before it do without */
+static void make_deep(void)
+{
+    BITMAPINFOHEADER o = bi;
+    void *bits;
+    o.biWidth = W;
+    o.biHeight = H;
+    for (int i = 0; i < 3; i++) {
+        o.biBitCount = (WORD)(16 + 8 * i);
+        deep[i] = CreateCompatibleDC(dc);
+        check(deep[i] && SelectObject(deep[i], CreateDIBSection(dc, (BITMAPINFO *)&o, DIB_RGB_COLORS, &bits, NULL, 0)) && from8(i), "16 to 32 bits");
+    }
+}
+
 static void run(int with_peer)
 {
     for (DWORD i = 0; i < NOPS; i++) {
+        if (ops[i].fn == from8_16 && !deep[0])
+            make_deep();
         pump();
         Sleep(30);
         if (with_peer) {
