@@ -27,10 +27,14 @@
  * /D  The same in DirectDraw's exclusive mode, with and without
  *     DDSCL_ALLOWREBOOT and with the hook.
  *
- * All but /K and /D without a switch. The log goes to C:\SCRPROBE.LOG and the
+ * /A  Where does Alt+Tab go when the program's window is the only one? A
+ *     plain window, one that covers the screen, and exclusive mode in the
+ *     desktop's and in another mode; the messages the window gets.
+ *
+ * All but /K, /D and /A without a switch. The log goes to C:\SCRPROBE.LOG and the
  * emulator's debug console, or the console alone with /T. The switches
  * come from C:\SCRPROBE.ARG when there are none (WIN.INI's run= passes
- * none). Only /K and /D need a driver outside.
+ * none). Only /K, /D and /A need a driver outside.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTINPUT_VERSION 0x300
@@ -699,6 +703,61 @@ static void part_keys(void)
     DestroyWindow(win);
 }
 
+static WNDPROC alone_old;
+static LRESULT CALLBACK alone_proc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_ACTIVATEAPP || m == WM_ACTIVATE || m == WM_SIZE || m == WM_SYSCOMMAND || m == WM_KILLFOCUS || m == WM_SETFOCUS ||
+        m == WM_SYSKEYUP || m == WM_KEYUP || m == WM_DISPLAYCHANGE) {
+        char s[100];
+        wsprintfA(s, "SCRPROBE:   message %x %x %lx", m, w, (unsigned long)(m == WM_SIZE || m == WM_ACTIVATE ? 0 : l));
+        note(s);
+    }
+    return CallWindowProcA(alone_old, h, m, w, l);
+}
+
+/* Alt+Tab with no other window to go to */
+static void part_alone(void)
+{
+    static const char *const kinds[] = { "a window", "a window over the screen", "exclusive, the desktop's mode", "exclusive, another mode" };
+    note("SCRPROBE: == alone");
+    for (int i = 0; i < 4; i++) {
+        char s[200], c[40];
+        win = i ? make("SCRPROBE", WS_POPUP, 0, 0, sw, sh) : make("SCRPROBE", WS_OVERLAPPEDWINDOW, 100, 100, 300, 200);
+        SetForegroundWindow(win);
+        settle(300);
+        dd = NULL;
+        if (i >= 2) {
+            if (DirectDrawCreateEx(NULL, (void **)&dd, &iid_dd7, NULL))
+                break;
+            say("exclusive", IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN));
+            if (i == 3)
+                say("SetDisplayMode", IDirectDraw7_SetDisplayMode(dd, 640, 480, 16, 0, 0));
+            settle(500);
+        }
+        alone_old = (WNDPROC)SetWindowLongA(win, GWL_WNDPROC, (LONG)alone_proc);
+        for (int j = 0; j < 4; j++) {
+            wsprintfA(s, "SCRPROBE: %s, press %d", kinds[i], j + 1);
+            note(s);
+            note("SCRPROBE: PRESS alt-tab");
+            settle(2500);
+            HWND f = GetForegroundWindow();
+            c[0] = 0;
+            if (f)
+                GetClassNameA(f, c, sizeof c);
+            wsprintfA(s, "SCRPROBE: in front %s, active %d, minimized %d, visible %d, parameter %d", f == win ? "the window" : f ? c : "nothing",
+                      GetActiveWindow() == win, IsIconic(win), IsWindowVisible(win), locked());
+            note(s);
+        }
+        SetWindowLongA(win, GWL_WNDPROC, (LONG)alone_old);
+        if (dd) {
+            IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
+            IDirectDraw7_Release(dd);
+        }
+        DestroyWindow(win);
+        settle(500);
+    }
+}
+
 static int has(const char *c, char k)
 {
     for (; *c; c++)
@@ -726,7 +785,7 @@ void __stdcall start_(void)
         DWORD n;
         ReadFile(f, arg, sizeof arg - 1, &n, NULL);
         CloseHandle(f);
-        if (!has(c, 'p') && !has(c, 'c') && !has(c, 'b') && !has(c, 's') && !has(c, 'k') && !has(c, 'd'))
+        if (!has(c, 'p') && !has(c, 'c') && !has(c, 'b') && !has(c, 's') && !has(c, 'k') && !has(c, 'd') && !has(c, 'a'))
             c = arg;
     }
     if (!has(c, 't')) {
@@ -734,7 +793,7 @@ void __stdcall start_(void)
         if (log_file == INVALID_HANDLE_VALUE)
             log_file = NULL;
     }
-    int all = !has(c, 'p') && !has(c, 'c') && !has(c, 'b') && !has(c, 's') && !has(c, 'k') && !has(c, 'd');
+    int all = !has(c, 'p') && !has(c, 'c') && !has(c, 'b') && !has(c, 's') && !has(c, 'k') && !has(c, 'd') && !has(c, 'a');
     WNDCLASSA wc = { 0 };
     wc.lpfnWndProc = DefWindowProcA;
     wc.hInstance = GetModuleHandleA(NULL);
@@ -754,6 +813,8 @@ void __stdcall start_(void)
         part_keys();
     if (has(c, 'd'))
         part_exclusive_keys();
+    if (has(c, 'a'))
+        part_alone();
     if (all || has(c, 'p') || has(c, 'c')) {
         win = make("SCRPROBE", WS_POPUP, 0, 0, sw, sh);
         SetForegroundWindow(win);

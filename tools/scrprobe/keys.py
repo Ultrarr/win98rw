@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Presses the keys SCRPROBE.EXE /K asks for in QEMU.
+"""Presses the keys SCRPROBE.EXE /K, /D or /A asks for in QEMU.
 
 usage: keys.py MONITOR_SOCKET DEBUGCON_LOG
 

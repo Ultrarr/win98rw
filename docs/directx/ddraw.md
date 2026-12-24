@@ -327,17 +327,18 @@ Entering exclusive mode, and every repeated request for it, also sets
 `DDSCL_ALLOWREBOOT`. Alt+Tab and Ctrl+Esc then only send the key's
 release to the program. When the release of Tab or Esc reaches the
 subclassed window, DDRAW clears the parameter and has USER32 switch or
-open Start (`W98RW_UserSwitchKey`). Until the next request for exclusive
-mode USER32 answers the keys at once. So a program keeps the user in when
+open Start (`W98RW_UserSwitchKey`). With no other window to go to,
+Alt+Tab goes to the shell's desktop (`SetShellWindow`). So a program keeps the user in when
 its keyboard hook eats Tab ([Need for Speed II SE](../GAMES.md#alttab-in-games))
 or a child window has the focus. Ctrl+Alt+Del works all the time.
 
 On `WM_ACTIVATEAPP FALSE` the primary chain becomes lost even when
 the application kept the desktop mode. `TestCooperativeLevel` answers
-`DDERR_NOEXCLUSIVEMODE` while away. If DirectDraw changed modes, it
-also restores the desktop mode and minimizes the window unless
+`DDERR_NOEXCLUSIVEMODE` while away. DirectDraw restores the desktop
+mode if it changed it, and minimizes the window unless
 `DDSCL_NOWINDOWCHANGES` was requested. On `WM_ACTIVATEAPP TRUE` it
-sets the game's mode again when needed and calls the program's window
+sets the game's mode again when needed, restores the window, holds the
+keys again and calls the program's window
 procedure, which can restore its surfaces.
 
 The rest follows Windows 98 SE as [FSPROBE](../testing/display.md#leaving-and-regaining-full-screen)
@@ -407,7 +408,8 @@ Known differences: the focus and active window are global in win98rw,
 not per thread. SE parks a minimized window at 3000,3000 and leaves it
 topmost; win98rw keeps its rectangle and drops the topmost style. SE
 sends the game's window `WM_ACTIVATEAPP FALSE` twice on Alt+Tab away,
-win98rw once; a window of a process that ends gets one from win98rw and
+win98rw once. The first Alt+Tab after the return does nothing on SE and
+leaves here; a window of a process that ends gets one from win98rw and
 none on SE. After Alt+Tab away in the desktop's own mode the lost
 surfaces keep their video memory until `Restore` or `Release` here; SE
 frees it at once. When another program's window comes to the front by

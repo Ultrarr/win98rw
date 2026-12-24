@@ -998,29 +998,37 @@ static void tasklist_key(void)
  * two and holding Alt walks the list. A minimized window is activated and
  * then gets SC_RESTORE, as on Windows 98 SE (FSPROBE: a full-screen
  * DirectDraw window that minimized itself, still topmost in Z order, comes
- * back on the second Alt+Tab). There is no switcher box (yet). */
+ * back on the second Alt+Tab). From the desktop or the taskbar the first
+ * window of the list is next. There is no switcher box (yet). */
 static HWND tab_list[32];
 static int tab_n, tab_i, tab_seq;
+static struct wnd *active_task(void)
+{
+    struct wnd *a = active_w;
+    while (a && a->owner)
+        a = a->owner;
+    return a;
+}
+
 static void alt_tab(int back)
 {
     alt_alone = 0;
+    struct wnd *a = active_task();
     if (!tab_seq) {
-        tab_n = tab_i = 0;
-        struct wnd *a = active_w;
-        while (a && a->owner)
-            a = a->owner;
+        tab_n = 0;
         if (a && SHELL_TOP(a) && (a->style & WS_VISIBLE) && !(a->style & WS_DISABLED))
             tab_list[tab_n++] = a->h;
+        tab_i = tab_n - 1;
         for (struct wnd *s = desktop->child; s && tab_n < 32; s = s->next)
             if (s != a && SHELL_TOP(s) && (s->style & WS_VISIBLE) && !(s->style & WS_DISABLED))
                 tab_list[tab_n++] = s->h;
         tab_seq = 1;
     }
-    if (tab_n < 2)
+    if (!tab_n)
         return;
-    tab_i = (tab_i + (back ? tab_n - 1 : 1)) % tab_n;
+    tab_i = tab_i < 0 ? (back ? tab_n - 1 : 0) : (tab_i + (back ? tab_n - 1 : 1)) % tab_n;
     struct wnd *t = W(tab_list[tab_i]);
-    if (!t)
+    if (!t || (t == a && !t->iconic))
         return;
     activate(t, ACT_USER);
     if ((t = W(tab_list[tab_i])) != NULL && t->iconic)
@@ -1132,7 +1140,9 @@ static int locked_key(int dik, int vk, u8 shifts, LPARAM lp)
 
 /* DDRAW.DLL holds the keys in exclusive mode and does what the user asked
  * for when the release reaches the program's window. A program that keeps
- * the release from its window cannot be left (Windows 98 SE, SCRPROBE /D). */
+ * the release from its window cannot be left (Windows 98 SE, SCRPROBE /D).
+ * With no other window Alt+Tab goes to the desktop (SCRPROBE /A); a window
+ * alone that is not in exclusive mode stays. */
 EXPORT void WINAPI W98RW_UserSwitchKey(int vk)
 {
     if (!keys_locked || vk != locked_vk)
@@ -1140,7 +1150,10 @@ EXPORT void WINAPI W98RW_UserSwitchKey(int vk)
     keys_locked = 0;
     locked_vk = 0;
     if (vk == VK_TAB) {
+        struct wnd *a = active_task();
         alt_tab(locked_back);
+        if (tab_n == 1 && a && a->h == tab_list[0] && active_task() == a && W(GetShellWindow()) != desktop)
+            activate(W(GetShellWindow()), ACT_USER);
         if (!held[0x38].vk && !held[0xB8].vk)
             tab_seq = 0;
     } else if ((held[0x1D].vk || held[0x9D].vk) && shell_hook && W(shell_hook))

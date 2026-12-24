@@ -4161,6 +4161,9 @@ void __stdcall start(void)
     bar = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "Shell_TrayWnd", SHELL_TITLE, WS_POPUP,
                           0, scr_h - BAR_H, scr_w, BAR_H, NULL, NULL, inst, NULL);
     if (!desk || !bar) ExitProcess(3);
+    /* Alt+Tab from a full-screen game with no other window goes there */
+    BOOL (WINAPI *name_desk)(HWND) = (BOOL (WINAPI *)(HWND))(void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "SetShellWindow");
+    if (name_desk && !testmode) name_desk(desk);
 
     if (testmode) place_key = "Software\\win98rw\\DeskTest";
     load_icons();

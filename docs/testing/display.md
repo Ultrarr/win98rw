@@ -442,9 +442,10 @@ Its switches choose the parts:
   goes behind a window that covers the screen;
 - `/K`: what keeps Alt+Tab, Ctrl+Esc and Alt+Esc from the user:
   `SPI_SETSCREENSAVERRUNNING`, keyboard hooks, hot keys, DirectInput devices;
-- `/D`: the same keys in DirectDraw's exclusive mode.
+- `/D`: the same keys in DirectDraw's exclusive mode;
+- `/A`: four presses of Alt+Tab when the program's window is the only one.
 
-Without a switch it runs the first four. `/K` and `/D` ask for keys:
+Without a switch it runs the first four. `/K`, `/D` and `/A` ask for keys:
 `tools/scrprobe/keys.py MONITOR_SOCKET DEBUGCON_LOG` presses them in QEMU.
 On win98rw run it from the `Probe=` entry of `SHELL.INI`; on Windows 98
 set `run=C:\SCRPROBE.EXE` in `WIN.INI` and put the switches in
@@ -465,6 +466,17 @@ were in each picture read back. `/D` differs in Alt+Esc only. `/K` shows:
 | a `WH_KEYBOARD` hook that eats every key, `RegisterHotKey` | the keys work, the hook does not see Tab or Esc | the same |
 | exclusive DirectInput devices | the parameter is not set | the same |
 | Alt+Esc | the next window | goes to the program |
+
+`/A` shows where Alt+Tab goes without another window to go to:
+
+| The only window | SE | win98rw |
+|---|---|---|
+| plain, or a popup over the whole screen | stays | stays |
+| in exclusive mode, the desktop's or its own | is minimized, `Progman` comes to the front; the next Alt+Tab brings it back | the same; before 24 December it stayed |
+| the first Alt+Tab after it came back | does nothing, the second leaves | leaves |
+
+On SE a window that stays also gets Tab's `WM_SYSKEYUP`; on win98rw it
+gets that only in exclusive mode.
 
 A `WH_KEYBOARD` hook for every thread acts on all threads of the program
 that set it, not only on the one that called `SetWindowsHookEx`

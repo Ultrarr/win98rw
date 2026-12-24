@@ -150,26 +150,30 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             dd->away = 1;
             hold_keys(0);           /* another window came up by itself; SE keeps them from it too */
             surf_lose_vram(dd);
+            minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);     /* in the desktop's own mode too (FSPROBE) */
             if (dd->away_mode != HEL_MODE_DESKTOP) {
                 dd_restore_mode(dd);
-                minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);
             } else {
                 gamma_suspend(dd);
                 hel_gdi_dac();      /* the desktop shows in its own colours */
             }
         } else if (wp && dd->away) {
+            int shown = 1;
             dd->away = 0;
             if (excl_owner == dd && dd->away_mode != HEL_MODE_DESKTOP) {
                 TRACE("activated again: mode %u\n", (unsigned)dd->away_mode);
                 DDHAL_SETMODEDATA sm = { &dd_gbl, dd->away_mode, DD_OK, NULL, TRUE, FALSE };
                 ddrv->cb.SetMode(&sm);
-                if (SUCCEEDED(sm.ddRVal)) {
+                shown = SUCCEEDED(sm.ddRVal);
+                if (shown)
                     dd->set_mode = 1;
-                    if (!(dd->coop & DDSCL_NOWINDOWCHANGES)) {
-                        if (IsIconic(h))
-                            ShowWindow(h, SW_RESTORE);
-                        SetWindowPos(h, HWND_TOPMOST, 0, 0, disp.w, disp.h, SWP_NOACTIVATE);
-                    }
+            }
+            if (excl_owner == dd) {
+                hold_keys(1);
+                if (shown && !(dd->coop & DDSCL_NOWINDOWCHANGES)) {
+                    if (IsIconic(h))
+                        ShowWindow(h, SW_RESTORE);
+                    SetWindowPos(h, HWND_TOPMOST, 0, 0, disp.w, disp.h, SWP_NOACTIVATE);
                 }
             }
             gamma_resume(dd);
